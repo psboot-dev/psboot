@@ -97,21 +97,25 @@ fn draw(
 /// A picture's way to the screen.
 pub(crate) enum Pixels {
     Fb(fb::Fb),
-    Kms(kms::Kms),
+    /// The KMS buffer goes first: the console's own is on the screen again before it draws.
+    Kms { kms: kms::Kms, _on: fb::Graphics },
 }
 
 impl Pixels {
     fn open(how: &str, tty: &File) -> io::Result<Pixels> {
         match how {
             "fb" => fb::Fb::open(tty).map(Pixels::Fb),
-            _ => kms::Kms::open().map(Pixels::Kms),
+            _ => {
+                let k = kms::Kms::open()?;
+                Ok(Pixels::Kms { kms: k, _on: fb::Graphics::on(tty)? })
+            }
         }
     }
 
     fn size(&self) -> (usize, usize) {
         match self {
             Pixels::Fb(f) => (f.w, f.h),
-            Pixels::Kms(k) => (k.w, k.h),
+            Pixels::Kms { kms: k, .. } => (k.w, k.h),
         }
     }
 
@@ -119,7 +123,7 @@ impl Pixels {
     fn panel(&self) -> Turn {
         match self {
             Pixels::Fb(_) => kms::panel(),
-            Pixels::Kms(k) => k.turn,
+            Pixels::Kms { kms: k, .. } => k.turn,
         }
     }
 
@@ -127,7 +131,7 @@ impl Pixels {
     fn show(&mut self, c: &gfx::Canvas, turn: Turn, areas: &[gfx::Area]) {
         match self {
             Pixels::Fb(f) => areas.iter().for_each(|&a| f.show(c, turn, a)),
-            Pixels::Kms(k) => k.show(c, turn, areas),
+            Pixels::Kms { kms: k, .. } => k.show(c, turn, areas),
         }
     }
 }
