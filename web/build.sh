@@ -88,5 +88,5 @@ gpt "$W/arm64/root.ext4" "$S/alpine-arm64.img" alpine-arm64 B921B045-1DF0-41C3-A
 
 echo '["samples/alpine-arm64.img"]' > "$OUT/samples.json"
 cp "$HERE/home.html" "$SITE/index.html"
-cp "$HERE/../.github/logo-readme.svg" "$SITE/logo.svg"
+cp "$HERE/logo.svg" "$HERE/psboot-log.woff2" "$SITE/"
 ls -lR "$SITE"
