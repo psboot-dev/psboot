@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>psboot</title>
+<link rel="icon" href="logo.svg">
+<style>
+  :root { --bg: #f6f7f9; --fg: #111827; --dim: #6b7280; --line: #d1d5db; --accent: #2563eb; --code: #eceef2; --card: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f1115; --fg: #e5e7eb; --dim: #9ca3af; --line: #374151; --accent: #60a5fa; --code: #1a1d24; --card: #161920; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 system-ui, sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; gap: 20px; align-items: center; margin-bottom: 8px; }
+  header img { width: 96px; height: 96px; flex: none; }
+  h1 { font-size: 28px; margin: 0; }
+  h2 { font-size: 18px; margin: 36px 0 8px; }
+  h3 { font-size: 15px; margin: 0 0 4px; }
+  p, li { color: var(--dim); }
+  p { margin: 0 0 12px; }
+  .lead { font-size: 17px; color: var(--fg); }
+  a { color: var(--accent); }
+  nav { display: flex; flex-wrap: wrap; gap: 16px; margin: 12px 0 0; }
+  code, pre { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  code { background: var(--code); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { background: var(--code); padding: 10px 12px; border-radius: 6px; overflow-x: auto; margin: 0 0 12px; }
+  pre code { background: none; padding: 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+  .card { display: block; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px;
+    color: inherit; text-decoration: none; }
+  a.card:hover { border-color: var(--accent); }
+  .card p { margin: 0; font-size: 14px; }
+  .card h3 { color: var(--accent); }
+  ul { padding-left: 20px; margin: 0 0 12px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (max-width: 520px) { header img { width: 64px; height: 64px; } h1 { font-size: 24px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="logo.svg" alt="">
+    <div>
+      <h1>psboot</h1>
+      <p class="lead">PSBoot is a Pluggable Substrate Bootloader.</p>
+    </div>
+  </header>
+  <p>A Linux kernel and a small initramfs that find the BLS entries and unified kernel images on every disk (LUKS and
+    LVM included, all read-only), show a menu, and kexec the one picked. It aims to boot what systemd-boot would, the
+    same way: <code>loader.conf</code>, its keys, the Boot Loader Interface for <code>bootctl</code> and
+    <code>systemctl</code>. Under Secure Boot it boots only signed kernels, and with a TPM it measures what it boots as
+    systemd-boot and systemd-stub do.</p>
+  <p>Because it is Linux, it has Linux's drivers before the OS starts: Wi-Fi and wired networks, Bluetooth gamepads,
+    USB, NVMe on machines whose firmware has no driver for it. Plugins add what a machine needs, from network boot to
+    a macOS entry on a Mac.</p>
+  <nav>
+    <a href="https://github.com/psboot-dev/psboot">Source</a>
+    <a href="https://github.com/psboot-dev/psboot/releases/tag/nightly">Nightly release</a>
+    <a href="https://images.psboot.dev/">Images</a>
+    <a href="try/">Try it in the browser</a>
+  </nav>
+
+  <h2>Get started</h2>
+  <div class="grid">
+    <a class="card" href="#pc">
+      <h3>PC (UEFI)</h3>
+      <p>x86_64 and arm64: from a USB drive, or installed next to another boot loader.</p>
+    </a>
+    <a class="card" href="https://ps5.psboot.dev/">
+      <h3>PlayStation 5</h3>
+      <p>A payload that installs Linux on a USB drive or the M.2 SSD, then starts it with psboot.</p>
+    </a>
+    <a class="card" href="https://asahi.psboot.dev/">
+      <h3>Apple Silicon Mac</h3>
+      <p>Installed from macOS with Asahi Linux's installer, next to macOS.</p>
+    </a>
+    <a class="card" href="try/">
+      <h3>In a browser</h3>
+      <p>psboot in unkernel, Linux compiled to WebAssembly: boot sample disks or a bootc image in this tab.</p>
+    </a>
+  </div>
+
+  <h2 id="pc">PC (UEFI)</h2>
+  <p>To try it, unpack <a href="https://github.com/psboot-dev/psboot/releases/download/nightly/psboot-x86_64.zip">psboot-x86_64.zip</a>
+    onto a FAT USB drive and start the PC from it (arm64:
+    <a href="https://github.com/psboot-dev/psboot/releases/download/nightly/psboot-aarch64.zip">psboot-aarch64.zip</a>).
+    It shows the systems it finds on the PC's disks; nothing is written to them.</p>
+  <p>To keep it, install it from Linux. It puts itself on the ESP as <code>EFI/psboot/psboot.efi</code>, first in the
+    firmware's boot order, and installs <code>psbootctl</code> to manage it:</p>
+  <pre><code>curl -LO https://github.com/psboot-dev/psboot/releases/download/nightly/psboot-x86_64.efi
+sudo sh psboot-x86_64.efi install</code></pre>
+  <p>The release is unsigned: with Secure Boot on, enroll your own key or turn it off first. A PC without UEFI starts
+    psboot through U-Boot (<code>uboot-shim</code>); the
+    <a href="https://github.com/psboot-dev/psboot#readme">README</a> has that and the rest.</p>
+
+  <h2>Images</h2>
+  <p><a href="https://images.psboot.dev/">images.psboot.dev</a> lists bootc images (Bazzite, Bluefin, Aurora, Fedora
+    Atomic, AlmaLinux and more) built for the machines psboot boots, with the kernel and pieces each machine needs. An
+    installed system moves to one with <code>sudo bootc switch &lt;image&gt;</code>, and keeps atomic updates and
+    rollback.</p>
+</main>
+</body>
+</html>
