@@ -3,10 +3,12 @@
 //! kernel's log and psboot's over it in the console's font (with psboot.logo_log=errors the kernel's errors even
 //! when quiet), until the menu, a dialog, a shell or a failure takes the screen, or the kernel that boots does. Once
 //! the menu or a dialog is done, the log has the screen again: a picture to the kexec, never the console between.
+//! The entry picked in the menu to boot puts its icon in the logo's place ([`entry`]).
 use crate::fb::Fb;
 use crate::gfx::{Area, Canvas};
 use crate::out::Pixels;
 use crate::turn::Turn;
+use psboot_core::icon::Look;
 use psboot_core::log;
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
@@ -55,6 +57,10 @@ static DRAWING: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static TTY: AtomicI32 = AtomicI32::new(-1);
 /// Set by [`start`] unless psboot.logo_log=0: the firmware's logo, if it has one.
 static LOGO: OnceLock<Option<Logo>> = OnceLock::new();
+/// The entry that boots: its icon, drawn in place of the logo ([`entry`]).
+static ENTRY: Mutex<Option<Logo>> = Mutex::new(None);
+/// [`ENTRY`] changed since the picture was drawn.
+static FRESH: AtomicBool = AtomicBool::new(false);
 /// The menu's or a dialog's screen, done but still showing its picture.
 static PARKED: Mutex<Option<Pixels>> = Mutex::new(None);
 /// Where the kernel's log was read to, for the next start.
@@ -125,7 +131,7 @@ impl Logo {
         Ok(Logo { w, h, px, at: Some(at) })
     }
 
-    /// [`PICTURE`]'s: PNG (or SVG), on black.
+    /// [`PICTURE`]'s, or an entry's icon: PNG, SVG or ICNS, on black.
     fn picture(b: &[u8]) -> Option<Logo> {
         let s = crate::icons::decode(b, PICTURE_SIZE)?;
         // Premultiplied: over black, its colour as it is.
@@ -262,20 +268,32 @@ struct Shown {
 }
 
 impl Shown {
-    fn open(tty: &File, logo: Option<&Logo>) -> std::io::Result<Shown> {
+    fn open(tty: &File) -> std::io::Result<Shown> {
         let fb = Fb::open(tty)?;
-        let mut c = Canvas::new(fb.w, fb.h);
-        if let Some(logo) = logo {
+        let c = Canvas::new(fb.w, fb.h);
+        let rows = (c.h / CH).clamp(1, KEPT);
+        let mut s = Shown { fb, under: vec![], c, rows };
+        s.paint();
+        Ok(s)
+    }
+
+    /// The picture under the lines: the icon of the entry that boots, else the firmware's logo or the platform's.
+    fn paint(&mut self) {
+        FRESH.store(false, Ordering::Relaxed);
+        let entry = ENTRY.lock().unwrap_or_else(|e| e.into_inner());
+        let c = &mut self.c;
+        c.px.fill(0);
+        if let Some(logo) = entry.as_ref().or(LOGO.get().and_then(Option::as_ref)) {
             let (x, y, f) = logo.place(c.w, c.h, notch());
             let (w, h, px) = logo.scaled(f);
             for (row, to) in px.chunks_exact(w).zip(y..c.h) {
                 let n = w.min(c.w - x);
                 c.px[to * c.w + x..][..n].copy_from_slice(&row[..n]);
             }
-            log!("the log over the boot logo ({w}x{h} at {x},{y})");
+            let what = if entry.is_some() { "the entry's icon" } else { "the boot logo" };
+            log!("the log over {what} ({w}x{h} at {x},{y})");
         }
-        let rows = (c.h / CH).clamp(1, KEPT);
-        Ok(Shown { fb, under: c.px.clone(), c, rows })
+        self.under = c.px.clone();
     }
 
     fn draw(&mut self, all: bool) {
@@ -307,7 +325,6 @@ impl Shown {
 
 /// `parked`: a picture is on the screen ([`park`]), for the next one for a while.
 fn run(tty: File, parked: bool) {
-    let logo = LOGO.get().and_then(Option::as_ref);
     let kept = KMSG.lock().unwrap_or_else(|e| e.into_inner()).take();
     let mut kmsg = kept.or_else(|| OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open("/dev/kmsg").ok());
     let until = Instant::now() + if parked { NEXT } else { Duration::ZERO };
@@ -319,6 +336,7 @@ fn run(tty: File, parked: bool) {
     while !STOP.load(Ordering::Relaxed) {
         let asked = ASKED.load(Ordering::Relaxed);
         let news = kmsg.as_mut().is_some_and(read) | NEWS.swap(false, Ordering::Relaxed) | asked;
+        let fresh = FRESH.load(Ordering::Relaxed);
         let now = screen();
         if now != on {
             // The new one has the screen before the old one goes: no console between. Nor a picture that is
@@ -327,9 +345,8 @@ fn run(tty: File, parked: bool) {
             if waiting && picture.is_none() {
                 break;
             }
-            let new = now
-                .as_ref()
-                .and_then(|_| Shown::open(&tty, logo).map_err(|e| log!("no log over the boot logo: {e}")).ok());
+            let new =
+                now.as_ref().and_then(|_| Shown::open(&tty).map_err(|e| log!("no log over the boot logo: {e}")).ok());
             on = now;
             if let Some(mut s) = new {
                 s.draw(true);
@@ -338,8 +355,11 @@ fn run(tty: File, parked: bool) {
             } else {
                 drop(shown.take());
             }
-        } else if let Some(s) = shown.as_mut().filter(|_| news) {
-            s.draw(false);
+        } else if let Some(s) = shown.as_mut().filter(|_| news || fresh) {
+            if fresh {
+                s.paint();
+            }
+            s.draw(fresh);
         }
         if asked {
             ASKED.store(false, Ordering::Relaxed);
@@ -401,6 +421,22 @@ fn begin(parked: bool) {
     });
     STOP.store(false, Ordering::Relaxed);
     *drawing = Some(thread::spawn(move || run(tty, parked)));
+}
+
+/// The entry picked to boot: its icon, when it has one (a letter is none), white where it is psboot's own, in
+/// the logo's place as big as the platform's, on black, from now to the kexec, the log over it as over the logo.
+/// Nothing where the log does not have the screen: psboot.logo_log=0, a menu in text, the console after a shell.
+pub fn entry(look: &Look) {
+    if DRAWING.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+        return;
+    }
+    let theme = crate::theme::Theme::load();
+    let Some(icon) = theme.entry_icon(look, 0xffffff).and_then(|b| Logo::picture(&b)) else { return };
+    *ENTRY.lock().unwrap_or_else(|e| e.into_inner()) = Some(icon);
+    FRESH.store(true, Ordering::Relaxed);
+    if let Some(t) = DRAWING.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        t.thread().unpark();
+    }
 }
 
 /// It can have the screen: [`start`] was called, and psboot.logo_log is not 0.
@@ -507,6 +543,17 @@ mod tests {
         assert_eq!((l.w, l.h, l.at), (PICTURE_SIZE, PICTURE_SIZE, None));
         assert_eq!((l.px[0], l.px[PICTURE_SIZE * 128 + 200]), (0, 0x123456));
         assert!(Logo::picture(b"no picture").is_none());
+    }
+
+    #[test]
+    #[cfg(feature = "svg")]
+    fn an_entry_icon_on_black() {
+        // White on black whatever the theme's text, in the middle.
+        let t = crate::theme::Theme::from_dir("[colors]\ntext = \"#1d1f23\"\n", Path::new("/nonexistent"));
+        let mac = Look { ids: vec!["macos".into()], ..Default::default() };
+        let l = Logo::picture(&t.entry_icon(&mac, 0xffffff).unwrap()).unwrap();
+        assert_eq!((l.w, l.h, l.px[0]), (PICTURE_SIZE, PICTURE_SIZE, 0));
+        assert_eq!(l.px[PICTURE_SIZE * 150 + 100], 0xffffff);
     }
 
     #[test]

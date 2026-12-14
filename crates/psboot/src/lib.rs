@@ -958,7 +958,7 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
                 fail("psboot.shell is set; root is mounted on /mnt".to_string());
             }
             let (list, at) = picked_on(&dev, &menu::wanted(&o));
-            menu::Chosen { dev, list, at, edited: None }
+            menu::Chosen { dev, list, at, edited: None, look: None }
         }
     };
     if o.shell {
@@ -998,6 +998,9 @@ fn boot_entry(o: &Opts, roots: &[Root], args: &[String], c: menu::Chosen) -> ! {
         };
         let (title, file) = (bls::title(conf, e), file.to_string_lossy());
         failed_boot(program::start(&title, &dev, Path::new(MNT), &file, &e.options.join(" ")));
+    }
+    if let Some(look) = &c.look {
+        ui::logo_entry(look);
     }
     // Locked down, a UKI is verified whole below; a Type #1 entry's initrd and arguments are not.
     let from_disk = disk::Kind::of(&dev) == disk::Kind::Disk && e.uki_url.is_none();
