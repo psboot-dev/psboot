@@ -1,5 +1,5 @@
-//! Unless psboot.logo_log=0, from psboot's start: the firmware's boot logo (ACPI's BGRT) stays on the screen as its
-//! background, scaled to it, else the platform's ([`PICTURE`]) is drawn, else black; with psboot.quiet=0 the
+//! Unless psboot.logo_log=0, from psboot's start: the firmware's boot logo ([`OEMP`], else ACPI's BGRT) stays on the
+//! screen as its background, scaled to it, else the platform's ([`PICTURE`]) is drawn, else black; with psboot.quiet=0 the
 //! kernel's log and psboot's over it in the console's font (with psboot.logo_log=errors the kernel's errors even
 //! when quiet), until the menu, a dialog, a shell or a failure takes the screen, or the kernel that boots does. Once
 //! the menu or a dialog is done, the log has the screen again: a picture to the kexec, never the console between.
@@ -22,6 +22,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const BGRT: &str = "/sys/firmware/acpi/bgrt";
+/// The logo on the screen when the BGRT's picture is for the OS after psboot, which psboot-ps5's shim makes: an ACPI
+/// table with the OEM ID psboot, the logo's x and y (u32) after the header, then the logo as a BGRT's.
+const OEMP: &str = "/sys/firmware/acpi/tables/OEMP";
 /// The platform's logo for a firmware without one (psboot-build's `logo` set), drawn in the middle of the screen:
 /// [`PICTURE_SIZE`] pixels across on one [`HIDPI`] wide or more, half that on others, as m1n1 draws its own.
 const PICTURE: &str = "/usr/share/psboot/logo.png";
@@ -123,12 +126,25 @@ fn bmp(b: &[u8]) -> Option<(usize, usize, Vec<u32>)> {
 
 impl Logo {
     fn read() -> Result<Logo, String> {
+        if let Some(l) = psboot_core::read_file(OEMP, IMAGE_MAX).ok().and_then(|t| Logo::table(&t)) {
+            return Ok(l);
+        }
         let number = |f: &str| fs::read_to_string(format!("{BGRT}/{f}")).ok()?.trim().parse::<usize>().ok();
         let image =
             psboot_core::read_file(format!("{BGRT}/image"), IMAGE_MAX).map_err(|e| format!("{BGRT}/image: {e}"))?;
         let (w, h, px) = bmp(&image).ok_or("its image is no BMP of 24 or 32 bits a pixel")?;
         let at = (number("xoffset").unwrap_or(0), number("yoffset").unwrap_or(0));
         Ok(Logo { w, h, px, at: Some(at) })
+    }
+
+    /// [`OEMP`]'s.
+    fn table(t: &[u8]) -> Option<Logo> {
+        let u32_at = |i: usize| Some(u32::from_le_bytes(t.get(i..i + 4)?.try_into().ok()?) as usize);
+        if t.get(..4)? != b"OEMP" || t.get(10..16)? != b"psboot" {
+            return None;
+        }
+        let (w, h, px) = bmp(t.get(44..)?)?;
+        Some(Logo { w, h, px, at: Some((u32_at(36)?, u32_at(40)?)) })
     }
 
     /// [`PICTURE`]'s, or an entry's icon: PNG, SVG or ICNS, on black.
@@ -513,6 +529,22 @@ mod tests {
         assert!(bmp(&file(3, 2, 24, &rows[..20])).is_none());
         assert!(bmp(&file(3, 2, 8, &rows)).is_none());
         assert!(bmp(b"BM").is_none());
+    }
+
+    #[test]
+    fn a_logo_table() {
+        let table = |oem: &[u8; 6]| {
+            let mut t = vec![0u8; 44];
+            t[..4].copy_from_slice(b"OEMP");
+            t[10..16].copy_from_slice(oem);
+            t[36..40].copy_from_slice(&860u32.to_le_bytes());
+            t[40..44].copy_from_slice(&300u32.to_le_bytes());
+            [t, file(1, 1, 24, &[3, 2, 1, 0])].concat()
+        };
+        let l = Logo::table(&table(b"psboot")).unwrap();
+        assert_eq!((l.w, l.h, &l.px[..], l.at), (1, 1, &[0x010203][..], Some((860, 300))));
+        assert!(Logo::table(&table(b"ALASKA")).is_none());
+        assert!(Logo::table(&table(b"psboot")[..60]).is_none());
     }
 
     #[test]
