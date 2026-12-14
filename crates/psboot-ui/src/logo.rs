@@ -430,10 +430,6 @@ pub fn entry(look: &Look) {
     if DRAWING.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         return;
     }
-    // The firmware's logo stays: the next system's splash has it too.
-    if LOGO.get().and_then(Option::as_ref).is_some_and(|l| l.at.is_some()) {
-        return;
-    }
     let theme = crate::theme::Theme::load();
     let Some(icon) = theme.entry_icon(look, 0xffffff).and_then(|b| Logo::picture(&b)) else { return };
     *ENTRY.lock().unwrap_or_else(|e| e.into_inner()) = Some(icon);
