@@ -199,7 +199,8 @@ is in `crates/psboot-build/sets/keymap/set`.
 `uefi/build.sh` builds `uboot-shim`, U-Boot behind a Linux kernel's header, which starts its initrd `psboot.efi`
 through UEFI: on a BIOS PC (`psboot-build bios <disk> <uboot-shim>`), a board whose firmware boots a kernel (a
 Raspberry Pi, untested: `kernel=psboot/uboot-shim`, `initramfs psboot.efi followkernel`), or with a machine's own
-crate (`SHIM=`).
+crate (`SHIM=`), which may draw psboot's logo (`crates/psboot-logo`) and, where the firmware has no BGRT, add one
+with the word psboot (`uboot_shim::bgrt`, its OEM ID psboot), which the next OS's Plymouth shows.
 The release's archives have it as `psboot/uboot-shim`.
 Apple Silicon Macs start psboot through m1n1 and Asahi's U-Boot: [psboot-asahi](https://github.com/psboot-dev/psboot-asahi)
 builds both and an installer.
@@ -248,6 +249,8 @@ over the boot logo [Terminus Font](https://terminus-font.sourceforge.net/) (`cra
 OFL-1.1). The release's files and the images on ghcr.io also carry Linux (GPL-2.0-only: kernel.org's release in
 `kernel/version`, unmodified, with `kernel/<arch>.config`) and BusyBox (GPL-2.0, Ubuntu's source package).
 unkernel's SDK is MIT and its kernel GPL-2.0. The logo's Tux is Larry Ewing's, drawn in vector by Garrett LeSage
-([garrett/Tux](https://github.com/garrett/Tux), CC0) and flattened. The Apple and Windows logos on macOS' and
+([garrett/Tux](https://github.com/garrett/Tux), CC0) and flattened. The word psboot of uboot-shim's BGRT
+(`crates/psboot-logo/bgrt.svg`) is in Terminus Font Bold (OFL-1.1), psboot-ui's 10x18, its pixels as squares, "ps"
+in the logo's amber. The Apple and Windows logos on macOS' and
 Windows' icons (`crates/psboot-ui/icons`) are [Simple Icons](https://simpleicons.org)' paths (CC0; Windows' from
 12.0.0, the last that has it); they are Apple's and Microsoft's trademarks, there only to name what an entry starts.
