@@ -1,5 +1,5 @@
-//! Unless psboot.logo_log=0, from psboot's start: the firmware's boot logo ([`OEMP`], else ACPI's BGRT) stays on the
-//! screen as its background, scaled to it, else the platform's ([`PICTURE`]) is drawn, else black; with psboot.quiet=0 the
+//! Unless psboot.logo_log=0, from psboot's start: the firmware's boot logo (ACPI's BGRT) stays on the screen as its
+//! background, scaled to it (psboot's logo where uboot-shim drew it when the BGRT is psboot's own), else the platform's ([`PICTURE`]) is drawn, else black; with psboot.quiet=0 the
 //! kernel's log and psboot's over it in the console's font (with psboot.logo_log=errors the kernel's errors even
 //! when quiet), until the menu, a dialog, a shell or a failure takes the screen, or the kernel that boots does. Once
 //! the menu or a dialog is done, the log has the screen again: a picture to the kexec, never the console between.
@@ -22,9 +22,6 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const BGRT: &str = "/sys/firmware/acpi/bgrt";
-/// The logo on the screen when the BGRT's picture is for the OS after psboot, which psboot-ps5's shim makes: an ACPI
-/// table with the OEM ID psboot, the logo's x and y (u32) after the header, then the logo as a BGRT's.
-const OEMP: &str = "/sys/firmware/acpi/tables/OEMP";
 /// The platform's logo for a firmware without one (psboot-build's `logo` set), drawn in the middle of the screen:
 /// [`PICTURE_SIZE`] pixels across on one [`HIDPI`] wide or more, half that on others, as m1n1 draws its own.
 const PICTURE: &str = "/usr/share/psboot/logo.png";
@@ -97,6 +94,9 @@ struct Logo {
     px: Vec<u32>,
     /// Where the firmware drew it; none for [`PICTURE`].
     at: Option<(usize, usize)>,
+    /// The BGRT that uboot-shim makes where the firmware has none, its picture the word psboot for the OS after
+    /// psboot: psboot's logo is drawn in its place ([`Logo::psboot`]).
+    psboot: bool,
 }
 
 /// An uncompressed BMP of 24 or 32 bits a pixel, which a BGRT's image is: width, height, 0x00RRGGBB from the top.
@@ -126,32 +126,27 @@ fn bmp(b: &[u8]) -> Option<(usize, usize, Vec<u32>)> {
 
 impl Logo {
     fn read() -> Result<Logo, String> {
-        if let Some(l) = psboot_core::read_file(OEMP, IMAGE_MAX).ok().and_then(|t| Logo::table(&t)) {
-            return Ok(l);
-        }
         let number = |f: &str| fs::read_to_string(format!("{BGRT}/{f}")).ok()?.trim().parse::<usize>().ok();
         let image =
             psboot_core::read_file(format!("{BGRT}/image"), IMAGE_MAX).map_err(|e| format!("{BGRT}/image: {e}"))?;
         let (w, h, px) = bmp(&image).ok_or("its image is no BMP of 24 or 32 bits a pixel")?;
         let at = (number("xoffset").unwrap_or(0), number("yoffset").unwrap_or(0));
-        Ok(Logo { w, h, px, at: Some(at) })
+        let psboot = word(w, h, &px);
+        Ok(Logo { w, h, px, at: Some(at), psboot })
     }
 
-    /// [`OEMP`]'s.
-    fn table(t: &[u8]) -> Option<Logo> {
-        let u32_at = |i: usize| Some(u32::from_le_bytes(t.get(i..i + 4)?.try_into().ok()?) as usize);
-        if t.get(..4)? != b"OEMP" || t.get(10..16)? != b"psboot" {
-            return None;
-        }
-        let (w, h, px) = bmp(t.get(44..)?)?;
-        Some(Logo { w, h, px, at: Some((u32_at(36)?, u32_at(40)?)) })
+    /// psboot's logo where uboot-shim drew it on a screen `w` by `h`, its pixels as they were.
+    fn psboot(w: usize, h: usize) -> Option<Logo> {
+        let p = psboot_logo::place(psboot_logo::LOGO, w as u64, h as u64)?;
+        let at = Some((p.x as usize, p.y as usize));
+        Some(Logo { w: p.w as usize, h: p.h as usize, px: pixels(&p), at, psboot: false })
     }
 
     /// [`PICTURE`]'s, or an entry's icon: PNG, SVG or ICNS, on black.
     fn picture(b: &[u8]) -> Option<Logo> {
         let s = crate::icons::decode(b, PICTURE_SIZE)?;
         // Premultiplied: over black, its colour as it is.
-        Some(Logo { w: s.w, h: s.h, px: s.px.iter().map(|p| p & 0xffffff).collect(), at: None })
+        Some(Logo { w: s.w, h: s.h, px: s.px.iter().map(|p| p & 0xffffff).collect(), at: None, psboot: false })
     }
 
     /// Where it goes on a screen `w` by `h`, and how much bigger: where the firmware drew it when that is the
@@ -208,6 +203,21 @@ impl Logo {
         }
         (w, h, px)
     }
+}
+
+/// psboot_logo's picture at p's size, black where it skips.
+fn pixels(p: &psboot_logo::Place) -> Vec<u32> {
+    let mut px = vec![0; (p.w * p.h) as usize];
+    psboot_logo::paint(p, |c, r, v| px[(r * p.w + c) as usize] = v);
+    px
+}
+
+/// A BGRT's picture is uboot-shim's (its OEM ID psboot, which Linux does not show where ACPI's interpreter did not
+/// start, as on the PS5): the word psboot at one of its sizes.
+fn word(w: usize, h: usize, px: &[u32]) -> bool {
+    (1..9)
+        .filter_map(|s| psboot_logo::every(psboot_logo::WORD, s))
+        .any(|p| (p.w, p.h) == (w as u64, h as u64) && pixels(&p) == px)
 }
 
 /// The rows of the panel above the framebuffer: a Mac's notch, which m1n1 leaves out of the framebuffer it hands on
@@ -299,7 +309,13 @@ impl Shown {
         let entry = ENTRY.lock().unwrap_or_else(|e| e.into_inner());
         let c = &mut self.c;
         c.px.fill(0);
-        if let Some(logo) = entry.as_ref().or(LOGO.get().and_then(Option::as_ref)) {
+        let ours;
+        let mut logo = entry.as_ref().or(LOGO.get().and_then(Option::as_ref));
+        if logo.is_some_and(|l| l.psboot) {
+            ours = Logo::psboot(c.w, c.h);
+            logo = ours.as_ref();
+        }
+        if let Some(logo) = logo {
             let (x, y, f) = logo.place(c.w, c.h, notch());
             let (w, h, px) = logo.scaled(f);
             for (row, to) in px.chunks_exact(w).zip(y..c.h) {
@@ -396,7 +412,8 @@ pub fn start() {
     let logo = match Logo::read() {
         Ok(l) => {
             let (x, y) = l.at.unwrap_or_default();
-            log!("the firmware's boot logo: {}x{} at {x},{y}", l.w, l.h);
+            let whose = if l.psboot { "uboot-shim's BGRT, psboot's logo for" } else { "the firmware's boot logo:" };
+            log!("{whose} {}x{} at {x},{y}", l.w, l.h);
             Some(l)
         }
         Err(e) => {
@@ -531,25 +548,43 @@ mod tests {
         assert!(bmp(b"BM").is_none());
     }
 
+    /// What uboot-shim's bgrt.rs writes: p as a 24-bit BMP, bottom-up.
+    fn bgrt_image(p: &psboot_logo::Place) -> Vec<u8> {
+        let (w, h, px) = (p.w as usize, p.h as usize, pixels(p));
+        let pad = (3 * w).next_multiple_of(4) - 3 * w;
+        let rows = px
+            .chunks_exact(w)
+            .rev()
+            .flat_map(|r| r.iter().flat_map(|v| v.to_le_bytes()[..3].to_vec()).chain(vec![0; pad]));
+        file(w as i32, h as i32, 24, &rows.collect::<Vec<u8>>())
+    }
+
     #[test]
-    fn a_logo_table() {
-        let table = |oem: &[u8; 6]| {
-            let mut t = vec![0u8; 44];
-            t[..4].copy_from_slice(b"OEMP");
-            t[10..16].copy_from_slice(oem);
-            t[36..40].copy_from_slice(&860u32.to_le_bytes());
-            t[40..44].copy_from_slice(&300u32.to_le_bytes());
-            [t, file(1, 1, 24, &[3, 2, 1, 0])].concat()
-        };
-        let l = Logo::table(&table(b"psboot")).unwrap();
-        assert_eq!((l.w, l.h, &l.px[..], l.at), (1, 1, &[0x010203][..], Some((860, 300))));
-        assert!(Logo::table(&table(b"ALASKA")).is_none());
-        assert!(Logo::table(&table(b"psboot")[..60]).is_none());
+    fn psboots_bgrt_has_psboots_logo() {
+        for (w, h) in [(3840, 2160), (1920, 1080), (1280, 720)] {
+            let p = psboot_logo::place(psboot_logo::WORD, w, h).unwrap();
+            let (bw, bh, px) = bmp(&bgrt_image(&p)).unwrap();
+            assert!(word(bw, bh, &px));
+            // Where the shim drew it on this screen, as it was.
+            let logo = psboot_logo::place(psboot_logo::LOGO, w, h).unwrap();
+            let l = Logo::psboot(w as usize, h as usize).unwrap();
+            assert_eq!((l.at, l.w, l.h), (Some((logo.x as usize, logo.y as usize)), logo.w as usize, logo.h as usize));
+            assert_eq!(l.place(w as usize, h as usize, 0), (logo.x as usize, logo.y as usize, 1.0));
+            assert_eq!(l.px, pixels(&logo));
+        }
+        // Another picture, or one pixel of it otherwise: a firmware's.
+        let p = psboot_logo::place(psboot_logo::WORD, 1920, 1080).unwrap();
+        let (bw, bh, mut px) = bmp(&bgrt_image(&p)).unwrap();
+        px[bw * bh / 2] ^= 1;
+        assert!(!word(bw, bh, &px));
+        let logo = psboot_logo::place(psboot_logo::LOGO, 1920, 1080).unwrap();
+        let (bw, bh, px) = bmp(&bgrt_image(&logo)).unwrap();
+        assert!(!word(bw, bh, &px));
     }
 
     #[test]
     fn places() {
-        let logo = |at| Logo { w: 200, h: 100, px: vec![], at: Some(at) };
+        let logo = |at| Logo { w: 200, h: 100, px: vec![], at: Some(at), psboot: false };
         assert_eq!(logo((860, 300)).place(1920, 1080, 0), (860, 300, 1.0));
         // The firmware's screen was 1024 wide: as big on this one.
         assert_eq!(logo((412, 200)).place(1920, 1080, 0), (772, 375, 1.875));
@@ -559,7 +594,7 @@ mod tests {
         assert_eq!(logo((860, 1000)).place(1920, 1080, 0), (860, 490, 1.0));
         assert_eq!(logo((0, 0)).place(100, 50, 0), (0, 0, 0.5));
         // The platform's: in the middle, as big as it is on a HiDPI screen, else half.
-        let picture = Logo { w: 256, h: 256, px: vec![], at: None };
+        let picture = Logo { w: 256, h: 256, px: vec![], at: None, psboot: false };
         assert_eq!(picture.place(2560, 1600, 0), (1152, 672, 1.0));
         assert_eq!(picture.place(1920, 1080, 0), (896, 476, 0.5));
         assert_eq!(picture.place(200, 100, 0), (50, 0, 100.0 / 256.0));
@@ -590,7 +625,8 @@ mod tests {
 
     #[test]
     fn scales() {
-        let logo = Logo { w: 2, h: 2, px: vec![0x000000, 0x0000ff, 0x00ff00, 0xff0000], at: Some((0, 0)) };
+        let px = vec![0x000000, 0x0000ff, 0x00ff00, 0xff0000];
+        let logo = Logo { w: 2, h: 2, px, at: Some((0, 0)), psboot: false };
         assert_eq!(logo.scaled(0.5), (1, 1, vec![0x3f3f3f]));
         let (w, h, px) = logo.scaled(2.0);
         assert_eq!((w, h, px[0], px[3], px[15]), (4, 4, 0, 0x0000ff, 0xff0000));
