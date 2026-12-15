@@ -24,7 +24,6 @@ use std::{
     net::Ipv4Addr,
     path::Path,
     sync::Mutex,
-    sync::atomic::{AtomicUsize, Ordering},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -42,9 +41,6 @@ const FILE_WAIT: Duration = Duration::from_secs(1800);
 static STATUS: Mutex<String> = Mutex::new(String::new());
 #[cfg(feature = "std")]
 static LEASE: Mutex<Option<(String, Lease)>> = Mutex::new(None);
-/// The [`up`]s that run.
-#[cfg(feature = "std")]
-static UPS: AtomicUsize = AtomicUsize::new(0);
 
 /// For the menu: what the network is doing.
 #[cfg(feature = "std")]
@@ -150,24 +146,10 @@ pub fn wired() -> Option<String> {
     w
 }
 
-/// A wired link with a cable in that an [`up`] still asks an address for.
-#[cfg(feature = "std")]
-pub fn asking() -> Option<String> {
-    (UPS.load(Ordering::Relaxed) > 0).then(wired).flatten().filter(|i| !addressed(i))
-}
-
 /// Brings the links up and takes the first lease one gets within `wait`,
 /// waiting for a driver and a cable or an association meanwhile.
 #[cfg(feature = "std")]
 pub fn up(wait: Duration) -> Option<(String, Lease)> {
-    UPS.fetch_add(1, Ordering::Relaxed);
-    let l = lease_within(wait);
-    UPS.fetch_sub(1, Ordering::Relaxed);
-    l
-}
-
-#[cfg(feature = "std")]
-fn lease_within(wait: Duration) -> Option<(String, Lease)> {
     let end = Instant::now() + wait;
     let mut tried = vec![];
     while Instant::now() < end {
