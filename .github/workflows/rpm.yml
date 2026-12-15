@@ -1,9 +1,10 @@
 name: rpm
 
 # packaging/rpm on Fedora as COPR builds it: the source RPM, then rpmbuild from it (cargo offline, PSBOOT_SOURCES).
+# Only for the packaging's own changes: COPR builds main on every push, which catches the rest.
 on:
   pull_request:
-    paths: [packaging/rpm/**, .copr/**, build/**, uefi/**, kernel/**, "**/Cargo.lock", .github/workflows/rpm.yml]
+    paths: [packaging/rpm/**, .copr/**, .github/workflows/rpm.yml]
   workflow_dispatch:
 
 concurrency:
