@@ -569,8 +569,11 @@ const MENU_AFTER: Duration = Duration::from_secs(3);
 /// No device came or went and no driver loaded for this long: a root that is not there yet is no disk's that is
 /// being found, and one without entries will do ([`Search::settle`]).
 const SETTLED: Duration = Duration::from_secs(1);
-/// How long a kexec waits at most for the devices to have [`SETTLED`].
-const KEXEC_SETTLE: Duration = Duration::from_secs(3);
+/// How long a kexec waits at most for [`unready`] to have nothing left.
+const KEXEC_WAIT: Duration = Duration::from_secs(15);
+/// How long psboot's kernel has run at least before a kexec when psboot.kexec_after= does not say: work that sends
+/// no uevent (a USB-C port's role, an Ethernet adapter's PHY and link, MTP's firmware) has had its time.
+const KEXEC_AFTER: u64 = 10;
 
 /// Where [`find_root`] is in its wait: a look when it is time, by the loop that waits for the root or by the
 /// menu each second.
@@ -988,17 +991,56 @@ fn late_key() {
     fail(format!("cannot start psboot again: {e}"))
 }
 
-/// Waits until the devices have [`SETTLED`], [`KEXEC_SETTLE`] at most: a kexec in the middle of a device's start
+/// Waits until [`unready`] has nothing left, [`KEXEC_WAIT`] at most: a kexec in the middle of a device's start
 /// (a USB-C port's and the adapter behind it, the built-in keyboard's) leaves it half set up to the next kernel,
 /// which may not bring it up then.
 fn settle() {
-    let end = Instant::now() + KEXEC_SETTLE;
-    if !modules::settled(SETTLED) {
-        log!("devices are still coming: the kexec waits for them, {} s at most", KEXEC_SETTLE.as_secs());
-    }
-    while !modules::settled(SETTLED) && Instant::now() < end {
+    let after = psboot_core::option("kexec_after").and_then(|v| v.parse().ok()).unwrap_or(KEXEC_AFTER);
+    #[cfg(feature = "net")]
+    let asking = psboot_net::asking;
+    #[cfg(not(feature = "net"))]
+    let asking = || None;
+    let start = Instant::now();
+    let mut waited: Vec<String> = vec![];
+    let left = loop {
+        let left = unready(modules::settled(SETTLED), uptime(), Duration::from_secs(after), asking());
+        if left.is_empty() || start.elapsed() >= KEXEC_WAIT {
+            break left;
+        }
+        for l in &left {
+            if !waited.contains(l) {
+                waited.push(l.clone());
+            }
+        }
         sleep(Duration::from_millis(50));
+    };
+    if !waited.is_empty() {
+        log!("the kexec waited {:.1} s for: {}", start.elapsed().as_secs_f32(), waited.join(", "));
     }
+    if !left.is_empty() {
+        log!("the kexec waits {} s at most, and goes without: {}", KEXEC_WAIT.as_secs(), left.join(", "));
+    }
+}
+
+/// What a kexec still waits for: the devices to have [`SETTLED`], psboot's kernel to have run `after`, and the
+/// wired link `asking` names to have its address.
+fn unready(settled: bool, up: Duration, after: Duration, asking: Option<String>) -> Vec<String> {
+    let mut v = vec![];
+    if !settled {
+        v.push("the devices settled".to_string());
+    }
+    if up < after {
+        v.push(format!("{} s since the kernel started", after.as_secs()));
+    }
+    v.extend(asking.map(|i| format!("{i}'s address")));
+    v
+}
+
+/// How long psboot's kernel has run, suspended or not.
+fn uptime() -> Duration {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut t) };
+    Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
 }
 
 /// Boots the entry chosen, on its root on /mnt.
@@ -1320,6 +1362,17 @@ mod tests {
         let (dev, at, looks) =
             waited(&mut s, t0, first_wait(ROOT_WAIT, true), |_, _| Some("/dev/vda2".into()), Some(&|_| true));
         assert_eq!((dev, at, looks), (Some("/dev/vda2".into()), S(0), vec![(S(0), false)]));
+    }
+
+    #[test]
+    fn kexec_waits() {
+        let (s, a) = (Duration::from_secs, Duration::from_secs(10));
+        assert!(unready(true, s(10), a, None).is_empty());
+        assert!(unready(true, s(2), Duration::ZERO, None).is_empty());
+        assert_eq!(
+            unready(false, s(3), a, Some("eth0".into())),
+            ["the devices settled", "10 s since the kernel started", "eth0's address"]
+        );
     }
 
     #[test]
