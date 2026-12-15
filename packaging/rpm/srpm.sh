@@ -30,7 +30,9 @@ o=$(global openssl) n=$(global libnl) m=$(global musl)
 curl -sSfL "https://github.com/openssl/openssl/releases/download/openssl-$o/openssl-$o.tar.gz" -o "$t/openssl-$o.tar.gz"
 curl -sSfL "https://github.com/thom311/libnl/releases/download/libnl$(echo "$n" | tr . _)/libnl-$n.tar.gz" \
     -o "$t/libnl-$n.tar.gz"
-curl -sSfL "https://musl.libc.org/releases/musl-$m.tar.gz" -o "$t/musl-$m.tar.gz"
+# Fedora's copy: musl.libc.org is often out of reach from CI runners.
+curl -sSfL "https://src.fedoraproject.org/repo/pkgs/musl/musl-$m.tar.gz/sha512/$(global musl_sha512)/musl-$m.tar.gz" \
+    -o "$t/musl-$m.tar.gz"
 sed -e "s/^%global commit .*/%global commit $commit/" -e "s/^%global snapshot .*/%global snapshot $build/" \
     "$here/psboot.spec" > "$t/psboot.spec"
 rpmbuild -bs --define "_sourcedir $t" --define "_srcrpmdir $out" "$t/psboot.spec"

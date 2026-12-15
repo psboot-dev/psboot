@@ -4,6 +4,7 @@
 %global openssl 3.5.10
 %global libnl 3.12.0
 %global musl 1.2.6
+%global musl_sha512 1adad96eddb3a2eb0cacb3e363b0046568925fcdd75cf8b0503f2139df1f693d64730779ca0ce8131b7624ab2d37f4247bb1d3393c523de6e30d2b1d7732555c
 # Rusts besides srpm.sh's whose std crates (-Z build-std) it vendors too: EL's.
 %global std_rusts 1.92.0
 %global shortcommit %(c=%{commit}; echo ${c:0:12})
@@ -68,7 +69,7 @@ for machines without UEFI. The images are not signed for Secure Boot.
 %prep
 echo "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  %{SOURCE3}" | sha256sum -c
 echo "fc51ca7196f1a3f5fdf6ffd3864b50f4f9c02333be28be4eeca057e103c0dd18  %{SOURCE4}" | sha256sum -c
-echo "1adad96eddb3a2eb0cacb3e363b0046568925fcdd75cf8b0503f2139df1f693d64730779ca0ce8131b7624ab2d37f4247bb1d3393c523de6e30d2b1d7732555c  %{SOURCE5}" | sha512sum -c
+echo "%{musl_sha512}  %{SOURCE5}" | sha512sum -c
 %setup -q -n psboot-%{commit} -a 1 -a 2 -a 3 -a 4 -a 5
 mkdir -p .cargo-home
 cat > .cargo-home/config.toml <<EOT
