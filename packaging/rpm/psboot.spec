@@ -30,8 +30,8 @@ BuildRequires:  cargo rust rust-src lld
 BuildRequires:  rust-std-static-x86_64-unknown-none
 %endif
 BuildRequires:  gcc gcc-c++ make perl musl-gcc musl-libc-static glibc-static
-BuildRequires:  bc bison flex elfutils-libelf-devel openssl openssl-devel gnutls-devel libuuid-devel dtc
-BuildRequires:  python3-devel python3-setuptools python3-pyelftools python3-libfdt swig
+BuildRequires:  bc bison flex elfutils-libelf-devel openssl openssl-devel gnutls-devel libuuid-devel
+BuildRequires:  python3
 BuildRequires:  gnupg2 git-core kmod cpio zstd xz zip busybox pkgconf-pkg-config systemd-rpm-macros
 Requires:       kmod
 Recommends:     %{name}-images = %{version}-%{release}
