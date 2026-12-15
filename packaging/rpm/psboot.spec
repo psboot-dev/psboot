@@ -6,7 +6,7 @@
 %global musl 1.2.6
 %global musl_sha512 1adad96eddb3a2eb0cacb3e363b0046568925fcdd75cf8b0503f2139df1f693d64730779ca0ce8131b7624ab2d37f4247bb1d3393c523de6e30d2b1d7732555c
 # Rusts besides srpm.sh's whose std crates (-Z build-std) it vendors too: EL's.
-%global std_rusts 1.92.0
+%global std_rusts 1.97.1
 %global shortcommit %(c=%{commit}; echo ${c:0:12})
 %global date %(b=%{snapshot}; echo ${b:0:8})
 # The images, plugins and static programs go in as psboot's build makes them: not stripped, no debuginfo.
