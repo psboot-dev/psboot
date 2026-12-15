@@ -14,14 +14,18 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 git archive --prefix="psboot-$commit/" -o "$t/psboot-$commit.tar.gz" HEAD
 manifests=$(git ls-files '*Cargo.lock' | sed 's/Cargo.lock$/Cargo.toml/' | grep -vx Cargo.toml | sed 's/^/--sync /')
-# std's own, for -Z build-std: from this rust-src, so the builds' Rust is to be this one.
-std=$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml
+global() { sed -n "s/^%global $1 //p" "$here/psboot.spec"; }
+# std's own, for -Z build-std: this Rust's and those of std_rusts (their rust-src from static.rust-lang.org).
+std="--sync $(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
+for v in $(global std_rusts); do
+    curl -sSfL "https://static.rust-lang.org/dist/rust-src-$v.tar.xz" | tar -xJ -C "$t"
+    std="$std --sync $t/rust-src-$v/rust-src/lib/rustlib/src/rust/library/Cargo.toml"
+done
 # shellcheck disable=SC2086
-RUSTC_BOOTSTRAP=1 cargo vendor -q --locked --versioned-dirs $manifests --sync "$std" "$t/vendor" > /dev/null
+RUSTC_BOOTSTRAP=1 cargo vendor -q --locked --versioned-dirs $manifests $std "$t/vendor" > /dev/null
 tar -C "$t" -czf "$t/psboot-$commit-vendor.tar.gz" vendor
 sh build/sources.sh "$t/sources"
 tar -C "$t" -cf "$t/psboot-$commit-sources.tar" sources
-global() { sed -n "s/^%global $1 //p" "$here/psboot.spec"; }
 o=$(global openssl) n=$(global libnl) m=$(global musl)
 curl -sSfL "https://github.com/openssl/openssl/releases/download/openssl-$o/openssl-$o.tar.gz" -o "$t/openssl-$o.tar.gz"
 curl -sSfL "https://github.com/thom311/libnl/releases/download/libnl$(echo "$n" | tr . _)/libnl-$n.tar.gz" \

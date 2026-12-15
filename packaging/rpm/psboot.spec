@@ -4,6 +4,8 @@
 %global openssl 3.5.10
 %global libnl 3.12.0
 %global musl 1.2.6
+# Rusts besides srpm.sh's whose std crates (-Z build-std) it vendors too: EL's.
+%global std_rusts 1.92.0
 %global shortcommit %(c=%{commit}; echo ${c:0:12})
 %global date %(b=%{snapshot}; echo ${b:0:8})
 # The images, plugins and static programs go in as psboot's build makes them: not stripped, no debuginfo.
@@ -80,11 +82,9 @@ EOT
 
 %build
 export CARGO_HOME=$PWD/.cargo-home PSBOOT_SOURCES=$PWD/sources PSBOOT_JOBS=%{_smp_build_ncpus} BUILD=%{snapshot}
-# std's crates are vendored for the Rust that made the source RPM; another's (EL, an older Fedora) need the network.
-std=$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml
-RUSTC_BOOTSTRAP=1 cargo metadata -q --locked --format-version 1 --manifest-path "$std" > /dev/null ||
-    CARGO_HOME=$PWD/.cargo-net RUSTC_BOOTSTRAP=1 cargo vendor -q --locked --versioned-dirs --no-delete \
-        --manifest-path "$std" vendor > /dev/null
+RUSTC_BOOTSTRAP=1 cargo metadata -q --locked --format-version 1 > /dev/null \
+    --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml" ||
+    { echo "std's crates of $(rustc -V) are not vendored: add its version to std_rusts" >&2; exit 1; }
 %if 0%{?rhel} == 9
 (cd musl-%{musl} && ./configure -q --prefix="$PWD/../musl" --disable-shared && make -s -j%{_smp_build_ncpus} &&
     make -s install)
