@@ -162,14 +162,8 @@ fn locks(cmdline: &str) -> bool {
     cmdline.split_whitespace().any(|a| matches!(a, "lockdown=integrity" | "lockdown=confidentiality"))
 }
 
-/// Drivers with no shutdown whose devices are unbound before a kexec: a start they are in the middle of is cut
-/// halfway otherwise, and the next kernel may not bring the device up. Apple's USB-C ports (CD321x): unbound, the
-/// port's role is none, its dwc3 and PHY are reset and the next kernel starts them as at a boot; the power stays.
-const RELEASED: &[&str] = &["/sys/bus/i2c/drivers/tps6598x"];
-
 /// Does not return when it works. `tree`: the entry's own DeviceTree. `loaded` runs once the kernel is loaded
-/// (its error unloads it), then `before` once the root is unmounted; the [`RELEASED`] devices are unbound last,
-/// unless the root stays mounted (a USB drive's would go with them).
+/// (its error unloads it), then `before` once the root is unmounted.
 pub fn exec(
     kernel: &Path,
     initrd: &Path,
@@ -184,49 +178,17 @@ pub fn exec(
         l.unload();
         return Err(e);
     }
-    let mut unmounted = true;
     if unsafe { libc::umount(crate::MNT_C.as_ptr()) } != 0 {
         let e = io::Error::last_os_error();
         // EINVAL: nothing is mounted there.
         if e.raw_os_error() != Some(libc::EINVAL) {
             crate::log!("{} stays mounted: {e}", crate::MNT);
-            unmounted = false;
         }
     }
     before();
     // The kexec reboot syncs nothing.
     unsafe { libc::sync() };
-    for d in RELEASED.iter().map(Path::new) {
-        release(d, unmounted);
-    }
     Err(l.start())
-}
-
-/// Unbinds the devices bound to the driver `d`, a /sys/bus/*/drivers/ directory, when the root is `unmounted`.
-fn release(d: &Path, unmounted: bool) {
-    let mut devices: Vec<String> = std::fs::read_dir(d)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_symlink()) && e.file_name() != "module")
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    devices.sort();
-    if devices.is_empty() {
-        return;
-    }
-    let driver = d.file_name().unwrap_or_default().to_string_lossy();
-    if !unmounted {
-        crate::log!("{driver}: {} stay bound, as {} stays mounted", devices.join(", "), crate::MNT);
-        return;
-    }
-    let t = std::time::Instant::now();
-    let unbound = |n: &String| match std::fs::write(d.join("unbind"), n) {
-        Ok(()) => n.clone(),
-        Err(e) => format!("{n} not ({e})"),
-    };
-    let done: Vec<String> = devices.iter().map(unbound).collect();
-    crate::log!("{driver}: {} unbound before the kexec, in {:.2} s", done.join(", "), t.elapsed().as_secs_f32());
 }
 
 #[cfg(test)]
@@ -234,22 +196,6 @@ mod tests {
     #[test]
     fn secure_boot_locks_whatever_the_kernel_says() {
         assert!(super::locked(false, true) && super::locked(true, false) && !super::locked(false, false));
-    }
-
-    #[test]
-    fn released() {
-        let d = std::env::temp_dir().join(format!("psboot-released-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        for n in ["1-0038", "module"] {
-            std::os::unix::fs::symlink("/", d.join(n)).unwrap();
-        }
-        std::fs::write(d.join("uevent"), "").unwrap();
-        let unbind = || std::fs::read_to_string(d.join("unbind")).ok();
-        super::release(&d, false);
-        assert_eq!(unbind(), None, "the root stays mounted");
-        super::release(&d, true);
-        assert_eq!(unbind().as_deref(), Some("1-0038"));
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
