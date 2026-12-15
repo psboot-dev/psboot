@@ -7,8 +7,8 @@
 %global musl_sha512 1adad96eddb3a2eb0cacb3e363b0046568925fcdd75cf8b0503f2139df1f693d64730779ca0ce8131b7624ab2d37f4247bb1d3393c523de6e30d2b1d7732555c
 # Rusts besides srpm.sh's whose std crates (-Z build-std) it vendors too: EL's.
 %global std_rusts 1.97.1
-%global shortcommit %(c=%{commit}; echo ${c:0:12})
-%global date %(b=%{snapshot}; echo ${b:0:8})
+%global shortcommit %(c=%{commit}; echo ${c:0:7})
+%global date %(b=%{snapshot}; echo ${b:0:8}.${b:8:4})
 # The images, plugins and static programs go in as psboot's build makes them: not stripped, no debuginfo.
 %global debug_package %{nil}
 %global __os_install_post %{nil}
@@ -131,5 +131,5 @@ ln -s psboot-%{_arch}.efi %{buildroot}%{_prefix}/lib/psboot/psboot.efi
 %{_prefix}/lib/psboot/
 
 %changelog
-* Tue Dec 15 2026 eseiker <285361+eseiker@users.noreply.github.com> - 0.1.0^20261215git000000000000-1
+* Tue Dec 15 2026 eseiker <285361+eseiker@users.noreply.github.com> - 0.1.0^20261215.0000git0000000-1
 - Snapshot builds of psboot's main branch.
