@@ -2,7 +2,7 @@
 # version) and whether the commit is that release's own tag.
 %global commit 0000000000000000000000000000000000000000
 %global snapshot 19700101000000-g000000000000
-%global base 0.1.0
+%global base 0.1.1
 %global tagged 0
 %global openssl 3.5.10
 %global libnl 3.12.0
