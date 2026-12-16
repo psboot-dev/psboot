@@ -162,7 +162,7 @@ PLUGINS=<set>,...       the only plugins to make, default every set not in WITH
 SETS=<dir>              more sets, or ones in place of the built-in ones
 STUB=<psboot-stub.efi>  the UKI's stub in place of systemd-stub
 PSBOOTCTL=<psbootctl>   in the UKI (made on STUB without ukify, a shell then runs it)
-BUILD=<build>           the UKI's version, <next patch release>~<build>, by which psbootctl update orders them
+BUILD=<build>           the UKI's version, <release>+<build>, by which psbootctl update orders them
 SIGN_KEY=<key.pem>      with SIGN_CERT=<cert.pem>: the UKI signed (by ukify) and the plugins
 UKIFY_ARGS=<args>       more ukify arguments (the UKI is then made by ukify)
 PSBOOT_<NAME>=          as <NAME>= (each above but SETS and PSBOOTCTL), which it wins over; BUILD's is
@@ -1007,7 +1007,7 @@ mod tests {
     fn build_version() {
         assert_eq!(version(""), None);
         let v = version("20261209000000gabc1234").unwrap();
-        assert!(v.ends_with("~20261209000000gabc1234"));
+        assert_eq!(v, format!("{}+20261209000000gabc1234", env!("CARGO_PKG_VERSION")));
         assert!(psboot_core::uki::newer(&v, env!("CARGO_PKG_VERSION")));
     }
 
