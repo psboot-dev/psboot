@@ -76,6 +76,7 @@ fn serve() -> Result<(Child, String, usize), String> {
     let dir = Path::new(scratch::REMOTE);
     let at = |e: io::Error| e.to_string();
     let _ = fs::remove_dir_all(dir);
+    let _ = fs::create_dir_all("/run");
     fs::DirBuilder::new().mode(0o700).create(dir).map_err(at)?;
     fs::OpenOptions::new()
         .write(true)
