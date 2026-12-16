@@ -46,7 +46,7 @@ request's from this repository: its head commit's, and `pr-<n>`), hold, for x86_
 
 A release is tagged `v<version>`, and its [release page](https://github.com/psboot-dev/psboot/releases) has the
 nightly release's files. A build between releases has the version `<release>+<time>g<hash>`, such as
-`0.1.1+20261216050000gabcdef012345`, which `psbootctl update` takes as newer than that release and older than the next.
+`0.1.1+202612160500gabcdef0`, which `psbootctl update` takes as newer than that release and older than the next.
 
 ## Install
 

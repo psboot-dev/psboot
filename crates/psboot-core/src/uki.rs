@@ -272,7 +272,7 @@ pub fn split_at(f: &mut (impl Read + Seek), dir: &Path, n: u32) -> io::Result<(P
     Ok((kernel, initrd))
 }
 
-/// The section with a psboot.efi's version, text such as `0.1.1+20261208005747g1ce357a1b2c3` ([`version`]):
+/// The section with a psboot.efi's version, text such as `0.1.1+202612080057g1ce357a` ([`version`]):
 /// `psbootctl update` puts in only a newer one ([`newer`]). Without it, the version is psboot-stub's.
 pub const VERSION: &str = ".psbver";
 
@@ -301,7 +301,7 @@ pub(crate) mod tests {
     #[test]
     fn versions() {
         assert_eq!(version("0.1.0", ""), "0.1.0");
-        assert_eq!(version("0.1.1", "20261216050000gabcdef012345"), "0.1.1+20261216050000gabcdef012345");
+        assert_eq!(version("0.1.1", "202612160500gabcdef0"), "0.1.1+202612160500gabcdef0");
         assert_eq!(version("0.1.9", "x"), "0.1.9+x");
         assert_eq!(version("1", "x"), "1+x");
         // Oldest first: each is newer than all before it.
@@ -314,8 +314,8 @@ pub(crate) mod tests {
             "0.1.1~20261217000000g123",
             "0.1.1~20261218000000g0",
             "0.1.1",
-            "0.1.1+20261216050000gabcdef012345",
-            "0.1.1+20261219000000g000000000000",
+            "0.1.1+202612160500gabcdef0",
+            "0.1.1+202612190000g0000000",
             "0.1.2",
         ];
         for (i, a) in order.iter().enumerate() {

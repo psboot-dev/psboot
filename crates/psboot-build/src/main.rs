@@ -584,7 +584,7 @@ const SBAT: &str = "sbat,1,SBAT Version,sbat,1,https://github.com/rhboot/shim/bl
 uki,1,UKI,uki,1,https://uapi-group.org/specifications/specs/unified_kernel_image/
 ";
 
-/// The UKI's version of a build: `<commit's UTC time, YYYYMMDDhhmmss>g<commit>` (build/psboot.sh).
+/// The UKI's version of a build: `<commit's UTC time, YYYYMMDDhhmm>g<commit>` (build/psboot.sh).
 fn version(build: &str) -> Option<String> {
     Some(build).filter(|b| !b.is_empty()).map(|b| psboot_core::uki::version(env!("CARGO_PKG_VERSION"), b))
 }
