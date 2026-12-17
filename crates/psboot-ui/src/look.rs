@@ -605,7 +605,7 @@ fn layout(width: f32, icon: f32, n: usize, top: f32, bottom: f32, sel: usize) ->
 
 /// `text` in rows no wider than `max`, `most` of them, broken between words (inside one wider than a row); … at
 /// the end of the last when there is more.
-fn words(f: &mut Fonts, bold: bool, size: f32, text: &str, max: f32, most: usize) -> Vec<String> {
+pub(crate) fn words(f: &mut Fonts, bold: bool, size: f32, text: &str, max: f32, most: usize) -> Vec<String> {
     let mut rows = vec![];
     for l in text.lines() {
         let mut row = String::new();

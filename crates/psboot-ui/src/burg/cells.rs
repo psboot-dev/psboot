@@ -103,6 +103,12 @@ impl Cells {
         (x < self.w).then(|| self.cells.get(y * self.w + x).copied()).flatten()
     }
 
+    /// Whether row `y` is the same in `other`, a screen of the same size.
+    pub fn same_row(&self, other: &Cells, y: usize) -> bool {
+        let r = y * self.w..(y + 1) * self.w;
+        self.w == other.w && self.cells.get(r.clone()) == other.cells.get(r)
+    }
+
     /// The cell at (x, y), when it is inside `clip`: `ch` in it (`None` keeps its own) in the colours of `p`.
     pub fn put(&mut self, x: i32, y: i32, ch: Option<char>, p: Pair, clip: Rect) -> bool {
         let r = clip.intersect(self.all());

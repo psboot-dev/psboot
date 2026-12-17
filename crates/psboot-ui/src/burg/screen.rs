@@ -3,7 +3,7 @@
 //! alone between the seconds.
 use super::dialog::{Ask, Dialog, ROWS_MAX, build, wrap};
 use super::draw::Typed;
-use super::draw::{Draw, Images, Pics, pf2_size, px, scale, shown};
+use super::draw::{Draw, Images, Pics, Px, pf2_size, px, scale, shown};
 use super::keys::{Action, KeyName, bindings};
 use super::layout::layout_over;
 use super::layout::{self, Env};
@@ -11,7 +11,7 @@ use super::menu::{Entry, Menu, choose_class, select_path, set_position};
 use super::pf2::{self, Faces};
 use super::theme_files;
 use super::tree::{self, Node};
-use super::value::{Bitmap, Sheet, color, font, int, pick};
+use super::value::{Bitmap, Kind, Sheet, color, font, int, pick};
 use crate::bind;
 use crate::gfx::{Area, Canvas, Fonts, Rect};
 use crate::look::{self, BarPlace, Cache, Layout};
@@ -205,6 +205,8 @@ struct Under {
     px: Rc<Vec<u32>>,
     /// The picked item's box in theme pixels, and its parent's own `popup` and `direction`.
     at: Option<(layout::Rect, Option<String>, Option<String>)>,
+    /// Where the theme drew something, in screen pixels.
+    taken: Rc<Vec<Px>>,
 }
 
 thread_local! {
@@ -267,6 +269,41 @@ fn draw_under(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, b: &L
         done: 0.0,
     };
     d.tree(&screen.screen, &mut vec![], &[], true);
+}
+
+/// Adds to `out` the boxes, in screen pixels at scale `s`, where the laid tree from `n` draws something: its texts,
+/// pictures, progress bars, and panels with a background, border or frame.
+fn taken(n: &Node, sheet: Sheet, s: f32, out: &mut Vec<Px>) {
+    let l = &n.laid;
+    if !l.visible {
+        return;
+    }
+    let draws = match l.kind {
+        Some(Kind::Text) => !sheet.text(n).trim().is_empty(),
+        Some(Kind::Image | Kind::Progressbar | Kind::CircularProgress) => true,
+        Some(Kind::Panel) => {
+            sheet.get(n, "background").is_some() || l.frame != Default::default() || l.border != Default::default()
+        }
+        _ => false,
+    };
+    let at = px(l.outer.intersect(l.clip), s);
+    if draws && !at.empty() {
+        out.push(at);
+    }
+    for c in &n.children {
+        taken(c, sheet, s, out);
+    }
+}
+
+/// The top nearest to `want` of a box `w`×`h` at `x`, in steps of `step` down and up, that meets none of `taken`
+/// and lies between 0 and `bottom`.
+fn free_top(taken: &[Px], x: i64, w: i64, h: i64, want: i64, step: i64, bottom: i64) -> Option<i64> {
+    let fits = |y: i64| {
+        let b = Px { x0: x, y0: y, x1: x + w, y1: y + h };
+        y >= 0 && y + h <= bottom && taken.iter().all(|t| t.and(b).empty())
+    };
+    let step = step.max(1);
+    (0..=bottom / step).flat_map(|k| [want + k * step, want - k * step]).find(|&y| fits(y))
 }
 
 /// The baseline of a title over a theme's laid `screen`: under the lowest of the strips across its top, else where
@@ -350,7 +387,8 @@ pub(crate) fn frame(
     if let Some(p) = &focus {
         menu.select_node(p);
     }
-    let opened = base.as_ref().and(under(0, b, c)).and_then(|u| u.at);
+    let kept_under = base.as_ref().and(under(0, b, c));
+    let opened = kept_under.as_ref().and_then(|u| u.at.clone());
     let buttons = with_env(f, &cache.burg, b, |env| {
         match &base {
             Some(base) => {
@@ -430,16 +468,62 @@ pub(crate) fn frame(
             );
         }
     }
+    // Where the theme draws: what it drew under a popup, and this tree.
+    let mut busy: Vec<Px> = match (&base, &kept_under) {
+        (Some(_), Some(u)) => u.taken.to_vec(),
+        (Some(base), None) => {
+            let mut v = vec![];
+            taken(&base.screen, sheet, s, &mut v);
+            v
+        }
+        (None, _) => vec![],
+    };
+    taken(&menu.screen, sheet, s, &mut busy);
+    busy.extend(rects.iter().map(|r| px(r.1, s)).filter(|p| !p.empty()));
+    let drawn_by_theme = busy.clone();
+    // psboot's title and notes go where the theme leaves room, as near as can be to where psboot's own look has
+    // them; a title with no room is left out, notes with none stay in their corner.
     let gs = c.scale();
     let (cw, mid) = (c.w as f32, c.w as f32 / 2.0);
+    let pad = (8.0 * gs) as i64;
+    let grow = |p: Px| Px { x0: p.x0 - pad, y0: p.y0 - pad, x1: p.x1 + pad, y1: p.y1 + pad };
+    let step = (8.0 * gs) as i64;
     if back {
         let y = heading(base.as_ref().map_or(&menu.screen, |m| &m.screen), s, gs);
-        look::centred(c, f, true, look::TITLE * gs, mid, y, 44.0 * gs, t.text, title, cw * 0.6, 2);
+        let (size, line) = (look::TITLE * gs, 44.0 * gs);
+        let rows = look::words(f, true, size, title, cw * 0.6, 2);
+        let tw = rows.iter().map(|r| f.width(true, size, r)).fold(0.0f32, f32::max).ceil() as i64;
+        let (ascent, height) = f.line(true, size);
+        let th = (height + line * rows.len().saturating_sub(1) as f32).ceil() as i64;
+        let x = (mid - tw as f32 / 2.0) as i64;
+        let want = (y - ascent) as i64;
+        if let Some(top) =
+            free_top(&busy.iter().map(|&p| grow(p)).collect::<Vec<_>>(), x, tw, th, want, step, c.h as i64)
+        {
+            look::centred(c, f, true, size, mid, top as f32 + ascent, line, t.text, title, cw * 0.6, 2);
+            busy.push(Px { x0: x, y0: top, x1: x + tw, y1: top + th });
+        }
     }
-    for (i, n) in notes.iter().enumerate() {
-        let n = f.fit(false, 22.0 * gs, n, cw * 0.45);
-        let nw = f.width(false, 22.0 * gs, &n);
-        f.text(c, false, 22.0 * gs, cw - 48.0 * gs - nw, (52.0 + 32.0 * i as f32) * gs, t.text, &n);
+    if !notes.is_empty() {
+        let size = 22.0 * gs;
+        let fitted: Vec<(String, f32)> = notes
+            .iter()
+            .map(|n| {
+                let n = f.fit(false, size, n, cw * 0.45);
+                let nw = f.width(false, size, &n);
+                (n, nw)
+            })
+            .collect();
+        let widest = fitted.iter().map(|n| n.1).fold(0.0f32, f32::max).ceil() as i64;
+        let (ascent, height) = f.line(false, size);
+        let bh = (height + 32.0 * gs * (notes.len() - 1) as f32).ceil() as i64;
+        let right = cw - 48.0 * gs;
+        let want = (52.0 * gs - ascent) as i64;
+        let grown: Vec<Px> = busy.iter().map(|&p| grow(p)).collect();
+        let top = free_top(&grown, right as i64 - widest, widest, bh, want, step, c.h as i64).unwrap_or(want);
+        for (i, (n, nw)) in fitted.iter().enumerate() {
+            f.text(c, false, size, right - nw, top as f32 + ascent + 32.0 * gs * i as f32, t.text, n);
+        }
     }
     let bar: Option<BarPlace> = bar.map(|b| look::bar(c, f, t, Some(title), b, 80.0 * gs));
 
@@ -475,8 +559,13 @@ pub(crate) fn frame(
         let raw = |k: &str| parent.prop(k).map(String::from);
         Some((menu.screen.at(&it.path)?.laid.outer, raw("popup"), raw("direction")))
     });
-    let kept =
-        Under { theme: (b.themes_root.clone(), b.name.clone()), size: (c.w, c.h), px: Rc::new(c.px.clone()), at };
+    let kept = Under {
+        theme: (b.themes_root.clone(), b.name.clone()),
+        size: (c.w, c.h),
+        px: Rc::new(c.px.clone()),
+        at,
+        taken: Rc::new(drawn_by_theme),
+    };
     UNDER.with(|u| {
         let mut u = u.borrow_mut();
         if keys & bind::BACK == 0 {
@@ -682,4 +771,33 @@ pub(crate) fn next_class(b: &Loaded, items: &[Item], from: usize, class: Option<
     let want = class.map(String::from).or_else(|| of(from))?;
     let n = items.len();
     (1..=n).map(|k| (from + k) % n).find(|&i| of(i).as_deref() == Some(want.as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::burg::layout::tests::laid;
+
+    #[test]
+    fn the_theme_takes_what_it_draws_and_psboot_text_goes_beside_it() {
+        // A container that draws nothing, a heading, a panel with a background and one with a border.
+        let (root, s) = laid(
+            "screen { panel { direction = left_to_right text { text = ab }
+                        panel { width = 2/1 height = 3/1 background = \",,red,#0\" }
+                        panel { width = 1/1 height = 1/1 } panel { border_size = 1/1 } } }",
+            100,
+            100,
+        );
+        let mut v = vec![];
+        taken(&s, Sheet::new(&root), 2.0, &mut v);
+        let r = |x0, y0, x1, y1| Px { x0, y0, x1, y1 };
+        assert_eq!(v, [r(0, 0, 32, 32), r(32, 0, 36, 32), r(38, 0, 42, 32)]);
+        // Nearest below first, then above; none where nothing fits.
+        let busy = [r(0, 10, 100, 20), r(0, 30, 100, 40)];
+        assert_eq!(free_top(&busy, 0, 10, 5, 12, 2, 100), Some(20));
+        assert_eq!(free_top(&busy, 0, 10, 5, 34, 2, 100), Some(40));
+        assert_eq!(free_top(&busy, 0, 10, 5, 22, 2, 100), Some(22));
+        assert_eq!(free_top(&busy, 0, 10, 5, 34, 2, 44), Some(24));
+        assert_eq!(free_top(&busy, 0, 10, 15, 12, 2, 40), None);
+    }
 }

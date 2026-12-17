@@ -173,6 +173,25 @@ fn centred(c: &mut Cells, y: usize, s: &str, p: Pair) {
     c.text(((c.w - n) / 2) as i32, y as i32, &s.chars().take(n).collect::<String>(), p, all);
 }
 
+/// The rows the theme leaves as its screen's background, for psboot's own text; a row is taken once given.
+struct Rows(Vec<bool>);
+
+impl Rows {
+    /// The rows of `c` that are as `plain`, the screen's background alone, shows them.
+    fn free(c: &Cells, plain: &Cells) -> Rows {
+        Rows((0..c.h).map(|y| c.same_row(plain, y)).collect())
+    }
+
+    /// The free row nearest to `want`, looking down first, taken.
+    fn take(&mut self, want: usize) -> Option<usize> {
+        let n = self.0.len();
+        let y =
+            (0..n).flat_map(|k| [want.checked_add(k), want.checked_sub(k)]).flatten().find(|&y| y < n && self.0[y])?;
+        self.0[y] = false;
+        Some(y)
+    }
+}
+
 /// The boot menu in the theme `b` on a terminal `rows` by `cols`, and whether an item's text shows; `None` when the
 /// theme makes no menu. `scroll` is the list's scroll for so many items, kept between frames. Like
 /// [`crate::out`]'s text menu: `left` is the countdown's seconds and how much of it is left, `keys` [`bind::MENU`]'s
@@ -230,24 +249,40 @@ pub(crate) fn screen(
         }
     }
     let titled = p.titled;
+    let mut plain = Cells::new(w, h);
+    Paint { c: &mut plain, sheet, done, items: &[], titled: false }.node(&menu.screen, &[]);
+    let mut rows = Rows::free(&c, &plain);
 
-    // psboot's own: the title of a menu to go back from, a bar, the notes, the countdown's seconds.
+    // psboot's own, each on a row the theme leaves free, as near as can be to where psboot's own text menu has it,
+    // else left out: the title of a menu to go back from, a bar, the notes, the countdown's seconds where the theme
+    // shows no countdown of its own.
     let ink = Pair { fg: Some(b.text.map_or(FG, nearest)), bg: None };
     let all = c.all();
-    if keys & bind::BACK != 0 || bar.is_some() {
-        centred(&mut c, 1, title, ink);
+    if (keys & bind::BACK != 0 || bar.is_some())
+        && let Some(y) = rows.take(1)
+    {
+        centred(&mut c, y, title, ink);
     }
     if let Some(b) = bar {
-        c.text(2, 2, &b.bar.step, ink, all);
-        c.text(2, 3, &crate::out::text_bar(b, w.saturating_sub(4)), ink, all);
+        if let Some(y) = rows.take(2) {
+            c.text(2, y as i32, &b.bar.step, ink, all);
+        }
+        if let Some(y) = rows.take(3) {
+            c.text(2, y as i32, &crate::out::text_bar(b, w.saturating_sub(4)), ink, all);
+        }
     }
     for (i, n) in notes.iter().enumerate() {
         let n: String = n.chars().take(w * 45 / 100).collect();
-        c.text(w.saturating_sub(1 + n.chars().count()) as i32, i as i32, &n, ink, all);
+        if let Some(y) = rows.take(i) {
+            c.text(w.saturating_sub(1 + n.chars().count()) as i32, y as i32, &n, ink, all);
+        }
     }
-    if let Some((s, _)) = left {
+    let own = timeout.iter().any(|t| menu.screen.at(t).is_some_and(|n| n.laid.visible));
+    if let Some((s, _)) = left.filter(|_| !own)
+        && let Some(y) = rows.take(notes.len())
+    {
         let s = format!("Booting the highlighted entry in {s} s.");
-        c.text(w.saturating_sub(1 + s.len()) as i32, notes.len() as i32, &s, ink, all);
+        c.text(w.saturating_sub(1 + s.len()) as i32, y as i32, &s, ink, all);
     }
     Some((c, titled))
 }
@@ -346,8 +381,8 @@ pub(crate) mod tests {
 
     /// The fixture at 80 by 25, the first entry picked, 40% of the countdown gone.
     const AT_80X25: &str = r#"
-  CHOOSE A SYSTEM                                  Network: eth0: 192.168.7.20
-                                         Booting the highlighted entry in 5 s.
+  CHOOSE A SYSTEM
+                                                   Network: eth0: 192.168.7.20
 
 
 
@@ -375,8 +410,8 @@ pub(crate) mod tests {
 
     /// At 132 by 43, the third picked.
     const AT_132X43: &str = r#"
-  CHOOSE A SYSTEM                                                                                      Network: eth0: 192.168.7.20
-                                                                                             Booting the highlighted entry in 5 s.
+  CHOOSE A SYSTEM
+                                                                                                       Network: eth0: 192.168.7.20
 
 
 
@@ -463,9 +498,10 @@ pub(crate) mod tests {
         assert_eq!(at(col(&c, 19, "*"), 19), Cell { ch: '*', fg: 11, bg: 1 });
         assert_eq!(at(col(&c, 20, "#"), 20), Cell { ch: '#', fg: 10, bg: 1 });
         assert_eq!(at(col(&c, 20, "."), 20), Cell { ch: '.', fg: 8, bg: 1 });
-        // psboot's notes and seconds in the theme's text colour.
-        assert_eq!(at(col(&c, 0, "Network"), 0), Cell { ch: 'N', fg: 15, bg: 3 });
-        assert_eq!(at(col(&c, 1, "Booting"), 1).fg, 15);
+        // psboot's notes in the theme's text colour, on the first row the theme leaves free; no seconds beside the
+        // theme's own countdown.
+        assert_eq!(at(col(&c, 1, "Network"), 1), Cell { ch: 'N', fg: 15, bg: 1 });
+        assert!(!c.plain().contains("Booting"));
         // The last column is left free.
         assert_eq!(c.w, 79);
     }
@@ -693,6 +729,54 @@ pub(crate) mod tests {
         assert_eq!(painted(t, 0.0).plain(), "\n\n  +\n\n\n");
         assert_eq!(painted(t, 1.0).plain(), "  o\n\no + o\n\n  o\n");
         assert_eq!(painted(t, 0.5).plain(), "  o\n\n  + o\n\n\n");
+    }
+
+    /// A framed list from the top row, as some themes have: psboot's title, notes and seconds go on the rows it
+    /// leaves free, nearest to their own, or are left out; none lands on the frame or a title.
+    #[test]
+    fn psboot_text_takes_free_rows_only() {
+        let (dir, root) = setup(
+            "screen { panel { id = __menu__ top = \",,white/black,#0x2d\" bottom = \",,white/black,#0x2d\" } }
+             template_menuitem { panel { parameters = \"title=text.text\" text { } } }",
+        );
+        let b = Loaded {
+            name: "t".into(),
+            themes_root: dir.to_path_buf(),
+            root,
+            keys: vec![],
+            text: None,
+            back: 0,
+            faces: Default::default(),
+        };
+        let items: Vec<Item> = ["Alpha", "Beta", "Gamma"]
+            .iter()
+            .map(|t| Item {
+                title: t.to_string(),
+                look: Look { ids: vec!["x".into()], ..Default::default() },
+                ..Default::default()
+            })
+            .collect();
+        let notes = ["Note".to_string()];
+        let keys = bind::COMMANDS | bind::BACK;
+        let draw = |rows: usize| {
+            let (c, _) =
+                screen(&b, (rows, 41), "Title", &items, 0, Some((7, 0.5)), &notes, None, keys, &mut (0, 0)).unwrap();
+            c.plain()
+        };
+        let list = [&"-".repeat(40)[..], "Alpha", "Beta", "Gamma", &"-".repeat(40)];
+        // Room for all three under the list.
+        let all: Vec<String> = draw(8).lines().map(str::to_string).collect();
+        assert_eq!(all[..5].iter().map(|l| l.trim_end()).collect::<Vec<_>>(), list);
+        assert_eq!(all[5].trim(), "Title");
+        assert_eq!(all[6].trim(), "Note");
+        assert_eq!(all[7].trim(), "Booting the highlighted entry in 7 s.");
+        // Room for one: the title; the note and the seconds are left out.
+        let one: Vec<String> = draw(6).lines().map(str::to_string).collect();
+        assert_eq!(one[..5].iter().map(|l| l.trim_end()).collect::<Vec<_>>(), list);
+        assert_eq!(one[5].trim(), "Title");
+        // No room: nothing of psboot's.
+        let none = draw(5);
+        assert_eq!(none.lines().map(str::trim_end).collect::<Vec<_>>(), list);
     }
 
     /// `root` as a theme on terminals of many sizes: no panic, nothing larger than [`SIDE_MAX`].
