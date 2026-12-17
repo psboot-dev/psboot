@@ -222,7 +222,8 @@ template_menuitem {
         assert_eq!(m.items[1].class, None);
         let t = m.timeout_node().unwrap();
         assert_eq!(t.laid.outer, Rect { x: 680, y: 980, w: 560, h: 36 });
-        assert_eq!(t.children[0].laid.outer, Rect { x: 688, y: 988, w: 435, h: 20 });
+        // Its bar's `width = 80%` with no `halign` is stretched across, as BURG's align_x does.
+        assert_eq!(t.children[0].laid.outer, Rect { x: 688, y: 988, w: 544, h: 20 });
         assert_eq!(m.buttons(&env).len(), 1);
         // Picking the fourth item scrolls the row.
         m.select(3);

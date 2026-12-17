@@ -557,8 +557,9 @@ pub(crate) mod tests {
 
     #[test]
     fn a_plain_number_is_cells_and_a_slash_value_its_second_half() {
-        let s =
-            cells_of("screen { space = 1 panel { height = 2 } panel { height = 32/3 width = 50/4 halign = left } }");
+        let s = cells_of(
+            "screen { space = 1 panel { width = 1 height = 2 } panel { height = 32/3 width = 50/4 halign = left } }",
+        );
         assert_eq!(outer(&s, &[0]), r(0, 0, 79, 2));
         assert_eq!(outer(&s, &[1]), r(0, 3, 4, 3));
     }
@@ -671,14 +672,17 @@ pub(crate) mod tests {
 
     #[test]
     fn progress_bars_as_characters() {
-        let c = painted("screen { progressbar { width = 10 height = 1 color = \"light-green:dark-gray\" } }", 0.3);
+        let c = painted(
+            "screen { progressbar { width = 10 height = 1 halign = left color = \"light-green:dark-gray\" } }",
+            0.3,
+        );
         assert_eq!(c.plain().lines().next(), Some("###"));
         assert_eq!(c.get(0, 0), Some(Cell { ch: '#', fg: 10, bg: 10 }));
         assert_eq!(c.get(5, 0), Some(Cell { ch: ' ', fg: FG, bg: 8 }));
-        let t = "screen { progressbar { width = 10 height = 1 image = \"$$/f.png,,,#0x3d:$$/b.png,,,#0x2d\" } }";
+        let t = "screen { progressbar { width = 10 height = 1 halign = left image = \"$$/f.png,,,#0x3d:$$/b.png,,,#0x2d\" } }";
         assert_eq!(painted(t, 0.5).plain().lines().next(), Some("=====-----"));
         // Pictures without fills: nothing.
-        let t = "screen { progressbar { width = 10 height = 1 image = \"$$/f.png:$$/b.png\" } }";
+        let t = "screen { progressbar { width = 10 height = 1 halign = left image = \"$$/f.png:$$/b.png\" } }";
         assert_eq!(painted(t, 0.5).plain(), "\n\n\n\n\n");
     }
 

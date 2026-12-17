@@ -272,6 +272,8 @@ fn natural(node: &mut Node, env: &Env, screen: (i32, i32), depth: usize) {
         n += 1;
     }
     let (cw, ch) = if dir.horizontal() { (main, cross) } else { (cross, main) };
+    // As BURG: the children's size is no larger than the screen.
+    let (cw, ch) = (cw.min(screen.0), ch.min(screen.1));
     let (ow, oh) = own_size(env, node, kind);
     let mut l = Laid { kind: Some(kind), ..Laid::default() };
     match kind {
@@ -402,84 +404,112 @@ fn place_children(node: &mut Node, env: &Env, depth: usize) {
         at.push((ax, ay));
     }
     let main_of = |c: &Node| if horiz { c.laid.w } else { c.laid.h };
+    // As BURG: a child flows when it has a size and no attachment; one attached on one axis only is aligned on the
+    // other axis alone.
     let flows: Vec<bool> = (node.children.iter().zip(&at))
-        .map(|(c, (ax, ay))| c.laid.kind.is_some() && !(ax.fixed() && ay.fixed()) && main_of(c) > 0)
+        .map(|(c, (ax, ay))| c.laid.kind.is_some() && c.laid.w > 0 && c.laid.h > 0 && !ax.fixed() && !ay.fixed())
         .collect();
 
-    let extend = |c: &Node| s.get(c, "extend").map_or(0, int).clamp(0, 1 << 20);
+    let extends = |c: &Node| s.get(c, "extend").is_some();
     let mut content = 0i32;
-    let mut total_ext = 0i64;
+    let mut count = 0i32;
     for (n, (c, _)) in node.children.iter().zip(&flows).filter(|f| *f.1).enumerate() {
         if n > 0 {
             content = content.saturating_add(space);
         }
         content = content.saturating_add(main_of(c));
-        total_ext += extend(c);
+        count += i32::from(extends(c));
     }
-    let spare = inner_main.saturating_sub(content);
-    if spare > 0 && total_ext > 0 {
-        for (c, _) in node.children.iter_mut().zip(&flows).filter(|f| *f.1) {
-            let add = (i64::from(spare) * extend(c) / total_ext) as i32;
-            if horiz {
-                c.laid.w = c.laid.w.saturating_add(add);
-            } else {
-                c.laid.h = c.laid.h.saturating_add(add);
-            }
-        }
-    }
-
-    // As BURG: a reverse flow starts at the content's size, not the inner size, unless a child extends.
-    let mut cursor = match (dir.reverse(), total_ext > 0) {
+    let mut extra = inner_main.saturating_sub(content);
+    // As BURG: a reverse flow starts at the content's size, not the inner size, unless a child extends into spare
+    // space.
+    let mut cursor = match (dir.reverse(), extra > 0 && count > 0) {
         (false, _) => 0,
         (true, true) => inner_main,
         (true, false) => content,
     };
-    let align_key = if horiz { "valign" } else { "halign" };
+    // As BURG: every extending child gets the same share of the spare space, whatever its `extend` value.
+    extra = extra.max(0);
+    if count > 1 {
+        extra /= count;
+    }
     for ((c, &flow), &(ax, ay)) in node.children.iter_mut().zip(&flows).zip(&at) {
         if c.laid.kind.is_none() {
             place(c, env, inner.x, inner.y, false, clip, depth + 1);
             continue;
         }
-        let (am, ac) = if horiz { (ax, ay) } else { (ay, ax) };
-        let (mut m, mut x) = (0i32, 0i32);
+        let halign = Align::read(s.get(c, "halign"), ["left", "center", "right"]);
+        let valign = Align::read(s.get(c, "valign"), ["top", "center", "bottom"]);
+        let mut x = if ax.fixed() { ax.pos(iw, c.laid.w) } else { 0 };
+        let mut y = if ay.fixed() { ay.pos(ih, c.laid.h) } else { 0 };
+        let sized = c.laid.w > 0 && c.laid.h > 0;
         if flow {
-            let len = main_of(c);
-            if dir.reverse() {
-                cursor = cursor.saturating_sub(len);
-                m = cursor;
+            let (main_align, cross_align) = if horiz { (halign, valign) } else { (valign, halign) };
+            let (mut len, mut cross) = if horiz { (c.laid.w, c.laid.h) } else { (c.laid.h, c.laid.w) };
+            let slot = if extends(c) { len.saturating_add(extra) } else { len };
+            let mut m = if dir.reverse() {
+                cursor = cursor.saturating_sub(slot);
+                let m = cursor;
                 cursor = cursor.saturating_sub(space);
+                m
             } else {
-                m = cursor;
-                cursor = cursor.saturating_add(len).saturating_add(space);
-            }
-            if !am.fixed() {
-                m = m.saturating_add(scroll);
-            }
-            let fixed_cross = if horiz { c.laid.fixed_h } else { c.laid.fixed_w };
-            let cross = if horiz { c.laid.h } else { c.laid.w };
-            x = match s.get(c, align_key) {
-                Some("left" | "top") => 0,
-                Some("center") => inner_cross.saturating_sub(cross) / 2,
-                Some("right" | "bottom") => inner_cross.saturating_sub(cross),
-                _ if !fixed_cross && !ac.fixed() => {
-                    if horiz {
-                        c.laid.h = inner_cross;
-                    } else {
-                        c.laid.w = inner_cross;
-                    }
-                    0
-                }
-                _ => 0,
+                let m = cursor;
+                cursor = cursor.saturating_add(slot).saturating_add(space);
+                m
             };
+            m = m.saturating_add(scroll);
+            let mut x2 = 0i32;
+            if extends(c) {
+                main_align.apply(&mut m, &mut len, slot);
+            }
+            cross_align.apply(&mut x2, &mut cross, inner_cross);
+            if horiz {
+                (x, y, c.laid.w, c.laid.h) = (m, x2, len, cross);
+            } else {
+                (x, y, c.laid.w, c.laid.h) = (x2, m, cross, len);
+            }
+        } else if sized && ax.fixed() != ay.fixed() {
+            if ax.fixed() {
+                valign.apply(&mut y, &mut c.laid.h, ih);
+            } else {
+                halign.apply(&mut x, &mut c.laid.w, iw);
+            }
         }
-        if am.fixed() {
-            m = am.pos(inner_main, main_of(c));
+        place(c, env, inner.x.saturating_add(x), inner.y.saturating_add(y), shown, clip, depth + 1);
+    }
+}
+
+/// `halign` or `valign` as `adjust_layout` reads them: anything but the three words stretches.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Align {
+    Start,
+    Center,
+    End,
+    Extend,
+}
+
+impl Align {
+    fn read(v: Option<&str>, words: [&str; 3]) -> Align {
+        match v {
+            Some(v) if v == words[0] => Align::Start,
+            Some(v) if v == words[1] => Align::Center,
+            Some(v) if v == words[2] => Align::End,
+            _ => Align::Extend,
         }
-        if ac.fixed() {
-            x = ac.pos(inner_cross, if horiz { c.laid.h } else { c.laid.w });
+    }
+
+    /// `align_x`/`align_y`: places or stretches a length at `pos` in `room`; nothing when it does not fit.
+    fn apply(self, pos: &mut i32, len: &mut i32, room: i32) {
+        let delta = room.saturating_sub(*len);
+        if delta <= 0 {
+            return;
         }
-        let (rx, ry) = if horiz { (m, x) } else { (x, m) };
-        place(c, env, inner.x.saturating_add(rx), inner.y.saturating_add(ry), shown, clip, depth + 1);
+        match self {
+            Align::Extend => *len = len.saturating_add(delta),
+            Align::Center => *pos = pos.saturating_add(delta >> 1),
+            Align::End => *pos = pos.saturating_add(delta),
+            Align::Start => {}
+        }
     }
 }
 
@@ -622,14 +652,17 @@ pub(crate) mod tests {
 
     #[test]
     fn children_flow_top_to_bottom_with_space_and_stretch_across() {
-        let (_, s) = laid("screen { space = 1 panel { height = 2 } panel { height = 3 } }", 100, 200);
+        let (_, s) =
+            laid("screen { space = 1 panel { width = 1/1 height = 2 } panel { width = 1/1 height = 3 } }", 100, 200);
         assert_eq!(at(&s, &[0]).outer, r(0, 0, 100, 32));
         assert_eq!(at(&s, &[1]).outer, r(0, 40, 100, 48));
     }
 
     #[test]
     fn left_to_right_flows_along_x() {
-        let (_, s) = laid("screen { direction = left_to_right panel { width = 2 } panel { width = 3 } }", 100, 50);
+        let t =
+            "screen { direction = left_to_right panel { width = 2 height = 1/1 } panel { width = 3 height = 1/1 } }";
+        let (_, s) = laid(t, 100, 50);
         assert_eq!(at(&s, &[0]).outer, r(0, 0, 16, 50));
         assert_eq!(at(&s, &[1]).outer, r(16, 0, 24, 50));
     }
@@ -637,13 +670,13 @@ pub(crate) mod tests {
     #[test]
     fn reverse_flows_start_at_the_content_size() {
         let t = "screen { panel { height = 200 direction = bottom_to_top
-                   panel { height = 1 } panel { height = 2 } } }";
+                   panel { width = 1/1 height = 1 } panel { width = 1/1 height = 2 } } }";
         let (_, s) = laid(t, 100, 400);
         // As BURG: the block of content (48 px) sits at the top, its first child at the bottom of it.
         assert_eq!(at(&s, &[0, 0]).outer, r(0, 32, 100, 16));
         assert_eq!(at(&s, &[0, 1]).outer, r(0, 0, 100, 32));
         let t = "screen { panel { width = 100/1 height = 100/1 direction = right_to_left
-                   panel { width = 1 } panel { width = 2 } } }";
+                   panel { width = 1 height = 1/1 } panel { width = 2 height = 1/1 } } }";
         let (_, s) = laid(t, 400, 100);
         assert_eq!(at(&s, &[0, 0]).outer, r(16, 0, 8, 100));
         assert_eq!(at(&s, &[0, 1]).outer, r(0, 0, 16, 100));
@@ -652,46 +685,76 @@ pub(crate) mod tests {
     #[test]
     fn reverse_flows_start_at_the_inner_size_with_an_extend_child() {
         let t = "screen { panel { height = 200/1 direction = bottom_to_top
-                   panel { height = 1 } panel { height = 2 extend = 1 } } }";
+                   panel { width = 1/1 height = 1 } panel { width = 1/1 height = 2 extend = 1 } } }";
         let (_, s) = laid(t, 100, 400);
         assert_eq!(at(&s, &[0, 0]).outer, r(0, 184, 100, 16));
         assert_eq!(at(&s, &[0, 1]).outer, r(0, 0, 100, 184));
     }
 
     #[test]
-    fn extend_shares_the_spare_space_by_integer_division() {
-        let t = "screen { direction = left_to_right
-                   panel { width = 10/1 extend = 1 } panel { width = 10/1 extend = 2 } panel { width = 10/1 } }";
+    fn extend_shares_the_spare_space_equally_by_integer_division() {
+        let t = "screen { direction = left_to_right panel { width = 10/1 height = 1/1 extend = 1 }
+                   panel { width = 10/1 height = 1/1 extend = 2 } panel { width = 10/1 height = 1/1 } }";
         let (_, s) = laid(t, 101, 10);
-        // 71 spare: 23 and 47, one pixel left over.
-        assert_eq!(at(&s, &[0]).outer, r(0, 0, 33, 10));
-        assert_eq!(at(&s, &[1]).outer, r(33, 0, 57, 10));
+        // 71 spare: 35 each whatever the value, one pixel left over.
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 45, 10));
+        assert_eq!(at(&s, &[1]).outer, r(45, 0, 45, 10));
         assert_eq!(at(&s, &[2]).outer, r(90, 0, 10, 10));
+        // `extend = 0` extends too.
+        let t = "screen { direction = left_to_right panel { width = 10/1 height = 1/1 extend = 0 } }";
+        assert_eq!(at(&laid(t, 101, 10).1, &[0]).outer, r(0, 0, 101, 10));
     }
 
     #[test]
     fn halign_and_valign_stop_the_stretch() {
         let t = "screen { panel { width = 10/1 height = 1/1 halign = center }
-                   panel { width = 10/1 height = 1/1 halign = right } panel { height = 1/1 halign = left }
-                   panel { height = 1/1 } }";
+                   panel { width = 10/1 height = 1/1 halign = right } panel { width = 10/1 height = 1/1 halign = left }
+                   panel { width = 1/1 height = 1/1 } panel { width = 1/1 height = 1/1 halign = top } }";
         let (_, s) = laid(t, 100, 100);
         assert_eq!(at(&s, &[0]).outer, r(45, 0, 10, 1));
         assert_eq!(at(&s, &[1]).outer, r(90, 1, 10, 1));
-        assert_eq!(at(&s, &[2]).outer.w, 0);
+        assert_eq!(at(&s, &[2]).outer, r(0, 2, 10, 1));
         assert_eq!(at(&s, &[3]).outer, r(0, 3, 100, 1));
-        let (_, s) = laid("screen { direction = left_to_right panel { width = 1/1 valign = bottom } }", 10, 10);
-        assert_eq!(at(&s, &[0]).outer, r(0, 10, 1, 0));
+        // halign reads left, center and right only; anything else stretches.
+        assert_eq!(at(&s, &[4]).outer, r(0, 4, 100, 1));
+        let t = "screen { direction = left_to_right panel { width = 1/1 height = 1/1 valign = bottom } }";
+        assert_eq!(at(&laid(t, 10, 10).1, &[0]).outer, r(0, 9, 1, 1));
     }
 
     #[test]
-    fn a_fixed_cross_size_is_not_stretched() {
+    fn a_fixed_cross_size_is_stretched_too() {
         let (_, s) = laid("screen { panel { width = 5/1 height = 1/1 } }", 100, 100);
-        assert_eq!(at(&s, &[0]).outer, r(0, 0, 5, 1));
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 100, 1));
+    }
+
+    #[test]
+    fn a_child_without_a_size_on_either_axis_is_not_stretched() {
+        let (_, s) = laid("screen { panel { height = 1/1 } panel { width = 1/1 height = 1/1 } }", 100, 100);
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 0, 1));
+        assert_eq!(at(&s, &[1]).outer, r(0, 0, 100, 1));
+    }
+
+    /// As `adjust_layout`: on the main axis an extending child's `valign` (`halign` in a row) places it in its share
+    /// of the spare space, and stretches it there when not given; a child that does not extend is not moved.
+    #[test]
+    fn an_extending_child_is_aligned_in_its_share_along_the_flow() {
+        let t = "screen { panel { width = 1/1 height = 10/1 extend = 1 valign = center }
+                   panel { width = 1/1 height = 10/1 valign = center } panel { width = 1/1 height = 10/1 extend = 1 } }";
+        let (_, s) = laid(t, 100, 100);
+        // 70 spare, 35 for each extending child.
+        assert_eq!(at(&s, &[0]).outer, r(0, 17, 100, 10));
+        assert_eq!(at(&s, &[1]).outer, r(0, 45, 100, 10));
+        assert_eq!(at(&s, &[2]).outer, r(0, 55, 100, 45));
+        let t = "screen { direction = left_to_right panel { width = 10/1 height = 1/1 extend = 1 halign = right }
+                   panel { width = 10/1 height = 1/1 extend = 1 halign = left valign = top } }";
+        let (_, s) = laid(t, 100, 20);
+        assert_eq!(at(&s, &[0]).outer, r(40, 0, 10, 20));
+        assert_eq!(at(&s, &[1]).outer, r(50, 0, 10, 1));
     }
 
     #[test]
     fn nothing_shrinks_and_content_overflows() {
-        let (_, s) = laid("screen { panel { panel { width = 500/1 height = 1/1 } } }", 100, 100);
+        let (_, s) = laid("screen { panel { panel { width = 500/1 height = 1/1 halign = center } } }", 100, 100);
         assert_eq!(at(&s, &[0]).outer, r(0, 0, 100, 1));
         assert_eq!(at(&s, &[0, 0]).outer, r(0, 0, 500, 1));
     }
@@ -713,7 +776,7 @@ pub(crate) mod tests {
     fn the_last_attach_init_size_reads_wins() {
         let t = "screen { panel { width = 10/1 height = 10/1 attach_left = 5/1 attach_hcenter = 0
                      attach_top = 1/1 attach_vcenter = 3/1 }
-                   panel { width = 10/1 height = 10/1 attach_left = 5/1 attach_right = 7/1 } }";
+                   panel { width = 10/1 height = 10/1 attach_left = 5/1 attach_right = 7/1 valign = top } }";
         let (_, s) = laid(t, 100, 100);
         assert_eq!(at(&s, &[0]).outer, r(45, 48, 10, 10));
         // Left and right together fix the width, and the left edge stays.
@@ -763,16 +826,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_child_fixed_in_the_main_axis_keeps_its_place_in_the_flow() {
-        let t = "screen { panel { height = 1 attach_bottom = 0 } panel { height = 1 } }";
+    fn a_child_fixed_on_one_axis_leaves_the_flow_and_is_aligned_on_the_other() {
+        let t = "screen { panel { width = 1/1 height = 1 attach_bottom = 0 } panel { width = 1/1 height = 1 }
+                   panel { width = 1/1 height = 1/1 attach_left = 3/1 valign = center }
+                   panel { width = 1/1 height = 1/1 attach_right = 0 } }";
         let (_, s) = laid(t, 100, 100);
         assert_eq!(at(&s, &[0]).outer, r(0, 84, 100, 16));
-        assert_eq!(at(&s, &[1]).outer.y, 16);
+        assert_eq!(at(&s, &[1]).outer.y, 0);
+        assert_eq!(at(&s, &[2]).outer, r(3, 49, 1, 1));
+        assert_eq!(at(&s, &[3]).outer, r(99, 0, 1, 100));
     }
 
     #[test]
     fn percent_sizes_resolve_against_the_parent_inner_area() {
-        let (_, s) = laid("screen { margin_size = 5/1 panel { width = 50% height = 100% } }", 210, 110);
+        let (_, s) = laid("screen { margin_size = 5/1 panel { width = 50% height = 100% halign = left } }", 210, 110);
         assert_eq!(at(&s, &[0]).outer, r(5, 5, 100, 100));
     }
 
@@ -821,14 +888,14 @@ pub(crate) mod tests {
 
     #[test]
     fn a_fixed_panel_does_not_add_its_decorations() {
-        let (_, s) = laid("screen { panel { width = 10/1 height = 10/1 padding_size = 1/1 } }", 300, 300);
+        let (_, s) = laid("screen { panel { width = 10/1 height = 10/1 padding_size = 1/1 halign = left } }", 300, 300);
         assert_eq!(at(&s, &[0]).outer, r(0, 0, 10, 10));
         assert_eq!(at(&s, &[0]).inner, r(1, 1, 8, 8));
     }
 
     #[test]
     fn styles_come_from_the_class_sheet() {
-        let t = "class { box { height = 2 } panel { space = 1 } }
+        let t = "class { box { width = 1/1 height = 2 } panel { space = 1 } }
                  screen { panel { class = box } panel { class = box } }";
         let (_, s) = laid(t, 50, 200);
         assert_eq!(at(&s, &[1]).outer, r(0, 32, 50, 32));
@@ -867,7 +934,8 @@ pub(crate) mod tests {
 
     #[test]
     fn scrolling_brings_a_child_inside_the_part_of_a_wide_row_that_shows() {
-        // A centred row of four 30 px boxes is wider than the 60 px box around it, which clips it.
+        // A row of four 30 px boxes is wider than the 60 px box around it, which clips it. As BURG, centring does
+        // not move what is larger than its room.
         let (dir, root) = setup(
             "screen { panel { halign = left width = 60/1 panel { halign = center direction = left_to_right
                image { image = \"$$/30x10-a.png\" } image { image = \"$$/30x10-b.png\" }
@@ -877,17 +945,19 @@ pub(crate) mod tests {
         let env = env(&root, &dir);
         layout(&mut s, &env, 100, 100);
         assert_eq!(at(&s, &[0]).inner, r(0, 0, 60, 10));
-        assert_eq!(at(&s, &[0, 0, 0]).outer.x, -30);
-        assert!(scroll_to(&mut s, &env, &[0, 0, 0]));
         assert_eq!(at(&s, &[0, 0, 0]).outer.x, 0);
+        assert!(!scroll_to(&mut s, &env, &[0, 0, 0]));
         assert!(scroll_to(&mut s, &env, &[0, 0, 3]));
         assert_eq!(at(&s, &[0, 0, 3]).outer.x, 30);
         assert!(!scroll_to(&mut s, &env, &[0, 0, 2]));
+        assert!(scroll_to(&mut s, &env, &[0, 0, 0]));
+        assert_eq!(at(&s, &[0, 0, 0]).outer.x, 0);
     }
 
     #[test]
     fn hidden_nodes_keep_their_place_but_are_not_shown() {
-        let (dir, root) = setup("screen { panel { height = 1 text { } } panel { height = 1 } }");
+        let (dir, root) =
+            setup("screen { panel { width = 1/1 height = 1 text { } } panel { width = 1/1 height = 1 } }");
         let mut s = root.child("screen").unwrap().clone();
         s.children[0].hidden = true;
         let env = env(&root, &dir);
@@ -925,7 +995,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_progress_bar_is_its_bitmaps_size_and_a_circle_its_backgrounds() {
-        let t = "screen { panel { width = 50/1 progressbar { width = 100% image = \"$$/6x18-fg.png:$$/7x4-bg.png\" } }
+        let t = "screen { panel { width = 50/1 halign = left progressbar { width = 100% image = \"$$/6x18-fg.png:$$/7x4-bg.png\" } }
                    panel { halign = left progressbar { image = \"$$/missing.png:$$/7x4-bg.png\" } }
                    panel { halign = left progressbar { color = \"red:blue\" } }
                    panel { halign = left circular_progress { background = \"$$/30x31-b.png\" tick = \"$$/5x5-t.png\" } }
@@ -950,7 +1020,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_mapped_command_makes_a_node_focusable() {
-        let t = "screen { panel { height = 1 command = halt anchor = 1 } panel { height = 1 command = \"set x=1\" }
+        let t = "screen { panel { width = 1/1 height = 1 command = halt anchor = 1 }
+                   panel { width = 1/1 height = 1 command = \"set x=1\" }
                    panel { command = reboot } }";
         let (_, s) = laid(t, 100, 100);
         assert!(at(&s, &[0]).focusable && at(&s, &[0]).anchor);

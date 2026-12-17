@@ -135,7 +135,8 @@ pub fn build(root: &Node, sheet: &Sheet, ask: Ask, rows: &[String]) -> Result<Di
     }
     let mut copy = parent.children[at].clone();
     copy.props.retain(|p| p.0 != "id");
-    let row = |n: &mut Node, t: &str| n.set("text", t);
+    // An empty row is a space: BURG leaves a widget of no width out of the flow.
+    let row = |n: &mut Node, t: &str| n.set("text", if t.is_empty() { " " } else { t });
     row(&mut parent.children[at], rows.first().map_or("", String::as_str));
     for (k, t) in rows.iter().enumerate().skip(1) {
         let mut n = copy.clone();
@@ -242,7 +243,8 @@ mod tests {
         let d = build(&r, &Sheet::new(&r), Ask::Message { answer: true }, &rows(&["a", "", "b"])).unwrap();
         assert_eq!(d.rows, [vec![0], vec![1], vec![2]]);
         let texts: Vec<_> = d.node.children.iter().map(|c| c.prop("text")).collect();
-        assert_eq!(texts, [Some("a"), Some(""), Some("b"), None]);
+        // An empty row is a space, which has a width, so that layout keeps its place.
+        assert_eq!(texts, [Some("a"), Some(" "), Some("b"), None]);
         assert_eq!(d.focus, Some(vec![3]));
         // Upward, the first row is the last child, and ids stay on the first only.
         let r = root("dialog_message { panel { direction = bottom_to_top panel { command = true } text { id = t } } }");
