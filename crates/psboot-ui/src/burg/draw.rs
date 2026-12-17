@@ -3,8 +3,9 @@
 use super::layout::{Laid, Rect};
 use super::pf2::{self, Face, Faces};
 use super::tree::Node;
+use super::value::CELL_H;
 use super::value::{Bitmap, Kind, Scale, Sheet, bitmap_of, color, color_of, font_of, int, pick};
-use crate::gfx::{Area, Canvas, Fonts};
+use crate::gfx::{self, Area, Canvas, Fonts};
 use crate::icons::{self, Sprite};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -22,6 +23,9 @@ const KEPT_MAX: usize = 24 << 20;
 pub const TEXT_MAX: usize = 256;
 /// Tiles narrower or lower than this many pixels are repeated into one larger picture first.
 const TILE_MIN: usize = 64;
+/// The most glyph tiles kept, and the widest or highest one.
+const GLYPHS_KEPT: usize = 256;
+const GLYPH_TILE_MAX: usize = 1024;
 
 /// A theme's scale on a screen `h` pixels high: a 1080-line screen's theme pixels are this many pixels.
 pub fn scale(h: usize) -> f32 {
@@ -61,6 +65,8 @@ pub struct Images {
     kept: usize,
     /// The last picture decoded at its own size.
     last: Option<(PathBuf, Option<Rc<Sprite>>)>,
+    /// Glyph fills' tiles by code point, colour and scale.
+    glyphs: HashMap<(u32, u32, u32), Option<Rc<Sprite>>>,
 }
 
 impl Images {
@@ -113,6 +119,42 @@ fn repeat(s: &Sprite, rx: usize, ry: usize) -> Sprite {
     let (w, h) = (s.w * rx, s.h * ry);
     let px = (0..h).flat_map(|y| (0..w).map(move |x| s.px[(y % s.h) * s.w + x % s.w])).collect();
     Sprite { w, h, px }
+}
+
+/// One cell of a glyph fill: the glyph of `code` in `color` on nothing, scaled by `s`. The cell is the glyph's
+/// advance across and the font's ascent and descent down, as BURG's gfx_region tiles it; from `face` (BURG's
+/// graphics font), else from the built-in font at BURG's cell height. `None` when neither has the character.
+fn glyph_tile(face: Option<&Face>, code: u32, color: u32, s: f32) -> Option<Sprite> {
+    let rgb = color & 0xff_ffff;
+    let side = |v: f32| (v * s).round().clamp(1.0, GLYPH_TILE_MAX as f32) as usize;
+    if let Some(face) = face
+        && let Some(g) = face.glyph(code)
+    {
+        let (w, h) = (side(g.advance.max(1) as f32), side(face.ascent.saturating_add(face.descent).max(1) as f32));
+        let (top, gx) = (face.ascent - g.y - g.h as i32, g.x);
+        let mut px = vec![0; w * h];
+        for (i, p) in px.iter_mut().enumerate() {
+            let (x, y) = (((i % w) as f32 / s) as i32 - gx, ((i / w) as f32 / s) as i32 - top);
+            if x >= 0 && y >= 0 && g.on(x as usize, y as usize) {
+                *p = 0xff00_0000 | rgb;
+            }
+        }
+        return Some(Sprite { w, h, px });
+    }
+    let size = CELL_H as f32 * s;
+    let (m, bits, ascent) = gfx::builtin_glyph(char::from_u32(code)?, size)?;
+    let (w, h) = (side(m.advance_width / s), side(CELL_H as f32));
+    let (gx, gy) = (m.xmin as i64, ascent.round() as i64 - m.height as i64 - m.ymin as i64);
+    let mut px = vec![0; w * h];
+    for (i, &a) in bits.iter().enumerate() {
+        let (x, y) = (gx + (i % m.width.max(1)) as i64, gy + (i / m.width.max(1)) as i64);
+        if a > 0 && (0..w as i64).contains(&x) && (0..h as i64).contains(&y) {
+            let a = a as u32;
+            let ch = |sh: u32| (((rgb >> sh) & 0xff) * a + 127) / 255;
+            px[y as usize * w + x as usize] = a << 24 | ch(16) << 16 | ch(8) << 8 | ch(0);
+        }
+    }
+    Some(Sprite { w, h, px })
 }
 
 /// A box of whole pixels on the screen, edges included at the start and excluded at the end.
@@ -250,11 +292,12 @@ fn blit(c: &mut Canvas, s: &Sprite, x: i64, y: i64, clip: Px) {
     }
 }
 
-/// Pictures and plain boxes on a canvas whose theme pixels are `s` of its pixels.
+/// Pictures and plain boxes on a canvas whose theme pixels are `s` of its pixels; glyph fills from `face`.
 pub struct Pics<'a> {
     pub c: &'a mut Canvas,
     pub images: &'a mut Images,
     pub s: f32,
+    pub face: Option<&'a Face>,
 }
 
 impl Pics<'_> {
@@ -304,15 +347,40 @@ impl Pics<'_> {
         }
     }
 
+    /// The glyph of `code` in `color` tiled over `to` from its top left, inside `clip`; false when no font has it.
+    fn glyphs(&mut self, code: u32, color: u32, to: Px, clip: Px) -> bool {
+        let key = (code, color, self.s.to_bits());
+        if !self.images.glyphs.contains_key(&key) {
+            if self.images.glyphs.len() >= GLYPHS_KEPT {
+                self.images.glyphs.clear();
+            }
+            self.images.glyphs.insert(key, glyph_tile(self.face, code, color, self.s).map(Rc::new));
+        }
+        let Some(t) = self.images.glyphs.get(&key).cloned().flatten() else { return false };
+        let seen = clip.and(to).and(self.canvas());
+        let (w, h) = (t.w as i64, t.h as i64);
+        let first = |from: i64, at: i64, t: i64| from + (at - from).max(0) / t * t;
+        let mut y = first(to.y0, seen.y0, h);
+        while !seen.empty() && y < seen.y1 {
+            let mut x = first(to.x0, seen.x0, w);
+            while x < seen.x1 {
+                blit(self.c, &t, x, y, seen);
+                x += w;
+            }
+            y += h;
+        }
+        true
+    }
+
     /// A bitmap value in the box `to`, inside `clip`: scaled as its scale field says, else its colour where the
     /// file does not load and a fill is given.
     pub fn bitmap(&mut self, b: &Bitmap, to: Px, clip: Px) {
         let clip = clip.and(to);
         let Some((p, n)) = b.path().and_then(|p| Some((p.to_path_buf(), self.images.size(p)?))) else {
-            // A glyph fill is drawn as its colour alone; without a colour it is nothing.
+            // A glyph no font has is drawn as its colour alone; without a colour a glyph fill is nothing.
             match (b.fill, b.color) {
                 (Some(0), c) => self.fill(to, clip, c.unwrap_or(0)),
-                (Some(_), Some(c)) => self.fill(to, clip, c),
+                (Some(code), Some(c)) if !self.glyphs(code, c, to, clip) => self.fill(to, clip, c),
                 _ => {}
             }
             return;
@@ -523,10 +591,10 @@ impl Draw<'_> {
 
 /// The screen's background of a theme on a new canvas `w`×`h`: its `background` bitmap, black where it draws
 /// nothing.
-pub fn background(screen: &Node, sheet: Sheet, themes_root: &Path, w: usize, h: usize) -> Canvas {
+pub fn background(screen: &Node, sheet: Sheet, themes_root: &Path, face: Option<&Face>, w: usize, h: usize) -> Canvas {
     let mut c = Canvas::new(w, h);
     let mut images = Images::default();
-    let mut p = Pics { c: &mut c, images: &mut images, s: scale(h) };
+    let mut p = Pics { c: &mut c, images: &mut images, s: scale(h), face };
     if let Some(b) = bitmap_of(&sheet, screen, "background", Some(0), themes_root) {
         let all = Px::new(0, 0, w as i64, h as i64);
         p.bitmap(&b, all, all);
@@ -572,7 +640,7 @@ mod tests {
     fn drawn(b: &Bitmap, to: Px, s: f32) -> Canvas {
         let (mut c, mut images) = (Canvas::new(40, 40), Images::default());
         let all = Px::new(0, 0, 40, 40);
-        Pics { c: &mut c, images: &mut images, s }.bitmap(b, to, all);
+        Pics { c: &mut c, images: &mut images, s, face: None }.bitmap(b, to, all);
         c
     }
 
@@ -632,12 +700,49 @@ mod tests {
         c.px.fill(7);
         let mut images = Images::default();
         let all = Px::new(0, 0, 40, 40);
-        let mut p = Pics { c: &mut c, images: &mut images, s: 1.0 };
+        let mut p = Pics { c: &mut c, images: &mut images, s: 1.0, face: None };
         p.bitmap(&bitmap(gone, Scale::Stretch, None, Some(0)), to, all);
         p.bitmap(&bitmap(gone, Scale::Stretch, None, Some(0x2588)), Px::new(0, 0, 5, 5), all);
         p.bitmap(&bitmap(gone, Scale::Stretch, Some(1), None), Px::new(30, 30, 5, 5), all);
         assert_eq!(c.px.iter().filter(|&&p| p == 0).count(), 25);
         assert_eq!(c.px.iter().filter(|&&p| p == 7).count(), 1600 - 25);
+    }
+
+    #[test]
+    fn glyph_fills_tile_the_graphics_fonts_glyph() {
+        use crate::burg::pf2::tests::{draft, write};
+        // A 2×2 dot in a cell of 4 across (its advance) and 4 down (ascent 3 + descent 1), one in from the left
+        // and its bottom on the baseline.
+        let font = write("Cells Regular 4", "Cells", false, 4, 3, 1, &[draft(0x2591, &["##", "##"], 1, 0, 4)]);
+        let face = Face::parse(font).unwrap();
+        let gone = Path::new("/nonexistent/psboot/x.png");
+        let fill = |code, s: f32, face: Option<&Face>| {
+            let (mut c, mut images) = (Canvas::new(40, 40), Images::default());
+            let all = Px::new(0, 0, 40, 40);
+            let b = bitmap(gone, Scale::Stretch, Some(0x00ff00), Some(code));
+            Pics { c: &mut c, images: &mut images, s, face }.bitmap(&b, Px::new(2, 2, 10, 6), all);
+            c
+        };
+        let c = fill(0x2591, 1.0, Some(&face));
+        let on: Vec<(usize, usize)> = (0..1600).filter(|&i| c.px[i] != 0).map(|i| (i % 40, i / 40)).collect();
+        let mut want: Vec<(usize, usize)> = [3, 4, 7, 8, 11]
+            .iter()
+            .flat_map(|&x| [3, 4].map(move |y| (x, y)))
+            .chain([3, 4, 7, 8, 11].map(|x| (x, 7)))
+            .collect();
+        want.sort_by_key(|&(x, y)| (y, x));
+        assert_eq!(on, want);
+        assert!(on.iter().all(|&(x, y)| c.px[y * 40 + x] == 0x00ff00));
+        // Twice as large at scale 2, from the same corner: one dot of 4×4 fits in the box.
+        let c = fill(0x2591, 2.0, Some(&face));
+        assert_eq!(lit(&c), Px::new(4, 4, 4, 4));
+        // Without the graphics font, the built-in font's glyph at the cell's height; a character no font has is
+        // its colour.
+        let c = fill('#' as u32, 1.0, None);
+        let lit_px = c.px.iter().filter(|&&p| p != 0).count();
+        assert!(lit_px > 0 && lit_px < 60 && lit(&c).and(Px::new(2, 2, 10, 6)) == lit(&c));
+        let c = fill(0xe000, 1.0, Some(&face));
+        assert_eq!(lit(&c), Px::new(2, 2, 10, 6));
     }
 
     #[test]
@@ -731,7 +836,7 @@ mod tests {
         let (mut c, mut images, mut f) = (Canvas::new(100, 100), Images::default(), Fonts::new());
         let sheet_root = Node::default();
         let mut d = Draw {
-            p: Pics { c: &mut c, images: &mut images, s: 1.0 },
+            p: Pics { c: &mut c, images: &mut images, s: 1.0, face: None },
             f: &mut f,
             faces: &Faces::default(),
             sheet: Sheet::new(&sheet_root),

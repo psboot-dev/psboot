@@ -228,6 +228,18 @@ impl Canvas {
 const REGULAR: &[u8] = include_bytes!("../fonts/Inter-Regular.otf");
 const SEMIBOLD: &[u8] = include_bytes!("../fonts/Inter-SemiBold.otf");
 
+/// The built-in regular font's picture of `c` at `size`, and how far a line rises above its baseline; none where
+/// the font has no such character.
+pub fn builtin_glyph(c: char, size: f32) -> Option<(Metrics, Vec<u8>, f32)> {
+    static FONT: std::sync::OnceLock<Option<Font>> = std::sync::OnceLock::new();
+    let font = FONT.get_or_init(|| Font::from_bytes(REGULAR, FontSettings::default()).ok()).as_ref()?;
+    if font.lookup_glyph_index(c) == 0 {
+        return None;
+    }
+    let (m, px) = font.rasterize(c, size);
+    Some((m, px, font.horizontal_line_metrics(size).map_or(size * 0.8, |l| l.ascent)))
+}
+
 pub struct Fonts {
     fonts: [Font; 2],
     glyphs: HashMap<(bool, char, u32), (Metrics, Vec<u8>)>,
