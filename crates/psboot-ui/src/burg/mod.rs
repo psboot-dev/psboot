@@ -53,6 +53,7 @@ pub mod screen;
 #[cfg(test)]
 mod shots;
 pub mod source;
+pub mod state;
 pub mod text;
 pub mod tga;
 pub mod tree;

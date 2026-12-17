@@ -1,6 +1,7 @@
 //! BURG's theme tree (lib/uitree.c): the tokenizer, the statements, the node methods and `include`, with the
 //! files confined below the themes root.
 use super::layout::Laid;
+use super::state::Run;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -35,6 +36,8 @@ pub struct Node {
     /// How far the flowing children are shifted along the main axis, in theme pixels (`grub_widget_scroll`).
     pub scroll: i32,
     pub laid: Laid,
+    /// psboot's states, `when` and bound part on a native tree's node.
+    pub run: Run,
 }
 
 impl Node {

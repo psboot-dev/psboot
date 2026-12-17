@@ -149,6 +149,19 @@ impl<'a> Sheet<'a> {
         let own = Kind::of(&node.name).map(|_| node.name.as_str());
         named.chain(own).find_map(|c| classes.child(c).and_then(|n| n.prop(key)))
     }
+
+    /// `key` for the node's states: in a native tree `key@<state>` for the first of its states, by precedence,
+    /// that is set ([`super::state`]), else the `normal:selected` half of `key`, which is all BURG has.
+    pub fn get_state<'b>(&'b self, node: &'b Node, key: &str) -> Option<&'b str> {
+        if self.dialect == Dialect::Native {
+            for s in super::state::held(node) {
+                if let Some(v) = self.get(node, &format!("{key}@{s}")) {
+                    return Some(v);
+                }
+            }
+        }
+        self.get(node, key).map(|v| pick(v, node.selected))
+    }
 }
 
 /// The half of `normal:selected` that applies. A missing `:` gives the same value for both. A leading `(device)`
@@ -272,7 +285,7 @@ pub fn color(part: &str) -> Option<u32> {
 
 /// A colour property of `node` for its selection state; `None` when it is not set.
 pub fn color_of(sheet: &Sheet, node: &Node, key: &str) -> Option<u32> {
-    sheet.get(node, key).and_then(|v| sheet.color(pick(v, node.selected)))
+    sheet.get_state(node, key).and_then(|v| sheet.color(v))
 }
 
 /// A colour with its alpha, 0 (none) to 255 (opaque).
@@ -449,7 +462,7 @@ impl Bitmap {
 
 /// A bitmap property of `node` for its selection state.
 pub fn bitmap_of(sheet: &Sheet, node: &Node, key: &str, default_fill: Option<u32>, root: &Path) -> Option<Bitmap> {
-    sheet.get(node, key).map(|v| sheet.bitmap(pick(v, node.selected), default_fill, root))
+    sheet.get_state(node, key).map(|v| sheet.bitmap(v, default_fill, root))
 }
 
 /// A font name mapped to psboot's built-in Inter.
@@ -861,5 +874,33 @@ mod tests {
         assert_eq!(f("Inter"), (false, 16.0));
         assert_eq!(f("Inter 900 99999"), (true, 16.0));
         assert_eq!(f(""), (false, 16.0));
+    }
+
+    #[test]
+    fn a_native_value_follows_the_nodes_states_by_precedence() {
+        use crate::burg::state::{HOVER, OFF};
+        let root = crate::burg::tree::parse_str_in(
+            Path::new("/themes"),
+            "class { text { color = \"#111111\" color@hover = \"#222222\" color@off = \"#333333\" } }
+             screen { text { color@selected = \"#444444\" } }",
+            true,
+        )
+        .0;
+        let sheet = Sheet::of(&root, Dialect::Native);
+        let mut n = root.child("screen").unwrap().children[0].clone();
+        let c = |n: &Node| color_of(&sheet, n, "color");
+        assert_eq!(c(&n), Some(0x111111));
+        n.run.states = HOVER;
+        assert_eq!(c(&n), Some(0x222222));
+        n.selected = true;
+        assert_eq!(c(&n), Some(0x444444));
+        n.run.states |= OFF;
+        assert_eq!(c(&n), Some(0x333333));
+        // BURG has no states: its own `normal:selected` half.
+        let burg = tree("screen { text { color = \"red:blue\" color@hover = green } }");
+        let mut b = burg.child("screen").unwrap().children[0].clone();
+        (b.run.states, b.selected) = (HOVER, true);
+        assert_eq!(color_of(&Sheet::new(&burg), &b, "color"), Some(0x0000aa));
+        assert_eq!(Sheet::new(&burg).get_state(&b, "color"), Some("blue"));
     }
 }

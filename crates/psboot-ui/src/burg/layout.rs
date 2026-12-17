@@ -262,7 +262,7 @@ fn own_size(env: &Env, node: &Node, kind: Kind) -> (i32, i32) {
         b.path().and_then(|p| env.image(p)).map(wh).or_else(|| b.fill.is_some().then_some(s.cell()))
     };
     match kind {
-        Kind::Image => s.get(node, "image").and_then(|v| bitmap(pick(v, node.selected))).unwrap_or((0, 0)),
+        Kind::Image => s.get_state(node, "image").and_then(bitmap).unwrap_or((0, 0)),
         Kind::Text => text(s.text(node)),
         Kind::Password => {
             let (w, h) = text("*");
@@ -301,7 +301,7 @@ fn min_max(env: &Env, node: &Node, v: i32, key: &str, screen: i32, axis: Axis) -
 
 /// `init_widget`: natural sizes, children first.
 fn natural(node: &mut Node, env: &Env, screen: (i32, i32), depth: usize) {
-    node.laid = Laid { kind: Kind::of(&node.name), ..Laid::default() };
+    node.laid = Laid { kind: Kind::of(&node.name).filter(|_| !node.run.dropped), ..Laid::default() };
     if depth > DEPTH_MAX {
         node.laid.kind = None;
         return;
