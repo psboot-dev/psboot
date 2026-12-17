@@ -1,13 +1,14 @@
 //! psboot's boot menu in a BURG theme: the theme loaded once, its tree with psboot's entries and corner tools as
 //! items, drawn with psboot's own extras (warning badges, notes, a bar, a title), and the countdown drawn again
 //! alone between the seconds.
-use super::draw::{Draw, Pics, px, scale, shown};
+use super::draw::{Draw, Pics, pf2_size, px, scale, shown};
 use super::keys::{Action, KeyName, bindings};
 use super::layout::Env;
 use super::menu::{Entry, Menu, choose_class};
+use super::pf2::Faces;
 use super::theme_files;
 use super::tree::{self, Node};
-use super::value::{Bitmap, Sheet, color, pick};
+use super::value::{Bitmap, Sheet, color, font, pick};
 use crate::bind;
 use crate::gfx::{Area, Canvas, Fonts, Rect};
 use crate::look::{self, BarPlace, Cache, Layout};
@@ -35,6 +36,8 @@ pub struct Loaded {
     /// Its text colour and its background's colour, for psboot's other screens.
     pub text: Option<u32>,
     pub back: u32,
+    /// The PF2 fonts it may name.
+    pub faces: Faces,
 }
 
 /// `s` cut to [`LOGGED`] characters, for the log.
@@ -90,6 +93,7 @@ impl Loaded {
             text,
             back,
             root,
+            faces: Faces::load(themes_root, name),
         })
     }
 
@@ -211,8 +215,13 @@ pub(crate) fn frame(
     let buttons = {
         let fonts = RefCell::new(&mut *f);
         let images = &cache.burg;
-        let text_size = |t: &str, bold: bool, px: u32| {
+        let text_size = |t: &str, name: &str| {
             let mut f = fonts.borrow_mut();
+            if let Some(face) = b.faces.find(name) {
+                return pf2_size(face, &mut f, shown(t));
+            }
+            let font = font(name);
+            let (bold, px) = (font.bold, font.px);
             let wide = f.width(bold, px as f32, shown(t)).ceil();
             (wide as u32, f.line(bold, px as f32).1.ceil() as u32)
         };
@@ -241,6 +250,7 @@ pub(crate) fn frame(
     let mut d = Draw {
         p: Pics { c: &mut *c, images: &mut cache.burg, s },
         f: &mut *f,
+        faces: &b.faces,
         sheet,
         themes_root: root,
         done: 1.0 - left.unwrap_or(0.0),
@@ -282,6 +292,7 @@ pub(crate) fn frame(
             let mut d = Draw {
                 p: Pics { c: &mut *c, images: &mut cache.burg, s },
                 f: &mut *f,
+                faces: &b.faces,
                 sheet,
                 themes_root: root,
                 done: 1.0 - left,
@@ -326,6 +337,7 @@ pub(crate) fn tick(
     let mut d = Draw {
         p: Pics { c, images: &mut cache.burg, s: cd.s },
         f,
+        faces: &b.faces,
         sheet: Sheet::new(&b.root),
         themes_root: &b.themes_root,
         done: 1.0 - left,

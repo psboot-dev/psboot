@@ -1,8 +1,9 @@
 //! BURG's layout (menu/ext/widget.c `grub_widget_init`): natural sizes children first, then placement parents
 //! first, then `grub_widget_scroll`. Everything is in theme pixels and saturating.
 use super::keys;
+use super::pf2;
 use super::tree::{Node, TREE_DEPTH};
-use super::value::{Axis, Bitmap, CELL_H, CELL_W, Kind, Sheet, font_of, int, pick, size};
+use super::value::{Axis, Bitmap, CELL_H, CELL_W, Kind, Sheet, int, pick, size};
 use std::path::Path;
 
 /// Nodes below this depth are not laid out. A menu puts a template's subtree inside the screen's, so a laid
@@ -123,8 +124,8 @@ pub struct Env<'a> {
     pub themes_root: &'a Path,
     /// The natural size of an image file, `None` when it does not load.
     pub image_size: &'a dyn Fn(&Path) -> Option<(u32, u32)>,
-    /// Width and line height of `text` in the mapped font (bold, pixel size).
-    pub text_size: &'a dyn Fn(&str, bool, u32) -> (u32, u32),
+    /// Width and line height of `text` in the font a `font` value names ([`pf2::DEFAULT`] where none does).
+    pub text_size: &'a dyn Fn(&str, &str) -> (u32, u32),
 }
 
 /// How children flow.
@@ -181,10 +182,7 @@ fn piece(env: &Env, node: &Node, key: &str) -> Option<(i32, i32)> {
 /// The natural size of the widget itself, without children.
 fn own_size(env: &Env, node: &Node, kind: Kind) -> (i32, i32) {
     let s = &env.sheet;
-    let text = |t: &str| {
-        let f = font_of(s, node);
-        wh((env.text_size)(t, f.bold, f.px))
-    };
+    let text = |t: &str| wh((env.text_size)(t, s.get(node, "font").unwrap_or(pf2::DEFAULT)));
     let count = |key: &str, default: i64| s.get(node, key).map_or(default, int).clamp(0, 1000) as i32;
     match kind {
         Kind::Image => {
@@ -526,8 +524,9 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn fake_text(t: &str, bold: bool, px: u32) -> (u32, u32) {
-        (t.chars().count() as u32 * if bold { 9 } else { 8 }, px)
+    pub(crate) fn fake_text(t: &str, font: &str) -> (u32, u32) {
+        let f = crate::burg::value::font(font);
+        (t.chars().count() as u32 * if f.bold { 9 } else { 8 }, f.px)
     }
 
     /// `text` parsed in a new themes root that holds an empty file for each `$$/name` it names.

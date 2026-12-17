@@ -1,6 +1,7 @@
 //! A laid-out tree drawn on psboot's canvas: rectangles in theme pixels times the scale, pictures scaled with
 //! psboot's filters, text in psboot's fonts at its size times the scale.
 use super::layout::{Laid, Rect};
+use super::pf2::{self, Face, Faces};
 use super::tree::Node;
 use super::value::{Bitmap, Kind, Scale, Sheet, bitmap_of, color, color_of, font_of, int, pick};
 use crate::gfx::{Area, Canvas, Fonts};
@@ -172,6 +173,61 @@ pub fn px(r: Rect, s: f32) -> Px {
     Px { x0: k(r.x), y0: k(r.y), x1: k(r.right()), y1: k(r.bottom()) }
 }
 
+/// How many screen pixels a PF2 font's pixel is at scale `s`: whole, for crisp glyphs.
+pub fn pf2_factor(s: f32) -> i64 {
+    (s.floor() as i64).max(1)
+}
+
+/// The height, in pixels of its size, of the built-in font that draws what `face` lacks.
+fn fallback_px(face: &Face) -> f32 {
+    face.ascent.saturating_add(face.descent).clamp(1, 512) as f32
+}
+
+/// Width and line height of `t` in `face`, in its pixels; a character it lacks is measured in the built-in font.
+pub fn pf2_size(face: &Face, f: &mut Fonts, t: &str) -> (u32, u32) {
+    let mut w = 0f32;
+    for ch in t.chars() {
+        w += match face.glyph(ch as u32) {
+            Some(g) => g.advance as f32,
+            None => f.width(false, fallback_px(face), ch.encode_utf8(&mut [0; 4])),
+        };
+    }
+    (w.max(0.0).ceil() as u32, face.height().max(0) as u32)
+}
+
+/// `t` in `face`, each of its pixels `k`×`k`, from `x` on the baseline `y`, inside `area`; a character it lacks in
+/// the built-in font at the same height.
+pub fn pf2_text(c: &mut Canvas, f: &mut Fonts, face: &Face, k: i64, area: Area, x: i64, y: i64, color: u32, t: &str) {
+    let clip =
+        Px::new(area.x as i64, area.y as i64, area.w as i64, area.h as i64).and(Px::new(0, 0, c.w as i64, c.h as i64));
+    let mut pen = x;
+    for ch in t.chars() {
+        let Some(g) = face.glyph(ch as u32) else {
+            let size = fallback_px(face) * k as f32;
+            pen += f.text_in(c, area, false, size, pen as f32, y as f32, color, ch.encode_utf8(&mut [0; 4])).round()
+                as i64;
+            continue;
+        };
+        let top = y - (i64::from(g.y) + g.h as i64) * k;
+        let left = pen + i64::from(g.x) * k;
+        pen += i64::from(g.advance) * k;
+        if Px::new(left, top, g.w as i64 * k, g.h as i64 * k).and(clip).empty() {
+            continue;
+        }
+        for gy in 0..g.h {
+            for gx in 0..g.w {
+                let b = Px::new(left + gx as i64 * k, top + gy as i64 * k, k, k).and(clip);
+                if g.on(gx, gy) && !b.empty() {
+                    for py in b.y0..b.y1 {
+                        c.px[py as usize * c.w + b.x0 as usize..py as usize * c.w + b.x1 as usize]
+                            .fill(color & 0xff_ffff);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A premultiplied picture with its top left at (x, y), inside `clip`.
 fn blit(c: &mut Canvas, s: &Sprite, x: i64, y: i64, clip: Px) {
     let b = Px::new(x, y, s.w as i64, s.h as i64).and(clip).and(Px::new(0, 0, c.w as i64, c.h as i64));
@@ -310,6 +366,7 @@ impl Pics<'_> {
 pub struct Draw<'a> {
     pub p: Pics<'a>,
     pub f: &'a mut Fonts,
+    pub faces: &'a Faces,
     pub sheet: Sheet<'a>,
     pub themes_root: &'a Path,
     pub done: f32,
@@ -404,8 +461,14 @@ impl Draw<'_> {
 
     fn text(&mut self, n: &Node, outer: Px, clip: Px) {
         let t = self.sheet.get(n, "gfx_text").or_else(|| self.sheet.get(n, "text")).unwrap_or("");
-        let font = font_of(&self.sheet, n);
         let color = color_of(&self.sheet, n, "color").unwrap_or(0);
+        if let Some(face) = self.faces.find(self.sheet.get(n, "font").unwrap_or(pf2::DEFAULT)) {
+            let k = pf2_factor(self.p.s);
+            let area = clip.area(self.p.c.w, self.p.c.h);
+            let y = outer.y0 + i64::from(face.ascent) * k;
+            return pf2_text(self.p.c, self.f, face, k, area, outer.x0, y, color, shown(t));
+        }
+        let font = font_of(&self.sheet, n);
         let size = font.px as f32 * self.p.s;
         let (ascent, _) = self.f.line(font.bold, size);
         let area = clip.area(self.p.c.w, self.p.c.h);
@@ -647,7 +710,7 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         let images = Images::default();
         let sizes = |p: &Path| images.size(p);
-        let text = |_: &str, _: bool, _: u32| (0, 0);
+        let text = |_: &str, _: &str| (0, 0);
         let screen = root.children.iter_mut().find(|n| n.name == "screen").unwrap();
         {
             let sheet_root = Node::default();
@@ -660,12 +723,37 @@ mod tests {
         let mut d = Draw {
             p: Pics { c: &mut c, images: &mut images, s: 1.0 },
             f: &mut f,
+            faces: &Faces::default(),
             sheet: Sheet::new(&sheet_root),
             themes_root: &dir,
             done,
         };
         d.tree(&screen, &mut vec![], &[], false);
         c
+    }
+
+    #[test]
+    fn pf2_text_is_drawn_as_it_is_measured() {
+        let face = Face::parse(pf2::tests::small("T Regular 3", "T", false, 3)).unwrap();
+        let mut f = Fonts::new();
+        // A 4, B 4, space 3, and C from the built-in font at the font's height (ascent 3 + descent 1).
+        let c_w = f.width(false, 4.0, "C");
+        assert_eq!(pf2_size(&face, &mut f, "AB "), (11, 5));
+        assert_eq!(pf2_size(&face, &mut f, "AB C"), ((11.0 + c_w).ceil() as u32, 5));
+        assert_eq!((pf2_factor(1.0), pf2_factor(1.33), pf2_factor(2.0), pf2_factor(2.9)), (1, 1, 2, 2));
+        // At twice the size: A's 3×3 bits from the pen, its bottom on the baseline; B's 2×2 lifted by one and
+        // moved right by one.
+        let mut c = Canvas::new(40, 20);
+        let all = c.all();
+        pf2_text(&mut c, &mut f, &face, 2, all, 2, 10, 0xffffff, "AB");
+        let at = |x: usize, y: usize| c.px[y * 40 + x] != 0;
+        assert!(at(2, 4) && at(7, 9) && !at(4, 6) && !at(4, 7) && at(4, 8) && !at(2, 10) && !at(1, 4));
+        assert!(at(12, 4) && at(15, 7) && !at(11, 6) && !at(12, 8) && !at(16, 6));
+        assert_eq!(lit(&c), Px { x0: 2, y0: 4, x1: 16, y1: 10 });
+        // Cut to the area.
+        let mut c = Canvas::new(40, 20);
+        pf2_text(&mut c, &mut f, &face, 2, Area { x: 0, y: 0, w: 5, h: 20 }, 2, 10, 0xffffff, "AB");
+        assert_eq!(lit(&c), Px { x0: 2, y0: 4, x1: 5, y1: 10 });
     }
 
     #[test]
