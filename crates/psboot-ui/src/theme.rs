@@ -1,5 +1,6 @@
 //! Themes: `psboot.theme=` or /etc/psboot/theme names /usr/share/psboot/themes/<name>/theme.toml, over the
-//! built-in one. Icons come from the theme's `icons/`, the packs in /usr/share/psboot/icons, then icons/ here.
+//! built-in one. Icons come from the theme's `icons/`, the packs in /usr/share/psboot/icons, then icons/ here; the
+//! picked entry's from their `selected/` first, as BURG themes have a grey icon and a coloured one for each system.
 use psboot_core::icon::Look;
 use psboot_core::{SHARE, log, option};
 use std::borrow::Cow;
@@ -151,9 +152,15 @@ impl Theme {
 
     /// The same, psboot's own marks in `ink`.
     pub fn icon_in(&self, ids: &[String], ink: u32) -> Option<Vec<u8>> {
+        self.find(ids, ink, false)
+    }
+
+    /// The first icon for one of `ids`; for the picked entry (`on`), a directory's `selected/` one before its own.
+    fn find(&self, ids: &[String], ink: u32, on: bool) -> Option<Vec<u8>> {
+        let read = |d: &Path, id: &str| ["svg", "png"].iter().find_map(|e| fs::read(d.join(format!("{id}.{e}"))).ok());
         for id in ids.iter().filter(|i| !i.contains('/')) {
             for d in &self.icons {
-                if let Some(b) = ["svg", "png"].iter().find_map(|e| fs::read(d.join(format!("{id}.{e}"))).ok()) {
+                if let Some(b) = on.then(|| read(&d.join("selected"), id)).flatten().or_else(|| read(d, id)) {
                     return Some(b);
                 }
             }
@@ -167,8 +174,13 @@ impl Theme {
     /// An entry's icon as the menu draws it: its file system's own, else this theme's for one of its ids, else
     /// its system's; psboot's own marks in `ink`.
     pub fn entry_icon<'a>(&self, look: &'a Look, ink: u32) -> Option<Cow<'a, [u8]>> {
+        self.entry_icon_on(look, ink, false)
+    }
+
+    /// The same for the picked entry when `on`: the theme's `selected/` icon before its own.
+    pub fn entry_icon_on<'a>(&self, look: &'a Look, ink: u32, on: bool) -> Option<Cow<'a, [u8]>> {
         let own = look.icon.as_deref().filter(|_| look.own);
-        let themed = if own.is_none() { self.icon_in(&look.ids, ink) } else { None };
+        let themed = if own.is_none() { self.find(&look.ids, ink, on) } else { None };
         own.map(Cow::Borrowed).or(themed.map(Cow::Owned)).or(look.icon.as_deref().map(Cow::Borrowed))
     }
 }
@@ -265,6 +277,13 @@ mod tests {
         assert_eq!(&*t.entry_icon(&look(false, b"logo", "fedora"), 0).unwrap(), b"png");
         assert_eq!(&*t.entry_icon(&look(false, b"logo", "arch"), 0).unwrap(), b"logo");
         assert!(t.entry_icon(&Look { ids: ids(&["arch"]), ..Default::default() }, 0).is_none());
+        // The picked entry's from selected/, else the same as the others'.
+        fs::create_dir_all(dir.join("icons/selected")).unwrap();
+        fs::write(dir.join("icons/selected/fedora.png"), b"lit").unwrap();
+        assert_eq!(&*t.entry_icon_on(&look(false, b"logo", "fedora"), 0, true).unwrap(), b"lit");
+        assert_eq!(&*t.entry_icon_on(&look(false, b"logo", "fedora"), 0, false).unwrap(), b"png");
+        assert_eq!(&*t.entry_icon_on(&look(true, b"own", "fedora"), 0, true).unwrap(), b"own");
+        assert!(t.icon(&ids(&["network"])).is_some());
         fs::remove_dir_all(dir).unwrap();
     }
 }

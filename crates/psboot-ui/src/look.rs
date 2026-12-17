@@ -81,7 +81,7 @@ pub struct Cache {
     /// The pad there is, for its buttons in the hints.
     pub pad: Option<Profile>,
     bg: Option<Arc<Canvas>>,
-    /// Each item's icon, by its look's name, its size and whether it is grey.
+    /// Each item's icon, by its look's name, its size, whether it is grey and whether it is the picked one.
     got: Vec<Option<Got>>,
     /// A pad's buttons that are shapes, by name, size and colour.
     buttons: HashMap<(String, usize, u32), Option<Sprite>>,
@@ -98,20 +98,23 @@ struct Got {
     name: String,
     size: usize,
     off: bool,
+    on: bool,
     icon: Option<Sprite>,
 }
 
 impl Cache {
-    fn icon(&mut self, i: usize, it: &Item, t: &Theme, size: usize) -> Option<&Sprite> {
+    /// Item `i`'s icon at `size`; `on`: it is the picked one, which a theme may draw with another icon.
+    fn icon(&mut self, i: usize, it: &Item, t: &Theme, size: usize, on: bool) -> Option<&Sprite> {
         if self.got.len() <= i {
             self.got.resize_with(i + 1, || None);
         }
-        if self.got[i].as_ref().is_none_or(|g| (&g.name[..], g.size, g.off) != (&it.look.name[..], size, it.off)) {
-            let mut icon = t.entry_icon(&it.look, t.text).and_then(|b| icons::decode(&b, size));
+        let want = (&it.look.name[..], size, it.off, on);
+        if self.got[i].as_ref().is_none_or(|g| (&g.name[..], g.size, g.off, g.on) != want) {
+            let mut icon = t.entry_icon_on(&it.look, t.text, on).and_then(|b| icons::decode(&b, size));
             if let Some(sp) = icon.as_mut().filter(|_| it.off) {
                 grey(sp);
             }
-            self.got[i] = Some(Got { name: it.look.name.clone(), size, off: it.off, icon });
+            self.got[i] = Some(Got { name: it.look.name.clone(), size, off: it.off, on, icon });
         }
         self.got[i].as_ref().and_then(|g| g.icon.as_ref())
     }
@@ -377,7 +380,7 @@ pub fn frame(
                 c.rounded(cx, cy, cw, ch, 0.25 * small, t.selection, t.selection_alpha);
             }
             let (ix, iy) = (cx + (cw - small) / 2.0, cy + (ch - small) / 2.0);
-            match cache.icon(i, it, t, small as usize) {
+            match cache.icon(i, it, t, small as usize, false) {
                 Some(sp) => {
                     let (sx, sy) = (ix + (small - sp.w as f32) / 2.0, iy + (small - sp.h as f32) / 2.0);
                     c.sprite(sp, sx.round() as i64, sy.round() as i64)
@@ -414,7 +417,7 @@ pub fn frame(
                 }
             }
         }
-        match cache.icon(i, it, t, l.icon) {
+        match cache.icon(i, it, t, l.icon, on) {
             Some(sp) => {
                 let (sx, sy) = (ix + (icon - sp.w as f32) / 2.0, iy + (icon - sp.h as f32) / 2.0);
                 c.sprite(sp, sx.round() as i64, sy.round() as i64);

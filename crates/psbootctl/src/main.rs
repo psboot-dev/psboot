@@ -1,6 +1,7 @@
 //! psbootctl: psboot on an ESP from Linux, and what it boots next; `usage()` says how. It comes in psboot.efi:
 //! `sh psboot.efi <command>` puts it in /usr/local/bin and runs it.
 mod bootvar;
+mod burg;
 mod count;
 
 use psboot_core::{config, efivar, uki};
@@ -38,6 +39,10 @@ fn usage() -> &'static str {
        psbootctl bless [good | bad | status]
                                          as systemd-bless-boot, for the entry psboot.counted= names
        psbootctl health                  the checks in /usr/lib/psboot/health.d and /etc/psboot/health.d
+       psbootctl theme import-burg <dir> [<name>]
+                                         the BURG theme in <dir> as psboot/themes/<name> on the ESP (<name> left
+                                         out: <dir>'s); its background, colours and systems' icons (--force:
+                                         over one of that name)
   --esp <dir>        the ESP, else $SYSTEMD_ESP_PATH, else /efi, /boot or /boot/efi, the first that is FAT with
                      EFI/ on it
   --no-variables     no boot entry (bootctl's --variables=no too)
@@ -107,6 +112,8 @@ fn main() -> ExitCode {
         ["bless"] => count::bless("status"),
         ["bless", v @ ("good" | "bad" | "status")] => count::bless(v),
         ["health"] => count::health(),
+        ["theme", "import-burg", src] => esp(&o).and_then(|e| burg::run(&e, src, None, o.force)),
+        ["theme", "import-burg", src, name] => esp(&o).and_then(|e| burg::run(&e, src, Some(name), o.force)),
         _ => Err(usage().into()),
     };
     match r {

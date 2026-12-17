@@ -130,7 +130,7 @@ ask first, as they restart into their own boot loader; picked by those ids or th
 | `psboot.menu=` | seconds the menu waits; 0 for no menu, whatever is held |
 | `psboot.wait=` | seconds to wait for the root (30); with a menu to show, it comes once the devices settled (no device came or went and no driver loaded for a second, 3 s at most) and the root is looked for behind it: one that comes before anything is pressed there is the one to boot, as if found in time. A root without entries does once the devices settled, else after 5 s |
 | `psboot.shell` | a shell on the console; not under Secure Boot |
-| `psboot.theme=` | `themes/<name>/theme.toml` in its directory (this repository's `themes/` has two; the release has none) |
+| `psboot.theme=` | `themes/<name>/theme.toml` in its directory (this repository's `themes/` has two; the release has none); a theme's `icons/selected/` has the picked entry's icons; `psbootctl theme import-burg <dir> [<name>]` makes one from a BURG theme's background, colours and icons |
 | `psboot.ui=` | `text`, `kms` or `fb` (KMS comes first where fb0 is simpledrm's or another firmware framebuffer's) |
 | `psboot.rotate=` | `0`, `90`, `180` or `270`: the menu turned clockwise |
 | `psboot.keymap=` | keyboard layout: `us` (default); `de`, `fr`, `gb`, `es`, `it`, `dvorak` from the `keymap` plugin |
