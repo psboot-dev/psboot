@@ -6,7 +6,6 @@ use super::tree::Node;
 use super::value::{Bitmap, Kind, Scale, Sheet, bitmap_of, color, color_of, font_of, int, pick};
 use crate::gfx::{Area, Canvas, Fonts};
 use crate::icons::{self, Sprite};
-use psboot_core::log;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -14,7 +13,6 @@ use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The most bytes a theme's picture may have.
 const FILE_MAX: u64 = 16 << 20;
@@ -46,6 +44,11 @@ fn read(p: &Path) -> Option<Vec<u8>> {
     (b.len() as u64 <= FILE_MAX).then_some(b)
 }
 
+/// Whether BURG reads `p` as a TGA picture: by its name's `.tga`, as video/bitmap.c matches it.
+fn tga(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e == "tga")
+}
+
 /// What a scaled picture was made from: the file, how often it is repeated across and down, the part of that
 /// (x, y, w, h), and its size.
 type Made = (PathBuf, (usize, usize), [usize; 4], (usize, usize));
@@ -66,11 +69,7 @@ impl Images {
         if let Some(s) = self.sizes.borrow().get(p) {
             return *s;
         }
-        static TGA: AtomicBool = AtomicBool::new(false);
-        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tga")) && !TGA.swap(true, Ordering::Relaxed) {
-            log!("theme: TGA pictures are not read");
-        }
-        let s = read(p).and_then(|b| icons::picture_size(&b));
+        let s = read(p).and_then(|b| if tga(p) { super::tga::size(&b) } else { icons::picture_size(&b) });
         self.sizes.borrow_mut().insert(p.to_path_buf(), s);
         s
     }
@@ -81,7 +80,7 @@ impl Images {
         {
             return s.clone();
         }
-        let s = read(p).and_then(|b| icons::picture(&b)).map(Rc::new);
+        let s = read(p).and_then(|b| if tga(p) { super::tga::decode(&b) } else { icons::picture(&b) }).map(Rc::new);
         self.last = Some((p.to_path_buf(), s.clone()));
         s
     }
@@ -669,6 +668,17 @@ mod tests {
             let _ = drawn(&bitmap(&red, scale, None, None), huge, 1.0);
             let _ = drawn(&bitmap(&red, scale, None, None), Px::new(5, 5, 0, 0), 1.0);
         }
+    }
+
+    #[test]
+    fn tga_pictures_by_their_name() {
+        let dir = scratch("tga");
+        let b = crate::burg::tga::tests::rgba_2x2(0x20);
+        let (tga, upper) = (file(&dir, "a.tga", &b), file(&dir, "a.TGA", &b));
+        let images = Images::default();
+        assert_eq!((images.size(&tga), images.size(&upper)), (Some((2, 2)), None));
+        let c = drawn(&bitmap(&tga, Scale::Stretch, None, None), Px::new(0, 0, 4, 4), 1.0);
+        assert_eq!([c.px[0], c.px[3], c.px[3 * 40]], [0xff0000, 0x00ff00, 0x0000ff]);
     }
 
     /// A theme of a nine-piece panel and a bar, laid out at 100×100 and drawn with `done` gone.

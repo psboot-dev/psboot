@@ -146,7 +146,7 @@ ask first, as they restart into their own boot loader; picked by those ids or th
 | `psboot.kexec_device_timeout=` | seconds the kexec waits at most for devices that are still coming (3), as a device half set up then (a USB-C port and the adapter behind it, a Mac's built-in keyboard) may not come up in the next kernel; 0 for no wait |
 
 A BURG `themes/` tree copied as it is into `themes/` in its directory works with no conversion: a theme directory
-with a `theme` file and no `theme.toml` is read as BURG's own format, includes and pictures (PNG, JPEG) from anywhere
+with a `theme` file and no `theme.toml` is read as BURG's own format, includes and pictures (PNG, JPEG, TGA) from anywhere
 below `themes/`, and draws the boot menu, its entries and the corner's tools as the theme's items, at 1080 lines
 and scaled up beyond; psboot's other screens take its background and text colour. Its PF2 fonts are read from
 `fonts/` beside `themes/` in its directory (as in BURG's own directory), from `themes/fonts/` and from the theme's own

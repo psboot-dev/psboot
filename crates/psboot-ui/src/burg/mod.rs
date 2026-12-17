@@ -16,6 +16,7 @@
 //!   `select`, `layout`, `hide_timeout`, `timeout_node`, `item_rects`, `buttons`.
 //! - `keys`: `action(command)` maps a theme command to a fixed `Action` or nothing; `KeyName::parse`;
 //!   `bindings(root)` reads the root `mapkey` and `onkey`.
+//! - `tga`: `decode` and `size` read a TGA picture, which draw takes for a `.tga` file.
 //! - `pf2`: `Faces::load` reads the PF2 fonts of a theme, `Faces::find` picks the one a `font` value names.
 //!
 //! From a theme's name to rectangles:
@@ -41,6 +42,7 @@ pub mod pf2;
 pub mod screen;
 #[cfg(test)]
 mod shots;
+pub mod tga;
 pub mod tree;
 pub mod value;
 
