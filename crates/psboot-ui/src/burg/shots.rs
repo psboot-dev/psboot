@@ -277,6 +277,87 @@ fn todays_menu_row_from_a_native_tree() {
     }
 }
 
+/// The native test theme with places for psboot's own parts: its tools, notes, title, detail, hints, warning
+/// mark, countdown and states drawn where it puts them, nothing of psboot's drawn over it.
+#[test]
+fn the_native_places_theme_holds_psboots_parts() {
+    use super::state::{FOCUS, HOVER};
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native/themes/places");
+    let t = Theme::from_dir(&std::fs::read_to_string(dir.join("theme.toml")).unwrap(), &dir);
+    assert!(t.burg.is_some());
+    let mut items = items();
+    for it in items.iter_mut().filter(|it| it.tool) {
+        it.root = if it.title == "Wi-Fi" { "Not connected".into() } else { String::new() };
+        it.off = it.title == "Wi-Fi";
+    }
+    let notes = ["Network: eth0: 192.168.7.20".to_string(), "Version 0.9".to_string()];
+    let mut f = Fonts::new();
+    let mut cells = vec![];
+    for (w, h, name) in [(1920, 1080, "1080"), (1280, 720, "720")] {
+        let s = h as f32 / 1080.0;
+        let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
+        // Ubuntu picked with 4 s left, the pointer over Windows.
+        cache.seconds = Some(4);
+        cache.pointer = Some((1000.0 * s, 400.0 * s));
+        let l = look::frame(&mut c, &mut f, &mut cache, &t, "psboot", &items, 1, Some(0.4), &notes, None, 6);
+        keep(&c, &format!(".n4-main-{name}"));
+        let m = &l.drawn.as_ref().unwrap().menu;
+        let node = |id: &str| m.screen.find_id(id).and_then(|p| m.screen.at(&p)).unwrap();
+        // The title is left out without show_title, the detail is the picked entry's.
+        assert!(node("__title__").run.dropped);
+        let detail = node("__detail__");
+        assert_eq!(detail.children[0].prop("text"), Some("Ubuntu 24.04"));
+        assert_eq!(detail.children[1].prop("text"), Some("SSD"));
+        assert_eq!(node("__notes__").children.len(), 2);
+        // A node whose `when` does not hold is no room between its neighbours.
+        let shown = node("shown");
+        assert!(shown.children[1].run.dropped && !shown.children[1].laid.visible);
+        assert_eq!(shown.children[2].laid.outer.x, shown.children[0].laid.outer.right() + 12);
+        // The tools in the top right corner, in their own place; the six entries in the menu.
+        let tools = &l.cells[6..];
+        assert!(tools.iter().all(|r| r.is_some_and(|r| r.y < 100.0 * s && r.x > w as f32 / 2.0)));
+        assert!(l.cells[..6].iter().all(|r| r.is_some_and(|r| r.y >= 300.0 * s)));
+        let wifi = tools[0].unwrap();
+        assert_eq!(l.hit(wifi.x + 2.0, wifi.y + 2.0), Some(6));
+        // The pointer's item is in its hover state; the hints' boxes are kept.
+        assert_eq!(l.hovered.map(|i| l.hover[i]), l.cells[3]);
+        assert!(m.screen.at(&m.items[3].path).unwrap().run.states & HOVER != 0);
+        assert_eq!(cache.hints.len(), 4);
+        assert!(cache.hints.iter().all(|(_, r)| r.y > h as f32 * 0.9 && r.x > 0.0 && r.x + r.w < w as f32));
+        // The countdown in the picked item only.
+        assert!(m.timeout.as_ref().is_some_and(|p| p.starts_with(&m.items[1].path)));
+        assert!(l.burg.is_some());
+        cells.push(l.cells.clone());
+
+        // A submenu: its title shown; no countdown.
+        cache.pointer = None;
+        let l = look::frame(&mut c, &mut f, &mut cache, &t, "Advanced", &items, 5, None, &[], None, bind::BACK);
+        keep(&c, &format!(".n4-submenu-{name}"));
+        let m = &l.drawn.as_ref().unwrap().menu;
+        let title = m.screen.find_id("__title__").and_then(|p| m.screen.at(&p)).unwrap();
+        assert!(!title.run.dropped && title.prop("text") == Some("Advanced"));
+        assert!(l.burg.is_none());
+
+        // The focus on the theme's button, reached by its anchors; the pointer over Bluetooth.
+        let at = m.screen.find_id("power").unwrap();
+        cache.burg_focus = Some(at.clone());
+        cache.pointer = tools[1].map(|r| (r.x + 4.0, r.y + 4.0));
+        let l = look::frame(&mut c, &mut f, &mut cache, &t, "psboot", &items, 2, None, &notes, None, 6);
+        keep(&c, &format!(".n4-focus-{name}"));
+        let m = &l.drawn.as_ref().unwrap().menu;
+        assert!(m.screen.at(&at).unwrap().run.states & FOCUS != 0);
+        assert!(m.screen.at(&m.items[7].path).unwrap().run.states & HOVER != 0);
+        assert_eq!(l.buttons.len(), 1);
+    }
+    // At 720 lines everything is two thirds as large and as far.
+    for (a, b) in cells[0].iter().zip(&cells[1]) {
+        let (Some(a), Some(b)) = (a, b) else { panic!("{a:?} {b:?}") };
+        for (x, y) in [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)] {
+            assert!((x * 2.0 / 3.0 - y).abs() <= 1.5, "{a:?} {b:?}");
+        }
+    }
+}
+
 /// A theme with no screen is no BURG theme: psboot's own look.
 #[test]
 fn a_theme_without_a_menu_is_psboots_own() {
