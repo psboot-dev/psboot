@@ -690,4 +690,28 @@ pub(crate) mod tests {
         assert_eq!(painted(t, 1.0).plain(), "  o\n\no + o\n\n  o\n");
         assert_eq!(painted(t, 0.5).plain(), "  o\n\n  + o\n\n\n");
     }
+
+    /// `root` as a theme on terminals of many sizes: no panic, nothing larger than [`SIDE_MAX`].
+    pub(crate) fn exercise(root: &Node, dir: &Path, n: usize, sel: usize) {
+        let b = Loaded {
+            name: "t".into(),
+            themes_root: dir.to_path_buf(),
+            root: root.clone(),
+            keys: vec![],
+            text: None,
+            back: 0,
+            faces: Default::default(),
+        };
+        let mut its = items();
+        its.truncate(n);
+        let sizes = [(25, 80), (0, 0), (1, 1), (2, 2), (usize::MAX, usize::MAX), (70000, 3)];
+        let mut scroll = (0, 0);
+        for (i, size) in sizes.into_iter().enumerate() {
+            let left = (i % 2 == 0).then_some((3, 0.5));
+            if let Some((c, _)) = screen(&b, size, "t", &its, sel, left, &["n".into()], None, bind::BACK, &mut scroll) {
+                assert!(c.w <= SIDE_MAX && c.h <= SIDE_MAX);
+                let _ = c.ansi();
+            }
+        }
+    }
 }

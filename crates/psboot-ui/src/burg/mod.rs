@@ -395,6 +395,7 @@ template_menuitem {
         m.select(g.below(6));
         m.layout(&env, w, h);
         let _ = (m.item_rects(), m.hit(10, 10), m.buttons(&env));
+        super::text::tests::exercise(root, dir, g.below(8), g.below(8));
     }
 
     /// `b` changed a few times: bytes set, often to 0 or 0xff, cut short, or bytes put in.
