@@ -238,6 +238,11 @@ pub fn choose(menu: Menu) -> Choice {
             match out.hit(&cur) {
                 Some(i) if click => picked = Some(pick(i)),
                 Some(i) if i != sel || focus.is_some() => (sel, focus) = (i, None),
+                // Onto or off a native theme's part that has a look for the pointer: drawn again.
+                _ if out.hover_moved(&cur) => {
+                    button = out.button(&cur).filter(|_| click);
+                    (shown, drawn) = (None, None);
+                }
                 _ => {
                     button = out.button(&cur).filter(|_| click);
                     let t = Instant::now();

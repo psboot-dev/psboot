@@ -382,6 +382,7 @@ impl Out {
         match &mut self.pic {
             Some(p) => {
                 let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
+                (cache.seconds, cache.pointer) = (left.map(|l| l.0), cur.shown.then_some((cur.x, cur.y)));
                 p.layout = look::frame(c, f, cache, t, title, items, sel, left.map(|l| l.1), notes, bar, keys);
                 self.fresh(cur);
             }
@@ -462,6 +463,14 @@ impl Out {
     pub(crate) fn button(&self, cur: &Cursor) -> Option<crate::burg::keys::Action> {
         let p = self.pic.as_ref()?;
         p.layout.buttons.iter().find(|b| b.0.contains(cur.x, cur.y)).map(|b| b.1.clone())
+    }
+
+    /// Whether the pointer came over another of a native tree's parts than it was over when the picture was drawn.
+    pub(crate) fn hover_moved(&self, cur: &Cursor) -> bool {
+        let Some(p) = &self.pic else { return false };
+        let l = &p.layout;
+        let now = l.hover.iter().position(|r| cur.shown && r.contains(cur.x, cur.y));
+        !l.hover.is_empty() && now != l.hovered
     }
 
     /// The hint under the cursor, by its place among the screen's.
