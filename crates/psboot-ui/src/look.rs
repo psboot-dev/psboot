@@ -136,7 +136,7 @@ impl Cache {
         if self.got[i].as_ref().is_none_or(|g| (&g.name[..], g.size, g.off) != (&it.look.name[..], size, it.off)) {
             let mut icon = t.entry_icon(&it.look, t.text).and_then(|b| icons::decode(&b, size));
             if let Some(sp) = icon.as_mut().filter(|_| it.off) {
-                grey(sp);
+                icons::grey(sp);
             }
             self.got[i] = Some(Got { name: it.look.name.clone(), size, off: it.off, icon });
         }
@@ -201,23 +201,20 @@ fn background(w: usize, h: usize, t: &Theme) -> Arc<Canvas> {
     b
 }
 
-/// Grey and a little faded, for what is not connected.
-fn grey(s: &mut Sprite) {
-    for p in &mut s.px {
-        let ch = |sh: u32| (*p >> sh) & 0xff;
-        let l = (ch(16) * 77 + ch(8) * 150 + ch(0) * 29) / 256 * 7 / 10;
-        *p = (ch(24) * 7 / 10) << 24 | l << 16 | l << 8 | l;
-    }
-}
-
-/// A letter on the OS's colour, for an entry without an icon.
-fn letter(c: &mut Canvas, f: &mut Fonts, it: &Item, x: f32, y: f32, size: f32) {
+/// The letter of an entry without an icon, and the colour it is on: its OS's.
+pub(crate) fn letter_of(it: &Item) -> (char, u32) {
     let name = if it.look.name.is_empty() { &it.title } else { &it.look.name };
     let ch = name.chars().find(|c| c.is_alphanumeric()).map_or('?', |c| c.to_ascii_uppercase());
     let color = it.look.color.unwrap_or_else(|| {
         const SOFT: [u32; 6] = [0x3b6fd4, 0x8a4fd1, 0x2f9e8f, 0xc0603a, 0x5a7a2e, 0xb8457a];
         SOFT[name.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)) % SOFT.len()]
     });
+    (ch, color)
+}
+
+/// A letter on the OS's colour, for an entry without an icon.
+fn letter(c: &mut Canvas, f: &mut Fonts, it: &Item, x: f32, y: f32, size: f32) {
+    let (ch, color) = letter_of(it);
     let m = size * 0.08;
     c.rounded(x + m, y + m, size - 2.0 * m, size - 2.0 * m, size * 0.24, color, 1.0);
     let t = ch.to_string();
@@ -227,7 +224,7 @@ fn letter(c: &mut Canvas, f: &mut Fonts, it: &Item, x: f32, y: f32, size: f32) {
 }
 
 /// A pad's buttons that are shapes, by what a profile calls them.
-fn shape(name: &str) -> Option<&'static str> {
+pub(crate) fn shape(name: &str) -> Option<&'static str> {
     Some(match name {
         "cross" => r#"<path d="M11 11l10 10M21 11L11 21" stroke-width="2.6"/>"#,
         "circle" => r#"<circle cx="16" cy="16" r="5.5" stroke-width="2.4"/>"#,
@@ -248,7 +245,7 @@ fn button_svg(name: &str, color: u32) -> Option<String> {
 }
 
 /// A button at `x`, its middle at `y`; how wide it is. Drawn only with `c`.
-fn button_glyph(
+pub(crate) fn button_glyph(
     c: Option<&mut Canvas>,
     f: &mut Fonts,
     cache: &mut Cache,
@@ -530,17 +527,19 @@ fn bar_parts(c: &mut Canvas, f: &mut Fonts, t: &Theme, b: &BarAt, top: f32) {
     c.rounded(x, y, w, h, h / 2.0, t.dim, 0.3);
     let (from, to) = match b.bar.part {
         Some(_) => (0.0, b.at.clamp(0.0, 1.0)),
-        // Across and back again.
-        None => {
-            let n = (b.at / ACROSS) % 2.0;
-            let at = if n < 1.0 { n } else { 2.0 - n } * (1.0 - MOVING);
-            (at, at + MOVING)
-        }
+        None => moving(b.at),
     };
     if to > from {
         c.rounded(x + from * w, y, ((to - from) * w).max(h), h, h / 2.0, t.text, 0.85);
     }
     centre(c, f, false, 20.0 * s, mid, top + BAR_HIGH * s, t.dim, &b.bar.says(), w);
+}
+
+/// The part of a bar that moves, `at` seconds after it began: across and back again.
+pub(crate) fn moving(at: f32) -> (f32, f32) {
+    let n = (at / ACROSS) % 2.0;
+    let at = if n < 1.0 { n } else { 2.0 - n } * (1.0 - MOVING);
+    (at, at + MOVING)
 }
 
 /// The round button that starts the picked entry, a ring round it with `left` of the countdown.

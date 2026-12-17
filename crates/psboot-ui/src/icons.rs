@@ -229,6 +229,15 @@ pub fn crop(s: &Sprite, x: usize, y: usize, w: usize, h: usize) -> Sprite {
     Sprite { w, h, px }
 }
 
+/// Grey and a little faded, for what is not connected.
+pub(crate) fn grey(s: &mut Sprite) {
+    for p in &mut s.px {
+        let ch = |sh: u32| (*p >> sh) & 0xff;
+        let l = (ch(16) * 77 + ch(8) * 150 + ch(0) * 29) / 256 * 7 / 10;
+        *p = (ch(24) * 7 / 10) << 24 | l << 16 | l << 8 | l;
+    }
+}
+
 /// Boxes of `kx`×`ky` averaged.
 fn boxes(s: &Sprite, kx: usize, ky: usize) -> Sprite {
     let (w, h) = ((s.w / kx).max(1), (s.h / ky).max(1));
