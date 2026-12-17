@@ -358,6 +358,39 @@ fn the_native_places_theme_holds_psboots_parts() {
     }
 }
 
+/// Fourteen entries: the six of [`items`] over again, each with its own name.
+fn many() -> Vec<Item> {
+    let six = &items()[..6];
+    (0..14).map(|i| Item { title: format!("{} ({i})", six[i % 6].title), ..six[i % 6].clone() }).collect()
+}
+
+/// A native grid of fourteen entries, shrunk and scrolled to the picked one; its countdown, with a shadow wider
+/// than its box, drawn again alone is what a whole frame draws.
+#[test]
+fn a_grid_and_its_countdown_drawn_again_alone() {
+    let t = native("grid");
+    let items = many();
+    let mut f = Fonts::new();
+    for (w, h, name) in [(1920, 1080, "1080"), (1280, 720, "720"), (3840, 2160, "2160")] {
+        let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
+        let l = look::frame(&mut c, &mut f, &mut cache, &t, "", &items, 12, Some(0.6), &[], None, 0);
+        keep(&c, &format!(".n5-grid-{name}"));
+        let shown: Vec<usize> = (0..14).filter(|&i| l.cells[i].is_some()).collect();
+        assert!(shown.contains(&12) && !shown.contains(&0), "{shown:?}");
+        let cd = l.burg.as_ref().expect("a countdown in the picked item");
+        let n = cd.menu.screen.at(&cd.path).unwrap();
+        let s = h as f32 / 1080.0;
+        assert!(n.laid.shrink > 0.0 && n.laid.shrink < 1.0);
+        assert!((cd.area.h as f32) > n.laid.outer.h as f32 * s + 10.0 * s, "the shadow is in the area");
+        let again = super::screen::tick(&mut c, &mut f, &mut cache, &t, cd, 0.25).unwrap();
+        assert_eq!((again.x, again.y), (cd.area.x, cd.area.y));
+        let mut whole = Canvas::new(w, h);
+        look::frame(&mut whole, &mut f, &mut Cache::default(), &t, "", &items, 12, Some(0.25), &[], None, 0);
+        let off = c.px.iter().zip(&whole.px).filter(|(a, b)| a != b).count();
+        assert_eq!(off, 0, "{off} pixels differ at {w}x{h}");
+    }
+}
+
 /// A theme with no screen is no BURG theme: psboot's own look.
 #[test]
 fn a_theme_without_a_menu_is_psboots_own() {

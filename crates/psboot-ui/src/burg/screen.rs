@@ -174,9 +174,9 @@ fn text_color(root: &Node, sheet: Sheet) -> Option<u32> {
 
 /// The countdown's part of the picture: where it is, the pixels under it, and the tree to draw it from.
 pub struct Countdown {
-    menu: Rc<Menu>,
-    path: Vec<usize>,
-    area: Area,
+    pub(crate) menu: Rc<Menu>,
+    pub(crate) path: Vec<usize>,
+    pub(crate) area: Area,
     under: Vec<u32>,
     s: f32,
     /// The pictures of its sources.

@@ -522,7 +522,7 @@ impl Draw<'_> {
         // A see-through subtree is drawn over what is under it, then mixed with that.
         let under = match fade {
             Some(k) if self.p.images.fading < FADES_MAX => {
-                let a = self.faded_area(n).area(self.p.c.w, self.p.c.h);
+                let a = self.area(n).area(self.p.c.w, self.p.c.h);
                 let mut buf = self.p.images.pool.pop().unwrap_or_default();
                 buf.clear();
                 for y in a.y..a.y + a.h {
@@ -560,12 +560,6 @@ impl Draw<'_> {
         Some(k.clamp(0.0, 1.0)).filter(|&k| k < 1.0)
     }
 
-    /// Where a see-through subtree draws: its boxes and its own shadow.
-    fn faded_area(&self, n: &Node) -> Px {
-        let own = self.shadow_of(n).map(|s| s.1).unwrap_or_default();
-        self.area(n).or(own.and(self.p.canvas()))
-    }
-
     /// The picture of the source the node at `path` names, in the middle of its box ([`super::source`]).
     fn own(&mut self, n: &Node, path: &[usize]) {
         if self.sheet.dialect != Dialect::Native || n.laid.kind != Some(Kind::Image) {
@@ -597,7 +591,8 @@ impl Draw<'_> {
         native_size(v, 0, Axis::H).max(0) as f32 * self.ink(n)
     }
 
-    /// A native panel's shadow in screen pixels, and the box it may fall in.
+    /// A native panel's shadow in screen pixels, and the box it may fall in: past its parents' areas, as long as some
+    /// of the panel shows.
     fn shadow_of(&self, n: &Node) -> Option<(paint::Shadow, Px)> {
         if self.sheet.dialect != Dialect::Native || n.laid.kind != Some(Kind::Panel) {
             return None;
@@ -610,15 +605,22 @@ impl Draw<'_> {
         let e = |v: f32| v.round() as i64;
         let reach =
             Px { x0: b.x0 + e(sh.x - g), y0: b.y0 + e(sh.y - g), x1: b.x1 + e(sh.x + g), y1: b.y1 + e(sh.y + g) };
-        Some((sh, reach.and(px(n.laid.clip, s))))
+        if b.and(px(n.laid.clip, s)).empty() {
+            return None;
+        }
+        Some((sh, reach.and(self.p.canvas())))
     }
 
-    /// Where the tree from `n` draws: its shown nodes' boxes, inside their ancestors' areas.
+    /// Where the tree from `n` draws: its shown nodes' boxes and shadows, inside their ancestors' areas.
     pub fn area(&self, n: &Node) -> Px {
         if !n.laid.visible {
             return Px::default();
         }
         let own = px(n.laid.outer, self.p.s).and(px(n.laid.clip, self.p.s)).and(self.p.canvas());
+        let own = match self.shadow_of(n) {
+            Some((_, reach)) => own.or(reach.and(self.p.canvas())),
+            None => own,
+        };
         n.children.iter().fold(own, |a, c| a.or(self.area(c)))
     }
 
