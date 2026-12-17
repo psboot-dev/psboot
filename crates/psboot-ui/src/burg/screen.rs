@@ -270,6 +270,23 @@ fn under(i: usize, b: &Loaded, c: &Canvas) -> Option<Under> {
     (u.theme.0 == b.themes_root && u.theme.1 == b.name && u.size == (c.w, c.h)).then_some(u)
 }
 
+/// `px` copied into the room of the picture `UNDER` keeps last (and of the boot menu's with `both`), when nothing
+/// else holds it: at 4K a new one is most of what keeping it takes.
+fn kept_px(px: &[u32], both: bool) -> Vec<u32> {
+    let old = UNDER.with(|u| {
+        let mut u = u.borrow_mut();
+        [if both { u[0].take() } else { None }, u[1].take()]
+    });
+    let room = old.into_iter().flatten().find_map(|o| Rc::try_unwrap(o.px).ok()).filter(|v| v.len() == px.len());
+    match room {
+        Some(mut v) => {
+            v.copy_from_slice(px);
+            v
+        }
+        None => px.to_vec(),
+    }
+}
+
 /// The layout's surroundings for theme `b`: its style sheet, its pictures' and texts' sizes.
 fn with_env<R>(f: &mut Fonts, images: &Images, b: &Loaded, go: impl FnOnce(&Env) -> R) -> R {
     let fonts = RefCell::new(f);
@@ -713,7 +730,7 @@ pub(crate) fn frame(
     let kept = Under {
         theme: (b.themes_root.clone(), b.name.clone()),
         size: (c.w, c.h),
-        px: Rc::new(c.px.clone()),
+        px: Rc::new(kept_px(&c.px, keys & bind::BACK == 0)),
         at,
         taken: Rc::new(drawn_by_theme),
     };

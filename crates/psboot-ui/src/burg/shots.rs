@@ -230,6 +230,32 @@ fn the_native_paint_theme_draws_each_of_its_properties() {
     }
 }
 
+/// A selection move at 3840x2160 timed, today's menu drawn by its native tree and by psboot's own look:
+/// `cargo test --release -p psboot-ui -- --ignored a_4k_selection_move --nocapture`.
+#[test]
+#[ignore]
+fn a_4k_selection_move_timed() {
+    let mut items = items();
+    items[1].root = "SSD".into();
+    let notes = ["Network: eth0: 192.168.7.20".to_string()];
+    let mut f = Fonts::new();
+    for (name, t) in [("tree", native("today")), ("own", Theme::default())] {
+        let (mut c, mut cache) = (Canvas::new(3840, 2160), Cache::default());
+        let mut frame = |sel: usize| {
+            look::frame(&mut c, &mut f, &mut cache, &t, "", &items, sel, Some(0.4), &notes, None, bind::COMMANDS);
+        };
+        frame(0);
+        let mut best = std::time::Duration::MAX;
+        let started = std::time::Instant::now();
+        for i in 0..20 {
+            let one = std::time::Instant::now();
+            frame(1 + i % 4);
+            best = best.min(one.elapsed());
+        }
+        eprintln!("{name}: {:?} a move, {best:?} at best", started.elapsed() / 20);
+    }
+}
+
 /// How many pixels of `a` and `b` inside `r` are within 6 levels of each other, of how many.
 fn alike(a: &Canvas, b: &Canvas, r: (usize, usize, usize, usize)) -> (usize, usize) {
     let (mut near, mut all) = (0, 0);
