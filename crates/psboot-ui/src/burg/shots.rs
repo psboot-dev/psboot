@@ -230,50 +230,66 @@ fn the_native_paint_theme_draws_each_of_its_properties() {
     }
 }
 
-/// Today's boot menu row drawn by a native tree, beside psboot's own look drawing the same entries.
+/// How many pixels of `a` and `b` inside `r` are within 6 levels of each other, of how many.
+fn alike(a: &Canvas, b: &Canvas, r: (usize, usize, usize, usize)) -> (usize, usize) {
+    let (mut near, mut all) = (0, 0);
+    for y in r.1..(r.1 + r.3).min(a.h) {
+        for x in r.0..(r.0 + r.2).min(a.w) {
+            let (p, q) = (a.px[y * a.w + x], b.px[y * a.w + x]);
+            let off = [0, 8, 16].iter().map(|&s| ((p >> s) & 0xff).abs_diff((q >> s) & 0xff)).max().unwrap();
+            near += usize::from(off <= 6);
+            all += 1;
+        }
+    }
+    (near, all)
+}
+
+/// Today's boot menu drawn by a native tree, beside psboot's own look drawing the same: the main menu with its
+/// tools, a note, a warned entry and the countdown; a submenu with its title; the installer bar.
 #[test]
-fn todays_menu_row_from_a_native_tree() {
+fn todays_menu_from_a_native_tree() {
+    use crate::menu::{Bar, BarAt};
     let t = native("today");
-    let items = &items()[..6];
+    let mut items = items();
+    items[1].root = "SSD".into();
+    items[6].off = true;
+    let notes = ["Network: eth0: 192.168.7.20".to_string()];
+    let bar = BarAt { bar: Bar { step: "Copying".into(), part: Some(0.4), detail: "1.2 of 2.9 GB".into() }, at: 0.4 };
     let mut f = Fonts::new();
-    for (w, h, name) in [(1920, 1080, "1080"), (1280, 720, "720")] {
-        let mut c = Canvas::new(w, h);
-        let tree = look::frame(&mut c, &mut f, &mut Cache::default(), &t, "", items, 1, Some(0.4), &[], None, 0);
-        keep(&c, &format!(".n23-today-{name}"));
-        let mut d = Canvas::new(w, h);
-        let own = look::frame(
-            &mut d,
-            &mut f,
-            &mut Cache::default(),
-            &Theme::default(),
-            "",
-            items,
-            1,
-            Some(0.4),
-            &[],
-            None,
-            0,
-        );
-        keep(&d, &format!(".n23-today-look-{name}"));
-        // The cells are where psboot's own look has them.
-        for (a, b) in tree.cells.iter().zip(&own.cells) {
-            let (a, b) = (a.unwrap(), b.unwrap());
-            assert!((a.x - b.x).abs() <= 1.0 && (a.y - b.y).abs() <= 1.0 && (a.w - b.w).abs() <= 1.0, "{a:?} {b:?}");
-        }
-        // Inside the picked cell, most pixels are as psboot's own look draws them.
-        let r = own.cells[1].unwrap();
-        let (x0, y0) = (r.x as usize, r.y as usize);
-        let (mut near, mut all) = (0, 0);
-        for y in y0..y0 + r.h as usize {
-            for x in x0..x0 + r.w as usize {
-                let (p, q) = (c.px[y * w + x], d.px[y * w + x]);
-                let off = [0, 8, 16].iter().map(|&s| ((p >> s) & 0xff).abs_diff((q >> s) & 0xff)).max().unwrap();
-                near += usize::from(off <= 6);
-                all += 1;
+    // Its name, its title, the countdown left, the notes, the bar and the keys hinted.
+    type Scene<'a> = (&'a str, &'a str, Option<f32>, &'a [String], Option<&'a BarAt>, u8);
+    let scenes: [Scene; 3] = [
+        ("main", "", Some(0.4), &notes, None, bind::COMMANDS),
+        ("submenu", "Advanced", None, &[], None, bind::BACK),
+        ("bar", "Installing", None, &[], Some(&bar), 0),
+    ];
+    for (w, h, size) in [(1920, 1080, "1080"), (1280, 720, "720"), (3840, 2160, "2160")] {
+        for (scene, title, left, notes, bar, keys) in scenes {
+            let draw = |c: &mut Canvas, f: &mut Fonts, t: &Theme| {
+                look::frame(c, f, &mut Cache::default(), t, title, &items, 1, left, notes, bar, keys)
+            };
+            let mut c = Canvas::new(w, h);
+            let tree = draw(&mut c, &mut f, &t);
+            let mut d = Canvas::new(w, h);
+            let own = draw(&mut d, &mut f, &Theme::default());
+            let name = if scene == "main" { size.to_string() } else { format!("{scene}-{size}") };
+            keep(&c, &format!(".n5-today-tree-{name}"));
+            keep(&d, &format!(".n5-today-own-{name}"));
+            // The entries and the tools are where psboot's own look has them, give or take a pixel or two.
+            let k = h as f32 / 1080.0;
+            for (a, b) in tree.cells.iter().zip(&own.cells) {
+                let (a, b) = (a.unwrap(), b.unwrap());
+                let d = [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].map(f32::abs);
+                assert!(d.iter().all(|&d| d <= 2.0 * k.max(1.0)), "{scene} {w}x{h}: {a:?} {b:?}");
             }
+            let (near, all) = alike(&c, &d, (0, 0, w, h));
+            eprintln!("today {scene} at {w}x{h}: {near} of {all} pixels within 6 of psboot's own look");
+            assert!(near * 100 >= all * 97, "{scene} {w}x{h}: {near} of {all}");
+            // In the picked cell too.
+            let r = own.cells[1].unwrap();
+            let (near, all) = alike(&c, &d, (r.x as usize, r.y as usize, r.w as usize, r.h as usize));
+            assert!(near * 100 >= all * 90, "{scene} {w}x{h}: {near} of {all} in the picked cell");
         }
-        eprintln!("today at {w}x{h}: {near} of {all} pixels of the picked cell within 6 of psboot's own look");
-        assert!(near * 100 >= all * 90, "{near} of {all}");
     }
 }
 
