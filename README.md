@@ -148,9 +148,12 @@ ask first, as they restart into their own boot loader; picked by those ids or th
 A BURG `themes/` tree copied as it is into `themes/` in its directory works with no conversion: a theme directory
 with a `theme` file and no `theme.toml` is read as BURG's own format, includes and pictures (PNG, JPEG, TGA) from anywhere
 below `themes/`, and draws the boot menu, its entries and the corner's tools as the theme's items, at 1080 lines
-and scaled up beyond; psboot's other screens take its background and text colour. Its PF2 fonts are read from
-`fonts/` beside `themes/` in its directory (as in BURG's own directory), from `themes/fonts/` and from the theme's own
-directory; a font it names that is not there is psboot's Inter. Its commands and keys map to psboot's own actions by
+and scaled up beyond, and in text mode in character cells. psboot's messages, questions, typed lines, passphrases
+(as `*`) and entry editor show in its `dialog_*` boxes and a submenu in its `template_submenu` popup; Tab moves the
+focus between its anchors to its buttons. psboot's keys, hints and on-screen keyboard stay psboot's, and the help
+page, the dialogs in text mode and whatever the theme has no part for are psboot's own screens in its background and
+text colour. Its PF2 fonts are read from `fonts/` beside `themes/` in its directory (as in BURG's own directory),
+from `themes/fonts/` and from the theme's own directory; a font it names that is not there is psboot's Inter. Its commands and keys map to psboot's own actions by
 a fixed table; nothing in a theme is run.
 
 With `psboot.count=always`, an entry whose boot psboot counts gets `psboot.counted=<file system UUID>:<path>`: the
