@@ -913,25 +913,31 @@ fn a_dialog_with_only_its_edit_is_used_with_psboots_label_above_it() {
     assert!(lit(&c, 64, 140));
 }
 
-/// A theme of the repository's themes/ (none: psboot's own), drawn by the built-in tree; and the same drawn by
-/// psboot's own look.
+/// The default theme's and `light`'s keys before the built-in look changed, for comparing psboot's own look with
+/// the tree that draws it now as `classic`.
+const OLD_DEFAULT: &str = "[background]\ntop = \"#3a3f47\"\nbottom = \"#16181c\"\nvignette = 0.45\n[colors]\n\
+                           text = \"#f5f6f8\"\ndim = \"#a3a9b3\"\nselection = \"#ffffff\"\nselection_alpha = 0.14\n\
+                           [layout]\nicon = 150\n";
+const OLD_LIGHT: &str = "[background]\ntop = \"#f4f5f7\"\nbottom = \"#d9dce2\"\nvignette = 0.25\n[colors]\n\
+                         text = \"#1d1f23\"\ndim = \"#5f6670\"\nselection = \"#2f6fed\"\nselection_alpha = 0.9\n\
+                         [layout]\nselection = \"ring\"\nicon = 150\n";
+
+/// `classic`, or classic's tree with the old default's keys (`None`) or old `light`'s, drawn by its tree; and the
+/// same drawn by psboot's own look.
 fn built_in(name: Option<&str>) -> (Theme, Theme) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
-    let read = || match name {
-        Some(n) => Theme::from_dir(&std::fs::read_to_string(root.join(n).join("theme.toml")).unwrap(), &root.join(n)),
-        None => {
-            let mut t = Theme::default();
-            t.tree = super::screen::Loaded::builtin(&root, "", &[]);
-            t
-        }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes/classic");
+    let toml = match name {
+        Some("classic") => std::fs::read_to_string(dir.join("theme.toml")).unwrap(),
+        Some("light") => OLD_LIGHT.into(),
+        _ => OLD_DEFAULT.into(),
     };
-    let (tree, mut own) = (read(), read());
-    assert!(tree.tree.is_some() && tree.burg.is_none());
-    own.tree = None;
+    let (tree, mut own) = (Theme::from_dir(&toml, &dir), Theme::from_dir(&toml, &dir));
+    assert!(tree.burg.is_some() && tree.tree.is_none());
+    (own.burg, own.tree) = (None, None);
     (tree, own)
 }
 
-/// The boot menu's scenes for [`the_built_in_tree_draws_psboots_own_look`]: a name, the title, the items, the
+/// The boot menu's scenes for [`classics_tree_draws_psboots_own_look`]: a name, the title, the items, the
 /// picked one, the countdown left, the notes, the bar, the keys hinted and whether a pad is there.
 struct Scene {
     name: &'static str,
@@ -1010,11 +1016,11 @@ fn scenes() -> Vec<Scene> {
     ]
 }
 
-/// The boot menu drawn by the built-in tree beside psboot's own look, for the default theme, `light` and
-/// `classic`, at three sizes, in each of [`scenes`]: the items where psboot's own look has them, and nearly all
-/// pixels alike.
+/// The boot menu drawn by `classic`'s tree beside psboot's own look, with classic's keys and with the old default's
+/// and old `light`'s, at three sizes, in each of [`scenes`]: the items where psboot's own look has them, and
+/// nearly all pixels alike.
 #[test]
-fn the_built_in_tree_draws_psboots_own_look() {
+fn classics_tree_draws_psboots_own_look() {
     let pad = crate::pad::parse("id *\nsouth cross\neast circle\nnorth triangle\nwest square\n").unwrap();
     let mut f = Fonts::new();
     let mut worst = 100.0f64;
@@ -1070,7 +1076,7 @@ fn the_built_in_tree_draws_psboots_own_look() {
 
 /// The QEMU test with `classic` (psboot-test's `click_next`) looks for the pixels of exactly classic's selection
 /// colour, `#2f6fed`, and clicks beside their box at its middle height, to the side with more room: that has to
-/// be another entry, whether psboot's own look or the built-in tree draws the menu.
+/// be another entry, whether psboot's own look or classic's own tree draws the menu.
 #[test]
 fn classics_picked_tile_is_where_the_qemu_test_looks_for_it() {
     let (tree, own) = built_in(Some("classic"));

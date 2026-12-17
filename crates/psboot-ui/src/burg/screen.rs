@@ -747,8 +747,9 @@ pub(crate) fn frame(
         let raw = |k: &str| parent.prop(k).map(String::from);
         Some((menu.screen.at(&it.path)?.laid.outer, raw("popup"), raw("direction")))
     });
-    // Only a theme's own tree has a popup or a dialog to come up over this picture; the built-in tree has none.
-    if t.burg.is_some() {
+    // Only a theme's own tree with a submenu or a dialog has something to come up over this picture.
+    let over = |n: &Node| n.name == "template_submenu" || n.name.starts_with("dialog_");
+    if t.burg.is_some() && b.root.children.iter().any(over) {
         let kept = Under {
             theme: (b.themes_root.clone(), b.name.clone()),
             size: (c.w, c.h),
