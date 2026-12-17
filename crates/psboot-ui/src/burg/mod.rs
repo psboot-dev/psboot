@@ -519,6 +519,8 @@ template_menuitem {
         /// How many grids showed cells, and how many bars were drawn again.
         static GRIDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         static BARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// How many boot menus the built-in tree drew.
+        static FRAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     /// psboot's places, binds, states and conditions in a native tree with the built-in's places grafted, filled
@@ -788,6 +790,18 @@ template_menuitem {
         "\"alpha(#fff, 0.5)\"",
         "\"alpha(alpha(alpha(alpha(alpha(red, 1), 1), 1), 1), 1)\"",
         "\"alpha(${a}, ${b})\"",
+        "\"alpha(#fff, 0.5*1e30)\"",
+        "\"alpha(#fff, nan*2)\"",
+        "\"alpha(#fff, ${a}*${b})\"",
+        "\"Inter 600 1e30*1e30\"",
+        "\"${a} 400 ${b}*0.17\"",
+        "\"Inter -3*-9\"",
+        "\"detail.rows=2|tools\"",
+        "\"!detail.rows=\"",
+        "\"detail.rows=${a}\"",
+        "tools",
+        "places",
+        "rows",
         "\"3c\"",
         "\"-2c\"",
         "\"${a}*1.7\"",
@@ -944,6 +958,50 @@ template_menuitem {
         }
     }
 
+    /// The boot menu drawn by the built-in tree with variables `over`, at a small size, with random entries,
+    /// tools, notes, roots of many rows, a countdown, a bar and keys; and its countdown and bar drawn again alone.
+    fn built_in_frame(themes: &Path, over: &[(String, String)], g: &mut Rng) {
+        use crate::menu::{Bar, BarAt, Item};
+        let mut t = crate::theme::Theme::default();
+        t.tree = super::screen::Loaded::builtin(themes, "", over);
+        let words = ["", "SSD", &"a long root of many words ".repeat(40), "é\n\tx"];
+        let items: Vec<Item> = (0..g.below(20))
+            .map(|i| Item {
+                title: words[g.below(words.len())].repeat(1 + i % 3),
+                root: words[g.below(words.len())].to_string(),
+                tool: g.below(4) == 0,
+                warn: g.below(4) == 0,
+                off: g.below(4) == 0,
+                ..Default::default()
+            })
+            .collect();
+        let notes: Vec<String> = (0..g.below(12)).map(|i| words[i % words.len()].to_string()).collect();
+        let part = [None, Some(0.5), Some(f32::NAN), Some(-3.0)][g.below(4)];
+        let bar = BarAt { bar: Bar { step: words[g.below(4)].into(), part, detail: "d".into() }, at: 0.7 };
+        let bar = (g.below(3) == 0).then_some(&bar);
+        let left = [None, Some(0.4), Some(f32::NAN), Some(-1.0), Some(f32::INFINITY)][g.below(5)];
+        let (w, h) = [(1, 1), (64, 48), (320, 240), (200, 900)][g.below(4)];
+        let (mut c, mut cache) = (Canvas::new(w, h), crate::look::Cache::default());
+        FONTS.with_borrow_mut(|f| {
+            let title = words[g.below(words.len())];
+            let (sel, keys) = (g.below(25), g.below(256) as u8);
+            let l = crate::look::frame(&mut c, f, &mut cache, &t, title, &items, sel, left, &notes, bar, keys);
+            if l.drawn.is_some() {
+                FRAMES.with(|k| k.set(k.get() + 1));
+            }
+            if let Some(cd) = &l.burg {
+                let _ = super::screen::tick(&mut c, f, &mut cache, &t, cd, 0.1);
+            }
+            if let (Some(bd), Some(b)) = (&l.burg_bar, bar) {
+                let _ = super::screen::bar_tick(&mut c, f, &mut cache, &t, bd, b);
+            }
+        });
+    }
+
+    thread_local! {
+        static FONTS: std::cell::RefCell<Fonts> = std::cell::RefCell::new(Fonts::new());
+    }
+
     #[test]
     fn no_native_input_panics_or_breaks_a_cap() {
         let mut g = Rng(0x2545_f491_4f6c_dd1d);
@@ -993,8 +1051,23 @@ template_menuitem {
             check_vars(&root);
             exercise_in(&root, &themes, &mut g, Dialect::Native);
         }
+        // The built-in tree with any of theme.toml's variables, and drawn as the boot menu with any of psboot's data.
+        let keys =
+            ["bg_top", "text", "selection", "selection_alpha", "selection_style", "icon_size", "show_title", "font"];
+        for i in 0..150 {
+            let over: Vec<(String, String)> = (0..g.below(10))
+                .map(|_| (keys[g.below(keys.len())].to_string(), NATIVE[g.below(NATIVE.len())].to_string()))
+                .collect();
+            let (root, _) = super::native::load(&themes, None, &over);
+            check_vars(&root);
+            exercise_in(&root, &themes, &mut g, Dialect::Native);
+            if i % 3 == 0 {
+                built_in_frame(&themes, &over, &mut g);
+            }
+        }
         // Many of them had psboot's places filled.
         assert!(BUILT.with(|b| b.get()) > 500);
         assert!(GRIDS.with(|k| k.get()) > 100 && BARS.with(|k| k.get()) > 100);
+        assert!(FRAMES.with(|k| k.get()) > 30);
     }
 }
