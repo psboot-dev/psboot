@@ -211,6 +211,13 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
         set_parm(n, "root", &it.root);
         let bits = if it.off { OFF } else { 0 } | if it.warn { WARN } else { 0 };
         state::add(n, bits);
+        // The warning mark is psboot's own picture unless the theme names one.
+        if let Some(w) = n.find_id("__warn__").and_then(|p| n.at_mut(&p))
+            && w.name == "image"
+            && sheet.get(w, "image").is_none()
+        {
+            w.set("image", "@warning");
+        }
     }
     if let Some(at) = find_outside(&menu.screen, "__notes__", &menu.menu)
         && let Some(t) = root.child("template_note")
@@ -475,6 +482,7 @@ mod tests {
         // Items: their root, their states, the warning only on the warned one, the countdown in the picked one.
         assert_eq!(s.at(&[0, 0, 1]).unwrap().prop("text"), Some("SSD"));
         assert!(s.at(&[0, 0, 2]).unwrap().run.dropped && !s.at(&[0, 1, 2]).unwrap().run.dropped);
+        assert_eq!(s.at(&[0, 1, 2]).unwrap().prop("image"), Some("@warning"));
         assert_eq!(s.at(&[0, 1, 1]).unwrap().run.states, WARN);
         assert_eq!(s.at(&[1, 0, 1]).unwrap().prop("text"), Some("Not connected"));
         assert_eq!(s.at(&[1, 0, 0]).unwrap().run.states, OFF);

@@ -577,22 +577,8 @@ pub(crate) fn frame(
             );
         }
     }
-    // A native tree's own: the warning mark in each warned item's `__warn__` without a picture of its own, the
-    // hints' boxes for a click.
+    // A native tree's hints' boxes, for a click.
     if native {
-        for (it, placed) in items.iter().zip(&menu.items) {
-            let Some(n) = menu.screen.at(&placed.path) else { continue };
-            let Some(w) = n.find_id("__warn__").and_then(|p| n.at(&p)) else { continue };
-            let (o, clip) = (px(w.laid.outer, s), px(w.laid.outer.intersect(w.laid.clip), s));
-            if !it.warn || !w.laid.visible || clip.empty() || sheet.get(w, "image").is_some() {
-                continue;
-            }
-            if let Some(sp) = cache.warning(t, o.w().min(o.h()).max(1) as usize) {
-                let sp = sp.clone();
-                let at = (o.x0 + (o.w() - sp.w as i64) / 2, o.y0 + (o.h() - sp.h as i64) / 2);
-                Pics { c: &mut *c, images: &mut cache.burg, s, faces }.sprite(&sp, at.0, at.1, clip);
-            }
-        }
         let shown = |p: &Vec<usize>| {
             let l = &menu.screen.at(p)?.laid;
             let r = px(l.outer.intersect(l.clip), s);

@@ -47,6 +47,7 @@ template_menuitem {
     image {
       id = __warn__
       when = item.warn
+      image = "@warning"
       attach_top = 0
       attach_right = 0
       width = "${icon_size}*0.36"
