@@ -1,5 +1,6 @@
 //! psboot's run-time data on a native tree's nodes: the states that `key@state` values follow, a `when` that
 //! leaves a node out, and the part a bound progress widget shows. BURG trees never have any of it.
+use super::native::var_name;
 use super::tree::Node;
 
 /// The pointer is over it.
@@ -42,15 +43,99 @@ pub fn held(node: &Node) -> impl Iterator<Item = &'static str> + '_ {
     ORDER.iter().filter(|(_, bit)| if *bit == 0 { node.selected } else { node.run.states & bit != 0 }).map(|s| s.0)
 }
 
+/// `bits` added to the states of `node` and its subtree.
+pub fn add(node: &mut Node, bits: u8) {
+    node.run.states |= bits;
+    for c in &mut node.children {
+        add(c, bits);
+    }
+}
+
+/// The flags a `when` may name. Outside an item, `item.*` is false.
+pub const FLAGS: &[&str] = &[
+    "item.warn",
+    "item.selected",
+    "menu.back",
+    "countdown",
+    "bar",
+    "bar.moving",
+    "caps",
+    "osk",
+    "pad",
+    "notes",
+    "picked.rows",
+    "secret",
+    "answer",
+];
+
+/// The most terms a `when` is read for; the rest are left out.
+pub const TERMS_MAX: usize = 16;
+
+/// Whether a `when` holds: terms split by `|`, any of them true; a term is a flag of [`FLAGS`] that `flag` says
+/// is set, `name=value` for the root's `vars`, either after `!` for its opposite. A name that is neither is
+/// false and given to `unknown`.
+pub fn holds(when: &str, flag: &dyn Fn(&str) -> bool, vars: Option<&Node>, unknown: &mut dyn FnMut(&str)) -> bool {
+    if when.trim().is_empty() {
+        return true;
+    }
+    when.split('|').take(TERMS_MAX).any(|t| {
+        let t = t.trim();
+        let (not, t) = match t.strip_prefix('!') {
+            Some(rest) => (true, rest.trim()),
+            None => (false, t),
+        };
+        let is = match t.split_once('=') {
+            Some((name, value)) if var_name(name.trim()) => {
+                vars.and_then(|v| v.prop(name.trim())).unwrap_or("") == value.trim()
+            }
+            None if FLAGS.contains(&t) => flag(t),
+            _ => {
+                unknown(t);
+                false
+            }
+        };
+        is != not
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn when(w: &str) -> (bool, Vec<String>) {
+        let mut vars = Node::named("vars");
+        vars.set("show_title", "yes");
+        vars.set("style", "tile");
+        let mut bad = vec![];
+        let on = |f: &str| matches!(f, "countdown" | "item.warn");
+        (holds(w, &on, Some(&vars), &mut |n| bad.push(n.to_string())), bad)
+    }
+
+    #[test]
+    fn a_when_reads_flags_variables_and_or() {
+        assert!(when("countdown").0 && when("").0 && when(" item.warn ").0);
+        assert!(!when("bar").0 && when("!bar").0 && !when("!countdown").0);
+        assert!(when("show_title=yes").0 && !when("show_title=no").0 && when("!style=ring").0);
+        assert!(when("bar|style=tile").0 && when("menu.back|show_title=yes").0 && !when("bar|pad").0);
+        // A variable not defined is empty.
+        assert!(when("nothing=").0 && !when("nothing=x").0);
+    }
+
+    #[test]
+    fn an_unknown_name_is_false_and_told() {
+        assert_eq!(when("bar.secret|countdown"), (true, vec!["bar.secret".to_string()]));
+        assert_eq!(when("rm -rf"), (false, vec!["rm -rf".to_string()]));
+        assert_eq!(when("bad name=1").1, ["bad name=1"]);
+        // Past the cap, terms are not read.
+        let many = format!("{}countdown", "bar|".repeat(TERMS_MAX));
+        assert!(!when(&many).0);
+    }
 
     #[test]
     fn states_go_by_precedence() {
         let mut n = Node::named("text");
         n.selected = true;
-        n.run.states = HOVER | OFF | WARN;
+        add(&mut n, HOVER | OFF | WARN);
         assert_eq!(held(&n).collect::<Vec<_>>(), ["off", "selected", "hover", "warn"]);
         n.selected = false;
         n.run.states = FOCUS;

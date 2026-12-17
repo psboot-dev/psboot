@@ -49,6 +49,7 @@ pub mod menu;
 pub mod native;
 pub mod paint;
 pub mod pf2;
+pub mod places;
 pub mod screen;
 #[cfg(test)]
 mod shots;

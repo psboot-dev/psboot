@@ -44,6 +44,9 @@ pub struct Layout {
     pub(crate) buttons: Vec<(Rect, crate::burg::keys::Action)>,
     /// A BURG theme's tree as drawn, for the focus to move in.
     pub(crate) drawn: Option<crate::burg::screen::Drawn>,
+    /// A native tree's boxes the pointer can be over, and the one it was over when drawn.
+    pub(crate) hover: Vec<Rect>,
+    pub(crate) hovered: Option<usize>,
 }
 
 /// A bar's place: its top, and the picture under it.
@@ -68,7 +71,7 @@ impl Layout {
         burg: Option<crate::burg::screen::Countdown>,
         buttons: Vec<(Rect, crate::burg::keys::Action)>,
     ) -> Layout {
-        Layout { cells, icon: 0, ring: None, bar, list: true, burg, buttons, drawn: None }
+        Layout { cells, icon: 0, ring: None, bar, list: true, burg, buttons, drawn: None, hover: vec![], hovered: None }
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
@@ -118,6 +121,9 @@ pub struct Cache {
     /// A BURG theme's popup's scroll, and the node its focus is on when not on an item.
     pub(crate) burg_popup_scroll: (usize, i32),
     pub(crate) burg_focus: Option<Vec<usize>>,
+    /// The countdown's whole seconds left, and where the pointer is, for a native tree.
+    pub(crate) seconds: Option<u64>,
+    pub(crate) pointer: Option<(f32, f32)>,
 }
 
 /// An item's icon, and what it was made for.
@@ -323,7 +329,7 @@ fn centre(c: &mut Canvas, f: &mut Fonts, bold: bool, size: f32, cx: f32, y: f32,
 
 /// What the picked entry says of itself, when the row with its name does not hold it too: in rows under the name,
 /// over the screen's width.
-fn said(f: &mut Fonts, s: f32, w: f32, it: &Item) -> Vec<String> {
+pub(crate) fn said(f: &mut Fonts, s: f32, w: f32, it: &Item) -> Vec<String> {
     let name = f.width(true, 28.0 * s, &it.title).min(w * 0.6);
     if it.root.is_empty() || name + f.width(false, TEXT * s, &format!("   {}", it.root)) <= w * 0.9 {
         return vec![];

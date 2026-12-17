@@ -1,5 +1,6 @@
-# psboot's built-in tree in the native format, read before a theme's own theme.ui. It holds only the variables of
-# psboot's own look for now; theme.toml's keys set them.
+# psboot's built-in tree in the native format, read before a theme's own theme.ui. For now it holds the variables
+# of psboot's own look, which theme.toml's keys set, and the places a theme's tree must have: where its screen
+# has none of them, psboot takes the one here.
 vars {
   bg_top = "#3a3f47"
   bg_bottom = "#16181c"
@@ -13,4 +14,65 @@ vars {
   icon_size = "150"
   show_title = "no"
   font = "Inter"
+}
+
+screen {
+  text {
+    id = __title__
+    bind = menu.title
+    when = "show_title=yes|menu.back"
+    attach_top = 60
+    attach_hcenter = 0
+    font = "Inter Bold 34"
+    color = "${text}"
+  }
+  panel { id = __notes__ attach_top = 96 attach_right = 48 direction = top_to_bottom space = 8 }
+  panel {
+    id = __timeout__
+    attach_bottom = 104
+    attach_hcenter = 0
+    text { bind = countdown.text font = "Inter 22" color = "${dim}" }
+  }
+  panel { id = __hints__ attach_bottom = 30 attach_hcenter = 0 direction = left_to_right space = 40 }
+}
+
+template_menuitem {
+  panel {
+    width = "${icon_size}*1.7"
+    height = "${icon_size}*2.26"
+    parameters = "title=name.text:root=root.text"
+    image { halign = center width = "${icon_size}" height = "${icon_size}" }
+    text { id = name halign = center font = "Inter 24" color = "${text}" }
+    text { id = root halign = center font = "Inter 20" color = "${dim}" }
+    image {
+      id = __warn__
+      when = item.warn
+      attach_top = 0
+      attach_right = 0
+      width = "${icon_size}*0.36"
+      height = "${icon_size}*0.36"
+    }
+  }
+}
+
+template_toolitem {
+  panel {
+    width = 51
+    height = 48
+    background@selected = ",,alpha(${selection}, ${selection_alpha}),#0"
+    image { attach_hcenter = 0 attach_vcenter = 0 width = 34 height = 34 }
+  }
+}
+
+template_note { text { halign = right font = "Inter 22" color = "${dim}" } }
+
+template_hint {
+  panel {
+    direction = left_to_right
+    space = 10
+    parameters = "button=b.image:key=k.text:what=w.text"
+    image { id = b when = pad width = 30 height = 30 }
+    text { id = k font = "Inter Bold 22" color = "${text}" }
+    text { id = w font = "Inter 22" color = "${dim}" }
+  }
 }

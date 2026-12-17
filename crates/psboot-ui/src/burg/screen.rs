@@ -9,6 +9,7 @@ use super::layout::layout_over;
 use super::layout::{self, Env};
 use super::menu::{Entry, Menu, choose_class, select_path, set_position};
 use super::pf2::{self, Faces};
+use super::places;
 use super::source;
 use super::theme_files;
 use super::tree::{self, Node};
@@ -84,7 +85,10 @@ impl Loaded {
         if let Some(k) = last.iter().find(|k| k.0 == themes_root && k.1 == name && k.2 == tree && k.3 == vars) {
             return k.4.clone();
         }
-        let (root, warnings) = super::native::load(themes_root, Some(tree), vars);
+        let (mut root, mut warnings) = super::native::load(themes_root, Some(tree), vars);
+        // What its screen has no place for comes from the built-in tree.
+        let (base, _) = super::native::load(themes_root, None, vars);
+        warnings.extend(places::graft(&mut root, &base));
         let l = Loaded::made(themes_root, name, root, &warnings, Dialect::Native).map(Arc::new);
         if last.len() >= 4 {
             last.remove(0);
@@ -216,13 +220,13 @@ impl Drawn {
     }
 }
 
-/// Where the first `image` node below `n` is, from `n`.
-fn first_image(n: &Node) -> Option<Vec<usize>> {
+/// Where the first `image` node below `n` is, from `n`; in a `native` tree not the warning mark's `__warn__`.
+fn first_image(n: &Node, native: bool) -> Option<Vec<usize>> {
     for (i, c) in n.children.iter().enumerate() {
-        if c.name == "image" {
+        if c.name == "image" && !(native && c.prop("id") == Some("__warn__")) {
             return Some(vec![i]);
         }
-        if let Some(mut p) = first_image(c) {
+        if let Some(mut p) = first_image(c, native) {
             p.insert(0, i);
             return Some(p);
         }
@@ -381,13 +385,43 @@ pub(crate) fn frame(
         .collect();
     let back = keys & bind::BACK != 0 && bar.is_none();
     let popup = if back { Menu::popup(&b.root, &entries).ok() } else { None };
+    let native = b.dialect == Dialect::Native;
+    // In a native tree the corner tools, the last items, may have their own place.
+    let tools = items.iter().position(|it| it.tool).filter(|&n| native && items[n..].iter().all(|it| it.tool));
     let (mut menu, base) = match popup {
         Some(p) => (p, Some(bare_screen(f, cache, b, c)?)),
-        None => (Menu::build(&b.root, &entries).ok()?, None),
+        None => (places::build(&b.root, &entries, tools).ok()?, None),
     };
     let sheet = b.sheet();
     let root = b.themes_root.as_path();
     cache.burg.vector.set(b.dialect == Dialect::Native);
+    let hints = match native {
+        true => {
+            let edit = items.get(sel).is_some_and(|i| i.edit);
+            let asked = bind::MENU.hints(keys | if edit { bind::EDIT } else { 0 });
+            let pad = cache.pad.as_ref();
+            let line = |(i, h): (usize, &bind::Shown<'static>)| {
+                let (button, key, what) = bind::lines(std::slice::from_ref(h), pad).pop()?;
+                Some((i, button, key, what))
+            };
+            let rows = items.get(sel).is_some_and(|it| !look::said(f, c.scale(), c.w as f32, it).is_empty());
+            let now = places::Now {
+                title,
+                items,
+                sel,
+                seconds: cache.seconds,
+                counting: left.is_some(),
+                notes,
+                bar,
+                back,
+                hints: asked.iter().enumerate().filter_map(line).collect(),
+                pad: pad.is_some(),
+                rows,
+            };
+            places::fill(&mut menu, &b.root, sheet, &now, &cut(&b.name))
+        }
+        false => vec![],
+    };
     // The images that show psboot's icon: those of items without a class. One that has no picture of its own gets
     // a size.
     let mut own: Vec<(usize, Vec<usize>)> = vec![];
@@ -395,7 +429,7 @@ pub(crate) fn frame(
         if it.class.is_some() {
             continue;
         }
-        let Some(mut path) = menu.screen.at(&it.path).and_then(first_image) else { continue };
+        let Some(mut path) = menu.screen.at(&it.path).and_then(|n| first_image(n, native)) else { continue };
         path.splice(0..0, it.path.iter().copied());
         own.push((i, path));
     }
@@ -431,31 +465,56 @@ pub(crate) fn frame(
     let focus = cache.burg_focus.clone().filter(|p| base.is_none() && !p.is_empty() && menu.screen.at(p).is_some());
     if let Some(p) = &focus {
         menu.select_node(p);
+        if native {
+            places::focus(&mut menu, p);
+        }
     }
     let kept_under = base.as_ref().and(under(0, b, c));
     let opened = kept_under.as_ref().and_then(|u| u.at.clone());
-    let buttons = with_env(f, &cache.burg, b, |env| {
-        match &base {
-            Some(base) => {
-                let keys =
-                    ["attach_left", "attach_right", "attach_top", "attach_bottom", "attach_hcenter", "attach_vcenter"];
-                match &opened {
-                    Some((at, pos, dir)) => {
-                        set_position(&mut menu.screen, *at, pos.as_deref(), dir.as_deref(), (w, h));
+    let lay = |menu: &mut Menu, f: &mut Fonts| {
+        with_env(f, &cache.burg, b, |env| {
+            match &base {
+                Some(base) => {
+                    let keys = [
+                        "attach_left",
+                        "attach_right",
+                        "attach_top",
+                        "attach_bottom",
+                        "attach_hcenter",
+                        "attach_vcenter",
+                    ];
+                    match &opened {
+                        Some((at, pos, dir)) => {
+                            set_position(&mut menu.screen, *at, pos.as_deref(), dir.as_deref(), (w, h));
+                        }
+                        // No boot menu under it: in the middle, unless the theme places it.
+                        None if keys.iter().all(|k| env.sheet.get(&menu.screen, k).is_none()) => {
+                            menu.screen.set("attach_hcenter", "0");
+                            menu.screen.set("attach_vcenter", "0");
+                        }
+                        None => {}
                     }
-                    // No boot menu under it: in the middle, unless the theme places it.
-                    None if keys.iter().all(|k| env.sheet.get(&menu.screen, k).is_none()) => {
-                        menu.screen.set("attach_hcenter", "0");
-                        menu.screen.set("attach_vcenter", "0");
-                    }
-                    None => {}
+                    menu.layout_over(&base.screen, env);
                 }
-                menu.layout_over(&base.screen, env);
+                None => menu.layout(env, w, h),
             }
-            None => menu.layout(env, w, h),
+            menu.buttons(env)
+        })
+    };
+    let mut buttons = lay(&mut menu, f);
+    // In a native tree what the pointer is over is in its hover state, laid out again with it.
+    let (mut spots, mut hovered) = (vec![], None);
+    if native {
+        let at = cache.pointer.map(|(x, y)| ((x / s) as i32, (y / s) as i32));
+        spots = places::spots(&menu, &sheet, &hints);
+        hovered = at
+            .and_then(|(x, y)| spots.iter().position(|(_, r)| x >= r.x && y >= r.y && x < r.right() && y < r.bottom()));
+        if let Some(i) = hovered {
+            places::hover(&mut menu, &spots[i].0);
+            buttons = lay(&mut menu, f);
+            spots = places::spots(&menu, &sheet, &hints);
         }
-        menu.buttons(env)
-    });
+    }
     let scroll = (items.len(), menu.screen.at(&menu.menu).map_or(0, |m| m.scroll));
     match base {
         Some(_) => cache.burg_popup_scroll = scroll,
@@ -502,7 +561,7 @@ pub(crate) fn frame(
     // psboot's own: a warning on an item's corner, the title of a menu to go back from, the notes, a bar.
     let rects = menu.item_rects();
     for (it, (outer, shown)) in items.iter().zip(&rects) {
-        if !it.warn || shown.is_empty() {
+        if !it.warn || shown.is_empty() || native {
             continue;
         }
         let (o, clip) = (px(*outer, s), px(*shown, s));
@@ -517,6 +576,29 @@ pub(crate) fn frame(
                 clip,
             );
         }
+    }
+    // A native tree's own: the warning mark in each warned item's `__warn__` without a picture of its own, the
+    // hints' boxes for a click.
+    if native {
+        for (it, placed) in items.iter().zip(&menu.items) {
+            let Some(n) = menu.screen.at(&placed.path) else { continue };
+            let Some(w) = n.find_id("__warn__").and_then(|p| n.at(&p)) else { continue };
+            let (o, clip) = (px(w.laid.outer, s), px(w.laid.outer.intersect(w.laid.clip), s));
+            if !it.warn || !w.laid.visible || clip.empty() || sheet.get(w, "image").is_some() {
+                continue;
+            }
+            if let Some(sp) = cache.warning(t, o.w().min(o.h()).max(1) as usize) {
+                let sp = sp.clone();
+                let at = (o.x0 + (o.w() - sp.w as i64) / 2, o.y0 + (o.h() - sp.h as i64) / 2);
+                Pics { c: &mut *c, images: &mut cache.burg, s, faces }.sprite(&sp, at.0, at.1, clip);
+            }
+        }
+        let shown = |p: &Vec<usize>| {
+            let l = &menu.screen.at(p)?.laid;
+            let r = px(l.outer.intersect(l.clip), s);
+            (l.visible && !r.empty()).then(|| Rect { x: r.x0 as f32, y: r.y0 as f32, w: r.w() as f32, h: r.h() as f32 })
+        };
+        cache.hints = hints.iter().filter_map(|(i, p)| Some((*i, shown(p)?))).collect();
     }
     // Where the theme draws: what it drew under a popup, and this tree.
     let mut busy: Vec<Px> = match (&base, &kept_under) {
@@ -538,7 +620,7 @@ pub(crate) fn frame(
     let pad = (8.0 * gs) as i64;
     let grow = |p: Px| Px { x0: p.x0 - pad, y0: p.y0 - pad, x1: p.x1 + pad, y1: p.y1 + pad };
     let step = (8.0 * gs) as i64;
-    if back {
+    if back && !native {
         let y = heading(base.as_ref().map_or(&menu.screen, |m| &m.screen), s, gs);
         let (size, line) = (look::TITLE * gs, 44.0 * gs);
         let rows = look::words(f, true, size, title, cw * 0.6, 2);
@@ -554,7 +636,7 @@ pub(crate) fn frame(
             busy.push(Px { x0: x, y0: top, x1: x + tw, y1: top + th });
         }
     }
-    if !notes.is_empty() {
+    if !notes.is_empty() && !native {
         let size = 22.0 * gs;
         let fitted: Vec<(String, f32)> = notes
             .iter()
@@ -635,6 +717,12 @@ pub(crate) fn frame(
         .collect();
     let mut l = Layout::listed(cells, bar, countdown, buttons);
     l.drawn = Some(Drawn { menu });
+    l.hover = spots
+        .iter()
+        .map(|(_, r)| px(*r, s))
+        .map(|p| Rect { x: p.x0 as f32, y: p.y0 as f32, w: p.w() as f32, h: p.h() as f32 })
+        .collect();
+    l.hovered = hovered;
     Some(l)
 }
 

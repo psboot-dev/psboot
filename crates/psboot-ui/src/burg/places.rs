@@ -1,0 +1,528 @@
+//! psboot's own parts in a native tree: the corner tools, the notes and the key hints as clones of their
+//! templates in their places, the data a node binds, the states and `when` conditions psboot knows on the boot
+//! menu, and the built-in tree's places grafted into a theme that has none of its own.
+use super::layout::Rect;
+use super::menu::{Entry, Item as Placed, Menu, choose_class};
+use super::state::{self, FOCUS, HOVER, OFF, WARN};
+use super::tree::Node;
+use super::value::{Kind, Sheet, set_parm};
+use crate::menu::{BarAt, Item};
+use psboot_core::log;
+use std::sync::Mutex;
+
+/// The most notes, hints and corner tools put in their places.
+pub const NOTES_MAX: usize = 8;
+pub const HINTS_MAX: usize = 12;
+pub const TOOLS_MAX: usize = 16;
+
+/// The places a native theme must have, grafted from the built-in tree where its screen has none.
+pub const REQUIRED: [&str; 4] = ["__title__", "__notes__", "__hints__", "__timeout__"];
+
+/// What a node may `bind`: on a text, the text psboot shows; on a progress widget, how much of it is done.
+pub const BINDS: &[(&str, Bound)] = &[
+    ("menu.title", Bound::Text),
+    ("picked.title", Bound::Text),
+    ("picked.root", Bound::Text),
+    ("countdown.seconds", Bound::Text),
+    ("countdown.text", Bound::Text),
+    ("countdown.part", Bound::Part),
+    ("bar.step", Bound::Text),
+    ("bar.says", Bound::Text),
+    ("bar.part", Bound::Part),
+];
+
+/// What a bound name gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bound {
+    Text,
+    Part,
+}
+
+/// What psboot shows on the boot menu now, for a native tree's places, binds and conditions.
+pub(crate) struct Now<'a> {
+    pub title: &'a str,
+    pub items: &'a [Item],
+    pub sel: usize,
+    /// The countdown's whole seconds left, and whether it runs.
+    pub seconds: Option<u64>,
+    pub counting: bool,
+    pub notes: &'a [String],
+    pub bar: Option<&'a BarAt>,
+    /// A menu to go back from, without a bar.
+    pub back: bool,
+    /// Each hint by its place among those asked for: the pad's button, the keys, what they do.
+    pub hints: Vec<(usize, String, &'static str, &'a str)>,
+    /// A pad is there.
+    pub pad: bool,
+    /// The picked entry's root goes in rows under its name.
+    pub rows: bool,
+}
+
+impl Now<'_> {
+    /// A flag of [`state::FLAGS`], in item `item` or outside any.
+    fn flag(&self, name: &str, item: Option<usize>) -> bool {
+        match name {
+            "item.warn" => item.and_then(|i| self.items.get(i)).is_some_and(|it| it.warn),
+            "item.selected" => item == Some(self.sel),
+            "menu.back" => self.back,
+            "countdown" => self.counting,
+            "bar" => self.bar.is_some(),
+            "bar.moving" => self.bar.is_some_and(|b| b.bar.part.is_none()),
+            "pad" => self.pad,
+            "notes" => !self.notes.is_empty(),
+            "picked.rows" => self.rows,
+            // A prompt's, not the boot menu's.
+            _ => false,
+        }
+    }
+
+    fn text(&self, name: &str) -> String {
+        let picked = self.items.get(self.sel);
+        match name {
+            "menu.title" => self.title.to_string(),
+            "picked.title" => picked.map(|it| it.title.clone()).unwrap_or_default(),
+            "picked.root" => picked.map(|it| it.root.clone()).unwrap_or_default(),
+            "countdown.seconds" => self.seconds.filter(|_| self.counting).map(|n| n.to_string()).unwrap_or_default(),
+            "countdown.text" => match self.seconds.filter(|_| self.counting) {
+                Some(n) => format!("Booting the highlighted entry in {n} s."),
+                None => String::new(),
+            },
+            "bar.step" => self.bar.map(|b| b.bar.step.clone()).unwrap_or_default(),
+            "bar.says" => self.bar.map(|b| b.bar.says()).unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+
+    /// `None`: the countdown's own part, as BURG draws it.
+    fn part(&self, name: &str) -> Option<f32> {
+        match name {
+            "bar.part" => Some(self.bar.filter(|b| b.bar.part.is_some()).map_or(0.0, |b| b.at.clamp(0.0, 1.0))),
+            _ => None,
+        }
+    }
+}
+
+/// Says `what` of theme `theme` once a process; at most 32 such lines.
+fn tell(theme: &str, what: String) {
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    let line: String = format!("theme {theme}: {what}").chars().take(240).collect();
+    if said.len() < 32 && !said.contains(&line) {
+        log!("{line}");
+        said.push(line);
+    }
+}
+
+/// The path from `n` to the first node in pre-order whose `id` is `id`, not looking below `skip`.
+fn find_outside(n: &Node, id: &str, skip: &[usize]) -> Option<Vec<usize>> {
+    fn go(n: &Node, id: &str, skip: &[usize], path: &mut Vec<usize>) -> bool {
+        if !skip.is_empty() && path.as_slice() == skip {
+            return false;
+        }
+        if n.prop("id") == Some(id) {
+            return true;
+        }
+        for (i, c) in n.children.iter().enumerate() {
+            path.push(i);
+            if go(c, id, skip, path) {
+                return true;
+            }
+            path.pop();
+        }
+        false
+    }
+    let mut path = vec![];
+    go(n, id, skip, &mut path).then_some(path)
+}
+
+/// Copies into a native `root` the built-in tree `base`'s places that its screen lacks ([`REQUIRED`]), each the
+/// built-in's node with its attachments, as the screen's last children; and the built-in's `__warn__` into its
+/// item template. A countdown inside the item template counts as the screen's. Returns a line for each.
+pub fn graft(root: &mut Node, base: &Node) -> Vec<String> {
+    let mut said = vec![];
+    let item_has = |root: &Node, id: &str| {
+        root.child("template_menuitem").and_then(|t| t.children.first()).is_some_and(|t| t.find_id(id).is_some())
+    };
+    let base_screen = base.child("screen");
+    for id in REQUIRED {
+        let Some(screen) = root.child("screen") else { break };
+        if screen.find_id(id).is_some() || (id == "__timeout__" && item_has(root, id)) {
+            continue;
+        }
+        let Some(node) = base_screen.and_then(|s| s.find_id(id).and_then(|p| s.at(&p))).cloned() else { continue };
+        if let Some(s) = root.children.iter_mut().find(|c| c.name == "screen") {
+            s.children.push(node);
+            said.push(format!("no {id} in its screen; the built-in one instead"));
+        }
+    }
+    let warn = base.child("template_menuitem").and_then(|t| t.find_id("__warn__").and_then(|p| t.at(&p))).cloned();
+    if let Some(w) = warn
+        && !item_has(root, "__warn__")
+        && let Some(t) = root.children.iter_mut().find(|c| c.name == "template_menuitem")
+        && let Some(item) = t.children.first_mut()
+    {
+        item.children.push(w);
+        said.push("no __warn__ in its template_menuitem; the built-in one instead".into());
+    }
+    said
+}
+
+/// The boot menu as [`Menu::build`] makes it; in a native tree with `__tools__` and `template_toolitem`, the
+/// entries from `tools` on (the corner tools, at most [`TOOLS_MAX`]) go there instead of into `__menu__`.
+pub fn build(root: &Node, entries: &[Entry], tools: Option<usize>) -> Result<Menu, String> {
+    let template = root.child("template_toolitem");
+    let n = tools.filter(|&n| n <= entries.len() && entries.len() - n <= TOOLS_MAX && template.is_some());
+    let Some(n) = n.filter(|&n| n < entries.len()) else { return Menu::build(root, entries) };
+    let mut m = Menu::build(root, &entries[..n])?;
+    let Some(at) = find_outside(&m.screen, "__tools__", &m.menu) else { return Menu::build(root, entries) };
+    let classes = root.child("class");
+    let template = template.map_or(&[][..], |t| &t.children[..]);
+    let Some(target) = m.screen.at_mut(&at) else { return Menu::build(root, entries) };
+    for (k, e) in entries[n..].iter().enumerate() {
+        let class = choose_class(classes, &e.classes);
+        let first = target.children.len();
+        for t in template {
+            let mut c = t.clone();
+            set_parm(&mut c, "title", &e.title);
+            if let Some(cl) = &class {
+                set_parm(&mut c, "class", cl);
+            }
+            c.set("index", &(n + k).to_string());
+            target.children.push(c);
+        }
+        // An empty template leaves the tool out: the items stay in psboot's order.
+        if target.children.len() == first {
+            return Menu::build(root, entries);
+        }
+        let mut path = at.clone();
+        path.push(first);
+        m.items.push(Placed { path, class, command: e.command.clone() });
+    }
+    Ok(m)
+}
+
+/// Fills `menu`, built from a native `root`, with what psboot shows now: the items' `root` parameter, their
+/// states, the notes and the hints in their places, the binds, the countdown inside the picked item when the
+/// screen has none of its own, and drops the nodes whose `when` does not hold. `theme` names it in the log.
+/// Returns each hint's place among those asked for and the path to its clone.
+pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme: &str) -> Vec<(usize, Vec<usize>)> {
+    for (it, placed) in now.items.iter().zip(&menu.items) {
+        let Some(n) = menu.screen.at_mut(&placed.path) else { continue };
+        set_parm(n, "root", &it.root);
+        let bits = if it.off { OFF } else { 0 } | if it.warn { WARN } else { 0 };
+        state::add(n, bits);
+    }
+    if let Some(at) = find_outside(&menu.screen, "__notes__", &menu.menu)
+        && let Some(t) = root.child("template_note")
+        && let Some(target) = menu.screen.at_mut(&at)
+    {
+        for note in now.notes.iter().take(NOTES_MAX) {
+            for c in &t.children {
+                let mut c = c.clone();
+                set_parm(&mut c, "text", note);
+                target.children.push(c);
+            }
+        }
+    }
+    let mut hints = vec![];
+    if let Some(at) = find_outside(&menu.screen, "__hints__", &menu.menu)
+        && let Some(t) = root.child("template_hint")
+        && let Some(target) = menu.screen.at_mut(&at)
+    {
+        for (place, button, key, what) in now.hints.iter().take(HINTS_MAX) {
+            let first = target.children.len();
+            for c in &t.children {
+                let mut c = c.clone();
+                let button = button.split(' ').next().filter(|b| !b.is_empty());
+                set_parm(&mut c, "button", &button.map(|b| format!("@pad/{b}")).unwrap_or_default());
+                set_parm(&mut c, "key", key);
+                set_parm(&mut c, "what", what);
+                target.children.push(c);
+            }
+            if target.children.len() > first {
+                let mut path = at.clone();
+                path.push(first);
+                hints.push((*place, path));
+            }
+        }
+    }
+    if menu.timeout.is_none() {
+        for (i, placed) in menu.items.iter().enumerate() {
+            let Some(n) = menu.screen.at_mut(&placed.path) else { continue };
+            let Some(p) = n.find_id("__timeout__") else { continue };
+            if i == now.sel {
+                menu.timeout = Some(placed.path.iter().chain(&p).copied().collect());
+            } else if let Some(t) = n.at_mut(&p) {
+                t.hidden = true;
+            }
+        }
+    }
+    let items: Vec<(Vec<usize>, usize)> = menu.items.iter().enumerate().map(|(i, it)| (it.path.clone(), i)).collect();
+    let mut unknown = vec![];
+    walk(&mut menu.screen, &mut vec![], None, &items, sheet, root.child("vars"), now, &mut unknown);
+    for u in unknown {
+        tell(theme, u);
+    }
+    hints
+}
+
+/// Binds and `when` on `n` and its subtree; `item` is the item it is in.
+fn walk(
+    n: &mut Node,
+    path: &mut Vec<usize>,
+    item: Option<usize>,
+    items: &[(Vec<usize>, usize)],
+    sheet: Sheet,
+    vars: Option<&Node>,
+    now: &Now,
+    unknown: &mut Vec<String>,
+) {
+    let item = items.iter().find(|i| i.0 == *path).map(|i| i.1).or(item);
+    let mut said = |what: String| {
+        if unknown.len() < 16 && !unknown.contains(&what) {
+            unknown.push(what);
+        }
+    };
+    if let Some(w) = sheet.get(n, "when") {
+        let flag = |f: &str| now.flag(f, item);
+        let ok = state::holds(w, &flag, vars, &mut |u| said(format!("when: {u} is no flag or variable; false")));
+        if !ok {
+            n.run.dropped = true;
+            return;
+        }
+    }
+    if let Some(name) = sheet.get(n, "bind").map(str::trim) {
+        let kind = Kind::of(&n.name);
+        match BINDS.iter().find(|b| b.0 == name).map(|b| b.1) {
+            Some(Bound::Text) if kind == Some(Kind::Text) => {
+                let t = now.text(name);
+                if n.prop("gfx_text").is_some() {
+                    n.set("gfx_text", &t);
+                }
+                n.set("text", &t);
+            }
+            Some(Bound::Part) if matches!(kind, Some(Kind::Progressbar | Kind::CircularProgress)) => {
+                n.run.part = now.part(name);
+            }
+            Some(_) => said(format!("bind: {name} is not for a {}; left as it is", n.name)),
+            None => said(format!("bind: {name} is not known; left as it is")),
+        }
+    }
+    for (i, c) in n.children.iter_mut().enumerate() {
+        path.push(i);
+        walk(c, path, item, items, sheet, vars, now, unknown);
+        path.pop();
+    }
+}
+
+/// The focus on the node at `path` (a theme's button reached by its anchors).
+pub fn focus(menu: &mut Menu, path: &[usize]) {
+    if let Some(n) = menu.screen.at_mut(path) {
+        state::add(n, FOCUS);
+    }
+}
+
+/// What the pointer can be over, in theme pixels as laid out: the items, the theme's buttons and the hints;
+/// each with its path.
+pub fn spots(menu: &Menu, sheet: &Sheet, hints: &[(usize, Vec<usize>)]) -> Vec<(Vec<usize>, Rect)> {
+    let shown = |p: &[usize]| {
+        let l = &menu.screen.at(p)?.laid;
+        let r = l.outer.intersect(l.clip);
+        (l.visible && !r.is_empty()).then_some(r)
+    };
+    let mut out: Vec<(Vec<usize>, Rect)> =
+        menu.items.iter().filter_map(|it| Some((it.path.clone(), shown(&it.path)?))).collect();
+    let mut stack: Vec<(&Node, Vec<usize>)> = vec![(&menu.screen, vec![])];
+    while let Some((n, path)) = stack.pop() {
+        if path == menu.menu || menu.items.iter().any(|it| it.path == path) {
+            continue;
+        }
+        if n.laid.focusable
+            && sheet.get(n, "command").and_then(super::keys::action).is_some()
+            && let Some(r) = shown(&path)
+        {
+            out.push((path.clone(), r));
+        }
+        for (i, c) in n.children.iter().enumerate().rev() {
+            let mut p = path.clone();
+            p.push(i);
+            stack.push((c, p));
+        }
+    }
+    out.extend(hints.iter().filter_map(|(_, p)| Some((p.clone(), shown(p)?))));
+    out
+}
+
+/// The pointer over the node at `path`.
+pub fn hover(menu: &mut Menu, path: &[usize]) {
+    if let Some(n) = menu.screen.at_mut(path) {
+        state::add(n, HOVER);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::burg::keys::Action;
+    use crate::burg::layout::tests::{env, setup};
+    use crate::burg::tree::parse_str_in;
+    use crate::burg::value::Dialect;
+    use std::path::Path;
+
+    fn entries(n: usize) -> Vec<Entry> {
+        (0..n).map(|i| Entry { title: format!("E{i}"), classes: vec![], command: Action::Choose }).collect()
+    }
+
+    fn items() -> Vec<Item> {
+        let it = |t: &str, root: &str| Item { title: t.into(), root: root.into(), ..Default::default() };
+        vec![
+            it("Fedora", "SSD"),
+            Item { warn: true, ..it("Network boot", "Network") },
+            Item { tool: true, off: true, ..it("Wi-Fi", "Not connected") },
+            Item { tool: true, ..it("Power", "") },
+        ]
+    }
+
+    fn now<'a>(items: &'a [Item], notes: &'a [String]) -> Now<'a> {
+        Now {
+            title: "Advanced",
+            items,
+            sel: 1,
+            seconds: Some(4),
+            counting: true,
+            notes,
+            bar: None,
+            back: true,
+            hints: vec![(0, "cross".into(), "Enter", "start"), (2, String::new(), "Esc", "back")],
+            pad: false,
+            rows: false,
+        }
+    }
+
+    const TREE: &str = "
+        vars { style = tile }
+        screen {
+          panel { id = __menu__ direction = left_to_right }
+          panel { id = __tools__ direction = left_to_right attach_top = 0 attach_right = 0 }
+          text { id = __title__ bind = menu.title when = \"show_title=yes|menu.back\" }
+          text { id = detail bind = picked.root }
+          panel { id = __notes__ }
+          panel { id = __hints__ direction = left_to_right }
+          text { bind = \"rm -rf /\" }
+          text { bind = countdown.text when = \"!countdown\" }
+          progressbar { bind = bar.part }
+        }
+        template_menuitem { panel { width = 10 height = 10 parameters = \"title=t.text:root=r.text\"
+          text { id = t } text { id = r } image { id = __warn__ when = item.warn width = 3 height = 3 }
+          panel { id = __timeout__ text { bind = countdown.seconds } } } }
+        template_toolitem { panel { width = 5 height = 5 parameters = \"title=t.text:root=r.text\"
+          text { id = t } text { id = r } } }
+        template_note { text { color = \"#fff\" } }
+        template_hint { panel { parameters = \"button=b.image:key=k.text:what=w.text\"
+          image { id = b when = pad } text { id = k } text { id = w } } }";
+
+    fn native(text: &str) -> Node {
+        parse_str_in(Path::new("/themes"), text, true).0
+    }
+
+    #[test]
+    fn tools_go_in_their_own_place_and_keep_their_index() {
+        let root = native(TREE);
+        let m = build(&root, &entries(4), Some(2)).unwrap();
+        let paths: Vec<_> = m.items.iter().map(|i| i.path.clone()).collect();
+        assert_eq!(paths, [vec![0, 0], vec![0, 1], vec![1, 0], vec![1, 1]]);
+        assert_eq!(m.screen.at(&[1, 1, 0]).unwrap().prop("text"), Some("E3"));
+        assert_eq!(m.screen.at(&[1, 1]).unwrap().prop("index"), Some("3"));
+        // Without the place or its template, as BURG: after the entries in the menu.
+        for t in [TREE.replace("id = __tools__", ""), TREE.replace("template_toolitem", "x")] {
+            let m = build(&native(&t), &entries(4), Some(2)).unwrap();
+            assert_eq!(m.items[3].path, [0, 3]);
+        }
+        // Too many to place: all in the menu.
+        let m = build(&root, &entries(TOOLS_MAX + 3), Some(2)).unwrap();
+        assert_eq!(m.items.last().unwrap().path, [0, TOOLS_MAX + 2]);
+    }
+
+    #[test]
+    fn places_binds_states_and_conditions_are_filled() {
+        let root = native(TREE);
+        let sheet = Sheet::of(&root, Dialect::Native);
+        let items = items();
+        let notes = vec!["Network: eth0".to_string(), "Typed: x".to_string()];
+        let mut m = build(&root, &entries(4), Some(2)).unwrap();
+        let hints = fill(&mut m, &root, sheet, &now(&items, &notes), "t");
+        let s = &m.screen;
+        // The title and the picked entry's root.
+        assert_eq!(s.at(&[2]).unwrap().prop("text"), Some("Advanced"));
+        assert!(!s.at(&[2]).unwrap().run.dropped);
+        assert_eq!(s.at(&[3]).unwrap().prop("text"), Some("Network"));
+        // Notes and hints as clones of their templates.
+        let notes_at = s.at(&[4]).unwrap();
+        assert_eq!(
+            notes_at.children.iter().map(|n| n.prop("text").unwrap()).collect::<Vec<_>>(),
+            ["Network: eth0", "Typed: x"]
+        );
+        let hint = s.at(&[5, 0]).unwrap();
+        assert_eq!(hint.children[0].prop("image"), Some("@pad/cross"));
+        assert!(hint.children[0].run.dropped, "no pad");
+        assert_eq!(s.at(&[5, 1, 0]).unwrap().prop("image"), Some(""));
+        assert_eq!((hint.children[1].prop("text"), hint.children[2].prop("text")), (Some("Enter"), Some("start")));
+        assert_eq!(hints, [(0, vec![5, 0]), (2, vec![5, 1])]);
+        // An unknown bind is left as it is; a condition on the countdown hides its node.
+        assert_eq!(s.at(&[6]).unwrap().prop("text"), None);
+        assert!(s.at(&[7]).unwrap().run.dropped);
+        assert_eq!(s.at(&[8]).unwrap().run.part, Some(0.0));
+        // Items: their root, their states, the warning only on the warned one, the countdown in the picked one.
+        assert_eq!(s.at(&[0, 0, 1]).unwrap().prop("text"), Some("SSD"));
+        assert!(s.at(&[0, 0, 2]).unwrap().run.dropped && !s.at(&[0, 1, 2]).unwrap().run.dropped);
+        assert_eq!(s.at(&[0, 1, 1]).unwrap().run.states, WARN);
+        assert_eq!(s.at(&[1, 0, 1]).unwrap().prop("text"), Some("Not connected"));
+        assert_eq!(s.at(&[1, 0, 0]).unwrap().run.states, OFF);
+        assert_eq!(m.timeout, Some(vec![0, 1, 3]));
+        assert!(s.at(&[0, 0, 3]).unwrap().hidden);
+        assert_eq!(s.at(&[0, 1, 3, 0]).unwrap().prop("text"), Some("4"));
+    }
+
+    #[test]
+    fn a_hidden_node_takes_no_room() {
+        let t = "screen { panel { id = __menu__ direction = left_to_right
+                   text { text = a width = 10 height = 5 } text { text = b width = 10 height = 5 when = bar }
+                   text { text = c width = 10 height = 5 } } }
+                 template_menuitem { panel { } }";
+        let (dir, _) = setup("");
+        let root = native(t);
+        let mut m = build(&root, &[], None).unwrap();
+        let items = items();
+        fill(&mut m, &root, Sheet::of(&root, Dialect::Native), &now(&items, &[]), "t");
+        let mut e = env(&root, &dir);
+        e.sheet = Sheet::of(&root, Dialect::Native);
+        m.layout(&e, 100, 100);
+        let xs: Vec<_> = m.screen.children[0].children.iter().map(|c| (c.laid.visible, c.laid.outer.x)).collect();
+        assert_eq!(xs, [(true, 0), (false, 0), (true, 10)]);
+    }
+
+    #[test]
+    fn missing_places_are_grafted_from_the_built_in() {
+        let base = native(
+            "screen { text { id = __title__ attach_top = 9 } panel { id = __notes__ } panel { id = __hints__ }
+                      text { id = __timeout__ } }
+             template_menuitem { panel { image { id = __warn__ attach_right = 0 } } }",
+        );
+        let mut root = native(
+            "screen { panel { id = __menu__ } panel { id = __hints__ } }
+            template_menuitem { panel { text { } } }",
+        );
+        let said = graft(&mut root, &base);
+        assert_eq!(said.len(), 4);
+        let s = root.child("screen").unwrap();
+        let ids: Vec<_> = s.children.iter().map(|c| c.prop("id").unwrap()).collect();
+        assert_eq!(ids, ["__menu__", "__hints__", "__title__", "__notes__", "__timeout__"]);
+        assert_eq!(s.children[2].prop("attach_top"), Some("9"));
+        let item = &root.child("template_menuitem").unwrap().children[0];
+        assert_eq!(item.children[1].prop("id"), Some("__warn__"));
+        // A countdown in the item template is the theme's own.
+        let mut root = native("screen { } template_menuitem { panel { text { id = __timeout__ } } }");
+        graft(&mut root, &base);
+        assert!(root.child("screen").unwrap().find_id("__timeout__").is_none());
+    }
+}
