@@ -731,4 +731,48 @@ mod tests {
         assert!(rows.iter().all(|&r| r == rows[0]), "{rows:?}");
         assert_eq!(rows[0], 6);
     }
+
+    /// Five systems, the last to be warned of, and two tools, as a text menu shows them.
+    fn sample() -> Vec<Item> {
+        let entry = |title: &str, warn| Item {
+            title: title.into(),
+            root: "SSD".into(),
+            edit: true,
+            warn,
+            ..Default::default()
+        };
+        let tool = |title: &str| Item { title: title.into(), tool: true, ..Default::default() };
+        vec![
+            entry("Fedora Linux 43", false),
+            entry("Ubuntu 24.04", false),
+            entry("Debian 13", false),
+            entry("Arch Linux", false),
+            entry("Network boot", true),
+            tool("Wi-Fi"),
+            tool("Power"),
+        ]
+    }
+
+    fn notes() -> [String; 2] {
+        ["Network: eth0: 192.168.7.20".to_string(), "Wi-Fi: off".to_string()]
+    }
+
+    fn bar() -> BarAt {
+        at("Downloading the image", Some(0.41), "1.2 of 2.9 GB", 0.4)
+    }
+
+    /// psboot's own text menu, byte for byte: the serial console's tests read it.
+    #[test]
+    fn the_text_menu_as_the_tests_read_it() {
+        let s = text((25, 80), None, "psboot", &sample(), 1, Some(5), &notes(), None, bind::COMMANDS);
+        assert_eq!(
+            s,
+            "\u{1b}[H\u{1b}[?25l\n  psboot\u{1b}[K\n\u{1b}[K\n   Fedora Linux 43                                                        SSD \u{1b}[0m\u{1b}[K\n  \u{1b}[7m Ubuntu 24.04                                                           SSD \u{1b}[0m\u{1b}[K\n   Debian 13                                                              SSD \u{1b}[0m\u{1b}[K\n   Arch Linux                                                             SSD \u{1b}[0m\u{1b}[K\n   ! Network boot                                                         SSD \u{1b}[0m\u{1b}[K\n   Wi-Fi                                                                      \u{1b}[0m\u{1b}[K\n   Power                                                                      \u{1b}[0m\u{1b}[K\n\u{1b}[K\n  Arrows: choose   Enter: boot   e: edit   c: commands\u{1b}[K\n\u{1b}[K\n  Booting the highlighted entry in 5 s.\u{1b}[K\n\u{1b}[K\n  Network: eth0: 192.168.7.20\u{1b}[K\n  Wi-Fi: off\u{1b}[K\n\u{1b}[J"
+        );
+        let s = text((24, 60), None, "Installing Fedora", &sample()[..2], 0, None, &[], Some(&bar()), bind::BACK);
+        assert_eq!(
+            s,
+            "\u{1b}[H\u{1b}[?25l\n  Installing Fedora\u{1b}[K\n\u{1b}[K\n  Downloading the image\u{1b}[K\n  [################........................]  41% · 1.2 of\u{1b}[K\n\u{1b}[K\n  \u{1b}[7m Fedora Linux 43                                    SSD \u{1b}[0m\u{1b}[K\n   Ubuntu 24.04                                       SSD \u{1b}[0m\u{1b}[K\n\u{1b}[K\n  Arrows: choose   Enter: pick   e: edit   Esc: back\u{1b}[K\n\u{1b}[K\n\u{1b}[K\n\u{1b}[K\n\u{1b}[J"
+        );
+    }
 }
