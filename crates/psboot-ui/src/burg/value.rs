@@ -311,7 +311,7 @@ pub struct Rgba {
 const COLOR_DEPTH: usize = 4;
 
 /// A native colour value: `#rgb` (as CSS), `#rrggbb`, `#rrggbbaa`, a VGA name, `none`, or `alpha(colour, 0..1)`
-/// (the colour's alpha times the number). `None` for anything else.
+/// (the colour's alpha times the number, which may be a product `a*b`). `None` for anything else.
 pub fn native_color(value: &str) -> Option<Rgba> {
     native_color_in(value, 0)
 }
@@ -342,7 +342,11 @@ fn native_color_in(value: &str, depth: usize) -> Option<Rgba> {
         }
         let (c, k) = args.rsplit_once(',')?;
         let c = native_color_in(c, depth + 1)?;
-        let k = number(k)?.clamp(0.0, 1.0);
+        let k = match k.split_once('*') {
+            Some((a, b)) => number(a)? * number(b)?.clamp(-FACTOR_MAX, FACTOR_MAX),
+            None => number(k)?,
+        };
+        let k = k.clamp(0.0, 1.0);
         return Some(Rgba { a: (f32::from(c.a) * k).round() as u8, ..c });
     }
     NAMED.iter().find(|n| n.0 == v).map(|n| Rgba { rgb: n.1, a: 255 })
@@ -526,11 +530,15 @@ const WEIGHTS: [(&str, u32); 9] = [
 
 /// A native font name, `Family [weight] <size>`: the weight a CSS name or 1 to 1000 (400 when none; another word
 /// with `Bold` in it is 700, as BURG reads it), the size a number from 1 to [`FONT_PX_MAX`], fractions too (16
-/// when none). `Inter 600 25.5`, `Theme Bold 22`.
+/// when none), or a product `a*b` of two. `Inter 600 25.5`, `Theme Bold 22`, `Inter 400 150*0.17`.
 pub fn native_font(name: &str) -> NativeFont {
     let words: Vec<&str> = name.split_whitespace().take(8).collect();
+    let size = |w: &str| match w.split_once('*') {
+        Some((a, b)) => Some(number(a)? * number(b)?.clamp(-FACTOR_MAX, FACTOR_MAX)),
+        None => number(w),
+    };
     let (px, rest) = match words.split_last() {
-        Some((last, rest)) => match number(last).filter(|n| (1.0..=FONT_PX_MAX).contains(n)) {
+        Some((last, rest)) => match size(last).filter(|n| (1.0..=FONT_PX_MAX).contains(n)) {
             Some(n) => (n, rest),
             None => (16.0, &words[..]),
         },
@@ -698,7 +706,11 @@ mod tests {
         assert_eq!(native_color("alpha(#ffffff, 0.14)"), c(0xffffff, 36));
         assert_eq!(native_color("alpha(alpha(#000000, 0.5), 0.5)"), c(0, 64));
         assert_eq!(native_color("alpha(white, 7)"), c(0xffffff, 255));
+        assert_eq!(native_color("alpha(#ffffff, 0.14*1.6)"), c(0xffffff, 57));
+        assert_eq!(native_color("alpha(#2f6fed, 1*1.6)"), c(0x2f6fed, 255));
         for bad in [
+            "alpha(#fff, 0.5*)",
+            "alpha(#fff, 0.5*2*2)",
             "#ffff",
             "#12345",
             "#gggggg",
@@ -885,6 +897,8 @@ mod tests {
         assert_eq!(f("Inter 24"), (false, 24.0));
         assert_eq!(f("Inter"), (false, 16.0));
         assert_eq!(f("Inter 900 99999"), (true, 16.0));
+        assert_eq!(f("Inter 600 150*0.5"), (true, 75.0));
+        assert_eq!((f("Inter 150*9"), f("Inter 600 1*2*3")), ((false, 16.0), (true, 16.0)));
         assert_eq!(f(""), (false, 16.0));
     }
 
