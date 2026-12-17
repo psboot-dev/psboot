@@ -96,13 +96,18 @@ mod tests {
 
 #[cfg(test)]
 mod whole {
+    use super::dialog::{Ask, build};
+    use super::draw::{Draw, Images, Pics, Typed};
     use super::keys::{Action, bindings};
+    use super::layout::layout_over;
     use super::layout::tests::{env, fake_image, fake_text};
     use super::layout::{Env, Rect};
-    use super::menu::{Entry, Menu};
+    use super::menu::{Entry, Menu, select_path, set_position};
+    use super::pf2::Faces;
     use super::tree::tests::{put, scratch};
     use super::tree::{self, NODES_MAX, Node, TREE_DEPTH};
     use super::value::Sheet;
+    use crate::gfx::{Canvas, Fonts};
     use std::path::{Path, PathBuf};
 
     /// A theme written for these tests in BURG's format, with the constructs the stock themes use.
@@ -341,13 +346,33 @@ template_menuitem {
         "f5",
         "ctrl-x",
         "e",
+        "dialog_message",
+        "dialog_line",
+        "dialog_password",
+        "dialog_edit",
+        "template_submenu",
+        "template_subitem",
+        "__child__",
+        "__pass__",
+        "__user__",
+        "\"text=say.text:password=__pass__.text:x=..\"",
+        "popup",
+        "abs",
+        "max_lines",
+        "true",
+        "ui_next_anchor",
+        "ui_prev_node",
     ];
 
     const SEED: &str = "screen { panel { id = __menu__ direction = left_to_right max_items = 2 }
         panel { id = __timeout__ attach_bottom = 1 progressbar { } } }
         template_menuitem { panel { width = 10 height = 50% parameters = \"class=image.class:title=text.text\"
         image { attach_hcenter = 0 attach_vcenter = 0 } text { extend = 1 } } }
-        class { image { image = \"$$/a.png:$$/b.png\" } panel { left = \"$$/l.png\" margin_size = 1 } }";
+        class { image { image = \"$$/a.png:$$/b.png\" } panel { left = \"$$/l.png\" margin_size = 1 } }
+        template_submenu { panel { panel { id = __child__ } } } template_subitem { panel { text { } } }
+        dialog_message { panel { parameters = \"text=t.text\" text { id = t } panel { command = true } } }
+        dialog_line { panel { text { } edit { } } } dialog_password { panel { text { } password { } } }
+        dialog_edit { panel { text { } edit { lines = 3 } } }";
 
     fn random_text(g: &mut Rng) -> String {
         let seeded = g.below(4) > 0;
@@ -396,6 +421,55 @@ template_menuitem {
         m.select(g.below(6));
         m.layout(&env, w, h);
         let _ = (m.item_rects(), m.hit(10, 10), m.buttons(&env));
+        for (from, fwd) in [(vec![], true), (vec![0], false), (vec![0, 0, 0], true), (vec![usize::MAX], false)] {
+            let _ = (m.anchor_step(&from, fwd), m.node_step(&from, fwd));
+        }
+        if let Some(it) = m.items.first() {
+            let _ = (m.anchor_step(&it.path.clone(), true), m.anchor_step(&it.path.clone(), false));
+        }
+        // A submenu popped up over it, and each dialog over it with what is typed drawn.
+        if let Ok(mut p) = Menu::popup(root, &entries(g.below(6))) {
+            let at = [Rect { x: 10, y: 10, w: 20, h: 20 }, Rect { x: i32::MAX, y: -5, w: i32::MAX, h: 0 }][g.below(2)];
+            let pos = [None, Some("abs"), Some("left"), Some("bottom")][g.below(4)];
+            let dir = [None, Some("left_to_right"), Some("x")][g.below(3)];
+            set_position(&mut p.screen, at, pos, dir, (w, h));
+            p.select(g.below(6));
+            p.layout_over(&m.screen, &env);
+            let _ = (p.item_rects(), p.anchor_step(&[0], true));
+        }
+        thread_local! {
+            static FONTS: std::cell::RefCell<Fonts> = std::cell::RefCell::new(Fonts::new());
+        }
+        let lines: Vec<String> = (0..g.below(4)).map(|i| "é x".repeat(i * 40)).collect();
+        for ask in [Ask::Message { answer: g.below(2) == 0 }, Ask::Line, Ask::Secret, Ask::Lines] {
+            let rows: Vec<String> = (0..g.below(30)).map(|i| "row ".repeat(i)).collect();
+            let Ok(mut d) = build(root, &env.sheet, ask, &rows) else { continue };
+            if let Some(p) = d.focus.clone() {
+                select_path(&mut d.node, &p);
+            }
+            layout_over(&m.screen, &mut d.node, &env);
+            let (mut c, mut images) = (Canvas::new(48, 32), Images::default());
+            let faces = Faces::default();
+            FONTS.with_borrow_mut(|f| {
+                let mut dr = Draw {
+                    p: Pics { c: &mut c, images: &mut images, s: 1.0, face: None },
+                    f,
+                    faces: &faces,
+                    sheet: env.sheet,
+                    themes_root: dir,
+                    done: 0.5,
+                };
+                dr.tree(&d.node, &mut vec![], &[], false);
+                if let Some(n) = d.input.as_ref().and_then(|p| d.node.at(p)) {
+                    let typed = match ask {
+                        Ask::Lines => Typed::Lines(&lines, (g.below(5), g.below(200))),
+                        Ask::Secret => Typed::Stars(g.below(5000)),
+                        _ => Typed::Line("a long line typed é", g.below(30)),
+                    };
+                    dr.typed(n, typed);
+                }
+            });
+        }
         super::text::tests::exercise(root, dir, g.below(8), g.below(8));
     }
 

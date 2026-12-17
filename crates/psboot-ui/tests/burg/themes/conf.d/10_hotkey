@@ -4,7 +4,7 @@ onkey {
   f9 = halt
   f10 = reboot
   q = ui_quit
-  tab = ui_next_node
+  f7 = ui_prev_anchor
   x = "set gfxmode=640x480"
 }
 

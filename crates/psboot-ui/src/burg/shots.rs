@@ -93,7 +93,7 @@ fn the_test_theme_draws_the_boot_menu() {
         assert!(shown.iter().all(|r| inside(r, &c)));
         assert_eq!(first.hit(shown[1].x + 5.0, shown[1].y + 5.0), Some(1));
         assert_eq!((first.step(0, true), first.step(3, false)), (1, 2));
-        assert_eq!(first.buttons.len(), 1);
+        assert_eq!(first.buttons.len(), 3);
         // The second picked: its item looks otherwise, the first's too.
         let one = cells_px(&c, first.cells[1].unwrap());
         let zero = cells_px(&c, first.cells[0].unwrap());
@@ -397,8 +397,10 @@ fn the_test_themes_keys() {
     assert_eq!(b.key(KeyName::F(10)), Some(&Action::Restart));
     assert_eq!(b.key(KeyName::Char('n')), Some(&Action::NextClass(None)));
     assert_eq!(b.key(KeyName::Char('q')), Some(&Action::Back));
-    assert_eq!(b.key(KeyName::Tab), Some(&Action::Next));
-    assert_eq!(b.key(KeyName::F(6)), Some(&Action::Next));
+    // Tab is not bound: BURG's own meaning, the next anchor, comes from psboot's screen; F6 is Tab.
+    assert_eq!(b.key(KeyName::Tab), None);
+    assert_eq!(b.key(KeyName::F(6)), Some(&Action::NextAnchor));
+    assert_eq!(b.key(KeyName::F(7)), Some(&Action::PrevAnchor));
     assert_eq!(b.key(KeyName::Char('x')), None);
     // The next of the same class: the only Fedora is itself; Windows from Fedora; none of a class not there or
     // from an item with no class.
@@ -406,4 +408,146 @@ fn the_test_themes_keys() {
     let next = |from, class| super::screen::next_class(b, &items, from, class);
     assert_eq!((next(0, None), next(0, Some("windows")), next(1, Some("fedora"))), (Some(0), Some(3), Some(0)));
     assert_eq!((next(0, Some("haiku")), next(4, None)), (None, None));
+}
+
+/// psboot's screens in the test theme's dialogs over its boot menu: a message, a question, a line typed, a
+/// passphrase and an entry; and each one's picture.
+#[test]
+fn dialogs_in_the_test_theme() {
+    use super::screen::{Shown, dialog};
+    use crate::osk::Osk;
+    let t = theme();
+    let b = t.burg.as_ref().unwrap();
+    let (mut c, mut f, mut cache) = (Canvas::new(1920, 1080), Fonts::new(), Cache::default());
+    draw(&mut c, &mut cache, &t, 1, None);
+    let mut show =
+        |cache: &mut Cache, label: &str, note: &str, typed: Shown, osk: Option<&Osk>, keys: &[bind::Shown]| {
+            dialog(&mut c, &mut f, cache, &t, b, "psboot", label, note, typed, osk, keys).map(|k| (k, c.px.clone()))
+        };
+    let why = "Nothing checks what comes from tftp://192.168.7.1: anyone on this network can have put it there.";
+    let (_, px) = show(
+        &mut cache,
+        "Network boot has no signature.",
+        why,
+        Shown::Message { answer: true },
+        None,
+        &bind::TELL.hints(0),
+    )
+    .expect("the theme's message");
+    // Its OK button is a hint to click, as Enter.
+    assert!(cache.hints.iter().filter(|h| h.0 == 0).count() == 2);
+    keep(&Canvas { px, ..Canvas::new(1920, 1080) }, ".r2c-message");
+    let (_, px) =
+        show(&mut cache, "Boot Fedora Linux 43?", why, Shown::Message { answer: true }, None, &bind::confirm("boot"))
+            .unwrap();
+    keep(&Canvas { px, ..Canvas::new(1920, 1080) }, ".r2c-question");
+    // While something takes a while, no button.
+    let (_, busy) = show(&mut cache, "Starting Wi-Fi", "", Shown::Message { answer: false }, None, &[]).unwrap();
+    assert!(cache.hints.is_empty());
+    keep(&Canvas { px: busy, ..Canvas::new(1920, 1080) }, ".r2c-busy");
+
+    let osk = Osk::default();
+    let line = Shown::Line { text: "Home network 5G", at: 6, secret: false };
+    let (keys, px) = show(&mut cache, "Wi-Fi name", "", line, Some(&osk), &bind::LINE.screen.hints(0)).unwrap();
+    assert!(!keys.is_empty());
+    keep(&Canvas { px, ..Canvas::new(1920, 1080) }, ".r2c-line");
+
+    // A passphrase shows as stars: two of the same length look the same, whatever they are.
+    cache.caps = true;
+    let secret = |text: &'static str| Shown::Line { text, at: 8, secret: true };
+    let hints = bind::LINE.screen.hints(0);
+    let (_, one) = show(&mut cache, "Passphrase for SSD", "", secret("••••••••"), Some(&osk), &hints).unwrap();
+    let (_, two) = show(&mut cache, "Passphrase for SSD", "", secret("********"), Some(&osk), &hints).unwrap();
+    assert!(one == two);
+    keep(&Canvas { px: one, ..Canvas::new(1920, 1080) }, ".r2c-secret");
+    cache.caps = false;
+
+    let lines: Vec<String> = [
+        "load_video",
+        "insmod gzio",
+        "search --no-floppy --fs-uuid --set=root 1b2c3d4e",
+        "linux /vmlinuz-6.12 root=UUID=1b2c3d4e ro quiet splash",
+        "initrd /initrd.img-6.12",
+    ]
+    .map(String::from)
+    .to_vec();
+    let entry = Shown::Lines { lines: &lines, at: (3, 26) };
+    let note = "Ctrl-x boots these lines once; nothing is saved.";
+    let (_, px) =
+        show(&mut cache, "Fedora Linux 43", note, entry, None, &bind::ENTRY.screen.hints(bind::SHELL)).unwrap();
+    keep(&Canvas { px, ..Canvas::new(1920, 1080) }, ".r2c-entry");
+    // More lines than its editor takes: psboot's own screen.
+    let many = vec![String::new(); 101];
+    let entry = Shown::Lines { lines: &many, at: (0, 0) };
+    assert!(show(&mut cache, "Fedora Linux 43", "", entry, None, &[]).is_none());
+}
+
+/// A submenu pops up by the picked item; Tab's anchors take the focus to the theme's buttons, whose actions Enter
+/// does.
+#[test]
+fn a_popup_and_the_focus_in_the_test_theme() {
+    use super::keys::Action;
+    use super::screen::Stop;
+    let t = theme();
+    let b = t.burg.as_ref().unwrap();
+    let (mut c, mut f, mut cache) = (Canvas::new(1920, 1080), Fonts::new(), Cache::default());
+    let menu = draw(&mut c, &mut cache, &t, 1, None);
+    let picked = menu.cells[1].unwrap();
+    let items = items();
+    let sub = look::frame(&mut c, &mut f, &mut cache, &t, "Ubuntu 24.04", &items[..4], 2, None, &[], None, bind::BACK);
+    keep(&c, ".r2c-submenu");
+    // Under the item that opened it, from its left edge.
+    let first = sub.cells[0].unwrap();
+    assert_eq!(sub.cells.iter().flatten().count(), 4);
+    assert!(first.y >= picked.y + picked.h && first.x >= picked.x && first.x < picked.x + 40.0);
+
+    // Tab from the picked item to the bar's first button, Help; Right to Restart and Power off, and round to the
+    // menu; Tab from the bar back to the menu.
+    let drawn = menu.drawn.as_ref().unwrap();
+    let Some(Stop::Node(help)) = drawn.step(None, 1, true, true) else { panic!("no button") };
+    assert_eq!(drawn.action(b, &help), Some(Action::Help));
+    let Some(Stop::Node(restart)) = drawn.step(Some(&help), 1, true, false) else { panic!("no second button") };
+    assert_eq!(drawn.action(b, &restart), Some(Action::Restart));
+    let Some(Stop::Node(off)) = drawn.step(Some(&restart), 1, true, false) else { panic!("no third button") };
+    assert_eq!(drawn.action(b, &off), Some(Action::Off));
+    assert!(matches!(drawn.step(Some(&off), 1, true, false), Some(Stop::Item(_))));
+    assert!(matches!(drawn.step(Some(&restart), 1, true, true), Some(Stop::Item(_))));
+    assert!(matches!(drawn.step(Some(&help), 1, false, true), Some(Stop::Item(_))));
+    cache.burg_focus = Some(restart);
+    let focused = draw(&mut c, &mut cache, &t, 1, None);
+    keep(&c, ".r2c-focus");
+    // The focus on a button: the picked item no longer looks picked.
+    let was = cells_px(&c, focused.cells[1].unwrap());
+    cache.burg_focus = None;
+    draw(&mut c, &mut cache, &t, 1, None);
+    assert!(cells_px(&c, focused.cells[1].unwrap()) != was);
+}
+
+/// A theme without dialogs, or whose dialog cannot hold psboot's text, leaves psboot's own screens.
+#[test]
+fn a_theme_without_dialogs_keeps_psboots_screens() {
+    use super::screen::{Loaded, Shown, dialog};
+    let dir = super::tree::tests::scratch("nodialog");
+    let menu = "screen { panel { id = __menu__ } } template_menuitem { panel { width = 10 height = 10 } }";
+    super::tree::tests::put(&dir, "a/theme", menu);
+    super::tree::tests::put(
+        &dir,
+        "b/theme",
+        &format!(
+            "{menu} dialog_message {{ panel {{ direction = left_to_right text {{ }} panel {{ command = true }} }} }}"
+        ),
+    );
+    super::tree::tests::put(&dir, "c/theme", &format!("{menu} dialog_line {{ panel {{ text {{ }} }} }}"));
+    let (mut c, mut f, mut cache) = (Canvas::new(640, 480), Fonts::new(), Cache::default());
+    let t = Theme::default();
+    let mut try_one = |name: &str, label: &str, typed: Shown| {
+        let b = Loaded::get(&dir, name).unwrap();
+        dialog(&mut c, &mut f, &mut cache, &t, &b, "psboot", label, "", typed, None, &[]).is_some()
+    };
+    assert!(!try_one("a", "One\ntwo", Shown::Message { answer: true }));
+    // Rows across: two rows cannot go there; one can.
+    assert!(!try_one("b", "One\ntwo", Shown::Message { answer: true }));
+    assert!(try_one("b", "One", Shown::Message { answer: true }));
+    // No edit widget for the line.
+    assert!(!try_one("c", "One", Shown::Line { text: "x", at: 1, secret: false }));
 }

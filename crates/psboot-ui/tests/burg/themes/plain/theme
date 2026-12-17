@@ -32,6 +32,7 @@ screen {
 
     panel {
       id = __menu__
+      anchor = 1
       halign = center
       direction = left_to_right
       space = 16/1
@@ -72,6 +73,8 @@ screen {
     direction = left_to_right
     margin_left = 48/2
     margin_right = 48/2
+    space = 12/2
+    anchor = 1
 
     text {
       class = foot
@@ -84,7 +87,20 @@ screen {
       text = "Help"
       font = "Blocky Regular 21"
       command = "menu_popup help"
+      color = "#9aa4b4:#ffffff"
       valign = center
+    }
+    panel {
+      class = button
+      command = reboot
+      valign = center
+      text { class = foot text = "Restart" color = "#9aa4b4:#ffffff" }
+    }
+    panel {
+      class = button
+      command = halt
+      valign = center
+      text { class = foot text = "Power off" color = "#9aa4b4:#ffffff" }
     }
   }
 }
@@ -105,6 +121,100 @@ template_menuitem {
       class = name
       attach_hcenter = 0
       attach_bottom = 22/1
+    }
+  }
+}
+
+# A submenu pops up by the item that opened it: its entries in a box, one under the other.
+template_submenu {
+  panel {
+    class = box
+    min_width = 360/30
+    margin_size = 16/1
+    margin_top = 18/0
+    margin_bottom = 18/0
+
+    panel {
+      id = __child__
+      max_items = 6
+      space = 4/0
+    }
+  }
+}
+
+template_subitem {
+  panel {
+    class = subitem
+    parameters = "class=icon.class:title=label.text"
+    min_width = 328/28
+    direction = left_to_right
+    space = 14/1
+
+    image {
+      id = icon
+      width = 36/2
+      height = 36/1
+      valign = center
+    }
+    text {
+      id = label
+      class = name
+      valign = center
+    }
+  }
+}
+
+# Dialogs: a box in the middle with psboot's text and what is typed in a field.
+dialog_message {
+  panel {
+    class = dialog
+    parameters = "text=say.text"
+
+    text {
+      id = say
+    }
+    panel {
+      class = button
+      command = true
+      halign = center
+      text { class = name text = OK }
+    }
+  }
+}
+
+dialog_line {
+  panel {
+    class = dialog
+
+    text { }
+    panel {
+      class = field
+      edit { columns = 40 max_lines = 1 }
+    }
+  }
+}
+
+dialog_password {
+  panel {
+    class = dialog
+    parameters = "password=__pass__.text"
+
+    text { }
+    panel {
+      class = field
+      password { id = __pass__ columns = 32 }
+    }
+  }
+}
+
+dialog_edit {
+  panel {
+    class = dialog
+
+    text { }
+    panel {
+      class = field
+      edit { columns = 64 lines = 8 }
     }
   }
 }

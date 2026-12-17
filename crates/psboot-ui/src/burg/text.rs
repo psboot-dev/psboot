@@ -370,7 +370,7 @@ pub(crate) mod tests {
                          ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
 
 
-  psboot's BURG test theme                                               Help
+  psboot's BURG test theme                       Help   Restart    Power off
 "#;
 
     /// At 132 by 43, the third picked.
@@ -417,7 +417,7 @@ pub(crate) mod tests {
                                         ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
 
 
-  psboot's BURG test theme                                                                                                   Help
+  psboot's BURG test theme                                                                           Help   Restart    Power off
 "#;
 
     fn block(s: &str) -> &str {

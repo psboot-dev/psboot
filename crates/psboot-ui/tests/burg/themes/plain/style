@@ -60,3 +60,51 @@
     margin_size = 12/0
   }
 }
+
++class {
+  subitem {
+    margin_size = 14/1
+    margin_top = 10/0
+    margin_bottom = 10/0
+    background = ":,,#3a5ba0/white/blue,#0"
+  }
+
+  button {
+    margin_size = 12/1
+    margin_top = 6/0
+    margin_bottom = 6/0
+    background = ":,,#3a5ba0/white/blue,#0"
+  }
+
+  dialog {
+    attach_hcenter = 0
+    attach_vcenter = -80/-2
+    min_width = 640/40
+    space = 14/0
+    margin_size = 32/2
+    margin_top = 28/1
+    margin_bottom = 28/1
+    background = ",,#141a28/blue,#0"
+    border_color = "#3c4660"
+    border_size = 1/1
+  }
+
+  field {
+    margin_size = 12/1
+    margin_top = 8/0
+    margin_bottom = 8/0
+    background = ",,#0c1018/black,#0"
+    border_color = "#8db4ff"
+    border_size = 1/1
+  }
+
+  edit {
+    color = "#ffffff"
+    font = "Sans Regular 22"
+  }
+
+  password {
+    color = "#ffffff"
+    font = "Sans Bold 22"
+  }
+}
