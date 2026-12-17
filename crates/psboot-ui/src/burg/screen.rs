@@ -354,8 +354,18 @@ pub(crate) fn frame(
     let buttons = with_env(f, &cache.burg, b, |env| {
         match &base {
             Some(base) => {
-                if let Some((at, pos, dir)) = &opened {
-                    set_position(&mut menu.screen, *at, pos.as_deref(), dir.as_deref(), (w, h));
+                let keys =
+                    ["attach_left", "attach_right", "attach_top", "attach_bottom", "attach_hcenter", "attach_vcenter"];
+                match &opened {
+                    Some((at, pos, dir)) => {
+                        set_position(&mut menu.screen, *at, pos.as_deref(), dir.as_deref(), (w, h));
+                    }
+                    // No boot menu under it: in the middle, unless the theme places it.
+                    None if keys.iter().all(|k| env.sheet.get(&menu.screen, k).is_none()) => {
+                        menu.screen.set("attach_hcenter", "0");
+                        menu.screen.set("attach_vcenter", "0");
+                    }
+                    None => {}
                 }
                 menu.layout_over(&base.screen, env);
             }
