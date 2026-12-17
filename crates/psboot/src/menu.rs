@@ -2,7 +2,7 @@
 //! editor.
 use crate::{
     Behind, Files, Opts, Picked, Place, Plugin, Root, Step, Submenu, Want, bli, bls, disk, each, keys, log, plugins,
-    policy, program, scratch, title, typed, ui,
+    policy, program, scratch, themes, title, typed, ui,
 };
 use psboot_core::MNT;
 use std::cell::RefCell;
@@ -140,11 +140,13 @@ fn submenus() -> Vec<(&'static dyn Plugin, Submenu)> {
 }
 
 /// Advanced: what the plugins put there, then the items of their own menus: the menu does not change as they
-/// come.
+/// come. Theme is last, when a theme is installed.
 fn advanced(roots: &[Root]) -> Pick {
     let (found, own) = (items(Place::Advanced), submenus());
     let mut shown: Vec<ui::Item> = found.iter().map(|f| f.item.clone()).collect();
     shown.extend(own.iter().map(|(_, m)| m.item.clone()));
+    let theme = themes::offered().then_some(shown.len());
+    shown.extend(theme.map(|_| themes::item()));
     match ui::choose(ui::Menu {
         title: title(),
         entries: &shown,
@@ -155,6 +157,10 @@ fn advanced(roots: &[Root]) -> Pick {
         ui::Choice::Boot(i) => match (found.get(i), own.get(i.saturating_sub(found.len()))) {
             (Some(f), _) => Pick::Item(f.plugin, Place::Advanced, f.n),
             (None, Some((p, m))) => opened(*p, m, roots, None),
+            (None, None) if theme == Some(i) => {
+                themes::picker(console().is_some());
+                Pick::Again
+            }
             (None, None) => Pick::Again,
         },
         ui::Choice::Shell => shell(),
@@ -259,7 +265,7 @@ fn notes() -> Vec<String> {
     let locked = policy().locked.then(|| "Secure Boot: only signed kernels boot".to_string());
     let tpm = crate::measure::no_driver().then(|| "TPM: no driver for it, nothing is measured".to_string());
     // That no root is there, or is still looked for behind the menu, is in the log alone.
-    locked.into_iter().chain(tpm).collect()
+    locked.into_iter().chain(tpm).chain(themes::note()).collect()
 }
 
 /// Asks before an entry that is not to be trusted boots; says why one that cannot start does not.
@@ -346,7 +352,7 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
     if let Some((p, m)) = up.or(there.filter(|_| r.secs.is_some() && r.picked.is_none())) {
         return opened(*p, m, roots, r.secs);
     }
-    let advanced = !menus.is_empty() || !items(Place::Advanced).is_empty();
+    let advanced = !menus.is_empty() || !items(Place::Advanced).is_empty() || themes::offered();
     let default = match (there.is_some(), dev) {
         (true, _) => shown.len(),
         (false, None) => 0,
