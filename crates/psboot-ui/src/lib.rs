@@ -11,6 +11,7 @@ use std::time::Duration;
 
 mod beep;
 mod bind;
+mod burg;
 mod dialogs;
 mod evdev;
 mod fb;
