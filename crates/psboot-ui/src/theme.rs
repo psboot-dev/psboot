@@ -41,6 +41,8 @@ pub struct Theme {
     icons: Vec<PathBuf>,
     /// A BURG theme: it draws the boot menu, and its background and colours are the other screens'.
     pub burg: Option<Arc<Loaded>>,
+    /// The built-in tree with this theme's variables, which draws the boot menu when `burg` does not.
+    pub(crate) tree: Option<Arc<Loaded>>,
 }
 
 impl Default for Theme {
@@ -61,6 +63,7 @@ impl Default for Theme {
             fonts: None,
             icons: vec![],
             burg: None,
+            tree: None,
         }
     }
 }
@@ -268,9 +271,9 @@ fn vars(k: &HashMap<String, String>, dir: &Path) -> Vec<(String, String)> {
 impl Theme {
     /// The one the command line or /etc/psboot/theme names, else the built-in one.
     pub fn load() -> Theme {
-        let plain = || Theme { icons: packs(""), ..Theme::default() };
-        let Some(want) = wanted() else { return plain() };
         let themes = Path::new("/").join(SHARE).join("themes");
+        let plain = || Theme { icons: packs(""), tree: Loaded::builtin(&themes, "", &[]), ..Theme::default() };
+        let Some(want) = wanted() else { return plain() };
         let dir = themes.join(&want);
         match fs::read_to_string(dir.join("theme.toml")) {
             Ok(t) => Theme::from_dir(&t, &dir),
@@ -313,6 +316,11 @@ impl Theme {
         t.fonts = file("fonts.regular").map(|r| (r.clone(), file("fonts.bold").unwrap_or(r)));
         t.icons = [dir.join("icons")].into_iter().chain(packs(get("icons.packs").unwrap_or_default())).collect();
         t.burg = native(&k, dir);
+        if t.burg.is_none()
+            && let Some((themes, name)) = dir.parent().zip(dir.file_name().and_then(|n| n.to_str()))
+        {
+            t.tree = Loaded::builtin(themes, name, &vars(&k, dir));
+        }
         t
     }
 
@@ -327,6 +335,11 @@ impl Theme {
         }
         t.burg = Some(b);
         Some(t)
+    }
+
+    /// The tree that draws the boot menu: a BURG or native theme's own, else the built-in one.
+    pub(crate) fn menu_tree(&self) -> Option<&Arc<Loaded>> {
+        self.burg.as_ref().or(self.tree.as_ref())
     }
 
     /// The first icon for one of `ids`, an SVG before a PNG; psboot's own that are a mark alone in its text colour.
@@ -474,8 +487,12 @@ mod tests {
         let v = b.root.child("vars").unwrap();
         let got = ["text", "selection_style", "show_title", "mine", "dim"].map(|k| v.prop(k));
         assert_eq!(got, [Some("#102030"), Some("ring"), Some("yes"), Some("x"), Some("#a3a9b3")]);
-        // Without a tree file, or with a format not known, the theme is drawn as before.
-        assert!(Theme::from_dir(toml, &dir("plain", &[])).burg.is_none());
+        assert!(t.tree.is_none());
+        // Without a tree file, or with a format not known, the built-in tree draws it with its keys.
+        let plain = Theme::from_dir(toml, &dir("plain", &[]));
+        assert!(plain.burg.is_none());
+        let v = plain.tree.as_ref().expect("the built-in tree").root.child("vars").unwrap();
+        assert_eq!(["text", "selection_style", "show_title", "mine"].map(|k| v.prop(k)), got[..4]);
         assert!(Theme::from_dir("[theme]\nformat = 2\n", &d).burg.is_none());
         assert!(Theme::from_dir("[theme]\nformat = 1\n", &d).burg.is_some());
         let named = dir("named", &[("menu.ui", tree), ("theme.ui", "screen { }")]);

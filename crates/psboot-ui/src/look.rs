@@ -370,7 +370,7 @@ pub fn frame(
     bar: Option<&BarAt>,
     keys: u8,
 ) -> Layout {
-    if let Some(b) = &t.burg
+    if let Some(b) = t.menu_tree()
         && let Some(l) = crate::burg::screen::frame(c, f, cache, t, b, title, items, sel, left, notes, bar, keys)
     {
         return l;
@@ -1059,9 +1059,12 @@ pub(crate) mod tests {
 
     fn theme() -> Theme {
         match std::env::var_os("PSBOOT_UI_THEME").filter(|d| !d.is_empty()) {
+            // psboot's own look, which the built-in tree is compared with (burg::shots).
             Some(d) => {
                 let d = std::path::Path::new(&d);
-                Theme::from_dir(&std::fs::read_to_string(d.join("theme.toml")).unwrap(), d)
+                let mut t = Theme::from_dir(&std::fs::read_to_string(d.join("theme.toml")).unwrap(), d);
+                t.tree = None;
+                t
             }
             None => Theme::default(),
         }

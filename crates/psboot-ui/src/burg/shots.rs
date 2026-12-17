@@ -911,3 +911,158 @@ fn a_dialog_with_only_its_edit_is_used_with_psboots_label_above_it() {
     let c = drawn("Fedora", Shown::Lines { lines: &lines, at: (0, 0) }).expect("the theme's dialog");
     assert!(lit(&c, 64, 140));
 }
+
+/// A theme of the repository's themes/ (none: psboot's own), drawn by the built-in tree; and the same drawn by
+/// psboot's own look.
+fn built_in(name: Option<&str>) -> (Theme, Theme) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+    let read = || match name {
+        Some(n) => Theme::from_dir(&std::fs::read_to_string(root.join(n).join("theme.toml")).unwrap(), &root.join(n)),
+        None => {
+            let mut t = Theme::default();
+            t.tree = super::screen::Loaded::builtin(&root, "", &[]);
+            t
+        }
+    };
+    let (tree, mut own) = (read(), read());
+    assert!(tree.tree.is_some() && tree.burg.is_none());
+    own.tree = None;
+    (tree, own)
+}
+
+/// The boot menu's scenes for [`the_built_in_tree_draws_psboots_own_look`]: a name, the title, the items, the
+/// picked one, the countdown left, the notes, the bar, the keys hinted and whether a pad is there.
+struct Scene {
+    name: &'static str,
+    title: &'static str,
+    items: Vec<Item>,
+    sel: usize,
+    left: Option<f32>,
+    notes: Vec<String>,
+    bar: Option<crate::menu::BarAt>,
+    keys: u8,
+    pad: bool,
+}
+
+fn scenes() -> Vec<Scene> {
+    use crate::menu::{Bar, BarAt};
+    let tools: Vec<Item> = items()[6..].to_vec();
+    let entries = |n: usize| -> Vec<Item> { many()[..n].iter().cloned().chain(tools.iter().cloned()).collect() };
+    let mut six = items();
+    six[6].off = true;
+    let note = vec!["Network: eth0: 192.168.7.20".to_string()];
+    let notes: Vec<String> = ["Bluetooth: connected to Wireless Controller", "Network: eth0: 192.168.7.20", "Typed: 3"]
+        .map(String::from)
+        .into();
+    let install: Vec<Item> = [("Cancel", "Stop the install", "warning"), ("Log", "What it said so far", "file")]
+        .map(|(title, root, icon)| Item {
+            title: title.into(),
+            root: root.into(),
+            look: Look::system(icon, title, crate::accent::DEVICE),
+            ..Default::default()
+        })
+        .into();
+    let bar =
+        |part, at| BarAt { bar: Bar { step: "Copying the image".into(), part, detail: "1.2 of 2.9 GB".into() }, at };
+    let gone = "Fedora Linux 43 on it and everything else it holds are gone, and nothing brings them back. ".repeat(3);
+    let question: Vec<Item> = [("Back", ""), ("Delete it", gone.trim_end())]
+        .map(|(title, root)| Item {
+            title: title.into(),
+            root: root.into(),
+            look: Look::system("disk", title, crate::accent::DEVICE),
+            ..Default::default()
+        })
+        .into();
+    let scene = |name, title, items: Vec<Item>, sel, left, notes: &[String], bar, keys, pad| Scene {
+        name,
+        title,
+        items,
+        sel,
+        left,
+        notes: notes.to_vec(),
+        bar,
+        keys,
+        pad,
+    };
+    vec![
+        scene("main", "psboot", six.clone(), 1, Some(0.4), &note, None, bind::COMMANDS, false),
+        scene("two", "psboot", entries(2), 0, Some(0.7), &[], None, bind::COMMANDS, false),
+        scene("fourteen", "psboot", entries(14), 9, None, &notes[..2], None, bind::COMMANDS, false),
+        scene("warned", "psboot", six.clone(), 5, Some(0.9), &[], None, bind::COMMANDS, false),
+        scene("notes", "psboot", six.clone(), 0, None, &notes, None, bind::COMMANDS, false),
+        scene("pad", "psboot", six.clone(), 2, Some(0.4), &note, None, bind::COMMANDS, true),
+        scene("submenu", "Advanced", many()[..6].to_vec(), 2, None, &[], None, bind::BACK, false),
+        scene("notools", "psboot", many()[..6].to_vec(), 3, Some(0.2), &note, None, bind::COMMANDS, false),
+        scene(
+            "bar",
+            "Installing Fedora on SSD",
+            install.clone(),
+            0,
+            None,
+            &notes,
+            Some(bar(Some(0.4), 0.4)),
+            bind::BACK,
+            false,
+        ),
+        scene("moving", "Installing Fedora on SSD", install, 1, None, &[], Some(bar(None, 1.3)), bind::BACK, false),
+        scene("question", "Delete partition 5 of nvme0n1 for good?", question, 1, None, &[], None, bind::BACK, false),
+    ]
+}
+
+/// The boot menu drawn by the built-in tree beside psboot's own look, for the default theme, `light` and
+/// `classic`, at three sizes, in each of [`scenes`]: the items where psboot's own look has them, and nearly all
+/// pixels alike.
+#[test]
+fn the_built_in_tree_draws_psboots_own_look() {
+    let pad = crate::pad::parse("id *\nsouth cross\neast circle\nnorth triangle\nwest square\n").unwrap();
+    let mut f = Fonts::new();
+    let mut worst = 100.0f64;
+    for theme in [None, Some("light"), Some("classic")] {
+        let (tree, own) = built_in(theme);
+        for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160)] {
+            for s in scenes() {
+                let draw = |c: &mut Canvas, f: &mut Fonts, t: &Theme| {
+                    let mut cache = Cache::default();
+                    cache.pad = s.pad.then(|| pad.clone());
+                    let l = look::frame(
+                        c,
+                        f,
+                        &mut cache,
+                        t,
+                        s.title,
+                        &s.items,
+                        s.sel,
+                        s.left,
+                        &s.notes,
+                        s.bar.as_ref(),
+                        s.keys,
+                    );
+                    (l, cache.hints)
+                };
+                let (mut c, mut d) = (Canvas::new(w, h), Canvas::new(w, h));
+                let (a, ha) = draw(&mut c, &mut f, &tree);
+                let (b, hb) = draw(&mut d, &mut f, &own);
+                let name = format!("{}-{}-{w}x{h}", theme.unwrap_or("default"), s.name);
+                keep(&c, &format!(".n6-{name}-tree"));
+                keep(&d, &format!(".n6-{name}-own"));
+                let k = (h as f32 / 1080.0).max(1.0);
+                for (i, (p, q)) in a.cells.iter().zip(&b.cells).enumerate() {
+                    match (p, q) {
+                        (Some(p), Some(q)) => {
+                            let off = [p.x - q.x, p.y - q.y, p.w - q.w, p.h - q.h].map(f32::abs);
+                            assert!(off.iter().all(|&d| d <= 3.0 * k), "{name}: item {i}: {p:?} {q:?}");
+                        }
+                        (p, q) => assert_eq!(p.is_some(), q.is_some(), "{name}: item {i}"),
+                    }
+                }
+                assert_eq!(ha.iter().map(|h| h.0).collect::<Vec<_>>(), hb.iter().map(|h| h.0).collect::<Vec<_>>());
+                let (near, all) = alike(&c, &d, (0, 0, w, h));
+                let part = near as f64 * 100.0 / all as f64;
+                worst = worst.min(part);
+                eprintln!("n6 {name}: {part:.2}% of pixels within 6 of psboot's own look");
+            }
+        }
+    }
+    eprintln!("n6 worst: {worst:.2}%");
+    assert!(worst >= 97.0, "{worst:.2}%");
+}

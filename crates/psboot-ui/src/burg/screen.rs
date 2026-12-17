@@ -97,6 +97,24 @@ impl Loaded {
         l
     }
 
+    /// The built-in tree alone with theme.toml's variables `vars`, for theme `name` of the tree at `themes_root`
+    /// (empty: psboot's own look); read once a process.
+    pub fn builtin(themes_root: &Path, name: &str, vars: &[(String, String)]) -> Option<Arc<Loaded>> {
+        type Kept = (PathBuf, String, Vec<(String, String)>, Option<Arc<Loaded>>);
+        static LAST: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = last.iter().find(|k| k.0 == themes_root && k.1 == name && k.2 == vars) {
+            return k.3.clone();
+        }
+        let (root, warnings) = super::native::load(themes_root, None, vars);
+        let l = Loaded::made(themes_root, name, root, &warnings, Dialect::Native).map(Arc::new);
+        if last.len() >= 4 {
+            last.remove(0);
+        }
+        last.push((themes_root.to_path_buf(), name.to_string(), vars.to_vec(), l.clone()));
+        l
+    }
+
     /// The style sheet of its tree, in its dialect.
     pub fn sheet(&self) -> Sheet<'_> {
         Sheet::of(&self.root, self.dialect)
@@ -729,20 +747,23 @@ pub(crate) fn frame(
         let raw = |k: &str| parent.prop(k).map(String::from);
         Some((menu.screen.at(&it.path)?.laid.outer, raw("popup"), raw("direction")))
     });
-    let kept = Under {
-        theme: (b.themes_root.clone(), b.name.clone()),
-        size: (c.w, c.h),
-        px: Rc::new(kept_px(&c.px, keys & bind::BACK == 0)),
-        at,
-        taken: Rc::new(drawn_by_theme),
-    };
-    UNDER.with(|u| {
-        let mut u = u.borrow_mut();
-        if keys & bind::BACK == 0 {
-            u[0] = Some(kept.clone());
-        }
-        u[1] = Some(kept);
-    });
+    // Only a theme's own tree has a popup or a dialog to come up over this picture; the built-in tree has none.
+    if t.burg.is_some() {
+        let kept = Under {
+            theme: (b.themes_root.clone(), b.name.clone()),
+            size: (c.w, c.h),
+            px: Rc::new(kept_px(&c.px, keys & bind::BACK == 0)),
+            at,
+            taken: Rc::new(drawn_by_theme),
+        };
+        UNDER.with(|u| {
+            let mut u = u.borrow_mut();
+            if keys & bind::BACK == 0 {
+                u[0] = Some(kept.clone());
+            }
+            u[1] = Some(kept);
+        });
+    }
     let menu = Rc::new(menu);
     let countdown =
         countdown.map(|(path, area, under, own)| Countdown { menu: menu.clone(), path, area, under, s, own });
@@ -787,7 +808,7 @@ pub(crate) fn tick(
     cd: &Countdown,
     left: f32,
 ) -> Option<Area> {
-    let b = t.burg.as_ref()?;
+    let b = t.menu_tree()?;
     let n = cd.menu.screen.at(&cd.path)?;
     c.restore(cd.area, &cd.under);
     cache.burg.own.clone_from(&cd.own);
@@ -813,7 +834,7 @@ pub(crate) fn bar_tick(
     bd: &BarDrawn,
     bar: &BarAt,
 ) -> Option<Area> {
-    let b = t.burg.as_ref()?;
+    let b = t.menu_tree()?;
     if bar.bar.part.is_none() != bd.moving {
         return None;
     }
