@@ -340,7 +340,11 @@ impl Out {
 
     /// The countdown's ring alone with `left` of it, between the seconds; false: no picture has one.
     pub(crate) fn ring(&mut self, left: f32, cur: &Cursor) -> bool {
-        self.part(cur, |p| p.layout.ring.as_ref().map(|ring| look::ring(&mut p.c, &p.theme, ring, left)))
+        self.part(cur, |p| match (&p.layout.ring, &p.layout.burg) {
+            (Some(ring), _) => Some(look::ring(&mut p.c, &p.theme, ring, left)),
+            (None, Some(cd)) => crate::burg::screen::tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, cd, left),
+            (None, None) => None,
+        })
     }
 
     /// The bar alone, between the seconds; false: no picture has one.
@@ -390,10 +394,26 @@ impl Out {
         self.pic.as_ref().and_then(|p| p.layout.hit(cur.x, cur.y))
     }
 
+    /// The action of a BURG theme's button under the cursor.
+    pub(crate) fn button(&self, cur: &Cursor) -> Option<crate::burg::keys::Action> {
+        let p = self.pic.as_ref()?;
+        p.layout.buttons.iter().find(|b| b.0.contains(cur.x, cur.y)).map(|b| b.1.clone())
+    }
+
     /// The hint under the cursor, by its place among the screen's.
     pub(crate) fn hint(&self, cur: &Cursor) -> Option<usize> {
         let at = |h: &&(usize, gfx::Rect)| h.1.contains(cur.x, cur.y);
         self.pic.as_ref().and_then(|p| p.cache.hints.iter().find(at).map(|h| h.0))
+    }
+
+    /// What a BURG theme binds to a key psboot leaves unbound.
+    pub(crate) fn theme_key(&self, key: crate::burg::keys::KeyName) -> Option<crate::burg::keys::Action> {
+        self.pic.as_ref()?.theme.burg.as_ref()?.key(key).cloned()
+    }
+
+    /// The next of `items` after `from` whose BURG class is `class`, or that of `from`.
+    pub(crate) fn next_class(&self, items: &[Item], from: usize, class: Option<&str>) -> Option<usize> {
+        crate::burg::screen::next_class(self.pic.as_ref()?.theme.burg.as_ref()?, items, from, class)
     }
 
     /// The entry above or below in the picture; the one before or after in the list.

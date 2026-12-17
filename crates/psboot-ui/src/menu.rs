@@ -1,7 +1,8 @@
 //! The boot menu.
 use crate::bind::{self, Hot};
-use crate::evdev::{EV_KEY, KEY_LEFTSHIFT, KEY_RIGHTSHIFT};
-use crate::input::{Inputs, Key, Term, hot, key, term_hot, term_key};
+use crate::burg::keys::Action;
+use crate::evdev::{EV_KEY, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_RIGHTCTRL, KEY_RIGHTSHIFT};
+use crate::input::{Inputs, Key, Term, burg_key, burg_term_key, hot, key, term_hot, term_key};
 use crate::out::{Out, menu_tty};
 use crate::pointer::Act;
 use crate::{beep, serial, settle};
@@ -162,7 +163,7 @@ pub fn choose(menu: Menu) -> Choice {
     // What the picture has: drawn again only when that changes, a big screen taking a while.
     let mut drawn = None;
     // What a typed key said, until the next key.
-    let (mut note, mut shift) = (None::<String>, false);
+    let (mut note, mut shift, mut ctrl) = (None::<String>, false, false);
     // The bar as drawn last, and when.
     let (mut eased, mut eased_at) = (None::<BarAt>, Instant::now());
     let choice = loop {
@@ -224,13 +225,17 @@ pub fn choose(menu: Menu) -> Choice {
         let (events, acts) = inputs.events(Duration::from_millis(if even { 33 } else { 100 }), &mut cur);
         // A key held since before the menu is none of its keys, but stops the countdown.
         touched |= inputs.held();
+        // A click on a BURG theme's button does its action.
+        let mut button = None;
         if !acts.is_empty() {
             touched = true;
+            let click = acts.iter().any(|a| matches!(a, Act::Click));
             // Pointing picks the entry under the cursor, clicking boots it.
             match out.hit(&cur) {
-                Some(i) if acts.iter().any(|a| matches!(a, Act::Click)) => picked = Some(pick(i)),
+                Some(i) if click => picked = Some(pick(i)),
                 Some(i) if i != sel => sel = i,
                 _ => {
+                    button = out.button(&cur).filter(|_| click);
                     let t = Instant::now();
                     out.point(&cur);
                     if t.elapsed() > Duration::from_millis(8) {
@@ -244,10 +249,23 @@ pub fn choose(menu: Menu) -> Choice {
             if t == EV_KEY && matches!(c, KEY_LEFTSHIFT | KEY_RIGHTSHIFT) {
                 shift = v != 0;
             }
-            keys.extend(key(t, c, v).map(|k| (k, hot(t, c, v, shift), v == 2)));
+            if t == EV_KEY && matches!(c, KEY_LEFTCTRL | KEY_RIGHTCTRL) {
+                ctrl = v != 0;
+            }
+            let name = burg_key(t, c, v, shift, ctrl);
+            keys.extend(key(t, c, v).map(|k| (k, hot(t, c, v, shift), v == 2, name)));
         }
-        keys.extend(inputs.term().into_iter().map(|k| (term_key(k), term_hot(k), false)));
-        for (k, h, held) in keys {
+        keys.extend(inputs.term().into_iter().map(|k| (term_key(k), term_hot(k), false, burg_term_key(k))));
+        // A key psboot leaves unbound does what a BURG theme binds to it.
+        let mut keys: Vec<_> = keys
+            .into_iter()
+            .map(|(k, h, held, name)| {
+                let theme = (k == Key::Other && h.is_none()).then(|| name.and_then(|n| out.theme_key(n))).flatten();
+                (k, h, held, theme)
+            })
+            .collect();
+        keys.extend(button.map(|a| (Key::Other, None, false, Some(a))));
+        for (k, h, held, theme) in keys {
             touched = true;
             if !held {
                 beeped = None;
@@ -256,6 +274,23 @@ pub fn choose(menu: Menu) -> Choice {
             if !held && note.take().is_some() {
                 shown = None;
             }
+            let (k, h) = match theme {
+                Some(Action::Next) => (Key::Right, None),
+                Some(Action::Prev) => (Key::Left, None),
+                Some(Action::Back) => (Key::Back, None),
+                Some(Action::Choose) => (Key::Boot, None),
+                Some(Action::Edit) => (Key::Edit, None),
+                Some(Action::Shell) => (Key::Shell, None),
+                Some(Action::Off) => (k, Some(Hot::Off)),
+                Some(Action::Restart) => (k, Some(Hot::Restart)),
+                Some(Action::Help) => (k, Some(Hot::Help)),
+                Some(Action::Version) => (k, Some(Hot::Version)),
+                Some(Action::NextClass(class)) => {
+                    sel = out.next_class(&items, sel, class.as_deref()).unwrap_or(sel);
+                    (k, None)
+                }
+                None => (k, h),
+            };
             match k {
                 Key::Up => sel = out.step(sel, items.len(), false),
                 Key::Down => sel = out.step(sel, items.len(), true),

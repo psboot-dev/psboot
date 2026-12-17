@@ -37,6 +37,9 @@ pub mod draw;
 pub mod keys;
 pub mod layout;
 pub mod menu;
+pub mod screen;
+#[cfg(test)]
+mod shots;
 pub mod tree;
 pub mod value;
 

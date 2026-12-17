@@ -13,7 +13,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 /// Sizes at [`crate::gfx::LINES`]: of titles, of text, of a row of it, and how high the hints' baseline is.
-const TITLE: f32 = 34.0;
+pub(crate) const TITLE: f32 = 34.0;
 const TEXT: f32 = 24.0;
 const ROW: f32 = 34.0;
 const FOOT: f32 = 48.0;
@@ -36,6 +36,12 @@ pub struct Layout {
     pub ring: Option<Ring>,
     /// The bar, to draw again alone ([`bar_again`]).
     pub bar: Option<BarPlace>,
+    /// The entries are a list: Up and Down pick the one before or after.
+    list: bool,
+    /// A BURG theme's countdown, to draw again alone.
+    pub(crate) burg: Option<crate::burg::screen::Countdown>,
+    /// A BURG theme's buttons, for a click.
+    pub(crate) buttons: Vec<(Rect, crate::burg::keys::Action)>,
 }
 
 /// A bar's place: its top, and the picture under it.
@@ -53,12 +59,25 @@ pub struct Ring {
 }
 
 impl Layout {
+    /// Entries in a list, in these boxes.
+    pub(crate) fn listed(
+        cells: Vec<Option<Rect>>,
+        bar: Option<BarPlace>,
+        burg: Option<crate::burg::screen::Countdown>,
+        buttons: Vec<(Rect, crate::burg::keys::Action)>,
+    ) -> Layout {
+        Layout { cells, icon: 0, ring: None, bar, list: true, burg, buttons }
+    }
+
     pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
         self.cells.iter().position(|c| c.is_some_and(|c| c.contains(x, y)))
     }
 
     /// The entry above or below `sel`, by the boxes' places.
     pub fn step(&self, sel: usize, down: bool) -> usize {
+        if self.list {
+            return if down { (sel + 1).min(self.cells.len().saturating_sub(1)) } else { sel.saturating_sub(1) };
+        }
         let Some(Rect { x, y, .. }) = self.cells.get(sel).copied().flatten() else { return sel };
         let row = |c: &Option<Rect>| c.map(|c| c.y);
         let next = self.cells.iter().filter_map(row).filter(|&cy| if down { cy > y } else { cy < y });
@@ -91,6 +110,9 @@ pub struct Cache {
     pub hints: Vec<(usize, Rect)>,
     /// The mark on what is not to be trusted, and its size.
     warning: Option<(usize, Option<Sprite>)>,
+    /// A BURG theme's pictures, and its list's scroll for so many entries.
+    pub(crate) burg: crate::burg::draw::Images,
+    pub(crate) burg_scroll: (usize, i32),
 }
 
 /// An item's icon, and what it was made for.
@@ -102,7 +124,7 @@ struct Got {
 }
 
 impl Cache {
-    fn icon(&mut self, i: usize, it: &Item, t: &Theme, size: usize) -> Option<&Sprite> {
+    pub(crate) fn icon(&mut self, i: usize, it: &Item, t: &Theme, size: usize) -> Option<&Sprite> {
         if self.got.len() <= i {
             self.got.resize_with(i + 1, || None);
         }
@@ -121,7 +143,7 @@ impl Cache {
         self.buttons.entry((name.to_string(), size, color)).or_insert_with(made).as_ref()
     }
 
-    fn warning(&mut self, t: &Theme, size: usize) -> Option<&Sprite> {
+    pub(crate) fn warning(&mut self, t: &Theme, size: usize) -> Option<&Sprite> {
         if self.warning.as_ref().is_none_or(|w| w.0 != size) {
             self.warning = Some((size, t.icon(&["warning".into()]).and_then(|b| icons::decode(&b, size))));
         }
@@ -129,7 +151,7 @@ impl Cache {
     }
 
     /// The theme's background on `c`.
-    fn background(&mut self, c: &mut Canvas, t: &Theme) {
+    pub(crate) fn background(&mut self, c: &mut Canvas, t: &Theme) {
         if self.bg.as_ref().is_none_or(|b| (b.w, b.h) != (c.w, c.h)) {
             self.bg = Some(background(c.w, c.h, t));
         }
@@ -147,16 +169,28 @@ fn background(w: usize, h: usize, t: &Theme) -> Arc<Canvas> {
         i.hash(&mut h);
         h.finish()
     });
+    let burg = t.burg.as_ref().map(|b| {
+        let mut h = DefaultHasher::new();
+        (&b.themes_root, &b.name).hash(&mut h);
+        h.finish()
+    });
+    let image = image.or(burg);
     let of = (w, h, t.top, t.bottom, t.vignette.to_bits(), image);
     let mut last = LAST.lock().unwrap();
     if let Some((_, b)) = last.as_ref().filter(|l| l.0 == of) {
         return b.clone();
     }
-    let mut b = Canvas::new(w, h);
-    match t.image.as_deref().and_then(|i| icons::cover(i, w, h)) {
-        Some(s) => b.sprite(&s, 0, 0),
-        None => b.gradient(t.top, t.bottom, t.vignette),
-    }
+    let b = match &t.burg {
+        Some(l) => l.background(w, h),
+        None => {
+            let mut b = Canvas::new(w, h);
+            match t.image.as_deref().and_then(|i| icons::cover(i, w, h)) {
+                Some(s) => b.sprite(&s, 0, 0),
+                None => b.gradient(t.top, t.bottom, t.vignette),
+            }
+            b
+        }
+    };
     let b = Arc::new(b);
     *last = Some((of, b.clone()));
     b
@@ -308,6 +342,11 @@ pub fn frame(
     bar: Option<&BarAt>,
     keys: u8,
 ) -> Layout {
+    if let Some(b) = &t.burg
+        && let Some(l) = crate::burg::screen::frame(c, f, cache, t, b, title, items, sel, left, notes, bar, keys)
+    {
+        return l;
+    }
     let s = c.scale();
     let (w, mid) = (c.w as f32, c.w as f32 / 2.0);
     cache.background(c, t);
@@ -368,7 +407,7 @@ pub fn frame(
         let x = w - 36.0 * s - tw * (tools.len() - k) as f32;
         cells[i] = Some(Rect { x, y: 24.0 * s, w: tw, h: th });
     }
-    let mut l = Layout { cells, icon: entries.icon, ring: None, bar };
+    let mut l = Layout { cells, icon: entries.icon, bar, ..Default::default() };
     let icon = l.icon as f32;
     for (i, (it, cell)) in items.iter().zip(&l.cells).enumerate() {
         let Some(Rect { x: cx, y: cy, w: cw, h: ch }) = *cell else { continue };
@@ -444,7 +483,7 @@ const BAR_HIGH: f32 = 98.0;
 
 /// `b` from `top` down, under `title` when the theme draws none: its step, the bar, what it says under it, the same
 /// height whatever it says.
-fn bar(c: &mut Canvas, f: &mut Fonts, t: &Theme, title: Option<&str>, b: &BarAt, top: f32) -> BarPlace {
+pub(crate) fn bar(c: &mut Canvas, f: &mut Fonts, t: &Theme, title: Option<&str>, b: &BarAt, top: f32) -> BarPlace {
     let (s, w) = (c.scale(), c.w as f32);
     let top = match title {
         Some(title) => {
@@ -585,7 +624,7 @@ fn words(f: &mut Fonts, bold: bool, size: f32, text: &str, max: f32, most: usize
 }
 
 /// [`words`] centred on `cx`, the first row's baseline at `y`, each `step` under the one before; how many rows.
-fn centred(
+pub(crate) fn centred(
     c: &mut Canvas,
     f: &mut Fonts,
     bold: bool,

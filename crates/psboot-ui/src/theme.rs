@@ -1,11 +1,13 @@
 //! Themes: `psboot.theme=` or /etc/psboot/theme names /usr/share/psboot/themes/<name>/theme.toml, over the
 //! built-in one. Icons come from the theme's `icons/`, the packs in /usr/share/psboot/icons, then icons/ here.
+use crate::burg::screen::Loaded;
 use psboot_core::icon::Look;
 use psboot_core::{SHARE, log, option};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Selection {
@@ -36,6 +38,8 @@ pub struct Theme {
     /// Regular and bold, TTF or OTF.
     pub fonts: Option<(Vec<u8>, Vec<u8>)>,
     icons: Vec<PathBuf>,
+    /// A BURG theme: it draws the boot menu, and its background and colours are the other screens'.
+    pub burg: Option<Arc<Loaded>>,
 }
 
 impl Default for Theme {
@@ -55,6 +59,7 @@ impl Default for Theme {
             title: false,
             fonts: None,
             icons: vec![],
+            burg: None,
         }
     }
 }
@@ -101,9 +106,11 @@ impl Theme {
         let want = want.or_else(|| fs::read_to_string("/etc/psboot/theme").ok().map(|s| s.trim().to_string()));
         let plain = || Theme { icons: packs(""), ..Theme::default() };
         let Some(want) = want.filter(|w| !w.is_empty() && !w.contains('/')) else { return plain() };
-        let dir = Path::new("/").join(SHARE).join("themes").join(&want);
+        let themes = Path::new("/").join(SHARE).join("themes");
+        let dir = themes.join(&want);
         match fs::read_to_string(dir.join("theme.toml")) {
             Ok(t) => Theme::from_dir(&t, &dir),
+            Err(_) if dir.join("theme").is_file() => Theme::burg(&themes, &want).unwrap_or_else(plain),
             Err(e) => {
                 log!("theme {want}: {e}");
                 plain()
@@ -142,6 +149,19 @@ impl Theme {
         t.fonts = file("fonts.regular").map(|r| (r.clone(), file("fonts.bold").unwrap_or(r)));
         t.icons = [dir.join("icons")].into_iter().chain(packs(get("icons.packs").unwrap_or_default())).collect();
         t
+    }
+
+    /// BURG theme `name` of the tree at `themes`: its colours for psboot's screens; `None` when it makes no boot
+    /// menu.
+    pub fn burg(themes: &Path, name: &str) -> Option<Theme> {
+        let b = Loaded::get(themes, name)?;
+        let mut t = Theme { icons: packs(""), vignette: 0.0, top: b.back, bottom: b.back, ..Theme::default() };
+        if let Some(c) = b.text {
+            let mix = |sh: u32| ((((c >> sh) & 0xff) * 13 + ((b.back >> sh) & 0xff) * 7) / 20) << sh;
+            (t.text, t.dim, t.selection) = (c, mix(16) | mix(8) | mix(0), c);
+        }
+        t.burg = Some(b);
+        Some(t)
     }
 
     /// The first icon for one of `ids`, an SVG before a PNG; psboot's own that are a mark alone in its text colour.
