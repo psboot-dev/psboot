@@ -169,8 +169,16 @@ fn wh(s: (u32, u32)) -> (i32, i32) {
     (s.0.min(1 << 30) as i32, s.1.min(1 << 30) as i32)
 }
 
+/// A property read for its sizes: in a native tree for the node's states ([`Sheet::get_state`]).
+fn prop<'a>(s: &'a Sheet, node: &'a Node, key: &str) -> Option<&'a str> {
+    match s.dialect {
+        Dialect::Native => s.get_state(node, key),
+        Dialect::Burg => s.get(node, key),
+    }
+}
+
 fn get_size(env: &Env, node: &Node, key: &str, parent: i32, axis: Axis) -> Option<i32> {
-    env.sheet.get(node, key).map(|v| env.sheet.size(v, parent, axis))
+    prop(&env.sheet, node, key).map(|v| env.sheet.size(v, parent, axis))
 }
 
 /// `<prefix>_size` for all four sides, each overridden by `<prefix>_left` and so on. All are horizontal sizes.
@@ -194,7 +202,7 @@ fn native_text(env: &Env, node: &Node, width: Option<i32>) -> (i32, i32) {
     let s = &env.sheet;
     let st = TextStyle::of(s, node);
     let t = st.shown(shown(s.text(node)));
-    let font = s.get(node, "font").map_or(pf2::DEFAULT, |v| pick(v, node.selected));
+    let font = s.get_state(node, "font").unwrap_or(pf2::DEFAULT);
     let w = |r: &str| {
         let gaps = st.tracking * r.chars().count() as f32;
         ((env.text_size)(r, font).0 as f32 + gaps).ceil().max(0.0) as u32
@@ -238,7 +246,7 @@ fn own_size(env: &Env, node: &Node, kind: Kind) -> (i32, i32) {
     if s.mode == Mode::Graphics && s.dialect == Dialect::Native {
         match kind {
             Kind::Text => {
-                let width = s.get(node, "width").map(|v| s.size(v, 0, Axis::H));
+                let width = prop(s, node, "width").map(|v| s.size(v, 0, Axis::H));
                 return native_text(env, node, width);
             }
             Kind::Image => {
@@ -357,14 +365,14 @@ fn natural(node: &mut Node, env: &Env, screen: (i32, i32), depth: usize) {
         node.laid = l;
         return;
     }
-    match s.get(node, "width") {
+    match prop(s, node, "width") {
         Some(v) => (l.w, l.fixed_w) = (s.size(v, 0, Axis::H), true),
         None => {
             let w = min_max(env, node, cw.max(ow), "width", screen.0, Axis::H);
             l.w = w.saturating_add(deco.w());
         }
     }
-    match s.get(node, "height") {
+    match prop(s, node, "height") {
         Some(v) => (l.h, l.fixed_h) = (s.size(v, 0, Axis::V), true),
         None => {
             let h = min_max(env, node, ch.max(oh), "height", screen.1, Axis::V);
@@ -446,10 +454,10 @@ fn place_children(node: &mut Node, env: &Env, depth: usize) {
             at.push(Default::default());
             continue;
         }
-        if let Some(v) = s.get(c, "width") {
+        if let Some(v) = prop(s, c, "width") {
             (c.laid.w, c.laid.fixed_w) = (s.size(v, iw, Axis::H), true);
         }
-        if let Some(v) = s.get(c, "height") {
+        if let Some(v) = prop(s, c, "height") {
             (c.laid.h, c.laid.fixed_h) = (s.size(v, ih, Axis::V), true);
         }
         let ax = Attach::read(env, c, ["attach_left", "attach_right", "attach_hcenter"], iw, Axis::H);
@@ -617,10 +625,10 @@ pub fn layout_over(screen: &Node, node: &mut Node, env: &Env) {
     }
     let s = &env.sheet;
     let (iw, ih) = (inner.w, inner.h);
-    if let Some(v) = s.get(node, "width") {
+    if let Some(v) = prop(s, node, "width") {
         (node.laid.w, node.laid.fixed_w) = (s.size(v, iw, Axis::H), true);
     }
-    if let Some(v) = s.get(node, "height") {
+    if let Some(v) = prop(s, node, "height") {
         (node.laid.h, node.laid.fixed_h) = (s.size(v, ih, Axis::V), true);
     }
     let ax = Attach::read(env, node, ["attach_left", "attach_right", "attach_hcenter"], iw, Axis::H);

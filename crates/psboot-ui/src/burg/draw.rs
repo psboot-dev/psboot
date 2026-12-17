@@ -556,7 +556,7 @@ impl Draw<'_> {
         if self.sheet.dialect != Dialect::Native {
             return None;
         }
-        let k = self.sheet.get(n, "opacity").and_then(|v| number(pick(v, n.selected)))?;
+        let k = self.sheet.get_state(n, "opacity").and_then(number)?;
         Some(k.clamp(0.0, 1.0)).filter(|&k| k < 1.0)
     }
 
@@ -579,12 +579,12 @@ impl Draw<'_> {
 
     /// A native colour property of the node for its selection state; `None` when it is not set or draws nothing.
     fn rgba(&self, n: &Node, key: &str) -> Option<Rgba> {
-        self.sheet.get(n, key).and_then(|v| self.sheet.rgba(pick(v, n.selected))).filter(|c| c.a > 0)
+        self.sheet.get_state(n, key).and_then(|v| self.sheet.rgba(v)).filter(|c| c.a > 0)
     }
 
     /// A native node's `radius` in screen pixels for its box `b`: a size, or `full`.
     fn radius(&self, n: &Node, b: Px) -> f32 {
-        let Some(v) = self.sheet.get(n, "radius").map(|v| pick(v, n.selected)) else { return 0.0 };
+        let Some(v) = self.sheet.get_state(n, "radius") else { return 0.0 };
         if v.trim() == "full" {
             return b.w().min(b.h()) as f32 / 2.0;
         }
@@ -596,7 +596,7 @@ impl Draw<'_> {
         if self.sheet.dialect != Dialect::Native || n.laid.kind != Some(Kind::Panel) {
             return None;
         }
-        let sh = self.sheet.get(n, "shadow").and_then(|v| paint::shadow(pick(v, n.selected)))?;
+        let sh = self.sheet.get_state(n, "shadow").and_then(paint::shadow)?;
         let s = self.p.s;
         let sh = paint::Shadow { x: sh.x * s, y: sh.y * s, blur: sh.blur * s, spread: sh.spread * s, ..sh };
         let b = px(n.laid.border_rect(), s);
@@ -642,7 +642,7 @@ impl Draw<'_> {
                 let r = self.radius(n, b);
                 fill_of(&mut self.p, &self.sheet, n, b, clip, r);
                 self.panel(n, l, clip);
-                let line = self.sheet.get(n, "stroke_width").map(|v| native_size(pick(v, n.selected), 0, Axis::H));
+                let line = self.sheet.get_state(n, "stroke_width").map(|v| native_size(v, 0, Axis::H));
                 let line = line.unwrap_or(0).clamp(0, STROKE_MAX) as f32 * self.p.s;
                 if let Some(c) = self.rgba(n, "stroke").filter(|_| line > 0.0) {
                     let f = [b.x0 as f32, b.y0 as f32, b.w() as f32, b.h() as f32];
@@ -723,7 +723,7 @@ impl Draw<'_> {
         let st = TextStyle::of(&self.sheet, n);
         let t = st.shown(t);
         let faces = self.faces;
-        let name = self.sheet.get(n, "font").map_or(pf2::DEFAULT, |v| pick(v, n.selected));
+        let name = self.sheet.get_state(n, "font").unwrap_or(pf2::DEFAULT);
         let run = Run::new(faces.find(name), native_font(name), st.tracking, self.p.s);
         // Set in the part of its box that shows: a name wider than its cell is cut there.
         let shows = Px { y0: outer.y0, y1: outer.y1, ..clip };
@@ -850,7 +850,7 @@ impl Draw<'_> {
     /// with corners of its `radius`; with `moving = yes` a quarter of it going across and back, `done` being the
     /// seconds since it began.
     fn bar(&mut self, n: &Node, outer: Px, clip: Px) {
-        let v = self.sheet.get(n, "color");
+        let v = self.sheet.get_held(n, "color");
         let fg = v.and_then(|v| self.sheet.rgba(pick(v, false))).filter(|c| c.a > 0);
         let bg = self.rgba(n, "track");
         let bg = bg.or_else(|| v.filter(|v| v.contains(':')).and_then(|v| self.sheet.rgba(pick(v, true))));
@@ -874,7 +874,7 @@ impl Draw<'_> {
     /// A native countdown ring (`style = arc`): its `track` all round, and what is left of it in its `color`, from
     /// the top clockwise, `stroke_width` wide.
     fn arc(&mut self, n: &Node, outer: Px, clip: Px) {
-        let line = self.sheet.get(n, "stroke_width").map_or(4, |v| native_size(pick(v, n.selected), 0, Axis::H));
+        let line = self.sheet.get_state(n, "stroke_width").map_or(4, |v| native_size(v, 0, Axis::H));
         let line = line.clamp(0, STROKE_MAX) as f32 * self.p.s;
         let r = (outer.w().min(outer.h()) as f32 - line) / 2.0;
         if r <= 0.0 || line <= 0.0 {
@@ -946,8 +946,8 @@ fn fill_of(p: &mut Pics, sheet: &Sheet, n: &Node, b: Px, clip: Px, r: f32) -> bo
     if sheet.dialect != Dialect::Native {
         return false;
     }
-    let Some(f) = sheet.get(n, "fill").and_then(|v| paint::fill(pick(v, n.selected))) else { return false };
-    let v = sheet.get(n, "vignette").and_then(|v| number(pick(v, n.selected))).map_or(0.0, |v| v.clamp(0.0, 1.0));
+    let Some(f) = sheet.get_state(n, "fill").and_then(paint::fill) else { return false };
+    let v = sheet.get_state(n, "vignette").and_then(number).map_or(0.0, |v| v.clamp(0.0, 1.0));
     match n.laid.kind {
         Some(Kind::Screen) => paint::fill_direct(p.c, clip, b, r, &f, v),
         _ => paint::fill_box(p.c, &mut p.images.paint, clip, b, r, &f, v),
@@ -977,7 +977,7 @@ pub struct TextStyle {
 
 impl TextStyle {
     pub fn of(sheet: &Sheet, n: &Node) -> TextStyle {
-        let get = |k: &str| sheet.get(n, k).map(|v| pick(v, n.selected));
+        let get = |k: &str| sheet.get_state(n, k);
         TextStyle {
             align: match get("align") {
                 Some("center") => 1,

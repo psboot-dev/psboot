@@ -162,6 +162,18 @@ impl<'a> Sheet<'a> {
         }
         self.get(node, key).map(|v| pick(v, node.selected))
     }
+
+    /// `key` as [`Sheet::get_state`] finds it, but whole: a `key@state` value, else `key` with both its halves.
+    pub fn get_held<'b>(&'b self, node: &'b Node, key: &str) -> Option<&'b str> {
+        if self.dialect == Dialect::Native {
+            for s in super::state::held(node) {
+                if let Some(v) = self.get(node, &format!("{key}@{s}")) {
+                    return Some(v);
+                }
+            }
+        }
+        self.get(node, key)
+    }
 }
 
 /// The half of `normal:selected` that applies. A missing `:` gives the same value for both. A leading `(device)`

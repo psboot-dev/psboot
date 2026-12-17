@@ -3,7 +3,7 @@
 use super::draw::px;
 use super::paint::key;
 use super::tree::Node;
-use super::value::{Dialect, Kind, Sheet, pick};
+use super::value::{Dialect, Kind, Sheet};
 use crate::gfx::{Canvas, Fonts, cover};
 use crate::icons::{self, Sprite};
 use crate::look::{self, Cache};
@@ -53,7 +53,7 @@ pub fn of<'a>(sheet: &'a Sheet, n: &'a Node) -> Option<Source<'a>> {
     if sheet.dialect != Dialect::Native {
         return None;
     }
-    sheet.get(n, "image").and_then(|v| source(pick(v, n.selected)))
+    sheet.get_state(n, "image").and_then(source)
 }
 
 /// The letter tile of `it`, `size` across, as psboot's own look draws it.
@@ -128,8 +128,8 @@ pub(crate) fn resolve(
             continue;
         }
         let item = items.iter().enumerate().find(|(_, (p, _))| path.starts_with(p));
-        let tint = sheet.get(n, "tint").and_then(|v| sheet.color(pick(v, n.selected))).unwrap_or(t.text);
-        let grey = sheet.get(n, "filter").map(|v| pick(v, n.selected)) == Some("grey");
+        let tint = sheet.get_state(n, "tint").and_then(|v| sheet.color(v)).unwrap_or(t.text);
+        let grey = sheet.get_state(n, "filter") == Some("grey");
         let side = b.w().min(b.h()) as usize;
         let who = item.map(|(i, (_, it))| (i, &it.look.name, &it.title));
         let k = key((format!("{src:?}"), who, b.w(), b.h(), tint, grey));

@@ -553,4 +553,39 @@ mod tests {
         d.tree(&m.screen, &mut vec![], &[], false);
         assert_eq!((c.px[5 * 100 + 74], c.px[5 * 100 + 76]), (0xffffff, 0x808080));
     }
+
+    #[test]
+    fn native_paint_follows_the_states() {
+        use crate::burg::draw::{Draw, Images, Pics};
+        use crate::burg::pf2::Faces;
+        use crate::burg::state::{HOVER, OFF};
+        use crate::gfx::{Canvas, Fonts};
+        let root = native(
+            "screen { panel { id = __menu__ }
+               panel { width = 20 height = 10 fill = \"#101010\" fill@hover = \"#ff0000\" fill@selected = \"#00ff00\"
+                       stroke_width = 0 stroke_width@off = 2 stroke = \"#0000ff\" } }
+             template_menuitem { panel { } }",
+        );
+        let sheet = Sheet::of(&root, Dialect::Native);
+        let mut m = build(&root, &[], None).unwrap();
+        let (dir, _) = setup("");
+        let mut e = env(&root, &dir);
+        e.sheet = sheet;
+        m.layout(&e, 20, 10);
+        let drawn = |m: &Menu| {
+            let (mut c, mut images, mut f, faces) =
+                (Canvas::new(20, 10), Images::default(), Fonts::new(), Faces::default());
+            let p = Pics { c: &mut c, images: &mut images, s: 1.0, faces: None };
+            let mut d = Draw { p, f: &mut f, faces: &faces, sheet, themes_root: &dir, done: 0.0 };
+            d.tree(&m.screen, &mut vec![], &[], false);
+            (c.px[5 * 20 + 10], c.px[0])
+        };
+        assert_eq!(drawn(&m), (0x101010, 0x101010));
+        m.screen.children[1].run.states = HOVER;
+        assert_eq!(drawn(&m), (0xff0000, 0xff0000));
+        m.screen.children[1].selected = true;
+        assert_eq!(drawn(&m), (0x00ff00, 0x00ff00));
+        m.screen.children[1].run.states |= OFF;
+        assert_eq!(drawn(&m), (0x00ff00, 0x0000ff));
+    }
 }
