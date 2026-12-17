@@ -1,5 +1,6 @@
 //! BURG's theme tree (lib/uitree.c): the tokenizer, the statements, the node methods and `include`, with the
 //! files confined below the themes root.
+use super::layout::Laid;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -19,8 +20,8 @@ pub const BYTES_MAX: u64 = 16 << 20;
 /// Different properties on one node at most; more would make each assignment slow.
 pub const PROPS_MAX: usize = 512;
 
-/// One node of the tree. `selected`, `hidden` and `scroll` are run-time state that the parser leaves at their
-/// defaults.
+/// One node of the tree. `selected`, `hidden`, `scroll` and `laid` are run-time state that the parser leaves at
+/// their defaults: the menu sets the first three and `layout` fills `laid`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Node {
     pub name: String,
@@ -33,6 +34,7 @@ pub struct Node {
     pub hidden: bool,
     /// How far the flowing children are shifted along the main axis, in theme pixels (`grub_widget_scroll`).
     pub scroll: i32,
+    pub laid: Laid,
 }
 
 impl Node {

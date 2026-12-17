@@ -3,5 +3,6 @@
 #![allow(dead_code)]
 
 pub mod keys;
+pub mod layout;
 pub mod tree;
 pub mod value;

@@ -1,0 +1,848 @@
+//! BURG's layout (menu/ext/widget.c `grub_widget_init`): natural sizes children first, then placement parents
+//! first, then `grub_widget_scroll`. Everything is in theme pixels and saturating.
+use super::keys;
+use super::tree::{Node, TREE_DEPTH};
+use super::value::{Axis, Bitmap, CELL_H, CELL_W, Kind, Sheet, font_of, int, pick, size};
+use std::path::Path;
+
+/// Nodes below this depth are not laid out. A menu puts a template's subtree inside the screen's, so a laid
+/// tree may be twice as deep as a parsed one.
+const DEPTH_MAX: usize = 2 * TREE_DEPTH + 8;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Rect {
+    pub fn shrink(self, s: Sides) -> Rect {
+        Rect {
+            x: self.x.saturating_add(s.l),
+            y: self.y.saturating_add(s.t),
+            w: self.w.saturating_sub(s.l).saturating_sub(s.r).max(0),
+            h: self.h.saturating_sub(s.t).saturating_sub(s.b).max(0),
+        }
+    }
+
+    pub fn right(self) -> i32 {
+        self.x.saturating_add(self.w)
+    }
+
+    pub fn bottom(self) -> i32 {
+        self.y.saturating_add(self.h)
+    }
+
+    pub fn intersect(self, o: Rect) -> Rect {
+        let (x, y) = (self.x.max(o.x), self.y.max(o.y));
+        let (r, b) = (self.right().min(o.right()), self.bottom().min(o.bottom()));
+        Rect { x, y, w: r.saturating_sub(x).max(0), h: b.saturating_sub(y).max(0) }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.w <= 0 || self.h <= 0
+    }
+
+    pub fn contains(self, x: i32, y: i32) -> bool {
+        x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
+    }
+}
+
+/// Widths of the four sides of a frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sides {
+    pub l: i32,
+    pub r: i32,
+    pub t: i32,
+    pub b: i32,
+}
+
+impl Sides {
+    fn plus(self, o: Sides) -> Sides {
+        Sides {
+            l: self.l.saturating_add(o.l),
+            r: self.r.saturating_add(o.r),
+            t: self.t.saturating_add(o.t),
+            b: self.b.saturating_add(o.b),
+        }
+    }
+
+    fn w(self) -> i32 {
+        self.l.saturating_add(self.r)
+    }
+
+    fn h(self) -> i32 {
+        self.t.saturating_add(self.b)
+    }
+}
+
+/// What layout found for one node. Rectangles are absolute, in theme pixels.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Laid {
+    /// `None`: the node is no widget, and it and its subtree are not drawn.
+    pub kind: Option<Kind>,
+    pub outer: Rect,
+    /// Where the children go: `outer` less padding, border, frame and margin.
+    pub inner: Rect,
+    /// The part of the screen the node may draw on: its ancestors' inner areas.
+    pub clip: Rect,
+    /// Not hidden, a widget, and so are its ancestors.
+    pub visible: bool,
+    /// A panel's padding, border, nine-slice frame and margin, from the outside in. A screen has a margin only.
+    pub padding: Sides,
+    pub border: Sides,
+    pub frame: Sides,
+    pub margin: Sides,
+    /// A `command` that maps to a fixed action, and a size above 0.
+    pub focusable: bool,
+    pub anchor: bool,
+    w: i32,
+    h: i32,
+    fixed_w: bool,
+    fixed_h: bool,
+}
+
+impl Laid {
+    /// The border's outer edge: `outer` less the padding.
+    pub fn border_rect(&self) -> Rect {
+        self.outer.shrink(self.padding)
+    }
+
+    /// The nine-slice frame's outer edge: inside the border.
+    pub fn frame_rect(&self) -> Rect {
+        self.border_rect().shrink(self.border)
+    }
+}
+
+/// What layout needs from outside: the style sheet, where files are, and the sizes of images and text.
+pub struct Env<'a> {
+    pub sheet: Sheet<'a>,
+    pub themes_root: &'a Path,
+    /// The natural size of an image file, `None` when it does not load.
+    pub image_size: &'a dyn Fn(&Path) -> Option<(u32, u32)>,
+    /// Width and line height of `text` in the mapped font (bold, pixel size).
+    pub text_size: &'a dyn Fn(&str, bool, u32) -> (u32, u32),
+}
+
+/// How children flow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    TopToBottom,
+    BottomToTop,
+    LeftToRight,
+    RightToLeft,
+}
+
+impl Direction {
+    pub fn of(sheet: &Sheet, node: &Node) -> Direction {
+        match sheet.get(node, "direction") {
+            Some("bottom_to_top") => Direction::BottomToTop,
+            Some("left_to_right") => Direction::LeftToRight,
+            Some("right_to_left") => Direction::RightToLeft,
+            _ => Direction::TopToBottom,
+        }
+    }
+
+    pub fn horizontal(self) -> bool {
+        matches!(self, Direction::LeftToRight | Direction::RightToLeft)
+    }
+
+    fn reverse(self) -> bool {
+        matches!(self, Direction::BottomToTop | Direction::RightToLeft)
+    }
+}
+
+fn wh(s: (u32, u32)) -> (i32, i32) {
+    (s.0.min(1 << 30) as i32, s.1.min(1 << 30) as i32)
+}
+
+fn get_size(env: &Env, node: &Node, key: &str, parent: i32, axis: Axis) -> Option<i32> {
+    env.sheet.get(node, key).map(|v| size(v, parent, axis))
+}
+
+/// `<prefix>_size` for all four sides, each overridden by `<prefix>_left` and so on. All are horizontal sizes.
+fn sides(env: &Env, node: &Node, prefix: &str) -> Sides {
+    let all = get_size(env, node, &format!("{prefix}_size"), 0, Axis::H).unwrap_or(0);
+    let one = |s: &str| get_size(env, node, &format!("{prefix}_{s}"), 0, Axis::H).unwrap_or(all);
+    Sides { l: one("left"), r: one("right"), t: one("top"), b: one("bottom") }
+}
+
+/// The natural size of a frame piece: its normal image, else its selected one, else one cell for a fill.
+fn piece(env: &Env, node: &Node, key: &str) -> Option<(i32, i32)> {
+    let v = env.sheet.get(node, key)?;
+    let halves = [false, true].map(|sel| Bitmap::parse(pick(v, sel), None, env.themes_root));
+    let loaded = halves.iter().find_map(|b| b.path().and_then(|p| (env.image_size)(p)));
+    loaded.map(wh).or_else(|| halves.iter().any(|b| b.fill.is_some()).then_some((CELL_W, CELL_H)))
+}
+
+/// The natural size of the widget itself, without children.
+fn own_size(env: &Env, node: &Node, kind: Kind) -> (i32, i32) {
+    let s = &env.sheet;
+    let text = |t: &str| {
+        let f = font_of(s, node);
+        wh((env.text_size)(t, f.bold, f.px))
+    };
+    let count = |key: &str, default: i64| s.get(node, key).map_or(default, int).clamp(0, 1000) as i32;
+    match kind {
+        Kind::Image => {
+            let b = s.get(node, "image").map(|v| Bitmap::parse(pick(v, node.selected), None, env.themes_root));
+            let loaded = b.as_ref().and_then(|b| b.path()).and_then(|p| (env.image_size)(p)).map(wh);
+            let fill = b.is_some_and(|b| b.fill.is_some()).then_some((CELL_W, CELL_H));
+            loaded.or(fill).unwrap_or((0, 0))
+        }
+        Kind::Text => text(s.get(node, "gfx_text").or_else(|| s.get(node, "text")).unwrap_or("")),
+        Kind::Password => {
+            let (w, h) = text("*");
+            (w.saturating_mul(count("columns", 20)), h)
+        }
+        Kind::Edit | Kind::Term => {
+            let (w, h) = text("m");
+            (w.saturating_mul(count("columns", 20)), h.saturating_mul(count("lines", 1)))
+        }
+        Kind::CircularProgress => {
+            let one = |key: &str| {
+                s.get(node, key)
+                    .map(|v| Bitmap::parse(pick(v, node.selected), None, env.themes_root))
+                    .and_then(|b| b.path().and_then(|p| (env.image_size)(p)))
+                    .map_or((0, 0), wh)
+            };
+            let (b, t) = (one("background"), one("tick"));
+            (b.0.max(t.0), b.1.max(t.1))
+        }
+        Kind::Screen | Kind::Panel | Kind::Progressbar => (0, 0),
+    }
+}
+
+/// `min_*`/`max_*` against a parent of size 0, clamped to the screen.
+fn min_max(env: &Env, node: &Node, v: i32, key: &str, screen: i32, axis: Axis) -> i32 {
+    let lim = |k: String| get_size(env, node, &k, 0, axis).map(|x| x.min(screen));
+    let mut v = v;
+    if let Some(mx) = lim(format!("max_{key}")) {
+        v = v.min(mx);
+    }
+    if let Some(mn) = lim(format!("min_{key}")) {
+        v = v.max(mn);
+    }
+    v
+}
+
+/// `init_widget`: natural sizes, children first.
+fn natural(node: &mut Node, env: &Env, screen: (i32, i32), depth: usize) {
+    node.laid = Laid { kind: Kind::of(&node.name), ..Laid::default() };
+    if depth > DEPTH_MAX {
+        node.laid.kind = None;
+        return;
+    }
+    for c in &mut node.children {
+        natural(c, env, screen, depth + 1);
+    }
+    let Some(kind) = node.laid.kind else { return };
+    let s = &env.sheet;
+    let dir = Direction::of(s, node);
+    let space = get_size(env, node, "space", 0, Axis::H).unwrap_or(0);
+    let max_items = s.get(node, "max_items").map(int).filter(|&n| n > 0).unwrap_or(i64::MAX);
+    let (mut main, mut cross, mut n) = (0i32, 0i32, 0i64);
+    for c in node.children.iter().filter(|c| c.laid.kind.is_some()) {
+        let (cm, cc) = if dir.horizontal() { (c.laid.w, c.laid.h) } else { (c.laid.h, c.laid.w) };
+        if cm <= 0 {
+            continue;
+        }
+        if n >= max_items {
+            break;
+        }
+        if n > 0 {
+            main = main.saturating_add(space);
+        }
+        main = main.saturating_add(cm);
+        cross = cross.max(cc);
+        n += 1;
+    }
+    let (cw, ch) = if dir.horizontal() { (main, cross) } else { (cross, main) };
+    let (ow, oh) = own_size(env, node, kind);
+    let mut l = Laid { kind: Some(kind), ..Laid::default() };
+    match kind {
+        Kind::Panel => {
+            l.padding = sides(env, node, "padding");
+            l.border = sides(env, node, "border");
+            l.margin = sides(env, node, "margin");
+            let p = |k| piece(env, node, k);
+            l.frame = Sides {
+                l: p("left").map_or(0, |s| s.0),
+                r: p("right").map_or(0, |s| s.0),
+                t: p("top").map_or(0, |s| s.1),
+                b: p("bottom").map_or(0, |s| s.1),
+            };
+        }
+        Kind::Screen => l.margin = sides(env, node, "margin"),
+        _ => {}
+    }
+    let deco = l.padding.plus(l.border).plus(l.frame).plus(l.margin);
+    if kind == Kind::Screen {
+        (l.w, l.h, l.fixed_w, l.fixed_h) = (screen.0, screen.1, true, true);
+        node.laid = l;
+        return;
+    }
+    match s.get(node, "width") {
+        Some(v) => (l.w, l.fixed_w) = (size(v, 0, Axis::H), true),
+        None => {
+            let w = min_max(env, node, cw.max(ow), "width", screen.0, Axis::H);
+            l.w = w.saturating_add(deco.w());
+        }
+    }
+    match s.get(node, "height") {
+        Some(v) => (l.h, l.fixed_h) = (size(v, 0, Axis::V), true),
+        None => {
+            let h = min_max(env, node, ch.max(oh), "height", screen.1, Axis::V);
+            l.h = h.saturating_add(deco.h());
+        }
+    }
+    node.laid = l;
+}
+
+/// Sets the node's own rectangles and flags, then places its children.
+fn place(node: &mut Node, env: &Env, x: i32, y: i32, shown: bool, clip: Rect, depth: usize) {
+    let s = &env.sheet;
+    let command = s.get(node, "command").and_then(keys::action).is_some();
+    let anchor = s.get(node, "anchor").is_some();
+    let l = &mut node.laid;
+    l.outer = Rect { x, y, w: l.w.max(0), h: l.h.max(0) };
+    l.inner = l.outer.shrink(l.padding.plus(l.border).plus(l.frame).plus(l.margin));
+    l.visible = shown && !node.hidden && l.kind.is_some();
+    l.clip = clip;
+    let sized = l.w > 0 && l.h > 0;
+    l.focusable = command && sized;
+    l.anchor = anchor && sized;
+    place_children(node, env, depth);
+}
+
+/// A child's position along one axis from `attach_<start>`, `attach_<end>` or `attach_<center>`.
+#[derive(Clone, Copy, Default)]
+struct Attach {
+    start: Option<i32>,
+    end: Option<i32>,
+    center: Option<i32>,
+}
+
+impl Attach {
+    fn read(env: &Env, node: &Node, keys: [&str; 3], parent: i32, axis: Axis) -> Attach {
+        let g = |k| get_size(env, node, k, parent, axis);
+        Attach { start: g(keys[0]), end: g(keys[1]), center: g(keys[2]) }
+    }
+
+    fn fixed(self) -> bool {
+        self.start.is_some() || self.end.is_some() || self.center.is_some()
+    }
+
+    fn pos(self, parent: i32, len: i32) -> i32 {
+        if let Some(s) = self.start {
+            s
+        } else if let Some(e) = self.end {
+            parent.saturating_sub(len).saturating_sub(e)
+        } else {
+            (parent.saturating_sub(len) / 2).saturating_add(self.center.unwrap_or(0))
+        }
+    }
+}
+
+/// `adjust_layout(node, 0)` and placement of each child.
+fn place_children(node: &mut Node, env: &Env, depth: usize) {
+    if node.laid.kind.is_none() || depth > DEPTH_MAX {
+        for c in &mut node.children {
+            c.laid.visible = false;
+        }
+        return;
+    }
+    let s = &env.sheet;
+    let inner = node.laid.inner;
+    let clip = node.laid.clip.intersect(inner);
+    let shown = node.laid.visible;
+    let (iw, ih) = (inner.w, inner.h);
+    let dir = Direction::of(s, node);
+    let horiz = dir.horizontal();
+    let (inner_main, inner_cross) = if horiz { (iw, ih) } else { (ih, iw) };
+    let space = get_size(env, node, "space", if horiz { iw } else { ih }, Axis::H).unwrap_or(0);
+    let scroll = node.scroll;
+
+    // init_size(child, 0): sizes against this node's inner area, then the attachments.
+    let mut at: Vec<(Attach, Attach)> = Vec::with_capacity(node.children.len());
+    for c in &mut node.children {
+        if c.laid.kind.is_none() {
+            at.push(Default::default());
+            continue;
+        }
+        if let Some(v) = s.get(c, "width") {
+            (c.laid.w, c.laid.fixed_w) = (size(v, iw, Axis::H), true);
+        }
+        if let Some(v) = s.get(c, "height") {
+            (c.laid.h, c.laid.fixed_h) = (size(v, ih, Axis::V), true);
+        }
+        let ax = Attach::read(env, c, ["attach_left", "attach_right", "attach_hcenter"], iw, Axis::H);
+        let ay = Attach::read(env, c, ["attach_top", "attach_bottom", "attach_vcenter"], ih, Axis::V);
+        if let (Some(a), Some(b)) = (ax.start, ax.end) {
+            (c.laid.w, c.laid.fixed_w) = (iw.saturating_sub(a).saturating_sub(b).max(0), true);
+        }
+        if let (Some(a), Some(b)) = (ay.start, ay.end) {
+            (c.laid.h, c.laid.fixed_h) = (ih.saturating_sub(a).saturating_sub(b).max(0), true);
+        }
+        at.push((ax, ay));
+    }
+    let main_of = |c: &Node| if horiz { c.laid.w } else { c.laid.h };
+    let flows: Vec<bool> = (node.children.iter().zip(&at))
+        .map(|(c, (ax, ay))| c.laid.kind.is_some() && !(ax.fixed() && ay.fixed()) && main_of(c) > 0)
+        .collect();
+
+    let extend = |c: &Node| s.get(c, "extend").map_or(0, int).clamp(0, 1 << 20);
+    let mut content = 0i32;
+    let mut total_ext = 0i64;
+    for (n, (c, _)) in node.children.iter().zip(&flows).filter(|f| *f.1).enumerate() {
+        if n > 0 {
+            content = content.saturating_add(space);
+        }
+        content = content.saturating_add(main_of(c));
+        total_ext += extend(c);
+    }
+    let spare = inner_main.saturating_sub(content);
+    if spare > 0 && total_ext > 0 {
+        for (c, _) in node.children.iter_mut().zip(&flows).filter(|f| *f.1) {
+            let add = (i64::from(spare) * extend(c) / total_ext) as i32;
+            if horiz {
+                c.laid.w = c.laid.w.saturating_add(add);
+            } else {
+                c.laid.h = c.laid.h.saturating_add(add);
+            }
+        }
+    }
+
+    // As BURG: a reverse flow starts at the content's size, not the inner size, unless a child extends.
+    let mut cursor = match (dir.reverse(), total_ext > 0) {
+        (false, _) => 0,
+        (true, true) => inner_main,
+        (true, false) => content,
+    };
+    let align_key = if horiz { "valign" } else { "halign" };
+    for ((c, &flow), &(ax, ay)) in node.children.iter_mut().zip(&flows).zip(&at) {
+        if c.laid.kind.is_none() {
+            place(c, env, inner.x, inner.y, false, clip, depth + 1);
+            continue;
+        }
+        let (am, ac) = if horiz { (ax, ay) } else { (ay, ax) };
+        let (mut m, mut x) = (0i32, 0i32);
+        if flow {
+            let len = main_of(c);
+            if dir.reverse() {
+                cursor = cursor.saturating_sub(len);
+                m = cursor;
+                cursor = cursor.saturating_sub(space);
+            } else {
+                m = cursor;
+                cursor = cursor.saturating_add(len).saturating_add(space);
+            }
+            if !am.fixed() {
+                m = m.saturating_add(scroll);
+            }
+            let fixed_cross = if horiz { c.laid.fixed_h } else { c.laid.fixed_w };
+            let cross = if horiz { c.laid.h } else { c.laid.w };
+            x = match s.get(c, align_key) {
+                Some("left" | "top") => 0,
+                Some("center") => inner_cross.saturating_sub(cross) / 2,
+                Some("right" | "bottom") => inner_cross.saturating_sub(cross),
+                _ if !fixed_cross && !ac.fixed() => {
+                    if horiz {
+                        c.laid.h = inner_cross;
+                    } else {
+                        c.laid.w = inner_cross;
+                    }
+                    0
+                }
+                _ => 0,
+            };
+        }
+        if am.fixed() {
+            m = am.pos(inner_main, main_of(c));
+        }
+        if ac.fixed() {
+            x = ac.pos(inner_cross, if horiz { c.laid.h } else { c.laid.w });
+        }
+        let (rx, ry) = if horiz { (m, x) } else { (x, m) };
+        place(c, env, inner.x.saturating_add(rx), inner.y.saturating_add(ry), shown, clip, depth + 1);
+    }
+}
+
+/// Lays out `screen` (the clone of the theme's `screen` node) on a `w` x `h` theme-pixel screen. Each node's
+/// `laid` holds the result.
+pub fn layout(screen: &mut Node, env: &Env, w: i32, h: i32) {
+    let (w, h) = (w.max(0), h.max(0));
+    natural(screen, env, (w, h), 0);
+    (screen.laid.w, screen.laid.h) = (w, h);
+    let all = Rect { x: 0, y: 0, w, h };
+    place(screen, env, 0, 0, true, all, 0);
+}
+
+/// `grub_widget_scroll`: shifts the flowing siblings of the node at `path` (from `screen`) along their parent's
+/// main axis so that the node lies inside the parent's inner area. Layout keeps the shift in the parent's
+/// `scroll`. Returns whether anything moved.
+pub fn scroll_to(screen: &mut Node, env: &Env, path: &[usize]) -> bool {
+    let Some((&last, up)) = path.split_last() else { return false };
+    let Some(parent) = screen.at_mut(up) else { return false };
+    let Some(c) = parent.children.get(last) else { return false };
+    let horiz = Direction::of(&env.sheet, parent).horizontal();
+    let (o, i) = (c.laid.outer, parent.laid.inner);
+    let (s, e, is, ie) = if horiz { (o.x, o.right(), i.x, i.right()) } else { (o.y, o.bottom(), i.y, i.bottom()) };
+    let delta = if s < is || e.saturating_sub(s) > ie.saturating_sub(is) {
+        is.saturating_sub(s)
+    } else if e > ie {
+        ie.saturating_sub(e)
+    } else {
+        0
+    };
+    if delta == 0 {
+        return false;
+    }
+    parent.scroll = parent.scroll.saturating_add(delta);
+    place_children(parent, env, up.len());
+    true
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::burg::tree::parse_str;
+    use std::path::PathBuf;
+
+    /// Images are 10 x 20 unless their file name starts with `wxh-`, as in `$$/24x8-left.png`; text is 8 px per
+    /// character (bold 9) and `px` high.
+    pub(crate) fn fake_image(p: &Path) -> Option<(u32, u32)> {
+        let name = p.file_name()?.to_str()?;
+        if name.starts_with("missing") {
+            return None;
+        }
+        let dims = name.split('-').next()?;
+        match dims.split_once('x') {
+            Some((w, h)) => Some((w.parse().ok()?, h.parse().ok()?)),
+            None => Some((10, 20)),
+        }
+    }
+
+    pub(crate) fn fake_text(t: &str, bold: bool, px: u32) -> (u32, u32) {
+        (t.chars().count() as u32 * if bold { 9 } else { 8 }, px)
+    }
+
+    /// `text` parsed in a new themes root that holds an empty file for each `$$/name` it names.
+    pub(crate) fn setup(text: &str) -> (PathBuf, Node) {
+        let dir = crate::burg::tree::tests::scratch("layout");
+        for part in text.split("$$/").skip(1) {
+            let name: String = part.chars().take_while(|c| !matches!(c, '"' | ':' | ',')).collect();
+            crate::burg::tree::tests::put(&dir, &name, "");
+        }
+        let root = parse_str(&dir, text).0;
+        (dir, root)
+    }
+
+    pub(crate) fn env<'a>(root: &'a Node, dir: &'a Path) -> Env<'a> {
+        Env { sheet: Sheet::new(root), themes_root: dir, image_size: &fake_image, text_size: &fake_text }
+    }
+
+    /// Lays out the `screen` of `text` at `w` x `h`.
+    pub(crate) fn laid(text: &str, w: i32, h: i32) -> (Node, Node) {
+        let (dir, root) = setup(text);
+        let mut screen = root.child("screen").cloned().unwrap_or_default();
+        layout(&mut screen, &env(&root, &dir), w, h);
+        (root, screen)
+    }
+
+    fn r(x: i32, y: i32, w: i32, h: i32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    fn at<'a>(n: &'a Node, path: &[usize]) -> &'a Laid {
+        &n.at(path).unwrap().laid
+    }
+
+    #[test]
+    fn the_screen_fills_the_screen_less_its_margin() {
+        let (_, s) = laid("screen { margin_size = 1 margin_top = 2 }", 800, 600);
+        assert_eq!(s.laid.outer, r(0, 0, 800, 600));
+        // Vertical margins use the cell width too.
+        assert_eq!(s.laid.inner, r(8, 16, 784, 576));
+    }
+
+    #[test]
+    fn children_flow_top_to_bottom_with_space_and_stretch_across() {
+        let (_, s) = laid("screen { space = 1 panel { height = 2 } panel { height = 3 } }", 100, 200);
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 100, 32));
+        assert_eq!(at(&s, &[1]).outer, r(0, 40, 100, 48));
+    }
+
+    #[test]
+    fn left_to_right_flows_along_x() {
+        let (_, s) = laid("screen { direction = left_to_right panel { width = 2 } panel { width = 3 } }", 100, 50);
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 16, 50));
+        assert_eq!(at(&s, &[1]).outer, r(16, 0, 24, 50));
+    }
+
+    #[test]
+    fn reverse_flows_start_at_the_content_size() {
+        let t = "screen { panel { height = 200 direction = bottom_to_top
+                   panel { height = 1 } panel { height = 2 } } }";
+        let (_, s) = laid(t, 100, 400);
+        // As BURG: the block of content (48 px) sits at the top, its first child at the bottom of it.
+        assert_eq!(at(&s, &[0, 0]).outer, r(0, 32, 100, 16));
+        assert_eq!(at(&s, &[0, 1]).outer, r(0, 0, 100, 32));
+        let t = "screen { panel { width = 100/1 height = 100/1 direction = right_to_left
+                   panel { width = 1 } panel { width = 2 } } }";
+        let (_, s) = laid(t, 400, 100);
+        assert_eq!(at(&s, &[0, 0]).outer, r(16, 0, 8, 100));
+        assert_eq!(at(&s, &[0, 1]).outer, r(0, 0, 16, 100));
+    }
+
+    #[test]
+    fn reverse_flows_start_at_the_inner_size_with_an_extend_child() {
+        let t = "screen { panel { height = 200/1 direction = bottom_to_top
+                   panel { height = 1 } panel { height = 2 extend = 1 } } }";
+        let (_, s) = laid(t, 100, 400);
+        assert_eq!(at(&s, &[0, 0]).outer, r(0, 184, 100, 16));
+        assert_eq!(at(&s, &[0, 1]).outer, r(0, 0, 100, 184));
+    }
+
+    #[test]
+    fn extend_shares_the_spare_space_by_integer_division() {
+        let t = "screen { direction = left_to_right
+                   panel { width = 10/1 extend = 1 } panel { width = 10/1 extend = 2 } panel { width = 10/1 } }";
+        let (_, s) = laid(t, 101, 10);
+        // 71 spare: 23 and 47, one pixel left over.
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 33, 10));
+        assert_eq!(at(&s, &[1]).outer, r(33, 0, 57, 10));
+        assert_eq!(at(&s, &[2]).outer, r(90, 0, 10, 10));
+    }
+
+    #[test]
+    fn halign_and_valign_stop_the_stretch() {
+        let t = "screen { panel { width = 10/1 height = 1/1 halign = center }
+                   panel { width = 10/1 height = 1/1 halign = right } panel { height = 1/1 halign = left }
+                   panel { height = 1/1 } }";
+        let (_, s) = laid(t, 100, 100);
+        assert_eq!(at(&s, &[0]).outer, r(45, 0, 10, 1));
+        assert_eq!(at(&s, &[1]).outer, r(90, 1, 10, 1));
+        assert_eq!(at(&s, &[2]).outer.w, 0);
+        assert_eq!(at(&s, &[3]).outer, r(0, 3, 100, 1));
+        let (_, s) = laid("screen { direction = left_to_right panel { width = 1/1 valign = bottom } }", 10, 10);
+        assert_eq!(at(&s, &[0]).outer, r(0, 10, 1, 0));
+    }
+
+    #[test]
+    fn a_fixed_cross_size_is_not_stretched() {
+        let (_, s) = laid("screen { panel { width = 5/1 height = 1/1 } }", 100, 100);
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 5, 1));
+    }
+
+    #[test]
+    fn nothing_shrinks_and_content_overflows() {
+        let (_, s) = laid("screen { panel { panel { width = 500/1 height = 1/1 } } }", 100, 100);
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 100, 1));
+        assert_eq!(at(&s, &[0, 0]).outer, r(0, 0, 500, 1));
+    }
+
+    #[test]
+    fn attach_edges_and_centres() {
+        let t = "screen { panel { width = 10/1 height = 10/1 attach_left = 5/1 attach_top = 1 }
+                   panel { width = 10/1 height = 10/1 attach_right = 1 attach_bottom = 6/1 }
+                   panel { width = 10/1 height = 10/1 attach_hcenter = 2/1 attach_vcenter = -1 }
+                   panel { attach_left = 1/1 attach_right = 2/1 attach_top = 3/1 attach_bottom = 4/1 } }";
+        let (_, s) = laid(t, 100, 100);
+        assert_eq!(at(&s, &[0]).outer, r(5, 16, 10, 10));
+        assert_eq!(at(&s, &[1]).outer, r(82, 84, 10, 10));
+        assert_eq!(at(&s, &[2]).outer, r(47, 29, 10, 10));
+        assert_eq!(at(&s, &[3]).outer, r(1, 3, 97, 93));
+    }
+
+    #[test]
+    fn attach_takes_pixel_pairs_as_popups_write_them() {
+        let (_, s) = laid("screen { panel { width = 1/1 height = 1/1 attach_left = 30/30 attach_top = 7/7 } }", 99, 99);
+        assert_eq!(at(&s, &[0]).outer, r(30, 7, 1, 1));
+    }
+
+    #[test]
+    fn a_child_fixed_in_both_axes_leaves_the_flow() {
+        let t = "screen { panel { height = 1 attach_left = 0 attach_top = 0 } panel { height = 1 } }";
+        let (_, s) = laid(t, 100, 100);
+        assert_eq!(at(&s, &[1]).outer.y, 0);
+    }
+
+    #[test]
+    fn a_child_fixed_in_the_main_axis_keeps_its_place_in_the_flow() {
+        let t = "screen { panel { height = 1 attach_bottom = 0 } panel { height = 1 } }";
+        let (_, s) = laid(t, 100, 100);
+        assert_eq!(at(&s, &[0]).outer, r(0, 84, 100, 16));
+        assert_eq!(at(&s, &[1]).outer.y, 16);
+    }
+
+    #[test]
+    fn percent_sizes_resolve_against_the_parent_inner_area() {
+        let (_, s) = laid("screen { margin_size = 5/1 panel { width = 50% height = 100% } }", 210, 110);
+        assert_eq!(at(&s, &[0]).outer, r(5, 5, 100, 100));
+    }
+
+    #[test]
+    fn min_and_max_resolve_percent_against_nothing() {
+        let t = "screen { panel { halign = left min_width = 3 max_height = 1 text { text = abcdefghijk } }
+                   panel { halign = left min_width = 50% text { text = ab } }
+                   panel { halign = left max_width = 1 text { text = abcdefghijk } } }";
+        let (_, s) = laid(t, 1000, 1000);
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 88, 16));
+        assert_eq!(at(&s, &[1]).outer.w, 16);
+        assert_eq!(at(&s, &[2]).outer.w, 8);
+    }
+
+    #[test]
+    fn min_and_max_are_clamped_to_the_screen() {
+        let (_, s) = laid("screen { panel { halign = left min_width = 9999 } }", 300, 300);
+        assert_eq!(at(&s, &[0]).outer.w, 300);
+    }
+
+    #[test]
+    fn panel_decorations_from_outside_in() {
+        let t = "screen { panel { halign = left valign = top padding_size = 1 border_size = 2/1
+                   left = \"$$/3x1-l.png\" right = \"$$/4x1-r.png\" top = \"$$/1x5-t.png\" bottom = \"$$/1x6-b.png\"
+                   margin_left = 1/1 text { text = ab } } }";
+        let (_, s) = laid(t, 300, 300);
+        let l = at(&s, &[0]);
+        assert_eq!(l.padding, Sides { l: 8, r: 8, t: 8, b: 8 });
+        assert_eq!(l.border, Sides { l: 2, r: 2, t: 2, b: 2 });
+        assert_eq!(l.frame, Sides { l: 3, r: 4, t: 5, b: 6 });
+        assert_eq!(l.margin, Sides { l: 1, r: 0, t: 0, b: 0 });
+        assert_eq!(l.outer, r(0, 0, 16 + 4 + 7 + 1 + 16, 16 + 4 + 11 + 16));
+        assert_eq!(l.border_rect(), r(8, 8, 28, 31));
+        assert_eq!(l.frame_rect(), r(10, 10, 24, 27));
+        assert_eq!(l.inner, r(14, 15, 16, 16));
+        assert_eq!(at(&s, &[0, 0]).outer, r(14, 15, 16, 16));
+    }
+
+    #[test]
+    fn frame_sizes_prefer_the_normal_image() {
+        let t = "screen { panel { halign = left left = \"$$/3x1-a.png:$$/9x1-b.png\"
+                   right = \"$$/missing.png:$$/7x1-b.png\" top = \",,,#0\" } }";
+        let (_, s) = laid(t, 300, 300);
+        assert_eq!(at(&s, &[0]).frame, Sides { l: 3, r: 7, t: 16, b: 0 });
+    }
+
+    #[test]
+    fn a_fixed_panel_does_not_add_its_decorations() {
+        let (_, s) = laid("screen { panel { width = 10/1 height = 10/1 padding_size = 1/1 } }", 300, 300);
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 10, 10));
+        assert_eq!(at(&s, &[0]).inner, r(1, 1, 8, 8));
+    }
+
+    #[test]
+    fn styles_come_from_the_class_sheet() {
+        let t = "class { box { height = 2 } panel { space = 1 } }
+                 screen { panel { class = box } panel { class = box } }";
+        let (_, s) = laid(t, 50, 200);
+        assert_eq!(at(&s, &[1]).outer, r(0, 32, 50, 32));
+    }
+
+    #[test]
+    fn max_items_limits_the_natural_size() {
+        let t = "screen { panel { halign = left max_items = 2 space = 1/1
+                   text { text = a } text { text = b } text { text = c } } }";
+        let (_, s) = laid(t, 50, 200);
+        assert_eq!(at(&s, &[0]).outer.h, 33);
+        assert_eq!(at(&s, &[0, 2]).outer.y, 34);
+    }
+
+    #[test]
+    fn scrolling_brings_a_child_inside_its_parent() {
+        let (dir, root) = setup(
+            "screen { panel { halign = left max_items = 2
+               text { text = a } text { text = b } text { text = c } text { text = d } } }",
+        );
+        let mut s = root.child("screen").unwrap().clone();
+        let env = env(&root, &dir);
+        layout(&mut s, &env, 100, 100);
+        assert!(scroll_to(&mut s, &env, &[0, 3]));
+        assert_eq!(at(&s, &[0, 3]).outer.y, 16);
+        assert_eq!(at(&s, &[0, 0]).outer.y, -32);
+        assert!(!scroll_to(&mut s, &env, &[0, 2]));
+        assert!(scroll_to(&mut s, &env, &[0, 0]));
+        assert_eq!(at(&s, &[0, 0]).outer.y, 0);
+        // A new layout keeps the shift.
+        s.children[0].scroll = -32;
+        layout(&mut s, &env, 100, 100);
+        assert_eq!(at(&s, &[0, 3]).outer.y, 16);
+        assert_eq!(at(&s, &[0, 3]).clip, r(0, 0, 8, 32));
+    }
+
+    #[test]
+    fn hidden_nodes_keep_their_place_but_are_not_shown() {
+        let (dir, root) = setup("screen { panel { height = 1 text { } } panel { height = 1 } }");
+        let mut s = root.child("screen").unwrap().clone();
+        s.children[0].hidden = true;
+        let env = env(&root, &dir);
+        layout(&mut s, &env, 100, 100);
+        assert!(!at(&s, &[0]).visible && !at(&s, &[0, 0]).visible);
+        assert!(at(&s, &[1]).visible);
+        assert_eq!(at(&s, &[1]).outer.y, 16);
+    }
+
+    #[test]
+    fn a_node_that_is_no_widget_is_not_laid_out() {
+        let (_, s) = laid("screen { thing { panel { height = 1 } } panel { height = 1 } }", 100, 100);
+        assert!(!at(&s, &[0]).visible && !at(&s, &[0, 0]).visible);
+        assert_eq!(at(&s, &[1]).outer.y, 0);
+    }
+
+    #[test]
+    fn text_is_its_width_by_its_line_and_gfx_text_wins() {
+        let t = "class { text { font = \"Helvetica Bold 27\" } }
+                 screen { text { halign = left text = abc } text { halign = left text = abc gfx_text = ab } }";
+        let (_, s) = laid(t, 300, 300);
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 27, 27));
+        assert_eq!(at(&s, &[1]).outer, r(0, 27, 18, 27));
+    }
+
+    #[test]
+    fn an_image_is_its_file_size_for_its_selection() {
+        let t = "screen { image { halign = left image = \"$$/4x5-g.png:$$/8x9-l.png\" }
+                   image { halign = left image = \",,red,#0\" } image { halign = left image = \"$$/missing.png\" } }";
+        let (_, s) = laid(t, 300, 300);
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 4, 5));
+        assert_eq!(at(&s, &[1]).outer, r(0, 5, 8, 16));
+        assert_eq!(at(&s, &[2]).outer.h, 0);
+    }
+
+    #[test]
+    fn edit_and_password_are_columns_wide() {
+        let (_, s) =
+            laid("screen { edit { halign = left lines = 3 } password { halign = left columns = 4 } }", 900, 900);
+        assert_eq!(at(&s, &[0]).outer, r(0, 0, 160, 48));
+        assert_eq!(at(&s, &[1]).outer, r(0, 48, 32, 16));
+    }
+
+    #[test]
+    fn a_mapped_command_makes_a_node_focusable() {
+        let t = "screen { panel { height = 1 command = halt anchor = 1 } panel { height = 1 command = \"set x=1\" }
+                   panel { command = reboot } }";
+        let (_, s) = laid(t, 100, 100);
+        assert!(at(&s, &[0]).focusable && at(&s, &[0]).anchor);
+        assert!(!at(&s, &[1]).focusable);
+        assert!(!at(&s, &[2]).focusable);
+    }
+
+    #[test]
+    fn huge_numbers_do_not_overflow() {
+        let t = "screen { space = 99999999999 margin_size = -99999999999 direction = right_to_left
+                   panel { width = 999999999999% attach_hcenter = 99999999999 extend = 99999999999 }
+                   panel { width = 99999999999 padding_size = 99999999999 extend = 9 }
+                   panel { min_width = 99999999999 max_height = -99999999999 } }";
+        let (_, s) = laid(t, i32::MAX, i32::MAX);
+        assert_eq!(s.count(), 4);
+    }
+
+    #[test]
+    fn a_deep_tree_is_laid_out_without_overflowing_the_stack() {
+        let deep = format!("screen {{ {} }}", "panel { ".repeat(200));
+        let (_, s) = laid(&deep, 100, 100);
+        assert!(s.depth() <= TREE_DEPTH + 1);
+    }
+}
