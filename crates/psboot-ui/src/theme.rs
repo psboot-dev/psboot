@@ -512,6 +512,57 @@ mod tests {
     }
 
     #[test]
+    fn no_theme_toml_panics_or_breaks_a_cap() {
+        let root = std::env::temp_dir().join(format!("psboot-native-fuzz-{}", std::process::id()));
+        let d = root.join("t");
+        fs::create_dir_all(&d).unwrap();
+        let tree = "screen { panel { id = __menu__ } x = \"${a}${b}${c}\" } template_menuitem { text { } }";
+        fs::write(d.join("theme.ui"), tree).unwrap();
+        let lines = [
+            "[vars]",
+            "[theme]",
+            "[colors]",
+            "[layout]",
+            "[background]",
+            "a = \"${b}${b}${b}${b}\"",
+            "b = \"${a}\"",
+            "c = \"#fff\"",
+            "text = \"#zzzzzz\"",
+            "icon = nan",
+            "icon = 1e40",
+            "vignette = -inf",
+            "image = \"/dev/zero\"",
+            "image = \"theme.ui\"",
+            "tree = \"../t/theme.ui\"",
+            "tree = \"\"",
+            "format = 1",
+            "format = \"1\"",
+            "bad name = 1",
+            "=",
+            "[",
+            "\"",
+        ];
+        let mut n: u64 = 0x9e37_79b9_7f4a_7c15;
+        for i in 0..300 {
+            let mut text = String::new();
+            for _ in 0..(i % 40) {
+                n ^= n << 13;
+                n ^= n >> 7;
+                n ^= n << 17;
+                text.push_str(lines[(n % lines.len() as u64) as usize]);
+                text.push('\n');
+            }
+            text.push_str(&format!("[vars]\nlong = \"{}\"\n", "${c}".repeat(i * 20)));
+            let t = Theme::from_dir(&text, &d);
+            if let Some(v) = t.burg.as_ref().and_then(|b| b.root.child("vars")) {
+                assert!(v.props.len() <= crate::burg::native::VARS_MAX);
+                assert!(v.props.iter().all(|p| p.1.len() <= crate::burg::native::VALUE_MAX));
+            }
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn names() {
         for good in ["dark", "Metro.v2", "a=b", "ünï"] {
             assert!(name_ok(good), "{good}");

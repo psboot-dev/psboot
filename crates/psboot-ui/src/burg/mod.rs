@@ -110,7 +110,7 @@ mod whole {
     use super::pf2::Faces;
     use super::tree::tests::{put, scratch};
     use super::tree::{self, NODES_MAX, Node, TREE_DEPTH};
-    use super::value::Sheet;
+    use super::value::{Dialect, Sheet};
     use crate::gfx::{Canvas, Fonts};
     use std::path::{Path, PathBuf};
 
@@ -404,10 +404,15 @@ template_menuitem {
     }
 
     fn exercise(root: &Node, dir: &Path, g: &mut Rng) {
+        exercise_in(root, dir, g, Dialect::Burg);
+    }
+
+    fn exercise_in(root: &Node, dir: &Path, g: &mut Rng, dialect: Dialect) {
         assert!(root.count() <= NODES_MAX + 1);
         assert!(root.depth() <= TREE_DEPTH + 1);
         let _ = bindings(root);
-        let env = Env { sheet: Sheet::new(root), themes_root: dir, image_size: &fake_image, text_size: &fake_text };
+        let env =
+            Env { sheet: Sheet::of(root, dialect), themes_root: dir, image_size: &fake_image, text_size: &fake_text };
         let mut m = match Menu::build(root, &entries(g.below(6))) {
             Ok(m) => m,
             Err(_) => Menu {
@@ -475,7 +480,9 @@ template_menuitem {
                 }
             });
         }
-        super::text::tests::exercise(root, dir, g.below(8), g.below(8));
+        if dialect == Dialect::Burg {
+            super::text::tests::exercise(root, dir, g.below(8), g.below(8));
+        }
     }
 
     /// `b` changed a few times: bytes set, often to 0 or 0xff, cut short, or bytes put in.
@@ -550,6 +557,104 @@ template_menuitem {
             }
             let (root, _) = tree::load(&themes, &files);
             exercise(&root, &themes, &mut g);
+        }
+    }
+
+    /// What a native tree adds: variables, their uses, colours, sizes and the built-in files.
+    const NATIVE: &[&str] = &[
+        "vars",
+        "+vars",
+        "-vars",
+        "a",
+        "b",
+        "\"${a}\"",
+        "\"${b}${a}${a}${a}\"",
+        "\"${a\"",
+        "\"${}\"",
+        "\"${none}\"",
+        "\"$${a}\"",
+        "\"#fff\"",
+        "\"#ffffff80\"",
+        "\"#1234567890\"",
+        "\"none\"",
+        "\"alpha(#fff, 0.5)\"",
+        "\"alpha(alpha(alpha(alpha(alpha(red, 1), 1), 1), 1), 1)\"",
+        "\"alpha(${a}, ${b})\"",
+        "\"3c\"",
+        "\"-2c\"",
+        "\"${a}*1.7\"",
+        "\"50%*1e9\"",
+        "\"9999999999*999\"",
+        "\"1.5.5\"",
+        "justify",
+        "start",
+        "end",
+        "scale",
+        "auto",
+        "\"0.0001\"",
+        "\"@default/theme.ui\"",
+        "\"@default/../t/theme.ui\"",
+        "\"@default/none\"",
+        "\"../@default/theme.ui\"",
+    ];
+
+    /// `text` with native words put in between its words.
+    fn sprinkled(g: &mut Rng, text: &str) -> String {
+        let mut toks: Vec<String> = text.split(' ').map(String::from).collect();
+        for _ in 0..g.below(40) {
+            let w = NATIVE[g.below(NATIVE.len())].to_string();
+            let at = g.below(toks.len() + 1);
+            match g.below(3) {
+                0 => toks.insert(at, format!("{w} = {}", NATIVE[g.below(NATIVE.len())])),
+                1 => toks.insert(at, format!("vars {{ {w} = {} }}", NATIVE[g.below(NATIVE.len())])),
+                _ => toks.insert(at, w),
+            }
+        }
+        toks.join(" ")
+    }
+
+    fn overrides(g: &mut Rng) -> Vec<(String, String)> {
+        let names = ["a", "b", "text", "icon_size", "bad name", "${a}", ""];
+        (0..g.below(8))
+            .map(|_| (names[g.below(names.len())].to_string(), NATIVE[g.below(NATIVE.len())].to_string()))
+            .collect()
+    }
+
+    fn check_vars(root: &Node) {
+        if let Some(v) = root.child("vars") {
+            assert!(v.props.len() <= super::native::VARS_MAX);
+            assert!(v.props.iter().all(|p| p.1.len() <= super::native::VALUE_MAX));
+        }
+    }
+
+    #[test]
+    fn no_native_input_panics_or_breaks_a_cap() {
+        let mut g = Rng(0x2545_f491_4f6c_dd1d);
+        for _ in 0..2000 {
+            let raw = random_text(&mut g);
+            let text = sprinkled(&mut g, &raw);
+            let (mut root, mut w) = tree::parse_str_in(Path::new("/nowhere"), &text, true);
+            super::native::resolve(&mut root, &overrides(&mut g), &mut w);
+            check_vars(&root);
+            let s = Sheet::of(&root, Dialect::Native);
+            assert!([0, 1, 720, 1080, usize::MAX].iter().all(|&h| s.scale(h).is_finite() && s.scale(h) > 0.0));
+            exercise_in(&root, Path::new("/nowhere"), &mut g, Dialect::Native);
+        }
+        let r = scratch("fuzz-native");
+        put(&r, "outside", "screen { }");
+        let themes = r.join("themes");
+        for _ in 0..200 {
+            for f in ["t/theme.ui", "t/a.ui"] {
+                let raw = random_text(&mut g);
+                let mut text = sprinkled(&mut g, &raw);
+                if g.below(3) == 0 {
+                    text.push_str(" include \"a.ui\" include \"@default/theme.ui\" include \"../../outside\"");
+                }
+                put(&themes, f, &text);
+            }
+            let (root, _) = super::native::load(&themes, Some(Path::new("t/theme.ui")), &overrides(&mut g));
+            check_vars(&root);
+            exercise_in(&root, &themes, &mut g, Dialect::Native);
         }
     }
 }
