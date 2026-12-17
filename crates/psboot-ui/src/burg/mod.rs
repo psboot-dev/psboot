@@ -13,7 +13,7 @@
 //!   `visible`, panel `padding`/`border`/`frame`/`margin`, `focusable`, `anchor`); `scroll_to` is
 //!   `grub_widget_scroll`. `Env` brings the style sheet, the themes root and the image and text measures.
 //! - `menu`: `Menu::build(root, entries)` clones `screen` and fills `__menu__` from `template_menuitem`;
-//!   `select`, `layout`, `hide_timeout`, `timeout_node`, `item_rects`, `hit`, `buttons`, `next_class`.
+//!   `select`, `layout`, `hide_timeout`, `timeout_node`, `item_rects`, `buttons`.
 //! - `keys`: `action(command)` maps a theme command to a fixed `Action` or nothing; `KeyName::parse`;
 //!   `bindings(root)` reads the root `mapkey` and `onkey`.
 //!
@@ -31,7 +31,6 @@
 //! // Walk menu.screen in pre-order and draw each node with laid.visible by laid.kind.
 //! let keys = keys::bindings(&root);
 //! ```
-#![allow(dead_code)]
 
 pub mod draw;
 pub mod keys;
@@ -386,7 +385,7 @@ template_menuitem {
         m.hide_timeout();
         m.select(g.below(6));
         m.layout(&env, w, h);
-        let _ = (m.item_rects(), m.hit(10, 10), m.buttons(&env), m.next_class(0, None));
+        let _ = (m.item_rects(), m.hit(10, 10), m.buttons(&env));
     }
 
     #[test]

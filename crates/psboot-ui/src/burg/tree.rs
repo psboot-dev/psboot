@@ -81,11 +81,13 @@ impl Node {
     }
 
     /// This node and all below it.
+    #[cfg(test)]
     pub fn count(&self) -> usize {
         1 + self.children.iter().map(Node::count).sum::<usize>()
     }
 
     /// 1 for a node without children.
+    #[cfg(test)]
     pub fn depth(&self) -> usize {
         1 + self.children.iter().map(Node::depth).max().unwrap_or(0)
     }
@@ -447,6 +449,7 @@ pub fn load(themes_root: &Path, files: &[PathBuf]) -> (Node, Vec<String>) {
 
 /// `text` parsed as one file at the root of `themes_root`, with `$$` as that directory. `include`s are read
 /// relative to `themes_root`.
+#[cfg(test)]
 pub fn parse_str(themes_root: &Path, text: &str) -> (Node, Vec<String>) {
     let mut l = Loader::new(themes_root);
     let mut root = Node::default();

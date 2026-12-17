@@ -45,6 +45,7 @@ impl Rect {
         self.w <= 0 || self.h <= 0
     }
 
+    #[cfg(test)]
     pub fn contains(self, x: i32, y: i32) -> bool {
         x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
     }

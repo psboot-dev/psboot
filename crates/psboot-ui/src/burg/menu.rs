@@ -122,6 +122,7 @@ impl Menu {
     }
 
     /// The `__timeout__` node, laid out.
+    #[cfg(test)]
     pub fn timeout_node(&self) -> Option<&Node> {
         self.timeout.as_ref().and_then(|p| self.screen.at(p))
     }
@@ -139,6 +140,7 @@ impl Menu {
     }
 
     /// The item at a point, for the pointer.
+    #[cfg(test)]
     pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
         self.item_rects().iter().position(|(_, shown)| shown.contains(x, y))
     }
@@ -165,13 +167,6 @@ impl Menu {
             }
         }
         out
-    }
-
-    /// The next item after `from`, cyclic, whose class is `class` (or the class of `from` when `None`).
-    pub fn next_class(&self, from: usize, class: Option<&str>) -> Option<usize> {
-        let want = class.map(String::from).or_else(|| self.items.get(from)?.class.clone())?;
-        let n = self.items.len();
-        (1..=n).map(|k| (from + k) % n).find(|&i| self.items[i].class.as_deref() == Some(want.as_str()))
     }
 }
 
@@ -299,16 +294,6 @@ mod tests {
         let env = env(&root, &dir);
         m.layout(&env, 1000, 500);
         assert_eq!(m.buttons(&env), [(Rect { x: 984, y: 0, w: 16, h: 16 }, Action::Off)]);
-    }
-
-    #[test]
-    fn next_class_finds_the_next_item_of_a_class() {
-        let (_, root) = setup(THEME);
-        let m = Menu::build(&root, &entries()).unwrap();
-        assert_eq!(m.next_class(0, None), Some(3));
-        assert_eq!(m.next_class(3, None), Some(0));
-        assert_eq!(m.next_class(0, Some("macosx")), Some(1));
-        assert_eq!(m.next_class(2, None), None);
     }
 
     #[test]
