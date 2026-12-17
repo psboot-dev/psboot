@@ -197,13 +197,13 @@ fn own_size(env: &Env, node: &Node, kind: Kind) -> (i32, i32) {
         wh((env.text_size)(t, s.get(node, "font").unwrap_or(pf2::DEFAULT)))
     };
     let count = |key: &str, default: i64| s.get(node, key).map_or(default, int).clamp(0, 1000) as i32;
+    // A bitmap's natural size, as `grub_menu_parse_bitmap` makes it: its picture's, else one cell for a fill.
+    let bitmap = |v: &str| {
+        let b = Bitmap::parse(v, None, env.themes_root);
+        b.path().and_then(|p| env.image(p)).map(wh).or_else(|| b.fill.is_some().then_some(s.cell()))
+    };
     match kind {
-        Kind::Image => {
-            let b = s.get(node, "image").map(|v| Bitmap::parse(pick(v, node.selected), None, env.themes_root));
-            let loaded = b.as_ref().and_then(|b| b.path()).and_then(|p| env.image(p)).map(wh);
-            let fill = b.is_some_and(|b| b.fill.is_some()).then_some(s.cell());
-            loaded.or(fill).unwrap_or((0, 0))
-        }
+        Kind::Image => s.get(node, "image").and_then(|v| bitmap(pick(v, node.selected))).unwrap_or((0, 0)),
         Kind::Text => text(s.text(node)),
         Kind::Password => {
             let (w, h) = text("*");
@@ -213,17 +213,17 @@ fn own_size(env: &Env, node: &Node, kind: Kind) -> (i32, i32) {
             let (w, h) = text("m");
             (w.saturating_mul(count("columns", 20)), h.saturating_mul(count("lines", 1)))
         }
-        Kind::CircularProgress => {
-            let one = |key: &str| {
-                s.get(node, key)
-                    .map(|v| Bitmap::parse(pick(v, node.selected), None, env.themes_root))
-                    .and_then(|b| b.path().and_then(|p| env.image(p)))
-                    .map_or((0, 0), wh)
-            };
-            let (b, t) = (one("background"), one("tick"));
-            (b.0.max(t.0), b.1.max(t.1))
+        // As `progressbar_init_size`: the bar's bitmap, else the background's.
+        Kind::Progressbar => {
+            let v = s.get(node, "image");
+            v.and_then(|v| bitmap(pick(v, false)).or_else(|| bitmap(pick(v, true)))).unwrap_or((0, 0))
         }
-        Kind::Screen | Kind::Panel | Kind::Progressbar => (0, 0),
+        // As `circular_progress_init_size`: the background's size, and none without a tick.
+        Kind::CircularProgress => {
+            let one = |key: &str| s.get(node, key).and_then(|v| bitmap(pick(v, false)));
+            one("tick").and(one("background")).unwrap_or((0, 0))
+        }
+        Kind::Screen | Kind::Panel => (0, 0),
     }
 }
 
@@ -921,6 +921,23 @@ pub(crate) mod tests {
         assert_eq!(at(&s, &[0]).outer, r(0, 0, 4, 5));
         assert_eq!(at(&s, &[1]).outer, r(0, 5, 8, 16));
         assert_eq!(at(&s, &[2]).outer.h, 0);
+    }
+
+    #[test]
+    fn a_progress_bar_is_its_bitmaps_size_and_a_circle_its_backgrounds() {
+        let t = "screen { panel { width = 50/1 progressbar { width = 100% image = \"$$/6x18-fg.png:$$/7x4-bg.png\" } }
+                   panel { halign = left progressbar { image = \"$$/missing.png:$$/7x4-bg.png\" } }
+                   panel { halign = left progressbar { color = \"red:blue\" } }
+                   panel { halign = left circular_progress { background = \"$$/30x31-b.png\" tick = \"$$/5x5-t.png\" } }
+                   panel { halign = left circular_progress { tick = \"$$/5x5-t.png\" } }
+                   panel { halign = left circular_progress { background = \"$$/30x31-b.png\" } } }";
+        let (_, s) = laid(t, 300, 300);
+        assert_eq!(at(&s, &[0, 0]).outer, r(0, 0, 50, 18));
+        assert_eq!(at(&s, &[1, 0]).outer, r(0, 18, 7, 4));
+        assert_eq!(at(&s, &[2]).outer.h, 0);
+        assert_eq!(at(&s, &[3, 0]).outer, r(0, 22, 30, 31));
+        assert_eq!(at(&s, &[4]).outer.h, 0);
+        assert_eq!(at(&s, &[5]).outer.h, 0);
     }
 
     #[test]
