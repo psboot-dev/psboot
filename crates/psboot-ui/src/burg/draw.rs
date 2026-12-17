@@ -1,0 +1,687 @@
+//! A laid-out tree drawn on psboot's canvas: rectangles in theme pixels times the scale, pictures scaled with
+//! psboot's filters, text in psboot's fonts at its size times the scale.
+use super::layout::{Laid, Rect};
+use super::tree::Node;
+use super::value::{Bitmap, Kind, Scale, Sheet, bitmap_of, color, color_of, font_of, int, pick};
+use crate::gfx::{Area, Canvas, Fonts};
+use crate::icons::{self, Sprite};
+use psboot_core::log;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fs::{self, OpenOptions};
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The most bytes a theme's picture may have.
+const FILE_MAX: u64 = 16 << 20;
+/// The most pixels of scaled pictures kept between frames.
+const KEPT_MAX: usize = 24 << 20;
+/// The most characters of one text drawn or measured.
+pub const TEXT_MAX: usize = 256;
+/// Tiles narrower or lower than this many pixels are repeated into one larger picture first.
+const TILE_MIN: usize = 64;
+
+/// A theme's scale on a screen `h` pixels high: a 1080-line screen's theme pixels are this many pixels.
+pub fn scale(h: usize) -> f32 {
+    (h as f32 / 1080.0).max(1.0)
+}
+
+/// The first [`TEXT_MAX`] characters of `t`.
+pub fn shown(t: &str) -> &str {
+    t.char_indices().nth(TEXT_MAX).map_or(t, |(i, _)| &t[..i])
+}
+
+/// A picture file's bytes: a regular file, no link, at most [`FILE_MAX`].
+fn read(p: &Path) -> Option<Vec<u8>> {
+    if !fs::symlink_metadata(p).ok()?.is_file() {
+        return None;
+    }
+    let f = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(p).ok()?;
+    let mut b = vec![];
+    f.take(FILE_MAX + 1).read_to_end(&mut b).ok()?;
+    (b.len() as u64 <= FILE_MAX).then_some(b)
+}
+
+/// What a scaled picture was made from: the file, how often it is repeated across and down, the part of that
+/// (x, y, w, h), and its size.
+type Made = (PathBuf, (usize, usize), [usize; 4], (usize, usize));
+
+/// The theme's pictures: their sizes, and the scaled ones drawn, kept between frames.
+#[derive(Default)]
+pub struct Images {
+    sizes: RefCell<HashMap<PathBuf, Option<(u32, u32)>>>,
+    scaled: HashMap<Made, Option<Sprite>>,
+    kept: usize,
+    /// The last picture decoded at its own size.
+    last: Option<(PathBuf, Option<Rc<Sprite>>)>,
+}
+
+impl Images {
+    /// A picture's own size; `None` when it does not load.
+    pub fn size(&self, p: &Path) -> Option<(u32, u32)> {
+        if let Some(s) = self.sizes.borrow().get(p) {
+            return *s;
+        }
+        static TGA: AtomicBool = AtomicBool::new(false);
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tga")) && !TGA.swap(true, Ordering::Relaxed) {
+            log!("theme: TGA pictures are not read");
+        }
+        let s = read(p).and_then(|b| icons::picture_size(&b));
+        self.sizes.borrow_mut().insert(p.to_path_buf(), s);
+        s
+    }
+
+    fn whole(&mut self, p: &Path) -> Option<Rc<Sprite>> {
+        if let Some((q, s)) = &self.last
+            && q == p
+        {
+            return s.clone();
+        }
+        let s = read(p).and_then(|b| icons::picture(&b)).map(Rc::new);
+        self.last = Some((p.to_path_buf(), s.clone()));
+        s
+    }
+
+    /// The picture at `p`, repeated `rep` times, its part `part`, scaled to `size`.
+    fn scaled(&mut self, made: Made) -> Option<&Sprite> {
+        if !self.scaled.contains_key(&made) {
+            let (w, h) = made.3;
+            if self.kept.saturating_add(w.saturating_mul(h)) > KEPT_MAX {
+                self.scaled.clear();
+                self.kept = 0;
+            }
+            let s = self.whole(&made.0).map(|s| {
+                let (rx, ry) = made.1;
+                let rep = if (rx, ry) == (1, 1) { None } else { Some(repeat(&s, rx, ry)) };
+                let s = rep.as_ref().unwrap_or(&s);
+                let [x, y, pw, ph] = made.2;
+                let part = if (x, y, pw, ph) == (0, 0, s.w, s.h) { None } else { Some(icons::crop(s, x, y, pw, ph)) };
+                icons::resize(part.as_ref().unwrap_or(s), w, h)
+            });
+            self.kept = self.kept.saturating_add(w.saturating_mul(h));
+            self.scaled.insert(made.clone(), s);
+        }
+        self.scaled.get(&made).and_then(Option::as_ref)
+    }
+}
+
+/// `s` side by side `rx` times and `ry` times down.
+fn repeat(s: &Sprite, rx: usize, ry: usize) -> Sprite {
+    let (w, h) = (s.w * rx, s.h * ry);
+    let px = (0..h).flat_map(|y| (0..w).map(move |x| s.px[(y % s.h) * s.w + x % s.w])).collect();
+    Sprite { w, h, px }
+}
+
+/// A box of whole pixels on the screen, edges included at the start and excluded at the end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Px {
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
+}
+
+impl Px {
+    fn new(x: i64, y: i64, w: i64, h: i64) -> Px {
+        Px { x0: x, y0: y, x1: x.saturating_add(w.max(0)), y1: y.saturating_add(h.max(0)) }
+    }
+
+    pub fn w(self) -> i64 {
+        self.x1.saturating_sub(self.x0).max(0)
+    }
+
+    pub fn h(self) -> i64 {
+        self.y1.saturating_sub(self.y0).max(0)
+    }
+
+    pub fn empty(self) -> bool {
+        self.w() == 0 || self.h() == 0
+    }
+
+    pub fn and(self, o: Px) -> Px {
+        Px { x0: self.x0.max(o.x0), y0: self.y0.max(o.y0), x1: self.x1.min(o.x1), y1: self.y1.min(o.y1) }
+    }
+
+    /// The smallest box holding both; an empty one adds nothing.
+    pub fn or(self, o: Px) -> Px {
+        if self.empty() {
+            return o;
+        }
+        if o.empty() {
+            return self;
+        }
+        Px { x0: self.x0.min(o.x0), y0: self.y0.min(o.y0), x1: self.x1.max(o.x1), y1: self.y1.max(o.y1) }
+    }
+
+    /// The box as an area of a canvas `w`×`h`, cut to it.
+    pub fn area(self, w: usize, h: usize) -> Area {
+        let b = self.and(Px::new(0, 0, w as i64, h as i64));
+        if b.empty() {
+            return Area { x: 0, y: 0, w: 0, h: 0 };
+        }
+        Area { x: b.x0 as usize, y: b.y0 as usize, w: b.w() as usize, h: b.h() as usize }
+    }
+}
+
+/// A rectangle in theme pixels on a screen of scale `s`.
+pub fn px(r: Rect, s: f32) -> Px {
+    let k = |v: i32| (v as f64 * f64::from(s)).round() as i64;
+    Px { x0: k(r.x), y0: k(r.y), x1: k(r.right()), y1: k(r.bottom()) }
+}
+
+/// A premultiplied picture with its top left at (x, y), inside `clip`.
+fn blit(c: &mut Canvas, s: &Sprite, x: i64, y: i64, clip: Px) {
+    let b = Px::new(x, y, s.w as i64, s.h as i64).and(clip).and(Px::new(0, 0, c.w as i64, c.h as i64));
+    if b.empty() {
+        return;
+    }
+    let w = c.w;
+    for py in b.y0..b.y1 {
+        let from = (py - y) as usize * s.w + (b.x0 - x) as usize;
+        let src = &s.px[from..from + b.w() as usize];
+        let dst = &mut c.px[py as usize * w + b.x0 as usize..][..b.w() as usize];
+        for (d, &p) in dst.iter_mut().zip(src) {
+            let a = p >> 24;
+            if a == 255 {
+                *d = p & 0xff_ffff;
+            } else if a > 0 {
+                let ch = |sh: u32| ((p >> sh) & 0xff) + (((*d >> sh) & 0xff) * (255 - a) + 127) / 255;
+                *d = ch(16).min(255) << 16 | ch(8).min(255) << 8 | ch(0).min(255);
+            }
+        }
+    }
+}
+
+/// Pictures and plain boxes on a canvas whose theme pixels are `s` of its pixels.
+pub struct Pics<'a> {
+    pub c: &'a mut Canvas,
+    pub images: &'a mut Images,
+    pub s: f32,
+}
+
+impl Pics<'_> {
+    fn canvas(&self) -> Px {
+        Px::new(0, 0, self.c.w as i64, self.c.h as i64)
+    }
+
+    /// `b` filled with `color`, inside `clip`.
+    pub fn fill(&mut self, b: Px, clip: Px, color: u32) {
+        let b = b.and(clip).and(self.canvas());
+        if b.empty() {
+            return;
+        }
+        let w = self.c.w;
+        for y in b.y0 as usize..b.y1 as usize {
+            self.c.px[y * w + b.x0 as usize..y * w + b.x1 as usize].fill(color & 0xff_ffff);
+        }
+    }
+
+    /// A picture drawn whole with its top left at (x, y), inside `clip`.
+    pub fn sprite(&mut self, s: &Sprite, x: i64, y: i64, clip: Px) {
+        blit(self.c, s, x, y, clip);
+    }
+
+    /// The picture at `p` (`n` its own size, repeated `rep` times) scaled to the box `to`, inside `clip`. A box
+    /// larger than the screen is scaled only where it is seen.
+    fn put(&mut self, p: &Path, n: (u32, u32), rep: (usize, usize), to: Px, clip: Px) {
+        let seen = to.and(clip).and(self.canvas());
+        if seen.empty() {
+            return;
+        }
+        let (sw, sh) = (n.0 as usize * rep.0, n.1 as usize * rep.1);
+        let (tw, th) = (to.w(), to.h());
+        let screen = (self.c.w as i64).saturating_mul(self.c.h as i64);
+        let (part, at, size) = if tw.saturating_mul(th) <= screen {
+            ([0, 0, sw, sh], (to.x0, to.y0), (tw as usize, th as usize))
+        } else {
+            let sx = |v: i64| ((v - to.x0) as f64 * sw as f64 / tw as f64).clamp(0.0, sw as f64);
+            let sy = |v: i64| ((v - to.y0) as f64 * sh as f64 / th as f64).clamp(0.0, sh as f64);
+            let (x0, y0) = (sx(seen.x0).floor() as usize, sy(seen.y0).floor() as usize);
+            let (x1, y1) = (sx(seen.x1).ceil() as usize, sy(seen.y1).ceil() as usize);
+            let part = [x0, y0, x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1)];
+            (part, (seen.x0, seen.y0), (seen.w() as usize, seen.h() as usize))
+        };
+        if let Some(s) = self.images.scaled((p.to_path_buf(), rep, part, size)) {
+            blit(self.c, s, at.0, at.1, clip);
+        }
+    }
+
+    /// A bitmap value in the box `to`, inside `clip`: scaled as its scale field says, else its colour where the
+    /// file does not load and a fill is given.
+    pub fn bitmap(&mut self, b: &Bitmap, to: Px, clip: Px) {
+        let clip = clip.and(to);
+        let Some((p, n)) = b.path().and_then(|p| Some((p.to_path_buf(), self.images.size(p)?))) else {
+            // A glyph fill is drawn as its colour alone; without a colour it is nothing.
+            match (b.fill, b.color) {
+                (Some(0), c) => self.fill(to, clip, c.unwrap_or(0)),
+                (Some(_), Some(c)) => self.fill(to, clip, c),
+                _ => {}
+            }
+            return;
+        };
+        let s = f64::from(self.s);
+        let (nw, nh) = (f64::from(n.0), f64::from(n.1));
+        let (tw, th) = (to.w() as f64, to.h() as f64);
+        // A box of size (w, h) in the middle of `to`.
+        let middle = |w: f64, h: f64| {
+            let (w, h) = (w.round() as i64, h.round() as i64);
+            Px::new(to.x0 + (to.w() - w) / 2, to.y0 + (to.h() - h) / 2, w, h)
+        };
+        match b.scale {
+            Scale::Stretch => self.put(&p, n, (1, 1), to, clip),
+            Scale::Center => self.put(&p, n, (1, 1), middle(nw * s, nh * s), clip),
+            Scale::MinFit | Scale::MaxFit => {
+                let k = if b.scale == Scale::MinFit { (tw / nw).min(th / nh) } else { (tw / nw).max(th / nh) };
+                if let Some(c) = b.color.filter(|_| b.scale == Scale::MinFit) {
+                    self.fill(to, clip, c);
+                }
+                self.put(&p, n, (1, 1), middle(nw * k, nh * k), clip);
+            }
+            Scale::Tiling => {
+                let (w, h) = ((nw * s).round().max(1.0) as i64, (nh * s).round().max(1.0) as i64);
+                // Small tiles are repeated into one larger first, for fewer of them.
+                let rep = |t: i64| (TILE_MIN as i64 / t + 1).clamp(1, TILE_MIN as i64) as usize;
+                let (rx, ry) = (rep(w), rep(h));
+                let (w, h) = (w * rx as i64, h * ry as i64);
+                let seen = clip.and(self.canvas());
+                if seen.empty() {
+                    return;
+                }
+                let first = |from: i64, at: i64, t: i64| from + (at - from).max(0) / t * t;
+                let mut y = first(to.y0, seen.y0, h);
+                while y < seen.y1 {
+                    let mut x = first(to.x0, seen.x0, w);
+                    while x < seen.x1 {
+                        self.put(&p, n, (rx, ry), Px::new(x, y, w, h), clip);
+                        x += w;
+                    }
+                    y += h;
+                }
+            }
+        }
+    }
+}
+
+/// What drawing a tree needs besides the pictures: the fonts, the style sheet, where the files are, and how much
+/// of the countdown has gone (0 to 1).
+pub struct Draw<'a> {
+    pub p: Pics<'a>,
+    pub f: &'a mut Fonts,
+    pub sheet: Sheet<'a>,
+    pub themes_root: &'a Path,
+    pub done: f32,
+}
+
+impl Draw<'_> {
+    /// The tree from `n` (at `path` below the screen) in pre-order: each node that is shown, by its kind, inside
+    /// its ancestors' areas. Subtrees at `skip` are left out, and so is the screen's background with `bare`.
+    pub fn tree(&mut self, n: &Node, path: &mut Vec<usize>, skip: &[Vec<usize>], bare: bool) {
+        if !n.laid.visible || skip.iter().any(|p| p == path) {
+            return;
+        }
+        if !(bare && n.laid.kind == Some(Kind::Screen)) {
+            self.node(n);
+        }
+        for (i, c) in n.children.iter().enumerate() {
+            path.push(i);
+            self.tree(c, path, skip, bare);
+            path.pop();
+        }
+    }
+
+    /// Where the tree from `n` draws: its shown nodes' boxes, inside their ancestors' areas.
+    pub fn area(&self, n: &Node) -> Px {
+        if !n.laid.visible {
+            return Px::default();
+        }
+        let own = px(n.laid.outer, self.p.s).and(px(n.laid.clip, self.p.s)).and(self.p.canvas());
+        n.children.iter().fold(own, |a, c| a.or(self.area(c)))
+    }
+
+    /// One node, without its children.
+    pub fn node(&mut self, n: &Node) {
+        let l = &n.laid;
+        let (outer, clip) = (px(l.outer, self.p.s), px(l.clip, self.p.s).and(px(l.outer, self.p.s)));
+        if clip.empty() && l.kind != Some(Kind::Screen) {
+            return;
+        }
+        match l.kind {
+            Some(Kind::Screen) => {
+                if let Some(b) = bitmap_of(&self.sheet, n, "background", Some(0), self.themes_root) {
+                    self.p.bitmap(&b, outer, outer);
+                }
+            }
+            Some(Kind::Panel) => self.panel(n, l, clip),
+            Some(Kind::Image) => {
+                if let Some(b) = bitmap_of(&self.sheet, n, "image", None, self.themes_root) {
+                    self.p.bitmap(&b, outer, clip);
+                }
+            }
+            Some(Kind::Text) => self.text(n, outer, clip),
+            Some(Kind::Progressbar) => self.progressbar(n, outer, clip),
+            Some(Kind::CircularProgress) => self.circle(n, outer, clip),
+            Some(Kind::Edit | Kind::Password | Kind::Term) | None => {}
+        }
+    }
+
+    fn panel(&mut self, n: &Node, l: &Laid, clip: Px) {
+        let s = self.p.s;
+        let (border, frame) = (px(l.border_rect(), s), px(l.frame_rect(), s));
+        if let Some(c) = color_of(&self.sheet, n, "border_color")
+            && border != frame
+        {
+            let (b, f) = (border, frame);
+            self.p.fill(Px { y1: f.y0, ..b }, clip, c);
+            self.p.fill(Px { y0: f.y1, ..b }, clip, c);
+            self.p.fill(Px { x1: f.x0, y0: f.y0, y1: f.y1, ..b }, clip, c);
+            self.p.fill(Px { x0: f.x1, y0: f.y0, y1: f.y1, ..b }, clip, c);
+        }
+        let (fr, d) = (l.frame_rect(), l.frame);
+        let r = |x: i32, y: i32, w: i32, h: i32| px(Rect { x, y, w: w.max(0), h: h.max(0) }, s);
+        let (x0, y0, xr, yb) = (fr.x, fr.y, fr.right().saturating_sub(d.r), fr.bottom().saturating_sub(d.b));
+        let (xl, yt) = (fr.x.saturating_add(d.l), fr.y.saturating_add(d.t));
+        let (mw, mh) = (xr.saturating_sub(xl), yb.saturating_sub(yt));
+        let pieces = [
+            ("background", r(xl, yt, mw, mh)),
+            ("top_left", r(x0, y0, d.l, d.t)),
+            ("top", r(xl, y0, mw, d.t)),
+            ("top_right", r(xr, y0, d.r, d.t)),
+            ("left", r(x0, yt, d.l, mh)),
+            ("right", r(xr, yt, d.r, mh)),
+            ("bottom_left", r(x0, yb, d.l, d.b)),
+            ("bottom", r(xl, yb, mw, d.b)),
+            ("bottom_right", r(xr, yb, d.r, d.b)),
+        ];
+        for (key, to) in pieces {
+            if let Some(b) = bitmap_of(&self.sheet, n, key, None, self.themes_root) {
+                self.p.bitmap(&b, to, clip);
+            }
+        }
+    }
+
+    fn text(&mut self, n: &Node, outer: Px, clip: Px) {
+        let t = self.sheet.get(n, "gfx_text").or_else(|| self.sheet.get(n, "text")).unwrap_or("");
+        let font = font_of(&self.sheet, n);
+        let color = color_of(&self.sheet, n, "color").unwrap_or(0);
+        let size = font.px as f32 * self.p.s;
+        let (ascent, _) = self.f.line(font.bold, size);
+        let area = clip.area(self.p.c.w, self.p.c.h);
+        let (x, y) = (outer.x0 as f32, outer.y0 as f32 + ascent);
+        self.f.text_in(self.p.c, area, font.bold, size, x, y, color, shown(t));
+    }
+
+    fn progressbar(&mut self, n: &Node, outer: Px, clip: Px) {
+        let full = Px { x1: outer.x0 + (outer.w() as f32 * self.done.clamp(0.0, 1.0)).round() as i64, ..outer };
+        if let Some(v) = self.sheet.get(n, "image") {
+            let [fg, bg] = [false, true].map(|bg| Bitmap::parse(pick(v, bg), None, self.themes_root));
+            self.p.bitmap(&bg, outer, clip);
+            self.p.bitmap(&fg, outer, clip.and(full));
+        } else if let Some(v) = self.sheet.get(n, "color") {
+            let (fg, bg) = (color(pick(v, false)), color(pick(v, true)));
+            if let Some(c) = bg {
+                self.p.fill(outer, clip, c);
+            }
+            if let Some(c) = fg {
+                self.p.fill(full, clip, c);
+            }
+        }
+    }
+
+    fn circle(&mut self, n: &Node, outer: Px, clip: Px) {
+        let sheet = self.sheet;
+        let bitmap = |key| bitmap_of(&sheet, n, key, None, self.themes_root);
+        let (bg, tick) = (bitmap("background"), bitmap("tick"));
+        let s = f64::from(self.p.s);
+        let size = |b: &Option<Bitmap>| {
+            let n = b.as_ref().and_then(|b| b.path()).and_then(|p| self.p.images.size(p)).unwrap_or((0, 0));
+            ((f64::from(n.0) * s).round() as i64, (f64::from(n.1) * s).round() as i64)
+        };
+        let (bs, ts) = (size(&bg), size(&tick));
+        let (cx, cy) = (outer.x0 + outer.w() / 2, outer.y0 + outer.h() / 2);
+        if let Some(b) = &bg {
+            self.p.bitmap(b, Px::new(cx - bs.0 / 2, cy - bs.1 / 2, bs.0, bs.1), clip);
+        }
+        let Some(tick) = tick else { return };
+        let count = sheet.get(n, "num_ticks").map_or(24, int).clamp(1, 100);
+        let start = sheet.get(n, "start_angle").map_or(0, int).clamp(-3600, 3600) as f64;
+        let dir = if sheet.get(n, "clockwise").is_some() { -1.0 } else { 1.0 };
+        let r = ((outer.w() - ts.0) / 2).min((outer.h() - ts.1) / 2).max(0) as f64;
+        let shown = (f64::from(self.done.clamp(0.0, 1.0)) * count as f64).floor() as i64;
+        for i in 0..shown {
+            let a = (start + dir * i as f64 * 360.0 / count as f64).to_radians();
+            let (x, y) = (cx as f64 + r * a.cos(), cy as f64 - r * a.sin());
+            let at = Px::new(x.round() as i64 - ts.0 / 2, y.round() as i64 - ts.1 / 2, ts.0, ts.1);
+            self.p.bitmap(&tick, at, clip);
+        }
+    }
+}
+
+/// The screen's background of a theme on a new canvas `w`×`h`: its `background` bitmap, black where it draws
+/// nothing.
+pub fn background(screen: &Node, sheet: Sheet, themes_root: &Path, w: usize, h: usize) -> Canvas {
+    let mut c = Canvas::new(w, h);
+    let mut images = Images::default();
+    let mut p = Pics { c: &mut c, images: &mut images, s: scale(h) };
+    if let Some(b) = bitmap_of(&sheet, screen, "background", Some(0), themes_root) {
+        let all = Px::new(0, 0, w as i64, h as i64);
+        p.bitmap(&b, all, all);
+    }
+    c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::burg::layout::{Env, layout};
+    use crate::burg::tree::tests::{put, scratch};
+    use crate::burg::value::File;
+
+    /// An opaque `w`×`h` PNG, each pixel `px(x, y)`.
+    fn png(w: u32, h: u32, px: impl Fn(u32, u32) -> u32) -> Vec<u8> {
+        let mut out = vec![];
+        let mut e = png::Encoder::new(&mut out, w, h);
+        e.set_color(png::ColorType::Rgba);
+        let mut wr = e.write_header().unwrap();
+        let data: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                let [_, r, g, b] = px(i % w, i / w).to_be_bytes();
+                [r, g, b, 255]
+            })
+            .collect();
+        wr.write_image_data(&data).unwrap();
+        drop(wr);
+        out
+    }
+
+    fn file(dir: &Path, name: &str, b: &[u8]) -> PathBuf {
+        let p = dir.join(name);
+        fs::write(&p, b).unwrap();
+        p
+    }
+
+    fn bitmap(p: &Path, scale: Scale, color: Option<u32>, fill: Option<u32>) -> Bitmap {
+        Bitmap { file: File::Found(p.to_path_buf()), scale, color, fill }
+    }
+
+    /// `b` drawn into `to` on a black 40×40 canvas at scale `s`.
+    fn drawn(b: &Bitmap, to: Px, s: f32) -> Canvas {
+        let (mut c, mut images) = (Canvas::new(40, 40), Images::default());
+        let all = Px::new(0, 0, 40, 40);
+        Pics { c: &mut c, images: &mut images, s }.bitmap(b, to, all);
+        c
+    }
+
+    /// The box of the pixels that are not black.
+    fn lit(c: &Canvas) -> Px {
+        let mut b = Px::default();
+        for (i, &p) in c.px.iter().enumerate() {
+            if p != 0 {
+                let (x, y) = ((i % c.w) as i64, (i / c.w) as i64);
+                b = b.or(Px::new(x, y, 1, 1));
+            }
+        }
+        b
+    }
+
+    #[test]
+    fn scales() {
+        assert_eq!((scale(720), scale(1080), scale(2160)), (1.0, 1.0, 2.0));
+        assert_eq!(shown(&"é".repeat(300)).chars().count(), TEXT_MAX);
+        assert_eq!(px(Rect { x: 3, y: 4, w: 5, h: 6 }, 1.5), Px { x0: 5, y0: 6, x1: 12, y1: 15 });
+    }
+
+    #[test]
+    fn bitmaps_scale_as_they_say() {
+        let dir = scratch("bitmaps");
+        let red = file(&dir, "red.png", &png(4, 2, |_, _| 0xff0000));
+        let to = Px::new(10, 10, 20, 20);
+        // Stretched over the box and nothing else.
+        let c = drawn(&bitmap(&red, Scale::Stretch, None, None), to, 1.0);
+        assert_eq!(lit(&c), to);
+        assert!(c.px[15 * 40 + 15] == 0xff0000);
+        // At its own size times the scale, in the middle.
+        assert_eq!(lit(&drawn(&bitmap(&red, Scale::Center, None, None), to, 2.0)), Px::new(16, 18, 8, 4));
+        // Fitted inside, the rest in its colour; or covering the box, cut at its edges.
+        let c = drawn(&bitmap(&red, Scale::MinFit, Some(0x0000ff), None), to, 1.0);
+        assert_eq!((lit(&c), c.px[11 * 40 + 20], c.px[20 * 40 + 20]), (to, 0x0000ff, 0xff0000));
+        let c = drawn(&bitmap(&red, Scale::MaxFit, Some(0x0000ff), None), to, 1.0);
+        assert!(lit(&c) == to && c.px[11 * 40 + 11] == 0xff0000);
+        // Tiled from the box's corner.
+        let check = file(&dir, "check.png", &png(2, 2, |x, y| if (x + y) % 2 == 0 { 0xffffff } else { 0x00ff00 }));
+        let c = drawn(&bitmap(&check, Scale::Tiling, None, None), to, 1.0);
+        assert_eq!(lit(&c), to);
+        for (x, y) in [(10, 10), (11, 11), (29, 29), (20, 12)] {
+            assert_eq!(c.px[y * 40 + x], 0xffffff, "{x},{y}");
+        }
+        assert_eq!(c.px[10 * 40 + 11], 0x00ff00);
+    }
+
+    #[test]
+    fn a_missing_picture_is_its_colour_or_nothing() {
+        let gone = Path::new("/nonexistent/psboot/x.png");
+        let to = Px::new(10, 10, 5, 5);
+        let c = drawn(&bitmap(gone, Scale::Stretch, Some(0x123456), Some(0)), to, 1.0);
+        assert!(lit(&c) == to && c.px[12 * 40 + 12] == 0x123456);
+        // A solid fill with no colour is black; a glyph with no colour or no fill at all draws nothing.
+        let mut c = Canvas::new(40, 40);
+        c.px.fill(7);
+        let mut images = Images::default();
+        let all = Px::new(0, 0, 40, 40);
+        let mut p = Pics { c: &mut c, images: &mut images, s: 1.0 };
+        p.bitmap(&bitmap(gone, Scale::Stretch, None, Some(0)), to, all);
+        p.bitmap(&bitmap(gone, Scale::Stretch, None, Some(0x2588)), Px::new(0, 0, 5, 5), all);
+        p.bitmap(&bitmap(gone, Scale::Stretch, Some(1), None), Px::new(30, 30, 5, 5), all);
+        assert_eq!(c.px.iter().filter(|&&p| p == 0).count(), 25);
+        assert_eq!(c.px.iter().filter(|&&p| p == 7).count(), 1600 - 25);
+    }
+
+    #[test]
+    fn bad_pictures_and_huge_boxes() {
+        let dir = scratch("bad");
+        let jpeg = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes/plain/back.jpg")).unwrap();
+        assert_eq!(icons::picture_size(&jpeg), Some((640, 360)));
+        let s = icons::picture(&jpeg).unwrap();
+        assert_eq!((s.w, s.h, s.px.len()), (640, 360, 640 * 360));
+        // Cut short, garbage or empty: no picture, no panic.
+        for (i, b) in
+            [&jpeg[..jpeg.len() / 2], &jpeg[..40], &[0xff, 0xd8, 0xff, 0, 1, 2][..], b"\x89PNG\r\n\x1a\nxx", b""]
+                .into_iter()
+                .enumerate()
+        {
+            let _ = icons::picture(b);
+            let p = file(&dir, &format!("{i}.jpg"), b);
+            let c = drawn(&bitmap(&p, Scale::Stretch, None, None), Px::new(0, 0, 40, 40), 1.0);
+            assert!(c.px.len() == 1600);
+        }
+        assert_eq!(icons::picture_size(&[0xff, 0xd8, 0xff]), None);
+        // A box of millions of pixels a side scales only the part seen.
+        let red = file(&dir, "red.png", &png(3, 3, |x, _| [0xff0000, 0x00ff00, 0x0000ff][x as usize]));
+        let huge = Px::new(-1 << 30, -1 << 30, 1 << 31, 1 << 31);
+        let c = drawn(&bitmap(&red, Scale::Stretch, None, None), huge, 1.0);
+        assert!(c.px.iter().all(|&p| p == 0x00ff00));
+        for scale in [Scale::Center, Scale::MinFit, Scale::MaxFit, Scale::Tiling] {
+            let _ = drawn(&bitmap(&red, scale, None, None), huge, 1.0);
+            let _ = drawn(&bitmap(&red, scale, None, None), Px::new(5, 5, 0, 0), 1.0);
+        }
+    }
+
+    /// A theme of a nine-piece panel and a bar, laid out at 100×100 and drawn with `done` gone.
+    fn panel_and_bar(done: f32) -> Canvas {
+        let dir = scratch("panel");
+        fs::create_dir_all(dir.join("t")).unwrap();
+        for (name, rgb) in [("c", 0xff0000), ("e", 0x00ff00), ("m", 0x0000ff)] {
+            file(&dir, &format!("t/{name}.png"), &png(2, 2, |_, _| rgb));
+        }
+        put(
+            &dir,
+            "t/theme",
+            r##"screen {
+                panel {
+                    attach_left = 10/1
+                    attach_top = 10/1
+                    width = 40/1
+                    height = 40/1
+                    top_left = "$$/c.png"
+                    top = "$$/e.png"
+                    top_right = "$$/c.png"
+                    left = "$$/e.png"
+                    background = "$$/m.png"
+                    right = "$$/e.png"
+                    bottom_left = "$$/c.png"
+                    bottom = "$$/e.png"
+                    bottom_right = "$$/c.png"
+                }
+                progressbar {
+                    attach_left = 0/1
+                    attach_top = 80/1
+                    width = 100/1
+                    height = 10/1
+                    color = "#ffffff:#808080"
+                }
+            }"##,
+        );
+        let (mut root, warnings) = super::super::tree::load(&dir, &super::super::theme_files(&dir, "t"));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let images = Images::default();
+        let sizes = |p: &Path| images.size(p);
+        let text = |_: &str, _: bool, _: u32| (0, 0);
+        let screen = root.children.iter_mut().find(|n| n.name == "screen").unwrap();
+        {
+            let sheet_root = Node::default();
+            let env = Env { sheet: Sheet::new(&sheet_root), themes_root: &dir, image_size: &sizes, text_size: &text };
+            layout(screen, &env, 100, 100);
+        }
+        let screen = screen.clone();
+        let (mut c, mut images, mut f) = (Canvas::new(100, 100), Images::default(), Fonts::new());
+        let sheet_root = Node::default();
+        let mut d = Draw {
+            p: Pics { c: &mut c, images: &mut images, s: 1.0 },
+            f: &mut f,
+            sheet: Sheet::new(&sheet_root),
+            themes_root: &dir,
+            done,
+        };
+        d.tree(&screen, &mut vec![], &[], false);
+        c
+    }
+
+    #[test]
+    fn nine_pieces_and_a_bar() {
+        let c = panel_and_bar(0.25);
+        let at = |x: usize, y: usize| c.px[y * 100 + x];
+        // Corners, edges and middle at the sizes of their pictures.
+        assert_eq!(
+            [at(10, 10), at(11, 11), at(48, 49), at(12, 10), at(10, 30), at(49, 30), at(30, 30)],
+            [0xff0000, 0xff0000, 0xff0000, 0x00ff00, 0x00ff00, 0x00ff00, 0x0000ff]
+        );
+        assert_eq!((at(9, 9), at(50, 50)), (0, 0));
+        // A quarter of the bar is done.
+        assert_eq!(
+            (at(0, 85), at(24, 85), at(25, 85), at(99, 85), at(50, 79)),
+            (0xffffff, 0xffffff, 0x808080, 0x808080, 0)
+        );
+    }
+}

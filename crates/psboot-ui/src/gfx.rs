@@ -276,18 +276,45 @@ impl Fonts {
 
     /// Draws `s` with its baseline at `y`; returns its width.
     pub fn text(&mut self, c: &mut Canvas, bold: bool, size: f32, x: f32, y: f32, color: u32, s: &str) -> f32 {
+        let all = c.all();
+        self.text_in(c, all, bold, size, x, y, color, s)
+    }
+
+    /// The same, drawn only inside `clip`.
+    pub fn text_in(
+        &mut self,
+        c: &mut Canvas,
+        clip: Area,
+        bold: bool,
+        size: f32,
+        x: f32,
+        y: f32,
+        color: u32,
+        s: &str,
+    ) -> f32 {
+        let (cx, cy) = (clip.x as i64, clip.y as i64);
+        let (cr, cb) = (cx + clip.w as i64, cy + clip.h as i64);
         let mut pen = x;
         for ch in s.chars() {
             let (m, bitmap) = self.glyph(bold, ch, size);
             let (gx, gy) = (pen.round() as i64 + m.xmin as i64, y.round() as i64 - m.height as i64 - m.ymin as i64);
             for (i, a) in bitmap.iter().enumerate() {
-                if *a > 0 {
-                    c.blend(gx + (i % m.width) as i64, gy + (i / m.width) as i64, color, *a as f32 / 255.0);
+                let (px, py) = (gx + (i % m.width) as i64, gy + (i / m.width) as i64);
+                if *a > 0 && px >= cx && py >= cy && px < cr && py < cb {
+                    c.blend(px, py, color, *a as f32 / 255.0);
                 }
             }
             pen += m.advance_width;
         }
         pen - x
+    }
+
+    /// How far a line of text in this size rises above its baseline, and how high the line is.
+    pub fn line(&self, bold: bool, size: f32) -> (f32, f32) {
+        match self.fonts[bold as usize].horizontal_line_metrics(size) {
+            Some(m) => (m.ascent, m.ascent - m.descent),
+            None => (size * 0.8, size),
+        }
     }
 }
 

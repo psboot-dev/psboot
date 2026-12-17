@@ -33,6 +33,7 @@
 //! ```
 #![allow(dead_code)]
 
+pub mod draw;
 pub mod keys;
 pub mod layout;
 pub mod menu;

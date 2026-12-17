@@ -1,0 +1,62 @@
++class {
+  text {
+    color = "#e8ecf2"
+    font = "Sans Regular 18"
+  }
+
+  heading {
+    color = "white"
+    font = "Sans Bold 26"
+  }
+
+  name {
+    color = "#aab3c2:#ffffff"
+    font = "Sans Bold 20"
+  }
+
+  foot {
+    color = "#9aa4b4"
+    font = "Sans Regular 17"
+  }
+
+  progressbar {
+    height = 10/1
+    image = "$$/fg.png:$$/bg.png"
+  }
+
+  strip {
+    background = "$$/stripe.png,tiling"
+  }
+
+  box {
+    top_left = "$$/box-tl.png"
+    top = "$$/box-t.png"
+    top_right = "$$/box-tr.png"
+    left = "$$/box-l.png"
+    background = "$$/box-bg.png"
+    right = "$$/box-r.png"
+    bottom_left = "$$/box-bl.png"
+    bottom = "$$/box-b.png"
+    bottom_right = "$$/box-br.png"
+  }
+
+  # Nothing normally, a frame when picked: the frame's size is the picked pieces'.
+  item {
+    top_left = ":$$/sel-tl.png"
+    top = ":$$/sel-t.png"
+    top_right = ":$$/sel-tr.png"
+    left = ":$$/sel-l.png"
+    background = ":$$/sel-bg.png"
+    right = ":$$/sel-r.png"
+    bottom_left = ":$$/sel-bl.png"
+    bottom = ":$$/sel-b.png"
+    bottom_right = ":$$/sel-br.png"
+  }
+
+  bar {
+    background = ",,#141a26,#0"
+    border_color = "#3c4660"
+    border_size = 1/1
+    margin_size = 12/1
+  }
+}

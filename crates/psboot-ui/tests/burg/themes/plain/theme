@@ -1,0 +1,108 @@
+# psboot's test theme, in BURG's format: a row of systems in a box, a countdown under it, bars at the top and
+# the bottom.
+include "../icons/both"
+include "style"
+
+screen {
+  background = "$$/back.jpg,maxfit,#101820"
+
+  panel {
+    class = strip
+    attach_top = 0
+    attach_left = 0
+    attach_right = 0
+    height = 64/4
+    text {
+      class = heading
+      text = "Choose a system"
+      attach_left = 48/6
+      attach_vcenter = 0
+    }
+  }
+
+  panel {
+    class = box
+    halign = center
+    attach_vcenter = -40/-2
+    min_width = 60
+    margin_size = 20/2
+    margin_top = 24/1
+    margin_bottom = 24/1
+
+    panel {
+      id = __menu__
+      halign = center
+      direction = left_to_right
+      space = 16/1
+      max_items = 4
+    }
+  }
+
+  panel {
+    id = __timeout__
+    class = bar
+    halign = center
+    attach_bottom = 128/8
+    width = 40%
+    direction = left_to_right
+    space = 16/1
+
+    circular_progress {
+      tick = "$$/tick.png"
+      num_ticks = 12
+      start_angle = 90
+      clockwise = 1
+      width = 44/3
+      height = 44/3
+    }
+    progressbar {
+      width = 8/1
+      extend = 1
+      valign = center
+    }
+  }
+
+  panel {
+    class = strip
+    attach_bottom = 0
+    attach_left = 0
+    attach_right = 0
+    height = 48/3
+    direction = left_to_right
+    margin_left = 48/6
+    margin_right = 48/6
+
+    text {
+      class = foot
+      text = "psboot's BURG test theme"
+      extend = 1
+      valign = center
+    }
+    text {
+      class = foot
+      text = "Help"
+      command = "menu_popup help"
+      valign = center
+    }
+  }
+}
+
+template_menuitem {
+  panel {
+    class = item
+    width = 200/25
+    height = 236/15
+    parameters = "class=image.class:title=label.text"
+
+    image {
+      attach_hcenter = 0
+      attach_top = 22/1
+    }
+    text {
+      id = label
+      class = name
+      attach_hcenter = 0
+      attach_bottom = 22/1
+    }
+  }
+}
