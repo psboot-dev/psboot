@@ -115,9 +115,12 @@ fn input_place(node: &Node, ask: Ask) -> Option<Vec<usize>> {
 
 /// The dialog for `ask` with psboot's `rows` of text in it, or why the theme's cannot hold them. The first row goes
 /// to the text place, each further one to a copy of it after it in its parent's flow, which must go down (or up).
-/// A message without an answer hides the nodes whose command is `true` (BURG's OK buttons).
+/// A message without an answer leaves out the nodes whose command is `true` (BURG's OK buttons).
 pub fn build(root: &Node, sheet: &Sheet, ask: Ask, rows: &[String]) -> Result<Dialog, &'static str> {
     let mut node = root.child(ask.template()).and_then(|t| t.children.first()).ok_or("no such dialog")?.clone();
+    if ask == (Ask::Message { answer: false }) {
+        drop_true(&mut node, sheet);
+    }
     let label = text_place(&node, sheet).ok_or("no place for psboot's text")?;
     if ask != (Ask::Message { answer: true }) && ask != (Ask::Message { answer: false }) {
         input_place(&node, ask).ok_or("no place for what is typed")?;
@@ -148,23 +151,17 @@ pub fn build(root: &Node, sheet: &Sheet, ask: Ask, rows: &[String]) -> Result<Di
             p
         })
         .collect();
-    if ask == (Ask::Message { answer: false }) {
-        hide_true(&mut node, sheet);
-    }
     let input = input_place(&node, ask);
     let command = |n: &Node| !n.hidden && sheet.get(n, "command").is_some();
     let focus = input.clone().or_else(|| first(&node, &command, &|n: &Node| n.hidden));
     Ok(Dialog { node, rows, input, focus })
 }
 
-/// Hides the nodes whose `command` is `true`.
-fn hide_true(n: &mut Node, sheet: &Sheet) {
-    if sheet.get(n, "command").map(str::trim) == Some("true") {
-        n.hidden = true;
-        return;
-    }
+/// Leaves out the nodes below `n` whose `command` is `true`.
+fn drop_true(n: &mut Node, sheet: &Sheet) {
+    n.children.retain(|c| sheet.get(c, "command").map(str::trim) != Some("true"));
     for c in &mut n.children {
-        hide_true(c, sheet);
+        drop_true(c, sheet);
     }
 }
 
@@ -267,10 +264,10 @@ mod tests {
     }
 
     #[test]
-    fn a_message_without_an_answer_hides_its_ok_button() {
+    fn a_message_without_an_answer_has_no_ok_button() {
         let r = root(MESSAGE);
         let d = build(&r, &Sheet::new(&r), Ask::Message { answer: false }, &rows(&["Starting"])).unwrap();
-        assert!(d.node.children[1].hidden && !d.node.children[0].hidden);
+        assert_eq!(d.node.children.len(), 1);
         assert_eq!(d.focus, None);
     }
 
