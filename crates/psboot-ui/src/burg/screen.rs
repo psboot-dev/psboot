@@ -663,16 +663,18 @@ pub(crate) fn dialog(
         layout_over(&screen.screen, &mut d.node, env);
         let inner = screen.screen.laid.inner;
         let most = inner.w.saturating_mul(3) / 5;
-        let first = d.node.at(&d.rows[0]).ok_or("no place for psboot's text")?;
-        let room = first.laid.clip.intersect(inner).right().saturating_sub(first.laid.outer.x);
-        let max = if room > 0 { room.min(most) } else { most };
-        let font = sheet.get(first, "font").unwrap_or(pf2::DEFAULT).to_string();
-        let width = |t: &str| (env.text_size)(t, &font).0;
-        let mut rows = wrap(label, max.max(1) as u32, ROWS_MAX, &width);
-        if !note.trim().is_empty() {
-            rows.push(String::new());
-            let left = ROWS_MAX.saturating_sub(rows.len()).max(1);
-            rows.extend(wrap(note, max.max(1) as u32, left, &width));
+        let mut rows = vec![];
+        if let Some(first) = d.rows.first().and_then(|p| d.node.at(p)) {
+            let room = first.laid.clip.intersect(inner).right().saturating_sub(first.laid.outer.x);
+            let max = if room > 0 { room.min(most) } else { most };
+            let font = sheet.get(first, "font").unwrap_or(pf2::DEFAULT).to_string();
+            let width = |t: &str| (env.text_size)(t, &font).0;
+            rows = wrap(label, max.max(1) as u32, ROWS_MAX, &width);
+            if !note.trim().is_empty() {
+                rows.push(String::new());
+                let left = ROWS_MAX.saturating_sub(rows.len()).max(1);
+                rows.extend(wrap(note, max.max(1) as u32, left, &width));
+            }
         }
         let mut d = build(&b.root, &sheet, ask, &rows)?;
         if let Some(p) = d.focus.clone() {
@@ -738,9 +740,26 @@ pub(crate) fn dialog(
         }
     }
 
-    // psboot's own over it: the title, the hints, Caps Lock, the keyboard.
+    // psboot's own over it: its text just above the dialog's box where the dialog has no place for it, the title,
+    // the hints, Caps Lock, the keyboard.
     let gs = c.scale();
     let (cw, mid) = (c.w as f32, c.w as f32 / 2.0);
+    if d.rows.is_empty() {
+        let o = px(d.node.laid.outer.intersect(d.node.laid.clip), s);
+        let (size, step, gap) = (28.0 * gs, 40.0 * gs, 16.0 * gs);
+        let text = if note.trim().is_empty() { label.to_string() } else { format!("{label}\n\n{note}") };
+        let max = (o.w() as f32).max(cw * 0.4).min(cw * 0.9);
+        let (ascent, height) = f.line(false, size);
+        let above = ((o.y0 as f32 - gap - height) / step).floor() + 1.0;
+        let cx = ((o.x0 + o.x1) as f32 / 2.0).clamp(max / 2.0, cw - max / 2.0);
+        if above >= 1.0 {
+            let rows = look::words(f, false, size, &text, max, (above as usize).min(ROWS_MAX));
+            let top = o.y0 as f32 - gap - height - step * rows.len().saturating_sub(1) as f32;
+            look::centred(c, f, false, size, cx, top + ascent, step, t.text, &text, max, rows.len());
+        } else {
+            look::centred(c, f, false, size, cx, o.y1 as f32 + gap + ascent, step, t.text, &text, max, ROWS_MAX);
+        }
+    }
     let y = heading(&screen.screen, s, gs);
     look::centred(c, f, true, look::TITLE * gs, mid, y, 44.0 * gs, t.text, title, cw * 0.6, 2);
     let foot = look::foot(c);

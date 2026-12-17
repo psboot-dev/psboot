@@ -115,16 +115,25 @@ fn input_place(node: &Node, ask: Ask) -> Option<Vec<usize>> {
 
 /// The dialog for `ask` with psboot's `rows` of text in it, or why the theme's cannot hold them. The first row goes
 /// to the text place, each further one to a copy of it after it in its parent's flow, which must go down (or up).
-/// A message without an answer leaves out the nodes whose command is `true` (BURG's OK buttons).
+/// A typed line, passphrase or entry whose dialog has no text place gets no rows: psboot draws its text by the
+/// dialog. A message without an answer leaves out the nodes whose command is `true` (BURG's OK buttons).
 pub fn build(root: &Node, sheet: &Sheet, ask: Ask, rows: &[String]) -> Result<Dialog, &'static str> {
     let mut node = root.child(ask.template()).and_then(|t| t.children.first()).ok_or("no such dialog")?.clone();
     if ask == (Ask::Message { answer: false }) {
         drop_true(&mut node, sheet);
     }
-    let label = text_place(&node, sheet).ok_or("no place for psboot's text")?;
-    if ask != (Ask::Message { answer: true }) && ask != (Ask::Message { answer: false }) {
+    let typed = !matches!(ask, Ask::Message { .. });
+    if typed {
         input_place(&node, ask).ok_or("no place for what is typed")?;
     }
+    let label = match text_place(&node, sheet) {
+        Some(l) => l,
+        None if typed => {
+            let input = input_place(&node, ask);
+            return Ok(Dialog { node, rows: vec![], focus: input.clone(), input });
+        }
+        None => return Err("no place for psboot's text"),
+    };
     let one = [String::new()];
     let rows = if rows.is_empty() { &one[..] } else { &rows[..rows.len().min(ROWS_MAX)] };
     let (&at, up) = label.split_last().ok_or("no place for psboot's text")?;
@@ -294,9 +303,15 @@ mod tests {
     /// psboot's label needs a text widget of its own.
     #[test]
     fn the_edit_of_a_line_dialog() {
-        let stock = "dialog_line { panel { parameters = \"text=edit.text\" edit { lines = 1 max_lines = 1 } } }";
-        let r = root(stock);
-        assert_eq!(build(&r, &Sheet::new(&r), Ask::Line, &rows(&["SSID"])).err(), Some("no place for psboot's text"));
+        // Only the edit and no text place: no rows, psboot's text goes by the dialog.
+        let r = root("dialog_line { panel { parameters = \"text=edit.text\" edit { lines = 1 max_lines = 1 } } }");
+        let d = build(&r, &Sheet::new(&r), Ask::Line, &rows(&["SSID"])).unwrap();
+        assert!(d.rows.is_empty());
+        assert_eq!((d.input, d.focus), (Some(vec![0]), Some(vec![0])));
+        let r = root("dialog_password { panel { password { } } }");
+        assert!(build(&r, &Sheet::new(&r), Ask::Secret, &rows(&["Disk"])).unwrap().rows.is_empty());
+        let r = root("dialog_line { panel { text { text = Fixed } } }");
+        assert_eq!(build(&r, &Sheet::new(&r), Ask::Line, &rows(&["x"])).err(), Some("no place for what is typed"));
         let r = root(
             "dialog_line { panel { parameters = \"text=box.edit.text\" text { } edit { id = other }
                panel { id = box edit { } } } }",

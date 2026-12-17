@@ -551,3 +551,36 @@ fn a_theme_without_dialogs_keeps_psboots_screens() {
     // No edit widget for the line.
     assert!(!try_one("c", "One", Shown::Line { text: "x", at: 1, secret: false }));
 }
+
+/// A typed line's or an entry's dialog with its edit widget and no place for text, as the stock themes have it, is
+/// used: psboot's label goes just above its box.
+#[test]
+fn a_dialog_with_only_its_edit_is_used_with_psboots_label_above_it() {
+    use super::screen::{Loaded, Shown, dialog};
+    let dir = super::tree::tests::scratch("editonly");
+    let theme = "screen { panel { id = __menu__ } } template_menuitem { panel { width = 10 height = 10 } }
+        dialog_line { panel { parameters = \"text=edit.text\" attach_hcenter = 0 attach_vcenter = 0
+            background = \",,#203040,#0\" edit { columns = 30 } } }
+        dialog_edit { panel { attach_hcenter = 0 attach_top = 0 background = \",,#203040,#0\" edit { lines = 4 } } }";
+    super::tree::tests::put(&dir, "t/theme", theme);
+    let b = Loaded::get(&dir, "t").unwrap();
+    let mut t = Theme::default();
+    t.text = 0xffffff;
+    let (mut f, mut cache) = (Fonts::new(), Cache::default());
+    let mut drawn = |label: &str, typed: Shown| {
+        let mut c = Canvas::new(640, 480);
+        dialog(&mut c, &mut f, &mut cache, &t, &b, "", label, "", typed, None, &[]).map(|_| c)
+    };
+    let lit = |c: &Canvas, y0: usize, y1: usize| (y0..y1).any(|y| c.px[y * c.w..(y + 1) * c.w].contains(&0xffffff));
+    let line = Shown::Line { text: "", at: 0, secret: false };
+    let blank = drawn("", line).expect("the theme's dialog");
+    let c = drawn("Wi-Fi name", Shown::Line { text: "", at: 0, secret: false }).expect("the theme's dialog");
+    // The box is 16 px high in the middle; the label's white is above it and nowhere below it.
+    assert!(!lit(&blank, 0, 480));
+    assert!(lit(&c, 180, 232));
+    assert!(!lit(&c, 232, 480));
+    // A box at the top leaves no room above: the label goes under it.
+    let lines = ["linux /vmlinuz".to_string()];
+    let c = drawn("Fedora", Shown::Lines { lines: &lines, at: (0, 0) }).expect("the theme's dialog");
+    assert!(lit(&c, 64, 140));
+}
