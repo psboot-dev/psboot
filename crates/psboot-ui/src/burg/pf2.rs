@@ -5,17 +5,22 @@
 //!
 //! A theme names a font `Family Style Size`. [`Faces::find`] takes the font whose NAME is that, as
 //! `grub_font_get` does, else the nearest size of that family; with none, the caller keeps the built-in font.
+//! [`Faces::load`] reads only the first sections of each file, up to `CHIX`; a font's whole file is read when a
+//! name first picks it.
 use psboot_core::log;
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
-/// The most font files read for a theme.
-pub const FILES_MAX: usize = 64;
+/// The most font files looked at for a theme.
+pub const FILES_MAX: usize = 256;
+/// The most bytes read of a font file to learn its name, family, weight and size.
+const HEAD_MAX: u64 = 1024;
 /// The most bytes of one font file.
 pub const FILE_MAX: u64 = 8 << 20;
-/// The most bytes of all a theme's font files.
+/// The most bytes of all the font files a theme's names pick.
 const BYTES_MAX: u64 = 32 << 20;
 /// The widest or highest glyph drawn.
 const SIDE_MAX: usize = 512;
@@ -48,9 +53,6 @@ impl Glyph {
 /// A font file read.
 pub struct Face {
     pub name: String,
-    pub family: Option<String>,
-    pub bold: bool,
-    pub size: i32,
     pub ascent: i32,
     pub descent: i32,
     /// Code points in rising order, with where their glyph is in the file.
@@ -73,19 +75,36 @@ fn be32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 
-impl Face {
-    /// A PFF2 file; `None` where it is not one or lacks what BURG requires (a size, ascent, descent and glyphs).
-    pub fn parse(data: Vec<u8>) -> Option<Face> {
+/// What the sections before `CHIX` say, and where `CHIX` is.
+struct Head {
+    name: String,
+    family: Option<String>,
+    bold: bool,
+    size: i32,
+    ascent: i32,
+    descent: i32,
+    /// The body of `CHIX`: its start and end. Read from a file's first bytes only, the end is not known.
+    chix: (usize, usize),
+}
+
+impl Head {
+    /// The head of a PFF2 file; `None` where it is not one or lacks what BURG requires (a size, ascent, descent and
+    /// an index). With `whole` false `data` may be the file's first bytes only, up to `CHIX` at least.
+    fn read(data: &[u8], whole: bool) -> Option<Head> {
         if data.get(..12)? != b"FILE\0\0\0\x04PFF2" {
             return None;
         }
         let (mut name, mut family, mut bold, mut size) = (None, None, false, 0);
         let (mut maxw, mut maxh, mut ascent, mut descent) = (0, 0, 0, 0);
-        let mut index = vec![];
+        let mut chix = None;
         let mut at = 12usize;
-        while let (Some(tag), Some(len)) = (data.get(at..at + 4), be32(&data, at + 4)) {
+        while let (Some(tag), Some(len)) = (data.get(at..at + 4), be32(data, at + 4)) {
             let start = at + 8;
             if tag == b"DATA" {
+                break;
+            }
+            if tag == b"CHIX" && !whole {
+                chix = Some((start, start));
                 break;
             }
             let end = start.checked_add(len as usize).filter(|&e| e <= data.len())?;
@@ -101,28 +120,40 @@ impl Face {
                 b"MAXH" => maxh = short()?,
                 b"ASCE" => ascent = short()?,
                 b"DESC" => descent = short()?,
-                b"CHIX" => {
-                    if len % 9 != 0 {
-                        return None;
-                    }
-                    index = Vec::with_capacity(body.len() / 9);
-                    for e in body.as_chunks::<9>().0 {
-                        let code = be32(e, 0)?;
-                        if index.last().is_some_and(|&(last, _)| code <= last) {
-                            return None;
-                        }
-                        index.push((code, be32(e, 5)?));
-                    }
-                }
+                b"CHIX" => chix = Some((start, end)),
                 _ => {}
             }
             at = end;
         }
-        if maxw == 0 || maxh == 0 || index.is_empty() || ascent == 0 || descent == 0 {
+        if maxw == 0 || maxh == 0 || ascent == 0 || descent == 0 {
             return None;
         }
         let name = name.unwrap_or_else(|| "Unknown".into());
-        Some(Face { name, family, bold, size, ascent, descent, index, data, kept: Mutex::default() })
+        Some(Head { name, family, bold, size, ascent, descent, chix: chix? })
+    }
+}
+
+impl Face {
+    /// A PFF2 file; `None` where it is not one or lacks what BURG requires (a size, ascent, descent and glyphs).
+    pub fn parse(data: Vec<u8>) -> Option<Face> {
+        let h = Head::read(&data, true)?;
+        let body = &data[h.chix.0..h.chix.1];
+        if !body.len().is_multiple_of(9) {
+            return None;
+        }
+        let mut index: Vec<(u32, u32)> = Vec::with_capacity(body.len() / 9);
+        for e in body.as_chunks::<9>().0 {
+            let code = be32(e, 0)?;
+            if index.last().is_some_and(|&(last, _)| code <= last) {
+                return None;
+            }
+            index.push((code, be32(e, 5)?));
+        }
+        if index.is_empty() {
+            return None;
+        }
+        let Head { name, ascent, descent, .. } = h;
+        Some(Face { name, ascent, descent, index, data, kept: Mutex::default() })
     }
 
     /// The distance between two lines' baselines, as `grub_font_get_height` gives it: ascent, descent and a
@@ -168,21 +199,66 @@ fn words(name: &str) -> Option<(String, bool, i32)> {
     (!family.is_empty()).then(|| (family.join(" "), style.contains("Bold"), size))
 }
 
+/// A font file found: what its head says, and the font once a name picks it.
+struct Font {
+    path: PathBuf,
+    name: String,
+    family: Option<String>,
+    bold: bool,
+    size: i32,
+    face: OnceLock<Option<Face>>,
+}
+
+impl Font {
+    /// The family a name of this font's is matched against: FAMI, else the first words of NAME.
+    fn family(&self) -> Option<String> {
+        self.family.clone().or_else(|| words(&self.name).map(|w| w.0))
+    }
+}
+
 /// The fonts a theme may name.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Faces {
-    faces: Vec<Face>,
+    theme: String,
+    fonts: Vec<Font>,
+    /// The bytes of the whole files read so far.
+    bytes: Mutex<u64>,
+}
+
+impl std::fmt::Debug for Faces {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Faces({} files)", self.fonts.len())
+    }
+}
+
+/// The first [`HEAD_MAX`] bytes of a regular file not reached through a link, and its size.
+fn head(p: &Path) -> std::io::Result<(Vec<u8>, u64)> {
+    let f = psboot_core::open_file(p, libc::O_NOFOLLOW)?;
+    let len = f.metadata()?.len();
+    let mut b = vec![];
+    f.take(HEAD_MAX).read_to_end(&mut b)?;
+    Ok((b, len))
 }
 
 impl Faces {
+    /// The fonts of these PFF2 files, read already.
     #[cfg(test)]
-    pub fn new(faces: Vec<Face>) -> Faces {
-        Faces { faces }
+    pub fn new(files: Vec<Vec<u8>>) -> Faces {
+        let fonts = files
+            .into_iter()
+            .map(|b| {
+                let h = Head::read(&b, false).unwrap();
+                let (name, family, bold, size) = (h.name, h.family, h.bold, h.size);
+                Font { path: PathBuf::new(), name, family, bold, size, face: OnceLock::from(Face::parse(b)) }
+            })
+            .collect();
+        Faces { fonts, ..Faces::default() }
     }
 
     /// The `*.pf2` files of theme `name` of the tree at `themes_root`: in the theme's own directory, in the
     /// tree's `fonts`, and in the `fonts` beside the tree (BURG's own place), in that order of preference. Regular
-    /// files only, no directory or file through a link; at most [`FILES_MAX`] files of [`FILE_MAX`] bytes.
+    /// files only, no directory or file through a link; at most [`FILES_MAX`] files of [`FILE_MAX`] bytes. Only
+    /// each file's first sections are read here.
     pub fn load(themes_root: &Path, name: &str) -> Faces {
         let mut dirs = vec![];
         if !name.is_empty() && !name.contains('/') && name != "." && name != ".." {
@@ -192,8 +268,8 @@ impl Faces {
         if let Some(up) = themes_root.parent() {
             dirs.push(up.join("fonts"));
         }
-        let mut faces = vec![];
-        let (mut files, mut bytes) = (0, 0u64);
+        let mut faces = Faces { theme: name.to_string(), ..Faces::default() };
+        let mut files = 0;
         for dir in dirs {
             if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
                 continue;
@@ -208,38 +284,74 @@ impl Faces {
                 .collect();
             names.sort();
             for p in names {
-                if files >= FILES_MAX || bytes >= BYTES_MAX {
+                if files >= FILES_MAX {
                     log!("theme {name}: too many fonts; the rest are not read");
-                    return Faces { faces };
+                    return faces;
                 }
                 files += 1;
-                let Ok(b) = psboot_core::read_file(&p, FILE_MAX.min(BYTES_MAX - bytes)) else {
-                    log!("theme {name}: font {} not read", p.display());
-                    continue;
+                let b = match head(&p) {
+                    Ok((b, len)) if len <= FILE_MAX => b,
+                    _ => {
+                        log!("theme {name}: font {} not read", p.display());
+                        continue;
+                    }
                 };
-                bytes += b.len() as u64;
-                match Face::parse(b) {
-                    Some(f) => faces.push(f),
+                match Head::read(&b, false) {
+                    Some(h) => faces.fonts.push(Font {
+                        path: p,
+                        name: h.name,
+                        family: h.family,
+                        bold: h.bold,
+                        size: h.size,
+                        face: OnceLock::new(),
+                    }),
                     None => log!("theme {name}: {} is no PF2 font", p.display()),
                 }
             }
         }
-        Faces { faces }
+        faces
+    }
+
+    /// The font of `f`, its whole file read the first time; `None` when it cannot be read or is broken, or
+    /// the theme's fonts already came to [`BYTES_MAX`].
+    fn open<'a>(&self, f: &'a Font) -> Option<&'a Face> {
+        f.face
+            .get_or_init(|| {
+                let mut bytes = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
+                let name = &self.theme;
+                let Ok(b) = psboot_core::read_file(&f.path, FILE_MAX.min(BYTES_MAX.saturating_sub(*bytes))) else {
+                    log!("theme {name}: font {} not read", f.path.display());
+                    return None;
+                };
+                *bytes += b.len() as u64;
+                let face = Face::parse(b);
+                if face.is_none() {
+                    log!("theme {name}: {} is no PF2 font", f.path.display());
+                }
+                face
+            })
+            .as_ref()
     }
 
     /// The font a theme's `font` value names: the first whose NAME is it; else, of those of its family (FAMI,
     /// else the first words of NAME), the one of the same weight first, then the nearest size, then the smaller.
+    /// A font whose whole file turns out unreadable or broken is passed over.
     pub fn find(&self, name: &str) -> Option<&Face> {
         let name = name.trim();
-        if let Some(f) = self.faces.iter().find(|f| f.name == name) {
+        if let Some(f) = self.fonts.iter().filter(|f| f.name == name).find_map(|f| self.open(f)) {
             return Some(f);
         }
         let (family, bold, size) = words(name)?;
-        let of = |f: &Face| f.family.clone().or_else(|| words(&f.name).map(|w| w.0));
-        self.faces
-            .iter()
-            .filter(|f| of(f).is_some_and(|fam| fam.eq_ignore_ascii_case(&family)))
-            .min_by_key(|f| (f.bold != bold, (f.size - size).unsigned_abs(), f.size))
+        let mut kin: Vec<&Font> =
+            self.fonts.iter().filter(|f| f.family().is_some_and(|fam| fam.eq_ignore_ascii_case(&family))).collect();
+        kin.sort_by_key(|f| (f.bold != bold, (f.size - size).unsigned_abs(), f.size));
+        kin.into_iter().find_map(|f| self.open(f))
+    }
+
+    /// The bytes of the whole font files read so far.
+    #[cfg(test)]
+    fn bytes(&self) -> u64 {
+        *self.bytes.lock().unwrap()
     }
 }
 
@@ -328,8 +440,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_font_is_read() {
+        let h = Head::read(&small("Test Regular 3", "Test", false, 3), true).unwrap();
+        assert_eq!((h.name.as_str(), h.family.as_deref(), h.bold, h.size), ("Test Regular 3", Some("Test"), false, 3));
         let f = Face::parse(small("Test Regular 3", "Test", false, 3)).unwrap();
-        assert_eq!((f.name.as_str(), f.family.as_deref(), f.bold, f.size), ("Test Regular 3", Some("Test"), false, 3));
+        assert_eq!(f.name, "Test Regular 3");
         assert_eq!((f.ascent, f.descent, f.height()), (3, 1, 5));
         let a = f.glyph('A' as u32).unwrap();
         assert_eq!((a.w, a.h, a.x, a.y, a.advance), (3, 3, 0, 0, 4));
@@ -395,7 +509,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_name_finds_its_font_or_its_family() {
-        let face = |name, family, bold, size| Face::parse(small(name, family, bold, size)).unwrap();
+        let face = small;
         let faces = Faces::new(vec![
             face("Helvetica Bold 27", "Helvetica", true, 27),
             face("Helvetica Regular 14", "Helvetica", false, 14),
@@ -437,16 +551,62 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(top.join("elsewhere/linked.pf2"), root.join("fonts/linked.pf2")).unwrap();
         std::os::unix::fs::symlink(top.join("elsewhere"), root.join("t/fonts")).unwrap();
         let faces = Faces::load(&root, "t");
-        let names: Vec<&str> = faces.faces.iter().map(|f| f.name.as_str()).collect();
+        let names: Vec<&str> = faces.fonts.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["Own Regular 3", "Tree Regular 3", "Beside Regular 3"]);
         // A linked theme directory is not read.
         std::os::unix::fs::symlink(root.join("other"), root.join("u")).unwrap();
-        assert_eq!(Faces::load(&root, "u").faces.len(), 2);
-        assert_eq!(Faces::load(&root, "../t").faces.len(), 2);
+        assert_eq!(Faces::load(&root, "u").fonts.len(), 2);
+        assert_eq!(Faces::load(&root, "../t").fonts.len(), 2);
         // At most FILES_MAX files.
         for i in 0..FILES_MAX + 3 {
             put(&format!("themes/many/{i:03}.pf2"), &small(&format!("M Regular {i}"), "M", false, i as i16));
         }
-        assert_eq!(Faces::load(&root, "many").faces.len(), FILES_MAX);
+        assert_eq!(Faces::load(&root, "many").fonts.len(), FILES_MAX);
+    }
+
+    /// BURG's own fonts directory holds 73 files; the one a theme names last in byte order is still found, and
+    /// only the files that names pick are read whole.
+    #[test]
+    fn fonts_past_the_sixty_fourth_are_found_and_only_picked_ones_are_read_whole() {
+        let top = scratch("fontsmany");
+        let root = top.join("themes");
+        fs::create_dir_all(root.join("t")).unwrap();
+        fs::create_dir_all(top.join("fonts")).unwrap();
+        let mut sizes = vec![];
+        for i in 0..100 {
+            let b = small(&format!("F{i:03} Regular 3"), &format!("F{i:03}"), false, 3);
+            sizes.push(b.len() as u64);
+            fs::write(top.join(format!("fonts/f{i:03}.pf2")), b).unwrap();
+        }
+        // A file whose head is a font's and whose index is broken.
+        let mut broken = small("F099 Regular 3", "F099", false, 3);
+        let chix = broken.windows(4).position(|w| w == b"CHIX").unwrap();
+        broken[chix + 7] -= 1;
+        fs::write(top.join("fonts/e-broken.pf2"), broken).unwrap();
+        let faces = Faces::load(&root, "t");
+        assert_eq!(faces.fonts.len(), 101);
+        assert_eq!(faces.bytes(), 0);
+        assert_eq!(faces.find("F099 Regular 3").map(|f| f.name.as_str()), Some("F099 Regular 3"));
+        assert_eq!(faces.bytes(), 2 * sizes[99]);
+        assert_eq!(faces.find("F070 Bold 9").map(|f| f.name.as_str()), Some("F070 Regular 3"));
+        assert_eq!(faces.bytes(), 2 * sizes[99] + sizes[70]);
+        // Found again, not read again.
+        assert!(faces.find("F070 Regular 3").is_some());
+        assert_eq!(faces.bytes(), 2 * sizes[99] + sizes[70]);
+        assert!(faces.find("F200 Regular 3").is_none());
+        assert_eq!(faces.fonts.iter().filter(|f| f.face.get().is_some()).count(), 3);
+    }
+
+    #[test]
+    fn a_long_head_or_a_huge_file_is_no_font() {
+        let top = scratch("fontshead");
+        let root = top.join("themes");
+        fs::create_dir_all(root.join("t")).unwrap();
+        let long = "N".repeat(HEAD_MAX as usize);
+        fs::write(root.join("t/long.pf2"), small(&format!("{long} Regular 3"), "L", false, 3)).unwrap();
+        let mut huge = small("H Regular 3", "H", false, 3);
+        huge.resize(FILE_MAX as usize + 1, 0);
+        fs::write(root.join("t/huge.pf2"), huge).unwrap();
+        assert_eq!(Faces::load(&root, "t").fonts.len(), 0);
     }
 }

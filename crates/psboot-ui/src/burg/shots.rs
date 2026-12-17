@@ -69,7 +69,7 @@ fn the_test_theme_draws_the_boot_menu() {
     // Its fonts: one by its family, BURG's graphics font by name; none for a family not there.
     let faces = &t.burg.as_ref().unwrap().faces;
     assert_eq!(faces.find("Blocky Bold 26").map(|f| f.name.as_str()), Some("Blocky Regular 21"));
-    assert_eq!(faces.find(super::pf2::DEFAULT).map(|f| f.family.as_deref()), Some(Some("Unifont")));
+    assert_eq!(faces.find(super::pf2::DEFAULT).map(|f| f.name.as_str()), Some("Unifont Regular 16"));
     assert!(faces.find("Sans Bold 20").is_none());
     let mut cells = vec![];
     for (w, h, name) in [(1920, 1080, "1080"), (3840, 2160, "2160")] {
