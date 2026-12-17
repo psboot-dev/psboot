@@ -26,6 +26,19 @@ const TILE_MIN: usize = 64;
 /// The most glyph tiles kept, and the widest or highest one.
 const GLYPHS_KEPT: usize = 256;
 const GLYPH_TILE_MAX: usize = 1024;
+/// The most `*` a passphrase is shown as.
+const TYPED_MAX: usize = 1024;
+
+/// What is typed, for an edit or password widget to show.
+#[derive(Clone, Copy, Debug)]
+pub enum Typed<'a> {
+    /// A line, the caret before char `.1`.
+    Line(&'a str, usize),
+    /// Lines, the caret in line `.1 .0` before char `.1 .1`.
+    Lines(&'a [String], (usize, usize)),
+    /// So many characters of a passphrase.
+    Stars(usize),
+}
 
 /// A theme's scale on a screen `h` pixels high: a 1080-line screen's theme pixels are this many pixels.
 pub fn scale(h: usize) -> f32 {
@@ -527,20 +540,88 @@ impl Draw<'_> {
     }
 
     fn text(&mut self, n: &Node, outer: Px, clip: Px) {
-        let t = self.sheet.get(n, "gfx_text").or_else(|| self.sheet.get(n, "text")).unwrap_or("");
+        let sheet = self.sheet;
+        let t = sheet.get(n, "gfx_text").or_else(|| sheet.get(n, "text")).unwrap_or("");
+        self.text_at(n, outer.x0, outer.y0, clip, shown(t));
+    }
+
+    /// `t` in the node's font and colour, its line's top left at (x, y), inside `clip`.
+    fn text_at(&mut self, n: &Node, x: i64, y: i64, clip: Px, t: &str) {
         let color = color_of(&self.sheet, n, "color").unwrap_or(0);
+        let area = clip.area(self.p.c.w, self.p.c.h);
         if let Some(face) = self.faces.find(self.sheet.get(n, "font").unwrap_or(pf2::DEFAULT)) {
             let k = pf2_factor(self.p.s);
-            let area = clip.area(self.p.c.w, self.p.c.h);
-            let y = outer.y0 + i64::from(face.ascent) * k;
-            return pf2_text(self.p.c, self.f, face, k, area, outer.x0, y, color, shown(t));
+            let y = y + i64::from(face.ascent) * k;
+            return pf2_text(self.p.c, self.f, face, k, area, x, y, color, t);
         }
         let font = font_of(&self.sheet, n);
         let size = font.px as f32 * self.p.s;
         let (ascent, _) = self.f.line(font.bold, size);
-        let area = clip.area(self.p.c.w, self.p.c.h);
-        let (x, y) = (outer.x0 as f32, outer.y0 as f32 + ascent);
-        self.f.text_in(self.p.c, area, font.bold, size, x, y, color, shown(t));
+        self.f.text_in(self.p.c, area, font.bold, size, x as f32, y as f32 + ascent, color, t);
+    }
+
+    /// In screen pixels: how wide `t` is in the node's font, its ascent and the height of its line.
+    fn measure(&mut self, n: &Node, t: &str) -> (i64, i64, i64) {
+        if let Some(face) = self.faces.find(self.sheet.get(n, "font").unwrap_or(pf2::DEFAULT)) {
+            let k = pf2_factor(self.p.s);
+            let (w, h) = pf2_size(face, self.f, t);
+            return (i64::from(w) * k, i64::from(face.ascent.max(0)) * k, i64::from(h) * k);
+        }
+        let font = font_of(&self.sheet, n);
+        let size = font.px as f32 * self.p.s;
+        let (ascent, line) = self.f.line(font.bold, size);
+        (self.f.width(font.bold, size, t).ceil() as i64, ascent.ceil() as i64, line.ceil() as i64)
+    }
+
+    /// What is typed, in an edit or password widget as BURG shows it (menu/ext/widget.c `edit_scroll_x`,
+    /// gfx_region.c's cursor): the text scrolled to keep the caret in view, the caret a bar under the character it
+    /// is on; a passphrase as one `*` a character.
+    pub fn typed(&mut self, n: &Node, typed: Typed) {
+        let l = &n.laid;
+        if !l.visible {
+            return;
+        }
+        let (inner, clip) = (px(l.inner, self.p.s), px(l.clip, self.p.s).and(px(l.outer, self.p.s)));
+        let clip = clip.and(inner);
+        if clip.empty() {
+            return;
+        }
+        let stars;
+        let one;
+        let (lines, at): (&[String], (usize, usize)) = match typed {
+            Typed::Line(t, at) => {
+                one = [t.to_string()];
+                (&one, (0, at))
+            }
+            Typed::Lines(ls, at) => (ls, at),
+            Typed::Stars(count) => {
+                stars = ["*".repeat(count.min(TYPED_MAX))];
+                (&stars, (0, count.min(TYPED_MAX)))
+            }
+        };
+        let line = lines.get(at.0).map_or("", String::as_str);
+        let cut = line.char_indices().nth(at.1).map_or(line.len(), |c| c.0);
+        let (caret_x, ascent, lh) = self.measure(n, &line[..cut]);
+        let lh = lh.max(1);
+        let under = line[cut..].chars().next().map_or(String::from("m"), String::from);
+        let under = if matches!(typed, Typed::Stars(_)) { String::from("*") } else { under };
+        let (cw, _, _) = self.measure(n, &under);
+        // Across: the caret stays where it is while it is in view, else goes to the middle.
+        let room = inner.w();
+        let dx = if caret_x <= room - cw { 0 } else { caret_x - (room / 2).min(caret_x) };
+        // Down: the same by lines.
+        let rows = (inner.h() / lh).max(1) as usize;
+        let first = if at.0 < rows { 0 } else { at.0 - rows / 2 };
+        for (i, t) in lines.iter().enumerate().skip(first).take(rows + 1) {
+            let y = inner.y0 + (i - first) as i64 * lh;
+            self.text_at(n, inner.x0 - dx, y, clip, t);
+        }
+        if ascent < lh {
+            let color = color_of(&self.sheet, n, "color").unwrap_or(0);
+            let h = ((2.0 * self.p.s).round() as i64).max(1).min(lh - ascent);
+            let y = inner.y0 + (at.0 - first) as i64 * lh + ascent;
+            self.p.fill(Px::new(inner.x0 - dx + caret_x, y, cw.max(1), h), clip, color);
+        }
     }
 
     fn progressbar(&mut self, n: &Node, outer: Px, clip: Px) {
