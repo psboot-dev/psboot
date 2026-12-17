@@ -6,7 +6,7 @@
 
   heading {
     color = "white"
-    font = "Sans Bold 26"
+    font = "Blocky Bold 26"
   }
 
   name {
@@ -54,7 +54,7 @@
   }
 
   bar {
-    background = ",,#141a26,#0"
+    background = ",,#323c54,#0x2591"
     border_color = "#3c4660"
     border_size = 1/1
     margin_size = 12/1

@@ -66,6 +66,11 @@ fn inside(r: &Rect, c: &Canvas) -> bool {
 fn the_test_theme_draws_the_boot_menu() {
     let t = theme();
     assert_eq!(t.vignette, 0.0);
+    // Its fonts: one by its family, BURG's graphics font by name; none for a family not there.
+    let faces = &t.burg.as_ref().unwrap().faces;
+    assert_eq!(faces.find("Blocky Bold 26").map(|f| f.name.as_str()), Some("Blocky Regular 21"));
+    assert_eq!(faces.find(super::pf2::DEFAULT).map(|f| f.family.as_deref()), Some(Some("Unifont")));
+    assert!(faces.find("Sans Bold 20").is_none());
     let mut cells = vec![];
     for (w, h, name) in [(1920, 1080, "1080"), (3840, 2160, "2160")] {
         let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
@@ -151,8 +156,121 @@ fn a_theme_without_a_menu_is_psboots_own() {
     assert!(Theme::burg(&dir, "t").is_none());
 }
 
-/// The pictures of the test theme, written again into tests/burg/themes; tests/burg/themes/plain/back.jpg is made
-/// from the back.ppm it writes with `convert back.ppm -quality 88 back.jpg`.
+/// Capitals, digits and a few marks drawn on a grid of 5×7 for the test theme's font, a row a string.
+const BLOCKY: &[(char, [&str; 7])] = &[
+    ('A', [" ### ", "#   #", "#   #", "#####", "#   #", "#   #", "#   #"]),
+    ('B', ["#### ", "#   #", "#   #", "#### ", "#   #", "#   #", "#### "]),
+    ('C', [" ####", "#    ", "#    ", "#    ", "#    ", "#    ", " ####"]),
+    ('D', ["#### ", "#   #", "#   #", "#   #", "#   #", "#   #", "#### "]),
+    ('E', ["#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#####"]),
+    ('F', ["#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#    "]),
+    ('G', [" ####", "#    ", "#    ", "# ###", "#   #", "#   #", " ####"]),
+    ('H', ["#   #", "#   #", "#   #", "#####", "#   #", "#   #", "#   #"]),
+    ('I', ["#####", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "#####"]),
+    ('J', ["  ###", "   # ", "   # ", "   # ", "   # ", "#  # ", " ##  "]),
+    ('K', ["#   #", "#  # ", "# #  ", "##   ", "# #  ", "#  # ", "#   #"]),
+    ('L', ["#    ", "#    ", "#    ", "#    ", "#    ", "#    ", "#####"]),
+    ('M', ["#   #", "## ##", "# # #", "# # #", "#   #", "#   #", "#   #"]),
+    ('N', ["#   #", "##  #", "# # #", "#  ##", "#   #", "#   #", "#   #"]),
+    ('O', [" ### ", "#   #", "#   #", "#   #", "#   #", "#   #", " ### "]),
+    ('P', ["#### ", "#   #", "#   #", "#### ", "#    ", "#    ", "#    "]),
+    ('Q', [" ### ", "#   #", "#   #", "#   #", "# # #", "#  # ", " ## #"]),
+    ('R', ["#### ", "#   #", "#   #", "#### ", "# #  ", "#  # ", "#   #"]),
+    ('S', [" ####", "#    ", "#    ", " ### ", "    #", "    #", "#### "]),
+    ('T', ["#####", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "  #  "]),
+    ('U', ["#   #", "#   #", "#   #", "#   #", "#   #", "#   #", " ### "]),
+    ('V', ["#   #", "#   #", "#   #", "#   #", "#   #", " # # ", "  #  "]),
+    ('W', ["#   #", "#   #", "#   #", "# # #", "# # #", "## ##", "#   #"]),
+    ('X', ["#   #", "#   #", " # # ", "  #  ", " # # ", "#   #", "#   #"]),
+    ('Y', ["#   #", "#   #", " # # ", "  #  ", "  #  ", "  #  ", "  #  "]),
+    ('Z', ["#####", "    #", "   # ", "  #  ", " #   ", "#    ", "#####"]),
+    ('0', [" ### ", "#   #", "#  ##", "# # #", "##  #", "#   #", " ### "]),
+    ('1', ["  #  ", " ##  ", "  #  ", "  #  ", "  #  ", "  #  ", " ### "]),
+    ('2', [" ### ", "#   #", "    #", "   # ", "  #  ", " #   ", "#####"]),
+    ('3', ["#####", "   # ", "  #  ", "   # ", "    #", "#   #", " ### "]),
+    ('4', ["   # ", "  ## ", " # # ", "#  # ", "#####", "   # ", "   # "]),
+    ('5', ["#####", "#    ", "#### ", "    #", "    #", "#   #", " ### "]),
+    ('6', ["  ## ", " #   ", "#    ", "#### ", "#   #", "#   #", " ### "]),
+    ('7', ["#####", "    #", "   # ", "  #  ", " #   ", " #   ", " #   "]),
+    ('8', [" ### ", "#   #", "#   #", " ### ", "#   #", "#   #", " ### "]),
+    ('9', [" ### ", "#   #", "#   #", " ####", "    #", "   # ", " ##  "]),
+    ('.', ["     ", "     ", "     ", "     ", "     ", " ##  ", " ##  "]),
+    (':', ["     ", " ##  ", " ##  ", "     ", " ##  ", " ##  ", "     "]),
+    ('-', ["     ", "     ", "     ", " ### ", "     ", "     ", "     "]),
+    ('\'', ["  #  ", "  #  ", "     ", "     ", "     ", "     ", "     "]),
+    ('!', ["  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "     ", "  #  "]),
+    ('?', [" ### ", "#   #", "    #", "   # ", "  #  ", "     ", "  #  "]),
+];
+
+/// The test theme's fonts, made here: "Blocky Regular 21", the grid above at 3 pixels a cell; and "Unifont Regular
+/// 16", BURG's graphics font's name, with only the shades U+2591 and U+2592 in cells of 8×16, for glyph fills.
+pub(crate) fn test_fonts() -> (Vec<u8>, Vec<u8>) {
+    use super::pf2::tests::{draft, write};
+    let mut glyphs: Vec<_> = BLOCKY
+        .iter()
+        .map(|(c, rows)| {
+            let big: Vec<String> = rows
+                .iter()
+                .flat_map(|r| {
+                    let wide: String = r.chars().flat_map(|c| [if c == '#' { '#' } else { '.' }; 3]).collect();
+                    [wide.clone(), wide.clone(), wide]
+                })
+                .collect();
+            draft(*c as u32, &big, 0, 0, 18)
+        })
+        .collect();
+    glyphs.push(draft::<&str>(' ' as u32, &[], 0, 0, 12));
+    let blocky = write("Blocky Regular 21", "Blocky", false, 21, 21, 6, &glyphs);
+    let shade = |dense: bool| -> Vec<String> {
+        (0..16)
+            .map(|y: usize| {
+                (0..8)
+                    .map(|x: usize| if (x + y).is_multiple_of(4) || dense && (x + y) % 4 == 2 { '#' } else { '.' })
+                    .collect()
+            })
+            .collect()
+    };
+    let (light, medium) = (shade(false), shade(true));
+    let cells = write(
+        "Unifont Regular 16",
+        "Unifont",
+        false,
+        16,
+        14,
+        2,
+        &[draft(0x2591, &light, 0, -2, 8), draft(0x2592, &medium, 0, -2, 8)],
+    );
+    (blocky, cells)
+}
+
+/// A TGA of 32 bits, run-length coded, its rows from the bottom as most writers put them.
+fn tga(w: u16, h: u16, px: &dyn Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+    let mut b = super::tga::tests::head(10, (0, 0, 0, 0), w, h, 32, 8);
+    let all: Vec<[u8; 4]> = (0..h as u32)
+        .rev()
+        .flat_map(|y| (0..w as u32).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let [r, g, bl, a] = px(x, y);
+            [bl, g, r, a]
+        })
+        .collect();
+    let mut i = 0;
+    while i < all.len() {
+        let run = all[i..].iter().take(128).take_while(|&&p| p == all[i]).count();
+        if run > 1 {
+            b.push(0x80 | (run - 1) as u8);
+            b.extend(all[i]);
+        } else {
+            b.push(0);
+            b.extend(all[i]);
+        }
+        i += run.max(1);
+    }
+    b
+}
+
+/// The pictures and fonts of the test theme, written again into tests/burg/themes; tests/burg/themes/plain/back.jpg is
+/// made from the back.ppm it writes with `convert back.ppm -quality 88 back.jpg`.
 #[test]
 #[ignore]
 fn make_the_test_themes_pictures() {
@@ -215,7 +333,12 @@ fn make_the_test_themes_pictures() {
     });
     save("plain/fg.png", 8, 8, &|_, y| rgba(rgb(if y < 4 { 0x8db4ff } else { 0x6f9cf0 }, 1.0)));
     save("plain/bg.png", 8, 8, &|_, _| rgba(rgb(0xffffff, 0.14)));
-    save("plain/tick.png", 8, 8, &|x, y| rgba(rgb(0xdfe8ff, rounded(x, y, 8.0, 3.5, 0.5))));
+    let tick = tga(8, 8, &|x, y| rgba(rgb(0xdfe8ff, rounded(x, y, 8.0, 3.5, 0.5))));
+    std::fs::write(root.join("plain/tick.tga"), tick).unwrap();
+    let (blocky, cells) = test_fonts();
+    std::fs::create_dir_all(root.join("fonts")).unwrap();
+    std::fs::write(root.join("fonts/blocky.pf2"), blocky).unwrap();
+    std::fs::write(root.join("plain/cells.pf2"), cells).unwrap();
 
     // Icons: a disc with a letter, grey and small, or in the system's colour and large when picked.
     let mut f = Fonts::new();

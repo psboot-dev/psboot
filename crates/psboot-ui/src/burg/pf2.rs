@@ -257,8 +257,8 @@ pub(crate) mod tests {
         pub advance: i16,
     }
 
-    pub(crate) fn draft(code: u32, rows: &[&str], x: i16, y: i16, advance: i16) -> Draft {
-        let rows = rows.iter().map(|r| r.to_string()).collect();
+    pub(crate) fn draft<S: AsRef<str>>(code: u32, rows: &[S], x: i16, y: i16, advance: i16) -> Draft {
+        let rows = rows.iter().map(|r| r.as_ref().to_string()).collect();
         Draft { code, rows, x, y, advance }
     }
 
@@ -321,7 +321,7 @@ pub(crate) mod tests {
         let glyphs = [
             draft('A' as u32, &["###", "#.#", "###"], 0, 0, 4),
             draft('B' as u32, &["##", "##"], 1, 1, 4),
-            draft(' ' as u32, &[], 0, 0, 3),
+            draft::<&str>(' ' as u32, &[], 0, 0, 3),
         ];
         write(name, family, bold, size, 3, 1, &glyphs)
     }

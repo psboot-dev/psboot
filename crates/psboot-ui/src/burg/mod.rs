@@ -392,6 +392,54 @@ template_menuitem {
         let _ = (m.item_rects(), m.hit(10, 10), m.buttons(&env));
     }
 
+    /// `b` changed a few times: bytes set, often to 0 or 0xff, cut short, or bytes put in.
+    fn mutated(g: &mut Rng, b: &[u8]) -> Vec<u8> {
+        let mut b = b.to_vec();
+        for _ in 0..g.below(6) + 1 {
+            let at = g.below(b.len() + 1);
+            match g.below(6) {
+                0 => b.truncate(at),
+                1 => b.insert(at, g.next() as u8),
+                2 if at < b.len() => b[at] = [0, 0xff, 0x7f, 0x80][g.below(4)],
+                _ if at < b.len() => b[at] = g.next() as u8,
+                _ => {}
+            }
+        }
+        b
+    }
+
+    #[test]
+    fn no_font_or_tga_bytes_panic() {
+        use super::draw::{pf2_size, pf2_text};
+        use super::pf2::Face;
+        use crate::gfx::{Canvas, Fonts};
+        let mut g = Rng(0x2545_f491_4f6c_dd1d);
+        let fonts = [super::pf2::tests::small("T Regular 3", "T", false, 3), super::shots::test_fonts().0];
+        let tgas = [
+            super::tga::tests::rgba_2x2(0x20),
+            std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes/plain/tick.tga")).unwrap(),
+        ];
+        let mut f = Fonts::new();
+        let mut c = Canvas::new(64, 32);
+        let all = c.all();
+        for _ in 0..2000 {
+            let i = g.below(2);
+            let b = mutated(&mut g, &fonts[i]);
+            if let Some(face) = Face::parse(b) {
+                let t: String = (0..g.below(12)).map(|_| char::from(b' ' + g.below(95) as u8)).collect();
+                let (w, h) = pf2_size(&face, &mut f, &t);
+                assert!(w < 1 << 24 && h < 1 << 16);
+                pf2_text(&mut c, &mut f, &face, 1 + g.below(3) as i64, all, g.below(64) as i64 - 8, 20, 0xffffff, &t);
+            }
+            let i = g.below(2);
+            let b = mutated(&mut g, &tgas[i]);
+            let size = super::tga::size(&b);
+            if let Some(p) = super::tga::decode(&b) {
+                assert_eq!((Some((p.w as u32, p.h as u32)), p.px.len()), (size, p.w * p.h));
+            }
+        }
+    }
+
     #[test]
     fn no_input_panics_or_breaks_a_cap() {
         let mut g = Rng(0x9e37_79b9_7f4a_7c15);

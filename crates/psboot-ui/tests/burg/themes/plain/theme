@@ -14,7 +14,7 @@ screen {
     height = 64/4
     text {
       class = heading
-      text = "Choose a system"
+      text = "CHOOSE A SYSTEM"
       attach_left = 48/6
       attach_vcenter = 0
     }
@@ -48,7 +48,7 @@ screen {
     space = 16/1
 
     circular_progress {
-      tick = "$$/tick.png"
+      tick = "$$/tick.tga"
       num_ticks = 12
       start_angle = 90
       clockwise = 1
@@ -81,6 +81,7 @@ screen {
     text {
       class = foot
       text = "Help"
+      font = "Blocky Regular 21"
       command = "menu_popup help"
       valign = center
     }
