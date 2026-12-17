@@ -185,6 +185,98 @@ fn the_native_test_theme_draws_the_boot_menu() {
     }
 }
 
+/// The native test theme `name` under tests/native/themes.
+fn native(name: &str) -> Theme {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native/themes").join(name);
+    Theme::from_dir(&std::fs::read_to_string(dir.join("theme.toml")).unwrap(), &dir)
+}
+
+/// The native paint test theme: fills, corners, strokes, shadows, see-through panels, text set every way, bars,
+/// rings and every picture source, at 1080 and 720 lines; and once at 2160, timed.
+#[test]
+fn the_native_paint_theme_draws_each_of_its_properties() {
+    let t = native("paint");
+    assert!(t.burg.is_some(), "the paint test theme makes a boot menu");
+    for (w, h, name) in [(1920, 1080, "1080"), (1280, 720, "720"), (3840, 2160, "2160")] {
+        let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
+        let started = std::time::Instant::now();
+        let l = draw(&mut c, &mut cache, &t, 1, Some(0.4));
+        let first = started.elapsed();
+        let again = std::time::Instant::now();
+        draw(&mut c, &mut cache, &t, 2, Some(0.3));
+        draw(&mut c, &mut cache, &t, 1, Some(0.4));
+        eprintln!("paint at {w}x{h}: first frame {first:?}, then {:?} a frame", again.elapsed() / 2);
+        keep(&c, &format!(".n23-paint-{name}"));
+        assert_eq!(l.cells.iter().flatten().count(), 9);
+        let k = h as f32 / 1080.0;
+        let at = |x: f32, y: f32| c.px[(y * k) as usize * w + (x * k) as usize];
+        let ch = |p: u32, sh: u32| (p >> sh) & 0xff;
+        // Half the accent over the dark background; the radial disc white in its middle and nothing at its corner.
+        let half = at(150.0, 115.0);
+        assert!(ch(half, 0) > 0x80 && ch(half, 0) < 0xc0 && ch(half, 16) < ch(half, 0), "{half:06x}");
+        let corner = at(802.0, 42.0);
+        assert!(ch(at(875.0, 115.0), 8) > 0xf0 && ch(corner, 0) < ch(corner, 16) + 0x10, "{corner:06x}");
+        // The white panel at half its opacity, its black text too.
+        let white = at(1262.0, 180.0);
+        assert!(ch(white, 8) > 0x80 && ch(white, 8) < 0xa0, "{white:06x}");
+        // A shadow under the frosted panel: darker below it than beside it.
+        assert!(ch(at(400.0, 205.0), 8) < ch(at(275.0, 205.0), 8));
+        // The glow round the accent stroke is blue.
+        let glow = at(1100.0, 30.0);
+        assert!(ch(glow, 0) > ch(glow, 16) + 16, "{glow:06x}");
+        // The big ring shows the 0.4 left of the countdown: drawn at its right, only its track at its left.
+        let (right, left) = (at(810.0, 425.0), at(698.0, 425.0));
+        assert!(ch(right, 8) > 0xd0 && ch(left, 8) < 0x80, "{right:06x} {left:06x}");
+    }
+}
+
+/// Today's boot menu row drawn by a native tree, beside psboot's own look drawing the same entries.
+#[test]
+fn todays_menu_row_from_a_native_tree() {
+    let t = native("today");
+    let items = &items()[..6];
+    let mut f = Fonts::new();
+    for (w, h, name) in [(1920, 1080, "1080"), (1280, 720, "720")] {
+        let mut c = Canvas::new(w, h);
+        let tree = look::frame(&mut c, &mut f, &mut Cache::default(), &t, "", items, 1, Some(0.4), &[], None, 0);
+        keep(&c, &format!(".n23-today-{name}"));
+        let mut d = Canvas::new(w, h);
+        let own = look::frame(
+            &mut d,
+            &mut f,
+            &mut Cache::default(),
+            &Theme::default(),
+            "",
+            items,
+            1,
+            Some(0.4),
+            &[],
+            None,
+            0,
+        );
+        keep(&d, &format!(".n23-today-look-{name}"));
+        // The cells are where psboot's own look has them.
+        for (a, b) in tree.cells.iter().zip(&own.cells) {
+            let (a, b) = (a.unwrap(), b.unwrap());
+            assert!((a.x - b.x).abs() <= 1.0 && (a.y - b.y).abs() <= 1.0 && (a.w - b.w).abs() <= 1.0, "{a:?} {b:?}");
+        }
+        // Inside the picked cell, most pixels are as psboot's own look draws them.
+        let r = own.cells[1].unwrap();
+        let (x0, y0) = (r.x as usize, r.y as usize);
+        let (mut near, mut all) = (0, 0);
+        for y in y0..y0 + r.h as usize {
+            for x in x0..x0 + r.w as usize {
+                let (p, q) = (c.px[y * w + x], d.px[y * w + x]);
+                let off = [0, 8, 16].iter().map(|&s| ((p >> s) & 0xff).abs_diff((q >> s) & 0xff)).max().unwrap();
+                near += usize::from(off <= 6);
+                all += 1;
+            }
+        }
+        eprintln!("today at {w}x{h}: {near} of {all} pixels of the picked cell within 6 of psboot's own look");
+        assert!(near * 100 >= all * 90, "{near} of {all}");
+    }
+}
+
 /// A theme with no screen is no BURG theme: psboot's own look.
 #[test]
 fn a_theme_without_a_menu_is_psboots_own() {

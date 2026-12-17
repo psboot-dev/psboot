@@ -1,0 +1,42 @@
+# Today's boot menu row as psboot's own look draws it (look.rs), at its sizes, from paint and pictures alone:
+# the background, the picked entry's tile, icons or letter tiles, names, the start button and its countdown ring.
+screen {
+  fill = "linear(180, ${bg_top}, ${bg_bottom})"
+  vignette = "${bg_vignette}"
+  panel {
+    id = __menu__
+    attach_left = 0 attach_right = 0 attach_top = 290 height = "${icon_size}*2.26"
+    direction = left_to_right space = "${icon_size}*0.12" justify = center
+  }
+}
+
+template_menuitem {
+  panel {
+    width = "${icon_size}*1.58" height = "${icon_size}*2.26" parameters = "title=name.text"
+    panel {
+      attach_left = 0 attach_top = 0 width = "${icon_size}*1.58" height = "${icon_size}*1.72"
+      radius = "${icon_size}*0.14" fill = "none:alpha(${selection}, ${selection_alpha})"
+    }
+    image { attach_hcenter = 0 attach_top = "${icon_size}*0.12" width = "${icon_size}" height = "${icon_size}" image = "@entry" }
+    text {
+      id = name attach_left = "${icon_size}*0.05" attach_right = "${icon_size}*0.05" attach_top = "${icon_size}*1.235"
+      align = center color = "${text}" font = "Inter 400 25.5:Inter 600 25.5"
+    }
+    panel {
+      attach_hcenter = 0 attach_top = "${icon_size}*1.78" width = "${icon_size}*0.44" height = "${icon_size}*0.44"
+      opacity = "0:1"
+      panel {
+        attach_hcenter = 0 attach_vcenter = 0 width = "${icon_size}*0.32" height = "${icon_size}*0.32" radius = full
+        fill = "alpha(${selection}, 0.224)"
+        text {
+          attach_left = 0 attach_right = 0 attach_top = "${icon_size}*0.033" text = "→" align = center
+          color = "${text}" font = "Inter 600 31.2"
+        }
+      }
+      circular_progress {
+        attach_left = 0 attach_top = 0 width = "${icon_size}*0.44" height = "${icon_size}*0.44" style = arc
+        stroke_width = 4 track = "alpha(${dim}, 0.3)" color = "alpha(${text}, 0.95)"
+      }
+    }
+  }
+}
