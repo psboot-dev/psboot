@@ -527,14 +527,19 @@ pub fn layout_over(screen: &Node, node: &mut Node, env: &Env) {
 }
 
 /// `grub_widget_scroll`: shifts the flowing siblings of the node at `path` (from `screen`) along their parent's
-/// main axis so that the node lies inside the parent's inner area. Layout keeps the shift in the parent's
-/// `scroll`. Returns whether anything moved.
+/// main axis so that the node lies inside the part of the parent's inner area that is not clipped. Layout keeps the
+/// shift in the parent's `scroll`. Returns whether anything moved.
 pub fn scroll_to(screen: &mut Node, env: &Env, path: &[usize]) -> bool {
     let Some((&last, up)) = path.split_last() else { return false };
     let Some(parent) = screen.at_mut(up) else { return false };
     let Some(c) = parent.children.get(last) else { return false };
     let horiz = Direction::of(&env.sheet, parent).horizontal();
-    let (o, i) = (c.laid.outer, parent.laid.inner);
+    let (o, mut i) = (c.laid.outer, parent.laid.inner);
+    // A parent wider than its own parent is drawn clipped to it, so the node must come inside the part that shows.
+    let shown = i.intersect(parent.laid.clip);
+    if !shown.is_empty() {
+        i = shown;
+    }
     let (s, e, is, ie) = if horiz { (o.x, o.right(), i.x, i.right()) } else { (o.y, o.bottom(), i.y, i.bottom()) };
     let delta = if s < is || e.saturating_sub(s) > ie.saturating_sub(is) {
         is.saturating_sub(s)
@@ -858,6 +863,26 @@ pub(crate) mod tests {
         layout(&mut s, &env, 100, 100);
         assert_eq!(at(&s, &[0, 3]).outer.y, 16);
         assert_eq!(at(&s, &[0, 3]).clip, r(0, 0, 8, 32));
+    }
+
+    #[test]
+    fn scrolling_brings_a_child_inside_the_part_of_a_wide_row_that_shows() {
+        // A centred row of four 30 px boxes is wider than the 60 px box around it, which clips it.
+        let (dir, root) = setup(
+            "screen { panel { halign = left width = 60/1 panel { halign = center direction = left_to_right
+               image { image = \"$$/30x10-a.png\" } image { image = \"$$/30x10-b.png\" }
+               image { image = \"$$/30x10-c.png\" } image { image = \"$$/30x10-d.png\" } } } }",
+        );
+        let mut s = root.child("screen").unwrap().clone();
+        let env = env(&root, &dir);
+        layout(&mut s, &env, 100, 100);
+        assert_eq!(at(&s, &[0]).inner, r(0, 0, 60, 10));
+        assert_eq!(at(&s, &[0, 0, 0]).outer.x, -30);
+        assert!(scroll_to(&mut s, &env, &[0, 0, 0]));
+        assert_eq!(at(&s, &[0, 0, 0]).outer.x, 0);
+        assert!(scroll_to(&mut s, &env, &[0, 0, 3]));
+        assert_eq!(at(&s, &[0, 0, 3]).outer.x, 30);
+        assert!(!scroll_to(&mut s, &env, &[0, 0, 2]));
     }
 
     #[test]
