@@ -453,7 +453,7 @@ template_menuitem {
             let faces = Faces::default();
             FONTS.with_borrow_mut(|f| {
                 let mut dr = Draw {
-                    p: Pics { c: &mut c, images: &mut images, s: 1.0, face: None },
+                    p: Pics { c: &mut c, images: &mut images, s: 1.0, faces: None },
                     f,
                     faces: &faces,
                     sheet: env.sheet,

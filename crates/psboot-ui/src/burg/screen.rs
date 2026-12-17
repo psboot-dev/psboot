@@ -110,10 +110,7 @@ impl Loaded {
     /// The screen's background at `w`×`h`.
     pub fn background(&self, w: usize, h: usize) -> Canvas {
         match self.root.child("screen") {
-            Some(s) => {
-                let face = self.faces.find(pf2::DEFAULT);
-                super::draw::background(s, Sheet::new(&self.root), &self.themes_root, face, w, h)
-            }
+            Some(s) => super::draw::background(s, Sheet::new(&self.root), &self.themes_root, Some(&self.faces), w, h),
             None => Canvas::new(w, h),
         }
     }
@@ -259,9 +256,9 @@ fn draw_under(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, b: &L
     }
     cache.background(c, t);
     let s = scale(c.h);
-    let face = b.faces.find(pf2::DEFAULT);
+    let faces = Some(&b.faces);
     let mut d = Draw {
-        p: Pics { c, images: &mut cache.burg, s, face },
+        p: Pics { c, images: &mut cache.burg, s, faces },
         f,
         faces: &b.faces,
         sheet: Sheet::new(&b.root),
@@ -372,7 +369,7 @@ pub(crate) fn frame(
     }
     let s = scale(c.h);
     let (w, h) = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
-    let face = b.faces.find(pf2::DEFAULT);
+    let faces = Some(&b.faces);
     let scroll = if base.is_some() { cache.burg_popup_scroll } else { cache.burg_scroll };
     if let Some(m) = menu.screen.at_mut(&menu.menu)
         && scroll.0 == items.len()
@@ -437,7 +434,7 @@ pub(crate) fn frame(
     }
     let skip: Vec<Vec<usize>> = timeout.iter().cloned().chain(icons.iter().map(|i| i.0.clone())).collect();
     let mut d = Draw {
-        p: Pics { c: &mut *c, images: &mut cache.burg, s, face },
+        p: Pics { c: &mut *c, images: &mut cache.burg, s, faces },
         f: &mut *f,
         faces: &b.faces,
         sheet,
@@ -460,7 +457,7 @@ pub(crate) fn frame(
         let inset = (4.0 * s) as i64;
         if let Some(sp) = cache.warning(t, mark) {
             let sp = sp.clone();
-            Pics { c: &mut *c, images: &mut cache.burg, s, face }.sprite(
+            Pics { c: &mut *c, images: &mut cache.burg, s, faces }.sprite(
                 &sp,
                 o.x1 - inset - sp.w as i64,
                 o.y0 + inset,
@@ -531,7 +528,7 @@ pub(crate) fn frame(
     let countdown = match (timeout, left) {
         (Some(path), Some(left)) => menu.screen.at(&path).map(|n| {
             let mut d = Draw {
-                p: Pics { c: &mut *c, images: &mut cache.burg, s, face },
+                p: Pics { c: &mut *c, images: &mut cache.burg, s, faces },
                 f: &mut *f,
                 faces: &b.faces,
                 sheet,
@@ -600,7 +597,7 @@ pub(crate) fn tick(
     let n = cd.menu.screen.at(&cd.path)?;
     c.restore(cd.area, &cd.under);
     let mut d = Draw {
-        p: Pics { c, images: &mut cache.burg, s: cd.s, face: b.faces.find(pf2::DEFAULT) },
+        p: Pics { c, images: &mut cache.burg, s: cd.s, faces: Some(&b.faces) },
         f,
         faces: &b.faces,
         sheet: Sheet::new(&b.root),
@@ -717,9 +714,9 @@ pub(crate) fn dialog(
 
     draw_under(c, f, cache, t, b, 1, &screen);
     let s = scale(c.h);
-    let face = b.faces.find(pf2::DEFAULT);
+    let faces = Some(&b.faces);
     let mut dr = Draw {
-        p: Pics { c: &mut *c, images: &mut cache.burg, s, face },
+        p: Pics { c: &mut *c, images: &mut cache.burg, s, faces },
         f: &mut *f,
         faces: &b.faces,
         sheet,

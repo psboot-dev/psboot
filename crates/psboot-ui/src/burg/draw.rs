@@ -305,12 +305,13 @@ fn blit(c: &mut Canvas, s: &Sprite, x: i64, y: i64, clip: Px) {
     }
 }
 
-/// Pictures and plain boxes on a canvas whose theme pixels are `s` of its pixels; glyph fills from `face`.
+/// Pictures and plain boxes on a canvas whose theme pixels are `s` of its pixels; glyph fills from the font of
+/// `faces` that BURG's graphics font name picks, read when a fill first needs it.
 pub struct Pics<'a> {
     pub c: &'a mut Canvas,
     pub images: &'a mut Images,
     pub s: f32,
-    pub face: Option<&'a Face>,
+    pub faces: Option<&'a Faces>,
 }
 
 impl Pics<'_> {
@@ -367,7 +368,8 @@ impl Pics<'_> {
             if self.images.glyphs.len() >= GLYPHS_KEPT {
                 self.images.glyphs.clear();
             }
-            self.images.glyphs.insert(key, glyph_tile(self.face, code, color, self.s).map(Rc::new));
+            let face = self.faces.and_then(|f| f.find(pf2::DEFAULT));
+            self.images.glyphs.insert(key, glyph_tile(face, code, color, self.s).map(Rc::new));
         }
         let Some(t) = self.images.glyphs.get(&key).cloned().flatten() else { return false };
         let seen = clip.and(to).and(self.canvas());
@@ -672,10 +674,17 @@ impl Draw<'_> {
 
 /// The screen's background of a theme on a new canvas `w`×`h`: its `background` bitmap, black where it draws
 /// nothing.
-pub fn background(screen: &Node, sheet: Sheet, themes_root: &Path, face: Option<&Face>, w: usize, h: usize) -> Canvas {
+pub fn background(
+    screen: &Node,
+    sheet: Sheet,
+    themes_root: &Path,
+    faces: Option<&Faces>,
+    w: usize,
+    h: usize,
+) -> Canvas {
     let mut c = Canvas::new(w, h);
     let mut images = Images::default();
-    let mut p = Pics { c: &mut c, images: &mut images, s: scale(h), face };
+    let mut p = Pics { c: &mut c, images: &mut images, s: scale(h), faces };
     if let Some(b) = bitmap_of(&sheet, screen, "background", Some(0), themes_root) {
         let all = Px::new(0, 0, w as i64, h as i64);
         p.bitmap(&b, all, all);
@@ -721,7 +730,7 @@ mod tests {
     fn drawn(b: &Bitmap, to: Px, s: f32) -> Canvas {
         let (mut c, mut images) = (Canvas::new(40, 40), Images::default());
         let all = Px::new(0, 0, 40, 40);
-        Pics { c: &mut c, images: &mut images, s, face: None }.bitmap(b, to, all);
+        Pics { c: &mut c, images: &mut images, s, faces: None }.bitmap(b, to, all);
         c
     }
 
@@ -781,7 +790,7 @@ mod tests {
         c.px.fill(7);
         let mut images = Images::default();
         let all = Px::new(0, 0, 40, 40);
-        let mut p = Pics { c: &mut c, images: &mut images, s: 1.0, face: None };
+        let mut p = Pics { c: &mut c, images: &mut images, s: 1.0, faces: None };
         p.bitmap(&bitmap(gone, Scale::Stretch, None, Some(0)), to, all);
         p.bitmap(&bitmap(gone, Scale::Stretch, None, Some(0x2588)), Px::new(0, 0, 5, 5), all);
         p.bitmap(&bitmap(gone, Scale::Stretch, Some(1), None), Px::new(30, 30, 5, 5), all);
@@ -794,17 +803,17 @@ mod tests {
         use crate::burg::pf2::tests::{draft, write};
         // A 2×2 dot in a cell of 4 across (its advance) and 4 down (ascent 3 + descent 1), one in from the left
         // and its bottom on the baseline.
-        let font = write("Cells Regular 4", "Cells", false, 4, 3, 1, &[draft(0x2591, &["##", "##"], 1, 0, 4)]);
-        let face = Face::parse(font).unwrap();
+        let font = write("Unifont Regular 16", "Unifont", false, 4, 3, 1, &[draft(0x2591, &["##", "##"], 1, 0, 4)]);
+        let faces = Faces::new(vec![font]);
         let gone = Path::new("/nonexistent/psboot/x.png");
-        let fill = |code, s: f32, face: Option<&Face>| {
+        let fill = |code, s: f32, faces: Option<&Faces>| {
             let (mut c, mut images) = (Canvas::new(40, 40), Images::default());
             let all = Px::new(0, 0, 40, 40);
             let b = bitmap(gone, Scale::Stretch, Some(0x00ff00), Some(code));
-            Pics { c: &mut c, images: &mut images, s, face }.bitmap(&b, Px::new(2, 2, 10, 6), all);
+            Pics { c: &mut c, images: &mut images, s, faces }.bitmap(&b, Px::new(2, 2, 10, 6), all);
             c
         };
-        let c = fill(0x2591, 1.0, Some(&face));
+        let c = fill(0x2591, 1.0, Some(&faces));
         let on: Vec<(usize, usize)> = (0..1600).filter(|&i| c.px[i] != 0).map(|i| (i % 40, i / 40)).collect();
         let mut want: Vec<(usize, usize)> = [3, 4, 7, 8, 11]
             .iter()
@@ -815,14 +824,14 @@ mod tests {
         assert_eq!(on, want);
         assert!(on.iter().all(|&(x, y)| c.px[y * 40 + x] == 0x00ff00));
         // Twice as large at scale 2, from the same corner: one dot of 4×4 fits in the box.
-        let c = fill(0x2591, 2.0, Some(&face));
+        let c = fill(0x2591, 2.0, Some(&faces));
         assert_eq!(lit(&c), Px::new(4, 4, 4, 4));
         // Without the graphics font, the built-in font's glyph at the cell's height; a character no font has is
         // its colour.
         let c = fill('#' as u32, 1.0, None);
         let lit_px = c.px.iter().filter(|&&p| p != 0).count();
         assert!(lit_px > 0 && lit_px < 60 && lit(&c).and(Px::new(2, 2, 10, 6)) == lit(&c));
-        let c = fill(0xe000, 1.0, Some(&face));
+        let c = fill(0xe000, 1.0, Some(&faces));
         assert_eq!(lit(&c), Px::new(2, 2, 10, 6));
     }
 
@@ -917,7 +926,7 @@ mod tests {
         let (mut c, mut images, mut f) = (Canvas::new(100, 100), Images::default(), Fonts::new());
         let sheet_root = Node::default();
         let mut d = Draw {
-            p: Pics { c: &mut c, images: &mut images, s: 1.0, face: None },
+            p: Pics { c: &mut c, images: &mut images, s: 1.0, faces: None },
             f: &mut f,
             faces: &Faces::default(),
             sheet: Sheet::new(&sheet_root),
