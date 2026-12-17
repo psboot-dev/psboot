@@ -516,6 +516,9 @@ template_menuitem {
     thread_local! {
         /// How many native trees made a menu with psboot's places.
         static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// How many grids showed cells, and how many bars were drawn again.
+        static GRIDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static BARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     /// psboot's places, binds, states and conditions in a native tree with the built-in's places grafted, filled
@@ -546,13 +549,20 @@ template_menuitem {
             }
         }
         if let Some(s) = root.children.iter_mut().find(|c| c.name == "screen") {
-            for id in ["__menu__", "__tools__", "__notes__", "__hints__", "__timeout__"] {
+            for id in ["__menu__", "__tools__", "__notes__", "__hints__", "__timeout__", "__bar__"] {
                 let mut n = &mut *s;
                 while !n.children.is_empty() && g.below(3) != 0 {
                     let k = g.below(n.children.len());
                     n = &mut n.children[k];
                 }
                 n.set("id", id);
+                // The entries in a grid, of any cells, steps and rows.
+                if id == "__menu__" && g.below(2) == 0 {
+                    n.name = "grid".into();
+                    for _ in 0..g.below(8) {
+                        n.set(GRID[g.below(GRID.len())], GRID_VALUES[g.below(GRID_VALUES.len())]);
+                    }
+                }
             }
         }
         assert!(root.count() <= NODES_MAX + 1 + base.count());
@@ -605,18 +615,81 @@ template_menuitem {
         let sizes = [(1920, 1080), (0, 0), (i32::MAX, i32::MAX)];
         let (w, h) = sizes[g.below(sizes.len())];
         m.layout(&env, w, h);
+        grid_capped(&m.screen, sheet);
         let spots = places::spots(&m, &sheet, &hints);
         if let Some((p, _)) = spots.get(g.below(spots.len() + 1)) {
             places::hover(&mut m, &p.clone());
             m.layout(&env, w, h);
         }
         let _ = (m.item_rects(), m.buttons(&env));
-        let (mut c, mut images, faces) = (Canvas::new(48, 32), Images::default(), Faces::default());
+        let (mut c, mut cache, faces) = (Canvas::new(48, 32), crate::look::Cache::default(), Faces::default());
+        let t = crate::theme::Theme::default();
+        let shown: Vec<(&[usize], &Item)> = m.items.iter().zip(&items).map(|(m, it)| (&m.path[..], it)).collect();
         FONTS.with_borrow_mut(|f| {
-            let p = Pics { c: &mut c, images: &mut images, s: 0.02, faces: None };
+            let mut own = vec![];
+            super::source::resolve(f, &mut cache, &t, &m.screen, sheet, 0.02, &shown, &mut own);
+            cache.burg.own = own;
+            let p = Pics { c: &mut c, images: &mut cache.burg, s: 0.02, faces: None };
             let mut d = Draw { p, f, faces: &faces, sheet, themes_root: dir, done: 0.5 };
             d.tree(&m.screen, &mut vec![], &[], true);
         });
+        // The bar moved on, or stopped moving, and its place laid out and drawn again alone.
+        if let Some(p) = m.screen.find_id("__bar__") {
+            let part = [None, Some(f32::NAN), Some(f32::INFINITY)][g.below(3)];
+            let at = [f32::NAN, f32::INFINITY, -f32::INFINITY, 1e30][g.below(4)];
+            let bar = BarAt { bar: Bar { step: "é".repeat(g.below(500)), part, detail: "d".into() }, at };
+            if let Some(n) = m.screen.at_mut(&p) {
+                places::rebind_bar(n, sheet, &bar);
+            }
+            m.layout(&env, w, h);
+            let Some(n) = m.screen.at(&p) else { return };
+            BARS.with(|k| k.set(k.get() + 1));
+            FONTS.with_borrow_mut(|f| {
+                let p = Pics { c: &mut c, images: &mut cache.burg, s: 1.0, faces: None };
+                let mut d = Draw { p, f, faces: &faces, sheet, themes_root: dir, done: 0.5 };
+                d.tree(n, &mut vec![], &[], true);
+            });
+        }
+    }
+
+    /// Grid properties, and values for them in and out of their ranges.
+    const GRID: [&str; 8] =
+        ["cell_width", "cell_height", "space", "shrink", "place", "rows_align", "max_rows", "width"];
+    const GRID_VALUES: [&str; 14] = [
+        "0",
+        "-5",
+        "1",
+        "40",
+        "99999999",
+        "50%",
+        "nan",
+        "1 0.5 0.1",
+        "0 -1 nan inf 1e9 2 3 4 5 6 7 8 9 10",
+        "1e-30",
+        "right",
+        "left",
+        "9999999999999",
+        "${a}*3",
+    ];
+
+    /// A laid grid shows its cells in no more than its rows at most.
+    fn grid_capped(n: &Node, sheet: Sheet) {
+        use super::layout::{GRID_CELLS, GRID_ROWS, is_grid};
+        if is_grid(&sheet, n) && n.laid.visible {
+            let shown: Vec<&Node> = n.children.iter().filter(|c| c.laid.visible && c.laid.kind.is_some()).collect();
+            assert!(shown.len() <= GRID_CELLS);
+            let mut rows: Vec<i32> = shown.iter().map(|c| c.laid.outer.y).collect();
+            rows.sort_unstable();
+            rows.dedup();
+            assert!(rows.len() <= GRID_ROWS);
+            assert!(n.scroll >= 0 && n.scroll as usize <= GRID_CELLS);
+            if !shown.is_empty() {
+                GRIDS.with(|k| k.set(k.get() + 1));
+            }
+        }
+        for c in &n.children {
+            grid_capped(c, sheet);
+        }
     }
 
     /// `b` changed a few times: bytes set, often to 0 or 0xff, cut short, or bytes put in.
@@ -745,6 +818,17 @@ template_menuitem {
         "style",
         "track",
         "moving",
+        "cell_width",
+        "cell_height",
+        "space",
+        "shrink",
+        "place",
+        "rows_align",
+        "max_rows",
+        "\"1 0.85 nan -2 1e9 0 0.5 0.5 0.5 0.5 0.5\"",
+        "\"1e-9\"",
+        "\"99999\"",
+        "grid",
         "tint",
         "filter",
         "font",
@@ -789,6 +873,8 @@ template_menuitem {
         "\"item.warn\"",
         "\"item.selected\"",
         "\"!countdown|bar\"",
+        "\"bar.moving\"",
+        "\"!bar.moving|bar\"",
         "\"show_title=yes|menu.back\"",
         "\"a=${b}|!pad|notes|picked.rows\"",
         "\"||!|=\"",
@@ -811,6 +897,7 @@ template_menuitem {
         "__detail__",
         "__warn__",
         "__timeout__",
+        "__bar__",
         "template_menuitem",
         "template_toolitem",
         "template_note",
@@ -870,7 +957,7 @@ template_menuitem {
             exercise_in(&root, Path::new("/nowhere"), &mut g, Dialect::Native);
         }
         // Whole trees of the drawn kinds, each with paint, text and picture properties set to native words.
-        let kinds = ["panel", "text", "image", "progressbar", "circular_progress"];
+        let kinds = ["panel", "text", "image", "progressbar", "circular_progress", "grid"];
         let keys = &NATIVE[NATIVE.iter().position(|w| *w == "fill").unwrap()..];
         for _ in 0..1500 {
             let mut text = String::from("screen { ");
@@ -907,5 +994,6 @@ template_menuitem {
         }
         // Many of them had psboot's places filled.
         assert!(BUILT.with(|b| b.get()) > 500);
+        assert!(GRIDS.with(|k| k.get()) > 100 && BARS.with(|k| k.get()) > 100);
     }
 }
