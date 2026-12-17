@@ -9,9 +9,10 @@ use super::layout::layout_over;
 use super::layout::{self, Env};
 use super::menu::{Entry, Menu, choose_class, select_path, set_position};
 use super::pf2::{self, Faces};
+use super::source;
 use super::theme_files;
 use super::tree::{self, Node};
-use super::value::{Bitmap, Dialect, Kind, Sheet, font, int, pick};
+use super::value::{Bitmap, Dialect, Kind, Sheet, font, int, native_font, pick};
 use crate::bind;
 use crate::gfx::{Area, Canvas, Fonts, Rect};
 use crate::look::{self, BarPlace, Cache, Layout};
@@ -174,6 +175,8 @@ pub struct Countdown {
     area: Area,
     under: Vec<u32>,
     s: f32,
+    /// The pictures of its sources.
+    own: Vec<(Vec<usize>, Rc<crate::icons::Sprite>)>,
 }
 
 /// The tree a menu was drawn from, for the focus to move in.
@@ -258,11 +261,17 @@ fn with_env<R>(f: &mut Fonts, images: &Images, b: &Loaded, go: impl FnOnce(&Env)
         if let Some(face) = b.faces.find(name) {
             return pf2_size(face, &mut f, shown(t));
         }
+        if b.dialect == Dialect::Native {
+            let font = native_font(name);
+            let wide = f.width(font.bold, font.px, shown(t)).ceil();
+            return (wide as u32, f.line(font.bold, font.px).1.ceil() as u32);
+        }
         let font = font(name);
         let (bold, px) = (font.bold, font.px);
         let wide = f.width(bold, px as f32, shown(t)).ceil();
         (wide as u32, f.line(bold, px as f32).1.ceil() as u32)
     };
+    images.vector.set(b.dialect == Dialect::Native);
     let env = Env {
         sheet: b.sheet(),
         themes_root: b.themes_root.as_path(),
@@ -290,6 +299,10 @@ fn draw_under(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, b: &L
     cache.background(c, t);
     let s = b.sheet().scale(c.h);
     let faces = Some(&b.faces);
+    let mut own = std::mem::take(&mut cache.burg.own);
+    own.clear();
+    source::resolve(f, cache, t, &screen.screen, b.sheet(), s, &[], &mut own);
+    cache.burg.own = own;
     let mut d = Draw {
         p: Pics { c, images: &mut cache.burg, s, faces },
         f,
@@ -374,6 +387,7 @@ pub(crate) fn frame(
     };
     let sheet = b.sheet();
     let root = b.themes_root.as_path();
+    cache.burg.vector.set(b.dialect == Dialect::Native);
     // The images that show psboot's icon: those of items without a class. One that has no picture of its own gets
     // a size.
     let mut own: Vec<(usize, Vec<usize>)> = vec![];
@@ -385,6 +399,7 @@ pub(crate) fn frame(
         path.splice(0..0, it.path.iter().copied());
         own.push((i, path));
     }
+    own.retain(|(_, p)| menu.screen.at(p).is_none_or(|n| source::of(&sheet, n).is_none()));
     for (_, path) in &own {
         let Some(n) = menu.screen.at(path) else { continue };
         let pic = sheet.get(n, "image").map(|v| Bitmap::parse(pick(v, false), None, root));
@@ -466,6 +481,11 @@ pub(crate) fn frame(
         }
     }
     let skip: Vec<Vec<usize>> = timeout.iter().cloned().chain(icons.iter().map(|i| i.0.clone())).collect();
+    let mut pictures = std::mem::take(&mut cache.burg.own);
+    pictures.clear();
+    let entries: Vec<(&[usize], &Item)> = menu.items.iter().zip(items).map(|(m, it)| (&m.path[..], it)).collect();
+    source::resolve(f, cache, t, &menu.screen, sheet, s, &entries, &mut pictures);
+    cache.burg.own = pictures;
     let mut d = Draw {
         p: Pics { c: &mut *c, images: &mut cache.burg, s, faces },
         f: &mut *f,
@@ -571,7 +591,7 @@ pub(crate) fn frame(
             let area = d.area(n).area(d.p.c.w, d.p.c.h);
             let under = d.p.c.grab(area);
             d.tree(n, &mut path.clone(), &[], true);
-            (path, area, under)
+            (path, area, under, d.p.images.own.clone())
         }),
         _ => None,
     };
@@ -604,7 +624,8 @@ pub(crate) fn frame(
         u[1] = Some(kept);
     });
     let menu = Rc::new(menu);
-    let countdown = countdown.map(|(path, area, under)| Countdown { menu: menu.clone(), path, area, under, s });
+    let countdown =
+        countdown.map(|(path, area, under, own)| Countdown { menu: menu.clone(), path, area, under, s, own });
     let buttons = buttons
         .into_iter()
         .map(|(r, a)| {
@@ -629,6 +650,7 @@ pub(crate) fn tick(
     let b = t.burg.as_ref()?;
     let n = cd.menu.screen.at(&cd.path)?;
     c.restore(cd.area, &cd.under);
+    cache.burg.own.clone_from(&cd.own);
     let mut d = Draw {
         p: Pics { c, images: &mut cache.burg, s: cd.s, faces: Some(&b.faces) },
         f,
@@ -748,6 +770,10 @@ pub(crate) fn dialog(
     draw_under(c, f, cache, t, b, 1, &screen);
     let s = b.sheet().scale(c.h);
     let faces = Some(&b.faces);
+    let mut own = std::mem::take(&mut cache.burg.own);
+    own.clear();
+    source::resolve(f, cache, t, &d.node, sheet, s, &[], &mut own);
+    cache.burg.own = own;
     let mut dr = Draw {
         p: Pics { c: &mut *c, images: &mut cache.burg, s, faces },
         f: &mut *f,

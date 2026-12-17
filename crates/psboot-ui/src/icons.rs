@@ -104,6 +104,11 @@ fn png_whole(b: &[u8]) -> Option<Sprite> {
 
 /// The largest PNG among its pictures.
 fn icns(b: &[u8], size: usize) -> Option<Sprite> {
+    png(icns_png(b)?, size)
+}
+
+/// An ICNS file's largest PNG.
+fn icns_png(b: &[u8]) -> Option<&[u8]> {
     let mut best: Option<&[u8]> = None;
     let mut i = 8;
     while i + 8 <= b.len() {
@@ -117,7 +122,30 @@ fn icns(b: &[u8], size: usize) -> Option<Sprite> {
         }
         i += len;
     }
-    png(best?, size)
+    best
+}
+
+/// The size an SVG says it has, or an ICNS file's largest picture's; none above [`SIDE`].
+pub fn vector_size(b: &[u8]) -> Option<(u32, u32)> {
+    if b.starts_with(b"icns") {
+        return picture_size(icns_png(b)?);
+    }
+    let (w, h) = svg_size(b)?;
+    (w <= SIDE && h <= SIDE).then_some((w, h))
+}
+
+#[cfg(feature = "svg")]
+fn svg_size(b: &[u8]) -> Option<(u32, u32)> {
+    let text = std::str::from_utf8(b).ok().filter(|_| b.len() <= 4 << 20)?;
+    let mut opt = resvg::usvg::Options::default();
+    opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let s = resvg::usvg::Tree::from_str(text, &opt).ok()?.size();
+    Some(((s.width().round() as u32).max(1), (s.height().round() as u32).max(1)))
+}
+
+#[cfg(not(feature = "svg"))]
+fn svg_size(_: &[u8]) -> Option<(u32, u32)> {
+    None
 }
 
 #[cfg(feature = "svg")]

@@ -47,10 +47,12 @@ pub mod keys;
 pub mod layout;
 pub mod menu;
 pub mod native;
+pub mod paint;
 pub mod pf2;
 pub mod screen;
 #[cfg(test)]
 mod shots;
+pub mod source;
 pub mod text;
 pub mod tga;
 pub mod tree;
@@ -482,6 +484,29 @@ template_menuitem {
         }
         if dialect == Dialect::Burg {
             super::text::tests::exercise(root, dir, g.below(8), g.below(8));
+        } else {
+            // The menu drawn with its pictures, as a frame draws it.
+            let mut cache = crate::look::Cache::default();
+            let it = crate::menu::Item { title: "A b".into(), ..Default::default() };
+            let items: Vec<(&[usize], &crate::menu::Item)> = m.items.iter().map(|m| (&m.path[..], &it)).collect();
+            let t = crate::theme::Theme::default();
+            let (cw, ch) = [(96, 64), (1, 1), (300, 200)][g.below(3)];
+            let mut c = Canvas::new(cw, ch);
+            FONTS.with_borrow_mut(|f| {
+                let mut own = vec![];
+                super::source::resolve(f, &mut cache, &t, &m.screen, env.sheet, 1.0, &items, &mut own);
+                cache.burg.own = own;
+                let faces = Faces::default();
+                let mut dr = Draw {
+                    p: Pics { c: &mut c, images: &mut cache.burg, s: 1.0, faces: None },
+                    f,
+                    faces: &faces,
+                    sheet: env.sheet,
+                    themes_root: dir,
+                    done: 0.4,
+                };
+                dr.tree(&m.screen, &mut vec![], &[], g.below(2) == 0);
+            });
         }
     }
 
@@ -596,6 +621,60 @@ template_menuitem {
         "\"@default/../t/theme.ui\"",
         "\"@default/none\"",
         "\"../@default/theme.ui\"",
+        "fill",
+        "vignette",
+        "radius",
+        "stroke",
+        "stroke_width",
+        "shadow",
+        "opacity",
+        "align",
+        "wrap",
+        "ellipsis",
+        "tracking",
+        "transform",
+        "style",
+        "track",
+        "moving",
+        "tint",
+        "filter",
+        "font",
+        "image",
+        "\"linear(180, #fff, #0008)\"",
+        "\"linear(-99999, ${a}, red, #0000, blue)\"",
+        "\"linear(90 , linear(1, #f00, #0f0))\"",
+        "\"radial(#fff)\"",
+        "\"radial(alpha(#fff, 0.2), #000)\"",
+        "\"linear((((((((((\"",
+        "\"0 18 40 0 #0000\"",
+        "\"99999 -99999 99999 99999 #fff\"",
+        "\"0 0 1e9 nan red\"",
+        "\"0:1\"",
+        "\"-1\"",
+        "\"full\"",
+        "\"3:full\"",
+        "center",
+        "right",
+        "upper",
+        "none",
+        "arc",
+        "yes",
+        "grey",
+        "\"9999\"",
+        "\"Inter 600 25.5\"",
+        "\"Inter Bold 99999:Inter 1e9 0.001\"",
+        "\"Inter SemiBold\"",
+        "\"@entry\"",
+        "\"@entry:@letter\"",
+        "\"@letter\"",
+        "\"@warning\"",
+        "\"@icon/locked\"",
+        "\"@icon/../../x\"",
+        "\"@pad/cross\"",
+        "\"@pad/Menu\"",
+        "\"@pad/a-long-button-name-of-many-letters\"",
+        "\"x.svg\"",
+        "\"x.icns,center\"",
     ];
 
     /// `text` with native words put in between its words.
@@ -638,6 +717,26 @@ template_menuitem {
             check_vars(&root);
             let s = Sheet::of(&root, Dialect::Native);
             assert!([0, 1, 720, 1080, usize::MAX].iter().all(|&h| s.scale(h).is_finite() && s.scale(h) > 0.0));
+            exercise_in(&root, Path::new("/nowhere"), &mut g, Dialect::Native);
+        }
+        // Whole trees of the drawn kinds, each with paint, text and picture properties set to native words.
+        let kinds = ["panel", "text", "image", "progressbar", "circular_progress"];
+        let keys = &NATIVE[NATIVE.iter().position(|w| *w == "fill").unwrap()..];
+        for _ in 0..1500 {
+            let mut text = String::from("screen { ");
+            for _ in 0..g.below(12) {
+                text.push_str(kinds[g.below(kinds.len())]);
+                text.push_str(
+                    " { text = \"Wörds of a name\" width = 90 height = 40 fill = \"#808080\" color = \"#fff\" ",
+                );
+                for _ in 0..g.below(10) {
+                    text.push_str(&format!("{} = {} ", keys[g.below(keys.len())], NATIVE[g.below(NATIVE.len())]));
+                }
+                text.push_str(["} ", "", "id = __menu__ } ", "} } "][g.below(4)]);
+            }
+            text.push_str(" } template_menuitem { panel { width = 30 height = 30 image { image = \"@entry\" } } }");
+            let (mut root, mut w) = tree::parse_str_in(Path::new("/nowhere"), &text, true);
+            super::native::resolve(&mut root, &overrides(&mut g), &mut w);
             exercise_in(&root, Path::new("/nowhere"), &mut g, Dialect::Native);
         }
         let r = scratch("fuzz-native");

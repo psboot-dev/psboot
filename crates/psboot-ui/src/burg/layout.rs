@@ -1,8 +1,9 @@
 //! BURG's layout (menu/ext/widget.c `grub_widget_init`): natural sizes children first, then placement parents
 //! first, then `grub_widget_scroll`. Everything is in theme pixels (cells in text mode) and saturating.
-use super::draw::TEXT_MAX;
+use super::draw::{TEXT_MAX, TextStyle, shown};
 use super::keys;
 use super::pf2;
+use super::source::{self, Source};
 use super::tree::{Node, TREE_DEPTH};
 use super::value::{Axis, Bitmap, Dialect, Kind, Mode, Sheet, int, pick};
 use std::path::Path;
@@ -187,9 +188,67 @@ fn piece(env: &Env, node: &Node, key: &str) -> Option<(i32, i32)> {
     loaded.map(wh).or_else(|| halves.iter().any(|b| b.fill.is_some()).then_some(env.sheet.cell()))
 }
 
+/// A native text's size `width` wide (`None`: as wide as it is): its rows wrapped as it is drawn, its letters as
+/// far apart as its `tracking` says.
+fn native_text(env: &Env, node: &Node, width: Option<i32>) -> (i32, i32) {
+    let s = &env.sheet;
+    let st = TextStyle::of(s, node);
+    let t = st.shown(shown(s.text(node)));
+    let font = s.get(node, "font").map_or(pf2::DEFAULT, |v| pick(v, node.selected));
+    let w = |r: &str| {
+        let gaps = st.tracking * r.chars().count() as f32;
+        ((env.text_size)(r, font).0 as f32 + gaps).ceil().max(0.0) as u32
+    };
+    let line = wh((env.text_size)("", font)).1;
+    match width.filter(|&w| w > 0 && st.wrap > 1) {
+        Some(most) => {
+            let rows = super::dialog::wrap(&t, most as u32, st.wrap, &w).len().max(1) as i32;
+            (most, line.saturating_mul(rows))
+        }
+        None => (wh((w(&t), 0)).0, line),
+    }
+}
+
+/// The natural size of a native picture source: a square of its `height` or `width` when it has one, else of
+/// 64 pixels; a pad's button that is no shape is its name on a pill that high.
+fn source_size(env: &Env, node: &Node, src: Source) -> (i32, i32) {
+    let side = ["height", "width"].iter().find_map(|k| get_size(env, node, k, 0, Axis::H).filter(|&v| v > 0));
+    let side = side.unwrap_or(64);
+    match src {
+        Source::Pad(name) if crate::look::shape(name).is_none() => {
+            let text = (env.text_size)(name, &format!("Inter 600 {}", side as f32 * 0.5)).0 as f32;
+            ((text + side as f32 * 0.6).ceil() as i32, side)
+        }
+        _ => (side, side),
+    }
+}
+
+/// A native text's height when it wraps in `width`; `None` for any other node.
+fn wrapped_height(env: &Env, node: &Node, width: i32) -> Option<i32> {
+    let native_text = env.sheet.dialect == Dialect::Native && env.sheet.mode == Mode::Graphics;
+    if !native_text || Kind::of(&node.name) != Some(Kind::Text) || TextStyle::of(&env.sheet, node).wrap < 2 {
+        return None;
+    }
+    Some(self::native_text(env, node, Some(width)).1)
+}
+
 /// The natural size of the widget itself, without children.
 fn own_size(env: &Env, node: &Node, kind: Kind) -> (i32, i32) {
     let s = &env.sheet;
+    if s.mode == Mode::Graphics && s.dialect == Dialect::Native {
+        match kind {
+            Kind::Text => {
+                let width = s.get(node, "width").map(|v| s.size(v, 0, Axis::H));
+                return native_text(env, node, width);
+            }
+            Kind::Image => {
+                if let Some(src) = source::of(s, node) {
+                    return source_size(env, node, src);
+                }
+            }
+            _ => {}
+        }
+    }
     let text = |t: &str| {
         if s.mode == Mode::Text {
             return (t.chars().filter(|&c| c != '\n').take(TEXT_MAX).count() as i32, 1);
@@ -400,6 +459,13 @@ fn place_children(node: &mut Node, env: &Env, depth: usize) {
         }
         if let (Some(a), Some(b)) = (ay.start, ay.end) {
             (c.laid.h, c.laid.fixed_h) = (ih.saturating_sub(a).saturating_sub(b).max(0), true);
+        }
+        // A native text that wraps is as high as its rows are in the width it now has.
+        if c.laid.fixed_w
+            && !c.laid.fixed_h
+            && let Some(h) = wrapped_height(env, c, c.laid.w)
+        {
+            c.laid.h = h;
         }
         at.push((ax, ay));
     }

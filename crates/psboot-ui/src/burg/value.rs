@@ -104,11 +104,13 @@ impl<'a> Sheet<'a> {
         }
     }
 
-    /// One half of a bitmap value, as [`Bitmap::parse`]; a native one's colour field is a native colour.
+    /// One half of a bitmap value, as [`Bitmap::parse`]; a native one's colour field is a native colour, a
+    /// translucent one with 255 less its alpha in the top byte.
     pub fn bitmap(&self, part: &str, default_fill: Option<u32>, themes_root: &Path) -> Bitmap {
         let mut b = Bitmap::parse(part, default_fill, themes_root);
         if self.dialect == Dialect::Native {
-            b.color = split_file(part).1.split(',').nth(1).and_then(|c| self.color(c));
+            let c = split_file(part).1.split(',').nth(1).and_then(|c| self.rgba(c)).filter(|c| c.a > 0);
+            b.color = c.map(|c| u32::from(255 - c.a) << 24 | c.rgb);
         }
         b
     }
@@ -274,7 +276,7 @@ pub fn color_of(sheet: &Sheet, node: &Node, key: &str) -> Option<u32> {
 }
 
 /// A colour with its alpha, 0 (none) to 255 (opaque).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rgba {
     pub rgb: u32,
     pub a: u8,
@@ -472,6 +474,49 @@ pub fn font(name: &str) -> Font {
     };
     let bold = words.iter().skip(1).any(|w| w.contains("Bold"));
     Font { bold, px }
+}
+
+/// A font in psboot's two built-in weights: SemiBold for a weight above 500; its size in theme pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeFont {
+    pub bold: bool,
+    pub px: f32,
+}
+
+/// The largest font size, in theme pixels.
+pub const FONT_PX_MAX: f32 = 256.0;
+
+/// CSS's weight names.
+const WEIGHTS: [(&str, u32); 9] = [
+    ("Thin", 100),
+    ("ExtraLight", 200),
+    ("Light", 300),
+    ("Regular", 400),
+    ("Medium", 500),
+    ("SemiBold", 600),
+    ("Bold", 700),
+    ("ExtraBold", 800),
+    ("Black", 900),
+];
+
+/// A native font name, `Family [weight] <size>`: the weight a CSS name or 1 to 1000 (400 when none; another word
+/// with `Bold` in it is 700, as BURG reads it), the size a number from 1 to [`FONT_PX_MAX`], fractions too (16
+/// when none). `Inter 600 25.5`, `Theme Bold 22`.
+pub fn native_font(name: &str) -> NativeFont {
+    let words: Vec<&str> = name.split_whitespace().take(8).collect();
+    let (px, rest) = match words.split_last() {
+        Some((last, rest)) => match number(last).filter(|n| (1.0..=FONT_PX_MAX).contains(n)) {
+            Some(n) => (n, rest),
+            None => (16.0, &words[..]),
+        },
+        None => (16.0, &words[..]),
+    };
+    let weight = rest.iter().skip(1).rev().find_map(|w| {
+        let named = WEIGHTS.iter().find(|n| n.0 == *w).map(|n| n.1);
+        let number = number(w).filter(|n| (1.0..=1000.0).contains(n)).map(|n| n as u32);
+        named.or(number).or_else(|| w.contains("Bold").then_some(700))
+    });
+    NativeFont { bold: weight.unwrap_or(400) > 500, px }
 }
 
 pub fn font_of(sheet: &Sheet, node: &Node) -> Font {
@@ -799,5 +844,22 @@ mod tests {
         let before = t.clone();
         set_parm(&mut t.children[0], "title", "x");
         assert_eq!(t, before);
+    }
+
+    #[test]
+    fn native_font_names_give_weight_and_size() {
+        let f = |n: &str| {
+            let f = native_font(n);
+            (f.bold, f.px)
+        };
+        assert_eq!(f("Inter 600 25.5"), (true, 25.5));
+        assert_eq!(f("Inter 500 20"), (false, 20.0));
+        assert_eq!(f("Inter SemiBold 18"), (true, 18.0));
+        assert_eq!(f("Theme Bold 22"), (true, 22.0));
+        assert_eq!(f("Inter Thin 22"), (false, 22.0));
+        assert_eq!(f("Inter 24"), (false, 24.0));
+        assert_eq!(f("Inter"), (false, 16.0));
+        assert_eq!(f("Inter 900 99999"), (true, 16.0));
+        assert_eq!(f(""), (false, 16.0));
     }
 }
