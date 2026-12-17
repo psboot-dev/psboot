@@ -159,7 +159,7 @@ impl Direction {
         matches!(self, Direction::LeftToRight | Direction::RightToLeft)
     }
 
-    fn reverse(self) -> bool {
+    pub fn reverse(self) -> bool {
         matches!(self, Direction::BottomToTop | Direction::RightToLeft)
     }
 }
@@ -347,13 +347,14 @@ impl Attach {
         self.start.is_some() || self.end.is_some() || self.center.is_some()
     }
 
+    /// As `init_size` sets x: `attach_left`, then `attach_right`, then `attach_hcenter`, the last one given wins.
     fn pos(self, parent: i32, len: i32) -> i32 {
-        if let Some(s) = self.start {
-            s
+        if let Some(c) = self.center {
+            (parent.saturating_sub(len) / 2).saturating_add(c)
         } else if let Some(e) = self.end {
             parent.saturating_sub(len).saturating_sub(e)
         } else {
-            (parent.saturating_sub(len) / 2).saturating_add(self.center.unwrap_or(0))
+            self.start.unwrap_or(0)
         }
     }
 }
@@ -490,6 +491,39 @@ pub fn layout(screen: &mut Node, env: &Env, w: i32, h: i32) {
     (screen.laid.w, screen.laid.h) = (w, h);
     let all = Rect { x: 0, y: 0, w, h };
     place(screen, env, 0, 0, true, all, 0);
+}
+
+/// `grub_dialog_popup`'s `grub_widget_init`: `node`, added as the last child of the laid `screen`, is laid out
+/// alone as BURG lays out a dialog or popup: its natural size; `width`, `height` and `attach_*` against the
+/// screen's inner area; at that area's corner on an axis nothing attaches; never stretched; the screen's other
+/// children stay where they are.
+pub fn layout_over(screen: &Node, node: &mut Node, env: &Env) {
+    let (outer, inner) = (screen.laid.outer, screen.laid.inner);
+    natural(node, env, (outer.w, outer.h), 1);
+    let clip = screen.laid.clip.intersect(inner);
+    if node.laid.kind.is_none() {
+        place(node, env, inner.x, inner.y, false, clip, 1);
+        return;
+    }
+    let s = &env.sheet;
+    let (iw, ih) = (inner.w, inner.h);
+    if let Some(v) = s.get(node, "width") {
+        (node.laid.w, node.laid.fixed_w) = (s.size(v, iw, Axis::H), true);
+    }
+    if let Some(v) = s.get(node, "height") {
+        (node.laid.h, node.laid.fixed_h) = (s.size(v, ih, Axis::V), true);
+    }
+    let ax = Attach::read(env, node, ["attach_left", "attach_right", "attach_hcenter"], iw, Axis::H);
+    let ay = Attach::read(env, node, ["attach_top", "attach_bottom", "attach_vcenter"], ih, Axis::V);
+    if let (Some(a), Some(b)) = (ax.start, ax.end) {
+        (node.laid.w, node.laid.fixed_w) = (iw.saturating_sub(a).saturating_sub(b).max(0), true);
+    }
+    if let (Some(a), Some(b)) = (ay.start, ay.end) {
+        (node.laid.h, node.laid.fixed_h) = (ih.saturating_sub(a).saturating_sub(b).max(0), true);
+    }
+    let x = if ax.fixed() { ax.pos(iw, node.laid.w) } else { 0 };
+    let y = if ay.fixed() { ay.pos(ih, node.laid.h) } else { 0 };
+    place(node, env, inner.x.saturating_add(x), inner.y.saturating_add(y), screen.laid.visible, clip, 1);
 }
 
 /// `grub_widget_scroll`: shifts the flowing siblings of the node at `path` (from `screen`) along their parent's
@@ -668,6 +702,46 @@ pub(crate) mod tests {
         assert_eq!(at(&s, &[1]).outer, r(82, 84, 10, 10));
         assert_eq!(at(&s, &[2]).outer, r(47, 29, 10, 10));
         assert_eq!(at(&s, &[3]).outer, r(1, 3, 97, 93));
+    }
+
+    #[test]
+    fn the_last_attach_init_size_reads_wins() {
+        let t = "screen { panel { width = 10/1 height = 10/1 attach_left = 5/1 attach_hcenter = 0
+                     attach_top = 1/1 attach_vcenter = 3/1 }
+                   panel { width = 10/1 height = 10/1 attach_left = 5/1 attach_right = 7/1 } }";
+        let (_, s) = laid(t, 100, 100);
+        assert_eq!(at(&s, &[0]).outer, r(45, 48, 10, 10));
+        // Left and right together fix the width, and the left edge stays.
+        assert_eq!(at(&s, &[1]).outer, r(5, 0, 88, 10));
+    }
+
+    /// A dialog over a laid screen: at its own attachments against the screen's inner area, else at the area's
+    /// corner, at its natural size, unstretched; the screen's children do not move.
+    #[test]
+    fn a_dialog_is_laid_out_over_the_screen() {
+        let (dir, root) = setup(
+            "screen { margin_size = 1/1 panel { height = 4/1 } }
+             d { panel { attach_hcenter = 0 attach_bottom = 10/1 width = 50% text { text = ab } } }
+             e { panel { text { text = abc } } }
+             f { thing { } }",
+        );
+        let env = env(&root, &dir);
+        let mut s = root.child("screen").unwrap().clone();
+        layout(&mut s, &env, 202, 102);
+        let before = s.clone();
+        let mut d = root.child("d").unwrap().children[0].clone();
+        layout_over(&s, &mut d, &env);
+        assert_eq!(d.laid.outer, r(51, 75, 100, 16));
+        assert_eq!(d.children[0].laid.outer, r(51, 75, 100, 16));
+        assert_eq!(d.laid.clip, r(1, 1, 200, 100));
+        let mut e = root.child("e").unwrap().children[0].clone();
+        layout_over(&s, &mut e, &env);
+        assert_eq!(e.laid.outer, r(1, 1, 24, 16));
+        assert!(e.laid.visible);
+        let mut f = root.child("f").unwrap().children[0].clone();
+        layout_over(&s, &mut f, &env);
+        assert!(!f.laid.visible);
+        assert_eq!(s, before);
     }
 
     #[test]
