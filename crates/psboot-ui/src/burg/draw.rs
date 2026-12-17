@@ -727,6 +727,8 @@ impl Draw<'_> {
     /// A native text: its font (PF2 by name, else Inter's weight and size), its colour with alpha, in rows wrapped
     /// to its box or cut with `…`, each aligned in the box.
     fn native_text(&mut self, n: &Node, outer: Px, clip: Px, t: &str) {
+        // A box is laid out at the theme's size and drawn scaled: its text may come out a pixel or two wider.
+        const SLACK: f32 = 2.0;
         let Some(color) = self.rgba(n, "color") else { return };
         let st = TextStyle::of(&self.sheet, n);
         let t = st.shown(t);
@@ -741,7 +743,7 @@ impl Draw<'_> {
             let width = |r: &str| run.width(&mut f.borrow_mut(), r);
             if st.wrap > 1 {
                 super::dialog::wrap(&t, max.max(1.0) as u32, st.wrap, &|r| width(r).ceil() as u32)
-            } else if st.ellipsis && width(&t) > max {
+            } else if st.ellipsis && width(&t) > max + SLACK {
                 vec![fit(&t, max, &width)]
             } else {
                 vec![t.into_owned()]
