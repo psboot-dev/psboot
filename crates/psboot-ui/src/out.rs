@@ -218,6 +218,8 @@ pub(crate) struct Out {
     pad: Option<pad::Profile>,
     /// A BURG theme's menu in text.
     cells: Kept,
+    /// [`theme::picks`] when its theme was loaded.
+    picks: u32,
 }
 
 impl Pic {
@@ -252,7 +254,11 @@ pub(crate) fn keep(out: Out) {
 }
 
 pub(crate) fn kept() -> Option<Out> {
-    KEPT.with(|k| k.borrow_mut().take())
+    let mut out = KEPT.with(|k| k.borrow_mut().take())?;
+    if out.picks != theme::picks() {
+        out.themed();
+    }
+    Some(out)
 }
 
 impl Out {
@@ -263,7 +269,14 @@ impl Out {
         // The last picture's screen, still showing it: the next is drawn over it.
         if let Some(px) = crate::logo::unpark() {
             crate::logo::stop();
-            return Out { tty, pic: Some(Pic::new(px)), pad: None, caps: false, cells: Default::default() };
+            return Out {
+                tty,
+                pic: Some(Pic::new(px)),
+                pad: None,
+                caps: false,
+                cells: Default::default(),
+                picks: theme::picks(),
+            };
         }
         let ui = option("ui");
         let order: &[&str] = match ui.as_deref() {
@@ -285,7 +298,14 @@ impl Out {
                     // The log over the boot logo stops once the picture has the screen: no console between.
                     crate::logo::stop();
                     log!("menu through {how}");
-                    return Out { tty, pic: Some(Pic::new(p)), pad: None, caps: false, cells: Default::default() };
+                    return Out {
+                        tty,
+                        pic: Some(Pic::new(p)),
+                        pad: None,
+                        caps: false,
+                        cells: Default::default(),
+                        picks: theme::picks(),
+                    };
                 }
                 Err(e) => log!("no {how} menu: {e}"),
             }
@@ -293,6 +313,21 @@ impl Out {
         crate::logo::stop();
         big_font(&tty);
         Out::text(tty)
+    }
+
+    /// The theme picked since it was loaded, from now on.
+    fn themed(&mut self) {
+        self.picks = theme::picks();
+        self.cells = Default::default();
+        if let Some(p) = &mut self.pic {
+            let theme = theme::Theme::load();
+            p.f = gfx::Fonts::with(theme.fonts.as_ref());
+            let (pad, caps) = (p.cache.pad.take(), p.cache.caps);
+            p.cache = Default::default();
+            (p.cache.pad, p.cache.caps) = (pad, caps);
+            p.layout = Default::default();
+            p.theme = theme;
+        }
     }
 
     /// A picture when `screen`, else text.
@@ -303,7 +338,7 @@ impl Out {
     pub(crate) fn text(mut tty: File) -> Out {
         crate::logo::stop();
         let _ = tty.write_all(b"\x1b[2J");
-        Out { tty, pic: None, pad: None, caps: false, cells: Default::default() }
+        Out { tty, pic: None, pad: None, caps: false, cells: Default::default(), picks: theme::picks() }
     }
 
     /// The pad there is now; true when it is another than before, for the hints to be drawn again.

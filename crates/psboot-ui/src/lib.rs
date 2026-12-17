@@ -40,6 +40,11 @@ pub use logo::{entry as logo_entry, now as logo_log_now, start as logo_log};
 pub use menu::{Bar, Choice, Item, Menu, Typed, again, choose, let_go};
 pub use typing::{Console, Edited, ask, edit, edit_entry, secret};
 
+/// The themes installed, and the one the menu uses.
+pub mod themes {
+    pub use crate::theme::{Installed, MAX, current, installed, installed_in, name_ok, pick, shown};
+}
+
 /// The colours of icons that are no entry's.
 pub mod accent {
     /// psboot's own: Advanced, power, the command line.
