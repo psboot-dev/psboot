@@ -509,7 +509,114 @@ template_menuitem {
                 };
                 dr.tree(&m.screen, &mut vec![], &[], g.below(2) == 0);
             });
+            exercise_places(root, dir, g);
         }
+    }
+
+    thread_local! {
+        /// How many native trees made a menu with psboot's places.
+        static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// psboot's places, binds, states and conditions in a native tree with the built-in's places grafted, filled
+    /// with random data, laid out and drawn.
+    fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
+        use super::places::{self, HINTS_MAX, NOTES_MAX, Now};
+        use crate::menu::{Bar, BarAt, Item};
+        thread_local! {
+            static FONTS: std::cell::RefCell<Fonts> = std::cell::RefCell::new(Fonts::new());
+        }
+        let mut root = root.clone();
+        let (base, _) = super::native::load(dir, None, &[]);
+        let _ = places::graft(&mut root, &base);
+        if root.child("template_menuitem").is_none()
+            && let Some(t) = base.child("template_menuitem")
+        {
+            root.children.push(t.clone());
+        }
+        if root.child("screen").is_none() {
+            root.children.push(Node::named("screen"));
+        }
+        // Templates of any shape, and places on any node.
+        for name in ["template_toolitem", "template_note", "template_hint"] {
+            if g.below(2) == 0 && !root.children.is_empty() {
+                let mut t = root.children[g.below(root.children.len())].clone();
+                t.name = name.into();
+                root.children.push(t);
+            }
+        }
+        if let Some(s) = root.children.iter_mut().find(|c| c.name == "screen") {
+            for id in ["__menu__", "__tools__", "__notes__", "__hints__", "__timeout__"] {
+                let mut n = &mut *s;
+                while !n.children.is_empty() && g.below(3) != 0 {
+                    let k = g.below(n.children.len());
+                    n = &mut n.children[k];
+                }
+                n.set("id", id);
+            }
+        }
+        assert!(root.count() <= NODES_MAX + 1 + base.count());
+        let n = g.below(8);
+        let items: Vec<Item> = (0..n)
+            .map(|i| Item {
+                title: "é".repeat(i * 30),
+                root: "r".into(),
+                tool: i >= n / 2,
+                off: g.below(2) == 0,
+                warn: g.below(2) == 0,
+                ..Default::default()
+            })
+            .collect();
+        let notes: Vec<String> = (0..g.below(40)).map(|i| "note ".repeat(i)).collect();
+        let part = [None, Some(0.5), Some(f32::NAN), Some(-3.0)][g.below(4)];
+        let at = [0.0, 0.7, -1.0, f32::INFINITY, f32::NAN][g.below(5)];
+        let bar = BarAt { bar: Bar { step: "s".into(), part, detail: "d".into() }, at };
+        let now = Now {
+            title: "t",
+            items: &items,
+            sel: g.below(10),
+            seconds: Some(g.next()),
+            counting: g.below(2) == 0,
+            notes: &notes,
+            bar: (g.below(2) == 0).then_some(&bar),
+            back: g.below(2) == 0,
+            hints: (0..g.below(30)).map(|i| (i, ["", "cross", "a b"][g.below(3)].to_string(), "K", "what")).collect(),
+            pad: g.below(2) == 0,
+            rows: g.below(2) == 0,
+        };
+        let entries: Vec<Entry> = items
+            .iter()
+            .map(|it| Entry { title: it.title.clone(), classes: vec![], command: Action::Choose })
+            .collect();
+        let Ok(mut m) = places::build(&root, &entries, Some(n / 2)) else { return };
+        BUILT.with(|b| b.set(b.get() + 1));
+        assert!(m.items.len() <= n);
+        let sheet = Sheet::of(&root, Dialect::Native);
+        let hints = places::fill(&mut m, &root, sheet, &now, "fuzz");
+        assert!(hints.len() <= HINTS_MAX);
+        if let Some(t) = m.screen.find_id("__notes__").and_then(|p| m.screen.at(&p)) {
+            let each = root.child("template_note").map_or(0, |t| t.children.len());
+            assert!(t.children.len() <= NOTES_MAX * each + t.children.len().min(NODES_MAX));
+        }
+        m.select(now.sel);
+        places::focus(&mut m, &[0, usize::MAX]);
+        places::focus(&mut m, &[0]);
+        let env = Env { sheet, themes_root: dir, image_size: &fake_image, text_size: &fake_text };
+        let sizes = [(1920, 1080), (0, 0), (i32::MAX, i32::MAX)];
+        let (w, h) = sizes[g.below(sizes.len())];
+        m.layout(&env, w, h);
+        let spots = places::spots(&m, &sheet, &hints);
+        if let Some((p, _)) = spots.get(g.below(spots.len() + 1)) {
+            places::hover(&mut m, &p.clone());
+            m.layout(&env, w, h);
+        }
+        let _ = (m.item_rects(), m.buttons(&env));
+        let (mut c, mut images, faces) = (Canvas::new(48, 32), Images::default(), Faces::default());
+        FONTS.with_borrow_mut(|f| {
+            let p = Pics { c: &mut c, images: &mut images, s: 0.02, faces: None };
+            let mut d = Draw { p, f, faces: &faces, sheet, themes_root: dir, done: 0.5 };
+            d.tree(&m.screen, &mut vec![], &[], true);
+        });
     }
 
     /// `b` changed a few times: bytes set, often to 0 or 0xff, cut short, or bytes put in.
@@ -677,6 +784,47 @@ template_menuitem {
         "\"@pad/a-long-button-name-of-many-letters\"",
         "\"x.svg\"",
         "\"x.icns,center\"",
+        "when",
+        "bind",
+        "\"item.warn\"",
+        "\"item.selected\"",
+        "\"!countdown|bar\"",
+        "\"show_title=yes|menu.back\"",
+        "\"a=${b}|!pad|notes|picked.rows\"",
+        "\"||!|=\"",
+        "\"rm -rf /\"",
+        "menu.title",
+        "picked.title",
+        "picked.root",
+        "countdown.text",
+        "countdown.seconds",
+        "countdown.part",
+        "bar.step",
+        "bar.says",
+        "bar.part",
+        "prompt.secret",
+        "__menu__",
+        "__tools__",
+        "__notes__",
+        "__hints__",
+        "__title__",
+        "__detail__",
+        "__warn__",
+        "__timeout__",
+        "template_menuitem",
+        "template_toolitem",
+        "template_note",
+        "template_hint",
+        "parameters",
+        "\"button=b.image:key=k.text:what=w.text:text=t.text:root=r.text\"",
+        "color@hover",
+        "color@warn",
+        "background@selected",
+        "background@focus",
+        "image@off",
+        "image@",
+        "@@",
+        "id",
     ];
 
     /// `text` with native words put in between its words.
@@ -757,5 +905,7 @@ template_menuitem {
             check_vars(&root);
             exercise_in(&root, &themes, &mut g, Dialect::Native);
         }
+        // Many of them had psboot's places filled.
+        assert!(BUILT.with(|b| b.get()) > 500);
     }
 }
