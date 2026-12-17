@@ -1,7 +1,7 @@
 //! The boot menu as a BURG tree (menu/ext/main.c `show_menu`): the theme's `screen` with one `template_menuitem`
 //! per entry in `__menu__`, the selection, the countdown subtree and the items' rectangles.
 use super::keys::{Action, action};
-use super::layout::{Env, Rect, layout, scroll_to};
+use super::layout::{Env, Rect, layout, layout_over, scroll_to};
 use super::tree::Node;
 use super::value::set_parm;
 
@@ -38,6 +38,7 @@ pub struct Item {
 }
 
 /// The menu's tree and where its parts are in it.
+#[derive(Clone)]
 pub struct Menu {
     /// The clone of the theme's `screen`, with the items in it.
     pub screen: Node,
@@ -57,6 +58,55 @@ pub fn choose_class(classes: Option<&Node>, candidates: &[String]) -> Option<Str
         let burg = CLASSES.iter().filter(|(_, ids)| ids.contains(&c.as_str())).map(|(b, _)| *b);
         std::iter::once(c.as_str()).chain(burg).find(|n| has(n)).map(String::from)
     })
+}
+
+/// `set_position` (menu/ext/main.c, `menu_popup -r`): a popup's place by the item `at` (theme pixels from the
+/// screen's corner) that opens it, on a screen `w` by `h`. `popup` and `direction` are the item's parent's own
+/// properties. `popup = abs` leaves the popup's own attachments; otherwise it gets `attach_left` or
+/// `attach_right` and `attach_top` or `attach_bottom` as `v/v`: beside the item across a flow that goes down, under
+/// or over it along one that goes across, on the side with more room unless `popup` names one.
+pub fn set_position(popup: &mut Node, at: Rect, pos: Option<&str>, direction: Option<&str>, (w, h): (i32, i32)) {
+    let pos = pos.unwrap_or("");
+    if pos == "abs" {
+        return;
+    }
+    let horizontal = matches!(direction, Some("left_to_right" | "right_to_left"));
+    let near = |o: i32, l: i32, all: i32| i32::from(o.saturating_mul(2).saturating_add(l) <= all);
+    let mut right = if horizontal { -1 } else { near(at.x, at.w, w) };
+    match pos {
+        "right" => right = 1,
+        "left" => right = 0,
+        _ => {}
+    }
+    let (key, v) = match right {
+        0 => ("attach_right", w.saturating_sub(at.x)),
+        r => ("attach_left", if r > 0 { at.right() } else { at.x }),
+    };
+    popup.set(key, &format!("{v}/{v}"));
+    let mut bottom = if horizontal { near(at.y, at.h, h) } else { -1 };
+    match pos {
+        "bottom" => bottom = 1,
+        "top" => bottom = 0,
+        _ => {}
+    }
+    let (key, v) = match bottom {
+        0 => ("attach_bottom", h.saturating_sub(at.y)),
+        b => ("attach_top", if b > 0 { at.bottom() } else { at.y }),
+    };
+    popup.set(key, &format!("{v}/{v}"));
+}
+
+/// `grub_widget_select_node` on the tree from `root`: the node at `path`, its subtree and its ancestors are
+/// SELECTED, nothing else.
+pub fn select_path(root: &mut Node, path: &[usize]) {
+    root.flag_all(false);
+    let mut n = root;
+    for &k in path {
+        n.selected = true;
+        let Some(c) = n.children.get_mut(k) else { return };
+        n = c;
+    }
+    n.flag_all(true);
 }
 
 impl Menu {
@@ -91,19 +141,101 @@ impl Menu {
         Ok(Menu { screen, menu, timeout, items, picked: 0 })
     }
 
+    /// A submenu as BURG pops it up (menu/ext/main.c `show_menu`, nested): a clone of `template_submenu`'s first
+    /// node, a clone of `template_subitem`'s first node per entry in its `__child__` (else in its root). Fails when
+    /// the theme lacks either.
+    pub fn popup(root: &Node, entries: &[Entry]) -> Result<Menu, String> {
+        let first = |name: &str| root.child(name).and_then(|t| t.children.first());
+        let mut screen = first("template_submenu").ok_or("the theme has no template_submenu")?.clone();
+        let template = first("template_subitem").ok_or("the theme has no template_subitem")?;
+        let menu = screen.find_id("__child__").unwrap_or_default();
+        let classes = root.child("class");
+        let target = screen.at_mut(&menu).ok_or("no __child__")?;
+        let mut items = vec![];
+        for (i, e) in entries.iter().enumerate() {
+            let class = choose_class(classes, &e.classes);
+            let mut n = template.clone();
+            set_parm(&mut n, "title", &e.title);
+            if let Some(c) = &class {
+                set_parm(&mut n, "class", c);
+            }
+            n.set("index", &i.to_string());
+            let mut path = menu.clone();
+            path.push(target.children.len());
+            target.children.push(n);
+            items.push(Item { path, class, command: e.command.clone() });
+        }
+        Ok(Menu { screen, menu, timeout: None, items, picked: 0 })
+    }
+
     /// `grub_widget_select_node`: item `i` is picked; it, its subtree and its ancestors are SELECTED, nothing
     /// else. Lay out again afterwards, since a selected image may have another size.
     pub fn select(&mut self, i: usize) {
         let Some(item) = self.items.get(i) else { return };
         self.picked = i;
-        self.screen.flag_all(false);
-        let mut n = &mut self.screen;
-        for &k in &item.path {
-            n.selected = true;
-            let Some(c) = n.children.get_mut(k) else { return };
-            n = c;
+        let path = item.path.clone();
+        self.select_node(&path);
+    }
+
+    /// The node at `path` is selected as [`Menu::select`] selects an item, whatever it is.
+    pub fn select_node(&mut self, path: &[usize]) {
+        select_path(&mut self.screen, path);
+    }
+
+    /// Lays out the popup over the laid `screen` it is shown on ([`layout_over`]) and scrolls the picked item into
+    /// its parent's area.
+    pub fn layout_over(&mut self, screen: &Node, env: &Env) {
+        layout_over(screen, &mut self.screen, env);
+        if let Some(it) = self.items.get(self.picked) {
+            scroll_to(&mut self.screen, env, &it.path);
         }
-        n.flag_all(true);
+    }
+
+    /// The nodes BURG's focus can be on, in the tree's order: each node's path, whether it is one (an item, or a
+    /// shown widget whose command maps to an action and that has a size) and whether it is an anchor.
+    fn stops(&self) -> Vec<(Vec<usize>, bool, bool)> {
+        let mut out = vec![];
+        let mut stack: Vec<(&Node, Vec<usize>)> = vec![(&self.screen, vec![])];
+        while let Some((n, path)) = stack.pop() {
+            let item = self.items.iter().any(|it| it.path == path);
+            let inside = !self.menu.is_empty() && path.len() > self.menu.len() && path.starts_with(&self.menu);
+            let node = item || (!inside && n.laid.focusable && n.laid.visible);
+            out.push((path.clone(), node, n.laid.anchor || path.is_empty()));
+            for (i, c) in n.children.iter().enumerate().rev() {
+                let mut p = path.clone();
+                p.push(i);
+                stack.push((c, p));
+            }
+        }
+        out
+    }
+
+    /// Where `ui_next_anchor` (`forward`) or `ui_prev_anchor` moves the focus from the node at `from`, as
+    /// menu/ext/widget.c `run_dir_cmd` does: from the nearest anchor around it, the next (previous) focusable node
+    /// in the tree's order outside that anchor, round the end; with no anchor around it but the root, the next
+    /// (previous) focusable node after (before) it. `None`: nowhere else.
+    pub fn anchor_step(&self, from: &[usize], forward: bool) -> Option<Vec<usize>> {
+        let all = self.stops();
+        let is_anchor = |p: &[usize]| all.iter().any(|s| s.0 == p && s.2);
+        let anchor = (1..=from.len()).rev().map(|k| &from[..k]).find(|p| is_anchor(p)).unwrap_or(&[]);
+        let start = if anchor.is_empty() { from } else { anchor };
+        let inside = |p: &[usize]| !anchor.is_empty() && p.len() > anchor.len() && p.starts_with(anchor);
+        let list: Vec<&(Vec<usize>, bool, bool)> = all.iter().filter(|s| !inside(&s.0)).collect();
+        let at = list.iter().position(|s| s.0 == start)?;
+        if forward {
+            return (1..list.len()).map(|k| list[(at + k) % list.len()]).find(|s| s.1).map(|s| s.0.clone());
+        }
+        let mut save = None;
+        for s in &list {
+            if s.0 == start {
+                if save.is_some() {
+                    break;
+                }
+            } else if s.1 {
+                save = Some(s.0.clone());
+            }
+        }
+        save
     }
 
     /// Lays out the screen at `w` x `h` theme pixels and scrolls the picked item into its parent's area.
@@ -294,6 +426,68 @@ mod tests {
         let env = env(&root, &dir);
         m.layout(&env, 1000, 500);
         assert_eq!(m.buttons(&env), [(Rect { x: 984, y: 0, w: 16, h: 16 }, Action::Off)]);
+    }
+
+    #[test]
+    fn a_popup_holds_subitems_in_its_child_panel() {
+        let t = "template_submenu { panel { text { } panel { id = __child__ } } }
+            template_subitem { panel { parameters = \"title=label.text\" text { id = label } } }";
+        let (_, root) = setup(t);
+        let m = Menu::popup(&root, &entries()[..2]).unwrap();
+        assert_eq!(m.menu, [1]);
+        assert_eq!(m.items.iter().map(|i| i.path.clone()).collect::<Vec<_>>(), [vec![1, 0], vec![1, 1]]);
+        assert_eq!(m.screen.at(&[1, 1, 0]).unwrap().prop("text"), Some("Mac"));
+        // Without a `__child__` the items go in the popup's root; without either template there is none.
+        let (_, root) = setup("template_submenu { panel { } } template_subitem { text { } }");
+        assert_eq!(Menu::popup(&root, &entries()).unwrap().items[3].path, [3]);
+        let (_, root) = setup("template_submenu { panel { } }");
+        assert!(Menu::popup(&root, &entries()).is_err());
+    }
+
+    #[test]
+    fn a_popup_opens_on_the_side_with_room() {
+        let at = Rect { x: 100, y: 50, w: 20, h: 10 };
+        let set = |at: Rect, pos, dir| {
+            let mut n = Node::default();
+            set_position(&mut n, at, pos, dir, (1000, 500));
+            n.props
+        };
+        let p = |k: &str, v: &str| (k.to_string(), v.to_string());
+        // Beside an item of a list that goes down, under one of a row.
+        assert_eq!(set(at, None, None), [p("attach_left", "120/120"), p("attach_top", "50/50")]);
+        assert_eq!(set(Rect { x: 900, ..at }, None, None), [p("attach_right", "100/100"), p("attach_top", "50/50")]);
+        let row = Some("left_to_right");
+        assert_eq!(set(at, None, row), [p("attach_left", "100/100"), p("attach_top", "60/60")]);
+        assert_eq!(set(at, Some("top"), row), [p("attach_left", "100/100"), p("attach_bottom", "450/450")]);
+        assert_eq!(set(at, Some("left"), None), [p("attach_right", "900/900"), p("attach_top", "50/50")]);
+        assert!(set(at, Some("abs"), None).is_empty());
+    }
+
+    const ANCHORS: &str = "
+        screen {
+          panel { id = __menu__ anchor = 1 direction = left_to_right }
+          panel { anchor = 1 direction = left_to_right
+                  text { text = A command = halt } text { text = B command = reboot } text { text = C command = \"set x\" } }
+        }
+        template_menuitem { panel { width = 10 height = 5 } }";
+
+    #[test]
+    fn anchors_take_the_focus_from_one_to_the_next() {
+        let (dir, root) = setup(ANCHORS);
+        let mut m = Menu::build(&root, &entries()[..3]).unwrap();
+        m.layout(&env(&root, &dir), 1000, 500);
+        // From an item out of the menu to the first button, from a button back to the menu's first item.
+        assert_eq!(m.anchor_step(&[0, 1], true), Some(vec![1, 0]));
+        assert_eq!(m.anchor_step(&[1, 0], true), Some(vec![0, 0]));
+        assert_eq!(m.anchor_step(&[0, 1], false), Some(vec![1, 1]));
+        assert_eq!(m.anchor_step(&[1, 1], false), Some(vec![0, 2]));
+        // Without anchors: the next node, the button with no action left out.
+        let (dir, root) = setup(&ANCHORS.replace("anchor = 1", ""));
+        let mut m = Menu::build(&root, &entries()[..3]).unwrap();
+        m.layout(&env(&root, &dir), 1000, 500);
+        assert_eq!(m.anchor_step(&[0, 2], true), Some(vec![1, 0]));
+        assert_eq!(m.anchor_step(&[1, 1], true), Some(vec![0, 0]));
+        assert_eq!(m.anchor_step(&[0, 0], false), Some(vec![1, 1]));
     }
 
     #[test]
