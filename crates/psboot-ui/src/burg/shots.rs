@@ -148,6 +148,43 @@ fn a_message_in_the_test_theme() {
     assert_eq!(back.cells.iter().flatten().count(), 3);
 }
 
+/// The native test theme under tests/native/themes: theme.toml with a theme.ui, drawn by the tree at psboot's
+/// scale, `h/1080`.
+#[test]
+fn the_native_test_theme_draws_the_boot_menu() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native/themes/row");
+    let t = Theme::from_dir(&std::fs::read_to_string(dir.join("theme.toml")).unwrap(), &dir);
+    let b = t.burg.as_ref().expect("the native test theme makes a boot menu");
+    assert_eq!(b.dialect, super::value::Dialect::Native);
+    let vars = b.root.child("vars").unwrap();
+    assert_eq!(
+        (vars.prop("icon_size"), vars.prop("back"), vars.prop("gap")),
+        (Some("100"), Some("#1b1f26"), Some("24"))
+    );
+    let mut cells = vec![];
+    for (w, h, name) in [(1920, 1080, "1080"), (1280, 720, "720")] {
+        let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
+        let l = draw(&mut c, &mut cache, &t, 1, Some(0.4));
+        keep(&c, &format!(".native-{name}"));
+        // The theme's own background colour, from its [vars].
+        assert_eq!(c.px[w * (h - 2) + 1], 0x1b1f26);
+        assert!(l.burg.is_some());
+        cells.push(l.cells.clone());
+    }
+    // Nine items of 170 x 200 pixels and 24 apart, 1722 pixels, centred in the menu's 1766.
+    let first = cells[0][0].unwrap();
+    assert_eq!((first.x, first.y, first.w, first.h), (99.0, 360.0, 170.0, 200.0));
+    assert_eq!(cells[0][8].unwrap().x, 99.0 + 8.0 * 194.0);
+    // At 720 lines everything is two thirds as large and as far.
+    for (a, b) in cells[0].iter().zip(&cells[1]) {
+        assert_eq!(a.is_some(), b.is_some());
+        let (Some(a), Some(b)) = (a, b) else { continue };
+        for (x, y) in [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)] {
+            assert!((x * 2.0 / 3.0 - y).abs() <= 1.0, "{a:?} {b:?}");
+        }
+    }
+}
+
 /// A theme with no screen is no BURG theme: psboot's own look.
 #[test]
 fn a_theme_without_a_menu_is_psboots_own() {

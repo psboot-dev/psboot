@@ -545,6 +545,7 @@ pub(crate) mod tests {
             text: None,
             back: 0,
             faces: Default::default(),
+            dialect: Default::default(),
         })
     }
 
@@ -750,6 +751,7 @@ pub(crate) mod tests {
             text: None,
             back: 0,
             faces: Default::default(),
+            dialect: Default::default(),
         };
         let items: Vec<Item> = ["Alpha", "Beta", "Gamma"]
             .iter()
@@ -798,6 +800,7 @@ pub(crate) mod tests {
             text: None,
             back: 0,
             faces: Default::default(),
+            dialect: Default::default(),
         };
         let mut its = items();
         its.truncate(n);

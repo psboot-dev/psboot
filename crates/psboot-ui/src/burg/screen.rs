@@ -3,7 +3,7 @@
 //! alone between the seconds.
 use super::dialog::{Ask, Dialog, ROWS_MAX, build, wrap};
 use super::draw::Typed;
-use super::draw::{Draw, Images, Pics, Px, pf2_size, px, scale, shown};
+use super::draw::{Draw, Images, Pics, Px, pf2_size, px, shown};
 use super::keys::{Action, KeyName, bindings};
 use super::layout::layout_over;
 use super::layout::{self, Env};
@@ -11,7 +11,7 @@ use super::menu::{Entry, Menu, choose_class, select_path, set_position};
 use super::pf2::{self, Faces};
 use super::theme_files;
 use super::tree::{self, Node};
-use super::value::{Bitmap, Kind, Sheet, color, font, int, pick};
+use super::value::{Bitmap, Dialect, Kind, Sheet, font, int, pick};
 use crate::bind;
 use crate::gfx::{Area, Canvas, Fonts, Rect};
 use crate::look::{self, BarPlace, Cache, Layout};
@@ -43,6 +43,8 @@ pub struct Loaded {
     pub back: u32,
     /// The PF2 fonts it may name.
     pub faces: Faces,
+    /// BURG's format, or psboot's native one.
+    pub dialect: Dialect,
 }
 
 /// `s` cut to [`LOGGED`] characters, for the log.
@@ -71,8 +73,36 @@ impl Loaded {
         l
     }
 
+    /// Native theme `name` of the tree at `themes_root`: the built-in files, then its tree file `tree` (relative
+    /// to `themes_root`), with theme.toml's variables `vars`; read once a process, `None`, logged once, when it
+    /// has no boot menu.
+    pub fn native(themes_root: &Path, name: &str, tree: &Path, vars: &[(String, String)]) -> Option<Arc<Loaded>> {
+        type Kept = (PathBuf, String, PathBuf, Vec<(String, String)>, Option<Arc<Loaded>>);
+        static LAST: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = last.iter().find(|k| k.0 == themes_root && k.1 == name && k.2 == tree && k.3 == vars) {
+            return k.4.clone();
+        }
+        let (root, warnings) = super::native::load(themes_root, Some(tree), vars);
+        let l = Loaded::made(themes_root, name, root, &warnings, Dialect::Native).map(Arc::new);
+        if last.len() >= 4 {
+            last.remove(0);
+        }
+        last.push((themes_root.to_path_buf(), name.to_string(), tree.to_path_buf(), vars.to_vec(), l.clone()));
+        l
+    }
+
+    /// The style sheet of its tree, in its dialect.
+    pub fn sheet(&self) -> Sheet<'_> {
+        Sheet::of(&self.root, self.dialect)
+    }
+
     fn read(themes_root: &Path, name: &str) -> Option<Loaded> {
         let (root, warnings) = tree::load(themes_root, &theme_files(themes_root, name));
+        Loaded::made(themes_root, name, root, &warnings, Dialect::Burg)
+    }
+
+    fn made(themes_root: &Path, name: &str, root: Node, warnings: &[String], dialect: Dialect) -> Option<Loaded> {
         let named = cut(name);
         for w in warnings.iter().take(WARNINGS) {
             log!("theme {named}: {}", cut(w));
@@ -81,10 +111,13 @@ impl Loaded {
             log!("theme {named}: {} more warnings", warnings.len() - WARNINGS);
         }
         if let Err(e) = Menu::build(&root, &[]) {
-            log!("theme {named}: {e}; psboot's own look instead");
+            match dialect {
+                Dialect::Burg => log!("theme {named}: {e}; psboot's own look instead"),
+                Dialect::Native => log!("theme {named}: {e}; its theme.toml alone instead"),
+            }
             return None;
         }
-        let sheet = Sheet::new(&root);
+        let sheet = Sheet::of(&root, dialect);
         let text = text_color(&root, sheet);
         let screen = root.child("screen");
         let back = screen
@@ -99,6 +132,7 @@ impl Loaded {
             back,
             root,
             faces: Faces::load(themes_root, name),
+            dialect,
         })
     }
 
@@ -110,7 +144,7 @@ impl Loaded {
     /// The screen's background at `w`×`h`.
     pub fn background(&self, w: usize, h: usize) -> Canvas {
         match self.root.child("screen") {
-            Some(s) => super::draw::background(s, Sheet::new(&self.root), &self.themes_root, Some(&self.faces), w, h),
+            Some(s) => super::draw::background(s, self.sheet(), &self.themes_root, Some(&self.faces), w, h),
             None => Canvas::new(w, h),
         }
     }
@@ -119,7 +153,7 @@ impl Loaded {
 /// The `text` class's colour, else the colour of the text an item's title goes to.
 fn text_color(root: &Node, sheet: Sheet) -> Option<u32> {
     let own = sheet.classes.and_then(|c| c.child("text")).and_then(|t| t.prop("color"));
-    if let Some(c) = own.and_then(|v| color(pick(v, false))) {
+    if let Some(c) = own.and_then(|v| sheet.color(pick(v, false))) {
         return Some(c);
     }
     let mut item = root.child("template_menuitem")?.children.first()?.clone();
@@ -127,7 +161,7 @@ fn text_color(root: &Node, sheet: Sheet) -> Option<u32> {
     let mut stack = vec![&item];
     while let Some(n) = stack.pop() {
         if n.prop("text") == Some("\u{1}") {
-            return sheet.get(n, "color").and_then(|v| color(pick(v, false)));
+            return sheet.get(n, "color").and_then(|v| sheet.color(pick(v, false)));
         }
         stack.extend(n.children.iter().rev());
     }
@@ -176,7 +210,7 @@ impl Drawn {
     /// The fixed action of the node at `at`, from its `command`.
     pub(crate) fn action(&self, b: &Loaded, at: &[usize]) -> Option<Action> {
         let n = self.menu.screen.at(at)?;
-        Sheet::new(&b.root).get(n, "command").and_then(super::keys::action)
+        b.sheet().get(n, "command").and_then(super::keys::action)
     }
 }
 
@@ -231,7 +265,7 @@ fn with_env<R>(f: &mut Fonts, images: &Images, b: &Loaded, go: impl FnOnce(&Env)
         (wide as u32, f.line(bold, px as f32).1.ceil() as u32)
     };
     let env = Env {
-        sheet: Sheet::new(&b.root),
+        sheet: b.sheet(),
         themes_root: b.themes_root.as_path(),
         image_size: &|p| images.size(p),
         text_size: &text_size,
@@ -243,7 +277,7 @@ fn with_env<R>(f: &mut Fonts, images: &Images, b: &Loaded, go: impl FnOnce(&Env)
 fn bare_screen(f: &mut Fonts, cache: &Cache, b: &Loaded, c: &Canvas) -> Option<Menu> {
     let mut m = Menu::build(&b.root, &[]).ok()?;
     m.hide_timeout();
-    let s = scale(c.h);
+    let s = b.sheet().scale(c.h);
     with_env(f, &cache.burg, b, |env| m.layout(env, (c.w as f32 / s) as i32, (c.h as f32 / s) as i32));
     Some(m)
 }
@@ -255,13 +289,13 @@ fn draw_under(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, b: &L
         return;
     }
     cache.background(c, t);
-    let s = scale(c.h);
+    let s = b.sheet().scale(c.h);
     let faces = Some(&b.faces);
     let mut d = Draw {
         p: Pics { c, images: &mut cache.burg, s, faces },
         f,
         faces: &b.faces,
-        sheet: Sheet::new(&b.root),
+        sheet: b.sheet(),
         themes_root: &b.themes_root,
         done: 0.0,
     };
@@ -339,7 +373,7 @@ pub(crate) fn frame(
         Some(p) => (p, Some(bare_screen(f, cache, b, c)?)),
         None => (Menu::build(&b.root, &entries).ok()?, None),
     };
-    let sheet = Sheet::new(&b.root);
+    let sheet = b.sheet();
     let root = b.themes_root.as_path();
     // The images that show psboot's icon: those of items without a class. One that has no picture of its own gets
     // a size.
@@ -367,7 +401,7 @@ pub(crate) fn frame(
             set(n, "height");
         }
     }
-    let s = scale(c.h);
+    let s = b.sheet().scale(c.h);
     let (w, h) = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
     let faces = Some(&b.faces);
     let scroll = if base.is_some() { cache.burg_popup_scroll } else { cache.burg_scroll };
@@ -600,7 +634,7 @@ pub(crate) fn tick(
         p: Pics { c, images: &mut cache.burg, s: cd.s, faces: Some(&b.faces) },
         f,
         faces: &b.faces,
-        sheet: Sheet::new(&b.root),
+        sheet: b.sheet(),
         themes_root: &b.themes_root,
         done: 1.0 - left,
     };
@@ -651,7 +685,7 @@ pub(crate) fn dialog(
         Shown::Line { .. } => Ask::Line,
         Shown::Lines { .. } => Ask::Lines,
     };
-    let sheet = Sheet::new(&b.root);
+    let sheet = b.sheet();
     let screen = bare_screen(f, cache, b, c)?;
     let laid = with_env(f, &cache.burg, b, |env| -> Result<Dialog, &'static str> {
         // Once to see how wide its text may be, again with the text in rows that wide.
@@ -713,7 +747,7 @@ pub(crate) fn dialog(
     };
 
     draw_under(c, f, cache, t, b, 1, &screen);
-    let s = scale(c.h);
+    let s = b.sheet().scale(c.h);
     let faces = Some(&b.faces);
     let mut dr = Draw {
         p: Pics { c: &mut *c, images: &mut cache.burg, s, faces },

@@ -201,6 +201,70 @@ fn color(s: &str) -> Option<u32> {
     u32::from_str_radix(s.strip_prefix('#')?, 16).ok().filter(|_| s.len() == 7)
 }
 
+/// The tree of the native theme in `dir` whose theme.toml has keys `k`: its `[theme] tree`, else `theme.ui`,
+/// when that file is there and `[theme] format` is 1 or not given.
+fn native(k: &HashMap<String, String>, dir: &Path) -> Option<Arc<Loaded>> {
+    let name = dir.file_name()?.to_str()?;
+    let themes = dir.parent()?;
+    if let Some(f) = k.get("theme.format").filter(|f| f.as_str() != "1") {
+        log!("theme {}: format {} is not known; its tree is not read", shown(name), shown(f));
+        return None;
+    }
+    let named = k.get("theme.tree");
+    let file = named.map_or("theme.ui", String::as_str);
+    let found = crate::burg::tree::confine(themes, Path::new(name), file);
+    let why = match found {
+        Ok(p) if p.is_file() => None,
+        Ok(_) => Some(format!("{file}: not a file")),
+        Err(e) => Some(e),
+    };
+    if let Some(why) = why {
+        if named.is_some() {
+            log!("theme {}: {}", shown(name), shown(&why));
+        }
+        return None;
+    }
+    let rel = crate::burg::tree::below(themes, Path::new(name), file).ok()?;
+    Loaded::native(themes, name, &rel, &vars(k, dir))
+}
+
+/// theme.toml's keys as the native tree's variables: the released keys by their meaning, then `[vars]`.
+fn vars(k: &HashMap<String, String>, dir: &Path) -> Vec<(String, String)> {
+    let get = |key: &str| k.get(key).map(String::as_str);
+    let num = |key: &str| get(key).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
+    let hex = |key: &str| get(key).and_then(color).map(|c| format!("#{c:06x}"));
+    let mut out: Vec<(String, String)> = vec![];
+    let mut put = |name: &str, v: Option<String>| {
+        if let Some(v) = v {
+            out.push((name.into(), v));
+        }
+    };
+    let both = hex("background.color");
+    put("bg_top", hex("background.top").or(both.clone()));
+    put("bg_bottom", hex("background.bottom").or(both));
+    put("bg_vignette", num("background.vignette").map(|v| v.clamp(0.0, 1.0).to_string()));
+    let below = |f: &&str| Path::new(f).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    let image = get("background.image").filter(below).map(|f| dir.join(f));
+    let image = image.filter(|p| p.is_file()).and_then(|p| p.to_str().map(String::from));
+    put("bg_image", image.filter(|p| !p.contains([',', ':'])));
+    put("text", hex("colors.text"));
+    put("dim", hex("colors.dim"));
+    put("selection", hex("colors.selection"));
+    put("selection_alpha", num("colors.selection_alpha").map(|v| v.clamp(0.0, 1.0).to_string()));
+    put(
+        "selection_style",
+        get("layout.selection").filter(|s| ["tile", "ring", "underline"].contains(s)).map(String::from),
+    );
+    put("icon_size", num("layout.icon").map(|v| v.clamp(48.0, 320.0).to_string()));
+    put("show_title", get("layout.title").map(|v| if v == "true" { "yes" } else { "no" }.into()));
+    put("font", get("fonts.regular").filter(below).filter(|f| dir.join(f).is_file()).map(|_| "Theme".into()));
+    let mut own: Vec<(String, String)> =
+        k.iter().filter_map(|(key, v)| Some((key.strip_prefix("vars.")?.to_string(), v.clone()))).collect();
+    own.sort();
+    out.extend(own);
+    out
+}
+
 impl Theme {
     /// The one the command line or /etc/psboot/theme names, else the built-in one.
     pub fn load() -> Theme {
@@ -248,6 +312,7 @@ impl Theme {
         t.title = get("layout.title").map_or(t.title, |v| v == "true");
         t.fonts = file("fonts.regular").map(|r| (r.clone(), file("fonts.bold").unwrap_or(r)));
         t.icons = [dir.join("icons")].into_iter().chain(packs(get("icons.packs").unwrap_or_default())).collect();
+        t.burg = native(&k, dir);
         t
     }
 
@@ -386,6 +451,64 @@ mod tests {
         assert_eq!(&*t.entry_icon(&look(false, b"logo", "arch"), 0).unwrap(), b"logo");
         assert!(t.entry_icon(&Look { ids: ids(&["arch"]), ..Default::default() }, 0).is_none());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_theme_toml_theme_draws_from_its_tree_only_with_one() {
+        let root = std::env::temp_dir().join(format!("psboot-native-{}", std::process::id()));
+        let tree = "screen { panel { id = __menu__ } } template_menuitem { text { parameters = \"title=text\" } }";
+        let dir = |n: &str, files: &[(&str, &str)]| {
+            let d = root.join(n);
+            fs::create_dir_all(&d).unwrap();
+            for (f, t) in files {
+                fs::write(d.join(f), t).unwrap();
+            }
+            d
+        };
+        let toml = "[colors]\ntext = \"#102030\"\n[layout]\nselection = \"ring\"\ntitle = true\n[vars]\nmine = \"x\"\n";
+        let d = dir("tree", &[("theme.ui", tree)]);
+        let t = Theme::from_dir(toml, &d);
+        let b = t.burg.as_ref().expect("a tree");
+        assert_eq!(b.dialect, crate::burg::value::Dialect::Native);
+        assert_eq!(t.text, 0x102030);
+        let v = b.root.child("vars").unwrap();
+        let got = ["text", "selection_style", "show_title", "mine", "dim"].map(|k| v.prop(k));
+        assert_eq!(got, [Some("#102030"), Some("ring"), Some("yes"), Some("x"), Some("#a3a9b3")]);
+        // Without a tree file, or with a format not known, the theme is drawn as before.
+        assert!(Theme::from_dir(toml, &dir("plain", &[])).burg.is_none());
+        assert!(Theme::from_dir("[theme]\nformat = 2\n", &d).burg.is_none());
+        assert!(Theme::from_dir("[theme]\nformat = 1\n", &d).burg.is_some());
+        let named = dir("named", &[("menu.ui", tree), ("theme.ui", "screen { }")]);
+        assert!(Theme::from_dir("[theme]\ntree = \"menu.ui\"\n", &named).burg.is_some());
+        assert!(Theme::from_dir("", &named).burg.is_none());
+        for bad in ["none.ui", "../tree/theme.ui/x", "/etc/hostname", "."] {
+            assert!(Theme::from_dir(&format!("[theme]\ntree = \"{bad}\"\n"), &named).burg.is_none(), "{bad}");
+        }
+        // A BURG theme's directory with a theme.ui stays BURG's.
+        dir("burgish", &[("theme", tree), ("theme.ui", "screen { }")]);
+        assert_eq!(Theme::burg(&root, "burgish").unwrap().burg.unwrap().dialect, crate::burg::value::Dialect::Burg);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn theme_toml_keys_become_variables() {
+        let k = parse(concat!(
+            "[background]\ncolor = \"#010203\"\nbottom = \"#0a0b0c\"\nvignette = 3\nimage = \"../x.png\"\n",
+            "[colors]\ndim = \"#fff\"\nselection_alpha = 0.5\n[layout]\nicon = 9\nselection = \"box\"\ntitle = no\n",
+            "[vars]\nzeta = \"z\"\nalpha = \"${zeta}\"\n",
+        ));
+        let v = vars(&k, Path::new("/nowhere"));
+        let want = [
+            ("bg_top", "#010203"),
+            ("bg_bottom", "#0a0b0c"),
+            ("bg_vignette", "1"),
+            ("selection_alpha", "0.5"),
+            ("icon_size", "48"),
+            ("show_title", "no"),
+            ("alpha", "${zeta}"),
+            ("zeta", "z"),
+        ];
+        assert_eq!(v, want.map(|(a, b)| (a.to_string(), b.to_string())));
     }
 
     #[test]
