@@ -156,6 +156,11 @@ text colour. Its PF2 fonts are read from `fonts/` beside `themes/` in its direct
 from `themes/fonts/` and from the theme's own directory; a font it names that is not there is psboot's Inter. Its commands and keys map to psboot's own actions by
 a fixed table; nothing in a theme is run.
 
+With a theme installed, the Advanced menu has Theme: Default (psboot's own look) and each theme by its directory
+name. The one picked is used at once and saved as `psboot.theme=` in `config`, the only word written, where the
+command line's `save` could write it; under Secure Boot or with `editor no` it is for this boot only. A BURG theme's
+key for its theme chooser (`select_menu`, `t` in BURG's hot keys) opens the same list.
+
 With `psboot.count=always`, an entry whose boot psboot counts gets `psboot.counted=<file system UUID>:<path>`: the
 entry file as renamed, its path from the top of the file system (a btrfs one's top level), for the system to rename
 it once it is up, as systemd-bless-boot does with LoaderBootCountPath. Without EFI variables nothing else tells it, so psboot counts
