@@ -21,42 +21,42 @@
 
   progressbar {
     height = 10/1
-    image = "$$/fg.png:$$/bg.png"
+    image = "$$/fg.png,,light-green/blue,#0x23:$$/bg.png,,dark-gray/blue,#0x2e"
   }
 
   strip {
-    background = "$$/stripe.png,tiling"
+    background = "$$/stripe.png,tiling,#262e40/black/cyan,#0"
   }
 
   box {
-    top_left = "$$/box-tl.png"
-    top = "$$/box-t.png"
-    top_right = "$$/box-tr.png"
-    left = "$$/box-l.png"
-    background = "$$/box-bg.png"
-    right = "$$/box-r.png"
-    bottom_left = "$$/box-bl.png"
-    bottom = "$$/box-b.png"
-    bottom_right = "$$/box-br.png"
+    top_left = "$$/box-tl.png,,white/blue,#0x250c"
+    top = "$$/box-t.png,,white/blue,#0x2500"
+    top_right = "$$/box-tr.png,,white/blue,#0x2510"
+    left = "$$/box-l.png,,white/blue,#0x2502"
+    background = "$$/box-bg.png,,blue,#0"
+    right = "$$/box-r.png,,white/blue,#0x2502"
+    bottom_left = "$$/box-bl.png,,white/blue,#0x2514"
+    bottom = "$$/box-b.png,,white/blue,#0x2500"
+    bottom_right = "$$/box-br.png,,white/blue,#0x2518"
   }
 
   # Nothing normally, a frame when picked: the frame's size is the picked pieces'.
   item {
-    top_left = ":$$/sel-tl.png"
-    top = ":$$/sel-t.png"
-    top_right = ":$$/sel-tr.png"
-    left = ":$$/sel-l.png"
-    background = ":$$/sel-bg.png"
-    right = ":$$/sel-r.png"
-    bottom_left = ":$$/sel-bl.png"
-    bottom = ":$$/sel-b.png"
-    bottom_right = ":$$/sel-br.png"
+    top_left = ":$$/sel-tl.png,,yellow/blue,#0x2554"
+    top = ":$$/sel-t.png,,yellow/blue,#0x2550"
+    top_right = ":$$/sel-tr.png,,yellow/blue,#0x2557"
+    left = ":$$/sel-l.png,,yellow/blue,#0x2551"
+    background = ":$$/sel-bg.png,,cyan,#0"
+    right = ":$$/sel-r.png,,yellow/blue,#0x2551"
+    bottom_left = ":$$/sel-bl.png,,yellow/blue,#0x255a"
+    bottom = ":$$/sel-b.png,,yellow/blue,#0x2550"
+    bottom_right = ":$$/sel-br.png,,yellow/blue,#0x255d"
   }
 
   bar {
-    background = ",,#323c54,#0x2591"
+    background = ",,#323c54/light-gray/blue,#0x2591"
     border_color = "#3c4660"
     border_size = 1/1
-    margin_size = 12/1
+    margin_size = 12/0
   }
 }

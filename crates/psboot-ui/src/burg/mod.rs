@@ -18,6 +18,9 @@
 //!   `bindings(root)` reads the root `mapkey` and `onkey`.
 //! - `tga`: `decode` and `size` read a TGA picture, which draw takes for a `.tga` file.
 //! - `pf2`: `Faces::load` reads the PF2 fonts of a theme, `Faces::find` picks the one a `font` value names.
+//! - `cells`: a terminal's screen as character cells in the VGA colours, and colour values as text mode reads them.
+//! - `text`: the boot menu on a terminal, as BURG's text mode draws it: the same layout with a `Sheet` in
+//!   `Mode::Text` (cells, `A/B` takes `B`), widgets as characters, psboot's extras in text.
 //!
 //! From a theme's name to rectangles:
 //!
@@ -34,6 +37,7 @@
 //! let keys = keys::bindings(&root);
 //! ```
 
+pub mod cells;
 pub mod draw;
 pub mod keys;
 pub mod layout;
@@ -42,6 +46,7 @@ pub mod pf2;
 pub mod screen;
 #[cfg(test)]
 mod shots;
+pub mod text;
 pub mod tga;
 pub mod tree;
 pub mod value;

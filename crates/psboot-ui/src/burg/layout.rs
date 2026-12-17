@@ -1,9 +1,10 @@
 //! BURG's layout (menu/ext/widget.c `grub_widget_init`): natural sizes children first, then placement parents
-//! first, then `grub_widget_scroll`. Everything is in theme pixels and saturating.
+//! first, then `grub_widget_scroll`. Everything is in theme pixels (cells in text mode) and saturating.
+use super::draw::TEXT_MAX;
 use super::keys;
 use super::pf2;
 use super::tree::{Node, TREE_DEPTH};
-use super::value::{Axis, Bitmap, CELL_H, CELL_W, Kind, Sheet, int, pick, size};
+use super::value::{Axis, Bitmap, Kind, Mode, Sheet, int, pick};
 use std::path::Path;
 
 /// Nodes below this depth are not laid out. A menu puts a template's subtree inside the screen's, so a laid
@@ -128,6 +129,13 @@ pub struct Env<'a> {
     pub text_size: &'a dyn Fn(&str, &str) -> (u32, u32),
 }
 
+impl Env<'_> {
+    /// An image's size; none in text mode, where bitmaps never load.
+    fn image(&self, p: &Path) -> Option<(u32, u32)> {
+        if self.sheet.mode == Mode::Text { None } else { (self.image_size)(p) }
+    }
+}
+
 /// How children flow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -161,7 +169,7 @@ fn wh(s: (u32, u32)) -> (i32, i32) {
 }
 
 fn get_size(env: &Env, node: &Node, key: &str, parent: i32, axis: Axis) -> Option<i32> {
-    env.sheet.get(node, key).map(|v| size(v, parent, axis))
+    env.sheet.get(node, key).map(|v| env.sheet.size(v, parent, axis))
 }
 
 /// `<prefix>_size` for all four sides, each overridden by `<prefix>_left` and so on. All are horizontal sizes.
@@ -175,23 +183,28 @@ fn sides(env: &Env, node: &Node, prefix: &str) -> Sides {
 fn piece(env: &Env, node: &Node, key: &str) -> Option<(i32, i32)> {
     let v = env.sheet.get(node, key)?;
     let halves = [false, true].map(|sel| Bitmap::parse(pick(v, sel), None, env.themes_root));
-    let loaded = halves.iter().find_map(|b| b.path().and_then(|p| (env.image_size)(p)));
-    loaded.map(wh).or_else(|| halves.iter().any(|b| b.fill.is_some()).then_some((CELL_W, CELL_H)))
+    let loaded = halves.iter().find_map(|b| b.path().and_then(|p| env.image(p)));
+    loaded.map(wh).or_else(|| halves.iter().any(|b| b.fill.is_some()).then_some(env.sheet.cell()))
 }
 
 /// The natural size of the widget itself, without children.
 fn own_size(env: &Env, node: &Node, kind: Kind) -> (i32, i32) {
     let s = &env.sheet;
-    let text = |t: &str| wh((env.text_size)(t, s.get(node, "font").unwrap_or(pf2::DEFAULT)));
+    let text = |t: &str| {
+        if s.mode == Mode::Text {
+            return (t.chars().filter(|&c| c != '\n').take(TEXT_MAX).count() as i32, 1);
+        }
+        wh((env.text_size)(t, s.get(node, "font").unwrap_or(pf2::DEFAULT)))
+    };
     let count = |key: &str, default: i64| s.get(node, key).map_or(default, int).clamp(0, 1000) as i32;
     match kind {
         Kind::Image => {
             let b = s.get(node, "image").map(|v| Bitmap::parse(pick(v, node.selected), None, env.themes_root));
-            let loaded = b.as_ref().and_then(|b| b.path()).and_then(|p| (env.image_size)(p)).map(wh);
-            let fill = b.is_some_and(|b| b.fill.is_some()).then_some((CELL_W, CELL_H));
+            let loaded = b.as_ref().and_then(|b| b.path()).and_then(|p| env.image(p)).map(wh);
+            let fill = b.is_some_and(|b| b.fill.is_some()).then_some(s.cell());
             loaded.or(fill).unwrap_or((0, 0))
         }
-        Kind::Text => text(s.get(node, "gfx_text").or_else(|| s.get(node, "text")).unwrap_or("")),
+        Kind::Text => text(s.text(node)),
         Kind::Password => {
             let (w, h) = text("*");
             (w.saturating_mul(count("columns", 20)), h)
@@ -204,7 +217,7 @@ fn own_size(env: &Env, node: &Node, kind: Kind) -> (i32, i32) {
             let one = |key: &str| {
                 s.get(node, key)
                     .map(|v| Bitmap::parse(pick(v, node.selected), None, env.themes_root))
-                    .and_then(|b| b.path().and_then(|p| (env.image_size)(p)))
+                    .and_then(|b| b.path().and_then(|p| env.image(p)))
                     .map_or((0, 0), wh)
             };
             let (b, t) = (one("background"), one("tick"));
@@ -284,14 +297,14 @@ fn natural(node: &mut Node, env: &Env, screen: (i32, i32), depth: usize) {
         return;
     }
     match s.get(node, "width") {
-        Some(v) => (l.w, l.fixed_w) = (size(v, 0, Axis::H), true),
+        Some(v) => (l.w, l.fixed_w) = (s.size(v, 0, Axis::H), true),
         None => {
             let w = min_max(env, node, cw.max(ow), "width", screen.0, Axis::H);
             l.w = w.saturating_add(deco.w());
         }
     }
     match s.get(node, "height") {
-        Some(v) => (l.h, l.fixed_h) = (size(v, 0, Axis::V), true),
+        Some(v) => (l.h, l.fixed_h) = (s.size(v, 0, Axis::V), true),
         None => {
             let h = min_max(env, node, ch.max(oh), "height", screen.1, Axis::V);
             l.h = h.saturating_add(deco.h());
@@ -372,10 +385,10 @@ fn place_children(node: &mut Node, env: &Env, depth: usize) {
             continue;
         }
         if let Some(v) = s.get(c, "width") {
-            (c.laid.w, c.laid.fixed_w) = (size(v, iw, Axis::H), true);
+            (c.laid.w, c.laid.fixed_w) = (s.size(v, iw, Axis::H), true);
         }
         if let Some(v) = s.get(c, "height") {
-            (c.laid.h, c.laid.fixed_h) = (size(v, ih, Axis::V), true);
+            (c.laid.h, c.laid.fixed_h) = (s.size(v, ih, Axis::V), true);
         }
         let ax = Attach::read(env, c, ["attach_left", "attach_right", "attach_hcenter"], iw, Axis::H);
         let ay = Attach::read(env, c, ["attach_top", "attach_bottom", "attach_vcenter"], ih, Axis::V);

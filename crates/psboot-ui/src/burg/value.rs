@@ -38,15 +38,50 @@ impl Kind {
     }
 }
 
-/// The root's `class` node: the style sheet.
+/// Where the tree is drawn: on a picture in theme pixels, or on a terminal in character cells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Graphics,
+    Text,
+}
+
+/// The root's `class` node: the style sheet, read in a mode.
 #[derive(Clone, Copy, Default)]
 pub struct Sheet<'a> {
     pub classes: Option<&'a Node>,
+    pub mode: Mode,
 }
 
 impl<'a> Sheet<'a> {
     pub fn new(root: &'a Node) -> Sheet<'a> {
-        Sheet { classes: root.child("class") }
+        Sheet { classes: root.child("class"), mode: Mode::Graphics }
+    }
+
+    pub fn in_mode(self, mode: Mode) -> Sheet<'a> {
+        Sheet { mode, ..self }
+    }
+
+    /// A size value read in the sheet's mode: [`size`] or [`cells`].
+    pub fn size(&self, value: &str, parent: i32, axis: Axis) -> i32 {
+        match self.mode {
+            Mode::Graphics => size(value, parent, axis),
+            Mode::Text => cells(value, parent),
+        }
+    }
+
+    /// One character cell, in the mode's units.
+    pub fn cell(&self) -> (i32, i32) {
+        match self.mode {
+            Mode::Graphics => (CELL_W, CELL_H),
+            Mode::Text => (1, 1),
+        }
+    }
+
+    /// A text widget's text: `gfx_text` wins in graphics mode only.
+    pub fn text<'b>(&'b self, node: &'b Node) -> &'b str {
+        let gfx = if self.mode == Mode::Graphics { self.get(node, "gfx_text") } else { None };
+        gfx.or_else(|| self.get(node, "text")).unwrap_or("")
     }
 
     /// `grub_widget_get_prop`: the node's own `key`, then each class named in its `class` property, then the
@@ -132,13 +167,24 @@ pub fn size(value: &str, parent: i32, axis: Axis) -> i32 {
     clamp(n.saturating_mul(i64::from(cell)))
 }
 
+/// `grub_menu_parse_size` in text mode, in cells: the part after a `/` when there is one, then `N%` of `parent`,
+/// else `N` cells, whatever follows the number.
+pub fn cells(value: &str, parent: i32) -> i32 {
+    let value = value.split_once('/').map_or(value, |(_, b)| b);
+    let (n, rest) = strtol(value);
+    if rest.starts_with('%') {
+        return clamp(n.saturating_mul(i64::from(parent)) / 100);
+    }
+    clamp(n)
+}
+
 /// A plain integer property (`extend`, `max_items`, `num_ticks`): its leading number, 0 if none.
 pub fn int(value: &str) -> i64 {
     strtol(value).0
 }
 
 /// BURG's colour names in VGA order, from psboot#161.
-const NAMED: [(&str, u32); 16] = [
+pub const NAMED: [(&str, u32); 16] = [
     ("black", 0x000000),
     ("blue", 0x0000aa),
     ("green", 0x00aa00),
@@ -386,6 +432,23 @@ mod tests {
         // As BURG: any suffix after the number means pixels.
         assert_eq!(size("5px", 0, Axis::H), 5);
         assert_eq!(size("abc", 0, Axis::H), 0);
+    }
+
+    #[test]
+    fn text_mode_sizes_are_cells() {
+        assert_eq!(cells("3", 0), 3);
+        assert_eq!(cells("-2", 0), -2);
+        assert_eq!(cells("64/5", 0), 5);
+        assert_eq!(cells("50%", 79), 39);
+        assert_eq!(cells("300/40%", 25), 10);
+        assert_eq!(cells("50%/7", 80), 7);
+        assert_eq!(cells("3/", 0), 0);
+        assert_eq!(cells("5px", 0), 5);
+        assert_eq!(cells("1/99999999999999999999", 0), 1 << 30);
+        let t = tree("s { }");
+        let s = Sheet::new(&t).in_mode(Mode::Text);
+        assert_eq!((s.size("2", 0, Axis::V), s.size("16/1", 0, Axis::V), s.cell()), (2, 1, (1, 1)));
+        assert_eq!((Sheet::new(&t).size("2", 0, Axis::V), Sheet::new(&t).cell()), (32, (8, 16)));
     }
 
     #[test]

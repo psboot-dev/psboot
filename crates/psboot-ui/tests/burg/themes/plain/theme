@@ -1,21 +1,22 @@
 # psboot's test theme, in BURG's format: a row of systems in a box, a countdown under it, bars at the top and
 # the bottom.
+# The cell counts after a `/` and the colours and fill characters after the pictures are for text mode.
 include "../icons/both"
 include "style"
 
 screen {
-  background = "$$/back.jpg,maxfit,#101820"
+  background = "$$/back.jpg,maxfit,#101820/light-gray/blue"
 
   panel {
     class = strip
     attach_top = 0
     attach_left = 0
     attach_right = 0
-    height = 64/4
+    height = 64/1
     text {
       class = heading
       text = "CHOOSE A SYSTEM"
-      attach_left = 48/6
+      attach_left = 48/2
       attach_vcenter = 0
     }
   }
@@ -23,11 +24,11 @@ screen {
   panel {
     class = box
     halign = center
-    attach_vcenter = -40/-2
+    attach_vcenter = -40/-1
     min_width = 60
-    margin_size = 20/2
-    margin_top = 24/1
-    margin_bottom = 24/1
+    margin_size = 20/1
+    margin_top = 24/0
+    margin_bottom = 24/0
 
     panel {
       id = __menu__
@@ -42,13 +43,13 @@ screen {
     id = __timeout__
     class = bar
     halign = center
-    attach_bottom = 128/8
+    attach_bottom = 128/2
     width = 40%
     direction = left_to_right
     space = 16/1
 
     circular_progress {
-      tick = "$$/tick.tga"
+      tick = "$$/tick.tga,,light-cyan/blue,#0x2a"
       num_ticks = 12
       start_angle = 90
       clockwise = 1
@@ -67,10 +68,10 @@ screen {
     attach_bottom = 0
     attach_left = 0
     attach_right = 0
-    height = 48/3
+    height = 48/1
     direction = left_to_right
-    margin_left = 48/6
-    margin_right = 48/6
+    margin_left = 48/2
+    margin_right = 48/2
 
     text {
       class = foot
@@ -91,8 +92,8 @@ screen {
 template_menuitem {
   panel {
     class = item
-    width = 200/25
-    height = 236/15
+    width = 200/17
+    height = 236/6
     parameters = "class=image.class:title=label.text"
 
     image {

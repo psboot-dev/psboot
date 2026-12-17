@@ -95,6 +95,24 @@ fn packs(named: &str) -> Vec<PathBuf> {
     all
 }
 
+/// The theme's name the command line or /etc/psboot/theme gives.
+fn wanted() -> Option<String> {
+    let want = option("theme");
+    let want = want.or_else(|| fs::read_to_string("/etc/psboot/theme").ok().map(|s| s.trim().to_string()));
+    want.filter(|w| !w.is_empty() && !w.contains('/'))
+}
+
+/// The BURG theme [`Theme::load`] would take, for the text menu; none for any other theme.
+pub(crate) fn burg_named() -> Option<Arc<Loaded>> {
+    let want = wanted()?;
+    let themes = Path::new("/").join(SHARE).join("themes");
+    let dir = themes.join(&want);
+    if fs::read_to_string(dir.join("theme.toml")).is_ok() || !dir.join("theme").is_file() {
+        return None;
+    }
+    Loaded::get(&themes, &want)
+}
+
 fn color(s: &str) -> Option<u32> {
     u32::from_str_radix(s.strip_prefix('#')?, 16).ok().filter(|_| s.len() == 7)
 }
@@ -102,10 +120,8 @@ fn color(s: &str) -> Option<u32> {
 impl Theme {
     /// The one the command line or /etc/psboot/theme names, else the built-in one.
     pub fn load() -> Theme {
-        let want = option("theme");
-        let want = want.or_else(|| fs::read_to_string("/etc/psboot/theme").ok().map(|s| s.trim().to_string()));
         let plain = || Theme { icons: packs(""), ..Theme::default() };
-        let Some(want) = want.filter(|w| !w.is_empty() && !w.contains('/')) else { return plain() };
+        let Some(want) = wanted() else { return plain() };
         let themes = Path::new("/").join(SHARE).join("themes");
         let dir = themes.join(&want);
         match fs::read_to_string(dir.join("theme.toml")) {
