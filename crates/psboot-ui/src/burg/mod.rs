@@ -21,6 +21,9 @@
 //! - `cells`: a terminal's screen as character cells in the VGA colours, and colour values as text mode reads them.
 //! - `text`: the boot menu on a terminal, as BURG's text mode draws it: the same layout with a `Sheet` in
 //!   `Mode::Text` (cells, `A/B` takes `B`), widgets as characters, psboot's extras in text.
+//! - `native`: psboot's own dialect, for a theme directory with `theme.toml`: `load` reads the built-in files
+//!   (`@default/`) and the theme's `theme.ui`, then puts the variables in. Its tree is read with
+//!   `Sheet::of(root, Dialect::Native)`: plain integers are pixels, colours are CSS-like, the scale is `h/1080`.
 //!
 //! From a theme's name to rectangles:
 //!
@@ -43,6 +46,7 @@ pub mod draw;
 pub mod keys;
 pub mod layout;
 pub mod menu;
+pub mod native;
 pub mod pf2;
 pub mod screen;
 #[cfg(test)]
