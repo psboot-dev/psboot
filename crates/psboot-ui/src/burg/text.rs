@@ -258,6 +258,8 @@ pub(crate) fn screen(
     // shows no countdown of its own.
     let ink = Pair { fg: Some(b.text.map_or(FG, nearest)), bg: None };
     let all = c.all();
+    // An install's progress always shows: over the last row when the theme leaves none free.
+    let bar_row = bar.and_then(|_| rows.take(3).or(c.h.checked_sub(1)));
     if (keys & bind::BACK != 0 || bar.is_some())
         && let Some(y) = rows.take(1)
     {
@@ -267,8 +269,9 @@ pub(crate) fn screen(
         if let Some(y) = rows.take(2) {
             c.text(2, y as i32, &b.bar.step, ink, all);
         }
-        if let Some(y) = rows.take(3) {
-            c.text(2, y as i32, &crate::out::text_bar(b, w.saturating_sub(4)), ink, all);
+        if let Some(y) = bar_row {
+            let line = crate::out::text_bar(b, w.saturating_sub(4));
+            c.text(0, y as i32, &format!("  {line:<0$}", w.saturating_sub(2)), ink, all);
         }
     }
     for (i, n) in notes.iter().enumerate() {
@@ -777,6 +780,12 @@ pub(crate) mod tests {
         // No room: nothing of psboot's.
         let none = draw(5);
         assert_eq!(none.lines().map(str::trim_end).collect::<Vec<_>>(), list);
+        // An install's bar still shows there, over the last row.
+        let at = BarAt { bar: crate::Bar { step: "Copying".into(), part: Some(0.5), detail: String::new() }, at: 0.5 };
+        let (c, _) = screen(&b, (5, 41), "Title", &items, 0, None, &[], Some(&at), keys, &mut (0, 0)).unwrap();
+        let with: Vec<String> = c.plain().lines().map(str::to_string).collect();
+        assert_eq!(with[..4].iter().map(|l| l.trim_end()).collect::<Vec<_>>(), list[..4]);
+        assert!(with[4].starts_with("  [####") && with[4].trim_end().ends_with(".]"));
     }
 
     /// `root` as a theme on terminals of many sizes: no panic, nothing larger than [`SIDE_MAX`].
