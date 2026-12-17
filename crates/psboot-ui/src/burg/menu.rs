@@ -215,8 +215,18 @@ impl Menu {
     /// in the tree's order outside that anchor, round the end; with no anchor around it but the root, the next
     /// (previous) focusable node after (before) it. `None`: nowhere else.
     pub fn anchor_step(&self, from: &[usize], forward: bool) -> Option<Vec<usize>> {
+        self.step(from, forward, true)
+    }
+
+    /// Where `ui_next_node` (`forward`) or `ui_prev_node` moves the focus from the node at `from`: the next
+    /// (previous) focusable node in the tree's order, round the end.
+    pub fn node_step(&self, from: &[usize], forward: bool) -> Option<Vec<usize>> {
+        self.step(from, forward, false)
+    }
+
+    fn step(&self, from: &[usize], forward: bool, anchors: bool) -> Option<Vec<usize>> {
         let all = self.stops();
-        let is_anchor = |p: &[usize]| all.iter().any(|s| s.0 == p && s.2);
+        let is_anchor = |p: &[usize]| anchors && all.iter().any(|s| s.0 == p && s.2);
         let anchor = (1..=from.len()).rev().map(|k| &from[..k]).find(|p| is_anchor(p)).unwrap_or(&[]);
         let start = if anchor.is_empty() { from } else { anchor };
         let inside = |p: &[usize]| !anchor.is_empty() && p.len() > anchor.len() && p.starts_with(anchor);
@@ -481,6 +491,10 @@ mod tests {
         assert_eq!(m.anchor_step(&[1, 0], true), Some(vec![0, 0]));
         assert_eq!(m.anchor_step(&[0, 1], false), Some(vec![1, 1]));
         assert_eq!(m.anchor_step(&[1, 1], false), Some(vec![0, 2]));
+        // Inside an anchor, node by node.
+        assert_eq!(m.node_step(&[1, 0], true), Some(vec![1, 1]));
+        assert_eq!(m.node_step(&[1, 1], true), Some(vec![0, 0]));
+        assert_eq!(m.node_step(&[1, 0], false), Some(vec![0, 2]));
         // Without anchors: the next node, the button with no action left out.
         let (dir, root) = setup(&ANCHORS.replace("anchor = 1", ""));
         let mut m = Menu::build(&root, &entries()[..3]).unwrap();
