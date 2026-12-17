@@ -702,6 +702,9 @@ pub(crate) fn frame(
         })
         .collect();
     let mut l = Layout::listed(cells, bar, countdown, buttons);
+    if menu.screen.at(&menu.menu).is_some_and(|m| layout::is_grid(&sheet, m)) {
+        l.by_place();
+    }
     l.drawn = Some(Drawn { menu });
     l.hover = spots
         .iter()

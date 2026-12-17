@@ -74,6 +74,11 @@ impl Layout {
         Layout { cells, icon: 0, ring: None, bar, list: true, burg, buttons, drawn: None, hover: vec![], hovered: None }
     }
 
+    /// Up and Down go by the boxes' places, as in psboot's own rows.
+    pub(crate) fn by_place(&mut self) {
+        self.list = false;
+    }
+
     pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
         self.cells.iter().position(|c| c.is_some_and(|c| c.contains(x, y)))
     }
@@ -93,7 +98,11 @@ impl Layout {
             .filter(|&i| row(&self.cells[i]) == Some(ny))
             .min_by(|&a, &b| {
                 let d = |i: usize| (self.cells[i].unwrap().x - x).abs();
-                d(a).total_cmp(&d(b))
+                // Within a pixel is as near: a tree's boxes are rounded to whole pixels.
+                match (d(a) - d(b)).abs() <= 1.0 {
+                    true => std::cmp::Ordering::Equal,
+                    false => d(a).total_cmp(&d(b)),
+                }
             })
             .unwrap_or(sel)
     }
@@ -575,7 +584,7 @@ pub fn ring(c: &mut Canvas, t: &Theme, ring: &Ring, left: f32) -> Area {
 
 /// Rows of cells centred between `top` and `bottom`, smaller when many;
 /// when even the smallest do not fit, the rows around `sel`.
-fn layout(width: f32, icon: f32, n: usize, top: f32, bottom: f32, sel: usize) -> Layout {
+pub(crate) fn layout(width: f32, icon: f32, n: usize, top: f32, bottom: f32, sel: usize) -> Layout {
     let room = (width * 0.92, (bottom - top).max(1.0));
     let mut fit = (1.0, 1, 1, 1);
     for k in [1.0, 0.85, 0.7, 0.6, 0.5] {

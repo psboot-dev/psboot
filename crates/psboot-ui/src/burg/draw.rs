@@ -582,13 +582,19 @@ impl Draw<'_> {
         self.sheet.get_state(n, key).and_then(|v| self.sheet.rgba(v)).filter(|c| c.a > 0)
     }
 
+    /// Screen pixels a theme pixel of the node's own sizes (line, corner, shadow, font) is: smaller in a grid that
+    /// shrinks its cells.
+    fn ink(&self, n: &Node) -> f32 {
+        self.p.s * if n.laid.shrink > 0.0 { n.laid.shrink } else { 1.0 }
+    }
+
     /// A native node's `radius` in screen pixels for its box `b`: a size, or `full`.
     fn radius(&self, n: &Node, b: Px) -> f32 {
         let Some(v) = self.sheet.get_state(n, "radius") else { return 0.0 };
         if v.trim() == "full" {
             return b.w().min(b.h()) as f32 / 2.0;
         }
-        native_size(v, 0, Axis::H).max(0) as f32 * self.p.s
+        native_size(v, 0, Axis::H).max(0) as f32 * self.ink(n)
     }
 
     /// A native panel's shadow in screen pixels, and the box it may fall in.
@@ -597,8 +603,8 @@ impl Draw<'_> {
             return None;
         }
         let sh = self.sheet.get_state(n, "shadow").and_then(paint::shadow)?;
-        let s = self.p.s;
-        let sh = paint::Shadow { x: sh.x * s, y: sh.y * s, blur: sh.blur * s, spread: sh.spread * s, ..sh };
+        let (s, k) = (self.p.s, self.ink(n));
+        let sh = paint::Shadow { x: sh.x * k, y: sh.y * k, blur: sh.blur * k, spread: sh.spread * k, ..sh };
         let b = px(n.laid.border_rect(), s);
         let g = sh.spread.max(0.0) + sh.blur.ceil() + 1.0;
         let e = |v: f32| v.round() as i64;
@@ -643,7 +649,7 @@ impl Draw<'_> {
                 fill_of(&mut self.p, &self.sheet, n, b, clip, r);
                 self.panel(n, l, clip);
                 let line = self.sheet.get_state(n, "stroke_width").map(|v| native_size(v, 0, Axis::H));
-                let line = line.unwrap_or(0).clamp(0, STROKE_MAX) as f32 * self.p.s;
+                let line = line.unwrap_or(0).clamp(0, STROKE_MAX) as f32 * self.ink(n);
                 if let Some(c) = self.rgba(n, "stroke").filter(|_| line > 0.0) {
                     let f = [b.x0 as f32, b.y0 as f32, b.w() as f32, b.h() as f32];
                     paint::rounded(self.p.c, clip, f, r, Some(line), c);
@@ -724,7 +730,7 @@ impl Draw<'_> {
         let t = st.shown(t);
         let faces = self.faces;
         let name = self.sheet.get_state(n, "font").unwrap_or(pf2::DEFAULT);
-        let run = Run::new(faces.find(name), native_font(name), st.tracking, self.p.s);
+        let run = Run::new(faces.find(name), native_font(name), st.tracking, self.ink(n));
         // Set in the part of its box that shows: a name wider than its cell is cut there.
         let shows = Px { y0: outer.y0, y1: outer.y1, ..clip };
         let max = shows.w() as f32;
@@ -875,7 +881,7 @@ impl Draw<'_> {
     /// the top clockwise, `stroke_width` wide.
     fn arc(&mut self, n: &Node, outer: Px, clip: Px) {
         let line = self.sheet.get_state(n, "stroke_width").map_or(4, |v| native_size(v, 0, Axis::H));
-        let line = line.clamp(0, STROKE_MAX) as f32 * self.p.s;
+        let line = line.clamp(0, STROKE_MAX) as f32 * self.ink(n);
         let r = (outer.w().min(outer.h()) as f32 - line) / 2.0;
         if r <= 0.0 || line <= 0.0 {
             return;
