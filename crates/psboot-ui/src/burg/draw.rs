@@ -4,7 +4,7 @@ use super::layout::{Laid, Rect};
 use super::pf2::{self, Face, Faces};
 use super::tree::Node;
 use super::value::CELL_H;
-use super::value::{Bitmap, Kind, Scale, Sheet, bitmap_of, color, color_of, font_of, int, pick};
+use super::value::{Bitmap, Kind, Scale, Sheet, bitmap_of, color_of, font_of, int, pick};
 use crate::gfx::{self, Area, Canvas, Fonts};
 use crate::icons::{self, Sprite};
 use std::cell::RefCell;
@@ -633,7 +633,7 @@ impl Draw<'_> {
             self.p.bitmap(&bg, outer, clip);
             self.p.bitmap(&fg, outer, clip.and(full));
         } else if let Some(v) = self.sheet.get(n, "color") {
-            let (fg, bg) = (color(pick(v, false)), color(pick(v, true)));
+            let (fg, bg) = (self.sheet.color(pick(v, false)), self.sheet.color(pick(v, true)));
             if let Some(c) = bg {
                 self.p.fill(outer, clip, c);
             }
@@ -684,7 +684,7 @@ pub fn background(
 ) -> Canvas {
     let mut c = Canvas::new(w, h);
     let mut images = Images::default();
-    let mut p = Pics { c: &mut c, images: &mut images, s: scale(h), faces };
+    let mut p = Pics { c: &mut c, images: &mut images, s: sheet.scale(h), faces };
     if let Some(b) = bitmap_of(&sheet, screen, "background", Some(0), themes_root) {
         let all = Px::new(0, 0, w as i64, h as i64);
         p.bitmap(&b, all, all);

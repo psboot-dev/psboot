@@ -4,7 +4,7 @@ use super::draw::TEXT_MAX;
 use super::keys;
 use super::pf2;
 use super::tree::{Node, TREE_DEPTH};
-use super::value::{Axis, Bitmap, Kind, Mode, Sheet, int, pick};
+use super::value::{Axis, Bitmap, Dialect, Kind, Mode, Sheet, int, pick};
 use std::path::Path;
 
 /// Nodes below this depth are not laid out. A menu puts a template's subtree inside the screen's, so a laid
@@ -428,6 +428,20 @@ fn place_children(node: &mut Node, env: &Env, depth: usize) {
         (true, true) => inner_main,
         (true, false) => content,
     };
+    // A native container places the whole flow in its spare room by its own `justify`, else its `halign` along
+    // a row or `valign` along a column.
+    if s.dialect == Dialect::Native && count == 0 && extra > 0 {
+        let words = if horiz { ["left", "center", "right"] } else { ["top", "center", "bottom"] };
+        let own = if horiz { "halign" } else { "valign" };
+        let word = s.get(node, "justify").or_else(|| s.get(node, own));
+        let word = match word {
+            Some("start") => Some(words[0]),
+            Some("end") => Some(words[2]),
+            w => w,
+        };
+        let mut len = content;
+        Align::read(word, words).apply(&mut cursor, &mut len, inner_main);
+    }
     // As BURG: every extending child gets the same share of the spare space, whatever its `extend` value.
     extra = extra.max(0);
     if count > 1 {
@@ -634,8 +648,43 @@ pub(crate) mod tests {
         (root, screen)
     }
 
+    /// Lays out the `screen` of `text`, read as a native tree, at `w` x `h`.
+    fn native(text: &str, w: i32, h: i32) -> Node {
+        let dir = crate::burg::tree::tests::scratch("native-layout");
+        let root = parse_str(&dir, text).0;
+        let mut screen = root.child("screen").cloned().unwrap_or_default();
+        let env = Env { sheet: Sheet::of(&root, Dialect::Native), ..env(&root, &dir) };
+        layout(&mut screen, &env, w, h);
+        screen
+    }
+
     fn r(x: i32, y: i32, w: i32, h: i32) -> Rect {
         Rect { x, y, w, h }
+    }
+
+    #[test]
+    fn a_native_container_places_its_flow_along_the_main_axis() {
+        let kids = "panel { width = 10 height = 10 } panel { width = 20 height = 10 }";
+        let row = |own: &str| {
+            format!("screen {{ panel {{ width = 100 height = 40 direction = left_to_right {own} {kids} }} }}")
+        };
+        let xs = |s: &Node| (at(s, &[0, 0]).outer.x, at(s, &[0, 1]).outer.x);
+        assert_eq!(xs(&native(&row(""), 100, 100)), (0, 10));
+        assert_eq!(xs(&native(&row("halign = center"), 100, 100)), (35, 45));
+        assert_eq!(xs(&native(&row("halign = right"), 100, 100)), (70, 80));
+        assert_eq!(xs(&native(&row("justify = end halign = left"), 100, 100)), (70, 80));
+        assert_eq!(xs(&native(&row("justify = center"), 100, 100)), (35, 45));
+        // A column by its `valign`; a reverse flow keeps its order in the moved block.
+        let col = |own: &str| format!("screen {{ panel {{ width = 100 height = 100 {own} {kids} }} }}");
+        let ys = |s: &Node| (at(s, &[0, 0]).outer.y, at(s, &[0, 1]).outer.y);
+        assert_eq!(ys(&native(&col("valign = center"), 100, 100)), (40, 50));
+        assert_eq!(ys(&native(&col("valign = bottom direction = bottom_to_top"), 100, 100)), (90, 80));
+        // An extending child takes the room instead; BURG ignores the container's own alignment.
+        let ext = "screen { panel { width = 100 height = 40 direction = left_to_right halign = center
+                     panel { width = 10 height = 10 extend = 1 } panel { width = 20 height = 10 } } }";
+        assert_eq!(xs(&native(ext, 100, 100)), (0, 80));
+        let (_, s) = laid(&row("halign = center"), 200, 200);
+        assert_eq!(xs(&s), (0, 80));
     }
 
     fn at<'a>(n: &'a Node, path: &[usize]) -> &'a Laid {

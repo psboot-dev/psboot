@@ -46,27 +46,70 @@ pub enum Mode {
     Text,
 }
 
-/// The root's `class` node: the style sheet, read in a mode.
+/// Which format a tree is read in: BURG's, or psboot's own native one (a theme directory with `theme.toml`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Dialect {
+    #[default]
+    Burg,
+    Native,
+}
+
+/// The root's `class` node: the style sheet, read in a mode and a dialect.
 #[derive(Clone, Copy, Default)]
 pub struct Sheet<'a> {
     pub classes: Option<&'a Node>,
     pub mode: Mode,
+    pub dialect: Dialect,
+    /// A native root's `scale`: `None` for `auto`.
+    pub zoom: Option<f32>,
 }
 
 impl<'a> Sheet<'a> {
     pub fn new(root: &'a Node) -> Sheet<'a> {
-        Sheet { classes: root.child("class"), mode: Mode::Graphics }
+        Sheet { classes: root.child("class"), mode: Mode::Graphics, dialect: Dialect::Burg, zoom: None }
+    }
+
+    /// The sheet of a tree read in `dialect`.
+    pub fn of(root: &'a Node, dialect: Dialect) -> Sheet<'a> {
+        match dialect {
+            Dialect::Burg => Sheet::new(root),
+            Dialect::Native => Sheet { dialect, zoom: root.prop("scale").and_then(zoom), ..Sheet::new(root) },
+        }
     }
 
     pub fn in_mode(self, mode: Mode) -> Sheet<'a> {
         Sheet { mode, ..self }
     }
 
-    /// A size value read in the sheet's mode: [`size`] or [`cells`].
+    /// A size value read in the sheet's mode and dialect: [`size`], [`native_size`] or [`cells`].
     pub fn size(&self, value: &str, parent: i32, axis: Axis) -> i32 {
-        match self.mode {
-            Mode::Graphics => size(value, parent, axis),
-            Mode::Text => cells(value, parent),
+        match (self.mode, self.dialect) {
+            (Mode::Graphics, Dialect::Burg) => size(value, parent, axis),
+            (Mode::Graphics, Dialect::Native) => native_size(value, parent, axis),
+            (Mode::Text, _) => cells(value, parent),
+        }
+    }
+
+    /// One half of a colour value in graphics mode as 0xRRGGBB: [`color`] for BURG; for native, [`native_color`]
+    /// with nothing for an unknown or wholly transparent one. Its alpha is [`Sheet::rgba`]'s.
+    pub fn color(&self, part: &str) -> Option<u32> {
+        self.rgba(part).filter(|c| c.a > 0).map(|c| c.rgb)
+    }
+
+    /// One half of a colour value with its alpha; BURG's are opaque.
+    pub fn rgba(&self, part: &str) -> Option<Rgba> {
+        match self.dialect {
+            Dialect::Burg => color(part).map(|rgb| Rgba { rgb, a: 255 }),
+            Dialect::Native => native_color(part),
+        }
+    }
+
+    /// How many screen pixels a theme pixel is on a screen `h` pixels high: BURG's `max(1, h/1080)`, or for native
+    /// `h/1080` (`scale = auto`, at least 0.1) or the root's number.
+    pub fn scale(&self, h: usize) -> f32 {
+        match self.dialect {
+            Dialect::Burg => super::draw::scale(h),
+            Dialect::Native => self.zoom.unwrap_or((h as f32 / 1080.0).max(0.1)),
         }
     }
 
@@ -218,7 +261,99 @@ pub fn color(part: &str) -> Option<u32> {
 
 /// A colour property of `node` for its selection state; `None` when it is not set.
 pub fn color_of(sheet: &Sheet, node: &Node, key: &str) -> Option<u32> {
-    sheet.get(node, key).and_then(|v| color(pick(v, node.selected)))
+    sheet.get(node, key).and_then(|v| sheet.color(pick(v, node.selected)))
+}
+
+/// A colour with its alpha, 0 (none) to 255 (opaque).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rgba {
+    pub rgb: u32,
+    pub a: u8,
+}
+
+/// Colour functions inside colour functions at most.
+const COLOR_DEPTH: usize = 4;
+
+/// A native colour value: `#rgb` (as CSS), `#rrggbb`, `#rrggbbaa`, a VGA name, `none`, or `alpha(colour, 0..1)`
+/// (the colour's alpha times the number). `None` for anything else.
+pub fn native_color(value: &str) -> Option<Rgba> {
+    native_color_in(value, 0)
+}
+
+fn native_color_in(value: &str, depth: usize) -> Option<Rgba> {
+    let v = value.trim();
+    if v == "none" {
+        return Some(Rgba { rgb: 0, a: 0 });
+    }
+    if let Some(hex) = v.strip_prefix('#') {
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let n = u32::from_str_radix(hex, 16).ok()?;
+        return match hex.len() {
+            3 => {
+                let d = |sh: u32| ((n >> sh) & 0xf) * 0x11;
+                Some(Rgba { rgb: d(8) << 16 | d(4) << 8 | d(0), a: 255 })
+            }
+            6 => Some(Rgba { rgb: n, a: 255 }),
+            8 => Some(Rgba { rgb: n >> 8, a: n as u8 }),
+            _ => None,
+        };
+    }
+    if let Some(args) = v.strip_prefix("alpha(").and_then(|a| a.strip_suffix(')')) {
+        if depth >= COLOR_DEPTH {
+            return None;
+        }
+        let (c, k) = args.rsplit_once(',')?;
+        let c = native_color_in(c, depth + 1)?;
+        let k = number(k)?.clamp(0.0, 1.0);
+        return Some(Rgba { a: (f32::from(c.a) * k).round() as u8, ..c });
+    }
+    NAMED.iter().find(|n| n.0 == v).map(|n| Rgba { rgb: n.1, a: 255 })
+}
+
+/// A plain decimal number, finite: digits with an optional sign and fraction.
+pub fn number(s: &str) -> Option<f32> {
+    let s = s.trim();
+    let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
+    let ok = !digits.is_empty()
+        && digits.len() <= 32
+        && digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && digits.bytes().filter(|&b| b == b'.').count() <= 1
+        && digits.bytes().any(|b| b.is_ascii_digit());
+    if !ok {
+        return None;
+    }
+    s.parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+/// The largest factor of a size product.
+const FACTOR_MAX: f32 = 1000.0;
+
+/// A native size: `N` theme pixels (a fraction is rounded), `Nc` cells, `N%` of `parent`, `A/B` `A` pixels, any
+/// other text after the number pixels; `"<size>*<number>"` is that size times the number.
+pub fn native_size(value: &str, parent: i32, axis: Axis) -> i32 {
+    let (base, k) = match value.split_once('*') {
+        Some((b, k)) => (b, number(k).unwrap_or(0.0).clamp(-FACTOR_MAX, FACTOR_MAX)),
+        None => (value, 1.0),
+    };
+    let t = base.trim();
+    let end = t.char_indices().find(|&(i, c)| !(c.is_ascii_digit() || c == '.' || (i == 0 && matches!(c, '-' | '+'))));
+    let (n, rest) = t.split_at(end.map_or(t.len(), |e| e.0));
+    let n = f64::from(number(n).unwrap_or(0.0));
+    let cell = if axis == Axis::H { CELL_W } else { CELL_H };
+    let v = match rest {
+        "c" => n * f64::from(cell),
+        r if r.starts_with('%') => n * f64::from(parent) / 100.0,
+        _ => n,
+    };
+    let v = (v * f64::from(k)).round();
+    v.clamp(-(1 << 30) as f64, (1 << 30) as f64) as i32
+}
+
+/// A native root's `scale`: `auto` is `None`; a number from 0.1 to 16.
+fn zoom(v: &str) -> Option<f32> {
+    number(v).map(|n| n.clamp(0.1, 16.0))
 }
 
 /// How a bitmap fills its box (video/bitmap_scale.c).
@@ -465,6 +600,80 @@ mod tests {
         assert_eq!(color("#ffffff/blue/black"), Some(0xffffff));
         assert_eq!(color("#zz"), Some(0));
         assert_eq!(color("#ffffffffffffffffffff"), Some(0xffffff));
+    }
+
+    #[test]
+    fn native_colours_are_css_like() {
+        let c = |rgb, a| Some(Rgba { rgb, a });
+        assert_eq!(native_color("#fff"), c(0xffffff, 255));
+        assert_eq!(native_color("#1a2"), c(0x11aa22, 255));
+        assert_eq!(native_color(" #2f6fed "), c(0x2f6fed, 255));
+        assert_eq!(native_color("#ffffff1f"), c(0xffffff, 0x1f));
+        assert_eq!(native_color("light-gray"), c(0xaaaaaa, 255));
+        assert_eq!(native_color("none"), c(0, 0));
+        assert_eq!(native_color("alpha(#ffffff, 0.14)"), c(0xffffff, 36));
+        assert_eq!(native_color("alpha(alpha(#000000, 0.5), 0.5)"), c(0, 64));
+        assert_eq!(native_color("alpha(white, 7)"), c(0xffffff, 255));
+        for bad in [
+            "#ffff",
+            "#12345",
+            "#gggggg",
+            "#+12",
+            "gray",
+            "White",
+            "",
+            "alpha(#fff)",
+            "alpha(#fff, x)",
+            "mix(red, blue, 0.5)",
+        ] {
+            assert_eq!(native_color(bad), None, "{bad}");
+        }
+        let deep = format!("{}#fff{}", "alpha(".repeat(9), ", 1)".repeat(9));
+        assert_eq!(native_color(&deep), None);
+        // An unknown or wholly transparent colour draws nothing; BURG's stay as they were.
+        let t = tree("s { }");
+        let n = Sheet::of(&t, Dialect::Native);
+        assert_eq!((n.color("#fff"), n.color("none"), n.color("gray")), (Some(0xffffff), None, None));
+        assert_eq!(n.rgba("#00000080"), c(0, 0x80));
+        let b = Sheet::new(&t);
+        assert_eq!((b.color("#fff"), b.color("gray"), b.rgba("#fff")), (Some(0xfff), Some(0xaaaaaa), c(0xfff, 255)));
+    }
+
+    #[test]
+    fn native_sizes_are_pixels() {
+        assert_eq!(native_size("3", 0, Axis::H), 3);
+        assert_eq!(native_size("-24", 0, Axis::V), -24);
+        assert_eq!(native_size("25.5", 0, Axis::V), 26);
+        assert_eq!((native_size("3c", 0, Axis::H), native_size("3c", 0, Axis::V)), (24, 48));
+        assert_eq!(native_size("60%", 500, Axis::H), 300);
+        assert_eq!(native_size("20/1", 0, Axis::V), 20);
+        assert_eq!(native_size("5px", 0, Axis::H), 5);
+        assert_eq!(native_size("abc", 0, Axis::H), 0);
+        assert_eq!(native_size("150*1.7", 0, Axis::H), 255);
+        assert_eq!(native_size("150*0.14", 0, Axis::H), 21);
+        assert_eq!(native_size("50%*0.5", 200, Axis::H), 50);
+        assert_eq!(native_size("2c*2", 0, Axis::V), 64);
+        assert_eq!(native_size("10*x", 0, Axis::H), 0);
+        assert_eq!(native_size("10*2*2", 0, Axis::H), 0);
+        assert_eq!(native_size("99999999999999999999*1000", 0, Axis::H), 1 << 30);
+        assert_eq!(native_size("-99999999999999999999%", i32::MAX, Axis::H), -(1 << 30));
+        let t = tree("s { }");
+        let n = Sheet::of(&t, Dialect::Native);
+        assert_eq!((n.size("2", 0, Axis::V), n.size("2c", 0, Axis::V)), (2, 32));
+        assert_eq!(n.in_mode(Mode::Text).size("2", 0, Axis::V), 2);
+    }
+
+    #[test]
+    fn the_native_scale_is_psboots() {
+        let t = tree("s { }");
+        let n = Sheet::of(&t, Dialect::Native);
+        assert_eq!((n.scale(720), n.scale(1080), n.scale(2160), n.scale(0)), (720.0 / 1080.0, 1.0, 2.0, 0.1));
+        assert_eq!(Sheet::new(&t).scale(720), 1.0);
+        for (v, want) in [("auto", 720.0 / 1080.0), ("1.5", 1.5), ("0", 0.1), ("1e9", 720.0 / 1080.0), ("99", 16.0)] {
+            let t = tree(&format!("scale = \"{v}\""));
+            assert_eq!(Sheet::of(&t, Dialect::Native).scale(720), want, "{v}");
+            assert_eq!(Sheet::of(&t, Dialect::Burg).scale(720), 1.0);
+        }
     }
 
     #[test]
