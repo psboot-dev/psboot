@@ -120,9 +120,8 @@ impl Loaded {
         let sheet = Sheet::of(&root, dialect);
         let text = text_color(&root, sheet);
         let screen = root.child("screen");
-        let back = screen
-            .and_then(|s| sheet.get(s, "background"))
-            .map(|v| Bitmap::parse(pick(v, false), Some(0), themes_root));
+        let back =
+            screen.and_then(|s| sheet.get(s, "background")).map(|v| sheet.bitmap(pick(v, false), Some(0), themes_root));
         let back = back.and_then(|b| b.color).unwrap_or(0);
         Some(Loaded {
             name: name.to_string(),

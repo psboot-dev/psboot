@@ -104,6 +104,15 @@ impl<'a> Sheet<'a> {
         }
     }
 
+    /// One half of a bitmap value, as [`Bitmap::parse`]; a native one's colour field is a native colour.
+    pub fn bitmap(&self, part: &str, default_fill: Option<u32>, themes_root: &Path) -> Bitmap {
+        let mut b = Bitmap::parse(part, default_fill, themes_root);
+        if self.dialect == Dialect::Native {
+            b.color = split_file(part).1.split(',').nth(1).and_then(|c| self.color(c));
+        }
+        b
+    }
+
     /// How many screen pixels a theme pixel is on a screen `h` pixels high: BURG's `max(1, h/1080)`, or for native
     /// `h/1080` (`scale = auto`, at least 0.1) or the root's number.
     pub fn scale(&self, h: usize) -> f32 {
@@ -380,6 +389,15 @@ pub enum File {
     Refused(String),
 }
 
+/// A bitmap value's file and the fields after it. A leading `(device)` keeps its commas.
+fn split_file(part: &str) -> (&str, &str) {
+    let from = if part.starts_with('(') { part.find(')').unwrap_or(0) } else { 0 };
+    match part[from..].find(',') {
+        Some(i) => (&part[..from + i], &part[from + i + 1..]),
+        None => (part, ""),
+    }
+}
+
 /// `file[,scale[,color[,#fill]]]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bitmap {
@@ -395,11 +413,7 @@ impl Bitmap {
     /// One half of a bitmap value. `default_fill` is `Some(0)` for the screen's background, else `None`. The file
     /// is resolved relative to `themes_root` (`$$` gives absolute names below it).
     pub fn parse(part: &str, default_fill: Option<u32>, themes_root: &Path) -> Bitmap {
-        let from = if part.starts_with('(') { part.find(')').unwrap_or(0) } else { 0 };
-        let (file, rest) = match part[from..].find(',') {
-            Some(i) => (&part[..from + i], &part[from + i + 1..]),
-            None => (part, ""),
-        };
+        let (file, rest) = split_file(part);
         let mut f = rest.split(',');
         let scale = match f.next().unwrap_or("") {
             "center" => Scale::Center,
@@ -433,7 +447,7 @@ impl Bitmap {
 
 /// A bitmap property of `node` for its selection state.
 pub fn bitmap_of(sheet: &Sheet, node: &Node, key: &str, default_fill: Option<u32>, root: &Path) -> Option<Bitmap> {
-    sheet.get(node, key).map(|v| Bitmap::parse(pick(v, node.selected), default_fill, root))
+    sheet.get(node, key).map(|v| sheet.bitmap(pick(v, node.selected), default_fill, root))
 }
 
 /// A font name mapped to psboot's built-in Inter.
@@ -637,6 +651,11 @@ mod tests {
         assert_eq!(n.rgba("#00000080"), c(0, 0x80));
         let b = Sheet::new(&t);
         assert_eq!((b.color("#fff"), b.color("gray"), b.rgba("#fff")), (Some(0xfff), Some(0xaaaaaa), c(0xfff, 255)));
+        let root = Path::new("/t");
+        assert_eq!(n.bitmap(",,#fff,#0", Some(0), root).color, Some(0xffffff));
+        assert_eq!(n.bitmap(",,none", None, root).color, None);
+        assert_eq!(b.bitmap(",,#fff,#0", Some(0), root), Bitmap::parse(",,#fff,#0", Some(0), root));
+        assert_eq!(b.bitmap(",,#fff,#0", Some(0), root).color, Some(0xfff));
     }
 
     #[test]

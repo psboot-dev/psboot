@@ -629,7 +629,7 @@ impl Draw<'_> {
     fn progressbar(&mut self, n: &Node, outer: Px, clip: Px) {
         let full = Px { x1: outer.x0 + (outer.w() as f32 * self.done.clamp(0.0, 1.0)).round() as i64, ..outer };
         if let Some(v) = self.sheet.get(n, "image") {
-            let [fg, bg] = [false, true].map(|bg| Bitmap::parse(pick(v, bg), None, self.themes_root));
+            let [fg, bg] = [false, true].map(|bg| self.sheet.bitmap(pick(v, bg), None, self.themes_root));
             self.p.bitmap(&bg, outer, clip);
             self.p.bitmap(&fg, outer, clip.and(full));
         } else if let Some(v) = self.sheet.get(n, "color") {
