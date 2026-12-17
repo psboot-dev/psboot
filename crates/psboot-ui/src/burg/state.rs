@@ -65,18 +65,28 @@ pub const FLAGS: &[&str] = &[
     "osk",
     "pad",
     "notes",
+    "tools",
     "picked.rows",
     "secret",
     "answer",
 ];
 
+/// psboot's values a `when` may compare as `name=value`, as it compares a variable.
+pub const VALUES: &[&str] = &["detail.rows"];
+
 /// The most terms a `when` is read for; the rest are left out.
 pub const TERMS_MAX: usize = 16;
 
 /// Whether a `when` holds: terms split by `|`, any of them true; a term is a flag of [`FLAGS`] that `flag` says
-/// is set, `name=value` for the root's `vars`, either after `!` for its opposite. A name that is neither is
-/// false and given to `unknown`.
-pub fn holds(when: &str, flag: &dyn Fn(&str) -> bool, vars: Option<&Node>, unknown: &mut dyn FnMut(&str)) -> bool {
+/// is set, `name=value` for a value of [`VALUES`] that `value` gives or else for the root's `vars`, either after
+/// `!` for its opposite. A name that is neither is false and given to `unknown`.
+pub fn holds(
+    when: &str,
+    flag: &dyn Fn(&str) -> bool,
+    value: &dyn Fn(&str) -> String,
+    vars: Option<&Node>,
+    unknown: &mut dyn FnMut(&str),
+) -> bool {
     if when.trim().is_empty() {
         return true;
     }
@@ -87,6 +97,7 @@ pub fn holds(when: &str, flag: &dyn Fn(&str) -> bool, vars: Option<&Node>, unkno
             None => (false, t),
         };
         let is = match t.split_once('=') {
+            Some((name, v)) if VALUES.contains(&name.trim()) => value(name.trim()) == v.trim(),
             Some((name, value)) if var_name(name.trim()) => {
                 vars.and_then(|v| v.prop(name.trim())).unwrap_or("") == value.trim()
             }
@@ -110,12 +121,14 @@ mod tests {
         vars.set("style", "tile");
         let mut bad = vec![];
         let on = |f: &str| matches!(f, "countdown" | "item.warn");
-        (holds(w, &on, Some(&vars), &mut |n| bad.push(n.to_string())), bad)
+        let value = |v: &str| if v == "detail.rows" { "2".to_string() } else { "x".to_string() };
+        (holds(w, &on, &value, Some(&vars), &mut |n| bad.push(n.to_string())), bad)
     }
 
     #[test]
-    fn a_when_reads_flags_variables_and_or() {
+    fn a_when_reads_flags_values_variables_and_or() {
         assert!(when("countdown").0 && when("").0 && when(" item.warn ").0);
+        assert!(when("detail.rows=2").0 && !when("detail.rows=0").0 && when("!detail.rows=1").0);
         assert!(!when("bar").0 && when("!bar").0 && !when("!countdown").0);
         assert!(when("show_title=yes").0 && !when("show_title=no").0 && when("!style=ring").0);
         assert!(when("bar|style=tile").0 && when("menu.back|show_title=yes").0 && !when("bar|pad").0);

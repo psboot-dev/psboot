@@ -593,6 +593,7 @@ template_menuitem {
             hints: (0..g.below(30)).map(|i| (i, ["", "cross", "a b"][g.below(3)].to_string(), "K", "what")).collect(),
             pad: g.below(2) == 0,
             rows: g.below(2) == 0,
+            rows_most: g.below(5),
         };
         let entries: Vec<Entry> = items
             .iter()

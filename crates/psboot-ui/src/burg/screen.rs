@@ -434,7 +434,8 @@ pub(crate) fn frame(
                 let (button, key, what) = bind::lines(std::slice::from_ref(h), pad).pop()?;
                 Some((i, button, key, what))
             };
-            let rows = items.get(sel).is_some_and(|it| !look::said(f, c.scale(), c.w as f32, it).is_empty());
+            let said: Vec<usize> = items.iter().map(|it| look::said(f, c.scale(), c.w as f32, it).len()).collect();
+            let rows = said.get(sel).is_some_and(|&n| n > 0);
             let now = places::Now {
                 title,
                 items,
@@ -447,6 +448,7 @@ pub(crate) fn frame(
                 hints: asked.iter().enumerate().filter_map(line).collect(),
                 pad: pad.is_some(),
                 rows,
+                rows_most: said.into_iter().max().unwrap_or(0),
             };
             places::fill(&mut menu, &b.root, sheet, &now, &cut(&b.name))
         }

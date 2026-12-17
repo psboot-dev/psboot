@@ -14,6 +14,8 @@ use std::sync::Mutex;
 pub const NOTES_MAX: usize = 8;
 pub const HINTS_MAX: usize = 12;
 pub const TOOLS_MAX: usize = 16;
+/// The most places of one kind that get the notes.
+pub const PLACES_MAX: usize = 4;
 
 /// The places a native theme must have, grafted from the built-in tree where its screen has none.
 pub const REQUIRED: [&str; 5] = ["__title__", "__notes__", "__hints__", "__timeout__", "__bar__"];
@@ -56,6 +58,8 @@ pub(crate) struct Now<'a> {
     pub pad: bool,
     /// The picked entry's root goes in rows under its name.
     pub rows: bool,
+    /// The most rows any entry's root takes under its name, 0 to 3.
+    pub rows_most: usize,
 }
 
 impl Now<'_> {
@@ -70,6 +74,7 @@ impl Now<'_> {
             "bar.moving" => self.bar.is_some_and(|b| b.bar.part.is_none()),
             "pad" => self.pad,
             "notes" => !self.notes.is_empty(),
+            "tools" => self.items.iter().any(|it| it.tool),
             "picked.rows" => self.rows,
             // A prompt's, not the boot menu's.
             _ => false,
@@ -168,10 +173,28 @@ fn find_outside(n: &Node, id: &str, skip: &[usize]) -> Option<Vec<usize>> {
     go(n, id, skip, &mut path).then_some(path)
 }
 
+/// Adds to `out` the path from `n` (at `path`) to each node whose `id` is `id`, not looking below `skip`; at
+/// most [`PLACES_MAX`] of them.
+fn each_outside(n: &Node, id: &str, skip: &[usize], path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+    if out.len() >= PLACES_MAX || (!skip.is_empty() && path.as_slice() == skip) {
+        return;
+    }
+    if n.prop("id") == Some(id) {
+        out.push(path.clone());
+    }
+    for (i, c) in n.children.iter().enumerate() {
+        path.push(i);
+        each_outside(c, id, skip, path, out);
+        path.pop();
+    }
+}
+
 /// Copies into a native `root` the built-in tree `base`'s places that its screen lacks ([`REQUIRED`]), each the
 /// built-in's node with its attachments, as the screen's last children; and the built-in's `__warn__` into its
-/// item template. A countdown inside the item template counts as the screen's. Returns a line for each.
+/// item template. A countdown inside the item template counts as the screen's. The built-in's node is the one in
+/// its `places`, else the one in its screen or item template. Returns a line for each.
 pub fn graft(root: &mut Node, base: &Node) -> Vec<String> {
+    let kept = |id: &str| base.child("places").and_then(|p| p.find_id(id).and_then(|at| p.at(&at))).cloned();
     let mut said = vec![];
     let item_has = |root: &Node, id: &str| {
         root.child("template_menuitem").and_then(|t| t.children.first()).is_some_and(|t| t.find_id(id).is_some())
@@ -182,13 +205,15 @@ pub fn graft(root: &mut Node, base: &Node) -> Vec<String> {
         if screen.find_id(id).is_some() || (id == "__timeout__" && item_has(root, id)) {
             continue;
         }
-        let Some(node) = base_screen.and_then(|s| s.find_id(id).and_then(|p| s.at(&p))).cloned() else { continue };
+        let own = || base_screen.and_then(|s| s.find_id(id).and_then(|p| s.at(&p))).cloned();
+        let Some(node) = kept(id).or_else(own) else { continue };
         if let Some(s) = root.children.iter_mut().find(|c| c.name == "screen") {
             s.children.push(node);
             said.push(format!("no {id} in its screen; the built-in one instead"));
         }
     }
-    let warn = base.child("template_menuitem").and_then(|t| t.find_id("__warn__").and_then(|p| t.at(&p))).cloned();
+    let own = || base.child("template_menuitem").and_then(|t| t.find_id("__warn__").and_then(|p| t.at(&p))).cloned();
+    let warn = kept("__warn__").or_else(own);
     if let Some(w) = warn
         && !item_has(root, "__warn__")
         && let Some(t) = root.children.iter_mut().find(|c| c.name == "template_menuitem")
@@ -252,15 +277,17 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
             w.set("image", "@warning");
         }
     }
-    if let Some(at) = find_outside(&menu.screen, "__notes__", &menu.menu)
-        && let Some(t) = root.child("template_note")
-        && let Some(target) = menu.screen.at_mut(&at)
-    {
-        for note in now.notes.iter().take(NOTES_MAX) {
-            for c in &t.children {
-                let mut c = c.clone();
-                set_parm(&mut c, "text", note);
-                target.children.push(c);
+    let mut notes = vec![];
+    each_outside(&menu.screen, "__notes__", &menu.menu, &mut vec![], &mut notes);
+    if let Some(t) = root.child("template_note") {
+        for at in notes {
+            let Some(target) = menu.screen.at_mut(&at) else { continue };
+            for note in now.notes.iter().take(NOTES_MAX) {
+                for c in &t.children {
+                    let mut c = c.clone();
+                    set_parm(&mut c, "text", note);
+                    target.children.push(c);
+                }
             }
         }
     }
@@ -325,7 +352,12 @@ fn walk(
     };
     if let Some(w) = sheet.get(n, "when") {
         let flag = |f: &str| now.flag(f, item);
-        let ok = state::holds(w, &flag, vars, &mut |u| said(format!("when: {u} is no flag or variable; false")));
+        let value = |v: &str| match v {
+            "detail.rows" => now.rows_most.to_string(),
+            _ => String::new(),
+        };
+        let ok =
+            state::holds(w, &flag, &value, vars, &mut |u| said(format!("when: {u} is no flag or variable; false")));
         if !ok {
             n.run.dropped = true;
             return;
@@ -430,6 +462,7 @@ mod tests {
             hints: vec![(0, "cross".into(), "Enter", "start"), (2, String::new(), "Esc", "back")],
             pad: false,
             rows: false,
+            rows_most: 0,
         }
     }
 
@@ -559,6 +592,41 @@ mod tests {
         let mut root = native("screen { } template_menuitem { panel { text { id = __timeout__ } } }");
         graft(&mut root, &base);
         assert!(root.child("screen").unwrap().find_id("__timeout__").is_none());
+    }
+
+    #[test]
+    fn the_built_in_places_node_is_grafted_before_its_screen() {
+        let base = native(
+            "screen { text { id = __title__ attach_top = 9 } panel { id = __notes__ } }
+             template_menuitem { panel { image { id = __warn__ attach_right = 0 } } }
+             places { text { id = __title__ attach_top = 1 } image { id = __warn__ attach_left = 2 } }",
+        );
+        let mut root = native("screen { panel { id = __menu__ } } template_menuitem { panel { } }");
+        assert_eq!(graft(&mut root, &base).len(), 3);
+        let s = root.child("screen").unwrap();
+        assert_eq!((s.children[1].prop("attach_top"), s.children[2].prop("id")), (Some("1"), Some("__notes__")));
+        let item = &root.child("template_menuitem").unwrap().children[0];
+        assert_eq!(item.children[0].prop("attach_left"), Some("2"));
+    }
+
+    #[test]
+    fn every_notes_place_gets_the_notes_and_when_knows_the_tools_and_the_rows() {
+        let root = native(
+            "screen { panel { id = __menu__ } panel { id = __notes__ } panel { panel { id = __notes__ } }
+               text { when = tools } text { when = \"detail.rows=2\" } text { when = \"!tools|detail.rows=1\" } }
+             template_menuitem { panel { } } template_note { text { } }",
+        );
+        let (items, notes) = (items(), vec!["a".to_string(), "b".into()]);
+        let mut m = build(&root, &entries(4), None).unwrap();
+        fill(&mut m, &root, Sheet::of(&root, Dialect::Native), &Now { rows_most: 2, ..now(&items, &notes) }, "t");
+        let s = &m.screen;
+        assert_eq!((s.at(&[1]).unwrap().children.len(), s.at(&[2, 0]).unwrap().children.len()), (2, 2));
+        let dropped: Vec<bool> = (3..6).map(|i| s.at(&[i]).unwrap().run.dropped).collect();
+        assert_eq!(dropped, [false, false, true]);
+        let mut m = build(&root, &entries(4), None).unwrap();
+        fill(&mut m, &root, Sheet::of(&root, Dialect::Native), &now(&items[..2], &notes), "t");
+        let dropped: Vec<bool> = (3..6).map(|i| m.screen.at(&[i]).unwrap().run.dropped).collect();
+        assert_eq!(dropped, [true, true, false]);
     }
 
     #[test]
