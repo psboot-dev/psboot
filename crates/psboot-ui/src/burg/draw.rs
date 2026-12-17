@@ -855,8 +855,8 @@ impl Draw<'_> {
     }
 
     /// A native bar: its `track` (else the selected half of its `color`), then the part done in its colour, both
-    /// with corners of its `radius`; with `moving = yes` a quarter of it going across and back, `done` being the
-    /// seconds since it began.
+    /// with corners of its `radius`; for an installer bar that moves (bound to `bar.part`), or with `moving = yes`, a
+    /// quarter of it going across and back by the bar's clock.
     fn bar(&mut self, n: &Node, outer: Px, clip: Px) {
         let v = self.sheet.get_held(n, "color");
         let fg = v.and_then(|v| self.sheet.rgba(pick(v, false))).filter(|c| c.a > 0);
@@ -867,9 +867,9 @@ impl Draw<'_> {
         if let Some(bg) = bg {
             paint::rounded(self.p.c, clip, f, r, None, bg);
         }
-        let moving = self.sheet.get(n, "moving") == Some("yes");
+        let moving = n.run.clock.is_some() || self.sheet.get_state(n, "moving") == Some("yes");
         let (from, to) = if moving {
-            crate::look::moving(self.done)
+            crate::look::moving(n.run.clock.unwrap_or(0.0))
         } else {
             (0.0, n.run.part.unwrap_or(self.done).clamp(0.0, 1.0))
         };

@@ -183,6 +183,19 @@ pub struct Countdown {
     own: Vec<(Vec<usize>, Rc<crate::icons::Sprite>)>,
 }
 
+/// A native tree's installer bar as drawn: where it is, the pixels under it, the tree to draw it again from at the
+/// same size, and whether it moved.
+pub struct BarDrawn {
+    menu: Rc<Menu>,
+    path: Vec<usize>,
+    area: Area,
+    under: Vec<u32>,
+    s: f32,
+    own: Vec<(Vec<usize>, Rc<crate::icons::Sprite>)>,
+    size: (i32, i32),
+    moving: bool,
+}
+
 /// The tree a menu was drawn from, for the focus to move in.
 pub struct Drawn {
     pub(crate) menu: Rc<Menu>,
@@ -526,6 +539,10 @@ pub(crate) fn frame(
         None => cache.background(c, t),
     }
     let timeout = menu.timeout.clone().filter(|_| left.is_some());
+    // A native tree's installer bar, drawn last but the countdown and kept to draw it again alone.
+    let bar_at = (menu.screen.find_id("__bar__"))
+        .filter(|p| native && bar.is_some() && menu.screen.at(p).is_some_and(|n| n.laid.visible));
+    let moving = bar.is_some_and(|b| b.bar.part.is_none());
     // psboot's icons, where they are drawn, by item.
     let mut icons = vec![];
     for (i, path) in &own {
@@ -539,7 +556,8 @@ pub(crate) fn frame(
             icons.push((path.clone(), at, clip, sp.clone()));
         }
     }
-    let skip: Vec<Vec<usize>> = timeout.iter().cloned().chain(icons.iter().map(|i| i.0.clone())).collect();
+    let skip: Vec<Vec<usize>> =
+        timeout.iter().chain(&bar_at).cloned().chain(icons.iter().map(|i| i.0.clone())).collect();
     let mut pictures = std::mem::take(&mut cache.burg.own);
     pictures.clear();
     let entries: Vec<(&[usize], &Item)> = menu.items.iter().zip(items).map(|(m, it)| (&m.path[..], it)).collect();
@@ -643,7 +661,22 @@ pub(crate) fn frame(
             f.text(c, false, size, right - nw, top as f32 + ascent + 32.0 * gs * i as f32, t.text, n);
         }
     }
-    let bar: Option<BarPlace> = bar.map(|b| look::bar(c, f, t, Some(title), b, 80.0 * gs));
+    let bar: Option<BarPlace> = bar.filter(|_| !native).map(|b| look::bar(c, f, t, Some(title), b, 80.0 * gs));
+    let bar_drawn = bar_at.and_then(|path| {
+        let n = menu.screen.at(&path)?;
+        let mut d = Draw {
+            p: Pics { c: &mut *c, images: &mut cache.burg, s, faces },
+            f: &mut *f,
+            faces: &b.faces,
+            sheet,
+            themes_root: root,
+            done: 1.0 - left.unwrap_or(0.0),
+        };
+        let area = d.area(n).area(d.p.c.w, d.p.c.h);
+        let under = d.p.c.grab(area);
+        d.tree(n, &mut path.clone(), &[], true);
+        Some((path, area, under, d.p.images.own.clone()))
+    });
 
     // The countdown last, over what is under it, kept to draw it again alone.
     let countdown = match (timeout, left) {
@@ -694,6 +727,16 @@ pub(crate) fn frame(
     let menu = Rc::new(menu);
     let countdown =
         countdown.map(|(path, area, under, own)| Countdown { menu: menu.clone(), path, area, under, s, own });
+    let bar_drawn = bar_drawn.map(|(path, area, under, own)| BarDrawn {
+        menu: menu.clone(),
+        path,
+        area,
+        under,
+        s,
+        own,
+        size: (w, h),
+        moving,
+    });
     let buttons = buttons
         .into_iter()
         .map(|(r, a)| {
@@ -712,6 +755,7 @@ pub(crate) fn frame(
         .map(|p| Rect { x: p.x0 as f32, y: p.y0 as f32, w: p.w() as f32, h: p.h() as f32 })
         .collect();
     l.hovered = hovered;
+    l.burg_bar = bar_drawn;
     Some(l)
 }
 
@@ -738,6 +782,41 @@ pub(crate) fn tick(
     };
     d.tree(n, &mut cd.path.clone(), &[], true);
     Some(cd.area)
+}
+
+/// A native tree's installer bar alone again for `bar`, over what was under it, laid out again for what it says
+/// now; `None` when its place or what is shown of it changed, for a whole frame instead.
+pub(crate) fn bar_tick(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    cache: &mut Cache,
+    t: &Theme,
+    bd: &BarDrawn,
+    bar: &BarAt,
+) -> Option<Area> {
+    let b = t.burg.as_ref()?;
+    if bar.bar.part.is_none() != bd.moving {
+        return None;
+    }
+    let mut menu = (*bd.menu).clone();
+    places::rebind_bar(menu.screen.at_mut(&bd.path)?, b.sheet(), bar);
+    with_env(f, &cache.burg, b, |env| menu.layout(env, bd.size.0, bd.size.1));
+    let n = menu.screen.at(&bd.path)?;
+    cache.burg.own.clone_from(&bd.own);
+    let mut d = Draw {
+        p: Pics { c, images: &mut cache.burg, s: bd.s, faces: Some(&b.faces) },
+        f,
+        faces: &b.faces,
+        sheet: b.sheet(),
+        themes_root: &b.themes_root,
+        done: 0.0,
+    };
+    if d.area(n).area(d.p.c.w, d.p.c.h) != bd.area {
+        return None;
+    }
+    d.p.c.restore(bd.area, &bd.under);
+    d.tree(n, &mut bd.path.clone(), &[], true);
+    Some(bd.area)
 }
 
 /// What a dialog shows of what is typed.

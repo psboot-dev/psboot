@@ -36,6 +36,8 @@ pub struct Run {
     pub dropped: bool,
     /// What a progress widget bound to something else than the countdown shows, of 1.
     pub part: Option<f32>,
+    /// Seconds since a moving bar began, for a progress widget that shows it moving.
+    pub clock: Option<f32>,
 }
 
 /// The states `node` is in, first the one that wins.

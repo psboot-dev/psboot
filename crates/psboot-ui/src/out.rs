@@ -414,7 +414,11 @@ impl Out {
 
     /// The bar alone, between the seconds; false: no picture has one.
     pub(crate) fn bar(&mut self, b: &BarAt, cur: &Cursor) -> bool {
-        self.part(cur, |p| p.layout.bar.as_ref().map(|at| look::bar_again(&mut p.c, &mut p.f, &p.theme, at, b)))
+        self.part(cur, |p| match (&p.layout.bar, &p.layout.burg_bar) {
+            (Some(at), _) => Some(look::bar_again(&mut p.c, &mut p.f, &p.theme, at, b)),
+            (None, Some(bd)) => crate::burg::screen::bar_tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, bd, b),
+            (None, None) => None,
+        })
     }
 
     /// A part of the picture drawn again by `draw`, which says where, to the screen, the cursor over it; false: `draw`

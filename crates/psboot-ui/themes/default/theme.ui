@@ -34,6 +34,51 @@ screen {
     text { bind = countdown.text font = "Inter 22" color = "${dim}" }
   }
   panel { id = __hints__ attach_bottom = 30 attach_hcenter = 0 direction = left_to_right space = 40 }
+  panel {
+    id = __bar__
+    when = bar
+    attach_top = 80
+    attach_left = 0
+    attach_right = 0
+    height = 160
+    text {
+      bind = menu.title
+      attach_top = 3
+      attach_left = 10%
+      attach_right = 10%
+      align = center
+      font = "Inter 600 28"
+      color = "${text}"
+    }
+    text {
+      bind = bar.step
+      attach_top = 57
+      attach_left = 10%
+      attach_right = 10%
+      align = center
+      font = "Inter 24"
+      color = "${dim}"
+    }
+    progressbar {
+      bind = bar.part
+      attach_top = 104
+      attach_left = 25%
+      attach_right = 25%
+      height = 14
+      radius = full
+      track = "alpha(${dim}, 0.3)"
+      color = "alpha(${text}, 0.85)"
+    }
+    text {
+      bind = bar.says
+      attach_top = 129
+      attach_left = 25%
+      attach_right = 25%
+      align = center
+      font = "Inter 20"
+      color = "${dim}"
+    }
+  }
 }
 
 template_menuitem {

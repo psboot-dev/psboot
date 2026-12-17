@@ -391,6 +391,48 @@ fn a_grid_and_its_countdown_drawn_again_alone() {
     }
 }
 
+/// A native tree's installer bar in its place (here the built-in one, grafted), nothing of psboot's over it; drawn
+/// again alone for a new part, a moving bar's clock or a longer step, it is what a whole frame draws.
+#[test]
+fn a_native_installer_bar_drawn_again_alone() {
+    use crate::menu::{Bar, BarAt};
+    let t = native("grid");
+    let items = many();
+    let mut f = Fonts::new();
+    let bar = |part: Option<f32>, at: f32, step: &str| BarAt {
+        bar: Bar { step: step.into(), part, detail: "1.2 of 2.9 GB".into() },
+        at,
+    };
+    let frame = |c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, b: &BarAt| {
+        look::frame(c, f, cache, &t, "Installing", &items, 12, None, &[], Some(b), 0)
+    };
+    for (w, h, name) in [(1920, 1080, "1080"), (1280, 720, "720")] {
+        let pairs = [
+            (bar(Some(0.4), 0.3, "Copying"), bar(Some(0.6), 0.5, "Copying")),
+            (bar(None, 0.5, "Waiting for the network"), bar(None, 1.25, "Waiting for the network")),
+            (bar(Some(0.2), 0.2, "Copying"), bar(Some(0.2), 0.2, "Copying what is left, which takes a while")),
+        ];
+        for (i, (a, b)) in pairs.iter().enumerate() {
+            let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
+            let l = frame(&mut c, &mut f, &mut cache, a);
+            assert!(l.bar.is_none(), "psboot's own bar is not drawn over a native tree");
+            let bd = l.burg_bar.as_ref().expect("the bar in its place");
+            let before = c.px.clone();
+            assert!(super::screen::bar_tick(&mut c, &mut f, &mut cache, &t, bd, b).is_some());
+            assert!(c.px != before, "{i}: the bar changed");
+            let mut whole = Canvas::new(w, h);
+            let l = frame(&mut whole, &mut f, &mut Cache::default(), b);
+            let off = c.px.iter().zip(&whole.px).filter(|(p, q)| p != q).count();
+            assert_eq!(off, 0, "{i}: {off} pixels differ at {w}x{h}");
+            keep(&whole, &format!(".n5-bar{i}-{name}"));
+            // A bar that stops moving or starts is a whole frame again.
+            let other = bar(if a.bar.part.is_some() { None } else { Some(0.5) }, 0.5, "x");
+            let bd = l.burg_bar.as_ref().unwrap();
+            assert!(super::screen::bar_tick(&mut c, &mut f, &mut cache, &t, bd, &other).is_none());
+        }
+    }
+}
+
 /// A theme with no screen is no BURG theme: psboot's own look.
 #[test]
 fn a_theme_without_a_menu_is_psboots_own() {

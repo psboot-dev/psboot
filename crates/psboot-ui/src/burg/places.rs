@@ -16,7 +16,7 @@ pub const HINTS_MAX: usize = 12;
 pub const TOOLS_MAX: usize = 16;
 
 /// The places a native theme must have, grafted from the built-in tree where its screen has none.
-pub const REQUIRED: [&str; 4] = ["__title__", "__notes__", "__hints__", "__timeout__"];
+pub const REQUIRED: [&str; 5] = ["__title__", "__notes__", "__hints__", "__timeout__", "__bar__"];
 
 /// What a node may `bind`: on a text, the text psboot shows; on a progress widget, how much of it is done.
 pub const BINDS: &[(&str, Bound)] = &[
@@ -87,19 +87,52 @@ impl Now<'_> {
                 Some(n) => format!("Booting the highlighted entry in {n} s."),
                 None => String::new(),
             },
-            "bar.step" => self.bar.map(|b| b.bar.step.clone()).unwrap_or_default(),
-            "bar.says" => self.bar.map(|b| b.bar.says()).unwrap_or_default(),
-            _ => String::new(),
+            _ => bar_text(name, self.bar),
         }
     }
+}
 
-    /// `None`: the countdown's own part, as BURG draws it.
-    fn part(&self, name: &str) -> Option<f32> {
-        match name {
-            "bar.part" => Some(self.bar.filter(|b| b.bar.part.is_some()).map_or(0.0, |b| b.at.clamp(0.0, 1.0))),
-            _ => None,
+/// A bar's text bind for `bar`, none when it is not shown.
+fn bar_text(name: &str, bar: Option<&BarAt>) -> String {
+    match name {
+        "bar.step" => bar.map(|b| b.bar.step.clone()).unwrap_or_default(),
+        "bar.says" => bar.map(|b| b.bar.says()).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// A progress bind's part (`None`: the countdown's own, as BURG draws it) and, for a bar that moves, the seconds
+/// since it began.
+fn bar_part(name: &str, bar: Option<&BarAt>) -> (Option<f32>, Option<f32>) {
+    match name {
+        "bar.part" => {
+            let at = |b: &BarAt| if b.at.is_finite() { b.at } else { 0.0 };
+            let part = bar.filter(|b| b.bar.part.is_some()).map_or(0.0, |b| at(b).clamp(0.0, 1.0));
+            (Some(part), bar.filter(|b| b.bar.part.is_none()).map(|b| at(b).max(0.0)))
+        }
+        _ => (None, None),
+    }
+}
+
+/// The bar's binds in the subtree of `n` set again for `bar`, as [`fill`] sets them.
+pub(crate) fn rebind_bar(n: &mut Node, sheet: Sheet, bar: &BarAt) {
+    if let Some(name) = sheet.get(n, "bind").map(str::trim).filter(|b| b.starts_with("bar.")) {
+        match Kind::of(&n.name) {
+            Some(Kind::Text) => set_text(n, &bar_text(name, Some(bar))),
+            Some(Kind::Progressbar | Kind::CircularProgress) => (n.run.part, n.run.clock) = bar_part(name, Some(bar)),
+            _ => {}
         }
     }
+    for c in &mut n.children {
+        rebind_bar(c, sheet, bar);
+    }
+}
+
+fn set_text(n: &mut Node, t: &str) {
+    if n.prop("gfx_text").is_some() {
+        n.set("gfx_text", t);
+    }
+    n.set("text", t);
 }
 
 /// Says `what` of theme `theme` once a process; at most 32 such lines.
@@ -301,15 +334,9 @@ fn walk(
     if let Some(name) = sheet.get(n, "bind").map(str::trim) {
         let kind = Kind::of(&n.name);
         match BINDS.iter().find(|b| b.0 == name).map(|b| b.1) {
-            Some(Bound::Text) if kind == Some(Kind::Text) => {
-                let t = now.text(name);
-                if n.prop("gfx_text").is_some() {
-                    n.set("gfx_text", &t);
-                }
-                n.set("text", &t);
-            }
+            Some(Bound::Text) if kind == Some(Kind::Text) => set_text(n, &now.text(name)),
             Some(Bound::Part) if matches!(kind, Some(Kind::Progressbar | Kind::CircularProgress)) => {
-                n.run.part = now.part(name);
+                (n.run.part, n.run.clock) = bar_part(name, now.bar);
             }
             Some(_) => said(format!("bind: {name} is not for a {}; left as it is", n.name)),
             None => said(format!("bind: {name} is not known; left as it is")),

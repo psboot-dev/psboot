@@ -47,6 +47,8 @@ pub struct Layout {
     /// A native tree's boxes the pointer can be over, and the one it was over when drawn.
     pub(crate) hover: Vec<Rect>,
     pub(crate) hovered: Option<usize>,
+    /// A native tree's installer bar, to draw again alone.
+    pub(crate) burg_bar: Option<crate::burg::screen::BarDrawn>,
 }
 
 /// A bar's place: its top, and the picture under it.
@@ -71,7 +73,7 @@ impl Layout {
         burg: Option<crate::burg::screen::Countdown>,
         buttons: Vec<(Rect, crate::burg::keys::Action)>,
     ) -> Layout {
-        Layout { cells, icon: 0, ring: None, bar, list: true, burg, buttons, drawn: None, hover: vec![], hovered: None }
+        Layout { cells, list: true, bar, burg, buttons, ..Default::default() }
     }
 
     /// Up and Down go by the boxes' places, as in psboot's own rows.
