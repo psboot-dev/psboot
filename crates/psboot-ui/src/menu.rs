@@ -315,6 +315,7 @@ pub fn choose(menu: Menu) -> Choice {
                 Some(Action::Restart) => (k, Some(Hot::Restart)),
                 Some(Action::Help) => (k, Some(Hot::Help)),
                 Some(Action::Version) => (k, Some(Hot::Version)),
+                Some(Action::Themes) => (k, Some(Hot::Themes)),
                 Some(Action::NextClass(class)) => {
                     sel = out.next_class(&items, sel, class.as_deref()).unwrap_or(sel);
                     if focus.take().is_some() {

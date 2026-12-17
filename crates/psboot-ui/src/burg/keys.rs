@@ -30,6 +30,8 @@ pub enum Action {
     Shell,
     /// The picked item is chosen, as Enter does. Menu entries carry this as their command.
     Choose,
+    /// `select_menu` (BURG's theme chooser, `t` and F2), `menu_popup theme_menu`: psboot's theme picker.
+    Themes,
 }
 
 /// The fixed action for a theme command, after trimming and dropping a leading `*`.
@@ -51,6 +53,7 @@ pub fn action(command: &str) -> Option<Action> {
         ["menu_popup", "about"] => Action::Version,
         ["menu_edit", ..] => Action::Edit,
         ["menu_popup", "term_window" | "two_term"] => Action::Shell,
+        ["select_menu"] | ["menu_popup", "theme_menu"] => Action::Themes,
         _ => return None,
     })
 }
@@ -181,6 +184,8 @@ mod tests {
         assert_eq!(action("*menu_edit dialog_edit text=command"), Some(Action::Edit));
         assert_eq!(action("menu_popup term_window"), Some(Action::Shell));
         assert_eq!(action("menu_popup two_term"), Some(Action::Shell));
+        assert_eq!(action("select_menu"), Some(Action::Themes));
+        assert_eq!(action("menu_popup theme_menu"), Some(Action::Themes));
     }
 
     #[test]
@@ -193,7 +198,6 @@ mod tests {
             "reboot now",
             "menu_popup tools_menu",
             "menu_toggle_mode",
-            "select_menu",
             "chainloader +1",
             "ui_next_class a b",
             "HALT",
@@ -233,6 +237,7 @@ mod tests {
                 (KeyName::F(1), Action::Help),
                 (KeyName::Char('h'), Action::Help),
                 (KeyName::Char('e'), Action::Edit),
+                (KeyName::Char('t'), Action::Themes),
                 (KeyName::Ctrl('x'), Action::Restart),
             ]
         );

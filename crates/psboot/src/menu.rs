@@ -711,6 +711,8 @@ fn typed_key(h: ui::Hot, sel: usize, at: &[At], kinds: &[char]) -> ui::Typed {
             (1..=n).map(|i| (sel + i) % n).find(|&i| kinds[i] == c).map_or(Typed::Nothing, Typed::Go)
         }
         Hot::Status | Hot::Help => Typed::End,
+        Hot::Themes if themes::offered() => Typed::End,
+        Hot::Themes => Typed::Nothing,
         Hot::Firmware | Hot::Restart | Hot::Off if power_item(h).is_some() => Typed::End,
         Hot::Firmware => Typed::Note("The firmware has no setup to restart into.".into()),
         Hot::Restart | Hot::Off => Typed::Nothing,
@@ -722,6 +724,7 @@ fn typed_key(h: ui::Hot, sel: usize, at: &[At], kinds: &[char]) -> ui::Typed {
 fn ended(h: ui::Hot, r: Resume, at: &[At]) -> Pick {
     match (h, power_item(h)) {
         (ui::Hot::Help, _) => ui::read(title(), "Keys", &ui::keys()),
+        (ui::Hot::Themes, _) => themes::picker(console().is_some()),
         (ui::Hot::Status, _) => {
             let entries: Vec<(&str, &str)> = at.iter().map(|a| (a.name.as_str(), a.title.as_str())).collect();
             ui::read(title(), "Status", &keys::status(&entries));
