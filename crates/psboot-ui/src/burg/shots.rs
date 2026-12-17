@@ -230,7 +230,8 @@ fn the_native_paint_theme_draws_each_of_its_properties() {
     }
 }
 
-/// A selection move at 3840x2160 timed, today's menu drawn by its native tree and by psboot's own look:
+/// A selection move at 3840x2160 timed, today's menu drawn by the today test tree, by the built-in tree and by
+/// psboot's own look:
 /// `cargo test --release -p psboot-ui -- --ignored a_4k_selection_move --nocapture`.
 #[test]
 #[ignore]
@@ -239,7 +240,7 @@ fn a_4k_selection_move_timed() {
     items[1].root = "SSD".into();
     let notes = ["Network: eth0: 192.168.7.20".to_string()];
     let mut f = Fonts::new();
-    for (name, t) in [("tree", native("today")), ("own", Theme::default())] {
+    for (name, t) in [("today", native("today")), ("built-in", built_in(None).0), ("own", Theme::default())] {
         let (mut c, mut cache) = (Canvas::new(3840, 2160), Cache::default());
         let mut frame = |sel: usize| {
             look::frame(&mut c, &mut f, &mut cache, &t, "", &items, sel, Some(0.4), &notes, None, bind::COMMANDS);
@@ -1065,4 +1066,52 @@ fn the_built_in_tree_draws_psboots_own_look() {
     }
     eprintln!("n6 worst: {worst:.2}%");
     assert!(worst >= 97.0, "{worst:.2}%");
+}
+
+/// The QEMU test with `classic` (psboot-test's `click_next`) looks for the pixels of exactly classic's selection
+/// colour, `#2f6fed`, and clicks beside their box at its middle height, to the side with more room: that has to
+/// be another entry, whether psboot's own look or the built-in tree draws the menu.
+#[test]
+fn classics_picked_tile_is_where_the_qemu_test_looks_for_it() {
+    let (tree, own) = built_in(Some("classic"));
+    assert_eq!(tree.selection, 0x2f6fed);
+    let mut f = Fonts::new();
+    let notes = ["Network: eth0: 10.0.2.15".to_string()];
+    for (w, h) in [(640, 480), (1024, 768), (1280, 800), (1920, 1080)] {
+        for sel in [0, 1, 4] {
+            let mut boxes = vec![];
+            for t in [&tree, &own] {
+                let mut c = Canvas::new(w, h);
+                let l = look::frame(
+                    &mut c,
+                    &mut f,
+                    &mut Cache::default(),
+                    t,
+                    "psboot",
+                    &items(),
+                    sel,
+                    Some(0.8),
+                    &notes,
+                    None,
+                    bind::COMMANDS,
+                );
+                let at: Vec<(usize, usize)> =
+                    (0..c.px.len()).filter(|&i| c.px[i] == 0x2f6fed).map(|i| (i % w, i / w)).collect();
+                let (x0, x1) = (at.iter().map(|p| p.0).min().unwrap(), at.iter().map(|p| p.0).max().unwrap());
+                let (y0, y1) = (at.iter().map(|p| p.1).min().unwrap(), at.iter().map(|p| p.1).max().unwrap());
+                let cell = l.cells[sel].unwrap();
+                // Every such pixel is the picked entry's: its tile and its start button.
+                assert!(at.iter().all(|&(x, y)| cell.contains(x as f32 + 0.5, y as f32 + 0.5)), "{w}x{h} {sel}");
+                assert!((x1 - x0) as f32 >= cell.w * 0.9, "{w}x{h} {sel}: the whole tile");
+                let step = (x1 - x0) / 2 + 10;
+                let x = if (x0 + x1) / 2 < w / 2 { x1 + step } else { x0 - step };
+                let hit = l.hit(x as f32, ((y0 + y1) / 2) as f32);
+                assert!(hit.is_some_and(|i| i != sel && !items()[i].tool), "{w}x{h} {sel}: {hit:?}");
+                boxes.push((x0, y0, x1, y1, hit));
+            }
+            let (a, b) = (boxes[0], boxes[1]);
+            let near = |p: usize, q: usize| p.abs_diff(q) <= 3;
+            assert!(near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3) && a.4 == b.4, "{a:?} {b:?}");
+        }
+    }
 }
