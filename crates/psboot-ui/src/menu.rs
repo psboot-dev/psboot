@@ -1,6 +1,7 @@
 //! The boot menu.
 use crate::bind::{self, Hot};
 use crate::burg::keys::Action;
+use crate::burg::screen::Stop;
 use crate::evdev::{EV_KEY, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_RIGHTCTRL, KEY_RIGHTSHIFT};
 use crate::input::{Inputs, Key, Term, burg_key, burg_term_key, hot, key, term_hot, term_key};
 use crate::out::{Out, menu_tty};
@@ -166,6 +167,8 @@ pub fn choose(menu: Menu) -> Choice {
     let (mut note, mut shift, mut ctrl) = (None::<String>, false, false);
     // The bar as drawn last, and when.
     let (mut eased, mut eased_at) = (None::<BarAt>, Instant::now());
+    // A BURG theme's node that has the focus instead of an item: one of its buttons, reached by its anchors.
+    let mut focus: Option<Vec<usize>> = None;
     let choice = loop {
         let counting = secs.is_some() && !touched;
         let left = counting.then(|| secs.unwrap_or(0).saturating_sub(start.elapsed().as_secs()));
@@ -185,11 +188,12 @@ pub fn choose(menu: Menu) -> Choice {
             sel = sel.min(items.len().saturating_sub(1));
             let notes: Vec<String> = notes().into_iter().chain(note.clone()).collect();
             let said = bar();
-            let has = Some((sel, left, items.clone(), notes.clone(), said.clone()));
+            let has = Some((sel, left, items.clone(), notes.clone(), said.clone(), focus.clone()));
             if shown.is_none() || drawn != has {
                 let dt = eased_at.elapsed().as_secs_f32();
                 (eased, eased_at) = (said.map(|b| ease(eased.as_ref(), b, dt)), Instant::now());
                 let t = Instant::now();
+                out.focus(focus.clone());
                 out.draw(title, &items, sel, left.zip(part), &notes, eased.as_ref(), state, &cur);
                 debug!("menu drawn in {} ms", t.elapsed().as_millis());
                 drawn = has;
@@ -233,7 +237,7 @@ pub fn choose(menu: Menu) -> Choice {
             // Pointing picks the entry under the cursor, clicking boots it.
             match out.hit(&cur) {
                 Some(i) if click => picked = Some(pick(i)),
-                Some(i) if i != sel => sel = i,
+                Some(i) if i != sel || focus.is_some() => (sel, focus) = (i, None),
                 _ => {
                     button = out.button(&cur).filter(|_| click);
                     let t = Instant::now();
@@ -265,8 +269,16 @@ pub fn choose(menu: Menu) -> Choice {
             })
             .collect();
         keys.extend(button.map(|a| (Key::Other, None, false, Some(a))));
-        for (k, h, held, theme) in keys {
+        for (k, h, held, mut theme) in keys {
             touched = true;
+            // Enter does what the node with the focus does, nothing when that is none of psboot's actions.
+            let k = match &focus {
+                Some(at) if k == Key::Boot => {
+                    theme = out.focused(at);
+                    Key::Other
+                }
+                _ => k,
+            };
             if !held {
                 beeped = None;
             }
@@ -275,6 +287,24 @@ pub fn choose(menu: Menu) -> Choice {
                 shown = None;
             }
             let (k, h) = match theme {
+                Some(a @ (Action::NextAnchor | Action::PrevAnchor)) => {
+                    let forward = a == Action::NextAnchor;
+                    // In text, and with no tree to move in, the next or previous item.
+                    let k = match out.anchor(focus.as_deref(), sel, forward, true) {
+                        Some(Stop::Node(at)) => {
+                            (focus, shown) = (Some(at), None);
+                            Key::Other
+                        }
+                        // Back from a button to the menu, the picked item stays picked.
+                        Some(Stop::Item(i)) => {
+                            (sel, focus, shown) = (if focus.is_some() { sel } else { i }, None, None);
+                            Key::Other
+                        }
+                        None if forward => Key::Right,
+                        None => Key::Left,
+                    };
+                    (k, None)
+                }
                 Some(Action::Next) => (Key::Right, None),
                 Some(Action::Prev) => (Key::Left, None),
                 Some(Action::Back) => (Key::Back, None),
@@ -287,10 +317,27 @@ pub fn choose(menu: Menu) -> Choice {
                 Some(Action::Version) => (k, Some(Hot::Version)),
                 Some(Action::NextClass(class)) => {
                     sel = out.next_class(&items, sel, class.as_deref()).unwrap_or(sel);
+                    if focus.take().is_some() {
+                        shown = None;
+                    }
                     (k, None)
                 }
                 None => (k, h),
             };
+            // With the focus on a theme's button, Left and Right go from button to button, round to the menu; the
+            // other arrows go back to the menu as it was.
+            if let Some(at) = focus.clone()
+                && matches!(k, Key::Up | Key::Down | Key::Left | Key::Right | Key::First | Key::Last)
+            {
+                let next =
+                    matches!(k, Key::Left | Key::Right).then(|| out.anchor(Some(&at), sel, k == Key::Right, false));
+                focus = match next.flatten() {
+                    Some(Stop::Node(to)) => Some(to),
+                    _ => None,
+                };
+                shown = None;
+                continue;
+            }
             match k {
                 Key::Up => sel = out.step(sel, items.len(), false),
                 Key::Down => sel = out.step(sel, items.len(), true),

@@ -23,7 +23,7 @@ pub(crate) const CAPS: &str = "Caps Lock";
 const READING_WIDTH: f32 = 1600.0;
 
 /// The hints' baseline.
-fn foot(c: &Canvas) -> f32 {
+pub(crate) fn foot(c: &Canvas) -> f32 {
     c.h as f32 - FOOT * c.scale()
 }
 
@@ -42,6 +42,8 @@ pub struct Layout {
     pub(crate) burg: Option<crate::burg::screen::Countdown>,
     /// A BURG theme's buttons, for a click.
     pub(crate) buttons: Vec<(Rect, crate::burg::keys::Action)>,
+    /// A BURG theme's tree as drawn, for the focus to move in.
+    pub(crate) drawn: Option<crate::burg::screen::Drawn>,
 }
 
 /// A bar's place: its top, and the picture under it.
@@ -66,7 +68,7 @@ impl Layout {
         burg: Option<crate::burg::screen::Countdown>,
         buttons: Vec<(Rect, crate::burg::keys::Action)>,
     ) -> Layout {
-        Layout { cells, icon: 0, ring: None, bar, list: true, burg, buttons }
+        Layout { cells, icon: 0, ring: None, bar, list: true, burg, buttons, drawn: None }
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
@@ -113,6 +115,9 @@ pub struct Cache {
     /// A BURG theme's pictures, and its list's scroll for so many entries.
     pub(crate) burg: crate::burg::draw::Images,
     pub(crate) burg_scroll: (usize, i32),
+    /// A BURG theme's popup's scroll, and the node its focus is on when not on an item.
+    pub(crate) burg_popup_scroll: (usize, i32),
+    pub(crate) burg_focus: Option<Vec<usize>>,
 }
 
 /// An item's icon, and what it was made for.
@@ -274,7 +279,16 @@ fn button_glyph(
 
 /// The hints along the bottom, centred on `mid`, their baseline at `y`. Where each is, for a click on it, is kept
 /// in `cache`.
-fn hints(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, mid: f32, y: f32, s: f32, hints: &[Shown]) {
+pub(crate) fn hints(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    cache: &mut Cache,
+    t: &Theme,
+    mid: f32,
+    y: f32,
+    s: f32,
+    hints: &[Shown],
+) {
     let (size, fs, gap) = (30.0 * s, 22.0 * s, 10.0 * s);
     let pad = cache.pad.as_ref();
     let line = |(i, h)| Some((i, bind::lines(std::slice::from_ref(h), pad).pop()?));
@@ -742,12 +756,7 @@ fn field(
     c.outline(x, y, w, h, h / 2.0, 2.0 * s, t.selection, (t.selection_alpha * 2.5).min(1.0));
     let mut room = w - 60.0 * u;
     if caps {
-        let (fs, ph) = (20.0 * u, 36.0 * u);
-        let pw = f.width(true, fs, CAPS) + ph;
-        let px = x + w - 18.0 * u - pw;
-        c.outline(px, mid - ph / 2.0, pw, ph, ph / 2.0, (1.5 * s).max(1.5), t.dim, 0.9);
-        f.text(c, true, fs, px + ph / 2.0, mid + fs * 0.36, t.dim, CAPS);
-        room -= pw + 6.0 * u;
+        room -= caps_lock(c, f, t, x + w - 18.0 * u, mid, u) + 6.0 * u;
     }
     let lw = f.text(c, false, size, x + 32.0 * u, base, t.dim, label);
     let x = x + 32.0 * u + lw;
@@ -755,6 +764,17 @@ fn field(
     f.text(c, true, size, x, base, t.text, &shown);
     let before: String = shown.chars().take(at).collect();
     c.rounded(x + f.width(true, size, &before), mid - 22.0 * u, 3.0 * s, 44.0 * u, 0.0, t.text, 0.8);
+}
+
+/// "Caps Lock" in a pill that ends at `right`, its middle at `mid`, sized by `u`; how wide it is.
+pub(crate) fn caps_lock(c: &mut Canvas, f: &mut Fonts, t: &Theme, right: f32, mid: f32, u: f32) -> f32 {
+    let s = c.scale();
+    let (fs, ph) = (20.0 * u, 36.0 * u);
+    let pw = f.width(true, fs, CAPS) + ph;
+    let px = right - pw;
+    c.outline(px, mid - ph / 2.0, pw, ph, ph / 2.0, (1.5 * s).max(1.5), t.dim, 0.9);
+    f.text(c, true, fs, px + ph / 2.0, mid + fs * 0.36, t.dim, CAPS);
+    pw
 }
 
 /// The size of the console's text, and how wide its rows are.
@@ -902,7 +922,15 @@ pub fn prompt(
 }
 
 /// The keyboard on the screen, its top at `y0`, a key `unit` wide. Returns its keys' boxes.
-fn keyboard(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, osk: &Osk, y0: f32, unit: f32) -> Vec<Rect> {
+pub(crate) fn keyboard(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    cache: &mut Cache,
+    t: &Theme,
+    osk: &Osk,
+    y0: f32,
+    unit: f32,
+) -> Vec<Rect> {
     let s = c.scale();
     let (x0, kh, gap) = (c.w as f32 / 2.0 - unit * osk::WIDTH / 2.0, unit * 0.86, unit * 0.12);
     let here = osk.at();

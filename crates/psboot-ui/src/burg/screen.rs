@@ -1,22 +1,27 @@
 //! psboot's boot menu in a BURG theme: the theme loaded once, its tree with psboot's entries and corner tools as
 //! items, drawn with psboot's own extras (warning badges, notes, a bar, a title), and the countdown drawn again
 //! alone between the seconds.
-use super::draw::{Draw, Pics, pf2_size, px, scale, shown};
+use super::dialog::{Ask, Dialog, ROWS_MAX, build, wrap};
+use super::draw::Typed;
+use super::draw::{Draw, Images, Pics, pf2_size, px, scale, shown};
 use super::keys::{Action, KeyName, bindings};
-use super::layout::Env;
-use super::menu::{Entry, Menu, choose_class};
+use super::layout::layout_over;
+use super::layout::{self, Env};
+use super::menu::{Entry, Menu, choose_class, select_path, set_position};
 use super::pf2::{self, Faces};
 use super::theme_files;
 use super::tree::{self, Node};
-use super::value::{Bitmap, Sheet, color, font, pick};
+use super::value::{Bitmap, Sheet, color, font, int, pick};
 use crate::bind;
 use crate::gfx::{Area, Canvas, Fonts, Rect};
 use crate::look::{self, BarPlace, Cache, Layout};
 use crate::menu::{BarAt, Item};
+use crate::osk::Osk;
 use crate::theme::Theme;
 use psboot_core::log;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 /// A logged theme string is cut to this many characters.
@@ -134,11 +139,48 @@ fn text_color(root: &Node, sheet: Sheet) -> Option<u32> {
 
 /// The countdown's part of the picture: where it is, the pixels under it, and the tree to draw it from.
 pub struct Countdown {
-    menu: Box<Menu>,
+    menu: Rc<Menu>,
     path: Vec<usize>,
     area: Area,
     under: Vec<u32>,
     s: f32,
+}
+
+/// The tree a menu was drawn from, for the focus to move in.
+pub struct Drawn {
+    pub(crate) menu: Rc<Menu>,
+}
+
+/// Where the focus goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// To this item.
+    Item(usize),
+    /// To this node, from the screen (or the popup).
+    Node(Vec<usize>),
+}
+
+impl Drawn {
+    /// Where `ui_next_anchor` (`forward`) or `ui_prev_anchor` takes the focus from the node at `focus`, else from
+    /// the item `sel`; without `anchors`, where `ui_next_node` or `ui_prev_node` does.
+    pub(crate) fn step(&self, focus: Option<&[usize]>, sel: usize, forward: bool, anchors: bool) -> Option<Stop> {
+        let m = &self.menu;
+        let from = match focus {
+            Some(p) => p.to_vec(),
+            None => m.items.get(sel)?.path.clone(),
+        };
+        let to = if anchors { m.anchor_step(&from, forward)? } else { m.node_step(&from, forward)? };
+        Some(match m.items.iter().position(|it| it.path == to) {
+            Some(i) => Stop::Item(i),
+            None => Stop::Node(to),
+        })
+    }
+
+    /// The fixed action of the node at `at`, from its `command`.
+    pub(crate) fn action(&self, b: &Loaded, at: &[usize]) -> Option<Action> {
+        let n = self.menu.screen.at(at)?;
+        Sheet::new(&b.root).get(n, "command").and_then(super::keys::action)
+    }
 }
 
 /// Where the first `image` node below `n` is, from `n`.
@@ -155,8 +197,90 @@ fn first_image(n: &Node) -> Option<Vec<usize>> {
     None
 }
 
+/// A picture of a theme's screen as drawn last, for what comes up over it.
+#[derive(Clone)]
+struct Under {
+    theme: (PathBuf, String),
+    size: (usize, usize),
+    px: Rc<Vec<u32>>,
+    /// The picked item's box in theme pixels, and its parent's own `popup` and `direction`.
+    at: Option<(layout::Rect, Option<String>, Option<String>)>,
+}
+
+thread_local! {
+    /// The boot menu as drawn last, for a submenu to pop up over it; and the last menu or popup, for a dialog.
+    static UNDER: RefCell<[Option<Under>; 2]> = const { RefCell::new([None, None]) };
+}
+
+/// What `UNDER` keeps at `i` for theme `b` at the size of `c`.
+fn under(i: usize, b: &Loaded, c: &Canvas) -> Option<Under> {
+    let u = UNDER.with(|u| u.borrow()[i].clone())?;
+    (u.theme.0 == b.themes_root && u.theme.1 == b.name && u.size == (c.w, c.h)).then_some(u)
+}
+
+/// The layout's surroundings for theme `b`: its style sheet, its pictures' and texts' sizes.
+fn with_env<R>(f: &mut Fonts, images: &Images, b: &Loaded, go: impl FnOnce(&Env) -> R) -> R {
+    let fonts = RefCell::new(f);
+    let text_size = |t: &str, name: &str| {
+        let mut f = fonts.borrow_mut();
+        if let Some(face) = b.faces.find(name) {
+            return pf2_size(face, &mut f, shown(t));
+        }
+        let font = font(name);
+        let (bold, px) = (font.bold, font.px);
+        let wide = f.width(bold, px as f32, shown(t)).ceil();
+        (wide as u32, f.line(bold, px as f32).1.ceil() as u32)
+    };
+    let env = Env {
+        sheet: Sheet::new(&b.root),
+        themes_root: b.themes_root.as_path(),
+        image_size: &|p| images.size(p),
+        text_size: &text_size,
+    };
+    go(&env)
+}
+
+/// The screen with no items, laid out at the size of `c`.
+fn bare_screen(f: &mut Fonts, cache: &Cache, b: &Loaded, c: &Canvas) -> Option<Menu> {
+    let mut m = Menu::build(&b.root, &[]).ok()?;
+    m.hide_timeout();
+    let s = scale(c.h);
+    with_env(f, &cache.burg, b, |env| m.layout(env, (c.w as f32 / s) as i32, (c.h as f32 / s) as i32));
+    Some(m)
+}
+
+/// What a popup or a dialog is drawn over: the picture `UNDER` keeps at `i`, else the theme's screen with no items.
+fn draw_under(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, b: &Loaded, i: usize, screen: &Menu) {
+    if let Some(u) = under(i, b, c) {
+        c.px.copy_from_slice(&u.px);
+        return;
+    }
+    cache.background(c, t);
+    let s = scale(c.h);
+    let face = b.faces.find(pf2::DEFAULT);
+    let mut d = Draw {
+        p: Pics { c, images: &mut cache.burg, s, face },
+        f,
+        faces: &b.faces,
+        sheet: Sheet::new(&b.root),
+        themes_root: &b.themes_root,
+        done: 0.0,
+    };
+    d.tree(&screen.screen, &mut vec![], &[], true);
+}
+
+/// The baseline of a title over a theme's laid `screen`: under the lowest of the strips across its top, else where
+/// psboot's own look has it.
+fn heading(screen: &Node, s: f32, gs: f32) -> f32 {
+    let inner = screen.laid.inner;
+    let top = |n: &&Node| n.laid.visible && n.laid.outer.y <= inner.y && n.laid.outer.w.saturating_mul(2) >= inner.w;
+    let low = screen.children.iter().filter(top).map(|n| n.laid.outer.bottom()).max();
+    low.map_or(90.0 * gs, |b| (b as f32 * s + 44.0 * gs).max(90.0 * gs))
+}
+
 /// The boot menu in the theme `b`; `None` when the theme cannot make one. Like [`look::frame`]: `left` is how much
-/// of the countdown is left (none once a key was pressed), `keys` [`bind::MENU`]'s state.
+/// of the countdown is left (none once a key was pressed), `keys` [`bind::MENU`]'s state. A menu to go back from
+/// is the theme's popup over the boot menu when it has `template_submenu` and `template_subitem`.
 pub(crate) fn frame(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -175,7 +299,12 @@ pub(crate) fn frame(
         .iter()
         .map(|it| Entry { title: it.title.clone(), classes: it.look.ids.clone(), command: Action::Choose })
         .collect();
-    let mut menu = Menu::build(&b.root, &entries).ok()?;
+    let back = keys & bind::BACK != 0 && bar.is_none();
+    let popup = if back { Menu::popup(&b.root, &entries).ok() } else { None };
+    let (mut menu, base) = match popup {
+        Some(p) => (p, Some(bare_screen(f, cache, b, c)?)),
+        None => (Menu::build(&b.root, &entries).ok()?, None),
+    };
     let sheet = Sheet::new(&b.root);
     let root = b.themes_root.as_path();
     // The images that show psboot's icon: those of items without a class. One that has no picture of its own gets
@@ -207,35 +336,43 @@ pub(crate) fn frame(
     let s = scale(c.h);
     let (w, h) = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
     let face = b.faces.find(pf2::DEFAULT);
+    let scroll = if base.is_some() { cache.burg_popup_scroll } else { cache.burg_scroll };
     if let Some(m) = menu.screen.at_mut(&menu.menu)
-        && cache.burg_scroll.0 == items.len()
+        && scroll.0 == items.len()
     {
-        m.scroll = cache.burg_scroll.1;
+        m.scroll = scroll.1;
     }
     if left.is_none() {
         menu.hide_timeout();
     }
     menu.select(sel);
-    let buttons = {
-        let fonts = RefCell::new(&mut *f);
-        let images = &cache.burg;
-        let text_size = |t: &str, name: &str| {
-            let mut f = fonts.borrow_mut();
-            if let Some(face) = b.faces.find(name) {
-                return pf2_size(face, &mut f, shown(t));
+    let focus = cache.burg_focus.clone().filter(|p| base.is_none() && !p.is_empty() && menu.screen.at(p).is_some());
+    if let Some(p) = &focus {
+        menu.select_node(p);
+    }
+    let opened = base.as_ref().and(under(0, b, c)).and_then(|u| u.at);
+    let buttons = with_env(f, &cache.burg, b, |env| {
+        match &base {
+            Some(base) => {
+                if let Some((at, pos, dir)) = &opened {
+                    set_position(&mut menu.screen, *at, pos.as_deref(), dir.as_deref(), (w, h));
+                }
+                menu.layout_over(&base.screen, env);
             }
-            let font = font(name);
-            let (bold, px) = (font.bold, font.px);
-            let wide = f.width(bold, px as f32, shown(t)).ceil();
-            (wide as u32, f.line(bold, px as f32).1.ceil() as u32)
-        };
-        let env = Env { sheet, themes_root: root, image_size: &|p| images.size(p), text_size: &text_size };
-        menu.layout(&env, w, h);
-        menu.buttons(&env)
-    };
-    cache.burg_scroll = (items.len(), menu.screen.at(&menu.menu).map_or(0, |m| m.scroll));
+            None => menu.layout(env, w, h),
+        }
+        menu.buttons(env)
+    });
+    let scroll = (items.len(), menu.screen.at(&menu.menu).map_or(0, |m| m.scroll));
+    match base {
+        Some(_) => cache.burg_popup_scroll = scroll,
+        None => cache.burg_scroll = scroll,
+    }
 
-    cache.background(c, t);
+    match &base {
+        Some(base) => draw_under(c, f, cache, t, b, 0, base),
+        None => cache.background(c, t),
+    }
     let timeout = menu.timeout.clone().filter(|_| left.is_some());
     // psboot's icons, where they are drawn, by item.
     let mut icons = vec![];
@@ -285,8 +422,9 @@ pub(crate) fn frame(
     }
     let gs = c.scale();
     let (cw, mid) = (c.w as f32, c.w as f32 / 2.0);
-    if keys & bind::BACK != 0 && bar.is_none() {
-        look::centred(c, f, true, look::TITLE * gs, mid, 90.0 * gs, 44.0 * gs, t.text, title, cw * 0.6, 2);
+    if back {
+        let y = heading(base.as_ref().map_or(&menu.screen, |m| &m.screen), s, gs);
+        look::centred(c, f, true, look::TITLE * gs, mid, y, 44.0 * gs, t.text, title, cw * 0.6, 2);
     }
     for (i, n) in notes.iter().enumerate() {
         let n = f.fit(false, 22.0 * gs, n, cw * 0.45);
@@ -320,7 +458,24 @@ pub(crate) fn frame(
             (!p.empty()).then(|| Rect { x: p.x0 as f32, y: p.y0 as f32, w: p.w() as f32, h: p.h() as f32 })
         })
         .collect();
-    let countdown = countdown.map(|(path, area, under)| Countdown { menu: Box::new(menu), path, area, under, s });
+    // What a popup or a dialog comes up over: this picture, and for a boot menu where its picked item is.
+    let at = menu.items.get(sel).and_then(|it| {
+        let (_, up) = it.path.split_last()?;
+        let parent = menu.screen.at(up)?;
+        let raw = |k: &str| parent.prop(k).map(String::from);
+        Some((menu.screen.at(&it.path)?.laid.outer, raw("popup"), raw("direction")))
+    });
+    let kept =
+        Under { theme: (b.themes_root.clone(), b.name.clone()), size: (c.w, c.h), px: Rc::new(c.px.clone()), at };
+    UNDER.with(|u| {
+        let mut u = u.borrow_mut();
+        if keys & bind::BACK == 0 {
+            u[0] = Some(kept.clone());
+        }
+        u[1] = Some(kept);
+    });
+    let menu = Rc::new(menu);
+    let countdown = countdown.map(|(path, area, under)| Countdown { menu: menu.clone(), path, area, under, s });
     let buttons = buttons
         .into_iter()
         .map(|(r, a)| {
@@ -328,7 +483,9 @@ pub(crate) fn frame(
             (Rect { x: p.x0 as f32, y: p.y0 as f32, w: p.w() as f32, h: p.h() as f32 }, a)
         })
         .collect();
-    Some(Layout::listed(cells, bar, countdown, buttons))
+    let mut l = Layout::listed(cells, bar, countdown, buttons);
+    l.drawn = Some(Drawn { menu });
+    Some(l)
 }
 
 /// The countdown alone again with `left` of it, over what was under it; where that is.
@@ -353,6 +510,159 @@ pub(crate) fn tick(
     };
     d.tree(n, &mut cd.path.clone(), &[], true);
     Some(cd.area)
+}
+
+/// What a dialog shows of what is typed.
+pub(crate) enum Shown<'a> {
+    /// A message; with `answer` it waits for a key.
+    Message { answer: bool },
+    /// A line and its caret, or with `secret` only how many characters a passphrase has (the line is dots).
+    Line { text: &'a str, at: usize, secret: bool },
+    /// An entry's lines and its caret.
+    Lines { lines: &'a [String], at: (usize, usize) },
+}
+
+/// Why a theme's dialog was not used, logged once each.
+fn refused(b: &Loaded, ask: Ask, why: &'static str) {
+    static SAID: Mutex<Vec<(&'static str, &'static str)>> = Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.contains(&(ask.template(), why)) && said.len() < 16 {
+        said.push((ask.template(), why));
+        log!("theme {}: {}: {why}; psboot's own screen instead", cut(&b.name), ask.template());
+    }
+}
+
+/// psboot's message, question, typed line, passphrase or entry in the theme's `dialog_*` over the screen as it was
+/// drawn last: `title` over it, `label` and `note` in it, what is typed in its edit or password widget; psboot's
+/// hints, Caps Lock and the keyboard on the screen (with `osk`) over it all. Returns the keyboard's keys' boxes;
+/// `None`, logged, when the theme has no such dialog or it cannot hold what psboot shows.
+pub(crate) fn dialog(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    cache: &mut Cache,
+    t: &Theme,
+    b: &Loaded,
+    title: &str,
+    label: &str,
+    note: &str,
+    typed: Shown,
+    osk: Option<&Osk>,
+    keys: &[bind::Shown],
+) -> Option<Vec<Rect>> {
+    let ask = match typed {
+        Shown::Message { answer } => Ask::Message { answer },
+        Shown::Line { secret: true, .. } => Ask::Secret,
+        Shown::Line { .. } => Ask::Line,
+        Shown::Lines { .. } => Ask::Lines,
+    };
+    let sheet = Sheet::new(&b.root);
+    let screen = bare_screen(f, cache, b, c)?;
+    let laid = with_env(f, &cache.burg, b, |env| -> Result<Dialog, &'static str> {
+        // Once to see how wide its text may be, again with the text in rows that wide.
+        let raw: Vec<String> = label.lines().chain(note.lines()).map(String::from).collect();
+        let mut d = build(&b.root, &sheet, ask, &raw)?;
+        layout_over(&screen.screen, &mut d.node, env);
+        let inner = screen.screen.laid.inner;
+        let most = inner.w.saturating_mul(3) / 5;
+        let first = d.node.at(&d.rows[0]).ok_or("no place for psboot's text")?;
+        let room = first.laid.clip.intersect(inner).right().saturating_sub(first.laid.outer.x);
+        let max = if room > 0 { room.min(most) } else { most };
+        let font = sheet.get(first, "font").unwrap_or(pf2::DEFAULT).to_string();
+        let width = |t: &str| (env.text_size)(t, &font).0;
+        let mut rows = wrap(label, max.max(1) as u32, ROWS_MAX, &width);
+        if !note.trim().is_empty() {
+            rows.push(String::new());
+            let left = ROWS_MAX.saturating_sub(rows.len()).max(1);
+            rows.extend(wrap(note, max.max(1) as u32, left, &width));
+        }
+        let mut d = build(&b.root, &sheet, ask, &rows)?;
+        if let Some(p) = d.focus.clone() {
+            select_path(&mut d.node, &p);
+        }
+        layout_over(&screen.screen, &mut d.node, env);
+        if !d.node.laid.visible {
+            return Err("it is not shown");
+        }
+        let fits = |p: &Vec<usize>| {
+            d.node.at(p).is_some_and(|n| {
+                let (o, c) = (n.laid.outer, n.laid.clip.intersect(inner));
+                n.laid.visible && o.y >= c.y && o.bottom() <= c.bottom()
+            })
+        };
+        if !d.rows.iter().all(fits) {
+            return Err("its text does not fit");
+        }
+        if let Some(n) = d.input.as_ref().and_then(|p| d.node.at(p)) {
+            let o = n.laid.outer.intersect(n.laid.clip);
+            if !n.laid.visible || o.w <= 0 || o.h <= 0 {
+                return Err("what is typed would not show");
+            }
+            let most = sheet.get(n, "max_lines").map_or(100, int).clamp(1, 1000) as usize;
+            if let Shown::Lines { lines, .. } = typed
+                && lines.len() > most
+            {
+                return Err("the entry has more lines than it takes");
+            }
+        }
+        Ok(d)
+    });
+    let d = match laid {
+        Ok(d) => d,
+        Err(why) => {
+            refused(b, ask, why);
+            return None;
+        }
+    };
+
+    draw_under(c, f, cache, t, b, 1, &screen);
+    let s = scale(c.h);
+    let face = b.faces.find(pf2::DEFAULT);
+    let mut dr = Draw {
+        p: Pics { c: &mut *c, images: &mut cache.burg, s, face },
+        f: &mut *f,
+        faces: &b.faces,
+        sheet,
+        themes_root: &b.themes_root,
+        done: 0.0,
+    };
+    let skip: Vec<Vec<usize>> = d.input.iter().cloned().collect();
+    dr.tree(&d.node, &mut vec![], &skip, false);
+    let input = d.input.as_ref().and_then(|p| d.node.at(p));
+    if let Some(n) = input {
+        // The input's own background, then what is typed in it.
+        dr.node(n);
+        match typed {
+            Shown::Line { text, at, secret: false } => dr.typed(n, Typed::Line(text, at)),
+            Shown::Line { text, secret: true, .. } => dr.typed(n, Typed::Stars(text.chars().count())),
+            Shown::Lines { lines, at } => dr.typed(n, Typed::Lines(lines, at)),
+            Shown::Message { .. } => {}
+        }
+    }
+
+    // psboot's own over it: the title, the hints, Caps Lock, the keyboard.
+    let gs = c.scale();
+    let (cw, mid) = (c.w as f32, c.w as f32 / 2.0);
+    let y = heading(&screen.screen, s, gs);
+    look::centred(c, f, true, look::TITLE * gs, mid, y, 44.0 * gs, t.text, title, cw * 0.6, 2);
+    let foot = look::foot(c);
+    look::hints(c, f, cache, t, mid, foot, gs, keys);
+    if let (Shown::Message { answer: true }, Some(n)) = (&typed, d.focus.as_ref().and_then(|p| d.node.at(p)))
+        && !cache.hints.is_empty()
+    {
+        let p = px(n.laid.outer.intersect(n.laid.clip), s);
+        cache.hints.push((0, Rect { x: p.x0 as f32, y: p.y0 as f32, w: p.w() as f32, h: p.h() as f32 }));
+    }
+    if let Some(n) = input.filter(|_| cache.caps) {
+        // At the end of its first line, as psboot's own field has it.
+        let o = px(n.laid.outer, s);
+        let line = (o.h() as f32).min(44.0 * gs);
+        look::caps_lock(c, f, t, o.x1 as f32 - 8.0 * gs, o.y0 as f32 + line / 2.0, line / 44.0);
+    }
+    let Some(osk) = osk else { return Some(vec![]) };
+    let bw = (900.0 * gs).min(cw * 0.9);
+    let unit = (bw / crate::osk::WIDTH).min(64.0 * gs);
+    let top = foot - 56.0 * gs - crate::osk::HEIGHT as f32 * unit;
+    Some(look::keyboard(c, f, cache, t, osk, top, unit))
 }
 
 /// The next of `items` after `from`, cyclic, whose class in the theme is `class`, or that of `from`.

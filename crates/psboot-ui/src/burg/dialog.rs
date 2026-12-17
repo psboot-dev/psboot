@@ -122,7 +122,8 @@ pub fn build(root: &Node, sheet: &Sheet, ask: Ask, rows: &[String]) -> Result<Di
     if ask != (Ask::Message { answer: true }) && ask != (Ask::Message { answer: false }) {
         input_place(&node, ask).ok_or("no place for what is typed")?;
     }
-    let rows = &rows[..rows.len().clamp(1, ROWS_MAX)];
+    let one = [String::new()];
+    let rows = if rows.is_empty() { &one[..] } else { &rows[..rows.len().min(ROWS_MAX)] };
     let (&at, up) = label.split_last().ok_or("no place for psboot's text")?;
     let parent = node.at_mut(up).ok_or("no place for psboot's text")?;
     let dir = Direction::of(sheet, parent);

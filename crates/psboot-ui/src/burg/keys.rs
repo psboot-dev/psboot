@@ -5,9 +5,13 @@ use super::tree::Node;
 /// A fixed action. The menu maps each to psboot's own keys and hot keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// The next item (`ui_next_node`, `ui_next_anchor`).
+    /// The next item (`ui_next_node`).
     Next,
     Prev,
+    /// The focus to the next anchor (`ui_next_anchor`): on the screen, between the menu and a theme's buttons; in
+    /// text, the next item.
+    NextAnchor,
+    PrevAnchor,
     /// `ui_escape`, `ui_quit`: psboot's Back.
     Back,
     /// The next item with the picked item's class, or with the class given.
@@ -34,8 +38,10 @@ pub fn action(command: &str) -> Option<Action> {
     let c = c.strip_prefix('*').unwrap_or(c);
     let w: Vec<&str> = c.split_whitespace().collect();
     Some(match w.as_slice() {
-        ["ui_next_node" | "ui_next_anchor"] => Action::Next,
-        ["ui_prev_node" | "ui_prev_anchor"] => Action::Prev,
+        ["ui_next_node"] => Action::Next,
+        ["ui_prev_node"] => Action::Prev,
+        ["ui_next_anchor"] => Action::NextAnchor,
+        ["ui_prev_anchor"] => Action::PrevAnchor,
         ["ui_escape" | "ui_quit"] => Action::Back,
         ["ui_next_class"] => Action::NextClass(None),
         ["ui_next_class", class] => Action::NextClass(Some(class.to_string())),
@@ -119,7 +125,8 @@ fn default_action(k: KeyName) -> Option<Action> {
     match k {
         KeyName::Enter => Some(Action::Choose),
         KeyName::Esc => Some(Action::Back),
-        KeyName::Tab | KeyName::Down | KeyName::Right => Some(Action::Next),
+        KeyName::Tab => Some(Action::NextAnchor),
+        KeyName::Down | KeyName::Right => Some(Action::Next),
         KeyName::Up | KeyName::Left => Some(Action::Prev),
         _ => None,
     }
@@ -162,7 +169,8 @@ mod tests {
     #[test]
     fn commands_map_to_fixed_actions() {
         assert_eq!(action("ui_next_node"), Some(Action::Next));
-        assert_eq!(action(" ui_prev_anchor "), Some(Action::Prev));
+        assert_eq!(action(" ui_prev_anchor "), Some(Action::PrevAnchor));
+        assert_eq!(action("ui_next_anchor"), Some(Action::NextAnchor));
         assert_eq!(action("ui_quit"), Some(Action::Back));
         assert_eq!(action("ui_next_class"), Some(Action::NextClass(None)));
         assert_eq!(action("ui_next_class  windows"), Some(Action::NextClass(Some("windows".into()))));

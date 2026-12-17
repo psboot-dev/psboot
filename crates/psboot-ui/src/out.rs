@@ -435,9 +435,37 @@ impl Out {
         self.pic.as_ref().and_then(|p| p.cache.hints.iter().find(at).map(|h| h.0))
     }
 
-    /// What a BURG theme binds to a key psboot leaves unbound.
+    /// What a BURG theme binds to a key psboot leaves unbound; on the screen, Tab moves the focus as BURG's does.
     pub(crate) fn theme_key(&self, key: crate::burg::keys::KeyName) -> Option<crate::burg::keys::Action> {
-        self.burg()?.key(key).cloned()
+        use crate::burg::keys::{Action, KeyName};
+        let b = self.burg()?;
+        let screen = self.pic.is_some();
+        b.key(key).cloned().or_else(|| (screen && key == KeyName::Tab).then_some(Action::NextAnchor))
+    }
+
+    /// The node of a BURG theme's screen that has the focus instead of an item, for the next picture.
+    pub(crate) fn focus(&mut self, at: Option<Vec<usize>>) {
+        if let Some(p) = &mut self.pic {
+            p.cache.burg_focus = at;
+        }
+    }
+
+    /// Where a BURG theme's anchors (with `anchors`, else its nodes one by one) take the focus from `focus`, else
+    /// from the item `sel`; `None` in text, where nothing but an item has it.
+    pub(crate) fn anchor(
+        &self,
+        focus: Option<&[usize]>,
+        sel: usize,
+        forward: bool,
+        anchors: bool,
+    ) -> Option<crate::burg::screen::Stop> {
+        self.pic.as_ref()?.layout.drawn.as_ref()?.step(focus, sel, forward, anchors)
+    }
+
+    /// The fixed action of the node with the focus.
+    pub(crate) fn focused(&self, at: &[usize]) -> Option<crate::burg::keys::Action> {
+        let p = self.pic.as_ref()?;
+        p.layout.drawn.as_ref()?.action(p.theme.burg.as_deref()?, at)
     }
 
     /// The next of `items` after `from` whose BURG class is `class`, or that of `from`.
@@ -454,12 +482,14 @@ impl Out {
         }
     }
 
-    /// `typed`: what to show of the text so far and where the caret is; None: no field, a message only.
+    /// `typed`: what to show of the text so far and where the caret is, with `secret` a passphrase as dots; None: no
+    /// field, a message only. A BURG theme's dialog shows it where the theme has one that holds it.
     pub(crate) fn prompt(
         &mut self,
         title: &str,
         label: &str,
         typed: Option<(&str, usize)>,
+        secret: bool,
         note: &str,
         osk: Option<&Osk>,
         cur: &Cursor,
@@ -467,7 +497,18 @@ impl Out {
     ) {
         match &mut self.pic {
             Some(p) => {
-                p.keys = look::prompt(&mut p.c, &mut p.f, &mut p.cache, &p.theme, title, label, typed, note, osk, keys);
+                use crate::burg::screen::{Shown as In, dialog};
+                let shown = match typed {
+                    Some((text, at)) => In::Line { text, at, secret },
+                    None => In::Message { answer: !keys.is_empty() },
+                };
+                let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
+                let burg =
+                    t.burg.as_ref().and_then(|b| dialog(c, f, cache, t, b, title, label, note, shown, osk, keys));
+                p.keys = match burg {
+                    Some(k) => k,
+                    None => look::prompt(c, f, cache, t, title, label, typed, note, osk, keys),
+                };
                 self.fresh(cur);
             }
             None => {
@@ -499,7 +540,14 @@ impl Out {
             Some(p) => {
                 let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
                 let keys = bind::ENTRY.screen.hints(if shell { bind::SHELL } else { 0 });
-                p.keys = look::entry(c, f, cache, t, title, head, lines, at, note, osk, &keys);
+                let shown = crate::burg::screen::Shown::Lines { lines, at };
+                let burg = t.burg.as_ref();
+                let burg = burg
+                    .and_then(|b| crate::burg::screen::dialog(c, f, cache, t, b, title, head, note, shown, osk, &keys));
+                p.keys = match burg {
+                    Some(k) => k,
+                    None => look::entry(c, f, cache, t, title, head, lines, at, note, osk, &keys),
+                };
                 self.fresh(cur);
             }
             None => {
