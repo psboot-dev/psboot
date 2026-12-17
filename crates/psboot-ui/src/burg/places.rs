@@ -525,4 +525,32 @@ mod tests {
         graft(&mut root, &base);
         assert!(root.child("screen").unwrap().find_id("__timeout__").is_none());
     }
+
+    #[test]
+    fn a_progress_bound_to_the_bar_shows_its_part_and_not_the_countdown() {
+        use crate::burg::draw::{Draw, Images, Pics};
+        use crate::burg::pf2::Faces;
+        use crate::gfx::{Canvas, Fonts};
+        let root = native(
+            "screen { panel { id = __menu__ }
+               progressbar { bind = bar.part width = 100 height = 10 color = \"#ffffff:#808080\" } }
+             template_menuitem { panel { } }",
+        );
+        let sheet = Sheet::of(&root, Dialect::Native);
+        let mut m = build(&root, &[], None).unwrap();
+        let bar = BarAt { bar: crate::menu::Bar { part: Some(0.9), ..Default::default() }, at: 0.75 };
+        let items = items();
+        let now = Now { bar: Some(&bar), ..now(&items, &[]) };
+        fill(&mut m, &root, sheet, &now, "t");
+        let (dir, _) = setup("");
+        let mut e = env(&root, &dir);
+        e.sheet = sheet;
+        m.layout(&e, 100, 20);
+        let (mut c, mut images, mut f, faces) =
+            (Canvas::new(100, 20), Images::default(), Fonts::new(), Faces::default());
+        let p = Pics { c: &mut c, images: &mut images, s: 1.0, faces: None };
+        let mut d = Draw { p, f: &mut f, faces: &faces, sheet, themes_root: &dir, done: 0.1 };
+        d.tree(&m.screen, &mut vec![], &[], false);
+        assert_eq!((c.px[5 * 100 + 74], c.px[5 * 100 + 76]), (0xffffff, 0x808080));
+    }
 }

@@ -827,7 +827,10 @@ impl Draw<'_> {
     }
 
     fn progressbar(&mut self, n: &Node, outer: Px, clip: Px) {
-        let full = Px { x1: outer.x0 + (outer.w() as f32 * self.done.clamp(0.0, 1.0)).round() as i64, ..outer };
+        let full = Px {
+            x1: outer.x0 + (outer.w() as f32 * n.run.part.unwrap_or(self.done).clamp(0.0, 1.0)).round() as i64,
+            ..outer
+        };
         if let Some(v) = self.sheet.get(n, "image") {
             let [fg, bg] = [false, true].map(|bg| self.sheet.bitmap(pick(v, bg), None, self.themes_root));
             self.p.bitmap(&bg, outer, clip);
@@ -857,7 +860,11 @@ impl Draw<'_> {
             paint::rounded(self.p.c, clip, f, r, None, bg);
         }
         let moving = self.sheet.get(n, "moving") == Some("yes");
-        let (from, to) = if moving { crate::look::moving(self.done) } else { (0.0, self.done.clamp(0.0, 1.0)) };
+        let (from, to) = if moving {
+            crate::look::moving(self.done)
+        } else {
+            (0.0, n.run.part.unwrap_or(self.done).clamp(0.0, 1.0))
+        };
         if let Some(fg) = fg.filter(|_| to > from) {
             let w = ((to - from) * f[2]).max(2.0 * r).min(f[2]);
             paint::rounded(self.p.c, clip, [f[0] + from * f[2], f[1], w, f[3]], r, None, fg);
@@ -878,7 +885,7 @@ impl Draw<'_> {
             paint::arc(self.p.c, clip, cx, cy, r, line, 1.0, c);
         }
         if let Some(c) = self.rgba(n, "color") {
-            paint::arc(self.p.c, clip, cx, cy, r, line, 1.0 - self.done.clamp(0.0, 1.0), c);
+            paint::arc(self.p.c, clip, cx, cy, r, line, 1.0 - n.run.part.unwrap_or(self.done).clamp(0.0, 1.0), c);
         }
     }
 
@@ -901,7 +908,7 @@ impl Draw<'_> {
         let start = sheet.get(n, "start_angle").map_or(0, int).clamp(-3600, 3600) as f64;
         let dir = if sheet.get(n, "clockwise").is_some() { -1.0 } else { 1.0 };
         let r = ((outer.w() - ts.0) / 2).min((outer.h() - ts.1) / 2).max(0) as f64;
-        let shown = (f64::from(self.done.clamp(0.0, 1.0)) * count as f64).floor() as i64;
+        let shown = (f64::from(n.run.part.unwrap_or(self.done).clamp(0.0, 1.0)) * count as f64).floor() as i64;
         for i in 0..shown {
             let a = (start + dir * i as f64 * 360.0 / count as f64).to_radians();
             let (x, y) = (cx as f64 + r * a.cos(), cy as f64 - r * a.sin());
