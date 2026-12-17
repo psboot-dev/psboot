@@ -38,6 +38,7 @@
 //! ```
 
 pub mod cells;
+pub mod dialog;
 pub mod draw;
 pub mod keys;
 pub mod layout;
