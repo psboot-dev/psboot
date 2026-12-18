@@ -1221,7 +1221,9 @@ fn shipped(name: Option<&str>) -> Theme {
 
 /// The boot menu of the default theme, `light` and `classic` in every scene the owner looks at, kept as
 /// `.n10-<theme>-<scene>-<w>x<h>`: every entry and tool on the screen, the tools at the top, the picked entry
-/// shown; a passphrase and a question drawn by psboot over it.
+/// shown; a passphrase and a question drawn by psboot over it. Each picture of the menu is pinned by its sum in
+/// [`SHIPPED`] (without the `svg` feature [`SHIPPED_PLAIN`]): a change of the look fails here, and its message
+/// gives the sums to pin once the new pictures are approved.
 #[test]
 fn the_shipped_themes_in_every_scene() {
     use crate::menu::{Bar, BarAt};
@@ -1253,6 +1255,7 @@ fn the_shipped_themes_in_every_scene() {
     let two = [(1920, 1080), (1280, 720)];
     let one = [(1920, 1080)];
     let mut f = Fonts::new();
+    let mut sums = String::new();
     type Scene<'a> = (&'a str, Vec<Item>, &'a str, usize, Option<f32>, &'a [String], Option<&'a BarAt>, u8, bool);
     // Name, items, title, picked, countdown, notes, bar, keys, pad.
     let scenes: Vec<(Scene, &[(usize, usize)])> = vec![
@@ -1260,7 +1263,7 @@ fn the_shipped_themes_in_every_scene() {
         (("two", named_items(2), "", 0, Some(0.7), &notes, None, bind::COMMANDS, false), &all),
         (("many", named_items(14), "", 9, Some(0.4), &notes, None, bind::COMMANDS, false), &all),
         (("warned", named_items(6), "", 5, Some(0.9), &[], None, bind::COMMANDS, false), &two),
-        (("notes", named_items(6), "", 0, None, &three, None, bind::COMMANDS, false), &one),
+        (("notes", named_items(6), "", 0, None, &three, None, bind::COMMANDS, false), &two),
         (("pad", named_items(6), "", 2, Some(0.4), &notes, None, bind::COMMANDS, true), &two),
         (("submenu", advanced(), "Advanced", 0, None, &[], None, bind::BACK, true), &all),
         (("bar", named_items(6), "Installing Fedora Linux 43", 1, None, &notes, Some(&bar), 0, false), &all),
@@ -1290,6 +1293,7 @@ fn the_shipped_themes_in_every_scene() {
                 }
                 let l = frame(&mut c, &mut cache);
                 keep(&c, &format!(".n10-{name}-{scene}-{w}x{h}"));
+                sums.push_str(&format!("{name} {scene} {w}x{h} {:016x}\n", sum(&c)));
                 assert!(l.cells[*sel].is_some_and(|r| inside(&r, &c)), "{name} {scene} {w}x{h}");
                 assert!(l.cells.iter().flatten().all(|r| inside(r, &c)), "{name} {scene} {w}x{h}");
                 if items.last().is_some_and(|i| i.tool) {
@@ -1329,6 +1333,12 @@ fn the_shipped_themes_in_every_scene() {
             }
         }
     }
+    let pinned = if cfg!(feature = "svg") { SHIPPED } else { SHIPPED_PLAIN };
+    let changed: Vec<&str> = sums.lines().filter(|l| !pinned.lines().any(|p| p == *l)).collect();
+    assert!(
+        changed.is_empty() && sums.lines().count() == pinned.lines().count(),
+        "the boot menu's pictures changed: {changed:?}\nAfter looking at them, pin them as they are now:\n{sums}"
+    );
 }
 
 /// Each released theme.toml key changes the boot menu that the built-in tree draws with it, and an empty theme.toml
@@ -1412,3 +1422,204 @@ fn every_theme_toml_key_changes_the_built_in_look() {
     assert!(draw(&bad).px == base.px);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// FNV-1a of a picture's pixels.
+fn sum(c: &Canvas) -> u64 {
+    c.px.iter()
+        .flat_map(|p| p.to_le_bytes())
+        .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+}
+
+/// The sums of [`the_shipped_themes_in_every_scene`]'s pictures of the boot menu: theme, scene, size, sum.
+const SHIPPED: &str = "\
+default main 1920x1080 39901d56c092a75c
+default main 1280x720 89be15e1ed0dd4ce
+default main 3840x2160 dbaaa42344c3392f
+default main 3024x1964 7f9474da3d2e2a08
+default two 1920x1080 aa26df241c5cc2aa
+default two 1280x720 73167873bd3108b0
+default two 3840x2160 3f66c160babb6e52
+default two 3024x1964 e7f75862d96a266d
+default many 1920x1080 f27629d9d7fbaf31
+default many 1280x720 6b25b0e1b2ec5215
+default many 3840x2160 812610bdbaee57a0
+default many 3024x1964 43a4472b2f285c69
+default warned 1920x1080 00c9792840820f24
+default warned 1280x720 5038b919c2c1bc7e
+default notes 1920x1080 461d4e5ccccef20f
+default notes 1280x720 d62188d3bff78fd2
+default pad 1920x1080 c33c43dc93b7a4c6
+default pad 1280x720 dc46a7a81efe1473
+default submenu 1920x1080 6f8183b1690d54d7
+default submenu 1280x720 658c787c982e0dda
+default submenu 3840x2160 4a94cb69dffccf24
+default submenu 3024x1964 f98921553814b227
+default bar 1920x1080 53272c7e082add1e
+default bar 1280x720 2cf5cfdb1fb87dd0
+default bar 3840x2160 263f8256af786657
+default bar 3024x1964 01616210a29690a0
+default moving 1920x1080 977dd932b48d8014
+default hover 1920x1080 b75ead12e909cf52
+default hover 1280x720 24297e91c0b1cfd1
+default question 1920x1080 b9084c5269464e31
+default question 1280x720 fcd70da706fe2d01
+light main 1920x1080 a533c7c95e84621f
+light main 1280x720 6cbf6d3342a8dff9
+light main 3840x2160 417b596d7803a44e
+light main 3024x1964 e40cb5dacc151626
+light two 1920x1080 8f7e0c96ec45d754
+light two 1280x720 76ffeb1d2dbec990
+light two 3840x2160 b03ad54ad1bba10d
+light two 3024x1964 4c36fb5efa7f056c
+light many 1920x1080 a1b72f2585a742f8
+light many 1280x720 aa5fc4c303a1b9d2
+light many 3840x2160 2ad8fe49d8d0784d
+light many 3024x1964 63715cd1f2705d29
+light warned 1920x1080 a9d7d9a3c447e4fb
+light warned 1280x720 c5528cdd9e151bb8
+light notes 1920x1080 632928c15a56f1e5
+light notes 1280x720 180ac20deb65f46e
+light pad 1920x1080 c174959e3bc6b6bb
+light pad 1280x720 ff35c8cd2e04c282
+light submenu 1920x1080 3e027518084d1dce
+light submenu 1280x720 a54d8aa27bcedd63
+light submenu 3840x2160 c4ecdf2b1c332edb
+light submenu 3024x1964 09069a1f6fbb724c
+light bar 1920x1080 6e23765734da6d87
+light bar 1280x720 b7fa047e5b2c2058
+light bar 3840x2160 e38aecb2e955bd4c
+light bar 3024x1964 ce776ca1fe2622f7
+light moving 1920x1080 c9c83e92b0d42ad7
+light hover 1920x1080 283da2cc1db6a854
+light hover 1280x720 a6b0a59c5caf3e71
+light question 1920x1080 9a164f80db1ce733
+light question 1280x720 5fc131301658cd4a
+classic main 1920x1080 74bf20a9348a9e7f
+classic main 1280x720 d2d15a56a6faeb73
+classic main 3840x2160 c56ba039495159c3
+classic main 3024x1964 0a8483378c74745f
+classic two 1920x1080 97788292c1e80f5a
+classic two 1280x720 8c17ff5f8a5ae7fb
+classic two 3840x2160 f1343efa06710b98
+classic two 3024x1964 3f3606f1fd8f817d
+classic many 1920x1080 504a63c21ead362a
+classic many 1280x720 bf97a343ee0404c2
+classic many 3840x2160 18dcac07bc97127c
+classic many 3024x1964 503acb2d7c4cef70
+classic warned 1920x1080 a165ce30758d4847
+classic warned 1280x720 0596e2572a0573e0
+classic notes 1920x1080 982922c50e247dec
+classic notes 1280x720 c94f1f5f5200e990
+classic pad 1920x1080 966555edfea72398
+classic pad 1280x720 fa7ed09ae40cd26a
+classic submenu 1920x1080 a2f7716e7f49a3c7
+classic submenu 1280x720 2b24ea04532c0d20
+classic submenu 3840x2160 7f2a67d295a1a7c6
+classic submenu 3024x1964 b21012949f54db01
+classic bar 1920x1080 27aca518947e9d3e
+classic bar 1280x720 06b276b88688bf04
+classic bar 3840x2160 75207df2639d8d43
+classic bar 3024x1964 f96b5d03a875c802
+classic moving 1920x1080 c945ab6fd8c285d2
+classic hover 1920x1080 680124fd110860f1
+classic hover 1280x720 23577f34df7a6542
+classic question 1920x1080 ae282f1093f92882
+classic question 1280x720 0e15ed443e14dff9
+";
+
+/// The same without the `svg` feature, where icons that are SVG are not drawn.
+const SHIPPED_PLAIN: &str = "\
+default main 1920x1080 bcbaa16e0b4d9533
+default main 1280x720 7aecb63f3ab5ccea
+default main 3840x2160 f7e2ca3b8fcb7ed7
+default main 3024x1964 db9b61fc4a34c676
+default two 1920x1080 5589800fae00aad4
+default two 1280x720 26f07a0fb1c52728
+default two 3840x2160 0e98bcb3b20d6223
+default two 3024x1964 48099e8f115d6975
+default many 1920x1080 ab5ecae046c6f02e
+default many 1280x720 92dae14ee25cd5b2
+default many 3840x2160 4cd7fedf95ac35ad
+default many 3024x1964 8ff4e551ed96e92e
+default warned 1920x1080 f4c83a162b15d470
+default warned 1280x720 990c64c9c8deb141
+default notes 1920x1080 2521f991c1cdcd04
+default notes 1280x720 a22b147d98287b4e
+default pad 1920x1080 2b31980c8f7ebf4a
+default pad 1280x720 4e76af0a3b69ce5c
+default submenu 1920x1080 02e8589a119569dd
+default submenu 1280x720 fdc44993f59fd7e1
+default submenu 3840x2160 fb6ec9873e6a1fed
+default submenu 3024x1964 c59507e8c064bd55
+default bar 1920x1080 89fe6c215dd956ae
+default bar 1280x720 033e776d4048029f
+default bar 3840x2160 5a3f4ee4ec8a6275
+default bar 3024x1964 a85503af826b1af8
+default moving 1920x1080 75acca648530f2a8
+default hover 1920x1080 d39e75707e9fd13b
+default hover 1280x720 3d42d9eca80855d1
+default question 1920x1080 05024a4a9ca0bca5
+default question 1280x720 f67c9ec9f9c271af
+light main 1920x1080 359ae856bcf510a4
+light main 1280x720 287e8c9b0274ac2b
+light main 3840x2160 0f0f329af3fc4f95
+light main 3024x1964 eba79d7587373ac7
+light two 1920x1080 35cb5975ad793521
+light two 1280x720 74c989c79d8c2655
+light two 3840x2160 05e86eec40ab55f3
+light two 3024x1964 f8c8ae3dfbb36e20
+light many 1920x1080 d7a3e91dd2a4c8e6
+light many 1280x720 224fb68a55a254cd
+light many 3840x2160 d179655a220461c9
+light many 3024x1964 d372e357f9200b0d
+light warned 1920x1080 f7ff3e84343e0e03
+light warned 1280x720 42fedb4b0bf79c57
+light notes 1920x1080 13fa8cea786eb7a7
+light notes 1280x720 31a5fae581ef890b
+light pad 1920x1080 6805c1d0a56c9d4f
+light pad 1280x720 2eda51939ad310d0
+light submenu 1920x1080 005b1d71d65af6dd
+light submenu 1280x720 ade3348679f9429b
+light submenu 3840x2160 b76c5ffa1c2c979e
+light submenu 3024x1964 baf74b0b3333e82a
+light bar 1920x1080 83d2b16f6eb888d1
+light bar 1280x720 5ca221c897a429a4
+light bar 3840x2160 bf98dd2778f4f28d
+light bar 3024x1964 218b2343bdfe44eb
+light moving 1920x1080 13c65696e3b9f3f9
+light hover 1920x1080 602e8163b38e851a
+light hover 1280x720 8a99a0003f23e543
+light question 1920x1080 f1a14797b2b82f63
+light question 1280x720 c50784280242a081
+classic main 1920x1080 7defd57ca60a3ca8
+classic main 1280x720 293f7005eb528a5a
+classic main 3840x2160 107b9f021c2b82b1
+classic main 3024x1964 7220f76b6d9b81d2
+classic two 1920x1080 0d5995eb5d569784
+classic two 1280x720 68978918ada34f5c
+classic two 3840x2160 fd40948de1271ac8
+classic two 3024x1964 dd8890100650e410
+classic many 1920x1080 72d80512cfe29159
+classic many 1280x720 0be132983366e92d
+classic many 3840x2160 066701fc22efaff3
+classic many 3024x1964 afed7105620b6699
+classic warned 1920x1080 1aa9b610caa07674
+classic warned 1280x720 6da857de0faa0286
+classic notes 1920x1080 ed7f9d30e775e0df
+classic notes 1280x720 c2a222ab58cd7d4f
+classic pad 1920x1080 11c8146ece34af96
+classic pad 1280x720 a37530cccc45c69f
+classic submenu 1920x1080 b0ec8cb997be4867
+classic submenu 1280x720 f7cf7c9c5e1fbf3b
+classic submenu 3840x2160 8727e9e18c5b7303
+classic submenu 3024x1964 c84e5d712c8a917b
+classic bar 1920x1080 f51fe568dc27043d
+classic bar 1280x720 c0f88c6c6f29a7ab
+classic bar 3840x2160 0ce11693133add0d
+classic bar 3024x1964 f46d8e0ca9be11e3
+classic moving 1920x1080 7a355d1b9ac55ff9
+classic hover 1920x1080 3ffb7efcbbea6e82
+classic hover 1280x720 ccd01ad0369f536b
+classic question 1920x1080 4c90475546b08419
+classic question 1280x720 18c2fbf50f164527
+";
