@@ -333,9 +333,23 @@ first `+panel` is the entry, the second its tile (the built-in's first `panel` i
 }
 ```
 
+psboot's other screens are drawn from the tree too; a `theme.ui` without these nodes gets the built-in ones with its
+own variables (`ask_*`, `prompt_*`, `key`, `key_held`, `key_focus`, `key_focus_text`, `sheet_*`):
+
+| Screen | Nodes (template parameters) | Places | `bind` | `when` |
+|---|---|---|---|---|
+| question, message | `ask`; `template_choice` (`button`, `key`, `what`), the default answer `selected`, the one under the pointer `hover`, all `warn` when it warns | `__choices__`, `__hints__` | `ask.title`, `ask.text` | `ask.warn`, `ask.text`, `answer`, `pad` |
+| typed line, passphrase | `dialog_line`, or `dialog_password` for a passphrase; `template_key` (`label`, `button`), the picked key `focus`, Shift held `pressed` | `__field__`, `__caps__` (Caps Lock's mark), `__osk__` (the keys; `cell`, `space`), `__hints__` | `prompt.title`, `prompt.label`, `prompt.note`, `field.before`, `field.after` (before and after the caret) | `secret`, `caps`, `osk`, `pad` |
+| command line, text pages, entry editor | none: a sheet in `text`, `dim`, `accent` and the `sheet_*` variables, hints as `template_hint`, the prompt's keys and `__caps__` | | | |
+
+The sheet's variables: `sheet_fill`, `sheet_stroke`, `sheet_stroke_width`, `sheet_shadow`, `sheet_radius`,
+`sheet_padding`, `sheet_title_font`, `sheet_head_font`, `sheet_text_font`, `sheet_line`, `sheet_field_font`,
+`sheet_field`, `sheet_field_stroke`, `sheet_focus`, `sheet_caret`, `sheet_rule`, `sheet_track`, `sheet_mark`.
+
 Nothing in a theme is run: `when`, `bind` and BURG's commands map to fixed tables, and values are read only as
 sizes, colours and names. Its files are read only from below `themes/` (and `fonts/` beside it), through no link and
-up to fixed sizes. A passphrase typed is never a value a theme can show. Text mode and the boot logo are psboot's own.
+up to fixed sizes. Of a passphrase a theme only ever gets its length, as dots in `field.before` and `field.after`.
+Text mode and the boot logo are psboot's own.
 
 A BURG `themes/` tree copied as it is into `themes/` in its directory works with no conversion: a theme directory
 with a `theme` file and no `theme.toml` is read as BURG's own format, includes and pictures (PNG, JPEG, TGA) from anywhere
