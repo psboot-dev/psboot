@@ -4,6 +4,7 @@
 use crate::bind::{self, Shown};
 use crate::burg::draw::Px;
 use crate::burg::paint::{self, Fill, Shadow};
+use crate::burg::prompt;
 use crate::burg::screen::Loaded;
 use crate::burg::tree::Node;
 use crate::burg::value::{Dialect, NativeFont, Rgba, native_color, native_font, number};
@@ -336,18 +337,19 @@ fn window(f: &mut Fonts, bold: bool, size: f32, s: &str, at: usize, max: f32) ->
     (shown, at - a + usize::from(a > 0))
 }
 
-/// A field with a line being typed: `text` after `label`, a caret at char `at`, "Caps Lock" at its end with `caps`;
-/// edged in the accent when it is one of several lines (`focus`).
+/// A field with a line being typed: `text` after `label`, a caret at char `at`, at its end the prompt's mark for Caps
+/// Lock while it is on; edged in the accent when it is one of several lines (`focus`).
 #[allow(clippy::too_many_arguments)]
 fn field(
     c: &mut Canvas,
     f: &mut Fonts,
+    cache: &mut Cache,
+    t: &Theme,
     st: &Style,
     b: [f32; 4],
     label: &str,
     text: &str,
     at: usize,
-    caps: bool,
     focus: bool,
 ) {
     let s = c.scale();
@@ -360,7 +362,10 @@ fn field(
     let edge = if focus { st.focus } else { st.field_stroke };
     paint::rounded(c, all, b, h / 2.0, Some((1.5 * s).max(1.0)), edge);
     let mut room = w - 60.0 * u;
-    if caps {
+    let tree = t.menu_tree().filter(|_| cache.caps);
+    if let Some(left) = tree.and_then(|tb| prompt::caps(c, f, cache, t, tb, b, s)) {
+        room = left - x - 48.0 * u;
+    } else if cache.caps {
         let (cf, ph) = (NativeFont { bold: true, px: 18.0 }, 36.0 * u);
         let pw = width(f, cf, s, look::CAPS) + ph;
         let px = x + w - 18.0 * u - pw;
@@ -375,6 +380,23 @@ fn field(
     let before: String = shown.chars().take(at).collect();
     let cw = (2.0 * s).max(1.0).round();
     bar(c, [(x + width(f, font, s, &before)).round(), mid - 20.0 * u, cw, 40.0 * u], 0.0, st.caret);
+}
+
+/// Where psboot's own keyboard has its keys, row 0 at `y0`, a cell `unit` wide: where a click finds a key, whoever
+/// draws it.
+fn boxes(c: &Canvas, osk: &Osk, y0: f32, unit: f32) -> Vec<Rect> {
+    let (x0, kh, gap) = (c.w as f32 / 2.0 - unit * osk::WIDTH / 2.0, unit * 0.86, unit * 0.12);
+    let key =
+        |k: &osk::Cap| Rect { x: x0 + k.x * unit + gap / 2.0, y: y0 + k.row as f32 * unit, w: k.w * unit - gap, h: kh };
+    osk.caps().iter().map(key).collect()
+}
+
+/// The keyboard as the theme's prompt draws it, else as psboot does; where a click finds each key.
+fn keyboard(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, osk: &Osk, y0: f32, unit: f32) -> Vec<Rect> {
+    match t.menu_tree().and_then(|b| prompt::keyboard(c, f, cache, t, b, osk, y0, unit)) {
+        Some(_) => boxes(c, osk, y0, unit),
+        None => look::keyboard(c, f, cache, t, osk, y0, unit),
+    }
 }
 
 /// [`look::page`] on the theme's sheet.
@@ -451,9 +473,9 @@ pub(crate) fn console(
     let size = st.body.px * s;
     mark(c, st, sh.mark_x(), top - size * 0.75, y - 20.0 * s, from, per, rows.len());
     if let Some((prompt, text, at)) = typed {
-        field(c, f, st, [x, y, bw, h], prompt, text, at, cache.caps, false);
+        field(c, f, cache, t, st, [x, y, bw, h], prompt, text, at, false);
     }
-    (per, osk.map(|o| look::keyboard(c, f, cache, t, o, keys_top, unit)).unwrap_or_default())
+    (per, osk.map(|o| keyboard(c, f, cache, t, o, keys_top, unit)).unwrap_or_default())
 }
 
 /// [`look::entry`] on the theme's sheet.
@@ -491,7 +513,7 @@ pub(crate) fn entry(
     for (i, l) in lines.iter().enumerate().skip(first).take(room) {
         let y = top + step * (i - first) as f32;
         if i == at.0 {
-            field(c, f, st, [x, y, bw, h], "", l, at.1, cache.caps, true);
+            field(c, f, cache, t, st, [x, y, bw, h], "", l, at.1, true);
         } else {
             let l = f.fit(font.bold, font.px * s, l, bw - 60.0 * u);
             put(c, f, font, s, x + 32.0 * u, y + h / 2.0 + font.px * s * 0.36, st.dim, &l);
@@ -499,7 +521,7 @@ pub(crate) fn entry(
     }
     let shown = room.min(lines.len()).max(1);
     mark(c, st, sh.mark_x(), top, top + step * (shown - 1) as f32 + h, first, room, lines.len());
-    osk.map(|o| look::keyboard(c, f, cache, t, o, keys_top, unit)).unwrap_or_default()
+    osk.map(|o| keyboard(c, f, cache, t, o, keys_top, unit)).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -702,6 +724,131 @@ pub(crate) mod tests {
         assert!(Style::of(&Theme::burg(&burg, "plain").unwrap()).is_none());
         assert!(Style::of(&Theme::default()).is_none());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The console's and the editor's keyboard is the prompt's: a `template_key` on each of psboot's own keys, the
+    /// picked one in `key_focus`, a held Shift in `key_held`, also scaled down on a narrow screen; a click finds the
+    /// keys where it found them before. Caps Lock's mark is the prompt's `__caps__`.
+    #[test]
+    fn the_keyboard_and_caps_lock_are_the_prompts() {
+        let root = crate::burg::tree::tests::scratch("n11-keys");
+        std::fs::create_dir_all(root.join("pink")).unwrap();
+        let toml = "[vars]\nkey_focus = \"#ff00ff\"\nprompt_caps = \"#00ff00\"\n";
+        let mut f = Fonts::new();
+        let near = |a: u32, b: u32| (0..3).all(|i| ((a >> (8 * i)) & 255).abs_diff((b >> (8 * i)) & 255) <= 3);
+        let at = |c: &Canvas, x: f32, y: f32| c.px[y as usize * c.w + x as usize] & 0xff_ffff;
+        let o = Osk { row: 1, col: 3, shift: true };
+        let caps = o.caps();
+        let picked = caps.iter().position(|k| k.row == 1 && k.x == o.at().x).unwrap();
+        let shift = caps.iter().position(|k| k.press == osk::Press::Shift).unwrap();
+        for theme in [None, Some("light"), Some("classic"), Some("pink")] {
+            let t = match theme {
+                Some("pink") => Theme::from_dir(toml, &root.join("pink")),
+                _ => shipped(theme),
+            };
+            let focus = if theme == Some("pink") { 0xff00ff } else { 0x2f6fed };
+            for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160), (720, 1080)] {
+                let mut c = Canvas::new(w, h);
+                let rows = ["row".to_string()];
+                let (keys, typed) = (bind::CONSOLE.screen.hints(0), Some(("> ", "ls", 2)));
+                let (_, boxes) = look::console(
+                    &mut c,
+                    &mut f,
+                    &mut Cache::default(),
+                    &t,
+                    "psboot",
+                    &rows,
+                    0,
+                    typed,
+                    Some(&o),
+                    &keys,
+                );
+                let mut plain = match theme {
+                    Some("pink") => Theme::from_dir(toml, &root.join("pink")),
+                    n => own(n),
+                };
+                (plain.burg, plain.tree) = (None, None);
+                let mut was = Canvas::new(w, h);
+                let old = look::console(
+                    &mut was,
+                    &mut f,
+                    &mut Cache::default(),
+                    &plain,
+                    "psboot",
+                    &rows,
+                    0,
+                    typed,
+                    Some(&o),
+                    &keys,
+                );
+                assert!(boxes == old.1, "{theme:?} {w}x{h}");
+                let unit = boxes[1].x - boxes[0].x;
+                let mut e = Canvas::new(w, h);
+                let lines = ["ls".to_string()];
+                let keys = bind::ENTRY.screen.hints(0);
+                let in_entry = look::entry(
+                    &mut e,
+                    &mut f,
+                    &mut Cache::default(),
+                    &t,
+                    "psboot",
+                    "",
+                    &lines,
+                    (0, 1),
+                    "",
+                    Some(&o),
+                    &keys,
+                );
+                // Each key the tree draws sits on the box a click finds it in.
+                let b = t.menu_tree().unwrap();
+                let mut k = Canvas::new(w, h);
+                let drawn =
+                    prompt::keyboard(&mut k, &mut f, &mut Cache::default(), &t, b, &o, boxes[0].y, unit).unwrap();
+                assert_eq!(drawn.len(), boxes.len());
+                for (i, (d, b)) in drawn.iter().zip(&boxes).enumerate() {
+                    let off = (d.x + d.w / 2.0 - b.x - b.w / 2.0).abs().max((d.y + d.h / 2.0 - b.y - b.h / 2.0).abs());
+                    let wider = (d.w - b.w).abs().max((d.h - b.h).abs());
+                    assert!(off <= 1.5 && wider <= 2.0 + 0.02 * unit, "{theme:?} {w}x{h} key {i}: {d:?} {b:?}");
+                }
+                // The picked key in the theme's focus, Shift held unlike a key that is not.
+                for (c, boxes) in [(&c, &boxes), (&e, &in_entry)] {
+                    let top = |i: usize| at(c, boxes[i].x + boxes[i].w / 2.0, boxes[i].y + 0.1 * unit);
+                    assert!(near(top(picked), focus), "{theme:?} {w}x{h}: {:06x}", top(picked));
+                    assert!(!near(top(0), focus) && top(shift) != top(caps.len() - 1), "{theme:?} {w}x{h}");
+                }
+                keep(&c, &format!(".n11-{}-console-shift-{w}x{h}", theme.unwrap_or("default")));
+                // Caps Lock's mark, in the prompt's paint.
+                let mut cache = Cache::default();
+                cache.caps = true;
+                look::console(&mut c, &mut f, &mut cache, &t, "psboot", &rows, 0, typed, None, &keys);
+                let green = c.px.iter().filter(|p| near(**p & 0xff_ffff, 0x00ff00)).count();
+                assert_eq!(green > 100, theme == Some("pink"), "{theme:?} {w}x{h}: {green}");
+                let field = [100.0, 100.0, 900.0, 56.0];
+                let left = prompt::caps(&mut c, &mut f, &mut cache, &t, b, field, 1.0).unwrap();
+                assert!(left > 500.0 && left < 1000.0, "{theme:?} {w}x{h}: {left}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The focus moved from key to key on the console's keyboard at 3840x2160, in the built-in tree.
+    /// `cargo test --release -p psboot-ui -- --ignored the_console_keys_timed --nocapture`
+    #[test]
+    #[ignore]
+    fn the_console_keys_timed() {
+        let (mut c, mut f, mut cache, t) = (Canvas::new(3840, 2160), Fonts::new(), Cache::default(), shipped(None));
+        let rows = super::rows(&c, &mut f, &t, &said());
+        let (keys, typed) = (bind::CONSOLE.screen.hints(0), Some(("psboot> ", "ls /boot", 8)));
+        let mut osk = Osk::default();
+        look::console(&mut c, &mut f, &mut cache, &t, "psboot", &rows, 0, typed, Some(&osk), &keys);
+        for _ in 0..3 {
+            let (moves, started) = (60, std::time::Instant::now());
+            for _ in 0..moves {
+                osk.step(&crate::input::Key::Right);
+                look::console(&mut c, &mut f, &mut cache, &t, "psboot", &rows, 0, typed, Some(&osk), &keys);
+            }
+            eprintln!("the console's keyboard: {:?} a move", started.elapsed() / moves);
+        }
     }
 
     /// Each `vars` block of the built-in theme.ui sits at its root and merges into its one `vars`, and theme.toml's

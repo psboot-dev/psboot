@@ -431,6 +431,146 @@ fn drawn(
     Ok((laid.keys.iter().map(|p| shown(p).unwrap_or(none)).collect(), laid.said))
 }
 
+/// The first node of native tree `b`'s `dialog_line`.
+fn line_dialog(b: &Loaded) -> Option<&Node> {
+    b.root.child("dialog_line").and_then(|d| d.children.first()).filter(|_| b.dialect == Dialect::Native)
+}
+
+/// `part` laid out alone on a screen the size of `c` at scale `s`, its `when`s with the flags of `slots`, and drawn
+/// over what `c` has. Returns the screen it is on.
+fn alone(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    cache: &mut Cache,
+    t: &Theme,
+    b: &Loaded,
+    part: Node,
+    s: f32,
+    slots: &Slots,
+) -> Node {
+    let sheet = b.sheet();
+    let mut screen = Node::named("screen");
+    screen.children.push(part);
+    let mut said = vec![];
+    fill(&mut screen, sheet, slots, b.root.child("vars"), &mut said);
+    for w in said {
+        tell(b, w);
+    }
+    let size = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
+    with_env(f, &cache.burg, b, |env| layout(&mut screen, env, size.0, size.1));
+    let mut own = std::mem::take(&mut cache.burg.own);
+    own.clear();
+    source::resolve(f, cache, t, &screen, sheet, s, &[], &mut own);
+    cache.burg.own = own;
+    let mut d = Draw {
+        p: Pics { c: &mut *c, images: &mut cache.burg, s, faces: Some(&b.faces) },
+        f,
+        faces: &b.faces,
+        sheet,
+        themes_root: &b.themes_root,
+        done: 0.0,
+    };
+    d.tree(&screen, &mut vec![], &[], true);
+    screen
+}
+
+/// `v` screen pixels in theme pixels at scale `s`, as a size.
+fn theme_px(v: f32, s: f32) -> String {
+    ((v / s).round().clamp(-1e6, 1e6) as i32).to_string()
+}
+
+/// What psboot puts in a part of the prompt drawn on another screen: nothing typed, only its flags.
+fn flags(cache: &Cache) -> Slots<'static> {
+    let (before, after) = (String::new(), String::new());
+    Slots {
+        title: "",
+        label: "",
+        note: "",
+        before,
+        after,
+        secret: false,
+        caps: cache.caps,
+        osk: true,
+        pad: cache.pad.is_some(),
+    }
+}
+
+/// The keyboard of `osk` as native tree `b`'s prompt draws it, for another screen: one `template_key` a key in its
+/// prompt's `__osk__`, scaled so that a cell of it is `unit` pixels, each key centred on psboot's own key whose row 0
+/// starts at `y0`. Returns where each key is drawn, in the order of [`Osk::caps`]; `None` when `b` cannot draw it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn keyboard(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    cache: &mut Cache,
+    t: &Theme,
+    b: &Loaded,
+    osk: &Osk,
+    y0: f32,
+    unit: f32,
+) -> Option<Vec<Rect>> {
+    if b.dialect != Dialect::Native {
+        return None;
+    }
+    let template = b.root.child("template_key").and_then(|t| t.children.first()).filter(|t| nodes(t) <= KEY_NODES)?;
+    let sheet = b.sheet();
+    let found = line_dialog(b).and_then(|d| d.at(&d.find_id("__osk__")?));
+    let mut place = Node::named("panel");
+    if let Some(p) = found {
+        let kept = |k: &str| !k.starts_with("attach_") && !["halign", "valign", "when", "bind"].contains(&k);
+        place.props = p.props.iter().filter(|p| kept(&p.0)).cloned().collect();
+        place.children = p.children.clone();
+    }
+    let cell = size_of(&sheet, &place, "cell", CELL, 8, 400);
+    let space = size_of(&sheet, &place, "space", SPACE, 0, cell / 2);
+    let s = unit / cell as f32;
+    if !(s > 0.001 && s < 100.0) {
+        return None;
+    }
+    // psboot's own keys are 0.86 of a cell high with 0.12 of one between them.
+    let x0 = c.w as f32 / 2.0 - unit * osk::WIDTH / 2.0 + s * space as f32 / 2.0;
+    let top = y0 + 0.43 * unit - s * (cell - space) as f32 / 2.0;
+    place.set("attach_left", &theme_px(x0, s));
+    place.set("attach_top", &theme_px(top, s));
+    let (pad, slots) = (cache.pad.clone(), flags(cache));
+    let at = keys(&mut place, sheet, template, osk, pad.as_ref());
+    let screen = alone(c, f, cache, t, b, place, s, &slots);
+    let shown = |i: &usize| {
+        let l = &screen.children.first()?.children.get(*i)?.laid;
+        let r = px(l.outer.intersect(l.clip), s);
+        Some(Rect { x: r.x0 as f32, y: r.y0 as f32, w: r.w() as f32, h: r.h() as f32 })
+    };
+    let none = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+    Some(at.iter().map(|i| shown(i).unwrap_or(none)).collect())
+}
+
+/// Caps Lock's mark as native tree `b`'s prompt has it, its `__caps__`, at the right of a field at `at` drawn at
+/// scale `s`. Returns the mark's left edge; `None` when `b` has no such mark.
+pub(crate) fn caps(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    cache: &mut Cache,
+    t: &Theme,
+    b: &Loaded,
+    at: [f32; 4],
+    s: f32,
+) -> Option<f32> {
+    let mark = line_dialog(b).and_then(|d| d.at(&d.find_id("__caps__")?)).filter(|m| nodes(m) <= KEY_NODES)?;
+    if !(s > 0.001 && s < 100.0) {
+        return None;
+    }
+    let mut field = Node::named("panel");
+    for (k, v) in [("attach_left", at[0]), ("attach_top", at[1]), ("width", at[2]), ("height", at[3])] {
+        field.set(k, &theme_px(v, s));
+    }
+    field.children.push(mark.clone());
+    let mut slots = flags(cache);
+    slots.caps = true;
+    let screen = alone(c, f, cache, t, b, field, s, &slots);
+    let l = &screen.children.first()?.children.first()?.laid;
+    Some(if l.visible && l.outer.w > 0 { px(l.outer, s).x0 as f32 } else { at[0] + at[2] })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -703,6 +843,15 @@ pub(crate) mod tests {
             osk.as_ref(),
             &hints,
         );
+        // The same keyboard and Caps Lock's mark as the console and the entry editor draw them.
+        let o = Osk { row: below(9), col: below(20), shift: below(2) == 0 };
+        let unit = [0.0, 0.5, 9.0, 64.0, 1e6, f32::NAN, -3.0][below(7)];
+        let y0 = [-1e9, 0.0, 100.0, f32::INFINITY][below(4)];
+        if let Some(k) = keyboard(&mut c, f, &mut cache, &t, &b, &o, y0, unit) {
+            assert_eq!(k.len(), o.caps().len());
+        }
+        let at = [[0.0; 4], [10.0, 10.0, 500.0, 56.0], [-1e9, 1e9, 1e30, -5.0], [f32::NAN; 4]][below(4)];
+        caps(&mut c, f, &mut cache, &t, &b, at, [0.0, 0.5, 1.0, 3.0, 1e-9][below(5)]);
         match r {
             Ok((keys, said)) => {
                 assert_eq!(keys.len(), osk.map_or(0, |o| o.caps().len()));
