@@ -3,8 +3,8 @@
 //! menu, and the built-in tree's places grafted into a theme that has none of its own.
 use super::layout::Rect;
 use super::menu::{Entry, Item as Placed, Menu, choose_class};
+use super::node::Node;
 use super::state::{self, FOCUS, HOVER, OFF, WARN};
-use super::tree::Node;
 use super::value::{Kind, Sheet, set_parm};
 use crate::menu::{BarAt, Item};
 use psboot_core::log;
@@ -431,10 +431,10 @@ pub fn hover(menu: &mut Menu, path: &[usize]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::burg::keys::Action;
-    use crate::burg::layout::tests::{env, setup};
-    use crate::burg::tree::parse_str_in;
-    use crate::burg::value::Dialect;
+    use crate::tree::keys::Action;
+    use crate::tree::layout::tests::{env, setup};
+    use crate::tree::node::parse_str_in;
+    use crate::tree::value::Dialect;
     use std::path::Path;
 
     fn entries(n: usize) -> Vec<Entry> {
@@ -633,9 +633,9 @@ mod tests {
 
     #[test]
     fn a_progress_bound_to_the_bar_shows_its_part_and_not_the_countdown() {
-        use crate::burg::draw::{Draw, Images, Pics};
-        use crate::burg::pf2::Faces;
         use crate::gfx::{Canvas, Fonts};
+        use crate::tree::draw::{Draw, Images, Pics};
+        use crate::tree::pf2::Faces;
         let root = native(
             "screen { panel { id = __menu__ }
                progressbar { bind = bar.part width = 100 height = 10 color = \"#ffffff:#808080\" } }
@@ -661,10 +661,10 @@ mod tests {
 
     #[test]
     fn native_paint_follows_the_states() {
-        use crate::burg::draw::{Draw, Images, Pics};
-        use crate::burg::pf2::Faces;
-        use crate::burg::state::{HOVER, OFF};
         use crate::gfx::{Canvas, Fonts};
+        use crate::tree::draw::{Draw, Images, Pics};
+        use crate::tree::pf2::Faces;
+        use crate::tree::state::{HOVER, OFF};
         let root = native(
             "screen { panel { id = __menu__ }
                panel { width = 20 height = 10 fill = \"#101010\" fill@hover = \"#ff0000\" fill@selected = \"#00ff00\"

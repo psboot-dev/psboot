@@ -1,8 +1,8 @@
 //! A native tree's picture sources: an image whose `image` is `@entry`, `@letter`, `@warning`, `@icon/<id>` or
 //! `@pad/<button>` shows psboot's own picture, found and drawn as psboot's own look does, at its box's size.
 use super::draw::px;
+use super::node::Node;
 use super::paint::key;
-use super::tree::Node;
 use super::value::{Dialect, Kind, Sheet};
 use crate::gfx::{Canvas, Fonts, cover};
 use crate::icons::{self, Sprite};

@@ -8,11 +8,11 @@ use super::keys::{Action, KeyName, bindings};
 use super::layout::layout_over;
 use super::layout::{self, Env};
 use super::menu::{Entry, Menu, choose_class, select_path, set_position};
+use super::node::{self, Node};
 use super::pf2::{self, Faces};
 use super::places;
 use super::source;
 use super::theme_files;
-use super::tree::{self, Node};
 use super::value::{Bitmap, Dialect, Kind, Sheet, font, int, native_font, pick};
 use crate::bind;
 use crate::gfx::{Area, Canvas, Fonts, Rect};
@@ -121,7 +121,7 @@ impl Loaded {
     }
 
     fn read(themes_root: &Path, name: &str) -> Option<Loaded> {
-        let (root, warnings) = tree::load(themes_root, &theme_files(themes_root, name));
+        let (root, warnings) = node::load(themes_root, &theme_files(themes_root, name));
         Loaded::made(themes_root, name, root, &warnings, Dialect::Burg)
     }
 
@@ -748,7 +748,7 @@ pub(crate) fn frame(
         Some((menu.screen.at(&it.path)?.laid.outer, raw("popup"), raw("direction")))
     });
     // Only a theme's own tree with a submenu or a dialog has something to come up over this picture.
-    // A native tree's typed line and passphrase are drawn over the background only (burg::prompt).
+    // A native tree's typed line and passphrase are drawn over the background only (tree::prompt).
     let typed = |n: &Node| b.dialect == Dialect::Native && matches!(n.name.as_str(), "dialog_line" | "dialog_password");
     let over = |n: &Node| n.name == "template_submenu" || (n.name.starts_with("dialog_") && !typed(n));
     if t.burg.is_some() && b.root.children.iter().any(over) {
@@ -1050,7 +1050,7 @@ pub(crate) fn next_class(b: &Loaded, items: &[Item], from: usize, class: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::burg::layout::tests::laid;
+    use crate::tree::layout::tests::laid;
 
     #[test]
     fn the_theme_takes_what_it_draws_and_psboot_text_goes_beside_it() {

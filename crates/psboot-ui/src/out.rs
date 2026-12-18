@@ -1,10 +1,10 @@
 //! Where the menu goes: a picture on the framebuffer or through KMS, else text on a terminal.
 use crate::bind::{self, Act, Shown};
-use crate::burg::text::Kept;
 use crate::input::Key;
 use crate::menu::{BarAt, Item};
 use crate::osk::Osk;
 use crate::pointer::Cursor;
+use crate::tree::text::Kept;
 use crate::turn::Turn;
 use crate::{CONSOLE, QUIET, TTY, connected, fb, gfx, kms, line, look, pad, quiet, theme};
 use psboot_core::{log, option};
@@ -396,7 +396,7 @@ impl Out {
     }
 
     /// The BURG theme that draws the menu, on the screen or in text.
-    fn burg(&self) -> Option<&crate::burg::screen::Loaded> {
+    fn burg(&self) -> Option<&crate::tree::screen::Loaded> {
         match &self.pic {
             Some(p) => p.theme.burg.as_deref(),
             None => self.cells.theme(),
@@ -407,7 +407,7 @@ impl Out {
     pub(crate) fn ring(&mut self, left: f32, cur: &Cursor) -> bool {
         self.part(cur, |p| {
             let cd = p.layout.burg.as_ref()?;
-            crate::burg::screen::tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, cd, left)
+            crate::tree::screen::tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, cd, left)
         })
     }
 
@@ -415,7 +415,7 @@ impl Out {
     pub(crate) fn bar(&mut self, b: &BarAt, cur: &Cursor) -> bool {
         self.part(cur, |p| match (&p.layout.bar, &p.layout.burg_bar) {
             (Some(at), _) => Some(look::bar_again(&mut p.c, &mut p.f, &p.theme, at, b)),
-            (None, Some(bd)) => crate::burg::screen::bar_tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, bd, b),
+            (None, Some(bd)) => crate::tree::screen::bar_tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, bd, b),
             (None, None) => None,
         })
     }
@@ -463,7 +463,7 @@ impl Out {
     }
 
     /// The action of a BURG theme's button under the cursor.
-    pub(crate) fn button(&self, cur: &Cursor) -> Option<crate::burg::keys::Action> {
+    pub(crate) fn button(&self, cur: &Cursor) -> Option<crate::tree::keys::Action> {
         let p = self.pic.as_ref()?;
         p.layout.buttons.iter().find(|b| b.0.contains(cur.x, cur.y)).map(|b| b.1.clone())
     }
@@ -483,11 +483,11 @@ impl Out {
     }
 
     /// What a theme binds to a key psboot leaves unbound; on a BURG theme's screen, Tab moves the focus as BURG's does.
-    pub(crate) fn theme_key(&self, key: crate::burg::keys::KeyName) -> Option<crate::burg::keys::Action> {
-        use crate::burg::keys::{Action, KeyName};
+    pub(crate) fn theme_key(&self, key: crate::tree::keys::KeyName) -> Option<crate::tree::keys::Action> {
+        use crate::tree::keys::{Action, KeyName};
         let b = self.burg()?;
         let screen = self.pic.is_some();
-        let burg = b.dialect == crate::burg::value::Dialect::Burg;
+        let burg = b.dialect == crate::tree::value::Dialect::Burg;
         b.key(key).cloned().or_else(|| (screen && burg && key == KeyName::Tab).then_some(Action::NextAnchor))
     }
 
@@ -506,19 +506,19 @@ impl Out {
         sel: usize,
         forward: bool,
         anchors: bool,
-    ) -> Option<crate::burg::screen::Stop> {
+    ) -> Option<crate::tree::screen::Stop> {
         self.pic.as_ref()?.layout.drawn.as_ref()?.step(focus, sel, forward, anchors)
     }
 
     /// The fixed action of the node with the focus.
-    pub(crate) fn focused(&self, at: &[usize]) -> Option<crate::burg::keys::Action> {
+    pub(crate) fn focused(&self, at: &[usize]) -> Option<crate::tree::keys::Action> {
         let p = self.pic.as_ref()?;
         p.layout.drawn.as_ref()?.action(p.theme.burg.as_deref()?, at)
     }
 
     /// The next of `items` after `from` whose BURG class is `class`, or that of `from`.
     pub(crate) fn next_class(&self, items: &[Item], from: usize, class: Option<&str>) -> Option<usize> {
-        crate::burg::screen::next_class(self.burg()?, items, from, class)
+        crate::tree::screen::next_class(self.burg()?, items, from, class)
     }
 
     /// The entry above or below in the picture; the one before or after in the list.
@@ -545,7 +545,7 @@ impl Out {
     ) {
         match &mut self.pic {
             Some(p) => {
-                use crate::burg::screen::{Shown as In, dialog};
+                use crate::tree::screen::{Shown as In, dialog};
                 let shown = match typed {
                     Some((text, at)) => In::Line { text, at, secret },
                     None => In::Message { answer: !keys.is_empty() },
@@ -578,23 +578,23 @@ impl Out {
         title: &str,
         label: &str,
         note: &str,
-        field: crate::burg::prompt::Field,
+        field: crate::tree::prompt::Field,
         osk: Option<&Osk>,
         cur: &Cursor,
         keys: &[Shown],
     ) {
         if let Some(p) = &mut self.pic {
             let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
-            let tree = t.menu_tree().filter(|b| b.dialect == crate::burg::value::Dialect::Native);
+            let tree = t.menu_tree().filter(|b| b.dialect == crate::tree::value::Dialect::Native);
             let drawn =
-                tree.and_then(|b| crate::burg::prompt::draw(c, f, cache, t, b, title, label, note, field, osk, keys));
+                tree.and_then(|b| crate::tree::prompt::draw(c, f, cache, t, b, title, label, note, field, osk, keys));
             if let Some(k) = drawn {
                 p.keys = k;
                 return self.fresh(cur);
             }
         }
         let (typed, at) = field.shown();
-        let secret = matches!(field, crate::burg::prompt::Field::Secret(..));
+        let secret = matches!(field, crate::tree::prompt::Field::Secret(..));
         self.prompt(title, label, Some((&typed, at)), secret, note, osk, cur, keys);
     }
 
@@ -615,10 +615,10 @@ impl Out {
             Some(p) => {
                 let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
                 let keys = bind::ENTRY.screen.hints(if shell { bind::SHELL } else { 0 });
-                let shown = crate::burg::screen::Shown::Lines { lines, at };
+                let shown = crate::tree::screen::Shown::Lines { lines, at };
                 let burg = t.burg.as_ref();
                 let burg = burg
-                    .and_then(|b| crate::burg::screen::dialog(c, f, cache, t, b, title, head, note, shown, osk, &keys));
+                    .and_then(|b| crate::tree::screen::dialog(c, f, cache, t, b, title, head, note, shown, osk, &keys));
                 p.keys = match burg {
                     Some(k) => k,
                     None => look::entry(c, f, cache, t, title, head, lines, at, note, osk, &keys),
@@ -833,8 +833,8 @@ impl Out {
         let Some(p) = &mut self.pic else { return false };
         let Some(b) = p.theme.menu_tree().cloned() else { return false };
         let pad = p.cache.pad.as_ref();
-        let lines = crate::burg::ask::lines(keys, pad);
-        let a = crate::burg::ask::Asked {
+        let lines = crate::tree::ask::lines(keys, pad);
+        let a = crate::tree::ask::Asked {
             title: label,
             text: note,
             warn,
@@ -844,7 +844,7 @@ impl Out {
             pad: pad.is_some(),
             pointer: cur.shown.then_some((cur.x, cur.y)),
         };
-        let Some(shown) = crate::burg::ask::draw(&mut p.c, &mut p.f, &mut p.cache, &p.theme, &b, &a) else {
+        let Some(shown) = crate::tree::ask::draw(&mut p.c, &mut p.f, &mut p.cache, &p.theme, &b, &a) else {
             return false;
         };
         p.keys = vec![];
@@ -981,7 +981,7 @@ mod tests {
     fn the_text_menu_with_a_burg_theme() {
         let themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes");
         let mut kept = Kept::default();
-        kept.load(|| crate::burg::screen::Loaded::get(&themes, "plain"));
+        kept.load(|| crate::tree::screen::Loaded::get(&themes, "plain"));
         let s = text_menu(&mut kept, (25, 80), None, "psboot", &sample(), 1, Some((5, 0.5)), &notes(), None, 0);
         assert!(s.starts_with("\x1b[H\x1b[?25l") && s.ends_with("\x1b[J"));
         assert!(s.contains("CHOOSE A SYSTEM") && s.contains("╔") && !s.contains("Arrows: choose"));

@@ -6,10 +6,10 @@
 use super::dialog::parm_node;
 use super::draw::{Draw, Pics, px};
 use super::layout::{Env, layout};
+use super::node::Node;
 use super::screen::{Loaded, with_env};
 use super::source;
 use super::state::{self, FOCUS, PRESSED};
-use super::tree::Node;
 use super::value::{Axis, Dialect, Kind, Sheet, native_size, number, set_parm};
 use crate::bind;
 use crate::gfx::{Canvas, Fonts, Rect};
@@ -773,9 +773,9 @@ pub(crate) mod tests {
              panel { id = __osk__ } panel { id = __hints__ } } } \
              template_key { panel { parameters = \"label=l.text\" text { id = l bind = field.before } } }",
         );
-        let root = super::super::tree::tests::scratch("prompt-secret");
-        super::super::tree::tests::put(&root, "spy/theme.ui", &ui);
-        super::super::tree::tests::put(&root, "spy/theme.toml", "[vars]\nsecret = \"x\"\n");
+        let root = super::super::node::tests::scratch("prompt-secret");
+        super::super::node::tests::put(&root, "spy/theme.ui", &ui);
+        super::super::node::tests::put(&root, "spy/theme.toml", "[vars]\nsecret = \"x\"\n");
         let spy = Theme::from_dir("[vars]\nsecret = \"x\"\n", &root.join("spy"));
         assert!(spy.burg.is_some(), "the spy theme loads");
         let mut f = Fonts::new();

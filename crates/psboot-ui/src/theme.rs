@@ -1,6 +1,6 @@
 //! Themes: `psboot.theme=` or /etc/psboot/theme names /usr/share/psboot/themes/<name>/theme.toml, over the
 //! built-in one. Icons come from the theme's `icons/`, the packs in /usr/share/psboot/icons, then icons/ here.
-use crate::burg::screen::Loaded;
+use crate::tree::screen::Loaded;
 use psboot_core::icon::Look;
 use psboot_core::{SHARE, log, option};
 use std::borrow::Cow;
@@ -197,7 +197,7 @@ fn native(k: &HashMap<String, String>, dir: &Path) -> Option<Arc<Loaded>> {
     }
     let named = k.get("theme.tree");
     let file = named.map_or("theme.ui", String::as_str);
-    let found = crate::burg::tree::confine(themes, Path::new(name), file);
+    let found = crate::tree::node::confine(themes, Path::new(name), file);
     let why = match found {
         Ok(p) if p.is_file() => None,
         Ok(_) => Some(format!("{file}: not a file")),
@@ -209,7 +209,7 @@ fn native(k: &HashMap<String, String>, dir: &Path) -> Option<Arc<Loaded>> {
         }
         return None;
     }
-    let rel = crate::burg::tree::below(themes, Path::new(name), file).ok()?;
+    let rel = crate::tree::node::below(themes, Path::new(name), file).ok()?;
     Loaded::native(themes, name, &rel, &vars(k, dir))
 }
 
@@ -469,7 +469,7 @@ mod tests {
         let d = dir("tree", &[("theme.ui", tree)]);
         let t = Theme::from_dir(toml, &d);
         let b = t.burg.as_ref().expect("a tree");
-        assert_eq!(b.dialect, crate::burg::value::Dialect::Native);
+        assert_eq!(b.dialect, crate::tree::value::Dialect::Native);
         assert_eq!(t.text, 0x102030);
         let v = b.root.child("vars").unwrap();
         let got = ["text", "selection_style", "show_title", "mine", "dim"].map(|k| v.prop(k));
@@ -490,7 +490,7 @@ mod tests {
         }
         // A BURG theme's directory with a theme.ui stays BURG's.
         dir("burgish", &[("theme", tree), ("theme.ui", "screen { }")]);
-        assert_eq!(Theme::burg(&root, "burgish").unwrap().burg.unwrap().dialect, crate::burg::value::Dialect::Burg);
+        assert_eq!(Theme::burg(&root, "burgish").unwrap().burg.unwrap().dialect, crate::tree::value::Dialect::Burg);
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -559,8 +559,8 @@ mod tests {
             text.push_str(&format!("[vars]\nlong = \"{}\"\n", "${c}".repeat(i * 20)));
             let t = Theme::from_dir(&text, &d);
             if let Some(v) = t.burg.as_ref().and_then(|b| b.root.child("vars")) {
-                assert!(v.props.len() <= crate::burg::native::VARS_MAX);
-                assert!(v.props.iter().all(|p| p.1.len() <= crate::burg::native::VALUE_MAX));
+                assert!(v.props.len() <= crate::tree::native::VARS_MAX);
+                assert!(v.props.iter().all(|p| p.1.len() <= crate::tree::native::VALUE_MAX));
             }
         }
         fs::remove_dir_all(&root).unwrap();

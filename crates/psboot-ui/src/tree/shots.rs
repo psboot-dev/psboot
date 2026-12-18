@@ -422,8 +422,8 @@ fn a_native_installer_bar_drawn_again_alone() {
 /// A theme with no screen is no BURG theme: psboot's own look.
 #[test]
 fn a_theme_without_a_menu_is_psboots_own() {
-    let dir = super::tree::tests::scratch("nomenu");
-    super::tree::tests::put(&dir, "t/theme", "screen { panel { } }");
+    let dir = super::node::tests::scratch("nomenu");
+    super::node::tests::put(&dir, "t/theme", "screen { panel { } }");
     assert!(Theme::burg(&dir, "t").is_none());
 }
 
@@ -798,17 +798,17 @@ fn a_popup_and_the_focus_in_the_test_theme() {
 #[test]
 fn a_theme_without_dialogs_keeps_psboots_screens() {
     use super::screen::{Loaded, Shown, dialog};
-    let dir = super::tree::tests::scratch("nodialog");
+    let dir = super::node::tests::scratch("nodialog");
     let menu = "screen { panel { id = __menu__ } } template_menuitem { panel { width = 10 height = 10 } }";
-    super::tree::tests::put(&dir, "a/theme", menu);
-    super::tree::tests::put(
+    super::node::tests::put(&dir, "a/theme", menu);
+    super::node::tests::put(
         &dir,
         "b/theme",
         &format!(
             "{menu} dialog_message {{ panel {{ direction = left_to_right text {{ }} panel {{ command = true }} }} }}"
         ),
     );
-    super::tree::tests::put(&dir, "c/theme", &format!("{menu} dialog_line {{ panel {{ text {{ }} }} }}"));
+    super::node::tests::put(&dir, "c/theme", &format!("{menu} dialog_line {{ panel {{ text {{ }} }} }}"));
     let (mut c, mut f, mut cache) = (Canvas::new(640, 480), Fonts::new(), Cache::default());
     let t = Theme::default();
     let mut try_one = |name: &str, label: &str, typed: Shown| {
@@ -828,12 +828,12 @@ fn a_theme_without_dialogs_keeps_psboots_screens() {
 #[test]
 fn a_dialog_with_only_its_edit_is_used_with_psboots_label_above_it() {
     use super::screen::{Loaded, Shown, dialog};
-    let dir = super::tree::tests::scratch("editonly");
+    let dir = super::node::tests::scratch("editonly");
     let theme = "screen { panel { id = __menu__ } } template_menuitem { panel { width = 10 height = 10 } }
         dialog_line { panel { parameters = \"text=edit.text\" attach_hcenter = 0 attach_vcenter = 0
             background = \",,#203040,#0\" edit { columns = 30 } } }
         dialog_edit { panel { attach_hcenter = 0 attach_top = 0 background = \",,#203040,#0\" edit { lines = 4 } } }";
-    super::tree::tests::put(&dir, "t/theme", theme);
+    super::node::tests::put(&dir, "t/theme", theme);
     let b = Loaded::get(&dir, "t").unwrap();
     let mut t = Theme::default();
     t.text = 0xffffff;
@@ -1117,7 +1117,7 @@ fn the_shipped_themes_in_every_scene() {
 /// draws the default theme.
 #[test]
 fn every_theme_toml_key_changes_the_built_in_look() {
-    let root = super::tree::tests::scratch("keys");
+    let root = super::node::tests::scratch("keys");
     let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
     let png = |rgb: [u8; 3]| {
         let mut out = vec![];

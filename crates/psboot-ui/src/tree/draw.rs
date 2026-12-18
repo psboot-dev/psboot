@@ -1,9 +1,9 @@
 //! A laid-out tree drawn on psboot's canvas: rectangles in theme pixels times the scale, pictures scaled with
 //! psboot's filters, text in psboot's fonts at its size times the scale.
 use super::layout::{Laid, Rect};
+use super::node::Node;
 use super::paint::{self, Kept};
 use super::pf2::{self, Face, Faces};
-use super::tree::Node;
 use super::value::CELL_H;
 use super::value::{
     Axis, Bitmap, Dialect, Kind, NativeFont, Rgba, Scale, Sheet, bitmap_of, color_of, font_of, int, native_font,
@@ -1085,9 +1085,9 @@ impl<'f> Run<'f> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::burg::layout::{Env, layout};
-    use crate::burg::tree::tests::{put, scratch};
-    use crate::burg::value::File;
+    use crate::tree::layout::{Env, layout};
+    use crate::tree::node::tests::{put, scratch};
+    use crate::tree::value::File;
 
     /// An opaque `w`×`h` PNG, each pixel `px(x, y)`.
     fn png(w: u32, h: u32, px: impl Fn(u32, u32) -> u32) -> Vec<u8> {
@@ -1190,7 +1190,7 @@ mod tests {
 
     #[test]
     fn glyph_fills_tile_the_graphics_fonts_glyph() {
-        use crate::burg::pf2::tests::{draft, write};
+        use crate::tree::pf2::tests::{draft, write};
         // A 2×2 dot in a cell of 4 across (its advance) and 4 down (ascent 3 + descent 1), one in from the left
         // and its bottom on the baseline.
         let font = write("Unifont Regular 16", "Unifont", false, 4, 3, 1, &[draft(0x2591, &["##", "##"], 1, 0, 4)]);
@@ -1258,7 +1258,7 @@ mod tests {
     #[test]
     fn tga_pictures_by_their_name() {
         let dir = scratch("tga");
-        let b = crate::burg::tga::tests::rgba_2x2(0x20);
+        let b = crate::tree::tga::tests::rgba_2x2(0x20);
         let (tga, upper) = (file(&dir, "a.tga", &b), file(&dir, "a.TGA", &b));
         let images = Images::default();
         assert_eq!((images.size(&tga), images.size(&upper)), (Some((2, 2)), None));
@@ -1301,7 +1301,7 @@ mod tests {
                 }
             }"##,
         );
-        let (mut root, warnings) = super::super::tree::load(&dir, &super::super::theme_files(&dir, "t"));
+        let (mut root, warnings) = super::super::node::load(&dir, &super::super::theme_files(&dir, "t"));
         assert!(warnings.is_empty(), "{warnings:?}");
         let images = Images::default();
         let sizes = |p: &Path| images.size(p);

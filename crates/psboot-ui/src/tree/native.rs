@@ -1,6 +1,6 @@
 //! psboot's native dialect of the theme tree: the built-in files under `@default/`, and the variables that
 //! `vars` nodes and `theme.toml` define and `${name}` uses in the tree's values.
-use super::tree::{self, BUILTIN, Node};
+use super::node::{self, BUILTIN, Node};
 use std::path::{Path, PathBuf};
 
 /// The built-in files, readable as `@default/<name>`.
@@ -30,7 +30,7 @@ pub fn var_name(name: &str) -> bool {
 pub fn load(themes_root: &Path, tree: Option<&Path>, overrides: &[(String, String)]) -> (Node, Vec<String>) {
     let mut files = vec![Path::new(BUILTIN).join(ENTRY)];
     files.extend(tree.map(PathBuf::from));
-    let (mut root, mut warnings) = tree::load_in(themes_root, &files, true);
+    let (mut root, mut warnings) = node::load_in(themes_root, &files, true);
     resolve(&mut root, overrides, &mut warnings);
     (root, warnings)
 }
@@ -141,14 +141,14 @@ pub fn subst(value: &str, vars: &[(String, String)], warnings: &mut Vec<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::burg::tree::tests::{put, scratch};
+    use crate::tree::node::tests::{put, scratch};
 
     fn vars(v: &[(&str, &str)]) -> Vec<(String, String)> {
         v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
     }
 
     fn resolved(text: &str, over: &[(&str, &str)]) -> (Node, Vec<String>) {
-        let (mut root, mut w) = tree::parse_str_in(Path::new("/themes"), text, true);
+        let (mut root, mut w) = node::parse_str_in(Path::new("/themes"), text, true);
         resolve(&mut root, &vars(over), &mut w);
         (root, w)
     }

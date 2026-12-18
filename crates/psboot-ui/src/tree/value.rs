@@ -1,6 +1,6 @@
 //! Property values (menu/ext/widget.c, menu/ext/data_type.c): lookup through `class`, `normal:selected`, sizes,
 //! colours, bitmap specs, font names and the `parameters` of a template.
-use super::tree::{Node, confine};
+use super::node::{Node, confine};
 use std::path::{Path, PathBuf};
 
 /// BURG's character cell in theme pixels (Unifont 16).
@@ -587,7 +587,7 @@ pub fn set_parm(node: &mut Node, name: &str, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::burg::tree::parse_str;
+    use crate::tree::node::parse_str;
 
     fn tree(text: &str) -> Node {
         parse_str(Path::new("/themes"), text).0
@@ -804,8 +804,8 @@ mod tests {
 
     #[test]
     fn bitmap_fields() {
-        let r = crate::burg::tree::tests::scratch("bitmap");
-        crate::burg::tree::tests::put(&r, "t/a.png", "");
+        let r = crate::tree::node::tests::scratch("bitmap");
+        crate::tree::node::tests::put(&r, "t/a.png", "");
         let root = std::path::absolute(&r).unwrap();
         let b = Bitmap::parse(&format!("{}/t/a.png,maxfit,blue,#0", root.display()), None, &r);
         assert_eq!(b.file, File::Found(root.join("t/a.png")));
@@ -828,11 +828,11 @@ mod tests {
 
     #[test]
     fn a_bitmap_file_is_confined() {
-        let r = crate::burg::tree::tests::scratch("bitmapout");
+        let r = crate::tree::node::tests::scratch("bitmapout");
         for bad in ["/etc/passwd", "../x.png", "(hd0,1)/boot/x.png,center", "t/../../x.png"] {
             assert!(matches!(Bitmap::parse(bad, None, &r).file, File::Refused(_)), "{bad}");
         }
-        crate::burg::tree::tests::put(&r, "real.png", "");
+        crate::tree::node::tests::put(&r, "real.png", "");
         std::os::unix::fs::symlink(r.join("real.png"), r.join("link.png")).unwrap();
         assert!(matches!(Bitmap::parse("link.png", None, &r).file, File::Refused(_)));
         // Metro's `background = "#250040"` names a file, which is not there.
@@ -904,8 +904,8 @@ mod tests {
 
     #[test]
     fn a_native_value_follows_the_nodes_states_by_precedence() {
-        use crate::burg::state::{HOVER, OFF};
-        let root = crate::burg::tree::parse_str_in(
+        use crate::tree::state::{HOVER, OFF};
+        let root = crate::tree::node::parse_str_in(
             Path::new("/themes"),
             "class { text { color = \"#111111\" color@hover = \"#222222\" color@off = \"#333333\" } }
              screen { text { color@selected = \"#444444\" } }",

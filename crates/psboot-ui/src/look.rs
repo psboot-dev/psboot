@@ -36,16 +36,16 @@ pub struct Layout {
     /// The entries are a list: Up and Down pick the one before or after.
     list: bool,
     /// A BURG theme's countdown, to draw again alone.
-    pub(crate) burg: Option<crate::burg::screen::Countdown>,
+    pub(crate) burg: Option<crate::tree::screen::Countdown>,
     /// A BURG theme's buttons, for a click.
-    pub(crate) buttons: Vec<(Rect, crate::burg::keys::Action)>,
+    pub(crate) buttons: Vec<(Rect, crate::tree::keys::Action)>,
     /// A BURG theme's tree as drawn, for the focus to move in.
-    pub(crate) drawn: Option<crate::burg::screen::Drawn>,
+    pub(crate) drawn: Option<crate::tree::screen::Drawn>,
     /// A native tree's boxes the pointer can be over, and the one it was over when drawn.
     pub(crate) hover: Vec<Rect>,
     pub(crate) hovered: Option<usize>,
     /// A native tree's installer bar, to draw again alone.
-    pub(crate) burg_bar: Option<crate::burg::screen::BarDrawn>,
+    pub(crate) burg_bar: Option<crate::tree::screen::BarDrawn>,
 }
 
 /// A bar's place: its top, and the picture under it.
@@ -60,8 +60,8 @@ impl Layout {
     pub(crate) fn listed(
         cells: Vec<Option<Rect>>,
         bar: Option<BarPlace>,
-        burg: Option<crate::burg::screen::Countdown>,
-        buttons: Vec<(Rect, crate::burg::keys::Action)>,
+        burg: Option<crate::tree::screen::Countdown>,
+        buttons: Vec<(Rect, crate::tree::keys::Action)>,
     ) -> Layout {
         Layout { cells, list: true, bar, burg, buttons, ..Default::default() }
     }
@@ -117,7 +117,7 @@ pub struct Cache {
     /// The mark on what is not to be trusted, and its size.
     warning: Option<(usize, Option<Sprite>)>,
     /// A BURG theme's pictures, and its list's scroll for so many entries.
-    pub(crate) burg: crate::burg::draw::Images,
+    pub(crate) burg: crate::tree::draw::Images,
     pub(crate) burg_scroll: (usize, i32),
     /// A BURG theme's popup's scroll, and the node its focus is on when not on an item.
     pub(crate) burg_popup_scroll: (usize, i32),
@@ -350,7 +350,7 @@ pub fn frame(
     keys: u8,
 ) -> Layout {
     if let Some(b) = t.menu_tree()
-        && let Some(l) = crate::burg::screen::frame(c, f, cache, t, b, title, items, sel, left, notes, bar, keys)
+        && let Some(l) = crate::tree::screen::frame(c, f, cache, t, b, title, items, sel, left, notes, bar, keys)
     {
         return l;
     }
@@ -791,7 +791,7 @@ pub(crate) mod tests {
         assert_eq!((Layout::default().step(0, true), Layout::default().step(0, false)), (0, 0));
         // Nothing to show.
         let mut t = Theme::default();
-        t.tree = crate::burg::screen::Loaded::builtin(std::path::Path::new("/"), "", &[]);
+        t.tree = crate::tree::screen::Loaded::builtin(std::path::Path::new("/"), "", &[]);
         let (mut c, mut f, mut cache) = (Canvas::new(640, 480), Fonts::new(), Cache::default());
         let none = frame(&mut c, &mut f, &mut cache, &t, "psboot", &[], 0, None, &[], None, bind::BACK);
         assert_eq!((none.cells.len(), none.hit(320.0, 240.0), none.step(0, true)), (0, None, 0));

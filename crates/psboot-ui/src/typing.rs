@@ -1,13 +1,13 @@
 //! Text typed in the menu, through one line editor ([`crate::line`]): on the screen from a keyboard, a pad's
 //! buttons and the keyboard on the screen; on the serial console from a terminal's keys.
 use crate::bind::{self, Act, Typing};
-use crate::burg::prompt::Field;
 use crate::evdev::*;
 use crate::input::{self, Inputs, Raw, Term};
 use crate::line::{self, Decoder, History, Key, Line, Lines, Mods};
 use crate::osk::{Osk, Press};
 use crate::out::{OnScreen, Out, menu_tty, safe, size};
 use crate::pointer::{self, Cursor};
+use crate::tree::prompt::Field;
 use crate::{CONSOLE, QUIET, keymap, pad, quiet, serial};
 use std::collections::VecDeque;
 use std::fs::File;

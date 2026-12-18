@@ -1,7 +1,7 @@
 //! psboot's run-time data on a native tree's nodes: the states that `key@state` values follow, a `when` that
 //! leaves a node out, and the part a bound progress widget shows. BURG trees never have any of it.
 use super::native::var_name;
-use super::tree::Node;
+use super::node::Node;
 
 /// The pointer is over it.
 pub const HOVER: u8 = 1;

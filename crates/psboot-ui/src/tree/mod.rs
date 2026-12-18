@@ -1,7 +1,8 @@
-//! BURG themes read natively: the format of BURG's lib/uitree.c and menu/ext/*.c, read from a copied `themes/`
-//! tree, laid out in theme pixels (a 1080-line screen's pixels; the caller scales).
+//! The theme trees that draw psboot's graphical screens: psboot's built-in and native themes, and BURG themes read
+//! natively in the format of BURG's lib/uitree.c and menu/ext/*.c from a copied `themes/` tree. A tree is laid out
+//! in theme pixels (a 1080-line screen's pixels; the caller scales).
 //!
-//! - `tree`: `load(themes_root, files) -> (Node, warnings)` reads files into one root as `load_config` does,
+//! - `node`: `load(themes_root, files) -> (Node, warnings)` reads files into one root as `load_config` does,
 //!   with includes confined below `themes_root` (no `..` out, no absolute names outside it, no links) and caps
 //!   (1 MB a file, 16 includes deep, 20,000 nodes, 64 nodes deep). `parse_str` parses one text. `confine` checks
 //!   a file name the same way. `Node` carries the run-time flags `selected`, `hidden`, `scroll` and the layout
@@ -28,7 +29,7 @@
 //! From a theme's name to rectangles:
 //!
 //! ```ignore
-//! let (root, warnings) = tree::load(themes_root, &theme_files(themes_root, "radiance"));
+//! let (root, warnings) = node::load(themes_root, &theme_files(themes_root, "radiance"));
 //! let entries = vec![Entry { title: "Fedora".into(), classes: vec!["fedora".into()], command: Action::Choose }];
 //! let mut menu = Menu::build(&root, &entries)?;
 //! let env = Env { sheet: Sheet::new(&root), themes_root, image_size: &png_size, text_size: &measure };
@@ -48,6 +49,7 @@ pub mod keys;
 pub mod layout;
 pub mod menu;
 pub mod native;
+pub mod node;
 pub mod paint;
 pub mod pf2;
 pub mod places;
@@ -59,14 +61,13 @@ pub mod source;
 pub mod state;
 pub mod text;
 pub mod tga;
-pub mod tree;
 pub mod value;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The files BURG's gui.cfg loads for theme `name`, in order: `conf.d/*` by name, `<name>/theme`,
-/// `custom/theme_<name>`. Relative to the themes root; missing ones are skipped by `tree::load`.
+/// `custom/theme_<name>`. Relative to the themes root; missing ones are skipped by `node::load`.
 pub fn theme_files(themes_root: &Path, name: &str) -> Vec<PathBuf> {
     if name.is_empty() || name.contains('/') || name == "." || name == ".." {
         return vec![];
@@ -87,7 +88,7 @@ pub fn theme_files(themes_root: &Path, name: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tree::tests::{put, scratch};
+    use node::tests::{put, scratch};
 
     #[test]
     fn theme_files_come_in_gui_cfg_order() {
@@ -113,9 +114,9 @@ mod whole {
     use super::layout::tests::{env, fake_image, fake_text};
     use super::layout::{Env, Rect};
     use super::menu::{Entry, Menu, select_path, set_position};
+    use super::node::tests::{put, scratch};
+    use super::node::{self, NODES_MAX, Node, TREE_DEPTH};
     use super::pf2::Faces;
-    use super::tree::tests::{put, scratch};
-    use super::tree::{self, NODES_MAX, Node, TREE_DEPTH};
     use super::value::{Dialect, Sheet};
     use crate::gfx::{Canvas, Fonts};
     use std::path::{Path, PathBuf};
@@ -213,7 +214,7 @@ template_menuitem {
     fn a_whole_theme_loads_and_lays_out() {
         let r = scratch("whole");
         files(&r);
-        let (root, w) = tree::load(&r, &super::theme_files(&r, "mine"));
+        let (root, w) = node::load(&r, &super::theme_files(&r, "mine"));
         assert!(w.is_empty(), "{w:?}");
         let mut m = Menu::build(&root, &entries(4)).unwrap();
         let env = env(&root, &r);
@@ -750,7 +751,7 @@ template_menuitem {
         let mut g = Rng(0x9e37_79b9_7f4a_7c15);
         for _ in 0..3000 {
             let text = random_text(&mut g);
-            let (root, _) = tree::parse_str(Path::new("/nowhere"), &text);
+            let (root, _) = node::parse_str(Path::new("/nowhere"), &text);
             exercise(&root, Path::new("/nowhere"), &mut g);
         }
         let r = scratch("fuzz");
@@ -767,7 +768,7 @@ template_menuitem {
                 }
                 put(&themes, f, &text);
             }
-            let (root, _) = tree::load(&themes, &files);
+            let (root, _) = node::load(&themes, &files);
             exercise(&root, &themes, &mut g);
         }
     }
@@ -1034,7 +1035,7 @@ template_menuitem {
         for _ in 0..2000 {
             let raw = random_text(&mut g);
             let text = sprinkled(&mut g, &raw);
-            let (mut root, mut w) = tree::parse_str_in(Path::new("/nowhere"), &text, true);
+            let (mut root, mut w) = node::parse_str_in(Path::new("/nowhere"), &text, true);
             super::native::resolve(&mut root, &overrides(&mut g), &mut w);
             check_vars(&root);
             let s = Sheet::of(&root, Dialect::Native);
@@ -1057,7 +1058,7 @@ template_menuitem {
                 text.push_str(["} ", "", "id = __menu__ } ", "} } "][g.below(4)]);
             }
             text.push_str(" } template_menuitem { panel { width = 30 height = 30 image { image = \"@entry\" } } }");
-            let (mut root, mut w) = tree::parse_str_in(Path::new("/nowhere"), &text, true);
+            let (mut root, mut w) = node::parse_str_in(Path::new("/nowhere"), &text, true);
             super::native::resolve(&mut root, &overrides(&mut g), &mut w);
             exercise_in(&root, Path::new("/nowhere"), &mut g, Dialect::Native);
         }
@@ -1197,7 +1198,7 @@ template_menuitem {
                  color = {a} }} text {{ id = w font = {b} color = {c} }} }} }} screen {{ panel {{ id = __hints__ space = {d} \
                  attach_bottom = {a} }} }}"
             );
-            let (root, _) = tree::parse_str_in(Path::new("/nowhere"), &text, true);
+            let (root, _) = node::parse_str_in(Path::new("/nowhere"), &text, true);
             crate::styled::tests::exercise_tree(&root, i);
         }
     }
@@ -1228,7 +1229,7 @@ template_menuitem {
             } else {
                 let raw = random_text(g);
                 let text = sprinkled(g, &raw);
-                let (mut root, mut w) = tree::parse_str_in(Path::new("/nowhere"), &text, true);
+                let (mut root, mut w) = node::parse_str_in(Path::new("/nowhere"), &text, true);
                 super::native::resolve(&mut root, &overrides(g), &mut w);
                 root
             };

@@ -11,7 +11,6 @@ use std::time::Duration;
 
 mod beep;
 mod bind;
-mod burg;
 mod dialogs;
 mod evdev;
 mod fb;
@@ -30,6 +29,7 @@ pub mod pad;
 mod pointer;
 mod styled;
 mod theme;
+mod tree;
 mod turn;
 mod typing;
 

@@ -2,9 +2,9 @@
 //! first, then `grub_widget_scroll`. Everything is in theme pixels (cells in text mode) and saturating.
 use super::draw::{TEXT_MAX, TextStyle, shown};
 use super::keys;
+use super::node::{Node, TREE_DEPTH};
 use super::pf2;
 use super::source::{self, Source};
-use super::tree::{Node, TREE_DEPTH};
 use super::value::{Axis, Bitmap, Dialect, Kind, Mode, Sheet, int, pick};
 use std::path::Path;
 
@@ -823,7 +823,7 @@ pub fn scroll_to(screen: &mut Node, env: &Env, path: &[usize]) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::burg::tree::parse_str;
+    use crate::tree::node::parse_str;
     use std::path::PathBuf;
 
     /// Images are 10 x 20 unless their file name starts with `wxh-`, as in `$$/24x8-left.png`; text is 8 px per
@@ -841,16 +841,16 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn fake_text(t: &str, font: &str) -> (u32, u32) {
-        let f = crate::burg::value::font(font);
+        let f = crate::tree::value::font(font);
         (t.chars().count() as u32 * if f.bold { 9 } else { 8 }, f.px)
     }
 
     /// `text` parsed in a new themes root that holds an empty file for each `$$/name` it names.
     pub(crate) fn setup(text: &str) -> (PathBuf, Node) {
-        let dir = crate::burg::tree::tests::scratch("layout");
+        let dir = crate::tree::node::tests::scratch("layout");
         for part in text.split("$$/").skip(1) {
             let name: String = part.chars().take_while(|c| !matches!(c, '"' | ':' | ',')).collect();
-            crate::burg::tree::tests::put(&dir, &name, "");
+            crate::tree::node::tests::put(&dir, &name, "");
         }
         let root = parse_str(&dir, text).0;
         (dir, root)
@@ -870,7 +870,7 @@ pub(crate) mod tests {
 
     /// Lays out the `screen` of `text`, read as a native tree, at `w` x `h`.
     fn native(text: &str, w: i32, h: i32) -> Node {
-        let dir = crate::burg::tree::tests::scratch("native-layout");
+        let dir = crate::tree::node::tests::scratch("native-layout");
         let root = parse_str(&dir, text).0;
         let mut screen = root.child("screen").cloned().unwrap_or_default();
         let env = Env { sheet: Sheet::of(&root, Dialect::Native), ..env(&root, &dir) };
@@ -1325,10 +1325,10 @@ pub(crate) mod tests {
             bottom - 80,
             cells.repeat(n)
         );
-        let dir = crate::burg::tree::tests::scratch("grid");
+        let dir = crate::tree::node::tests::scratch("grid");
         let root = parse_str(&dir, &text).0;
         let mut screen = root.child("screen").cloned().unwrap();
-        crate::burg::menu::select_path(&mut screen, &[0, sel]);
+        crate::tree::menu::select_path(&mut screen, &[0, sel]);
         let env = Env { sheet: Sheet::of(&root, Dialect::Native), ..env(&root, &dir) };
         layout(&mut screen, &env, 1920, 1080);
         assert!(!scroll_to(&mut screen, &env, &[0, sel]), "a grid scrolls itself");

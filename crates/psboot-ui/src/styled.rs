@@ -2,16 +2,16 @@
 //! the entry editor. Each is a sheet on the theme's background in the colours, fonts and paint of the tree that
 //! draws the boot menu (its `vars`, its `template_hint`), with rows where psboot's own look has them.
 use crate::bind::{self, Shown};
-use crate::burg::draw::Px;
-use crate::burg::paint::{self, Fill, Shadow};
-use crate::burg::prompt;
-use crate::burg::screen::Loaded;
-use crate::burg::tree::Node;
-use crate::burg::value::{Dialect, NativeFont, Rgba, native_color, native_font, number};
 use crate::gfx::{Canvas, Fonts, Rect};
 use crate::look::{self, Cache};
 use crate::osk::{self, Osk};
 use crate::theme::Theme;
+use crate::tree::draw::Px;
+use crate::tree::node::Node;
+use crate::tree::paint::{self, Fill, Shadow};
+use crate::tree::prompt;
+use crate::tree::screen::Loaded;
+use crate::tree::value::{Dialect, NativeFont, Rgba, native_color, native_font, number};
 use std::sync::{Arc, Mutex};
 
 /// How wide text to read is at most, and the sheet's top and bottom, at [`crate::gfx::LINES`].
@@ -659,7 +659,7 @@ pub(crate) mod tests {
     /// A theme's colours, background, font and sheet variables change these screens; a BURG theme has none of it.
     #[test]
     fn a_themes_variables_change_the_sheet_screens() {
-        let root = crate::burg::tree::tests::scratch("n8-vars");
+        let root = crate::tree::node::tests::scratch("n8-vars");
         let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
         let draw = |t: &Theme| {
             let (mut c, mut f, mut cache) = (Canvas::new(960, 540), Fonts::with(t.fonts.as_ref()), Cache::default());
@@ -731,7 +731,7 @@ pub(crate) mod tests {
     /// keys where it found them before. Caps Lock's mark is the prompt's `__caps__`.
     #[test]
     fn the_keyboard_and_caps_lock_are_the_prompts() {
-        let root = crate::burg::tree::tests::scratch("n11-keys");
+        let root = crate::tree::node::tests::scratch("n11-keys");
         std::fs::create_dir_all(root.join("pink")).unwrap();
         let toml = "[vars]\nkey_focus = \"#ff00ff\"\nprompt_caps = \"#00ff00\"\n";
         let mut f = Fonts::new();
@@ -855,7 +855,7 @@ pub(crate) mod tests {
     /// `[vars]` overrides every variable of the menu, the questions, the prompt and these screens.
     #[test]
     fn every_built_in_variable_is_a_themes_to_set() {
-        let text = crate::burg::native::builtin("theme.ui").unwrap();
+        let text = crate::tree::native::builtin("theme.ui").unwrap();
         let (mut names, mut blocks, mut inside) = (vec![], 0, false);
         for l in text.lines() {
             match l {

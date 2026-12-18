@@ -4,10 +4,10 @@
 use super::dialog::wrap;
 use super::draw::{Draw, Pics, TextStyle, px};
 use super::layout::{self, Direction, Rect as At};
+use super::node::Node;
 use super::screen::{Loaded, with_env};
 use super::source;
 use super::state::{self, HOVER, WARN};
-use super::tree::Node;
 use super::value::{Dialect, Kind, Sheet, set_parm};
 use crate::gfx::{Canvas, Fonts, Rect};
 use crate::look::Cache;
@@ -532,7 +532,7 @@ mod tests {
     }
 
     fn native(text: &str) -> Node {
-        super::super::tree::parse_str_in(Path::new("/themes"), text, true).0
+        super::super::node::parse_str_in(Path::new("/themes"), text, true).0
     }
 
     /// A bound text that wraps puts each row in a copy of itself under it, up to its `wrap` and [`ROWS_MAX`], the last
