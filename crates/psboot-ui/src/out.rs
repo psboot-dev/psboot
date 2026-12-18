@@ -791,6 +791,43 @@ fn caret(text: &str, at: usize, width: usize) -> String {
     format!("{before}\x1b[7m{}\x1b[0m{}", after.next().unwrap_or(' '), after.as_str())
 }
 
+impl Out {
+    /// A question or message as a native tree's card: `label` and `note` in it, a warning when `warn`, `keys` as its
+    /// answers (the one in place `default` picked) and its hints; false, with nothing drawn, without such a tree.
+    pub(crate) fn ask(
+        &mut self,
+        label: &str,
+        note: &str,
+        warn: bool,
+        keys: &[Shown],
+        default: Option<usize>,
+        cur: &Cursor,
+    ) -> bool {
+        let Some(p) = &mut self.pic else { return false };
+        let Some(b) = p.theme.menu_tree().cloned() else { return false };
+        let pad = p.cache.pad.as_ref();
+        let lines = crate::burg::ask::lines(keys, pad);
+        let a = crate::burg::ask::Asked {
+            title: label,
+            text: note,
+            warn,
+            choices: lines.clone(),
+            default,
+            hints: lines,
+            pad: pad.is_some(),
+            pointer: cur.shown.then_some((cur.x, cur.y)),
+        };
+        let Some(shown) = crate::burg::ask::draw(&mut p.c, &mut p.f, &mut p.cache, &p.theme, &b, &a) else {
+            return false;
+        };
+        p.keys = vec![];
+        p.layout = look::Layout::default();
+        (p.layout.hover, p.layout.hovered) = (shown.hover, shown.hovered);
+        self.fresh(cur);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -306,7 +306,7 @@ fn kept_px(px: &[u32], both: bool) -> Vec<u32> {
 }
 
 /// The layout's surroundings for theme `b`: its style sheet, its pictures' and texts' sizes.
-fn with_env<R>(f: &mut Fonts, images: &Images, b: &Loaded, go: impl FnOnce(&Env) -> R) -> R {
+pub(super) fn with_env<R>(f: &mut Fonts, images: &Images, b: &Loaded, go: impl FnOnce(&Env) -> R) -> R {
     let fonts = RefCell::new(f);
     let text_size = |t: &str, name: &str| {
         let mut f = fonts.borrow_mut();

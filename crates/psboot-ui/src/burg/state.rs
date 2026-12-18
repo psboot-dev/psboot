@@ -69,6 +69,8 @@ pub const FLAGS: &[&str] = &[
     "picked.rows",
     "secret",
     "answer",
+    "ask.warn",
+    "ask.text",
 ];
 
 /// psboot's values a `when` may compare as `name=value`, as it compares a variable.

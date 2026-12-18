@@ -295,3 +295,63 @@ places {
     height = "${icon_size}*0.36"
   }
 }
+
+# psboot's questions and messages: a card in the middle of the screen's background with the warning mark when the
+# question warns, the question and the text under it, and its answers as buttons, the default one last and picked.
+vars {
+  ask_card = "alpha(${bg_bottom}, 0.6)"
+  ask_stroke = "alpha(${text}, 0.14)"
+  ask_choice = "alpha(${text}, 0.1)"
+  ask_choice_hover = "alpha(${text}, 0.2)"
+  ask_pick = "#2f6fed"
+  ask_pick_text = "#ffffff"
+}
+
+ask {
+  panel {
+    attach_hcenter = 0 attach_vcenter = -30 width = 820 direction = top_to_bottom radius = 24 fill = "${ask_card}"
+    stroke = "${ask_stroke}" stroke_width = 1.5 shadow = "${tile_shadow}"
+    panel {
+      width = 100% margin_left = 44 margin_right = 36 margin_top = 44 margin_bottom = 36 direction = top_to_bottom
+      panel {
+        direction = left_to_right
+        panel {
+          when = ask.warn width = 80 height = 56
+          image { attach_left = 0 attach_top = 0 width = 56 height = 56 image = "@warning" }
+        }
+        panel {
+          direction = top_to_bottom
+          panel { width = 1 height = 6 }
+          text { bind = ask.title width = 720 width@warn = 640 wrap = 3 font = "${font} 600 28" color = "${text}" }
+          panel { when = ask.text width = 1 height = 14 }
+          text { bind = ask.text width = 720 width@warn = 640 wrap = 8 font = "${font} 400 22" color = "${dim}" }
+        }
+      }
+      panel {
+        id = __choices__ when = answer halign = right direction = top_to_bottom space = 14 margin_top = 40
+        panel { halign = right direction = left_to_right space = 14 }
+      }
+    }
+  }
+  panel { id = __hints__ attach_bottom = 36 attach_hcenter = 0 direction = left_to_right space = 44 }
+}
+
+
+# An answer: the pad's button for it, else its key, then what it does.
+template_choice {
+  panel {
+    parameters = "button=b.image:key=k.text:what=w.text"
+    height = 56 radius = full direction = left_to_right
+    fill = "${ask_choice}" fill@hover = "${ask_choice_hover}" fill@selected = "${ask_pick}"
+    panel {
+      margin_left = 20 margin_right = 26 valign = center direction = left_to_right space = 10
+      image { id = b when = pad valign = center height = 28 tint = "${text}" tint@selected = "${ask_pick_text}" }
+      text {
+        id = k when = "!pad" valign = center font = "${font} 600 18" color = "${dim}"
+        color@selected = "alpha(${ask_pick_text}, 0.75)"
+      }
+      text { id = w valign = center font = "${font} 600 20" color = "${text}" color@selected = "${ask_pick_text}" }
+    }
+  }
+}
+

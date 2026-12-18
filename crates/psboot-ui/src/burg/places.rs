@@ -31,6 +31,8 @@ pub const BINDS: &[(&str, Bound)] = &[
     ("bar.step", Bound::Text),
     ("bar.says", Bound::Text),
     ("bar.part", Bound::Part),
+    ("ask.title", Bound::Text),
+    ("ask.text", Bound::Text),
 ];
 
 /// What a bound name gives.

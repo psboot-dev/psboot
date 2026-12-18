@@ -40,6 +40,7 @@
 //! let keys = keys::bindings(&root);
 //! ```
 
+pub mod ask;
 pub mod cells;
 pub mod dialog;
 pub mod draw;
