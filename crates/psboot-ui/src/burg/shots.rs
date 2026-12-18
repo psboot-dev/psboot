@@ -1337,10 +1337,13 @@ fn the_shipped_themes_in_every_scene() {
 fn every_theme_toml_key_changes_the_built_in_look() {
     let root = super::tree::tests::scratch("keys");
     let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
-    let svg = |c: &str| {
-        format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"9\"><rect width=\"16\" height=\"9\" fill=\"{c}\"/></svg>"
-        )
+    let png = |rgb: [u8; 3]| {
+        let mut out = vec![];
+        let mut e = png::Encoder::new(&mut out, 16, 16);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().unwrap().write_image_data(&rgb.repeat(256)).unwrap();
+        out
     };
     let notes = ["Network: eth0 192.168.7.20".to_string()];
     let items = named_items(6);
@@ -1375,12 +1378,13 @@ fn every_theme_toml_key_changes_the_built_in_look() {
     let base = draw(&theme(0, "", &[]));
     assert!(base.px == draw(&shipped(None)).px, "an empty theme.toml");
     let otf = |name: &str| std::fs::read(fonts.join(name)).unwrap();
-    let cases: Vec<(&str, Vec<(&str, Vec<u8>)>)> = vec![
+    type Files<'a> = Vec<(&'a str, Vec<u8>)>;
+    let cases: Vec<(&str, Files)> = vec![
         ("[background]\ncolor = \"#203040\"", vec![]),
         ("[background]\ntop = \"#405060\"", vec![]),
         ("[background]\nbottom = \"#402010\"", vec![]),
         ("[background]\nvignette = 0.9", vec![]),
-        ("[background]\nimage = \"bg.svg\"", vec![("bg.svg", svg("#a03030").into_bytes())]),
+        ("[background]\nimage = \"bg.png\"", vec![("bg.png", png([0xa0, 0x30, 0x30]))]),
         ("[colors]\ntext = \"#ff8000\"", vec![]),
         ("[colors]\ndim = \"#00ff00\"", vec![]),
         ("[colors]\nselection = \"#ff0000\"", vec![]),
@@ -1394,7 +1398,7 @@ fn every_theme_toml_key_changes_the_built_in_look() {
             "[fonts]\nregular = \"r.otf\"\nbold = \"b.otf\"",
             vec![("r.otf", otf("Inter-Regular.otf")), ("b.otf", otf("Inter-Regular.otf"))],
         ),
-        ("", vec![("icons/ubuntu.svg", svg("#30a030").into_bytes())]),
+        ("", vec![("icons/ubuntu.png", png([0x30, 0xa0, 0x30]))]),
         ("[vars]\naccent = \"#ff00ff\"", vec![]),
     ];
     for (n, (toml, files)) in cases.iter().enumerate() {
@@ -1403,5 +1407,8 @@ fn every_theme_toml_key_changes_the_built_in_look() {
         let changed = (0..c.px.len()).filter(|&i| c.px[i] != base.px[i]).count();
         assert!(changed > 50, "{toml} {:?}: {changed} pixels changed", files.iter().map(|f| f.0).collect::<Vec<_>>());
     }
+    // A picture that does not read leaves the tree's background.
+    let bad = theme(99, "[background]\nimage = \"bad.png\"", &[("bad.png", b"not a picture".to_vec())]);
+    assert!(draw(&bad).px == base.px);
     let _ = std::fs::remove_dir_all(root);
 }

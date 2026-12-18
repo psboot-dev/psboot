@@ -191,27 +191,33 @@ fn background(w: usize, h: usize, t: &Theme) -> Arc<Canvas> {
         i.hash(&mut h);
         h.finish()
     });
-    // A theme's own tree paints the background; the built-in tree does unless theme.toml gives a picture.
-    let tree = t.burg.as_ref().or(t.tree.as_ref().filter(|_| t.image.is_none()));
-    let burg = tree.map(|b| {
+    let tree = t.burg.as_ref().or(t.tree.as_ref()).map(|b| {
         let mut h = DefaultHasher::new();
         (&b.themes_root, &b.name, b.root.child("vars").map(|v| &v.props)).hash(&mut h);
         h.finish()
     });
-    let image = burg.or(image);
+    let image = (image.is_some() || tree.is_some()).then(|| {
+        let mut h = DefaultHasher::new();
+        (image, tree).hash(&mut h);
+        h.finish()
+    });
     let of = (w, h, t.top, t.bottom, t.vignette.to_bits(), image);
     let mut last = LAST.lock().unwrap();
     if let Some((_, b)) = last.as_ref().filter(|l| l.0 == of) {
         return b.clone();
     }
-    let b = match tree {
-        Some(l) => l.background(w, h),
-        None => {
+    // A theme's own tree paints the background; the built-in tree does unless theme.toml gives a picture.
+    let cover = t.burg.is_none().then(|| t.image.as_deref().and_then(|i| icons::cover(i, w, h))).flatten();
+    let b = match (&t.burg, cover, &t.tree) {
+        (Some(l), _, _) | (None, None, Some(l)) => l.background(w, h),
+        (None, Some(s), _) => {
             let mut b = Canvas::new(w, h);
-            match t.image.as_deref().and_then(|i| icons::cover(i, w, h)) {
-                Some(s) => b.sprite(&s, 0, 0),
-                None => b.gradient(t.top, t.bottom, t.vignette),
-            }
+            b.sprite(&s, 0, 0);
+            b
+        }
+        (None, None, None) => {
+            let mut b = Canvas::new(w, h);
+            b.gradient(t.top, t.bottom, t.vignette);
             b
         }
     };
