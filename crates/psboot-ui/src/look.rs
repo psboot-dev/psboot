@@ -1080,7 +1080,7 @@ pub(crate) mod tests {
             Some(d) => {
                 let d = std::path::Path::new(&d);
                 let mut t = Theme::from_dir(&std::fs::read_to_string(d.join("theme.toml")).unwrap(), d);
-                t.tree = None;
+                (t.burg, t.tree) = (None, None);
                 t
             }
             None => Theme::default(),
