@@ -190,12 +190,36 @@ pub fn rounded(c: &mut Canvas, clip: Px, b: [f32; 4], r: f32, line: Option<f32>,
     // Away from the corners and edges a filled box covers its pixels wholly.
     let (ix0, ix1) = ((x + r.max(1.0)).ceil() as i64, (x + w - r.max(1.0)).floor() as i64);
     let (iy0, iy1) = ((y + r.max(1.0)).ceil() as i64, (y + h - r.max(1.0)).floor() as i64);
+    // A wholly covered pixel's channels, by what they were, as [`over`] makes them.
+    let whole_px: [[u32; 256]; 3] = [16, 8, 0].map(|sh| {
+        let s = ((color.rgb >> sh) & 0xff) as f32;
+        std::array::from_fn(|d| ((d as f32 + (s - d as f32) * a.min(1.0)).round() as u32) << sh)
+    });
+    // Between the corners, so are all but the outermost pixels.
+    let (jx0, jx1) = ((x + 1.0).ceil() as i64, (x + w - 1.0).floor() as i64);
+    let (jy0, jy1) = ((y + 1.0).ceil() as i64, (y + h - 1.0).floor() as i64);
+    // An edge `line` wide leaves the pixels further than that and the corners from every side alone.
+    let m = r.max(line.unwrap_or(0.0)) + 1.0;
+    let (ex0, ex1) = ((x + m).ceil() as i64, (x + w - m).floor() as i64 - 1);
+    let (ey0, ey1) = ((y + m).ceil() as i64, (y + h - m).floor() as i64 - 1);
     for py in seen.y0..seen.y1 {
         let row = py as usize * c.w;
+        let hollow = line.is_some() && (ey0..ey1).contains(&py) && ex0 < ex1;
         for px in seen.x0..seen.x1 {
-            let whole = line.is_none() && (ix0..ix1).contains(&px) && ((iy0..iy1).contains(&py));
-            let k = if whole { 1.0 } else { cover(x, y, w, h, r, line, px, py) };
-            over(c, row + px as usize, color.rgb, k * a);
+            if hollow && (ex0..ex1).contains(&px) {
+                continue;
+            }
+            let whole = line.is_none()
+                && (((ix0..ix1).contains(&px) && (jy0..jy1).contains(&py))
+                    || ((jx0..jx1).contains(&px) && (iy0..iy1).contains(&py)));
+            if whole {
+                let d = c.px[row + px as usize];
+                c.px[row + px as usize] = whole_px[0][(d >> 16 & 0xff) as usize]
+                    | whole_px[1][(d >> 8 & 0xff) as usize]
+                    | whole_px[2][(d & 0xff) as usize];
+                continue;
+            }
+            over(c, row + px as usize, color.rgb, cover(x, y, w, h, r, line, px, py) * a);
         }
     }
 }
