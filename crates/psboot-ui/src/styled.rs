@@ -704,6 +704,46 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Each `vars` block of the built-in theme.ui sits at its root and merges into its one `vars`, and theme.toml's
+    /// `[vars]` overrides every variable of the menu, the questions, the prompt and these screens.
+    #[test]
+    fn every_built_in_variable_is_a_themes_to_set() {
+        let text = crate::burg::native::builtin("theme.ui").unwrap();
+        let (mut names, mut blocks, mut inside) = (vec![], 0, false);
+        for l in text.lines() {
+            match l {
+                "vars {" => (inside, blocks) = (true, blocks + 1),
+                "}" => inside = false,
+                l if inside => names.extend(l.split_once(" = ").map(|p| p.0.trim())),
+                _ => {}
+            }
+        }
+        assert!(blocks == 4 && names.len() > 50, "{blocks} {}", names.len());
+        let over: Vec<(String, String)> =
+            names.iter().enumerate().map(|(i, n)| (n.to_string(), format!("#{:06x}", i + 1))).collect();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+        for (b, theme) in [(Loaded::builtin(&root, "", &over).unwrap(), "built-in"), {
+            let t = Theme::from_dir(
+                &std::iter::once("[vars]".to_string())
+                    .chain(over.iter().map(|(k, v)| format!("{k} = \"{v}\"")))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                &root.join("classic"),
+            );
+            (t.burg.unwrap(), "classic")
+        }] {
+            let vars: Vec<&Node> = b.root.children.iter().filter(|c| c.name == "vars").collect();
+            assert_eq!(vars.len(), 1, "{theme}");
+            for (k, v) in &over {
+                assert_eq!(vars[0].prop(k), Some(v.as_str()), "{theme}: {k}");
+            }
+            fn nested(n: &Node) -> bool {
+                n.children.iter().any(|c| c.name == "vars" || nested(c))
+            }
+            assert!(!b.root.children.iter().any(nested), "{theme}: a vars inside a node");
+        }
+    }
+
     /// The built-in tree with `over` for its variables: its style read and the three screens drawn at a few sizes,
     /// for the no-panic test.
     pub(crate) fn exercise(themes: &Path, over: &[(String, String)], pick: usize) {

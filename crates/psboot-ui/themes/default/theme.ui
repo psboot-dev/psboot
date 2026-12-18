@@ -448,6 +448,8 @@ template_key {
       image { id = b valign = center height = 22 tint = "${dim}" tint@focus = "${key_focus_text}" }
     }
   }
+}
+
 # psboot's command line, text pages and entry editor: one calm glass sheet on the background, its rows in the
 # theme's text, the line being typed in a field with the caret in the accent.
 vars {
