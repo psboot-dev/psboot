@@ -248,7 +248,7 @@ mod tests {
         let (root, w) = load(&r, Some(Path::new("mine/theme.ui")), &vars(&[("dim", "#111")]));
         assert!(w.is_empty(), "{w:?}");
         let v = root.child("vars").unwrap();
-        assert_eq!((v.prop("text"), v.prop("dim"), v.prop("icon_size")), (Some("#000"), Some("#111"), Some("150")));
+        assert_eq!((v.prop("text"), v.prop("dim"), v.prop("icon_size")), (Some("#000"), Some("#111"), Some("156")));
         assert_eq!(root.child("screen").unwrap().prop("c"), Some("#000"));
         // The built-in files cannot be left with `..`, nor reached as a theme's own directory.
         for bad in ["@default/../mine/part.ui", "@default/../../x", "@default/", "@default/none.ui"] {

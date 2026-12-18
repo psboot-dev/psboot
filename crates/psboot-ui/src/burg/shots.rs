@@ -230,8 +230,8 @@ fn the_native_paint_theme_draws_each_of_its_properties() {
     }
 }
 
-/// A selection move at 3840x2160 timed, today's menu drawn by the today test tree, by the built-in tree and by
-/// psboot's own look:
+/// A selection move at 3840x2160 timed: the menu drawn by the today test tree, by the built-in tree as the default
+/// theme and as `light`, by `classic`'s own tree and by psboot's own look:
 /// `cargo test --release -p psboot-ui -- --ignored a_4k_selection_move --nocapture`.
 #[test]
 #[ignore]
@@ -240,7 +240,14 @@ fn a_4k_selection_move_timed() {
     items[1].root = "SSD".into();
     let notes = ["Network: eth0: 192.168.7.20".to_string()];
     let mut f = Fonts::new();
-    for (name, t) in [("today", native("today")), ("built-in", built_in(None).0), ("own", Theme::default())] {
+    let themes = [
+        ("today", native("today")),
+        ("built-in", shipped(None)),
+        ("light", shipped(Some("light"))),
+        ("classic", shipped(Some("classic"))),
+        ("own", built_in(None).1),
+    ];
+    for (name, t) in themes {
         let (mut c, mut cache) = (Canvas::new(3840, 2160), Cache::default());
         let mut frame = |sel: usize| {
             look::frame(&mut c, &mut f, &mut cache, &t, "", &items, sel, Some(0.4), &notes, None, bind::COMMANDS);
@@ -1118,6 +1125,208 @@ fn classics_picked_tile_is_where_the_qemu_test_looks_for_it() {
             let (a, b) = (boxes[0], boxes[1]);
             let near = |p: usize, q: usize| p.abs_diff(q) <= 3;
             assert!(near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3) && a.4 == b.4, "{a:?} {b:?}");
+        }
+    }
+}
+
+/// Entries as systems name themselves: names, os-release ids and ANSI colours, the network boot warned of. `n` is
+/// 2, 6 or 14; three corner tools follow, Wi-Fi not connected.
+fn named_items(n: usize) -> Vec<Item> {
+    let entry = |title: &str, id: &str, color: Option<u32>, root: &str| Item {
+        title: title.into(),
+        root: root.into(),
+        look: Look { name: title.into(), ids: vec![id.into()], color, ..Default::default() },
+        edit: true,
+        ..Default::default()
+    };
+    let all = [
+        entry("Fedora Linux 43", "fedora", Some(0x3c6eb4), "Samsung 990 PRO"),
+        entry("Ubuntu 24.04.3 LTS", "ubuntu", Some(0xe95420), "Samsung 990 PRO"),
+        entry("Debian GNU/Linux 13", "debian", Some(0xc70036), "WD Blue SN580"),
+        entry("Windows 11", "windows", None, "WD Blue SN580"),
+        entry("Arch Linux", "arch", Some(0x1793d1), "USB drive"),
+        entry("openSUSE Tumbleweed", "opensuse-tumbleweed", Some(0x73ba25), "Samsung 990 PRO"),
+        entry("NixOS 25.11", "nixos", Some(0x7ebae4), "Crucial P3"),
+        entry("Linux Mint 22.2", "linuxmint", Some(0x6fb53b), "Crucial P3"),
+        entry("Pop!_OS 24.04", "pop", Some(0x48b9c7), "Crucial P3"),
+        entry("Fedora Silverblue 43", "fedora", Some(0x3c6eb4), "Samsung 990 PRO"),
+        entry("elementary OS 8", "elementary", Some(0x64baff), "USB drive"),
+        entry("Alpine Linux 3.22", "alpine", Some(0x0d597f), "USB drive"),
+        entry("macOS Sequoia", "macos", None, "Macintosh HD"),
+    ];
+    let net = Item {
+        warn: true,
+        look: Look::system("network", "Network", crate::accent::NETWORK),
+        ..entry("Network boot", "network", None, "tftp 192.168.7.1")
+    };
+    let mut v: Vec<Item> = match n {
+        2 => vec![all[0].clone(), all[3].clone()],
+        6 => all[..5].iter().cloned().chain([net]).collect(),
+        _ => all.iter().cloned().chain([net]).collect(),
+    };
+    for (t, id, state) in [("Wi-Fi", "wifi", "Not connected"), ("Bluetooth", "bluetooth", "On"), ("Power", "power", "")]
+    {
+        v.push(Item {
+            title: t.into(),
+            root: state.into(),
+            off: id == "wifi",
+            look: Look::system(id, t, crate::accent::DEVICE),
+            tool: true,
+            ..Default::default()
+        });
+    }
+    v
+}
+
+/// An Advanced submenu of five items.
+fn advanced() -> Vec<Item> {
+    let fedora = |title: &str| Item {
+        title: title.into(),
+        root: "Samsung 990 PRO".into(),
+        look: Look {
+            name: "Fedora Linux 43".into(),
+            ids: vec!["fedora".into()],
+            color: Some(0x3c6eb4),
+            ..Default::default()
+        },
+        edit: true,
+        ..Default::default()
+    };
+    let system = |title: &str, id: &str| Item {
+        title: title.into(),
+        look: Look::system(id, title, crate::accent::DEVICE),
+        ..Default::default()
+    };
+    vec![
+        fedora("Fedora Linux 43 (6.17.7)"),
+        fedora("Fedora Linux 43 (6.17.4)"),
+        system("Boot from a file", "folder"),
+        system("Firmware settings", "advanced"),
+        system("Restart", "refresh"),
+    ]
+}
+
+/// The default theme (`None`) or a theme of the repository's themes/, as psboot loads it.
+fn shipped(name: Option<&str>) -> Theme {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+    match name {
+        Some(n) => Theme::from_dir(&std::fs::read_to_string(root.join(n).join("theme.toml")).unwrap(), &root.join(n)),
+        None => {
+            let mut t = Theme::default();
+            t.tree = super::screen::Loaded::builtin(&root, "", &[]);
+            t
+        }
+    }
+}
+
+/// The boot menu of the default theme, `light` and `classic` in every scene the owner looks at, kept as
+/// `.n10-<theme>-<scene>-<w>x<h>`: every entry and tool on the screen, the tools at the top, the picked entry
+/// shown; a passphrase and a question drawn by psboot over it.
+#[test]
+fn the_shipped_themes_in_every_scene() {
+    use crate::menu::{Bar, BarAt};
+    let themes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+    let (_, w) = super::native::load(&themes, Some(Path::new("classic/theme.ui")), &[]);
+    assert!(w.is_empty(), "classic: {w:?}");
+    let pad = crate::pad::parse(
+        "id *\nsouth cross\neast circle\nnorth triangle\nwest square\nselect Create\nstart Options\n",
+    );
+    let notes = ["Network: eth0 192.168.7.20".to_string()];
+    let three: Vec<String> = ["Bluetooth: connected to Wireless Controller", "Network: eth0 192.168.7.20", "Typed: 3"]
+        .map(String::from)
+        .into();
+    let bar = BarAt {
+        bar: Bar { step: "Copying the system".into(), part: Some(0.4), detail: "1.2 of 2.9 GB".into() },
+        at: 0.4,
+    };
+    let moving = BarAt { bar: Bar { step: "Reading the image".into(), part: None, detail: String::new() }, at: 1.3 };
+    let gone = "Fedora Linux 43 on it and everything else it holds are gone, and nothing brings them back. ".repeat(3);
+    let question: Vec<Item> = [("Back", ""), ("Delete it", gone.trim_end())]
+        .map(|(title, root)| Item {
+            title: title.into(),
+            root: root.into(),
+            look: Look::system("disk", title, crate::accent::DEVICE),
+            ..Default::default()
+        })
+        .into();
+    let all = [(1920, 1080), (1280, 720), (3840, 2160), (3024, 1964)];
+    let two = [(1920, 1080), (1280, 720)];
+    let one = [(1920, 1080)];
+    let mut f = Fonts::new();
+    type Scene<'a> = (&'a str, Vec<Item>, &'a str, usize, Option<f32>, &'a [String], Option<&'a BarAt>, u8, bool);
+    // Name, items, title, picked, countdown, notes, bar, keys, pad.
+    let scenes: Vec<(Scene, &[(usize, usize)])> = vec![
+        (("main", named_items(6), "", 1, Some(0.4), &notes, None, bind::COMMANDS, false), &all),
+        (("two", named_items(2), "", 0, Some(0.7), &notes, None, bind::COMMANDS, false), &all),
+        (("many", named_items(14), "", 9, Some(0.4), &notes, None, bind::COMMANDS, false), &all),
+        (("warned", named_items(6), "", 5, Some(0.9), &[], None, bind::COMMANDS, false), &two),
+        (("notes", named_items(6), "", 0, None, &three, None, bind::COMMANDS, false), &one),
+        (("pad", named_items(6), "", 2, Some(0.4), &notes, None, bind::COMMANDS, true), &two),
+        (("submenu", advanced(), "Advanced", 0, None, &[], None, bind::BACK, true), &all),
+        (("bar", named_items(6), "Installing Fedora Linux 43", 1, None, &notes, Some(&bar), 0, false), &all),
+        (("moving", named_items(6), "Installing Fedora Linux 43", 1, None, &[], Some(&moving), 0, false), &one),
+        (("hover", named_items(6), "", 1, None, &notes, None, bind::COMMANDS, false), &two),
+        (
+            ("question", question, "Delete partition 5 of nvme0n1 for good?", 1, None, &[], None, bind::BACK, false),
+            &two,
+        ),
+    ];
+    for theme in [None, Some("light"), Some("classic")] {
+        let t = shipped(theme);
+        let name = theme.unwrap_or("default");
+        for ((scene, items, title, sel, left, notes, bar, keys, pad_on), sizes) in &scenes {
+            for &(w, h) in sizes.iter() {
+                let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
+                cache.seconds = left.map(|_| 4);
+                cache.pad = if *pad_on { pad.clone() } else { None };
+                let s = h as f32 / 1080.0;
+                let mut frame = |c: &mut Canvas, cache: &mut Cache| {
+                    look::frame(c, &mut f, cache, &t, title, items, *sel, *left, notes, *bar, *keys)
+                };
+                if *scene == "hover" {
+                    let l = frame(&mut c, &mut cache);
+                    let r = l.cells[3].unwrap();
+                    cache.pointer = Some((r.x + r.w / 2.0, r.y + r.h / 2.0));
+                }
+                let l = frame(&mut c, &mut cache);
+                keep(&c, &format!(".n10-{name}-{scene}-{w}x{h}"));
+                assert!(l.cells[*sel].is_some_and(|r| inside(&r, &c)), "{name} {scene} {w}x{h}");
+                assert!(l.cells.iter().flatten().all(|r| inside(r, &c)), "{name} {scene} {w}x{h}");
+                if items.last().is_some_and(|i| i.tool) {
+                    let tools = &l.cells[l.cells.len() - 3..];
+                    assert!(tools.iter().all(|r| r.is_some_and(|r| r.y < 120.0 * s)), "{name} {scene} {w}x{h}");
+                }
+                if *scene == "hover" {
+                    assert!(l.hovered.is_some());
+                }
+                if *scene == "main" && (w, h) == (1920, 1080) {
+                    let why = "Nothing checks what comes from tftp://192.168.7.1:\nanyone on this network can have put it \
+                               there.";
+                    let mut d = Canvas::new(w, h);
+                    d.px.copy_from_slice(&c.px);
+                    let hints = bind::CONFIRM.hints(0);
+                    look::prompt(
+                        &mut d,
+                        &mut f,
+                        &mut cache,
+                        &t,
+                        "psboot",
+                        "Boot Network boot?",
+                        None,
+                        why,
+                        None,
+                        &hints,
+                    );
+                    keep(&d, &format!(".n10-{name}-confirm-{w}x{h}"));
+                    let (osk, keys) = (crate::osk::Osk::default(), bind::LINE.screen.hints(0));
+                    cache.caps = true;
+                    let label = "Unlock Samsung 990 PRO";
+                    let typed = Some(("••••••••", 8));
+                    let note = "Fedora Linux 43 is encrypted.";
+                    look::prompt(&mut c, &mut f, &mut cache, &t, "psboot", label, typed, note, Some(&osk), &keys);
+                    keep(&c, &format!(".n10-{name}-passphrase-{w}x{h}"));
+                }
+            }
         }
     }
 }

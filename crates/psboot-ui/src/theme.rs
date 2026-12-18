@@ -49,16 +49,16 @@ impl Default for Theme {
     /// Dark grey like a Mac's Startup Manager: big icons in a row, a soft tile on the one picked.
     fn default() -> Theme {
         Theme {
-            top: 0x3a3f47,
-            bottom: 0x16181c,
-            vignette: 0.45,
+            top: 0x2c313a,
+            bottom: 0x0c0e11,
+            vignette: 0.35,
             image: None,
-            text: 0xf5f6f8,
-            dim: 0xa3a9b3,
+            text: 0xf3f5f8,
+            dim: 0x9aa3af,
             selection: 0xffffff,
-            selection_alpha: 0.14,
+            selection_alpha: 0.13,
             style: Selection::Tile,
-            icon: 150.0,
+            icon: 156.0,
             title: false,
             fonts: None,
             icons: vec![],
@@ -328,7 +328,18 @@ impl Theme {
     /// menu.
     pub fn burg(themes: &Path, name: &str) -> Option<Theme> {
         let b = Loaded::get(themes, name)?;
-        let mut t = Theme { icons: packs(""), vignette: 0.0, top: b.back, bottom: b.back, ..Theme::default() };
+        // psboot's screens over a BURG theme keep the colours of psboot's first built-in look.
+        let mut t = Theme {
+            icons: packs(""),
+            vignette: 0.0,
+            top: b.back,
+            bottom: b.back,
+            text: 0xf5f6f8,
+            dim: 0xa3a9b3,
+            selection_alpha: 0.14,
+            icon: 150.0,
+            ..Theme::default()
+        };
         if let Some(c) = b.text {
             let mix = |sh: u32| ((((c >> sh) & 0xff) * 13 + ((b.back >> sh) & 0xff) * 7) / 20) << sh;
             (t.text, t.dim, t.selection) = (c, mix(16) | mix(8) | mix(0), c);
@@ -445,7 +456,7 @@ mod tests {
             dir.join("icons/fedora.png").display()
         );
         let b = Theme::from_dir(&bad, &dir);
-        assert_eq!((b.icon, b.vignette, b.image), (150.0, 0.45, None));
+        assert_eq!((b.icon, b.vignette, b.image), (156.0, 0.35, None));
         assert_eq!(Theme::from_dir("[background]\nimage = \"icons/fedora.png\"\n", &dir).image.unwrap(), b"png");
         assert!(Theme::from_dir("[background]\nimage = \"icons/../icons/fedora.png\"\n", &dir).image.is_none());
         let ids = |v: &[&str]| v.iter().map(ToString::to_string).collect::<Vec<_>>();
@@ -454,7 +465,7 @@ mod tests {
         assert!(t.icon(&ids(&["arch"])).is_none());
         // A mark alone in the text's colour, or the one asked for.
         let mac = String::from_utf8(t.icon(&ids(&["macos"])).unwrap()).unwrap();
-        assert!(mac.contains(r##"fill="#f5f6f8""##) && !mac.contains("<circle"));
+        assert!(mac.contains(r##"fill="#f3f5f8""##) && !mac.contains("<circle"));
         assert!(String::from_utf8(t.icon_in(&ids(&["windows"]), 0xffffff).unwrap()).unwrap().contains("#ffffff"));
         // The file system's own icon, the theme's, the system's.
         let look =
@@ -486,7 +497,7 @@ mod tests {
         assert_eq!(t.text, 0x102030);
         let v = b.root.child("vars").unwrap();
         let got = ["text", "selection_style", "show_title", "mine", "dim"].map(|k| v.prop(k));
-        assert_eq!(got, [Some("#102030"), Some("ring"), Some("yes"), Some("x"), Some("#a3a9b3")]);
+        assert_eq!(got, [Some("#102030"), Some("ring"), Some("yes"), Some("x"), Some("#9aa3af")]);
         assert!(t.tree.is_none());
         // Without a tree file, or with a format not known, the built-in tree draws it with its keys.
         let plain = Theme::from_dir(toml, &dir("plain", &[]));
