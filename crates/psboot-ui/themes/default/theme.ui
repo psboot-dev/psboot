@@ -448,4 +448,25 @@ template_key {
       image { id = b valign = center height = 22 tint = "${dim}" tint@focus = "${key_focus_text}" }
     }
   }
+# psboot's command line, text pages and entry editor: one calm glass sheet on the background, its rows in the
+# theme's text, the line being typed in a field with the caret in the accent.
+vars {
+  sheet_fill = "linear(180, alpha(${text}, 0.07), alpha(${text}, 0.035))"
+  sheet_stroke = "alpha(${text}, 0.12)"
+  sheet_stroke_width = "1.5"
+  sheet_shadow = "${tile_shadow}"
+  sheet_radius = "24"
+  sheet_padding = "40"
+  sheet_title_font = "${font} 600 30"
+  sheet_head_font = "${font} 400 22"
+  sheet_text_font = "${font} 400 24"
+  sheet_line = "34"
+  sheet_field_font = "${font} 400 26"
+  sheet_field = "alpha(${text}, 0.06)"
+  sheet_field_stroke = "alpha(${text}, 0.14)"
+  sheet_focus = "alpha(${accent}, 0.8)"
+  sheet_caret = "${accent}"
+  sheet_rule = "alpha(${text}, 0.1)"
+  sheet_track = "alpha(${text}, 0.06)"
+  sheet_mark = "alpha(${text}, 0.3)"
 }

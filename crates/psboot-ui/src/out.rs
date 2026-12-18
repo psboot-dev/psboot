@@ -649,7 +649,7 @@ impl Out {
     /// `text` in rows as wide as the console's.
     pub(crate) fn rows(&mut self, text: &str) -> Vec<String> {
         match &mut self.pic {
-            Some(p) => look::rows(&p.c, &mut p.f, text),
+            Some(p) => crate::styled::rows(&p.c, &mut p.f, &p.theme, text),
             None => {
                 let w = size(&self.tty).1.saturating_sub(4).max(20);
                 let row = |l: &str| -> Vec<String> {
