@@ -1330,3 +1330,78 @@ fn the_shipped_themes_in_every_scene() {
         }
     }
 }
+
+/// Each released theme.toml key changes the boot menu that the built-in tree draws with it, and an empty theme.toml
+/// draws the default theme.
+#[test]
+fn every_theme_toml_key_changes_the_built_in_look() {
+    let root = super::tree::tests::scratch("keys");
+    let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
+    let svg = |c: &str| {
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"9\"><rect width=\"16\" height=\"9\" fill=\"{c}\"/></svg>"
+        )
+    };
+    let notes = ["Network: eth0 192.168.7.20".to_string()];
+    let items = named_items(6);
+    let draw = |t: &Theme| {
+        let mut c = Canvas::new(960, 540);
+        let mut f = Fonts::with(t.fonts.as_ref());
+        look::frame(
+            &mut c,
+            &mut f,
+            &mut Cache::default(),
+            t,
+            "psboot",
+            &items,
+            1,
+            Some(0.4),
+            &notes,
+            None,
+            bind::COMMANDS,
+        );
+        c
+    };
+    let theme = |n: usize, toml: &str, files: &[(&str, Vec<u8>)]| {
+        let dir = root.join(format!("t{n}"));
+        std::fs::create_dir_all(dir.join("icons")).unwrap();
+        for (f, b) in files {
+            std::fs::write(dir.join(f), b).unwrap();
+        }
+        let t = Theme::from_dir(toml, &dir);
+        assert!(t.tree.is_some() && t.burg.is_none(), "{toml}");
+        t
+    };
+    let base = draw(&theme(0, "", &[]));
+    assert!(base.px == draw(&shipped(None)).px, "an empty theme.toml");
+    let otf = |name: &str| std::fs::read(fonts.join(name)).unwrap();
+    let cases: Vec<(&str, Vec<(&str, Vec<u8>)>)> = vec![
+        ("[background]\ncolor = \"#203040\"", vec![]),
+        ("[background]\ntop = \"#405060\"", vec![]),
+        ("[background]\nbottom = \"#402010\"", vec![]),
+        ("[background]\nvignette = 0.9", vec![]),
+        ("[background]\nimage = \"bg.svg\"", vec![("bg.svg", svg("#a03030").into_bytes())]),
+        ("[colors]\ntext = \"#ff8000\"", vec![]),
+        ("[colors]\ndim = \"#00ff00\"", vec![]),
+        ("[colors]\nselection = \"#ff0000\"", vec![]),
+        ("[colors]\nselection_alpha = 0.6", vec![]),
+        ("[layout]\nselection = \"ring\"", vec![]),
+        ("[layout]\nselection = \"underline\"", vec![]),
+        ("[layout]\nicon = 100", vec![]),
+        ("[layout]\ntitle = true", vec![]),
+        ("[fonts]\nregular = \"r.otf\"", vec![("r.otf", otf("Inter-SemiBold.otf"))]),
+        (
+            "[fonts]\nregular = \"r.otf\"\nbold = \"b.otf\"",
+            vec![("r.otf", otf("Inter-Regular.otf")), ("b.otf", otf("Inter-Regular.otf"))],
+        ),
+        ("", vec![("icons/ubuntu.svg", svg("#30a030").into_bytes())]),
+        ("[vars]\naccent = \"#ff00ff\"", vec![]),
+    ];
+    for (n, (toml, files)) in cases.iter().enumerate() {
+        let c = draw(&theme(n + 1, toml, files));
+        keep(&c, &format!(".n10-key-{n}"));
+        let changed = (0..c.px.len()).filter(|&i| c.px[i] != base.px[i]).count();
+        assert!(changed > 50, "{toml} {:?}: {changed} pixels changed", files.iter().map(|f| f.0).collect::<Vec<_>>());
+    }
+    let _ = std::fs::remove_dir_all(root);
+}

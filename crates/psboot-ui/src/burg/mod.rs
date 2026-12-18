@@ -982,6 +982,7 @@ template_menuitem {
         let left = [None, Some(0.4), Some(f32::NAN), Some(-1.0), Some(f32::INFINITY)][g.below(5)];
         let (w, h) = [(1, 1), (64, 48), (320, 240), (200, 900)][g.below(4)];
         let (mut c, mut cache) = (Canvas::new(w, h), crate::look::Cache::default());
+        cache.pointer = (g.below(2) == 0).then(|| (g.below(400) as f32, g.below(1000) as f32));
         FONTS.with_borrow_mut(|f| {
             let title = words[g.below(words.len())];
             let (sel, keys) = (g.below(25), g.below(256) as u8);
@@ -1052,8 +1053,29 @@ template_menuitem {
             exercise_in(&root, &themes, &mut g, Dialect::Native);
         }
         // The built-in tree with any of theme.toml's variables, and drawn as the boot menu with any of psboot's data.
-        let keys =
-            ["bg_top", "text", "selection", "selection_alpha", "selection_style", "icon_size", "show_title", "font"];
+        let keys = [
+            "bg_top",
+            "bg_bottom",
+            "bg_vignette",
+            "text",
+            "dim",
+            "selection",
+            "selection_alpha",
+            "selection_style",
+            "icon_size",
+            "show_title",
+            "font",
+            "accent",
+            "tile_top",
+            "tile_bottom",
+            "tile_stroke",
+            "tile_shadow",
+            "hover",
+            "button",
+            "ring",
+            "ring_track",
+            "tool_pick",
+        ];
         for i in 0..150 {
             let over: Vec<(String, String)> = (0..g.below(10))
                 .map(|_| (keys[g.below(keys.len())].to_string(), NATIVE[g.below(NATIVE.len())].to_string()))
