@@ -928,6 +928,13 @@ template_menuitem {
         "image@",
         "@@",
         "id",
+        "ask",
+        "template_choice",
+        "__choices__",
+        "ask.title",
+        "ask.text",
+        "\"ask.warn|!ask.text|answer\"",
+        "width@warn",
     ];
 
     /// `text` with native words put in between its words.
@@ -1092,5 +1099,105 @@ template_menuitem {
         assert!(BUILT.with(|b| b.get()) > 500);
         assert!(GRIDS.with(|k| k.get()) > 100 && BARS.with(|k| k.get()) > 100);
         assert!(FRAMES.with(|k| k.get()) > 30);
+        // psboot's questions as cards of native trees.
+        exercise_ask(&themes, &mut g);
+        assert!(ASKED.with(|k| k.get()) > 100);
+    }
+
+    thread_local! {
+        /// How many questions a native tree drew as cards.
+        static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// psboot's questions drawn by native trees: random trees with `ask`, `template_choice` and `template_hint` of
+    /// any shape and the places of the answers and hints anywhere in `ask`, and the built-in tree with hostile
+    /// variables; titles and texts of any length and letters, any answers, defaults and pointers, at any size.
+    fn exercise_ask(themes: &Path, g: &mut Rng) {
+        use super::ask::{Asked, CHOICES_MAX, HINTS_MAX, draw};
+        let long = "é\n\t\u{202e}\0a ".repeat(3000);
+        let longer = "word ".repeat(5000);
+        let words = ["", "x", long.as_str(), longer.as_str(), "\n\n\n", "Boot Network boot?"];
+        let vars =
+            ["ask_card", "ask_stroke", "ask_choice", "ask_choice_hover", "ask_pick", "ask_pick_text", "text", "font"];
+        let buttons = ["", "cross", "a b", "../../x", "Create"];
+        let keys = ["Enter", "", "Esc", "Del"];
+        for i in 0..400 {
+            let mut root = if i % 2 == 0 {
+                let over: Vec<(String, String)> = (0..g.below(8))
+                    .map(|_| (vars[g.below(vars.len())].to_string(), NATIVE[g.below(NATIVE.len())].to_string()))
+                    .collect();
+                super::native::load(themes, None, &over).0
+            } else {
+                let raw = random_text(g);
+                let text = sprinkled(g, &raw);
+                let (mut root, mut w) = tree::parse_str_in(Path::new("/nowhere"), &text, true);
+                super::native::resolve(&mut root, &overrides(g), &mut w);
+                root
+            };
+            for name in ["ask", "template_choice", "template_hint"] {
+                if g.below(3) == 0 && !root.children.is_empty() {
+                    let mut t = root.children[g.below(root.children.len())].clone();
+                    t.name = name.into();
+                    root.children.push(t);
+                }
+            }
+            if let Some(a) = root.children.iter_mut().find(|c| c.name == "ask") {
+                for id in ["__choices__", "__hints__"] {
+                    if g.below(2) == 0 {
+                        continue;
+                    }
+                    let mut n = &mut *a;
+                    while !n.children.is_empty() && g.below(3) != 0 {
+                        let k = g.below(n.children.len());
+                        n = &mut n.children[k];
+                    }
+                    n.set("id", id);
+                }
+            }
+            let b = super::screen::Loaded {
+                name: "fuzz".into(),
+                themes_root: themes.to_path_buf(),
+                root,
+                keys: vec![],
+                text: None,
+                back: 0,
+                faces: Faces::default(),
+                dialect: Dialect::Native,
+            };
+            let lines = |n: usize, g: &mut Rng| -> Vec<(usize, String, &'static str, &'static str)> {
+                (0..n)
+                    .map(|i| {
+                        let what = ["", "boot", "a very long thing to do with it all ", "é"][g.below(4)];
+                        (i * g.below(3), buttons[g.below(buttons.len())].to_string(), keys[g.below(keys.len())], what)
+                    })
+                    .collect()
+            };
+            let choices = lines(g.below(20), g);
+            let hints = lines(g.below(20), g);
+            let pointers = [None, Some((10.0, 10.0)), Some((f32::NAN, f32::INFINITY)), Some((-5.0, 1e30))];
+            let a = Asked {
+                title: words[g.below(words.len())],
+                text: words[g.below(words.len())],
+                warn: g.below(2) == 0,
+                choices,
+                default: [None, Some(0), Some(1), Some(usize::MAX)][g.below(4)],
+                hints,
+                pad: g.below(2) == 0,
+                pointer: pointers[g.below(pointers.len())],
+            };
+            let (w, h) = [(1, 1), (64, 48), (320, 240), (200, 900)][g.below(4)];
+            let (mut c, mut cache) = (Canvas::new(w, h), crate::look::Cache::default());
+            let t = crate::theme::Theme::default();
+            FONTS.with_borrow_mut(|f| {
+                if let Some(shown) = draw(&mut c, f, &mut cache, &t, &b, &a) {
+                    ASKED.with(|k| k.set(k.get() + 1));
+                    assert!(cache.hints.len() <= CHOICES_MAX + HINTS_MAX);
+                    assert_eq!(shown.hover.len(), cache.hints.len());
+                    assert!(shown.hovered.is_none_or(|k| k < shown.hover.len()));
+                    let fine = |r: &crate::gfx::Rect| [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite() && *v >= 0.0);
+                    assert!(cache.hints.iter().all(|h| fine(&h.1)));
+                }
+            });
+        }
     }
 }
