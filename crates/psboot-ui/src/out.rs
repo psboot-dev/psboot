@@ -483,12 +483,13 @@ impl Out {
         self.pic.as_ref().and_then(|p| p.cache.hints.iter().find(at).map(|h| h.0))
     }
 
-    /// What a BURG theme binds to a key psboot leaves unbound; on the screen, Tab moves the focus as BURG's does.
+    /// What a theme binds to a key psboot leaves unbound; on a BURG theme's screen, Tab moves the focus as BURG's does.
     pub(crate) fn theme_key(&self, key: crate::burg::keys::KeyName) -> Option<crate::burg::keys::Action> {
         use crate::burg::keys::{Action, KeyName};
         let b = self.burg()?;
         let screen = self.pic.is_some();
-        b.key(key).cloned().or_else(|| (screen && key == KeyName::Tab).then_some(Action::NextAnchor))
+        let burg = b.dialect == crate::burg::value::Dialect::Burg;
+        b.key(key).cloned().or_else(|| (screen && burg && key == KeyName::Tab).then_some(Action::NextAnchor))
     }
 
     /// The node of a BURG theme's screen that has the focus instead of an item, for the next picture.
