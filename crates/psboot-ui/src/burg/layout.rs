@@ -1345,12 +1345,54 @@ pub(crate) mod tests {
         g.children[0].children.iter().map(|c| c.laid.visible.then(|| r(&c.laid))).collect()
     }
 
+    /// psboot's first look's rows, which a grid copies: cells 1.7 by 2.26 icons centred between `top` and
+    /// `bottom`, smaller when many; when even the smallest do not fit, the rows around `sel`.
+    fn own_rows(width: f32, icon: f32, n: usize, top: f32, bottom: f32, sel: usize) -> crate::look::Layout {
+        const CELL: (f32, f32) = (1.7, 2.26);
+        let room = (width * 0.92, (bottom - top).max(1.0));
+        let mut fit = (1.0, 1, 1, 1);
+        for k in [1.0, 0.85, 0.7, 0.6, 0.5] {
+            let (cw, ch) = (CELL.0 * icon * k, CELL.1 * icon * k);
+            let cols = ((room.0 / cw) as usize).clamp(1, n.max(1));
+            let rows = n.div_ceil(cols);
+            let shown = ((room.1 / ch) as usize).max(1).min(rows);
+            fit = (k, cols, rows, shown);
+            if shown == rows {
+                break;
+            }
+        }
+        let (k, cols, rows, shown) = fit;
+        let (cw, ch) = (CELL.0 * icon * k, CELL.1 * icon * k);
+        let first = (sel / cols).saturating_sub(shown.saturating_sub(1)).min(rows - shown);
+        let y0 = top + (room.1 - shown as f32 * ch) * 0.42;
+        let cells = (0..n)
+            .map(|i| {
+                let (r, col) = (i / cols, i % cols);
+                if r < first || r >= first + shown {
+                    return None;
+                }
+                let in_row = (n - r * cols).min(cols);
+                let x0 = (width - in_row as f32 * cw) / 2.0;
+                let gap = 0.06 * icon * k;
+                Some(crate::gfx::Rect {
+                    x: x0 + col as f32 * cw + gap,
+                    y: y0 + (r - first) as f32 * ch,
+                    w: cw - 2.0 * gap,
+                    h: ch,
+                })
+            })
+            .collect();
+        let mut l = crate::look::Layout::listed(cells, None, None, vec![]);
+        l.by_place();
+        l
+    }
+
     #[test]
     fn a_grid_places_its_cells_as_psboots_own_rows_and_steps_alike() {
         for bottom in [900, 700, 520, 300] {
             for n in (0..31).chain([80]) {
                 for sel in 0..n.max(1) {
-                    let own = crate::look::layout(1920.0, 150.0, n, 80.0, bottom as f32, sel);
+                    let own = own_rows(1920.0, 150.0, n, 80.0, bottom as f32, sel);
                     let g = cells(&grid(n, bottom, sel));
                     assert_eq!(g.len(), own.cells.len());
                     for (a, b) in g.iter().zip(&own.cells) {

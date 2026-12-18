@@ -138,7 +138,7 @@ fn a_message_in_the_test_theme() {
     keep(&c, ".burg-prompt");
     // The theme's background, not psboot's gradient: its corner is the picture's.
     let mut d = Canvas::new(1920, 1080);
-    look::frame(&mut d, &mut f, &mut Cache::default(), &Theme::default(), "", &[], 0, None, &[], None, 0);
+    Cache::default().background(&mut d, &Theme::default());
     assert!(c.px[0] != d.px[0]);
     // A menu to go back from has its title, in the theme's text colour.
     let items = items();
@@ -231,7 +231,7 @@ fn the_native_paint_theme_draws_each_of_its_properties() {
 }
 
 /// A selection move at 3840x2160 timed: the menu drawn by the today test tree, by the built-in tree as the default
-/// theme and as `light`, by `classic`'s own tree and by psboot's own look:
+/// theme and as `light`, and by `classic`'s own tree:
 /// `cargo test --release -p psboot-ui -- --ignored a_4k_selection_move --nocapture`.
 #[test]
 #[ignore]
@@ -245,7 +245,6 @@ fn a_4k_selection_move_timed() {
         ("built-in", shipped(None)),
         ("light", shipped(Some("light"))),
         ("classic", shipped(Some("classic"))),
-        ("own", built_in(None).1),
     ];
     for (name, t) in themes {
         let (mut c, mut cache) = (Canvas::new(3840, 2160), Cache::default());
@@ -261,69 +260,6 @@ fn a_4k_selection_move_timed() {
             best = best.min(one.elapsed());
         }
         eprintln!("{name}: {:?} a move, {best:?} at best", started.elapsed() / 20);
-    }
-}
-
-/// How many pixels of `a` and `b` inside `r` are within 6 levels of each other, of how many.
-fn alike(a: &Canvas, b: &Canvas, r: (usize, usize, usize, usize)) -> (usize, usize) {
-    let (mut near, mut all) = (0, 0);
-    for y in r.1..(r.1 + r.3).min(a.h) {
-        for x in r.0..(r.0 + r.2).min(a.w) {
-            let (p, q) = (a.px[y * a.w + x], b.px[y * a.w + x]);
-            let off = [0, 8, 16].iter().map(|&s| ((p >> s) & 0xff).abs_diff((q >> s) & 0xff)).max().unwrap();
-            near += usize::from(off <= 6);
-            all += 1;
-        }
-    }
-    (near, all)
-}
-
-/// Today's boot menu drawn by a native tree, beside psboot's own look drawing the same: the main menu with its
-/// tools, a note, a warned entry and the countdown; a submenu with its title; the installer bar.
-#[test]
-fn todays_menu_from_a_native_tree() {
-    use crate::menu::{Bar, BarAt};
-    let t = native("today");
-    let mut items = items();
-    items[1].root = "SSD".into();
-    items[6].off = true;
-    let notes = ["Network: eth0: 192.168.7.20".to_string()];
-    let bar = BarAt { bar: Bar { step: "Copying".into(), part: Some(0.4), detail: "1.2 of 2.9 GB".into() }, at: 0.4 };
-    let mut f = Fonts::new();
-    // Its name, its title, the countdown left, the notes, the bar and the keys hinted.
-    type Scene<'a> = (&'a str, &'a str, Option<f32>, &'a [String], Option<&'a BarAt>, u8);
-    let scenes: [Scene; 3] = [
-        ("main", "", Some(0.4), &notes, None, bind::COMMANDS),
-        ("submenu", "Advanced", None, &[], None, bind::BACK),
-        ("bar", "Installing", None, &[], Some(&bar), 0),
-    ];
-    for (w, h, size) in [(1920, 1080, "1080"), (1280, 720, "720"), (3840, 2160, "2160")] {
-        for (scene, title, left, notes, bar, keys) in scenes {
-            let draw = |c: &mut Canvas, f: &mut Fonts, t: &Theme| {
-                look::frame(c, f, &mut Cache::default(), t, title, &items, 1, left, notes, bar, keys)
-            };
-            let mut c = Canvas::new(w, h);
-            let tree = draw(&mut c, &mut f, &t);
-            let mut d = Canvas::new(w, h);
-            let own = draw(&mut d, &mut f, &Theme::default());
-            let name = if scene == "main" { size.to_string() } else { format!("{scene}-{size}") };
-            keep(&c, &format!(".n5-today-tree-{name}"));
-            keep(&d, &format!(".n5-today-own-{name}"));
-            // The entries and the tools are where psboot's own look has them, give or take a pixel or two.
-            let k = h as f32 / 1080.0;
-            for (a, b) in tree.cells.iter().zip(&own.cells) {
-                let (a, b) = (a.unwrap(), b.unwrap());
-                let d = [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].map(f32::abs);
-                assert!(d.iter().all(|&d| d <= 2.0 * k.max(1.0)), "{scene} {w}x{h}: {a:?} {b:?}");
-            }
-            let (near, all) = alike(&c, &d, (0, 0, w, h));
-            eprintln!("today {scene} at {w}x{h}: {near} of {all} pixels within 6 of psboot's own look");
-            assert!(near * 100 >= all * 97, "{scene} {w}x{h}: {near} of {all}");
-            // In the picked cell too.
-            let r = own.cells[1].unwrap();
-            let (near, all) = alike(&c, &d, (r.x as usize, r.y as usize, r.w as usize, r.h as usize));
-            assert!(near * 100 >= all * 90, "{scene} {w}x{h}: {near} of {all} in the picked cell");
-        }
     }
 }
 
@@ -920,211 +856,47 @@ fn a_dialog_with_only_its_edit_is_used_with_psboots_label_above_it() {
     assert!(lit(&c, 64, 140));
 }
 
-/// The default theme's and `light`'s keys before the built-in look changed, for comparing psboot's own look with
-/// the tree that draws it now as `classic`.
-const OLD_DEFAULT: &str = "[background]\ntop = \"#3a3f47\"\nbottom = \"#16181c\"\nvignette = 0.45\n[colors]\n\
-                           text = \"#f5f6f8\"\ndim = \"#a3a9b3\"\nselection = \"#ffffff\"\nselection_alpha = 0.14\n\
-                           [layout]\nicon = 150\n";
-const OLD_LIGHT: &str = "[background]\ntop = \"#f4f5f7\"\nbottom = \"#d9dce2\"\nvignette = 0.25\n[colors]\n\
-                         text = \"#1d1f23\"\ndim = \"#5f6670\"\nselection = \"#2f6fed\"\nselection_alpha = 0.9\n\
-                         [layout]\nselection = \"ring\"\nicon = 150\n";
-
-/// `classic`, or classic's tree with the old default's keys (`None`) or old `light`'s, drawn by its tree; and the
-/// same drawn by psboot's own look.
-fn built_in(name: Option<&str>) -> (Theme, Theme) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes/classic");
-    let toml = match name {
-        Some("classic") => std::fs::read_to_string(dir.join("theme.toml")).unwrap(),
-        Some("light") => OLD_LIGHT.into(),
-        _ => OLD_DEFAULT.into(),
-    };
-    let (tree, mut own) = (Theme::from_dir(&toml, &dir), Theme::from_dir(&toml, &dir));
-    assert!(tree.burg.is_some() && tree.tree.is_none());
-    (own.burg, own.tree) = (None, None);
-    (tree, own)
-}
-
-/// The boot menu's scenes for [`classics_tree_draws_psboots_own_look`]: a name, the title, the items, the
-/// picked one, the countdown left, the notes, the bar, the keys hinted and whether a pad is there.
-struct Scene {
-    name: &'static str,
-    title: &'static str,
-    items: Vec<Item>,
-    sel: usize,
-    left: Option<f32>,
-    notes: Vec<String>,
-    bar: Option<crate::menu::BarAt>,
-    keys: u8,
-    pad: bool,
-}
-
-fn scenes() -> Vec<Scene> {
-    use crate::menu::{Bar, BarAt};
-    let tools: Vec<Item> = items()[6..].to_vec();
-    let entries = |n: usize| -> Vec<Item> { many()[..n].iter().cloned().chain(tools.iter().cloned()).collect() };
-    let mut six = items();
-    six[6].off = true;
-    let note = vec!["Network: eth0: 192.168.7.20".to_string()];
-    let notes: Vec<String> = ["Bluetooth: connected to Wireless Controller", "Network: eth0: 192.168.7.20", "Typed: 3"]
-        .map(String::from)
-        .into();
-    let install: Vec<Item> = [("Cancel", "Stop the install", "warning"), ("Log", "What it said so far", "file")]
-        .map(|(title, root, icon)| Item {
-            title: title.into(),
-            root: root.into(),
-            look: Look::system(icon, title, crate::accent::DEVICE),
-            ..Default::default()
-        })
-        .into();
-    let bar =
-        |part, at| BarAt { bar: Bar { step: "Copying the image".into(), part, detail: "1.2 of 2.9 GB".into() }, at };
-    let gone = "Fedora Linux 43 on it and everything else it holds are gone, and nothing brings them back. ".repeat(3);
-    let question: Vec<Item> = [("Back", ""), ("Delete it", gone.trim_end())]
-        .map(|(title, root)| Item {
-            title: title.into(),
-            root: root.into(),
-            look: Look::system("disk", title, crate::accent::DEVICE),
-            ..Default::default()
-        })
-        .into();
-    let scene = |name, title, items: Vec<Item>, sel, left, notes: &[String], bar, keys, pad| Scene {
-        name,
-        title,
-        items,
-        sel,
-        left,
-        notes: notes.to_vec(),
-        bar,
-        keys,
-        pad,
-    };
-    vec![
-        scene("main", "psboot", six.clone(), 1, Some(0.4), &note, None, bind::COMMANDS, false),
-        scene("two", "psboot", entries(2), 0, Some(0.7), &[], None, bind::COMMANDS, false),
-        scene("fourteen", "psboot", entries(14), 9, None, &notes[..2], None, bind::COMMANDS, false),
-        scene("warned", "psboot", six.clone(), 5, Some(0.9), &[], None, bind::COMMANDS, false),
-        scene("notes", "psboot", six.clone(), 0, None, &notes, None, bind::COMMANDS, false),
-        scene("pad", "psboot", six.clone(), 2, Some(0.4), &note, None, bind::COMMANDS, true),
-        scene("submenu", "Advanced", many()[..6].to_vec(), 2, None, &[], None, bind::BACK, false),
-        scene("notools", "psboot", many()[..6].to_vec(), 3, Some(0.2), &note, None, bind::COMMANDS, false),
-        scene(
-            "bar",
-            "Installing Fedora on SSD",
-            install.clone(),
-            0,
-            None,
-            &notes,
-            Some(bar(Some(0.4), 0.4)),
-            bind::BACK,
-            false,
-        ),
-        scene("moving", "Installing Fedora on SSD", install, 1, None, &[], Some(bar(None, 1.3)), bind::BACK, false),
-        scene("question", "Delete partition 5 of nvme0n1 for good?", question, 1, None, &[], None, bind::BACK, false),
-    ]
-}
-
-/// The boot menu drawn by `classic`'s tree beside psboot's own look, with classic's keys and with the old default's
-/// and old `light`'s, at three sizes, in each of [`scenes`]: the items where psboot's own look has them, and
-/// nearly all pixels alike.
-#[test]
-fn classics_tree_draws_psboots_own_look() {
-    let pad = crate::pad::parse("id *\nsouth cross\neast circle\nnorth triangle\nwest square\n").unwrap();
-    let mut f = Fonts::new();
-    let mut worst = 100.0f64;
-    for theme in [None, Some("light"), Some("classic")] {
-        let (tree, own) = built_in(theme);
-        for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160)] {
-            for s in scenes() {
-                let draw = |c: &mut Canvas, f: &mut Fonts, t: &Theme| {
-                    let mut cache = Cache::default();
-                    cache.pad = s.pad.then(|| pad.clone());
-                    let l = look::frame(
-                        c,
-                        f,
-                        &mut cache,
-                        t,
-                        s.title,
-                        &s.items,
-                        s.sel,
-                        s.left,
-                        &s.notes,
-                        s.bar.as_ref(),
-                        s.keys,
-                    );
-                    (l, cache.hints)
-                };
-                let (mut c, mut d) = (Canvas::new(w, h), Canvas::new(w, h));
-                let (a, ha) = draw(&mut c, &mut f, &tree);
-                let (b, hb) = draw(&mut d, &mut f, &own);
-                let name = format!("{}-{}-{w}x{h}", theme.unwrap_or("default"), s.name);
-                keep(&c, &format!(".n6-{name}-tree"));
-                keep(&d, &format!(".n6-{name}-own"));
-                let k = (h as f32 / 1080.0).max(1.0);
-                for (i, (p, q)) in a.cells.iter().zip(&b.cells).enumerate() {
-                    match (p, q) {
-                        (Some(p), Some(q)) => {
-                            let off = [p.x - q.x, p.y - q.y, p.w - q.w, p.h - q.h].map(f32::abs);
-                            assert!(off.iter().all(|&d| d <= 3.0 * k), "{name}: item {i}: {p:?} {q:?}");
-                        }
-                        (p, q) => assert_eq!(p.is_some(), q.is_some(), "{name}: item {i}"),
-                    }
-                }
-                assert_eq!(ha.iter().map(|h| h.0).collect::<Vec<_>>(), hb.iter().map(|h| h.0).collect::<Vec<_>>());
-                let (near, all) = alike(&c, &d, (0, 0, w, h));
-                let part = near as f64 * 100.0 / all as f64;
-                worst = worst.min(part);
-                eprintln!("n6 {name}: {part:.2}% of pixels within 6 of psboot's own look");
-            }
-        }
-    }
-    eprintln!("n6 worst: {worst:.2}%");
-    assert!(worst >= 97.0, "{worst:.2}%");
-}
-
 /// The QEMU test with `classic` (psboot-test's `click_next`) looks for the pixels of exactly classic's selection
 /// colour, `#2f6fed`, and clicks beside their box at its middle height, to the side with more room: that has to
-/// be another entry, whether psboot's own look or classic's own tree draws the menu.
+/// be another entry. The box is the picked entry's tile and start button: the cell's width, from its top down to
+/// under the button.
 #[test]
 fn classics_picked_tile_is_where_the_qemu_test_looks_for_it() {
-    let (tree, own) = built_in(Some("classic"));
-    assert_eq!(tree.selection, 0x2f6fed);
+    let t = shipped(Some("classic"));
+    assert_eq!(t.selection, 0x2f6fed);
     let mut f = Fonts::new();
     let notes = ["Network: eth0: 10.0.2.15".to_string()];
     for (w, h) in [(640, 480), (1024, 768), (1280, 800), (1920, 1080)] {
         for sel in [0, 1, 4] {
-            let mut boxes = vec![];
-            for t in [&tree, &own] {
-                let mut c = Canvas::new(w, h);
-                let l = look::frame(
-                    &mut c,
-                    &mut f,
-                    &mut Cache::default(),
-                    t,
-                    "psboot",
-                    &items(),
-                    sel,
-                    Some(0.8),
-                    &notes,
-                    None,
-                    bind::COMMANDS,
-                );
-                let at: Vec<(usize, usize)> =
-                    (0..c.px.len()).filter(|&i| c.px[i] == 0x2f6fed).map(|i| (i % w, i / w)).collect();
-                let (x0, x1) = (at.iter().map(|p| p.0).min().unwrap(), at.iter().map(|p| p.0).max().unwrap());
-                let (y0, y1) = (at.iter().map(|p| p.1).min().unwrap(), at.iter().map(|p| p.1).max().unwrap());
-                let cell = l.cells[sel].unwrap();
-                // Every such pixel is the picked entry's: its tile and its start button.
-                assert!(at.iter().all(|&(x, y)| cell.contains(x as f32 + 0.5, y as f32 + 0.5)), "{w}x{h} {sel}");
-                assert!((x1 - x0) as f32 >= cell.w * 0.9, "{w}x{h} {sel}: the whole tile");
-                let step = (x1 - x0) / 2 + 10;
-                let x = if (x0 + x1) / 2 < w / 2 { x1 + step } else { x0 - step };
-                let hit = l.hit(x as f32, ((y0 + y1) / 2) as f32);
-                assert!(hit.is_some_and(|i| i != sel && !items()[i].tool), "{w}x{h} {sel}: {hit:?}");
-                boxes.push((x0, y0, x1, y1, hit));
-            }
-            let (a, b) = (boxes[0], boxes[1]);
-            let near = |p: usize, q: usize| p.abs_diff(q) <= 3;
-            assert!(near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3) && a.4 == b.4, "{a:?} {b:?}");
+            let mut c = Canvas::new(w, h);
+            let l = look::frame(
+                &mut c,
+                &mut f,
+                &mut Cache::default(),
+                &t,
+                "psboot",
+                &items(),
+                sel,
+                Some(0.8),
+                &notes,
+                None,
+                bind::COMMANDS,
+            );
+            let at: Vec<(usize, usize)> =
+                (0..c.px.len()).filter(|&i| c.px[i] == 0x2f6fed).map(|i| (i % w, i / w)).collect();
+            let (x0, x1) = (at.iter().map(|p| p.0).min().unwrap(), at.iter().map(|p| p.0).max().unwrap());
+            let (y0, y1) = (at.iter().map(|p| p.1).min().unwrap(), at.iter().map(|p| p.1).max().unwrap());
+            let cell = l.cells[sel].unwrap();
+            // Every such pixel is the picked entry's: its tile and its start button.
+            assert!(at.iter().all(|&(x, y)| cell.contains(x as f32 + 0.5, y as f32 + 0.5)), "{w}x{h} {sel}");
+            let near = |p: usize, q: f32| (p as f32 - q).abs() <= 3.0;
+            let bottom = cell.y + cell.h * 2.16 / 2.26;
+            assert!(near(x0, cell.x) && near(x1, cell.x + cell.w - 1.0), "{w}x{h} {sel}: {x0} {x1} {cell:?}");
+            assert!(near(y0, cell.y) && near(y1, bottom), "{w}x{h} {sel}: {y0} {y1} {cell:?}");
+            let step = (x1 - x0) / 2 + 10;
+            let x = if (x0 + x1) / 2 < w / 2 { x1 + step } else { x0 - step };
+            let hit = l.hit(x as f32, ((y0 + y1) / 2) as f32);
+            assert!(hit.is_some_and(|i| i != sel && !items()[i].tool), "{w}x{h} {sel}: {hit:?}");
         }
     }
 }

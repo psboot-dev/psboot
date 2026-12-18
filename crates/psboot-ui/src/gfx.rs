@@ -141,21 +141,6 @@ impl Canvas {
         }
     }
 
-    /// Part of a ring round (cx, cy) of radius `r` and `line` px, from the top clockwise, `part` of the way round.
-    pub fn arc(&mut self, cx: f32, cy: f32, r: f32, line: f32, part: f32, color: u32, alpha: f32) {
-        let o = r + line;
-        for py in (cy - o).floor() as i64..(cy + o).ceil() as i64 {
-            for px in (cx - o).floor() as i64..(cx + o).ceil() as i64 {
-                let (dx, dy) = (px as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
-                let turn = (dx.atan2(-dy) / std::f32::consts::TAU).rem_euclid(1.0);
-                if turn <= part {
-                    let d = ((dx * dx + dy * dy).sqrt() - r).abs() - line / 2.0;
-                    self.blend(px, py, color, (0.5 - d).clamp(0.0, 1.0) * alpha);
-                }
-            }
-        }
-    }
-
     /// A gradient from `top` to `bottom`, darker towards the corners by `vignette`.
     pub fn gradient(&mut self, top: u32, bottom: u32, vignette: f32) {
         let (w, h) = (self.w as f32, self.h as f32);

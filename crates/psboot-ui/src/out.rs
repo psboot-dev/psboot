@@ -405,10 +405,9 @@ impl Out {
 
     /// The countdown's ring alone with `left` of it, between the seconds; false: no picture has one.
     pub(crate) fn ring(&mut self, left: f32, cur: &Cursor) -> bool {
-        self.part(cur, |p| match (&p.layout.ring, &p.layout.burg) {
-            (Some(ring), _) => Some(look::ring(&mut p.c, &p.theme, ring, left)),
-            (None, Some(cd)) => crate::burg::screen::tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, cd, left),
-            (None, None) => None,
+        self.part(cur, |p| {
+            let cd = p.layout.burg.as_ref()?;
+            crate::burg::screen::tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, cd, left)
         })
     }
 
