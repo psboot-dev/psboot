@@ -24,10 +24,11 @@ pub struct Theme {
     /// Regular and bold, TTF or OTF.
     pub fonts: Option<(Vec<u8>, Vec<u8>)>,
     icons: Vec<PathBuf>,
-    /// A BURG theme: it draws the boot menu, and its background and colours are the other screens'.
-    pub burg: Option<Arc<Loaded>>,
-    /// The built-in tree with this theme's variables, which draws the boot menu when `burg` does not.
-    pub(crate) tree: Option<Arc<Loaded>>,
+    /// The theme's own tree, BURG or native: it draws the boot menu. A BURG theme's background and colours are the
+    /// other screens'.
+    pub own: Option<Arc<Loaded>>,
+    /// The built-in tree with this theme's variables, which draws the boot menu when `own` does not.
+    pub(crate) builtin: Option<Arc<Loaded>>,
 }
 
 impl Default for Theme {
@@ -44,8 +45,8 @@ impl Default for Theme {
             selection_alpha: 0.13,
             fonts: None,
             icons: vec![],
-            burg: None,
-            tree: None,
+            own: None,
+            builtin: None,
         }
     }
 }
@@ -254,7 +255,7 @@ impl Theme {
     /// The one the command line or /etc/psboot/theme names, else the built-in one.
     pub fn load() -> Theme {
         let themes = Path::new("/").join(SHARE).join("themes");
-        let plain = || Theme { icons: packs(""), tree: Loaded::builtin(&themes, "", &[]), ..Theme::default() };
+        let plain = || Theme { icons: packs(""), builtin: Loaded::builtin(&themes, "", &[]), ..Theme::default() };
         let Some(want) = wanted() else { return plain() };
         let dir = themes.join(&want);
         match fs::read_to_string(dir.join("theme.toml")) {
@@ -290,11 +291,11 @@ impl Theme {
         t.selection_alpha = num("colors.selection_alpha").unwrap_or(t.selection_alpha).clamp(0.0, 1.0);
         t.fonts = file("fonts.regular").map(|r| (r.clone(), file("fonts.bold").unwrap_or(r)));
         t.icons = [dir.join("icons")].into_iter().chain(packs(get("icons.packs").unwrap_or_default())).collect();
-        t.burg = native(&k, dir);
-        if t.burg.is_none()
+        t.own = native(&k, dir);
+        if t.own.is_none()
             && let Some((themes, name)) = dir.parent().zip(dir.file_name().and_then(|n| n.to_str()))
         {
-            t.tree = Loaded::builtin(themes, name, &vars(&k, dir));
+            t.builtin = Loaded::builtin(themes, name, &vars(&k, dir));
         }
         t
     }
@@ -318,13 +319,13 @@ impl Theme {
             let mix = |sh: u32| ((((c >> sh) & 0xff) * 13 + ((b.back >> sh) & 0xff) * 7) / 20) << sh;
             (t.text, t.dim, t.selection) = (c, mix(16) | mix(8) | mix(0), c);
         }
-        t.burg = Some(b);
+        t.own = Some(b);
         Some(t)
     }
 
     /// The tree that draws the boot menu: a BURG or native theme's own, else the built-in one.
     pub(crate) fn menu_tree(&self) -> Option<&Arc<Loaded>> {
-        self.burg.as_ref().or(self.tree.as_ref())
+        self.own.as_ref().or(self.builtin.as_ref())
     }
 
     /// The first icon for one of `ids`, an SVG before a PNG; psboot's own that are a mark alone in its text colour.
@@ -424,7 +425,8 @@ mod tests {
         fs::write(dir.join("icons/fedora.png"), b"png").unwrap();
         let t = Theme::from_dir(k, &dir);
         assert_eq!((t.top, t.bottom, t.vignette), (0x102030, Theme::default().bottom, 0.2));
-        let var = |t: &Theme, k: &str| t.tree.as_ref().unwrap().root.child("vars").unwrap().prop(k).map(String::from);
+        let var =
+            |t: &Theme, k: &str| t.builtin.as_ref().unwrap().root.child("vars").unwrap().prop(k).map(String::from);
         let layout = |t: &Theme| ["selection_style", "icon_size", "show_title"].map(|k| var(t, k));
         assert_eq!(layout(&t), ["ring", "128", "yes"].map(|v| Some(v.into())));
         let bad = format!(
@@ -468,29 +470,29 @@ mod tests {
         let toml = "[colors]\ntext = \"#102030\"\n[layout]\nselection = \"ring\"\ntitle = true\n[vars]\nmine = \"x\"\n";
         let d = dir("tree", &[("theme.ui", tree)]);
         let t = Theme::from_dir(toml, &d);
-        let b = t.burg.as_ref().expect("a tree");
+        let b = t.own.as_ref().expect("a tree");
         assert_eq!(b.dialect, crate::tree::value::Dialect::Native);
         assert_eq!(t.text, 0x102030);
         let v = b.root.child("vars").unwrap();
         let got = ["text", "selection_style", "show_title", "mine", "dim"].map(|k| v.prop(k));
         assert_eq!(got, [Some("#102030"), Some("ring"), Some("yes"), Some("x"), Some("#9aa3af")]);
-        assert!(t.tree.is_none());
+        assert!(t.builtin.is_none());
         // Without a tree file, or with a format not known, the built-in tree draws it with its keys.
         let plain = Theme::from_dir(toml, &dir("plain", &[]));
-        assert!(plain.burg.is_none());
-        let v = plain.tree.as_ref().expect("the built-in tree").root.child("vars").unwrap();
+        assert!(plain.own.is_none());
+        let v = plain.builtin.as_ref().expect("the built-in tree").root.child("vars").unwrap();
         assert_eq!(["text", "selection_style", "show_title", "mine"].map(|k| v.prop(k)), got[..4]);
-        assert!(Theme::from_dir("[theme]\nformat = 2\n", &d).burg.is_none());
-        assert!(Theme::from_dir("[theme]\nformat = 1\n", &d).burg.is_some());
+        assert!(Theme::from_dir("[theme]\nformat = 2\n", &d).own.is_none());
+        assert!(Theme::from_dir("[theme]\nformat = 1\n", &d).own.is_some());
         let named = dir("named", &[("menu.ui", tree), ("theme.ui", "screen { }")]);
-        assert!(Theme::from_dir("[theme]\ntree = \"menu.ui\"\n", &named).burg.is_some());
-        assert!(Theme::from_dir("", &named).burg.is_none());
+        assert!(Theme::from_dir("[theme]\ntree = \"menu.ui\"\n", &named).own.is_some());
+        assert!(Theme::from_dir("", &named).own.is_none());
         for bad in ["none.ui", "../tree/theme.ui/x", "/etc/hostname", "."] {
-            assert!(Theme::from_dir(&format!("[theme]\ntree = \"{bad}\"\n"), &named).burg.is_none(), "{bad}");
+            assert!(Theme::from_dir(&format!("[theme]\ntree = \"{bad}\"\n"), &named).own.is_none(), "{bad}");
         }
         // A BURG theme's directory with a theme.ui stays BURG's.
         dir("burgish", &[("theme", tree), ("theme.ui", "screen { }")]);
-        assert_eq!(Theme::burg(&root, "burgish").unwrap().burg.unwrap().dialect, crate::tree::value::Dialect::Burg);
+        assert_eq!(Theme::burg(&root, "burgish").unwrap().own.unwrap().dialect, crate::tree::value::Dialect::Burg);
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -558,7 +560,7 @@ mod tests {
             }
             text.push_str(&format!("[vars]\nlong = \"{}\"\n", "${c}".repeat(i * 20)));
             let t = Theme::from_dir(&text, &d);
-            if let Some(v) = t.burg.as_ref().and_then(|b| b.root.child("vars")) {
+            if let Some(v) = t.own.as_ref().and_then(|b| b.root.child("vars")) {
                 assert!(v.props.len() <= crate::tree::native::VARS_MAX);
                 assert!(v.props.iter().all(|p| p.1.len() <= crate::tree::native::VALUE_MAX));
             }

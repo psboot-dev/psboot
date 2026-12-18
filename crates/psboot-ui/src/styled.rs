@@ -539,7 +539,7 @@ pub(crate) mod tests {
             }
             None => {
                 let mut t = Theme::default();
-                t.tree = Loaded::builtin(&root, "", &[]);
+                t.builtin = Loaded::builtin(&root, "", &[]);
                 t
             }
         }
@@ -548,7 +548,7 @@ pub(crate) mod tests {
     /// psboot's own look of the same theme, which the sheet keeps the rows of.
     fn own(name: Option<&str>) -> Theme {
         let mut t = shipped(name);
-        (t.burg, t.tree) = (None, None);
+        (t.own, t.builtin) = (None, None);
         t
     }
 
@@ -767,7 +767,7 @@ pub(crate) mod tests {
                     Some("pink") => Theme::from_dir(toml, &root.join("pink")),
                     n => own(n),
                 };
-                (plain.burg, plain.tree) = (None, None);
+                (plain.own, plain.builtin) = (None, None);
                 let mut was = Canvas::new(w, h);
                 let old = look::console(
                     &mut was,
@@ -877,7 +877,7 @@ pub(crate) mod tests {
                     .join("\n"),
                 &root.join("classic"),
             );
-            (t.burg.unwrap(), "classic")
+            (t.own.unwrap(), "classic")
         }] {
             let vars: Vec<&Node> = b.root.children.iter().filter(|c| c.name == "vars").collect();
             assert_eq!(vars.len(), 1, "{theme}");
@@ -895,7 +895,7 @@ pub(crate) mod tests {
     /// for the no-panic test.
     pub(crate) fn exercise(themes: &Path, over: &[(String, String)], pick: usize) {
         let mut t = Theme::default();
-        t.tree = Loaded::builtin(themes, "", over);
+        t.builtin = Loaded::builtin(themes, "", over);
         let Some(st) = Style::of(&t) else { return };
         draw_all(&t, &st, pick);
     }

@@ -133,7 +133,7 @@ pub(crate) fn resolve(
         let side = b.w().min(b.h()) as usize;
         let who = item.map(|(i, (_, it))| (i, &it.look.name, &it.title));
         let k = key((format!("{src:?}"), who, b.w(), b.h(), tint, grey));
-        let made = match cache.burg.pictures.kept(k) {
+        let made = match cache.images.pictures.kept(k) {
             Some(m) => m,
             None => {
                 let mut sp = match (src, item.map(|i| i.1.1)) {
@@ -150,7 +150,7 @@ pub(crate) fn resolve(
                 if let Some(sp) = sp.as_mut().filter(|_| grey) {
                     icons::grey(sp);
                 }
-                cache.burg.pictures.keep(k, sp)
+                cache.images.pictures.keep(k, sp)
             }
         };
         if let Some(sp) = made {

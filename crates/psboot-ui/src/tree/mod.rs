@@ -500,10 +500,10 @@ template_menuitem {
             FONTS.with_borrow_mut(|f| {
                 let mut own = vec![];
                 super::source::resolve(f, &mut cache, &t, &m.screen, env.sheet, 1.0, &items, &mut own);
-                cache.burg.own = own;
+                cache.images.own = own;
                 let faces = Faces::default();
                 let mut dr = Draw {
-                    p: Pics { c: &mut c, images: &mut cache.burg, s: 1.0, faces: None },
+                    p: Pics { c: &mut c, images: &mut cache.images, s: 1.0, faces: None },
                     f,
                     faces: &faces,
                     sheet: env.sheet,
@@ -634,8 +634,8 @@ template_menuitem {
         FONTS.with_borrow_mut(|f| {
             let mut own = vec![];
             super::source::resolve(f, &mut cache, &t, &m.screen, sheet, 0.02, &shown, &mut own);
-            cache.burg.own = own;
-            let p = Pics { c: &mut c, images: &mut cache.burg, s: 0.02, faces: None };
+            cache.images.own = own;
+            let p = Pics { c: &mut c, images: &mut cache.images, s: 0.02, faces: None };
             let mut d = Draw { p, f, faces: &faces, sheet, themes_root: dir, done: 0.5 };
             d.tree(&m.screen, &mut vec![], &[], true);
         });
@@ -651,7 +651,7 @@ template_menuitem {
             let Some(n) = m.screen.at(&p) else { return };
             BARS.with(|k| k.set(k.get() + 1));
             FONTS.with_borrow_mut(|f| {
-                let p = Pics { c: &mut c, images: &mut cache.burg, s: 1.0, faces: None };
+                let p = Pics { c: &mut c, images: &mut cache.images, s: 1.0, faces: None };
                 let mut d = Draw { p, f, faces: &faces, sheet, themes_root: dir, done: 0.5 };
                 d.tree(n, &mut vec![], &[], true);
             });
@@ -989,7 +989,7 @@ template_menuitem {
     fn built_in_frame(themes: &Path, over: &[(String, String)], g: &mut Rng) {
         use crate::menu::{Bar, BarAt, Item};
         let mut t = crate::theme::Theme::default();
-        t.tree = super::screen::Loaded::builtin(themes, "", over);
+        t.builtin = super::screen::Loaded::builtin(themes, "", over);
         let words = ["", "SSD", &"a long root of many words ".repeat(40), "é\n\tx"];
         let items: Vec<Item> = (0..g.below(20))
             .map(|i| Item {
@@ -1016,10 +1016,10 @@ template_menuitem {
             if l.drawn.is_some() {
                 FRAMES.with(|k| k.set(k.get() + 1));
             }
-            if let Some(cd) = &l.burg {
+            if let Some(cd) = &l.countdown {
                 let _ = super::screen::tick(&mut c, f, &mut cache, &t, cd, 0.1);
             }
-            if let (Some(bd), Some(b)) = (&l.burg_bar, bar) {
+            if let (Some(bd), Some(b)) = (&l.tree_bar, bar) {
                 let _ = super::screen::bar_tick(&mut c, f, &mut cache, &t, bd, b);
             }
         });

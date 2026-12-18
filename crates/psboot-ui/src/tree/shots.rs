@@ -67,7 +67,7 @@ fn the_test_theme_draws_the_boot_menu() {
     let t = theme();
     assert_eq!(t.vignette, 0.0);
     // Its fonts: one by its family, BURG's graphics font by name; none for a family not there.
-    let faces = &t.burg.as_ref().unwrap().faces;
+    let faces = &t.own.as_ref().unwrap().faces;
     assert_eq!(faces.find("Blocky Bold 26").map(|f| f.name.as_str()), Some("Blocky Regular 21"));
     assert_eq!(faces.find(super::pf2::DEFAULT).map(|f| f.name.as_str()), Some("Unifont Regular 16"));
     assert!(faces.find("Sans Bold 20").is_none());
@@ -79,7 +79,7 @@ fn the_test_theme_draws_the_boot_menu() {
         // The countdown drawn again alone is the frame's own; with less left, only its place changes.
         let was = c.px.clone();
         let mut f = Fonts::new();
-        let cd = first.burg.as_ref().expect("a countdown");
+        let cd = first.countdown.as_ref().expect("a countdown");
         let a = super::screen::tick(&mut c, &mut f, &mut cache, &t, cd, 0.6).unwrap();
         assert!(c.px == was);
         super::screen::tick(&mut c, &mut f, &mut cache, &t, cd, 0.2).unwrap();
@@ -104,7 +104,7 @@ fn the_test_theme_draws_the_boot_menu() {
         let last = draw(&mut c, &mut cache, &t, 8, None);
         keep(&c, &format!(".burg-{name}-last"));
         assert!(last.cells[8].is_some() && last.cells[0].is_none());
-        assert!(last.burg.is_none());
+        assert!(last.countdown.is_none());
         cells.push((first.cells.clone(), last.cells.clone()));
     }
     // At 2160 lines everything is twice as large and twice as far.
@@ -154,7 +154,7 @@ fn a_message_in_the_test_theme() {
 fn the_native_test_theme_draws_the_boot_menu() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native/themes/row");
     let t = Theme::from_dir(&std::fs::read_to_string(dir.join("theme.toml")).unwrap(), &dir);
-    let b = t.burg.as_ref().expect("the native test theme makes a boot menu");
+    let b = t.own.as_ref().expect("the native test theme makes a boot menu");
     assert_eq!(b.dialect, super::value::Dialect::Native);
     let vars = b.root.child("vars").unwrap();
     assert_eq!(
@@ -168,7 +168,7 @@ fn the_native_test_theme_draws_the_boot_menu() {
         keep(&c, &format!(".native-{name}"));
         // The theme's own background colour, from its [vars].
         assert_eq!(c.px[w * (h - 2) + 1], 0x1b1f26);
-        assert!(l.burg.is_some());
+        assert!(l.countdown.is_some());
         cells.push(l.cells.clone());
     }
     // Nine items of 170 x 200 pixels and 24 apart, 1722 pixels, centred in the menu's 1766.
@@ -196,7 +196,7 @@ fn native(name: &str) -> Theme {
 #[test]
 fn the_native_paint_theme_draws_each_of_its_properties() {
     let t = native("paint");
-    assert!(t.burg.is_some(), "the paint test theme makes a boot menu");
+    assert!(t.own.is_some(), "the paint test theme makes a boot menu");
     for (w, h, name) in [(1920, 1080, "1080"), (1280, 720, "720"), (3840, 2160, "2160")] {
         let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
         let started = std::time::Instant::now();
@@ -270,7 +270,7 @@ fn the_native_places_theme_holds_psboots_parts() {
     use super::state::{FOCUS, HOVER};
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native/themes/places");
     let t = Theme::from_dir(&std::fs::read_to_string(dir.join("theme.toml")).unwrap(), &dir);
-    assert!(t.burg.is_some());
+    assert!(t.own.is_some());
     let mut items = items();
     for it in items.iter_mut().filter(|it| it.tool) {
         it.root = if it.title == "Wi-Fi" { "Not connected".into() } else { String::new() };
@@ -312,7 +312,7 @@ fn the_native_places_theme_holds_psboots_parts() {
         assert!(cache.hints.iter().all(|(_, r)| r.y > h as f32 * 0.9 && r.x > 0.0 && r.x + r.w < w as f32));
         // The countdown in the picked item only.
         assert!(m.timeout.as_ref().is_some_and(|p| p.starts_with(&m.items[1].path)));
-        assert!(l.burg.is_some());
+        assert!(l.countdown.is_some());
         cells.push(l.cells.clone());
 
         // A submenu: its title shown; no countdown.
@@ -322,11 +322,11 @@ fn the_native_places_theme_holds_psboots_parts() {
         let m = &l.drawn.as_ref().unwrap().menu;
         let title = m.screen.find_id("__title__").and_then(|p| m.screen.at(&p)).unwrap();
         assert!(!title.run.dropped && title.prop("text") == Some("Advanced"));
-        assert!(l.burg.is_none());
+        assert!(l.countdown.is_none());
 
         // The focus on the theme's button, reached by its anchors; the pointer over Bluetooth.
         let at = m.screen.find_id("power").unwrap();
-        cache.burg_focus = Some(at.clone());
+        cache.focus = Some(at.clone());
         cache.pointer = tools[1].map(|r| (r.x + 4.0, r.y + 4.0));
         let l = look::frame(&mut c, &mut f, &mut cache, &t, "psboot", &items, 2, None, &notes, None, 6);
         keep(&c, &format!(".n4-focus-{name}"));
@@ -363,7 +363,7 @@ fn a_grid_and_its_countdown_drawn_again_alone() {
         keep(&c, &format!(".n5-grid-{name}"));
         let shown: Vec<usize> = (0..14).filter(|&i| l.cells[i].is_some()).collect();
         assert!(shown.contains(&12) && !shown.contains(&0), "{shown:?}");
-        let cd = l.burg.as_ref().expect("a countdown in the picked item");
+        let cd = l.countdown.as_ref().expect("a countdown in the picked item");
         let n = cd.menu.screen.at(&cd.path).unwrap();
         let s = h as f32 / 1080.0;
         assert!(n.laid.shrink > 0.0 && n.laid.shrink < 1.0);
@@ -402,7 +402,7 @@ fn a_native_installer_bar_drawn_again_alone() {
             let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
             let l = frame(&mut c, &mut f, &mut cache, a);
             assert!(l.bar.is_none(), "psboot's own bar is not drawn over a native tree");
-            let bd = l.burg_bar.as_ref().expect("the bar in its place");
+            let bd = l.tree_bar.as_ref().expect("the bar in its place");
             let before = c.px.clone();
             assert!(super::screen::bar_tick(&mut c, &mut f, &mut cache, &t, bd, b).is_some());
             assert!(c.px != before, "{i}: the bar changed");
@@ -413,7 +413,7 @@ fn a_native_installer_bar_drawn_again_alone() {
             keep(&whole, &format!(".n5-bar{i}-{name}"));
             // A bar that stops moving or starts is a whole frame again.
             let other = bar(if a.bar.part.is_some() { None } else { Some(0.5) }, 0.5, "x");
-            let bd = l.burg_bar.as_ref().unwrap();
+            let bd = l.tree_bar.as_ref().unwrap();
             assert!(super::screen::bar_tick(&mut c, &mut f, &mut cache, &t, bd, &other).is_none());
         }
     }
@@ -663,7 +663,7 @@ fn make_the_test_themes_pictures() {
 fn the_test_themes_keys() {
     use super::keys::{Action, KeyName};
     let t = theme();
-    let b = t.burg.as_ref().unwrap();
+    let b = t.own.as_ref().unwrap();
     assert_eq!(b.key(KeyName::F(9)), Some(&Action::Off));
     assert_eq!(b.key(KeyName::F(10)), Some(&Action::Restart));
     assert_eq!(b.key(KeyName::Char('n')), Some(&Action::NextClass(None)));
@@ -688,7 +688,7 @@ fn dialogs_in_the_test_theme() {
     use super::screen::{Shown, dialog};
     use crate::osk::Osk;
     let t = theme();
-    let b = t.burg.as_ref().unwrap();
+    let b = t.own.as_ref().unwrap();
     let (mut c, mut f, mut cache) = (Canvas::new(1920, 1080), Fonts::new(), Cache::default());
     draw(&mut c, &mut cache, &t, 1, None);
     let mut show =
@@ -760,7 +760,7 @@ fn a_popup_and_the_focus_in_the_test_theme() {
     use super::keys::Action;
     use super::screen::Stop;
     let t = theme();
-    let b = t.burg.as_ref().unwrap();
+    let b = t.own.as_ref().unwrap();
     let (mut c, mut f, mut cache) = (Canvas::new(1920, 1080), Fonts::new(), Cache::default());
     let menu = draw(&mut c, &mut cache, &t, 1, None);
     let picked = menu.cells[1].unwrap();
@@ -784,12 +784,12 @@ fn a_popup_and_the_focus_in_the_test_theme() {
     assert!(matches!(drawn.step(Some(&off), 1, true, false), Some(Stop::Item(_))));
     assert!(matches!(drawn.step(Some(&restart), 1, true, true), Some(Stop::Item(_))));
     assert!(matches!(drawn.step(Some(&help), 1, false, true), Some(Stop::Item(_))));
-    cache.burg_focus = Some(restart);
+    cache.focus = Some(restart);
     let focused = draw(&mut c, &mut cache, &t, 1, None);
     keep(&c, ".r2c-focus");
     // The focus on a button: the picked item no longer looks picked.
     let was = cells_px(&c, focused.cells[1].unwrap());
-    cache.burg_focus = None;
+    cache.focus = None;
     draw(&mut c, &mut cache, &t, 1, None);
     assert!(cells_px(&c, focused.cells[1].unwrap()) != was);
 }
@@ -985,7 +985,7 @@ fn shipped(name: Option<&str>) -> Theme {
         Some(n) => Theme::from_dir(&std::fs::read_to_string(root.join(n).join("theme.toml")).unwrap(), &root.join(n)),
         None => {
             let mut t = Theme::default();
-            t.tree = super::screen::Loaded::builtin(&root, "", &[]);
+            t.builtin = super::screen::Loaded::builtin(&root, "", &[]);
             t
         }
     }
@@ -1154,7 +1154,7 @@ fn every_theme_toml_key_changes_the_built_in_look() {
             std::fs::write(dir.join(f), b).unwrap();
         }
         let t = Theme::from_dir(toml, &dir);
-        assert!(t.tree.is_some() && t.burg.is_none(), "{toml}");
+        assert!(t.builtin.is_some() && t.own.is_none(), "{toml}");
         t
     };
     let base = draw(&theme(0, "", &[]));

@@ -380,7 +380,7 @@ fn drawn(
     let pad = cache.pad.clone();
     let mut slots =
         Slots { title, label, note, before, after, secret, caps: cache.caps, osk: osk.is_some(), pad: pad.is_some() };
-    let laid = with_env(f, &cache.burg, b, |env| {
+    let laid = with_env(f, &cache.images, b, |env| {
         let laid = build(b, dialog, env, &slots, osk, asked, pad.as_ref(), size);
         // What is typed is cut to the room the field has, by the font of the text before the caret.
         let Some(p) = laid.screen.find_id("__field__") else { return laid };
@@ -408,12 +408,12 @@ fn drawn(
     });
 
     cache.background(c, t);
-    let mut own = std::mem::take(&mut cache.burg.own);
+    let mut own = std::mem::take(&mut cache.images.own);
     own.clear();
     source::resolve(f, cache, t, &laid.screen, sheet, s, &[], &mut own);
-    cache.burg.own = own;
+    cache.images.own = own;
     let mut d = Draw {
-        p: Pics { c: &mut *c, images: &mut cache.burg, s, faces: Some(&b.faces) },
+        p: Pics { c: &mut *c, images: &mut cache.images, s, faces: Some(&b.faces) },
         f,
         faces: &b.faces,
         sheet,
@@ -457,13 +457,13 @@ fn alone(
         tell(b, w);
     }
     let size = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
-    with_env(f, &cache.burg, b, |env| layout(&mut screen, env, size.0, size.1));
-    let mut own = std::mem::take(&mut cache.burg.own);
+    with_env(f, &cache.images, b, |env| layout(&mut screen, env, size.0, size.1));
+    let mut own = std::mem::take(&mut cache.images.own);
     own.clear();
     source::resolve(f, cache, t, &screen, sheet, s, &[], &mut own);
-    cache.burg.own = own;
+    cache.images.own = own;
     let mut d = Draw {
-        p: Pics { c: &mut *c, images: &mut cache.burg, s, faces: Some(&b.faces) },
+        p: Pics { c: &mut *c, images: &mut cache.images, s, faces: Some(&b.faces) },
         f,
         faces: &b.faces,
         sheet,
@@ -586,7 +586,7 @@ pub(crate) mod tests {
             }
             None => {
                 let mut t = Theme::default();
-                t.tree = Loaded::builtin(&root, "", &[]);
+                t.builtin = Loaded::builtin(&root, "", &[]);
                 t
             }
         }
@@ -777,7 +777,7 @@ pub(crate) mod tests {
         super::super::node::tests::put(&root, "spy/theme.ui", &ui);
         super::super::node::tests::put(&root, "spy/theme.toml", "[vars]\nsecret = \"x\"\n");
         let spy = Theme::from_dir("[vars]\nsecret = \"x\"\n", &root.join("spy"));
-        assert!(spy.burg.is_some(), "the spy theme loads");
+        assert!(spy.own.is_some(), "the spy theme loads");
         let mut f = Fonts::new();
         for t in [spy, shipped(None), shipped(Some("classic"))] {
             for osk in [None, Some(Osk { row: 1, col: 2, shift: false })] {

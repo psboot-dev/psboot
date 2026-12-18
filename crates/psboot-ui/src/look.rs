@@ -35,8 +35,8 @@ pub struct Layout {
     pub bar: Option<BarPlace>,
     /// The entries are a list: Up and Down pick the one before or after.
     list: bool,
-    /// A BURG theme's countdown, to draw again alone.
-    pub(crate) burg: Option<crate::tree::screen::Countdown>,
+    /// A theme tree's countdown, to draw again alone.
+    pub(crate) countdown: Option<crate::tree::screen::Countdown>,
     /// A BURG theme's buttons, for a click.
     pub(crate) buttons: Vec<(Rect, crate::tree::keys::Action)>,
     /// A BURG theme's tree as drawn, for the focus to move in.
@@ -45,7 +45,7 @@ pub struct Layout {
     pub(crate) hover: Vec<Rect>,
     pub(crate) hovered: Option<usize>,
     /// A native tree's installer bar, to draw again alone.
-    pub(crate) burg_bar: Option<crate::tree::screen::BarDrawn>,
+    pub(crate) tree_bar: Option<crate::tree::screen::BarDrawn>,
 }
 
 /// A bar's place: its top, and the picture under it.
@@ -60,10 +60,10 @@ impl Layout {
     pub(crate) fn listed(
         cells: Vec<Option<Rect>>,
         bar: Option<BarPlace>,
-        burg: Option<crate::tree::screen::Countdown>,
+        countdown: Option<crate::tree::screen::Countdown>,
         buttons: Vec<(Rect, crate::tree::keys::Action)>,
     ) -> Layout {
-        Layout { cells, list: true, bar, burg, buttons, ..Default::default() }
+        Layout { cells, list: true, bar, countdown, buttons, ..Default::default() }
     }
 
     /// Up and Down go by the boxes' places, as in psboot's own rows.
@@ -116,12 +116,12 @@ pub struct Cache {
     pub hints: Vec<(usize, Rect)>,
     /// The mark on what is not to be trusted, and its size.
     warning: Option<(usize, Option<Sprite>)>,
-    /// A BURG theme's pictures, and its list's scroll for so many entries.
-    pub(crate) burg: crate::tree::draw::Images,
-    pub(crate) burg_scroll: (usize, i32),
-    /// A BURG theme's popup's scroll, and the node its focus is on when not on an item.
-    pub(crate) burg_popup_scroll: (usize, i32),
-    pub(crate) burg_focus: Option<Vec<usize>>,
+    /// A theme tree's pictures, and its list's scroll for so many entries.
+    pub(crate) images: crate::tree::draw::Images,
+    pub(crate) scroll: (usize, i32),
+    /// A theme tree's popup's scroll, and the node its focus is on when not on an item.
+    pub(crate) popup_scroll: (usize, i32),
+    pub(crate) focus: Option<Vec<usize>>,
     /// The countdown's whole seconds left, and where the pointer is, for a native tree.
     pub(crate) seconds: Option<u64>,
     pub(crate) pointer: Option<(f32, f32)>,
@@ -181,7 +181,7 @@ fn background(w: usize, h: usize, t: &Theme) -> Arc<Canvas> {
         i.hash(&mut h);
         h.finish()
     });
-    let tree = t.burg.as_ref().or(t.tree.as_ref()).map(|b| {
+    let tree = t.own.as_ref().or(t.builtin.as_ref()).map(|b| {
         let mut h = DefaultHasher::new();
         (&b.themes_root, &b.name, b.root.child("vars").map(|v| &v.props)).hash(&mut h);
         h.finish()
@@ -197,8 +197,8 @@ fn background(w: usize, h: usize, t: &Theme) -> Arc<Canvas> {
         return b.clone();
     }
     // A theme's own tree paints the background; the built-in tree does unless theme.toml gives a picture.
-    let cover = t.burg.is_none().then(|| t.image.as_deref().and_then(|i| icons::cover(i, w, h))).flatten();
-    let b = match (&t.burg, cover, &t.tree) {
+    let cover = t.own.is_none().then(|| t.image.as_deref().and_then(|i| icons::cover(i, w, h))).flatten();
+    let b = match (&t.own, cover, &t.builtin) {
         (Some(l), _, _) | (None, None, Some(l)) => l.background(w, h),
         (None, Some(s), _) => {
             let mut b = Canvas::new(w, h);
@@ -791,7 +791,7 @@ pub(crate) mod tests {
         assert_eq!((Layout::default().step(0, true), Layout::default().step(0, false)), (0, 0));
         // Nothing to show.
         let mut t = Theme::default();
-        t.tree = crate::tree::screen::Loaded::builtin(std::path::Path::new("/"), "", &[]);
+        t.builtin = crate::tree::screen::Loaded::builtin(std::path::Path::new("/"), "", &[]);
         let (mut c, mut f, mut cache) = (Canvas::new(640, 480), Fonts::new(), Cache::default());
         let none = frame(&mut c, &mut f, &mut cache, &t, "psboot", &[], 0, None, &[], None, bind::BACK);
         assert_eq!((none.cells.len(), none.hit(320.0, 240.0), none.step(0, true)), (0, None, 0));
@@ -862,7 +862,7 @@ pub(crate) mod tests {
             Some(d) => {
                 let d = std::path::Path::new(&d);
                 let mut t = Theme::from_dir(&std::fs::read_to_string(d.join("theme.toml")).unwrap(), d);
-                (t.burg, t.tree) = (None, None);
+                (t.own, t.builtin) = (None, None);
                 t
             }
             None => Theme::default(),

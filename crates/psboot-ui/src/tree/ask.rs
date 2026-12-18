@@ -328,9 +328,9 @@ pub(crate) fn draw(
 
     let s = sheet.scale(c.h);
     let (w, h) = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
-    let lay = |screen: &mut Node, f: &mut Fonts| with_env(f, &cache.burg, b, |env| layout::layout(screen, env, w, h));
+    let lay = |screen: &mut Node, f: &mut Fonts| with_env(f, &cache.images, b, |env| layout::layout(screen, env, w, h));
     lay(&mut screen, f);
-    with_env(f, &cache.burg, b, |env| rows(&mut screen, sheet, &|t: &str, font: &str| (env.text_size)(t, font).0));
+    with_env(f, &cache.images, b, |env| rows(&mut screen, sheet, &|t: &str, font: &str| (env.text_size)(t, font).0));
     lay(&mut screen, f);
     let mut choice_at: Vec<(usize, Vec<usize>)> = vec![];
     if let Some(at) = &choices_at {
@@ -356,13 +356,13 @@ pub(crate) fn draw(
     }
 
     cache.background(c, t);
-    let mut own = std::mem::take(&mut cache.burg.own);
+    let mut own = std::mem::take(&mut cache.images.own);
     own.clear();
     source::resolve(f, cache, t, &screen, sheet, s, &[], &mut own);
-    cache.burg.own = own;
+    cache.images.own = own;
     let faces = Some(&b.faces);
     let mut d = Draw {
-        p: Pics { c: &mut *c, images: &mut cache.burg, s, faces },
+        p: Pics { c: &mut *c, images: &mut cache.images, s, faces },
         f: &mut *f,
         faces: &b.faces,
         sheet,
@@ -396,7 +396,7 @@ mod tests {
             }
             None => {
                 let mut t = Theme::default();
-                t.tree = Loaded::builtin(&root, "", &[]);
+                t.builtin = Loaded::builtin(&root, "", &[]);
                 t
             }
         }

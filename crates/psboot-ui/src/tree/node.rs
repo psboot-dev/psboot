@@ -537,7 +537,7 @@ pub(crate) mod tests {
     pub(crate) fn scratch(name: &str) -> PathBuf {
         static N: AtomicUsize = AtomicUsize::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
-        let d = std::env::temp_dir().join(format!("psboot-burg-{}-{name}-{n}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-tree-{}-{name}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d

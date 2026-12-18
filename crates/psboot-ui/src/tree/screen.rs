@@ -338,7 +338,7 @@ fn bare_screen(f: &mut Fonts, cache: &Cache, b: &Loaded, c: &Canvas) -> Option<M
     let mut m = Menu::build(&b.root, &[]).ok()?;
     m.hide_timeout();
     let s = b.sheet().scale(c.h);
-    with_env(f, &cache.burg, b, |env| m.layout(env, (c.w as f32 / s) as i32, (c.h as f32 / s) as i32));
+    with_env(f, &cache.images, b, |env| m.layout(env, (c.w as f32 / s) as i32, (c.h as f32 / s) as i32));
     Some(m)
 }
 
@@ -351,12 +351,12 @@ fn draw_under(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, b: &L
     cache.background(c, t);
     let s = b.sheet().scale(c.h);
     let faces = Some(&b.faces);
-    let mut own = std::mem::take(&mut cache.burg.own);
+    let mut own = std::mem::take(&mut cache.images.own);
     own.clear();
     source::resolve(f, cache, t, &screen.screen, b.sheet(), s, &[], &mut own);
-    cache.burg.own = own;
+    cache.images.own = own;
     let mut d = Draw {
-        p: Pics { c, images: &mut cache.burg, s, faces },
+        p: Pics { c, images: &mut cache.images, s, faces },
         f,
         faces: &b.faces,
         sheet: b.sheet(),
@@ -442,7 +442,7 @@ pub(crate) fn frame(
     };
     let sheet = b.sheet();
     let root = b.themes_root.as_path();
-    cache.burg.vector.set(b.dialect == Dialect::Native);
+    cache.images.vector.set(b.dialect == Dialect::Native);
     let hints = match native {
         true => {
             let edit = items.get(sel).is_some_and(|i| i.edit);
@@ -487,7 +487,7 @@ pub(crate) fn frame(
     for (_, path) in &own {
         let Some(n) = menu.screen.at(path) else { continue };
         let pic = sheet.get(n, "image").map(|v| Bitmap::parse(pick(v, false), None, root));
-        let sized = pic.as_ref().and_then(|p| p.path()).and_then(|p| cache.burg.size(p)).is_some();
+        let sized = pic.as_ref().and_then(|p| p.path()).and_then(|p| cache.images.size(p)).is_some();
         let sized = sized || pic.is_some_and(|p| p.fill.is_some());
         let set = |n: &mut Node, k: &str| {
             if sheet.get(n, k).is_none() {
@@ -502,7 +502,7 @@ pub(crate) fn frame(
     let s = b.sheet().scale(c.h);
     let (w, h) = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
     let faces = Some(&b.faces);
-    let scroll = if base.is_some() { cache.burg_popup_scroll } else { cache.burg_scroll };
+    let scroll = if base.is_some() { cache.popup_scroll } else { cache.scroll };
     if let Some(m) = menu.screen.at_mut(&menu.menu)
         && scroll.0 == items.len()
     {
@@ -512,7 +512,7 @@ pub(crate) fn frame(
         menu.hide_timeout();
     }
     menu.select(sel);
-    let focus = cache.burg_focus.clone().filter(|p| base.is_none() && !p.is_empty() && menu.screen.at(p).is_some());
+    let focus = cache.focus.clone().filter(|p| base.is_none() && !p.is_empty() && menu.screen.at(p).is_some());
     if let Some(p) = &focus {
         menu.select_node(p);
         if native {
@@ -522,7 +522,7 @@ pub(crate) fn frame(
     let kept_under = base.as_ref().and(under(0, b, c));
     let opened = kept_under.as_ref().and_then(|u| u.at.clone());
     let lay = |menu: &mut Menu, f: &mut Fonts| {
-        with_env(f, &cache.burg, b, |env| {
+        with_env(f, &cache.images, b, |env| {
             match &base {
                 Some(base) => {
                     let keys = [
@@ -567,8 +567,8 @@ pub(crate) fn frame(
     }
     let scroll = (items.len(), menu.screen.at(&menu.menu).map_or(0, |m| m.scroll));
     match base {
-        Some(_) => cache.burg_popup_scroll = scroll,
-        None => cache.burg_scroll = scroll,
+        Some(_) => cache.popup_scroll = scroll,
+        None => cache.scroll = scroll,
     }
 
     match &base {
@@ -595,13 +595,13 @@ pub(crate) fn frame(
     }
     let skip: Vec<Vec<usize>> =
         timeout.iter().chain(&bar_at).cloned().chain(icons.iter().map(|i| i.0.clone())).collect();
-    let mut pictures = std::mem::take(&mut cache.burg.own);
+    let mut pictures = std::mem::take(&mut cache.images.own);
     pictures.clear();
     let entries: Vec<(&[usize], &Item)> = menu.items.iter().zip(items).map(|(m, it)| (&m.path[..], it)).collect();
     source::resolve(f, cache, t, &menu.screen, sheet, s, &entries, &mut pictures);
-    cache.burg.own = pictures;
+    cache.images.own = pictures;
     let mut d = Draw {
-        p: Pics { c: &mut *c, images: &mut cache.burg, s, faces },
+        p: Pics { c: &mut *c, images: &mut cache.images, s, faces },
         f: &mut *f,
         faces: &b.faces,
         sheet,
@@ -624,7 +624,7 @@ pub(crate) fn frame(
         let inset = (4.0 * s) as i64;
         if let Some(sp) = cache.warning(t, mark) {
             let sp = sp.clone();
-            Pics { c: &mut *c, images: &mut cache.burg, s, faces }.sprite(
+            Pics { c: &mut *c, images: &mut cache.images, s, faces }.sprite(
                 &sp,
                 o.x1 - inset - sp.w as i64,
                 o.y0 + inset,
@@ -702,7 +702,7 @@ pub(crate) fn frame(
     let bar_drawn = bar_at.and_then(|path| {
         let n = menu.screen.at(&path)?;
         let mut d = Draw {
-            p: Pics { c: &mut *c, images: &mut cache.burg, s, faces },
+            p: Pics { c: &mut *c, images: &mut cache.images, s, faces },
             f: &mut *f,
             faces: &b.faces,
             sheet,
@@ -719,7 +719,7 @@ pub(crate) fn frame(
     let countdown = match (timeout, left) {
         (Some(path), Some(left)) => menu.screen.at(&path).map(|n| {
             let mut d = Draw {
-                p: Pics { c: &mut *c, images: &mut cache.burg, s, faces },
+                p: Pics { c: &mut *c, images: &mut cache.images, s, faces },
                 f: &mut *f,
                 faces: &b.faces,
                 sheet,
@@ -751,7 +751,7 @@ pub(crate) fn frame(
     // A native tree's typed line and passphrase are drawn over the background only (tree::prompt).
     let typed = |n: &Node| b.dialect == Dialect::Native && matches!(n.name.as_str(), "dialog_line" | "dialog_password");
     let over = |n: &Node| n.name == "template_submenu" || (n.name.starts_with("dialog_") && !typed(n));
-    if t.burg.is_some() && b.root.children.iter().any(over) {
+    if t.own.is_some() && b.root.children.iter().any(over) {
         let kept = Under {
             theme: (b.themes_root.clone(), b.name.clone()),
             size: (c.w, c.h),
@@ -798,7 +798,7 @@ pub(crate) fn frame(
         .map(|p| Rect { x: p.x0 as f32, y: p.y0 as f32, w: p.w() as f32, h: p.h() as f32 })
         .collect();
     l.hovered = hovered;
-    l.burg_bar = bar_drawn;
+    l.tree_bar = bar_drawn;
     Some(l)
 }
 
@@ -814,9 +814,9 @@ pub(crate) fn tick(
     let b = t.menu_tree()?;
     let n = cd.menu.screen.at(&cd.path)?;
     c.restore(cd.area, &cd.under);
-    cache.burg.own.clone_from(&cd.own);
+    cache.images.own.clone_from(&cd.own);
     let mut d = Draw {
-        p: Pics { c, images: &mut cache.burg, s: cd.s, faces: Some(&b.faces) },
+        p: Pics { c, images: &mut cache.images, s: cd.s, faces: Some(&b.faces) },
         f,
         faces: &b.faces,
         sheet: b.sheet(),
@@ -843,11 +843,11 @@ pub(crate) fn bar_tick(
     }
     let mut menu = (*bd.menu).clone();
     places::rebind_bar(menu.screen.at_mut(&bd.path)?, b.sheet(), bar);
-    with_env(f, &cache.burg, b, |env| menu.layout(env, bd.size.0, bd.size.1));
+    with_env(f, &cache.images, b, |env| menu.layout(env, bd.size.0, bd.size.1));
     let n = menu.screen.at(&bd.path)?;
-    cache.burg.own.clone_from(&bd.own);
+    cache.images.own.clone_from(&bd.own);
     let mut d = Draw {
-        p: Pics { c, images: &mut cache.burg, s: bd.s, faces: Some(&b.faces) },
+        p: Pics { c, images: &mut cache.images, s: bd.s, faces: Some(&b.faces) },
         f,
         faces: &b.faces,
         sheet: b.sheet(),
@@ -907,7 +907,7 @@ pub(crate) fn dialog(
     };
     let sheet = b.sheet();
     let screen = bare_screen(f, cache, b, c)?;
-    let laid = with_env(f, &cache.burg, b, |env| -> Result<Dialog, &'static str> {
+    let laid = with_env(f, &cache.images, b, |env| -> Result<Dialog, &'static str> {
         // Once to see how wide its text may be, again with the text in rows that wide.
         let raw: Vec<String> = label.lines().chain(note.lines()).map(String::from).collect();
         let mut d = build(&b.root, &sheet, ask, &raw)?;
@@ -969,12 +969,12 @@ pub(crate) fn dialog(
     draw_under(c, f, cache, t, b, 1, &screen);
     let s = b.sheet().scale(c.h);
     let faces = Some(&b.faces);
-    let mut own = std::mem::take(&mut cache.burg.own);
+    let mut own = std::mem::take(&mut cache.images.own);
     own.clear();
     source::resolve(f, cache, t, &d.node, sheet, s, &[], &mut own);
-    cache.burg.own = own;
+    cache.images.own = own;
     let mut dr = Draw {
-        p: Pics { c: &mut *c, images: &mut cache.burg, s, faces },
+        p: Pics { c: &mut *c, images: &mut cache.images, s, faces },
         f: &mut *f,
         faces: &b.faces,
         sheet,
