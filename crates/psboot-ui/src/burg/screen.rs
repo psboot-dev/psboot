@@ -748,7 +748,9 @@ pub(crate) fn frame(
         Some((menu.screen.at(&it.path)?.laid.outer, raw("popup"), raw("direction")))
     });
     // Only a theme's own tree with a submenu or a dialog has something to come up over this picture.
-    let over = |n: &Node| n.name == "template_submenu" || n.name.starts_with("dialog_");
+    // A native tree's typed line and passphrase are drawn over the background only (burg::prompt).
+    let typed = |n: &Node| b.dialect == Dialect::Native && matches!(n.name.as_str(), "dialog_line" | "dialog_password");
+    let over = |n: &Node| n.name == "template_submenu" || (n.name.starts_with("dialog_") && !typed(n));
     if t.burg.is_some() && b.root.children.iter().any(over) {
         let kept = Under {
             theme: (b.themes_root.clone(), b.name.clone()),

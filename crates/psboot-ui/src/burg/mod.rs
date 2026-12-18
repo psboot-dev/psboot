@@ -51,6 +51,7 @@ pub mod native;
 pub mod paint;
 pub mod pf2;
 pub mod places;
+pub mod prompt;
 pub mod screen;
 #[cfg(test)]
 mod shots;
@@ -935,6 +936,22 @@ template_menuitem {
         "ask.text",
         "\"ask.warn|!ask.text|answer\"",
         "width@warn",
+        "dialog_line",
+        "dialog_password",
+        "template_key",
+        "prompt.title",
+        "prompt.label",
+        "prompt.note",
+        "field.before",
+        "field.after",
+        "__field__",
+        "__caps__",
+        "__osk__",
+        "cell",
+        "\"secret|!osk|caps\"",
+        "\"label=l.text:button=b.image\"",
+        "fill@pressed",
+        "fill@focus",
     ];
 
     /// `text` with native words put in between its words.
@@ -1102,6 +1119,37 @@ template_menuitem {
         // psboot's questions as cards of native trees.
         exercise_ask(&themes, &mut g);
         assert!(ASKED.with(|k| k.get()) > 100);
+        // psboot's typed line and passphrase in random dialogs and keys, and in the built-in one with any variables.
+        let mut drew = [0; 2];
+        for i in 0..400 {
+            let paint = &NATIVE[NATIVE.iter().position(|w| *w == "fill").unwrap()..];
+            let mut p = || -> String {
+                (0..g.below(8))
+                    .map(|_| format!("{} = {} ", paint[g.below(paint.len())], NATIVE[g.below(NATIVE.len())]))
+                    .collect()
+            };
+            let shape = "dialog_line { panel { @ panel { id = __field__ @ text { bind = field.before @ } panel { @ } \
+                 text { bind = field.after @ } panel { id = __caps__ @ } } text { bind = prompt.label @ } \
+                 panel { id = __osk__ @ } panel { id = __hints__ @ } } } template_key { panel { \
+                 parameters = \"label=l.text:button=b.image\" @ text { id = l @ } image { id = b @ } } }";
+            let mut text: String = shape.split('@').map(|part| format!("{part} {}", p())).collect();
+            if g.below(3) == 0 {
+                let raw = random_text(&mut g);
+                text.push_str(&sprinkled(&mut g, &raw));
+            }
+            let (root, _) = if i % 4 == 0 {
+                let over: Vec<(String, String)> = (0..g.below(10))
+                    .map(|_| (keys[g.below(keys.len())].to_string(), NATIVE[g.below(NATIVE.len())].to_string()))
+                    .collect();
+                super::native::load(&themes, None, &over)
+            } else {
+                put(&themes, "t/theme.ui", &text);
+                super::native::load(&themes, Some(Path::new("t/theme.ui")), &overrides(&mut g))
+            };
+            let drawn = FONTS.with_borrow_mut(|f| super::prompt::tests::hostile(root, &themes, f, &mut |n| g.below(n)));
+            drew[usize::from(i % 4 == 0)] += usize::from(drawn);
+        }
+        assert!(drew[0] > 100 && drew[1] > 90, "{drew:?} prompts drawn");
     }
 
     thread_local! {

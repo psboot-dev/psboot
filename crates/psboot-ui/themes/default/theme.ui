@@ -355,3 +355,97 @@ template_choice {
   }
 }
 
+# A typed line or passphrase: a card with what is asked and the field, the keyboard on the screen in a card under
+# it, the hints along the bottom. psboot puts a passphrase in the field only as dots, and the keys in `__osk__`.
+vars {
+  prompt_card = "alpha(${bg_bottom}, 0.6)"
+  prompt_stroke = "alpha(${text}, 0.12)"
+  prompt_shadow = "${tile_shadow}"
+  prompt_field = "alpha(${bg_bottom}, 0.8)"
+  prompt_caret = "${accent}"
+  prompt_caps = "alpha(${text}, 0.12)"
+  key = "alpha(${text}, 0.08)"
+  key_held = "alpha(${text}, 0.12)"
+  key_focus = "#2f6fed"
+  key_focus_text = "#ffffff"
+}
+
+dialog_line {
+  panel {
+    attach_left = 0 attach_right = 0 attach_top = 0 attach_bottom = 0
+    text {
+      bind = prompt.title attach_top = 60 attach_left = 20% attach_right = 20% align = center
+      font = "${font} 600 22" color = "${dim}" tracking = 0.2
+    }
+    panel {
+      attach_top = 120 attach_hcenter = 0 width = 820 direction = top_to_bottom space = 32
+      panel { when = "!osk" width = 1 height = 210 }
+      panel {
+        width = 820 direction = top_to_bottom radius = 24 fill = "${prompt_card}" stroke = "${prompt_stroke}"
+        stroke_width = 1.5 shadow = "${prompt_shadow}"
+        panel { width = 1 height = 34 }
+        panel {
+          when = secret width = 820 height = 90
+          image { attach_hcenter = 0 attach_top = 0 width = 72 height = 72 image = "@icon/locked" }
+        }
+        text {
+          bind = prompt.label halign = center width = 740 align = center wrap = 2 font = "${font} 600 24"
+          color = "${text}"
+        }
+        panel { width = 1 height = 6 }
+        text {
+          bind = prompt.note halign = center width = 740 align = center wrap = 3 font = "${font} 400 19"
+          color = "${dim}"
+        }
+        panel { width = 1 height = 26 }
+        panel {
+          width = 820 height = 56
+          panel {
+            id = __field__ attach_left = 60 attach_right = 60 attach_top = 0 height = 56 radius = full
+            fill = "${prompt_field}" stroke = "${prompt_stroke}" stroke_width = 1.5
+            panel {
+              attach_left = 28 attach_top = 0 attach_bottom = 0 direction = left_to_right
+              text { when = "!secret" bind = field.before valign = center font = "${font} 600 22" color = "${text}" }
+              text {
+                when = secret bind = field.before valign = center font = "${font} 600 22" tracking = 5
+                color = "${text}"
+              }
+              panel { valign = center width = 2 height = 28 margin_left = 2 margin_right = 2 fill = "${prompt_caret}" }
+              text { when = "!secret" bind = field.after valign = center font = "${font} 600 22" color = "${text}" }
+              text {
+                when = secret bind = field.after valign = center font = "${font} 600 22" tracking = 5
+                color = "${text}"
+              }
+            }
+            panel {
+              id = __caps__ when = caps attach_right = 10 attach_top = 10 height = 36 radius = full
+              fill = "${prompt_caps}" direction = left_to_right margin_left = 16 margin_right = 16
+              text { valign = center text = "Caps Lock" font = "${font} 600 18" color = "${text}" }
+            }
+          }
+        }
+        panel { width = 1 height = 32 }
+      }
+      panel {
+        when = osk width = 820 direction = top_to_bottom radius = 24 fill = "${prompt_card}"
+        stroke = "${prompt_stroke}" stroke_width = 1.5 shadow = "${prompt_shadow}"
+        panel { width = 1 height = 28 }
+        panel { width = 820 height = 312 panel { id = __osk__ attach_hcenter = 0 attach_top = 0 cell = 64 space = 8 } }
+        panel { width = 1 height = 28 }
+      }
+    }
+    panel { id = __hints__ attach_bottom = 30 attach_hcenter = 0 direction = left_to_right space = 40 }
+  }
+}
+
+template_key {
+  panel {
+    radius = 12 fill = "${key}" fill@focus = "${key_focus}" parameters = "label=l.text:button=b.image"
+    panel { attach_left = 0 attach_right = 0 attach_top = 0 attach_bottom = 0 radius = 12 fill@pressed = "${key_held}" }
+    panel {
+      attach_hcenter = 0 attach_vcenter = 0 direction = left_to_right space = 6
+      text { id = l valign = center font = "${font} 400 22" color = "${text}" color@focus = "${key_focus_text}" }
+      image { id = b valign = center height = 22 tint = "${dim}" tint@focus = "${key_focus_text}" }
+    }
+  }
+}

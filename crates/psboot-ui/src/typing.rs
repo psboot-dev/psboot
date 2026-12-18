@@ -1,6 +1,7 @@
 //! Text typed in the menu, through one line editor ([`crate::line`]): on the screen from a keyboard, a pad's
 //! buttons and the keyboard on the screen; on the serial console from a terminal's keys.
 use crate::bind::{self, Act, Typing};
+use crate::burg::prompt::Field;
 use crate::evdev::*;
 use crate::input::{self, Inputs, Raw, Term};
 use crate::line::{self, Decoder, History, Key, Line, Lines, Mods};
@@ -128,9 +129,10 @@ fn ask_screen(mut out: OnScreen, title: &str, label: &str, note: &str, shown: bo
     let (mut line, mut dirty) = (Line::new(text), true);
     'ask: loop {
         if dirty {
-            let typed = if shown { line.text() } else { "•".repeat(line.text().chars().count()) };
+            let typed = line.text();
+            let field = Field::of(&typed, line.at(), shown);
             let hints = bind::LINE.screen.hints(if text.is_empty() { 0 } else { bind::CHANGE });
-            out.prompt(title, label, Some((&typed, line.at())), !shown, note, Some(&keys.osk), &keys.cur, &hints);
+            out.line(title, label, note, field, Some(&keys.osk), &keys.cur, &hints);
         }
         let (typed, moved) = keys.read(&mut out, &bind::LINE);
         dirty = moved || !typed.is_empty();

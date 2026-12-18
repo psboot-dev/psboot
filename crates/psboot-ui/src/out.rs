@@ -572,6 +572,33 @@ impl Out {
         }
     }
 
+    /// A line being typed, as `field` has it: drawn by the theme's native tree where it has one, else as
+    /// [`Out::prompt`] draws it.
+    pub(crate) fn line(
+        &mut self,
+        title: &str,
+        label: &str,
+        note: &str,
+        field: crate::burg::prompt::Field,
+        osk: Option<&Osk>,
+        cur: &Cursor,
+        keys: &[Shown],
+    ) {
+        if let Some(p) = &mut self.pic {
+            let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
+            let tree = t.menu_tree().filter(|b| b.dialect == crate::burg::value::Dialect::Native);
+            let drawn =
+                tree.and_then(|b| crate::burg::prompt::draw(c, f, cache, t, b, title, label, note, field, osk, keys));
+            if let Some(k) = drawn {
+                p.keys = k;
+                return self.fresh(cur);
+            }
+        }
+        let (typed, at) = field.shown();
+        let secret = matches!(field, crate::burg::prompt::Field::Secret(..));
+        self.prompt(title, label, Some((&typed, at)), secret, note, osk, cur, keys);
+    }
+
     /// An entry's `lines` to change, the caret in line `at.0` at char `at.1`; `shell`: the command line is
     /// a key away.
     pub(crate) fn entry(
