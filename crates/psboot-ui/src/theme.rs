@@ -10,16 +10,6 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Selection {
-    /// A see-through box behind the icon and its name.
-    Tile,
-    /// A line around the icon.
-    Ring,
-    /// A bar under the name.
-    Underline,
-}
-
 pub struct Theme {
     /// The background: a gradient from top to bottom, darker at the corners by `vignette`.
     pub top: u32,
@@ -31,11 +21,6 @@ pub struct Theme {
     pub dim: u32,
     pub selection: u32,
     pub selection_alpha: f32,
-    pub style: Selection,
-    /// Icon size at 1080 lines.
-    pub icon: f32,
-    /// The menu's title at the top.
-    pub title: bool,
     /// Regular and bold, TTF or OTF.
     pub fonts: Option<(Vec<u8>, Vec<u8>)>,
     icons: Vec<PathBuf>,
@@ -57,9 +42,6 @@ impl Default for Theme {
             dim: 0x9aa3af,
             selection: 0xffffff,
             selection_alpha: 0.13,
-            style: Selection::Tile,
-            icon: 156.0,
-            title: false,
             fonts: None,
             icons: vec![],
             burg: None,
@@ -306,13 +288,6 @@ impl Theme {
         t.dim = get("colors.dim").and_then(color).unwrap_or(t.dim);
         t.selection = get("colors.selection").and_then(color).unwrap_or(t.selection);
         t.selection_alpha = num("colors.selection_alpha").unwrap_or(t.selection_alpha).clamp(0.0, 1.0);
-        t.style = match get("layout.selection") {
-            Some("ring") => Selection::Ring,
-            Some("underline") => Selection::Underline,
-            _ => t.style,
-        };
-        t.icon = num("layout.icon").unwrap_or(t.icon).clamp(48.0, 320.0);
-        t.title = get("layout.title").map_or(t.title, |v| v == "true");
         t.fonts = file("fonts.regular").map(|r| (r.clone(), file("fonts.bold").unwrap_or(r)));
         t.icons = [dir.join("icons")].into_iter().chain(packs(get("icons.packs").unwrap_or_default())).collect();
         t.burg = native(&k, dir);
@@ -337,7 +312,6 @@ impl Theme {
             text: 0xf5f6f8,
             dim: 0xa3a9b3,
             selection_alpha: 0.14,
-            icon: 150.0,
             ..Theme::default()
         };
         if let Some(c) = b.text {
@@ -450,13 +424,15 @@ mod tests {
         fs::write(dir.join("icons/fedora.png"), b"png").unwrap();
         let t = Theme::from_dir(k, &dir);
         assert_eq!((t.top, t.bottom, t.vignette), (0x102030, Theme::default().bottom, 0.2));
-        assert_eq!((t.style, t.icon, t.title), (Selection::Ring, 128.0, true));
+        let var = |t: &Theme, k: &str| t.tree.as_ref().unwrap().root.child("vars").unwrap().prop(k).map(String::from);
+        let layout = |t: &Theme| ["selection_style", "icon_size", "show_title"].map(|k| var(t, k));
+        assert_eq!(layout(&t), ["ring", "128", "yes"].map(|v| Some(v.into())));
         let bad = format!(
             "[layout]\nicon = nan\n[background]\nvignette = inf\nimage = \"{}\"\n",
             dir.join("icons/fedora.png").display()
         );
         let b = Theme::from_dir(&bad, &dir);
-        assert_eq!((b.icon, b.vignette, b.image), (156.0, 0.35, None));
+        assert_eq!((var(&b, "icon_size"), b.vignette, b.image), (Some("156".into()), 0.35, None));
         assert_eq!(Theme::from_dir("[background]\nimage = \"icons/fedora.png\"\n", &dir).image.unwrap(), b"png");
         assert!(Theme::from_dir("[background]\nimage = \"icons/../icons/fedora.png\"\n", &dir).image.is_none());
         let ids = |v: &[&str]| v.iter().map(ToString::to_string).collect::<Vec<_>>();
