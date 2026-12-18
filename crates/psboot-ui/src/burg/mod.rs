@@ -1150,6 +1150,56 @@ template_menuitem {
             drew[usize::from(i % 4 == 0)] += usize::from(drawn);
         }
         assert!(drew[0] > 100 && drew[1] > 90, "{drew:?} prompts drawn");
+        // psboot's console, pages and entry editor styled by the built-in tree with any of their variables, or by
+        // any tree's vars and template_hint.
+        let sheet = [
+            "text",
+            "dim",
+            "accent",
+            "font",
+            "tile_shadow",
+            "sheet_fill",
+            "sheet_stroke",
+            "sheet_stroke_width",
+            "sheet_shadow",
+            "sheet_radius",
+            "sheet_padding",
+            "sheet_title_font",
+            "sheet_head_font",
+            "sheet_text_font",
+            "sheet_line",
+            "sheet_field_font",
+            "sheet_field",
+            "sheet_field_stroke",
+            "sheet_focus",
+            "sheet_caret",
+            "sheet_rule",
+            "sheet_track",
+            "sheet_mark",
+        ];
+        let more = ["\"-1e30\"", "\"1e38\"", "\"nan\"", "\"inf\"", "\"0 -9e9 1e30 1e30 #000\"", "\"Inter 900 1e9\""];
+        let word = |g: &mut Rng| match g.below(4) {
+            0 => more[g.below(more.len())],
+            _ => NATIVE[g.below(NATIVE.len())],
+        };
+        for i in 0..120 {
+            let over: Vec<(String, String)> = (0..g.below(12))
+                .map(|_| (sheet[g.below(sheet.len())].to_string(), word(&mut g).trim_matches('"').to_string()))
+                .collect();
+            crate::styled::tests::exercise(&themes, &over, i);
+            let mut text = String::from("vars { ");
+            for _ in 0..g.below(12) {
+                text += &format!("{} = {} ", sheet[g.below(sheet.len())], word(&mut g));
+            }
+            let (a, b, c, d) = (word(&mut g), word(&mut g), word(&mut g), word(&mut g));
+            text += &format!(
+                "}} template_hint {{ panel {{ space = {a} image {{ id = b height = {b} tint = {c} }} text {{ id = k font = {d} \
+                 color = {a} }} text {{ id = w font = {b} color = {c} }} }} }} screen {{ panel {{ id = __hints__ space = {d} \
+                 attach_bottom = {a} }} }}"
+            );
+            let (root, _) = tree::parse_str_in(Path::new("/nowhere"), &text, true);
+            crate::styled::tests::exercise_tree(&root, i);
+        }
     }
 
     thread_local! {
