@@ -31,6 +31,17 @@ pub enum Fill {
     Radial(Rgba, Rgba),
 }
 
+impl Hash for Fill {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        std::mem::discriminant(self).hash(h);
+        match self {
+            Fill::Color(c) => c.hash(h),
+            Fill::Linear(deg, stops) => (deg.to_bits(), stops).hash(h),
+            Fill::Radial(a, b) => (a, b).hash(h),
+        }
+    }
+}
+
 /// `args` split at its commas outside parentheses; `None` when they do not pair or nest too deep.
 fn split_args(args: &str) -> Option<Vec<&str>> {
     let (mut out, mut depth, mut from) = (vec![], 0usize, 0);
@@ -226,7 +237,8 @@ pub fn rounded(c: &mut Canvas, clip: Px, b: [f32; 4], r: f32, line: Option<f32>,
 
 /// A premultiplied pixel of `color` at `k` of its alpha.
 fn premul(color: Rgba, k: f32, dither: f32) -> u32 {
-    let a = (f32::from(color.a) * k).clamp(0.0, 255.0);
+    // `max` before `min`: a NaN comes out 0.
+    let a = (f32::from(color.a) * k).max(0.0).min(255.0);
     let ch = |sh: u32| (((color.rgb >> sh) & 0xff) as f32 * a / 255.0 + dither).round().clamp(0.0, a.round()) as u32;
     (a.round() as u32) << 24 | ch(16) << 16 | ch(8) << 8 | ch(0)
 }
@@ -248,30 +260,50 @@ fn lerp(a: Rgba, b: Rgba, t: f32) -> Rgba {
     Rgba { rgb: ch(16) | ch(8) | ch(0), a: alpha.round() as u8 }
 }
 
-/// A gradient fill at (x, y) of a `w`×`h` box.
-fn shade(f: &Fill, x: f32, y: f32, w: f32, h: f32) -> Rgba {
-    match f {
-        Fill::Color(c) => *c,
-        Fill::Linear(deg, stops) => {
-            let (s, c) = deg.to_radians().sin_cos();
-            let len = (w * s).abs() + (h * c).abs();
-            let t = ((x - w / 2.0) * s - (y - h / 2.0) * c) / len.max(1e-3) + 0.5;
-            let t = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
-            let i = (t.floor() as usize).min(stops.len() - 2);
-            lerp(stops[i], stops[i + 1], t - i as f32)
-        }
-        Fill::Radial(a, b) => {
-            let (rx, ry) = (w / 2.0 * std::f32::consts::SQRT_2, h / 2.0 * std::f32::consts::SQRT_2);
-            let (dx, dy) = ((x - w / 2.0) / rx.max(1e-3), (y - h / 2.0) / ry.max(1e-3));
-            lerp(*a, *b, (dx * dx + dy * dy).sqrt())
+/// A fill over a `w`×`h` box, a linear gradient's sine, cosine and length worked out once.
+struct Shader<'f> {
+    f: &'f Fill,
+    w: f32,
+    h: f32,
+    s: f32,
+    c: f32,
+    len: f32,
+}
+
+impl Shader<'_> {
+    fn new(f: &Fill, w: f32, h: f32) -> Shader<'_> {
+        let (s, c) = match f {
+            Fill::Linear(deg, _) => deg.to_radians().sin_cos(),
+            _ => (0.0, 1.0),
+        };
+        Shader { f, w, h, s, c, len: ((w * s).abs() + (h * c).abs()).max(1e-3) }
+    }
+
+    /// The fill at (x, y).
+    fn at(&self, x: f32, y: f32) -> Rgba {
+        let (w, h) = (self.w, self.h);
+        match self.f {
+            Fill::Color(c) => *c,
+            Fill::Linear(_, stops) => {
+                let t = ((x - w / 2.0) * self.s - (y - h / 2.0) * self.c) / self.len + 0.5;
+                let t = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
+                let i = (t.floor() as usize).min(stops.len() - 2);
+                lerp(stops[i], stops[i + 1], t - i as f32)
+            }
+            Fill::Radial(a, b) => {
+                let (rx, ry) = (w / 2.0 * std::f32::consts::SQRT_2, h / 2.0 * std::f32::consts::SQRT_2);
+                let (dx, dy) = ((x - w / 2.0) / rx.max(1e-3), (y - h / 2.0) / ry.max(1e-3));
+                lerp(*a, *b, (dx * dx + dy * dy).sqrt())
+            }
         }
     }
 }
 
-/// The premultiplied pixel at (x, y) of a `w`×`h` box filled with `f`, corners of radius `r`, darker towards its
-/// corners by `vignette`, dithered.
-fn paint_px(f: &Fill, x: usize, y: usize, w: f32, h: f32, r: f32, vignette: f32) -> u32 {
-    let mut c = shade(f, x as f32 + 0.5, y as f32 + 0.5, w, h);
+/// The premultiplied pixel at (x, y) of the box `f` fills, corners of radius `r`, darker towards its corners by
+/// `vignette`, dithered.
+fn paint_px(f: &Shader, x: usize, y: usize, r: f32, vignette: f32) -> u32 {
+    let (w, h) = (f.w, f.h);
+    let mut c = f.at(x as f32 + 0.5, y as f32 + 0.5);
     if vignette > 0.0 {
         let (nx, ny) = ((x as f32 + 0.5) / w * 2.0 - 1.0, (y as f32 + 0.5) / h * 2.0 - 1.0);
         let dark = (vignette * (nx * nx + ny * ny) * 0.5).min(1.0);
@@ -285,7 +317,8 @@ fn paint_px(f: &Fill, x: usize, y: usize, w: f32, h: f32, r: f32, vignette: f32)
 pub fn fill_sprite(f: &Fill, w: usize, h: usize, r: f32, vignette: f32) -> Sprite {
     let (fw, fh) = (w as f32, h as f32);
     let r = r.min(fw / 2.0).min(fh / 2.0).max(0.0);
-    let px = (0..h).flat_map(|y| (0..w).map(move |x| paint_px(f, x, y, fw, fh, r, vignette))).collect();
+    let sh = &Shader::new(f, fw, fh);
+    let px = (0..h).flat_map(|y| (0..w).map(move |x| paint_px(sh, x, y, r, vignette))).collect();
     Sprite { w, h, px }
 }
 
@@ -303,9 +336,10 @@ pub fn fill_direct(c: &mut Canvas, clip: Px, b: Px, r: f32, f: &Fill, vignette: 
     let seen = b.and(clip).and(Px { x0: 0, y0: 0, x1: c.w as i64, y1: c.h as i64 });
     let (fw, fh) = (b.w() as f32, b.h() as f32);
     let r = r.min(fw / 2.0).min(fh / 2.0).max(0.0);
+    let sh = Shader::new(f, fw, fh);
     for y in seen.y0..seen.y1 {
         for x in seen.x0..seen.x1 {
-            let p = paint_px(f, (x - b.x0) as usize, (y - b.y0) as usize, fw, fh, r, vignette);
+            let p = paint_px(&sh, (x - b.x0) as usize, (y - b.y0) as usize, r, vignette);
             put(c, y as usize * c.w + x as usize, p);
         }
     }
@@ -324,7 +358,7 @@ pub fn fill_box(c: &mut Canvas, kept: &mut Kept, clip: Px, b: Px, r: f32, f: &Fi
         return fill_direct(c, clip, b, r, f, vignette);
     }
     let (w, h) = (b.w() as usize, b.h() as usize);
-    let k = key(("fill", format!("{f:?}"), w, h, r.to_bits(), vignette.to_bits()));
+    let k = key(("fill", f, w, h, r.to_bits(), vignette.to_bits()));
     if let Some(s) = kept.get(k, || Some(fill_sprite(f, w, h, r, vignette))) {
         super::draw::blit(c, &s, b.x0, b.y0, clip);
     }
@@ -517,6 +551,12 @@ mod tests {
         fill_box(&mut c, &mut kept, all, Px { x0: 5, y0: 5, x1: 25, y1: 25 }, 0.0, &f, 0.0);
         assert_eq!(kept.made.len(), 1);
         assert!(c.px[24 * 30 + 10] & 0xff > 200 && c.px[4 * 30 + 10] == 0);
+    }
+
+    #[test]
+    fn no_alpha_is_nothing() {
+        assert_eq!(premul(rgba(0xffffff, 255), f32::NAN, 0.3), 0);
+        assert_eq!(premul(rgba(0xffffff, 255), f32::INFINITY, 0.0), 0xffff_ffff);
     }
 
     #[test]
