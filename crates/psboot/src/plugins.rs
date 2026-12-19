@@ -36,7 +36,10 @@ static SCANNED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 const SCAN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// The items shown last, by place: their plugin and id.
 static SHOWN: Mutex<Vec<(Place, usize, String)>> = Mutex::new(vec![]);
-static MOUNTED: Mutex<Vec<String>> = Mutex::new(vec![]);
+/// Where plugins' file systems are mounted, and the image file of each that is one.
+static MOUNTED: Mutex<Vec<(String, Option<PathBuf>)>> = Mutex::new(vec![]);
+/// Shared objects that are no plugin for this psboot.
+static REFUSED: Mutex<Vec<String>> = Mutex::new(vec![]);
 static HOST: Host = Host { version: VERSION, alloc: host_alloc, free: host_free, call: host_call };
 
 /// The plugin psboot is in, and whether one of its items was picked.
@@ -175,11 +178,11 @@ impl crate::Plugin for Files {
     }
 
     fn items(&self, place: Place) -> Vec<ui::Item> {
+        let answers = abi_place(place).map_or(vec![], |at| all(|| Hook::Items(at)));
         let mut shown = SHOWN.lock().unwrap();
         shown.retain(|s| s.0 != place);
-        let Some(at) = abi_place(place) else { return vec![] };
         let mut list = vec![];
-        for (k, a) in all(|| Hook::Items(at)) {
+        for (k, a) in answers {
             for i in if let Answer::Items(i) = a { i } else { vec![] } {
                 list.push(ui_item(&i));
                 shown.push((place, k, i.id));
@@ -224,7 +227,7 @@ impl crate::Plugin for Files {
     fn stop(&self) {
         all(|| Hook::Stop);
         let Ok(mut mounted) = MOUNTED.lock() else { return };
-        for at in mounted.drain(..).rev() {
+        for (at, _) in mounted.drain(..).rev() {
             if let Ok(c) = CString::new(at) {
                 disk::umount(&c);
             }
@@ -243,7 +246,7 @@ fn load() {
     files.sort();
     for f in files {
         let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        if PLUGINS.lock().unwrap().iter().any(|p| p.name == name) {
+        if PLUGINS.lock().unwrap().iter().any(|p| p.name == name) || REFUSED.lock().unwrap().contains(&name) {
             continue;
         }
         let loaded = fs::read(&f).and_then(|b| so::load(&b, &export));
@@ -254,6 +257,7 @@ fn load() {
             },
             Ok(_) => {
                 log!("plugin {name}.so: not a psboot plugin");
+                REFUSED.lock().unwrap().push(name);
                 continue;
             }
             Err(e) => {
@@ -269,6 +273,7 @@ fn load() {
             let ((m, n), (hm, hn)) = (abi::split(v), abi::split(VERSION));
             let why = if m == hm { "a newer psboot" } else { "another psboot" };
             log!("plugin {name}.so: made for plugin version {m}.{n}, needs {why} (this one has {hm}.{hn})");
+            REFUSED.lock().unwrap().push(name);
             continue;
         }
         PLUGINS.lock().unwrap().push(Object { name: name.clone(), hook });
@@ -574,18 +579,21 @@ fn drives() -> Vec<abi::Drive> {
 /// Mounts `dev` read-only under scratch::PLUGIN_MOUNTS, once; or an image file in a file system mounted there, by a loop device.
 fn mount(dev: &str) -> Result<String, String> {
     let image = fs::canonicalize(dev).ok().filter(|p| p.starts_with(scratch::PLUGIN_MOUNTS) && p.is_file());
+    let mut mounted = MOUNTED.lock().unwrap();
+    if let Some((at, _)) = mounted.iter().find(|(_, i)| image.is_some() && *i == image) {
+        return Ok(at.clone());
+    }
     // Open until mounted.
-    let image = image.map(|i| disk::loop_device(&i).map_err(|e| format!("{dev}: {e}"))).transpose()?;
-    let dev = image.as_ref().map_or(Path::new(dev), |(d, _)| d.as_path());
-    if image.is_none() && !disks().iter().any(|d| Path::new(&d.dev) == dev) {
+    let looped = image.as_ref().map(|i| disk::loop_device(i).map_err(|e| format!("{dev}: {e}"))).transpose()?;
+    let dev = looped.as_ref().map_or(Path::new(dev), |(d, _)| d.as_path());
+    if looped.is_none() && !disks().iter().any(|d| Path::new(&d.dev) == dev) {
         return Err(format!("{}: no file system", dev.display()));
     }
     let at = format!("{}/{}", scratch::PLUGIN_MOUNTS, dev.file_name().unwrap_or_default().to_string_lossy());
-    let mut mounted = MOUNTED.lock().unwrap();
-    if !mounted.contains(&at) {
+    if !mounted.iter().any(|(m, _)| *m == at) {
         fs::create_dir_all(&at).map_err(|e| e.to_string())?;
         disk::peek_at(dev, &at, true).map_err(|e| e.to_string())?;
-        mounted.push(at.clone());
+        mounted.push((at.clone(), image));
     }
     Ok(at)
 }

@@ -18,10 +18,14 @@ use std::time::{Duration, Instant};
 const DIR: &str = scratch::NET;
 /// What an address typed in the menu brought.
 const TYPED: &str = scratch::NET_TYPED;
-/// What psboot fetches itself; a plugin takes other URLs (https://).
+/// Where the entries are fetched to before they take DIR's place.
+const FETCHING: &str = scratch::NET_FETCHING;
+const HTTPS: &str = "https://";
+// What psboot fetches itself; a plugin takes other URLs (https://).
 const HTTP: &str = "http://";
 const TFTP: &str = "tftp://";
-const HTTPS: &str = "https://";
+/// How PXELINUX's entries are named.
+const PXE: &str = "pxe-";
 /// The Network menu, for its Other; the plugin files' items for their place `network` are in it too.
 const MENU_ID: &str = "network";
 const MENU: Place = Place::Menu(MENU_ID);
@@ -31,6 +35,8 @@ const SCHEMES: [&str; 3] = [HTTPS, HTTP, TFTP];
 /// when Wi-Fi started it and a cable is in.
 const ASKED: Duration = Duration::from_secs(30);
 const CABLE: Duration = Duration::from_secs(3);
+/// How long the cables are looked for when the network is not asked for, for the icon.
+const CABLES_WAIT: Duration = Duration::from_secs(10);
 /// A list of entries.
 const LIST_MAX: usize = 1 << 20;
 
@@ -244,10 +250,23 @@ fn listed(url: &str, list: &str, dir: &Path) -> Result<Pins, String> {
     let (files, pins) = parse(list, dir)?;
     for f in files {
         let (f, to) = local(dir, f)?;
-        file(&file_url(url, f, pins.contains_key(&below(dir, &to)))?, &to)?;
+        fetch(&file_url(url, f, pins.contains_key(&below(dir, &to)))?, &to)?;
         pinned(&pins, dir, f, &to)?;
     }
     Ok(pins)
+}
+
+/// What `fill` fetches into `new`, which then takes the place of `dir`; nothing of a fetch that failed stays.
+fn fresh<T>(new: &Path, dir: &Path, fill: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
+    let _ = std::fs::remove_dir_all(new);
+    let got = std::fs::create_dir_all(new).map_err(|e| e.to_string()).and_then(|()| fill(new));
+    if got.is_ok() {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::rename(new, dir).map_err(|e| e.to_string())?;
+    } else {
+        let _ = std::fs::remove_dir_all(new);
+    }
+    got
 }
 
 /// A list's entry files and pins, for files below `dir`.
@@ -313,36 +332,39 @@ fn uki_name(url: &str) -> String {
 /// What is at a URL typed in the menu, into TYPED in place of what was there: a unified kernel image is its one
 /// entry (true), else it is a list of entries as psboot.url= names one (with its pins).
 fn typed(url: &str) -> Result<(bool, Pins), String> {
-    let new = Path::new(scratch::NET_TYPING);
-    let _ = std::fs::remove_dir_all(new);
-    let to = new.join("EFI/Linux").join(uki_name(url));
-    file(url, &to)?;
-    let whole = psboot_core::uki::info(&to).is_ok();
-    let mut pins = Pins::new();
-    if !whole {
-        let neither = || format!("{url}: neither a unified kernel image nor a list of entries");
-        let list = std::fs::read(&to).ok().filter(|t| t.len() <= LIST_MAX).and_then(|t| String::from_utf8(t).ok());
-        let _ = std::fs::remove_dir_all(new);
-        pins = listed(url, &list.ok_or_else(neither)?, new)?;
-        if !crate::bls::Root(new).found() {
-            return Err(format!("{url}: no entries in its list"));
+    fresh(Path::new(scratch::NET_TYPING), Path::new(TYPED), |new| {
+        let to = new.join("EFI/Linux").join(uki_name(url));
+        fetch(url, &to)?;
+        let whole = psboot_core::uki::info(&to).is_ok();
+        let mut pins = Pins::new();
+        if !whole {
+            let neither = || format!("{url}: neither a unified kernel image nor a list of entries");
+            let list = std::fs::read(&to).ok().filter(|t| t.len() <= LIST_MAX).and_then(|t| String::from_utf8(t).ok());
+            let _ = std::fs::remove_dir_all(new);
+            pins = listed(url, &list.ok_or_else(neither)?, new)?;
+            if !crate::bls::Root(new).found() {
+                return Err(format!("{url}: no entries in its list"));
+            }
         }
-    }
-    let _ = std::fs::remove_dir_all(TYPED);
-    std::fs::rename(new, TYPED).map_err(|e| e.to_string())?;
-    Ok((whole, pins))
+        Ok((whole, pins))
+    })
 }
 
 /// Brings the network up and fetches the entries into DIR.
 fn entries(url: Option<String>) -> Fetched {
     let (i, lease) = net::lease().or_else(|| net::up(ASKED)).ok_or("no network")?;
-    let Some(url) = url.or(lease.bootfile.clone().filter(|b| b.contains("://"))) else { return pxe(&i, &lease) };
-    let pins = listed(&url, &text(&url)?, Path::new(DIR))?;
-    Ok((url.clone(), url, pins))
+    fresh(Path::new(FETCHING), Path::new(DIR), |dir| {
+        let Some(url) = url.or(lease.bootfile.clone().filter(|b| b.contains("://"))) else {
+            return pxe(&i, &lease, dir);
+        };
+        let pins = listed(&url, &text(&url)?, dir)?;
+        Ok((url.clone(), url, pins))
+    })
 }
 
-/// PXELINUX's configuration from the boot server, in the boot file's directory, as PXELINUX looks for it.
-fn pxe(i: &str, l: &net::Lease) -> Fetched {
+/// PXELINUX's configuration from the boot server, in the boot file's directory, as PXELINUX looks for it; its
+/// entries into `dir`.
+fn pxe(i: &str, l: &net::Lease, into: &Path) -> Fetched {
     let (Some(server), Some(boot)) = (&l.next, &l.bootfile) else {
         return Err("no psboot.url and no boot file".into());
     };
@@ -374,17 +396,18 @@ fn pxe(i: &str, l: &net::Lease) -> Fetched {
             log!("network: {}: a URL, not a file on the server", e.label);
             continue;
         }
-        let id: String = e.label.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '-' }).collect();
         let mut options = e.append.clone();
         if e.bootif {
             let m: Vec<String> = mac.iter().map(|b| format!("{b:02x}")).collect();
             options = format!("{options} BOOTIF=01-{}", m.join("-")).trim().to_string();
         }
-        let mut conf = format!("title {}\nsort-key pxe-{n:03}\nlinux {}\n", e.title, path(&e.kernel));
+        let mut conf = format!("title {}\nsort-key {PXE}{n:03}\nlinux {}\n", e.title, path(&e.kernel));
         conf.extend(e.initrd.iter().map(|i| format!("initrd {}\n", path(i))));
         conf.push_str(&format!("options {options}\n"));
-        let (_, to) = local(Path::new(DIR), &format!("loader/entries/pxe-{id}.conf"))?;
-        std::fs::create_dir_all(to.parent().unwrap_or(Path::new(DIR))).map_err(|e| e.to_string())?;
+        let file = |id: &str| local(into, &format!("loader/entries/{id}.conf")).map(|(_, to)| to);
+        let id = pxe_id(&e.label, n, |id| file(id).is_ok_and(|f| f.exists()));
+        let to = file(&id)?;
+        std::fs::create_dir_all(to.parent().unwrap_or(into)).map_err(|e| e.to_string())?;
         std::fs::write(&to, conf).map_err(|e| e.to_string())?;
         n += 1;
     }
@@ -394,14 +417,24 @@ fn pxe(i: &str, l: &net::Lease) -> Fetched {
     Ok((url, root, Pins::new()))
 }
 
-/// `url` into the file `to`, in memory: by HTTP, else by a plugin.
-fn file(url: &str, to: &Path) -> Result<u64, String> {
-    download(url, to, u64::MAX, &[])
+/// The id of PXELINUX's entry `label`, the `n`th: its label with what is not a letter, a digit or `.` as `-`, and
+/// a number after it where that is `taken` by another.
+fn pxe_id(label: &str, n: usize, taken: impl Fn(&str) -> bool) -> String {
+    let named: String = label.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '-' }).collect();
+    let first = format!("{PXE}{named}");
+    let mut id = first.clone();
+    for k in n.. {
+        if !taken(&id) {
+            break;
+        }
+        id = format!("{first}-{k}");
+    }
+    id
 }
 
-/// `url` into the file `to`, in memory, the network up for it first ([`get`]): an entry's uki-url.
+/// `url` into the file `to`, in memory, the network up for it first ([`get`]): by HTTP or TFTP, else by a plugin.
 pub fn fetch(url: &str, to: &Path) -> Result<u64, String> {
-    file(url, to)
+    download(url, to, u64::MAX, &[])
 }
 
 /// `url` into the file `to`, in memory, `max` bytes at most, asked with `headers`: by HTTP or TFTP, else by a
@@ -439,7 +472,7 @@ fn text(url: &str) -> Result<String, String> {
         return tftp::text(url).map_err(|e| format!("{url}: {e}"));
     }
     let to = Path::new(scratch::NET_LIST);
-    file(url, to)?;
+    download(url, to, LIST_MAX as u64, &[])?;
     let t = std::fs::read(to).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(to);
     if t.len() > LIST_MAX {
@@ -489,10 +522,17 @@ fn entry_doubt(source: Option<(String, bool)>, url: Option<&str>, uki: bool, loc
     }
 }
 
+/// Whether the entry `id` in `dir` is a unified kernel image. Found by its id: the directory may have more files
+/// than when its root was made.
+fn is_uki(dir: &Path, id: &str) -> bool {
+    let r = crate::bls::Root(dir);
+    r.entries().iter().find(|(c, e)| r.entry_id(c, e) == id).is_some_and(|(_, e)| e.linux.is_empty())
+}
+
 /// Whether the network is asked for: psboot.url= (`url`), psboot.root=net, psboot itself started from the network
 /// (`fetched`), or an entry to boot (`wanted`) that is one psboot names from PXELINUX's configuration.
 fn asked_for(url: bool, root: Option<&str>, fetched: bool, wanted: &[String]) -> bool {
-    url || root == Some("net") || fetched || wanted.iter().any(|w| w.starts_with("pxe-"))
+    url || root == Some("net") || fetched || wanted.iter().any(|w| w.starts_with(PXE))
 }
 
 /// psboot was started from the network, as its stub says.
@@ -529,7 +569,7 @@ impl Plugin for Network {
             // The drivers and the links only, for the icon to show a cable.
             thread::spawn(|| {
                 load_modules("net");
-                net::cables(Duration::from_secs(10));
+                net::cables(CABLES_WAIT);
             });
         }
     }
@@ -592,7 +632,7 @@ impl Plugin for Network {
         if host_boots() || (!behind && url.is_none()) {
             return None;
         }
-        let uki = behind && crate::bls::Root(&root.dev).entries().get(n).is_some_and(|(_, e)| e.linux.is_empty());
+        let uki = behind && root.entries.get(n).is_some_and(|ours| is_uki(&root.dev, &ours.id));
         let source = || self.source(&root.dev).map_or(("the network".into(), false), |s| (s.base, s.named));
         entry_doubt(behind.then(source), url, uki, crate::policy().locked)
     }
@@ -602,7 +642,7 @@ impl Plugin for Network {
         for f in files {
             let (f, to) = local(root, f)?;
             log!("network: {f}");
-            file(&file_url(&from.base, f, from.pins.contains_key(&below(root, &to)))?, &to)?;
+            fetch(&file_url(&from.base, f, from.pins.contains_key(&below(root, &to)))?, &to)?;
             pinned(&from.pins, root, f, &to)?;
         }
         Ok(())
@@ -777,6 +817,32 @@ mod tests {
         assert!(pinned(&pins, &dir, "/images/vmlinuz", &to).unwrap_err().contains("not what the list pins"));
         assert!(!to.exists(), "a file that is not what the list pins goes");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pxe_labels_that_meet_get_a_number() {
+        let taken = ["pxe-a-b", "pxe-a-b-2"];
+        assert_eq!(pxe_id("Fedora 43", 0, |_| false), "pxe-Fedora-43");
+        assert_eq!(pxe_id("a-b", 1, |id| taken.contains(&id)), "pxe-a-b-1");
+        assert_eq!(pxe_id("a b", 2, |id| taken.contains(&id)), "pxe-a-b-3");
+        assert_eq!(pxe_id("", 0, |_| false), "pxe-");
+    }
+
+    #[test]
+    fn a_fetch_takes_the_place_of_the_last_only_whole() {
+        let d = std::env::temp_dir().join(format!("psboot-fresh-{}", std::process::id()));
+        let (new, dir) = (d.join("new"), d.join("dir"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("old.conf"), "").unwrap();
+        let half = fresh(&new, &dir, |n| {
+            std::fs::write(n.join("half.conf"), "").unwrap();
+            Err::<(), _>("cut".to_string())
+        });
+        assert_eq!(half, Err("cut".into()));
+        assert!(dir.join("old.conf").exists() && !new.exists());
+        fresh(&new, &dir, |n| std::fs::write(n.join("a.conf"), "").map_err(|e| e.to_string())).unwrap();
+        assert!(dir.join("a.conf").exists() && !dir.join("old.conf").exists() && !new.exists());
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
