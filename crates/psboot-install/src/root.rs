@@ -1,6 +1,7 @@
 //! The root file system, which the image list's runtime makes with its method.
 use crate::auto::Step;
 use crate::config::config;
+use crate::platform::platform;
 use crate::runtime::{self, Esp};
 use crate::store::{self, Found};
 use crate::{Dev, Res, confirm, log};
@@ -48,7 +49,8 @@ impl Root {
         Ok(())
     }
 
-    /// What no store has looked up where it comes from, before anything is written: (what, the lookup's error).
+    /// What no store has, the platform's kernel bundle too, looked up where it comes from, before anything is
+    /// written: (what, the lookup's error).
     pub fn look_up_the_rest(&self, image: &str) -> Vec<(String, String)> {
         let mut failed = vec![];
         if self.stored.image.is_none()
@@ -60,6 +62,15 @@ impl Root {
             && let Err(e) = find_runtime(self)
         {
             failed.push((format!("the installer runtime {}", self.runtime.as_deref().unwrap_or("")), e));
+        }
+        // No store holds it, and whether the image needs it is known only once the image is written.
+        if let Some(bundle) = crate::kernel::image(None, platform().kernel_bundle().as_deref())
+            && let Err(e) = find_layer(&bundle)
+        {
+            failed.push((
+                format!("the kernel bundle {bundle}, which an image whose kernel this machine does not run needs"),
+                e,
+            ));
         }
         failed
     }
