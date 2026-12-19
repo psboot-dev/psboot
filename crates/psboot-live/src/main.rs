@@ -162,28 +162,72 @@ fn user(name: &str, hash: &str, made: &mut Vec<PathBuf>) -> io::Result<()> {
         }
         let home = format!("/home/{name}");
         mkdirs(&home, made)?;
-        for e in fs::read_dir("/etc/skel").into_iter().flatten().flatten() {
-            if e.file_type().is_ok_and(|t| t.is_file()) {
-                let to = Path::new(&home).join(e.file_name());
-                if fs::copy(e.path(), &to).is_ok() {
-                    made.push(to);
-                }
-            }
-        }
-        for e in fs::read_dir(&home)?.flatten().map(|e| e.path()).chain([home.clone().into()]) {
-            std::os::unix::fs::chown(&e, Some(id), Some(id))?;
-        }
+        skel(Path::new("/etc/skel"), Path::new(&home), id, made);
+        std::os::unix::fs::chown(&home, Some(id), Some(id))?;
         fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
     }
     password(name, hash, made)
 }
 
-/// Root logged in on the consoles.
+/// What `from` has, copied to `to` with its directories and links, all of it owned by `id`; what cannot be copied is
+/// left out.
+fn skel(from: &Path, to: &Path, id: u32, made: &mut Vec<PathBuf>) {
+    for e in fs::read_dir(from).into_iter().flatten().flatten() {
+        let (from, to) = (e.path(), to.join(e.file_name()));
+        let Ok(t) = e.file_type() else { continue };
+        let copied = if t.is_dir() {
+            fs::create_dir(&to)
+        } else if t.is_symlink() {
+            fs::read_link(&from).and_then(|l| std::os::unix::fs::symlink(l, &to))
+        } else if t.is_file() {
+            fs::copy(&from, &to).map(|_| ())
+        } else {
+            continue;
+        };
+        if copied.and_then(|()| std::os::unix::fs::lchown(&to, Some(id), Some(id))).is_err() {
+            continue;
+        }
+        made.push(to.clone());
+        if t.is_dir() {
+            skel(&from, &to, id, made);
+        }
+    }
+}
+
+/// The serial consoles' agetty, and the virtual consoles' where the image's own getty@ is not agetty's.
+const AGETTY: &str = "-/sbin/agetty --autologin root --noclear --keep-baud 115200,57600,38400,9600 - $TERM";
+
+/// The image's getty@ command `exec` with root logged in: agetty's `--autologin root`, and `-f` in the options for
+/// login that `-o` gives, which replace agetty's own. None for a command that is not agetty.
+fn autologin_exec(exec: &str) -> Option<String> {
+    let (program, rest) = exec.trim().split_once(char::is_whitespace)?;
+    // systemd's prefixes, `-` and the like, before the path.
+    let path = program.trim_start_matches(['-', '@', ':', '+', '!']);
+    if path.rsplit('/').next() != Some("agetty") {
+        return None;
+    }
+    let mut rest = rest.trim().to_string();
+    for o in ["-o '", "-o \"", "--login-options '", "--login-options \"", "--login-options='", "--login-options=\""] {
+        if let Some(at) = rest.find(o).map(|at| at + o.len()) {
+            let options = &rest[at..];
+            if !options.split(['\'', '"']).next().unwrap_or_default().split_whitespace().any(|w| w == "-f") {
+                rest.insert_str(at, "-f ");
+            }
+            break;
+        }
+    }
+    Some(format!("{program} --autologin root {rest}"))
+}
+
+/// Root logged in on the consoles: on the virtual ones by the image's own getty@ command with `--autologin`.
 fn autologin(made: &mut Vec<PathBuf>) -> io::Result<()> {
-    for g in ["getty", "serial-getty"] {
+    let units = ["/etc/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"];
+    let unit = units.iter().find_map(|d| fs::read_to_string(format!("{d}/getty@.service")).ok()).unwrap_or_default();
+    let own = unit.lines().filter_map(|l| l.trim().strip_prefix("ExecStart=")).rfind(|e| !e.is_empty());
+    let getty = own.and_then(autologin_exec).unwrap_or_else(|| AGETTY.into());
+    for (g, exec) in [("getty", getty.as_str()), ("serial-getty", AGETTY)] {
         let d = format!("/etc/systemd/system/{g}@.service.d");
         mkdirs(&d, made)?;
-        let exec = "-/sbin/agetty --autologin root --noclear --keep-baud 115200,57600,38400,9600 - $TERM";
         fs::write(format!("{d}/psboot.conf"), format!("[Service]\nExecStart=\nExecStart={exec}\n"))?;
         made.push(format!("{d}/psboot.conf").into());
     }
@@ -408,9 +452,27 @@ fn run() -> io::Result<std::convert::Infallible> {
     Err(io::Error::new(e.kind(), format!("{init}: {e}")))
 }
 
+/// How long a failure stays on the console before the machine restarts.
+const FAILED_RESTART: Duration = Duration::from_secs(30);
+
+/// Whether a failure stays on the console: `psboot.debug`, or `psboot.debug=` a value that is not false.
+fn debug(cmdline: &str) -> bool {
+    let word = cmdline.split_whitespace().rev().find(|w| *w == "psboot.debug" || w.starts_with("psboot.debug="));
+    word.is_some_and(|w| w.strip_prefix("psboot.debug=").is_none_or(|v| psboot_core::boolean(v).unwrap_or(true)))
+}
+
 fn main() {
     let Err(e) = run();
     eprintln!("psboot-live: {e}");
+    if !debug(&fs::read_to_string("/proc/cmdline").unwrap_or_default()) {
+        eprintln!("psboot-live: restarting in {} seconds", FAILED_RESTART.as_secs());
+        std::thread::sleep(FAILED_RESTART);
+        unsafe {
+            libc::sync();
+            libc::reboot(libc::RB_AUTOBOOT);
+        }
+        eprintln!("psboot-live: cannot restart: {}", io::Error::last_os_error());
+    }
     // The first process must not end.
     loop {
         std::thread::sleep(std::time::Duration::from_secs(3600));
@@ -439,5 +501,49 @@ mod tests {
             assert!(!valid_name(bad), "{bad}");
         }
         assert!(valid_hash("$6$salt$hash") && !valid_hash("x:0:0") && !valid_hash("x\ny"));
+    }
+
+    #[test]
+    fn a_failure_stays_with_psboot_debug() {
+        assert!(debug("ro psboot.debug") && debug("psboot.debug=1") && debug("psboot.debug=0 psboot.debug=yes"));
+        assert!(!debug("ro") && !debug("psboot.debug=off") && !debug("psboot.debugger"));
+    }
+
+    #[test]
+    fn autologin_keeps_the_images_getty() {
+        let systemd = r"-/sbin/agetty -o '-p -- \\u' --noclear - $TERM";
+        assert_eq!(
+            autologin_exec(systemd).unwrap(),
+            r"-/sbin/agetty --autologin root -o '-f -p -- \\u' --noclear - $TERM"
+        );
+        let own = "-/usr/bin/agetty --login-options=\"-f -- \\u\" --noreset tty1";
+        assert_eq!(
+            autologin_exec(own).unwrap(),
+            "-/usr/bin/agetty --autologin root --login-options=\"-f -- \\u\" --noreset tty1"
+        );
+        assert_eq!(
+            autologin_exec("-/sbin/agetty --noclear %I $TERM").unwrap(),
+            "-/sbin/agetty --autologin root --noclear %I $TERM"
+        );
+        assert_eq!(autologin_exec("/sbin/mingetty %I"), None);
+    }
+
+    #[test]
+    fn skel_with_its_directories() {
+        let at = std::env::temp_dir().join(format!("psboot-live-skel-{}", std::process::id()));
+        let (from, to) = (at.join("skel"), at.join("home"));
+        fs::create_dir_all(from.join(".config/a")).unwrap();
+        fs::write(from.join(".bashrc"), "x").unwrap();
+        fs::write(from.join(".config/a/b"), "y").unwrap();
+        std::os::unix::fs::symlink("a/b", from.join(".config/c")).unwrap();
+        fs::create_dir_all(&to).unwrap();
+        let mut made = vec![];
+        let id = fs::metadata(&at).unwrap().uid();
+        skel(&from, &to, id, &mut made);
+        assert_eq!(fs::read_to_string(to.join(".config/a/b")).unwrap(), "y");
+        assert_eq!(fs::read_to_string(to.join(".config/c")).unwrap(), "y");
+        assert_eq!(fs::read_to_string(to.join(".bashrc")).unwrap(), "x");
+        assert_eq!(made.len(), 5);
+        fs::remove_dir_all(&at).unwrap();
     }
 }

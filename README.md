@@ -480,7 +480,9 @@ replaces psboot's), and `<name>/set` lists its modules and programs (`Set::parse
 `plugins`, `remote`, `svg`, `uefi` and `wifi` are its built-in plugins. `install` is "Install Linux…" in the
 Advanced menu, for a platform whose psboot build hands over an installer (`psboot::install::Installer`, psboot-ps5's
 ps5-install). `live` is "Try Linux…" there: an image in an image store with the live files `store --live` made beside
-it, its root read from the drive by the live /init (the bootc set's, or the live set's alone). With an installer that
+it, its root read from the drive by the live /init (the bootc set's, or the live set's alone); when the live /init
+fails, it says why and restarts the machine after 30 seconds, or stays on the message with `psboot.debug` on its
+kernel's command line. With an installer that
 has a store command, both save images in `psboot/images/` on a USB drive's FAT or exFAT partition picked in the menu,
 after a screen that says so: "Install Linux…" an image from the network, "Try Linux…" a stored image's live files
 or an image from the network with them, then boots it. psboot-install's config (`etc/psboot/install.conf`: `list=`,
