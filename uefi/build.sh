@@ -4,7 +4,8 @@
 #   KEPT=<directory: its <target> is used, else it gets the one built here; one for each source, patch and config>
 #   In place of psboot's U-Boot: UBOOT_REPO=<git URL>, UBOOT_REV=<commit>, UBOOT_PATCH=<file, or empty for none>,
 #   UBOOT_DEFCONFIG=<name: the tree's configs/<name>_defconfig>, UBOOT_CONFIG=<file: lines added to it, in a copy>,
-#   UBOOT_TARGET=<make target, the file the shim or (aarch64) <out> is> (default u-boot.bin)
+#   UBOOT_TARGET=<make target, the file the shim or (aarch64) <out> is> (default u-boot.bin),
+#   UBOOT_BOOTCMD=<file: a U-Boot script, joined into CONFIG_BOOTCOMMAND as bootcmd.cmd is>
 #   PSBOOT_SOURCES=<dir: build/sources.sh's downloads, no network>, PSBOOT_JOBS=<make jobs, default nproc>,
 #   PSBOOT_BUILD=<psboot-build, else cargo runs this checkout's>
 set -eu
@@ -17,11 +18,14 @@ esac
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-# CONFIG_<$1> from the U-Boot script $2: its lines joined into one, @NAME@ (@NAME+8@) the address of bda::NAME (+8).
+# CONFIG_<$1> from the U-Boot script $2 (in uefi/, or a full path): its lines joined into one, @NAME@ (@NAME+8@)
+# the address of bda::NAME (+8).
 script() {
+    f=$2
+    [ "${f#/}" != "$f" ] || f=$here/$2
     bda=$(sed -n 's/^pub const \([A-Z_]*\): u64 = 0x\([0-9a-f]*\);$/\1 \2/p' "$here/src/bda.rs" |
         while read -r n v; do printf 's/@%s@/%x/g; s/@%s+8@/%x/g; ' "$n" $((0x$v)) "$n" $((0x$v + 8)); done)
-    line=$(sed -e 's/^[[:space:]]*//' -e '/^#/d' -e '/^$/d' -e "$bda" "$here/$2" |
+    line=$(sed -e 's/^[[:space:]]*//' -e '/^#/d' -e '/^$/d' -e "$bda" "$f" |
         awk '{ printf "%s%s", sep, $0; sep = /(then|else|do)$/ ? " " : "; " }')
     case $line in *@*) echo "$2: $line" >&2; exit 1 ;; esac
     printf 'CONFIG_%s="%s"\n' "$1" "$(printf '%s' "$line" | sed 's/[\\"]/\\&/g')"
@@ -41,6 +45,9 @@ if [ -z "${UBOOT:-}" ]; then
     else
         git -C "$UBOOT" fetch -q --depth 1 "${UBOOT_REPO:-https://github.com/u-boot/u-boot}" "$rev"
         git -C "$UBOOT" checkout -q FETCH_HEAD
+        # U-Boot stamps the build's date into its version: the commit's keeps the same sources the same bytes.
+        : "${SOURCE_DATE_EPOCH:=$(git -C "$UBOOT" log -1 --format=%ct)}"
+        export SOURCE_DATE_EPOCH
     fi
     patch=${UBOOT_PATCH-$here/u-boot.patch}
     [ -z "${UBOOT_PATCH:-}" ] || patch=$(realpath "$UBOOT_PATCH")
@@ -54,6 +61,10 @@ if [ -z "${UBOOT:-}" ]; then
     [ "$cfg" != psboot ] || { script BOOTCOMMAND bootcmd.cmd && script PREBOOT preboot.cmd; } >> "$UBOOT/configs/${cfg}_defconfig"
     [ ! -f "${SHIM:-}/u-boot.config" ] || add "$SHIM/u-boot.config"
     [ -z "${UBOOT_CONFIG:-}" ] || add "$UBOOT_CONFIG"
+    if [ -n "${UBOOT_BOOTCMD:-}" ]; then
+        script BOOTCOMMAND "$(realpath "$UBOOT_BOOTCMD")" > "$work/bootcmd.config"
+        add "$work/bootcmd.config"
+    fi
     make -s -C "$UBOOT" ${cross:+CROSS_COMPILE=$cross} "${cfg}_defconfig"
     make -s -C "$UBOOT" ${cross:+CROSS_COMPILE=$cross} -j"${PSBOOT_JOBS:-$(nproc)}" "$bin"
     [ -z "${KEPT:-}" ] || { mkdir -p "$KEPT" && cp "$UBOOT/$bin" "$KEPT/"; }
