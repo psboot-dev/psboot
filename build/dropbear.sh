@@ -1,13 +1,12 @@
 #!/bin/bash
-# Static dropbear (the remote plugin's SSH server) from Dropbear's repository at REV, with musl-gcc (Debian and
-# Ubuntu: musl-tools): one program that is dropbear, and dropbearkey when run by that name. Public keys only: no
-# password logins, no forwarding, no SFTP, no zlib.
+# Static dropbear (the remote plugin's SSH server) from Dropbear's repository at build/versions' commit, with
+# musl-gcc (Debian and Ubuntu: musl-tools): one program that is dropbear, and dropbearkey when run by that name. Public
+# keys only: no password logins, no forwarding, no SFTP, no zlib.
 # Usage: build/dropbear.sh <out>
 #   PSBOOT_SOURCES=<dir: build/sources.sh's downloads, no network>, PSBOOT_JOBS=<make jobs, default nproc>
 set -euo pipefail
 
-# DROPBEAR_2026.95
-REV=c83774d6d8271172def0d430af521b4605133e0d
+read -r _ REV _ < <(grep "^dropbear " "$(dirname "$0")/versions")
 OUT="$(realpath -m "$1")"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT

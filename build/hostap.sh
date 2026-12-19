@@ -8,11 +8,7 @@
 #   PSBOOT_SOURCES=<dir: build/sources.sh's downloads, no network>, PSBOOT_JOBS=<make jobs, default nproc>
 set -euo pipefail
 
-V=2.12
-declare -A SHA256=(
-    [wpa_supplicant]=08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6
-    [hostapd]=f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e619bd5796b70eabd
-)
+VERSIONS="$(dirname "$0")/versions"
 OUT="$(realpath -m "$1")"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
@@ -21,12 +17,13 @@ if [ -n "${2:-}" ]; then
     tar -xf "$2" -C "$W/src" --strip-components=1
 else
     for p in wpa_supplicant hostapd; do
+        read -r _ v sum < <(grep "^$p " "$VERSIONS")
         if [ -n "${PSBOOT_SOURCES:-}" ]; then
-            cp "$PSBOOT_SOURCES/$p-$V.tar.gz" "$W/$p.tar.gz"
+            cp "$PSBOOT_SOURCES/$p-$v.tar.gz" "$W/$p.tar.gz"
         else
-            curl -sSfL "https://w1.fi/releases/$p-$V.tar.gz" -o "$W/$p.tar.gz"
+            curl -sSfL "https://w1.fi/releases/$p-$v.tar.gz" -o "$W/$p.tar.gz"
         fi
-        sha256sum -c --quiet <<<"${SHA256[$p]}  $W/$p.tar.gz"
+        sha256sum -c --quiet <<<"$sum  $W/$p.tar.gz"
         tar -xzf "$W/$p.tar.gz" -C "$W/src" --strip-components=1
     done
 fi

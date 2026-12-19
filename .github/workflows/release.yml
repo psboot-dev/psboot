@@ -58,10 +58,11 @@ jobs:
           sh .github/apt.sh install busybox-static zstd zip kmod libnl-3-dev libnl-genl-3-dev \
             libssl-dev libzstd-dev zlib1g-dev pkg-config build-essential bison flex bc libelf-dev libgnutls28-dev uuid-dev musl-tools cpio
           sh .github/rust.sh
-          # For the caches' keys: what hostap links into its static binaries, and the rustc cargo's builds are of.
+          # For the caches' keys: what hostap links into its static binaries, the rustc cargo's builds are of, and dropbear's musl.
           {
             echo "libs=$(dpkg-query -W -f '${Package} ${Version}\n' libc6-dev libssl-dev libnl-3-dev libnl-genl-3-dev libzstd-dev zlib1g-dev | sha256sum | cut -c1-12)"
             echo "rustc=$(PATH="$HOME/.cargo/bin:$PATH" rustc -V | cut -d' ' -f2)"
+            echo "musl=$(dpkg-query -W -f '${Version}' musl-dev)"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: kernel
@@ -74,7 +75,11 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/hostap
-          key: hostap-${{ matrix.arch }}-${{ hashFiles('build/hostap.sh') }}-${{ steps.tools.outputs.libs }}
+          key: hostap-${{ matrix.arch }}-${{ hashFiles('build/hostap.sh', 'build/versions') }}-${{ steps.tools.outputs.libs }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/dropbear
+          key: dropbear-${{ matrix.arch }}-${{ hashFiles('build/dropbear.sh', 'build/versions') }}-${{ steps.tools.outputs.musl }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/u-boot
@@ -113,7 +118,7 @@ jobs:
         run: |
           git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null || git tag "v$VERSION"
           unset BUILD PSBOOT_BUILD_ID
-          HOSTAP=work/hostap UBOOT_SHIM=work/uboot-shim KEPT=work/u-boot sh build/psboot.sh "$ARCH" work/psboot-kernel work/psboot
+          HOSTAP=work/hostap DROPBEAR_DIR=work/dropbear UBOOT_SHIM=work/uboot-shim KEPT=work/u-boot sh build/psboot.sh "$ARCH" work/psboot-kernel work/psboot
           ls -l work/psboot
       - name: psboot-${{ matrix.arch }}.efi is psboot ${{ needs.version.outputs.version }}, as psbootctl update reads it
         run: |

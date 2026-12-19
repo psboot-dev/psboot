@@ -8,13 +8,14 @@ if ! ls "$(rustc --print target-libdir --target "$m")"/libstd-*.rlib > /dev/null
     mkdir -p "$u"
     if [ ! -d "$src" ]; then
         # Fedora's rust-src leaves LLVM out: libunwind's last release of its own.
-        v=21.1.8 t=$u/libunwind.tar.xz
+        l=$(dirname "$0")/versions t=$u/libunwind.tar.xz
+        v=$(awk '$1 == "libunwind" { print $2 }' "$l") sum=$(awk '$1 == "libunwind" { print $3 }' "$l")
         if [ -n "${PSBOOT_SOURCES:-}" ]; then
             cp "$PSBOOT_SOURCES/libunwind-$v.src.tar.xz" "$t"
         else
             curl -sSfL "https://github.com/llvm/llvm-project/releases/download/llvmorg-$v/libunwind-$v.src.tar.xz" -o "$t"
         fi
-        echo "03e8adc6c3bdde657dcaedc94886ea70d1f7d551d622fcd8a36a8300e5c36cbc  $t" | sha256sum -c --quiet
+        echo "$sum  $t" | sha256sum -c --quiet
         tar -xJf "$t" -C "$u" && src=$u/libunwind-$v.src
     fi
     f="-O2 -fno-exceptions -funwind-tables -fvisibility=hidden -D_LIBUNWIND_IS_NATIVE_ONLY -DNDEBUG -I$src/include"
