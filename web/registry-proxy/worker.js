@@ -9,8 +9,10 @@
 const REGISTRIES = new Map([["ghcr.io", "ghcr.io"], ["quay.io", "quay.io"], ["docker.io", "registry-1.docker.io"]]);
 const PATH = /^\/v2\/[a-z0-9._\/-]+\/(manifests|blobs|tags)\/[A-Za-z0-9._:+-]+$/;
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
-const PASSED = ["content-type", "content-length", "content-range", "docker-content-digest", "etag"];
+const PASSED = ["content-type", "content-length", "content-range", "docker-content-digest"];
+// Pull tokens by registry and repository, the newest last: at most TOKENS.
 const tokens = new Map();
+const TOKENS = 500;
 
 export default {
   async fetch(req, env) {
@@ -34,15 +36,19 @@ export default {
     const [, name, ...rest] = url.pathname.split("/");
     const host = REGISTRIES.get(name);
     const path = `/${rest.join("/")}`;
-    if (!host || !PATH.test(path) || path.includes("..")) return new Response("not a registry path\n", { status: 404, headers: cors });
+    const kind = PATH.exec(path)?.[1];
+    if (!host || !kind || path.includes("..")) return new Response("not a registry path\n", { status: 404, headers: cors });
     let res;
     try {
-      res = await registry(req, `https://${host}${path}${url.search}`);
+      // Only a tag list takes parameters (n, last).
+      res = await registry(req, `https://${host}${path}${kind === "tags" ? url.search : ""}`);
     } catch (e) {
       return new Response(`${e.message}\n`, { status: 502, headers: cors });
     }
     const headers = new Headers(cors);
-    for (const h of PASSED) if (res.headers.has(h)) headers.set(h, res.headers.get(h));
+    // The body is decoded if the registry compressed it: its length is not the one the registry sent.
+    const decoded = res.headers.has("content-encoding");
+    for (const h of PASSED) if (res.headers.has(h) && !(decoded && h === "content-length")) headers.set(h, res.headers.get(h));
     return new Response(req.method === "HEAD" ? null : res.body, { status: res.status, headers });
   },
 };
@@ -59,14 +65,16 @@ async function registry(req, target) {
     if (auth) res = await send(auth);
   }
   for (let i = 0; i < 5 && [301, 302, 303, 307, 308].includes(res.status); i++) {
-    const next = new URL(res.headers.get("location"), target);
+    const location = res.headers.get("location");
+    if (!location) break;
+    const next = new URL(location, target);
     if (next.protocol !== "https:") break;
     res = await fetch(next, { method: req.method, headers, redirect: "manual" });
   }
   return res;
 }
 
-const repo = (target) => new URL(target).pathname.split(/\/(?:manifests|blobs|tags)\//)[0];
+const repo = (target) => new URL(target).pathname.replace(/\/(?:manifests|blobs|tags)\/[^/]+$/, "");
 const cached = (target) => {
   const t = tokens.get(new URL(target).host + repo(target));
   return t && t.until > Date.now() ? { authorization: `Bearer ${t.token}` } : {};
@@ -84,6 +92,9 @@ async function token(target, challenge) {
   const j = await r.json();
   const t = j.token ?? j.access_token;
   if (!t) return null;
-  tokens.set(new URL(target).host + repo(target), { token: t, until: Date.now() + ((j.expires_in ?? 60) - 10) * 1000 });
+  const key = new URL(target).host + repo(target);
+  tokens.delete(key);
+  tokens.set(key, { token: t, until: Date.now() + ((j.expires_in ?? 60) - 10) * 1000 });
+  for (const [k, old] of tokens) if (tokens.size > TOKENS || old.until <= Date.now()) tokens.delete(k);
   return { authorization: `Bearer ${t}` };
 }
