@@ -35,7 +35,7 @@
 <body>
 <main>
   <h1>psboot <small>in a browser</small></h1>
-  <p>psboot in <a href="https://github.com/pithings/unkernel">unkernel</a>, Linux compiled to WebAssembly: it finds the boot entries on the disks and the network, shows its menu and boots the one picked, all in this tab. An arm64 container image is pulled onto a disk kept in this browser and boots on unkernel's kernel: a bootc image with its own initramfs, any other (debian, alpine) by its init, or its shell when it has none. It is pulled through the project's proxy, <span id="proxy">proxy.psboot.dev</span>, from ghcr.io, quay.io or Docker Hub.
+  <p>psboot in <a href="https://github.com/pithings/unkernel">unkernel</a>, Linux compiled to WebAssembly: it finds the boot entries on the disks and the network, shows its menu and boots the one picked, all in this tab. An arm64 container image is pulled onto a disk kept in this browser and boots on unkernel's kernel: a bootc image with its own initramfs, any other (debian, alpine) by its init, or its shell when it has none. It is pulled through the project's proxy, <span id="proxy">proxy.psboot.dev</span>, from ghcr.io, quay.io or Docker Hub. It stays in this browser, and is the one psboot boots when its name is typed again.
     <a href="../">psboot.dev</a> <a id="source">Source</a> <a id="licenses">Licenses</a></p>
   <noscript><p>This page needs JavaScript.</p></noscript>
   <form id="form">

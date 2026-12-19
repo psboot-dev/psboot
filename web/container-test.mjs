@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync, zstdCompressSync } from "node:zlib";
 import { bundledBoot, createImageFromKwsparse, openDisk } from "unkernel/node";
-import { filter, newState, pull, relabel } from "./container.mjs";
+import { filter, newState, normalRef, pull, relabel } from "./container.mjs";
 import { cpio, pullStage, stage1 as stage1Of } from "./cpio.mjs";
 import { boot } from "./host.mjs";
 
@@ -138,6 +138,12 @@ const proxy = `http://127.0.0.1:${server.address().port}`;
 
 const fails = [];
 const check = (ok, what) => (ok ? console.log(`\nok: ${what}`) : fails.push(what));
+
+console.log("\n=== references");
+const sha = `sha256:${"a".repeat(64)}`;
+check(normalRef("alpine") === "docker.io/library/alpine:latest" && normalRef("docker.io/library/alpine:latest") === "docker.io/library/alpine:latest" &&
+  normalRef("quay.io/fedora/fedora-bootc:45") === "quay.io/fedora/fedora-bootc:45" && normalRef(`localhost:5000/a@${sha}`) === `localhost:5000/a@${sha}`,
+  "two ways to write one image are one reference");
 
 console.log("\n=== filter");
 // The paths the filter passes of each layer's tar, top layer first.
