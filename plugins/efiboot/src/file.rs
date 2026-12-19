@@ -93,14 +93,22 @@ fn block_size(fd: &rustix::fd::OwnedFd) -> Result<u64, String> {
     }
 }
 
-/// Where a file of a mounted image is in it: offset and length, the file taken to be in one piece (ISO 9660 keeps
-/// one so; UDF does most of the time).
+/// Where a file of a mounted image is in it: offset and length. An error unless its first and last blocks say it is
+/// in one piece (ISO 9660 keeps a file so; UDF does most of the time).
 pub fn block(p: &str) -> Result<(u64, u64), String> {
     let fd = fs::open(p, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty()).map_err(|e| format!("{p}: {e}"))?;
     let size = block_size(&fd)?;
-    let mut b = 0i32;
-    unsafe { ioctl(&fd, Updater::<1, i32>::new(&mut b)) }.map_err(|e| format!("FIBMAP: {e}"))?;
-    Ok((b as u64 * size, size_of(p)))
+    let on_image = |i: u64| -> Result<u64, String> {
+        let mut b = i32::try_from(i).map_err(|_| format!("{p}: too large"))?;
+        unsafe { ioctl(&fd, Updater::<1, i32>::new(&mut b)) }.map_err(|e| format!("FIBMAP: {e}"))?;
+        u64::try_from(b).ok().filter(|b| *b > 0).ok_or_else(|| format!("{p}: a block not on the image"))
+    };
+    let len = size_of(p);
+    let (first, last) = (on_image(0)?, len.saturating_sub(1) / size);
+    if last > 0 && on_image(last)? != first + last {
+        return Err(format!("{p}: not in one piece on the image"));
+    }
+    Ok((first * size, len))
 }
 
 /// The block device the file `p` is on ("/dev/sda2"), and where that is mounted.
@@ -196,4 +204,29 @@ fn magic_in_place() {
     assert_eq!(check_magic(d, &[], 0, b"MZ"), Err("past the image's end".into()));
     std::fs::remove_file(&dev).unwrap();
     assert!(check_magic(d, &extents, 12, b"MZ").unwrap_err().starts_with(&format!("{d}: ")));
+}
+
+/// FIBMAP needs root and a file system that has it (not tmpfs).
+#[cfg(test)]
+#[test]
+#[ignore = "root"]
+fn one_piece() {
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = std::env::temp_dir();
+    let p = dir.join(format!("psboot-efiboot-block-{}", std::process::id()));
+    let name = p.to_str().unwrap();
+    let mut f = std::fs::File::create(&p).unwrap();
+    f.write_all(&[1; 12288]).unwrap();
+    f.sync_all().unwrap();
+    let (at, len) = block(name).unwrap();
+    assert!(at > 0 && len == 12288);
+    // A hole where it starts, then an empty file.
+    f.set_len(0).unwrap();
+    f.seek(SeekFrom::Start(8192)).unwrap();
+    f.write_all(&[1; 4096]).unwrap();
+    f.sync_all().unwrap();
+    assert_eq!(block(name), Err(format!("{name}: a block not on the image")));
+    f.set_len(0).unwrap();
+    assert_eq!(block(name), Err(format!("{name}: a block not on the image")));
+    std::fs::remove_file(&p).unwrap();
 }
