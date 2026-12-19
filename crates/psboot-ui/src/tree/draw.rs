@@ -66,9 +66,10 @@ fn read(p: &Path) -> Option<Vec<u8>> {
     psboot_core::read_file(p, FILE_MAX).ok()
 }
 
-/// Whether BURG reads `p` as a TGA picture: by its name's `.tga`, as video/bitmap.c matches it.
+/// Whether `p` is read as a TGA picture, which has no magic number: by its name's `.tga` in any case (BURG's
+/// video/bitmap.c takes lower case only).
 fn tga(p: &Path) -> bool {
-    p.extension().is_some_and(|e| e == "tga")
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tga"))
 }
 
 /// What a scaled picture was made from: the file, how often it is repeated across and down, the part of that
@@ -1281,12 +1282,12 @@ mod tests {
     }
 
     #[test]
-    fn tga_pictures_by_their_name() {
+    fn tga_pictures_by_their_name_in_any_case() {
         let dir = scratch("tga");
         let b = crate::tree::tga::tests::rgba_2x2(0x20);
-        let (tga, upper) = (file(&dir, "a.tga", &b), file(&dir, "a.TGA", &b));
+        let (tga, upper, other) = (file(&dir, "a.tga", &b), file(&dir, "a.TGA", &b), file(&dir, "a.tgx", &b));
         let images = Images::default();
-        assert_eq!((images.size(&tga), images.size(&upper)), (Some((2, 2)), None));
+        assert_eq!((images.size(&tga), images.size(&upper), images.size(&other)), (Some((2, 2)), Some((2, 2)), None));
         let c = drawn(&bitmap(&tga, Scale::Stretch, None, None), Px::new(0, 0, 4, 4), 1.0);
         assert_eq!([c.px[0], c.px[3], c.px[3 * 40]], [0xff0000, 0x00ff00, 0x0000ff]);
     }
