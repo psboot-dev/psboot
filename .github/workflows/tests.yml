@@ -379,6 +379,7 @@ jobs:
             cargo build --locked --release -p psboot --features handoff --target aarch64-unknown-linux-musl
           cd web && npm ci --no-audit --no-fund && node test.mjs ../target/aarch64-unknown-linux-musl/release/psboot
           node container-test.mjs ../target/aarch64-unknown-linux-musl/release/psboot
+          node registry-proxy/test.mjs
       - name: The page, with its sample disks
         run: |
           sh .github/apt.sh install fdisk qemu-user-binfmt
