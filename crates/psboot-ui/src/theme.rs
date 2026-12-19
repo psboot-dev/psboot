@@ -52,11 +52,12 @@ impl Default for Theme {
 }
 
 /// The few TOML the themes need: [section] and key = "string", number, true or false.
-fn parse(text: &str) -> HashMap<String, String> {
+fn parse(text: &str) -> Keys {
     let mut section = String::new();
     let mut out = HashMap::new();
     for l in text.lines().map(str::trim) {
-        if let Some(s) = l.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+        let head = l.split('#').next().unwrap_or_default().trim_end();
+        if let Some(s) = head.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = s.trim().to_string();
         } else if let Some((k, v)) = l.split_once('=') {
             let v = v.trim();
@@ -67,7 +68,7 @@ fn parse(text: &str) -> HashMap<String, String> {
             out.insert(format!("{section}.{}", k.trim()), v.to_string());
         }
     }
-    out
+    Keys(out)
 }
 
 /// The icon packs of `named` ("a, b"), in that order; every one there is, by name, when it names none.
@@ -169,35 +170,86 @@ fn wanted() -> Option<String> {
     }
     let want = option("theme");
     let want = want.or_else(|| fs::read_to_string("/etc/psboot/theme").ok().map(|s| s.trim().to_string()));
-    want.filter(|w| !w.is_empty() && !w.contains('/'))
+    want.filter(|w| name_ok(w))
+}
+
+fn themes() -> PathBuf {
+    Path::new("/").join(SHARE).join("themes")
+}
+
+/// What the theme in a directory is.
+enum Kind {
+    /// psboot's: theme.toml's text.
+    Toml(String),
+    /// BURG's: no theme.toml, a file `theme`.
+    Burg,
+    /// Neither: why theme.toml could not be read.
+    Neither(std::io::Error),
+}
+
+fn kind(dir: &Path) -> Kind {
+    match fs::read_to_string(dir.join("theme.toml")) {
+        Ok(t) => Kind::Toml(t),
+        Err(_) if dir.join("theme").is_file() => Kind::Burg,
+        Err(e) => Kind::Neither(e),
+    }
 }
 
 /// The BURG theme [`Theme::load`] would take, for the text menu; none for any other theme.
 pub(crate) fn burg_named() -> Option<Arc<Loaded>> {
     let want = wanted()?;
-    let themes = Path::new("/").join(SHARE).join("themes");
-    let dir = themes.join(&want);
-    if fs::read_to_string(dir.join("theme.toml")).is_ok() || !dir.join("theme").is_file() {
+    let themes = themes();
+    if !matches!(kind(&themes.join(&want)), Kind::Burg) {
         return None;
     }
     Loaded::get(&themes, &want)
 }
 
 fn color(s: &str) -> Option<u32> {
-    u32::from_str_radix(s.strip_prefix('#')?, 16).ok().filter(|_| s.len() == 7)
+    let hex = s.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    u32::from_str_radix(hex, 16).ok()
+}
+
+/// theme.toml's keys, as the themes use them.
+struct Keys(HashMap<String, String>);
+
+impl Keys {
+    fn get(&self, key: &str) -> Option<&str> {
+        self.0.get(key).map(String::as_str)
+    }
+
+    /// A finite number: "nan" is a number to parse, and passes clamp.
+    fn num(&self, key: &str) -> Option<f32> {
+        self.get(key).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite())
+    }
+
+    fn color(&self, key: &str) -> Option<u32> {
+        self.get(key).and_then(color)
+    }
+
+    /// A file below the theme's directory: joined to it, "/dev/zero" would be read as it is.
+    fn file(&self, key: &str) -> Option<&str> {
+        let below = |f: &&str| Path::new(f).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+        self.get(key).filter(below)
+    }
+
+    /// The theme's `icons/`, then the packs it names.
+    fn icons(&self, dir: &Path) -> Vec<PathBuf> {
+        [dir.join("icons")].into_iter().chain(packs(self.get("icons.packs").unwrap_or_default())).collect()
+    }
 }
 
 /// The tree of the native theme in `dir` whose theme.toml has keys `k`: its `[theme] tree`, else `theme.ui`,
 /// when that file is there and `[theme] format` is 1 or not given.
-fn native(k: &HashMap<String, String>, dir: &Path) -> Option<Arc<Loaded>> {
+fn native(k: &Keys, dir: &Path) -> Option<Arc<Loaded>> {
     let name = dir.file_name()?.to_str()?;
     let themes = dir.parent()?;
-    if let Some(f) = k.get("theme.format").filter(|f| f.as_str() != "1") {
+    if let Some(f) = k.get("theme.format").filter(|f| *f != "1") {
         log!("theme {}: format {} is not known; its tree is not read", shown(name), shown(f));
         return None;
     }
     let named = k.get("theme.tree");
-    let file = named.map_or("theme.ui", String::as_str);
+    let file = named.unwrap_or("theme.ui");
     let found = crate::tree::node::confine(themes, Path::new(name), file);
     let why = match found {
         Ok(p) if p.is_file() => None,
@@ -215,10 +267,8 @@ fn native(k: &HashMap<String, String>, dir: &Path) -> Option<Arc<Loaded>> {
 }
 
 /// theme.toml's keys as the native tree's variables: the released keys by their meaning, then `[vars]`.
-fn vars(k: &HashMap<String, String>, dir: &Path) -> Vec<(String, String)> {
-    let get = |key: &str| k.get(key).map(String::as_str);
-    let num = |key: &str| get(key).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
-    let hex = |key: &str| get(key).and_then(color).map(|c| format!("#{c:06x}"));
+fn vars(k: &Keys, dir: &Path) -> Vec<(String, String)> {
+    let hex = |key: &str| k.color(key).map(|c| format!("#{c:06x}"));
     let mut out: Vec<(String, String)> = vec![];
     let mut put = |name: &str, v: Option<String>| {
         if let Some(v) = v {
@@ -228,24 +278,23 @@ fn vars(k: &HashMap<String, String>, dir: &Path) -> Vec<(String, String)> {
     let both = hex("background.color");
     put("bg_top", hex("background.top").or(both.clone()));
     put("bg_bottom", hex("background.bottom").or(both));
-    put("bg_vignette", num("background.vignette").map(|v| v.clamp(0.0, 1.0).to_string()));
-    let below = |f: &&str| Path::new(f).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-    let image = get("background.image").filter(below).map(|f| dir.join(f));
+    put("bg_vignette", k.num("background.vignette").map(|v| v.clamp(0.0, 1.0).to_string()));
+    let image = k.file("background.image").map(|f| dir.join(f));
     let image = image.filter(|p| p.is_file()).and_then(|p| p.to_str().map(String::from));
     put("bg_image", image.filter(|p| !p.contains([',', ':'])));
     put("text", hex("colors.text"));
     put("dim", hex("colors.dim"));
     put("selection", hex("colors.selection"));
-    put("selection_alpha", num("colors.selection_alpha").map(|v| v.clamp(0.0, 1.0).to_string()));
+    put("selection_alpha", k.num("colors.selection_alpha").map(|v| v.clamp(0.0, 1.0).to_string()));
     put(
         "selection_style",
-        get("layout.selection").filter(|s| ["tile", "ring", "underline"].contains(s)).map(String::from),
+        k.get("layout.selection").filter(|s| ["tile", "ring", "underline"].contains(s)).map(String::from),
     );
-    put("icon_size", num("layout.icon").map(|v| v.clamp(48.0, 320.0).to_string()));
-    put("show_title", get("layout.title").map(|v| if v == "true" { "yes" } else { "no" }.into()));
-    put("font", get("fonts.regular").filter(below).filter(|f| dir.join(f).is_file()).map(|_| "Theme".into()));
+    put("icon_size", k.num("layout.icon").map(|v| v.clamp(48.0, 320.0).to_string()));
+    put("show_title", k.get("layout.title").map(|v| if v == "true" { "yes" } else { "no" }.into()));
+    put("font", k.file("fonts.regular").filter(|f| dir.join(f).is_file()).map(|_| "Theme".into()));
     let mut own: Vec<(String, String)> =
-        k.iter().filter_map(|(key, v)| Some((key.strip_prefix("vars.")?.to_string(), v.clone()))).collect();
+        k.0.iter().filter_map(|(key, v)| Some((key.strip_prefix("vars.")?.to_string(), v.clone()))).collect();
     own.sort();
     out.extend(own);
     out
@@ -254,14 +303,14 @@ fn vars(k: &HashMap<String, String>, dir: &Path) -> Vec<(String, String)> {
 impl Theme {
     /// The one the command line or /etc/psboot/theme names, else the built-in one.
     pub fn load() -> Theme {
-        let themes = Path::new("/").join(SHARE).join("themes");
+        let themes = themes();
         let plain = || Theme { icons: packs(""), builtin: Loaded::builtin(&themes, "", &[]), ..Theme::default() };
         let Some(want) = wanted() else { return plain() };
         let dir = themes.join(&want);
-        match fs::read_to_string(dir.join("theme.toml")) {
-            Ok(t) => Theme::from_dir(&t, &dir),
-            Err(_) if dir.join("theme").is_file() => Theme::burg(&themes, &want).unwrap_or_else(plain),
-            Err(e) => {
+        match kind(&dir) {
+            Kind::Toml(t) => Theme::from_dir(&t, &dir),
+            Kind::Burg => Theme::burg(&themes, &want).unwrap_or_else(plain),
+            Kind::Neither(e) => {
                 log!("theme {want}: {e}");
                 plain()
             }
@@ -272,25 +321,20 @@ impl Theme {
     pub fn from_dir(text: &str, dir: &Path) -> Theme {
         let k = parse(text);
         let mut t = Theme::default();
-        let get = |key: &str| k.get(key).map(String::as_str);
-        // "nan" is a number to parse, and passes clamp.
-        let num = |key: &str| get(key).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
-        // Below the theme: joined, "/dev/zero" would be read as it is.
-        let below = |f: &&str| Path::new(f).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-        let file = |key: &str| get(key).filter(below).and_then(|f| fs::read(dir.join(f)).ok());
-        if let Some(c) = get("background.color").and_then(color) {
+        let file = |key: &str| k.file(key).and_then(|f| fs::read(dir.join(f)).ok());
+        if let Some(c) = k.color("background.color") {
             (t.top, t.bottom) = (c, c);
         }
-        t.top = get("background.top").and_then(color).unwrap_or(t.top);
-        t.bottom = get("background.bottom").and_then(color).unwrap_or(t.bottom);
-        t.vignette = num("background.vignette").unwrap_or(t.vignette).clamp(0.0, 1.0);
+        t.top = k.color("background.top").unwrap_or(t.top);
+        t.bottom = k.color("background.bottom").unwrap_or(t.bottom);
+        t.vignette = k.num("background.vignette").unwrap_or(t.vignette).clamp(0.0, 1.0);
         t.image = file("background.image");
-        t.text = get("colors.text").and_then(color).unwrap_or(t.text);
-        t.dim = get("colors.dim").and_then(color).unwrap_or(t.dim);
-        t.selection = get("colors.selection").and_then(color).unwrap_or(t.selection);
-        t.selection_alpha = num("colors.selection_alpha").unwrap_or(t.selection_alpha).clamp(0.0, 1.0);
+        t.text = k.color("colors.text").unwrap_or(t.text);
+        t.dim = k.color("colors.dim").unwrap_or(t.dim);
+        t.selection = k.color("colors.selection").unwrap_or(t.selection);
+        t.selection_alpha = k.num("colors.selection_alpha").unwrap_or(t.selection_alpha).clamp(0.0, 1.0);
         t.fonts = file("fonts.regular").map(|r| (r.clone(), file("fonts.bold").unwrap_or(r)));
-        t.icons = [dir.join("icons")].into_iter().chain(packs(get("icons.packs").unwrap_or_default())).collect();
+        t.icons = k.icons(dir);
         t.own = native(&k, dir);
         if t.own.is_none()
             && let Some((themes, name)) = dir.parent().zip(dir.file_name().and_then(|n| n.to_str()))
@@ -354,6 +398,16 @@ impl Theme {
         let own = look.icon.as_deref().filter(|_| look.own);
         let themed = if own.is_none() { self.icon_in(&look.ids, ink) } else { None };
         own.map(Cow::Borrowed).or(themed.map(Cow::Owned)).or(look.icon.as_deref().map(Cow::Borrowed))
+    }
+
+    /// The icons of the theme [`Theme::load`] would take, and nothing else of it.
+    pub(crate) fn icons_only() -> Theme {
+        let dir = wanted().map(|w| themes().join(w));
+        let icons = match dir.as_deref().map(|d| (d, kind(d))) {
+            Some((d, Kind::Toml(t))) => parse(&t).icons(d),
+            _ => packs(""),
+        };
+        Theme { icons, ..Theme::default() }
     }
 }
 
@@ -453,6 +507,16 @@ mod tests {
         assert_eq!(&*t.entry_icon(&look(false, b"logo", "arch"), 0).unwrap(), b"logo");
         assert!(t.entry_icon(&Look { ids: ids(&["arch"]), ..Default::default() }, 0).is_none());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sections_with_a_comment_and_colours_of_six_digits() {
+        let k = parse("[background]\ntop = \"#000001\"\n[colors] # mine\ntext = \"#102030\"\n");
+        assert_eq!((k.color("colors.text"), k.get("background.text")), (Some(0x102030), None));
+        for bad in ["#+12345", "#-12345", "#12345", "#1234567", "102030", "#10203g"] {
+            assert_eq!(color(bad), None, "{bad}");
+        }
+        assert_eq!(color("#A0b0C0"), Some(0xa0b0c0));
     }
 
     #[test]
