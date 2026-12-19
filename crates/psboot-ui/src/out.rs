@@ -654,12 +654,9 @@ impl Out {
         match &mut self.pic {
             Some(p) => crate::styled::rows(&p.c, &mut p.f, &p.theme, text),
             None => {
-                let w = size(&self.tty).1.saturating_sub(4).max(20);
-                let row = |l: &str| -> Vec<String> {
-                    let cs: Vec<char> = l.replace('\t', "    ").chars().filter(|c| !c.is_control()).collect();
-                    if cs.is_empty() { vec![String::new()] } else { cs.chunks(w).map(|c| c.iter().collect()).collect() }
-                };
-                text.lines().flat_map(row).collect()
+                let w = text_width(size(&self.tty).1);
+                let clean = |l: &str| l.replace('\t', "    ").chars().filter(|c| !c.is_control()).collect::<String>();
+                text.lines().flat_map(|l| cut(&clean(l), w)).collect()
             }
         }
     }
@@ -713,13 +710,7 @@ impl Out {
                 r
             }
             None => {
-                let (rows, _) = size(&self.tty);
-                let per = rows.saturating_sub(6).max(1);
-                let lines: Vec<&str> = text.lines().collect();
-                let first = first.min(lines.len().saturating_sub(per));
-                let row = |l: &&str| format!("  {}\n", safe(&l.replace('\t', "    ")));
-                let shown = lines.iter().skip(first).take(per).map(row).collect::<String>();
-                let s = format!("\x1b[H\x1b[J\n  {}: {}\n\n{shown}", safe(title), safe(head));
+                let (s, first, per) = text_page(size(&self.tty), title, head, text, first);
                 let _ = self.tty.write_all(s.as_bytes());
                 (first, per)
             }
@@ -797,6 +788,27 @@ impl Drop for OnScreen {
     }
 }
 
+/// The characters a row of text holds on a terminal `cols` wide, inside its margins.
+fn text_width(cols: usize) -> usize {
+    cols.saturating_sub(4).max(20)
+}
+
+/// `l` in rows of `w` characters; an empty line is one empty row.
+fn cut(l: &str, w: usize) -> Vec<String> {
+    let cs: Vec<char> = l.chars().collect();
+    if cs.is_empty() { vec![String::new()] } else { cs.chunks(w).map(|c| c.iter().collect()).collect() }
+}
+
+/// The read page on a terminal of `size` (rows, columns), from row `first`: what to write, the first row shown and
+/// the rows a page holds. A line wider than the terminal goes on in the rows under it.
+fn text_page(size: (usize, usize), title: &str, head: &str, text: &str, first: usize) -> (String, usize, usize) {
+    let (per, w) = (size.0.saturating_sub(6).max(1), text_width(size.1));
+    let rows: Vec<String> = text.lines().flat_map(|l| cut(&safe(&l.replace('\t', "    ")), w)).collect();
+    let first = first.min(rows.len().saturating_sub(per));
+    let shown: String = rows.iter().skip(first).take(per).map(|r| format!("  {r}\n")).collect();
+    (format!("\x1b[H\x1b[J\n  {}: {}\n\n{shown}", safe(title), safe(head)), first, per)
+}
+
 /// `s` for a terminal, which would act on a control character (ESC above all): each is a `?`, but line breaks
 /// and tabs (a space).
 pub(crate) fn safe(s: &str) -> String {
@@ -867,6 +879,22 @@ mod tests {
     fn terminal_text() {
         assert_eq!(safe("a\x1b[2Jb\tc\u{9b}d\n"), "a?[2Jb c?d\n");
         assert_eq!(caret("x\x1by", 1, 80), "x\x1b[7m?\x1b[0my");
+    }
+
+    /// A line wider than the terminal takes the rows under it, and the page counts them.
+    #[test]
+    fn text_page_wraps() {
+        let long = "x".repeat(50);
+        let text = format!("one\n{long}\n\ttwo\nthree\nfour");
+        let (s, first, per) = text_page((10, 24), "Log", "kmsg", &text, 0);
+        assert_eq!((first, per), (0, 4));
+        let rows: Vec<&str> = s.lines().skip(3).collect();
+        assert_eq!(rows, ["  one", &format!("  {}", &long[..20]), &format!("  {}", &long[20..40]), "  xxxxxxxxxx"]);
+        assert!(s.lines().all(|l| l.chars().count() <= 24));
+        // The last page ends with the last row.
+        let (s, first, _) = text_page((10, 24), "Log", "kmsg", &text, usize::MAX);
+        assert_eq!(first, 3);
+        assert_eq!(s.lines().skip(3).collect::<Vec<_>>(), ["  xxxxxxxxxx", "      two", "  three", "  four"]);
     }
 
     fn at(step: &str, part: Option<f32>, detail: &str, at: f32) -> BarAt {
