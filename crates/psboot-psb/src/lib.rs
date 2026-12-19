@@ -96,24 +96,33 @@ fn own_files(dir: &Path, root: &Path, room: &mut u64) {
         for e in fs::read_dir(from).into_iter().flatten().flatten().filter(|_| plain) {
             let name = e.file_name();
             let font = Path::new(&name).extension().is_some_and(|x| x == "pf2");
-            if (font || d == "pads") && copy_small(&e.path(), &root.join(SHARE).join(d).join(&name), cap) && font {
+            if (font || d == "pads") && copy_small(&e.path(), &root.join(SHARE).join(d).join(&name), cap, 0o644) && font
+            {
                 log!("fonts: {}", name.to_string_lossy());
             }
         }
     }
     // The theme's name, Bluetooth pairings and Wi-Fi networks, and the keys psboot.remote= lets in.
-    for (f, cap) in [("theme", THEME_NAME_MAX), ("connection.json", CONNECTIONS_MAX), ("authorized_keys", KEYS_MAX)] {
-        copy_small(&dir.join(f), &root.join("etc/psboot").join(f), cap);
+    let copies = [
+        ("theme", THEME_NAME_MAX, 0o644),
+        ("connection.json", CONNECTIONS_MAX, 0o600),
+        ("authorized_keys", KEYS_MAX, 0o600),
+    ];
+    for (f, cap, mode) in copies {
+        copy_small(&dir.join(f), &root.join("etc/psboot").join(f), cap, mode);
     }
 }
 
-/// A regular file of at most `cap` bytes copied to `to`, unless `to` is there; whether it was.
-fn copy_small(from: &Path, to: &Path, cap: u64) -> bool {
+/// A regular file of at most `cap` bytes copied to `to` with `mode`, unless `to` is there; whether it was.
+fn copy_small(from: &Path, to: &Path, cap: u64, mode: u32) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
     if to.exists() {
         return false;
     }
     let Ok(b) = psboot_core::read_file(from, cap) else { return false };
-    to.parent().is_some_and(|d| fs::create_dir_all(d).is_ok()) && fs::write(to, b).is_ok()
+    let new = |to| fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(to);
+    to.parent().is_some_and(|d| fs::create_dir_all(d).is_ok())
+        && new(to).and_then(|mut f| io::Write::write_all(&mut f, &b)).is_ok()
 }
 
 fn unpack(f: &Path, root: &Path, kver: &str) -> io::Result<()> {
@@ -282,6 +291,9 @@ mod tests {
         }
         assert_eq!(fs::read_to_string(root.join("etc/psboot/connection.json")).unwrap(), "{}");
         assert_eq!(fs::read_to_string(root.join("etc/psboot/authorized_keys")).unwrap(), "ssh-ed25519 AAAA me\n");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |f: &str| fs::metadata(root.join("etc/psboot").join(f)).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode("connection.json"), mode("authorized_keys")), (0o600, 0o600));
         assert!(load_into(&dirs, &root, "6.1.0").is_empty());
         assert!(!root.join(SHARE).join("themes/all").exists());
         fs::remove_dir_all(dir).unwrap();

@@ -6,7 +6,6 @@ mod bluetooth;
 mod boot;
 #[cfg(feature = "commands")]
 mod commands;
-#[cfg(any(feature = "bt", feature = "wifi"))]
 mod connection;
 mod firmware;
 #[cfg(feature = "handoff")]
