@@ -171,8 +171,8 @@ in its partition's `loader/`; the SMBIOS command line; and its PCR signature and
 
 ## Themes
 
-A theme is a directory `themes/<name>/` in its directory, with a `theme.toml` (psboot's own format) or with a `theme`
-file (a BURG theme, below). psboot draws its boot menu from a tree of nodes, the built-in
+A theme is a directory `themes/<name>/` in its directory (`<name>` not starting with `@`), with a `theme.toml`
+(psboot's own format) or with a `theme` file (a BURG theme, below). psboot draws its boot menu from a tree of nodes, the built-in
 [`theme.ui`](crates/psboot-ui/themes/default/theme.ui). A `theme.toml` alone changes the tree's variables;
 [`themes/light/`](themes/light/) is one. A `theme.ui` beside it adds to the tree or replaces parts of it;
 [`themes/classic/`](themes/classic/), psboot's first look, replaces all of it, and a copy of it is where a look of
@@ -223,7 +223,7 @@ times a number. Colours: `#rgb`, `#rrggbb`, `#rrggbbaa`, BURG's 16 names (`black
 
 The nodes are `screen`, `panel`, `grid` (below), `text`, `image`, `progressbar` and `circular_progress`; any other
 name draws nothing. `class { rows { … } }` holds keys that a node with `class = rows` takes when it has none of its
-own, and `class { text { … } }` those of every `text`. Their keys:
+own, and `class { text { … } }` those of every `text`, and so for each node by its name. Their keys:
 
 | Key | |
 |---|---|

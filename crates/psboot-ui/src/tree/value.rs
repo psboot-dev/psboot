@@ -147,8 +147,14 @@ impl<'a> Sheet<'a> {
         }
         let classes = self.classes?;
         let named = node.prop("class").into_iter().flat_map(|c| c.split(','));
-        let own = Kind::of(&node.name).map(|_| node.name.as_str());
-        named.chain(own).find_map(|c| classes.child(c).and_then(|n| n.prop(key)))
+        named.chain(self.type_class(node)).find_map(|c| classes.child(c).and_then(|n| n.prop(key)))
+    }
+
+    /// The class named after the node's widget type: a [`Kind`], or a native `grid`, which is its own type and
+    /// does not take `panel`'s.
+    fn type_class<'b>(&self, node: &'b Node) -> Option<&'b str> {
+        let grid = self.dialect == Dialect::Native && node.name == "grid";
+        (grid || Kind::of(&node.name).is_some()).then_some(node.name.as_str())
     }
 
     /// `key` for the node's states: in a native tree `key@<state>` for the first of its states, by precedence,
@@ -644,6 +650,16 @@ mod tests {
     fn no_type_class_for_a_node_that_is_no_widget() {
         let t = tree("class { thing { color = red } } s { thing { } }");
         assert_eq!(Sheet::new(&t).get(&t.children[1].children[0], "color"), None);
+    }
+
+    #[test]
+    fn a_native_grid_takes_its_own_type_class_only() {
+        let t = tree("class { grid { color = red } panel { font = f } } s { grid { } }");
+        let grid = &t.children[1].children[0];
+        let native = Sheet::of(&t, Dialect::Native);
+        assert_eq!(native.get(grid, "color"), Some("red"));
+        assert_eq!(native.get(grid, "font"), None);
+        assert_eq!(Sheet::new(&t).get(grid, "color"), None);
     }
 
     #[test]

@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 /// The files BURG's gui.cfg loads for theme `name`, in order: `conf.d/*` by name, `<name>/theme`,
 /// `custom/theme_<name>`. Relative to the themes root; missing ones are skipped by `node::load`.
 pub fn theme_files(themes_root: &Path, name: &str) -> Vec<PathBuf> {
-    if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+    if !crate::theme::name_ok(name) {
         return vec![];
     }
     let mut conf: Vec<PathBuf> = fs::read_dir(themes_root.join("conf.d"))
@@ -75,6 +75,7 @@ mod tests {
         assert_eq!(f, want);
         assert!(theme_files(&r, "../x").is_empty());
         assert!(theme_files(&r, "..").is_empty());
+        assert!(theme_files(&r, "two words").is_empty());
     }
 }
 
