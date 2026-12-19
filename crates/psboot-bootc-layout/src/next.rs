@@ -8,8 +8,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const DEPLOY: &str = "/sysroot/ostree/deploy";
-const IMAGES: &str = "/sysroot/composefs/images";
+const SYSROOT: &str = "/sysroot";
 
 #[derive(Debug, PartialEq)]
 pub enum Deployment {
@@ -41,7 +40,7 @@ impl Deployment {
     pub fn there(&self) -> bool {
         match self {
             Deployment::Ostree(p) => p.is_dir(),
-            Deployment::Composefs(v) => Path::new(IMAGES).join(v).is_file(),
+            Deployment::Composefs(v) => Path::new(SYSROOT).join(crate::IMAGES).join(v).is_file(),
         }
     }
 }
@@ -64,14 +63,13 @@ fn pick_in(status: &Json) -> Option<Deployment> {
     }
 }
 
-/// What the default entry on the root `top` boots, in psboot's order, and whether that is the running deployment
-/// (its root is `root`, its command line `cmdline`). None with no entry of a deployment to go by.
+/// What the default entry on the root `top` boots, and whether that is the running deployment (its root is `root`,
+/// its command line `cmdline`). None with no entry of a deployment to go by. The default entry is bootc's: the
+/// first in psboot's order, whatever psboot.entry= or a saved default pick.
 pub fn by_entries(top: &Path, sysroot: &Path, root: &Path, cmdline: &str) -> Option<(Deployment, bool)> {
     let options = Root(top).entries().first()?.1.options.join(" ");
     let d = match crate::Deployment::of(&options)? {
-        crate::Deployment::Ostree(link) => {
-            Deployment::Ostree(fs::canonicalize(sysroot.join(link.trim_start_matches('/'))).ok()?)
-        }
+        crate::Deployment::Ostree(link) => Deployment::Ostree(checkout(sysroot, &link)?),
         crate::Deployment::Composefs(v) => composefs(&v)?,
     };
     let running = match &d {
@@ -94,6 +92,15 @@ pub fn default_entry() -> Option<(Deployment, bool)> {
     Some((d, running))
 }
 
+/// The checkout an `ostree=` link under `sysroot` leads to: None unless that is a deployment,
+/// `ostree/deploy/<stateroot>/deploy/<name>` under `sysroot`.
+pub(crate) fn checkout(sysroot: &Path, link: &str) -> Option<PathBuf> {
+    let real = fs::canonicalize(sysroot.join(link.trim_start_matches('/'))).ok()?;
+    let deploy = fs::canonicalize(sysroot.join(crate::DEPLOY)).ok()?;
+    let parts: Vec<_> = real.strip_prefix(deploy).ok()?.iter().collect();
+    matches!(parts[..], [_, d, _] if d == "deploy").then_some(real)
+}
+
 fn composefs(verity: &str) -> Option<Deployment> {
     let hex = !verity.is_empty() && verity.bytes().all(|b| b.is_ascii_hexdigit());
     hex.then(|| Deployment::Composefs(verity.into()))
@@ -101,10 +108,9 @@ fn composefs(verity: &str) -> Option<Deployment> {
 
 /// A stateroot's deployment `<checksum>.<serial>`; None when a name would lead elsewhere.
 fn ostree(stateroot: &str, name: &str) -> Option<Deployment> {
-    let plain = |s: &str| !s.is_empty() && !s.starts_with('.') && !s.contains('/');
     let (sum, serial) = name.rsplit_once('.')?;
-    let ok = plain(stateroot) && composefs(sum).is_some() && serial.parse::<u32>().is_ok();
-    ok.then(|| Deployment::Ostree(Path::new(DEPLOY).join(stateroot).join("deploy").join(name)))
+    let ok = crate::plain(stateroot) && composefs(sum).is_some() && serial.parse::<u32>().is_ok();
+    ok.then(|| Deployment::Ostree(Path::new(SYSROOT).join(crate::DEPLOY).join(stateroot).join("deploy").join(name)))
 }
 
 fn deployment(entry: &Json) -> Option<Deployment> {
@@ -163,7 +169,7 @@ pub fn open(deployment: Deployment, at: &Path) -> Option<Next> {
             root.is_dir().then_some(Next { deployment, root, mounts: vec![] })
         }
         Deployment::Composefs(d) => {
-            let image = format!("{IMAGES}/{d}");
+            let image = Path::new(SYSROOT).join(crate::IMAGES).join(d).to_string_lossy().into_owned();
             let (meta, root) = (at.join("meta"), at.join("root"));
             let mut next = Next { deployment, root: root.clone(), mounts: vec![] };
             if !mount(&["-t", "erofs", "-o", "ro,loop", &image], &meta) {
@@ -171,7 +177,8 @@ pub fn open(deployment: Deployment, at: &Path) -> Option<Next> {
                 return None;
             }
             next.mounts.push(meta.clone());
-            let o = format!("ro,metacopy=on,redirect_dir=on,lowerdir={}::/sysroot/composefs/objects", meta.display());
+            let objects = Path::new(SYSROOT).join(crate::OBJECTS);
+            let o = format!("ro,metacopy=on,redirect_dir=on,lowerdir={}::{}", meta.display(), objects.display());
             if !mount(&["-t", "overlay", "overlay", "-o", &o], &root) {
                 log!("{image}: overlay not mounted");
                 return None;
@@ -195,9 +202,6 @@ pub fn previous<'a>(list: &'a [Listed], want: Option<&str>) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // The fixtures and answers of psboot-ps5's next.rs and main.rs as of 9738176: which, default_entry,
-    // rollback_boots_the_first_entry_that_is_not_the_default_and_has_not_failed.
 
     #[test]
     fn which() {
@@ -243,6 +247,11 @@ mod tests {
         let new = Deployment::Ostree(fs::canonicalize(&new).unwrap());
         assert_eq!(by_entries(&t, &sysroot, &old, ""), Some((new, false)));
         assert!(by_entries(&t, &sysroot, &sysroot.join("ostree/deploy/d/deploy/b.0"), "").unwrap().1, "running");
+        fs::create_dir_all(sysroot.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink("../../../../elsewhere", sysroot.join("ostree/boot.1/d/k/2")).unwrap();
+        entry("ostree-3.conf", "version 3\noptions rw ostree=/ostree/boot.1/d/k/2\n");
+        assert_eq!(by_entries(&t, &sysroot, &old, ""), None, "a link out of the deployments");
+        fs::remove_file(dir.join("ostree-3.conf")).unwrap();
         entry("ostree-2+0-3.conf", "version 2\noptions rw composefs=bad\n");
         fs::remove_file(dir.join("ostree-2.conf")).unwrap();
         assert_eq!(by_entries(&t, &sysroot, &old, ""), None, "no tries left: last, and ostree-1's link leads nowhere");

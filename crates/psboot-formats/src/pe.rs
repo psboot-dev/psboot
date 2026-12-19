@@ -116,8 +116,11 @@ fn rehead(stub: &[u8], more: usize) -> io::Result<(Vec<u8>, usize)> {
 }
 
 /// A UKI: `stub` (a PE32+ EFI application, unsigned) with `parts` as sections after its own, as ukify lays them out;
-/// with [`CTL`] a shell script too.
+/// with [`CTL`] a shell script too. A section name is at most 8 bytes.
 pub fn build(stub: &[u8], parts: &[(&str, &[u8])]) -> io::Result<Vec<u8>> {
+    if let Some((n, _)) = parts.iter().find(|(n, _)| n.len() > 8) {
+        return Err(bad(&format!("section name {n} is longer than 8 bytes")));
+    }
     let ctl = parts.iter().any(|(n, _)| *n == CTL);
     let (moved, sh) = if ctl { rehead(stub, parts.len())? } else { (vec![], 0) };
     let stub = if ctl { &moved[..] } else { stub };
@@ -150,7 +153,7 @@ pub fn build(stub: &[u8], parts: &[(&str, &[u8])]) -> io::Result<Vec<u8>> {
         let at = out.len().next_multiple_of(falign);
         let size = data.len().next_multiple_of(falign);
         out[s..s + 40].fill(0);
-        out[s..s + name.len().min(8)].copy_from_slice(&name.as_bytes()[..name.len().min(8)]);
+        out[s..s + name.len()].copy_from_slice(name.as_bytes());
         for (o, v) in [(8, data.len()), (12, va), (16, size), (20, at), (36, 0x4000_0040)] {
             out[s + o..s + o + 4].copy_from_slice(&u32::try_from(v).map_err(|_| bad("too big"))?.to_le_bytes());
         }
@@ -204,5 +207,11 @@ mod tests {
         uki[0x59] = 2;
         uki[0x46] = 99;
         assert_eq!(end(&uki), None);
+    }
+
+    #[test]
+    fn a_section_name_longer_than_8_bytes_is_refused() {
+        let e = build(&[], &[(".cmdline", b"x"), (".cmdline2", b"y")]).unwrap_err();
+        assert!(e.to_string().contains(".cmdline2"), "{e}");
     }
 }

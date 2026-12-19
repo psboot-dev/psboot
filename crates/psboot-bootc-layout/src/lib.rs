@@ -2,8 +2,8 @@
 //! updates. composefs: composefs= or composefs.digest= names the image, which is the id; the tree is the image
 //! itself, its files' data in the repository's objects.
 //!
-//! Without the `core` feature the crate has only what reads text (Deployment, origin and the kernel arguments)
-//! and does not need psboot-core, for a program that has none (psboot-ps5's payload).
+//! Without the `core` feature the crate has no mounting and no `next` or `count`, and does not need psboot-core,
+//! for a program that has none (psboot-ps5's payload).
 #[cfg(feature = "core")]
 use psboot_core::bls::Layout;
 #[cfg(feature = "core")]
@@ -31,6 +31,19 @@ pub struct Bootc;
 /// Kernel arguments of a system that booted this way that are no other entry's to get.
 pub const NOT_PASSED: &[&str] = &["ostree", "composefs", "composefs.digest"];
 
+/// Where bootc keeps things, relative to the root: ostree's stateroots, composefs' /var, images and objects.
+const DEPLOY: &str = "ostree/deploy";
+const STATE_VAR: &str = "state/os/default/var";
+#[cfg(feature = "core")]
+const IMAGES: &str = "composefs/images";
+#[cfg(feature = "core")]
+const OBJECTS: &str = "composefs/objects";
+
+/// A stateroot's or a deployment's name: one that leads to no other directory.
+fn plain(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.contains('/')
+}
+
 #[cfg(feature = "core")]
 fn arg<'a>(args: &[&'a str], key: &str) -> Option<&'a str> {
     args.iter().find_map(|a| a.strip_prefix(key))
@@ -56,17 +69,17 @@ pub fn composefs(args: &[impl AsRef<str>]) -> bool {
 pub fn var(args: &[impl AsRef<str>]) -> Option<PathBuf> {
     match args.iter().find_map(|a| a.as_ref().strip_prefix("ostree=")) {
         Some(tree) => {
-            let stateroot = tree.strip_prefix("/ostree/boot.")?.split('/').nth(1)?;
-            Some(Path::new("ostree/deploy").join(stateroot).join("var"))
+            let stateroot = tree.strip_prefix("/ostree/boot.")?.split('/').nth(1).filter(|s| plain(s))?;
+            Some(Path::new(DEPLOY).join(stateroot).join("var"))
         }
-        None => composefs(args).then(|| "state/os/default/var".into()),
+        None => composefs(args).then(|| STATE_VAR.into()),
     }
 }
 
 /// The /var of a root mounted on `root`: an ostree install's (its one stateroot's), a composefs install's, else the
 /// root's own.
 pub fn root_var(root: &Path) -> Result<PathBuf, String> {
-    let deploy = root.join("ostree/deploy");
+    let deploy = root.join(DEPLOY);
     if deploy.is_dir() {
         let states: Vec<PathBuf> = std::fs::read_dir(&deploy)
             .map_err(|e| format!("{}: {e}", deploy.display()))?
@@ -79,7 +92,7 @@ pub fn root_var(root: &Path) -> Result<PathBuf, String> {
             _ => Err(format!("{}: not one stateroot with a /var", deploy.display())),
         };
     }
-    let composefs = root.join("state/os/default/var");
+    let composefs = root.join(STATE_VAR);
     if root.join("composefs").is_dir() || composefs.is_dir() {
         return Ok(composefs);
     }
@@ -103,7 +116,7 @@ impl Layout for Bootc {
     }
 
     fn image(&self, args: &[&str]) -> Option<(String, String)> {
-        image(args).map(|d| (format!("composefs/images/{d}"), "composefs/objects".into()))
+        image(args).map(|d| (format!("{IMAGES}/{d}"), OBJECTS.into()))
     }
 
     fn read_tree(&self, top: &Path, args: &[&str], read: &mut dyn FnMut(&Path)) -> Option<io::Result<()>> {
@@ -118,7 +131,7 @@ impl Layout for Bootc {
     /// ostree's deployments. composefs' are EROFS images, and its state/deploy holds only their /etc.
     fn trees(&self, top: &Path) -> Vec<PathBuf> {
         let dirs = |p: PathBuf| fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
-        dirs(top.join("ostree/deploy")).into_iter().flat_map(|os| dirs(os.join("deploy"))).collect()
+        dirs(top.join(DEPLOY)).into_iter().flat_map(|os| dirs(os.join("deploy"))).collect()
     }
 }
 
@@ -221,6 +234,11 @@ mod tests {
         }
         assert!(!super::composefs(&ostree));
         for none in [&["root=/dev/sda2"][..], &["ostree=/ostree/boot.1"], &["ostree=/sysroot/x/y", "composefs=fed"]] {
+            assert_eq!(var(none), None, "{none:?}");
+        }
+        for none in
+            [&["ostree=/ostree/boot.1/../x/0"][..], &["ostree=/ostree/boot.1/./x/0"], &["ostree=/ostree/boot.1//x"]]
+        {
             assert_eq!(var(none), None, "{none:?}");
         }
         assert_eq!(var(&[String::from("composefs=fed")]), Some("state/os/default/var".into()));

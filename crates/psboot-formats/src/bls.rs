@@ -179,8 +179,11 @@ fn number(v: &str) -> Option<u32> {
 fn beside(url: &str, origin: Option<&str>) -> Option<String> {
     let Some(name) = url.strip_prefix(':') else { return Some(url.into()) };
     let origin = origin?;
-    let dir = &origin[..origin.rfind('/').map_or(origin.len(), |i| i + 1)];
-    Some(format!("{dir}{name}"))
+    // The directory ends at the last `/` after the authority; an origin with no path is its own directory.
+    let path = origin.find("://").map_or(0, |i| i + 3);
+    let sep = if path > 0 && !origin[path..].contains('/') { "/" } else { "" };
+    let dir = &origin[..origin.rfind('/').filter(|&i| i >= path).map_or(origin.len(), |i| i + 1)];
+    Some(format!("{dir}{sep}{name}"))
 }
 
 /// Whether a file of a directory of entries is one as systemd-boot takes them, by its `name` (lowercase): ending
@@ -325,6 +328,8 @@ mod tests {
         assert_eq!(beside(":b.efi", Some("http://h/d/a.efi")).unwrap(), "http://h/d/b.efi");
         assert_eq!(beside("https://x/y.efi", None).unwrap(), "https://x/y.efi");
         assert_eq!(beside(":b.efi", None), None);
+        assert_eq!(beside(":b.efi", Some("http://h")).unwrap(), "http://h/b.efi");
+        assert_eq!(beside(":b.efi", Some("http://h/")).unwrap(), "http://h/b.efi");
         assert_eq!(parse("uki-url :b.efi\n"), Ok(None), "hidden, as systemd-boot hides it");
         let e = parse("uki-url http://h/a.efi\ndevicetree /dtb/x.dtb\ndevicetree-overlay /a.dtbo /b.dtbo")
             .unwrap()
