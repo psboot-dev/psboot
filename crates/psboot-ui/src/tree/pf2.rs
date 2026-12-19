@@ -1,7 +1,7 @@
 //! GRUB's PFF2 bitmap fonts, as BURG's font/font.c reads them: big-endian sections `FILE` ("PFF2"), `NAME`,
 //! `FAMI`, `WEIG`, `SLAN`, `PTSZ`, `MAXW`, `MAXH`, `ASCE`, `DESC`, `CHIX` (code point, storage flags, offset) and
 //! `DATA`. A glyph is its width, height, x and y offset and advance, then its pixels one bit each, rows packed
-//! without padding. Glyphs are read when first drawn.
+//! without padding, read from the file each time it is drawn.
 //!
 //! A theme names a font `Family Style Size`. [`Faces::find`] takes the font whose NAME is that, as
 //! `grub_font_get` does, else the nearest size of that family; with none, the caller keeps the built-in font.
@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 /// The most font files looked at for a theme.
 pub const FILES_MAX: usize = 256;
@@ -24,8 +24,8 @@ pub const FILE_MAX: u64 = 8 << 20;
 const BYTES_MAX: u64 = 32 << 20;
 /// The widest or highest glyph drawn.
 const SIDE_MAX: usize = 512;
-/// Glyphs kept for each font before the kept ones are dropped.
-const KEPT_MAX: usize = 4096;
+/// The most font names whose pick is kept.
+const FOUND_MAX: usize = 64;
 
 /// The name BURG's graphics font has unless `gfxfont` says otherwise: text without a font, and glyph fills.
 pub const DEFAULT: &str = "Unifont Regular 16";
@@ -33,16 +33,16 @@ pub const DEFAULT: &str = "Unifont Regular 16";
 /// One character's picture: `w`×`h` bits, its top left `x` right of the pen and `y` up from the baseline to its
 /// bottom, and how far the pen moves.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Glyph {
+pub struct Glyph<'a> {
     pub w: usize,
     pub h: usize,
     pub x: i32,
     pub y: i32,
     pub advance: i32,
-    bits: Vec<u8>,
+    bits: &'a [u8],
 }
 
-impl Glyph {
+impl Glyph<'_> {
     /// Whether the pixel (x, y) from the glyph's top left is set.
     pub fn on(&self, x: usize, y: usize) -> bool {
         let i = y * self.w + x;
@@ -58,7 +58,6 @@ pub struct Face {
     /// Code points in rising order, with where their glyph is in the file.
     index: Vec<(u32, u32)>,
     data: Vec<u8>,
-    kept: Mutex<HashMap<u32, Option<Arc<Glyph>>>>,
 }
 
 impl std::fmt::Debug for Face {
@@ -153,7 +152,7 @@ impl Face {
             return None;
         }
         let Head { name, ascent, descent, .. } = h;
-        Some(Face { name, ascent, descent, index, data, kept: Mutex::default() })
+        Some(Face { name, ascent, descent, index, data })
     }
 
     /// The distance between two lines' baselines, as `grub_font_get_height` gives it: ascent, descent and a
@@ -163,20 +162,7 @@ impl Face {
     }
 
     /// The glyph of `code`; `None` when the font has none or its record is broken.
-    pub fn glyph(&self, code: u32) -> Option<Arc<Glyph>> {
-        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(g) = kept.get(&code) {
-            return g.clone();
-        }
-        let g = self.read(code).map(Arc::new);
-        if kept.len() >= KEPT_MAX {
-            kept.clear();
-        }
-        kept.insert(code, g.clone());
-        g
-    }
-
-    fn read(&self, code: u32) -> Option<Glyph> {
+    pub fn glyph(&self, code: u32) -> Option<Glyph<'_>> {
         let i = self.index.binary_search_by_key(&code, |e| e.0).ok()?;
         let at = self.index[i].1 as usize;
         let d = &self.data;
@@ -185,7 +171,7 @@ impl Face {
             return None;
         }
         let len = (w * h).div_ceil(8);
-        let bits = d.get(at + 10..(at + 10).checked_add(len)?)?.to_vec();
+        let bits = d.get(at + 10..(at + 10).checked_add(len)?)?;
         Some(Glyph { w, h, x: be16(d, at + 4)?, y: be16(d, at + 6)?, advance: be16(d, at + 8)?, bits })
     }
 }
@@ -203,6 +189,7 @@ fn words(name: &str) -> Option<(String, bool, i32)> {
 struct Font {
     path: PathBuf,
     name: String,
+    /// The family a name is matched against, in lower case: FAMI, else the first words of NAME.
     family: Option<String>,
     bold: bool,
     size: i32,
@@ -210,9 +197,9 @@ struct Font {
 }
 
 impl Font {
-    /// The family a name of this font's is matched against: FAMI, else the first words of NAME.
-    fn family(&self) -> Option<String> {
-        self.family.clone().or_else(|| words(&self.name).map(|w| w.0))
+    fn new(path: PathBuf, h: Head, face: OnceLock<Option<Face>>) -> Font {
+        let family = h.family.or_else(|| words(&h.name).map(|w| w.0)).map(|f| f.to_ascii_lowercase());
+        Font { path, name: h.name, family, bold: h.bold, size: h.size, face }
     }
 }
 
@@ -223,6 +210,8 @@ pub struct Faces {
     fonts: Vec<Font>,
     /// The bytes of the whole files read so far.
     bytes: Mutex<u64>,
+    /// The font each name asked for last picked, by its place in `fonts`.
+    found: Mutex<HashMap<String, Option<usize>>>,
 }
 
 impl std::fmt::Debug for Faces {
@@ -248,8 +237,7 @@ impl Faces {
             .into_iter()
             .map(|b| {
                 let h = Head::read(&b, false).unwrap();
-                let (name, family, bold, size) = (h.name, h.family, h.bold, h.size);
-                Font { path: PathBuf::new(), name, family, bold, size, face: OnceLock::from(Face::parse(b)) }
+                Font::new(PathBuf::new(), h, OnceLock::from(Face::parse(b)))
             })
             .collect();
         Faces { fonts, ..Faces::default() }
@@ -297,14 +285,7 @@ impl Faces {
                     }
                 };
                 match Head::read(&b, false) {
-                    Some(h) => faces.fonts.push(Font {
-                        path: p,
-                        name: h.name,
-                        family: h.family,
-                        bold: h.bold,
-                        size: h.size,
-                        face: OnceLock::new(),
-                    }),
+                    Some(h) => faces.fonts.push(Font::new(p, h, OnceLock::new())),
                     None => log!("theme {name}: {} is no PF2 font", p.display()),
                 }
             }
@@ -338,14 +319,32 @@ impl Faces {
     /// A font whose whole file turns out unreadable or broken is passed over.
     pub fn find(&self, name: &str) -> Option<&Face> {
         let name = name.trim();
-        if let Some(f) = self.fonts.iter().filter(|f| f.name == name).find_map(|f| self.open(f)) {
-            return Some(f);
+        let mut found = self.found.lock().unwrap_or_else(|e| e.into_inner());
+        let i = match found.get(name) {
+            Some(&i) => i,
+            None => {
+                let i = self.pick(name);
+                if found.len() >= FOUND_MAX {
+                    found.clear();
+                }
+                found.insert(name.to_string(), i);
+                i
+            }
+        };
+        self.open(&self.fonts[i?])
+    }
+
+    fn pick(&self, name: &str) -> Option<usize> {
+        let opens = |&i: &usize| self.open(&self.fonts[i]).is_some();
+        if let Some(i) = (0..self.fonts.len()).filter(|&i| self.fonts[i].name == name).find(opens) {
+            return Some(i);
         }
         let (family, bold, size) = words(name)?;
-        let mut kin: Vec<&Font> =
-            self.fonts.iter().filter(|f| f.family().is_some_and(|fam| fam.eq_ignore_ascii_case(&family))).collect();
-        kin.sort_by_key(|f| (f.bold != bold, (f.size - size).unsigned_abs(), f.size));
-        kin.into_iter().find_map(|f| self.open(f))
+        let family = family.to_ascii_lowercase();
+        let mut kin: Vec<usize> =
+            (0..self.fonts.len()).filter(|&i| self.fonts[i].family.as_ref() == Some(&family)).collect();
+        kin.sort_by_key(|&i| (self.fonts[i].bold != bold, self.fonts[i].size.abs_diff(size), self.fonts[i].size));
+        kin.into_iter().find(opens)
     }
 
     /// The bytes of the whole font files read so far.
@@ -456,8 +455,6 @@ pub(crate) mod tests {
         let space = f.glyph(' ' as u32).unwrap();
         assert_eq!((space.w, space.h, space.advance), (0, 0, 3));
         assert!(f.glyph('C' as u32).is_none());
-        // The second time from what is kept.
-        assert!(Arc::ptr_eq(&f.glyph('A' as u32).unwrap(), &a));
     }
 
     #[test]
@@ -525,9 +522,11 @@ pub(crate) mod tests {
         assert_eq!(found("Helvetica Bold 13"), Some("Helvetica Bold 12"));
         assert_eq!(found("Helvetica Regular 29"), Some("Helvetica Regular 14"));
         assert_eq!(found("helvetica Bold 19"), Some("Helvetica Bold 12"));
+        assert_eq!(found("Helvetica Bold -2147483648"), Some("Helvetica Bold 12"));
+        assert_eq!(found("Helvetica Bold -2147483648"), Some("Helvetica Bold 12"));
         assert_eq!(found("DejaVu Sans Mono Bold 12"), Some("DejaVu Sans Mono Regular 16"));
         // Another family, no size, nothing: none.
-        for n in ["Sans Bold 16", "Helvetica Bold", "Helvetica", "", "27"] {
+        for n in ["Sans Bold 16", "Helvetica Bold", "Helvetica", "", "27", "Sans Regular -2147483648"] {
             assert_eq!(found(n), None, "{n}");
         }
     }

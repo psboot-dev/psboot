@@ -104,30 +104,39 @@ pub fn decode(b: &[u8]) -> Option<Sprite> {
     if (!rle && src.len() < n * size) || (rle && src.len().saturating_mul(128) < n) {
         return None;
     }
-    let mut out = Vec::with_capacity(n);
-    if !rle {
-        out.extend(src[..n * size].chunks_exact(size).map(pixel));
-    }
-    while out.len() < n {
-        let (&head, rest) = src.split_first()?;
-        let count = (head & 0x7f) as usize + 1;
-        let left = n - out.len();
-        if head & 0x80 != 0 {
-            let p = pixel(rest.get(..size)?);
-            out.extend(std::iter::repeat_n(p, count.min(left)));
-            src = &rest[size..];
-        } else {
-            let take = count.min(left);
-            out.extend(rest.get(..take * size)?.chunks_exact(size).map(pixel));
-            src = &rest[take * size..];
-        }
-    }
-    let mut px = vec![0; n];
-    for (i, c) in out.into_iter().enumerate() {
+    // Where the file's `i`th pixel goes in the picture.
+    let at = |i: usize| {
         let (r, col) = (i / h.w, i % h.w);
         let y = if h.top { r } else { h.h - 1 - r };
         let x = if h.right { h.w - 1 - col } else { col };
-        px[y * h.w + x] = premultiply(c);
+        y * h.w + x
+    };
+    let mut px = vec![0; n];
+    let mut i = 0;
+    let put = |px: &mut [u32], i: &mut usize, c: u32| {
+        px[at(*i)] = premultiply(c);
+        *i += 1;
+    };
+    if !rle {
+        for p in src[..n * size].chunks_exact(size) {
+            put(&mut px, &mut i, pixel(p));
+        }
+    }
+    while i < n {
+        let (&head, rest) = src.split_first()?;
+        let count = ((head & 0x7f) as usize + 1).min(n - i);
+        if head & 0x80 != 0 {
+            let p = pixel(rest.get(..size)?);
+            for _ in 0..count {
+                put(&mut px, &mut i, p);
+            }
+            src = &rest[size..];
+        } else {
+            for p in rest.get(..count * size)?.chunks_exact(size) {
+                put(&mut px, &mut i, pixel(p));
+            }
+            src = &rest[count * size..];
+        }
     }
     Some(Sprite { w: h.w, h: h.h, px })
 }
