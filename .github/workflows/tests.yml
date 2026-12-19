@@ -402,6 +402,7 @@ jobs:
           node-version: 24
       - name: psboot hands its entries to the host, which boots them
         run: |
+          sh .github/apt.sh install fdisk
           sh .github/rust.sh
           rustup target add aarch64-unknown-linux-musl
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
@@ -411,7 +412,7 @@ jobs:
           node registry-proxy/test.mjs
       - name: The page, with its sample disks
         run: |
-          sh .github/apt.sh install fdisk qemu-user-binfmt
+          sh .github/apt.sh install qemu-user-binfmt
           bash web/build.sh target/aarch64-unknown-linux-musl/release/psboot site
       - name: The arm64 Alpine sample boots to a login prompt
         run: |

@@ -307,12 +307,14 @@ mod tests {
         for no in ["loop0", "dm-0", "md127", "zram0", "ram0", "nbd0"] {
             block("virtual", no, 8, 512, &[], &[]);
         }
+        // unkernel's disk, which has no device.
+        block("virtual", "wda", 8, 512, &[], &[]);
         block("0000:00:1f.2/ata4/host3/target3:0:0/3:0:0:0", "sr0", 8, 2048, &[("device/type", "5\n")], &[]);
         block("0000:00:1d.0/mmc_host/mmc0/mmc0:aaaa", "mmcblk0", 0, 512, &[], &[]);
 
         let got = list_in(&sys, &dev);
         let names: Vec<&str> = got.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(names, ["nvme0n1", "sda", "sdb", "sdc", "sdd", "sdf"]);
+        assert_eq!(names, ["nvme0n1", "sda", "sdb", "sdc", "sdd", "sdf", "wda"]);
         assert_eq!(crate::root::whole_disks(&sys), names);
         let (nvme, a, b, c, d) = (&got[0], &got[1], &got[2], &got[3], &got[4]);
         assert_eq!((got[5].table, got[5].parts.len(), got[5].slots), (Table::DamagedGpt, 0, 0));
