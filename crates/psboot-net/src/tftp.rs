@@ -55,8 +55,8 @@ fn too_big() -> io::Error {
 /// The file at `url`, of `max` bytes at most, written to `out` within `wait`.
 fn get(url: &str, out: &mut dyn Write, max: u64, wait: Duration) -> io::Result<u64> {
     let (host, port, path) = parse(url)?;
-    let server = SocketAddr::from((crate::dns::resolve(&host)?, port));
     let end = Instant::now() + wait;
+    let server = SocketAddr::from((crate::dns::resolve_by(&host, Some(end))?, port));
     let s = UdpSocket::bind("0.0.0.0:0")?;
     let mut last = rrq(&path);
     let mut to = server;
@@ -165,6 +165,22 @@ mod tests {
         assert_eq!(parse("tftp://10.0.2.2/pxe/pxelinux.0").unwrap(), ("10.0.2.2".into(), 69, "pxe/pxelinux.0".into()));
         assert_eq!(parse("tftp://h:6969/a").unwrap().1, 6969);
         assert!(parse("tftp://h").is_err() && parse("tftp://h/").is_err());
+    }
+
+    /// An OACK and an ERROR cut short anywhere: read as far as they go, no panic.
+    #[test]
+    fn cut_short() {
+        let o = b"blksize\x001468\0tsize\x0020\0";
+        assert_eq!(oack(o), (1468, Some(20)));
+        for n in 0..o.len() {
+            let (size, total) = oack(&o[..n]);
+            assert!(size == DEFAULT_BLOCK || size <= 1468, "{n}");
+            assert!(total.is_none_or(|t| t <= 20), "{n}");
+        }
+        let e = b"\0\x05\0\x01no such file\0";
+        for n in 0..e.len() {
+            let _ = error(&e[..n]);
+        }
     }
 
     /// A server that sends `data` from a port of its own, in blocks of `blksize` when it says one, else of 512;

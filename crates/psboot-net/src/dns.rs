@@ -55,17 +55,22 @@ fn answer(b: &[u8], id: u16) -> Option<Ipv4Addr> {
     None
 }
 
-/// What the server `ns` answers within two seconds. The socket takes that server's datagrams only, the id is
-/// not to be guessed, and a datagram that is no response to the query is passed over for the next.
-fn ask(ns: Ipv4Addr, host: &str) -> io::Result<Option<Ipv4Addr>> {
-    ask_at((ns, 53), host)
+/// How long a server is waited for, each time it is asked.
+const WAIT: Duration = Duration::from_secs(2);
+
+/// What the server `ns` answers within [`WAIT`], and before `end`. The socket takes that server's datagrams only,
+/// the id is not to be guessed, and a datagram that is no response to the query is passed over for the next.
+fn ask(ns: Ipv4Addr, host: &str, end: Option<Instant>) -> io::Result<Option<Ipv4Addr>> {
+    ask_at((ns, 53), host, end)
 }
 
-fn ask_at(ns: (Ipv4Addr, u16), host: &str) -> io::Result<Option<Ipv4Addr>> {
+fn ask_at(ns: (Ipv4Addr, u16), host: &str, end: Option<Instant>) -> io::Result<Option<Ipv4Addr>> {
     let id = u16::from_ne_bytes(crate::random()?);
     let s = UdpSocket::bind("0.0.0.0:0")?;
     s.connect(ns)?;
-    let (q, until) = (query(id, host), Instant::now() + Duration::from_secs(2));
+    let wait = Instant::now() + WAIT;
+    let until = end.map_or(wait, |e| e.min(wait));
+    let q = query(id, host);
     s.send(&q)?;
     let mut b = [0u8; 1500];
     loop {
@@ -82,7 +87,13 @@ fn ask_at(ns: (Ipv4Addr, u16), host: &str) -> io::Result<Option<Ipv4Addr>> {
     }
 }
 
+/// `host`'s address: each server of /etc/resolv.conf asked twice. A truncated answer is not asked again over TCP.
 pub fn resolve(host: &str) -> io::Result<Ipv4Addr> {
+    resolve_by(host, None)
+}
+
+/// As [`resolve`], given up at `end`.
+pub(crate) fn resolve_by(host: &str, end: Option<Instant>) -> io::Result<Ipv4Addr> {
     if let Ok(a) = host.parse() {
         return Ok(a);
     }
@@ -95,9 +106,15 @@ pub fn resolve(host: &str) -> io::Result<Ipv4Addr> {
         .lines()
         .filter_map(|l| l.strip_prefix("nameserver")?.trim().parse().ok())
         .collect();
+    if servers.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, format!("{host}: no DNS server")));
+    }
     let mut failed = None;
     for ns in servers.iter().cycle().take(servers.len() * 2) {
-        match ask(*ns, host) {
+        if end.is_some_and(|e| Instant::now() >= e) {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, format!("{host}: no address in time")));
+        }
+        match ask(*ns, host, end) {
             Ok(Some(a)) => return Ok(a),
             Ok(None) => {}
             // Another server may answer.
@@ -126,6 +143,16 @@ mod tests {
         }
     }
 
+    /// A server that does not answer is waited for until the caller's end, not longer.
+    #[test]
+    fn a_silent_server_until_the_end() {
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        let start = Instant::now();
+        let got = ask_at((Ipv4Addr::LOCALHOST, port), "boot.lan", Some(start + Duration::from_millis(100))).unwrap();
+        assert!(got.is_none() && start.elapsed() < WAIT, "{:?}", start.elapsed());
+    }
+
     /// A server whose datagrams before its answer are for another id, another name and a query: the answer
     /// is still read.
     #[test]
@@ -145,7 +172,7 @@ mod tests {
                 server.send_to(d, from).unwrap();
             }
         });
-        let got = ask_at((Ipv4Addr::LOCALHOST, port), "Boot.lan").unwrap();
+        let got = ask_at((Ipv4Addr::LOCALHOST, port), "Boot.lan", None).unwrap();
         t.join().unwrap();
         assert_eq!(got, Some(Ipv4Addr::new(10, 0, 0, 7)));
     }
