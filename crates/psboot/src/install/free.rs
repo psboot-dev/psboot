@@ -206,6 +206,7 @@ pub(crate) fn shared_esp(
     let Some(p) = d.parts.iter().find(|p| part_node(&d.name, p.n) == esp) else {
         return Ok(SharedEsp { same_drive: false, ..SharedEsp::default() });
     };
+    // GPT's type alone: a root goes into free space only on a GPT drive.
     let (is_esp, fat) = (p.kind.eq_ignore_ascii_case(psboot_blk::gpt::ESP), p.fs == "vfat");
     match is_esp && fat {
         true => read(esp),

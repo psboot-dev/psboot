@@ -36,9 +36,10 @@ pub(crate) fn part_node(disk: &str, n: u32) -> String {
 /// `dev`'s file system mounted read-only, without replaying a journal, while `f` reads it at its top.
 pub(crate) fn with_store<T>(dev: &str, f: impl FnOnce(&Path) -> T) -> Result<T, String> {
     let at = format!("{}/{}", scratch::STORES, dev.trim_start_matches("/dev/"));
-    fs::create_dir_all(&at)
-        .and_then(|_| disk::peek_at(Path::new(dev), &at, false))
-        .map_err(|e| format!("{dev}: {e}"))?;
+    fs::create_dir_all(&at).and_then(|_| disk::peek_at(Path::new(dev), &at, false)).map_err(|e| {
+        let _ = fs::remove_dir(&at);
+        format!("{dev}: {e}")
+    })?;
     let r = f(Path::new(&at));
     if let Ok(c) = CString::new(at.clone()) {
         disk::umount(&c);

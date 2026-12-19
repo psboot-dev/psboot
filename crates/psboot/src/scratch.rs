@@ -17,9 +17,12 @@ pub const PLUGIN: &str = "/tmp/psboot-plugin";
 pub const PLUGIN_INITRD: &str = "/tmp/psboot-plugin-initrd";
 #[cfg(feature = "plugins")]
 pub const PLUGIN_MOUNTS: &str = "/run/psboot-plugins";
-/// Image stores "Install Linux…" and "Try Linux…" read, mounted read-only; the catalog the first fetched beside them.
+/// Image stores "Install Linux…" and "Try Linux…" read, mounted read-only.
 #[cfg(any(feature = "install", feature = "live"))]
 pub const STORES: &str = "/run/psboot-stores";
+/// The image catalog, fetched.
+#[cfg(all(any(feature = "install", feature = "live"), feature = "net"))]
+pub const CATALOG: &str = "/run/psboot-stores.catalog";
 /// What "Try Linux…" boots: the image's kernel and the initrd made for it.
 #[cfg(feature = "live")]
 pub const LIVE: &str = "/tmp/psboot-live";

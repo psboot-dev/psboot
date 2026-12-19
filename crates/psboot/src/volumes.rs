@@ -19,16 +19,15 @@ fn activate() {
     psboot_dm::lvm::activate();
 }
 
-/// Asks for a passphrase until a locked LUKS volume opens with it, then makes the logical volumes on what
-/// opened; false when none did.
+/// Asks for a passphrase until one of the `locked` LUKS volumes opens with it, then makes the logical volumes on
+/// what opened; false when none did.
 #[cfg(feature = "luks")]
-fn unlock() -> bool {
+fn unlock(locked: &[luks::Volume]) -> bool {
+    if locked.is_empty() {
+        return false;
+    }
     let mut note = String::new();
     for _ in 0..3 {
-        let locked = luks::locked();
-        if locked.is_empty() {
-            return false;
-        }
         let names: Vec<String> = locked
             .iter()
             .map(|v| if v.label.is_empty() { v.dev.display().to_string() } else { v.label.clone() })
@@ -38,7 +37,7 @@ fn unlock() -> bool {
         let Some(pass) = ui::secret(title(), &label, &note) else { return false };
         let pass = luks::Secret::new(pass.into_bytes());
         let mut opened = false;
-        for v in &locked {
+        for v in locked {
             match v.open(&pass) {
                 Ok(o) => opened |= o,
                 Err(e) => log!("{}: {e}", v.dev.display()),
@@ -66,7 +65,8 @@ impl Plugin for Volumes {
 
     #[cfg(feature = "luks")]
     fn unlock(&self) -> Option<bool> {
-        (!luks::locked().is_empty()).then(unlock)
+        let locked = luks::locked();
+        (!locked.is_empty()).then(|| unlock(&locked))
     }
 
     #[cfg(feature = "luks")]
@@ -80,7 +80,7 @@ impl Plugin for Volumes {
 
     #[cfg(feature = "luks")]
     fn picked(&self, _place: Place, _n: usize) -> Picked {
-        if unlock() { Picked::Rescan } else { Picked::Nothing }
+        if unlock(&luks::locked()) { Picked::Rescan } else { Picked::Nothing }
     }
 
     #[cfg(feature = "luks")]
