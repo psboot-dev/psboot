@@ -432,9 +432,11 @@ kernel sets none of the bundle's `native` configuration symbols, with the entry'
 archive after it. The archive has the kernel's modules, its firmware and a unit that, before udev, copies them and
 the bundle's run files to `/run`; in the OS the modules are bound over `/usr/lib/modules`, firmware is looked up
 there first (`firmware_class.path=`), and a timer runs `<updater> kernel` daily, which fetches the bundle again when
-its artifact changed. Nothing in the image changes, so the image updates and rolls back as it always does; the kernel
-is the bundle's whatever deployment boots. ostree, composefs and plain BLS roots (a kernel named `vmlinuz-<release>`
-or `<release>/linux`) are known; the image's initramfs must start systemd.
+its artifact changed. The bind hides the image's own kernel folders while the OS runs: a tool that looks at the
+image's kernel there (kdump, `dracut`, `rpm -V`) sees the bundle's. Nothing in the image changes, so the image
+updates and rolls back as it always does; the kernel is the bundle's whatever deployment boots. ostree, composefs
+and plain BLS roots (a kernel named `vmlinuz-<release>` or `<release>/linux`) are known; the image's initramfs must
+start systemd.
 
 `build/kernel-bundle.sh` makes one (its usage is at its top): `vmlinuz`, `bundle.img`, `cmdline` (arguments the entry
 gets where it names no such key), `release`, `native`, and `esp`, files of the ESP psboot was started from to unpack
