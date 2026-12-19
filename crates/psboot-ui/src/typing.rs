@@ -55,6 +55,7 @@ impl Keys {
             }
         }
         for (kind, code, v) in events {
+            // A pad's button or d-pad shows the keyboard on the screen.
             self.shown |= v != 0 && pad::stray(kind, code);
             match (kind, code, v) {
                 (EV_KEY, KEY_LEFTSHIFT | KEY_RIGHTSHIFT, _) => self.mods.shift = v != 0,

@@ -47,9 +47,9 @@ pub const KEY_DELETE: u16 = 111;
 pub const KEY_POWER: u16 = 116;
 pub const KEY_BACK: u16 = 158;
 
-/// A mouse's buttons, BTN_LEFT to BTN_TASK.
 /// The first code that is a button, after the keyboards' keys.
 pub const BTN_MISC: u16 = 0x100;
+/// A mouse's buttons, BTN_LEFT to BTN_TASK.
 pub const BTN_MOUSE: std::ops::RangeInclusive<u16> = 0x110..=0x117;
 pub const BTN_LEFT: u16 = 0x110;
 /// A pad's buttons and stick switches, BTN_JOYSTICK to the end of the gamepad block.

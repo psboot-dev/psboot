@@ -289,7 +289,7 @@ impl Inputs {
     }
 
     /// Opens event devices it does not have yet; true when a pad was one of them. A keyboard or touchpad that
-    /// comes late (a Mac's, after its firmware) is no input.
+    /// comes late (a Mac's, after its firmware) does not stop the countdown.
     pub(crate) fn scan(&mut self) -> bool {
         let (mut pads, carried) = (false, std::mem::take(&mut self.carried));
         for e in fs::read_dir("/dev/input").into_iter().flatten().flatten() {

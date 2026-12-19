@@ -238,11 +238,11 @@ pub fn choose(menu: Menu) -> Choice {
         let mut button = None;
         if !acts.is_empty() {
             let click = acts.iter().any(|a| matches!(a, Act::Click));
-            // Pointing picks the entry under the cursor, clicking boots it.
             let hit = out.hit(&cur);
             // A click, or the pointer on an entry, stops the countdown; a mouse that shakes or a palm on a touchpad
             // does not.
             touched |= click || hit.is_some();
+            // Pointing picks the entry under the cursor, clicking boots it.
             match hit {
                 Some(i) if click => picked = Some(pick(i)),
                 Some(i) if i != sel || focus.is_some() => (sel, focus) = (i, None),

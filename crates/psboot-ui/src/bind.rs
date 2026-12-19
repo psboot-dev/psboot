@@ -164,7 +164,7 @@ pub(crate) const MENU: Screen<Key> = Screen {
     ]],
     hints: &[
         hint(&[Key::Up, Key::Down, Key::Left, Key::Right], "← →", "choose"),
-        hint(&[Key::Boot], "Enter", "start").unless(BACK),
+        hint(&[Key::Boot], "Enter", "boot").unless(BACK),
         hint(&[Key::Boot], "Enter", "pick").when(BACK),
         hint(&[Key::Edit], "E", "edit").when(EDIT),
         hint(&[Key::Back], "Esc", "back").when(BACK),
@@ -415,7 +415,7 @@ mod tests {
         let ds = &pad("playstation");
         assert_eq!(
             shown(&MENU, COMMANDS, ds),
-            ["← → choose | Enter start | C commands", "dpad: ← → choose | cross: Enter start | square: C commands"]
+            ["← → choose | Enter boot | C commands", "dpad: ← → choose | cross: Enter boot | square: C commands"]
         );
         assert_eq!(
             shown(&MENU, BACK | EDIT, ds),
