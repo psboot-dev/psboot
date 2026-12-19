@@ -56,7 +56,7 @@ pub unsafe fn add(bp: u64, w: u64, h: u64) -> u64 {
     let Some(p) = logo::place_at(logo::WORD, w, h, logo::BGRT) else { return 0 };
     let (x, y, w, h) = (p.x, p.y, p.w, p.h);
     let old = match rd::<u64>(bp + bp::ACPI_RSDP_ADDR) {
-        0 => (0xe0000..0x100000).step_by(16).find(|&a| rd::<[u8; 8]>(a) == *b"RSD PTR ").unwrap_or(0),
+        0 => crate::find_rsdp(),
         a => a,
     };
     if old == 0 || rd::<u8>(old + 15) < 2 {
