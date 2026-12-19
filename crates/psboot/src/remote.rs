@@ -2,7 +2,9 @@
 //! `sh` gives, for the keys in authorized_keys in psboot's directory and no password; none where there is no such
 //! shell (Secure Boot, loader.conf's `editor no`). Its host key is made in memory as it starts: the menu shows its
 //! fingerprint.
+use crate::connection::KEYS;
 use crate::{Picked, Place, Plugin, log, network, policy, scratch, title, ui};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -13,11 +15,12 @@ use std::sync::Mutex;
 use std::thread;
 
 const DROPBEAR: &str = "/usr/sbin/dropbear";
-/// A distribution's, where dropbear is not also dropbearkey.
+/// dropbearkey as a distribution has it; else dropbear is dropbearkey too.
 const KEYGEN: &str = "/usr/bin/dropbearkey";
-/// psboot's directory's, as the plugins' loader copies it.
-const KEYS: &str = "/etc/psboot/authorized_keys";
 const KEYS_MAX: u64 = 64 << 10;
+const PORT: u16 = 22;
+/// How many times the sessions are looked for as they end: one may start a process as another ends.
+const END_ROUNDS: usize = 3;
 const PASSWD: &str = "/etc/passwd";
 /// The shell's user where the initramfs has none.
 const ROOT: &str = "root:x:0:0:root:/:/bin/sh\n";
@@ -109,7 +112,7 @@ fn serve() -> Result<(Child, String, usize), String> {
     // Public keys only, no forwarding; its log in psboot's.
     let mut c = Command::new(DROPBEAR)
         .arg0("dropbear")
-        .args(["-F", "-E", "-s", "-j", "-k", "-p", "22", "-r"])
+        .args(["-F", "-E", "-s", "-j", "-k", "-p", &PORT.to_string(), "-r"])
         .arg(&key)
         .arg("-D")
         .arg(dir)
@@ -129,13 +132,66 @@ fn serve() -> Result<(Child, String, usize), String> {
     Ok((c, fp.to_string(), n))
 }
 
+/// A process's parent and session in its /proc/<pid>/stat; none for one that has ended.
+fn stat(text: &str) -> Option<(u32, u32)> {
+    let f: Vec<&str> = text[text.rfind(')')? + 1..].split_whitespace().collect();
+    match f[..] {
+        [state, ..] if state == "Z" || state == "X" => None,
+        [_, parent, _, session, ..] => Some((parent.parse().ok()?, session.parse().ok()?)),
+        _ => None,
+    }
+}
+
+/// Each process: its pid, parent and session.
+fn processes() -> Vec<(u32, u32, u32)> {
+    let Ok(dir) = fs::read_dir("/proc") else { return vec![] };
+    let pids = dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok());
+    pids.filter_map(|p| {
+        let (parent, session) = stat(&fs::read_to_string(format!("/proc/{p}/stat")).ok()?)?;
+        Some((p, parent, session))
+    })
+    .collect()
+}
+
+/// Of `all` (pid, parent, session), what `server` started, and what is in a session one of those made, where one
+/// that left its parent still is; added to `sessions`. Neither `server` nor what is in psboot's session `own`.
+fn started_by(all: &[(u32, u32, u32)], server: u32, own: u32, sessions: &mut BTreeSet<u32>) -> Vec<u32> {
+    let mut tree = BTreeSet::from([server]);
+    while let Some(&(p, ..)) = all.iter().find(|(p, parent, _)| tree.contains(parent) && !tree.contains(p)) {
+        tree.insert(p);
+    }
+    tree.remove(&server);
+    sessions.extend(all.iter().filter(|(p, ..)| tree.contains(p)).map(|&(.., s)| s));
+    sessions.retain(|&s| s != own && s != 0);
+    all.iter()
+        .filter(|(p, _, s)| *p != server && (tree.contains(p) || sessions.contains(s)))
+        .map(|&(p, ..)| p)
+        .collect()
+}
+
+/// Kills what the stopped `server` started. dropbear puts each connection in a session of its own, and the shell
+/// under it in another, so neither its process group nor its session holds them.
+fn end_sessions(server: u32) {
+    let own = unsafe { libc::getsid(0) } as u32;
+    let mut sessions = BTreeSet::new();
+    for _ in 0..END_ROUNDS {
+        let left = started_by(&processes(), server, own, &mut sessions);
+        if left.is_empty() {
+            return;
+        }
+        for p in left {
+            unsafe { libc::kill(p as i32, libc::SIGKILL) };
+        }
+    }
+}
+
 impl Remote {
     fn begin(&self) {
         network::NET.bring_up();
         let mut s = self.0.lock().unwrap();
         match serve() {
             Ok((c, fp, n)) => {
-                log!("remote: SSH on port 22, host key {fp}");
+                log!("remote: SSH on port {PORT}, host key {fp}");
                 (s.server, s.fingerprint, s.keys, s.not) = (Some(c), fp, n, None);
             }
             Err(e) => {
@@ -145,13 +201,18 @@ impl Remote {
         }
     }
 
+    /// The server and every session it started end: none reaches what boots on this kernel. Its host key goes.
     fn end(&self) {
         let mut s = self.0.lock().unwrap();
         if let Some(mut c) = s.server.take() {
-            unsafe { libc::kill(c.id() as i32, libc::SIGTERM) };
+            // Stopped, it lets no one else in, and its sessions are still its children.
+            unsafe { libc::kill(c.id() as i32, libc::SIGSTOP) };
+            end_sessions(c.id());
+            unsafe { libc::kill(c.id() as i32, libc::SIGKILL) };
             let _ = c.wait();
             log!("remote: stopped");
         }
+        let _ = fs::remove_dir_all(scratch::REMOTE);
         s.not = None;
     }
 
@@ -239,5 +300,23 @@ mod tests {
         assert_eq!(fingerprint("Generating 256 bit ed25519 key\n"), None);
         assert_eq!(keys("# mine\n\nssh-ed25519 AAAA a@b\n  ssh-rsa AAAA c@d\n"), 2);
         assert_eq!(keys("# none\n\n"), 0);
+    }
+
+    #[test]
+    fn the_sessions_end_with_the_server() {
+        assert_eq!(stat("41 (sh) S 40 41 41 34816 41 4194560"), Some((40, 41)));
+        assert_eq!(stat("41 (a) b) (c) R 40 41 7 0"), Some((40, 7)));
+        assert_eq!(stat("41 (sh) Z 40 41 41 0"), None);
+        assert_eq!(stat("41 (sh"), None);
+        // psboot 10 in session 1, its server 20; a connection 21 in its own session, its shell 22 in another; a
+        // process 23 that left the shell, now init's; 30 is psboot's other child.
+        let all = [(1, 0, 1), (10, 1, 1), (20, 10, 1), (21, 20, 21), (22, 21, 22), (23, 1, 22), (30, 10, 1)];
+        let mut sessions = BTreeSet::new();
+        assert_eq!(started_by(&all, 20, 1, &mut sessions), [21, 22, 23]);
+        // The connection and the shell ended; what the shell left is found by its session.
+        assert_eq!(started_by(&[(1, 0, 1), (20, 10, 1), (23, 1, 22)], 20, 1, &mut sessions), [23]);
+        // A dropbear that keeps its connections in its own session, which is psboot's.
+        let all = [(10, 1, 1), (20, 10, 1), (21, 20, 1), (22, 21, 22), (30, 10, 1)];
+        assert_eq!(started_by(&all, 20, 1, &mut BTreeSet::new()), [21, 22]);
     }
 }

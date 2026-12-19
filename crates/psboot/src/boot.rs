@@ -374,6 +374,7 @@ pub(crate) fn switch(title: &str, initrd: &Path) -> String {
     let _ = fs::remove_file(initrd);
     let _ = fs::remove_file(measured);
     stop();
+    crate::connection::forget();
     let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     let mut points: Vec<&str> = mounts.lines().filter_map(|l| l.split(' ').nth(4)).collect();
     let kept =
