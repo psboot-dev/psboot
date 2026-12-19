@@ -1,15 +1,16 @@
 //! systemd-stub's *.addon.efi from \loader\addons\, then <this UKI>.extra.d\, in name order; LoadImage checks
-//! them. One with a .linux, or a .uname other than this UKI's, is left out.
+//! them. One with a .linux, or a .uname other than the chosen profile's, is left out.
 use crate::devpath;
 use crate::efi::{self, PAGE, pages};
 use crate::pe::{loaded, section};
-use crate::text::Path;
+use crate::text::{Path, Ucs2};
 use core::ffi::c_void;
-use core::ptr::{self, null_mut};
+use core::ptr::null_mut;
 use uefi_raw::protocol::device_path::{DevicePathProtocol, DeviceSubType, DeviceType};
 use uefi_raw::protocol::file_system::{FileAttribute, FileInfo, FileMode, FileProtocolV1, SimpleFileSystemProtocol};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
+use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Handle, Status};
 
 pub const MAX: usize = 32;
@@ -66,17 +67,24 @@ pub unsafe fn root(bs: &BootServices, li: &LoadedImageProtocol) -> Option<*mut F
     }
 }
 
-pub unsafe fn load(bs: &BootServices, image: Handle, li: &LoadedImageProtocol, sb: bool) -> Addons {
+/// `uname`: the chosen profile's .uname.
+pub unsafe fn load(
+    st: &SystemTable,
+    bs: &BootServices,
+    image: Handle,
+    li: &LoadedImageProtocol,
+    sb: bool,
+    uname: Option<&[u8]>,
+) -> Addons {
     let mut a = Addons { image: [&[]; MAX], n: 0 };
     unsafe {
         let Some(root) = root(bs, li) else { return a };
-        let uname = section(loaded(li), b".uname");
         let mut dir = Path::new();
         dir.extend(ascii("\\loader\\addons"));
-        from(bs, image, li.device_handle, root, &dir, sb, uname, &mut a);
+        from(st, bs, image, li.device_handle, root, &dir, sb, uname, &mut a);
         let mut dir = Path::new();
         if file_path(li.file_path, &mut dir) && dir.extend(ascii(".extra.d")).whole() {
-            from(bs, image, li.device_handle, root, &dir, sb, uname, &mut a);
+            from(st, bs, image, li.device_handle, root, &dir, sb, uname, &mut a);
         }
         let _ = ((*root).close)(root);
     }
@@ -90,25 +98,26 @@ pub fn ends(name: &[u16], end: &[u8]) -> bool {
         && name[name.len() - end.len()..].iter().zip(end).all(|(&c, &e)| c < 128 && (c as u8).to_ascii_lowercase() == e)
 }
 
-/// The paths of the files in `dir` whose names `keep` takes, up to MAX of them, in name order.
+/// The paths of the files in `dir` whose names `keep` takes, the first MAX of them in name order; whether others
+/// were left out.
 pub unsafe fn list(
     bs: &BootServices,
     root: *mut FileProtocolV1,
     dir: &Path,
     keep: impl Fn(&[u16]) -> bool,
-) -> &'static mut [Path] {
+) -> (&'static mut [Path], bool) {
     unsafe {
         let mut d = null_mut();
         if ((*root).open)(root, &mut d, dir.get().as_ptr(), FileMode::READ, FileAttribute::empty()) != Status::SUCCESS {
-            return &mut [];
+            return (&mut [], false);
         }
         let (Ok(names), Ok(info)) = (pages(bs, MAX * size_of::<Path>()), pages(bs, PAGE)) else {
             let _ = ((*d).close)(d);
-            return &mut [];
+            return (&mut [], false);
         };
-        let names = core::slice::from_raw_parts_mut(names as *mut Path, MAX);
-        let mut n = 0;
-        while n < MAX {
+        let names = names as *mut Path;
+        let (mut n, mut left) = (0, false);
+        loop {
             let mut size = PAGE;
             if ((*d).read)(d, &mut size, info as *mut c_void) != Status::SUCCESS || size <= NAME {
                 break;
@@ -116,22 +125,47 @@ pub unsafe fn list(
             let name = core::slice::from_raw_parts(info.add(NAME) as *const u16, (size - NAME) / 2);
             let name = &name[..name.iter().position(|&c| c == 0).unwrap_or(name.len())];
             let is_dir = (*(info as *const FileInfo)).attribute.contains(FileAttribute::DIRECTORY);
-            if !is_dir && keep(name) {
-                ptr::write(&mut names[n], Path::new());
-                if names[n].extend(dir.chars().iter().copied().chain(ascii("\\")).chain(name.iter().copied())).whole() {
+            let mut p = Path::new();
+            if !is_dir
+                && keep(name)
+                && p.extend(dir.chars().iter().copied().chain(ascii("\\")).chain(name.iter().copied())).whole()
+            {
+                if n < MAX {
+                    names.add(n).write(p);
                     n += 1;
+                } else {
+                    smallest(core::slice::from_raw_parts_mut(names, n), p);
+                    left = true;
                 }
             }
         }
         let _ = ((*d).close)(d);
-        let names = &mut names[..n];
+        let names = core::slice::from_raw_parts_mut(names, n);
         names.sort_unstable_by(|x, y| x.chars().cmp(y.chars()));
-        names
+        (names, left)
     }
+}
+
+/// `p` in place of the largest of `names` when it is smaller.
+fn smallest(names: &mut [Path], p: Path) {
+    if let Some(max) = names.iter_mut().max_by(|x, y| x.chars().cmp(y.chars()))
+        && p.chars() < max.chars()
+    {
+        *max = p;
+    }
+}
+
+/// Says that files of `dir` were left out.
+pub fn left_out(st: &SystemTable, dir: &Path) {
+    let mut t = Ucs2::<320>::new();
+    t.ascii(b"psboot-stub: ").extend(dir.chars().iter().copied());
+    t.ascii(b": files left out; at most ").num(MAX as u64, 1).ascii(b" are taken, the first by name\r\n");
+    efi::print(st, t.get());
 }
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn from(
+    st: &SystemTable,
     bs: &BootServices,
     image: Handle,
     dev: Handle,
@@ -142,8 +176,10 @@ unsafe fn from(
     a: &mut Addons,
 ) {
     unsafe {
-        for p in list(bs, root, dir, |n| ends(n, b".addon.efi")).iter() {
+        let (names, mut left) = list(bs, root, dir, |n| ends(n, b".addon.efi"));
+        for p in names.iter() {
             if a.n == MAX {
+                left = true;
                 break;
             }
             if let Some(b) = one(bs, image, dev, root, p, sb).and_then(|h| loaded_of(bs, h))
@@ -153,6 +189,9 @@ unsafe fn from(
                 a.image[a.n] = b;
                 a.n += 1;
             }
+        }
+        if left {
+            left_out(st, dir);
         }
     }
 }
@@ -215,5 +254,20 @@ pub unsafe fn one(
         let device = efi::device_path(bs, dev).unwrap_or_default();
         let path = devpath::with_file(bs, device, p.chars().iter().copied()).ok()?;
         crate::security::load(bs, image, path, data, sb, false).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_names_are_kept_whatever_the_directory_order() {
+        let path = |i: usize| *Path::new().ascii(format!("{:02}.addon.efi", (i * 17) % 45).as_bytes());
+        let mut names: Vec<Path> = (0..MAX).map(path).collect();
+        (MAX..45).for_each(|i| smallest(&mut names, path(i)));
+        let mut got: Vec<String> = names.iter().map(|p| String::from_utf16_lossy(p.chars())).collect();
+        got.sort();
+        assert_eq!(got, (0..MAX).map(|i| format!("{i:02}.addon.efi")).collect::<Vec<_>>());
     }
 }

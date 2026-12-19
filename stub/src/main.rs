@@ -87,10 +87,10 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     let menu = role == Role::Loader && unsafe { console::key(table, bs) };
     let dir = if role == Role::Loader { unsafe { vars::dir_option(bs, li) } } else { None };
     if role == Role::Loader {
-        unsafe { drivers::load(bs, image, li, sb) };
+        unsafe { drivers::load(table, bs, image, li, sb) };
         unsafe { console::set(table, bs, li) };
     }
-    let addons = unsafe { addon::load(bs, image, li, sb) };
+    let addons = unsafe { addon::load(table, bs, image, li, sb, this.section(b".uname")) };
     let all = || once(this).chain(addons.iter().map(Pe::whole));
     step(2);
     // Not the PE entry: Linux's EFI stub would leave an INITRD table that kernels kexec'd later wipe (handover.rs).
