@@ -261,8 +261,18 @@ unsafe fn ipsum(a: u64, n: u64) -> u32 {
     !s & 0xffff
 }
 
+/// The BIOS data area's word that holds the EBDA's segment.
+const EBDA_SEGMENT: u64 = 0x40e;
+
+/// The RSDP where ACPI has an OS without UEFI look: in the EBDA's first KiB, then in 0xE0000-0xFFFFF; or 0.
 unsafe fn find_rsdp() -> u64 {
-    (0xe0000..0x100000).step_by(16).find(|&a| rd::<[u8; 8]>(a) == *b"RSD PTR ").unwrap_or(0)
+    let ebda = (rd::<u16>(EBDA_SEGMENT) as u64) << 4;
+    let ebda = (ebda > 0x400).then(|| (ebda..ebda + 0x400).step_by(16));
+    ebda.into_iter()
+        .flatten()
+        .chain((0xe0000..0x100000).step_by(16))
+        .find(|&a| rd::<[u8; 8]>(a) == *b"RSD PTR ")
+        .unwrap_or(0)
 }
 
 /// Identity map of the first 1 TiB in 1 GiB pages. CPUs without them get
