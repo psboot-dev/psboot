@@ -151,7 +151,8 @@ fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
 
 /// Where type 1 entries are: the first of these on a root that is there, its /boot or an ESP or XBOOTLDR.
 const ENTRY_DIRS: [&str; 2] = ["boot/loader/entries", "loader/entries"];
-/// Where type 2 entries (UKIs found on their own) are.
+/// Where type 2 entries (UKIs found on their own) are: every one of these that is there, each file once, where
+/// type 1 entries come from the first of [`ENTRY_DIRS`] only.
 const UKI_DIRS: [&str; 2] = ["boot/EFI/Linux", "EFI/Linux"];
 /// The most of an entry file that is read.
 const ENTRY_MAX: u64 = 64 << 10;
@@ -168,6 +169,11 @@ pub fn mounted() -> Root<'static> {
 impl Root<'_> {
     /// Every entry, in boot order; of a file system without any, what it boots without ([`Root::unlisted`]).
     pub fn entries(self) -> Vec<(PathBuf, Entry)> {
+        self.entries_listed().0
+    }
+
+    /// [`Root::entries`], and whether they are its Boot Loader Specification entries, not [`Root::unlisted`]'s.
+    pub(crate) fn entries_listed(self) -> (Vec<(PathBuf, Entry)>, bool) {
         let mut v = self.entries_dir().map(|d| self.type1(&d)).unwrap_or_default();
         let mut seen = vec![];
         for d in UKI_DIRS.iter().filter_map(|d| self.real(d)) {
@@ -177,9 +183,9 @@ impl Root<'_> {
         if v.is_empty()
             && let Some((uuid, subvolume)) = crate::disk::whole(self.0)
         {
-            return self.unlisted(&uuid, subvolume.as_deref());
+            return (self.unlisted(&uuid, subvolume.as_deref()), false);
         }
-        v
+        (v, true)
     }
 
     /// What it boots without Boot Loader Specification entries, as the file system `uuid` or its btrfs

@@ -87,32 +87,26 @@ pub fn firmware_setup_asked() -> bool {
 
 /// Drops a kernel loaded earlier, so the reboot is the firmware's.
 pub fn unload() -> io::Result<()> {
-    const KEXEC_FILE_UNLOAD: libc::c_ulong = 1;
-    let r = unsafe {
-        libc::syscall(crate::kexec::SYS_KEXEC_FILE_LOAD, -1, -1, 0, std::ptr::null::<u8>(), KEXEC_FILE_UNLOAD)
-    };
-    if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    crate::kexec::file_unload()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // The fixtures and answers of psboot-ps5's reboot.rs as of 9738176: param, firmware_setup_asked, poweroff.
-
     #[test]
     fn param() {
-        let p = |args, param| with_param(args, param, &["ps5"], &["psboot-shim"]);
+        let p = |args, param| with_param(args, param, &["setup"], &["mine"]);
         assert_eq!(p("a psboot.root=X", ""), Some("a psboot.root=X".into()));
         let want = "a psboot.entry=2 psboot.menu=0";
         assert_eq!(p("a psboot.entry=1", "entry=2 menu=0"), Some(want.into()));
-        assert_eq!(p("a", " ps5\n"), None);
-        let shim = "psboot-shim psboot.ps5.shim_mode=1080p120 psboot.ps5.shim_hdcp=none";
+        assert_eq!(p("a", " setup\n"), None);
+        let own = "mine psboot.plugin.mode=1080p120 psboot.plugin.depth=8";
         assert_eq!(
-            p("a psboot.ps5.shim_mode=2160p60", shim),
-            Some("a psboot.ps5.shim_mode=1080p120 psboot.ps5.shim_hdcp=none".into())
+            p("a psboot.plugin.mode=2160p60", own),
+            Some("a psboot.plugin.mode=1080p120 psboot.plugin.depth=8".into())
         );
-        assert_eq!(with_param("a", "ps5", &[], &[]), Some("a".into()), "a word no one named");
+        assert_eq!(with_param("a", "setup", &[], &[]), Some("a".into()), "a word no one named");
     }
 
     #[test]

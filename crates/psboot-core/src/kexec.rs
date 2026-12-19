@@ -70,8 +70,7 @@ impl Loader {
             let _ = run(Command::new(k).arg("-u"));
             return;
         }
-        // KEXEC_FILE_UNLOAD, which forgets one kexec_load loaded too.
-        unsafe { libc::syscall(SYS_KEXEC_FILE_LOAD, -1, -1, 0, 0, 1 as libc::c_ulong) };
+        let _ = file_unload();
     }
 
     /// Starts the kernel loaded: returns only why it did not.
@@ -95,6 +94,13 @@ fn run(c: &mut Command) -> io::Result<std::process::ExitStatus> {
     let o = c.output()?;
     String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).lines().for_each(|l| crate::log!("{l}"));
     Ok(o.status)
+}
+
+/// KEXEC_FILE_UNLOAD, which forgets one kexec_load loaded too.
+pub(crate) fn file_unload() -> io::Result<()> {
+    const KEXEC_FILE_UNLOAD: libc::c_ulong = 1;
+    let r = unsafe { libc::syscall(SYS_KEXEC_FILE_LOAD, -1, -1, 0, std::ptr::null::<u8>(), KEXEC_FILE_UNLOAD) };
+    if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
 fn file_load(kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()> {

@@ -20,14 +20,19 @@ pub fn bootable(dev: &Path) -> bool {
     ok
 }
 
-/// The root spec names; when its entries are not on it, the XBOOTLDR or ESP
-/// on its disk that has them, where the Boot Loader Specification puts them. Of
-/// several, one whose entries name it by root=, else one whose entries name no
-/// root: not one whose entries are another root's, as on a disk with several
-/// systems, each with an ESP of its own.
+/// The root spec names; when its entries are not on it, the XBOOTLDR or ESP on its disk that has them, where the Boot
+/// Loader Specification puts them. Of several, one whose entries name it by root=, else one whose entries name no root:
+/// not one whose entries are another root's, as on a disk with several systems, each with an ESP of its own.
 pub fn find(spec: &str) -> Option<PathBuf> {
-    let dev = Sysfs.find(spec, &bootable)?;
-    if bootable(&dev) {
+    let tested = std::cell::RefCell::new(None);
+    let test = |d: &Path| {
+        let ok = bootable(d);
+        *tested.borrow_mut() = Some((d.to_path_buf(), ok));
+        ok
+    };
+    let dev = Sysfs.find(spec, &test)?;
+    let known = tested.take().filter(|(d, _)| *d == dev).map(|(_, ok)| ok);
+    if known.unwrap_or_else(|| bootable(&dev)) {
         return Some(dev);
     }
     boot_partition(&Sysfs, &dev, &roots_named, &|r| node(r).as_deref() == Some(dev.as_path())).or(Some(dev))
@@ -145,9 +150,10 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
         }
         each(&dev, Path::new(MNT));
         crate::config::found(&dev, Path::new(MNT), crate::home::on(&dev, Path::new(MNT)).as_deref());
-        let list: Vec<_> = bls::mounted().entries().into_iter().filter(|(_, e)| !e.missing).collect();
+        let (list, listed) = bls::mounted().entries_listed();
+        let list: Vec<_> = list.into_iter().filter(|(_, e)| !e.missing).collect();
         if !list.is_empty() {
-            if list.iter().all(|(_, e)| e.id.is_some()) {
+            if !listed {
                 unlisted.push(dev.clone());
             } else {
                 for (_, e) in &list {
