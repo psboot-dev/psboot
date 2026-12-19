@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 pub mod apfs;
 pub mod nvram;
 
+use psboot_efiboot as efi;
 use psboot_plugin::{self as host, Item, Picked, Place, Root};
 use rustix::fs::{Mode, OFlags};
 use rustix::ioctl::{Setter, ioctl, opcode};
@@ -31,34 +32,29 @@ struct Found {
     group: apfs::Group,
 }
 
-/// The `n`th one as the Boot Loader Interface names it: systemd-boot's `auto-osx`, then `auto-osx-2`.
-fn id(n: usize) -> String {
-    if n == 0 { "auto-osx".into() } else { format!("auto-osx-{}", n + 1) }
-}
+/// The Boot Loader Interface's name for macOS: systemd-boot's.
+const ID: &str = "auto-osx";
 
-struct Apple(host::Lock<Option<Vec<Found>>>);
+struct Apple(efi::Cached<Vec<Found>>);
 
-static APPLE: Apple = Apple(host::Lock::new(None));
+static APPLE: Apple = Apple(efi::Cached::new());
 
 psboot_plugin::plugin!(APPLE);
 
 impl Apple {
     fn found(&self) -> Vec<Found> {
-        if let Some(found) = self.0.with(|f| f.clone()) {
-            return found;
-        }
-        let found = look().unwrap_or_else(|why| {
-            host::log(&format!("apple: no macOS in the menu: {why}"));
-            Vec::new()
-        });
-        self.0.with(|f| *f = Some(found.clone()));
-        found
+        self.0.get(|| {
+            look().unwrap_or_else(|why| {
+                host::log(&format!("apple: no macOS in the menu: {why}"));
+                Vec::new()
+            })
+        })
     }
 }
 
 impl host::Plugin for Apple {
     fn scanned(&self, _roots: &[Root]) {
-        self.0.with(|f| *f = None);
+        self.0.clear();
     }
 
     fn items(&self, place: Place) -> Vec<Item> {
@@ -66,7 +62,7 @@ impl host::Plugin for Apple {
             return Vec::new();
         }
         let item = |(n, f): (usize, &Found)| Item {
-            id: id(n),
+            id: efi::auto_id(ID, n),
             title: f.group.name.clone(),
             sub: format!("{}, after a restart", f.dev.trim_start_matches("/dev/")),
             icon: "macos".into(),
@@ -77,14 +73,8 @@ impl host::Plugin for Apple {
 
     fn picked(&self, _place: Place, id: &str) -> Picked {
         let found = self.found();
-        let Some(f) = (0..found.len()).find(|&n| self::id(n) == id).map(|n| &found[n]) else { return Picked::Nothing };
-        let e = match next(f) {
-            Ok(()) => {
-                host::log(&format!("booting {} next, after a restart", f.group.name));
-                host::restart()
-            }
-            Err(e) => e,
-        };
+        let Some(f) = efi::auto_index(ID, id).and_then(|n| found.get(n)) else { return Picked::Nothing };
+        let e = efi::restart_after(|| next(f).map(|()| format!("{} next", f.group.name)));
         host::tell(&format!("Cannot start {}", f.group.name), &e);
         Picked::Nothing
     }
@@ -133,8 +123,9 @@ fn seconds() -> f64 {
     t.tv_sec as f64 + t.tv_nsec as f64 / 1e9
 }
 
-/// The stub of `esp`, for an m1n1 that does not say which it was: an APFS container right next to it on the disk (the Asahi installer puts it before; moved, it
-/// can be after), of a stub's size (the installer makes 2.5 GB ones), never a macOS.
+/// The stub of `esp`, for an m1n1 that does not say which it was: an APFS container right next to it on the disk
+/// (the Asahi installer puts it before; moved, it can be after), of a stub's size (the installer makes 2.5 GB ones),
+/// never a macOS.
 fn stub(parts: &[apfs::Part], esp: &apfs::Part, sector: u64) -> Option<usize> {
     const MOST: u64 = 4 << 30;
     const GAP: u64 = 16 << 20;

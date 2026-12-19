@@ -30,12 +30,10 @@ pub fn boot(d: &Disk, iso: &str, mnt: &str) -> String {
         check(&d.dev, iso, &extents, file.0)?;
         Chain { part: &part, size: size_of(iso), file, extents: &extents }.set(&Vars(VARS))
     };
-    if let Err(e) = set() {
-        host::log(&format!("cannot start {} through the firmware: {e}", name(iso)));
-        return e;
-    }
-    host::log(&format!("booting {} through the firmware, after a restart", name(iso)));
-    host::restart()
+    efi::restart_after(|| {
+        set().inspect_err(|e| host::log(&format!("cannot start {} through the firmware: {e}", name(iso))))?;
+        Ok(format!("{} through the firmware", name(iso)))
+    })
 }
 
 /// Whether the boot loader starts at `file` in `iso`, and there on `dev` through `extents`.
