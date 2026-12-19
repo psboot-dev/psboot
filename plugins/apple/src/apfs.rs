@@ -50,6 +50,7 @@ pub struct Group {
 }
 
 const NX_MAGIC: &[u8; 4] = b"NXSB";
+const APSB_MAGIC: &[u8; 4] = b"APSB";
 const NX_SIZE: usize = 1408;
 const MAX_FILE_SYSTEMS: usize = 100;
 const ROLE_SYSTEM: u16 = 1;
@@ -91,7 +92,7 @@ pub fn groups(read: &dyn Fn(u64, &mut [u8]) -> bool) -> Vec<Group> {
     for i in 0..MAX_FILE_SYSTEMS {
         let oid = le64(&sb, 184 + 8 * i);
         let Some(at) = (oid != 0).then(|| lookup(&node, oid)).flatten() else { continue };
-        if !block(at, &mut asb) {
+        if !block(at, &mut asb) || &asb[32..36] != APSB_MAGIC {
             continue;
         }
         let id: [u8; 16] = asb[1008..1024].try_into().unwrap();
@@ -166,25 +167,58 @@ mod tests {
         assert_eq!(gpt(&read, 4096), vec![]);
     }
 
-    #[test]
-    fn leaf() {
-        // A root leaf with fixed-size entries: two keys, oid 5 at block 77 and oid 9 at block 99.
+    /// A root leaf of 4096 bytes with fixed-size entries, each an oid and its block.
+    fn leaf_of(entries: &[(u64, u64)]) -> Vec<u8> {
         let mut n = vec![0u8; 4096];
         n[32..34].copy_from_slice(&(BTREE_ROOT | BTREE_FIXED_KV).to_le_bytes());
-        n[36..40].copy_from_slice(&2u32.to_le_bytes());
+        n[36..40].copy_from_slice(&(entries.len() as u32).to_le_bytes());
         n[40..42].copy_from_slice(&0u16.to_le_bytes());
-        n[42..44].copy_from_slice(&8u16.to_le_bytes());
-        let (toc, keys, vals) = (BTREE_NODE, BTREE_NODE + 8, 4096 - BTREE_INFO);
-        for (i, (oid, block)) in [(5u64, 77u64), (9, 99)].into_iter().enumerate() {
+        n[42..44].copy_from_slice(&(4 * entries.len() as u16).to_le_bytes());
+        let (toc, keys, vals) = (BTREE_NODE, BTREE_NODE + 4 * entries.len(), 4096 - BTREE_INFO);
+        for (i, &(oid, block)) in entries.iter().enumerate() {
             let (k, v) = (16 * i, 16 * (i + 1));
             n[toc + 4 * i..toc + 4 * i + 2].copy_from_slice(&(k as u16).to_le_bytes());
             n[toc + 4 * i + 2..toc + 4 * i + 4].copy_from_slice(&(v as u16).to_le_bytes());
             n[keys + k..keys + k + 8].copy_from_slice(&oid.to_le_bytes());
             n[vals - v + 8..vals - v + 16].copy_from_slice(&block.to_le_bytes());
         }
+        n
+    }
+
+    #[test]
+    fn leaf() {
+        let mut n = leaf_of(&[(5, 77), (9, 99)]);
         assert_eq!((lookup(&n, 5), lookup(&n, 9), lookup(&n, 6)), (Some(77), Some(99), None));
         // A key count from the disk past what the node holds is not walked.
         n[36..40].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!((lookup(&n, 9), lookup(&n, 6)), (Some(99), None));
+    }
+
+    /// A container of 4096-byte blocks: superblock, object map, its leaf, a system volume's superblock, and a
+    /// block the leaf also names with a name, an id and the system role where a volume superblock has them, but
+    /// not its magic.
+    #[test]
+    fn container() {
+        const BS: usize = 4096;
+        let mut c = vec![0u8; 5 * BS];
+        c[32..36].copy_from_slice(NX_MAGIC);
+        c[36..40].copy_from_slice(&(BS as u32).to_le_bytes());
+        c[160..168].copy_from_slice(&1u64.to_le_bytes());
+        c[184..192].copy_from_slice(&5u64.to_le_bytes());
+        c[192..200].copy_from_slice(&9u64.to_le_bytes());
+        c[BS + 48..BS + 56].copy_from_slice(&2u64.to_le_bytes());
+        c[2 * BS..3 * BS].copy_from_slice(&leaf_of(&[(5, 3), (9, 4)]));
+        for (n, id, magic) in [(3, 1, APSB_MAGIC), (4, 2, b"JUNK")] {
+            let v = &mut c[n * BS..(n + 1) * BS];
+            v[32..36].copy_from_slice(magic);
+            v[704..716].copy_from_slice(b"Macintosh HD");
+            v[964..966].copy_from_slice(&ROLE_SYSTEM.to_le_bytes());
+            v[1008..1024].copy_from_slice(&[id; 16]);
+        }
+        let read = |at: u64, b: &mut [u8]| {
+            let at = at as usize;
+            c.get(at..at + b.len()).map(|s| b.copy_from_slice(s)).is_some()
+        };
+        assert_eq!(groups(&read), vec![Group { id: [1; 16], name: "Macintosh HD".into() }]);
     }
 }
