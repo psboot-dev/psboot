@@ -58,7 +58,12 @@ pub fn append(data: &[u8], sig: &[u8]) -> Vec<u8> {
 
 /// What a plugin's signature signs for `data`.
 pub fn message(data: &[u8]) -> Vec<u8> {
-    message_of(&Sha256::digest(data).into())
+    message_of(&dbx_hash(data))
+}
+
+/// The hash that revokes a plugin of signed bytes `data` in dbx: their SHA-256.
+pub fn dbx_hash(data: &[u8]) -> [u8; 32] {
+    Sha256::digest(data).into()
 }
 
 fn message_of(hash: &[u8; 32]) -> Vec<u8> {

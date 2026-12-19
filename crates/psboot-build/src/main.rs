@@ -690,7 +690,8 @@ fn sign(key: &str, f: &Path) -> Result {
         return Err(format!("openssl dgst -sign {key}: {}", o.status));
     }
     fs::write(f, psboot_sig::append(data, &o.stdout)).map_err(|e| format!("{}: {e}", f.display()))?;
-    println!("{}: signed", f.display());
+    let hash: String = psboot_sig::dbx_hash(data).iter().map(|b| format!("{b:02x}")).collect();
+    println!("{}: signed; dbx revokes it by the SHA-256 {hash}", f.display());
     Ok(())
 }
 
