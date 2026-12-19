@@ -25,6 +25,8 @@ const DATA: u64 = 96 + 2 + 8;
 const IDS_MAX: usize = u16::MAX as usize;
 /// The owner of directories made only as parents, first in the id table.
 const ROOT: u32 = 0;
+/// Linux's longest name.
+pub(crate) const NAME_MAX: usize = 255;
 
 pub trait Out {
     fn write_at(&mut self, at: u64, b: &[u8]) -> Result<(), String>;
@@ -345,6 +347,11 @@ impl<O: Out> Writer<O> {
         self.nodes[n].implied
     }
 
+    #[cfg(test)]
+    pub(crate) fn kind(&self, n: usize) -> &Kind {
+        &self.nodes[n].kind
+    }
+
     pub fn is_dir(&self, n: usize) -> bool {
         matches!(self.nodes[n].kind, Kind::Dir(_))
     }
@@ -369,9 +376,24 @@ impl<O: Out> Writer<O> {
         Ok(())
     }
 
-    /// Adds `kind` as `name` in the directory `dir`; a file's data follows through [`Writer::data`], as many bytes
-    /// as its `size` says at most.
+    /// An error when `name` cannot be a new entry of the directory `dir`: not a name, or one it has already.
+    fn new_name(&self, dir: usize, name: &str) -> Result<(), String> {
+        let short: String = name.chars().take(64).collect();
+        let bad = name.is_empty() || name == "." || name == ".." || name.len() > NAME_MAX;
+        if bad || name.bytes().any(|c| c == b'/' || c == 0) {
+            return Err(format!("{short}: not a name in a directory"));
+        }
+        match &self.nodes[dir].kind {
+            Kind::Dir(d) if d.contains_key(name) => Err(format!("{short}: in its directory already")),
+            Kind::Dir(_) => Ok(()),
+            _ => Err(format!("{short}: its directory is not one")),
+        }
+    }
+
+    /// Adds `kind` as `name`, a new name, in the directory `dir`; a file's data follows through [`Writer::data`], as
+    /// many bytes as its `size` says at most.
     pub fn add(&mut self, dir: usize, name: &str, kind: Kind, m: &Meta) -> Result<usize, String> {
+        self.new_name(dir, name)?;
         self.end_file()?;
         let file = matches!(kind, Kind::File { .. });
         let kind = match kind {
@@ -389,8 +411,9 @@ impl<O: Out> Writer<O> {
         Ok(n)
     }
 
-    /// Another name for `n`, a hard link; none to a directory.
+    /// Another name for `n`, a hard link, new in the directory `dir`; none to a directory.
     pub fn link(&mut self, dir: usize, name: &str, n: usize) -> Result<(), String> {
+        self.new_name(dir, name)?;
         self.end_file()?;
         if matches!(self.nodes[n].kind, Kind::Dir(_)) {
             return Ok(());
@@ -401,9 +424,9 @@ impl<O: Out> Writer<O> {
     }
 
     /// Sets the xattr `name` of each node to what `value` gives for its path (`/` the root) and file type (st_mode's
-    /// bits); None leaves the node as it is. Returns how many it set. A node with hard links goes by its first path,
-    /// and /sysroot comes last: an ostree layer's files are hard links into its repository there.
-    pub fn relabel(&mut self, name: &str, value: &mut dyn FnMut(&str, u32) -> Option<Vec<u8>>) -> usize {
+    /// bits); None leaves the node as it is. Returns how many it set. A node with hard links goes by its first path;
+    /// the paths `last` come after their directory's other entries and all under those.
+    pub fn relabel(&mut self, name: &str, last: &[&str], value: &mut dyn FnMut(&str, u32) -> Option<Vec<u8>>) -> usize {
         let mut seen = vec![false; self.nodes.len()];
         let mut stack = vec![(0, String::from("/"))];
         let mut set = 0;
@@ -416,12 +439,8 @@ impl<O: Out> Writer<O> {
                     let base = if n == 0 { "" } else { &path };
                     let at = stack.len();
                     stack.extend(d.iter().rev().map(|(k, &c)| (c, format!("{base}/{k}"))));
-                    if n == 0
-                        && let Some(i) = stack[at..].iter().position(|s| s.1 == "/sysroot")
-                    {
-                        let s = stack.remove(at + i);
-                        stack.insert(at, s);
-                    }
+                    // The stack's bottom is taken last.
+                    stack[at..].sort_by_key(|s| !last.contains(&s.1.as_str()));
                     0o040000
                 }
                 Kind::File { .. } => 0o100000,
@@ -538,8 +557,8 @@ impl<O: Out> Writer<O> {
                     e.extend_from_slice(name.as_bytes());
                     le32(&mut e, v.len() as u32);
                     e.extend_from_slice(v);
+                    size += e.len() as u32;
                     kv.put(&e, &mut z);
-                    size += (name.len() + v.len()) as u32;
                 }
                 let mut e = vec![];
                 le64(&mut e, r);
@@ -745,9 +764,65 @@ mod tests {
         }
         assert!(fifo(&mut w, 70_000).is_err());
         assert!(w.describe(0, &owned(70_000)).is_err());
-        fifo(&mut w, 1).unwrap();
+        w.add(0, "again", Kind::Fifo, &owned(1)).unwrap();
         let (out, _) = w.finish(0).unwrap().remove(0);
         assert_eq!(out[26..28], u16::MAX.to_le_bytes(), "the superblock's id count");
+    }
+
+    /// A name that is none, or one its directory has, is an error, and the directory keeps what it had.
+    #[test]
+    fn names() {
+        let mut w = Writer::new(vec![], 0);
+        let f = w.add(0, "f", Kind::Fifo, &m(0o644)).unwrap();
+        let long = "n".repeat(NAME_MAX + 1);
+        for bad in ["", ".", "..", "a/b", "a\0b", &long, "f"] {
+            assert!(w.add(0, bad, Kind::Fifo, &m(0o644)).is_err(), "{bad:?}");
+            assert!(w.link(0, bad, f).is_err(), "{bad:?}");
+        }
+        assert!(w.add(f, "under", Kind::Fifo, &m(0o644)).is_err());
+        w.add(0, &"n".repeat(NAME_MAX), Kind::Fifo, &m(0o644)).unwrap();
+        w.link(0, "g", f).unwrap();
+        assert_eq!((w.find("f"), w.find("g"), w.nodes[f].links), (Some(f), Some(f), 2));
+    }
+
+    /// A node with hard links is labelled by its first path, the paths asked to come last after the others.
+    #[test]
+    fn relabelled_last() {
+        for (last, want) in [(&[][..], "/sysroot/o/f"), (&["/sysroot"][..], "/usr/f")] {
+            let mut w = Writer::new(vec![], 0);
+            let o = w.dir("sysroot/o").unwrap();
+            let f = w.add(o, "f", Kind::Fifo, &m(0o644)).unwrap();
+            let usr = w.dir("usr").unwrap();
+            w.link(usr, "f", f).unwrap();
+            let mut asked = vec![];
+            w.relabel("security.selinux", last, &mut |p, mode| {
+                if mode == 0o010000 {
+                    asked.push(p.to_string());
+                }
+                Some(p.as_bytes().to_vec())
+            });
+            assert_eq!(asked, [want]);
+            assert_eq!(
+                w.sets[w.nodes[f].xattrs as usize],
+                [("security.selinux".to_string(), want.as_bytes().to_vec())]
+            );
+        }
+    }
+
+    /// The xattr id table counts each set's bytes as they are stored: names, values and their headers.
+    #[test]
+    fn xattr_sizes() {
+        let mut w = Writer::new(vec![], 0);
+        let x = Meta { xattrs: vec![("user.a".into(), b"bc".to_vec()), ("security.xy".into(), vec![])], ..m(0o644) };
+        w.add(0, "f", Kind::Fifo, &x).unwrap();
+        let (out, _) = w.finish(0).unwrap().remove(0);
+        let u64_at = |at: usize| u64::from_le_bytes(out[at..at + 8].try_into().unwrap()) as usize;
+        // The superblock's xattr table, the first block of its id list, that block's one entry after its header.
+        let list = u64_at(u64_at(0x38) + 16);
+        let head = u16::from_le_bytes([out[list], out[list + 1]]);
+        let block = &out[list + 2..list + 2 + (head & 0x7fff) as usize];
+        let block = if head & 0x8000 != 0 { block.to_vec() } else { lz4::decompress(block) };
+        assert_eq!(block[8..], [2, 0, 0, 0, 2 + 2 + 1 + 4 + 2 + 2 + 2 + 2 + 4, 0, 0, 0]);
     }
 
     /// A file whose header says a size near the top of a u64 is more than an image holds; it does not wrap.

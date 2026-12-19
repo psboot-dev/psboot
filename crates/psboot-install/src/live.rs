@@ -251,7 +251,8 @@ fn label<O: squashfs::Out>(w: &mut squashfs::Writer<O>, kept: &Kept) {
     match selinux::policy(&mut |p| kept.files.get(p).cloned()) {
         Ok(Some(p)) => {
             log(&format!("labelling the image's files for SELinux ({} policy)", p.name));
-            w.relabel(selinux::XATTR, &mut |path, mode| {
+            // An ostree layer's files are hard links into its repository: labelled by their paths outside it.
+            w.relabel(selinux::XATTR, &["/sysroot"], &mut |path, mode| {
                 p.labels.lookup(path, selinux::Kind::of(mode)).map(|c| [c.as_bytes(), b"\0"].concat())
             });
         }
