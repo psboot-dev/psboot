@@ -372,6 +372,13 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
         shown.push(advanced_item());
     }
     let late = RefCell::new(vec![]);
+    let corner = RefCell::new(vec![]);
+    let tools = || {
+        let found = items(Place::Corner);
+        let shown = tools(&found);
+        *corner.borrow_mut() = found;
+        shown
+    };
     // A plugin's own menu that brings Advanced changes the menu too; one under Advanced already does not.
     let news = || came(&late) || (!advanced && plugins().iter().any(|p| p.submenu().is_some()));
     let kinds = kinds(&shown, entries);
@@ -397,7 +404,7 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
         hot: &hot,
         ..Default::default()
     });
-    in_menu(choice, roots, &at, &more, late.into_inner())
+    in_menu(choice, roots, &at, &more, &corner.into_inner(), late.into_inner())
 }
 
 /// The item the menu starts on for root `dev`, whose entries come after `before` others: the first of `wants`
@@ -415,25 +422,24 @@ fn advanced_item() -> ui::Item {
     ui::Item { title: "Advanced".into(), root: "Other ways to boot".into(), look, ..Default::default() }
 }
 
-/// The menu's corner: the plugins' icons, then power's.
-fn tools() -> Vec<ui::Item> {
+/// The menu's corner: the plugins' icons `corner`, then power's.
+fn tools(corner: &[Found]) -> Vec<ui::Item> {
     let look = ui::Look::system("power", "Power", ui::accent::SYSTEM);
     let power = ui::Item { title: "Restart or shut down".into(), look, ..Default::default() };
     let off = (!items(Place::Power).is_empty()).then_some(power);
-    items(Place::Corner).into_iter().map(|c| c.item).chain(off).collect()
+    corner.iter().map(|c| c.item.clone()).chain(off).collect()
 }
 
 /// What `choice` in the boot menu picks: its entries at `at`, then the plugins' items `more`, then Advanced;
-/// `late` the roots that came while it was up.
-fn in_menu(choice: ui::Choice, roots: &[Root], at: &[At], more: &[Found], late: Vec<Root>) -> Pick {
+/// the corner's icons `corner` as last shown; `late` the roots that came while it was up.
+fn in_menu(choice: ui::Choice, roots: &[Root], at: &[At], more: &[Found], corner: &[Found], late: Vec<Root>) -> Pick {
     let entries = at.len();
     match choice {
         ui::Choice::Hot(h, i) => ended(h, Resume { picked: Some(i), secs: None, menu: None, touched: true }, at),
         ui::Choice::News(i, left, touched) => {
             Pick::More(late, Resume { picked: (i < entries).then_some(i), secs: left, menu: None, touched })
         }
-        // The icons of a second ago.
-        ui::Choice::Tool(k) => match items(Place::Corner).get(k) {
+        ui::Choice::Tool(k) => match corner.get(k) {
             Some(c) => Pick::Item(c.plugin, Place::Corner, c.n),
             None => submenu(Place::Power),
         },
