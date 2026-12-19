@@ -39,7 +39,7 @@ fn usage() -> &'static str {
                                          as systemd-bless-boot, for the entry psboot.counted= names
        psbootctl health                  the checks in /usr/lib/psboot/health.d and /etc/psboot/health.d
   --esp <dir>        the ESP, else $SYSTEMD_ESP_PATH, else /efi, /boot or /boot/efi, the first that is FAT with
-                     EFI/ on it
+                     EFI/ on it; for a boot entry, FAT on a partition of the ESP type
   --no-variables     no boot entry (bootctl's --variables=no too)
   --graceful         (update) nothing to do without an ESP or psboot on it
   --plugins <dir>    its *.psb in psboot/plugins too
@@ -224,6 +224,19 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
         let why = if vars { "under U-Boot" } else { "no EFI variables" };
         println!("{why}: psboot goes where the firmware starts it without a boot entry");
     }
+    // A boot entry only for an ESP, as bootctl checks one: FAT, on a partition of the ESP type. Before anything is
+    // written.
+    let own = format!("\\{}", OWN.replace('/', "\\"));
+    let entry = match !removable && !o.no_variables {
+        true if !is_fat(&esp) => {
+            return Err(format!("{}: not FAT, so not an ESP (--no-variables: no boot entry)", esp.display()));
+        }
+        true => Some(
+            bootvar::new_path(&esp, &own)
+                .map_err(|e| format!("{e}: no boot entry made (--removable or --no-variables)"))?,
+        ),
+        false => None,
+    };
     let rel = if removable { REMOVABLE } else { OWN };
     let to = esp.join(rel);
     let other = fs::read(&to).ok().and_then(|b| match loader_of(&b) {
@@ -244,8 +257,8 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
             }
         }
     }
-    if !removable && !o.no_variables {
-        let n = bootvar::add(&esp, &format!("\\{}", OWN.replace('/', "\\")), LABEL)
+    if let Some(at) = entry {
+        let n = bootvar::add(&at, &own, LABEL)
             .map_err(|e| format!("{e}: no boot entry made (--removable or --no-variables)"))?;
         println!("Boot{n:04X}: {LABEL}, first in BootOrder");
     }

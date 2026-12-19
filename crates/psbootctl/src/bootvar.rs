@@ -1,4 +1,5 @@
 //! The firmware boot manager's load options (Boot####) for a file on the ESP, and BootOrder.
+use psboot_blk::gpt::{self, Entry};
 use psboot_core::efivar::{self, GLOBAL, NV_BS_RT};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -70,8 +71,9 @@ pub fn path(part: u32, start: u64, size: u64, guid: [u8; 16], file: &str) -> Vec
     p
 }
 
-/// The device path to `file` on the partition `esp` is mounted from, as sysfs and its disk's GPT say.
-fn esp_path(esp: &Path, file: &str) -> Result<Vec<u8>, String> {
+/// The device path to `file` on the partition `esp` is mounted from, as sysfs and its disk's GPT say; with `only_esp`,
+/// from a partition whose type is an ESP's.
+fn esp_path(esp: &Path, file: &str, only_esp: bool) -> Result<Vec<u8>, String> {
     let dev = fs::metadata(esp).map_err(|e| e.to_string())?.dev();
     let sys = format!("/sys/dev/block/{}:{}", libc::major(dev), libc::minor(dev));
     let sys = fs::canonicalize(&sys).map_err(|e| format!("{sys}: {e}"))?;
@@ -82,10 +84,19 @@ fn esp_path(esp: &Path, file: &str) -> Result<Vec<u8>, String> {
     let disk = sys.parent().and_then(|d| d.file_name()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
     let lbs = fs::read_to_string(format!("/sys/class/block/{disk}/queue/logical_block_size"));
     let lbs = lbs.ok().and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(512);
-    let table = psboot_blk::gpt::table(&Path::new("/dev").join(&disk), lbs);
-    let e = table.iter().find(|e| e.n as u64 == part).ok_or_else(|| format!("/dev/{disk}: no GPT entry {part}"))?;
-    let guid = psboot_blk::gpt::parse_guid(&e.uuid).ok_or("a bad partition GUID")?;
+    let table = gpt::table(&Path::new("/dev").join(&disk), lbs);
+    let e = entry(&table, part, only_esp).map_err(|e| format!("/dev/{disk}: {e}"))?;
+    let guid = gpt::parse_guid(&e.uuid).ok_or("a bad partition GUID")?;
     Ok(path(part as u32, start * 512 / lbs, size * 512 / lbs, guid, file))
+}
+
+/// The GPT entry `part`; with `only_esp`, when its type is an ESP's.
+fn entry(table: &[Entry], part: u64, only_esp: bool) -> Result<&Entry, String> {
+    let e = table.iter().find(|e| e.n as u64 == part).ok_or_else(|| format!("no GPT entry {part}"))?;
+    if only_esp && e.kind != gpt::ESP {
+        return Err(format!("partition {part} is not an ESP by its type ({})", e.kind));
+    }
+    Ok(e)
 }
 
 /// The load options there are: number, description, file.
@@ -146,14 +157,19 @@ fn for_file(all: &[Opt], file: &str, at: &[u8]) -> Vec<u16> {
     all.iter().filter(here).map(|o| o.0).collect()
 }
 
-/// A load option for `file` (`\EFI\...`) on the ESP, first in BootOrder: the one there is, else a new one.
-pub fn add(esp: &Path, file: &str, label: &str) -> Result<u16, String> {
+/// The device path a new load option for `file` (`\EFI\...`) on the ESP has: on a partition whose type is an ESP's,
+/// as bootctl makes one only there.
+pub fn new_path(esp: &Path, file: &str) -> Result<Vec<u8>, String> {
+    esp_path(esp, file, true)
+}
+
+/// A load option for `file` at `at` ([`new_path`]), first in BootOrder: the one there is, else a new one.
+pub fn add(at: &[u8], file: &str, label: &str) -> Result<u16, String> {
     let all = options();
-    let at = esp_path(esp, file)?;
-    let mine = for_file(&all, file, &at).first().copied();
+    let mine = for_file(&all, file, at).first().copied();
     let taken: Vec<u16> = variables().into_iter().map(|v| v.0).collect();
     let n = mine.or_else(|| unused(&taken)).ok_or("no free Boot####")?;
-    set(&format!("Boot{n:04X}"), &option(label, &at))?;
+    set(&format!("Boot{n:04X}"), &option(label, at))?;
     let o: Vec<u16> = [n].into_iter().chain(order().into_iter().filter(|&x| x != n)).collect();
     set_order(&o)?;
     Ok(n)
@@ -161,7 +177,7 @@ pub fn add(esp: &Path, file: &str, label: &str) -> Result<u16, String> {
 
 /// Removes the load options for `file` on the ESP; returns their numbers.
 pub fn remove(esp: &Path, file: &str) -> Result<Vec<u16>, String> {
-    let gone = for_file(&options(), file, &esp_path(esp, file)?);
+    let gone = for_file(&options(), file, &esp_path(esp, file, false)?);
     for n in &gone {
         efivar::unset(&var(&format!("Boot{n:04X}"))).map_err(|e| format!("Boot{n:04X}: {e}"))?;
     }
@@ -200,6 +216,25 @@ mod tests {
         assert_eq!(number("Boot0001-00000000-0000-0000-0000-000000000000"), None);
         assert_eq!(unused(&taken), Some(1));
         assert_eq!(unused(&[0, 1, 2]), Some(3));
+    }
+
+    #[test]
+    fn a_boot_entry_only_for_an_esp() {
+        let part = |n: u32, kind: &str| Entry {
+            n,
+            kind: kind.into(),
+            uuid: String::new(),
+            name: String::new(),
+            first_lba: 0,
+            last_lba: 0,
+            attrs: 0,
+        };
+        let linux = "0fc63daf-8483-4772-8e79-3d69d8477de4";
+        let table = [part(1, gpt::ESP), part(2, linux)];
+        assert_eq!(entry(&table, 1, true).map(|e| e.n), Ok(1));
+        assert_eq!(entry(&table, 2, true).err(), Some(format!("partition 2 is not an ESP by its type ({linux})")));
+        assert_eq!(entry(&table, 2, false).map(|e| e.n), Ok(2));
+        assert_eq!(entry(&table, 3, true).err().as_deref(), Some("no GPT entry 3"));
     }
 
     #[test]
