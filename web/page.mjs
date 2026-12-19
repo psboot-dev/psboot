@@ -32,37 +32,69 @@ term.onData((d) => vm?.write(d));
 
 // Keys go to the guest's keyboard while its screen has the focus and a program has the keyboard open (psboot's
 // menu). The screen takes the focus when it comes up and when it is clicked; with the focus elsewhere the keys
-// are the page's. Keys still down when the focus leaves are let go.
+// are the page's. Escape twice within ESCAPE_TWICE_MS gives the focus back to the page: the second one is not the
+// guest's. Keys and buttons still down when the focus leaves are let go.
+const ESCAPE_TWICE_MS = 500;
+let escaped = -Infinity;
 const held = new Set();
 for (const type of ["keydown", "keyup"]) {
   screen.addEventListener(type, (e) => {
     const code = domCodeToLinux(e.code);
     if (!vm?.evdev?.keyboardOpen || !code) return;
     const down = type === "keydown";
+    if (down && e.code === "Escape" && !e.repeat) {
+      if (e.timeStamp - escaped < ESCAPE_TWICE_MS) {
+        e.preventDefault();
+        escaped = -Infinity;
+        screen.blur();
+        return;
+      }
+      escaped = e.timeStamp;
+    }
     vm.evdev.key(code, down);
     if (down) held.add(code);
     else held.delete(code);
     e.preventDefault();
   });
 }
-screen.addEventListener("blur", () => {
+// The buttons down, each with how to let it go: the screen holds the pointer from a press to its release.
+const pressed = new Map();
+const press = (btn, down) => {
+  if (down) {
+    const send = vm?.evdev?.tabletOpen ? (d) => vm?.evdev?.tabletButton(btn, d) : (d) => vm?.evdev?.button(btn, d);
+    pressed.set(btn, send);
+    send(true);
+  } else {
+    pressed.get(btn)?.(false);
+    pressed.delete(btn);
+  }
+};
+const letGo = () => {
   for (const code of held) vm?.evdev?.key(code, false);
   held.clear();
-});
+  for (const send of pressed.values()) send(false);
+  pressed.clear();
+};
+screen.addEventListener("blur", letGo);
+screen.addEventListener("pointercancel", letGo);
 screen.addEventListener("pointermove", (e) => {
   const r = screen.getBoundingClientRect();
-  if (vm?.evdev?.tabletOpen) vm.evdev.moveTo((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  const at = (v, from, size) => Math.min(1, Math.max(0, (v - from) / size));
+  if (vm?.evdev?.tabletOpen) vm.evdev.moveTo(at(e.clientX, r.left, r.width), at(e.clientY, r.top, r.height));
   else vm?.evdev?.move(e.movementX, e.movementY);
 });
 for (const type of ["pointerdown", "pointerup"]) {
   screen.addEventListener(type, (e) => {
     const down = type === "pointerdown";
-    const btn = [0x110, 0x112, 0x111][e.button] ?? 0x110; // BTN_LEFT, BTN_MIDDLE, BTN_RIGHT
-    if (vm?.evdev?.tabletOpen) vm.evdev.tabletButton(btn, down);
-    else vm?.evdev?.button(btn, down);
+    const btn = [0x110, 0x112, 0x111][e.button]; // BTN_LEFT, BTN_MIDDLE, BTN_RIGHT; back and forward are the page's
+    if (btn === undefined) return;
+    if (down) screen.setPointerCapture(e.pointerId);
+    press(btn, down);
     if (down) screen.focus();
   });
 }
+// A right click is the guest's while it runs.
+screen.addEventListener("contextmenu", (e) => vm && e.preventDefault());
 (function draw() {
   // A GL client's frames (GNOME's) are on the GPU's scanout; else the display's pixels.
   const gpu = vm?.gl?.gpu;
