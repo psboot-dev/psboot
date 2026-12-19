@@ -173,17 +173,16 @@ pub(crate) fn peek_as(dev: &Path, at: &CStr, top: bool, kind: Option<&'static st
     peek_raw(dev, at, fs, fs.subvolume(dev, top).as_deref())
 }
 
-/// Read-only without replaying a journal or log, else read-only as it is.
+/// Read-only without replaying a journal or log. A file system that does not mount so is not mounted: a replay
+/// writes to the disk.
 fn peek_raw(dev: &Path, at: &CStr, fs: FsKind, data: Option<&str>) -> io::Result<()> {
     if Kind::of(dev) == Kind::Dir {
         return bind_ro(dev, at);
     }
     let Some(keep) = fs.no_replay else { return mount_raw(dev, at, libc::MS_RDONLY, fs, data) };
     let with = data.map_or_else(|| keep.to_string(), |d| format!("{keep},{d}"));
-    mount_raw(dev, at, libc::MS_RDONLY, fs, Some(&with)).or_else(|e| {
-        log!("{}: no {keep} ({e}); mounting it read-only as it is", dev.display());
-        mount_raw(dev, at, libc::MS_RDONLY, fs, data)
-    })
+    mount_raw(dev, at, libc::MS_RDONLY, fs, Some(&with))
+        .inspect_err(|e| log!("{}: does not mount with {keep} ({e}); left out", dev.display()))
 }
 
 /// mount(2) of the device `dev`, or a bind mount of the directory.
