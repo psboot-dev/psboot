@@ -1,9 +1,11 @@
 //! Image stores (psboot-ps5's README, "Offline installs"): `psboot/images/` at the top of a FAT, exFAT or ext4
-//! partition of a drive other than the target, mounted read-only. The image comes from the first layout, stores in
-//! the kernel's order of their partitions and a store's layouts by name, that is its (by the digest it names, or the
-//! digest the catalog stored beside the layout gives it), with the runtime that catalog names; the runtime from the
-//! first layout holding its digest for this machine (an index's manifest for its architecture). Each is checked blob
-//! by blob before use. What no store has comes from its registry.
+//! partition of any drive but the one the platform installs to, mounted read-only; with the generic platform, any
+//! drive, the target's other partitions too. The image comes from the first layout, stores in the kernel's order of
+//! their partitions and a store's layouts by name, that is its (by the digest it names, or the digest the catalog
+//! stored beside the layout gives it), with the runtime that catalog names; the runtime from the first layout holding
+//! its digest for this machine (an index's manifest for its architecture). Each is checked blob by blob before use,
+//! which shows only that the store agrees with itself: whoever can write a store chooses the system installed and
+//! the runtime, which runs as root. What no store has comes from its registry.
 use crate::config::{config, hook};
 use crate::mounts;
 use crate::platform::{names, platform};
@@ -37,23 +39,9 @@ impl Drop for Mount {
     }
 }
 
-/// Mounted file systems: (device, mount point, type).
-fn mount_table() -> Vec<(String, PathBuf, String)> {
-    let text = fs::read_to_string("/proc/mounts").unwrap_or_default();
-    text.lines()
-        .filter_map(|l| {
-            let w: Vec<&str> = l.split(' ').collect();
-            let at = mounts::parse(l).into_iter().next()?;
-            Some((w.first()?.to_string(), at, w.get(2)?.to_string()))
-        })
-        .collect()
-}
-
 /// The device's mount point, where it is mounted already.
 fn mounted_at(dev: &str) -> Option<PathBuf> {
-    let canon = |p: &str| fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
-    let want = canon(dev);
-    mount_table().into_iter().find(|(d, _, _)| d.starts_with('/') && canon(d) == want).map(|(_, at, _)| at)
+    mounts::of(dev).into_iter().next()
 }
 
 /// dev's file system, where it is mounted already, else mounted on a directory of /run: read-only unless `write`.
@@ -343,7 +331,7 @@ fn refused(dev: &str) -> Option<String> {
     if let Some(what) = platform().installs_to(&disk) {
         return Some(format!("{dev} is on {what}, which {} installs to", names().command));
     }
-    let running = mount_table()
+    let running = mounts::table()
         .into_iter()
         .filter(|(d, at, _)| d.starts_with("/dev/") && (at == Path::new("/") || at == Path::new("/sysroot")));
     running
@@ -379,7 +367,7 @@ fn destination(to: &str) -> Res<(Mount, FileSystem)> {
         let fs = store_fs(&kind).ok_or_else(|| format!("PSBOOT_INSTALL_STORE_FS={kind}"))?;
         return Ok((Mount { dev: to.into(), dir, ours: false }, fs));
     }
-    let (dev, at, kind) = mount_table()
+    let (dev, at, kind) = mounts::table()
         .into_iter()
         .filter(|(_, at, _)| dir.starts_with(at))
         .max_by_key(|(_, at, _)| at.as_os_str().len())

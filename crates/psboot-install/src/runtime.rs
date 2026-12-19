@@ -1,7 +1,7 @@
 //! Every root: the image list's runtime, unpacked into RAM, makes it with its [`METHOD`], by the method contract
 //! ([`CONTRACT`], in docs/contracts.md).
 use crate::config::{METHOD_DISK, config};
-use crate::mounts::mount_points;
+use crate::mounts::mount_points_read;
 use crate::platform::names;
 use crate::root::Root;
 use crate::store::{Layout, SOURCE, registry_of};
@@ -44,8 +44,9 @@ const LOOK: Duration = Duration::from_millis(250);
 const BUSY: Duration = Duration::from_secs(5);
 const BUSY_AGAIN: Duration = Duration::from_millis(250);
 
-fn mounts_under(dir: &Path) -> Vec<PathBuf> {
-    mount_points().into_iter().filter(|p| p.starts_with(dir)).collect()
+/// Refused when the mount table cannot be read: then nothing under dir is known to be unmounted.
+fn mounts_under(dir: &Path) -> Res<Vec<PathBuf>> {
+    Ok(mount_points_read()?.into_iter().filter(|p| p.starts_with(dir)).collect())
 }
 
 /// Unmounts what is mounted under dir, deepest first: umount -R, which busybox has not. A busy one is tried again
@@ -55,7 +56,7 @@ pub fn unmount(dir: &Path) -> Res {
     let end = Instant::now() + BUSY;
     let mut quiet = false;
     loop {
-        let mut m = mounts_under(dir);
+        let mut m = mounts_under(dir)?;
         m.sort_by_key(|p| std::cmp::Reverse(p.as_os_str().len()));
         for p in &m {
             let mut c = Command::new("umount");
@@ -64,7 +65,7 @@ pub fn unmount(dir: &Path) -> Res {
             }
             let _ = c.arg(p).status();
         }
-        match mounts_under(dir).first() {
+        match mounts_under(dir)?.first() {
             None => return Ok(()),
             Some(p) if Instant::now() >= end => return Err(format!("{} is still mounted", p.display())),
             Some(_) => thread::sleep(BUSY_AGAIN),

@@ -150,9 +150,16 @@ fn kernel_kept(
     }
     blkpg::kernel_take(disk, sector, &lbas(out))?;
     let wrote = write();
-    let table = match wrote {
+    let table = match &wrote {
         Ok(()) => now.to_vec(),
-        Err(_) => File::open(disk).ok().and_then(|f| gpt::read(&f, sector)).unwrap_or_default(),
+        Err(w) => match File::open(disk).ok().and_then(|f| gpt::read(&f, sector)) {
+            Some(t) => t,
+            None => {
+                return Err(format!(
+                    "{w}; {disk}'s table cannot be read now, and the kernel is given none; a restart reads it"
+                ));
+            }
+        },
     };
     let told = blkpg::kernel_parts(disk, sector, &lbas(&table));
     let which = if table == was {
@@ -205,7 +212,8 @@ fn repair_hint(f: &File, sector: u64, disk: &str) -> String {
 
 /// `repair DRIVE`: the copy of the whole disk DRIVE's GPT that fails its checks, as a write that was cut short
 /// leaves one, written again from the copy that passes them, once agreed to (gpt::repair). The partitions are the
-/// ones the whole copy has, which the kernel and psboot read already; nothing else is written.
+/// ones the whole copy has, which psboot reads already; the kernel, which does not read a backup copy, is given
+/// them (BLKPG). Nothing else is written.
 pub fn repair(drive: &str, yes: bool) -> Res {
     let disk = whole_disk(drive)?;
     let sector = sector_of(&disk);
@@ -226,6 +234,10 @@ pub fn repair(drive: &str, yes: bool) -> Res {
     let f = open_rw(&disk)?;
     gpt::repair(&f, sector, d).map_err(|e| format!("{disk}: {e}"))?;
     log(&format!("{disk}: its partition table is repaired: both copies are whole and agree"));
+    if is_block(&disk) {
+        let table = gpt::read(&f, sector).unwrap_or_default();
+        blkpg::kernel_parts(&disk, sector, &lbas(&table)).map_err(|e| format!("{disk}: {e}; a restart reads it"))?;
+    }
     Ok(())
 }
 
@@ -252,6 +264,11 @@ pub fn remove(drive: &str, n: u32, name: Option<&str>, esp: Option<&str>, yes: b
         _ => String::new(),
     };
     let moved = free::moved(&was, n, false);
+    for p in [n].into_iter().chain(moved.iter().map(|x| x.n)).map(|k| part_path(&disk, k)) {
+        if let Some(m) = mounts::of(&p).first() {
+            return Err(format!("{p} is mounted on {}; not changing {disk}", m.display()));
+        }
+    }
     let then = free::renumbered(&moved, false).map_or(String::new(), |r| format!(" Then {r}."));
     let what = format!("This deletes {part} and all on it{on_esp}.{then} Nothing else on {disk} changes.");
     ask(yes, &what, "DELETE")?;
@@ -422,13 +439,28 @@ impl Target for Free {
             entry.name,
             ((entry.last_lba + 1 - entry.first_lba) * sector) >> 20
         ));
+        if let Some(n) = esp {
+            let others: Vec<String> = was.iter().filter(|x| x.n != n).map(|x| part_path(&disk, x.n)).collect();
+            crate::target::none_writable(&others).map_err(|e| format!("{e}; not changing {disk}"))?;
+        }
         self.at = Some(At { disk, sector, was, entry, esp });
         Ok(())
     }
 
-    fn prepare(&mut self, _image: &str, _root: &Root) -> Res {
+    fn prepare(&mut self, _image: &str, root: &Root) -> Res {
         let a = self.at()?;
         let (disk, e) = (&a.disk, &a.entry);
+        let canon = |p: &str| fs::canonicalize(p).unwrap_or_else(|_| p.into());
+        let stores = [&root.stored.image, &root.stored.runtime_layout].map(|l| l.as_ref().map(|l| canon(l.dev())));
+        if let Some(p) = free::moved(&a.was, e.n, true)
+            .iter()
+            .map(|x| part_path(disk, x.n))
+            .find(|p| stores.contains(&Some(canon(p))))
+        {
+            return Err(format!(
+                "the image store is on {p}, which this install renumbers: put it on another drive; not changing {disk}"
+            ));
+        }
         let step = Step::start("adding the partition")?;
         put(disk, a.sector, self.bytes, &a.was, e)?;
         drop(step);

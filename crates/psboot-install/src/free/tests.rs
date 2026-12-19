@@ -661,7 +661,7 @@ fn the_kernel_keeps_the_table_on_a_loop_device() {
         l.mount(n);
         let before = l.bytes();
         let e = remove(&l.dev, 5, None, None, true).unwrap_err();
-        assert!(e.contains(&format!("{} is in use", l.part(n))), "{e}");
+        assert!(e.contains(&format!("{} is mounted on ", l.part(n))), "{e}");
         assert_eq!(l.bytes(), before);
         l.kernel_has_the_table(4096);
         l.umount();
@@ -1029,5 +1029,39 @@ fn a_damaged_copy_is_repaired() {
     }
     assert!(repair(disk, true).unwrap_err().ends_with("nothing to repair"));
     plan(&f, 512, None, "fedora").unwrap();
+    let _ = fs::remove_file(&img);
+}
+
+/// On a loop device whose table's copy at its start is damaged, the kernel without its partitions: repaired, the
+/// kernel has them.
+#[test]
+#[ignore = "needs root and losetup"]
+fn a_repaired_table_is_the_kernels_on_a_loop_device() {
+    generic();
+    let (img, f) = pc_512("looprepair");
+    f.write_all_at(b"X", 512 + 40).unwrap();
+    let Some(l) = Loop::new(&img, 512) else { return };
+    assert!(Command::new("partx").args(["-d", &l.dev]).status().unwrap().success());
+    assert!(!Path::new(&l.part(1)).exists());
+    repair(&l.dev, true).unwrap();
+    l.kernel_has_the_table(512);
+    drop(l);
+    let _ = fs::remove_file(&img);
+}
+
+/// A partition mounted writable is not kept from the method, which it would still be written through: refused, its
+/// read-only flag as it was.
+#[test]
+#[ignore = "needs root and losetup"]
+fn a_partition_mounted_writable_is_refused_on_a_loop_device() {
+    let (img, _f, _) = mac("keptrw", 256 * MIB);
+    let Some(mut l) = Loop::new(&img, 4096) else { return };
+    tool("mkfs.ext4", &["-q", "-F"], Path::new(&l.part(5)), "");
+    l.mount(5);
+    let parts = [l.part(1), l.part(5)];
+    let e = crate::target::Kept::new(&parts).err().unwrap();
+    assert!(e.starts_with(&format!("{} is mounted writable on ", l.part(5))) && e.ends_with("; not installing"), "{e}");
+    assert!(parts.iter().all(|p| !crate::target::tests_read_only(p)));
+    drop(l);
     let _ = fs::remove_file(&img);
 }
