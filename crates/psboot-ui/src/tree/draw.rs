@@ -11,11 +11,8 @@ use super::value::{
 use super::value::{native_size, number, pick};
 use crate::gfx::{self, Area, Canvas, Fonts};
 use crate::icons::{self, Sprite};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -23,6 +20,8 @@ use std::rc::Rc;
 const FILE_MAX: u64 = 16 << 20;
 /// The most pixels of scaled pictures kept between frames.
 const KEPT_MAX: usize = 24 << 20;
+/// The most scaled pictures kept, those that did not load included.
+const SCALED_COUNT: usize = 1024;
 /// The most characters of one text drawn or measured.
 pub const TEXT_MAX: usize = 256;
 /// Tiles narrower or lower than this many pixels are repeated into one larger picture first.
@@ -32,6 +31,14 @@ const GLYPHS_KEPT: usize = 256;
 const GLYPH_TILE_MAX: usize = 1024;
 /// The most `*` a passphrase is shown as.
 const TYPED_MAX: usize = 1024;
+/// The most rows a native text wraps into, the most space it puts between its letters and the widest line a
+/// native stroke or ring has, in theme pixels; the largest font size drawn, in screen pixels.
+pub const WRAP_MAX: usize = 8;
+pub const TRACKING_MAX: f32 = 100.0;
+const STROKE_MAX: i32 = 128;
+const FONT_DRAWN_MAX: f32 = 1024.0;
+/// See-through subtrees inside each other at most; deeper ones are drawn opaque.
+const FADES_MAX: usize = 2;
 
 /// What is typed, for an edit or password widget to show.
 #[derive(Clone, Copy, Debug)]
@@ -56,13 +63,7 @@ pub fn shown(t: &str) -> &str {
 
 /// A picture file's bytes: a regular file, no link, at most [`FILE_MAX`].
 fn read(p: &Path) -> Option<Vec<u8>> {
-    if !fs::symlink_metadata(p).ok()?.is_file() {
-        return None;
-    }
-    let f = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(p).ok()?;
-    let mut b = vec![];
-    f.take(FILE_MAX + 1).read_to_end(&mut b).ok()?;
-    (b.len() as u64 <= FILE_MAX).then_some(b)
+    psboot_core::read_file(p, FILE_MAX).ok()
 }
 
 /// Whether BURG reads `p` as a TGA picture: by its name's `.tga`, as video/bitmap.c matches it.
@@ -81,14 +82,16 @@ type Sizes = HashMap<(PathBuf, bool), Option<(u32, u32)>>;
 #[derive(Default)]
 pub struct Images {
     sizes: RefCell<Sizes>,
-    scaled: HashMap<Made, Option<Sprite>>,
+    /// The scaled pictures, each with when it was last asked for; and their pixels.
+    scaled: HashMap<Made, (Option<Sprite>, u64)>,
+    asked: u64,
     kept: usize,
     /// The last picture decoded at its own size.
     last: Option<(PathBuf, bool, Option<Rc<Sprite>>)>,
     /// Glyph fills' tiles by code point, colour and scale.
     glyphs: HashMap<(u32, u32, u32), Option<Rc<Sprite>>>,
     /// SVG and ICNS files are pictures too: the theme is a native one.
-    pub(crate) vector: Cell<bool>,
+    pub(crate) vector: bool,
     /// A native theme's gradients and shadows, and the pictures its sources name.
     pub(crate) paint: Kept,
     pub(crate) pictures: Kept,
@@ -110,7 +113,7 @@ fn size_of(p: &Path, b: &[u8], vector: bool) -> Option<(u32, u32)> {
 impl Images {
     /// A picture's own size; `None` when it does not load.
     pub fn size(&self, p: &Path) -> Option<(u32, u32)> {
-        let key = (p.to_path_buf(), self.vector.get());
+        let key = (p.to_path_buf(), self.vector);
         if let Some(s) = self.sizes.borrow().get(&key) {
             return *s;
         }
@@ -120,7 +123,7 @@ impl Images {
     }
 
     fn whole(&mut self, p: &Path) -> Option<Rc<Sprite>> {
-        let vector = self.vector.get();
+        let vector = self.vector;
         if let Some((q, v, s)) = &self.last
             && q == p
             && *v == vector
@@ -141,7 +144,7 @@ impl Images {
 
     /// An SVG at `p`, drawn `w`×`h` from its own lines rather than scaled from a picture; `None` for any other.
     fn drawn_svg(&self, p: &Path, w: usize, h: usize) -> Option<Sprite> {
-        if !self.vector.get() || tga(p) {
+        if !self.vector || tga(p) {
             return None;
         }
         let b = read(p).filter(|b| icons::picture_size(b).is_none() && !b.starts_with(b"icns"))?;
@@ -150,12 +153,11 @@ impl Images {
 
     /// The picture at `p`, repeated `rep` times, its part `part`, scaled to `size`.
     fn scaled(&mut self, made: Made) -> Option<&Sprite> {
-        if !self.scaled.contains_key(&made) {
+        self.asked += 1;
+        if let Some(e) = self.scaled.get_mut(&made) {
+            e.1 = self.asked;
+        } else {
             let (w, h) = made.3;
-            if self.kept.saturating_add(w.saturating_mul(h)) > KEPT_MAX {
-                self.scaled.clear();
-                self.kept = 0;
-            }
             let whole =
                 made.1 == (1, 1) && self.size(&made.0).is_some_and(|n| made.2 == [0, 0, n.0 as usize, n.1 as usize]);
             let drawn = if whole { self.drawn_svg(&made.0, w, h) } else { None };
@@ -170,11 +172,26 @@ impl Images {
                     icons::resize(part.as_ref().unwrap_or(s), w, h)
                 })
             });
-            self.kept = self.kept.saturating_add(w.saturating_mul(h));
-            self.scaled.insert(made.clone(), s);
+            let n = s.as_ref().map_or(0, |s| s.px.len());
+            // Room made by dropping the pictures asked for longest ago.
+            while !self.scaled.is_empty()
+                && (self.kept.saturating_add(n) > KEPT_MAX || self.scaled.len() >= SCALED_COUNT)
+            {
+                let Some(old) = self.scaled.iter().min_by_key(|e| e.1.1).map(|e| e.0.clone()) else { break };
+                if let Some((Some(s), _)) = self.scaled.remove(&old) {
+                    self.kept -= s.px.len();
+                }
+            }
+            self.kept += n;
+            self.scaled.insert(made.clone(), (s, self.asked));
         }
-        self.scaled.get(&made).and_then(Option::as_ref)
+        self.scaled.get(&made).and_then(|e| e.0.as_ref())
     }
+}
+
+/// Where the first of the tiles `t` long laid from `from` that reaches past `at` starts.
+fn first_tile(from: i64, at: i64, t: i64) -> i64 {
+    from + (at - from).max(0) / t * t
 }
 
 /// `s` side by side `rx` times and `ry` times down.
@@ -268,6 +285,12 @@ impl Px {
             return Area { x: 0, y: 0, w: 0, h: 0 };
         }
         Area { x: b.x0 as usize, y: b.y0 as usize, w: b.w() as usize, h: b.h() as usize }
+    }
+}
+
+impl From<Px> for gfx::Rect {
+    fn from(p: Px) -> gfx::Rect {
+        gfx::Rect { x: p.x0 as f32, y: p.y0 as f32, w: p.w() as f32, h: p.h() as f32 }
     }
 }
 
@@ -428,10 +451,9 @@ impl Pics<'_> {
         let Some(t) = self.images.glyphs.get(&key).cloned().flatten() else { return false };
         let seen = clip.and(to).and(self.canvas());
         let (w, h) = (t.w as i64, t.h as i64);
-        let first = |from: i64, at: i64, t: i64| from + (at - from).max(0) / t * t;
-        let mut y = first(to.y0, seen.y0, h);
+        let mut y = first_tile(to.y0, seen.y0, h);
         while !seen.empty() && y < seen.y1 {
-            let mut x = first(to.x0, seen.x0, w);
+            let mut x = first_tile(to.x0, seen.x0, w);
             while x < seen.x1 {
                 blit(self.c, &t, x, y, seen);
                 x += w;
@@ -482,10 +504,9 @@ impl Pics<'_> {
                 if seen.empty() {
                     return;
                 }
-                let first = |from: i64, at: i64, t: i64| from + (at - from).max(0) / t * t;
-                let mut y = first(to.y0, seen.y0, h);
+                let mut y = first_tile(to.y0, seen.y0, h);
                 while y < seen.y1 {
-                    let mut x = first(to.x0, seen.x0, w);
+                    let mut x = first_tile(to.x0, seen.x0, w);
                     while x < seen.x1 {
                         self.put(&p, n, (rx, ry), Px::new(x, y, w, h), clip);
                         x += w;
@@ -629,7 +650,6 @@ impl Draw<'_> {
         let l = &n.laid;
         let (outer, clip) = (px(l.outer, self.p.s), px(l.clip, self.p.s).and(px(l.outer, self.p.s)));
         let native = self.sheet.dialect == Dialect::Native;
-        self.p.images.vector.set(native);
         if native && let Some((sh, reach)) = self.shadow_of(n) {
             let (b, r) = (px(l.border_rect(), self.p.s), self.radius(n, px(l.border_rect(), self.p.s)));
             paint::shadow_box(self.p.c, &mut self.p.images.paint, reach, b, r, &sh);
@@ -752,7 +772,12 @@ impl Draw<'_> {
         let (ascent, line) = run.line(self.f);
         for (i, r) in rows.iter().enumerate() {
             let w = run.width(self.f, r);
-            let x = shows.x0 as f32 + [0.0, (max - w) / 2.0, max - w][st.align as usize];
+            let x = shows.x0 as f32
+                + match st.align {
+                    Align::Left => 0.0,
+                    Align::Centre => (max - w) / 2.0,
+                    Align::Right => max - w,
+                };
             run.draw(self.p.c, self.f, x, outer.y0 as f32 + ascent + line * i as f32, color, clip, r);
         }
     }
@@ -939,8 +964,7 @@ pub fn background(
     h: usize,
 ) -> Canvas {
     let mut c = Canvas::new(w, h);
-    let mut images = Images::default();
-    images.vector.set(sheet.dialect == Dialect::Native);
+    let mut images = Images { vector: sheet.dialect == Dialect::Native, ..Images::default() };
     let mut p = Pics { c: &mut c, images: &mut images, s: sheet.scale(h), faces };
     let all = Px::new(0, 0, w as i64, h as i64);
     let fill = if fill_of(&mut p, &sheet, screen, all, all, 0.0) { None } else { Some(0) };
@@ -965,20 +989,19 @@ fn fill_of(p: &mut Pics, sheet: &Sheet, n: &Node, b: Px, clip: Px, r: f32) -> bo
     true
 }
 
-/// The most rows a native text wraps into, the most space it puts between its letters and the widest line a
-/// native stroke or ring has, in theme pixels; the largest font size drawn, in screen pixels.
-pub const WRAP_MAX: usize = 8;
-pub const TRACKING_MAX: f32 = 100.0;
-const STROKE_MAX: i32 = 128;
-const FONT_DRAWN_MAX: f32 = 1024.0;
-/// See-through subtrees inside each other at most; deeper ones are drawn opaque.
-const FADES_MAX: usize = 2;
+/// Where a native text's rows go across its box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Centre,
+    Right,
+}
 
 /// How a native text is set: `align` (left, center, right), `wrap` (rows at most), `ellipsis` (`end`, or `none`),
 /// `tracking` (theme pixels between letters), `transform` (`upper`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
-    pub align: u8,
+    pub align: Align,
     pub wrap: usize,
     pub ellipsis: bool,
     pub tracking: f32,
@@ -990,9 +1013,9 @@ impl TextStyle {
         let get = |k: &str| sheet.get_state(n, k);
         TextStyle {
             align: match get("align") {
-                Some("center") => 1,
-                Some("right") => 2,
-                _ => 0,
+                Some("center") => Align::Centre,
+                Some("right") => Align::Right,
+                _ => Align::Left,
             },
             wrap: get("wrap").map_or(1, |v| int(v).clamp(1, WRAP_MAX as i64) as usize),
             ellipsis: get("ellipsis") != Some("none"),
@@ -1003,9 +1026,10 @@ impl TextStyle {
 
     /// `t` as it is drawn.
     pub fn shown<'t>(&self, t: &'t str) -> std::borrow::Cow<'t, str> {
-        match self.upper {
-            true => std::borrow::Cow::Owned(shown(&t.to_uppercase()).to_string()),
-            false => std::borrow::Cow::Borrowed(t),
+        if self.upper {
+            std::borrow::Cow::Owned(shown(&t.to_uppercase()).to_string())
+        } else {
+            std::borrow::Cow::Borrowed(t)
         }
     }
 }
@@ -1088,6 +1112,7 @@ mod tests {
     use crate::tree::layout::{Env, layout};
     use crate::tree::node::tests::{put, scratch};
     use crate::tree::value::File;
+    use std::fs;
 
     /// An opaque `w`×`h` PNG, each pixel `px(x, y)`.
     fn png(w: u32, h: u32, px: impl Fn(u32, u32) -> u32) -> Vec<u8> {
@@ -1264,6 +1289,27 @@ mod tests {
         assert_eq!((images.size(&tga), images.size(&upper)), (Some((2, 2)), None));
         let c = drawn(&bitmap(&tga, Scale::Stretch, None, None), Px::new(0, 0, 4, 4), 1.0);
         assert_eq!([c.px[0], c.px[3], c.px[3 * 40]], [0xff0000, 0x00ff00, 0x0000ff]);
+    }
+
+    #[test]
+    fn a_picture_that_does_not_load_pushes_none_out() {
+        let dir = scratch("scaled");
+        let red = file(&dir, "red.png", &png(3, 3, |_, _| 0xff0000));
+        let mut images = Images::default();
+        let made = |p: &Path, side: usize| (p.to_path_buf(), (1, 1), [0, 0, 3, 3], (side, side));
+        assert!(images.scaled(made(&red, 4)).is_some());
+        assert!(images.scaled(made(&dir.join("none.png"), 5000)).is_none());
+        assert_eq!(images.kept, 16);
+        // Too many: the one asked for longest ago goes.
+        for side in 1..SCALED_COUNT {
+            if side == 10 {
+                assert!(images.scaled(made(&red, 4)).is_some());
+            }
+            images.scaled(made(&dir.join("none.png"), side));
+        }
+        assert_eq!(images.scaled.len(), SCALED_COUNT);
+        assert!(!images.scaled.contains_key(&made(&dir.join("none.png"), 5000)));
+        assert!(images.scaled.contains_key(&made(&red, 4)) && images.kept == 16);
     }
 
     /// A theme of a nine-piece panel and a bar, laid out at 100×100 and drawn with `done` gone.

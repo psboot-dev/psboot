@@ -10,10 +10,8 @@ use super::screen::Loaded;
 use super::value::{Bitmap, Kind, Mode, Sheet, int, pick};
 use crate::bind;
 use crate::menu::{BarAt, Item};
-use psboot_core::log;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A bitmap half in text mode, whose file is never read: its fill, and its colour's text.
 fn bitmap(part: &str, default_fill: Option<u32>) -> (Option<u32>, &str) {
@@ -329,10 +327,8 @@ impl Kept {
         let drawn = screen(&b, size, title, items, sel, left, notes, bar, keys, &mut self.scroll);
         if self.usable.is_none() {
             let ok = drawn.as_ref().is_some_and(|d| d.1);
-            static LOGGED: AtomicBool = AtomicBool::new(false);
-            if !ok && !LOGGED.swap(true, Ordering::Relaxed) {
-                let name: String = b.name.chars().take(200).collect();
-                log!("theme {name}: no entry shows in text mode; psboot's own text menu instead");
+            if !ok {
+                super::screen::said(&b.name, "no entry shows in text mode; psboot's own text menu instead");
             }
             self.usable = Some(ok);
         }

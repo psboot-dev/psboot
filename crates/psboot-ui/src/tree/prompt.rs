@@ -4,11 +4,10 @@
 //! dots; its `__caps__` while Caps Lock is on; the keyboard on the screen in its `__osk__`, one `template_key` a
 //! key, where psboot's own table puts it; and the hints in its `__hints__`.
 use super::dialog::parm_node;
-use super::draw::{Draw, Pics, px};
+use super::draw::px;
 use super::layout::{Env, layout};
 use super::node::Node;
-use super::screen::{Loaded, with_env};
-use super::source;
+use super::screen::{Loaded, resolve_own, with_env};
 use super::state::{self, FOCUS, PRESSED};
 use super::value::{Axis, Dialect, Kind, Sheet, native_size, number, set_parm};
 use crate::bind;
@@ -16,8 +15,6 @@ use crate::gfx::{Canvas, Fonts, Rect};
 use crate::look::Cache;
 use crate::osk::{self, Osk, Press};
 use crate::theme::Theme;
-use psboot_core::log;
-use std::sync::Mutex;
 
 /// What is typed, as a theme may have it: a line as it is, or of a passphrase only how many characters it has. Both
 /// with the caret, before char `.1`.
@@ -31,10 +28,7 @@ impl<'a> Field<'a> {
     /// What a screen gets of `text` typed so far, the caret before char `at`: with `shown` the text, else only how
     /// many characters it has.
     pub(crate) fn of(text: &'a str, at: usize, shown: bool) -> Field<'a> {
-        match shown {
-            true => Field::Line(text, at),
-            false => Field::Secret(text.chars().count(), at),
-        }
+        if shown { Field::Line(text, at) } else { Field::Secret(text.chars().count(), at) }
     }
 
     /// The text psboot's own screens show for it, a passphrase as dots, and the caret in it.
@@ -58,6 +52,8 @@ const KEY_NODES: usize = 64;
 /// `__osk__` does not say.
 const CELL: i32 = 66;
 const SPACE: i32 = 8;
+/// psboot's own keys' height, a share of a cell, as look.rs draws its keyboard.
+const KEY_HIGH: f32 = 0.86;
 
 /// What psboot puts in a prompt's dialog.
 struct Slots<'a> {
@@ -92,17 +88,6 @@ impl Slots<'_> {
             "pad" => self.pad,
             _ => false,
         }
-    }
-}
-
-/// Says `what` of theme `b` once a process; at most 16 such lines.
-fn tell(b: &Loaded, what: String) {
-    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    let line: String = format!("theme {}: {what}", b.name).chars().take(240).collect();
-    if said.len() < 16 && !said.contains(&line) {
-        log!("{line}");
-        said.push(line);
     }
 }
 
@@ -199,23 +184,8 @@ fn hints(
     pad: Option<&crate::pad::Profile>,
 ) -> Vec<(usize, usize)> {
     let Some(t) = root.child("template_hint") else { return vec![] };
-    let mut out = vec![];
-    for (i, h) in asked.iter().enumerate().take(super::places::HINTS_MAX) {
-        let Some((button, key, what)) = bind::lines(std::slice::from_ref(h), pad).pop() else { continue };
-        let first = place.children.len();
-        for c in &t.children {
-            let mut c = c.clone();
-            let button = button.split(' ').next().filter(|b| !b.is_empty());
-            set_parm(&mut c, "button", &button.map(|b| format!("@pad/{b}")).unwrap_or_default());
-            set_parm(&mut c, "key", key);
-            set_parm(&mut c, "what", what);
-            place.children.push(c);
-        }
-        if place.children.len() > first {
-            out.push((i, first));
-        }
-    }
-    out
+    let lines = super::ask::lines(&asked[..asked.len().min(super::places::HINTS_MAX)], pad);
+    super::ask::clones(place, &t.children, &lines, None, false)
 }
 
 /// As much of `s` as fits in `max`, by `width`, around char `at`, with … where it is cut; and `at` in it. As
@@ -332,12 +302,12 @@ pub(crate) fn draw(
     match drawn(c, f, cache, t, b, title, label, note, field, osk, asked) {
         Ok((keys, said)) => {
             for s in said {
-                tell(b, s);
+                super::screen::said(&b.name, &s);
             }
             Some(keys)
         }
         Err(why) => {
-            tell(b, format!("{why}; psboot's own screen instead"));
+            super::screen::said(&b.name, &format!("{why}; psboot's own screen instead"));
             None
         }
     }
@@ -366,7 +336,8 @@ fn drawn(
     let named = secret.then(|| b.root.child("dialog_password")).flatten().or_else(|| b.root.child("dialog_line"));
     let Some(dialog) = named.and_then(|d| d.children.first()) else { return Err("no dialog_line".into()) };
     if let Some(id) = PLACES.iter().find(|id| dialog.prop("id") != Some(id) && dialog.find_id(id).is_none()) {
-        return Err(format!("its dialog_line has no {id}"));
+        let which = named.map_or("dialog_line", |d| d.name.as_str());
+        return Err(format!("its {which} has no {id}"));
     }
     let template = b.root.child("template_key").and_then(|t| t.children.first());
     if osk.is_some() && template.is_none_or(|t| nodes(t) > KEY_NODES) {
@@ -380,7 +351,7 @@ fn drawn(
     let pad = cache.pad.clone();
     let mut slots =
         Slots { title, label, note, before, after, secret, caps: cache.caps, osk: osk.is_some(), pad: pad.is_some() };
-    let laid = with_env(f, &cache.images, b, |env| {
+    let laid = with_env(f, &mut cache.images, b, |env| {
         let laid = build(b, dialog, env, &slots, osk, asked, pad.as_ref(), size);
         // What is typed is cut to the room the field has, by the font of the text before the caret.
         let Some(p) = laid.screen.find_id("__field__") else { return laid };
@@ -408,23 +379,12 @@ fn drawn(
     });
 
     cache.background(c, t);
-    let mut own = std::mem::take(&mut cache.images.own);
-    own.clear();
-    source::resolve(f, cache, t, &laid.screen, sheet, s, &[], &mut own);
-    cache.images.own = own;
-    let mut d = Draw {
-        p: Pics { c: &mut *c, images: &mut cache.images, s, faces: Some(&b.faces) },
-        f,
-        faces: &b.faces,
-        sheet,
-        themes_root: &b.themes_root,
-        done: 0.0,
-    };
-    d.tree(&laid.screen, &mut vec![], &[], true);
+    resolve_own(f, cache, t, b, &laid.screen, s, &[]);
+    b.draw(c, f, &mut cache.images, s, 0.0).tree(&laid.screen, &mut vec![], &[], true);
     let shown = |p: &Vec<usize>| {
         let l = &laid.screen.at(p)?.laid;
         let r = px(l.outer.intersect(l.clip), s);
-        (l.visible && !r.empty()).then(|| Rect { x: r.x0 as f32, y: r.y0 as f32, w: r.w() as f32, h: r.h() as f32 })
+        (l.visible && !r.empty()).then(|| Rect::from(r))
     };
     cache.hints = laid.hints.iter().filter_map(|(i, p)| Some((*i, shown(p)?))).collect();
     let none = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
@@ -454,23 +414,12 @@ fn alone(
     let mut said = vec![];
     fill(&mut screen, sheet, slots, b.root.child("vars"), &mut said);
     for w in said {
-        tell(b, w);
+        super::screen::said(&b.name, &w);
     }
     let size = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
-    with_env(f, &cache.images, b, |env| layout(&mut screen, env, size.0, size.1));
-    let mut own = std::mem::take(&mut cache.images.own);
-    own.clear();
-    source::resolve(f, cache, t, &screen, sheet, s, &[], &mut own);
-    cache.images.own = own;
-    let mut d = Draw {
-        p: Pics { c: &mut *c, images: &mut cache.images, s, faces: Some(&b.faces) },
-        f,
-        faces: &b.faces,
-        sheet,
-        themes_root: &b.themes_root,
-        done: 0.0,
-    };
-    d.tree(&screen, &mut vec![], &[], true);
+    with_env(f, &mut cache.images, b, |env| layout(&mut screen, env, size.0, size.1));
+    resolve_own(f, cache, t, b, &screen, s, &[]);
+    b.draw(c, f, &mut cache.images, s, 0.0).tree(&screen, &mut vec![], &[], true);
     screen
 }
 
@@ -527,9 +476,8 @@ pub(crate) fn keyboard(
     if !(s > 0.001 && s < 100.0) {
         return None;
     }
-    // psboot's own keys are 0.86 of a cell high with 0.12 of one between them.
     let x0 = c.w as f32 / 2.0 - unit * osk::WIDTH / 2.0 + s * space as f32 / 2.0;
-    let top = y0 + 0.43 * unit - s * (cell - space) as f32 / 2.0;
+    let top = y0 + KEY_HIGH / 2.0 * unit - s * (cell - space) as f32 / 2.0;
     place.set("attach_left", &theme_px(x0, s));
     place.set("attach_top", &theme_px(top, s));
     let (pad, slots) = (cache.pad.clone(), flags(cache));
@@ -538,7 +486,7 @@ pub(crate) fn keyboard(
     let shown = |i: &usize| {
         let l = &screen.children.first()?.children.get(*i)?.laid;
         let r = px(l.outer.intersect(l.clip), s);
-        Some(Rect { x: r.x0 as f32, y: r.y0 as f32, w: r.w() as f32, h: r.h() as f32 })
+        Some(Rect::from(r))
     };
     let none = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
     Some(at.iter().map(|i| shown(i).unwrap_or(none)).collect())
