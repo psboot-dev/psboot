@@ -28,32 +28,25 @@ struct Found {
     usb: bool,
 }
 
-/// The `n`th Windows as the Boot Loader Interface names it: systemd-boot's `auto-windows`, then `auto-windows-2`.
-fn id(n: usize) -> String {
-    if n == 0 { "auto-windows".into() } else { format!("auto-windows-{}", n + 1) }
-}
+/// The Boot Loader Interface's name for Windows: systemd-boot's.
+const ID: &str = "auto-windows";
 
 /// What it found, once asked.
-struct Windows(host::Lock<Option<Vec<Found>>>);
+struct Windows(efi::Cached<Vec<Found>>);
 
-static WINDOWS: Windows = Windows(host::Lock::new(None));
+static WINDOWS: Windows = Windows(efi::Cached::new());
 
 psboot_plugin::plugin!(WINDOWS);
 
 impl Windows {
     fn found(&self) -> Vec<Found> {
-        if let Some(found) = self.0.with(|f| f.clone()) {
-            return found;
-        }
-        let found = if efi::here() { look() } else { Vec::new() };
-        self.0.with(|f| *f = Some(found.clone()));
-        found
+        self.0.get(|| if efi::here() { look() } else { Vec::new() })
     }
 }
 
 impl host::Plugin for Windows {
     fn scanned(&self, _roots: &[Root]) {
-        self.0.with(|f| *f = None);
+        self.0.clear();
         if efi::here()
             && let Err(e) = Vars(VARS).remove(MINE)
         {
@@ -68,7 +61,7 @@ impl host::Plugin for Windows {
         let item = |(n, f): (usize, &Found)| {
             let name = f.dev.trim_start_matches("/dev/");
             let sub = if f.usb { format!("USB drive, {name}") } else { name.to_string() };
-            Item { id: id(n), title: "Windows".into(), sub, icon: "windows".into(), off: false }
+            Item { id: efi::auto_id(ID, n), title: "Windows".into(), sub, icon: "windows".into(), off: false }
         };
         self.found().iter().enumerate().map(item).collect()
     }
@@ -84,16 +77,13 @@ impl host::Plugin for Windows {
 
     fn picked(&self, _place: Place, id: &str) -> Picked {
         let found = self.found();
-        let Some(f) = (0..found.len()).find(|&n| self::id(n) == id).map(|n| &found[n]) else { return Picked::Nothing };
-        let e = match boot_next(&Vars(VARS), &f.part) {
-            Ok((n, own)) => {
-                // What was there says its name: Windows' own most of the time.
-                let own = own.map_or(String::new(), |desc| format!(" ({desc})"));
-                host::log(&format!("booting Windows on {}: {}{own} next, after a restart", f.dev, efi::boot(n)));
-                host::restart()
-            }
-            Err(e) => e,
-        };
+        let Some(f) = efi::auto_index(ID, id).and_then(|n| found.get(n)) else { return Picked::Nothing };
+        let e = efi::restart_after(|| {
+            let (n, own) = boot_next(&Vars(VARS), &f.part)?;
+            // What was there says its name: Windows' own most of the time.
+            let own = own.map_or(String::new(), |desc| format!(" ({desc})"));
+            Ok(format!("Windows on {}: {}{own} next", f.dev, efi::boot(n)))
+        });
         host::tell("Cannot start Windows", &e);
         Picked::Nothing
     }
@@ -158,12 +148,11 @@ fn start(found: &[Found], file: &str, target: Target) -> String {
         Target::Vhd => vhd(found, file),
         Target::Setup => setup(file),
     };
-    if let Err(e) = disk.and_then(|d| efi::Files(&d).set(&Vars(VARS))) {
-        return e;
-    }
-    let through = if target == Target::Setup { "its Windows Setup" } else { "Windows' boot manager" };
-    host::log(&format!("booting {file} through {through}, after a restart"));
-    host::restart()
+    efi::restart_after(|| {
+        disk.and_then(|d| efi::Files(&d).set(&Vars(VARS)))?;
+        let through = if target == Target::Setup { "its Windows Setup" } else { "Windows' boot manager" };
+        Ok(format!("{file} through {through}"))
+    })
 }
 
 /// The boot manager of the PC's Windows, and a BCD that starts `dev` as `title`.

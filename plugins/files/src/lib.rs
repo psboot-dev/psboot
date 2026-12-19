@@ -108,21 +108,35 @@ fn size_of(p: &str) -> u64 {
 /// `p` under the file system mounted on `top`, as that file system has it: `top` joined with a path through no
 /// link. None when a link or `..` leads out of it.
 fn inside(top: &str, p: &str) -> Option<String> {
-    let rel = p.strip_prefix(top)?.trim_start_matches('/');
-    let path = OFlags::PATH | OFlags::CLOEXEC;
-    let dir = fs::open(top, path | OFlags::DIRECTORY, Mode::empty()).ok()?;
-    let f = match fs::openat2(&dir, rel, path, Mode::empty(), ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS) {
-        // A kernel before 5.6: links followed, then the same check.
-        Err(rustix::io::Errno::NOSYS) => fs::open(join(top, rel), path, Mode::empty()),
-        f => f,
-    };
-    let at = |fd: &OwnedFd| {
-        let link = format!("/proc/self/fd/{}", fd.as_raw_fd());
-        fs::readlinkat(fs::CWD, link, Vec::new()).ok()?.into_string().ok()
-    };
-    let (top_at, at) = (at(&dir)?, at(&f.ok()?)?);
-    let rest = at.strip_prefix(&top_at)?;
-    (rest.is_empty() || rest.starts_with('/')).then(|| format!("{}{rest}", top.trim_end_matches('/')))
+    Top::open(top)?.inside(p)
+}
+
+/// The file system mounted on `top`, opened once for many [`Top::inside`].
+struct Top<'a> {
+    top: &'a str,
+    dir: OwnedFd,
+    /// Where `dir` is, as the kernel says.
+    at: String,
+}
+
+impl<'a> Top<'a> {
+    fn open(top: &'a str) -> Option<Top<'a>> {
+        let dir = fs::open(top, OFlags::PATH | OFlags::CLOEXEC | OFlags::DIRECTORY, Mode::empty()).ok()?;
+        Some(Top { top, at: fd_path(&dir)?, dir })
+    }
+
+    /// [`inside`].
+    fn inside(&self, p: &str) -> Option<String> {
+        let rel = p.strip_prefix(self.top)?.trim_start_matches('/');
+        let how = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS;
+        let f = fs::openat2(&self.dir, rel, OFlags::PATH | OFlags::CLOEXEC, Mode::empty(), how).ok()?;
+        let rest = fd_path(&f)?.strip_prefix(&self.at)?.to_string();
+        (rest.is_empty() || rest.starts_with('/')).then(|| format!("{}{rest}", self.top.trim_end_matches('/')))
+    }
+}
+
+fn fd_path(fd: &OwnedFd) -> Option<String> {
+    fs::readlinkat(fs::CWD, format!("/proc/self/fd/{}", fd.as_raw_fd()), Vec::new()).ok()?.into_string().ok()
 }
 
 /// A regular file opened to read. What it is is looked at before it is opened: a link may lead to a FIFO, which
@@ -193,10 +207,11 @@ fn kind(n: &str, p: &str) -> Kind {
 /// What is in the folder `dir` on the file system mounted on `top`, folders first: each one's path as listed, where
 /// it is on the file system (None for a link that leads out of it, which is not looked at), and what it is.
 fn listed(top: &str, dir: &str) -> Vec<(String, Option<String>, Kind)> {
+    let t = Top::open(top);
     let mut found: Vec<(String, Option<String>, Kind)> = list(dir)
         .into_iter()
         .map(|n| {
-            let at = inside(top, &join(dir, &n));
+            let at = t.as_ref().and_then(|t| t.inside(&join(dir, &n)));
             let k = at.as_deref().map_or(Kind::Other, |at| kind(&n, at));
             (join(dir, &n), at, k)
         })
@@ -218,13 +233,13 @@ fn size(n: u64) -> String {
 fn folder(title: &str, d: &Disk, top: &str, dir: &str) {
     let dev = d.dev.as_str();
     let mut last = 0;
+    let found = listed(top, dir);
+    let shown = format!("/{}", dir.strip_prefix(top).unwrap_or(dir).trim_start_matches('/'));
+    if found.is_empty() {
+        host::tell(&format!("{title}: {shown} is empty"), "");
+        return;
+    }
     loop {
-        let found = listed(top, dir);
-        let shown = format!("/{}", dir.strip_prefix(top).unwrap_or(dir).trim_start_matches('/'));
-        if found.is_empty() {
-            host::tell(&format!("{title}: {shown} is empty"), "");
-            return;
-        }
         let items = found
             .iter()
             .map(|(p, at, k)| {

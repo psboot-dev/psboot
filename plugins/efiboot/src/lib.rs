@@ -1,5 +1,5 @@
-//! For psboot's plugins: the firmware's boot options in efivarfs, and a restart into psboot-stub that has it
-//! start a file's image ([`Chain`], [`Files`]).
+//! For psboot's plugins: the firmware's boot options in efivarfs, a restart into psboot-stub that has it start a
+//! file's image ([`Chain`], [`Files`]), and what the plugins that start a system after a restart share.
 #![cfg_attr(not(test), no_std)]
 extern crate alloc;
 use alloc::format;
@@ -9,7 +9,9 @@ use psboot_chain as chain;
 use rustix::fs::{self as fs, IFlags, Mode, OFlags};
 use rustix::io::Errno;
 
+mod auto;
 mod file;
+pub use auto::{Cached, auto_id, auto_index, restart_after};
 pub use file::{block, check_magic, device, extents, find_any_case, fs_type, magic, within};
 
 /// The UEFI specification's own variables.

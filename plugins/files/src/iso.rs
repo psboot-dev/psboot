@@ -53,9 +53,7 @@ pub fn images() {
             found.push((d, top, String::new()));
             continue;
         }
-        let mut at = vec![];
-        find(&top, &top, 0, &mut at);
-        found.extend(at.into_iter().map(|p| (d.clone(), top.clone(), p)));
+        found.extend(find(&top).into_iter().map(|p| (d.clone(), top.clone(), p)));
     }
     if found.is_empty() {
         host::tell("No ISO images found", "psboot looks for .iso files up to three folders deep");
@@ -85,21 +83,30 @@ pub fn images() {
     }
 }
 
-/// The ISO images in `dir` and below, on the file system mounted on `top`: where they are on it, so that no link
-/// leads out of it.
-fn find(top: &str, dir: &str, depth: u32, out: &mut Vec<String>) {
+/// The ISO images on the file system mounted on `top`, sorted: where they are on it, so that no link leads out of
+/// it.
+fn find(top: &str) -> Vec<String> {
+    let mut out = vec![];
+    if let Some(t) = Top::open(top) {
+        walk(&t, top, 0, &mut out);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// [`find`] in `dir` and below.
+fn walk(top: &Top, dir: &str, depth: u32, out: &mut Vec<String>) {
     for n in list(dir).into_iter().filter(|n| !n.starts_with('.')) {
-        let Some(p) = inside(top, &join(dir, &n)) else { continue };
+        let Some(p) = top.inside(&join(dir, &n)) else { continue };
         if is_dir(&p) {
             if depth < 3 {
-                find(top, &p, depth + 1, out);
+                walk(top, &p, depth + 1, out);
             }
         } else if is_iso(&n, &p) {
             out.push(p);
         }
     }
-    out.sort();
-    out.dedup();
 }
 
 /// The image `iso` on `d`, mounted on `top` (`d` itself for an empty `iso`): its menu, then the arguments of the
@@ -287,9 +294,7 @@ mod tests {
         let want = [("in", isos.clone(), true), ("isos", isos.clone(), true), ("top", isos, true)];
         let want = want.into_iter().chain([("null", None, false), ("out", None, false)]);
         assert_eq!(seen, want.map(|(n, at, dir)| (n.to_string(), at, dir)).collect::<Vec<_>>());
-        let mut found = vec![];
-        find(d, d, 0, &mut found);
-        assert_eq!(found, [join(d, "isos/i.iso")]);
+        assert_eq!(find(d), [join(d, "isos/i.iso")]);
         assert!(open("/dev/null").is_none() && open(&join(d, "isos/i.iso")).is_some());
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_dir_all(out).unwrap();
