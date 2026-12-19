@@ -4,7 +4,8 @@
 use psboot_blk::gpt;
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::FileExt;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{FileExt, FileTypeExt};
 
 /// GPT's BIOS boot partition.
 pub const BIOS_BOOT: &str = "21686148-6449-6e6f-744e-656564454649";
@@ -12,18 +13,39 @@ pub const BIOS_BOOT: &str = "21686148-6449-6e6f-744e-656564454649";
 const LBA: usize = 0x1b0;
 /// The command line's sector in the shim (setup.S, cmdline).
 const CMDLINE: usize = 5 * 512;
+/// The sector the shim reads by, and the disk's must be: 512 bytes.
+const SECTOR: u64 = 512;
+/// The ioctl that answers a block device's logical block size: _IO(0x12, 104).
+const BLKSSZGET: libc::c_ulong = 0x1268;
 
 fn bad(what: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, what)
 }
 
-/// Where the shim goes: the BIOS boot partition of a GPT disk, else the gap
-/// between an MBR and its first partition. Its first LBA and sectors.
+/// The disk's logical block size; an image file's is taken as 512.
+fn block_size(disk: &File) -> io::Result<u64> {
+    if !disk.metadata()?.file_type().is_block_device() {
+        return Ok(SECTOR);
+    }
+    let mut n: libc::c_int = 0;
+    if unsafe { libc::ioctl(disk.as_raw_fd(), BLKSSZGET as _, &mut n) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(n as u64)
+}
+
+/// Where the shim goes: the BIOS boot partition of a GPT disk (one partition of
+/// the MBR is GPT's, a hybrid MBR's too), else the gap between an MBR and its
+/// first partition. Its first LBA and sectors.
 pub fn place(disk: &File) -> io::Result<(u64, u64)> {
+    let size = block_size(disk)?;
+    if size != SECTOR {
+        return Err(bad(format!("sectors of {size} bytes: the shim reads 512-byte ones")));
+    }
     let mut mbr = [0; 512];
     disk.read_exact_at(&mut mbr, 0)?;
-    if mbr[0x1c2] == 0xee {
-        let e = gpt::read(disk, 512).ok_or_else(|| bad("no GPT".into()))?;
+    if (0..4).any(|i| mbr[0x1c2 + 16 * i] == 0xee) {
+        let e = gpt::read(disk, SECTOR).ok_or_else(|| bad("no GPT".into()))?;
         let p = e.iter().find(|e| e.kind == BIOS_BOOT).ok_or_else(|| bad("no BIOS boot partition".into()))?;
         return Ok((p.first_lba, p.last_lba + 1 - p.first_lba));
     }
@@ -112,6 +134,38 @@ mod tests {
         let d = std::fs::read(&img).unwrap();
         assert_eq!(u32::from_le_bytes(d[0x1c6..0x1ca].try_into().unwrap()), 4096, "the partition table stays");
         assert_eq!(d[512 + CMDLINE], 0);
+        std::fs::remove_file(img).unwrap();
+    }
+
+    #[test]
+    fn hybrid_mbr() {
+        // Another length of script than gpt_bios_boot's: the image is named by it.
+        let (img, f) =
+            disk(&format!("label: gpt\nstart=2048, size=2048, type={BIOS_BOOT}\nstart=4096, size=8192, type=uefi\n"));
+        // GPT's partition in the MBR's second slot, the ESP in its first, as gdisk makes a hybrid MBR.
+        let mut mbr = [0; 512];
+        f.read_exact_at(&mut mbr, 0).unwrap();
+        mbr.copy_within(0x1be..0x1ce, 0x1ce);
+        mbr[0x1be..0x1ce].copy_from_slice(&[0, 0, 0, 0, 0xef, 0, 0, 0, 0, 0x10, 0, 0, 0, 0x30, 0, 0]);
+        f.write_all_at(&mbr, 0).unwrap();
+        assert_eq!(place(&f).unwrap(), (2048, 2048));
+        std::fs::remove_file(img).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs root, for loop devices"]
+    fn sectors_of_the_device() {
+        let (img, _) = disk(&format!("label: gpt\nstart=2048, size=2048, type={BIOS_BOOT}\n"));
+        let on_loop = |size: &str| {
+            let o =
+                Command::new("losetup").args(["--find", "--show", "--sector-size", size]).arg(&img).output().unwrap();
+            let dev = String::from_utf8(o.stdout).unwrap().trim().to_string();
+            let placed = place(&File::open(&dev).unwrap()).map_err(|e| e.to_string());
+            Command::new("losetup").args(["-d", &dev]).status().unwrap();
+            placed
+        };
+        assert_eq!(on_loop("512"), Ok((2048, 2048)));
+        assert_eq!(on_loop("4096"), Err("sectors of 4096 bytes: the shim reads 512-byte ones".into()));
         std::fs::remove_file(img).unwrap();
     }
 
