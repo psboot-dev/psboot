@@ -163,6 +163,16 @@ enum Item {
     Update,
 }
 
+impl Item {
+    fn title(self) -> &'static str {
+        match self {
+            Item::Install => ITEM,
+            Item::Remove => REMOVE_ITEM,
+            Item::Update => UPDATE_ITEM,
+        }
+    }
+}
+
 /// The items `i` has, in the menu's order.
 fn shown(i: &dyn Installer) -> Vec<Item> {
     let mut v = vec![Item::Install];
@@ -182,15 +192,15 @@ impl Plugin for Install {
 
     /// Not when locked down: what it boots is not signed, and an update is not either.
     fn items(&self, place: Place) -> Vec<ui::Item> {
-        let Some(i) = installer().filter(|_| offered(place, true, policy().typed_boot)) else { return vec![] };
-        let item = |icon: &str, title: &str, root: String| {
-            let look = ui::Look::system(icon, title, ui::accent::SYSTEM);
-            ui::Item { title: title.into(), root, look, ..Default::default() }
-        };
-        let item = |kind| match kind {
-            Item::Install => item("disk", ITEM, "On a drive of this machine".into()),
-            Item::Remove => item("disk", REMOVE_ITEM, "A system Install Linux… put in free space".into()),
-            Item::Update => item("network", UPDATE_ITEM, update_note(i, &crate::version())),
+        let Some(i) = installer().filter(|_| offered(place, policy().typed_boot)) else { return vec![] };
+        let item = |kind: Item| {
+            let (icon, root) = match kind {
+                Item::Install => ("disk", "On a drive of this machine".into()),
+                Item::Remove => ("disk", "A system Install Linux… put in free space".into()),
+                Item::Update => ("network", update_note(i, &crate::version())),
+            };
+            let look = ui::Look::system(icon, kind.title(), ui::accent::SYSTEM);
+            ui::Item { title: kind.title().into(), root, look, ..Default::default() }
         };
         shown(i).into_iter().map(item).collect()
     }
@@ -198,9 +208,9 @@ impl Plugin for Install {
     fn picked(&self, _place: Place, n: usize) -> Picked {
         let Some(i) = installer() else { return Picked::Nothing };
         let Some(&kind) = shown(i).get(n) else { return Picked::Nothing };
-        log!("{} (psboot {})", [ITEM, REMOVE_ITEM, UPDATE_ITEM][kind as usize], crate::version());
+        log!("{} (psboot {})", kind.title(), crate::version());
         let outcome = match kind {
-            Item::Remove => remove_flow(&mut Ui(None), i, &found, &free::system, &free::on_esp),
+            Item::Remove => remove_flow(&mut Ui(None), i, &|_| drives(), &free::system, &free::on_esp),
             Item::Install => flow(&mut Ui(None), i, &found, net().as_deref()),
             Item::Update => {
                 update::flow(&mut Ui(None), i, update::esp().as_deref(), net().as_deref(), &crate::version())
@@ -223,10 +233,9 @@ fn update_note(i: &dyn Installer, this: &str) -> String {
     format!("Its new files from {}. This is psboot {this}", i.updates_from().unwrap_or_default())
 }
 
-/// Whether "Install Linux…", and with it the downloads, is in `place`: the Advanced menu, with an installer, not when
-/// locked down.
-fn offered(place: Place, installer: bool, typed_boot: bool) -> bool {
-    place == Place::Advanced && installer && typed_boot
+/// Whether "Install Linux…", and with it the downloads, is in `place`: the Advanced menu, not when locked down.
+fn offered(place: Place, typed_boot: bool) -> bool {
+    place == Place::Advanced && typed_boot
 }
 
 /// psboot's network, brought up when it is not ([`crate::network::ready`]): the interface it has an address on.
@@ -1004,15 +1013,17 @@ pub(crate) fn watched(
     if ok.lock().unwrap().unwrap_or(false) {
         return Some(log.lines.lock().unwrap().clone());
     }
-    s.show(&format!("The {noun} failed"), &failed(doing, &log.last(FAILED_LINES)));
+    s.show(&format!("The {noun} failed"), &failed(doing, &log.last(FAILED_LINES), policy().console));
     None
 }
 
-/// A failure's page: the log's last lines, then where the whole log is.
-fn failed(doing: Doing, last: &[String]) -> String {
-    let whole = match doing {
-        Doing::Install => format!("{INSTALL_LOG} (c, then cat {INSTALL_LOG})"),
-        d => format!("the kernel's, its lines that start \"{}: \" (c, then dmesg)", d.noun()),
+/// A failure's page: the log's last lines, then where the whole log is, and how to read it with the `console`.
+fn failed(doing: Doing, last: &[String], console: bool) -> String {
+    let whole = match (doing, console) {
+        (Doing::Install, true) => format!("{INSTALL_LOG} (c, then cat {INSTALL_LOG})"),
+        (Doing::Install, false) => INSTALL_LOG.to_string(),
+        (d, true) => format!("the kernel's, its lines that start \"{}: \" (c, then dmesg)", d.noun()),
+        (d, false) => format!("the kernel's, its lines that start \"{}: \"", d.noun()),
     };
     format!("{}\n\nThe whole log: {whole}", last.join("\n"))
 }
@@ -1071,12 +1082,18 @@ fn follow(mut child: Child, log: Arc<Log>, noun: &'static str) -> Arc<Mutex<Opti
 
 /// The drives, their image stores and, with a network and `catalog`, the catalog.
 pub(crate) fn found(catalog: bool) -> Found {
+    let f = drives();
+    let layouts = f.drives.iter().flat_map(stores_on).collect();
+    Found { catalog: if catalog { catalog_now() } else { None }, layouts, ..f }
+}
+
+/// The drives alone, with no image store read.
+fn drives() -> Found {
     let drives = psboot_blk::drives::list();
     let esp = update::esp();
     let running = running(&drives, home::started_from, esp.as_deref());
     let home = drives.iter().flat_map(nodes).filter(|n| home::is(std::path::Path::new(n))).collect();
-    let layouts = drives.iter().flat_map(stores_on).collect();
-    Found { catalog: if catalog { catalog_now() } else { None }, drives, running, home, layouts, esp }
+    Found { drives, running, home, esp, ..Found::default() }
 }
 
 /// The nodes of drive `d` and of its partitions.
@@ -1096,10 +1113,10 @@ fn running(drives: &[Drive], dir_on: impl Fn(&str) -> bool, esp: Option<&str>) -
 fn catalog_now() -> Option<Result<Vec<u8>, String>> {
     use std::fs;
     net()?;
-    let to = std::path::Path::new(crate::scratch::STORES).with_extension("catalog");
-    let got = crate::network::download(catalog::URL, &to, JSON_MAX, &[])
-        .and_then(|_| fs::read(&to).map_err(|e| e.to_string()));
-    let _ = fs::remove_file(&to);
+    let to = std::path::Path::new(crate::scratch::CATALOG);
+    let got =
+        crate::network::download(catalog::URL, to, JSON_MAX, &[]).and_then(|_| fs::read(to).map_err(|e| e.to_string()));
+    let _ = fs::remove_file(to);
     Some(got)
 }
 

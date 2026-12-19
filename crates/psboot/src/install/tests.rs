@@ -496,9 +496,9 @@ fn a_stored_image_cancelled_and_failed() {
     assert!(seen.contains("Image [0]: bazzite | stable, stored on sdb\n"), "{seen}");
     assert!(seen.contains("confirm Stop the install?"), "{seen}");
     assert!(
-        seen.ends_with(
+        seen.contains(
             "show The install failed: ps5-install: partitioning\nps5-install: cancelled\nthe installer ended: exit status: \
-             1\n\nThe whole log: /tmp/psboot-install.log (c, then cat /tmp/psboot-install.log)"
+             1\n\nThe whole log: /tmp/psboot-install.log"
         ),
         "{seen}"
     );
@@ -741,10 +741,9 @@ mod try_linux {
 
 #[test]
 fn locked_down_none_of_it() {
-    assert!(offered(Place::Advanced, true, true));
-    assert!(!offered(Place::Advanced, true, false));
-    assert!(!offered(Place::Advanced, false, true));
-    assert!(!offered(Place::Entries, true, true));
+    assert!(offered(Place::Advanced, true));
+    assert!(!offered(Place::Advanced, false));
+    assert!(!offered(Place::Entries, true));
     #[cfg(feature = "live")]
     {
         assert!(crate::live::offered(Place::Advanced, true, true));
@@ -1283,4 +1282,14 @@ fn the_drive_psboot_was_loaded_from_and_its_directorys_are_kept() {
     let dir_on = |d: &str| d == "sda";
     assert_eq!(running(&drives, dir_on, Some("/dev/nvme0n1p1")), ["nvme0n1", "sda"]);
     assert_eq!(running(&drives, dir_on, None), ["sda"]);
+}
+
+#[test]
+fn no_command_line_hint_without_one() {
+    let last = ["x".to_string()];
+    assert_eq!(failed(Doing::Install, &last, false), "x\n\nThe whole log: /tmp/psboot-install.log");
+    assert_eq!(
+        failed(Doing::Remove, &last, false),
+        "x\n\nThe whole log: the kernel's, its lines that start \"removal: \""
+    );
 }
