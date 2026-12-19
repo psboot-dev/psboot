@@ -31,6 +31,8 @@ says so of these:
   Linux finds connected, not the firmware's EDID; psboot's own UKI's `.dtbauto` is chosen by the DeviceTree alone
 - an entry's `$name`s, which GRUB fills in and systemd-boot keeps as they are (Fedora's `$tuned_initrd`), are
   filled in from the `grub2/grubenv` of its file system, as GRUB does: one it does not set is empty
+- `loader/random-seed` is made on a boot partition with a `loader` directory and no seed, which systemd-boot leaves
+  to `bootctl`, so that every boot after the first has a seed
 
 ## Files
 
