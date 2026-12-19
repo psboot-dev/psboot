@@ -90,7 +90,8 @@ fn pick(fw: &Firmware, own: bool, builtin: bool) -> Option<Pick> {
 }
 
 /// The command line, and what follows the initrd, for the booted system to save the variables: the root's own
-/// init (in its directory, `rel` on `root`) as init=, else [`saver`].
+/// init (in its directory, `rel` on `root`) as init=, else [`saver`]. Its unit runs only in an initrd with
+/// systemd: under another (Debian's initramfs-tools, Alpine's mkinitfs) the variables are not saved.
 fn with_saver(root: &Path, dev: &Path, rel: &str, initrd: &Path, cmdline: &str) -> (String, Vec<u8>) {
     let path = format!("/{rel}");
     if root.join(rel).join("init").is_file() {
