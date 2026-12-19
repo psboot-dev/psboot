@@ -26,8 +26,6 @@ const CERTS: &str = "/etc/psboot/certs";
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// The most of the answer that says a server's time that is read.
 const HEAD_MAX: usize = 64 << 10;
-/// The whole download's: a server that sends a byte now and then does not hold the boot menu forever.
-const DEADLINE: Duration = Duration::from_secs(1800);
 
 struct Https;
 
@@ -92,7 +90,8 @@ impl http1::Scheme for Tls {
 /// The body of `url` into `out`, `max` bytes at most, asked with `headers` (only of the same host and port);
 /// follows redirects, to https only.
 fn fetch(url: &str, out: &OwnedFd, max: u64, headers: &[String]) -> Result<u64, GetError> {
-    let mut tls = Tls { end: now() + DEADLINE };
+    // The whole download's limit: a server that sends a byte now and then does not hold the boot menu forever.
+    let mut tls = Tls { end: now() + psboot_net::FILE_WAIT };
     http1::get(&mut tls, url, headers, max, &mut |b| write_all(out, b)).map_err(|e| match e {
         Error::Scheme(e) => e.into(),
         Error::Status { code, authenticate } => GetError::Status(Status { code, authenticate }),
@@ -105,6 +104,8 @@ fn fetch(url: &str, out: &OwnedFd, max: u64, headers: &[String]) -> Result<u64, 
 
 /// The time a server said, seconds since 1970, and the monotonic clock's seconds then; 0: none asked yet.
 static SAID: AtomicU64 = AtomicU64::new(0);
+/// [`SAID`] once a server was asked and said no time after the build's: it is not asked again.
+const SAID_NOTHING: u64 = 1;
 static SAID_AT: AtomicU64 = AtomicU64::new(0);
 
 fn built() -> u64 {
@@ -142,13 +143,14 @@ fn ask_time(host: &str, port: u16, end: Duration) -> Result<(), String> {
     if clock() >= built() || SAID.load(Ordering::Relaxed) != 0 {
         return Ok(());
     }
-    // A host that cannot be reached is not tried twice.
+    // A host that cannot be reached fails the download here.
     let mut c = Conn::connect(host, port, end, true)?;
     let authority = if port == 443 { host.to_string() } else { format!("{host}:{port}") };
     let unset = "https: the clock is not set";
     let date = match c.date(&authority) {
         Ok(d) => d,
         Err(e) => {
+            SAID.store(SAID_NOTHING, Ordering::Relaxed);
             host::log(&format!("{unset}, and {host}'s time: {e}"));
             return Ok(());
         }
@@ -159,13 +161,28 @@ fn ask_time(host: &str, port: u16, end: Duration) -> Result<(), String> {
             SAID.store(t, Ordering::Relaxed);
             host::log(&format!("{unset}: certificates are checked as of {date}, as {host} says"));
         }
-        _ => host::log(&format!("{unset}, and {host}'s time, {date:?}, is none after this plugin's build")),
+        _ => {
+            SAID.store(SAID_NOTHING, Ordering::Relaxed);
+            host::log(&format!("{unset}, and {host}'s time, {date:?}, is none after this plugin's build"));
+        }
     }
     Ok(())
 }
 
+/// The two configurations of [`config`], made at their first use.
+static CONFIGS: host::Lock<[Option<Arc<rustls::ClientConfig>>; 2]> = host::Lock::new([None, None]);
+
 /// The roots and the checks of a connection: with `not_yet_valid`, the one that asks a server its time.
 fn config(not_yet_valid: bool) -> Result<Arc<rustls::ClientConfig>, String> {
+    if let Some(c) = CONFIGS.with(|c| c[not_yet_valid as usize].clone()) {
+        return Ok(c);
+    }
+    let c = make_config(not_yet_valid)?;
+    CONFIGS.with(|cs| cs[not_yet_valid as usize] = Some(c.clone()));
+    Ok(c)
+}
+
+fn make_config(not_yet_valid: bool) -> Result<Arc<rustls::ClientConfig>, String> {
     let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     for pem in certs() {
         for c in CertificateDer::pem_slice_iter(&pem).flatten() {
@@ -441,6 +458,7 @@ mod tests {
         assert_eq!(time(2000, 1000, 0, 5), 2000);
         assert_eq!(time(76, 1000, 0, 5), 1000);
         assert_eq!(time(76, 1000, 3000, 5), 3005);
+        assert_eq!(time(76, 1000, SAID_NOTHING, 5), 1000);
         assert_eq!(time(4000, 1000, 3000, 5), 4000);
         assert!(built() > 1_700_000_000 && clock() >= built());
     }
