@@ -1,5 +1,6 @@
 //! SELinux file labels from a policy's own file_contexts, found as libselinux's file backend (label_file.c) finds
-//! them: what setfiles, restorecon or bootc set on a tree.
+//! them: what setfiles, restorecon or bootc set on a tree. It follows libselinux's label_file.c and label_file.h as
+//! they are at SELinuxProject/selinux commit 2b5dfa48333d24ee89e96000708d278f611ae8eb.
 #![cfg_attr(not(test), no_std)]
 extern crate alloc;
 use alloc::collections::BTreeMap;
@@ -194,6 +195,40 @@ fn meta(re: &[u8]) -> bool {
     false
 }
 
+/// Whether every match of the expression `re` starts with its leading path components, so that it may be filed under
+/// them: not with an alternation outside any group (`/a/b|/c/d`), nor with a construct that could hide one or a
+/// quantifier from this scan (`\Q`, `\c`, a POSIX class, a comment, an option or a verb). As libselinux's insert_spec.
+fn descends(re: &[u8]) -> bool {
+    let (mut groups, mut class, mut i) = (0u32, false, 0);
+    while i < re.len() {
+        let next = |k: usize| re.get(i + k).copied().unwrap_or(0);
+        match re[i] {
+            b'\\' => match next(1) {
+                b'Q' | b'E' | b'c' | 0 => return false,
+                _ => i += 1,
+            },
+            b'[' => {
+                if class || next(1) == b']' || (next(1) == b'^' && next(2) == b']') {
+                    return false;
+                }
+                class = true;
+            }
+            b']' => class = false,
+            b'(' if !class => {
+                if next(1) == b'*' || (next(1) == b'?' && next(2) != b':') {
+                    return false;
+                }
+                groups += 1;
+            }
+            b')' if !class => groups = groups.saturating_sub(1),
+            b'|' if !class && groups == 0 => return false,
+            _ => {}
+        }
+        i += 1;
+    }
+    true
+}
+
 /// `re` as a plain path, when it holds no regular expression character.
 fn literal(re: &[u8]) -> Option<Vec<u8>> {
     if meta(re) {
@@ -287,9 +322,14 @@ impl Labels {
                 if self.programs > PROGRAMS {
                     return Err(format!("its expressions take more than {} MiB", PROGRAMS >> 20));
                 }
-                let mut p = re.as_bytes();
-                while depth < DEPTH && !p.is_empty() {
+                let (mut p, descend) = (re.as_bytes(), descends(re.as_bytes()));
+                // A leading group or anchor is no path component.
+                while descend && depth < DEPTH && p.first() == Some(&b'/') {
                     let Some(q) = p[1..].iter().position(|&c| c == b'/') else { break };
+                    // The slash that ends the component may be optional.
+                    if matches!(p.get(q + 2), Some(b'?' | b'*' | b'{')) {
+                        break;
+                    }
                     if q > 0 {
                         let Some(stem) = literal(&p[1..1 + q]) else { break };
                         node = node.child(stem);
@@ -508,6 +548,31 @@ mod tests {
         assert!(wanted("etc/selinux/config") && wanted("etc/selinux/targeted/contexts/files/file_contexts.local"));
         assert!(!wanted("etc/selinux/targeted/contexts/files/file_contexts.bin"));
         assert!(!wanted("etc/selinux/a/b/contexts/files/file_contexts"));
+    }
+
+    /// Expressions whose matches need not start with their leading components are tried for every path, as libselinux
+    /// files them: an alternation outside a group, an optional slash, a leading group, a POSIX class. A later line
+    /// filed under /c does not hide them.
+    #[test]
+    fn filed_as_libselinux() {
+        let fc = "/a/b|/c/d u:r:alt_t:s0\n/usr/?x u:r:opt_t:s0\n(/z)?/y/w u:r:group_t:s0\n/q/[[:alpha:]]/r u:r:class_t:s0\n\
+                  /c/e.* u:r:e_t:s0\n";
+        let l = Labels::new([Some(fc), None, None], "", "").unwrap();
+        for (path, want) in [
+            ("/c/d", "alt_t"),
+            ("/a/b", "alt_t"),
+            ("/usrx", "opt_t"),
+            ("/usr/x", "opt_t"),
+            ("/z/y/w", "group_t"),
+            ("/y/w", "group_t"),
+            ("/q/x/r", "class_t"),
+            ("/c/ex", "e_t"),
+        ] {
+            assert_eq!(t(&l, path, Kind::Reg).as_deref(), Some(want), "{path}");
+        }
+        assert!(!descends(b"/a/b|/c/d") && !descends(b"/a\\Qx|y\\E/b") && !descends(b"/a/[[:alpha:]]/b"));
+        assert!(!descends(b"/a/(?i)b") && !descends(b"/a/[]x]/b") && !descends(b"/a/(*UTF)b"));
+        assert!(descends(b"/a/(b|c)/d") && descends(b"/a/[|]/b") && descends(b"/a/\\|/b") && descends(b"/a/(?:b|c)"));
     }
 
     /// Lines whose expressions take more memory together than a policy is given: refused at the line that is one
