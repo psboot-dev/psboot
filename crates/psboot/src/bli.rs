@@ -19,6 +19,8 @@ const DISABLED: u64 = u64::MAX - 1;
 const SAVED: &str = "@saved";
 
 const CONF_MAX: u64 = 64 << 10;
+/// loader.conf's keys for the items it may take away, in the order of `Conf::auto`.
+const AUTO: [&str; 4] = ["auto-entries", "auto-firmware", "auto-reboot", "auto-poweroff"];
 /// An authenticated variable: a key list, signed.
 const AUTH_MAX: u64 = 1 << 20;
 
@@ -46,7 +48,7 @@ struct Conf {
     /// `editor`: false takes the editor and the command line away.
     editor: bool,
     enroll: Enroll,
-    /// auto-entries, auto-firmware, auto-reboot and auto-poweroff, where it says: psboot shows them all.
+    /// [`AUTO`]'s, where it says: psboot shows them all.
     auto: [Option<bool>; 4],
     on_error: OnError,
     beep: bool,
@@ -235,7 +237,7 @@ fn asked() -> &'static Asked {
 /// variables. `dev` is the root the menu starts on.
 pub fn read(dev: Option<&Path>) {
     read_conf(dev);
-    // systemd-boot's level from the machine, then loader.conf's.
+    // loader.conf's level, else the machine's (SMBIOS).
     let machine = || psboot_core::extras::smbios_loglevel().and_then(|l| psboot_core::level(&l));
     if let Some(l) = CONF.get().and_then(|c| c.level).or_else(machine) {
         psboot_core::set_level(l);
@@ -310,9 +312,9 @@ fn conf(text: &str) -> Conf {
             Some(("editor", v)) => c.editor = psboot_core::boolean(v).unwrap_or(c.editor),
             Some(("beep", v)) => c.beep = psboot_core::boolean(v).unwrap_or(c.beep),
             Some(("log-level", v)) => c.level = psboot_core::level(v).or(c.level),
-            Some((k @ ("auto-entries" | "auto-firmware" | "auto-reboot" | "auto-poweroff"), v)) => {
-                let n = ["auto-entries", "auto-firmware", "auto-reboot", "auto-poweroff"].iter().position(|a| *a == k);
-                c.auto[n.unwrap_or_default()] = psboot_core::boolean(v).or(c.auto[n.unwrap_or_default()]);
+            Some((k, v)) if AUTO.contains(&k) => {
+                let n = AUTO.iter().position(|a| *a == k).unwrap_or_default();
+                c.auto[n] = psboot_core::boolean(v).or(c.auto[n]);
             }
             Some(("reboot-on-error", v)) => {
                 c.on_error = match (v, psboot_core::boolean(v)) {
@@ -326,8 +328,9 @@ fn conf(text: &str) -> Conf {
                 c.enroll.mode = match v {
                     "off" => Mode::Off,
                     "manual" => Mode::Manual,
+                    "if-safe" => Mode::IfSafe,
                     "force" => Mode::Force,
-                    _ => Mode::IfSafe,
+                    _ => c.enroll.mode,
                 }
             }
             Some(("secure-boot-enroll-action", v)) => c.enroll.shut_down = v == "shutdown",
@@ -413,7 +416,8 @@ pub(crate) fn loader_info() -> bool {
 
 /// The entry booted: LoaderEntryLastBooted when the default is `@saved`; and, as the boot loader, the entries
 /// of its root, the `items` with systemd-boot's ids after them, and that one. systemd-boot sets these two for
-/// one boot; from Linux only a variable that stays can be made, which psboot-stub removes at the next boot.
+/// one boot; from Linux only a variable that stays can be made. It is written only when its value changes, and
+/// psboot-stub removes it only when another loader starts it, which then sets its own.
 pub fn report(list: &[(PathBuf, Entry)], items: &[String], booted: &(PathBuf, Entry)) {
     let id = bls::loader_id(&booted.0, &booted.1);
     let mut vars = vec![];
@@ -728,6 +732,9 @@ mod tests {
         assert_eq!((c.enroll.mode, c.enroll.shut_down, c.enroll.wait), (Mode::Force, true, None));
         let c = conf("secure-boot-enroll-timeout-sec 5\n");
         assert_eq!((c.enroll.mode, c.enroll.shut_down, c.enroll.wait), (Mode::IfSafe, false, Some(5)));
+        // A word it does not know keeps what an earlier line said, as systemd-boot does.
+        assert_eq!(conf("secure-boot-enroll off\nsecure-boot-enroll of\n").enroll.mode, Mode::Off);
+        assert_eq!(conf("secure-boot-enroll off\nsecure-boot-enroll if-safe\n").enroll.mode, Mode::IfSafe);
         assert_eq!(
             [timeout("menu-force"), timeout("menu-hidden"), timeout("menu-disabled"), timeout("5"), timeout("x")],
             [Some(FOREVER), Some(0), Some(DISABLED), Some(5), None]
