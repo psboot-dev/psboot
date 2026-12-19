@@ -39,6 +39,10 @@ pub(crate) fn policy() -> Policy {
 /// psboot's kernel's own, quiet for its logo (psboot-build's UKI has them): the entry's say how quiet its boot is.
 const NOT_PASSED: [&str; 2] = ["quiet", "loglevel"];
 
+/// The kernel's words with a value about psboot's own start (its root, init, initrd, image): no entry takes them.
+const ROOT_AND_INIT: [&str; 9] =
+    ["root", "rootflags", "rootfstype", "rootwait", "rootdelay", "init", "rdinit", "initrd", "BOOT_IMAGE"];
+
 /// What psboot-stub adds for psboot's kernel on an arm64 spin-table machine. A stub that does not name it in
 /// StubOptionsAdded (psboot-stub 0.1.0) adds it at the end of the line, so psboot drops each such word there.
 const ONE_CPU: &str = "nr_cpus=1";
@@ -101,13 +105,11 @@ pub(crate) fn opts() -> Opts {
             (Some("entry"), Some(v)) => o.entry = Some(v.into()),
             (Some("menu"), Some(v)) => o.menu = v.parse().ok().or(o.menu),
             (Some("wait"), Some(v)) => o.wait = v.parse().ok(),
-            (Some("shell"), None) => o.shell = allowed.shell,
+            (Some("shell"), None | Some("1")) => o.shell = allowed.shell,
             (Some(_), _) => {}
             // "--" would hand the rest to systemd.
             (None, None) if ["--", "rw", "ro", "rootwait"].contains(&k) => {}
-            (None, Some(_))
-                if ["root", "rootflags", "rootfstype", "init", "rdinit", "initrd", "BOOT_IMAGE"].contains(&k)
-                    || (one_cpu && arg == ONE_CPU) => {}
+            (None, Some(_)) if ROOT_AND_INIT.contains(&k) || (one_cpu && arg == ONE_CPU) => {}
             // After "--" the system's, whatever a plugin says.
             (None, _)
                 if !dashes && (NOT_PASSED.contains(&k) || plugins().iter().any(|p| p.not_passed().contains(&k))) => {}
