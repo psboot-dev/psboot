@@ -36,6 +36,8 @@ pub struct Stub {
     uki: Option<measure::Uki>,
     /// A signed UKI's own command line, locked down: psboot adds nothing to it, as systemd-stub.
     pub sealed: bool,
+    /// The kernel of a UKI checked whole, locked down: the only one kexec loads without checking it again.
+    pub signed: Option<PathBuf>,
     /// The entry's own DeviceTree for its kernel.
     pub tree: Option<Vec<u8>>,
 }
@@ -53,7 +55,7 @@ impl Stub {
             smbios: None,
             more: vec![],
         });
-        Stub { steps: if uki.is_some() { UKI } else { ENTRY }, uki, sealed: false, tree: None }
+        Stub { steps: if uki.is_some() { UKI } else { ENTRY }, uki, sealed: false, signed: None, tree: None }
     }
 
     /// A UKI a plugin handed over (its file, the copy [`measure::staged`] made of it), with initrds of its own
@@ -61,7 +63,7 @@ impl Stub {
     #[cfg_attr(not(feature = "plugins"), allow(dead_code))]
     pub fn plugin(path: PathBuf, image: PathBuf, more: Vec<PathBuf>) -> Stub {
         let u = measure::Uki { more, ..Stub::entry(Some((path, image, 0))).uki.unwrap() };
-        Stub { steps: PLUGIN_UKI, uki: Some(u), sealed: false, tree: None }
+        Stub { steps: PLUGIN_UKI, uki: Some(u), sealed: false, signed: None, tree: None }
     }
 
     /// It boots a UKI, which locked down was checked whole.
@@ -72,7 +74,7 @@ impl Stub {
     /// A kernel typed or handed over by a plugin.
     #[cfg_attr(not(any(feature = "commands", feature = "plugins", feature = "live")), allow(dead_code))]
     pub fn other() -> Stub {
-        Stub { steps: OTHER, uki: None, sealed: false, tree: None }
+        Stub { steps: OTHER, uki: None, sealed: false, signed: None, tree: None }
     }
 
     /// The entry's files are read: its initrd and options, as the steps change them.

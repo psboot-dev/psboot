@@ -159,7 +159,9 @@ fn chosen(o: &Opts, roots: &[Root], args: &[String], c: menu::Chosen) -> Result<
                 uki.as_deref().map(|u| measure::staged(u, "uki.efi").map_err(|err| format!("{}: {err}", u.display())));
             let image = image.transpose()?;
             let read = &bls::Entry { file: image.clone().or_else(|| e.file.clone()), ..e.clone() };
-            let (kernel, initrd, own) = match uki.as_deref().zip(image.as_deref()).filter(|_| policy().locked) {
+            let checks = uki.as_deref().zip(image.as_deref()).filter(|_| policy().locked);
+            let whole = checks.is_some();
+            let (kernel, initrd, own) = match checks {
                 Some((u, i)) => signed(u, i, e.profile),
                 None => {
                     bls::mounted().boot_files(conf, read, Path::new(psboot_core::SCRATCH)).map(|(k, i)| (k, i, None))
@@ -167,6 +169,7 @@ fn chosen(o: &Opts, roots: &[Root], args: &[String], c: menu::Chosen) -> Result<
             }?;
             let mut stub = Stub::entry(uki.zip(image).map(|(u, i)| (u, i, e.profile)));
             stub.sealed = own.is_some();
+            stub.signed = whole.then(|| kernel.clone());
             stub.tree = devicetree(read)?;
             let (initrd, own) = stub.files(initrd, own.unwrap_or_else(|| bls::options(e)));
             let (options, extra) = if stub.sealed { (own, vec![]) } else { arguments(o, args, &dev, own) };
@@ -259,7 +262,7 @@ pub(crate) fn exec_boot(b: &Boot, kernel: &Path, initrd: &Path, cmdline: &str) -
     let staged =
         |f: &Path, name| measure::staged(f, name).unwrap_or_else(|e| failed_boot(format!("{}: {e}", f.display())));
     let (loaded, initrd) = (staged(kernel, "staged-kernel"), staged(initrd, "staged-initrd"));
-    let loaded = checked(b, loaded);
+    let loaded = checked(b, kernel, loaded);
     let measured = || b.stub.loaded(&loaded, &initrd, cmdline);
     let before = || {
         late_key_menu();
@@ -295,9 +298,10 @@ pub(crate) fn exec_boot(b: &Boot, kernel: &Path, initrd: &Path, cmdline: &str) -
 }
 
 /// `kernel` as kexec is to load it. Under Secure Boot a kernel that could not be locked down checks no signature,
-/// so psboot checks it as the firmware would, and kexec loads the copy checked; a UKI was checked whole already.
-fn checked(b: &Boot, kernel: PathBuf) -> PathBuf {
-    if !policy().locked || b.stub.is_uki() || kexec::kernel_locked_down() {
+/// so psboot checks it as the firmware would, and kexec loads the copy checked. `given`, before it was staged, is
+/// not checked again when it is the kernel of a UKI checked whole.
+fn checked(b: &Boot, given: &Path, kernel: PathBuf) -> PathBuf {
+    if !policy().locked || b.stub.signed.as_deref() == Some(given) || kexec::kernel_locked_down() {
         return kernel;
     }
     let refused = |e: String| -> ! { failed_boot(format!("Secure Boot refused {}: {e}", kernel.display())) };

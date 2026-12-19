@@ -1,11 +1,11 @@
 //! Another kernel (README): an entry whose image's kernel is not one the machine runs boots the kernel bundle in
 //! its root's /var ([`psboot_core::kernel_bundle`]) instead, with the entry's own initramfs and the bundle's
 //! archive after it.
-use crate::{Boot, MNT, Plugin, bls, disk, log};
+use crate::{Boot, MNT, Plugin, bls, disk, log, policy};
 use psboot_core::kernel_bundle::{self as bundle, configs, native, words};
 use std::ffi::CStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Where the root is mounted when the entries came from another file system (a /boot partition, an ESP).
 const ROOT: &str = "/run/psboot-kernel-root";
@@ -146,32 +146,49 @@ impl Plugin for Kernel {
     }
 
     fn prepare(&self, b: &mut Boot) {
-        let mode = Mode::of(&b.options);
-        if mode == Mode::Entry {
-            return;
-        }
-        let found = Found::of(b);
-        let swap = |f: &Found| mode == Mode::Bundle || f.native == Some(false);
-        let staged = found.as_ref().filter(|f| swap(f)).map(|f| (stage(&f.bundle, &b.initrd), f.bundle.args.clone()));
-        if found.as_ref().is_none_or(|f| f.root.starts_with(ROOT)) {
-            // Mounted there or not: a root without a bundle is not left mounted either.
-            disk::umount(ROOT_C);
-        }
-        match staged {
-            None => {}
-            Some((Ok((kernel, initrd)), args)) => {
-                log!("{}: booting the kernel in its /var/{}", b.title, bundle::DIR);
-                (b.kernel, b.initrd) = (kernel, initrd);
+        swap(b, policy().locked, Found::of);
+    }
+}
+
+/// `b`'s kernel, initrd and arguments as the bundle has them when it is to boot. Locked down, a UKI was checked
+/// whole and its files are not replaced by unsigned ones from /var.
+fn swap(b: &mut Boot, locked: bool, find: impl Fn(&Boot) -> Option<Found>) {
+    let mode = Mode::of(&b.options);
+    if mode == Mode::Entry {
+        return;
+    }
+    if locked && b.stub.is_uki() {
+        log!("{}: a UKI under Secure Boot boots its own kernel, not a kernel bundle", b.title);
+        return;
+    }
+    let found = find(b);
+    let wanted = |f: &Found| mode == Mode::Bundle || f.native == Some(false);
+    let staged = found.as_ref().filter(|f| wanted(f)).map(|f| (stage(&f.bundle, &b.initrd), f.bundle.args.clone()));
+    if found.as_ref().is_none_or(|f| f.root.starts_with(ROOT)) {
+        // Mounted there or not: a root without a bundle is not left mounted either.
+        disk::umount(ROOT_C);
+    }
+    match staged {
+        None => {}
+        Some((Ok((kernel, initrd)), args)) => {
+            log!("{}: booting the kernel in its /var/{}", b.title, bundle::DIR);
+            (b.kernel, b.initrd) = (kernel, initrd);
+            if !b.stub.sealed {
                 add_args(&mut b.options, &mut b.extra, &args);
             }
-            Some((Err(e), _)) => log!("the kernel bundle not staged ({e}): booting the entry's"),
         }
+        Some((Err(e), _)) => log!("the kernel bundle not staged ({e}): booting the entry's"),
     }
 }
 
 /// The bundle's kernel and the entry's `initrd` with the archive and the ESP's files after it, in psboot's scratch
 /// directory: the root they are on is unmounted before the kexec.
 fn stage(bundle: &Bundle, initrd: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let size = |p: &Path| fs::metadata(p).map_or(0, |m| m.len());
+    let total = size(&bundle.kernel) + size(&bundle.archive) + size(initrd);
+    if total > psboot_core::room() {
+        return Err(format!("{} MiB, more than the memory free for it", total >> 20));
+    }
     let scratch = Path::new(psboot_core::SCRATCH);
     let (kernel, out) = (scratch.join("bundle-vmlinuz"), scratch.join("bundle-initrd.img"));
     fs::create_dir_all(scratch).map_err(|e| at(scratch, e))?;
@@ -200,7 +217,11 @@ fn esp_files(names: &[String], scratch: &Path) -> Vec<PathBuf> {
     }
     let mut copied = vec![];
     for (i, name) in names.iter().enumerate() {
-        let from = Path::new(ESP).join(name.trim_start_matches('/'));
+        let Some(rel) = on_esp(name) else {
+            log!("{name}: not a file on the ESP; left out");
+            continue;
+        };
+        let from = Path::new(ESP).join(rel);
         let to = scratch.join(format!("bundle-esp-{i}"));
         match fs::copy(&from, &to) {
             Ok(_) => copied.push(to),
@@ -209,6 +230,12 @@ fn esp_files(names: &[String], scratch: &Path) -> Vec<PathBuf> {
     }
     disk::umount(ESP_C);
     copied
+}
+
+/// `name` as a path under the ESP: one of normal components only, so that it cannot leave the ESP.
+fn on_esp(name: &str) -> Option<&Path> {
+    let p = Path::new(name.trim_start_matches('/'));
+    (p.components().next().is_some() && p.components().all(|c| matches!(c, Component::Normal(_)))).then_some(p)
 }
 
 fn at(p: &Path, e: std::io::Error) -> String {
@@ -263,5 +290,34 @@ mod tests {
         let b = Bundle::at(&t).unwrap();
         assert_eq!((b.args, b.native, b.esp), (o("x=1"), o("CONFIG_DRM_ASAHI"), o("vendorfw/firmware.cpio")));
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn only_names_on_the_esp() {
+        assert_eq!(on_esp("/vendorfw/firmware.cpio"), Some(Path::new("vendorfw/firmware.cpio")));
+        assert_eq!(on_esp("../x"), None);
+        assert_eq!(on_esp("/a/../../x"), None);
+        assert_eq!(on_esp("/"), None);
+    }
+
+    #[test]
+    fn a_uki_under_secure_boot_keeps_its_kernel() {
+        let uki = PathBuf::from("/mnt/EFI/Linux/a.efi");
+        let mut b = Boot {
+            dev: "/dev/sda2".into(),
+            spec: String::new(),
+            id: String::new(),
+            title: "a".into(),
+            kernel: "/run/psboot/vmlinuz-6.1".into(),
+            initrd: "/run/psboot/initrd".into(),
+            options: o("root=/dev/psboot-test-none psboot.kernel=bundle"),
+            extra: vec![],
+            file: uki.clone(),
+            trusted: true,
+            stub: crate::stub::Stub::entry(Some((uki.clone(), uki, 0))),
+        };
+        swap(&mut b, true, |_| panic!("a bundle looked for"));
+        assert_eq!((b.kernel, b.initrd), ("/run/psboot/vmlinuz-6.1".into(), "/run/psboot/initrd".into()));
+        assert_eq!(b.options, o("root=/dev/psboot-test-none psboot.kernel=bundle"));
     }
 }
