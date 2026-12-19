@@ -130,7 +130,7 @@ fn submenu(place: Place) -> Pick {
         ..Default::default()
     }) {
         ui::Choice::Boot(i) => found.get(i).map_or(Pick::Again, |f| Pick::Item(f.plugin, place, f.n)),
-        ui::Choice::Shell => shell(),
+        ui::Choice::Shell(_) => shell(),
         _ => Pick::Again,
     }
 }
@@ -164,7 +164,7 @@ fn advanced(roots: &[Root]) -> Pick {
             }
             (None, None) => Pick::Again,
         },
-        ui::Choice::Shell => shell(),
+        ui::Choice::Shell(_) => shell(),
         _ => Pick::Again,
     }
 }
@@ -338,14 +338,15 @@ fn opened(p: &dyn Plugin, m: &Submenu, roots: &[Root], secs: Option<u64>) -> Pic
             (None, None) => Pick::Again,
         },
         ui::Choice::Edit(i) => at.get(i).map_or(Pick::Again, |a| Pick::Edit(a.clone())),
-        ui::Choice::Shell => shell(),
+        ui::Choice::Shell(_) => shell(),
         _ => Pick::Again,
     }
 }
 
 /// The boot menu, starting on the first of `wants` there is, an entry of root `dev` or an item after the
-/// entries, else on that root's first.
-fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Option<ui::Hot>) -> Pick {
+/// entries, else on that root's first. With what it picks, the place in it of what was picked, to start on when it
+/// shows again.
+fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Option<ui::Hot>) -> (Pick, Option<usize>) {
     let menus = submenus();
     let behind = |x: &Root| menus.iter().find(|(p, _)| p.behind(x));
     let own = || roots.iter().filter(|x| behind(x).is_none());
@@ -357,7 +358,7 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
     let there = roots.iter().filter(|x| Some(x.dev.as_path()) == dev).find_map(behind);
     let up = menus.iter().find(|(_, m)| r.menu == Some(m.id));
     if let Some((p, m)) = up.or(there.filter(|_| r.secs.is_some() && r.picked.is_none())) {
-        return opened(*p, m, roots, r.secs);
+        return (opened(*p, m, roots, r.secs), None);
     }
     let advanced = !menus.is_empty() || !items(Place::Advanced).is_empty() || themes::offered();
     let default = match (there.is_some(), dev) {
@@ -386,8 +387,8 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
     // As in systemd-boot, the one an entry's own key held for the hidden menu stands for boots; else the menu shows.
     if let Some(i) = held.and_then(|h| shortcut(h, default, &at, &kinds[..entries + more.len()])) {
         match (at.get(i), more.get(i.wrapping_sub(entries))) {
-            (Some(a), _) => return picked(Some(a)),
-            (None, Some(m)) => return Pick::Item(m.plugin, Place::Entries, m.n),
+            (Some(a), _) => return (picked(Some(a)), Some(i)),
+            (None, Some(m)) => return (Pick::Item(m.plugin, Place::Entries, m.n), Some(i)),
             _ => {}
         }
     }
@@ -404,7 +405,16 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
         hot: &hot,
         ..Default::default()
     });
-    in_menu(choice, roots, &at, &more, &corner.into_inner(), late.into_inner())
+    let last = match choice {
+        ui::Choice::Boot(i)
+        | ui::Choice::Waited(i)
+        | ui::Choice::Edit(i)
+        | ui::Choice::Hot(_, i)
+        | ui::Choice::Shell(i) => Some(i),
+        ui::Choice::Tool(k) => Some(shown.len() + k),
+        ui::Choice::News(..) | ui::Choice::Back => None,
+    };
+    (in_menu(choice, roots, &at, &more, &corner.into_inner(), late.into_inner()), last)
 }
 
 /// The item the menu starts on for root `dev`, whose entries come after `before` others: the first of `wants`
@@ -453,7 +463,7 @@ fn in_menu(choice: ui::Choice, roots: &[Root], at: &[At], more: &[Found], corner
             }
         },
         ui::Choice::Edit(i) => at.get(i).map_or(Pick::Again, |a| Pick::Edit(a.clone())),
-        ui::Choice::Shell => shell(),
+        ui::Choice::Shell(_) => shell(),
         ui::Choice::Back => Pick::Again,
     }
 }
@@ -490,7 +500,8 @@ pub(crate) fn choose(
     let mut touched = false;
     while screen.up() {
         roots.extend(plugins().iter().flat_map(|p| p.late()));
-        match menu(roots, dev, &want, std::mem::take(&mut resume), held.take()) {
+        let (pick, last) = menu(roots, dev, &want, std::mem::take(&mut resume), held.take());
+        match pick {
             Pick::More(more, r) => {
                 roots.extend(more);
                 touched |= r.touched;
@@ -540,6 +551,8 @@ pub(crate) fn choose(
             }
             Pick::Again => {}
         }
+        // Back in the menu, on what was picked in it.
+        resume.picked = resume.picked.or(last);
         touched = true;
         *o = crate::opts();
         bli::apply(o);

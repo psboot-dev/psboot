@@ -34,7 +34,8 @@ pub enum Choice {
     Waited(usize),
     /// One of the small icons in the corner.
     Tool(usize),
-    Shell,
+    /// The command line, with what was picked then.
+    Shell(usize),
     /// Esc, or a pad's button for it, when [`choose`] was asked to go back.
     Back,
     /// An entry's options, to change before it boots.
@@ -364,7 +365,7 @@ pub fn choose(menu: Menu) -> Choice {
                 Key::Last => sel = items.len().saturating_sub(1),
                 Key::Boot if sel < items.len() => picked = Some(pick(sel)),
                 Key::Boot => {}
-                Key::Shell if state & bind::COMMANDS != 0 => picked = Some(Choice::Shell),
+                Key::Shell if state & bind::COMMANDS != 0 => picked = Some(Choice::Shell(sel)),
                 Key::Shell => {}
                 Key::Back if back => picked = Some(Choice::Back),
                 Key::Back => {}
