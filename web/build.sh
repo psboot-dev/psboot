@@ -29,7 +29,7 @@ trap 'rm -rf "$W"' EXIT
 mkdir -p "$OUT/unkernel" "$OUT/samples" "$OUT/xterm" "$OUT/fzstd"
 cp "$HERE"/node_modules/@xterm/xterm/{lib/xterm.js,css/xterm.css} "$OUT/xterm/"
 cp "$HERE"/node_modules/fzstd/esm/index.mjs "$OUT/fzstd/"
-cp "$HERE"/{index.html,page.mjs,host.mjs,container.mjs} "$OUT/"
+cp "$HERE"/{index.html,page.mjs,host.mjs,container.mjs,bytes.mjs} "$OUT/"
 node -e 'process.stdout.write(JSON.stringify({ proxy: process.argv[1], source: process.argv[2] }) + "\n")' \
     "$REGISTRY_PROXY" "$SOURCE" > "$OUT/config.json"
 cp "$UNKERNEL"/dist/*.mjs "$UNKERNEL"/dist/*.wasm "$OUT/unkernel/"

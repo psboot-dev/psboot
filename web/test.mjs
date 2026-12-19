@@ -36,7 +36,7 @@ case "$(/bin/busybox cat /proc/cmdline)" in *test=again*) /bin/busybox reboot -f
 const root = join(w, "root");
 mkdirSync(join(root, "loader/entries"), { recursive: true });
 writeFileSync(join(root, "unkernel.wasm"), wasm);
-writeFileSync(join(root, "os.cpio"), cat(bundledBoot(kernel).initrd, cpio([`file test-init ${join(w, "test-init")} 755`])));
+writeFileSync(join(root, "os.cpio"), cat(bundledBoot(kernel).initrd, cpio([["file", "test-init", join(w, "test-init"), 0o755]])));
 writeFileSync(join(root, "vmlinuz"), "MZ not a kernel");
 // An arm64 kernel's header, gzipped, and its initramfs as dracut makes it: an early
 // cpio, zstd, then gzip.
@@ -44,8 +44,9 @@ const image = Buffer.alloc(64);
 image.write("ARM\x64", 0x38, "latin1");
 writeFileSync(join(root, "Image.gz"), gzipSync(image));
 writeFileSync(join(root, "os.zst"),
-  cat(cpio(["dir early 755"]), zstdCompressSync(readFileSync(join(root, "os.cpio"))), Buffer.alloc(4), gzipSync(cpio(["dir late 755", "dir var 755", "dir var/lib 755", "dir var/lib/dracut 755", "dir var/lib/dracut/hooks 755",
-    "dir var/lib/dracut/hooks/cmdline 755", `file var/lib/dracut/hooks/cmdline/90-parse-iscsiroot.sh ${join(w, "test-init")} 755`]))));
+  cat(cpio([["dir", "early", 0o755]]), zstdCompressSync(readFileSync(join(root, "os.cpio"))), Buffer.alloc(4), gzipSync(cpio([
+    ...["late", "var", "var/lib", "var/lib/dracut", "var/lib/dracut/hooks", "var/lib/dracut/hooks/cmdline"].map((d) => ["dir", d, 0o755]),
+    ["file", "var/lib/dracut/hooks/cmdline/90-parse-iscsiroot.sh", join(w, "test-init"), 0o755]]))));
 const entry = (id, linux, test, initrd = "os.cpio") =>
   writeFileSync(join(root, `loader/entries/${id}.conf`),
     `title ${id}\nlinux /${linux}\ninitrd /${initrd}\noptions console=hvc0 rdinit=/test-init root=LABEL=psboot-test test=${test}\n`);

@@ -2,8 +2,11 @@
 // first runtime that takes its kernel, and psboot again when that kernel restarts.
 import { decompress as unzstd } from "fzstd";
 import { bundledBoot, createKernel } from "unkernel";
+import { concat, latin1, pad4 } from "./bytes.mjs";
 
 export const PORT = 4910;
+// The exit code of a kernel that restarted.
+const RESTARTED = 2;
 
 /** `take(entry, host)`: a function of createKernel's options that boots the entry, or nothing. */
 export const runtimes = [
@@ -32,7 +35,7 @@ export const runtimes = [
     // start its init, or its shell when it has none.
     name: "unkernel, for an OS without a kernel",
     async take({ kernel, cmdline }, host) {
-      if (ascii(kernel, 0, ROOTFS.length) !== ROOTFS) return;
+      if (latin1(kernel, 0, ROOTFS.length) !== ROOTFS) return;
       const rd = concat(bundledBoot(host.kernel).initrd, ROOTFS_INIT);
       return (opts) => createKernel({ ...opts, kernel: host.kernel, initrd: rd, cmdline: `${cmdline} console=hvc0 rdinit=/rootfs-init` });
     },
@@ -59,12 +62,11 @@ for d in dev proc sys; do mkdir -p "/r/$d" && mount --move "/$d" "/r/$d"; done
 exec switch_root /r "$i"
 `)]]);
 
-const ascii = (b, at, n) => new TextDecoder("latin1").decode(b.subarray(at, at + n));
 // The arm64 Image header's magic, plain or gzipped (Image.gz, as Alpine and
 // Debian install it), or an EFI zboot image (an Image inside).
-const image = (b) => ascii(b, 0x38, 4) === "ARM\x64";
+const image = (b) => latin1(b, 0x38, 4) === "ARM\x64";
 const arm64 = async (b) =>
-  image(b) || (ascii(b, 0, 2) === "MZ" && ascii(b, 4, 4) === "zimg") || (b[0] === 0x1f && b[1] === 0x8b && image(await gunzipHead(b, 64)));
+  image(b) || (latin1(b, 0, 2) === "MZ" && latin1(b, 4, 4) === "zimg") || (b[0] === 0x1f && b[1] === 0x8b && image(await gunzipHead(b, 64)));
 
 async function gunzipHead(b, n) {
   const r = new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
@@ -96,11 +98,11 @@ export async function boot({ kernel, stage1, cmdline = "", opts = {}, osOpts = {
     attach(vm, "psboot");
     vm.vsock.listen(PORT, (conn) => take(conn, { kernel }).then((e) => (next = e)));
     const end = await vm.exited;
-    if (end.code !== 2 || !next) return end;
+    if (end.code !== RESTARTED || !next) return end;
     const os = await next.boot({ ...opts, ...osOpts, disks: [...(opts.disks ?? []), ...(await disksFor(next.cmdline))] });
     attach(os, next.name);
     const done = await os.exited;
-    if (done.code !== 2) return done;
+    if (done.code !== RESTARTED) return done;
   }
 }
 
@@ -142,10 +144,10 @@ export function flatten(b) {
   let at = 0;
   while (at < b.length) {
     if (b[at] === 0) at++;
-    else if (ascii(b, at, 5) === "07070") parts.push(b.subarray(at, (at = cpioEnd(b, at))));
+    else if (latin1(b, at, 5) === "07070") parts.push(b.subarray(at, (at = cpioEnd(b, at))));
     else if (b.subarray(at, at + 4).join() === "40,181,47,253") parts.push(unzstd(b.subarray(at, (at = zstdEnd(b, at)))));
     else if (b[at] === 0x1f && b[at + 1] === 0x8b) return concat(...parts, b.subarray(at));
-    else throw new Error(`an initramfs part this host cannot unpack (${ascii(b, at, 6)})`);
+    else throw new Error(`an initramfs part this host cannot unpack (${latin1(b, at, 6)})`);
   }
   return concat(...parts);
 }
@@ -153,13 +155,12 @@ export function flatten(b) {
 /** A newc cpio of `[name, mode, data]`, `mode` with the file's type (0o100644, 0o40755). */
 export function newc(entries) {
   const enc = new TextEncoder();
-  const pad = (n) => n + (-n & 3);
   const parts = [...entries, ["TRAILER!!!", 0]].map(([name, mode, data = new Uint8Array(0)], i) => {
     const n = enc.encode(`${name}\0`);
     const head = [i + 1, mode, 0, 0, 1, 0, data.length, 0, 0, 0, 0, n.length, 0];
     const h = enc.encode(`070701${head.map((x) => x.toString(16).padStart(8, "0")).join("")}`);
-    const at = pad(h.length + n.length);
-    const out = new Uint8Array(pad(at + data.length));
+    const at = pad4(h.length + n.length);
+    const out = new Uint8Array(pad4(at + data.length));
     out.set(h);
     out.set(n, h.length);
     out.set(data, at);
@@ -195,15 +196,14 @@ function zstdEnd(b, at) {
 }
 
 function cpioEnd(b, at) {
-  const pad = (n) => n + (-n & 3);
   for (;;) {
-    const hex = (o) => parseInt(ascii(b, at + o, 8), 16);
-    const [size, nlen] = [hex(54), hex(94)];
-    const name = ascii(b, at + 110, nlen - 1);
-    const end = pad(at + 110 + nlen) + size;
+    const field = (o) => parseInt(latin1(b, at + o, 8), 16);
+    const [size, nlen] = [field(54), field(94)];
+    const name = latin1(b, at + 110, nlen - 1);
+    const end = pad4(at + 110 + nlen) + size;
     // Not a number, from a header that is not hex, is neither; the last padding may be missing.
-    if (!(end > at && end <= pad(b.length))) cut();
-    at = Math.min(pad(end), b.length);
+    if (!(end > at && end <= pad4(b.length))) cut();
+    at = Math.min(pad4(end), b.length);
     if (name === "TRAILER!!!" || at === b.length) return at;
   }
 }
@@ -229,11 +229,4 @@ function reader(stream) {
     return exact(Number(len));
   };
   return { exact, field };
-}
-
-function concat(...parts) {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) out.set(p, (at += p.length) - p.length);
-  return out;
 }

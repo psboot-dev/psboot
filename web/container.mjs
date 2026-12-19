@@ -8,6 +8,8 @@
 // proxy can only choose what a tag names.
 import { Decompress } from "fzstd";
 import { bundledBoot, createKernel, fetchRoutes } from "unkernel";
+import { concat, cstr, hex } from "./bytes.mjs";
+import { ROOTFS } from "./host.mjs";
 
 const ACCEPT = [
   "application/vnd.oci.image.index.v1+json",
@@ -16,9 +18,8 @@ const ACCEPT = [
   "application/vnd.docker.distribution.manifest.v2+json",
 ].join(",");
 
-const sha256 = async (data) =>
-  `sha256:${[...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
-// Not what its digest names: asking again does not help.
+const sha256 = async (data) => `sha256:${hex(new Uint8Array(await crypto.subtle.digest("SHA-256", data)))}`;
+// Not what its digest names, or not there: asking again does not help.
 class Wrong extends Error {}
 async function verify(digest, data) {
   if ((await sha256(data)) !== digest) throw new Wrong(`${digest}: the registry sent something else`);
@@ -43,7 +44,12 @@ export async function manifest(proxy, ref) {
   const base = `${proxy.replace(/\/$/, "")}/${r.registry}/v2/${r.repo}`;
   const get = async (what) => {
     const res = await fetch(`${base}/manifests/${what}`, { headers: { accept: ACCEPT } });
-    if (!res.ok) throw new Error(`${ref}: the registry answered ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    if (!res.ok) {
+      const body = (await res.text()).slice(0, 300);
+      // The proxy's own answer, for a registry it does not reach.
+      if (res.status === 404 && body === "not a registry path\n") throw new Error(`${ref}: the proxy does not reach ${r.registry}, or does not take this name`);
+      throw new Error(`${ref}: the registry answered ${res.status}: ${body}`);
+    }
     const data = await res.arrayBuffer();
     // A tag's manifest is the registry's word; a digest's is checked.
     if (what.includes(":")) await verify(what, data);
@@ -55,7 +61,7 @@ export async function manifest(proxy, ref) {
     if (!p) throw new Error(`${ref} has no linux/arm64 image`);
     m = await get(p.digest);
   }
-  if (!m.json.layers) throw new Error(`${ref}: not an image manifest`);
+  if (!m.json.layers || !m.json.config?.digest) throw new Error(`${ref}: not an image manifest`);
   // Without an index, only its config says what an image is for.
   const res = await fetch(`${base}/blobs/${m.json.config.digest}`);
   const config = res.ok && (await res.arrayBuffer());
@@ -73,12 +79,20 @@ export async function manifest(proxy, ref) {
  */
 function early(url, layer, { signal, got, taken, end }) {
   const whole = (async () => {
-    const data = new Uint8Array(layer.size);
+    let data;
+    try {
+      data = new Uint8Array(layer.size);
+    } catch {
+      throw new Wrong(`${layer.digest}: ${layer.size} bytes, more than this page can hold`);
+    }
     // A connection cut halfway is picked up where it stopped, a few times.
     for (let have = 0, tries = 0; ; tries++) {
       try {
         const res = await fetch(url, { signal, headers: have ? { range: `bytes=${have}-` } : {} });
-        if (!res.ok) throw new Error(`the registry answered ${res.status}`);
+        if (!res.ok) {
+          const again = res.status >= 500 || res.status === 408 || res.status === 429;
+          throw new (again ? Error : Wrong)(`the registry answered ${res.status}`);
+        }
         let skip = res.status === 206 ? 0 : have;
         for (const r = res.body.getReader(); ; ) {
           const { done, value } = await r.read();
@@ -129,9 +143,8 @@ function unpacked(layer, body) {
   throw new Error(`${layer.digest}: a ${layer.mediaType} layer`);
 }
 
-const ascii = (b, at, n) => new TextDecoder().decode(b.subarray(at, at + n)).replace(/\0.*$/s, "");
 const number = (b, at, n) =>
-  b[at] & 0x80 ? b.subarray(at + 1, at + n).reduce((v, x) => v * 256 + x, b[at] & 0x7f) : parseInt(ascii(b, at, n).trim() || "0", 8);
+  b[at] & 0x80 ? b.subarray(at + 1, at + n).reduce((v, x) => v * 256 + x, b[at] & 0x7f) : parseInt(cstr(b, at, n).trim() || "0", 8);
 // busybox tar takes a header with no name (as ostree's pax headers have)
 // for the end of the archive: name it.
 const named = (h) => {
@@ -145,30 +158,40 @@ const norm = (p) => p.replace(/^(\.?\/)+/, "").replace(/\/+$/, "");
 
 /**
  * Layers are read top first, so an entry is kept only if no upper layer
- * had its path or whited it out (.wh.<name>, or .wh..wh..opq for the rest
- * of a directory). `state` carries that from layer to layer.
+ * had its path, whited it out (.wh.<name>, or .wh..wh..opq for the rest
+ * of a directory) or had a file or symlink where it has a directory.
+ * `state` carries that from layer to layer.
  */
 export function newState() {
-  return { seen: new Set(), gone: new Set(), opaque: new Set() };
+  return { seen: new Set(), gone: new Set(), opaque: new Set(), files: new Set() };
 }
 
 export function filter(state) {
   const own = { gone: [], opaque: [] };
+  // This layer's regular files that upper layers replace: a hard link to one would get the upper file.
+  const dropped = new Set();
   const hidden = (p) => {
     const s = p.split("/");
     for (let i = 1; i <= s.length; i++) {
       const a = s.slice(0, i).join("/");
-      if (state.gone.has(a) || (i < s.length && state.opaque.has(a))) return true;
+      if (state.gone.has(a) || (i < s.length && (state.opaque.has(a) || state.files.has(a)))) return true;
     }
     return false;
   };
-  const keep = (p) => {
+  const keep = (p, type, dir, link) => {
     const slash = p.lastIndexOf("/");
-    const dir = p.slice(0, Math.max(slash, 0));
+    const parent = p.slice(0, Math.max(slash, 0));
     const base = p.slice(slash + 1);
-    if (base === ".wh..wh..opq") return void own.opaque.push(dir), false;
-    if (base.startsWith(".wh.")) return void own.gone.push((dir ? `${dir}/` : "") + base.slice(4)), false;
-    if (!p || hidden(p) || state.seen.has(p)) return false;
+    if (base === ".wh..wh..opq") return void own.opaque.push(parent), false;
+    if (base.startsWith(".wh.")) return void own.gone.push((parent ? `${parent}/` : "") + base.slice(4)), false;
+    const kept = p && !hidden(p) && !state.seen.has(p);
+    // What a file or symlink replaces of lower layers, it does whether an upper layer replaces it or not.
+    if (p && !dir) state.files.add(p);
+    if (!kept) {
+      if ("07".includes(type)) dropped.add(p);
+      return false;
+    }
+    if (type === "1" && dropped.has(link)) throw new Error(`${p}: a hard link to ${link}, which an upper layer replaces, is not supported`);
     state.seen.add(p);
     return true;
   };
@@ -177,6 +200,7 @@ export function filter(state) {
   let pass = false;
   let pending = [];
   let name = null;
+  let link = null;
   return new TransformStream({
     transform(chunk, out) {
       const b = new Uint8Array(buf.length + chunk.length);
@@ -204,20 +228,24 @@ export function filter(state) {
           // A pax or GNU long-name header: kept with the entry it is for.
           if (b.length - o < 512 + padded) break;
           const data = b.subarray(o + 512, o + 512 + size);
-          if (type === "L") name = ascii(data, 0, size);
+          if (type === "L") name = cstr(data, 0, size);
+          if (type === "K") link = cstr(data, 0, size);
           if (type === "x") {
-            const path = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(new TextDecoder().decode(data));
+            const text = new TextDecoder().decode(data);
+            const path = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(text);
             if (path) name = path[1];
+            const target = /(?:^|\n)\d+ linkpath=([^\n]*)\n/.exec(text);
+            if (target) link = target[1];
           }
           if (type !== "g") pending.push(named(b.slice(o, o + 512 + padded)));
           o += 512 + padded;
           continue;
         }
-        const prefix = ascii(h, 257, 6) === "ustar" ? ascii(h, 345, 155) : "";
-        const path = norm(name ?? (prefix ? `${prefix}/` : "") + ascii(h, 0, 100));
-        pass = keep(path);
+        const prefix = cstr(h, 257, 6) === "ustar" ? cstr(h, 345, 155) : "";
+        const raw = name ?? (prefix ? `${prefix}/` : "") + cstr(h, 0, 100);
+        pass = keep(norm(raw), type, type === "5" || raw.endsWith("/"), norm(link ?? cstr(h, 157, 100)));
         if (pass) for (const x of [...pending, b.slice(o, o + 512)]) out.enqueue(x);
-        (pending = []), (name = null);
+        (pending = []), (name = null), (link = null);
         (o += 512), (left = padded);
       }
       buf = b.slice(o);
@@ -249,13 +277,15 @@ export async function relabel(disk, label) {
   await disk.flush?.();
 }
 
-// Layers download in order, this many at once, while what came in and is
-// not unpacked yet (kept in memory) is under ROOM bytes.
+// Layers download in order, this many at once, while the layers downloading
+// or downloaded and not unpacked yet (kept in memory) take under ROOM bytes.
 const AT_ONCE = 4;
 const ROOM = 512 * 2 ** 20;
 
 /** All that pull can change in an image, which it does unless told otherwise. */
 export const SETUP = ["nopassword", "autologin", "gnome"];
+/** The size of the disk an image is pulled onto. */
+export const DISK_BYTES = 32 * 2 ** 30;
 
 /**
  * Unpacks `ref` onto `disk` (an empty ext4, labelled `label`) and writes its
@@ -277,10 +307,10 @@ export async function pull({ kernel, stage, disk, ref, proxy, label, title = ref
   let held = 0;
   const start = (i) => {
     running++;
+    held += layers[i].size;
     downloads[i] = early(`${img.base}/blobs/${layers[i].digest}`, layers[i], {
       signal: stop.signal,
       got(n) {
-        held += n;
         const mib = Math.floor((got += n) / 2 ** 20);
         if (mib > Math.floor((got - n) / 2 ** 20)) log(`${mib} of ${total} MiB downloaded`);
       },
@@ -291,7 +321,6 @@ export async function pull({ kernel, stage, disk, ref, proxy, label, title = ref
   const more = () => {
     while (downloads.length < layers.length && running < AT_ONCE && held < ROOM) start(downloads.length);
   };
-  more();
   let failed = null;
   let done = false;
   const text = (s) => new Response(s, { headers: { "content-length": String(new TextEncoder().encode(s).length) } });
@@ -301,6 +330,7 @@ export async function pull({ kernel, stage, disk, ref, proxy, label, title = ref
       if (p === "/count") return text(`${layers.length}\n`);
       if (p === "/title") return text(`${title}\n`);
       if (p === "/setup") return text(`${setup.join(" ")}\n`);
+      if (p === "/rootfs") return text(ROOTFS);
       // The disk has ext4 features (orphan_file) an older e2fsck refuses, and
       // the kernel replays the journal anyway.
       if (p === "/options") return text(`root=LABEL=${label} rw enforcing=0 fsck.mode=skip\n`);
@@ -331,14 +361,16 @@ export async function pull({ kernel, stage, disk, ref, proxy, label, title = ref
       }));
     },
   });
-  const base = bundledBoot(kernel).initrd;
-  const initrd = new Uint8Array(base.length + stage.length);
-  initrd.set(base);
-  initrd.set(stage, base.length);
-  const vm = await createKernel({ kernel, initrd, cmdline: "console=hvc0 quiet rdinit=/pull", memoryMiB: 512, disks: [disk], net });
-  attach(vm);
-  await vm.exited;
-  stop.abort();
+  const initrd = concat(bundledBoot(kernel).initrd, stage);
+  try {
+    // The downloads start before the guest asks for them.
+    more();
+    const vm = await createKernel({ kernel, initrd, cmdline: "console=hvc0 quiet rdinit=/pull", memoryMiB: 512, disks: [disk], net });
+    attach(vm);
+    await vm.exited;
+  } finally {
+    stop.abort();
+  }
   if (failed) throw new Error(`${ref} was not unpacked: ${failed.message ?? failed}`);
   if (!done) throw new Error(`${ref} was not unpacked: see the console`);
   await disk.flush?.();

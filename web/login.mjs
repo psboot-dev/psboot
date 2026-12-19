@@ -12,7 +12,7 @@ import { existsSync, mkdtempSync, readFileSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundledBoot, createImageFromKwsparse, openDisk } from "unkernel/node";
-import { pull, relabel } from "./container.mjs";
+import { DISK_BYTES, pull, relabel } from "./container.mjs";
 import { pullStage, stage1 as stage1Of } from "./cpio.mjs";
 import { boot } from "./host.mjs";
 import { judge } from "./prompt.mjs";
@@ -22,6 +22,8 @@ const expected = ["login", "shell"].includes(more[0]) ? more.shift() : existsSyn
 const proxy = more[0] || process.env.REGISTRY_PROXY || readFileSync(new URL("registry-proxy/url", import.meta.url), "utf8").trim();
 const kernel = await WebAssembly.compile(readFileSync(new URL(import.meta.resolve("unkernel/unkernel.wasm"))));
 const stage1 = stage1Of(psboot);
+// The waits on the guest, in ms.
+const WAIT = { wrong: 10000, stop: 2000, enter: 2000, ask: 5000, failure: 60000, ready: 3000, timings: 240000 };
 const t0 = Date.now();
 const s = () => ((Date.now() - t0) / 1000).toFixed(0);
 let vm, ok = false;
@@ -46,7 +48,7 @@ else {
   globalThis.fetch = (u, o = {}) => fetch0(u, { ...o, headers: { ...o.headers, origin } });
   const path = join(mkdtempSync(join(tmpdir(), "psboot-image-")), "disk.img");
   await createImageFromKwsparse(path, bundledBoot(kernel).datadisk);
-  truncateSync(path, 32 * 2 ** 30);
+  truncateSync(path, DISK_BYTES);
   disk = await openDisk(path);
   await relabel(disk, "psb-login");
   const stage = pullStage();
@@ -68,23 +70,20 @@ const end = await boot({
     console.error(`\n[login] ${what} at ${s()} s`);
     const prompts = { login: "login prompt", shell: "shell" };
     const says = judge(expected);
-    let tail = "";
     let failed = false;
     let wrong;
     v.onOutput((x) => {
       process.stdout.write(x);
-      const text = new TextDecoder().decode(x);
-      tail = (tail + text).slice(-300);
-      const state = says(text);
+      const state = says(new TextDecoder().decode(x));
       if (!ok && state === "failed" && !failed) {
         failed = true;
         console.error(`\n[login] the boot failed at ${s()} s`);
-        if (/Entering emergency mode/.test(tail)) {
+        if (/Entering emergency mode/.test(says.tail())) {
           // What failed, from the emergency shell (root has no password).
-          after(() => v.write("\n"), 2000);
-          after(() => v.write("systemctl --failed --no-pager; journalctl -b --no-pager -p warning | tail -n 60; echo DONE-\"\"-BLAME\n"), 5000);
-          after(() => v.stop(), 60000);
-        } else after(() => v.stop(), 2000);
+          after(() => v.write("\n"), WAIT.enter);
+          after(() => v.write("systemctl --failed --no-pager; journalctl -b --no-pager -p warning | tail -n 60; echo DONE-\"\"-BLAME\n"), WAIT.ask);
+          after(() => v.stop(), WAIT.failure);
+        } else after(() => v.stop(), WAIT.stop);
       }
       // The other prompt counts once the console has stayed at it: text that only looks like one goes on.
       clearTimeout(wrong);
@@ -92,17 +91,17 @@ const end = await boot({
         wrong = after(() => {
           console.error(`\n[login] a ${prompts[expected === "login" ? "shell" : "login"]}, not the ${prompts[expected]} asked for, at ${s()} s`);
           v.stop();
-        }, 10000);
+        }, WAIT.wrong);
       }
       if (!ok && state === "ok") {
         console.error(`\n[login] ${prompts[expected]} at ${s()} s`);
         ok = true;
         // Where the boot's time went, when root has no password (a pulled image) and systemd booted it.
         if (expected === "login") v.write("root\n");
-        after(() => v.write("ls /dev/dri; if command -v systemctl > /dev/null; then sleep 30; systemctl status gdm --no-pager -n 30; journalctl -b --no-pager -o cat _COMM=gnome-shell | tail -n 30; loginctl list-sessions --no-pager; systemd-analyze; systemd-analyze blame | head -n 20; fi; echo DONE-\"\"-BLAME\n"), 3000);
-        after(() => v.stop(), 240000);
+        after(() => v.write("ls /dev/dri; if command -v systemctl > /dev/null; then sleep 30; systemctl status gdm --no-pager -n 30; journalctl -b --no-pager -o cat _COMM=gnome-shell | tail -n 30; loginctl list-sessions --no-pager; systemd-analyze; systemd-analyze blame | head -n 20; fi; echo DONE-\"\"-BLAME\n"), WAIT.ready);
+        after(() => v.stop(), WAIT.timings);
       }
-      if (/DONE--BLAME/.test(tail)) v.stop();
+      if (/DONE--BLAME/.test(says.tail())) v.stop();
     });
   },
 });
