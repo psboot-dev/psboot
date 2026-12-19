@@ -133,26 +133,32 @@ PASS="psboot test 42"
 if [ -n "${CRYPT:-}" ]; then
     SUDO=
     [ "$(id -u)" = 0 ] || SUDO=sudo
-    vg="psbootvg$$"
+    vg="psbootvg$$" crypt_loop=
+    # At the end of the setup, and from qemu.sh's trap when a step fails before it.
+    crypt_close() {
+        [ -n "$crypt_loop" ] || return 0
+        $SUDO vgchange -q -an "$vg" || true
+        $SUDO cryptsetup close "$vg-crypt" || true
+        $SUDO losetup -d "$crypt_loop" || true
+        crypt_loop=
+    }
     mkdir -p "$W/croot/boot/loader/entries"
     cp "$VMLINUZ" "$W/final.img" "$W/croot/boot/"
     truncate -s 192M "$W/crypt.img"
     printf 'label: gpt\nstart=2048, type=%s\n' $LINUX_TYPE | sfdisk -q "$W/crypt.img"
     # The partition, by its offset: containers may have no partition nodes.
-    loop="$($SUDO losetup -f --show -o $((2048 * 512)) "$W/crypt.img")"
+    crypt_loop="$($SUDO losetup -f --show -o $((2048 * 512)) "$W/crypt.img")"
     printf %s "$PASS" | $SUDO cryptsetup luksFormat -q --type luks2 --pbkdf argon2id --pbkdf-memory 65536 \
-        --iter-time 200 --label kcrypt --key-file - "$loop"
-    uuid="$($SUDO cryptsetup luksUUID "$loop")"
+        --iter-time 200 --label kcrypt --key-file - "$crypt_loop"
+    uuid="$($SUDO cryptsetup luksUUID "$crypt_loop")"
     printf '%s\n' "title psboot encrypted entry" "linux /boot/${VMLINUZ##*/}" "initrd /boot/final.img" \
         "options console=$CON psboot-test=crypt rd.luks.uuid=$uuid" > "$W/croot/boot/loader/entries/crypt.conf"
-    printf %s "$PASS" | $SUDO cryptsetup open --key-file - "$loop" "$vg-crypt"
+    printf %s "$PASS" | $SUDO cryptsetup open --key-file - "$crypt_loop" "$vg-crypt"
     $SUDO pvcreate -q "/dev/mapper/$vg-crypt"
     $SUDO vgcreate -q "$vg" "/dev/mapper/$vg-crypt"
     $SUDO lvcreate -q -y -L 32M -n root "$vg"
     $SUDO lvcreate -q -y -L 8M -n other "$vg"
     $SUDO lvextend -q -L +32M "$vg/root"
     $SUDO mkfs.ext4 -q -L croot -d "$W/croot" "/dev/$vg/root"
-    $SUDO vgchange -q -an "$vg"
-    $SUDO cryptsetup close "$vg-crypt"
-    $SUDO losetup -d "$loop"
+    crypt_close
 fi

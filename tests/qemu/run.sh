@@ -1,6 +1,25 @@
 # run: one boot in QEMU and what its log must show, and the checks runs share.
+# A run is set up by variables set before the call (FW=uefi run ...):
+#   FW=uefi|bios            from a disk the firmware starts (SB=1|shim|setup: Secure Boot, disks.sh)
+#   FW=pc|board|bios-pc     PSBOOT_OUT's files: on an NVMe disk with OVMF, as a kernel and initrd, on a BIOS PC's disk
+#   no FW                   KERNEL and INITRD (default: psboot.img) started by QEMU
+#   WIN=<disk>              that disk only; the machine may restart
+#   EXTRA=<disk>            that one too, read-only; the machine may restart
+#   WRITTEN=<disk>          that one too, read-only, not with FW=pc|board
+#   DRIVE=<disk>            that one too, read-only, with FW=pc|board too
+#   BOOTC_DISK=<disk>       that one too, written only with SNAPSHOT=off
+#   MENU=                   no psboot.menu=6; PROFILE=<text> goes before the command line
+#   KEYS=<key>,...          keys at the menu, not with FW=pc; TYPE, POINT and STEPS as psboot-test's shots.rs takes them
+#   SERIAL_KEYS=<keys>|...  with FW=board, keys on the serial console; SERIAL_EARLY=<keys> before them, as init starts
+#   NET=<URL>               a NIC whose DHCP server gives that as the boot file, TFTP=<dir> its TFTP root
+#   FWD=<port>              a NIC whose port 22 is the host's <port>
+#   TPM=1                   a TPM 2.0 (swtpm), cleared each run
+#   SMBIOS=<table>          QEMU's -smbios
+#   LOGO=1                  with psboot.entry=: the screen psboot leaves to the entry's kernel
+#   CONSOLE_MODE, EFI_SHELL, ESP_FILE, BOOT_VARS (disks.sh's uefi_disk), TABLE (images.sh's fat_disk)
+# Bash passes them on to psboot-test, which reads TYPE, POINT, STEPS and SERIAL_EARLY.
 
-run() { # <name> <what the serial log must show at the end> <extra kernel arguments>; FW=uefi|bios: from a disk, FW=pc|board: PSBOOT_OUT; WIN=<disk>: that one only, EXTRA=<disk>: that one too; both restart; DRIVE=<disk>: that one too, read-only, with FW=pc|board too; MENU=: no psboot.menu=6
+run() { # <name> <what the serial log must show at the end> <extra kernel arguments>
     local name="$1" want="$2" args="$3" ok=0 ui=fb n=0 boot keys="${KEYS:-}" gpu=(-device "$GPU") serial=(-serial "file:$W/serial")
     # printk.time=1: psboot's kernel has no timestamps, and said() knows the kernel's lines by theirs. psboot.quiet=0:
     # psboot's lines on the serial console, which the checks read; a run's own psboot.quiet=1 comes after it.
@@ -49,12 +68,10 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
     else
         boot=(-kernel "$KERNEL" -initrd "${INITRD:-$W/psboot.img}" -append "$cmdline")
     fi
-    # NET=<URL>: a NIC whose DHCP server gives that as the boot file; FWD=<port>: one whose port 22 is the host's
-    # <port>; the wifi run has no NIC.
+    # The wifi run has no NIC.
     [ -z "${NET:-}${FWD:-}" ] ||
         disks+=(-nic "user,model=virtio-net-pci${NET:+,bootfile=$NET}${TFTP:+,tftp=$TFTP}${FWD:+,hostfwd=tcp:127.0.0.1:$FWD-:22}")
     [[ "$args" != *psboot-test.wifi* ]] || disks+=(-nic none)
-    # TPM=1: a TPM 2.0 (swtpm), cleared each run.
     if [ -n "${TPM:-}" ]; then
         rm -rf "$W/tpm" && mkdir "$W/tpm"
         swtpm socket --tpm2 --tpmstate "dir=$W/tpm" --ctrl "type=unixio,path=$W/tpm/sock" --terminate --daemon
@@ -64,7 +81,6 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
         ${SMBIOS:+-smbios "$SMBIOS"} "${serial[@]}" -qmp "unix:$W/qmp,server,nowait" -pidfile "$W/pid" -daemonize
     # An entry given on the command line skips the menu.
     if [[ "$args" == *psboot.entry=* ]]; then
-        # LOGO=1: the screen psboot leaves to the entry's kernel.
         [ -z "${LOGO:-}" ] || t qemu-logo "$W/qmp" "$W/serial" "$OUT/$name" || ok=$?
     elif [ "$ui" = serial ]; then
         local sk
