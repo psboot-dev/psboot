@@ -177,9 +177,31 @@ pub fn measured(
     for name in MEASURED {
         let Some(x) = (if name == ".dtbauto" { auto } else { find(&s, name) }) else { continue };
         f.seek(SeekFrom::Start(x.at))?;
-        each(name, &mut f.by_ref().take(x.len).chain(io::repeat(0).take(x.virt.saturating_sub(x.len))))?;
+        let exact = Exact { inner: f.by_ref(), left: x.len };
+        each(name, &mut exact.chain(io::repeat(0).take(x.virt.saturating_sub(x.len))))?;
     }
     Ok(())
+}
+
+/// `left` bytes of `inner`: an error where it ends before them.
+struct Exact<R> {
+    inner: R,
+    left: u64,
+}
+
+impl<R: Read> Read for Exact<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.left == 0 || buf.is_empty() {
+            return Ok(0);
+        }
+        let want = self.left.min(buf.len() as u64) as usize;
+        let n = self.inner.read(&mut buf[..want])?;
+        if n == 0 {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "section past the end of the file"));
+        }
+        self.left -= n as u64;
+        Ok(n)
+    }
 }
 
 /// A section whole, as systemd-stub has it in memory: zeros after its data to its virtual size.
@@ -453,6 +475,21 @@ pub(crate) mod tests {
         let o = o.unwrap();
         assert_eq!(String::from_utf8_lossy(&o.stdout), format!("{}:a b c\n", efi.display()), "{o:?}");
         assert!(dir.join("bin/psbootctl").is_file());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_section_cut_short_is_not_measured() {
+        let dir = std::env::temp_dir().join(format!("psboot-uki-short-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let b = fs::read(fake(&dir, &[(".linux", b"KERNEL")])).unwrap();
+        let at = b.windows(6).position(|w| w == b"KERNEL").unwrap();
+        let measure = |b: &[u8]| {
+            let each = |_: &str, d: &mut dyn Read| io::copy(d, &mut io::sink()).map(drop);
+            measured(&mut io::Cursor::new(b), 0, &Machine::Ids(vec![]), each)
+        };
+        assert!(measure(&b).is_ok());
+        assert_eq!(measure(&b[..at + 3]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
         fs::remove_dir_all(dir).unwrap();
     }
 

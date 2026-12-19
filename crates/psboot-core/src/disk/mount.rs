@@ -131,13 +131,18 @@ impl FsKind {
 fn mount_as(dev: &Path, at: &CStr, flags: libc::c_ulong, kind: Option<&'static str>) -> io::Result<()> {
     let fs = FsKind::of(dev, kind)?;
     let subvolume = fs.subvolume(dev, false);
-    if fs.no_replay.is_some() && hibernated() {
+    if Kind::of(dev) != Kind::Dir && held(fs.name, hibernated) {
         if flags & libc::MS_RDONLY == 0 {
             return Err(io::Error::new(io::ErrorKind::ReadOnlyFilesystem, HIBERNATED));
         }
         return peek_raw(dev, at, fs, subvolume.as_deref());
     }
     mount_raw(dev, at, flags, fs, subvolume.as_deref())
+}
+
+/// Whether the file system `kind` is left as it is because the system `hibernated`: every one but FAT.
+fn held(kind: &str, hibernated: impl FnOnce() -> bool) -> bool {
+    !FAT.contains(&kind) && hibernated()
 }
 
 const HIBERNATED: &str = "the system hibernated";
@@ -230,12 +235,13 @@ fn c(s: &str) -> io::Result<CString> {
 const TOP: &CStr = c"/tmp/psboot-top";
 
 /// The btrfs subvolume on `dev` that has the entries when its default one has none: the first below the
-/// top level that does, by name, found once; when none has, and the default one boots nothing without them
-/// either ([`bls::Root::unlisted`]), the first that does. Its entries may name their files from the top level
-/// ([`crate::fslayout`]).
+/// top level that does, by name, found once for the file system on that node; when none has, and the default one
+/// boots nothing without them either ([`bls::Root::unlisted`]), the first that does. Its entries may name their
+/// files from the top level ([`crate::fslayout`]).
 fn boot_subvol(dev: &Path) -> Option<String> {
-    static SEEN: Mutex<Vec<(PathBuf, Option<String>)>> = Mutex::new(Vec::new());
-    if let Some((_, s)) = SEEN.lock().unwrap().iter().find(|(d, _)| d == dev) {
+    static SEEN: Mutex<Vec<(PathBuf, String, Option<String>)>> = Mutex::new(Vec::new());
+    let uuid = probe(dev).map(|f| f.uuid).unwrap_or_default();
+    if let Some((_, _, s)) = SEEN.lock().unwrap().iter().find(|(d, u, _)| d == dev && *u == uuid) {
         return s.clone();
     }
     let at = Path::new(text(TOP));
@@ -245,7 +251,6 @@ fn boot_subvol(dev: &Path) -> Option<String> {
         let (listed, any) = (bls::Root(at).found(), !bls::Root(at).entries().is_empty());
         umount(TOP);
         if !listed && peek(Some("subvolid=5")) {
-            let uuid = probe(dev).map(|f| f.uuid).unwrap_or_default();
             let unlisted = |r: bls::Root, name: &str| !r.unlisted(&uuid, Some(name)).is_empty();
             found = subvol_with(at, &|r, _| r.found());
             if found.is_none() && !any {
@@ -257,7 +262,7 @@ fn boot_subvol(dev: &Path) -> Option<String> {
     if let Some(s) = &found {
         log!("{}: entries in the btrfs subvolume {s}", dev.display());
     }
-    SEEN.lock().unwrap().push((dev.into(), found.clone()));
+    SEEN.lock().unwrap().push((dev.into(), uuid, found.clone()));
     found
 }
 
@@ -281,6 +286,7 @@ fn subvol_with(top: &Path, boots: &dyn Fn(bls::Root, &str) -> bool) -> Option<St
 pub fn loop_device(file: &Path) -> io::Result<(PathBuf, fs::File)> {
     use std::os::fd::AsRawFd;
     const SET_FD: libc::Ioctl = 0x4c00;
+    const CLR_FD: libc::Ioctl = 0x4c01;
     const SET_STATUS64: libc::Ioctl = 0x4c04;
     const GET_FREE: libc::Ioctl = 0x4c82;
     if !Path::new("/dev/loop-control").exists() {
@@ -308,7 +314,11 @@ pub fn loop_device(file: &Path) -> io::Result<(PathBuf, fs::File)> {
     // struct loop_info64, its lo_flags LO_FLAGS_AUTOCLEAR.
     let mut info = [0u8; 232];
     info[52..56].copy_from_slice(&4u32.to_ne_bytes());
-    unsafe { libc::ioctl(l.as_raw_fd(), SET_STATUS64, info.as_ptr()) };
+    if unsafe { libc::ioctl(l.as_raw_fd(), SET_STATUS64, info.as_ptr()) } < 0 {
+        let e = io::Error::last_os_error();
+        unsafe { libc::ioctl(l.as_raw_fd(), CLR_FD) };
+        return Err(e);
+    }
     Ok((dev, l))
 }
 
@@ -345,7 +355,7 @@ fn unwritable_in(info: &str, at: &str, hibernated: impl FnOnce() -> bool) -> Opt
     let line = info.lines().rfind(|l| l.split(' ').nth(4) == Some(at))?;
     let mut fs = line.split_once(" - ")?.1.split(' ');
     let (kind, options) = (fs.next()?, fs.nth(1)?);
-    if !FAT.contains(&kind) && hibernated() {
+    if held(kind, hibernated) {
         return Some(HIBERNATED);
     }
     let rescue = |o: &str| o.strip_prefix("rescue=").is_some_and(|r| r.split(':').any(|r| r == "nologreplay"));
@@ -385,7 +395,7 @@ mod tests {
     fn written_only_replayed_and_fat_when_hibernated() {
         let line = |kind, options| format!("40 1 8:2 / /mnt ro,nodev - {kind} /dev/sda2 {options}\n");
         let why = |kind, options, hibernated| unwritable_in(&line(kind, options), "/mnt", || hibernated);
-        for kind in ["ext4", "xfs", "btrfs"] {
+        for kind in ["ext4", "xfs", "btrfs", "exfat", "ntfs3", "f2fs"] {
             assert_eq!(why(kind, "ro,relatime", false), None);
             assert_eq!(why(kind, "ro,relatime", true), Some(HIBERNATED));
         }

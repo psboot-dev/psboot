@@ -46,7 +46,7 @@ fn known() -> Option<&'static String> {
 /// `dir` on `dev`, exactly, as a plugin knows it.
 pub fn set(dev: PathBuf, dir: PathBuf) {
     let mut h = HOME.lock().unwrap();
-    *h = Home { given: true, at: Some((dev, clean(&dir))) };
+    *h = Home { given: true, at: clean(&dir).map(|dir| (dev, dir)) };
     keep(h.at.as_ref());
 }
 
@@ -112,7 +112,7 @@ fn place() -> Option<(String, PathBuf)> {
 fn place_in(kernel: &str, vars: &Path) -> Option<(String, PathBuf)> {
     if let Some(v) = crate::option_in(kernel, "dir") {
         let (spec, dir) = v.split_once(':').map_or((v.as_str(), Path::new(TOP)), |(s, d)| (s, Path::new(d)));
-        return (!spec.is_empty()).then(|| (spec.into(), clean(dir)));
+        return Some((spec.to_string(), clean(dir)?)).filter(|_| !spec.is_empty());
     }
     // PartMBR is psboot-stub's own: an MBR disk's partition, as Linux's PARTUUID has it.
     let parts = [
@@ -137,7 +137,7 @@ fn image_in(vars: &Path) -> Option<(String, PathBuf)> {
     let file = text(vars, &efivar::loader("StubImageIdentifier"))?;
     let parts = [("StubDevicePartUUID", efivar::LOADER), ("StubDevicePartMBR", efivar::PSBOOT)];
     let part = parts.iter().find_map(|(part, guid)| text(vars, &format!("{part}-{guid}")))?;
-    let file = clean(Path::new(&file.replace('\\', "/")));
+    let file = clean(Path::new(&file.replace('\\', "/")))?;
     (!file.as_os_str().is_empty()).then(|| (format!("PARTUUID={part}"), file))
 }
 
@@ -154,9 +154,18 @@ fn started_on_in(vars: &Path) -> Option<String> {
     image_in(vars).map(|(spec, _)| spec).or_else(loader)
 }
 
-/// A path for below a mount point: no `/` first, no `..`.
-fn clean(path: &Path) -> PathBuf {
-    path.components().filter(|c| matches!(c, Component::Normal(_))).collect()
+/// A path for below a mount point: no `/` first, each `..` taking the name before it away; None where none is.
+fn clean(path: &Path) -> Option<PathBuf> {
+    let mut p = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::Normal(n) => p.push(n),
+            Component::ParentDir if p.pop() => {}
+            Component::ParentDir => return None,
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+        }
+    }
+    Some(p)
 }
 
 /// A variable's text, by its efivarfs name, from the efivarfs at `vars`.
@@ -200,7 +209,8 @@ mod tests {
         assert_eq!(place_in("", &d), at("PARTUUID=6b6f6f74-0000-4000-8000-000000000002", "psboot"));
         // The option's directory exactly, else psboot at the top of its file system.
         assert_eq!(place_in("psboot.dir=LABEL=BOOT:/boot/psboot/ quiet", &d), at("LABEL=BOOT", "boot/psboot"));
-        assert_eq!(place_in("psboot.dir=LABEL=BOOT:EFI/../own", &d), at("LABEL=BOOT", "EFI/own"));
+        assert_eq!(place_in("psboot.dir=LABEL=BOOT:EFI/../own", &d), at("LABEL=BOOT", "own"));
+        assert_eq!(place_in("psboot.dir=LABEL=BOOT:../own", &d), None);
         assert_eq!(place_in("psboot.dir=LABEL=BOOT:/", &d), at("LABEL=BOOT", ""));
         assert_eq!(place_in("psboot.dir=UUID=1 psboot.dir=/dev/sda1", &d), at("/dev/sda1", "psboot"));
         assert_eq!(place_in("psboot.dir=", &d), None);
@@ -219,6 +229,10 @@ mod tests {
         var(&d, "StubImageIdentifier", "\\EFI\\Linux\\..\\psboot.efi");
         assert_eq!(image_in(&d), None);
         var_in(&d, &format!("StubDevicePartMBR-{}", efivar::PSBOOT), "5e6f7a8b-02");
+        assert_eq!(image_in(&d), at("PARTUUID=5e6f7a8b-02", "EFI/psboot.efi"));
+        var(&d, "StubImageIdentifier", "\\..\\psboot.efi");
+        assert_eq!(image_in(&d), None);
+        var(&d, "StubImageIdentifier", "\\EFI\\Linux\\psboot.efi");
         assert_eq!(image_in(&d), at("PARTUUID=5e6f7a8b-02", "EFI/Linux/psboot.efi"));
         var(&d, "StubDevicePartUUID", "6b6f6f74-0000-4000-8000-000000000002");
         assert_eq!(image_in(&d), at("PARTUUID=6b6f6f74-0000-4000-8000-000000000002", "EFI/Linux/psboot.efi"));
