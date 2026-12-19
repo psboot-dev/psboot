@@ -1,11 +1,12 @@
 // psboot in unkernel under Node: it finds entries on an ext4 disk, or on an
 // HTTP server the host answers for, and hands the one asked for to the host,
 // which boots it; a reboot there comes back to psboot; a kernel no runtime
-// takes is refused; with a display, psboot's menu draws on it. Needs
-// mkfs.ext4.
+// takes is refused; with a display, psboot's menu draws on it; with no
+// command line, it boots a GPT disk's root by itself. Needs mkfs.ext4 and
+// sfdisk.
 // Usage: node test.mjs <psboot for aarch64, static>
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { gzipSync, zstdCompressSync } from "node:zlib";
 import { join } from "node:path";
@@ -56,32 +57,43 @@ entry("native", "vmlinuz", "native");
 entry("arm64", "Image.gz", "arm64", "os.zst");
 writeFileSync(join(root, "entries.txt"), "loader/entries/os.conf\n");
 execFileSync("mkfs.ext4", ["-q", "-L", "psboot-test", "-d", root, join(w, "disk.img"), "64M"]);
+// The same file system as the one partition of a GPT disk, an arm64 root, as web/build.sh makes the Alpine sample.
+writeFileSync(join(w, "gpt.img"), "");
+truncateSync(join(w, "gpt.img"), 66 << 20);
+execFileSync("sfdisk", ["-q", join(w, "gpt.img")], {
+  input: "label: gpt\nstart=2048, size=131072, type=B921B045-1DF0-41C3-AF44-4C6F280D3FAE\n",
+});
+execFileSync("dd", [`if=${join(w, "disk.img")}`, `of=${join(w, "gpt.img")}`, "bs=1M", "seek=1", "conv=notrunc", "status=none"]);
 
 // The disk's files over HTTP, as a chunked body (no Content-Length).
 const served = fetchRoutes(undefined, {
   "psboot.test": (req) => new Response(readFileSync(join(root, new URL(req.url).pathname))),
 });
 
-async function run(id, until, display, net) {
-  console.log(`\n=== ${id ?? "menu"}${net ? " from the network" : ""}`);
+// With `bare`, the GPT disk and no command line, as login.mjs boots a disk; stopped after a minute.
+async function run(id, until, display, net, bare) {
+  console.log(`\n=== ${bare ? "no command line" : (id ?? "menu")}${net ? " from the network" : ""}`);
   let out = "";
+  let vm, timer;
   const boots = [];
   const modes = [];
   const end = await boot({
     kernel,
     stage1,
     // psboot.quiet=0: its lines on the console, which the checks read.
-    cmdline: `psboot.quiet=0 ${net ? "psboot.url=http://psboot.test/entries.txt psboot.root=net" : "psboot.root=LABEL=psboot-test"} ${
+    cmdline: bare ? "" : `psboot.quiet=0 ${net ? "psboot.url=http://psboot.test/entries.txt psboot.root=net" : "psboot.root=LABEL=psboot-test"} ${
       id ? `psboot.entry=${id}` : "psboot.menu=1"
     }`,
     opts: {
       memoryMiB: 256,
-      disks: net ? [] : [await openDisk(join(w, "disk.img"), { readOnly: true })],
+      disks: net ? [] : [await openDisk(join(w, bare ? "gpt.img" : "disk.img"), { readOnly: true })],
       ...(net && { net: served }),
       ...(display && { display: { width: 640, height: 400 }, onDisplay: (m) => modes.push(`${boots.at(-1)}:${!!m}`) }),
     },
     osOpts: { gpu: true },
-    attach(vm, what) {
+    attach(v, what) {
+      vm = v;
+      if (bare) timer ??= setTimeout(() => vm.stop(), 60000);
       boots.push(what);
       vm.onOutput((b) => {
         out += new TextDecoder().decode(b);
@@ -91,6 +103,7 @@ async function run(id, until, display, net) {
       if (until?.(out, boots)) vm.stop();
     },
   });
+  clearTimeout(timer);
   return { end, out, boots, modes };
 }
 
@@ -121,6 +134,10 @@ check(/will not boot it: no runtime here boots this kernel/.test(r.out) && r.boo
 
 r = await run(null, null, true);
 check(r.modes.includes("psboot:true") && /booted: .*test=os/.test(r.out), "the menu draws on the display, then boots the default");
+
+r = await run(null, null, false, false, true);
+check(r.boots.join() === "psboot,unkernel" && /booted: .*test=os/.test(r.out),
+  "with no command line and no key, psboot boots a GPT disk's default entry by itself");
 
 const rd = readFileSync(join(root, "os.zst"));
 const corrupt = Buffer.from(rd);

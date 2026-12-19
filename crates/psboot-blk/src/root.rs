@@ -172,13 +172,14 @@ fn ordered_by(mut v: Vec<String>, rank: &dyn Fn(&str) -> u8) -> Vec<String> {
     v
 }
 
-/// The whole disks in the sysfs class directory `sys`, by name: a device's, not a partition, with a medium (a card
-/// reader without a card has none), and not an optical drive. Loop devices, RAM disks, device mapper and MD volumes
-/// have no device.
+/// The whole disks in the sysfs class directory `sys`, by name: not a partition, with a medium (a card reader without
+/// a card has none), and not an optical drive; a device's, or a virtual one that is not the kernel's own (a loop
+/// device, RAM disk, device mapper or MD volume, NBD): unkernel's disk has no device.
 pub fn whole_disks(sys: &Path) -> Vec<String> {
     let disk = |d: &Path| {
         let text = |f: &str| fs::read_to_string(d.join(f)).map(|s| s.trim().to_string()).unwrap_or_default();
-        d.join("device").exists()
+        let name = d.file_name().unwrap_or_default().to_string_lossy();
+        (d.join("device").exists() || !KERNELS.iter().any(|k| name.starts_with(k)))
             && !d.join("partition").exists()
             && text("size").parse::<u64>().is_ok_and(|n| n > 0)
             && text("device/type") != SCSI_ROM
@@ -193,6 +194,9 @@ pub fn whole_disks(sys: &Path) -> Vec<String> {
     names.sort();
     names
 }
+
+/// The names of the kernel's own virtual block devices, which have no device.
+const KERNELS: [&str; 6] = ["loop", "ram", "zram", "dm-", "md", "nbd"];
 
 /// The SCSI peripheral type of a CD or DVD drive, which every optical drive Linux names sr has.
 const SCSI_ROM: &str = "5";
