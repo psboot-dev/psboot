@@ -52,10 +52,25 @@ fn octal(b: &[u8]) -> u64 {
     u64::from_str_radix(s.trim_matches(|c: char| c == '\0' || c == ' '), 8).unwrap_or(0)
 }
 
-fn text(b: &[u8]) -> String {
+/// A name or a link target up to its first NUL: a layer whose names are not UTF-8 is refused, as the image's tree
+/// keeps names as text.
+fn text(b: &[u8]) -> Result<String, String> {
     let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-    String::from_utf8_lossy(&b[..end]).into_owned()
+    utf8(&b[..end])
 }
+
+fn utf8(b: &[u8]) -> Result<String, String> {
+    String::from_utf8(b.to_vec()).map_err(|_| {
+        let shown: String = String::from_utf8_lossy(b).chars().take(64).collect();
+        format!("{shown}: a name that is not UTF-8 in a layer")
+    })
+}
+
+/// What squashfs and Linux take: an xattr's name and value, a symlink's target, and all of one file's xattrs.
+const XATTR_NAME_MAX: usize = 255;
+const XATTR_VALUE_MAX: usize = 64 << 10;
+const LINK_MAX: usize = 4095;
+const XATTRS_MAX: usize = 256 << 10;
 
 /// The deepest path taken: each level is a node, and a step down the stack as the image is written.
 const DEPTH_MAX: usize = 256;
@@ -84,35 +99,52 @@ struct Pax {
     gid: Option<u32>,
     mtime: Option<u32>,
     xattrs: Vec<(String, Vec<u8>)>,
+    /// GNU.sparse. keys: a sparse file, whose data is not its bytes.
+    sparse: bool,
 }
 
 impl Pax {
-    fn parse(&mut self, mut b: &[u8]) {
+    fn parse(&mut self, mut b: &[u8]) -> Result<(), String> {
         while let Some(sp) = b.iter().position(|&c| c == b' ') {
-            let Some(n) = core::str::from_utf8(&b[..sp]).ok().and_then(|n| n.parse::<usize>().ok()) else { return };
+            let Some(n) = core::str::from_utf8(&b[..sp]).ok().and_then(|n| n.parse::<usize>().ok()) else {
+                return Ok(());
+            };
             if n <= sp + 1 || n > b.len() {
-                return;
+                return Ok(());
             }
             let rec = &b[sp + 1..n - 1];
             b = &b[n..];
             let Some(eq) = rec.iter().position(|&c| c == b'=') else { continue };
-            let (k, v) = (String::from_utf8_lossy(&rec[..eq]), &rec[eq + 1..]);
+            let (k, v) = (utf8(&rec[..eq])?, &rec[eq + 1..]);
             let s = || String::from_utf8_lossy(v).into_owned();
             let num = || s().split('.').next().and_then(|n| n.parse::<u64>().ok());
             match &*k {
-                "path" => self.path = Some(s()),
-                "linkpath" => self.link = Some(s()),
+                "path" => self.path = Some(utf8(v)?),
+                "linkpath" => self.link = Some(utf8(v)?),
                 "size" => self.size = num(),
                 "uid" => self.uid = num().map(|n| n as u32),
                 "gid" => self.gid = num().map(|n| n as u32),
                 "mtime" => self.mtime = num().map(|n| n as u32),
+                k if k.starts_with("GNU.sparse.") => self.sparse = true,
                 k => {
                     if let Some(name) = k.strip_prefix("SCHILY.xattr.") {
+                        if name.len() > XATTR_NAME_MAX || v.len() > XATTR_VALUE_MAX {
+                            let shown: String = name.chars().take(64).collect();
+                            return Err(format!("{shown}: an xattr name or value longer than Linux takes in a layer"));
+                        }
+                        let total: usize = self.xattrs.iter().map(|(k, v)| k.len() + v.len()).sum();
+                        if total + name.len() + v.len() > XATTRS_MAX {
+                            return Err(format!(
+                                "more than {} KiB of xattrs for one entry in a layer",
+                                XATTRS_MAX >> 10
+                            ));
+                        }
                         self.xattrs.push((name.to_string(), v.to_vec()));
                     }
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -208,21 +240,33 @@ impl Entries {
                 }
                 let d = &d[..size as usize];
                 match kind {
-                    b'x' => self.pax.parse(d),
-                    b'L' => self.long = Some(text(d)),
-                    b'K' => self.long_link = Some(text(d)),
+                    b'x' => self.pax.parse(d)?,
+                    b'L' => self.long = Some(text(d)?),
+                    b'K' => self.long_link = Some(text(d)?),
                     _ => {}
                 }
                 continue;
             }
             let pax = &mut self.pax;
             let posix = &h[257..263] == b"ustar\0";
-            let name = self.long.take().or(pax.path.take()).unwrap_or_else(|| {
-                let n = text(&h[..100]);
-                let prefix = if posix { text(&h[345..500]) } else { String::new() };
-                if prefix.is_empty() { n } else { format!("{prefix}/{n}") }
-            });
-            let link = self.long_link.take().or(pax.link.take()).unwrap_or_else(|| text(&h[157..257]));
+            let name = match self.long.take().or(pax.path.take()) {
+                Some(n) => n,
+                None => {
+                    let n = text(&h[..100])?;
+                    let prefix = if posix { text(&h[345..500])? } else { String::new() };
+                    if prefix.is_empty() { n } else { format!("{prefix}/{n}") }
+                }
+            };
+            let link = match self.long_link.take().or(pax.link.take()) {
+                Some(l) => l,
+                None => text(&h[157..257])?,
+            };
+            if core::mem::take(&mut pax.sparse) || kind == b'S' {
+                return Err(format!("{name}: a sparse file in a layer, which psboot does not unpack"));
+            }
+            if link.len() > LINK_MAX {
+                return Err(format!("{name}: a link target longer than Linux takes in a layer"));
+            }
             let m = Meta {
                 mode: octal(&h[100..108]) as u32,
                 uid: pax.uid.take().unwrap_or(octal(&h[108..116]) as u32),
@@ -542,11 +586,11 @@ mod tests {
         }
     }
 
-    /// A type this does not know (GNU's sparse S) is left out with its data, as POSIX has a reader do.
+    /// A type this does not know is left out with its data, as POSIX has a reader do.
     #[test]
     fn unknown_types() {
-        let mut tar = tar_of("sparse", 512, 0);
-        tar[156] = b'S';
+        let mut tar = tar_of("unknown", 512, 0);
+        tar[156] = b'Q';
         let mut tar = sealed(tar);
         tar.truncate(512);
         // Its data, which looks like a header.
@@ -554,7 +598,70 @@ mod tests {
         tar.extend(tar_of("after", 3, b'y'));
         let mut w = Writer::new(vec![], 0);
         unpack(&mut &tar[..], &mut w, &mut Gone::default(), &mut Kept::default()).unwrap();
-        assert!(w.find("sparse").is_none() && w.find("ghost").is_none() && w.find("after").is_some());
+        assert!(w.find("unknown").is_none() && w.find("ghost").is_none() && w.find("after").is_some());
+    }
+
+    /// A pax header of `records` (key, value).
+    fn pax(records: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut d = vec![];
+        for (k, v) in records {
+            let rec = |n: usize| [format!("{n} {k}=").as_bytes(), v, b"\n"].concat();
+            // The length counts its own digits.
+            let mut n = rec(0).len();
+            while rec(n).len() != n {
+                n = rec(n).len();
+            }
+            d.extend(rec(n));
+        }
+        let mut t = entry("PaxHeaders/x", b'x', b"0000644", d.len(), 0);
+        t[512..512 + d.len()].copy_from_slice(&d);
+        t
+    }
+
+    /// GNU's sparse files, as a type and as pax keys: refused, naming the entry.
+    #[test]
+    fn sparse_files() {
+        let next = |t: Vec<u8>| Entries::default().next(&mut &t[..]).map(|e| e.map(|e| e.path));
+        assert_eq!(
+            next(entry("s", b'S', b"0000644", 0, 0)),
+            Err("s: a sparse file in a layer, which psboot does not unpack".into())
+        );
+        let t =
+            [pax(&[("GNU.sparse.major", b"1"), ("GNU.sparse.name", b"s")]), tar_of("GNUSparseFile.0/s", 0, 0)].concat();
+        assert_eq!(next(t), Err("GNUSparseFile.0/s: a sparse file in a layer, which psboot does not unpack".into()));
+    }
+
+    /// What squashfs and Linux take, held to: names in UTF-8, xattr names and values, link targets, all of one
+    /// entry's xattrs, also from pax headers in a row.
+    #[test]
+    fn sizes_linux_takes() {
+        let next =
+            |t: Vec<u8>| Entries::default().next(&mut &t[..]).map(|e| e.map(|e| (e.path, e.link, e.m.xattrs.len())));
+        let x = |name: &str, len: usize| pax(&[(&format!("SCHILY.xattr.{name}"), &vec![b'v'; len])]);
+        assert_eq!(
+            next([x(&"n".repeat(255), 65536), tar_of("f", 0, 0)].concat()),
+            Ok(Some(("f".into(), "".into(), 1)))
+        );
+        assert!(
+            next([x(&"n".repeat(256), 1), tar_of("f", 0, 0)].concat())
+                .unwrap_err()
+                .contains("an xattr name or value longer")
+        );
+        assert!(
+            next([x("user.a", 65537), tar_of("f", 0, 0)].concat())
+                .unwrap_err()
+                .contains("an xattr name or value longer")
+        );
+        let many: Vec<u8> = (0..5).flat_map(|i| x(&format!("user.{i}"), 60000)).chain(tar_of("f", 0, 0)).collect();
+        assert_eq!(next(many), Err("more than 256 KiB of xattrs for one entry in a layer".into()));
+        let link = |to: &[u8]| [pax(&[("linkpath", to)]), entry("l", b'2', b"0000777", 0, 0)].concat();
+        assert_eq!(next(link(&[b'a'; 4095])).map(|e| e.map(|e| e.1.len())), Ok(Some(4095)));
+        assert_eq!(next(link(&[b'a'; 4096])), Err("l: a link target longer than Linux takes in a layer".into()));
+        assert_eq!(next(link(b"\xff")), Err("\u{fffd}: a name that is not UTF-8 in a layer".into()));
+        assert_eq!(next(tar_of("\u{e9}", 0, 0)).map(|e| e.map(|e| e.0)), Ok(Some("\u{e9}".into())));
+        let mut t = tar_of("f", 0, 0);
+        t[1] = 0xe9;
+        assert_eq!(next(sealed(t)), Err("f\u{fffd}: a name that is not UTF-8 in a layer".into()));
     }
 
     /// A header whose checksum is not its bytes' sum is an error; the signed sum of old tars is one.
@@ -569,7 +676,7 @@ mod tests {
         t[148..156].fill(b' ');
         let signed: i64 = t[..512].iter().map(|&c| c as i8 as i64).sum();
         t[148..156].copy_from_slice(format!("{signed:06o}\0 ").as_bytes());
-        assert_eq!(next(&t), Ok(Some("f\u{fffd}".into())));
+        assert_eq!(next(&t), Err("f\u{fffd}: a name that is not UTF-8 in a layer".into()));
     }
 
     /// A hard link to a symlink of its layer that an upper layer replaced, hid or has before the symlink comes: the
