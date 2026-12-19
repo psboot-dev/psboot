@@ -43,18 +43,18 @@ impl<'a> Extents<'a> {
 pub struct Runs<'a>(&'a [u8]);
 
 impl Runs<'_> {
-    /// Into `out`, zeros where no run reaches.
+    /// Into `out`; an error unless the runs cover it exactly.
     pub fn expand(&self, out: &mut [u8]) -> Result<(), Bad> {
         out.fill(0);
         let (mut r, mut at) = (self.0, 0);
-        while r.len() >= 4 {
-            let lit = u16::from_le_bytes([r[0], r[1]]) as usize;
-            let (Some(bytes), Some(z)) = (r.get(2..2 + lit), r.get(2 + lit..4 + lit)) else { break };
+        while !r.is_empty() {
+            let lit = r.get(..2).map_or(0, |n| u16::from_le_bytes([n[0], n[1]]) as usize);
+            let (Some(bytes), Some(z)) = (r.get(2..2 + lit), r.get(2 + lit..4 + lit)) else { return Err(Bad) };
             out.get_mut(at..at + lit).ok_or(Bad)?.copy_from_slice(bytes);
             at += lit + u16::from_le_bytes([z[0], z[1]]) as usize;
             r = &r[4 + lit..];
         }
-        Ok(())
+        if at == out.len() { Ok(()) } else { Err(Bad) }
     }
 }
 
@@ -464,5 +464,12 @@ mod tests {
         let Ok(Request::Files(mut f)) = decode(&b) else { panic!() };
         let Ok(File { source: Source::Bytes(r), .. }) = f.next().unwrap() else { panic!() };
         assert_eq!(r.expand(&mut [0; 10]), Err(Bad));
+        // Runs that end before the file does, or past it in zeros, or in the middle of one.
+        let runs = encode::runs(&h);
+        assert_eq!(Runs(&runs).expand(&mut vec![0; h.len() + 1]), Err(Bad));
+        assert_eq!(Runs(&runs).expand(&mut vec![0; h.len() - 1]), Err(Bad));
+        assert_eq!(Runs(&runs[..runs.len() - 1]).expand(&mut vec![0; h.len()]), Err(Bad));
+        assert_eq!(Runs(&[]).expand(&mut [0; 1]), Err(Bad));
+        assert_eq!(Runs(&[]).expand(&mut []), Ok(()));
     }
 }
