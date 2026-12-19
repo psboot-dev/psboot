@@ -1,19 +1,26 @@
 // The page: unkernel's display and console for psboot and what it boots.
 import { bundledBoot, checkSupport, domCodeToLinux, fetchRoutes, openDataDisk, openDistroDisk, openHttpDisk, resetDataDisk } from "unkernel";
-import { pull, relabel } from "./container.mjs";
+import { hex } from "./bytes.mjs";
+import { DISK_BYTES, pull, relabel } from "./container.mjs";
 import { boot, within } from "./host.mjs";
 
 const $ = (id) => document.getElementById(id);
 const status = (s) => ($("status").textContent = s);
+// One of the page's own files, revalidated: a copy cached from an earlier deploy may not fit this page.
+const get = async (url) => {
+  const r = await fetch(url, { cache: "no-cache" });
+  if (!r.ok) throw new Error(`HTTP ${r.status} for ${url}`);
+  return r;
+};
 // build.sh's: the registry proxy and the source's URL.
-const config = await fetch("config.json")
-  .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+const config = await get("config.json")
+  .then((r) => r.json())
   .catch((e) => {
-    $("boot").disabled = true;
     status(`This page cannot start: its config.json did not load (${e.message}). Reload to try again.`);
     throw e;
   });
 $("source").href = config.source;
+$("licenses").href = `${config.source}#license`;
 const screen = $("screen");
 const ctx = screen.getContext("2d");
 // 120 columns, as the guest's console has no way to learn another width: a narrower page scrolls them.
@@ -102,12 +109,13 @@ const net = fetchRoutes(undefined, {
   },
 });
 async function disks() {
-  const urls = $("samples").checked ? await fetch("samples.json").then((r) => r.json()) : [];
+  const urls = $("samples").checked ? await get("samples.json").then((r) => r.json()) : [];
   const d = [...urls.map((u) => openHttpDisk(u, { persist: false })), ...[...$("files").files].map(fileDisk)];
   return Promise.all(d);
 }
+// An entry may come from a disk image of anyone's: its web.image= too stays in the page's directory.
 const disksFor = async (cmdline) =>
-  Promise.all(cmdline.split(" ").flatMap((a) => (a.startsWith("web.image=") ? [openDistroDisk(a.slice(10))] : [])));
+  Promise.all(cmdline.split(" ").flatMap((a) => (a.startsWith("web.image=") && within(`/${a.slice(10)}`, location.href) ? [openDistroDisk(a.slice(10))] : [])));
 
 // Container images pulled before (their disks are kept in IndexedDB), and
 // the registry proxy (registry-proxy/; ?proxy= for one on this machine: a
@@ -115,10 +123,13 @@ const disksFor = async (cmdline) =>
 const asked = URL.parse(new URLSearchParams(location.search).get("proxy") ?? "");
 const local = asked?.protocol === "http:" && ["localhost", "127.0.0.1"].includes(asked.hostname);
 const PROXY = local ? asked.href : config.proxy;
+$("proxy").textContent = new URL(PROXY).host;
+// The pulled images, `{ ref, label }`, the newest last; `pending` while the pull runs.
 const KEY = "psboot.images";
 const saved = () => {
   try {
-    return JSON.parse(localStorage.getItem(KEY)) ?? [];
+    const list = JSON.parse(localStorage.getItem(KEY));
+    return Array.isArray(list) ? list : [];
   } catch {
     return [];
   }
@@ -128,8 +139,20 @@ const save = (list) => {
     localStorage.setItem(KEY, JSON.stringify(list));
   } catch {}
 };
+const finished = () => saved().filter((i) => !i.pending);
+const without = (label) => saved().filter((i) => i.label !== label);
 const shown = () => ($("forget").hidden = !saved().length);
 shown();
+// A pull the tab closed on left its disk: freed, unless a pull in another tab holds it.
+const lock = (label) => `psboot.pull ${label}`;
+for (const { label } of saved().filter((i) => i.pending)) {
+  navigator.locks?.request(lock(label), { ifAvailable: true }, async (held) => {
+    if (!held) return;
+    await resetDataDisk({ name: label }).catch(() => {});
+    save(without(label));
+    shown();
+  });
+}
 $("forget").addEventListener("click", async () => {
   for (const i of saved()) await resetDataDisk({ name: i.label }).catch(() => {});
   save([]);
@@ -140,55 +163,62 @@ $("forget").addEventListener("click", async () => {
 // The disks of the pulled images, pulling the one typed in first.
 async function images(kernel) {
   const template = bundledBoot(kernel).datadisk;
-  const list = saved();
   const open = new Map();
   const ref = $("image").value.trim();
-  if (ref && !list.some((i) => i.ref === ref)) {
+  if (ref && !finished().some((i) => i.ref === ref)) {
     const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ref)));
-    const label = `psb-${[...sum.slice(0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
-    await resetDataDisk({ name: label }).catch(() => {});
-    const disk = await openDataDisk({ name: label, template, size: 32 * 2 ** 30 });
-    await relabel(disk, label);
-    const stage = new Uint8Array(await (await fetch("pull.cpio")).arrayBuffer());
-    // Kept storage has more room in some browsers (Firefox), and is not evicted.
-    await navigator.storage?.persist?.().catch(() => {});
-    await pull({
-      kernel, stage, disk, ref, label, proxy: PROXY,
-      setup: [...$("setup").querySelectorAll("input:checked")].map((i) => i.value),
-      attach(v) {
-        vm = v;
-        term.reset();
-        v.onOutput((b) => term.write(b));
-      },
-      log: (m) => status(`Pulling ${ref}: ${m}`),
-    }).catch(async (e) => {
-      // The disk is in the browser's storage, IndexedDB or OPFS alike: its quota is the limit.
-      const q = await navigator.storage?.estimate?.().catch(() => null);
-      const gb = (n) => (n / 2 ** 30).toFixed(1);
-      throw q?.quota ? new Error(`${e.message} (this site may keep ${gb(q.quota)} GB here, ${gb(q.usage)} GB used)`) : e;
-    });
+    const label = `psb-${hex(sum.slice(0, 6))}`;
+    const stage = new Uint8Array(await (await get("pull.cpio")).arrayBuffer());
+    const pullNew = async () => {
+      await resetDataDisk({ name: label }).catch(() => {});
+      save([...without(label), { ref, label, pending: true }]);
+      shown();
+      const disk = await openDataDisk({ name: label, template, size: DISK_BYTES });
+      await relabel(disk, label);
+      // Kept storage has more room in some browsers (Firefox), and is not evicted.
+      await navigator.storage?.persist?.().catch(() => {});
+      await pull({
+        kernel, stage, disk, ref, label, proxy: PROXY,
+        setup: [...$("setup").querySelectorAll("input:checked")].map((i) => i.value),
+        attach(v) {
+          vm = v;
+          term.reset();
+          v.onOutput((b) => term.write(b));
+        },
+        log: (m) => status(`Pulling ${ref}: ${m}`),
+      }).catch(async (e) => {
+        // The disk is in the browser's storage, IndexedDB or OPFS alike: its quota is the limit.
+        const q = await navigator.storage?.estimate?.().catch(() => null);
+        const gb = (n) => (n / 2 ** 30).toFixed(1);
+        await resetDataDisk({ name: label }).catch(() => {});
+        save(without(label));
+        shown();
+        throw q?.quota ? new Error(`${e.message} (this site may keep ${gb(q.quota)} GB here, ${gb(q.usage)} GB used)`) : e;
+      });
+      return disk;
+    };
+    const disk = await (navigator.locks ? navigator.locks.request(lock(label), pullNew) : pullNew());
     vm = null;
-    list.push({ ref, label });
-    save(list);
-    shown();
+    save([...without(label), { ref, label }]);
     $("image").value = "";
     open.set(label, disk);
   }
-  return Promise.all(list.map((i) => open.get(i.label) ?? openDataDisk({ name: i.label, template })));
+  return Promise.all(finished().map((i) => open.get(i.label) ?? openDataDisk({ name: i.label, template })));
 }
 
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const support = await checkSupport();
   if (!support.ok) return status(`This browser cannot run unkernel: ${support.problems.join("; ")}`);
-  $("boot").disabled = true;
+  // The pulled images' disks are in use until the boot ends.
+  $("boot").disabled = $("forget").disabled = true;
   try {
     status("Loading the kernel…");
-    const kernel = await WebAssembly.compileStreaming(fetch("unkernel/unkernel.wasm"));
+    const kernel = await WebAssembly.compileStreaming(get("unkernel/unkernel.wasm"));
     const pulled = await images(kernel);
     status("Loading psboot…");
     const [stage1, d] = await Promise.all([
-      fetch("stage1.cpio").then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)),
+      get("stage1.cpio").then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)),
       disks(),
     ]);
     if (!d.length && !pulled.length && !$("samples").checked) throw new Error("nothing to boot: pick the samples, disk images or a container image");
@@ -200,7 +230,7 @@ $("form").addEventListener("submit", async (e) => {
       cmdline: [
         "psboot.menu=10",
         $("samples").checked && "psboot.url=http://psboot.web/entries.txt",
-        pulled.length && `psboot.root=LABEL=${saved().at(-1).label}`,
+        pulled.length && `psboot.root=LABEL=${finished().at(-1).label}`,
       ].filter(Boolean).join(" "),
       opts: {
         net,
@@ -229,6 +259,8 @@ $("form").addEventListener("submit", async (e) => {
     status(String(err.message ?? err));
   } finally {
     vm = null;
-    $("boot").disabled = false;
+    $("boot").disabled = $("forget").disabled = false;
   }
 });
+// index.html keeps Boot disabled until here.
+$("boot").disabled = false;
