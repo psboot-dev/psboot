@@ -155,8 +155,9 @@ fn chosen(o: &Opts, roots: &[Root], args: &[String], c: menu::Chosen) -> Result<
                 p.fetch(&dev, &bls::entry_files(e))?;
             }
             let uki = bls::mounted().uki_file(e);
-            let image =
-                uki.as_deref().map(|u| measure::staged(u, "uki.efi").map_err(|err| format!("{}: {err}", u.display())));
+            let image = uki
+                .as_deref()
+                .map(|u| measure::staged_checked(u, "uki.efi").map_err(|err| format!("{}: {err}", u.display())));
             let image = image.transpose()?;
             let read = &bls::Entry { file: image.clone().or_else(|| e.file.clone()), ..e.clone() };
             let checks = uki.as_deref().zip(image.as_deref()).filter(|_| policy().locked);

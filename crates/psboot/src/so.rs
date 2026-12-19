@@ -9,6 +9,7 @@ const MOST: usize = 1 << 30;
 const ET_DYN: usize = 3;
 const PT_LOAD: usize = 1;
 const PT_DYNAMIC: usize = 2;
+const PT_GNU_RELRO: usize = 0x6474_e552;
 const PF_X: usize = 1;
 const PF_W: usize = 2;
 const PF_R: usize = 4;
@@ -34,7 +35,7 @@ mod arch {
     pub const R_SYMBOL: [u32; 3] = [1, 6, 7];
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(target_arch = "aarch64")]
 mod arch {
     pub const EM: usize = 183; // EM_AARCH64
     pub const R_NONE: u32 = 0;
@@ -42,6 +43,9 @@ mod arch {
     /// R_AARCH64_ABS64, _GLOB_DAT, _JUMP_SLOT: the symbol's address plus the addend.
     pub const R_SYMBOL: [u32; 3] = [257, 1025, 1026];
 }
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+compile_error!("psboot loads plugins on x86_64 and aarch64 only");
 
 /// A loaded object; it stays for psboot's life. `symtab` and `strtab` are offsets in its `span` bytes at `base`.
 pub struct Object {
@@ -138,7 +142,8 @@ pub fn load(b: &[u8], export: &dyn Fn(&str) -> Option<usize>) -> io::Result<Obje
 }
 
 impl Object {
-    /// Fills the mapping: the segments, the relocations, then what each segment may do.
+    /// Fills the mapping: the segments, the relocations, then what each segment may do; what is read-only after
+    /// relocation (PT_GNU_RELRO) is then.
     fn link(&mut self, b: &[u8], segs: &[Seg], page: usize, export: &dyn Fn(&str) -> Option<usize>) -> io::Result<()> {
         let (base, span) = (self.base, self.span);
         let o = self;
@@ -214,6 +219,16 @@ impl Object {
                 .filter(|(f, _)| s.flags & f != 0)
                 .fold(0, |p, (_, x)| p | x);
             if unsafe { libc::mprotect(from as *mut c_void, to - from, prot) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        // Its whole pages, as ld.so does.
+        for s in segs.iter().filter(|s| s.kind == PT_GNU_RELRO) {
+            let (from, to) = (base + s.va / page * page, base + (s.va + s.mem) / page * page);
+            if to > base + span {
+                return Err(bad("bad segment"));
+            }
+            if to > from && unsafe { libc::mprotect(from as *mut c_void, to - from, libc::PROT_READ) } != 0 {
                 return Err(io::Error::last_os_error());
             }
         }
