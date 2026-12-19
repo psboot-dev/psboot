@@ -1,6 +1,6 @@
 //! The boot menu.
 use crate::bind::{self, Hot};
-use crate::evdev::{EV_KEY, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_RIGHTCTRL, KEY_RIGHTSHIFT};
+use crate::evdev::{EV_KEY, KEY_LEFTALT, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_RIGHTALT, KEY_RIGHTCTRL, KEY_RIGHTSHIFT};
 use crate::input::{Inputs, Key, Term, burg_key, burg_term_key, hot, key, term_hot, term_key};
 use crate::out::{Out, menu_tty};
 use crate::pointer::Act;
@@ -168,7 +168,7 @@ pub fn choose(menu: Menu) -> Choice {
     // What the picture has: drawn again only when that changes, a big screen taking a while.
     let mut drawn = None;
     // What a typed key said, until the next key.
-    let (mut note, mut shift, mut ctrl) = (None::<String>, false, false);
+    let (mut note, mut shift, mut ctrl, mut alt) = (None::<String>, false, false, false);
     // The bar as drawn last, and when.
     let (mut eased, mut eased_at) = (None::<BarAt>, Instant::now());
     // A BURG theme's node that has the focus instead of an item: one of its buttons, reached by its anchors.
@@ -265,8 +265,12 @@ pub fn choose(menu: Menu) -> Choice {
             if t == EV_KEY && matches!(c, KEY_LEFTCTRL | KEY_RIGHTCTRL) {
                 ctrl = v != 0;
             }
-            let name = burg_key(t, c, v, shift, ctrl);
-            keys.extend(key(t, c, v).map(|k| (k, hot(t, c, v, shift), v == 2, name)));
+            if t == EV_KEY && matches!(c, KEY_LEFTALT | KEY_RIGHTALT) {
+                alt = v != 0;
+            }
+            // A BURG theme names Ctrl chords, none with Alt.
+            let name = burg_key(t, c, v, shift, ctrl).filter(|_| !alt);
+            keys.extend(key(t, c, v).map(|k| (k, hot(t, c, v, shift, ctrl || alt), v == 2, name)));
         }
         keys.extend(inputs.term().into_iter().map(|k| (term_key(k), term_hot(k), false, burg_term_key(k))));
         // A key psboot leaves unbound does what a BURG theme binds to it.
