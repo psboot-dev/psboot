@@ -155,15 +155,16 @@ pub fn bless(verb: &str) -> Result {
     Ok(())
 }
 
-/// Runs one check: an error when it fails, or has not ended after `limit` (it is killed). fork and execv, as
-/// gunzip, for std::process's size.
+/// Runs one check: an error when it fails, or has not ended after `limit` (it is killed, with what it started: its
+/// process group). fork and execv, as gunzip, for std::process's size.
 fn check(file: &Path, limit: Duration) -> Result {
     let f = CString::new(file.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let argv = [f.as_ptr(), std::ptr::null()];
-    // SAFETY: the child calls only execv and _exit.
+    // SAFETY: the child calls only setpgid, execv and _exit.
     let pid = unsafe {
         match libc::fork() {
             0 => {
+                libc::setpgid(0, 0);
                 libc::execv(f.as_ptr(), argv.as_ptr());
                 libc::_exit(127)
             }
@@ -179,7 +180,7 @@ fn check(file: &Path, limit: Duration) -> Result {
             0 if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
             0 => {
                 unsafe {
-                    libc::kill(pid, libc::SIGKILL);
+                    libc::kill(-pid, libc::SIGKILL);
                     libc::waitpid(pid, &mut st, 0);
                 }
                 return Err(format!("not done after {} s", limit.as_secs()));
@@ -367,6 +368,14 @@ mod tests {
         fs::write(&f, "#!/bin/sh\nkill -9 $$\n").unwrap();
         fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(check(&f, Duration::from_secs(5)), Err("signal: 9".into()));
+        let (f, child) = (t.join("hangs"), t.join("child"));
+        fs::write(&f, format!("#!/bin/sh\nsleep 30 &\necho $! > {}\nwait\n", child.display())).unwrap();
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(check(&f, Duration::from_millis(500)), Err("not done after 0 s".into()));
+        let child = fs::read_to_string(&child).unwrap();
+        // Killed: gone, or a zombie where nothing reaps it.
+        let stat = fs::read_to_string(format!("/proc/{}/stat", child.trim())).unwrap_or_default();
+        assert!(stat.is_empty() || stat.contains(") Z "), "{stat}");
         fs::remove_dir_all(&t).unwrap();
     }
 }
