@@ -54,53 +54,9 @@ fn load_into(dirs: &[PathBuf], root: &Path, kver: &str) -> Vec<String> {
     // A directory's own, then those of the directories in it, no deeper.
     let below = |d: &PathBuf| [d.clone()].into_iter().chain(list(d, true));
     let files: Vec<PathBuf> = dirs.iter().flat_map(below).flat_map(|d| list(&d, false)).collect();
+    let mut room = psboot_core::room();
     for dir in dirs {
-        for d in ["themes", "icons"] {
-            for from in list(&dir.join(d), true) {
-                let name = from.file_name().unwrap_or_default();
-                let to = root.join(SHARE).join(d).join(name);
-                if !to.exists() && copy(&from, &to, &mut psboot_core::room()).is_ok() {
-                    log!("{d}: {}", name.to_string_lossy());
-                }
-            }
-        }
-        // The PF2 fonts of a BURG themes tree, beside it as in BURG's own directory, a file each.
-        let fonts = dir.join("fonts");
-        let plain = fs::symlink_metadata(&fonts).is_ok_and(|m| m.is_dir());
-        for e in fs::read_dir(fonts).into_iter().flatten().flatten().filter(|_| plain) {
-            let (name, to) = (e.file_name(), root.join(SHARE).join("fonts").join(e.file_name()));
-            if Path::new(&name).extension().is_some_and(|x| x == "pf2")
-                && !to.exists()
-                && let Ok(b) = psboot_core::read_file(e.path(), FONT_MAX)
-                && fs::create_dir_all(root.join(SHARE).join("fonts")).is_ok()
-                && fs::write(to, b).is_ok()
-            {
-                log!("fonts: {}", name.to_string_lossy());
-            }
-        }
-        // Game pads' profiles, a file each.
-        let pads = dir.join("pads");
-        let plain = fs::symlink_metadata(&pads).is_ok_and(|m| m.is_dir());
-        for e in fs::read_dir(pads).into_iter().flatten().flatten().filter(|_| plain) {
-            let to = root.join(SHARE).join("pads").join(e.file_name());
-            if !to.exists()
-                && let Ok(b) = psboot_core::read_file(e.path(), PAD_MAX)
-                && fs::create_dir_all(root.join(SHARE).join("pads")).is_ok()
-            {
-                let _ = fs::write(to, b);
-            }
-        }
-        // The theme's name, Bluetooth pairings and Wi-Fi networks, and the keys psboot.remote= lets in.
-        for (f, cap) in [("theme", THEME_NAME_MAX), ("connection.json", CONNECTIONS_MAX), ("authorized_keys", KEYS_MAX)]
-        {
-            let to = root.join("etc/psboot").join(f);
-            if !to.exists()
-                && let Ok(b) = psboot_core::read_file(dir.join(f), cap)
-                && fs::create_dir_all(root.join("etc/psboot")).is_ok()
-            {
-                let _ = fs::write(to, b);
-            }
-        }
+        own_files(dir, root, &mut room);
     }
     let mut new = vec![];
     for f in files {
@@ -120,12 +76,62 @@ fn load_into(dirs: &[PathBuf], root: &Path, kver: &str) -> Vec<String> {
     new
 }
 
+/// The loose files of psboot's directory `dir` copied under `root` where psboot looks for them, unless there; the
+/// themes and icon packs `room` bytes in all.
+fn own_files(dir: &Path, root: &Path, room: &mut u64) {
+    for d in ["themes", "icons"] {
+        for from in list(&dir.join(d), true) {
+            let name = from.file_name().unwrap_or_default();
+            let to = root.join(SHARE).join(d).join(name);
+            if !to.exists() && copy(&from, &to, room).is_ok() {
+                log!("{d}: {}", name.to_string_lossy());
+            }
+        }
+    }
+    // The PF2 fonts of a BURG themes tree, beside it as in BURG's own directory, and game pads' profiles: a file
+    // each.
+    for (d, cap) in [("fonts", FONT_MAX), ("pads", PAD_MAX)] {
+        let from = dir.join(d);
+        let plain = fs::symlink_metadata(&from).is_ok_and(|m| m.is_dir());
+        for e in fs::read_dir(from).into_iter().flatten().flatten().filter(|_| plain) {
+            let name = e.file_name();
+            let font = Path::new(&name).extension().is_some_and(|x| x == "pf2");
+            if (font || d == "pads") && copy_small(&e.path(), &root.join(SHARE).join(d).join(&name), cap) && font {
+                log!("fonts: {}", name.to_string_lossy());
+            }
+        }
+    }
+    // The theme's name, Bluetooth pairings and Wi-Fi networks, and the keys psboot.remote= lets in.
+    for (f, cap) in [("theme", THEME_NAME_MAX), ("connection.json", CONNECTIONS_MAX), ("authorized_keys", KEYS_MAX)] {
+        copy_small(&dir.join(f), &root.join("etc/psboot").join(f), cap);
+    }
+}
+
+/// A regular file of at most `cap` bytes copied to `to`, unless `to` is there; whether it was.
+fn copy_small(from: &Path, to: &Path, cap: u64) -> bool {
+    if to.exists() {
+        return false;
+    }
+    let Ok(b) = psboot_core::read_file(from, cap) else { return false };
+    to.parent().is_some_and(|d| fs::create_dir_all(d).is_ok()) && fs::write(to, b).is_ok()
+}
+
 fn unpack(f: &Path, root: &Path, kver: &str) -> io::Result<()> {
     let file = psboot_core::read_file(f, psboot_core::room())?;
-    let (b, s) = sig::split(&file);
-    let locked = kexec::locked_down();
+    unpack_as(&file, root, kver, kexec::locked_down(), sig::verify)
+}
+
+/// [`unpack`] of a plugin's bytes, `locked` saying whether Secure Boot holds and `verify` checking a signature.
+fn unpack_as(
+    file: &[u8],
+    root: &Path,
+    kver: &str,
+    locked: bool,
+    verify: impl Fn(&[u8], &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let (b, s) = sig::split(file);
     if let (true, Some(s)) = (locked, s) {
-        sig::verify(b, s).map_err(|e| io::Error::other(format!("its signature: {e}")))?;
+        verify(b, s).map_err(|e| io::Error::other(format!("its signature: {e}")))?;
     }
     let zstd = b.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]);
     let b = if zstd { Cow::Owned(psboot_core::unzstd(b, psboot_core::room())?) } else { Cow::Borrowed(b) };
@@ -136,7 +142,7 @@ fn unpack(f: &Path, root: &Path, kver: &str) -> io::Result<()> {
     if let Some(k) = other_kernel(&entries, kver) {
         return Err(io::Error::other(format!("its modules are for {k}, this kernel is {kver}")));
     }
-    measure(&file)?;
+    measure(file)?;
     // Under Secure Boot, only what a Secure Boot key signed or the kernel checks.
     if locked && s.is_none() {
         if !entries.iter().all(data) {
@@ -184,7 +190,8 @@ fn copy(from: &Path, to: &Path, room: &mut u64) -> io::Result<()> {
         if t.is_dir() {
             copy(&e.path(), &dst, room)?;
         } else if t.is_file() && e.metadata()?.len() <= THEME_FILE_MAX {
-            *room = room.checked_sub(fs::copy(e.path(), dst)?).ok_or_else(|| io::Error::other("too large"))?;
+            *room = room.checked_sub(e.metadata()?.len()).ok_or_else(|| io::Error::other("too large"))?;
+            fs::copy(e.path(), dst)?;
         }
     }
     Ok(())
@@ -300,6 +307,46 @@ mod tests {
             assert_eq!(data(&f(name)), ok, "{name}");
         }
         assert!(data(&Entry::new("usr/share/psboot/keymaps", D | 0o755, &[])));
+    }
+
+    #[test]
+    fn under_secure_boot() {
+        let dir = std::env::temp_dir().join(format!("psboot-psb-locked-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let theme = Entry::new("usr/share/psboot/themes/dark/theme.toml", FILE | 0o644, b"");
+        let so = Entry::new("usr/lib/psboot/plugins/x.so", FILE | 0o755, b"\x7fELF");
+        let data = cpio::write([theme.clone()]).unwrap();
+        let code = cpio::write([theme, so]).unwrap();
+        let signed = |b: &[u8]| sig::append(b, b"signature");
+        let good = |_: &[u8], s: &[u8]| if s == b"signature" { Ok(()) } else { Err(io::Error::other("forged")) };
+        let bad = |_: &[u8], _: &[u8]| Err(io::Error::other("no trusted key signed it"));
+        let run = |name: &str, file: &[u8], locked, verify: &dyn Fn(&[u8], &[u8]) -> io::Result<()>| {
+            let root = dir.join(name);
+            (unpack_as(file, &root, "6.1.0", locked, verify), root)
+        };
+        let (so, toml) = ("usr/lib/psboot/plugins/x.so", "usr/share/psboot/themes/dark/theme.toml");
+
+        let (r, root) = run("unsigned-data", &data, true, &bad);
+        assert!(r.is_ok() && root.join(toml).exists(), "{r:?}");
+        let (r, root) = run("unsigned-code", &code, true, &good);
+        assert!(r.is_err() && !root.join(so).exists() && !root.join(toml).exists(), "{r:?}");
+        let (r, root) = run("signed-forged", &signed(&code), true, &bad);
+        assert!(r.unwrap_err().to_string().starts_with("its signature: "));
+        assert!(!root.join(toml).exists());
+        let (r, root) = run("signed", &signed(&code), true, &good);
+        assert!(r.is_ok() && root.join(so).exists() && root.join(toml).exists(), "{r:?}");
+        // Without Secure Boot the signature is not looked at.
+        let (r, root) = run("open", &signed(&code), false, &bad);
+        assert!(r.is_ok() && root.join(so).exists(), "{r:?}");
+
+        // A link in the root, there before, takes an unsigned plugin's files nowhere.
+        let (root, elsewhere) = (dir.join("linked"), dir.join("elsewhere"));
+        fs::create_dir_all(root.join("usr/share")).unwrap();
+        fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("usr/share/psboot")).unwrap();
+        assert!(unpack_as(&data, &root, "6.1.0", true, bad).is_err());
+        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
