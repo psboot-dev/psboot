@@ -72,8 +72,9 @@ pub(crate) fn test_roots() -> Option<Vec<rustls::pki_types::TrustAnchor<'static>
     Some(roots.roots)
 }
 
+/// `url`'s body, as [`get_up_to`] reads it.
 pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
-    read_url(url, false, BODY_MAX)
+    get_up_to(url, BODY_MAX)
 }
 
 /// As [`get_bytes`], refusing a URL or a redirect that is not https.
@@ -187,6 +188,7 @@ static TOKENS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::d
 pub(crate) fn get(repo: &Repo, url: &str, headers: &[(&str, &str)]) -> Result<Response<ureq::Body>, String> {
     let key = format!("{}/{}", repo.endpoint, repo.name);
     let cached = || TOKENS.lock().unwrap().get(&key).cloned();
+    let https_only = repo.endpoint.starts_with("https://");
     let mut fresh = false;
     loop {
         let mut req = agent().get(url);
@@ -196,7 +198,13 @@ pub(crate) fn get(repo: &Repo, url: &str, headers: &[(&str, &str)]) -> Result<Re
         if let Some(a) = cached() {
             req = req.header("Authorization", a);
         }
-        let r = req.config().http_status_as_error(false).build().call().map_err(|e| format!("{url}: {e}"))?;
+        let r = req
+            .config()
+            .http_status_as_error(false)
+            .https_only(https_only)
+            .build()
+            .call()
+            .map_err(|e| format!("{url}: {e}"))?;
         match r.status().as_u16() {
             200..=299 => return Ok(r),
             401 if !fresh => {
@@ -405,6 +413,14 @@ mod tests {
         assert!(read_url(&url, true, BODY_MAX).unwrap_err().contains("https only"));
         server.set_nonblocking(true).unwrap();
         assert!(server.accept().is_err(), "connected over http");
+        // A registry asked over https: nothing of it over http.
+        let repo = Repo { endpoint: "https://reg.test".into(), name: "o/x".into() };
+        let e = get(&repo, &url, &[]).err().unwrap();
+        assert!(e.contains("https only"), "{e}");
+        assert!(server.accept().is_err(), "connected over http");
+        // An http:// URL is read as it is named.
+        let e = answering_with("HTTP/1.1 200 OK\r\n", b"{}");
+        assert_eq!(get_bytes(&format!("{e}/catalog.json")).unwrap(), b"{}");
     }
 
     /// A stand-in registry that answers each connection with `head` and no body.
