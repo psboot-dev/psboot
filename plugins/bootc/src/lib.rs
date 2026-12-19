@@ -227,6 +227,10 @@ fn boot(r: &str, login: &str) -> Option<String> {
         Err(e) => return Some(e),
     };
     let total: u64 = layers.iter().map(|l| l.size).sum();
+    // The image is about the layers' size or more: LZ4 packs no tighter than their gzip or zstd.
+    if total > CPIO_MAX {
+        return Some(format!("{} of layers: the image would be more than one initrd file holds", mib(total)));
+    }
     let biggest = layers.iter().map(|l| l.size).max().unwrap_or(0);
     let (n, d) = MEMORY_PER_LAYER;
     let need = total / d * n + biggest + MEMORY_SPARE;
@@ -296,6 +300,13 @@ fn build(
         host::busy(&format!("{r}: {what}, unpacking ({} so far)", mib(w.size())));
         unpack(&at, l, &mut w, &mut gone, &mut kept)?;
         files::remove(&at);
+        if w.size() > CPIO_MAX {
+            return Err(format!(
+                "the image is over {} after layer {} of {n}: more than one initrd file holds",
+                mib(w.size()),
+                n - i
+            ));
+        }
     }
     let kver = kept.kver();
     if kept.files.contains_key("etc/selinux/config") {
