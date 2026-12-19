@@ -58,23 +58,20 @@ pub trait Disks {
     }
 
     /// LABEL= and UUID= name file systems, PARTLABEL= and PARTUUID= GPT
-    /// partitions with one on them, PARTUUID= an MBR one too ([`Disks::mbr`]),
+    /// partitions, PARTUUID= an MBR one too ([`Disks::mbr`]),
     /// anything else a block device node. LABEL= and PARTLABEL= stand in for each other
     /// where `boots` says yes.
     fn find(&self, spec: &str, boots: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
         let by_fs = |f: &dyn Fn(&Fs) -> bool| self.devices().into_iter().find(|d| probe(d).is_some_and(|fs| f(&fs)));
-        let by_part = |f: &dyn Fn(&Entry) -> bool| {
-            self.partitions().into_iter().find(|p| f(&p.entry) && probe(&p.dev).is_some()).map(|p| p.dev)
-        };
+        // A partition's name or GUID needs no file system to be found by: one psboot cannot mount fails there.
+        let by_part = |f: &dyn Fn(&Entry) -> bool| self.partitions().into_iter().find(|p| f(&p.entry)).map(|p| p.dev);
         match spec.split_once('=') {
             Some(("LABEL", v)) => by_fs(&|f| f.label == v).or_else(|| by_part(&|e| e.name == v).filter(|d| boots(d))),
             Some(("UUID", v)) => by_fs(&|f| f.uuid.eq_ignore_ascii_case(v)),
             Some(("PARTLABEL", v)) => {
                 by_part(&|e| e.name == v).or_else(|| by_fs(&|f| f.label == v).filter(|d| boots(d)))
             }
-            Some(("PARTUUID", v)) => {
-                by_part(&|e| e.uuid.eq_ignore_ascii_case(v)).or_else(|| self.mbr(v).filter(|d| probe(d).is_some()))
-            }
+            Some(("PARTUUID", v)) => by_part(&|e| e.uuid.eq_ignore_ascii_case(v)).or_else(|| self.mbr(v)),
             _ => Some(PathBuf::from(spec)).filter(|d| is_block(d)),
         }
     }
@@ -175,11 +172,34 @@ fn ordered_by(mut v: Vec<String>, rank: &dyn Fn(&str) -> u8) -> Vec<String> {
     v
 }
 
+/// The whole disks in the sysfs class directory `sys`, by name: a device's, not a partition, with a medium (a card
+/// reader without a card has none), and not an optical drive. Loop devices, RAM disks, device mapper and MD volumes
+/// have no device.
+pub fn whole_disks(sys: &Path) -> Vec<String> {
+    let disk = |d: &Path| {
+        let text = |f: &str| fs::read_to_string(d.join(f)).map(|s| s.trim().to_string()).unwrap_or_default();
+        d.join("device").exists()
+            && !d.join("partition").exists()
+            && text("size").parse::<u64>().is_ok_and(|n| n > 0)
+            && text("device/type") != SCSI_ROM
+    };
+    let mut names: Vec<String> = fs::read_dir(sys)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| disk(&e.path()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The SCSI peripheral type of a CD or DVD drive, which every optical drive Linux names sr has.
+const SCSI_ROM: &str = "5";
+
 impl Disks for Sysfs {
     fn disks(&self) -> Vec<(PathBuf, u64)> {
-        let names =
-            fs::read_dir(sys()).into_iter().flatten().flatten().filter(|e| !e.path().join("partition").exists());
-        let names = ordered(names.map(|e| e.file_name().to_string_lossy().into_owned()).collect());
+        let names = ordered(whole_disks(&sys()));
         names
             .into_iter()
             .map(|d| {
@@ -304,6 +324,23 @@ mod tests {
         let d = disk("label: gpt\nsize=8MiB\n");
         fs::File::options().write(true).open(&img).unwrap().write_all_at(&[0x4d, 0x3c, 0x2b, 0x1a], 440).unwrap();
         assert_eq!(d.mbr("1a2b3c4d-01"), None);
+        fs::remove_file(img).unwrap();
+    }
+
+    /// PARTUUID= and PARTLABEL= find a partition with no file system psboot knows (LUKS, f2fs): mounting it fails.
+    #[test]
+    fn by_partition_without_a_file_system() {
+        let img = std::env::temp_dir().join(format!("psboot-partuuid-{}", std::process::id()));
+        fs::File::create(&img).unwrap().set_len(16 << 20).unwrap();
+        let mut c = Command::new("sfdisk").arg("--quiet").arg(&img).stdin(Stdio::piped()).spawn().unwrap();
+        let table = "label: gpt\nsize=4MiB, name=luks, uuid=01234567-89ab-cdef-0123-456789abcdef\nsize=4MiB, name=b\n";
+        c.stdin.take().unwrap().write_all(table.as_bytes()).unwrap();
+        assert!(c.wait().unwrap().success());
+        let d = Image(img.clone());
+        let p = |n: u32| Some(PathBuf::from(format!("/fake/p{n}")));
+        assert_eq!(d.find("PARTUUID=01234567-89AB-cdef-0123-456789abcdef", &|_| false), p(1));
+        assert_eq!(d.find("PARTLABEL=b", &|_| false), p(2));
+        assert_eq!(d.find("PARTLABEL=c", &|_| true), None);
         fs::remove_file(img).unwrap();
     }
 

@@ -42,7 +42,8 @@ fn guid() -> Res<String> {
 /// finds, `bytes` of it or all of it, and where that is, in words. Writes nothing.
 pub fn plan(f: &File, sector: u64, bytes: Option<u64>, label: &str) -> Res<(Vec<Entry>, Entry, String)> {
     let (l, was) = gpt::both(f, sector)?;
-    let room = free::room(sector, (l.first_usable, l.last_usable), l.entries, &was)?;
+    let slots = free::Slots::of(&was);
+    let room = free::room(sector, (l.first_usable, l.last_usable), l.entries, &was, slots)?;
     let (first_lba, last_lba) = free::sized(&room, sector, bytes)?;
     let name = format!("{MARK}{label}");
     if name.encode_utf16().count() > 36 {
@@ -52,7 +53,7 @@ pub fn plan(f: &File, sector: u64, bytes: Option<u64>, label: &str) -> Res<(Vec<
     // Another system on the drive that finds its root by type must not take this one: it boots by root=UUID=.
     let e = Entry { n: room.slot, kind: kind.into(), uuid: guid()?, name, first_lba, last_lba, attrs: gpt::NO_AUTO };
     let mut place = format!("in the free space {}", free::place(&room, &was));
-    if let Some(r) = free::renumbered(&free::moved(&was, e.n, true), true) {
+    if let Some(r) = free::renumbered(&free::moved(&was, e.n, true, slots), true) {
         place += &format!("; {r}");
     }
     Ok((was, e, place))
@@ -60,7 +61,7 @@ pub fn plan(f: &File, sector: u64, bytes: Option<u64>, label: &str) -> Res<(Vec<
 
 /// `was` with `e` put in its slot, those that [`free::moved`] names one slot up.
 pub fn with(was: &[Entry], e: &Entry) -> Vec<Entry> {
-    let moved = free::moved(was, e.n, true);
+    let moved = free::moved(was, e.n, true, free::Slots::of(was));
     let up = |x: &Entry| Entry { n: if moved.contains(&x) { x.n + 1 } else { x.n }, ..x.clone() };
     let mut now: Vec<Entry> = was.iter().map(up).chain([e.clone()]).collect();
     now.sort_by_key(|x| x.n);
@@ -69,7 +70,7 @@ pub fn with(was: &[Entry], e: &Entry) -> Vec<Entry> {
 
 /// `was` without partition `n`, those that [`free::moved`] names one slot down.
 pub fn without(was: &[Entry], n: u32) -> Vec<Entry> {
-    let moved = free::moved(was, n, false);
+    let moved = free::moved(was, n, false, free::Slots::of(was));
     let down = |x: &Entry| Entry { n: if moved.contains(&x) { x.n - 1 } else { x.n }, ..x.clone() };
     was.iter().filter(|x| x.n != n).map(down).collect()
 }
@@ -93,9 +94,9 @@ pub fn add(f: &File, sector: u64, was: &[Entry], e: &Entry) -> Res {
 
 /// Slot `n` of the GPT on `f` filled with `e` or emptied, as psboot_blk::free has it for the disk.
 fn write_slot(f: &File, sector: u64, was: &[Entry], n: u32, e: Option<&Entry>) -> std::io::Result<()> {
-    match free::apple(was) {
-        true => gpt::shift(f, sector, was, n, e),
-        false => gpt::fill(f, sector, was, n, e),
+    match free::Slots::of(was) {
+        free::Slots::Ordered => gpt::shift(f, sector, was, n, e),
+        free::Slots::FirstUnused => gpt::fill(f, sector, was, n, e),
     }
 }
 
@@ -111,7 +112,7 @@ fn read_back(f: &File, sector: u64, want: &[Entry]) -> Res {
 /// `name`, still named so. Writes nothing.
 pub fn removal(f: &File, sector: u64, n: u32, name: Option<&str>) -> Res<(Vec<Entry>, Entry)> {
     let (l, was) = gpt::both(f, sector)?;
-    free::checked((l.first_usable, l.last_usable), &was)?;
+    free::checked((l.first_usable, l.last_usable), &was, free::Slots::of(&was))?;
     let e = free::removable(&was, n)?.clone();
     if let Some(name) = name.filter(|&w| w != e.name) {
         return Err(format!("partition {n} is named {}, not {name}", e.name));
@@ -226,7 +227,7 @@ pub fn repair(drive: &str, yes: bool) -> Res {
     };
     drop(f);
     let (bad, good) = copies(d);
-    log(&format!("{disk}: {bad} does not pass its checks; {good} does"));
+    log(&format!("{disk}: {bad} is damaged, out of date or not at its place; {good} passes its checks"));
     let what = format!(
         "This writes {bad} of {disk} again from {good}. Its partitions stay as they are; nothing else on {disk} changes."
     );
@@ -263,7 +264,7 @@ pub fn remove(drive: &str, n: u32, name: Option<&str>, esp: Option<&str>, yes: b
         }
         _ => String::new(),
     };
-    let moved = free::moved(&was, n, false);
+    let moved = free::moved(&was, n, false, free::Slots::of(&was));
     for p in [n].into_iter().chain(moved.iter().map(|x| x.n)).map(|k| part_path(&disk, k)) {
         if let Some(m) = mounts::of(&p).first() {
             return Err(format!("{p} is mounted on {}; not changing {disk}", m.display()));
@@ -290,7 +291,7 @@ pub fn put(disk: &str, sector: u64, bytes: u64, was: &[Entry], e: &Entry) -> Res
     }
     unchanged(&f, sector, was).map_err(|e| format!("{disk}: {e}; not changing it"))?;
     log(&format!("{disk}: adding partition {} ({})", e.n, e.name));
-    let out: Vec<Entry> = free::moved(was, e.n, true).into_iter().cloned().collect();
+    let out: Vec<Entry> = free::moved(was, e.n, true, free::Slots::of(was)).into_iter().cloned().collect();
     kernel_kept(disk, sector, was, &out, &with(was, e), || add(&f, sector, was, e)).map_err(|e| format!("{disk}: {e}"))
 }
 
@@ -298,7 +299,7 @@ pub fn put(disk: &str, sector: u64, bytes: u64, was: &[Entry], e: &Entry) -> Res
 /// Apple Silicon disk, the kernel's partitions kept the table's ([`kernel_kept`]): refused, nothing written, while
 /// one that moves is in use.
 fn take_out(disk: &str, sector: u64, was: &[Entry], n: u32) -> Res {
-    let moved = free::moved(was, n, false);
+    let moved = free::moved(was, n, false, free::Slots::of(was));
     let out: Vec<Entry> = was.iter().filter(|x| x.n == n || moved.contains(x)).cloned().collect();
     kernel_kept(disk, sector, was, &out, &without(was, n), || delete(&open_rw(disk)?, sector, was, n))
         .map_err(|e| format!("{disk}: {e}"))
@@ -374,7 +375,8 @@ struct At {
 impl At {
     /// The shared ESP's device, once the root is added.
     fn esp(&self) -> Option<String> {
-        let moves = |n: u32| free::moved(&self.was, self.entry.n, true).iter().any(|x| x.n == n);
+        let moves =
+            |n: u32| free::moved(&self.was, self.entry.n, true, free::Slots::of(&self.was)).iter().any(|x| x.n == n);
         self.esp.map(|n| part_path(&self.disk, if moves(n) { n + 1 } else { n }))
     }
 }
@@ -452,7 +454,7 @@ impl Target for Free {
         let (disk, e) = (&a.disk, &a.entry);
         let canon = |p: &str| fs::canonicalize(p).unwrap_or_else(|_| p.into());
         let stores = [&root.stored.image, &root.stored.runtime_layout].map(|l| l.as_ref().map(|l| canon(l.dev())));
-        if let Some(p) = free::moved(&a.was, e.n, true)
+        if let Some(p) = free::moved(&a.was, e.n, true, free::Slots::of(&a.was))
             .iter()
             .map(|x| part_path(disk, x.n))
             .find(|p| stores.contains(&Some(canon(p))))

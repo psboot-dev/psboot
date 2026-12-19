@@ -70,7 +70,8 @@ pub(crate) fn room_on(d: &Drive) -> Result<Room, String> {
     }
     let s = d.sector.max(1);
     let usable = (d.usable.0 / s, (d.usable.1 / s).saturating_sub(1));
-    room::room(s, usable, d.slots, &entries(d))
+    let all = entries(d);
+    room::room(s, usable, d.slots, &all, room::Slots::of(&all))
 }
 
 /// Which copy of `d`'s GPT a write that was cut short left damaged, where the other is whole and psboot-install's
@@ -96,7 +97,7 @@ pub(crate) fn place(d: &Drive, r: &Room) -> String {
 /// as a sentence: "Partition 5 (Apple recovery) becomes partition 6. "; empty when nothing.
 pub(crate) fn renumbered(d: &Drive, n: u32, up: bool) -> String {
     let all = entries(d);
-    let Some(r) = room::renumbered(&room::moved(&all, n, up), up) else { return String::new() };
+    let Some(r) = room::renumbered(&room::moved(&all, n, up, room::Slots::of(&all)), up) else { return String::new() };
     let mut c = r.chars();
     c.next().map_or(String::new(), |f| format!("{}{}. ", f.to_uppercase(), c.as_str()))
 }
@@ -114,6 +115,7 @@ pub(crate) fn not_target(d: &Drive) -> Option<String> {
         )),
         (Table::Gpt, Err(e)) => Some(e),
         (Table::Mbr, _) => Some(format!("its partition table is an MBR: {adds}")),
+        (Table::DamagedGpt, _) => Some("its GPT is damaged: neither copy passes its checks".into()),
         (Table::None, _) => Some(format!("it has no partition table: {adds}")),
     }
 }

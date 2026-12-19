@@ -187,14 +187,48 @@ fn header_at(f: &File, lba: u64, sector: u64, checked: bool) -> Option<(Header, 
     Some((h, e))
 }
 
-/// The used entries of the GPT whose header is at `lba`, checked as UEFI checks one ([`header_at`]).
-pub fn read_at(f: &File, lba: u64, sector: u64) -> Option<Vec<Entry>> {
-    usable_at(f, lba, sector).map(|t| t.1)
+/// What the GPT whose header is at `lba` says, read once and checked as UEFI checks one ([`header_at`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    /// Its layout as [`write`] takes it; `entries` is its slot count, used or not.
+    pub layout: Layout,
+    /// The bytes of one entry: 128 as [`write`] makes them, up to 4096.
+    pub entry_size: usize,
+    /// Its used entries.
+    pub entries: Vec<Entry>,
 }
 
-/// [`read_at`], with the first and last LBA its header says the partitions may use.
-pub fn usable_at(f: &File, lba: u64, sector: u64) -> Option<((u64, u64), Vec<Entry>)> {
-    header_at(f, lba, sector, true).map(|(h, e)| (h.usable, used(&e, h.size)))
+/// The GPT whose header is at `lba`.
+pub fn found_at(f: &File, lba: u64, sector: u64) -> Option<Found> {
+    let (h, e) = header_at(f, lba, sector, true)?;
+    let start = lba.checked_sub(1)?;
+    let mut mbr = vec![0; sector as usize];
+    f.read_exact_at(&mut mbr, start.checked_mul(sector)?).ok()?;
+    let layout = Layout {
+        sector,
+        start,
+        backup: h.alt,
+        entries: h.n as u32,
+        first_usable: h.usable.0,
+        last_usable: h.usable.1,
+        disk_guid: h.disk_guid,
+        mbr: mbr[510..512] == [0x55, 0xaa] && mbr[450] == 0xee,
+    };
+    Some(Found { layout, entry_size: h.size, entries: used(&e, h.size) })
+}
+
+/// The GPT on `f`: its primary header's, else its backup's at the last LBA.
+pub fn found(f: &File, sector: u64) -> Option<Found> {
+    if !sector_ok(sector) {
+        return None;
+    }
+    let last = (f.metadata().ok()?.len().max(seek_end(f)) / sector).checked_sub(1);
+    found_at(f, 1, sector).or_else(|| found_at(f, last?, sector))
+}
+
+/// The used entries of the GPT whose header is at `lba` ([`found_at`]).
+pub fn read_at(f: &File, lba: u64, sector: u64) -> Option<Vec<Entry>> {
+    found_at(f, lba, sector).map(|t| t.entries)
 }
 
 /// The used entries of whatever header is at `lba`, nothing checked: to tell what a disk holds, not to trust it.
@@ -202,29 +236,9 @@ pub fn table_at(f: &File, lba: u64, sector: u64) -> Option<Vec<Entry>> {
     header_at(f, lba, sector, false).map(|(h, e)| used(&e, h.size))
 }
 
-/// The used entries of the GPT on `f`: its primary header's, else its backup's at the last LBA, each checked as
-/// UEFI does.
+/// The used entries of the GPT on `f` ([`found`]).
 pub fn read(f: &File, sector: u64) -> Option<Vec<Entry>> {
-    usable(f, sector).map(|t| t.1)
-}
-
-/// [`read`], with the first and last LBA the partitions may use.
-pub fn usable(f: &File, sector: u64) -> Option<((u64, u64), Vec<Entry>)> {
-    if !sector_ok(sector) {
-        return None;
-    }
-    let last = (f.metadata().ok()?.len().max(seek_end(f)) / sector).checked_sub(1);
-    usable_at(f, 1, sector).or_else(|| usable_at(f, last?, sector))
-}
-
-/// How many slots the table [`usable`] reads has, used or not.
-pub fn slots(f: &File, sector: u64) -> Option<u32> {
-    if !sector_ok(sector) {
-        return None;
-    }
-    let last = (f.metadata().ok()?.len().max(seek_end(f)) / sector).checked_sub(1);
-    let at = |lba: u64| header_at(f, lba, sector, true).map(|(h, _)| h.n as u32);
-    at(1).or_else(|| at(last?))
+    found(f, sector).map(|t| t.entries)
 }
 
 /// A block device's size: its metadata says 0.
@@ -279,7 +293,7 @@ pub struct Layout {
     pub start: u64,
     /// The backup header's LBA, its entries before it: the disk's last LBA, usually.
     pub backup: u64,
-    /// Slots of 128 bytes in each copy of the entries: 128, usually.
+    /// Slots in each copy of the entries, of 128 bytes each as [`write`] makes them: 128, usually.
     pub entries: u32,
     /// The first and last LBA the partitions may use.
     pub first_usable: u64,
@@ -321,24 +335,10 @@ impl Layout {
     }
 }
 
-/// The GPT whose header is at `lba`, as [`write`] takes it, and its used entries; checked as UEFI does. For writing
-/// it again changed, so None too for entries of another size than the 128 bytes [`write`] makes.
+/// The GPT whose header is at `lba`, as [`write`] takes it, and its used entries ([`found_at`]). For writing it
+/// again changed, so None too for entries of another size than the 128 bytes [`write`] makes.
 pub fn read_layout(f: &File, lba: u64, sector: u64) -> Option<(Layout, Vec<Entry>)> {
-    let (h, e) = header_at(f, lba, sector, true).filter(|(h, _)| h.size == 128)?;
-    let start = lba.checked_sub(1)?;
-    let mut mbr = vec![0; sector as usize];
-    f.read_exact_at(&mut mbr, start * sector).ok()?;
-    let l = Layout {
-        sector,
-        start,
-        backup: h.alt,
-        entries: h.n as u32,
-        first_usable: h.usable.0,
-        last_usable: h.usable.1,
-        disk_guid: h.disk_guid,
-        mbr: mbr[510..512] == [0x55, 0xaa] && mbr[450] == 0xee,
-    };
-    Some((l, used(&e, h.size)))
+    found_at(f, lba, sector).filter(|t| t.entry_size == 128).map(|t| (t.layout, t.entries))
 }
 
 /// One copy of a GPT as it is on the disk: its header's sector, what that says, and its entries' whole sectors.
@@ -417,60 +417,111 @@ pub enum Damaged {
     Backup,
 }
 
-/// The copy of the GPT on `f` that fails UEFI's checks while the other passes, and that copy made from the other.
-/// None when both pass or neither does, or when the GPT would not be as [`both`] wants it with that copy written.
-fn mended(f: &File, sector: u64) -> Option<(Damaged, Half)> {
-    if !sector_ok(sector) {
-        return None;
-    }
-    let size = f.metadata().ok()?.len().max(seek_end(f));
-    let last = (size / sector).checked_sub(1)?;
-    let (which, whole) = match (half_at(f, 1, sector), half_at(f, last, sector)) {
-        (Some(p), None) => (Damaged::Backup, p),
-        (None, Some(b)) => (Damaged::Primary, b),
-        _ => return None,
-    };
-    let esec = ((whole.h.n * whole.h.size) as u64).div_ceil(sector);
-    let (lba, at) = match which {
-        Damaged::Primary => (1, 2),
-        Damaged::Backup => (last, last.checked_sub(esec)?),
-    };
-    if whole.h.alt != lba {
-        return None;
-    }
-    let mut mbr = vec![0; sector as usize];
-    f.read_exact_at(&mut mbr, 0).ok()?;
-    let ats = if which == Damaged::Primary { (at, whole.h.at) } else { (whole.h.at, at) };
-    placed(&mbr, &whole.h, ats, last, sector).ok()?;
-    let mut s = whole.sector.clone();
+/// The copy `src` would be with its header at `lba`, naming the other at `alt`, its entries at `at`.
+fn placed_as(src: &Half, lba: u64, alt: u64, at: u64) -> Option<Half> {
+    let mut s = src.sector.clone();
     put(&mut s, 24, lba, 8);
-    put(&mut s, 32, whole.h.lba, 8);
+    put(&mut s, 32, alt, 8);
     put(&mut s, 72, at, 8);
     put(&mut s, 16, 0, 4);
     let own = crc32(&s[..le(&s, 12, 4) as usize]);
     put(&mut s, 16, own as u64, 4);
     let h = header(&s)?;
-    Some((which, Half { sector: s, h, entries: whole.entries }))
+    Some(Half { sector: s, h, entries: src.entries.clone() })
 }
 
-/// The copy of the GPT on `f` that [`repair`] would write again from the other: the one that does not pass UEFI's
-/// checks, when the other passes them and the GPT is then as [`both`] wants it. None for any other GPT, also one
-/// with nothing wrong and one whose two copies both pass and differ.
+/// What [`repair`] writes: the copy it writes again, the sectors in order (a sync after each step), and the LBA of
+/// an old backup header to wipe last.
+#[cfg_attr(not(feature = "write"), allow(dead_code))]
+struct Mend {
+    which: Damaged,
+    steps: Vec<Vec<(u64, Vec<u8>)>>,
+    wipe: Option<u64>,
+}
+
+/// How the GPT on `f` is mended from the copy that UEFI reads first, or from the one that passes:
+/// - one copy fails UEFI's checks and the other passes: the failed one written from the other;
+/// - both pass, the primary names the backup at the last LBA and the backup names the primary, and they differ (a
+///   write cut between its two halves): the backup written from the primary;
+/// - the primary passes and names a backup before the last LBA (an image on a larger drive): a backup written at the
+///   last LBA, the primary then named it, the old backup wiped.
+///
+/// None for any other GPT, and when the GPT would not be as [`both`] wants it afterwards.
+fn mended(f: &File, sector: u64) -> Option<Mend> {
+    if !sector_ok(sector) {
+        return None;
+    }
+    let size = f.metadata().ok()?.len().max(seek_end(f));
+    let last = (size / sector).checked_sub(1)?;
+    let mut mbr = vec![0; sector as usize];
+    f.read_exact_at(&mut mbr, 0).ok()?;
+    let half = |h: &Half| vec![(h.h.at, h.entries.clone()), (h.h.lba, h.sector.clone())];
+    let esec = |h: &Half| ((h.h.n * h.h.size) as u64).div_ceil(sector);
+    match (half_at(f, 1, sector), half_at(f, last, sector)) {
+        (None, Some(b)) => {
+            if b.h.alt != 1 {
+                return None;
+            }
+            placed(&mbr, &b.h, (2, b.h.at), last, sector).ok()?;
+            let p = placed_as(&b, 1, last, 2)?;
+            Some(Mend { which: Damaged::Primary, steps: vec![half(&p)], wipe: None })
+        }
+        (Some(p), b) => {
+            let at = last.checked_sub(esec(&p))?;
+            let agree = |b: &Half| {
+                let len = p.h.n * p.h.size;
+                b.h.alt == 1
+                    && shared(&p.sector) == shared(&b.sector)
+                    && b.entries.get(..len) == Some(&p.entries[..len])
+            };
+            let moved = p.h.alt != last;
+            match &b {
+                // An old backup past the disk, or where partitions may be: not one to wipe.
+                _ if moved && (p.h.alt > last || p.h.alt <= p.h.usable.1) => return None,
+                Some(b) if !moved && (b.h.alt != 1 || agree(b)) => return None,
+                _ => {}
+            }
+            placed(&mbr, &p.h, (p.h.at, at), last, sector).ok()?;
+            let backup = placed_as(&p, last, 1, at)?;
+            let mut steps = vec![half(&backup)];
+            let mut wipe = None;
+            if moved {
+                let primary = placed_as(&p, 1, last, p.h.at)?;
+                steps.push(vec![(1, primary.sector)]);
+                wipe = half_at(f, p.h.alt, sector).map(|_| p.h.alt);
+            }
+            Some(Mend { which: Damaged::Backup, steps, wipe })
+        }
+        (None, None) => None,
+    }
+}
+
+/// The copy of the GPT on `f` that [`repair`] would write again from the other ([`mended`]): one that fails UEFI's
+/// checks, a backup that differs from the primary, or a backup not at the disk's last LBA. None for a GPT with
+/// nothing wrong and for one this does not mend.
 pub fn damaged(f: &File, sector: u64) -> Option<Damaged> {
-    mended(f, sector).map(|m| m.0)
+    mended(f, sector).map(|m| m.which)
 }
 
-/// The copy `which` of the GPT on `f` written again from the other ([`damaged`]): its entries, its header and a
-/// sync, then both are read back as [`both`] reads them. Nothing else is written, and nothing at all when `which` is
-/// not the copy [`damaged`] names now (InvalidData).
+/// The copy `which` of the GPT on `f` written again from the other ([`damaged`]): its entries, its header and a sync;
+/// for a backup that moves to the last LBA, then the primary's header naming it and a sync, and the old backup
+/// header wiped. Both are then read back as [`both`] reads them. Nothing else is written, and nothing at all when
+/// `which` is not the copy [`damaged`] names now (InvalidData).
 #[cfg(feature = "write")]
 pub fn repair(f: &File, sector: u64, which: Damaged) -> io::Result<()> {
     let changed = |why: String| io::Error::new(io::ErrorKind::InvalidData, format!("gpt: {why}"));
-    let Some((_, new)) = mended(f, sector).filter(|m| m.0 == which) else {
+    let Some(m) = mended(f, sector).filter(|m| m.which == which) else {
         return Err(changed("its damaged copy is not the one found before".into()));
     };
-    f.write_all_at(&new.entries, new.h.at * sector)?;
-    f.write_all_at(&new.sector, new.h.lba * sector)?;
+    for step in &m.steps {
+        for (lba, b) in step {
+            f.write_all_at(b, lba * sector)?;
+        }
+        f.sync_data()?;
+    }
+    if let Some(old) = m.wipe {
+        f.write_all_at(&vec![0; sector as usize], old * sector)?;
+    }
     f.sync_all()?;
     halves(f, sector).map(|_| ()).map_err(|e| changed(format!("read back: {e}")))
 }
@@ -927,6 +978,7 @@ mod write_tests {
         assert_eq!(read_at(&f, 65537, 512).unwrap(), p);
         assert_eq!(read_at(&f, last, 512).unwrap(), p);
         assert_eq!(read_layout(&f, 65537, 512).unwrap(), (l, p.to_vec()));
+        assert_eq!(found_at(&f, 65537, 512).map(|t| t.layout.entries), Some(32));
         let named = |d: &Path| (d == img).then_some(65537);
         assert_eq!(table_or(&img, 512, &named), p);
         assert!(table(&img, 512).is_empty() && table_or(&img, 512, &|_| None).is_empty());
@@ -1118,17 +1170,26 @@ mod write_tests {
             assert_eq!(repair(&f, sector, Damaged::Primary).unwrap_err().kind(), io::ErrorKind::InvalidData);
             repair(&f, sector, Damaged::Backup).unwrap();
             assert_eq!(std::fs::read(&img).unwrap(), old);
-            // The backup whole, the primary as it was: both pass, and differ.
+            // The backup whole, the primary as it was: both pass, and differ. The backup is written from the
+            // primary, which is what the disk's systems read: the old table.
             put(&new, last - esec, esec + 1);
             assert_eq!(both(&f, sector), Err("its two copies disagree".into()));
-            assert_eq!(damaged(&f, sector), None);
-            assert_eq!(repair(&f, sector, Damaged::Backup).unwrap_err().kind(), io::ErrorKind::InvalidData);
-            // The primary's entries written too, not its header yet: the new table.
+            assert_eq!(damaged(&f, sector), Some(Damaged::Backup));
+            assert_eq!(repair(&f, sector, Damaged::Primary).unwrap_err().kind(), io::ErrorKind::InvalidData);
+            repair(&f, sector, Damaged::Backup).unwrap();
+            assert_eq!(std::fs::read(&img).unwrap(), old);
+            // The backup whole and the primary's entries written too, not its header yet: the new table.
+            put(&new, last - esec, esec + 1);
             put(&new, 2, esec);
             assert_eq!(damaged(&f, sector), Some(Damaged::Primary));
             repair(&f, sector, Damaged::Primary).unwrap();
             assert_eq!(std::fs::read(&img).unwrap(), new);
-            // Neither copy, or a hybrid MBR: not repaired.
+            // Two whole copies that do not name each other, neither copy, or a hybrid MBR: not repaired.
+            let mut b = vec![0; sector as usize];
+            f.read_exact_at(&mut b, last * sector).unwrap();
+            put_le(&mut b, 32, 7);
+            f.write_all_at(&b, last * sector).unwrap();
+            assert!(half_at(&f, last, sector).is_some() && damaged(&f, sector).is_none());
             f.write_all_at(b"X", sector + 40).unwrap();
             f.write_all_at(b"X", last * sector + 40).unwrap();
             assert_eq!(damaged(&f, sector), None);
@@ -1140,12 +1201,52 @@ mod write_tests {
         }
     }
 
+    /// `b`'s header field at `at` set to `v` and its CRC32 made right again.
+    fn put_le(b: &mut [u8], at: usize, v: u64) {
+        put(b, at, v, 8);
+        put(b, 16, 0, 4);
+        let own = crc32(&b[..92]);
+        put(b, 16, own as u64, 4);
+    }
+
+    /// An image written to a larger drive: its backup moved to the drive's last LBA, the primary naming it, the old
+    /// backup wiped; the partitions and what they may use as they were.
+    #[test]
+    fn a_backup_moved_to_the_end() {
+        for sector in [512u64, 4096] {
+            let (img, f) = image(&format!("grown-{sector}"), 8 << 20);
+            let small = (4 << 20) / sector - 1;
+            let mib = (1 << 20) / sector;
+            let l = Layout::new(sector, 0, small, 128, DISK);
+            let p = [part(1, LINUX_DATA, mib, 2 * mib - 1, "a")];
+            write(&f, &l, &p).unwrap();
+            let last = (8 << 20) / sector - 1;
+            assert!(both(&f, sector).unwrap_err().contains("not at the disk's last"));
+            assert_eq!(damaged(&f, sector), Some(Damaged::Backup));
+            repair(&f, sector, Damaged::Backup).unwrap();
+            let (now, parts) = both(&f, sector).unwrap();
+            assert_eq!((now.backup, now.last_usable, parts), (last, l.last_usable, p.to_vec()));
+            let mut old = vec![0xff; sector as usize];
+            f.read_exact_at(&mut old, small * sector).unwrap();
+            assert!(old.iter().all(|&b| b == 0));
+            assert_eq!(damaged(&f, sector), None);
+            // An old backup that is where partitions may be is not wiped: not repaired.
+            write(&f, &l, &p).unwrap();
+            let mut h = vec![0; sector as usize];
+            f.read_exact_at(&mut h, sector).unwrap();
+            put_le(&mut h, 32, 2 * mib);
+            f.write_all_at(&h, sector).unwrap();
+            assert_eq!(damaged(&f, sector), None);
+            let _ = std::fs::remove_file(&img);
+        }
+    }
+
     #[test]
     fn sector_sizes_refused() {
         let (img, f) = image("sector", 1 << 20);
         write(&f, &Layout::new(512, 0, 2047, 128, DISK), &[part(1, LINUX_DATA, 34, 100, "a")]).unwrap();
         for sector in [0, 1, 256, 768, 8192] {
-            assert!(read(&f, sector).is_none() && slots(&f, sector).is_none() && table_at(&f, 1, sector).is_none());
+            assert!(read(&f, sector).is_none() && found(&f, sector).is_none() && table_at(&f, 1, sector).is_none());
             assert!(read_layout(&f, 1, sector).is_none() && damaged(&f, sector).is_none());
             assert!(both(&f, sector).is_err() && table(&img, sector).is_empty());
         }
