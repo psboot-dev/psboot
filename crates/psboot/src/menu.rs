@@ -700,12 +700,16 @@ fn shortcut(h: ui::Hot, default: usize, at: &[At], kinds: &[char]) -> Option<usi
 
 /// The power icon's item a key stands for, when the menu has it: the firmware's setup, restart, shut down.
 fn power_item(h: ui::Hot) -> Option<Found> {
-    let (plugin, n) = match h {
-        ui::Hot::Firmware => ("firmware", 0),
-        ui::Hot::Restart => ("power", 0),
-        _ => ("power", 1),
-    };
-    items(Place::Power).into_iter().find(|f| f.plugin.name() == plugin && f.n == n)
+    items(Place::Power).into_iter().find(|f| f.item.id == power_id(h))
+}
+
+/// The id of the power icon's item a key stands for.
+fn power_id(h: ui::Hot) -> &'static str {
+    match h {
+        ui::Hot::Firmware => "auto-reboot-to-firmware-setup",
+        ui::Hot::Restart => "auto-reboot",
+        _ => "auto-poweroff",
+    }
 }
 
 /// A typed key on item `sel` of a menu that is up, its entries at `at` and every item's kind in `kinds`.
@@ -767,6 +771,14 @@ mod tests {
     fn windows_and_macos_restart_into_them() {
         assert!(["auto-windows", "auto-windows-2", "auto-osx", "auto-osx-3"].into_iter().all(restarts_into));
         assert!(!["auto-windowsx", "auto-reboot", "auto-poweroff", "", "fedora.conf"].into_iter().any(restarts_into));
+    }
+
+    /// B and O find the power icon's items by their ids.
+    #[test]
+    fn restart_and_shut_down_keys_find_their_items() {
+        let ids: Vec<String> = crate::PowerMenu.items(Place::Power).into_iter().map(|i| i.id).collect();
+        assert!([ui::Hot::Restart, ui::Hot::Off].map(power_id).iter().all(|id| ids.iter().any(|i| i == id)));
+        assert_ne!(power_id(ui::Hot::Restart), power_id(ui::Hot::Off));
     }
 
     #[test]

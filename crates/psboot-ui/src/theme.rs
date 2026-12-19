@@ -92,6 +92,9 @@ static PICKS: AtomicU32 = AtomicU32::new(0);
 pub const MAX: usize = 64;
 const SHOWN_MAX: usize = 40;
 
+/// The file an image names its theme in, when no `psboot.theme=` does.
+pub const FILE: &str = "/etc/psboot/theme";
+
 /// A theme in /usr/share/psboot/themes: its directory's name, and whether it is a BURG theme.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Installed {
@@ -169,7 +172,7 @@ fn wanted() -> Option<String> {
         return p;
     }
     let want = option("theme");
-    let want = want.or_else(|| fs::read_to_string("/etc/psboot/theme").ok().map(|s| s.trim().to_string()));
+    let want = want.or_else(|| fs::read_to_string(FILE).ok().map(|s| s.trim().to_string()));
     want.filter(|w| name_ok(w))
 }
 

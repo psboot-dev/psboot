@@ -43,7 +43,7 @@ pub use typing::{Console, Edited, ask, edit, edit_entry, secret};
 
 /// The themes installed, and the one the menu uses.
 pub mod themes {
-    pub use crate::theme::{Installed, MAX, current, installed, installed_in, name_ok, pick, shown};
+    pub use crate::theme::{FILE, Installed, MAX, current, installed, installed_in, name_ok, pick, shown};
 }
 
 /// The colours of icons that are no entry's.

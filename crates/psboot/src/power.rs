@@ -25,8 +25,9 @@ impl Plugin for PowerMenu {
         }
     }
 
-    fn picked(&self, _place: Place, n: usize) -> Picked {
-        fail(power(if n == 0 { Power::Restart } else { Power::Off }))
+    fn picked(&self, place: Place, n: usize) -> Picked {
+        let restart = self.items(place).get(n).is_some_and(|i| i.id == "auto-reboot");
+        fail(power(if restart { Power::Restart } else { Power::Off }))
     }
 }
 
