@@ -214,13 +214,17 @@ fn interfaces() -> Vec<String> {
     if let Some(n) = &config().net {
         return vec![n.clone()];
     }
-    let routes = fs::read_to_string("/proc/net/route").unwrap_or_default();
-    let mut v = default_routes(&routes);
+    let mut v = routed();
     if v.is_empty() {
         let all = fs::read_dir("/sys/class/net").into_iter().flatten().flatten();
         v = all.map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != "lo").collect();
     }
     v
+}
+
+/// The interfaces of this system's default routes.
+pub(crate) fn routed() -> Vec<String> {
+    default_routes(&fs::read_to_string("/proc/net/route").unwrap_or_default())
 }
 
 /// /proc/net/route's interfaces with a route to 0.0.0.0/0.
