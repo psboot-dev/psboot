@@ -237,7 +237,7 @@ fn boot(r: &str, login: &str) -> Option<String> {
 fn label<O: squashfs::Out>(w: &mut squashfs::Writer<O>, kept: &Kept) -> Result<Option<selinux::Policy>, String> {
     let policy = selinux::policy(&mut |p| kept.files.get(p).cloned())?;
     if let Some(p) = &policy {
-        w.relabel(selinux::XATTR, &mut |path, mode| {
+        w.relabel(selinux::XATTR, &["/sysroot"], &mut |path, mode| {
             // As setfiles writes it.
             p.labels.lookup(path, selinux::Kind::of(mode)).map(|c| [c.as_bytes(), b"\0"].concat())
         });

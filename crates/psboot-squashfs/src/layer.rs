@@ -1,6 +1,6 @@
 //! A layer's tar into the image, top layer first: an entry is kept only when no upper layer has its path or
 //! whited it out, so nothing is unpacked twice.
-use crate::squashfs::{self, Kind, Meta, Out, Writer};
+use crate::squashfs::{self, Kind, Meta, NAME_MAX, Out, Writer};
 use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -57,10 +57,8 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(&b[..end]).into_owned()
 }
 
-/// The deepest path taken, and Linux's longest name: each level is a node, and a step down the stack as the image
-/// is written.
+/// The deepest path taken: each level is a node, and a step down the stack as the image is written.
 const DEPTH_MAX: usize = 256;
-const NAME_MAX: usize = 255;
 
 /// A member's path from the image's root, `/` and `./` in front dropped; `..` could reach out of it, so it and `.`
 /// are refused anywhere else.
@@ -164,6 +162,19 @@ impl Entry {
     }
 }
 
+/// Whether a tar header's checksum is the sum of its bytes, its own 8 as spaces: unsigned, or signed as some old
+/// tars have it.
+fn summed(h: &[u8; 512]) -> bool {
+    let (mut unsigned, mut signed) = (0u64, 0i64);
+    for (i, &c) in h.iter().enumerate() {
+        let c = if (148..156).contains(&i) { b' ' } else { c };
+        unsigned += c as u64;
+        signed += c as i8 as i64;
+    }
+    let want = octal(&h[148..156]);
+    want == unsigned || want as i64 == signed
+}
+
 /// A tar's entries, pax and GNU long names folded in.
 #[derive(Default)]
 struct Entries {
@@ -181,6 +192,9 @@ impl Entries {
             }
             if h.iter().all(|&c| c == 0) {
                 continue;
+            }
+            if !summed(&h) {
+                return Err("a tar header whose checksum is wrong".into());
             }
             let size = octal(&h[124..136]);
             let kind = h[156];
@@ -249,12 +263,12 @@ fn link(l: &mut Links, file: &str, path: &str) {
     }
 }
 
-/// The links of the file `e` is.
+/// The links of what `e` is.
 fn of<'a>(l: &'a Links, e: &Entry) -> &'a [String] {
-    l.iter().find(|l| e.file() && l.0 == e.path).map_or(&[], |l| &l.1)
+    l.iter().find(|l| l.0 == e.path).map_or(&[], |l| &l.1)
 }
 
-/// What [`links`] reads a layer again for: hard links whose file the layer did not keep (an upper layer has or
+/// What [`links`] reads a layer again for: hard links whose target the layer did not keep (an upper layer has or
 /// hid its path), and hard links kept aside, their data gone by with their file.
 #[derive(Default)]
 pub struct Later {
@@ -311,11 +325,13 @@ pub fn unpack<O: Out>(
                 }
                 if left_out.contains(&to) {
                     link(&mut later.links, &to, &e.path);
-                } else if let (Some(n), Some((dir, base))) = (w.find(&to), split(w, &e.path)) {
+                } else if let (Some(n), Some((dir, base))) =
+                    (w.find(&to).filter(|n| mine.contains(n)), split(w, &e.path))
+                {
                     w.link(dir, base, n)?;
                 }
             }
-            None if e.file() => {
+            None if !matches!(e.kind, b'1' | b'5') => {
                 left_out.insert(e.path);
             }
             _ => {}
@@ -333,13 +349,21 @@ pub fn links<O: Out>(r: &mut dyn Read, w: &mut Writer<O>, later: &Later, keep: &
     let mut buf = vec![0u8; 64 << 10];
     let mut seen = Seen::default();
     while let Some(e) = entries.next(r)? {
-        let (paths, wanted) = (of(&later.links, &e), of(&later.keep, &e));
+        let paths = if matches!(e.kind, b'1' | b'5') { &[][..] } else { of(&later.links, &e) };
+        let wanted = if e.file() { of(&later.keep, &e) } else { &[] };
         let mut first = None;
         for p in paths {
+            // A later entry of this layer has the path.
+            if w.find(p).is_some() {
+                continue;
+            }
             let Some((d, base)) = split(w, p) else { continue };
             match first {
                 Some(n) => w.link(d, base, n)?,
-                None => first = Some(w.add(d, base, Kind::File { start: 0, size: e.size, blocks: vec![] }, &e.m)?),
+                None => match kind(&e) {
+                    Some(k) => first = Some(w.add(d, base, k, &e.m)?),
+                    None => break,
+                },
             }
         }
         let mut kept = None;
@@ -395,6 +419,20 @@ fn split<'a, O: Out>(w: &mut Writer<O>, path: &'a str) -> Option<(usize, &'a str
     Some((w.dir(dir)?, base))
 }
 
+/// What `e` is in the image: None for a hard link and a type this does not know.
+fn kind(e: &Entry) -> Option<Kind> {
+    let (major, minor) = (octal(&e.dev[..8]) as u32, octal(&e.dev[8..]) as u32);
+    Some(match e.kind {
+        b'0' | 0 | b'7' => Kind::File { start: 0, size: e.size, blocks: vec![] },
+        b'2' => Kind::Symlink(e.link.clone()),
+        b'3' => Kind::Char(squashfs::dev(major, minor)),
+        b'4' => Kind::Block(squashfs::dev(major, minor)),
+        b'5' => Kind::Dir(Default::default()),
+        b'6' => Kind::Fifo,
+        _ => return None,
+    })
+}
+
 /// Puts the entry in the image if nothing above has it, in place of what this layer's earlier entries (`mine`) put
 /// at its path: None when it is left out.
 fn put<O: Out>(
@@ -433,16 +471,7 @@ fn put<O: Out>(
         return Ok(Some(Put::Link(norm(&e.link)?)));
     }
     let Some(parent) = w.dir(dir) else { return Ok(None) };
-    let (major, minor) = (octal(&e.dev[..8]) as u32, octal(&e.dev[8..]) as u32);
-    let k = match e.kind {
-        b'0' | 0 | b'7' => Kind::File { start: 0, size: e.size, blocks: vec![] },
-        b'2' => Kind::Symlink(e.link.clone()),
-        b'3' => Kind::Char(squashfs::dev(major, minor)),
-        b'4' => Kind::Block(squashfs::dev(major, minor)),
-        b'5' => Kind::Dir(Default::default()),
-        b'6' => Kind::Fifo,
-        _ => return Ok(None),
-    };
+    let Some(k) = kind(e) else { return Ok(None) };
     mine.insert(w.add(parent, base, k, &e.m)?);
     Ok(Some(Put::Node))
 }
@@ -493,6 +522,14 @@ mod tests {
         h[156] = b'0';
         let mut t = h.to_vec();
         t.resize(512 + size.next_multiple_of(512), fill);
+        sealed(t)
+    }
+
+    /// `t` with its first header's checksum made again.
+    fn sealed(mut t: Vec<u8>) -> Vec<u8> {
+        t[148..156].fill(b' ');
+        let sum: u32 = t[..512].iter().map(|&c| c as u32).sum();
+        t[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
         t
     }
 
@@ -510,6 +547,7 @@ mod tests {
     fn unknown_types() {
         let mut tar = tar_of("sparse", 512, 0);
         tar[156] = b'S';
+        let mut tar = sealed(tar);
         tar.truncate(512);
         // Its data, which looks like a header.
         tar.extend(tar_of("ghost", 0, 0));
@@ -517,6 +555,50 @@ mod tests {
         let mut w = Writer::new(vec![], 0);
         unpack(&mut &tar[..], &mut w, &mut Gone::default(), &mut Kept::default()).unwrap();
         assert!(w.find("sparse").is_none() && w.find("ghost").is_none() && w.find("after").is_some());
+    }
+
+    /// A header whose checksum is not its bytes' sum is an error; the signed sum of old tars is one.
+    #[test]
+    fn checksums() {
+        let next = |t: &[u8]| Entries::default().next(&mut &t[..]).map(|e| e.map(|e| e.path));
+        let mut t = tar_of("f", 0, 0);
+        assert_eq!(next(&t), Ok(Some("f".into())));
+        t[1] = b'g';
+        assert_eq!(next(&t), Err("a tar header whose checksum is wrong".into()));
+        t[..2].copy_from_slice(&[b'f', 0xe9]);
+        t[148..156].fill(b' ');
+        let signed: i64 = t[..512].iter().map(|&c| c as i8 as i64).sum();
+        t[148..156].copy_from_slice(format!("{signed:06o}\0 ").as_bytes());
+        assert_eq!(next(&t), Ok(Some("f\u{fffd}".into())));
+    }
+
+    /// A hard link to a symlink of its layer that an upper layer replaced, hid or has before the symlink comes: the
+    /// lower symlink under the link's path, as overlayfs shows it, and never the upper layer's node.
+    #[test]
+    fn hard_links_to_a_symlink() {
+        let named = |name: &str, kind: u8, to: &str| {
+            let mut t = entry(name, kind, b"0000777", 0, 0);
+            t[157..157 + to.len()].copy_from_slice(to.as_bytes());
+            sealed(t)
+        };
+        let sym = named("s", b'2', "target");
+        let link = named("h", b'1', "s");
+        let symlink = |w: &Writer<Vec<u8>>, p: &str| match w.find(p).map(|n| w.kind(n)) {
+            Some(Kind::Symlink(t)) => Some(t.clone()),
+            _ => None,
+        };
+        for (up, low, kept) in [
+            (tar_of("s", 1, b'u'), [sym.clone(), link.clone()].concat(), true),
+            (tar_of(".wh.s", 0, 0), [sym.clone(), link.clone()].concat(), true),
+            (tar_of("s", 1, b'u'), [link.clone(), sym.clone()].concat(), false),
+        ] {
+            let (mut w, mut gone, mut kept_files) = (Writer::new(vec![], 0), Gone::default(), Kept::default());
+            unpack(&mut &up[..], &mut w, &mut gone, &mut kept_files).unwrap();
+            let later = unpack(&mut &low[..], &mut w, &mut gone, &mut kept_files).unwrap();
+            links(&mut &low[..], &mut w, &later, &mut kept_files).unwrap();
+            assert_ne!(w.find("h"), w.find("s"));
+            assert_eq!(symlink(&w, "h").as_deref(), kept.then_some("target"));
+        }
     }
 
     /// What is kept and the memory left are asked for before a layer has taken them.
@@ -539,7 +621,7 @@ mod tests {
         let mut t = tar_of(name, size, fill);
         t[156] = kind;
         t[100..107].copy_from_slice(mode);
-        t
+        sealed(t)
     }
 
     /// The layers, top first, as a squashfs unpacked into `dir`.
@@ -580,6 +662,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("psboot-twice-{}", std::process::id()));
         let mut link = entry("t", b'1', b"0000644", 0, 0);
         link[157] = b'f';
+        let link = sealed(link);
         let layer = [
             tar_of("f", 3, b'1'),
             tar_of("f", 5, b'2'),
