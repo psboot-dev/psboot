@@ -23,7 +23,7 @@ pub unsafe fn find(st: &SystemTable) {
     let started = unsafe { ptr::read_volatile(STARTED as *const [u8; 8]) == STARTED_MAGIC };
     unsafe { SHIM = Some(if started { ptr::read_volatile((STARTED + 8) as *const u64) } else { 0 }) };
     let f = unsafe { ptr::read_volatile(bda::HOOK as *const u64) };
-    if !crate::efi::secure_boot(st) && (RESV..RESV + RESV_SIZE).contains(&f) {
+    if !crate::efi::enforced(st) && (RESV..RESV + RESV_SIZE).contains(&f) {
         unsafe { HOOK = f as usize };
     }
 }

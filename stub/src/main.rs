@@ -81,7 +81,7 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     let linux = this.section(b".linux").ok_or(Status::LOAD_ERROR)?;
     let role = unsafe { vars::export(table, bs, li, profile, start) };
     // Under Secure Boot only what was verified: this image's sections, the drivers' and the addons'.
-    let sb = efi::secure_boot(table);
+    let sb = efi::enforced(table);
     // Before the drivers and the console mode, which take their time.
     let menu = role == Role::Loader && unsafe { console::key(table, bs) };
     let dir = if role == Role::Loader { unsafe { vars::dir_option(bs, li) } } else { None };
@@ -105,7 +105,7 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     let kli = unsafe { efi::protocol::<LoadedImageProtocol>(bs, kernel, &LoadedImageProtocol::GUID) };
     let kli = unsafe { &mut *kli.ok_or(Status::LOAD_ERROR)? };
     let mut args = build_cmdline(this, given, sb, &addons, tree.spin, menu, dir);
-    let lockdown = efi::enforced(table) && !locks_down(args.line());
+    let lockdown = sb && !locks_down(args.line());
     let named = unsafe { vars::added(table, lead(lockdown, args.spin)) };
     args.lockdown = lockdown && named;
     unsafe { args.set(bs, kli) }?;

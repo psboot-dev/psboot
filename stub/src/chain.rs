@@ -189,8 +189,7 @@ pub unsafe fn take(st: &SystemTable, bs: &'static BootServices, image: Handle) -
     let r = psboot_chain::decode(v);
     // Root in the OS can set it: under Secure Boot only someone at the console starts what it names.
     if let Ok(q) = &r
-        && efi::secure_boot(st)
-        && !efi::setup_mode(st)
+        && efi::enforced(st)
         && !unsafe { allowed(st, bs, q) }
     {
         print(st, Text::new().ascii(b"psboot-stub: not started; booting as usual\r\n").get());
