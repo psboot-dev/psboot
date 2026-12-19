@@ -118,7 +118,14 @@ impl Head {
         let Some((k, v)) = line.split_once(':') else { return Ok(()) };
         let v = v.trim();
         match k.to_ascii_lowercase().as_str() {
-            "content-length" => self.length = Some(v.parse().map_err(|_| "a bad Content-Length")?),
+            "content-length" => {
+                // Digits alone, and a second one only with the same value (RFC 9112).
+                let n = Some(v)
+                    .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+                    .and_then(|v| v.parse().ok());
+                let n = n.filter(|n| self.length.is_none_or(|l| l == *n)).ok_or("a bad Content-Length")?;
+                self.length = Some(n);
+            }
             "transfer-encoding" => {
                 self.chunked = v.rsplit(',').next().is_some_and(|c| c.trim().eq_ignore_ascii_case("chunked"))
             }
@@ -156,6 +163,16 @@ mod tests {
         assert_eq!(head(&["HTTP/1.1 304 Not Modified", "Location: /c"]).unwrap().redirect("http://a/b"), None);
         assert_eq!(head(&["HTTP/1.1 301 Moved"]).unwrap().redirect("http://a/b"), None);
         assert_eq!(head(&["HTTP/1.1 200 OK", "Content-Length: 1x"]), Err("a bad Content-Length"));
+        for not in ["+7", "-7", "", "7, 7", "0x7", "99999999999999999999"] {
+            assert_eq!(
+                head(&["HTTP/1.1 200 OK", &format!("Content-Length: {not}")]),
+                Err("a bad Content-Length"),
+                "{not}"
+            );
+        }
+        let twice = |b: &str| head(&["HTTP/1.1 200 OK", "Content-Length: 7", &format!("content-length: {b}")]);
+        assert_eq!(twice("7").unwrap().length, Some(7));
+        assert_eq!(twice("8"), Err("a bad Content-Length"));
         for not in ["", "220 smtp ready", "SSH-2.0-x 200", "HTTP/1.1 OK"] {
             assert_eq!(head(&[not]), Err("not HTTP"), "{not}");
         }

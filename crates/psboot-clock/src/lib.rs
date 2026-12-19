@@ -3,6 +3,13 @@
 //! and a certificate issued after that is not valid yet by its clock. So the server is asked its time once, on a
 //! connection of its own checked by [`NotYetValid`], the clock is set from the answer's Date header ([`http_date`],
 //! [`decide`]), and everything else is read on connections checked as usual. No std, so that plugins link it.
+//!
+//! What someone on the network can make the clock be, never earlier than the build: with no certificate for the
+//! host, the build's time, so one that expired or was revoked since passes; with any certificate for the host valid
+//! at some time after the build, any later time up to the year 9999, where certificates then read as expired for
+//! that run. Over plain http (the installer's `http://` registries) anyone on the path can do the second, and the
+//! installer sets the system clock from it; nothing over http is checked by the time, but a later https host of the
+//! same run is. In the https plugin the first host asked sets the time for every host of the run.
 #![no_std]
 extern crate alloc;
 use alloc::string::String;
