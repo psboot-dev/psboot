@@ -12,6 +12,11 @@ pub struct Sprite {
 /// The most a picture is across.
 const SIDE: u32 = 4096;
 
+/// A PNG or ICNS file: what [`decode`] reads without parsing SVG.
+pub fn raster(b: &[u8]) -> bool {
+    b.starts_with(b"\x89PNG") || b.starts_with(b"icns")
+}
+
 pub fn decode(b: &[u8], size: usize) -> Option<Sprite> {
     if b.starts_with(b"\x89PNG") {
         png(b, size)
