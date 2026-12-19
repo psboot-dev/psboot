@@ -1,6 +1,6 @@
 //! A LUKS2 header's key slots, digests and segments, read from its JSON.
 use super::crypto::{Hash, Secret, material};
-use super::{KEY, MEMORY, ROUNDS, WORK, bad, crypt, within, word};
+use super::{KEY, MEMORY, ROUNDS, WORK, bad, crypt, stopped, within, word};
 use crate::dm;
 use base64ct::{Base64, Encoding};
 use psboot_json::Json;
@@ -36,10 +36,29 @@ fn b64(v: Option<&str>) -> io::Result<Vec<u8>> {
     Base64::decode_vec(v.unwrap_or_default()).map_err(|_| bad("base64"))
 }
 
-pub(super) fn unlock2(j: &Json, f: &File, pass: &[u8], sectors: u64, dev: &Path) -> io::Result<Option<dm::Target>> {
+pub(super) fn unlock2(
+    j: &Json,
+    f: &File,
+    pass: &[u8],
+    sectors: u64,
+    dev: &Path,
+    stop: &dyn Fn() -> bool,
+) -> io::Result<Option<dm::Target>> {
+    // The format has a reader refuse a volume with a requirement it does not know: psboot knows none.
+    let mandatory: Vec<&str> = j
+        .get("config")
+        .and_then(|c| c.get("requirements"))
+        .map_or(&[][..], |r| r.list("mandatory"))
+        .iter()
+        .map(|r| r.as_str().unwrap_or("?"))
+        .collect();
+    if !mandatory.is_empty() {
+        return Err(bad(&format!("it requires {}, which psboot does not open", mandatory.join(", "))));
+    }
     let slots = j.obj("keyslots").ok_or_else(|| bad("keyslots"))?;
     // A keyslot that cannot be tried (its Argon2 wants more memory than there is) is passed over for the next.
     let mut failed = None;
+    let mut tried = false;
     // LUKS2 has 32 at most.
     for (id, s) in order(slots).into_iter().take(32) {
         if s.str("type") != Some("luks2") {
@@ -51,6 +70,10 @@ pub(super) fn unlock2(j: &Json, f: &File, pass: &[u8], sectors: u64, dev: &Path)
         else {
             continue;
         };
+        let seg = segment_of(j, digest)?;
+        if std::mem::replace(&mut tried, true) && stop() {
+            return Err(stopped());
+        }
         let mk = match keyslot(s, f, pass) {
             Ok(mk) => mk,
             Err(e) => {
@@ -59,7 +82,7 @@ pub(super) fn unlock2(j: &Json, f: &File, pass: &[u8], sectors: u64, dev: &Path)
             }
         };
         if is_key(digest, &mk)? {
-            return segment(j, digest, &mk, sectors, dev).map(Some);
+            return segment(seg, &mk, sectors, dev).map(Some);
         }
     }
     failed.map_or(Ok(None), Err)
@@ -131,14 +154,27 @@ fn is_key(digest: &Json, mk: &[u8]) -> io::Result<bool> {
     Ok(d == want)
 }
 
-/// The dm-crypt target of the segment `digest` names, `mk` its key, on `dev` of `sectors`.
-fn segment(j: &Json, digest: &Json, mk: &[u8], sectors: u64, dev: &Path) -> io::Result<dm::Target> {
-    let seg = digest
-        .list("segments")
-        .first()
-        .and_then(Json::as_str)
-        .and_then(|id| j.get("segments")?.get(id))
-        .ok_or_else(|| bad("segment"))?;
+/// The one segment `digest` names, when it is a plain dm-crypt one: not one of a volume in the middle of
+/// re-encryption (two segments), of another type, or with integrity.
+fn segment_of<'a>(j: &'a Json, digest: &Json) -> io::Result<&'a Json> {
+    let ids = digest.list("segments");
+    if ids.len() > 1 {
+        return Err(bad("its key is for more than one segment (a re-encryption), which psboot does not open"));
+    }
+    let seg =
+        ids.first().and_then(Json::as_str).and_then(|id| j.get("segments")?.get(id)).ok_or_else(|| bad("segment"))?;
+    match seg.str("type") {
+        Some("crypt") => {}
+        t => return Err(bad(&format!("a segment of type {}, which psboot does not open", t.unwrap_or("none")))),
+    }
+    if seg.get("integrity").is_some_and(|i| *i != Json::Null) {
+        return Err(bad("a segment with integrity, which psboot does not open"));
+    }
+    Ok(seg)
+}
+
+/// The dm-crypt target of the segment `seg`, `mk` its key, on `dev` of `sectors`.
+fn segment(seg: &Json, mk: &[u8], sectors: u64, dev: &Path) -> io::Result<dm::Target> {
     let off = seg.get("offset").and_then(num).ok_or_else(|| bad("segment offset"))? / 512;
     let sector = given(seg.get("sector_size"), "segment sector_size")?.unwrap_or(512);
     let cipher = seg.str("encryption").filter(|c| word(c) && [512, 1024, 2048, 4096].contains(&sector));

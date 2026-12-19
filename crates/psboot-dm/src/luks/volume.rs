@@ -2,7 +2,7 @@
 use super::crypto::{Hash, Secret, material, wipe};
 use super::keys::{KEYS, Key};
 use super::keyslots::unlock2;
-use super::{CSUM, JSON_MAX, KEY, MAGIC, MAGIC2, ROUNDS, SECONDARY_AT, bad, crypt, within, word};
+use super::{CSUM, JSON_MAX, KEY, MAGIC, MAGIC2, ROUNDS, SECONDARY_AT, bad, crypt, stopped, within, word};
 use crate::dm;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_json::Json;
@@ -87,25 +87,35 @@ impl Volume {
     }
 
     /// The volume key and the dm-crypt table, or None for a wrong passphrase.
-    fn unlock(&self, pass: &[u8]) -> io::Result<Option<dm::Target>> {
+    fn unlock(&self, pass: &[u8], stop: &dyn Fn() -> bool) -> io::Result<Option<dm::Target>> {
         let f = File::open(&self.dev)?;
         let sectors = dm::sectors(&self.dev)?;
         match &self.json {
-            None => self.unlock1(&f, pass, sectors),
-            Some(j) => unlock2(j, &f, pass, sectors, &self.dev),
+            None => self.unlock1(&f, pass, sectors, stop),
+            Some(j) => unlock2(j, &f, pass, sectors, &self.dev, stop),
         }
     }
 
-    pub(super) fn unlock1(&self, f: &File, pass: &[u8], sectors: u64) -> io::Result<Option<dm::Target>> {
+    pub(super) fn unlock1(
+        &self,
+        f: &File,
+        pass: &[u8],
+        sectors: u64,
+        stop: &dyn Fn() -> bool,
+    ) -> io::Result<Option<dm::Target>> {
         let h = &self.hdr;
         let cipher = format!("{}-{}", text(&h[8..40]), text(&h[40..72]));
         let hash = Hash::named(&text(&h[72..104]))?;
         let (payload, len) = (be(h, 104, 4), within(be(h, 108, 4), KEY, "key size")? as usize);
         let rounds = |v: u64| within(v, 1..=ROUNDS, "iterations").map(|v| v as u32);
         let size = sectors.checked_sub(payload).filter(|_| word(&cipher)).ok_or_else(|| bad("payload or cipher"))?;
+        let mut tried = false;
         for s in h[208..208 + 8 * 48].chunks_exact(48) {
             if be(s, 0, 4) != 0x00ac_71f3 {
                 continue;
+            }
+            if std::mem::replace(&mut tried, true) && stop() {
+                return Err(stopped());
             }
             let mut k = Secret(vec![0u8; len]);
             hash.pbkdf2(pass, &s[8..40], rounds(be(s, 4, 4))?, &mut k);
@@ -120,20 +130,26 @@ impl Volume {
         Ok(None)
     }
 
-    /// Opens it read-only; false for a wrong passphrase.
-    pub fn open(&self, pass: &[u8]) -> io::Result<bool> {
+    /// Opens it read-only; false for a wrong passphrase. `stop` is asked between keyslots: true ends it
+    /// (Interrupted).
+    pub fn open(&self, pass: &[u8], stop: &dyn Fn() -> bool) -> io::Result<bool> {
         // Another with an open one's UUID (a copy, a fake) would pass for it, and its passphrase go to that disk.
         if self.is_open() {
             return Err(io::Error::other(format!("a volume with the UUID {} is open already", self.uuid)));
         }
-        let Some(mut t) = self.unlock(pass)? else { return Ok(false) };
+        let Some(mut t) = self.unlock(pass, stop)? else { return Ok(false) };
         let made = dm::create(&self.name(), std::slice::from_ref(&t));
         // Its key in hex.
         wipe(&mut std::mem::take(&mut t.params).into_bytes());
         let dev = made?;
         psboot_core::log!("{} is open as {}", self.dev.display(), dev.display());
         let mapped = dev.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        KEYS.lock().unwrap().push(Key { name: self.name(), mapped, pass: Secret(pass.to_vec()) });
+        KEYS.lock().unwrap().push(Key {
+            name: self.name(),
+            uuid: self.uuid.clone(),
+            mapped,
+            pass: Secret(pass.to_vec()),
+        });
         Ok(true)
     }
 }

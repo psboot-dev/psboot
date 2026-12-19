@@ -1,5 +1,6 @@
 //! The passphrases that opened volumes, handed on to an entry's initrd.
 use super::crypto::Secret;
+use super::word;
 use psboot_core::cpio::{self, Entry};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -7,9 +8,10 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// A passphrase that opened a volume, with the volume's name and the device it is open as (its name in sysfs).
+/// A passphrase that opened a volume, with the volume's name and UUID and the device it is open as (its name in sysfs).
 pub(super) struct Key {
     pub(super) name: String,
+    pub(super) uuid: String,
     pub(super) mapped: String,
     pub(super) pass: Secret,
 }
@@ -34,10 +36,22 @@ fn holds(mapped: &str, dev: &str, sys: &Path) -> bool {
     beneath(dev, sys).iter().any(|n| n == mapped)
 }
 
+/// The name the kernel arguments `args` give the volume `uuid` by rd.luks.name=<uuid>=<name>, the last such; else
+/// `name`, which rd.luks.uuid= gives it.
+fn named<'a>(args: &'a [String], uuid: &str, name: &'a str) -> &'a str {
+    let given = args.iter().filter_map(|a| {
+        let v = a.strip_prefix("rd.luks.name=")?;
+        v.strip_prefix("UUID=").unwrap_or(v).split_once('=')
+    });
+    let ours = given.filter(|(u, n)| u.strip_prefix("luks-").unwrap_or(u).eq_ignore_ascii_case(uuid) && word(n));
+    ours.last().map_or(name, |(_, n)| n)
+}
+
 /// The initrd with the passphrases of the volumes that hold the file system on `dev` (the entry's root) added as
-/// /etc/cryptsetup-keys.d/<name>.key, where systemd-cryptsetup looks before it asks; the same when there are none.
-/// An entry from elsewhere (another file system on the disk, another disk, the network) gets none.
-pub fn with_keys(initrd: &Path, dev: &Path) -> io::Result<PathBuf> {
+/// /etc/cryptsetup-keys.d/<name>.key, where systemd-cryptsetup looks before it asks, the name the one the entry's
+/// kernel arguments `args` give it ([`named`]); the same when there are none. An entry from elsewhere (another file
+/// system on the disk, another disk, the network) gets none.
+pub fn with_keys(initrd: &Path, dev: &Path, args: &[String]) -> io::Result<PathBuf> {
     let sys = Path::new("/sys/class/block");
     let on = fs::canonicalize(dev).ok().and_then(|d| Some(d.file_name()?.to_string_lossy().into_owned()));
     let Some(on) = on else { return Ok(initrd.into()) };
@@ -46,7 +60,8 @@ pub fn with_keys(initrd: &Path, dev: &Path) -> io::Result<PathBuf> {
     if keys.is_empty() {
         return Ok(initrd.into());
     }
-    let names: Vec<String> = keys.iter().map(|k| format!("etc/cryptsetup-keys.d/{}.key", k.name)).collect();
+    let names: Vec<String> =
+        keys.iter().map(|k| format!("etc/cryptsetup-keys.d/{}.key", named(args, &k.uuid, &k.name))).collect();
     let dirs = [Entry::new("etc", cpio::DIR | 0o755, &[]), Entry::new("etc/cryptsetup-keys.d", cpio::DIR | 0o700, &[])];
     let files = names.iter().zip(&keys).map(|(n, k)| Entry::new(n, cpio::FILE | 0o400, &k.pass));
     let archive = Secret(cpio::write(dirs.into_iter().chain(files))?);
@@ -66,6 +81,26 @@ pub fn with_keys(initrd: &Path, dev: &Path) -> io::Result<PathBuf> {
 mod tests {
     use super::*;
     use crate::luks::wipe;
+
+    #[test]
+    fn named_by_the_kernel_arguments() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (uuid, name) = ("1b4e28ba-2fa1-11d2-883f-0016d3cca427", "luks-1b4e28ba-2fa1-11d2-883f-0016d3cca427");
+        assert_eq!(named(&args(&["quiet", "rd.luks.uuid=1b4e28ba"]), uuid, name), name);
+        let a = args(&["rd.luks.name=1B4E28BA-2FA1-11D2-883F-0016D3CCA427=cryptroot", "root=/dev/mapper/cryptroot"]);
+        assert_eq!(named(&a, uuid, name), "cryptroot");
+        let a = args(&[
+            "rd.luks.name=luks-1b4e28ba-2fa1-11d2-883f-0016d3cca427=a",
+            "rd.luks.name=UUID=1b4e28ba-2fa1-11d2-883f-0016d3cca427=b",
+        ]);
+        assert_eq!(named(&a, uuid, name), "b");
+        // Another volume's, and a name that would leave the directory.
+        let a = args(&[
+            "rd.luks.name=00000000-2fa1-11d2-883f-0016d3cca427=other",
+            "rd.luks.name=1b4e28ba-2fa1-11d2-883f-0016d3cca427=../x",
+        ]);
+        assert_eq!(named(&a, uuid, name), name);
+    }
 
     /// LVM in LUKS on sda2, /boot on sda1: the passphrase goes to the roots in the volume only.
     #[test]
