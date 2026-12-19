@@ -291,11 +291,36 @@ fn groups<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<(String, String, V)> 
     vgs.into_iter().map(|(id, (_, name, vg))| (id, name, vg)).collect()
 }
 
-/// The group each name stands for: the first seen with it. A second group's volumes would have the same names.
+/// The group each name stands for: the first seen with it while it has a physical volume. A second group's volumes
+/// would have the same names.
 static NAMES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
 fn owns(names: &mut BTreeMap<String, String>, name: &str, id: &str) -> bool {
     names.entry(name.into()).or_insert_with(|| id.into()) == id
+}
+
+/// The names in `names` free again: those whose group is not among the groups `present` (by id) any more.
+fn forget(names: &mut BTreeMap<String, String>, present: &[(String, String, V)]) {
+    names.retain(|_, id| present.iter().any(|(p, ..)| p == id));
+}
+
+/// What [`activate`] left alone at its last scan, a sentence each.
+static SET_ASIDE: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+/// The volume groups [`activate`] left alone at its last scan because another group has their name, a sentence each,
+/// for the screen.
+pub fn set_aside() -> Vec<String> {
+    SET_ASIDE.lock().unwrap().clone()
+}
+
+/// A physical volume of `vg` whose UUID more than one of the devices `found` (device, UUID, text) has: a clone of a
+/// drive, or a label made to pass for one.
+fn twice<'a>(vg: &V, found: &'a [(PathBuf, String, String)]) -> Option<Vec<&'a Path>> {
+    let ids = vg.get("physical_volumes").map(|v| v.sections().collect::<Vec<_>>()).unwrap_or_default();
+    ids.iter().map(|(_, p)| p.s("id").unwrap_or_default().replace('-', "")).find_map(|id| {
+        let on: Vec<&Path> = found.iter().filter(|(_, u, _)| *u == id).map(|(d, ..)| d.as_path()).collect();
+        (on.len() > 1).then_some(on)
+    })
 }
 
 /// The physical volumes of `vg` that are among the devices `found` (device, UUID, text), by their names in `vg`:
@@ -316,10 +341,23 @@ pub fn activate() -> Vec<PathBuf> {
     let found: Vec<(PathBuf, String, String)> =
         Sysfs.devices().into_iter().filter_map(|d| pv(&d).map(|(u, t)| (d, u, t))).collect();
     let mut made = vec![];
-    for (id, name, vg) in &groups(found.iter().map(|f| f.2.as_str())) {
-        if !owns(&mut NAMES.lock().unwrap(), name, id) {
+    let groups = groups(found.iter().map(|f| f.2.as_str()));
+    let mut names = NAMES.lock().unwrap();
+    forget(&mut names, &groups);
+    let mut aside = vec![];
+    for (id, name, vg) in &groups {
+        if !owns(&mut names, name, id) {
             if unsaid(&format!("{name} {id}")) {
                 log!("{name}: another volume group has this name; the one with id {id} is left alone");
+            }
+            aside.push(format!("Volume group {name}: another has this name, so its volumes are not shown"));
+            continue;
+        }
+        // LVM refuses such a group too: which device is the volume is not known.
+        if let Some(on) = twice(vg, &found) {
+            let on: Vec<String> = on.iter().map(|d| d.display().to_string()).collect();
+            if unsaid(&format!("{name} {id} twice")) {
+                log!("{name}: a physical volume of it is on {}; its volumes are left alone", on.join(" and "));
             }
             continue;
         }
@@ -341,6 +379,7 @@ pub fn activate() -> Vec<PathBuf> {
             }
         }
     }
+    *SET_ASIDE.lock().unwrap() = aside;
     made
 }
 
@@ -444,6 +483,22 @@ version = 1
         let owners: Vec<bool> = found.iter().map(|(id, name, _)| owns(&mut names, name, id)).collect();
         assert_eq!(owners, [true, true, false]);
         assert!(owns(&mut names, "a", "id1") && !owns(&mut names, "a", "id2"));
+        // The first group's drive unplugged: the second has the name.
+        let later = groups([vg("a", "id2", 9)].iter().map(String::as_str));
+        forget(&mut names, &later);
+        assert!(owns(&mut names, "a", "id2") && !names.contains_key("b"));
+    }
+
+    /// A physical volume on two devices: which one is the volume is not known.
+    #[test]
+    fn a_physical_volume_twice() {
+        let top = parse(META).unwrap();
+        let vg = top.sections().next().unwrap().1;
+        let id = "Zx3Kp1-1111-2222-3333-4444-5555-666666".replace('-', "");
+        let dev = |d: &str, u: &str| (PathBuf::from(d), u.to_string(), String::new());
+        assert_eq!(twice(vg, &[dev("/dev/sda2", &id), dev("/dev/sdb2", "other")]), None);
+        let both = [dev("/dev/sda2", &id), dev("/dev/sdb2", &id)];
+        assert_eq!(twice(vg, &both), Some(vec![Path::new("/dev/sda2"), Path::new("/dev/sdb2")]));
     }
 
     #[test]
