@@ -63,6 +63,21 @@ pub fn boolean(v: &str) -> Option<bool> {
     }
 }
 
+/// Zeroes `b`, in writes the compiler keeps: a passphrase is not left in memory that the next system can read.
+pub fn wipe<T: Copy + Default>(b: &mut [T]) {
+    for x in b.iter_mut() {
+        unsafe { std::ptr::write_volatile(x, T::default()) };
+    }
+    std::sync::atomic::compiler_fence(Ordering::SeqCst);
+}
+
+/// [`wipe`] for text, the room it had past its end too.
+pub fn wipe_text(s: String) {
+    let mut b = s.into_bytes();
+    b.resize(b.capacity(), 0);
+    wipe(&mut b);
+}
+
 /// The name in front of every line it prints.
 pub fn set_name(name: &'static str) {
     let _ = NAME.set(name);

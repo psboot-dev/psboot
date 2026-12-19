@@ -129,8 +129,9 @@ fn ask_screen(mut out: OnScreen, title: &str, label: &str, note: &str, shown: bo
     let (mut line, mut dirty) = (Line::new(text), true);
     'ask: loop {
         if dirty {
-            let typed = line.text();
-            let field = Field::of(&typed, line.at(), shown);
+            // A passphrase is not copied for its dots.
+            let typed = if shown { line.text() } else { String::new() };
+            let field = if shown { Field::of(&typed, line.at(), true) } else { Field::Secret(line.len(), line.at()) };
             let hints = bind::LINE.screen.hints(if text.is_empty() { 0 } else { bind::CHANGE });
             out.line(title, label, note, field, Some(&keys.osk), &keys.cur, &hints);
         }
@@ -283,7 +284,9 @@ fn piped(prompt: &str) -> Option<String> {
     let mut line = String::new();
     let read = io::stdin().read_line(&mut line);
     println!();
-    read.is_ok_and(|n| n > 0).then(|| line.trim_end_matches(['\n', '\r']).to_string())
+    // Cut in place: a passphrase is not copied.
+    line.truncate(line.trim_end_matches(['\n', '\r']).len());
+    read.is_ok_and(|n| n > 0).then_some(line)
 }
 
 fn ask_console(label: &str, note: &str, shown: bool, text: &str) -> Option<String> {
