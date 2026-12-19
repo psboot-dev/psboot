@@ -156,14 +156,26 @@ const LABEL: &[u8] = b"LABELONE";
 const MDA_MAGIC: &[u8] = b" LVM2 x[5A%r0N*>";
 /// The most metadata text read: LVM's own areas are a MiB.
 const METADATA_MAX: u64 = 8 << 20;
+const CRC_INITIAL: u32 = 0xf597_a6cf;
+
+/// LVM's CRC-32: zlib's polynomial, from [`CRC_INITIAL`], not inverted.
+fn crc(b: &[u8]) -> u32 {
+    b.iter().fold(CRC_INITIAL, |c, &x| {
+        (0..8).fold(c ^ x as u32, |c, _| if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 })
+    })
+}
 
 /// A physical volume's UUID (without dashes) and its newest metadata text.
 pub fn pv(dev: &Path) -> Option<(String, String)> {
     let f = File::open(dev).ok()?;
     let mut head = [0u8; 2048];
     f.read_exact_at(&mut head, 0).ok()?;
-    let at =
-        (0..4).map(|i| i * 512).find(|&at| &head[at..at + 8] == LABEL && &head[at + 24..at + 32] == b"LVM2 001")?;
+    // Its checksum is of the rest of its sector from the offset on.
+    let at = (0..4).map(|i| i * 512).find(|&at| {
+        &head[at..at + 8] == LABEL
+            && &head[at + 24..at + 32] == b"LVM2 001"
+            && le(&head, at + 16, 4) == crc(&head[at + 20..at + 512]) as u64
+    })?;
     let h = head.get(at + le(&head, at + 20, 4) as usize..).filter(|h| h.len() >= 40)?;
     let uuid = String::from_utf8_lossy(&h[..32]).into_owned();
     // Data areas, then metadata areas: (offset, size) lists ending in zeros.
@@ -186,11 +198,15 @@ pub fn pv(dev: &Path) -> Option<(String, String)> {
 
 /// The metadata text in the area at `mda`, and its seqno.
 fn area(f: &File, mda: u64, mda_size: u64) -> Option<(u64, String)> {
-    let mut m = [0u8; 64];
+    let mut m = [0u8; 512];
     f.read_exact_at(&mut m, mda).ok()?;
     let (off, size) = (le(&m, 40, 8), le(&m, 48, 8));
     // Within its area.
     if &m[4..20] != MDA_MAGIC || off < 512 || off >= mda_size || size > mda_size.min(METADATA_MAX) {
+        return None;
+    }
+    // Its checksum is of the rest of its 512 bytes; the text's is in its locator.
+    if le(&m, 0, 4) != crc(&m[4..]) as u64 {
         return None;
     }
     let (size, from) = (size as usize, mda.checked_add(off)?);
@@ -199,6 +215,9 @@ fn area(f: &File, mda: u64, mda_size: u64) -> Option<(u64, String)> {
     let first = size.min((mda_size - off) as usize);
     f.read_exact_at(&mut text[..first], from).ok()?;
     f.read_exact_at(&mut text[first..], mda.checked_add(512)?).ok()?;
+    if le(&m, 56, 4) != crc(&text) as u64 {
+        return None;
+    }
     let text = String::from_utf8_lossy(&text).trim_end_matches('\0').to_string();
     let seqno = parse(&text)?.sections().next()?.1.n("seqno")?;
     Some((seqno, text))
@@ -279,6 +298,19 @@ fn owns(names: &mut BTreeMap<String, String>, name: &str, id: &str) -> bool {
     names.entry(name.into()).or_insert_with(|| id.into()) == id
 }
 
+/// The physical volumes of `vg` that are among the devices `found` (device, UUID, text), by their names in `vg`:
+/// their device and where their data starts. One whose start is not said is left out, as one missing.
+fn pvs<'a>(vg: &'a V, found: &[(PathBuf, String, String)]) -> BTreeMap<&'a str, (PathBuf, u64)> {
+    let mut pvs = BTreeMap::new();
+    for (pv, p) in vg.get("physical_volumes").map(|v| v.sections().collect::<Vec<_>>()).unwrap_or_default() {
+        let id = p.s("id").unwrap_or_default().replace('-', "");
+        if let (Some((dev, _, _)), Some(start)) = (found.iter().find(|(_, u, _)| *u == id), p.n("pe_start")) {
+            pvs.insert(pv.as_str(), (dev.clone(), start));
+        }
+    }
+    pvs
+}
+
 /// Makes every visible logical volume it can; returns the new ones.
 pub fn activate() -> Vec<PathBuf> {
     let found: Vec<(PathBuf, String, String)> =
@@ -291,13 +323,7 @@ pub fn activate() -> Vec<PathBuf> {
             }
             continue;
         }
-        let mut pvs = BTreeMap::new();
-        for (pv, p) in vg.get("physical_volumes").map(|v| v.sections().collect::<Vec<_>>()).unwrap_or_default() {
-            let id = p.s("id").unwrap_or_default().replace('-', "");
-            if let Some((dev, _, _)) = found.iter().find(|(_, u, _)| *u == id) {
-                pvs.insert(pv.as_str(), (dev.clone(), p.n("pe_start").unwrap_or(0)));
-            }
-        }
+        let pvs = pvs(vg, &found);
         for (lv_name, lv) in vg.get("logical_volumes").map(|v| v.sections().collect::<Vec<_>>()).unwrap_or_default() {
             let visible = matches!(lv.get("status"), Some(V::A(s)) if s.contains(&V::S("VISIBLE".into())));
             let dm = dm_name(name, lv_name);
@@ -388,6 +414,11 @@ version = 1
         assert_eq!(t, [(0, 16384, "linear", "/dev/dm-0 2048"), (16384, 8192, "linear", "/dev/dm-0 34816")]);
         assert!(table(vg, lvs.get("pool").unwrap(), &pvs).is_err());
         assert!(table(vg, lvs.get("root").unwrap(), &BTreeMap::new()).is_err());
+        let found =
+            [(PathBuf::from("/dev/dm-0"), "Zx3Kp1-1111-2222-3333-4444-5555-666666".replace('-', ""), "".into())];
+        assert_eq!(super::pvs(vg, &found), pvs);
+        let top = parse(&META.replace("pe_start = 2048", "")).unwrap();
+        assert!(super::pvs(top.sections().next().unwrap().1, &found).is_empty(), "no pe_start, no physical volume");
         assert_eq!(dm_name("my-vg", "root"), "my--vg-root");
         assert!(parse(&"a{".repeat(1 << 20)).is_none());
         assert!(parse(&format!("a={}", "[".repeat(1 << 20))).is_none());
@@ -420,6 +451,19 @@ version = 1
         let img = std::env::temp_dir().join(format!("psboot-lvm-bad-{}", std::process::id()));
         let mut b = vec![0u8; 8192];
         let put = |b: &mut [u8], at: usize, v: &[u8]| b[at..at + v.len()].copy_from_slice(v);
+        // The text's checksum, when it is within the image, the metadata area header's and the label's.
+        let write = |b: &mut [u8]| {
+            let size = le(b, 4096 + 48, 8) as usize;
+            if let Some(text) = b.get(4096 + 512..).and_then(|t| t.get(..size)) {
+                let c = crc(text);
+                put(b, 4096 + 56, &c.to_le_bytes());
+            }
+            let c = crc(&b[4096 + 4..4096 + 512]);
+            put(b, 4096, &c.to_le_bytes());
+            let c = crc(&b[512 + 20..1024]);
+            put(b, 512 + 16, &c.to_le_bytes());
+            std::fs::write(&img, &b).unwrap();
+        };
         put(&mut b, 512, LABEL);
         put(&mut b, 536, b"LVM2 001");
         // A data area, the list's end, a metadata area whose text is all there can be.
@@ -430,22 +474,29 @@ version = 1
         put(&mut b, 4096 + 4, MDA_MAGIC);
         put(&mut b, 4096 + 40, &512u64.to_le_bytes());
         put(&mut b, 4096 + 48, &[0xff; 8]);
-        std::fs::write(&img, &b).unwrap();
+        write(&mut b);
         assert!(pv(&img).is_none());
         put(&mut b, 4096 + 48, &10u64.to_le_bytes());
         put(&mut b, 4096 + 512, b"v{seqno=1}");
         put(&mut b, 512 + 20, &[0xff; 4]);
-        std::fs::write(&img, &b).unwrap();
+        write(&mut b);
         assert!(pv(&img).is_none());
         put(&mut b, 512 + 20, &32u32.to_le_bytes());
-        std::fs::write(&img, &b).unwrap();
+        write(&mut b);
         assert_eq!(pv(&img).unwrap().1, "v{seqno=1}");
         // A first metadata area past the end of the disk, before that one.
         put(&mut b, 544 + 72, &(1u64 << 30).to_le_bytes());
         put(&mut b, 544 + 88, &4096u64.to_le_bytes());
         put(&mut b, 544 + 96, &4096u64.to_le_bytes());
-        std::fs::write(&img, &b).unwrap();
+        write(&mut b);
         assert_eq!(pv(&img).unwrap().1, "v{seqno=1}");
+        // A text, a metadata area's header or a label changed under its checksum.
+        for at in [4096 + 512 + 3, 4096 + 100, 512 + 100] {
+            b[at] ^= 1;
+            std::fs::write(&img, &b).unwrap();
+            assert!(pv(&img).is_none(), "{at}");
+            b[at] ^= 1;
+        }
         std::fs::remove_file(&img).unwrap();
     }
 
