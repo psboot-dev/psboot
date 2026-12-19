@@ -2,7 +2,7 @@
 use super::crypto::{Hash, Secret, material, wipe};
 use super::keys::{KEYS, Key};
 use super::keyslots::unlock2;
-use super::{CSUM, JSON_MAX, KEY, MAGIC, MAGIC2, ROUNDS, SECONDARY_AT, bad, hex, within, word};
+use super::{CSUM, JSON_MAX, KEY, MAGIC, MAGIC2, ROUNDS, SECONDARY_AT, bad, crypt, within, word};
 use crate::dm;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_json::Json;
@@ -113,7 +113,7 @@ impl Volume {
             let mut d = [0u8; 20];
             hash.pbkdf2(&mk, &h[132..164], rounds(be(h, 164, 4))?, &mut d);
             if d == h[112..132] {
-                let params = format!("{cipher} {} 0 {} {payload}", hex(&mk), self.dev.display());
+                let params = crypt(&cipher, &mk, 0, &self.dev, payload, "");
                 return Ok(Some(dm::Target { start: 0, len: size, kind: "crypt", params }));
             }
         }

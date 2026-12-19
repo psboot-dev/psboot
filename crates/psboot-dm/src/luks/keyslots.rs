@@ -1,6 +1,6 @@
 //! A LUKS2 header's key slots, digests and segments, read from its JSON.
 use super::crypto::{Hash, Secret, material};
-use super::{KEY, MEMORY, ROUNDS, WORK, bad, hex, within, word};
+use super::{KEY, MEMORY, ROUNDS, WORK, bad, crypt, within, word};
 use crate::dm;
 use base64ct::{Base64, Encoding};
 use psboot_json::Json;
@@ -103,9 +103,17 @@ fn kdf(kdf: &Json, pass: &[u8], len: usize) -> io::Result<Secret> {
             let cpus = number(kdf.get("cpus"), "cpus", 1..=64)?;
             let params = argon2::Params::new(memory as u32, time as u32, cpus as u32, Some(len))
                 .map_err(|e| bad(&e.to_string()))?;
-            argon2::Argon2::new(algo, argon2::Version::V0x13, params)
-                .hash_password_into(pass, &salt, &mut k)
-                .map_err(|e| bad(&e.to_string()))?;
+            let argon = argon2::Argon2::new(algo, argon2::Version::V0x13, params);
+            // Its memory is psboot's, to be wiped: argon2 frees its own as it is.
+            let n = argon.params().block_count();
+            let mut blocks = Vec::new();
+            blocks.try_reserve_exact(n).map_err(|_| bad("not enough memory for Argon2"))?;
+            blocks.resize(n, argon2::Block::new());
+            let hashed = argon.hash_password_into_with_memory(pass, &salt, &mut k, &mut blocks[..]);
+            for b in &mut blocks {
+                unsafe { std::ptr::write_volatile(b, argon2::Block::new()) };
+            }
+            hashed.map_err(|e| bad(&e.to_string()))?;
         }
         t => return Err(bad(&format!("KDF {t} is not supported"))),
     }
@@ -142,16 +150,28 @@ fn segment(j: &Json, digest: &Json, mk: &[u8], sectors: u64, dev: &Path) -> io::
         _ => seg.get("size").and_then(num).ok_or_else(|| bad("segment size"))? / 512,
     };
     let tweak = given(seg.get("iv_tweak"), "segment iv_tweak")?.unwrap_or(0);
-    let mut params = format!("{cipher} {} {tweak} {} {off}", hex(mk), dev.display());
-    if sector != 512 {
-        params += &format!(" 1 sector_size:{sector}");
-    }
+    let opts = if sector != 512 { format!(" 1 sector_size:{sector}") } else { String::new() };
+    let params = crypt(cipher, mk, tweak, dev, off, &opts);
     Ok(dm::Target { start: 0, len, kind: "crypt", params })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Argon2 in the memory psboot wipes gives the key argon2 gives in its own.
+    #[test]
+    fn argon2_in_wiped_memory() {
+        let salt = Base64::encode_string(&[7; 32]);
+        let kdf_json = format!(r#"{{"type": "argon2id", "salt": "{salt}", "memory": 64, "time": 2, "cpus": 1}}"#);
+        let k = kdf(&Json::parse(&kdf_json).unwrap(), b"pass", 32).unwrap();
+        let params = argon2::Params::new(64, 2, 1, Some(32)).unwrap();
+        let mut want = [0u8; 32];
+        argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
+            .hash_password_into(b"pass", &[7; 32], &mut want)
+            .unwrap();
+        assert_eq!(k[..], want);
+    }
 
     #[test]
     fn keyslot_order() {
