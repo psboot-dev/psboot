@@ -91,6 +91,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # A pull request from this repository, whose files the push job publishes: its head commit, which they are
+        # tagged with and whose build id they carry. Other runs: the default, a pull request's merge.
+        with:
+          ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
       - name: busybox, what the kernel, hostap and U-Boot build with, and Rust
         id: tools
         run: |
@@ -200,6 +204,9 @@ jobs:
         group: [menu, uefi, misc, pc, bootc]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # As the build job's, whose files it tests.
+        with:
+          ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
       - name: Ubuntu's kernel, QEMU, busybox, Rust
         run: |
           sh .github/apt.sh install qemu-system-x86 busybox-static e2fsprogs btrfs-progs zstd kmod xorriso cpio systemd-ukify \
@@ -271,6 +278,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # As the build job's.
+        with:
+          ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
       - name: QEMU, busybox, Rust
         id: tools
         run: |
@@ -455,7 +465,7 @@ jobs:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
           PR: ${{ github.event.number }}
-          # A pull request's run is of its merge, tagged with the commit pinned: its head.
+          # A pull request's files are of its head (the build jobs' checkout).
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
