@@ -24,9 +24,10 @@ const END_ROUNDS: usize = 3;
 const PASSWD: &str = "/etc/passwd";
 /// The shell's user where the initramfs has none.
 const ROOT: &str = "root:x:0:0:root:/:/bin/sh\n";
+const NO_EDITOR: &str = "loader.conf's editor no: no remote shell";
 
 struct State {
-    /// psboot.remote=1 as last seen: it starts once each time that is set.
+    /// psboot.remote=1 as last seen.
     on: bool,
     server: Option<Child>,
     /// The host key's SHA256 fingerprint, and the keys that may log in.
@@ -34,12 +35,20 @@ struct State {
     keys: usize,
     /// Why there is no server.
     not: Option<String>,
+    /// Whether dropbear and the keys file were there at the last start: one that comes later starts it again.
+    had: (bool, bool),
 }
 
 pub struct Remote(Mutex<State>);
 
-pub static REMOTE: Remote =
-    Remote(Mutex::new(State { on: false, server: None, fingerprint: String::new(), keys: 0, not: None }));
+pub static REMOTE: Remote = Remote(Mutex::new(State {
+    on: false,
+    server: None,
+    fingerprint: String::new(),
+    keys: 0,
+    not: None,
+    had: (false, false),
+}));
 
 fn wanted() -> bool {
     psboot_core::option("remote").as_deref() == Some("1")
@@ -59,6 +68,31 @@ fn address() -> Option<String> {
     psboot_net::lease().map(|(_, l)| l.ip.to_string())
 }
 
+/// Whether dropbear and the keys file are there.
+fn present() -> (bool, bool) {
+    (Path::new(DROPBEAR).exists(), Path::new(KEYS).exists())
+}
+
+#[derive(Debug, PartialEq)]
+enum Step {
+    Begin,
+    End,
+    /// The policy no longer allows a shell.
+    Forbid,
+}
+
+/// What [`Remote::follow`] does: psboot.remote=1 `was` and is `wanted`; a server is `running`; what it lacked
+/// `came`; the policy `allows` a shell.
+fn step(was: bool, wanted: bool, running: bool, came: bool, allows: bool) -> Option<Step> {
+    match (was, wanted) {
+        (false, true) => Some(Step::Begin),
+        (true, false) => Some(Step::End),
+        (true, true) if running && !allows => Some(Step::Forbid),
+        (true, true) if !running && came => Some(Step::Begin),
+        _ => None,
+    }
+}
+
 /// The server, its host key's fingerprint and how many keys may log in; or why not.
 fn serve() -> Result<(Child, String, usize), String> {
     let p = policy();
@@ -66,7 +100,7 @@ fn serve() -> Result<(Child, String, usize), String> {
         return Err("Secure Boot: no remote shell".into());
     }
     if !p.console {
-        return Err("loader.conf's editor no: no remote shell".into());
+        return Err(NO_EDITOR.into());
     }
     if !Path::new(DROPBEAR).exists() {
         return Err("no dropbear: the remote plugin is not there".into());
@@ -189,6 +223,7 @@ impl Remote {
     fn begin(&self) {
         network::NET.bring_up();
         let mut s = self.0.lock().unwrap();
+        s.had = present();
         match serve() {
             Ok((c, fp, n)) => {
                 log!("remote: SSH on port {PORT}, host key {fp}");
@@ -216,14 +251,26 @@ impl Remote {
         s.not = None;
     }
 
-    /// Starts it once each time psboot.remote=1 is set (on the command line, or by `set`), stops it when that goes.
+    /// Starts it each time psboot.remote=1 is set (on the command line, or by `set`), and again when dropbear or the
+    /// keys file comes after a start that failed; stops it when that goes, or when the policy no longer allows it.
     fn follow(&self) {
         let w = wanted();
-        let was = std::mem::replace(&mut self.0.lock().unwrap().on, w);
-        match (was, w) {
-            (false, true) => self.begin(),
-            (true, false) => self.end(),
-            _ => {}
+        let step = {
+            let mut s = self.0.lock().unwrap();
+            let was = std::mem::replace(&mut s.on, w);
+            let (now, had) = (present(), s.had);
+            let came = (now.0 && !had.0) || (now.1 && !had.1);
+            step(was, w, s.server.is_some(), came, policy().console)
+        };
+        match step {
+            Some(Step::Begin) => self.begin(),
+            Some(Step::End) => self.end(),
+            Some(Step::Forbid) => {
+                self.end();
+                log!("remote: {NO_EDITOR}");
+                self.0.lock().unwrap().not = Some(NO_EDITOR.into());
+            }
+            None => {}
         }
     }
 }
@@ -300,6 +347,19 @@ mod tests {
         assert_eq!(fingerprint("Generating 256 bit ed25519 key\n"), None);
         assert_eq!(keys("# mine\n\nssh-ed25519 AAAA a@b\n  ssh-rsa AAAA c@d\n"), 2);
         assert_eq!(keys("# none\n\n"), 0);
+    }
+
+    #[test]
+    fn a_server_follows_the_option_the_plugin_and_the_policy() {
+        assert_eq!(step(false, true, false, false, true), Some(Step::Begin));
+        assert_eq!(step(true, false, true, false, true), Some(Step::End));
+        // A start that failed is tried again only once dropbear or the keys file came.
+        assert_eq!(step(true, true, false, false, true), None);
+        assert_eq!(step(true, true, false, true, true), Some(Step::Begin));
+        assert_eq!(step(true, true, true, true, true), None);
+        // loader.conf's editor no, read after the server started.
+        assert_eq!(step(true, true, true, false, false), Some(Step::Forbid));
+        assert_eq!(step(false, false, false, true, false), None);
     }
 
     #[test]
