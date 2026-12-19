@@ -3,7 +3,8 @@
 # there. Screenshots and serial logs land in <out>.
 # Usage: tests/qemu.sh <psboot, static> <dir with boot/vmlinuz-* or (usr/)lib/modules/*/vmlinuz, and the modules> <out>
 # More runs, by what is set:
-#   ARCH=aarch64                          default: this machine's; no BIOS, Secure Boot, LUKS, Wi-Fi or bootc disk runs
+#   ARCH=aarch64                          default: this machine's; arm64 runs only uki, dt, uboot-board and the pc
+#                                         group but bios-pc and live-split
 #   KVM=1                                 /dev/kvm
 #   OVMF=<OVMF_CODE.fd>                   the firmware starts psboot as a UKI from an ESP
 #   OVMF_SB=<OVMF_CODE secboot.fd>        Secure Boot with the test's key: signed and unsigned kernels, UKIs, plugins
@@ -38,9 +39,9 @@ t() { cargo run -q --locked --manifest-path "$HERE/../Cargo.toml" -p psboot-test
 tl() { cargo run -q --locked --manifest-path "$HERE/../Cargo.toml" -p psboot-test --features live -- "$@"; }
 b() { cargo run -q --locked --manifest-path "$HERE/../Cargo.toml" -p psboot-build -- "$@"; }
 W="$(mktemp -d)"
-# QEMU (its pidfile) and the HTTP servers in the background.
+# QEMU (its pidfile), the HTTP servers in the background, and CRYPT=1's devices if their setup failed.
 BG=()
-trap 'kill "$(cat "$W/pid" 2>/dev/null)" "${BG[@]}" 2>/dev/null || true; rm -rf "$W"' EXIT
+trap 'kill "$(cat "$W/pid" 2>/dev/null)" "${BG[@]}" 2>/dev/null || true; [ -z "${crypt_loop:-}" ] || crypt_close; rm -rf "$W"' EXIT
 mkdir -p "$OUT"
 
 . "$HERE/qemu/setup.sh"
