@@ -170,7 +170,8 @@ pub struct Disk {
     pub uuid: String,
 }
 
-/// A whole disk the kernel has, blank or not: no loop, RAM, device mapper, MD or optical one.
+/// A whole disk the kernel has, blank or not: no loop, RAM, device mapper, MD or optical one. Its sizes and offsets
+/// cross as JSON numbers, exact below 2^53 bytes (8 PiB).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Drive {
     /// The kernel's name: "sda", "nvme0n1"; its node is /dev/<name>.

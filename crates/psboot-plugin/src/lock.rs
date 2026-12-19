@@ -2,6 +2,9 @@
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+/// How often a waiter for a [`Lock`] spins before it yields the CPU.
+const SPINS: u32 = 64;
+
 /// What a plugin keeps between hooks: one caller at a time has it. Not for the time of a call that comes back to it.
 pub struct Lock<T> {
     held: AtomicBool,
@@ -17,8 +20,15 @@ impl<T> Lock<T> {
     }
 
     pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        let mut spins = 0;
         while self.held.swap(true, Ordering::Acquire) {
-            core::hint::spin_loop();
+            // On one CPU the holder runs only once the waiter gives its time up.
+            if spins < SPINS {
+                spins += 1;
+                core::hint::spin_loop();
+            } else {
+                rustix::thread::sched_yield();
+            }
         }
         let r = f(unsafe { &mut *self.value.get() });
         self.held.store(false, Ordering::Release);
