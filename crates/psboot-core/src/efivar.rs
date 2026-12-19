@@ -111,15 +111,24 @@ pub fn unset(path: &Path) -> io::Result<()> {
     fs::remove_file(path)
 }
 
-/// Clears what efivarfs sets on variables not to delete by accident.
+/// Clears what efivarfs sets on variables not to delete by accident. A file system without such flags has none
+/// to clear.
 fn mutable(path: &Path) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    const IMMUTABLE: libc::c_long = 0x10; // FS_IMMUTABLE_FL
     let f = File::open(path)?;
     let mut flags: libc::c_long = 0;
-    unsafe {
-        use std::os::fd::AsRawFd;
-        libc::ioctl(f.as_raw_fd(), libc::FS_IOC_GETFLAGS, &mut flags);
-        flags &= !0x10; // FS_IMMUTABLE_FL
-        libc::ioctl(f.as_raw_fd(), libc::FS_IOC_SETFLAGS, &flags);
+    if unsafe { libc::ioctl(f.as_raw_fd(), libc::FS_IOC_GETFLAGS, &mut flags) } < 0 {
+        let e = io::Error::last_os_error();
+        let none = matches!(e.raw_os_error(), Some(libc::ENOTTY | libc::EOPNOTSUPP));
+        return if none { Ok(()) } else { Err(e) };
+    }
+    if flags & IMMUTABLE == 0 {
+        return Ok(());
+    }
+    flags &= !IMMUTABLE;
+    if unsafe { libc::ioctl(f.as_raw_fd(), libc::FS_IOC_SETFLAGS, &flags) } < 0 {
+        return Err(io::Error::last_os_error());
     }
     Ok(())
 }

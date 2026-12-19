@@ -55,8 +55,9 @@ pub fn look(tree: &Path, uki: Option<&str>) -> Look {
     }
 }
 
+/// Whether `tree` has an os-release, links followed as if `tree` were / ([`rooted::real`]).
 pub fn has_release(tree: &Path) -> bool {
-    ["etc/os-release", "usr/lib/os-release"].iter().any(|f| tree.join(f).exists())
+    ["etc/os-release", "usr/lib/os-release"].iter().any(|f| rooted::real(tree, f).is_ok_and(|p| p.exists()))
 }
 
 /// The largest picture of icon `name`, a scalable one before small ones.
@@ -147,6 +148,22 @@ mod tests {
         fs::create_dir_all(t.join("usr/share/icons/hicolor/scalable/apps")).unwrap();
         fs::write(t.join("usr/share/icons/hicolor/scalable/apps/bazzite-logo.svg"), b"app").unwrap();
         assert_eq!(logo(&t, "bazzite-logo").as_deref(), Some(&b"app"[..]));
+        fs::remove_dir_all(&top).unwrap();
+    }
+
+    #[test]
+    fn an_os_release_in_the_tree() {
+        let top = std::env::temp_dir().join(format!("psboot-icon-release-{}", std::process::id()));
+        let t = top.join("tree");
+        fs::create_dir_all(t.join("etc")).unwrap();
+        fs::create_dir_all(t.join("usr/lib")).unwrap();
+        // An absolute link names a file of the tree, not one of psboot's own.
+        let outside = top.join("os-release");
+        fs::write(&outside, "ID=other\n").unwrap();
+        std::os::unix::fs::symlink(&outside, t.join("etc/os-release")).unwrap();
+        assert!(!has_release(&t));
+        fs::write(t.join("usr/lib/os-release"), "ID=x\n").unwrap();
+        assert!(has_release(&t));
         fs::remove_dir_all(&top).unwrap();
     }
 }

@@ -78,12 +78,9 @@ pub fn words() -> Vec<String> {
     CONFIG.lock().unwrap().as_ref().map(|c| c.words.clone()).unwrap_or_default()
 }
 
-/// In place of a word with the same key, else at the end.
+/// In place of the first word with the same key, the others with it gone; else at the end.
 pub fn put(ws: &mut Vec<String>, w: &str) {
-    match ws.iter_mut().find(|x| key(x) == key(w)) {
-        Some(x) => *x = w.into(),
-        None => ws.push(w.into()),
-    }
+    change_in(ws, key(w), Some(w));
 }
 
 pub fn set(w: &str) -> Result<(), String> {
@@ -228,6 +225,15 @@ mod tests {
         set("amdgpu.dc=1").unwrap();
         assert!(unset("quiet") && !unset("quiet"));
         assert_eq!(super::words(), ["psboot.menu=5", "amdgpu.dc=1"]);
+    }
+
+    #[test]
+    fn put_leaves_one_word_of_its_key() {
+        let mut ws: Vec<String> = ["psboot.menu=3", "quiet", "psboot.menu=4"].map(String::from).into();
+        put(&mut ws, "psboot.menu=5");
+        assert_eq!(ws, ["psboot.menu=5", "quiet"]);
+        put(&mut ws, "rw");
+        assert_eq!(ws, ["psboot.menu=5", "quiet", "rw"]);
     }
 
     #[test]

@@ -80,7 +80,10 @@ pub fn by_type() -> Option<PathBuf> {
 /// [`by_type`] among the file systems that boot without entries ([`bls::Root::unlisted`]).
 pub fn by_type_unlisted() -> Option<PathBuf> {
     Sysfs.by_type(&|dev| {
-        let ok = peek(dev).is_ok() && !bls::mounted().entries().is_empty();
+        if peek(dev).is_err() {
+            return false;
+        }
+        let ok = !bls::mounted().entries().is_empty();
         umount(MNT_C);
         ok
     })
