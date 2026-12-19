@@ -216,18 +216,18 @@ pub(crate) fn hot(c: char) -> Option<Hot> {
     }
 }
 
-/// The boot menu's keys, a line each, for its help.
-pub fn keys() -> String {
+/// The boot menu's keys, a line each, for its help; `e` with `edit`, `c` with `commands`.
+pub fn keys(edit: bool, commands: bool) -> String {
     let fixed = [
-        ("↑ ↓ ← → k j", "choose (Home, End: the first, the last)"),
-        ("Enter", "boot the entry"),
-        ("e", "edit the entry for this boot"),
-        ("c", "the command line"),
-        ("1 … 9", "the entry of that place"),
-        ("l w a s", "the next Linux, Windows, macOS, EFI shell"),
+        ("↑ ↓ ← → k j", "choose (Home, End: the first, the last)", true),
+        ("Enter", "boot the entry", true),
+        ("e", "edit the entry for this boot", edit),
+        ("c", "the command line", commands),
+        ("1 … 9", "the entry of that place", true),
+        ("l w a s", "the next Linux, Windows, macOS, EFI shell", true),
     ];
     let hot = HOT.iter().map(|(keys, _, what)| (keys.chars().map(String::from).collect::<Vec<_>>().join(" "), *what));
-    let all = fixed.iter().map(|(k, w)| (k.to_string(), *w)).chain(hot);
+    let all = fixed.iter().filter(|f| f.2).map(|(k, w, _)| (k.to_string(), *w)).chain(hot);
     all.map(|(k, w)| format!("{k:<12} {w}\n")).collect()
 }
 
@@ -507,6 +507,8 @@ mod tests {
         // No character is a bind's and a typed key's.
         assert!(MENU.all().filter_map(|b| b.typed).all(|c| hot(c).is_none()));
         assert_eq!([T::Char('k'), T::Char('j')].map(|k| MENU.term(k)), [Some(Key::Up), Some(Key::Down)]);
-        assert!(keys().contains("\nO            shut down\n") && keys().lines().count() == 16);
+        assert!(keys(true, true).contains("\nO            shut down\n") && keys(true, true).lines().count() == 16);
+        let locked = keys(false, false);
+        assert!(locked.lines().count() == 14 && !locked.contains("\ne ") && !locked.contains("\nc "));
     }
 }
