@@ -3,18 +3,18 @@
 // whiteouts), pull unpacks it onto an empty disk, and psboot boots the
 // entry it wrote. Images with no kernel (unkernel's busybox, with an init
 // and without) boot on unkernel's. What is not what its digest names is
-// refused. Needs tar.
+// refused. The layer filter is also run alone. Needs tar.
 // Usage: node container-test.mjs <psboot for aarch64, static>
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync, zstdCompressSync } from "node:zlib";
 import { bundledBoot, createImageFromKwsparse, openDisk } from "unkernel/node";
-import { pull, relabel } from "./container.mjs";
+import { filter, newState, pull, relabel } from "./container.mjs";
 import { cpio, pullStage, stage1 as stage1Of } from "./cpio.mjs";
 import { boot } from "./host.mjs";
 
@@ -40,7 +40,7 @@ const put = (dir, path, data, mode) => (mkdirSync(dirname(join(w, dir, path)), {
 const image = Buffer.alloc(64);
 image.write("ARM\x64", 0x38, "latin1");
 put("lower", "usr/lib/modules/1.0/vmlinuz", gzipSync(image));
-put("lower", "usr/lib/modules/1.0/initramfs.img", zstdCompressSync(Buffer.concat([bundledBoot(kernel).initrd, cpio([`file init ${join(w, "init")} 755`])])));
+put("lower", "usr/lib/modules/1.0/initramfs.img", zstdCompressSync(Buffer.concat([bundledBoot(kernel).initrd, cpio([["file", "init", join(w, "init"), 0o755]])])));
 put("lower", "etc/shadow", "root:!locked:20000::::::\n");
 put("lower", "etc/old", "gone\n");
 put("lower", "etc/keep", "lower\n");
@@ -105,11 +105,20 @@ const amd64 = Buffer.from(JSON.stringify({ schemaVersion: 2, mediaType: "applica
 const plain = add("application/vnd.oci.image.layer.v1.tar+gzip", gzipSync(tar("plain")));
 const kernelless = (...l) => Buffer.from(JSON.stringify({ schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", config, layers: l }));
 const withInit = kernelless(plain, add("application/vnd.oci.image.layer.v1.tar+gzip", gzipSync(tar("withinit"))));
-// And one of the first layer only, for badlayer.
+// And one of the first layer only, for badlayer; one with no config; one whose layer the registry does not have.
 const one = Buffer.from(JSON.stringify({ schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", config, layers: [layers[0]] }));
+const noConfig = Buffer.from(JSON.stringify({ schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", layers }));
+const missing = add("application/vnd.oci.image.layer.v1.tar+gzip", gzipSync(Buffer.alloc(1024)));
+blobs.delete(missing.digest);
+let askedMissing = 0;
 const server = createServer((req, res) => {
-  const m = /^\/docker\.io\/v2\/library\/(testos|amd64os|badmanifest|badlayer|shellos|initos)\/(manifests|blobs)\/(.+)$/.exec(req.url);
-  const body = m?.[3] === "latest" ? { amd64os: amd64, badlayer: one, shellos: kernelless(plain), initos: withInit }[m[1]] ?? index : m && blobs.get(m[3]);
+  const m = /^\/docker\.io\/v2\/library\/(testos|amd64os|badmanifest|badlayer|shellos|initos|noconfig|gone)\/(manifests|blobs)\/(.+)$/.exec(req.url);
+  // The proxy's answer for a registry it does not reach.
+  if (!m) return res.writeHead(404).end("not a registry path\n");
+  if (m[3] === missing.digest) askedMissing++;
+  const body = m[3] === "latest"
+    ? { amd64os: amd64, badlayer: one, shellos: kernelless(plain), initos: withInit, noconfig: noConfig, gone: kernelless(missing) }[m[1]] ?? index
+    : blobs.get(m[3]);
   // badmanifest's arm64 manifest and badlayer's layer are of the right size, and not what their digests name.
   if (body && [`badmanifest ${arm64.digest}`, `badlayer ${layers[0].digest}`].includes(`${m[1]} ${m[3]}`))
     return res.writeHead(200).end(Buffer.concat([body.subarray(1), body.subarray(0, 1)]));
@@ -126,6 +135,33 @@ const proxy = `http://127.0.0.1:${server.address().port}`;
 
 const fails = [];
 const check = (ok, what) => (ok ? console.log(`\nok: ${what}`) : fails.push(what));
+
+console.log("\n=== filter");
+// The paths the filter passes of each layer's tar, top layer first.
+const passed = async (...tars) => {
+  const state = newState();
+  const lists = [];
+  for (const t of tars) {
+    const out = Buffer.from(await new Response(new Blob([t]).stream().pipeThrough(filter(state))).arrayBuffer());
+    lists.push(execFileSync("tar", ["-t"], { input: out }).toString().split("\n").map((p) => p.replace(/^\.\//, "")).filter(Boolean));
+  }
+  return lists;
+};
+put("fupper", "opt/d", "file\n");
+put("fupper", "usr/bin/sh", "new\n");
+symlinkSync("usr/bin", join(w, "fupper/bin"));
+put("flower", "bin/sh", "old\n");
+put("flower", "opt/d/x", "x\n");
+put("flower", "opt/e", "e\n");
+const [, below] = await passed(tar("fupper"), tar("flower"));
+check(!below.some((p) => /^(bin|opt\/d)\//.test(p)) && below.includes("opt/e"), "a file or symlink in an upper layer hides the directory it replaces");
+put("hupper", "usr/bin/perl", "new\n");
+put("hlower", "usr/bin/perl", "old\n");
+linkSync(join(w, "hlower/usr/bin/perl"), join(w, "hlower/usr/bin/perl5"));
+const linked = execFileSync("tar", ["--numeric-owner", "-C", join(w, "hlower"), "-cf", "-", "usr/bin/perl", "usr/bin/perl5"]);
+const link = await passed(tar("hupper"), linked).catch((e) => e.message);
+check(link === "usr/bin/perl5: a hard link to usr/bin/perl, which an upper layer replaces, is not supported",
+  "a hard link to a file an upper layer replaces is refused");
 let out = "";
 const show = (vm) => vm.onOutput((b) => ((out += new TextDecoder().decode(b)), process.stdout.write(b)));
 
@@ -163,11 +199,17 @@ const kernellessDisk = async (ref, label) => {
 const shellDisk = await kernellessDisk("shellos", "psb-shell");
 const initDisk = await kernellessDisk("initos", "psb-init");
 const badLayer = await pull({ kernel, stage, disk, ref: "badlayer", proxy, label: "psb-test", attach: show }).catch((e) => e.message);
+const noConfigPull = await pull({ kernel, stage, disk, ref: "noconfig", proxy, label: "psb-test" }).catch((e) => e.message);
+const gone = await pull({ kernel, stage, disk, ref: "gone", proxy, label: "psb-test", attach: show }).catch((e) => e.message);
+const elsewhere = await pull({ kernel, stage, disk, ref: "example.org/os", proxy, label: "psb-test" }).catch((e) => e.message);
 server.close();
 check(other === "amd64os is for amd64 only, not arm64", "an image for another architecture is refused before it is pulled");
 check(badManifest === `${arm64.digest}: the registry sent something else`, "a manifest that is not what its digest names is refused");
 check(badLayer === `badlayer was not unpacked: ${layers[0].digest}: the registry sent something else`,
   "a layer that is not what its digest names is not unpacked, and the pull fails");
+check(noConfigPull === "noconfig: not an image manifest", "a manifest with no config is not an image's");
+check(gone === "gone was not unpacked: the registry answered 404" && askedMissing === 1, "a layer the registry does not have is asked for once");
+check(elsewhere === "example.org/os: the proxy does not reach example.org, or does not take this name", "a registry the proxy does not reach is named");
 check(pulled === arm64.digest, "pull unpacks the arm64 image of an index onto the disk");
 check(cut === 2, "a download cut halfway goes on where it stopped");
 check(flushes > 1 && !unsaved, "the disk is saved between layers and after the last write");

@@ -6,16 +6,19 @@ const FAILED = /dropping to a shell|(emergency|rescue) mode|emergency recovery s
 /**
  * A function that takes the console's text piece by piece and says where it stands: "ok" when the text ends at
  * the prompt `expected` names ("login" or "shell"), "wrong" at the other prompt, "failed" from the first line that
- * says the boot failed. A shell after such a line is the failure's own and never "ok".
+ * says the boot failed. A shell after such a line is the failure's own and never "ok". Its `tail()` is the text's
+ * last 300 characters.
  */
 export function judge(expected) {
   let tail = "";
   let failed = false;
-  return (text) => {
+  const says = (text) => {
     tail = (tail + text).slice(-300);
     failed ||= FAILED.test(tail);
     if (failed) return "failed";
     const at = tail.endsWith("login: ") ? "login" : /# (\x1b\[6n)?$/.test(tail) ? "shell" : null;
     return at && (at === expected ? "ok" : "wrong");
   };
+  says.tail = () => tail;
+  return says;
 }

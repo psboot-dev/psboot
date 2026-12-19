@@ -58,7 +58,7 @@ mkdir -p /c/loader/entries
         echo "linux /usr/lib/modules/$k/vmlinuz"
         [ -f "/c/usr/lib/modules/$k/initramfs.img" ] && echo "initrd /usr/lib/modules/$k/initramfs.img"
     else
-        printf 'psboot rootfs\n' > /c/loader/rootfs
+        get rootfs > /c/loader/rootfs
         echo "linux /loader/rootfs"
     fi
     echo "options $(get options)"
