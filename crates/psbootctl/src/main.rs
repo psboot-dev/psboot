@@ -188,7 +188,7 @@ fn refresh_self(efi: &[u8]) {
     }
     let Ok(Some(gz)) = uki::section(&mut Cursor::new(efi), 0, psboot_formats::pe::CTL, 64 << 20) else { return };
     let (z, tmp) = (me.with_file_name(".psbootctl.gz"), me.with_file_name(".psbootctl.new"));
-    let r = fs::write(&z, &gz).and_then(|()| gunzip(&z, &tmp));
+    let r = fresh(&z).and_then(|mut f| std::io::Write::write_all(&mut f, &gz)).and_then(|()| gunzip(&z, &tmp));
     let _ = fs::remove_file(&z);
     let r = r.and_then(|()| {
         let (new, mine) = (fs::read(&tmp)?, fs::read(&me)?);
@@ -489,11 +489,23 @@ fn status(o: &Opts) -> Result {
     Ok(())
 }
 
+/// A new file at `p`, a leftover there removed first; not through a link another user planted.
+fn fresh(p: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let _ = fs::remove_file(p);
+    fs::File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(p)
+}
+
 /// `gz` unpacked into `to` by the system's gzip, as the shell script in psboot.efi does it (std::process costs 15 KB).
 fn gunzip(gz: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
-    let o = fs::File::create(to)?;
+    let o = fresh(to)?;
     let z = std::ffi::CString::new(gz.as_os_str().as_bytes())?;
     let argv = [c"gzip".as_ptr(), c"-dc".as_ptr(), z.as_ptr(), std::ptr::null()];
     let mut st = 0;
@@ -542,6 +554,20 @@ mod tests {
         assert_eq!(find(&["/boot", "/boot/efi"], true).as_deref(), Some("/boot/efi"));
         assert_eq!(find(&["/boot/efi"], true).as_deref(), Some("/boot/efi"));
         assert_eq!(find(&[], true), None);
+    }
+
+    /// A link planted at the temporary name is replaced, the file it names left as it was.
+    #[test]
+    fn a_fresh_file_is_not_written_through_a_link() {
+        let t = std::env::temp_dir().join(format!("psbootctl-fresh-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        fs::create_dir_all(&t).unwrap();
+        fs::write(t.join("victim"), "kept").unwrap();
+        std::os::unix::fs::symlink(t.join("victim"), t.join(".psbootctl.new")).unwrap();
+        std::io::Write::write_all(&mut fresh(&t.join(".psbootctl.new")).unwrap(), b"new").unwrap();
+        assert_eq!(fs::read_to_string(t.join("victim")).unwrap(), "kept");
+        assert_eq!(fs::read_to_string(t.join(".psbootctl.new")).unwrap(), "new");
+        fs::remove_dir_all(&t).unwrap();
     }
 
     #[test]

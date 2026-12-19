@@ -5,7 +5,7 @@ use psboot_core::bls::{counter, rename_new};
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -78,24 +78,58 @@ fn status_in(top: &Path, path: &Path) -> std::io::Result<&'static str> {
 /// The file system with the UUID `uuid` on [`MNT`] while `f` runs: a btrfs one's top level, from which
 /// psboot.counted= names the path.
 fn on_fs<T>(uuid: &str, rw: bool, f: impl FnOnce(&Path) -> std::io::Result<T>) -> Result<T> {
-    let dev = Path::new("/dev/disk/by-uuid").join(uuid);
-    let fs = psboot_blk::probe::probe(&dev).ok_or_else(|| format!("{}: no file system", dev.display()))?;
+    on_dev(&Path::new("/dev/disk/by-uuid").join(uuid), rw, f)
+}
+
+/// [`on_fs`] for the device `dev`. Mounted already, a file system other than btrfs is mounted again as it is, since
+/// the kernel refuses a second mount of it read-write beside a read-only one; one only read is then made read-only
+/// on [`MNT`] alone.
+fn on_dev<T>(dev: &Path, rw: bool, f: impl FnOnce(&Path) -> std::io::Result<T>) -> Result<T> {
+    let fs = psboot_blk::probe::probe(dev).ok_or_else(|| format!("{}: no file system", dev.display()))?;
+    let now = match fs.kind {
+        "btrfs" => None,
+        _ => {
+            let rdev = fs::metadata(dev).map_err(|e| format!("{}: {e}", dev.display()))?.rdev();
+            let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+            mounted_read_only(&mountinfo, (libc::major(rdev), libc::minor(rdev)))
+        }
+    };
+    if rw && now == Some(true) {
+        return Err(format!("{}: mounted read-only elsewhere; not changing it", dev.display()));
+    }
+    let ro = now.unwrap_or(!rw);
     let _ = fs::create_dir_all(MNT);
     let _ = fs::set_permissions(MNT, fs::Permissions::from_mode(0o700));
     let c = |s: &[u8]| CString::new(s).map_err(|e| e.to_string());
     let (node, at, kind) = (c(dev.as_os_str().as_bytes())?, c(MNT.as_bytes())?, c(fs.kind.as_bytes())?);
     let data = c(b"subvolid=5")?;
     let data = if fs.kind == "btrfs" { data.as_ptr().cast() } else { std::ptr::null() };
-    let flags = libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC | if rw { 0 } else { libc::MS_RDONLY };
-    if unsafe { libc::mount(node.as_ptr(), at.as_ptr(), kind.as_ptr(), flags, data) } != 0 {
+    let flags = libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC;
+    let ro_flag = if ro { libc::MS_RDONLY } else { 0 };
+    if unsafe { libc::mount(node.as_ptr(), at.as_ptr(), kind.as_ptr(), flags | ro_flag, data) } != 0 {
         return Err(format!("{}: not mounted: {}", dev.display(), std::io::Error::last_os_error()));
     }
-    let r = f(Path::new(MNT));
+    let only_read = flags | libc::MS_REMOUNT | libc::MS_BIND | libc::MS_RDONLY;
+    let null = std::ptr::null();
+    let r = match rw || ro || unsafe { libc::mount(null, at.as_ptr(), null, only_read, null.cast()) } == 0 {
+        true => f(Path::new(MNT)),
+        false => Err(std::io::Error::last_os_error()),
+    };
     unsafe {
         libc::sync();
         libc::umount(at.as_ptr());
     }
     r.map_err(|e| e.to_string())
+}
+
+/// Whether the file system on the device `dev` (major, minor) is mounted read-only, as mountinfo's super options
+/// say; None when it is not mounted.
+fn mounted_read_only(mountinfo: &str, dev: (u32, u32)) -> Option<bool> {
+    let dev = format!("{}:{}", dev.0, dev.1);
+    mountinfo.lines().find_map(|l| {
+        let (mount, sb) = l.split_once(" - ")?;
+        (mount.split(' ').nth(2)? == dev).then(|| sb.split(' ').nth(2).is_some_and(|o| o.split(',').any(|o| o == "ro")))
+    })
 }
 
 /// `psbootctl bless good|bad|status`, as systemd-bless-boot: the entry file psboot.counted= names loses its
@@ -279,6 +313,52 @@ mod tests {
         fs::remove_dir_all(&t).unwrap();
     }
 
+    #[test]
+    fn mounted_and_how() {
+        let m = "29 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw\n\
+                 31 29 259:1 /EFI /boot/efi ro,nosuid master:2 - vfat /dev/nvme0n1p1 ro,fmask=0077\n\
+                 32 29 7:0 / /mnt ro - ext4 /dev/loop0 rw\n";
+        assert_eq!(mounted_read_only(m, (259, 2)), Some(false));
+        assert_eq!(mounted_read_only(m, (259, 1)), Some(true));
+        assert_eq!(mounted_read_only(m, (7, 0)), Some(false), "the super block's options, not the mount's");
+        assert_eq!(mounted_read_only(m, (259, 3)), None);
+    }
+
+    /// An ext4 file system mounted elsewhere, read-write then read-only: told and blessed beside the first mount,
+    /// refused blessing beside a read-only one.
+    #[test]
+    #[ignore = "needs root, losetup and ext4"]
+    fn a_file_system_mounted_already() {
+        let t = tmp("mounted");
+        let img = t.join("fs.img");
+        File::create(&img).unwrap().set_len(32 << 20).unwrap();
+        let run = |cmd: &str, args: &[&str]| {
+            let o = std::process::Command::new(cmd).args(args).output().unwrap();
+            assert!(o.status.success(), "{cmd} {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        let img_s = img.to_str().unwrap();
+        run("mkfs.ext4", &["-q", "-F", img_s]);
+        let dev = run("losetup", &["-f", "--show", img_s]);
+        let dir = t.join("elsewhere");
+        fs::create_dir_all(&dir).unwrap();
+        let dir_s = dir.to_str().unwrap();
+        run("mount", &[&dev, dir_s]);
+        fs::create_dir_all(dir.join("loader/entries")).unwrap();
+        fs::write(dir.join("loader/entries/a+1.conf"), "x").unwrap();
+        let p = Path::new("/loader/entries/a+1.conf");
+        let told = on_dev(Path::new(&dev), false, |top| status_in(top, p));
+        let blessed = on_dev(Path::new(&dev), true, |top| mark_in(top, p, good));
+        run("umount", &[dir_s]);
+        run("mount", &["-o", "ro", &dev, dir_s]);
+        let refused = on_dev(Path::new(&dev), true, |top| mark_in(top, p, good));
+        run("umount", &[dir_s]);
+        run("losetup", &["-d", &dev]);
+        fs::remove_dir_all(&t).unwrap();
+        assert_eq!(told, Ok("indeterminate"));
+        assert_eq!(blessed, Ok(Some(Path::new(MNT).join("loader/entries/a.conf"))));
+        assert_eq!(refused, Err(format!("{dev}: mounted read-only elsewhere; not changing it")));
+    }
     #[test]
     fn a_check_that_is_not_there_or_killed() {
         let t = tmp("check");

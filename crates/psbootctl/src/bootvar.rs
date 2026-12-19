@@ -96,21 +96,34 @@ pub fn list() -> Vec<(u16, String, Option<String>)> {
 /// A load option: number, description, file, GPT partition.
 type Opt = (u16, String, Option<String>, Option<[u8; 16]>);
 
+/// The number of a load option's variable: `Boot0001-<GLOBAL>`.
+fn number(name: &str) -> Option<u16> {
+    let n = name.strip_prefix("Boot")?.strip_suffix(&format!("-{GLOBAL}"))?;
+    u16::from_str_radix(n, 16).ok().filter(|_| n.len() == 4)
+}
+
+/// The load options' variables: number and path, those whose data does not parse too.
+fn variables() -> Vec<(u16, std::path::PathBuf)> {
+    let Ok(d) = fs::read_dir(efivar::path("")) else { return vec![] };
+    d.flatten().filter_map(|e| Some((number(e.file_name().to_str()?)?, e.path()))).collect()
+}
+
 /// [`list`], with the GPT partition of each.
 fn options() -> Vec<Opt> {
-    let Ok(d) = fs::read_dir(efivar::path("")) else { return vec![] };
-    let mut l: Vec<_> = d
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().into_string().ok()?;
-            let n = name.strip_prefix("Boot")?.strip_suffix(&format!("-{GLOBAL}"))?;
-            let n = u16::from_str_radix(n, 16).ok().filter(|_| n.len() == 4)?;
-            let (label, file, part) = parse(fs::read(e.path()).ok()?.get(4..)?)?;
+    let mut l: Vec<_> = variables()
+        .into_iter()
+        .filter_map(|(n, p)| {
+            let (label, file, part) = parse(fs::read(p).ok()?.get(4..)?)?;
             Some((n, label, file, part))
         })
         .collect();
     l.sort();
     l
+}
+
+/// The lowest number no Boot#### has.
+fn unused(taken: &[u16]) -> Option<u16> {
+    (0..=u16::MAX).find(|n| !taken.contains(n))
 }
 
 pub fn order() -> Vec<u16> {
@@ -138,7 +151,8 @@ pub fn add(esp: &Path, file: &str, label: &str) -> Result<u16, String> {
     let all = options();
     let at = esp_path(esp, file)?;
     let mine = for_file(&all, file, &at).first().copied();
-    let n = mine.or_else(|| (0..=u16::MAX).find(|n| !all.iter().any(|o| o.0 == *n))).ok_or("no free Boot####")?;
+    let taken: Vec<u16> = variables().into_iter().map(|v| v.0).collect();
+    let n = mine.or_else(|| unused(&taken)).ok_or("no free Boot####")?;
     set(&format!("Boot{n:04X}"), &option(label, &at))?;
     let o: Vec<u16> = [n].into_iter().chain(order().into_iter().filter(|&x| x != n)).collect();
     set_order(&o)?;
@@ -174,6 +188,18 @@ mod tests {
         assert_eq!(parse(&o), Some(("psboot".into(), Some("\\EFI\\psboot\\psboot.efi".into()), Some(guid))));
         assert_eq!(&o[..6], [1, 0, 0, 0, p.len() as u8, 0]);
         assert!(parse(&o[..20]).is_none());
+    }
+
+    /// A new option's number is free of every Boot####, one whose data does not parse too.
+    #[test]
+    fn a_new_number_is_no_variables() {
+        let names = [format!("Boot0000-{GLOBAL}"), format!("Boot0002-{GLOBAL}"), format!("BootOrder-{GLOBAL}")];
+        let taken: Vec<u16> = names.iter().filter_map(|n| number(n)).collect();
+        assert_eq!(taken, [0, 2]);
+        assert_eq!(number(&format!("Boot001-{GLOBAL}")), None);
+        assert_eq!(number("Boot0001-00000000-0000-0000-0000-000000000000"), None);
+        assert_eq!(unused(&taken), Some(1));
+        assert_eq!(unused(&[0, 1, 2]), Some(3));
     }
 
     #[test]
