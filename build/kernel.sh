@@ -55,21 +55,20 @@ awk 'function opt(l) { return match(l, /CONFIG_[A-Za-z0-9_]+/) ? substr(l, RSTAR
 [ -z "${KERNEL_CONFIG:-}" ] || cat "$KERNEL_CONFIG" >> "$TMP/config"
 cp "$TMP/config" "$SRC/.config"
 k olddefconfig
+# Every line kept: a release that drops or renames an option fails here, not on a machine. An update names them.
+lost="$(grep -vxFf "$SRC/.config" "$TMP/config" | grep -v '^# CONFIG_.* is not set$' || true)"
+for o in $(grep -oE '^# CONFIG_[A-Za-z0-9_]+ is not set$' "$TMP/config" | cut -d' ' -f2); do
+    grep -qE "^$o=" "$SRC/.config" && lost+=$'\n'"# $o is not set"
+done
+[ -z "${lost//$'\n'/}" ] ||
+    printf "kernel/%s.config%s, not in %s's .config:\n%s\n" "$ARCH" "${KERNEL_CONFIG:+ and $KERNEL_CONFIG}" "${KERNEL_TREE:-$V}" "$lost" >&2
 if [ "${1:-}" = update ]; then
     k savedefconfig
     cp "$SRC/defconfig" "$CONFIG"
     echo "$V" > "$HERE/kernel/version"
     exit
 fi
-# Every line kept: a release that drops or renames an option fails here, not on a machine.
-lost="$(grep -vxFf "$SRC/.config" "$TMP/config" | grep -v '^# CONFIG_.* is not set$' || true)"
-for o in $(grep -oE '^# CONFIG_[A-Za-z0-9_]+ is not set$' "$TMP/config" | cut -d' ' -f2); do
-    grep -qE "^$o=" "$SRC/.config" && lost+=$'\n'"# $o is not set"
-done
-[ -z "${lost//$'\n'/}" ] || {
-    printf "kernel/%s.config%s, not in %s's .config:\n%s\n" "$ARCH" "${KERNEL_CONFIG:+ and $KERNEL_CONFIG}" "${KERNEL_TREE:-$V}" "$lost" >&2
-    exit 1
-}
+[ -z "${lost//$'\n'/}" ] || exit 1
 
 k -j"${PSBOOT_JOBS:-$(nproc)}" "$TARGET" modules
 rm -rf "$OUT/lib/modules"

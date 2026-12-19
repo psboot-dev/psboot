@@ -57,14 +57,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - env:
           V: ${{ needs.version.outputs.v }}
+          LOST: ${{ runner.temp }}/lost/${{ matrix.arch }}
         run: |
           sh .github/apt.sh install build-essential bison flex bc libelf-dev
-          bash build/kernel.sh update "$V"
+          # The options of the config this release does not have, which build/kernel.sh names: for the pull request.
+          bash build/kernel.sh update "$V" 2> "$RUNNER_TEMP/err" || { cat "$RUNNER_TEMP/err" >&2; exit 1; }
+          cat "$RUNNER_TEMP/err" >&2
+          mkdir -p "${LOST%/*}"
+          grep -E '^(# )?CONFIG_' "$RUNNER_TEMP/err" > "$LOST" || true
           git diff --stat
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: config-${{ matrix.arch }}
           path: kernel/${{ matrix.arch }}.config
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lost-${{ matrix.arch }}
+          path: ${{ runner.temp }}/lost
 
   pr:
     needs: [version, config]
@@ -85,6 +94,11 @@ jobs:
           pattern: config-*
           merge-multiple: true
           path: kernel
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lost-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/lost
       - run: |
           echo "$V" > kernel/version
           if git diff --quiet; then echo "kernel/ is current"; exit 0; fi
@@ -98,12 +112,19 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -qam "Linux $V"
           git push -f origin HEAD:refs/heads/kernel-bump
-          body="build/kernel.sh update $V, on each arch's runner. Lines gone from a config were dropped or renamed by this release."
+          body="build/kernel.sh update $V, on each arch's runner."
+          title="Linux $V" gone=0
+          for f in "$RUNNER_TEMP"/lost/*; do
+            [ -s "$f" ] || continue
+            gone=$((gone + $(wc -l < "$f")))
+            body+=$'\n\n'"Options of kernel/${f##*/}.config this release does not have, dropped or renamed:"$'\n```\n'"$(cat "$f")"$'\n```'
+          done
+          [ "$gone" = 0 ] || title+=", $gone options gone"
           n="$(gh api "repos/$GITHUB_REPOSITORY/pulls?head=$GITHUB_REPOSITORY_OWNER:kernel-bump&state=open" --jq '.[0].number // empty')"
           if [ -z "$n" ]; then
-            gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="Linux $V" -f head=kernel-bump -f base=main -f body="$body" --jq .html_url
+            gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head=kernel-bump -f base=main -f body="$body" --jq .html_url
           else
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$n" -f title="Linux $V" --jq .html_url
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$n" -f title="$title" -f body="$body" --jq .html_url
           fi
           # Pushes and pull requests made with this token start no workflows; a dispatch does.
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/dispatches" -f ref=kernel-bump
