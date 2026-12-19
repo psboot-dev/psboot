@@ -1,7 +1,7 @@
 #!/bin/sh
 # psboot-<arch>.zip in psboot-build's <out>: what goes on an ESP, to unpack at its top. The UKI where UEFI looks
 # for a boot loader, in psboot/plugins the plugins that are not in it (WITH, as psboot-build's), and for
-# machines without UEFI psboot/uboot-shim.
+# machines without UEFI psboot/uboot-shim; psboot/LICENSES, build/licenses.sh's, when <out> has it.
 # Usage: [PSBOOT_WITH= or WITH=<set>,...] build/esp.sh <out> x86_64|aarch64 [<uboot-shim>]
 set -eu
 out=$(realpath "$1") arch=$2 shim=${3:-}
@@ -23,6 +23,7 @@ for p in "$out/psboot-$arch"-*.psb; do
     esac
 done
 [ -z "$shim" ] || cp "$shim" "$t/psboot/uboot-shim"
+[ ! -e "$out/LICENSES" ] || cp "$out/LICENSES" "$t/psboot/LICENSES"
 # zip keeps each file's time: a package build's, not now.
 [ -z "${SOURCE_DATE_EPOCH:-}" ] || find "$t" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
 rm -f "$out/psboot-$arch.zip"

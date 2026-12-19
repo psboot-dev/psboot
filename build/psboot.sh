@@ -2,8 +2,8 @@
 # psboot for PCs and boards on a kernel build/kernel.sh made, built in this checkout on an <arch> machine: the
 # release's files in <out>. psboot-<arch>.efi, .initrd and .linux with WITH's sets in the initramfs; the minimal
 # psboot-<arch>-minimal.efi and .initrd; the plugins, psboot-<arch>-<set>.psb; psboot-<arch>.zip (build/esp.sh);
-# psboot-<arch>.config, the kernel's; psbootctl-<arch>. psboot-build (static, musl) and psboot-stub.efi stay where
-# cargo put them.
+# psboot-<arch>.config, the kernel's; psbootctl-<arch>; LICENSES (build/licenses.sh). psboot-build (static, musl)
+# and psboot-stub.efi stay where cargo put them.
 # Usage: build/psboot.sh x86_64|aarch64 <kernel-out> <out>
 #   WITH=<set>,...     the sets in psboot-<arch>.efi's initramfs, default bt,keymap,net,pad,wifi
 #   HOSTAP=<dir>       build/hostap.sh's wpa_supplicant and hostapd, built there unless both are; default: a scratch one
@@ -81,6 +81,8 @@ fi
 # Minimal (the base, and every feature as a plugin), then the default with WITH's in it.
 WITH='' NAME="psboot-$arch-minimal" "$r/psboot-build" "$r/psboot" "$kernel" "$out"
 NAME='' "$r/psboot-build" "$r/psboot" "$kernel" "$out"
+# What the files carry and their licences, before the zip, which has it too.
+sh build/licenses.sh "$out" "$hostap" ${shim:+"$shim"}
 # The default with the plugins that are not in it, and the shim, as they go on an ESP.
 sh build/esp.sh "$out" "$arch" ${shim:+"$shim"}
 cp "$kernel"/lib/modules/*/config "$out/psboot-$arch.config"

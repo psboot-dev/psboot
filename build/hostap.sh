@@ -40,4 +40,16 @@ for p in wpa_supplicant hostapd; do
         { tail -30 "$W/$p.log"; exit 1; }
     strip -o "$OUT/$p" "$W/src/$p/$p"
 done
+# What wpa_supplicant links statically, for build/licenses.sh: a name and version a line.
+{
+    echo "OpenSSL $(pkg-config --modversion libcrypto)"
+    echo "libnl $(pkg-config --modversion libnl-3.0)"
+    echo "glibc $(getconf GNU_LIBC_VERSION | cut -d" " -f2)"
+    for l in $(pkg-config --static --libs libcrypto); do
+        case "$l" in
+        -lz) echo "zlib $(pkg-config --modversion zlib)" ;;
+        -lzstd) echo "zstd $(pkg-config --modversion libzstd)" ;;
+        esac
+    done
+} > "$OUT/linked"
 ls -l "$OUT"
