@@ -60,9 +60,10 @@ pub fn version(a: &str, b: &str) -> Ordering {
 }
 
 /// The strings of the TOML array `key = [...]` in `t`: basic ones with their escapes, literal ones, comments
-/// between them.
+/// between them. The subset bootc's kargs.d files use: the first line `key = ` names the array, whatever table it is
+/// in; multi-line strings are not read. Empty when a `\u` or `\U` escape is not a character.
 pub fn strings(t: &str, key: &str) -> Vec<String> {
-    let Some(at) = t.lines().position(|l| l.split('=').next().is_some_and(|k| k.trim() == key)) else {
+    let Some(at) = t.lines().position(|l| l.split_once('=').is_some_and(|(k, _)| k.trim() == key)) else {
         return vec![];
     };
     let rest: String = t.lines().skip(at).collect::<Vec<_>>().join("\n");
@@ -79,11 +80,22 @@ pub fn strings(t: &str, key: &str) -> Vec<String> {
                     match c.next() {
                         None => return out,
                         Some(x) if x == q => break,
-                        Some('\\') if q == '"' => s.extend(c.next().map(|e| match e {
-                            'n' => '\n',
-                            't' => '\t',
-                            e => e,
-                        })),
+                        Some('\\') if q == '"' => match c.next() {
+                            Some('n') => s.push('\n'),
+                            Some('t') => s.push('\t'),
+                            Some('r') => s.push('\r'),
+                            Some(u @ ('u' | 'U')) => {
+                                let n = if u == 'u' { 4 } else { 8 };
+                                let hex: String = c.by_ref().take(n).collect();
+                                let whole = hex.len() == n && hex.bytes().all(|h| h.is_ascii_hexdigit());
+                                let x = u32::from_str_radix(&hex, 16).ok().filter(|_| whole);
+                                match x.and_then(char::from_u32) {
+                                    Some(x) => s.push(x),
+                                    None => return vec![],
+                                }
+                            }
+                            e => s.extend(e),
+                        },
                         Some(x) => s.push(x),
                     }
                 }
@@ -112,6 +124,10 @@ mod tests {
             strings("kargs = [\"a\", \"unfinished", "kargs") == ["a"]
                 && strings("kargs = 1\nother = [\"o\"]", "kargs").is_empty()
         );
+        assert!(strings("kargs\nother = [\"o\"]", "kargs").is_empty());
+        assert_eq!(strings(r#"kargs = ["\u00e9\U0001F600", "\r"]"#, "kargs"), ["\u{e9}\u{1F600}", "\r"]);
+        assert!(strings(r#"kargs = ["\u00", "a"]"#, "kargs").is_empty());
+        assert!(strings(r#"kargs = ["\uD800"]"#, "kargs").is_empty());
         let files = [
             ("usr/lib/bootc/kargs.d/10-a.toml", &b"kargs = [\"a\"]"[..]),
             ("usr/lib/bootc/kargs.d/20-arm.toml", b"match-architectures = [\"aarch64\"]\nkargs = [\"arm\"]"),
