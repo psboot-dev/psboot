@@ -7,6 +7,7 @@ use core::ffi::c_void;
 use core::ptr::null_mut;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::{BootServices, MemoryType};
+use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Handle, Status};
 
 #[cfg(target_arch = "x86_64")]
@@ -16,13 +17,17 @@ const END: &[u8] = b"aa64.efi";
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 const END: &[u8] = b"\0";
 
-pub unsafe fn load(bs: &BootServices, image: Handle, li: &LoadedImageProtocol, sb: bool) {
+pub unsafe fn load(st: &SystemTable, bs: &BootServices, image: Handle, li: &LoadedImageProtocol, sb: bool) {
     unsafe {
         let Some(root) = addon::root(bs, li) else { return };
         let mut dir = Path::new();
         dir.extend(ascii("\\EFI\\systemd\\drivers"));
         let mut started = 0;
-        for p in addon::list(bs, root, &dir, |n| ends(n, END)).iter() {
+        let (names, left) = addon::list(bs, root, &dir, |n| ends(n, END));
+        if left {
+            addon::left_out(st, &dir);
+        }
+        for p in names.iter() {
             let Some(h) = addon::one(bs, image, li.device_handle, root, p, sb) else { continue };
             let mut dli: *mut c_void = null_mut();
             let driver = (bs.handle_protocol)(h, &LoadedImageProtocol::GUID, &mut dli) == Status::SUCCESS
