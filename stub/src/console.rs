@@ -157,6 +157,24 @@ pub unsafe fn set(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol)
     }
 }
 
+/// Whether a key is pressed or held at the firmware's console as the stub starts, for systemd-boot's hidden menu:
+/// psboot looks again once Linux has its keyboards, which on some machines come seconds late. Only a key a person
+/// types counts: a serial line without a terminal reads as 0xff.
+pub unsafe fn key(st: &SystemTable, bs: &BootServices) -> bool {
+    let input = st.stdin;
+    if input.is_null() {
+        return false;
+    }
+    (0..5).any(|_| {
+        let mut k = InputKey::default();
+        let got = unsafe { ((*input).read_key_stroke)(input, &mut k) } == Status::SUCCESS;
+        if !got {
+            let _ = unsafe { (bs.stall)(10_000) };
+        }
+        got && (k.scan_code != 0 || (0x08..0x7f).contains(&k.unicode_char))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,22 +229,4 @@ mod tests {
         assert_eq!(auto(Some((3840, 2160)), (80, 25), 0, 2), 1);
         assert_eq!(auto(None, (80, 25), 0, 1), 0);
     }
-}
-
-/// Whether a key is pressed or held at the firmware's console as the stub starts, for systemd-boot's hidden menu:
-/// psboot looks again once Linux has its keyboards, which on some machines come seconds late. Only a key a person
-/// types counts: a serial line without a terminal reads as 0xff.
-pub unsafe fn key(st: &SystemTable, bs: &BootServices) -> bool {
-    let input = st.stdin;
-    if input.is_null() {
-        return false;
-    }
-    (0..5).any(|_| {
-        let mut k = InputKey::default();
-        let got = unsafe { ((*input).read_key_stroke)(input, &mut k) } == Status::SUCCESS;
-        if !got {
-            let _ = unsafe { (bs.stall)(10_000) };
-        }
-        got && (k.scan_code != 0 || (0x08..0x7f).contains(&k.unicode_char))
-    })
 }

@@ -260,7 +260,8 @@ const DIR: &[u8] = b"psboot.dir=";
 
 impl Args<'_> {
     /// The words after `given` or `own` as measured. The measurement keeps [`ONE_CPU`] after the addons' words, so
-    /// PCR 12 values stay the same across stub versions.
+    /// PCR 12 values stay the same across stub versions. [`LOCKDOWN`] is not measured: whether it is passed follows
+    /// from Secure Boot, which PCR 7 holds, and from the measured words.
     pub fn extra(&self) -> impl Iterator<Item = &'static [u8]> + '_ {
         self.after(self.spin)
     }
