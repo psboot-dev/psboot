@@ -76,7 +76,6 @@ impl http1::Scheme for Tls {
     type Conn = Conn;
     const NAME: &str = "https";
     const PORT: u16 = 443;
-    const VERSION: &str = "HTTP/1.1";
 
     fn parse(&self, url: &str) -> Result<(String, u16, String), String> {
         parse(url)

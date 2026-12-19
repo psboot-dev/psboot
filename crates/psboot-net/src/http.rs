@@ -1,4 +1,4 @@
-//! HTTP/1.0 GET. Servers should answer it without chunks; some chunk anyway.
+//! HTTP/1.1 GET, the connection closed after the answer.
 //! A server is not trusted with psboot's memory or time: lines, headers, bodies and the whole answer have bounds.
 
 use crate::http1::{self, Error};
@@ -57,7 +57,6 @@ impl http1::Scheme for Http {
     type Conn = BufReader<Timed>;
     const NAME: &str = "http";
     const PORT: u16 = 80;
-    const VERSION: &str = "HTTP/1.0";
 
     fn parse(&self, url: &str) -> io::Result<(String, u16, String)> {
         parse(url)
@@ -213,7 +212,13 @@ mod tests {
                 let a = if n == 0 {
                     let r = String::from_utf8(req).unwrap();
                     let line = |h: &str| r.lines().find(|l| l.starts_with(h)).unwrap_or("none").to_string();
-                    format!("HTTP/1.0 200 OK\r\n\r\n{}\n{}", line("Accept:"), line("Host:"))
+                    format!(
+                        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.0 200 OK\r\n\r\n{}\n{}\n{}\n{}",
+                        line("GET"),
+                        line("Accept:"),
+                        line("Host:"),
+                        line("Connection:")
+                    )
                 } else {
                     "HTTP/1.0 401 No\r\nWWW-Authenticate: Bearer realm=\"https://r/token\"\r\n\r\n".into()
                 };
@@ -223,7 +228,10 @@ mod tests {
         let mut b = vec![];
         get(&url, &mut b, 100, Duration::from_secs(5), &["Accept: a/b".into()]).unwrap();
         let authority = &url["http://".len()..url.len() - "/a".len()];
-        assert_eq!(String::from_utf8(b).unwrap(), format!("Accept: a/b\nHost: {authority}"));
+        assert_eq!(
+            String::from_utf8(b).unwrap(),
+            format!("GET /a HTTP/1.1\nAccept: a/b\nHost: {authority}\nConnection: close")
+        );
         assert!(get(&url, &mut vec![], 100, Duration::from_secs(5), &["A: b\r\nC: d".into()]).is_err());
         let e = get(&url, &mut vec![], 100, Duration::from_secs(5), &[]).unwrap_err();
         let s = Status { code: 401, authenticate: Some(r#"Bearer realm="https://r/token""#.into()) };
