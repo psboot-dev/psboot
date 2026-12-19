@@ -91,7 +91,7 @@ pub(crate) static LATE: AtomicBool = AtomicBool::new(false);
 ///
 /// [`held`]: crate::held
 fn late_key_menu() {
-    if !LATE.load(Ordering::Relaxed) || !ui::key_down() {
+    if !LATE.swap(false, Ordering::Relaxed) || !ui::key_down() {
         return;
     }
     log!("a key is held: the boot menu");
@@ -239,6 +239,8 @@ fn signed(uki: &Path, image: &Path, profile: u32) -> Result<(PathBuf, PathBuf, O
 
 /// Boots `b`: the plugins change it, one may boot it its own way, else it is kexec'd.
 pub(crate) fn launch(mut b: Boot) -> ! {
+    device_wait();
+    late_key_menu();
     bli::forget_counted();
     if let Some(a) = b.stub.before(&b.dev, &b.file) {
         add(&mut b.options, [a.clone()]);
@@ -257,6 +259,7 @@ pub(crate) fn launch(mut b: Boot) -> ! {
 
 /// Kexecs `b` as these files, which a plugin may have made of its own.
 pub(crate) fn exec_boot(b: &Boot, kernel: &Path, initrd: &Path, cmdline: &str) -> ! {
+    late_key_menu();
     // Not through a shim, whose U-Boot starts the entry's kernel only later.
     let own = kernel == b.kernel;
     let staged =
@@ -265,7 +268,6 @@ pub(crate) fn exec_boot(b: &Boot, kernel: &Path, initrd: &Path, cmdline: &str) -
     let loaded = checked(b, kernel, loaded);
     let measured = || b.stub.loaded(&loaded, &initrd, cmdline);
     let before = || {
-        late_key_menu();
         device_wait();
         stop();
         if own {
