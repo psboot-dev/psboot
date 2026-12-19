@@ -78,7 +78,7 @@ impl Now<'_> {
             "notes" => !self.notes.is_empty(),
             "tools" => self.items.iter().any(|it| it.tool),
             "picked.rows" => self.rows,
-            // A prompt's, not the boot menu's.
+            // `holds` asks for names of `state::FLAGS` only: the rest are the prompt's and the dialog's.
             _ => false,
         }
     }

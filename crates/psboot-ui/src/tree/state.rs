@@ -81,7 +81,8 @@ pub const TERMS_MAX: usize = 16;
 
 /// Whether a `when` holds: terms split by `|`, any of them true; a term is a flag of [`FLAGS`] that `flag` says
 /// is set, `name=value` for a value of [`VALUES`] that `value` gives or else for the root's `vars`, either after
-/// `!` for its opposite. A name that is neither is false and given to `unknown`.
+/// `!` for its opposite. A name that is neither is false and given to `unknown`, and so is the first term past
+/// [`TERMS_MAX`], as one line.
 pub fn holds(
     when: &str,
     flag: &dyn Fn(&str) -> bool,
@@ -91,6 +92,9 @@ pub fn holds(
 ) -> bool {
     if when.trim().is_empty() {
         return true;
+    }
+    if when.split('|').nth(TERMS_MAX).is_some() {
+        unknown(&format!("a term past the {TERMS_MAX}th"));
     }
     when.split('|').take(TERMS_MAX).any(|t| {
         let t = t.trim();
@@ -143,9 +147,10 @@ mod tests {
         assert_eq!(when("bar.secret|countdown"), (true, vec!["bar.secret".to_string()]));
         assert_eq!(when("rm -rf"), (false, vec!["rm -rf".to_string()]));
         assert_eq!(when("bad name=1").1, ["bad name=1"]);
-        // Past the cap, terms are not read.
-        let many = format!("{}countdown", "bar|".repeat(TERMS_MAX));
-        assert!(!when(&many).0);
+        // Past the cap, terms are not read, and that is told once.
+        let many = format!("{}countdown|countdown", "bar|".repeat(TERMS_MAX));
+        assert_eq!(when(&many), (false, vec![format!("a term past the {TERMS_MAX}th")]));
+        assert!(when(&format!("{}bar", "bar|".repeat(TERMS_MAX - 1))).1.is_empty());
     }
 
     #[test]

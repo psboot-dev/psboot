@@ -104,14 +104,15 @@ impl<'a> Sheet<'a> {
         }
     }
 
-    /// One half of a bitmap value, as [`Bitmap::parse`]; a native one's colour field is a native colour, a
-    /// translucent one with 255 less its alpha in the top byte.
+    /// One half of a bitmap value, as [`Bitmap::parse`]; a native one's colour field is a native colour, commas in
+    /// its parentheses included, a translucent one with 255 less its alpha in the top byte.
     pub fn bitmap(&self, part: &str, default_fill: Option<u32>, themes_root: &Path) -> Bitmap {
-        let mut b = Bitmap::parse(part, default_fill, themes_root);
-        if self.dialect == Dialect::Native {
-            let c = split_file(part).1.split(',').nth(1).and_then(|c| self.rgba(c)).filter(|c| c.a > 0);
-            b.color = c.map(|c| u32::from(255 - c.a) << 24 | c.rgb);
+        if self.dialect == Dialect::Burg {
+            return Bitmap::parse(part, default_fill, themes_root);
         }
+        let (mut b, c) = Bitmap::parse_with(part, default_fill, themes_root, true);
+        let c = c.and_then(|c| self.rgba(c)).filter(|c| c.a > 0);
+        b.color = c.map(|c| u32::from(255 - c.a) << 24 | c.rgb);
         b
     }
 
@@ -371,7 +372,8 @@ pub fn number(s: &str) -> Option<f32> {
 const FACTOR_MAX: f32 = 1000.0;
 
 /// A native size: `N` theme pixels (a fraction is rounded), `Nc` cells, `N%` of `parent`, `A/B` `A` pixels, any
-/// other text after the number pixels; `"<size>*<number>"` is that size times the number.
+/// other text after the number pixels; `"<size>*<number>"` is that size times the number. A number [`number`]
+/// does not read, as one of more than 32 characters, is 0.
 pub fn native_size(value: &str, parent: i32, axis: Axis) -> i32 {
     let (base, k) = match value.split_once('*') {
         Some((b, k)) => (b, number(k).unwrap_or(0.0).clamp(-FACTOR_MAX, FACTOR_MAX)),
@@ -444,8 +446,30 @@ impl Bitmap {
     /// One half of a bitmap value. `default_fill` is `Some(0)` for the screen's background, else `None`. The file
     /// is resolved relative to `themes_root` (`$$` gives absolute names below it).
     pub fn parse(part: &str, default_fill: Option<u32>, themes_root: &Path) -> Bitmap {
+        Bitmap::parse_with(part, default_fill, themes_root, false).0
+    }
+
+    /// [`Bitmap::parse`], and the colour field as written. `nested`: a comma inside parentheses splits no field.
+    fn parse_with<'a>(
+        part: &'a str,
+        default_fill: Option<u32>,
+        themes_root: &Path,
+        nested: bool,
+    ) -> (Bitmap, Option<&'a str>) {
         let (file, rest) = split_file(part);
-        let mut f = rest.split(',');
+        let mut depth = 0u32;
+        let mut f = rest.split(move |c| match c {
+            '(' if nested => {
+                depth += 1;
+                false
+            }
+            ')' if nested => {
+                depth = depth.saturating_sub(1);
+                false
+            }
+            ',' => depth == 0,
+            _ => false,
+        });
         let scale = match f.next().unwrap_or("") {
             "center" => Scale::Center,
             "tiling" => Scale::Tiling,
@@ -453,7 +477,8 @@ impl Bitmap {
             "maxfit" => Scale::MaxFit,
             _ => Scale::Stretch,
         };
-        let color = f.next().and_then(color);
+        let written = f.next();
+        let color = written.and_then(color);
         let fill = match f.next() {
             Some(x) if x.starts_with('#') => Some(strtoul(&x[1..], 0).min(u64::from(u32::MAX)) as u32),
             _ => default_fill,
@@ -465,7 +490,7 @@ impl Bitmap {
                 Err(e) => File::Refused(e),
             },
         };
-        Bitmap { file, scale, color, fill }
+        (Bitmap { file, scale, color, fill }, written)
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -738,6 +763,9 @@ mod tests {
         assert_eq!(n.bitmap(",,none", None, root).color, None);
         assert_eq!(b.bitmap(",,#fff,#0", Some(0), root), Bitmap::parse(",,#fff,#0", Some(0), root));
         assert_eq!(b.bitmap(",,#fff,#0", Some(0), root).color, Some(0xfff));
+        let a = n.bitmap("x.png,center,alpha(#fff, 0.5),#0", None, root);
+        assert_eq!((a.scale, a.color, a.fill), (Scale::Center, Some(0x7f_ffffff), Some(0)));
+        assert_eq!(b.bitmap("x.png,,alpha(#fff,0.5),#0", None, root).fill, None);
     }
 
     #[test]
