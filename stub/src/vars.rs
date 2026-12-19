@@ -154,20 +154,38 @@ pub unsafe fn forget_earlier(st: &SystemTable, bs: &BootServices) {
     }
 }
 
-/// Removes `name` (with its NUL) when it is non-volatile, as a whole read of it reports.
+/// Removes `name` (with its NUL) when it is non-volatile.
 unsafe fn unset_non_volatile(rt: &RuntimeServices, bs: &BootServices, name: &[u16]) {
     unsafe {
-        let (mut n, mut attr) = (0, VariableAttributes::empty());
-        if (rt.get_variable)(name.as_ptr(), &LOADER, &mut attr, &mut n, null_mut()) != Status::BUFFER_TOO_SMALL {
-            return;
-        }
-        let len = n;
-        let Ok(buf) = efi::pages(bs, len) else { return };
-        let read = (rt.get_variable)(name.as_ptr(), &LOADER, &mut attr, &mut n, buf.cast());
-        efi::free_pages(bs, buf, len);
-        if read == Status::SUCCESS && attr.contains(VariableAttributes::NON_VOLATILE) {
+        if attributes(rt, bs, name).is_ok_and(|a| a.contains(VariableAttributes::NON_VOLATILE)) {
             let _ = (rt.set_variable)(name.as_ptr(), &LOADER, VariableAttributes::empty(), 0, null_mut());
         }
+    }
+}
+
+/// The attributes of `name` (with its NUL), as a whole read of it reports.
+unsafe fn attributes(rt: &RuntimeServices, bs: &BootServices, name: &[u16]) -> Result<VariableAttributes, Status> {
+    unsafe {
+        let (mut n, mut attr) = (0, VariableAttributes::empty());
+        match (rt.get_variable)(name.as_ptr(), &LOADER, &mut attr, &mut n, null_mut()) {
+            Status::BUFFER_TOO_SMALL => {}
+            s => return Err(s),
+        }
+        let len = n;
+        let buf = efi::pages(bs, len)?;
+        let read = (rt.get_variable)(name.as_ptr(), &LOADER, &mut attr, &mut n, buf.cast());
+        efi::free_pages(bs, buf, len);
+        efi::ok(read).map(|()| attr)
+    }
+}
+
+/// Whether this stub is the boot loader, from a read of LoaderInfo: no loader set it this boot. A non-volatile one
+/// is left from an earlier boot or by an OS, and is to be removed (true).
+fn role(info: Result<VariableAttributes, Status>) -> (Role, bool) {
+    match info {
+        Err(Status::NOT_FOUND) => (Role::Loader, false),
+        Ok(a) if a.contains(VariableAttributes::NON_VOLATILE) => (Role::Loader, true),
+        _ => (Role::Stub, false),
     }
 }
 
@@ -319,9 +337,14 @@ pub unsafe fn export(
         let rt = &*st.runtime_services;
         // bootc's composefs backend reads which boot loader it has here: psboot boots
         // what systemd-boot would, and without this bootc takes it for GRUB.
-        let loader =
-            set(rt, &b"LoaderInfo\0".map(u16::from), &b"psboot (systemd-boot compatible)\0".map(u16::from), false);
+        let info = b"LoaderInfo\0".map(u16::from);
+        let (role, leftover) = role(attributes(rt, bs, &info));
+        if leftover {
+            unset(rt, &info);
+        }
+        let loader = role == Role::Loader;
         if loader {
+            set(rt, &info, &b"psboot (systemd-boot compatible)\0".map(u16::from), true);
             set(rt, &b"LoaderFeatures\0".map(u16::from), &[LOADER_FEATURES], true);
             // systemd-boot's, at its start. LoaderTimeExecUSec is psboot's (crates/psboot/src/bli.rs): one there now
             // is an earlier boot's, from U-Boot's file.
@@ -365,7 +388,6 @@ pub unsafe fn export(
         set(rt, &b"LoaderFirmwareInfo\0".map(u16::from), info.get(), false);
         let kind = *Text::new().ascii(b"UEFI ").version(st.header.revision.0);
         set(rt, &b"LoaderFirmwareType\0".map(u16::from), kind.get(), false);
-        let role = if loader { Role::Loader } else { Role::Stub };
         let Some((part, mbr)) = partition(bs, li) else { return role };
         let part = part.get();
         let mut image = Path::new();
@@ -398,5 +420,19 @@ pub unsafe fn measured(st: &SystemTable, image: bool, params: bool, smbios: bool
         if smbios {
             set(rt, &b"LoaderPcrSMBIOS\0".map(u16::from), pcr(tpm::PCR_SMBIOS).get(), true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_role_follows_the_read_of_loader_info() {
+        let volatile = VariableAttributes::BOOTSERVICE_ACCESS | VariableAttributes::RUNTIME_ACCESS;
+        assert!(role(Err(Status::NOT_FOUND)) == (Role::Loader, false));
+        assert!(role(Ok(volatile | VariableAttributes::NON_VOLATILE)) == (Role::Loader, true), "left over");
+        assert!(role(Ok(volatile)) == (Role::Stub, false), "a loader's");
+        assert!(role(Err(Status::DEVICE_ERROR)) == (Role::Stub, false));
     }
 }

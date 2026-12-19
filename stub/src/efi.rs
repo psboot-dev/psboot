@@ -17,6 +17,13 @@ pub fn ok(s: Status) -> Result<(), Status> {
     if s == Status::SUCCESS { Ok(()) } else { Err(s) }
 }
 
+/// `t`, with its NUL, on the console.
+pub fn print(st: &SystemTable, t: &[u16]) {
+    if !st.stdout.is_null() {
+        let _ = unsafe { ((*st.stdout).output_string)(st.stdout, t.as_ptr()) };
+    }
+}
+
 /// At least `len` bytes (a page for none) of `ty`.
 pub unsafe fn pages_of(bs: &BootServices, len: usize, ty: MemoryType) -> Result<*mut u8, Status> {
     let mut a = 0;

@@ -34,6 +34,7 @@ use core::iter::once;
 use core::ptr::{null, null_mut};
 use efi::pages;
 use pe::{Pe, loaded, section};
+use text::Text;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
 use uefi_raw::table::system::SystemTable;
@@ -106,8 +107,14 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     let kli = unsafe { &mut *kli.ok_or(Status::LOAD_ERROR)? };
     let mut args = build_cmdline(this, given, sb, &addons, tree.spin, menu, dir);
     let lockdown = sb && !locks_down(args.line());
-    let named = unsafe { vars::added(table, lead(lockdown, args.spin)) };
-    args.lockdown = lockdown && named;
+    // Not named, lockdown=integrity reaches the next kernel too, where it is at worst stricter.
+    if !unsafe { vars::added(table, lead(lockdown, args.spin)) } && lockdown {
+        efi::print(
+            table,
+            Text::new().ascii(b"psboot-stub: StubOptionsAdded not set; lockdown=integrity is passed on\r\n").get(),
+        );
+    }
+    args.lockdown = lockdown;
     unsafe { args.set(bs, kli) }?;
     if role == Role::Stub {
         let (image, params) = unsafe { measure::measure(bs, this, profile, tree.machine, &args) };
