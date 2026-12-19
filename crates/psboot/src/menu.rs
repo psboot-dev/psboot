@@ -772,7 +772,7 @@ fn ended(h: ui::Hot, r: Resume, at: &[At]) -> Pick {
             ui::read(title(), "Status", &keys::status(&entries));
         }
         (ui::Hot::Firmware, Some(f))
-            if !ui::confirm_to(title(), "Restart into the firmware's setup?", "", "restart") =>
+            if !ui::confirm_to(title(), "Restart into the firmware's setup?", "", "restart", false) =>
         {
             drop(f)
         }

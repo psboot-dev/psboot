@@ -75,7 +75,7 @@ pub fn auto(screen: bool) {
     log!("enrolling the Secure Boot keys of {}", k.name);
     if !safe && let Some(secs) = e.wait {
         let why = "Enrolling custom Secure Boot keys might leave this machine unable to start.";
-        if screen && !ui::confirm_to(title(), &format!("Enroll Secure Boot keys: {}?", k.name), why, "enroll") {
+        if screen && !ui::confirm_to(title(), &format!("Enroll Secure Boot keys: {}?", k.name), why, "enroll", true) {
             return log!("not enrolling them");
         }
         if !screen {
@@ -137,7 +137,7 @@ impl Plugin for Firmware {
         }
         let Some(k) = offered().get(n) else { return Picked::Nothing };
         let why = "Enrolling custom Secure Boot keys might leave this machine unable to start.";
-        if ui::confirm_to(title(), &format!("Enroll Secure Boot keys: {}?", k.name), why, "enroll") {
+        if ui::confirm_to(title(), &format!("Enroll Secure Boot keys: {}?", k.name), why, "enroll", true) {
             let e = enroll(k);
             log!("{e}");
             ui::tell(title(), "Secure Boot keys not enrolled", &e);
