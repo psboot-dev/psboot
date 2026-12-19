@@ -1,6 +1,6 @@
 //! A kernel bundle (README, "Another kernel"): a kernel and what an OS needs to start on it, in the OS's /var,
 //! which psboot boots in place of the entry's kernel when the entry's own is not one the machine runs. psboot's
-//! build/kernel-bundle.sh makes one; psboot-install puts it in /var.
+//! `psboot-build bundle` makes one; psboot-install puts it in /var.
 use std::fs;
 use std::path::{Path, PathBuf};
 

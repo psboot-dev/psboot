@@ -8,6 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
+mod bundle;
 mod bzimage;
 
 type Result<T = ()> = std::result::Result<T, String>;
@@ -111,6 +112,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["kernel", vmlinuz, out] => plain(Path::new(vmlinuz), Path::new(out)),
+        ["bundle", modules, out] => bundle::make(Path::new(modules), Path::new(out), &bundle::Inputs::from_env()),
         ["bios", disk, shim] => bios(disk, shim, ""),
         ["bios", disk, shim, cmdline] => bios(disk, shim, cmdline),
         ["uboot-shim", setup, shim, end, out] => uboot_shim(setup, shim, end, out),
@@ -151,6 +153,8 @@ fn usage() -> String {
        psboot-build uki <stub> <out> <section>:<text>|<section>:@<file>...
                                                       a UKI of the stub and the sections, in that order, as
                                                       ukify's --section
+       psboot-build bundle <modules> <out>            a kernel bundle (README, \"Another kernel\") of <modules>'
+                                                      <version>/ in <out>, with NATIVE= and the others below
 ARCH=x86_64|aarch64     default: this machine's
 KVER=<kver>             the kernel, when the tree has several
 NAME=<name>             the initrd's and UKI's, default psboot-<arch>
@@ -167,6 +171,16 @@ SIGN_KEY=<key.pem>      with SIGN_CERT=<cert.pem>: the UKI signed (by ukify) and
 UKIFY_ARGS=<args>       more ukify arguments (the UKI is then made by ukify)
 PSBOOT_<NAME>=          as <NAME>= (each above but SETS and PSBOOTCTL), which it wins over; BUILD's is
                         PSBOOT_BUILD_ID
+bundle's, under these names only:
+NATIVE=<symbols>        the configuration symbols by which an image's own kernel is one the machine runs
+                        (CONFIG_X86_PS5); an image whose kernel sets none of them boots the bundle
+KERNEL=<file>           the kernel, default <modules>/<version>/vmlinuz
+CMDLINE=<file>          kernel arguments the entry gets where it names no such key, # for comments
+FIRMWARE=<dir>          firmware as /usr/lib/firmware lays it out, looked up before the image's
+RUN=<dir>               more files for /run: units in systemd/system, udev/rules.d, modprobe.d...
+UPDATER=<program>       `<program> kernel` keeps the bundle current, daily (psboot-install, or a platform's)
+ESP=<paths>             files of the ESP psboot was started from, unpacked after the archive
+                        (vendorfw/firmware.cpio)
 A set's programs (each given, or the set makes no plugin):",
     );
     for s in sets().unwrap_or_default().iter().filter(|s| !s.bins.is_empty()) {
@@ -314,11 +328,11 @@ fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
 
     let name = Some(env("NAME")).filter(|n| !n.is_empty()).unwrap_or(format!("psboot-{arch}"));
     let initrd = out.join(format!("{name}.initrd"));
-    pack(&entries, &initrd)?;
+    pack(&entries, &initrd, LEVEL)?;
     // Signed with the UKI's key, Secure Boot lets them bring programs.
     for (f, list) in &plugins {
         let to = out.join(format!("psboot-{arch}-{f}.psb"));
-        pack(list, &to)?;
+        pack(list, &to, LEVEL)?;
         keys.as_ref().map_or(Ok(()), |(key, _)| sign(key, &to))?;
     }
     for (what, n) in sizes {
@@ -544,11 +558,14 @@ fn mode_of(p: &Path) -> u32 {
     fs::metadata(p).map_or(0o644, |m| m.permissions().mode() & 0o777)
 }
 
-/// `list` as a cpio archive, zstd, at `to`.
-fn pack(list: &Files, to: &Path) -> Result {
+/// zstd's level for the initramfs and the plugins.
+const LEVEL: u8 = 19;
+
+/// `list` as a cpio archive, zstd at `level`, at `to`.
+fn pack(list: &Files, to: &Path, level: u8) -> Result {
     let c = cpio::write(list.iter().map(|(n, m, b)| Entry::new(n, *m, b))).map_err(|e| e.to_string())?;
     let mut z = Command::new("zstd")
-        .args(["-q", "-19", "-T0", "-c"])
+        .args(["-q", &format!("-{level}"), "-T0", "-c"])
         .stdin(Stdio::piped())
         .stdout(fs::File::create(to).map_err(|e| e.to_string())?)
         .spawn()
