@@ -2,6 +2,7 @@
 //! --fs-uuid, search --fs-uuid, variables and GRUB's quoting. Everything else is skipped, the commands inside if
 //! and the like included.
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -86,6 +87,17 @@ fn words(line: &str, vars: &BTreeMap<String, String>) -> Vec<String> {
     out
 }
 
+/// The kernel's command line of `words`: a word with a space in double quotes, after the `=` of `key=value`, so that
+/// the kernel reads it as one argument.
+fn cmdline(words: &[String]) -> String {
+    let quoted = |w: &String| match (w.contains(' '), w.split_once('=')) {
+        (false, _) => w.clone(),
+        (true, Some((k, v))) if !k.contains(' ') => format!("{k}=\"{v}\""),
+        (true, _) => format!("\"{w}\""),
+    };
+    words.iter().map(quoted).collect::<Vec<_>>().join(" ")
+}
+
 /// A path without GRUB's device, `($root)/casper/vmlinuz` as `/casper/vmlinuz`.
 fn path(p: &str) -> String {
     match p.strip_prefix('(').and_then(|r| r.split_once(')')) {
@@ -161,7 +173,7 @@ pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
             "linux" | "linuxefi" | "linux16" => {
                 if let (Some(e), Some(k)) = (&mut entry, w.get(1)) {
                     e.kernel = path(k);
-                    e.options = w[2..].join(" ");
+                    e.options = cmdline(&w[2..]);
                 }
             }
             "initrd" | "initrdefi" | "initrd16" => {
@@ -190,6 +202,8 @@ mod tests {
             ["linux", "/k", "a=/iso/a b.iso", "b=/iso/a b.iso", "c $x", "d e"]
         );
         assert_eq!(words(r#"initrd $none /i ${none} "$none" x$none"#, &v), ["initrd", "/i", "", "x"]);
+        let w = words(r#"linux /k a="${iso_path}" 'c d' e"#, &v);
+        assert_eq!(cmdline(&w[2..]), r#"a="/iso/a b.iso" "c d" e"#);
     }
 
     #[test]
