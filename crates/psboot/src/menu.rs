@@ -175,10 +175,8 @@ fn console() -> Option<fn()> {
 }
 
 fn shell() -> Pick {
-    match console() {
-        Some(open) => open(),
-        None if policy().locked => log!("Secure Boot: no command line"),
-        None => {}
+    if let Some(open) = console() {
+        open();
     }
     Pick::Again
 }
@@ -394,6 +392,7 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
         secs: r.secs.filter(|_| entries > 0),
         notes: &notes,
         back: false,
+        shell: console().is_some(),
         news: &news,
         hot: &hot,
         ..Default::default()
@@ -734,7 +733,7 @@ fn typed_key(h: ui::Hot, sel: usize, at: &[At], kinds: &[char]) -> ui::Typed {
 /// firmware's setup after a question as in systemd-boot.
 fn ended(h: ui::Hot, r: Resume, at: &[At]) -> Pick {
     match (h, power_item(h)) {
-        (ui::Hot::Help, _) => ui::read(title(), "Keys", &ui::keys()),
+        (ui::Hot::Help, _) => ui::read(title(), "Keys", &ui::keys(policy().edit, console().is_some())),
         (ui::Hot::Themes, _) => themes::picker(console().is_some()),
         (ui::Hot::Status, _) => {
             let entries: Vec<(&str, &str)> = at.iter().map(|a| (a.name.as_str(), a.title.as_str())).collect();

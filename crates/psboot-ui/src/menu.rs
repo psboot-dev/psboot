@@ -117,7 +117,7 @@ pub struct Menu<'a> {
     pub bar: &'a dyn Fn() -> Option<Bar>,
     /// Esc returns [`Choice::Back`].
     pub back: bool,
-    /// `c` returns [`Choice::Shell`] in a menu with `back` too, as it does in every one without.
+    /// `c` returns [`Choice::Shell`], and the hints say so.
     pub shell: bool,
     /// Asked each second: true ends the menu with [`Choice::News`], for one with other entries.
     pub news: &'a dyn Fn() -> bool,
@@ -143,11 +143,15 @@ impl Default for Menu<'_> {
     }
 }
 
+/// What a menu's hints say of its keys ([`bind::MENU`]'s states).
+fn hinted(back: bool, shell: bool) -> u8 {
+    (if back { bind::BACK } else { 0 }) | if shell { bind::COMMANDS } else { 0 }
+}
+
 /// Shows the entries until one is picked, or the menu's seconds go by without input.
 pub fn choose(menu: Menu) -> Choice {
     let Menu { title, entries, tools, default, secs, notes, bar, back, shell, news, hot: typed } = menu;
-    // What its hints say of its keys.
-    let state = if back { bind::BACK } else { 0 } | if shell || !back { bind::COMMANDS } else { 0 };
+    let state = hinted(back, shell);
     let n = entries.len();
     let mut items = entries.to_vec();
     let pick = |i: usize| if i < n { Choice::Boot(i) } else { Choice::Tool(i - n) };
@@ -404,6 +408,16 @@ pub fn again() -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A menu with no command line, the main one too, names no `c`.
+    #[test]
+    fn commands_hinted_only_with_a_command_line() {
+        let says = |back, shell| bind::lines(&bind::MENU.hints(hinted(back, shell)), None).iter().any(|l| l.1 == "C");
+        assert_eq!(
+            [(false, false), (true, false), (false, true), (true, true)].map(|(b, s)| says(b, s)),
+            [false, false, true, true]
+        );
+    }
 
     /// Toward what it says, never back in its step; a new step from the start.
     #[test]
