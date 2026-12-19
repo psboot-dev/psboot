@@ -1,0 +1,19 @@
+# Pull requests for the actions' pinned commits and the crates of the lock files. The kernel has kernel-bump.yml; the
+# other pins move by hand: build/versions, uefi/u-boot.rev, the spec's OpenSSL, libnl, musl and std_rusts,
+# .github/rust.sh's rustup-init and rust-toolchain.toml.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directories: [/, /plugins, /stub, /uefi, /winpe, /tests/driver]
+    schedule:
+      interval: weekly
+    groups:
+      crates:
+        patterns: ["*"]

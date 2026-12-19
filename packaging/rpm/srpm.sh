@@ -23,10 +23,14 @@ trap 'rm -rf "$t"' EXIT
 git archive --prefix="psboot-$commit/" -o "$t/psboot-$commit.tar.gz" HEAD
 manifests=$(git ls-files '*Cargo.lock' | sed 's/Cargo.lock$/Cargo.toml/' | grep -vx Cargo.toml | sed 's/^/--sync /')
 global() { sed -n "s/^%global $1 //p" "$here/psboot.spec"; }
-# std's own, for -Z build-std: this Rust's and those of std_rusts (their rust-src from static.rust-lang.org).
+# std's own, for -Z build-std: this Rust's and those of std_rusts (their rust-src from static.rust-lang.org, checked
+# against the sha256 beside each).
 std="--sync $(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
-for v in $(global std_rusts); do
-    curl -sSfL "https://static.rust-lang.org/dist/rust-src-$v.tar.xz" | tar -xJ -C "$t"
+for r in $(global std_rusts); do
+    v=${r%%:*}
+    curl -sSfL "https://static.rust-lang.org/dist/rust-src-$v.tar.xz" -o "$t/rust-src.tar.xz"
+    echo "${r#*:}  $t/rust-src.tar.xz" | sha256sum -c --quiet
+    tar -xJf "$t/rust-src.tar.xz" -C "$t" && rm "$t/rust-src.tar.xz"
     std="$std --sync $t/rust-src-$v/rust-src/lib/rustlib/src/rust/library/Cargo.toml"
 done
 # shellcheck disable=SC2086

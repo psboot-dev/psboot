@@ -8,8 +8,9 @@
 %global libnl 3.12.0
 %global musl 1.2.6
 %global musl_sha512 1adad96eddb3a2eb0cacb3e363b0046568925fcdd75cf8b0503f2139df1f693d64730779ca0ce8131b7624ab2d37f4247bb1d3393c523de6e30d2b1d7732555c
-# Rusts besides srpm.sh's whose std crates (-Z build-std) it vendors too: EL's.
-%global std_rusts 1.97.1
+# Rusts besides srpm.sh's whose std crates (-Z build-std) it vendors too, EL's:
+# <version>:<sha256 of rust-src-<version>.tar.xz>.
+%global std_rusts 1.97.1:e9a1e616d04c6845895c827a178b9227f7c7199f3f4a80af81ab3aff7b80156b
 %global shortcommit %(c=%{commit}; echo ${c:0:7})
 %global date %(b=%{snapshot}; echo ${b:0:12})
 # The images, plugins and static programs go in as psboot's build makes them: not stripped, no debuginfo.
