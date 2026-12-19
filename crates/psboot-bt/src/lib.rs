@@ -88,13 +88,20 @@ fn address(m: &Mgmt, index: u16) -> Option<[u8; 6]> {
     m.cmd(mgmt::READ_INFO, index, &[]).ok()?.get(..6)?.try_into().ok()
 }
 
-fn adapter() -> io::Result<(Mgmt, u16)> {
+/// The indexes in READ_INDEX_LIST's answer: a count, then as many indexes.
+fn indexes(l: &[u8]) -> Vec<u16> {
+    let n = l.get(..2).map_or(0, |x| u16::from_le_bytes([x[0], x[1]])) as usize;
+    l.get(2..).unwrap_or_default().chunks_exact(2).take(n).map(|i| u16::from_le_bytes([i[0], i[1]])).collect()
+}
+
+/// Every controller there is, once there is one.
+fn controllers() -> io::Result<(Mgmt, Vec<u16>)> {
     let m = Mgmt::open()?;
-    let l = m.cmd(mgmt::READ_INDEX_LIST, mgmt::NO_INDEX, &[])?;
-    match l.get(..4) {
-        Some([n0, n1, i0, i1]) if [*n0, *n1] != [0, 0] => Ok((m, u16::from_le_bytes([*i0, *i1]))),
-        _ => Err(io::Error::other("no adapter")),
+    let l = indexes(&m.cmd(mgmt::READ_INDEX_LIST, mgmt::NO_INDEX, &[])?);
+    if l.is_empty() {
+        return Err(io::Error::other("no adapter"));
     }
+    Ok((m, l))
 }
 
 const USBDEVFS_RESET: libc::Ioctl = 0x5514;
@@ -132,13 +139,9 @@ fn usb_reset(adapters: &BTreeSet<(u32, u32)>) {
 /// Powers the adapters off before a kexec: the chip's shutdown leaves it
 /// clean for the next kernel, and a connected pad lets go.
 pub fn stop() {
-    let Ok(m) = Mgmt::open() else { return };
-    let Ok(l) = m.cmd(mgmt::READ_INDEX_LIST, mgmt::NO_INDEX, &[]) else {
-        return;
-    };
-    let n = l.get(..2).map_or(0, |x| u16::from_le_bytes([x[0], x[1]])) as usize;
-    for i in l.get(2..2 + 2 * n).unwrap_or_default().chunks(2) {
-        let _ = m.cmd(mgmt::SET_POWERED, u16::from_le_bytes([i[0], i[1]]), &[0]);
+    let Ok((m, l)) = controllers() else { return };
+    for i in l {
+        let _ = m.cmd(mgmt::SET_POWERED, i, &[0]);
     }
 }
 
@@ -173,8 +176,8 @@ fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
     let start = Instant::now();
     set("waiting for the adapter".into());
     let mut reset = false;
-    let (m, index) = loop {
-        match adapter() {
+    let (m, all) = loop {
+        match controllers() {
             Ok(a) => break a,
             Err(e) if start.elapsed() > ADAPTER_WAIT => return Err(e),
             Err(_) if !reset && start.elapsed() > RESET_AFTER => {
@@ -184,12 +187,19 @@ fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
             Err(_) => sleep(Duration::from_millis(500)),
         }
     };
+    let shown = |indexes: &[u16]| {
+        let a: Vec<String> = indexes.iter().map(|&i| address(&m, i).map_or("?".into(), show)).collect();
+        format!("adapter {}", a.join(", "))
+    };
+    // Nothing could connect: the adapters stay off.
+    if keys.is_empty() {
+        set(format!("no pairings yet ({})", shown(&all)));
+        return Ok(());
+    }
     thread::spawn(|| monitor().map_err(|e| note(format!("no trace: {e}"))));
     thread::spawn(|| sdp_server().map_err(|e| note(format!("no SDP server: {e}"))));
     let hid = Some(BT_SECURITY_MEDIUM);
     let (ctrl, intr) = (listen(PSM_CTRL, hid)?, listen(PSM_INTR, hid)?);
-    let _ = m.cmd(mgmt::SET_SSP, index, &[1]);
-    let _ = m.cmd(mgmt::SET_SECURE_CONN, index, &[1]);
     let mut p = vec![0];
     p.extend((keys.len() as u16).to_le_bytes());
     for k in keys {
@@ -198,20 +208,33 @@ fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
         p.extend(k.val);
         p.push(0);
     }
-    m.cmd(mgmt::LOAD_LINK_KEYS, index, &p)?;
-    // A pad pages its host; with BlueZ's default page scan (11.25 ms every 1.28 s) that may take seconds.
-    if let Err(e) = m.cmd(mgmt::SET_DEF_SYSTEM_CONFIG, index, &page_scan()) {
-        note(format!("page scan: {e}"));
+    // A pairing does not say which controller it was made with: each one takes them all.
+    let mut up = vec![];
+    let mut failure = None;
+    for &index in &all {
+        let _ = m.cmd(mgmt::SET_SSP, index, &[1]);
+        let _ = m.cmd(mgmt::SET_SECURE_CONN, index, &[1]);
+        let set_up = m.cmd(mgmt::LOAD_LINK_KEYS, index, &p).and_then(|_| {
+            // A pad pages its host; with BlueZ's default page scan (11.25 ms every 1.28 s) that may take seconds.
+            if let Err(e) = m.cmd(mgmt::SET_DEF_SYSTEM_CONFIG, index, &page_scan()) {
+                note(format!("page scan: {e}"));
+            }
+            m.cmd(mgmt::SET_CONNECTABLE, index, &[1])?;
+            m.cmd(mgmt::SET_POWERED, index, &[1])
+        });
+        match set_up {
+            Ok(_) => up.push(index),
+            Err(e) => {
+                note(format!("adapter {index}: {e}"));
+                failure = Some(e);
+            }
+        }
     }
-    m.cmd(mgmt::SET_CONNECTABLE, index, &[1])?;
-    m.cmd(mgmt::SET_POWERED, index, &[1])?;
-    let a = address(&m, index).map_or("?".into(), show);
+    if up.is_empty() {
+        return Err(failure.unwrap_or_else(|| io::Error::other("no adapter")));
+    }
     let paired: Vec<String> = keys.iter().map(|k| show(k.peer)).collect();
-    set(if paired.is_empty() {
-        format!("no pairings yet (adapter {a})")
-    } else {
-        format!("{} paired, switch the pad on (adapter {a})", paired.join(", "))
-    });
+    set(format!("{} paired, switch the pad on ({})", paired.join(", "), shown(&up)));
     let mut waiting: Vec<(OwnedFd, [u8; 6])> = vec![];
     let kept: Arc<Mutex<Vec<Channels>>> = Arc::default();
     loop {
@@ -219,7 +242,7 @@ fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
             [&ctrl, &intr, &m.fd].map(|f| libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLIN, revents: 0 });
         unsafe { libc::poll(fds.as_mut_ptr(), 3, -1) };
         if fds[2].revents != 0 {
-            event(&m, index);
+            event(&m, &up);
         }
         if fds[0].revents != 0 {
             match accept(&ctrl) {
@@ -303,11 +326,11 @@ struct Event {
     class: Option<u32>,
 }
 
-/// A mgmt event for the adapter `index`, as read from its socket; None for another adapter's, an LE device's and
-/// one too short.
-fn read_event(r: &[u8], index: u16) -> Option<Event> {
+/// A mgmt event for one of the adapters `indexes`, as read from its socket; None for another adapter's, an LE
+/// device's and one too short.
+fn read_event(r: &[u8], indexes: &[u16]) -> Option<Event> {
     let u = |i: usize| Some(u16::from_le_bytes([*r.get(i)?, *r.get(i + 1)?]));
-    let p = r.get(6..).filter(|p| p.len() >= 8 && u(2) == Some(index))?;
+    let p = r.get(6..).filter(|p| p.len() >= 8 && u(2).is_some_and(|i| indexes.contains(&i)))?;
     // LE: phones and the like nearby, with addresses that change.
     if p[6] != 0 {
         return None;
@@ -319,10 +342,10 @@ fn read_event(r: &[u8], index: u16) -> Option<Event> {
 
 /// What the adapter says about a paired pad, for the menu. What is no pad, or not paired, comes and goes in the
 /// trace alone.
-fn event(m: &Mgmt, index: u16) {
+fn event(m: &Mgmt, indexes: &[u16]) {
     let mut r = [0u8; 512];
     let Ok(n) = recv(&m.fd, &mut r) else { return };
-    let Some(Event { code, peer, reason, class }) = read_event(&r[..n], index) else { return };
+    let Some(Event { code, peer, reason, class }) = read_event(&r[..n], indexes) else { return };
     let who = show(peer);
     let mut others = OTHERS.lock().unwrap();
     match code {
@@ -396,16 +419,26 @@ mod tests {
         let mut e = [&mgmt::DEVICE_CONNECTED.to_le_bytes()[..], &[0, 0, 0, 0], &peer, &[0, 0, 0, 0, 0, 5, 0]].concat();
         e.extend([4, 0x0d, 0x08, 0x25, 0x00]);
         let class = Some(0x002508);
-        assert_eq!(read_event(&e, 0), Some(Event { code: mgmt::DEVICE_CONNECTED, peer, reason: 0, class }));
-        assert_eq!(read_event(&e, 1), None);
+        assert_eq!(read_event(&e, &[0]), Some(Event { code: mgmt::DEVICE_CONNECTED, peer, reason: 0, class }));
+        assert_eq!(read_event(&e, &[1, 2]), None);
+        assert!(read_event(&e, &[1, 0]).is_some());
         for n in 0..14 {
-            assert_eq!(read_event(&e[..n], 0), None, "{n}");
+            assert_eq!(read_event(&e[..n], &[0]), None, "{n}");
         }
         for n in 14..e.len() {
-            assert_eq!(read_event(&e[..n], 0).unwrap().class, None, "{n}");
+            assert_eq!(read_event(&e[..n], &[0]).unwrap().class, None, "{n}");
         }
         e[12] = 1;
-        assert_eq!(read_event(&e, 0), None);
+        assert_eq!(read_event(&e, &[0]), None);
+    }
+
+    #[test]
+    fn index_lists() {
+        assert_eq!(super::indexes(&[2, 0, 0, 0, 1, 0]), [0, 1]);
+        // A count beyond what came, and bytes beyond the count.
+        assert_eq!(super::indexes(&[3, 0, 5, 0, 7]), [5]);
+        assert_eq!(super::indexes(&[1, 0, 5, 0, 7, 0]), [5]);
+        assert!(super::indexes(&[0, 0, 1, 0]).is_empty() && super::indexes(&[1]).is_empty());
     }
 
     #[test]
