@@ -85,6 +85,7 @@ mod lb {
     pub const MEMORY: u32 = 0x01;
     pub const SERIAL: u32 = 0x0f;
     pub const FRAMEBUFFER: u32 = 0x12;
+    pub const CBMEM_ENTRY: u32 = 0x31;
     pub const TSC_INFO: u32 = 0x32;
     pub const ACPI_RSDP: u32 = 0x43;
     pub const MEM_RAM: u32 = 1;
@@ -94,6 +95,8 @@ mod lb {
     pub const MEM_TABLE: u32 = 16;
     pub const SERIAL_IO_MAPPED: u32 = 1;
     pub const SERIAL_MEMORY_MAPPED: u32 = 2;
+    /// A CBMEM_ENTRY's id for the SMBIOS entry point, which U-Boot installs as the SMBIOS table.
+    pub const CBMEM_ID_SMBIOS: u32 = 0x534d_4254;
 }
 
 pub mod bda;
@@ -273,6 +276,17 @@ unsafe fn find_rsdp() -> u64 {
         .chain((0xe0000..0x100000).step_by(16))
         .find(|&a| rd::<[u8; 8]>(a) == *b"RSD PTR ")
         .unwrap_or(0)
+}
+
+/// The BIOS's SMBIOS entry point, its checksum right: a 64-bit one (_SM3_), else a 32-bit one (_SM_), in
+/// 0xF0000-0xFFFFF. Its address and length, or zeros.
+unsafe fn find_smbios() -> (u64, u64) {
+    let len = |a: u64| rd::<u8>(a) as u64;
+    let whole = |a: u64, n: u64| n >= 16 && (0..n).fold(0u8, |s, i| s.wrapping_add(rd::<u8>(a + i))) == 0;
+    let segment = || (0xf0000..0x100000u64).step_by(16);
+    let sm3 = segment().find(|&a| rd::<[u8; 5]>(a) == *b"_SM3_" && whole(a, len(a + 6))).map(|a| (a, len(a + 6)));
+    let sm = || segment().find(|&a| rd::<[u8; 4]>(a) == *b"_SM_" && whole(a, len(a + 5))).map(|a| (a, len(a + 5)));
+    sm3.or_else(sm).unwrap_or((0, 0))
 }
 
 /// Identity map of the first 1 TiB in 1 GiB pages. CPUs without them get
@@ -563,6 +577,15 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
         t.p32(lb::ACPI_RSDP);
         t.p32(16);
         t.p64(rsdp);
+        t.n += 1;
+    }
+    let (smbios, len) = find_smbios();
+    if smbios != 0 {
+        t.p32(lb::CBMEM_ENTRY);
+        t.p32(24);
+        t.p64(smbios);
+        t.p32(len as u32);
+        t.p32(lb::CBMEM_ID_SMBIOS);
         t.n += 1;
     }
     if p.tsc_khz != 0 {
