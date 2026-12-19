@@ -1,6 +1,6 @@
 //! The Linux entries of a GRUB configuration: menuentry (in submenus too) with linux and initrd, set, probe
-//! --fs-uuid, search --fs-uuid, variables and GRUB's quoting. Everything else is skipped, the commands inside if
-//! and the like included.
+//! --fs-uuid, search --fs-uuid, variables and GRUB's quoting. Of an `if`, the commands of its first branch are read
+//! and those of `elif` and `else` skipped, without testing the condition. Everything else is skipped.
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -128,9 +128,27 @@ pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
     let mut entry: Option<Entry> = None;
     // The menuentry's depth of braces, and how deep they are now.
     let (mut at, mut depth) = (0, 0);
+    // The open ifs, inner last: whether a branch after the first is being read.
+    let mut ifs: Vec<bool> = vec![];
     for line in cfg.lines() {
         let w = words(line.trim(), &vars);
         let Some(cmd) = w.first() else { continue };
+        match cmd.as_str() {
+            // One on a single line, `if ...; then insmod xzio; fi`, is skipped whole.
+            "if" if w.last().is_none_or(|l| l != "fi") => ifs.push(false),
+            "elif" | "else" => {
+                if let Some(later) = ifs.last_mut() {
+                    *later = true;
+                }
+            }
+            "fi" => {
+                ifs.pop();
+            }
+            _ => {}
+        }
+        if ifs.contains(&true) {
+            continue;
+        }
         let opens = w.last().is_some_and(|l| l == "{");
         // One on a single line, `menuentry "Shell" { chainloader ... }`, has no Linux.
         if w.len() > 1 && w.last().is_some_and(|l| l == "}") {
@@ -290,5 +308,17 @@ menuentry 'Windows' {\n\tsearch --fs-uuid --set=root cccc\n\tchainloader /EFI/Mi
         // A search for another variable, or for a file, names no file system of the entry.
         let other = "menuentry a {\n search --fs-uuid --set=dev dddd\n search --file --set=root /x\n linux /k\n}\n";
         assert_eq!(entries(other, &[], "")[0].device, None);
+    }
+
+    #[test]
+    fn first_branch() {
+        let cfg = "if [ \"${grub_platform}\" == \"efi\" ]; then\n set con=efifb\nelif true; then\n set con=vga\n\
+            else\n set con=serial\n if a; then\n  set con=x\n fi\n menuentry b {\n  linux /b\n }\nfi
+if a; then set con=y; fi
+menuentry a {\n if b; then\n  search --fs-uuid --set=root aaaa\n else\n  search --fs-uuid --set=root bbbb\n fi
+ linux /a console=$con\n}\n";
+        let e = entries(cfg, &[], "");
+        let got: Vec<_> = e.iter().map(|e| (e.title.as_str(), e.options.as_str(), e.device.as_deref())).collect();
+        assert_eq!(got, [("a", "console=efifb", Some("aaaa"))]);
     }
 }

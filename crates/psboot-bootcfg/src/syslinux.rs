@@ -1,9 +1,13 @@
 //! The Linux entries of a SYSLINUX/PXELINUX configuration: LABEL, KERNEL or LINUX, INITRD, APPEND, MENU LABEL,
-//! DEFAULT, IPAPPEND and INCLUDE. COM32 modules (menu.c32) and LOCALBOOT are no kernels and are left out.
+//! DEFAULT, IPAPPEND and INCLUDE. What SYSLINUX boots as no Linux kernel (COM32 modules such as menu.c32, memdisk,
+//! boot sectors, .com programs) and LOCALBOOT are left out.
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
+
+/// The ends of the file names SYSLINUX boots as something other than a Linux kernel.
+const NOT_LINUX: [&str; 7] = [".c32", ".cbt", ".com", ".bin", ".bs", ".bss", ".0"];
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Entry {
@@ -38,6 +42,8 @@ pub fn entries(cfg: &str, include: &mut dyn FnMut(&str) -> Option<String>) -> Ve
     let (mut all, mut all_bootif) = ((String::new(), None), false);
     // The entries with an APPEND of their own.
     let mut own: Vec<bool> = vec![];
+    // The entries whose kernel LINUX names, which SYSLINUX boots as Linux whatever its name.
+    let mut forced: Vec<bool> = vec![];
     while let Some(line) = lines.pop() {
         let line = line.trim();
         let (k, v) = line.split_once(char::is_whitespace).map_or((line, ""), |(k, v)| (k, v.trim()));
@@ -60,6 +66,7 @@ pub fn entries(cfg: &str, include: &mut dyn FnMut(&str) -> Option<String>) -> Ve
             ("label", _) => {
                 list.push(Entry { label: v.into(), bootif: all_bootif, ..Default::default() });
                 own.push(false);
+                forced.push(false);
             }
             ("default", _) => default = v.split_whitespace().next().unwrap_or_default().into(),
             ("menu", e) => {
@@ -71,7 +78,12 @@ pub fn entries(cfg: &str, include: &mut dyn FnMut(&str) -> Option<String>) -> Ve
                     _ => {}
                 }
             }
-            ("kernel" | "linux", Some(e)) => e.kernel = v.into(),
+            ("kernel" | "linux", Some(e)) => {
+                e.kernel = v.into();
+                if let Some(f) = forced.last_mut() {
+                    *f = k == "linux";
+                }
+            }
             ("initrd", Some(e)) => e.initrd = v.split(',').map(Into::into).collect(),
             ("append", Some(e)) => {
                 let (words, initrd) = appended(v);
@@ -102,7 +114,11 @@ pub fn entries(cfg: &str, include: &mut dyn FnMut(&str) -> Option<String>) -> Ve
             e.kernel = kernel.into();
         }
     }
-    list.retain(|e| !e.kernel.is_empty() && !e.kernel.to_ascii_lowercase().ends_with(".c32"));
+    let linux = |(e, forced): &(Entry, bool)| {
+        let file = e.kernel.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
+        !file.is_empty() && file != "memdisk" && (*forced || !NOT_LINUX.iter().any(|x| file.ends_with(x)))
+    };
+    let mut list: Vec<Entry> = list.into_iter().zip(forced).filter(linux).map(|(e, _)| e).collect();
     for e in &mut list {
         if e.title.is_empty() {
             e.title = e.label.clone();
@@ -169,6 +185,11 @@ mod tests {
         let e = entries("menu include live.cfg Live\nlabel x\n text help\n kernel no\n endtext\n", read);
         assert_eq!(e.len(), 1);
         assert_eq!((e[0].kernel.as_str(), e[0].append.as_str()), ("/live/vmlinuz", "boot=live"));
+        // memdisk, a boot sector and a DOS program are no Linux; what LINUX names is, whatever its name.
+        let cfg = "label fd\n kernel /boot/MEMDISK\n append initrd=fd.img\nlabel pxe\n kernel pxelinux.0\n\
+            label dos\n kernel /tools/memtest.com\nlabel bs\n kernel boot.bss\nlabel l\n linux /boot/vmlinuz-6.8.0\n";
+        let e = entries(cfg, &mut |_| None);
+        assert_eq!(e.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["l"]);
     }
 
     #[test]
