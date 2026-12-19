@@ -3,8 +3,14 @@
 mod pattern;
 mod version;
 
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+#[cfg(feature = "std")]
+use core::cmp::Ordering;
 use pattern::glob;
-use std::cmp::Ordering;
+#[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
 pub use version::vercmp;
 
@@ -31,6 +37,7 @@ pub struct Entry {
     /// The UKI it boots from a URL (`uki-url`).
     pub uki_url: Option<String>,
     /// The UKI file it boots, when that is known without looking `efi` up: one found on its own, or fetched.
+    #[cfg(feature = "std")]
     pub file: Option<PathBuf>,
     /// A DeviceTree for its kernel, and overlays over it.
     pub devicetree: Option<String>,
@@ -193,6 +200,7 @@ pub fn entry_file(name: &str, ext: &str) -> bool {
 }
 
 /// What systemd-boot orders an entry by (boot_entry_compare), worked out once.
+#[cfg(feature = "std")]
 struct Rank<'a> {
     missing: bool,
     dead: bool,
@@ -207,6 +215,7 @@ struct Rank<'a> {
     tries: Option<(u32, u32)>,
 }
 
+#[cfg(feature = "std")]
 impl<'a> Rank<'a> {
     fn of(file: &Path, e: &'a Entry) -> Self {
         Rank {
@@ -249,6 +258,7 @@ impl<'a> Rank<'a> {
 }
 
 /// Entries, each with its file, in boot order: the first boots unless another is picked.
+#[cfg(feature = "std")]
 pub fn sort(v: &mut Vec<(PathBuf, Entry)>) {
     let order = {
         let ranks: Vec<Rank> = v.iter().map(|(p, e)| Rank::of(p, e)).collect();
@@ -262,6 +272,7 @@ pub fn sort(v: &mut Vec<(PathBuf, Entry)>) {
 /// The entries of a directory's files, by name and text, in boot order, as psboot takes them when it has no more
 /// to go on: no kernel looked up (none is `missing`), no UKI read, no GRUB variables, no LoaderDeviceURL. The
 /// first boots unless another is picked.
+#[cfg(feature = "std")]
 pub fn ordered<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<(PathBuf, Entry)> {
     let mut v: Vec<(PathBuf, Entry)> = files
         .into_iter()
@@ -298,6 +309,7 @@ pub fn options(e: &Entry) -> Vec<String> {
 
 /// The entry's id as systemd-boot gives it, in LoaderEntries: its file's name, lowercase, and a UKI's profile
 /// after the first, as `@<ID=>` or `@<number>`.
+#[cfg(feature = "std")]
 pub fn loader_id(file: &Path, e: &Entry) -> String {
     if let Some(id) = &e.id {
         return id.clone();
@@ -306,6 +318,7 @@ pub fn loader_id(file: &Path, e: &Entry) -> String {
 }
 
 /// A UKI's profile after the first, as its id has it: `@<ID=>` or `@<number>`; empty for any other.
+#[cfg(feature = "std")]
 pub fn profile(file: &Path, e: &Entry) -> String {
     if e.profile == 0 || file.extension().is_none_or(|x| !x.eq_ignore_ascii_case("efi")) {
         return String::new();

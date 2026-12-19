@@ -6,3 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+
+[features]
+default = ["std"]
+# std::io's errors for the readers and writers, and what takes a Path (an entry's file, the boot order).
+std = []

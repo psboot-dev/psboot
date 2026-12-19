@@ -1,5 +1,9 @@
 //! PE files (EFI programs, unified kernel images) as their headers lay them out.
-use std::io;
+use crate::io;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 
 /// Where the PE32+ file `b` ends, as uboot-shim finds it (psboot's uefi/, pe_end): its last section or its
 /// signature, the headers in its first page. None for another file, or one whose headers are not there.
@@ -181,6 +185,7 @@ pub fn build(stub: &[u8], parts: &[(&str, &[u8])]) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::string::ToString;
 
     #[test]
     fn the_end_of_a_pe_file() {

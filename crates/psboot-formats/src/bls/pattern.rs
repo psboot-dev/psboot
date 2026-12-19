@@ -1,3 +1,6 @@
+use alloc::vec;
+use alloc::vec::Vec;
+
 /// A pattern's parts, as systemd-boot's efi_fnmatch reads them: `*`, `?`, `[...]` with ranges, `\` escapes.
 enum Part {
     Star,

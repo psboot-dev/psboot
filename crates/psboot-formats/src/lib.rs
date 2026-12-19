@@ -1,6 +1,12 @@
 //! The file formats psboot reads and writes, as bytes and text only: Boot Loader Specification entries, newc
 //! cpio and PE headers. No I/O and no dependencies, so that a program for another system
-//! (psboot-ps5's payload) reads them as psboot does.
+//! (psboot-ps5's payload) reads them as psboot does; without the `std` feature, a plugin too.
+#![no_std]
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
 pub mod bls;
 pub mod cpio;
+pub mod io;
 pub mod pe;

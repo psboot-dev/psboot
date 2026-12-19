@@ -7,6 +7,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use psboot_efiboot::list;
+use psboot_formats::bls;
 use psboot_plugin::{self as host, Disk, Item, Picked, Place};
 use rustix::fd::{AsRawFd, OwnedFd};
 use rustix::fs::{self as fs, FileType, Mode, OFlags, ResolveFlags};
@@ -323,28 +324,9 @@ fn kernel(n: &str, dev: &str, top: &str, k: &str) -> Option<String> {
     Some(host::boot(n, k, &initrd, &args, dev))
 }
 
-/// A BLS type 1 entry's title, linux or efi, initrds and options.
-struct Entry {
-    title: String,
-    linux: String,
-    initrds: Vec<String>,
-    options: String,
-}
-
-fn entry(p: &str) -> Option<Entry> {
-    let t = text(p)?;
-    let mut e = Entry { title: String::new(), linux: String::new(), initrds: Vec::new(), options: String::new() };
-    for l in t.lines() {
-        let (k, v) = l.trim().split_once(char::is_whitespace).map_or((l.trim(), ""), |(k, v)| (k, v.trim()));
-        match k {
-            "title" => e.title = v.into(),
-            "linux" | "efi" | "uki" => e.linux = v.into(),
-            "initrd" => e.initrds.push(v.into()),
-            "options" => e.options = [e.options.as_str(), v].join(" ").trim().into(),
-            _ => {}
-        }
-    }
-    (!e.linux.is_empty()).then_some(e)
+/// The BLS type 1 entry in the file `p`, read as psboot's menu reads one.
+fn entry(p: &str) -> Option<bls::Entry> {
+    bls::parse(&text(p)?).ok().flatten()
 }
 
 /// A file an entry names: from the file system's top, or the folder its loader/ is in; never out of the file system.
@@ -357,20 +339,23 @@ fn named(top: &str, conf: &str, f: &str) -> Option<String> {
 
 fn boot_entry(dev: &str, top: &str, conf: &str) -> Option<String> {
     let e = entry(conf)?;
-    let title = if e.title.is_empty() { name(conf).trim_end_matches(".conf").into() } else { e.title.clone() };
-    let Some(kernel) = named(top, conf, &e.linux) else { return Some(format!("{}: not found", e.linux)) };
+    let title = e.title.clone().unwrap_or_else(|| name(conf).trim_end_matches(".conf").into());
+    let file = if e.linux.is_empty() { e.efi.as_deref().filter(|_| !e.program) } else { Some(e.linux.as_str()) };
+    let Some(file) = file else { return Some("it boots no kernel or UKI of this file system".into()) };
+    let Some(kernel) = named(top, conf, file) else { return Some(format!("{file}: not found")) };
     let mut initrds = Vec::new();
-    for i in &e.initrds {
+    for i in &e.initrd {
         match named(top, conf, i) {
             Some(p) => initrds.push(p),
             None => return Some(format!("{i}: not found")),
         }
     }
     let initrd = initrds.join("\n");
-    let given = if e.options.is_empty() && kind(name(&kernel), &kernel) == Kind::Uki {
+    let options = bls::options(&e).join(" ");
+    let given = if options.is_empty() && kind(name(&kernel), &kernel) == Kind::Uki {
         host::uki(&kernel).unwrap_or_default()
     } else {
-        e.options
+        options
     };
     let args = arguments(&title, &given)?;
     Some(host::boot(&title, &kernel, &initrd, &args, dev))
@@ -401,10 +386,15 @@ mod tests {
         l.sort();
         assert_eq!(l, ["initrd-6", "loader", "vmlinuz-6"]);
         let e = entry(&conf).unwrap();
-        assert_eq!((e.title.as_str(), e.options.as_str()), ("A", "root=x quiet"));
-        assert_eq!(e.initrds, ["/initrd-6"]);
+        assert_eq!((e.title.as_deref(), bls::options(&e).join(" ").as_str()), (Some("A"), "root=x quiet"));
+        assert_eq!(e.initrd, ["/initrd-6"]);
         std::fs::write(&conf, "linux /vmlinuz-6\ninitrd /ucode\ninitrd /initrd-6\n").unwrap();
-        assert_eq!(entry(&conf).unwrap().initrds, ["/ucode", "/initrd-6"]);
+        assert_eq!(entry(&conf).unwrap().initrd, ["/ucode", "/initrd-6"]);
+        // As the menu reads them: `uki` is an `efi`; an entry for another architecture is none.
+        std::fs::write(&conf, "uki /a.efi\narchitecture x\n").unwrap();
+        assert!(entry(&conf).is_none());
+        std::fs::write(&conf, "uki /a.efi\n").unwrap();
+        assert_eq!(entry(&conf).unwrap().efi.as_deref(), Some("/a.efi"));
         // /boot on the root: the entry's paths are below boot/.
         assert_eq!(named(d, &conf, &e.linux), Some(join(d, "boot/vmlinuz-6")));
         // A path or a link out of the file system names no file; a FIFO is not waited for.
