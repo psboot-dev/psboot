@@ -20,8 +20,8 @@ use std::sync::OnceLock;
 
 /// The least free space offered: room for an image's deployment and an update's beside it.
 pub(crate) const MIN: u64 = 16 << 30;
-/// GiB offered besides all and half of the free space, where they fit.
-const SIZES: [u64; 6] = [32, 64, 128, 256, 512, 1024];
+/// GB offered besides all and half of the free space, where they fit: decimal, as drives are sold.
+const SIZES: [u64; 6] = [30, 60, 120, 250, 500, 1000];
 /// The settings an install follows.
 const SETTINGS: &str = "/run/psboot-install.conf";
 
@@ -142,7 +142,8 @@ pub(crate) fn sizes(free: u64) -> Vec<(String, String, Option<u64>)> {
     if half << 30 >= MIN {
         v.push(("Half of it".into(), size(half << 30), Some(half)));
     }
-    for g in SIZES.into_iter().filter(|&g| g << 30 >= MIN && g << 30 < free && g != half) {
+    let gib = |gb: u64| (gb * 1_000_000_000).div_ceil(1 << 30);
+    for g in SIZES.map(gib).into_iter().filter(|&g| g << 30 >= MIN && g << 30 < free && g != half) {
         v.push((size(g << 30), String::new(), Some(g)));
     }
     v

@@ -523,7 +523,9 @@ fn nothing_to_install() {
     let (o, k) = walk(&[Some(0)], &i, few);
     assert_eq!(o, Outcome::Nothing);
     assert!(
-        k.seen.iter().any(|s| s == "tell No drive to install to: Samsung T7 (sdc): psboot was started from it"),
+        k.seen.iter().any(|s| s
+            == "tell No drive to install to: sdb: bazzite is stored on it, and nowhere else\nSamsung T7 (sdc): psboot \
+                was started from it"),
         "{:?}",
         k.seen
     );
@@ -832,9 +834,9 @@ fn free_space_where_it_can_be_used() {
         [
             ("All of it", "168 GB", None),
             ("Half of it", "83 GB", Some(77)),
-            ("34 GB", "", Some(32)),
-            ("69 GB", "", Some(64)),
-            ("137 GB", "", Some(128))
+            ("30 GB", "", Some(28)),
+            ("60 GB", "", Some(56)),
+            ("120 GB", "", Some(112))
         ]
     );
     assert_eq!(free::sizes(20 << 30).len(), 1);
@@ -862,7 +864,7 @@ fn free_space_where_it_can_be_used() {
 fn an_install_in_free_space() {
     let i = StandIn { script: "echo psboot-install: done".into(), free: true, ..Default::default() };
     let f = Found { drives: free_drives(), catalog: Some(Ok(catalog_json('b').into_bytes())), ..Found::default() };
-    // bluefin; sda; Esc on the sizes, sda again, 64 GiB; ext4; ostree; Back on the confirmation, then sda, all of
+    // bluefin; sda; Esc on the sizes, sda again, 60 GB; ext4; ostree; Back on the confirmation, then sda, all of
     // it, xfs, composefs (grey: said why), ostree, install; Boot it.
     let keys = [
         Some(1),
@@ -886,13 +888,13 @@ fn an_install_in_free_space() {
     k.saw(&[
         "Install bluefin on [0]: nvme0n1 | Drive, 537 GB: 319 GB free between partition 4 (EFI system) and \
          partition 5 (Apple recovery); sda | Drive, 275 GB: 168 GB free after partition 2 (Linux)",
-        "Size of the new partition [0]: All of it | 168 GB; Half of it | 83 GB; 34 GB | ; 69 GB | ; 137 GB | ",
+        "Size of the new partition [0]: All of it | 168 GB; Half of it | 83 GB; 30 GB | ; 60 GB | ; 120 GB | ",
         "Install bluefin on [0]",
         "Size of the new partition",
         "File system [0]",
         "bootc backend [0]: ostree | Default; composefs | psboot does not know the partition it was started from \
          (grey)",
-        "Install on sda? [0]: Back | ; Install bluefin in free space | A new partition of 69 GB on sda, in the free \
+        "Install on sda? [0]: Back | ; Install bluefin in free space | A new partition of 60 GB on sda, in the free \
          space after partition 2 (Linux). Nothing on the drive is erased. Then bluefin is installed.",
         "tell No composefs here: psboot does not know the partition it was started from",
         "Install on sda? [0]: Back | ; Install bluefin in free space | A new partition of 168 GB on sda",
@@ -936,16 +938,32 @@ fn a_damaged_partition_table_is_repaired_first() {
     ]);
 }
 
+/// The drive of an image's only store: its free space is offered, while erasing it is not, and the list says why.
+#[test]
+fn the_drive_of_the_images_only_store() {
+    let only_on = |drives: Vec<Drive>, on: &str| Found {
+        drives,
+        layouts: vec![stored(on, &d('a'), Some(&catalog_json('b'))), stored(on, &d('e'), None)],
+        ..found(None)
+    };
+    let i = StandIn { free: true, ..Default::default() };
+    let (_, k) = walk(&[Some(0)], &i, only_on(free_drives(), "sda"));
+    k.saw(&["Install bazzite on [0]: nvme0n1 | Drive, 537 GB: 319 GB free between partition 4 (EFI system) and \
+             partition 5 (Apple recovery); sda | Drive, 275 GB: 168 GB free after partition 2 (Linux)"]);
+    let (_, k) = walk(&[Some(0)], &StandIn::default(), only_on(found(None).drives, "sdb"));
+    k.saw(&["; sdb | USB drive, 64 GB: STORE. Not this one: bazzite is stored on it, and nowhere else (grey)"]);
+}
+
 /// On a Mac: the confirmation says between which partitions it goes and which number changes.
 #[test]
 fn an_install_on_a_mac() {
     let i = StandIn { script: "echo psboot-install: done".into(), free: true, ..Default::default() };
     let f = Found { drives: free_drives(), catalog: Some(Ok(catalog_json('b').into_bytes())), ..Found::default() };
-    // bluefin; the Mac's SSD; 64 GiB; ext4; ostree; install.
+    // bluefin; the Mac's SSD; 60 GB; ext4; ostree; install.
     let (o, k) = walk(&[Some(1), Some(0), Some(3), Some(0), Some(0), Some(1), Some(0)], &i, f);
     assert_eq!(o, Outcome::Boot);
     k.saw(&[
-        "Install on nvme0n1? [0]: Back | ; Install bluefin in free space | A new partition of 69 GB on nvme0n1, in \
+        "Install on nvme0n1? [0]: Back | ; Install bluefin in free space | A new partition of 60 GB on nvme0n1, in \
          the free space between partition 4 (EFI system) and partition 5 (Apple recovery). Partition 5 (Apple \
          recovery) becomes partition 6. Nothing on the drive is erased. Then bluefin is installed.",
     ]);
