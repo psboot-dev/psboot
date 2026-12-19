@@ -357,3 +357,16 @@ diff --git a/lib/efi_loader/efi_setup.c b/lib/efi_loader/efi_setup.c
  
  	if (IS_ENABLED(CONFIG_EFI_HAVE_CAPSULE_SUPPORT))
  		os_indications_supported |=
+diff --git a/cmd/bootefi.c b/cmd/bootefi.c
+index 37165f1a..f0af4aa0 100644
+--- a/cmd/bootefi.c
++++ b/cmd/bootefi.c
+@@ -212,6 +212,8 @@ static int do_bootefi(struct cmd_tbl *cmdtp, int flag, int argc,
+ 			size = strtoul(++p, NULL, 16);
+ 			if (!size)
+ 				return CMD_RET_USAGE;
++			/* Kept from EFI allocations until it is loaded; the OS gets it back. */
++			efi_add_memory_map(addr, size, EFI_BOOT_SERVICES_DATA);
+ 			efi_clear_bootdev();
+ 		} else {
+ 			/* Image should be already loaded */
