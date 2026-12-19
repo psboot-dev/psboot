@@ -393,11 +393,13 @@ impl Theme {
     }
 
     /// An entry's icon as the menu draws it: its file system's own, else this theme's for one of its ids, else
-    /// its system's; psboot's own marks in `ink`.
+    /// its system's; psboot's own marks in `ink`. Of the entry's disk a PNG or ICNS only: an SVG can take
+    /// minutes to draw.
     pub fn entry_icon<'a>(&self, look: &'a Look, ink: u32) -> Option<Cow<'a, [u8]>> {
-        let own = look.icon.as_deref().filter(|_| look.own);
+        let disk = look.icon.as_deref().filter(|b| crate::icons::raster(b));
+        let own = disk.filter(|_| look.own);
         let themed = if own.is_none() { self.icon_in(&look.ids, ink) } else { None };
-        own.map(Cow::Borrowed).or(themed.map(Cow::Owned)).or(look.icon.as_deref().map(Cow::Borrowed))
+        own.map(Cow::Borrowed).or(themed.map(Cow::Owned)).or(disk.map(Cow::Borrowed))
     }
 
     /// The icons of the theme [`Theme::load`] would take, and nothing else of it.
@@ -502,9 +504,12 @@ mod tests {
         // The file system's own icon, the theme's, the system's.
         let look =
             |own, icon: &[u8], id: &str| Look { own, icon: Some(icon.into()), ids: ids(&[id]), ..Default::default() };
-        assert_eq!(&*t.entry_icon(&look(true, b"own", "fedora"), 0).unwrap(), b"own");
-        assert_eq!(&*t.entry_icon(&look(false, b"logo", "fedora"), 0).unwrap(), b"png");
-        assert_eq!(&*t.entry_icon(&look(false, b"logo", "arch"), 0).unwrap(), b"logo");
+        assert_eq!(&*t.entry_icon(&look(true, b"\x89PNG own", "fedora"), 0).unwrap(), b"\x89PNG own");
+        assert_eq!(&*t.entry_icon(&look(false, b"\x89PNG logo", "fedora"), 0).unwrap(), b"png");
+        assert_eq!(&*t.entry_icon(&look(false, b"icns logo", "arch"), 0).unwrap(), b"icns logo");
+        // Not an SVG of the disk's.
+        assert_eq!(&*t.entry_icon(&look(true, b"<svg/>", "fedora"), 0).unwrap(), b"png");
+        assert!(t.entry_icon(&look(false, b"<svg/>", "arch"), 0).is_none());
         assert!(t.entry_icon(&Look { ids: ids(&["arch"]), ..Default::default() }, 0).is_none());
         fs::remove_dir_all(dir).unwrap();
     }
