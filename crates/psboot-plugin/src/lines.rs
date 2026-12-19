@@ -22,16 +22,12 @@ fn message(line: &str) -> Option<(String, Json)> {
     Some((k, j))
 }
 
-fn q(s: &str) -> String {
-    quote(s)
-}
-
 impl Item {
     fn json(&self) -> String {
-        let mut f = vec![("id", q(&self.id)), ("title", q(&self.title))];
+        let mut f = vec![("id", quote(&self.id)), ("title", quote(&self.title))];
         for (k, v) in [("sub", &self.sub), ("icon", &self.icon)] {
             if !v.is_empty() {
-                f.push((k, q(v)));
+                f.push((k, quote(v)));
             }
         }
         if self.off {
@@ -41,7 +37,7 @@ impl Item {
     }
 
     fn from(j: &Json) -> Item {
-        let s = |k| j.str(k).unwrap_or_default().to_string();
+        let s = |k| str_of(j, k);
         Item {
             id: s("id"),
             title: s("title"),
@@ -65,9 +61,9 @@ fn words(j: &Json, k: &str) -> Vec<String> {
 }
 
 fn get_json(url: &str, to: &str, max: u64, headers: &[String]) -> String {
-    let mut f = vec![("url", q(url)), ("to", q(to)), ("max", max.to_string())];
+    let mut f = vec![("url", quote(url)), ("to", quote(to)), ("max", max.to_string())];
     if !headers.is_empty() {
-        f.push(("headers", list(headers, |h| q(h))));
+        f.push(("headers", list(headers, |h| quote(h))));
     }
     fields(&f)
 }
@@ -78,7 +74,12 @@ fn get_from(v: &Json) -> (String, String, u64, Vec<String>) {
 
 impl Root {
     fn json(&self) -> String {
-        fields(&[("dev", q(&self.dev)), ("spec", q(&self.spec)), ("name", q(&self.name)), ("icon", q(&self.icon))])
+        fields(&[
+            ("dev", quote(&self.dev)),
+            ("spec", quote(&self.spec)),
+            ("name", quote(&self.name)),
+            ("icon", quote(&self.icon)),
+        ])
     }
 
     fn from(j: &Json) -> Root {
@@ -89,14 +90,14 @@ impl Root {
 impl Boot {
     fn json(&self) -> String {
         fields(&[
-            ("dev", q(&self.dev)),
-            ("spec", q(&self.spec)),
-            ("id", q(&self.id)),
-            ("title", q(&self.title)),
-            ("kernel", q(&self.kernel)),
-            ("initrd", q(&self.initrd)),
-            ("options", list(&self.options, |w| q(w))),
-            ("extra", list(&self.extra, |w| q(w))),
+            ("dev", quote(&self.dev)),
+            ("spec", quote(&self.spec)),
+            ("id", quote(&self.id)),
+            ("title", quote(&self.title)),
+            ("kernel", quote(&self.kernel)),
+            ("initrd", quote(&self.initrd)),
+            ("options", list(&self.options, |w| quote(w))),
+            ("extra", list(&self.extra, |w| quote(w))),
         ])
     }
 
@@ -120,20 +121,22 @@ impl Hook {
         let roots = |r: &[Root]| list(r, Root::json);
         match self {
             Hook::Early => fields(&[("early", "true".into())]),
-            Hook::Scanning { dev, root } => fields(&[("scanning", fields(&[("dev", q(dev)), ("root", q(root))]))]),
+            Hook::Scanning { dev, root } => {
+                fields(&[("scanning", fields(&[("dev", quote(dev)), ("root", quote(root))]))])
+            }
             Hook::Scanned(r) => fields(&[("scanned", roots(r))]),
             Hook::Roots => fields(&[("roots", "true".into())]),
             Hook::Arguments(r) => fields(&[("arguments", roots(r))]),
             Hook::Start => fields(&[("start", "true".into())]),
-            Hook::Items(p) => fields(&[("items", q(p.name()))]),
-            Hook::Picked(p, id) => fields(&[("picked", fields(&[("place", q(p.name())), ("id", q(id))]))]),
+            Hook::Items(p) => fields(&[("items", quote(p.name()))]),
+            Hook::Picked(p, id) => fields(&[("picked", fields(&[("place", quote(p.name())), ("id", quote(id))]))]),
             Hook::Prepare(b) => fields(&[("prepare", b.json())]),
             Hook::Stop => fields(&[("stop", "true".into())]),
             Hook::Kexec => fields(&[("kexec", "true".into())]),
-            Hook::Thread(id) => fields(&[("thread", q(id))]),
+            Hook::Thread(id) => fields(&[("thread", quote(id))]),
             Hook::Get { url, to, max, headers } => fields(&[("get", get_json(url, to, *max, headers))]),
-            Hook::Address(t) => fields(&[("address", q(t))]),
-            Hook::Open(f) => fields(&[("open", q(f))]),
+            Hook::Address(t) => fields(&[("address", quote(t))]),
+            Hook::Open(f) => fields(&[("open", quote(f))]),
         }
     }
 
@@ -221,12 +224,12 @@ impl Answer {
         match self {
             Answer::Done => "{}".into(),
             Answer::Roots(r) => fields(&[("roots", list(r, Root::json))]),
-            Answer::Words(w) => fields(&[("words", list(w, |w| q(w)))]),
+            Answer::Words(w) => fields(&[("words", list(w, |w| quote(w)))]),
             Answer::Items(i) => fields(&[("items", list(i, Item::json))]),
             Answer::Rescan => fields(&[("rescan", "true".into())]),
             Answer::Boot(b) => fields(&[("boot", b.json())]),
             Answer::Size(n) => fields(&[("size", n.to_string())]),
-            Answer::Error(e) => fields(&[("error", q(e))]),
+            Answer::Error(e) => fields(&[("error", quote(e))]),
             Answer::Status(s) => fields(&[("status", s.json())]),
         }
     }
@@ -254,7 +257,7 @@ impl Status {
     fn json(&self) -> String {
         let mut f = vec![("code", self.code.to_string())];
         if let Some(a) = &self.authenticate {
-            f.push(("authenticate", q(a)));
+            f.push(("authenticate", quote(a)));
         }
         fields(&f)
     }
@@ -266,7 +269,16 @@ impl Status {
 
 impl Disk {
     fn json(&self) -> String {
-        fields(&[("dev", q(&self.dev)), ("label", q(&self.label)), ("kind", q(&self.kind)), ("uuid", q(&self.uuid))])
+        fields(&[
+            ("dev", quote(&self.dev)),
+            ("label", quote(&self.label)),
+            ("kind", quote(&self.kind)),
+            ("uuid", quote(&self.uuid)),
+        ])
+    }
+
+    fn from(j: &Json) -> Disk {
+        Disk { dev: str_of(j, "dev"), label: str_of(j, "label"), kind: str_of(j, "kind"), uuid: str_of(j, "uuid") }
     }
 }
 
@@ -281,18 +293,18 @@ fn yes(j: &Json, k: &str) -> bool {
 impl Drive {
     fn json(&self) -> String {
         fields(&[
-            ("name", q(&self.name)),
+            ("name", quote(&self.name)),
             ("size", self.size.to_string()),
             ("sector", self.sector.to_string()),
             ("removable", self.removable.to_string()),
             ("usb", self.usb.to_string()),
-            ("model", q(&self.model)),
+            ("model", quote(&self.model)),
             ("psboot", self.psboot.to_string()),
-            ("table", q(&self.table)),
+            ("table", quote(&self.table)),
             ("first", self.first.to_string()),
             ("end", self.end.to_string()),
-            ("fs", q(&self.fs)),
-            ("label", q(&self.label)),
+            ("fs", quote(&self.fs)),
+            ("label", quote(&self.label)),
             ("parts", list(&self.parts, Part::json)),
         ])
     }
@@ -322,10 +334,10 @@ impl Part {
             ("n", self.n.to_string()),
             ("start", self.start.to_string()),
             ("size", self.size.to_string()),
-            ("name", q(&self.name)),
-            ("type", q(&self.kind)),
-            ("fs", q(&self.fs)),
-            ("label", q(&self.label)),
+            ("name", quote(&self.name)),
+            ("type", quote(&self.kind)),
+            ("fs", quote(&self.fs)),
+            ("label", quote(&self.label)),
         ])
     }
 
@@ -346,35 +358,26 @@ impl ToPlugin {
     pub fn line(&self) -> String {
         match self {
             ToPlugin::Chose(n) => fields(&[("chose", n.to_string())]),
-            ToPlugin::Typed(t) => fields(&[("typed", q(t))]),
+            ToPlugin::Typed(t) => fields(&[("typed", quote(t))]),
             ToPlugin::Back => fields(&[("back", "true".into())]),
             ToPlugin::Ok => fields(&[("ok", "true".into())]),
-            ToPlugin::Error(e) => fields(&[("error", q(e))]),
+            ToPlugin::Error(e) => fields(&[("error", quote(e))]),
             ToPlugin::Status(s) => fields(&[("status", s.json())]),
-            ToPlugin::Disks(d) => {
-                let list: Vec<String> = d.iter().map(Disk::json).collect();
-                fields(&[("disks", format!("[{}]", list.join(",")))])
-            }
+            ToPlugin::Disks(d) => fields(&[("disks", list(d, Disk::json))]),
             ToPlugin::Drives(d) => fields(&[("drives", list(d, Drive::json))]),
-            ToPlugin::Text(t) => fields(&[("text", q(t))]),
+            ToPlugin::Text(t) => fields(&[("text", quote(t))]),
         }
     }
 
     pub fn parse(line: &str) -> Option<ToPlugin> {
         let (k, j) = message(line)?;
-        let disk = |v: &Json| Disk {
-            dev: str_of(v, "dev"),
-            label: str_of(v, "label"),
-            kind: str_of(v, "kind"),
-            uuid: str_of(v, "uuid"),
-        };
         Some(match k.as_str() {
             "chose" => ToPlugin::Chose(j.num("chose")? as usize),
             "typed" => ToPlugin::Typed(j.str("typed")?.into()),
             "error" => ToPlugin::Error(j.str("error")?.into()),
             "status" => ToPlugin::Status(Status::from(j.get("status")?)?),
             "text" => ToPlugin::Text(j.str("text")?.into()),
-            "disks" => ToPlugin::Disks(j.list("disks").iter().map(disk).collect()),
+            "disks" => ToPlugin::Disks(j.list("disks").iter().map(Disk::from).collect()),
             "drives" => ToPlugin::Drives(j.list("drives").iter().map(Drive::from).collect()),
             "back" => ToPlugin::Back,
             "ok" => ToPlugin::Ok,
@@ -386,48 +389,53 @@ impl ToPlugin {
 impl FromPlugin {
     pub fn line(&self) -> String {
         match self {
-            FromPlugin::Spawn(id) => fields(&[("spawn", q(id))]),
-            FromPlugin::Resolve(h) => fields(&[("resolve", q(h))]),
+            FromPlugin::Spawn(id) => fields(&[("spawn", quote(id))]),
+            FromPlugin::Resolve(h) => fields(&[("resolve", quote(h))]),
             FromPlugin::Disks => fields(&[("disks", "true".into())]),
             FromPlugin::Drives => fields(&[("drives", "true".into())]),
-            FromPlugin::Mount(d) => fields(&[("mount", q(d))]),
-            FromPlugin::Uki(p) => fields(&[("uki", q(p))]),
-            FromPlugin::Panic(t) => fields(&[("panic", q(t))]),
+            FromPlugin::Mount(d) => fields(&[("mount", quote(d))]),
+            FromPlugin::Uki(p) => fields(&[("uki", quote(p))]),
+            FromPlugin::Panic(t) => fields(&[("panic", quote(t))]),
             FromPlugin::Choose { head, items, default } => {
-                let list: Vec<String> = items.iter().map(Item::json).collect();
                 let c = fields(&[
-                    ("head", q(head)),
-                    ("items", format!("[{}]", list.join(","))),
+                    ("head", quote(head)),
+                    ("items", list(items, Item::json)),
                     ("default", default.to_string()),
                 ]);
                 fields(&[("choose", c)])
             }
             FromPlugin::Ask { label, note, text, secret } => {
                 let a = fields(&[
-                    ("label", q(label)),
-                    ("note", q(note)),
-                    ("text", q(text)),
+                    ("label", quote(label)),
+                    ("note", quote(note)),
+                    ("text", quote(text)),
                     ("secret", secret.to_string()),
                 ]);
                 fields(&[("ask", a)])
             }
-            FromPlugin::Busy { text, note } => fields(&[("busy", fields(&[("text", q(text)), ("note", q(note))]))]),
-            FromPlugin::Tell { label, note } => fields(&[("tell", fields(&[("label", q(label)), ("note", q(note))]))]),
-            FromPlugin::Show { head, text } => fields(&[("show", fields(&[("head", q(head)), ("text", q(text))]))]),
+            FromPlugin::Busy { text, note } => {
+                fields(&[("busy", fields(&[("text", quote(text)), ("note", quote(note))]))])
+            }
+            FromPlugin::Tell { label, note } => {
+                fields(&[("tell", fields(&[("label", quote(label)), ("note", quote(note))]))])
+            }
+            FromPlugin::Show { head, text } => {
+                fields(&[("show", fields(&[("head", quote(head)), ("text", quote(text))]))])
+            }
             FromPlugin::Boot { title, kernel, initrd, cmdline, root } => {
                 let b = fields(&[
-                    ("title", q(title)),
-                    ("kernel", q(kernel)),
-                    ("initrd", q(initrd)),
-                    ("cmdline", q(cmdline)),
-                    ("root", q(root)),
+                    ("title", quote(title)),
+                    ("kernel", quote(kernel)),
+                    ("initrd", quote(initrd)),
+                    ("cmdline", quote(cmdline)),
+                    ("root", quote(root)),
                 ]);
                 fields(&[("boot", b)])
             }
             FromPlugin::Get { url, to, max, headers } => fields(&[("get", get_json(url, to, *max, headers))]),
-            FromPlugin::Log(t) => fields(&[("log", q(t))]),
+            FromPlugin::Log(t) => fields(&[("log", quote(t))]),
             FromPlugin::Restart => fields(&[("restart", "true".into())]),
-            FromPlugin::Open(f) => fields(&[("open", q(f))]),
+            FromPlugin::Open(f) => fields(&[("open", quote(f))]),
         }
     }
 
