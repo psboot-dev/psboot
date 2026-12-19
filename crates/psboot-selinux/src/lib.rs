@@ -66,6 +66,9 @@ const FILES: [&str; 3] = ["file_contexts", "file_contexts.homedirs", "file_conte
 const DEPTH: usize = 3;
 /// `<<none>>`: the file is left as it is.
 const NONE: u32 = u32::MAX;
+/// The most memory a policy's compiled expressions take: a real policy's take a few MiB, one made up can ask for
+/// 768 KiB a line.
+const PROGRAMS: usize = 64 << 20;
 
 #[derive(Clone, Copy)]
 struct Spec {
@@ -216,6 +219,8 @@ pub struct Labels {
     subs: Vec<Sub>,
     dist: Vec<Sub>,
     cache: RefCell<regex::Cache>,
+    /// What its expressions take, in bytes.
+    programs: usize,
 }
 
 impl Labels {
@@ -227,6 +232,7 @@ impl Labels {
             subs: subs(local_subs).map_err(|e| format!("file_contexts.subs: {e}"))?,
             dist: subs(subs_dist).map_err(|e| format!("file_contexts.subs_dist: {e}"))?,
             cache: Default::default(),
+            programs: 0,
         };
         let mut known = BTreeMap::new();
         for (input, text) in files.iter().enumerate() {
@@ -277,6 +283,10 @@ impl Labels {
             }
             None => {
                 let r = regex::Regex::new(re).map_err(|e| format!("{re}: {e}"))?;
+                self.programs += r.size();
+                if self.programs > PROGRAMS {
+                    return Err(format!("its expressions take more than {} MiB", PROGRAMS >> 20));
+                }
                 let mut p = re.as_bytes();
                 while depth < DEPTH && !p.is_empty() {
                     let Some(q) = p[1..].iter().position(|&c| c == b'/') else { break };
@@ -498,5 +508,52 @@ mod tests {
         assert!(wanted("etc/selinux/config") && wanted("etc/selinux/targeted/contexts/files/file_contexts.local"));
         assert!(!wanted("etc/selinux/targeted/contexts/files/file_contexts.bin"));
         assert!(!wanted("etc/selinux/a/b/contexts/files/file_contexts"));
+    }
+
+    /// Lines whose expressions take more memory together than a policy is given: refused at the line that is one
+    /// too many.
+    #[test]
+    fn memory_of_the_expressions() {
+        let line = "/x{60000} a:b:c_t:s0\n";
+        let per = regex::Regex::new("/x{60000}").unwrap().size();
+        let fits = PROGRAMS / per;
+        assert!(Labels::new([Some(&line.repeat(fits)), None, None], "", "").is_ok());
+        let e = Labels::new([Some(&line.repeat(fits + 1)), None, None], "", "").err().unwrap();
+        assert_eq!(e, format!("file_contexts: line {}: its expressions take more than 64 MiB", fits + 1));
+    }
+
+    /// A real policy's labels against libselinux's, as matchpathcon gives them: PSBOOT_SELINUX=<its contexts/files
+    /// directory>; the paths one a line in PSBOOT_SELINUX_PATHS=<file>, else a few every system has.
+    #[test]
+    #[ignore = "needs matchpathcon and a policy"]
+    fn as_libselinux() {
+        let dir = std::env::var("PSBOOT_SELINUX").expect("PSBOOT_SELINUX=<a policy's contexts/files directory>");
+        let text = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).ok();
+        let files = FILES.map(text);
+        let (dist, local) = (text("file_contexts.subs_dist"), text("file_contexts.subs"));
+        let files = [files[0].as_deref(), files[1].as_deref(), files[2].as_deref()];
+        let l = Labels::new(files, dist.as_deref().unwrap_or(""), local.as_deref().unwrap_or("")).unwrap();
+        let paths = std::env::var("PSBOOT_SELINUX_PATHS").map(|p| std::fs::read_to_string(p).unwrap()).unwrap_or(
+            "/\n/etc\n/etc/passwd\n/etc/shadow\n/usr/bin/bash\n/usr/lib/systemd/systemd\n/var/log/messages\n/home/u\n\
+             /root/.ssh\n/dev/null\n/run/user/1000\n/tmp/x\n/opt/x/bin/y\n/var/lib/containers/storage\n"
+                .into(),
+        );
+        let mut differ = vec![];
+        for path in paths.lines().filter(|p| p.starts_with('/')) {
+            for (kind, mode) in [(Kind::Reg, "file"), (Kind::Dir, "dir"), (Kind::Lnk, "lnk_file")] {
+                let o = std::process::Command::new("matchpathcon")
+                    .args(["-N", "-m", mode, "-f"])
+                    .arg(format!("{dir}/file_contexts"))
+                    .arg(path)
+                    .output()
+                    .unwrap();
+                let out = String::from_utf8_lossy(&o.stdout);
+                let theirs = out.trim().split_once('\t').map(|(_, c)| c).filter(|c| *c != "<<none>>");
+                if l.lookup(path, kind) != theirs {
+                    differ.push(format!("{path} ({mode}): {:?}, libselinux {theirs:?}", l.lookup(path, kind)));
+                }
+            }
+        }
+        assert!(differ.is_empty(), "{}", differ.join("\n"));
     }
 }
