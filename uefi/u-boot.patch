@@ -117,7 +117,7 @@ new file mode 100644
 index 00000000..e2a0ec91
 --- /dev/null
 +++ b/board/psboot/arm64/board.c
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,141 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * psboot's U-Boot for any arm64 machine whose firmware boots a Linux kernel:
@@ -227,7 +227,8 @@ index 00000000..e2a0ec91
 +		if (start && end > start) {
 +			/* Kept from what U-Boot and UEFI allocate; the kernel finds it in UEFI's table, not here. */
 +			addr = start;
-+			lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, end - start, LMB_NONE);
++			if (lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, end - start, LMB_NONE))
++				printf("initrd at 0x%llx: not kept from allocations\n", (unsigned long long)start);
 +			env_set_hex("rd", start);
 +			env_set_hex("rdsz", end - start);
 +			fdt_delprop(fdt, chosen, "linux,initrd-start");

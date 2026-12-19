@@ -65,7 +65,7 @@ fi
 # A Rust without this target's core (a distribution's) builds it from rust-src.
 std=
 ls "$(rustc --print target-libdir --target x86_64-unknown-none)"/libcore-*.rlib > /dev/null 2>&1 || std="-Z build-std=core"
-UBOOT_BIN=$(realpath "$UBOOT/$bin") RUSTC_BOOTSTRAP=1 cargo build -q --release --locked --target x86_64-unknown-none \
+UBOOT_BIN=$(realpath "$UBOOT/$bin") env ${std:+RUSTC_BOOTSTRAP=1} cargo build -q --release --locked --target x86_64-unknown-none \
     --manifest-path "${SHIM:-$here/pc}/Cargo.toml" --target-dir "$work/target" $std
 cd "$work"
 ld -T "$here/shim.ld" -static -z noexecstack --no-warn-rwx-segments --gc-sections -u _start \
@@ -88,7 +88,8 @@ gcc -c "$here/setup.S" -o setup.o
 ld -Ttext=0 -static setup.o -o setup.elf
 objcopy -O binary -j .text setup.elf setup.bin
 end=$((0x$(nm shim.elf | awk '$3=="_end"{print $1}')))
-# Loaded at 0x100000 (BIOS loaders) or 0x200000 (kexec): stay below RESV.
+# Loaded at 0x100000 (BIOS loaders) or 0x200000 (kexec): stay below RESV. GRUB loads it at pref_address,
+# 0x1000000, above RESV.
 [ $((0x200000 + end)) -le $((0x800000)) ] || { echo "shim too big: overlaps RESV" >&2; exit 1; }
 if [ -n "${PSBOOT_BUILD:-}" ]; then
     "$PSBOOT_BUILD" uboot-shim setup.bin shim.bin "$end" "$out"
