@@ -12,9 +12,16 @@ use crate::theme::Theme;
 use std::rc::Rc;
 
 /// The longest icon id or button name.
-pub const NAME_MAX: usize = 64;
+pub const SOURCE_NAME_MAX: usize = 64;
 /// The widest or highest picture a source makes, in screen pixels.
-pub const SIDE_MAX: i64 = 2048;
+pub const SPRITE_SIDE_MAX: i64 = 2048;
+
+/// A letter tile's font size, margin and corner radius, as parts of its side; its baseline below the middle, as a
+/// part of the font size.
+const LETTER_FONT: f32 = 0.46;
+const LETTER_MARGIN: f32 = 0.08;
+const LETTER_RADIUS: f32 = 0.24;
+const LETTER_BASELINE: f32 = 0.36;
 
 /// What an `@` picture source names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +41,9 @@ pub enum Source<'a> {
 /// A picture source, `None` for anything else (a file name).
 pub fn source(v: &str) -> Option<Source<'_>> {
     let ok = |n: &str| {
-        !n.is_empty() && n.len() <= NAME_MAX && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.+".contains(&b))
+        !n.is_empty()
+            && n.len() <= SOURCE_NAME_MAX
+            && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.+".contains(&b))
     };
     match v.trim() {
         "@entry" => Some(Source::Entry),
@@ -62,11 +71,11 @@ fn letter(f: &mut Fonts, it: &Item, size: usize) -> Sprite {
     let s = size as f32;
     let mut c = Canvas::new(size, size);
     c.px.fill(color);
-    let (t, fs) = (ch.to_string(), s * 0.46);
+    let (t, fs) = (ch.to_string(), s * LETTER_FONT);
     let w = f.width(true, fs, &t);
-    f.text(&mut c, true, fs, (s - w) / 2.0, s / 2.0 + fs * 0.36, 0xffffff, &t);
-    let m = s * 0.08;
-    let r = (s * 0.24).min((s - 2.0 * m) / 2.0);
+    f.text(&mut c, true, fs, (s - w) / 2.0, s / 2.0 + fs * LETTER_BASELINE, 0xffffff, &t);
+    let m = s * LETTER_MARGIN;
+    let r = (s * LETTER_RADIUS).min((s - 2.0 * m) / 2.0);
     let mut px = c.px;
     for (i, p) in px.iter_mut().enumerate() {
         let k = cover(m, m, s - 2.0 * m, s - 2.0 * m, r, None, (i % size) as i64, (i / size) as i64);
@@ -85,7 +94,7 @@ fn premul(rgb: u32, a: u32) -> u32 {
 fn pad(f: &mut Fonts, cache: &mut Cache, name: &str, h: usize, tint: u32) -> Option<Sprite> {
     let size = h as f32;
     let w = look::button_glyph(None, f, cache, name, 0.0, 0.0, size, 0xffffff).ceil() as i64;
-    if w <= 0 || w > SIDE_MAX {
+    if w <= 0 || w > SPRITE_SIDE_MAX {
         return None;
     }
     // White on black: how bright a pixel is, is how much of the button it is.
@@ -124,7 +133,7 @@ pub(crate) fn resolve(
         }
         let Some(src) = of(&sheet, n).filter(|_| n.laid.kind == Some(Kind::Image)) else { continue };
         let b = px(n.laid.outer, s);
-        if b.empty() || b.w() > SIDE_MAX || b.h() > SIDE_MAX {
+        if b.empty() || b.w() > SPRITE_SIDE_MAX || b.h() > SPRITE_SIDE_MAX {
             continue;
         }
         let item = items.iter().enumerate().find(|(_, (p, _))| path.starts_with(p));
@@ -174,7 +183,7 @@ mod tests {
         for bad in ["@icon/", "@icon/../x", "@icon/a b", "@pad/", "@entry/selected", "@Entry", "entry", "x.png", ""] {
             assert_eq!(source(bad), None, "{bad}");
         }
-        assert_eq!(source(&format!("@icon/{}", "x".repeat(NAME_MAX + 1))), None);
+        assert_eq!(source(&format!("@icon/{}", "x".repeat(SOURCE_NAME_MAX + 1))), None);
     }
 
     #[test]

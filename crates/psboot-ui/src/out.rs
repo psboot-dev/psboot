@@ -75,6 +75,11 @@ pub(crate) fn text_bar(b: &BarAt, w: usize) -> String {
     }
 }
 
+/// The countdown's sentence on every screen; psboot-test waits for its first words.
+pub(crate) fn countdown_text(seconds: u64) -> String {
+    format!("Booting the highlighted entry in {seconds} s.")
+}
+
 /// The menu in text for a terminal `rows` by `cols`: with a bar, the entries' rows are the same whatever it says.
 fn text(
     (rows, cols): (usize, usize),
@@ -119,7 +124,7 @@ fn text(
     s += &fit(&format!("  {hints}"), cols);
     s += "\x1b[K\n\x1b[K\n";
     if let Some(l) = left {
-        s += &format!("  Booting the highlighted entry in {l} s.");
+        s += &format!("  {}", countdown_text(l));
     }
     s += "\x1b[K\n\x1b[K\n";
     for n in notes {

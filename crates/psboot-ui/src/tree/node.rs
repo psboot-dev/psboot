@@ -20,6 +20,8 @@ pub const TREE_DEPTH: usize = 64;
 pub const FILES_MAX: usize = 1024;
 /// Bytes read in one load at most.
 pub const BYTES_MAX: u64 = 16 << 20;
+/// Warnings kept from a load and its variables at most.
+pub const WARNINGS_MAX: usize = 100;
 /// Different properties on one node at most; more would make each assignment slow.
 pub const PROPS_MAX: usize = 512;
 
@@ -230,10 +232,15 @@ fn builtin_rel(rel: &Path) -> bool {
     rel.components().next() == Some(Component::Normal(BUILTIN.as_ref()))
 }
 
+/// Whether `name` is `@default/<file>`, which names a built-in file from anywhere.
+fn names_builtin(name: &str) -> bool {
+    name.strip_prefix(BUILTIN).is_some_and(|r| r.starts_with('/'))
+}
+
 /// `name` from `base` inside the built-in files: `@default/x` from anywhere, else relative to a built-in `base`;
 /// lexically, never leaving `@default/`.
 fn builtin_below(base: &Path, name: &str) -> Result<PathBuf, String> {
-    let start = if name.starts_with("@default/") { PathBuf::new() } else { base.to_path_buf() };
+    let start = if names_builtin(name) { PathBuf::new() } else { base.to_path_buf() };
     let mut out = start;
     for c in Path::new(name).components() {
         match c {
@@ -303,6 +310,13 @@ pub fn confine(root: &Path, base: &Path, name: &str) -> Result<PathBuf, String> 
     no_links(root, &below(root, base, name)?)
 }
 
+/// `w` kept in `warnings`, unless it is there already or [`WARNINGS_MAX`] are.
+pub fn warn(warnings: &mut Vec<String>, w: String) {
+    if warnings.len() < WARNINGS_MAX && !warnings.contains(&w) {
+        warnings.push(w);
+    }
+}
+
 impl Loader {
     fn new(root: &Path) -> Loader {
         let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
@@ -310,9 +324,7 @@ impl Loader {
     }
 
     fn warn(&mut self, w: String) {
-        if self.warnings.len() < 100 {
-            self.warnings.push(w);
-        }
+        warn(&mut self.warnings, w);
     }
 
     /// Reads `rel` (relative to the root) into `node`. `quiet`: a missing file is no warning.
@@ -437,7 +449,7 @@ impl Loader {
 
     /// The file an `include` of `name` in a file in `base` reads.
     fn resolve(&self, base: &Path, name: &str) -> Result<PathBuf, String> {
-        if self.native && (name.starts_with("@default/") || builtin_rel(base)) {
+        if self.native && (names_builtin(name) || builtin_rel(base)) {
             return builtin_below(base, name);
         }
         below(&self.root, base, name)

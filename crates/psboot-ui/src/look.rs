@@ -248,6 +248,10 @@ fn button_svg(name: &str, color: u32) -> Option<String> {
     ))
 }
 
+/// A pill's font size, and how much wider than its name it is, as parts of its height.
+pub(crate) const PILL_FONT: f32 = 0.5;
+pub(crate) const PILL_PAD: f32 = 0.6;
+
 /// A button at `x`, its middle at `y`; how wide it is. Drawn only with `c`.
 pub(crate) fn button_glyph(
     c: Option<&mut Canvas>,
@@ -269,8 +273,8 @@ pub(crate) fn button_glyph(
         return size;
     }
     // Any other name, on a pill.
-    let fs = size * 0.5;
-    let w = f.width(true, fs, name) + size * 0.6;
+    let fs = size * PILL_FONT;
+    let w = f.width(true, fs, name) + size * PILL_PAD;
     if let Some(c) = c {
         c.outline(x, y - size * 0.4, w, size * 0.8, size * 0.4, (size * 0.06).max(1.5), color, 0.9);
         f.text(c, true, fs, x + size * 0.3, y + fs * 0.36, color, name);
