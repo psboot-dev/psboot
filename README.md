@@ -30,7 +30,7 @@ says so of these:
 - a UKI's `.dtbauto` is chosen by the DeviceTree psboot's kernel has, and a panel in its hardware IDs is the one
   Linux finds connected, not the firmware's EDID; psboot's own UKI's `.dtbauto` is chosen by the DeviceTree alone
 - an entry's `$name`s, which GRUB fills in and systemd-boot keeps as they are (Fedora's `$tuned_initrd`), are
-  filled in from the `grub2/grubenv` of its file system when it has one, as GRUB does
+  filled in from the `grub2/grubenv` of its file system, as GRUB does: one it does not set is empty
 
 ## Files
 
