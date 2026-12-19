@@ -390,7 +390,7 @@ fn ui_item(i: &Item) -> ui::Item {
 
 fn answer(m: FromPlugin) -> ToPlugin {
     let Some((k, picked)) = asker(&m) else {
-        return ToPlugin::Error("not from a thread psboot did not start".into());
+        return ToPlugin::Error("from a thread psboot did not start".into());
     };
     if on_screen(&m) && !picked {
         return ToPlugin::Error("only once one of its items is picked".into());

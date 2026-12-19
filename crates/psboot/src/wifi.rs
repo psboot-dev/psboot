@@ -209,12 +209,43 @@ fn unescape(s: &str) -> Vec<u8> {
     out
 }
 
-/// A network a scan found: "WPA3", "WPA2", or open (None).
+/// How a network is joined: with no passphrase, or with one.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Kind {
+    Open,
+    /// WPA without WPA2, or a network typed in, which could be any of the three.
+    Wpa,
+    Wpa2,
+    Wpa3,
+}
+
+impl Kind {
+    fn of(flags: &str) -> Option<Kind> {
+        Some(match flags {
+            f if f.contains("SAE") => Kind::Wpa3,
+            f if f.contains("PSK") && (f.contains("WPA2") || f.contains("RSN")) => Kind::Wpa2,
+            f if f.contains("PSK") => Kind::Wpa,
+            f if ["WPA", "RSN", "WEP", "OWE"].iter().any(|k| f.contains(k)) => return None,
+            _ => Kind::Open,
+        })
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Kind::Open => "Open",
+            Kind::Wpa => "WPA",
+            Kind::Wpa2 => "WPA2",
+            Kind::Wpa3 => "WPA3",
+        }
+    }
+}
+
+/// A network a scan found, or one typed in.
 #[derive(Debug, PartialEq, Clone)]
 struct Seen {
     ssid: Vec<u8>,
     signal: i32,
-    kind: Option<&'static str>,
+    kind: Kind,
     hidden: bool,
 }
 
@@ -225,15 +256,7 @@ fn seen(results: &str) -> Vec<Seen> {
         .skip(1)
         .filter_map(|l| {
             let [_, _, signal, flags, ssid] = l.splitn(5, '\t').collect::<Vec<_>>()[..] else { return None };
-            let kind = if flags.contains("SAE") {
-                Some("WPA3")
-            } else if flags.contains("PSK") {
-                Some("WPA2")
-            } else if ["WPA", "RSN", "WEP", "OWE"].iter().any(|k| flags.contains(k)) {
-                return None;
-            } else {
-                None
-            };
+            let kind = Kind::of(flags)?;
             Some(Seen { ssid: unescape(ssid), signal: signal.parse().unwrap_or(-100), kind, hidden: false })
         })
         .filter(|s| !s.ssid.is_empty() && !s.ssid.contains(&0))
@@ -355,7 +378,7 @@ impl Wifi {
         for _ in 0..5 {
             if id.is_none() || !note.is_empty() {
                 let key = match s.kind {
-                    Some(_) => {
+                    Kind::Wpa | Kind::Wpa2 | Kind::Wpa3 => {
                         let label = format!("Passphrase for {n}");
                         log!("{label}?");
                         let Some(p) = ui::secret(title, &label, &note) else { break };
@@ -370,7 +393,7 @@ impl Wifi {
                             }
                         }
                     }
-                    None => wpa::key(None).unwrap_or_default(),
+                    Kind::Open => wpa::key(None).unwrap_or_default(),
                 };
                 let i = match id.take() {
                     Some(i) => i,
@@ -400,7 +423,7 @@ impl Wifi {
                 return true;
             }
             // A wrong SAE (WPA3) password shows as a failed connection.
-            note = match (e.contains("WRONG_KEY"), e.is_empty() || s.kind.is_none()) {
+            note = match (e.contains("WRONG_KEY"), e.is_empty() || s.kind == Kind::Open) {
                 (true, _) => "Wrong passphrase",
                 (false, false) => "Could not connect: is the passphrase right?",
                 (false, true) => "Could not connect",
@@ -408,7 +431,7 @@ impl Wifi {
             .into();
             let why = e.split_whitespace().find(|w| w.starts_with("reason=")).unwrap_or("no answer");
             log!("Wi-Fi: {n}: {note} ({why})");
-            if s.kind.is_none() {
+            if s.kind == Kind::Open {
                 break;
             }
         }
@@ -420,14 +443,14 @@ impl Wifi {
     }
 }
 
-/// A network that does not show its name, typed in: WPA2 or WPA3, as the passphrase is asked for.
+/// A network that does not show its name, typed in: one with a passphrase, which is asked for.
 fn hidden(title: &str) -> Option<Seen> {
     log!("Network name?");
     let ssid = ui::ask(title, "Network name", "Of a network that does not show it")?;
     (!ssid.is_empty() && ssid.len() <= 32).then(|| Seen {
         ssid: ssid.into_bytes(),
         signal: 0,
-        kind: Some("WPA"),
+        kind: Kind::Wpa,
         hidden: true,
     })
 }
@@ -491,7 +514,7 @@ impl Plugin for Wifi {
                 .iter()
                 .map(|s| ui::Item {
                     title: name(&s.ssid),
-                    root: s.kind.unwrap_or("Open").into(),
+                    root: s.kind.label().into(),
                     look: ui::Look::system("wifi", &name(&s.ssid), ui::accent::DEVICE),
                     ..Default::default()
                 })
@@ -556,9 +579,17 @@ mod tests {
             02:00:00:00:02:00\t2412\t-40\t[WPA2-PSK+SAE-CCMP][ESS]\tHome\n\
             02:00:00:00:03:00\t2437\t-50\t[ESS]\tCafe\n\
             02:00:00:00:04:00\t2437\t-30\t[WPA2-EAP-CCMP][ESS]\tWork\n\
-            02:00:00:00:05:00\t2437\t-30\t[ESS]\t\n";
+            02:00:00:00:05:00\t2437\t-30\t[ESS]\t\n\
+            02:00:00:00:06:00\t2462\t-70\t[WPA-PSK-TKIP][ESS]\tOld\n\
+            02:00:00:00:07:00\t2462\t-80\t[WPA-PSK-CCMP+TKIP][WPA2-PSK-CCMP+TKIP][ESS]\tBoth\n";
         let s = |ssid: &str, signal, kind| Seen { ssid: ssid.into(), signal, kind, hidden: false };
-        assert_eq!(seen(r), [s("Home", -40, Some("WPA3")), s("Cafe", -50, None)]);
+        let want = [
+            s("Home", -40, Kind::Wpa3),
+            s("Cafe", -50, Kind::Open),
+            s("Old", -70, Kind::Wpa),
+            s("Both", -80, Kind::Wpa2),
+        ];
+        assert_eq!(seen(r), want);
     }
 
     #[test]
