@@ -75,14 +75,13 @@ pub fn tell(title: &str, label: &str, note: &str) {
 /// A question on the screen, or the console without one: true for Enter, a pad's button for it or a click on what
 /// says so, false for Esc.
 pub fn confirm(title: &str, label: &str, note: &str) -> bool {
-    confirm_to(title, label, note, "boot")
+    confirm_to(title, label, note, "boot", true)
 }
 
-/// [`confirm`] for a question that is not about booting: `verb` is what the hints say Enter does ("stop", "enroll").
-pub fn confirm_to(title: &str, label: &str, note: &str, verb: &str) -> bool {
+/// [`confirm`] for a question that is not about booting: `verb` is what the hints say Enter does ("stop", "enroll");
+/// `warn` draws the card as a warning.
+pub fn confirm_to(title: &str, label: &str, note: &str, verb: &str, warn: bool) -> bool {
     log!("{label}");
-    // Booting what is not to be trusted, and enrolling keys, come with a warning.
-    let warn = matches!(verb, "boot" | "enroll");
     let mut screen = OnScreen::open();
     let mut console = match screen {
         Some(_) => None,
