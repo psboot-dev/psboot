@@ -236,10 +236,13 @@ pub fn choose(menu: Menu) -> Choice {
         // A click on a BURG theme's button does its action.
         let mut button = None;
         if !acts.is_empty() {
-            touched = true;
             let click = acts.iter().any(|a| matches!(a, Act::Click));
             // Pointing picks the entry under the cursor, clicking boots it.
-            match out.hit(&cur) {
+            let hit = out.hit(&cur);
+            // A click, or the pointer on an entry, stops the countdown; a mouse that shakes or a palm on a touchpad
+            // does not.
+            touched |= click || hit.is_some();
+            match hit {
                 Some(i) if click => picked = Some(pick(i)),
                 Some(i) if i != sel || focus.is_some() => (sel, focus) = (i, None),
                 // Onto or off a native theme's part that has a look for the pointer: drawn again.
