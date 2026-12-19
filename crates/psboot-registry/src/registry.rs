@@ -1,9 +1,8 @@
 //! An OCI distribution client: anonymous bearer tokens, manifests and image indexes, blobs.
 //! Runtimes are artifacts of one zstd layer, boot files one layer per file.
 use crate::blob::BlobReader;
-use crate::reference::Reference;
 use psboot_images::oci::{self, DOCKER_LIST, Descriptor, INDEX, ImagePlatform, Platform};
-use psboot_images::registry::MANIFEST_ACCEPT;
+use psboot_images::registry::{self as api, MANIFEST_ACCEPT, Reference};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::Read;
@@ -19,6 +18,8 @@ pub(crate) const CONNECT: Duration = Duration::from_secs(20);
 pub(crate) const ANSWER: Duration = Duration::from_secs(30);
 /// The most a manifest or an index may have.
 pub(crate) const MANIFEST_MAX: u64 = 4 << 20;
+/// The most a token server's answer may have.
+const TOKEN_MAX: u64 = 1 << 20;
 /// What [`get_bytes`] and [`get_https`] read at most.
 pub(crate) const BODY_MAX: u64 = 64 << 20;
 /// The most a file of [`files`] may have.
@@ -156,10 +157,7 @@ pub(crate) struct Repo {
 impl Repo {
     fn of(r: &Reference) -> Repo {
         let endpoint =
-            crate::test_hook("PSBOOT_REGISTRY").or_else(stand_in).unwrap_or_else(|| match r.registry.as_str() {
-                "docker.io" => "https://registry-1.docker.io".into(),
-                h => format!("https://{h}"),
-            });
+            crate::test_hook("PSBOOT_REGISTRY").or_else(stand_in).unwrap_or_else(|| format!("https://{}", r.host()));
         Repo { endpoint: endpoint.trim_end_matches('/').to_string(), name: r.repository.clone() }
     }
 
@@ -168,88 +166,18 @@ impl Repo {
     }
 }
 
-/// The challenges in WWW-Authenticate values, as `Bearer realm="…",service="…",scope="…"`:
-/// scheme, then parameters with lowercase names.
-pub(crate) fn challenges(h: &str) -> Vec<(String, Vec<(String, String)>)> {
-    fn quoted(s: &str) -> (String, &str) {
-        let mut v = String::new();
-        let mut it = s.char_indices();
-        while let Some((i, c)) = it.next() {
-            match c {
-                '"' => return (v, &s[i + 1..]),
-                '\\' => v.extend(it.next().map(|n| n.1)),
-                c => v.push(c),
-            }
-        }
-        (v, "")
-    }
-    let stop = |c: char| c == ',' || c.is_whitespace();
-    let mut out: Vec<(String, Vec<(String, String)>)> = vec![];
-    let mut s = h;
-    loop {
-        s = s.trim_start_matches(stop);
-        if s.is_empty() {
-            return out;
-        }
-        let (word, rest) = s.split_at(s.find(|c| stop(c) || c == '=').unwrap_or(s.len()));
-        if word.is_empty() {
-            s = &s[1..];
-            continue;
-        }
-        match (rest.trim_start().strip_prefix('='), out.last_mut()) {
-            (Some(v), Some(c)) if !v.starts_with('=') => {
-                let v = v.trim_start();
-                let (value, rest) = match v.strip_prefix('"') {
-                    Some(q) => quoted(q),
-                    None => {
-                        let (a, b) = v.split_at(v.find(stop).unwrap_or(v.len()));
-                        (a.to_string(), b)
-                    }
-                };
-                c.1.push((word.to_ascii_lowercase(), value));
-                s = rest;
-            }
-            // token68, as in `Negotiate abc==`
-            (Some(_), Some(_)) => s = rest.trim_start_matches(|c: char| c == '=' || c.is_whitespace()),
-            _ => {
-                out.push((word.to_string(), vec![]));
-                s = rest;
-            }
-        }
-    }
-}
-
-/// The realm a challenge names, when a registry at `endpoint` may send there for a token: over https, as the
-/// registry is asked itself; over http only from a registry that is (the tests').
-fn realm_of<'a>(params: &'a [(String, String)], endpoint: &str) -> Result<&'a str, String> {
-    let realm = params.iter().find(|(n, _)| n == "realm").map(|(_, v)| v.as_str()).ok_or("no realm")?;
-    match realm.split_once("://").map(|(scheme, _)| scheme) {
-        Some("https") => Ok(realm),
-        Some("http") if endpoint.starts_with("http://") => Ok(realm),
-        Some("http") => Err(format!("the realm {realm} is not https")),
-        _ => Err("no realm".into()),
-    }
-}
-
-/// An anonymous token from the challenge's realm.
+/// An anonymous token from the realm of a challenge's parameters.
 fn token(params: &[(String, String)], repo: &Repo) -> Result<String, String> {
-    let p = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-    let realm = realm_of(params, &repo.endpoint)?;
-    let scope = p("scope").map_or_else(|| format!("repository:{}:pull", repo.name), str::to_string);
-    let mut req = agent().get(realm).query("scope", &scope);
-    if let Some(s) = p("service") {
-        req = req.query("service", s);
-    }
-    let body = req
+    let url = api::token_url(params, &repo.endpoint, &repo.name)?;
+    let body = agent()
+        .get(&url)
         .config()
-        .https_only(realm.starts_with("https://"))
+        .https_only(url.starts_with("https://"))
         .build()
         .call()
-        .and_then(|mut r| r.body_mut().with_config().limit(1 << 20).read_to_string())
-        .map_err(|e| format!("{realm}: {e}"))?;
-    let v: Value = serde_json::from_str(&body).map_err(|e| format!("{realm}: {e}"))?;
-    let t = v["token"].as_str().or(v["access_token"].as_str()).filter(|t| !t.is_empty());
-    t.map(|t| format!("Bearer {t}")).ok_or_else(|| format!("{realm}: no token"))
+        .and_then(|mut r| r.body_mut().with_config().limit(TOKEN_MAX).read_to_string())
+        .map_err(|e| format!("{url}: {e}"))?;
+    api::token(&body).map(|t| format!("Bearer {t}")).map_err(|e| format!("{url}: {e}"))
 }
 
 /// Bearer tokens by endpoint and repository.
@@ -273,9 +201,7 @@ pub(crate) fn get(repo: &Repo, url: &str, headers: &[(&str, &str)]) -> Result<Re
             200..=299 => return Ok(r),
             401 if !fresh => {
                 let values = r.headers().get_all("www-authenticate");
-                let mut all = values.iter().filter_map(|v| v.to_str().ok()).flat_map(challenges);
-                let (_, params) = all
-                    .find(|c| c.0.eq_ignore_ascii_case("bearer"))
+                let params = (values.iter().filter_map(|v| v.to_str().ok()).find_map(api::bearer))
                     .ok_or_else(|| format!("{url}: HTTP 401 without a Bearer challenge"))?;
                 let t = token(&params, repo).map_err(|e| format!("{url}: token: {e}"))?;
                 TOKENS.lock().unwrap().insert(key.clone(), t);
@@ -467,45 +393,6 @@ pub fn size(image: &str) -> Result<u64, String> {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn www_authenticate() {
-        let c =
-            challenges(r#"Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:o/x:pull,push""#);
-        let p = |k: &str, v: &str| (k.to_string(), v.to_string());
-        assert_eq!(
-            c,
-            vec![(
-                "Bearer".into(),
-                vec![
-                    p("realm", "https://ghcr.io/token"),
-                    p("service", "ghcr.io"),
-                    p("scope", "repository:o/x:pull,push")
-                ]
-            )]
-        );
-        let c = challenges(r#"Basic realm="a \"b\"", Bearer Realm=https://r/t , error=insufficient_scope"#);
-        assert_eq!(c.len(), 2);
-        assert_eq!(c[0].1, vec![p("realm", "a \"b\"")]);
-        assert_eq!(c[1], ("Bearer".into(), vec![p("realm", "https://r/t"), p("error", "insufficient_scope")]));
-        let c = challenges("Negotiate abc==, Bearer realm=\"x\"");
-        assert_eq!(c.last().unwrap(), &("Bearer".into(), vec![p("realm", "x")]));
-        assert!(challenges("").is_empty() && challenges(" , =").is_empty());
-    }
-
-    #[test]
-    fn a_token_from_an_https_realm_only() {
-        let p = |realm: &str| vec![("realm".to_string(), realm.to_string())];
-        assert_eq!(realm_of(&p("https://ghcr.io/token"), "https://ghcr.io"), Ok("https://ghcr.io/token"));
-        let e = realm_of(&p("http://ghcr.io/token"), "https://ghcr.io").unwrap_err();
-        assert_eq!(e, "the realm http://ghcr.io/token is not https");
-        // The tests' registry, itself over http.
-        assert!(realm_of(&p("http://127.0.0.1:5000/token"), "http://127.0.0.1:5000").is_ok());
-        for bad in ["ghcr.io/token", "ftp://x/token", ""] {
-            assert_eq!(realm_of(&p(bad), "http://127.0.0.1:5000"), Err("no realm".into()), "{bad}");
-        }
-        assert_eq!(realm_of(&[], "https://ghcr.io"), Err("no realm".into()));
-    }
 
     #[test]
     fn https_only() {
