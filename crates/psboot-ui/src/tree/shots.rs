@@ -754,6 +754,28 @@ fn dialogs_in_the_test_theme() {
     assert!(show(&mut cache, "Fedora Linux 43", "", entry, None, &[]).is_none());
 }
 
+/// A dialog that comes up during the countdown, which stops then, does not show it.
+#[test]
+fn a_dialog_comes_up_over_no_countdown() {
+    use super::screen::{Shown, dialog};
+    let t = theme();
+    let b = t.own.as_ref().unwrap();
+    let mut f = Fonts::new();
+    let mut shown = |left: Option<f32>| {
+        let (mut c, mut cache) = (Canvas::new(1920, 1080), Cache::default());
+        let l = draw(&mut c, &mut cache, &t, 1, left);
+        let area = l.countdown.as_ref().map(|cd| cd.area);
+        let ask = Shown::Message { answer: true };
+        dialog(&mut c, &mut f, &mut cache, &t, b, "psboot", "Boot?", "", ask, None, &bind::confirm("boot")).unwrap();
+        (c, area)
+    };
+    let (counting, area) = shown(Some(0.6));
+    let (still, _) = shown(None);
+    let a = area.expect("a countdown");
+    let part = |c: &Canvas| cells_px(c, Rect { x: a.x as f32, y: a.y as f32, w: a.w as f32, h: a.h as f32 });
+    assert!(part(&counting) == part(&still));
+}
+
 /// A submenu pops up by the picked item; Tab's anchors take the focus to the theme's buttons, whose actions Enter
 /// does.
 #[test]
