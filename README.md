@@ -441,7 +441,8 @@ gets where it names no such key), `release`, `native`, and `esp`, files of the E
 after the archive (a Mac's `vendorfw/firmware.cpio`). A platform pushes them as an OCI artifact, a layer a file by its
 `org.opencontainers.image.title`; `psboot-install kernel [ROOT]` puts that in a root's /var, and an install puts it in
 the new root's when the image needs it and the installer's config names it with `kernel=` (a platform's own installer:
-`Platform::kernel_bundle`).
+`Platform::kernel_bundle`). With its `native` symbols beside it (`native=`), an install without the network knows an
+image's kernel the machine runs; without them, such an install stops before it writes anything.
 
 ## Without UEFI, in a browser
 

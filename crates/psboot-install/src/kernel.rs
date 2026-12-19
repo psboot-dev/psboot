@@ -1,6 +1,6 @@
 //! A kernel bundle (psboot's README, "Another kernel") in a root's /var: `psboot-install kernel`, which the OS's
 //! timer runs on the bundle's kernel, and an install of an image whose kernel is not one the machine runs.
-use crate::platform::platform;
+use crate::platform::{Bundle, platform};
 use crate::root::image_root;
 use crate::runtime;
 use crate::{Res, log};
@@ -40,23 +40,40 @@ pub fn command(root: Option<&str>, default: Option<&str>) -> Res {
 /// After an install, `tree` the method's installed tree, its root on the runtime's [`runtime::TARGET`]: the
 /// platform's bundle in the root's /var when the image's kernel is not one the machine runs.
 pub fn for_install(tree: &Path) -> Res {
-    let Some(image) = image(None, platform().kernel_bundle().as_deref()) else { return Ok(()) };
-    // An image whose kernel says nothing of itself is booted as it is: no bundle is asked for.
-    let configs = configs(&image_root(tree)?, None);
-    if !configs.iter().any(|c| c.is_file()) {
-        return Ok(());
-    }
-    let symbols = psboot_registry::files(&image, &["native"])?;
-    let symbols = words(&symbols.first().map(|(_, d)| String::from_utf8_lossy(d).into_owned()).unwrap_or_default());
-    if symbols.is_empty() {
-        return Err(format!("{image} has no native"));
-    }
-    if native(&configs, &symbols) != Some(false) {
-        return Ok(());
-    }
+    let Some(image) = needed(tree, platform().kernel_bundle(), registry_native)? else { return Ok(()) };
     let target = Path::new(runtime::DIR).join(runtime::TARGET.trim_start_matches('/'));
     log(&format!("the image's kernel is not one this machine runs: the kernel bundle {image}"));
     fetch(&image, &root_var(&target)?).map(drop).map_err(|e| format!("the kernel bundle, which the image needs: {e}"))
+}
+
+/// The bundle the image in `tree` needs, if any. The symbols are the platform's when it gives them for the artifact
+/// [`image`] names, else `read`'s from the artifact.
+fn needed(tree: &Path, platform: Option<Bundle>, read: impl FnOnce(&str) -> Res<String>) -> Res<Option<String>> {
+    let Some(image) = image(None, platform.as_ref().map(|b| b.image.as_str())) else { return Ok(None) };
+    // An image whose kernel says nothing of itself is booted as it is: no bundle is asked for.
+    let configs = configs(&image_root(tree)?, None);
+    if !configs.iter().any(|c| c.is_file()) {
+        return Ok(None);
+    }
+    let symbols = match given(platform, &image) {
+        Some(s) => s,
+        None => words(&read(&image)?),
+    };
+    if symbols.is_empty() {
+        return Err(format!("{image} has no native"));
+    }
+    Ok((native(&configs, &symbols) == Some(false)).then_some(image))
+}
+
+/// The symbols `platform` gives for the artifact `image`, if any.
+pub(crate) fn given(platform: Option<Bundle>, image: &str) -> Option<Vec<String>> {
+    platform.filter(|b| b.image == image).and_then(|b| b.native).map(|n| words(&n)).filter(|s| !s.is_empty())
+}
+
+/// The artifact's `native` file.
+fn registry_native(image: &str) -> Res<String> {
+    let files = psboot_registry::files(image, &["native"])?;
+    Ok(files.first().map(|(_, d)| String::from_utf8_lossy(d).into_owned()).unwrap_or_default())
 }
 
 /// image's files into var's bundle, unless it has them already: written beside it, then swapped in whole. Whether
@@ -130,6 +147,25 @@ mod tests {
         fs::create_dir_all(t.join(DIR)).unwrap();
         fs::write(t.join(DIR).join(IMAGE), "ghcr.io/a/kept:latest\n").unwrap();
         assert_eq!(image(Some(&t), Some("ghcr.io/a/b:latest")).as_deref(), Some("ghcr.io/a/kept:latest"));
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn the_platforms_symbols_need_no_registry() {
+        let t = std::env::temp_dir().join(format!("psboot-install-kernel-needed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        fs::create_dir_all(t.join("usr/lib/modules/6.1/")).unwrap();
+        fs::write(t.join("usr/lib/modules/6.1/config"), "CONFIG_X86_PS5=y\n").unwrap();
+        let bundle = |native: Option<&str>| {
+            Some(Bundle { image: "ghcr.io/a/platform:latest".into(), native: native.map(String::from) })
+        };
+        let offline = |i: &str| -> Res<String> { panic!("{i}: the registry read") };
+        assert_eq!(needed(&t, bundle(Some("CONFIG_X86_PS5")), offline), Ok(None));
+        let wanted = Ok(Some("ghcr.io/a/platform:latest".to_string()));
+        assert_eq!(needed(&t, bundle(Some("CONFIG_DRM_ASAHI")), offline), wanted);
+        // Without them, the artifact's.
+        assert_eq!(needed(&t, bundle(None), |_| Ok("CONFIG_X86_PS5\n".into())), Ok(None));
+        assert_eq!(needed(&t, bundle(Some(" ")), |_| Err("offline".into())), Err("offline".into()));
         fs::remove_dir_all(&t).unwrap();
     }
 

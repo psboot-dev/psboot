@@ -52,7 +52,7 @@ Options:
   --check              update: say what would change, and write nothing
   --config FILE        the platform's config (default /etc/psboot/install.conf): list=, its catalog list;
                        update=, the https:// URL of psboot's boot files for update; kernel=, the kernel
-                       bundle an image whose kernel the machine does not run gets
+                       bundle an image whose kernel the machine does not run gets; native=, its symbols
   -h, --help           show this";
 
 /// sysexits.h's EX_USAGE. Not 2, which `auto` exits with when there is no network.

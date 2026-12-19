@@ -17,6 +17,9 @@ pub const UPDATE: &str = "update";
 /// The kernel bundle it may name, an artifact's reference: an image whose kernel is not one the machine runs gets it
 /// in its /var, for psboot to boot (psboot-install's kernel module).
 pub const KERNEL: &str = "kernel";
+/// With it, the symbols of the bundle's `native` file: an install then knows an image's kernel as one the machine
+/// runs without the network.
+pub const NATIVE: &str = "native";
 
 /// What a line of an installer's log says to a screen that shows how far it is rather than its lines (psboot's
 /// menu). After the program's name and `: `, `step: TEXT` is what it does now, and `progress: N% DETAIL` how much of
