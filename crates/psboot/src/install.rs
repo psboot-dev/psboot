@@ -655,11 +655,11 @@ fn after_image(
     runtime: Option<&str>,
     net: Option<&str>,
 ) -> Option<Outcome> {
-    // Its only store is no target.
-    let shown: Vec<Shown> = targets(found, i)
-        .into_iter()
-        .filter(|t| !(image.stored.len() == 1 && image.stored[0] == t.target.drive))
-        .collect();
+    // Its only store is no drive to erase; its free space is as good as any.
+    let mut shown: Vec<Shown> = targets(found, i);
+    for t in shown.iter_mut().filter(|t| t.room.is_none() && image.stored == [t.target.drive.as_str()]) {
+        t.out = Some(format!("{} is stored on it, and nowhere else", image.name));
+    }
     let (usable, out): (Vec<&Shown>, Vec<&Shown>) = shown.iter().partition(|t| t.out.is_none());
     if usable.is_empty() {
         let why: Vec<String> =
