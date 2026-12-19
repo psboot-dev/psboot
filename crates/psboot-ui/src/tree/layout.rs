@@ -6,11 +6,15 @@ use super::node::{Node, TREE_DEPTH};
 use super::pf2;
 use super::source::{self, Source};
 use super::value::{Axis, Bitmap, Dialect, Kind, Mode, Sheet, int, pick};
+use crate::look;
 use std::path::Path;
 
 /// Nodes below this depth are not laid out. A menu puts a template's subtree inside the screen's, so a laid
 /// tree may be twice as deep as a parsed one.
 const DEPTH_MAX: usize = 2 * TREE_DEPTH + 8;
+
+/// The side of a picture source with no size of its own.
+const SOURCE_SIDE: i32 = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
@@ -220,14 +224,14 @@ fn native_text(env: &Env, node: &Node, width: Option<i32>) -> (i32, i32) {
 }
 
 /// The natural size of a native picture source: a square of its `height` or `width` when it has one, else of
-/// 64 pixels; a pad's button that is no shape is its name on a pill that high.
+/// [`SOURCE_SIDE`] pixels; a pad's button that is no shape is its name on a pill that high.
 fn source_size(env: &Env, node: &Node, src: Source) -> (i32, i32) {
     let side = ["height", "width"].iter().find_map(|k| get_size(env, node, k, 0, Axis::H).filter(|&v| v > 0));
-    let side = side.unwrap_or(64);
+    let side = side.unwrap_or(SOURCE_SIDE);
     match src {
-        Source::Pad(name) if crate::look::shape(name).is_none() => {
-            let text = (env.text_size)(name, &format!("Inter 600 {}", side as f32 * 0.5)).0 as f32;
-            ((text + side as f32 * 0.6).ceil() as i32, side)
+        Source::Pad(name) if look::shape(name).is_none() => {
+            let text = (env.text_size)(name, &format!("Inter 600 {}", side as f32 * look::PILL_FONT)).0 as f32;
+            ((text + side as f32 * look::PILL_PAD).ceil() as i32, side)
         }
         _ => (side, side),
     }
@@ -574,6 +578,9 @@ fn place_children(node: &mut Node, env: &Env, depth: usize) {
     }
 }
 
+/// A clip that cuts nothing: a grid's cells are clipped after they are scaled.
+const UNCLIPPED: Rect = Rect { x: -(1 << 28), y: -(1 << 28), w: 1 << 29, h: 1 << 29 };
+
 /// Cells a grid places at most, shrink steps it tries at most, rows it shows at most.
 pub const GRID_CELLS: usize = 512;
 pub const SHRINK_STEPS: usize = 8;
@@ -664,7 +671,6 @@ fn place_grid(node: &mut Node, env: &Env, depth: usize) {
     node.scroll = first as i32;
     let (pitch, cw, ch) = ((g.cell.0 + g.space) as f32 * k, g.cell.0 as f32 * k, g.cell.1 as f32 * k);
     let y0 = inner.y as f32 + (rh - many as f32 * ch) * g.place;
-    let far = Rect { x: -(1 << 28), y: -(1 << 28), w: 1 << 29, h: 1 << 29 };
     let mut at = 0;
     for i in 0..node.children.len() {
         let c = &mut node.children[i];
@@ -682,7 +688,7 @@ fn place_grid(node: &mut Node, env: &Env, depth: usize) {
         let x = (x0 + col as f32 * pitch + (pitch - cw) / 2.0).round() as i32;
         let y = (y0 + (r - first) as f32 * ch).round() as i32;
         (c.laid.w, c.laid.h, c.laid.fixed_w, c.laid.fixed_h) = (g.cell.0, g.cell.1, true, true);
-        place(c, env, x, y, shown, far, depth + 1);
+        place(c, env, x, y, shown, UNCLIPPED, depth + 1);
         if k < 1.0 {
             scaled(c, x, y, k);
         }

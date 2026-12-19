@@ -91,7 +91,7 @@ impl Now<'_> {
             "picked.root" => picked.map(|it| it.root.clone()).unwrap_or_default(),
             "countdown.seconds" => self.seconds.filter(|_| self.counting).map(|n| n.to_string()).unwrap_or_default(),
             "countdown.text" => match self.seconds.filter(|_| self.counting) {
-                Some(n) => format!("Booting the highlighted entry in {n} s."),
+                Some(n) => crate::out::countdown_text(n),
                 None => String::new(),
             },
             _ => bar_text(name, self.bar),
@@ -142,12 +142,16 @@ fn set_text(n: &mut Node, t: &str) {
     n.set("text", t);
 }
 
-/// Says `what` of theme `theme` once a process; at most 32 such lines.
+/// Lines [`tell`] says in a process at most, and the characters of one.
+const TOLD_MAX: usize = 32;
+const TOLD_LINE_MAX: usize = 240;
+
+/// Says `what` of theme `theme` once a process, at most [`TOLD_MAX`] such lines.
 pub(crate) fn tell(theme: &str, what: String) {
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    let line: String = format!("theme {theme}: {what}").chars().take(240).collect();
-    if said.len() < 32 && !said.contains(&line) {
+    let line: String = format!("theme {theme}: {what}").chars().take(TOLD_LINE_MAX).collect();
+    if said.len() < TOLD_MAX && !said.contains(&line) {
         log!("{line}");
         said.push(line);
     }

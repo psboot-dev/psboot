@@ -284,7 +284,7 @@ pub(crate) fn screen(
     if let Some((s, _)) = left.filter(|_| !own)
         && let Some(y) = rows.take(notes.len())
     {
-        let s = format!("Booting the highlighted entry in {s} s.");
+        let s = crate::out::countdown_text(s);
         c.text(w.saturating_sub(1 + s.len()) as i32, y as i32, &s, ink, all);
     }
     Some((c, titled))

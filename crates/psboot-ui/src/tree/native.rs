@@ -1,6 +1,6 @@
 //! psboot's native dialect of the theme tree: the built-in files under `@default/`, and the variables that
 //! `vars` nodes and `theme.toml` define and `${name}` uses in the tree's values.
-use super::node::{self, BUILTIN, Node};
+use super::node::{self, BUILTIN, Node, warn};
 use std::path::{Path, PathBuf};
 
 /// The built-in files, readable as `@default/<name>`.
@@ -12,7 +12,7 @@ pub const ENTRY: &str = "theme.ui";
 /// The most variables, the longest value a variable or a `${}` gives, the longest variable name.
 pub const VARS_MAX: usize = 256;
 pub const VALUE_MAX: usize = 4096;
-pub const NAME_MAX: usize = 64;
+pub const VAR_NAME_MAX: usize = 64;
 
 /// The text of built-in file `name`.
 pub fn builtin(name: &str) -> Option<&'static str> {
@@ -21,7 +21,7 @@ pub fn builtin(name: &str) -> Option<&'static str> {
 
 /// Whether `name` can name a variable: letters, digits and `_`, not too long.
 pub fn var_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= NAME_MAX && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    !name.is_empty() && name.len() <= VAR_NAME_MAX && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// A native theme's tree: the built-in files, then `tree` (relative to `themes_root`) when given, then the
@@ -33,12 +33,6 @@ pub fn load(themes_root: &Path, tree: Option<&Path>, overrides: &[(String, Strin
     let (mut root, mut warnings) = node::load_in(themes_root, &files, true);
     resolve(&mut root, overrides, &mut warnings);
     (root, warnings)
-}
-
-fn warn(warnings: &mut Vec<String>, w: String) {
-    if warnings.len() < 100 && !warnings.contains(&w) {
-        warnings.push(w);
-    }
 }
 
 /// Resolves the root's `vars` with `overrides` in place, then replaces `${name}` in every other value of the
@@ -95,7 +89,7 @@ fn subst_all(n: &mut Node, vars: &[(String, String)], warnings: &mut Vec<String>
 }
 
 fn cut(s: &str) -> String {
-    s.chars().take(NAME_MAX).collect()
+    s.chars().take(VAR_NAME_MAX).collect()
 }
 
 /// `value` with each `${name}` replaced by its variable's value: by nothing, with a warning, when it is not
