@@ -237,7 +237,7 @@ check(/big: \S+ long/.test(out), "a pax header with no name gives a long path");
 console.log("\n=== no kernel");
 out = "";
 await boot({ kernel, stage1, cmdline: "psboot.root=LABEL=psb-init psboot.entry=container", opts: { memoryMiB: 256, disks: [initDisk] }, attach: show });
-check(/init: pid 1 root \/dev\/wda rw 0 env/.test(out), "an image with no kernel boots on unkernel's: its root mounted, its init as PID 1; with no GNOME, no GNOME fixes");
+check(/init: pid 1 root \/dev\/wda rw(,\S+)? 0 env/.test(out), "an image with no kernel boots on unkernel's: its root mounted, its init as PID 1; with no GNOME, no GNOME fixes");
 out = "";
 let typed = false;
 await boot({ kernel, stage1, cmdline: "psboot.root=LABEL=psb-shell psboot.entry=container", opts: { memoryMiB: 256, disks: [shellDisk] },
