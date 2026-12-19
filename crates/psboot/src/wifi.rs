@@ -23,8 +23,9 @@ const EVENT_MAX: usize = 4096;
 const ASK_WAIT: Duration = Duration::from_secs(3);
 const CONNECT_WAIT: Duration = Duration::from_secs(20);
 const SCAN_WAIT: Duration = Duration::from_secs(10);
-/// For a wireless interface, after the disks are scanned (its driver may be in a plugin), then its control socket.
+/// For a wireless interface, after the disks are scanned: its driver may be in a plugin.
 const LINK_WAIT: Duration = Duration::from_secs(3);
+/// For wpa_supplicant's control socket, once it started.
 const SOCKET_WAIT: Duration = Duration::from_secs(5);
 
 /// A network: its SSID, and a passphrase or a 64-digit hex key (none: open).
