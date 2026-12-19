@@ -2,6 +2,7 @@
 //! from. The installer (psboot-install update) looks first and says what would change; once that is agreed to, it
 //! downloads and checks the files, then writes them. The psboot that runs is in memory: nothing of it stops.
 use super::{Doing, Installer, Outcome, Screens, line, size, watched};
+use psboot_images::installer::Updated;
 
 /// What the installer's check found: the files that differ (`new` or `changed`, their bytes when the host says, their
 /// path), the bytes to download, and the version of the psboot on the ESP.
@@ -12,32 +13,25 @@ pub(crate) struct Found {
     pub now: Option<String>,
 }
 
-/// psboot-install update's lines in its log: `now VERSION PATH`, `new BYTES PATH`, `changed BYTES PATH`, `download
-/// BYTES`; the others are the log's.
+/// psboot-install update's [`Updated`] lines in its log; the others are the log's.
 pub(crate) fn found(lines: &[String]) -> Found {
     let mut f = Found::default();
     for l in lines {
-        let mut w = l.splitn(3, ' ');
-        match (w.next(), w.next(), w.next()) {
-            (Some(c @ ("new" | "changed")), Some(n), Some(path)) => {
-                f.files.push((c.into(), n.parse().ok(), path.into()))
-            }
-            (Some("download"), Some(n), None) => f.download = n.parse().unwrap_or(0),
-            (Some("now"), Some(v), Some(_)) if f.now.is_none() => f.now = Some(v.into()),
+        match Updated::of(l) {
+            Some(Updated::Differs(c, n, path)) => f.files.push((c.into(), n, path.into())),
+            Some(Updated::Download(n)) => f.download = n,
+            Some(Updated::Now(v, _)) if f.now.is_none() => f.now = Some(v.into()),
             _ => {}
         }
     }
     f
 }
 
-/// The versions psboot-install update says it replaced: (old, new) of the first, from `version OLD NEW PATH`.
+/// The versions psboot-install update says it replaced: (old, new) of the first.
 pub(crate) fn versions(lines: &[String]) -> Option<(String, String)> {
-    lines.iter().find_map(|l| {
-        let mut w = l.splitn(4, ' ');
-        match (w.next(), w.next(), w.next(), w.next()) {
-            (Some("version"), Some(old), Some(new), Some(_)) => Some((old.into(), new.into())),
-            _ => None,
-        }
+    lines.iter().find_map(|l| match Updated::of(l) {
+        Some(Updated::Version(old, new, _)) => Some((old.into(), new.into())),
+        _ => None,
     })
 }
 

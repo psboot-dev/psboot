@@ -1108,13 +1108,15 @@ fn the_menus_items_of_an_installer() {
 
 #[test]
 fn psboot_updated_from_the_menu() {
-    let check = "echo psboot-install: network on eth0; echo now 0.1.0+old EFI/BOOT/BOOTAA64.EFI; \
-                 echo changed 41000000 EFI/BOOT/BOOTAA64.EFI; echo new ? m1n1/boot.bin; echo download 41000000";
+    let check = "echo psboot-install: network on eth0; \
+                 echo psboot-install: update: now 0.1.0+old EFI/BOOT/BOOTAA64.EFI; \
+                 echo psboot-install: update: changed 41000000 EFI/BOOT/BOOTAA64.EFI; \
+                 echo psboot-install: update: new ? m1n1/boot.bin; echo psboot-install: update: download 41000000";
     let i = StandIn {
         updates_from: Some("asahi.psboot.dev"),
         check: check.into(),
         script: "echo psboot-install: replaced EFI/BOOT/BOOTAA64.EFI; \
-                 echo version 0.1.0+old 0.1.0+new EFI/BOOT/BOOTAA64.EFI"
+                 echo psboot-install: update: version 0.1.0+old 0.1.0+new EFI/BOOT/BOOTAA64.EFI"
             .into(),
         ..Default::default()
     };
@@ -1131,7 +1133,8 @@ fn psboot_updated_from_the_menu() {
         [("/dev/nvme0n1p4".into(), true, None), ("/dev/nvme0n1p4".into(), false, None)]
     );
     k.saw(&[
-        "watch Looking for an update from asahi.psboot.dev: new ? m1n1/boot.bin / download 41000000",
+        "watch Looking for an update from asahi.psboot.dev: psboot-install: update: new ? m1n1/boot.bin / \
+         psboot-install: update: download 41000000",
         "Update psboot? [0]: Back | ; Update psboot from asahi.psboot.dev | Changed: EFI/BOOT/BOOTAA64.EFI. New: \
          m1n1/boot.bin. 41 MB or more to download. Written on /dev/nvme0n1p4; nothing else on it changes. This is \
          psboot 0.1.0+old, the one on /dev/nvme0n1p4.",
@@ -1142,8 +1145,11 @@ fn psboot_updated_from_the_menu() {
     let mut k = Keys::new(&[Some(1), Some(1)]);
     assert_eq!(update::flow(&mut k, &i, esp, None, "0.1.0+old"), Outcome::Nothing);
     // Up to date; a failed check; no partition known.
-    let same =
-        StandIn { updates_from: Some("h"), check: "echo now 0.1.0 EFI/BOOT/BOOTAA64.EFI".into(), ..Default::default() };
+    let same = StandIn {
+        updates_from: Some("h"),
+        check: "echo x: update: now 0.1.0 EFI/BOOT/BOOTAA64.EFI".into(),
+        ..Default::default()
+    };
     let mut k = Keys::default();
     assert_eq!(update::flow(&mut k, &same, esp, None, "0.1.0"), Outcome::Nothing);
     k.saw(&[
@@ -1181,16 +1187,24 @@ fn psboot_updated_from_the_menu() {
 
 #[test]
 fn what_the_update_says() {
-    let lines: Vec<String> =
-        ["psboot-install: x", "now 1 a", "now 2 b", "changed 5 EFI/a b", "new ? c", "download 5", "same x"]
-            .iter()
-            .map(|l| l.to_string())
-            .collect();
+    let lines: Vec<String> = [
+        "x: a",
+        "x: update: now 1 a",
+        "x: update: now 2 b",
+        "x: update: changed 5 EFI/a b",
+        "x: update: new ? c",
+        "x: update: download 5",
+        "now 3 c",
+        "x: update: same x",
+    ]
+    .iter()
+    .map(|l| l.to_string())
+    .collect();
     let f = update::found(&lines);
     assert_eq!(f.now.as_deref(), Some("1"));
     assert_eq!(f.files, [("changed".into(), Some(5), "EFI/a b".into()), ("new".into(), None, "c".into())]);
     assert_eq!(f.download, 5);
-    assert_eq!(update::versions(&["version - 2 x".to_string()]), Some(("-".into(), "2".into())));
+    assert_eq!(update::versions(&["x: update: version - 2 x".to_string()]), Some(("-".into(), "2".into())));
     assert_eq!(update::versions(&lines), None);
 }
 
