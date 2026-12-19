@@ -25,8 +25,7 @@ pub fn settled(quiet: Duration) -> bool {
     LOADING.load(Ordering::Relaxed) == 0 && at.is_none_or(|t| t.elapsed() >= quiet)
 }
 
-/// Loads the drivers of the devices there are, then keeps loading them
-/// for new ones. Nothing without modules.alias.
+/// Loads the drivers of the devices there are, then keeps loading them for new ones. Nothing without modules.alias.
 pub fn autoload() {
     let rel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
     if !Path::new("/lib/modules").join(rel.trim()).join("modules.alias").exists() {

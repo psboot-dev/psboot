@@ -11,7 +11,7 @@ pub const DIR: &str = "lib/psboot/kernel";
 /// kernel configuration symbols of a kernel the machine runs, by which an image's own counts as one.
 pub const FILES: [&str; 5] = ["vmlinuz", "bundle.img", "cmdline", "release", "native"];
 /// Beside them, when the machine has any: files on the ESP psboot was started from to unpack after the archive,
-/// one path a line (a Mac's vendorfw/firmware.cpio).
+/// one path a line (firmware the machine's vendor put there).
 pub const ESP: &str = "esp";
 
 /// The words of a file of kernel arguments or symbols, without its comments.
@@ -29,7 +29,7 @@ pub fn configs(tree: &Path, release: Option<&str>) -> Vec<PathBuf> {
     }
 }
 
-/// Whether one of `configs` sets one of `symbols` (`CONFIG_X86_PS5`), built in or as a module: the kernel is one the
+/// Whether one of `configs` sets one of `symbols` (`CONFIG_<name>`), built in or as a module: the kernel is one the
 /// machine runs. None when none can be read.
 pub fn native(configs: &[PathBuf], symbols: &[String]) -> Option<bool> {
     let set =

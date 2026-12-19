@@ -1,6 +1,5 @@
-//! Firmware from an OS on a disk: the kernel looks in its firmware
-//! directory for what the initramfs lacks, so plugins need not carry it.
-//! Not locked down (Secure Boot): nothing unsigned on a disk is loaded then.
+//! Firmware from an OS on a disk: the kernel looks in its firmware directory for what the initramfs lacks, so plugins
+//! need not carry it. Not locked down (Secure Boot): nothing unsigned on a disk is loaded then.
 use crate::disk::{peek_as, umount};
 use crate::{log, text};
 use psboot_blk::probe::probe;
@@ -14,9 +13,8 @@ const AT: &CStr = c"/run/psboot-firmware";
 
 const PATH: &str = "/sys/module/firmware_class/parameters/path";
 
-/// Mounts the first file system with a firmware directory, of `first`
-/// then of the others, and points the kernel at it; true when one has,
-/// now or before. Locked down none does.
+/// Mounts the first file system with a firmware directory, of `first` then of the others, and points the kernel at it;
+/// true when one has, now or before. Locked down none does.
 pub fn from(first: &[PathBuf]) -> bool {
     if crate::kexec::locked_down() {
         static SAID: Once = Once::new();
