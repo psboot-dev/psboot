@@ -307,7 +307,7 @@ impl Installer for Free {
         spawn(&args)
     }
 
-    /// `auto`, `store` and `remove` stop at their next safe point.
+    /// `auto`, `store` and `update` stop at their next safe point.
     fn cancel(&self) {
         let _ = fs::write(CANCEL, "");
     }

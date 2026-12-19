@@ -248,8 +248,9 @@ pub(crate) fn net() -> Option<String> {
 #[derive(Default)]
 pub(crate) struct Found {
     pub drives: Vec<Drive>,
-    /// The drives psboot was started from, and the device on them it was.
+    /// The drive psboot was loaded from and the drive of psboot's directory: no erasing install goes there.
     pub running: Vec<String>,
+    /// The device psboot's directory is on.
     pub home: Vec<String>,
     pub layouts: Vec<Layout>,
     /// The catalog: None without a network, else what came.
@@ -542,8 +543,8 @@ pub(crate) trait Screens {
     /// Shown until the next screen.
     fn busy(&mut self, text: &str);
     /// What it does and how far ([`Log::now`]) until it ends, Cancel in its place whatever the log; `stop` is what
-    /// Cancel does.
-    fn watch(&mut self, head: &str, stop: &str, log: &Log) -> Watch;
+    /// Cancel does, None where it cannot be stopped.
+    fn watch(&mut self, head: &str, stop: Option<&str>, log: &Log) -> Watch;
     /// Whether to stop the install or the store.
     fn confirm(&mut self, label: &str, note: &str) -> bool;
 }
@@ -984,16 +985,18 @@ pub(crate) fn watched(
     log.now.lock().unwrap().step = doing.first().into();
     let ok = follow(child, log.clone(), noun);
     let note = match doing {
-        Doing::Install | Doing::Remove => "It stops after the step it is in.",
-        Doing::Store => "It stops before it reads on; what it saved so far is not offered.",
-        Doing::Repair => "It writes at once: it is done before it can be stopped.",
-        Doing::Check => "It stops before it reads on.",
-        Doing::Update => "It stops before it writes; once it writes, it writes every file.",
+        Doing::Install => Some("It stops after the step it is in."),
+        Doing::Store => Some("It stops before it reads on; what it saved so far is not offered."),
+        Doing::Remove => None,
+        Doing::Repair => Some("It writes at once: it is done before it can be stopped."),
+        Doing::Check => Some("It stops before it reads on."),
+        Doing::Update => Some("It stops before it writes; once it writes, it writes every file."),
     };
+    let stop = note.map(|_| format!("Stop the {noun}"));
     loop {
-        match s.watch(head, &format!("Stop the {noun}"), &log) {
+        match s.watch(head, stop.as_deref(), &log) {
             Watch::Ended => break,
-            Watch::Cancel if s.confirm(&format!("Stop the {noun}?"), note) => i.cancel(),
+            Watch::Cancel if note.is_some_and(|n| s.confirm(&format!("Stop the {noun}?"), n)) => i.cancel(),
             Watch::Cancel => {}
             Watch::Log => s.show(&format!("{head}: the log so far"), &log.lines.lock().unwrap().join("\n")),
         }
@@ -1069,15 +1072,24 @@ fn follow(mut child: Child, log: Arc<Log>, noun: &'static str) -> Arc<Mutex<Opti
 /// The drives, their image stores and, with a network and `catalog`, the catalog.
 pub(crate) fn found(catalog: bool) -> Found {
     let drives = psboot_blk::drives::list();
-    let running = drives.iter().filter(|d| home::started_from(&d.name)).map(|d| d.name.clone()).collect();
-    let nodes = |d: &Drive| {
-        let parts: Vec<String> = d.parts.iter().map(|p| part_node(&d.name, p.n)).collect();
-        std::iter::once(format!("/dev/{}", d.name)).chain(parts)
-    };
+    let esp = update::esp();
+    let running = running(&drives, home::started_from, esp.as_deref());
     let home = drives.iter().flat_map(nodes).filter(|n| home::is(std::path::Path::new(n))).collect();
     let layouts = drives.iter().flat_map(stores_on).collect();
-    let esp = update::esp();
     Found { catalog: if catalog { catalog_now() } else { None }, drives, running, home, layouts, esp }
+}
+
+/// The nodes of drive `d` and of its partitions.
+fn nodes(d: &Drive) -> impl Iterator<Item = String> {
+    let parts: Vec<String> = d.parts.iter().map(|p| part_node(&d.name, p.n)).collect();
+    std::iter::once(format!("/dev/{}", d.name)).chain(parts)
+}
+
+/// Of `drives`, the ones psboot's directory is on (`dir_on`) and the one with `esp`, the partition psboot was
+/// loaded from.
+fn running(drives: &[Drive], dir_on: impl Fn(&str) -> bool, esp: Option<&str>) -> Vec<String> {
+    let loaded = |d: &Drive| esp.is_some_and(|e| nodes(d).any(|n| n == e));
+    drives.iter().filter(|d| dir_on(&d.name) || loaded(d)).map(|d| d.name.clone()).collect()
 }
 
 #[cfg(feature = "net")]
@@ -1140,9 +1152,13 @@ impl Screens for Ui {
     }
 
     /// The step and its bar under the head, Cancel and Log below them in their places, until the child ends.
-    fn watch(&mut self, head: &str, stop: &str, log: &Log) -> Watch {
+    fn watch(&mut self, head: &str, stop: Option<&str>, log: &Log) -> Watch {
         self.0 = None;
-        let entries = ui_items(&[line("Cancel", stop, "warning"), line("Log", "What it said so far", "file")]);
+        let cancel = match stop {
+            Some(s) => line("Cancel", s, "warning"),
+            None => Line { off: true, ..line("Cancel", "It cannot be stopped", "warning") },
+        };
+        let entries = ui_items(&[cancel, line("Log", "What it said so far", "file")]);
         let bar = || {
             let now = log.now();
             Some(ui::Bar { step: now.step, part: now.percent.map(|p| p / 100.0), detail: now.detail })
@@ -1157,7 +1173,7 @@ impl Screens for Ui {
             match ui::choose(menu) {
                 ui::Choice::News(..) => return Watch::Ended,
                 ui::Choice::Boot(1) => return Watch::Log,
-                ui::Choice::Boot(_) | ui::Choice::Back => return Watch::Cancel,
+                ui::Choice::Boot(_) | ui::Choice::Back if stop.is_some() => return Watch::Cancel,
                 _ => std::thread::sleep(Duration::from_millis(100)),
             }
         }
