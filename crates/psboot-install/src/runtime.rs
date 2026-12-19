@@ -5,7 +5,7 @@ use crate::mounts::mount_points_read;
 use crate::platform::names;
 use crate::root::Root;
 use crate::store::{Layout, SOURCE, registry_of};
-use crate::{Res, dev_name, log, me, out, progress, run, step};
+use crate::{Res, log, me, out, progress, run, step};
 use psboot_registry::{checked, find_layer};
 use std::ffi::CString;
 use std::fs::{self, File};
@@ -243,8 +243,7 @@ fn received(nets: &[String]) -> u64 {
 
 /// Bytes written to part: its stat's seventh field, in sectors.
 fn written(part: &str) -> u64 {
-    let stat = dev_name(part).and_then(|n| fs::read_to_string(format!("/sys/class/block/{n}/stat")).ok());
-    stat.and_then(|s| s.split_whitespace().nth(6)?.parse::<u64>().ok()).map_or(0, |s| s * 512)
+    crate::block_stat(part).and_then(|v| v.get(6).copied()).map_or(0, |s| s * 512)
 }
 
 /// Logs what was downloaded and written to part every WATCH_INTERVAL while f runs: bootc, for one, prints no

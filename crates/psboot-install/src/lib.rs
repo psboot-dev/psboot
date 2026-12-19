@@ -101,6 +101,19 @@ pub fn registry_hooks() -> psboot_registry::Hooks {
     psboot_registry::Hooks { log, progress: |done, total, _| progress(done, Some(total)), tick: || {} }
 }
 
+/// The words the installer runs its own program with: `serve-log`, the progress page ([`auto`]), and udhcpc's
+/// events ([`net::dhcp_event`]). A platform's main tries them first: Some, with the result, for one of them.
+pub fn dispatch(words: &[&str]) -> Option<Res> {
+    match words {
+        ["serve-log"] => Some(auto::serve_log()),
+        [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => {
+            net::dhcp_event(event);
+            Some(Ok(()))
+        }
+        _ => None,
+    }
+}
+
 pub fn confirm(yes: bool, what: &str) -> Res {
     ask(yes, what, "ERASE")
 }
@@ -119,6 +132,12 @@ pub fn ask(yes: bool, what: &str, word: &str) -> Res {
 pub fn sysfs(dev: &str, file: &str) -> Option<String> {
     let name = dev_name(dev)?;
     fs::read_to_string(format!("/sys/class/block/{name}/{file}")).ok().map(|s| s.trim().to_string())
+}
+
+/// The counters of a block device's sysfs `stat`, in its order.
+pub(crate) fn block_stat(dev: &str) -> Option<Vec<u64>> {
+    let stat = fs::read_to_string(format!("/sys/class/block/{}/stat", dev_name(dev)?)).ok()?;
+    Some(stat.split_whitespace().filter_map(|w| w.parse().ok()).collect())
 }
 
 pub struct Dev {

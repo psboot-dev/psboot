@@ -317,12 +317,7 @@ fn catalog(url: Option<&str>) -> Res<Vec<u8>> {
 /// The disk a partition is on: itself for a whole disk.
 fn disk_of(dev: &str) -> String {
     let name = dev.trim_start_matches("/dev/");
-    let p = config().sys_block.join(name);
-    let disk = fs::canonicalize(&p)
-        .ok()
-        .filter(|_| p.join("partition").exists())
-        .and_then(|c| Some(c.parent()?.file_name()?.to_string_lossy().into_owned()));
-    disk.unwrap_or_else(|| name.to_string())
+    crate::udev::disk_of(&config().sys_block, name).map_or_else(|| name.to_string(), |(disk, _)| disk)
 }
 
 /// Why a store may not go on dev: the disk the installer installs to, or the drive the running system is on.
@@ -342,9 +337,7 @@ fn refused(dev: &str) -> Option<String> {
 
 /// Bytes free for an unprivileged writer under dir.
 fn free(dir: &Path) -> Option<u64> {
-    let path = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()).ok()?;
-    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-    (unsafe { libc::statvfs(path.as_ptr(), &mut s) } == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
+    crate::update::free(dir).ok().map(|(bytes, _)| bytes)
 }
 
 /// Where `--to` names: a partition, mounted here when it is not yet, or the directory a partition is mounted on.

@@ -48,6 +48,14 @@ pub fn set_by(host: &str, date: impl FnOnce() -> Result<String, String>) {
     }
 }
 
+/// Sets the clock to `t`, a time a loader handed over.
+pub fn set_to(t: u64) {
+    match set(t) {
+        Ok(()) => log(&format!("clock set to {}", minute(t))),
+        Err(e) => log(&format!("clock not set to {}: {e}", minute(t))),
+    }
+}
+
 /// The one call that sets the clock: no test makes it.
 fn set(t: u64) -> Result<(), String> {
     // musl's timespec has padding on some targets.

@@ -7,7 +7,7 @@ use psboot_images::settings;
 use psboot_install::generic::{self, GENERIC};
 use psboot_install::platform::{self, Platform};
 use psboot_install::runtime::PLATFORM;
-use psboot_install::{Res, auto, config, free, kernel, log, me, method, net, registry_hooks, store, update};
+use psboot_install::{Res, auto, config, free, kernel, log, me, method, registry_hooks, store, update};
 use std::path::Path;
 use std::process::exit;
 
@@ -156,7 +156,8 @@ fn main() {
     c.settings = a.settings.clone().map_or(c.settings, Into::into);
     c.net = a.net.clone().or(c.net);
     config::set(c);
-    let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+    let words: Vec<&str> = a.words.iter().map(String::as_str).collect();
+    let r = psboot_install::dispatch(&words).unwrap_or_else(|| match words[..] {
         ["store", image] => match &a.to {
             Some(to) => store::command(image, to, a.catalog.as_deref(), a.live),
             None => usage_error("store needs --to DRIVE"),
@@ -173,13 +174,9 @@ fn main() {
             Some(esp) => generic::update().and_then(|url| update::command(url, esp, a.check)),
             None => usage_error("update needs --esp PARTITION"),
         },
-        [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => {
-            net::dhcp_event(event);
-            Ok(())
-        }
         [] => usage_error("no command"),
         _ => usage_error(&format!("unknown command: {}", a.words.join(" "))),
-    };
+    });
     if let Err(e) = r {
         log(&e);
         exit(1);

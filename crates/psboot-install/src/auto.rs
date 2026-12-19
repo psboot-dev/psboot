@@ -81,11 +81,10 @@ pub fn run(root: &str) -> Res {
     }
     // Read when the loader started Linux: newer than time= from when its page wrote the settings.
     let time = fs::read_to_string(Path::new("/").join(names().time)).ok().map(|t| t.trim().to_string());
-    let later = |t: &&str| t.parse().is_ok_and(|t: u64| now() < t);
-    if let Some(t) = time.as_deref().filter(later).or(get(conf, settings::TIME).filter(later))
-        && let Ok(o) = Command::new("date").args(["-u", "-s", &format!("@{t}")]).output()
-    {
-        log(&format!("clock set to {}", String::from_utf8_lossy(&o.stdout).trim()));
+    let later = |t: &u64| now() < *t;
+    let parsed = |t: Option<&str>| t.and_then(|t| t.parse().ok()).filter(later);
+    if let Some(t) = parsed(time.as_deref()).or_else(|| parsed(get(conf, settings::TIME))) {
+        crate::clock::set_to(t);
     }
     let handed = platform().handed_wifi();
     let (ssid, psk) = match get(conf, settings::WIFI_SSID) {
