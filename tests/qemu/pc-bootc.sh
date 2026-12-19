@@ -200,7 +200,8 @@ systemctl list-timers --all --no-legend | grep -q psboot-kernel-update && echo "
 # Without network-online.target: QEMU's NetworkManager starts hostnamed, whose socket Fedora's policy denies.
 systemctl start --job-mode=ignore-dependencies psboot-kernel-update.service
 echo "PSBOOT-TEST update $(cat /var/lib/psboot-test-update 2>/dev/null)"
-journalctl -b -o cat | grep 'avc:  denied' | sed 's/^/PSBOOT-TEST avc /'
+# Denials that stood: Fedora's permissive domains (bootupd_t) only log theirs.
+journalctl -b -o cat | grep 'avc:  denied' | grep -v 'permissive=1' | sed 's/^/PSBOOT-TEST avc /'
 systemctl list-units --failed --no-legend --plain | sed 's/^/PSBOOT-TEST failed /'
 echo "PSBOOT-TEST done"
 systemctl --no-block poweroff
