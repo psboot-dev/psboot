@@ -3,7 +3,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md"]
+    paths-ignore: ["docs/**.md"]
   pull_request:
   workflow_dispatch:
 
@@ -33,7 +33,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: "web/*|crates/*|Cargo.toml|Cargo.lock|.github/*"
+      paths: "web/*|crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/*"
 
   crates:
     needs: changes
@@ -46,13 +46,18 @@ jobs:
         run: |
           sh .github/apt.sh install e2fsprogs fdisk gdisk dosfstools cryptsetup-bin lvm2 exfatprogs ntfs-3g xorriso squashfs-tools wimtools
           sh .github/rust.sh
+          rustup component add rustfmt
+          for m in Cargo.toml plugins/Cargo.toml stub/Cargo.toml uefi/Cargo.toml uefi/pc/Cargo.toml winpe/Cargo.toml tests/driver/Cargo.toml; do
+            cargo fmt --check --manifest-path "$m"
+          done
           cargo test --workspace --locked --features psboot/handoff,psboot/install --exclude psboot-ui -- --include-ignored
           # psboot-ui's ignored tests are its fixture generator and timing loops, run by hand.
           cargo test --locked -p psboot-ui
           cargo test --locked --manifest-path plugins/Cargo.toml
           cargo test --locked --manifest-path stub/Cargo.toml
           # Each built-in plugin builds without the others.
-          for f in "" bootc bt commands handoff install live luks lvm net plugins svg uefi wifi; do
+          features="$(cargo metadata -q --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "psboot") | .features | keys[] | select(. != "default")')"
+          for f in "" $features; do
             cargo check -q --locked -p psboot --no-default-features --features "$f"
           done
           # What the qemu job's live runs build, before they run.
@@ -65,6 +70,8 @@ jobs:
           rustup toolchain install --profile minimal -c rust-src "$v"
           cargo +"$v" check -q --locked --workspace --all-targets
           RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path stub/Cargo.toml --target x86_64-unknown-uefi \
+            -Z build-std=core,alloc
+          RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path plugins/Cargo.toml --target x86_64-unknown-linux-gnu \
             -Z build-std=core,alloc
         env:
           CARGO_TARGET_DIR: target/msrv
@@ -495,7 +502,7 @@ jobs:
             gh release create nightly psboot/* --prerelease --target "$GITHUB_SHA" --title "psboot nightly" --notes-file notes.md
           fi
 
-  # The required check: green when every test passed or was skipped (a PR of only .md files).
+  # The required check: green when every test passed or was skipped (a PR of only docs/*.md files).
   tests-ok:
     if: always()
     needs: [changes, web, crates, build, qemu, qemu-arm, unkernel]

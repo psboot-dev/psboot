@@ -472,16 +472,17 @@ and Ubuntu's `musl-tools`).
 replaces psboot's), and `<name>/set` lists its modules and programs (`Set::parse` in psboot-build).
 
 `crates/psboot`'s cargo features `bootc`, `bt`, `commands`, `handoff`, `install`, `live`, `luks`, `lvm`, `net`,
-`plugins`, `svg`, `uefi` and `wifi` are its built-in plugins. `install` is "Install Linux…" in the Advanced menu, for a
-platform whose psboot build hands over an installer (`psboot::install::Installer`, psboot-ps5's ps5-install). `live`
-is "Try Linux…" there: an image in an image store with the live files `store --live` made beside it, its root read
-from the drive by the live /init (the bootc set's, or the live set's alone). With an installer that has a store
-command, both save images in `psboot/images/` on a USB drive's FAT or exFAT partition picked in the menu, after a
-screen that says so: "Install Linux…" an image from the network, "Try Linux…" a stored image's live files or an image
-from the network with them, then boots it. psboot-install's config (`etc/psboot/install.conf`: `list=`, the catalog's
-list) may name `update=`, an https:// directory with psboot's ESP files and their `SHA256SUMS`: then "Update psboot…"
-there downloads and checks the files that differ and, after a screen that lists them, puts them on the partition psboot
-was started from, nothing else on it changed. That is all psboot's menu has written besides `psboot/config`.
+`plugins`, `remote`, `svg`, `uefi` and `wifi` are its built-in plugins. `install` is "Install Linux…" in the
+Advanced menu, for a platform whose psboot build hands over an installer (`psboot::install::Installer`, psboot-ps5's
+ps5-install). `live` is "Try Linux…" there: an image in an image store with the live files `store --live` made beside
+it, its root read from the drive by the live /init (the bootc set's, or the live set's alone). With an installer that
+has a store command, both save images in `psboot/images/` on a USB drive's FAT or exFAT partition picked in the menu,
+after a screen that says so: "Install Linux…" an image from the network, "Try Linux…" a stored image's live files
+or an image from the network with them, then boots it. psboot-install's config (`etc/psboot/install.conf`: `list=`,
+the catalog's list) may name `update=`, an https:// directory with psboot's ESP files and their `SHA256SUMS`: then
+"Update psboot…" there downloads and checks the files that differ and, after a screen that lists them, puts them
+on the partition psboot was started from, nothing else on it changed. That is all psboot's menu has written besides
+`psboot/config`.
 
 The image catalog psboot-install reads and the method contract it speaks with an image list's runtime are in
 [docs/contracts.md](docs/contracts.md).
