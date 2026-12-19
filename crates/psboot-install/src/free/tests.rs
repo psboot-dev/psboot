@@ -557,8 +557,13 @@ impl Loop {
         format!("{}p{n}", self.dev)
     }
 
+    /// Where [`Loop::mount`] mounts partition `n`: named by the loop device too, as tests run side by side.
+    fn dir(&self, n: u32) -> PathBuf {
+        std::env::temp_dir().join(format!("psboot-install-{}-{}-{n}", std::process::id(), loop_name(self)))
+    }
+
     fn mount(&mut self, n: u32) {
-        let dir = std::env::temp_dir().join(format!("psboot-install-loop-{}-{n}", std::process::id()));
+        let dir = self.dir(n);
         fs::create_dir_all(&dir).unwrap();
         let st = Command::new("mount").arg(self.part(n)).arg(&dir).status().unwrap();
         assert!(st.success(), "mount {}", self.part(n));
@@ -886,7 +891,7 @@ fn composefs_beside_psboot_on_a_loop_device() {
     let size = fs::metadata(&img).unwrap().len();
     let esp = l.part(4);
     tool("mkfs.vfat", &["-n", "PSBOOT"], Path::new(&esp), "");
-    let top = std::env::temp_dir().join(format!("psboot-install-loop-{}-4", std::process::id()));
+    let top = l.dir(4);
     let on_esp = |l: &mut Loop, files: &[(&str, &str)], gone: &[&str]| {
         l.mount(4);
         for (p, text) in files {
