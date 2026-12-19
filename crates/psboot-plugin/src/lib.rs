@@ -16,8 +16,8 @@ mod types;
 pub use entry::{Alloc, hook, panicked};
 pub use files::{consoles, read_file};
 pub use host::{
-    RUNNING, ask, boot, busy, call, choose, disks, drives, get, log, mount, open, resolve, restart, secret, set_host,
-    spawn, tell, uki,
+    RUNNING, ask, boot, busy, call, choose, disks, drives, get, log, may_boot, mount, open, resolve, restart, secret,
+    set_host, spawn, tell, uki,
 };
 pub use lock::Lock;
 pub use types::{
@@ -35,7 +35,7 @@ pub const VERSION: u32 = version(MAJOR, MINOR);
 pub const MAJOR: u32 = 5;
 
 /// Raised when psboot learns new lines or hooks; a plugin made for an older minor never sends or needs them.
-pub const MINOR: u32 = 0;
+pub const MINOR: u32 = 1;
 
 /// The version that `major` and `minor` make.
 pub const fn version(major: u32, minor: u32) -> u32 {
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn versions() {
-        assert_eq!(VERSION, 5);
+        assert_eq!(VERSION, version(5, 1));
         assert_eq!(split(5), (5, 0));
         assert_eq!(split(version(5, 2)), (5, 2));
         assert!(fits(version(5, 2), 5));

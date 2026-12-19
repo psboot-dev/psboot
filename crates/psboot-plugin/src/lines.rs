@@ -436,6 +436,7 @@ impl FromPlugin {
             FromPlugin::Log(t) => fields(&[("log", quote(t))]),
             FromPlugin::Restart => fields(&[("restart", "true".into())]),
             FromPlugin::Open(f) => fields(&[("open", quote(f))]),
+            FromPlugin::MayBoot => fields(&[("may_boot", "true".into())]),
         }
     }
 
@@ -483,6 +484,7 @@ impl FromPlugin {
             "log" => FromPlugin::Log(text()),
             "restart" => FromPlugin::Restart,
             "open" => FromPlugin::Open(text()),
+            "may_boot" => FromPlugin::MayBoot,
             _ => return None,
         })
     }
@@ -528,6 +530,7 @@ mod tests {
             FromPlugin::Log("hi".into()),
             FromPlugin::Restart,
             FromPlugin::Open("/run/a/b.wim".into()),
+            FromPlugin::MayBoot,
         ];
         for m in from {
             assert_eq!(FromPlugin::parse(&m.line()), Some(m));

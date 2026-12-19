@@ -160,3 +160,12 @@ pub fn restart() -> String {
 pub fn open(file: &str) -> bool {
     matches!(call(&FromPlugin::Open(file.into())), Some(ToPlugin::Ok))
 }
+
+/// Whether psboot would [`boot`] what a plugin hands it, before the plugin asks or fetches anything for it; why not.
+pub fn may_boot() -> Result<(), String> {
+    match call(&FromPlugin::MayBoot) {
+        Some(ToPlugin::Ok) => Ok(()),
+        Some(ToPlugin::Error(e)) => Err(e),
+        _ => Err("psboot did not answer".into()),
+    }
+}

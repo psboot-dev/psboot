@@ -428,6 +428,7 @@ fn answer(m: FromPlugin) -> ToPlugin {
         }
         FromPlugin::Restart => ToPlugin::Error(crate::power(crate::Power::Restart)),
         FromPlugin::Open(file) => open(k, file),
+        FromPlugin::MayBoot => may_boot().map_or_else(|e| ToPlugin::Error(e.into()), |()| ToPlugin::Ok),
     }
 }
 
@@ -636,10 +637,15 @@ fn own_or(path: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// Whether [`boot`] would kexec what a plugin hands over; why not.
+fn may_boot() -> Result<(), &'static str> {
+    if crate::policy().typed_boot { Ok(()) } else { Err(crate::typed::REFUSED) }
+}
+
 /// Kexecs what a plugin handed over; returns why not.
 fn boot(title: String, kernel: &str, initrd: &str, cmdline: &str, root: &str) -> String {
-    if !crate::policy().typed_boot {
-        return crate::typed::REFUSED.into();
+    if let Err(e) = may_boot() {
+        return e.into();
     }
     if kernel == abi::RUNNING {
         return crate::boot::switch(&title, Path::new(initrd));
