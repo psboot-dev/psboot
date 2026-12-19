@@ -359,7 +359,9 @@ impl Wifi {
                         let label = format!("Passphrase for {n}");
                         log!("{label}?");
                         let Some(p) = ui::secret(title, &label, &note) else { break };
-                        match wpa::key(Some(&p)) {
+                        let key = wpa::key(Some(&p));
+                        psboot_core::wipe_text(p);
+                        match key {
                             Ok(k) => k,
                             Err(e) => {
                                 let e = e.to_string();
@@ -380,6 +382,7 @@ impl Wifi {
                 let ok = wpa::ssid(&s.ssid).is_ok_and(|x| c.set(&i, "ssid", &x))
                     && (!s.hidden || c.set(&i, "scan_ssid", "1"))
                     && key.iter().all(|(k, v)| c.set(&i, k, v));
+                key.into_iter().for_each(|(_, v)| psboot_core::wipe_text(v));
                 id = Some(i);
                 if !ok {
                     log!("Wi-Fi: wpa_supplicant did not take {n}");

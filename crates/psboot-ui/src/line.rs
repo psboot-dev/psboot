@@ -199,15 +199,26 @@ pub struct Line {
     killed: Vec<char>,
 }
 
+/// The characters a line has room for before its buffer moves, which would leave a copy of a passphrase behind.
+const ROOM: usize = 256;
+
 impl Line {
     /// `text` with the caret after it.
     pub fn new(text: &str) -> Line {
-        let text: Vec<char> = text.chars().collect();
-        Line { at: text.len(), text, killed: vec![] }
+        let mut chars = Vec::with_capacity(ROOM.max(text.len()));
+        chars.extend(text.chars());
+        Line { at: chars.len(), text: chars, killed: vec![] }
     }
 
     pub fn text(&self) -> String {
-        self.text.iter().collect()
+        let mut s = String::with_capacity(self.text.iter().map(|c| c.len_utf8()).sum());
+        s.extend(&self.text);
+        s
+    }
+
+    /// How many characters it has.
+    pub fn len(&self) -> usize {
+        self.text.len()
     }
 
     pub fn at(&self) -> usize {
@@ -221,7 +232,8 @@ impl Line {
 
     /// Another text in its place, the caret at char `at` or after it; what was cut stays.
     pub fn set(&mut self, text: &str, at: usize) {
-        self.text = text.chars().collect();
+        wiped(&mut self.text);
+        self.text.extend(text.chars());
         self.at = at.min(self.text.len());
     }
 
@@ -252,7 +264,8 @@ impl Line {
 
     fn cut(&mut self, from: usize, to: usize) {
         if from < to {
-            self.killed = self.text.drain(from..to).collect();
+            wiped(&mut self.killed);
+            self.killed.extend(self.text.drain(from..to));
         }
         self.at = from;
     }
@@ -312,6 +325,21 @@ impl Line {
 }
 
 /// Lines edited as one text, as GRUB's editor of a menu entry has them: the caret goes from one to another,
+/// What was typed, a passphrase too, does not stay in memory freed.
+impl Drop for Line {
+    fn drop(&mut self) {
+        wiped(&mut self.text);
+        wiped(&mut self.killed);
+    }
+}
+
+/// `v` zeroed and emptied, its room past the end too, where deleting left characters.
+fn wiped(v: &mut Vec<char>) {
+    v.resize(v.capacity(), '\0');
+    psboot_core::wipe(v);
+    v.clear();
+}
+
 /// Enter cuts a line in two, and deleting at an end of one joins two.
 #[derive(Clone, Debug)]
 pub struct Lines {
