@@ -385,7 +385,7 @@ impl Screens for Keys {
         self.seen.push(format!("busy {text}"));
     }
 
-    fn watch(&mut self, head: &str, stop: &str, log: &Log) -> Watch {
+    fn watch(&mut self, head: &str, stop: Option<&str>, log: &Log) -> Watch {
         if std::mem::take(&mut self.log) {
             while log.lines.lock().unwrap().len() < 2 {
                 std::thread::sleep(Duration::from_millis(10));
@@ -393,7 +393,7 @@ impl Screens for Keys {
             return Watch::Log;
         }
         if std::mem::take(&mut self.cancel) {
-            self.seen.push(format!("watch {head}: {stop}"));
+            self.seen.push(format!("watch {head}: {}", stop.unwrap_or("cannot be stopped")));
             return Watch::Cancel;
         }
         while !log.ended() {
@@ -1084,6 +1084,12 @@ fn removed_from_the_menu() {
     ]);
     let removed = i.removed.lock().unwrap();
     assert_eq!(removed[1], ("nvme0n1".to_string(), 5, "psboot:fedora".to_string(), esp.clone()));
+    drop(removed);
+    // A removal offers no stop: Cancel asks nothing and the removal goes on to its end.
+    let mut k = Keys { cancel: true, stop: true, ..Keys::new(&[Some(0), Some(1), Some(1)]) };
+    assert_eq!(free::remove_flow(&mut k, &i, &look(d.clone()), &unread, &on_esp), Outcome::Boot);
+    k.saw(&["watch Removing fedora on nvme0n1: cannot be stopped", "watch Removing fedora on nvme0n1: psboot-install"]);
+    assert!(!k.seen.iter().any(|l| l.starts_with("confirm")), "{:?}", k.seen);
 }
 
 #[test]
@@ -1250,4 +1256,17 @@ fn drives_left_out_say_why() {
     let erases = StandIn { stores: true, ..Default::default() };
     let (_, k) = walk(&[Some(1), None, None], &erases, found(Some(&catalog_json('b'))));
     k.saw(&["bluefin [0]: Install | On a drive this erases; Download to a USB drive"]);
+}
+
+#[test]
+fn the_drive_psboot_was_loaded_from_and_its_directorys_are_kept() {
+    let esp = (1, 513, gpt::ESP, "EFI");
+    let drives = vec![
+        gpt_drive("nvme0n1", 64 << 30, false, &[esp]),
+        gpt_drive("sda", 64 << 30, true, &[esp]),
+        gpt_drive("sdb", 64 << 30, true, &[]),
+    ];
+    let dir_on = |d: &str| d == "sda";
+    assert_eq!(running(&drives, dir_on, Some("/dev/nvme0n1p1")), ["nvme0n1", "sda"]);
+    assert_eq!(running(&drives, dir_on, None), ["sda"]);
 }
