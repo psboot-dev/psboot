@@ -12,7 +12,7 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,8 @@ back, Esc goes back to the menu.";
 /// How long a line sh runs may take, and how much of what it writes is shown.
 const SH_LIMIT: Duration = Duration::from_secs(30);
 const SH_OUTPUT: usize = 256 << 10;
+/// How many reads of its output wait to be taken before sh waits.
+const SH_READS: usize = 16;
 
 /// A command's name, its arguments, and what it does.
 const COMMANDS: &[(&str, &str, &str)] = &[
@@ -113,6 +115,8 @@ fn run() {
     if !allowed.console {
         return;
     }
+    // Where psboot was before a `cd`, which would keep the root mounted.
+    let was = std::env::current_dir().unwrap_or_else(|_| "/".into());
     let mut con = ui::Console::open(title());
     con.print(NOTE);
     log!("Command?");
@@ -149,6 +153,7 @@ fn run() {
         }
         log!("$ {cmd}");
     }
+    let _ = std::env::set_current_dir(&was).or_else(|_| std::env::set_current_dir("/"));
     if t.root.is_some() {
         disk::umount(psboot_core::MNT_C);
     }
@@ -364,7 +369,7 @@ fn command(cmd: &str) -> String {
         Ok(c) => c,
         Err(e) => return format!("sh: {e}"),
     };
-    let (tx, rx) = channel();
+    let (tx, rx) = sync_channel(SH_READS);
     let mut so = c.stdout.take().unwrap();
     thread::spawn(move || {
         let mut b = [0; 4096];
@@ -377,7 +382,7 @@ fn command(cmd: &str) -> String {
     let (end, mut out, mut ended, mut how) = (Instant::now() + SH_LIMIT, vec![], None, String::new());
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(b) => out.extend(b),
+            Ok(b) => kept(&mut out, &b),
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
         }
@@ -400,6 +405,14 @@ fn command(cmd: &str) -> String {
     [out.trim_end(), &how].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
+/// `b` after `out`, of which only the last [`SH_OUTPUT`] bytes stay once it has twice that.
+fn kept(out: &mut Vec<u8>, b: &[u8]) {
+    out.extend_from_slice(b);
+    if out.len() > 2 * SH_OUTPUT {
+        out.drain(..out.len() - SH_OUTPUT);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,6 +425,18 @@ mod tests {
             Done::Said(s) => s,
             _ => panic!("not psboot's, or it did something"),
         }
+    }
+
+    /// Output that does not end is held at most twice what is shown, and its end is what stays.
+    #[test]
+    fn endless_output_kept_bounded() {
+        let mut out = vec![];
+        for i in 0..3 * SH_OUTPUT / 4096 {
+            kept(&mut out, &[i as u8; 4096]);
+            assert!(out.len() <= 2 * SH_OUTPUT);
+        }
+        let last = (3 * SH_OUTPUT / 4096 - 1) as u8;
+        assert!(out.len() >= SH_OUTPUT && out[out.len() - 4096..].iter().all(|b| *b == last));
     }
 
     #[test]

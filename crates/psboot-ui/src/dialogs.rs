@@ -161,17 +161,37 @@ fn page(title: &str, head: &str, text: &str, top: bool) {
         let typed = inputs.term().into_iter().filter_map(|k| bind::READ.term(k));
         let keys = events.into_iter().filter_map(|(kind, code, v)| bind::READ.event(kind, code, v));
         for act in keys.chain(typed).chain(done) {
-            let before = first;
-            match act {
-                Read::Done => break 'read,
-                Read::PageUp => first = first.saturating_sub(per),
-                Read::PageDown => first += per,
-                Read::Up => first = first.saturating_sub(1),
-                Read::Down => first += 1,
-                Read::First => first = 0,
-                Read::Last => first = usize::MAX,
-            }
-            dirty |= first != before;
+            let Some(to) = scrolled(first, per, act) else { break 'read };
+            dirty |= to != first;
+            first = to;
         }
+    }
+}
+
+/// The first line to show after `act` from `first`, `per` lines a page; the next picture brings one past the end
+/// back to the last page. None for [`Read::Done`].
+fn scrolled(first: usize, per: usize, act: Read) -> Option<usize> {
+    Some(match act {
+        Read::Done => return None,
+        Read::PageUp => first.saturating_sub(per),
+        Read::PageDown => first.saturating_add(per),
+        Read::Up => first.saturating_sub(1),
+        Read::Down => first.saturating_add(1),
+        Read::First => 0,
+        Read::Last => usize::MAX,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// End, then Down or a page more in the same batch of keys, stays at the end.
+    #[test]
+    fn scrolled_past_the_end() {
+        let end = scrolled(0, 20, Read::Last).unwrap();
+        assert_eq!([Read::Down, Read::PageDown].map(|a| scrolled(end, 20, a)), [Some(usize::MAX); 2]);
+        assert_eq!(scrolled(5, 20, Read::PageUp), Some(0));
+        assert_eq!(scrolled(5, 20, Read::Done), None);
     }
 }
