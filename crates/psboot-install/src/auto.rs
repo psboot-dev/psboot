@@ -5,7 +5,7 @@ use crate::net::{ADDR, address, network_renewed, write_private};
 use crate::platform::{names, platform};
 use crate::root::Root;
 use crate::target::{self, Target};
-use crate::{Res, log, me};
+use crate::{Res, log, me, store};
 use psboot_images::settings::{self, get, on};
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -66,7 +66,7 @@ pub fn run(root: &str) -> Res {
     let (fs, backend) = (get(conf, settings::FILESYSTEM).unwrap_or(""), get(conf, settings::BACKEND).unwrap_or(""));
     let mut r = Root::parse(fs, label, backend, get(conf, settings::RUNTIME).map(String::from))?;
     if dry {
-        log("dryrun: image stores, the network and ghcr.io only; nothing is written");
+        log("dryrun: image stores and the network only; nothing is written");
     } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", dest.name()) {
         return Err(format!("psboot.root is {root}, not LABEL={label}; not installing"));
     }
@@ -116,8 +116,9 @@ pub fn run(root: &str) -> Res {
         None => format!("network on {up}"),
     });
     // What no store has comes from a registry, over https: the image's, else the runtime's.
+    let first = if r.stored.image.is_none() { Some(image) } else { r.runtime.as_deref() };
     if !missing.is_empty()
-        && let Some(first) = if r.stored.image.is_none() { Some(image) } else { r.runtime.as_deref() }
+        && let Some(first) = first
     {
         crate::clock::set_if_unset(first);
     }
@@ -144,8 +145,11 @@ pub fn run(root: &str) -> Res {
             offline(&format!("dryrun: could not look {what} up: {e}"));
         }
         let via = wifi.filter(|w| *w == up).and(ssid).map_or(String::new(), |s| format!("the Wi-Fi {s} and "));
-        let works = if missing.is_empty() { "image stores".to_string() } else { format!("{via}ghcr.io") };
-        log(&format!("dryrun: {works} work. Remove dryrun= and get the boot files again to install"));
+        let works = match first.filter(|_| !missing.is_empty()) {
+            Some(f) => format!("{via}{}", store::registry_of(f)),
+            None => "image stores".to_string(),
+        };
+        log(&format!("dryrun: {works} work; remove dryrun=, then {}", platform().retry()));
         return Ok(());
     }
     finish(dest.as_mut(), image, dry, &r)
@@ -154,9 +158,10 @@ pub fn run(root: &str) -> Res {
 /// The install, once what no store has is looked up: the drive made ready, then the root.
 fn finish(dest: &mut dyn Target, image: &str, dry: bool, r: &Root) -> Res {
     if dry {
-        log(
-            "dryrun: the image and the runtime are in image stores. Remove dryrun= and get the boot files again to install",
-        );
+        log(&format!(
+            "dryrun: the image and the runtime are in image stores; remove dryrun=, then {}",
+            platform().retry()
+        ));
         return Ok(());
     }
     if let Some((what, e)) = r.look_up_the_rest(image).first() {
