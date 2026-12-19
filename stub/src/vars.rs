@@ -285,7 +285,7 @@ const ESRT_STATUS: usize = 36;
 
 /// Whether the last update of the system's firmware failed, as systemd-boot reads it from the ESRT.
 fn firmware_update_failed(st: &SystemTable) -> bool {
-    let t = unsafe { core::slice::from_raw_parts(st.configuration_table, st.number_of_configuration_table_entries) };
+    let t = crate::efi::tables(st);
     let Some(p) = t.iter().find(|t| t.vendor_guid == ESRT).map(|t| t.vendor_table as *const u8) else { return false };
     let count = le32(unsafe { core::slice::from_raw_parts(p, ESRT_HEADER) }, 0).unwrap_or(0) as usize;
     let entries = unsafe { core::slice::from_raw_parts(p.add(ESRT_HEADER), count.min(64) * ESRT_ENTRY) };
