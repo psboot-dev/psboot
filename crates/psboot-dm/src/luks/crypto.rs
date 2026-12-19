@@ -1,5 +1,6 @@
 //! The ciphers and hashes of a key slot, and the key material they guard.
 use super::{STRIPES, within};
+pub use crate::dm::wipe;
 use aes::cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 use sha2::Digest;
 use std::fs::File;
@@ -71,14 +72,6 @@ impl Drop for Secret {
     fn drop(&mut self) {
         wipe(&mut self.0);
     }
-}
-
-/// Zeroes `b`, in writes the compiler keeps.
-pub fn wipe(b: &mut [u8]) {
-    for x in b.iter_mut() {
-        unsafe { std::ptr::write_volatile(x, 0) };
-    }
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 /// The anti-forensic splitter's merge: `stripes` copies of the key, each

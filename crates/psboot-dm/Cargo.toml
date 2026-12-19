@@ -14,7 +14,7 @@ lvm = []
 
 [dependencies]
 aes = { version = "0.9", optional = true }
-argon2 = { version = "0.6", default-features = false, features = ["parallel", "alloc"], optional = true }
+argon2 = { version = "0.6", default-features = false, features = ["parallel", "alloc", "zeroize"], optional = true }
 base64ct = { version = "1", features = ["alloc"], optional = true }
 libc.workspace = true
 pbkdf2 = { version = "0.13", optional = true }

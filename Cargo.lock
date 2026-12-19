@@ -36,6 +36,7 @@ dependencies = [
  "cpufeatures",
  "password-hash",
  "rayon",
+ "zeroize",
 ]
 
 [[package]]

@@ -14,6 +14,9 @@ const REMOVE: u64 = 4;
 const RESUME: u64 = 6;
 const LOAD: u64 = 9;
 
+/// The kernel wipes its copy of the ioctl's buffer when done: a table may hold a key.
+const SECURE_DATA: u32 = 1 << 15;
+
 pub struct Target {
     pub start: u64,
     pub len: u64,
@@ -21,20 +24,30 @@ pub struct Target {
     pub params: String,
 }
 
+/// Zeroes `b`, in writes the compiler keeps.
+pub fn wipe(b: &mut [u8]) {
+    for x in b.iter_mut() {
+        unsafe { std::ptr::write_volatile(x, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The ioctl `nr` on the device `name`; what the kernel answers in struct dm_ioctl. The buffer, which holds the
+/// targets' tables, is made as big as it needs to be first and wiped after.
 fn ioctl(ctl: &File, nr: u64, name: &str, flags: u32, targets: &[Target]) -> io::Result<Vec<u8>> {
-    let mut b = vec![0u8; HEAD];
+    let padded = |t: &Target| (SPEC + t.params.len() + 1).next_multiple_of(8);
+    let mut b = Vec::with_capacity(HEAD + targets.iter().map(padded).sum::<usize>());
+    b.resize(HEAD, 0);
     for t in targets {
-        let mut params = t.params.clone().into_bytes();
-        params.push(0);
-        params.resize((SPEC + params.len()).next_multiple_of(8) - SPEC, 0);
         b.extend(t.start.to_ne_bytes());
         b.extend(t.len.to_ne_bytes());
         b.extend(0i32.to_ne_bytes());
-        b.extend(((SPEC + params.len()) as u32).to_ne_bytes());
+        b.extend((padded(t) as u32).to_ne_bytes());
         let mut kind = [0u8; 16];
         kind[..t.kind.len()].copy_from_slice(t.kind.as_bytes());
         b.extend(kind);
-        b.extend(params);
+        b.extend_from_slice(t.params.as_bytes());
+        b.resize(b.len() + padded(t) - SPEC - t.params.len(), 0);
     }
     let put = |b: &mut [u8], at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_ne_bytes());
     let size = b.len() as u32;
@@ -45,10 +58,13 @@ fn ioctl(ctl: &File, nr: u64, name: &str, flags: u32, targets: &[Target]) -> io:
     put(&mut b, 28, flags);
     b[48..48 + name.len()].copy_from_slice(name.as_bytes());
     let req = (0xc000_0000 | (HEAD as u64) << 16 | 0xfd << 8 | nr) as libc::Ioctl;
-    if unsafe { libc::ioctl(ctl.as_raw_fd(), req, b.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
+    let failed = (unsafe { libc::ioctl(ctl.as_raw_fd(), req, b.as_mut_ptr()) } != 0).then(io::Error::last_os_error);
+    let head = b[..HEAD].to_vec();
+    wipe(&mut b);
+    if let Some(e) = failed {
+        return Err(e);
     }
-    Ok(b)
+    Ok(head)
 }
 
 /// A read-only device `name` made of `targets`; its node. One of that name already there is an error: its
@@ -62,7 +78,7 @@ pub fn create(name: &str, targets: &[Target]) -> io::Result<PathBuf> {
     }
     let ctl = OpenOptions::new().read(true).write(true).open("/dev/mapper/control")?;
     ioctl(&ctl, CREATE, name, READONLY, &[])?;
-    let made = ioctl(&ctl, LOAD, name, READONLY, targets).and_then(|_| ioctl(&ctl, RESUME, name, 0, &[]));
+    let made = ioctl(&ctl, LOAD, name, READONLY | SECURE_DATA, targets).and_then(|_| ioctl(&ctl, RESUME, name, 0, &[]));
     let b = made.inspect_err(|_| {
         let _ = ioctl(&ctl, REMOVE, name, 0, &[]);
     })?;

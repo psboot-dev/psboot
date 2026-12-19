@@ -2,6 +2,7 @@
 //! passphrases go on to the entry's initrd so that systemd-cryptsetup does not ask again.
 use std::io;
 use std::ops::RangeInclusive;
+use std::path::Path;
 
 mod crypto;
 mod keys;
@@ -41,10 +42,23 @@ fn word(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || b":_-()".contains(&c))
 }
 
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
+/// A dm-crypt table: `cipher`, the key in hex, the IV tweak, `dev`, the sector the data starts at and `opts`. Made in
+/// one buffer as big as it needs to be, so that no other copy of the key is left behind.
+fn crypt(cipher: &str, key: &[u8], tweak: u64, dev: &Path, off: u64, opts: &str) -> String {
+    use std::fmt::Write;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let dev = dev.display().to_string();
+    // Two numbers of at most 20 digits and the spaces between.
+    let mut s = String::with_capacity(cipher.len() + 2 * key.len() + dev.len() + opts.len() + 48);
+    s.push_str(cipher);
+    s.push(' ');
+    for x in key {
+        s.push(HEX[(x >> 4) as usize] as char);
+        s.push(HEX[(x & 15) as usize] as char);
+    }
+    let _ = write!(s, " {tweak} {dev} {off}{opts}");
+    s
 }
-
 #[cfg(test)]
 mod tests {
     use super::crypto::{Hash, material};
@@ -55,6 +69,20 @@ mod tests {
     use psboot_json::Json;
     use std::fs::{self, File};
     use std::process::{Command, Stdio};
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    /// The longest table, in the buffer reserved for it.
+    #[test]
+    fn crypt_table() {
+        let (key, dev) = ([0xa5; 64], Path::new("/dev/disk/by-id/nvme-a-very-long-name-part2"));
+        let opts = " 1 sector_size:4096";
+        let t = crypt("aes-xts-plain64", &key, u64::MAX, dev, u64::MAX, opts);
+        assert_eq!(t, format!("aes-xts-plain64 {} {} {} {}{opts}", hex(&key), u64::MAX, dev.display(), u64::MAX));
+        assert!(t.capacity() < t.len() + 48, "{}", t.capacity());
+    }
 
     /// Headers made to open with any passphrase, or to ask for more than there is.
     #[test]
