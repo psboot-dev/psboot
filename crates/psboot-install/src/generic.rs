@@ -3,9 +3,9 @@
 //! boot files, no Wi-Fi handed over, no drives for the method, no progress page.
 use crate::Res;
 use crate::free::Free;
-use crate::platform::{Drive, Names, Platform};
+use crate::platform::{Bundle, Drive, Names, Platform};
 use crate::target::Target;
-use psboot_images::installer::{COMMAND, FREE, KERNEL, LIST, UPDATE};
+use psboot_images::installer::{COMMAND, FREE, KERNEL, LIST, NATIVE, UPDATE};
 use psboot_images::settings::{self, get};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -17,8 +17,8 @@ pub static GENERIC: Generic = Generic;
 static NAMES: OnceLock<Names> = OnceLock::new();
 /// The config's update source ([`psboot_images::installer::update`]), or why it has none.
 static SOURCE: OnceLock<Res<String>> = OnceLock::new();
-/// The config's kernel bundle ([`KERNEL`]).
-static BUNDLE: OnceLock<Option<String>> = OnceLock::new();
+/// The config's kernel bundle ([`KERNEL`], [`NATIVE`]).
+static BUNDLE: OnceLock<Option<Bundle>> = OnceLock::new();
 
 fn leak(s: &str) -> &'static str {
     Box::leak(s.into())
@@ -50,7 +50,7 @@ pub fn load(path: &Path) -> Res {
     let names = names_from(&conf).map_err(|e| format!("{}: {e}", path.display()))?;
     let _ = NAMES.set(names);
     let _ = SOURCE.set(update_from(&conf).map_err(|e| format!("{}: {e}", path.display())));
-    let _ = BUNDLE.set(get(&conf, KERNEL).map(String::from));
+    let _ = BUNDLE.set(bundle_from(&conf));
     Ok(())
 }
 
@@ -58,6 +58,11 @@ pub fn load(path: &Path) -> Res {
 pub fn update_from(conf: &str) -> Res<String> {
     let url = psboot_images::installer::update(conf)?;
     url.map(String::from).ok_or_else(|| format!("no {UPDATE}= in the installer's config: this platform has no update"))
+}
+
+/// The kernel bundle the config `conf` names.
+pub fn bundle_from(conf: &str) -> Option<Bundle> {
+    Some(Bundle { image: get(conf, KERNEL)?.into(), native: get(conf, NATIVE).map(String::from) })
 }
 
 /// The loaded config's update source.
@@ -118,7 +123,7 @@ impl Platform for Generic {
         "install again to retry"
     }
 
-    fn kernel_bundle(&self) -> Option<String> {
+    fn kernel_bundle(&self) -> Option<Bundle> {
         BUNDLE.get().cloned().flatten()
     }
 }
@@ -141,6 +146,11 @@ mod tests {
             Err("no update= in the installer's config: this platform has no update".into())
         );
         assert_eq!(update_from("update=http://h/esp\n"), Err("update=http://h/esp: not an https:// URL".into()));
+        assert_eq!(bundle_from("native=CONFIG_A\n"), None);
+        assert_eq!(
+            bundle_from("kernel=ghcr.io/a/b:latest\nnative=CONFIG_A CONFIG_B\n"),
+            Some(Bundle { image: "ghcr.io/a/b:latest".into(), native: Some("CONFIG_A CONFIG_B".into()) })
+        );
         let _ = NAMES.set(n);
         crate::platform::set(&GENERIC);
         let target = |conf: &str| GENERIC.target(conf).map(|t| t.name());

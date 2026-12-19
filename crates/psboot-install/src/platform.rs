@@ -34,6 +34,15 @@ pub struct Names {
 /// them.
 pub type Then = Box<dyn FnOnce(&Path) -> Res>;
 
+/// A platform's kernel bundle: the artifact's reference, and the symbols of its `native` file (whitespace between them),
+/// by which an install knows an image's kernel as one the machine runs without reading the artifact. Without them the
+/// install reads them from the registry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bundle {
+    pub image: String,
+    pub native: Option<String>,
+}
+
 /// The drive `method --target T` names: the method's arguments for it, what the method may write (no image store is
 /// looked for there), and what follows a method that installed a tree.
 pub struct Drive {
@@ -65,9 +74,9 @@ pub trait Platform: Sync {
     fn retry(&self) -> &'static str {
         "start the loader again to retry"
     }
-    /// The kernel bundle an image whose kernel is not one the machine runs gets in its /var ([`crate::kernel`]): an
-    /// artifact's reference. None by default.
-    fn kernel_bundle(&self) -> Option<String> {
+    /// The kernel bundle an image whose kernel is not one the machine runs gets in its /var ([`crate::kernel`]). None by
+    /// default.
+    fn kernel_bundle(&self) -> Option<Bundle> {
         None
     }
 }

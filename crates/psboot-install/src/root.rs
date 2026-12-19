@@ -63,14 +63,19 @@ impl Root {
         {
             failed.push((format!("the installer runtime {}", self.runtime.as_deref().unwrap_or("")), e));
         }
-        // No store holds it, and whether the image needs it is known only once the image is written.
-        if let Some(bundle) = crate::kernel::image(None, platform().kernel_bundle().as_deref())
-            && let Err(e) = find_layer(&bundle)
+        // No store holds it, and whether the image needs it is known only once the image is written. With the
+        // platform's symbols an image whose kernel the machine runs needs no lookup: a failed one does not stop it.
+        let bundle = platform().kernel_bundle();
+        if let Some(image) = crate::kernel::image(None, bundle.as_ref().map(|b| b.image.as_str()))
+            && let Err(e) = find_layer(&image)
         {
-            failed.push((
-                format!("the kernel bundle {bundle}, which an image whose kernel this machine does not run needs"),
-                e,
-            ));
+            let what =
+                format!("the kernel bundle {image}, which an image whose kernel this machine does not run needs");
+            if crate::kernel::given(bundle, &image).is_some() {
+                log(&format!("{what}: {e}"));
+            } else {
+                failed.push((what, e));
+            }
         }
         failed
     }
