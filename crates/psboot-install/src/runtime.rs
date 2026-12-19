@@ -466,7 +466,13 @@ mod tests {
         let second = super::lock(&p).map(drop);
         assert_eq!(second, Err(format!("another install is running ({} is locked)", p.display())));
         drop(first);
-        assert!(super::lock(&p).is_ok());
+        // A child another test has forked holds the file, and so the lock, until it execs.
+        let mut tries = 0;
+        while super::lock(&p).is_err() {
+            tries += 1;
+            assert!(tries < 200, "still locked");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         std::fs::remove_file(&p).unwrap();
     }
 
