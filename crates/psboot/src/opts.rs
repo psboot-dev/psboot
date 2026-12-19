@@ -82,20 +82,15 @@ impl Opts {
 
 pub(crate) fn opts() -> Opts {
     let (mut o, allowed) = (Opts::default(), policy());
-    let all = cmdline();
+    let (all, kernel) = (cmdline(), psboot_core::kernel_cmdline());
     // Locked down, the disk's words come first ([`cmdline`]) and add no kernel arguments: only psboot's options.
-    let unsigned = match allowed.extra_args {
-        false => all.split_whitespace().count() - psboot_core::kernel_cmdline().split_whitespace().count(),
-        true => 0,
-    };
-    let kernel = psboot_core::kernel_cmdline();
-    let at = match kexec::locked_down() {
+    let unsigned = match allowed.locked {
         true => all.split_whitespace().count().saturating_sub(kernel.split_whitespace().count()),
         false => 0,
     };
     let added = stub_added(&kernel, stub_added_var().as_deref());
     let one_cpu = unnamed_one_cpu(&kernel, added);
-    let stub = at..at + added;
+    let stub = unsigned..unsigned + added;
     let mut dashes = false;
     for (n, arg) in all.split_whitespace().enumerate() {
         let (k, v) = psboot_core::config::key_value(arg);

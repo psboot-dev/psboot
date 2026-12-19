@@ -15,6 +15,8 @@ const MENU_AFTER: Duration = Duration::from_secs(3);
 /// No device came or went and no driver loaded for this long: a root that is not there yet is no disk's that is
 /// being found, and one without entries will do ([`Search::settle`]).
 pub(crate) const SETTLED: Duration = Duration::from_secs(1);
+/// How long after a look the next one is, unless the block devices changed.
+const LOOK: Duration = Duration::from_secs(1);
 
 /// Where [`find_root`] is in its wait: a look when it is time, by the loop that waits for the root or by the
 /// menu each second.
@@ -26,8 +28,9 @@ pub(crate) struct Search {
     /// The block devices at the last look, and when that was.
     seen: Vec<std::ffi::OsString>,
     tried: Option<Instant>,
-    /// [`Plugin::unlock`](crate::Plugin::unlock) was asked.
-    asked: bool,
+    /// A plugin unlocked a volume or showed more ([`Plugin::unlock`](crate::Plugin::unlock)); while none has, they
+    /// are asked again at each look.
+    answered: bool,
     settled: bool,
 }
 
@@ -45,14 +48,14 @@ pub(crate) enum Step {
 impl Search {
     pub(crate) fn new(wait: Duration, now: Instant) -> Search {
         // Looked for once more before the wait is over, however short.
-        let unlisted_from = UNLISTED_WAIT.min(wait.saturating_sub(Duration::from_secs(1)));
+        let unlisted_from = UNLISTED_WAIT.min(wait.saturating_sub(LOOK));
         Search {
             started: now,
             until: now + wait,
             unlisted_from,
             seen: vec![],
             tried: None,
-            asked: false,
+            answered: false,
             settled: false,
         }
     }
@@ -79,7 +82,7 @@ impl Search {
         if self.over(now) {
             return Step::Over;
         }
-        if blocks == self.seen && self.tried.is_some_and(|t| now < t + Duration::from_secs(1)) {
+        if blocks == self.seen && self.tried.is_some_and(|t| now < t + LOOK) {
             return Step::Later;
         }
         (self.seen, self.tried) = (blocks, Some(now));
@@ -96,8 +99,8 @@ impl Search {
     /// or at a shorter wait's last look.
     fn asks(&self, now: Instant, settled: bool) -> bool {
         let wait = self.until.saturating_duration_since(self.started);
-        let late = MENU_AFTER.min(wait.saturating_sub(Duration::from_secs(1)));
-        !self.asked && (settled || now.saturating_duration_since(self.started) >= late)
+        let late = MENU_AFTER.min(wait.saturating_sub(LOOK));
+        !self.answered && (settled || now.saturating_duration_since(self.started) >= late)
     }
 
     /// Whether it looked `after` its start or later.
@@ -134,7 +137,7 @@ fn wait_for(specs: &[impl AsRef<str>], s: &mut Search, by: Duration, early: bool
                 if s.asks(Instant::now(), modules::settled(SETTLED))
                     && let Some(more) = plugins().iter().find_map(|p| p.unlock())
                 {
-                    s.asked = true;
+                    s.answered = true;
                     if more {
                         s.tried = None;
                     }
@@ -391,7 +394,7 @@ mod tests {
         let mut s = Search::new(ROOT_WAIT, t0);
         assert!(!s.asks(t0, false) && s.asks(t0, true), "not while disks still come");
         assert!(!s.asks(t0 + S(2), false) && s.asks(t0 + MENU_AFTER, false), "they never settle");
-        s.asked = true;
+        s.answered = true;
         assert!(!s.asks(t0 + S(9), true), "once");
         // A wait too short for that: at its last look.
         assert!(Search::new(S(0), t0).asks(t0, false));

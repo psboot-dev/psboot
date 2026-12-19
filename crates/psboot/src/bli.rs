@@ -401,9 +401,14 @@ fn saving() -> bool {
 }
 
 /// Whether psboot is the boot loader the variables speak of: where it stands in for the firmware
-/// ([`crate::Plugin::uefi_stand_in`]), or its stub said so (LoaderInfo), no other loader having started it.
+/// ([`crate::Plugin::uefi_stand_in`]), or [`loader_info`].
 fn the_loader() -> bool {
-    crate::uefi_stand_in() || (efivar::there() && efivar::text("LoaderInfo").is_some_and(|i| i.starts_with("psboot")))
+    crate::uefi_stand_in() || loader_info()
+}
+
+/// psboot's stub said psboot is the boot loader (LoaderInfo): no other loader started it.
+pub(crate) fn loader_info() -> bool {
+    efivar::there() && efivar::text("LoaderInfo").is_some_and(|i| i.starts_with("psboot"))
 }
 
 /// The entry booted: LoaderEntryLastBooted when the default is `@saved`; and, as the boot loader, the entries

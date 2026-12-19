@@ -217,15 +217,21 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
             LATE.store(o.hidden && !never_menu(&o), Ordering::Relaxed);
             if o.shell {
                 mount(&dev).unwrap_or_else(|e| fail(format!("cannot mount {}: {e}", dev.display())));
-                fail("psboot.shell is set; root is mounted on /mnt".to_string());
+                shell_on_root();
             }
             let (list, at) = picked_on(&dev, &menu::wanted(&o));
             let look = menu::look_of(&roots, &dev, &list, at);
             menu::Chosen { dev, list, at, edited: None, look }
         }
     };
+    // psboot.shell set in the menu, its root mounted.
     if o.shell {
-        fail("psboot.shell is set; root is mounted on /mnt".to_string());
+        shell_on_root();
     }
     boot_entry(&o, &roots, &args, chosen)
+}
+
+/// psboot.shell: psboot ends for the init's shell, the root on /mnt.
+fn shell_on_root() -> ! {
+    fail("psboot.shell is set; root is mounted on /mnt")
 }

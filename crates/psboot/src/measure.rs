@@ -35,11 +35,6 @@ pub struct Uki {
     pub more: Vec<PathBuf>,
 }
 
-/// psboot is the boot loader: not one that started psboot-stub, which measured what it is.
-fn loader() -> bool {
-    efivar::there() && efivar::text("LoaderInfo").is_some_and(|i| i.starts_with("psboot"))
-}
-
 /// The firmware's TPM, as the stub or the boot loader told the system (LoaderTpm2ActivePcrBanks).
 fn firmware_tpm() -> bool {
     efivar::there() && efivar::text("LoaderTpm2ActivePcrBanks").is_some_and(|b| banks(&b))
@@ -86,7 +81,8 @@ pub fn boot(kernel: &Path, initrd: &Path, cmdline: &str, uki: Option<&Uki>) -> i
         }
         return Ok(());
     }
-    let loader = loader();
+    // psboot is the boot loader: no other one measured what psboot is.
+    let loader = crate::bli::loader_info();
     let Err(e) = measure(kernel, initrd, cmdline, uki, loader) else { return Ok(()) };
     log!("cannot measure what boots into the TPM: {e}; marking its PCRs as failed");
     let own = [tpm::PLATFORM_CONFIG, tpm::BOOT_LOADER_CONFIG];

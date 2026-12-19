@@ -83,12 +83,11 @@ pub(crate) fn picked_on(dev: &Path, wants: &[Want]) -> (Vec<(PathBuf, bls::Entry
     (list, at)
 }
 
-/// The hidden menu was not asked for as psboot started: a key held when the entry is about to start still shows it
-/// ([`late_key_menu`]).
+/// The hidden menu was not asked for as psboot started: [`late_key_menu`] looks for a key again.
 pub(crate) static LATE: AtomicBool = AtomicBool::new(false);
 
-/// A keyboard that came after [`held`] looked (USB ones after a warm reboot, a Mac's seconds late) and a key held on
-/// it: psboot again, with the boot menu.
+/// psboot again, with the boot menu, for a key held when the entry is about to start: on a keyboard that came after
+/// [`held`] looked (USB ones after a warm reboot, a Mac's seconds late).
 ///
 /// [`held`]: crate::held
 fn late_key_menu() {
@@ -395,7 +394,7 @@ pub(crate) fn switch(title: &str, initrd: &Path) -> String {
 }
 
 /// The entry did not start, for `why`: back to the menu, or the restart loader.conf's reboot-on-error asks
-/// for, after 5 s as systemd-boot's.
+/// for, after [`RESTART_AFTER`] as systemd-boot's.
 pub(crate) fn failed_boot(why: String) -> ! {
     fs::write(scratch::AGAIN, "").ok();
     if !bli::restart_on_error() {
@@ -404,12 +403,15 @@ pub(crate) fn failed_boot(why: String) -> ! {
     restart(why, "loader.conf: reboot-on-error")
 }
 
-/// Restarts the machine after 5 s, with `why` and `because` on the console until then.
+/// How long `why` a boot failed stays on the console before the machine restarts.
+const RESTART_AFTER: Duration = Duration::from_secs(5);
+
+/// Restarts the machine after [`RESTART_AFTER`], with `why` and `because` on the console until then.
 fn restart(why: String, because: &str) -> ! {
     ui::quiet(false);
     log!("{why}");
-    log!("restarting in 5s ({because})");
-    sleep(Duration::from_secs(5));
+    log!("restarting in {}s ({because})", RESTART_AFTER.as_secs());
+    sleep(RESTART_AFTER);
     fail(power(Power::Restart))
 }
 
