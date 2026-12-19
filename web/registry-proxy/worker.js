@@ -6,6 +6,10 @@
 // come back. ORIGINS only keeps other web pages out: any other client can
 // send one of them as its Origin. With LOCALHOST set, as .dev.vars sets it
 // for a proxy run on this machine (wrangler dev), pages on localhost may too.
+// Requests are limited per client address by the REQUESTS binding, and
+// docker.io manifests also by DOCKER_MANIFESTS: Docker Hub counts those per
+// address, and through the Worker the address is Cloudflare's. Past a limit
+// (wrangler.toml), 429.
 const REGISTRIES = new Map([["ghcr.io", "ghcr.io"], ["quay.io", "quay.io"], ["docker.io", "registry-1.docker.io"]]);
 const PATH = /^\/v2\/[a-z0-9._\/-]+\/(manifests|blobs|tags)\/[A-Za-z0-9._:+-]+$/;
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
@@ -38,6 +42,11 @@ export default {
     const path = `/${rest.join("/")}`;
     const kind = PATH.exec(path)?.[1];
     if (!host || !kind || path.includes("..")) return new Response("not a registry path\n", { status: 404, headers: cors });
+    const key = req.headers.get("cf-connecting-ip") ?? "";
+    const limits = name === "docker.io" && kind === "manifests" ? [env.REQUESTS, env.DOCKER_MANIFESTS] : [env.REQUESTS];
+    for (const limit of limits) {
+      if (!(await limit.limit({ key })).success) return new Response("too many requests\n", { status: 429, headers: { ...cors, "retry-after": "60" } });
+    }
     let res;
     try {
       // Only a tag list takes parameters (n, last).

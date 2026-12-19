@@ -2,7 +2,11 @@
 // Usage: node test.mjs
 import worker from "./worker.js";
 
-const env = { ORIGINS: "https://psboot.dev" };
+// The rate-limiting bindings: `limited` names those that refuse; `counted` records their keys.
+let limited = [];
+let counted = [];
+const limiter = (name) => ({ limit: async ({ key }) => (counted.push(`${name} ${key}`), { success: !limited.includes(name) }) });
+const env = { ORIGINS: "https://psboot.dev", REQUESTS: limiter("REQUESTS"), DOCKER_MANIFESTS: limiter("DOCKER_MANIFESTS") };
 const ORIGIN = "https://psboot.dev";
 // The registries: `answer(url, headers)` gives each request's Response; `sent` records them.
 let answer = () => new Response("{}", { headers: { "content-type": "application/json" } });
@@ -43,6 +47,19 @@ check([...h.keys()].filter((k) => !k.startsWith("access-control-") && k !== "var
   "only PASSED of the registry's headers come back");
 answer = () => new Response("x", { headers: { "content-encoding": "gzip", "content-length": "99", "content-type": "t" } });
 check(!(await ask("/ghcr.io/v2/a/tags/list")).headers.has("content-length"), "no Content-Length for a body the fetch decoded");
+
+// Rate limits: by client address, docker.io manifests by both bindings, 429 with the CORS headers and nothing sent.
+counted = [];
+await ask("/docker.io/v2/library/alpine/manifests/latest", { headers: { "cf-connecting-ip": "192.0.2.1" } });
+await ask("/docker.io/v2/library/alpine/blobs/sha256:1", { headers: { "cf-connecting-ip": "192.0.2.1" } });
+check(counted.join() === "REQUESTS 192.0.2.1,DOCKER_MANIFESTS 192.0.2.1,REQUESTS 192.0.2.1", "requests are counted by client address");
+limited = ["DOCKER_MANIFESTS"];
+const over = await ask("/docker.io/v2/library/alpine/manifests/latest");
+check(over.status === 429 && over.headers.get("access-control-allow-origin") === ORIGIN && sent.length === 0 &&
+  (await ask("/ghcr.io/v2/a/manifests/1")).status === 200, "over DOCKER_MANIFESTS, only docker.io manifests get 429");
+limited = ["REQUESTS"];
+check((await ask("/ghcr.io/v2/a/blobs/sha256:1")).status === 429 && sent.length === 0, "over REQUESTS, everything gets 429");
+limited = [];
 
 // Tokens: a 401 with a Bearer challenge is answered with an anonymous token, which is kept for the repository.
 const tokenFor = (u) => /scope=repository%3A([^%]+)/.exec(u)?.[1];
