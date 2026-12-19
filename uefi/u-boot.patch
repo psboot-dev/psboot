@@ -370,3 +370,32 @@ index 37165f1a..f0af4aa0 100644
  			efi_clear_bootdev();
  		} else {
  			/* Image should be already loaded */
+diff --git a/lib/efi_loader/efi_smbios.c b/lib/efi_loader/efi_smbios.c
+index 8d2ef6de..0b7a82ce 100644
+--- a/lib/efi_loader/efi_smbios.c
++++ b/lib/efi_loader/efi_smbios.c
+@@ -35,10 +35,9 @@ efi_status_t efi_smbios_register(void)
+ 	void *buf;
+ 
+ 	addr = gd_smbios_start();
+-	if (!addr) {
+-		log_err("No SMBIOS tables to install\n");
+-		return EFI_NOT_FOUND;
+-	}
++	/* A machine without SMBIOS boots all the same. */
++	if (!addr)
++		return EFI_SUCCESS;
+ 
+ 	/* Mark space used for tables */
+ 	ret = efi_add_memory_map(addr, TABLE_SIZE, EFI_RUNTIME_SERVICES_DATA);
+@@ -49,7 +48,9 @@ efi_status_t efi_smbios_register(void)
+ 
+ 	/* Install SMBIOS information as configuration table */
+ 	buf = map_sysmem(addr, 0);
+-	ret = efi_install_configuration_table(&smbios3_guid, buf);
++	/* A BIOS's 32-bit entry point (_SM_) has a GUID of its own. */
++	ret = efi_install_configuration_table(memcmp(buf, "_SM3_", 5) ?
++					      &smbios_guid : &smbios3_guid, buf);
+ 	unmap_sysmem(buf);
+ 
+ 	return ret;
