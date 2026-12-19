@@ -21,6 +21,8 @@ mod registry;
 const LIVE: &str = "/usr/lib/psboot/live";
 /// The modules the live /init needs, when the image's kernel has them as modules.
 const MODULES: [&str; 3] = ["/loop.ko", "/squashfs.ko", "/overlay.ko"];
+/// Kept whole, for what those depend on: decompressors and checksums.
+const MODULES_DIR: &str = "kernel/lib/";
 /// cpio's limit for one file.
 const CPIO_MAX: u64 = u32::MAX as u64;
 /// Memory for each byte of layers: the image is about their size, built in memory and copied again by kexec.
@@ -119,14 +121,17 @@ struct Kept {
     size: u64,
 }
 
+/// Whether `m`, a path in a kernel's modules folder, is one of [`MODULES`].
+fn live_module(m: &str) -> bool {
+    let m = format!("/{m}");
+    MODULES.iter().any(|w| m.contains(w))
+}
+
 impl layer::Keep for Kept {
     fn wants(&mut self, p: &str) -> bool {
         if let Some(rest) = p.strip_prefix("usr/lib/modules/") {
             let Some((_, f)) = rest.split_once('/') else { return false };
-            return f == "vmlinuz" || f == "modules.dep" || f.starts_with("kernel/lib/") || {
-                let f = format!("/{f}");
-                MODULES.iter().any(|m| f.contains(m))
-            };
+            return f == "vmlinuz" || f == "modules.dep" || f.starts_with(MODULES_DIR) || live_module(f);
         }
         bootc::kargs_d(p) || selinux::wanted(p)
     }
@@ -177,7 +182,7 @@ impl Kept {
             }
             out.push(m.into());
         }
-        for m in deps.keys().filter(|m| MODULES.iter().any(|w| format!("/{m}").contains(w))) {
+        for m in deps.keys().filter(|m| live_module(m)) {
             add(m, &deps, &mut out, 0);
         }
         out
@@ -314,7 +319,12 @@ fn build(
     let modules = kver.as_deref().map_or(vec![], |k| kept.modules(k));
     for m in &modules {
         let data = kept.files.get(&format!("usr/lib/modules/{}/{m}", kver.as_deref().unwrap_or_default()));
-        let data = data.ok_or_else(|| format!("{m}: not in the image"))?;
+        let data = data.ok_or_else(|| match live_module(m) {
+            true => format!("{m}: not in the image"),
+            false => {
+                format!("{m}: the live /init needs it, and psboot keeps no module outside {MODULES_DIR} but those")
+            }
+        })?;
         let name = m.rsplit('/').next().unwrap_or(m);
         add(&mut out, &format!("lib/modules/{name}"), 0o100644, data)?;
     }

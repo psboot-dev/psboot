@@ -93,7 +93,8 @@ fn block_size(fd: &rustix::fd::OwnedFd) -> Result<u64, String> {
     }
 }
 
-/// Where a file of the image (ISO 9660: in one piece) is in it: offset and length.
+/// Where a file of a mounted image is in it: offset and length, the file taken to be in one piece (ISO 9660 keeps
+/// one so; UDF does most of the time).
 pub fn block(p: &str) -> Result<(u64, u64), String> {
     let fd = fs::open(p, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty()).map_err(|e| format!("{p}: {e}"))?;
     let size = block_size(&fd)?;

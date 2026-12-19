@@ -64,6 +64,27 @@ unsafe extern "C" {
 
 const MAGIC: &[u8; 8] = b"PSBOOTPE";
 const MAX: usize = 1024;
+/// After this program's path: where it is moved aside, and where the real winpeshl.exe goes when it cannot be.
+const ASIDE: &str = ".psboot";
+const REAL: &str = ".real.exe";
+
+const GENERIC_READ: u32 = 0x8000_0000;
+const GENERIC_WRITE: u32 = 0x4000_0000;
+const FILE_SHARE_READ: u32 = 1;
+const FILE_SHARE_ALL: u32 = 7;
+const CREATE_ALWAYS: u32 = 2;
+const OPEN_EXISTING: u32 = 3;
+const OPEN_ALWAYS: u32 = 4;
+const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+const FILE_END: u32 = 2;
+const MEM_COMMIT_RESERVE: u32 = 0x3000;
+const PAGE_READWRITE: u32 = 4;
+const MOVEFILE_REPLACE_EXISTING: u32 = 1;
+const GET_FILE_EX_INFO_STANDARD: u32 = 0;
+const INFINITE: u32 = 0xffff_ffff;
+const VIRTUAL_DISK_ACCESS_READ: u32 = 0x000d_0000;
+const ATTACH_READ_ONLY: u32 = 1;
+const ATTACH_PERMANENT: u32 = 4;
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -166,13 +187,14 @@ fn wide(s: &str) -> Wide {
 /// All of the file `name`.
 unsafe fn read_all(name: &Wide) -> Option<&'static [u8]> {
     unsafe {
-        let f = CreateFileW(name.b.as_ptr(), 0x8000_0000, 7, null_mut(), 3, 0, null_mut());
+        let f = CreateFileW(name.b.as_ptr(), GENERIC_READ, FILE_SHARE_ALL, null_mut(), OPEN_EXISTING, 0, null_mut());
         if f == INVALID {
             return None;
         }
         let mut size = 0i64;
         let ok = GetFileSizeEx(f, &mut size) != 0 && size > 0;
-        let buf = if ok { VirtualAlloc(null_mut(), size as usize, 0x3000, 4) } else { null_mut() };
+        let buf =
+            if ok { VirtualAlloc(null_mut(), size as usize, MEM_COMMIT_RESERVE, PAGE_READWRITE) } else { null_mut() };
         let mut at = 0usize;
         while !buf.is_null() && at < size as usize {
             let mut n = 0;
@@ -188,7 +210,15 @@ unsafe fn read_all(name: &Wide) -> Option<&'static [u8]> {
 
 unsafe fn write_all(name: &Wide, d: &[u8]) -> bool {
     unsafe {
-        let f = CreateFileW(name.b.as_ptr(), 0x4000_0000, 0, null_mut(), 2, 0x80, null_mut());
+        let f = CreateFileW(
+            name.b.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            null_mut(),
+            CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            null_mut(),
+        );
         if f == INVALID {
             return false;
         }
@@ -223,7 +253,7 @@ unsafe fn find(path: &[u16], size: u64, log: &Log) -> Option<Wide> {
             let mut p = Wide::new();
             p.push(&[(b'A' as u32 + l) as u16, b':' as u16]).push(path);
             let mut data = [0u32; 9];
-            if unsafe { GetFileAttributesExW(p.b.as_ptr(), 0, data.as_mut_ptr()) } != 0
+            if unsafe { GetFileAttributesExW(p.b.as_ptr(), GET_FILE_EX_INFO_STANDARD, data.as_mut_ptr()) } != 0
                 && ((data[7] as u64) << 32 | data[8] as u64) == size
             {
                 return Some(p);
@@ -250,13 +280,12 @@ unsafe fn mount(iso: &Wide) -> Result<(), (&'static str, u32)> {
         let ty = [0u32; 5];
         let params = [1u32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         let mut h = null_mut();
-        let e = open_vd(ty.as_ptr(), iso.b.as_ptr(), 0x000d_0000, 0, params.as_ptr(), &mut h);
+        let e = open_vd(ty.as_ptr(), iso.b.as_ptr(), VIRTUAL_DISK_ACCESS_READ, 0, params.as_ptr(), &mut h);
         if e != 0 {
             return Err(("OpenVirtualDisk", e));
         }
-        // Read-only, after this program ends too.
         let params = [1u32, 0, 0, 0, 0, 0, 0, 0];
-        let e = attach_vd(h, null_mut(), 1 | 4, 0, params.as_ptr(), null_mut());
+        let e = attach_vd(h, null_mut(), ATTACH_READ_ONLY | ATTACH_PERMANENT, 0, params.as_ptr(), null_mut());
         if e != 0 {
             return Err(("AttachVirtualDisk", e));
         }
@@ -268,14 +297,27 @@ unsafe fn mount(iso: &Wide) -> Result<(), (&'static str, u32)> {
 unsafe extern "system" fn start() -> ! {
     unsafe {
         let name = wide("X:\\psboot.log");
-        let f = CreateFileW(name.b.as_ptr(), 0x4000_0000, 1, null_mut(), 4, 0x80, null_mut());
+        let f = CreateFileW(
+            name.b.as_ptr(),
+            GENERIC_WRITE,
+            FILE_SHARE_READ,
+            null_mut(),
+            OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            null_mut(),
+        );
         if f != INVALID {
-            SetFilePointer(f, 0, null_mut(), 2);
+            SetFilePointer(f, 0, null_mut(), FILE_END);
         }
         let log = Log(f);
         let mut me = Wide::new();
         me.n = GetModuleFileNameW(null_mut(), me.b.as_mut_ptr(), MAX as u32) as usize;
         log.line(&[wide("psboot: ").s(), me.s()]);
+        // A path cut short comes back as MAX; the names made from it need room for REAL.
+        if me.n + REAL.len() >= MAX {
+            log.say("psboot: the program's path is too long");
+            ExitProcess(1)
+        }
         let Some((size, path, orig)) = read_all(&me).and_then(parts) else {
             log.say("psboot: no ISO or winpeshl.exe after the program");
             ExitProcess(1)
@@ -287,13 +329,13 @@ unsafe extern "system" fn start() -> ! {
         log.line(&[wide("psboot: ISO ").s(), iso.s()]);
         // The real one where it was, this one aside.
         let mut aside = Wide::new();
-        aside.push(me.s()).ascii(".psboot");
+        aside.push(me.s()).ascii(ASIDE);
         let mut run = Wide::new();
-        if MoveFileExW(me.b.as_ptr(), aside.b.as_ptr(), 1) != 0 && write_all(&me, orig) {
+        if MoveFileExW(me.b.as_ptr(), aside.b.as_ptr(), MOVEFILE_REPLACE_EXISTING) != 0 && write_all(&me, orig) {
             run.push(me.s());
         } else {
             log.error("psboot: cannot put winpeshl.exe back", GetLastError());
-            run.push(me.s()).ascii(".real.exe");
+            run.push(me.s()).ascii(REAL);
             if !write_all(&run, orig) {
                 log.error("psboot: cannot write it", GetLastError());
                 ExitProcess(1)
@@ -327,7 +369,7 @@ unsafe extern "system" fn start() -> ! {
             log.error("psboot: cannot start winpeshl.exe", GetLastError());
             ExitProcess(1)
         }
-        WaitForSingleObject(pi[0], 0xffff_ffff);
+        WaitForSingleObject(pi[0], INFINITE);
         ExitProcess(0)
     }
 }
