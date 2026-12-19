@@ -1,7 +1,7 @@
 //! psboot's own installer, psboot-install, where a platform's build puts it in psboot's initramfs (psboot-build's
 //! install set), with its config: `key=value` lines, as the settings have them.
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 pub const COMMAND: &str = "usr/lib/psboot/psboot-install";
 pub const CONF: &str = "etc/psboot/install.conf";
 /// The config's catalog list of the platform's images (`asahi`), which it must have.
@@ -85,6 +85,50 @@ pub fn update(conf: &str) -> Result<Option<&str>, String> {
     }
 }
 
+/// A line of psboot-install update's for psboot's menu, after the program's name and `: `: `update: now VERSION
+/// PATH` for a file on the ESP and its psboot version, `update: new BYTES PATH` or `update: changed BYTES PATH` for
+/// a file that differs (BYTES `?` when the host does not say), `update: download BYTES`, and `update: version OLD
+/// NEW PATH` for a file replaced (OLD `-` when not known). PATH is the rest of the line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Updated<'a> {
+    Now(&'a str, &'a str),
+    /// `new` or `changed`, the bytes, the path.
+    Differs(&'a str, Option<u64>, &'a str),
+    Download(u64),
+    Version(&'a str, &'a str, &'a str),
+}
+
+impl<'a> Updated<'a> {
+    /// The line after the program's name and `: `.
+    pub fn line(self) -> String {
+        match self {
+            Updated::Now(v, path) => format!("update: now {v} {path}"),
+            Updated::Differs(c, n, path) => format!("update: {c} {} {path}", n.map_or("?".into(), |n| n.to_string())),
+            Updated::Download(n) => format!("update: download {n}"),
+            Updated::Version(old, new, path) => format!("update: version {old} {new} {path}"),
+        }
+    }
+
+    /// A line of the log, the program's name first; None for any other.
+    pub fn of(line: &'a str) -> Option<Updated<'a>> {
+        let (name, rest) = line.split_once(": ")?;
+        if name.is_empty() || name.contains(char::is_whitespace) {
+            return None;
+        }
+        let (kind, rest) = rest.strip_prefix("update: ")?.split_once(' ')?;
+        match kind {
+            "now" => rest.split_once(' ').map(|(v, path)| Updated::Now(v, path)),
+            "new" | "changed" => rest.split_once(' ').map(|(n, path)| Updated::Differs(kind, n.parse().ok(), path)),
+            "download" => rest.parse().ok().map(Updated::Download),
+            "version" => {
+                let (old, rest) = rest.split_once(' ')?;
+                rest.split_once(' ').map(|(new, path)| Updated::Version(old, new, path))
+            }
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +177,22 @@ mod tests {
             ["http://asahi.psboot.dev/esp", "HTTPS://h", "https://", "https:///x", "ftp://h", "/esp", "https://h/a b"]
         {
             assert_eq!(update(&format!("update={bad}\n")), Err(format!("update={bad}: not an https:// URL")), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_update_lines_read_back() {
+        for u in [
+            Updated::Now("0.1.0+a", "EFI/BOOT/BOOTAA64.EFI"),
+            Updated::Differs("changed", Some(41), "EFI/a b"),
+            Updated::Differs("new", None, "m1n1/boot.bin"),
+            Updated::Download(41),
+            Updated::Version("-", "0.1.0+b", "EFI/BOOT/BOOTAA64.EFI"),
+        ] {
+            assert_eq!(Updated::of(&format!("psboot-install: {}", u.line())), Some(u));
+        }
+        for log in ["new 5 x", "psboot-install: new 5 x", "x: update: download ?", "a b: update: download 5", ""] {
+            assert_eq!(Updated::of(log), None, "{log}");
         }
     }
 }

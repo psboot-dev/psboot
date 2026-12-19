@@ -6,9 +6,10 @@
 use crate::auto::{CANCEL, cancel_point};
 use crate::mounts;
 use crate::net::{address, network};
-use crate::{Res, log, out, step};
+use crate::{Res, log, step};
 use psboot_blk::probe::probe;
 use psboot_core::uki;
+use psboot_images::installer::Updated;
 use psboot_images::oci::{self, Sha256};
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
@@ -430,7 +431,7 @@ fn run(
 ) -> Res {
     for p in plan.iter().filter(|p| p.change != Change::New) {
         if let Some(v) = &p.version {
-            out(&format!("now {v} {}", p.listed.path));
+            log(&Updated::Now(v, &p.listed.path).line());
         }
     }
     let changes: Vec<&Planned> = plan.iter().filter(|p| p.change != Change::Same).collect();
@@ -445,10 +446,9 @@ fn run(
         for p in &changes {
             let n = length(&url_of(url, &p.listed.path));
             all += n.unwrap_or(0);
-            let n = n.map_or("?".to_string(), |n| n.to_string());
-            out(&format!("{} {n} {}", p.change.word(), p.listed.path));
+            log(&Updated::Differs(p.change.word(), n, &p.listed.path).line());
         }
-        out(&format!("download {all}"));
+        log(&Updated::Download(all).line());
         return Ok(());
     }
     step("Downloading psboot's new files");
@@ -472,7 +472,7 @@ fn run(
 fn report(files: &[(&Planned, &[u8])]) {
     for (p, b) in files {
         if let Some(new) = version(&mut io::Cursor::new(b)) {
-            out(&format!("version {} {new} {}", p.version.as_deref().unwrap_or("-"), p.listed.path));
+            log(&Updated::Version(p.version.as_deref().unwrap_or("-"), &new, &p.listed.path).line());
         }
     }
     log("psboot is updated: restart to use it");
