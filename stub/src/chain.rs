@@ -2,7 +2,7 @@
 //! firmware's El Torito driver takes, or a FAT disk of files (vfat.rs). Under Secure Boot only once someone at the
 //! console said yes.
 use crate::devpath::{self, Node};
-use crate::efi::{self, Handles, PSBOOT, ok, pages};
+use crate::efi::{self, Handles, PSBOOT, ok, pages, print};
 use crate::text::{Text, Ucs2};
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
@@ -210,13 +210,6 @@ fn say(st: &SystemTable, e: &str, s: Status) {
         t.ascii(b" (status 0x").hex(s.0 as u64, 16).ascii(b")");
     }
     print(st, t.ascii(b"\r\n").get());
-}
-
-/// `t`, with its NUL, on the console.
-fn print(st: &SystemTable, t: &[u16]) {
-    if !st.stdout.is_null() {
-        let _ = unsafe { ((*st.stdout).output_string)(st.stdout, t.as_ptr()) };
-    }
 }
 
 /// Whether the person at the console lets `r` start: Enter or y within 10 s.
