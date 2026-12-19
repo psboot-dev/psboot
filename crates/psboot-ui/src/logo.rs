@@ -320,6 +320,44 @@ fn put(c: &mut Canvas, turn: Turn, logo: &Logo, top: usize) -> (usize, usize, us
     (w, h, x, y)
 }
 
+/// Where [`run`] draws: the screen, or a test's.
+trait Screen: Send + 'static {
+    type Shown: Draw;
+    type Parked;
+    /// The first framebuffer as it is now: another is another driver's.
+    fn now(&self) -> Option<(u64, String)>;
+    fn open(&self) -> std::io::Result<Self::Shown>;
+    /// The picture [`park`]ed, which goes once the log has the screen.
+    fn parked(&self) -> &'static Mutex<Option<Self::Parked>>;
+}
+
+trait Draw {
+    /// The picture under the lines.
+    fn paint(&mut self);
+    /// The lines over it, then on the screen all of it, or with `all` false the rows of the lines.
+    fn draw(&mut self, all: bool);
+}
+
+/// The screen of the terminal it holds.
+struct Fb0(File);
+
+impl Screen for Fb0 {
+    type Shown = Shown;
+    type Parked = Pixels;
+
+    fn now(&self) -> Option<(u64, String)> {
+        screen()
+    }
+
+    fn open(&self) -> std::io::Result<Shown> {
+        Shown::open(&self.0)
+    }
+
+    fn parked(&self) -> &'static Mutex<Option<Pixels>> {
+        &PARKED
+    }
+}
+
 impl Shown {
     fn open(tty: &File) -> std::io::Result<Shown> {
         let fb = Fb::open(tty)?;
@@ -333,8 +371,10 @@ impl Shown {
         s.paint();
         Ok(s)
     }
+}
 
-    /// The picture under the lines: the icon of the entry that boots, else the firmware's logo or the platform's.
+impl Draw for Shown {
+    /// The icon of the entry that boots, else the firmware's logo or the platform's.
     fn paint(&mut self) {
         FRESH.store(false, Ordering::Relaxed);
         let entry = ENTRY.lock().unwrap_or_else(|e| e.into_inner());
@@ -383,29 +423,28 @@ impl Shown {
 }
 
 /// `parked`: a picture is on the screen ([`park`]), for the next one for a while.
-fn run(tty: File, parked: bool) {
+fn run<S: Screen>(out: S, parked: bool) {
     let kept = KMSG.lock().unwrap_or_else(|e| e.into_inner()).take();
     let mut kmsg = kept.or_else(|| OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open("/dev/kmsg").ok());
     let until = Instant::now() + if parked { NEXT } else { Duration::ZERO };
     while !STOP.load(Ordering::Relaxed) && !ASKED.load(Ordering::Relaxed) && Instant::now() < until {
         thread::park_timeout(until.saturating_duration_since(Instant::now()));
     }
-    let (mut on, mut shown): (Option<(u64, String)>, Option<Shown>) = (None, None);
+    let (mut on, mut shown): (Option<(u64, String)>, Option<S::Shown>) = (None, None);
     let mut waiting = parked;
     while !STOP.load(Ordering::Relaxed) {
         let asked = ASKED.load(Ordering::Relaxed);
         let news = kmsg.as_mut().is_some_and(read) | NEWS.swap(false, Ordering::Relaxed) | asked;
         let fresh = FRESH.load(Ordering::Relaxed);
-        let now = screen();
+        let now = out.now();
         if now != on {
             // The new one has the screen before the old one goes: no console between. Nor a picture that is
             // taken meanwhile ([`unpark`]), which stays when there is no log to draw.
-            let mut picture = PARKED.lock().unwrap_or_else(|e| e.into_inner());
+            let mut picture = out.parked().lock().unwrap_or_else(|e| e.into_inner());
             if waiting && picture.is_none() {
                 break;
             }
-            let new =
-                now.as_ref().and_then(|_| Shown::open(&tty).map_err(|e| log!("no log over the boot logo: {e}")).ok());
+            let new = now.as_ref().and_then(|_| out.open().map_err(|e| log!("no log over the boot logo: {e}")).ok());
             on = now;
             if let Some(mut s) = new {
                 s.draw(true);
@@ -480,7 +519,7 @@ fn begin(parked: bool) {
         psboot_core::listen(heard);
     });
     STOP.store(false, Ordering::Relaxed);
-    *drawing = Some(thread::spawn(move || run(tty, parked)));
+    *drawing = Some(thread::spawn(move || run(Fb0(tty), parked)));
 }
 
 /// The entry picked to boot, or a system to restart into: its icon, when it has one (a letter is none), white where
@@ -738,5 +777,103 @@ mod tests {
         assert_eq!(record(b"7,341,5140902,-;debugging\n"), None);
         assert_eq!(record(b"13,342,5140903,-;psboot: its own\n"), None);
         assert_eq!(record(b"no record"), None);
+    }
+
+    /// A screen that notes what is done with it.
+    #[derive(Clone, Default)]
+    struct Fake(std::sync::Arc<Mutex<Vec<&'static str>>>);
+
+    static FAKE_PARKED: Mutex<Option<u8>> = Mutex::new(None);
+    /// The log's statics are the process's: one run at a time.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    impl Fake {
+        fn note(&self, what: &'static str) {
+            self.0.lock().unwrap().push(what);
+        }
+
+        fn seen(&self) -> Vec<&'static str> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    impl Screen for Fake {
+        type Shown = Fake;
+        type Parked = u8;
+
+        fn now(&self) -> Option<(u64, String)> {
+            Some((1, "0 fake\n".into()))
+        }
+
+        fn open(&self) -> std::io::Result<Fake> {
+            self.note("open");
+            Ok(self.clone())
+        }
+
+        fn parked(&self) -> &'static Mutex<Option<u8>> {
+            &FAKE_PARKED
+        }
+    }
+
+    impl Draw for Fake {
+        fn paint(&mut self) {
+            self.note("paint");
+        }
+
+        fn draw(&mut self, all: bool) {
+            self.note(if all { "all" } else { "lines" });
+        }
+    }
+
+    /// `run` on a fake screen, as [`begin`] starts it.
+    fn started(parked: bool) -> Fake {
+        STOP.store(false, Ordering::Relaxed);
+        ASKED.store(false, Ordering::Relaxed);
+        *KMSG.lock().unwrap() = File::open("/dev/null").ok();
+        let f = Fake::default();
+        let g = f.clone();
+        *DRAWING.lock().unwrap() = Some(thread::spawn(move || run(g, parked)));
+        f
+    }
+
+    #[test]
+    fn a_parked_picture_goes_to_the_next_screen_or_to_the_log() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        // Taken by the next screen within NEXT: the log never opens the screen, and ends.
+        *FAKE_PARKED.lock().unwrap() = Some(1);
+        let f = started(true);
+        thread::sleep(NEXT / 3);
+        assert_eq!(FAKE_PARKED.lock().unwrap().take(), Some(1));
+        DRAWING.lock().unwrap().take().unwrap().join().unwrap();
+        assert!(f.seen().is_empty());
+        // Left: then the log has the screen, all of it drawn at once, and the picture goes.
+        *FAKE_PARKED.lock().unwrap() = Some(2);
+        let f = started(true);
+        thread::sleep(NEXT * 2);
+        assert_eq!(f.seen()[..2], ["open", "all"]);
+        assert!(FAKE_PARKED.lock().unwrap().is_none());
+        // now(): what is logged is on the screen when it returns.
+        let before = f.seen().len();
+        now();
+        assert_eq!(f.seen()[before..], ["lines"]);
+        assert!(!ASKED.load(Ordering::Relaxed));
+        stop();
+        assert!(DRAWING.lock().unwrap().is_none());
+        let after = f.seen().len();
+        thread::sleep(TICK * 2);
+        assert_eq!(f.seen().len(), after);
+    }
+
+    #[test]
+    fn not_parked_the_log_has_the_screen_at_once() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let f = started(false);
+        thread::sleep(TICK);
+        assert_eq!(f.seen()[..2], ["open", "all"]);
+        // An entry's icon: the picture is painted again, all of it drawn.
+        FRESH.store(true, Ordering::Relaxed);
+        thread::sleep(TICK * 2);
+        assert_eq!(f.seen()[2..4], ["paint", "all"]);
+        stop();
     }
 }
