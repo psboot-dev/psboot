@@ -89,7 +89,7 @@ pub struct Header {
     /// The length of the data, and of the name with its NUL.
     pub size: u32,
     pub namesize: u32,
-    /// How many names the file has, its inode and its device's major and minor: 0 where they are not hex.
+    /// How many names the file has, its inode and its device's major and minor.
     pub nlink: u32,
     pub ino: u32,
     pub dev: (u32, u32),
@@ -102,12 +102,12 @@ impl Header {
     }
 }
 
-/// The eight hex digits of field `i` of the header `head`.
-fn field(head: &[u8], i: usize) -> io::Result<u32> {
-    std::str::from_utf8(&head[6 + i * 8..14 + i * 8])
-        .ok()
-        .and_then(|s| u32::from_str_radix(s, 16).ok())
-        .ok_or_else(|| bad("bad header"))
+/// The fields of a header, eight hex digits each.
+const FIELDS: usize = 13;
+
+/// Field `i` of the header `head`, whose fields are all hex.
+fn field(head: &[u8], i: usize) -> u32 {
+    head[6 + i * 8..14 + i * 8].iter().fold(0, |n, &c| n << 4 | (c as char).to_digit(16).unwrap_or(0))
 }
 
 /// The header at the start of `b`: newc's 070701, or 070702, whose checksum is not looked at.
@@ -116,14 +116,16 @@ pub fn header(b: &[u8]) -> io::Result<Header> {
     if &head[..6] != b"070701" && &head[..6] != b"070702" {
         return Err(bad("not newc"));
     }
-    let or_0 = |i: usize| field(head, i).unwrap_or(0);
+    if !head[6..6 + FIELDS * 8].iter().all(u8::is_ascii_hexdigit) {
+        return Err(bad("bad header"));
+    }
     Ok(Header {
-        mode: field(head, 1)?,
-        size: field(head, 6)?,
-        namesize: field(head, 11)?,
-        nlink: or_0(4),
-        ino: or_0(0),
-        dev: (or_0(7), or_0(8)),
+        mode: field(head, 1),
+        size: field(head, 6),
+        namesize: field(head, 11),
+        nlink: field(head, 4),
+        ino: field(head, 0),
+        dev: (field(head, 7), field(head, 8)),
     })
 }
 
@@ -140,7 +142,7 @@ fn entry(b: &[u8], at: usize) -> io::Result<(Entry<'_>, Header, usize)> {
     let name = std::str::from_utf8(name).map_err(|_| bad("name not UTF-8"))?;
     let data_at = past(name_at, namesize, "name past the end")?.next_multiple_of(4);
     let data = b.get(data_at..).and_then(|b| b.get(..size)).ok_or_else(|| bad("data past the end"))?;
-    let rdev = if name == TRAILER { (0, 0) } else { (field(head, 9)?, field(head, 10)?) };
+    let rdev = if name == TRAILER { (0, 0) } else { (field(head, 9), field(head, 10)) };
     Ok((Entry { name, mode, data, rdev }, h, past(data_at, size, "data past the end")?.next_multiple_of(4)))
 }
 
@@ -246,6 +248,21 @@ mod tests {
         assert_eq!(first(&c).unwrap().0[1].data, b"data");
         assert_eq!(header(&c).unwrap().linked(), Some((0, 3, 7)));
         assert!(header(b"07070").is_err() && header(&[&b"070707"[..], &c[6..]].concat()).is_err());
+    }
+
+    /// Every field of a header is hex, the inode and the names' count as much as the sizes.
+    #[test]
+    fn only_hex_fields() {
+        let c = newc(7, 1, "a", b"data");
+        assert!(header(&c).is_ok());
+        for (field, digit) in (0..FIELDS).flat_map(|f| [(f, b'g'), (f, b'+'), (f, b' ')]) {
+            let mut b = c.clone();
+            b[6 + field * 8] = digit;
+            assert!(header(&b).is_err() && read(&b).is_err(), "{field} {}", digit as char);
+        }
+        let mut upper = c.clone();
+        upper[6..14].copy_from_slice(b"0000000A");
+        assert_eq!(header(&upper).unwrap().ino, 10);
     }
 
     #[test]

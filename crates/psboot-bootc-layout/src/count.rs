@@ -99,18 +99,18 @@ impl Counter {
     }
 
     /// After psboot-bless.service took the counter off (or found none to take): this deployment joins the
-    /// blessed list when it is the default entry's (not one picked in the menu while another is).
-    pub fn bless(&self) -> Result<(), String> {
+    /// blessed list when it is the default entry's (not one picked in the menu while another is). Whether it is.
+    pub fn bless(&self) -> Result<bool, String> {
         let Some((Some(me), true)) = next::default_entry().map(|(d, running)| (d.id(), running)) else {
-            log!("not the default entry's deployment: the boot files stay");
-            return Ok(());
+            return Ok(false);
         };
         let list = lines(self.blessed);
         if list.last() == Some(&me) {
-            return Ok(());
+            return Ok(true);
         }
         let there = |id: &str| Deployment::named(id).is_some_and(|d| d.there());
         replace(Path::new(self.blessed), with(list, &me, there).as_bytes())
+            .map(|()| true)
             .map_err(|e| format!("{}: {e}", self.blessed))
     }
 }
