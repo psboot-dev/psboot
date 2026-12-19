@@ -731,13 +731,18 @@ impl Out {
     }
 }
 
-/// The terminal for a menu or editor that may be text on the serial console, and whether there is a screen. A
-/// screen without virtual terminals (unkernel's) has the console only.
+/// The terminal for a menu or editor that may be text on the serial console, and whether there is a screen.
 pub(crate) fn menu_tty() -> Option<(File, bool)> {
     let screen = connected();
-    let open = |p| OpenOptions::new().write(true).open(p);
-    let tty = if screen { open(TTY).or_else(|_| open(CONSOLE)) } else { open(CONSOLE) };
+    let tty = if screen { screen_tty() } else { OpenOptions::new().write(true).open(CONSOLE) };
     Some((tty.ok()?, screen))
+}
+
+/// The screen's terminal: its virtual terminal, else the console, which is all a screen without virtual terminals
+/// (unkernel's, a kernel without CONFIG_VT) has.
+fn screen_tty() -> io::Result<File> {
+    let open = |p| OpenOptions::new().write(true).open(p);
+    open(TTY).or_else(|_| open(CONSOLE))
 }
 
 /// The screen for one thing shown on it, the kernel's messages quiet meanwhile; dropped, the log over the boot
@@ -753,7 +758,7 @@ impl OnScreen {
         if !connected() {
             return None;
         }
-        let tty = OpenOptions::new().write(true).open(TTY).ok()?;
+        let tty = screen_tty().ok()?;
         let was = QUIET.load(Ordering::Relaxed);
         quiet(true);
         Some(OnScreen { out: Out::open(tty), was })
