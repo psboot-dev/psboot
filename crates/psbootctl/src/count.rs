@@ -373,9 +373,14 @@ mod tests {
         fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(check(&f, Duration::from_millis(500)), Err("not done after 0 s".into()));
         let child = fs::read_to_string(&child).unwrap();
-        // Killed: gone, or a zombie where nothing reaps it.
-        let stat = fs::read_to_string(format!("/proc/{}/stat", child.trim())).unwrap_or_default();
-        assert!(stat.is_empty() || stat.contains(") Z "), "{stat}");
+        // Killed: gone, or a zombie where nothing reaps it, once the kernel has run it for the last time.
+        let stat = || fs::read_to_string(format!("/proc/{}/stat", child.trim())).unwrap_or_default();
+        let gone = |s: &str| s.is_empty() || s.contains(") Z ");
+        let end = std::time::Instant::now() + Duration::from_secs(2);
+        while !gone(&stat()) && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(gone(&stat()), "{}", stat());
         fs::remove_dir_all(&t).unwrap();
     }
 }
