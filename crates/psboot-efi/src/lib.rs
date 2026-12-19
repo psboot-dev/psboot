@@ -227,21 +227,25 @@ pub fn keep(name: &str) {
 }
 
 /// Where [`restore_from`] mounts the root.
-const AT: &str = "/tmp/psboot-efivars";
+const AT: &std::ffi::CStr = c"/tmp/psboot-efivars";
+
+fn at() -> &'static str {
+    AT.to_str().unwrap_or_default()
+}
 
 /// [`restore`] from the root on `dev` as soon as psboot found it, under U-Boot: before psboot reads what
 /// bootctl and systemctl asked of this boot. A one-shot variable put back leaves the file, which only the
 /// booted system's shutdown saves again: a boot that stops before would take it again.
 pub fn restore_from(dev: &Path) {
-    if firmware() != Firmware::UBoot || Kind::of(dev) != Kind::Disk || fs::create_dir_all(AT).is_err() {
+    if firmware() != Firmware::UBoot || Kind::of(dev) != Kind::Disk || fs::create_dir_all(at()).is_err() {
         return;
     }
-    if psboot_core::disk::peek_at(dev, AT, false).is_err() {
+    if psboot_core::disk::peek_at(dev, at(), false).is_err() {
         return;
     }
-    let file = Path::new(&psboot_core::config::dir(Path::new(AT))).join("ubootefi.var");
-    let back = restore(&Path::new(AT).join(&file), &[]);
-    psboot_core::disk::umount(c"/tmp/psboot-efivars");
+    let file = Path::new(&psboot_core::config::dir(Path::new(at()))).join("ubootefi.var");
+    let back = restore(&Path::new(at()).join(&file), &[]);
+    psboot_core::disk::umount(AT);
     let once: Vec<_> = one_shots().into_iter().filter(|n| back.contains(n)).collect();
     if !once.is_empty() {
         forget_on(dev, &file, &once);
@@ -252,20 +256,19 @@ pub fn restore_from(dev: &Path) {
 /// ([`psboot_core::disk::unwritable`]).
 fn forget_on(dev: &Path, file: &Path, names: &[String]) {
     use psboot_core::disk;
-    const AT_C: &std::ffi::CStr = c"/tmp/psboot-efivars";
-    if disk::mount_at(dev, AT, libc::MS_RDONLY).is_err() {
+    if disk::mount_at(dev, at(), libc::MS_RDONLY).is_err() {
         return;
     }
-    if disk::remount_rw_at(AT_C) {
-        let file = Path::new(AT).join(file);
+    if disk::remount_rw_at(AT) {
+        let file = Path::new(at()).join(file);
         match forget(&file, names) {
             Ok(()) => psboot_core::log!("{} taken from {} for this boot only", names.join(", "), file.display()),
             Err(e) => psboot_core::log!("cannot take {} from {}: {e}", names.join(", "), file.display()),
         }
         unsafe { libc::sync() };
-        disk::remount_ro_at(AT_C);
+        disk::remount_ro_at(AT);
     }
-    disk::umount(AT_C);
+    disk::umount(AT);
 }
 
 /// U-Boot's `file` without the variables `names`, as efivarfs names them.
@@ -418,7 +421,8 @@ fn saved_vars(b: &[u8]) -> Vec<(String, Vec<u8>)> {
             && !secure_boot_state(&name, &guid)
             && !(name == LOADER_PART && guid.eq_ignore_ascii_case(LOADER))
         {
-            let mut value = v.attr.to_le_bytes().to_vec();
+            // Only the attributes a variable keeps: not APPEND_WRITE, which efivarfs takes as an append.
+            let mut value = (v.attr & NV_BS_RT).to_le_bytes().to_vec();
             value.extend(v.data);
             out.push((format!("{name}-{guid}"), value));
         }
@@ -609,7 +613,7 @@ mod tests {
         b.extend(var(3, "BsOnly", b"x"));
         b.extend(var(0x27, "Auth", b"x"));
         b.extend(var(7, "../../../etc/shadow", b"x"));
-        b.extend(var(7, "BootOrder", &[0, 0]));
+        b.extend(var(0x47, "BootOrder", &[0, 0]));
         let n = b.len() as u32;
         b[16..20].copy_from_slice(&n.to_le_bytes());
         let crc = gpt::crc32(&b[24..]);
@@ -621,6 +625,7 @@ mod tests {
             ["Boot0000-7aacc324-7fc3-47f2-921e-440ec670fa9e", "BootOrder-7aacc324-7fc3-47f2-921e-440ec670fa9e"]
         );
         assert_eq!(got[0].1, b"\x07\0\0\0entry");
+        assert_eq!(got[1].1, b"\x07\0\0\0\0\0", "set, not appended to");
     }
 
     #[test]
