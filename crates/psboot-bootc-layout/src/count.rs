@@ -16,6 +16,7 @@ pub const TRIES: u32 = 3;
 const BLESS_UNIT: &str = "usr/lib/systemd/system/psboot-bless.service";
 
 /// A platform's boot counting: where it keeps its lists and binds a read-only entries directory, and its option.
+/// What every platform shares stays fixed: psboot's own [`BLESS_UNIT`] and kernel-install's /etc/kernel/tries.
 pub struct Counter {
     /// The deployments that had a good boot as the default entry, the latest last.
     pub blessed: &'static str,
@@ -42,9 +43,8 @@ pub fn tries_of(option: Option<String>, file: Option<String>) -> u32 {
 fn boots(options: &str, d: &Deployment, sysroot: &Path) -> bool {
     match (crate::Deployment::of(options), d) {
         (Some(crate::Deployment::Ostree(link)), Deployment::Ostree(root)) => {
-            let real = |p: &Path| fs::canonicalize(p).ok();
-            let link = real(&sysroot.join(link.trim_start_matches('/')));
-            link.is_some() && link == real(root)
+            let link = next::checkout(sysroot, &link);
+            link.is_some() && link == fs::canonicalize(root).ok()
         }
         (Some(crate::Deployment::Composefs(v)), Deployment::Composefs(w)) => &v == w,
         _ => false,
@@ -136,9 +136,7 @@ pub fn add_tries_in(
 /// The type 1 entries with a counter: the name without one, the deployment it boots, and the file.
 pub fn counting(top: &Path, sysroot: &Path) -> Vec<(PathBuf, String, PathBuf)> {
     let id = |options: &str| match crate::Deployment::of(options)? {
-        crate::Deployment::Ostree(link) => {
-            Deployment::Ostree(fs::canonicalize(sysroot.join(link.trim_start_matches('/'))).ok()?).id()
-        }
+        crate::Deployment::Ostree(link) => Deployment::Ostree(next::checkout(sysroot, &link)?).id(),
         crate::Deployment::Composefs(v) => Some(v),
     };
     let entries = Root(top).entries().into_iter().filter(|(f, _)| f.extension().is_some_and(|x| x == "conf"));
@@ -153,7 +151,8 @@ pub fn forget_in(top: &Path, sysroot: &Path, tried: &[String], bind: &Path) -> V
 /// Renames an entry's file; in a directory whose mount is read-only, through a writable bind of it at `bind`.
 fn rename(from: &Path, to: &Path, bind: &Path) -> std::io::Result<()> {
     let renamed = match fs::rename(from, to) {
-        Err(e) if e.raw_os_error() == Some(libc::EROFS) => rename_bound(from, to, bind).map_err(|_| e),
+        Err(e) if e.raw_os_error() == Some(libc::EROFS) => rename_bound(from, to, bind)
+            .map_err(|b| std::io::Error::new(e.kind(), format!("{e}; through {}: {b}", bind.display()))),
         r => r,
     };
     renamed.map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", from.display())))?;
@@ -210,8 +209,6 @@ fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
-
-    // The fixtures and answers of psboot-ps5's count.rs as of 9738176.
 
     fn tmp(name: &str) -> PathBuf {
         let t = std::env::temp_dir().join(format!("psboot-bootc-{name}-{}", std::process::id()));
