@@ -288,7 +288,8 @@ fn a_macs_disk_gains_roots_before_its_recovery() {
         );
         // Neither Apple's nor the ESP are ours to remove.
         for n in 1..=5 {
-            assert!(removal(&f, 4096, n, None).unwrap_err().contains("not made by psboot's installer"));
+            let e = removal(&f, 4096, n, None).unwrap_err();
+            assert!(e.contains("not made by psboot's installer") || e.contains("is of an Apple type"), "{e}");
         }
         let _ = fs::remove_file(&img);
     }
