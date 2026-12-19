@@ -93,7 +93,7 @@
   <nav class="top">
     <a class="home" href="./">psboot</a>
     <a href="https://images.psboot.dev/">Images</a>
-    <a href="@SOURCE@/releases/tag/nightly">Downloads</a>
+    <a href="@SOURCE@/releases/latest">Downloads</a>
     <a href="@SOURCE@">Source</a>
   </nav>
 
@@ -138,8 +138,8 @@
   <ol class="steps">
     <li>
       <h3>Try it from a USB drive</h3>
-      <p class="dim">Unpack <a href="@SOURCE@/releases/download/nightly/psboot-x86_64.zip">psboot-x86_64.zip</a>
-        (arm64: <a href="@SOURCE@/releases/download/nightly/psboot-aarch64.zip">psboot-aarch64.zip</a>)
+      <p class="dim">Unpack <a href="@SOURCE@/releases/latest/download/psboot-x86_64.zip">psboot-x86_64.zip</a>
+        (arm64: <a href="@SOURCE@/releases/latest/download/psboot-aarch64.zip">psboot-aarch64.zip</a>)
         onto a FAT USB drive and start the PC from it. psboot lists the systems on the PC's disks and writes to them
         only what systemd-boot writes: boot counters and the random seed.</p>
     </li>
@@ -147,13 +147,16 @@
       <h3>Install it from Linux</h3>
       <p class="dim">The <code>.efi</code> installs itself: it goes on the ESP as <code>EFI/psboot/psboot.efi</code>,
         first in the firmware's boot order, with <code>psbootctl</code> to manage it.</p>
-      <pre><code><span class="p">$ </span>curl -LO @SOURCE@/releases/download/nightly/psboot-x86_64.efi
+      <pre><code><span class="p">$ </span>curl -LO @SOURCE@/releases/latest/download/psboot-x86_64.efi
+<span class="p">$ </span>curl -LO @SOURCE@/releases/latest/download/SHA256SUMS
+<span class="p">$ </span>sha256sum --ignore-missing -c SHA256SUMS
 <span class="p">$ </span>sudo sh psboot-x86_64.efi install</code></pre>
     </li>
   </ol>
   <p class="note">The release is unsigned: with Secure Boot on, enroll your own key or turn Secure Boot off. A PC
     without UEFI starts psboot through U-Boot; the <a href="@SOURCE@#readme">README</a>
-    has that and everything else.</p>
+    has that and everything else. The <a href="@SOURCE@/releases/tag/nightly">nightly release</a> is built from
+    each change to main.</p>
 
   <h2>Systems to boot</h2>
   <p class="dim"><a href="https://images.psboot.dev/">images.psboot.dev</a> lists bootc images (Bazzite, Bluefin,

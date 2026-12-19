@@ -36,10 +36,11 @@ says so of these:
 
 ## Files
 
-The [nightly release](https://github.com/psboot-dev/psboot/releases/tag/nightly) (their sha256s in `SHA256SUMS`,
-replaced after them: a file that does not match it is newer) and `ghcr.io/psboot-dev/psboot:latest`, also tagged with
-the commit's first 12 digits (`podman artifact pull`; a pull request's from this repository: its head commit's, and
-`pr-<n>`), hold, for x86_64 and arm64, unsigned:
+The [newest release](https://github.com/psboot-dev/psboot/releases/latest), the
+[nightly release](https://github.com/psboot-dev/psboot/releases/tag/nightly), built from each push to main (their
+sha256s in `SHA256SUMS`, which the nightly release replaces after its files: a file that does not match it is newer),
+and `ghcr.io/psboot-dev/psboot:latest`, also tagged with the commit's first 12 digits (`podman artifact pull`; a pull
+request's from this repository: its head commit's, and `pr-<n>`), hold, for x86_64 and arm64, unsigned:
 
 | File | |
 |---|---|
@@ -59,10 +60,13 @@ nightly release's files. A build between releases has the version `<release>+<ti
 
 ## Install
 
-To try it, unpack `psboot-x86_64.zip` onto a FAT USB drive, or copy `psboot-x86_64.efi` there as
-`EFI/BOOT/BOOTX64.EFI` (arm64: `BOOTAA64.EFI`). Next to another boot loader, from Linux, the `.efi` installs itself:
+To try it, unpack `psboot-x86_64.zip` of the newest release onto a FAT USB drive, or copy `psboot-x86_64.efi` there
+as `EFI/BOOT/BOOTX64.EFI` (arm64: `BOOTAA64.EFI`). Next to another boot loader, from Linux, the `.efi` installs itself:
 
 ```sh
+curl -LO https://github.com/psboot-dev/psboot/releases/latest/download/psboot-x86_64.efi
+curl -LO https://github.com/psboot-dev/psboot/releases/latest/download/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
 sudo sh psboot-x86_64.efi install
 ```
 
