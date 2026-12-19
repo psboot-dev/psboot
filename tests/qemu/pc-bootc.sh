@@ -177,7 +177,7 @@ if have uboot-bootc UBOOT_SHIM; then
         { echo "uboot-bootc: a LoaderDevicePartUUID, though psboot was started from no partition"; exit 1; }
     rm -f "$W/bootc.img" "$W/vars"
 fi
-# Another kernel: the install's /var has a bundle (build/kernel-bundle.sh) of BUNDLE_MODULES' kernel, whose symbol
+# Another kernel: the install's /var has a bundle (psboot-build bundle) of BUNDLE_MODULES' kernel, whose symbol
 # the image's own kernel does not set. psboot boots it with the image's initramfs, the bundle's archive and a file of
 # the ESP it was started from (as a Mac's vendorfw); the OS comes up on it with the bundle's modules on
 # /usr/lib/modules, its firmware, its run files and its update timer, SELinux enforcing without denials.
@@ -214,7 +214,7 @@ CHECKS
     echo firmware > "$b/esp/vendorfw/psboot-test.fw"
     (cd "$b/esp" && find vendorfw | cpio -o -H newc -R 0:0 --quiet) > "$W/psboot-test.cpio"
     NATIVE=CONFIG_PSBOOT_TEST_NATIVE RUN="$b/run" UPDATER="$b/update" ESP=psboot-test.cpio \
-        bash "$HERE/../build/kernel-bundle.sh" "$BUNDLE_MODULES" "$b/out"
+        b bundle "$BUNDLE_MODULES" "$b/out"
     cp --sparse=always "$BOOTC_DISK" "$W/bundle.img"
     loop="$(sudo losetup -P --show -f "$W/bundle.img")"
     mkdir -p "$b/m"

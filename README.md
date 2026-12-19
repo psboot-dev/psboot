@@ -255,13 +255,14 @@ updates and rolls back as it always does; the kernel is the bundle's whatever de
 and plain BLS roots (a kernel named `vmlinuz-<release>` or `<release>/linux`) are known; the image's initramfs must
 start systemd.
 
-`build/kernel-bundle.sh` makes one (its usage is at its top): `vmlinuz`, `bundle.img`, `cmdline` (arguments the entry
-gets where it names no such key), `release`, `native`, and `esp`, files of the ESP psboot was started from to unpack
-after the archive (a Mac's `vendorfw/firmware.cpio`). A platform pushes them as an OCI artifact, a layer a file by its
-`org.opencontainers.image.title`; `psboot-install kernel [ROOT]` puts that in a root's /var, and an install puts it in
-the new root's when the image needs it and the installer's config names it with `kernel=` (a platform's own installer:
-`Platform::kernel_bundle`). With its `native` symbols beside it (`native=`), an install without the network knows an
-image's kernel the machine runs; without them, such an install stops before it writes anything.
+`psboot-build bundle <modules> <out>` makes one (`psboot-build` says what it takes): `vmlinuz`, `bundle.img`,
+`cmdline` (arguments the entry gets where it names no such key), `release`, `native`, and `esp`, files of the ESP
+psboot was started from to unpack after the archive (a Mac's `vendorfw/firmware.cpio`). A platform pushes them as an
+OCI artifact, a layer a file by its `org.opencontainers.image.title`; `psboot-install kernel [ROOT]` puts that in a
+root's /var, and an install puts it in the new root's when the image needs it and the installer's config names it
+with `kernel=` (a platform's own installer: `Platform::kernel_bundle`). With its `native` symbols beside it
+(`native=`), an install without the network knows an image's kernel the machine runs; without them, such an install
+stops before it writes anything.
 
 ## Without UEFI, in a browser
 

@@ -1,0 +1,283 @@
+//! `psboot-build bundle`: a kernel bundle (README, "Another kernel"), which psboot boots for an image whose kernel the
+//! machine does not run. bundle.img is an archive the kernel unpacks after the image's initramfs: the kernel's modules,
+//! the firmware, bundle/initrd's unit, and bundle/run with RUN over it, which the unit puts in /run. The image's
+//! initramfs must start systemd (dracut's do).
+use super::{Result, depmod, pack, run, scratch};
+use psboot_core::cpio;
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+
+/// bundle/: paths, st_modes and bytes (a link's target).
+const BUNDLE: &[(&str, u32, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
+
+/// Where the archive has the bundle's own files.
+const LIB: &str = "usr/lib/psboot-kernel";
+
+/// zstd's level: an archive of every module, which the initramfs' level would take long over.
+const LEVEL: u8 = 12;
+
+/// The archive's files by path: st_mode and bytes (a link's target).
+type Tree = BTreeMap<String, (u32, Vec<u8>)>;
+
+/// What a bundle takes besides its modules, from NATIVE=, KERNEL=, CMDLINE=, FIRMWARE=, RUN=, UPDATER= and ESP=.
+#[derive(Default)]
+pub struct Inputs {
+    /// The configuration symbols by which an image's own kernel is one the machine runs.
+    pub native: Vec<String>,
+    pub kernel: Option<PathBuf>,
+    pub cmdline: Option<PathBuf>,
+    pub firmware: Option<PathBuf>,
+    pub run: Option<PathBuf>,
+    pub updater: Option<PathBuf>,
+    /// Files of the ESP psboot was started from, unpacked after the archive.
+    pub esp: Vec<String>,
+}
+
+impl Inputs {
+    pub fn from_env() -> Inputs {
+        let path = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let words = |k: &str| std::env::var(k).unwrap_or_default().split_whitespace().map(String::from).collect();
+        Inputs {
+            native: words("NATIVE"),
+            kernel: path("KERNEL"),
+            cmdline: path("CMDLINE"),
+            firmware: path("FIRMWARE"),
+            run: path("RUN"),
+            updater: path("UPDATER"),
+            esp: words("ESP"),
+        }
+    }
+}
+
+fn at(p: &Path) -> impl Fn(io::Error) -> String + '_ {
+    move |e| format!("{}: {e}", p.display())
+}
+
+/// `from` as `to` in `tree`, and what is below it but its entries named in `skip`: directories, files and links;
+/// with `deref`, what a link names in its place.
+fn add(from: &Path, to: &str, deref: bool, skip: &[&str], tree: &mut Tree) -> Result {
+    let m = if deref { fs::metadata(from) } else { fs::symlink_metadata(from) }.map_err(at(from))?;
+    let perm = m.permissions().mode() & 0o7777;
+    if m.file_type().is_symlink() {
+        let target = fs::read_link(from).map_err(at(from))?;
+        tree.insert(to.into(), (cpio::LINK | 0o777, target.into_os_string().into_encoded_bytes()));
+    } else if m.is_file() {
+        tree.insert(to.into(), (cpio::FILE | perm, fs::read(from).map_err(at(from))?));
+    } else if m.is_dir() {
+        tree.insert(to.into(), (cpio::DIR | perm, vec![]));
+        for e in fs::read_dir(from).map_err(at(from))? {
+            let name = e.map_err(at(from))?.file_name().to_string_lossy().into_owned();
+            if !skip.contains(&name.as_str()) {
+                add(&from.join(&name), &format!("{to}/{name}"), deref, &[], tree)?;
+            }
+        }
+    } else {
+        return Err(format!("{}: neither a file, a directory nor a link", from.display()));
+    }
+    Ok(())
+}
+
+/// `top` and what `tree` has below it as files at `dir`, for depmod.
+fn write_out(tree: &Tree, top: &str, dir: &Path) -> Result {
+    for (p, (mode, b)) in tree {
+        let Some(rel) = p.strip_prefix(top).filter(|r| r.is_empty() || r.starts_with('/')) else { continue };
+        let to = dir.join(rel.trim_start_matches('/'));
+        match mode & 0o170000 {
+            cpio::DIR => fs::create_dir_all(&to),
+            cpio::LINK => symlink(std::ffi::OsStr::from_bytes(b), &to),
+            _ => fs::write(&to, b),
+        }
+        .map_err(at(&to))?;
+    }
+    Ok(())
+}
+
+/// The bundle of `modules`, the kernel's `<version>/`, in `out`: vmlinuz, bundle.img, cmdline, release, native, and
+/// esp with ESP=.
+pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
+    if i.native.is_empty() {
+        return Err("NATIVE: no symbols of the machine's own kernels".into());
+    }
+    let mut kernels = vec![];
+    for e in fs::read_dir(modules).map_err(at(modules))? {
+        let e = e.map_err(at(modules))?;
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            kernels.push(e.path());
+        }
+    }
+    let [kdir] = &kernels[..] else {
+        return Err(format!("expected one kernel's modules in {}", modules.display()));
+    };
+    let kver = kdir.file_name().unwrap().to_string_lossy().into_owned();
+    let kernel = i.kernel.clone().unwrap_or_else(|| kdir.join("vmlinuz"));
+    if !kernel.is_file() {
+        return Err(format!("no kernel: {}", kernel.display()));
+    }
+
+    let mut tree = Tree::new();
+    let made = ["usr", "usr/lib", "usr/lib/modules", LIB, "etc", "etc/systemd", "etc/systemd/system"];
+    for d in made.into_iter().map(String::from).chain([format!("{LIB}/firmware"), WANTS.into()]) {
+        tree.insert(d, (cpio::DIR | 0o755, vec![]));
+    }
+    // The modules only: the kernel is the bundle's vmlinuz, and the image's initramfs is its own.
+    let mods = format!("usr/lib/modules/{kver}");
+    add(kdir, &mods, false, &["vmlinuz", "initramfs.img", "System.map", "build", "source"], &mut tree)?;
+    if tree.get(&format!("{mods}/modules.dep")).is_none_or(|f| f.1.is_empty()) {
+        // depmod -b reads <base>/lib/modules.
+        let w = scratch()?;
+        let at_w = w.join("lib/modules").join(&kver);
+        write_out(&tree, &mods, &at_w)?;
+        run(depmod().arg("-b").arg(&*w).arg(&kver))?;
+        for e in fs::read_dir(&at_w).map_err(at(&at_w))? {
+            let name = e.map_err(at(&at_w))?.file_name().to_string_lossy().into_owned();
+            if name.starts_with("modules.") {
+                add(&at_w.join(&name), &format!("{mods}/{name}"), false, &[], &mut tree)?;
+            }
+        }
+    }
+    if tree.get(&format!("{mods}/modules.dep")).is_none_or(|f| f.1.is_empty()) {
+        return Err(format!("no modules.dep for {kver}"));
+    }
+    if let Some(f) = &i.firmware {
+        add(f, &format!("{LIB}/firmware"), true, &[], &mut tree)?;
+    }
+
+    for (p, mode, b) in BUNDLE {
+        let to = match *p {
+            "initrd" => continue,
+            "initrd/initrd.sh" => (format!("{LIB}/initrd.sh"), cpio::FILE | 0o755),
+            "initrd/psboot-kernel-initrd.service" => (format!("etc/systemd/system/{UNIT}"), cpio::FILE | 0o644),
+            p if p == "run" || p.starts_with("run/") => (format!("{LIB}/{p}"), *mode),
+            p => return Err(format!("bundle/{p}: not one of its files")),
+        };
+        tree.insert(to.0, (to.1, b.to_vec()));
+    }
+    if let Some(r) = &i.run {
+        add(r, &format!("{LIB}/run"), false, &[], &mut tree)?;
+    }
+    if let Some(u) = &i.updater {
+        let b = fs::read(u).map_err(at(u))?;
+        tree.insert(format!("{LIB}/run/psboot-kernel/update"), (cpio::FILE | 0o755, b));
+    }
+    tree.insert(format!("{WANTS}/{UNIT}"), (cpio::LINK | 0o777, format!("../{UNIT}").into_bytes()));
+
+    fs::create_dir_all(out).map_err(at(out))?;
+    let img = out.join("bundle.img");
+    // Every file root's, as a package's are, and of one time (cpio::write's): the same files make the same archive,
+    // which an update then leaves alone.
+    pack(&tree.into_iter().map(|(p, (m, b))| (p, m, b)).collect(), &img, LEVEL)?;
+    let vmlinuz = out.join("vmlinuz");
+    fs::copy(&kernel, &vmlinuz).map_err(at(&vmlinuz))?;
+    let mut cmdline =
+        "# The bundle's firmware before the image's.\nfirmware_class.path=/run/psboot-kernel/firmware\n".to_string();
+    if let Some(c) = &i.cmdline {
+        cmdline.push_str(&fs::read_to_string(c).map_err(at(c))?);
+    }
+    let lines = |words: &[String]| words.iter().map(|w| format!("{w}\n")).collect::<String>();
+    let esp = out.join("esp");
+    let _ = fs::remove_file(&esp);
+    let mut written = vec![(out.join("cmdline"), cmdline), (out.join("release"), format!("{kver}\n"))];
+    written.push((out.join("native"), lines(&i.native)));
+    if !i.esp.is_empty() {
+        written.push((esp, lines(&i.esp)));
+    }
+    for (p, text) in written {
+        fs::write(&p, text).map_err(at(&p))?;
+    }
+    for p in [img, vmlinuz] {
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).map_err(at(&p))?;
+    }
+    println!("kernel bundle {kver} in {}", out.display());
+    Ok(())
+}
+
+/// The unit that puts the bundle's files in /run, and where systemd starts it.
+const UNIT: &str = "psboot-kernel-initrd.service";
+const WANTS: &str = "etc/systemd/system/sysinit.target.wants";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    /// The archive has the modules but the kernel and what is not a module, the firmware with its links followed,
+    /// psboot's files with RUN's over them and the updater; the other files say what NATIVE=, CMDLINE= and ESP= say.
+    #[test]
+    fn a_bundle() {
+        let Ok(dir) = scratch() else { return };
+        let (m, k) = (dir.join("modules"), dir.join("modules/7.0.1"));
+        fs::create_dir_all(k.join("kernel/drivers")).unwrap();
+        fs::write(k.join("kernel/drivers/a.ko"), "module").unwrap();
+        fs::write(k.join("modules.dep"), "kernel/drivers/a.ko:\n").unwrap();
+        fs::write(k.join("vmlinuz"), "kernel").unwrap();
+        fs::write(k.join("System.map"), "map").unwrap();
+        symlink("/usr/src/linux", k.join("build")).unwrap();
+        let (fw, run) = (dir.join("fw"), dir.join("run"));
+        fs::create_dir_all(fw.join("amdgpu")).unwrap();
+        fs::write(dir.join("blob"), "firmware").unwrap();
+        symlink(dir.join("blob"), fw.join("amdgpu/x.bin")).unwrap();
+        fs::create_dir_all(run.join("systemd/system")).unwrap();
+        fs::write(run.join("systemd/system/psboot-kernel.service"), "[Unit]\n").unwrap();
+        fs::write(dir.join("cmdline"), "# PS5\nconsole=ttyS0\n").unwrap();
+        fs::write(dir.join("update"), "#!/bin/sh\n").unwrap();
+        let out = dir.join("out");
+        let mut i = Inputs {
+            firmware: Some(fw),
+            run: Some(run),
+            cmdline: Some(dir.join("cmdline")),
+            updater: Some(dir.join("update")),
+            esp: vec!["vendorfw/firmware.cpio".into()],
+            ..Default::default()
+        };
+        assert!(make(&m, &out, &i).unwrap_err().starts_with("NATIVE"));
+        i.native = vec!["CONFIG_X86_PS5".into(), "CONFIG_Y".into()];
+        if Command::new("zstd").arg("-V").output().is_err() {
+            return;
+        }
+        make(&m, &out, &i).unwrap();
+
+        let read = |n: &str| fs::read_to_string(out.join(n)).unwrap();
+        assert_eq!(read("vmlinuz"), "kernel");
+        assert_eq!(read("release"), "7.0.1\n");
+        assert_eq!(read("native"), "CONFIG_X86_PS5\nCONFIG_Y\n");
+        assert_eq!(read("esp"), "vendorfw/firmware.cpio\n");
+        assert!(read("cmdline").contains("firmware_class.path=/run/psboot-kernel/firmware\n# PS5\nconsole=ttyS0\n"));
+        let z = psboot_core::unzstd(&fs::read(out.join("bundle.img")).unwrap(), u64::MAX).unwrap();
+        let entries = cpio::read(&z).unwrap();
+        let get = |n: &str| entries.iter().find(|e| e.name == n).map(|e| (e.mode, e.data));
+        let names: Vec<&str> = entries.iter().map(|e| e.name).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted);
+        assert_eq!(get("usr/lib/modules/7.0.1/kernel/drivers/a.ko").unwrap().1, b"module");
+        for gone in ["vmlinuz", "System.map", "build"] {
+            assert!(get(&format!("usr/lib/modules/7.0.1/{gone}")).is_none(), "{gone}");
+        }
+        assert_eq!(get("usr/lib/psboot-kernel/firmware/amdgpu/x.bin").unwrap(), (cpio::FILE | 0o644, &b"firmware"[..]));
+        let unit = get("usr/lib/psboot-kernel/run/systemd/system/psboot-kernel.service").unwrap();
+        assert_eq!(unit.1, b"[Unit]\n");
+        assert!(get("usr/lib/psboot-kernel/run/systemd/system/psboot-kernel-update.timer").is_some());
+        let wants = get("usr/lib/psboot-kernel/run/systemd/system/sysinit.target.wants/psboot-kernel.service");
+        assert_eq!(wants.unwrap(), (cpio::LINK | 0o777, &b"../psboot-kernel.service"[..]));
+        assert_eq!(get("usr/lib/psboot-kernel/run/psboot-kernel/update").unwrap().0, cpio::FILE | 0o755);
+        assert_eq!(get("usr/lib/psboot-kernel/initrd.sh").unwrap().0, cpio::FILE | 0o755);
+        assert_eq!(get("etc/systemd/system/psboot-kernel-initrd.service").unwrap().0, cpio::FILE | 0o644);
+        let link = get("etc/systemd/system/sysinit.target.wants/psboot-kernel-initrd.service").unwrap();
+        assert_eq!(link.1, b"../psboot-kernel-initrd.service");
+        assert!(entries.iter().all(|e| !e.name.starts_with('/') && !e.name.contains("..")));
+    }
+
+    /// One kernel's modules, and a kernel.
+    #[test]
+    fn one_kernel() {
+        let dir = scratch().unwrap();
+        let i = Inputs { native: vec!["CONFIG_X".into()], ..Default::default() };
+        assert!(make(&dir, &dir.join("out"), &i).unwrap_err().starts_with("expected one kernel"));
+        fs::create_dir_all(dir.join("m/7.0.1")).unwrap();
+        assert!(make(&dir.join("m"), &dir.join("out"), &i).unwrap_err().starts_with("no kernel"));
+    }
+}
