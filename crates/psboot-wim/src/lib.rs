@@ -7,6 +7,7 @@ pub use sha1::{Sha1, sha1};
 
 pub const HEADER: usize = 208;
 const CHUNK: usize = 32768;
+const FREE: u8 = 0x01;
 const COMPRESSED: u8 = 0x04;
 const METADATA: u8 = 0x02;
 const LZX: u32 = 0x0004_0000;
@@ -17,7 +18,7 @@ const ENTRY: usize = 50;
 pub enum Error {
     Read,
     NotWim,
-    /// Not LZX in 32 KiB chunks, or a packed or compressed table.
+    /// Not LZX in 32 KiB chunks, or a resource spanned or packed with others.
     Compression,
     Corrupt,
     NoFile,
@@ -85,7 +86,7 @@ impl Header {
         if res.flags & COMPRESSED == 0 {
             return r.read(res.at, dst).then_some(()).ok_or(Error::Read);
         }
-        if res.flags & !(COMPRESSED | METADATA | 0x01) != 0
+        if res.flags & !(COMPRESSED | METADATA | FREE) != 0
             || self.word(16) & LZX == 0
             || self.word(20) as usize != CHUNK
         {
@@ -252,8 +253,14 @@ pub fn layout(meta: usize, lookup: usize) -> (usize, usize) {
 /// Makes the boot image's file at `at` in `tail`'s metadata (filled as [`layout`] says, its program last) the
 /// program, which ends `tail`. The WIM was `size` bytes.
 pub fn patch(h: &Header, size: u64, tail: &mut [u8], at: usize) -> Result<Patch, Error> {
-    let (meta_len, lookup_len) = (h.boot().raw as usize, h.lookup().raw as usize);
+    let len = |r: Res| usize::try_from(r.raw).map_err(|_| Error::Corrupt);
+    let (meta_len, lookup_len) = (len(h.boot())?, len(h.lookup())?);
+    // What layout adds stays within a usize, and the tail has room for what it lays out.
+    meta_len.checked_add(lookup_len).and_then(|n| n.checked_add(16)).ok_or(Error::Corrupt)?;
     let (lookup_at, program_at) = layout(meta_len, lookup_len);
+    if tail.len() < program_at {
+        return Err(Error::Corrupt);
+    }
     let start = size.next_multiple_of(8);
     let old = hash(&tail[..meta_len], at).ok_or(Error::NoFile)?;
     let new = sha1(tail.get(program_at..).ok_or(Error::Corrupt)?);

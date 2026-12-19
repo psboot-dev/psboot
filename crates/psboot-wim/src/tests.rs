@@ -40,8 +40,9 @@ fn file(wim: &[u8], path: &[&str]) -> Vec<u8> {
 
 #[test]
 fn sha1_known() {
-    assert_eq!(sha1(b"abc")[..4], [0xa9, 0x99, 0x3e, 0x36]);
-    assert_eq!(sha1(&[b'a'; 1000])[..4], [0x29, 0x1e, 0x9a, 0x6c]);
+    let hex = |h: [u8; 20]| h.iter().map(|b| std::format!("{b:02x}")).collect::<std::string::String>();
+    assert_eq!(hex(sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    assert_eq!(hex(sha1(&[b'a'; 1000])), "291e9a6c66994949b57ba5e650361e98fc36b1ba");
 }
 
 #[test]
@@ -144,6 +145,59 @@ fn all_resources() {
         for e in lookup.chunks_exact(ENTRY) {
             let data = read(&wim, &h, &Res::parse(e));
             assert_eq!(sha1(&data), e[30..50]);
+        }
+    }
+}
+
+/// A tail shorter than the header's lengths say: refused, nothing indexed past it.
+#[test]
+fn a_short_tail() {
+    let h = Header::read(&mut Mem(WIM)).unwrap();
+    let (_, program_at) = layout(h.boot().raw as usize, h.lookup().raw as usize);
+    for len in [0, 100, program_at - 1] {
+        assert_eq!(patch(&h, WIM.len() as u64, &mut vec![0; len], 0).err(), Some(Error::Corrupt), "{len}");
+    }
+    let mut huge = Header(h.0);
+    Res { raw: u64::MAX, ..h.boot() }.put(&mut huge.0[96..120]);
+    assert_eq!(patch(&huge, WIM.len() as u64, &mut vec![0; program_at], 0).err(), Some(Error::Corrupt));
+}
+
+/// Each compressed resource of the test WIM with a byte changed, and cut short: read to an end, Ok
+/// or an error, never a panic.
+#[test]
+fn damaged_chunks() {
+    let h = Header::read(&mut Mem(WIM)).unwrap();
+    let lookup = read(WIM, &h, &h.lookup());
+    let mut chunk = [0; CHUNK];
+    let mut tried = 0;
+    for res in lookup.chunks_exact(ENTRY).map(Res::parse).filter(|r| r.flags & COMPRESSED != 0) {
+        let mut out = vec![0; res.raw as usize];
+        let mut wim = WIM.to_vec();
+        // Every 11th byte, one bit of it: reading the whole resource each time, all would take a minute.
+        for i in (res.at as usize..(res.at + res.size) as usize).step_by(11) {
+            wim[i] ^= 1 << (i % 8);
+            let _ = h.resource(&mut Mem(&wim), &res, &mut out, &mut chunk);
+            wim[i] ^= 1 << (i % 8);
+            tried += 1;
+        }
+        for size in (0..res.size).step_by(11) {
+            let _ = h.resource(&mut Mem(WIM), &Res { size, ..res }, &mut out, &mut chunk);
+        }
+    }
+    assert!(tried > 0);
+    // Noise as a chunk, and a chunk's bytes cut short, given to the decoder alone.
+    let mut seed = 0x9e37_79b9u32;
+    for _ in 0..200 {
+        let noise: Vec<u8> = (0..CHUNK / 4)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed as u8
+            })
+            .collect();
+        for cut in [0, 1, 7, 100, noise.len()] {
+            let _ = lzx::decompress(&noise[..cut], &mut [0; CHUNK]);
         }
     }
 }
