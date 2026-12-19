@@ -1,6 +1,7 @@
 //! systemd-boot's random seed: `loader/random-seed` mixed into the kernel's pool with LoaderSystemToken and
 //! replaced before the next kernel starts. A seed file marked read-only is neither used nor replaced.
 use crate::efivar;
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
@@ -43,19 +44,39 @@ pub fn refresh(top: &Path) -> io::Result<Option<bool>> {
     }
     let random = File::options().write(true).open("/dev/urandom")?;
     (&random).write_all(&token)?;
-    if let Some(old) = &old {
-        add(&random, old, trusted(&crate::kernel_cmdline()))?;
-    }
-    // Replaced before the kernel that uses it starts: a boot that fails does not see it again.
-    let mut new = [0u8; SIZE];
-    getrandom(&mut new)?;
+    // The new one is on the disk before the old one goes to the kernel: a boot that fails does not use it again.
+    let new = next(old.as_deref(), &token)?;
     // Only root reads a new one, as bootctl makes it; a link put there since it was looked at is not followed.
     let mut f = File::options();
     f.write(true).create(true).truncate(true).mode(0o600).custom_flags(libc::O_NOFOLLOW);
     let mut f = f.open(&file)?;
     f.write_all(&new)?;
     f.sync_all()?;
+    if let Some(old) = &old {
+        add(&random, old, trusted(&crate::kernel_cmdline()))?;
+    }
     Ok(Some(old.is_some()))
+}
+
+/// The seed that replaces `old`, which is not in the pool yet: SHA-256 of `old`, the system `token` and what the
+/// pool gives without waiting. Without `old`, the pool's own, once it is ready.
+fn next(old: Option<&[u8]>, token: &[u8]) -> io::Result<[u8; SIZE]> {
+    let mut pool = [0u8; SIZE];
+    let Some(old) = old else {
+        getrandom(&mut pool)?;
+        return Ok(pool);
+    };
+    let n = unsafe { libc::getrandom(pool.as_mut_ptr().cast(), SIZE, libc::GRND_INSECURE) };
+    // A kernel before GRND_INSECURE: what it has, if it is ready.
+    if n != SIZE as isize {
+        unsafe { libc::getrandom(pool.as_mut_ptr().cast(), SIZE, libc::GRND_NONBLOCK) };
+    }
+    let mut h = Sha256::new();
+    for part in [b"psboot random seed".as_slice(), old, token, &pool] {
+        h.update((part.len() as u64).to_le_bytes());
+        h.update(part);
+    }
+    Ok(h.finalize().into())
 }
 
 /// Whether the kernel's pool is initialized: getrandom() would not block.
