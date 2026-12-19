@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 
 /// Where the runtime is unpacked, the method's mounts under it.
 pub const DIR: &str = "/run/psboot-install-runtime";
+/// Held while a run has the runtime at [`DIR`]: a second run is refused rather than removing the first one's.
+const LOCK: &str = "/run/psboot-install-runtime.lock";
 /// The method contract the installer speaks: the method's `contract` says the same, and the method checks it in
 /// METHOD_CONTRACT.
 pub const CONTRACT: &str = "3";
@@ -341,10 +343,24 @@ pub fn bind_source(root: &Path, l: &Layout) -> Res<String> {
     Ok(format!("oci:{SOURCE}"))
 }
 
+/// `path` locked (flock) until the returned file is dropped: another lock of it is refused meanwhile.
+fn lock(path: &Path) -> Res<File> {
+    let f = File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let e = io::Error::last_os_error();
+        return Err(match e.raw_os_error() {
+            Some(libc::EWOULDBLOCK) => format!("another install is running ({} is locked)", path.display()),
+            _ => format!("{}: {e}", path.display()),
+        });
+    }
+    Ok(f)
+}
+
 /// Runs f with the runtime unpacked at DIR, ready to chroot into; removes it after. From the store's layout when
 /// `stored` is one, else from its registry.
 pub fn with_runtime(runtime: Option<&str>, stored: Option<&Layout>, f: impl FnOnce(&Path) -> Res) -> Res {
     let runtime = runtime.ok_or("no runtime named: this needs the image list's (runtime= in the settings)")?;
+    let _lock = lock(Path::new(LOCK))?;
     let root = Path::new(DIR);
     clean(root)?;
     fs::create_dir_all(root).map_err(|e| format!("{DIR}: {e}"))?;
@@ -437,6 +453,17 @@ mod tests {
                       wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n";
         assert_eq!(super::default_routes(routes), ["eth0", "wlan0"]);
         assert!(super::default_routes("Iface\tDestination\n").is_empty());
+    }
+
+    #[test]
+    fn a_second_run_is_refused() {
+        let p = std::env::temp_dir().join(format!("psboot-install-lock-{}", std::process::id()));
+        let first = super::lock(&p).unwrap();
+        let second = super::lock(&p).map(drop);
+        assert_eq!(second, Err(format!("another install is running ({} is locked)", p.display())));
+        drop(first);
+        assert!(super::lock(&p).is_ok());
+        std::fs::remove_file(&p).unwrap();
     }
 
     #[test]
