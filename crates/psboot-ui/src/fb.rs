@@ -30,6 +30,7 @@ impl Graphics {
     }
 }
 
+/// The console draws again, over all of the screen, when no other picture is there.
 impl Drop for Graphics {
     fn drop(&mut self) {
         if OPEN.fetch_sub(1, Ordering::Relaxed) == 1 {
@@ -119,6 +120,20 @@ fn lit() -> bool {
     outputs.is_empty() || outputs.iter().any(|s| s.trim() == "enabled")
 }
 
+/// Where the mode's visible part starts in fb0's memory, its pitch, width and height; none when the memory
+/// does not hold it, or a row is wider than the pitch.
+fn visible(var: &Var, fix: &Fix) -> Option<(usize, usize, usize, usize)> {
+    let (pitch, len) = (fix.line_length as usize, fix.smem_len as usize);
+    let (w, h) = (var.xres as usize, var.yres as usize);
+    let row = w.checked_mul(4)?;
+    if w == 0 || h == 0 || pitch < row {
+        return None;
+    }
+    let start = (var.yoffset as usize).checked_mul(pitch)?.checked_add((var.xoffset as usize).checked_mul(4)?)?;
+    let end = (h - 1).checked_mul(pitch)?.checked_add(row)?.checked_add(start)?;
+    (end <= len).then_some((start, pitch, w, h))
+}
+
 impl Fb {
     /// XRGB8888 only, what fbdev emulation of KMS drivers gives.
     pub fn open(tty: &File) -> io::Result<Fb> {
@@ -138,18 +153,18 @@ impl Fb {
         if var.bits_per_pixel != 32 || (r, g, b) != (16, 8, 0) {
             return Err(io::Error::other(format!("fb0 is {} bpp, not XRGB8888", var.bits_per_pixel)));
         }
-        let (pitch, len) = (fix.line_length as usize, fix.smem_len as usize);
-        let start = var.yoffset as usize * pitch + var.xoffset as usize * 4;
-        let (w, h) = (var.xres as usize, var.yres as usize);
-        if start + (h - 1) * pitch + w * 4 > len {
-            return Err(io::Error::other("fb0 is smaller than its mode"));
-        }
+        let len = fix.smem_len as usize;
+        let (start, pitch, w, h) =
+            visible(&var, &fix).ok_or_else(|| io::Error::other("fb0 is smaller than its mode"))?;
         let prot = libc::PROT_READ | libc::PROT_WRITE;
         let map = unsafe { libc::mmap(std::ptr::null_mut(), len, prot, libc::MAP_SHARED, dev.as_raw_fd(), 0) };
         if map == libc::MAP_FAILED {
             return Err(io::Error::last_os_error());
         }
-        Ok(Fb { _graphics: Graphics::on(tty)?, map: NonNull::new(map.cast()).unwrap(), len, start, pitch, w, h })
+        let graphics = Graphics::on(tty).inspect_err(|_| unsafe {
+            libc::munmap(map, len);
+        })?;
+        Ok(Fb { _graphics: graphics, map: NonNull::new(map.cast()).unwrap(), len, start, pitch, w, h })
     }
 
     /// The part `a` of `c`, which turned is the mode's size.
@@ -162,7 +177,6 @@ impl Fb {
 /// The mapping is the process's, whichever thread draws.
 unsafe impl Send for Fb {}
 
-/// The console draws again, over all of the screen, when no other picture is there.
 impl Drop for Fb {
     fn drop(&mut self) {
         unsafe { libc::munmap(self.map.as_ptr().cast(), self.len) };
@@ -178,5 +192,23 @@ mod tests {
     fn sizes() {
         assert_eq!(size_of::<Var>(), 160);
         assert_eq!(size_of::<Fix>(), 80);
+    }
+
+    #[test]
+    fn modes_fb0_holds() {
+        let mode = |w, h, pitch, len, yoffset| {
+            let var = Var { xres: w, yres: h, yoffset, ..Var::default() };
+            visible(&var, &Fix { line_length: pitch, smem_len: len, ..Fix::default() })
+        };
+        assert_eq!(mode(1920, 1080, 7680, 7680 * 1080, 0), Some((0, 7680, 1920, 1080)));
+        assert_eq!(mode(1920, 1080, 7680, 7680 * 2160, 1080), Some((7680 * 1080, 7680, 1920, 1080)));
+        // The last row needs only its pixels, not the whole pitch.
+        assert_eq!(mode(1000, 2, 8192, 8192 + 4000, 0), Some((0, 8192, 1000, 2)));
+        assert_eq!(mode(1000, 2, 8192, 8192 + 3999, 0), None);
+        assert_eq!(mode(1920, 1080, 7680, 7680 * 1080, 1), None);
+        assert_eq!(mode(1920, 0, 7680, 7680 * 1080, 0), None);
+        assert_eq!(mode(0, 1080, 7680, 7680 * 1080, 0), None);
+        assert_eq!(mode(1920, 1080, 4096, 7680 * 1080, 0), None);
+        assert_eq!(mode(1920, 1080, 7680, u32::MAX, u32::MAX), None);
     }
 }

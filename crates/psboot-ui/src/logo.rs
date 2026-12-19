@@ -116,6 +116,9 @@ fn bmp(b: &[u8]) -> Option<(usize, usize, Vec<u32>)> {
     }
     let (w, rows) = (w as usize, h.unsigned_abs() as usize);
     let pitch = (w * bytes + 3) & !3;
+    if start.checked_add((rows - 1) * pitch + w * bytes).is_none_or(|end| end > b.len()) {
+        return None;
+    }
     let mut px = Vec::with_capacity(w * rows);
     for y in 0..rows {
         // From the bottom up unless the height is negative.
@@ -568,6 +571,9 @@ mod tests {
         let (_, _, px) = bmp(&file(1, -2, 32, &[3, 2, 1, 0xff, 0, 0, 0, 0])).unwrap();
         assert_eq!(px, [0x010203, 0]);
         assert!(bmp(&file(3, 2, 24, &rows[..20])).is_none());
+        // The last row needs its pixels only, not its padding.
+        assert!(bmp(&file(3, 2, 24, &rows[..21])).is_some());
+        assert!(bmp(&file(8192, 8192, 32, &[])).is_none());
         assert!(bmp(&file(3, 2, 8, &rows)).is_none());
         assert!(bmp(b"BM").is_none());
     }
