@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>psboot</title>
 <meta name="description" content="psboot, a Pluggable Substrate Bootloader: a Linux kernel and initramfs that finds the systems on every disk, shows a menu and boots the one picked.">
 <link rel="icon" href="logo.svg">
@@ -92,8 +93,8 @@
   <nav class="top">
     <a class="home" href="./">psboot</a>
     <a href="https://images.psboot.dev/">Images</a>
-    <a href="https://github.com/psboot-dev/psboot/releases/tag/nightly">Downloads</a>
-    <a href="https://github.com/psboot-dev/psboot">Source</a>
+    <a href="@SOURCE@/releases/tag/nightly">Downloads</a>
+    <a href="@SOURCE@">Source</a>
   </nav>
 
   <div class="screen" role="img" aria-label="psboot's boot screen: its logo, with the kernel's log and psboot's over it">
@@ -104,7 +105,7 @@
   <h1>psboot</h1>
   <p class="lead">PSBoot is a Pluggable Substrate Bootloader.</p>
   <p class="dim">A Linux kernel and a small initramfs that find the BLS entries and unified kernel images on every
-    disk (LUKS and LVM included, all read-only), show a menu, and kexec the one picked. It boots what systemd-boot
+    disk (LUKS and LVM included, mounted read-only), show a menu, and kexec the one picked. It boots what systemd-boot
     would, the same way: <code>loader.conf</code>, its keys, the Boot Loader Interface for <code>bootctl</code> and
     <code>systemctl</code>. Under Secure Boot it boots only signed kernels; with a TPM it measures what it boots as
     systemd-stub does.</p>
@@ -137,21 +138,21 @@
   <ol class="steps">
     <li>
       <h3>Try it from a USB drive</h3>
-      <p class="dim">Unpack <a href="https://github.com/psboot-dev/psboot/releases/download/nightly/psboot-x86_64.zip">psboot-x86_64.zip</a>
-        (arm64: <a href="https://github.com/psboot-dev/psboot/releases/download/nightly/psboot-aarch64.zip">psboot-aarch64.zip</a>)
-        onto a FAT USB drive and start the PC from it. psboot lists the systems on the PC's disks and writes nothing
-        to them.</p>
+      <p class="dim">Unpack <a href="@SOURCE@/releases/download/nightly/psboot-x86_64.zip">psboot-x86_64.zip</a>
+        (arm64: <a href="@SOURCE@/releases/download/nightly/psboot-aarch64.zip">psboot-aarch64.zip</a>)
+        onto a FAT USB drive and start the PC from it. psboot lists the systems on the PC's disks and writes to them
+        only what systemd-boot writes: boot counters and the random seed.</p>
     </li>
     <li>
       <h3>Install it from Linux</h3>
       <p class="dim">The <code>.efi</code> installs itself: it goes on the ESP as <code>EFI/psboot/psboot.efi</code>,
         first in the firmware's boot order, with <code>psbootctl</code> to manage it.</p>
-      <pre><code><span class="p">$ </span>curl -LO https://github.com/psboot-dev/psboot/releases/download/nightly/psboot-x86_64.efi
+      <pre><code><span class="p">$ </span>curl -LO @SOURCE@/releases/download/nightly/psboot-x86_64.efi
 <span class="p">$ </span>sudo sh psboot-x86_64.efi install</code></pre>
     </li>
   </ol>
   <p class="note">The release is unsigned: with Secure Boot on, enroll your own key or turn Secure Boot off. A PC
-    without UEFI starts psboot through U-Boot; the <a href="https://github.com/psboot-dev/psboot#readme">README</a>
+    without UEFI starts psboot through U-Boot; the <a href="@SOURCE@#readme">README</a>
     has that and everything else.</p>
 
   <h2>Systems to boot</h2>
@@ -166,16 +167,6 @@
       Ewing's, drawn in vector by Garrett LeSage.</p>
   </footer>
 </main>
-<script>
-// The menu's keys: arrows move between the machines, Enter opens one.
-const entries = [...document.querySelectorAll("#menu .entry")];
-document.getElementById("menu").addEventListener("keydown", (e) => {
-  const i = entries.indexOf(document.activeElement);
-  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-  if (i < 0 || !step) return;
-  e.preventDefault();
-  entries[(i + step + entries.length) % entries.length].focus();
-});
-</script>
+<script src="home.js"></script>
 </body>
 </html>

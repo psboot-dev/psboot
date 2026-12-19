@@ -4,7 +4,7 @@
 # distros (from its release), and the sample disks in samples.json: Alpine
 # for arm64 with its own kernel (alpine-arm64.sh). Run `npm ci` in web/ first.
 # Usage: web/build.sh <psboot for aarch64, static, with the cargo feature handoff> <out>
-#   REGISTRY_PROXY=<proxy URL, default registry-proxy/url>, GITHUB_REPOSITORY=<owner/repo> for the Source link
+#   REGISTRY_PROXY=<proxy URL, default registry-proxy/url>, GITHUB_REPOSITORY=<owner/repo> for the links to the source
 #   (default Cargo.toml's repository)
 #   (needs sfdisk, mkfs.ext4, curl, node, podman with arm64 emulation)
 set -euo pipefail
@@ -50,8 +50,6 @@ writeFileSync(`${out}/pull.cpio`, pullStage());
 writeFileSync(`${w}/base.cpio`, bundledBoot(await WebAssembly.compile(readFileSync(wasm))).initrd);
 ' "$OUT" "$PSBOOT" "$W" "$UNKERNEL/dist/unkernel.wasm")
 
-# ext4 <dir> <label> <out>: <dir> as ext4, with some room.
-ext4() { mkfs.ext4 -q -L "$2" -d "$1" "$3" "$(( $(du -sm "$1" | cut -f1) * 5 / 4 + 16 ))M"; }
 # gpt <ext4> <out.img> <name> <type>: a GPT disk whose one partition is <ext4>.
 gpt() {
     local mib=$(( $(stat -c %s "$1") / 1048576 ))
@@ -87,6 +85,5 @@ bash "$HERE/alpine-arm64.sh" "$W/arm64"
 gpt "$W/arm64/root.ext4" "$S/alpine-arm64.img" alpine-arm64 B921B045-1DF0-41C3-AF44-4C6F280D3FAE
 
 echo '["samples/alpine-arm64.img"]' > "$OUT/samples.json"
-cp "$HERE/home.html" "$SITE/index.html"
-cp "$HERE/logo.svg" "$HERE/psboot-log.woff2" "$SITE/"
-ls -lR "$SITE"
+sed "s|@SOURCE@|$SOURCE|g" "$HERE/home.html" > "$SITE/index.html"
+cp "$HERE/home.js" "$HERE/logo.svg" "$HERE/psboot-log.woff2" "$SITE/"
