@@ -790,18 +790,6 @@ pub(crate) fn frame(
             (!p.empty()).then(|| Rect::from(p))
         })
         .collect();
-
-    // The countdown last, over what is under it, kept to draw it again alone.
-    let countdown = match (timeout, left) {
-        (Some(path), Some(_)) => menu.screen.at(&path).map(|n| {
-            let mut d = b.draw(c, f, &mut cache.images, s, done);
-            let area = d.area(n).area(d.p.c.w, d.p.c.h);
-            let under = d.p.c.grab(area);
-            d.tree(n, &mut path.clone(), &[], true);
-            (path, area, under, d.p.images.own.clone())
-        }),
-        _ => None,
-    };
     // What a popup or a dialog comes up over: this picture, and for a boot menu where its picked item is.
     let at = menu.items.get(sel).and_then(|it| {
         let (_, up) = it.path.split_last()?;
@@ -809,7 +797,8 @@ pub(crate) fn frame(
         let raw = |k: &str| parent.prop(k).map(String::from);
         Some((menu.screen.at(&it.path)?.laid.outer, raw("popup"), raw("direction")))
     });
-    // Only a theme's own tree with a submenu or a dialog has something to come up over this picture.
+    // Only a theme's own tree with a submenu or a dialog has something to come up over this picture; kept before
+    // the countdown is drawn, which stops when what comes up over it does.
     // A native tree's typed line and passphrase are drawn over the background only (tree::prompt).
     let typed = |n: &Node| b.dialect == Dialect::Native && matches!(n.name.as_str(), "dialog_line" | "dialog_password");
     let over = |n: &Node| n.name == "template_submenu" || (n.name.starts_with("dialog_") && !typed(n));
@@ -830,6 +819,17 @@ pub(crate) fn frame(
         });
     }
 
+    // The countdown last, over what is under it, kept to draw it again alone.
+    let countdown = match (timeout, left) {
+        (Some(path), Some(_)) => menu.screen.at(&path).map(|n| {
+            let mut d = b.draw(c, f, &mut cache.images, s, done);
+            let area = d.area(n).area(d.p.c.w, d.p.c.h);
+            let under = d.p.c.grab(area);
+            d.tree(n, &mut path.clone(), &[], true);
+            (path, area, under, d.p.images.own.clone())
+        }),
+        _ => None,
+    };
     let menu = Rc::new(menu);
     let patch = |(path, area, under, own)| Patch { menu: menu.clone(), path, area, under, s, own };
     let countdown = countdown.map(patch);
