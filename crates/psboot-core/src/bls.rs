@@ -215,15 +215,14 @@ impl Root<'_> {
         self.real(listed.strip_prefix(self.0).ok()?).filter(|f| f.is_file())
     }
 
-    /// GRUB's variables in its entries come from the root's [`Root::grubenv`].
+    /// GRUB's variables in its entries come from the root's [`Root::grubenv`]; without one each is empty, as GRUB
+    /// has them unset.
     fn type1(self, dir: &Path) -> Vec<(PathBuf, Entry)> {
         let env = std::cell::OnceCell::new();
         confs(dir)
             .map(|(p, mut e)| {
-                if [&e.linux].into_iter().chain(&e.initrd).chain(&e.options).any(|v| v.contains('$'))
-                    && let Some(env) = env.get_or_init(|| self.grubenv())
-                {
-                    grub_vars(&mut e, env);
+                if [&e.linux].into_iter().chain(&e.initrd).chain(&e.options).any(|v| v.contains('$')) {
+                    grub_vars(&mut e, env.get_or_init(|| self.grubenv().unwrap_or_default()));
                 }
                 e.tries = counter(&p.file_name().unwrap_or_default().to_string_lossy()).1;
                 let file = e.efi.as_deref().filter(|_| e.linux.is_empty()).and_then(|f| self.resolve(f));
@@ -603,10 +602,11 @@ mod tests {
         let [(_, e)] = &Root(&d).entries()[..] else { panic!() };
         assert_eq!(e.initrd, ["/i.img", "/t.img"]);
         assert_eq!(options(e), ["ro", "mitigations=off", "x"]);
-        // Without a grubenv, as systemd-boot: the line as it is.
+        // Without a grubenv, as GRUB: no variable is set.
         fs::remove_file(d.join("boot/grub2/grubenv")).unwrap();
         let [(_, e)] = &Root(&d).entries()[..] else { panic!() };
-        assert_eq!(e.initrd, ["/i.img $tuned_initrd"]);
+        assert_eq!(e.initrd, ["/i.img"]);
+        assert_eq!(options(e), ["ro", "x"]);
         assert_eq!(
             (expand("$", &[]), expand("a$b-c ${d}e", &[("d".into(), "D".into())])),
             ("$".into(), "a-c De".into())
