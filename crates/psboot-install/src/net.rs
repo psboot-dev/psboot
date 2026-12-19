@@ -1,5 +1,6 @@
 //! The installer's network: the Wi-Fi the settings name, else a cable.
 use crate::config::config;
+use crate::runtime::routed;
 use crate::{log, me, ok, wait_for};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -59,6 +60,10 @@ pub(crate) fn network_renewed(ssid: Option<&str>, psk: Option<&str>) -> Option<(
 fn join(ssid: Option<&str>, psk: Option<&str>, renew: bool) -> Option<(String, Option<String>)> {
     if let Some(up) = &config().net {
         return Some((up.clone(), None));
+    }
+    // A system with a network already (a running one, not a loader's stage-1): it is used as it is.
+    if let Some(up) = routed().into_iter().next() {
+        return Some((up, None));
     }
     // Up early: a cable has its link by the first DHCP round.
     for n in interfaces() {
