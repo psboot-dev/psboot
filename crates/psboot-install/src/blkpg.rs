@@ -61,13 +61,14 @@ pub fn kernel_parts(disk: &str, sector: u64, parts: &[(u32, u64, u64)]) -> Res {
             }
             None => call(BLKPG_ADD_PARTITION),
         };
+        let failed = io::Error::last_os_error();
         let path = part_path(disk, n);
-        if r != 0 || !wait_for(10, || now(n) == Some(want) && Path::new(&path).exists()) {
-            return Err(format!(
-                "the kernel did not take partition {n} of {disk} as LBA {first}..{last}: {}",
-                io::Error::last_os_error()
-            ));
-        }
+        let why = match r {
+            0 if wait_for(10, || now(n) == Some(want) && Path::new(&path).exists()) => continue,
+            0 => "its node did not appear within 10 s".to_string(),
+            _ => failed.to_string(),
+        };
+        return Err(format!("the kernel did not take partition {n} of {disk} as LBA {first}..{last}: {why}"));
     }
     Ok(())
 }

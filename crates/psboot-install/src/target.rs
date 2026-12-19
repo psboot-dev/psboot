@@ -95,9 +95,21 @@ fn set_read_only(f: &File, ro: bool) -> std::io::Result<()> {
     }
 }
 
+/// None of `parts` mounted writable: read-only then, it would still be written through that mount.
+pub(crate) fn none_writable(parts: &[String]) -> Res {
+    match parts.iter().find_map(|p| Some((p, crate::mounts::writable(p)?))) {
+        Some((p, m)) => Err(format!(
+            "{p} is mounted writable on {}: this install runs from psboot's menu, or with it unmounted",
+            m.display()
+        )),
+        None => Ok(()),
+    }
+}
+
 impl Kept {
     /// Each of `parts` read-only; refused, all as they were, when one cannot be.
     pub(crate) fn new(parts: &[String]) -> Res<Kept> {
+        none_writable(parts).map_err(|e| format!("{e}; not installing"))?;
         let mut kept = Kept { parts: vec![] };
         for p in parts {
             let f = File::open(p).map_err(|e| format!("{p}: {e}; not installing"))?;
