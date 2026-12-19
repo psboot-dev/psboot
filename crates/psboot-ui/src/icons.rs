@@ -11,15 +11,24 @@ pub struct Sprite {
 
 /// The most a picture is across.
 const SIDE: u32 = 4096;
+/// The most an icon's PNG is across: the largest an ICNS holds.
+const ICON_SIDE: u32 = 1024;
 
-/// A PNG or ICNS file: what [`decode`] reads without parsing SVG.
+/// A PNG or ICNS file that [`decode`] draws without parsing SVG: one of at most [`ICON_SIDE`] a side.
 pub fn raster(b: &[u8]) -> bool {
-    b.starts_with(b"\x89PNG") || b.starts_with(b"icns")
+    let png = if b.starts_with(b"icns") { icns_png(b) } else { Some(b).filter(|b| b.starts_with(b"\x89PNG")) };
+    let size = png.and_then(|p| Some(png::Decoder::new(Cursor::new(p)).read_info().ok()?.info().size()));
+    size.is_some_and(|(w, h)| w <= ICON_SIDE && h <= ICON_SIDE)
 }
 
+/// An icon `size` px across; a PNG of more than [`ICON_SIDE`] a side is none.
 pub fn decode(b: &[u8], size: usize) -> Option<Sprite> {
+    decode_up_to(b, size, ICON_SIDE)
+}
+
+fn decode_up_to(b: &[u8], size: usize, side: u32) -> Option<Sprite> {
     if b.starts_with(b"\x89PNG") {
-        png(b, size)
+        Some(fit(&png_whole(b, side)?, size))
     } else if b.starts_with(b"icns") {
         icns(b, size)
     } else {
@@ -27,13 +36,9 @@ pub fn decode(b: &[u8], size: usize) -> Option<Sprite> {
     }
 }
 
-fn png(b: &[u8], size: usize) -> Option<Sprite> {
-    Some(fit(&png_whole(b)?, size))
-}
-
 /// A PNG or JPEG at its own size.
 pub fn picture(b: &[u8]) -> Option<Sprite> {
-    if b.starts_with(b"\xff\xd8\xff") { jpeg(b) } else { png_whole(b) }
+    if b.starts_with(b"\xff\xd8\xff") { jpeg(b) } else { png_whole(b, SIDE) }
 }
 
 /// The width and height a PNG or JPEG says it has, read from its header; none above [`SIDE`].
@@ -78,13 +83,14 @@ fn jpeg(b: &[u8]) -> Option<Sprite> {
     Some(Sprite { w, h, px: px.collect() })
 }
 
-fn png_whole(b: &[u8]) -> Option<Sprite> {
+/// A PNG at its own size, none above `side`.
+fn png_whole(b: &[u8], side: u32) -> Option<Sprite> {
     let mut d = png::Decoder::new(Cursor::new(b));
     d.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut r = d.read_info().ok()?;
     // A header may claim any size.
     let (w, h) = r.info().size();
-    if w == 0 || h == 0 || w > SIDE || h > SIDE {
+    if w == 0 || h == 0 || w > side || h > side {
         return None;
     }
     let mut buf = vec![0; r.output_buffer_size()?];
@@ -109,7 +115,7 @@ fn png_whole(b: &[u8]) -> Option<Sprite> {
 
 /// The largest PNG among its pictures.
 fn icns(b: &[u8], size: usize) -> Option<Sprite> {
-    png(icns_png(b)?, size)
+    Some(fit(&png_whole(icns_png(b)?, ICON_SIDE)?, size))
 }
 
 /// An ICNS file's largest PNG.
@@ -177,7 +183,7 @@ fn svg(_: &[u8], _: usize) -> Option<Sprite> {
 
 /// A background: scaled to cover `w`×`h`, the middle of it, opaque.
 pub fn cover(b: &[u8], w: usize, h: usize) -> Option<Sprite> {
-    let s = decode(b, w.max(h))?;
+    let s = decode_up_to(b, w.max(h), SIDE)?;
     let k = (w as f32 / s.w as f32).max(h as f32 / s.h as f32);
     // A picture far from the screen's shape would be huge once it covers it.
     let size = (s.w.max(s.h) as f32 * k).ceil() as usize;
@@ -299,6 +305,18 @@ pub mod tests {
         assert_eq!(s.px[64 * 32 + 60], 0xff0000ff);
     }
 
+    /// An icon's PNG is at most 1024 px a side; a background's may be bigger.
+    #[test]
+    fn icons_are_smaller_than_backgrounds() {
+        assert!(decode(&png_file(1024, 8, [255; 3]), 64).is_some());
+        assert!(decode(&png_file(1025, 8, [255; 3]), 64).is_none());
+        assert!(decode(&png_file(8, 1025, [255; 3]), 64).is_none());
+        assert!(cover(&png_file(2048, 1024, [255; 3]), 200, 100).is_some());
+        assert!(raster(&png_file(1024, 8, [255; 3])) && raster(&icns_file(&png_file(16, 16, [255; 3]))));
+        assert!(!raster(&png_file(1025, 8, [255; 3])) && !raster(&icns_file(&png_file(8, 1025, [255; 3]))));
+        assert!(!raster(b"\x89PNG broken"));
+    }
+
     #[test]
     fn covers() {
         let s = cover(&png_file(400, 100, [0, 0, 255]), 200, 100).unwrap();
@@ -321,15 +339,19 @@ pub mod tests {
         assert!(decode(&b, 100).is_none());
     }
 
-    #[test]
-    fn icns_png() {
-        let p = png_file(32, 32, [0, 255, 0]);
+    /// An ICNS file holding PNG `p`.
+    pub fn icns_file(p: &[u8]) -> Vec<u8> {
         let mut b = b"icns".to_vec();
         b.extend(((8 + 8 + p.len()) as u32).to_be_bytes());
         b.extend(b"ic05");
         b.extend(((8 + p.len()) as u32).to_be_bytes());
-        b.extend(&p);
-        let s = decode(&b, 32).unwrap();
+        b.extend(p);
+        b
+    }
+
+    #[test]
+    fn icns_png() {
+        let s = decode(&icns_file(&png_file(32, 32, [0, 255, 0])), 32).unwrap();
         assert_eq!(s.px[32 * 16 + 30], 0xff00ff00);
     }
 
