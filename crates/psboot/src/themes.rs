@@ -66,7 +66,7 @@ fn word(name: Option<&str>, elsewhere: bool) -> Option<String> {
 
 fn elsewhere() -> bool {
     let named = |t: Option<String>| t.is_some_and(|t| !t.trim().is_empty());
-    named(psboot_core::kernel_option("theme")) || named(fs::read_to_string("/etc/psboot/theme").ok())
+    named(psboot_core::kernel_option("theme")) || named(fs::read_to_string(ui::themes::FILE).ok())
 }
 
 /// The themes to pick from until one is picked or Esc; `console`: the command line is there.

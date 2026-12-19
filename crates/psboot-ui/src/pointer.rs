@@ -5,6 +5,15 @@ use crate::turn::Turn;
 use std::fs::File;
 use std::time::{Duration, Instant};
 
+/// A mouse's move counts once more for each this many units in one event, up to [`MOUSE_GAIN`] times more.
+const MOUSE_STEP: f32 = 10.0;
+const MOUSE_GAIN: f32 = 2.0;
+/// How many screen widths a touchpad is across.
+const PAD_SPAN: f32 = 1.5;
+/// A touchpad's touch is a tap when it is this short and moves less than [`TAP_MOVE`] pixels (at scale 1).
+const TAP_TIME: Duration = Duration::from_millis(250);
+const TAP_MOVE: f32 = 20.0;
+
 #[derive(Clone, Copy)]
 pub struct Axis {
     min: i32,
@@ -108,7 +117,7 @@ impl Cursor {
                 None
             }
             (Kind::Mouse, EV_REL, REL_X | REL_Y) => {
-                let d = v as f32 * s * (1.0 + (v.abs() as f32 / 10.0).min(2.0));
+                let d = v as f32 * s * (1.0 + (v.abs() as f32 / MOUSE_STEP).min(MOUSE_GAIN));
                 Some(if code == REL_X { self.go(self.x + d, self.y) } else { self.go(self.x, self.y + d) })
             }
             (Kind::Tablet(a) | Kind::Touch(a), EV_ABS, ABS_X | ABS_Y) => {
@@ -124,8 +133,8 @@ impl Cursor {
             (Kind::Touchpad(a), EV_ABS, ABS_X | ABS_Y) => {
                 let i = code as usize;
                 let last = t.last[i].replace(v)?;
-                // 1.5 screen widths across the pad; the same per mm both ways when it says how many units are one.
-                let kx = 1.5 * self.w / (a[0].max - a[0].min) as f32;
+                // The same per mm both ways when the pad says how many units are one.
+                let kx = PAD_SPAN * self.w / (a[0].max - a[0].min) as f32;
                 let k =
                     if i == 1 && a[0].res > 0 && a[1].res > 0 { kx * a[0].res as f32 / a[1].res as f32 } else { kx };
                 let d = (v - last) as f32 * k;
@@ -138,8 +147,8 @@ impl Cursor {
                 } else {
                     t.last = [None; 2];
                     // A tap, unless the pad was pressed down.
-                    let tap = t.down.take().is_some_and(|d| d.elapsed() < Duration::from_millis(250));
-                    t.click |= tap && t.moved < 20.0 * s && !t.pressed;
+                    let tap = t.down.take().is_some_and(|d| d.elapsed() < TAP_TIME);
+                    t.click |= tap && t.moved < TAP_MOVE * s && !t.pressed;
                 }
                 None
             }
