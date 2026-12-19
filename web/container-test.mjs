@@ -39,8 +39,11 @@ poweroff -f
 const put = (dir, path, data, mode) => (mkdirSync(dirname(join(w, dir, path)), { recursive: true }), writeFileSync(join(w, dir, path), data, { mode }));
 const image = Buffer.alloc(64);
 image.write("ARM\x64", 0x38, "latin1");
-put("lower", "usr/lib/modules/1.0/vmlinuz", gzipSync(image));
-put("lower", "usr/lib/modules/1.0/initramfs.img", zstdCompressSync(Buffer.concat([bundledBoot(kernel).initrd, cpio([["file", "init", join(w, "init"), 0o755]])])));
+// 1.10 is the newest kernel: 1.9, which has none, sorts before it.
+put("lower", "usr/lib/modules/1.9/modules.dep", "");
+put("lower", "usr/lib/modules/1.10/vmlinuz", gzipSync(image));
+put("lower", "usr/lib/modules/1.10/initramfs.img", zstdCompressSync(Buffer.concat([bundledBoot(kernel).initrd, cpio([["file", "init", join(w, "init"), 0o755]])])));
+put("lower", "usr/bin/gnome-shell", "");
 put("lower", "etc/shadow", "root:!locked:20000::::::\n");
 put("lower", "etc/old", "gone\n");
 put("lower", "etc/keep", "lower\n");
@@ -67,7 +70,7 @@ const busybox = ((b) => {
 put("plain", "bin/busybox", busybox, 0o755);
 symlinkSync("busybox", join(w, "plain/bin/sh"));
 put("withinit", "sbin/init", `#!/bin/sh
-echo "init: pid $$ root $(busybox grep ' / ext4 ' /proc/mounts | busybox cut -d' ' -f1,4)"
+echo "init: pid $$ root $(busybox grep ' / ext4 ' /proc/mounts | busybox cut -d' ' -f1,4) $(busybox cat /etc/environment 2>/dev/null | busybox wc -l) env"
 busybox poweroff -f
 `, 0o755);
 const tar = (dir, ...opts) => execFileSync("tar", [...opts, "--numeric-owner", "--owner=0", "--group=0", "-C", join(w, dir), "-cf", "-", "."], { maxBuffer: 1 << 28 });
@@ -228,7 +231,7 @@ check(/big: \S+ long/.test(out), "a pax header with no name gives a long path");
 console.log("\n=== no kernel");
 out = "";
 await boot({ kernel, stage1, cmdline: "psboot.root=LABEL=psb-init psboot.entry=container", opts: { memoryMiB: 256, disks: [initDisk] }, attach: show });
-check(/init: pid 1 root \/dev\/wda rw/.test(out), "an image with no kernel boots on unkernel's: its root mounted, its init as PID 1");
+check(/init: pid 1 root \/dev\/wda rw 0 env/.test(out), "an image with no kernel boots on unkernel's: its root mounted, its init as PID 1; with no GNOME, no GNOME fixes");
 out = "";
 let typed = false;
 await boot({ kernel, stage1, cmdline: "psboot.root=LABEL=psb-shell psboot.entry=container", opts: { memoryMiB: 256, disks: [shellDisk] },
