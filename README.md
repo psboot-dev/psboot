@@ -373,8 +373,9 @@ key for its theme chooser (`select_menu`, `t` in BURG's hot keys) opens the same
 ## Plugins
 
 `*.psb` files in its directory or one below it (`psboot/plugins/`) bring drivers, firmware, themes, programs or
-code (`crates/psboot-plugin`); under Secure Boot firmware, keymaps, programs and code only when signed
-(`psboot-build sign`). With a TPM each one is measured into PCR 12 before it is unpacked.
+code (`crates/psboot-plugin`); under Secure Boot an unsigned one brings only modules, features, themes, icons,
+fonts and pads, the rest only when signed (`psboot-build sign`, RSA with SHA-256). With a TPM each one is measured
+into PCR 12 before it is unpacked.
 
 - `bt`: Bluetooth game pads
 - `pad`: game pads' drivers and button profiles (`pads/<name>` in its directory adds one); a pad no profile fits goes

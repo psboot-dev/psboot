@@ -1,5 +1,5 @@
 //! Plugins: `.psb` cpio archives (zstd or not) in psboot's own directory, unpacked into its root. Under Secure
-//! Boot an unsigned one may only bring modules, features and themes.
+//! Boot an unsigned one may only bring modules, features, themes, icons, fonts and pads.
 use psboot_core::{SHARE, cpio, kexec, log, tpm};
 use psboot_sig as sig;
 use std::borrow::Cow;
@@ -11,6 +11,8 @@ use std::sync::Mutex;
 /// A file here names a feature a plugin turns on and lists modules to load that no device asks for.
 const FEATURES: &str = "etc/psboot/features";
 const MODULES: [&str; 2] = ["lib/modules", "usr/lib/modules"];
+/// The directories under psboot's share directory that an unsigned plugin may fill under Secure Boot.
+const UNSIGNED_SHARE: [&str; 4] = ["themes", "icons", "fonts", "pads"];
 // The most bytes taken of each kind of file from psboot's directory.
 const PAD_MAX: u64 = 16 << 10;
 const THEME_NAME_MAX: u64 = 64 << 10;
@@ -155,7 +157,9 @@ fn unpack_as(
     // Under Secure Boot, only what a Secure Boot key signed or the kernel checks.
     if locked && s.is_none() {
         if !entries.iter().all(data) {
-            return Err(io::Error::other("under Secure Boot an unsigned one has only modules and themes"));
+            return Err(io::Error::other(
+                "under Secure Boot an unsigned one has only modules, features, themes, icons, fonts and pads",
+            ));
         }
         // A link there before, a signed plugin's say, would take its files elsewhere.
         return cpio::unpack_without_links(&entries, root).map(|_| ());
@@ -164,6 +168,7 @@ fn unpack_as(
 }
 
 /// The whole file into PCR 12 when there is a TPM, before anything of it is used; one that cannot be is left out.
+/// PCR 12, not systemd's 13 for extensions: a move would break every secret sealed to today's values.
 fn measure(file: &[u8]) -> io::Result<()> {
     if !tpm::there() {
         return Ok(());
@@ -180,15 +185,17 @@ fn other_kernel<'a>(entries: &[cpio::Entry<'a>], kver: &str) -> Option<&'a str> 
     })
 }
 
-/// Directories, and files the kernel checks (modules) or that are no code (not firmware, which runs on the
-/// devices); no keymap: it makes what is typed for a passphrase.
+/// Directories, and files the kernel checks (modules) or that are no code: features and the kinds of
+/// [`UNSIGNED_SHARE`]. Firmware runs on the devices and a keymap makes what is typed for a passphrase.
 fn data(e: &cpio::Entry) -> bool {
-    let n = Path::new(e.name.trim_start_matches('/'));
-    let below = |d: &&str| n.strip_prefix(d).is_ok_and(|r| r.components().next().is_some());
+    if e.mode & 0o170000 == cpio::DIR {
+        return true;
+    }
     let root = Path::new("/");
-    let keymap = cpio::under(root, e.name).is_some_and(|p| p.starts_with(root.join(SHARE).join("keymaps")));
-    e.mode & 0o170000 == cpio::DIR
-        || (e.mode & 0o170000 == cpio::FILE && MODULES.iter().chain(&[FEATURES, SHARE]).any(below) && !keymap)
+    let Some(p) = cpio::under(root, e.name).filter(|_| e.mode & 0o170000 == cpio::FILE) else { return false };
+    let below = |d: &Path| p.strip_prefix(root.join(d)).is_ok_and(|r| r.components().next().is_some());
+    MODULES.iter().chain(&[FEATURES]).map(Path::new).any(below)
+        || UNSIGNED_SHARE.iter().any(|d| below(&Path::new(SHARE).join(d)))
 }
 
 /// Files and directories, no links, none over 16 MB, `room` bytes in all.
@@ -315,10 +322,18 @@ mod tests {
             ("etc/psboot/features.d/x", false),
             ("lib/modules-x/x.ko", false),
             ("usr/share/psboot", false),
+            ("usr/share/psboot/icons/fedora.svg", true),
+            ("usr/share/psboot/fonts/unifont.pf2", true),
+            ("usr/share/psboot/themes", false),
+            ("usr/share/psboot/firmware/x.bin", false),
+            ("usr/share/psboot/x", false),
+            ("usr/share/psboot/../../x", false),
+            ("lib/modules/../../usr/lib/psboot/plugins/x.so", false),
         ] {
             assert_eq!(data(&f(name)), ok, "{name}");
         }
         assert!(data(&Entry::new("usr/share/psboot/keymaps", D | 0o755, &[])));
+        assert!(data(&Entry::new(".", D | 0o755, &[])));
     }
 
     #[test]
