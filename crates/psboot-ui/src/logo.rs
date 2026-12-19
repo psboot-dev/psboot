@@ -1,7 +1,9 @@
-//! Unless psboot.logo_log=0, from psboot's start: the firmware's boot logo (ACPI's BGRT) stays on the screen as its
-//! background, scaled to it (psboot's logo where uboot-shim drew it when the BGRT is psboot's own), else the platform's ([`PICTURE`]) is drawn, else black; with psboot.quiet=0 the
-//! kernel's log and psboot's over it in the console's font (with psboot.logo_log=errors the kernel's errors even
-//! when quiet), until the menu, a dialog, a shell or a failure takes the screen, or the kernel that boots does. Once
+//! Unless psboot.logo_log=0, from psboot's start the firmware's boot logo (ACPI's BGRT) stays on the screen as its
+//! background, scaled to it; psboot's logo where uboot-shim drew it when the BGRT is psboot's own; else the
+//! platform's picture ([`PICTURE`]); else black.
+//! With psboot.quiet=0 the kernel's log and psboot's go over it in the console's font (with psboot.logo_log=errors
+//! the kernel's errors even when quiet).
+//! It is there until the menu, a dialog, a shell or a failure takes the screen, or the kernel that boots does. Once
 //! the menu or a dialog is done, the log has the screen again: a picture to the kexec, never the console between.
 //! The entry picked in the menu to boot puts its icon in the logo's place ([`entry`]).
 use crate::fb::Fb;

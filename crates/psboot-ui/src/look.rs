@@ -21,11 +21,34 @@ const FOOT: f32 = 48.0;
 /// What a field says while Caps Lock is on.
 pub(crate) const CAPS: &str = "Caps Lock";
 /// How wide text to read is at most.
-const READING_WIDTH: f32 = 1600.0;
+pub(crate) const READING_WIDTH: f32 = 1600.0;
+/// The read page's text's top, and the room between text and the hints.
+pub(crate) const PAGE_TOP: f32 = 190.0;
+pub(crate) const ABOVE_FOOT: f32 = 60.0;
+/// The console's and the entry editor's: the keyboard's largest key and its room over the hints; a field's
+/// height, and the gap around it.
+const KEY: f32 = 64.0;
+const OVER_KEYS: f32 = 56.0;
+pub(crate) const FIELD: f32 = 56.0;
+pub(crate) const FIELD_GAP: f32 = 20.0;
+/// The console's top; the entry editor's top, its rows' step, the room under them, and its note's place over the
+/// keyboard.
+pub(crate) const CONSOLE_TOP: f32 = 130.0;
+pub(crate) const ENTRY_TOP: f32 = 170.0;
+pub(crate) const ENTRY_STEP: f32 = 66.0;
+pub(crate) const ENTRY_ROOM: f32 = 70.0;
+pub(crate) const NOTE_OVER_KEYS: f32 = 28.0;
 
 /// The hints' baseline.
 pub(crate) fn foot(c: &Canvas) -> f32 {
     c.h as f32 - FOOT * c.scale()
+}
+
+/// The console's and the entry editor's keyboard over the hints at `foot`, `bw` wide at most, when `shown`: its
+/// keys' size, and its top, else the top of the room over the hints.
+pub(crate) fn osk_place(foot: f32, s: f32, bw: f32, shown: bool) -> (f32, f32) {
+    let unit = (bw / osk::WIDTH).min(KEY * s);
+    (unit, foot - OVER_KEYS * s - if shown { osk::HEIGHT as f32 * unit } else { 0.0 })
 }
 
 /// Where the entries are: a box for each one on the screen.
@@ -518,9 +541,9 @@ pub fn page(
     centre(c, f, true, 26.0 * s, mid, 130.0 * s, t.dim, head, bw);
     let foot = foot(c);
     hints(c, f, cache, t, mid, foot, s, keys);
-    let (size, line, top) = (TEXT * s, ROW * s, 190.0 * s);
+    let (size, line, top) = (TEXT * s, ROW * s, PAGE_TOP * s);
     let rows = wrap(f, size, text, bw);
-    let per = (((foot - 60.0 * s - top) / line) as usize).max(1);
+    let per = (((foot - ABOVE_FOOT * s - top) / line) as usize).max(1);
     let first = first.min(rows.len().saturating_sub(per));
     for (i, r) in rows.iter().skip(first).take(per).enumerate() {
         f.text(c, false, size, mid - bw / 2.0, top + line * i as f32, t.text, r);
@@ -635,11 +658,10 @@ pub fn console(
     let foot = foot(c);
     hints(c, f, cache, t, mid, foot, s, keys);
     // From the bottom: the keyboard, the field over it, the rows in what is left.
-    let unit = (bw / osk::WIDTH).min(64.0 * s);
-    let keys_top = foot - 56.0 * s - if osk.is_some() { osk::HEIGHT as f32 * unit } else { 0.0 };
-    let (h, line, top) = (56.0 * s, ROW * s, 130.0 * s);
-    let y = keys_top - 20.0 * s - h;
-    let per = (((y - 20.0 * s - top) / line) as usize + 1).max(1);
+    let (unit, keys_top) = osk_place(foot, s, bw, osk.is_some());
+    let (h, line, top) = (FIELD * s, ROW * s, CONSOLE_TOP * s);
+    let y = keys_top - FIELD_GAP * s - h;
+    let per = (((y - FIELD_GAP * s - top) / line) as usize + 1).max(1);
     let back = back.min(rows.len().saturating_sub(per));
     let shown = &rows[rows.len().saturating_sub(back + per)..rows.len() - back];
     for (i, r) in shown.iter().enumerate() {
@@ -684,11 +706,10 @@ pub fn entry(
     let foot = foot(c);
     hints(c, f, cache, t, mid, foot, s, keys);
     // From the bottom: the keyboard, the note over it, the lines in what is left.
-    let unit = (bw / osk::WIDTH).min(64.0 * s);
-    let keys_top = foot - 56.0 * s - if osk.is_some() { osk::HEIGHT as f32 * unit } else { 0.0 };
-    centre(c, f, false, TEXT * s, mid, keys_top - 28.0 * s, t.dim, note, bw);
-    let (h, step, top) = (56.0 * s, 66.0 * s, 170.0 * s);
-    let room = (((keys_top - 70.0 * s - top) / step) as usize).max(1);
+    let (unit, keys_top) = osk_place(foot, s, bw, osk.is_some());
+    centre(c, f, false, TEXT * s, mid, keys_top - NOTE_OVER_KEYS * s, t.dim, note, bw);
+    let (h, step, top) = (FIELD * s, ENTRY_STEP * s, ENTRY_TOP * s);
+    let room = (((keys_top - ENTRY_ROOM * s - top) / step) as usize).max(1);
     let first = at.0.saturating_sub(room - 1).min(lines.len().saturating_sub(room));
     // As the field has its text.
     let (u, size) = (h / 72.0, 34.0 * h / 72.0);
@@ -732,7 +753,7 @@ pub fn prompt(
     hints(c, f, cache, t, mid, foot, s, keys);
     let Some((typed, at)) = typed else {
         let y = top + 130.0 * s;
-        let room = ((foot - 60.0 * s - y) / step) as usize + 1;
+        let room = ((foot - ABOVE_FOOT * s - y) / step) as usize + 1;
         centred(c, f, false, TEXT * s, mid, y, step, t.dim, note, bw, room);
         return vec![];
     };
@@ -741,7 +762,7 @@ pub fn prompt(
     // No more rows than leave the keyboard on the screen.
     let unit = (bw / osk::WIDTH).min(80.0 * s);
     let under = if osk.is_some() { osk::HEIGHT as f32 * unit + 52.0 * s } else { 0.0 };
-    let room = ((foot - 60.0 * s - under - (y + h + 68.0 * s)) / step) as usize + 1;
+    let room = ((foot - ABOVE_FOOT * s - under - (y + h + 68.0 * s)) / step) as usize + 1;
     let y = y + more(centred(c, f, false, TEXT * s, mid, y + h + 68.0 * s, step, t.dim, note, bw, room.clamp(1, 3)));
     let Some(osk) = osk else { return vec![] };
     keyboard(c, f, cache, t, osk, y + h + 120.0 * s, unit)

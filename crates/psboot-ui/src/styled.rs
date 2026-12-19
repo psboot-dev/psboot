@@ -14,8 +14,7 @@ use crate::tree::screen::Loaded;
 use crate::tree::value::{Dialect, NativeFont, Rgba, native_color, native_font, number};
 use std::sync::{Arc, Mutex};
 
-/// How wide text to read is at most, and the sheet's top and bottom, at [`crate::gfx::LINES`].
-const READING_WIDTH: f32 = 1600.0;
+/// The sheet's top and bottom, at [`crate::gfx::LINES`].
 const TOP: f32 = 32.0;
 const BOTTOM: f32 = 92.0;
 /// Where the title, the line under it and the rule under that are.
@@ -180,7 +179,7 @@ struct Sheet {
 impl Sheet {
     fn on(c: &Canvas, st: &Style) -> Sheet {
         let (s, w, h) = (c.scale(), c.w as f32, c.h as f32);
-        let (mid, bw) = (w / 2.0, (READING_WIDTH * s).min(w * 0.9));
+        let (mid, bw) = (w / 2.0, (look::READING_WIDTH * s).min(w * 0.9));
         let pad = st.padding * s;
         let (x0, x1) = ((mid - bw / 2.0 - pad).max(0.0), (mid + bw / 2.0 + pad).min(w));
         let (y0, y1) = (TOP * s, (h - BOTTOM * s).max(TOP * s));
@@ -339,7 +338,6 @@ fn window(f: &mut Fonts, bold: bool, size: f32, s: &str, at: usize, max: f32) ->
 
 /// A field with a line being typed: `text` after `label`, a caret at char `at`, at its end the prompt's mark for Caps
 /// Lock while it is on; edged in the accent when it is one of several lines (`focus`).
-#[allow(clippy::too_many_arguments)]
 fn field(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -400,7 +398,6 @@ fn keyboard(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, osk: &O
 }
 
 /// [`look::page`] on the theme's sheet.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn page(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -420,9 +417,9 @@ pub(crate) fn page(
     centre(c, f, st.head, s, mid, HEAD_AT * s, st.dim, head, bw);
     sh.rule(c, st);
     hints(c, f, cache, st, mid, keys);
-    let (line, top) = (st.line * s, 190.0 * s);
+    let (line, top) = (st.line * s, look::PAGE_TOP * s);
     let rows = wrap(f, st.body, s, text, bw);
-    let per = (((look::foot(c) - 60.0 * s - top) / line) as usize).max(1);
+    let per = (((look::foot(c) - look::ABOVE_FOOT * s - top) / line) as usize).max(1);
     let first = first.min(rows.len().saturating_sub(per));
     for (i, r) in rows.iter().skip(first).take(per).enumerate() {
         put(c, f, st.body, s, sh.x, top + line * i as f32, st.text, r);
@@ -434,7 +431,6 @@ pub(crate) fn page(
 }
 
 /// [`look::console`] on the theme's sheet.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn console(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -455,11 +451,10 @@ pub(crate) fn console(
     hints(c, f, cache, st, mid, keys);
     // From the bottom: the keyboard, the field over it, the rows in what is left.
     let foot = look::foot(c);
-    let unit = (bw / osk::WIDTH).min(64.0 * s);
-    let keys_top = foot - 56.0 * s - if osk.is_some() { osk::HEIGHT as f32 * unit } else { 0.0 };
-    let (h, line, top) = (56.0 * s, st.line * s, 130.0 * s);
-    let y = keys_top - 20.0 * s - h;
-    let per = (((y - 20.0 * s - top) / line) as usize + 1).max(1);
+    let (unit, keys_top) = look::osk_place(foot, s, bw, osk.is_some());
+    let (h, line, top) = (look::FIELD * s, st.line * s, look::CONSOLE_TOP * s);
+    let y = keys_top - look::FIELD_GAP * s - h;
+    let per = (((y - look::FIELD_GAP * s - top) / line) as usize + 1).max(1);
     let back = back.min(rows.len().saturating_sub(per));
     let from = rows.len().saturating_sub(back + per);
     for (i, r) in rows[from..rows.len() - back].iter().enumerate() {
@@ -479,7 +474,6 @@ pub(crate) fn console(
 }
 
 /// [`look::entry`] on the theme's sheet.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn entry(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -503,11 +497,10 @@ pub(crate) fn entry(
     hints(c, f, cache, st, mid, keys);
     // From the bottom: the keyboard, the note over it, the lines in what is left.
     let foot = look::foot(c);
-    let unit = (bw / osk::WIDTH).min(64.0 * s);
-    let keys_top = foot - 56.0 * s - if osk.is_some() { osk::HEIGHT as f32 * unit } else { 0.0 };
-    centre(c, f, st.head, s, mid, keys_top - 28.0 * s, st.dim, note, bw);
-    let (h, step, top) = (56.0 * s, 66.0 * s, 170.0 * s);
-    let room = (((keys_top - 70.0 * s - top) / step) as usize).max(1);
+    let (unit, keys_top) = look::osk_place(foot, s, bw, osk.is_some());
+    centre(c, f, st.head, s, mid, keys_top - look::NOTE_OVER_KEYS * s, st.dim, note, bw);
+    let (h, step, top) = (look::FIELD * s, look::ENTRY_STEP * s, look::ENTRY_TOP * s);
+    let room = (((keys_top - look::ENTRY_ROOM * s - top) / step) as usize).max(1);
     let first = at.0.saturating_sub(room - 1).min(lines.len().saturating_sub(room));
     let (u, font) = (h / 72.0, st.field_font);
     for (i, l) in lines.iter().enumerate().skip(first).take(room) {
