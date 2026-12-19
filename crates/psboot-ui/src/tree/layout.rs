@@ -649,7 +649,8 @@ impl Grid {
 }
 
 /// A grid's children in rows of cells of [`Grid`]: as many across as fit, at the first shrink step at which all
-/// rows fit (else the last), the rows around the selected child shown and the others hidden.
+/// rows fit (else the last), the rows around the selected child shown and the others hidden. The selected row is
+/// the last one shown, as in psboot's own look ([`crate::look::Layout`]), also when moving up.
 fn place_grid(node: &mut Node, env: &Env, depth: usize) {
     let inner = node.laid.inner;
     let clip = node.laid.clip.intersect(inner);

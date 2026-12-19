@@ -102,9 +102,11 @@ pub struct Installed {
     pub burg: bool,
 }
 
-/// Whether `name` can name a theme: one path component, one word on the command line.
+/// Whether `name` can name a theme: one path component, one word on the command line, not starting with `@`
+/// (psboot's own, as `@default`).
 pub fn name_ok(name: &str) -> bool {
     !name.is_empty()
+        && !name.starts_with('@')
         && name != "."
         && name != ".."
         && name.len() <= 255
@@ -642,12 +644,13 @@ mod tests {
 
     #[test]
     fn names() {
-        for good in ["dark", "Metro.v2", "a=b", "ünï"] {
+        for good in ["dark", "Metro.v2", "a=b", "ünï", "a@b"] {
             assert!(name_ok(good), "{good}");
         }
         for bad in ["", ".", "..", "a/b", "/", "two words", "tab\there", "nl\n", "bell\x07", &"x".repeat(256)] {
             assert!(!name_ok(bad), "{bad:?}");
         }
+        assert!(!name_ok("@default") && !name_ok("@x"));
         assert_eq!(shown("a\x1b[2Jb"), "a[2Jb");
         assert_eq!(shown(&"y".repeat(50)), format!("{}…", "y".repeat(40)));
         // Not taken: the theme does not change.
