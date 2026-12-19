@@ -3,15 +3,12 @@
 use core::ptr;
 use uefi_raw::table::system::SystemTable;
 
-/// uboot-shim's MAPSAVE and its magic there.
-const MAPSAVE: usize = 0x84_7000;
-const MAGIC: [u8; 8] = *b"SHIMMAP1";
-/// uboot-shim's STARTED: its magic, then the TSC.
-const STARTED: usize = MAPSAVE + 0xff0;
-const STARTED_MAGIC: [u8; 8] = *b"SHIMTSC1";
-/// uboot-shim's bda::HOOK, which points into its RESV.
-const BDA_HOOK: usize = 0x4e0;
-const RESV: core::ops::Range<u64> = 0x80_0000..0x90_0000;
+#[allow(dead_code)]
+#[path = "../../uefi/src/bda.rs"]
+mod bda;
+#[path = "../../uefi/src/layout.rs"]
+mod layout;
+use layout::{MAPSAVE, MAPSAVE_MAGIC, RESV, RESV_SIZE, STARTED, STARTED_MAGIC};
 
 static mut HOOK: usize = 0;
 /// Under the shim: the TSC when it started, 0 when it did not say.
@@ -20,13 +17,13 @@ static mut SHIM: Option<u64> = None;
 pub unsafe fn find(st: &SystemTable) {
     let v = st.firmware_vendor;
     let uboot = !v.is_null() && (0..10).all(|i| unsafe { *v.add(i) } == b"Das U-Boot"[i] as u16);
-    if !uboot || unsafe { ptr::read_volatile(MAPSAVE as *const [u8; 8]) } != MAGIC {
+    if !uboot || unsafe { ptr::read_volatile(MAPSAVE as *const [u8; 8]) } != MAPSAVE_MAGIC {
         return;
     }
     let started = unsafe { ptr::read_volatile(STARTED as *const [u8; 8]) == STARTED_MAGIC };
     unsafe { SHIM = Some(if started { ptr::read_volatile((STARTED + 8) as *const u64) } else { 0 }) };
-    let f = unsafe { ptr::read_volatile(BDA_HOOK as *const u64) };
-    if !crate::efi::secure_boot(st) && RESV.contains(&f) {
+    let f = unsafe { ptr::read_volatile(bda::HOOK as *const u64) };
+    if !crate::efi::secure_boot(st) && (RESV..RESV + RESV_SIZE).contains(&f) {
         unsafe { HOOK = f as usize };
     }
 }

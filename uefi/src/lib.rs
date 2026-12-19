@@ -9,18 +9,10 @@
 use core::arch::{asm, global_asm, x86_64::__cpuid};
 use core::ptr;
 
-/// The block U-Boot keeps using and the OS never gets: page tables, GDT, saved e820, the platform's own, stack.
-pub const RESV: u64 = 0x80_0000;
-pub const RESV_SIZE: u64 = 0x10_0000;
-/// PML5, PML4, 2 PDPTs, 66 PDs.
-const PT_SIZE: u64 = 0x46000;
-/// The GDT's descriptor, then the GDT at +0x10.
-const GDT_DESC: u64 = RESV + PT_SIZE;
-/// Saved: by its magic here psboot-stub knows this shim.
-const MAPSAVE: u64 = GDT_DESC + 0x1000;
-/// In MAPSAVE's page, after the map: "SHIMTSC1" and the TSC when the shim started, from which psboot-stub counts
-/// LoaderTimeInitUSec. [`main`] sets it; a platform that started earlier may put its own start there.
-pub const STARTED: u64 = MAPSAVE + 0xff0;
+mod layout;
+use layout::{GDT_DESC, MAPSAVE, MAPSAVE_MAGIC, STARTED_MAGIC};
+/// [`main`] sets [`STARTED`]; a platform that started earlier may put its own start there.
+pub use layout::{RESV, RESV_SIZE, STARTED};
 /// "bootargs=" and the loader's command line.
 const CMDBUF: u64 = MAPSAVE + 0x1000;
 /// psboot.uefi.entry= as UTF-16.
@@ -429,7 +421,7 @@ unsafe fn esp_end(a: u64) -> u64 {
 
 /// shim!'s: boot_params and the platform function; returns the CR3 value for U-Boot.
 pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
-    wr(STARTED, *b"SHIMTSC1");
+    wr(STARTED, STARTED_MAGIC);
     wr(STARTED + 8, core::arch::x86_64::_rdtsc());
     cmdline(bp);
     ptr::copy(UBOOT_BIN.as_ptr(), UBOOT as *mut u8, UBOOT_BIN.len());
@@ -441,13 +433,13 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     // U-Boot's may lie in the platform's ACPI block, which the first map calls
     // RAM, so the next kernel would find it overwritten.
     let sv = MAPSAVE as *mut Saved;
-    if rd::<[u8; 4]>(bp + bp::EFI_LOADER_SIGNATURE) != *b"EL64" || (*sv).magic != *b"SHIMMAP1" {
+    if rd::<[u8; 4]>(bp + bp::EFI_LOADER_SIGNATURE) != *b"EL64" || (*sv).magic != MAPSAVE_MAGIC {
         let n = (rd::<u8>(bp + bp::E820_ENTRIES) as usize).min(bp::E820_MAX as usize);
         ptr::write_bytes(sv, 0, 1);
         ptr::copy((bp + bp::E820_TABLE) as *const E820, (*sv).map.as_mut_ptr(), n);
         (*sv).n = n as u32;
         (*sv).rsdp = rd::<u64>(bp + bp::ACPI_RSDP_ADDR);
-        (*sv).magic = *b"SHIMMAP1";
+        (*sv).magic = MAPSAVE_MAGIC;
     } else {
         let n = ((*sv).n as usize).min(bp::E820_MAX as usize);
         ptr::copy((*sv).map.as_ptr(), (bp + bp::E820_TABLE) as *mut E820, n);
