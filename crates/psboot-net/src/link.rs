@@ -128,11 +128,21 @@ pub fn cables(wait: Duration) {
     }
 }
 
+/// How long one link with a carrier is asked for a lease before the next one is.
+const DHCP_TURN: Duration = Duration::from_secs(8);
+
+/// The link to ask after `last`: the links with a carrier take turns, in the order of their names.
+fn next_turn<'a>(cabled: &'a [String], last: Option<&str>) -> Option<&'a String> {
+    let after = last.and_then(|l| cabled.iter().position(|c| c == l)).map_or(0, |p| p + 1);
+    cabled.get(after).or(cabled.first())
+}
+
 /// Brings the links up and takes the first lease one gets within `wait`,
 /// waiting for a driver and a cable or an association meanwhile.
 pub fn up(wait: Duration) -> Option<(String, Lease)> {
     let end = Instant::now() + wait;
     let mut tried = vec![];
+    let mut last: Option<String> = None;
     while Instant::now() < end {
         for i in links() {
             if !tried.contains(&i) {
@@ -140,13 +150,15 @@ pub fn up(wait: Duration) -> Option<(String, Lease)> {
                 tried.push(i);
             }
         }
-        let cabled = tried
-            .iter()
-            .find(|i| fs::read_to_string(format!("/sys/class/net/{i}/carrier")).is_ok_and(|c| c.trim() == "1"));
-        if let Some(i) = cabled.cloned() {
+        let carrier =
+            |i: &&String| fs::read_to_string(format!("/sys/class/net/{i}/carrier")).is_ok_and(|c| c.trim() == "1");
+        let cabled: Vec<String> = tried.iter().filter(carrier).cloned().collect();
+        if let Some(i) = next_turn(&cabled, last.as_deref()).cloned() {
             set(format!("{i}: asking for an address"));
+            last = Some(i.clone());
             // A DHCP exchange takes a while: a few seconds, if the caller has as long.
-            let left = end.saturating_duration_since(Instant::now()).max(Duration::from_secs(4).min(wait));
+            let left =
+                end.saturating_duration_since(Instant::now()).max(Duration::from_secs(4).min(wait)).min(DHCP_TURN);
             match configure(&i, left) {
                 Ok(l) => {
                     set(format!("{i}: {}", l.ip));
@@ -273,5 +285,23 @@ fn default_route(i: &str, via: Ipv4Addr) -> io::Result<()> {
     match ioctl(libc::SIOCADDRT as _, (&raw mut rt).cast()) {
         Err(e) if e.raw_os_error() == Some(libc::EEXIST) => Ok(()),
         r => r,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_take_turns() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let two = l(&["eth0", "wlan0"]);
+        assert_eq!(next_turn(&two, None).unwrap(), "eth0");
+        assert_eq!(next_turn(&two, Some("eth0")).unwrap(), "wlan0");
+        assert_eq!(next_turn(&two, Some("wlan0")).unwrap(), "eth0");
+        // One that lost its carrier: from the first again.
+        assert_eq!(next_turn(&two, Some("eth1")).unwrap(), "eth0");
+        assert_eq!(next_turn(&l(&["eth0"]), Some("eth0")).unwrap(), "eth0");
+        assert_eq!(next_turn(&[], Some("eth0")), None);
     }
 }
