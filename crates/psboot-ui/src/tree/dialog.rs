@@ -7,6 +7,9 @@ use super::value::{Kind, Sheet};
 
 /// The most rows of psboot's text a dialog gets.
 pub const ROWS_MAX: usize = 24;
+/// The lines an entry editor's widget takes without its `max_lines`, and the most it may say.
+pub const LINES_DEFAULT: i64 = 100;
+pub const LINES_MAX: i64 = 1000;
 
 /// What psboot asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

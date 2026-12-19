@@ -2,26 +2,23 @@
 //! over the screen's background, its texts bound to what psboot asks, its `__choices__` holding a clone of
 //! `template_choice` for each answer and its `__hints__` a clone of `template_hint` for each hint.
 use super::dialog::wrap;
-use super::draw::{Draw, Pics, TextStyle, px};
+use super::draw::{Images, TextStyle, px};
 use super::layout::{self, Direction, Rect as At};
 use super::node::Node;
-use super::screen::{Loaded, with_env};
-use super::source;
+use super::screen::{Loaded, resolve_own, said, with_env};
 use super::state::{self, HOVER, WARN};
 use super::value::{Dialect, Kind, Sheet, set_parm};
 use crate::gfx::{Canvas, Fonts, Rect};
 use crate::look::Cache;
 use crate::theme::Theme;
-use psboot_core::log;
-use std::sync::Mutex;
 
 /// The most answers shown as choices, and hints along the bottom.
 pub const CHOICES_MAX: usize = 8;
-pub const HINTS_MAX: usize = 12;
+pub use super::places::HINTS_MAX;
 /// The most characters of a question's title or text read; the rows they are wrapped in are cut further.
 pub const CHARS_MAX: usize = 2048;
 /// The most rows a bound text is wrapped in, whatever its `wrap`.
-pub const ROWS_MAX: usize = 12;
+pub const ASK_ROWS_MAX: usize = 12;
 
 /// What a node of `ask` may `bind`: the question or message, and the text under it.
 pub const BINDS: [&str; 2] = ["ask.title", "ask.text"];
@@ -59,19 +56,6 @@ pub(crate) fn lines<'a>(
         Some((i, button, key, what))
     };
     keys.iter().enumerate().filter_map(one).collect()
-}
-
-/// What was said of themes' questions.
-static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// Says `what` of theme `theme` once a process; at most 16 such lines.
-fn tell(theme: &str, what: String) {
-    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    let line: String = format!("theme {theme}: {what}").chars().take(240).collect();
-    if said.len() < 16 && !said.contains(&line) {
-        log!("{line}");
-        said.push(line);
-    }
 }
 
 /// `t` cut to [`CHARS_MAX`] characters.
@@ -124,7 +108,7 @@ fn walk(n: &mut Node, sheet: Sheet, vars: Option<&Node>, a: &Asked, unknown: &mu
 
 /// A clone of each of `template` in `target` for each of `lines`, the one in place `pick` selected; returns the
 /// place of each line that got any, and where its first clone is.
-fn clones(
+pub(super) fn clones(
     target: &mut Node,
     template: &[Node],
     lines: &[(usize, String, &'static str, &str)],
@@ -191,7 +175,7 @@ fn rows(screen: &mut Node, sheet: Sheet, measure: &dyn Fn(&str, &str) -> u32) {
             (measure(r, &font) as f32 + gaps).ceil().max(0.0) as u32
         };
         let text = st.shown(sheet.text(n)).into_owned();
-        let lines = wrap(&text, n.laid.outer.w as u32, st.wrap.min(ROWS_MAX), &width);
+        let lines = wrap(&text, n.laid.outer.w as u32, st.wrap.min(ASK_ROWS_MAX), &width);
         if lines.is_empty() {
             parent.children[at].run.dropped = true;
             continue;
@@ -323,19 +307,23 @@ pub(crate) fn draw(
         state::add(&mut screen, WARN);
     }
     for u in unknown {
-        tell(&b.name.chars().take(64).collect::<String>(), u);
+        said(&b.name, &u);
     }
 
     let s = sheet.scale(c.h);
     let (w, h) = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
-    let lay = |screen: &mut Node, f: &mut Fonts| with_env(f, &cache.images, b, |env| layout::layout(screen, env, w, h));
-    lay(&mut screen, f);
-    with_env(f, &cache.images, b, |env| rows(&mut screen, sheet, &|t: &str, font: &str| (env.text_size)(t, font).0));
-    lay(&mut screen, f);
+    let lay = |screen: &mut Node, f: &mut Fonts, images: &mut Images| {
+        with_env(f, images, b, |env| layout::layout(screen, env, w, h))
+    };
+    lay(&mut screen, f, &mut cache.images);
+    with_env(f, &mut cache.images, b, |env| {
+        rows(&mut screen, sheet, &|t: &str, font: &str| (env.text_size)(t, font).0)
+    });
+    lay(&mut screen, f, &mut cache.images);
     let mut choice_at: Vec<(usize, Vec<usize>)> = vec![];
     if let Some(at) = &choices_at {
         let paths = split(&mut screen, at);
-        lay(&mut screen, f);
+        lay(&mut screen, f, &mut cache.images);
         choice_at = placed.into_iter().zip(paths).collect();
     }
     let boxed = |screen: &Node, p: &[usize]| {
@@ -352,28 +340,13 @@ pub(crate) fn draw(
         && let Some(n) = screen.at_mut(&spots[i].1)
     {
         state::add(n, HOVER);
-        lay(&mut screen, f);
+        lay(&mut screen, f, &mut cache.images);
     }
 
     cache.background(c, t);
-    let mut own = std::mem::take(&mut cache.images.own);
-    own.clear();
-    source::resolve(f, cache, t, &screen, sheet, s, &[], &mut own);
-    cache.images.own = own;
-    let faces = Some(&b.faces);
-    let mut d = Draw {
-        p: Pics { c: &mut *c, images: &mut cache.images, s, faces },
-        f: &mut *f,
-        faces: &b.faces,
-        sheet,
-        themes_root: &b.themes_root,
-        done: 0.0,
-    };
-    d.tree(&screen, &mut vec![], &[], true);
-    let rect = |r: At| {
-        let p = px(r, s);
-        Rect { x: p.x0 as f32, y: p.y0 as f32, w: p.w() as f32, h: p.h() as f32 }
-    };
+    resolve_own(f, cache, t, b, &screen, s, &[]);
+    b.draw(c, f, &mut cache.images, s, 0.0).tree(&screen, &mut vec![], &[], true);
+    let rect = |r: At| Rect::from(px(r, s));
     let spots: Vec<(usize, Rect)> =
         spots.iter().filter_map(|(place, p, _)| Some((*place, rect(boxed(&screen, p)?)))).collect();
     cache.hints = spots.clone();
@@ -388,19 +361,7 @@ mod tests {
 
     type Line = (usize, String, &'static str, &'static str);
 
-    fn shipped(name: Option<&str>) -> Theme {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
-        match name {
-            Some(n) => {
-                Theme::from_dir(&std::fs::read_to_string(root.join(n).join("theme.toml")).unwrap(), &root.join(n))
-            }
-            None => {
-                let mut t = Theme::default();
-                t.builtin = Loaded::builtin(&root, "", &[]);
-                t
-            }
-        }
-    }
+    use crate::tree::prompt::tests::shipped;
 
     /// The answers of a question as a pad shows them, or the keys alone.
     fn answers(said: &[(&'static str, &'static str, &'static str)], pad: bool) -> Vec<Line> {
@@ -527,16 +488,19 @@ mod tests {
             }
         }
         // Nothing about the questions was logged for the shipped themes.
-        let said = SAID.lock().unwrap();
-        assert!(said.iter().all(|l| !l.starts_with("theme : ") && !l.starts_with("theme classic:")), "{said:?}");
+        let said = super::super::screen::SAID.lock().unwrap();
+        let asked = |l: &&String| l.ends_with("; left as it is") || l.ends_with(" is no flag or variable; false");
+        let shipped = |l: &&String| l.starts_with("theme : ") || l.starts_with("theme classic:");
+        assert!(!said.iter().filter(asked).any(|l| shipped(&l)), "{said:?}");
     }
 
     fn native(text: &str) -> Node {
         super::super::node::parse_str_in(Path::new("/themes"), text, true).0
     }
 
-    /// A bound text that wraps puts each row in a copy of itself under it, up to its `wrap` and [`ROWS_MAX`], the last
-    /// row cut with `…`; however long the text, as no row is longer than its width; one with nothing takes no room.
+    /// A bound text that wraps puts each row in a copy of itself under it, up to its `wrap` and [`ASK_ROWS_MAX`], the
+    /// last row cut with `…`; however long the text, as no row is longer than its width; one with nothing takes no
+    /// room.
     #[test]
     fn a_bound_text_is_rows_of_copies_of_itself() {
         let root = native(
@@ -566,7 +530,7 @@ mod tests {
         (n.laid.visible, n.laid.outer.w) = (true, 100);
         let mut screen = many.children[0].clone();
         rows(&mut screen, Sheet::of(&many, Dialect::Native), &|t: &str, _: &str| t.chars().count() as u32 * 10);
-        assert_eq!(screen.children[0].children.len(), super::super::draw::WRAP_MAX.min(ROWS_MAX));
+        assert_eq!(screen.children[0].children.len(), super::super::draw::WRAP_MAX.min(ASK_ROWS_MAX));
         let n = &mut screen.children[0].children[0];
         assert!(n.prop("text").unwrap().chars().count() < 12);
         let mut empty = native("screen { panel { direction = top_to_bottom text { bind = ask.text wrap = 4 } } }");

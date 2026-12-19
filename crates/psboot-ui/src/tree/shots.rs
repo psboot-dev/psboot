@@ -1,5 +1,6 @@
 //! The test theme under tests/burg/themes drawn as the boot menu and as a message, its pictures kept with
 //! `PSBOOT_UI_PPM` as the other pictures are; and the program that made its pictures.
+use super::prompt::tests::shipped;
 use crate::bind;
 use crate::gfx::{Canvas, Fonts, Rect};
 use crate::look::tests::keep;
@@ -976,19 +977,6 @@ fn advanced() -> Vec<Item> {
         system("Firmware settings", "advanced"),
         system("Restart", "refresh"),
     ]
-}
-
-/// The default theme (`None`) or a theme of the repository's themes/, as psboot loads it.
-fn shipped(name: Option<&str>) -> Theme {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
-    match name {
-        Some(n) => Theme::from_dir(&std::fs::read_to_string(root.join(n).join("theme.toml")).unwrap(), &root.join(n)),
-        None => {
-            let mut t = Theme::default();
-            t.builtin = super::screen::Loaded::builtin(&root, "", &[]);
-            t
-        }
-    }
 }
 
 /// The boot menu of the default theme, `light` and `classic` in every scene the owner looks at, kept as
