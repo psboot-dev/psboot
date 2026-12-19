@@ -41,13 +41,20 @@ pub fn there() -> bool {
     true
 }
 
-/// Whether the firmware enforces Secure Boot: it is on, and not in setup mode. A SecureBoot variable that is
-/// there but does not read counts as on.
+/// Whether the firmware enforces Secure Boot: it is on, and not in setup mode. On EFI, variables that cannot be
+/// read at all (no efivarfs), or a SecureBoot variable that is there but does not read, count as on.
 pub fn secure_boot() -> bool {
     if !there() {
         return false;
     }
-    let read = |n| fs::read(path(&name(n, GLOBAL)));
+    secure_boot_in(Path::new(crate::text(crate::EFIVARS)))
+}
+
+fn secure_boot_in(vars: &Path) -> bool {
+    if !fs::read_dir(vars).is_ok_and(|mut d| d.next().is_some()) {
+        return true;
+    }
+    let read = |n| fs::read(vars.join(name(n, GLOBAL)));
     enforced(secure_boot_byte(read("SecureBoot")), read("SetupMode").ok().and_then(|v| v.get(4).copied()))
 }
 
@@ -158,5 +165,23 @@ mod tests {
         assert_eq!(byte(Err(Error::other("EIO"))), Some(1));
         assert_eq!(byte(Ok(vec![6, 0, 0, 0])), Some(1));
         assert_eq!(byte(Ok(vec![6, 0, 0, 0, 0])), Some(0));
+    }
+
+    #[test]
+    fn efi_variables_that_cannot_be_read_lock() {
+        use std::fs;
+        let vars = std::env::temp_dir().join(format!("psboot-efivars-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&vars);
+        assert!(super::secure_boot_in(&vars));
+        fs::create_dir_all(&vars).unwrap();
+        assert!(super::secure_boot_in(&vars));
+        let var = |n: &str, v: u8| fs::write(vars.join(super::name(n, super::GLOBAL)), [6, 0, 0, 0, v]).unwrap();
+        var("BootOrder", 0);
+        assert!(!super::secure_boot_in(&vars));
+        var("SecureBoot", 1);
+        assert!(super::secure_boot_in(&vars));
+        var("SetupMode", 1);
+        assert!(!super::secure_boot_in(&vars));
+        fs::remove_dir_all(&vars).unwrap();
     }
 }
