@@ -166,9 +166,13 @@ impl Fat {
                     let up = if n.parent == 0 { 0 } else { self.nodes[n.parent].first };
                     put(entry(*b"..         ", true, up, 0));
                 }
-                for c in (1..self.n).filter(|&c| self.nodes[c].parent == i) {
+                let sibling = |c: usize| self.nodes[c].parent == i;
+                for c in (1..self.n).filter(|&c| sibling(c)) {
+                    // Long names cut down to the same short name are numbered in order.
+                    let first = short(self.nodes[c].name, 1);
+                    let k = (1..c).filter(|&o| sibling(o) && short(self.nodes[o].name, 1) == first).count();
                     let c = &self.nodes[c];
-                    let (short, long) = short(c.name);
+                    let (short, long) = short(c.name, k + 1);
                     if long {
                         let sum = short.iter().fold(0u8, |s, &b| s.rotate_right(1).wrapping_add(b));
                         let parts = c.name.len().div_ceil(13);
@@ -251,8 +255,8 @@ fn entry(name: [u8; 11], dir: bool, first: u64, size: u32) -> [u8; 32] {
     e
 }
 
-/// The 8.3 name, and whether a long name goes with it.
-fn short(name: &[u8]) -> ([u8; 11], bool) {
+/// The 8.3 name, ending in `~n` when cut down, and whether a long name goes with it.
+fn short(name: &[u8], n: usize) -> ([u8; 11], bool) {
     let ok = |c: &u8| c.is_ascii_alphanumeric() || b"_-~$".contains(c);
     let (base, ext) = match name.iter().rposition(|&c| c == b'.') {
         Some(d) => (&name[..d], &name[d + 1..]),
@@ -260,14 +264,20 @@ fn short(name: &[u8]) -> ([u8; 11], bool) {
     };
     let fits = (1..=8).contains(&base.len()) && ext.len() <= 3 && base.iter().chain(ext).all(ok);
     let mut s = [b' '; 11];
-    let base: &[u8] = if fits { base } else { &base[..base.len().min(6)] };
+    let digits = n.ilog10() as usize + 1;
+    let base: &[u8] = if fits { base } else { &base[..base.len().min(7 - digits)] };
     let mut i = 0;
     for &c in base.iter().filter(|c| ok(c)) {
         s[i] = c.to_ascii_uppercase();
         i += 1;
     }
     if !fits {
-        s[i..i + 2].copy_from_slice(b"~1");
+        s[i] = b'~';
+        let mut m = n;
+        for d in s[i + 1..=i + digits].iter_mut().rev() {
+            *d = b'0' + (m % 10) as u8;
+            m /= 10;
+        }
     }
     for (j, &c) in ext.iter().filter(|c| ok(c)).take(3).enumerate() {
         s[8 + j] = c.to_ascii_uppercase();
@@ -347,4 +357,32 @@ unsafe extern "efiapi" fn read(
         done += (n * S) as usize;
     }
     Status::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_names() {
+        assert_eq!(short(b"bootx64.efi", 1), (*b"BOOTX64 EFI", false));
+        assert_eq!(short(b"malgun_boot.ttf", 2), (*b"MALGUN~2TTF", true));
+        assert_eq!(short(b"malgun_boot.ttf", 10), (*b"MALGU~10TTF", true));
+    }
+
+    #[test]
+    fn short_names_differ_in_a_directory() {
+        let file = |parent, name| Node { parent, name, size: 0, first: 0, clusters: 0, src: Src::Mem(null()) };
+        let mut nodes = [ROOT; MAX];
+        nodes[1] = file(0, b"malgun_boot.ttf");
+        nodes[2] = Node { name: b"fonts", ..ROOT };
+        nodes[3] = file(2, b"malgunn_boot.ttf");
+        nodes[4] = file(0, b"malgunn_boot.ttf");
+        let (io, media) = (chain::block_io(read), chain::media(S as u32, false));
+        let f = Fat { io, media, bs: null(), nodes, n: 5, fat: 0, data: 0, sectors: 0 };
+        let mut buf = [0u8; 512];
+        assert_eq!(unsafe { f.node(0, 0, &mut buf) }, Status::SUCCESS);
+        let names: Vec<_> = buf.chunks(32).filter(|e| e[11] != 0x0f && e[0] != 0).map(|e| &e[..11]).collect();
+        assert_eq!(names, [&b"MALGUN~1TTF"[..], b"FONTS      ", b"MALGUN~2TTF"]);
+    }
 }

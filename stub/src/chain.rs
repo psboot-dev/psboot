@@ -131,7 +131,7 @@ pub fn check(m: &BlockIoMedia, id: u32, lba: Lba, len: usize, buf: *mut c_void) 
         return Err(Status::BAD_BUFFER_SIZE);
     }
     match at {
-        Some(a) if !buf.is_null() && a + len as u64 <= (m.last_block + 1) * size => Ok(a),
+        Some(a) if !buf.is_null() && a.checked_add(len as u64).is_some_and(|e| e <= (m.last_block + 1) * size) => Ok(a),
         _ => Err(Status::INVALID_PARAMETER),
     }
 }
@@ -370,4 +370,19 @@ pub unsafe fn path(bs: &BootServices, sub: DeviceSubType, file: &str) -> Result<
     let lead = !file.starts_with(['/', '\\']);
     let chars = lead.then_some(b'\\').into_iter().chain(file.bytes().map(|c| if c == b'/' { b'\\' } else { c }));
     unsafe { devpath::with_file(bs, nodes, chars.map(u16::from)) }.map_err(|s| ("out of memory", s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_stay_on_the_disk() {
+        let m = BlockIoMedia { block_size: 512, last_block: 99, ..unsafe { core::mem::zeroed() } };
+        let mut b = [0u8; 1024];
+        let buf = b.as_mut_ptr() as *mut c_void;
+        assert_eq!(check(&m, 0, 98, 1024, buf), Ok(98 * 512));
+        assert_eq!(check(&m, 0, 99, 1024, buf), Err(Status::INVALID_PARAMETER));
+        assert_eq!(check(&m, 0, u64::MAX / 512, 1024, buf), Err(Status::INVALID_PARAMETER));
+    }
 }

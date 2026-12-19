@@ -24,7 +24,7 @@ fn be32(d: &[u8], i: usize) -> Option<usize> {
 
 /// The firmware's DeviceTree.
 pub fn firmware(st: &SystemTable) -> Option<&'static [u8]> {
-    let t = unsafe { core::slice::from_raw_parts(st.configuration_table, st.number_of_configuration_table_entries) };
+    let t = crate::efi::tables(st);
     let p = t.iter().find(|t| t.vendor_guid == DT)?.vendor_table as *const u8;
     let head = unsafe { core::slice::from_raw_parts(p, 8) };
     (be32(head, 0)? == FDT_MAGIC).then(|| unsafe { core::slice::from_raw_parts(p, be32(head, 4).unwrap()) })
@@ -35,7 +35,7 @@ fn props(d: &[u8]) -> impl Iterator<Item = (usize, &[u8], &[u8])> {
     let ok = be32(d, 0) == Some(FDT_MAGIC);
     let strings = be32(d, 12).unwrap_or(0);
     let cstr = move |at: usize| d.get(at..).map(|s| &s[..s.iter().position(|&b| b == 0).unwrap_or(s.len())]);
-    let (mut i, mut depth) = (be32(d, 8).unwrap_or(0), 0);
+    let (mut i, mut depth) = (be32(d, 8).unwrap_or(0), 0usize);
     core::iter::from_fn(move || {
         if !ok {
             return None;
@@ -48,7 +48,7 @@ fn props(d: &[u8]) -> impl Iterator<Item = (usize, &[u8], &[u8])> {
                     depth += 1;
                     i = (i + cstr(i)?.len() + 1).next_multiple_of(4);
                 }
-                2 => depth -= 1,
+                2 => depth = depth.checked_sub(1)?,
                 3 => {
                     let (len, name) = (be32(d, i)?, be32(d, i + 4)?);
                     let value = d.get(i + 8..i + 8 + len)?;
@@ -101,4 +101,20 @@ pub unsafe fn install(bs: &BootServices, dtb: &[u8]) -> Result<(), Status> {
 /// Puts back the firmware's DeviceTree (none: null).
 pub unsafe fn restore(bs: &BootServices, old: *const u8) {
     let _ = unsafe { (bs.install_configuration_table)(&DT, old as *const c_void) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn end_of_a_node_never_opened() {
+        let mut d = [0u8; 48];
+        d[..4].copy_from_slice(&0xd00d_feedu32.to_be_bytes());
+        d[8..12].copy_from_slice(&40u32.to_be_bytes());
+        d[12..16].copy_from_slice(&48u32.to_be_bytes());
+        d[40..44].copy_from_slice(&2u32.to_be_bytes());
+        d[44..48].copy_from_slice(&9u32.to_be_bytes());
+        assert_eq!(props(&d).count(), 0);
+    }
 }

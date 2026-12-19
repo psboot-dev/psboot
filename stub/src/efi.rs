@@ -3,6 +3,7 @@ use core::ffi::c_void;
 use core::ptr::{null, null_mut};
 use uefi_raw::protocol::device_path::DevicePathProtocol;
 use uefi_raw::table::boot::{AllocateType, BootServices, MemoryType};
+use uefi_raw::table::configuration::ConfigurationTable;
 use uefi_raw::table::runtime::VariableVendor;
 use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Boolean, Guid, Handle, Status, guid};
@@ -126,6 +127,14 @@ pub fn connect_all(bs: &BootServices) {
     }
 }
 
+/// The firmware's configuration tables.
+pub fn tables(st: &SystemTable) -> &[ConfigurationTable] {
+    if st.configuration_table.is_null() {
+        return &[];
+    }
+    unsafe { core::slice::from_raw_parts(st.configuration_table, st.number_of_configuration_table_entries) }
+}
+
 pub fn le16(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
 }
@@ -145,5 +154,11 @@ mod tests {
         assert!(!enforcing(Ok(0), Ok(0)) && !enforcing(Err(Status::NOT_FOUND), Ok(0)));
         // There but not read: on.
         assert!(enforcing(Err(Status::DEVICE_ERROR), Ok(0)) && enforcing(Err(Status::BUFFER_TOO_SMALL), Ok(0)));
+    }
+
+    #[test]
+    fn no_configuration_tables() {
+        let st = SystemTable { number_of_configuration_table_entries: 3, ..Default::default() };
+        assert!(tables(&st).is_empty());
     }
 }
