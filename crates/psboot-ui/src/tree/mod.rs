@@ -2,44 +2,17 @@
 //! natively in the format of BURG's lib/uitree.c and menu/ext/*.c from a copied `themes/` tree. A tree is laid out
 //! in theme pixels (a 1080-line screen's pixels; the caller scales).
 //!
-//! - `node`: `load(themes_root, files) -> (Node, warnings)` reads files into one root as `load_config` does,
-//!   with includes confined below `themes_root` (no `..` out, no absolute names outside it, no links) and caps
-//!   (1 MB a file, 16 includes deep, 20,000 nodes, 64 nodes deep). `parse_str` parses one text. `confine` checks
-//!   a file name the same way. `Node` carries the run-time flags `selected`, `hidden`, `scroll` and the layout
-//!   result `laid`.
-//! - `value`: `Sheet::get` looks a property up through `class`; `pick` takes the `normal:selected` half;
-//!   `size`, `color`, `Bitmap::parse`, `font` read the value kinds; `color_of`, `bitmap_of`, `font_of` do the
-//!   lookup and the half for a node; `set_parm` applies a template's `parameters`.
-//! - `layout`: `layout(screen, env, w, h)` fills every node's `laid` (`kind`, `outer`, `inner`, `clip`,
-//!   `visible`, panel `padding`/`border`/`frame`/`margin`, `focusable`, `anchor`); `scroll_to` is
-//!   `grub_widget_scroll`. `Env` brings the style sheet, the themes root and the image and text measures.
-//! - `menu`: `Menu::build(root, entries)` clones `screen` and fills `__menu__` from `template_menuitem`;
-//!   `select`, `layout`, `hide_timeout`, `timeout_node`, `item_rects`, `buttons`.
-//! - `keys`: `action(command)` maps a theme command to a fixed `Action` or nothing; `KeyName::parse`;
-//!   `bindings(root)` reads the root `mapkey` and `onkey`.
-//! - `tga`: `decode` and `size` read a TGA picture, which draw takes for a `.tga` file.
-//! - `pf2`: `Faces::load` finds the PF2 fonts of a theme, `Faces::find` picks and reads the one a `font` value names.
-//! - `cells`: a terminal's screen as character cells in the VGA colours, and colour values as text mode reads them.
-//! - `text`: the boot menu on a terminal, as BURG's text mode draws it: the same layout with a `Sheet` in
-//!   `Mode::Text` (cells, `A/B` takes `B`), widgets as characters, psboot's extras in text.
-//! - `native`: psboot's own dialect, for a theme directory with `theme.toml`: `load` reads the built-in files
-//!   (`@default/`) and the theme's `theme.ui`, then puts the variables in. Its tree is read with
-//!   `Sheet::of(root, Dialect::Native)`: plain integers are pixels, colours are CSS-like, the scale is `h/1080`.
-//!
-//! From a theme's name to rectangles:
-//!
-//! ```ignore
-//! let (root, warnings) = node::load(themes_root, &theme_files(themes_root, "radiance"));
-//! let entries = vec![Entry { title: "Fedora".into(), classes: vec!["fedora".into()], command: Action::Choose }];
-//! let mut menu = Menu::build(&root, &entries)?;
-//! let env = Env { sheet: Sheet::new(&root), themes_root, image_size: &png_size, text_size: &measure };
-//! let s = (screen_h / 1080).max(1);
-//! menu.select(default);
-//! menu.layout(&env, screen_w / s, screen_h / s);
-//! for (outer, shown) in menu.item_rects() { /* draw or hit-test, times s */ }
-//! // Walk menu.screen in pre-order and draw each node with laid.visible by laid.kind.
-//! let keys = keys::bindings(&root);
-//! ```
+//! - `node`: the tree, read from files confined below the themes root, with caps.
+//! - `native`: psboot's own dialect: the built-in files and the variables.
+//! - `value`: property lookup through `class`, and the value kinds.
+//! - `state`: the states, `when` and bound progress psboot sets on a native tree.
+//! - `layout`: sizes and rectangles for every node.
+//! - `menu`, `places`: the boot menu built from the templates, and psboot's own parts in a native tree.
+//! - `screen`, `text`: the boot menu in graphics, and on a terminal.
+//! - `dialog`, `prompt`, `ask`: psboot's dialogs, typed lines and questions in a theme.
+//! - `draw`, `paint`, `source`: drawing a laid-out tree, a native tree's fills, psboot's own pictures.
+//! - `keys`: theme commands and key names mapped to psboot's actions.
+//! - `cells`, `pf2`, `tga`: character cells, PF2 fonts and TGA pictures.
 
 pub mod ask;
 pub mod cells;
