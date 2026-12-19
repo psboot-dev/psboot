@@ -8,6 +8,7 @@ use crate::menu::BarAt;
 use crate::osk::{self, Osk};
 use crate::pad::Profile;
 use crate::theme::Theme;
+use psboot_core::icon::Look;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
@@ -106,7 +107,7 @@ pub struct Cache {
     /// The pad there is, for its buttons in the hints.
     pub pad: Option<Profile>,
     pub(crate) bg: Option<Arc<Canvas>>,
-    /// Each item's icon, by its look's name, its size and whether it is grey.
+    /// Each item's icon, by its look, its size and whether it is grey.
     got: Vec<Option<Got>>,
     /// A pad's buttons that are shapes, by name, size and colour.
     buttons: HashMap<(String, usize, u32), Option<Sprite>>,
@@ -129,7 +130,7 @@ pub struct Cache {
 
 /// An item's icon, and what it was made for.
 struct Got {
-    name: String,
+    look: Look,
     size: usize,
     off: bool,
     icon: Option<Sprite>,
@@ -140,12 +141,12 @@ impl Cache {
         if self.got.len() <= i {
             self.got.resize_with(i + 1, || None);
         }
-        if self.got[i].as_ref().is_none_or(|g| (&g.name[..], g.size, g.off) != (&it.look.name[..], size, it.off)) {
+        if self.got[i].as_ref().is_none_or(|g| (&g.look, g.size, g.off) != (&it.look, size, it.off)) {
             let mut icon = t.entry_icon(&it.look, t.text).and_then(|b| icons::decode(&b, size));
             if let Some(sp) = icon.as_mut().filter(|_| it.off) {
                 icons::grey(sp);
             }
-            self.got[i] = Some(Got { name: it.look.name.clone(), size, off: it.off, icon });
+            self.got[i] = Some(Got { look: it.look.clone(), size, off: it.off, icon });
         }
         self.got[i].as_ref().and_then(|g| g.icon.as_ref())
     }
@@ -787,8 +788,21 @@ pub(crate) fn keyboard(
 pub(crate) mod tests {
     use super::*;
     use crate::input::Key;
-    use psboot_core::icon::Look;
     use std::io::Write;
+
+    /// Two systems of one name, each with its own icon, in the same place one after the other.
+    #[test]
+    fn an_icon_is_kept_for_its_look() {
+        let item = |rgb| {
+            let png = crate::icons::tests::png_file(8, 8, rgb);
+            let look = Look { name: "Fedora Linux".into(), own: true, icon: Some(png.into()), ..Default::default() };
+            Item { look, ..Default::default() }
+        };
+        let (mut cache, t) = (Cache::default(), Theme::default());
+        let mut middle = |it: &Item| cache.icon(0, it, &t, 8).map(|s| s.px[4 * 8 + 6]);
+        assert_eq!(middle(&item([255, 0, 0])), Some(0xffff0000));
+        assert_eq!(middle(&item([0, 0, 255])), Some(0xff0000ff));
+    }
 
     #[test]
     fn rows() {

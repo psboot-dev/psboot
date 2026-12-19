@@ -30,10 +30,13 @@ fn le(b: &[u8], at: usize, n: usize) -> u64 {
     (0..n).rev().fold(0, |v, i| v << 8 | *b.get(at + i).unwrap_or(&0) as u64)
 }
 
+/// The palette's place: after the 14 bytes of the file's header and the 40 of the picture's.
+const PALETTE: usize = 54;
+
 /// b ([`LOGO`] or [`WORD`]) every s-th pixel, at 0,0; none for s past 8 or what is not such a BMP.
 pub fn every(b: &'static [u8], s: u64) -> Option<Place> {
-    let (lw, lh, bpp, rle) = (le(b, 18, 4), le(b, 22, 4), le(b, 28, 2), le(b, 30, 4));
-    if b.get(..2) != Some(b"BM") || bpp != 8 || rle > 1 || !(1..9).contains(&s) {
+    let (info, lw, lh, bpp, rle) = (le(b, 14, 4), le(b, 18, 4), le(b, 22, 4), le(b, 28, 2), le(b, 30, 4));
+    if b.get(..2) != Some(b"BM") || info != PALETTE as u64 - 14 || bpp != 8 || rle > 1 || !(1..9).contains(&s) {
         return None;
     }
     Some(Place { x: 0, y: 0, w: lw.div_ceil(s), h: lh.div_ceil(s), s, b })
@@ -44,12 +47,13 @@ pub fn every(b: &'static [u8], s: u64) -> Option<Place> {
 pub const BGRT: u64 = 382;
 
 /// The place of b ([`LOGO`] or [`WORD`]) in the middle of a w x h screen; none when it does not fit even at an
-/// eighth.
+/// eighth ([`place_at`]).
 pub fn place(b: &'static [u8], w: u64, h: u64) -> Option<Place> {
     place_at(b, w, h, 500)
 }
 
-/// [`place`], its middle `at` thousandths of the height from the top.
+/// [`place`], its middle `at` thousandths of the height from the top: every s-th pixel, s from the screen's
+/// lines (1 at 2160, 2 at 1080) up to 8, the first that takes at most two fifths of the width and of the height.
 pub fn place_at(b: &'static [u8], w: u64, h: u64, at: u64) -> Option<Place> {
     let near = (2 * 2160 / h.max(1)).div_ceil(2).max(1);
     let p = (near..9).filter_map(|s| every(b, s)).find(|p| p.w * 5 <= w * 2 && p.h * 5 <= h * 2)?;
@@ -61,11 +65,11 @@ pub fn place_at(b: &'static [u8], w: u64, h: u64, at: u64) -> Option<Place> {
 pub fn paint(p: &Place, mut put: impl FnMut(u64, u64, u32)) {
     let b = p.b;
     let (data, lw, lh, rle) = (le(b, 10, 4) as usize, le(b, 18, 4), le(b, 22, 4), le(b, 30, 4));
-    let s = p.s;
+    let (s, rows) = (p.s, lh.div_ceil(p.s));
     // The palette's B, G, R.
     let mut px = |x: u64, y: u64, i: u8| {
         if x < lw && y < lh && x.is_multiple_of(s) && y.is_multiple_of(s) {
-            put(x / s, p.h - 1 - y / s, le(b, 54 + i as usize * 4, 3) as u32);
+            put(x / s, rows - 1 - y / s, le(b, PALETTE + i as usize * 4, 3) as u32);
         }
     };
     let byte = |i: usize| *b.get(i).unwrap_or(&0);
@@ -143,6 +147,21 @@ mod tests {
         assert_eq!(place(LOGO, 3840, 2160).unwrap().h * 4, 2160);
         assert_eq!((place(WORD, 3840, 2160).unwrap().w * 100).div_ceil(3840), 27);
         assert_eq!(every(b"BM no picture", 1), None);
+        // A header of another size puts the palette elsewhere.
+        let mut other = LOGO.to_vec();
+        other[14] = 108;
+        assert_eq!(every(other.leak(), 1), None);
+    }
+
+    /// Its rows are the picture's, whatever a caller made of its size.
+    #[test]
+    fn a_place_changed_paints_as_it_was() {
+        let p = place(WORD, 1920, 1080).unwrap();
+        let want = pixels(&p);
+        let changed = Place { w: 0, h: 0, ..p };
+        let mut got = HashMap::new();
+        paint(&changed, |c, r, v| _ = got.insert((c, r), v));
+        assert_eq!(got, want);
     }
 
     #[test]
