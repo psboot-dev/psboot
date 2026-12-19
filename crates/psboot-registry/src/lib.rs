@@ -4,13 +4,12 @@
 mod blob;
 mod date;
 mod layer;
-mod reference;
 mod registry;
 #[cfg(test)]
 mod standin;
 pub mod store;
 pub use layer::{checked, unzstd};
-pub use reference::Reference;
+pub use psboot_images::registry::Reference;
 pub use registry::*;
 
 use std::sync::OnceLock;
