@@ -28,5 +28,4 @@ const TEXT_MAX: u64 = 1 << 20;
 #[cfg(feature = "std")]
 const TEXT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long a file may take.
-#[cfg(feature = "std")]
-const FILE_WAIT: std::time::Duration = std::time::Duration::from_secs(1800);
+pub const FILE_WAIT: core::time::Duration = core::time::Duration::from_secs(1800);
