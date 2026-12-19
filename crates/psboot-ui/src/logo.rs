@@ -29,6 +29,8 @@ const BGRT: &str = "/sys/firmware/acpi/bgrt";
 const PICTURE: &str = "/usr/share/psboot/logo.png";
 const PICTURE_SIZE: usize = 256;
 const HIDPI: usize = 2560;
+/// The widths a firmware's screen may have been: a logo whose place implies another is not of another mode.
+const MODES: std::ops::RangeInclusive<usize> = 640..=7680;
 /// The largest image read: a 4K screen's, 32 bits a pixel.
 const IMAGE_MAX: u64 = 40 << 20;
 /// Lines kept, and the most drawn: a 4K screen's rows.
@@ -157,8 +159,8 @@ impl Logo {
     }
 
     /// Where it goes on a screen `w` by `h`, and how much bigger: where the firmware drew it when that is the
-    /// middle of this screen's width; scaled with its place when the firmware's screen was as wide as twice its
-    /// left edge and its width (another mode than the firmware's); else in the middle, made smaller to fit. The
+    /// middle of this screen's width; scaled with its place when twice its left edge and its width are a width
+    /// in [`MODES`] (the firmware drew it in another mode); else in the middle, made smaller to fit. The
     /// platform's in the middle of the panel, with the `top` rows above this screen.
     fn place(&self, w: usize, h: usize, top: usize) -> (usize, usize, f32) {
         let Some((x, y)) = self.at else {
@@ -173,7 +175,7 @@ impl Logo {
         }
         let f = w as f32 / theirs as f32;
         let (sx, sy) = ((x as f32 * f) as usize, (y as f32 * f) as usize);
-        if theirs.abs_diff(w) > w / 50 && fits(sx, sy, f) {
+        if theirs.abs_diff(w) > w / 50 && MODES.contains(&theirs) && fits(sx, sy, f) {
             return (sx, sy, f);
         }
         let f = (w as f32 / self.w as f32).min(h as f32 / self.h as f32).min(1.0);
@@ -664,6 +666,9 @@ mod tests {
         // Not in the middle of any screen it fits, or too low: in the middle, made smaller to fit.
         assert_eq!(logo((860, 1000)).place(1920, 1080, 0), (860, 490, 1.0));
         assert_eq!(logo((0, 0)).place(100, 50, 0), (0, 0, 0.5));
+        // At the left edge, or near it: no screen is that narrow, so in the middle at its own size.
+        assert_eq!(logo((0, 0)).place(1920, 1080, 0), (860, 490, 1.0));
+        assert_eq!(logo((40, 30)).place(1920, 1080, 0), (860, 490, 1.0));
         // The platform's: in the middle, as big as it is on a HiDPI screen, else half.
         let picture = Logo { w: 256, h: 256, px: vec![], at: None, psboot: false };
         assert_eq!(picture.place(2560, 1600, 0), (1152, 672, 1.0));
@@ -672,6 +677,17 @@ mod tests {
         // Below a Mac's notch: where m1n1 drew it on the whole panel.
         assert_eq!(picture.place(3024, 1890, 74), (1384, 780, 1.0));
         assert_eq!(picture.place(2560, 1600, 64), (1152, 640, 1.0));
+    }
+
+    /// A firmware's logo at the left edge of a 1080p screen is drawn in the middle as big as it is. PSBOOT_UI_PPM
+    /// keeps the picture.
+    #[test]
+    fn a_logo_at_the_left_edge() {
+        let logo = Logo { w: 200, h: 100, px: vec![0xffffff; 200 * 100], at: Some((0, 0)), psboot: false };
+        let mut c = Canvas::new(1920, 1080);
+        assert_eq!(put(&mut c, Turn::default(), &logo, 0), (200, 100, 860, 490));
+        crate::look::tests::keep(&c, "bgrt-left-edge");
+        assert_eq!(c.px.iter().filter(|&&p| p == 0xffffff).count(), 200 * 100);
     }
 
     /// The rows above the framebuffer in hexadecimal, as U-Boot's `fdt get value` gives them, draw the logo where
