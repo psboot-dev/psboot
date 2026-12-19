@@ -3,10 +3,10 @@
 //! The menu's `set` and `unset` change them for this boot, `save` writes them.
 use crate::disk::{mount_at, umount};
 use crate::text;
-use std::ffi::CStr;
+use std::ffi::{CStr, OsStr};
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 /// Below a root's /boot: what a booted system leaves for psboot (ubootefi.var).
@@ -118,9 +118,8 @@ pub fn save() -> io::Result<(PathBuf, PathBuf)> {
     }
     fs::create_dir_all(text(AT))?;
     mount_at(dev, text(AT), 0)?;
-    let path = Path::new(text(AT)).join(file);
-    let data = words.join(" ") + "\n";
-    let r = fs::create_dir_all(path.parent().unwrap()).and_then(|()| replace(&path, data.as_bytes()));
+    let (top, data) = (Path::new(text(AT)), words.join(" ") + "\n");
+    let r = parent_in(top, file).and_then(|()| replace(&top.join(file), data.as_bytes()));
     umount(AT);
     r.map(|()| (file.clone(), dev.clone()))
 }
@@ -140,15 +139,16 @@ pub fn save_word(k: &str, word: Option<&str>) -> io::Result<Option<(PathBuf, Pat
     }
     fs::create_dir_all(text(AT))?;
     mount_at(dev, text(AT), 0)?;
-    let r = change(&Path::new(text(AT)).join(&*file), k, word);
+    let r = change(Path::new(text(AT)), file, k, word);
     umount(AT);
     let changed = r?;
     change_in(words, k, word);
     Ok(changed.then(|| (file.clone(), dev.clone())))
 }
 
-/// [`save_word`] on `path` itself: whether it was written.
-fn change(path: &Path, k: &str, word: Option<&str>) -> io::Result<bool> {
+/// [`save_word`] on `file` below `top` itself: whether it was written.
+fn change(top: &Path, file: &Path, k: &str, word: Option<&str>) -> io::Result<bool> {
+    let path = &top.join(file);
     let (mut ws, unread) = read(path);
     if let Some(why) = unread {
         return Err(io::Error::other(format!("{} was not read ({why}): not written over", path.display())));
@@ -158,9 +158,22 @@ fn change(path: &Path, k: &str, word: Option<&str>) -> io::Result<bool> {
     if ws == was {
         return Ok(false);
     }
-    fs::create_dir_all(path.parent().unwrap_or(Path::new("/")))?;
+    parent_in(top, file)?;
     replace(path, (ws.join(" ") + "\n").as_bytes())?;
     Ok(true)
+}
+
+/// The directories of `file` below `top`, made where they are not there; an error where one is a link.
+fn parent_in(top: &Path, file: &Path) -> io::Result<()> {
+    let names: Option<Vec<&OsStr>> = file
+        .parent()
+        .unwrap_or(Path::new(""))
+        .components()
+        .map(|c| if let Component::Normal(n) = c { Some(n) } else { None })
+        .collect();
+    let names =
+        names.ok_or_else(|| io::Error::other(format!("{} is not below its file system's top", file.display())))?;
+    crate::cpio::dirs_at(&fs::File::open(top)?, &names).map(drop)
 }
 
 fn change_in(ws: &mut Vec<String>, k: &str, word: Option<&str>) {
@@ -262,30 +275,47 @@ mod tests {
     #[test]
     fn one_word_written() {
         let d = std::env::temp_dir().join(format!("psboot-word-{}", std::process::id()));
-        let f = d.join("psboot/config");
+        let rel = Path::new("psboot/config");
+        let f = d.join(rel);
         let k = "psboot.theme";
         let text = || fs::read_to_string(&f).unwrap();
+        fs::create_dir_all(&d).unwrap();
         // No file yet: nothing to take out, then one with the word alone.
-        assert!(!change(&f, k, None).unwrap() && !d.exists());
-        assert!(change(&f, k, Some("psboot.theme=dark")).unwrap());
+        assert!(!change(&d, rel, k, None).unwrap() && !d.join("psboot").exists());
+        assert!(change(&d, rel, k, Some("psboot.theme=dark")).unwrap());
         assert_eq!(text(), "psboot.theme=dark\n");
         // In its place among the others, a second one with its key gone; the same again writes nothing.
         fs::write(&f, "quiet psboot.theme=old psboot.menu=3 psboot.theme=x amdgpu.dc=1\n").unwrap();
-        assert!(change(&f, k, Some("psboot.theme=burg")).unwrap());
+        assert!(change(&d, rel, k, Some("psboot.theme=burg")).unwrap());
         assert_eq!(text(), "quiet psboot.theme=burg psboot.menu=3 amdgpu.dc=1\n");
-        assert!(!change(&f, k, Some("psboot.theme=burg")).unwrap());
+        assert!(!change(&d, rel, k, Some("psboot.theme=burg")).unwrap());
         // Added at the end; then taken out for the default look.
         fs::write(&f, "quiet psboot.menu=3\n").unwrap();
-        assert!(change(&f, k, Some("psboot.theme=dark")).unwrap());
+        assert!(change(&d, rel, k, Some("psboot.theme=dark")).unwrap());
         assert_eq!(text(), "quiet psboot.menu=3 psboot.theme=dark\n");
-        assert!(change(&f, k, None).unwrap());
+        assert!(change(&d, rel, k, None).unwrap());
         assert_eq!(text(), "quiet psboot.menu=3\n");
         // A file not read is not written over.
         fs::write(&f, [b'a', 0xff]).unwrap();
-        assert!(change(&f, k, Some("psboot.theme=dark")).is_err());
+        assert!(change(&d, rel, k, Some("psboot.theme=dark")).is_err());
         assert_eq!(fs::read(&f).unwrap(), [b'a', 0xff]);
         fs::remove_dir_all(&d).unwrap();
         assert!(save_word(k, Some("psboot.menu=3")).is_err() && save_word(k, Some("psboot.theme=a b")).is_err());
+    }
+
+    #[test]
+    fn its_directory_is_made_through_no_link() {
+        let d = std::env::temp_dir().join(format!("psboot-config-dirs-{}", std::process::id()));
+        let (top, other) = (d.join("top"), d.join("other"));
+        fs::create_dir_all(&top).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        parent_in(&top, Path::new("EFI/psboot/config")).unwrap();
+        assert!(top.join("EFI/psboot").is_dir());
+        std::os::unix::fs::symlink(&other, top.join("psboot")).unwrap();
+        assert!(parent_in(&top, Path::new("psboot/sub/config")).is_err());
+        assert!(parent_in(&top, Path::new("../config")).is_err());
+        assert!(!other.join("sub").exists());
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

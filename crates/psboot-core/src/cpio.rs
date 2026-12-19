@@ -1,5 +1,5 @@
-//! newc cpio, as the kernel unpacks it: written for initrds, read for plugins ([`psboot_formats::cpio`]), and
-//! unpacked.
+//! newc cpio: written for initrds, read for plugins ([`psboot_formats::cpio`]), and unpacked as the kernel unpacks
+//! it but for owners, times, device nodes, FIFOs and sockets, and archives compressed.
 pub use psboot_formats::cpio::{CHR, DIR, EMPTY, Entry, FILE, LINK, read, write};
 use psboot_formats::cpio::{HEADER, header};
 use std::ffi::{CString, OsStr};
@@ -34,9 +34,8 @@ pub fn under(root: &Path, name: &str) -> Option<PathBuf> {
     (p != root).then_some(p)
 }
 
-/// Directories, files and links of `entries` under `root`; a file there
-/// already is replaced. Nothing is written through a link the archive made.
-/// Returns the paths written.
+/// Directories, files and links of `entries` under `root`; a file there already is replaced. Nothing is written
+/// through a link the archive made, by whatever name it is reached. Returns the paths written.
 pub fn unpack(entries: &[Entry], root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut links = vec![];
     let mut done = vec![];
@@ -102,16 +101,31 @@ pub fn unpack_file(from: &Path, root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Where `name` goes under `root`, its directory made; an error when that is outside or through one of `links`.
+/// Where `name` goes under `root`, its directory made; an error when that is outside or through one of `links`
+/// ([`real_name`]), also where a link of the root's own leads to one.
 fn place(root: &Path, name: &str, links: &[PathBuf]) -> io::Result<PathBuf> {
     let Some(p) = under(root, name) else { return Err(bad(&format!("{name} leaves the root"))) };
-    if links.iter().any(|l| p.starts_with(l)) {
-        return Err(bad(&format!("{name} is through a link of the archive")));
+    let mut at = root.to_path_buf();
+    for c in p.strip_prefix(root).unwrap_or(&p) {
+        at.push(c);
+        match fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() && links.contains(&real_name(&at)?) => {
+                return Err(bad(&format!("{name} is through a link of the archive")));
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
     }
     if let Some(d) = p.parent() {
         fs::create_dir_all(d)?;
     }
     Ok(p)
+}
+
+/// `p` by its directory's path with every link followed: one name for a link, by whatever name it is reached.
+fn real_name(p: &Path) -> io::Result<PathBuf> {
+    let dir = p.parent().unwrap_or(Path::new("/")).canonicalize()?;
+    Ok(dir.join(p.file_name().unwrap_or_default()))
 }
 
 type Data<'a> = &'a mut dyn FnMut(&mut fs::File) -> io::Result<()>;
@@ -141,7 +155,10 @@ fn put(
     use std::os::unix::fs::OpenOptionsExt;
     let p = place(root, name, links)?;
     match mode & 0o170000 {
-        DIR => fs::create_dir_all(&p)?,
+        DIR => {
+            fs::create_dir_all(&p)?;
+            fs::set_permissions(&p, fs::Permissions::from_mode(mode & 0o7777))?;
+        }
         FILE => {
             // Removed first: it may be a running program's.
             let _ = fs::remove_file(&p);
@@ -158,7 +175,7 @@ fn put(
             let _ = fs::remove_file(&p);
             let to = std::str::from_utf8(target).map_err(|_| bad("link not UTF-8"))?;
             symlink(to, &p)?;
-            links.push(p.clone());
+            links.push(real_name(&p)?);
         }
         _ => return Ok(None),
     }
@@ -175,12 +192,12 @@ pub fn unpack_without_links(entries: &[Entry], root: &Path) -> io::Result<Vec<Pa
         let Some(p) = under(root, e.name) else { return Err(bad(&format!("{} leaves the root", e.name))) };
         let names: Vec<&OsStr> = p.strip_prefix(root).unwrap_or(&p).iter().collect();
         let Some((name, dirs)) = names.split_last() else { continue };
-        let mut dir = top.try_clone()?;
-        for d in dirs {
-            dir = dir_at(&dir, d).map_err(|err| bad(&format!("{}: {err}", e.name)))?;
-        }
+        let dir = dirs_at(&top, dirs).map_err(|err| bad(&format!("{}: {err}", e.name)))?;
         match e.mode & 0o170000 {
-            DIR => drop(dir_at(&dir, name).map_err(|err| bad(&format!("{}: {err}", e.name)))?),
+            DIR => {
+                let d = dir_at(&dir, name).map_err(|err| bad(&format!("{}: {err}", e.name)))?;
+                d.set_permissions(fs::Permissions::from_mode(e.mode & 0o7777))?;
+            }
             FILE => {
                 let _ = at(&dir, name, |d, n| unsafe { libc::unlinkat(d, n, 0) });
                 let mode = e.mode & 0o7777;
@@ -200,6 +217,15 @@ pub fn unpack_without_links(entries: &[Entry], root: &Path) -> io::Result<Vec<Pa
         done.push(p);
     }
     Ok(done)
+}
+
+/// The directory `names` below `top`, each made when it is not there; an error when one is a link.
+pub(crate) fn dirs_at(top: &fs::File, names: &[&OsStr]) -> io::Result<fs::File> {
+    let mut dir = top.try_clone()?;
+    for d in names {
+        dir = dir_at(&dir, d)?;
+    }
+    Ok(dir)
 }
 
 /// Directory `name` in `dir`, made when it is not there; an error when it is a link.
@@ -249,7 +275,7 @@ mod tests {
         fs::write(root.join("init"), b"old").unwrap();
         let big = vec![7u8; 3 << 20];
         let mut c =
-            write([Entry::new("root.squashfs", FILE | 0o600, &big), Entry::new("d", DIR | 0o755, &[])]).unwrap();
+            write([Entry::new("root.squashfs", FILE | 0o600, &big), Entry::new("d", DIR | 0o700, &[])]).unwrap();
         c.extend([0; 8]);
         c.extend(write([Entry::new("init", FILE | 0o755, b"new"), Entry::new("sh", LINK | 0o777, b"init")]).unwrap());
         fs::write(&file, &c).unwrap();
@@ -257,7 +283,7 @@ mod tests {
         assert_eq!(fs::read(root.join("root.squashfs")).unwrap(), big);
         assert_eq!(fs::metadata(root.join("root.squashfs")).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::read(root.join("sh")).unwrap(), b"new");
-        assert!(root.join("d").is_dir());
+        assert_eq!(fs::metadata(root.join("d")).unwrap().permissions().mode() & 0o7777, 0o700);
         fs::write(&file, write([Entry::new("../evil", FILE | 0o644, b"1")]).unwrap()).unwrap();
         assert!(unpack_file(&file, &root).is_err() && !dir.join("evil").exists());
         fs::remove_dir_all(dir).unwrap();
@@ -318,6 +344,9 @@ mod tests {
             write([Entry::new("a", LINK | 0o777, out_s.as_bytes()), Entry::new("a/f", FILE | 0o644, b"1")]).unwrap(),
             write([Entry::new("b", LINK | 0o777, out_s.as_bytes()), Entry::new("b/d", DIR | 0o755, &[])]).unwrap(),
             write([Entry::new("c", LINK | 0o777, b"../out/f"), Entry::new("c", FILE | 0o644, b"1")]).unwrap(),
+            // The archive's link reached through the root's own.
+            write([Entry::new("usr/lib/x", LINK | 0o777, out_s.as_bytes()), Entry::new("lib/x/f", FILE | 0o644, b"1")])
+                .unwrap(),
         ] {
             assert!(unpack(&read(&evil).unwrap(), &root).is_err());
         }
