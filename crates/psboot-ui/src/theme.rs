@@ -23,6 +23,9 @@ pub struct Theme {
     pub selection_alpha: f32,
     /// Regular and bold, TTF or OTF.
     pub fonts: Option<(Vec<u8>, Vec<u8>)>,
+    /// A theme.toml theme's directory, whose `icons/` come before the packs.
+    dir: Option<PathBuf>,
+    /// The icon packs.
     icons: Vec<PathBuf>,
     /// The theme's own tree, BURG or native: it draws the boot menu. A BURG theme's background and colours are the
     /// other screens'.
@@ -44,6 +47,7 @@ impl Default for Theme {
             selection: 0xffffff,
             selection_alpha: 0.13,
             fonts: None,
+            dir: None,
             icons: vec![],
             own: None,
             builtin: None,
@@ -91,6 +95,8 @@ static PICKS: AtomicU32 = AtomicU32::new(0);
 /// The most themes [`installed`] lists, and the most characters of a name [`shown`] shows.
 pub const MAX: usize = 64;
 const SHOWN_MAX: usize = 40;
+/// The most of a theme.toml theme's font, background or icon read, as the tree reads a picture.
+const FILE_MAX: u64 = 16 << 20;
 
 /// The file an image names its theme in, when no `psboot.theme=` does.
 pub const FILE: &str = "/etc/psboot/theme";
@@ -238,10 +244,20 @@ impl Keys {
         self.get(key).filter(below)
     }
 
-    /// The theme's `icons/`, then the packs it names.
-    fn icons(&self, dir: &Path) -> Vec<PathBuf> {
-        [dir.join("icons")].into_iter().chain(packs(self.get("icons.packs").unwrap_or_default())).collect()
+    /// The icon packs it names.
+    fn packs(&self) -> Vec<PathBuf> {
+        packs(self.get("icons.packs").unwrap_or_default())
     }
+}
+
+/// `rel` in the theme directory `dir`, as the tree loader has its files: below the themes, through no link.
+fn in_theme(dir: &Path, rel: &str) -> Option<PathBuf> {
+    crate::tree::node::confine(dir.parent()?, Path::new(dir.file_name()?), rel).ok()
+}
+
+/// The file `rel` of the theme in `dir`: [`in_theme`], a regular file of at most [`FILE_MAX`].
+fn read_in(dir: &Path, rel: &str) -> Option<Vec<u8>> {
+    psboot_core::read_file(in_theme(dir, rel)?, FILE_MAX).ok()
 }
 
 /// The tree of the native theme in `dir` whose theme.toml has keys `k`: its `[theme] tree`, else `theme.ui`,
@@ -284,7 +300,7 @@ fn vars(k: &Keys, dir: &Path) -> Vec<(String, String)> {
     put("bg_top", hex("background.top").or(both.clone()));
     put("bg_bottom", hex("background.bottom").or(both));
     put("bg_vignette", k.num("background.vignette").map(|v| v.clamp(0.0, 1.0).to_string()));
-    let image = k.file("background.image").map(|f| dir.join(f));
+    let image = k.file("background.image").and_then(|f| in_theme(dir, f));
     let image = image.filter(|p| p.is_file()).and_then(|p| p.to_str().map(String::from));
     put("bg_image", image.filter(|p| !p.contains([',', ':'])));
     put("text", hex("colors.text"));
@@ -297,7 +313,8 @@ fn vars(k: &Keys, dir: &Path) -> Vec<(String, String)> {
     );
     put("icon_size", k.num("layout.icon").map(|v| v.clamp(48.0, 320.0).to_string()));
     put("show_title", k.get("layout.title").map(|v| if v == "true" { "yes" } else { "no" }.into()));
-    put("font", k.file("fonts.regular").filter(|f| dir.join(f).is_file()).map(|_| "Theme".into()));
+    let font = k.file("fonts.regular").and_then(|f| in_theme(dir, f)).filter(|p| p.is_file());
+    put("font", font.map(|_| "Theme".into()));
     let mut own: Vec<(String, String)> =
         k.0.iter().filter_map(|(key, v)| Some((key.strip_prefix("vars.")?.to_string(), v.clone()))).collect();
     own.sort();
@@ -326,7 +343,7 @@ impl Theme {
     pub fn from_dir(text: &str, dir: &Path) -> Theme {
         let k = parse(text);
         let mut t = Theme::default();
-        let file = |key: &str| k.file(key).and_then(|f| fs::read(dir.join(f)).ok());
+        let file = |key: &str| k.file(key).and_then(|f| read_in(dir, f));
         if let Some(c) = k.color("background.color") {
             (t.top, t.bottom) = (c, c);
         }
@@ -339,7 +356,7 @@ impl Theme {
         t.selection = k.color("colors.selection").unwrap_or(t.selection);
         t.selection_alpha = k.num("colors.selection_alpha").unwrap_or(t.selection_alpha).clamp(0.0, 1.0);
         t.fonts = file("fonts.regular").map(|r| (r.clone(), file("fonts.bold").unwrap_or(r)));
-        t.icons = k.icons(dir);
+        (t.dir, t.icons) = (Some(dir.to_path_buf()), k.packs());
         t.own = native(&k, dir);
         if t.own.is_none()
             && let Some((themes, name)) = dir.parent().zip(dir.file_name().and_then(|n| n.to_str()))
@@ -385,6 +402,10 @@ impl Theme {
     /// The same, psboot's own marks in `ink`.
     pub fn icon_in(&self, ids: &[String], ink: u32) -> Option<Vec<u8>> {
         for id in ids.iter().filter(|i| !i.contains('/')) {
+            let own = |d: &Path| ["svg", "png"].iter().find_map(|e| read_in(d, &format!("icons/{id}.{e}")));
+            if let Some(b) = self.dir.as_deref().and_then(own) {
+                return Some(b);
+            }
             for d in &self.icons {
                 if let Some(b) = ["svg", "png"].iter().find_map(|e| fs::read(d.join(format!("{id}.{e}"))).ok()) {
                     return Some(b);
@@ -410,11 +431,10 @@ impl Theme {
     /// The icons of the theme [`Theme::load`] would take, and nothing else of it.
     pub(crate) fn icons_only() -> Theme {
         let dir = wanted().map(|w| themes().join(w));
-        let icons = match dir.as_deref().map(|d| (d, kind(d))) {
-            Some((d, Kind::Toml(t))) => parse(&t).icons(d),
-            _ => packs(""),
-        };
-        Theme { icons, ..Theme::default() }
+        match dir.map(|d| (kind(&d), d)) {
+            Some((Kind::Toml(t), d)) => Theme { icons: parse(&t).packs(), dir: Some(d), ..Theme::default() },
+            _ => Theme { icons: packs(""), ..Theme::default() },
+        }
     }
 }
 
@@ -521,6 +541,31 @@ mod tests {
         assert_eq!(&*t.entry_icon(&look(true, b"<svg/>", "fedora"), 0).unwrap(), b"png");
         assert!(t.entry_icon(&look(false, b"<svg/>", "arch"), 0).is_none());
         assert!(t.entry_icon(&Look { ids: ids(&["arch"]), ..Default::default() }, 0).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A font, background or icon that is a link, or bigger than the cap, is not read; nor through a linked
+    /// directory.
+    #[test]
+    fn theme_files_are_no_links_and_capped() {
+        let dir = std::env::temp_dir().join(format!("psboot-theme-files-{}", std::process::id()));
+        fs::create_dir_all(dir.join("icons")).unwrap();
+        fs::create_dir_all(dir.join("real")).unwrap();
+        fs::write(dir.join("real/font.otf"), b"font").unwrap();
+        fs::write(dir.join("icons/fedora.png"), b"png").unwrap();
+        std::os::unix::fs::symlink(dir.join("real/font.otf"), dir.join("link.otf")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("linked")).unwrap();
+        std::os::unix::fs::symlink(dir.join("icons/fedora.png"), dir.join("icons/arch.png")).unwrap();
+        fs::File::create(dir.join("big.png")).unwrap().set_len(FILE_MAX + 1).unwrap();
+        let fonts = |f: &str| Theme::from_dir(&format!("[fonts]\nregular = \"{f}\"\n"), &dir).fonts.map(|f| f.0);
+        assert_eq!(fonts("real/font.otf").unwrap(), b"font");
+        assert_eq!((fonts("link.otf"), fonts("linked/font.otf")), (None, None));
+        assert!(Theme::from_dir("[background]\nimage = \"big.png\"\n", &dir).image.is_none());
+        assert!(Theme::from_dir("[background]\nimage = \"link.otf\"\n", &dir).image.is_none());
+        let t = Theme::from_dir("", &dir);
+        let ids = |v: &str| vec![v.to_string()];
+        assert_eq!(t.icon(&ids("fedora")).unwrap(), b"png");
+        assert!(t.icon(&ids("arch")).is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 
