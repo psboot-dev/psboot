@@ -31,7 +31,7 @@ fn check(pe: &[u8], t: &Trust) -> io::Result<()> {
     let mut h = Sha256::new();
     parts.iter().for_each(|p| h.update(p));
     let image: [u8; 32] = h.finalize().into();
-    if t.no.hashes.contains(&image) {
+    if t.no.revokes_image(&image, &parts) {
         return no("dbx revokes it");
     }
     // One signature is enough, unless another is revoked.
@@ -41,7 +41,7 @@ fn check(pe: &[u8], t: &Trust) -> io::Result<()> {
         Some(By::Unknown) => no("no trusted Secure Boot key signed it"),
         Some(By::Forged) => no("its signature is not its certificate's"),
         Some(By::Other) => no("it is not what was signed"),
-        Some(By::Unread) | None => no("its signature is not one psboot checks (SHA-256, RSA)"),
+        Some(By::Unread) | None => no(sig::NOT_CHECKED),
     }
 }
 
@@ -228,8 +228,10 @@ fn signed(p7: &[u8], image: &[u8; 32], t: &Trust) -> By {
     }
     let Some(&cert) = s.certs.iter().find(|c| is(c, s.issuer, s.serial)) else { return By::Unread };
     let alone = sig::keyring(None);
-    if !sig::add_key(cert, &alone).is_some_and(|k| sig::pkey_verify(k, &s.hash, s.rsa)) {
-        return By::Forged;
+    match sig::add_key(cert, &alone) {
+        Some(k) if sig::pkey_verify(k, &s.hash, s.rsa) => {}
+        Some(k) if sig::checks(k, s.rsa.len()) => return By::Forged,
+        _ => return By::Unread,
     }
     if t.no.revokes(cert) {
         return By::Revoked;
@@ -433,7 +435,7 @@ mod tests {
         }
         let (db, chain) = (certs(0), certs(1));
         let mut t = trust(&[&db[0], ROOT], &[]);
-        t.no.hashes.push(image());
+        t.no.hashes.push(image().to_vec());
         assert_eq!(why(SIGNED, &t), "dbx revokes it");
         // One signature's certificate, with another signature that is good.
         assert_eq!(why(SIGNED, &trust(&[&db[0], ROOT], &[&db[0]])), "dbx revokes its signer");
