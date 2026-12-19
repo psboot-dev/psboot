@@ -14,6 +14,8 @@ const RECORDS: usize = 1 << 16;
 const PARTS: u16 = 256;
 /// Connections the server holds at once.
 const CLIENTS: usize = 8;
+/// UUIDs of a request's pattern that its trace line shows.
+const NOTED: usize = 4;
 
 /// An SDP data element (Core spec, Vol 3 Part B 3).
 #[derive(Debug, PartialEq)]
@@ -230,7 +232,9 @@ fn pick(r: &Record, want: &[(u16, u16)]) -> Vec<u8> {
     seq(&b)
 }
 
-/// The answer to one SDP request (Core spec, Vol 3 Part B 4).
+/// The answer to one SDP request (Core spec, Vol 3 Part B 4). It is always whole, with no continuation state, and
+/// the client's maximum counts are not read: both records together are about 100 bytes, which fit the L2CAP MTU
+/// of every pad met so far, and a client that allows fewer gets more than it asked for.
 fn sdp_answer(req: &[u8]) -> Vec<u8> {
     let recs = records();
     let (pdu, tid) = (req.first().copied().unwrap_or(0), req.get(1..3).unwrap_or(&[0, 0]));
@@ -270,22 +274,24 @@ fn sdp_answer(req: &[u8]) -> Vec<u8> {
     if rpdu != 0x01 {
         body.push(0); // no continuation
     }
-    note(format!(
-        "<SDP {pdu:02x} {:x?} >{rpdu:02x}",
-        de(params)
-            .map(|(d, _)| match d {
-                De::List(l) => l
-                    .iter()
-                    .filter_map(|u| match u {
-                        De::Uuid(u) => Some(*u),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => vec![],
-            })
-            .unwrap_or_default()
-    ));
     [&[rpdu][..], tid, &(body.len() as u16).to_be_bytes(), &body].concat()
+}
+
+/// A trace line for a request and its answer: the PDUs and the first [`NOTED`] UUIDs of the pattern.
+fn noted(req: &[u8], answer: &[u8]) -> String {
+    let (pdu, rpdu) = (req.first().copied().unwrap_or(0), answer.first().copied().unwrap_or(0));
+    let uuids: Vec<u32> = match de(req.get(5..).unwrap_or_default()) {
+        Some((De::List(l), _)) => l
+            .iter()
+            .filter_map(|u| match u {
+                De::Uuid(u) => Some(*u),
+                _ => None,
+            })
+            .take(NOTED)
+            .collect(),
+        _ => vec![],
+    };
+    format!("<SDP {pdu:02x} {uuids:x?} >{rpdu:02x}")
 }
 
 pub fn sdp_server() -> io::Result<()> {
@@ -293,7 +299,7 @@ pub fn sdp_server() -> io::Result<()> {
     // Each connection's thread holds a clone: the count is the connections open.
     let open = Arc::new(());
     loop {
-        let (c, _) = accept(&l)?;
+        let (c, peer) = accept(&l)?;
         // Anyone in range gets here, with no pairing: a few at a time, each for half a minute.
         if Arc::strong_count(&open) > CLIENTS {
             continue;
@@ -306,7 +312,15 @@ pub fn sdp_server() -> io::Result<()> {
             while Instant::now() < end
                 && let Ok(n) = recv(&c, &mut b)
             {
-                if n == 0 || send(&c, &sdp_answer(&b[..n])).is_err() {
+                if n == 0 {
+                    break;
+                }
+                let answer = sdp_answer(&b[..n]);
+                // Only a paired pad's requests go to the trace the menu shows.
+                if super::name(peer).is_some() {
+                    note(noted(&b[..n], &answer));
+                }
+                if send(&c, &answer).is_err() {
                     break;
                 }
             }
@@ -383,5 +397,44 @@ mod tests {
         // ServiceAttribute: an unknown handle.
         let req = [0x04, 0, 2, 0, 12, 0, 0, 0, 9, 0, 0x40, 0x35, 3, 0x09, 0, 1, 0];
         assert_eq!(sdp_answer(&req)[0], 0x01);
+    }
+
+    /// Whatever a stranger sends, cut short anywhere or random, the answer is made and nothing panics; the trace
+    /// line has a few UUIDs at most.
+    #[test]
+    fn sdp_server_cut_short() {
+        let reqs: [&[u8]; 3] = [
+            &[0x06, 0, 7, 0, 15, 0x35, 3, 0x19, 0x12, 0x00, 0x01, 0, 0x35, 5, 0x0a, 0, 0, 0xff, 0xff, 0],
+            &[0x02, 0, 1, 0, 8, 0x35, 3, 0x19, 0x10, 0x00, 0, 5, 0],
+            &[0x04, 0, 2, 0, 12, 0, 1, 0, 0, 0, 0x40, 0x35, 3, 0x09, 0, 1, 0],
+        ];
+        for req in reqs {
+            for n in 0..req.len() {
+                let a = sdp_answer(&req[..n]);
+                assert!(a.len() >= 5, "{n}");
+                let _ = noted(&req[..n], &a);
+            }
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..500 {
+            let mut req = vec![0x06, 0, 1, 0, 0];
+            for _ in 0..(x % 48) {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                req.push(x as u8);
+            }
+            let _ = noted(&req, &sdp_answer(&req));
+            let _ = ids(&req[5..]);
+        }
+        let many: Vec<u8> = (0..100u8).flat_map(|i| [0x19, 0x11, i]).collect();
+        let req = [&[0x02, 0, 1, 0, 0, 0x36][..], &300u16.to_be_bytes(), &many, &[0, 5, 0]].concat();
+        assert_eq!(noted(&req, &sdp_answer(&req)), "<SDP 02 [1100, 1101, 1102, 1103] >03");
+        // Attribute ID lists cut short.
+        let l = [0x35, 8, 0x09, 0, 1, 0x0a, 0, 2, 0, 9];
+        assert_eq!(ids(&l), Some(vec![(1, 1), (2, 9)]));
+        for n in 0..l.len() {
+            assert_eq!(ids(&l[..n]), None, "{n}");
+        }
     }
 }

@@ -224,7 +224,8 @@ fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
         if fds[0].revents != 0 {
             match accept(&ctrl) {
                 Err(e) => fail(format!("accepting a pad: {e}")),
-                Ok((_, peer)) if name(peer).is_none() => fail(format!("not paired: {}", show(peer))),
+                // Anyone may connect this far: the trace says so, the status is the paired pads'.
+                Ok((_, peer)) if name(peer).is_none() => note(format!("not paired: {}", show(peer))),
                 Ok((c, peer)) => {
                     set(format!("{} connecting", show(peer)));
                     waiting.retain(|(_, p)| *p != peer);
@@ -292,37 +293,57 @@ fn other(class: u32) -> bool {
     !matches!(class >> 8 & 0x1f, 0 | 5 | 0x1f)
 }
 
-/// What the adapter says about a pad, for the menu. What is no pad comes and goes in the trace alone.
+/// A mgmt event about a BR/EDR device: its code, the device, the byte after the address type (a disconnect's
+/// reason, a failure's status), and the class of device a connected event gives.
+#[derive(Debug, PartialEq)]
+struct Event {
+    code: u16,
+    peer: [u8; 6],
+    reason: u8,
+    class: Option<u32>,
+}
+
+/// A mgmt event for the adapter `index`, as read from its socket; None for another adapter's, an LE device's and
+/// one too short.
+fn read_event(r: &[u8], index: u16) -> Option<Event> {
+    let u = |i: usize| Some(u16::from_le_bytes([*r.get(i)?, *r.get(i + 1)?]));
+    let p = r.get(6..).filter(|p| p.len() >= 8 && u(2) == Some(index))?;
+    // LE: phones and the like nearby, with addresses that change.
+    if p[6] != 0 {
+        return None;
+    }
+    // After the address and its type: flags, the EIR data's length, the data.
+    let class = p.get(13..).and_then(class);
+    Some(Event { code: u(0)?, peer: p[..6].try_into().ok()?, reason: p[7], class })
+}
+
+/// What the adapter says about a paired pad, for the menu. What is no pad, or not paired, comes and goes in the
+/// trace alone.
 fn event(m: &Mgmt, index: u16) {
     let mut r = [0u8; 512];
     let Ok(n) = recv(&m.fd, &mut r) else { return };
-    let u = |i: usize| u16::from_le_bytes([r[i], r[i + 1]]);
-    if n < 14 || u(2) != index {
-        return;
-    }
-    let p = &r[6..n];
-    let peer: [u8; 6] = p[..6].try_into().unwrap();
+    let Some(Event { code, peer, reason, class }) = read_event(&r[..n], index) else { return };
     let who = show(peer);
-    // LE: phones and the like nearby, with addresses that change.
-    if p[6] != 0 {
-        return;
-    }
     let mut others = OTHERS.lock().unwrap();
-    match u(0) {
-        // After the address and its type: flags, the EIR data's length, the data.
-        mgmt::DEVICE_CONNECTED if p.get(13..).and_then(class).is_some_and(other) => {
+    match code {
+        mgmt::DEVICE_CONNECTED if class.is_some_and(other) => {
             note(format!("{who} is no pad"));
             others.retain(|o| *o != peer);
             others.push(peer);
         }
         mgmt::DEVICE_DISCONNECTED if others.contains(&peer) => others.retain(|o| *o != peer),
         mgmt::CONNECT_FAILED | mgmt::AUTH_FAILED if others.contains(&peer) => {}
+        mgmt::DEVICE_CONNECTED | mgmt::DEVICE_DISCONNECTED | mgmt::CONNECT_FAILED | mgmt::AUTH_FAILED
+            if name(peer).is_none() =>
+        {
+            note(format!("{who}, not paired: event {code:#06x}"));
+        }
         mgmt::DEVICE_CONNECTED => set(format!("{who} connected")),
         mgmt::DEVICE_DISCONNECTED => {
             PADS.lock().unwrap().retain(|a| *a != peer);
             fail(format!(
                 "{who} disconnected ({})",
-                match p[7] {
+                match reason {
                     1 => "timeout",
                     2 => "by psboot",
                     3 => "by the pad",
@@ -331,8 +352,8 @@ fn event(m: &Mgmt, index: u16) {
                 }
             ))
         }
-        mgmt::CONNECT_FAILED => fail(format!("{who} could not connect: {:#04x}", p[7])),
-        mgmt::AUTH_FAILED => fail(format!("{who} authentication failed: {:#04x}", p[7])),
+        mgmt::CONNECT_FAILED => fail(format!("{who} could not connect: {reason:#04x}")),
+        mgmt::AUTH_FAILED => fail(format!("{who} authentication failed: {reason:#04x}")),
         _ => {}
     }
 }
@@ -365,6 +386,26 @@ mod tests {
         let found = super::adapters(&sys);
         fs::remove_dir_all(&sys).unwrap();
         assert_eq!(found.into_iter().collect::<Vec<_>>(), [(1, 3), (2, 17)]);
+    }
+
+    /// A mgmt event cut short anywhere is none; another adapter's and an LE device's are none.
+    #[test]
+    fn events_cut_short() {
+        use super::{Event, mgmt, read_event};
+        let peer = [1, 2, 3, 4, 5, 6];
+        let mut e = [&mgmt::DEVICE_CONNECTED.to_le_bytes()[..], &[0, 0, 0, 0], &peer, &[0, 0, 0, 0, 0, 5, 0]].concat();
+        e.extend([4, 0x0d, 0x08, 0x25, 0x00]);
+        let class = Some(0x002508);
+        assert_eq!(read_event(&e, 0), Some(Event { code: mgmt::DEVICE_CONNECTED, peer, reason: 0, class }));
+        assert_eq!(read_event(&e, 1), None);
+        for n in 0..14 {
+            assert_eq!(read_event(&e[..n], 0), None, "{n}");
+        }
+        for n in 14..e.len() {
+            assert_eq!(read_event(&e[..n], 0).unwrap().class, None, "{n}");
+        }
+        e[12] = 1;
+        assert_eq!(read_event(&e, 0), None);
     }
 
     #[test]
