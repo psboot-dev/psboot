@@ -310,8 +310,9 @@ impl Kept {
         self.theme.as_ref()?.as_deref().filter(|_| self.usable != Some(false))
     }
 
-    /// The menu for the terminal; `None`: psboot's own text menu. A theme that shows no item's text at the first
-    /// frame is not used again, which is logged once.
+    /// The menu for the terminal; `None`: psboot's own text menu. The first frame that has items on a terminal of
+    /// at least [`JUDGED_MIN`] decides: a theme that shows no item's text there is not used again, which is logged
+    /// once. Before that, a frame whose items do not show is psboot's own.
     pub(crate) fn frame(
         &mut self,
         size: (usize, usize),
@@ -325,16 +326,21 @@ impl Kept {
     ) -> Option<String> {
         let b = self.theme.clone().flatten().filter(|_| self.usable != Some(false))?;
         let drawn = screen(&b, size, title, items, sel, left, notes, bar, keys, &mut self.scroll);
-        if self.usable.is_none() {
-            let ok = drawn.as_ref().is_some_and(|d| d.1);
+        let ok = drawn.as_ref().is_some_and(|d| d.1);
+        let judged = !items.is_empty() && size.0 >= JUDGED_MIN.0 && size.1 >= JUDGED_MIN.1;
+        if self.usable.is_none() && judged {
             if !ok {
                 super::screen::said(&b.name, "no entry shows in text mode; psboot's own text menu instead");
             }
             self.usable = Some(ok);
         }
-        drawn.filter(|_| self.usable == Some(true)).map(|d| d.0.ansi())
+        drawn.filter(|_| ok || self.usable == Some(true)).map(|d| d.0.ansi())
     }
 }
+
+/// Rows and columns of the smallest terminal whose frame decides whether a theme draws the text menu: a smaller
+/// size is taken for one the terminal does not know yet.
+const JUDGED_MIN: (usize, usize) = (10, 40);
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -562,6 +568,24 @@ pub(crate) mod tests {
         assert!(k.theme().is_some());
         // Too small a terminal: psboot's own, this time.
         assert_eq!(k.frame((0, 1), "psboot", &items(), 0, None, &[], None, 0), None);
+    }
+
+    #[test]
+    fn an_empty_menu_or_a_tiny_terminal_does_not_decide() {
+        let t = "screen { panel { id = __menu__ } } template_menuitem { panel { height = 1 image { } } }";
+        let mut k = Kept::default();
+        k.load(|| Some(loaded(t)));
+        assert_eq!(k.frame((25, 80), "psboot", &[], 0, None, &[], None, 0), None);
+        assert_eq!(k.frame((2, 3), "psboot", &items(), 0, None, &[], None, 0), None);
+        assert!(k.theme().is_some());
+        assert_eq!(k.frame((25, 80), "psboot", &items(), 0, None, &[], None, 0), None);
+        assert!(k.theme().is_none());
+        // A theme that shows them, after an empty first menu.
+        let t = "screen { panel { id = __menu__ } } template_menuitem { text { parameters = \"title=text\" } }";
+        let mut k = Kept::default();
+        k.load(|| Some(loaded(t)));
+        assert_eq!(k.frame((25, 80), "psboot", &[], 0, None, &[], None, 0), None);
+        assert!(k.frame((25, 80), "psboot", &items(), 0, None, &[], None, 0).is_some());
     }
 
     #[test]

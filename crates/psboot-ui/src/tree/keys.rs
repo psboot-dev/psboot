@@ -113,8 +113,9 @@ impl KeyName {
                         _ => None,
                     };
                 }
-                let n: u8 = name.strip_prefix('f')?.parse().ok()?;
-                if !(1..=10).contains(&n) || name.starts_with("f0") {
+                let digits = name.strip_prefix('f').filter(|d| d.bytes().all(|b| b.is_ascii_digit()))?;
+                let n: u8 = digits.parse().ok()?;
+                if !(1..=10).contains(&n) || digits.starts_with('0') {
                     return None;
                 }
                 F(n)
@@ -213,7 +214,10 @@ mod tests {
         assert_eq!(KeyName::parse("2"), Some(KeyName::Char('2')));
         assert_eq!(KeyName::parse("ctrl-x"), Some(KeyName::Ctrl('x')));
         assert_eq!(KeyName::parse("f10"), Some(KeyName::F(10)));
-        for bad in ["f11", "f0", "f01", "ctrl-", "ctrl-1", "ctrl-ab", "Left", "", " ", "é", "pageup"] {
+        assert_eq!(KeyName::parse("f5"), Some(KeyName::F(5)));
+        for bad in
+            ["f11", "f0", "f01", "f+5", "f-1", "f 5", "ctrl-", "ctrl-1", "ctrl-ab", "Left", "", " ", "é", "pageup"]
+        {
             assert_eq!(KeyName::parse(bad), None, "{bad}");
         }
     }
