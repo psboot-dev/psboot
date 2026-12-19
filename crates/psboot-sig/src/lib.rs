@@ -5,9 +5,10 @@
 //! (`psboot-build sign`), of the 49 bytes `"psboot plugin v1\0"` followed by the SHA-256 of the bytes before it, so
 //! that no signature the key made for anything else is one. Under lockdown psboot trusts the certificates in db and
 //! the MOK list, minus those in dbx and MokListX, which also revoke a plugin by that SHA-256 of the bytes before the
-//! signature (not the whole file's). An unsigned plugin is not looked up: it brings only data and modules the
-//! kernel checks. The kernel checks the signature: psboot puts the certificates in a keyring of its own, as the
-//! kernel's .platform one is not for userspace.
+//! signature (not the whole file's), or by its SHA-384 or SHA-512; nothing when either does not read to its end. An
+//! unsigned plugin is not looked up: it brings only data and modules the kernel checks. The kernel checks the
+//! signature: psboot puts the certificates in a keyring of its own, as the kernel's .platform one is not for
+//! userspace. No other kind of signature is checked, an ECDSA one neither.
 pub mod pe;
 pub mod sbat;
 
@@ -24,7 +25,14 @@ const CONTEXT: &[u8] = b"psboot plugin v1\0";
 const IMAGE_SECURITY_DATABASE: &str = "d719b2cb-3d3a-4596-a3bc-dad00e67656f";
 const SHIM: &str = "605dab50-e046-4300-abb6-3dd810dd8b23";
 const X509: [u8; 16] = *b"\xa1\x59\xc0\xa5\xe4\x94\xa7\x4a\x87\xb5\xab\x15\x5c\x2b\xf0\x72";
-const SHA256: [u8; 16] = *b"\x26\x16\xc4\xc1\x4c\x50\x92\x40\xac\xa9\x41\xf9\x36\x93\x43\x28";
+/// An image by its SHA-256, -384 or -512, with the length of each.
+const IMAGE_HASH: [([u8; 16], usize); 3] = [
+    (*b"\x26\x16\xc4\xc1\x4c\x50\x92\x40\xac\xa9\x41\xf9\x36\x93\x43\x28", 32),
+    (*b"\x07\x53\x3e\xff\xd0\x9f\xc9\x48\x85\xf1\x8a\xd5\x6c\x70\x1e\x01", 48),
+    (*b"\xae\x0f\x3e\x09\xc4\xa6\x50\x4f\x9f\x1b\xd4\x1e\x2b\x89\xc1\x9a", 64),
+];
+/// The answer for a signature of another kind than [`pkey_verify`] checks.
+pub(crate) const NOT_CHECKED: &str = "its signature is not one psboot checks (SHA-256, RSA)";
 /// A certificate by the SHA-256, -384 or -512 of its TBSCertificate, and when it was revoked.
 const X509_HASH: [[u8; 16]; 3] = [
     *b"\x92\xa4\xd2\x3b\xc0\x96\x79\x40\xb4\x20\xfc\xf9\x8e\xf1\x03\xed",
@@ -65,7 +73,7 @@ pub fn verify(data: &[u8], sig: &[u8]) -> io::Result<()> {
 fn verify_by(data: &[u8], sig: &[u8], t: &Trust) -> io::Result<()> {
     let hash: [u8; 32] = Sha256::digest(data).into();
     let signed: [u8; 32] = Sha256::digest(message_of(&hash)).into();
-    if t.no.hashes.contains(&hash) {
+    if t.no.revokes_image(&hash, &[data]) {
         return Err(io::Error::other("dbx revokes it"));
     }
     if t.keys.is_empty() {
@@ -73,8 +81,10 @@ fn verify_by(data: &[u8], sig: &[u8], t: &Trust) -> io::Result<()> {
     }
     if t.keys.iter().any(|&k| pkey_verify(k, &signed, sig)) {
         Ok(())
-    } else {
+    } else if t.keys.iter().any(|&k| checks(k, sig.len())) {
         Err(io::Error::other("no trusted Secure Boot key signed it"))
+    } else {
+        Err(io::Error::other(NOT_CHECKED))
     }
 }
 
@@ -97,31 +107,43 @@ pub(crate) fn trust() -> &'static Trust {
 
 fn firmware() -> Trust {
     psboot_core::efivarfs();
-    let var = |name: &str, guid: &str| {
-        let b = fs::read(psboot_core::efivar::path(&format!("{name}-{guid}"))).ok()?;
-        Some((u32::from_le_bytes(*b.first_chunk()?), b[4..].to_vec()))
+    // None when it is not there, an error when it is but does not read.
+    let file = |p: &Path| match fs::read(p) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     };
-    let db = |name: &str| var(name, IMAGE_SECURITY_DATABASE).map(|(_, b)| b);
+    let var = |name: &str, guid: &str| -> io::Result<Option<(u32, Vec<u8>)>> {
+        let Some(b) = file(&psboot_core::efivar::path(&format!("{name}-{guid}")))? else { return Ok(None) };
+        let attr = b.first_chunk().map(|a| u32::from_le_bytes(*a)).ok_or_else(|| io::Error::other("no attributes"))?;
+        Ok(Some((attr, b[4..].to_vec())))
+    };
+    let db = |name: &str| var(name, IMAGE_SECURITY_DATABASE).map(|v| v.map(|(_, b)| b));
     // shim hands its lists on in a config table; the variables are its copies.
-    let mok = |name: &str| {
-        let table = fs::read(Path::new("/sys/firmware/efi/mok-variables").join(name)).ok();
-        table.or_else(|| shim_made(var(name, SHIM)?))
+    let table = Path::new("/sys/firmware/efi/mok-variables");
+    let mok = |name: &str| match file(&table.join(name))? {
+        Some(b) => Ok(Some(b)),
+        None => Ok(var(name, SHIM)?.and_then(shim_made)),
     };
-    let mut ok = Lists::default();
+    // A revocation list there but not read to its end: nothing is trusted, as what it revokes is not known.
     let mut no = Lists::default();
-    // dbx there but not read: nothing is trusted, as what it revokes is not known.
-    let dbx = psboot_core::efivar::path(&format!("dbx-{IMAGE_SECURITY_DATABASE}"));
-    let unread = fs::read(dbx).is_err_and(|e| e.kind() != io::ErrorKind::NotFound);
-    if unread {
-        psboot_core::log!("dbx does not read: no Secure Boot key is trusted");
+    let mut known = true;
+    for (name, list) in [("dbx", db("dbx")), ("MokListXRT", mok("MokListXRT"))] {
+        if let Err(e) = list.and_then(|l| l.map_or(Ok(()), |b| no.read(&b))) {
+            psboot_core::log!("{name} does not read ({e}): no Secure Boot key is trusted");
+            known = false;
+        }
     }
-    for b in [db("db"), mok("MokListRT")].into_iter().flatten().filter(|_| !unread) {
-        ok.read(&b);
+    let mut ok = Lists::default();
+    for b in [db("db"), mok("MokListRT")].into_iter().filter_map(|l| l.ok().flatten()).filter(|_| known) {
+        // What reads of it is trusted.
+        let _ = ok.read(&b);
     }
-    for b in [db("dbx"), mok("MokListXRT")].into_iter().flatten() {
-        no.read(&b);
+    let sbat_level = fs::read(table.join("SbatLevelRT")).ok();
+    Trust {
+        sbat_level: sbat_level.or_else(|| var("SbatLevelRT", SHIM).ok()?.and_then(shim_made)),
+        ..Trust::new(ok, no)
     }
-    Trust { sbat_level: mok("SbatLevelRT"), ..Trust::new(ok, no) }
 }
 
 /// A MOK list variable's data when shim made it: volatile. A non-volatile one came from elsewhere, such as a
@@ -157,7 +179,8 @@ impl Trust {
 #[derive(Default)]
 pub(crate) struct Lists {
     pub certs: Vec<Vec<u8>>,
-    pub hashes: Vec<[u8; 32]>,
+    /// Images by their SHA-256, -384 or -512.
+    pub hashes: Vec<Vec<u8>>,
     /// Certificates by a hash of their TBSCertificate.
     pub tbs: Vec<Vec<u8>>,
 }
@@ -173,31 +196,57 @@ impl Lists {
         self.certs.iter().any(|c| c == cert) || self.tbs.iter().any(named)
     }
 
-    /// EFI_SIGNATURE_LISTs: X.509 certificates and SHA-256 hashes.
-    fn read(&mut self, mut b: &[u8]) {
-        let u32_at = |b: &[u8], o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap()) as usize;
-        while b.len() >= 28 {
-            let (kind, size, head, each) = (&b[..16], u32_at(b, 16), u32_at(b, 20), u32_at(b, 24));
-            if size < 28 + head || size > b.len() || each <= 16 {
-                return;
+    /// Whether an image hash revokes what hashes to `sha256` in its `parts`, taken in order for SHA-384 and -512.
+    pub fn revokes_image(&self, sha256: &[u8; 32], parts: &[&[u8]]) -> bool {
+        fn of<D: Digest>(parts: &[&[u8]]) -> Vec<u8> {
+            let mut h = D::new();
+            parts.iter().for_each(|p| h.update(p));
+            h.finalize().to_vec()
+        }
+        let listed = |n: usize| self.hashes.iter().any(|h| h.len() == n);
+        self.hashes.iter().any(|h| h[..] == sha256[..])
+            || (listed(48) && self.hashes.contains(&of::<Sha384>(parts)))
+            || (listed(64) && self.hashes.contains(&of::<Sha512>(parts)))
+    }
+
+    /// EFI_SIGNATURE_LISTs: X.509 certificates, image hashes and certificates by hash; other kinds are passed over.
+    /// An error when `b` does not read to its end, what was read before it kept.
+    fn read(&mut self, mut b: &[u8]) -> io::Result<()> {
+        let bad = || io::Error::new(io::ErrorKind::InvalidData, "not EFI_SIGNATURE_LISTs");
+        while !b.is_empty() {
+            let u32_at = |o: usize| b.get(o..o + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()) as usize);
+            let (Some(size), Some(head), Some(each)) = (u32_at(16), u32_at(20), u32_at(24)) else { return Err(bad()) };
+            let start = head.checked_add(28).filter(|&at| at <= size && size <= b.len()).ok_or_else(bad)?;
+            let (kind, signatures) = (&b[..16], &b[start..size]);
+            if each <= 16 || signatures.len() % each != 0 {
+                return Err(bad());
             }
-            for s in b[28 + head..size].chunks_exact(each).map(|s| &s[16..]) {
+            let image = IMAGE_HASH.iter().find(|(g, _)| g == kind).map(|&(_, n)| n);
+            let by_tbs = X509_HASH.iter().any(|g| g == kind);
+            if image.is_some_and(|n| each != 16 + n) || (by_tbs && ![64, 80, 96].contains(&each)) {
+                return Err(bad());
+            }
+            for s in signatures.chunks_exact(each).map(|s| &s[16..]) {
                 if kind == X509 {
                     self.certs.push(s.to_vec());
-                } else if let (true, Ok(h)) = (kind == SHA256, s.try_into()) {
-                    self.hashes.push(h);
-                } else if X509_HASH.iter().any(|g| g == kind) && [48, 64, 80].contains(&s.len()) {
+                } else if image.is_some() {
+                    self.hashes.push(s.to_vec());
+                } else if by_tbs {
                     self.tbs.push(s[..s.len() - 16].to_vec());
                 }
             }
             b = &b[size..];
         }
+        Ok(())
     }
 }
 
 const KEY_SPEC_PROCESS_KEYRING: i32 = -2;
 const KEYCTL_UNLINK: i32 = 9;
+const KEYCTL_PKEY_QUERY: i32 = 24;
 const KEYCTL_PKEY_VERIFY: i32 = 28;
+/// RSA PKCS#1 v1.5 with SHA-256, the only signature checked.
+const PKEY: &std::ffi::CStr = c"enc=pkcs1 hash=sha256";
 const KEYCTL_RESTRICT_KEYRING: i32 = 29;
 
 /// A keyring of psboot's own, gone with this; 0 when the kernel made none, which takes no key.
@@ -258,12 +307,32 @@ pub(crate) fn pkey_verify(key: i32, hash: &[u8; 32], sig: &[u8]) -> bool {
             libc::SYS_keyctl,
             KEYCTL_PKEY_VERIFY,
             &p as *const PkeyParams,
-            c"enc=pkcs1 hash=sha256".as_ptr(),
+            PKEY.as_ptr(),
             hash.as_ptr(),
             sig.as_ptr(),
         )
     };
     r == 0
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct PkeyQuery {
+    supported_ops: u32,
+    key_size: u32,
+    max_data_size: u16,
+    max_sig_size: u16,
+    max_enc_size: u16,
+    max_dec_size: u16,
+    spare: [u32; 10],
+}
+
+/// Whether `key` makes signatures of `len` bytes that [`pkey_verify`] checks: an RSA key of that size.
+pub(crate) fn checks(key: i32, len: usize) -> bool {
+    let mut q = PkeyQuery::default();
+    let q_at = &mut q as *mut PkeyQuery;
+    let r = unsafe { libc::syscall(libc::SYS_keyctl, KEYCTL_PKEY_QUERY, key, 0usize, PKEY.as_ptr(), q_at) };
+    r == 0 && usize::from(q.max_sig_size) == len
 }
 
 #[cfg(test)]
@@ -306,6 +375,12 @@ mod tests {
         let sign = |b: &[u8]| openssl(&dir, &["dgst", "-sha256", "-sign", "key.pem"], b);
         let data = b"070701 a plugin";
         let (plugin, raw) = (sign(&message(data)), sign(data));
+        let ec = ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"];
+        let ec =
+            [&ec[..], &["-subj", "/CN=psboot test", "-days", "1", "-keyout", "ec.pem", "-outform", "DER"]].concat();
+        openssl(&dir, &[&ec[..], &["-out", "ec.der"]].concat(), b"");
+        let ec_cert = fs::read(dir.join("ec.der")).unwrap();
+        let ec_plugin = openssl(&dir, &["dgst", "-sha256", "-sign", "ec.pem"], &message(data));
         fs::remove_dir_all(&dir).unwrap();
         if t.keys.is_empty() {
             eprintln!("skipped: the kernel's keyrings, as root");
@@ -314,7 +389,15 @@ mod tests {
         assert!(verify_by(data, &plugin, &t).is_ok());
         assert!(verify_by(b"070701 another", &plugin, &t).is_err());
         // Signed as a plain SHA-256 of the same bytes, as for any other use of the key.
-        assert!(verify_by(data, &raw, &t).is_err());
+        let why = |sig: &[u8], t: &Trust| verify_by(data, sig, t).unwrap_err().to_string();
+        assert_eq!(why(&raw, &t), "no trusted Secure Boot key signed it");
+        assert_eq!(why(&plugin[1..], &t), NOT_CHECKED);
+        assert_eq!(why(&ec_plugin, &t), NOT_CHECKED);
+        // Trusted by an ECDSA key, where the kernel takes one: it does not check it as RSA.
+        let ec = Trust::new(Lists { certs: vec![ec_cert], ..Default::default() }, Lists::default());
+        if !ec.keys.is_empty() {
+            assert_eq!(why(&ec_plugin, &ec), NOT_CHECKED);
+        }
     }
 
     #[test]
@@ -339,9 +422,32 @@ mod tests {
         };
         let mut l = Lists::default();
         let named = list(X509_HASH[0], &[&[&[3; 32][..], &[0; 16]].concat()]);
-        l.read(&[list(X509, &[b"cert"]), list(SHA256, &[&[1; 32], &[2; 32]]), named, vec![0; 5]].concat());
+        let (sha256, sha512) = (IMAGE_HASH[0].0, IMAGE_HASH[2].0);
+        let all = [list(X509, &[b"cert"]), list(sha256, &[&[1; 32], &[2; 32]]), named, list(sha512, &[&[4; 64]])];
+        l.read(&all.concat()).unwrap();
         assert_eq!(l.certs, [b"cert"]);
-        assert_eq!(l.hashes, [[1; 32], [2; 32]]);
+        assert_eq!(l.hashes, [vec![1; 32], vec![2; 32], vec![4; 64]]);
         assert_eq!(l.tbs, [[3; 32]]);
+        // What does not read to its end, past what reads.
+        let short = |cut: usize| [&all[0][..], &all[1][..all[1].len() - cut]].concat();
+        for b in [short(1), short(31), [&all[0][..], &[0; 5]].concat(), list(sha256, &[&[1; 31]])] {
+            assert!(Lists::default().read(&b).is_err());
+        }
+        let mut wraps = all[0].clone();
+        wraps[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(Lists::default().read(&wraps).is_err());
+        assert!(Lists::default().read(&[]).is_ok());
+    }
+
+    #[test]
+    fn images_by_any_hash() {
+        let parts: [&[u8]; 2] = [b"MZ", b"rest"];
+        let sha256: [u8; 32] = Sha256::digest(b"MZrest").into();
+        let by =
+            |h: Vec<u8>| Lists { hashes: vec![vec![9; 48], h], ..Default::default() }.revokes_image(&sha256, &parts);
+        assert!(by(sha256.to_vec()));
+        assert!(by(Sha384::digest(b"MZrest").to_vec()));
+        assert!(by(Sha512::digest(b"MZrest").to_vec()));
+        assert!(!by(Sha512::digest(b"MZ").to_vec()));
     }
 }
