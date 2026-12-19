@@ -486,7 +486,7 @@ pub fn entry(look: &Look) {
     if DRAWING.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         return;
     }
-    let theme = crate::theme::Theme::load();
+    let theme = crate::theme::Theme::icons_only();
     let Some(icon) = theme.entry_icon(look, 0xffffff).and_then(|b| Logo::picture(&b)) else { return };
     *ENTRY.lock().unwrap_or_else(|e| e.into_inner()) = Some(icon);
     FRESH.store(true, Ordering::Relaxed);
