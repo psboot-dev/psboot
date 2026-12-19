@@ -98,7 +98,7 @@ impl Node {
         1 + self.children.iter().map(Node::depth).max().unwrap_or(0)
     }
 
-    /// The node and its subtree with every run-time flag set or cleared.
+    /// The node and its subtree marked selected or not.
     pub fn flag_all(&mut self, selected: bool) {
         self.selected = selected;
         for c in &mut self.children {
