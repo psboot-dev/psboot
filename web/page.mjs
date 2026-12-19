@@ -1,7 +1,7 @@
 // The page: unkernel's display and console for psboot and what it boots.
 import { bundledBoot, checkSupport, domCodeToLinux, fetchRoutes, openDataDisk, openDistroDisk, openHttpDisk, resetDataDisk } from "unkernel";
 import { hex } from "./bytes.mjs";
-import { DISK_BYTES, pull, relabel } from "./container.mjs";
+import { DISK_BYTES, normalRef, pull, relabel } from "./container.mjs";
 import { boot, within } from "./host.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -192,12 +192,15 @@ $("forget").addEventListener("click", async () => {
   status("Pulled images forgotten.");
 });
 
-// The disks of the pulled images, pulling the one typed in first.
+// The disks of the pulled images, and the label of the one typed in, which is pulled first if it was not before.
+// Images are known by their full reference: alpine is docker.io/library/alpine:latest.
 async function images(kernel) {
   const template = bundledBoot(kernel).datadisk;
   const open = new Map();
-  const ref = $("image").value.trim();
-  if (ref && !finished().some((i) => i.ref === ref)) {
+  const typed = $("image").value.trim();
+  const ref = typed && normalRef(typed);
+  let chosen = ref && finished().find((i) => typeof i.ref === "string" && normalRef(i.ref) === ref)?.label;
+  if (ref && !chosen) {
     const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ref)));
     const label = `psb-${hex(sum.slice(0, 6))}`;
     const stage = new Uint8Array(await (await get("pull.cpio")).arrayBuffer());
@@ -210,7 +213,7 @@ async function images(kernel) {
       // Kept storage has more room in some browsers (Firefox), and is not evicted.
       await navigator.storage?.persist?.().catch(() => {});
       await pull({
-        kernel, stage, disk, ref, label, proxy: PROXY,
+        kernel, stage, disk, ref, label, title: typed, proxy: PROXY,
         setup: [...$("setup").querySelectorAll("input:checked")].map((i) => i.value),
         attach(v) {
           vm = v;
@@ -232,10 +235,11 @@ async function images(kernel) {
     const disk = await (navigator.locks ? navigator.locks.request(lock(label), pullNew) : pullNew());
     vm = null;
     save([...without(label), { ref, label }]);
-    $("image").value = "";
     open.set(label, disk);
+    chosen = label;
   }
-  return Promise.all(finished().map((i) => open.get(i.label) ?? openDataDisk({ name: i.label, template })));
+  const attached = await Promise.all(finished().map((i) => open.get(i.label) ?? openDataDisk({ name: i.label, template })));
+  return { attached, chosen };
 }
 
 $("form").addEventListener("submit", async (e) => {
@@ -247,22 +251,22 @@ $("form").addEventListener("submit", async (e) => {
   try {
     status("Loading the kernel…");
     const kernel = await WebAssembly.compileStreaming(get("unkernel/unkernel.wasm"));
-    const pulled = await images(kernel);
+    const { attached: pulled, chosen } = await images(kernel);
     status("Loading psboot…");
     const [stage1, d] = await Promise.all([
       get("stage1.cpio").then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)),
       disks(),
     ]);
-    if (!d.length && !pulled.length && !$("samples").checked) throw new Error("nothing to boot: pick the samples, disk images or a container image");
+    if (!d.length && !chosen && !$("samples").checked) throw new Error("nothing to boot: pick the samples, disk images or a container image");
     const end = await boot({
       kernel,
       stage1,
       disksFor,
-      // A pulled image's disk has no partition type to be found by: the newest is the default.
+      // A pulled image's disk has no partition type to be found by: the one typed in is the default.
       cmdline: [
         "psboot.menu=10",
         $("samples").checked && "psboot.url=http://psboot.web/entries.txt",
-        pulled.length && `psboot.root=LABEL=${finished().at(-1).label}`,
+        chosen && `psboot.root=LABEL=${chosen}`,
       ].filter(Boolean).join(" "),
       opts: {
         net,

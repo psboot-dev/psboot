@@ -38,6 +38,12 @@ export function parseRef(ref) {
   return { registry, repo: parts.join("/"), ref: digest ?? tag };
 }
 
+/** `ref` in full, `<registry>/<repository>:<tag>` or `@<digest>`: two ways to write one image give the same. */
+export function normalRef(ref) {
+  const r = parseRef(ref);
+  return `${r.registry}/${r.repo}${r.ref.includes(":") ? "@" : ":"}${r.ref}`;
+}
+
 /** The linux/arm64 image of `ref`: its digest and layers, and where its blobs are. */
 export async function manifest(proxy, ref) {
   const r = parseRef(ref);
