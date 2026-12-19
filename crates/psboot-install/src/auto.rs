@@ -1,5 +1,5 @@
 //! The install a loader's stage-1 runs with the settings it hands over: on the drive the settings' `target=` names,
-//! as the platform has it. Exit 2: no network, stage-1 reboots.
+//! as the platform has it. Exit [`EXIT_NO_NETWORK`]: no network, stage-1 reboots.
 use crate::config::config;
 use crate::net::{ADDR, address, network_renewed, write_private};
 use crate::platform::{names, platform};
@@ -42,9 +42,12 @@ const NO_TOKEN: &str = "<!doctype html><p>Open the address the TV shows, with it
 /// After a wrong token: guessing one takes long.
 const BAD_TOKEN_DELAY: Duration = Duration::from_secs(1);
 
+/// What `auto` exits with when there is no network: a loader's stage-1 reboots.
+pub const EXIT_NO_NETWORK: i32 = 2;
+
 pub fn offline(msg: &str) -> ! {
     log(msg);
-    exit(2)
+    exit(EXIT_NO_NETWORK)
 }
 
 pub fn run(root: &str) -> Res {

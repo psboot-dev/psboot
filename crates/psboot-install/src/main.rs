@@ -55,7 +55,7 @@ Options:
                        bundle an image whose kernel the machine does not run gets; native=, its symbols
   -h, --help           show this";
 
-/// sysexits.h's EX_USAGE. Not 2, which `auto` exits with when there is no network.
+/// sysexits.h's EX_USAGE. Not [`auto::EXIT_NO_NETWORK`].
 const EXIT_USAGE: i32 = 64;
 
 #[derive(Default)]
