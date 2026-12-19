@@ -50,8 +50,10 @@ install -m 0755 "$ROOT/bundle/initrd/initrd.sh" "$L/initrd.sh"
 install -m 0644 "$ROOT/bundle/initrd/psboot-kernel-initrd.service" "$A/etc/systemd/system/"
 ln -s ../psboot-kernel-initrd.service "$A/etc/systemd/system/sysinit.target.wants/"
 
-# Every file root's, as a package's are.
-(cd "$A" && find . -mindepth 1 | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet) | zstd -q -12 -T0 > "$W/bundle.img"
+# Every file root's, as a package's are, and of one time: the same files make the same archive, which an update then
+# leaves alone.
+find "$A" -exec touch -h -d @0 {} +
+(cd "$A" && find . -mindepth 1 | LC_ALL=C sort | cpio -o -H newc -R 0:0 --reproducible --quiet) | zstd -q -12 -T0 > "$W/bundle.img"
 install -m 0644 "$KERNEL" "$OUT/vmlinuz"
 install -m 0644 "$W/bundle.img" "$OUT/bundle.img"
 {
