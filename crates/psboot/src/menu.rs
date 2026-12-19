@@ -21,6 +21,8 @@ struct At {
     why: Option<String>,
     /// Why it cannot start: it is grey.
     off: Option<&'static str>,
+    /// An EFI program that is not Linux.
+    program: bool,
     look: ui::Look,
 }
 
@@ -199,7 +201,7 @@ fn listed<'a>(roots: impl Iterator<Item = &'a Root>) -> (Vec<ui::Item>, Vec<At>)
                 ..Default::default()
             });
             let (dev, name, id, title) = (r.dev.clone(), e.name.clone(), e.id.clone(), e.title.clone());
-            at.push(At { dev, name, id, title, why, off, look: e.look.clone() });
+            at.push(At { dev, name, id, title, why, off, program: e.program, look: e.look.clone() });
         }
     }
     (shown, at)
@@ -276,10 +278,10 @@ fn sure(a: &At) -> bool {
     a.why.as_ref().is_none_or(|why| ui::confirm(title(), &format!("Boot {}?", a.title), why))
 }
 
-/// Windows' and macOS' items (systemd-boot's ids): picking one writes the firmware's variables, a Mac's NVRAM, and
-/// restarts into that system.
+/// Windows' and macOS' items: picking one writes the firmware's variables, a Mac's NVRAM, and restarts into that
+/// system.
 fn restarts_into(id: &str) -> bool {
-    ["auto-windows", "auto-osx"].iter().any(|o| id.strip_prefix(o).is_some_and(|n| n.is_empty() || n.starts_with('-')))
+    matches!(kind(id, true), 'w' | 'a')
 }
 
 /// One of those picked: its icon to the restart, as an entry's to the kexec.
@@ -314,7 +316,7 @@ fn opened(p: &dyn Plugin, m: &Submenu, roots: &[Root], secs: Option<u64>) -> Pic
     log!("{}: {} entries", m.item.title, at.len());
     let late = RefCell::new(vec![]);
     let news = || came(&late);
-    let kinds = kinds(&shown, at.len());
+    let kinds = kinds(&shown, &at);
     let hot = |h, sel| typed_key(h, sel, &at, &kinds);
     match ui::choose(ui::Menu {
         title: &m.item.title,
@@ -382,7 +384,7 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
     };
     // A plugin's own menu that brings Advanced changes the menu too; one under Advanced already does not.
     let news = || came(&late) || (!advanced && plugins().iter().any(|p| p.submenu().is_some()));
-    let kinds = kinds(&shown, entries);
+    let kinds = kinds(&shown, &at);
     let hot = |h, sel| typed_key(h, sel, &at, &kinds);
     // As in systemd-boot, the one an entry's own key held for the hidden menu stands for boots; else the menu shows.
     if let Some(i) = held.and_then(|h| shortcut(h, default, &at, &kinds[..entries + more.len()])) {
@@ -690,16 +692,23 @@ fn shell_on(dev: &Path, console: Option<fn()>) -> bool {
     true
 }
 
-/// What `l`, `w`, `a` and `s` look for in a menu's items, the first `entries` of them its roots': those are
-/// Linux; a plugin's item is what its icon says.
-fn kinds(shown: &[ui::Item], entries: usize) -> Vec<char> {
-    let of = |i: &ui::Item| match i.look.ids.first().map(String::as_str) {
-        Some("windows") => 'w',
-        Some("macos") => 'a',
-        Some("efi-shell") => 's',
+/// What `l`, `w`, `a` or `s` looks for that an item is, by its id as systemd-boot names it: a root's entry is
+/// Linux unless it is an EFI program (`program`); a plugin's item counts as a program.
+fn kind(id: &str, program: bool) -> char {
+    let of = |o: &str| id.strip_prefix(o).is_some_and(|n| n.is_empty() || n.starts_with('-'));
+    match id {
+        _ if !program => 'l',
+        _ if of("auto-windows") => 'w',
+        _ if of("auto-osx") => 'a',
+        "auto-efi-shell" => 's',
         _ => ' ',
-    };
-    shown.iter().enumerate().map(|(n, i)| if n < entries { 'l' } else { of(i) }).collect()
+    }
+}
+
+/// The [`kind`] of each of a menu's items: its roots' entries `at`, then the plugins' items.
+fn kinds(shown: &[ui::Item], at: &[At]) -> Vec<char> {
+    let items = shown.iter().skip(at.len()).map(|i| kind(&i.id, true));
+    at.iter().map(|a| kind(&a.id, a.program)).chain(items).collect()
 }
 
 /// The item of `kinds` (the entries' and items', not Advanced) an entry's own key held for the hidden menu stands
@@ -784,6 +793,14 @@ mod tests {
     fn windows_and_macos_restart_into_them() {
         assert!(["auto-windows", "auto-windows-2", "auto-osx", "auto-osx-3"].into_iter().all(restarts_into));
         assert!(!["auto-windowsx", "auto-reboot", "auto-poweroff", "", "fedora.conf"].into_iter().any(restarts_into));
+    }
+
+    /// `l` passes an EFI program over; `w`, `a` and `s` go by the item's id, whatever its icon.
+    #[test]
+    fn kinds_by_id() {
+        let ids = [("fedora.conf", false), ("memtest.conf", true), ("auto-windows-2", true), ("auto-osx", true)];
+        let more = [("auto-efi-shell", true), ("auto-reboot", true), ("auto-windowsx", true), ("auto-windows", false)];
+        assert_eq!(ids.into_iter().chain(more).map(|(id, p)| kind(id, p)).collect::<String>(), "l was  l");
     }
 
     /// B and O find the power icon's items by their ids.
