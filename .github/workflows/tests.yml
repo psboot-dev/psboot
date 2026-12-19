@@ -42,6 +42,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Every manifest has the workspace's version
+        run: |
+          v=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          for f in plugins/Cargo.toml stub/Cargo.toml uefi/Cargo.toml uefi/pc/Cargo.toml winpe/Cargo.toml tests/driver/Cargo.toml; do
+            w=$(sed -n '/^version = /{s/^version = "\(.*\)"$/\1/p;q}' "$f")
+            [ "$w" = "$v" ] || { echo "::error::$f has version $w, Cargo.toml has $v"; exit 1; }
+          done
       - name: The crates, on files, loop devices and dm
         run: |
           sh .github/apt.sh install e2fsprogs fdisk gdisk dosfstools cryptsetup-bin lvm2 exfatprogs ntfs-3g xorriso squashfs-tools wimtools
@@ -450,12 +457,18 @@ jobs:
           PR: ${{ github.event.number }}
           # A pull request's run is of its merge, tagged with the commit pinned: its head.
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           echo "$TOKEN" | sudo podman login ghcr.io -u "$ACTOR" --password-stdin
           rm -f psboot/*.zip
           ls -l psboot
           tags="${COMMIT::12}"
-          [ "$GITHUB_REF_NAME" != main ] || tags+=" latest"
+          # latest only when main has nothing newer but docs/*.md, which starts no run: a run of an older commit
+          # that finishes last leaves it alone.
+          if [ "$GITHUB_REF_NAME" = main ] && [ "$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" \
+            --jq '[(.files // [])[].filename | select(test("^docs/.*[.]md$") | not)] | length')" = 0 ]; then
+            tags+=" latest"
+          fi
           [ "$GITHUB_EVENT_NAME" != pull_request ] || tags+=" pr-$PR"
           for tag in $tags; do
             image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot:$tag"
@@ -483,6 +496,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          # Only when main has nothing newer but docs/*.md, as in the push job.
+          if [ "$(gh api "repos/$GH_REPO/compare/$GITHUB_SHA...main" \
+            --jq '[(.files // [])[].filename | select(test("^docs/.*[.]md$") | not)] | length')" != 0 ]; then
+            echo "main is past ${GITHUB_SHA::7}: the nightly release stays"
+            exit 0
+          fi
           (cd psboot && sha256sum -- * > SHA256SUMS)
           ls -l psboot
           kver="$(sed -n 's/^# Linux\/x86_64 \(.*\) Kernel Configuration$/\1/p' psboot/psboot-x86_64.config)"
@@ -496,7 +515,9 @@ jobs:
             gh release view nightly --json assets --jq '.assets[].name' | while read -r a; do
               [ -e "psboot/$a" ] || gh release delete-asset nightly "$a" --yes
             done
-            gh release upload nightly psboot/* --clobber
+            # SHA256SUMS last: while the files are replaced, a file that does not match is newer than the sums.
+            find psboot -type f ! -name SHA256SUMS -exec gh release upload nightly --clobber {} +
+            gh release upload nightly psboot/SHA256SUMS --clobber
             gh release edit nightly --notes-file notes.md
           else
             gh release create nightly psboot/* --prerelease --target "$GITHUB_SHA" --title "psboot nightly" --notes-file notes.md
