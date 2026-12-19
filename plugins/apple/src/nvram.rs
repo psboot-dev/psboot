@@ -87,11 +87,16 @@ impl Bank {
         v
     }
 
-    /// One bank of the store; None for one that is empty or not one.
-    fn parse(b: &[u8]) -> Option<Bank> {
-        let header: [u8; STORE_HEADER] = b.get(..STORE_HEADER)?.try_into().ok()?;
-        if &header[..4] != SIGNATURE || header[14] != STORE_VERSION {
-            return None;
+    /// One bank of the store: None for one that is empty, Err for one with the signature that does not read.
+    fn parse(b: &[u8]) -> Result<Option<Bank>, ()> {
+        let Some(header) = b.get(..STORE_HEADER).and_then(|h| <[u8; STORE_HEADER]>::try_from(h).ok()) else {
+            return Ok(None);
+        };
+        if &header[..4] != SIGNATURE {
+            return Ok(None);
+        }
+        if header[14] != STORE_VERSION {
+            return Err(());
         }
         let size = (le32(&header, 4) as usize).min(b.len());
         let (mut at, mut vars, mut usable) = (STORE_HEADER, Vec::new(), size);
@@ -110,20 +115,22 @@ impl Bank {
             let k = at + VAR_HEADER;
             let value = b[k + name..k + name + data].to_vec();
             if crc32(&value) != le32(h, 32) {
-                return None;
+                return Err(());
             }
             let guid = h[16..32].try_into().unwrap();
             vars.push(Var { state: h[2], attrs: le32(h, 4), guid, key: b[k..k + name - 1].to_vec(), value });
             at = k + name + data;
         }
-        Some(Bank { header, on_flash: vars.len(), vars, usable })
+        Ok(Some(Bank { header, on_flash: vars.len(), vars, usable }))
     }
 }
 
-/// The store: its banks (None where one is empty or broken), the live one.
+/// The store: its banks (None where one is empty or broken), the live one, whether one is broken. With a broken
+/// bank the newest generation is not known, so nothing is written.
 pub struct Nvram {
     banks: Vec<Option<Bank>>,
     live: usize,
+    broken: bool,
 }
 
 /// Where the store is written: `erase(offset, len)` before a bank is written anew, `write(offset, bytes)`.
@@ -134,11 +141,13 @@ pub trait Flash {
 
 impl Nvram {
     pub fn parse(b: &[u8]) -> Option<Nvram> {
-        let banks: Vec<Option<Bank>> = b.chunks_exact(BANK).map(Bank::parse).collect();
+        let parsed: Vec<Result<Option<Bank>, ()>> = b.chunks_exact(BANK).map(Bank::parse).collect();
+        let broken = parsed.iter().any(Result::is_err);
+        let banks: Vec<Option<Bank>> = parsed.into_iter().map(|b| b.ok().flatten()).collect();
         let live = (0..banks.len())
             .filter(|&i| banks[i].is_some())
             .max_by_key(|&i| banks[i].as_ref().unwrap().generation())?;
-        Some(Nvram { banks, live })
+        Some(Nvram { banks, live, broken })
     }
 
     fn bank(&self) -> &Bank {
@@ -176,6 +185,9 @@ impl Nvram {
 
     /// Writes the live bank where it is, or the live variables to the next bank when they do not fit.
     pub fn apply(&mut self, f: &mut dyn Flash) -> Result<(), &'static str> {
+        if self.broken {
+            return Err("the NVRAM has a bank in a format psboot does not know");
+        }
         let b = self.bank();
         let full = "the NVRAM has no room for it";
         if b.used_by(&SYSTEM) > le32(&b.header, 16) as usize || b.used_by(&COMMON) > le32(&b.header, 20) as usize {
@@ -351,6 +363,35 @@ mod tests {
         nv.set(&SYSTEM, b"alt-boot-volume", b"x");
         assert!(nv.apply(&mut m).is_err());
         assert!(m.0 == flash && m.1 == 0);
+    }
+
+    /// A newer bank with the signature that does not read (a value that fails its CRC, a store version psboot does
+    /// not know): the older one still reads, and nothing is written, in place or by a move.
+    #[test]
+    fn broken_bank() {
+        let newer = |flash: &mut Vec<u8>| {
+            flash[BANK..BANK + STORE_HEADER].copy_from_slice(&header(4));
+            let mut b = vec![];
+            Var { state: ADDED, attrs: 0, guid: COMMON, key: b"k".to_vec(), value: b"w".to_vec() }.put(&mut b);
+            flash[BANK + STORE_HEADER..BANK + STORE_HEADER + b.len()].copy_from_slice(&b);
+        };
+        // The byte changed: the value's, the store version.
+        let (bad_crc, version_2) = ((BANK + STORE_HEADER + VAR_HEADER + 2, b'x'), (BANK + 14, 2));
+        let mut erased = vec![0xffu8; 2 * BANK];
+        erased[..STORE_HEADER].copy_from_slice(&header(3));
+        for (base, (at, byte)) in
+            [(full(), bad_crc), (full(), version_2), (erased.clone(), bad_crc), (erased, version_2)]
+        {
+            let mut flash = base;
+            newer(&mut flash);
+            flash[at] = byte;
+            let mut m = Mem(flash.clone(), 0, usize::MAX);
+            let mut nv = Nvram::parse(&m.0).unwrap();
+            assert_eq!(nv.live, 0);
+            nv.set(&SYSTEM, b"alt-boot-volume", b"x");
+            assert!(nv.apply(&mut m).is_err());
+            assert!(m.0 == flash && m.1 == 0);
+        }
     }
 
     #[test]
