@@ -52,15 +52,6 @@ pub unsafe fn device_path<'a>(bs: &BootServices, h: Handle) -> Option<&'a [u8]> 
     unsafe { crate::devpath::of(protocol::<DevicePathProtocol>(bs, h, &DevicePathProtocol::GUID)?) }
 }
 
-pub fn secure_boot(st: &SystemTable) -> bool {
-    flag(st, &b"SecureBoot\0".map(u16::from))
-}
-
-#[cfg(feature = "chain")]
-pub fn setup_mode(st: &SystemTable) -> bool {
-    flag(st, &b"SetupMode\0".map(u16::from))
-}
-
 /// Whether the firmware enforces Secure Boot: SecureBoot is 1, or there but does not read, and SetupMode is not 1.
 pub fn enforced(st: &SystemTable) -> bool {
     enforcing(byte(st, &b"SecureBoot\0".map(u16::from)), byte(st, &b"SetupMode\0".map(u16::from)))
@@ -72,11 +63,6 @@ fn enforcing(secure_boot: Result<u8, Status>, setup_mode: Result<u8, Status>) ->
         Err(s) => s != Status::NOT_FOUND,
     };
     on && setup_mode != Ok(1)
-}
-
-/// Whether the global variable `name` (with its NUL) is the byte 1.
-fn flag(st: &SystemTable, name: &[u16]) -> bool {
-    byte(st, name) == Ok(1)
 }
 
 /// The global variable `name` (with its NUL), one byte.
@@ -152,7 +138,8 @@ mod tests {
         assert!(enforcing(Ok(1), Ok(0)) && enforcing(Ok(1), Err(Status::NOT_FOUND)));
         assert!(!enforcing(Ok(1), Ok(1)), "setup mode");
         assert!(!enforcing(Ok(0), Ok(0)) && !enforcing(Err(Status::NOT_FOUND), Ok(0)));
-        // There but not read: on.
+        // There but not read: on, so a given command line does not replace .cmdline, a loader's initrd is left out
+        // and uboot-shim's hook is not called.
         assert!(enforcing(Err(Status::DEVICE_ERROR), Ok(0)) && enforcing(Err(Status::BUFFER_TOO_SMALL), Ok(0)));
     }
 
