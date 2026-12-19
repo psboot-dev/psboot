@@ -300,6 +300,9 @@ pub enum FromPlugin {
     Restart,
     /// Has another plugin open a file ([`Plugin::open`]); answered by Ok when one took it, else Error.
     Open(String),
+    /// Whether a typed boot ([`Boot`](FromPlugin::Boot) of what is not a menu entry) is allowed: Ok, or Error with
+    /// why not (Secure Boot).
+    MayBoot,
     /// The plugin panicked: psboot ends.
     Panic(String),
 }

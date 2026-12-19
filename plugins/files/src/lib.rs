@@ -268,6 +268,10 @@ fn folder(title: &str, d: &Disk, top: &str, dir: &str) {
             folder(title, d, top, p);
             continue;
         }
+        if let (Kind::Kernel | Kind::Uki | Kind::Entry, Err(e)) = (k, host::may_boot()) {
+            host::tell(&format!("Cannot boot {n}"), &e);
+            continue;
+        }
         let err = match k {
             Kind::Dir => None,
             Kind::Kernel => kernel(n, dev, top, p),

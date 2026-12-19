@@ -55,7 +55,7 @@ fn remember(r: &str) {
 
 impl host::Plugin for Bootc {
     fn items(&self, place: Place) -> Vec<Item> {
-        if place != Place::Network {
+        if place != Place::Network || host::may_boot().is_err() {
             return vec![];
         }
         let sub = "A container image from its registry, run in memory".into();
@@ -94,6 +94,10 @@ fn image(text: &str) -> Option<&str> {
 /// Asks how to log in, pulls `r`, asks SELinux's mode and boots it: false when it did not boot (said why) or Esc was
 /// pressed there.
 fn run(r: &str) -> bool {
+    if let Err(e) = host::may_boot() {
+        host::tell(&format!("Cannot boot {r}"), &e);
+        return false;
+    }
     let Some(login) = login::ask() else { return false };
     let e = boot(r, &login);
     clean();
