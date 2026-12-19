@@ -38,10 +38,18 @@ pub const TIME: &str = "time";
 pub const WIFI_SSID: &str = "wifi_ssid";
 pub const WIFI_PSK: &str = "wifi_psk";
 
+/// A line's key and value. Spaces around the key go, and `key = value` reads as `key=value`; after `key=` the value
+/// is as written (a Wi-Fi name may start with a space).
+fn split(line: &str) -> Option<(&str, &str)> {
+    let (k, v) = line.trim_end_matches('\r').split_once('=')?;
+    let spaced = k.ends_with([' ', '\t']);
+    Some((k.trim(), if spaced { v.trim_start_matches([' ', '\t']) } else { v }))
+}
+
 /// The first `key=`, unless it is empty.
 pub fn get<'a>(conf: &'a str, key: &str) -> Option<&'a str> {
-    let v = conf.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('='))?;
-    Some(v.trim_end_matches('\r')).filter(|v| !v.is_empty())
+    let v = conf.lines().filter_map(split).find_map(|(k, v)| (k == key).then_some(v))?;
+    Some(v).filter(|v| !v.is_empty())
 }
 
 /// `key=` with anything but 0.
@@ -84,7 +92,7 @@ pub fn drive(conf: &str) -> Result<Option<(&str, u64)>, String> {
 
 /// conf's lines but those of `keys`, each ended by a newline.
 pub fn without(conf: &str, keys: &[&str]) -> String {
-    let keep = |l: &&str| l.split_once('=').is_none_or(|(k, _)| !keys.contains(&k.trim()));
+    let keep = |l: &&str| split(l).is_none_or(|(k, _)| !keys.contains(&k));
     conf.lines().filter(keep).map(|l| format!("{l}\n")).collect()
 }
 
@@ -320,6 +328,11 @@ mod tests {
     fn written() {
         let c = "image=a\ntime=1\n# x\nwifi_ssid = n\nlabel=l\n";
         assert_eq!(without(c, &[TIME, WIFI_SSID]), "image=a\n# x\nlabel=l\n");
+        // What a save drops is what is read.
+        assert_eq!((get(c, WIFI_SSID), get(c, TIME), get(c, "# x")), (Some("n"), Some("1"), None));
+        let c = " wifi_ssid\t= Home \r\nwifi_psk= x \nimage =\n";
+        assert_eq!((get(c, WIFI_SSID), get(c, WIFI_PSK), get(c, IMAGE)), (Some("Home "), Some(" x "), None));
+        assert_eq!(without(c, &[WIFI_SSID, WIFI_PSK, IMAGE]), "");
         assert_eq!(check(LABEL, "ps5root-m2"), Ok(()));
         assert_eq!(
             check(LABEL, "ps5root-games"),
