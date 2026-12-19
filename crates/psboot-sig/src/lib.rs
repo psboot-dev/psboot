@@ -1,8 +1,13 @@
+//! What Secure Boot trusts, and the checks against it: plugin signatures here, PE files' Authenticode in [`pe`],
+//! SBAT in [`sbat`].
+//!
 //! Signed plugins: a `.psb` may end with an RSA (PKCS#1 v1.5, SHA-256) signature, made with a Secure Boot key
 //! (`psboot-build sign`), of the 49 bytes `"psboot plugin v1\0"` followed by the SHA-256 of the bytes before it, so
 //! that no signature the key made for anything else is one. Under lockdown psboot trusts the certificates in db and
-//! the MOK list, minus those in dbx and MokListX, which also revoke a plugin by its SHA-256. The kernel checks the
-//! signature: psboot puts the certificates in a keyring of its own, as the kernel's .platform one is not for userspace.
+//! the MOK list, minus those in dbx and MokListX, which also revoke a plugin by that SHA-256 of the bytes before the
+//! signature (not the whole file's). An unsigned plugin is not looked up: it brings only data and modules the
+//! kernel checks. The kernel checks the signature: psboot puts the certificates in a keyring of its own, as the
+//! kernel's .platform one is not for userspace.
 pub mod pe;
 pub mod sbat;
 

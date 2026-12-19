@@ -1,5 +1,4 @@
-//! Just enough JSON for what a payload hands over in memory and what psboot keeps: connection.json,
-//! `{"devices": [{"peer": .., "key": ..}], ..}`, and the like; and what plugins say.
+//! A small JSON reader (nesting at most 64 deep, numbers as f64) and a string quoter.
 #![no_std]
 extern crate alloc;
 use alloc::collections::BTreeMap;
