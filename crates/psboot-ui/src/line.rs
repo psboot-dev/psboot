@@ -458,21 +458,59 @@ impl History {
 /// As much of `text` as `width` columns hold, around the caret at char `at`, with < and > where it is cut; and
 /// the caret's column in it.
 pub fn window(text: &str, at: usize, width: usize) -> (String, usize) {
-    let cs: Vec<char> = text.chars().collect();
+    let cs: Vec<(char, usize)> = text.chars().map(|c| (c, cols(c))).collect();
+    let span = |cs: &[(char, usize)]| cs.iter().map(|&(_, n)| n).sum::<usize>();
+    let at = at.min(cs.len());
     // A column for the caret after the last char.
     let w = width.max(8) - 1;
-    if cs.len() <= w {
-        return (text.to_string(), at);
+    if span(&cs) <= w {
+        return (text.to_string(), span(&cs[..at]));
     }
-    let first = at.saturating_sub(w * 3 / 4).min(cs.len() - w);
-    let mut shown = cs[first..first + w].to_vec();
+    // The caret three quarters across, or the end at the right edge.
+    let first = (0..at).find(|&f| span(&cs[f..at]) <= w * 3 / 4).unwrap_or(at);
+    let first = first.min((0..cs.len()).find(|&f| span(&cs[f..]) <= w).unwrap_or(cs.len()));
+    let (mut shown, mut used) = (vec![], 0);
+    for &(c, n) in &cs[first..] {
+        if used + n > w {
+            break;
+        }
+        shown.push((c, n));
+        used += n;
+    }
+    if first + shown.len() < cs.len() {
+        while used >= w {
+            used -= shown.pop().map_or(w, |(_, n)| n);
+        }
+        shown.push(('>', 1));
+    }
     if first > 0 {
-        shown[0] = '<';
+        // A wide char cut is a space after the <, the columns after it where they were.
+        let (_, n) = shown.remove(0);
+        shown.splice(0..0, [('<', 1)].into_iter().chain((n > 1).then_some((' ', 1))));
     }
-    if first + w < cs.len() {
-        shown[w - 1] = '>';
-    }
-    (shown.into_iter().collect(), at - first)
+    (shown.into_iter().map(|(c, _)| c).collect(), span(&cs[first..at]))
+}
+
+/// The columns `c` takes on a terminal: two for East Asian wide and fullwidth characters, else one.
+pub fn cols(c: char) -> usize {
+    const WIDE: [(u32, u32); 14] = [
+        (0x1100, 0x115f),
+        (0x2e80, 0x303e),
+        (0x3041, 0x33ff),
+        (0x3400, 0x4dbf),
+        (0x4e00, 0x9fff),
+        (0xa000, 0xa4cf),
+        (0xac00, 0xd7a3),
+        (0xf900, 0xfaff),
+        (0xfe30, 0xfe4f),
+        (0xff00, 0xff60),
+        (0xffe0, 0xffe6),
+        (0x1f300, 0x1f64f),
+        (0x1f900, 0x1f9ff),
+        (0x20000, 0x3fffd),
+    ];
+    let c = c as u32;
+    if WIDE.iter().any(|&(a, b)| (a..=b).contains(&c)) { 2 } else { 1 }
 }
 
 #[cfg(test)]
@@ -802,6 +840,18 @@ mod tests {
             let (shown, col) = window(&s, at, 11);
             assert!(shown.chars().count() == 10 && col <= 10, "{at}");
             assert!(col == 10 || shown.chars().nth(col) == s.chars().nth(at) || col == 0, "{at}: {shown} {col}");
+        }
+        let wide = "가나다라마바사아자차카타파하";
+        assert_eq!(window(wide, 0, 11), ("가나다라>".into(), 0));
+        assert_eq!(window(wide, 14, 11), ("< 카타파하".into(), 10));
+        let mixed = "root=UUID=1 title=부팅 항목 quiet splash";
+        let width = |s: &str| s.chars().map(cols).sum::<usize>();
+        for at in 0..=mixed.chars().count() {
+            let (shown, col) = window(mixed, at, 11);
+            assert!(width(&shown) <= 10 && col <= 10, "{at}: {shown}");
+            let mut under = shown.chars().scan(0, |c, ch| Some((std::mem::replace(c, *c + cols(ch)), ch)));
+            let under = under.find(|&(c, _)| c == col).map(|(_, ch)| ch);
+            assert!(col == 10 || under == mixed.chars().nth(at) || matches!(under, Some('<' | '>')), "{at}: {shown}");
         }
     }
 }

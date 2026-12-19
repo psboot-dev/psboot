@@ -564,12 +564,7 @@ impl Out {
                 self.fresh(cur);
             }
             None => {
-                let (t, at) = typed.unwrap_or_default();
-                let caps = if self.caps { format!("   [{}]", look::CAPS) } else { String::new() };
-                let typed = caret(t, at, size(&self.tty).1.saturating_sub(4 + caps.len()));
-                let (title, label, note) = (safe(title), safe(label), safe(note));
-                let s =
-                    format!("\x1b[H\x1b[J\n  {title}\n\n  {label}\n\n  {typed}{caps}\n\n  {note}\n").replace('•', "*");
+                let s = text_prompt(size(&self.tty).1, title, label, typed.unwrap_or_default(), self.caps, note);
                 let _ = self.tty.write_all(s.as_bytes());
             }
         }
@@ -809,6 +804,27 @@ fn text_page(size: (usize, usize), title: &str, head: &str, text: &str, first: u
     (format!("\x1b[H\x1b[J\n  {}: {}\n\n{shown}", safe(title), safe(head)), first, per)
 }
 
+/// A prompt on a terminal `cols` wide: `label` and `note` each line indented and cut to the width, a passphrase's
+/// dots as stars, which every console font has.
+fn text_prompt(cols: usize, title: &str, label: &str, typed: (&str, usize), caps: bool, note: &str) -> String {
+    let caps = if caps { format!("   [{}]", look::CAPS) } else { String::new() };
+    let typed = caret(&typed.0.replace('•', "*"), typed.1, cols.saturating_sub(4 + caps.len()));
+    let w = text_width(cols);
+    let indented = |s: &str| -> String { safe(s).split('\n').map(|l| format!("  {}\n", fit(l, w))).collect() };
+    format!("\x1b[H\x1b[J\n  {}\n\n{}\n  {typed}{caps}\n\n{}", safe(title), indented(label), indented(note))
+}
+
+/// As much of `s` as `w` columns hold.
+fn fit(s: &str, w: usize) -> String {
+    let mut used = 0;
+    s.chars()
+        .take_while(|&c| {
+            used += line::cols(c);
+            used <= w
+        })
+        .collect()
+}
+
 /// `s` for a terminal, which would act on a control character (ESC above all): each is a `?`, but line breaks
 /// and tabs (a space).
 pub(crate) fn safe(s: &str) -> String {
@@ -828,8 +844,9 @@ fn byte(s: &str, at: usize) -> usize {
 
 /// A line being typed, for a terminal: as much as `width` columns hold, the char at the caret in reverse.
 fn caret(text: &str, at: usize, width: usize) -> String {
-    let (shown, at) = line::window(&safe(text), at, width);
-    let (before, after) = shown.split_at(byte(&shown, at));
+    let (shown, col) = line::window(&safe(text), at, width);
+    let at = shown.chars().scan(0, |c, ch| Some(std::mem::replace(c, *c + line::cols(ch)))).take_while(|&c| c < col);
+    let (before, after) = shown.split_at(byte(&shown, at.count()));
     let mut after = after.chars();
     format!("{before}\x1b[7m{}\x1b[0m{}", after.next().unwrap_or(' '), after.as_str())
 }
@@ -879,6 +896,30 @@ mod tests {
     fn terminal_text() {
         assert_eq!(safe("a\x1b[2Jb\tc\u{9b}d\n"), "a?[2Jb c?d\n");
         assert_eq!(caret("x\x1by", 1, 80), "x\x1b[7m?\x1b[0my");
+        assert_eq!(caret("가나x", 2, 80), "가나\x1b[7mx\x1b[0m");
+        assert_eq!(caret("가나다라마바사", 6, 12), "< 라마바\x1b[7m사\x1b[0m");
+    }
+
+    /// Only the passphrase's dots become stars; a note's lines are each indented and cut to the terminal.
+    #[test]
+    fn text_prompts() {
+        let s = text_prompt(
+            30,
+            "• Disk •",
+            "Passphrase for\nsda2",
+            ("•••", 3),
+            false,
+            &format!("• {}\nnext", "n".repeat(40)),
+        );
+        assert_eq!(
+            s,
+            format!(
+                "\x1b[H\x1b[J\n  • Disk •\n\n  Passphrase for\n  sda2\n\n  ***\x1b[7m \x1b[0m\n\n  • {}\n  next\n",
+                "n".repeat(24)
+            )
+        );
+        let s = text_prompt(30, "T", "", ("", 0), true, "한국어 노트가 아주 깁니다 정말로 깁니다");
+        assert!(s.ends_with("[Caps Lock]\n\n  한국어 노트가 아주 깁니다 \n"), "{s:?}");
     }
 
     /// A line wider than the terminal takes the rows under it, and the page counts them.
