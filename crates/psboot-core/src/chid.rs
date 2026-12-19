@@ -291,7 +291,7 @@ pub(crate) mod tests {
 
     #[test]
     fn chids_as_fwupd() {
-        // systemd's src/test/test-chid.c (main 1000e6f7, the same in v262): `fwupdtool hwids` of an MSI board.
+        // systemd's src/test/test-chid.c (v262): `fwupdtool hwids` of an MSI board.
         let msi = "Micro-Star International Co., Ltd.";
         let board = [
             msi,
@@ -321,7 +321,7 @@ pub(crate) mod tests {
         assert_eq!(fields([msi, "", "", "", "", ""], Some("ABC1234")).chids().len(), 12);
     }
 
-    /// systemd's src/boot/test-chid-match.c and src/boot/hwids/test/*.json (main 1000e6f7, the same in v262).
+    /// systemd's src/boot/test-chid-match.c and src/boot/hwids/test/*.json (v262).
     fn systemd_hwids() -> Vec<u8> {
         hwids(&[
             (DEVICETREE, "Device 1", "test,device-1", &["75caebc1-5b41-5d33-a262-154720304180"]),

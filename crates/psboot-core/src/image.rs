@@ -1,5 +1,5 @@
-//! Kernels kexec_file_load cannot take as they are: arm64's takes a plain
-//! Image, not Image.gz (Debian, Ubuntu) or an EFI zboot image (Fedora).
+//! Kernels kexec_file_load cannot take as they are: arm64's takes a plain Image, not Image.gz (Debian, Ubuntu) or an
+//! EFI zboot image (Fedora).
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};

@@ -38,9 +38,8 @@ pub fn find(spec: &str) -> Option<PathBuf> {
     boot_partition(&Sysfs, &dev, &roots_named, &|r| node(r).as_deref() == Some(dev.as_path())).or(Some(dev))
 }
 
-/// The XBOOTLDR or ESP on the disk of the root `dev` for it ([`for_root`]), the
-/// root= of each entry on a partition as `roots` reads them, `is` saying whether
-/// a root= names `dev`.
+/// The XBOOTLDR or ESP on the disk of the root `dev` for it ([`for_root`]), the root= of each entry on a partition as
+/// `roots` reads them, `is` saying whether a root= names `dev`.
 pub fn boot_partition(
     disks: &dyn Disks,
     dev: &Path,
@@ -51,9 +50,8 @@ pub fn boot_partition(
     disks.colocated(dev, &fits(true)).or_else(|| disks.colocated(dev, &fits(false)))
 }
 
-/// Whether entries whose root= are `roots` go with a root: Some(true) when one
-/// names it (`is`), Some(false) when none names any root, None when there are
-/// none or they name others.
+/// Whether entries whose root= are `roots` go with a root: Some(true) when one names it (`is`), Some(false) when none
+/// names any root, None when there are none or they name others.
 pub fn for_root(roots: &[Option<String>], is: &dyn Fn(&str) -> bool) -> Option<bool> {
     if roots.iter().flatten().any(|r| is(r)) {
         return Some(true);
@@ -94,10 +92,9 @@ pub fn by_type_unlisted() -> Option<PathBuf> {
     })
 }
 
-/// The root systemd-gpt-auto-generator would mount: the first root
-/// partition of this architecture on the disk `dev` is on. It goes by the
-/// loader's EFI variable naming that disk, which a kexec cannot pass, so
-/// entries from an ESP need it as root=.
+/// The root systemd-gpt-auto-generator would mount: the first root partition of this architecture on the disk `dev` is
+/// on. It goes by the loader's EFI variable naming that disk, which a kexec cannot pass, so entries from an ESP need it
+/// as root=.
 pub fn gpt_auto_root(dev: &Path) -> Option<String> {
     Sysfs.disks().into_iter().find_map(|(disk, sector)| {
         let table = gpt::table(&disk, sector);
@@ -108,8 +105,7 @@ pub fn gpt_auto_root(dev: &Path) -> Option<String> {
     })
 }
 
-/// A root= value's node: LABEL=, UUID=, PARTUUID=, /dev/disk/by-*,
-/// /dev/mapper/<name>, /dev/<vg>/<lv>.
+/// A root= value's node: LABEL=, UUID=, PARTUUID=, /dev/disk/by-*, /dev/mapper/<name>, /dev/<vg>/<lv>.
 pub fn node(spec: &str) -> Option<PathBuf> {
     let by =
         [("/dev/disk/by-label/", "LABEL="), ("/dev/disk/by-uuid/", "UUID="), ("/dev/disk/by-partuuid/", "PARTUUID=")];

@@ -1,7 +1,6 @@
-//! How an entry looks in the menu: .VolumeIcon.{png,svg,icns} on its file
-//! system, as macOS and rEFInd have it; else the theme's icon for one of its
-//! ids; else its os-release LOGO from the entry's hicolor icon theme or
-//! pixmaps; else none, and the menu draws a letter in its ANSI_COLOR.
+//! How an entry looks in the menu: .VolumeIcon.{png,svg,icns} on its file system, as macOS and rEFInd have it; else the
+//! theme's icon for one of its ids; else its os-release LOGO from the entry's hicolor icon theme or pixmaps; else none,
+//! and the menu draws a letter in its ANSI_COLOR.
 use crate::{MNT, rooted, uki::osrel};
 use std::path::Path;
 use std::sync::Arc;
@@ -29,8 +28,8 @@ impl Look {
 
 const MAX: u64 = 2 << 20;
 
-/// `tree` is the entry's tree (/mnt, or where a layout puts it); `uki` the
-/// os-release of its unified kernel image, when it has one.
+/// `tree` is the entry's tree (/mnt, or where a layout puts it); `uki` the os-release of its unified kernel image, when
+/// it has one.
 pub fn look(tree: &Path, uki: Option<&str>) -> Look {
     let rel = ["etc/os-release", "usr/lib/os-release"].iter().find_map(|f| read(tree, f));
     let rel = rel.map(|b| String::from_utf8_lossy(&b).into_owned()).or(uki.map(String::from));
@@ -82,7 +81,7 @@ fn logo(tree: &Path, name: &str) -> Option<Vec<u8>> {
     found
 }
 
-/// The folders of `dir`, a theme's icons of one size: apps first, then the others, as Bazzite's logo is in places.
+/// The folders of `dir`, a theme's icons of one size: apps first, then the others (a logo may be in places).
 fn contexts(tree: &Path, dir: &str) -> Vec<String> {
     let found = rooted::real(tree, dir).and_then(std::fs::read_dir).into_iter().flatten().flatten();
     let mut others: Vec<String> =
