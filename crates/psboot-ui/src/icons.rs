@@ -193,35 +193,13 @@ pub fn cover(b: &[u8], w: usize, h: usize) -> Option<Sprite> {
     Some(Sprite { w, h, px })
 }
 
-/// Scaled to fit a `size` square: averaged boxes down, then bilinear.
+/// Scaled to fit a `size` square, as [`resize`] scales.
 fn fit(s: &Sprite, size: usize) -> Sprite {
-    let size = size.max(1);
-    let k = (s.w.max(s.h) / size).max(1);
-    let small = if k == 1 { None } else { Some(shrink(s, k)) };
-    let s = small.as_ref().unwrap_or(s);
-    let f = size as f32 / s.w.max(s.h) as f32;
-    let (w, h) = (((s.w as f32 * f).round() as usize).max(1), ((s.h as f32 * f).round() as usize).max(1));
-    let at = |x: usize, y: usize| s.px[y.min(s.h - 1) * s.w + x.min(s.w - 1)];
-    let mut px = Vec::with_capacity(w * h);
-    for y in 0..h {
-        let sy = ((y as f32 + 0.5) / f - 0.5).max(0.0);
-        let (y0, ty) = (sy as usize, sy.fract());
-        for x in 0..w {
-            let sx = ((x as f32 + 0.5) / f - 0.5).max(0.0);
-            let (x0, tx) = (sx as usize, sx.fract());
-            let ch = |sh: u32| {
-                let c = |p: u32| ((p >> sh) & 0xff) as f32;
-                let top = c(at(x0, y0)) * (1.0 - tx) + c(at(x0 + 1, y0)) * tx;
-                let bot = c(at(x0, y0 + 1)) * (1.0 - tx) + c(at(x0 + 1, y0 + 1)) * tx;
-                ((top * (1.0 - ty) + bot * ty).round() as u32).min(255) << sh
-            };
-            px.push(ch(24) | ch(16) | ch(8) | ch(0));
-        }
-    }
-    Sprite { w, h, px }
+    let f = size.max(1) as f32 / s.w.max(s.h) as f32;
+    resize(s, ((s.w as f32 * f).round() as usize).max(1), ((s.h as f32 * f).round() as usize).max(1))
 }
 
-/// Scaled to `w`×`h`, at least 1×1, as [`fit`] scales: averaged boxes down, then bilinear.
+/// Scaled to `w`×`h`, at least 1×1: averaged boxes down, then bilinear.
 pub fn resize(s: &Sprite, w: usize, h: usize) -> Sprite {
     let (w, h) = (w.max(1), h.max(1));
     if s.w == 0 || s.h == 0 {
@@ -288,28 +266,6 @@ fn boxes(s: &Sprite, kx: usize, ky: usize) -> Sprite {
             }
             let n = (bx * by) as u64;
             px.push(sum.iter().enumerate().fold(0, |a, (i, v)| a | (((v + n / 2) / n) as u32) << (24 - 8 * i)));
-        }
-    }
-    Sprite { w, h, px }
-}
-
-/// Boxes of `k`×`k` averaged, or of what there is of a side shorter than `k`.
-fn shrink(s: &Sprite, k: usize) -> Sprite {
-    let (kx, ky) = (k.min(s.w), k.min(s.h));
-    let (w, h) = ((s.w / k).max(1), (s.h / k).max(1));
-    let mut px = Vec::with_capacity(w * h);
-    for y in 0..h {
-        for x in 0..w {
-            let mut sum = [0u32; 4];
-            for dy in 0..ky {
-                for &p in &s.px[(y * k + dy) * s.w + x * k..][..kx] {
-                    for (i, v) in sum.iter_mut().enumerate() {
-                        *v += (p >> (24 - 8 * i)) & 0xff;
-                    }
-                }
-            }
-            let n = (kx * ky) as u32;
-            px.push(sum.iter().enumerate().fold(0, |a, (i, v)| a | ((v + n / 2) / n) << (24 - 8 * i)));
         }
     }
     Sprite { w, h, px }

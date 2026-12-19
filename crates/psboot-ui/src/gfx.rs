@@ -104,11 +104,13 @@ impl Canvas {
 
     /// The pixels of `a`, for [`Canvas::restore`].
     pub fn grab(&self, a: Area) -> Vec<u32> {
+        debug_assert!(a.x + a.w <= self.w && a.y + a.h <= self.h, "{a:?}");
         (a.y..a.y + a.h).flat_map(|y| &self.px[y * self.w + a.x..][..a.w]).copied().collect()
     }
 
     /// Puts back the pixels of `a` that were drawn over.
     pub fn restore(&mut self, a: Area, px: &[u32]) {
+        debug_assert!(a.x + a.w <= self.w && a.y + a.h <= self.h, "{a:?}");
         for (y, row) in (a.y..).zip(px.chunks_exact(a.w.max(1))) {
             self.px[y * self.w + a.x..][..a.w].copy_from_slice(row);
         }
@@ -134,8 +136,9 @@ impl Canvas {
 
     fn boxed(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, line: Option<f32>, color: u32, alpha: f32) {
         let r = r.min(w / 2.0).min(h / 2.0);
-        for py in y.floor() as i64..(y + h).ceil() as i64 {
-            for px in x.floor() as i64..(x + w).ceil() as i64 {
+        let (ys, xs) = ((y.floor() as i64).max(0), (x.floor() as i64).max(0));
+        for py in ys..((y + h).ceil() as i64).min(self.h as i64) {
+            for px in xs..((x + w).ceil() as i64).min(self.w as i64) {
                 self.blend(px, py, color, cover(x, y, w, h, r, line, px, py) * alpha);
             }
         }
@@ -346,6 +349,16 @@ impl Default for Fonts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A box far larger than the canvas costs the canvas.
+    #[test]
+    fn huge_boxes() {
+        let mut c = Canvas::new(4, 3);
+        c.rounded(-1e7, -1e7, 2e7, 2e7, 2.0, 0xff0000, 1.0);
+        assert!(c.px.iter().all(|&p| p == 0xff0000));
+        c.rounded(1e7, 0.0, 1e7, 1e7, 2.0, 0xff, 1.0);
+        assert!(c.px.iter().all(|&p| p == 0xff0000));
+    }
 
     #[test]
     fn turned() {
