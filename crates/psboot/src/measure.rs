@@ -160,7 +160,16 @@ const INITRD: u32 = 9;
 /// `file`, or a copy of it in memory as `name` when it is on a device and a TPM measures it: a device read twice
 /// could give kexec one file and the TPM another.
 pub fn staged(file: &Path, name: &str) -> io::Result<PathBuf> {
-    match tpm::there() {
+    stage_if(tpm::there(), file, name)
+}
+
+/// [`staged`], and a copy too where Secure Boot checks `file`: what is checked is what boots.
+pub fn staged_checked(file: &Path, name: &str) -> io::Result<PathBuf> {
+    stage_if(tpm::there() || crate::policy().locked, file, name)
+}
+
+fn stage_if(copy: bool, file: &Path, name: &str) -> io::Result<PathBuf> {
+    match copy {
         true => stage(file, &Path::new(psboot_core::SCRATCH).join(name), in_memory),
         false => Ok(file.to_path_buf()),
     }
