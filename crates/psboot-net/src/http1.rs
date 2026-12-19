@@ -8,6 +8,8 @@ use psboot_url::{Head, is_header};
 pub(crate) const LINE: usize = 8192;
 pub(crate) const HEADERS: usize = 100;
 const REDIRECTS: usize = 3;
+/// The most interim (1xx) answers taken before the final one.
+const INTERIM: usize = 8;
 
 /// A connection to a server, read as `BufRead` reads.
 pub trait Conn {
@@ -28,8 +30,6 @@ pub trait Scheme {
     type Conn: Conn<Error = Self::Error>;
     const NAME: &str;
     const PORT: u16;
-    /// "HTTP/1.0", or "HTTP/1.1", which asks the server to close the connection after its answer.
-    const VERSION: &str;
     /// `url` as host, port and request target.
     fn parse(&self, url: &str) -> Result<(String, u16, String), Self::Error>;
     fn connect(&mut self, host: &str, port: u16) -> Result<Self::Conn, Self::Error>;
@@ -126,7 +126,7 @@ pub fn get<S: Scheme>(
         let mut c = scheme.connect(&host, port).map_err(Error::Scheme)?;
         let headers = headers.iter().filter(|_| (&host, port) == (&first, first_port));
         c.send(request::<S>(&host, port, &target, headers).as_bytes()).map_err(Error::Scheme)?;
-        let head = head(&mut c, &url)?;
+        let head = final_head(&mut c, &url)?;
         if let Some(to) = head.redirect(&url) {
             if !to.starts_with(&format!("{}://", S::NAME)) {
                 return Err(Error::Redirected(to));
@@ -145,8 +145,8 @@ pub fn get<S: Scheme>(
 fn request<'a, S: Scheme>(host: &str, port: u16, target: &str, headers: impl Iterator<Item = &'a String>) -> String {
     // RFC 9110, 7.2: the port too when it is not the scheme's.
     let authority = if port == S::PORT { host.to_string() } else { format!("{host}:{port}") };
-    let close = if S::VERSION == "HTTP/1.1" { "Connection: close\r\n" } else { "" };
-    let mut ask = format!("GET {target} {}\r\nHost: {authority}\r\nUser-Agent: psboot\r\n{close}", S::VERSION);
+    // 1.1 with the connection closed after the answer: the server says where the body ends, by a length or chunks.
+    let mut ask = format!("GET {target} HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: psboot\r\nConnection: close\r\n");
     for h in headers {
         ask += &format!("{h}\r\n");
     }
@@ -178,6 +178,17 @@ fn line<C: Conn>(c: &mut C) -> Result<String, Error<C::Error>> {
     String::from_utf8(l).map_err(|_| Error::NotUtf8)
 }
 
+/// The head of the final answer: interim (1xx) ones are passed over.
+fn final_head<C: Conn>(c: &mut C, url: &str) -> Result<Head, Error<C::Error>> {
+    for _ in 0..INTERIM {
+        let h = head(c, url)?;
+        if !(100..200).contains(&h.code) || h.code == 101 {
+            return Ok(h);
+        }
+    }
+    head(c, url)
+}
+
 /// The status line and headers, up to the empty line.
 fn head<C: Conn>(c: &mut C, url: &str) -> Result<Head, Error<C::Error>> {
     let mut head = Head::new(&line(c)?).map_err(Error::Head)?;
@@ -189,7 +200,11 @@ fn head<C: Conn>(c: &mut C, url: &str) -> Result<Head, Error<C::Error>> {
         if n == HEADERS {
             break;
         }
+        let length = head.length;
         head.header(&l).map_err(Error::Head)?;
+        if length.is_some_and(|l| head.length != Some(l)) {
+            return Err(Error::Head("two Content-Lengths"));
+        }
     }
     Err(Error::TooManyHeaders(url.into()))
 }
@@ -276,17 +291,16 @@ mod tests {
     }
 
     /// Servers that answer each connection with the next of `answers`; where it connected.
-    struct Fake<const V: u8> {
+    struct Fake {
         answers: Vec<&'static [u8]>,
         asked: Vec<String>,
     }
 
-    impl<const V: u8> Scheme for Fake<V> {
+    impl Scheme for Fake {
         type Error = String;
         type Conn = Answer;
         const NAME: &str = "x";
         const PORT: u16 = 1;
-        const VERSION: &str = if V == 0 { "HTTP/1.0" } else { "HTTP/1.1" };
         fn parse(&self, url: &str) -> Result<(String, u16, String), String> {
             let (host, port, rest) = split(url, "x", 1).map_err(|e| format!("{e:?}"))?;
             Ok((host, port, rest.into()))
@@ -298,7 +312,7 @@ mod tests {
     }
 
     fn fetch(answers: &[&'static [u8]], max: u64) -> Result<String, Error<String>> {
-        let mut f = Fake::<0> { answers: answers.to_vec(), asked: vec![] };
+        let mut f = Fake { answers: answers.to_vec(), asked: vec![] };
         let mut b = vec![];
         get(&mut f, "x://h/a", &[], max, &mut |d| {
             b.extend_from_slice(d);
@@ -320,16 +334,16 @@ mod tests {
     #[test]
     fn requests() {
         let h = ["A: b".to_string()];
-        let ask = request::<Fake<0>>("h", 1, "/a", h.iter());
-        assert_eq!(ask, "GET /a HTTP/1.0\r\nHost: h\r\nUser-Agent: psboot\r\nA: b\r\n\r\n");
-        let ask = request::<Fake<1>>("h", 2, "/", [].iter());
+        let ask = request::<Fake>("h", 1, "/a", h.iter());
+        assert_eq!(ask, "GET /a HTTP/1.1\r\nHost: h\r\nUser-Agent: psboot\r\nConnection: close\r\nA: b\r\n\r\n");
+        let ask = request::<Fake>("h", 2, "/", [].iter());
         assert_eq!(ask, "GET / HTTP/1.1\r\nHost: h:2\r\nUser-Agent: psboot\r\nConnection: close\r\n\r\n");
     }
 
     #[test]
     fn redirects() {
         let moved: &[u8] = b"HTTP/1.0 302 Found\r\nLocation: x://o:2/b\r\n\r\n";
-        let mut f = Fake::<0> { answers: vec![moved, b"HTTP/1.0 200 OK\r\n\r\nok"], asked: vec![] };
+        let mut f = Fake { answers: vec![moved, b"HTTP/1.0 200 OK\r\n\r\nok"], asked: vec![] };
         assert_eq!(get(&mut f, "x://h/a", &[], 9, &mut |_| Ok(())), Ok(2));
         assert_eq!(f.asked, ["h:1", "o:2"]);
         assert_eq!(fetch(&[moved; 4], 9), Err(Error::TooManyRedirects("x://o:2/b".into())));
@@ -344,6 +358,18 @@ mod tests {
         assert_eq!(fetch(&[b"HTTP/1.0 200 OK\r\n\r\n0123456789"], 9), Err(Error::TooBig));
         let chunks: &[u8] = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\nzz\r\n";
         assert_eq!(fetch(&[chunks], 9), Err(Error::Chunk("zz".into())));
+    }
+
+    #[test]
+    fn interim_answers_and_lengths() {
+        let early: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        assert_eq!(fetch(&[early], 9), Ok("ok".into()));
+        let endless: &[u8] = b"HTTP/1.1 100 A\r\n\r\nHTTP/1.1 100 A\r\n\r\nHTTP/1.1 100 A\r\n\r\nHTTP/1.1 100 A\r\n\r\nHTTP/1.1 100 A\r\n\r\nHTTP/1.1 100 A\r\n\r\nHTTP/1.1 100 A\r\n\r\nHTTP/1.1 100 A\r\n\r\nHTTP/1.1 100 A\r\n\r\nHTTP/1.1 200 OK\r\n\r\nok";
+        assert_eq!(fetch(&[endless], 9), Err(Error::Status { code: 100, authenticate: None }));
+        let two: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 4\r\n\r\nokok";
+        assert!(matches!(fetch(&[two], 9), Err(Error::Head(_))));
+        let same: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok";
+        assert_eq!(fetch(&[same], 9), Ok("ok".into()));
     }
 
     /// Where psboot's http:// and the https plugin did not do the same: the one they share now.
