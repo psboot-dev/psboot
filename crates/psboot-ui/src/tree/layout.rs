@@ -436,29 +436,9 @@ impl Attach {
     }
 }
 
-/// `adjust_layout(node, 0)` and placement of each child.
-fn place_children(node: &mut Node, env: &Env, depth: usize) {
-    if node.laid.kind.is_none() || depth > DEPTH_MAX {
-        for c in &mut node.children {
-            c.laid.visible = false;
-        }
-        return;
-    }
-    if is_grid(&env.sheet, node) {
-        return place_grid(node, env, depth);
-    }
+/// `init_size(child, 0)` for each child: its size against the inner area `iw` by `ih`, then its attachments.
+fn init_sizes(env: &Env, node: &mut Node, iw: i32, ih: i32) -> Vec<(Attach, Attach)> {
     let s = &env.sheet;
-    let inner = node.laid.inner;
-    let clip = node.laid.clip.intersect(inner);
-    let shown = node.laid.visible;
-    let (iw, ih) = (inner.w, inner.h);
-    let dir = Direction::of(s, node);
-    let horiz = dir.horizontal();
-    let (inner_main, inner_cross) = if horiz { (iw, ih) } else { (ih, iw) };
-    let space = get_size(env, node, "space", if horiz { iw } else { ih }, Axis::H).unwrap_or(0);
-    let scroll = node.scroll;
-
-    // init_size(child, 0): sizes against this node's inner area, then the attachments.
     let mut at: Vec<(Attach, Attach)> = Vec::with_capacity(node.children.len());
     for c in &mut node.children {
         if c.laid.kind.is_none() {
@@ -488,6 +468,44 @@ fn place_children(node: &mut Node, env: &Env, depth: usize) {
         }
         at.push((ax, ay));
     }
+    at
+}
+
+/// How a native container aligns its whole flow along it: by its `justify`, else its `halign` along a row or
+/// `valign` along a column.
+fn justify(s: &Sheet, node: &Node, horiz: bool) -> Align {
+    let words = if horiz { ["left", "center", "right"] } else { ["top", "center", "bottom"] };
+    let own = if horiz { "halign" } else { "valign" };
+    let word = match s.get(node, "justify").or_else(|| s.get(node, own)) {
+        Some("start") => Some(words[0]),
+        Some("end") => Some(words[2]),
+        w => w,
+    };
+    Align::read(word, words)
+}
+
+/// `adjust_layout(node, 0)` and placement of each child.
+fn place_children(node: &mut Node, env: &Env, depth: usize) {
+    if node.laid.kind.is_none() || depth > DEPTH_MAX {
+        for c in &mut node.children {
+            c.laid.visible = false;
+        }
+        return;
+    }
+    if is_grid(&env.sheet, node) {
+        return place_grid(node, env, depth);
+    }
+    let s = &env.sheet;
+    let inner = node.laid.inner;
+    let clip = node.laid.clip.intersect(inner);
+    let shown = node.laid.visible;
+    let (iw, ih) = (inner.w, inner.h);
+    let dir = Direction::of(s, node);
+    let horiz = dir.horizontal();
+    let (inner_main, inner_cross) = if horiz { (iw, ih) } else { (ih, iw) };
+    let space = get_size(env, node, "space", if horiz { iw } else { ih }, Axis::H).unwrap_or(0);
+    let scroll = node.scroll;
+    let at = init_sizes(env, node, iw, ih);
     let main_of = |c: &Node| if horiz { c.laid.w } else { c.laid.h };
     // As BURG: a child flows when it has a size and no attachment; one attached on one axis only is aligned on the
     // other axis alone.
@@ -513,19 +531,10 @@ fn place_children(node: &mut Node, env: &Env, depth: usize) {
         (true, true) => inner_main,
         (true, false) => content,
     };
-    // A native container places the whole flow in its spare room by its own `justify`, else its `halign` along
-    // a row or `valign` along a column.
+    // A native container places the whole flow in its spare room.
     if s.dialect == Dialect::Native && count == 0 && extra > 0 {
-        let words = if horiz { ["left", "center", "right"] } else { ["top", "center", "bottom"] };
-        let own = if horiz { "halign" } else { "valign" };
-        let word = s.get(node, "justify").or_else(|| s.get(node, own));
-        let word = match word {
-            Some("start") => Some(words[0]),
-            Some("end") => Some(words[2]),
-            w => w,
-        };
         let mut len = content;
-        Align::read(word, words).apply(&mut cursor, &mut len, inner_main);
+        justify(s, node, horiz).apply(&mut cursor, &mut len, inner_main);
     }
     // As BURG: every extending child gets the same share of the spare space, whatever its `extend` value.
     extra = extra.max(0);

@@ -154,26 +154,20 @@ impl<'a> Sheet<'a> {
     /// `key` for the node's states: in a native tree `key@<state>` for the first of its states, by precedence,
     /// that is set ([`super::state`]), else the `normal:selected` half of `key`, which is all BURG has.
     pub fn get_state<'b>(&'b self, node: &'b Node, key: &str) -> Option<&'b str> {
-        if self.dialect == Dialect::Native {
-            for s in super::state::held(node) {
-                if let Some(v) = self.get(node, &format!("{key}@{s}")) {
-                    return Some(v);
-                }
-            }
-        }
-        self.get(node, key).map(|v| pick(v, node.selected))
+        self.state_value(node, key).or_else(|| self.get(node, key).map(|v| pick(v, node.selected)))
     }
 
     /// `key` as [`Sheet::get_state`] finds it, but whole: a `key@state` value, else `key` with both its halves.
     pub fn get_held<'b>(&'b self, node: &'b Node, key: &str) -> Option<&'b str> {
-        if self.dialect == Dialect::Native {
-            for s in super::state::held(node) {
-                if let Some(v) = self.get(node, &format!("{key}@{s}")) {
-                    return Some(v);
-                }
-            }
+        self.state_value(node, key).or_else(|| self.get(node, key))
+    }
+
+    /// In a native tree, `key@<state>` for the first of the node's states that has one.
+    fn state_value<'b>(&'b self, node: &'b Node, key: &str) -> Option<&'b str> {
+        if self.dialect != Dialect::Native {
+            return None;
         }
-        self.get(node, key)
+        super::state::held(node).find_map(|s| self.get(node, &format!("{key}@{s}")))
     }
 }
 
