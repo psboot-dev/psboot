@@ -3,18 +3,18 @@
 //! the catalog's runtime stored by their digests for an install without the network. A catalog is read for one
 //! platform's list (psboot_images::catalog::list), which every function here is given.
 use crate::blob::BlobReader;
-use crate::{CANCEL, Reference, log, registry, tick};
-use psboot_images::catalog::{self, List, Offer};
+use crate::registry::{self, BODY_MAX, MANIFEST_MAX};
+use crate::{CANCEL, Reference, log, tick};
+use psboot_images::catalog::{self, Catalog, List, Offer};
 use psboot_images::oci::{self, Check, Image, Manifest, Platform};
 use psboot_images::store::{self as layout, CATALOG, DIR, FileSystem, INDEX_JSON, LAYOUT_VERSION, OCI_LAYOUT, Plan};
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-/// The most a manifest may have.
-const MANIFEST_MAX: u64 = 4 << 20;
 const CHUNK: usize = 1 << 20;
 const REPORT: Duration = Duration::from_secs(30);
 
@@ -108,14 +108,13 @@ fn runtime_dir(name: &str) -> bool {
         .is_some_and(|h| h.len() == 12 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
-/// The runtime layouts [`store`] made that no layout's catalog names as its runtime any more. None go while a
-/// catalog cannot be read: it may name one.
-pub fn unused_runtimes<'a>(layouts: &'a [Held], platform: &str) -> Result<Vec<&'a str>, String> {
+/// The runtime layouts [`store`] made that no list of any layout's catalog names as its runtime any more, whatever
+/// the platform. None go while a catalog cannot be read: it may name one.
+pub fn unused_runtimes<'a>(layouts: &'a [Held], _platform: &str) -> Result<Vec<&'a str>, String> {
     let mut named = vec![];
-    for l in layouts {
-        if let Some(list) = l.list(platform)? {
-            named.extend(list.runtime_digest().map(String::from));
-        }
+    for (l, c) in layouts.iter().filter_map(|l| Some((l, l.catalog.as_deref()?))) {
+        let c = Catalog::parse(c).map_err(|e| format!("{DIR}/{}/{CATALOG}: {e}", l.name))?;
+        named.extend(c.platforms.values().filter_map(|list| list.runtime_digest().map(String::from)));
     }
     let unused = |l: &&Held| {
         runtime_dir(&l.name)
@@ -164,13 +163,29 @@ pub fn layouts(images: &Path) -> Vec<Held> {
         .flatten()
         .filter_map(|e| {
             let d = e.path();
-            layout::layout(&fs::read_to_string(d.join(OCI_LAYOUT)).ok()?).ok()?;
-            let index = fs::read_to_string(d.join(INDEX_JSON)).ok()?;
-            Some(Held { name: e.file_name().into_string().ok()?, index, catalog: fs::read(d.join(CATALOG)).ok() })
+            layout::layout(&small_text(&d.join(OCI_LAYOUT)).ok()?).ok()?;
+            let index = small_text(&d.join(INDEX_JSON)).ok()?;
+            let catalog = small(&d.join(CATALOG), BODY_MAX).ok();
+            Some(Held { name: e.file_name().into_string().ok()?, index, catalog })
         })
         .collect();
     v.sort_by(|a, b| a.name.cmp(&b.name));
     v
+}
+
+/// A file of the store, refused over `limit` bytes: anyone can prepare the drive.
+fn small(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let mut b = vec![];
+    File::open(path)?.take(limit + 1).read_to_end(&mut b)?;
+    match b.len() as u64 > limit {
+        true => Err(io::Error::other(format!("more than {} MiB", limit >> 20))),
+        false => Ok(b),
+    }
+}
+
+/// An oci-layout or index.json: text of at most MANIFEST_MAX bytes.
+fn small_text(path: &Path) -> io::Result<String> {
+    String::from_utf8(small(path, MANIFEST_MAX)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 /// The blob `digest` in the layout `dir`, a manifest or an index: read and checked against its digest.
@@ -215,11 +230,10 @@ fn read_manifest(dir: &Path, digest: &str, p: &Platform) -> Result<(Vec<u8>, Pla
     Ok((b, plan))
 }
 
-fn parsed(manifest: &[u8]) -> Image {
+fn parsed(dir: &Path, manifest: &[u8]) -> Result<Image, String> {
     match Manifest::parse(core::str::from_utf8(manifest).unwrap_or_default()) {
-        Some(Manifest::Image(i)) => i,
-        // Plan::new took it as an image manifest.
-        _ => unreachable!(),
+        Some(Manifest::Image(i)) => Ok(i),
+        _ => Err(format!("{}: the manifest is not an image's", dir.display())),
     }
 }
 
@@ -256,7 +270,7 @@ pub fn check(dir: &Path, digest: &str) -> Result<Image, String> {
 
 fn check_for(dir: &Path, digest: &str, p: &Platform) -> Result<Image, String> {
     let at = |f: &str| dir.join(f);
-    let text = |f: &str| fs::read_to_string(at(f)).map_err(|e| format!("{}: {e}", at(f).display()));
+    let text = |f: &str| small_text(&at(f)).map_err(|e| format!("{}: {e}", at(f).display()));
     layout::layout(&text(OCI_LAYOUT)?).map_err(|e| format!("{}: {e}", at(OCI_LAYOUT).display()))?;
     if !layout::holds(&text(INDEX_JSON)?, digest).map_err(|e| format!("{}: {e}", at(INDEX_JSON).display()))? {
         return Err(format!("{}: no {digest}", at(INDEX_JSON).display()));
@@ -271,7 +285,7 @@ fn check_for(dir: &Path, digest: &str, p: &Platform) -> Result<Image, String> {
         let check = Check::new(&b.digest, Some(b.size))?;
         copy_checked(&name, &mut f, &mut io::sink(), check, b.size).map_err(|e| format!("{name}: {e}"))?;
     }
-    Ok(parsed(&manifest))
+    parsed(dir, &manifest)
 }
 
 /// The first layer's file of a layout [`check`] passed.
@@ -291,13 +305,52 @@ struct Fetched {
     index: Option<Vec<u8>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum What {
+    Image,
+    Runtime,
+}
+
+impl fmt::Display for What {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            What::Image => "image",
+            What::Runtime => "runtime",
+        })
+    }
+}
+
+impl What {
+    /// What the registry sends for `digest`. An image's index is refused (Plan::new): the method reads its layout,
+    /// which must hold one manifest. A runtime's is followed to the manifest for `p`, which goes beside it and those
+    /// a layout of it has already.
+    fn fetch(self, image: &str, digest: &str, p: &Platform) -> Result<Fetched, String> {
+        match self {
+            What::Image => Ok(Fetched { manifest: registry::manifest_bytes(image, digest)?, index: None }),
+            What::Runtime => {
+                let (index, manifest) = registry::manifest_through(image, digest, p)?;
+                Ok(Fetched { manifest, index })
+            }
+        }
+    }
+}
+
 /// What goes into the store: an image by its digest, in a directory of its own, with the catalog for an image.
 struct Wanted<'a> {
-    what: &'static str,
+    what: What,
     image: String,
     digest: String,
     dir: String,
     catalog: Option<&'a [u8]>,
+}
+
+/// A [`Wanted`] as it is written: what the registry sent, its plan, and the blobs (by their place in the plan) that
+/// an earlier copy gives, from where.
+struct Job<'a> {
+    w: Wanted<'a>,
+    got: Fetched,
+    plan: Plan,
+    moves: Vec<(usize, PathBuf)>,
 }
 
 /// `bytes` to `path` by way of a file beside it, synced.
@@ -334,66 +387,79 @@ fn download(image: &str, digest: &str, size: u64, path: &Path, (done, total): (&
     Ok(())
 }
 
-/// A blob file of an earlier copy in `from`, of the right size: moved into the new layout rather than downloaded.
-fn earlier_file(from: &[PathBuf], b: &layout::Blob) -> Option<PathBuf> {
-    from.iter().map(|d| d.join(&b.path)).find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == b.size))
+/// Whether the manifest's blob, or the index's it is reached through: written from memory, not downloaded.
+fn in_memory(plan: &Plan, digest: &str) -> bool {
+    digest == plan.digest || plan.index.as_deref() == Some(digest)
 }
 
-/// The layout `dir` of `plan`: the blobs, the manifest (and the index it is reached through) last of them, then the
-/// catalog, oci-layout and index.json, so that one cut short holds nothing. A blob in an earlier copy in `from` is
-/// moved here first, then checked as one found here. The downloads' progress as part of `done` of `total` bytes.
-fn write_layout(
-    w: &Wanted,
-    dir: &Path,
-    plan: &Plan,
-    got: &Fetched,
-    from: &[PathBuf],
-    (done, total): (&mut u64, u64),
-) -> Result<(), String> {
-    let in_memory = |d: &str| d == plan.digest || plan.index.as_deref() == Some(d);
+/// The blobs of `plan` that the layout `dir` lacks and an earlier copy in `from` has, checked there: by their place
+/// in the plan, with the file they are moved from.
+fn moves(dir: &Path, plan: &Plan, from: &[PathBuf]) -> Vec<(usize, PathBuf)> {
+    let mut v = vec![];
+    for (i, b) in plan.blobs.iter().enumerate().filter(|(_, b)| !in_memory(plan, &b.digest)) {
+        if dir.join(&b.path).exists() {
+            continue;
+        }
+        let file = from.iter().map(|d| d.join(&b.path)).find(|p| fs::metadata(p).is_ok_and(|m| m.is_file()));
+        if let Some(src) = file.filter(|p| there(p, &b.digest, b.size)) {
+            v.push((i, src));
+        }
+    }
+    v
+}
+
+/// The blobs of a job's layout `dir` that are neither there already nor given by an earlier copy, downloaded. The
+/// progress as part of `done` of `total` bytes.
+fn fill(j: &Job, dir: &Path, (done, total): (&mut u64, u64)) -> Result<(), String> {
     let blobs = dir.join("blobs/sha256");
     fs::create_dir_all(&blobs).map_err(|e| format!("{}: {e}", blobs.display()))?;
+    for (i, b) in j.plan.blobs.iter().enumerate() {
+        if in_memory(&j.plan, &b.digest) || j.moves.iter().any(|(m, _)| *m == i) {
+            continue;
+        }
+        let path = dir.join(&b.path);
+        if there(&path, &b.digest, b.size) {
+            log(&format!("{}: there already", b.digest));
+        } else {
+            log(&format!("{}: {} MiB", b.digest, b.size.div_ceil(1 << 20)));
+            download(&j.w.image, &b.digest, b.size, &path, (&mut *done, total))?;
+        }
+    }
+    Ok(())
+}
+
+/// A job's layout `dir`, [`fill`]ed, made whole: the blobs of earlier copies moved in, the manifest (and the index
+/// it is reached through), then the catalog, oci-layout and index.json, so that one cut short holds nothing.
+fn finish(j: &Job, dir: &Path) -> Result<(), String> {
     let index = dir.join(INDEX_JSON);
     match fs::remove_file(&index) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("{}: {e}", index.display())),
         _ => {}
     }
-    let (mut moved, mut bytes) = (vec![], 0);
-    for b in plan.blobs.iter().filter(|b| !in_memory(&b.digest)) {
+    let mut bytes = 0;
+    for (i, src) in &j.moves {
+        let b = &j.plan.blobs[*i];
         let path = dir.join(&b.path);
-        if path.exists() {
-            continue;
-        }
-        if let Some(src) = earlier_file(from, b) {
-            fs::rename(&src, &path).map_err(|e| format!("{} to {}: {e}", src.display(), path.display()))?;
-            moved.push(b.digest.as_str());
-            bytes += b.size;
-        }
+        fs::rename(src, &path).map_err(|e| format!("{} to {}: {e}", src.display(), path.display()))?;
+        bytes += b.size;
     }
-    if !moved.is_empty() {
-        let files = if moved.len() == 1 { "1 file".into() } else { format!("{} files", moved.len()) };
+    if !j.moves.is_empty() {
+        let files = if j.moves.len() == 1 { "1 file".into() } else { format!("{} files", j.moves.len()) };
         log(&format!("{files} ({} MiB) moved from the earlier copy, not downloaded again", bytes >> 20));
     }
-    for b in &plan.blobs {
+    for b in &j.plan.blobs {
         let path = dir.join(&b.path);
-        if b.digest == plan.digest {
-            write_file(&path, &got.manifest)?;
-        } else if let (Some(i), true) = (&got.index, plan.index.as_deref() == Some(b.digest.as_str())) {
+        if b.digest == j.plan.digest {
+            write_file(&path, &j.got.manifest)?;
+        } else if let (Some(i), true) = (&j.got.index, j.plan.index.as_deref() == Some(b.digest.as_str())) {
             write_file(&path, i)?;
-        } else if there(&path, &b.digest, b.size) {
-            if !moved.contains(&b.digest.as_str()) {
-                log(&format!("{}: there already", b.digest));
-            }
-        } else {
-            log(&format!("{}: {} MiB", b.digest, b.size.div_ceil(1 << 20)));
-            download(&w.image, &b.digest, b.size, &path, (&mut *done, total))?;
         }
     }
-    if let Some(c) = w.catalog {
+    if let Some(c) = j.w.catalog {
         write_file(&dir.join(CATALOG), c)?;
     }
     write_file(&dir.join(OCI_LAYOUT), LAYOUT_VERSION.as_bytes())?;
-    write_file(&index, plan.index_json.as_bytes())
+    write_file(&index, j.plan.index_json.as_bytes())
 }
 
 /// A layout taken out of the store: index.json first, so that one cut short holds nothing.
@@ -413,9 +479,9 @@ pub fn offer(list: &List, image: &str) -> Option<Offer> {
 /// `image` (a reference, an alias of one or a name the catalog's list for `platform` has) by the digest `catalog` gives it,
 /// with `catalog` beside it, and the runtime the list names by its digest, into the store at `top`, a file system
 /// `fs` with `free` bytes free. A layout that holds the image as that catalog's already is left as it is (one
-/// without a catalog gets it); earlier copies of the image give their files, then go, with all that is in their
-/// directories (their live files); so do the runtimes no stored image's catalog names any more. Returns the
-/// image's layout.
+/// without a catalog gets it); earlier copies of the image give their files once all else is downloaded, then go,
+/// with all that is in their directories (their live files); so do the runtimes no stored image's catalog names any
+/// more. Returns the image's layout.
 pub fn store(
     top: &Path,
     platform: &str,
@@ -458,7 +524,7 @@ fn store_for(
             layout = Some(images.join(dir));
         }
         None => todo.push(Wanted {
-            what: "image",
+            what: What::Image,
             dir: format!("{}-{}", layout::layout_name(&o.name, &o.tag), &digest[7..19]),
             image: o.image.clone(),
             digest: digest.clone(),
@@ -468,82 +534,102 @@ fn store_for(
     match have.iter().find(|l| l.holds_for(runtime_digest, p)) {
         Some(l) => log(&format!("runtime {runtime}: in {DIR}/{} already; left as it is", l.name)),
         None => todo.push(Wanted {
-            what: "runtime",
+            what: What::Runtime,
             dir: format!("runtime-{}", &runtime_digest[7..19]),
             image: runtime.clone(),
             digest: runtime_digest.into(),
             catalog: None,
         }),
     }
-    let image_dir = todo.first().filter(|w| w.what == "image").map(|w| w.dir.clone());
-    let layout = layout.or_else(|| image_dir.as_ref().map(|d| images.join(d))).unwrap_or_default();
+    let image_dir = todo.first().filter(|w| w.what == What::Image).map(|w| w.dir.clone());
+    let layout = layout
+        .or_else(|| image_dir.as_ref().map(|d| images.join(d)))
+        .ok_or_else(|| format!("image {}: no layout to store it in", o.image))?;
     let from: Vec<PathBuf> = earlier(&have, platform, &o.image, &digest)
         .into_iter()
         .filter(|d| Some(*d) != image_dir.as_deref())
         .map(|d| images.join(d))
         .collect();
-    let mut plans = vec![];
+    let mut jobs = vec![];
     for w in todo {
-        let r = Reference::parse(&w.image)?;
-        log(&format!("{} {}: {} from {}", w.what, w.image, w.digest, r.registry));
-        // An image's index is refused (Plan::new): the method reads its layout, which must hold one manifest. A
-        // runtime's is followed to the manifest for `p`, which goes beside it and those a layout of it has already.
-        let got = match w.what {
-            "runtime" => {
-                let (index, manifest) = registry::manifest_through(&w.image, &w.digest, p)?;
-                Fetched { manifest, index }
-            }
-            _ => Fetched { manifest: registry::manifest_bytes(&w.image, &w.digest)?, index: None },
-        };
-        let plan = match &got.index {
-            None => Plan::new(&got.manifest, &w.digest, None),
-            Some(index) => {
-                let d = oci::digest(&got.manifest);
-                log(&format!("{} {}: an index; its linux/{p} manifest {d}", w.what, w.image));
-                let there = have.iter().find(|l| l.name == w.dir).and_then(|l| layout::manifests(&l.index).ok());
-                Plan::new(&got.manifest, &d, None).and_then(|m| m.through(index, &w.digest, &there.unwrap_or_default()))
-            }
-        };
-        let plan = plan.map_err(|e| format!("{}: {e}", w.image))?;
-        plan.fits(fs).map_err(|e| format!("{}: {e}; an exFAT or ext4 file system holds it", w.image))?;
-        plans.push((w, got, plan));
+        let from: &[PathBuf] = if w.what == What::Image { &from } else { &[] };
+        jobs.push(job(w, &images, &have, from, fs, p)?);
     }
-    // What is downloaded: the blobs neither in the layout already (a run cut short) nor in an earlier copy.
-    let new = |w: &Wanted, b: &layout::Blob| {
-        let at = images.join(&w.dir).join(&b.path);
-        let from: &[PathBuf] = if w.what == "image" { &from } else { &[] };
-        !fs::metadata(at).is_ok_and(|m| m.len() == b.size) && earlier_file(from, b).is_none()
+    let total = room(top, &images, &jobs, fs, free)?;
+    let mut done = 0;
+    for j in &jobs {
+        let dir = images.join(&j.w.dir);
+        log(&format!("{} {}: into {}", j.w.what, j.w.image, dir.display()));
+        fill(j, &dir, (&mut done, total)).map_err(|e| format!("{}: {e}", j.w.image))?;
+    }
+    for j in &jobs {
+        finish(j, &images.join(&j.w.dir)).map_err(|e| format!("{}: {e}", j.w.image))?;
+    }
+    clean(&images, platform, &from, &o.image);
+    Ok(layout)
+}
+
+/// What the registry sends for `w`, its plan for the file system `fs`, and what of it the earlier copies in `from`
+/// give.
+fn job<'a>(
+    w: Wanted<'a>,
+    images: &Path,
+    have: &[Held],
+    from: &[PathBuf],
+    fs: FileSystem,
+    p: &Platform,
+) -> Result<Job<'a>, String> {
+    let r = Reference::parse(&w.image)?;
+    log(&format!("{} {}: {} from {}", w.what, w.image, w.digest, r.registry));
+    let got = w.what.fetch(&w.image, &w.digest, p)?;
+    let plan = match &got.index {
+        None => Plan::new(&got.manifest, &w.digest, None),
+        Some(index) => {
+            let d = oci::digest(&got.manifest);
+            log(&format!("{} {}: an index; its linux/{p} manifest {d}", w.what, w.image));
+            let there = have.iter().find(|l| l.name == w.dir).and_then(|l| layout::manifests(&l.index).ok());
+            Plan::new(&got.manifest, &d, None).and_then(|m| m.through(index, &w.digest, &there.unwrap_or_default()))
+        }
     };
-    let total: u64 = plans
+    let plan = plan.map_err(|e| format!("{}: {e}", w.image))?;
+    plan.fits(fs).map_err(|e| format!("{}: {e}; an exFAT or ext4 file system holds it", w.image))?;
+    let moves = moves(&images.join(&w.dir), &plan, from);
+    Ok(Job { w, got, plan, moves })
+}
+
+/// The bytes `jobs` download: the blobs neither in their layout already (a run cut short) nor given by an earlier
+/// copy, and the small files. Refused when the file system at `top` has less `free`.
+fn room(top: &Path, images: &Path, jobs: &[Job], fs: FileSystem, free: Option<u64>) -> Result<u64, String> {
+    let new = |j: &Job, i: usize, b: &layout::Blob| {
+        let at = images.join(&j.w.dir).join(&b.path);
+        !fs::metadata(at).is_ok_and(|m| m.len() == b.size) && !j.moves.iter().any(|(m, _)| *m == i)
+    };
+    let total: u64 = jobs
         .iter()
-        .map(|(w, _, p)| {
-            let small = (LAYOUT_VERSION.len() + p.index_json.len() + w.catalog.map_or(0, <[u8]>::len)) as u64;
-            p.blobs.iter().filter(|b| new(w, b)).map(|b| b.size).sum::<u64>() + small
+        .map(|j| {
+            let small = (LAYOUT_VERSION.len() + j.plan.index_json.len() + j.w.catalog.map_or(0, <[u8]>::len)) as u64;
+            let blobs = j.plan.blobs.iter().enumerate().filter(|(i, b)| new(j, *i, b));
+            blobs.map(|(_, b)| b.size).sum::<u64>() + small
         })
         .sum();
     log(&format!("to download into {}: {} MiB ({fs:?})", images.display(), total.div_ceil(1 << 20)));
-    if let Some(free) = free.filter(|&f| f < total) {
-        return Err(format!(
-            "{} has {} MiB free, {} MiB are needed",
-            top.display(),
-            free >> 20,
-            total.div_ceil(1 << 20)
-        ));
+    match free.filter(|&f| f < total) {
+        Some(free) => {
+            Err(format!("{} has {} MiB free, {} MiB are needed", top.display(), free >> 20, total.div_ceil(1 << 20)))
+        }
+        None => Ok(total),
     }
-    let mut done = 0;
-    for (w, got, plan) in &plans {
-        let dir = images.join(&w.dir);
-        log(&format!("{} {}: into {}", w.what, w.image, dir.display()));
-        let from: &[PathBuf] = if w.what == "image" { &from } else { &[] };
-        write_layout(w, &dir, plan, got, from, (&mut done, total)).map_err(|e| format!("{}: {e}", w.image))?;
-    }
-    for dir in &from {
+}
+
+/// The earlier copies `from` of `image` removed, and the runtimes no stored image's catalog names.
+fn clean(images: &Path, platform: &str, from: &[PathBuf], image: &str) {
+    for dir in from {
         match remove(dir) {
-            Ok(()) => log(&format!("{}: the earlier copy of {}, removed", dir.display(), o.image)),
-            Err(e) => log(&format!("the earlier copy of {} stays: {e}", o.image)),
+            Ok(()) => log(&format!("{}: the earlier copy of {image}, removed", dir.display())),
+            Err(e) => log(&format!("the earlier copy of {image} stays: {e}")),
         }
     }
-    let now = layouts(&images);
+    let now = layouts(images);
     match unused_runtimes(&now, platform) {
         Ok(unused) => {
             for d in unused {
@@ -555,7 +641,6 @@ fn store_for(
         }
         Err(e) => log(&format!("runtimes left as they are: {e}")),
     }
-    Ok(layout)
 }
 
 #[cfg(test)]
@@ -683,6 +768,56 @@ mod tests {
         assert_eq!(unused_runtimes(&layouts[1..], P), Ok(vec![e, "runtime-ffffffffffff"]));
         let broken = held("broken", &d('2'), Some(b"{".to_vec()));
         assert!(unused_runtimes(&[broken, held(e, &d('e'), None)], P).is_err());
+        // Another platform's list names its own runtime: that one stays too, whichever platform asks.
+        let asahi = String::from_utf8(catalog(&d('1'), &d('e'))).unwrap().replacen(
+            r#""ps5":{"#,
+            &format!(r#""asahi":{{"runtime":"r@{}","images":[]}},"ps5":{{"#, d('f')),
+            1,
+        );
+        let two = [held("bazzite", &d('1'), Some(asahi.into_bytes())), layouts[1].clone(), layouts[2].clone()];
+        assert_eq!(unused_runtimes(&two, P), Ok(vec![]));
+        assert_eq!(unused_runtimes(&two, "asahi"), Ok(vec![]));
+        assert_eq!(unused_runtimes(&layouts, "asahi"), Ok(vec!["runtime-ffffffffffff"]));
+    }
+
+    /// A download that fails leaves the earlier copy as it was, its files all there; the next one takes them.
+    #[test]
+    fn an_earlier_copy_outlives_a_failed_download() {
+        use crate::standin;
+        let mut files = standin::Files::new();
+        let (_, rt) = standin::artifact(&mut files, "o/rt", b"runtime");
+        let (_, one) = standin::artifact(&mut files, "o/img", b"image one");
+        let (two_m, two) = standin::artifact(&mut files, "o/img", b"image two");
+        let catalog = |image: &str| {
+            format!(
+                r#"{{"version":3,"platforms":{{"ps5":{{"method":"bootc","runtime":"reg.test/o/rt@{rt}",
+                  "images":[{{"name":"bazzite","image":"reg.test/o/img:stable","tag":"stable","digest":"{image}"}}]}}}}}}"#
+            )
+            .into_bytes()
+        };
+        let top = std::env::temp_dir().join(format!("psboot-registry-earlier-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&top);
+        fs::create_dir_all(&top).unwrap();
+        let store = |image: &str| store(&top, P, FileSystem::Ext4, None, &catalog(image), "reg.test/o/img:stable");
+        standin::serve(files.clone());
+        let old = store(&one).unwrap();
+        let all = |dir: &Path| fs::read_dir(dir.join("blobs/sha256")).unwrap().count();
+        let old_blobs = all(&old);
+
+        let m = parsed(&old, &two_m).unwrap();
+        let layer = format!("o/img/blobs/{}", m.layers[0].digest);
+        let mut bad = files.clone();
+        bad.insert(layer.clone(), b"image TWO".to_vec());
+        standin::serve(bad);
+        assert!(store(&two).unwrap_err().contains("digest"));
+        assert!(check(&old, &one).is_ok() && all(&old) == old_blobs);
+        let new = top.join(DIR).join(format!("bazzite-stable-{}", &two[7..19]));
+        assert!(new.exists() && !new.join(INDEX_JSON).exists());
+
+        standin::serve(files);
+        assert_eq!(store(&two).unwrap(), new);
+        assert!(!old.exists() && check(&new, &two).is_ok());
+        fs::remove_dir_all(&top).unwrap();
     }
 
     /// The runtime named by its index's digest, as the catalog names it: stored for one architecture, found and
