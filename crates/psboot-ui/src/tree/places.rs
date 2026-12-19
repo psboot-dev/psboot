@@ -2,8 +2,8 @@
 //! templates in their places, the data a node binds, the states and `when` conditions psboot knows on the boot
 //! menu, and the built-in tree's places grafted into a theme that has none of its own.
 use super::layout::Rect;
-use super::menu::{Entry, Item as Placed, Menu, choose_class};
-use super::node::Node;
+use super::menu::{Entry, Item as Placed, Menu, choose_class, too_many};
+use super::node::{BUILT_MAX, Node};
 use super::state::{self, FOCUS, HOVER, OFF, WARN};
 use super::value::{Kind, Sheet, set_parm};
 use crate::menu::{BarAt, Item};
@@ -143,7 +143,7 @@ fn set_text(n: &mut Node, t: &str) {
 }
 
 /// Says `what` of theme `theme` once a process; at most 32 such lines.
-fn tell(theme: &str, what: String) {
+pub(crate) fn tell(theme: &str, what: String) {
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
     let line: String = format!("theme {theme}: {what}").chars().take(240).collect();
@@ -237,8 +237,13 @@ pub fn build(root: &Node, entries: &[Entry], tools: Option<usize>) -> Result<Men
     let Some(at) = find_outside(&m.screen, "__tools__", &m.menu) else { return Menu::build(root, entries) };
     let classes = root.child("class");
     let template = template.map_or(&[][..], |t| &t.children[..]);
+    let (each, mut built) = (template.iter().map(Node::count).sum::<usize>(), m.screen.count());
     let Some(target) = m.screen.at_mut(&at) else { return Menu::build(root, entries) };
     for (k, e) in entries[n..].iter().enumerate() {
+        built = built.saturating_add(each);
+        if built > BUILT_MAX {
+            return Err(too_many());
+        }
         let class = choose_class(classes, &e.classes);
         let first = target.children.len();
         for t in template {
@@ -279,12 +284,24 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
             w.set("image", "@warning");
         }
     }
+    // The notes and the hints stop where the screen would pass BUILT_MAX.
+    let mut room = BUILT_MAX.saturating_sub(menu.screen.count());
+    let mut full = false;
+    let mut fits = |each: usize| {
+        full |= each > room;
+        room = room.saturating_sub(each);
+        !full
+    };
     let mut notes = vec![];
     each_outside(&menu.screen, "__notes__", &menu.menu, &mut vec![], &mut notes);
     if let Some(t) = root.child("template_note") {
         for at in notes {
             let Some(target) = menu.screen.at_mut(&at) else { continue };
+            let each: usize = t.children.iter().map(Node::count).sum();
             for note in now.notes.iter().take(NOTES_MAX) {
+                if !fits(each) {
+                    break;
+                }
                 for c in &t.children {
                     let mut c = c.clone();
                     set_parm(&mut c, "text", note);
@@ -298,7 +315,11 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
         && let Some(t) = root.child("template_hint")
         && let Some(target) = menu.screen.at_mut(&at)
     {
+        let each: usize = t.children.iter().map(Node::count).sum();
         for (place, button, key, what) in now.hints.iter().take(HINTS_MAX) {
+            if !fits(each) {
+                break;
+            }
             let first = target.children.len();
             for c in &t.children {
                 let mut c = c.clone();
@@ -314,6 +335,9 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
                 hints.push((*place, path));
             }
         }
+    }
+    if full {
+        tell(theme, format!("its notes and hints would make the screen hold more than {BUILT_MAX} nodes"));
     }
     if menu.timeout.is_none() {
         for (i, placed) in menu.items.iter().enumerate() {
@@ -551,6 +575,28 @@ mod tests {
         assert_eq!(m.timeout, Some(vec![0, 1, 3]));
         assert!(s.at(&[0, 0, 3]).unwrap().hidden);
         assert_eq!(s.at(&[0, 1, 3, 0]).unwrap().prop("text"), Some("4"));
+    }
+
+    #[test]
+    fn templates_fill_a_screen_up_to_built_max_nodes() {
+        let big = |name: &str| {
+            let mut p = Node::named("panel");
+            p.children = vec![Node::named("text"); BUILT_MAX / 3];
+            let mut t = Node::named(name);
+            t.children.push(p);
+            t
+        };
+        let mut root = native("screen { panel { id = __menu__ } panel { id = __notes__ } panel { id = __notes__ } }");
+        root.children.push(big("template_menuitem"));
+        assert!(build(&root, &entries(2), None).is_ok());
+        assert_eq!(build(&root, &entries(3), None).err(), Some(too_many()));
+        root.children.push(big("template_note"));
+        let mut m = build(&root, &entries(1), None).unwrap();
+        let (items, notes) = (items(), vec!["a".to_string(); 3]);
+        fill(&mut m, &root, Sheet::of(&root, Dialect::Native), &now(&items, &notes), "t");
+        assert!(m.screen.count() <= BUILT_MAX);
+        let placed: usize = m.screen.children[1..].iter().map(|n| n.children.len()).sum();
+        assert_eq!(placed, 1);
     }
 
     #[test]
