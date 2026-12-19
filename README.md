@@ -34,9 +34,10 @@ says so of these:
 
 ## Files
 
-The [nightly release](https://github.com/psboot-dev/psboot/releases/tag/nightly) (their sha256s in `SHA256SUMS`) and
-`ghcr.io/psboot-dev/psboot:latest`, also tagged with the commit's first 12 digits (`podman artifact pull`; a pull
-request's from this repository: its head commit's, and `pr-<n>`), hold, for x86_64 and arm64, unsigned:
+The [nightly release](https://github.com/psboot-dev/psboot/releases/tag/nightly) (their sha256s in `SHA256SUMS`,
+replaced after them: a file that does not match it is newer) and `ghcr.io/psboot-dev/psboot:latest`, also tagged with
+the commit's first 12 digits (`podman artifact pull`; a pull request's from this repository: its head commit's, and
+`pr-<n>`), hold, for x86_64 and arm64, unsigned:
 
 | File | |
 |---|---|

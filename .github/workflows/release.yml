@@ -17,21 +17,36 @@ jobs:
   version:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Every manifest has the workspace's version, and the tag is v<version>
+      # tests.yml's crates job holds every manifest to the workspace's version.
+      - name: The tag is v<version>, on main, and tests passed on its commit
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           v=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          for f in plugins/Cargo.toml stub/Cargo.toml uefi/Cargo.toml uefi/pc/Cargo.toml winpe/Cargo.toml tests/driver/Cargo.toml; do
-            w=$(sed -n '/^version = /{s/^version = "\(.*\)"$/\1/p;q}' "$f")
-            [ "$w" = "$v" ] || { echo "::error::$f has version $w, Cargo.toml has $v"; exit 1; }
-          done
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
-            echo "::error::the tag is $GITHUB_REF_NAME, but the version is $v: the tag must be v$v"
-            exit 1
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [ "$GITHUB_REF_NAME" != "v$v" ]; then
+              echo "::error::the tag is $GITHUB_REF_NAME, but the version is $v: the tag must be v$v"
+              exit 1
+            fi
+            on="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)"
+            if [ "$on" != identical ] && [ "$on" != behind ]; then
+              echo "::error::${GITHUB_SHA::7} is not on main"
+              exit 1
+            fi
+            ok="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=tests-ok" \
+              --jq '[.check_runs[] | select(.conclusion == "success")] | length')"
+            if [ "$ok" = 0 ]; then
+              echo "::error::tests-ok has not passed on ${GITHUB_SHA::7}: run this workflow again once it has"
+              exit 1
+            fi
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
