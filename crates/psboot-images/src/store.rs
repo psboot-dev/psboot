@@ -216,11 +216,6 @@ impl Plan {
         Ok(self)
     }
 
-    /// The bytes it writes.
-    pub fn total(&self) -> u64 {
-        self.blobs.iter().map(|b| b.size).sum::<u64>() + (LAYOUT_VERSION.len() + self.index_json.len()) as u64
-    }
-
     /// Whether `fs` holds each blob: to know before a download starts.
     pub fn fits(&self, fs: FileSystem) -> Result<(), String> {
         match self.blobs.iter().find(|b| b.size > fs.max_file()) {
@@ -285,7 +280,6 @@ mod tests {
         let unnamed = Plan::new(m.as_bytes(), &digest, None).unwrap();
         assert_eq!(manifests(&unnamed.index_json).unwrap()[0].ref_name, None);
         assert_eq!(manifests(&p.index_json).unwrap()[0].ref_name.as_deref(), Some("stable"));
-        assert_eq!(p.total(), 15210 + (2 << 30) + (1 << 20) + m.len() as u64 + 30 + p.index_json.len() as u64);
         assert_eq!(layout(LAYOUT_VERSION), Ok(()));
         assert!(p.fits(FileSystem::Fat).is_ok());
     }
@@ -304,6 +298,18 @@ mod tests {
         assert!(p.fits(FileSystem::Fat).is_ok());
         assert_eq!(FileSystem::of("vfat"), Some(FileSystem::Fat));
         assert_eq!(FileSystem::of("ntfs"), None);
+    }
+
+    #[test]
+    fn live_init_loads_every_store_file_system() {
+        for kind in ["vfat", "msdos", "exfat", "ext4"] {
+            let module = match FileSystem::of(kind).unwrap() {
+                FileSystem::Fat => "vfat",
+                FileSystem::ExFat => "exfat",
+                FileSystem::Ext4 => "ext4",
+            };
+            assert!(crate::live::WANTED.contains(&module), "{module}");
+        }
     }
 
     #[test]
