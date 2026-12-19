@@ -24,6 +24,8 @@
   #status { min-height: 1.5em; color: var(--dim); }
   #screen { width: 100%; aspect-ratio: 16 / 10; background: #000; border-radius: 6px; display: block; outline: none; }
   #screen:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #keys { margin: 4px 0 0; font-size: 13px; }
+  #screen[hidden] + #keys { display: none; }
   #term { margin-top: 12px; border-radius: 6px; overflow: auto hidden; background: #000; padding: 6px; }
   #term .xterm { min-width: max-content; }
   [hidden] { display: none !important; }
@@ -48,8 +50,9 @@
     <button id="forget" type="button" class="plain" hidden>Forget pulled images</button>
     <button id="boot" type="submit" disabled>Boot</button>
   </form>
-  <div id="status"></div>
-  <canvas id="screen" width="1024" height="640" tabindex="0" hidden></canvas>
+  <div id="status" role="status"></div>
+  <canvas id="screen" width="1024" height="640" tabindex="0" aria-label="The booted system's screen" hidden></canvas>
+  <p id="keys">The keys go to the screen while it has the focus; Escape twice gives them back to the page.</p>
   <div id="term"></div>
 </main>
 <script type="module" src="./page.mjs"></script>
