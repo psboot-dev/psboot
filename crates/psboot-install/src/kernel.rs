@@ -2,6 +2,7 @@
 //! timer runs on the bundle's kernel, and an install of an image whose kernel is not one the machine runs.
 use crate::platform::platform;
 use crate::root::image_root;
+use crate::runtime;
 use crate::{Res, log};
 use psboot_bootc_layout::root_var;
 use psboot_core::kernel_bundle::{DIR, ESP, FILES, configs, native, words};
@@ -36,8 +37,8 @@ pub fn command(root: Option<&str>, default: Option<&str>) -> Res {
     fetch(&image, &var).map(drop)
 }
 
-/// After an install, `tree` the method's installed tree, its root on /target beside it: the platform's bundle in the
-/// root's /var when the image's kernel is not one the machine runs.
+/// After an install, `tree` the method's installed tree, its root on the runtime's [`runtime::TARGET`]: the
+/// platform's bundle in the root's /var when the image's kernel is not one the machine runs.
 pub fn for_install(tree: &Path) -> Res {
     let Some(image) = image(None, platform().kernel_bundle().as_deref()) else { return Ok(()) };
     // An image whose kernel says nothing of itself is booted as it is: no bundle is asked for.
@@ -53,7 +54,7 @@ pub fn for_install(tree: &Path) -> Res {
     if native(&configs, &symbols) != Some(false) {
         return Ok(());
     }
-    let target = tree.parent().map(|p| p.join("target")).ok_or("the installed tree has no parent")?;
+    let target = Path::new(runtime::DIR).join(runtime::TARGET.trim_start_matches('/'));
     log(&format!("the image's kernel is not one this machine runs: the kernel bundle {image}"));
     fetch(&image, &root_var(&target)?).map(drop).map_err(|e| format!("the kernel bundle, which the image needs: {e}"))
 }

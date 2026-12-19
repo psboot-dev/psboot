@@ -43,7 +43,7 @@ fn safe(s: &str) -> String {
 }
 
 /// The disk a block device is or is on, and its partition number.
-fn disk_of(sys: &Path, name: &str) -> Option<(String, Option<u32>)> {
+pub(crate) fn disk_of(sys: &Path, name: &str) -> Option<(String, Option<u32>)> {
     let dir = sys.join(name);
     match read(dir.join("partition")) {
         Some(n) => {

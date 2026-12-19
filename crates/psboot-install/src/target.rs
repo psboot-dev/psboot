@@ -73,9 +73,7 @@ pub(crate) struct Kept {
 type Written = Vec<u64>;
 
 fn written(part: &str) -> Option<Written> {
-    let name = Path::new(part).file_name()?.to_str()?;
-    let stat = fs::read_to_string(Path::new("/sys/class/block").join(name).join("stat")).ok()?;
-    let v: Vec<u64> = stat.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+    let v = crate::block_stat(part)?;
     Some([4, 6, 11, 13].iter().filter_map(|&i| v.get(i).copied()).collect())
 }
 
