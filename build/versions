@@ -1,0 +1,6 @@
+# The third-party sources the build downloads: name, version or commit, sha256 of the download (- for a commit).
+wpa_supplicant 2.12 08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6
+hostapd 2.12 f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e619bd5796b70eabd
+# Dropbear's tag DROPBEAR_2026.95.
+dropbear c83774d6d8271172def0d430af521b4605133e0d -
+libunwind 21.1.8 03e8adc6c3bdde657dcaedc94886ea70d1f7d551d622fcd8a36a8300e5c36cbc

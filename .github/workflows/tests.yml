@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  # Fedora's release for fedora-bootc, and bootctl.yml's.
+  # Fedora's release for fedora-bootc; bootctl.yml, rpm.yml, bootc-arm64.yml and bootc-pull.yml write it too.
   FEDORA: 45
 
 jobs:
@@ -83,10 +83,11 @@ jobs:
           sh .github/apt.sh install busybox-static zstd zip kmod libnl-3-dev libnl-genl-3-dev \
             libssl-dev libzstd-dev zlib1g-dev pkg-config bison flex bc libelf-dev libgnutls28-dev uuid-dev musl-tools
           sh .github/rust.sh
-          # For the caches' keys: what hostap links into its static binaries, and the rustc cargo's builds are of.
+          # For the caches' keys: what hostap links into its static binaries, the rustc cargo's builds are of, and dropbear's musl.
           {
             echo "libs=$(dpkg-query -W -f '${Package} ${Version}\n' libc6-dev libssl-dev libnl-3-dev libnl-genl-3-dev libzstd-dev zlib1g-dev | sha256sum | cut -c1-12)"
             echo "rustc=$(PATH="$HOME/.cargo/bin:$PATH" rustc -V | cut -d' ' -f2)"
+            echo "musl=$(dpkg-query -W -f '${Version}' musl-dev)"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: kernel
@@ -99,7 +100,11 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/hostap
-          key: hostap-x86_64-${{ hashFiles('build/hostap.sh') }}-${{ steps.tools.outputs.libs }}
+          key: hostap-x86_64-${{ hashFiles('build/hostap.sh', 'build/versions') }}-${{ steps.tools.outputs.libs }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/dropbear
+          key: dropbear-x86_64-${{ hashFiles('build/dropbear.sh', 'build/versions') }}-${{ steps.tools.outputs.musl }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/u-boot
@@ -125,10 +130,7 @@ jobs:
         run: git ls-files -z | xargs -0 touch -c
       - name: psboot for PCs and boards, on its kernel
         run: |
-          # psboot.efi's version, by which psbootctl update orders them: the commit's time, not the clock's.
-          BUILD="$(TZ=UTC git log -1 --date=format-local:%Y%m%d%H%M --abbrev=7 --format=%cdg%h)"
-          export BUILD
-          HOSTAP=work/hostap UBOOT_SHIM=work/uboot-shim KEPT=work/u-boot sh build/psboot.sh x86_64 work/psboot-kernel work/psboot
+          HOSTAP=work/hostap DROPBEAR_DIR=work/dropbear UBOOT_SHIM=work/uboot-shim KEPT=work/u-boot sh build/psboot.sh x86_64 work/psboot-kernel work/psboot
           sh build/install.sh x86_64
           cargo build -q --locked --release --manifest-path tests/driver/Cargo.toml --target x86_64-unknown-uefi
           # What platform repositories take besides the release's files (the push job's).
@@ -265,10 +267,11 @@ jobs:
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm && echo KVM=1 >> "$GITHUB_ENV"; fi
           fedora="$(skopeo inspect --raw "docker://quay.io/fedora/fedora-bootc:$FEDORA")"
           echo "fedora=$(printf %s "$fedora" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          # For the caches' keys: what hostap links into its static binaries, and the rustc cargo's builds are of.
+          # For the caches' keys: what hostap links into its static binaries, the rustc cargo's builds are of, and dropbear's musl.
           {
             echo "libs=$(dpkg-query -W -f '${Package} ${Version}\n' libc6-dev libssl-dev libnl-3-dev libnl-genl-3-dev libzstd-dev zlib1g-dev | sha256sum | cut -c1-12)"
             echo "rustc=$(PATH="$HOME/.cargo/bin:$PATH" rustc -V | cut -d' ' -f2)"
+            echo "musl=$(dpkg-query -W -f '${Version}' musl-dev)"
           } >> "$GITHUB_OUTPUT"
       # The entries' kernel and its modules: fedora-bootc's, pulled once for each image the tag names.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -294,7 +297,11 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/hostap
-          key: hostap-aarch64-${{ hashFiles('build/hostap.sh') }}-${{ steps.tools.outputs.libs }}
+          key: hostap-aarch64-${{ hashFiles('build/hostap.sh', 'build/versions') }}-${{ steps.tools.outputs.libs }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/dropbear
+          key: dropbear-aarch64-${{ hashFiles('build/dropbear.sh', 'build/versions') }}-${{ steps.tools.outputs.musl }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/u-boot
@@ -318,9 +325,7 @@ jobs:
         run: git ls-files -z | xargs -0 touch -c
       - name: psboot for PCs and boards, on its kernel
         run: |
-          BUILD="$(TZ=UTC git log -1 --date=format-local:%Y%m%d%H%M --abbrev=7 --format=%cdg%h)"
-          export BUILD
-          HOSTAP=work/hostap UBOOT_SHIM=work/uboot-shim KEPT=work/u-boot sh build/psboot.sh aarch64 work/psboot-kernel work/psboot
+          HOSTAP=work/hostap DROPBEAR_DIR=work/dropbear UBOOT_SHIM=work/uboot-shim KEPT=work/u-boot sh build/psboot.sh aarch64 work/psboot-kernel work/psboot
           sh build/install.sh aarch64
           mkdir -p work/platform
           cp target/aarch64-unknown-linux-musl/release/psboot-build work/platform/psboot-build-aarch64
