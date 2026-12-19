@@ -100,7 +100,7 @@ fn user() -> Option<String> {
         if valid(&name) {
             break;
         }
-        host::tell(&format!("{name}: not a user name"), "Lower-case letters, digits, - and _, a letter first");
+        host::tell(&format!("{name}: not a user name"), "Lower-case letters, digits, - and _, a letter or _ first");
     }
     Some(format!("user {name} {}\n", password(&name)?))
 }
@@ -117,6 +117,7 @@ fn password(who: &str) -> Option<String> {
     loop {
         let p = host::secret(&format!("Password for {who}"), "")?;
         if p.is_empty() {
+            host::tell("An empty password", "Type one, or Esc to go back");
             continue;
         }
         if host::secret(&format!("Password for {who}, again"), "")? != p {
