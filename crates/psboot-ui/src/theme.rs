@@ -509,9 +509,14 @@ mod tests {
         // The file system's own icon, the theme's, the system's.
         let look =
             |own, icon: &[u8], id: &str| Look { own, icon: Some(icon.into()), ids: ids(&[id]), ..Default::default() };
-        assert_eq!(&*t.entry_icon(&look(true, b"\x89PNG own", "fedora"), 0).unwrap(), b"\x89PNG own");
-        assert_eq!(&*t.entry_icon(&look(false, b"\x89PNG logo", "fedora"), 0).unwrap(), b"png");
-        assert_eq!(&*t.entry_icon(&look(false, b"icns logo", "arch"), 0).unwrap(), b"icns logo");
+        let png = crate::icons::tests::png_file(16, 16, [1, 2, 3]);
+        let icns = crate::icons::tests::icns_file(&png);
+        assert_eq!(*t.entry_icon(&look(true, &png, "fedora"), 0).unwrap(), *png);
+        assert_eq!(&*t.entry_icon(&look(false, &png, "fedora"), 0).unwrap(), b"png");
+        assert_eq!(*t.entry_icon(&look(false, &icns, "arch"), 0).unwrap(), *icns);
+        // Not a picture too big for an icon.
+        let big = crate::icons::tests::png_file(2048, 8, [1, 2, 3]);
+        assert_eq!(&*t.entry_icon(&look(true, &big, "fedora"), 0).unwrap(), b"png");
         // Not an SVG of the disk's.
         assert_eq!(&*t.entry_icon(&look(true, b"<svg/>", "fedora"), 0).unwrap(), b"png");
         assert!(t.entry_icon(&look(false, b"<svg/>", "arch"), 0).is_none());
