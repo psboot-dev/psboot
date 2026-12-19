@@ -357,7 +357,7 @@ impl Drop for Console {
 impl Console {
     pub fn open(title: &str) -> Console {
         let screen = OnScreen::open().map(|out| {
-            let keys = Keys::new(&out, None);
+            let keys = Keys::new(&out, serial().then(Term::open).flatten());
             (out, keys)
         });
         let prompt = format!("{}> ", psboot_core::name());
