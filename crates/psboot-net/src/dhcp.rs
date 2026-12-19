@@ -4,7 +4,7 @@ use std::io;
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-/// What the server offers that psboot uses.
+/// What the server offers that psboot uses. psboot does not renew it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lease {
     pub ip: Ipv4Addr,
@@ -19,6 +19,8 @@ pub struct Lease {
 }
 
 const COOKIE: [u8; 4] = [99, 130, 83, 99];
+/// Requests sent for one offer before discovering again.
+const REQUESTS: u32 = 2;
 /// RFC 4578 client architecture: psboot starts as an EFI application, so x86-64 UEFI (7) or ARM64 UEFI (11).
 const ARCH: u8 = if cfg!(target_arch = "aarch64") { 11 } else { 7 };
 
@@ -64,10 +66,26 @@ fn reply(b: &[u8], xid: u32, mac: [u8; 6]) -> Option<(u8, Lease)> {
         bootfile: None,
         next: ip4(&b[20..24]).filter(|n| !n.is_unspecified()).map(|n| n.to_string()),
     };
-    let file = String::from_utf8_lossy(b[108..236].split(|&c| c == 0).next().unwrap_or_default()).into_owned();
-    l.bootfile = Some(file).filter(|f| !f.is_empty());
-    let mut kind = 0;
-    let mut o = &b[240..];
+    let (mut kind, mut overload) = (0, 0);
+    options(&b[240..], &mut l, &mut kind, &mut overload)?;
+    // Option 52 (RFC 2132): the file field (1), the sname field (2) hold more options.
+    if overload & 1 == 0 {
+        let file = String::from_utf8_lossy(b[108..236].split(|&c| c == 0).next().unwrap_or_default()).into_owned();
+        l.bootfile = l.bootfile.or(Some(file).filter(|f| !f.is_empty()));
+    } else {
+        options(&b[108..236], &mut l, &mut kind, &mut 0)?;
+    }
+    if overload & 2 != 0 {
+        options(&b[44..108], &mut l, &mut kind, &mut 0)?;
+    }
+    Some((kind, l))
+}
+
+/// The options of `o` into `l`, the message type into `kind` and option 52 into `overload`; None when one is cut
+/// short or the mask is no address.
+fn options(mut o: &[u8], l: &mut Lease, kind: &mut u8, overload: &mut u8) -> Option<()> {
+    let ip4 = |v: &[u8]| v.get(..4).map(|o| Ipv4Addr::new(o[0], o[1], o[2], o[3]));
+    let text = |v: &[u8]| Some(String::from_utf8_lossy(v).trim_end_matches('\0').to_string());
     while let [code, rest @ ..] = o {
         match code {
             0 => o = rest,
@@ -79,17 +97,18 @@ fn reply(b: &[u8], xid: u32, mac: [u8; 6]) -> Option<(u8, Lease)> {
                     1 => l.mask = ip4(v)?,
                     3 => l.router = ip4(v),
                     6 => l.dns = v.chunks_exact(4).filter_map(ip4).collect(),
-                    53 => kind = *v.first()?,
+                    52 => *overload = *v.first()?,
+                    53 => *kind = *v.first()?,
                     54 => l.server = ip4(v),
-                    66 => l.next = Some(String::from_utf8_lossy(v).trim_end_matches('\0').to_string()),
-                    67 => l.bootfile = Some(String::from_utf8_lossy(v).trim_end_matches('\0').to_string()),
+                    66 => l.next = text(v),
+                    67 => l.bootfile = text(v),
                     _ => {}
                 }
                 o = &rest[len as usize..];
             }
         }
     }
-    Some((kind, l))
+    Some(())
 }
 
 fn sum(b: &[u8]) -> u16 {
@@ -111,13 +130,19 @@ fn packet(bootp: &[u8]) -> Vec<u8> {
     p
 }
 
-/// The BOOTP payload of an IP packet to UDP port 68.
+/// The BOOTP payload of an IPv4 packet, not a fragment, in UDP from port 67 to 68.
 fn payload(p: &[u8]) -> Option<&[u8]> {
     let ihl = (*p.first()? & 0xf) as usize * 4;
-    if p.get(9) != Some(&17) || p.get(ihl + 2..ihl + 4) != Some(&[0, 68]) {
+    let fragment = p.get(6..8).is_none_or(|f| f[0] & 0x3f != 0 || f[1] != 0);
+    if p[0] >> 4 != 4 || ihl < 20 || fragment || p.get(9) != Some(&17) {
         return None;
     }
-    p.get(ihl + 8..)
+    let udp = p.get(ihl..ihl + 8)?;
+    if udp[..4] != [0, 67, 0, 68] {
+        return None;
+    }
+    let len = u16::from_be_bytes([udp[4], udp[5]]) as usize;
+    p.get(ihl + 8..ihl + len.max(8))
 }
 
 /// A packet socket on interface `index`, for IP.
@@ -184,8 +209,14 @@ pub fn lease(index: i32, mac: [u8; 6], wait: Duration) -> io::Result<Lease> {
     let xid = u32::from_ne_bytes(crate::random()?);
     let end = Instant::now() + wait;
     let mut want: Option<Lease> = None;
+    let mut requests = 0;
     let usable = |l: &Lease| !(l.ip.is_unspecified() || l.ip.is_broadcast() || l.ip.is_multicast());
     while Instant::now() < end {
+        // An offer whose server does not answer two requests is given up for a new discover.
+        if want.is_some() && requests == REQUESTS {
+            want = None;
+        }
+        requests = if want.is_some() { requests + 1 } else { 0 };
         let kind = if want.is_some() { 3 } else { 1 };
         let ask = want.as_ref().map(|l| (l.ip, l.server.unwrap_or(Ipv4Addr::UNSPECIFIED)));
         s.send(&packet(&request(xid, mac, kind, ask)))?;
@@ -199,7 +230,7 @@ pub fn lease(index: i32, mac: [u8; 6], wait: Duration) -> io::Result<Lease> {
                     want = Some(l);
                     break;
                 }
-                (Some((5, l)), Some(w)) if l.server == w.server && usable(&l) => return Ok(l),
+                (Some((5, l)), Some(w)) if l.server == w.server && l.ip == w.ip => return Ok(l),
                 (Some((6, l)), Some(w)) if l.server == w.server => want = None,
                 _ => {}
             }
@@ -229,9 +260,7 @@ mod tests {
         a[108..120].copy_from_slice(b"pxe/boot.efi");
         a.truncate(240);
         a.extend([53, 1, 5, 1, 4, 255, 255, 255, 0, 3, 4, 10, 0, 2, 2, 6, 8, 10, 0, 2, 3, 1, 1, 1, 1, 0, 255]);
-        let mut ip =
-            vec![0x45, 0, 0, 0, 0, 0, 0, 0, 64, 17, 0, 0, 10, 0, 2, 2, 255, 255, 255, 255, 0, 67, 0, 68, 0, 0, 0, 0];
-        ip.extend(&a);
+        let ip = from_server(&a);
         let (kind, l) = reply(payload(&ip).unwrap(), 7, mac).unwrap();
         assert_eq!(kind, 5);
         assert_eq!(l.ip, Ipv4Addr::new(10, 0, 2, 15));
@@ -241,5 +270,64 @@ mod tests {
         assert_eq!(l.next.as_deref(), Some("10.0.2.2"));
         assert!(reply(&a, 8, mac).is_none());
         assert!(reply(&a, 7, [0; 6]).is_none(), "for another MAC");
+        // Not from port 67, a fragment, a UDP length past the packet.
+        let mut other = ip.clone();
+        other[21] = 99;
+        let mut fragment = ip.clone();
+        fragment[6] = 0x20;
+        let mut long = ip.clone();
+        long[24] = 0xff;
+        for p in [other, fragment, long] {
+            assert_eq!(payload(&p), None);
+        }
+        // Cut short anywhere, it is no packet or no reply; it never panics.
+        for n in 0..ip.len() {
+            assert!(payload(&ip[..n]).and_then(|b| reply(b, 7, mac)).is_none(), "{n}");
+        }
+        for n in 0..a.len() {
+            let _ = reply(&a[..n], 7, mac);
+        }
+        // Nor with random bytes after a good head.
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        for _ in 0..500 {
+            let mut b = a[..240].to_vec();
+            let n = (x % 64) as usize;
+            for _ in 0..n {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                b.push(x as u8);
+            }
+            let _ = reply(&b, 7, mac);
+            let _ = payload(&from_server(&b));
+        }
+    }
+
+    /// A reply in IP from 10.0.2.2, UDP from port 67 to 68.
+    fn from_server(bootp: &[u8]) -> Vec<u8> {
+        let len = (8 + bootp.len()) as u16;
+        let mut ip = vec![0x45, 0, 0, 0, 0, 0, 0, 0, 64, 17, 0, 0, 10, 0, 2, 2, 255, 255, 255, 255, 0, 67, 0, 68];
+        ip.extend(len.to_be_bytes());
+        ip.extend([0, 0]);
+        ip.extend(bootp);
+        ip
+    }
+
+    /// Option 52: the file field holds options, not a file's name; the sname field too.
+    #[test]
+    fn overloaded_fields() {
+        let mac = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
+        let mut a = request(7, mac, 1, None);
+        a[0] = 2;
+        a[16..20].copy_from_slice(&[10, 0, 2, 15]);
+        a[108..117].copy_from_slice(&[67, 6, b'a', b'.', b'e', b'f', b'i', 0, 255]);
+        a[44..51].copy_from_slice(&[3, 4, 10, 0, 2, 1, 255]);
+        a.truncate(240);
+        a.extend([53, 1, 5, 52, 1, 3, 255]);
+        let (_, l) = reply(&a, 7, mac).unwrap();
+        assert_eq!((l.bootfile.as_deref(), l.router), (Some("a.efi"), Some(Ipv4Addr::new(10, 0, 2, 1))));
+        a[245] = 2;
+        let (_, l) = reply(&a, 7, mac).unwrap();
+        assert_eq!(l.bootfile.as_deref(), Some("C\u{6}a.efi"));
     }
 }

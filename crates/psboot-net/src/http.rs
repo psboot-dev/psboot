@@ -64,7 +64,7 @@ impl http1::Scheme for Http {
     }
 
     fn connect(&mut self, host: &str, port: u16) -> io::Result<BufReader<Timed>> {
-        let ip = crate::dns::resolve(host)?;
+        let ip = crate::dns::resolve_by(host, Some(self.end))?;
         let left = self.end.saturating_duration_since(Instant::now());
         let connect = left.clamp(Duration::from_millis(1), Duration::from_secs(10));
         let stream = TcpStream::connect_timeout(&(ip, port).into(), connect)?;
