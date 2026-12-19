@@ -438,7 +438,7 @@ pub(crate) fn frame(
     let tools = items.iter().position(|it| it.tool).filter(|&n| native && items[n..].iter().all(|it| it.tool));
     let (mut menu, base) = match popup {
         Some(p) => (p, Some(bare_screen(f, cache, b, c)?)),
-        None => (places::build(&b.root, &entries, tools).ok()?, None),
+        None => (places::build(&b.root, &entries, tools).map_err(|e| places::tell(&cut(&b.name), e)).ok()?, None),
     };
     let sheet = b.sheet();
     let root = b.themes_root.as_path();

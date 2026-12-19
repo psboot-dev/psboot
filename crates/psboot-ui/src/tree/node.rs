@@ -12,6 +12,8 @@ pub const FILE_MAX: u64 = 1 << 20;
 pub const INCLUDE_DEPTH: usize = 16;
 /// Nodes created in one load at most.
 pub const NODES_MAX: usize = 20_000;
+/// Nodes a screen built from the tree holds at most, the clones of its templates counted.
+pub const BUILT_MAX: usize = 4 * NODES_MAX;
 /// Nodes inside nodes inside ... at most, counted from the root.
 pub const TREE_DEPTH: usize = 64;
 /// Files read in one load at most, includes counted.
@@ -84,7 +86,6 @@ impl Node {
     }
 
     /// This node and all below it.
-    #[cfg(test)]
     pub fn count(&self) -> usize {
         1 + self.children.iter().map(Node::count).sum::<usize>()
     }

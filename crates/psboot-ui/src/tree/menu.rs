@@ -2,7 +2,7 @@
 //! per entry in `__menu__`, the selection, the countdown subtree and the items' rectangles.
 use super::keys::{Action, action};
 use super::layout::{Env, Rect, layout, layout_over, scroll_to};
-use super::node::Node;
+use super::node::{BUILT_MAX, Node};
 use super::value::set_parm;
 
 /// BURG class names (burg.cfg's `--class`) for systems that psboot calls otherwise, from psboot#161.
@@ -96,6 +96,11 @@ pub fn set_position(popup: &mut Node, at: Rect, pos: Option<&str>, direction: Op
     popup.set(key, &format!("{v}/{v}"));
 }
 
+/// Why a screen is not built: its templates' clones would pass [`BUILT_MAX`].
+pub(crate) fn too_many() -> String {
+    format!("its menu would hold more than {BUILT_MAX} nodes")
+}
+
 /// `grub_widget_select_node` on the tree from `root`: the node at `path`, its subtree and its ancestors are
 /// SELECTED, nothing else.
 pub fn select_path(root: &mut Node, path: &[usize]) {
@@ -111,16 +116,23 @@ pub fn select_path(root: &mut Node, path: &[usize]) {
 
 impl Menu {
     /// Builds the menu from the loaded root. The theme's own root `menu` node is not used. Fails when the
-    /// theme has no `screen`, no `__menu__` in it, or no `template_menuitem`.
+    /// theme has no `screen`, no `__menu__` in it, or no `template_menuitem`, or when the items would make the
+    /// screen hold more than [`BUILT_MAX`] nodes.
     pub fn build(root: &Node, entries: &[Entry]) -> Result<Menu, String> {
         let mut screen = root.child("screen").ok_or("the theme has no screen")?.clone();
         let menu = screen.find_id("__menu__").ok_or("the theme's screen has no __menu__")?;
         let template = root.child("template_menuitem").ok_or("the theme has no template_menuitem")?;
         let classes = root.child("class");
         let timeout = screen.find_id("__timeout__");
+        let each: usize = template.children.iter().map(Node::count).sum();
+        let mut built = screen.count();
         let target = screen.at_mut(&menu).ok_or("no __menu__")?;
         let mut items = vec![];
         for (i, e) in entries.iter().enumerate() {
+            built = built.saturating_add(each);
+            if built > BUILT_MAX {
+                return Err(too_many());
+            }
             let class = choose_class(classes, &e.classes);
             let first = target.children.len();
             for t in &template.children {
@@ -143,16 +155,21 @@ impl Menu {
 
     /// A submenu as BURG pops it up (menu/ext/main.c `show_menu`, nested): a clone of `template_submenu`'s first
     /// node, a clone of `template_subitem`'s first node per entry in its `__child__` (else in its root). Fails when
-    /// the theme lacks either.
+    /// the theme lacks either, or as [`Menu::build`] for too many nodes.
     pub fn popup(root: &Node, entries: &[Entry]) -> Result<Menu, String> {
         let first = |name: &str| root.child(name).and_then(|t| t.children.first());
         let mut screen = first("template_submenu").ok_or("the theme has no template_submenu")?.clone();
         let template = first("template_subitem").ok_or("the theme has no template_subitem")?;
         let menu = screen.find_id("__child__").unwrap_or_default();
         let classes = root.child("class");
+        let (each, mut built) = (template.count(), screen.count());
         let target = screen.at_mut(&menu).ok_or("no __child__")?;
         let mut items = vec![];
         for (i, e) in entries.iter().enumerate() {
+            built = built.saturating_add(each);
+            if built > BUILT_MAX {
+                return Err(too_many());
+            }
             let class = choose_class(classes, &e.classes);
             let mut n = template.clone();
             set_parm(&mut n, "title", &e.title);
