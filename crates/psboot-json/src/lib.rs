@@ -18,7 +18,7 @@ pub enum Json {
 
 impl Json {
     pub fn parse(s: &str) -> Option<Json> {
-        let mut p = Parser(s.trim().as_bytes(), 0);
+        let mut p = Parser(s.as_bytes(), 0);
         let v = p.value(DEPTH)?;
         p.ws();
         (p.1 == p.0.len()).then_some(v)
@@ -111,7 +111,7 @@ struct Parser<'a>(&'a [u8], usize);
 
 impl Parser<'_> {
     fn ws(&mut self) {
-        while self.0.get(self.1).is_some_and(u8::is_ascii_whitespace) {
+        while self.0.get(self.1).is_some_and(|b| b" \t\r\n".contains(b)) {
             self.1 += 1;
         }
     }
@@ -199,9 +199,9 @@ impl Parser<'_> {
                         b'f' => '\u{c}',
                         b'u' => {
                             let hex = |p: &mut Self| {
-                                let h = core::str::from_utf8(p.0.get(p.1..p.1 + 4)?).ok()?;
+                                let h = p.0.get(p.1..p.1 + 4).filter(|h| h.iter().all(u8::is_ascii_hexdigit))?;
                                 p.1 += 4;
-                                u32::from_str_radix(h, 16).ok()
+                                h.iter().try_fold(0, |n, &c| Some(n << 4 | (c as char).to_digit(16)?))
                             };
                             let mut u = hex(self)?;
                             // A surrogate pair: the second is a low one, or it is no character.
@@ -212,10 +212,12 @@ impl Parser<'_> {
                             }
                             char::from_u32(u)?
                         }
-                        e => e as char,
+                        b'"' | b'\\' | b'/' => e as char,
+                        _ => return None,
                     };
                     out.extend(c.encode_utf8(&mut [0; 4]).as_bytes());
                 }
+                ..0x20 => return None,
                 b => out.push(b),
             }
         }
@@ -266,5 +268,21 @@ mod tests {
         let escaped = |units: &str| Json::parse(&format!("\"\\u{}\"", units.replace(' ', "\\u")));
         assert_eq!(escaped("d83d de00"), Some(Json::Str("\u{1f600}".into())));
         assert!(["d800 ffff", "d800 e000", "d800 d800", "dc00", "d800"].iter().all(|u| escaped(u).is_none()));
+    }
+
+    /// Escapes JSON has and four hex digits, no raw control character, and its four kinds of white space alone.
+    #[test]
+    fn as_rfc_8259() {
+        let escapes = Json::parse(r#""\"\\\/\b\f\n\r\t\u00E9""#);
+        assert_eq!(escapes, Some(Json::Str("\"\\/\u{8}\u{c}\n\r\t\u{e9}".into())));
+        for not in
+            [r#""\x""#, r#""\'""#, r#""\u+1ab""#, r#""\u-1ab""#, r#""\u 1ab""#, r#""\u1ab""#, "\"a\tb\"", "\"\u{1}\""]
+        {
+            assert!(Json::parse(not).is_none(), "{not:?}");
+        }
+        assert_eq!(Json::parse(" \t\r\n[ 1 ,\n2 ]\r\n"), Json::parse("[1,2]"));
+        for not in ["\u{c}1", "1\u{c}", "[1,\u{b}2]", "\u{a0}1", "1\u{3000}"] {
+            assert!(Json::parse(not).is_none(), "{not:?}");
+        }
     }
 }
