@@ -294,6 +294,16 @@ pub unsafe extern "C" fn idmap(pt: *mut u64, low_gib: u64, x: u64, y: u64) -> u6
     if cr4 & 1 << 12 != 0 { pml5 as u64 } else { pml4 as u64 }
 }
 
+/// The GiBs [`main`] maps with 2 MiB pages on a CPU without 1 GiB pages.
+const LOW_GIB: u64 = 64;
+
+/// Whether [`main`]'s [`idmap`] maps all of [a, a + n).
+fn mapped(a: u64, n: u64, uncached: [u64; 2]) -> bool {
+    let Some(last) = a.checked_add(n.saturating_sub(1)) else { return false };
+    let gib_pages = gib_pages();
+    (a >> 30..=last >> 30).all(|g| g < 1024 && (gib_pages || g < LOW_GIB || uncached.iter().any(|&u| u >> 30 == g)))
+}
+
 #[allow(unused_unsafe)] // __cpuid is safe in newer Rust, unsafe down to 1.92
 fn gib_pages() -> bool {
     unsafe { __cpuid(0x8000_0001) }.edx & 1 << 26 != 0
@@ -486,14 +496,22 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     wr(ENV + n as u64, 0u8);
     wr(bda::ENV, if n != 0 { ENV } else { 0 });
     wr(bda::ENV_LEN, n as u64);
-    // Out of U-Boot's RAM.
+    // Out of U-Boot's RAM, each where the ones before it leave room.
     let esp = ((rda & !0xfff), (rda + rdsz + 0xfff) & !0xfff, lb::MEM_RESERVED);
     let acpi = (p.acpi[0], p.acpi[0] + p.acpi[1], lb::MEM_ACPI);
-    let (mut holes, mut nh) = ([(0u64, 0u64, 0u32); 3], 0);
-    for h in [(RESV, RESV + RESV_SIZE, lb::MEM_TABLE), esp, acpi] {
-        if h.0 < h.1 && holes[..nh].iter().all(|o| h.1 <= o.0 || h.0 >= o.1) {
-            holes[nh] = h;
+    let (mut holes, mut nh) = ([(0u64, 0u64, 0u32); 7], 0);
+    for (s, e, ty) in [(RESV, RESV + RESV_SIZE, lb::MEM_TABLE), esp, acpi] {
+        let before = nh;
+        let mut a = s;
+        while a < e {
+            if let Some(o) = holes[..before].iter().find(|o| (o.0..o.1).contains(&a)) {
+                a = o.1;
+                continue;
+            }
+            let b = holes[..before].iter().map(|o| o.0).filter(|&b| b > a).fold(e, u64::min);
+            holes[nh] = (a, b, ty);
             nh += 1;
+            a = b;
         }
     }
     let holes = &mut holes[..nh];
@@ -545,12 +563,16 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     }
     // A VESA or EFI GOP framebuffer.
     let mut fb = (0, 0);
-    if matches!(rd::<u8>(bp + si::ORIG_VIDEO_IS_VGA), si::VIDEO_TYPE_VLFB | si::VIDEO_TYPE_EFI) {
+    let lfb = matches!(rd::<u8>(bp + si::ORIG_VIDEO_IS_VGA), si::VIDEO_TYPE_VLFB | si::VIDEO_TYPE_EFI);
+    if lfb {
         let size = rd::<u16>(bp + si::LFB_LINELENGTH) as u64 * rd::<u16>(bp + si::LFB_HEIGHT) as u64;
         fb = (rd::<u32>(bp + si::LFB_BASE) as u64, size);
         if rd::<u32>(bp + si::CAPABILITIES) & si::CAPABILITY_64BIT_BASE != 0 {
             fb.0 |= (rd::<u32>(bp + si::EXT_LFB_BASE) as u64) << 32;
         }
+    }
+    // U-Boot keeps these page tables: a framebuffer outside them faults at its first write.
+    if lfb && mapped(fb.0, fb.1, p.uncached) {
         t.p32(lb::FRAMEBUFFER);
         t.p32(40);
         t.p64(fb.0);
@@ -576,7 +598,7 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     wr(CB + 8, ipsum(CB, 24));
 
     let pt = RESV as *mut u64;
-    let cr3 = idmap(pt, 64, p.uncached[0], p.uncached[1]);
+    let cr3 = idmap(pt, LOW_GIB, p.uncached[0], p.uncached[1]);
     for a in p.uncached.into_iter().filter(|&a| a != 0) {
         uncached(pt, a);
     }
