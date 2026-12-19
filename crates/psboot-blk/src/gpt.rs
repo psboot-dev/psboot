@@ -168,6 +168,9 @@ pub fn elsewhere(f: fn(&Path) -> Option<u64>) {
 /// The header at `lba` and its entries' bytes, as UEFI checks them when `checked`: the CRC32s, and that the header
 /// says it is at `lba`.
 fn header_at(f: &File, lba: u64, sector: u64, checked: bool) -> Option<(Header, Vec<u8>)> {
+    if !sector_ok(sector) {
+        return None;
+    }
     // Whole sectors: some disk devices read nothing less.
     let mut h = vec![0; sector as usize];
     f.read_exact_at(&mut h, lba.checked_mul(sector)?).ok()?;
@@ -207,12 +210,18 @@ pub fn read(f: &File, sector: u64) -> Option<Vec<Entry>> {
 
 /// [`read`], with the first and last LBA the partitions may use.
 pub fn usable(f: &File, sector: u64) -> Option<((u64, u64), Vec<Entry>)> {
+    if !sector_ok(sector) {
+        return None;
+    }
     let last = (f.metadata().ok()?.len().max(seek_end(f)) / sector).checked_sub(1);
     usable_at(f, 1, sector).or_else(|| usable_at(f, last?, sector))
 }
 
 /// How many slots the table [`usable`] reads has, used or not.
 pub fn slots(f: &File, sector: u64) -> Option<u32> {
+    if !sector_ok(sector) {
+        return None;
+    }
     let last = (f.metadata().ok()?.len().max(seek_end(f)) / sector).checked_sub(1);
     let at = |lba: u64| header_at(f, lba, sector, true).map(|(h, _)| h.n as u32);
     at(1).or_else(|| at(last?))
@@ -280,6 +289,11 @@ pub struct Layout {
     pub mbr: bool,
 }
 
+/// A logical sector size psboot reads a table with: a power of two from 512 to 4096.
+pub(crate) fn sector_ok(sector: u64) -> bool {
+    sector.is_power_of_two() && (512..=4096).contains(&sector)
+}
+
 /// The bytes UEFI has kept for each copy of the entries, at least.
 const ENTRIES_MIN: u64 = 16384;
 
@@ -336,6 +350,9 @@ struct Half {
 
 /// The copy whose header is at `lba`, checked as UEFI checks it.
 fn half_at(f: &File, lba: u64, sector: u64) -> Option<Half> {
+    if !sector_ok(sector) {
+        return None;
+    }
     let mut s = vec![0; sector as usize];
     f.read_exact_at(&mut s, lba.checked_mul(sector)?).ok()?;
     let h = header(&s).filter(|h| h.crc.is_some() && h.lba == lba)?;
@@ -353,6 +370,9 @@ fn shared(s: &[u8]) -> Vec<u8> {
 
 /// The two copies of the GPT on `f`, as [`both`] wants them.
 fn halves(f: &File, sector: u64) -> Result<(Half, Half), String> {
+    if !sector_ok(sector) {
+        return Err(format!("sectors of {sector} bytes"));
+    }
     let size = f.metadata().map_err(|e| e.to_string())?.len().max(seek_end(f));
     let last = (size / sector).checked_sub(1).ok_or("an empty disk")?;
     let mut mbr = vec![0; sector as usize];
@@ -397,12 +417,12 @@ pub enum Damaged {
     Backup,
 }
 
-/// The copy of the GPT on `f` that does not pass UEFI's checks while the other does, as a write of the table that
-/// was cut short leaves them ([`write`] and [`shift`] write the backup, then the primary), and that copy as the
-/// whole one has it. None when both pass or neither does, or when the GPT would not be as [`both`] wants it with
-/// that copy written again: the whole copy does not name the other at LBA 1 or the disk's last, entries of another
-/// size, no room for the entries outside the partitions, no protective MBR alone.
+/// The copy of the GPT on `f` that fails UEFI's checks while the other passes, and that copy made from the other.
+/// None when both pass or neither does, or when the GPT would not be as [`both`] wants it with that copy written.
 fn mended(f: &File, sector: u64) -> Option<(Damaged, Half)> {
+    if !sector_ok(sector) {
+        return None;
+    }
     let size = f.metadata().ok()?.len().max(seek_end(f));
     let last = (size / sector).checked_sub(1)?;
     let (which, whole) = match (half_at(f, 1, sector), half_at(f, last, sector)) {
@@ -440,10 +460,9 @@ pub fn damaged(f: &File, sector: u64) -> Option<Damaged> {
     mended(f, sector).map(|m| m.0)
 }
 
-/// The copy `which` of the GPT on `f`, which does not pass UEFI's checks, written again from the one that does
-/// ([`damaged`]): its entries, where a GPT has them (after the primary's header, before the backup's), its header,
-/// and a sync; then both are read back as [`both`] reads them. The whole copy, the partitions and the MBR are not
-/// written. Nothing is written when `which` is not the copy [`damaged`] names now (InvalidData).
+/// The copy `which` of the GPT on `f` written again from the other ([`damaged`]): its entries, its header and a
+/// sync, then both are read back as [`both`] reads them. Nothing else is written, and nothing at all when `which` is
+/// not the copy [`damaged`] names now (InvalidData).
 #[cfg(feature = "write")]
 pub fn repair(f: &File, sector: u64, which: Damaged) -> io::Result<()> {
     let changed = |why: String| io::Error::new(io::ErrorKind::InvalidData, format!("gpt: {why}"));
@@ -483,7 +502,7 @@ fn invalid(why: String) -> io::Error {
 /// What is wrong with writing `parts` as `l` on a disk of `size` bytes.
 #[cfg(feature = "write")]
 fn check(l: &Layout, parts: &[Entry], size: u64) -> Result<(), String> {
-    if !l.sector.is_power_of_two() || !(512..=4096).contains(&l.sector) {
+    if !sector_ok(l.sector) {
         return Err(format!("sectors of {} bytes", l.sector));
     }
     if l.entries == 0 || l.entries as usize * 128 > ENTRIES_MAX {
@@ -564,11 +583,10 @@ fn header_bytes(l: &Layout, lba: u64, alt: u64, at: u64, crc: u32) -> Vec<u8> {
     h
 }
 
-/// `parts`, each in its slot `n`, as the GPT `l` says, on the disk or disk image `f`: the backup's entries and
-/// header and a sync, then the primary's and a sync, so that a power cut leaves one whole copy, then the protective
-/// MBR, which keeps the boot code of an MBR already there. The header of a backup the table had elsewhere (the
-/// disk grew) is wiped last. Nothing is written when `l` or `parts` is wrong (InvalidInput): sizes, GUIDs, names,
-/// partitions outside the usable LBAs or overlapping.
+/// `parts`, each in its slot `n`, as the GPT `l` says, on the disk or disk image `f`: the backup and a sync, the
+/// primary and a sync, then the protective MBR. An MBR already there keeps its boot code; its disk signature and its
+/// other partitions, also a hybrid MBR's, are cleared. A backup header the table had elsewhere (the disk grew) is
+/// wiped last. Nothing is written when `l` or `parts` is wrong (InvalidInput).
 #[cfg(feature = "write")]
 pub fn write(f: &File, l: &Layout, parts: &[Entry]) -> io::Result<()> {
     let size = f.metadata()?.len().max(seek_end(f));
@@ -631,16 +649,11 @@ pub fn shifted(old: &[u8], now: &[u8], n: u32, added: bool, k: u32) -> bool {
 }
 
 /// Partition `e` put in slot `e.n` of the GPT on `f`, every partition from that slot on moved one slot up; or, for
-/// None, partition `n` taken out and every partition after it moved one slot down. So a table whose slots are in the
-/// disk's order stays so, with no unused slot before a used one. A moved entry's 128 bytes are as they were (type,
-/// GUID, LBAs, attributes, name): only its slot changes. The slots before `n`, the rest of both copies and the
-/// protective MBR are as they were; each header's two CRC32s are made again. The backup's entries and header and a
-/// sync, then the primary's entries and header and a sync: until the primary's header is written the primary is the
-/// old table, whole; once its entries are, it fails its CRC32 until its header is too, and the backup, the new
-/// table, is the one read. Both copies are read back: their entries have to be the old ones moved so
-/// ([`shifted`]). Nothing is written when the GPT is not as [`both`] wants it, its used entries are no longer
-/// `was`, or not slots 1 to k (InvalidData), when `n` is no slot to fill or empty so, or the partitions then would
-/// be wrong as [`write`] has it (InvalidInput).
+/// None, partition `n` taken out and every partition after it moved one slot down. A moved entry keeps its 128 bytes;
+/// only its slot changes. The backup is written and synced before the primary, and both are read back ([`shifted`]).
+/// Nothing is written when the GPT is not as [`both`] wants it, or its used entries are no longer `was` or not slots
+/// 1 to k (InvalidData); when `n` is no slot to fill or empty so, or the partitions would then be wrong as [`write`]
+/// has it (InvalidInput).
 #[cfg(feature = "write")]
 pub fn shift(f: &File, sector: u64, was: &[Entry], n: u32, e: Option<&Entry>) -> io::Result<()> {
     let changed = |why: String| io::Error::new(io::ErrorKind::InvalidData, format!("gpt: {why}"));
@@ -1125,6 +1138,18 @@ mod write_tests {
             assert_eq!(damaged(&f, sector), None);
             let _ = std::fs::remove_file(&img);
         }
+    }
+
+    #[test]
+    fn sector_sizes_refused() {
+        let (img, f) = image("sector", 1 << 20);
+        write(&f, &Layout::new(512, 0, 2047, 128, DISK), &[part(1, LINUX_DATA, 34, 100, "a")]).unwrap();
+        for sector in [0, 1, 256, 768, 8192] {
+            assert!(read(&f, sector).is_none() && slots(&f, sector).is_none() && table_at(&f, 1, sector).is_none());
+            assert!(read_layout(&f, 1, sector).is_none() && damaged(&f, sector).is_none());
+            assert!(both(&f, sector).is_err() && table(&img, sector).is_empty());
+        }
+        let _ = std::fs::remove_file(&img);
     }
 
     #[test]

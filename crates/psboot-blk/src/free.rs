@@ -1,14 +1,10 @@
 //! Free space on a GPT disk where one new partition can go with nothing on another partition changed. On an Apple
-//! Silicon disk ([`apple`]) the table is kept as Asahi's U-Boot and Apple's tools read it: its used slots 1 to k,
-//! none unused among them (U-Boot looks for its ESP slot by slot and stops at the first unused one), in the order of
-//! the partitions on the disk ("some of Apple's tools do not like unsorted partitions", Asahi's partitioning
-//! cheatsheet; macOS and the Asahi installer keep the system recovery in the last slot). There the new partition
-//! takes the slot its place on the disk gives it, and each partition after it moves one slot up, its entry byte for
-//! byte as it was ([`crate::gpt::shift`]); removing one moves those after it one slot down again. Nothing goes before
-//! its first partition, the iBoot system container, or after its last, the system recovery. On any other disk the
-//! new partition takes the first unused slot and no other partition's number changes, also when one is removed
-//! ([`crate::gpt::fill`]). A partition made so is named [`MARK`] and the root's label, and only such a one is removed
-//! again. Nothing here writes.
+//! Silicon disk ([`apple`]) the used slots stay 1 to k in the partitions' order on the disk, as Asahi's U-Boot (which
+//! stops at the first unused slot) and Apple's tools read them: a new partition takes the slot its place gives it and
+//! those after it move one slot up ([`crate::gpt::shift`]); nothing goes before the first partition (the iBoot system
+//! container) or after the last (the system recovery). On any other disk it takes the first unused slot and no other
+//! number changes ([`crate::gpt::fill`]). A partition made here is named [`MARK`] and the root's label, and only such
+//! a one is removed again. Nothing here writes.
 use crate::gpt::{ESP, Entry, LINUX_DATA, ROOT_AARCH64, ROOT_X86_64, XBOOTLDR};
 
 /// The start of the GPT name of a partition made here: what "made by psboot" means.

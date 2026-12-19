@@ -88,7 +88,7 @@ pub fn list_in(sys: &Path, dev: &Path) -> Vec<Drive> {
 fn drive(dir: &Path, node: &Path, name: String) -> Option<Drive> {
     let text = |f: &str| fs::read_to_string(dir.join(f)).map(|s| s.trim().to_string()).unwrap_or_default();
     let size = text("size").parse::<u64>().ok()?.checked_mul(512).filter(|&s| s > 0)?;
-    let sector = text("queue/logical_block_size").parse().ok().filter(|s: &u64| s.is_power_of_two()).unwrap_or(512);
+    let sector = text("queue/logical_block_size").parse().ok().filter(|&s| gpt::sector_ok(s)).unwrap_or(512);
     let model = Some(text("device/model")).filter(|m| !m.is_empty()).unwrap_or_else(|| text("device/name"));
     let mut d = Drive {
         name,
