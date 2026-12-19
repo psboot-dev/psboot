@@ -1,5 +1,5 @@
 //! Keyboard layouts: what a key types. US's, or `psboot.keymap=<name>`'s from `/usr/share/psboot/keymaps/<name>`
-//! (psboot's initramfs or a plugin, never a disk's other files) or a plugin's [`add`].
+//! (psboot's initramfs or a plugin, never a disk's other files).
 use crate::evdev::*;
 use crate::osk;
 use psboot_core::{SHARE, log, option};
@@ -74,16 +74,12 @@ static US: LazyLock<Keymap> = LazyLock::new(|| {
     Keymap { keys: keys.collect(), altgr: false }
 });
 
-static ADDED: Mutex<Vec<(String, Keymap)>> = Mutex::new(vec![]);
-
 /// The option's name and its keymap; None for US.
 static NOW: Mutex<(String, Option<Keymap>)> = Mutex::new((String::new(), None));
 
-/// A keymap from a machine's plugin, by name, before the files' of that name; false for text that is not one.
-pub fn add(name: &str, text: &str) -> bool {
-    let m = parse(text);
-    ADDED.lock().unwrap().extend(m.clone().map(|m| (name.to_string(), m)));
-    m.is_some()
+/// Whether `text` is a keymap.
+pub fn parses(text: &str) -> bool {
+    parse(text).is_some()
 }
 
 /// The keymap `psboot.keymap=` names, from now on. One it cannot find is US's, until it can.
@@ -93,13 +89,12 @@ pub(crate) fn load() {
     if now.0 == name && (now.1.is_some() || name.is_empty() || name == "us") {
         return;
     }
-    let added = || ADDED.lock().unwrap().iter().find(|a| a.0 == name).map(|a| a.1.clone());
     let file = || {
         let plain = !name.is_empty() && !name.starts_with('.') && !name.contains('/');
         let f = Path::new("/").join(SHARE).join("keymaps").join(&name);
         plain.then(|| psboot_core::read_text(&f, 16 << 10).ok()).flatten().and_then(|t| parse(&t))
     };
-    let m = if name.is_empty() || name == "us" { None } else { added().or_else(file) };
+    let m = if name.is_empty() || name == "us" { None } else { file() };
     if m.is_none() && !name.is_empty() && name != "us" && now.0 != name {
         log!("psboot.keymap={name}: no such keymap; a US keyboard's keys");
     }

@@ -85,6 +85,11 @@ pub fn add(text: &str) -> bool {
     p.is_some()
 }
 
+/// Whether `text` is a pad profile.
+pub fn parses(text: &str) -> bool {
+    parse(text).is_some()
+}
+
 /// Every profile there is now: the files, by name, the added ones, then the one for any pad.
 pub(crate) fn profiles() -> Vec<Profile> {
     let dir = Path::new("/").join(SHARE).join("pads");

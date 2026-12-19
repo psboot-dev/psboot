@@ -843,7 +843,7 @@ mod tests {
         assert_eq!(pad.files.len(), 3);
         for (to, _, b) in &pad.files {
             assert!(
-                to.starts_with("usr/share/psboot/pads/") && psboot_ui::pad::add(std::str::from_utf8(b).unwrap()),
+                to.starts_with("usr/share/psboot/pads/") && psboot_ui::pad::parses(std::str::from_utf8(b).unwrap()),
                 "{to}"
             );
         }
@@ -855,8 +855,11 @@ mod tests {
         let keymap = all.iter().find(|s| s.name == "keymap").unwrap();
         assert_eq!(keymap.files.len(), 6);
         for (to, _, b) in &keymap.files {
-            let name = to.strip_prefix("usr/share/psboot/keymaps/").unwrap();
-            assert!(psboot_ui::keymap::add(name, std::str::from_utf8(b).unwrap()), "{to}");
+            assert!(
+                to.starts_with("usr/share/psboot/keymaps/")
+                    && psboot_ui::keymap::parses(std::str::from_utf8(b).unwrap()),
+                "{to}"
+            );
         }
     }
 
