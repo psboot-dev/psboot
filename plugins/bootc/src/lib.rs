@@ -8,6 +8,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use psboot_formats::cpio as newc;
 use psboot_images::bootc;
 use psboot_plugin::{self as host, Item, Picked, Place};
 use psboot_selinux as selinux;
@@ -200,18 +201,7 @@ impl Kept {
 
 /// A cpio (newc) header and name, padded; an error for a size newc cannot hold.
 fn cpio(name: &str, mode: u32, size: u64) -> Result<Vec<u8>, String> {
-    let too_big = |_| format!("{name}: more than one initrd file holds");
-    let (size, namesize) = (u32::try_from(size).map_err(too_big)?, u32::try_from(name.len() + 1).map_err(too_big)?);
-    let f = [0, mode, 0, 0, 1, 0, size, 0, 0, 0, 0, namesize, 0];
-    let mut h = String::from("070701");
-    for x in f {
-        h += &format!("{x:08x}");
-    }
-    let mut b = h.into_bytes();
-    b.extend_from_slice(name.as_bytes());
-    b.push(0);
-    b.resize(b.len().next_multiple_of(4), 0);
-    Ok(b)
+    newc::header_of(name, mode, size).map_err(|_| format!("{name}: more than one initrd file holds"))
 }
 
 /// Pulls `r`, builds its initrd (with `login` for the live /init) and asks psboot to boot it: why it did not, None
@@ -318,7 +308,7 @@ fn build(
         return Err(format!("the image is {}: more than one initrd file holds", mib(size)));
     }
     // The image's size in its cpio header, then the rest of the initrd.
-    squashfs::Out::write_at(&mut out, 54, format!("{size:08x}").as_bytes())?;
+    squashfs::Out::write_at(&mut out, newc::SIZE_AT as u64, format!("{size:08x}").as_bytes())?;
     let mut end = head.len() as u64 + size;
     let mut add = |out: &mut files::File, name: &str, mode: u32, data: &[u8]| -> Result<(), String> {
         let mut b = cpio(name, mode, data.len() as u64)?;
@@ -459,15 +449,6 @@ mod tests {
         *ANSWERS.lock().unwrap() = vec![back, back, back, second];
         assert_eq!(arguments("r", &Ok(None), &[]), None);
         assert!(ANSWERS.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn cpio_header() {
-        let h = cpio("init", 0o100755, 5).unwrap();
-        assert_eq!(&h[..6], b"070701");
-        assert_eq!(&h[54..62], b"00000005");
-        assert_eq!(h.len() % 4, 0);
-        assert!(cpio("big", 0o100644, CPIO_MAX + 1).is_err());
     }
 
     /// A layer that is not what its digest names puts nothing in the image.

@@ -1,5 +1,8 @@
 //! newc cpio, as the kernel unpacks it: written and read in memory; unpacking to files is psboot-core's.
-use std::io::{self, Write as _};
+use crate::io;
+use alloc::format;
+use alloc::vec;
+use alloc::vec::Vec;
 
 pub const DIR: u32 = 0o040000;
 pub const FILE: u32 = 0o100000;
@@ -31,8 +34,34 @@ fn pad(b: &mut Vec<u8>) {
 }
 
 /// A size as newc has it: 32 bits.
-fn size(n: usize, what: &str) -> io::Result<u32> {
+fn size(n: u64, what: &str) -> io::Result<u32> {
     u32::try_from(n).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, format!("cpio: {what} of 4 GiB or more")))
+}
+
+/// Where a header has its entry's size, eight hex digits.
+pub const SIZE_AT: usize = 54;
+
+/// Adds the header and name of entry `ino`, padded.
+fn head(b: &mut Vec<u8>, ino: u32, name: &str, mode: u32, len: u64, rdev: (u32, u32)) -> io::Result<()> {
+    let name = name.trim_start_matches('/');
+    let (len, namesize) = (size(len, "an entry")?, size(name.len() as u64 + 1, "a name")?);
+    let f = [ino, mode, 0, 0, 1, 0, len, 0, 0, rdev.0, rdev.1, namesize, 0];
+    b.extend(b"070701");
+    for x in f {
+        b.extend(format!("{x:08x}").bytes());
+    }
+    b.extend(name.bytes());
+    b.push(0);
+    pad(b);
+    Ok(())
+}
+
+/// The header and name of an entry of `len` bytes, padded, for data too large to hold in memory: the data, padded
+/// to 4, is the caller's to put after it. Errors as [`write`].
+pub fn header_of(name: &str, mode: u32, len: u64) -> io::Result<Vec<u8>> {
+    let mut b = vec![];
+    head(&mut b, 0, name, mode, len, (0, 0))?;
+    Ok(b)
 }
 
 /// The entries, then the trailer; an error (InvalidInput) for an entry or a name of 4 GiB or more, which newc's
@@ -40,16 +69,7 @@ fn size(n: usize, what: &str) -> io::Result<u32> {
 pub fn write<'a>(entries: impl IntoIterator<Item = Entry<'a>>) -> io::Result<Vec<u8>> {
     let mut b = vec![];
     for (ino, e) in (1..).zip(entries.into_iter().chain([Entry::new("TRAILER!!!", 0, &[])])) {
-        let name = e.name.trim_start_matches('/');
-        let (len, namesize) = (size(e.data.len(), "an entry")?, size(name.len() + 1, "a name")?);
-        let f = [ino, e.mode, 0, 0, 1, 0, len, 0, 0, e.rdev.0, e.rdev.1, namesize, 0];
-        b.extend(b"070701");
-        for x in f {
-            let _ = write!(b, "{x:08x}");
-        }
-        b.extend(name.bytes());
-        b.push(0);
-        pad(&mut b);
+        head(&mut b, ino, e.name, e.mode, e.data.len() as u64, e.rdev)?;
         b.extend(e.data);
         pad(&mut b);
     }
@@ -139,7 +159,7 @@ fn entry(b: &[u8], at: usize) -> io::Result<(Entry<'_>, Header, usize)> {
     let name_at = at + HEADER;
     let name = b.get(name_at..).and_then(|b| b.get(..namesize.saturating_sub(1)));
     let name = name.ok_or_else(|| bad("name past the end"))?;
-    let name = std::str::from_utf8(name).map_err(|_| bad("name not UTF-8"))?;
+    let name = core::str::from_utf8(name).map_err(|_| bad("name not UTF-8"))?;
     let data_at = past(name_at, namesize, "name past the end")?.next_multiple_of(4);
     let data = b.get(data_at..).and_then(|b| b.get(..size)).ok_or_else(|| bad("data past the end"))?;
     let rdev = if name == TRAILER { (0, 0) } else { (field(head, 9), field(head, 10)) };
@@ -201,9 +221,21 @@ mod tests {
 
     #[test]
     fn no_entry_of_4_gib() {
-        assert_eq!(size(u32::MAX as usize, "an entry").unwrap(), u32::MAX);
+        assert_eq!(size(u32::MAX as u64, "an entry").unwrap(), u32::MAX);
         let e = size(1 << 32, "an entry").unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    /// A header written alone, its size set after, then the data and the rest as [`write`] has them.
+    #[test]
+    fn header_alone() {
+        let mut c = header_of("/big", FILE | 0o600, 0).unwrap();
+        c[SIZE_AT..SIZE_AT + 8].copy_from_slice(b"00000003");
+        c.extend(b"abc\0");
+        c.extend(write([Entry::new("s", FILE, b"d")]).unwrap());
+        let got: Vec<_> = read(&c).unwrap().iter().map(|e| (e.name, e.data)).collect();
+        assert_eq!(got, [("big", &b"abc"[..]), ("s", b"d")]);
+        assert!(header_of("a", FILE, 1 << 32).is_err());
     }
 
     #[test]

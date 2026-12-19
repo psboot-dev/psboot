@@ -7,6 +7,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use psboot_formats::cpio;
 use psboot_plugin::{self as host, Item, Picked, Place};
 use rustix::fs::{Mode, OFlags};
 
@@ -60,28 +61,11 @@ fn again() -> String {
     };
     let kept = own.split_whitespace().filter(|w| !w.starts_with("psboot.entry=") && *w != ASKED);
     let cmdline = kept.chain(["psboot.entry=test"]).collect::<Vec<_>>().join(" ");
-    if let Err(e) = write(MORE, &newc("psboot-test-more-plugin", b"plugin\n")) {
+    let more = cpio::write([cpio::Entry::new("psboot-test-more-plugin", cpio::FILE | 0o644, b"plugin\n")]);
+    if let Err(e) = more.map_err(|e| format!("{e}")).and_then(|b| write(MORE, &b)) {
         return e;
     }
     host::boot("psboot again", "", MORE, &cmdline, "")
-}
-
-/// A newc archive of one file.
-fn newc(name: &str, data: &[u8]) -> Vec<u8> {
-    let mut b = vec![];
-    let mut entry = |name: &str, mode: u32, data: &[u8]| {
-        let fields = [1, mode, 0, 0, 1, 0, data.len() as u32, 0, 0, 0, 0, name.len() as u32 + 1, 0];
-        b.extend(b"070701");
-        fields.iter().for_each(|f| b.extend(format!("{f:08x}").as_bytes()));
-        b.extend(name.as_bytes());
-        b.push(0);
-        b.resize(b.len().next_multiple_of(4), 0);
-        b.extend(data);
-        b.resize(b.len().next_multiple_of(4), 0);
-    };
-    entry(name, 0o100644, data);
-    entry("TRAILER!!!", 0, &[]);
-    b
 }
 
 fn write(path: &str, mut b: &[u8]) -> Result<(), String> {
@@ -92,20 +76,4 @@ fn write(path: &str, mut b: &[u8]) -> Result<(), String> {
         b = &b[rustix::io::write(&fd, b).map_err(err)?..];
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn one_file_archive() {
-        let a = newc("x", b"abcde");
-        // Header, "x\0" to 112, 5 bytes to 120, the trailer's header and name to 244.
-        assert_eq!(a.len(), 244);
-        assert_eq!(&a[..14], b"07070100000001");
-        assert_eq!(&a[54..62], b"00000005");
-        assert_eq!(&a[110..117], b"x\0abcde");
-        assert_eq!(&a[230..240], b"TRAILER!!!");
-    }
 }

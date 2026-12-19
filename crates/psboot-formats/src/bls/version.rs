@@ -1,4 +1,4 @@
-use std::cmp::Ordering;
+use core::cmp::Ordering;
 
 /// UAPI version order, as systemd's strverscmp_improved: `~` sorts first, even before the end, then `-`, `^`
 /// and `.`; digit runs compare as numbers and beat letter runs; other characters only separate.

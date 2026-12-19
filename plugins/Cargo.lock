@@ -143,6 +143,7 @@ dependencies = [
 name = "psboot-bootc"
 version = "0.1.1"
 dependencies = [
+ "psboot-formats",
  "psboot-images",
  "psboot-plugin",
  "psboot-selinux",
@@ -181,9 +182,14 @@ version = "0.1.1"
 dependencies = [
  "psboot-bootcfg",
  "psboot-efiboot",
+ "psboot-formats",
  "psboot-plugin",
  "rustix",
 ]
+
+[[package]]
+name = "psboot-formats"
+version = "0.1.1"
 
 [[package]]
 name = "psboot-https"
@@ -230,6 +236,7 @@ dependencies = [
 name = "psboot-qemu"
 version = "0.1.1"
 dependencies = [
+ "psboot-formats",
  "psboot-plugin",
  "rustix",
 ]
