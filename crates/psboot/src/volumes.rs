@@ -2,7 +2,8 @@
 //! root is in that volume gets it in its initrd.
 use crate::Plugin;
 #[cfg(feature = "luks")]
-use crate::{Boot, Picked, Place, failed_boot, log, title, ui};
+use crate::{Boot, failed_boot, log, title};
+use crate::{Picked, Place, ui};
 #[cfg(feature = "luks")]
 use psboot_dm::luks;
 #[cfg(feature = "luks")]
@@ -38,8 +39,13 @@ fn unlock(locked: &[luks::Volume]) -> bool {
         let pass = luks::Secret::new(pass.into_bytes());
         let mut opened = false;
         for v in locked {
-            match v.open(&pass) {
+            // A key held down stops trying: a made-up header can make each keyslot take long.
+            match v.open(&pass, &ui::key_down) {
                 Ok(o) => opened |= o,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
+                    log!("{}: stopped", v.dev.display());
+                    break;
+                }
                 Err(e) => log!("{}: {e}", v.dev.display()),
             }
         }
@@ -69,18 +75,31 @@ impl Plugin for Volumes {
         (!locked.is_empty()).then(|| unlock(&locked))
     }
 
-    #[cfg(feature = "luks")]
     fn items(&self, place: Place) -> Vec<ui::Item> {
-        if place != Place::Entries || luks::locked().is_empty() {
+        if place != Place::Entries {
             return vec![];
         }
-        let look = ui::Look::system("locked", "Locked", ui::accent::SYSTEM);
-        vec![ui::Item { title: "Unlock encrypted volumes".into(), look, ..Default::default() }]
+        let mut items = vec![];
+        #[cfg(feature = "luks")]
+        if !luks::locked().is_empty() {
+            let look = ui::Look::system("locked", "Locked", ui::accent::SYSTEM);
+            items.push(ui::Item { title: "Unlock encrypted volumes".into(), look, ..Default::default() });
+        }
+        // Said on the screen, not only in the log: a second system's volumes are missing from the menu.
+        #[cfg(feature = "lvm")]
+        for title in psboot_dm::lvm::set_aside() {
+            let look = ui::Look::system("disk", "LVM", ui::accent::SYSTEM);
+            items.push(ui::Item { title, look, off: true, warn: true, ..Default::default() });
+        }
+        items
     }
 
-    #[cfg(feature = "luks")]
     fn picked(&self, _place: Place, _n: usize) -> Picked {
-        if unlock(&luks::locked()) { Picked::Rescan } else { Picked::Nothing }
+        #[cfg(feature = "luks")]
+        if _n == 0 && unlock(&luks::locked()) {
+            return Picked::Rescan;
+        }
+        Picked::Nothing
     }
 
     #[cfg(feature = "luks")]
@@ -91,7 +110,7 @@ impl Plugin for Volumes {
             }
             return;
         }
-        b.initrd = luks::with_keys(&b.initrd, &b.dev)
+        b.initrd = luks::with_keys(&b.initrd, &b.dev, &b.options)
             .unwrap_or_else(|e| failed_boot(format!("cannot add the passphrases: {e}")));
     }
 }

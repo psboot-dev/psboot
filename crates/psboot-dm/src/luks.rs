@@ -21,9 +21,10 @@ const SECONDARY_AT: [u64; 9] = [0x4000, 0x8000, 0x10000, 0x20000, 0x40000, 0x800
 const CSUM: std::ops::Range<usize> = 448..512;
 /// What LUKS splits a key into; with none, the key would be the same whatever the passphrase.
 const STRIPES: u64 = 4000;
-/// What a real volume keeps to: a key's bytes, PBKDF2's rounds, Argon2's memory (KiB) and memory × passes.
+/// What a real volume keeps to: a key's bytes, PBKDF2's rounds (more than cryptsetup's benchmark writes), Argon2's
+/// memory (KiB) and memory × passes.
 const KEY: RangeInclusive<u64> = 16..=64;
-const ROUNDS: u64 = 1 << 28;
+const ROUNDS: u64 = 1 << 26;
 const MEMORY: u64 = 4 << 20;
 const WORK: u64 = 1 << 30;
 /// The most of a LUKS2 header's JSON area read.
@@ -31,6 +32,11 @@ const JSON_MAX: usize = 4 << 20;
 
 fn bad(what: &str) -> io::Error {
     io::Error::other(format!("LUKS header: {what}"))
+}
+
+/// What opening returns when its `stop` said so between keyslots.
+fn stopped() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "stopped")
 }
 
 fn within(v: u64, r: RangeInclusive<u64>, what: &str) -> io::Result<u64> {
@@ -103,7 +109,7 @@ mod tests {
         put(&mut h, 208 + 40, &[0, 0, 0, 1, 0, 0, 0, 0]);
         let unlock1 = |h: &[u8]| {
             fs::write(&img, h).unwrap();
-            Volume::read(&img).unwrap().unlock1(&File::open(&img).unwrap(), b"any", 2048)
+            Volume::read(&img).unwrap().unlock1(&File::open(&img).unwrap(), b"any", 2048, &|| false)
         };
         assert!(unlock1(&h).is_err(), "no stripes");
         put(&mut h, 208 + 44, &4000u32.to_be_bytes());
@@ -123,7 +129,7 @@ mod tests {
         let unlock2 = |at: &str, v: &str| {
             let mut j = Json::parse(&header).unwrap();
             set(&mut j, at, Some(v));
-            unlock2(&j, &f, b"any", 2048, &img)
+            unlock2(&j, &f, b"any", 2048, &img, &|| false)
         };
         assert!(unlock2("keyslots/0/type", r#""luks2""#).unwrap().is_none());
         let argon = |memory: u64, time: u64| {
@@ -135,7 +141,8 @@ mod tests {
             ("keyslots/0/key_size", "0"),
             ("keyslots/0/area/key_size", "65"),
             ("keyslots/0/area/key_size", "18446744073709551615"),
-            ("keyslots/0/kdf/iterations", "268435457"),
+            ("keyslots/0/kdf/iterations", "67108865"),
+            ("digests/0/iterations", "67108865"),
             ("keyslots/0/kdf/iterations", "18446744073709551615"),
             ("keyslots/0/kdf", &argon(1 << 40, 1)),
             ("keyslots/0/kdf", &argon(64, 1 << 40)),
@@ -152,7 +159,7 @@ mod tests {
             "kdf": {"type": "pbkdf2", "hash": "sha256", "iterations": 1, "salt": "SALT"}}},
         "digests": {"0": {"keyslots": ["0"], "segments": ["0"], "hash": "sha256", "iterations": 1, "salt": "SALT",
             "digest": "DIGEST"}},
-        "segments": {"0": {"offset": "0", "size": "dynamic", "encryption": "aes-xts-plain64"}}
+        "segments": {"0": {"offset": "0", "type": "crypt", "size": "dynamic", "encryption": "aes-xts-plain64"}}
     }"#;
 
     /// `j` with `v` at `path`, its keys with a / between; None takes what is there out.
@@ -253,13 +260,13 @@ mod tests {
         }
         let v = read(&header).unwrap();
         let f = File::open(&img).unwrap();
-        let unlock = |j: &Json| unlock2(j, &f, b"any", 2048, &img);
+        let unlock = |j: &Json| unlock2(j, &f, b"any", 2048, &img, &|| false);
         let params = |tweak: u64, off: u64, more: &str| {
             format!("aes-xts-plain64 {} {tweak} {} {off}{more}", hex(&mk), img.display())
         };
         let t = unlock(v.json.as_ref().unwrap()).unwrap().unwrap();
         assert_eq!((t.len, t.params), (2048, params(0, 0, "")));
-        assert!(unlock2(v.json.as_ref().unwrap(), &f, b"other", 2048, &img).unwrap().is_none());
+        assert!(unlock2(v.json.as_ref().unwrap(), &f, b"other", 2048, &img, &|| false).unwrap().is_none());
         let with = |at: &str, v: Option<&str>| {
             let mut j = Json::parse(&header).unwrap();
             set(&mut j, at, v);
@@ -299,6 +306,10 @@ mod tests {
             ("segments/0/iv_tweak", &[Some("true"), Some("null"), Some("-1"), Some("1.5"), Some(r#""x""#)]),
             ("segments/0/iv_tweak", &[Some("9007199254740993"), Some("1e300")]),
             ("segments/0/encryption", &[None, Some("1"), Some(r#""""#), Some(r#""aes-xts-plain64 0 /dev/sda 0""#)]),
+            ("segments/0/type", &[None, Some(r#""linear""#), Some("1")]),
+            ("segments/0/integrity", &[Some(r#"{"type": "hmac(sha256)"}"#)]),
+            ("digests/0/segments", &[Some(r#"["0", "1"]"#)]),
+            ("config", &[Some(r#"{"requirements": {"mandatory": ["online-reencrypt-v2"]}}"#)]),
         ] {
             for &bad in bad {
                 assert!(with(at, bad).is_err(), "{at} {bad:?}");
@@ -322,7 +333,14 @@ mod tests {
             }
         }
 
+        let e = with("config", Some(r#"{"requirements": {"mandatory": ["online-reencrypt-v2", "x"]}}"#));
+        assert_eq!(
+            e.err().unwrap().to_string(),
+            "LUKS header: it requires online-reencrypt-v2, x, which psboot does not open"
+        );
         for (at, good, len, want) in [
+            ("config", r#"{"json_size": "12288", "requirements": {"mandatory": []}}"#, 2048, params(0, 0, "")),
+            ("segments/0/integrity", "null", 2048, params(0, 0, "")),
             ("keyslots/0/priority", "2", 2048, params(0, 0, "")),
             ("keyslots/0/area/key_size", r#""64""#, 2048, params(0, 0, "")),
             ("keyslots/0/area/offset", "32768", 2048, params(0, 0, "")),
@@ -347,8 +365,16 @@ mod tests {
             header.replace(r#""keyslots": {"0""#, heavy).replace(r#""keyslots": ["0"]"#, r#""keyslots": ["0", "1"]"#);
         let two = Json::parse(&two).unwrap();
         assert!(unlock(&two).unwrap().is_some());
-        let e = unlock2(&two, &f, b"other", 2048, &img).err().unwrap();
+        let e = unlock2(&two, &f, b"other", 2048, &img, &|| false).err().unwrap();
         assert_eq!(e.to_string(), "keyslot 0: LUKS header: memory");
+        // Stopped between keyslots: after the first, before the second.
+        let asked = std::cell::Cell::new(0);
+        let stop = || {
+            asked.set(asked.get() + 1);
+            true
+        };
+        let e = unlock2(&two, &f, b"any", 2048, &img, &stop).err().unwrap();
+        assert_eq!((e.kind(), asked.get()), (io::ErrorKind::Interrupted, 1));
 
         // A keyslot or a segment is the one its digest names, whatever the name; of keyslots, the first 32.
         let named = |slot: &str, by: &str, more: usize| {
@@ -417,8 +443,8 @@ mod tests {
             let f = File::open(&img).unwrap();
             let sectors = (32 << 20) / 512;
             let t = match &v.json {
-                None => v.unlock1(&f, pass.as_bytes(), sectors),
-                Some(j) => unlock2(j, &f, pass.as_bytes(), sectors, &img),
+                None => v.unlock1(&f, pass.as_bytes(), sectors, &|| false),
+                Some(j) => unlock2(j, &f, pass.as_bytes(), sectors, &img, &|| false),
             }
             .unwrap()
             .expect(name);
@@ -427,14 +453,14 @@ mod tests {
                 assert!(t.params.ends_with(" 1 sector_size:4096"), "{}", t.params);
             }
             let wrong = match &v.json {
-                None => v.unlock1(&f, b"wrong", sectors),
-                Some(j) => unlock2(j, &f, b"wrong", sectors, &img),
+                None => v.unlock1(&f, b"wrong", sectors, &|| false),
+                Some(j) => unlock2(j, &f, b"wrong", sectors, &img, &|| false),
             };
             assert!(wrong.unwrap().is_none(), "{name}");
             for (key, bad) in [("sector_size", r#""0""#), ("encryption", r#""aes-xts-plain64 0 /dev/sda 0""#)] {
                 let Some(mut j) = Volume::read(&img).unwrap().json.filter(|_| name == "luks2-pbkdf2") else { continue };
                 set(&mut j, &format!("segments/0/{key}"), Some(bad));
-                assert!(unlock2(&j, &f, pass.as_bytes(), sectors, &img).is_err(), "{name}: {key}");
+                assert!(unlock2(&j, &f, pass.as_bytes(), sectors, &img, &|| false).is_err(), "{name}: {key}");
             }
         }
         let _ = fs::remove_dir_all(&dir);
