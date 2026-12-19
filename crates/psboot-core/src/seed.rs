@@ -18,7 +18,8 @@ const ADD_ENTROPY: libc::c_ulong = 0x4008_5203;
 const CREDIT: usize = 256;
 
 /// Uses and replaces the seed on the partition whose top is `top`, mounted writable; creates one where its
-/// `loader` directory is and there is none. Whether the kernel got one (true) or one was made (false).
+/// `loader` directory is and there is none (systemd-boot leaves that to bootctl), so that the next boot has a seed.
+/// Whether the kernel got one (true) or one was made (false).
 ///
 /// As systemd-boot, which needs either the firmware's RNG or a system token: when the kernel's pool is not
 /// ready yet, only a machine with a LoaderSystemToken of 32 bytes or more uses the seed, so that a disk image
