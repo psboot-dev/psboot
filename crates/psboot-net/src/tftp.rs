@@ -10,18 +10,34 @@ const DEFAULT_BLOCK: usize = 512;
 const RESEND: Duration = Duration::from_secs(1);
 const TRIES: u32 = 5;
 
-/// `tftp://host[:port]/path` split up; the path has no leading `/`, as RFC 3617 has it.
-fn parse(url: &str) -> io::Result<(String, u16, String)> {
+/// The most of an ERROR packet's text that is shown.
+const ERROR_TEXT_MAX: usize = 100;
+
+/// `tftp://host[:port]/path` split up; the path has no leading `/` and its `%xx` decoded, as RFC 3617 has it.
+fn parse(url: &str) -> io::Result<(String, u16, Vec<u8>)> {
     let (host, port, rest) = crate::split(url, "tftp", 69)?;
-    let path = rest.strip_prefix('/').filter(|p| !p.is_empty());
-    let path = path.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("{url}: no file")))?;
-    Ok((host, port, path.to_string()))
+    let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidInput, format!("{url}: {why}"));
+    let path = rest.strip_prefix('/').filter(|p| !p.is_empty()).ok_or_else(|| bad("no file"))?;
+    let (mut out, mut b) = (Vec::with_capacity(path.len()), path.bytes());
+    while let Some(c) = b.next() {
+        if c != b'%' {
+            out.push(c);
+            continue;
+        }
+        let digit = |h: Option<u8>| h.and_then(|h| (h as char).to_digit(16));
+        match (digit(b.next()), digit(b.next())) {
+            // A NUL would end the file's name in the request.
+            (Some(hi), Some(lo)) if hi + lo > 0 => out.push((hi * 16 + lo) as u8),
+            _ => return Err(bad("a bad %xx")),
+        }
+    }
+    Ok((host, port, out))
 }
 
-fn rrq(path: &str) -> Vec<u8> {
+fn rrq(path: &[u8]) -> Vec<u8> {
     let mut b = vec![0, 1];
-    for s in [path, "octet", "blksize", &BLOCK.to_string(), "tsize", "0"] {
-        b.extend(s.as_bytes());
+    for s in [path, b"octet", b"blksize", BLOCK.to_string().as_bytes(), b"tsize", b"0"] {
+        b.extend(s);
         b.push(0);
     }
     b
@@ -44,6 +60,7 @@ fn oack(b: &[u8]) -> (usize, Option<u64>) {
 fn error(b: &[u8]) -> io::Error {
     let code = b.get(2..4).map_or(0, |c| u16::from_be_bytes([c[0], c[1]]));
     let text = String::from_utf8_lossy(b.get(4..).unwrap_or_default().split(|&c| c == 0).next().unwrap_or_default());
+    let text: String = text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(ERROR_TEXT_MAX).collect();
     let kind = if code == 1 { io::ErrorKind::NotFound } else { io::ErrorKind::Other };
     io::Error::new(kind, format!("TFTP: {text}"))
 }
@@ -162,9 +179,24 @@ mod tests {
 
     #[test]
     fn urls() {
-        assert_eq!(parse("tftp://10.0.2.2/pxe/pxelinux.0").unwrap(), ("10.0.2.2".into(), 69, "pxe/pxelinux.0".into()));
+        assert_eq!(
+            parse("tftp://10.0.2.2/pxe/pxelinux.0").unwrap(),
+            ("10.0.2.2".into(), 69, b"pxe/pxelinux.0".to_vec())
+        );
         assert_eq!(parse("tftp://h:6969/a").unwrap().1, 6969);
         assert!(parse("tftp://h").is_err() && parse("tftp://h/").is_err());
+        assert_eq!(parse("tftp://h/a%20b%23%c3%A9").unwrap().2, "a b#é".as_bytes());
+        for bad in ["tftp://h/a%2", "tftp://h/a%", "tftp://h/a%zz", "tftp://h/a%00"] {
+            assert!(parse(bad).unwrap_err().to_string().ends_with("a bad %xx"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn error_text() {
+        let e = error(b"\0\x05\0\x01no \x1b[2Jsuch\tfile\r\n\0");
+        assert_eq!((e.kind(), e.to_string().as_str()), (ErrorKind::NotFound, "TFTP: no [2Jsuchfile"));
+        let long = [&b"\0\x05\0\x00"[..], &[b'x'; 300], b"\0"].concat();
+        assert_eq!(error(&long).to_string(), format!("TFTP: {}", "x".repeat(ERROR_TEXT_MAX)));
     }
 
     /// An OACK and an ERROR cut short anywhere: read as far as they go, no panic.
@@ -264,7 +296,8 @@ mod tests {
     #[test]
     fn file_is_whole() {
         let to = std::env::temp_dir().join(format!("psboot-tftp-{}/f", std::process::id()));
-        assert_eq!(file(&format!("tftp://127.0.0.1:{}/a/b", serve(DATA, Some(8))), &to, 100).unwrap(), 20);
+        // The server is asked for a/b.
+        assert_eq!(file(&format!("tftp://127.0.0.1:{}/a%2fb", serve(DATA, Some(8))), &to, 100).unwrap(), 20);
         assert_eq!(std::fs::read(&to).unwrap(), DATA);
         std::fs::remove_dir_all(to.parent().unwrap()).unwrap();
     }
