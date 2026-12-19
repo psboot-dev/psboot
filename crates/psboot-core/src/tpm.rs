@@ -104,39 +104,64 @@ impl Hash {
     }
 }
 
-/// Extends PCR `pcr` with `data`'s digest in each active bank (TPM2_PCR_Extend); not at all when a bank's hash is
-/// one psboot does not have.
+/// Digest sizes of the PCR bank hashes psboot does not have (SM3_256, SHA3_256, SHA3_384, SHA3_512).
+const OTHER_BANKS: [(u16, usize); 4] = [(0x12, 32), (0x27, 32), (0x28, 48), (0x29, 64)];
+
+/// Extends PCR `pcr` with `data`'s digest in each active bank (TPM2_PCR_Extend). A bank whose hash psboot does not
+/// have gets the SHA-256 digest, cut or padded with zeros to its size, as Linux does, so that
+/// the bank does not stay as the firmware left it.
 pub fn extend(pcr: u32, data: &[u8]) -> io::Result<()> {
     extend_from(pcr, data)
 }
 
 /// [`extend`] with what `r` gives.
-pub fn extend_from(pcr: u32, mut r: impl Read) -> io::Result<()> {
-    static BANKS: OnceLock<Result<Vec<u16>, String>> = OnceLock::new();
-    let banks =
-        BANKS.get_or_init(|| banks().map_err(|e| e.to_string())).as_ref().map_err(|e| io::Error::other(e.clone()))?;
-    let mut hashes = banks
-        .iter()
-        .map(|&alg| {
-            Hash::new(alg).map(|h| (alg, h)).ok_or_else(|| io::Error::other(format!("a PCR bank of hash {alg:#x}")))
-        })
-        .collect::<io::Result<Vec<_>>>()?;
-    let mut buf = vec![0; CHUNK];
-    loop {
-        match r.read(&mut buf)? {
-            0 => break,
-            n => hashes.iter_mut().for_each(|(_, h)| h.update(&buf[..n])),
+pub fn extend_from(pcr: u32, r: impl Read) -> io::Result<()> {
+    static BANKS: OnceLock<Vec<u16>> = OnceLock::new();
+    let banks = match BANKS.get() {
+        Some(b) => b,
+        None => {
+            let b = banks()?;
+            BANKS.get_or_init(|| b)
         }
-    }
-    let mut digests = (hashes.len() as u32).to_be_bytes().to_vec();
-    for (alg, h) in hashes {
-        digests.extend(alg.to_be_bytes());
-        digests.extend(h.done());
-    }
+    };
+    let digests = digests(banks, r)?;
     // The PCR, then a password session of an empty password (TPM_RS_PW).
     let auth = [&0x4000_0009u32.to_be_bytes()[..], &[0, 0, 0, 0, 0]].concat();
     let body = [&pcr.to_be_bytes()[..], &(auth.len() as u32).to_be_bytes(), &auth, &digests].concat();
     command(&make(0x8002, 0x182, &body)).map(|_| ())
+}
+
+/// The TPML_DIGEST_VALUES of `r` for `banks`.
+fn digests(banks: &[u16], mut r: impl Read) -> io::Result<Vec<u8>> {
+    let size = |alg| OTHER_BANKS.iter().find(|&&(a, _)| a == alg).map(|&(_, n)| n);
+    for &alg in banks {
+        if Hash::new(alg).is_none() && size(alg).is_none() {
+            return Err(io::Error::other(format!("a PCR bank of hash {alg:#x}")));
+        }
+    }
+    let mut hashes = banks.iter().filter_map(|&alg| Hash::new(alg)).collect::<Vec<_>>();
+    let mut stand_in = Sha256::new();
+    let mut buf = vec![0; CHUNK];
+    loop {
+        match r.read(&mut buf)? {
+            0 => break,
+            n => {
+                hashes.iter_mut().for_each(|h| h.update(&buf[..n]));
+                stand_in.update(&buf[..n]);
+            }
+        }
+    }
+    let stand_in = stand_in.finalize();
+    let mut hashes = hashes.into_iter();
+    let mut v = (banks.len() as u32).to_be_bytes().to_vec();
+    for &alg in banks {
+        v.extend(alg.to_be_bytes());
+        match size(alg) {
+            Some(n) => v.extend(stand_in.iter().copied().chain(std::iter::repeat(0)).take(n)),
+            None => v.extend(hashes.next().expect("one hash for each bank psboot has").done()),
+        }
+    }
+    Ok(v)
 }
 
 #[cfg(test)]
@@ -148,5 +173,21 @@ mod tests {
         let mut h = super::Hash::new(0x0b).unwrap();
         h.update(b"");
         assert_eq!(h.done()[..2], [0xe3, 0xb0]);
+    }
+
+    #[test]
+    fn banks_without_a_hash_of_psboot_get_the_sha256_digest() {
+        let d = super::digests(&[0x0b, 0x12, 0x28, 0x04], &b""[..]).unwrap();
+        assert_eq!(d[..4], [0, 0, 0, 4]);
+        assert_eq!(d[4..8], [0, 0x0b, 0xe3, 0xb0]);
+        assert_eq!(d[38..40], [0, 0x12]);
+        assert_eq!(d[40..72], d[6..38]);
+        assert_eq!(d[72..74], [0, 0x28]);
+        assert_eq!(d[74..106], d[6..38]);
+        assert!(d[106..122].iter().all(|&b| b == 0));
+        assert_eq!(d[122..124], [0, 0x04]);
+        assert_eq!(d[124..126], [0xda, 0x39]);
+        assert_eq!(d.len(), 144);
+        assert!(super::digests(&[0x0b, 0x99], &b""[..]).is_err());
     }
 }
