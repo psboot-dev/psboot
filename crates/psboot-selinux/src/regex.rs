@@ -419,6 +419,11 @@ impl Regex {
         Ok(Regex { prog: prog.prog, sets: prog.sets, prefix })
     }
 
+    /// The bytes it takes.
+    pub fn size(&self) -> usize {
+        self.prog.len() * size_of::<Inst>() + self.sets.len() * size_of::<Set>() + self.prefix.len()
+    }
+
     /// Whether the whole of `s` matches.
     pub fn matches(&self, s: &[u8], c: &mut Cache) -> bool {
         let Some(s) = s.strip_prefix(&self.prefix[..]) else { return false };
