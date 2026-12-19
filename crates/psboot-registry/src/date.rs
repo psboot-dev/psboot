@@ -1,18 +1,15 @@
 //! A server's time, for a machine whose clock is not set: the Date header of one answer. Over https it is asked on a
 //! connection of its own that nothing else is read from, its server checked by psboot_clock::NotYetValid: the
 //! clock of such a machine is its build's time, when a certificate issued since is not valid yet.
-use crate::registry::{agent, test_roots};
+use crate::registry::{ANSWER, CONNECT, agent, test_roots};
 use psboot_clock::{NotYetValid, date_header};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::Duration;
 use ureq::http::Uri;
 
-const CONNECT: Duration = Duration::from_secs(20);
-const ANSWER: Duration = Duration::from_secs(30);
 /// The most of an answer's status line and headers that is read.
 const HEAD_MAX: usize = 64 << 10;
 

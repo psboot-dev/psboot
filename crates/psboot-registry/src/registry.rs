@@ -7,20 +7,29 @@ use psboot_images::registry::MANIFEST_ACCEPT;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 use ureq::http::Response;
 
 /// How long a connection may bring nothing: ureq waits for ever otherwise, and so would the progress screen. A
 /// blob's download is resumed where it stopped ([`BlobReader`]); anything else fails.
 pub(crate) const STALL: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+/// How long a connection may take to open, and its answer's head to come.
+pub(crate) const CONNECT: Duration = Duration::from_secs(20);
+pub(crate) const ANSWER: Duration = Duration::from_secs(30);
+/// The most a manifest or an index may have.
+pub(crate) const MANIFEST_MAX: u64 = 4 << 20;
+/// What [`get_bytes`] and [`get_https`] read at most.
+pub(crate) const BODY_MAX: u64 = 64 << 20;
+/// The most a file of [`files`] may have.
+const BOOT_FILE_MAX: u64 = 256 << 20;
 
 pub(crate) fn agent() -> &'static ureq::Agent {
     static A: OnceLock<ureq::Agent> = OnceLock::new();
     A.get_or_init(|| {
         let c = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(20)))
-            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .timeout_connect(Some(CONNECT))
+            .timeout_recv_response(Some(ANSWER))
             .timeout_per_read(Some(STALL));
         let mut tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(provider());
         if let Some(pem) = test_ca() {
@@ -63,7 +72,7 @@ pub(crate) fn test_roots() -> Option<Vec<rustls::pki_types::TrustAnchor<'static>
 }
 
 pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
-    read_url(url, false, CATALOG_MAX)
+    read_url(url, false, BODY_MAX)
 }
 
 /// As [`get_bytes`], refusing a URL or a redirect that is not https.
@@ -71,11 +80,8 @@ pub fn get_https(url: &str) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err(format!("{url}: not https"));
     }
-    read_url(url, true, CATALOG_MAX)
+    read_url(url, true, BODY_MAX)
 }
-
-/// What [`get_bytes`] and [`get_https`] read at most.
-const CATALOG_MAX: u64 = 64 << 20;
 
 /// `url`'s body, up to `limit` bytes: from an https:// URL, no redirect that is not https.
 pub fn get_up_to(url: &str, limit: u64) -> Result<Vec<u8>, String> {
@@ -247,12 +253,12 @@ fn token(params: &[(String, String)], repo: &Repo) -> Result<String, String> {
 }
 
 /// Bearer tokens by endpoint and repository.
-static TOKENS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+static TOKENS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
 
 /// GETs url in repo, with a token from the registry's challenge after a 401.
 pub(crate) fn get(repo: &Repo, url: &str, headers: &[(&str, &str)]) -> Result<Response<ureq::Body>, String> {
     let key = format!("{}/{}", repo.endpoint, repo.name);
-    let cached = || TOKENS.lock().unwrap().get_or_insert_default().get(&key).cloned();
+    let cached = || TOKENS.lock().unwrap().get(&key).cloned();
     let mut fresh = false;
     loop {
         let mut req = agent().get(url);
@@ -272,7 +278,7 @@ pub(crate) fn get(repo: &Repo, url: &str, headers: &[(&str, &str)]) -> Result<Re
                     .find(|c| c.0.eq_ignore_ascii_case("bearer"))
                     .ok_or_else(|| format!("{url}: HTTP 401 without a Bearer challenge"))?;
                 let t = token(&params, repo).map_err(|e| format!("{url}: token: {e}"))?;
-                TOKENS.lock().unwrap().get_or_insert_default().insert(key.clone(), t);
+                TOKENS.lock().unwrap().insert(key.clone(), t);
                 fresh = true;
             }
             401 => return Err(format!("{url}: HTTP 401 with a new token")),
@@ -288,7 +294,7 @@ fn fetch_raw(repo: &Repo, reference: &str) -> Result<(Vec<u8>, String), String> 
     let mut r = get(repo, &url, &[("Accept", MANIFEST_ACCEPT)])?;
     let header = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("");
     let header = header.split(';').next().unwrap_or("").trim().to_string();
-    let body = r.body_mut().with_config().limit(4 << 20).read_to_vec().map_err(|e| format!("{url}: {e}"))?;
+    let body = r.body_mut().with_config().limit(MANIFEST_MAX).read_to_vec().map_err(|e| format!("{url}: {e}"))?;
     if oci::sha256(reference).is_ok() && oci::digest(&body) != reference {
         return Err(format!("{url}: the manifest's digest is {}", oci::digest(&body)));
     }
@@ -436,7 +442,7 @@ pub fn files(image: &str, names: &[&str]) -> Result<Vec<(String, Vec<u8>)>, Stri
         .filter(|b| names.contains(&b.title.as_str()))
         .map(|b| {
             let mut r = BlobReader::new(&b);
-            if b.size > 256 << 20 {
+            if b.size > BOOT_FILE_MAX {
                 return Err(format!("{}: {} MiB is too big for a boot file", b.title, b.size >> 20));
             }
             let mut data = Vec::with_capacity(b.size as usize);
@@ -509,7 +515,7 @@ mod tests {
         // ureq checks each redirect's URL the same way, before it connects.
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/catalog.json", server.local_addr().unwrap());
-        assert!(read_url(&url, true, CATALOG_MAX).unwrap_err().contains("https only"));
+        assert!(read_url(&url, true, BODY_MAX).unwrap_err().contains("https only"));
         server.set_nonblocking(true).unwrap();
         assert!(server.accept().is_err(), "connected over http");
     }
