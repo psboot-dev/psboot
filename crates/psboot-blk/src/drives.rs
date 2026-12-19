@@ -12,14 +12,16 @@ pub enum Table {
     None,
     Gpt,
     Mbr,
+    /// A protective MBR and no GPT that passes UEFI's checks: no partitions are read from it.
+    DamagedGpt,
 }
 
 impl Table {
-    /// "gpt", "mbr" or "".
+    /// "gpt", "mbr" or "": "gpt" for a damaged one too.
     pub fn name(self) -> &'static str {
         match self {
             Table::None => "",
-            Table::Gpt => "gpt",
+            Table::Gpt | Table::DamagedGpt => "gpt",
             Table::Mbr => "mbr",
         }
     }
@@ -55,7 +57,7 @@ pub struct Drive {
     pub table: Table,
     /// A GPT's room for partitions: bytes from its first usable LBA to after its last; else 0 and 0.
     pub usable: (u64, u64),
-    /// A GPT's slots, used or not (128 for one whose header is elsewhere); else 0.
+    /// A GPT's slots, used or not; else 0.
     pub slots: u32,
     /// A file system on the whole disk, and its label.
     pub fs: String,
@@ -63,26 +65,14 @@ pub struct Drive {
     pub parts: Vec<Partition>,
 }
 
-/// Not disks to install on: loop devices, RAM disks, device mapper and MD volumes, optical drives.
-const NOT: [&str; 6] = ["loop", "ram", "zram", "dm-", "md", "sr"];
-
-/// Every whole disk in /sys/class/block, by name; none with no medium (a card reader without a card).
+/// Every whole disk in /sys/class/block ([`crate::root::whole_disks`]), by name.
 pub fn list() -> Vec<Drive> {
     list_in(Path::new("/sys/class/block"), Path::new("/dev"))
 }
 
 /// [`list`], from the sysfs class directory `sys`, the nodes in `dev`.
 pub fn list_in(sys: &Path, dev: &Path) -> Vec<Drive> {
-    let mut names: Vec<String> = fs::read_dir(sys)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| !e.path().join("partition").exists())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !NOT.iter().any(|p| n.starts_with(p)))
-        .collect();
-    names.sort();
-    names.into_iter().filter_map(|n| drive(&sys.join(&n), &dev.join(&n), n)).collect()
+    crate::root::whole_disks(sys).into_iter().filter_map(|n| drive(&sys.join(&n), &dev.join(&n), n)).collect()
 }
 
 fn drive(dir: &Path, node: &Path, name: String) -> Option<Drive> {
@@ -103,19 +93,23 @@ fn drive(dir: &Path, node: &Path, name: String) -> Option<Drive> {
     if let Some(fs) = probe_at(&f, 0) {
         (d.fs, d.label) = (fs.kind.into(), fs.label);
     }
-    let found = gpt::usable(&f, sector).or_else(|| gpt::usable_at(&f, gpt::elsewhere_of(node)?, sector));
-    if let Some(((first, last), entries)) = found {
+    let found = gpt::found(&f, sector).or_else(|| gpt::found_at(&f, gpt::elsewhere_of(node)?, sector));
+    if let Some(t) = found {
         d.table = Table::Gpt;
+        let (first, last) = (t.layout.first_usable, t.layout.last_usable);
         // A table whose numbers are past any disk is not one to install beside: the drive is left out.
         d.usable = (first.checked_mul(sector)?, last.checked_add(1)?.checked_mul(sector)?);
-        d.slots = gpt::slots(&f, sector).unwrap_or(128);
-        d.parts = entries
+        d.slots = t.layout.entries;
+        d.parts = t
+            .entries
             .into_iter()
             .map(|e| {
                 let size = e.last_lba.checked_add(1)?.checked_sub(e.first_lba)?.checked_mul(sector)?;
                 Some(part(&f, e.n, e.first_lba.checked_mul(sector)?, size, e.name, e.kind))
             })
             .collect::<Option<_>>()?;
+    } else if protective(&f, sector) {
+        d.table = Table::DamagedGpt;
     } else if let Some(p) = mbr(&f, sector).filter(|_| !matches!(d.fs.as_str(), "vfat" | "ntfs" | "exfat")) {
         d.table = Table::Mbr;
         d.parts = p;
@@ -141,6 +135,12 @@ fn slots(b: &[u8]) -> Option<[(u8, u8, u64, u64); 4]> {
     let s = |i: usize| (b[446 + 16 * i], b[450 + 16 * i], le(454 + 16 * i), le(458 + 16 * i));
     let all = [s(0), s(1), s(2), s(3)];
     all.iter().all(|e| e.0 == 0 || e.0 == 0x80).then_some(all)
+}
+
+/// Whether the MBR of `f` is a GPT's protective one: a partition of type ee.
+fn protective(f: &File, sector: u64) -> bool {
+    let mut b = vec![0; sector as usize];
+    f.read_exact_at(&mut b, 0).is_ok() && slots(&b).is_some_and(|s| s.iter().any(|e| e.1 == 0xee))
 }
 
 /// The partitions of an MBR, the primary ones by slot, then the logical ones from 5 as Linux numbers them.
@@ -239,7 +239,9 @@ mod tests {
         let block = |at: &str, name: &str, mib: u64, sector: u64, files: &[(&str, &str)], parts: &[&str]| {
             let d = devices.join(at).join("block").join(name);
             fs::create_dir_all(d.join("queue")).unwrap();
-            fs::create_dir_all(d.join("device")).unwrap();
+            if at != "virtual" {
+                fs::create_dir_all(d.join("device")).unwrap();
+            }
             fs::write(d.join("size"), format!("{}\n", (mib << 20) / 512)).unwrap();
             fs::write(d.join("queue/logical_block_size"), format!("{sector}\n")).unwrap();
             fs::write(d.join("removable"), "0\n").unwrap();
@@ -296,15 +298,24 @@ mod tests {
             &[],
         );
         vfat(&sdd, 0, "FLOPPY");
-        for no in ["loop0", "dm-0", "md127", "sr0", "zram0", "ram0"] {
+        // A protective MBR left of a GPT that is gone.
+        let sdf = block("0000:00:17.0/ata3/host2/target2:0:0/2:0:0:0", "sdf", 8, 512, &[], &[]);
+        sfdisk(&sdf, &[], "label: gpt\nsize=1MiB, type=linux\n");
+        let f = File::options().write(true).open(&sdf).unwrap();
+        f.write_all_at(&[0; 512], 512).unwrap();
+        f.write_all_at(&[0; 512], (8 << 20) - 512).unwrap();
+        for no in ["loop0", "dm-0", "md127", "zram0", "ram0", "nbd0"] {
             block("virtual", no, 8, 512, &[], &[]);
         }
+        block("0000:00:1f.2/ata4/host3/target3:0:0/3:0:0:0", "sr0", 8, 2048, &[("device/type", "5\n")], &[]);
         block("0000:00:1d.0/mmc_host/mmc0/mmc0:aaaa", "mmcblk0", 0, 512, &[], &[]);
 
         let got = list_in(&sys, &dev);
         let names: Vec<&str> = got.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(names, ["nvme0n1", "sda", "sdb", "sdc", "sdd"]);
+        assert_eq!(names, ["nvme0n1", "sda", "sdb", "sdc", "sdd", "sdf"]);
+        assert_eq!(crate::root::whole_disks(&sys), names);
         let (nvme, a, b, c, d) = (&got[0], &got[1], &got[2], &got[3], &got[4]);
+        assert_eq!((got[5].table, got[5].parts.len(), got[5].slots), (Table::DamagedGpt, 0, 0));
         if big_sectors {
             assert_eq!((nvme.sector, nvme.table, nvme.model.as_str()), (4096, Table::Gpt, ""));
             assert_eq!((nvme.parts[0].start, nvme.parts[0].size), (256 * 4096, 2048 * 4096));
