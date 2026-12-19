@@ -52,7 +52,9 @@ pub fn fs_in(b: &[u8]) -> Option<Fs> {
         |r: &[u8]| String::from_utf8_lossy(r.split(|&c| c == 0).next().unwrap_or_default()).trim_end().to_string();
     let b = b.get(..PROBE)?;
     let sb = &b[1024..];
-    if sb[0x38..0x3a] == [0x53, 0xef] {
+    // The magic, and two fields a FAT with 0xef53 in that place seldom has as well: inodes, and blocks of 1 to
+    // 64 KiB.
+    if sb[0x38..0x3a] == [0x53, 0xef] && le(sb, 0, 4)? != 0 && le(sb, 0x18, 4)? <= 6 {
         return Some(Fs { kind: "ext4", label: text(&sb[0x78..0x88]), uuid: uuid(&sb[0x68..0x78]) });
     }
     if &b[0x10040..0x10048] == b"_BHRfS_M" {
@@ -353,6 +355,23 @@ mod tests {
             }
         }
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// A FAT16 boot sector with 0xef53 where ext's magic is, in its first FAT: vfat, unless the fields around it are
+    /// an ext superblock's.
+    #[test]
+    fn ext_magic_in_a_fat() {
+        let mut b = vec![0; PROBE];
+        b[0x36..0x39].copy_from_slice(b"FAT");
+        b[0x1fe..0x200].copy_from_slice(&[0x55, 0xaa]);
+        b[1024..1024 + 0x40].fill(0xff);
+        b[1024 + 0x38..1024 + 0x3a].copy_from_slice(&[0x53, 0xef]);
+        assert_eq!(fs_in(&b).unwrap().kind, "vfat");
+        b[1024 + 0x18..1024 + 0x1c].copy_from_slice(&2u32.to_le_bytes());
+        b[1024..1028].fill(0);
+        assert_eq!(fs_in(&b).unwrap().kind, "vfat");
+        b[1024] = 1;
+        assert_eq!(fs_in(&b).unwrap().kind, "ext4");
     }
 
     #[test]

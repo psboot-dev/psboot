@@ -44,6 +44,9 @@ pub trait Disks {
         let (sig, n) = id.split_once('-').filter(|(s, n)| s.len() == 8 && n.len() == 2)?;
         let (sig, n) = (u32::from_str_radix(sig, 16).ok().filter(|&s| s != 0)?, u32::from_str_radix(n, 16).ok()?);
         let has = |(disk, sector): &(PathBuf, u64)| {
+            if !gpt::sector_ok(*sector) {
+                return false;
+            }
             let mut b = vec![0; *sector as usize];
             let read = fs::File::open(disk).is_ok_and(|f| f.read_exact_at(&mut b, 0).is_ok());
             // Its signature, the four partitions' types (ee: a GPT's), 55 aa.
@@ -182,7 +185,8 @@ impl Disks for Sysfs {
             .map(|d| {
                 let sector = fs::read_to_string(sys().join(&d).join("queue/logical_block_size"))
                     .ok()
-                    .and_then(|s| s.trim().parse().ok());
+                    .and_then(|s| s.trim().parse().ok())
+                    .filter(|&s| gpt::sector_ok(s));
                 (Path::new("/dev").join(d), sector.unwrap_or(512))
             })
             .collect()
