@@ -237,13 +237,13 @@ impl Table {
         for &(ha, he, ty) in holes {
             let (ha, he) = (ha.max(a), he.min(e));
             if ha < he {
-                self.range(a, ha - a, 1);
+                self.range(a, ha - a, lb::MEM_RAM);
                 self.range(ha, he - ha, ty);
                 a = he;
             }
         }
         if a < e {
-            self.range(a, e - a, 1);
+            self.range(a, e - a, lb::MEM_RAM);
         }
     }
 }
@@ -605,6 +605,7 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     if fb.0 != 0 && fb.1 != 0 {
         write_combining(pt, fb.0, fb.1);
     }
+    ptr::write_bytes(GDT_DESC as *mut u8, 0, 0x1000);
     let gdt = (GDT_DESC + 0x10) as *mut u64;
     *gdt.add(2) = 0x00cf9b000000ffff;
     *gdt.add(3) = 0x00cf93000000ffff;
