@@ -523,11 +523,12 @@ mod tests {
     }
 
     /// A real policy's labels against libselinux's, as matchpathcon gives them: PSBOOT_SELINUX=<its contexts/files
-    /// directory>; the paths one a line in PSBOOT_SELINUX_PATHS=<file>, else a few every system has.
+    /// directory>, without which nothing is compared; the paths one a line in PSBOOT_SELINUX_PATHS=<file>, else a
+    /// few every system has.
     #[test]
     #[ignore = "needs matchpathcon and a policy"]
     fn as_libselinux() {
-        let dir = std::env::var("PSBOOT_SELINUX").expect("PSBOOT_SELINUX=<a policy's contexts/files directory>");
+        let Ok(dir) = std::env::var("PSBOOT_SELINUX") else { return };
         let text = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).ok();
         let files = FILES.map(text);
         let (dist, local) = (text("file_contexts.subs_dist"), text("file_contexts.subs"));
