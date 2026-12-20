@@ -22,6 +22,7 @@ mod deployment;
 pub use deployment::Deployment;
 #[cfg(feature = "core")]
 pub mod count;
+pub mod counted;
 #[cfg(feature = "core")]
 pub mod next;
 pub mod origin;

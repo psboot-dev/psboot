@@ -1,8 +1,8 @@
 //! Boot counting from the booted system, as systemd-bless-boot does it with LoaderBootCountPath: psboot names the
 //! entry file it counted in `psboot.counted=`, and `bless good` takes the counter off once boot-complete.target
 //! is reached; `health` runs the checks before that target.
+use psboot_bootc_layout::counted::{bad, good};
 use psboot_core::bls::rename_new;
-use psboot_formats::bls::counter;
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::os::unix::ffi::OsStrExt;
@@ -27,23 +27,6 @@ fn counted(cmdline: &str) -> Option<(String, PathBuf)> {
     let plain = path.components().skip(1).all(|c| matches!(c, Component::Normal(_)));
     let ok = path.has_root() && plain && path.extension().is_some_and(|e| e == "conf") && !uuid.contains('/');
     ok.then(|| (uuid.to_string(), path))
-}
-
-/// The name a counted entry's file gets once its boot is good: without the counter.
-fn good(file: &Path) -> Option<PathBuf> {
-    let (plain, tries) = counter(file.file_name()?.to_str()?);
-    tries.map(|_| file.with_file_name(plain))
-}
-
-/// The name it gets when it is bad, as systemd-bless-boot's: no tries left, the ones done kept.
-fn bad(file: &Path) -> Option<PathBuf> {
-    let (plain, (_, done)) = match counter(file.file_name()?.to_str()?) {
-        (p, Some(t)) => (p, t),
-        _ => return None,
-    };
-    let (base, ext) = plain.rsplit_once('.')?;
-    let to = if done > 0 { format!("{base}+0-{done}.{ext}") } else { format!("{base}+0.{ext}") };
-    Some(file.with_file_name(to))
 }
 
 /// Renames the counted file under `top` to the name `to` gives it; already done when only that is there.
