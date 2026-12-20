@@ -1,6 +1,7 @@
 //! A laid-out tree drawn on psboot's canvas: rectangles in theme pixels times the scale, pictures scaled with
 //! psboot's filters, text in psboot's fonts at its size times the scale.
 use super::layout::{Laid, Rect};
+use super::metrics::{Align, TextStyle, shown, wrap};
 use super::node::Node;
 use super::paint::{self, Kept};
 use super::pf2::{self, Face, Faces};
@@ -22,8 +23,6 @@ const FILE_MAX: u64 = 16 << 20;
 const KEPT_MAX: usize = 24 << 20;
 /// The most scaled pictures kept, those that did not load included.
 const SCALED_COUNT: usize = 1024;
-/// The most characters of one text drawn or measured.
-pub const TEXT_MAX: usize = 256;
 /// Tiles narrower or lower than this many pixels are repeated into one larger picture first.
 const TILE_MIN: usize = 64;
 /// The most glyph tiles kept, and the widest or highest one.
@@ -31,10 +30,7 @@ const GLYPHS_KEPT: usize = 256;
 const GLYPH_TILE_MAX: usize = 1024;
 /// The most `*` a passphrase is shown as.
 const TYPED_MAX: usize = 1024;
-/// The most rows a native text wraps into, the most space it puts between its letters and the widest line a
-/// native stroke or ring has, in theme pixels; the largest font size drawn, in screen pixels.
-pub const WRAP_MAX: usize = 8;
-pub const TRACKING_MAX: f32 = 100.0;
+/// The widest line a native stroke or ring has, in theme pixels; the largest font size drawn, in screen pixels.
 const STROKE_MAX: i32 = 128;
 const FONT_DRAWN_MAX: f32 = 1024.0;
 /// See-through subtrees inside each other at most; deeper ones are drawn opaque.
@@ -49,16 +45,6 @@ pub enum Typed<'a> {
     Lines(&'a [String], (usize, usize)),
     /// So many characters of a passphrase.
     Stars(usize),
-}
-
-/// A theme's scale on a screen `h` pixels high: a 1080-line screen's theme pixels are this many pixels.
-pub fn scale(h: usize) -> f32 {
-    (h as f32 / 1080.0).max(1.0)
-}
-
-/// The first [`TEXT_MAX`] characters of `t`.
-pub fn shown(t: &str) -> &str {
-    t.char_indices().nth(TEXT_MAX).map_or(t, |(i, _)| &t[..i])
 }
 
 /// A picture file's bytes: a regular file, no link, at most [`FILE_MAX`].
@@ -763,7 +749,7 @@ impl Draw<'_> {
             let f = RefCell::new(&mut *self.f);
             let width = |r: &str| run.width(&mut f.borrow_mut(), r);
             if st.wrap > 1 {
-                super::dialog::wrap(&t, max.max(1.0) as u32, st.wrap, &|r| width(r).ceil() as u32)
+                wrap(&t, max.max(1.0) as u32, st.wrap, &|r| width(r).ceil() as u32)
             } else if st.ellipsis && width(&t) > max + SLACK {
                 vec![fit(&t, max, &width)]
             } else {
@@ -990,51 +976,6 @@ fn fill_of(p: &mut Pics, sheet: &Sheet, n: &Node, b: Px, clip: Px, r: f32) -> bo
     true
 }
 
-/// Where a native text's rows go across its box.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Align {
-    Left,
-    Centre,
-    Right,
-}
-
-/// How a native text is set: `align` (left, center, right), `wrap` (rows at most), `ellipsis` (`end`, or `none`),
-/// `tracking` (theme pixels between letters), `transform` (`upper`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TextStyle {
-    pub align: Align,
-    pub wrap: usize,
-    pub ellipsis: bool,
-    pub tracking: f32,
-    pub upper: bool,
-}
-
-impl TextStyle {
-    pub fn of(sheet: &Sheet, n: &Node) -> TextStyle {
-        let get = |k: &str| sheet.get_state(n, k);
-        TextStyle {
-            align: match get("align") {
-                Some("center") => Align::Centre,
-                Some("right") => Align::Right,
-                _ => Align::Left,
-            },
-            wrap: get("wrap").map_or(1, |v| int(v).clamp(1, WRAP_MAX as i64) as usize),
-            ellipsis: get("ellipsis") != Some("none"),
-            tracking: get("tracking").and_then(number).map_or(0.0, |t| t.clamp(-TRACKING_MAX, TRACKING_MAX)),
-            upper: get("transform") == Some("upper"),
-        }
-    }
-
-    /// `t` as it is drawn.
-    pub fn shown<'t>(&self, t: &'t str) -> std::borrow::Cow<'t, str> {
-        if self.upper {
-            std::borrow::Cow::Owned(shown(&t.to_uppercase()).to_string())
-        } else {
-            std::borrow::Cow::Borrowed(t)
-        }
-    }
-}
-
 /// `t` cut with `…` to fit `max`.
 fn fit(t: &str, max: f32, width: &dyn Fn(&str) -> f32) -> String {
     let mut out = t.to_string();
@@ -1164,8 +1105,6 @@ mod tests {
 
     #[test]
     fn scales() {
-        assert_eq!((scale(720), scale(1080), scale(2160)), (1.0, 1.0, 2.0));
-        assert_eq!(shown(&"é".repeat(300)).chars().count(), TEXT_MAX);
         assert_eq!(px(Rect { x: 3, y: 4, w: 5, h: 6 }, 1.5), Px { x0: 5, y0: 6, x1: 12, y1: 15 });
     }
 

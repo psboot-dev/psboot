@@ -8,48 +8,17 @@ use crate::menu::BarAt;
 use crate::osk::{self, Osk};
 use crate::pad::Profile;
 use crate::theme::Theme;
+use crate::tree::metrics::{
+    ABOVE_FOOT, CONSOLE_TOP, ENTRY_ROOM, ENTRY_STEP, ENTRY_TOP, FIELD, FIELD_GAP, NOTE_OVER_KEYS, PAGE_TOP, PILL_FONT,
+    PILL_PAD, READING_WIDTH, ROW, TEXT, TITLE, foot, osk_place, shape,
+};
 use psboot_core::icon::Look;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
-/// Sizes at [`crate::gfx::LINES`]: of titles, of text, of a row of it, and how high the hints' baseline is.
-pub(crate) const TITLE: f32 = 34.0;
-const TEXT: f32 = 24.0;
-const ROW: f32 = 34.0;
-const FOOT: f32 = 48.0;
 /// What a field says while Caps Lock is on.
 pub(crate) const CAPS: &str = "Caps Lock";
-/// How wide text to read is at most.
-pub(crate) const READING_WIDTH: f32 = 1600.0;
-/// The read page's text's top, and the room between text and the hints.
-pub(crate) const PAGE_TOP: f32 = 190.0;
-pub(crate) const ABOVE_FOOT: f32 = 60.0;
-/// The console's and the entry editor's: the keyboard's largest key and its room over the hints; a field's
-/// height, and the gap around it.
-const KEY: f32 = 64.0;
-const OVER_KEYS: f32 = 56.0;
-pub(crate) const FIELD: f32 = 56.0;
-pub(crate) const FIELD_GAP: f32 = 20.0;
-/// The console's top; the entry editor's top, its rows' step, the room under them, and its note's place over the
-/// keyboard.
-pub(crate) const CONSOLE_TOP: f32 = 130.0;
-pub(crate) const ENTRY_TOP: f32 = 170.0;
-pub(crate) const ENTRY_STEP: f32 = 66.0;
-pub(crate) const ENTRY_ROOM: f32 = 70.0;
-pub(crate) const NOTE_OVER_KEYS: f32 = 28.0;
-
-/// The hints' baseline.
-pub(crate) fn foot(c: &Canvas) -> f32 {
-    c.h as f32 - FOOT * c.scale()
-}
-
-/// The console's and the entry editor's keyboard over the hints at `foot`, `bw` wide at most, when `shown`: its
-/// keys' size, and its top, else the top of the room over the hints.
-pub(crate) fn osk_place(foot: f32, s: f32, bw: f32, shown: bool) -> (f32, f32) {
-    let unit = (bw / osk::WIDTH).min(KEY * s);
-    (unit, foot - OVER_KEYS * s - if shown { osk::HEIGHT as f32 * unit } else { 0.0 })
-}
 
 /// Where the entries are: a box for each one on the screen.
 #[derive(Default)]
@@ -251,19 +220,7 @@ pub(crate) fn letter_of(it: &Item) -> (char, u32) {
     (ch, color)
 }
 
-/// A pad's buttons that are shapes, by what a profile calls them.
-pub(crate) fn shape(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "cross" => r#"<path d="M11 11l10 10M21 11L11 21" stroke-width="2.6"/>"#,
-        "circle" => r#"<circle cx="16" cy="16" r="5.5" stroke-width="2.4"/>"#,
-        "square" => r#"<rect x="11" y="11" width="10" height="10" stroke-width="2.4"/>"#,
-        "triangle" => r#"<path d="M16 9.5l6.5 11h-13z" stroke-width="2.4" stroke-linejoin="round"/>"#,
-        "dpad" => r#"<path d="M13 6h6v7h7v6h-7v7h-6v-7H6v-6h7z" fill="currentColor" stroke="none"/>"#,
-        _ => return None,
-    })
-}
-
-/// One of them as a picture in `color`.
+/// A pad's button that is a shape ([`shape`]) as a picture in `color`.
 fn button_svg(name: &str, color: u32) -> Option<String> {
     let shape = shape(name)?;
     let ring = if name == "dpad" { "" } else { r#"<circle cx="16" cy="16" r="14" stroke-width="1.8"/>"# };
@@ -271,10 +228,6 @@ fn button_svg(name: &str, color: u32) -> Option<String> {
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" color="#{color:06x}"><g fill="none" stroke="#{color:06x}">{ring}{shape}</g></svg>"##
     ))
 }
-
-/// A pill's font size, and how much wider than its name it is, as parts of its height.
-pub(crate) const PILL_FONT: f32 = 0.5;
-pub(crate) const PILL_PAD: f32 = 0.6;
 
 /// A button at `x`, its middle at `y`; how wide it is. Drawn only with `c`.
 pub(crate) fn button_glyph(

@@ -7,6 +7,8 @@
 //! - `value`: property lookup through `class`, and the value kinds.
 //! - `state`: the states, `when` and bound progress psboot sets on a native tree.
 //! - `layout`: sizes and rectangles for every node.
+//! - `metrics`: the sizes layout and drawing share: scale, text setting and wrapping, pad buttons, psboot's own
+//!   screens' places.
 //! - `menu`, `places`: the boot menu built from the templates, and psboot's own parts in a native tree.
 //! - `screen`, `text`: the boot menu in graphics, and on a terminal.
 //! - `dialog`, `prompt`, `ask`: psboot's dialogs, typed lines and questions in a theme.
@@ -21,6 +23,7 @@ pub mod draw;
 pub mod keys;
 pub mod layout;
 pub mod menu;
+pub mod metrics;
 pub mod native;
 pub mod node;
 pub mod paint;

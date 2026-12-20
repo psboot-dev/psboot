@@ -1,9 +1,9 @@
 //! psboot's questions, confirmations and messages in a native tree: the children of the root `ask` node laid out
 //! over the screen's background, its texts bound to what psboot asks, its `__choices__` holding a clone of
 //! `template_choice` for each answer and its `__hints__` a clone of `template_hint` for each hint.
-use super::dialog::wrap;
-use super::draw::{Images, TextStyle, px};
+use super::draw::{Images, px};
 use super::layout::{self, Direction, Rect as At};
+use super::metrics::{TextStyle, wrap};
 use super::node::Node;
 use super::screen::{Loaded, resolve_own, said, with_env};
 use super::state::{self, HOVER, WARN};
@@ -530,7 +530,7 @@ mod tests {
         (n.laid.visible, n.laid.outer.w) = (true, 100);
         let mut screen = many.children[0].clone();
         rows(&mut screen, Sheet::of(&many, Dialect::Native), &|t: &str, _: &str| t.chars().count() as u32 * 10);
-        assert_eq!(screen.children[0].children.len(), super::super::draw::WRAP_MAX.min(ASK_ROWS_MAX));
+        assert_eq!(screen.children[0].children.len(), super::super::metrics::WRAP_MAX.min(ASK_ROWS_MAX));
         let n = &mut screen.children[0].children[0];
         assert!(n.prop("text").unwrap().chars().count() < 12);
         let mut empty = native("screen { panel { direction = top_to_bottom text { bind = ask.text wrap = 4 } } }");

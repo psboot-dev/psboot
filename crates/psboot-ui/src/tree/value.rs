@@ -120,7 +120,7 @@ impl<'a> Sheet<'a> {
     /// `h/1080` (`scale = auto`, at least 0.1) or the root's number.
     pub fn scale(&self, h: usize) -> f32 {
         match self.dialect {
-            Dialect::Burg => super::draw::scale(h),
+            Dialect::Burg => super::metrics::scale(h),
             Dialect::Native => self.zoom.unwrap_or((h as f32 / 1080.0).max(0.1)),
         }
     }
