@@ -111,7 +111,7 @@ pub(crate) fn trust() -> &'static Trust {
 }
 
 fn firmware() -> Trust {
-    psboot_core::efivarfs();
+    psboot_rt::efivarfs();
     // None when it is not there, an error when it is but does not read.
     let file = |p: &Path| match fs::read(p) {
         Ok(b) => Ok(Some(b)),
@@ -119,7 +119,7 @@ fn firmware() -> Trust {
         Err(e) => Err(e),
     };
     let var = |name: &str, guid: &str| -> io::Result<Option<(u32, Vec<u8>)>> {
-        let Some(b) = file(&psboot_core::efivar::path(&format!("{name}-{guid}")))? else { return Ok(None) };
+        let Some(b) = file(&psboot_rt::efivar::path(&format!("{name}-{guid}")))? else { return Ok(None) };
         let attr = b.first_chunk().map(|a| u32::from_le_bytes(*a)).ok_or_else(|| io::Error::other("no attributes"))?;
         Ok(Some((attr, b[4..].to_vec())))
     };
@@ -135,7 +135,7 @@ fn firmware() -> Trust {
     let mut known = true;
     for (name, list) in [("dbx", db("dbx")), ("MokListXRT", mok("MokListXRT"))] {
         if let Err(e) = list.and_then(|l| l.map_or(Ok(()), |b| no.read(&b))) {
-            psboot_core::log!("{name} does not read ({e}): no Secure Boot key is trusted");
+            psboot_rt::log!("{name} does not read ({e}): no Secure Boot key is trusted");
             known = false;
         }
     }
@@ -168,7 +168,7 @@ impl Trust {
                 let k = add_key(c, &ring);
                 if k.is_none() {
                     let e = io::Error::last_os_error();
-                    psboot_core::log!("a Secure Boot certificate the kernel does not take: {e}");
+                    psboot_rt::log!("a Secure Boot certificate the kernel does not take: {e}");
                 }
                 k
             })
