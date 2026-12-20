@@ -15,6 +15,7 @@ publish = false
 psboot-plugin = { path = "../crates/psboot-plugin" }
 psboot-efiboot = { path = "efiboot" }
 psboot-bootcfg = { path = "../crates/psboot-bootcfg" }
+psboot-clock = { path = "../crates/psboot-clock" }
 psboot-formats = { path = "../crates/psboot-formats", default-features = false }
 psboot-images = { path = "../crates/psboot-images" }
 psboot-selinux = { path = "../crates/psboot-selinux" }
