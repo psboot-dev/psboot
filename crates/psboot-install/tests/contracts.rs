@@ -33,7 +33,7 @@ fn the_kernel_bundles_files() {
 
 #[test]
 fn the_installer_protocols_paths_and_keys() {
-    for p in [installer::CANCEL, installer::CONF, psboot_install::auto::LOG] {
+    for p in [installer::CANCEL, installer::CONF, installer::LOG] {
         assert!(DOC.contains(p.trim_start_matches('/')), "{p}");
     }
     // Every key psboot_images::settings names, and no other.

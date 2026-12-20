@@ -42,13 +42,9 @@ pub fn command(root: Option<&str>, default: Option<&str>) -> Res {
 }
 
 /// After an install, `tree` the method's installed tree, its root on the runtime's [`runtime::TARGET`]: the
-/// platform's bundle in the root's /var when the image's kernel is not one the machine runs.
-pub fn for_install(tree: &Path) -> Res {
-    for_install_with(tree, None)
-}
-
-/// [`for_install`], the bundle from `stored` when given: an image store's layout of it, checked (`kernel` of
-/// [`crate::store::Found`]), and nothing of it read from the registry.
+/// platform's bundle in the root's /var when the image's kernel is not one the machine runs; from `stored` when
+/// given, an image store's layout of it, checked (`kernel` of [`crate::store::Found`]), and nothing of it read from
+/// the registry.
 pub fn for_install_with(tree: &Path, stored: Option<&Layout>) -> Res {
     let read = |image: &str| match stored {
         Some(l) => native_of(st::files(&l.dir, &l.digest, &["native"])?),

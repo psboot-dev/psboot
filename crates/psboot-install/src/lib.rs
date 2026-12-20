@@ -1,43 +1,46 @@
 //! Installs a Linux image from an image list (psboot-images' catalog) on a platform's drive: the runtime that makes
 //! the root with the list's method, image stores, the network, and `auto`, the install a loader starts with
-//! settings. A platform ([`platform::Platform`]) brings its targets, its boot files and its names; its installer
-//! (psboot-ps5's ps5-install) is this with it. psboot-install, this crate's own, has the generic platform
-//! ([`generic`]), whose one target adds a partition in a drive's free space ([`free`]).
-pub mod auto;
-pub mod blkpg;
-pub mod clock;
-pub mod config;
-pub mod esp;
-pub mod free;
-pub mod generic;
-pub mod kernel;
-pub mod kmod;
-pub mod live;
-pub mod method;
-pub mod mounts;
-pub mod net;
-pub mod platform;
+//! settings. A platform ([`Platform`]) brings its targets, its boot files and its names; its installer program
+//! (psboot-ps5's ps5-install) is [`main_with`] it. psboot-install, this crate's own, has the generic platform
+//! ([`GENERIC`]), whose one target adds a partition in a drive's free space. A platform names what it uses at this
+//! root; the modules are the crate's own.
+mod auto;
+mod blkpg;
+mod clock;
+mod config;
+mod esp;
+mod free;
+mod generic;
+mod kernel;
+mod kmod;
+mod live;
+mod method;
+mod mounts;
+mod net;
+mod platform;
 mod program;
-pub mod root;
-pub mod runtime;
-pub mod store;
-pub mod target;
-pub mod udev;
-pub mod update;
+mod root;
+mod runtime;
+mod store;
+mod target;
+mod udev;
+mod update;
 
 // What a platform's installer uses, by these names.
 pub use auto::{CANCEL, EXIT_NO_NETWORK, cancel_point};
 pub use blkpg::kernel_parts;
-pub use config::{config, hook as test_hook};
+pub use config::{Config, config, hook as test_hook};
+pub use generic::{COMMANDS as GENERIC_COMMANDS, GENERIC};
 pub use kmod::{DIR as MODULES_DIR, load as load_modules};
+pub use live::{make as make_live, make_split as make_live_split};
 pub use platform::{Bundle, Drive, Names, Platform, names, set as set_platform};
 pub use program::{Args, Program, as_root, main_with, usage_error};
 pub use psboot_core::config::replace;
 pub use psboot_images::installer::Words;
-pub use root::{PSBOOT_EFI, Root, image_psboot};
+pub use root::{PSBOOT_EFI, Root, find_runtime, image_psboot};
 pub use runtime::PLATFORM as METHOD_PLATFORM;
 pub use store::{on_disk as store_on_disk, pick as pick_stored};
-pub use target::{Target, fs_on, named as named_drive, unfinished};
+pub use target::{Target, fs_on, install, named as named_drive, unfinished};
 pub use udev::{props as udev_props, write_db as write_udev_db};
 
 use mounts::mount_points;

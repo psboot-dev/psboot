@@ -20,10 +20,10 @@ pub fn store(top: &str, image: &str, digest: &str, runtime: &str, split: Option<
     let fs = FileSystem::Fat;
     let layout = psboot_registry::store::store(Path::new(top), PLATFORM, fs, None, catalog.as_bytes(), image)?;
     match split {
-        None => psboot_install::live::make(&layout, image, digest, fs, None),
+        None => psboot_install::make_live(&layout, image, digest, fs, None),
         Some(s) => {
             let most: u64 = s.parse().map_err(|_| format!("{s}: not a number of bytes"))?;
-            psboot_install::live::make_split(&layout, image, digest, None, (most, RESERVE))
+            psboot_install::make_live_split(&layout, image, digest, None, (most, RESERVE))
         }
     }
 }

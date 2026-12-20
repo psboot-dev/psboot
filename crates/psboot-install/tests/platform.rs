@@ -1,5 +1,5 @@
 //! psboot-install as the copy a method runs in the runtime for the platform's steps.
-use psboot_install::runtime::PLATFORM;
+use psboot_install::METHOD_PLATFORM as PLATFORM;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
