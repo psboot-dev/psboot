@@ -1,14 +1,13 @@
 //! The boot menu: the roots' entries, the plugins' items, Advanced and the plugins' own menus, and an entry's
 //! editor.
 use crate::{
-    Behind, Files, Opts, Picked, Place, Plugin, Root, Step, Submenu, Want, bli, bls, disk, each, keys, log, plugins,
-    policy, program, scratch, themes, title, typed, ui,
+    Files, Opts, Picked, Place, Plugin, Root, Want, bli, bls, disk, each, keys, log, plugins, policy, scratch, themes,
+    title, ui,
 };
-use psboot_core::MNT;
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, Once};
+use std::sync::Once;
 
 /// An entry in the menu: its root, its file as [`bls::loader_id`] names it, and why to ask before it boots.
 #[derive(Clone)]
@@ -59,118 +58,6 @@ pub(crate) struct Chosen {
     pub look: Option<ui::Look>,
 }
 
-/// A plugin's item in a part of the menu, and its number there.
-struct Found {
-    plugin: &'static dyn Plugin,
-    n: usize,
-    item: ui::Item,
-}
-
-/// The plugins' items for `place`, but those loader.conf takes away ([`bli::shown`]).
-fn items(place: Place) -> Vec<Found> {
-    let of = |p: &&'static dyn Plugin| {
-        let plugin = *p;
-        p.items(place).into_iter().enumerate().map(move |(n, item)| Found { plugin, n, item })
-    };
-    plugins().iter().flat_map(of).filter(|f| bli::shown(&f.item.id)).collect()
-}
-
-/// The places whose items systemd-boot has entries for; behind the power icon, those that restart or shut down.
-const NAMED: [Place; 2] = [Place::Entries, Place::Power];
-
-/// The ids of the items systemd-boot has too, for LoaderEntries.
-pub(crate) fn item_ids() -> Vec<String> {
-    let ids = NAMED.into_iter().flat_map(items).map(|f| f.item.id);
-    ids.filter(|id| !id.is_empty()).collect()
-}
-
-/// The item `w` names by its id: one to restart or shut down only when asked for once, which a setting that
-/// stays would do at every start.
-fn item_at(w: &Want) -> Option<(Place, usize)> {
-    let named = |f: &Found| !f.item.id.is_empty() && bls::named(&f.item.id, &f.item.id, &w.name);
-    let places = NAMED.into_iter().filter(|p| *p == Place::Entries || w.once);
-    places.into_iter().find_map(|p| Some((p, items(p).iter().position(named)?)))
-}
-
-/// What the first of `wants` that names something names: an entry of the root to boot, or a plugin's item.
-enum Spot {
-    Entry(usize),
-    Item(Place, usize),
-}
-
-fn spot(entries: &[disk::Entry], wants: &[Want]) -> Option<Spot> {
-    wants
-        .iter()
-        .find_map(|w| entry_at(entries, w).map(Spot::Entry).or_else(|| item_at(w).map(|(p, k)| Spot::Item(p, k))))
-}
-
-/// Without a menu: when what is asked for is a plugin's item (`auto-windows`, or once `auto-reboot`) and not
-/// an entry of root `dev`, it is picked as in the menu; back from it, it did not start.
-pub(crate) fn pick_item(roots: &[Root], dev: &Path, wants: &[Want]) {
-    let entries = roots.iter().find(|r| r.dev == dev).map_or(&[][..], |r| &r.entries);
-    if let Some(Spot::Item(place, k)) = spot(entries, wants) {
-        let f = items(place).swap_remove(k);
-        log!("{}, as asked for ({})", f.item.title, f.item.id);
-        restart_look(&f);
-        f.plugin.picked(place, f.n);
-        crate::fail(format!("{} did not start", f.item.title));
-    }
-}
-
-/// A menu of the plugins' items for `place`.
-fn submenu(place: Place) -> Pick {
-    let found = items(place);
-    if found.is_empty() {
-        return Pick::Again;
-    }
-    let shown: Vec<ui::Item> = found.iter().map(|f| f.item.clone()).collect();
-    match ui::choose(ui::Menu {
-        title: title(),
-        entries: &shown,
-        back: true,
-        shell: console().is_some(),
-        ..Default::default()
-    }) {
-        ui::Choice::Boot(i) => found.get(i).map_or(Pick::Again, |f| Pick::Item(f.plugin, place, f.n)),
-        ui::Choice::Shell(_) => shell(),
-        _ => Pick::Again,
-    }
-}
-
-/// The plugins' own menus now ([`Plugin::submenu`]), each with its plugin.
-fn submenus() -> Vec<(&'static dyn Plugin, Submenu)> {
-    plugins().iter().filter_map(|p| p.submenu().map(|m| (*p, m))).collect()
-}
-
-/// Advanced: what the plugins put there, then the items of their own menus: the menu does not change as they
-/// come. Theme is last, when a theme is installed.
-fn advanced(roots: &[Root]) -> Pick {
-    let (found, own) = (items(Place::Advanced), submenus());
-    let mut shown: Vec<ui::Item> = found.iter().map(|f| f.item.clone()).collect();
-    shown.extend(own.iter().map(|(_, m)| m.item.clone()));
-    let theme = themes::offered().then_some(shown.len());
-    shown.extend(theme.map(|_| themes::item()));
-    match ui::choose(ui::Menu {
-        title: title(),
-        entries: &shown,
-        back: true,
-        shell: console().is_some(),
-        ..Default::default()
-    }) {
-        ui::Choice::Boot(i) => match (found.get(i), own.get(i.saturating_sub(found.len()))) {
-            (Some(f), _) => Pick::Item(f.plugin, Place::Advanced, f.n),
-            (None, Some((p, m))) => opened(*p, m, roots, None),
-            (None, None) if theme == Some(i) => {
-                themes::picker(console().is_some());
-                Pick::Again
-            }
-            (None, None) => Pick::Again,
-        },
-        ui::Choice::Shell(_) => shell(),
-        _ => Pick::Again,
-    }
-}
-
 /// A plugin's command line ([`Plugin::console`]), unless the [`crate::Policy`](crate::opts::Policy) says none.
 fn console() -> Option<fn()> {
     plugins().iter().find_map(|p| p.console()).filter(|_| policy().console)
@@ -183,36 +70,6 @@ fn shell() -> Pick {
     Pick::Again
 }
 
-/// The entries of `roots` as a menu shows them, and where each is.
-fn listed<'a>(roots: impl Iterator<Item = &'a Root>) -> (Vec<ui::Item>, Vec<At>) {
-    let edit = policy().edit;
-    let (mut shown, mut at) = (vec![], vec![]);
-    for r in roots {
-        for (n, e) in r.entries.iter().enumerate() {
-            let why = plugins().iter().find_map(|p| p.untrusted(r, n));
-            let off = (e.program && !program::startable()).then_some(program::NEEDS);
-            shown.push(ui::Item {
-                title: e.title.clone(),
-                root: off.map_or_else(|| r.name.clone(), String::from),
-                look: e.look.clone(),
-                edit: edit && !e.program,
-                warn: why.is_some(),
-                off: off.is_some(),
-                ..Default::default()
-            });
-            let (dev, name, id, title) = (r.dev.clone(), e.name.clone(), e.id.clone(), e.title.clone());
-            at.push(At { dev, name, id, title, why, off, program: e.program, look: e.look.clone() });
-        }
-    }
-    (shown, at)
-}
-
-/// Where `w` (psboot.entry=, LoaderEntryDefault) is in a root's entries: the first [`bls::named`], with tries
-/// left when it is to be good.
-fn entry_at(entries: &[disk::Entry], w: &Want) -> Option<usize> {
-    entries.iter().position(|e| bls::named(&e.id, &e.name, &w.name) && !(w.good && e.bad))
-}
-
 /// The seconds went by: the configuration's choice, not asked about.
 fn waited(a: Option<&At>) -> Pick {
     a.map_or(Pick::Again, |a| Pick::Entry(At { why: None, ..a.clone() }))
@@ -220,46 +77,6 @@ fn waited(a: Option<&At>) -> Pick {
 
 fn picked(a: Option<&At>) -> Pick {
     a.map_or(Pick::Again, |a| Pick::Entry(a.clone()))
-}
-
-/// The root looked for behind the menu ([`behind`]), and the one that came there.
-static BEHIND: Mutex<Option<Behind>> = Mutex::new(None);
-static CAME: Mutex<Option<PathBuf>> = Mutex::new(None);
-
-/// The menu has no root to boot yet: `b` looks for one each second while a menu with news is up. Before anything
-/// was pressed in the menu, one that comes ends it ([`Ended::Came`]); after, its entries are in it.
-pub(crate) fn behind(b: Behind) {
-    *BEHIND.lock().unwrap() = Some(b);
-}
-
-/// Whether the root is looked for behind the menu.
-pub(crate) fn looking() -> bool {
-    BEHIND.lock().unwrap().is_some()
-}
-
-/// The root still looked for, which no menu came up to look behind.
-pub(crate) fn take_behind() -> Option<Behind> {
-    BEHIND.lock().unwrap().take()
-}
-
-/// A look for the root behind the menu: whether it came. At the end of the wait the log says there is none.
-fn looked() -> bool {
-    let mut behind = BEHIND.lock().unwrap();
-    let Some(b) = behind.as_mut() else { return false };
-    match b.step() {
-        Step::Looked(Some(dev)) => {
-            *behind = None;
-            *CAME.lock().unwrap() = Some(dev);
-            true
-        }
-        Step::Over => {
-            let why = b.over();
-            log!("{why}: nothing boots by itself");
-            *behind = None;
-            false
-        }
-        Step::Looked(None) | Step::Later => false,
-    }
 }
 
 fn notes() -> Vec<String> {
@@ -276,73 +93,6 @@ fn sure(a: &At) -> bool {
         return false;
     }
     a.why.as_ref().is_none_or(|why| ui::confirm(title(), &format!("Boot {}?", a.title), why))
-}
-
-/// Windows' and macOS' items: picking one writes the firmware's variables, a Mac's NVRAM, and restarts into that
-/// system.
-fn restarts_into(id: &str) -> bool {
-    matches!(kind(id, true), 'w' | 'a')
-}
-
-/// One of those picked: its icon to the restart, as an entry's to the kexec.
-fn restart_look(f: &Found) {
-    if restarts_into(&f.item.id) {
-        ui::logo_entry(&f.item.look);
-    }
-}
-
-/// How entry `at` of `list`, on root `dev`, looked in `roots`: for an entry booted with no menu.
-pub(crate) fn look_of(roots: &[Root], dev: &Path, list: &[(PathBuf, bls::Entry)], at: usize) -> Option<ui::Look> {
-    let (p, e) = list.get(at)?;
-    let (name, id) = (bls::loader_id(p, e), bls::mounted().entry_id(p, e));
-    let entries = &roots.iter().find(|r| r.dev == dev)?.entries;
-    let named = entries.iter().filter(|x| x.name == name);
-    named.clone().find(|x| x.id == id).or_else(|| named.clone().next()).map(|x| x.look.clone())
-}
-
-/// Asked each second while a menu is up: whether roots came, which it keeps in `late`, or the root looked for
-/// behind it ([`behind`]).
-fn came(late: &RefCell<Vec<Root>>) -> bool {
-    late.borrow_mut().extend(plugins().iter().flat_map(|p| p.late()));
-    looked() || !late.borrow().is_empty()
-}
-
-/// Plugin `p`'s own menu `m`: the entries of the roots behind it, then the plugins' items for it.
-fn opened(p: &dyn Plugin, m: &Submenu, roots: &[Root], secs: Option<u64>) -> Pick {
-    let (mut shown, at) = listed(roots.iter().filter(|r| p.behind(r)));
-    let place = Place::Menu(m.id);
-    let more = items(place);
-    shown.extend(more.iter().map(|m| m.item.clone()));
-    log!("{}: {} entries", m.item.title, at.len());
-    let late = RefCell::new(vec![]);
-    let news = || came(&late);
-    let kinds = kinds(&shown, &at);
-    let hot = |h, sel| typed_key(h, sel, &at, &kinds);
-    match ui::choose(ui::Menu {
-        title: &m.item.title,
-        entries: &shown,
-        secs: secs.filter(|_| !at.is_empty()),
-        notes: &notes,
-        back: true,
-        shell: console().is_some(),
-        news: &news,
-        hot: &hot,
-        ..Default::default()
-    }) {
-        ui::Choice::Hot(h, i) => ended(h, Resume { picked: Some(i), secs: None, menu: Some(m.id), touched: true }, &at),
-        ui::Choice::News(_, left, touched) => {
-            Pick::More(late.into_inner(), Resume { picked: None, secs: left, menu: Some(m.id), touched })
-        }
-        ui::Choice::Waited(i) if i < at.len() => waited(at.get(i)),
-        ui::Choice::Boot(i) | ui::Choice::Waited(i) => match (at.get(i), more.get(i.saturating_sub(at.len()))) {
-            (Some(a), _) => Pick::Entry(a.clone()),
-            (None, Some(m)) => Pick::Item(m.plugin, place, m.n),
-            (None, None) => Pick::Again,
-        },
-        ui::Choice::Edit(i) => at.get(i).map_or(Pick::Again, |a| Pick::Edit(a.clone())),
-        ui::Choice::Shell(_) => shell(),
-        _ => Pick::Again,
-    }
 }
 
 /// The boot menu, starting on the first of `wants` there is, an entry of root `dev` or an item after the
@@ -427,19 +177,6 @@ fn start_on(roots: &[Root], dev: &Path, wants: &[Want], before: usize, entries: 
         Some(Spot::Entry(n)) => (before + n).min(entries.saturating_sub(1)),
         _ => before.min(entries.saturating_sub(1)),
     }
-}
-
-fn advanced_item() -> ui::Item {
-    let look = ui::Look::system("advanced", "Advanced", ui::accent::SYSTEM);
-    ui::Item { title: "Advanced".into(), root: "Other ways to boot".into(), look, ..Default::default() }
-}
-
-/// The menu's corner: the plugins' icons `corner`, then power's.
-fn tools(corner: &[Found]) -> Vec<ui::Item> {
-    let look = ui::Look::system("power", "Power", ui::accent::SYSTEM);
-    let power = ui::Item { title: "Restart or shut down".into(), look, ..Default::default() };
-    let off = (!items(Place::Power).is_empty()).then_some(power);
-    corner.iter().map(|c| c.item.clone()).chain(off).collect()
 }
 
 /// What `choice` in the boot menu picks: its entries at `at`, then the plugins' items `more`, then Advanced;
@@ -608,185 +345,24 @@ fn found(a: &At, edited: Option<Files>) -> Option<Chosen> {
     }
 }
 
-/// An entry as GRUB's editor shows one: `word` (linux, or uki) with `kernel` and the arguments it would boot
-/// with (`now`), then one initrd line naming every initrd; paths as they are on the root on /mnt.
-fn entry_lines(word: &str, kernel: Option<&String>, initrds: &[String], now: &str) -> Vec<String> {
-    let path = |p: &String| match bls::mounted().resolve(p) {
-        Some(f) => format!("/{}", f.strip_prefix(MNT).unwrap_or(&f).display()),
-        None => format!("/{}", p.trim_start_matches('/')),
-    };
-    let mut lines: Vec<String> = kernel.map(|f| format!("{word} {} {now}", path(f))).into_iter().collect();
-    if !initrds.is_empty() {
-        lines.push(format!("initrd {}", initrds.iter().map(path).collect::<Vec<_>>().join(" ")));
-    }
-    lines
-}
-
-/// Entry `a` as changed in its editor, for this boot; None to go back to the menu.
-fn edit(o: &Opts, args: &[String], a: &At) -> Option<Files> {
-    let allowed = policy();
-    if !allowed.edit {
-        log!("{}", if allowed.locked { typed::REFUSED } else { "loader.conf: editor no" });
-        return None;
-    }
-    let dev = &a.dev;
-    let (title, mut lines) = to_edit(o, args, a)?;
-    log!("editing {title}");
-    let console = console();
-    let mut note = "For this boot only".to_string();
-    let files = loop {
-        let complete = |before: &str| typed::complete(before, Path::new(MNT));
-        match ui::edit_entry(self::title(), &title, &note, &lines, console.is_some(), &complete) {
-            ui::Edited::Boot(l) => {
-                lines = l;
-                let fetched = plugins().iter().try_for_each(|p| p.fetch(dev, &typed::named(&lines)));
-                match fetched.and_then(|()| typed::lines(Some(dev.into()), &lines, !allowed.typed_boot)) {
-                    Ok(files) => break Some(files),
-                    Err(e) => note = e,
-                }
-            }
-            // The command line has /mnt for its own root.
-            ui::Edited::Shell(l) => {
-                lines = l;
-                if !shell_on(dev, console) {
-                    return None;
-                }
-            }
-            ui::Edited::Back => break None,
-        }
-    };
-    disk::umount(psboot_core::MNT_C);
-    if files.is_some() {
-        log!("{title} as edited: {}", lines.join("; "));
-    }
-    files
-}
-
-/// Entry `a`'s title and its lines in the editor, its root on /mnt; None, and a note, when it is not there.
-fn to_edit(o: &Opts, args: &[String], a: &At) -> Option<(String, Vec<String>)> {
-    let (list, at) = match crate::entry_on(&a.dev, &a.name, &a.id) {
-        Ok(found) => found,
-        Err(e) => {
-            log!("{e}");
-            ui::tell(title(), &format!("Cannot edit {}", a.title), &e);
-            return None;
-        }
-    };
-    let (c, e) = &list[at];
-    let word = if e.linux.is_empty() { "uki" } else { "linux" };
-    let now = crate::arguments(o, args, &a.dev, bls::options(e)).0.join(" ");
-    let files = bls::entry_files(e);
-    Some((bls::title(c, e), entry_lines(word, files.first(), &e.initrd, &now)))
-}
-
-/// The editor's shell, with the root on `dev` off /mnt until it ends; false when the root cannot go back.
-fn shell_on(dev: &Path, console: Option<fn()>) -> bool {
-    disk::umount(psboot_core::MNT_C);
-    if let Some(open) = console {
-        open();
-    }
-    if let Err(e) = crate::mount(dev) {
-        log!("cannot mount {}: {e}", dev.display());
-        return false;
-    }
-    true
-}
-
-/// What `l`, `w`, `a` or `s` looks for that an item is, by its id as systemd-boot names it: a root's entry is
-/// Linux unless it is an EFI program (`program`); a plugin's item counts as a program.
-fn kind(id: &str, program: bool) -> char {
-    let of = |o: &str| id.strip_prefix(o).is_some_and(|n| n.is_empty() || n.starts_with('-'));
-    match id {
-        _ if !program => 'l',
-        _ if of("auto-windows") => 'w',
-        _ if of("auto-osx") => 'a',
-        "auto-efi-shell" => 's',
-        _ => ' ',
-    }
-}
-
-/// The [`kind`] of each of a menu's items: its roots' entries `at`, then the plugins' items.
-fn kinds(shown: &[ui::Item], at: &[At]) -> Vec<char> {
-    let items = shown.iter().skip(at.len()).map(|i| kind(&i.id, true));
-    at.iter().map(|a| kind(&a.id, a.program)).chain(items).collect()
-}
-
-/// The item of `kinds` (the entries' and items', not Advanced) an entry's own key held for the hidden menu stands
-/// for, as systemd-boot looks: a number past them the last, a kind's the first from the `default` on.
-fn shortcut(h: ui::Hot, default: usize, at: &[At], kinds: &[char]) -> Option<usize> {
-    match typed_key(h, (default + kinds.len()).saturating_sub(1), at, kinds) {
-        ui::Typed::Go(i) => Some(i),
-        _ => None,
-    }
-}
-
-/// The power icon's item a key stands for, when the menu has it: the firmware's setup, restart, shut down.
-fn power_item(h: ui::Hot) -> Option<Found> {
-    items(Place::Power).into_iter().find(|f| f.item.id == power_id(h))
-}
-
-/// The id of the power icon's item a key stands for.
-fn power_id(h: ui::Hot) -> &'static str {
-    match h {
-        ui::Hot::Firmware => "auto-reboot-to-firmware-setup",
-        ui::Hot::Restart => "auto-reboot",
-        _ => "auto-poweroff",
-    }
-}
-
-/// A typed key on item `sel` of a menu that is up, its entries at `at` and every item's kind in `kinds`.
-fn typed_key(h: ui::Hot, sel: usize, at: &[At], kinds: &[char]) -> ui::Typed {
-    use ui::{Hot, Typed};
-    let say = |s: String| {
-        log!("{s}");
-        Typed::Note(s)
-    };
-    match h {
-        Hot::Preferred | Hot::Default => {
-            at.get(sel).map_or(Typed::Nothing, |a| say(bli::prefer(&a.name, h == Hot::Preferred)))
-        }
-        Hot::Longer | Hot::Shorter => say(keys::timeout(h == Hot::Longer)),
-        Hot::Version => Typed::Note(keys::version()),
-        Hot::Entry(n) => Typed::Go(n.min(kinds.len().saturating_sub(1))),
-        Hot::Next(c) => {
-            let n = kinds.len();
-            (1..=n).map(|i| (sel + i) % n).find(|&i| kinds[i] == c).map_or(Typed::Nothing, Typed::Go)
-        }
-        Hot::Status | Hot::Help => Typed::End,
-        Hot::Themes if themes::offered() => Typed::End,
-        Hot::Themes => Typed::Nothing,
-        Hot::Firmware | Hot::Restart | Hot::Off if power_item(h).is_some() => Typed::End,
-        Hot::Firmware => Typed::Note("The firmware has no setup to restart into.".into()),
-        Hot::Restart | Hot::Off => Typed::Nothing,
-    }
-}
-
-/// A typed key that ended the menu: its page, then the menu as it was (`r`); or the power icon's item, the
-/// firmware's setup after a question as in systemd-boot.
-fn ended(h: ui::Hot, r: Resume, at: &[At]) -> Pick {
-    match (h, power_item(h)) {
-        (ui::Hot::Help, _) => ui::read(title(), "Keys", &ui::keys(policy().edit, console().is_some())),
-        (ui::Hot::Themes, _) => themes::picker(console().is_some()),
-        (ui::Hot::Status, _) => {
-            let entries: Vec<(&str, &str)> = at.iter().map(|a| (a.name.as_str(), a.title.as_str())).collect();
-            ui::read(title(), "Status", &keys::status(&entries));
-        }
-        (ui::Hot::Firmware, Some(f))
-            if !ui::confirm_to(title(), "Restart into the firmware's setup?", "", "restart", false) =>
-        {
-            drop(f)
-        }
-        (_, Some(f)) => return Pick::Item(f.plugin, Place::Power, f.n),
-        (_, None) => {}
-    }
-    Pick::More(vec![], r)
-}
+mod editor;
+mod hot;
+mod items;
+mod submenu;
+use editor::edit;
+use hot::{ended, kinds, shortcut, typed_key};
+use items::{Found, Spot, advanced_item, items, listed, restart_look, spot, tools};
+pub(crate) use items::{item_ids, look_of, pick_item};
+use submenu::{CAME, advanced, came, opened, submenu, submenus};
+pub(crate) use submenu::{behind, looking, take_behind};
 
 #[cfg(test)]
 mod plugin_hooks;
 
 #[cfg(test)]
 mod tests {
+    use super::hot::{kind, power_id};
+    use super::items::{entry_at, restarts_into};
     use super::*;
 
     #[test]
