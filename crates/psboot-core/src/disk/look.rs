@@ -35,11 +35,11 @@ pub(super) fn look(e: &bls::Entry, dev: &Path, seen: &mut Looks) -> icon::Look {
     fs::create_dir_all(text(OTHER)).ok();
     if let Err(e) = peek_as(&d, OTHER, subvol.is_some(), kind(&d)) {
         crate::debug!("{}: not mounted to read how its entries look ({e})", d.display());
-        return icon::look(&tree, uki);
+        return icon::look(Path::new(MNT), &tree, uki);
     }
     let Some(top) = tree_on(Path::new(text(OTHER)), subvol) else {
         umount(OTHER);
-        return icon::look(&tree, uki);
+        return icon::look(Path::new(MNT), &tree, uki);
     };
     let l = look_on(&top, rel.as_deref(), &opts, uki);
     umount(OTHER);
@@ -59,16 +59,16 @@ fn tree_on(top: &Path, rel: Option<&str>) -> Option<PathBuf> {
 fn look_on(top: &Path, rel: Option<&str>, args: &[String], uki: Option<&str>) -> icon::Look {
     let mut look = None;
     let mounted = match rel {
-        None => bls::read_tree(top, args, &mut |tree| look = Some(icon::look(tree, uki))),
+        None => bls::read_tree(top, args, &mut |tree| look = Some(icon::look(Path::new(MNT), tree, uki))),
         Some(_) => None,
     };
     match (mounted, look) {
-        (None, _) => icon::look(&tree_on(top, rel).unwrap_or_else(|| top.into()), uki),
+        (None, _) => icon::look(Path::new(MNT), &tree_on(top, rel).unwrap_or_else(|| top.into()), uki),
         (Some(Err(e)), _) => {
             log!("{e}; its look is the root's");
-            icon::look(top, uki)
+            icon::look(Path::new(MNT), top, uki)
         }
-        (Some(Ok(())), l) => l.unwrap_or_else(|| icon::look(top, uki)),
+        (Some(Ok(())), l) => l.unwrap_or_else(|| icon::look(Path::new(MNT), top, uki)),
     }
 }
 

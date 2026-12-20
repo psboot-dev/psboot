@@ -2,7 +2,7 @@
 //! its root's /var ([`psboot_core::kernel_bundle`]) instead, with the entry's own initramfs and the bundle's
 //! archive after it.
 use crate::{Boot, MNT, Plugin, bls, disk, log, policy};
-use psboot_core::kernel_bundle::{self as bundle, configs, native, words};
+use psboot_core::kernel_bundle::{self as bundle, configs, kernel_configs, native, words};
 use std::ffi::CStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -126,9 +126,7 @@ impl Found {
         let release = release(&b.kernel)?;
         let root = root(&b.options, |r| r.join("var").join(bundle::DIR).is_dir())?;
         let bundle = Bundle::at(&root.join("var").join(bundle::DIR))?;
-        let mut cs = configs(&root, Some(&release));
-        cs.push(b.kernel.with_file_name(format!("config-{release}")));
-        let known = native(&cs, &bundle.native);
+        let known = native(&kernel_configs(&root, &release, &b.kernel), &bundle.native);
         Some(Found { root, bundle, native: known })
     }
 }
