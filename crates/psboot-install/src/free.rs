@@ -137,7 +137,7 @@ fn lbas(v: &[Entry]) -> Vec<(u32, u64, u64)> {
 /// written, while one is in use; after the write, those `now` has and the kernel lacks are added (BLKPG: BLKRRPART
 /// fails while any partition of the disk is in use). When the write fails, the kernel is given the table the disk
 /// has then as UEFI and Linux read it (the primary, else the backup): the old one or the new one. A disk image
-/// (no block device) only has the write.
+/// (no block device) only has the write. Under [`blkpg::lock`].
 fn kernel_kept(
     disk: &str,
     sector: u64,
@@ -232,6 +232,7 @@ pub fn repair(drive: &str, yes: bool) -> Res {
         "This writes {bad} of {disk} again from {good}. Its partitions stay as they are; nothing else on {disk} changes."
     );
     ask(yes, &what, "REPAIR")?;
+    let _lock = blkpg::lock(&disk)?;
     let f = open_rw(&disk)?;
     gpt::repair(&f, sector, d).map_err(|e| format!("{disk}: {e}"))?;
     log(&format!("{disk}: its partition table is repaired: both copies are whole and agree"));
@@ -284,6 +285,7 @@ pub fn remove(drive: &str, n: u32, name: Option<&str>, esp: Option<&str>, yes: b
 /// `e` added to `disk` of `bytes`, whose GPT still has `was` (as [`plan`] found them), the kernel's partitions kept
 /// the table's ([`kernel_kept`]): refused, nothing written, while a partition that moves is in use.
 pub fn put(disk: &str, sector: u64, bytes: u64, was: &[Entry], e: &Entry) -> Res {
+    let _lock = blkpg::lock(disk)?;
     let mut f = open_rw(disk)?;
     let size = f.seek(SeekFrom::End(0)).map_err(|e| format!("{disk}: {e}"))?;
     if size != bytes {
@@ -301,6 +303,7 @@ pub fn put(disk: &str, sector: u64, bytes: u64, was: &[Entry], e: &Entry) -> Res
 fn take_out(disk: &str, sector: u64, was: &[Entry], n: u32) -> Res {
     let moved = free::moved(was, n, false, free::Slots::of(was));
     let out: Vec<Entry> = was.iter().filter(|x| x.n == n || moved.contains(x)).cloned().collect();
+    let _lock = blkpg::lock(disk)?;
     kernel_kept(disk, sector, was, &out, &without(was, n), || delete(&open_rw(disk)?, sector, was, n))
         .map_err(|e| format!("{disk}: {e}"))
 }

@@ -6,7 +6,6 @@ use psboot_blk::gpt::{ESP, LINUX_DATA, crc32, le, put};
 use psboot_blk::probe::probe;
 use psboot_images::settings::Backend;
 use std::io::Write;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -538,10 +537,6 @@ fn a_failed_install_takes_its_partition_back() {
 struct Loop {
     dev: String,
     mounted: Vec<PathBuf>,
-    /// Held on the device, it keeps udev from it (systemd's BLOCK_DEVICE_LOCKING): udev has the kernel read the table
-    /// again whenever a writer closes the device, losetup first, which takes a partition's node away for a moment
-    /// and brings back one a test has removed.
-    lock: Option<File>,
 }
 
 impl Loop {
@@ -555,11 +550,15 @@ impl Loop {
         let o = Command::new("losetup").args(["-f", "--show", "-P", "-b", &b]).arg(img).output().unwrap();
         assert!(o.status.success(), "losetup: {}", String::from_utf8_lossy(&o.stderr));
         let dev = String::from_utf8(o.stdout).unwrap().trim().to_string();
-        let lock = File::open(&dev).unwrap();
-        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0, "flock {dev}");
+        // udev has the kernel read the table again when a writer closes the device, losetup first, which takes a
+        // partition's node away for a moment and brings back one a test has removed: kept from it by a lock, as the
+        // installer keeps it while it changes the table (blkpg::lock), and waited for once the lock goes.
+        let lock = blkpg::lock(&dev).unwrap();
         // Some kernels attach it without its partitions: partx adds those the kernel lacks (BLKPG).
         assert!(Command::new("partx").args(["-u", &dev]).status().unwrap().success());
-        Some(Loop { dev, mounted: vec![], lock: Some(lock) })
+        drop(lock);
+        crate::ok("udevadm", &["settle", "--timeout=10"]);
+        Some(Loop { dev, mounted: vec![] })
     }
 
     fn part(&self, n: u32) -> String {
@@ -628,7 +627,6 @@ impl Loop {
 impl Drop for Loop {
     fn drop(&mut self) {
         self.umount();
-        self.lock.take();
         let _ = Command::new("losetup").args(["-d", &self.dev]).status();
     }
 }
@@ -1078,6 +1076,26 @@ fn a_partition_mounted_writable_is_refused_on_a_loop_device() {
     let e = crate::target::Kept::new(&parts).err().unwrap();
     assert!(e.starts_with(&format!("{} is mounted writable on ", l.part(5))) && e.ends_with("; not installing"), "{e}");
     assert!(parts.iter().all(|p| !crate::target::tests_read_only(p)));
+    drop(l);
+    let _ = fs::remove_file(&img);
+}
+
+/// While the installer holds the disk, udev's lock (shared, not waiting) is refused; once it lets go, taken. A disk
+/// image has no lock.
+#[test]
+#[ignore = "needs root and losetup"]
+fn the_disk_is_locked_from_udev_while_its_table_changes() {
+    use std::os::fd::AsRawFd;
+    let (img, _f) = pc_512("lock");
+    assert!(blkpg::lock(&img.to_string_lossy()).unwrap().is_none());
+    let Some(l) = Loop::new(&img, 512) else { return };
+    let udev = File::open(&l.dev).unwrap();
+    let shared = || unsafe { libc::flock(udev.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0;
+    let lock = blkpg::lock(&l.dev).unwrap().unwrap();
+    assert!(!shared());
+    drop(lock);
+    assert!(shared());
+    drop(udev);
     drop(l);
     let _ = fs::remove_file(&img);
 }
