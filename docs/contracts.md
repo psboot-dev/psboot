@@ -1,8 +1,8 @@
 # Contracts between psboot and the other repositories
 
 What psboot shares with the images repository, psboot-ps5 and psboot-asahi: the image catalog, the install method,
-the kernel bundle, the installer protocol, `connection.json`, psboot-build's sets, the build scripts' command lines.
-This file is the one place that states them.
+the kernel bundle, the installer protocol, `connection.json`, psboot-build's sets, the build scripts' command lines
+and the platform API. This file is the one place that states them.
 
 ## Versioning
 
@@ -245,3 +245,23 @@ What the other repositories run of psboot's checkout, and the inputs they set. E
 
 psboot-asahi's build.sh also reads the line `const CMDLINE: &str = "...";` of `crates/psboot-build/src/main.rs`, and
 keys its kernel cache on `kernel/aarch64.config` and `build/kernel.sh`.
+
+## The platform API
+
+psboot's crates as Rust libraries. psboot owns them; they have no version and are not published.
+
+| Repository | Manifest | psboot's crates it uses |
+|---|---|---|
+| psboot-ps5 | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-core`, `psboot-images`, `psboot-install`, `psboot-registry` |
+| psboot-ps5 | `payload/Cargo.toml` | `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-logo`, `psboot-registry` |
+| psboot-ps5 | `shim/Cargo.toml` | `uboot-shim` (`uefi/`) |
+
+psboot-asahi and the images repository build psboot's programs and use none of its crates.
+
+- psboot-ps5 pins one psboot commit in its three `Cargo.lock` files; its `bump` workflow moves the pin to psboot's
+  main.
+- Any `pub` item may change at a pin bump. A psboot pull request that moves, renames or removes a `pub` path
+  psboot-ps5 uses lists, under "pin bump", each psboot-ps5 file to change with the old and the new path.
+- tests.yml's `psboot-ps5` job checks psboot-ps5's main workspace with a pull request's crates. A failure is a
+  warning on the pull request, not a failed check.
+- The plugin ABI (`crates/psboot-plugin`, its `VERSION`) is not part of it: third-party plugins depend on it.
