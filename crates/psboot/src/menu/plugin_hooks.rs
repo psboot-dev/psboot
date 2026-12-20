@@ -282,8 +282,8 @@ fn every_hook() {
     super::behind(crate::Behind { specs: none, search, what: "psboot.root=none not".into(), wait: Duration::ZERO });
     assert!(super::notes().iter().all(|n| !n.contains("psboot.root")));
     let (devices, unlock) = (times("devices"), times("unlock"));
-    assert!(!super::looked() && super::looking());
-    assert!(!super::looked() && !super::looking());
+    assert!(!super::submenu::looked() && super::looking());
+    assert!(!super::submenu::looked() && !super::looking());
     assert_eq!((times("devices"), times("unlock")), (devices + 1, unlock));
     assert!(super::notes().iter().all(|n| !n.contains("psboot.root")));
     if crate::policy().console {
