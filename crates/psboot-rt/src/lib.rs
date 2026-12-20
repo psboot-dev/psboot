@@ -1,7 +1,9 @@
 //! What every psboot program takes from the system it runs on, and nothing of the loader: its log lines and the
-//! kernel's command line.
-use std::fs;
-use std::io;
+//! kernel's command line, capped reads of files that are not trusted, and the memory left.
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -187,6 +189,43 @@ pub fn kernel_cmdline() -> String {
 /// Has [`kernel_cmdline`] give `line` from now on: for a program that starts psboot with a command line of its own.
 pub fn set_kernel_cmdline(line: &str) {
     *KERNEL_CMDLINE.lock().unwrap_or_else(|e| e.into_inner()) = Some(line.to_string());
+}
+
+/// A regular file opened to read: a link on a disk may lead to a FIFO or a device, which is an error, not a wait.
+pub fn open_file(path: &Path, flags: i32) -> io::Result<File> {
+    let f = File::options().read(true).custom_flags(flags | libc::O_NONBLOCK | libc::O_CLOEXEC).open(path)?;
+    if f.metadata()?.is_file() { Ok(f) } else { Err(io::Error::other("not a regular file")) }
+}
+
+/// All that `r` gives; an error past `cap` bytes.
+pub fn read_all(r: impl Read, cap: u64) -> io::Result<Vec<u8>> {
+    let mut b = vec![];
+    if r.take(cap.saturating_add(1)).read_to_end(&mut b)? as u64 > cap {
+        return Err(io::Error::other(format!("more than {cap} bytes")));
+    }
+    Ok(b)
+}
+
+/// A small file of a disk that is not trusted: a regular file, not a link, of at most `cap` bytes.
+pub fn read_file(path: impl AsRef<Path>, cap: u64) -> io::Result<Vec<u8>> {
+    read_all(open_file(path.as_ref(), libc::O_NOFOLLOW)?, cap)
+}
+
+pub fn read_text(path: impl AsRef<Path>, cap: u64) -> io::Result<String> {
+    String::from_utf8(read_file(path, cap)?).map_err(io::Error::other)
+}
+
+/// A /proc/meminfo value ("MemAvailable") in bytes.
+pub fn meminfo(key: &str) -> Option<u64> {
+    let s = fs::read_to_string("/proc/meminfo").ok()?;
+    let kb =
+        s.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(':')?.split_whitespace().next()?.parse::<u64>().ok());
+    Some(kb? << 10)
+}
+
+/// What unpacking (a plugin, a kernel) may come to: half the memory that is free.
+pub fn room() -> u64 {
+    meminfo("MemAvailable").map_or(512 << 20, |m| m / 2)
 }
 
 #[cfg(test)]
