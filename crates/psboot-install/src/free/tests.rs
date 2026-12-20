@@ -336,11 +336,13 @@ fn refused_tables() {
     let good = fs::read(&img).unwrap();
     let last = 64 * MIB / 512 - 1;
     let again = || f.write_all_at(&good, 0).unwrap();
-    // A copy that fails its CRC32: the primary's entries, the backup's header.
+    // A copy that fails its CRC32: the primary's entries, the backup's header. That byte is one of the disk's random
+    // GUID, so it is flipped: an "X" is there already once in 256 tables.
     f.write_all_at(b"X", 2 * 512 + 60).unwrap();
     refused(&f, "no GPT at LBA 1 that passes its checks");
     again();
-    f.write_all_at(b"X", last * 512 + 60).unwrap();
+    let at = last * 512 + 60;
+    f.write_all_at(&[!good[at as usize]], at).unwrap();
     refused(&f, "its backup at the last LBA does not pass its checks");
     again();
     // Copies that pass but disagree: the backup's last usable LBA changed, its CRC32 made again.
