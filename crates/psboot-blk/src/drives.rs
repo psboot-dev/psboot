@@ -65,14 +65,19 @@ pub struct Drive {
     pub parts: Vec<Partition>,
 }
 
-/// Every whole disk in /sys/class/block ([`crate::root::whole_disks`]), by name.
+/// Every whole disk in /sys/class/block ([`crate::root::whole_disks`]) that is a drive to install on, by name.
 pub fn list() -> Vec<Drive> {
     list_in(Path::new("/sys/class/block"), Path::new("/dev"))
 }
 
+/// Not drives to install on: what the kernel makes itself of files, memory or other devices (loop devices, RAM
+/// disks, zram, device mapper and MD volumes, network block devices).
+const NOT: [&str; 6] = ["loop", "ram", "zram", "dm-", "md", "nbd"];
+
 /// [`list`], from the sysfs class directory `sys`, the nodes in `dev`.
 pub fn list_in(sys: &Path, dev: &Path) -> Vec<Drive> {
-    crate::root::whole_disks(sys).into_iter().filter_map(|n| drive(&sys.join(&n), &dev.join(&n), n)).collect()
+    let names = crate::root::whole_disks(sys).into_iter().filter(|n| !NOT.iter().any(|p| n.starts_with(p)));
+    names.filter_map(|n| drive(&sys.join(&n), &dev.join(&n), n)).collect()
 }
 
 fn drive(dir: &Path, node: &Path, name: String) -> Option<Drive> {
@@ -315,7 +320,10 @@ mod tests {
         let got = list_in(&sys, &dev);
         let names: Vec<&str> = got.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["nvme0n1", "sda", "sdb", "sdc", "sdd", "sdf", "wda"]);
-        assert_eq!(crate::root::whole_disks(&sys), names);
+        // A partition is looked for on those too.
+        let every =
+            ["dm-0", "loop0", "md127", "nbd0", "nvme0n1", "ram0", "sda", "sdb", "sdc", "sdd", "sdf", "wda", "zram0"];
+        assert_eq!(crate::root::whole_disks(&sys), every);
         let (nvme, a, b, c, d) = (&got[0], &got[1], &got[2], &got[3], &got[4]);
         assert_eq!((got[5].table, got[5].parts.len(), got[5].slots), (Table::DamagedGpt, 0, 0));
         if big_sectors {
