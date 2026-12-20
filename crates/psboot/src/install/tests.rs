@@ -1271,6 +1271,18 @@ fn ends_when_the_child_does() {
     k.saw(&["watch Saving: x: \u{fffd} said / x: done"]);
 }
 
+/// A warning the installer gives without failing is shown once it ended.
+#[test]
+fn a_warning_once_it_ended() {
+    let i = StandIn { script: "echo 'x: warning: SELinux: no labels'; echo x: done".into(), ..Default::default() };
+    let mut k = Keys::default();
+    assert!(run_child(&mut k, &i, i.child().unwrap(), "Saving", Doing::Store));
+    k.saw(&[
+        "watch Saving: x: warning: SELinux: no labels / x: done",
+        "tell The download is done, with a warning: SELinux: no labels",
+    ]);
+}
+
 /// psboot-install's own screens: Install says that nothing is erased, and the drives it cannot use are listed
 /// grey after the others, each with why.
 #[test]

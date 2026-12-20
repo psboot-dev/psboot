@@ -71,3 +71,12 @@ fn the_sets_and_their_programs() {
         table("psboot-build's sets, 1").into_iter().map(|r| (r[0].clone(), r[1].clone())).collect();
     assert_eq!(listed, sets);
 }
+
+#[test]
+fn the_installer_protocols_lines() {
+    let rows = table("Installer protocol, 1");
+    for (what, line) in [("Step", installer::step("TEXT")), ("Warning", installer::warning("TEXT"))] {
+        let row = rows.iter().find(|r| r[0] == what).unwrap_or_else(|| panic!("no row {what}"));
+        assert!(row[1].starts_with(&format!("`<program>: {line}`")), "{what}: {}", row[1]);
+    }
+}

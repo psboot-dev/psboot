@@ -86,6 +86,12 @@ pub fn step(text: &str) {
     log(&psboot_images::installer::step(text));
 }
 
+/// What went wrong without stopping the install, for a screen to show once it ended
+/// ([`psboot_images::installer::Said`]); a line of the log too.
+pub fn warn(text: &str) {
+    log(&psboot_images::installer::warning(text));
+}
+
 /// The step's progress lines of the last [`PACE`]: when, and how much was done.
 static SEEN: Mutex<VecDeque<(Instant, u64)>> = Mutex::new(VecDeque::new());
 /// How long the speed is the average of.

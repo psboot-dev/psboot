@@ -311,7 +311,7 @@ fn label<O: squashfs::Out>(w: &mut squashfs::Writer<O>, kept: &Kept) {
             });
         }
         Ok(None) => {}
-        Err(e) => log(&format!("SELinux: {e}; the image's files keep the labels their layers give")),
+        Err(e) => crate::warn(&format!("SELinux: {e}; the image's files keep the labels their layers give")),
     }
 }
 
