@@ -529,6 +529,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs root, to give the files to an id and the group of the same number"]
     fn skel_with_its_directories() {
         let at = std::env::temp_dir().join(format!("psboot-live-skel-{}", std::process::id()));
         let (from, to) = (at.join("skel"), at.join("home"));
