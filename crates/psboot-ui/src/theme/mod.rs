@@ -2,13 +2,20 @@
 //! built-in one. Icons come from the theme's `icons/`, the packs in /usr/share/psboot/icons, then icons/ here.
 use crate::tree::screen::Loaded;
 use psboot_core::icon::Look;
-use psboot_core::{SHARE, log, option};
+use psboot_core::{SHARE, log};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+mod builtin_icons;
+mod registry;
+
+use builtin_icons::builtin;
+pub use registry::{FILE, Installed, MAX, current, installed, installed_in, name_ok, pick, shown};
+use registry::{Kind, kind, themes, wanted};
+pub(crate) use registry::{burg_named, picks};
 
 pub struct Theme {
     /// The background: a gradient from top to bottom, darker at the corners by `vignette`.
@@ -87,134 +94,8 @@ fn packs(named: &str) -> Vec<PathBuf> {
     all
 }
 
-/// The theme picked in the menu for this boot: `Some(None)` is psboot's own look.
-static PICKED: Mutex<Option<Option<String>>> = Mutex::new(None);
-/// How many times a theme was picked: a screen kept from before loads its theme again.
-static PICKS: AtomicU32 = AtomicU32::new(0);
-
-/// The most themes [`installed`] lists, and the most characters of a name [`shown`] shows.
-pub const MAX: usize = 64;
-const SHOWN_MAX: usize = 40;
 /// The most of a theme.toml theme's font, background or icon read, as the tree reads a picture.
 const FILE_MAX: u64 = 16 << 20;
-
-/// The file an image names its theme in, when no `psboot.theme=` does.
-pub const FILE: &str = "/etc/psboot/theme";
-
-/// A theme in /usr/share/psboot/themes: its directory's name, and whether it is a BURG theme.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Installed {
-    pub name: String,
-    pub burg: bool,
-}
-
-/// Whether `name` can name a theme: one path component, one word on the command line, not starting with `@`
-/// (psboot's own, as `@default`).
-pub fn name_ok(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('@')
-        && name != "."
-        && name != ".."
-        && name.len() <= 255
-        && !name.contains('/')
-        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
-}
-
-/// `name` for the screen: without control characters, cut after a few words.
-pub fn shown(name: &str) -> String {
-    let clean: String = name.chars().filter(|c| !c.is_control()).collect();
-    match clean.char_indices().nth(SHOWN_MAX) {
-        Some((i, _)) => format!("{}…", &clean[..i]),
-        None => clean,
-    }
-}
-
-/// The themes in /usr/share/psboot/themes.
-pub fn installed() -> Vec<Installed> {
-    installed_in(&Path::new("/").join(SHARE).join("themes"))
-}
-
-/// The themes in `dir`, by name, [`MAX`] at most: a directory with theme.toml, or a BURG theme's with a file
-/// `theme`.
-pub fn installed_in(dir: &Path) -> Vec<Installed> {
-    let mut found: Vec<Installed> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().into_string().ok().filter(|n| name_ok(n))?;
-            let d = dir.join(&name);
-            if !fs::symlink_metadata(&d).is_ok_and(|m| m.is_dir()) {
-                return None;
-            }
-            let psboot = d.join("theme.toml").is_file();
-            (psboot || d.join("theme").is_file()).then_some(Installed { name, burg: !psboot })
-        })
-        .collect();
-    found.sort_by(|a, b| a.name.cmp(&b.name));
-    found.truncate(MAX);
-    found
-}
-
-/// Has the menu use theme `name` from now on, psboot's own look for `None`; a name that cannot be one is not taken.
-pub fn pick(name: Option<&str>) {
-    if name.is_some_and(|n| !name_ok(n)) {
-        return;
-    }
-    *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(name.map(String::from));
-    PICKS.fetch_add(1, Ordering::Relaxed);
-}
-
-/// The theme the menu is to use: none for psboot's own look.
-pub fn current() -> Option<String> {
-    wanted()
-}
-
-pub(crate) fn picks() -> u32 {
-    PICKS.load(Ordering::Relaxed)
-}
-
-/// The theme's name: the one picked in the menu, else the one the command line or /etc/psboot/theme gives.
-fn wanted() -> Option<String> {
-    if let Some(p) = PICKED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-        return p;
-    }
-    let want = option("theme");
-    let want = want.or_else(|| fs::read_to_string(FILE).ok().map(|s| s.trim().to_string()));
-    want.filter(|w| name_ok(w))
-}
-
-fn themes() -> PathBuf {
-    Path::new("/").join(SHARE).join("themes")
-}
-
-/// What the theme in a directory is.
-enum Kind {
-    /// psboot's: theme.toml's text.
-    Toml(String),
-    /// BURG's: no theme.toml, a file `theme`.
-    Burg,
-    /// Neither: why theme.toml could not be read.
-    Neither(std::io::Error),
-}
-
-fn kind(dir: &Path) -> Kind {
-    match fs::read_to_string(dir.join("theme.toml")) {
-        Ok(t) => Kind::Toml(t),
-        Err(_) if dir.join("theme").is_file() => Kind::Burg,
-        Err(e) => Kind::Neither(e),
-    }
-}
-
-/// The BURG theme [`Theme::load`] would take, for the text menu; none for any other theme.
-pub(crate) fn burg_named() -> Option<Arc<Loaded>> {
-    let want = wanted()?;
-    let themes = themes();
-    if !matches!(kind(&themes.join(&want)), Kind::Burg) {
-        return None;
-    }
-    Loaded::get(&themes, &want)
-}
 
 fn color(s: &str) -> Option<u32> {
     let hex = s.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
@@ -438,62 +319,6 @@ impl Theme {
     }
 }
 
-/// A disc's colours, top to bottom.
-type Gradient = (&'static str, &'static str);
-
-const BLUE: Gradient = ("#5ab0f0", "#2463b5");
-const GREY: Gradient = ("#8b929c", "#4b5058");
-
-/// What is under an icon's picture.
-enum Under {
-    /// A soft disc like a Mac's, the picture white on it.
-    Disc(Gradient),
-    /// Nothing: a mark alone, in the colour asked for (the theme's text).
-    Ink,
-    /// Nothing, its colours its own.
-    Own,
-}
-
-/// psboot's own icons: their ids, what is under the picture, and the picture.
-const BUILTIN: &[(&[&str], Under, &str)] = &[
-    (&["network"], Under::Disc(("#4aa3df", "#1f5f9e")), include_str!("../icons/network.svg")),
-    (&["wifi"], Under::Disc(BLUE), include_str!("../icons/wifi.svg")),
-    (&["bluetooth"], Under::Disc(BLUE), include_str!("../icons/bluetooth.svg")),
-    (&["wired"], Under::Disc(BLUE), include_str!("../icons/wired.svg")),
-    (&["folder"], Under::Disc(BLUE), include_str!("../icons/folder.svg")),
-    (&["kernel"], Under::Disc(BLUE), include_str!("../icons/kernel.svg")),
-    (&["power"], Under::Disc(GREY), include_str!("../icons/power.svg")),
-    (&["refresh", "restart"], Under::Disc(GREY), include_str!("../icons/refresh.svg")),
-    (&["locked"], Under::Disc(GREY), include_str!("../icons/locked.svg")),
-    (&["advanced"], Under::Disc(GREY), include_str!("../icons/advanced.svg")),
-    (&["terminal", "efi-shell"], Under::Disc(GREY), include_str!("../icons/terminal.svg")),
-    (&["file"], Under::Disc(GREY), include_str!("../icons/file.svg")),
-    (&["disk"], Under::Disc(GREY), include_str!("../icons/disk.svg")),
-    (&["macos"], Under::Ink, include_str!("../icons/macos.svg")),
-    (&["windows"], Under::Ink, include_str!("../icons/windows.svg")),
-    (&["warning"], Under::Own, include_str!("../icons/warning.svg")),
-];
-
-fn builtin(id: &str, ink: u32) -> Option<Vec<u8>> {
-    let (_, under, svg) = BUILTIN.iter().find(|b| b.0.contains(&id))?;
-    let (top, bottom) = match under {
-        Under::Disc(g) => g,
-        Under::Ink => return Some(svg.replace(r##"fill="#fff""##, &format!(r##"fill="#{ink:06x}""##)).into_bytes()),
-        Under::Own => return Some(svg.as_bytes().to_vec()),
-    };
-    // The disc goes under the picture: first after the <svg> tag.
-    let at = svg.find('>')? + 1;
-    let disc = format!(
-        concat!(
-            r#"<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">"#,
-            r#"<stop offset="0" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient></defs>"#,
-            r#"<circle cx="64" cy="64" r="58" fill="url(#g)"/>"#,
-        ),
-        top, bottom
-    );
-    Some(format!("{}{disc}{}", &svg[..at], &svg[at..]).into_bytes())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -690,49 +515,5 @@ mod tests {
             }
         }
         fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn names() {
-        for good in ["dark", "Metro.v2", "a=b", "ünï", "a@b"] {
-            assert!(name_ok(good), "{good}");
-        }
-        for bad in ["", ".", "..", "a/b", "/", "two words", "tab\there", "nl\n", "bell\x07", &"x".repeat(256)] {
-            assert!(!name_ok(bad), "{bad:?}");
-        }
-        assert!(!name_ok("@default") && !name_ok("@x"));
-        assert_eq!(shown("a\x1b[2Jb"), "a[2Jb");
-        assert_eq!(shown(&"y".repeat(50)), format!("{}…", "y".repeat(40)));
-        // Not taken: the theme does not change.
-        let before = picks();
-        pick(Some("../etc"));
-        assert_eq!(picks(), before);
-    }
-
-    #[test]
-    fn installed_themes() {
-        let dir = std::env::temp_dir().join(format!("psboot-themes-{}", std::process::id()));
-        for d in ["zeta", "alpha", "burg", "fonts", "bad name", "both"] {
-            fs::create_dir_all(dir.join(d)).unwrap();
-        }
-        fs::write(dir.join("zeta/theme.toml"), "").unwrap();
-        fs::write(dir.join("alpha/theme.toml"), "").unwrap();
-        fs::write(dir.join("burg/theme"), "").unwrap();
-        fs::write(dir.join("both/theme"), "").unwrap();
-        fs::write(dir.join("both/theme.toml"), "").unwrap();
-        fs::write(dir.join("bad name/theme.toml"), "").unwrap();
-        fs::write(dir.join("stray"), "").unwrap();
-        fs::write(dir.join("theme.toml"), "").unwrap();
-        std::os::unix::fs::symlink(dir.join("alpha"), dir.join("link")).unwrap();
-        let it = |name: &str, burg| Installed { name: name.into(), burg };
-        assert_eq!(installed_in(&dir), [it("alpha", false), it("both", false), it("burg", true), it("zeta", false)]);
-        for n in 0..70 {
-            fs::create_dir_all(dir.join(format!("t{n:02}"))).unwrap();
-            fs::write(dir.join(format!("t{n:02}/theme.toml")), "").unwrap();
-        }
-        let all = installed_in(&dir);
-        assert_eq!((all.len(), all[63].name.as_str()), (MAX, "t60"));
-        fs::remove_dir_all(&dir).unwrap();
-        assert!(installed_in(&dir).is_empty());
     }
 }
