@@ -857,6 +857,7 @@ dependencies = [
  "psboot-rt",
  "psboot-selinux",
  "psboot-squashfs",
+ "psboot-test",
  "serde_json",
  "tar",
 ]
