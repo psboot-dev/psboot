@@ -258,6 +258,8 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
 
 psboot-asahi and the images repository build psboot's programs and use none of its crates.
 
+- A platform's loader takes psboot's items from the root of `psboot`, its installer from the root of
+  `psboot-install`; both re-export what a platform needs of psboot-core.
 - psboot-ps5 pins one psboot commit in its three `Cargo.lock` files; its `bump` workflow moves the pin to psboot's
   main.
 - Any `pub` item may change at a pin bump. A psboot pull request that moves, renames or removes a `pub` path
