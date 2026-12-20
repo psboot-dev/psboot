@@ -3,11 +3,12 @@
 //! parts, with psboot's extras in text.
 use super::cells::{BG, Cells, FG, Pair, SIDE_MAX, fill_pair, glyph, nearest, pair};
 use super::keys::Action;
-use super::layout::{Env, Laid, Rect};
+use super::layout::{Env, Rect};
 use super::menu::{Entry, Menu};
 use super::node::Node;
 use super::screen::Loaded;
-use super::value::{Bitmap, Kind, Mode, Sheet, int, pick};
+use super::shape::{self, Painter, Ticks};
+use super::value::{Bitmap, Kind, Mode, Sheet, pick};
 use crate::bind;
 use crate::menu::{BarAt, Item};
 use std::path::Path;
@@ -34,15 +35,7 @@ struct Paint<'a> {
 impl Paint<'_> {
     /// The tree from `n` (at `path`) in pre-order, but the subtrees at `skip`.
     fn tree(&mut self, n: &Node, path: &mut Vec<usize>, skip: &[Vec<usize>]) {
-        if !n.laid.visible || skip.iter().any(|p| p == path) {
-            return;
-        }
-        self.node(n, path);
-        for (i, c) in n.children.iter().enumerate() {
-            path.push(i);
-            self.tree(c, path, skip);
-            path.pop();
-        }
+        shape::walk(self, n, path, skip, false);
     }
 
     fn node(&mut self, n: &Node, path: &[usize]) {
@@ -88,43 +81,6 @@ impl Paint<'_> {
         }
     }
 
-    fn panel(&mut self, n: &Node, l: &Laid, clip: Rect) {
-        let (b, f) = (l.border_rect(), l.frame_rect());
-        if let Some(p) = self.sheet.get(n, "border_color").and_then(|v| fill_pair(pick(v, n.selected)))
-            && b != f
-        {
-            let strip =
-                |x: i32, y: i32, r: i32, bt: i32| Rect { x, y, w: r.saturating_sub(x), h: bt.saturating_sub(y) };
-            for s in [
-                strip(b.x, b.y, b.right(), f.y),
-                strip(b.x, f.bottom(), b.right(), b.bottom()),
-                strip(b.x, f.y, f.x, f.bottom()),
-                strip(f.right(), f.y, b.right(), f.bottom()),
-            ] {
-                self.c.fill(s, clip, Some(' '), p);
-            }
-        }
-        let d = l.frame;
-        let r = |x: i32, y: i32, w: i32, h: i32| Rect { x, y, w: w.max(0), h: h.max(0) };
-        let (x0, y0, xr, yb) = (f.x, f.y, f.right().saturating_sub(d.r), f.bottom().saturating_sub(d.b));
-        let (xl, yt) = (f.x.saturating_add(d.l), f.y.saturating_add(d.t));
-        let (mw, mh) = (xr.saturating_sub(xl), yb.saturating_sub(yt));
-        let pieces = [
-            ("background", r(xl, yt, mw, mh)),
-            ("top_left", r(x0, y0, d.l, d.t)),
-            ("top", r(xl, y0, mw, d.t)),
-            ("top_right", r(xr, y0, d.r, d.t)),
-            ("left", r(x0, yt, d.l, mh)),
-            ("right", r(xr, yt, d.r, mh)),
-            ("bottom_left", r(x0, yb, d.l, d.b)),
-            ("bottom", r(xl, yb, mw, d.b)),
-            ("bottom_right", r(xr, yb, d.r, d.b)),
-        ];
-        for (key, to) in pieces {
-            self.bitmap(n, key, None, to, clip);
-        }
-    }
-
     /// Bitmaps `fg:bg` as their fills; colours `fg:bg` as a bar of `#` in the first over spaces in the second.
     fn progressbar(&mut self, n: &Node, outer: Rect, clip: Rect) {
         let full = Rect { w: (f64::from(outer.w) * f64::from(self.done.clamp(0.0, 1.0))).round() as i32, ..outer };
@@ -151,16 +107,35 @@ impl Paint<'_> {
             self.fill(pick(v, n.selected), None, one(cx, cy), clip);
         }
         let Some(tick) = s.get(n, "tick").map(|v| pick(v, n.selected)) else { return };
-        let count = s.get(n, "num_ticks").map_or(24, int).clamp(1, 100);
-        let start = s.get(n, "start_angle").map_or(0, int).clamp(-3600, 3600) as f64;
-        let dir = if s.get(n, "clockwise").is_some() { -1.0 } else { 1.0 };
         let r = (outer.w.saturating_sub(1) / 2).min(outer.h.saturating_sub(1) / 2).max(0) as f64;
-        let shown = (f64::from(self.done.clamp(0.0, 1.0)) * count as f64).floor() as i64;
-        for i in 0..shown {
-            let a = (start + dir * i as f64 * 360.0 / count as f64).to_radians();
-            let (x, y) = (f64::from(cx) + r * a.cos(), f64::from(cy) - r * a.sin());
+        let ticks = Ticks::of(&s, n, self.done);
+        for (x, y) in ticks.spots(f64::from(cx), f64::from(cy), r) {
             self.fill(tick, None, one(x.round() as i32, y.round() as i32), clip);
         }
+    }
+}
+
+impl Painter for Paint<'_> {
+    type Clip = Rect;
+    type Under = ();
+
+    fn open(&mut self, n: &Node, path: &[usize], own: bool) -> Option<()> {
+        if own {
+            self.node(n, path);
+        }
+        Some(())
+    }
+
+    fn border(&mut self, n: &Node, strips: [Rect; 4], clip: Rect) {
+        if let Some(p) = self.sheet.get(n, "border_color").and_then(|v| fill_pair(pick(v, n.selected))) {
+            for s in strips {
+                self.c.fill(s, clip, Some(' '), p);
+            }
+        }
+    }
+
+    fn piece(&mut self, n: &Node, key: &str, to: Rect, clip: Rect) {
+        self.bitmap(n, key, None, to, clip);
     }
 }
 
