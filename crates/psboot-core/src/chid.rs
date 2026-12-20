@@ -178,7 +178,7 @@ fn first(list: &[u8]) -> Option<&[u8]> {
 
 /// The first compatible of a DeviceTree's root.
 pub fn compatible(dtb: &[u8]) -> Option<Vec<u8>> {
-    let t = crate::fdt::Fdt::read(dtb).ok()?;
+    let t = psboot_formats::fdt::Fdt::read(dtb).ok()?;
     t.root.prop("compatible").and_then(first).map(<[u8]>::to_vec)
 }
 

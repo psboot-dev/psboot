@@ -1,6 +1,6 @@
 //! An entry's own DeviceTree on arm64, through kexec_load (kexec_file_load passes the running one's): the
 //! kernel, initrd, tree and a purgatory that starts the kernel with the tree in x0, placed as kexec-tools does.
-use crate::fdt::{Fdt, Node};
+use psboot_formats::fdt::{Fdt, Node};
 use std::fs;
 use std::io;
 use std::path::Path;

@@ -555,8 +555,12 @@ pub(crate) mod tests {
     /// A DeviceTree with a root and its compatible.
     fn tree(compatible: &str) -> Vec<u8> {
         let props = vec![("compatible".to_string(), [compatible.as_bytes(), b"\0vendor,soc\0"].concat())];
-        crate::fdt::Fdt { reserved: vec![], boot_cpu: 0, root: crate::fdt::Node { props, ..Default::default() } }
-            .write()
+        psboot_formats::fdt::Fdt {
+            reserved: vec![],
+            boot_cpu: 0,
+            root: psboot_formats::fdt::Node { props, ..Default::default() },
+        }
+        .write()
     }
 
     #[test]
