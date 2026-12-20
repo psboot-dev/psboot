@@ -379,7 +379,7 @@ fn exercise_in(root: &Node, dir: &Path, g: &mut Rng, dialect: Dialect) {
         super::text::tests::exercise(root, dir, g.below(8), g.below(8));
     } else {
         // The menu drawn with its pictures, as a frame draws it.
-        let mut cache = crate::look::Cache::default();
+        let mut cache = crate::frame::Cache::default();
         let it = crate::menu::Item { title: "A b".into(), ..Default::default() };
         let items: Vec<(&[usize], &crate::menu::Item)> = m.items.iter().map(|m| (&m.path[..], &it)).collect();
         let t = crate::theme::Theme::default();
@@ -514,7 +514,7 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
         m.layout(&env, w, h);
     }
     let _ = (m.item_rects(), m.buttons(&env));
-    let (mut c, mut cache, faces) = (Canvas::new(48, 32), crate::look::Cache::default(), Faces::default());
+    let (mut c, mut cache, faces) = (Canvas::new(48, 32), crate::frame::Cache::default(), Faces::default());
     let t = crate::theme::Theme::default();
     let shown: Vec<(&[usize], &Item)> = m.items.iter().zip(&items).map(|(m, it)| (&m.path[..], it)).collect();
     FONTS.with_borrow_mut(|f| {
@@ -890,7 +890,7 @@ fn built_in_frame(themes: &Path, over: &[(String, String)], g: &mut Rng) {
     let bar = (g.below(3) == 0).then_some(&bar);
     let left = [None, Some(0.4), Some(f32::NAN), Some(-1.0), Some(f32::INFINITY)][g.below(5)];
     let (w, h) = [(1, 1), (64, 48), (320, 240), (200, 900)][g.below(4)];
-    let (mut c, mut cache) = (Canvas::new(w, h), crate::look::Cache::default());
+    let (mut c, mut cache) = (Canvas::new(w, h), crate::frame::Cache::default());
     cache.pointer = (g.below(2) == 0).then(|| (g.below(400) as f32, g.below(1000) as f32));
     FONTS.with_borrow_mut(|f| {
         let title = words[g.below(words.len())];
@@ -1166,7 +1166,7 @@ fn exercise_ask(themes: &Path, g: &mut Rng) {
             pointer: pointers[g.below(pointers.len())],
         };
         let (w, h) = [(1, 1), (64, 48), (320, 240), (200, 900)][g.below(4)];
-        let (mut c, mut cache) = (Canvas::new(w, h), crate::look::Cache::default());
+        let (mut c, mut cache) = (Canvas::new(w, h), crate::frame::Cache::default());
         let t = crate::theme::Theme::default();
         FONTS.with_borrow_mut(|f| {
             if let Some(shown) = draw(&mut c, f, &mut cache, &t, &b, &a) {

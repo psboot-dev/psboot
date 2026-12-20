@@ -14,6 +14,7 @@ mod bind;
 mod dialogs;
 mod evdev;
 mod fb;
+mod frame;
 mod gfx;
 mod icons;
 mod input;

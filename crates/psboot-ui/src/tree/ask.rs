@@ -8,8 +8,8 @@ use super::node::Node;
 use super::screen::{Loaded, resolve_own, said, with_env};
 use super::state::{self, HOVER, WARN};
 use super::value::{Dialect, Kind, Sheet, set_parm};
+use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
-use crate::look::Cache;
 use crate::theme::Theme;
 
 /// The most answers shown as choices, and hints along the bottom.

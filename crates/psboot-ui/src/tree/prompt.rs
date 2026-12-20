@@ -11,8 +11,8 @@ use super::screen::{Loaded, resolve_own, with_env};
 use super::state::{self, FOCUS, PRESSED};
 use super::value::{Axis, Dialect, Kind, Sheet, native_size, number, set_parm};
 use crate::bind;
+use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
-use crate::look::Cache;
 use crate::osk::{self, Osk, Press};
 use crate::theme::Theme;
 
