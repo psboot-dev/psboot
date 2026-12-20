@@ -43,7 +43,7 @@ fn times(hook: &str) -> usize {
 }
 
 fn root() -> Root {
-    let e = disk::Entry {
+    let e = disk::Choice {
         id: "hooks-1".into(),
         name: "hooks-1.conf".into(),
         title: "Hooks".into(),

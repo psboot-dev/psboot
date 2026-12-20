@@ -94,6 +94,6 @@ pub(super) fn entry_doubt(
 /// Whether the entry `id` in `dir` is a unified kernel image. Found by its id: the directory may have more files
 /// than when its root was made.
 pub(super) fn is_uki(dir: &Path, id: &str) -> bool {
-    let r = crate::bls::Root(dir);
+    let r = crate::bls::Mounted(dir);
     r.entries().iter().find(|(c, e)| r.entry_id(c, e) == id).is_some_and(|(_, e)| e.linux.is_empty())
 }

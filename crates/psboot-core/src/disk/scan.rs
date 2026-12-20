@@ -1,5 +1,5 @@
 //! Roots on the disks: finding them by their partitions and file systems.
-use super::entries::{Entry, Root, spec};
+use super::entries::{Choice, Root, spec};
 use super::look::{Looks, look};
 use super::mount::{peek, peek_as, umount};
 use crate::{MNT, MNT_C, bls};
@@ -81,7 +81,7 @@ pub fn by_type() -> Option<PathBuf> {
     Sysfs.by_type(&bootable)
 }
 
-/// [`by_type`] among the file systems that boot without entries ([`bls::Root::unlisted`]).
+/// [`by_type`] among the file systems that boot without entries ([`bls::Mounted::unlisted`]).
 pub fn by_type_unlisted() -> Option<PathBuf> {
     Sysfs.by_type(&|dev| {
         if peek(dev).is_err() {
@@ -125,7 +125,7 @@ pub fn node(spec: &str) -> Option<PathBuf> {
 }
 
 /// Every root with entries; `each` sees every file system, mounted on /mnt. A root that only boots without
-/// entries ([`bls::Root::unlisted`]) is left out when another's entries boot it: those are its own.
+/// entries ([`bls::Mounted::unlisted`]) is left out when another's entries boot it: those are its own.
 pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
     let parts = Sysfs.partitions();
     let (mut roots, mut looks) = (vec![], Looks::new());
@@ -160,7 +160,7 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
                 .map_or_else(|| dev.display().to_string(), String::from);
             let entries = list
                 .iter()
-                .map(|(c, e)| Entry {
+                .map(|(c, e)| Choice {
                     id: bls::mounted().entry_id(c, e),
                     name: bls::loader_id(c, e),
                     // As systemd-boot sorts it: last, out of tries.

@@ -11,7 +11,7 @@ pub struct Root {
     pub spec: String,
     pub name: String,
     /// In psboot.entry= order.
-    pub entries: Vec<Entry>,
+    pub entries: Vec<Choice>,
 }
 
 impl Root {
@@ -20,7 +20,8 @@ impl Root {
     }
 }
 
-pub struct Entry {
+/// One of a root's entries as the menu offers it.
+pub struct Choice {
     pub id: String,
     /// systemd-boot's name for it ([`bls::loader_id`]).
     pub name: String,
@@ -47,11 +48,11 @@ pub fn spec(dev: &Path, part: Option<&Part>, f: &Fs) -> String {
 pub fn dir_root(dir: &Path, name: &str, look: &icon::Look) -> Option<Root> {
     // An entry without a title is named by its file, as it is when the directory is on /mnt to boot it.
     let file = |c: &Path| Path::new(MNT).join(c.strip_prefix(dir).unwrap_or(c));
-    let entries: Vec<Entry> = bls::Root(dir)
+    let entries: Vec<Choice> = bls::Mounted(dir)
         .entries()
         .iter()
-        .map(|(c, e)| Entry {
-            id: bls::Root(dir).entry_id(c, e),
+        .map(|(c, e)| Choice {
+            id: bls::Mounted(dir).entry_id(c, e),
             name: bls::loader_id(c, e),
             title: bls::title(&file(c), e),
             look: look.clone(),

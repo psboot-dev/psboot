@@ -7,7 +7,7 @@ mod look;
 mod mount;
 mod scan;
 
-pub use entries::{Entry, Root, dir_root, spec};
+pub use entries::{Choice, Root, dir_root, spec};
 pub(crate) use mount::peek_as;
 pub use mount::{
     fs_root, hibernated, loop_device, mount, mount_at, mount_ro, peek, peek_at, remount_ro_at, remount_rw_at,

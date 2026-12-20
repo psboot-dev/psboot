@@ -1,6 +1,6 @@
 //! What a root without Boot Loader Specification entries boots: the Linux entries of its GRUB configuration,
 //! else the kernels in its /boot that have an initrd beside them.
-use super::{Entry, NAME, Root, file_id, first};
+use super::{Entry, Mounted, NAME, file_id, first};
 use psboot_bootcfg::grub;
 use psboot_formats::bls::vercmp;
 use std::fs;
@@ -21,7 +21,7 @@ const INITRDS: [(&str, &str); 4] = [("initrd.img", ""), ("initramfs", ".img"), (
 /// with it, and systemd-boot's own are other words.
 const ID: &str = "auto-linux-";
 
-pub(super) fn entries(root: Root, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
+pub(super) fn entries(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
     let mut v = from_grub(root, uuid, subvolume);
     if v.is_empty() {
         v = kernels(root, uuid, subvolume);
@@ -33,7 +33,7 @@ pub(super) fn entries(root: Root, uuid: &str, subvolume: Option<&str>) -> Vec<(P
 /// The entries of the first configuration that has any, in its order: those whose kernel and initrds are files
 /// of this root, and whose `search` names no other file system (another system's, as os-prober lists them). One
 /// that boots what an earlier one does is left out: the first entry is mostly one of the submenu's again.
-fn from_grub(root: Root, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
+fn from_grub(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
     let there = |p: &String| root.resolve_in(p, subvolume).is_some();
     for cfg in GRUB.iter().filter_map(|c| root.real(c)).filter(|c| c.is_file()) {
         let Ok(text) = crate::read_text(&cfg, GRUB_MAX) else { continue };
@@ -64,7 +64,7 @@ fn from_grub(root: Root, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, E
 /// The kernels in /boot with their initrds, the newest version first, to boot this file system as their root:
 /// only it can be named, so a /boot of its own, which is no root, has none. A file two names lead to (`vmlinuz`,
 /// a link to the newest) is one entry.
-fn kernels(root: Root, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
+fn kernels(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
     let Some(dir) = root.real("boot").filter(|_| !uuid.is_empty()) else { return vec![] };
     let names: Vec<String> = fs::read_dir(&dir)
         .map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).collect())
@@ -110,7 +110,7 @@ fn kernels(root: Root, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Ent
 }
 
 /// The root's name for itself, as a UKI's is read; "Linux" when it has no os-release (a /boot).
-fn os_name(root: Root) -> String {
+fn os_name(root: Mounted) -> String {
     let rel = ["etc/os-release", "usr/lib/os-release"]
         .iter()
         .find_map(|f| crate::read_text(root.real(f)?, RELEASE_MAX).ok())
@@ -188,7 +188,7 @@ menuentry 'Out' {
                 ("boot/vmlinuz-6.1.0-17-amd64", "K17"),
             ],
         );
-        let root = Root(&d);
+        let root = Mounted(&d);
         let v = entries(root, "aaaa", None);
         let got: Vec<_> = v.iter().map(|(p, e)| (loader_id(p, e), e.title.clone().unwrap(), options(e))).collect();
         // The submenu's copy of the first, another system's, and those whose files are not there: left out.
@@ -244,7 +244,7 @@ menuentry 'Out' {
             ],
         );
         std::os::unix::fs::symlink("vmlinuz-6.8.0-31-generic", d.join("boot/vmlinuz")).unwrap();
-        let root = Root(&d);
+        let root = Mounted(&d);
         let v = entries(root, "1234-ABCD", Some("/@"));
         let got: Vec<_> =
             v.iter().map(|(p, e)| (loader_id(p, e), e.title.clone().unwrap(), e.initrd[0].clone())).collect();

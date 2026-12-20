@@ -158,20 +158,23 @@ const ENTRY_MAX: u64 = 64 << 10;
 
 /// A root mounted on a directory, and its entries.
 #[derive(Clone, Copy)]
-pub struct Root<'a>(pub &'a Path);
+pub struct Mounted<'a>(pub &'a Path);
+
+/// [`Mounted`], by the name psboot-ps5 imports.
+pub use Mounted as Root;
 
 /// The root psboot boots from, mounted on [`MNT`].
-pub fn mounted() -> Root<'static> {
-    Root(Path::new(MNT))
+pub fn mounted() -> Mounted<'static> {
+    Mounted(Path::new(MNT))
 }
 
-impl Root<'_> {
-    /// Every entry, in boot order; of a file system without any, what it boots without ([`Root::unlisted`]).
+impl Mounted<'_> {
+    /// Every entry, in boot order; of a file system without any, what it boots without ([`Mounted::unlisted`]).
     pub fn entries(self) -> Vec<(PathBuf, Entry)> {
         self.entries_listed().0
     }
 
-    /// [`Root::entries`], and whether they are its Boot Loader Specification entries, not [`Root::unlisted`]'s.
+    /// [`Mounted::entries`], and whether they are its Boot Loader Specification entries, not [`Mounted::unlisted`]'s.
     pub(crate) fn entries_listed(self) -> (Vec<(PathBuf, Entry)>, bool) {
         let mut v = self.entries_dir().map(|d| self.type1(&d)).unwrap_or_default();
         let mut seen = vec![];
@@ -214,7 +217,7 @@ impl Root<'_> {
         self.real(listed.strip_prefix(self.0).ok()?).filter(|f| f.is_file())
     }
 
-    /// GRUB's variables in its entries come from the root's [`Root::grubenv`]; without one each is empty, as GRUB
+    /// GRUB's variables in its entries come from the root's [`Mounted::grubenv`]; without one each is empty, as GRUB
     /// has them unset.
     fn type1(self, dir: &Path) -> Vec<(PathBuf, Entry)> {
         let env = std::cell::OnceCell::new();
@@ -478,7 +481,7 @@ mod tests {
                 ("loader/entries/b.conf", "linux /k\n"),
             ],
         );
-        let mut names: Vec<_> = Root(&d).entries().iter().map(|(p, e)| loader_id(p, e)).collect();
+        let mut names: Vec<_> = Mounted(&d).entries().iter().map(|(p, e)| loader_id(p, e)).collect();
         names.sort();
         assert_eq!(names, ["a.conf", "b.conf"]);
         fs::remove_dir_all(d).unwrap();
@@ -501,8 +504,8 @@ mod tests {
                 ("EFI/Linux/os-ab/initrd", "I"),
             ],
         );
-        assert!(Root(&d).found());
-        let list = Root(&d).entries();
+        assert!(Mounted(&d).found());
+        let list = Mounted(&d).entries();
         assert_eq!(list.iter().map(|(c, e)| loader_id(c, e)).collect::<Vec<_>>(), ["os-ab.conf"]);
         let (conf, e) = &list[0];
         let (k, i) = files(&d, conf, e).unwrap();
@@ -512,7 +515,7 @@ mod tests {
 
     /// What the root `d` boots an entry with, written inside it.
     fn files(d: &Path, conf: &Path, e: &Entry) -> Result<(PathBuf, PathBuf), String> {
-        Root(d).boot_files(conf, e, &d.join("scratch"))
+        Mounted(d).boot_files(conf, e, &d.join("scratch"))
     }
 
     /// A root in the temp directory: its files with their text, or the link one is (`-> <target>`).
@@ -547,26 +550,26 @@ mod tests {
                 ("vmlinuz-6.10", "kernel"),
             ],
         );
-        let list = Root(&d).entries();
+        let list = Mounted(&d).entries();
         let names: Vec<_> = list.iter().map(|(p, _)| p.strip_prefix(&d).unwrap().to_str().unwrap()).collect();
         let dir = "boot/loader/entries";
         // c's kernel is not there: systemd-boot leaves it out, psboot puts it last.
         assert_eq!(names, [format!("{dir}/b.conf"), format!("{dir}/a.conf"), format!("{dir}/c.conf")]);
-        assert!(Root(&d).found());
+        assert!(Mounted(&d).found());
         let [(b, eb), (a, ea), (c, ec)] = &list[..] else { panic!("{list:?}") };
         assert_eq!([ea.missing, eb.missing, ec.missing], [false, false, true]);
         assert_eq!((title(a, ea), title(b, eb)), ("A".to_string(), b.display().to_string()));
         // Without a Layout (a plugin's), by file name.
-        let ids = [Root(&d).entry_id(a, ea), Root(&d).entry_id(b, eb), Root(&d).entry_id(c, ec)];
+        let ids = [Mounted(&d).entry_id(a, ea), Mounted(&d).entry_id(b, eb), Mounted(&d).entry_id(c, ec)];
         assert_eq!(ids, ["a", "b", "c"]);
         // /boot is a directory of the root, or the root itself.
         assert_eq!(files(&d, a, ea), Ok((d.join("boot/vmlinuz-6.2"), d.join("boot/initrd-6.2"))));
-        assert_eq!(Root(&d).resolve("/vmlinuz-6.10"), Some(d.join("vmlinuz-6.10")));
+        assert_eq!(Mounted(&d).resolve("/vmlinuz-6.10"), Some(d.join("vmlinuz-6.10")));
         // From a btrfs top level, the root mounted as its subvolume.
-        assert_eq!(Root(&d).resolve_in("/root/boot/vmlinuz-6.2", Some("/root")), Some(d.join("boot/vmlinuz-6.2")));
-        assert_eq!(Root(&d).resolve("/root/boot/vmlinuz-6.2"), None, "no subvolume: the path is as it says");
+        assert_eq!(Mounted(&d).resolve_in("/root/boot/vmlinuz-6.2", Some("/root")), Some(d.join("boot/vmlinuz-6.2")));
+        assert_eq!(Mounted(&d).resolve("/root/boot/vmlinuz-6.2"), None, "no subvolume: the path is as it says");
         let above = format!("/../../{}/vmlinuz-6.10", d.file_name().unwrap().display());
-        assert_eq!(Root(&d).resolve(&above), None, "a path that climbs out, even back in");
+        assert_eq!(Mounted(&d).resolve(&above), None, "a path that climbs out, even back in");
         // Every initrd, in order, each padded to 4 bytes; none is an empty one.
         let two = Entry { initrd: vec!["/initrd-6.2".into(), "/ucode".into()], ..ea.clone() };
         let (_, joined) = files(&d, a, &two).unwrap();
@@ -577,10 +580,10 @@ mod tests {
         assert_eq!(files(&d, a, &gone), Err(format!("initrd /gone of {} not found", a.display())));
         assert_eq!(files(&d, c, ec), Err(format!("kernel of {} not found", c.display())));
         // An id, its file's name; the first for none, or for one that is not there: a number is no place in the list.
-        let pick = |want| Root(&d).pick(&list, want).map(|(p, _)| p);
+        let pick = |want| Mounted(&d).pick(&list, want).map(|(p, _)| p);
         assert_eq!([pick(Some("a")), pick(Some("b.conf")), pick(Some("c"))], [Ok(a), Ok(b), Ok(c)]);
         assert_eq!([pick(None), pick(Some("gone")), pick(Some("2"))], [Ok(b), Ok(b), Ok(b)]);
-        assert_eq!(Root(&d).pick(&[], Some("gone")).map(|(p, _)| p), Err("no BLS entries".into()));
+        assert_eq!(Mounted(&d).pick(&[], Some("gone")).map(|(p, _)| p), Err("no BLS entries".into()));
         fs::remove_dir_all(d).unwrap();
     }
 
@@ -598,12 +601,12 @@ mod tests {
                 ("boot/k", "K"),
             ],
         );
-        let [(_, e)] = &Root(&d).entries()[..] else { panic!() };
+        let [(_, e)] = &Mounted(&d).entries()[..] else { panic!() };
         assert_eq!(e.initrd, ["/i.img", "/t.img"]);
         assert_eq!(options(e), ["ro", "mitigations=off", "x"]);
         // Without a grubenv, as GRUB: no variable is set.
         fs::remove_file(d.join("boot/grub2/grubenv")).unwrap();
-        let [(_, e)] = &Root(&d).entries()[..] else { panic!() };
+        let [(_, e)] = &Mounted(&d).entries()[..] else { panic!() };
         assert_eq!(e.initrd, ["/i.img"]);
         assert_eq!(options(e), ["ro", "x"]);
         assert_eq!(
@@ -629,7 +632,7 @@ mod tests {
         );
         fs::rename(uki::tests::fake(&d.join("tools"), &[(".text", b"code")]), d.join("tools/shell.efi")).unwrap();
         uki::tests::fake(&d.join("EFI/Linux"), &[(".osrel", b"NAME=Fedora"), (".linux", b"KERNEL")]);
-        let list = Root(&d).type1(&d.join("loader/entries"));
+        let list = Mounted(&d).type1(&d.join("loader/entries"));
         let of = |name: &str| &list.iter().find(|(p, _)| p.ends_with(name)).unwrap().1;
         // A PE without a .linux, and what efi-next-boot names; a UKI, a file that is no PE and none are not.
         let programs = ["shell.conf", "next.conf", "uki.conf", "gone.conf", "text.conf"].map(|n| of(n).program);
@@ -654,7 +657,7 @@ mod tests {
         let parts: [(&str, &[u8]); 3] =
             [(".osrel", rel.as_bytes()), (".cmdline", b"root=LABEL=os rw\n\0"), (".linux", b"KERNEL")];
         let uki = uki::tests::fake(&d.join("EFI/Linux"), &parts);
-        let list = Root(&d).entries();
+        let list = Mounted(&d).entries();
         // The one found on its own has its ID for a sort-key, so it is first; then the one with a version.
         let [(found, ef), (named, en), (gone, eg)] = &list[..] else { panic!("{list:?}") };
         assert_eq!(
@@ -673,7 +676,7 @@ mod tests {
         };
         assert_eq!(*ef, made);
         assert_eq!(
-            (Root(&d).entry_id(found, ef), entry_files(ef)),
+            (Mounted(&d).entry_id(found, ef), entry_files(ef)),
             ("test".to_string(), vec!["/EFI/Linux/test.efi".to_string()])
         );
         // An entry that names it keeps its own title and options.
@@ -689,9 +692,9 @@ mod tests {
         assert_eq!(files(&d, gone, eg), Err(format!("UKI of {} not found", gone.display())));
         fs::remove_file(d.join("loader/entries/named.conf")).unwrap();
         fs::remove_file(d.join("loader/entries/gone.conf")).unwrap();
-        assert!(Root(&d).found());
+        assert!(Mounted(&d).found());
         fs::remove_file(uki).unwrap();
-        assert!(!Root(&d).found() && Root(&d).entries().is_empty());
+        assert!(!Mounted(&d).found() && Mounted(&d).entries().is_empty());
         fs::remove_dir_all(d).unwrap();
     }
 
@@ -713,7 +716,7 @@ mod tests {
                 ("EFI/Linux/out.efi", &link("test.efi")),
             ],
         );
-        let r = Root(&d);
+        let r = Mounted(&d);
         assert_eq!([r.resolve("/vmlinuz-out"), r.resolve("vmlinuz-up")], [None, None]);
         assert_eq!(r.resolve("/vmlinuz-abs"), Some(d.join("boot/vmlinuz-1")));
         let list = r.entries();
@@ -744,22 +747,22 @@ mod tests {
         uki::tests::fake(&boot, &[(".osrel", b"NAME=Boot\nID=a"), (".linux", b"BOOT")]);
         uki::tests::fake(&top, &[(".osrel", b"NAME=Top\nID=a"), (".linux", b"TOP")]);
         // Two entries, each booting its own file; systemd-boot's id is the file's name for both, psboot's differs.
-        let list = Root(&d).entries();
+        let list = Mounted(&d).entries();
         let got: Vec<_> = list
             .iter()
             .map(|(p, e)| {
                 let k = fs::read(files(&d, p, e).unwrap().0).unwrap();
-                (e.title.clone().unwrap(), loader_id(p, e), Root(&d).entry_id(p, e), k)
+                (e.title.clone().unwrap(), loader_id(p, e), Mounted(&d).entry_id(p, e), k)
             })
             .collect();
         let want = |t: &str, id: &str, k: &[u8]| (t.to_string(), "test.efi".to_string(), id.to_string(), k.to_vec());
         assert_eq!(got, [want("Boot", "test", b"BOOT"), want("Top", "EFI/Linux/test", b"TOP")]);
-        assert_eq!(Root(&d).pick(&list, Some("EFI/Linux/test")).unwrap().1.title.as_deref(), Some("Top"));
+        assert_eq!(Mounted(&d).pick(&list, Some("EFI/Linux/test")).unwrap().1.title.as_deref(), Some("Top"));
         // The one file by both names (boot/ a link to the root, as on a /boot of its own): one entry.
         fs::remove_dir_all(d.join("boot")).unwrap();
         std::os::unix::fs::symlink(".", d.join("boot")).unwrap();
-        let list = Root(&d).entries();
-        let got: Vec<_> = list.iter().map(|(p, e)| (e.title.clone().unwrap(), Root(&d).entry_id(p, e))).collect();
+        let list = Mounted(&d).entries();
+        let got: Vec<_> = list.iter().map(|(p, e)| (e.title.clone().unwrap(), Mounted(&d).entry_id(p, e))).collect();
         assert_eq!(got, [("Top".to_string(), "test".to_string())]);
         fs::remove_dir_all(d).unwrap();
     }
@@ -781,8 +784,8 @@ mod tests {
                 ("boot/loader/entries/plain.conf", "title Plain\nversion 1\nlinux /k\n"),
             ],
         );
-        let list = Root(&d).entries();
-        let ids: Vec<_> = list.iter().map(|(p, e)| (loader_id(p, e), Root(&d).entry_id(p, e), e.tries)).collect();
+        let list = Mounted(&d).entries();
+        let ids: Vec<_> = list.iter().map(|(p, e)| (loader_id(p, e), Mounted(&d).entry_id(p, e), e.tries)).collect();
         assert_eq!(
             ids,
             [
@@ -818,7 +821,7 @@ mod tests {
         let d = root("unnamed", &[]);
         fs::create_dir_all(d.join("EFI/Linux")).unwrap();
         uki::tests::fake(&d.join("EFI/Linux"), &[(".osrel", b"VERSION_ID=1"), (".linux", b"K")]);
-        assert!(Root(&d).entries().is_empty());
+        assert!(Mounted(&d).entries().is_empty());
         fs::remove_dir_all(d).unwrap();
     }
 
@@ -838,7 +841,7 @@ mod tests {
         ];
         fs::create_dir_all(d.join("EFI/Linux")).unwrap();
         let uki = uki::tests::fake(&d.join("EFI/Linux"), &parts);
-        let list = Root(&d).entries();
+        let list = Mounted(&d).entries();
         let got: Vec<_> = list
             .iter()
             .map(|(p, e)| (loader_id(p, e), e.title.clone().unwrap_or_default(), options(e).join(" ")))

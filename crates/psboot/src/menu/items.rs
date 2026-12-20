@@ -43,7 +43,7 @@ pub(super) enum Spot {
     Item(Place, usize),
 }
 
-pub(super) fn spot(entries: &[disk::Entry], wants: &[Want]) -> Option<Spot> {
+pub(super) fn spot(entries: &[disk::Choice], wants: &[Want]) -> Option<Spot> {
     wants
         .iter()
         .find_map(|w| entry_at(entries, w).map(Spot::Entry).or_else(|| item_at(w).map(|(p, k)| Spot::Item(p, k))))
@@ -88,7 +88,7 @@ pub(crate) fn listed<'a>(roots: impl Iterator<Item = &'a Root>) -> (Vec<ui::Item
 
 /// Where `w` (psboot.entry=, LoaderEntryDefault) is in a root's entries: the first [`bls::named`], with tries
 /// left when it is to be good.
-pub(super) fn entry_at(entries: &[disk::Entry], w: &Want) -> Option<usize> {
+pub(super) fn entry_at(entries: &[disk::Choice], w: &Want) -> Option<usize> {
     entries.iter().position(|e| bls::named(&e.id, &e.name, &w.name) && !(w.good && e.bad))
 }
 
