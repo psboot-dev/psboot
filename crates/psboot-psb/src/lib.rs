@@ -1,6 +1,7 @@
 //! Plugins: `.psb` cpio archives (zstd or not) in psboot's own directory, unpacked into its root. Under Secure
 //! Boot an unsigned one may only bring modules, features, themes, icons, fonts and pads.
-use psboot_core::{CONNECTIONS, KEYS, SHARE, THEME, cpio, kexec, log, tpm};
+use psboot_core::{cpio, kexec, tpm};
+use psboot_rt::{CONNECTIONS, KEYS, SHARE, THEME, log};
 use psboot_sig as sig;
 use std::borrow::Cow;
 use std::fs;
@@ -56,7 +57,7 @@ fn load_into(dirs: &[PathBuf], root: &Path, kver: &str) -> Vec<String> {
     // A directory's own, then those of the directories in it, no deeper.
     let below = |d: &PathBuf| [d.clone()].into_iter().chain(list(d, true));
     let files: Vec<PathBuf> = dirs.iter().flat_map(below).flat_map(|d| list(&d, false)).collect();
-    let mut room = psboot_core::room();
+    let mut room = psboot_rt::room();
     for dir in dirs {
         own_files(dir, root, &mut room);
     }
@@ -124,14 +125,14 @@ fn copy_small(from: &Path, to: &Path, cap: u64, mode: u32) -> bool {
     if to.exists() {
         return false;
     }
-    let Ok(b) = psboot_core::read_file(from, cap) else { return false };
+    let Ok(b) = psboot_rt::read_file(from, cap) else { return false };
     let new = |to| fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(to);
     to.parent().is_some_and(|d| fs::create_dir_all(d).is_ok())
         && new(to).and_then(|mut f| io::Write::write_all(&mut f, &b)).is_ok()
 }
 
 fn unpack(f: &Path, root: &Path, kver: &str) -> io::Result<()> {
-    let file = psboot_core::read_file(f, psboot_core::room())?;
+    let file = psboot_rt::read_file(f, psboot_rt::room())?;
     unpack_as(&file, root, kver, kexec::locked_down(), sig::verify)
 }
 
@@ -148,7 +149,7 @@ fn unpack_as(
         verify(b, s).map_err(|e| io::Error::other(format!("its signature: {e}")))?;
     }
     let zstd = b.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]);
-    let b = if zstd { Cow::Owned(psboot_core::unzstd(b, psboot_core::room())?) } else { Cow::Borrowed(b) };
+    let b = if zstd { Cow::Owned(psboot_core::unzstd(b, psboot_rt::room())?) } else { Cow::Borrowed(b) };
     if !b.starts_with(b"070701") {
         return Err(io::Error::other("not a cpio archive"));
     }
@@ -399,14 +400,14 @@ mod tests {
         std::os::unix::fs::symlink("/dev/zero", at("zero")).unwrap();
         let fifo = std::ffi::CString::new(at("fifo").to_str().unwrap()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-        assert_eq!(psboot_core::read_text(at("file"), 5).unwrap(), "12345");
+        assert_eq!(psboot_rt::read_text(at("file"), 5).unwrap(), "12345");
         for (n, cap) in [("file", 4), ("link", 5), ("zero", 5), ("fifo", 5), ("none", 5)] {
-            assert!(psboot_core::read_file(at(n), cap).is_err(), "{n}");
+            assert!(psboot_rt::read_file(at(n), cap).is_err(), "{n}");
         }
         // A kernel may be a link to one, not to a device or a FIFO.
-        assert!(psboot_core::open_file(&at("link"), 0).is_ok());
-        assert!(psboot_core::open_file(&at("zero"), 0).is_err() && psboot_core::open_file(&at("fifo"), 0).is_err());
-        assert!(psboot_core::read_all(&[0u8; 9][..], 8).is_err() && psboot_core::read_all(&[0u8; 8][..], 8).is_ok());
+        assert!(psboot_rt::open_file(&at("link"), 0).is_ok());
+        assert!(psboot_rt::open_file(&at("zero"), 0).is_err() && psboot_rt::open_file(&at("fifo"), 0).is_err());
+        assert!(psboot_rt::read_all(&[0u8; 9][..], 8).is_err() && psboot_rt::read_all(&[0u8; 8][..], 8).is_ok());
         fs::remove_dir_all(dir).unwrap();
     }
 }
