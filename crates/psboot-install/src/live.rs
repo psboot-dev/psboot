@@ -88,6 +88,55 @@ impl layer::Keep for Kept {
     }
 }
 
+/// The most of an image's kernel configurations read: each is a few hundred KiB.
+const CONFIGS_MAX: u64 = 16 << 20;
+
+/// The kernel configurations (`usr/lib/modules/<release>/config`) of an image, read from its layers.
+#[derive(Default)]
+struct Configs {
+    files: BTreeMap<String, Vec<u8>>,
+    size: u64,
+}
+
+impl layer::Keep for Configs {
+    fn wants(&mut self, p: &str) -> bool {
+        let release = p.strip_prefix("usr/lib/modules/").and_then(|r| r.strip_suffix("/config"));
+        // An upper layer's copy is the image's.
+        release.is_some_and(|r| !r.is_empty() && !r.contains('/')) && !self.files.contains_key(p)
+    }
+
+    fn fits(&mut self, size: u64) -> Result<(), String> {
+        self.size = self.size.saturating_add(size);
+        if self.size > CONFIGS_MAX {
+            return Err(format!("more than {} MiB of kernel configurations", CONFIGS_MAX >> 20));
+        }
+        Ok(())
+    }
+
+    fn got(&mut self, p: &str, data: Vec<u8>) {
+        self.files.insert(p.into(), data);
+    }
+
+    fn room(&mut self) -> Result<(), String> {
+        Kept::default().room()
+    }
+}
+
+/// The kernel configurations in the layers of `image`, the layout `dir`'s, its blobs checked already: read top
+/// layer first as [`make`] reads them, nothing written. By them an image's need of a kernel bundle (crate::kernel)
+/// is known before it is installed.
+pub(crate) fn kernel_configs(dir: &Path, image: &oci::Image) -> Res<Vec<String>> {
+    let (mut gone, mut configs) = (layer::Gone::default(), Configs::default());
+    for l in image.layers.iter().rev() {
+        let path = dir.join(oci::blob_path(&l.digest)?);
+        let at = |e: String| format!("{}: {e}", path.display());
+        let f = File::open(&path).map_err(|e| at(e.to_string()))?;
+        let mut tar = Tar::new(&l.media_type, Blob::new(Io(f))).map_err(at)?;
+        layer::keep_only(&mut tar, &mut gone, &mut configs).map_err(at)?;
+    }
+    Ok(configs.files.into_values().map(|c| String::from_utf8_lossy(&c).into_owned()).collect())
+}
+
 /// The bytes written to the squashfs files, against what is free.
 struct Room {
     written: AtomicU64,
@@ -292,7 +341,7 @@ fn put(dir: &Path, name: &str, b: &[u8]) -> Res {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::process::Command;
 
@@ -301,8 +350,13 @@ mod tests {
         assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     }
 
-    /// A layout of two layers, gzip then zstd, as a store holds one: its manifest's digest.
-    fn layout(dir: &Path) -> String {
+    /// A layout of two layers, gzip then zstd, as a store holds one, in dir/layout; with `config` as its kernel's
+    /// configuration, if any: its manifest's digest.
+    pub(crate) fn layout(dir: &Path, config: Option<&str>) -> String {
+        let m = "usr/lib/modules/6.9.1";
+        let config = config.map_or(String::new(), |c| format!("echo {c} > 1/{m}/config"));
+        let _ = fs::create_dir_all(dir.join("1").join(m));
+        sh(dir, &config);
         sh(
             dir,
             "m=usr/lib/modules/6.9.1; mkdir -p 1/$m/kernel/fs/squashfs 1/$m/kernel/lib/lz4 1/$m/kernel/drivers/gpu \
@@ -346,7 +400,7 @@ mod tests {
         let t = std::env::temp_dir().join(format!("psboot-install-live-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         fs::create_dir_all(&t).unwrap();
-        let digest = layout(&t);
+        let digest = layout(&t, None);
         let l = t.join("layout");
         let image = "ghcr.io/o/test:1";
         // Too little room: refused before anything is written.

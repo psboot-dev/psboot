@@ -3,13 +3,14 @@
 //! drive, the target's other partitions too. The image comes from the first layout, stores in the kernel's order of
 //! their partitions and a store's layouts by name, that is its (by the digest it names, or the digest the catalog
 //! stored beside the layout gives it), with the runtime that catalog names; the runtime from the first layout holding
-//! its digest for this machine (an index's manifest for its architecture). Each is checked blob by blob before use,
-//! which shows only that the store agrees with itself: whoever can write a store chooses the system installed and
-//! the runtime, which runs as root. What no store has comes from its registry.
+//! its digest for this machine (an index's manifest for its architecture); the platform's kernel bundle from the
+//! first layout `store` made for its reference (crate::kernel). Each is checked blob by blob before use, which shows
+//! only that the store agrees with itself: whoever can write a store chooses the system installed, the runtime,
+//! which runs as root, and the kernel. What no store has comes from its registry.
 use crate::config::{config, hook};
 use crate::mounts;
 use crate::platform::{names, platform};
-use crate::{Res, log, run};
+use crate::{Res, kernel, log, run};
 use psboot_blk::probe::probe;
 use psboot_images::oci::{ARCH, Image};
 use psboot_images::store::{DIR, FileSystem};
@@ -169,6 +170,16 @@ impl Layout {
     }
 }
 
+#[cfg(test)]
+impl Layout {
+    /// The layout `dir`, checked, in a store at `top`, which stands in for a drive's file system.
+    pub(crate) fn standin(top: &Path, dir: &Path, digest: &str) -> Layout {
+        let image = Arc::new(st::check(dir, digest).unwrap());
+        let mount = Arc::new(Mount { dev: "/dev/standin".into(), dir: top.into(), ours: false });
+        Layout { dir: dir.into(), digest: digest.into(), image, mount }
+    }
+}
+
 impl fmt::Display for Layout {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let rel = self.dir.strip_prefix(&self.mount.dir).unwrap_or(&self.dir);
@@ -177,12 +188,13 @@ impl fmt::Display for Layout {
 }
 
 /// What an install takes from stores: the image's layout, the runtime (as the store's catalog names it, when the
-/// image is from a store) and its layout.
+/// image is from a store) and its layout, and the layout of the platform's kernel bundle (crate::kernel).
 #[derive(Clone, Default)]
 pub struct Found {
     pub image: Option<Layout>,
     pub runtime: Option<String>,
     pub runtime_layout: Option<Layout>,
+    pub kernel: Option<Layout>,
 }
 
 /// What a store-by-store look gives, before the blobs are checked: (store index, layout directory, digest).
@@ -248,12 +260,22 @@ pub fn find(image: &str, runtime: Option<&str>, skip: &[String]) -> Res<Found> {
             .map_err(|e| format!("{e}: the copy in the image store on {} is bad; store it again", stores[i].0.dev))?;
         Ok(Layout { dir, digest, image: Arc::new(image), mount: stores[i].0.clone() })
     };
+    // The bundle an install would fetch (crate::kernel::image): from the first store that has it, whether or not the
+    // image turns out to need it.
+    let bundle = crate::kernel::image(None, platform().kernel_bundle().as_ref().map(|b| b.image.as_str()));
+    let kernel = bundle.as_deref().and_then(|b| {
+        stores.iter().enumerate().find_map(|(i, (_, s))| s.bundle(b).map(|(dir, digest)| (i, dir, digest)))
+    });
     let found = Found {
         image: p.image.map(checked).transpose()?,
         runtime: p.runtime,
         runtime_layout: p.runtime_layout.map(checked).transpose()?,
+        kernel: kernel.map(checked).transpose()?,
     };
     found.log(image);
+    if let (Some(b), Some(l)) = (&bundle, &found.kernel) {
+        log(&format!("kernel bundle {b} from {l}"));
+    }
     Ok(found)
 }
 
@@ -400,6 +422,7 @@ pub fn command(image: &str, to: &str, url: Option<&str>, live: bool) -> Res {
     };
     crate::step("Downloading the image");
     let layout = psboot_registry::store::store(&m.dir, names().list, fs, free(&m.dir), &catalog, image)?;
+    keep_bundle(&m.dir, &layout, &catalog, image, fs)?;
     if live {
         crate::step("Making the live files");
         let r = live_files(&layout, &catalog, image, fs, free(&m.dir));
@@ -432,12 +455,39 @@ fn watch_cancel() {
     });
 }
 
-/// The live files of the image `layout` holds, which `catalog` stored as `image`.
-fn live_files(layout: &Path, catalog: &[u8], image: &str, fs: FileSystem, free: Option<u64>) -> Res {
+/// The reference and digest `catalog` stored `image` as.
+fn stored_as(catalog: &[u8], image: &str) -> Res<(String, String)> {
     let list = psboot_images::catalog::list(catalog, names().list)?;
     let o = st::offer(&list, image).ok_or_else(|| format!("the catalog does not name {image}"))?;
     let digest = o.digest.ok_or_else(|| format!("{}: the catalog has no digest for it", o.image))?;
-    crate::live::make(layout, &o.image, &digest, fs, free)
+    Ok((o.image, digest))
+}
+
+/// The kernel bundle the image `layout` holds needs, by its layers (crate::kernel), into the store at `top` beside
+/// it, for an install without the network.
+fn keep_bundle(top: &Path, layout: &Path, catalog: &[u8], image: &str, fs: FileSystem) -> Res {
+    let (_, digest) = stored_as(catalog, image)?;
+    let manifest = st::read_image(layout, &digest)?;
+    let needed =
+        crate::kernel::needed_by_layers(layout, &manifest, platform().kernel_bundle(), kernel::registry_native);
+    let Some(bundle) = needed? else { return Ok(()) };
+    crate::step("Downloading the kernel bundle");
+    let at = |e| format!("the kernel bundle {bundle}, which {image} needs: {e}");
+    let (dir, new) = st::store_bundle(top, fs, free(top), &bundle).map_err(at)?;
+    if new {
+        let rel = dir.strip_prefix(top).unwrap_or(&dir);
+        log(&format!(
+            "kernel bundle {bundle}: in {}, for {image}, whose kernel is not one the machine runs",
+            rel.display()
+        ));
+    }
+    Ok(())
+}
+
+/// The live files of the image `layout` holds, which `catalog` stored as `image`.
+fn live_files(layout: &Path, catalog: &[u8], image: &str, fs: FileSystem, free: Option<u64>) -> Res {
+    let (reference, digest) = stored_as(catalog, image)?;
+    crate::live::make(layout, &reference, &digest, fs, free)
 }
 
 #[cfg(test)]

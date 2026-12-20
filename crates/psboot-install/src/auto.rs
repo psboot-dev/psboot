@@ -78,6 +78,9 @@ pub fn run(root: &str) -> Res {
         dest.find(image, &r)?;
     }
     r.look_in_stores(image, &dest.parts())?;
+    if dry && let Some(l) = &r.stored.kernel {
+        log(&format!("dryrun: the kernel bundle is in {l}"));
+    }
     let page = platform().progress_page();
     if page {
         let _ = fs::write(FROM, r.stored.image_from(image));
@@ -158,6 +161,9 @@ pub fn run(root: &str) -> Res {
 /// The install, once what no store has is looked up: the drive made ready, then the root.
 fn finish(dest: &mut dyn Target, image: &str, dry: bool, r: &Root) -> Res {
     if dry {
+        if let Some((what, e)) = r.look_up_the_rest(image).first() {
+            offline(&format!("dryrun: could not look {what} up: {e}"));
+        }
         log(&format!(
             "dryrun: the image and the runtime are in image stores; remove dryrun=, then {}",
             platform().retry()
