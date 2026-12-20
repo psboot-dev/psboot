@@ -10,6 +10,8 @@ const BLKPG: libc::Ioctl = 0x1269;
 const BLKPG_ADD_PARTITION: i32 = 1;
 const BLKPG_DEL_PARTITION: i32 = 2;
 const BLKPG_RESIZE_PARTITION: i32 = 3;
+/// How long [`lock`] waits, in seconds, for another's lock on the disk: udev's while it reads the disk, say.
+const LOCK_WAIT: u32 = 10;
 
 #[repr(C)]
 struct BlkpgPart {
@@ -28,10 +30,25 @@ struct BlkpgArg {
     data: *mut BlkpgPart,
 }
 
-/// disk's partitions n, first..=last (LBAs of `sector` bytes), as its table says: those the kernel has otherwise
-/// are moved, those it lacks added.
-pub fn kernel_parts(disk: &str, sector: u64, parts: &[(u32, u64, u64)]) -> Res {
+/// The whole disk `disk` locked (flock, exclusive) until the file is dropped, once udev is done with it: udev does
+/// not read it meanwhile (systemd's BLOCK_DEVICE_LOCKING), so it sees no table half written, and it reads the disk
+/// again once the lock goes. Held from before the disk is opened to write until after that is closed. Open
+/// read-only: closing it is no write that udev answers. None for a disk image.
+pub fn lock(disk: &str) -> Res<Option<File>> {
+    if !fs::metadata(disk).is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_block_device(&m.file_type())) {
+        return Ok(None);
+    }
     ok("udevadm", &["settle", "--timeout=10"]);
+    let f = File::open(disk).map_err(|e| format!("{disk}: {e}"))?;
+    match wait_for(LOCK_WAIT, || unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0) {
+        true => Ok(Some(f)),
+        false => Err(format!("{disk} is locked by another program (flock); not changing it")),
+    }
+}
+
+/// disk's partitions n, first..=last (LBAs of `sector` bytes), as its table says: those the kernel has otherwise
+/// are moved, those it lacks added. Under [`lock`].
+pub fn kernel_parts(disk: &str, sector: u64, parts: &[(u32, u64, u64)]) -> Res {
     let name = dev_name(disk).ok_or_else(|| format!("{disk}: no such device"))?;
     // sysfs counts 512-byte sectors.
     let now = |n: u32| -> Option<(u64, u64)> {
@@ -77,9 +94,8 @@ pub fn kernel_parts(disk: &str, sector: u64, parts: &[(u32, u64, u64)]) -> Res {
 /// highest number first, those it has: refused when one is in use (mounted, say), the ones taken out by then put
 /// back as they were, so that nothing changed. For a table that is about to change their numbers: a partition the
 /// kernel has may not take a number or LBAs another has, and BLKRRPART fails while any partition of the disk is in
-/// use.
+/// use. Under [`lock`].
 pub fn kernel_take(disk: &str, sector: u64, parts: &[(u32, u64, u64)]) -> Res {
-    ok("udevadm", &["settle", "--timeout=10"]);
     let name = dev_name(disk).ok_or_else(|| format!("{disk}: no such device"))?;
     let f = File::open(disk).map_err(|e| format!("{disk}: {e}"))?;
     let mut parts = parts.to_vec();
