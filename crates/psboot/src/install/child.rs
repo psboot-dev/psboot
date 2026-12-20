@@ -29,6 +29,8 @@ pub(crate) struct Log {
     pub lines: Mutex<Vec<String>>,
     pub now: Mutex<Now>,
     pub ended: Mutex<bool>,
+    /// What went wrong without stopping it ([`Said::Warning`]), for the screen once it ended.
+    pub warnings: Mutex<Vec<String>>,
 }
 
 impl Log {
@@ -41,6 +43,7 @@ impl Log {
                 return false;
             }
             Said::Step(step) => *now = Now { step: step.to_string(), ..Now::default() },
+            Said::Warning(w) => self.warnings.lock().unwrap().push(w.to_string()),
             Said::Log => {}
         }
         self.lines.lock().unwrap().push(line.to_string());
@@ -143,6 +146,10 @@ pub(crate) fn watched(
         }
     }
     if ok.lock().unwrap().unwrap_or(false) {
+        let warnings = log.warnings.lock().unwrap().join("\n");
+        if !warnings.is_empty() {
+            s.tell(&format!("The {noun} is done, with a warning"), &warnings);
+        }
         return Some(log.lines.lock().unwrap().clone());
     }
     s.show(&format!("The {noun} failed"), &failed(doing, &log.last(FAILED_LINES), policy().console));

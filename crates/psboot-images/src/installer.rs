@@ -65,12 +65,14 @@ impl Words {
 
 /// What a line of an installer's log says to a screen that shows how far it is rather than its lines (psboot's
 /// menu). After the program's name and `: `, `step: TEXT` is what it does now, and `progress: N% DETAIL` how much of
-/// that it did (N of 100, a tenth at most), or `progress: DETAIL` when it does not know; any other line is the log's
-/// alone.
+/// that it did (N of 100, a tenth at most), or `progress: DETAIL` when it does not know; `warning: TEXT` is what went
+/// wrong without stopping it, for the screen to show once it ended; any other line is the log's alone. A reader that
+/// does not know `warning:` keeps it as a line of the log.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Said<'a> {
     Step(&'a str),
     Progress(Option<f32>, &'a str),
+    Warning(&'a str),
     Log,
 }
 
@@ -81,6 +83,9 @@ pub fn said(line: &str) -> Said<'_> {
     }
     if let Some(step) = rest.strip_prefix("step: ") {
         return Said::Step(step.trim());
+    }
+    if let Some(warning) = rest.strip_prefix("warning: ") {
+        return Said::Warning(warning.trim());
     }
     let Some(p) = rest.strip_prefix("progress: ").map(str::trim) else { return Said::Log };
     let (first, detail) = p.split_once(' ').unwrap_or((p, ""));
@@ -93,6 +98,11 @@ pub fn said(line: &str) -> Said<'_> {
 /// [`Said::Step`]'s line, after the program's name.
 pub fn step(text: &str) -> String {
     format!("step: {text}")
+}
+
+/// [`Said::Warning`]'s line, after the program's name.
+pub fn warning(text: &str) -> String {
+    format!("warning: {text}")
 }
 
 /// [`Said::Progress`]'s line, after the program's name: `done` bytes of `total`, at `per_s` bytes a second when it
@@ -211,6 +221,8 @@ mod tests {
         assert_eq!(said(&line(5 * mb, None, 0)), Said::Progress(None, "5 MB"));
         assert_eq!(said(&line(gb - 1, Some(gb), 0)), Said::Progress(Some(99.9), "0.9 of 1.0 GB"));
         assert_eq!(said(&format!("x: {}", step("Writing the boot files"))), Said::Step("Writing the boot files"));
+        let w = format!("psboot-install: {}", warning("SELinux: x; the image's files keep their layers' labels"));
+        assert_eq!(said(&w), Said::Warning("SELinux: x; the image's files keep their layers' labels"));
     }
 
     #[test]
