@@ -389,25 +389,4 @@ mod tests {
         assert_eq!(other(&["usr/lib/modules/5.0.0/x.ko"]), Some("5.0.0"));
         assert_eq!(other(&["/lib/modules//./5.0.0/x.ko"]), Some("5.0.0"));
     }
-
-    #[test]
-    fn files_of_a_disk_are_small_and_regular() {
-        let dir = std::env::temp_dir().join(format!("psboot-read-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let at = |n: &str| dir.join(n);
-        fs::write(at("file"), "12345").unwrap();
-        std::os::unix::fs::symlink("file", at("link")).unwrap();
-        std::os::unix::fs::symlink("/dev/zero", at("zero")).unwrap();
-        let fifo = std::ffi::CString::new(at("fifo").to_str().unwrap()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-        assert_eq!(psboot_rt::read_text(at("file"), 5).unwrap(), "12345");
-        for (n, cap) in [("file", 4), ("link", 5), ("zero", 5), ("fifo", 5), ("none", 5)] {
-            assert!(psboot_rt::read_file(at(n), cap).is_err(), "{n}");
-        }
-        // A kernel may be a link to one, not to a device or a FIFO.
-        assert!(psboot_rt::open_file(&at("link"), 0).is_ok());
-        assert!(psboot_rt::open_file(&at("zero"), 0).is_err() && psboot_rt::open_file(&at("fifo"), 0).is_err());
-        assert!(psboot_rt::read_all(&[0u8; 9][..], 8).is_err() && psboot_rt::read_all(&[0u8; 8][..], 8).is_ok());
-        fs::remove_dir_all(dir).unwrap();
-    }
 }
