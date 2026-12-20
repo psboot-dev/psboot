@@ -260,6 +260,8 @@ psboot-asahi and the images repository build psboot's programs and use none of i
 
 - A platform's loader takes psboot's items from the root of `psboot`, its installer from the root of
   `psboot-install`; both re-export what a platform needs of psboot-core.
+- A platform's installer program is `psboot_install::main_with(platform, program)`: the command line, the commands
+  every installer has, the words it runs its own program with and the copy in the runtime are psboot-install's.
 - psboot-ps5 pins one psboot commit in its three `Cargo.lock` files; its `bump` workflow moves the pin to psboot's
   main.
 - Any `pub` item may change at a pin bump. A psboot pull request that moves, renames or removes a `pub` path
