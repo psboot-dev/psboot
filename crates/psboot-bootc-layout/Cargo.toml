@@ -10,11 +10,11 @@ publish.workspace = true
 [features]
 default = ["core"]
 # The Layout for psboot, mounting, and the next, count and reboot modules, which need psboot-core.
-core = ["dep:libc", "dep:psboot-core", "dep:psboot-formats", "dep:psboot-json", "dep:psboot-rt"]
+core = ["dep:libc", "dep:psboot-core", "dep:psboot-json", "dep:psboot-rt"]
 
 [dependencies]
 libc = { workspace = true, optional = true }
 psboot-core = { workspace = true, optional = true }
-psboot-formats = { workspace = true, optional = true }
+psboot-formats.workspace = true
 psboot-json = { workspace = true, optional = true }
 psboot-rt = { workspace = true, optional = true }

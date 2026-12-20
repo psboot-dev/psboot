@@ -3,9 +3,9 @@
 //! left, and `psbootctl bless good` (psboot-bless.service), after boot-complete.target, takes the counter off.
 //! systemd-bless-boot can't: it leaves kexec boots alone, and ostree's entries are on the root, not an ESP.
 //! A platform names its own state files in a [`Counter`].
+use crate::counted::good;
 use crate::next::{self, Deployment, Next};
 use psboot_core::bls::Root;
-use psboot_formats::bls::counter;
 use psboot_rt::log;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -178,12 +178,6 @@ fn rename_bound(from: &Path, to: &Path, at: &Path) -> std::io::Result<()> {
     };
     let _ = Command::new("umount").arg(at).status();
     r
-}
-
-/// The name a counted entry's file gets once its boot is good: without the counter.
-fn good(file: &Path) -> Option<PathBuf> {
-    let (plain, tries) = counter(file.file_name()?.to_str()?);
-    tries.map(|_| file.with_file_name(plain))
 }
 
 /// A list's lines; none when the file is not there.
