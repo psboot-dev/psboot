@@ -300,7 +300,8 @@ pub(crate) mod tests {
     }
 
     /// From a stored image's layers: the bundle asked for only when the platform names one and the image's kernel
-    /// is not one the machine runs; layers that cannot be read ask for none.
+    /// is not one the machine runs; layers that cannot be read ask for none. The configuration a hard link, as
+    /// every file of an image made from an ostree commit is, says the same.
     #[test]
     fn needed_by_a_stored_images_layers() {
         let t = std::env::temp_dir().join(format!("psboot-install-kernel-layers-{}", std::process::id()));
@@ -308,15 +309,19 @@ pub(crate) mod tests {
         let bundle =
             || Some(Bundle { image: "ghcr.io/a/platform:latest".into(), native: Some("CONFIG_X86_PS5".into()) });
         let wanted = Some("ghcr.io/a/platform:latest".to_string());
-        for (config, need) in
-            [(Some("CONFIG_X86_PS5=y"), None), (Some("CONFIG_X86_PS5=n"), wanted.clone()), (None, None)]
-        {
+        for (config, linked, need) in [
+            (Some("CONFIG_X86_PS5=y"), false, None),
+            (Some("CONFIG_X86_PS5=n"), false, wanted.clone()),
+            (Some("CONFIG_X86_PS5=y"), true, None),
+            (Some("CONFIG_X86_PS5=n"), true, wanted.clone()),
+            (None, false, None),
+        ] {
             let _ = fs::remove_dir_all(&t);
             fs::create_dir_all(&t).unwrap();
-            let digest = crate::live::tests::layout(&t, config);
+            let digest = crate::live::tests::layout_of(&t, config, linked);
             let dir = t.join("layout");
             let image = st::check(&dir, &digest).unwrap();
-            assert_eq!(needed_by_layers(&dir, &image, bundle(), offline), Ok(need), "{config:?}");
+            assert_eq!(needed_by_layers(&dir, &image, bundle(), offline), Ok(need), "{config:?} {linked}");
             // No bundle named, or layers that cannot be read: none asked for.
             let gone = Image { layers: vec![psboot_images::oci::Descriptor::default()], ..image };
             assert_eq!(needed_by_layers(&dir, &gone, None, offline), Ok(None));

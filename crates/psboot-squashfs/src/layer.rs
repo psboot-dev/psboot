@@ -389,9 +389,11 @@ pub fn unpack<O: Out>(
 
 /// One layer from `r` to `keep` alone, nothing written: the files it wants that no upper layer whited out, then the
 /// layer's own whiteouts added to `gone`. A path an upper layer has is the keep's to leave out: it sees each layer's
-/// files before the next one down.
-pub fn keep_only(r: &mut dyn Read, gone: &mut Gone, keep: &mut dyn Keep) -> Result<(), String> {
+/// files before the next one down. Returns the hard links it wants (a layer made from an ostree commit has every
+/// file as one), which [`keep_links`] reads the layer again for.
+pub fn keep_only(r: &mut dyn Read, gone: &mut Gone, keep: &mut dyn Keep) -> Result<Later, String> {
     let mut own = Gone::default();
+    let mut later = Later::default();
     let mut entries = Entries::default();
     let mut buf = vec![0u8; 64 << 10];
     let mut seen = Seen::default();
@@ -404,9 +406,13 @@ pub fn keep_only(r: &mut dyn Read, gone: &mut Gone, keep: &mut dyn Keep) -> Resu
             own.paths.insert(if dir.is_empty() { b.to_string() } else { format!("{dir}/{b}") });
         }
         let mut kept = None;
-        if e.file() && !base.starts_with(".wh.") && !gone.hides(&e.path) && keep.wants(&e.path) {
-            keep.fits(e.size)?;
-            kept = Some(Vec::new());
+        if (e.file() || e.kind == b'1') && !base.starts_with(".wh.") && !gone.hides(&e.path) && keep.wants(&e.path) {
+            if e.file() {
+                keep.fits(e.size)?;
+                kept = Some(Vec::new());
+            } else {
+                link(&mut later.keep, &norm(&e.link)?, &e.path);
+            }
         }
         data(r, e.size, &mut buf, &mut |b| {
             if let Some(k) = &mut kept {
@@ -420,6 +426,32 @@ pub fn keep_only(r: &mut dyn Read, gone: &mut Gone, keep: &mut dyn Keep) -> Resu
     }
     gone.paths.extend(own.paths);
     gone.opaque.extend(own.opaque);
+    Ok(later)
+}
+
+/// The files of `later` from the layer `r` again, to `keep` under their links' paths.
+pub fn keep_links(r: &mut dyn Read, later: &Later, keep: &mut dyn Keep) -> Result<(), String> {
+    let mut entries = Entries::default();
+    let mut buf = vec![0u8; 64 << 10];
+    let mut seen = Seen::default();
+    while let Some(e) = entries.next(r)? {
+        seen.more(e.weight(), keep)?;
+        let wanted = if e.file() { of(&later.keep, &e) } else { &[] };
+        let mut kept = None;
+        if !wanted.is_empty() {
+            keep.fits(e.size.saturating_mul(wanted.len() as u64))?;
+            kept = Some(Vec::new());
+        }
+        data(r, e.size, &mut buf, &mut |b| {
+            if let Some(k) = &mut kept {
+                k.extend_from_slice(b);
+            }
+            seen.more(b.len() as u64, keep)
+        })?;
+        if let Some(k) = kept {
+            wanted.iter().for_each(|p| keep.got(p, k.clone()));
+        }
+    }
     Ok(())
 }
 
@@ -830,18 +862,33 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Files kept without an image: what an upper layer whited out (one by one, or its directory opaque) is not.
+    /// Files kept without an image: what an upper layer whited out (one by one, or its directory opaque) is not; a
+    /// hard link is its file's bytes, as in a layer made from an ostree commit.
     #[test]
     fn kept_without_an_image() {
+        let link = |path: &str, to: &str| {
+            let mut h = entry(path, b'1', b"0000644", 0, 0);
+            h[157..157 + to.len()].copy_from_slice(to.as_bytes());
+            sealed(h)
+        };
         let top = [tar_of("a/.wh.vmlinuz", 0, 0), tar_of("b/.wh..wh..opq", 0, 0), tar_of("c/vmlinuz", 2, b't')];
-        let low = [tar_of("a/vmlinuz", 1, b'a'), tar_of("b/vmlinuz", 1, b'b'), tar_of("d/vmlinuz", 1, b'd')];
+        let low = [
+            tar_of("a/vmlinuz", 1, b'a'),
+            tar_of("b/vmlinuz", 1, b'b'),
+            tar_of("d/vmlinuz", 1, b'd'),
+            tar_of("objects/1.file", 3, b'o'),
+            link("e/vmlinuz", "objects/1.file"),
+            link("a/vmlinuz", "objects/1.file"),
+            link("f/other", "objects/1.file"),
+        ];
         let (mut gone, mut kept) = (Gone::default(), Kept::default());
         for layer in [top.concat(), low.concat()] {
-            keep_only(&mut &layer[..], &mut gone, &mut kept).unwrap();
+            let later = keep_only(&mut &layer[..], &mut gone, &mut kept).unwrap();
+            keep_links(&mut &layer[..], &later, &mut kept).unwrap();
         }
-        assert_eq!(kept.0, ["c/vmlinuz=tt", "d/vmlinuz=d"]);
+        assert_eq!(kept.0, ["c/vmlinuz=tt", "d/vmlinuz=d", "e/vmlinuz=ooo"]);
         let big = tar_of("e/vmlinuz", 65, 0);
-        assert_eq!(keep_only(&mut &big[..], &mut gone, &mut kept), Err("too big to keep".into()));
+        assert_eq!(keep_only(&mut &big[..], &mut gone, &mut kept).err(), Some("too big to keep".into()));
     }
 
     fn sh(dir: &std::path::Path, script: &str) {
