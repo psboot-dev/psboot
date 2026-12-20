@@ -280,9 +280,6 @@ pub fn page(
     first: usize,
     keys: &[Shown],
 ) -> (usize, usize) {
-    if let Some(st) = crate::styled::Style::of(t) {
-        return crate::styled::page(c, f, cache, t, &st, title, head, text, first, keys);
-    }
     let s = c.scale();
     let (w, mid) = (c.w as f32, c.w as f32 / 2.0);
     let bw = (READING_WIDTH * s).min(w * 0.9);
@@ -396,9 +393,6 @@ pub fn console(
     osk: Option<&Osk>,
     keys: &[Shown],
 ) -> (usize, Vec<Rect>) {
-    if let Some(st) = crate::styled::Style::of(t) {
-        return crate::styled::console(c, f, cache, t, &st, title, rows, back, typed, osk, keys);
-    }
     let s = c.scale();
     let mid = c.w as f32 / 2.0;
     let (size, bw) = console_text(c);
@@ -443,9 +437,6 @@ pub fn entry(
     osk: Option<&Osk>,
     keys: &[Shown],
 ) -> Vec<Rect> {
-    if let Some(st) = crate::styled::Style::of(t) {
-        return crate::styled::entry(c, f, cache, t, &st, title, head, lines, at, note, osk, keys);
-    }
     let s = c.scale();
     let mid = c.w as f32 / 2.0;
     let bw = (1500.0 * s).min(c.w as f32 * 0.9);

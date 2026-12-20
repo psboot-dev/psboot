@@ -16,6 +16,7 @@ use std::sync::atomic::Ordering;
 const ARROW: f32 = 1.6;
 
 mod pixels;
+pub(crate) mod screens;
 mod text;
 
 pub(crate) use pixels::Pixels;
@@ -446,7 +447,7 @@ impl Out {
                     .and_then(|b| crate::tree::screen::dialog(c, f, cache, t, b, title, head, note, shown, osk, &keys));
                 p.keys = match own {
                     Some(k) => k,
-                    None => look::entry(c, f, cache, t, title, head, lines, at, note, osk, &keys),
+                    None => screens::entry(c, f, cache, t, title, head, lines, at, note, osk, &keys),
                 };
                 self.fresh(cur);
             }
@@ -473,7 +474,7 @@ impl Out {
     /// `text` in rows as wide as the console's.
     pub(crate) fn rows(&mut self, text: &str) -> Vec<String> {
         match &mut self.pic {
-            Some(p) => crate::styled::rows(&p.c, &mut p.f, &p.theme, text),
+            Some(p) => screens::rows(&p.c, &mut p.f, &p.theme, text),
             None => {
                 let w = text_width(size(&self.tty).1);
                 let clean = |l: &str| l.replace('\t', "    ").chars().filter(|c| !c.is_control()).collect::<String>();
@@ -497,7 +498,7 @@ impl Out {
             Some(p) => {
                 let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
                 let (per, keys) =
-                    look::console(c, f, cache, t, title, rows, back, typed, osk, &bind::CONSOLE.screen.hints(0));
+                    screens::console(c, f, cache, t, title, rows, back, typed, osk, &bind::CONSOLE.screen.hints(0));
                 p.keys = keys;
                 self.fresh(cur);
                 per
@@ -526,7 +527,7 @@ impl Out {
         match &mut self.pic {
             Some(p) => {
                 let keys = bind::READ.hints(0);
-                let r = look::page(&mut p.c, &mut p.f, &mut p.cache, &p.theme, title, head, text, first, &keys);
+                let r = screens::page(&mut p.c, &mut p.f, &mut p.cache, &p.theme, title, head, text, first, &keys);
                 self.fresh(cur);
                 r
             }
