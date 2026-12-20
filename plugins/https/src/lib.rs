@@ -11,7 +11,8 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 use psboot_clock::NotYetValid;
-use psboot_net::http1::{self, Bad, Error};
+use psboot_net::http1::{self, Error};
+use psboot_net::url::{self, Bad};
 use psboot_plugin::{self as host, GetError, Status};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Mode, OFlags};
@@ -57,7 +58,7 @@ fn parse(url: &str) -> Result<(String, u16, String), String> {
     if url.bytes().any(|c| c <= b' ' || c == 0x7f) {
         return Err("a URL with spaces or control characters".into());
     }
-    let (host, port, rest) = http1::split(url, "https", 443).map_err(|b| match b {
+    let (host, port, rest) = url::split(url, "https", 443).map_err(|b| match b {
         Bad::Scheme => "not https://",
         Bad::Port => "a bad port",
         Bad::Host => "a bad host",
@@ -429,7 +430,7 @@ fn write_all(fd: &OwnedFd, mut b: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psboot_net::url::Head;
+    use psboot_net::http1::Head;
 
     #[test]
     fn urls() {

@@ -75,23 +75,11 @@ impl http1::Scheme for Http {
 fn parse(url: &str) -> io::Result<(String, u16, String)> {
     let (host, port, rest) = crate::split(url, "http", 80)?;
     let rest = rest.split('#').next().unwrap_or_default();
+    let target = |s| {
+        crate::url::target(s)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a control character in the URL"))
+    };
     Ok((host, port, if rest.starts_with('/') { target(rest)? } else { format!("/{}", target(rest)?) }))
-}
-
-/// Percent-encodes what a request target may not hold as it is; a control character is an error.
-fn target(s: &str) -> io::Result<String> {
-    let mut t = String::new();
-    for c in s.chars() {
-        if c.is_control() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "a control character in the URL"));
-        }
-        if c.is_ascii_graphic() && !"\"<>\\^`{|}".contains(c) {
-            t.push(c);
-        } else {
-            c.encode_utf8(&mut [0; 4]).bytes().for_each(|b| t += &format!("%{b:02X}"));
-        }
-    }
-    Ok(t)
 }
 
 /// The body of `url`, `max` bytes at most, written to `out` within `wait`; up to three redirects are followed.
