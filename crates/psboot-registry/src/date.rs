@@ -2,16 +2,13 @@
 //! connection of its own that nothing else is read from, its server checked by psboot_clock::NotYetValid: the
 //! clock of such a machine is its build's time, when a certificate issued since is not valid yet.
 use crate::registry::{ANSWER, CONNECT, agent, test_roots};
-use psboot_clock::{NotYetValid, date_header};
+use psboot_clock::{HEAD_MAX, NotYetValid, answer_date, head_ended};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use ureq::http::Uri;
-
-/// The most of an answer's status line and headers that is read.
-const HEAD_MAX: usize = 64 << 10;
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -75,8 +72,7 @@ fn over_tls(method: &str, uri: &Uri, roots: RootCertStore) -> Result<String, Str
     tls.write_all(ask.as_bytes()).map_err(err)?;
     let mut head = vec![];
     let mut buf = [0; 4096];
-    let ended = |h: &[u8]| h.windows(4).any(|w| w == b"\r\n\r\n");
-    while !ended(&head) && head.len() <= HEAD_MAX {
+    while !head_ended(&head) && head.len() <= HEAD_MAX {
         match tls.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => head.extend_from_slice(&buf[..n]),
@@ -85,12 +81,7 @@ fn over_tls(method: &str, uri: &Uri, roots: RootCertStore) -> Result<String, Str
             Err(e) => return Err(err(e)),
         }
     }
-    let head = String::from_utf8_lossy(&head);
-    let mut lines = head.split("\r\n\r\n").next().unwrap_or_default().lines();
-    if !lines.next().is_some_and(|status| status.starts_with("HTTP/")) {
-        return Err("no HTTP answer".into());
-    }
-    date_header(lines).ok_or_else(|| "no Date".into())
+    answer_date(&head).map_err(String::from)
 }
 
 #[cfg(test)]
