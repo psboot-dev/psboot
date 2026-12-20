@@ -24,8 +24,20 @@ pub mod target;
 pub mod udev;
 pub mod update;
 
+// What a platform's installer uses, by these names.
+pub use auto::{CANCEL, EXIT_NO_NETWORK, cancel_point};
+pub use blkpg::kernel_parts;
+pub use config::{config, hook as test_hook};
+pub use kmod::{DIR as MODULES_DIR, load as load_modules};
+pub use platform::{Bundle, Drive, Names, Platform, names, set as set_platform};
+pub use psboot_core::config::replace;
+pub use root::{PSBOOT_EFI, Root, image_psboot};
+pub use runtime::PLATFORM as METHOD_PLATFORM;
+pub use store::{on_disk as store_on_disk, pick as pick_stored};
+pub use target::{Target, fs_on, named as named_drive, unfinished};
+pub use udev::{props as udev_props, write_db as write_udev_db};
+
 use mounts::mount_points;
-use platform::names;
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
