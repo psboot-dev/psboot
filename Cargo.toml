@@ -19,6 +19,7 @@ psboot-bt = { path = "crates/psboot-bt" }
 psboot-psb = { path = "crates/psboot-psb" }
 psboot-sig = { path = "crates/psboot-sig" }
 psboot-core = { path = "crates/psboot-core" }
+psboot-rt = { path = "crates/psboot-rt" }
 psboot-dm = { path = "crates/psboot-dm", default-features = false }
 psboot-efi = { path = "crates/psboot-efi" }
 psboot-formats = { path = "crates/psboot-formats" }

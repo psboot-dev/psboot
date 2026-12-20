@@ -21,14 +21,18 @@ pub mod tpm;
 pub mod uki;
 
 pub use psboot_formats::fdt;
+pub use psboot_rt::{
+    boolean, debug, hush_by_default, hushed, is_loud, kernel_cmdline, kernel_option, level, listen, log, loud, name,
+    say, say_debug, set_kernel_cmdline, set_level, set_name, wipe, wipe_text,
+};
+
+use psboot_rt::option_in;
 
 use std::ffi::CStr;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Mutex, OnceLock};
 
 /// Where a root is mounted while it is looked at.
 pub const MNT_C: &CStr = c"/mnt";
@@ -58,171 +62,9 @@ pub const THEME: &str = "/etc/psboot/theme";
 pub const CONNECTIONS: &str = "/etc/psboot/connection.json";
 pub const KEYS: &str = "/etc/psboot/authorized_keys";
 
-static NAME: OnceLock<&'static str> = OnceLock::new();
-
-/// A boolean as systemd writes one.
-pub fn boolean(v: &str) -> Option<bool> {
-    match v.to_ascii_lowercase().as_str() {
-        "1" | "yes" | "y" | "true" | "t" | "on" => Some(true),
-        "0" | "no" | "n" | "false" | "f" | "off" => Some(false),
-        _ => None,
-    }
-}
-
-/// Zeroes `b`, in writes the compiler keeps: a passphrase is not left in memory that the next system can read.
-pub fn wipe<T: Copy + Default>(b: &mut [T]) {
-    for x in b.iter_mut() {
-        unsafe { std::ptr::write_volatile(x, T::default()) };
-    }
-    std::sync::atomic::compiler_fence(Ordering::SeqCst);
-}
-
-/// [`wipe`] for text, the room it had past its end too.
-pub fn wipe_text(s: String) {
-    let mut b = s.into_bytes();
-    b.resize(b.capacity(), 0);
-    wipe(&mut b);
-}
-
-/// The name in front of every line it prints.
-pub fn set_name(name: &'static str) {
-    let _ = NAME.set(name);
-}
-
-pub fn name() -> &'static str {
-    NAME.get().copied().unwrap_or("psboot")
-}
-
-#[macro_export]
-macro_rules! log {
-    ($($a:tt)*) => { $crate::say(&format!($($a)*)) };
-}
-
-/// A line for the kernel's log alone (dmesg), at its debug level: what psboot passed over, and why.
-#[macro_export]
-macro_rules! debug {
-    ($($a:tt)*) => { $crate::say_debug(&format!($($a)*)) };
-}
-
-pub fn say_debug(line: &str) {
-    if shows(LEVEL.load(Ordering::Relaxed), DEBUG) {
-        return say(line);
-    }
-    let _ = kmsg(7, line);
-}
-
-/// The most of a line one record of the kernel's log takes, under its own limit with the prefix.
-const RECORD: usize = 900;
-
-fn kmsg(level: u8, line: &str) -> io::Result<()> {
-    records(&mut fs::OpenOptions::new().write(true).open("/dev/kmsg")?, level, line)
-}
-
-/// One write(2) is one record in /dev/kmsg, its level in front: a long line goes as several.
-fn records(k: &mut impl io::Write, level: u8, line: &str) -> io::Result<()> {
-    let mut rest = line;
-    loop {
-        let mut n = rest.len().min(RECORD);
-        while !rest.is_char_boundary(n) {
-            n -= 1;
-        }
-        let (part, more) = rest.split_at(n);
-        k.write_all(format!("<{level}>{}: {part}", name()).as_bytes())?;
-        if more.is_empty() {
-            return Ok(());
-        }
-        rest = more;
-    }
-}
-
-static LOUD: AtomicBool = AtomicBool::new(false);
-
-const INFO: u8 = 6;
-const DEBUG: u8 = 7;
-
-/// loader.conf's log-level, as syslog numbers it.
-static LEVEL: AtomicU8 = AtomicU8::new(INFO);
-
-/// A log level by systemd-boot's name for it: of psboot's lines, [`log!`]'s are `info` and [`debug!`]'s `debug`.
-pub fn level(name: &str) -> Option<u8> {
-    let names = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"];
-    names.iter().position(|n| *n == name).map(|l| l as u8)
-}
-
-/// Whether a line of level `line` shows when `most` is the level set: systemd-boot's rule.
-fn shows(most: u8, line: u8) -> bool {
-    line <= most
-}
-
-/// The most that shows from now on ([`level`]): below `info`, [`log!`]'s lines are in the kernel's log only, as
-/// with psboot.quiet=1, until [`loud`]; with `debug`, [`debug!`]'s go where [`log!`]'s do.
-pub fn set_level(level: u8) {
-    LEVEL.store(level, Ordering::Relaxed);
-}
-
-static HEARD: OnceLock<fn(&str)> = OnceLock::new();
-
-/// Every line of [`log!`] goes to `f` too, as it is given: a screen that shows the log itself.
-pub fn listen(f: fn(&str)) {
-    let _ = HEARD.set(f);
-}
-
-/// A line of [`log!`]: on the console, or [`hushed`] only in the kernel's log (a boot logo stays) until [`loud`].
-/// Not psboot/config's: reading it logs.
-pub fn say(line: &str) {
-    if let Some(f) = HEARD.get() {
-        f(line);
-    }
-    let low = !shows(LEVEL.load(Ordering::Relaxed), INFO) && !LOUD.load(Ordering::Relaxed);
-    // Below the console's own level without `quiet`: only in the kernel's log.
-    if (hushed() && kmsg(5, line).is_ok()) || (low && kmsg(7, line).is_ok()) {
-        return;
-    }
-    println!("{}: {line}", name());
-}
-
-/// psboot.quiet on the kernel's command line, else [`hush_by_default`]'s, and no [`loud`] yet.
-pub fn hushed() -> bool {
-    !LOUD.load(Ordering::Relaxed) && quiet(kernel_option("quiet").as_deref(), HUSH.load(Ordering::Relaxed))
-}
-
-static HUSH: AtomicBool = AtomicBool::new(false);
-
-/// [`hushed`] unless psboot.quiet=0: psboot's own default, not that of a program in the OS that logs.
-pub fn hush_by_default() {
-    HUSH.store(true, Ordering::Relaxed);
-}
-
-/// psboot.quiet's value, if any, else `default`: one that is no boolean is none.
-fn quiet(value: Option<&str>, default: bool) -> bool {
-    value.and_then(boolean).unwrap_or(default)
-}
-
-/// [`log!`] on the console from now on: a shell has it, or something failed.
-pub fn loud() {
-    LOUD.store(true, Ordering::Relaxed);
-}
-
-/// [`loud`] was asked for.
-pub fn is_loud() -> bool {
-    LOUD.load(Ordering::Relaxed)
-}
-
 /// The last `psboot.<key>=` on [`cmdline`].
 pub fn option(key: &str) -> Option<String> {
     option_in(&cmdline(), key)
-}
-
-/// The last `psboot.<key>=` on [`kernel_cmdline`] alone.
-pub fn kernel_option(key: &str) -> Option<String> {
-    option_in(&kernel_cmdline(), key)
-}
-
-fn option_in(s: &str, key: &str) -> Option<String> {
-    s.split_whitespace().rev().find_map(|a| {
-        let (k, Some(v)) = config::key_value(a) else { return None };
-        (k.strip_prefix("psboot.")? == key).then(|| v.to_string())
-    })
 }
 
 /// The kernel command line (PSBOOT_CMDLINE stands in for it in tests), then the words of psboot's config,
@@ -232,21 +74,6 @@ pub fn cmdline() -> String {
     let other = [config::words(), config::once_words()].concat().join(" ");
     let words = if kexec::locked_down() { [other, kernel_cmdline()] } else { [kernel_cmdline(), other] };
     words.join(" ").trim().to_string()
-}
-
-static KERNEL_CMDLINE: Mutex<Option<String>> = Mutex::new(None);
-
-/// The part of [`cmdline`] that whoever started psboot gave it: [`set_kernel_cmdline`]'s, else /proc/cmdline.
-pub fn kernel_cmdline() -> String {
-    static PROC: OnceLock<String> = OnceLock::new();
-    let proc = || PROC.get_or_init(|| fs::read_to_string("/proc/cmdline").unwrap_or_default()).clone();
-    let set = KERNEL_CMDLINE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    set.or_else(|| std::env::var("PSBOOT_CMDLINE").ok()).unwrap_or_else(proc).trim().to_string()
-}
-
-/// Has [`kernel_cmdline`] give `line` from now on: for a program that starts psboot with a command line of its own.
-pub fn set_kernel_cmdline(line: &str) {
-    *KERNEL_CMDLINE.lock().unwrap_or_else(|e| e.into_inner()) = Some(line.to_string());
 }
 
 /// A regular file opened to read: a link on a disk may lead to a FIFO or a device, which is an error, not a wait.
@@ -308,69 +135,4 @@ pub fn efivarfs() {
         return;
     }
     let _ = disk::sys_mount(Some(c"efivarfs"), EFIVARS, Some(c"efivarfs"), 0, None);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct Writes(Vec<Vec<u8>>);
-
-    impl io::Write for Writes {
-        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-            self.0.push(b.to_vec());
-            Ok(b.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn a_kernel_command_line_set_stands_in_for_the_kernel_s() {
-        set_kernel_cmdline(" ro psboot.set-test=1 ");
-        assert_eq!(kernel_cmdline(), "ro psboot.set-test=1");
-        assert_eq!(kernel_option("set-test").as_deref(), Some("1"));
-    }
-
-    #[test]
-    fn quiet_by_default_unless_psboot_quiet_0() {
-        assert!(quiet(None, true) && quiet(Some("1"), true) && quiet(Some("yes"), false) && quiet(Some("x"), true));
-        assert!(!quiet(Some("0"), true) && !quiet(Some("off"), true) && !quiet(None, false));
-    }
-
-    #[test]
-    fn a_line_is_one_record_with_its_level() {
-        let mut k = Writes(vec![]);
-        records(&mut k, 5, "root: /dev/sda2").unwrap();
-        assert_eq!(k.0, [format!("<5>{}: root: /dev/sda2", name()).into_bytes()]);
-    }
-
-    #[test]
-    fn log_levels_as_systemd_boot_names_and_shows_them() {
-        assert_eq!(
-            [level("emerg"), level("warning"), level("info"), level("debug")],
-            [Some(0), Some(4), Some(6), Some(7)]
-        );
-        assert_eq!([level("INFO"), level("trace"), level("")], [None; 3]);
-        // log!'s lines are info, debug!'s debug.
-        assert_eq!(
-            [shows(6, INFO), shows(6, DEBUG), shows(7, DEBUG), shows(5, INFO), shows(0, INFO)],
-            [true, false, true, false, false]
-        );
-    }
-
-    #[test]
-    fn a_long_line_is_cut_between_characters() {
-        let mut k = Writes(vec![]);
-        let line = format!("a{}", "가".repeat(RECORD));
-        records(&mut k, 7, &line).unwrap();
-        assert_eq!(k.0.len(), 4);
-        let prefix = format!("<7>{}: ", name());
-        let parts: Vec<&str> =
-            k.0.iter().map(|w| std::str::from_utf8(w).unwrap().strip_prefix(&prefix).unwrap()).collect();
-        assert!(parts.iter().all(|p| p.len() <= RECORD));
-        assert_eq!(parts.concat(), line);
-    }
 }

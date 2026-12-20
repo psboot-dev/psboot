@@ -790,6 +790,7 @@ dependencies = [
  "psboot-bootcfg",
  "psboot-chain",
  "psboot-formats",
+ "psboot-rt",
  "ruzstd",
  "sha1",
  "sha2",
@@ -907,6 +908,10 @@ dependencies = [
  "ureq",
  "webpki-roots",
 ]
+
+[[package]]
+name = "psboot-rt"
+version = "0.1.1"
 
 [[package]]
 name = "psboot-selinux"
