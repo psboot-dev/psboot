@@ -78,6 +78,15 @@ fn the_date_header() {
 }
 
 #[test]
+fn an_answers_date() {
+    let a = b"HTTP/1.1 404 Not Found\r\nDate: Sun, 13 Dec 2026 23:30:00 GMT\r\n\r\nDate: body";
+    assert!(head_ended(a) && !head_ended(&a[..40]));
+    assert_eq!(answer_date(a).as_deref(), Ok("Sun, 13 Dec 2026 23:30:00 GMT"));
+    assert_eq!(answer_date(b"HTTP/1.1 200 OK\r\n\r\nDate: body"), Err("no Date"));
+    assert_eq!(answer_date(b"SSH-2.0-x\r\nDate: Sun, 13 Dec 2026 23:30:00 GMT\r\n\r\n"), Err("no HTTP answer"));
+}
+
+#[test]
 fn http_dates() {
     assert_eq!(http_date("Sun, 06 Nov 1994 08:49:37 GMT"), Some(784111777));
     assert_eq!(http_date("Sun, 13 Dec 2026 23:30:00 GMT"), Some(1797204600));

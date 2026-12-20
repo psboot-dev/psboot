@@ -25,8 +25,6 @@ use rustls::unbuffered::{AppDataRecord, ConnectionState, EncodeError, EncryptErr
 const RECORD: usize = 18 << 10;
 const CERTS: &str = "/etc/psboot/certs";
 const TIMEOUT: Duration = Duration::from_secs(30);
-/// The most of the answer that says a server's time that is read.
-const HEAD_MAX: usize = 64 << 10;
 
 struct Https;
 
@@ -271,7 +269,7 @@ impl Conn {
         let ask = format!("HEAD / HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: psboot\r\nConnection: close\r\n\r\n");
         self.send(ask.as_bytes())?;
         let mut head = vec![];
-        while !head.windows(4).any(|w| w == b"\r\n\r\n") && head.len() <= HEAD_MAX {
+        while !psboot_clock::head_ended(&head) && head.len() <= psboot_clock::HEAD_MAX {
             let more = self.fill()?.to_vec();
             if more.is_empty() {
                 break;
@@ -279,12 +277,7 @@ impl Conn {
             self.consume(more.len());
             head.extend_from_slice(&more);
         }
-        let head = String::from_utf8_lossy(&head);
-        let mut lines = head.split("\r\n\r\n").next().unwrap_or_default().lines();
-        if !lines.next().is_some_and(|status| status.starts_with("HTTP/")) {
-            return Err("no HTTP answer".into());
-        }
-        psboot_clock::date_header(lines).ok_or_else(|| "no Date".into())
+        psboot_clock::answer_date(&head).map_err(String::from)
     }
 
     /// Runs TLS until `data` is sent, or with none until it brings something to read or ends.

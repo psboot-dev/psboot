@@ -116,6 +116,25 @@ pub fn http_date(s: &str) -> Option<u64> {
     Some(days(y, m, d) * 86400 + h * 3600 + mi * 60 + sec)
 }
 
+/// The most of an answer's status line and headers read for its Date.
+pub const HEAD_MAX: usize = 64 << 10;
+
+/// Whether `head`, an answer as read so far, has its whole head: the empty line after the headers.
+pub fn head_ended(head: &[u8]) -> bool {
+    head.windows(4).any(|w| w == b"\r\n\r\n")
+}
+
+/// The Date header of an answer whose head is at the start of `head`, whatever its status; an error when it is no
+/// HTTP answer or has none.
+pub fn answer_date(head: &[u8]) -> Result<String, &'static str> {
+    let head = String::from_utf8_lossy(head);
+    let mut lines = head.split("\r\n\r\n").next().unwrap_or_default().lines();
+    if !lines.next().is_some_and(|status| status.starts_with("HTTP/")) {
+        return Err("no HTTP answer");
+    }
+    date_header(lines).ok_or("no Date")
+}
+
 /// The value of the Date header among an answer's header lines.
 pub fn date_header<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
     use alloc::string::ToString;
