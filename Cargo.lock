@@ -875,7 +875,6 @@ name = "psboot-net"
 version = "0.1.1"
 dependencies = [
  "libc",
- "psboot-url",
 ]
 
 [[package]]
@@ -955,10 +954,6 @@ dependencies = [
  "resvg",
  "zune-jpeg",
 ]
-
-[[package]]
-name = "psboot-url"
-version = "0.1.1"
 
 [[package]]
 name = "psboot-wim"

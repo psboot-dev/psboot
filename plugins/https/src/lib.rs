@@ -429,7 +429,7 @@ fn write_all(fd: &OwnedFd, mut b: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psboot_url::Head;
+    use psboot_net::url::Head;
 
     #[test]
     fn urls() {

@@ -2,7 +2,7 @@
 //! A server is not trusted with psboot's memory or time: lines, headers, bodies and the whole answer have bounds.
 
 use crate::http1::{self, Error};
-pub use psboot_url::join;
+pub use crate::url::join;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;

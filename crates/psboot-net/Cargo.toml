@@ -14,4 +14,3 @@ std = ["dep:libc"]
 
 [dependencies]
 libc = { workspace = true, optional = true }
-psboot-url.workspace = true
