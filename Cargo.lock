@@ -961,6 +961,7 @@ dependencies = [
  "png",
  "psboot-core",
  "psboot-logo",
+ "psboot-rt",
  "resvg",
  "zune-jpeg",
 ]

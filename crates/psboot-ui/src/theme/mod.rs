@@ -2,7 +2,7 @@
 //! built-in one. Icons come from the theme's `icons/`, the packs in /usr/share/psboot/icons, then icons/ here.
 use crate::tree::screen::Loaded;
 use psboot_core::icon::Look;
-use psboot_core::{SHARE, log};
+use psboot_rt::{SHARE, log};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
@@ -138,7 +138,7 @@ fn in_theme(dir: &Path, rel: &str) -> Option<PathBuf> {
 
 /// The file `rel` of the theme in `dir`: [`in_theme`], a regular file of at most [`FILE_MAX`].
 fn read_in(dir: &Path, rel: &str) -> Option<Vec<u8>> {
-    psboot_core::read_file(in_theme(dir, rel)?, FILE_MAX).ok()
+    psboot_rt::read_file(in_theme(dir, rel)?, FILE_MAX).ok()
 }
 
 /// The tree of the native theme in `dir` whose theme.toml has keys `k`: its `[theme] tree`, else `theme.ui`,

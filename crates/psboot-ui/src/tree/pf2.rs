@@ -7,7 +7,7 @@
 //! `grub_font_get` does, else the nearest size of that family; with none, the caller keeps the built-in font.
 //! [`Faces::load`] reads only the first sections of each file, up to `CHIX`; a font's whole file is read when a
 //! name first picks it.
-use psboot_core::log;
+use psboot_rt::log;
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
@@ -222,7 +222,7 @@ impl std::fmt::Debug for Faces {
 
 /// The first [`HEAD_MAX`] bytes of a regular file not reached through a link, and its size.
 fn head(p: &Path) -> std::io::Result<(Vec<u8>, u64)> {
-    let f = psboot_core::open_file(p, libc::O_NOFOLLOW)?;
+    let f = psboot_rt::open_file(p, libc::O_NOFOLLOW)?;
     let len = f.metadata()?.len();
     let mut b = vec![];
     f.take(HEAD_MAX).read_to_end(&mut b)?;
@@ -300,7 +300,7 @@ impl Faces {
             .get_or_init(|| {
                 let mut bytes = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
                 let name = &self.theme;
-                let Ok(b) = psboot_core::read_file(&f.path, FILE_MAX.min(BYTES_MAX.saturating_sub(*bytes))) else {
+                let Ok(b) = psboot_rt::read_file(&f.path, FILE_MAX.min(BYTES_MAX.saturating_sub(*bytes))) else {
                     log!("theme {name}: font {} not read", f.path.display());
                     return None;
                 };

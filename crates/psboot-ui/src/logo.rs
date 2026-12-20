@@ -11,7 +11,7 @@ use crate::gfx::{Area, Canvas};
 use crate::out::Pixels;
 use crate::turn::Turn;
 use psboot_core::icon::Look;
-use psboot_core::log;
+use psboot_rt::log;
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read};
@@ -89,8 +89,8 @@ fn push(colour: u32, line: String) {
 
 /// Not with psboot.quiet: a line of psboot's that matters comes with the console back ([`crate::quiet`]).
 fn heard(line: &str) {
-    if !STOP.load(Ordering::Relaxed) && !psboot_core::hushed() {
-        push(OURS, format!("{}: {line}", psboot_core::name()));
+    if !STOP.load(Ordering::Relaxed) && !psboot_rt::hushed() {
+        push(OURS, format!("{}: {line}", psboot_rt::name()));
     }
 }
 
@@ -137,7 +137,7 @@ impl Logo {
     fn read() -> Result<Logo, String> {
         let number = |f: &str| fs::read_to_string(format!("{BGRT}/{f}")).ok()?.trim().parse::<usize>().ok();
         let image =
-            psboot_core::read_file(format!("{BGRT}/image"), IMAGE_MAX).map_err(|e| format!("{BGRT}/image: {e}"))?;
+            psboot_rt::read_file(format!("{BGRT}/image"), IMAGE_MAX).map_err(|e| format!("{BGRT}/image: {e}"))?;
         let (w, h, px) = bmp(&image).ok_or("its image is no BMP of 24 or 32 bits a pixel")?;
         let at = (number("xoffset").unwrap_or(0), number("yoffset").unwrap_or(0));
         let psboot = word(w, h, &px);
@@ -228,7 +228,7 @@ fn word(w: usize, h: usize, px: &[u32]) -> bool {
 /// The rows of the panel above the framebuffer, where the firmware leaves them out of the framebuffer it hands on but
 /// drew its logo in the middle of the whole panel: `psboot.screen_top_offset=`, in decimal or `0x` hexadecimal.
 fn screen_top_offset() -> usize {
-    rows(psboot_core::kernel_option("screen_top_offset").as_deref())
+    rows(psboot_rt::kernel_option("screen_top_offset").as_deref())
 }
 
 /// `said` as a number of rows, 0 when it is missing or no number.
@@ -268,7 +268,7 @@ fn most(hushed: bool, logo_log: Option<&str>) -> Option<u32> {
 fn read(kmsg: &mut File) -> bool {
     let mut buf = [0u8; 8192];
     let mut any = false;
-    let most = most(psboot_core::hushed(), psboot_core::kernel_option("logo_log").as_deref());
+    let most = most(psboot_rt::hushed(), psboot_rt::kernel_option("logo_log").as_deref());
     for _ in 0..BURST {
         match kmsg.read(&mut buf) {
             Ok(n) => {
@@ -473,7 +473,7 @@ fn run<S: Screen>(out: S, parked: bool) {
 /// Starts it, unless psboot.logo_log=0 is on the kernel's command line: the screen is the log's from now on, the
 /// logo alone while psboot is quiet.
 pub fn start() {
-    let asked = psboot_core::kernel_option("logo_log").as_deref().map(psboot_core::boolean);
+    let asked = psboot_rt::kernel_option("logo_log").as_deref().map(psboot_rt::boolean);
     if asked == Some(Some(false)) {
         return;
     }
@@ -488,7 +488,7 @@ pub fn start() {
             if asked.is_some() {
                 log!("psboot.logo_log: no boot logo from the firmware: {e}");
             }
-            let b = psboot_core::read_file(PICTURE, IMAGE_MAX).ok();
+            let b = psboot_rt::read_file(PICTURE, IMAGE_MAX).ok();
             let l = b.and_then(|b| Logo::picture(&b));
             if l.is_none() && Path::new(PICTURE).exists() {
                 log!("{PICTURE}: no picture");
@@ -518,7 +518,7 @@ fn begin(parked: bool) {
             was(p)
         }));
         unsafe { libc::atexit(text) };
-        psboot_core::listen(heard);
+        psboot_rt::listen(heard);
     });
     STOP.store(false, Ordering::Relaxed);
     *drawing = Some(thread::spawn(move || run(Fb0(tty), parked)));

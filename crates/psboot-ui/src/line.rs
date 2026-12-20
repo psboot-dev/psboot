@@ -336,7 +336,7 @@ impl Drop for Line {
 /// `v` zeroed and emptied, its room past the end too, where deleting left characters.
 fn wiped(v: &mut Vec<char>) {
     v.resize(v.capacity(), '\0');
-    psboot_core::wipe(v);
+    psboot_rt::wipe(v);
     v.clear();
 }
 

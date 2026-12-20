@@ -2,7 +2,8 @@
 //! (psboot's initramfs or a plugin, never a disk's other files).
 use crate::evdev::*;
 use crate::osk;
-use psboot_core::{SHARE, log, option};
+use psboot_core::option;
+use psboot_rt::{SHARE, log};
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 
@@ -92,7 +93,7 @@ pub(crate) fn load() {
     let file = || {
         let plain = !name.is_empty() && !name.starts_with('.') && !name.contains('/');
         let f = Path::new("/").join(SHARE).join("keymaps").join(&name);
-        plain.then(|| psboot_core::read_text(&f, 16 << 10).ok()).flatten().and_then(|t| parse(&t))
+        plain.then(|| psboot_rt::read_text(&f, 16 << 10).ok()).flatten().and_then(|t| parse(&t))
     };
     let m = if name.is_empty() || name == "us" { None } else { file() };
     if m.is_none() && !name.is_empty() && name != "us" && now.0 != name {

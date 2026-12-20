@@ -7,7 +7,7 @@ use super::node::{BUILT_MAX, Node};
 use super::state::{self, FOCUS, HOVER, OFF, WARN};
 use super::value::{Kind, Sheet, set_parm};
 use crate::menu::{BarAt, Item};
-use psboot_core::log;
+use psboot_rt::log;
 use std::sync::Mutex;
 
 /// The most notes, hints and corner tools put in their places.

@@ -361,7 +361,7 @@ impl Console {
             let keys = Keys::new(&out, serial().then(Term::open).flatten());
             (out, keys)
         });
-        let prompt = format!("{}> ", psboot_core::name());
+        let prompt = format!("{}> ", psboot_rt::name());
         let (rows, ahead, stdin) = Default::default();
         let was = QUIET.load(Ordering::Relaxed);
         quiet(true);

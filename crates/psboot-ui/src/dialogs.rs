@@ -5,7 +5,7 @@ use crate::input::{Inputs, Key, Term};
 use crate::out::{OnScreen, Out, or, safe};
 use crate::pointer::{Act, Cursor};
 use crate::{CONSOLE, serial};
-use psboot_core::log;
+use psboot_rt::log;
 use std::fs::OpenOptions;
 use std::time::Duration;
 

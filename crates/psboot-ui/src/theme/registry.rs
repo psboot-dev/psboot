@@ -1,6 +1,7 @@
 //! The themes installed, the one picked, and where they are.
 use crate::tree::screen::Loaded;
-use psboot_core::{SHARE, option};
+use psboot_core::option;
+use psboot_rt::SHARE;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};

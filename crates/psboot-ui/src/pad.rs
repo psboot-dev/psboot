@@ -1,7 +1,7 @@
 //! Game pad profiles: which pads each fits and what their buttons are called (and coded, where a driver differs).
 //! A pad no file fits goes by where Linux's gamepad spec puts its buttons, with an Xbox pad's names.
 use crate::evdev::{self, *};
-use psboot_core::SHARE;
+use psboot_rt::SHARE;
 use std::fs::{self, File};
 use std::path::Path;
 use std::sync::Mutex;
@@ -95,7 +95,7 @@ pub(crate) fn profiles() -> Vec<Profile> {
     let dir = Path::new("/").join(SHARE).join("pads");
     let mut files: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
     files.sort();
-    let read = files.iter().filter_map(|f| psboot_core::read_text(f, 16 << 10).ok()).filter_map(|t| parse(&t));
+    let read = files.iter().filter_map(|f| psboot_rt::read_text(f, 16 << 10).ok()).filter_map(|t| parse(&t));
     read.chain(ADDED.lock().unwrap().iter().cloned()).chain(parse(ANY)).collect()
 }
 
