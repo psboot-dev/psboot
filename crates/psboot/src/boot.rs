@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, exit};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -340,82 +340,6 @@ fn checked(b: &Boot, given: &Path, kernel: PathBuf) -> PathBuf {
     to
 }
 
-/// The archive `initrd` over `root`. It is unpacked whole in `staged` first, a new directory on `root`'s file system,
-/// so that one that does not unpack (no archive, no memory left for it) leaves `root` as it was; then its files are
-/// moved over `root`'s.
-#[cfg_attr(not(feature = "plugins"), allow(dead_code))]
-fn unpack_over(initrd: &Path, root: &Path, staged: &Path) -> io::Result<()> {
-    let _ = fs::remove_dir_all(staged);
-    let moved = fs::create_dir_all(staged)
-        .and_then(|()| psboot_core::cpio::unpack_file(initrd, staged))
-        .and_then(|()| move_over(staged, root, false))
-        .and_then(|()| move_over(staged, root, true));
-    let _ = fs::remove_dir_all(staged);
-    moved
-}
-
-/// Moves what is in `from` over what is in `to` when `go`, else only says whether all of it can go there. A
-/// directory goes into the one there, through `to`'s own links as an unpack there would; a file or a link takes
-/// the place of one.
-fn move_over(from: &Path, to: &Path, go: bool) -> io::Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    let refused = |at: &Path, why: &str| io::Error::other(format!("{}: {why}", at.display()));
-    let one_fs = fs::metadata(from)?.dev() == fs::metadata(to)?.dev();
-    for e in fs::read_dir(from)? {
-        let e = e?;
-        let (src, dst) = (e.path(), to.join(e.file_name()));
-        match (e.file_type()?.is_dir(), fs::symlink_metadata(&dst).ok()) {
-            (true, Some(_)) if dst.is_dir() => move_over(&src, &dst, go)?,
-            (true, Some(_)) => return Err(refused(&dst, "not a directory")),
-            (false, Some(there)) if there.is_dir() => return Err(refused(&dst, "a directory")),
-            _ if !one_fs => return Err(refused(&dst, "on another file system")),
-            _ if go => fs::rename(&src, &dst)?,
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-/// Boots the archive `initrd` on the kernel that runs, without kexec: its files over psboot's initramfs, then its
-/// /init as the first process, with no mount of psboot's but /dev, /proc and /sys. psboot is that process, or the
-/// one that started psboot said in PSBOOT_SWITCH which exit status has it start /init in its own place (psboot-build's
-/// /init does). Returns why not.
-pub(crate) fn switch(title: &str, initrd: &Path) -> String {
-    let code: Option<i32> = std::env::var("PSBOOT_SWITCH").ok().and_then(|c| c.parse().ok());
-    if std::process::id() != 1 && code.is_none() {
-        return "psboot's kernel runs only what psboot is the first process of, or its /init's PSBOOT_SWITCH".into();
-    }
-    log!("booting {title} on psboot's kernel");
-    late_key_menu();
-    let measured = match measure::switched(initrd) {
-        Ok(m) => m,
-        Err(e) => return format!("{}: {e}", initrd.display()),
-    };
-    if let Err(e) = unpack_over(&measured, Path::new("/"), Path::new(scratch::SWITCH)) {
-        return format!("{}: {e}", initrd.display());
-    }
-    let _ = fs::remove_file(initrd);
-    let _ = fs::remove_file(measured);
-    stop();
-    crate::connection::forget();
-    let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-    let mut points: Vec<&str> = mounts.lines().filter_map(|l| l.split(' ').nth(4)).collect();
-    let kept =
-        |p: &str| p == "/" || ["/dev", "/proc", "/sys"].iter().any(|k| p == *k || p.starts_with(&format!("{k}/")));
-    points.retain(|p| !kept(p));
-    // Mounts under others first.
-    points.sort_by_key(|p| std::cmp::Reverse(p.len()));
-    for p in points {
-        let _ = std::ffi::CString::new(p).map(|c| unsafe { libc::umount2(c.as_ptr(), libc::MNT_DETACH) });
-    }
-    unsafe { libc::sync() };
-    if let Some(c) = code.filter(|_| std::process::id() != 1) {
-        exit(c);
-    }
-    let e = Command::new("/init").exec();
-    failed_boot(format!("/init: {e}"))
-}
-
 /// The entry did not start, for `why`: back to the menu, or the restart loader.conf's reboot-on-error asks
 /// for, after [`RESTART_AFTER`] as systemd-boot's.
 pub(crate) fn failed_boot(why: String) -> ! {
@@ -468,8 +392,13 @@ pub(crate) fn arguments(o: &Opts, args: &[String], dev: &Path, mut options: Vec<
     (options, extra)
 }
 
+mod switch;
+#[cfg(feature = "plugins")]
+pub(crate) use switch::switch;
+
 #[cfg(test)]
 mod tests {
+    use super::switch::unpack_over;
     use super::*;
 
     #[test]
