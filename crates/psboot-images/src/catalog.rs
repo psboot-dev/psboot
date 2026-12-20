@@ -25,6 +25,8 @@ pub struct List {
     pub runtime: Option<String>,
     pub images: Vec<Entry>,
     pub per_release: Vec<PerRelease>,
+    /// Its other keys whose value is a string, as read: a platform's own (`boot_files`), which psboot does not use.
+    pub other: Vec<(String, String)>,
 }
 
 /// An image at its base's tag.
@@ -130,7 +132,16 @@ impl List {
             let d = r.split_once('@').map(|(_, d)| d).unwrap_or_default();
             oci::sha256(d).map_err(|_| format!("the runtime {r} is not named by a sha256 digest"))?;
         }
-        Ok(List { method: s(j, "method"), runtime, images, per_release })
+        let known = ["method", "runtime", "images", "per_release"];
+        let other = match j {
+            Json::Obj(keys) => keys
+                .iter()
+                .filter(|(k, _)| !known.contains(&k.as_str()))
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.into())))
+                .collect(),
+            _ => Vec::new(),
+        };
+        Ok(List { method: s(j, "method"), runtime, images, per_release, other })
     }
 
     /// The runtime's manifest digest.
@@ -280,7 +291,8 @@ mod tests {
         );
     }
 
-    /// Keys it does not know, at every level, are left out: a catalog may gain keys without a new version.
+    /// Keys it does not know, at every level, are left out: a catalog may gain keys without a new version. A list keeps
+    /// its own that are text.
     #[test]
     fn ignores_keys_it_does_not_know() {
         let more = sample()
@@ -290,7 +302,11 @@ mod tests {
             .replacen(r#""name":"fedora-kinoite","#, r#""name":"fedora-kinoite","signed":true,"#, 1)
             .replacen(r#"{"tag":"42","#, r#"{"tag":"42","arch":"x86_64","#, 1);
         assert_ne!(more, sample());
-        assert_eq!(Catalog::parse(more.as_bytes()), Catalog::parse(sample().as_bytes()));
+        let mut more = Catalog::parse(more.as_bytes()).unwrap();
+        let ps5 = more.platforms.get_mut("ps5").unwrap();
+        assert_eq!(ps5.other, [("boot_files".to_string(), format!("r@{}", d('f')))]);
+        ps5.other.clear();
+        assert_eq!(Ok(more), Catalog::parse(sample().as_bytes()));
     }
 
     #[test]
