@@ -1,5 +1,6 @@
 //! EFI variables through efivarfs, by their efivarfs names (`<name>-<guid>`), and the text ones of systemd's
 //! Boot Loader Interface.
+use psboot_chain::load;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -82,13 +83,12 @@ pub fn text_of(var: &str) -> Option<String> {
 
 /// An efivarfs file's text: UTF-16 up to its NUL, after the attributes. None when empty.
 pub(crate) fn decode(file: &[u8]) -> Option<String> {
-    let w = file.get(4..)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
-    Some(String::from_utf16_lossy(&w.take_while(|&c| c != 0).collect::<Vec<_>>())).filter(|s| !s.is_empty())
+    Some(load::text(file.get(4..)?).0).filter(|s| !s.is_empty())
 }
 
 /// `words` as the variables hold text: each in UTF-16 with its NUL.
 pub fn utf16<'a>(words: impl IntoIterator<Item = &'a str>) -> Vec<u8> {
-    words.into_iter().flat_map(|w| w.encode_utf16().chain([0])).flat_map(u16::to_le_bytes).collect()
+    words.into_iter().flat_map(load::utf16).collect()
 }
 
 /// Sets a Boot Loader Interface variable to `data`, non-volatile, unless it has that already.

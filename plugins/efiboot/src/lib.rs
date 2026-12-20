@@ -31,9 +31,7 @@ pub const REMOVABLE_LOADER: &str = "EFI/BOOT/BOOTAA64.EFI";
 compile_error!("psboot-efiboot: no removable media loader name for this architecture");
 
 use chain::load::text;
-#[cfg(test)]
-use chain::load::utf16;
-pub use chain::load::{Part, parse};
+pub use chain::load::{Part, parse, utf16};
 
 /// A load option (EFI_LOAD_OPTION) that starts `file` on `part`.
 pub fn option(desc: &str, part: &Part, file: &str) -> Vec<u8> {
