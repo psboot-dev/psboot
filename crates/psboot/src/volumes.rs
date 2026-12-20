@@ -9,11 +9,16 @@ use psboot_dm::luks;
 #[cfg(feature = "luks")]
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub struct Volumes;
+pub struct Volumes {
+    /// A passphrase opened a volume.
+    #[cfg(feature = "luks")]
+    opened: AtomicBool,
+}
 
-/// A passphrase opened a volume.
-#[cfg(feature = "luks")]
-static OPENED: AtomicBool = AtomicBool::new(false);
+pub static VOLUMES: Volumes = Volumes {
+    #[cfg(feature = "luks")]
+    opened: AtomicBool::new(false),
+};
 
 fn activate() {
     #[cfg(feature = "lvm")]
@@ -50,7 +55,7 @@ fn unlock(locked: &[luks::Volume]) -> bool {
             }
         }
         if opened {
-            OPENED.store(true, Ordering::Relaxed);
+            VOLUMES.opened.store(true, Ordering::Relaxed);
             activate();
             return true;
         }
@@ -105,7 +110,7 @@ impl Plugin for Volumes {
     #[cfg(feature = "luks")]
     fn prepare(&self, b: &mut Boot) {
         if !b.trusted {
-            if OPENED.load(Ordering::Relaxed) {
+            if self.opened.load(Ordering::Relaxed) {
                 log!("the LUKS passphrases are not given to {}: not a disk's entry as it is", b.title);
             }
             return;
