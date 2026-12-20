@@ -82,7 +82,7 @@ pub fn text_of(var: &str) -> Option<String> {
 }
 
 /// An efivarfs file's text: UTF-16 up to its NUL, after the attributes. None when empty.
-pub(crate) fn decode(file: &[u8]) -> Option<String> {
+pub fn decode(file: &[u8]) -> Option<String> {
     Some(load::text(file.get(4..)?).0).filter(|s| !s.is_empty())
 }
 
