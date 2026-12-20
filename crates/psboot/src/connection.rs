@@ -4,10 +4,10 @@
 use std::fs;
 
 pub const HANDOFF: &str = "/psboot/connection.json";
-const COPIED: &str = "/etc/psboot/connection.json";
+const COPIED: &str = psboot_core::CONNECTIONS;
 /// authorized_keys in psboot's directory, where the plugins' loader copies it.
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
-pub const KEYS: &str = "/etc/psboot/authorized_keys";
+pub const KEYS: &str = psboot_core::KEYS;
 
 /// The one in memory, then the one from a disk.
 #[cfg_attr(not(any(feature = "bt", feature = "wifi")), allow(dead_code))]

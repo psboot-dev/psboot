@@ -52,6 +52,12 @@ pub(crate) const fn text(at: &CStr) -> &str {
 /// Where themes and icon packs are, from the initramfs, plugins or psboot's directory ([`home`]).
 pub const SHARE: &str = "usr/share/psboot";
 
+/// What psboot's directory gives psboot, copied by the plugins' loader (psboot-psb): the theme's name, Bluetooth
+/// pairings and Wi-Fi networks, the keys the remote shell lets in.
+pub const THEME: &str = "/etc/psboot/theme";
+pub const CONNECTIONS: &str = "/etc/psboot/connection.json";
+pub const KEYS: &str = "/etc/psboot/authorized_keys";
+
 static NAME: OnceLock<&'static str> = OnceLock::new();
 
 /// A boolean as systemd writes one.

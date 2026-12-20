@@ -1,6 +1,6 @@
 //! Plugins: `.psb` cpio archives (zstd or not) in psboot's own directory, unpacked into its root. Under Secure
 //! Boot an unsigned one may only bring modules, features, themes, icons, fonts and pads.
-use psboot_core::{SHARE, cpio, kexec, log, tpm};
+use psboot_core::{CONNECTIONS, KEYS, SHARE, THEME, cpio, kexec, log, tpm};
 use psboot_sig as sig;
 use std::borrow::Cow;
 use std::fs;
@@ -105,13 +105,16 @@ fn own_files(dir: &Path, root: &Path, room: &mut u64) {
         }
     }
     // The theme's name, Bluetooth pairings and Wi-Fi networks, and the keys psboot.remote= lets in.
-    let copies = [
-        ("theme", THEME_NAME_MAX, 0o644),
-        ("connection.json", CONNECTIONS_MAX, 0o600),
-        ("authorized_keys", KEYS_MAX, 0o600),
-    ];
-    for (f, cap, mode) in copies {
-        copy_small(&dir.join(f), &root.join("etc/psboot").join(f), cap, mode);
+    for (to, cap, mode) in
+        [(THEME, THEME_NAME_MAX, 0o644), (CONNECTIONS, CONNECTIONS_MAX, 0o600), (KEYS, KEYS_MAX, 0o600)]
+    {
+        let to = Path::new(to);
+        copy_small(
+            &dir.join(to.file_name().unwrap_or_default()),
+            &root.join(to.strip_prefix("/").unwrap_or(to)),
+            cap,
+            mode,
+        );
     }
 }
 
