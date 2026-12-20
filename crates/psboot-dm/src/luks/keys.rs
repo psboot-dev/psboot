@@ -18,6 +18,23 @@ pub(super) struct Key {
 
 pub(super) static KEYS: Mutex<Vec<Key>> = Mutex::new(vec![]);
 
+/// The initrd [`with_keys`] makes when it adds passphrases.
+pub const KEYED: &str = "/tmp/psboot-initrd";
+
+/// Whether a passphrase opened a volume and is kept.
+pub fn kept() -> bool {
+    !KEYS.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+/// The passphrases go, wiped, and the initrd that had them ([`KEYED`]).
+pub fn forget() -> io::Result<()> {
+    KEYS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    match fs::remove_file(KEYED) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// The block device `name` and those it is on, through mapped devices' "slaves" in `sys`, down to the disks.
 fn beneath(name: &str, sys: &Path) -> Vec<String> {
     let mut all = vec![name.to_string()];
@@ -66,7 +83,7 @@ pub fn with_keys(initrd: &Path, dev: &Path, args: &[String]) -> io::Result<PathB
     let files = names.iter().zip(&keys).map(|(n, k)| Entry::new(n, cpio::FILE | 0o400, &k.pass));
     let archive = Secret(cpio::write(dirs.into_iter().chain(files))?);
     // A file of psboot's alone: one there before, a link say, is replaced.
-    let out = PathBuf::from("/tmp/psboot-initrd");
+    let out = PathBuf::from(KEYED);
     fs::create_dir_all("/tmp")?;
     let _ = fs::remove_file(&out);
     let mut o = File::options().write(true).create_new(true).mode(0o600).open(&out)?;
