@@ -312,8 +312,10 @@ the catalog's list) may name `update=`, an https:// directory with psboot's ESP 
 on the partition psboot was started from, nothing else on it changed. That is all psboot's menu has written besides
 `psboot/config`.
 
-The image catalog psboot-install reads and the method contract it speaks with an image list's runtime are in
-[docs/contracts.md](docs/contracts.md).
+What psboot shares with the images repository, psboot-ps5 and psboot-asahi is in
+[docs/contracts.md](docs/contracts.md): the image catalog, the method contract, the kernel bundle, the installer
+protocol, `connection.json`, the sets, the build scripts' command lines, and the platform API (psboot's crates as
+psboot-ps5 uses them, changed at a pin bump).
 
 ## Test
 
