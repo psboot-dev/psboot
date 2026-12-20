@@ -1,13 +1,13 @@
 //! What every psboot program takes from the system it runs on, and nothing of the loader: its log lines, the
-//! kernel's command line, capped reads of files that are not trusted, the memory left, its mount points and EFI
-//! variables.
+//! kernel's command line, capped reads of files that are not trusted, the memory left, its mount points, device mapper
+//! nodes and EFI variables.
 pub mod efivar;
 
 use std::ffi::CStr;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -271,6 +271,14 @@ pub fn sys_mount(
     let p = |s: Option<&CStr>| s.map_or(std::ptr::null(), CStr::as_ptr);
     let r = unsafe { libc::mount(p(src), at.as_ptr(), p(kind), flags, p(data).cast()) };
     if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// The node of the device mapper device `name`, when there is one.
+pub fn mapped(name: &str) -> Option<PathBuf> {
+    fs::read_dir("/sys/block").ok()?.flatten().find_map(|e| {
+        let n = fs::read_to_string(e.path().join("dm/name")).ok()?;
+        (n.trim() == name).then(|| PathBuf::from("/dev").join(e.file_name()))
+    })
 }
 
 /// Mounts efivarfs, unless it is (it has variables).

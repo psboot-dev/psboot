@@ -6,6 +6,7 @@ use crate::{MNT, MNT_C, bls};
 use psboot_blk::gpt;
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
+use psboot_rt::mapped;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -121,14 +122,6 @@ pub fn node(spec: &str) -> Option<PathBuf> {
         return Some(d);
     }
     Sysfs.find(spec, &|_| true)
-}
-
-/// The node of the device mapper device `name`, when there is one.
-pub fn mapped(name: &str) -> Option<PathBuf> {
-    fs::read_dir("/sys/block").ok()?.flatten().find_map(|e| {
-        let n = fs::read_to_string(e.path().join("dm/name")).ok()?;
-        (n.trim() == name).then(|| PathBuf::from("/dev").join(e.file_name()))
-    })
 }
 
 /// Every root with entries; `each` sees every file system, mounted on /mnt. A root that only boots without

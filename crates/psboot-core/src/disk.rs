@@ -13,10 +13,9 @@ pub use mount::{
     fs_root, hibernated, loop_device, mount, mount_at, mount_ro, peek, peek_at, remount_ro_at, remount_rw_at,
     subvolume, umount, unwritable, whole,
 };
+pub use psboot_rt::mapped;
 pub(crate) use psboot_rt::sys_mount;
-pub use scan::{
-    boot_partition, bootable, by_type, by_type_unlisted, find, for_root, gpt_auto_root, mapped, node, scan,
-};
+pub use scan::{boot_partition, bootable, by_type, by_type_unlisted, find, for_root, gpt_auto_root, node, scan};
 
 /// What a root's `dev` names.
 #[derive(Clone, Copy, PartialEq, Debug)]
