@@ -18,7 +18,7 @@ ring = ["rustls/ring"]
 test-hooks = []
 
 [dependencies]
-psboot-clock = { path = "../psboot-clock" }
+psboot-clock.workspace = true
 psboot-images.workspace = true
 # What ureq is built on: ureq and the connection that asks a server its time (psboot-clock) get the feature's
 # cryptography, not ureq's own default.
