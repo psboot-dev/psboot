@@ -3,8 +3,9 @@
 use super::layout::{Laid, Rect};
 use super::metrics::{Align, TextStyle, shown, wrap};
 use super::node::Node;
-use super::paint::{self, Kept};
+use super::paint;
 use super::pf2::{self, Face, Faces};
+use super::sprites::Kept;
 use super::value::CELL_H;
 use super::value::{
     Axis, Bitmap, Dialect, Kind, NativeFont, Rgba, Scale, Sheet, bitmap_of, color_of, font_of, int, native_font,
@@ -82,7 +83,7 @@ pub struct Images {
     /// A native theme's gradients and shadows, and the pictures its sources name.
     pub(crate) paint: Kept,
     pub(crate) pictures: Kept,
-    /// The pictures of the sources in the tree drawn now, by where their nodes are ([`super::source::resolve`]).
+    /// The pictures of the sources in the tree drawn now, by where their nodes are ([`super::sprites::resolve`]).
     pub(crate) own: Vec<(Vec<usize>, Rc<Sprite>)>,
     /// What is under a subtree drawn see-through, kept for the next, and how many are being drawn.
     pool: Vec<Vec<u32>>,

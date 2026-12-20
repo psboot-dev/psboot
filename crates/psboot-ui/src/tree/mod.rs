@@ -12,7 +12,8 @@
 //! - `menu`, `places`: the boot menu built from the templates, and psboot's own parts in a native tree.
 //! - `screen`, `text`: the boot menu in graphics, and on a terminal.
 //! - `dialog`, `prompt`, `ask`: psboot's dialogs, typed lines and questions in a theme.
-//! - `draw`, `paint`, `source`: drawing a laid-out tree, a native tree's fills, psboot's own pictures.
+//! - `draw`, `paint`: drawing a laid-out tree, a native tree's fills.
+//! - `source`, `sprites`: what a native picture source names; the pictures made for it and for paint, kept.
 //! - `keys`: theme commands and key names mapped to psboot's actions.
 //! - `cells`, `pf2`, `tga`: character cells, PF2 fonts and TGA pictures.
 
@@ -34,6 +35,7 @@ pub mod screen;
 #[cfg(test)]
 mod shots;
 pub mod source;
+pub mod sprites;
 pub mod state;
 pub mod text;
 pub mod tga;

@@ -13,6 +13,7 @@ use super::node::{self, Node};
 use super::pf2::{self, Faces};
 use super::places;
 use super::source;
+use super::sprites;
 use super::theme_files;
 use super::value::{Bitmap, Dialect, Kind, Sheet, font, int, native_font, pick};
 use crate::bind;
@@ -248,7 +249,7 @@ pub(super) fn resolve_own(
 ) {
     let mut own = std::mem::take(&mut cache.images.own);
     own.clear();
-    source::resolve(f, cache, t, n, b.sheet(), s, entries, &mut own);
+    sprites::resolve(f, cache, t, n, b.sheet(), s, entries, &mut own);
     cache.images.own = own;
 }
 
