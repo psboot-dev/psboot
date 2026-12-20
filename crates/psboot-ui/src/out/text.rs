@@ -2,9 +2,9 @@
 use crate::bind;
 use crate::input::Key;
 use crate::line;
-use crate::look;
 use crate::menu::{BarAt, Item};
 use crate::pad;
+use crate::render::common::CAPS;
 use crate::tree::text::Kept;
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -181,7 +181,7 @@ pub(super) fn text_prompt(
     caps: bool,
     note: &str,
 ) -> String {
-    let caps = if caps { format!("   [{}]", look::CAPS) } else { String::new() };
+    let caps = if caps { format!("   [{}]", CAPS) } else { String::new() };
     let typed = caret(&typed.0.replace('•', "*"), typed.1, cols.saturating_sub(4 + caps.len()));
     let w = text_width(cols);
     let indented = |s: &str| -> String { safe(s).split('\n').map(|l| format!("  {}\n", fit(l, w))).collect() };

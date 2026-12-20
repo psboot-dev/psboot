@@ -6,6 +6,7 @@ use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
 use crate::look;
 use crate::osk::{self, Osk};
+use crate::render::common::{CAPS, window, wrap};
 use crate::theme::Theme;
 use crate::tree::draw::Px;
 use crate::tree::metrics;
@@ -272,29 +273,9 @@ fn hints(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, st: &Style, mid: f32,
     cache.hints = draw(Some(c), f, mid - w / 2.0).1;
 }
 
-/// `text` in rows no wider than `max`, broken anywhere, as the console's and a page's are.
-fn wrap(f: &mut Fonts, font: NativeFont, s: f32, text: &str, max: f32) -> Vec<String> {
-    let size = font.px * s;
-    let mut rows = vec![];
-    for l in text.lines() {
-        let (mut row, mut w) = (String::new(), 0.0);
-        for ch in l.replace('\t', "    ").chars().filter(|c| !c.is_control()) {
-            let a = f.width(font.bold, size, ch.encode_utf8(&mut [0; 4]));
-            if w + a > max && !row.is_empty() {
-                rows.push(std::mem::take(&mut row));
-                w = 0.0;
-            }
-            row.push(ch);
-            w += a;
-        }
-        rows.push(row);
-    }
-    rows
-}
-
 /// `text` in rows as wide as the console's, in the theme's text.
 pub(crate) fn rows(c: &Canvas, f: &mut Fonts, st: &Arc<Style>, text: &str) -> Vec<String> {
-    wrap(f, st.body, c.scale(), text, Sheet::on(c, st).bw)
+    wrap(f, st.body.bold, st.body.px * c.scale(), text, Sheet::on(c, st).bw)
 }
 
 /// Where in `total` rows the `per` shown from `first` are: a thin bar beside them, when there are more.
@@ -308,32 +289,6 @@ fn mark(c: &mut Canvas, st: &Style, x: f32, y0: f32, y1: f32, first: usize, per:
     let h = (room * per as f32 / total as f32).max((24.0 * s).min(room));
     let top = y0 + (room - h) * first.min(total - per) as f32 / (total - per) as f32;
     bar(c, [x - w / 2.0, top, w, h], w / 2.0, st.mark);
-}
-
-/// As much of `s` as fits in `max` around char `at`, with … where it is cut; and `at` in it.
-fn window(f: &mut Fonts, bold: bool, size: f32, s: &str, at: usize, max: f32) -> (String, usize) {
-    if f.width(bold, size, s) <= max {
-        return (s.to_string(), at);
-    }
-    let cs: Vec<char> = s.chars().collect();
-    let at = at.min(cs.len());
-    let room = max - 2.0 * f.width(bold, size, "…");
-    let mut adv = |i: usize| f.width(bold, size, cs[i].encode_utf8(&mut [0; 4]));
-    let (mut a, mut b, mut w) = (at, at, 0.0);
-    // Most of the room before the caret, the rest after; then whatever is left before it.
-    for (share, right) in [(0.7, false), (1.0, true), (1.0, false)] {
-        loop {
-            let i = if right { b } else { a.wrapping_sub(1) };
-            if i >= cs.len() || w + adv(i) > room * share {
-                break;
-            }
-            w += adv(i);
-            if right { b += 1 } else { a -= 1 }
-        }
-    }
-    let cut = |c: bool| if c { "…" } else { "" };
-    let shown = format!("{}{}{}", cut(a > 0), cs[a..b].iter().collect::<String>(), cut(b < cs.len()));
-    (shown, at - a + usize::from(a > 0))
 }
 
 /// A field with a line being typed: `text` after `label`, a caret at char `at`, at its end the prompt's mark for Caps
@@ -365,10 +320,10 @@ fn field(
         room = left - x - 48.0 * u;
     } else if cache.caps {
         let (cf, ph) = (NativeFont { bold: true, px: 18.0 }, 36.0 * u);
-        let pw = width(f, cf, s, look::CAPS) + ph;
+        let pw = width(f, cf, s, CAPS) + ph;
         let px = x + w - 18.0 * u - pw;
         paint::rounded(c, all, [px, mid - ph / 2.0, pw, ph], ph / 2.0, Some((1.5 * s).max(1.0)), st.dim);
-        put(c, f, cf, s, px + ph / 2.0, mid + 18.0 * s * 0.36, st.dim, look::CAPS);
+        put(c, f, cf, s, px + ph / 2.0, mid + 18.0 * s * 0.36, st.dim, CAPS);
         room -= pw + 6.0 * u;
     }
     let lw = put(c, f, font, s, x + 32.0 * u, base, st.dim, label);
@@ -418,7 +373,7 @@ pub(crate) fn page(
     sh.rule(c, st);
     hints(c, f, cache, st, mid, keys);
     let (line, top) = (st.line * s, metrics::PAGE_TOP * s);
-    let rows = wrap(f, st.body, s, text, bw);
+    let rows = wrap(f, st.body.bold, st.body.px * s, text, bw);
     let per = (((metrics::foot(c) - metrics::ABOVE_FOOT * s - top) / line) as usize).max(1);
     let first = first.min(rows.len().saturating_sub(per));
     for (i, r) in rows.iter().skip(first).take(per).enumerate() {
@@ -908,7 +863,7 @@ pub(crate) mod tests {
         let osk = pick.is_multiple_of(2).then_some(&k);
         let words = ["", "é\n\tx", &"a long word".repeat(60)];
         let text = words[pick % 3];
-        let rows = wrap(&mut f, st.body, c.scale(), text, Sheet::on(&c, st).bw);
+        let rows = wrap(&mut f, st.body.bold, st.body.px * c.scale(), text, Sheet::on(&c, st).bw);
         let typed = Some(("> ", text, pick % 7));
         let back = [0, 3, usize::MAX][pick % 3];
         let keys = bind::CONSOLE.screen.hints(0);
