@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # tests.yml's crates job holds every manifest to the workspace's version.
-      - name: The tag is v<version>, on main, and tests passed on its commit
+      - name: The tag is v<version>, on main, and tests and the RPM build passed on its commit
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,6 +47,15 @@ jobs:
               echo "::error::tests-ok has not passed on ${GITHUB_SHA::7}: run this workflow again once it has"
               exit 1
             fi
+            # rpm.yml's matrix: it runs on main by hand (Actions, rpm, Run workflow).
+            for check in "rpm (ubuntu-26.04)" "rpm (ubuntu-26.04-arm)"; do
+              ok="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" -f check_name="$check" \
+                --jq '[.check_runs[] | select(.conclusion == "success")] | length')"
+              if [ "$ok" = 0 ]; then
+                echo "::error::$check has not passed on ${GITHUB_SHA::7}: run rpm.yml on main, then this workflow again"
+                exit 1
+              fi
+            done
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
