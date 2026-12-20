@@ -30,9 +30,9 @@ pub(crate) struct Pic {
     /// Where the cursor is drawn, and the picture under it.
     under: Option<(gfx::Area, Vec<u32>)>,
     f: gfx::Fonts,
-    cache: look::Cache,
+    cache: crate::frame::Cache,
     theme: theme::Theme,
-    layout: look::Layout,
+    layout: crate::frame::Layout,
     /// The keyboard's keys on the screen.
     pub(crate) keys: Vec<gfx::Rect>,
 }
@@ -644,7 +644,7 @@ impl Out {
             return false;
         };
         p.keys = vec![];
-        p.layout = look::Layout::default();
+        p.layout = crate::frame::Layout::default();
         (p.layout.hover, p.layout.hovered) = (shown.hover, shown.hovered);
         self.fresh(cur);
         true

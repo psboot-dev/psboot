@@ -2,9 +2,10 @@
 //! `PSBOOT_UI_PPM` as the other pictures are; and the program that made its pictures.
 use super::prompt::tests::shipped;
 use crate::bind;
+use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
+use crate::look;
 use crate::look::tests::keep;
-use crate::look::{self, Cache};
 use crate::menu::Item;
 use crate::theme::Theme;
 use psboot_core::icon::Look;
@@ -53,7 +54,7 @@ fn items() -> Vec<Item> {
     v
 }
 
-fn draw(c: &mut Canvas, cache: &mut Cache, t: &Theme, sel: usize, left: Option<f32>) -> look::Layout {
+fn draw(c: &mut Canvas, cache: &mut Cache, t: &Theme, sel: usize, left: Option<f32>) -> crate::frame::Layout {
     let mut f = Fonts::new();
     let notes = ["Network: eth0: 192.168.7.20".to_string()];
     look::frame(c, &mut f, cache, t, "psboot", &items(), sel, left, &notes, None, bind::COMMANDS)

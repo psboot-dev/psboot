@@ -2,8 +2,9 @@
 //! the entry editor. Each is a sheet on the theme's background in the colours, fonts and paint of the tree that
 //! draws the boot menu (its `vars`, its `template_hint`), with rows where psboot's own look has them.
 use crate::bind::{self, Shown};
+use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
-use crate::look::{self, Cache};
+use crate::look;
 use crate::osk::{self, Osk};
 use crate::theme::Theme;
 use crate::tree::draw::Px;

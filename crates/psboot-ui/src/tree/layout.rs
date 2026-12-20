@@ -649,7 +649,7 @@ impl Grid {
 
 /// A grid's children in rows of cells of [`Grid`]: as many across as fit, at the first shrink step at which all
 /// rows fit (else the last), the rows around the selected child shown and the others hidden. The selected row is
-/// the last one shown, as in psboot's own look ([`crate::look::Layout`]), also when moving up.
+/// the last one shown, as in psboot's own look ([`crate::frame::Layout`]), also when moving up.
 fn place_grid(node: &mut Node, env: &Env, depth: usize) {
     let inner = node.laid.inner;
     let clip = node.laid.clip.intersect(inner);
@@ -1362,7 +1362,7 @@ pub(crate) mod tests {
 
     /// psboot's first look's rows, which a grid copies: cells 1.7 by 2.26 icons centred between `top` and
     /// `bottom`, smaller when many; when even the smallest do not fit, the rows around `sel`.
-    fn own_rows(width: f32, icon: f32, n: usize, top: f32, bottom: f32, sel: usize) -> crate::look::Layout {
+    fn own_rows(width: f32, icon: f32, n: usize, top: f32, bottom: f32, sel: usize) -> crate::frame::Layout {
         const CELL: (f32, f32) = (1.7, 2.26);
         let room = (width * 0.92, (bottom - top).max(1.0));
         let mut fit = (1.0, 1, 1, 1);
@@ -1397,7 +1397,7 @@ pub(crate) mod tests {
                 })
             })
             .collect();
-        let mut l = crate::look::Layout::listed(cells, None, None, vec![]);
+        let mut l = crate::frame::Layout::listed(cells, None, None, vec![]);
         l.by_place();
         l
     }
@@ -1419,7 +1419,7 @@ pub(crate) mod tests {
                             (a, b) => assert_eq!(a.is_some(), b.is_some(), "{n} {sel} {bottom}"),
                         }
                     }
-                    let mut placed = crate::look::Layout::listed(g, None, None, vec![]);
+                    let mut placed = crate::frame::Layout::listed(g, None, None, vec![]);
                     placed.by_place();
                     for down in [false, true] {
                         assert_eq!(placed.step(sel, down), own.step(sel, down), "{n} {sel} {bottom} {down}");
