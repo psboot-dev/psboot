@@ -140,8 +140,7 @@ fn unnamed_one_cpu(kernel: &str, added: usize) -> bool {
 fn stub_added_var() -> Option<String> {
     use psboot_core::efivar::{PSBOOT, name, path};
     let v = fs::read(path(&name("StubOptionsAdded", PSBOOT))).ok()?;
-    let text = v.strip_prefix(&6u32.to_le_bytes()[..])?.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c));
-    Some(String::from_utf16_lossy(&text.take_while(|&c| c != 0).collect::<Vec<_>>()))
+    Some(psboot_chain::load::text(v.strip_prefix(&6u32.to_le_bytes()[..])?).0)
 }
 
 /// `psboot.<key>=` that says where the boot comes from or goes: locked down, only the kernel's command line's.

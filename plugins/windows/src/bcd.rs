@@ -3,6 +3,7 @@
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use psboot_efiboot::utf16;
 
 const SZ: u32 = 1;
 const BINARY: u32 = 3;
@@ -128,10 +129,6 @@ fn header(ty: u32, flags: u32, size: usize, zeros: usize) -> Vec<u8> {
     }
     h.extend(vec![0; zeros]);
     h
-}
-
-fn utf16(s: &str) -> Vec<u8> {
-    s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
 }
 
 /// A `{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}` GUID as the firmware and Windows store it.
