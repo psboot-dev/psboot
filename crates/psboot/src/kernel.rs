@@ -205,7 +205,7 @@ fn esp_files(names: &[String], scratch: &Path) -> Vec<PathBuf> {
     if names.is_empty() {
         return vec![];
     }
-    let Some(dev) = psboot_core::home::started_on().and_then(|s| disk::node(&s)) else {
+    let Some(dev) = psboot_core::home::started_node() else {
         log!("no ESP psboot was started from: the bundle's {} left out", names.join(", "));
         return vec![];
     };

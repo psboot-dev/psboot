@@ -129,6 +129,14 @@ pub fn rank(f: fn(&str) -> Option<u8>) {
     let _ = RANK.set(f);
 }
 
+/// Partition `n` of the disk `disk` (a name or a path): the kernel puts a p between a name ending in a digit and n.
+pub fn part_path(disk: &str, n: u32) -> String {
+    match disk.ends_with(|c: char| c.is_ascii_digit()) {
+        true => format!("{disk}p{n}"),
+        false => format!("{disk}{n}"),
+    }
+}
+
 /// The whole disk the block device `name` is, or is a partition of.
 pub fn disk_of(name: &str) -> String {
     disk_in(&sys(), name)
@@ -232,6 +240,13 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn partitions_of_a_disk() {
+        assert_eq!(part_path("/dev/nvme0n1", 2), "/dev/nvme0n1p2");
+        assert_eq!(part_path("mmcblk0", 1), "mmcblk0p1");
+        assert_eq!(part_path("sda", 1), "sda1");
+    }
 
     struct Image(PathBuf);
 

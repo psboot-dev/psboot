@@ -27,10 +27,7 @@ pub(crate) struct Layout {
 
 /// The device of partition `n` of the disk `disk`.
 pub(crate) fn part_node(disk: &str, n: u32) -> String {
-    match disk.ends_with(|c: char| c.is_ascii_digit()) {
-        true => format!("/dev/{disk}p{n}"),
-        false => format!("/dev/{disk}{n}"),
-    }
+    format!("/dev/{}", psboot_blk::root::part_path(disk, n))
 }
 
 /// `dev`'s file system mounted read-only, without replaying a journal, while `f` reads it at its top.
