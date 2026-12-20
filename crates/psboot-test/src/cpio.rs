@@ -2,7 +2,7 @@
 //! `dir <path> <mode>`, `nod <path> <mode> c <major> <minor>`, `slink <path> <target>`.
 
 use crate::Result;
-use psboot_core::cpio::{CHR, DIR, Entry, FILE, LINK, write};
+use psboot_formats::cpio::{CHR, DIR, Entry, FILE, LINK, write};
 use std::io::{BufRead, Write};
 
 pub fn run() -> Result {

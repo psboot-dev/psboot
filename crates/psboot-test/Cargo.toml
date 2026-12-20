@@ -13,7 +13,7 @@ live = ["dep:psboot-install", "dep:psboot-registry"]
 
 [dependencies]
 png = "0.18"
-psboot-core.workspace = true
+psboot-formats.workspace = true
 psboot-images.workspace = true
 psboot-install = { path = "../psboot-install", optional = true, features = ["test-hooks"] }
 psboot-registry = { workspace = true, optional = true }
