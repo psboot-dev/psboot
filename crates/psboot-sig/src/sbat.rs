@@ -1,6 +1,7 @@
 //! SBAT, as shim checks what it starts: a PE file's `.sbat` lists its components and their generations, and
 //! SbatLevelRT, which shim sets, revokes a component below a generation. The parsing follows shim's sbat.c and
 //! csv.c, quirks included, so that psboot reads the same entries shim does.
+use psboot_formats::pe::Headers;
 use std::io;
 
 const SECTION: &[u8; 8] = b".sbat\0\0\0";
@@ -125,13 +126,9 @@ fn columns(row: &[u8], n: usize) -> Vec<&[u8]> {
 fn section(pe: &[u8]) -> Result<Option<&[u8]>, &'static str> {
     let u16_at = |i: usize| Some(u16::from_le_bytes(pe.get(i..i.checked_add(2)?)?.try_into().ok()?) as usize);
     let u32_at = |i: usize| Some(u32::from_le_bytes(pe.get(i..i.checked_add(4)?)?.try_into().ok()?) as usize);
-    let headers = || {
-        let at = u32_at(0x3c)?;
-        Some((at.checked_add(24)?.checked_add(u16_at(at.checked_add(20)?)?)?, u16_at(at.checked_add(6)?)?))
-    };
-    let (table, count) = headers().ok_or("not a PE file")?;
+    let h = Headers::read(pe).ok_or("not a PE file")?;
     let mut found = None;
-    for s in (0..count).map(|i| table + i * 40) {
+    for s in (0..h.sections).map(|i| h.section(i)) {
         let field = |o: usize| u32_at(s + o).ok_or("a section header past the end");
         if pe.get(s..s + 8).ok_or("a section header past the end")? != SECTION {
             continue;
