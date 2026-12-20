@@ -32,7 +32,7 @@ A list:
 |---|---|---|
 | `method` | string | How its images install. `bootc` is the only value. |
 | `runtime` | string, optional | `ghcr.io/<owner>/psboot-install-runtime@sha256:<hex>`: the runtime the installer runs the method in, by the digest of its index. It is absent before one is pushed. A runtime not named by a sha256 digest is refused. |
-| `boot_files` | string, `ps5` only | `ghcr.io/<owner>/psboot-ps5@sha256:<hex>`: the boot files psboot-ps5's payload takes when its settings name none. psboot does not read it. |
+| `boot_files` | string, `ps5` only | `ghcr.io/<owner>/psboot-ps5@sha256:<hex>`: the boot files psboot-ps5's payload takes when its settings name none. psboot-images keeps it as read (`catalog::List::other`); psboot does not use it. |
 | `images` | list, optional | Image entries, in the order a chooser shows them. |
 | `per_release` | list, optional | Images built for each release of their base. |
 
