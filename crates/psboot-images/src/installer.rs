@@ -11,6 +11,8 @@ pub const LIST: &str = "list";
 pub const FREE: &str = "free";
 /// Made while an install or a store runs, by any installer on psboot-install: it stops at its next safe point.
 pub const CANCEL: &str = "/run/psboot-install.cancel";
+/// Where psboot-install's `auto` keeps its whole log, which psboot's install page names.
+pub const LOG: &str = "/tmp/psboot-install.log";
 /// The config's update source, which it may have: the https:// URL of a directory with `SHA256SUMS` (sha256sum's
 /// lines, paths from the top of psboot's ESP) and those files under it (psboot-install update).
 pub const UPDATE: &str = "update";
