@@ -22,7 +22,7 @@ const SHADOW: &str = "/etc/shadow";
 fn quiet(cmdline: &str) -> bool {
     let words = || cmdline.split_whitespace().rev();
     match words().find_map(|w| w.strip_prefix("psboot.quiet=")) {
-        Some(v) => psboot_core::boolean(v).unwrap_or(true),
+        Some(v) => psboot_rt::boolean(v).unwrap_or(true),
         None => words().any(|w| w == "quiet"),
     }
 }
@@ -458,7 +458,7 @@ const FAILED_RESTART: Duration = Duration::from_secs(30);
 /// Whether a failure stays on the console: `psboot.debug`, or `psboot.debug=` a value that is not false.
 fn debug(cmdline: &str) -> bool {
     let word = cmdline.split_whitespace().rev().find(|w| *w == "psboot.debug" || w.starts_with("psboot.debug="));
-    word.is_some_and(|w| w.strip_prefix("psboot.debug=").is_none_or(|v| psboot_core::boolean(v).unwrap_or(true)))
+    word.is_some_and(|w| w.strip_prefix("psboot.debug=").is_none_or(|v| psboot_rt::boolean(v).unwrap_or(true)))
 }
 
 fn main() {

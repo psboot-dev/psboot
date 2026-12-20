@@ -864,6 +864,7 @@ dependencies = [
  "libc",
  "psboot-core",
  "psboot-images",
+ "psboot-rt",
  "psboot-selinux",
 ]
 
