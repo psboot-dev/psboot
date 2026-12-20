@@ -1,11 +1,13 @@
-# Image catalog and install method contract
+# Contracts between psboot and the other repositories
 
-Two formats are shared between psboot, the images repository and psboot-ps5: the image catalog (version 3) and the
-install method contract (contract 3). This file is the one place that states them.
+What psboot shares with the images repository, psboot-ps5 and psboot-asahi: the image catalog, the install method,
+the kernel bundle, the installer protocol, `connection.json`, psboot-build's sets, the build scripts' command lines.
+This file is the one place that states them.
 
 ## Versioning
 
-- Each has one number: the catalog's `version` and the method's `contract`. A reader of one number refuses another.
+- The catalog's `version` and the method's `contract` are read at run time: a reader of one number refuses another.
+  The kernel bundle, the installer protocol, `connection.json` and the sets have their number here only.
 - A reader ignores catalog keys it does not know. Adding a key to the catalog does not raise its version.
 - Only a breaking change raises a number: a key, option, step or file removed or renamed, a meaning or type
   changed, or something added that the other side must understand to work. The images' method refuses options it
@@ -97,3 +99,149 @@ into it. The method knows how the images install; the installer knows the platfo
   method ARGS`), with `METHOD_COMMAND` naming that command for the method's hints. psboot-ps5's README describes
   `convert` and `--target`.
 - Exit status 0 is done, 64 is a usage error, and anything else failed, with the reason in the output.
+
+## Kernel bundle, 1
+
+`/var/lib/psboot/kernel/` in an installed root (`psboot_core::kernel_bundle`): the kernel psboot boots in place of
+the entry's when the entry's kernel sets none of `native`'s symbols (README, "Another kernel").
+
+| File | Written by | Read by | Holds |
+|---|---|---|---|
+| `vmlinuz` | `psboot-build bundle` | psboot | The kernel. |
+| `bundle.img` | `psboot-build bundle` | psboot | A zstd cpio archive the kernel unpacks after the entry's initramfs: the kernel's modules, firmware, `RUN=`'s files and the unit that copies them to `/run`. |
+| `cmdline` | `psboot-build bundle` (`CMDLINE=` after its own `firmware_class.path=`) | psboot | Kernel arguments the entry gets where it names no such key. `#` starts a comment. |
+| `release` | `psboot-build bundle` | psboot-install | The kernel's release. |
+| `native` | `psboot-build bundle` (`NATIVE=`) | psboot, psboot-install | Configuration symbols of a kernel the machine runs (`CONFIG_X86_PS5`), one a line. |
+| `esp` | `psboot-build bundle` (`ESP=`), optional | psboot | Files of the ESP psboot was started from to unpack after the archive, one path a line. |
+| `digests` | psboot-install | psboot-install | The digests of the artifact's layers the files came from. |
+| `image` | psboot-install | psboot-install | The artifact's reference. |
+
+- psboot boots a bundle only where `vmlinuz` and `bundle.img` are files.
+- psboot-install writes a new bundle in `kernel.new` beside it, then swaps the two directories in one step: psboot
+  finds the old bundle or the new one, whole.
+- The artifact: an OCI artifact, a layer a file, named by its `org.opencontainers.image.title`. `vmlinuz`,
+  `bundle.img`, `cmdline`, `release` and `native` must be there. psboot-ps5 pushes
+  `ghcr.io/<owner>/psboot-ps5-platform:latest`, psboot-asahi `ghcr.io/<owner>/psboot-asahi-platform:latest`.
+- Which artifact: `PSBOOT_KERNEL_BUNDLE=`, else the bundle's own `image`, else the platform's: `kernel=` in
+  psboot-install's config, `Platform::kernel_bundle` in a platform's installer. `native=` there gives the symbols
+  without the registry.
+- In an image store: `psboot/images/kernel-<12 hex>/`, an OCI image layout of the artifact, the 12 hex digits the
+  first of its manifest digest, its `index.json` naming it by the artifact's reference. `psboot-install store` writes
+  it; an install reads it before the registry.
+- In the OS: `psboot-kernel-update.timer` runs `/run/psboot-kernel/update kernel` daily. `update` is `UPDATER=`:
+  psboot-install or ps5-install.
+
+## Installer protocol, 1
+
+Between psboot's menu ("Install Linux…", "Remove Linux…", "Update psboot…") and an installer (psboot-install,
+psboot-ps5's ps5-install), and between `auto` and its progress page. The words are in `psboot_images::installer` and
+`psboot_images::settings`.
+
+| What | Form | From | To |
+|---|---|---|---|
+| Settings | A file of `key=value` lines (below), mode 0600: `/run/psboot-install.conf` (psboot), `/run/psboot-ps5-install.conf` (psboot-ps5) | The menu, psboot-ps5's payload | The installer, by `--settings` |
+| Command | `auto LABEL=<label> --settings FILE [--net IFACE]`; `store --to DEV [--live] -- IMAGE`; psboot-install only: `remove DRIVE N --name NAME -y [--esp PART]`, `repair DRIVE -y`, `update --esp PART [--check] [--net IFACE]` | The menu | The installer |
+| Log | Lines on stdout and stderr, each `<program>: <text>` | The installer | The menu's screen |
+| Step | `<program>: step: TEXT` | The installer | The menu's screen |
+| Progress | `<program>: progress: N% DETAIL` (N of 100, a tenth at most), or `<program>: progress: DETAIL` | The installer | The menu's screen |
+| Update | `<program>: update: now VERSION PATH`, `update: new BYTES PATH`, `update: changed BYTES PATH` (BYTES `?` when not known), `update: download BYTES`, `update: version OLD NEW PATH` (OLD `-` when not known) | psboot-install update | "Update psboot…" |
+| Exit status | 0 done; 2 `auto` found no network; 64 a usage error; any other failed | The installer | The menu |
+| Cancel | The file `/run/psboot-install.cancel`: `auto`, `store` and `update` stop at their next safe point | The menu, the progress page | The installer |
+| Whole log | `/tmp/psboot-install.log`, written by `auto` | psboot-install | The menu's failure page names it; the progress page |
+| Progress page | `serve-log`: HTTP on port 8085, each request with `?token=` (`/run/psboot-install.token`); `/log.txt`, `/kernel.txt`, `/cancel`, `/reboot` | psboot-install, where the platform asks for it (psboot-ps5) | A browser |
+
+The settings' keys (`psboot_images::settings`). The first line of a key counts; an empty value is none.
+
+| Key | Meaning |
+|---|---|
+| `image` | The image: a reference, or an alias of one, from the platform's catalog list. |
+| `target` | The drive by the platform's name for it (ps5: `m2`, `usb`), or `free`: a new partition in a drive's free space. |
+| `drive`, `drive_size` | The drive by the kernel's name (`sda`) and its size in bytes; refused when they do not name one disk. |
+| `usb_size` | The USB drive of this many bytes, partitioned when it is not yet. |
+| `usb_data_gib` | A data partition of this many GiB at the end of a USB drive partitioned for the install. |
+| `size_gib` | With `target=free`: the new partition's GiB; none, all of the free space. |
+| `label`, `filesystem`, `backend` | The root's label, file system (`ext4`, `btrfs`, `xfs`) and bootc backend (`ostree`, `composefs`); empty, the defaults. |
+| `esp` | With `target=free` and a backend with boot files on an ESP: psboot's ESP (`/dev/nvme0n1p4`), never formatted. |
+| `runtime` | The installer runtime, `<repository>@sha256:<hex>`, the catalog's. |
+| `dryrun` | Anything but `0`: look up the drive, image stores, the network and the registries only. |
+| `time` | Unix seconds when the settings were written. |
+| `wifi_ssid`, `wifi_psk` | The Wi-Fi to join. |
+
+psboot-install's own config, `/etc/psboot/install.conf` in psboot's initramfs (the install set's
+`PSBOOT_INSTALLER_CONF`), has the same form: `list=` (the catalog list, required), `update=` (an https:// directory
+with psboot's ESP files and their `SHA256SUMS`), `kernel=` and `native=` (the kernel bundle).
+
+## connection.json, 1
+
+Bluetooth pairings and Wi-Fi networks handed to psboot (`crates/psboot/src/connection.rs`).
+
+| Where | Put there by | Read by |
+|---|---|---|
+| `/psboot/connection.json` in psboot's initramfs | A loader: psboot-ps5's payload (pairings and networks), psboot-ps5's warm reboot (pairings only) | psboot; ps5-install (`auto` joins its first network) |
+| `psboot/connection.json` in psboot's directory | The user | psboot, from its copy `/etc/psboot/connection.json` (at most 1 MiB, mode 0600) |
+
+| Key | Type | Meaning |
+|---|---|---|
+| `version` | number | `2`. psboot does not read it. |
+| `devices` | list | Pairings: `peer` (`AA:BB:CC:DD:EE:FF`), `key` (the link key, 32 hex digits), `type` (link key type, 0 to 8, default 4), `name` (optional). |
+| `networks` | list | `ssid`, and `psk` (the passphrase; absent: an open network). |
+
+- psboot reads both files; a peer or network in the initramfs's wins over the same one in the directory's. An entry it
+  cannot read is left out.
+- psboot never writes the file, makes no pairing, and never reads or writes the booted system's own Wi-Fi settings
+  or Bluetooth pairings. Before it boots an OS on its own kernel it deletes `/psboot/connection.json`,
+  `/etc/psboot/connection.json` and `/etc/psboot/authorized_keys`.
+
+## psboot-build's sets, 1
+
+What psboot's initramfs and each plugin hold: `crates/psboot-build/sets/<name>/` (`Set::parse` in psboot-build).
+
+- `<name>/set`: lines `dir <path>` (modules under `kernel/<path>` and below), `files <path>` (the modules right in
+  it), `module <name>`, `always <module>` (loaded whatever the devices), `bin <VARIABLE> <path>` (a program, mode
+  0755) and `conf <VARIABLE> <path>` (a file, 0644). `#` starts a comment.
+- `<name>/files/`: copied as they are, with their modes. `files/init` in the initramfs replaces psboot's `/init`.
+- `base` and `base-<arch>` are always in the initramfs; `WITH=` names the other sets in it. Each other set is a
+  plugin, `psboot-<arch>-<set>.psb` (`PLUGINS=` names the only ones to make). A set whose programs are not all given
+  makes no plugin.
+- `SETS=<dir>`: each set there replaces the built-in one of its name, or is added (psboot-ps5's stage-1 replaces
+  `base`).
+
+| Set | Programs and files it takes (`VARIABLE`: path) |
+|---|---|
+| `apple` | `PSBOOT_APPLE`: `usr/lib/psboot/plugins/apple.so` |
+| `base` | |
+| `base-aarch64` | |
+| `base-x86_64` | |
+| `bootc` | `PSBOOT_BOOTC`: `usr/lib/psboot/plugins/bootc.so`, `PSBOOT_LIVE`: `usr/lib/psboot/live` |
+| `bt` | |
+| `files` | `PSBOOT_FILES`: `usr/lib/psboot/plugins/files.so` |
+| `https` | `PSBOOT_HTTPS`: `usr/lib/psboot/plugins/https.so` |
+| `install` | `PSBOOT_INSTALLER`: `usr/lib/psboot/psboot-install`, `PSBOOT_INSTALLER_CONF`: `etc/psboot/install.conf` |
+| `keymap` | |
+| `live` | `PSBOOT_LIVE`: `usr/lib/psboot/live` |
+| `logo` | `PSBOOT_LOGO`: `usr/share/psboot/logo.png` |
+| `net` | |
+| `pad` | |
+| `remote` | `DROPBEAR`: `usr/sbin/dropbear` |
+| `uefi` | `UBOOT_SHIM`: `usr/lib/psboot/uboot-shim` |
+| `wifi` | `WPA_SUPPLICANT`: `usr/sbin/wpa_supplicant` |
+| `windows` | `PSBOOT_WINDOWS`: `usr/lib/psboot/plugins/windows.so`, `PSBOOT_WINPE`: `usr/lib/psboot/winpe.exe` |
+
+## Build scripts
+
+What the other repositories run of psboot's checkout, and the inputs they set. Each script's header, and
+`psboot-build` without arguments, list the rest.
+
+| Command | Inputs set by other repositories | Gives | Run by |
+|---|---|---|---|
+| `build/psboot.sh x86_64\|aarch64 <kernel-out> <out>` | `WITH`, `HOSTAP`, `FEATURES`, psboot-build's (`PSBOOT_INSTALLER`, `PSBOOT_INSTALLER_CONF`, `PSBOOT_LOGO`) | `<out>/psboot-<arch>.zip` and the release's files | psboot-asahi build.sh |
+| `build/kernel.sh <out>` | `KERNEL_TREE`, `KERNEL_CONFIG` | `<out>/lib/modules/<kver>/` | psboot-asahi build.sh |
+| `build/hostap.sh <out>` | | `<out>/wpa_supplicant`, `<out>/hostapd` | psboot-asahi build.sh |
+| `build/install.sh x86_64\|aarch64` | `FEATURES` | `target/<arch>-unknown-linux-musl/release/psboot-install` | psboot-asahi build.sh |
+| `uefi/build.sh <out> [x86_64\|aarch64]` | `SHIM`; `KEPT`, `UBOOT_REPO`, `UBOOT_REV`, `UBOOT_PATCH`, `UBOOT_DEFCONFIG`, `UBOOT_CONFIG`, `UBOOT_BOOTCMD`, `UBOOT_TARGET` | `<out>`: uboot-shim, or (aarch64) U-Boot | psboot-ps5 stage1/build.sh, psboot-asahi build.sh |
+| `sh .github/rust.sh`, in the checkout | | Rust as rust-toolchain.toml names it | psboot-asahi pages.yml |
+| `psboot-build <psboot> <tree> <out>` | `SETS`, `INITRD_ONLY`, `WITH`, `PLUGINS`, `NAME`, `BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd` | psboot-ps5 stage1/mkinitramfs.sh |
+| `psboot-build bundle <modules> <out>` | `NATIVE`, `CMDLINE`, `FIRMWARE`, `RUN`, `UPDATER`, `ESP` | The kernel bundle in `<out>` | psboot-ps5 kernel/bundle.sh, psboot-asahi bundle.sh |
+
+psboot-asahi's build.sh also reads the line `const CMDLINE: &str = "...";` of `crates/psboot-build/src/main.rs`, and
+keys its kernel cache on `kernel/aarch64.config` and `build/kernel.sh`.
