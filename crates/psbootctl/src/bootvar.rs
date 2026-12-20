@@ -1,12 +1,10 @@
 //! The firmware boot manager's load options (Boot####) for a file on the ESP, and BootOrder.
 use psboot_blk::gpt::{self, Entry};
+use psboot_chain::load::{self, Part, nodes, text_ended, with_path};
 use psboot_core::efivar::{self, GLOBAL, NV_BS_RT};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-
-/// LOAD_OPTION_ACTIVE.
-const ACTIVE: u32 = 1;
 
 fn var(name: &str) -> std::path::PathBuf {
     efivar::path(&efivar::name(name, GLOBAL))
@@ -16,59 +14,29 @@ fn set(name: &str, data: &[u8]) -> Result<(), String> {
     efivar::set(&var(name), &[&NV_BS_RT.to_le_bytes()[..], data].concat()).map_err(|e| format!("{name}: {e}"))
 }
 
-fn utf16(s: &str) -> Vec<u8> {
-    efivar::utf16([s])
-}
-
-/// The text up to its NUL, and the bytes after it.
-fn text(b: &[u8]) -> Option<(String, &[u8])> {
-    let n = b.chunks_exact(2).position(|c| c == [0, 0])?;
-    let w: Vec<u16> = b[..n * 2].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-    Some((String::from_utf16_lossy(&w), &b[n * 2 + 2..]))
-}
-
 /// A load option: its description and device path.
 pub fn option(label: &str, path: &[u8]) -> Vec<u8> {
-    let mut v = ACTIVE.to_le_bytes().to_vec();
-    v.extend((path.len() as u16).to_le_bytes());
-    v.extend(utf16(label));
-    v.extend(path);
-    v
+    with_path(label, path, &[])
 }
 
 /// An option's description, the file its device path ends in, and the GUID of the GPT partition it names.
 pub fn parse(v: &[u8]) -> Option<(String, Option<String>, Option<[u8; 16]>)> {
     let len = u16::from_le_bytes([*v.get(4)?, *v.get(5)?]) as usize;
-    let (label, rest) = text(v.get(6..)?)?;
-    let mut p = rest.get(..len)?;
+    let (label, rest) = text_ended(v.get(6..)?)?;
     let (mut file, mut part) = (None, None);
-    while p.len() >= 4 {
-        let n = (u16::from_le_bytes([p[2], p[3]]) as usize).max(4);
-        if p[..2] == [4, 4] {
-            file = text(p.get(4..n)?).map(|t| t.0);
+    for node in nodes(rest.get(..len)?) {
+        match node? {
+            (4, 4, data) => file = text_ended(data).map(|t| t.0),
+            (4, 1, data) if data.len() == 38 && data[37] == 2 => part = data[20..36].try_into().ok(),
+            _ => {}
         }
-        if p[..2] == [4, 1] && n == 42 && p.get(41) == Some(&2) {
-            part = p.get(24..40)?.try_into().ok();
-        }
-        p = p.get(n..)?;
     }
     Some((label, file, part))
 }
 
 /// A device path to `file` on the GPT partition `part` (from 1), `start` and `size` in its disk's blocks.
 pub fn path(part: u32, start: u64, size: u64, guid: [u8; 16], file: &str) -> Vec<u8> {
-    let mut p = vec![4, 1, 42, 0];
-    p.extend(part.to_le_bytes());
-    p.extend(start.to_le_bytes());
-    p.extend(size.to_le_bytes());
-    p.extend(guid);
-    p.extend([2, 2]);
-    let f = utf16(file);
-    p.extend([4, 4]);
-    p.extend(((f.len() + 4) as u16).to_le_bytes());
-    p.extend(f);
-    p.extend([0x7f, 0xff, 4, 0]);
-    p
+    load::path(&Part { n: part, start, size, sig: guid, gpt: true }, file)
 }
 
 /// The device path to `file` on the partition `esp` is mounted from, as sysfs and its disk's GPT say; with `only_esp`,
