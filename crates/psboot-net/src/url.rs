@@ -1,5 +1,5 @@
-//! What psboot and its plugins that fetch share: URL references resolved as RFC 3986 has it, for every scheme, and
-//! the head of an HTTP response.
+//! URLs as psboot and its plugins that fetch read them: references resolved as RFC 3986 has it, for every scheme;
+//! an authority's host and port; a request target.
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -90,55 +90,42 @@ pub fn is_header(h: &str) -> bool {
     })
 }
 
-/// What an HTTP response's status line and headers say of how to read it.
-#[derive(Debug, Default, PartialEq)]
-pub struct Head {
-    pub code: u16,
-    /// Content-Length.
-    pub length: Option<u64>,
-    /// Transfer-Encoding ends in chunked.
-    pub chunked: bool,
-    pub location: Option<String>,
-    /// WWW-Authenticate.
-    pub authenticate: Option<String>,
+/// What is wrong with a URL [`split`] refuses.
+#[derive(Debug, PartialEq)]
+pub enum Bad {
+    Scheme,
+    Port,
+    Host,
 }
 
-impl Head {
-    pub fn new(status_line: &str) -> Result<Head, &'static str> {
-        let mut words = status_line.split_whitespace();
-        let http = words.next().is_some_and(|v| v.starts_with("HTTP/"));
-        let code = words.next().filter(|_| http).and_then(|c| c.parse().ok()).ok_or("not HTTP")?;
-        Ok(Head { code, ..Default::default() })
+/// `<scheme>://host[:port]<rest>`: the host, the port (`port` when it names none) and the rest.
+pub fn split<'a>(url: &'a str, scheme: &str, port: u16) -> Result<(String, u16, &'a str), Bad> {
+    let rest = url.strip_prefix(scheme).and_then(|r| r.strip_prefix("://")).ok_or(Bad::Scheme)?;
+    let (authority, rest) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse().map_err(|_| Bad::Port)?),
+        None => (authority, port),
+    };
+    if host.is_empty() || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b)) {
+        return Err(Bad::Host);
     }
+    Ok((host.to_string(), port, rest))
+}
 
-    /// Takes a header line in.
-    pub fn header(&mut self, line: &str) -> Result<(), &'static str> {
-        let Some((k, v)) = line.split_once(':') else { return Ok(()) };
-        let v = v.trim();
-        match k.to_ascii_lowercase().as_str() {
-            "content-length" => {
-                // Digits alone, and a second one only with the same value (RFC 9112).
-                let n = Some(v)
-                    .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
-                    .and_then(|v| v.parse().ok());
-                let n = n.filter(|n| self.length.is_none_or(|l| l == *n)).ok_or("a bad Content-Length")?;
-                self.length = Some(n);
-            }
-            "transfer-encoding" => {
-                self.chunked = v.rsplit(',').next().is_some_and(|c| c.trim().eq_ignore_ascii_case("chunked"))
-            }
-            "location" => self.location = Some(v.into()),
-            "www-authenticate" => self.authenticate = Some(v.into()),
-            _ => {}
+/// A request target: what it may not hold as it is percent-encoded. None when it has a control character.
+pub fn target(s: &str) -> Option<String> {
+    let mut t = String::new();
+    for c in s.chars() {
+        if c.is_control() {
+            return None;
         }
-        Ok(())
+        if c.is_ascii_graphic() && !"\"<>\\^`{|}".contains(c) {
+            t.push(c);
+        } else {
+            c.encode_utf8(&mut [0; 4]).bytes().for_each(|b| t += &format!("%{b:02X}"));
+        }
     }
-
-    /// Where it redirects a GET of `url` to.
-    pub fn redirect(&self, url: &str) -> Option<String> {
-        let to = self.location.as_ref().filter(|_| matches!(self.code, 301 | 302 | 303 | 307 | 308))?;
-        Some(join(url, to))
-    }
+    Some(t)
 }
 
 #[cfg(test)]
@@ -146,34 +133,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn heads() {
-        let head = |lines: &[&str]| {
-            let mut h = Head::new(lines[0])?;
-            lines[1..].iter().try_for_each(|l| h.header(l)).map(|_| h)
-        };
-        let h = head(&["HTTP/1.1 401 Unauthorized\r\n", "WWW-Authenticate: Bearer realm=\"https://r/t\"\r\n"]).unwrap();
-        assert_eq!((h.code, h.authenticate.as_deref()), (401, Some("Bearer realm=\"https://r/t\"")));
-        let h = head(&["HTTP/1.1 200 OK", "content-length:7", "Transfer-Encoding: gzip, Chunked", "X"]).unwrap();
-        assert_eq!((h.length, h.chunked, h.redirect("http://a/b")), (Some(7), true, None));
-        assert!(!head(&["HTTP/1.1 200 OK", "Transfer-Encoding: chunked, gzip"]).unwrap().chunked);
-        let h = head(&["HTTP/1.0 302 Found", "Location: ../c?d"]).unwrap();
-        assert_eq!(h.redirect("http://a/b/e/f").as_deref(), Some("http://a/b/c?d"));
-        assert_eq!(head(&["HTTP/1.1 304 Not Modified", "Location: /c"]).unwrap().redirect("http://a/b"), None);
-        assert_eq!(head(&["HTTP/1.1 301 Moved"]).unwrap().redirect("http://a/b"), None);
-        assert_eq!(head(&["HTTP/1.1 200 OK", "Content-Length: 1x"]), Err("a bad Content-Length"));
-        for not in ["+7", "-7", "", "7, 7", "0x7", "99999999999999999999"] {
-            assert_eq!(
-                head(&["HTTP/1.1 200 OK", &format!("Content-Length: {not}")]),
-                Err("a bad Content-Length"),
-                "{not}"
-            );
-        }
-        let twice = |b: &str| head(&["HTTP/1.1 200 OK", "Content-Length: 7", &format!("content-length: {b}")]);
-        assert_eq!(twice("7").unwrap().length, Some(7));
-        assert_eq!(twice("8"), Err("a bad Content-Length"));
-        for not in ["", "220 smtp ready", "SSH-2.0-x 200", "HTTP/1.1 OK"] {
-            assert_eq!(head(&[not]), Err("not HTTP"), "{not}");
-        }
+    fn urls() {
+        assert_eq!(split("x://h:8/a?b#c", "x", 1), Ok(("h".into(), 8, "/a?b#c")));
+        assert_eq!(split("x://h#c", "x", 1), Ok(("h".into(), 1, "#c")));
+        assert_eq!(split("y://h/", "x", 1), Err(Bad::Scheme));
+        assert_eq!(split("x://h:x/", "x", 1), Err(Bad::Port));
+        assert_eq!(split("x://u@h/", "x", 1), Err(Bad::Host));
+        assert_eq!(split("x:///a", "x", 1), Err(Bad::Host));
+    }
+
+    #[test]
+    fn targets() {
+        assert_eq!(target("/a b?q=é").as_deref(), Some("/a%20b?q=%C3%A9"));
+        assert_eq!(target("/a\r\nX: y"), None);
     }
 
     #[test]

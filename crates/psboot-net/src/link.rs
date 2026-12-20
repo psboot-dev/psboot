@@ -1,6 +1,6 @@
 //! Links up, DHCP's lease on one, and what http and tftp share.
 use crate::dhcp::{self, Lease};
-use crate::http1;
+use crate::url::{self, Bad};
 use std::{
     fs, io,
     net::Ipv4Addr,
@@ -24,14 +24,14 @@ fn set(s: String) {
     }
 }
 
-/// [`http1::split`], its error one that names the URL.
+/// [`url::split`], its error one that names the URL.
 pub(crate) fn split<'a>(url: &'a str, scheme: &str, port: u16) -> io::Result<(String, u16, &'a str)> {
     let what = |bad| match bad {
-        http1::Bad::Scheme => format!("only {scheme}://"),
-        http1::Bad::Port => "port".into(),
-        http1::Bad::Host => "host".into(),
+        Bad::Scheme => format!("only {scheme}://"),
+        Bad::Port => "port".into(),
+        Bad::Host => "host".into(),
     };
-    http1::split(url, scheme, port)
+    url::split(url, scheme, port)
         .map_err(|b| io::Error::new(io::ErrorKind::InvalidInput, format!("{url}: {}", what(b))))
 }
 
