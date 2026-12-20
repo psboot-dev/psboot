@@ -1,7 +1,7 @@
 //! How an entry looks in the menu: .VolumeIcon.{png,svg,icns} on its file system, as macOS and rEFInd have it; else the
 //! theme's icon for one of its ids; else its os-release LOGO from the entry's hicolor icon theme or pixmaps; else none,
 //! and the menu draws a letter in its ANSI_COLOR.
-use crate::{MNT, rooted, uki::osrel};
+use crate::{rooted, uki::osrel};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -28,16 +28,16 @@ impl Look {
 
 const MAX: u64 = 2 << 20;
 
-/// `tree` is the entry's tree (/mnt, or where a layout puts it); `uki` the os-release of its unified kernel image, when
-/// it has one.
-pub fn look(tree: &Path, uki: Option<&str>) -> Look {
+/// `volume` is the top of the entry's file system, `tree` the entry's tree (/mnt, or where a layout puts it); `uki`
+/// the os-release of its unified kernel image, when it has one.
+pub fn look(volume: &Path, tree: &Path, uki: Option<&str>) -> Look {
     let rel = ["etc/os-release", "usr/lib/os-release"].iter().find_map(|f| read(tree, f));
     let rel = rel.map(|b| String::from_utf8_lossy(&b).into_owned()).or(uki.map(String::from));
     let rel = rel.unwrap_or_else(|| {
         crate::debug!("{}: no os-release", tree.display());
         String::new()
     });
-    let own = [".VolumeIcon.png", ".VolumeIcon.svg", ".VolumeIcon.icns"].iter().find_map(|f| read(Path::new(MNT), f));
+    let own = [".VolumeIcon.png", ".VolumeIcon.svg", ".VolumeIcon.icns"].iter().find_map(|f| read(volume, f));
     let key = |k| osrel(&rel, k).unwrap_or_default();
     let id = key("ID");
     let ids = [(!key("VARIANT_ID").is_empty()).then(|| format!("{id}-{}", key("VARIANT_ID")))]

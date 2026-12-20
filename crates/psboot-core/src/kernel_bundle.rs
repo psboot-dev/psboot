@@ -12,6 +12,14 @@ pub fn configs(tree: &Path, release: Option<&str>) -> Vec<PathBuf> {
     }
 }
 
+/// The configurations of kernel `release` booted with `tree`: [`configs`], then `config-<release>` beside its kernel
+/// file `kernel`, as Debian and Ubuntu have it.
+pub fn kernel_configs(tree: &Path, release: &str, kernel: &Path) -> Vec<PathBuf> {
+    let mut v = configs(tree, Some(release));
+    v.push(kernel.with_file_name(format!("config-{release}")));
+    v
+}
+
 /// Whether one of `configs` sets one of `symbols` (`CONFIG_<name>`), built in or as a module: the kernel is one the
 /// machine runs. None when none can be read.
 pub fn native(configs: &[PathBuf], symbols: &[String]) -> Option<bool> {
@@ -40,6 +48,12 @@ mod tests {
         assert_eq!(native(&configs(&t, None), &asahi), Some(true));
         assert_eq!(native(&configs(&t, Some("gone")), &asahi), None);
         assert_eq!(native(&configs(&t, None), &["CONFIG_ARCH_APPLE_X".into()]), Some(false));
+        // Debian's: beside the kernel in /boot, which may be on a file system of its own.
+        fs::create_dir_all(t.join("boot")).unwrap();
+        fs::write(t.join("boot/config-6.12.1"), "CONFIG_DRM_ASAHI=y\n").unwrap();
+        let debian = kernel_configs(&t, "6.12.1", &t.join("boot/vmlinuz-6.12.1"));
+        assert_eq!(debian, [m.join("6.12.1/config"), t.join("boot/config-6.12.1")]);
+        assert_eq!(native(&debian, &asahi), Some(true));
         fs::remove_dir_all(&t).unwrap();
     }
 }
