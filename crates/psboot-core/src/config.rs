@@ -41,10 +41,7 @@ const FILE_MAX: u64 = 64 << 10;
 /// Where its file system is mounted to write the file.
 const AT: &CStr = c"/run/psboot-config";
 
-/// A command line word's key, and its value when it has one.
-pub fn key_value(w: &str) -> (&str, Option<&str>) {
-    w.split_once('=').map_or((w, None), |(k, v)| (k, Some(v)))
-}
+pub use psboot_rt::key_value;
 
 /// A command line word's key.
 pub fn key(w: &str) -> &str {
