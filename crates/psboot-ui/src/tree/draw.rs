@@ -1,14 +1,15 @@
 //! A laid-out tree drawn on psboot's canvas: rectangles in theme pixels times the scale, pictures scaled with
 //! psboot's filters, text in psboot's fonts at its size times the scale.
-use super::layout::{Laid, Rect};
+use super::layout::Rect;
 use super::metrics::{Align, TextStyle, shown, wrap};
 use super::node::Node;
 use super::paint;
 use super::pf2::{self, Face, Faces};
+use super::shape::{self, Painter, Ticks};
 use super::sprites::Kept;
 use super::value::CELL_H;
 use super::value::{
-    Axis, Bitmap, Dialect, Kind, NativeFont, Rgba, Scale, Sheet, bitmap_of, color_of, font_of, int, native_font,
+    Axis, Bitmap, Dialect, Kind, NativeFont, Rgba, Scale, Sheet, bitmap_of, color_of, font_of, native_font,
 };
 use super::value::{native_size, number, pick};
 use crate::gfx::{self, Area, Canvas, Fonts};
@@ -521,43 +522,7 @@ impl Draw<'_> {
     /// The tree from `n` (at `path` below the screen) in pre-order: each node that is shown, by its kind, inside
     /// its ancestors' areas. Subtrees at `skip` are left out, and so is the screen's background with `bare`.
     pub fn tree(&mut self, n: &Node, path: &mut Vec<usize>, skip: &[Vec<usize>], bare: bool) {
-        if !n.laid.visible || skip.iter().any(|p| p == path) {
-            return;
-        }
-        let fade = self.opacity(n);
-        if fade.is_some_and(|k| k <= 0.0) {
-            return;
-        }
-        // A see-through subtree is drawn over what is under it, then mixed with that.
-        let under = match fade {
-            Some(k) if self.p.images.fading < FADES_MAX => {
-                let a = self.area(n).area(self.p.c.w, self.p.c.h);
-                let mut buf = self.p.images.pool.pop().unwrap_or_default();
-                buf.clear();
-                for y in a.y..a.y + a.h {
-                    buf.extend_from_slice(&self.p.c.px[y * self.p.c.w + a.x..][..a.w]);
-                }
-                self.p.images.fading += 1;
-                Some((k, a, buf))
-            }
-            _ => None,
-        };
-        if !(bare && n.laid.kind == Some(Kind::Screen)) {
-            self.node(n);
-            self.own(n, path);
-        }
-        for (i, c) in n.children.iter().enumerate() {
-            path.push(i);
-            self.tree(c, path, skip, bare);
-            path.pop();
-        }
-        if let Some((k, a, buf)) = under {
-            paint::fade(self.p.c, a, &buf, k);
-            self.p.images.fading -= 1;
-            if self.p.images.pool.len() < FADES_MAX {
-                self.p.images.pool.push(buf);
-            }
-        }
+        shape::walk(self, n, path, skip, bare);
     }
 
     /// A native node's `opacity` below 1.
@@ -681,45 +646,6 @@ impl Draw<'_> {
             }
             Some(Kind::CircularProgress) => self.circle(n, outer, clip),
             Some(Kind::Edit | Kind::Password | Kind::Term) | None => {}
-        }
-    }
-
-    fn panel(&mut self, n: &Node, l: &Laid, clip: Px) {
-        let s = self.p.s;
-        let (border, frame) = (px(l.border_rect(), s), px(l.frame_rect(), s));
-        let color = match self.sheet.dialect {
-            Dialect::Burg => color_of(&self.sheet, n, "border_color"),
-            Dialect::Native => self.rgba(n, "border_color").map(|c| u32::from(255 - c.a) << 24 | c.rgb),
-        };
-        if let Some(c) = color
-            && border != frame
-        {
-            let (b, f) = (border, frame);
-            self.p.fill(Px { y1: f.y0, ..b }, clip, c);
-            self.p.fill(Px { y0: f.y1, ..b }, clip, c);
-            self.p.fill(Px { x1: f.x0, y0: f.y0, y1: f.y1, ..b }, clip, c);
-            self.p.fill(Px { x0: f.x1, y0: f.y0, y1: f.y1, ..b }, clip, c);
-        }
-        let (fr, d) = (l.frame_rect(), l.frame);
-        let r = |x: i32, y: i32, w: i32, h: i32| px(Rect { x, y, w: w.max(0), h: h.max(0) }, s);
-        let (x0, y0, xr, yb) = (fr.x, fr.y, fr.right().saturating_sub(d.r), fr.bottom().saturating_sub(d.b));
-        let (xl, yt) = (fr.x.saturating_add(d.l), fr.y.saturating_add(d.t));
-        let (mw, mh) = (xr.saturating_sub(xl), yb.saturating_sub(yt));
-        let pieces = [
-            ("background", r(xl, yt, mw, mh)),
-            ("top_left", r(x0, y0, d.l, d.t)),
-            ("top", r(xl, y0, mw, d.t)),
-            ("top_right", r(xr, y0, d.r, d.t)),
-            ("left", r(x0, yt, d.l, mh)),
-            ("right", r(xr, yt, d.r, mh)),
-            ("bottom_left", r(x0, yb, d.l, d.b)),
-            ("bottom", r(xl, yb, mw, d.b)),
-            ("bottom_right", r(xr, yb, d.r, d.b)),
-        ];
-        for (key, to) in pieces {
-            if let Some(b) = bitmap_of(&self.sheet, n, key, None, self.themes_root) {
-                self.p.bitmap(&b, to, clip);
-            }
         }
     }
 
@@ -927,16 +853,71 @@ impl Draw<'_> {
             self.p.bitmap(b, Px::new(cx - bs.0 / 2, cy - bs.1 / 2, bs.0, bs.1), clip);
         }
         let Some(tick) = tick else { return };
-        let count = sheet.get(n, "num_ticks").map_or(24, int).clamp(1, 100);
-        let start = sheet.get(n, "start_angle").map_or(0, int).clamp(-3600, 3600) as f64;
-        let dir = if sheet.get(n, "clockwise").is_some() { -1.0 } else { 1.0 };
         let r = ((outer.w() - ts.0) / 2).min((outer.h() - ts.1) / 2).max(0) as f64;
-        let shown = (f64::from(n.run.part.unwrap_or(self.done).clamp(0.0, 1.0)) * count as f64).floor() as i64;
-        for i in 0..shown {
-            let a = (start + dir * i as f64 * 360.0 / count as f64).to_radians();
-            let (x, y) = (cx as f64 + r * a.cos(), cy as f64 - r * a.sin());
+        let ticks = Ticks::of(&sheet, n, n.run.part.unwrap_or(self.done));
+        for (x, y) in ticks.spots(cx as f64, cy as f64, r) {
             let at = Px::new(x.round() as i64 - ts.0 / 2, y.round() as i64 - ts.1 / 2, ts.0, ts.1);
             self.p.bitmap(&tick, at, clip);
+        }
+    }
+}
+
+impl Painter for Draw<'_> {
+    type Clip = Px;
+    /// A see-through subtree's opacity, the part of the canvas under it, and that part as it was.
+    type Under = Option<(f32, Area, Vec<u32>)>;
+
+    fn open(&mut self, n: &Node, path: &[usize], own: bool) -> Option<Self::Under> {
+        let fade = self.opacity(n);
+        if fade.is_some_and(|k| k <= 0.0) {
+            return None;
+        }
+        // A see-through subtree is drawn over what is under it, then mixed with that.
+        let under = match fade {
+            Some(k) if self.p.images.fading < FADES_MAX => {
+                let a = self.area(n).area(self.p.c.w, self.p.c.h);
+                let mut buf = self.p.images.pool.pop().unwrap_or_default();
+                buf.clear();
+                for y in a.y..a.y + a.h {
+                    buf.extend_from_slice(&self.p.c.px[y * self.p.c.w + a.x..][..a.w]);
+                }
+                self.p.images.fading += 1;
+                Some((k, a, buf))
+            }
+            _ => None,
+        };
+        if own {
+            self.node(n);
+            self.own(n, path);
+        }
+        Some(under)
+    }
+
+    fn close(&mut self, under: Self::Under) {
+        if let Some((k, a, buf)) = under {
+            paint::fade(self.p.c, a, &buf, k);
+            self.p.images.fading -= 1;
+            if self.p.images.pool.len() < FADES_MAX {
+                self.p.images.pool.push(buf);
+            }
+        }
+    }
+
+    fn border(&mut self, n: &Node, strips: [Rect; 4], clip: Px) {
+        let color = match self.sheet.dialect {
+            Dialect::Burg => color_of(&self.sheet, n, "border_color"),
+            Dialect::Native => self.rgba(n, "border_color").map(|c| u32::from(255 - c.a) << 24 | c.rgb),
+        };
+        if let Some(c) = color {
+            for s in strips {
+                self.p.fill(px(s, self.p.s), clip, c);
+            }
+        }
+    }
+
+    fn piece(&mut self, n: &Node, key: &str, to: Rect, clip: Px) {
+        if let Some(b) = bitmap_of(&self.sheet, n, key, None, self.themes_root) {
+            self.p.bitmap(&b, px(to, self.p.s), clip);
         }
     }
 }
