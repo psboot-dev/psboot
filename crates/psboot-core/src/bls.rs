@@ -45,8 +45,7 @@ pub fn loader_path(root: &Path, file: &Path) -> Option<String> {
 
 /// The top of the boot partition on `root`: the root itself when it is one, else its /boot.
 pub fn top(root: &Path) -> PathBuf {
-    let dir = crate::config::dir(root);
-    root.join(dir.strip_suffix(crate::config::DIR).unwrap_or_default())
+    root.join(crate::fslayout::boot_top(root))
 }
 
 /// Type 1 ([`parse_with`]), `uki-url :<name>` beside this boot's LoaderDeviceURL.

@@ -37,7 +37,7 @@ pub fn wrap(
     tmp: &Path,
 ) -> io::Result<Option<Boot>> {
     // Where a root keeps ubootefi.var, init and maybe its own uboot-shim.
-    let rel = psboot_core::config::dir(root);
+    let rel = dir_below(root);
     let dir = root.join(&rel);
     let Some(via) = via(&dir) else { return Ok(None) };
     let (cmdline, more) = with_saver(root, dev, &rel, initrd, cmdline);
@@ -49,6 +49,17 @@ pub fn wrap(
         }
     };
     Ok(Some(boot))
+}
+
+/// Below a root's boot partition: what a booted system leaves for psboot (ubootefi.var).
+const DIR: &str = "psboot";
+
+/// [`DIR`] below the file system on `root`, relative to it: at its boot partition's top.
+fn dir_below(root: &Path) -> String {
+    match psboot_core::fslayout::boot_top(root) {
+        "" => DIR.into(),
+        top => format!("{top}/{DIR}"),
+    }
 }
 
 /// How the entry gets UEFI.
@@ -244,7 +255,7 @@ pub fn restore_from(dev: &Path) {
     if psboot_core::disk::peek_at(dev, at(), false).is_err() {
         return;
     }
-    let file = Path::new(&psboot_core::config::dir(Path::new(at()))).join("ubootefi.var");
+    let file = Path::new(&dir_below(Path::new(at()))).join("ubootefi.var");
     let back = restore(&Path::new(at()).join(&file), &[]);
     psboot_core::disk::umount(AT);
     let once: Vec<_> = one_shots().into_iter().filter(|n| back.contains(n)).collect();

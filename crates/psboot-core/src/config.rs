@@ -9,18 +9,6 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
-/// Below a root's /boot: what a booted system leaves for psboot (ubootefi.var).
-pub const DIR: &str = "psboot";
-
-/// [`DIR`] below the file system on `root`: in its boot directory. That is the file system itself on any
-/// partition mounted as /boot (an ESP, an XBOOTLDR, a distribution's own): one with no boot directory of its
-/// own (a `boot -> .` link is none), or with EFI or loader at the top.
-pub fn dir(root: &Path) -> String {
-    let boot = fs::symlink_metadata(root.join("boot")).is_ok_and(|m| m.is_dir());
-    let part = !boot || ["EFI", "loader"].iter().any(|d| root.join(d).is_dir());
-    if part { DIR.into() } else { format!("boot/{DIR}") }
-}
-
 struct Config {
     /// The file system's device, and the file on it.
     dev: PathBuf,
@@ -256,23 +244,6 @@ mod tests {
         assert_eq!(crate::option_in("psboot.menu=3 menu=4 psboot.menu", "menu").as_deref(), Some("3"));
         assert_eq!(crate::option_in("psboot.menu=3 psboot.menu=", "menu").as_deref(), Some(""));
         assert_eq!(crate::option_in("psboot.menus=3 psboot.shell", "shell"), None);
-    }
-
-    #[test]
-    fn in_the_boot_directory() {
-        let d = std::env::temp_dir().join(format!("psboot-dir-{}", std::process::id()));
-        fs::create_dir_all(d.join("boot")).unwrap();
-        assert_eq!(dir(&d), "boot/psboot");
-        // An ESP that has entries, and a psboot directory from before.
-        fs::create_dir_all(d.join("loader/entries")).unwrap();
-        assert_eq!(dir(&d), "psboot");
-        fs::remove_dir_all(&d).unwrap();
-        // A /boot partition of its own, with the link some distributions put there.
-        fs::create_dir_all(&d).unwrap();
-        assert_eq!(dir(&d), "psboot");
-        std::os::unix::fs::symlink(".", d.join("boot")).unwrap();
-        assert_eq!(dir(&d), "psboot");
-        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
