@@ -4,6 +4,8 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::chid::{self, Machine};
+// psboot-install and psbootctl read the version section by these names.
+pub use crate::home::{VERSION, newer, version};
 use psboot_formats::pe::Headers;
 
 struct Section {
@@ -20,11 +22,6 @@ const SECTIONS_MAX: usize = 96;
 const TEXT_MAX: u64 = 1 << 20;
 /// The largest .dtb read.
 pub const DTB_MAX: u64 = 8 << 20;
-
-#[cfg(test)]
-fn u16_at(b: &[u8], i: usize) -> u16 {
-    u16::from_le_bytes([b[i], b[i + 1]])
-}
 
 fn u32_at(b: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(b[i..i + 4].try_into().unwrap())
@@ -296,62 +293,9 @@ pub fn split_at(f: &mut (impl Read + Seek), dir: &Path, n: u32) -> io::Result<(P
     Ok((kernel, initrd))
 }
 
-/// The section with a psboot.efi's version, text such as `0.1.1+202612080057g1ce357a` ([`version`]):
-/// `psbootctl update` puts in only a newer one ([`newer`]). Without it, the version is psboot-stub's.
-pub const VERSION: &str = ".psbver";
-
-/// A psboot's version: `release`, the last release's (the crate's); for a build between releases, `build` after the
-/// release and a `+`, which sorts it after that release and before the next one.
-pub fn version(release: &str, build: &str) -> String {
-    if build.is_empty() {
-        return release.into();
-    }
-    format!("{release}+{build}")
-}
-
-/// Whether psboot version `a` is newer than `b` in UAPI version order. Some builds before 0.1.1 had `nightly.` after
-/// the `+`, which says nothing about their order. Builds just before 0.1.1 were `0.1.1~<build>`, which sorts before
-/// 0.1.1.
-pub fn newer(a: &str, b: &str) -> bool {
-    let plain = |v: &str| v.replacen("+nightly.", "+", 1);
-    psboot_formats::bls::vercmp(&plain(a), &plain(b)).is_gt()
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use psboot_formats::pe::{CTL, build};
-
-    #[test]
-    fn versions() {
-        assert_eq!(version("0.1.0", ""), "0.1.0");
-        assert_eq!(version("0.1.1", "202612160500gabcdef0"), "0.1.1+202612160500gabcdef0");
-        assert_eq!(version("0.1.9", "x"), "0.1.9+x");
-        assert_eq!(version("1", "x"), "1+x");
-        // Oldest first: each is newer than all before it.
-        let order = [
-            "",
-            "0.1.0",
-            "0.1.0+20261215000000-gfff",
-            "0.1.0+nightly.20261216000000-gabc",
-            "0.1.0+20261216100000-gabc",
-            "0.1.1~20261217000000g123",
-            "0.1.1~20261218000000g0",
-            "0.1.1",
-            "0.1.1+202612160500gabcdef0",
-            "0.1.1+202612190000g0000000",
-            "0.1.2",
-        ];
-        for (i, a) in order.iter().enumerate() {
-            for (j, b) in order.iter().enumerate() {
-                assert_eq!(newer(a, b), i > j, "{a} {b}");
-            }
-        }
-        assert!(newer("0.1.0+nightly.20261209000000-gabc", "0.1.0+nightly.20261208235959-gfff"));
-        assert!(newer("0.1.0+20261209000000-gabc", "0.1.0+nightly.20261208235959-gfff"));
-        assert!(!newer("0.1.0+nightly.20261208000000-gabc", "0.1.0+20261208000000-gabc"));
-        assert!(newer("0.10.0", "0.9.3"));
-    }
 
     /// A PE with the sections of a UKI, as ukify lays them out.
     pub fn fake(dir: &Path, parts: &[(&str, &[u8])]) -> PathBuf {
@@ -384,61 +328,6 @@ pub(crate) mod tests {
         p
     }
 
-    /// A PE32+ with one section and headers with room for three more.
-    fn test_stub() -> Vec<u8> {
-        let mut stub = vec![0u8; 0x400];
-        stub[..2].copy_from_slice(b"MZ");
-        stub[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
-        stub[0x40..0x44].copy_from_slice(b"PE\0\0");
-        stub[0x46] = 1;
-        stub[0x54] = 0xf0;
-        stub[0x58..0x5a].copy_from_slice(&[0x0b, 2]);
-        for (o, v) in [(32, 0x1000u32), (36, 0x200), (56, 0x2000), (60, 0x200)] {
-            stub[0x58 + o..0x5c + o].copy_from_slice(&v.to_le_bytes());
-        }
-        let s = 0x58 + 0xf0;
-        stub[s..s + 5].copy_from_slice(b".text");
-        for (o, v) in [(8, 0x10u32), (12, 0x1000), (16, 0x200), (20, 0x400)] {
-            stub[s + o..s + o + 4].copy_from_slice(&v.to_le_bytes());
-        }
-        stub.resize(0x600, 0xcc);
-        stub
-    }
-
-    #[test]
-    fn build_on_a_stub() {
-        let stub = test_stub();
-        let parts: [(&str, &[u8]); 3] = [(".cmdline", b"quiet\0"), (".initrd", b"CPIO"), (".linux", b"KERNEL")];
-        let uki = build(&stub, &parts).unwrap();
-        assert_eq!((&uki[0x400..0x600], u16_at(&uki, 0x46)), (&stub[0x400..0x600], 4));
-        assert_eq!(u32_at(&uki, 0x58 + 56), 0x5000);
-        let dir = std::env::temp_dir().join(format!("psboot-uki-build-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("u.efi"), &uki).unwrap();
-        assert_eq!(info(&dir.join("u.efi")).unwrap().cmdline, "quiet");
-        let (k, r) = split(&dir.join("u.efi"), &dir.join("out")).unwrap();
-        assert_eq!((fs::read(k).unwrap(), fs::read(r).unwrap()), (b"KERNEL".to_vec(), b"CPIO".to_vec()));
-        assert!(build(&uki, &parts).is_err(), "no room for three more");
-        // Cut short: in its headers, where the new sections' entries go, and in its own section.
-        assert!(build(&stub[..0x1c0], &parts).is_err() && build(&stub[..0x5ff], &parts).is_err());
-        let mut odd = stub.clone();
-        odd[0x58 + 36..0x58 + 40].fill(0);
-        assert!(build(&odd, &parts).is_err(), "no file alignment");
-        odd = stub.clone();
-        odd[0x54] = 0x40;
-        assert!(build(&odd, &parts).is_err(), "an optional header without a security directory");
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn uboot_shim_finds_its_end() {
-        let gz: &[u8] = b"\x1f\x8b";
-        for parts in [[(".initrd", &b"CPIO"[..]), (".linux", b"KERNEL")], [(CTL, gz), (".linux", b"KERNEL")]] {
-            let uki = build(&test_stub(), &parts).unwrap();
-            assert_eq!(psboot_formats::pe::end(&uki), Some(uki.len()));
-        }
-    }
-
     #[test]
     fn a_section_table_past_the_most_is_refused() {
         let dir = std::env::temp_dir().join(format!("psboot-uki-sections-{}", std::process::id()));
@@ -446,37 +335,6 @@ pub(crate) mod tests {
         let count = |n| sections(&mut File::open(fake(&dir, &vec![(".x", &b"x"[..]); n])).unwrap()).map(|s| s.len());
         assert_eq!(count(SECTIONS_MAX).unwrap(), SECTIONS_MAX);
         assert!(count(SECTIONS_MAX + 1).is_err());
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_shell_script_with_psbootctl() {
-        use flate2::{Compression, write::GzEncoder};
-        let mut gz = GzEncoder::new(vec![], Compression::best());
-        gz.write_all(b"#!/bin/sh\necho \"$PSBOOT_EFI:$*\"\n").unwrap();
-        let gz = gz.finish().unwrap();
-        let parts: [(&str, &[u8]); 3] = [(".initrd", b"CPIO"), (CTL, &gz), (".linux", b"KERNEL")];
-        let uki = build(&test_stub(), &parts).unwrap();
-        const SH: &[u8] = b"MZqFpD='\n";
-        assert!(uki.starts_with(SH) && uki[0x40] == b'\'');
-        assert!(!uki[SH.len()..0x40].iter().any(|&b| b == b'\'' || b == b'\n'));
-        // U-Boot reads the section table from its copy of 0x40 + 264 + optional header + table bytes.
-        assert!(u32_at(&uki, 0x3c) as usize + 24 <= 0x40 + 264);
-        let dir = std::env::temp_dir().join(format!("psboot-uki-ctl-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let efi = dir.join("u.efi");
-        fs::write(&efi, &uki).unwrap();
-        let (k, r) = split(&efi, &dir.join("out")).unwrap();
-        assert_eq!((fs::read(k).unwrap(), fs::read(r).unwrap()), (b"KERNEL".to_vec(), b"CPIO".to_vec()));
-        assert_eq!(section(&mut File::open(&efi).unwrap(), 0, CTL, 1 << 20).unwrap(), Some(gz));
-        let o = std::process::Command::new("sh")
-            .arg(&efi)
-            .args(["a", "b c"])
-            .env("PSBOOTCTL_DIR", dir.join("bin"))
-            .output();
-        let o = o.unwrap();
-        assert_eq!(String::from_utf8_lossy(&o.stdout), format!("{}:a b c\n", efi.display()), "{o:?}");
-        assert!(dir.join("bin/psbootctl").is_file());
         fs::remove_dir_all(dir).unwrap();
     }
 

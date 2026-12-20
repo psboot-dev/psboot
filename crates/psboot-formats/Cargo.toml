@@ -11,3 +11,6 @@ publish.workspace = true
 default = ["std"]
 # std::io's errors for the readers and writers, and what takes a Path (an entry's file, the boot order).
 std = []
+
+[dev-dependencies]
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }

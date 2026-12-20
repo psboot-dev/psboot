@@ -254,4 +254,95 @@ mod tests {
         let e = build(&[], &[(".cmdline", b"x"), (".cmdline2", b"y")]).unwrap_err();
         assert!(e.to_string().contains(".cmdline2"), "{e}");
     }
+
+    /// A PE32+ with one section and headers with room for three more.
+    fn test_stub() -> Vec<u8> {
+        let mut stub = vec![0u8; 0x400];
+        stub[..2].copy_from_slice(b"MZ");
+        stub[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        stub[0x40..0x44].copy_from_slice(b"PE\0\0");
+        stub[0x46] = 1;
+        stub[0x54] = 0xf0;
+        stub[0x58..0x5a].copy_from_slice(&[0x0b, 2]);
+        for (o, v) in [(32, 0x1000u32), (36, 0x200), (56, 0x2000), (60, 0x200)] {
+            stub[0x58 + o..0x5c + o].copy_from_slice(&v.to_le_bytes());
+        }
+        let s = 0x58 + 0xf0;
+        stub[s..s + 5].copy_from_slice(b".text");
+        for (o, v) in [(8, 0x10u32), (12, 0x1000), (16, 0x200), (20, 0x400)] {
+            stub[s + o..s + o + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        stub.resize(0x600, 0xcc);
+        stub
+    }
+
+    /// Section `name`'s bytes, as its header in the table says.
+    fn section<'a>(pe: &'a [u8], name: &str) -> &'a [u8] {
+        let h = Headers::read(pe).unwrap();
+        let s = (0..h.sections)
+            .map(|i| h.section(i))
+            .find(|&s| pe[s..s + 8].split(|&b| b == 0).next() == Some(name.as_bytes()));
+        let s = s.unwrap_or_else(|| panic!("no {name}"));
+        let (len, at) = (u32_at(pe, s + 8) as usize, u32_at(pe, s + 20) as usize);
+        &pe[at..at + len]
+    }
+
+    #[test]
+    fn build_on_a_stub() {
+        let stub = test_stub();
+        let parts: [(&str, &[u8]); 3] = [(".cmdline", b"quiet\0"), (".initrd", b"CPIO"), (".linux", b"KERNEL")];
+        let uki = build(&stub, &parts).unwrap();
+        assert_eq!((&uki[0x400..0x600], u16_at(&uki, 0x46)), (&stub[0x400..0x600], 4));
+        assert_eq!(u32_at(&uki, 0x58 + 56), 0x5000);
+        for (name, data) in parts {
+            assert_eq!(section(&uki, name), data);
+        }
+        assert!(build(&uki, &parts).is_err(), "no room for three more");
+        // Cut short: in its headers, where the new sections' entries go, and in its own section.
+        assert!(build(&stub[..0x1c0], &parts).is_err() && build(&stub[..0x5ff], &parts).is_err());
+        let mut odd = stub.clone();
+        odd[0x58 + 36..0x58 + 40].fill(0);
+        assert!(build(&odd, &parts).is_err(), "no file alignment");
+        odd = stub.clone();
+        odd[0x54] = 0x40;
+        assert!(build(&odd, &parts).is_err(), "an optional header without a security directory");
+    }
+
+    #[test]
+    fn uboot_shim_finds_its_end() {
+        let gz: &[u8] = b"\x1f\x8b";
+        for parts in [[(".initrd", &b"CPIO"[..]), (".linux", b"KERNEL")], [(CTL, gz), (".linux", b"KERNEL")]] {
+            let uki = build(&test_stub(), &parts).unwrap();
+            assert_eq!(end(&uki), Some(uki.len()));
+        }
+    }
+
+    #[test]
+    fn a_shell_script_with_psbootctl() {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::Write;
+        use std::{fs, process};
+        let mut gz = GzEncoder::new(vec![], Compression::best());
+        gz.write_all(b"#!/bin/sh\necho \"$PSBOOT_EFI:$*\"\n").unwrap();
+        let gz = gz.finish().unwrap();
+        let parts: [(&str, &[u8]); 3] = [(".initrd", b"CPIO"), (CTL, &gz), (".linux", b"KERNEL")];
+        let uki = build(&test_stub(), &parts).unwrap();
+        const SH: &[u8] = b"MZqFpD='\n";
+        assert!(uki.starts_with(SH) && uki[0x40] == b'\'');
+        assert!(!uki[SH.len()..0x40].iter().any(|&b| b == b'\'' || b == b'\n'));
+        // U-Boot reads the section table from its copy of 0x40 + 264 + optional header + table bytes.
+        assert!(u32_at(&uki, 0x3c) as usize + 24 <= 0x40 + 264);
+        for (name, data) in parts {
+            assert_eq!(section(&uki, name), data);
+        }
+        let dir = std::env::temp_dir().join(format!("psboot-pe-ctl-{}", process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let efi = dir.join("u.efi");
+        fs::write(&efi, &uki).unwrap();
+        let o = process::Command::new("sh").arg(&efi).args(["a", "b c"]).env("PSBOOTCTL_DIR", dir.join("bin")).output();
+        let o = o.unwrap();
+        assert_eq!(String::from_utf8_lossy(&o.stdout), format!("{}:a b c\n", efi.display()), "{o:?}");
+        assert!(dir.join("bin/psbootctl").is_file());
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
