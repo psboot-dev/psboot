@@ -387,6 +387,42 @@ pub fn unpack<O: Out>(
     Ok(later)
 }
 
+/// One layer from `r` to `keep` alone, nothing written: the files it wants that no upper layer whited out, then the
+/// layer's own whiteouts added to `gone`. A path an upper layer has is the keep's to leave out: it sees each layer's
+/// files before the next one down.
+pub fn keep_only(r: &mut dyn Read, gone: &mut Gone, keep: &mut dyn Keep) -> Result<(), String> {
+    let mut own = Gone::default();
+    let mut entries = Entries::default();
+    let mut buf = vec![0u8; 64 << 10];
+    let mut seen = Seen::default();
+    while let Some(e) = entries.next(r)? {
+        seen.more(e.weight(), keep)?;
+        let (dir, base) = e.path.rsplit_once('/').unwrap_or(("", &e.path));
+        if base == ".wh..wh..opq" {
+            own.opaque.insert(dir.to_string());
+        } else if let Some(b) = base.strip_prefix(".wh.") {
+            own.paths.insert(if dir.is_empty() { b.to_string() } else { format!("{dir}/{b}") });
+        }
+        let mut kept = None;
+        if e.file() && !base.starts_with(".wh.") && !gone.hides(&e.path) && keep.wants(&e.path) {
+            keep.fits(e.size)?;
+            kept = Some(Vec::new());
+        }
+        data(r, e.size, &mut buf, &mut |b| {
+            if let Some(k) = &mut kept {
+                k.extend_from_slice(b);
+            }
+            seen.more(b.len() as u64, keep)
+        })?;
+        if let Some(k) = kept {
+            keep.got(&e.path, k);
+        }
+    }
+    gone.paths.extend(own.paths);
+    gone.opaque.extend(own.opaque);
+    Ok(())
+}
+
 /// The files of `later` from the layer `r` again: into the image under their links' paths, and to `keep`.
 pub fn links<O: Out>(r: &mut dyn Read, w: &mut Writer<O>, later: &Later, keep: &mut dyn Keep) -> Result<(), String> {
     let mut entries = Entries::default();
@@ -792,6 +828,20 @@ mod tests {
         assert_eq!(std::fs::metadata(x.join("d")).unwrap().permissions().mode() & 0o777, 0o700);
         assert_eq!(std::fs::read(x.join("t")).unwrap(), b"22222");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Files kept without an image: what an upper layer whited out (one by one, or its directory opaque) is not.
+    #[test]
+    fn kept_without_an_image() {
+        let top = [tar_of("a/.wh.vmlinuz", 0, 0), tar_of("b/.wh..wh..opq", 0, 0), tar_of("c/vmlinuz", 2, b't')];
+        let low = [tar_of("a/vmlinuz", 1, b'a'), tar_of("b/vmlinuz", 1, b'b'), tar_of("d/vmlinuz", 1, b'd')];
+        let (mut gone, mut kept) = (Gone::default(), Kept::default());
+        for layer in [top.concat(), low.concat()] {
+            keep_only(&mut &layer[..], &mut gone, &mut kept).unwrap();
+        }
+        assert_eq!(kept.0, ["c/vmlinuz=tt", "d/vmlinuz=d"]);
+        let big = tar_of("e/vmlinuz", 65, 0);
+        assert_eq!(keep_only(&mut &big[..], &mut gone, &mut kept), Err("too big to keep".into()));
     }
 
     fn sh(dir: &std::path::Path, script: &str) {
