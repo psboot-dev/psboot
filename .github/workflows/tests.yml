@@ -49,7 +49,7 @@ jobs:
             w=$(sed -n '/^version = /{s/^version = "\(.*\)"$/\1/p;q}' "$f")
             [ "$w" = "$v" ] || { echo "::error::$f has version $w, Cargo.toml has $v"; exit 1; }
           done
-      - name: The crates, on files, loop devices and dm
+      - name: The crates, as a user
         run: |
           sh .github/apt.sh install e2fsprogs fdisk gdisk dosfstools cryptsetup-bin lvm2 exfatprogs ntfs-3g xorriso squashfs-tools wimtools
           sh .github/rust.sh
@@ -57,7 +57,7 @@ jobs:
           for m in Cargo.toml plugins/Cargo.toml stub/Cargo.toml uefi/Cargo.toml uefi/pc/Cargo.toml winpe/Cargo.toml tests/driver/Cargo.toml; do
             cargo fmt --check --manifest-path "$m"
           done
-          cargo test --workspace --locked --features psboot/handoff,psboot/install --exclude psboot-ui -- --include-ignored
+          cargo test --workspace --locked --features psboot/handoff,psboot/install --exclude psboot-ui
           # psboot-ui's ignored tests are its fixture generator and timing loops, run by hand.
           cargo test --locked -p psboot-ui
           cargo test --locked --manifest-path plugins/Cargo.toml
@@ -69,6 +69,8 @@ jobs:
           done
           # What the qemu job's live runs build, before they run.
           cargo check -q --locked -p psboot-test --features live
+      - name: The crates' ignored tests, as root, on files, loop devices and dm
+        run: cargo test --workspace --locked --features psboot/handoff,psboot/install --exclude psboot-ui -- --ignored
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo
       - name: The oldest Rust, rust-version (EL9 and EL10 build with it)
