@@ -2,18 +2,16 @@
 //! entries listed at psboot.url= (or a DHCP boot file that is a URL), else PXELINUX's configuration by TFTP, its
 //! Linux entries made BLS entries.
 use crate::{Opts, Picked, Place, Plugin, Root, Submenu, has_modules, load_modules, log, scratch, title, ui};
-use psboot_bootcfg::syslinux;
-use psboot_core::cpio;
 use psboot_core::disk;
 use psboot_core::icon::Look;
-use psboot_net::{self as net, http, tftp};
+use psboot_net as net;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::Receiver;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const DIR: &str = scratch::NET;
 /// What an address typed in the menu brought.
@@ -190,364 +188,6 @@ impl Network {
     }
 }
 
-fn start(s: &mut State) {
-    if s.started {
-        return;
-    }
-    let (tx, rx) = channel();
-    let url = s.url.clone();
-    (s.started, s.tried, s.done) = (true, true, Some(rx));
-    RUNNING.store(true, Ordering::Relaxed);
-    thread::spawn(move || {
-        load_modules("net");
-        let got = entries(url);
-        RUNNING.store(false, Ordering::Relaxed);
-        let _ = tx.send(got);
-    });
-}
-
-/// The network up for what asks for it (a download, the installer): started now if it was not, and waited for
-/// until there is an address, [`ASKED`] at most; [`CABLE`] when nothing else started it and there is no cable.
-pub(crate) fn ready() {
-    if net::lease().is_some() || host_boots() || net::configured() {
-        return;
-    }
-    let was = {
-        let mut s = NET.0.lock().unwrap();
-        let was = s.started;
-        s.asked = true;
-        start(&mut s);
-        was
-    };
-    let at = Instant::now();
-    while net::lease().is_none() && RUNNING.load(Ordering::Relaxed) && at.elapsed() < ASKED {
-        if !was && at.elapsed() > CABLE && net::wired().is_none() {
-            return;
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-}
-
-/// A file the server names and where it goes: below `dir`, whatever the name.
-fn local<'a>(dir: &Path, f: &'a str) -> Result<(&'a str, PathBuf), String> {
-    let f = f.trim_start_matches('/');
-    let to = cpio::under(dir, f).ok_or_else(|| format!("{f}: not a path below the list"))?;
-    Ok((f, to))
-}
-
-/// Where the list at `base` has its file `f`. https vouches for a list and for what it names on https: a file
-/// it names elsewhere it must pin.
-fn file_url(base: &str, f: &str, pinned: bool) -> Result<String, String> {
-    let url = http::join(base, f);
-    if base.starts_with(HTTPS) && !url.starts_with(HTTPS) && !pinned {
-        return Err(format!("{url}: not https:// as its list is, and the list does not pin it"));
-    }
-    Ok(url)
-}
-
-/// The entry files a list names, into `dir`; the files it pins.
-fn listed(url: &str, list: &str, dir: &Path) -> Result<Pins, String> {
-    let (files, pins) = parse(list, dir)?;
-    for f in files {
-        let (f, to) = local(dir, f)?;
-        fetch(&file_url(url, f, pins.contains_key(&below(dir, &to)))?, &to)?;
-        pinned(&pins, dir, f, &to)?;
-    }
-    Ok(pins)
-}
-
-/// What `fill` fetches into `new`, which then takes the place of `dir`; nothing of a fetch that failed stays.
-fn fresh<T>(new: &Path, dir: &Path, fill: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
-    let _ = std::fs::remove_dir_all(new);
-    let got = std::fs::create_dir_all(new).map_err(|e| e.to_string()).and_then(|()| fill(new));
-    if got.is_ok() {
-        let _ = std::fs::remove_dir_all(dir);
-        std::fs::rename(new, dir).map_err(|e| e.to_string())?;
-    } else {
-        let _ = std::fs::remove_dir_all(new);
-    }
-    got
-}
-
-/// A list's entry files and pins, for files below `dir`.
-fn parse<'a>(list: &'a str, dir: &Path) -> Result<(Vec<&'a str>, Pins), String> {
-    let mut pins = Pins::new();
-    let mut files = vec![];
-    for l in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        let Some(pin) = l.strip_prefix("sha256 ") else {
-            files.push(l);
-            continue;
-        };
-        let bad = || format!("{l}: not sha256 <file> <64 hex digits>");
-        let [f, hex] = pin.split_whitespace().collect::<Vec<_>>()[..] else { return Err(bad()) };
-        let (_, to) = local(dir, f)?;
-        pins.insert(below(dir, &to), sha256_hex(hex).ok_or_else(bad)?);
-    }
-    Ok((files, pins))
-}
-
-fn below(dir: &Path, to: &Path) -> PathBuf {
-    to.strip_prefix(dir).unwrap_or(to).into()
-}
-
-fn sha256_hex(h: &str) -> Option<[u8; 32]> {
-    let mut out = [0u8; 32];
-    if h.len() != 64 || !h.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    for (o, i) in out.iter_mut().zip((0..64).step_by(2)) {
-        *o = u8::from_str_radix(&h[i..i + 2], 16).ok()?;
-    }
-    Some(out)
-}
-
-/// Whether the file `f`, fetched to `to` below `dir`, is what `pins` say if they name it; one that is not goes.
-fn pinned(pins: &Pins, dir: &Path, f: &str, to: &Path) -> Result<(), String> {
-    let Some(want) = pins.get(&below(dir, to)) else { return Ok(()) };
-    use sha2::Digest;
-    let mut h = sha2::Sha256::new();
-    let mut r = std::fs::File::open(to).map_err(|e| format!("{f}: {e}"))?;
-    let mut b = vec![0u8; 1 << 16];
-    loop {
-        match std::io::Read::read(&mut r, &mut b).map_err(|e| format!("{f}: {e}"))? {
-            0 => break,
-            n => h.update(&b[..n]),
-        }
-    }
-    if h.finalize()[..] != want[..] {
-        let _ = std::fs::remove_file(to);
-        return Err(format!("{f}: not what the list pins (sha256)"));
-    }
-    Ok(())
-}
-
-/// The file name a unified kernel image at `url` gets.
-fn uki_name(url: &str) -> String {
-    let last = url.split(['?', '#']).next().unwrap_or(url).rsplit('/').next().unwrap_or_default();
-    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
-    let name: String = last.trim_end_matches(".efi").chars().filter(|c| ok(*c)).collect();
-    format!("{}.efi", if name.trim_matches('.').is_empty() { "typed" } else { &name })
-}
-
-/// What is at a URL typed in the menu, into TYPED in place of what was there: a unified kernel image is its one
-/// entry (true), else it is a list of entries as psboot.url= names one (with its pins).
-fn typed(url: &str) -> Result<(bool, Pins), String> {
-    fresh(Path::new(scratch::NET_TYPING), Path::new(TYPED), |new| {
-        let to = new.join("EFI/Linux").join(uki_name(url));
-        fetch(url, &to)?;
-        let whole = psboot_core::uki::info(&to).is_ok();
-        let mut pins = Pins::new();
-        if !whole {
-            let neither = || format!("{url}: neither a unified kernel image nor a list of entries");
-            let list = std::fs::read(&to).ok().filter(|t| t.len() <= LIST_MAX).and_then(|t| String::from_utf8(t).ok());
-            let _ = std::fs::remove_dir_all(new);
-            pins = listed(url, &list.ok_or_else(neither)?, new)?;
-            if !crate::bls::Root(new).found() {
-                return Err(format!("{url}: no entries in its list"));
-            }
-        }
-        Ok((whole, pins))
-    })
-}
-
-/// Brings the network up and fetches the entries into DIR.
-fn entries(url: Option<String>) -> Fetched {
-    let (i, lease) = net::lease().or_else(|| net::up(ASKED)).ok_or("no network")?;
-    fresh(Path::new(FETCHING), Path::new(DIR), |dir| {
-        let Some(url) = url.or(lease.bootfile.clone().filter(|b| b.contains("://"))) else {
-            return pxe(&i, &lease, dir);
-        };
-        let pins = listed(&url, &text(&url)?, dir)?;
-        Ok((url.clone(), url, pins))
-    })
-}
-
-/// PXELINUX's configuration from the boot server, in the boot file's directory, as PXELINUX looks for it; its
-/// entries into `dir`.
-fn pxe(i: &str, l: &net::Lease, into: &Path) -> Fetched {
-    let (Some(server), Some(boot)) = (&l.next, &l.bootfile) else {
-        return Err("no psboot.url and no boot file".into());
-    };
-    let root = format!("tftp://{server}/");
-    let dir = boot.trim_start_matches('/').rsplit_once('/').map_or(String::new(), |(d, _)| format!("{d}/"));
-    let mac = net::mac(i).map_err(|e| e.to_string())?;
-    let mut found = None;
-    for n in syslinux::pxe_names(mac, l.ip.octets()) {
-        let url = format!("{root}{dir}pxelinux.cfg/{n}");
-        match tftp::text(&url) {
-            Ok(t) => {
-                found = Some((url, t));
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return Err(format!("{url}: {e}")),
-            Err(_) => {}
-        }
-    }
-    let (url, cfg) = found.ok_or_else(|| format!("{root}{dir}pxelinux.cfg/: none for this machine"))?;
-    // Relative to the boot file's directory; `/` and `::` start at the server's root.
-    let path = |p: &str| match p.strip_prefix("::").or(p.strip_prefix('/')) {
-        Some(a) => format!("/{a}"),
-        None => format!("/{dir}{p}"),
-    };
-    let mut n = 0;
-    let mut include = |f: &str| tftp::text(&format!("{root}{}", &path(f)[1..])).ok();
-    for e in syslinux::entries(&cfg, &mut include) {
-        if e.kernel.contains("://") || e.initrd.iter().any(|i| i.contains("://")) {
-            log!("network: {}: a URL, not a file on the server", e.label);
-            continue;
-        }
-        let mut options = e.append.clone();
-        if e.bootif {
-            let m: Vec<String> = mac.iter().map(|b| format!("{b:02x}")).collect();
-            options = format!("{options} BOOTIF=01-{}", m.join("-")).trim().to_string();
-        }
-        let mut conf = format!("title {}\nsort-key {PXE}{n:03}\nlinux {}\n", e.title, path(&e.kernel));
-        conf.extend(e.initrd.iter().map(|i| format!("initrd {}\n", path(i))));
-        conf.push_str(&format!("options {options}\n"));
-        let file = |id: &str| local(into, &format!("loader/entries/{id}.conf")).map(|(_, to)| to);
-        let id = pxe_id(&e.label, n, |id| file(id).is_ok_and(|f| f.exists()));
-        let to = file(&id)?;
-        std::fs::create_dir_all(to.parent().unwrap_or(into)).map_err(|e| e.to_string())?;
-        std::fs::write(&to, conf).map_err(|e| e.to_string())?;
-        n += 1;
-    }
-    if n == 0 {
-        return Err(format!("{url}: no Linux entries"));
-    }
-    Ok((url, root, Pins::new()))
-}
-
-/// The id of PXELINUX's entry `label`, the `n`th: its label with what is not a letter, a digit or `.` as `-`, and
-/// a number after it where that is `taken` by another.
-fn pxe_id(label: &str, n: usize, taken: impl Fn(&str) -> bool) -> String {
-    let named: String = label.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '-' }).collect();
-    let first = format!("{PXE}{named}");
-    let mut id = first.clone();
-    for k in n.. {
-        if !taken(&id) {
-            break;
-        }
-        id = format!("{first}-{k}");
-    }
-    id
-}
-
-/// `url` into the file `to`, in memory, the network up for it first ([`get`]): by HTTP or TFTP, else by a plugin.
-pub fn fetch(url: &str, to: &Path) -> Result<u64, String> {
-    download(url, to, u64::MAX, &[])
-}
-
-/// `url` into the file `to`, in memory, `max` bytes at most, asked with `headers`: by HTTP or TFTP, else by a
-/// plugin.
-pub fn download(url: &str, to: &Path, max: u64, headers: &[String]) -> Result<u64, String> {
-    get(url, to, max, headers).map_err(|e| format!("{url}: {e}"))
-}
-
-/// [`download`], a server's refusal an [`http::Status`] in the error.
-pub fn get(url: &str, to: &Path, max: u64, headers: &[String]) -> std::io::Result<u64> {
-    ready();
-    let max = max.min(psboot_core::room());
-    if url.starts_with(HTTP) {
-        return http::file(url, to, max, headers);
-    }
-    if url.starts_with(TFTP) {
-        return tftp::file(url, to, max);
-    }
-    if let Some(d) = to.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    #[cfg(feature = "plugins")]
-    if let Some(r) = crate::plugins::get(url, to, max, headers) {
-        return r;
-    }
-    Err(std::io::Error::other("no plugin takes it"))
-}
-
-/// A list of entries.
-fn text(url: &str) -> Result<String, String> {
-    if url.starts_with(HTTP) {
-        return http::text(url).map_err(|e| format!("{url}: {e}"));
-    }
-    if url.starts_with(TFTP) {
-        return tftp::text(url).map_err(|e| format!("{url}: {e}"));
-    }
-    let to = Path::new(scratch::NET_LIST);
-    download(url, to, LIST_MAX as u64, &[])?;
-    let t = std::fs::read(to).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(to);
-    if t.len() > LIST_MAX {
-        return Err(format!("{url}: too big"));
-    }
-    String::from_utf8(t).map_err(|_| format!("{url}: not text"))
-}
-
-/// A URL's scheme and server.
-fn origin(url: &str) -> &str {
-    let host = url.find("://").map_or(0, |i| i + 3);
-    &url[..url[host..].find('/').map_or(url.len(), |i| host + i)]
-}
-
-/// Why an entry whose files come from `base` is not to be trusted. One is when the user named its server
-/// (`named`: psboot.url=) and https vouches for that server, or when Secure Boot checks all of it: a unified
-/// kernel image (`uki`), locked down (`locked`).
-fn doubt(base: &str, named: bool, uki: bool, locked: bool) -> Option<String> {
-    let https = base.starts_with(HTTPS);
-    if (uki && locked) || (named && https) {
-        return None;
-    }
-    let from = origin(base);
-    let mut why = match https {
-        true => {
-            format!("{from} is a server this network named, not psboot.url=:\nanyone on it can have named another.")
-        }
-        false => format!("Nothing checks what comes from {from}:\nanyone on this network can have put it there."),
-    };
-    if locked {
-        why += "\nSecure Boot checks its kernel, not its initrd or arguments.";
-    }
-    Some(why)
-}
-
-/// [`doubt`] of an entry: `source` is where its root's files come from and whether the user named that (none: a
-/// disk), `url` its uki-url. A uki-url is where what boots comes from, named by an entry that is the user's own
-/// when its source is one to trust.
-fn entry_doubt(source: Option<(String, bool)>, url: Option<&str>, uki: bool, locked: bool) -> Option<String> {
-    match (source, url) {
-        (source, Some(url)) => {
-            let named = source.is_none_or(|(base, named)| doubt(&base, named, false, false).is_none());
-            doubt(url, named, true, locked)
-        }
-        (Some((base, named)), None) => doubt(&base, named, uki, locked),
-        (None, None) => None,
-    }
-}
-
-/// Whether the entry `id` in `dir` is a unified kernel image. Found by its id: the directory may have more files
-/// than when its root was made.
-fn is_uki(dir: &Path, id: &str) -> bool {
-    let r = crate::bls::Root(dir);
-    r.entries().iter().find(|(c, e)| r.entry_id(c, e) == id).is_some_and(|(_, e)| e.linux.is_empty())
-}
-
-/// Whether the network is asked for: psboot.url= (`url`), psboot.root=net, psboot itself started from the network
-/// (`fetched`), or an entry to boot (`wanted`) that is one psboot names from PXELINUX's configuration.
-fn asked_for(url: bool, root: Option<&str>, fetched: bool, wanted: &[String]) -> bool {
-    url || root == Some("net") || fetched || wanted.iter().any(|w| w.starts_with(PXE))
-}
-
-/// psboot was started from the network, as its stub says.
-fn started_from_network() -> bool {
-    ["StubDeviceURL", "LoaderDeviceURL"].iter().any(|v| psboot_core::efivar::text(v).is_some())
-}
-
-/// A host boots the entry itself (psboot.handoff=, a browser's page): the network is its own.
-fn host_boots() -> bool {
-    #[cfg(feature = "handoff")]
-    return crate::handoff::port().is_some();
-    #[cfg(not(feature = "handoff"))]
-    false
-}
-
 impl Plugin for Network {
     fn name(&self) -> &'static str {
         "net"
@@ -717,9 +357,24 @@ impl Plugin for Network {
     }
 }
 
+mod fetch;
+mod trust;
+mod up;
+pub use fetch::fetch;
+#[cfg(feature = "plugins")]
+pub use fetch::get;
+use fetch::{below, local, typed};
+use trust::{entry_doubt, file_url, is_uki, origin, pinned};
+use up::{asked_for, host_boots, start, started_from_network};
+#[cfg(any(feature = "install", feature = "live"))]
+pub(crate) use {fetch::download, up::ready};
+
 #[cfg(test)]
 mod tests {
+    use super::fetch::{fresh, parse, pxe_id, uki_name};
+    use super::trust::doubt;
     use super::*;
+    use std::sync::mpsc::channel;
 
     #[test]
     fn asked_for_only_when_asked() {
