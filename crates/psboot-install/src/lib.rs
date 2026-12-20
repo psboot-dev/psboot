@@ -17,6 +17,7 @@ pub mod method;
 pub mod mounts;
 pub mod net;
 pub mod platform;
+mod program;
 pub mod root;
 pub mod runtime;
 pub mod store;
@@ -30,8 +31,9 @@ pub use blkpg::kernel_parts;
 pub use config::{config, hook as test_hook};
 pub use kmod::{DIR as MODULES_DIR, load as load_modules};
 pub use platform::{Bundle, Drive, Names, Platform, names, set as set_platform};
-pub use psboot_images::installer::Words;
+pub use program::{Args, Program, as_root, main_with, usage_error};
 pub use psboot_core::config::replace;
+pub use psboot_images::installer::Words;
 pub use root::{PSBOOT_EFI, Root, image_psboot};
 pub use runtime::PLATFORM as METHOD_PLATFORM;
 pub use store::{on_disk as store_on_disk, pick as pick_stored};
@@ -117,8 +119,8 @@ pub fn registry_hooks() -> psboot_registry::Hooks {
 }
 
 /// The words the installer runs its own program with: `serve-log`, the progress page ([`auto`]), and udhcpc's
-/// events ([`net::dhcp_event`]). A platform's main tries them first: Some, with the result, for one of them.
-pub fn dispatch(words: &[&str]) -> Option<Res> {
+/// events ([`net::dhcp_event`]). [`main_with`] tries them first: Some, with the result, for one of them.
+pub(crate) fn dispatch(words: &[&str]) -> Option<Res> {
     match words {
         ["serve-log"] => Some(auto::serve_log()),
         [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => {
