@@ -6,14 +6,12 @@ use crate::frame::{BarPlace, Cache, Layout};
 use crate::gfx::{Area, Canvas, Fonts, Rect};
 use crate::menu::BarAt;
 use crate::osk::{self, Osk};
+use crate::render::common::{CAPS, window, wrap};
 use crate::theme::Theme;
 use crate::tree::metrics::{
     ABOVE_FOOT, CONSOLE_TOP, ENTRY_ROOM, ENTRY_STEP, ENTRY_TOP, FIELD, FIELD_GAP, NOTE_OVER_KEYS, PAGE_TOP, PILL_FONT,
     PILL_PAD, READING_WIDTH, ROW, TEXT, TITLE, foot, osk_place, shape,
 };
-
-/// What a field says while Caps Lock is on.
-pub(crate) const CAPS: &str = "Caps Lock";
 
 /// The letter of an entry without an icon, and the colour it is on: its OS's.
 pub(crate) fn letter_of(it: &Item) -> (char, u32) {
@@ -249,24 +247,6 @@ pub(crate) fn centred(
     rows.len()
 }
 
-fn wrap(f: &mut Fonts, size: f32, text: &str, max: f32) -> Vec<String> {
-    let mut rows = vec![];
-    for l in text.lines() {
-        let (mut row, mut w) = (String::new(), 0.0);
-        for c in l.replace('\t', "    ").chars().filter(|c| !c.is_control()) {
-            let a = f.width(false, size, c.encode_utf8(&mut [0; 4]));
-            if w + a > max && !row.is_empty() {
-                rows.push(std::mem::take(&mut row));
-                w = 0.0;
-            }
-            row.push(c);
-            w += a;
-        }
-        rows.push(row);
-    }
-    rows
-}
-
 /// `text` under `title` and `head`, from row `first` (past the end: its last page). Returns the first row
 /// shown and the rows a page holds.
 pub fn page(
@@ -289,38 +269,13 @@ pub fn page(
     let foot = foot(c);
     hints(c, f, cache, t, mid, foot, s, keys);
     let (size, line, top) = (TEXT * s, ROW * s, PAGE_TOP * s);
-    let rows = wrap(f, size, text, bw);
+    let rows = wrap(f, false, size, text, bw);
     let per = (((foot - ABOVE_FOOT * s - top) / line) as usize).max(1);
     let first = first.min(rows.len().saturating_sub(per));
     for (i, r) in rows.iter().skip(first).take(per).enumerate() {
         f.text(c, false, size, mid - bw / 2.0, top + line * i as f32, t.text, r);
     }
     (first, per)
-}
-
-/// As much of `s` as fits in `max` around char `at`, with … where it is cut; and `at` in it.
-fn window(f: &mut Fonts, size: f32, s: &str, at: usize, max: f32) -> (String, usize) {
-    if f.width(true, size, s) <= max {
-        return (s.to_string(), at);
-    }
-    let cs: Vec<char> = s.chars().collect();
-    let room = max - 2.0 * f.width(true, size, "…");
-    let mut adv = |i: usize| f.width(true, size, cs[i].encode_utf8(&mut [0; 4]));
-    let (mut a, mut b, mut w) = (at, at, 0.0);
-    // Most of the room before the caret, the rest after; then whatever is left before it.
-    for (share, right) in [(0.7, false), (1.0, true), (1.0, false)] {
-        loop {
-            let i = if right { b } else { a.wrapping_sub(1) };
-            if i >= cs.len() || w + adv(i) > room * share {
-                break;
-            }
-            w += adv(i);
-            if right { b += 1 } else { a -= 1 }
-        }
-    }
-    let cut = |c: bool| if c { "…" } else { "" };
-    let shown = format!("{}{}{}", cut(a > 0), cs[a..b].iter().collect::<String>(), cut(b < cs.len()));
-    (shown, at - a + usize::from(a > 0))
 }
 
 /// A field with the line being typed in it, `text` in bold after `label`, a caret at char `at`; `caps`: Caps Lock
@@ -350,7 +305,7 @@ fn field(
     }
     let lw = f.text(c, false, size, x + 32.0 * u, base, t.dim, label);
     let x = x + 32.0 * u + lw;
-    let (shown, at) = window(f, size, text, at, room - lw);
+    let (shown, at) = window(f, true, size, text, at, room - lw);
     f.text(c, true, size, x, base, t.text, &shown);
     let before: String = shown.chars().take(at).collect();
     c.rounded(x + f.width(true, size, &before), mid - 22.0 * u, 3.0 * s, 44.0 * u, 0.0, t.text, 0.8);
@@ -376,7 +331,7 @@ fn console_text(c: &Canvas) -> (f32, f32) {
 /// `text` in rows as wide as the console's.
 pub fn rows(c: &Canvas, f: &mut Fonts, text: &str) -> Vec<String> {
     let (size, bw) = console_text(c);
-    wrap(f, size, text, bw)
+    wrap(f, false, size, text, bw)
 }
 
 /// The command line: `rows` up to `back` from the end, the line being typed under them, and the keyboard on
@@ -579,20 +534,6 @@ pub(crate) mod tests {
         button_glyph(Some(&mut c), &mut f, &mut cache, "cross", 90.0, 30.0, 20.0, 0xa3a9b3);
         assert!(button_glyph(Some(&mut c), &mut f, &mut cache, "L1", 130.0, 30.0, 30.0, 0xffffff) > 30.0);
         assert_eq!(cache.buttons.len(), 3);
-    }
-
-    #[test]
-    fn caret() {
-        let mut f = Fonts::new();
-        let s = "root=UUID=1234 rw quiet splash ostree=/ostree/boot.1/default/0 amdgpu.dc=1 console=tty0";
-        assert_eq!(window(&mut f, 30.0, "short", 2, 900.0), ("short".into(), 2));
-        for at in [0, 40, 60, s.len()] {
-            let (shown, i) = window(&mut f, 30.0, s, at, 400.0);
-            assert!(f.width(true, 30.0, &shown) <= 400.0, "{shown}");
-            let (cut, edge) = (shown.starts_with('…'), usize::from(shown.starts_with('…')));
-            assert_eq!(shown.chars().skip(edge).take(i - edge).collect::<String>(), s[at - (i - edge)..at]);
-            assert_eq!(cut, at > 0);
-        }
     }
 
     #[test]

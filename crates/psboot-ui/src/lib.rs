@@ -28,6 +28,7 @@ mod osk;
 mod out;
 pub mod pad;
 mod pointer;
+mod render;
 mod styled;
 mod theme;
 mod tree;
