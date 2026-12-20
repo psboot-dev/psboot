@@ -178,7 +178,7 @@ pub fn open(deployment: Deployment, at: &Path) -> Option<Next> {
             }
             next.mounts.push(meta.clone());
             let objects = Path::new(SYSROOT).join(crate::OBJECTS);
-            let o = format!("ro,metacopy=on,redirect_dir=on,lowerdir={}::{}", meta.display(), objects.display());
+            let o = format!("ro,{},{}", crate::OVERLAY, crate::lower(&meta, &objects));
             if !mount(&["-t", "overlay", "overlay", "-o", &o], &root) {
                 log!("{image}: overlay not mounted");
                 return None;
