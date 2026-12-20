@@ -493,12 +493,12 @@ mod tests {
         let mnt = dir.join("mnt");
         for held in [false, true] {
             assert!(v.open(b"psboot test", &|| false).unwrap() && kept());
-            let node = psboot_core::disk::mapped(&v.name()).unwrap();
+            let node = psboot_rt::mapped(&v.name()).unwrap();
             sh(&format!("mount -o ro {} {}", node.display(), mnt.display()));
             let file = held.then(|| File::open(mnt.join("lost+found")).unwrap());
             let failed = crate::dm::remove_made();
             assert_eq!(failed.len(), held as usize * 2, "{failed:?}");
-            assert_eq!(psboot_core::disk::mapped(&v.name()).is_none(), !held);
+            assert_eq!(psboot_rt::mapped(&v.name()).is_none(), !held);
             forget().unwrap();
             assert!(!kept() && !Path::new(KEYED).exists());
             drop(file);

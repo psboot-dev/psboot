@@ -83,7 +83,7 @@ impl Volume {
     }
 
     pub fn is_open(&self) -> bool {
-        psboot_core::disk::mapped(&self.name()).is_some()
+        psboot_rt::mapped(&self.name()).is_some()
     }
 
     /// The volume key and the dm-crypt table, or None for a wrong passphrase.
@@ -142,7 +142,7 @@ impl Volume {
         // Its key in hex.
         wipe(&mut std::mem::take(&mut t.params).into_bytes());
         let dev = made?;
-        psboot_core::log!("{} is open as {}", self.dev.display(), dev.display());
+        psboot_rt::log!("{} is open as {}", self.dev.display(), dev.display());
         let mapped = dev.file_name().unwrap_or_default().to_string_lossy().into_owned();
         KEYS.lock().unwrap().push(Key {
             name: self.name(),

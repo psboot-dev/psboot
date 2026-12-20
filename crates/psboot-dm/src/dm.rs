@@ -1,5 +1,5 @@
 //! Device mapper: read-only devices from a table, as dmsetup makes them.
-use psboot_core::disk::mapped;
+use psboot_rt::mapped;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;

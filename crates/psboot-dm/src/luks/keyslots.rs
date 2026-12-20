@@ -120,7 +120,7 @@ fn kdf(kdf: &Json, pass: &[u8], len: usize) -> io::Result<Secret> {
         t @ ("argon2i" | "argon2id") => {
             let algo = if t == "argon2i" { argon2::Algorithm::Argon2i } else { argon2::Algorithm::Argon2id };
             // A header asking for more than there is free would have the kernel kill psboot.
-            let free = psboot_core::meminfo("MemAvailable").unwrap_or_else(psboot_core::room);
+            let free = psboot_rt::meminfo("MemAvailable").unwrap_or_else(psboot_rt::room);
             let memory = number(kdf.get("memory"), "memory", 8..=MEMORY.min(free >> 10))?;
             let time = number(kdf.get("time"), "time", 1..=WORK / memory)?;
             let cpus = number(kdf.get("cpus"), "cpus", 1..=64)?;
