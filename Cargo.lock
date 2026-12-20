@@ -901,6 +901,7 @@ version = "0.1.1"
 dependencies = [
  "libc",
  "psboot-core",
+ "psboot-formats",
  "psboot-rt",
  "psboot-sig",
  "ruzstd",

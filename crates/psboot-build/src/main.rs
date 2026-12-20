@@ -706,7 +706,7 @@ fn uki(
 /// Signs a plugin (psboot_sig) with an RSA key, in place of a signature it has.
 fn sign(key: &str, f: &Path) -> Result {
     let b = fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
-    let data = psboot_sig::split(&b).0;
+    let data = psboot_formats::psb::split(&b).0;
     let mut c = Command::new("openssl")
         .args(["dgst", "-sha256", "-sign", key])
         .stdin(Stdio::piped())
@@ -718,7 +718,7 @@ fn sign(key: &str, f: &Path) -> Result {
     if !o.status.success() || o.stdout.is_empty() {
         return Err(format!("openssl dgst -sign {key}: {}", o.status));
     }
-    fs::write(f, psboot_sig::append(data, &o.stdout)).map_err(|e| format!("{}: {e}", f.display()))?;
+    fs::write(f, psboot_formats::psb::append(data, &o.stdout)).map_err(|e| format!("{}: {e}", f.display()))?;
     let hash: String = psboot_sig::dbx_hash(data).iter().map(|b| format!("{b:02x}")).collect();
     println!("{}: signed; dbx revokes it by the SHA-256 {hash}", f.display());
     Ok(())

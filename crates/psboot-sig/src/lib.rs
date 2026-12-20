@@ -1,7 +1,7 @@
 //! What Secure Boot trusts, and the checks against it: plugin signatures here, PE files' Authenticode in [`pe`],
 //! SBAT in [`sbat`].
 //!
-//! Signed plugins: a `.psb` may end with an RSA (PKCS#1 v1.5, SHA-256) signature, made with a Secure Boot key
+//! Signed plugins: a `.psb` may end ([`psboot_formats::psb`]) with an RSA (PKCS#1 v1.5, SHA-256) signature, made with a Secure Boot key
 //! (`psboot-build sign`), of the 49 bytes `"psboot plugin v1\0"` followed by the SHA-256 of the bytes before it, so
 //! that no signature the key made for anything else is one. Under lockdown psboot trusts the certificates in db and
 //! the MOK list, minus those in dbx and MokListX, which also revoke a plugin by that SHA-256 of the bytes before the
@@ -20,7 +20,6 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const MAGIC: &[u8] = b"~psboot signature appended~\n";
 const CONTEXT: &[u8] = b"psboot plugin v1\0";
 const IMAGE_SECURITY_DATABASE: &str = "d719b2cb-3d3a-4596-a3bc-dad00e67656f";
 const SHIM: &str = "605dab50-e046-4300-abb6-3dd810dd8b23";
@@ -39,22 +38,6 @@ const X509_HASH: [[u8; 16]; 3] = [
     *b"\x6e\x87\x76\x70\xc2\x80\xe6\x4e\xaa\xd2\x28\xb3\x49\xa6\x86\x5b",
     *b"\x63\xbf\x6d\x44\x02\x25\xda\x4c\xbc\xfa\x24\x65\xd2\xb0\xfe\x9d",
 ];
-
-/// The signed bytes, and the signature when `b` ends with one.
-pub fn split(b: &[u8]) -> (&[u8], Option<&[u8]>) {
-    let Some((rest, n)) = b.strip_suffix(MAGIC).and_then(|r| r.split_last_chunk::<4>()) else { return (b, None) };
-    let n = u32::from_be_bytes(*n) as usize;
-    if n == 0 || n > rest.len() {
-        return (b, None);
-    }
-    let (data, s) = rest.split_at(rest.len() - n);
-    (data, Some(s))
-}
-
-/// `data` with `sig` after it.
-pub fn append(data: &[u8], sig: &[u8]) -> Vec<u8> {
-    [data, sig, &(sig.len() as u32).to_be_bytes(), MAGIC].concat()
-}
 
 /// What a plugin's signature signs for `data`.
 pub fn message(data: &[u8]) -> Vec<u8> {
@@ -343,17 +326,6 @@ pub(crate) fn checks(key: i32, len: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn trailer() {
-        let b = append(b"cpio", b"sig");
-        assert_eq!(split(&b), (&b"cpio"[..], Some(&b"sig"[..])));
-        assert_eq!(split(b"cpio"), (&b"cpio"[..], None));
-        let mut long = b"x".to_vec();
-        long.extend(9u32.to_be_bytes());
-        long.extend(MAGIC);
-        assert_eq!(split(&long).1, None);
-    }
 
     /// What `openssl` given `stdin` writes, run in `dir`.
     fn openssl(dir: &Path, args: &[&str], stdin: &[u8]) -> Vec<u8> {
