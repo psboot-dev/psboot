@@ -7,7 +7,7 @@ use super::dialog::parm_node;
 use super::draw::px;
 use super::layout::{Env, layout};
 use super::node::Node;
-use super::screen::{Loaded, resolve_own, with_env};
+use super::screen::{Loaded, show, with_env};
 use super::state::{self, FOCUS, PRESSED};
 use super::value::{Axis, Dialect, Kind, Sheet, native_size, number, set_parm};
 use crate::bind;
@@ -379,8 +379,7 @@ fn drawn(
     });
 
     cache.background(c, t);
-    resolve_own(f, cache, t, b, &laid.screen, s, &[]);
-    b.draw(c, f, &mut cache.images, s, 0.0).tree(&laid.screen, &mut vec![], &[], true);
+    show(c, f, cache, t, b, &laid.screen, s);
     let shown = |p: &Vec<usize>| {
         let l = &laid.screen.at(p)?.laid;
         let r = px(l.outer.intersect(l.clip), s);
@@ -418,8 +417,7 @@ fn alone(
     }
     let size = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
     with_env(f, &mut cache.images, b, |env| layout(&mut screen, env, size.0, size.1));
-    resolve_own(f, cache, t, b, &screen, s, &[]);
-    b.draw(c, f, &mut cache.images, s, 0.0).tree(&screen, &mut vec![], &[], true);
+    show(c, f, cache, t, b, &screen, s);
     screen
 }
 

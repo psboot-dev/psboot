@@ -239,7 +239,7 @@ impl Loaded {
 }
 
 /// The pictures of the sources in the tree from `n`, its items `entries`, put where [`Draw`] takes them.
-pub(super) fn resolve_own(
+fn resolve_own(
     f: &mut Fonts,
     cache: &mut Cache,
     t: &Theme,
@@ -252,6 +252,13 @@ pub(super) fn resolve_own(
     own.clear();
     sprites::resolve(f, cache, t, n, b.sheet(), s, entries, &mut own);
     cache.images.own = own;
+}
+
+/// A laid screen of one of psboot's questions in `b`, from `n`, drawn alone over what `c` has, its own background
+/// left out: its sources' pictures made, then its tree.
+pub(super) fn show(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, b: &Loaded, n: &Node, s: f32) {
+    resolve_own(f, cache, t, b, n, s, &[]);
+    b.draw(c, f, &mut cache.images, s, 0.0).tree(n, &mut vec![], &[], true);
 }
 
 /// The `text` class's colour, else the colour of the text an item's title goes to.
@@ -452,9 +459,7 @@ fn draw_under(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, b: &L
         return;
     }
     cache.background(c, t);
-    let s = b.sheet().scale(c.h);
-    resolve_own(f, cache, t, b, &screen.screen, s, &[]);
-    b.draw(c, f, &mut cache.images, s, 0.0).tree(&screen.screen, &mut vec![], &[], true);
+    show(c, f, cache, t, b, &screen.screen, b.sheet().scale(c.h));
 }
 
 /// Adds to `out` the boxes, in screen pixels at scale `s`, where the laid tree from `n` draws something: its texts,
