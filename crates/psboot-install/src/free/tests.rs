@@ -6,6 +6,7 @@ use psboot_blk::gpt::{ESP, LINUX_DATA, crc32, le, put};
 use psboot_blk::probe::probe;
 use psboot_images::settings::Backend;
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -537,6 +538,10 @@ fn a_failed_install_takes_its_partition_back() {
 struct Loop {
     dev: String,
     mounted: Vec<PathBuf>,
+    /// Held on the device, it keeps udev from it (systemd's BLOCK_DEVICE_LOCKING): udev has the kernel read the table
+    /// again whenever a writer closes the device, losetup first, which takes a partition's node away for a moment
+    /// and brings back one a test has removed.
+    lock: Option<File>,
 }
 
 impl Loop {
@@ -550,9 +555,11 @@ impl Loop {
         let o = Command::new("losetup").args(["-f", "--show", "-P", "-b", &b]).arg(img).output().unwrap();
         assert!(o.status.success(), "losetup: {}", String::from_utf8_lossy(&o.stderr));
         let dev = String::from_utf8(o.stdout).unwrap().trim().to_string();
+        let lock = File::open(&dev).unwrap();
+        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0, "flock {dev}");
         // Some kernels attach it without its partitions: partx adds those the kernel lacks (BLKPG).
         assert!(Command::new("partx").args(["-u", &dev]).status().unwrap().success());
-        Some(Loop { dev, mounted: vec![] })
+        Some(Loop { dev, mounted: vec![], lock: Some(lock) })
     }
 
     fn part(&self, n: u32) -> String {
@@ -621,6 +628,7 @@ impl Loop {
 impl Drop for Loop {
     fn drop(&mut self) {
         self.umount();
+        self.lock.take();
         let _ = Command::new("losetup").args(["-d", &self.dev]).status();
     }
 }
