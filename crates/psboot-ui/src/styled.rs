@@ -292,12 +292,9 @@ fn wrap(f: &mut Fonts, font: NativeFont, s: f32, text: &str, max: f32) -> Vec<St
     rows
 }
 
-/// `text` in rows as wide as the console's, in the theme's text when it styles the console.
-pub(crate) fn rows(c: &Canvas, f: &mut Fonts, t: &Theme, text: &str) -> Vec<String> {
-    match Style::of(t) {
-        Some(st) => wrap(f, st.body, c.scale(), text, Sheet::on(c, &st).bw),
-        None => look::rows(c, f, text),
-    }
+/// `text` in rows as wide as the console's, in the theme's text.
+pub(crate) fn rows(c: &Canvas, f: &mut Fonts, st: &Arc<Style>, text: &str) -> Vec<String> {
+    wrap(f, st.body, c.scale(), text, Sheet::on(c, st).bw)
 }
 
 /// Where in `total` rows the `per` shown from `first` are: a thin bar beside them, when there are more.
@@ -524,6 +521,7 @@ pub(crate) fn entry(
 pub(crate) mod tests {
     use super::*;
     use crate::look::tests::keep;
+    use crate::out::screens;
     use std::path::Path;
 
     /// The default theme (`None`) or one of the repository's themes/, as psboot loads it.
@@ -583,13 +581,13 @@ pub(crate) mod tests {
         let osk = osk.then_some(&k);
         let tag = |screen: &str| format!(".n8-{name}-{screen}{}-{w}x{h}", if osk.is_some() { "-osk" } else { "" });
         // The console with what a command wrote and a line being typed.
-        let rows = super::rows(&c, &mut f, t, &said());
+        let rows = screens::rows(&c, &mut f, t, &said());
         assert_eq!(rows, look::rows(&c, &mut f, &said()), "{name} {w}x{h}");
         let typed = Some(("psboot> ", "linux /boot/vmlinuz-6.17 root=UUID=1234 rw quiet", 18));
         let keys = bind::CONSOLE.screen.hints(0);
-        let (per, boxes) = look::console(&mut c, &mut f, &mut cache, t, "psboot", &rows, 0, typed, osk, &keys);
+        let (per, boxes) = screens::console(&mut c, &mut f, &mut cache, t, "psboot", &rows, 0, typed, osk, &keys);
         keep(&c, &tag("console"));
-        let (was, old) = look::console(&mut o, &mut f, &mut oc, &plain, "psboot", &rows, 0, typed, osk, &keys);
+        let (was, old) = screens::console(&mut o, &mut f, &mut oc, &plain, "psboot", &rows, 0, typed, osk, &keys);
         assert!(per >= was && boxes == old, "{name} {w}x{h}: {per} {was}");
         assert_eq!(
             cache.hints.iter().map(|h| h.0).collect::<Vec<_>>(),
@@ -598,16 +596,16 @@ pub(crate) mod tests {
         assert!(c.px != o.px);
         if osk.is_none() {
             cache.caps = true;
-            look::console(&mut c, &mut f, &mut cache, t, "psboot", &rows, 9, typed, osk, &keys);
+            screens::console(&mut c, &mut f, &mut cache, t, "psboot", &rows, 9, typed, osk, &keys);
             cache.caps = false;
             keep(&c, &tag("console-back"));
         }
         // A page of help, its first and a later one; a page has no keyboard.
         let keys = bind::READ.hints(0);
         for (at, screen) in [(0, "page"), (40, "page-later")].into_iter().filter(|_| osk.is_none()) {
-            let (first, per) = look::page(&mut c, &mut f, &mut cache, t, "psboot", "Help", &help(), at, &keys);
+            let (first, per) = screens::page(&mut c, &mut f, &mut cache, t, "psboot", "Help", &help(), at, &keys);
             keep(&c, &tag(screen));
-            let was = look::page(&mut o, &mut f, &mut oc, &plain, "psboot", "Help", &help(), at, &keys);
+            let was = screens::page(&mut o, &mut f, &mut oc, &plain, "psboot", "Help", &help(), at, &keys);
             assert!(per >= was.1 && first == at.min(first), "{name} {w}x{h}: {per} {was:?}");
             assert_eq!(cache.hints.iter().map(|h| h.0).collect::<Vec<_>>(), [0, 2]);
         }
@@ -615,13 +613,13 @@ pub(crate) mod tests {
         let keys = bind::ENTRY.screen.hints(bind::SHELL);
         let at = (0, 70);
         let boxes =
-            look::entry(&mut c, &mut f, &mut cache, t, "psboot", "Fedora Linux 43", &lines(), at, "", osk, &keys);
+            screens::entry(&mut c, &mut f, &mut cache, t, "psboot", "Fedora Linux 43", &lines(), at, "", osk, &keys);
         keep(&c, &tag("entry"));
         let old =
-            look::entry(&mut o, &mut f, &mut oc, &plain, "psboot", "Fedora Linux 43", &lines(), at, "", osk, &keys);
+            screens::entry(&mut o, &mut f, &mut oc, &plain, "psboot", "Fedora Linux 43", &lines(), at, "", osk, &keys);
         assert!(boxes == old, "{name} {w}x{h}");
         let many: Vec<String> = lines().into_iter().chain((0..20).map(|i| format!("line {i}"))).collect();
-        look::entry(
+        screens::entry(
             &mut c,
             &mut f,
             &mut cache,
@@ -659,9 +657,9 @@ pub(crate) mod tests {
         let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
         let draw = |t: &Theme| {
             let (mut c, mut f, mut cache) = (Canvas::new(960, 540), Fonts::with(t.fonts.as_ref()), Cache::default());
-            let rows = super::rows(&c, &mut f, t, &said());
+            let rows = screens::rows(&c, &mut f, t, &said());
             let typed = Some(("psboot> ", "ls /boot", 4));
-            look::console(
+            screens::console(
                 &mut c,
                 &mut f,
                 &mut cache,
@@ -674,10 +672,10 @@ pub(crate) mod tests {
                 &bind::CONSOLE.screen.hints(0),
             );
             let mut p = Canvas::new(960, 540);
-            look::page(&mut p, &mut f, &mut cache, t, "psboot", "Help", &help(), 0, &bind::READ.hints(0));
+            screens::page(&mut p, &mut f, &mut cache, t, "psboot", "Help", &help(), 0, &bind::READ.hints(0));
             let mut e = Canvas::new(960, 540);
             let keys = bind::ENTRY.screen.hints(0);
-            look::entry(&mut e, &mut f, &mut cache, t, "psboot", "Fedora", &lines(), (0, 9), "", None, &keys);
+            screens::entry(&mut e, &mut f, &mut cache, t, "psboot", "Fedora", &lines(), (0, 9), "", None, &keys);
             [c, p, e]
         };
         let theme = |n: usize, toml: &str| {
@@ -747,7 +745,7 @@ pub(crate) mod tests {
                 let mut c = Canvas::new(w, h);
                 let rows = ["row".to_string()];
                 let (keys, typed) = (bind::CONSOLE.screen.hints(0), Some(("> ", "ls", 2)));
-                let (_, boxes) = look::console(
+                let (_, boxes) = screens::console(
                     &mut c,
                     &mut f,
                     &mut Cache::default(),
@@ -765,7 +763,7 @@ pub(crate) mod tests {
                 };
                 (plain.own, plain.builtin) = (None, None);
                 let mut was = Canvas::new(w, h);
-                let old = look::console(
+                let old = screens::console(
                     &mut was,
                     &mut f,
                     &mut Cache::default(),
@@ -782,7 +780,7 @@ pub(crate) mod tests {
                 let mut e = Canvas::new(w, h);
                 let lines = ["ls".to_string()];
                 let keys = bind::ENTRY.screen.hints(0);
-                let in_entry = look::entry(
+                let in_entry = screens::entry(
                     &mut e,
                     &mut f,
                     &mut Cache::default(),
@@ -816,7 +814,7 @@ pub(crate) mod tests {
                 // Caps Lock's mark, in the prompt's paint.
                 let mut cache = Cache::default();
                 cache.caps = true;
-                look::console(&mut c, &mut f, &mut cache, &t, "psboot", &rows, 0, typed, None, &keys);
+                screens::console(&mut c, &mut f, &mut cache, &t, "psboot", &rows, 0, typed, None, &keys);
                 let green = c.px.iter().filter(|p| near(**p & 0xff_ffff, 0x00ff00)).count();
                 assert_eq!(green > 100, theme == Some("pink"), "{theme:?} {w}x{h}: {green}");
                 let field = [100.0, 100.0, 900.0, 56.0];
@@ -833,15 +831,15 @@ pub(crate) mod tests {
     #[ignore]
     fn the_console_keys_timed() {
         let (mut c, mut f, mut cache, t) = (Canvas::new(3840, 2160), Fonts::new(), Cache::default(), shipped(None));
-        let rows = super::rows(&c, &mut f, &t, &said());
+        let rows = screens::rows(&c, &mut f, &t, &said());
         let (keys, typed) = (bind::CONSOLE.screen.hints(0), Some(("psboot> ", "ls /boot", 8)));
         let mut osk = Osk::default();
-        look::console(&mut c, &mut f, &mut cache, &t, "psboot", &rows, 0, typed, Some(&osk), &keys);
+        screens::console(&mut c, &mut f, &mut cache, &t, "psboot", &rows, 0, typed, Some(&osk), &keys);
         for _ in 0..3 {
             let (moves, started) = (60, std::time::Instant::now());
             for _ in 0..moves {
                 osk.step(&crate::input::Key::Right);
-                look::console(&mut c, &mut f, &mut cache, &t, "psboot", &rows, 0, typed, Some(&osk), &keys);
+                screens::console(&mut c, &mut f, &mut cache, &t, "psboot", &rows, 0, typed, Some(&osk), &keys);
             }
             eprintln!("the console's keyboard: {:?} a move", started.elapsed() / moves);
         }
