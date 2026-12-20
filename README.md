@@ -201,7 +201,7 @@ into PCR 12 before it is unpacked.
 - `net`: network boot from `psboot.url=`, the DHCP boot file, or PXE; the network comes up only when asked for:
   `psboot.url=`, `psboot.root=net`, psboot itself started from the network, a PXE entry (`pxe-…`) to boot, Wi-Fi
   networks handed to psboot, the Network menu or the wired icon opened (before that the icon shows only the cable),
-  or a download (an entry's `uki-url`, "Install Linux…", a container image)
+  or a download (an entry's `uki-url`, "Install Linux…", a container image); psboot does not renew a DHCP lease
 - `wifi`: the same over Wi-Fi
 - `remote`: dropbear for `psboot.remote=1`; files come and go through it as `ssh root@<address> cat <file> > <file>`
 - `https`: `https://` URLs, checked against Mozilla's roots and `/etc/psboot/certs/*.pem`
