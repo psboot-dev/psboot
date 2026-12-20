@@ -88,9 +88,13 @@ pub(crate) fn version() -> String {
 
 /// The screen psboot keeps from its start: the kernel's lines and its own off the console unless psboot.quiet=0,
 /// the log over the boot logo unless psboot.logo_log=0. Before what takes a while, as loading the drivers does.
+/// Before that, psboot started by its /init to ask [`kexec::ASK_LOCKED`] answers and ends.
 pub fn screen() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
+        if std::process::id() != 1 && std::env::args_os().nth(1).is_some_and(|a| a == kexec::ASK_LOCKED) {
+            exit(kexec::locked_answer(kexec::locked_down()));
+        }
         psboot_core::hush_by_default();
         ui::hush();
         ui::logo_log();

@@ -135,6 +135,16 @@ fn locked(kernel: bool, secure_boot: bool) -> bool {
     kernel || secure_boot
 }
 
+/// psboot-build's /init asks psboot whether there may be a shell: `psboot --locked` exits 0 when [`locked_down`],
+/// [`NOT_LOCKED`] when not. /init takes any other end, or no psboot, as locked.
+pub const ASK_LOCKED: &str = "--locked";
+pub const NOT_LOCKED: i32 = 4;
+
+/// The exit status that answers [`ASK_LOCKED`].
+pub fn locked_answer(locked: bool) -> i32 {
+    if locked { 0 } else { NOT_LOCKED }
+}
+
 /// Under Secure Boot, a kernel that did not lock itself down (its command line has no lockdown=) is locked down
 /// now, for kexec to check signatures.
 pub fn lock_down() {
@@ -214,6 +224,14 @@ mod tests {
     #[test]
     fn secure_boot_locks_whatever_the_kernel_says() {
         assert!(super::locked(false, true) && super::locked(true, false) && !super::locked(false, false));
+    }
+
+    #[test]
+    fn the_locked_answer_opens_a_shell_only_when_not_locked() {
+        assert_eq!(super::locked_answer(true), 0);
+        // Not what psboot's failure (1), its PSBOOT_SWITCH (3), a panic (101) or a missing psboot (127) ends with.
+        assert_eq!(super::locked_answer(false), super::NOT_LOCKED);
+        assert!(![0, 1, 3, 101, 127].contains(&super::NOT_LOCKED));
     }
 
     #[test]
