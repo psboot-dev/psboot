@@ -1,7 +1,7 @@
 //! The firmware boot manager's load options (Boot####) for a file on the ESP, and BootOrder.
 use psboot_blk::gpt::{self, Entry};
 use psboot_chain::load::{self, Part, nodes, text_ended, with_path};
-use psboot_core::efivar::{self, GLOBAL, NV_BS_RT};
+use psboot_rt::efivar::{self, GLOBAL, NV_BS_RT};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;

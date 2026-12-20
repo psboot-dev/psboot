@@ -1,7 +1,8 @@
 //! Boot counting from the booted system, as systemd-bless-boot does it with LoaderBootCountPath: psboot names the
 //! entry file it counted in `psboot.counted=`, and `bless good` takes the counter off once boot-complete.target
 //! is reached; `health` runs the checks before that target.
-use psboot_core::bls::{counter, rename_new};
+use psboot_core::bls::rename_new;
+use psboot_formats::bls::counter;
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::os::unix::ffi::OsStrExt;
@@ -140,7 +141,7 @@ fn mounted_read_only(mountinfo: &str, dev: (u32, u32)) -> Option<bool> {
 /// `psbootctl bless good|bad|status`, as systemd-bless-boot: the entry file psboot.counted= names loses its
 /// counter, has no tries left, or is told.
 pub fn bless(verb: &str) -> Result {
-    let Some((uuid, path)) = counted(&psboot_core::kernel_cmdline()) else {
+    let Some((uuid, path)) = counted(&psboot_rt::kernel_cmdline()) else {
         if verb == "status" {
             println!("clean");
             return Ok(());

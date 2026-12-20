@@ -3,7 +3,8 @@
 mod bootvar;
 mod count;
 
-use psboot_core::{config, efivar, uki};
+use psboot_core::{config, uki};
+use psboot_rt::efivar;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Cursor;

@@ -89,7 +89,7 @@ fn entries_in(top: &Path, dir: &str) -> Vec<(String, Option<bls::Entry>)> {
         .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("conf")))
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| {
-            let text = psboot_core::read_text(e.path(), ENTRY_MAX).ok();
+            let text = psboot_rt::read_text(e.path(), ENTRY_MAX).ok();
             let entry = text.and_then(|t| bls::parse(&t).ok().flatten());
             (format!("{dir}/{}", e.file_name().to_string_lossy()), entry)
         })

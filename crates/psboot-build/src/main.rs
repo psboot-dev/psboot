@@ -1,6 +1,6 @@
 //! psboot's initramfs, plugins, kernel and UKI from a kernel tree (build/kernel.sh's or a distribution's), and
 //! the helpers around them; `usage()` lists the commands.
-use psboot_core::cpio::{self, Entry};
+use psboot_formats::cpio::{self, Entry};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Write};

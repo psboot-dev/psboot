@@ -1,8 +1,9 @@
 //! The deployment the next boot starts, when it is not the running one (`bootc upgrade` staged one, or a
 //! rollback is queued), as the booted OS finds it: from the entries, else from `bootc status --json`.
-use psboot_core::bls::{self, Root};
-use psboot_core::log;
+use psboot_core::bls::Root;
+use psboot_formats::bls;
 use psboot_json::Json;
+use psboot_rt::log;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};

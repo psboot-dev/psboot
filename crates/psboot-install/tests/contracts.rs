@@ -1,5 +1,5 @@
 //! docs/contracts.md's tables against the code they state.
-use psboot_core::kernel_bundle;
+use psboot_formats::kernel_bundle;
 use psboot_images::installer;
 use std::collections::BTreeMap;
 use std::fs;

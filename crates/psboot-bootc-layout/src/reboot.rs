@@ -1,7 +1,7 @@
 //! What a helper in the booted OS reads as systemd goes down to a reboot, to load psboot's kernel for a warm
 //! reboot: the reboot parameter, whether the shutdown is a poweroff, and whether the firmware's setup was asked
 //! for.
-use psboot_core::{efivar, log};
+use psboot_rt::{efivar, log};
 use std::fs;
 use std::io;
 use std::path::Path;
