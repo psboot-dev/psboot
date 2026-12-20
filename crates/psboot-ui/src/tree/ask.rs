@@ -5,7 +5,7 @@ use super::draw::{Images, px};
 use super::layout::{self, Direction, Rect as At};
 use super::metrics::{TextStyle, wrap};
 use super::node::Node;
-use super::screen::{Loaded, resolve_own, said, with_env};
+use super::screen::{Loaded, said, show, with_env};
 use super::state::{self, HOVER, WARN};
 use super::value::{Dialect, Kind, Sheet, set_parm};
 use crate::frame::Cache;
@@ -344,8 +344,7 @@ pub(crate) fn draw(
     }
 
     cache.background(c, t);
-    resolve_own(f, cache, t, b, &screen, s, &[]);
-    b.draw(c, f, &mut cache.images, s, 0.0).tree(&screen, &mut vec![], &[], true);
+    show(c, f, cache, t, b, &screen, s);
     let rect = |r: At| Rect::from(px(r, s));
     let spots: Vec<(usize, Rect)> =
         spots.iter().filter_map(|(place, p, _)| Some((*place, rect(boxed(&screen, p)?)))).collect();
