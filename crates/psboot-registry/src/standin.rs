@@ -71,3 +71,35 @@ pub(crate) fn index(files: &mut Files, name: &str, tag: &str, manifests: &[(&str
     files.insert(format!("{name}/manifests/{tag}"), i);
     d
 }
+
+/// A kernel bundle in `files` as a platform pushes it: an artifact manifest of a layer a file by its title, under its
+/// digest and `tag` in repository `name`. Its digest.
+pub(crate) fn bundle(files: &mut Files, name: &str, tag: &str, layers: &[(&str, &[u8])]) -> String {
+    let mut blob = |b: &[u8]| {
+        let d = oci::digest(b);
+        files.insert(format!("{name}/blobs/{d}"), b.to_vec());
+        (d, b.len())
+    };
+    let (config, cs) = blob(b"{}");
+    let layers: Vec<String> = layers
+        .iter()
+        .map(|(title, data)| {
+            let (d, n) = blob(data);
+            format!(
+                r#"{{"mediaType":"application/octet-stream","digest":"{d}","size":{n},
+                  "annotations":{{"org.opencontainers.image.title":"{title}"}}}}"#
+            )
+        })
+        .collect();
+    let m = format!(
+        r#"{{"schemaVersion":2,"mediaType":"{MANIFEST}","artifactType":"application/vnd.psboot.kernel-bundle.v1",
+          "config":{{"mediaType":"application/vnd.oci.empty.v1+json","digest":"{config}","size":{cs}}},
+          "layers":[{}]}}"#,
+        layers.join(",")
+    )
+    .into_bytes();
+    let d = oci::digest(&m);
+    files.insert(format!("{name}/manifests/{d}"), m.clone());
+    files.insert(format!("{name}/manifests/{tag}"), m);
+    d
+}
