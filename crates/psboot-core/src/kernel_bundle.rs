@@ -1,24 +1,7 @@
-//! A kernel bundle (README, "Another kernel"): a kernel and what an OS needs to start on it, in the OS's /var,
-//! which psboot boots in place of the entry's kernel when the entry's own is not one the machine runs. psboot's
-//! `psboot-build bundle` makes one; psboot-install puts it in /var.
+//! A kernel bundle's files read from a tree; the format itself is [`psboot_formats::kernel_bundle`].
+pub use psboot_formats::kernel_bundle::*;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// The bundle, in a root's /var.
-pub const DIR: &str = "lib/psboot/kernel";
-/// Its files: the kernel, the archive the kernel unpacks after the entry's initramfs (the kernel's modules and
-/// firmware, the units that put them in place), the kernel arguments it adds, the kernel's release, and the
-/// kernel configuration symbols of a kernel the machine runs, by which an image's own counts as one.
-pub const FILES: [&str; 5] = ["vmlinuz", "bundle.img", "cmdline", "release", "native"];
-/// Beside them, when the machine has any: files on the ESP psboot was started from to unpack after the archive,
-/// one path a line (firmware the machine's vendor put there).
-pub const ESP: &str = "esp";
-
-/// The words of a file of kernel arguments or symbols, without its comments.
-pub fn words(text: &str) -> Vec<String> {
-    let line = |l: &str| l.split('#').next().unwrap_or_default().to_string();
-    text.lines().map(line).flat_map(|l| l.split_whitespace().map(String::from).collect::<Vec<_>>()).collect()
-}
 
 /// The configurations of a tree's kernels: `release`'s, else every kernel's in usr/lib/modules.
 pub fn configs(tree: &Path, release: Option<&str>) -> Vec<PathBuf> {
@@ -36,21 +19,9 @@ pub fn native(configs: &[PathBuf], symbols: &[String]) -> Option<bool> {
     native_in(&read, symbols)
 }
 
-/// [`native`] of configurations read already (an image's, from its layers). None without any.
-pub fn native_in(configs: &[String], symbols: &[String]) -> Option<bool> {
-    let set =
-        |l: &str| l.split_once('=').is_some_and(|(k, v)| (v == "y" || v == "m") && symbols.iter().any(|s| s == k));
-    (!configs.is_empty()).then(|| configs.iter().any(|c| c.lines().any(set)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn words_without_comments() {
-        assert_eq!(words("# kargs\na b=1 # c\n\n  d\n"), ["a", "b=1", "d"]);
-    }
 
     #[test]
     fn a_trees_kernel() {
