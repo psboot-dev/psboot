@@ -3,6 +3,8 @@
 # and source, then the licence texts in the tree (psboot's and the fonts'). The same for x86_64 and arm64: the
 # crates are those of both. Run in the checkout, after the build.
 # Usage: build/licenses.sh <out> <hostap: build/hostap.sh's out> [<uboot-shim>]
+#   PSBOOT_LICENSE_KERNEL=<line>  a platform's own kernel's line, in place of kernel.org's Linux
+#   PSBOOT_LICENSES=<file>        a platform's lines (its boot chain's), after psboot's own components
 set -eu
 out=$1 hostap=$2 shim=${3:-}
 ver() { awk -v n="$1" '$1 == n { print $2 }' build/versions; }
@@ -24,8 +26,12 @@ crates() {
     echo
     row() { printf '%s%s: %s; %s\n' "$1" "${2:+ $2}" "$3" "$4"; }
     row psboot "$release${BUILD:+ $BUILD}" Apache-2.0 "https://github.com/psboot-dev/psboot (the text below)"
-    row Linux "$kernel" GPL-2.0-only \
-        "https://cdn.kernel.org/pub/linux/kernel/v${kernel%%.*}.x/linux-$kernel.tar.xz, unmodified, configured by psboot-<arch>.config"
+    if [ -n "${PSBOOT_LICENSE_KERNEL:-}" ]; then
+        echo "$PSBOOT_LICENSE_KERNEL"
+    else
+        row Linux "$kernel" GPL-2.0-only \
+            "https://cdn.kernel.org/pub/linux/kernel/v${kernel%%.*}.x/linux-$kernel.tar.xz, unmodified, configured by psboot-<arch>.config"
+    fi
     row BusyBox "${busybox:-?}" GPL-2.0-only "$distro"
     row wpa_supplicant "$wpa" BSD-3-Clause "https://w1.fi/releases/wpa_supplicant-$wpa.tar.gz (the wifi set)"
     row OpenSSL "$(linked OpenSSL)" Apache-2.0 "in wpa_supplicant: $distro"
@@ -45,6 +51,7 @@ crates() {
     row "Terminus Font" "" OFL-1.1 "crates/psboot-ui/fonts/terminus, ter-u18b's glyphs (the text below)"
     row Tux "" CC0-1.0 "https://github.com/garrett/Tux, flattened (crates/psboot-logo)"
     row "Simple Icons" "" CC0-1.0 "https://simpleicons.org, the Apple and Windows logos' paths (crates/psboot-ui/icons)"
+    [ -z "${PSBOOT_LICENSES:-}" ] || cat "$PSBOOT_LICENSES"
     {
         crates -p psboot -p psboot-live -p psbootctl -p psboot-build --all-features \
             --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
