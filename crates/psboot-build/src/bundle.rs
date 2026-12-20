@@ -3,7 +3,7 @@
 //! the firmware, bundle/initrd's unit, and bundle/run with RUN over it, which the unit puts in /run. The image's
 //! initramfs must start systemd (dracut's do).
 use super::{Result, depmod, pack, run, scratch};
-use psboot_core::cpio;
+use psboot_formats::cpio;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;

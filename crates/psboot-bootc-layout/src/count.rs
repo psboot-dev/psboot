@@ -4,8 +4,9 @@
 //! systemd-bless-boot can't: it leaves kexec boots alone, and ostree's entries are on the root, not an ESP.
 //! A platform names its own state files in a [`Counter`].
 use crate::next::{self, Deployment, Next};
-use psboot_core::bls::{Root, counter};
-use psboot_core::log;
+use psboot_core::bls::Root;
+use psboot_formats::bls::counter;
+use psboot_rt::log;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -31,7 +32,7 @@ pub struct Counter {
 /// The option on this boot's command line, else /etc/kernel/tries as kernel-install reads it; 0 turns counting
 /// off.
 pub fn tries(option: &str) -> u32 {
-    tries_of(psboot_core::kernel_option(option), fs::read_to_string("/etc/kernel/tries").ok())
+    tries_of(psboot_rt::kernel_option(option), fs::read_to_string("/etc/kernel/tries").ok())
 }
 
 pub fn tries_of(option: Option<String>, file: Option<String>) -> u32 {

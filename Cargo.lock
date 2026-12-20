@@ -743,7 +743,9 @@ version = "0.1.1"
 dependencies = [
  "libc",
  "psboot-core",
+ "psboot-formats",
  "psboot-json",
+ "psboot-rt",
 ]
 
 [[package]]
@@ -848,6 +850,7 @@ dependencies = [
  "psboot-images",
  "psboot-net",
  "psboot-registry",
+ "psboot-rt",
  "psboot-selinux",
  "psboot-squashfs",
  "serde_json",
@@ -982,6 +985,7 @@ dependencies = [
  "psboot-chain",
  "psboot-core",
  "psboot-formats",
+ "psboot-rt",
  "sha2",
 ]
 
