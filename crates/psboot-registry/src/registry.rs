@@ -23,7 +23,7 @@ const TOKEN_MAX: u64 = 1 << 20;
 /// What [`get_bytes`] and [`get_https`] read at most.
 pub(crate) const BODY_MAX: u64 = 64 << 20;
 /// The most a file of [`files`] may have.
-const BOOT_FILE_MAX: u64 = 256 << 20;
+pub(crate) const BOOT_FILE_MAX: u64 = 256 << 20;
 
 pub(crate) fn agent() -> &'static ureq::Agent {
     static A: OnceLock<ureq::Agent> = OnceLock::new();
@@ -320,6 +320,21 @@ pub(crate) fn manifest_through(image: &str, digest: &str, p: &Platform) -> Resul
         return Err(format!("{r}: {d} is {} bytes, the index says {size}", m.len()));
     }
     Ok((Some(body), m))
+}
+
+/// The manifest image names now, through an index this machine's, as the registry has it: (its digest, its bytes).
+pub(crate) fn manifest_now(image: &str) -> Result<(String, Vec<u8>), String> {
+    let r = Reference::parse(image)?;
+    let repo = Repo::of(&r);
+    let (body, header) = fetch_raw(&repo, r.reference())?;
+    let v: Value = serde_json::from_slice(&body).map_err(|e| format!("{r}: {e}"))?;
+    if !is_index(&v, &header) {
+        return Ok((oci::digest(&body), body));
+    }
+    let d =
+        select(&v, &Platform::NATIVE).map_err(|e| format!("{r}: {e}"))?["digest"].as_str().unwrap_or("").to_string();
+    let (m, _) = fetch_raw(&repo, &d)?;
+    Ok((d, m))
 }
 
 /// The blob `digest` of `size` bytes in image's repository.

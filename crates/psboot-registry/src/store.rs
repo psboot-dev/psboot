@@ -1,7 +1,8 @@
 //! The image store (`psboot/images/`, psboot_images::store) on a mounted file system: its layouts, each with the
 //! catalog its image was stored by, and which is an image's; a layout's blobs checked before use; and an image and
-//! the catalog's runtime stored by their digests for an install without the network. A catalog is read for one
-//! platform's list (psboot_images::catalog::list), which every function here is given.
+//! the catalog's runtime, and a kernel bundle by its reference, stored by their digests for an install without the
+//! network. A catalog is read for one platform's list (psboot_images::catalog::list), which every function here is
+//! given.
 use crate::blob::BlobReader;
 use crate::registry::{self, BODY_MAX, MANIFEST_MAX};
 use crate::{CANCEL, Reference, log, tick};
@@ -123,6 +124,26 @@ pub fn unused_runtimes<'a>(layouts: &'a [Held], _platform: &str) -> Result<Vec<&
     Ok(layouts.iter().filter(unused).map(|l| l.name.as_str()).collect())
 }
 
+/// Whether a directory is one [`store_bundle`] made: kernel-<12 hex digits>.
+fn bundle_dir(name: &str) -> bool {
+    name.strip_prefix("kernel-")
+        .is_some_and(|h| h.len() == 12 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
+/// Whether `l` is a layout [`store_bundle`] made for the artifact `image`: its index.json names it by that reference,
+/// or holds the digest `image` names.
+fn bundles(l: &Held, image: &str) -> bool {
+    let digest = image.split_once('@').map(|(_, d)| d);
+    bundle_dir(&l.name)
+        && layout::manifests(&l.index)
+            .is_ok_and(|m| m.iter().any(|m| m.ref_name.as_deref() == Some(image) || Some(m.digest.as_str()) == digest))
+}
+
+/// Of `layouts`, in their order, the first that is the kernel bundle `image`'s ([`store_bundle`]).
+pub fn bundle_of<'a>(layouts: &'a [Held], image: &str) -> Option<&'a Held> {
+    layouts.iter().find(|l| bundles(l, image))
+}
+
 /// A store: the top of the file system it is on, its layouts by name, and the platform whose images are looked for.
 pub struct Store {
     pub top: PathBuf,
@@ -152,6 +173,13 @@ impl Store {
     pub fn image(&self, image: &str) -> (Option<(PathBuf, Stored)>, Vec<String>) {
         let (found, bad) = image_of(&self.layouts, &self.platform, image);
         (found.map(|(l, s)| (self.dir(l), s)), bad)
+    }
+
+    /// The layout of the kernel bundle `image` ([`bundle_of`]): its directory and the manifest digest it holds.
+    pub fn bundle(&self, image: &str) -> Option<(PathBuf, String)> {
+        let l = bundle_of(&self.layouts, image)?;
+        let m = layout::manifests(&l.index).ok()?.into_iter().find(|m| m.media_type == oci::MANIFEST)?;
+        Some((self.dir(l), m.digest))
     }
 }
 
@@ -299,6 +327,40 @@ pub fn size(image: &Image) -> u64 {
     image.config.iter().chain(&image.layers).filter_map(|d| d.size).sum()
 }
 
+/// The manifest `digest` of the layout `dir`, checked against its digest; its blobs are not read (a layout just
+/// stored, or one [`check`] passed).
+pub fn read_image(dir: &Path, digest: &str) -> Result<Image, String> {
+    parsed(dir, &read_manifest(dir, digest, &Platform::NATIVE)?.0)
+}
+
+/// The files with these names (their layers' titles) of the artifact the layout `dir` holds as `digest`, each read
+/// whole and checked against its digest: what [`crate::files`] reads from the registry.
+pub fn files(dir: &Path, digest: &str, names: &[&str]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let (manifest, _) = read_manifest(dir, digest, &Platform::NATIVE)?;
+    let v: serde_json::Value = serde_json::from_slice(&manifest).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut files = vec![];
+    for l in v["layers"].as_array().into_iter().flatten() {
+        let title = l["annotations"]["org.opencontainers.image.title"].as_str();
+        let Some(title) = title.filter(|t| names.contains(t)) else { continue };
+        let (d, size) = (l["digest"].as_str().unwrap_or_default(), l["size"].as_u64().unwrap_or_default());
+        if size > registry::BOOT_FILE_MAX {
+            return Err(format!("{title}: {} MiB is too big for a boot file", size >> 20));
+        }
+        let path = dir.join(oci::blob_path(d)?);
+        let name = path.display().to_string();
+        let mut data = Vec::with_capacity(size as usize);
+        let mut f = File::open(&path).map_err(|e| format!("{name}: {e}"))?;
+        copy_checked(&name, &mut f, &mut data, Check::new(d, Some(size))?, size).map_err(|e| format!("{name}: {e}"))?;
+        files.push((title.to_string(), data));
+    }
+    Ok(files)
+}
+
+/// What the artifact the layout `dir` holds as `digest` names: its layers' digests, as [`crate::digests`] gives them.
+pub fn digests(dir: &Path, digest: &str) -> Result<String, String> {
+    Ok(read_image(dir, digest)?.layers.iter().map(|l| l.digest.as_str()).collect::<Vec<_>>().join(" "))
+}
+
 /// What the registry sent for a [`Wanted`]: the manifest, and the index it was reached through (a runtime's).
 struct Fetched {
     manifest: Vec<u8>,
@@ -309,6 +371,7 @@ struct Fetched {
 enum What {
     Image,
     Runtime,
+    Bundle,
 }
 
 impl fmt::Display for What {
@@ -316,6 +379,7 @@ impl fmt::Display for What {
         f.write_str(match self {
             What::Image => "image",
             What::Runtime => "runtime",
+            What::Bundle => "kernel bundle",
         })
     }
 }
@@ -326,7 +390,9 @@ impl What {
     /// a layout of it has already.
     fn fetch(self, image: &str, digest: &str, p: &Platform) -> Result<Fetched, String> {
         match self {
-            What::Image => Ok(Fetched { manifest: registry::manifest_bytes(image, digest)?, index: None }),
+            What::Image | What::Bundle => {
+                Ok(Fetched { manifest: registry::manifest_bytes(image, digest)?, index: None })
+            }
             What::Runtime => {
                 let (index, manifest) = registry::manifest_through(image, digest, p)?;
                 Ok(Fetched { manifest, index })
@@ -335,13 +401,15 @@ impl What {
     }
 }
 
-/// What goes into the store: an image by its digest, in a directory of its own, with the catalog for an image.
+/// What goes into the store: an image by its digest, in a directory of its own, with the catalog for an image and
+/// the reference index.json names it by for a kernel bundle.
 struct Wanted<'a> {
     what: What,
     image: String,
     digest: String,
     dir: String,
     catalog: Option<&'a [u8]>,
+    name: Option<String>,
 }
 
 /// A [`Wanted`] as it is written: what the registry sent, its plan, and the blobs (by their place in the plan) that
@@ -529,6 +597,7 @@ fn store_for(
             image: o.image.clone(),
             digest: digest.clone(),
             catalog: Some(catalog),
+            name: None,
         }),
     }
     match have.iter().find(|l| l.holds_for(runtime_digest, p)) {
@@ -539,6 +608,7 @@ fn store_for(
             image: runtime.clone(),
             digest: runtime_digest.into(),
             catalog: None,
+            name: None,
         }),
     }
     let image_dir = todo.first().filter(|w| w.what == What::Image).map(|w| w.dir.clone());
@@ -569,6 +639,36 @@ fn store_for(
     Ok(layout)
 }
 
+/// The kernel bundle `image` (an artifact, this machine's manifest of what it names now) into the store at `top`, a
+/// file system `fs` with `free` bytes free, as kernel-<12 hex digits of its digest>, index.json naming it by `image`.
+/// A layout of it that holds that digest is left as it is; earlier copies of it give their files, then go. Other
+/// layouts stay. Returns its layout, and whether it was stored now.
+pub fn store_bundle(top: &Path, fs: FileSystem, free: Option<u64>, image: &str) -> Result<(PathBuf, bool), String> {
+    let (digest, _) = registry::manifest_now(image)?;
+    let images = top.join(DIR);
+    let have = layouts(&images);
+    if let Some(l) = have.iter().find(|l| bundles(l, image) && l.holds(&digest)) {
+        log(&format!("kernel bundle {image}: in {DIR}/{} already; left as it is", l.name));
+        return Ok((images.join(&l.name), false));
+    }
+    let dir = format!("kernel-{}", &digest[7..19]);
+    let from: Vec<PathBuf> =
+        have.iter().filter(|l| bundles(l, image) && l.name != dir).map(|l| images.join(&l.name)).collect();
+    let w = Wanted { what: What::Bundle, image: image.into(), digest, dir, catalog: None, name: Some(image.into()) };
+    let j = job(w, &images, &have, &from, fs, &Platform::NATIVE)?;
+    let total = room(top, &images, std::slice::from_ref(&j), fs, free)?;
+    let dir = images.join(&j.w.dir);
+    log(&format!("{} {image}: into {}", j.w.what, dir.display()));
+    fill(&j, &dir, (&mut 0, total)).and_then(|()| finish(&j, &dir)).map_err(|e| format!("{image}: {e}"))?;
+    for d in &from {
+        match remove(d) {
+            Ok(()) => log(&format!("{}: the earlier copy of the kernel bundle {image}, removed", d.display())),
+            Err(e) => log(&format!("the earlier copy of the kernel bundle {image} stays: {e}")),
+        }
+    }
+    Ok((dir, true))
+}
+
 /// What the registry sends for `w`, its plan for the file system `fs`, and what of it the earlier copies in `from`
 /// give.
 fn job<'a>(
@@ -583,7 +683,7 @@ fn job<'a>(
     log(&format!("{} {}: {} from {}", w.what, w.image, w.digest, r.registry));
     let got = w.what.fetch(&w.image, &w.digest, p)?;
     let plan = match &got.index {
-        None => Plan::new(&got.manifest, &w.digest, None),
+        None => Plan::new(&got.manifest, &w.digest, w.name.as_deref()),
         Some(index) => {
             let d = oci::digest(&got.manifest);
             log(&format!("{} {}: an index; its linux/{p} manifest {d}", w.what, w.image));
@@ -899,6 +999,55 @@ mod tests {
         assert!(layout::holds_for(&index_json, &ad, &arm64) == Ok(true) && !index_json.contains("platform"));
         let m = check_for(&old, &ad, &arm64).unwrap();
         assert_eq!(fs::read(first_layer(&old, &m).unwrap()).unwrap(), b"amd64 runtime");
+        fs::remove_dir_all(&top).unwrap();
+    }
+
+    /// A kernel bundle by its tag: a layout of its own named by its digest, which gives the files and digests the
+    /// registry gives; left as it is while the tag names it; a newer one takes what it shares from it, which goes,
+    /// and the other layouts stay.
+    #[test]
+    fn a_kernel_bundle() {
+        use crate::standin;
+        const B: &str = "reg.test/o/platform:latest";
+        let old: [(&str, &[u8]); 4] =
+            [("vmlinuz", b"k1"), ("bundle.img", b"modules"), ("native", b"CONFIG_X"), ("x", b"x")];
+        let mut served = standin::Files::new();
+        let d1 = standin::bundle(&mut served, "o/platform", "latest", &old);
+        standin::serve(served.clone());
+        let top = std::env::temp_dir().join(format!("psboot-registry-bundle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&top);
+        let images = top.join(DIR);
+        fs::create_dir_all(images.join("runtime-eeeeeeeeeeee")).unwrap();
+        fs::write(images.join("runtime-eeeeeeeeeeee/oci-layout"), LAYOUT_VERSION).unwrap();
+        fs::write(images.join("runtime-eeeeeeeeeeee/index.json"), held("", &d('e'), None).index).unwrap();
+
+        let (dir, new) = store_bundle(&top, FileSystem::Fat, None, B).unwrap();
+        assert_eq!((dir.clone(), new), (images.join(format!("kernel-{}", &d1[7..19])), true));
+        let s = Store::open(&top, P).unwrap();
+        assert_eq!(s.bundle(B), Some((dir.clone(), d1.clone())));
+        assert_eq!(s.bundle(&format!("reg.test/o/platform@{d1}")), Some((dir.clone(), d1.clone())));
+        assert_eq!(s.bundle("reg.test/o/other:latest"), None);
+        assert!(s.image(B).0.is_none() && s.holding(&d1).is_some());
+        check(&dir, &d1).unwrap();
+        let names = ["vmlinuz", "bundle.img", "native"];
+        assert_eq!(files(&dir, &d1, &names).unwrap(), crate::files(B, &names).unwrap());
+        assert_eq!(digests(&dir, &d1).unwrap(), crate::digests(B).unwrap());
+        assert_eq!(store_bundle(&top, FileSystem::Fat, None, B).unwrap(), (dir.clone(), false));
+
+        // A newer bundle under the tag: its own layout, the kernel moved from the earlier one, which goes.
+        let newer: [(&str, &[u8]); 3] = [("vmlinuz", b"k1"), ("bundle.img", b"modules 2"), ("native", b"CONFIG_X")];
+        let d2 = standin::bundle(&mut served, "o/platform", "latest", &newer);
+        standin::serve(served);
+        let (dir2, _) = store_bundle(&top, FileSystem::Fat, None, B).unwrap();
+        assert!(dir2 != dir && !dir.exists());
+        let names: Vec<String> = layouts(&images).into_iter().map(|l| l.name).collect();
+        assert_eq!(names, [format!("kernel-{}", &d2[7..19]), "runtime-eeeeeeeeeeee".into()]);
+        assert_eq!(files(&dir2, &d2, &["bundle.img"]).unwrap(), [("bundle.img".to_string(), b"modules 2".to_vec())]);
+
+        // A blob that is not what its digest says is refused.
+        let kernel = dir2.join(oci::blob_path(&oci::digest(b"k1")).unwrap());
+        fs::write(&kernel, b"k2").unwrap();
+        assert!(files(&dir2, &d2, &["vmlinuz"]).unwrap_err().contains(&kernel.display().to_string()));
         fs::remove_dir_all(&top).unwrap();
     }
 }
