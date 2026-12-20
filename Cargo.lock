@@ -944,7 +944,7 @@ name = "psboot-test"
 version = "0.1.1"
 dependencies = [
  "png",
- "psboot-core",
+ "psboot-formats",
  "psboot-images",
  "psboot-install",
  "psboot-registry",
