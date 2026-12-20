@@ -3,8 +3,9 @@ use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 
-/// What a Bluetooth line of the kernel has: 0005: is the bus in a Bluetooth HID device's, whatever its driver.
-const WANTED: [&str; 5] = ["Bluetooth", "btusb", "btmtk", "hidp", "0005:"];
+/// What a Bluetooth line of the kernel has besides a driver's name ([`crate::DRIVERS`]): 0005: is the bus in a
+/// Bluetooth HID device's, whatever its driver.
+const WANTED: [&str; 3] = ["Bluetooth", "hidp", "0005:"];
 const KEPT: usize = 3;
 
 /// A line that names an adapter, hci<n>: not xhci's.
@@ -35,7 +36,7 @@ impl Kmsg {
                 Ok(n) if n > 0 => {
                     let rec = String::from_utf8_lossy(&b[..n]);
                     let msg = rec.split_once(';').map_or("", |(_, m)| m).lines().next().unwrap_or("");
-                    if WANTED.iter().any(|w| msg.contains(w)) || adapter(msg) {
+                    if WANTED.iter().chain(&crate::DRIVERS).any(|w| msg.contains(w)) || adapter(msg) {
                         self.lines.push(msg.to_string());
                         let old = self.lines.len().saturating_sub(KEPT);
                         self.lines.drain(..old);
