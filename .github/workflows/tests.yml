@@ -85,6 +85,42 @@ jobs:
         env:
           CARGO_TARGET_DIR: target/msrv
 
+  # psboot-ps5's main checked with the psboot crates of the pull request in place of its pin (docs/contracts.md, "The
+  # platform API"): a warning, never a failure, and not in tests-ok, since a planned break is fixed in psboot-ps5 after.
+  psboot-ps5:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: psboot
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/psboot-ps5
+          ref: main
+          path: psboot-ps5
+      - name: psboot-ps5's workspace against this pull request's crates
+        working-directory: psboot-ps5
+        run: |
+          sh ../psboot/.github/rust.sh
+          # The psboot repository its Cargo.lock pins, and the crates it takes from there that this checkout has.
+          url="$(sh stage1/psboot-rev.sh Cargo.lock | cut -d' ' -f1)"
+          pinned="$(awk -v s="source = \"git+$url" '/^name = /{n=$3} index($0, s "?") == 1 || index($0, s "#") == 1 {
+            gsub(/"/, "", n); print n }' Cargo.lock | sort -u)"
+          patch=()
+          while read -r name dir; do
+            if grep -qx "$name" <<<"$pinned"; then patch+=(--config "patch.\"$url\".$name.path=\"$dir\""); fi
+          done < <(cargo metadata -q --no-deps --format-version 1 --manifest-path ../psboot/Cargo.toml |
+            jq -r '.packages[] | "\(.name) \(.manifest_path | rtrimstr("/Cargo.toml"))"')
+          cargo check --workspace --all-targets "${patch[@]}" 2>&1 | tee "$RUNNER_TEMP/check.log"
+          [ "${PIPESTATUS[0]}" != 0 ] || exit 0
+          first="$(grep -E -m 5 -A 1 '^error' "$RUNNER_TEMP/check.log" | grep -v '^--$' | sed 's/%/%25/g; s/\r//g' |
+            sed ':a; N; $!ba; s/\n/%0A/g')"
+          echo "::warning title=psboot-ps5 does not build with this pull request::${first:-cargo check failed}"
+
   # psboot for x86_64 PCs and boards, on its kernel: the release's files, and what the qemu runs need.
   build:
     needs: changes
