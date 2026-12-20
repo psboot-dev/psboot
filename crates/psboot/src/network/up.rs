@@ -1,6 +1,6 @@
 //! When the network comes up, and the wait for it.
 use super::fetch::entries;
-use super::{ASKED, CABLE, NET, PXE, RUNNING, State};
+use super::{ASKED, CABLE, NET, PXE, State};
 use crate::load_modules;
 use psboot_net as net;
 use std::sync::atomic::Ordering;
@@ -15,11 +15,11 @@ pub(super) fn start(s: &mut State) {
     let (tx, rx) = channel();
     let url = s.url.clone();
     (s.started, s.tried, s.done) = (true, true, Some(rx));
-    RUNNING.store(true, Ordering::Relaxed);
+    NET.1.store(true, Ordering::Relaxed);
     thread::spawn(move || {
         load_modules("net");
         let got = entries(url);
-        RUNNING.store(false, Ordering::Relaxed);
+        NET.1.store(false, Ordering::Relaxed);
         let _ = tx.send(got);
     });
 }
@@ -38,7 +38,7 @@ pub(crate) fn ready() {
         was
     };
     let at = Instant::now();
-    while net::lease().is_none() && RUNNING.load(Ordering::Relaxed) && at.elapsed() < ASKED {
+    while net::lease().is_none() && NET.1.load(Ordering::Relaxed) && at.elapsed() < ASKED {
         if !was && at.elapsed() > CABLE && net::wired().is_none() {
             return;
         }
