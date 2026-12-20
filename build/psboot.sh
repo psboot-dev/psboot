@@ -13,6 +13,7 @@
 #                      checkout's commit by its time, 202612140505g78a93b3, and none at the release's tag
 #                      (v<version>) or outside git
 #   PSBOOT_WITH=, PSBOOT_HOSTAP=, PSBOOT_BUILD_ID=  as WITH=, HOSTAP=, BUILD=, which they win over
+#   PSBOOT_LICENSE_KERNEL=, PSBOOT_LICENSES=  a platform's own kernel and boot chain in LICENSES (build/licenses.sh)
 # psboot-build's other inputs pass through.
 set -eu
 WITH=${PSBOOT_WITH-${WITH-bt,keymap,net,pad,wifi}}
