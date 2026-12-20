@@ -398,7 +398,7 @@ mod tests {
 
     fn pad(name: &str) -> Profile {
         let dir = std::path::Path::new(env!("PSBOOT_SETS")).join("pad/files");
-        pad::parse(&std::fs::read_to_string(dir.join(psboot_core::SHARE).join("pads").join(name)).unwrap()).unwrap()
+        pad::parse(&std::fs::read_to_string(dir.join(psboot_rt::SHARE).join("pads").join(name)).unwrap()).unwrap()
     }
 
     /// The hints with a keyboard, and with `with`: a `|` between two, the pad's buttons before a `:`.

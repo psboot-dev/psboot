@@ -2,7 +2,7 @@
 //! console.
 #![allow(clippy::too_many_arguments)]
 pub use psboot_core::icon::Look;
-use psboot_core::log;
+use psboot_rt::log;
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -123,17 +123,17 @@ pub fn on_power(f: fn()) {
 /// Drivers' kernel lines off the console too until the menu or a failure ([`quiet`]), unless psboot.quiet=0: a
 /// boot logo stays.
 pub fn hush() {
-    if psboot_core::hushed() && !QUIET.swap(true, Ordering::Relaxed) {
+    if psboot_rt::hushed() && !QUIET.swap(true, Ordering::Relaxed) {
         printk(true);
     }
 }
 
 /// Kernel lines off the console while the menu has it; back on for a shell or what went wrong, and then
-/// psboot's own lines too ([`psboot_core::loud`]), on a screen that is the console's again ([`logo_log`]).
+/// psboot's own lines too ([`psboot_rt::loud`]), on a screen that is the console's again ([`logo_log`]).
 pub fn quiet(on: bool) {
     if !on {
         logo::stop();
-        psboot_core::loud();
+        psboot_rt::loud();
     }
     if QUIET.swap(on, Ordering::Relaxed) != on {
         printk(on);
@@ -142,7 +142,7 @@ pub fn quiet(on: bool) {
 
 /// The menu's quiet over, nothing having failed: as psboot.quiet has it ([`hush`]), the console's otherwise.
 pub(crate) fn settle() {
-    if !psboot_core::hushed() {
+    if !psboot_rt::hushed() {
         quiet(false);
     }
 }

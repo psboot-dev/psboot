@@ -6,7 +6,8 @@ use crate::pointer::Cursor;
 use crate::tree::text::Kept;
 use crate::turn::Turn;
 use crate::{CONSOLE, QUIET, TTY, connected, fb, gfx, line, look, pad, quiet, theme};
-use psboot_core::{log, option};
+use psboot_core::option;
+use psboot_rt::log;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::ops::{Deref, DerefMut};
@@ -543,7 +544,7 @@ impl Out {
     /// over the boot logo has the screen from it to the kexec. Not with psboot.logo_log=0, or once a shell or a
     /// failure made psboot loud: false, and the picture is still the caller's.
     pub(crate) fn handed(&mut self) -> bool {
-        if psboot_core::is_loud() || !crate::logo::on() {
+        if psboot_rt::is_loud() || !crate::logo::on() {
             return false;
         }
         let Some(p) = self.pic.take() else { return false };

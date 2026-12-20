@@ -7,8 +7,8 @@ use crate::pointer::Act;
 use crate::tree::keys::Action;
 use crate::tree::screen::Stop;
 use crate::{beep, serial, settle};
-use psboot_core::debug;
 use psboot_core::icon::Look;
+use psboot_rt::debug;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Default, PartialEq)]

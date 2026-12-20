@@ -23,7 +23,7 @@ use crate::look;
 use crate::menu::{BarAt, Item};
 use crate::osk::Osk;
 use crate::theme::Theme;
-use psboot_core::log;
+use psboot_rt::log;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
