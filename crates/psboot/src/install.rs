@@ -152,6 +152,7 @@ pub(crate) use found::found;
 pub(crate) use model::{Found, model, size};
 #[cfg(feature = "live")]
 pub(crate) use model::{Image, images, list, store_parts};
+pub use psboot_images::installer::Words;
 use remove::remove_flow;
 use screens::line;
 pub(crate) use screens::{Line, Screens, Ui};

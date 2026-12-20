@@ -65,7 +65,7 @@ impl Root {
         }
         let bundle = platform().kernel_bundle();
         let find = |b: &str| find_layer(b).map(drop);
-        failed.extend(self.look_up_bundle(bundle, find, crate::kernel::registry_native, names().command));
+        failed.extend(self.look_up_bundle(bundle, find, crate::kernel::registry_native, names().words.command));
         failed
     }
 

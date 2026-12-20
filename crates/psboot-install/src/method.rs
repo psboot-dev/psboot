@@ -22,7 +22,7 @@ fn convert_image(args: &[String]) -> Option<String> {
 pub fn run(args: &[&str]) -> Res {
     let (mut args, target) = take_target(args)?;
     let mut d = target.as_deref().map(|t| platform().drive(t)).transpose()?;
-    let cmd = names().command;
+    let cmd = names().words.command;
     let again = match &target {
         Some(t) => format!("sudo {cmd} method {} --target {t}", args[0]),
         None => format!("sudo {cmd} method {}", args[0]),

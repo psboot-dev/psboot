@@ -62,7 +62,7 @@ pub(crate) fn flow(s: &mut dyn Screens, i: &dyn Installer, look: &dyn Fn(bool) -
             None => "No network, and no image stored on a drive here.",
             Some(_) => "None from the catalog, and no image stored on a drive here.",
         };
-        s.tell("No image to install", &format!("{net} Connect to a network, or {}.", i.store_how()));
+        s.tell("No image to install", &format!("{net} Connect to a network, or {}.", i.words().store_how_in_menu()));
         return Outcome::Nothing;
     }
     loop {

@@ -23,6 +23,46 @@ pub const KERNEL: &str = "kernel";
 /// runs without the network.
 pub const NATIVE: &str = "native";
 
+/// What a platform's installer is called by, both in its psboot's menu (psboot's `install::Installer`) and in the
+/// installer itself (psboot-install's `Names`): one definition for the two programs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Words {
+    /// The catalog's list of its images: `ps5`.
+    pub list: &'static str,
+    /// The installer's command: `ps5-install`.
+    pub command: &'static str,
+    /// The way to store an image on a USB drive besides the command, outside psboot's menu: psboot-ps5's payload's
+    /// download. None where it is psboot's own menu's ([`MENU_DOWNLOAD`]).
+    pub download: Option<&'static str>,
+}
+
+/// psboot's menu's way to store an image on a USB drive.
+pub const MENU_DOWNLOAD: &str = "psboot's \"Download to a USB drive\" in Install Linux…";
+
+impl Words {
+    /// psboot-install's own, for the catalog list `list`.
+    pub const fn own(list: &'static str) -> Words {
+        Words { list, command: "psboot-install", download: None }
+    }
+
+    /// How to have an image and the runtime without the network, as the installer says it.
+    pub fn store_how(&self) -> String {
+        let download = self.download.unwrap_or(MENU_DOWNLOAD);
+        format!(
+            "store them on a USB drive beforehand ({download}, or {} store IMAGE --to DRIVE in Linux)",
+            self.command
+        )
+    }
+
+    /// [`Words::store_how`] as psboot's menu says it, which does not name its own download.
+    pub fn store_how_in_menu(&self) -> String {
+        match self.download {
+            Some(d) => format!("store one on a USB drive ({d}, or {} store IMAGE --to DRIVE in Linux)", self.command),
+            None => format!("store one on a USB drive ({} store IMAGE --to DRIVE in Linux)", self.command),
+        }
+    }
+}
+
 /// What a line of an installer's log says to a screen that shows how far it is rather than its lines (psboot's
 /// menu). After the program's name and `: `, `step: TEXT` is what it does now, and `progress: N% DETAIL` how much of
 /// that it did (N of 100, a tenth at most), or `progress: DETAIL` when it does not know; any other line is the log's
@@ -171,6 +211,29 @@ mod tests {
         assert_eq!(said(&line(5 * mb, None, 0)), Said::Progress(None, "5 MB"));
         assert_eq!(said(&line(gb - 1, Some(gb), 0)), Said::Progress(Some(99.9), "0.9 of 1.0 GB"));
         assert_eq!(said(&format!("x: {}", step("Writing the boot files"))), Said::Step("Writing the boot files"));
+    }
+
+    #[test]
+    fn how_to_store_in_both_programs() {
+        let own = Words::own("asahi");
+        assert_eq!(
+            own.store_how(),
+            "store them on a USB drive beforehand (psboot's \"Download to a USB drive\" in Install Linux…, or \
+             psboot-install store IMAGE --to DRIVE in Linux)"
+        );
+        assert_eq!(
+            own.store_how_in_menu(),
+            "store one on a USB drive (psboot-install store IMAGE --to DRIVE in Linux)"
+        );
+        let payload = Words { list: "x", command: "x-install", download: Some("the payload's \"Download\"") };
+        assert_eq!(
+            payload.store_how(),
+            "store them on a USB drive beforehand (the payload's \"Download\", or x-install store IMAGE --to DRIVE in Linux)"
+        );
+        assert_eq!(
+            payload.store_how_in_menu(),
+            "store one on a USB drive (the payload's \"Download\", or x-install store IMAGE --to DRIVE in Linux)"
+        );
     }
 
     #[test]

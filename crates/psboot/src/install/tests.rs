@@ -5,6 +5,7 @@ use super::*;
 use psboot_blk::drives::{Partition, Table};
 use psboot_blk::gpt;
 use psboot_images::catalog::{self, List};
+use psboot_images::installer::Words;
 use psboot_images::settings::{self, Backend, FILESYSTEMS, Filesystem, SharedEsp};
 use std::collections::VecDeque;
 use std::process::Child;
@@ -156,12 +157,8 @@ impl StandIn {
 }
 
 impl Installer for StandIn {
-    fn list(&self) -> &'static str {
-        "ps5"
-    }
-
-    fn store_how(&self) -> &'static str {
-        "store one on a USB drive"
+    fn words(&self) -> Words {
+        Words { list: "ps5", command: "ps5-install", download: None }
     }
 
     fn targets(&self, drives: &[Drive]) -> Vec<Target> {
@@ -520,7 +517,7 @@ fn nothing_to_install() {
     assert_eq!(o, Outcome::Nothing);
     assert_eq!(
         k.seen.last().unwrap(),
-        "tell No image to install: No network, and no image stored on a drive here. Connect to a network, or store one on a USB drive."
+        "tell No image to install: No network, and no image stored on a drive here. Connect to a network, or store one on a USB drive (ps5-install store IMAGE --to DRIVE in Linux)."
     );
     // A catalog that cannot be had is as none.
     let failed = Found { layouts: vec![], catalog: Some(Err("no plugin takes it".into())), ..found(None) };

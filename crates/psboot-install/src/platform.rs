@@ -2,15 +2,15 @@
 //! the method, and the steps the method asks it for. Its installer sets it first.
 use crate::Res;
 use crate::target::Target;
+use psboot_images::installer::Words;
 use std::path::Path;
 use std::sync::OnceLock;
 
 /// A platform's names, in paths and messages.
 pub struct Names {
-    /// The catalog's list of its images, which image stores are read for.
-    pub list: &'static str,
-    /// The installer's command.
-    pub command: &'static str,
+    /// The catalog's list of its images, which image stores are read for, the installer's command, and how to store an
+    /// image without the network: the words its psboot's menu has too.
+    pub words: Words,
     /// The installer in an OS image, relative to /: what it runs as when the running program cannot be read.
     pub installer: &'static str,
     /// The runtime an OS image names for the installer in it, relative to /: one line.
@@ -22,8 +22,6 @@ pub struct Names {
     /// The progress page's title, and the system its restart button starts.
     pub title: &'static str,
     pub restart_into: &'static str,
-    /// How to have an image and the runtime without the network.
-    pub store_how: &'static str,
     /// How to store an image again with this installer's catalog.
     pub store_again: &'static str,
     /// What takes an image from a store this installer wrote.
