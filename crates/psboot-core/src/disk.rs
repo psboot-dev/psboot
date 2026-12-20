@@ -8,11 +8,12 @@ mod mount;
 mod scan;
 
 pub use entries::{Entry, Root, dir_root, spec};
+pub(crate) use mount::peek_as;
 pub use mount::{
     fs_root, hibernated, loop_device, mount, mount_at, mount_ro, peek, peek_at, remount_ro_at, remount_rw_at,
     subvolume, umount, unwritable, whole,
 };
-pub(crate) use mount::{peek_as, sys_mount};
+pub(crate) use psboot_rt::sys_mount;
 pub use scan::{
     boot_partition, bootable, by_type, by_type_unlisted, find, for_root, gpt_auto_root, mapped, node, scan,
 };
