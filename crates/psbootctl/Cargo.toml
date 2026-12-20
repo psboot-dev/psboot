@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 libc.workspace = true
 psboot-blk.workspace = true
+psboot-chain = { workspace = true, features = ["alloc"] }
 psboot-core.workspace = true
 psboot-formats.workspace = true
 sha2 = "0.11"
