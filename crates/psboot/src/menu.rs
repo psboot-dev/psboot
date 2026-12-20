@@ -390,7 +390,7 @@ mod tests {
 
     #[test]
     fn the_entry_wanted_and_the_preferred_one_with_tries_left() {
-        let e = |name: &str, bad| disk::Entry {
+        let e = |name: &str, bad| disk::Choice {
             id: format!("id-{name}"),
             name: name.into(),
             title: name.into(),

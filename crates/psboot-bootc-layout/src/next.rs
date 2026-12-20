@@ -1,6 +1,6 @@
 //! The deployment the next boot starts, when it is not the running one (`bootc upgrade` staged one, or a
 //! rollback is queued), as the booted OS finds it: from the entries, else from `bootc status --json`.
-use psboot_core::bls::Root;
+use psboot_core::bls::Mounted;
 use psboot_formats::bls;
 use psboot_json::Json;
 use psboot_rt::log;
@@ -68,7 +68,7 @@ fn pick_in(status: &Json) -> Option<Deployment> {
 /// its command line `cmdline`). None with no entry of a deployment to go by. The default entry is bootc's: the
 /// first in psboot's order, whatever psboot.entry= or a saved default pick.
 pub fn by_entries(top: &Path, sysroot: &Path, root: &Path, cmdline: &str) -> Option<(Deployment, bool)> {
-    let options = Root(top).entries().first()?.1.options.join(" ");
+    let options = Mounted(top).entries().first()?.1.options.join(" ");
     let d = match crate::Deployment::of(&options)? {
         crate::Deployment::Ostree(link) => Deployment::Ostree(checkout(sysroot, &link)?),
         crate::Deployment::Composefs(v) => composefs(&v)?,

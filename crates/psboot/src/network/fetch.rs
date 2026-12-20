@@ -81,7 +81,7 @@ pub(super) fn typed(url: &str) -> Result<(bool, Pins), String> {
             let list = std::fs::read(&to).ok().filter(|t| t.len() <= LIST_MAX).and_then(|t| String::from_utf8(t).ok());
             let _ = std::fs::remove_dir_all(new);
             pins = listed(url, &list.ok_or_else(neither)?, new)?;
-            if !crate::bls::Root(new).found() {
+            if !crate::bls::Mounted(new).found() {
                 return Err(format!("{url}: no entries in its list"));
             }
         }

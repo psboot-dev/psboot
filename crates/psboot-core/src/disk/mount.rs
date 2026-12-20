@@ -223,7 +223,7 @@ const TOP: &CStr = c"/tmp/psboot-top";
 
 /// The btrfs subvolume on `dev` that has the entries when its default one has none: the first below the
 /// top level that does, by name, found once for the file system on that node; when none has, and the default one
-/// boots nothing without them either ([`bls::Root::unlisted`]), the first that does. Its entries may name their
+/// boots nothing without them either ([`bls::Mounted::unlisted`]), the first that does. Its entries may name their
 /// files from the top level ([`crate::fslayout`]).
 fn boot_subvol(dev: &Path) -> Option<String> {
     static SEEN: Mutex<Vec<(PathBuf, String, Option<String>)>> = Mutex::new(Vec::new());
@@ -235,10 +235,10 @@ fn boot_subvol(dev: &Path) -> Option<String> {
     let peek = |data| fs::create_dir_all(at).is_ok() && peek_raw(dev, TOP, BTRFS, data).is_ok();
     let mut found = None;
     if peek(None) {
-        let (listed, any) = (bls::Root(at).found(), !bls::Root(at).entries().is_empty());
+        let (listed, any) = (bls::Mounted(at).found(), !bls::Mounted(at).entries().is_empty());
         umount(TOP);
         if !listed && peek(Some("subvolid=5")) {
-            let unlisted = |r: bls::Root, name: &str| !r.unlisted(&uuid, Some(name)).is_empty();
+            let unlisted = |r: bls::Mounted, name: &str| !r.unlisted(&uuid, Some(name)).is_empty();
             found = subvol_with(at, &|r, _| r.found());
             if found.is_none() && !any {
                 found = subvol_with(at, &unlisted);
@@ -254,7 +254,7 @@ fn boot_subvol(dev: &Path) -> Option<String> {
 }
 
 /// The first subvolume right below `top`, by name, that `boots`.
-fn subvol_with(top: &Path, boots: &dyn Fn(bls::Root, &str) -> bool) -> Option<String> {
+fn subvol_with(top: &Path, boots: &dyn Fn(bls::Mounted, &str) -> bool) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     // A subvolume's own directory is inode 256 (BTRFS_FIRST_FREE_OBJECTID).
     let mut subs: Vec<_> = fs::read_dir(top)
@@ -265,7 +265,7 @@ fn subvol_with(top: &Path, boots: &dyn Fn(bls::Root, &str) -> bool) -> Option<St
         .filter(|n| !n.contains(','))
         .collect();
     subs.sort();
-    subs.into_iter().find(|n| boots(bls::Root(&top.join(n)), n))
+    subs.into_iter().find(|n| boots(bls::Mounted(&top.join(n)), n))
 }
 
 /// `file` as a read-only block device, /dev/loopN, that goes once nothing has it open or mounted: to keep until
@@ -432,7 +432,7 @@ mod tests {
         let at_c = c(at.to_str().unwrap()).unwrap();
         for (dir, top) in [(&dev, false), (&tree, true)] {
             peek_at(dir, at.to_str().unwrap(), top).unwrap();
-            assert!(bls::Root(&at).found());
+            assert!(bls::Mounted(&at).found());
             // A directory too is bound read-only.
             assert_eq!(fs::write(at.join("x"), "").unwrap_err().raw_os_error(), Some(libc::EROFS), "{top}");
             umount(&at_c);
@@ -476,8 +476,8 @@ mod tests {
         // The file system itself boots its kernel as its root; its tree bound somewhere is no root to name.
         for (from, want) in [(&dev, vec![format!("root=UUID={uuid}"), "ro".to_string()]), (&tree, vec![])] {
             peek_at(from, at.to_str().unwrap(), false).unwrap();
-            let list = bls::Root(&at).entries();
-            assert!(!bls::Root(&at).found());
+            let list = bls::Mounted(&at).entries();
+            assert!(!bls::Mounted(&at).found());
             assert_eq!(list.iter().flat_map(|(_, e)| bls::options(e)).collect::<Vec<_>>(), want);
             assert!(list.iter().all(|(c, e)| bls::loader_id(c, e) == "auto-linux-vmlinuz-6.1"));
             umount(&at_c);
