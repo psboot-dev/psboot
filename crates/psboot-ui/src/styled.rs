@@ -12,6 +12,7 @@ use crate::tree::node::Node;
 use crate::tree::paint::{self, Fill, Shadow};
 use crate::tree::prompt;
 use crate::tree::screen::Loaded;
+use crate::tree::sprites;
 use crate::tree::value::{Dialect, NativeFont, Rgba, native_color, native_font, number};
 use std::sync::{Arc, Mutex};
 
@@ -224,7 +225,7 @@ fn backdrop(c: &mut Canvas, cache: &mut Cache, t: &Theme, st: &Arc<Style>, sheet
     let r = st.radius * s;
     if let Some(sh) = &st.shadow {
         let sh = Shadow { x: sh.x * s, y: sh.y * s, blur: sh.blur * s, spread: sh.spread * s, color: sh.color };
-        paint::shadow_box(c, &mut paint::Kept::default(), all, b, r, &sh);
+        paint::shadow_box(c, &mut sprites::Kept::default(), all, b, r, &sh);
     }
     paint::fill_direct(c, all, b, r, &st.fill, 0.0);
     let line = st.stroke_width * s;

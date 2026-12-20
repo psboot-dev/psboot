@@ -387,7 +387,7 @@ fn exercise_in(root: &Node, dir: &Path, g: &mut Rng, dialect: Dialect) {
         let mut c = Canvas::new(cw, ch);
         FONTS.with_borrow_mut(|f| {
             let mut own = vec![];
-            super::source::resolve(f, &mut cache, &t, &m.screen, env.sheet, 1.0, &items, &mut own);
+            super::sprites::resolve(f, &mut cache, &t, &m.screen, env.sheet, 1.0, &items, &mut own);
             cache.images.own = own;
             let faces = Faces::default();
             let mut dr = Draw {
@@ -519,7 +519,7 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
     let shown: Vec<(&[usize], &Item)> = m.items.iter().zip(&items).map(|(m, it)| (&m.path[..], it)).collect();
     FONTS.with_borrow_mut(|f| {
         let mut own = vec![];
-        super::source::resolve(f, &mut cache, &t, &m.screen, sheet, 0.02, &shown, &mut own);
+        super::sprites::resolve(f, &mut cache, &t, &m.screen, sheet, 0.02, &shown, &mut own);
         cache.images.own = own;
         let p = Pics { c: &mut c, images: &mut cache.images, s: 0.02, faces: None };
         let mut d = Draw { p, f, faces: &faces, sheet, themes_root: dir, done: 0.5 };

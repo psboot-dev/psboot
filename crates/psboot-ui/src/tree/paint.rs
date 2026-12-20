@@ -1,12 +1,11 @@
 //! A native tree's paint: fills of a colour with alpha or a gradient, rounded and stroked boxes, soft shadows and
 //! arcs, on psboot's canvas inside a clip. Gradients and shadows are made once per size as pictures and kept.
 use super::draw::Px;
+use super::sprites::{Kept, key};
 use super::value::{Rgba, native_color, number};
 use crate::gfx::Canvas;
 use crate::icons::Sprite;
-use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::rc::Rc;
+use std::hash::{Hash, Hasher};
 
 /// The most colours of a gradient.
 pub const STOPS_MAX: usize = 3;
@@ -14,10 +13,8 @@ pub const STOPS_MAX: usize = 3;
 pub const BLUR_MAX: f32 = 128.0;
 pub const SPREAD_MAX: f32 = 128.0;
 pub const OFFSET_MAX: f32 = 1024.0;
-/// The most pixels of one kept picture, of all of them, and how many are kept.
+/// The most pixels of one kept picture.
 const SPRITE_MAX: i64 = 8 << 20;
-const KEPT_MAX: usize = 24 << 20;
-const KEPT_COUNT: usize = 256;
 /// Functions inside a value's arguments at most.
 const DEPTH_MAX: usize = 8;
 
@@ -115,45 +112,6 @@ pub fn shadow(v: &str) -> Option<Shadow> {
         spread: c(n[3], SPREAD_MAX),
         color,
     })
-}
-
-/// Pictures made for paint, by what they are, kept between frames.
-#[derive(Default)]
-pub struct Kept {
-    made: HashMap<u64, Option<Rc<Sprite>>>,
-    px: usize,
-}
-
-impl Kept {
-    pub fn get(&mut self, key: u64, make: impl FnOnce() -> Option<Sprite>) -> Option<Rc<Sprite>> {
-        match self.kept(key) {
-            Some(s) => s,
-            None => self.keep(key, make()),
-        }
-    }
-
-    /// What is kept for `key`: `None` when nothing is, `Some(None)` when nothing could be made.
-    pub fn kept(&self, key: u64) -> Option<Option<Rc<Sprite>>> {
-        self.made.get(&key).cloned()
-    }
-
-    pub fn keep(&mut self, key: u64, s: Option<Sprite>) -> Option<Rc<Sprite>> {
-        let s = s.map(Rc::new);
-        let n = s.as_ref().map_or(0, |s| s.px.len());
-        if self.made.len() >= KEPT_COUNT || self.px.saturating_add(n) > KEPT_MAX {
-            self.made.clear();
-            self.px = 0;
-        }
-        self.px += n;
-        self.made.insert(key, s.clone());
-        s
-    }
-}
-
-pub fn key(what: impl Hash) -> u64 {
-    let mut h = DefaultHasher::new();
-    what.hash(&mut h);
-    h.finish()
 }
 
 /// `a` (0 to 1) of `rgb` over the pixel at `i`.
