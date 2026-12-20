@@ -294,3 +294,6 @@ pub fn builtin() -> Vec<&'static dyn Plugin> {
         &PowerMenu,
     ]
 }
+
+#[cfg(test)]
+mod tests;

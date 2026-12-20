@@ -11,13 +11,13 @@ use std::sync::Once;
 
 /// An entry in the menu: its root, its file as [`bls::loader_id`] names it, and why to ask before it boots.
 #[derive(Clone)]
-struct At {
+pub(crate) struct At {
     dev: PathBuf,
     name: String,
     /// psboot's id: two entries may have one systemd-boot name.
     id: String,
     title: String,
-    why: Option<String>,
+    pub(crate) why: Option<String>,
     /// Why it cannot start: it is grey.
     off: Option<&'static str>,
     /// An EFI program that is not Linux.
@@ -59,7 +59,7 @@ pub(crate) struct Chosen {
 }
 
 /// A plugin's command line ([`Plugin::console`]), unless the [`crate::Policy`](crate::opts::Policy) says none.
-fn console() -> Option<fn()> {
+pub(crate) fn console() -> Option<fn()> {
     plugins().iter().find_map(|p| p.console()).filter(|_| policy().console)
 }
 
@@ -79,7 +79,7 @@ fn picked(a: Option<&At>) -> Pick {
     a.map_or(Pick::Again, |a| Pick::Entry(a.clone()))
 }
 
-fn notes() -> Vec<String> {
+pub(crate) fn notes() -> Vec<String> {
     let locked = policy().locked.then(|| "Secure Boot: only signed kernels boot".to_string());
     let tpm = crate::measure::no_driver().then(|| "TPM: no driver for it, nothing is measured".to_string());
     // That no root is there, or is still looked for behind the menu, is in the log alone.
@@ -351,13 +351,14 @@ mod items;
 mod submenu;
 use editor::edit;
 use hot::{ended, kinds, shortcut, typed_key};
-use items::{Found, Spot, advanced_item, items, listed, restart_look, spot, tools};
+use items::{Found, Spot, advanced_item, restart_look, spot, tools};
 pub(crate) use items::{item_ids, look_of, pick_item};
-use submenu::{CAME, advanced, came, opened, submenu, submenus};
-pub(crate) use submenu::{behind, looking, take_behind};
-
+pub(crate) use items::{items, listed};
 #[cfg(test)]
-mod plugin_hooks;
+pub(crate) use submenu::looked;
+use submenu::{CAME, advanced, opened, submenu};
+pub(crate) use submenu::{behind, looking, take_behind};
+pub(crate) use submenu::{came, submenus};
 
 #[cfg(test)]
 mod tests {

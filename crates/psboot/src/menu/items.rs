@@ -5,14 +5,14 @@ use crate::{Place, Plugin, Root, Want, bli, bls, disk, log, plugins, policy, pro
 use std::path::{Path, PathBuf};
 
 /// A plugin's item in a part of the menu, and its number there.
-pub(super) struct Found {
+pub(crate) struct Found {
     pub(super) plugin: &'static dyn Plugin,
     pub(super) n: usize,
-    pub(super) item: ui::Item,
+    pub(crate) item: ui::Item,
 }
 
 /// The plugins' items for `place`, but those loader.conf takes away ([`bli::shown`]).
-pub(super) fn items(place: Place) -> Vec<Found> {
+pub(crate) fn items(place: Place) -> Vec<Found> {
     let of = |p: &&'static dyn Plugin| {
         let plugin = *p;
         p.items(place).into_iter().enumerate().map(move |(n, item)| Found { plugin, n, item })
@@ -63,7 +63,7 @@ pub(crate) fn pick_item(roots: &[Root], dev: &Path, wants: &[Want]) {
 }
 
 /// The entries of `roots` as a menu shows them, and where each is.
-pub(super) fn listed<'a>(roots: impl Iterator<Item = &'a Root>) -> (Vec<ui::Item>, Vec<At>) {
+pub(crate) fn listed<'a>(roots: impl Iterator<Item = &'a Root>) -> (Vec<ui::Item>, Vec<At>) {
     let edit = policy().edit;
     let (mut shown, mut at) = (vec![], vec![]);
     for r in roots {

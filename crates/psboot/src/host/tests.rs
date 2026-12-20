@@ -1,7 +1,6 @@
 //! A plugin with every hook of [`Plugin`], as a machine's own build implements them, driven as far as psboot
 //! goes without a disk, a screen or root: a hook added, removed or changed fails here, not in that machine's build.
-//! In the menu module to reach what the menu asks of the plugins.
-use super::{came, console, item_ids, items, listed, submenus};
+use crate::menu::{came, console, item_ids, items, listed, submenus};
 use crate::{Boot, Opts, Picked, Place, Plugin, Power, Root, Submenu, bls, disk, ui};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -279,13 +278,18 @@ fn every_hook() {
     // no note while it looks or at the end of the wait: the log has both.
     let search = crate::search::Search::new(Duration::ZERO, std::time::Instant::now());
     let none = vec!["/dev/psboot-hooks-none".to_string()];
-    super::behind(crate::Behind { specs: none, search, what: "psboot.root=none not".into(), wait: Duration::ZERO });
-    assert!(super::notes().iter().all(|n| !n.contains("psboot.root")));
+    crate::menu::behind(crate::Behind {
+        specs: none,
+        search,
+        what: "psboot.root=none not".into(),
+        wait: Duration::ZERO,
+    });
+    assert!(crate::menu::notes().iter().all(|n| !n.contains("psboot.root")));
     let (devices, unlock) = (times("devices"), times("unlock"));
-    assert!(!super::submenu::looked() && super::looking());
-    assert!(!super::submenu::looked() && !super::looking());
+    assert!(!crate::menu::looked() && crate::menu::looking());
+    assert!(!crate::menu::looked() && !crate::menu::looking());
     assert_eq!((times("devices"), times("unlock")), (devices + 1, unlock));
-    assert!(super::notes().iter().all(|n| !n.contains("psboot.root")));
+    assert!(crate::menu::notes().iter().all(|n| !n.contains("psboot.root")));
     if crate::policy().console {
         console().expect("the plugin's command line")();
         assert!(OPENED.load(Ordering::Relaxed));
