@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 libc.workspace = true
 psboot-core.workspace = true
+psboot-formats.workspace = true
 psboot-rt.workspace = true
 psboot-sig.workspace = true
 

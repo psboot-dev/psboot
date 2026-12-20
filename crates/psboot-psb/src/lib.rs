@@ -144,7 +144,7 @@ fn unpack_as(
     locked: bool,
     verify: impl Fn(&[u8], &[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
-    let (b, s) = sig::split(file);
+    let (b, s) = psboot_formats::psb::split(file);
     if let (true, Some(s)) = (locked, s) {
         verify(b, s).map_err(|e| io::Error::other(format!("its signature: {e}")))?;
     }
@@ -348,7 +348,7 @@ mod tests {
         let so = Entry::new("usr/lib/psboot/plugins/x.so", FILE | 0o755, b"\x7fELF");
         let data = cpio::write([theme.clone()]).unwrap();
         let code = cpio::write([theme, so]).unwrap();
-        let signed = |b: &[u8]| sig::append(b, b"signature");
+        let signed = |b: &[u8]| psboot_formats::psb::append(b, b"signature");
         let good = |_: &[u8], s: &[u8]| if s == b"signature" { Ok(()) } else { Err(io::Error::other("forged")) };
         let bad = |_: &[u8], _: &[u8]| Err(io::Error::other("no trusted key signed it"));
         let run = |name: &str, file: &[u8], locked, verify: &dyn Fn(&[u8], &[u8]) -> io::Result<()>| {
