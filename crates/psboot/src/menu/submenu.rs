@@ -28,7 +28,7 @@ pub(super) fn submenu(place: Place) -> Pick {
 }
 
 /// The plugins' own menus now ([`Plugin::submenu`]), each with its plugin.
-pub(super) fn submenus() -> Vec<(&'static dyn Plugin, Submenu)> {
+pub(crate) fn submenus() -> Vec<(&'static dyn Plugin, Submenu)> {
     plugins().iter().filter_map(|p| p.submenu().map(|m| (*p, m))).collect()
 }
 
@@ -82,7 +82,7 @@ pub(crate) fn take_behind() -> Option<Behind> {
 }
 
 /// A look for the root behind the menu: whether it came. At the end of the wait the log says there is none.
-pub(super) fn looked() -> bool {
+pub(crate) fn looked() -> bool {
     let mut behind = BEHIND.lock().unwrap();
     let Some(b) = behind.as_mut() else { return false };
     match b.step() {
@@ -103,7 +103,7 @@ pub(super) fn looked() -> bool {
 
 /// Asked each second while a menu is up: whether roots came, which it keeps in `late`, or the root looked for
 /// behind it ([`behind`]).
-pub(super) fn came(late: &RefCell<Vec<Root>>) -> bool {
+pub(crate) fn came(late: &RefCell<Vec<Root>>) -> bool {
     late.borrow_mut().extend(plugins().iter().flat_map(|p| p.late()));
     looked() || !late.borrow().is_empty()
 }
