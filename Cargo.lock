@@ -912,6 +912,9 @@ dependencies = [
 [[package]]
 name = "psboot-rt"
 version = "0.1.1"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "psboot-selinux"
