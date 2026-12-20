@@ -1,7 +1,7 @@
 //! What a helper in the booted OS reads as systemd goes down to a reboot, to load psboot's kernel for a warm
 //! reboot: the reboot parameter, whether the shutdown is a poweroff, and whether the firmware's setup was asked
 //! for.
-use crate::{efivar, log};
+use psboot_core::{efivar, log};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -87,7 +87,7 @@ pub fn firmware_setup_asked() -> bool {
 
 /// Drops a kernel loaded earlier, so the reboot is the firmware's.
 pub fn unload() -> io::Result<()> {
-    crate::kexec::file_unload()
+    psboot_core::kexec::file_unload()
 }
 
 #[cfg(test)]

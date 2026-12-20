@@ -97,7 +97,7 @@ fn run(c: &mut Command) -> io::Result<std::process::ExitStatus> {
 }
 
 /// KEXEC_FILE_UNLOAD, which forgets one kexec_load loaded too.
-pub(crate) fn file_unload() -> io::Result<()> {
+pub fn file_unload() -> io::Result<()> {
     const KEXEC_FILE_UNLOAD: libc::c_ulong = 1;
     let r = unsafe { libc::syscall(SYS_KEXEC_FILE_LOAD, -1, -1, 0, std::ptr::null::<u8>(), KEXEC_FILE_UNLOAD) };
     if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
