@@ -614,7 +614,14 @@ mod tests {
         c.refresh("STATUS", &mut last);
         t.join().unwrap();
         assert_eq!(connected(&last).as_deref(), Some(&b"Home"[..]));
-        // wpa_supplicant is gone.
+        // wpa_supplicant is gone: once a child another test has forked, which holds its socket until it execs, has
+        // let it go too, and a connect to it is refused.
+        let mut tries = 0;
+        while UnixDatagram::unbound().unwrap().connect(&b).is_ok() {
+            tries += 1;
+            assert!(tries < 200, "the peer's socket is still open");
+            thread::sleep(Duration::from_millis(10));
+        }
         c.refresh("STATUS", &mut last);
         assert_eq!(last, "");
         drop(c);
