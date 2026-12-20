@@ -186,7 +186,7 @@ fn check_contract(root: &Path, runtime: &str, stored: Option<&Layout>) -> Res {
     let theirs = String::from_utf8_lossy(&o.stdout).trim().to_string();
     if !o.status.success() || theirs != CONTRACT {
         let theirs = if o.status.success() && !theirs.is_empty() { theirs.as_str() } else { "none" };
-        let (cmd, again) = (names().command, names().store_again);
+        let (cmd, again) = (names().words.command, names().store_again);
         let store = stored.map_or(String::new(), |l| {
             format!(
                 "; it is from {l}, named by the catalog the image was stored by: store the image again with this \

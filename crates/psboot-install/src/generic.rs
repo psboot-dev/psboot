@@ -5,7 +5,7 @@ use crate::Res;
 use crate::free::Free;
 use crate::platform::{Bundle, Drive, Names, Platform};
 use crate::target::Target;
-use psboot_images::installer::{COMMAND, FREE, KERNEL, LIST, NATIVE, UPDATE};
+use psboot_images::installer::{COMMAND, FREE, KERNEL, LIST, NATIVE, UPDATE, Words};
 use psboot_images::settings::{self, get};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -28,8 +28,7 @@ fn leak(s: &str) -> &'static str {
 pub fn names_from(conf: &str) -> Res<Names> {
     let list = get(conf, LIST).ok_or("no list= in the installer's config")?;
     Ok(Names {
-        list: leak(list),
-        command: "psboot-install",
+        words: Words::own(leak(list)),
         installer: COMMAND,
         runtime: "usr/lib/psboot/install-runtime",
         settings: "psboot-install.conf",
@@ -37,8 +36,6 @@ pub fn names_from(conf: &str) -> Res<Names> {
         // The progress page's, which this platform does not serve.
         title: "",
         restart_into: "",
-        store_how: "store them on a USB drive beforehand (psboot's \"Download to a USB drive\" in Install Linux…, or \
-                    psboot-install store IMAGE --to DRIVE in Linux)",
         store_again: "psboot-install store, or psboot's \"Download to a USB drive\"",
         store_users: "psboot-install and psboot's Install Linux…",
     })
@@ -135,7 +132,7 @@ mod tests {
     #[test]
     fn named_by_its_config() {
         let n = names_from("# Apple Silicon Macs\nlist=asahi\n").unwrap();
-        assert_eq!(n.list, "asahi");
+        assert_eq!(n.words.list, "asahi");
         assert_eq!(names_from("lists=x\n").err().as_deref(), Some("no list= in the installer's config"));
         assert_eq!(
             update_from("list=asahi\nupdate=https://asahi.psboot.dev/esp/\n"),

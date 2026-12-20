@@ -8,7 +8,7 @@ use crate::stores::{part_node, with_store};
 use psboot_blk::drives::{Partition, Table};
 use psboot_blk::free::{self as room, MARK};
 use psboot_blk::gpt::{self, Damaged, Entry};
-use psboot_images::installer::{self, CANCEL, COMMAND, CONF, FREE, LIST};
+use psboot_images::installer::{self, CANCEL, COMMAND, CONF, FREE, LIST, Words};
 use psboot_images::settings::{self, Backend, Filesystem, SharedEsp, get};
 use std::fs;
 use std::io::Write;
@@ -273,12 +273,8 @@ fn spawn(args: &[&str]) -> Result<Child, String> {
 }
 
 impl Installer for Free {
-    fn list(&self) -> &'static str {
-        self.list
-    }
-
-    fn store_how(&self) -> &'static str {
-        "store one on a USB drive (psboot-install store IMAGE --to DRIVE in Linux)"
+    fn words(&self) -> Words {
+        Words::own(self.list)
     }
 
     fn targets(&self, drives: &[Drive]) -> Vec<Target> {

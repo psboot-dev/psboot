@@ -1,15 +1,19 @@
 //! The installer a platform gives psboot, and the drives it is offered.
 use psboot_blk::drives::Drive;
 use psboot_blk::free::Room;
+use psboot_images::installer::Words;
 use psboot_images::settings::{Backend, FILESYSTEMS, Filesystem};
 use std::process::Child;
 
 /// A platform's installer, in its psboot.
 pub trait Installer: Sync {
+    /// The catalog's list of the images it installs, its command and how to have an image without the network, as the
+    /// installer itself has them.
+    fn words(&self) -> Words;
     /// The catalog's list of the images it installs: "ps5".
-    fn list(&self) -> &'static str;
-    /// How to have an image without the network.
-    fn store_how(&self) -> &'static str;
+    fn list(&self) -> &'static str {
+        self.words().list
+    }
     /// Of `drives`, the ones it installs to.
     fn targets(&self, drives: &[Drive]) -> Vec<Target>;
     /// Why `drive` is none of [`Installer::targets`], for the screens to say so; None, the default, says nothing of

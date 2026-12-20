@@ -30,6 +30,7 @@ pub use blkpg::kernel_parts;
 pub use config::{config, hook as test_hook};
 pub use kmod::{DIR as MODULES_DIR, load as load_modules};
 pub use platform::{Bundle, Drive, Names, Platform, names, set as set_platform};
+pub use psboot_images::installer::Words;
 pub use psboot_core::config::replace;
 pub use root::{PSBOOT_EFI, Root, image_psboot};
 pub use runtime::PLATFORM as METHOD_PLATFORM;
@@ -63,7 +64,9 @@ pub fn out(line: &str) {
 
 fn name() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
-    NAME.get_or_init(|| me().file_name().map_or_else(|| names().command.into(), |n| n.to_string_lossy().into_owned()))
+    NAME.get_or_init(|| {
+        me().file_name().map_or_else(|| names().words.command.into(), |n| n.to_string_lossy().into_owned())
+    })
 }
 
 /// A line of the log, after the program's name.

@@ -113,7 +113,7 @@ pub fn run(root: &str) -> Res {
         offline(&format!(
             "no network: {check}. {} not in an image store: {}",
             missing.join(" and "),
-            names().store_how
+            names().words.store_how()
         ));
     };
     let addr = address(&up).or_else(|| fs::read_to_string(ADDR).ok());
@@ -142,7 +142,7 @@ pub fn run(root: &str) -> Res {
         log(&format!("progress page: {url}"));
         // On the TV only: the log is on the page.
         match new_token() {
-            Ok(t) => println!("{}: progress page: {url}?token={t}", names().command),
+            Ok(t) => println!("{}: progress page: {url}?token={t}", names().words.command),
             Err(e) => log(&format!("{TOKEN}: {e}; no progress page")),
         }
     }
@@ -322,7 +322,7 @@ fn page(path: &str, query: &str, token: &str) -> (&'static str, Vec<u8>) {
 
 /// What the page did: in the log, and on the screen.
 fn note(msg: &str) {
-    let line = format!("{}: {msg}\n", names().command);
+    let line = format!("{}: {msg}\n", names().words.command);
     for f in [LOG, "/dev/console"] {
         if let Ok(mut f) = fs::OpenOptions::new().append(true).open(f) {
             let _ = f.write_all(line.as_bytes());

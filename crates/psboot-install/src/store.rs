@@ -123,7 +123,7 @@ fn open_all(skip: &[String]) -> Vec<(Arc<Mount>, Store)> {
                 continue;
             }
         };
-        if let Some(s) = Store::open(&m.dir, names().list) {
+        if let Some(s) = Store::open(&m.dir, names().words.list) {
             log(&format!("an image store on {dev} ({kind}): {} layouts", s.layouts.len()));
             out.push((m, s));
         }
@@ -346,7 +346,7 @@ fn disk_of(dev: &str) -> String {
 fn refused(dev: &str) -> Option<String> {
     let disk = disk_of(&fs::canonicalize(dev).map_or(dev.to_string(), |p| p.to_string_lossy().into_owned()));
     if let Some(what) = platform().installs_to(&disk) {
-        return Some(format!("{dev} is on {what}, which {} installs to", names().command));
+        return Some(format!("{dev} is on {what}, which {} installs to", names().words.command));
     }
     let running = mounts::table()
         .into_iter()
@@ -421,7 +421,7 @@ pub fn command(image: &str, to: &str, url: Option<&str>, live: bool) -> Res {
         },
     };
     crate::step("Downloading the image");
-    let layout = psboot_registry::store::store(&m.dir, names().list, fs, free(&m.dir), &catalog, image)?;
+    let layout = psboot_registry::store::store(&m.dir, names().words.list, fs, free(&m.dir), &catalog, image)?;
     keep_bundle(&m.dir, &layout, &catalog, image, fs)?;
     if live {
         crate::step("Making the live files");
@@ -438,7 +438,7 @@ pub fn command(image: &str, to: &str, url: Option<&str>, live: bool) -> Res {
 /// The catalog stored beside the layout that is `image`'s in the store at `top`.
 fn stored_catalog(top: &Path, image: &str) -> Option<Vec<u8>> {
     let have = st::layouts(&top.join(DIR));
-    let (found, _) = st::image_of(&have, names().list, image);
+    let (found, _) = st::image_of(&have, names().words.list, image);
     found?.0.catalog.clone()
 }
 
@@ -457,7 +457,7 @@ fn watch_cancel() {
 
 /// The reference and digest `catalog` stored `image` as.
 fn stored_as(catalog: &[u8], image: &str) -> Res<(String, String)> {
-    let list = psboot_images::catalog::list(catalog, names().list)?;
+    let list = psboot_images::catalog::list(catalog, names().words.list)?;
     let o = st::offer(&list, image).ok_or_else(|| format!("the catalog does not name {image}"))?;
     let digest = o.digest.ok_or_else(|| format!("{}: the catalog has no digest for it", o.image))?;
     Ok((o.image, digest))

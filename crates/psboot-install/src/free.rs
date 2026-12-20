@@ -204,7 +204,7 @@ fn repair_hint(f: &File, sector: u64, disk: &str) -> String {
         Some(d) => format!(
             ": {} is damaged; {} repair {disk} writes it again from {}",
             copies(d).0,
-            names().command,
+            names().words.command,
             copies(d).1
         ),
         None => String::new(),
@@ -489,7 +489,7 @@ impl Target for Free {
         {
             return Err(format!(
                 "{part}, made for it, not removed: {x}; remove it with {} remove {disk} {} --name {} --esp {esp}",
-                names().command,
+                names().words.command,
                 e.n,
                 e.name
             ));
@@ -499,7 +499,7 @@ impl Target for Free {
             Ok(()) => Ok(Some(format!("{part}, made for it, removed again: {disk}'s partitions are as before"))),
             Err(x) => Err(format!(
                 "{part}, made for it, not removed: {x}; remove it with {} remove {disk} {} --name {}",
-                names().command,
+                names().words.command,
                 e.n,
                 e.name
             )),
