@@ -17,7 +17,7 @@ use std::process::{Command, Stdio, exit};
 use std::thread::sleep;
 use std::time::Duration;
 
-pub const LOG: &str = "/tmp/psboot-install.log";
+pub use psboot_images::installer::LOG;
 /// The progress page's.
 const PORT: u16 = 8085;
 /// Lines of the installer's and the kernel's log on the progress page.

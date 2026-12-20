@@ -137,7 +137,7 @@ const FAILED_LINES: usize = 40;
 /// How long the child's output is read on after it ended.
 const READERS: Duration = Duration::from_secs(1);
 /// Where psboot-install's `auto` keeps its whole log, and so a platform's installer on it.
-const INSTALL_LOG: &str = "/tmp/psboot-install.log";
+const INSTALL_LOG: &str = installer::LOG;
 
 pub struct Install;
 
