@@ -112,7 +112,7 @@ fn setup(title: &'static str, plugins: Vec<&'static dyn Plugin>) {
     psboot_blk::gpt::elsewhere(|disk| self::plugins().iter().find_map(|p| p.gpt_at(disk)));
     psboot_blk::root::rank(|name| {
         let asked = self::plugins().iter().find_map(|p| p.disk_rank(name));
-        asked.or_else(|| psboot_core::home::started_from(name).then_some(0))
+        asked.or_else(|| psboot_core::home::holds_own_dir(name).then_some(0))
     });
     ui::on_power(power_button);
     disk::umount(psboot_core::MNT_C);
