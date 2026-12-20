@@ -7,6 +7,7 @@ use crate::look::{self, Cache};
 use crate::osk::{self, Osk};
 use crate::theme::Theme;
 use crate::tree::draw::Px;
+use crate::tree::metrics;
 use crate::tree::node::Node;
 use crate::tree::paint::{self, Fill, Shadow};
 use crate::tree::prompt;
@@ -179,7 +180,7 @@ struct Sheet {
 impl Sheet {
     fn on(c: &Canvas, st: &Style) -> Sheet {
         let (s, w, h) = (c.scale(), c.w as f32, c.h as f32);
-        let (mid, bw) = (w / 2.0, (look::READING_WIDTH * s).min(w * 0.9));
+        let (mid, bw) = (w / 2.0, (metrics::READING_WIDTH * s).min(w * 0.9));
         let pad = st.padding * s;
         let (x0, x1) = ((mid - bw / 2.0 - pad).max(0.0), (mid + bw / 2.0 + pad).min(w));
         let (y0, y1) = (TOP * s, (h - BOTTOM * s).max(TOP * s));
@@ -417,9 +418,9 @@ pub(crate) fn page(
     centre(c, f, st.head, s, mid, HEAD_AT * s, st.dim, head, bw);
     sh.rule(c, st);
     hints(c, f, cache, st, mid, keys);
-    let (line, top) = (st.line * s, look::PAGE_TOP * s);
+    let (line, top) = (st.line * s, metrics::PAGE_TOP * s);
     let rows = wrap(f, st.body, s, text, bw);
-    let per = (((look::foot(c) - look::ABOVE_FOOT * s - top) / line) as usize).max(1);
+    let per = (((metrics::foot(c) - metrics::ABOVE_FOOT * s - top) / line) as usize).max(1);
     let first = first.min(rows.len().saturating_sub(per));
     for (i, r) in rows.iter().skip(first).take(per).enumerate() {
         put(c, f, st.body, s, sh.x, top + line * i as f32, st.text, r);
@@ -450,11 +451,11 @@ pub(crate) fn console(
     centre(c, f, st.title, s, mid, TITLE_AT * s, st.text, title, bw * 0.6);
     hints(c, f, cache, st, mid, keys);
     // From the bottom: the keyboard, the field over it, the rows in what is left.
-    let foot = look::foot(c);
-    let (unit, keys_top) = look::osk_place(foot, s, bw, osk.is_some());
-    let (h, line, top) = (look::FIELD * s, st.line * s, look::CONSOLE_TOP * s);
-    let y = keys_top - look::FIELD_GAP * s - h;
-    let per = (((y - look::FIELD_GAP * s - top) / line) as usize + 1).max(1);
+    let foot = metrics::foot(c);
+    let (unit, keys_top) = metrics::osk_place(foot, s, bw, osk.is_some());
+    let (h, line, top) = (metrics::FIELD * s, st.line * s, metrics::CONSOLE_TOP * s);
+    let y = keys_top - metrics::FIELD_GAP * s - h;
+    let per = (((y - metrics::FIELD_GAP * s - top) / line) as usize + 1).max(1);
     let back = back.min(rows.len().saturating_sub(per));
     let from = rows.len().saturating_sub(back + per);
     for (i, r) in rows[from..rows.len() - back].iter().enumerate() {
@@ -496,11 +497,11 @@ pub(crate) fn entry(
     sh.rule(c, st);
     hints(c, f, cache, st, mid, keys);
     // From the bottom: the keyboard, the note over it, the lines in what is left.
-    let foot = look::foot(c);
-    let (unit, keys_top) = look::osk_place(foot, s, bw, osk.is_some());
-    centre(c, f, st.head, s, mid, keys_top - look::NOTE_OVER_KEYS * s, st.dim, note, bw);
-    let (h, step, top) = (look::FIELD * s, look::ENTRY_STEP * s, look::ENTRY_TOP * s);
-    let room = (((keys_top - look::ENTRY_ROOM * s - top) / step) as usize).max(1);
+    let foot = metrics::foot(c);
+    let (unit, keys_top) = metrics::osk_place(foot, s, bw, osk.is_some());
+    centre(c, f, st.head, s, mid, keys_top - metrics::NOTE_OVER_KEYS * s, st.dim, note, bw);
+    let (h, step, top) = (metrics::FIELD * s, metrics::ENTRY_STEP * s, metrics::ENTRY_TOP * s);
+    let room = (((keys_top - metrics::ENTRY_ROOM * s - top) / step) as usize).max(1);
     let first = at.0.saturating_sub(room - 1).min(lines.len().saturating_sub(room));
     let (u, font) = (h / 72.0, st.field_font);
     for (i, l) in lines.iter().enumerate().skip(first).take(room) {

@@ -178,49 +178,6 @@ fn drop_true(n: &mut Node, sheet: &Sheet) {
     }
 }
 
-/// `text`'s lines broken into rows no wider than `max` by `width`, between words where it can, inside a word
-/// wider than a row; at most `most` rows, the last ending in `…` when there is more.
-pub fn wrap(text: &str, max: u32, most: usize, width: &dyn Fn(&str) -> u32) -> Vec<String> {
-    let mut rows: Vec<String> = vec![];
-    'all: for line in text.lines() {
-        let mut row = String::new();
-        for word in line.split_whitespace() {
-            let with = if row.is_empty() { word.to_string() } else { format!("{row} {word}") };
-            if width(&with) <= max {
-                row = with;
-                continue;
-            }
-            if !row.is_empty() {
-                rows.push(std::mem::take(&mut row));
-            }
-            for c in word.chars() {
-                row.push(c);
-                if row.chars().count() > 1 && width(&row) > max {
-                    row.pop();
-                    rows.push(std::mem::replace(&mut row, c.to_string()));
-                }
-                if rows.len() > most {
-                    break 'all;
-                }
-            }
-        }
-        rows.push(row);
-        if rows.len() > most {
-            break;
-        }
-    }
-    if rows.len() > most {
-        rows.truncate(most);
-        if let Some(last) = rows.last_mut() {
-            while !last.is_empty() && width(&format!("{last}…")) > max {
-                last.pop();
-            }
-            last.push('…');
-        }
-    }
-    rows
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,18 +300,5 @@ mod tests {
         assert_eq!(build(&r, &Sheet::new(&r), Ask::Secret, &rows(&["Disk"])).unwrap().input, Some(vec![2]));
         let r = root("dialog_password { panel { text { } edit { id = __pass__ } password { } } }");
         assert_eq!(build(&r, &Sheet::new(&r), Ask::Secret, &rows(&["Disk"])).unwrap().input, Some(vec![2]));
-    }
-
-    #[test]
-    fn rows_wrap_between_words_and_inside_long_ones() {
-        let w = |s: &str| s.chars().count() as u32 * 10;
-        assert_eq!(wrap("one two three", 80, 9, &w), ["one two", "three"]);
-        assert_eq!(wrap("a\n\nb", 80, 9, &w), ["a", "", "b"]);
-        assert_eq!(wrap(&"x".repeat(20), 80, 9, &w), ["xxxxxxxx", "xxxxxxxx", "xxxx"]);
-        assert_eq!(wrap("one two three four", 80, 2, &w), ["one two", "three…"]);
-        assert_eq!(wrap(&"x".repeat(99), 30, 2, &w), ["xxx", "xx…"]);
-        assert!(wrap("", 80, 9, &w).is_empty());
-        // Too narrow for one character: one a row all the same.
-        assert_eq!(wrap("ab", 5, 9, &w), ["a", "b"]);
     }
 }

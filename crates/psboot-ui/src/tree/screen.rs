@@ -1,13 +1,14 @@
 //! psboot's boot menu in a BURG theme: the theme loaded once, its tree with psboot's entries and corner tools as
 //! items, drawn with psboot's own extras (warning badges, notes, a bar, a title), and the countdown drawn again
 //! alone between the seconds.
-use super::dialog::{Ask, Dialog, LINES_DEFAULT, LINES_MAX, ROWS_MAX, build, wrap};
+use super::dialog::{Ask, Dialog, LINES_DEFAULT, LINES_MAX, ROWS_MAX, build};
 use super::draw::Typed;
-use super::draw::{Draw, Images, Pics, Px, pf2_size, px, shown};
+use super::draw::{Draw, Images, Pics, Px, pf2_size, px};
 use super::keys::{Action, KeyName, bindings};
 use super::layout::layout_over;
 use super::layout::{self, Env};
 use super::menu::{Entry, Menu, choose_class, select_path, set_position};
+use super::metrics::{self, shown, wrap};
 use super::node::{self, Node};
 use super::pf2::{self, Faces};
 use super::places;
@@ -738,7 +739,7 @@ pub(crate) fn frame(
     let step = (ROOM * gs) as i64;
     if back && !native {
         let y = heading(base.as_ref().map_or(&menu.screen, |m| &m.screen), s, gs);
-        let (size, line) = (look::TITLE * gs, TITLE_LINE * gs);
+        let (size, line) = (metrics::TITLE * gs, TITLE_LINE * gs);
         let rows = look::words(f, true, size, title, cw * TITLE_SHARE, 2);
         let tw = rows.iter().map(|r| f.width(true, size, r)).fold(0.0f32, f32::max).ceil() as i64;
         let (ascent, height) = f.line(true, size);
@@ -1026,8 +1027,8 @@ pub(crate) fn dialog(
         }
     }
     let y = heading(&screen.screen, s, gs);
-    look::centred(c, f, true, look::TITLE * gs, mid, y, TITLE_LINE * gs, t.text, title, cw * TITLE_SHARE, 2);
-    let foot = look::foot(c);
+    look::centred(c, f, true, metrics::TITLE * gs, mid, y, TITLE_LINE * gs, t.text, title, cw * TITLE_SHARE, 2);
+    let foot = metrics::foot(c);
     look::hints(c, f, cache, t, mid, foot, gs, keys);
     if let (Shown::Message { answer: true }, Some(n)) = (&typed, d.focus.as_ref().and_then(|p| d.node.at(p)))
         && !cache.hints.is_empty()

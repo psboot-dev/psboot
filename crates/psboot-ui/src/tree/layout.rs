@@ -1,12 +1,11 @@
 //! BURG's layout (menu/ext/widget.c `grub_widget_init`): natural sizes children first, then placement parents
 //! first, then `grub_widget_scroll`. Everything is in theme pixels (cells in text mode) and saturating.
-use super::draw::{TEXT_MAX, TextStyle, shown};
 use super::keys;
+use super::metrics::{self, TEXT_MAX, TextStyle, shown};
 use super::node::{Node, TREE_DEPTH};
 use super::pf2;
 use super::source::{self, Source};
 use super::value::{Axis, Bitmap, Dialect, Kind, Mode, Sheet, int, pick};
-use crate::look;
 use std::path::Path;
 
 /// Nodes below this depth are not laid out. A menu puts a template's subtree inside the screen's, so a laid
@@ -216,7 +215,7 @@ fn native_text(env: &Env, node: &Node, width: Option<i32>) -> (i32, i32) {
     let line = wh((env.text_size)("", font)).1;
     match width.filter(|&w| w > 0 && st.wrap > 1) {
         Some(most) => {
-            let rows = super::dialog::wrap(&t, most as u32, st.wrap, &w).len().max(1) as i32;
+            let rows = metrics::wrap(&t, most as u32, st.wrap, &w).len().max(1) as i32;
             (most, line.saturating_mul(rows))
         }
         None => (wh((w(&t), 0)).0, line),
@@ -229,9 +228,9 @@ fn source_size(env: &Env, node: &Node, src: Source) -> (i32, i32) {
     let side = ["height", "width"].iter().find_map(|k| get_size(env, node, k, 0, Axis::H).filter(|&v| v > 0));
     let side = side.unwrap_or(SOURCE_SIDE);
     match src {
-        Source::Pad(name) if look::shape(name).is_none() => {
-            let text = (env.text_size)(name, &format!("Inter 600 {}", side as f32 * look::PILL_FONT)).0 as f32;
-            ((text + side as f32 * look::PILL_PAD).ceil() as i32, side)
+        Source::Pad(name) if metrics::shape(name).is_none() => {
+            let text = (env.text_size)(name, &format!("Inter 600 {}", side as f32 * metrics::PILL_FONT)).0 as f32;
+            ((text + side as f32 * metrics::PILL_PAD).ceil() as i32, side)
         }
         _ => (side, side),
     }
