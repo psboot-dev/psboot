@@ -1,4 +1,5 @@
 //! The shared objects: loaded, started, their hooks called, and what psboot exports to them.
+use super::FILES;
 use super::calls::answer;
 use crate::{log, so, ui};
 use psboot_plugin::{self as abi, Answer, DIR, FromPlugin, Hook, Host, VERSION};
@@ -7,7 +8,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 type Start = unsafe extern "C" fn(*const Host) -> u32;
 type HookFn = unsafe extern "C" fn(*const u8, usize, *mut usize) -> *mut u8;
@@ -17,11 +18,6 @@ pub(super) struct Object {
     pub(super) hook: HookFn,
 }
 
-pub(super) static PLUGINS: Mutex<Vec<Object>> = Mutex::new(vec![]);
-/// The one whose start runs: it is among [`PLUGINS`] only once it has said its version.
-pub(super) static STARTING: Mutex<Option<String>> = Mutex::new(None);
-/// Shared objects that are no plugin for this psboot.
-static REFUSED: Mutex<Vec<String>> = Mutex::new(vec![]);
 static HOST: Host = Host { version: VERSION, alloc: host_alloc, free: host_free, call: host_call };
 
 /// The plugin psboot is in, and whether one of its items was picked.
@@ -107,7 +103,8 @@ pub(super) fn load() {
     files.sort();
     for f in files {
         let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        if PLUGINS.lock().unwrap().iter().any(|p| p.name == name) || REFUSED.lock().unwrap().contains(&name) {
+        if FILES.objects.lock().unwrap().iter().any(|p| p.name == name) || FILES.refused.lock().unwrap().contains(&name)
+        {
             continue;
         }
         let loaded = fs::read(&f).and_then(|b| so::load(&b, &export));
@@ -118,7 +115,7 @@ pub(super) fn load() {
             },
             Ok(_) => {
                 log!("plugin {name}.so: not a psboot plugin");
-                REFUSED.lock().unwrap().push(name);
+                FILES.refused.lock().unwrap().push(name);
                 continue;
             }
             Err(e) => {
@@ -126,18 +123,18 @@ pub(super) fn load() {
                 continue;
             }
         };
-        let k = PLUGINS.lock().unwrap().len();
-        *STARTING.lock().unwrap() = Some(name.clone());
+        let k = FILES.objects.lock().unwrap().len();
+        *FILES.starting.lock().unwrap() = Some(name.clone());
         let v = inside(k, false, || unsafe { start(&HOST) });
-        *STARTING.lock().unwrap() = None;
+        *FILES.starting.lock().unwrap() = None;
         if !abi::fits(VERSION, v) {
             let ((m, n), (hm, hn)) = (abi::split(v), abi::split(VERSION));
             let why = if m == hm { "a newer psboot" } else { "another psboot" };
             log!("plugin {name}.so: made for plugin version {m}.{n}, needs {why} (this one has {hm}.{hn})");
-            REFUSED.lock().unwrap().push(name);
+            FILES.refused.lock().unwrap().push(name);
             continue;
         }
-        PLUGINS.lock().unwrap().push(Object { name: name.clone(), hook });
+        FILES.objects.lock().unwrap().push(Object { name: name.clone(), hook });
         log!("plugin {name}.so");
         call(k, false, Hook::Early);
     }
@@ -145,13 +142,13 @@ pub(super) fn load() {
 
 /// The name of plugin `k`, for a message.
 pub(super) fn name_of(k: usize) -> String {
-    let loaded = PLUGINS.lock().unwrap().get(k).map(|p| p.name.clone());
-    loaded.or_else(|| STARTING.lock().unwrap().clone()).unwrap_or_else(|| "unknown".into())
+    let loaded = FILES.objects.lock().unwrap().get(k).map(|p| p.name.clone());
+    loaded.or_else(|| FILES.starting.lock().unwrap().clone()).unwrap_or_else(|| "unknown".into())
 }
 
 /// Calls the hook of plugin `k`; `picked`: it may show things.
 pub(super) fn call(k: usize, picked: bool, h: Hook) -> Answer {
-    let Some(f) = PLUGINS.lock().unwrap().get(k).map(|p| p.hook) else { return Answer::Done };
+    let Some(f) = FILES.objects.lock().unwrap().get(k).map(|p| p.hook) else { return Answer::Done };
     let line = h.line();
     inside(k, picked, || {
         let mut n = 0;
@@ -167,7 +164,7 @@ pub(super) fn call(k: usize, picked: bool, h: Hook) -> Answer {
 
 /// Calls the hook of every plugin, in the order they loaded.
 pub(super) fn all(h: impl Fn() -> Hook) -> Vec<(usize, Answer)> {
-    let n = PLUGINS.lock().unwrap().len();
+    let n = FILES.objects.lock().unwrap().len();
     (0..n).map(|k| (k, call(k, false, h()))).collect()
 }
 

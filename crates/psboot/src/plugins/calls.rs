@@ -1,6 +1,7 @@
 //! What a plugin asks of psboot: screens, disks and mounts, downloads, and an entry to boot.
+use super::FILES;
 use super::files::ui_item;
-use super::objects::{IN, PLUGINS, call, name_of};
+use super::objects::{IN, call, name_of};
 use crate::boot::launch;
 use crate::{Boot, log, scratch, title, ui};
 use psboot_blk::probe::probe;
@@ -11,10 +12,6 @@ use psboot_net::http;
 use psboot_plugin::{self as abi, Answer, Disk, FromPlugin, Hook, Item, ToPlugin};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-
-/// Where plugins' file systems are mounted, and the image file of each that is one.
-pub(super) static MOUNTED: Mutex<Vec<(String, Option<PathBuf>)>> = Mutex::new(vec![]);
 
 pub(super) fn answer(m: FromPlugin) -> ToPlugin {
     let Some((k, picked)) = asker(&m) else {
@@ -133,7 +130,7 @@ fn tell(label: &str, note: &str) -> ToPlugin {
 
 /// `file` to the other plugins, until one opens it.
 fn open(k: usize, file: String) -> ToPlugin {
-    let n = PLUGINS.lock().unwrap().len();
+    let n = FILES.objects.lock().unwrap().len();
     let took = (0..n)
         .filter(|&o| o != k)
         .any(|o| matches!(call(o, true, Hook::Open(file.clone())), Answer::Roots(_) | Answer::Rescan));
@@ -208,7 +205,7 @@ fn drives() -> Vec<abi::Drive> {
 /// Mounts `dev` read-only under scratch::PLUGIN_MOUNTS, once; or an image file in a file system mounted there, by a loop device.
 fn mount(dev: &str) -> Result<String, String> {
     let image = fs::canonicalize(dev).ok().filter(|p| p.starts_with(scratch::PLUGIN_MOUNTS) && p.is_file());
-    let mut mounted = MOUNTED.lock().unwrap();
+    let mut mounted = FILES.mounted.lock().unwrap();
     if let Some((at, _)) = mounted.iter().find(|(_, i)| image.is_some() && *i == image) {
         return Ok(at.clone());
     }

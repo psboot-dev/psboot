@@ -9,8 +9,9 @@ pub use files::{address, get};
 
 #[cfg(all(test, feature = "net"))]
 mod tests {
+    use super::FILES;
     use super::calls::download;
-    use super::objects::{Object, PLUGINS, STARTING, name_of};
+    use super::objects::{Object, name_of};
     use psboot_plugin::{self as abi, ToPlugin};
     use std::io::Read;
     use std::io::Write;
@@ -43,15 +44,15 @@ mod tests {
             std::ptr::null_mut()
         }
         let k = {
-            let mut loaded = PLUGINS.lock().unwrap();
+            let mut loaded = FILES.objects.lock().unwrap();
             loaded.push(Object { name: "named".into(), hook });
             loaded.len() - 1
         };
         assert_eq!((name_of(k), name_of(usize::MAX)), ("named".to_string(), "unknown".to_string()));
         // One that panics in its start is not loaded yet.
-        *STARTING.lock().unwrap() = Some("starting".into());
+        *FILES.starting.lock().unwrap() = Some("starting".into());
         assert_eq!(name_of(usize::MAX), "starting");
-        *STARTING.lock().unwrap() = None;
-        PLUGINS.lock().unwrap().retain(|p| p.name != "named");
+        *FILES.starting.lock().unwrap() = None;
+        FILES.objects.lock().unwrap().retain(|p| p.name != "named");
     }
 }
