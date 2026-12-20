@@ -27,3 +27,8 @@ psboot-selinux.workspace = true
 psboot-squashfs.workspace = true
 serde_json.workspace = true
 tar = { version = "0.4", default-features = false }
+
+[dev-dependencies]
+# The stand-in registry and runtime; its test_hook, which points the installer at them, in the tests' builds.
+psboot-registry = { workspace = true, features = ["test-hooks"] }
+psboot-test = { path = "../psboot-test" }
