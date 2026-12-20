@@ -71,7 +71,8 @@ struct Source {
     pins: Pins,
 }
 
-pub struct Network(Mutex<State>);
+/// Its state, and whether [`start`]'s thread is bringing the network up and fetching the entries.
+pub struct Network(Mutex<State>, AtomicBool);
 
 const NET_STATE: State = State {
     url: None,
@@ -84,10 +85,7 @@ const NET_STATE: State = State {
     typed: None,
 };
 
-pub static NET: Network = Network(Mutex::new(NET_STATE));
-
-/// [`start`]'s thread is bringing the network up and fetching the entries.
-static RUNNING: AtomicBool = AtomicBool::new(false);
+pub static NET: Network = Network(Mutex::new(NET_STATE), AtomicBool::new(false));
 
 #[cfg_attr(not(feature = "wifi"), allow(dead_code))]
 impl Network {
@@ -428,7 +426,7 @@ mod tests {
         assert_eq!(file_url(base, "http://boot.example/k", true).unwrap(), "http://boot.example/k");
         assert_eq!(file_url("http://10.0.2.2/list", "tftp://10.0.2.2/k", false).unwrap(), "tftp://10.0.2.2/k");
         let state = State { started: true, ..NET_STATE };
-        let n = Network(Mutex::new(state));
+        let n = Network(Mutex::new(state), AtomicBool::new(false));
         let root = |dev: &str| Root { dev: dev.into(), spec: String::new(), name: String::new(), entries: vec![] };
         assert!(!n.behind(&root("/dev/vda1")) && n.untrusted(&root("/dev/vda1"), 0).is_none());
         n.0.lock().unwrap().base = Some("tftp://10.0.2.2/".into());
@@ -504,7 +502,7 @@ mod tests {
     fn late_answer() {
         let (tx, rx) = channel();
         let state = State { done: Some(rx), started: true, ..NET_STATE };
-        let n = Network(Mutex::new(state));
+        let n = Network(Mutex::new(state), AtomicBool::new(false));
         assert!(n.late().is_empty());
         assert!(n.0.lock().unwrap().done.is_some(), "still on its way");
         tx.send(Err("no network".into())).unwrap();
