@@ -596,10 +596,19 @@ fn kernel(arch: &str, tree: &Path, kdir: &Path, kver: &str, out: &Path) -> Resul
 /// it under Secure Boot.
 const SIGNED: &str = "lockdown=integrity";
 
-/// The UKI's .sbat when psboot-build makes it, as ukify's when neither stub nor kernel has one: shim checks it.
-const SBAT: &str = "sbat,1,SBAT Version,sbat,1,https://github.com/rhboot/shim/blob/main/SBAT.md
-uki,1,UKI,uki,1,https://uapi-group.org/specifications/specs/unified_kernel_image/
-";
+/// psboot-stub's SBAT generation: raised by hand with a fix of a Secure Boot bug, so that shim can revoke the stubs
+/// before it.
+const SBAT_GENERATION: u32 = 1;
+
+/// The UKI's .sbat, which shim checks: ukify's two rows and psboot's own.
+fn sbat() -> String {
+    let (version, url) = (env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_REPOSITORY"));
+    format!(
+        "sbat,1,SBAT Version,sbat,1,https://github.com/rhboot/shim/blob/main/SBAT.md\n\
+         uki,1,UKI,uki,1,https://uapi-group.org/specifications/specs/unified_kernel_image/\n\
+         psboot,{SBAT_GENERATION},psboot,psboot-stub,{version},{url}\n"
+    )
+}
 
 /// The UKI's version of a build: `<commit's UTC time, YYYYMMDDhhmm>g<commit>` (build/psboot.sh).
 fn version(build: &str) -> Option<String> {
@@ -647,6 +656,7 @@ fn uki(
     let (stub, ukify_args) = (env("STUB"), env("UKIFY_ARGS"));
     let version = version(&env("BUILD"));
     let ctl = psbootctl()?;
+    let sbat = sbat();
     if !stub.is_empty() && keys.is_none() && ukify_args.is_empty() {
         let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
         let (linux, initrd) = (read(pe)?, read(initrd)?);
@@ -657,7 +667,7 @@ fn uki(
         if !cmdline.is_empty() {
             parts.push((".cmdline", cmdline.as_bytes()));
         }
-        parts.extend([(".uname", kver.as_bytes()), (".sbat", SBAT.as_bytes())]);
+        parts.extend([(".uname", kver.as_bytes()), (".sbat", sbat.as_bytes())]);
         parts.extend([(".initrd", &initrd[..]), (".linux", &linux[..])]);
         if let Some(c) = &ctl {
             parts.push((psboot_formats::pe::CTL, c));
@@ -676,6 +686,8 @@ fn uki(
     if let Some(v) = &version {
         u.arg(format!("--section={}:{v}", psboot_core::uki::VERSION));
     }
+    // ukify merges these rows with the stub's and the kernel's.
+    u.arg(format!("--sbat={sbat}"));
     let dir = scratch()?;
     if let Some(c) = &ctl {
         let gz = dir.join("psbctl.gz");
@@ -1020,8 +1032,11 @@ mod tests {
 
     #[test]
     fn sbat_is_shims_csv() {
-        assert!(SBAT.starts_with("sbat,1,") && SBAT.ends_with('\n'));
-        assert!(SBAT.lines().all(|l| l.split(',').count() == 6));
+        let s = sbat();
+        assert!(s.starts_with("sbat,1,") && s.ends_with('\n'));
+        assert!(s.lines().all(|l| l.split(',').count() == 6));
+        let own = format!("psboot,1,psboot,psboot-stub,{},https://", env!("CARGO_PKG_VERSION"));
+        assert!(s.lines().nth(2).is_some_and(|l| l.starts_with(&own)), "{s}");
     }
 
     #[test]
