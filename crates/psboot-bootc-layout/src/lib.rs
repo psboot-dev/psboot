@@ -2,8 +2,8 @@
 //! updates. composefs: composefs= or composefs.digest= names the image, which is the id; the tree is the image
 //! itself, its files' data in the repository's objects.
 //!
-//! Without the `core` feature the crate has no mounting and no `next` or `count`, and does not need psboot-core,
-//! for a program that has none (psboot-ps5's payload).
+//! Without the `core` feature the crate has no mounting and no `next`, `count` or `reboot`, and does not need
+//! psboot-core, for a program that has none (psboot-ps5's payload).
 #[cfg(feature = "core")]
 use psboot_core::bls::Layout;
 #[cfg(feature = "core")]
@@ -25,6 +25,8 @@ pub mod count;
 #[cfg(feature = "core")]
 pub mod next;
 pub mod origin;
+#[cfg(feature = "core")]
+pub mod reboot;
 
 pub struct Bootc;
 
