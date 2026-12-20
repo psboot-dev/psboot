@@ -7,7 +7,6 @@ pub mod devicetree;
 pub mod disk;
 pub mod efivar;
 pub mod extras;
-pub mod fdt;
 pub mod firmware;
 pub mod fslayout;
 pub mod home;
@@ -21,6 +20,8 @@ pub mod rooted;
 pub mod seed;
 pub mod tpm;
 pub mod uki;
+
+pub use psboot_formats::fdt;
 
 use std::ffi::CStr;
 use std::fs::{self, File};

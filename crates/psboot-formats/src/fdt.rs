@@ -1,5 +1,9 @@
 //! Flattened DeviceTrees (the DTB format): read into a tree, changed, written back.
-use std::io;
+use crate::io;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
 
 const MAGIC: u32 = 0xd00d_feed;
 const BEGIN_NODE: u32 = 1;
@@ -41,7 +45,7 @@ fn be64(b: &[u8], at: usize) -> io::Result<u64> {
 fn cstr(b: &[u8], at: usize) -> io::Result<&str> {
     let s = b.get(at..).ok_or_else(|| bad("a name past its end"))?;
     let s = &s[..s.iter().position(|&c| c == 0).ok_or_else(|| bad("a name without its end"))?];
-    std::str::from_utf8(s).map_err(|_| bad("a name that is not text"))
+    core::str::from_utf8(s).map_err(|_| bad("a name that is not text"))
 }
 
 impl Fdt {
