@@ -1,7 +1,5 @@
 //! What psboot and its plugins that fetch share: URL references resolved as RFC 3986 has it, for every scheme, and
 //! the head of an HTTP response.
-#![no_std]
-extern crate alloc;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;

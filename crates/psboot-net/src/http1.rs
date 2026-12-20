@@ -1,9 +1,9 @@
 //! An HTTP/1 GET over any transport: psboot's http:// and the https plugin's. No std, so that plugins link it.
 //! A server is not trusted with memory: lines, headers, bodies and redirects have bounds.
+use crate::url::{Head, is_header};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use psboot_url::{Head, is_header};
 
 pub(crate) const LINE: usize = 8192;
 pub(crate) const HEADERS: usize = 100;
