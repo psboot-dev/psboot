@@ -72,22 +72,35 @@ pub fn utf16(s: &str) -> Vec<u8> {
     s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
 }
 
-/// UTF-16 up to its NUL; the rest after it.
-pub fn text(b: &[u8]) -> (String, &[u8]) {
-    let n = b.chunks_exact(2).position(|c| c == [0, 0]).map_or(b.len(), |i| 2 * i + 2);
-    let w: Vec<u16> =
-        b[..n].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
-    (String::from_utf16_lossy(&w), &b[n..])
+/// UTF-16 up to its NUL, and the bytes after it; None without a NUL.
+pub fn text_ended(b: &[u8]) -> Option<(String, &[u8])> {
+    let i = b.chunks_exact(2).position(|c| c == [0, 0])?;
+    Some((words(&b[..2 * i]), &b[2 * i + 2..]))
 }
 
-/// A load option that starts `file` on `part`, with `data` for the image (its load options).
-pub fn option(desc: &str, part: &Part, file: &str, data: &[u8]) -> Vec<u8> {
+/// UTF-16 up to its NUL, else all of it; the rest after it.
+pub fn text(b: &[u8]) -> (String, &[u8]) {
+    text_ended(b).unwrap_or_else(|| (words(b), &b[b.len()..]))
+}
+
+fn words(b: &[u8]) -> String {
+    let w: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    String::from_utf16_lossy(&w)
+}
+
+/// A device path to `file` on `part`.
+pub fn path(part: &Part, file: &str) -> Vec<u8> {
     let mut path = part.node();
     let f = utf16(file);
     path.extend([4, 4]);
     path.extend(((f.len() + 4) as u16).to_le_bytes());
     path.extend(f);
     path.extend([0x7f, 0xff, 4, 0]);
+    path
+}
+
+/// An active load option named `desc` that starts the device path `path`, with `data` for the image.
+pub fn with_path(desc: &str, path: &[u8], data: &[u8]) -> Vec<u8> {
     let mut b = ACTIVE.to_le_bytes().to_vec();
     b.extend((path.len() as u16).to_le_bytes());
     b.extend(utf16(desc));
@@ -96,24 +109,40 @@ pub fn option(desc: &str, part: &Part, file: &str, data: &[u8]) -> Vec<u8> {
     b
 }
 
+/// A load option that starts `file` on `part`, with `data` for the image (its load options).
+pub fn option(desc: &str, part: &Part, file: &str, data: &[u8]) -> Vec<u8> {
+    with_path(desc, &path(part, file), data)
+}
+
+/// A device path's nodes, end nodes too: type, subtype and data. None for a node longer than what is left, which
+/// is the last.
+pub fn nodes(mut path: &[u8]) -> impl Iterator<Item = Option<(u8, u8, &[u8])>> {
+    core::iter::from_fn(move || {
+        let [kind, sub, l0, l1, ..] = *path else { return None };
+        let n = (u16::from_le_bytes([l0, l1]) as usize).max(4);
+        let Some(data) = path.get(4..n) else {
+            path = &[];
+            return Some(None);
+        };
+        path = &path[n..];
+        Some(Some((kind, sub, data)))
+    })
+}
+
 /// A load option's description, and whether it starts `file` on `part`: an active one, which BootNext takes, by
 /// the first of its device paths, which the firmware starts.
 pub fn parse(b: &[u8], part: &Part, file: &str) -> Option<(String, bool)> {
     let active = b.first()? & ACTIVE as u8 != 0;
     let len = u16::from_le_bytes([*b.get(4)?, *b.get(5)?]) as usize;
     let (desc, rest) = text(b.get(6..)?);
-    let mut path = rest.get(..len)?;
     let (mut on, mut named) = (false, String::new());
-    while let [kind, sub, l0, l1, ..] = *path {
-        let n = u16::from_le_bytes([l0, l1]) as usize;
-        let Some(data) = path.get(4..n.max(4)) else { break };
-        match (kind, sub) {
-            (0x7f, _) => break,
-            (4, 1) => on |= part.is(data),
-            (4, 4) => named.push_str(&text(data).0),
+    for node in nodes(rest.get(..len)?) {
+        match node {
+            None | Some((0x7f, _, _)) => break,
+            Some((4, 1, data)) => on |= part.is(data),
+            Some((4, 4, data)) => named.push_str(&text(data).0),
             _ => {}
         }
-        path = &path[n.max(4)..];
     }
     let same = |a: &str, b: &str| a.trim_start_matches('\\').eq_ignore_ascii_case(b.trim_start_matches('\\'));
     Some((desc, active && on && same(&named.replace('/', "\\"), file)))
