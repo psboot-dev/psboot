@@ -1,6 +1,5 @@
 //! The shared objects as one built-in plugin: each hook goes to every one, and their answers become psboot's.
-use super::calls::MOUNTED;
-use super::objects::{PLUGINS, all, call, load};
+use super::objects::{Object, all, call, load};
 use crate::{Boot, Picked, Place, Root, ui};
 use psboot_core::{disk, firmware, home, modules};
 #[cfg(feature = "net")]
@@ -11,19 +10,35 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 
-/// The disks are scanned: every .psb's plugins are loaded.
-static SCANNED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
-/// How long a fetch waits for that.
+/// How long a fetch waits for the disks to be scanned ([`Files::scanned`]).
 #[cfg(feature = "net")]
 const SCAN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
-/// The items shown last, by place: their plugin and id.
-static SHOWN: Mutex<Vec<(Place, usize, String)>> = Mutex::new(vec![]);
 
 pub struct Files {
     new: AtomicBool,
+    /// The shared objects loaded, in the order they started.
+    pub(super) objects: Mutex<Vec<Object>>,
+    /// The one whose start runs: it is among `objects` only once it has said its version.
+    pub(super) starting: Mutex<Option<String>>,
+    /// Shared objects that are no plugin for this psboot.
+    pub(super) refused: Mutex<Vec<String>>,
+    /// The disks are scanned: every .psb's plugins are loaded.
+    scanned: (Mutex<bool>, Condvar),
+    /// The items shown last, by place: their plugin and id.
+    shown: Mutex<Vec<(Place, usize, String)>>,
+    /// Where plugins' file systems are mounted, and the image file of each that is one.
+    pub(super) mounted: Mutex<Vec<(String, Option<PathBuf>)>>,
 }
 
-pub static FILES: Files = Files { new: AtomicBool::new(false) };
+pub static FILES: Files = Files {
+    new: AtomicBool::new(false),
+    objects: Mutex::new(vec![]),
+    starting: Mutex::new(None),
+    refused: Mutex::new(vec![]),
+    scanned: (Mutex::new(false), Condvar::new()),
+    shown: Mutex::new(vec![]),
+    mounted: Mutex::new(vec![]),
+};
 
 impl crate::Plugin for Files {
     fn name(&self) -> &'static str {
@@ -61,8 +76,8 @@ impl crate::Plugin for Files {
             load();
         }
         all(|| Hook::Scanned(roots.iter().map(info).collect()));
-        *SCANNED.0.lock().unwrap() = true;
-        SCANNED.1.notify_all();
+        *self.scanned.0.lock().unwrap() = true;
+        self.scanned.1.notify_all();
     }
 
     fn roots(&self) -> Vec<Root> {
@@ -80,7 +95,7 @@ impl crate::Plugin for Files {
 
     fn items(&self, place: Place) -> Vec<ui::Item> {
         let answers = abi_place(place).map_or(vec![], |at| all(|| Hook::Items(at)));
-        let mut shown = SHOWN.lock().unwrap();
+        let mut shown = self.shown.lock().unwrap();
         shown.retain(|s| s.0 != place);
         let mut list = vec![];
         for (k, a) in answers {
@@ -94,7 +109,7 @@ impl crate::Plugin for Files {
 
     /// Shows what the plugin asks for until it returns, boots what it hands over.
     fn picked(&self, place: Place, n: usize) -> Picked {
-        let Some((_, k, id)) = SHOWN.lock().unwrap().iter().filter(|s| s.0 == place).nth(n).cloned() else {
+        let Some((_, k, id)) = self.shown.lock().unwrap().iter().filter(|s| s.0 == place).nth(n).cloned() else {
             return Picked::Nothing;
         };
         let Some(at) = abi_place(place) else { return Picked::Nothing };
@@ -106,7 +121,7 @@ impl crate::Plugin for Files {
     }
 
     fn prepare(&self, b: &mut Boot) {
-        let n = PLUGINS.lock().unwrap().len();
+        let n = self.objects.lock().unwrap().len();
         for k in 0..n {
             let given = abi::Boot {
                 dev: b.dev.display().to_string(),
@@ -127,7 +142,7 @@ impl crate::Plugin for Files {
     /// Unmounts what plugins mounted.
     fn stop(&self) {
         all(|| Hook::Stop);
-        let Ok(mut mounted) = MOUNTED.lock() else { return };
+        let Ok(mut mounted) = self.mounted.lock() else { return };
         for (at, _) in mounted.drain(..).rev() {
             if let Ok(c) = CString::new(at) {
                 disk::umount(&c);
@@ -145,8 +160,8 @@ impl crate::Plugin for Files {
 #[cfg(feature = "net")]
 pub fn get(url: &str, to: &Path, max: u64, headers: &[String]) -> Option<std::io::Result<u64>> {
     use std::io::Error;
-    drop(SCANNED.1.wait_timeout_while(SCANNED.0.lock().unwrap(), SCAN_WAIT, |scanned| !*scanned));
-    let n = PLUGINS.lock().unwrap().len();
+    drop(FILES.scanned.1.wait_timeout_while(FILES.scanned.0.lock().unwrap(), SCAN_WAIT, |scanned| !*scanned));
+    let n = FILES.objects.lock().unwrap().len();
     (0..n).find_map(|k| {
         let to = to.display().to_string();
         match call(k, false, Hook::Get { url: url.into(), to, max, headers: headers.to_vec() }) {
@@ -162,7 +177,7 @@ pub fn get(url: &str, to: &Path, max: u64, headers: &[String]) -> Option<std::io
 /// it (`{"address":…}`): None when none does, else what picking it brought.
 #[cfg_attr(not(feature = "net"), allow(dead_code))]
 pub fn address(text: &str) -> Option<Picked> {
-    let n = PLUGINS.lock().unwrap().len();
+    let n = FILES.objects.lock().unwrap().len();
     (0..n).find_map(|k| match call(k, true, Hook::Address(text.into())) {
         Answer::Roots(r) if r.is_empty() => Some(Picked::Nothing),
         Answer::Roots(r) => Some(Picked::Roots(roots(Answer::Roots(r)))),
