@@ -1,0 +1,349 @@
+//! The screens of an install, from the image to the running installer.
+use super::api::Installer;
+use super::child::{Doing, run_child};
+use super::free;
+use super::model::{
+    Found, Image, Part, Shown, about, contents, images, install_note, list, model, part_about, part_title,
+    settings_text, size, store_parts, targets,
+};
+use super::screens::{Line, Screens, line};
+use crate::log;
+use psboot_blk::drives::Drive;
+use psboot_images::settings::Backend;
+use psboot_images::store::DIR;
+
+/// The partition table of `drive` repaired once agreed to, where the installer finds a copy of it damaged: whether
+/// it is whole, or was. The partitions are the ones psboot read, from the whole copy.
+pub(crate) fn repaired(s: &mut dyn Screens, i: &dyn Installer, drive: &Drive) -> bool {
+    let Some(why) = i.damaged(drive) else { return true };
+    let name = model(drive);
+    let what = format!(
+        "{why}: a write of it was cut short. The damaged copy is written again from the whole one. The partitions \
+         stay as they are, and nothing else on the drive changes. Until then the drive is not changed."
+    );
+    let confirm = [line("Back", "", "advanced"), line("Repair the partition table", what, "warning")];
+    if s.choose(&format!("Repair {name} first?"), &confirm, 0) != Some(1) {
+        return false;
+    }
+    log!("repair: the partition table of {}", drive.name);
+    match i.repair(&drive.name) {
+        Ok(child) => run_child(s, i, child, &format!("Repairing the partition table of {name}"), Doing::Repair),
+        Err(e) => {
+            s.tell("The installer did not start", &e);
+            false
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Outcome {
+    Nothing,
+    /// An install or a removal failed or was stopped: the drives' partitions may not be the ones the menu read.
+    Failed,
+    /// The installed system is among the entries once the disks are read again.
+    Boot,
+    Restart,
+}
+
+/// The drives and their image stores read again, after a store; the catalog as it came.
+pub(crate) fn again(look: &dyn Fn(bool) -> Found, old: Found) -> Found {
+    Found { catalog: old.catalog, ..look(false) }
+}
+
+/// The screens, from the image to the install's end; `look` reads the drives, the stores and, when asked to, the
+/// catalog.
+pub(crate) fn flow(s: &mut dyn Screens, i: &dyn Installer, look: &dyn Fn(bool) -> Found, net: Option<&str>) -> Outcome {
+    s.busy("Looking for images");
+    let mut found = look(true);
+    let list = list(&found, i.list());
+    let mut images = images(&found.layouts, list.as_ref(), i.list());
+    if images.is_empty() {
+        let net = match &found.catalog {
+            None => "No network, and no image stored on a drive here.",
+            Some(_) => "None from the catalog, and no image stored on a drive here.",
+        };
+        s.tell("No image to install", &format!("{net} Connect to a network, or {}.", i.store_how()));
+        return Outcome::Nothing;
+    }
+    loop {
+        let lines: Vec<Line> = images
+            .iter()
+            .map(|m| match (m.stored.is_empty(), m.offline) {
+                (true, _) => line(&m.name, format!("{}, from the network", m.tag), "network"),
+                (false, true) => line(&m.name, format!("{}, stored on {}", m.tag, m.stored.join(", ")), "disk"),
+                (false, false) => line(
+                    &m.name,
+                    format!("{}, stored on {}; its installer from the network", m.tag, m.stored.join(", ")),
+                    "disk",
+                ),
+            })
+            .collect();
+        let Some(n) = s.choose("Image", &lines, 0) else { return Outcome::Nothing };
+        let image = images[n].clone();
+        if image.stored.is_empty() && i.stores() {
+            let how = [
+                line("Install", install_note(&targets(&found, i)), "disk"),
+                line(
+                    "Download to a USB drive",
+                    format!("Saved in {}/ on it, for later without the network", DIR),
+                    "network",
+                ),
+            ];
+            match s.choose(&image.name, &how, 0) {
+                Some(1) => {
+                    if download(s, i, &found, &image.image, &image.name, false).is_some() {
+                        s.busy("Looking for images");
+                        found = again(look, found);
+                        images = self::images(&found.layouts, list.as_ref(), i.list());
+                    }
+                    continue;
+                }
+                Some(_) => {}
+                None => continue,
+            }
+        }
+        // The catalog's runtime makes the root; a store that has the image names its own.
+        let runtime = list.as_ref().and_then(|l| l.runtime.as_deref());
+        match after_image(s, i, &found, &image, runtime, net) {
+            Some(o) => return o,
+            None => continue,
+        }
+    }
+}
+
+/// From the drive on; None: back to the images.
+fn after_image(
+    s: &mut dyn Screens,
+    i: &dyn Installer,
+    found: &Found,
+    image: &Image,
+    runtime: Option<&str>,
+    net: Option<&str>,
+) -> Option<Outcome> {
+    // Its only store is no drive to erase; its free space is as good as any.
+    let mut shown: Vec<Shown> = targets(found, i);
+    for t in shown.iter_mut().filter(|t| t.room.is_none() && image.stored == [t.target.drive.as_str()]) {
+        t.out = Some(format!("{} is stored on it, and nowhere else", image.name));
+    }
+    let (usable, out): (Vec<&Shown>, Vec<&Shown>) = shown.iter().partition(|t| t.out.is_none());
+    if usable.is_empty() {
+        let why: Vec<String> =
+            out.iter().map(|t| format!("{}: {}", model(t.drive), t.out.as_deref().unwrap_or(""))).collect();
+        let note =
+            if why.is_empty() { "None of the drives here is one the installer takes.".into() } else { why.join("\n") };
+        s.tell("No drive to install to", &note);
+        return None;
+    }
+    // The drives left out after the others, grey, each with why.
+    let listed: Vec<&Shown> = usable.iter().chain(&out).copied().collect();
+    loop {
+        let lines: Vec<Line> =
+            listed.iter().map(|t| Line { off: t.out.is_some(), ..line(model(t.drive), about(t), "disk") }).collect();
+        let n = s.choose(&format!("Install {} on", image.name), &lines, 0)?;
+        let t = listed[n];
+        if let Some(why) = &t.out {
+            s.tell(&format!("Not on {}", model(t.drive)), why);
+            continue;
+        }
+        if t.damaged.is_some() && !repaired(s, i, t.drive) {
+            continue;
+        }
+        // In free space: how much of it.
+        let gib = match &t.room {
+            None => None,
+            Some(r) => match free::how_much(s, r.bytes(t.drive.sector)) {
+                Some(g) => g,
+                None => continue,
+            },
+        };
+        let Some(fs) = pick(s, "File system", &i.filesystems(), |f| f.name) else { continue };
+        let Some(backend) = pick_backend(s, &i.backends(fs, t.drive, found.esp.as_deref())) else { continue };
+        // In free space, a backend that keeps its boot files on an ESP puts them on psboot's.
+        let esp = found.esp.as_deref().filter(|_| t.room.is_some() && backend.uses_esp());
+        let (head, confirm) = match &t.room {
+            None => {
+                let what = if t.target.what.is_empty() { "drive" } else { t.target.what.as_str() };
+                let erase = format!("Erase the {what} {}, {}", model(t.drive), size(t.drive.size));
+                let gone = match contents(t.drive).as_str() {
+                    "blank" => "It is blank.".to_string(),
+                    c => format!("All of it goes: {c}."),
+                };
+                (
+                    format!("Erase {}?", model(t.drive)),
+                    line(&erase, format!("{gone} Then {} is installed.", image.name), "warning"),
+                )
+            }
+            Some(r) => {
+                let new = size(gib.map_or(r.bytes(t.drive.sector), |g| g << 30));
+                let beside = esp.map_or(String::new(), |e| {
+                    format!(" Its boot entries and kernels go on psboot's ESP, {e}, beside psboot's files.")
+                });
+                let what = format!(
+                    "A new partition of {new} on {}, in the free space {}. {}Nothing on the drive is erased. Then {} \
+                     is installed.{beside}",
+                    model(t.drive),
+                    free::place(t.drive, r),
+                    free::renumbered(t.drive, r.slot, true),
+                    image.name
+                );
+                (
+                    format!("Install on {}?", model(t.drive)),
+                    line(format!("Install {} in free space", image.name), what, "disk"),
+                )
+            }
+        };
+        if s.choose(&head, &[line("Back", "", "advanced"), confirm], 0) != Some(1) {
+            continue;
+        }
+        let text = match t.room {
+            None => settings_text(image, &t.target, fs, backend, runtime),
+            Some(_) => settings_text(image, &t.target, fs, backend, runtime)
+                .and_then(|text| free::settings(text, &free::label(&image.name, &found.drives), gib, esp)),
+        };
+        let text = match text {
+            Ok(t) => t,
+            Err(e) => {
+                s.tell("Cannot install", &e);
+                continue;
+            }
+        };
+        return Some(run(s, i, &text, &format!("Installing {} on {}", image.name, model(t.drive)), net));
+    }
+}
+
+/// Where `image`, named `name`, is saved, with its live files when `live`: a partition picked, then saved there. Its
+/// device once saved; None: not saved.
+pub(crate) fn download(
+    s: &mut dyn Screens,
+    i: &dyn Installer,
+    found: &Found,
+    image: &str,
+    name: &str,
+    live: bool,
+) -> Option<String> {
+    let parts = store_parts(found, i);
+    let usable: Vec<&Part> = parts.iter().filter(|p| p.out.is_none()).collect();
+    if usable.is_empty() {
+        let why: Vec<String> = parts.iter().map(|p| format!("{}: {}", part_title(p), p.out.unwrap_or(""))).collect();
+        let note = match why.is_empty() {
+            true => "Plug in a USB drive with a FAT or exFAT partition.".into(),
+            false => why.join("\n"),
+        };
+        s.tell("No USB drive to save on", &note);
+        return None;
+    }
+    loop {
+        let lines: Vec<Line> = usable.iter().map(|p| line(part_title(p), part_about(found, p), "disk")).collect();
+        let n = s.choose(&format!("Save {name} on"), &lines, 0)?;
+        match save(s, i, usable[n], image, name, live, false) {
+            Saved::Back => continue,
+            Saved::Yes => return Some(usable[n].dev.clone()),
+            Saved::No => return None,
+        }
+    }
+}
+
+/// What saving came to.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Saved {
+    /// Back on the confirmation.
+    Back,
+    Yes,
+    /// It did not start or failed, which was shown.
+    No,
+}
+
+/// The image `image`, named `name`, saved on `p` once agreed to, with its live files when `live`, the store's log
+/// shown; `made`: it is there already, and its live files are made.
+pub(crate) fn save(
+    s: &mut dyn Screens,
+    i: &dyn Installer,
+    p: &Part,
+    image: &str,
+    name: &str,
+    live: bool,
+    made: bool,
+) -> Saved {
+    let on = part_title(p);
+    let (what, saved, doing) = match made {
+        false => (format!("Save {name}"), format!("{name} is saved"), format!("Saving {name}")),
+        true => (
+            format!("Make {name} ready to try"),
+            format!("{name}'s live files are saved"),
+            format!("Making {name} ready to try"),
+        ),
+    };
+    let confirm = [
+        line("Back", "", "advanced"),
+        line(what, format!("{saved} in {DIR}/ on {on}; nothing else on it changes."), "disk"),
+    ];
+    if s.choose(&format!("Save on {on}?"), &confirm, 0) != Some(1) {
+        return Saved::Back;
+    }
+    log!("store: {image} in the image store on {}{}", p.dev, if live { ", with its live files" } else { "" });
+    let child = match i.store(image, &p.dev, live) {
+        Ok(c) => c,
+        Err(e) => {
+            s.tell("The installer did not start", &e);
+            return Saved::No;
+        }
+    };
+    match run_child(s, i, child, &format!("{doing} on {on}"), Doing::Store) {
+        true => Saved::Yes,
+        false => Saved::No,
+    }
+}
+
+/// One of `choices`, the first by default; with one there is nothing to ask.
+fn pick<T: Copy>(s: &mut dyn Screens, head: &str, choices: &[T], name: impl Fn(&T) -> &str) -> Option<T> {
+    if choices.len() < 2 {
+        return choices.first().copied();
+    }
+    let lines: Vec<Line> =
+        choices.iter().enumerate().map(|(n, c)| line(name(c), if n == 0 { "Default" } else { "" }, "file")).collect();
+    s.choose(head, &lines, 0).map(|n| choices[n])
+}
+
+/// One of the backends `choices` has, the first that is offered by default; one that is not is grey, with why, and
+/// picking it says so. With one, and none grey, there is nothing to ask.
+fn pick_backend(s: &mut dyn Screens, choices: &[(Backend, Option<String>)]) -> Option<Backend> {
+    let first = choices.iter().position(|c| c.1.is_none())?;
+    if choices.len() < 2 {
+        return Some(choices[first].0);
+    }
+    let lines: Vec<Line> = choices
+        .iter()
+        .enumerate()
+        .map(|(n, (b, why))| match why {
+            None => line(b.name(), if n == first { "Default" } else { "" }, "file"),
+            Some(w) => Line { off: true, ..line(b.name(), w, "file") },
+        })
+        .collect();
+    loop {
+        let n = s.choose("bootc backend", &lines, first)?;
+        match &choices[n] {
+            (b, None) => return Some(*b),
+            (b, Some(why)) => s.tell(&format!("No {} here", b.name()), why),
+        }
+    }
+}
+
+/// Runs the installer with `settings` and shows its log until it ends.
+fn run(s: &mut dyn Screens, i: &dyn Installer, settings: &str, head: &str, net: Option<&str>) -> Outcome {
+    log!("install: the installer's settings:\n{}", settings.trim_end());
+    let child = match i.start(settings, net) {
+        Ok(c) => c,
+        Err(e) => {
+            s.tell("The installer did not start", &e);
+            return Outcome::Nothing;
+        }
+    };
+    if !run_child(s, i, child, head, Doing::Install) {
+        return Outcome::Failed;
+    }
+    let lines = [line("Boot it", "From the menu's entries", "disk"), line("Restart", "", "power")];
+    match s.choose("Installed", &lines, 0) {
+        Some(1) => Outcome::Restart,
+        _ => Outcome::Boot,
+    }
+}

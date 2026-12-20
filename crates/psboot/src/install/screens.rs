@@ -1,0 +1,110 @@
+//! The screens the flow asks, and psboot's own ones.
+use super::child::{Log, Watch};
+use crate::{log, title, ui};
+use std::time::Duration;
+
+/// A line of a list on a screen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Line {
+    pub title: String,
+    pub sub: String,
+    pub icon: &'static str,
+    /// Grey: not to be had here, `sub` says why.
+    pub off: bool,
+}
+
+pub(super) fn line(title: impl Into<String>, sub: impl Into<String>, icon: &'static str) -> Line {
+    Line { title: title.into(), sub: sub.into(), icon, off: false }
+}
+
+/// The screens the chooser shows.
+pub(crate) trait Screens {
+    /// The line picked, None for Esc.
+    fn choose(&mut self, head: &str, items: &[Line], default: usize) -> Option<usize>;
+    fn tell(&mut self, label: &str, note: &str);
+    fn show(&mut self, head: &str, text: &str);
+    /// Shown until the next screen.
+    fn busy(&mut self, text: &str);
+    /// What it does and how far ([`Log::now`]) until it ends, Cancel in its place whatever the log; `stop` is what
+    /// Cancel does, None where it cannot be stopped.
+    fn watch(&mut self, head: &str, stop: Option<&str>, log: &Log) -> Watch;
+    /// Whether to stop the install or the store.
+    fn confirm(&mut self, label: &str, note: &str) -> bool;
+}
+
+/// psboot's menu, and what it shows while the next screen is not up yet.
+pub(crate) struct Ui(pub Option<ui::Busy>);
+
+fn ui_items(items: &[Line]) -> Vec<ui::Item> {
+    let item = |l: &Line| ui::Item {
+        title: l.title.clone(),
+        root: l.sub.clone(),
+        look: ui::Look::system(l.icon, &l.title, ui::accent::DEVICE),
+        off: l.off,
+        ..Default::default()
+    };
+    items.iter().map(item).collect()
+}
+
+impl Screens for Ui {
+    fn choose(&mut self, head: &str, items: &[Line], default: usize) -> Option<usize> {
+        self.0 = None;
+        log!("{head}");
+        let shown = ui_items(items);
+        match ui::choose(ui::Menu { title: head, entries: &shown, default, back: true, ..Default::default() }) {
+            ui::Choice::Boot(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    fn tell(&mut self, label: &str, note: &str) {
+        self.0 = None;
+        log!("{label}: {note}");
+        ui::tell(title(), label, note);
+    }
+
+    fn show(&mut self, head: &str, text: &str) {
+        self.0 = None;
+        ui::show(title(), head, text);
+    }
+
+    fn busy(&mut self, text: &str) {
+        match &mut self.0 {
+            Some(b) => b.say(title(), text, ""),
+            None => self.0 = Some(ui::busy(title(), text, "")),
+        }
+    }
+
+    /// The step and its bar under the head, Cancel and Log below them in their places, until the child ends.
+    fn watch(&mut self, head: &str, stop: Option<&str>, log: &Log) -> Watch {
+        self.0 = None;
+        let cancel = match stop {
+            Some(s) => line("Cancel", s, "warning"),
+            None => Line { off: true, ..line("Cancel", "It cannot be stopped", "warning") },
+        };
+        let entries = ui_items(&[cancel, line("Log", "What it said so far", "file")]);
+        let bar = || {
+            let now = log.now();
+            Some(ui::Bar { step: now.step, part: now.percent.map(|p| p / 100.0), detail: now.detail })
+        };
+        let ended = || log.ended();
+        loop {
+            if log.ended() {
+                return Watch::Ended;
+            }
+            let menu =
+                ui::Menu { title: head, entries: &entries, back: true, bar: &bar, news: &ended, ..Default::default() };
+            match ui::choose(menu) {
+                ui::Choice::News(..) => return Watch::Ended,
+                ui::Choice::Boot(1) => return Watch::Log,
+                ui::Choice::Boot(_) | ui::Choice::Back if stop.is_some() => return Watch::Cancel,
+                _ => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+
+    fn confirm(&mut self, label: &str, note: &str) -> bool {
+        self.0 = None;
+        ui::confirm_to(title(), label, note, "stop", false)
+    }
+}
