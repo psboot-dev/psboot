@@ -782,26 +782,11 @@ shell() {
         setsid -c sh <>"$tty" >&0 2>&1
     fi
 }
-# Leaving the shell goes back to the menu. Locked down or under Secure Boot there is no shell; a kernel without
-# securityfs is locked down by its command line.
+# Leaving the shell goes back to the menu. psboot says whether it is locked down (Secure Boot, or the kernel's
+# lockdown): then there is no shell, nor when psboot gives no answer.
 locked() {
-    secure_boot && return 0
-    if [ -e /sys/kernel/security/lockdown ]; then
-        ! grep -q '\[none\]' /sys/kernel/security/lockdown
-    else
-        grep -qE '(^| )lockdown=(integrity|confidentiality)( |$)' /proc/cmdline
-    fi
-}
-# As psboot has it: SecureBoot 1 and SetupMode not 1; a SecureBoot variable that does not read counts as 1.
-secure_boot() {
-    [ -d /sys/firmware/efi ] || return 1
-    v=/sys/firmware/efi/efivars
-    [ -n "$(ls $v 2>/dev/null)" ] || mount -t efivarfs efivarfs $v 2>/dev/null
-    g=8be4df61-93ca-11d2-aa0d-00e098032b8c
-    [ -e $v/SecureBoot-$g ] || return 1
-    b=$(dd if=$v/SecureBoot-$g bs=1 skip=4 count=1 2>/dev/null | tr '\000\001' 01)
-    [ "$b" = 1 ] || [ -z "$b" ] || return 1
-    [ "$(dd if=$v/SetupMode-$g bs=1 skip=4 count=1 2>/dev/null | tr '\000\001' 01)" != 1 ]
+    psboot --locked
+    [ $? != 4 ]
 }
 # What psboot started, which its plugins stop.
 stopped() {
@@ -926,6 +911,34 @@ mod tests {
         sh.stdin.take().unwrap().write_all(INIT.as_bytes()).unwrap();
         assert!(sh.wait().unwrap().success());
         assert!(INIT.contains("cttyhack sh") && INIT.contains("setsid -c sh"));
+    }
+
+    /// /init has no rule of its own on the shell: psboot's answer alone opens one.
+    #[test]
+    fn init_asks_psboot_whether_it_is_locked() {
+        use psboot_core::kexec::{ASK_LOCKED, NOT_LOCKED};
+        for rule in ["SecureBoot", "SetupMode", "efivars", "security/lockdown", "lockdown="] {
+            assert!(!INIT.contains(rule), "{rule}");
+        }
+        let at = INIT.find("locked() {").unwrap();
+        let func = &INIT[at..at + INIT[at..].find("\n}\n").unwrap() + 3];
+        assert!(func.contains(&format!("psboot {ASK_LOCKED}\n    [ $? != {NOT_LOCKED} ]")), "{func}");
+        // psboot as a shell function, not a file another test's fork could hold open for writing; none is in PATH.
+        let dir = scratch().unwrap();
+        for (answer, locked) in [
+            (Some(format!("return {NOT_LOCKED}")), false),
+            (Some("return 0".into()), true),
+            (Some("return 1".into()), true),
+            (Some("/bin/sh -c 'kill -SEGV $$'".into()), true),
+            (None, true),
+        ] {
+            let psboot = answer.as_ref().map_or(String::new(), |a| {
+                format!("psboot() {{ [ \"$1\" = {ASK_LOCKED} ] || return {NOT_LOCKED}; {a}; }}\n")
+            });
+            let script = format!("{psboot}{func}locked");
+            let s = Command::new("/bin/sh").arg("-c").arg(script).env("PATH", &*dir).status().unwrap();
+            assert_eq!(s.success(), locked, "{answer:?}");
+        }
     }
 
     #[test]
