@@ -32,6 +32,9 @@ const SYSLOG_ACTION_SIZE_BUFFER: libc::c_int = 10;
 const TOKEN: &str = "/run/psboot-install.token";
 pub use psboot_images::installer::CANCEL;
 const STEP: &str = "/run/psboot-install.step";
+/// The page's query after a Restart inside a step that writes to the disk, and the second press's.
+const RESTART_ASKED: &str = "restart=ask";
+const RESTART_NOW: &str = "now=1";
 /// Where the image comes from, for the page.
 const FROM: &str = "/run/psboot-install.from";
 const TOKEN_LEN: usize = 8;
@@ -281,7 +284,7 @@ fn host_ok(host: Option<&str>) -> bool {
     name.eq_ignore_ascii_case("localhost") || name.parse::<IpAddr>().is_ok()
 }
 
-fn page(path: &str, token: &str) -> (&'static str, Vec<u8>) {
+fn page(path: &str, query: &str, token: &str) -> (&'static str, Vec<u8>) {
     let text = |f: &str| String::from_utf8_lossy(&fs::read(f).unwrap_or_default()).replace('\r', "\n");
     match path {
         "/log.txt" => ("text/plain", text(LOG).into_bytes()),
@@ -295,11 +298,10 @@ fn page(path: &str, token: &str) -> (&'static str, Vec<u8>) {
                 (true, false) => format!("<button formaction=\"cancel?token={token}\">Cancel the install</button> "),
                 _ => String::new(),
             };
-            let buttons = format!(
-                "<form method=\"post\">{cancel}\
-                 <button formaction=\"reboot?token={token}\">Restart into {}</button></form>",
-                names().restart_into
-            );
+            let cancel_asked = Path::new(CANCEL).exists();
+            let (asking, restart) =
+                restart_button(token, names().restart_into, writing().as_deref(), asked(query), cancel_asked);
+            let buttons = format!("<form method=\"post\">{cancel}{restart}</form>");
             let cancelling = match (running && Path::new(CANCEL).exists(), fs::read_to_string(STEP)) {
                 (false, _) => String::new(),
                 (true, Ok(step)) => format!("<p>Cancelling: the install stops after {}.</p>", tail(&step, 1)),
@@ -308,7 +310,7 @@ fn page(path: &str, token: &str) -> (&'static str, Vec<u8>) {
             let title = names().title;
             let html = format!(
                 "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"10\">\
-                 <title>{title}</title>{from}<pre>{last}</pre>{cancelling}{buttons}\
+                 <title>{title}</title>{from}<pre>{last}</pre>{cancelling}{asking}{buttons}\
                  <h3>Kernel</h3><pre>{kernel}</pre>\
                  <p><a href=\"log.txt?token={token}\">whole log</a> · \
                  <a href=\"kernel.txt?token={token}\">kernel log</a></p>"
@@ -351,6 +353,38 @@ fn cancel() {
         Ok(step) => note(&format!("cancelled from the progress page; stopping after {step}")),
         Err(_) => note("cancelled from the progress page; stopping before the next step"),
     }
+}
+
+/// The step that writes to the disk, while an install runs one.
+fn writing() -> Option<String> {
+    if installers().is_empty() {
+        return None;
+    }
+    fs::read_to_string(STEP).ok()
+}
+
+/// Whether the page's Restart restarts at once: always outside a step that writes to the disk; inside one, only
+/// when pressed again on the page that asked.
+fn restart_now(query: &str, writing: bool) -> bool {
+    !writing || query.split('&').any(|kv| kv == RESTART_NOW)
+}
+
+/// Whether the page is the one after a Restart that asked first.
+fn asked(query: &str) -> bool {
+    query.split('&').any(|kv| kv == RESTART_ASKED)
+}
+
+/// The page's question, when it asks one, and its Restart button.
+fn restart_button(token: &str, into: &str, writing: Option<&str>, asked: bool, cancel_asked: bool) -> (String, String) {
+    let Some(step) = writing.filter(|_| asked) else {
+        return (String::new(), format!("<button formaction=\"reboot?token={token}\">Restart into {into}</button>"));
+    };
+    let step = tail(step, 1);
+    let then = if cancel_asked { "Press" } else { "Cancel the install to stop after it, or press" };
+    (
+        format!("<p>The install is {step}: a restart now leaves that half done. {then} Restart again.</p>"),
+        format!("<button formaction=\"reboot?token={token}&amp;{RESTART_NOW}\">Restart into {into} now</button>"),
+    )
 }
 
 /// A firmware reboot: the platform's own system starts.
@@ -414,17 +448,21 @@ pub fn serve_log() -> Res {
             continue;
         };
         if method == "POST" {
-            let head = format!("HTTP/1.0 303 See Other\r\nLocation: /?token={t}\r\nContent-Length: 0\r\n\r\n");
+            let step = writing();
+            let ask = path == "/reboot" && !restart_now(query, step.is_some());
+            let back = if ask { format!("/?token={t}&{RESTART_ASKED}") } else { format!("/?token={t}") };
+            let head = format!("HTTP/1.0 303 See Other\r\nLocation: {back}\r\nContent-Length: 0\r\n\r\n");
             let _ = s.write_all(head.as_bytes());
             let _ = s.flush();
-            match path {
-                "/cancel" => cancel(),
-                "/reboot" => reboot(),
+            match (path, step) {
+                ("/cancel", _) => cancel(),
+                ("/reboot", Some(step)) if ask => note(&format!("restart pressed during {step}; the page asks first")),
+                ("/reboot", _) => reboot(),
                 _ => {}
             }
             continue;
         }
-        let (kind, body) = page(path, &t);
+        let (kind, body) = page(path, query, &t);
         reply(&mut s, "200 OK", kind, &body);
     }
     Ok(())
@@ -516,6 +554,27 @@ mod tests {
             assert!(!host_ok(Some(h)), "{h}");
         }
         assert!(!host_ok(None));
+    }
+
+    #[test]
+    fn restart_inside_a_writing_step_asks_first() {
+        assert!(restart_now("token=t", false));
+        assert!(!restart_now("token=t", true));
+        assert!(!restart_now(&format!("token=t&{RESTART_ASKED}"), true));
+        assert!(restart_now(&format!("token=t&{RESTART_NOW}"), true));
+        assert!(asked(&format!("token=t&{RESTART_ASKED}")) && !asked("token=t"));
+
+        let plain = restart_button("t", "the TV", None, true, false);
+        assert_eq!(
+            plain,
+            (String::new(), r#"<button formaction="reboot?token=t">Restart into the TV</button>"#.into())
+        );
+        assert_eq!(restart_button("t", "the TV", Some("writing the image"), false, false), plain);
+        let (ask, button) = restart_button("t", "the TV", Some("writing the image"), true, false);
+        assert!(ask.contains("is writing the image") && ask.contains("Cancel the install"), "{ask}");
+        assert!(button.contains(&format!("reboot?token=t&amp;{RESTART_NOW}")), "{button}");
+        let (ask, _) = restart_button("t", "the TV", Some("writing the image"), true, true);
+        assert!(!ask.contains("Cancel"), "{ask}");
     }
 
     #[test]
