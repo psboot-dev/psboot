@@ -3,6 +3,7 @@ use super::Kind;
 use crate::{MNT_C, bls, log, text};
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
+use psboot_rt::sys_mount;
 use std::ffi::{CStr, CString};
 use std::fs;
 use std::io;
@@ -211,19 +212,6 @@ pub fn mount_ro(src: &str, at: &CStr, kind: &CStr, data: Option<&str>) -> io::Re
 
 /// On every file system of a disk: nothing on it is run, and its device nodes are not psboot's.
 const KEPT: libc::c_ulong = libc::MS_NODEV | libc::MS_NOSUID | libc::MS_NOEXEC;
-
-/// mount(2).
-pub(crate) fn sys_mount(
-    src: Option<&CStr>,
-    at: &CStr,
-    kind: Option<&CStr>,
-    flags: libc::c_ulong,
-    data: Option<&CStr>,
-) -> io::Result<()> {
-    let p = |s: Option<&CStr>| s.map_or(std::ptr::null(), CStr::as_ptr);
-    let r = unsafe { libc::mount(p(src), at.as_ptr(), p(kind), flags, p(data).cast()) };
-    if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
-}
 
 /// An entry's options are a disk's text: a NUL in them is an error, not psboot's end.
 fn c(s: &str) -> io::Result<CString> {

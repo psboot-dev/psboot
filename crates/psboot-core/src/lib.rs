@@ -22,44 +22,14 @@ pub mod uki;
 
 pub use psboot_formats::fdt;
 pub use psboot_rt::{
-    boolean, debug, hush_by_default, hushed, is_loud, kernel_cmdline, kernel_option, level, listen, log, loud, meminfo,
-    name, open_file, read_all, read_file, read_text, room, say, say_debug, set_kernel_cmdline, set_level, set_name,
-    wipe, wipe_text,
+    CONNECTIONS, KEYS, MNT, MNT_C, SCRATCH, SHARE, THEME, boolean, debug, efivarfs, hush_by_default, hushed, is_loud,
+    kernel_cmdline, kernel_option, level, listen, log, loud, meminfo, name, open_file, read_all, read_file, read_text,
+    room, say, say_debug, set_kernel_cmdline, set_level, set_name, wipe, wipe_text,
 };
 
-use psboot_rt::option_in;
+use psboot_rt::{EFIVARS, option_in, text};
 
-use std::ffi::CStr;
-use std::fs;
 use std::io;
-
-/// Where a root is mounted while it is looked at.
-pub const MNT_C: &CStr = c"/mnt";
-/// [`MNT_C`] as text.
-pub const MNT: &str = text(MNT_C);
-
-/// Where psboot writes the files it boots: kernels and initrds split out of UKIs, a uki-url's image, joined initrds.
-pub const SCRATCH: &str = "/tmp/psboot";
-
-/// Where efivarfs is.
-pub(crate) const EFIVARS: &CStr = c"/sys/firmware/efi/efivars";
-
-/// A mount point as text: each is named once, as mount(2) takes it.
-pub(crate) const fn text(at: &CStr) -> &str {
-    match at.to_str() {
-        Ok(s) => s,
-        Err(_) => panic!("a mount point that is not text"),
-    }
-}
-
-/// Where themes and icon packs are, from the initramfs, plugins or psboot's directory ([`home`]).
-pub const SHARE: &str = "usr/share/psboot";
-
-/// What psboot's directory gives psboot, copied by the plugins' loader (psboot-psb): the theme's name, Bluetooth
-/// pairings and Wi-Fi networks, the keys the remote shell lets in.
-pub const THEME: &str = "/etc/psboot/theme";
-pub const CONNECTIONS: &str = "/etc/psboot/connection.json";
-pub const KEYS: &str = "/etc/psboot/authorized_keys";
 
 /// The last `psboot.<key>=` on [`cmdline`].
 pub fn option(key: &str) -> Option<String> {
@@ -89,12 +59,4 @@ pub fn unzstd(mut b: &[u8], cap: u64) -> io::Result<Vec<u8>> {
         }
     }
     Ok(out)
-}
-
-/// Mounts efivarfs, unless it is (it has variables).
-pub fn efivarfs() {
-    if fs::read_dir(text(EFIVARS)).is_ok_and(|mut d| d.next().is_some()) {
-        return;
-    }
-    let _ = disk::sys_mount(Some(c"efivarfs"), EFIVARS, Some(c"efivarfs"), 0, None);
 }

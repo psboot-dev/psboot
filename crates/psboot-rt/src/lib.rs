@@ -1,11 +1,40 @@
 //! What every psboot program takes from the system it runs on, and nothing of the loader: its log lines and the
-//! kernel's command line, capped reads of files that are not trusted, and the memory left.
+//! kernel's command line, capped reads of files that are not trusted, the memory left, its mount points and efivarfs.
+use std::ffi::CStr;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+/// Where a root is mounted while it is looked at.
+pub const MNT_C: &CStr = c"/mnt";
+/// [`MNT_C`] as text.
+pub const MNT: &str = text(MNT_C);
+
+/// Where psboot writes the files it boots: kernels and initrds split out of UKIs, a uki-url's image, joined initrds.
+pub const SCRATCH: &str = "/tmp/psboot";
+
+/// Where efivarfs is.
+pub const EFIVARS: &CStr = c"/sys/firmware/efi/efivars";
+
+/// A mount point as text: each is named once, as mount(2) takes it.
+pub const fn text(at: &CStr) -> &str {
+    match at.to_str() {
+        Ok(s) => s,
+        Err(_) => panic!("a mount point that is not text"),
+    }
+}
+
+/// Where themes and icon packs are, from the initramfs, plugins or psboot's directory (psboot-core's `home`).
+pub const SHARE: &str = "usr/share/psboot";
+
+/// What psboot's directory gives psboot, copied by the plugins' loader (psboot-psb): the theme's name, Bluetooth
+/// pairings and Wi-Fi networks, the keys the remote shell lets in.
+pub const THEME: &str = "/etc/psboot/theme";
+pub const CONNECTIONS: &str = "/etc/psboot/connection.json";
+pub const KEYS: &str = "/etc/psboot/authorized_keys";
 
 static NAME: OnceLock<&'static str> = OnceLock::new();
 
@@ -226,6 +255,27 @@ pub fn meminfo(key: &str) -> Option<u64> {
 /// What unpacking (a plugin, a kernel) may come to: half the memory that is free.
 pub fn room() -> u64 {
     meminfo("MemAvailable").map_or(512 << 20, |m| m / 2)
+}
+
+/// mount(2).
+pub fn sys_mount(
+    src: Option<&CStr>,
+    at: &CStr,
+    kind: Option<&CStr>,
+    flags: libc::c_ulong,
+    data: Option<&CStr>,
+) -> io::Result<()> {
+    let p = |s: Option<&CStr>| s.map_or(std::ptr::null(), CStr::as_ptr);
+    let r = unsafe { libc::mount(p(src), at.as_ptr(), p(kind), flags, p(data).cast()) };
+    if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// Mounts efivarfs, unless it is (it has variables).
+pub fn efivarfs() {
+    if fs::read_dir(text(EFIVARS)).is_ok_and(|mut d| d.next().is_some()) {
+        return;
+    }
+    let _ = sys_mount(Some(c"efivarfs"), EFIVARS, Some(c"efivarfs"), 0, None);
 }
 
 #[cfg(test)]
