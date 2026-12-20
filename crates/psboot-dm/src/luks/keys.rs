@@ -1,7 +1,7 @@
 //! The passphrases that opened volumes, handed on to an entry's initrd.
 use super::crypto::Secret;
 use super::word;
-use psboot_core::cpio::{self, Entry};
+use psboot_formats::cpio::{self, Entry};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
