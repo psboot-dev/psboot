@@ -212,13 +212,7 @@ pub fn me() -> std::path::PathBuf {
     std::env::current_exe().unwrap_or_else(|_| Path::new("/").join(names().installer))
 }
 
-/// The path of a disk's partition n: the kernel puts a p between a name ending in a digit and n.
-pub fn part_path(disk: &str, n: u32) -> String {
-    match disk.ends_with(|c: char| c.is_ascii_digit()) {
-        true => format!("{disk}p{n}"),
-        false => format!("{disk}{n}"),
-    }
-}
+pub use psboot_blk::root::part_path;
 
 /// The kernel's name for a block device, as in /sys/class/block: `nvme0n1p1` for `/dev/disk/by-label/x`.
 pub fn dev_name(path: impl AsRef<Path>) -> Option<String> {

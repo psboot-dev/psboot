@@ -149,6 +149,11 @@ pub fn started_on() -> Option<String> {
     started_on_in(Path::new(crate::text(crate::EFIVARS)))
 }
 
+/// The device node of [`started_on`].
+pub fn started_node() -> Option<PathBuf> {
+    started_on().and_then(|s| disk::node(&s))
+}
+
 fn started_on_in(vars: &Path) -> Option<String> {
     let loader = || text(vars, &format!("LoaderDevicePartUUID-{}", efivar::LOADER)).map(|p| format!("PARTUUID={p}"));
     image_in(vars).map(|(spec, _)| spec).or_else(loader)

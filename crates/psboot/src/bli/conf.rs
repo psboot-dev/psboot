@@ -161,7 +161,7 @@ pub(super) fn read_conf(root: Option<&Path>) {
         return;
     }
     if !ESP_SEEN.load(Ordering::Relaxed)
-        && let Some(esp) = psboot_core::home::started_on().and_then(|s| disk::node(&s))
+        && let Some(esp) = psboot_core::home::started_node()
     {
         ESP_SEEN.store(true, Ordering::Relaxed);
         if let Some(c) = conf_on(&esp) {
