@@ -115,9 +115,14 @@ fn on_dev<T>(dev: &Path, rw: bool, f: impl FnOnce(&Path) -> std::io::Result<T>) 
         true => f(Path::new(MNT)),
         false => Err(std::io::Error::last_os_error()),
     };
-    unsafe {
-        libc::sync();
-        libc::umount(at.as_ptr());
+    unsafe { libc::sync() };
+    // Busy while a child another thread has forked holds a file f opened there, until the child execs.
+    let end = Instant::now() + Duration::from_secs(2);
+    while unsafe { libc::umount(at.as_ptr()) } != 0
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::EBUSY)
+        && Instant::now() < end
+    {
+        std::thread::sleep(Duration::from_millis(10));
     }
     r.map_err(|e| e.to_string())
 }
