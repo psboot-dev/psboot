@@ -1,14 +1,12 @@
 //! A BIOS PC: the uefi plugin's shim on the disk, started by boot code in its
 //! MBR (the shim's first 0x1b8 bytes, uefi/setup.S). U-Boot then boots the
 //! ESP's EFI/BOOT/BOOTX64.EFI.
-use psboot_blk::gpt;
+use psboot_blk::gpt::{self, BIOS_BOOT};
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, FileTypeExt};
 
-/// GPT's BIOS boot partition.
-pub const BIOS_BOOT: &str = "21686148-6449-6e6f-744e-656564454649";
 /// Where the MBR keeps the shim's first LBA.
 const LBA: usize = 0x1b0;
 /// The command line's sector in the shim (setup.S, cmdline).
