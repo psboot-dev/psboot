@@ -1059,7 +1059,7 @@ fn removed_from_the_menu() {
     // The first, not the table's last: Back on the confirmation, Back on the second, then deleted.
     let mut k = Keys::new(&[Some(0), None, Some(0), Some(1), Some(0), Some(0), Some(1), Some(1)]);
     let none = |_: &Drive, _: &Partition| vec![];
-    assert_eq!(free::remove_flow(&mut k, &i, &look(d.clone()), &system, &none), Outcome::Boot);
+    assert_eq!(remove::remove_flow(&mut k, &i, &look(d.clone()), &system, &none), Outcome::Boot);
     assert_eq!(*i.removed.lock().unwrap(), [("nvme0n1".to_string(), 5, "psboot:fedora".to_string(), None)]);
     k.saw(&[
         "busy Looking for systems",
@@ -1079,17 +1079,17 @@ fn removed_from_the_menu() {
     // A damaged copy of the drive's partition table: repaired first, once agreed to.
     *i.damaged.lock().unwrap() = Some("nvme0n1".into());
     let mut k = Keys::new(&[Some(0), Some(0), Some(0), Some(1), Some(0), None]);
-    assert_eq!(free::remove_flow(&mut k, &i, &look(d.clone()), &system, &none), Outcome::Nothing);
+    assert_eq!(remove::remove_flow(&mut k, &i, &look(d.clone()), &system, &none), Outcome::Nothing);
     k.saw(&["Remove [0]", "Repair nvme0n1 first? [0]", "Remove [0]", "Repair nvme0n1 first? [0]", "watch Repairing"]);
     k.saw(&["watch Repairing", "Remove fedora on nvme0n1? [0]"]);
     assert_eq!((i.repaired.lock().unwrap().len(), i.removed.lock().unwrap().len()), (1, 1));
     // One that fails: the drives are read again.
     let failing = StandIn { script: "exit 1".into(), free: true, ..Default::default() };
     let mut k = Keys::new(&[Some(0), Some(1), Some(1)]);
-    assert_eq!(free::remove_flow(&mut k, &failing, &look(d.clone()), &system, &none), Outcome::Failed);
+    assert_eq!(remove::remove_flow(&mut k, &failing, &look(d.clone()), &system, &none), Outcome::Failed);
     // None: said so.
     let mut k = Keys::default();
-    free::remove_flow(&mut k, &i, &look(free_drives()), &system, &none);
+    remove::remove_flow(&mut k, &i, &look(free_drives()), &system, &none);
     assert_eq!(k.seen[1], "tell Nothing to remove: No partition here was made by Install Linux… in free space.");
     assert_eq!(i.removed.lock().unwrap().len(), 1);
     // A composefs system: its entries on psboot's ESP, which go too, and which name it.
@@ -1101,7 +1101,7 @@ fn removed_from_the_menu() {
     };
     let unread = |_: &Drive, _: &Partition| None;
     let mut k = Keys::new(&[Some(0), Some(1), Some(1)]);
-    assert_eq!(free::remove_flow(&mut k, &i, &look(d.clone()), &unread, &on_esp), Outcome::Boot);
+    assert_eq!(remove::remove_flow(&mut k, &i, &look(d.clone()), &unread, &on_esp), Outcome::Boot);
     k.saw(&[
         "Remove [0]: fedora on nvme0n1 | Partition 5 of nvme0n1, 69 GB, Fedora Linux 43 (composefs); blue",
         "Delete partition 5 of nvme0n1 | Partition 5 of nvme0n1, 69 GB, Fedora Linux 43 (composefs). All on it is \
@@ -1112,7 +1112,7 @@ fn removed_from_the_menu() {
     drop(removed);
     // A removal offers no stop: Cancel asks nothing and the removal goes on to its end.
     let mut k = Keys { cancel: true, stop: true, ..Keys::new(&[Some(0), Some(1), Some(1)]) };
-    assert_eq!(free::remove_flow(&mut k, &i, &look(d.clone()), &unread, &on_esp), Outcome::Boot);
+    assert_eq!(remove::remove_flow(&mut k, &i, &look(d.clone()), &unread, &on_esp), Outcome::Boot);
     k.saw(&["watch Removing fedora on nvme0n1: cannot be stopped", "watch Removing fedora on nvme0n1: psboot-install"]);
     assert!(!k.seen.iter().any(|l| l.starts_with("confirm")), "{:?}", k.seen);
 }

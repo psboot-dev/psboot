@@ -90,7 +90,7 @@ impl Plugin for Install {
         let Some(&kind) = shown(i).get(n) else { return Picked::Nothing };
         log!("{} (psboot {})", kind.title(), crate::version());
         let outcome = match kind {
-            Item::Remove => remove_flow(&mut Ui(None), i, &|_| drives(), &free::system, &free::on_esp),
+            Item::Remove => remove_flow(&mut Ui(None), i, &|_| drives(), &remove::system, &remove::on_esp),
             Item::Install => flow(&mut Ui(None), i, &found, net().as_deref()),
             Item::Update => {
                 update::flow(&mut Ui(None), i, update::esp().as_deref(), net().as_deref(), &crate::version())
@@ -139,6 +139,7 @@ mod flow;
 mod found;
 mod free;
 mod model;
+mod remove;
 mod screens;
 mod update;
 pub use api::{Installer, Target};
@@ -148,10 +149,10 @@ pub(crate) use flow::{Outcome, flow, repaired};
 pub(crate) use flow::{Saved, again, download, save};
 use found::drives;
 pub(crate) use found::found;
-use free::remove_flow;
 pub(crate) use model::{Found, model, size};
 #[cfg(feature = "live")]
 pub(crate) use model::{Image, images, list, store_parts};
+use remove::remove_flow;
 use screens::line;
 pub(crate) use screens::{Line, Screens, Ui};
 
