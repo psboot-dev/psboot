@@ -5,23 +5,58 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+/// Where a PE file's headers are, as its DOS header and COFF header say. Nothing is checked but that those two
+/// fields are there: not the signatures, not the optional header's magic.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Headers {
+    /// The PE signature's offset (the DOS header's e_lfanew).
+    pub pe: usize,
+    /// How many sections the table has.
+    pub sections: usize,
+    /// The optional header's offset and size.
+    pub opt: usize,
+    pub opt_size: usize,
+    /// The section table's offset.
+    pub table: usize,
+}
+
+impl Headers {
+    /// From the file, or as much of its start as has the headers.
+    pub fn read(b: &[u8]) -> Option<Headers> {
+        let pe = u32::from_le_bytes(b.get(0x3c..0x40)?.try_into().ok()?) as usize;
+        Headers::at(pe, b.get(pe..)?)
+    }
+
+    /// From the PE signature's offset and the bytes from there: the signature and the COFF header.
+    pub fn at(pe: usize, coff: &[u8]) -> Option<Headers> {
+        let u16 = |at: usize| Some(u16::from_le_bytes(coff.get(at..at + 2)?.try_into().ok()?) as usize);
+        let (sections, opt_size, opt) = (u16(6)?, u16(20)?, pe.checked_add(24)?);
+        Some(Headers { pe, sections, opt, opt_size, table: opt.checked_add(opt_size)? })
+    }
+
+    /// Where section `i`'s header is.
+    pub fn section(&self, i: usize) -> usize {
+        self.table + i * 40
+    }
+}
+
 /// Where the PE32+ file `b` ends, as uboot-shim finds it (psboot's uefi/, pe_end): its last section or its
 /// signature, the headers in its first page. None for another file, or one whose headers are not there.
 pub fn end(b: &[u8]) -> Option<usize> {
     let u16 = |at: usize| Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize);
     let u32 = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize);
-    let pe = u32(0x3c)?;
+    let h = Headers::read(b)?;
+    let pe = h.pe;
     if u16(0)? != 0x5a4d || pe + 0x108 > 0x1000 || u32(pe)? != 0x4550 || u16(pe + 0x18)? != 0x20b {
         return None;
     }
-    let (n, opt) = (u16(pe + 6)?, u16(pe + 0x14)?);
-    let sections = pe + 0x18 + opt;
+    let (n, sections) = (h.sections, h.table);
     if sections + n * 40 > 0x1000 {
         return None;
     }
-    let signature = if opt >= 0x98 { u32(pe + 0x18 + 0x90)? + u32(pe + 0x18 + 0x94)? } else { 0 };
+    let signature = if h.opt_size >= 0x98 { u32(pe + 0x18 + 0x90)? + u32(pe + 0x18 + 0x94)? } else { 0 };
     (0..n).try_fold(signature, |end, i| {
-        let s = sections + i * 40;
+        let s = h.section(i);
         Some(end.max(u32(s + 20)? + u32(s + 16)?))
     })
 }
@@ -71,8 +106,8 @@ fn rehead(stub: &[u8], more: usize) -> io::Result<(Vec<u8>, usize)> {
     if stub.get(pe..pe + 24).is_none_or(|h| &h[..4] != b"PE\0\0") {
         return Err(bad("stub is not a PE32+ file"));
     }
-    let (count, opt, optsz) = (u16_at(stub, pe + 6) as usize, pe + 24, u16_at(stub, pe + 20) as usize);
-    let end = opt + optsz + count * 40;
+    let h = Headers::read(stub).ok_or_else(|| bad("stub is not a PE32+ file"))?;
+    let (count, opt, optsz, end) = (h.sections, h.opt, h.opt_size, h.section(h.sections));
     let (falign, headers) = (field(opt + 36)?, field(opt + 60)?);
     let to = (0x40 + boot(0, 0).len()).next_multiple_of(8);
     let sh = to + end - pe + more * 40;

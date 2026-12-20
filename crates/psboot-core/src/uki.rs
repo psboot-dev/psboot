@@ -4,6 +4,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::chid::{self, Machine};
+use psboot_formats::pe::Headers;
 
 struct Section {
     name: String,
@@ -20,6 +21,7 @@ const TEXT_MAX: u64 = 1 << 20;
 /// The largest .dtb read.
 pub const DTB_MAX: u64 = 8 << 20;
 
+#[cfg(test)]
 fn u16_at(b: &[u8], i: usize) -> u16 {
     u16::from_le_bytes([b[i], b[i + 1]])
 }
@@ -46,12 +48,12 @@ fn sections(f: &mut (impl Read + Seek)) -> io::Result<Vec<Section>> {
     if &coff[..4] != b"PE\0\0" {
         return Err(bad("no PE header"));
     }
-    let (count, opt) = (u16_at(&coff, 6) as usize, u16_at(&coff, 20) as u64);
-    if count > SECTIONS_MAX {
+    let h = Headers::at(pe as usize, &coff).ok_or_else(|| bad("no PE header"))?;
+    if h.sections > SECTIONS_MAX {
         return Err(bad("too many sections"));
     }
-    let mut table = vec![0u8; count * 40];
-    f.seek(SeekFrom::Start(pe + 24 + opt))?;
+    let mut table = vec![0u8; h.sections * 40];
+    f.seek(SeekFrom::Start(h.table as u64))?;
     f.read_exact(&mut table)?;
     Ok(table
         .chunks_exact(40)

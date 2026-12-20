@@ -3,6 +3,7 @@
 //! is one [`sig`] trusts or is signed by one, through the certificates that come with it. Only SHA-256 with RSA
 //! PKCS#1 v1.5; no timestamps, no certificate's dates or uses.
 use crate::{self as sig, Trust};
+use psboot_formats::pe::Headers;
 use sha2::{Digest, Sha256};
 use std::io;
 
@@ -49,13 +50,12 @@ fn check(pe: &[u8], t: &Trust) -> io::Result<()> {
 fn layout(b: &[u8]) -> Option<(Vec<&[u8]>, &[u8])> {
     let u16_at = |i: usize| Some(u16::from_le_bytes(b.get(i..i.checked_add(2)?)?.try_into().ok()?) as usize);
     let u32_at = |i: usize| Some(u32::from_le_bytes(b.get(i..i.checked_add(4)?)?.try_into().ok()?) as usize);
-    let pe = u32_at(0x3c)?;
+    let h = Headers::read(b)?;
+    let pe = h.pe;
     if b.get(..2)? != b"MZ" || b.get(pe..pe.checked_add(4)?)? != b"PE\0\0" {
         return None;
     }
-    let opt = pe + 24;
-    let table = opt + u16_at(pe + 20)?;
-    let end = table + u16_at(pe + 6)? * 40;
+    let (opt, table, end) = (h.opt, h.table, h.section(h.sections));
     // The fifth data directory names the certificate table.
     let dir = opt
         + match u16_at(opt)? {
