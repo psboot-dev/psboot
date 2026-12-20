@@ -41,7 +41,7 @@ plugins = ["dep:psboot-psb", "dep:psboot-plugin"]
 install = ["dep:psboot-images"]
 # "Try Linux…" in the Advanced menu: an image stored on a drive with live files (psboot-install's store --live), booted
 # with psboot's live /init (the bootc set's or the live set's), its root read from the drive.
-live = ["dep:psboot-images", "dep:psboot-formats"]
+live = ["dep:psboot-images"]
 # Entries booted with UEFI, through U-Boot behind a shim.
 uefi = ["dep:psboot-efi"]
 
@@ -51,7 +51,7 @@ psboot-bt = { workspace = true, optional = true }
 psboot-dm = { workspace = true, optional = true }
 psboot-efi = { workspace = true, optional = true }
 psboot-images = { workspace = true, optional = true }
-psboot-formats = { workspace = true, optional = true }
+psboot-formats.workspace = true
 psboot-json = { workspace = true, optional = true }
 psboot-net = { workspace = true, optional = true }
 psboot-bootcfg = { workspace = true, optional = true }
@@ -61,6 +61,7 @@ psboot-ui.workspace = true
 psboot-blk.workspace = true
 psboot-plugin = { workspace = true, optional = true }
 psboot-psb = { workspace = true, optional = true }
+psboot-rt.workspace = true
 psboot-sig.workspace = true
 libc.workspace = true
 sha2 = { version = "0.11", optional = true }

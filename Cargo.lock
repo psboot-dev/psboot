@@ -728,6 +728,7 @@ dependencies = [
  "psboot-net",
  "psboot-plugin",
  "psboot-psb",
+ "psboot-rt",
  "psboot-sig",
  "psboot-ui",
  "sha2",
