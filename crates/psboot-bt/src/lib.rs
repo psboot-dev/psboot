@@ -106,6 +106,11 @@ fn controllers() -> io::Result<(Mgmt, Vec<u16>)> {
 
 const USBDEVFS_RESET: libc::Ioctl = 0x5514;
 
+/// The drivers the crate names, of those the platform's Bluetooth modules have: the USB transport's, whose devices
+/// [`revive`] resets, and the ones whose kernel lines the menu shows besides the Bluetooth subsystem's ([`Kmsg`]).
+const USB_DRIVER: &str = "btusb";
+pub(crate) const DRIVERS: [&str; 2] = [USB_DRIVER, "btmtk"];
+
 /// The USB Bluetooth adapters under `sys` (/sys), by bus and device number: the devices with an interface that
 /// btusb drives or that is an HCI one by its class (e0/01/01).
 fn adapters(sys: &Path) -> BTreeSet<(u32, u32)> {
@@ -117,7 +122,7 @@ fn adapters(sys: &Path) -> BTreeSet<(u32, u32)> {
         // An interface is <device>:<configuration>.<interface>.
         let Some((dev, _)) = name.split_once(':') else { continue };
         let class = ["bInterfaceClass", "bInterfaceSubClass", "bInterfaceProtocol"].map(|f| read(i.path().join(f)));
-        let btusb = fs::read_link(i.path().join("driver")).is_ok_and(|d| d.ends_with("btusb"));
+        let btusb = fs::read_link(i.path().join("driver")).is_ok_and(|d| d.ends_with(USB_DRIVER));
         let number = |f: &str| read(devices.join(dev).join(f)).parse::<u32>();
         if (btusb || class == ["e0", "01", "01"])
             && let (Ok(bus), Ok(dev)) = (number("busnum"), number("devnum"))
@@ -164,7 +169,7 @@ fn revive(load: &impl Fn() -> Vec<String>) {
     fail("the adapter did not come up; resetting it".into());
     // Found before btusb goes: its interfaces say which devices it drove.
     let found = adapters(Path::new("/sys"));
-    let _ = std::process::Command::new("rmmod").arg("btusb").status();
+    let _ = std::process::Command::new("rmmod").arg(USB_DRIVER).status();
     usb_reset(&found);
     load();
 }
