@@ -262,7 +262,8 @@ OCI artifact, a layer a file by its `org.opencontainers.image.title`; `psboot-in
 root's /var, and an install puts it in the new root's when the image needs it and the installer's config names it
 with `kernel=` (a platform's own installer: `Platform::kernel_bundle`). With its `native` symbols beside it
 (`native=`), an install without the network knows an image's kernel the machine runs; without them, such an install
-stops before it writes anything.
+stops before it writes anything. `psboot-install store` keeps the bundle beside an image that needs it, in the image
+store's `psboot/images/kernel-<12 hex digits of its digest>`, where an install takes it from first.
 
 ## Without UEFI, in a browser
 

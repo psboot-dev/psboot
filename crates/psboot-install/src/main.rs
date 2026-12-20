@@ -26,9 +26,10 @@ Usage:
   psboot-install repair DRIVE    write the copy of DRIVE's partition table that a write cut short left damaged
                                  again from its other copy; the partitions stay as they are
   psboot-install store IMAGE --to DRIVE [--live]
-                                 store IMAGE and the installer runtime in the image store (psboot/images/) on
-                                 DRIVE, a FAT, exFAT or ext4 partition or the directory one is mounted on, for an
-                                 install without the network; with IMAGE's live files for psboot's Try Linux…
+                                 store IMAGE, the installer runtime and the kernel bundle IMAGE needs, if any, in
+                                 the image store (psboot/images/) on DRIVE, a FAT, exFAT or ext4 partition or the
+                                 directory one is mounted on, for an install without the network; with IMAGE's
+                                 live files for psboot's Try Linux…
   psboot-install update --esp PARTITION [--check] [--net IFACE]
                                  psboot's boot files on PARTITION, the ESP psboot was started from, as the
                                  directory the config's update= names has them (its SHA256SUMS): the files that

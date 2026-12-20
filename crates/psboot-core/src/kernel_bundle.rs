@@ -32,10 +32,15 @@ pub fn configs(tree: &Path, release: Option<&str>) -> Vec<PathBuf> {
 /// Whether one of `configs` sets one of `symbols` (`CONFIG_<name>`), built in or as a module: the kernel is one the
 /// machine runs. None when none can be read.
 pub fn native(configs: &[PathBuf], symbols: &[String]) -> Option<bool> {
+    let read: Vec<String> = configs.iter().filter_map(|c| fs::read_to_string(c).ok()).collect();
+    native_in(&read, symbols)
+}
+
+/// [`native`] of configurations read already (an image's, from its layers). None without any.
+pub fn native_in(configs: &[String], symbols: &[String]) -> Option<bool> {
     let set =
         |l: &str| l.split_once('=').is_some_and(|(k, v)| (v == "y" || v == "m") && symbols.iter().any(|s| s == k));
-    let read: Vec<String> = configs.iter().filter_map(|c| fs::read_to_string(c).ok()).collect();
-    (!read.is_empty()).then(|| read.iter().any(|c| c.lines().any(set)))
+    (!configs.is_empty()).then(|| configs.iter().any(|c| c.lines().any(set)))
 }
 
 #[cfg(test)]

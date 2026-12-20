@@ -48,7 +48,7 @@ pub fn run(args: &[&str]) -> Res {
             if let Some(then) = d.as_mut().and_then(|d| d.then.take()) {
                 then(&tree)?;
             }
-            crate::kernel::for_install(&tree)?;
+            crate::kernel::for_install_with(&tree, found.kernel.as_ref())?;
         }
         Ok(())
     })?;
