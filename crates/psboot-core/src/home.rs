@@ -20,7 +20,7 @@ struct Home {
 
 static HOME: Mutex<Home> = Mutex::new(Home { given: false, at: None });
 
-/// The whole disk [`HOME`]'s device is on, which [`started_from`] reads without the lock.
+/// The whole disk [`HOME`]'s device is on, which [`holds_own_dir`] reads without the lock.
 static DISK: AtomicPtr<String> = AtomicPtr::new(std::ptr::null_mut());
 
 thread_local! {
@@ -53,7 +53,7 @@ pub fn set(dev: PathBuf, dir: PathBuf) {
 /// Whether the block device `name` (`sda`, `sda2`) is on the disk psboot's own directory is on: [`set`]'s device,
 /// else the one [`find`] found last, which is psboot.dir='s, else the partition its image was started from. False
 /// while none is known, and on the thread that is looking for it. It waits for no lock.
-pub fn started_from(name: &str) -> bool {
+pub fn holds_own_dir(name: &str) -> bool {
     !FINDING.get() && known().is_some_and(|disk| *disk == psboot_blk::root::disk_of(name))
 }
 
@@ -278,14 +278,14 @@ mod tests {
         assert_eq!(super::on(Path::new("/dev/other"), &d), None);
         // Its disk is known while the lock is held, but not to the thread that looks for it.
         let held = HOME.lock().unwrap();
-        assert!(started_from("psboot-test") && !started_from("psboot-other"));
+        assert!(holds_own_dir("psboot-test") && !holds_own_dir("psboot-other"));
         FINDING.set(true);
-        assert!(!started_from("psboot-test"));
+        assert!(!holds_own_dir("psboot-test"));
         FINDING.set(false);
         drop(held);
         *HOME.lock().unwrap() = Home { given: false, at: None };
         keep(None);
-        assert!(!started_from("psboot-test"));
+        assert!(!holds_own_dir("psboot-test"));
         fs::remove_dir_all(d).unwrap();
     }
 

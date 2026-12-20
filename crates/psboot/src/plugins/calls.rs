@@ -185,7 +185,7 @@ fn drives() -> Vec<abi::Drive> {
         label: p.label,
     };
     let drive = |d: psboot_blk::drives::Drive| abi::Drive {
-        psboot: home::started_from(&d.name),
+        psboot: home::holds_own_dir(&d.name),
         name: d.name,
         size: d.size,
         sector: d.sector,

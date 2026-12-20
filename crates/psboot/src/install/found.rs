@@ -24,7 +24,7 @@ pub(crate) fn found(catalog: bool) -> Found {
 pub(super) fn drives() -> Found {
     let drives = psboot_blk::drives::list();
     let esp = update::esp();
-    let running = running(&drives, home::started_from, esp.as_deref());
+    let running = running(&drives, home::holds_own_dir, esp.as_deref());
     let home = drives.iter().flat_map(nodes).filter(|n| home::is(std::path::Path::new(n))).collect();
     Found { drives, running, home, esp, ..Found::default() }
 }
