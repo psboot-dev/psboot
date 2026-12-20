@@ -268,7 +268,7 @@ pub fn builtin() -> Vec<&'static dyn Plugin> {
         #[cfg(feature = "plugins")]
         &crate::plugins::FILES,
         #[cfg(any(feature = "luks", feature = "lvm"))]
-        &crate::volumes::Volumes,
+        &crate::volumes::VOLUMES,
         #[cfg(feature = "bt")]
         &crate::bluetooth::BT,
         #[cfg(feature = "net")]
@@ -289,7 +289,7 @@ pub fn builtin() -> Vec<&'static dyn Plugin> {
         &crate::live::LIVE,
         #[cfg(feature = "bootc")]
         &Systems { name: "bootc", not_passed: psboot_bootc_layout::NOT_PASSED, layout: &psboot_bootc_layout::Bootc },
-        &crate::program::Programs,
+        &crate::program::PROGRAMS,
         &crate::firmware::Firmware,
         &PowerMenu,
     ]

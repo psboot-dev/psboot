@@ -15,7 +15,12 @@ const MINE: &str = "EFI program (psboot)";
 /// Why an entry for one is grey.
 pub const NEEDS: &str = "needs UEFI firmware";
 
-pub struct Programs;
+pub struct Programs {
+    /// Those of the scan under way, and of the last one.
+    auto: Mutex<(Vec<Auto>, Vec<Auto>)>,
+}
+
+pub static PROGRAMS: Programs = Programs { auto: Mutex::new((vec![], vec![])) };
 
 /// One found on its own: systemd-boot's id and title for it, its icon, and its file on its device.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,9 +31,6 @@ struct Auto {
     dev: PathBuf,
     file: String,
 }
-
-/// Those of the scan under way, and of the last one.
-static AUTO: Mutex<(Vec<Auto>, Vec<Auto>)> = Mutex::new((vec![], vec![]));
 
 /// Whether the firmware can be told what to start next: not one psboot stands in for.
 pub fn startable() -> bool {
@@ -144,7 +146,7 @@ impl Plugin for Programs {
             ["StubImageIdentifier", "LoaderImageIdentifier"].into_iter().filter_map(efivar::text).collect();
         let new = auto(dev, root, home::is(dev), &images);
         // The first of each, as systemd-boot has one of each.
-        let found = &mut AUTO.lock().unwrap().0;
+        let found = &mut self.auto.lock().unwrap().0;
         for a in new {
             if !found.iter().any(|f| f.id == a.id) {
                 found.push(a);
@@ -153,7 +155,7 @@ impl Plugin for Programs {
     }
 
     fn scanned(&self, _roots: &[Root]) {
-        let mut a = AUTO.lock().unwrap();
+        let mut a = self.auto.lock().unwrap();
         a.1 = std::mem::take(&mut a.0);
         a.1.sort_by_key(|f| ["auto-osx", "auto-efi-shell", "auto-efi-default"].iter().position(|id| *id == f.id));
         if startable() {
@@ -171,11 +173,11 @@ impl Plugin for Programs {
             look: ui::Look::system(a.icon, a.title, ui::accent::SYSTEM),
             ..Default::default()
         };
-        AUTO.lock().unwrap().1.iter().map(item).collect()
+        self.auto.lock().unwrap().1.iter().map(item).collect()
     }
 
     fn picked(&self, _place: Place, n: usize) -> Picked {
-        let Some(a) = AUTO.lock().unwrap().1.get(n).cloned() else { return Picked::Nothing };
+        let Some(a) = self.auto.lock().unwrap().1.get(n).cloned() else { return Picked::Nothing };
         let why = match crate::mount(&a.dev) {
             Ok(()) => start(a.title, &a.dev, Path::new(MNT), &a.file, ""),
             Err(e) => format!("cannot mount {}: {e}", a.dev.display()),
