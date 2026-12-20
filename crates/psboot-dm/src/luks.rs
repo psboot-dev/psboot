@@ -10,7 +10,7 @@ mod keyslots;
 mod volume;
 
 pub use crypto::{Secret, wipe};
-pub use keys::with_keys;
+pub use keys::{KEYED, forget, kept, with_keys};
 pub use volume::{Volume, locked};
 
 const MAGIC: &[u8] = b"LUKS\xba\xbe";
@@ -464,5 +464,49 @@ mod tests {
             }
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A volume psboot opened closes before a kexec: what is mounted from it first, its passphrase forgotten; what
+    /// is still held stays, said.
+    #[test]
+    #[ignore = "needs root, losetup, cryptsetup and mkfs.ext4"]
+    fn volumes_close_and_passphrases_go() {
+        if let Err(e) = fs::OpenOptions::new().read(true).write(true).open("/dev/mapper/control") {
+            eprintln!("not tried: no device mapper ({e})");
+            return;
+        }
+        let sh = |c: &str| {
+            let o = Command::new("sh").arg("-c").arg(c).output().unwrap();
+            assert!(o.status.success(), "{c}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        let dir = std::env::temp_dir().join(format!("psboot-luks-close-{}", std::process::id()));
+        fs::create_dir_all(dir.join("mnt")).unwrap();
+        let img = dir.join("img");
+        File::create(&img).unwrap().set_len(32 << 20).unwrap();
+        let dev = sh(&format!("losetup -f --show {}", img.display()));
+        let rw = format!("psboot-close-{}", std::process::id());
+        let key = "printf 'psboot test' | cryptsetup -q --key-file -";
+        sh(&format!("{key} luksFormat --type luks2 --pbkdf pbkdf2 --iter-time 100 {dev} && {key} open {dev} {rw}"));
+        sh(&format!("mkfs.ext4 -q /dev/mapper/{rw} && cryptsetup close {rw}"));
+        let v = Volume::read(Path::new(&dev)).unwrap();
+        let mnt = dir.join("mnt");
+        for held in [false, true] {
+            assert!(v.open(b"psboot test", &|| false).unwrap() && kept());
+            let node = psboot_core::disk::mapped(&v.name()).unwrap();
+            sh(&format!("mount -o ro {} {}", node.display(), mnt.display()));
+            let file = held.then(|| File::open(mnt.join("lost+found")).unwrap());
+            let failed = crate::dm::remove_made();
+            assert_eq!(failed.len(), held as usize * 2, "{failed:?}");
+            assert_eq!(psboot_core::disk::mapped(&v.name()).is_none(), !held);
+            forget().unwrap();
+            assert!(!kept() && !Path::new(KEYED).exists());
+            drop(file);
+            if held {
+                sh(&format!("umount {} && dmsetup remove {}", mnt.display(), v.name()));
+            }
+        }
+        sh(&format!("losetup -d {dev}"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

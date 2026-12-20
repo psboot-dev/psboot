@@ -4,6 +4,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::thread::sleep;
+use std::time::Duration;
 
 /// struct dm_ioctl and struct dm_target_spec.
 const HEAD: usize = 312;
@@ -16,6 +19,12 @@ const LOAD: u64 = 9;
 
 /// The kernel wipes its copy of the ioctl's buffer when done: a table may hold a key.
 const SECURE_DATA: u32 = 1 << 15;
+
+/// The devices psboot made, by name and number, in the order made.
+static MADE: Mutex<Vec<(String, u64)>> = Mutex::new(vec![]);
+/// A device just unmounted may be held a moment (udev reads it): REMOVE is tried again so often, this far apart.
+const REMOVE_TRIES: u32 = 10;
+const REMOVE_WAIT: Duration = Duration::from_millis(100);
 
 pub struct Target {
     pub start: u64,
@@ -83,9 +92,60 @@ pub fn create(name: &str, targets: &[Target]) -> io::Result<PathBuf> {
         let _ = ioctl(&ctl, REMOVE, name, 0, &[]);
     })?;
     let dev = u64::from_ne_bytes(b[40..48].try_into().unwrap());
+    MADE.lock().unwrap_or_else(|e| e.into_inner()).push((name.into(), dev));
     let uevent = fs::read_to_string(format!("/sys/dev/block/{}:{}/uevent", libc::major(dev), libc::minor(dev)))?;
     let node = uevent.lines().find_map(|l| l.strip_prefix("DEVNAME=")).ok_or_else(|| io::Error::other("no DEVNAME"))?;
     Ok(PathBuf::from("/dev").join(node))
+}
+
+/// Removes the device `name`. A dm-crypt device's key goes with it.
+pub fn remove(name: &str) -> io::Result<()> {
+    let ctl = OpenOptions::new().read(true).write(true).open("/dev/mapper/control")?;
+    let mut tries = REMOVE_TRIES;
+    loop {
+        match ioctl(&ctl, REMOVE, name, 0, &[]) {
+            Err(e) if e.raw_os_error() == Some(libc::EBUSY) && tries > 1 => tries -= 1,
+            r => return r.map(drop),
+        }
+        sleep(REMOVE_WAIT);
+    }
+}
+
+/// Removes every device psboot made, the last made first (a logical volume before the LUKS volume it is on), after
+/// unmounting what is mounted from them; what could not be unmounted or removed, said each.
+pub fn remove_made() -> Vec<String> {
+    let made = std::mem::take(&mut *MADE.lock().unwrap_or_else(|e| e.into_inner()));
+    let devs: Vec<u64> = made.iter().map(|(_, d)| *d).collect();
+    let mut failed = vec![];
+    let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    for at in mounted_from(&mounts, &devs).iter().rev() {
+        let c = std::ffi::CString::new(at.as_os_str().as_encoded_bytes()).unwrap_or_default();
+        if unsafe { libc::umount(c.as_ptr()) } != 0 {
+            failed.push(format!("{}: {}", at.display(), io::Error::last_os_error()));
+        }
+    }
+    for (name, _) in made.iter().rev() {
+        if let Err(e) = remove(name) {
+            failed.push(format!("{name}: {e}"));
+        }
+    }
+    failed
+}
+
+/// The mount points in `mountinfo` (/proc/self/mountinfo's lines) of the devices numbered `devs`, in its order, as
+/// it writes them (a space in one as \040: psboot makes none).
+fn mounted_from(mountinfo: &str, devs: &[u64]) -> Vec<PathBuf> {
+    let num = |mm: &str| {
+        let (ma, mi) = mm.split_once(':')?;
+        Some(libc::makedev(ma.parse().ok()?, mi.parse().ok()?))
+    };
+    let at = mountinfo.lines().filter_map(|l| {
+        let mut f = l.split(' ').skip(2);
+        let dev = num(f.next()?)?;
+        let at = f.nth(1)?;
+        devs.contains(&dev).then(|| PathBuf::from(at))
+    });
+    at.collect()
 }
 
 /// Size in 512-byte sectors.
@@ -93,4 +153,19 @@ pub fn sectors(dev: &std::path::Path) -> io::Result<u64> {
     let name = dev.file_name().ok_or_else(|| io::Error::other("no device name"))?;
     let s = fs::read_to_string(PathBuf::from("/sys/class/block").join(name).join("size"))?;
     s.trim().parse().map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn mount_points_of_the_devices_made() {
+        let info = "22 1 0:21 / /proc rw - proc proc rw\n\
+                    40 1 253:0 / /mnt ro - ext4 /dev/dm-0 ro\n\
+                    41 40 8:1 / /mnt/boot ro - vfat /dev/sda1 ro\n\
+                    42 1 253:1 /home /run/psboot/x ro - btrfs /dev/dm-1 ro\n\
+                    bad line\n";
+        let devs = [libc::makedev(253, 1), libc::makedev(253, 0)];
+        let at = super::mounted_from(info, &devs);
+        assert_eq!(at, ["/mnt", "/run/psboot/x"].map(std::path::PathBuf::from));
+    }
 }

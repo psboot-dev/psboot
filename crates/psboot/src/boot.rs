@@ -270,6 +270,7 @@ pub(crate) fn exec_boot(b: &Boot, kernel: &Path, initrd: &Path, cmdline: &str) -
     let before = || {
         device_wait();
         stop();
+        forget_volumes(b);
         if own {
             bli::exec_time();
         }
@@ -297,6 +298,26 @@ pub(crate) fn exec_boot(b: &Boot, kernel: &Path, initrd: &Path, cmdline: &str) -
         ));
     }
     failed_boot(format!("kexec failed for {}: {err}", b.file.display()))
+}
+
+/// Before the kexec of an entry that gets no passphrase, its kernel and initrd loaded: the volumes psboot opened
+/// close (which wipes their keys in the kernel), after what psboot mounted from them; the passphrases go, and the
+/// initrd that had them. The next system then finds none of them in memory. What fails is said; the boot goes on.
+fn forget_volumes(_b: &Boot) {
+    #[cfg(feature = "luks")]
+    {
+        use psboot_dm::{dm, luks};
+        if !luks::kept() || _b.initrd == Path::new(luks::KEYED) {
+            return;
+        }
+        log!("closing the volumes psboot opened: {} gets no passphrase", _b.title);
+        for e in dm::remove_made() {
+            log!("{e}: stays");
+        }
+        if let Err(e) = luks::forget() {
+            log!("{}: {e}", luks::KEYED);
+        }
+    }
 }
 
 /// `kernel` as kexec is to load it. Under Secure Boot a kernel that could not be locked down checks no signature,
