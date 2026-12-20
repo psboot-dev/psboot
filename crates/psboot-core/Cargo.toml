@@ -12,7 +12,6 @@ flate2 = { version = "1.1.11", default-features = false, features = ["rust_backe
 libc.workspace = true
 psboot-blk.workspace = true
 psboot-bootcfg.workspace = true
-psboot-chain = { workspace = true, features = ["alloc"] }
 psboot-formats.workspace = true
 psboot-rt.workspace = true
 sha1 = "0.11"

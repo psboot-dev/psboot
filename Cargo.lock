@@ -788,7 +788,6 @@ dependencies = [
  "libc",
  "psboot-blk",
  "psboot-bootcfg",
- "psboot-chain",
  "psboot-formats",
  "psboot-rt",
  "ruzstd",
@@ -914,6 +913,7 @@ name = "psboot-rt"
 version = "0.1.1"
 dependencies = [
  "libc",
+ "psboot-chain",
 ]
 
 [[package]]

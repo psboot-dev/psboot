@@ -1,5 +1,8 @@
-//! What every psboot program takes from the system it runs on, and nothing of the loader: its log lines and the
-//! kernel's command line, capped reads of files that are not trusted, the memory left, its mount points and efivarfs.
+//! What every psboot program takes from the system it runs on, and nothing of the loader: its log lines, the
+//! kernel's command line, capped reads of files that are not trusted, the memory left, its mount points and EFI
+//! variables.
+pub mod efivar;
+
 use std::ffi::CStr;
 use std::fs::{self, File};
 use std::io::{self, Read};

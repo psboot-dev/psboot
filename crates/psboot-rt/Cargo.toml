@@ -9,3 +9,4 @@ publish.workspace = true
 
 [dependencies]
 libc.workspace = true
+psboot-chain = { workspace = true, features = ["alloc"] }
