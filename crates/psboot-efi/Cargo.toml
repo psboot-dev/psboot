@@ -12,3 +12,4 @@ fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc
 libc.workspace = true
 psboot-blk.workspace = true
 psboot-core.workspace = true
+psboot-rt.workspace = true

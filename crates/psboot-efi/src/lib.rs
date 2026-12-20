@@ -10,7 +10,7 @@ pub mod bios;
 use psboot_blk::gpt;
 use psboot_core::cpio::{self, Entry};
 use psboot_core::disk::Kind;
-use psboot_core::efivar::{self, LOADER, NV_BS_RT};
+use psboot_rt::efivar::{self, LOADER, NV_BS_RT};
 
 /// The uefi plugin's shim, for kernels that no UEFI (or only U-Boot's) started.
 pub const BUILTIN: &str = "/usr/lib/psboot/uboot-shim";
@@ -124,7 +124,7 @@ fn initrd_and(initrd: &Path, more: &[u8], tmp: &Path) -> io::Result<PathBuf> {
 fn esp_with(dir: &Path, kernel: &Path, initrd: &Path, more: Vec<u8>, tmp: &Path) -> io::Result<PathBuf> {
     let mut files = vec![("vmlinuz", kernel.to_path_buf(), vec![]), ("initrd.img", initrd.to_path_buf(), more)];
     // The U-Boot that the shim starts reads its variables from this ESP.
-    let saved = psboot_core::read_file(dir.join("ubootefi.var"), VAR_FILE_MAX).unwrap_or_default();
+    let saved = psboot_rt::read_file(dir.join("ubootefi.var"), VAR_FILE_MAX).unwrap_or_default();
     let vars = tmp.join("ubootefi.var");
     let part = loader_part(psboot_core::home::started_on().as_deref());
     fs::write(&vars, with_var(&saved, LOADER_PART, LOADER, NV_BS_RT, part.as_deref()))?;
@@ -263,8 +263,8 @@ fn forget_on(dev: &Path, file: &Path, names: &[String]) {
     if disk::remount_rw_at(AT) {
         let file = Path::new(at()).join(file);
         match forget(&file, names) {
-            Ok(()) => psboot_core::log!("{} taken from {} for this boot only", names.join(", "), file.display()),
-            Err(e) => psboot_core::log!("cannot take {} from {}: {e}", names.join(", "), file.display()),
+            Ok(()) => psboot_rt::log!("{} taken from {} for this boot only", names.join(", "), file.display()),
+            Err(e) => psboot_rt::log!("cannot take {} from {}: {e}", names.join(", "), file.display()),
         }
         unsafe { libc::sync() };
         disk::remount_ro_at(AT);
@@ -274,7 +274,7 @@ fn forget_on(dev: &Path, file: &Path, names: &[String]) {
 
 /// U-Boot's `file` without the variables `names`, as efivarfs names them.
 fn forget(file: &Path, names: &[String]) -> io::Result<()> {
-    let b = psboot_core::read_file(file, VAR_FILE_MAX)?;
+    let b = psboot_rt::read_file(file, VAR_FILE_MAX)?;
     let kept: Vec<Var> = vars(&b).into_iter().filter(|v| !names.contains(&efivarfs_name(v))).collect();
     psboot_core::config::replace(file, &var_file(&kept))
 }
@@ -288,7 +288,7 @@ fn efivarfs_name(v: &Var) -> String {
 /// non-volatile ones that the runtime can set go back through efivarfs, but
 /// those `skip` names. Those that efivarfs has as the file does now.
 fn restore(file: &Path, skip: &[String]) -> Vec<String> {
-    let Ok(b) = psboot_core::read_file(file, VAR_FILE_MAX) else {
+    let Ok(b) = psboot_rt::read_file(file, VAR_FILE_MAX) else {
         return vec![];
     };
     let (mut set, mut failed, mut back) = (0, 0, vec![]);
@@ -305,12 +305,12 @@ fn restore(file: &Path, skip: &[String]) -> Vec<String> {
             }
             Err(e) => {
                 failed += 1;
-                psboot_core::log!("cannot set EFI variable {name}: {e}");
+                psboot_rt::log!("cannot set EFI variable {name}: {e}");
             }
         }
     }
     if set + failed > 0 {
-        psboot_core::log!("{set} EFI variables from {}{}", file.display(), if failed > 0 { ", some not" } else { "" });
+        psboot_rt::log!("{set} EFI variables from {}{}", file.display(), if failed > 0 { ", some not" } else { "" });
     }
     back
 }
@@ -433,7 +433,7 @@ fn saved_vars(b: &[u8]) -> Vec<(String, Vec<u8>)> {
 
 /// What decides what Secure Boot trusts, or reports its state: a file on a disk must not set it.
 fn secure_boot_state(name: &str, guid: &str) -> bool {
-    use psboot_core::efivar::{GLOBAL, SECURITY_DB};
+    use psboot_rt::efivar::{GLOBAL, SECURITY_DB};
     const SHIM: &str = "605dab50-e046-4300-abb6-3dd810dd8b23";
     const GLOBAL_SECURITY: &[&str] = &[
         "PK",
