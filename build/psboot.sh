@@ -54,11 +54,13 @@ std() {
     ls "$(rustc --print target-libdir --target "$1")"/libcore-*.rlib > /dev/null 2>&1 ||
         echo "-Z build-std=core,alloc"
 }
+# shellcheck disable=SC2046 # std prints its flags as words, or none
 RUSTC_BOOTSTRAP=1 cargo build -q --locked --release --manifest-path stub/Cargo.toml --target "$arch-unknown-uefi" \
     $(std "$arch-unknown-uefi")
 # A Rust without rust-lld (Fedora's) links it with lld's lld-link.
 w=$arch-pc-windows-msvc lld=$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/rust-lld
 [ -e "$lld" ] || export "CARGO_TARGET_$(echo "$w" | tr a-z- A-Z_)_LINKER=lld-link"
+# shellcheck disable=SC2046 # as above
 RUSTC_BOOTSTRAP=1 cargo build -q --locked --release --manifest-path winpe/Cargo.toml --target "$w" $(std "$w")
 unset UBOOT_SHIM
 if [ -n "$shim" ]; then

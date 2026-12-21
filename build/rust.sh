@@ -15,6 +15,7 @@ if command -v rustup > /dev/null; then
     rustup target add "$m" "$g"
 fi
 export RUSTC_BOOTSTRAP=1
+# shellcheck source-path=SCRIPTDIR source=musl.sh
 . "$(dirname "$0")/musl.sh"
 RUSTFLAGS="-C force-unwind-tables=no -C relocation-model=static $musl" \
     cargo build --locked --release -p psboot -p psboot-live -p psbootctl -p psboot-build --target "$m" \

@@ -57,6 +57,7 @@ cp "$TMP/config" "$SRC/.config"
 k olddefconfig
 # Every line kept: a release that drops or renames an option fails here, not on a machine. An update names them.
 lost="$(grep -vxFf "$SRC/.config" "$TMP/config" | grep -v '^# CONFIG_.* is not set$' || true)"
+# shellcheck disable=SC2013 # option names, one word each
 for o in $(grep -oE '^# CONFIG_[A-Za-z0-9_]+ is not set$' "$TMP/config" | cut -d' ' -f2); do
     grep -qE "^$o=" "$SRC/.config" && lost+=$'\n'"# $o is not set"
 done
