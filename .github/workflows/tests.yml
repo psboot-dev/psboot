@@ -23,6 +23,7 @@ jobs:
   changes:
     uses: ./.github/workflows/changes.yml
     permissions:
+      contents: read
       pull-requests: read
     with:
       paths: "*"
@@ -31,6 +32,7 @@ jobs:
   web:
     uses: ./.github/workflows/changes.yml
     permissions:
+      contents: read
       pull-requests: read
     with:
       paths: "web/*|crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/*"
@@ -49,6 +51,8 @@ jobs:
             w=$(sed -n '/^version = /{s/^version = "\(.*\)"$/\1/p;q}' "$f")
             [ "$w" = "$v" ] || { echo "::error::$f has version $w, Cargo.toml has $v"; exit 1; }
           done
+      - name: The CI scripts psboot's repositories share are the ones .github/shared.sha256 names
+        run: sha256sum --strict -c .github/shared.sha256
       - name: The crates, as a user
         run: |
           sh .github/apt.sh install e2fsprogs fdisk gdisk dosfstools cryptsetup-bin lvm2 exfatprogs ntfs-3g xorriso squashfs-tools wimtools
