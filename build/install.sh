@@ -14,6 +14,7 @@ if command -v rustup > /dev/null; then
     rustup target add "$m"
 fi
 export RUSTC_BOOTSTRAP=1
+# shellcheck source-path=SCRIPTDIR source=musl.sh
 . "$(dirname "$0")/musl.sh"
 tree=$(cargo tree --locked -p psboot -p psboot-live -p psbootctl -p psboot-build -e features -i psboot-blk \
     ${FEATURES:+--features "$(echo "$FEATURES" | sed 's/[^,]*/psboot\/&/g')"})
