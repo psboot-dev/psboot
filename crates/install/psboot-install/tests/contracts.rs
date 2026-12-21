@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-const DOC: &str = include_str!("../../../docs/contracts.md");
+const DOC: &str = include_str!("../../../../docs/contracts.md");
 
 /// The rows of the first table under `## <heading>`, each a list of its cells.
 fn table(heading: &str) -> Vec<Vec<String>> {
@@ -37,7 +37,7 @@ fn the_installer_protocols_paths_and_keys() {
         assert!(DOC.contains(p.trim_start_matches('/')), "{p}");
     }
     // Every key psboot_images::settings names, and no other.
-    let source = include_str!("../../psboot-images/src/settings.rs");
+    let source = include_str!("../../../lib/psboot-images/src/settings.rs");
     let mut keys: Vec<&str> = source
         .lines()
         .filter_map(|l| l.strip_prefix("pub const ")?.split_once(": &str = \"")?.1.strip_suffix("\";"))
@@ -52,7 +52,7 @@ fn the_installer_protocols_paths_and_keys() {
 
 #[test]
 fn the_sets_and_their_programs() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../psboot-build/sets");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/psboot-build/sets");
     let mut sets = BTreeMap::new();
     for e in fs::read_dir(&dir).unwrap() {
         let e = e.unwrap();

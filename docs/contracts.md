@@ -16,8 +16,9 @@ and the platform API. This file is the one place that states them.
 ## Image catalog, version 3
 
 `https://images.psboot.dev/catalog.json`, written by the images repository's `.github/workflows/catalog.yml`. An image
-store keeps a copy beside each image (`catalog.json`). psboot-images reads it (`crates/psboot-images/src/catalog.rs`,
-for psboot, psboot-install and psboot-registry), and so does psboot-ps5's payload (its `ps5` list).
+store keeps a copy beside each image (`catalog.json`). psboot-images reads it
+(`crates/lib/psboot-images/src/catalog.rs`, for psboot, psboot-install and psboot-registry), and so does psboot-ps5's
+payload (its `ps5` list).
 
 Top level:
 
@@ -174,7 +175,7 @@ with psboot's ESP files and their `SHA256SUMS`), `kernel=` and `native=` (the ke
 
 ## connection.json, 1
 
-Bluetooth pairings and Wi-Fi networks handed to psboot (`crates/psboot/src/connection.rs`).
+Bluetooth pairings and Wi-Fi networks handed to psboot (`crates/loader/psboot/src/connection.rs`).
 
 | Where | Put there by | Read by |
 |---|---|---|
@@ -195,7 +196,7 @@ Bluetooth pairings and Wi-Fi networks handed to psboot (`crates/psboot/src/conne
 
 ## psboot-build's sets, 1
 
-What psboot's initramfs and each plugin hold: `crates/psboot-build/sets/<name>/` (`Set::parse` in psboot-build).
+What psboot's initramfs and each plugin hold: `crates/tools/psboot-build/sets/<name>/` (`Set::parse` in psboot-build).
 
 - `<name>/set`: lines `dir <path>` (modules under `kernel/<path>` and below), `files <path>` (the modules right in
   it), `module <name>`, `always <module>` (loaded whatever the devices), `bin <VARIABLE> <path>` (a program, mode
@@ -244,8 +245,8 @@ What the other repositories run of psboot's checkout, and the inputs they set. E
 | `psboot-build <psboot> <tree> <out>` | `SETS`, `INITRD_ONLY`, `WITH`, `PLUGINS`, `NAME`, `BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd` | psboot-ps5 stage1/mkinitramfs.sh |
 | `psboot-build bundle <modules> <out>` | `NATIVE`, `CMDLINE`, `FIRMWARE`, `RUN`, `UPDATER`, `ESP` | The kernel bundle in `<out>` | psboot-ps5 kernel/bundle.sh, psboot-asahi bundle.sh |
 
-psboot-asahi's build.sh also reads the line `const CMDLINE: &str = "...";` of `crates/psboot-build/src/main.rs`, and
-keys its kernel cache on `kernel/aarch64.config` and `build/kernel.sh`.
+psboot-asahi's build.sh also reads the line `const CMDLINE: &str = "...";` of
+`crates/tools/psboot-build/src/main.rs`, and keys its kernel cache on `kernel/aarch64.config` and `build/kernel.sh`.
 
 ## The platform API
 
@@ -269,4 +270,4 @@ psboot-asahi and the images repository build psboot's programs and use none of i
   psboot-ps5 uses lists, under "pin bump", each psboot-ps5 file to change with the old and the new path.
 - tests.yml's `psboot-ps5` job checks psboot-ps5's main workspace with a pull request's crates. A failure is a
   warning on the pull request, not a failed check.
-- The plugin ABI (`crates/psboot-plugin`, its `VERSION`) is not part of it: third-party plugins depend on it.
+- The plugin ABI (`crates/loader/psboot-plugin`, its `VERSION`) is not part of it: third-party plugins depend on it.

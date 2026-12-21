@@ -15,6 +15,6 @@ live = ["dep:psboot-install", "dep:psboot-registry"]
 png = "0.18"
 psboot-formats.workspace = true
 psboot-images.workspace = true
-psboot-install = { path = "../psboot-install", optional = true, features = ["test-hooks"] }
+psboot-install = { path = "../../install/psboot-install", optional = true, features = ["test-hooks"] }
 psboot-registry = { workspace = true, optional = true }
 serde_json.workspace = true

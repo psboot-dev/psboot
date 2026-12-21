@@ -636,7 +636,7 @@ pub(crate) mod tests {
 
     /// The default theme (`None`) or one of the repository's themes/, as psboot loads it.
     fn shipped(name: Option<&str>) -> Theme {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../themes");
         match name {
             Some(n) => {
                 Theme::from_dir(&std::fs::read_to_string(root.join(n).join("theme.toml")).unwrap(), &root.join(n))
@@ -972,7 +972,7 @@ pub(crate) mod tests {
         assert!(blocks == 4 && names.len() > 50, "{blocks} {}", names.len());
         let over: Vec<(String, String)> =
             names.iter().enumerate().map(|(i, n)| (n.to_string(), format!("#{:06x}", i + 1))).collect();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../themes");
         for (b, theme) in [(Loaded::builtin(&root, "", &over).unwrap(), "built-in"), {
             let t = Theme::from_dir(
                 &std::iter::once("[vars]".to_string())

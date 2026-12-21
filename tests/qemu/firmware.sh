@@ -39,7 +39,7 @@ loader_times() { # <name>
 if [ -n "${UBOOT_SHIM:-}" ] && [ "$ARCH" != aarch64 ]; then
     # Without UEFI, with the uefi plugin: U-Boot gives the entry UEFI, its initrd the unit that keeps the variables.
     UEFI_FILES=("dir /usr 755" "dir /usr/lib 755" "dir /usr/lib/psboot 755" "file /usr/lib/psboot/uboot-shim $UBOOT_SHIM 644"
-        "file /usr/lib/psboot/efivars $HERE/../crates/psboot-build/sets/uefi/files/usr/lib/psboot/efivars 644")
+        "file /usr/lib/psboot/efivars $HERE/../crates/tools/psboot-build/sets/uefi/files/usr/lib/psboot/efivars 644")
     printf '%s\n' "${UEFI_FILES[@]}" | t cpio > "$W/uefi.cpio"
     cat "$W/psboot.img" "$W/uefi.cpio" > "$W/psboot-uefi.img"
 fi

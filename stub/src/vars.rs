@@ -213,7 +213,7 @@ pub unsafe fn added(st: &SystemTable, words: Option<&[u8]>) -> bool {
 }
 
 /// systemd's efivars.h. The loader's are psboot's, for LoaderFeatures when this stub is the boot loader; of the
-/// stub's, credentials, extensions and the SMBIOS command line are psboot's (crates/psboot-core/src/extras.rs).
+/// stub's, credentials, extensions and the SMBIOS command line are psboot's (crates/loader/psboot-core/src/extras.rs).
 mod feature {
     pub const LOADER_CONFIG_TIMEOUT: u64 = 1 << 0;
     pub const LOADER_CONFIG_TIMEOUT_ONE_SHOT: u64 = 1 << 1;
@@ -265,7 +265,7 @@ const LOADER_FEATURES: u64 = LOADER_CONFIG_TIMEOUT
     | LOADER_LOAD_DRIVER
     | LOADER_SORT_KEY
     | LOADER_SAVED_ENTRY
-    // psboot installs a DeviceTree on arm64 only (crates/psboot-core/src/devicetree.rs).
+    // psboot installs a DeviceTree on arm64 only (crates/loader/psboot-core/src/devicetree.rs).
     | if cfg!(target_arch = "aarch64") { LOADER_DEVICETREE } else { 0 }
     | LOADER_SECUREBOOT_ENROLL
     | LOADER_RETAIN_SHIM
@@ -346,8 +346,8 @@ pub unsafe fn export(
         if loader {
             set(rt, &info, &b"psboot (systemd-boot compatible)\0".map(u16::from), true);
             set(rt, &b"LoaderFeatures\0".map(u16::from), &[LOADER_FEATURES], true);
-            // systemd-boot's, at its start. LoaderTimeExecUSec is psboot's (crates/psboot/src/bli.rs): one there now
-            // is an earlier boot's, from U-Boot's file.
+            // systemd-boot's, at its start. LoaderTimeExecUSec is psboot's (crates/loader/psboot/src/bli.rs): one there
+            // now is an earlier boot's, from U-Boot's file.
             if let Some(c) = Clock::new(bs, start) {
                 set(rt, &b"LoaderTimeInitUSec\0".map(u16::from), Text::new().num(c.usec(Some(start)), 1).get(), true);
                 CLOCK = Some(c);
@@ -359,7 +359,7 @@ pub unsafe fn export(
                 let name = b"ShimRetainProtocol\0".map(u16::from);
                 let _ = (rt.set_variable)(name.as_ptr(), &SHIM_LOCK, attr, 1, [1u8].as_ptr().cast());
             }
-            // psboot measures what it boots (crates/psboot/src/measure.rs), when these can no longer be set.
+            // psboot measures what it boots (crates/loader/psboot/src/measure.rs), when these can no longer be set.
             if tpm::find(bs).is_some() {
                 measured(st, true, true, true);
             }

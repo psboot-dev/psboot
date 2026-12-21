@@ -142,7 +142,7 @@ UBOOT_SHIM=work/release/uboot-shim HOSTAP=work/hostap sh build/psboot.sh %{_arch
 %install
 r=target/%{_arch}-unknown-linux-musl/release
 install -Dm755 -t %{buildroot}%{_bindir} $r/psbootctl $r/psboot-build
-install -Dm644 -t %{buildroot}%{_unitdir} crates/psbootctl/rootfs/usr/lib/systemd/system/*.service
+install -Dm644 -t %{buildroot}%{_unitdir} crates/tools/psbootctl/rootfs/usr/lib/systemd/system/*.service
 install -d %{buildroot}%{_prefix}/lib/psboot
 cp -a work/release/. %{buildroot}%{_prefix}/lib/psboot/
 rm %{buildroot}%{_prefix}/lib/psboot/psbootctl-%{_arch}
@@ -162,8 +162,8 @@ tar -xzf sources/$d.tar.gz -C $l/dropbear --strip-components=1 $d/LICENSE
 cp openssl-%{openssl}/LICENSE.txt $l/openssl/
 cp libnl-%{libnl}/COPYING $l/libnl/
 cp musl-%{musl}/COPYRIGHT $l/musl/
-cp crates/psboot-ui/fonts/OFL.txt $l/inter/
-cp crates/psboot-ui/fonts/terminus/OFL.txt $l/terminus/
+cp crates/loader/psboot-ui/fonts/OFL.txt $l/inter/
+cp crates/loader/psboot-ui/fonts/terminus/OFL.txt $l/terminus/
 
 %post
 %systemd_post psboot-bless.service psboot-health.service psboot-update.service

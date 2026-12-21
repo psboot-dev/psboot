@@ -11,7 +11,7 @@ publish.workspace = true
 libc.workspace = true
 psboot-blk.workspace = true
 # The names a counted entry gets; not the core feature, which mounts and counts in psboot.
-psboot-bootc-layout = { path = "../psboot-bootc-layout", default-features = false }
+psboot-bootc-layout = { path = "../../install/psboot-bootc-layout", default-features = false }
 psboot-chain = { workspace = true, features = ["alloc"] }
 psboot-core.workspace = true
 psboot-formats.workspace = true

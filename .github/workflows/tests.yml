@@ -196,8 +196,8 @@ jobs:
           cp plugins/target/x86_64-unknown-linux-gnu/release/libpsboot_https.so work/platform/psboot-https-x86_64.so
           cp target/x86_64-unknown-linux-musl/release/psboot-live work/platform/psboot-live-x86_64
           cp target/x86_64-unknown-linux-musl/release/psboot-install work/platform/psboot-install-x86_64
-          # The units an OS image copies (crates/psbootctl/rootfs), one file for every arch.
-          tar -C crates/psbootctl/rootfs --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf work/platform/psboot-rootfs.tar usr
+          # The units an OS image copies (crates/tools/psbootctl/rootfs), one file for every arch.
+          tar -C crates/tools/psbootctl/rootfs --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf work/platform/psboot-rootfs.tar usr
           # A tar keeps the files' modes.
           tar -cf build.tar target/x86_64-unknown-linux-musl/release/psboot plugins/target/x86_64-unknown-linux-gnu/release/*.so \
             winpe/target/x86_64-pc-windows-msvc/release/psboot-winpe.exe stub/target/x86_64-unknown-uefi/release/psboot-stub.efi \

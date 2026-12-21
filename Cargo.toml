@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/lib/*", "crates/loader/*", "crates/install/*", "crates/tools/*"]
 
 [workspace.package]
 version = "0.1.1"
@@ -11,28 +11,28 @@ repository = "https://github.com/psboot-dev/psboot"
 publish = false
 
 [workspace.dependencies]
-psboot-blk = { path = "crates/psboot-blk", default-features = false }
-psboot-chain = { path = "crates/psboot-chain" }
-psboot-clock = { path = "crates/psboot-clock" }
-psboot-bootc-layout = { path = "crates/psboot-bootc-layout" }
-psboot-bt = { path = "crates/psboot-bt" }
-psboot-psb = { path = "crates/psboot-psb" }
-psboot-sig = { path = "crates/psboot-sig" }
-psboot-core = { path = "crates/psboot-core" }
-psboot-rt = { path = "crates/psboot-rt" }
-psboot-dm = { path = "crates/psboot-dm", default-features = false }
-psboot-efi = { path = "crates/psboot-efi" }
-psboot-formats = { path = "crates/psboot-formats" }
-psboot-images = { path = "crates/psboot-images" }
-psboot-net = { path = "crates/psboot-net" }
-psboot-ui = { path = "crates/psboot-ui", default-features = false }
-psboot-json = { path = "crates/psboot-json" }
-psboot-logo = { path = "crates/psboot-logo" }
-psboot-bootcfg = { path = "crates/psboot-bootcfg" }
-psboot-plugin = { path = "crates/psboot-plugin" }
-psboot-registry = { path = "crates/psboot-registry" }
-psboot-selinux = { path = "crates/psboot-selinux" }
-psboot-squashfs = { path = "crates/psboot-squashfs" }
+psboot-blk = { path = "crates/lib/psboot-blk", default-features = false }
+psboot-chain = { path = "crates/lib/psboot-chain" }
+psboot-clock = { path = "crates/lib/psboot-clock" }
+psboot-bootc-layout = { path = "crates/install/psboot-bootc-layout" }
+psboot-bt = { path = "crates/loader/psboot-bt" }
+psboot-psb = { path = "crates/loader/psboot-psb" }
+psboot-sig = { path = "crates/lib/psboot-sig" }
+psboot-core = { path = "crates/loader/psboot-core" }
+psboot-rt = { path = "crates/lib/psboot-rt" }
+psboot-dm = { path = "crates/loader/psboot-dm", default-features = false }
+psboot-efi = { path = "crates/loader/psboot-efi" }
+psboot-formats = { path = "crates/lib/psboot-formats" }
+psboot-images = { path = "crates/lib/psboot-images" }
+psboot-net = { path = "crates/lib/psboot-net" }
+psboot-ui = { path = "crates/loader/psboot-ui", default-features = false }
+psboot-json = { path = "crates/lib/psboot-json" }
+psboot-logo = { path = "crates/lib/psboot-logo" }
+psboot-bootcfg = { path = "crates/lib/psboot-bootcfg" }
+psboot-plugin = { path = "crates/loader/psboot-plugin" }
+psboot-registry = { path = "crates/lib/psboot-registry" }
+psboot-selinux = { path = "crates/lib/psboot-selinux" }
+psboot-squashfs = { path = "crates/lib/psboot-squashfs" }
 libc = "0.2"
 serde_json = "1"
 

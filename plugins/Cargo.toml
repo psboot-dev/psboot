@@ -1,4 +1,4 @@
-# Plugins: no_std shared objects psboot loads (crates/psboot-plugin). Apart from the crates' workspace, which
+# Plugins: no_std shared objects psboot loads (crates/loader/psboot-plugin). Apart from the crates' workspace, which
 # builds psboot static and with std.
 [workspace]
 resolver = "3"
@@ -12,15 +12,15 @@ repository = "https://github.com/psboot-dev/psboot"
 publish = false
 
 [workspace.dependencies]
-psboot-plugin = { path = "../crates/psboot-plugin" }
+psboot-plugin = { path = "../crates/loader/psboot-plugin" }
 psboot-efiboot = { path = "efiboot" }
-psboot-bootcfg = { path = "../crates/psboot-bootcfg" }
-psboot-clock = { path = "../crates/psboot-clock" }
-psboot-formats = { path = "../crates/psboot-formats", default-features = false }
-psboot-images = { path = "../crates/psboot-images" }
-psboot-selinux = { path = "../crates/psboot-selinux" }
-psboot-squashfs = { path = "../crates/psboot-squashfs", default-features = false }
-psboot-net = { path = "../crates/psboot-net", default-features = false }
+psboot-bootcfg = { path = "../crates/lib/psboot-bootcfg" }
+psboot-clock = { path = "../crates/lib/psboot-clock" }
+psboot-formats = { path = "../crates/lib/psboot-formats", default-features = false }
+psboot-images = { path = "../crates/lib/psboot-images" }
+psboot-selinux = { path = "../crates/lib/psboot-selinux" }
+psboot-squashfs = { path = "../crates/lib/psboot-squashfs", default-features = false }
+psboot-net = { path = "../crates/lib/psboot-net", default-features = false }
 
 [profile.release]
 opt-level = "s"
