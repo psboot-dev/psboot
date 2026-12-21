@@ -101,17 +101,6 @@ jobs:
           path: ${{ runner.temp }}/lost
       - run: |
           echo "$V" > kernel/version
-          if git diff --quiet; then echo "kernel/ is current"; exit 0; fi
-          if git fetch -q origin kernel-bump 2>/dev/null; then
-            if git diff --quiet FETCH_HEAD -- kernel; then echo "kernel-bump already has this"; exit 0; fi
-            # The push below replaces the branch: not when someone else has committed to it.
-            others="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...kernel-bump" --jq '[.commits[].commit.author.email | select(. != "41898282+github-actions[bot]@users.noreply.github.com")] | length')"
-            if [ "$others" != 0 ]; then echo "::error::kernel-bump has commits that are not this job's: not replacing them"; exit 1; fi
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -qam "Linux $V"
-          git push -f origin HEAD:refs/heads/kernel-bump
           body="build/kernel.sh update $V, on each arch's runner."
           title="Linux $V" gone=0
           for f in "$RUNNER_TEMP"/lost/*; do
@@ -120,11 +109,4 @@ jobs:
             body+=$'\n\n'"Options of kernel/${f##*/}.config this release does not have, dropped or renamed:"$'\n```\n'"$(cat "$f")"$'\n```'
           done
           [ "$gone" = 0 ] || title+=", $gone options gone"
-          n="$(gh api "repos/$GITHUB_REPOSITORY/pulls?head=$GITHUB_REPOSITORY_OWNER:kernel-bump&state=open" --jq '.[0].number // empty')"
-          if [ -z "$n" ]; then
-            gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head=kernel-bump -f base=main -f body="$body" --jq .html_url
-          else
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$n" -f title="$title" -f body="$body" --jq .html_url
-          fi
-          # Pushes and pull requests made with this token start no workflows; a dispatch does.
-          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/dispatches" -f ref=kernel-bump
+          bash .github/bump-pr.sh pr --hand-commits fail kernel-bump "$title" "$body" kernel -- tests.yml
