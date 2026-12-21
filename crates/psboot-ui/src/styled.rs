@@ -32,6 +32,26 @@ const PLAIN_HEAD: f32 = 26.0;
 const PLAIN_GLYPH: f32 = 30.0;
 const PLAIN_HINT: f32 = 22.0;
 const FIELD_TEXT: f32 = 34.0 / 72.0;
+/// A prompt's place at 1080 lines: how wide, its title's baseline with and without the keyboard, the question's
+/// size, the rows' step; the field's height, the widest key.
+const PROMPT_WIDTH: f32 = 900.0;
+const PROMPT_TOP: f32 = 330.0;
+const PROMPT_TOP_KEYS: f32 = 200.0;
+const PROMPT_LABEL: NativeFont = NativeFont { bold: false, px: 28.0 };
+const PROMPT_STEP: f32 = 36.0;
+const PROMPT_FIELD: f32 = 72.0;
+const PROMPT_KEY: f32 = 80.0;
+/// Below the title: the question's first baseline; the note's, the field's top, under a message.
+const LABEL_BELOW: f32 = 70.0;
+const NOTE_BELOW: f32 = 130.0;
+const FIELD_BELOW: f32 = 110.0;
+/// Below the field: the note's first baseline, the keyboard's top; the room the keyboard takes past its keys.
+const FIELD_NOTE: f32 = 68.0;
+const FIELD_KEYS: f32 = 120.0;
+const KEYS_ROOM: f32 = 52.0;
+/// The most rows of a prompt's question, and of its note under a field.
+const LABEL_ROWS: usize = 3;
+const NOTE_ROWS: usize = 3;
 
 /// The style of these screens, read once for a theme's tree.
 #[derive(Debug)]
@@ -220,6 +240,29 @@ fn centre(c: &mut Canvas, f: &mut Fonts, font: NativeFont, s: f32, cx: f32, y: f
     put(c, f, font, s, cx - w / 2.0, y, color, &t);
 }
 
+/// `text` in rows no wider than `max`, `most` of them, centred on `cx`, the first row's baseline at `y`, each `step`
+/// under the one before; how many rows.
+fn centred(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    font: NativeFont,
+    s: f32,
+    cx: f32,
+    y: f32,
+    step: f32,
+    color: Rgba,
+    text: &str,
+    max: f32,
+    most: usize,
+) -> usize {
+    let rows = look::words(f, font.bold, font.px * s, text, max, most);
+    for (i, r) in rows.iter().enumerate() {
+        let w = width(f, font, s, r);
+        put(c, f, font, s, cx - w / 2.0, y + step * i as f32, color, r);
+    }
+    rows.len()
+}
+
 fn bar(c: &mut Canvas, b: [f32; 4], r: f32, color: Rgba) {
     let all = Px { x0: 0, y0: 0, x1: c.w as i64, y1: c.h as i64 };
     paint::rounded(c, all, b, r, None, color);
@@ -370,7 +413,8 @@ fn field(
     let s = c.scale();
     let [x, y, w, h] = b;
     let (u, mid) = (h / 72.0, y + h / 2.0);
-    let font = st.field_font;
+    // As large as the field is high, against the command line's.
+    let font = NativeFont { px: st.field_font.px * h / (metrics::FIELD * s), ..st.field_font };
     let base = mid + font.px * s * 0.36;
     bar(c, b, h / 2.0, st.field);
     let all = Px { x0: 0, y0: 0, x1: c.w as i64, y1: c.h as i64 };
@@ -535,6 +579,52 @@ pub(crate) fn entry(
     let shown = room.min(lines.len()).max(1);
     mark(c, st, sh.mark_x(), top, top + step * (shown - 1) as f32 + h, first, room, lines.len());
     osk.map(|o| keyboard(c, f, cache, t, o, keys_top, unit)).unwrap_or_default()
+}
+
+/// What is being typed (a passphrase as dots) and the keyboard on the screen with `osk`; with `typed` None, a
+/// message. Returns the keyboard's keys' boxes.
+pub(crate) fn prompt(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    cache: &mut Cache,
+    t: &Theme,
+    st: &Arc<Style>,
+    title: &str,
+    label: &str,
+    typed: Option<(&str, usize)>,
+    note: &str,
+    osk: Option<&Osk>,
+    keys: &[Shown],
+) -> Vec<Rect> {
+    let s = c.scale();
+    let mid = c.w as f32 / 2.0;
+    let bw = (PROMPT_WIDTH * s).min(c.w as f32 * 0.9);
+    // Room for the keyboard under it.
+    let top = if osk.is_some() { PROMPT_TOP_KEYS } else { PROMPT_TOP } * s;
+    backdrop(c, cache, t, st, &Sheet::on(c, st));
+    centre(c, f, st.title, s, mid, top, st.text, title, bw);
+    // What is under a row that wraps is as much lower.
+    let (step, foot) = (PROMPT_STEP * s, metrics::foot(c));
+    let more = |rows: usize| step * rows.saturating_sub(1) as f32;
+    let asked = centred(c, f, PROMPT_LABEL, s, mid, top + LABEL_BELOW * s, step, st.text, label, bw, LABEL_ROWS);
+    let top = top + more(asked);
+    hints(c, f, cache, st, mid, keys);
+    let Some((typed, at)) = typed else {
+        let y = top + NOTE_BELOW * s;
+        let room = ((foot - metrics::ABOVE_FOOT * s - y) / step) as usize + 1;
+        centred(c, f, st.body, s, mid, y, step, st.dim, note, bw, room);
+        return vec![];
+    };
+    let (y, h) = (top + FIELD_BELOW * s, PROMPT_FIELD * s);
+    field(c, f, cache, t, st, [mid - bw / 2.0, y, bw, h], "", typed, at, false);
+    // No more rows than leave the keyboard on the screen.
+    let unit = (bw / osk::WIDTH).min(PROMPT_KEY * s);
+    let under = if osk.is_some() { osk::HEIGHT as f32 * unit + KEYS_ROOM * s } else { 0.0 };
+    let room = ((foot - metrics::ABOVE_FOOT * s - under - (y + h + FIELD_NOTE * s)) / step) as usize + 1;
+    let rows = centred(c, f, st.body, s, mid, y + h + FIELD_NOTE * s, step, st.dim, note, bw, room.clamp(1, NOTE_ROWS));
+    let y = y + more(rows);
+    let Some(osk) = osk else { return vec![] };
+    look::keyboard(c, f, cache, t, osk, y + h + FIELD_KEYS * s, unit)
 }
 
 #[cfg(test)]

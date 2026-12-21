@@ -1,11 +1,12 @@
 //! psboot's read page, command line and entry editor in the theme's style ([`Style::own`]): its sheet where its
-//! tree has one, else psboot's own look.
+//! tree has one, else psboot's own look; its prompts in its own look.
 use crate::bind::Shown;
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
 use crate::osk::Osk;
 use crate::styled::{self, Style};
 use crate::theme::Theme;
+use std::sync::Arc;
 
 /// [`styled::page`] in the theme's style.
 pub(crate) fn page(
@@ -53,6 +54,23 @@ pub(crate) fn entry(
     keys: &[Shown],
 ) -> Vec<Rect> {
     styled::entry(c, f, cache, t, &Style::own(t), title, head, lines, at, note, osk, keys)
+}
+
+/// [`styled::prompt`] in psboot's own look, in every theme: a message, a question, a typed line where the theme draws
+/// none.
+pub(crate) fn prompt(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    cache: &mut Cache,
+    t: &Theme,
+    title: &str,
+    label: &str,
+    typed: Option<(&str, usize)>,
+    note: &str,
+    osk: Option<&Osk>,
+    keys: &[Shown],
+) -> Vec<Rect> {
+    styled::prompt(c, f, cache, t, &Arc::new(Style::plain(t)), title, label, typed, note, osk, keys)
 }
 
 /// `text` in rows as wide as the console's, in the theme's text.

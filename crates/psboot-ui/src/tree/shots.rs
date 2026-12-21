@@ -125,7 +125,7 @@ fn a_message_in_the_test_theme() {
     let t = theme();
     let (mut c, mut f, mut cache) = (Canvas::new(1920, 1080), Fonts::new(), Cache::default());
     let why = "Nothing checks what comes from tftp://192.168.7.1:\nanyone on this network can have put it there.";
-    look::prompt(
+    crate::out::screens::prompt(
         &mut c,
         &mut f,
         &mut cache,
@@ -1092,7 +1092,7 @@ fn the_shipped_themes_in_every_scene() {
                     let mut d = Canvas::new(w, h);
                     d.px.copy_from_slice(&c.px);
                     let hints = bind::CONFIRM.hints(0);
-                    look::prompt(
+                    crate::out::screens::prompt(
                         &mut d,
                         &mut f,
                         &mut cache,
@@ -1110,7 +1110,18 @@ fn the_shipped_themes_in_every_scene() {
                     let label = "Unlock Samsung 990 PRO";
                     let typed = Some(("••••••••", 8));
                     let note = "Fedora Linux 43 is encrypted.";
-                    look::prompt(&mut c, &mut f, &mut cache, &t, "psboot", label, typed, note, Some(&osk), &keys);
+                    crate::out::screens::prompt(
+                        &mut c,
+                        &mut f,
+                        &mut cache,
+                        &t,
+                        "psboot",
+                        label,
+                        typed,
+                        note,
+                        Some(&osk),
+                        &keys,
+                    );
                     keep(&c, &format!(".n10-{name}-passphrase-{w}x{h}"));
                 }
             }
