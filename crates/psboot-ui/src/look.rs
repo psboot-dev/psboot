@@ -6,11 +6,11 @@ use crate::frame::{BarPlace, Cache, Layout};
 use crate::gfx::{Area, Canvas, Fonts, Rect};
 use crate::menu::BarAt;
 use crate::osk::{self, Osk};
-use crate::render::common::{CAPS, window, wrap};
+use crate::render::common::{CAPS, window};
 use crate::theme::Theme;
 use crate::tree::metrics::{
-    ABOVE_FOOT, CONSOLE_TOP, ENTRY_ROOM, ENTRY_STEP, ENTRY_TOP, FIELD, FIELD_GAP, NOTE_OVER_KEYS, PILL_FONT, PILL_PAD,
-    READING_WIDTH, ROW, TEXT, TITLE, foot, osk_place, shape,
+    ABOVE_FOOT, ENTRY_ROOM, ENTRY_STEP, ENTRY_TOP, FIELD, NOTE_OVER_KEYS, PILL_FONT, PILL_PAD, TEXT, TITLE, foot,
+    osk_place, shape,
 };
 
 /// The letter of an entry without an icon, and the colour it is on: its OS's.
@@ -291,61 +291,6 @@ pub(crate) fn caps_lock(c: &mut Canvas, f: &mut Fonts, t: &Theme, right: f32, mi
     pw
 }
 
-/// The size of the console's text, and how wide its rows are.
-fn console_text(c: &Canvas) -> (f32, f32) {
-    let s = c.scale();
-    (TEXT * s, (READING_WIDTH * s).min(c.w as f32 * 0.9))
-}
-
-/// `text` in rows as wide as the console's.
-pub fn rows(c: &Canvas, f: &mut Fonts, text: &str) -> Vec<String> {
-    let (size, bw) = console_text(c);
-    wrap(f, false, size, text, bw)
-}
-
-/// The command line: `rows` up to `back` from the end, the line being typed under them, and the keyboard on
-/// the screen with `osk`. Returns the rows a page holds and the keyboard's keys' boxes.
-pub fn console(
-    c: &mut Canvas,
-    f: &mut Fonts,
-    cache: &mut Cache,
-    t: &Theme,
-    title: &str,
-    rows: &[String],
-    back: usize,
-    typed: Option<(&str, &str, usize)>,
-    osk: Option<&Osk>,
-    keys: &[Shown],
-) -> (usize, Vec<Rect>) {
-    let s = c.scale();
-    let mid = c.w as f32 / 2.0;
-    let (size, bw) = console_text(c);
-    let x = mid - bw / 2.0;
-    cache.background(c, t);
-    centre(c, f, true, 30.0 * s, mid, 70.0 * s, t.text, title, bw);
-    let foot = foot(c);
-    hints(c, f, cache, t, mid, foot, s, keys);
-    // From the bottom: the keyboard, the field over it, the rows in what is left.
-    let (unit, keys_top) = osk_place(foot, s, bw, osk.is_some());
-    let (h, line, top) = (FIELD * s, ROW * s, CONSOLE_TOP * s);
-    let y = keys_top - FIELD_GAP * s - h;
-    let per = (((y - FIELD_GAP * s - top) / line) as usize + 1).max(1);
-    let back = back.min(rows.len().saturating_sub(per));
-    let shown = &rows[rows.len().saturating_sub(back + per)..rows.len() - back];
-    for (i, r) in shown.iter().enumerate() {
-        f.text(c, false, size, x, top + line * i as f32, t.text, r);
-    }
-    if back > 0 {
-        let more = format!("↓ {back}");
-        let mw = f.width(false, size, &more);
-        f.text(c, false, size, x + bw - mw, 70.0 * s, t.dim, &more);
-    }
-    if let Some((prompt, text, at)) = typed {
-        field(c, f, t, x, y, bw, h, prompt, text, at, cache.caps);
-    }
-    (per, osk.map(|o| keyboard(c, f, cache, t, o, keys_top, unit)).unwrap_or_default())
-}
-
 /// An entry's `lines`, the one with the caret (line `at.0`, char `at.1`) in a field, `note` under them and the
 /// keyboard on the screen with `osk`. Returns the keyboard's keys' boxes.
 pub fn entry(
@@ -548,38 +493,30 @@ pub(crate) mod tests {
 
     #[test]
     fn console_picture() {
+        use crate::out::screens;
         let (mut c, mut f, mut cache, t) = (Canvas::new(1920, 1080), Fonts::new(), Cache::default(), theme());
-        let mut said = super::rows(
+        let mut said = screens::rows(
             &c,
             &mut f,
+            &t,
             "psboot> ls\n/dev/vda1: ext4 LABEL=kroot UUID=11111111-2222-3333-4444-555555555555\n",
         );
-        said.extend(super::rows(&c, &mut f, &"a long line of what a command wrote, to wrap; ".repeat(8)));
-        let (_, width) = console_text(&c);
+        said.extend(screens::rows(&c, &mut f, &t, &"a long line of what a command wrote, to wrap; ".repeat(8)));
+        let width = (crate::tree::metrics::READING_WIDTH * c.scale()).min(c.w as f32 * 0.9);
         assert!(said.len() > 3 && said.iter().all(|r| f.width(false, 24.0, r) <= width));
         said.extend((0..40).map(|i| format!("row {i}")));
         let typed = Some(("psboot> ", "linux /boot/vmlinuz-6.17 root=UUID=1234 rw", 12));
         let osk = Osk::default();
+        let keys = bind::CONSOLE.screen.hints(0);
         // Fewer rows over the keyboard, each of its keys a box; the last rows unless it is scrolled back.
-        let (all, none) =
-            console(&mut c, &mut f, &mut cache, &t, "psboot", &said, 0, typed, None, &bind::CONSOLE.screen.hints(0));
-        let (per, keys) = console(
-            &mut c,
-            &mut f,
-            &mut cache,
-            &t,
-            "psboot",
-            &said,
-            7,
-            typed,
-            Some(&osk),
-            &bind::CONSOLE.screen.hints(0),
-        );
+        let (all, none) = screens::console(&mut c, &mut f, &mut cache, &t, "psboot", &said, 0, typed, None, &keys);
+        let (per, boxes) =
+            screens::console(&mut c, &mut f, &mut cache, &t, "psboot", &said, 7, typed, Some(&osk), &keys);
         assert!(per > 3 && per < all && none.is_empty());
-        assert_eq!(keys.len(), osk.caps().len());
+        assert_eq!(boxes.len(), osk.caps().len());
         keep(&c, ".console");
         // More rows back than there are.
-        console(&mut c, &mut f, &mut cache, &t, "psboot", &said[..2], 9, None, None, &bind::CONSOLE.screen.hints(0));
+        screens::console(&mut c, &mut f, &mut cache, &t, "psboot", &said[..2], 9, None, None, &keys);
     }
 
     #[test]

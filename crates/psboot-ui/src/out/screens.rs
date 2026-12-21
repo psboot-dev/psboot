@@ -1,6 +1,6 @@
-//! Which renderer draws psboot's command line and entry editor: the theme's sheet ([`crate::styled`]) where the
-//! theme's tree has one, else psboot's own look ([`crate::look`]), which a BURG theme gets. The read page is the
-//! sheet's in every theme.
+//! Which renderer draws psboot's entry editor: the theme's sheet ([`crate::styled`]) where the theme's tree has one,
+//! else psboot's own look ([`crate::look`]), which a BURG theme gets. The read page and the command line are
+//! styled.rs's in every theme.
 use crate::bind::Shown;
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
@@ -24,7 +24,7 @@ pub(crate) fn page(
     styled::page(c, f, cache, t, &Style::own(t), title, head, text, first, keys)
 }
 
-/// [`look::console`] or [`styled::console`].
+/// [`styled::console`] in the theme's style.
 pub(crate) fn console(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -37,10 +37,7 @@ pub(crate) fn console(
     osk: Option<&Osk>,
     keys: &[Shown],
 ) -> (usize, Vec<Rect>) {
-    match Style::of(t) {
-        Some(st) => styled::console(c, f, cache, t, &st, title, rows, back, typed, osk, keys),
-        None => look::console(c, f, cache, t, title, rows, back, typed, osk, keys),
-    }
+    styled::console(c, f, cache, t, &Style::own(t), title, rows, back, typed, osk, keys)
 }
 
 /// [`look::entry`] or [`styled::entry`].
@@ -63,10 +60,7 @@ pub(crate) fn entry(
     }
 }
 
-/// `text` in rows as wide as the console's, in the theme's text when it styles the console.
+/// `text` in rows as wide as the console's, in the theme's text.
 pub(crate) fn rows(c: &Canvas, f: &mut Fonts, t: &Theme, text: &str) -> Vec<String> {
-    match Style::of(t) {
-        Some(st) => styled::rows(c, f, &st, text),
-        None => look::rows(c, f, text),
-    }
+    styled::rows(c, f, &Style::own(t), text)
 }
