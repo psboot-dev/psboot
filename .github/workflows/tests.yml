@@ -69,6 +69,13 @@ jobs:
           done
           # What the qemu job's live runs build, before they run.
           cargo check -q --locked -p psboot-test --features live
+      - name: No crate in crates/lib depends on one outside it
+        run: |
+          cargo metadata -q --locked --no-deps --format-version 1 | jq -r '(.workspace_root + "/crates/lib/") as $lib |
+            .packages[] | select(.manifest_path | startswith($lib)) | .name as $n | .dependencies[] |
+            select(.path != null and ((.path + "/") | startswith($lib) | not)) | "\($n) \(.name)"' > "$RUNNER_TEMP/up"
+          while read -r crate dep; do echo "::error::$crate depends on $dep, outside crates/lib"; done < "$RUNNER_TEMP/up"
+          [ ! -s "$RUNNER_TEMP/up" ]
       - name: The crates' ignored tests, as root, on files, loop devices and dm
         run: cargo test --workspace --locked --features psboot/handoff,psboot/install --exclude psboot-ui -- --ignored
         env:
