@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # The disks every run has: the root, the ESP as bootc fills it, and LUKS.
 
 # The root: one BLS entry, kernel and initrd under /boot.
@@ -57,7 +58,7 @@ truncate -s 128M "$W/root.img"
 mkfs.ext4 -q -L kroot -d "$W/root" "$W/root.img"
 
 test_uki() { # <out> <psboot-test value> [<ukify arguments>]: the entries' kernel and initrd as a UKI
-    ukify build --efi-arch $EFI --linux "$PE" --uname "$KVER" --initrd "$W/final.img" --cmdline "console=$CON psboot-test=$2" "${@:3}" \
+    ukify build --efi-arch "$EFI" --linux "$PE" --uname "$KVER" --initrd "$W/final.img" --cmdline "console=$CON psboot-test=$2" "${@:3}" \
         --output "$1" > /dev/null
 }
 
@@ -110,7 +111,7 @@ if [ -n "${OVMF_SB:-}" ]; then
     done
     b sign "$W/db.key" "$W/signed.psb" > /dev/null
     # And a UKI boots signed with such a key, not once its command line is changed. Their entries sort last.
-    ukify build --efi-arch $EFI --linux "$W/root/boot/vmlinuz-own" --uname "$KVER" --initrd "$W/final.img" --cmdline "console=$CON psboot-test=uki-own" \
+    ukify build --efi-arch "$EFI" --linux "$W/root/boot/vmlinuz-own" --uname "$KVER" --initrd "$W/final.img" --cmdline "console=$CON psboot-test=uki-own" \
         --secureboot-private-key "$W/db.key" --secureboot-certificate "$W/db.crt" --output "$W/own.efi" > /dev/null
     LC_ALL=C sed "s/psboot-test=uki-own/psboot-test=uki-bad/" "$W/own.efi" > "$W/bad.efi"
     for k in own bad; do
@@ -145,7 +146,7 @@ if [ -n "${CRYPT:-}" ]; then
     mkdir -p "$W/croot/boot/loader/entries"
     cp "$VMLINUZ" "$W/final.img" "$W/croot/boot/"
     truncate -s 192M "$W/crypt.img"
-    printf 'label: gpt\nstart=2048, type=%s\n' $LINUX_TYPE | sfdisk -q "$W/crypt.img"
+    printf 'label: gpt\nstart=2048, type=%s\n' "$LINUX_TYPE" | sfdisk -q "$W/crypt.img"
     # The partition, by its offset: containers may have no partition nodes.
     crypt_loop="$($SUDO losetup -f --show -o $((2048 * 512)) "$W/crypt.img")"
     printf %s "$PASS" | $SUDO cryptsetup luksFormat -q --type luks2 --pbkdf argon2id --pbkdf-memory 65536 \
