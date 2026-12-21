@@ -114,7 +114,7 @@ impl Style {
             radius: 0.0,
             padding: 0.0,
             title: NativeFont { bold: true, px: metrics::TITLE },
-            head: NativeFont { bold: true, px: PLAIN_HEAD },
+            head: NativeFont { bold: false, px: PLAIN_HEAD },
             body: NativeFont { bold: false, px: metrics::TEXT },
             line: metrics::ROW,
             field_font: NativeFont { bold: true, px: FIELD_TEXT * metrics::FIELD },
@@ -492,7 +492,8 @@ pub(crate) fn console(
     (per, osk.map(|o| keyboard(c, f, cache, t, o, keys_top, unit)).unwrap_or_default())
 }
 
-/// [`look::entry`] on the theme's sheet.
+/// An entry's `lines`, the one with the caret (line `at.0`, char `at.1`) in a field, `note` under them and the
+/// keyboard on the screen with `osk`. Returns the keyboard's keys' boxes.
 pub(crate) fn entry(
     c: &mut Canvas,
     f: &mut Fonts,
