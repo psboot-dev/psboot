@@ -3,9 +3,10 @@ use crate::bind::{self, Act, Shown};
 use crate::menu::{BarAt, Item};
 use crate::osk::Osk;
 use crate::pointer::Cursor;
+use crate::render::widgets;
 use crate::tree::text::Kept;
 use crate::turn::Turn;
-use crate::{CONSOLE, QUIET, TTY, connected, fb, gfx, line, look, pad, quiet, theme};
+use crate::{CONSOLE, QUIET, TTY, connected, fb, gfx, line, pad, quiet, theme};
 use psboot_core::option;
 use psboot_rt::log;
 use std::fs::{File, OpenOptions};
@@ -216,7 +217,7 @@ impl Out {
             Some(p) => {
                 let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
                 (cache.seconds, cache.pointer) = (left.map(|l| l.0), cur.shown.then_some((cur.x, cur.y)));
-                p.layout = look::frame(c, f, cache, t, title, items, sel, left.map(|l| l.1), notes, bar, keys);
+                p.layout = screens::frame(c, f, cache, t, title, items, sel, left.map(|l| l.1), notes, bar, keys);
                 self.fresh(cur);
             }
             None => {
@@ -247,7 +248,7 @@ impl Out {
     /// The bar alone, between the seconds; false: no picture has one.
     pub(crate) fn bar(&mut self, b: &BarAt, cur: &Cursor) -> bool {
         self.part(cur, |p| match (&p.layout.bar, &p.layout.tree_bar) {
-            (Some(at), _) => Some(look::bar_again(&mut p.c, &mut p.f, &p.theme, at, b)),
+            (Some(at), _) => Some(widgets::bar_again(&mut p.c, &mut p.f, &p.theme, at, b)),
             (None, Some(bd)) => crate::tree::screen::bar_tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, bd, b),
             (None, None) => None,
         })

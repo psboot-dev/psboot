@@ -4,9 +4,9 @@ use super::prompt::tests::shipped;
 use crate::bind;
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
-use crate::look;
-use crate::look::tests::keep;
 use crate::menu::Item;
+use crate::out::screens;
+use crate::render::widgets::tests::keep;
 use crate::theme::Theme;
 use psboot_core::icon::Look;
 use std::path::{Path, PathBuf};
@@ -57,7 +57,7 @@ fn items() -> Vec<Item> {
 fn draw(c: &mut Canvas, cache: &mut Cache, t: &Theme, sel: usize, left: Option<f32>) -> crate::frame::Layout {
     let mut f = Fonts::new();
     let notes = ["Network: eth0: 192.168.7.20".to_string()];
-    look::frame(c, &mut f, cache, t, "psboot", &items(), sel, left, &notes, None, bind::COMMANDS)
+    screens::frame(c, &mut f, cache, t, "psboot", &items(), sel, left, &notes, None, bind::COMMANDS)
 }
 
 fn inside(r: &Rect, c: &Canvas) -> bool {
@@ -145,7 +145,7 @@ fn a_message_in_the_test_theme() {
     // A menu to go back from has its title, in the theme's text colour.
     let items = items();
     let back =
-        look::frame(&mut c, &mut f, &mut cache, &t, "Fedora Linux 43", &items[..3], 0, None, &[], None, bind::BACK);
+        screens::frame(&mut c, &mut f, &mut cache, &t, "Fedora Linux 43", &items[..3], 0, None, &[], None, bind::BACK);
     keep(&c, ".burg-submenu");
     assert_eq!(back.cells.iter().flatten().count(), 3);
 }
@@ -251,7 +251,7 @@ fn a_4k_selection_move_timed() {
     for (name, t) in themes {
         let (mut c, mut cache) = (Canvas::new(3840, 2160), Cache::default());
         let mut frame = |sel: usize| {
-            look::frame(&mut c, &mut f, &mut cache, &t, "", &items, sel, Some(0.4), &notes, None, bind::COMMANDS);
+            screens::frame(&mut c, &mut f, &mut cache, &t, "", &items, sel, Some(0.4), &notes, None, bind::COMMANDS);
         };
         frame(0);
         let mut best = std::time::Duration::MAX;
@@ -287,7 +287,7 @@ fn the_native_places_theme_holds_psboots_parts() {
         // Ubuntu picked with 4 s left, the pointer over Windows.
         cache.seconds = Some(4);
         cache.pointer = Some((1000.0 * s, 400.0 * s));
-        let l = look::frame(&mut c, &mut f, &mut cache, &t, "psboot", &items, 1, Some(0.4), &notes, None, 6);
+        let l = screens::frame(&mut c, &mut f, &mut cache, &t, "psboot", &items, 1, Some(0.4), &notes, None, 6);
         keep(&c, &format!(".n4-main-{name}"));
         let m = &l.drawn.as_ref().unwrap().menu;
         let node = |id: &str| m.screen.find_id(id).and_then(|p| m.screen.at(&p)).unwrap();
@@ -319,7 +319,7 @@ fn the_native_places_theme_holds_psboots_parts() {
 
         // A submenu: its title shown; no countdown.
         cache.pointer = None;
-        let l = look::frame(&mut c, &mut f, &mut cache, &t, "Advanced", &items, 5, None, &[], None, bind::BACK);
+        let l = screens::frame(&mut c, &mut f, &mut cache, &t, "Advanced", &items, 5, None, &[], None, bind::BACK);
         keep(&c, &format!(".n4-submenu-{name}"));
         let m = &l.drawn.as_ref().unwrap().menu;
         let title = m.screen.find_id("__title__").and_then(|p| m.screen.at(&p)).unwrap();
@@ -330,7 +330,7 @@ fn the_native_places_theme_holds_psboots_parts() {
         let at = m.screen.find_id("power").unwrap();
         cache.focus = Some(at.clone());
         cache.pointer = tools[1].map(|r| (r.x + 4.0, r.y + 4.0));
-        let l = look::frame(&mut c, &mut f, &mut cache, &t, "psboot", &items, 2, None, &notes, None, 6);
+        let l = screens::frame(&mut c, &mut f, &mut cache, &t, "psboot", &items, 2, None, &notes, None, 6);
         keep(&c, &format!(".n4-focus-{name}"));
         let m = &l.drawn.as_ref().unwrap().menu;
         assert!(m.screen.at(&at).unwrap().run.states & FOCUS != 0);
@@ -361,7 +361,7 @@ fn a_grid_and_its_countdown_drawn_again_alone() {
     let mut f = Fonts::new();
     for (w, h, name) in [(1920, 1080, "1080"), (1280, 720, "720"), (3840, 2160, "2160")] {
         let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
-        let l = look::frame(&mut c, &mut f, &mut cache, &t, "", &items, 12, Some(0.6), &[], None, 0);
+        let l = screens::frame(&mut c, &mut f, &mut cache, &t, "", &items, 12, Some(0.6), &[], None, 0);
         keep(&c, &format!(".n5-grid-{name}"));
         let shown: Vec<usize> = (0..14).filter(|&i| l.cells[i].is_some()).collect();
         assert!(shown.contains(&12) && !shown.contains(&0), "{shown:?}");
@@ -373,7 +373,7 @@ fn a_grid_and_its_countdown_drawn_again_alone() {
         let again = super::screen::tick(&mut c, &mut f, &mut cache, &t, cd, 0.25).unwrap();
         assert_eq!((again.x, again.y), (cd.area.x, cd.area.y));
         let mut whole = Canvas::new(w, h);
-        look::frame(&mut whole, &mut f, &mut Cache::default(), &t, "", &items, 12, Some(0.25), &[], None, 0);
+        screens::frame(&mut whole, &mut f, &mut Cache::default(), &t, "", &items, 12, Some(0.25), &[], None, 0);
         let off = c.px.iter().zip(&whole.px).filter(|(a, b)| a != b).count();
         assert_eq!(off, 0, "{off} pixels differ at {w}x{h}");
     }
@@ -392,7 +392,7 @@ fn a_native_installer_bar_drawn_again_alone() {
         at,
     };
     let frame = |c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, b: &BarAt| {
-        look::frame(c, f, cache, &t, "Installing", &items, 12, None, &[], Some(b), 0)
+        screens::frame(c, f, cache, &t, "Installing", &items, 12, None, &[], Some(b), 0)
     };
     for (w, h, name) in [(1920, 1080, "1080"), (1280, 720, "720")] {
         let pairs = [
@@ -789,7 +789,8 @@ fn a_popup_and_the_focus_in_the_test_theme() {
     let menu = draw(&mut c, &mut cache, &t, 1, None);
     let picked = menu.cells[1].unwrap();
     let items = items();
-    let sub = look::frame(&mut c, &mut f, &mut cache, &t, "Ubuntu 24.04", &items[..4], 2, None, &[], None, bind::BACK);
+    let sub =
+        screens::frame(&mut c, &mut f, &mut cache, &t, "Ubuntu 24.04", &items[..4], 2, None, &[], None, bind::BACK);
     keep(&c, ".r2c-submenu");
     // Under the item that opened it, from its left edge.
     let first = sub.cells[0].unwrap();
@@ -893,7 +894,7 @@ fn classics_picked_tile_is_where_the_qemu_test_looks_for_it() {
     for (w, h) in [(640, 480), (1024, 768), (1280, 800), (1920, 1080)] {
         for sel in [0, 1, 4] {
             let mut c = Canvas::new(w, h);
-            let l = look::frame(
+            let l = screens::frame(
                 &mut c,
                 &mut f,
                 &mut Cache::default(),
@@ -1067,7 +1068,7 @@ fn the_shipped_themes_in_every_scene() {
                 cache.pad = if *pad_on { pad.clone() } else { None };
                 let s = h as f32 / 1080.0;
                 let mut frame = |c: &mut Canvas, cache: &mut Cache| {
-                    look::frame(c, &mut f, cache, &t, title, items, *sel, *left, notes, *bar, *keys)
+                    screens::frame(c, &mut f, cache, &t, title, items, *sel, *left, notes, *bar, *keys)
                 };
                 if *scene == "hover" {
                     let l = frame(&mut c, &mut cache);
@@ -1154,7 +1155,7 @@ fn every_theme_toml_key_changes_the_built_in_look() {
     let draw = |t: &Theme| {
         let mut c = Canvas::new(960, 540);
         let mut f = Fonts::with(t.fonts.as_ref());
-        look::frame(
+        screens::frame(
             &mut c,
             &mut f,
             &mut Cache::default(),

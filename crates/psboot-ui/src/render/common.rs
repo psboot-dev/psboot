@@ -1,4 +1,4 @@
-//! What psboot's own look (look.rs) and the theme's sheet (styled.rs) both draw with: the words a field shows, text
+//! What psboot's own parts (widgets.rs) and the theme's sheet (styled.rs) both draw with: the words a field shows, text
 //! in rows, and the part of a long line around the caret.
 use crate::gfx::Fonts;
 

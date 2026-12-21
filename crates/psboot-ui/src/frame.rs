@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 pub(crate) struct Layout {
     pub(crate) cells: Vec<Option<Rect>>,
-    /// The bar, to draw again alone ([`crate::look::bar_again`]).
+    /// The bar, to draw again alone ([`crate::render::widgets::bar_again`]).
     pub(crate) bar: Option<BarPlace>,
     /// The entries are a list: Up and Down pick the one before or after.
     list: bool,

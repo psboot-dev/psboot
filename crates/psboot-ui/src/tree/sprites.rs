@@ -8,8 +8,8 @@ use super::value::{Dialect, Kind, Sheet};
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, cover};
 use crate::icons::{self, Sprite};
-use crate::look;
 use crate::menu::Item;
+use crate::render::widgets;
 use crate::theme::Theme;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -69,7 +69,7 @@ pub fn key(what: impl Hash) -> u64 {
 
 /// The letter tile of `it`, `size` across, as psboot's own look draws it.
 fn letter(f: &mut Fonts, it: &Item, size: usize) -> Sprite {
-    let (ch, color) = look::letter_of(it);
+    let (ch, color) = widgets::letter_of(it);
     let s = size as f32;
     let mut c = Canvas::new(size, size);
     c.px.fill(color);
@@ -95,13 +95,13 @@ fn premul(rgb: u32, a: u32) -> u32 {
 /// A pad's button `name`, `h` high, in `tint`, as psboot's hints draw it.
 fn pad(f: &mut Fonts, cache: &mut Cache, name: &str, h: usize, tint: u32) -> Option<Sprite> {
     let size = h as f32;
-    let w = look::button_glyph(None, f, cache, name, 0.0, 0.0, size, 0xffffff).ceil() as i64;
+    let w = widgets::button_glyph(None, f, cache, name, 0.0, 0.0, size, 0xffffff).ceil() as i64;
     if w <= 0 || w > SPRITE_SIDE_MAX {
         return None;
     }
     // White on black: how bright a pixel is, is how much of the button it is.
     let mut c = Canvas::new(w as usize, h);
-    look::button_glyph(Some(&mut c), f, cache, name, 0.0, size / 2.0, size, 0xffffff);
+    widgets::button_glyph(Some(&mut c), f, cache, name, 0.0, size / 2.0, size, 0xffffff);
     let px = c.px.iter().map(|p| premul(tint, (p >> 16 & 0xff).max(p >> 8 & 0xff).max(p & 0xff))).collect();
     Some(Sprite { w: w as usize, h, px })
 }

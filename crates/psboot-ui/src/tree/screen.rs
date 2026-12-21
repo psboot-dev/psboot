@@ -19,9 +19,9 @@ use super::value::{Bitmap, Dialect, Kind, Sheet, font, int, native_font, pick};
 use crate::bind;
 use crate::frame::{BarPlace, Cache, Layout};
 use crate::gfx::{Area, Canvas, Fonts, Rect};
-use crate::look;
 use crate::menu::{BarAt, Item};
 use crate::osk::Osk;
+use crate::render::widgets;
 use crate::theme::Theme;
 use psboot_rt::log;
 use std::cell::RefCell;
@@ -506,9 +506,9 @@ fn heading(screen: &Node, s: f32, gs: f32) -> f32 {
     low.map_or(TITLE_BASE * gs, |b| (b as f32 * s + TITLE_LINE * gs).max(TITLE_BASE * gs))
 }
 
-/// The boot menu in the theme `b`; `None` when the theme cannot make one. Like [`look::frame`]: `left` is how much
-/// of the countdown is left (none once a key was pressed), `keys` [`bind::MENU`]'s state. A menu to go back from
-/// is the theme's popup over the boot menu when it has `template_submenu` and `template_subitem`.
+/// The boot menu in the theme `b`; `None` when the theme cannot make one. Like [`crate::out::screens::frame`]:
+/// `left` is how much of the countdown is left (none once a key was pressed), `keys` [`bind::MENU`]'s state. A menu
+/// to go back from is the theme's popup over the boot menu when it has `template_submenu` and `template_subitem`.
 pub(crate) fn frame(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -544,7 +544,7 @@ pub(crate) fn frame(
             let edit = items.get(sel).is_some_and(|i| i.edit);
             let asked = bind::MENU.hints(keys | if edit { bind::EDIT } else { 0 });
             let pad = cache.pad.as_ref();
-            let said: Vec<usize> = items.iter().map(|it| look::said(f, c.scale(), c.w as f32, it).len()).collect();
+            let said: Vec<usize> = items.iter().map(|it| widgets::said(f, c.scale(), c.w as f32, it).len()).collect();
             let rows = said.get(sel).is_some_and(|&n| n > 0);
             let now = places::Now {
                 title,
@@ -747,7 +747,7 @@ pub(crate) fn frame(
     if back && !native {
         let y = heading(base.as_ref().map_or(&menu.screen, |m| &m.screen), s, gs);
         let (size, line) = (metrics::TITLE * gs, TITLE_LINE * gs);
-        let rows = look::words(f, true, size, title, cw * TITLE_SHARE, 2);
+        let rows = widgets::words(f, true, size, title, cw * TITLE_SHARE, 2);
         let tw = rows.iter().map(|r| f.width(true, size, r)).fold(0.0f32, f32::max).ceil() as i64;
         let (ascent, height) = f.line(true, size);
         let th = (height + line * rows.len().saturating_sub(1) as f32).ceil() as i64;
@@ -756,7 +756,7 @@ pub(crate) fn frame(
         if let Some(top) =
             free_top(&busy.iter().map(|&p| grow(p)).collect::<Vec<_>>(), x, tw, th, want, step, c.h as i64)
         {
-            look::centred(c, f, true, size, mid, top as f32 + ascent, line, t.text, title, cw * TITLE_SHARE, 2);
+            widgets::centred(c, f, true, size, mid, top as f32 + ascent, line, t.text, title, cw * TITLE_SHARE, 2);
             busy.push(Px { x0: x, y0: top, x1: x + tw, y1: top + th });
         }
     }
@@ -781,7 +781,7 @@ pub(crate) fn frame(
             f.text(c, false, size, right - nw, top as f32 + ascent + NOTE_STEP * gs * i as f32, t.text, n);
         }
     }
-    let bar: Option<BarPlace> = bar.filter(|_| !native).map(|b| look::bar(c, f, t, Some(title), b, BAR_TOP * gs));
+    let bar: Option<BarPlace> = bar.filter(|_| !native).map(|b| widgets::bar(c, f, t, Some(title), b, BAR_TOP * gs));
     let bar_drawn = bar_at.and_then(|path| {
         let n = menu.screen.at(&path)?;
         let mut d = b.draw(c, f, &mut cache.images, s, done);
@@ -1026,17 +1026,17 @@ pub(crate) fn dialog(
         let above = ((o.y0 as f32 - gap - height) / step).floor() + 1.0;
         let cx = ((o.x0 + o.x1) as f32 / 2.0).clamp(max / 2.0, cw - max / 2.0);
         if above >= 1.0 {
-            let rows = look::words(f, false, size, &text, max, (above as usize).min(ROWS_MAX));
+            let rows = widgets::words(f, false, size, &text, max, (above as usize).min(ROWS_MAX));
             let top = o.y0 as f32 - gap - height - step * rows.len().saturating_sub(1) as f32;
-            look::centred(c, f, false, size, cx, top + ascent, step, t.text, &text, max, rows.len());
+            widgets::centred(c, f, false, size, cx, top + ascent, step, t.text, &text, max, rows.len());
         } else {
-            look::centred(c, f, false, size, cx, o.y1 as f32 + gap + ascent, step, t.text, &text, max, ROWS_MAX);
+            widgets::centred(c, f, false, size, cx, o.y1 as f32 + gap + ascent, step, t.text, &text, max, ROWS_MAX);
         }
     }
     let y = heading(&screen.screen, s, gs);
-    look::centred(c, f, true, metrics::TITLE * gs, mid, y, TITLE_LINE * gs, t.text, title, cw * TITLE_SHARE, 2);
+    widgets::centred(c, f, true, metrics::TITLE * gs, mid, y, TITLE_LINE * gs, t.text, title, cw * TITLE_SHARE, 2);
     let foot = metrics::foot(c);
-    look::hints(c, f, cache, t, mid, foot, gs, keys);
+    widgets::hints(c, f, cache, t, mid, foot, gs, keys);
     if let (Shown::Message { answer: true }, Some(n)) = (&typed, d.focus.as_ref().and_then(|p| d.node.at(p)))
         && !cache.hints.is_empty()
     {
@@ -1047,13 +1047,13 @@ pub(crate) fn dialog(
         // At the end of its first line, as psboot's own field has it.
         let o = px(n.laid.outer, s);
         let line = (o.h() as f32).min(CAPS_LINE * gs);
-        look::caps_lock(c, f, t, o.x1 as f32 - CAPS_RIGHT * gs, o.y0 as f32 + line / 2.0, line / CAPS_LINE);
+        widgets::caps_lock(c, f, t, o.x1 as f32 - CAPS_RIGHT * gs, o.y0 as f32 + line / 2.0, line / CAPS_LINE);
     }
     let Some(osk) = osk else { return Some(vec![]) };
     let bw = (KEYBOARD_WIDTH * gs).min(cw * KEYBOARD_SHARE);
     let unit = (bw / crate::osk::WIDTH).min(KEY_MOST * gs);
     let top = foot - KEYBOARD_GAP * gs - crate::osk::HEIGHT as f32 * unit;
-    Some(look::keyboard(c, f, cache, t, osk, top, unit))
+    Some(widgets::keyboard(c, f, cache, t, osk, top, unit))
 }
 
 /// The next of `items` after `from`, cyclic, whose class in the theme is `class`, or that of `from`.

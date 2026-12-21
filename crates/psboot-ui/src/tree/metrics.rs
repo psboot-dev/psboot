@@ -1,5 +1,5 @@
 //! Sizes that a tree's layout and its drawing both go by: the theme's scale, how a native text is set and wrapped,
-//! a pad's button; and the places on psboot's own screens that look.rs and styled.rs share.
+//! a pad's button; and the places on psboot's own screens that styled.rs and render/widgets.rs share.
 use super::node::Node;
 use super::value::{Sheet, int, number};
 use crate::gfx::Canvas;

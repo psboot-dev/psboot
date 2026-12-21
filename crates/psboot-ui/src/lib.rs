@@ -22,7 +22,6 @@ pub mod keymap;
 mod kms;
 mod line;
 mod logo;
-mod look;
 mod menu;
 mod osk;
 mod out;
