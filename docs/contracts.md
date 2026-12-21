@@ -253,8 +253,8 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
 
 | Repository | Manifest | psboot's crates it uses |
 |---|---|---|
-| psboot-ps5 | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-core`, `psboot-images`, `psboot-install`, `psboot-registry` |
-| psboot-ps5 | `payload/Cargo.toml` | `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-logo`, `psboot-registry` |
+| psboot-ps5 | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-images`, `psboot-install`, `psboot-registry`; for its tests `psboot-test` |
+| psboot-ps5 | `payload/Cargo.toml` | `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-logo`, `psboot-registry`; for its tests `psboot-test` |
 | psboot-ps5 | `shim/Cargo.toml` | `uboot-shim` (`uefi/`) |
 
 psboot-asahi and the images repository build psboot's programs and use none of its crates.
