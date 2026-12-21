@@ -414,7 +414,8 @@ fn keyboard(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, osk: &O
     }
 }
 
-/// [`look::page`] on the theme's sheet.
+/// `text` under `title` and `head`, from row `first` (past the end: its last page). Returns the first row shown and
+/// the rows a page holds.
 pub(crate) fn page(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -447,7 +448,8 @@ pub(crate) fn page(
     (first, per)
 }
 
-/// [`look::console`] on the theme's sheet.
+/// The command line: `rows` up to `back` from the end, the line being typed under them, and the keyboard on the
+/// screen with `osk`. Returns the rows a page holds and the keyboard's keys' boxes.
 pub(crate) fn console(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -599,7 +601,7 @@ pub(crate) mod tests {
         let tag = |screen: &str| format!(".n8-{name}-{screen}{}-{w}x{h}", if osk.is_some() { "-osk" } else { "" });
         // The console with what a command wrote and a line being typed.
         let rows = screens::rows(&c, &mut f, t, &said());
-        assert_eq!(rows, look::rows(&c, &mut f, &said()), "{name} {w}x{h}");
+        assert_eq!(rows, screens::rows(&c, &mut f, &plain, &said()), "{name} {w}x{h}");
         let typed = Some(("psboot> ", "linux /boot/vmlinuz-6.17 root=UUID=1234 rw quiet", 18));
         let keys = bind::CONSOLE.screen.hints(0);
         let (per, boxes) = screens::console(&mut c, &mut f, &mut cache, t, "psboot", &rows, 0, typed, osk, &keys);
