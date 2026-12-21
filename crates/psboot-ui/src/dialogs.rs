@@ -2,6 +2,7 @@
 use crate::bind::{self, Read};
 use crate::evdev::*;
 use crate::input::{Inputs, Key, Term};
+use crate::line;
 use crate::out::{OnScreen, Out, or, safe};
 use crate::pointer::{Act, Cursor};
 use crate::{CONSOLE, serial};
@@ -33,6 +34,33 @@ impl Busy {
     }
 }
 
+/// How long a dialog waits for a key before it looks for new devices again.
+const WAIT: Duration = Duration::from_millis(100);
+
+/// What came in during one turn of a dialog's loop.
+struct Turn {
+    events: Vec<(u16, u16, i32)>,
+    term: Vec<line::Key>,
+    /// The hint clicked, by its place.
+    clicked: Option<usize>,
+}
+
+/// One turn of a dialog's loop: the devices looked for again, a pad's change told to `out`, `draw` called with the
+/// cursor and whether the pad changed, then what the keys, the pointer and the serial console did within [`WAIT`].
+fn turn(
+    inputs: &mut Inputs,
+    out: &mut Out,
+    cur: &mut Cursor,
+    draw: impl FnOnce(&mut Out, &Inputs, &Cursor, bool),
+) -> Turn {
+    inputs.scan();
+    let changed = out.pad(inputs.pad());
+    draw(out, inputs, cur, changed);
+    let (events, acts) = inputs.events(WAIT, cur);
+    let clicked = clicked(out, cur, &acts);
+    Turn { events, term: inputs.term(), clicked }
+}
+
 /// What the pointer did on a screen with hints: the one clicked, by its place; else the cursor is where it went.
 fn clicked(out: &mut Out, cur: &Cursor, acts: &[Act]) -> Option<usize> {
     if acts.is_empty() {
@@ -55,18 +83,18 @@ pub fn tell(title: &str, label: &str, note: &str) {
     let ok = |&(kind, code, v): &(u16, u16, i32)| kind == EV_KEY && v == 1 && bind::TELL.event(kind, code, v).is_some();
     let (mut shown, mut card) = (false, false);
     loop {
-        inputs.scan();
-        if out.pad(inputs.pad()) || !shown || (card && out.hover_moved(&cur)) {
-            let keys = bind::TELL.hints(0);
-            card = out.ask(label, note, false, &keys, Some(0), &cur);
-            if !card {
-                out.prompt(title, label, None, false, note, None, &cur, &keys);
+        let t = turn(&mut inputs, &mut out, &mut cur, |out, _, cur, changed| {
+            if changed || !shown || (card && out.hover_moved(&cur)) {
+                let keys = bind::TELL.hints(0);
+                card = out.ask(label, note, false, &keys, Some(0), &cur);
+                if !card {
+                    out.prompt(title, label, None, false, note, None, &cur, &keys);
+                }
+                shown = true;
             }
-            shown = true;
-        }
-        let (events, acts) = inputs.events(Duration::from_millis(100), &mut cur);
-        let typed = inputs.term().into_iter().any(|k| bind::TELL.term(k).is_some());
-        if events.iter().any(ok) || typed || clicked(&mut out, &cur, &acts).is_some() {
+        });
+        let typed = t.term.into_iter().any(|k| bind::TELL.term(k).is_some());
+        if t.events.iter().any(ok) || typed || t.clicked.is_some() {
             break;
         }
     }
@@ -92,26 +120,26 @@ pub fn confirm_to(title: &str, label: &str, note: &str, verb: &str, warn: bool) 
     let mut cur = out.cursor();
     let (mut shown, mut card) = (false, false);
     let yes = loop {
-        inputs.scan();
-        if out.pad(inputs.pad()) || !shown || (card && out.hover_moved(&cur)) {
-            // Text has no hints: the keys go under the note.
-            let or = |key, act| or(inputs.pad(), key, bind::CONFIRM.on(act));
-            let keys = format!("{}: {verb}   {}: back", or("Enter", Key::Boot), or("Esc", Key::Back));
-            let text = format!("{}\n\n  {keys}", note.replace('\n', "\n  "));
-            let note = if out.pic.is_some() { note } else { &text };
-            let keys = bind::confirm(verb);
-            card = out.ask(label, note, warn, &keys, Some(0), &cur);
-            if !card {
-                out.prompt(title, label, None, false, note, None, &cur, &keys);
+        let t = turn(&mut inputs, out, &mut cur, |out, inputs, cur, changed| {
+            if changed || !shown || (card && out.hover_moved(&cur)) {
+                // Text has no hints: the keys go under the note.
+                let or = |key, act| or(inputs.pad(), key, bind::CONFIRM.on(act));
+                let keys = format!("{}: {verb}   {}: back", or("Enter", Key::Boot), or("Esc", Key::Back));
+                let text = format!("{}\n\n  {keys}", note.replace('\n', "\n  "));
+                let note = if out.pic.is_some() { note } else { &text };
+                let keys = bind::confirm(verb);
+                card = out.ask(label, note, warn, &keys, Some(0), &cur);
+                if !card {
+                    out.prompt(title, label, None, false, note, None, &cur, &keys);
+                }
+                shown = true;
             }
-            shown = true;
-        }
+        });
         // A key held since the menu repeats: only one pressed now counts.
-        let (events, acts) = inputs.events(Duration::from_millis(100), &mut cur);
-        let pressed = events.into_iter().filter(|e| e.0 != EV_KEY || e.2 == 1);
+        let pressed = t.events.into_iter().filter(|e| e.0 != EV_KEY || e.2 == 1);
         let pressed = pressed.filter_map(|(t, c, v)| bind::CONFIRM.event(t, c, v));
-        let pressed = pressed.chain(clicked(out, &cur, &acts).and_then(|i| bind::CONFIRM.hint(0, i)));
-        let keys: Vec<Key> = pressed.chain(inputs.term().into_iter().filter_map(|k| bind::CONFIRM.term(k))).collect();
+        let pressed = pressed.chain(t.clicked.and_then(|i| bind::CONFIRM.hint(0, i)));
+        let keys: Vec<Key> = pressed.chain(t.term.into_iter().filter_map(|k| bind::CONFIRM.term(k))).collect();
         if let Some(k) = keys.first() {
             break *k == Key::Boot;
         }
@@ -155,7 +183,7 @@ fn page(title: &str, head: &str, text: &str, top: bool) {
         }
         inputs.scan();
         dirty |= out.pad(inputs.pad());
-        let (events, acts) = inputs.events(Duration::from_millis(100), &mut cur);
+        let (events, acts) = inputs.events(WAIT, &mut cur);
         let done = clicked(&mut out, &cur, &acts).and_then(|i| bind::READ.hint(0, i)).filter(|a| *a == Read::Done);
         let typed = inputs.term().into_iter().filter_map(|k| bind::READ.term(k));
         let keys = events.into_iter().filter_map(|(kind, code, v)| bind::READ.event(kind, code, v));
