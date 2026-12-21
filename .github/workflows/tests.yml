@@ -146,67 +146,45 @@ jobs:
           ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
       - name: busybox, what the kernel, hostap and U-Boot build with, and Rust
         id: tools
-        run: |
-          sh .github/apt.sh install busybox-static zstd zip kmod libnl-3-dev libnl-genl-3-dev \
-            libssl-dev libzstd-dev zlib1g-dev pkg-config bison flex bc libelf-dev libgnutls28-dev uuid-dev musl-tools
-          sh .github/rust.sh
-          # For the caches' keys: what hostap links into its static binaries, the rustc cargo's builds are of, and dropbear's musl.
-          {
-            echo "libs=$(dpkg-query -W -f '${Package} ${Version}\n' libc6-dev libssl-dev libnl-3-dev libnl-genl-3-dev libzstd-dev zlib1g-dev | sha256sum | cut -c1-12)"
-            echo "rustc=$(PATH="$HOME/.cargo/bin:$PATH" rustc -V | cut -d' ' -f2)"
-            echo "musl=$(dpkg-query -W -f '${Version}' musl-dev)"
-          } >> "$GITHUB_OUTPUT"
+        run: sh .github/build.sh tools x86_64
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: kernel
         with:
           path: work/psboot-kernel
-          key: kernel-x86_64-${{ hashFiles('kernel/version', 'kernel/x86_64.config', 'build/kernel.sh') }}
+          key: ${{ steps.tools.outputs.kernel }}
       - name: psboot's kernel
         if: steps.kernel.outputs.cache-hit != 'true'
         run: bash build/kernel.sh work/psboot-kernel
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/hostap
-          key: hostap-x86_64-${{ hashFiles('build/hostap.sh', 'build/versions') }}-${{ steps.tools.outputs.libs }}
+          key: ${{ steps.tools.outputs.hostap }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/dropbear
-          key: dropbear-x86_64-${{ hashFiles('build/dropbear.sh', 'build/versions') }}-${{ steps.tools.outputs.musl }}
+          key: ${{ steps.tools.outputs.dropbear }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/u-boot
-          key: u-boot-x86_64-${{ hashFiles('uefi/build.sh', 'uefi/u-boot.rev', 'uefi/u-boot.patch', 'uefi/psboot_defconfig', 'uefi/bootcmd.cmd', 'uefi/preboot.cmd', 'uefi/src/bda.rs') }}
+          key: ${{ steps.tools.outputs.u-boot }}
       # What cargo downloaded and built, from main's last run with these lock files, else its last with this rustc:
       # the crates.io crates are not built again. Only main saves it.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cargo
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-            plugins/target
-            stub/target
-            winpe/target
-            tests/driver/target
-          key: cargo-x86_64-${{ steps.tools.outputs.rustc }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: cargo-x86_64-${{ steps.tools.outputs.rustc }}-
+          path: ${{ steps.tools.outputs.cargo-paths }}
+          key: ${{ steps.tools.outputs.cargo }}
+          restore-keys: ${{ steps.tools.outputs.cargo-restore }}
       # Cargo takes this checkout's crates as built when their builds are newer than their files: so are a cache's
       # that main saved after this checkout, of main's code. The files' time is now, after any cache's.
       - name: The checkout's files newer than the cache's builds
         run: git ls-files -z | xargs -0 touch -c
       - name: psboot for PCs and boards, on its kernel
         run: |
-          HOSTAP=work/hostap DROPBEAR_DIR=work/dropbear UBOOT_SHIM=work/uboot-shim KEPT=work/u-boot sh build/psboot.sh x86_64 work/psboot-kernel work/psboot
-          sh build/install.sh x86_64
-          cargo build -q --locked --release --manifest-path tests/driver/Cargo.toml --target x86_64-unknown-uefi
+          sh .github/build.sh psboot x86_64
           # What platform repositories take besides the release's files (the push job's).
-          mkdir -p work/platform
-          cp target/x86_64-unknown-linux-musl/release/psboot-build work/platform/psboot-build-x86_64
-          cp stub/target/x86_64-unknown-uefi/release/psboot-stub.efi work/platform/psboot-stub-x86_64.efi
-          cp plugins/target/x86_64-unknown-linux-gnu/release/libpsboot_https.so work/platform/psboot-https-x86_64.so
-          cp target/x86_64-unknown-linux-musl/release/psboot-live work/platform/psboot-live-x86_64
-          cp target/x86_64-unknown-linux-musl/release/psboot-install work/platform/psboot-install-x86_64
+          sh .github/build.sh platform x86_64
+          cargo build -q --locked --release --manifest-path tests/driver/Cargo.toml --target x86_64-unknown-uefi
           # The units an OS image copies (crates/tools/psbootctl/rootfs), one file for every arch.
           tar -C crates/tools/psbootctl/rootfs --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf work/platform/psboot-rootfs.tar usr
           # A tar keeps the files' modes.
@@ -232,14 +210,7 @@ jobs:
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-            plugins/target
-            stub/target
-            winpe/target
-            tests/driver/target
+          path: ${{ steps.tools.outputs.cargo-paths }}
           key: ${{ steps.cargo.outputs.cache-primary-key }}
 
   # tests/qemu.sh's groups of runs side by side.
@@ -333,19 +304,11 @@ jobs:
       - name: QEMU, busybox, Rust
         id: tools
         run: |
-          sh .github/apt.sh install qemu-system-arm qemu-efi-aarch64 busybox-static e2fsprogs xorriso \
-            btrfs-progs zstd zip kmod cpio systemd-ukify systemd-boot-efi dosfstools mtools fdisk podman skopeo libnl-3-dev libnl-genl-3-dev \
-            libssl-dev libzstd-dev zlib1g-dev pkg-config build-essential bison flex bc libelf-dev libgnutls28-dev uuid-dev musl-tools
-          sh .github/rust.sh
+          sh .github/build.sh tools aarch64 qemu-system-arm qemu-efi-aarch64 e2fsprogs xorriso btrfs-progs cpio systemd-ukify \
+            systemd-boot-efi dosfstools mtools fdisk podman skopeo build-essential
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm && echo KVM=1 >> "$GITHUB_ENV"; fi
           fedora="$(skopeo inspect --raw "docker://quay.io/fedora/fedora-bootc:$FEDORA")"
           echo "fedora=$(printf %s "$fedora" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          # For the caches' keys: what hostap links into its static binaries, the rustc cargo's builds are of, and dropbear's musl.
-          {
-            echo "libs=$(dpkg-query -W -f '${Package} ${Version}\n' libc6-dev libssl-dev libnl-3-dev libnl-genl-3-dev libzstd-dev zlib1g-dev | sha256sum | cut -c1-12)"
-            echo "rustc=$(PATH="$HOME/.cargo/bin:$PATH" rustc -V | cut -d' ' -f2)"
-            echo "musl=$(dpkg-query -W -f '${Version}' musl-dev)"
-          } >> "$GITHUB_OUTPUT"
       # The entries' kernel and its modules: fedora-bootc's, pulled once for each image the tag names.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: fedora
@@ -363,49 +326,37 @@ jobs:
         id: kernel
         with:
           path: work/psboot-kernel
-          key: kernel-aarch64-${{ hashFiles('kernel/version', 'kernel/aarch64.config', 'build/kernel.sh') }}
+          key: ${{ steps.tools.outputs.kernel }}
       - name: psboot's kernel
         if: steps.kernel.outputs.cache-hit != 'true'
         run: bash build/kernel.sh work/psboot-kernel
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/hostap
-          key: hostap-aarch64-${{ hashFiles('build/hostap.sh', 'build/versions') }}-${{ steps.tools.outputs.libs }}
+          key: ${{ steps.tools.outputs.hostap }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/dropbear
-          key: dropbear-aarch64-${{ hashFiles('build/dropbear.sh', 'build/versions') }}-${{ steps.tools.outputs.musl }}
+          key: ${{ steps.tools.outputs.dropbear }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: work/u-boot
-          key: u-boot-aarch64-${{ hashFiles('uefi/build.sh', 'uefi/u-boot.rev', 'uefi/u-boot.patch', 'uefi/psboot_arm64_defconfig') }}
+          key: ${{ steps.tools.outputs.u-boot }}
       # What cargo downloaded and built, from main's last run with these lock files, else its last with this rustc:
       # the crates.io crates are not built again. Only main saves it.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cargo
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-            plugins/target
-            stub/target
-            winpe/target
-          key: cargo-aarch64-${{ steps.tools.outputs.rustc }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: cargo-aarch64-${{ steps.tools.outputs.rustc }}-
+          path: ${{ steps.tools.outputs.cargo-paths }}
+          key: ${{ steps.tools.outputs.cargo }}
+          restore-keys: ${{ steps.tools.outputs.cargo-restore }}
       # As in the build job: cargo builds this checkout's crates again, whatever the cache's builds' time.
       - name: The checkout's files newer than the cache's builds
         run: git ls-files -z | xargs -0 touch -c
       - name: psboot for PCs and boards, on its kernel
         run: |
-          HOSTAP=work/hostap DROPBEAR_DIR=work/dropbear UBOOT_SHIM=work/uboot-shim KEPT=work/u-boot sh build/psboot.sh aarch64 work/psboot-kernel work/psboot
-          sh build/install.sh aarch64
-          mkdir -p work/platform
-          cp target/aarch64-unknown-linux-musl/release/psboot-build work/platform/psboot-build-aarch64
-          cp stub/target/aarch64-unknown-uefi/release/psboot-stub.efi work/platform/psboot-stub-aarch64.efi
-          cp plugins/target/aarch64-unknown-linux-gnu/release/libpsboot_https.so work/platform/psboot-https-aarch64.so
-          cp target/aarch64-unknown-linux-musl/release/psboot-live work/platform/psboot-live-aarch64
-          cp target/aarch64-unknown-linux-musl/release/psboot-install work/platform/psboot-install-aarch64
+          sh .github/build.sh psboot aarch64
+          sh .github/build.sh platform aarch64
       - name: psboot boots entries (Fedora's zboot kernel) through its menu, UKIs from an ESP; started by UEFI; PC, board, board through U-Boot
         run: |
           OVMF=/usr/share/AAVMF/AAVMF_CODE.fd PSBOOT_OUT=work/psboot UBOOT_SHIM=work/uboot-shim \
@@ -429,13 +380,7 @@ jobs:
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-            plugins/target
-            stub/target
-            winpe/target
+          path: ${{ steps.tools.outputs.cargo-paths }}
           key: ${{ steps.cargo.outputs.cache-primary-key }}
 
   # psboot in a browser's kernel: unkernel (Linux compiled to WebAssembly) under Node.
