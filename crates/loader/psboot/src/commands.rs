@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn the_readme_lists_the_options() {
         let row = |l: &'static str| l.strip_prefix("| `psboot.")?.split(['=', '`']).next();
-        let mut listed: Vec<&str> = include_str!("../../../README.md").lines().filter_map(row).collect();
+        let mut listed: Vec<&str> = include_str!("../../../../README.md").lines().filter_map(row).collect();
         let mut all =
             [crate::opts::options_of(&crate::builtin()), crate::opts::KERNEL_ONLY.to_vec(), vec!["uefi.entry"]]
                 .concat();

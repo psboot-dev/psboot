@@ -53,7 +53,7 @@ request's from this repository: its head commit's, and `pr-<n>`), hold, for x86_
 | `LICENSES` | what the files carry, a line each with its version, licence and source, then the licence texts the tree has (below) |
 | `psboot-build-<arch>`, `psboot-stub-<arch>.efi`, `psboot-https-<arch>.so`, `psboot-live-<arch>` | static psboot-build, the UKIs' stub, the https plugin's program (`PSBOOT_HTTPS`) and the live /init (`PSBOOT_LIVE`, the live set's), for platform repositories (ghcr.io only) |
 | `psboot-install-<arch>` | static psboot-install, psboot's own installer, which puts a system in a drive's free space (`PSBOOT_INSTALLER`, the install set's, beside the platform's config, `PSBOOT_INSTALLER_CONF`), for platform repositories (ghcr.io only) |
-| `psboot-rootfs.tar` | the units an OS image unpacks at its `/` ([`crates/psbootctl/rootfs/`](crates/psbootctl/rootfs/); ghcr.io only) |
+| `psboot-rootfs.tar` | the units an OS image unpacks at its `/` ([`crates/tools/psbootctl/rootfs/`](crates/tools/psbootctl/rootfs/); ghcr.io only) |
 
 A release is tagged `v<version>`, and its [release page](https://github.com/psboot-dev/psboot/releases) has the
 nightly release's files. A build between releases has the version `<release>+<time>g<hash>`, such as
@@ -163,7 +163,7 @@ tries is shown "(failed)" and sorted last.
 `psbootctl bless good|bad|status` does for `psboot.counted=` what systemd-bless-boot does, and `psbootctl health` runs
 the programs in `/usr/lib/psboot/health.d` and `/etc/psboot/health.d` (`/etc`'s in place of one of the same name, each
 within 90 s); one that fails keeps `boot-complete.target`, and so the bless, from happening. An OS image copies
-[`crates/psbootctl/rootfs/`](crates/psbootctl/rootfs/) to its `/`: `psboot-health.service` before
+[`crates/tools/psbootctl/rootfs/`](crates/tools/psbootctl/rootfs/) to its `/`: `psboot-health.service` before
 `boot-complete.target`, `psboot-bless.service` after it, and `psboot-update.service`, which runs
 `psbootctl --graceful update` with `/usr/lib/psboot/psboot.efi` (and `uboot-shim` beside it) at every boot; they
 run `/usr/bin/psbootctl`.
@@ -179,7 +179,7 @@ in its partition's `loader/`; the SMBIOS command line; and its PCR signature and
 A theme is a directory `themes/<name>/` in its directory (`<name>` not starting with `@`), with a `theme.toml`
 (psboot's own format) or with a `theme` file (a BURG theme). psboot draws its boot menu from a tree of nodes, the
 built-in
-[`theme.ui`](crates/psboot-ui/themes/default/theme.ui). A `theme.toml` alone changes the tree's variables;
+[`theme.ui`](crates/loader/psboot-ui/themes/default/theme.ui). A `theme.toml` alone changes the tree's variables;
 [`themes/light/`](themes/light/) is one. A `theme.ui` beside it adds to the tree or replaces parts of it;
 [`themes/classic/`](themes/classic/), psboot's first look, replaces all of it, and a copy of it is where a look of
 your own starts. A tree without a `screen`, a `__menu__` in it or a `template_menuitem` is logged and left out: the
@@ -190,7 +190,7 @@ The theme files, every key, node and binding, and BURG themes: [docs/themes.md](
 ## Plugins
 
 `*.psb` files in its directory or one below it (`psboot/plugins/`) bring drivers, firmware, themes, programs or
-code (`crates/psboot-plugin`); under Secure Boot an unsigned one brings only modules, features, themes, icons,
+code (`crates/loader/psboot-plugin`); under Secure Boot an unsigned one brings only modules, features, themes, icons,
 fonts and pads, the rest only when signed (`psboot-build sign`, RSA with SHA-256). With a TPM each one is measured
 into PCR 12 before it is unpacked.
 
@@ -239,7 +239,7 @@ Pairings and Wi-Fi networks come only from `/psboot/connection.json` in its init
 ```
 
 A keymap is `/usr/share/psboot/keymaps/<name>` from the initramfs or a plugin, never a disk's other files; its format
-is in `crates/psboot-build/sets/keymap/set`.
+is in `crates/tools/psboot-build/sets/keymap/set`.
 
 ## Another kernel
 
@@ -270,7 +270,7 @@ store's `psboot/images/kernel-<12 hex digits of its digest>`, where an install t
 `uefi/build.sh` builds `uboot-shim`, U-Boot behind a Linux kernel's header, which starts its initrd `psboot.efi`
 through UEFI: on a BIOS PC (`psboot-build bios <disk> <uboot-shim>`), a board whose firmware boots a kernel (a
 Raspberry Pi, untested: `kernel=psboot/uboot-shim`, `initramfs psboot.efi followkernel`), or with a machine's own
-crate (`SHIM=`), which may draw psboot's logo (`crates/psboot-logo`) and, where the firmware has no BGRT, add one
+crate (`SHIM=`), which may draw psboot's logo (`crates/lib/psboot-logo`) and, where the firmware has no BGRT, add one
 with the word psboot (`uboot_shim::bgrt`, its OEM ID psboot), which the next OS's Plymouth shows.
 The release's archives have it as `psboot/uboot-shim`; a root's own `psboot/uboot-shim` is used only where there is no
 UEFI firmware: under a PC's UEFI the entry boots as it is.
@@ -294,10 +294,10 @@ cargo run -p psboot-build -- target/x86_64-unknown-linux-musl/release/psboot wor
 and Ubuntu's `musl-tools`).
 
 `psboot-build` without arguments prints its usage. What the initramfs and each plugin hold is a set in
-`crates/psboot-build/sets`: `<name>/files/` goes in as it is, with its modes (a `files/init` in the initramfs
+`crates/tools/psboot-build/sets`: `<name>/files/` goes in as it is, with its modes (a `files/init` in the initramfs
 replaces psboot's), and `<name>/set` lists its modules and programs (`Set::parse` in psboot-build).
 
-`crates/psboot`'s cargo features `bootc`, `bt`, `commands`, `handoff`, `install`, `live`, `luks`, `lvm`, `net`,
+`crates/loader/psboot`'s cargo features `bootc`, `bt`, `commands`, `handoff`, `install`, `live`, `luks`, `lvm`, `net`,
 `plugins`, `remote`, `svg`, `uefi` and `wifi` are its built-in plugins. `install` is "Install Linux…" in the
 Advanced menu, for a platform whose psboot build hands over an installer (`psboot::install::Installer`, psboot-ps5's
 ps5-install). `live` is "Try Linux…" there: an image in an image store with the live files `store --live` made beside
@@ -325,14 +325,14 @@ second on those that change `web/`, `crates/`, `Cargo.toml`, `Cargo.lock` or CI 
 ## License
 
 [Apache-2.0](LICENSE). The release's and ghcr.io's `LICENSES` names every component their files carry, with its
-licence and source. The menu's font is [Inter](https://rsms.me/inter/) (`crates/psboot-ui/fonts`, OFL-1.1), the log's
-over the boot logo [Terminus Font](https://terminus-font.sourceforge.net/) (`crates/psboot-ui/fonts/terminus`,
+licence and source. The menu's font is [Inter](https://rsms.me/inter/) (`crates/loader/psboot-ui/fonts`, OFL-1.1), the
+log's over the boot logo [Terminus Font](https://terminus-font.sourceforge.net/) (`crates/loader/psboot-ui/fonts/terminus`,
 OFL-1.1). The release's files and the images on ghcr.io also carry Linux (GPL-2.0-only: kernel.org's release in
 `kernel/version`, unmodified, with `kernel/<arch>.config`) and BusyBox (GPL-2.0, Ubuntu's source package); the
 remote plugin Dropbear (MIT, parts BSD-2-Clause and public domain: its `LICENSE` at `build/versions`' commit).
 unkernel's SDK is MIT and its kernel GPL-2.0. The logo's Tux is Larry Ewing's, drawn in vector by Garrett LeSage
 ([garrett/Tux](https://github.com/garrett/Tux), CC0) and flattened. The word psboot of uboot-shim's BGRT
-(`crates/psboot-logo/bgrt.svg`) is in Terminus Font Bold (OFL-1.1), psboot-ui's 10x18, its pixels as squares, "ps"
+(`crates/lib/psboot-logo/bgrt.svg`) is in Terminus Font Bold (OFL-1.1), psboot-ui's 10x18, its pixels as squares, "ps"
 in the logo's amber. The Apple and Windows logos on macOS' and
-Windows' icons (`crates/psboot-ui/icons`) are [Simple Icons](https://simpleicons.org)' paths (CC0; Windows' from
+Windows' icons (`crates/loader/psboot-ui/icons`) are [Simple Icons](https://simpleicons.org)' paths (CC0; Windows' from
 12.0.0, the last that has it); they are Apple's and Microsoft's trademarks, there only to name what an entry starts.

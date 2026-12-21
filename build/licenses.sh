@@ -47,10 +47,10 @@ crates() {
     row libunwind "" "Apache-2.0 WITH LLVM-exception" \
         "https://github.com/llvm/llvm-project: rustc $rust's musl targets, or its release $(ver libunwind)"
     row "Rust's core, alloc and std" "$rust" "MIT OR Apache-2.0" "https://github.com/rust-lang/rust/tree/$rust"
-    row Inter "" OFL-1.1 "crates/psboot-ui/fonts, a Latin subset (the text below)"
-    row "Terminus Font" "" OFL-1.1 "crates/psboot-ui/fonts/terminus, ter-u18b's glyphs (the text below)"
-    row Tux "" CC0-1.0 "https://github.com/garrett/Tux, flattened (crates/psboot-logo)"
-    row "Simple Icons" "" CC0-1.0 "https://simpleicons.org, the Apple and Windows logos' paths (crates/psboot-ui/icons)"
+    row Inter "" OFL-1.1 "crates/loader/psboot-ui/fonts, a Latin subset (the text below)"
+    row "Terminus Font" "" OFL-1.1 "crates/loader/psboot-ui/fonts/terminus, ter-u18b's glyphs (the text below)"
+    row Tux "" CC0-1.0 "https://github.com/garrett/Tux, flattened (crates/lib/psboot-logo)"
+    row "Simple Icons" "" CC0-1.0 "https://simpleicons.org, the Apple and Windows logos' paths (crates/loader/psboot-ui/icons)"
     [ -z "${PSBOOT_LICENSES:-}" ] || cat "$PSBOOT_LICENSES"
     {
         crates -p psboot -p psboot-live -p psbootctl -p psboot-build --all-features \
@@ -62,7 +62,7 @@ crates() {
     } | LC_ALL=C sort -u | while read -r name v licence; do
         row "$name" "${v#v}" "$licence" "https://crates.io/crates/$name/${v#v}"
     done
-    for f in LICENSE crates/psboot-ui/fonts/OFL.txt crates/psboot-ui/fonts/terminus/OFL.txt; do
+    for f in LICENSE crates/loader/psboot-ui/fonts/OFL.txt crates/loader/psboot-ui/fonts/terminus/OFL.txt; do
         printf '\n==> %s <==\n\n' "$f"
         cat "$f"
     done

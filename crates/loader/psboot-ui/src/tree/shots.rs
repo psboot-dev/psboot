@@ -1011,7 +1011,7 @@ fn advanced() -> Vec<Item> {
 #[test]
 fn the_shipped_themes_in_every_scene() {
     use crate::menu::{Bar, BarAt};
-    let themes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+    let themes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../themes");
     let (_, w) = super::native::load(&themes, Some(Path::new("classic/theme.ui")), &[]);
     assert!(w.is_empty(), "classic: {w:?}");
     let pad = crate::pad::parse(

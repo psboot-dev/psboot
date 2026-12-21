@@ -14,8 +14,8 @@ uboot = []
 
 [dependencies]
 uefi-raw = "0.13"
-psboot-chain = { path = "../crates/psboot-chain" }
-psboot-wim = { path = "../crates/psboot-wim", optional = true }
+psboot-chain = { path = "../crates/lib/psboot-chain" }
+psboot-wim = { path = "../crates/lib/psboot-wim", optional = true }
 
 [profile.release]
 opt-level = "s"

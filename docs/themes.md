@@ -2,7 +2,7 @@
 
 A theme is a directory `themes/<name>/` in its directory, with a `theme.toml` (psboot's own format) or with a `theme`
 file (a BURG theme, below). psboot draws its boot menu from a tree of nodes, the built-in
-[`theme.ui`](../crates/psboot-ui/themes/default/theme.ui). A `theme.toml` alone changes the tree's variables;
+[`theme.ui`](../crates/loader/psboot-ui/themes/default/theme.ui). A `theme.toml` alone changes the tree's variables;
 [`themes/light/`](../themes/light/) is one. A `theme.ui` beside it adds to the tree or replaces parts of it;
 [`themes/classic/`](../themes/classic/), psboot's first look, replaces all of it, and a copy of it is where a look of
 your own starts. A tree without a `screen`, a `__menu__` in it or a `template_menuitem` is logged and left out: the

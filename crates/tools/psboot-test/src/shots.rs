@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 /// The classic theme's selection colour, which the highlighted tile is drawn in.
 fn selection() -> [u8; 3] {
-    let theme = include_str!("../../../themes/classic/theme.toml");
+    let theme = include_str!("../../../../themes/classic/theme.toml");
     let hex = theme.lines().find_map(|l| l.strip_prefix("selection = \"#")?.strip_suffix('"'));
     let n = hex.and_then(|h| u32::from_str_radix(h, 16).ok()).expect("themes/classic: selection = \"#rrggbb\"");
     [(n >> 16) as u8, (n >> 8) as u8, n as u8]

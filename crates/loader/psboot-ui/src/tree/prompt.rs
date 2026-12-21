@@ -525,7 +525,7 @@ pub(crate) mod tests {
 
     /// A theme shipped in the repository's themes/, or none: the built-in tree.
     pub(crate) fn shipped(name: Option<&str>) -> Theme {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../themes");
         match name {
             Some(n) => {
                 Theme::from_dir(&std::fs::read_to_string(root.join(n).join("theme.toml")).unwrap(), &root.join(n))
