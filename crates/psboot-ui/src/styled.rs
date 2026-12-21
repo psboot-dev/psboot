@@ -1,6 +1,7 @@
-//! psboot's own screens that a native theme styles but does not lay out: the command line, text read in pages and
-//! the entry editor. Each is a sheet on the theme's background in the colours, fonts and paint of the tree that
-//! draws the boot menu (its `vars`, its `template_hint`), with rows where psboot's own look has them.
+//! psboot's own screens that a theme styles but does not lay out: the command line, text read in pages and the entry
+//! editor. In a native theme each is a sheet on the theme's background in the colours, fonts and paint of the tree
+//! that draws the boot menu (its `vars`, its `template_hint`); in a BURG theme, and in a theme with no tree, they are
+//! on the background alone in psboot's own look ([`Style::plain`]).
 use crate::bind::{self, Shown};
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
@@ -25,10 +26,18 @@ const BOTTOM: f32 = 92.0;
 const TITLE_AT: f32 = 80.0;
 const HEAD_AT: f32 = 120.0;
 const RULE_AT: f32 = 146.0;
+/// psboot's own look: the size of the line under the title, of a hint's button and its words; a field's text, of
+/// its height.
+const PLAIN_HEAD: f32 = 26.0;
+const PLAIN_GLYPH: f32 = 30.0;
+const PLAIN_HINT: f32 = 22.0;
+const FIELD_TEXT: f32 = 34.0 / 72.0;
 
 /// The style of these screens, read once for a theme's tree.
 #[derive(Debug)]
 pub(crate) struct Style {
+    /// The sheet, its rule and its scroll marks are drawn; else the screens are on the background alone.
+    sheet: bool,
     text: Rgba,
     dim: Rgba,
     fill: Fill,
@@ -83,6 +92,43 @@ impl Style {
         Some(s)
     }
 
+    /// The style of `t`'s screens: its tree's sheet, else psboot's own look.
+    pub(crate) fn own(t: &Theme) -> Arc<Style> {
+        Style::of(t).unwrap_or_else(|| Arc::new(Style::plain(t)))
+    }
+
+    /// psboot's own look in the flat colours of `t`: no sheet, its own fonts and hints.
+    pub(crate) fn plain(t: &Theme) -> Style {
+        let (text, dim) = (rgba(t.text, 255), rgba(t.dim, 255));
+        let of = |c: u32, a: f32| rgba(c, (a.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let none = rgba(0, 0);
+        let edge = of(t.selection, t.selection_alpha * 2.5);
+        Style {
+            sheet: false,
+            text,
+            dim,
+            fill: Fill::Color(none),
+            stroke: none,
+            stroke_width: 0.0,
+            shadow: None,
+            radius: 0.0,
+            padding: 0.0,
+            title: NativeFont { bold: true, px: metrics::TITLE },
+            head: NativeFont { bold: true, px: PLAIN_HEAD },
+            body: NativeFont { bold: false, px: metrics::TEXT },
+            line: metrics::ROW,
+            field_font: NativeFont { bold: true, px: FIELD_TEXT * metrics::FIELD },
+            field: of(t.selection, t.selection_alpha),
+            field_stroke: edge,
+            focus: edge,
+            caret: of(t.text, 0.8),
+            rule: none,
+            track: none,
+            mark: none,
+            hint: Hint::plain(text, dim),
+        }
+    }
+
     fn read(root: &Node, t: &Theme) -> Style {
         let vars = root.child("vars").map_or(&[][..], |v| &v.props[..]);
         let var = |k: &str| vars.iter().rev().find(|p| p.0 == k).map(|p| p.1.as_str());
@@ -94,6 +140,7 @@ impl Style {
         let soft = |a: f32| Rgba { a: (f32::from(text.a) * a) as u8, ..text };
         let accent = color("accent", rgba(t.selection, 255));
         Style {
+            sheet: true,
             text,
             dim,
             fill: var("sheet_fill").and_then(paint::fill).unwrap_or(Fill::Color(soft(0.05))),
@@ -120,6 +167,15 @@ impl Style {
 }
 
 impl Hint {
+    /// psboot's own hints: as large as its look's, from the bottom where its look has them.
+    fn plain(text: Rgba, dim: Rgba) -> Hint {
+        let glyph = PLAIN_GLYPH;
+        let font = |bold| NativeFont { bold, px: PLAIN_HINT };
+        // The glyphs' middle on the text's middle, the text's baseline on the foot.
+        let bottom = metrics::FOOT + PLAIN_HINT * 0.36 - glyph / 2.0;
+        Hint { glyph, tint: dim, key: (font(true), text), what: (font(false), dim), gap: 10.0, space: 40.0, bottom }
+    }
+
     fn read(root: &Node, text: Rgba, dim: Rgba) -> Hint {
         let hint = root.child("template_hint");
         let part = |id: &str| hint.and_then(|h| h.at(&h.find_id(id)?));
@@ -199,6 +255,9 @@ impl Sheet {
 
     /// The rule under the title and the line under it, across the sheet inside its padding.
     fn rule(&self, c: &mut Canvas, st: &Style) {
+        if !st.sheet {
+            return;
+        }
         let pad = (self.x - self.at[0]).max(0.0);
         let line = self.s.max(1.0).round();
         bar(c, [self.at[0] + pad, (RULE_AT * self.s).round(), self.at[2] - 2.0 * pad, line], 0.0, st.rule);
@@ -213,6 +272,9 @@ fn backdrop(c: &mut Canvas, cache: &mut Cache, t: &Theme, st: &Arc<Style>, sheet
         cache.background(c, t);
     }
     let Some(bg) = cache.bg.clone() else { return };
+    if !st.sheet {
+        return c.px.copy_from_slice(&bg.px);
+    }
     let at = sheet.at.map(f32::to_bits);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(k) = last.as_ref().filter(|k| Arc::ptr_eq(&k.0, &bg) && Arc::ptr_eq(&k.1, st) && k.2 == at) {
@@ -280,7 +342,7 @@ pub(crate) fn rows(c: &Canvas, f: &mut Fonts, st: &Arc<Style>, text: &str) -> Ve
 
 /// Where in `total` rows the `per` shown from `first` are: a thin bar beside them, when there are more.
 fn mark(c: &mut Canvas, st: &Style, x: f32, y0: f32, y1: f32, first: usize, per: usize, total: usize) {
-    if total <= per || y1 <= y0 {
+    if total <= per || y1 <= y0 || !st.sheet {
         return;
     }
     let s = c.scale();

@@ -1,6 +1,6 @@
-//! Which renderer draws psboot's own read page, command line and entry editor: the theme's sheet
-//! ([`crate::styled`]) where the theme's tree has one, else psboot's own look ([`crate::look`]), which a BURG theme
-//! gets.
+//! Which renderer draws psboot's command line and entry editor: the theme's sheet ([`crate::styled`]) where the
+//! theme's tree has one, else psboot's own look ([`crate::look`]), which a BURG theme gets. The read page is the
+//! sheet's in every theme.
 use crate::bind::Shown;
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
@@ -9,7 +9,7 @@ use crate::osk::Osk;
 use crate::styled::{self, Style};
 use crate::theme::Theme;
 
-/// [`look::page`] or [`styled::page`].
+/// [`styled::page`] in the theme's style.
 pub(crate) fn page(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -21,10 +21,7 @@ pub(crate) fn page(
     first: usize,
     keys: &[Shown],
 ) -> (usize, usize) {
-    match Style::of(t) {
-        Some(st) => styled::page(c, f, cache, t, &st, title, head, text, first, keys),
-        None => look::page(c, f, cache, t, title, head, text, first, keys),
-    }
+    styled::page(c, f, cache, t, &Style::own(t), title, head, text, first, keys)
 }
 
 /// [`look::console`] or [`styled::console`].

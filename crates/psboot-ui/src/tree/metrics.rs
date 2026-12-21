@@ -129,7 +129,7 @@ pub(crate) const PILL_PAD: f32 = 0.6;
 pub(crate) const TITLE: f32 = 34.0;
 pub(crate) const TEXT: f32 = 24.0;
 pub(crate) const ROW: f32 = 34.0;
-const FOOT: f32 = 48.0;
+pub(crate) const FOOT: f32 = 48.0;
 /// How wide text to read is at most.
 pub(crate) const READING_WIDTH: f32 = 1600.0;
 /// The read page's text's top, and the room between text and the hints.
