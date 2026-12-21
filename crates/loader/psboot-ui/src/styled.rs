@@ -396,8 +396,9 @@ fn mark(c: &mut Canvas, st: &Style, x: f32, y0: f32, y1: f32, first: usize, per:
     bar(c, [x - w / 2.0, top, w, h], w / 2.0, st.mark);
 }
 
-/// A field with a line being typed: `text` after `label`, a caret at char `at`, at its end the prompt's mark for Caps
-/// Lock while it is on; edged in the accent when it is one of several lines (`focus`).
+/// A field with a line being typed: `text` after `label`, a caret at char `at`, at its end a mark while Caps Lock is
+/// on (the prompt's on the sheet, psboot's own in its look); edged in the accent when it is one of several lines
+/// (`focus`).
 fn field(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -420,14 +421,17 @@ fn field(
     let all = Px { x0: 0, y0: 0, x1: c.w as i64, y1: c.h as i64 };
     let edge = if focus { st.focus } else { st.field_stroke };
     paint::rounded(c, all, b, h / 2.0, Some((1.5 * s).max(1.0)), edge);
-    let mut room = w - 60.0 * u;
-    let tree = t.menu_tree().filter(|_| cache.caps);
+    let (mut room, right) = (w - 60.0 * u, x + w - 18.0 * u);
+    // The prompt's mark is placed for its dialog's field, which is as high as the sheet's, not psboot's own.
+    let tree = t.menu_tree().filter(|_| cache.caps && st.sheet);
     if let Some(left) = tree.and_then(|tb| prompt::caps(c, f, cache, t, tb, b, s)) {
         room = left - x - 48.0 * u;
+    } else if cache.caps && !st.sheet {
+        room -= widgets::caps_lock(c, f, t, right, mid, u) + 6.0 * u;
     } else if cache.caps {
         let (cf, ph) = (NativeFont { bold: true, px: 18.0 }, 36.0 * u);
         let pw = width(f, cf, s, CAPS) + ph;
-        let px = x + w - 18.0 * u - pw;
+        let px = right - pw;
         paint::rounded(c, all, [px, mid - ph / 2.0, pw, ph], ph / 2.0, Some((1.5 * s).max(1.0)), st.dim);
         put(c, f, cf, s, px + ph / 2.0, mid + 18.0 * s * 0.36, st.dim, CAPS);
         room -= pw + 6.0 * u;
@@ -933,6 +937,42 @@ pub(crate) mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// psboot's own typed line says Caps Lock in its own outlined pill, inside the field: its middle on the field's,
+    /// its end 18/72 of the field's height from the field's, in every theme.
+    #[test]
+    fn psboot_s_own_line_has_its_caps_lock_pill_in_the_field() {
+        let burg = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes");
+        for t in [shipped(None), shipped(Some("classic")), Theme::burg(&burg, "plain").unwrap()] {
+            let mut f = Fonts::with(t.fonts.as_ref());
+            for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160)] {
+                let shot = |caps: bool, f: &mut Fonts| {
+                    let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
+                    cache.caps = caps;
+                    let keys = bind::LINE.screen.hints(0);
+                    screens::prompt(&mut c, f, &mut cache, &t, "psboot", "Unlock", Some(("••••", 4)), "", None, &keys);
+                    c
+                };
+                let (off, on) = (shot(false, &mut f), shot(true, &mut f));
+                let s = on.scale();
+                let changed =
+                    (0..on.px.len()).filter(|&i| on.px[i] != off.px[i]).map(|i| ((i % w) as f32, (i / w) as f32));
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, 0.0f32, 0.0f32);
+                for (x, y) in changed {
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1.0), y1.max(y + 1.0));
+                }
+                let bw = (PROMPT_WIDTH * s).min(w as f32 * 0.9);
+                let (fx, fy, fh) = (w as f32 / 2.0 - bw / 2.0, (PROMPT_TOP + FIELD_BELOW) * s, PROMPT_FIELD * s);
+                let at = format!("{w}x{h}: {x0} {y0} {x1} {y1} in {fx} {fy} {bw} {fh}");
+                assert!(x0 > fx + bw / 2.0 && y0 > fy && y1 < fy + fh, "{at}");
+                assert!(((y0 + y1) / 2.0 - (fy + fh / 2.0)).abs() <= 1.0, "{at}");
+                assert!((fx + bw - x1 - 18.0 * fh / 72.0).abs() <= 2.0, "{at}");
+                // An outline: the pill's middle is the field's own.
+                let inside = on.px[((y0 + y1) / 2.0) as usize * w + (x0 + 3.0 * s) as usize];
+                assert_eq!(inside, off.px[((y0 + y1) / 2.0) as usize * w + (x0 + 3.0 * s) as usize], "{at}");
+            }
+        }
     }
 
     /// The focus moved from key to key on the console's keyboard at 3840x2160, in the built-in tree.
