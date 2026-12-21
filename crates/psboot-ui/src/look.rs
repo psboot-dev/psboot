@@ -6,9 +6,9 @@ use crate::frame::{BarPlace, Cache, Layout};
 use crate::gfx::{Area, Canvas, Fonts, Rect};
 use crate::menu::BarAt;
 use crate::osk::{self, Osk};
-use crate::render::common::{CAPS, window};
+use crate::render::common::CAPS;
 use crate::theme::Theme;
-use crate::tree::metrics::{ABOVE_FOOT, PILL_FONT, PILL_PAD, TEXT, TITLE, foot, shape};
+use crate::tree::metrics::{PILL_FONT, PILL_PAD, TEXT, shape};
 
 /// The letter of an entry without an icon, and the colour it is on: its OS's.
 pub(crate) fn letter_of(it: &Item) -> (char, u32) {
@@ -244,39 +244,6 @@ pub(crate) fn centred(
     rows.len()
 }
 
-/// A field with the line being typed in it, `text` in bold after `label`, a caret at char `at`; `caps`: Caps Lock
-/// is on, which it says at its end.
-fn field(
-    c: &mut Canvas,
-    f: &mut Fonts,
-    t: &Theme,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    label: &str,
-    text: &str,
-    at: usize,
-    caps: bool,
-) {
-    let s = c.scale();
-    // In parts of its height, 72 at 1080 lines when it is the one thing asked.
-    let (u, mid) = (h / 72.0, y + h / 2.0);
-    let (size, base) = (34.0 * u, mid + 12.0 * u);
-    c.rounded(x, y, w, h, h / 2.0, t.selection, t.selection_alpha);
-    c.outline(x, y, w, h, h / 2.0, 2.0 * s, t.selection, (t.selection_alpha * 2.5).min(1.0));
-    let mut room = w - 60.0 * u;
-    if caps {
-        room -= caps_lock(c, f, t, x + w - 18.0 * u, mid, u) + 6.0 * u;
-    }
-    let lw = f.text(c, false, size, x + 32.0 * u, base, t.dim, label);
-    let x = x + 32.0 * u + lw;
-    let (shown, at) = window(f, true, size, text, at, room - lw);
-    f.text(c, true, size, x, base, t.text, &shown);
-    let before: String = shown.chars().take(at).collect();
-    c.rounded(x + f.width(true, size, &before), mid - 22.0 * u, 3.0 * s, 44.0 * u, 0.0, t.text, 0.8);
-}
-
 /// "Caps Lock" in a pill that ends at `right`, its middle at `mid`, sized by `u`; how wide it is.
 pub(crate) fn caps_lock(c: &mut Canvas, f: &mut Fonts, t: &Theme, right: f32, mid: f32, u: f32) -> f32 {
     let s = c.scale();
@@ -286,49 +253,6 @@ pub(crate) fn caps_lock(c: &mut Canvas, f: &mut Fonts, t: &Theme, right: f32, mi
     c.outline(px, mid - ph / 2.0, pw, ph, ph / 2.0, (1.5 * s).max(1.5), t.dim, 0.9);
     f.text(c, true, fs, px + ph / 2.0, mid + fs * 0.36, t.dim, CAPS);
     pw
-}
-
-/// What is being typed (a passphrase as dots) and the keyboard on the screen with `osk`; with `typed` None, a
-/// message. Returns the keyboard's keys' boxes.
-pub fn prompt(
-    c: &mut Canvas,
-    f: &mut Fonts,
-    cache: &mut Cache,
-    t: &Theme,
-    title: &str,
-    label: &str,
-    typed: Option<(&str, usize)>,
-    note: &str,
-    osk: Option<&Osk>,
-    keys: &[Shown],
-) -> Vec<Rect> {
-    let s = c.scale();
-    let (w, mid) = (c.w as f32, c.w as f32 / 2.0);
-    let bw = (900.0 * s).min(w * 0.9);
-    // Room for the keyboard under it.
-    let top = if osk.is_some() { 200.0 } else { 330.0 } * s;
-    cache.background(c, t);
-    centre(c, f, true, TITLE * s, mid, top, t.text, title, bw);
-    // What is under a row that wraps is as much lower.
-    let (step, foot) = (36.0 * s, foot(c));
-    let more = |rows: usize| step * rows.saturating_sub(1) as f32;
-    let top = top + more(centred(c, f, false, 28.0 * s, mid, top + 70.0 * s, step, t.text, label, bw, 3));
-    hints(c, f, cache, t, mid, foot, s, keys);
-    let Some((typed, at)) = typed else {
-        let y = top + 130.0 * s;
-        let room = ((foot - ABOVE_FOOT * s - y) / step) as usize + 1;
-        centred(c, f, false, TEXT * s, mid, y, step, t.dim, note, bw, room);
-        return vec![];
-    };
-    let (y, h) = (top + 110.0 * s, 72.0 * s);
-    field(c, f, t, mid - bw / 2.0, y, bw, h, "", typed, at, cache.caps);
-    // No more rows than leave the keyboard on the screen.
-    let unit = (bw / osk::WIDTH).min(80.0 * s);
-    let under = if osk.is_some() { osk::HEIGHT as f32 * unit + 52.0 * s } else { 0.0 };
-    let room = ((foot - ABOVE_FOOT * s - under - (y + h + 68.0 * s)) / step) as usize + 1;
-    let y = y + more(centred(c, f, false, TEXT * s, mid, y + h + 68.0 * s, step, t.dim, note, bw, room.clamp(1, 3)));
-    let Some(osk) = osk else { return vec![] };
-    keyboard(c, f, cache, t, osk, y + h + 120.0 * s, unit)
 }
 
 /// The keyboard on the screen, its top at `y0`, a key `unit` wide. Returns its keys' boxes.
@@ -372,6 +296,7 @@ pub(crate) fn keyboard(
 pub(crate) mod tests {
     use super::*;
     use crate::input::Key;
+    use crate::tree::metrics::foot;
     use psboot_core::icon::Look;
     use std::io::Write;
 
@@ -595,7 +520,7 @@ pub(crate) mod tests {
     fn prompt_pictures() {
         let (mut c, mut f, mut cache, t) = (Canvas::new(1920, 1080), Fonts::new(), Cache::default(), theme());
         let why = "Nothing checks what comes from tftp://192.168.7.1:\nanyone on this network can have put it there.";
-        prompt(
+        crate::out::screens::prompt(
             &mut c,
             &mut f,
             &mut cache,
@@ -620,19 +545,51 @@ pub(crate) mod tests {
         let label = "Could not write the boot files to the EFI system partition of Samsung SSD 990 PRO 2TB";
         let note = "The drive is full, or it stopped answering. ".repeat(6);
         let before = c.px.clone();
-        prompt(&mut c, &mut f, &mut cache, &t, "fedora-bootc", label, None, &note, None, &bind::TELL.hints(0));
+        crate::out::screens::prompt(
+            &mut c,
+            &mut f,
+            &mut cache,
+            &t,
+            "fedora-bootc",
+            label,
+            None,
+            &note,
+            None,
+            &bind::TELL.hints(0),
+        );
         keep(&c, ".tell");
         assert!(c.px != before);
         let (osk, keys) = (Osk::default(), bind::LINE.screen.hints(0));
-        let boxes =
-            prompt(&mut c, &mut f, &mut cache, &t, "fedora-bootc", label, Some(("", 0)), &note, Some(&osk), &keys);
+        let boxes = crate::out::screens::prompt(
+            &mut c,
+            &mut f,
+            &mut cache,
+            &t,
+            "fedora-bootc",
+            label,
+            Some(("", 0)),
+            &note,
+            Some(&osk),
+            &keys,
+        );
         keep(&c, ".ask");
         let low = boxes.iter().map(|b| b.y + b.h).fold(0.0, f32::max);
         assert!(boxes.len() == osk.caps().len() && low < foot(&c) - 30.0, "{low}");
         // Caps Lock says so in the field, and nowhere else.
         let before = c.px.clone();
         cache.caps = true;
-        prompt(&mut c, &mut f, &mut cache, &t, "fedora-bootc", label, Some(("", 0)), &note, Some(&osk), &keys);
+        crate::out::screens::prompt(
+            &mut c,
+            &mut f,
+            &mut cache,
+            &t,
+            "fedora-bootc",
+            label,
+            Some(("", 0)),
+            &note,
+            Some(&osk),
+            &keys,
+        );
         keep(&c, ".caps");
         let changed: Vec<usize> = (0..before.len()).filter(|&i| c.px[i] != before[i]).collect();
         assert!(!changed.is_empty() && changed.iter().all(|i| i / c.w < boxes[0].y as usize && i % c.w > c.w / 2));

@@ -838,7 +838,7 @@ pub(crate) mod tests {
                         Some(&osk),
                         &hints,
                     )),
-                    true => drop(crate::look::prompt(
+                    true => drop(crate::out::screens::prompt(
                         &mut c,
                         &mut f,
                         &mut cache,

@@ -387,7 +387,7 @@ impl Out {
                 let own = t.own.as_ref().and_then(|b| dialog(c, f, cache, t, b, title, label, note, shown, osk, keys));
                 p.keys = match own {
                     Some(k) => k,
-                    None => look::prompt(c, f, cache, t, title, label, typed, note, osk, keys),
+                    None => screens::prompt(c, f, cache, t, title, label, typed, note, osk, keys),
                 };
                 self.fresh(cur);
             }
