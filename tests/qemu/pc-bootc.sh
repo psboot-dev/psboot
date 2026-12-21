@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2015 # A && B || C: the run fails when either check does
 # A PC, a board and the network by psboot-build's files, a bootc image from a registry and from a drive; bootc's
 # composefs disk.
 if group pc && have "pc, psbootctl, bios-pc, board, board-locked, net, net-menu, pxe, https, bootc, bootc-own, live, live-split" PSBOOT_OUT; then
@@ -166,7 +167,7 @@ if have uboot-bootc UBOOT_SHIM; then
     cp --sparse=always "$BOOTC_DISK" "$W/bootc.img"
     BOOTC_DISK="$W/bootc.img" SNAPSHOT=off INITRD="$W/psboot-uefi.img" bootc uboot-bootc psboot-test.poweroff
     grep -aE "efi: EFI v.* by Das U-Boot" "$OUT/uboot-bootc.log" || { echo "uboot-bootc: no UEFI from U-Boot"; exit 1; }
-    esp_field() { sfdisk -d "$W/bootc.img" | awk -F'[ ,=]+' -v t=$ESP_TYPE -v k="$1" \
+    esp_field() { sfdisk -d "$W/bootc.img" | awk -F'[ ,=]+' -v t="$ESP_TYPE" -v k="$1" \
         '$0 ~ t {for (i = 1; i < NF; i++) if ($i == k) print $(i + 1)}'; }
     esp=$(esp_field start)
     mdir -i "$W/bootc.img@@$((esp * 512))" ::/psboot/ubootefi.var ||

@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2015 # A && B || C: the run fails when either check does
 # The menu's runs, Wi-Fi and UEFI.
 
 # arm64 (emulated, slow) runs only what differs by architecture: uki, dt, and the pc and board runs.
@@ -67,6 +68,7 @@ if [ "$ARCH" != aarch64 ] && group menu; then
     # psboot-build for another's initramfs (a stage-1): no kernel, a tree without modules, a set's own /init in
     # place of psboot's, its program 0755 however it was given, and only the plugin that is asked for.
     mkdir -p "$W/sets/own/files" "$W/no-modules"
+    # shellcheck disable=SC2016 # expanded by the init it writes
     printf '%s\n' '#!/bin/busybox sh' '/bin/busybox --install -s /bin' 'mount -t proc proc /proc' 'mount -t sysfs sys /sys' \
         'mount -t devtmpfs dev /dev' 'echo "PSBOOT-QEMU-INIT own $(stat -c %a /usr/sbin/psboot-test-tool)"' \
         'exec /bin/psboot' > "$W/sets/own/files/init"
@@ -79,6 +81,7 @@ if [ "$ARCH" != aarch64 ] && group menu; then
         SETS="$W/sets" WITH=own PLUGINS=keymap INITRD_ONLY=1 NAME=only BUSYBOX="$BUSYBOX" PSBOOT_TEST_TOOL="$W/tool" \
             b "$PSBOOT" "$W/no-modules" "$W/only" > /dev/null
     )
+    # shellcheck disable=SC2012 # the directory's names, compared as one line
     [ "$(ls "$W/only" | tr '\n' ' ')" = "only.initrd psboot-$ARCH-keymap.psb " ] &&
         [ "$(zstd -dc "$W/only/only.initrd" | cpio -tv --quiet | grep -cE "^-rwxr-xr-x .* (init|usr/sbin/psboot-test-tool)\$")" = 2 ] ||
         { echo "initrd-only: not an initramfs with the set's init and program, and the keymap plugin"; ls -l "$W/only"; exit 1; }

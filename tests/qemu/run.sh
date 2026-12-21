@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # run: one boot in QEMU and what its log must show, and the checks runs share.
 # A run is set up by variables set before the call (FW=uefi run ...):
 #   FW=uefi|bios            from a disk the firmware starts (SB=1|shim|setup: Secure Boot, disks.sh)
@@ -58,7 +59,7 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
         if [ "$FW" = uefi ]; then
             uefi_disk "$cmdline"
             # Secure Boot's firmware keeps its variables in SMM.
-            [ -z "${SB:-}" ] || boot+=(-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on)
+            [ -z "${SB:-}" ] || boot+=(-machine "q35,smm=on" -global "driver=cfi.pflash01,property=secure,value=on")
             local code="$OVMF"
             [ -z "${SB:-}" ] || code="$OVMF_SB"
             boot+=(-drive "if=pflash,format=raw,unit=0,readonly=on,file=$code" -drive "if=pflash,format=raw,unit=1,file=$W/vars.fd")
@@ -75,7 +76,7 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
     if [ -n "${TPM:-}" ]; then
         rm -rf "$W/tpm" && mkdir "$W/tpm"
         swtpm socket --tpm2 --tpmstate "dir=$W/tpm" --ctrl "type=unixio,path=$W/tpm/sock" --terminate --daemon
-        disks+=(-chardev "socket,id=tpm,path=$W/tpm/sock" -tpmdev emulator,id=tpm,chardev=tpm -device tpm-tis,tpmdev=tpm)
+        disks+=(-chardev "socket,id=tpm,path=$W/tpm/sock" -tpmdev "emulator,id=tpm,chardev=tpm" -device "tpm-tis,tpmdev=tpm")
     fi
     "${QEMU[@]}" -m 2048 -smp 2 "${reboot[@]}" -display none "${gpu[@]}" -device virtio-tablet-pci "${disks[@]}" "${boot[@]}" \
         ${SMBIOS:+-smbios "$SMBIOS"} "${serial[@]}" -qmp "unix:$W/qmp,server,nowait" -pidfile "$W/pid" -daemonize
@@ -87,6 +88,7 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
         IFS='|' read -ra sk <<<"${SERIAL_KEYS:-\x1b[B\r}"
         t serial-keys "$W/console" "${sk[@]}" || { ok=$?; kill "$(cat "$W/pid")"; }
     else
+        # shellcheck disable=SC2086 # no argument when there are no keys
         TYPE="${TYPE:-}" POINT="${POINT:-}" STEPS="${STEPS:-}" t qemu-shots "$W/qmp" "$W/serial" "$OUT/$name" $keys || ok=$?
     fi
     while kill -0 "$(cat "$W/pid" 2>/dev/null)" 2>/dev/null; do
@@ -140,6 +142,7 @@ pcr11() { # <UKI>
 }
 
 signed() { # <name>
+    # shellcheck disable=SC2015 # fails when either check does
     told "$1" -E "psboot: plugin signed\.psb.?$" && told "$1" "psboot: plugin unsigned.psb left out" ||
         { echo "$1: not only the signed plugin"; grep -a "psboot: plugin" "$OUT/$1.log"; exit 1; }
 }

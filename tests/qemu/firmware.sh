@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2015 # A && B || C: the run fails when either check does
 # BIOS, GRUB's entries, U-Boot, the TPM, LUKS and Secure Boot.
 if [ "$ARCH" != aarch64 ] && group misc && have bios SYSLINUX; then
     FW=bios run bios "PSBOOT-QEMU-FINAL.*psboot-test=final" "psboot.root=LABEL=kroot"
@@ -58,12 +59,12 @@ if [ "$ARCH" != aarch64 ] && group misc && have "uboot, wrap, wrap-uki, wrap-mor
     wrap wrap "$W/wrap.rd"
     if [ -n "${STUB:-}" ]; then
         # Two profiles: "@1" before U-Boot's arguments boots the second, as systemd-stub's.
-        ukify build --efi-arch $EFI --profile "ID=second" --output "$W/second.efi" > /dev/null
-        ukify build --efi-arch $EFI --stub "$STUB" --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --profile "ID=first" \
+        ukify build --efi-arch "$EFI" --profile "ID=second" --output "$W/second.efi" > /dev/null
+        ukify build --efi-arch "$EFI" --stub "$STUB" --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --profile "ID=first" \
             --join-profile "$W/second.efi" --output "$W/wrap.efi" > /dev/null
         cat "$W/uefi.cpio" "$W/wrap.efi" > "$W/wrap-uki.rd"
     else
-        ukify build --efi-arch $EFI --linux "$PE" --uname "$KVER" --initrd "$W/psboot-uefi.img" --output "$W/wrap-uki.rd" > /dev/null
+        ukify build --efi-arch "$EFI" --linux "$PE" --uname "$KVER" --initrd "$W/psboot-uefi.img" --output "$W/wrap-uki.rd" > /dev/null
     fi
     PROFILE="${STUB:+@1 }" wrap wrap-uki "$W/wrap-uki.rd"
     [ -z "${STUB:-}" ] || told wrap-uki "PSBOOT-QEMU-VAR StubProfile=1" && ! grep -aq "Command line: @1" "$OUT/wrap-uki.log" ||
@@ -72,7 +73,7 @@ if [ "$ARCH" != aarch64 ] && group misc && have "uboot, wrap, wrap-uki, wrap-mor
     if have wrap-more STUB; then
         # An archive, the UKI, then a compressed archive with zeros to a multiple of 4: the shim moves the first
         # behind the rest, and the UKI's kernel unpacks both after its own initrd.
-        ukify build --efi-arch $EFI --stub "$STUB" --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --output "$W/more.efi" > /dev/null
+        ukify build --efi-arch "$EFI" --stub "$STUB" --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --output "$W/more.efi" > /dev/null
         echo "file /psboot-test-more-cpio $W/init 644" | t cpio > "$W/more.cpio"
         printf '%s\n' "${UEFI_FILES[@]}" "file /psboot-test-more-zstd $W/init 644" | t cpio | zstd -q > "$W/more.zst"
         truncate -s $((($(stat -c %s "$W/more.zst") + 3) / 4 * 4)) "$W/more.zst"
@@ -97,7 +98,7 @@ if [ "$ARCH" != aarch64 ] && group uefi && have tpm OVMF STUB; then
 fi
 if [ "$ARCH" = aarch64 ] && group misc && have uboot-board UBOOT_SHIM; then
     # A board that boots a Linux kernel: the shim's U-Boot boots its initrd, psboot's UKI, and the entry keeps UEFI.
-    ukify build --efi-arch $EFI ${STUB:+--stub "$STUB"} --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --output "$W/board.efi" > /dev/null
+    ukify build --efi-arch "$EFI" ${STUB:+--stub "$STUB"} --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --output "$W/board.efi" > /dev/null
     KERNEL="$UBOOT_SHIM" INITRD="$W/board.efi" run uboot-board "PSBOOT-QEMU-FINAL.*psboot-test=final" "psboot.root=LABEL=kroot"
     [ "$(grep -acE "efi: EFI v.* by Das U-Boot" "$OUT/uboot-board.log")" -ge 2 ] ||
         { echo "uboot-board: not booted by psboot under U-Boot's UEFI"; exit 1; }
@@ -110,6 +111,7 @@ fi
 if [ "$ARCH" != aarch64 ] && group misc && have luks CRYPT; then
     # The root in LUKS: the passphrase typed in the menu goes on to the entry's initrd.
     TYPE="$PASS" run luks "PSBOOT-QEMU-FINAL.*psboot-test=crypt" "psboot.root=LABEL=croot"
+    # shellcheck disable=SC2154 # uuid is set by images.sh
     told luks "PSBOOT-QEMU-KEY luks-$uuid.key=$PASS" || { echo "luks: no passphrase in the entry's initrd"; exit 1; }
 fi
 if [ "$ARCH" != aarch64 ] && group uefi && have "sb-own, sb-unsigned, sb-uki, sb-uki-changed, sb-enroll" OVMF_SB OVMF; then
@@ -136,7 +138,7 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "sb-own, sb-unsigned, sb-uki, sb
         signed sb-shim
     fi
     # In setup mode the keys in loader/keys/auto are enrolled (by efitools: OVMF refuses a PK sbvarsign signed).
-    cert-to-efi-sig-list -g $KEY_OWNER "$W/db.crt" "$W/db.esl"
+    cert-to-efi-sig-list -g "$KEY_OWNER" "$W/db.crt" "$W/db.esl"
     mmd -i "$W/esp.img" ::/loader/keys ::/loader/keys/auto
     for v in PK KEK db; do
         sign-efi-sig-list -k "$W/db.key" -c "$W/db.crt" $v "$W/db.esl" "$W/$v.auth" > /dev/null

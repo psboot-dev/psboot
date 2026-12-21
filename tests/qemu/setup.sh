@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034 # the runs, sourced after this, use its variables
 # The machine, the helpers the runs use, and the two initrds: psboot's and the entries'.
 ARCH="${ARCH:-$(uname -m)}"
 first() { for f in "$@"; do [ -e "$f" ] && echo "$f" && return; done; }

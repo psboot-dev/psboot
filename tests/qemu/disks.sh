@@ -1,10 +1,11 @@
+# shellcheck shell=bash
 # The disks and images that runs build for themselves.
 
 # psboot's UKI as the default boot file on an ESP partition, a plugin in its psboot/; SB=1: signed, and two plugins.
 uefi_disk() { # <kernel arguments>
     local sign=() esp="$W/boot.img@@1M"
     [ -z "${SB:-}" ] || [ "$SB" = setup ] || sign=(--secureboot-private-key "$W/db.key" --secureboot-certificate "$W/db.crt")
-    ukify build --efi-arch $EFI ${STUB:+--stub "$STUB"} --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --cmdline "$1" "${sign[@]}" --output "$W/psboot.efi" > /dev/null
+    ukify build --efi-arch "$EFI" ${STUB:+--stub "$STUB"} --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --cmdline "$1" "${sign[@]}" --output "$W/psboot.efi" > /dev/null
     [ -z "${STUB:-}" ] || grep -qa "#### LoaderInfo: psboot-stub [0-9.]* ####" "$W/psboot.efi" ||
         { echo "uefi: no version for bootctl in psboot.efi"; exit 1; }
     fat_disk "$W/boot.img" 160 PSBOOT
@@ -35,13 +36,13 @@ uefi_disk() { # <kernel arguments>
         # Microsoft's keys start the distribution's shim, which starts psboot by the test's key in its MOK list.
         mcopy -i "$esp" "$SHIM" ::/EFI/BOOT/BOOTX64.EFI
         mcopy -i "$esp" "$W/psboot.efi" ::/EFI/BOOT/grubx64.efi
-        virt-fw-vars -i "${OVMF%/*}/OVMF_VARS_4M.ms.fd" -o "$W/vars.fd" --add-mok $KEY_OWNER "$W/db.crt" > /dev/null 2>&1
+        virt-fw-vars -i "${OVMF%/*}/OVMF_VARS_4M.ms.fd" -o "$W/vars.fd" --add-mok "$KEY_OWNER" "$W/db.crt" > /dev/null 2>&1
         return
     fi
     mcopy -i "$esp" "$W/psboot.efi" "::/EFI/BOOT/$BOOTEFI"
     if [ -n "${SB:-}" ] && [ "$SB" != setup ]; then
-        virt-fw-vars -i "$(vars_in)" -o "$W/vars.fd" --set-pk $KEY_OWNER "$W/db.crt" --add-kek $KEY_OWNER "$W/db.crt" \
-            --add-db $KEY_OWNER "$W/db.crt" --sb > /dev/null 2>&1
+        virt-fw-vars -i "$(vars_in)" -o "$W/vars.fd" --set-pk "$KEY_OWNER" "$W/db.crt" --add-kek "$KEY_OWNER" "$W/db.crt" \
+            --add-db "$KEY_OWNER" "$W/db.crt" --sb > /dev/null 2>&1
     else
         vars
     fi
@@ -87,7 +88,7 @@ efi_iso_disk() {
     mcopy -i "$W/eltorito.img" "$W/eltorito.efi" "::/EFI/BOOT/$BOOTEFI"
     cp "$W/eltorito.img" "$W/efiiso/efiboot.img"
     xorriso -as mkisofs -quiet -R -V PSBOOT_EFI -e efiboot.img -no-emul-boot -o "$W/win.iso" "$W/efiiso"
-    fat_disk "$W/isodisk.img" 158 ISOS $MS_DATA_TYPE
+    fat_disk "$W/isodisk.img" 158 ISOS "$MS_DATA_TYPE"
     mmd -i "$esp" ::/isos
     mcopy -i "$esp" "$W/win.iso" ::/isos/win.iso
 }
@@ -104,7 +105,7 @@ setup_iso_disk() {
     head -c 1048576 /dev/urandom > "$W/setupiso/sources/install.wim"
     head -c 3170304 /dev/zero > "$W/setupiso/boot/boot.sdi"
     xorriso -as mkisofs -quiet -R -V PSBOOT_SETUP -o "$W/setup.iso" "$W/setupiso"
-    fat_disk "$W/setupdisk.img" 94 SETUP $MS_DATA_TYPE
+    fat_disk "$W/setupdisk.img" 94 SETUP "$MS_DATA_TYPE"
     mmd -i "$esp" ::/isos
     mcopy -i "$esp" "$W/setup.iso" ::/isos/setup.iso
 }
@@ -260,7 +261,7 @@ bios_pc_disk() { # <kernel arguments>
     fi
     truncate -s 336M "$W/biospc.img"
     printf 'label: gpt\nstart=2048, size=4096, type=%s\nstart=6144, size=131072, type=uefi\nstart=137216, size=409600, type=%s\n' \
-        $BIOS_BOOT_TYPE "$ROOT_TYPE" | sfdisk -q "$W/biospc.img"
+        "$BIOS_BOOT_TYPE" "$ROOT_TYPE" | sfdisk -q "$W/biospc.img"
     dd if="$W/pcesp.img" of="$W/biospc.img" bs=512 seek=6144 conv=notrunc status=none
     dd if="$W/pcroot.img" of="$W/biospc.img" bs=512 seek=137216 conv=notrunc status=none
     b bios "$W/biospc.img" "$UBOOT_SHIM" "$1"

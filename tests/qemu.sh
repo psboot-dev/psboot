@@ -44,11 +44,18 @@ BG=()
 trap 'kill "$(cat "$W/pid" 2>/dev/null)" "${BG[@]}" 2>/dev/null || true; [ -z "${crypt_loop:-}" ] || crypt_close; rm -rf "$W"' EXIT
 mkdir -p "$OUT"
 
+# shellcheck source-path=SCRIPTDIR source=qemu/setup.sh
 . "$HERE/qemu/setup.sh"
+# shellcheck source-path=SCRIPTDIR source=qemu/images.sh
 . "$HERE/qemu/images.sh"
+# shellcheck source-path=SCRIPTDIR source=qemu/disks.sh
 . "$HERE/qemu/disks.sh"
+# shellcheck source-path=SCRIPTDIR source=qemu/run.sh
 . "$HERE/qemu/run.sh"
+# shellcheck source-path=SCRIPTDIR source=qemu/menu-uefi.sh
 . "$HERE/qemu/menu-uefi.sh"
+# shellcheck source-path=SCRIPTDIR source=qemu/firmware.sh
 . "$HERE/qemu/firmware.sh"
+# shellcheck source-path=SCRIPTDIR source=qemu/pc-bootc.sh
 . "$HERE/qemu/pc-bootc.sh"
 finish
