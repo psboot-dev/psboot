@@ -355,7 +355,7 @@ pub(crate) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::look::tests::keep;
+    use crate::render::widgets::tests::keep;
     use std::path::Path;
 
     type Line = (usize, String, &'static str, &'static str);

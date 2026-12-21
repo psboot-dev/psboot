@@ -52,7 +52,7 @@ const KEY_NODES: usize = 64;
 /// `__osk__` does not say.
 const CELL: i32 = 66;
 const SPACE: i32 = 8;
-/// psboot's own keys' height, a share of a cell, as look.rs draws its keyboard.
+/// psboot's own keys' height, a share of a cell, as render/widgets.rs draws its keyboard.
 const KEY_HIGH: f32 = 0.86;
 
 /// What psboot puts in a prompt's dialog.
@@ -520,7 +520,7 @@ pub(crate) fn caps(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::look::tests::keep;
+    use crate::render::widgets::tests::keep;
     use std::path::Path;
 
     /// A theme shipped in the repository's themes/, or none: the built-in tree.

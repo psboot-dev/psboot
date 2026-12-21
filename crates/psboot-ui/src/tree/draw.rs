@@ -810,7 +810,7 @@ impl Draw<'_> {
         }
         let moving = n.run.clock.is_some() || self.sheet.get_state(n, "moving") == Some("yes");
         let (from, to) = if moving {
-            crate::look::moving(n.run.clock.unwrap_or(0.0))
+            crate::render::widgets::moving(n.run.clock.unwrap_or(0.0))
         } else {
             (0.0, n.run.part.unwrap_or(self.done).clamp(0.0, 1.0))
         };

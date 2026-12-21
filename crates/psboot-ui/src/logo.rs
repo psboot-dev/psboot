@@ -686,7 +686,7 @@ mod tests {
         let logo = Logo { w: 200, h: 100, px: vec![0xffffff; 200 * 100], at: Some((0, 0)), psboot: false };
         let mut c = Canvas::new(1920, 1080);
         assert_eq!(put(&mut c, Turn::default(), &logo, 0), (200, 100, 860, 490));
-        crate::look::tests::keep(&c, "bgrt-left-edge");
+        crate::render::widgets::tests::keep(&c, "bgrt-left-edge");
         assert_eq!(c.px.iter().filter(|&&p| p == 0xffffff).count(), 200 * 100);
     }
 
@@ -701,7 +701,7 @@ mod tests {
         let frame = |top: usize, name: &str| {
             let mut c = Canvas::new(3024, 1890);
             let at = put(&mut c, Turn::default(), &logo, top);
-            crate::look::tests::keep(&c, name);
+            crate::render::widgets::tests::keep(&c, name);
             (at, c.px)
         };
         let (hex, decimal) = (frame(rows(Some("0x0000004A")), "top-hex"), frame(rows(Some("74")), "top-decimal"));

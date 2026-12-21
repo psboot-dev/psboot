@@ -895,7 +895,7 @@ fn built_in_frame(themes: &Path, over: &[(String, String)], g: &mut Rng) {
     FONTS.with_borrow_mut(|f| {
         let title = words[g.below(words.len())];
         let (sel, keys) = (g.below(25), g.below(256) as u8);
-        let l = crate::look::frame(&mut c, f, &mut cache, &t, title, &items, sel, left, &notes, bar, keys);
+        let l = crate::out::screens::frame(&mut c, f, &mut cache, &t, title, &items, sel, left, &notes, bar, keys);
         if l.drawn.is_some() {
             FRAMES.with(|k| k.set(k.get() + 1));
         }

@@ -5,9 +5,9 @@
 use crate::bind::{self, Shown};
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
-use crate::look;
 use crate::osk::{self, Osk};
 use crate::render::common::{CAPS, window, wrap};
+use crate::render::widgets;
 use crate::theme::Theme;
 use crate::tree::draw::Px;
 use crate::tree::metrics;
@@ -255,7 +255,7 @@ fn centred(
     max: f32,
     most: usize,
 ) -> usize {
-    let rows = look::words(f, font.bold, font.px * s, text, max, most);
+    let rows = widgets::words(f, font.bold, font.px * s, text, max, most);
     for (i, r) in rows.iter().enumerate() {
         let w = width(f, font, s, r);
         put(c, f, font, s, cx - w / 2.0, y + step * i as f32, color, r);
@@ -346,7 +346,7 @@ fn backdrop(c: &mut Canvas, cache: &mut Cache, t: &Theme, st: &Arc<Style>, sheet
 }
 
 /// The hints along the bottom as the menu's are, centred on `mid`. Where each is, for a click on it, is kept in
-/// `cache` as [`look::hints`] keeps it.
+/// `cache` as [`widgets::hints`] keeps it.
 fn hints(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, st: &Style, mid: f32, hints: &[Shown]) {
     let (s, h) = (c.scale(), &st.hint);
     let y = c.h as f32 - (h.bottom + h.glyph / 2.0) * s;
@@ -361,7 +361,7 @@ fn hints(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, st: &Style, mid: f32,
                 x += h.space * s;
             }
             let from = x;
-            let g = look::button_glyph(c.as_deref_mut(), f, cache, pad, x, y, size, h.tint.rgb);
+            let g = widgets::button_glyph(c.as_deref_mut(), f, cache, pad, x, y, size, h.tint.rgb);
             x += g + if g > 0.0 { gap } else { 0.0 };
             for (text, (font, color)) in [(*key, h.key), (*what, h.what)].into_iter().filter(|p| !p.0.is_empty()) {
                 if let Some(c) = c.as_deref_mut() {
@@ -454,7 +454,7 @@ fn boxes(c: &Canvas, osk: &Osk, y0: f32, unit: f32) -> Vec<Rect> {
 fn keyboard(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, osk: &Osk, y0: f32, unit: f32) -> Vec<Rect> {
     match t.menu_tree().and_then(|b| prompt::keyboard(c, f, cache, t, b, osk, y0, unit)) {
         Some(_) => boxes(c, osk, y0, unit),
-        None => look::keyboard(c, f, cache, t, osk, y0, unit),
+        None => widgets::keyboard(c, f, cache, t, osk, y0, unit),
     }
 }
 
@@ -624,14 +624,14 @@ pub(crate) fn prompt(
     let rows = centred(c, f, st.body, s, mid, y + h + FIELD_NOTE * s, step, st.dim, note, bw, room.clamp(1, NOTE_ROWS));
     let y = y + more(rows);
     let Some(osk) = osk else { return vec![] };
-    look::keyboard(c, f, cache, t, osk, y + h + FIELD_KEYS * s, unit)
+    widgets::keyboard(c, f, cache, t, osk, y + h + FIELD_KEYS * s, unit)
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::look::tests::keep;
     use crate::out::screens;
+    use crate::render::widgets::tests::keep;
     use std::path::Path;
 
     /// The default theme (`None`) or one of the repository's themes/, as psboot loads it.
