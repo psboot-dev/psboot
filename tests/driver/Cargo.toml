@@ -6,7 +6,7 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
-uefi-raw = "0.13"
+uefi-raw = "0.18"
 
 [profile.release]
 opt-level = "s"

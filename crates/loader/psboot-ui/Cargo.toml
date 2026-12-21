@@ -18,6 +18,6 @@ psboot-rt.workspace = true
 libc.workspace = true
 drm = "0.15"
 fontdue = "0.9"
-resvg = { version = "0.50", default-features = false, optional = true }
+resvg = { version = "0.51", default-features = false, optional = true }
 png = "0.18"
 zune-jpeg = { version = "0.5", default-features = false }
