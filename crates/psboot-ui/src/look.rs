@@ -8,10 +8,7 @@ use crate::menu::BarAt;
 use crate::osk::{self, Osk};
 use crate::render::common::{CAPS, window};
 use crate::theme::Theme;
-use crate::tree::metrics::{
-    ABOVE_FOOT, ENTRY_ROOM, ENTRY_STEP, ENTRY_TOP, FIELD, NOTE_OVER_KEYS, PILL_FONT, PILL_PAD, TEXT, TITLE, foot,
-    osk_place, shape,
-};
+use crate::tree::metrics::{ABOVE_FOOT, PILL_FONT, PILL_PAD, TEXT, TITLE, foot, shape};
 
 /// The letter of an entry without an icon, and the colour it is on: its OS's.
 pub(crate) fn letter_of(it: &Item) -> (char, u32) {
@@ -291,50 +288,6 @@ pub(crate) fn caps_lock(c: &mut Canvas, f: &mut Fonts, t: &Theme, right: f32, mi
     pw
 }
 
-/// An entry's `lines`, the one with the caret (line `at.0`, char `at.1`) in a field, `note` under them and the
-/// keyboard on the screen with `osk`. Returns the keyboard's keys' boxes.
-pub fn entry(
-    c: &mut Canvas,
-    f: &mut Fonts,
-    cache: &mut Cache,
-    t: &Theme,
-    title: &str,
-    head: &str,
-    lines: &[String],
-    at: (usize, usize),
-    note: &str,
-    osk: Option<&Osk>,
-    keys: &[Shown],
-) -> Vec<Rect> {
-    let s = c.scale();
-    let mid = c.w as f32 / 2.0;
-    let bw = (1500.0 * s).min(c.w as f32 * 0.9);
-    let x = mid - bw / 2.0;
-    cache.background(c, t);
-    centre(c, f, true, TITLE * s, mid, 80.0 * s, t.text, title, bw);
-    centre(c, f, false, 26.0 * s, mid, 128.0 * s, t.dim, head, bw);
-    let foot = foot(c);
-    hints(c, f, cache, t, mid, foot, s, keys);
-    // From the bottom: the keyboard, the note over it, the lines in what is left.
-    let (unit, keys_top) = osk_place(foot, s, bw, osk.is_some());
-    centre(c, f, false, TEXT * s, mid, keys_top - NOTE_OVER_KEYS * s, t.dim, note, bw);
-    let (h, step, top) = (FIELD * s, ENTRY_STEP * s, ENTRY_TOP * s);
-    let room = (((keys_top - ENTRY_ROOM * s - top) / step) as usize).max(1);
-    let first = at.0.saturating_sub(room - 1).min(lines.len().saturating_sub(room));
-    // As the field has its text.
-    let (u, size) = (h / 72.0, 34.0 * h / 72.0);
-    for (i, l) in lines.iter().enumerate().skip(first).take(room) {
-        let y = top + step * (i - first) as f32;
-        if i == at.0 {
-            field(c, f, t, x, y, bw, h, "", l, at.1, cache.caps);
-        } else {
-            let l = f.fit(false, size, l, bw - 60.0 * u);
-            f.text(c, false, size, x + 32.0 * u, y + h / 2.0 + 12.0 * u, t.dim, &l);
-        }
-    }
-    osk.map(|o| keyboard(c, f, cache, t, o, keys_top, unit)).unwrap_or_default()
-}
-
 /// What is being typed (a passphrase as dots) and the keyboard on the screen with `osk`; with `typed` None, a
 /// message. Returns the keyboard's keys' boxes.
 pub fn prompt(
@@ -528,12 +481,24 @@ pub(crate) mod tests {
         ];
         let (osk, keys) = (Osk::default(), bind::ENTRY.screen.hints(bind::SHELL));
         assert_eq!((keys.len(), bind::ENTRY.screen.hints(0).len()), (6, 5));
-        let none = entry(&mut c, &mut f, &mut cache, &t, "psboot", "Fedora Linux 43", &lines, (1, 6), "", None, &keys);
+        let none = crate::out::screens::entry(
+            &mut c,
+            &mut f,
+            &mut cache,
+            &t,
+            "psboot",
+            "Fedora Linux 43",
+            &lines,
+            (1, 6),
+            "",
+            None,
+            &keys,
+        );
         assert!(none.is_empty());
         // More lines than fit over the keyboard, the caret in the last one.
         lines.extend((0..20).map(|i| format!("line {i}")));
         let note = "For this boot only";
-        let boxes = entry(
+        let boxes = crate::out::screens::entry(
             &mut c,
             &mut f,
             &mut cache,
@@ -547,7 +512,7 @@ pub(crate) mod tests {
             &keys,
         );
         assert_eq!(boxes.len(), osk.caps().len());
-        entry(
+        crate::out::screens::entry(
             &mut c,
             &mut f,
             &mut cache,
