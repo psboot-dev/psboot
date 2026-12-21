@@ -9,8 +9,8 @@ use crate::osk::{self, Osk};
 use crate::render::common::{CAPS, window, wrap};
 use crate::theme::Theme;
 use crate::tree::metrics::{
-    ABOVE_FOOT, CONSOLE_TOP, ENTRY_ROOM, ENTRY_STEP, ENTRY_TOP, FIELD, FIELD_GAP, NOTE_OVER_KEYS, PAGE_TOP, PILL_FONT,
-    PILL_PAD, READING_WIDTH, ROW, TEXT, TITLE, foot, osk_place, shape,
+    ABOVE_FOOT, CONSOLE_TOP, ENTRY_ROOM, ENTRY_STEP, ENTRY_TOP, FIELD, FIELD_GAP, NOTE_OVER_KEYS, PILL_FONT, PILL_PAD,
+    READING_WIDTH, ROW, TEXT, TITLE, foot, osk_place, shape,
 };
 
 /// The letter of an entry without an icon, and the colour it is on: its OS's.
@@ -245,37 +245,6 @@ pub(crate) fn centred(
         f.text(c, bold, size, cx - w / 2.0, y + step * i as f32, color, r);
     }
     rows.len()
-}
-
-/// `text` under `title` and `head`, from row `first` (past the end: its last page). Returns the first row
-/// shown and the rows a page holds.
-pub fn page(
-    c: &mut Canvas,
-    f: &mut Fonts,
-    cache: &mut Cache,
-    t: &Theme,
-    title: &str,
-    head: &str,
-    text: &str,
-    first: usize,
-    keys: &[Shown],
-) -> (usize, usize) {
-    let s = c.scale();
-    let (w, mid) = (c.w as f32, c.w as f32 / 2.0);
-    let bw = (READING_WIDTH * s).min(w * 0.9);
-    cache.background(c, t);
-    centre(c, f, true, TITLE * s, mid, 80.0 * s, t.text, title, bw);
-    centre(c, f, true, 26.0 * s, mid, 130.0 * s, t.dim, head, bw);
-    let foot = foot(c);
-    hints(c, f, cache, t, mid, foot, s, keys);
-    let (size, line, top) = (TEXT * s, ROW * s, PAGE_TOP * s);
-    let rows = wrap(f, false, size, text, bw);
-    let per = (((foot - ABOVE_FOOT * s - top) / line) as usize).max(1);
-    let first = first.min(rows.len().saturating_sub(per));
-    for (i, r) in rows.iter().skip(first).take(per).enumerate() {
-        f.text(c, false, size, mid - bw / 2.0, top + line * i as f32, t.text, r);
-    }
-    (first, per)
 }
 
 /// A field with the line being typed in it, `text` in bold after `label`, a caret at char `at`; `caps`: Caps Lock
@@ -742,7 +711,7 @@ pub(crate) mod tests {
         assert_eq!(at.iter().map(|h| h.0).collect::<Vec<_>>(), [0, 1]);
         assert!(at[0].1.x + at[0].1.w <= at[1].1.x && at[0].1.contains(at[0].1.x + 30.0, foot(&c) - 8.0));
         assert_eq!([0, 1, 2].map(|i| bind::CONFIRM.hint(0, i)), [Some(Key::Boot), Some(Key::Back), None]);
-        page(&mut c, &mut f, &mut cache, &t, "psboot", "Log", "a line", 0, &bind::READ.hints(0));
+        crate::out::screens::page(&mut c, &mut f, &mut cache, &t, "psboot", "Log", "a line", 0, &bind::READ.hints(0));
         assert_eq!(cache.hints.iter().map(|h| h.0).collect::<Vec<_>>(), [0, 2]);
         assert_eq!(bind::READ.hint(0, 2), Some(bind::Read::Done));
         // A question and a note longer than a row, and a note that leaves the keyboard its room.
