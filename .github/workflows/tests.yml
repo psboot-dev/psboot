@@ -53,6 +53,12 @@ jobs:
           done
       - name: The CI scripts psboot's repositories share are the ones .github/shared.sha256 names
         run: sha256sum --strict -c .github/shared.sha256
+      # Each script in the shell its #! or shellcheck directive names; -x follows the files a script sources.
+      - name: shellcheck finds nothing in the scripts
+        run: |
+          command -v shellcheck > /dev/null || sh .github/apt.sh install shellcheck
+          shellcheck --version | sed -n 2p
+          shellcheck -x build/*.sh tests/*.sh tests/qemu/*.sh .github/*.sh
       - name: The crates, as a user
         run: |
           sh .github/apt.sh install e2fsprogs fdisk gdisk dosfstools cryptsetup-bin lvm2 exfatprogs ntfs-3g xorriso squashfs-tools wimtools
