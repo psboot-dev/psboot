@@ -13,5 +13,5 @@ default = ["std"]
 std = ["ruzstd/std"]
 
 [dependencies]
-miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-alloc"] }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 ruzstd = { version = "0.9.1", default-features = false }
