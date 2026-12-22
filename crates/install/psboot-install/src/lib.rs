@@ -6,6 +6,7 @@
 //! root; the modules are the crate's own.
 mod auto;
 mod blkpg;
+mod chosen;
 mod clock;
 mod config;
 mod esp;

@@ -1140,3 +1140,58 @@ fn a_tool_partitions_a_macs_free_space_on_a_loop_device() {
     drop(l);
     let _ = fs::remove_file(&img);
 }
+
+/// The root in one partition of a Mac's disk, /home in another: one name in the table changes, and /home gets its
+/// SELinux label and keeps its files. Refused: a partition that is not Linux's, /home on the root or without a file
+/// system, and a partition in use.
+#[test]
+#[ignore = "needs root and losetup"]
+fn the_partitions_chosen_on_a_loop_device() {
+    use crate::chosen::Chosen;
+    generic();
+    let (img, f, _) = mac("chosen", 256 * MIB);
+    for label in ["old", "data"] {
+        let (was, e, _) = plan(&f, 4096, Some(48 * MIB), label).unwrap();
+        add(&f, 4096, &was, &e).unwrap();
+    }
+    let Some(mut l) = Loop::new(&img, 4096) else { return };
+    let was = gpt::both(&f, 4096).unwrap().1;
+    let uuid = |n: u32| was[n as usize - 1].uuid.as_str();
+    let r = root("fedora");
+    let name = l.dev.trim_start_matches("/dev/").to_string();
+    let chosen = |root: &str, home: Option<&str>| {
+        let mut t = Chosen::new(&name, 256 * MIB, root, home, None);
+        t.find("img", &r).map(|()| t)
+    };
+    let refused = |root: &str, home: Option<&str>| chosen(root, home).err().unwrap();
+    let no = refused(uuid(2), None);
+    assert!(no.contains("partition 2 (Container) is not a Linux partition"), "{no}");
+    assert!(refused(uuid(5), Some(uuid(5))).contains("one partition"));
+    assert!(refused(uuid(5), Some(uuid(6))).contains("has no file system"));
+    assert!(refused(&guid().unwrap(), None).contains("no partition"));
+
+    tool("mkfs.ext4", &["-q", "-F", "-L", "data"], Path::new(&l.part(6)), "");
+    l.mount(6);
+    fs::write(l.dir(6).join("file"), "mine").unwrap();
+    assert!(refused(uuid(5), Some(uuid(6))).contains("is mounted on"));
+    l.umount();
+    let mut t = chosen(uuid(5), Some(uuid(6))).unwrap();
+    t.prepare("img", &r).unwrap();
+    assert_eq!(t.parts(), [l.part(5)]);
+    let home = probe(Path::new(&l.part(6))).unwrap();
+    let karg = format!("systemd.mount-extra=UUID={}:/var/home:ext4:defaults", home.uuid);
+    assert_eq!(t.method_args(), ["--karg".to_string(), karg]);
+    let mut want = was.clone();
+    want[4].name = "psboot:fedora".into();
+    assert_eq!(gpt::both(&File::open(&l.dev).unwrap(), 4096).unwrap().1, want);
+    l.kernel_has_the_table(4096);
+    l.verified();
+    l.mount(6);
+    assert_eq!(fs::read_to_string(l.dir(6).join("file")).unwrap(), "mine");
+    let label = Command::new("getfattr").args(["-n", "security.selinux", "--only-values"]).arg(l.dir(6)).output();
+    if let Ok(o) = label {
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim_end_matches('\0'), "system_u:object_r:home_root_t:s0");
+    }
+    drop(l);
+    let _ = fs::remove_file(&img);
+}

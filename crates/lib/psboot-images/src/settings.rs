@@ -21,11 +21,14 @@ pub const DRIVE_SIZE: &str = "drive_size";
 pub const USB_DATA_GIB: &str = "usb_data_gib";
 /// With `target=free`: the new partition's GiB; none, all of the free space.
 pub const SIZE_GIB: &str = "size_gib";
+/// With `target=part`: the GUIDs of the partitions of `drive=` for the root, and for /home where it has its own.
+pub const ROOT_PART: &str = "root_part";
+pub const HOME_PART: &str = "home_part";
 /// The root's label, its file system ([`Filesystem`]) and bootc's backend ([`Backend`]); empty: the defaults.
 pub const LABEL: &str = "label";
 pub const FILESYSTEM: &str = "filesystem";
 pub const BACKEND: &str = "backend";
-/// With `target=free` and a backend that keeps its boot files on an ESP: that ESP, the partition psboot was started
+/// With `target=free` or `part` and a backend that keeps its boot files on an ESP: that ESP, the partition psboot was started
 /// from (`/dev/nvme0n1p4`), which keeps psboot's files beside the system's and is never formatted ([`SharedEsp`]).
 pub const ESP: &str = "esp";
 /// The installer runtime, `<repository>@sha256:<hex>`: the catalog's for the platform's list.
@@ -115,6 +118,9 @@ pub fn check(key: &str, v: &str) -> Result<(), String> {
         DRIVE if v.contains('/') || v.starts_with('.') => Err(format!("drive {v}: a disk's name, as sda")),
         USB_DATA_GIB if !v.parse::<u32>().is_ok_and(|g| g > 0) => {
             Err(format!("data partition {v}: a whole number of GiB"))
+        }
+        ROOT_PART | HOME_PART if v.len() != 36 || !v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') => {
+            Err(format!("{key} {v}: a partition's GUID"))
         }
         SIZE_GIB => size_gib(&format!("{SIZE_GIB}={v}")).map(drop),
         ESP if !v.starts_with("/dev/") || v.contains("..") || v.contains(char::is_whitespace) => {

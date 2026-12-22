@@ -25,7 +25,8 @@ const LINUX: [&str; 12] = [
 /// Free space shorter than this, without a Linux partition beside it, is not worth showing.
 const LEAST: u64 = 1 << 30;
 
-fn linux(kind: &str) -> bool {
+/// Whether partitions of `kind` are Linux's, which a person may change.
+pub fn linux(kind: &str) -> bool {
     LINUX.iter().any(|k| k.eq_ignore_ascii_case(kind))
 }
 

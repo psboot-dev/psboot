@@ -443,7 +443,7 @@ fn stored_catalog(top: &Path, image: &str) -> Option<Vec<u8>> {
 }
 
 /// psboot_registry's CANCEL once the menu asks, by crate::auto::CANCEL; an earlier ask is forgotten.
-fn watch_cancel() {
+pub(crate) fn watch_cancel() {
     const POLL: std::time::Duration = std::time::Duration::from_millis(200);
     let _ = fs::remove_file(crate::auto::CANCEL);
     std::thread::spawn(|| {

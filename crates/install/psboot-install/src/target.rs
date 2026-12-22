@@ -36,6 +36,10 @@ pub trait Target {
     fn shared_esp(&self) -> Option<String> {
         None
     }
+    /// Arguments for the method's `bootc install`, known from [`Target::find`]: none by default.
+    fn method_args(&self) -> Vec<String> {
+        vec![]
+    }
     /// Partitions the method must not write, known from [`Target::prepare`]: read-only while it runs, and the
     /// install fails when the kernel counted a write to one. None by default.
     fn keep(&self) -> Vec<String> {
@@ -50,7 +54,7 @@ pub fn install(t: &mut dyn Target, image: &str, yes: bool, root: &Root) -> Res {
         None => esp.map(Esp::Format),
     };
     let kept = Kept::new(&t.keep())?;
-    write_root(image, &part, p, root, esp.as_ref(), yes, |d| {
+    write_root(image, (&part, p), root, esp.as_ref(), &t.method_args(), yes, |d| {
         t.boot_files(d, root).and_then(|()| crate::kernel::for_install_with(d, root.stored.kernel.as_ref()))
     })?;
     kept.unwritten()?;

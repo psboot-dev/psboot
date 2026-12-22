@@ -38,6 +38,15 @@ pub fn guid() -> Res<String> {
     Ok(gpt::guid(&g))
 }
 
+/// The GPT name of a root labelled `label` that this installer made.
+pub fn part_name(label: &str) -> Res<String> {
+    let name = format!("{MARK}{label}");
+    match name.encode_utf16().count() {
+        ..=36 => Ok(name),
+        _ => Err(format!("{name}: longer than a GPT name's 36 characters")),
+    }
+}
+
 /// The used entries of the GPT on `f`, the one to add for a root labelled `label` in the room psboot_blk::free
 /// finds, `bytes` of it or all of it, and where that is, in words. Writes nothing.
 pub fn plan(f: &File, sector: u64, bytes: Option<u64>, label: &str) -> Res<(Vec<Entry>, Entry, String)> {
@@ -45,10 +54,7 @@ pub fn plan(f: &File, sector: u64, bytes: Option<u64>, label: &str) -> Res<(Vec<
     let slots = free::Slots::of(&was);
     let room = free::room(sector, (l.first_usable, l.last_usable), l.entries, &was, slots)?;
     let (first_lba, last_lba) = free::sized(&room, sector, bytes)?;
-    let name = format!("{MARK}{label}");
-    if name.encode_utf16().count() > 36 {
-        return Err(format!("{name}: longer than a GPT name's 36 characters"));
-    }
+    let name = part_name(label)?;
     let kind = if gpt::ROOT.is_empty() { gpt::LINUX_DATA } else { gpt::ROOT };
     // Another system on the drive that finds its root by type must not take this one: it boots by root=UUID=.
     let e = Entry { n: room.slot, kind: kind.into(), uuid: guid()?, name, first_lba, last_lba, attrs: gpt::NO_AUTO };
@@ -356,13 +362,36 @@ pub fn devices(dev: &str, esp: &str) -> Res {
 
 /// What the method put on `esp` for the root on `part` deleted ([`esp::clean`]), after a failed install: nothing
 /// where `part` has no root's file system yet.
-fn clean_after(esp: &str, part: &str) -> Res {
+pub fn clean_after(esp: &str, part: &str) -> Res {
     if mounts::of(esp).iter().any(|m| m.starts_with(runtime::DIR)) {
         runtime::unmount(Path::new(runtime::DIR))?;
     }
     match esp::root_uuid(part) {
         Some(uuid) => esp::clean_on(esp, &uuid),
         None => Ok(()),
+    }
+}
+
+/// For a backend that keeps its boot files on an ESP: the number on `disk`, whose GPT has `was`, of `esp`, the one
+/// psboot was started from, when it can take them beside psboot's.
+pub fn shared_with_psboot(root: &Root, esp: Option<&str>, disk: &str, was: &[Entry]) -> Res<Option<u32>> {
+    match (root.backend.uses_esp(), esp) {
+        (false, _) => Ok(None),
+        (true, None) => Err(format!(
+            "{} in free space keeps its boot files on the ESP psboot was started from, and the settings name \
+             none (esp=); not changing {disk}",
+            root.backend.name()
+        )),
+        (true, Some(esp)) => {
+            let s = esp::found(esp, disk, was).map_err(|e| format!("{e}; not changing {disk}"))?;
+            s.refused().map_err(|e| format!("{esp}: {e}; not changing {disk}"))?;
+            log(&format!(
+                "{esp}: {} on its ESP beside psboot's files, which stay as they are; {} MiB free there",
+                root.backend.name(),
+                s.free >> 20
+            ));
+            Ok(esp::number_on(esp, disk))
+        }
     }
 }
 
@@ -417,26 +446,7 @@ impl Target for Free {
         let f = File::open(&disk).map_err(|e| format!("{disk}: {e}"))?;
         let (was, entry, place) = plan(&f, sector, self.size, &root.label)
             .map_err(|e| format!("{disk}: {e}; not changing it{}", repair_hint(&f, sector, &disk)))?;
-        let esp = match (root.backend.uses_esp(), &self.esp) {
-            (false, _) => None,
-            (true, None) => {
-                return Err(format!(
-                    "{} in free space keeps its boot files on the ESP psboot was started from, and the settings name \
-                     none (esp=); not changing {disk}",
-                    root.backend.name()
-                ));
-            }
-            (true, Some(esp)) => {
-                let s = esp::found(esp, &disk, &was).map_err(|e| format!("{e}; not changing {disk}"))?;
-                s.refused().map_err(|e| format!("{esp}: {e}; not changing {disk}"))?;
-                log(&format!(
-                    "{esp}: {} on its ESP beside psboot's files, which stay as they are; {} MiB free there",
-                    root.backend.name(),
-                    s.free >> 20
-                ));
-                esp::number_on(esp, &disk)
-            }
-        };
+        let esp = shared_with_psboot(root, self.esp.as_deref(), &disk, &was)?;
         log(&format!(
             "{disk}: partition {} ({}), {} MiB {place}, once the image and the runtime are found; nothing on any \
              other partition changes",

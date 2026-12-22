@@ -1,13 +1,14 @@
-//! A platform whose only target is `target=free` ([`crate::free`]), for psboot-install: the catalog's list and its
+//! A platform whose targets are `target=free` ([`crate::free`]) and `part` ([`crate::chosen`]), for psboot-install: the catalog's list and its
 //! names from the config a platform's build puts in psboot's initramfs ([`psboot_images::installer::CONF`]). No
 //! boot files, no Wi-Fi handed over, no drives for the method, no progress page. Its program ([`COMMANDS`]) is
 //! psboot-install's, whose command line removes and repairs what an install in free space wrote.
 use crate::Res;
+use crate::chosen::Chosen;
 use crate::free::Free;
 use crate::platform::{Bundle, Drive, Names, Platform};
 use crate::program::{Args, Program, as_root, usage_error};
 use crate::target::Target;
-use psboot_images::installer::{COMMAND, CONF, FREE, KERNEL, LIST, NATIVE, UPDATE, Words};
+use psboot_images::installer::{COMMAND, CONF, FREE, KERNEL, LIST, NATIVE, PART, UPDATE, Words};
 use psboot_images::settings::{self, get};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -74,19 +75,22 @@ impl Platform for Generic {
         NAMES.get().expect("the installer's config is loaded first")
     }
 
-    /// The drive drive= and drive_size= name, with size_gib= of its free space or all of it.
+    /// The drive drive= and drive_size= name: size_gib= of its free space or all of it, or its partitions root_part=
+    /// and home_part=.
     fn target(&self, conf: &str) -> Res<Box<dyn Target>> {
-        match get(conf, settings::TARGET) {
-            Some(FREE) => {
-                let (name, bytes) = settings::drive(conf)?.ok_or("target=free without drive= and drive_size=")?;
-                let esp = get(conf, settings::ESP);
-                if let Some(e) = esp {
-                    settings::check(settings::ESP, e)?;
-                }
-                Ok(Box::new(Free::new(name, bytes, settings::size_gib(conf)?, esp)))
-            }
-            t => Err(format!("the installer settings have target={}, not target={FREE}", t.unwrap_or(""))),
+        let target = get(conf, settings::TARGET).unwrap_or("");
+        if ![FREE, PART].contains(&target) {
+            return Err(format!("the installer settings have target={target}, not target={FREE} or {PART}"));
         }
+        let (name, bytes) =
+            settings::drive(conf)?.ok_or_else(|| format!("target={target} without drive= and drive_size="))?;
+        let checked = |key| get(conf, key).map(|v| settings::check(key, v).map(|()| v)).transpose();
+        let esp = checked(settings::ESP)?;
+        if target == FREE {
+            return Ok(Box::new(Free::new(name, bytes, settings::size_gib(conf)?, esp)));
+        }
+        let root = checked(settings::ROOT_PART)?.ok_or("target=part without root_part=")?;
+        Ok(Box::new(Chosen::new(name, bytes, root, checked(settings::HOME_PART)?, esp)))
     }
 
     fn installs_to(&self, _disk: &str) -> Option<&'static str> {
@@ -134,18 +138,20 @@ other partitions changed but, on a Mac's disk, the number of those after it: psb
 Usage:
   psboot-install auto ROOT --settings FILE [--net IFACE]
                                  install as FILE says (image=, target=free, drive= and drive_size=, size_gib=,
-                                 label=..., esp= for composefs); ROOT is LABEL=<the root's label>
+                                 label=..., esp= for composefs; or target=part, root_part=, home_part=); ROOT is
+                                 LABEL=<the root's label>
   psboot-install remove DRIVE N [--esp PARTITION]
                                  delete partition N of DRIVE (sda, /dev/nvme0n1) and all on it, when this
                                  installer made it (its GPT name starts with psboot:); the partitions after
                                  it get a number one lower
   psboot-install repair DRIVE    write the copy of DRIVE's partition table that a write cut short left damaged
                                  again from its other copy; the partitions stay as they are
-  psboot-install partition DRIVE -- PROGRAM ARGS...
-                                 run a partitioning tool on DRIVE's free space and Linux partitions, each stretch
-                                 of them a disk of its own (PSBOOT_DISKS: their nodes): no other partition of
-                                 DRIVE is on it. What the tool formats is written at once, DRIVE's partition
-                                 table when it ends
+  psboot-install partitioner REF download the partitioning tool that the catalog names, into RAM
+  psboot-install partition DRIVE [-- PROGRAM ARGS...]
+                                 run it, or PROGRAM, on DRIVE's free space and Linux partitions, each stretch of
+                                 them a disk of its own (PSBOOT_DISKS: their nodes): no other partition of DRIVE
+                                 is on it. What the tool formats is written at once, DRIVE's partition table when
+                                 it ends
   psboot-install store IMAGE --to DRIVE [--live]
                                  store IMAGE, the installer runtime and the kernel bundle IMAGE needs, if any, in
                                  the image store (psboot/images/) on DRIVE, a FAT, exFAT or ext4 partition or the
@@ -220,9 +226,8 @@ impl Program for Commands {
                 Err(_) => usage_error(&format!("{n}: not a partition number")),
             }),
             ["repair", drive] => as_root().and_then(|()| crate::free::repair(drive, a.yes)),
-            ["partition", drive, program @ ..] if !program.is_empty() => {
-                as_root().and_then(|()| crate::partition::command(drive, program))
-            }
+            ["partitioner", reference] => as_root().and_then(|()| crate::runtime::get_partitioner(reference)),
+            ["partition", drive, program @ ..] => as_root().and_then(|()| crate::partition::command(drive, program)),
             ["update"] => as_root().and_then(|()| match esp {
                 Some(esp) => update().and_then(|url| crate::update::command(url, esp, a.switch("--check"))),
                 None => usage_error("update needs --esp PARTITION"),
@@ -265,12 +270,19 @@ mod tests {
             target("target=free\ndrive=sda\ndrive_size=1\nsize_gib=x\n"),
             Err("size_gib=x: not a number of GiB".into())
         );
-        assert_eq!(target("target=usb\n"), Err("the installer settings have target=usb, not target=free".into()));
+        assert_eq!(
+            target("target=usb\n"),
+            Err("the installer settings have target=usb, not target=free or part".into())
+        );
         assert_eq!(
             target("target=free\ndrive=sda\ndrive_size=1\nesp=sda1\n"),
             Err("esp sda1: a partition's device, as /dev/nvme0n1p4".into())
         );
         assert!(target("target=free\ndrive=sda\ndrive_size=1\nesp=/dev/sda1\n").is_ok());
+        let part = "target=part\ndrive=sda\ndrive_size=1\n";
+        assert_eq!(target(part), Err("target=part without root_part=".into()));
+        assert_eq!(target(&format!("{part}root_part=sda1\n")), Err("root_part sda1: a partition's GUID".into()));
+        assert!(target(&format!("{part}root_part=01234567-89ab-cdef-0123-456789abcdef\n")).is_ok());
         let step = |s: &[&str]| GENERIC.step(&s.iter().map(|w| w.to_string()).collect::<Vec<_>>());
         assert_eq!(step(&["devices", "/dev/nvme0n1p5"]), Ok(()));
         assert_eq!(step(&["esp"]), Err("unknown step: esp".into()));

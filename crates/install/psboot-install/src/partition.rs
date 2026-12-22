@@ -1,10 +1,10 @@
-//! `partition DRIVE -- PROGRAM`: a partitioning tool run on the parts of a drive a person may change, each a disk of
+//! `partition DRIVE`: a partitioning tool, the catalog's or another, run on the parts of a drive a person may change, each a disk of
 //! its own ([`crate::nbd`]): no other partition is on them. What it formats is written at once, as on any disk; the
 //! partitions it made are put in the drive's table once it ends.
 use crate::blkpg::{self, kernel_parts, kernel_take};
 use crate::free::{guid, lbas, open_rw, sector_of, whole_disk};
 use crate::nbd::{Nbd, Shown};
-use crate::{Res, log, warn};
+use crate::{Res, log, runtime, warn};
 use psboot_blk::free::Slots;
 use psboot_blk::gpt::{self, Entry, Layout};
 use psboot_blk::view::{View, merged, views};
@@ -26,7 +26,7 @@ pub struct Table<'a> {
 
 type Write<'a> = dyn Fn(&File, &[Entry], &[Entry]) -> Res + 'a;
 
-/// `partition DRIVE -- PROGRAM ARGS...`, on a drive whose GPT is where UEFI has it.
+/// `partition DRIVE [-- PROGRAM ARGS...]`, on a drive whose GPT is where UEFI has it.
 pub fn command(drive: &str, program: &[&str]) -> Res {
     let disk = &whole_disk(drive)?;
     let sector = sector_of(disk);
@@ -38,7 +38,7 @@ pub fn command(drive: &str, program: &[&str]) -> Res {
     run(&Table { disk, layout, read: &read, write: &write }, program)
 }
 
-/// `program` run on the drive's views, then the table they leave written. The kernel has none of the partitions
+/// `program`, or the catalog's partitioner where it is empty, run on the drive's views, then the table they leave written. The kernel has none of the partitions
 /// shown meanwhile: refused, nothing written, while one is in use, and nothing it had cached of one is read once
 /// the tool wrote there.
 pub fn run(t: &Table, program: &[&str]) -> Res {
@@ -82,11 +82,15 @@ fn on_views(f: &File, views: &[View], was: &[Entry], program: &[&str]) -> Res<Ve
     let nbds = views.iter().map(nbd).collect::<Res<Vec<_>>>()?;
     let disks = nbds.iter().map(|n| n.dev.as_str()).collect::<Vec<_>>().join(" ");
     log(&format!("the free space and the Linux partitions are {disks}"));
-    match Command::new(program[0]).args(&program[1..]).env(DISKS, disks).status() {
-        Ok(s) if s.success() => {}
-        // What it wrote is written: the table it left says where.
-        Ok(s) => warn(&format!("{}: {s}", program[0])),
-        Err(e) => return Err(format!("{}: {e}", program[0])),
+    let env = [(DISKS, disks.as_str())];
+    let status = |c: &mut Command| c.status().map_err(|e| format!("the partitioning tool: {e}"));
+    let status = match program {
+        [] => runtime::partitioner(&env, status)?,
+        [name, args @ ..] => status(Command::new(name).args(args).envs(env))?,
+    };
+    // What it wrote is written: the table it left says where.
+    if !status.success() {
+        warn(&format!("the partitioning tool: {status}"));
     }
     nbds.iter().map(Nbd::finish).collect()
 }
