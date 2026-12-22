@@ -249,7 +249,7 @@ impl Plugin for Network {
             let s = self.0.lock().unwrap();
             (s.base.clone().or(s.typed.clone().map(|t| t.0)), s.started)
         };
-        let root = match (net::lease(), from) {
+        let value = match (net::lease(), from) {
             (Some((_, l)), _) => l.ip.to_string(),
             (None, Some(from)) => origin(&from).into(),
             (None, None) if started => "Asking for an address".into(),
@@ -257,7 +257,9 @@ impl Plugin for Network {
             (None, None) => return None,
         };
         let look = Look::system("network", "Network", ui::accent::NETWORK);
-        Some(Submenu { id: MENU_ID, item: ui::Item { title: "Network".into(), root, look, ..Default::default() } })
+        let root = "Boot from the network or an address".into();
+        let item = ui::Item { title: "Network".into(), root, value, look, ..Default::default() };
+        Some(Submenu { id: MENU_ID, item })
     }
 
     fn behind(&self, root: &Root) -> bool {
@@ -297,7 +299,7 @@ impl Plugin for Network {
                 start(&mut s);
             }
             drop(s);
-            let look = Look::system("network", "Other", ui::accent::NETWORK);
+            let look = Look::system("edit", "Other", ui::accent::NETWORK);
             return vec![ui::Item {
                 title: "Other…".into(),
                 root: "Type an address".into(),

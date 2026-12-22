@@ -1,7 +1,7 @@
 //! Theme in the Advanced menu: the themes installed, by name. The one picked is used at once and kept as
 //! `psboot.theme=` in psboot/config when the command line's `save` could write it too.
 use crate::opts::Policy;
-use crate::{log, title, ui};
+use crate::{log, ui};
 use psboot_core::config;
 use std::fs;
 use std::sync::Mutex;
@@ -18,7 +18,14 @@ pub(crate) fn offered() -> bool {
 
 pub(crate) fn item() -> ui::Item {
     let look = ui::Look::system("theme", "Theme", ui::accent::SYSTEM);
-    ui::Item { title: "Theme".into(), root: "How the menu looks".into(), look, ..Default::default() }
+    ui::Item {
+        title: "Theme".into(),
+        root: "How the menu looks".into(),
+        value: ui::themes::current().map_or("Default".into(), |n| ui::themes::shown(&n)),
+        section: crate::menu::HERE.into(),
+        look,
+        ..Default::default()
+    }
 }
 
 pub(crate) fn note() -> Option<String> {
@@ -29,16 +36,14 @@ pub(crate) fn note() -> Option<String> {
 /// its place returned.
 fn listed(installed: &[ui::themes::Installed], now: Option<&str>) -> (Vec<ui::Item>, Vec<Option<String>>, usize) {
     let at = now.and_then(|n| installed.iter().position(|t| t.name == n)).map_or(0, |i| i + 1);
-    let own = (None, "Default".to_string(), "psboot's own look");
+    let own = (None, "Default".to_string(), ("psboot's own look", ""));
     let themes = installed.iter().map(|t| {
-        let kind = if t.burg { "BURG theme" } else { "Theme" };
+        let kind = if t.burg { ("", "BURG") } else { ("", "") };
         (Some(t.name.clone()), ui::themes::shown(&t.name), kind)
     });
     let (mut shown, mut names) = (vec![], vec![]);
-    for (n, (name, title, kind)) in [own].into_iter().chain(themes).enumerate() {
-        let title = if n == at { format!("{title} (current)") } else { title };
-        let look = ui::Look::system("theme", &title, ui::accent::SYSTEM);
-        shown.push(ui::Item { title, root: kind.into(), look, ..Default::default() });
+    for (n, (name, title, (root, value))) in [own].into_iter().chain(themes).enumerate() {
+        shown.push(ui::Item { title, root: root.into(), value: value.into(), on: n == at, ..Default::default() });
         names.push(name);
     }
     (shown, names, at)
@@ -72,7 +77,7 @@ fn elsewhere() -> bool {
 /// The themes to pick from until one is picked or Esc; `console`: the command line is there.
 pub(crate) fn picker(console: bool) {
     let (shown, names, at) = listed(&ui::themes::installed(), ui::themes::current().as_deref());
-    let menu = ui::Menu { title: title(), entries: &shown, default: at, back: true, ..Default::default() };
+    let menu = ui::Menu { title: "Theme", entries: &shown, default: at, back: true, ..Default::default() };
     let ui::Choice::Boot(i) = ui::choose(menu) else { return };
     let Some(name) = names.get(i) else { return };
     let name = name.as_deref();
@@ -106,14 +111,14 @@ mod tests {
         let all = [t("burg", true), t("dark", false), t("x\x1by", false)];
         let (shown, names, at) = listed(&all, Some("dark"));
         let titles: Vec<&str> = shown.iter().map(|i| i.title.as_str()).collect();
-        assert_eq!(titles, ["Default", "burg", "dark (current)", "xy"]);
-        let kinds: Vec<&str> = shown.iter().map(|i| i.root.as_str()).collect();
-        assert_eq!(kinds, ["psboot's own look", "BURG theme", "Theme", "Theme"]);
+        assert_eq!(titles, ["Default", "burg", "dark", "xy"]);
+        assert_eq!(shown.iter().map(|i| i.on).collect::<Vec<_>>(), [false, false, true, false]);
+        assert_eq!(shown.iter().map(|i| i.value.as_str()).collect::<Vec<_>>(), ["", "BURG", "", ""]);
         assert_eq!((names[0].as_deref(), names[3].as_deref(), at), (None, Some("x\x1by"), 2));
         // None picked, or one that is not there: psboot's own look is the one in use.
         for now in [None, Some("gone")] {
             let (shown, _, at) = listed(&all, now);
-            assert_eq!((shown[0].title.as_str(), at), ("Default (current)", 0));
+            assert_eq!((shown[0].on, at), (true, 0));
         }
         assert_eq!(listed(&[], None).0.len(), 1);
     }

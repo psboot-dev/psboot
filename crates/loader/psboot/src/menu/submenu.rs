@@ -1,26 +1,21 @@
 //! Advanced, the plugins' own menus, and the root looked for behind the menu.
 use super::hot::{ended, kinds, typed_key};
-use super::items::{items, listed};
+use super::items::{Found, items, listed};
 use super::{Pick, Resume, console, notes, shell, waited};
-use crate::{Behind, Place, Plugin, Root, Step, Submenu, log, plugins, themes, title, ui};
+use crate::{Behind, Place, Plugin, Root, Step, Submenu, log, plugins, themes, ui};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// A menu of the plugins' items for `place`.
-pub(super) fn submenu(place: Place) -> Pick {
+/// A menu of the plugins' items for `place`, headed `title`.
+pub(super) fn submenu(place: Place, title: &str) -> Pick {
     let found = items(place);
     if found.is_empty() {
         return Pick::Again;
     }
     let shown: Vec<ui::Item> = found.iter().map(|f| f.item.clone()).collect();
-    match ui::choose(ui::Menu {
-        title: title(),
-        entries: &shown,
-        back: true,
-        shell: console().is_some(),
-        ..Default::default()
-    }) {
+    match ui::choose(ui::Menu { title, entries: &shown, back: true, shell: console().is_some(), ..Default::default() })
+    {
         ui::Choice::Boot(i) => found.get(i).map_or(Pick::Again, |f| Pick::Item(f.plugin, place, f.n)),
         ui::Choice::Shell(_) => shell(),
         _ => Pick::Again,
@@ -32,29 +27,52 @@ pub(crate) fn submenus() -> Vec<(&'static dyn Plugin, Submenu)> {
     plugins().iter().filter_map(|p| p.submenu().map(|m| (*p, m))).collect()
 }
 
+/// Advanced's sections: other things to start, and what is done to this computer ([`HERE`]).
+const START: &str = "Start something else";
+pub(crate) const HERE: &str = "This computer";
+
+/// What an item of Advanced is.
+enum Of<'a> {
+    Found(&'a Found),
+    Own(&'static dyn Plugin, &'a Submenu),
+    Theme,
+}
+
+/// `all` in their sections, each in the order it is in; with one section there is no heading.
+fn sections<T>(mut all: Vec<(ui::Item, T)>) -> (Vec<ui::Item>, Vec<T>) {
+    all.sort_by_key(|(i, _)| i.section == HERE);
+    let one = all.iter().all(|(i, _)| i.section == HERE) || all.iter().all(|(i, _)| i.section != HERE);
+    let head = |i: ui::Item| match (one, i.section.is_empty()) {
+        (true, _) => ui::Item { section: String::new(), ..i },
+        (false, true) => ui::Item { section: START.into(), ..i },
+        (false, false) => i,
+    };
+    all.into_iter().map(|(i, t)| (head(i), t)).unzip()
+}
+
 /// Advanced: what the plugins put there, then the items of their own menus: the menu does not change as they
 /// come. Theme is last, when a theme is installed.
 pub(super) fn advanced(roots: &[Root]) -> Pick {
     let (found, own) = (items(Place::Advanced), submenus());
-    let mut shown: Vec<ui::Item> = found.iter().map(|f| f.item.clone()).collect();
-    shown.extend(own.iter().map(|(_, m)| m.item.clone()));
-    let theme = themes::offered().then_some(shown.len());
-    shown.extend(theme.map(|_| themes::item()));
+    let theme = themes::offered().then(|| (themes::item(), Of::Theme));
+    let all = found.iter().map(|f| (f.item.clone(), Of::Found(f)));
+    let all = all.chain(own.iter().map(|(p, m)| (m.item.clone(), Of::Own(*p, m)))).chain(theme);
+    let (shown, of) = sections(all.collect());
     match ui::choose(ui::Menu {
-        title: title(),
+        title: "Advanced",
         entries: &shown,
         back: true,
         shell: console().is_some(),
         ..Default::default()
     }) {
-        ui::Choice::Boot(i) => match (found.get(i), own.get(i.saturating_sub(found.len()))) {
-            (Some(f), _) => Pick::Item(f.plugin, Place::Advanced, f.n),
-            (None, Some((p, m))) => opened(*p, m, roots, None),
-            (None, None) if theme == Some(i) => {
+        ui::Choice::Boot(i) => match of.get(i) {
+            Some(Of::Found(f)) => Pick::Item(f.plugin, Place::Advanced, f.n),
+            Some(Of::Own(p, m)) => opened(*p, m, roots, None),
+            Some(Of::Theme) => {
                 themes::picker(console().is_some());
                 Pick::Again
             }
-            (None, None) => Pick::Again,
+            None => Pick::Again,
         },
         ui::Choice::Shell(_) => shell(),
         _ => Pick::Again,
@@ -143,5 +161,25 @@ pub(super) fn opened(p: &dyn Plugin, m: &Submenu, roots: &[Root], secs: Option<u
         ui::Choice::Edit(i) => at.get(i).map_or(Pick::Again, |a| Pick::Edit(a.clone())),
         ui::Choice::Shell(_) => shell(),
         _ => Pick::Again,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn advanced_in_two_sections() {
+        let item = |title: &str, section: &str| {
+            (ui::Item { title: title.into(), section: section.into(), ..Default::default() }, title.to_string())
+        };
+        let (shown, of) =
+            sections(vec![item("Install", HERE), item("Files", ""), item("Theme", HERE), item("Net", "")]);
+        assert_eq!(of, ["Files", "Net", "Install", "Theme"]);
+        assert_eq!(shown.iter().map(|i| i.section.as_str()).collect::<Vec<_>>(), [START, START, HERE, HERE]);
+        for one in ["", HERE] {
+            let (shown, _) = sections(vec![item("a", one), item("b", one)]);
+            assert!(shown.iter().all(|i| i.section.is_empty()));
+        }
     }
 }

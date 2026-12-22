@@ -76,6 +76,13 @@ pub fn start<F: Fn() -> Vec<String> + Send + Copy + 'static>(keys: Vec<Key>, loa
     });
 }
 
+/// The devices with pairings: what each is called, else its address, and whether it is connected now.
+pub fn peers() -> Vec<(String, bool)> {
+    let on = PADS.lock().map(|p| p.clone()).unwrap_or_default();
+    let named = |(a, n): &([u8; 6], String)| (if n.is_empty() { show(*a) } else { n.clone() }, on.contains(a));
+    PEERS.lock().map(|p| p.iter().map(named).collect()).unwrap_or_default()
+}
+
 pub fn paired() -> usize {
     PEERS.lock().map_or(0, |p| p.len())
 }

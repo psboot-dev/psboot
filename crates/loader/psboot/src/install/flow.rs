@@ -21,7 +21,7 @@ pub(crate) fn repaired(s: &mut dyn Screens, i: &dyn Installer, drive: &Drive) ->
         "{why}: a write of it was cut short. The damaged copy is written again from the whole one. The partitions \
          stay as they are, and nothing else on the drive changes. Until then the drive is not changed."
     );
-    let confirm = [line("Back", "", "advanced"), line("Repair the partition table", what, "warning")];
+    let confirm = [line("Back", "", "back"), line("Repair the partition table", what, "warning")];
     if s.choose(&format!("Repair {name} first?"), &confirm, 0) != Some(1) {
         return false;
     }
@@ -69,7 +69,7 @@ pub(crate) fn flow(s: &mut dyn Screens, i: &dyn Installer, look: &dyn Fn(bool) -
         let lines: Vec<Line> = images
             .iter()
             .map(|m| match (m.stored.is_empty(), m.offline) {
-                (true, _) => line(&m.name, format!("{}, from the network", m.tag), "network"),
+                (true, _) => line(&m.name, format!("{}, from the network", m.tag), "network").value("Download"),
                 (false, true) => line(&m.name, format!("{}, stored on {}", m.tag, m.stored.join(", ")), "disk"),
                 (false, false) => line(
                     &m.name,
@@ -137,8 +137,10 @@ fn after_image(
     // The drives left out after the others, grey, each with why.
     let listed: Vec<&Shown> = usable.iter().chain(&out).copied().collect();
     loop {
-        let lines: Vec<Line> =
-            listed.iter().map(|t| Line { off: t.out.is_some(), ..line(model(t.drive), about(t), "disk") }).collect();
+        let lines: Vec<Line> = listed
+            .iter()
+            .map(|t| Line { off: t.out.is_some(), ..line(model(t.drive), about(t), "disk").value(size(t.drive.size)) })
+            .collect();
         let n = s.choose(&format!("Install {} on", image.name), &lines, 0)?;
         let t = listed[n];
         if let Some(why) = &t.out {
@@ -192,7 +194,7 @@ fn after_image(
                 )
             }
         };
-        if s.choose(&head, &[line("Back", "", "advanced"), confirm], 0) != Some(1) {
+        if s.choose(&head, &[line("Back", "", "back"), confirm], 0) != Some(1) {
             continue;
         }
         let text = match t.room {
@@ -233,7 +235,8 @@ pub(crate) fn download(
         return None;
     }
     loop {
-        let lines: Vec<Line> = usable.iter().map(|p| line(part_title(p), part_about(found, p), "disk")).collect();
+        let lines: Vec<Line> =
+            usable.iter().map(|p| line(part_title(p), part_about(found, p), "disk").value(size(p.size))).collect();
         let n = s.choose(&format!("Save {name} on"), &lines, 0)?;
         match save(s, i, usable[n], image, name, live, false) {
             Saved::Back => continue,
@@ -274,7 +277,7 @@ pub(crate) fn save(
         ),
     };
     let confirm = [
-        line("Back", "", "advanced"),
+        line("Back", "", "back"),
         line(what, format!("{saved} in {DIR}/ on {on}; nothing else on it changes."), "disk"),
     ];
     if s.choose(&format!("Save on {on}?"), &confirm, 0) != Some(1) {
@@ -299,8 +302,11 @@ fn pick<T: Copy>(s: &mut dyn Screens, head: &str, choices: &[T], name: impl Fn(&
     if choices.len() < 2 {
         return choices.first().copied();
     }
-    let lines: Vec<Line> =
-        choices.iter().enumerate().map(|(n, c)| line(name(c), if n == 0 { "Default" } else { "" }, "file")).collect();
+    let lines: Vec<Line> = choices
+        .iter()
+        .enumerate()
+        .map(|(n, c)| line(name(c), "", "disk").value(if n == 0 { "Default" } else { "" }))
+        .collect();
     s.choose(head, &lines, 0).map(|n| choices[n])
 }
 
@@ -315,8 +321,8 @@ fn pick_backend(s: &mut dyn Screens, choices: &[(Backend, Option<String>)]) -> O
         .iter()
         .enumerate()
         .map(|(n, (b, why))| match why {
-            None => line(b.name(), if n == first { "Default" } else { "" }, "file"),
-            Some(w) => Line { off: true, ..line(b.name(), w, "file") },
+            None => line(b.name(), "", "disk").value(if n == first { "Default" } else { "" }),
+            Some(w) => Line { off: true, ..line(b.name(), w, "disk") },
         })
         .collect();
     loop {

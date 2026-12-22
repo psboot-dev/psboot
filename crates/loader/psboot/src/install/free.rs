@@ -151,7 +151,7 @@ pub(crate) fn sizes(free: u64) -> Vec<(String, String, Option<u64>)> {
 /// The new partition's size of `free` bytes, in GiB, None for all of it; None: Esc.
 pub(crate) fn how_much(s: &mut dyn Screens, free: u64) -> Option<Option<u64>> {
     let choices = sizes(free);
-    let lines: Vec<Line> = choices.iter().map(|(t, sub, _)| line(t, sub, "disk")).collect();
+    let lines: Vec<Line> = choices.iter().map(|(t, sub, _)| line(t, "", "disk").value(sub)).collect();
     s.choose("Size of the new partition", &lines, 0).map(|n| choices[n].2)
 }
 

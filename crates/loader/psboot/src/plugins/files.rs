@@ -217,6 +217,7 @@ pub(super) fn ui_item(i: &Item) -> ui::Item {
     ui::Item {
         title: i.title.clone(),
         root: i.sub.clone(),
+        value: i.value.clone(),
         look: ui::Look::system(icon, &i.title, ui::accent::DEVICE),
         off: i.off,
         // One that systemd-boot has too, by its name there.

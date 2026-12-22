@@ -7,14 +7,23 @@ use std::time::Duration;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Line {
     pub title: String,
+    /// What more there is to say of it, shown for the one picked.
     pub sub: String,
+    /// Short, at the end of its row: a size.
+    pub value: String,
     pub icon: &'static str,
     /// Grey: not to be had here, `sub` says why.
     pub off: bool,
 }
 
 pub(super) fn line(title: impl Into<String>, sub: impl Into<String>, icon: &'static str) -> Line {
-    Line { title: title.into(), sub: sub.into(), icon, off: false }
+    Line { title: title.into(), sub: sub.into(), icon, ..Line::default() }
+}
+
+impl Line {
+    pub fn value(self, value: impl Into<String>) -> Line {
+        Line { value: value.into(), ..self }
+    }
 }
 
 /// The screens the chooser shows.
@@ -39,6 +48,7 @@ fn ui_items(items: &[Line]) -> Vec<ui::Item> {
     let item = |l: &Line| ui::Item {
         title: l.title.clone(),
         root: l.sub.clone(),
+        value: l.value.clone(),
         look: ui::Look::system(l.icon, &l.title, ui::accent::DEVICE),
         off: l.off,
         ..Default::default()

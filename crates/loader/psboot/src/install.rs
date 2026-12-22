@@ -74,13 +74,14 @@ impl Plugin for Install {
     fn items(&self, place: Place) -> Vec<ui::Item> {
         let Some(i) = installer().filter(|_| offered(place, policy().typed_boot)) else { return vec![] };
         let item = |kind: Item| {
-            let (icon, root) = match kind {
-                Item::Install => ("disk", "On a drive of this machine".into()),
-                Item::Remove => ("disk", "A system Install Linux… put in free space".into()),
-                Item::Update => ("network", update_note(i, &crate::version())),
+            let (icon, root, value) = match kind {
+                Item::Install => ("install", "On a drive of this machine".into(), String::new()),
+                Item::Remove => ("remove", "A system Install Linux… put in free space".into(), String::new()),
+                Item::Update => ("update", update_note(i), short(&crate::version()).into()),
             };
             let look = ui::Look::system(icon, kind.title(), ui::accent::SYSTEM);
-            ui::Item { title: kind.title().into(), root, look, ..Default::default() }
+            let section = crate::menu::HERE.into();
+            ui::Item { title: kind.title().into(), root, value, section, look, ..Default::default() }
         };
         shown(i).into_iter().map(item).collect()
     }
@@ -108,9 +109,14 @@ impl Plugin for Install {
     }
 }
 
-/// The line under "Update psboot…": where from, and which psboot this is, `this`.
-fn update_note(i: &dyn Installer, this: &str) -> String {
-    format!("Its new files from {}. This is psboot {this}", i.updates_from().unwrap_or_default())
+/// What "Update psboot…" says of itself: where from.
+fn update_note(i: &dyn Installer) -> String {
+    format!("Its new files from {}", i.updates_from().unwrap_or_default())
+}
+
+/// Version `v` without what follows a `+`, the build it is.
+fn short(v: &str) -> &str {
+    v.split('+').next().unwrap_or(v)
 }
 
 /// Whether "Install Linux…", and with it the downloads, is in `place`: the Advanced menu, not when locked down.

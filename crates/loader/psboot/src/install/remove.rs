@@ -101,7 +101,7 @@ pub(crate) fn remove_flow(
         let (p, drive) = (o.part, model(o.drive));
         let then = renumbered(o.drive, p.n, false);
         let confirm = [
-            line("Back", "", "advanced"),
+            line("Back", "", "back"),
             line(
                 format!("Delete partition {} of {drive}", p.n),
                 format!(
@@ -115,7 +115,7 @@ pub(crate) fn remove_flow(
         if s.choose(&format!("Remove {}?", our_title(o)), &confirm, 0) != Some(1) {
             continue;
         }
-        let again = [line("Back", "", "advanced"), line("Delete it", "This cannot be undone.", "warning")];
+        let again = [line("Back", "", "back"), line("Delete it", "This cannot be undone.", "warning")];
         if s.choose(&format!("Delete partition {} of {drive} for good?", p.n), &again, 0) != Some(1) {
             continue;
         }

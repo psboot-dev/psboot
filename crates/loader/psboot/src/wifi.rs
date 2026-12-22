@@ -1,9 +1,10 @@
 //! Wi-Fi for network boot: wpa_supplicant on each wireless interface, with the networks handed over
 //! ([`crate::connection`]) or one picked in the menu, which is not kept.
 use crate::connection::texts;
-use crate::{Picked, Place, Plugin, Root, has_modules, log, network, scratch, title, ui};
+use crate::{Picked, Place, Plugin, Root, has_modules, log, network, scratch, ui};
 use psboot_json::Json;
 use psboot_net::wpa;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -23,6 +24,11 @@ const EVENT_MAX: usize = 4096;
 const ASK_WAIT: Duration = Duration::from_secs(3);
 const CONNECT_WAIT: Duration = Duration::from_secs(20);
 const SCAN_WAIT: Duration = Duration::from_secs(10);
+/// How often the menu of networks looks again, and the most it shows.
+const SCAN_EACH: Duration = Duration::from_secs(10);
+const SHOWN: usize = 30;
+/// Its title, and that of the screens it asks on.
+const TITLE: &str = "Wi-Fi";
 /// For a wireless interface, after the disks are scanned: its driver may be in a plugin.
 const LINK_WAIT: Duration = Duration::from_secs(3);
 /// For wpa_supplicant's control socket, once it started.
@@ -41,9 +47,8 @@ struct Run {
     child: Child,
     /// Its control socket once it has made one, kept for what the menu asks each second.
     ctrl: Option<Ctrl>,
-    /// Its last STATUS and LIST_NETWORKS.
+    /// Its last STATUS.
     status: String,
-    networks: String,
 }
 
 impl Run {
@@ -53,14 +58,6 @@ impl Run {
             c.refresh("STATUS", &mut self.status);
         }
         connected(&self.status)
-    }
-
-    /// Whether it has networks to try.
-    fn trying(&mut self) -> bool {
-        if let Some(c) = &self.ctrl {
-            c.refresh("LIST_NETWORKS", &mut self.networks);
-        }
-        self.networks.lines().count() > 1
     }
 }
 
@@ -229,15 +226,6 @@ impl Kind {
             _ => Kind::Open,
         })
     }
-
-    fn label(self) -> &'static str {
-        match self {
-            Kind::Open => "Open",
-            Kind::Wpa => "WPA",
-            Kind::Wpa2 => "WPA2",
-            Kind::Wpa3 => "WPA3",
-        }
-    }
 }
 
 /// A network a scan found, or one typed in.
@@ -278,14 +266,9 @@ fn name(ssid: &[u8]) -> String {
 }
 
 impl Wifi {
-    /// What it is doing, on its screens.
-    fn notes(&self) -> Vec<String> {
-        let note = |r: &mut Run| match r.on() {
-            Some(s) => format!("Wi-Fi: {}", name(&s)),
-            None if r.trying() => format!("Wi-Fi: {} connecting", r.link),
-            None => format!("Wi-Fi: {} not connected", r.link),
-        };
-        self.running.lock().unwrap().iter_mut().map(note).collect()
+    /// The network interface `link` is connected to.
+    fn on(&self, link: &str) -> Option<Vec<u8>> {
+        self.running.lock().unwrap().iter_mut().find(|r| r.link == link)?.on()
     }
 
     /// Whether it runs on some interface, and answers there.
@@ -337,8 +320,7 @@ impl Wifi {
                 .spawn();
             match c {
                 Ok(child) => {
-                    let (ctrl, status, networks) = (None, String::new(), String::new());
-                    self.running.lock().unwrap().push(Run { link, child, ctrl, status, networks });
+                    self.running.lock().unwrap().push(Run { link, child, ctrl: None, status: String::new() });
                 }
                 Err(e) => log!("Wi-Fi: {e}"),
             }
@@ -369,7 +351,7 @@ impl Wifi {
     }
 
     /// Connects to `s`, asking its passphrase when it has none or the one it has is wrong.
-    fn join(&self, c: &Ctrl, ev: &Ctrl, s: &Seen, title: &str) -> bool {
+    fn join(&self, c: &Ctrl, ev: &Ctrl, s: &Seen) -> bool {
         let n = name(&s.ssid);
         if connected(&c.ask("STATUS")).as_deref() == Some(&s.ssid[..]) {
             return true;
@@ -381,7 +363,7 @@ impl Wifi {
                     Kind::Wpa | Kind::Wpa2 | Kind::Wpa3 => {
                         let label = format!("Passphrase for {n}");
                         log!("{label}?");
-                        let Some(p) = ui::secret(title, &label, &note) else { break };
+                        let Some(p) = ui::secret(TITLE, &label, &note) else { break };
                         let key = wpa::key(Some(&p));
                         psboot_core::wipe_text(p);
                         match key {
@@ -413,7 +395,7 @@ impl Wifi {
                 }
             }
             let Some(i) = &id else { break };
-            let _b = ui::busy(title, &format!("Connecting to {n}…"), "");
+            let _b = ui::busy(TITLE, &format!("Connecting to {n}…"), "");
             ev.drain();
             c.ask(&format!("SELECT_NETWORK {i}"));
             let e =
@@ -443,10 +425,48 @@ impl Wifi {
     }
 }
 
+/// `new`, the strongest first; with `keep`, `old` stays in its order, what is new after it.
+fn merged(old: Vec<Seen>, mut new: Vec<Seen>, keep: bool) -> Vec<Seen> {
+    if !keep {
+        new.truncate(SHOWN);
+        return new;
+    }
+    let mut take = |s: Seen| match new.iter().position(|n| n.ssid == s.ssid) {
+        Some(i) => new.remove(i),
+        None => s,
+    };
+    let mut v: Vec<Seen> = old.into_iter().map(&mut take).collect();
+    v.extend(new);
+    v.truncate(SHOWN);
+    v
+}
+
+/// The menu's rows: the networks `found`, the one joined, `on`, checked, then one that does not show its name.
+fn rows(found: &[Seen], on: Option<&[u8]>) -> Vec<ui::Item> {
+    let row = |s: &Seen| {
+        let on = on == Some(&s.ssid[..]);
+        let bars = match s.signal {
+            -60.. => "signal-3",
+            -72.. => "signal-2",
+            _ => "signal-1",
+        };
+        ui::Item {
+            title: name(&s.ssid),
+            value: if on { "Connected" } else { "" }.into(),
+            marks: (s.kind != Kind::Open).then_some("locked").into_iter().chain([bars]).collect(),
+            on,
+            ..Default::default()
+        }
+    };
+    let root = "One that does not show its name".into();
+    let other = ui::Item { title: "Other network…".into(), root, ..Default::default() };
+    found.iter().map(row).chain([other]).collect()
+}
+
 /// A network that does not show its name, typed in: one with a passphrase, which is asked for.
-fn hidden(title: &str) -> Option<Seen> {
+fn hidden() -> Option<Seen> {
     log!("Network name?");
-    let ssid = ui::ask(title, "Network name", "Of a network that does not show it")?;
+    let ssid = ui::ask(TITLE, "Network name", "Of a network that does not show it")?;
     (!ssid.is_empty() && ssid.len() <= 32).then(|| Seen {
         ssid: ssid.into_bytes(),
         signal: 0,
@@ -490,56 +510,78 @@ impl Plugin for Wifi {
         }]
     }
 
-    /// The networks around, until one is joined or Esc; then the network's entries.
+    /// The networks around, until one is joined or Esc; then the network's entries. It looks again every
+    /// [`SCAN_EACH`]; the rows picked from stay in their places as more are found.
     fn picked(&self, _place: Place, _n: usize) -> Picked {
-        let title = title();
         let Some(i) = self.first() else { return Picked::Nothing };
         let (Ok(c), Ok(ev)) = (Ctrl::open(&i), Ctrl::open(&i)) else {
             log!("Wi-Fi: no control socket for {i}");
             return Picked::Nothing;
         };
         ev.ask("ATTACH");
-        let notes = || ["Choose a Wi-Fi network".to_string()].into_iter().chain(self.notes()).collect();
+        // FAIL-BUSY: it is scanning already.
+        c.ask("SCAN");
+        let mut found = merged(vec![], seen(&c.ask("SCAN_RESULTS")), false);
+        let (looks, scanning) = (Cell::new(Instant::now()), Cell::new(true));
+        let (mut at, mut touched, mut said) = (0, false, String::new());
         loop {
-            let found = {
-                let _b = ui::busy(title, "Looking for Wi-Fi networks…", "");
-                ev.drain();
-                // FAIL-BUSY: it is scanning already.
-                c.ask("SCAN");
-                ev.wait(&["CTRL-EVENT-SCAN-RESULTS"], SCAN_WAIT);
-                seen(&c.ask("SCAN_RESULTS"))
+            let on = self.on(&i);
+            let shown = rows(&found, on.as_deref());
+            let names = shown.iter().map(|i| i.title.as_str()).collect::<Vec<_>>().join(", ");
+            if said != names {
+                log!("Wi-Fi networks: {names}");
+                said = names;
+            }
+            let come = RefCell::new(None);
+            let news = || {
+                if scanning.get() {
+                    let done = ev.wait(&["CTRL-EVENT-SCAN-RESULTS"], Duration::from_millis(1)).is_some();
+                    if done || looks.get().elapsed() > SCAN_WAIT {
+                        scanning.set(false);
+                        *come.borrow_mut() = Some(seen(&c.ask("SCAN_RESULTS")));
+                    }
+                } else if looks.get().elapsed() > SCAN_EACH {
+                    c.ask("SCAN");
+                    (looks.set(Instant::now()), scanning.set(true));
+                }
+                let now = come.borrow().clone().map_or_else(|| found.clone(), |new| merged(found.clone(), new, true));
+                rows(&now, self.on(&i).as_deref()) != shown
             };
-            let found: Vec<Seen> = found.into_iter().take(15).collect();
-            let mut items: Vec<ui::Item> = found
-                .iter()
-                .map(|s| ui::Item {
-                    title: name(&s.ssid),
-                    root: s.kind.label().into(),
-                    look: ui::Look::system("wifi", &name(&s.ssid), ui::accent::DEVICE),
-                    ..Default::default()
-                })
-                .collect();
-            items.push(ui::Item {
-                title: "Other network…".into(),
-                root: "Hidden".into(),
-                look: ui::Look::system("wifi", "Other network", ui::accent::DEVICE),
-                ..Default::default()
-            });
-            log!("Wi-Fi networks: {}", items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>().join(", "));
-            match ui::choose(ui::Menu {
-                title,
-                entries: &items,
-                tools: &ui::again,
+            let notes = || match (found.is_empty(), scanning.get()) {
+                (true, true) => vec!["Looking for networks…".to_string()],
+                (true, false) => vec!["No networks found".to_string()],
+                (false, _) => vec![],
+            };
+            let menu = ui::Menu {
+                title: TITLE,
+                entries: &shown,
+                default: at,
                 notes: &notes,
                 back: true,
+                news: &news,
                 ..Default::default()
-            }) {
-                ui::Choice::Tool(_) => {}
+            };
+            match ui::choose(menu) {
+                ui::Choice::News(k, _, t) => {
+                    touched |= t;
+                    let was = found.get(k).map(|s| s.ssid.clone());
+                    if let Some(new) = come.take() {
+                        found = merged(found, new, touched);
+                    }
+                    at = match was {
+                        _ if !touched => 0,
+                        Some(w) => found.iter().position(|s| s.ssid == w).unwrap_or(0),
+                        None => found.len(),
+                    };
+                }
                 ui::Choice::Boot(k) => {
-                    let Some(s) = found.get(k).cloned().or_else(|| hidden(title)) else { continue };
-                    if self.join(&c, &ev, &s, title) {
+                    (at, touched) = (k, true);
+                    let Some(s) = found.get(k).cloned().or_else(hidden) else { continue };
+                    if self.join(&c, &ev, &s) {
                         return Picked::Roots(network::NET.retry());
                     }
+                    c.ask("SCAN");
+                    (looks.set(Instant::now()), scanning.set(true));
                 }
                 _ => return Picked::Nothing,
             }
@@ -590,6 +632,28 @@ mod tests {
             s("Both", -80, Kind::Wpa2),
         ];
         assert_eq!(seen(r), want);
+        let shown = rows(&want, Some(b"Cafe"));
+        let said: Vec<_> = shown.iter().map(|i| (i.title.as_str(), i.on, i.marks.join(" "))).collect();
+        let row = |t, on, marks: &str| (t, on, marks.to_string());
+        assert_eq!(
+            said,
+            [
+                row("Home", false, "locked signal-3"),
+                row("Cafe", true, "signal-3"),
+                row("Old", false, "locked signal-2"),
+                row("Both", false, "locked signal-1"),
+                row("Other network…", false, ""),
+            ]
+        );
+        // Looked at again: the rows stay where they are, one that is gone too; before anything was picked they do not.
+        let again = vec![s("New", -20, Kind::Open), s("Old", -50, Kind::Wpa)];
+        let names = |v: Vec<Seen>| v.iter().map(|s| (name(&s.ssid), s.signal)).collect::<Vec<_>>();
+        let n = |s: &str, d| (s.to_string(), d);
+        assert_eq!(
+            names(merged(want.to_vec(), again.clone(), true)),
+            [n("Home", -40), n("Cafe", -50), n("Old", -50), n("Both", -80), n("New", -20)]
+        );
+        assert_eq!(names(merged(want.to_vec(), again, false)), [n("New", -20), n("Old", -50)]);
     }
 
     #[test]
