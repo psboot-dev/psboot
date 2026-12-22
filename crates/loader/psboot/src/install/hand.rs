@@ -14,7 +14,7 @@ use psboot_images::settings::{self, Filesystem};
 
 /// The line that divides a drive by hand, under those the installer divides it by.
 pub(crate) fn item() -> Line {
-    line("Partition by hand…", "Pick the partitions for the system and /home, or change them first", "settings")
+    line("Partition by hand…", "Pick the partitions for the system and /home, or change them first", "edit")
 }
 
 /// Whether a drive the installer erases is erased, or divided by hand; None: Esc.
@@ -119,9 +119,9 @@ pub(crate) fn pick(
                 "Change the partitions…",
                 "In a partitioning tool, downloaded for this. It has the drive's free space and Linux partitions, \
                  and no other",
-                "settings",
+                "edit",
             ),
-            Err(why) => Line { off: true, ..line("Change the partitions…", why, "settings") },
+            Err(why) => Line { off: true, ..line("Change the partitions…", why, "edit") },
         };
         let lines: Vec<Line> = rows.chain([change]).collect();
         let first = out.iter().position(Option::is_none).unwrap_or(out.len());

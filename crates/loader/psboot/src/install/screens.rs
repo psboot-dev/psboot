@@ -89,6 +89,7 @@ impl Screens for Ui {
 
     fn leave(&mut self) {
         self.0 = None;
+        ui::leave();
     }
 
     /// The step and its bar under the head, Cancel and Log below them in their places, until the child ends.
