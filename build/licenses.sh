@@ -1,6 +1,6 @@
 #!/bin/sh
 # <out>/LICENSES (build/psboot.sh's): what the release's files carry, a line each with its version or commit, licence
-# and source, then the licence texts in the tree (psboot's and the fonts'). The same for x86_64 and arm64: the
+# and source, then the licence texts in the tree (psboot's, the fonts' and the keyboard layouts'). The same for x86_64 and arm64: the
 # crates are those of both. Run in the checkout, after the build.
 # Usage: build/licenses.sh <out> <hostap: build/hostap.sh's out> [<uboot-shim>]
 #   PSBOOT_LICENSE_KERNEL=<line>  a platform's own kernel's line, in place of kernel.org's Linux
@@ -49,6 +49,8 @@ crates() {
     row "Rust's core, alloc and std" "$rust" "MIT OR Apache-2.0" "https://github.com/rust-lang/rust/tree/$rust"
     row Inter "" OFL-1.1 "crates/loader/psboot-ui/fonts, a Latin subset (the text below)"
     row "Terminus Font" "" OFL-1.1 "crates/loader/psboot-ui/fonts/terminus, ter-u18b's glyphs (the text below)"
+    row "Keyboard layouts" "" "HPND, HPND-sell-variant, X11, MIT and their kin (the text below)" \
+        "crates/tools/psboot-build/sets/keymap, as the symbols of xkeyboard-config (the keymap set)"
     row Tux "" CC0-1.0 "https://github.com/garrett/Tux, flattened (crates/lib/psboot-logo)"
     row "Simple Icons" "" CC0-1.0 "https://simpleicons.org, the Apple and Windows logos' paths (crates/loader/psboot-ui/icons)"
     [ -z "${PSBOOT_LICENSES:-}" ] || cat "$PSBOOT_LICENSES"
@@ -62,7 +64,8 @@ crates() {
     } | LC_ALL=C sort -u | while read -r name v licence; do
         row "$name" "${v#v}" "$licence" "https://crates.io/crates/$name/${v#v}"
     done
-    for f in LICENSE crates/loader/psboot-ui/fonts/OFL.txt crates/loader/psboot-ui/fonts/terminus/OFL.txt; do
+    for f in LICENSE crates/loader/psboot-ui/fonts/OFL.txt crates/loader/psboot-ui/fonts/terminus/OFL.txt \
+        crates/tools/psboot-build/keymaps.COPYING; do
         printf '\n==> %s <==\n\n' "$f"
         cat "$f"
     done
