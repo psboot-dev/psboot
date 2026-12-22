@@ -1005,7 +1005,9 @@ fn formatted(mut d: Drive, fs: &[&str]) -> Drive {
 /// the root, and /home, which is kept. Only the drive's Linux partitions are offered.
 #[test]
 fn a_drive_divided_by_hand() {
-    let i = StandIn { script: "echo psboot-install: done".into(), free: true, hand: true, ..Default::default() };
+    let shared = Some(SharedEsp::default());
+    let i =
+        StandIn { script: "echo psboot-install: done".into(), free: true, hand: true, shared, ..Default::default() };
     let tool = format!("{O}psboot-partitioner@{}", d('f'));
     let catalog = catalog_json('b').replacen(r#""method""#, &format!(r#""partitioner":"{tool}","method""#), 1);
     let parts = [
@@ -1015,13 +1017,14 @@ fn a_drive_divided_by_hand() {
         (61 * 1024, 200 * 1024, gpt::LINUX_DATA, "psboot:bluefin"),
     ];
     let sda = |n: usize| formatted(gpt_drive("sda", 256 << 30, false, &parts[..n]), &["vfat", "btrfs", "", "ext4"]);
-    let found = |n| Found { drives: vec![sda(n)], catalog: Some(Ok(catalog.clone().into_bytes())), ..Found::default() };
+    let (catalog, esp) = (Some(Ok(catalog.into_bytes())), Some("/dev/sda1".to_string()));
+    let found = |n| Found { drives: vec![sda(n)], catalog: catalog.clone(), esp: esp.clone(), ..Found::default() };
     // One btrfs on the second partition and another drive's.
     let mut after = found(4);
     after.drives[0].parts[1].shared = true;
     // bluefin; sda; by hand; change them; the third partition is too small; the fourth; /home on the third is not
-    // formatted; on the second; ext4; ostree; erase; Boot it.
-    let keys = [1, 0, 5, 1, 1, 2, 2, 1, 0, 0, 1, 0].map(Some);
+    // formatted; on the second; ext4; composefs; erase; Boot it.
+    let keys = [1, 0, 5, 1, 1, 2, 2, 1, 0, 1, 1, 0].map(Some);
     let (o, k) = walk_on(&keys, &i, vec![found(2), after]);
     k.saw(&[
         "Size of the new partition [0]: All of it | 210 GB; ",
@@ -1038,13 +1041,14 @@ fn a_drive_divided_by_hand() {
         "tell No /home on partition 3",
         "Install on sda? [0]: Back | ; Erase partition 4 | All on partition 4 (psboot:bluefin) of sda, 149 GB, is \
          erased. Partition 2 (home), 64 GB, is mounted on /home and keeps what is on it. Nothing else on the drive \
-         changes. Then bluefin is installed.",
+         changes. Then bluefin is installed. Its boot entries and kernels go on psboot's ESP, /dev/sda1, beside \
+         psboot's files.",
     ]);
     assert_eq!(o, Outcome::Boot);
     assert_eq!(*i.divided.lock().unwrap(), [tool, "sda".into()]);
     let started = i.started.lock().unwrap();
     let want = format!(
-        "target=part\ndrive=sda\ndrive_size={}\nroot_part={}\nhome_part={}\nlabel=bluefin\n",
+        "target=part\ndrive=sda\ndrive_size={}\nroot_part={}\nhome_part={}\nlabel=bluefin\nesp=/dev/sda1\n",
         256u64 << 30,
         guid(4),
         guid(2)

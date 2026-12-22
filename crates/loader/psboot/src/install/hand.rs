@@ -28,7 +28,7 @@ pub(crate) fn erase_or(s: &mut dyn Screens, drive: &Drive) -> Option<How> {
 
 /// The partitions picked on a drive.
 pub(crate) struct Hand {
-    /// With the partitions the installer has of it.
+    /// Its partitions, those the installer has of it as the installer has them.
     pub drive: Drive,
     pub by: ByHand,
     pub root: Partition,
@@ -118,7 +118,7 @@ pub(crate) fn pick(
             Ok(_) => line(
                 "Change the partitions…",
                 "In a partitioning tool, downloaded for this. It has the drive's free space and Linux partitions, \
-                 and no other",
+                 and no other. Quit in its menu ends it",
                 "edit",
             ),
             Err(why) => Line { off: true, ..line("Change the partitions…", why, "edit") },
@@ -138,7 +138,9 @@ pub(crate) fn pick(
             continue;
         }
         if let Some(home) = pick_home(s, found, &d, &hand.parts, root) {
-            let (root, drive) = (root.clone(), Drive { parts: hand.parts.clone(), ..d });
+            let (root, mut drive) = (root.clone(), d);
+            drive.parts.retain(|p| hand.parts.iter().all(|h| h.n != p.n));
+            drive.parts.extend(hand.parts.iter().cloned());
             return Some(Hand { by: hand, root, home, drive });
         }
     }
