@@ -33,8 +33,9 @@ pub struct Partition {
     /// Bytes from the start of the disk, and its size in bytes.
     pub start: u64,
     pub size: u64,
-    /// A GPT's name.
+    /// A GPT's name, and the partition's GUID.
     pub name: String,
+    pub uuid: String,
     /// A GPT's type GUID, an MBR's type as two hex digits ("83").
     pub kind: String,
     /// The file system on it ("vfat"...) and its label, where [`crate::probe`] knows it.
@@ -110,7 +111,8 @@ fn drive(dir: &Path, node: &Path, name: String) -> Option<Drive> {
             .into_iter()
             .map(|e| {
                 let size = e.last_lba.checked_add(1)?.checked_sub(e.first_lba)?.checked_mul(sector)?;
-                Some(part(&f, e.n, e.first_lba.checked_mul(sector)?, size, e.name, e.kind))
+                let p = part(&f, e.n, e.first_lba.checked_mul(sector)?, size, e.name, e.kind);
+                Some(Partition { uuid: e.uuid, ..p })
             })
             .collect::<Option<_>>()?;
     } else if protective(&f, sector) {
@@ -125,7 +127,7 @@ fn drive(dir: &Path, node: &Path, name: String) -> Option<Drive> {
 fn part(f: &File, n: u32, start: u64, size: u64, name: String, kind: String) -> Partition {
     let fs = probe_at(f, start);
     let (fs, label) = fs.map_or_else(Default::default, |fs| (fs.kind.into(), fs.label));
-    Partition { n, start, size, name, kind, fs, label }
+    Partition { n, start, size, name, kind, fs, label, ..Default::default() }
 }
 
 /// Extended partitions, whose EBRs chain the logical ones.
@@ -345,6 +347,7 @@ mod tests {
             kind: gpt::ESP.into(),
             fs: "vfat".into(),
             label: "BOOT".into(),
+            ..Default::default()
         };
         let root = Partition {
             n: 2,
@@ -354,7 +357,11 @@ mod tests {
             kind: gpt::LINUX_DATA.into(),
             ..Default::default()
         };
-        assert_eq!(a.parts, [esp, root]);
+        assert_eq!(
+            a.parts.iter().map(|p| Partition { uuid: String::new(), ..p.clone() }).collect::<Vec<_>>(),
+            [esp, root]
+        );
+        assert!(a.parts.iter().all(|p| p.uuid.len() == 36));
 
         assert_eq!((b.table, b.model.as_str(), b.usable), (Table::Mbr, "card", (0, 0)));
         let parts: Vec<_> =

@@ -34,6 +34,8 @@ pub(crate) trait Screens {
     fn show(&mut self, head: &str, text: &str);
     /// Shown until the next screen.
     fn busy(&mut self, text: &str);
+    /// Takes psboot's screen away and lets go of the input, for a program that has its own.
+    fn leave(&mut self);
     /// What it does and how far ([`Log::now`]) until it ends, Cancel in its place whatever the log; `stop` is what
     /// Cancel does, None where it cannot be stopped.
     fn watch(&mut self, head: &str, stop: Option<&str>, log: &Log) -> Watch;
@@ -83,6 +85,10 @@ impl Screens for Ui {
             Some(b) => b.say(title(), text, ""),
             None => self.0 = Some(ui::busy(title(), text, "")),
         }
+    }
+
+    fn leave(&mut self) {
+        self.0 = None;
     }
 
     /// The step and its bar under the head, Cancel and Log below them in their places, until the child ends.

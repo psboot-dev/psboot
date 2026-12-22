@@ -93,6 +93,11 @@ fn digest(j: &Json, what: &str) -> Result<Option<String>, String> {
 }
 
 impl List {
+    /// Its partitioning tool (`partitioner`), for psboot-install to run.
+    pub fn partitioner(&self) -> Option<&str> {
+        self.other.iter().find(|(k, _)| k == "partitioner").map(|(_, v)| v.as_str())
+    }
+
     fn read(j: &Json) -> Result<List, String> {
         let s = |j: &Json, k| j.str(k).map(String::from);
         let mut images = Vec::new();

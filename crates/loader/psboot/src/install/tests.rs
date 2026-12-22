@@ -135,6 +135,9 @@ pub(crate) struct StandIn {
     pub saved: Mutex<Vec<(String, String, bool)>>,
     /// psboot-install's targets in free space, and its remove: what was removed (drive, partition, its name).
     pub free: bool,
+    /// Its drives may be divided by hand, as psboot-install has it; the tool's downloads and runs.
+    pub hand: bool,
+    pub divided: Mutex<Vec<String>>,
     /// As psboot-install, it says why a drive is no target.
     pub reasons: bool,
     pub removed: Mutex<Vec<Removed>>,
@@ -216,6 +219,20 @@ impl Installer for StandIn {
         if self.free { super::free::room_on(drive).ok() } else { None }
     }
 
+    fn by_hand(&self, drive: &Drive) -> Option<super::ByHand> {
+        if self.hand { super::free::by_hand(drive) } else { None }
+    }
+
+    fn partitioner(&self, reference: &str) -> Result<Child, String> {
+        self.divided.lock().unwrap().push(reference.into());
+        self.child()
+    }
+
+    fn partition(&self, drive: &str) -> Result<Child, String> {
+        self.divided.lock().unwrap().push(drive.into());
+        self.child()
+    }
+
     fn removes(&self) -> bool {
         self.free
     }
@@ -261,7 +278,7 @@ pub(crate) fn found(cat: Option<&str>) -> Found {
         home: vec!["/dev/sdc1".into()],
         layouts: vec![stored("sdb", &d('a'), Some(&catalog_json('b'))), stored("sdb", &d('e'), None)],
         catalog: cat.map(|c| Ok(c.as_bytes().to_vec())),
-        esp: None,
+        ..Found::default()
     }
 }
 
@@ -371,6 +388,10 @@ impl Keys {
 }
 
 impl Screens for Keys {
+    fn leave(&mut self) {
+        self.seen.push("leave".into());
+    }
+
     fn choose(&mut self, head: &str, items: &[Line], default: usize) -> Option<usize> {
         let lines: Vec<String> = items
             .iter()
@@ -966,6 +987,90 @@ fn the_drive_of_the_images_only_store() {
              partition 5 (Apple recovery); sda | Drive, 275 GB: 168 GB free after partition 2 (Linux)"]);
     let (_, k) = walk(&[Some(0)], &StandIn::default(), only_on(found(None).drives, "sdb"));
     k.saw(&["; sdb | USB drive, 64 GB: STORE. Not this one: bazzite is stored on it, and nowhere else (grey)"]);
+}
+
+fn guid(n: u32) -> String {
+    format!("01234567-89ab-cdef-0123-4567890000{n:02x}")
+}
+
+/// `parts` with GUIDs, and these file systems.
+fn formatted(mut d: Drive, fs: &[&str]) -> Drive {
+    for (p, fs) in d.parts.iter_mut().zip(fs) {
+        (p.uuid, p.fs) = (guid(p.n), fs.to_string());
+    }
+    d
+}
+
+/// The tool is downloaded and run with psboot's screen gone, the drives are read again, and what it made is picked:
+/// the root, and /home, which is kept. Only the drive's Linux partitions are offered.
+#[test]
+fn a_drive_divided_by_hand() {
+    let i = StandIn { script: "echo psboot-install: done".into(), free: true, hand: true, ..Default::default() };
+    let tool = format!("{O}psboot-partitioner@{}", d('f'));
+    let catalog = catalog_json('b').replacen(r#""method""#, &format!(r#""partitioner":"{tool}","method""#), 1);
+    let parts = [
+        (1, 513, gpt::ESP, "esp"),
+        (513, 60 * 1024, gpt::LINUX_DATA, "home"),
+        (60 * 1024, 61 * 1024, gpt::LINUX_DATA, ""),
+        (61 * 1024, 200 * 1024, gpt::LINUX_DATA, "psboot:bluefin"),
+    ];
+    let sda = |n: usize| formatted(gpt_drive("sda", 256 << 30, false, &parts[..n]), &["vfat", "btrfs", "", "ext4"]);
+    let found = |n| Found { drives: vec![sda(n)], catalog: Some(Ok(catalog.clone().into_bytes())), ..Found::default() };
+    // bluefin; sda; by hand; change them; the third partition is too small; the fourth; /home on the third is not
+    // formatted; on the second; ext4; ostree; erase; Boot it.
+    let keys = [1, 0, 5, 1, 1, 2, 2, 1, 0, 0, 1, 0].map(Some);
+    let (o, k) = walk_on(&keys, &i, vec![found(2), found(4)]);
+    k.saw(&[
+        "Size of the new partition [0]: All of it | 210 GB; ",
+        "; Partition by hand… | Pick the partitions",
+        "Partition for bluefin [0]: Partition 2 (home) | btrfs. All on it is erased; Change the partitions… | In a",
+        "watch Getting the partitioning tool: psboot-install: done",
+        "leave",
+        "busy Looking at the drives",
+        "Partition for bluefin [0]: Partition 2 (home) | btrfs. All on it is erased; Partition 3 | No file system \
+         psboot knows. Not this one: a system takes 17 GB at least (grey); Partition 4 (psboot:bluefin) | ext4.",
+        "tell Not on partition 3: a system takes 17 GB at least",
+        "/home [0]: In the system's partition | Default; Partition 2 (home) | btrfs. It keeps what is on it; \
+         Partition 3 | No file system psboot knows. Not this one: /home takes ext4, btrfs or xfs (grey)",
+        "tell No /home on partition 3",
+        "Install on sda? [0]: Back | ; Erase partition 4 | All on partition 4 (psboot:bluefin) of sda, 149 GB, is \
+         erased. Partition 2 (home), 64 GB, is mounted on /home and keeps what is on it. Nothing else on the drive \
+         changes. Then bluefin is installed.",
+    ]);
+    assert_eq!(o, Outcome::Boot);
+    assert_eq!(*i.divided.lock().unwrap(), [tool, "sda".into()]);
+    let started = i.started.lock().unwrap();
+    let want = format!(
+        "target=part\ndrive=sda\ndrive_size={}\nroot_part={}\nhome_part={}\nlabel=bluefin\n",
+        256u64 << 30,
+        guid(4),
+        guid(2)
+    );
+    assert!(started[0].0.ends_with(&want), "{}", started[0].0);
+}
+
+/// Without a network, partitions that are there may be picked and not changed; a drive with no room for another is
+/// offered for them. Left after the tool ran, the menu reads the disks again.
+#[test]
+fn by_hand_without_the_tool() {
+    let i = StandIn { free: true, hand: true, reasons: true, ..Default::default() };
+    let drives =
+        || vec![formatted(gpt_drive("sda", 32 << 30, false, &[(1, 30 << 10, gpt::LINUX_DATA, "old")]), &["xfs"])];
+    let layouts = found(None).layouts;
+    let f = Found { drives: drives(), layouts, ..Found::default() };
+    let (o, k) = walk(&[Some(0), Some(0), Some(1), None, None], &i, f);
+    assert_eq!(o, Outcome::Nothing);
+    k.saw(&[
+        "By hand only: ",
+        "Partition for bazzite [0]: Partition 1 (old) | xfs. All on it is erased; Change the partitions… | the tool \
+         for it is downloaded, and there is no network (grey)",
+        "tell The partitions cannot be changed here",
+    ]);
+    let i = StandIn { script: "exit 0".into(), ..i };
+    let catalog = catalog_json('b').replacen(r#""method""#, r#""partitioner":"x","method""#, 1);
+    let f = || Found { drives: drives(), catalog: Some(Ok(catalog.clone().into_bytes())), ..Found::default() };
+    let (o, _) = walk_on(&[Some(1), Some(0), Some(1), None, None, None], &i, vec![f(), f()]);
+    assert_eq!(o, Outcome::Failed);
 }
 
 /// On a Mac: the confirmation says between which partitions it goes and which number changes.

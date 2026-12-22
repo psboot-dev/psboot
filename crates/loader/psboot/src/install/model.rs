@@ -1,5 +1,5 @@
 //! What the screens are made of: the drives and images found, and their text.
-use super::api::{Installer, Target};
+use super::api::{ByHand, Installer, Target};
 use super::{Layout, free};
 use crate::log;
 use crate::stores::part_node;
@@ -24,6 +24,8 @@ pub(crate) struct Found {
     pub catalog: Option<Result<Vec<u8>, String>>,
     /// The partition psboot was started from, as "Update psboot…" knows it.
     pub esp: Option<String>,
+    /// The partitioning tool ran: the drives' partitions may not be the ones the menu read.
+    pub changed: bool,
 }
 
 /// An image to install.
@@ -80,6 +82,19 @@ pub(crate) struct Shown<'a> {
     pub room: Option<Room>,
     /// What of its partition table is repaired first ([`Installer::damaged`]).
     pub damaged: Option<String>,
+    /// It can be divided by hand ([`Installer::by_hand`]), and, where that is the only way, why.
+    pub by_hand: Option<ByHand>,
+    pub only: Option<String>,
+}
+
+impl Shown<'_> {
+    /// Leaves it to be divided by hand, where it can be, because of `why`; else leaves it out.
+    pub fn refuse(&mut self, why: String) {
+        match self.by_hand {
+            Some(_) => self.only = Some(why),
+            None => self.out = Some(why),
+        }
+    }
 }
 
 /// The installer's targets of `found`'s drives: not the drive psboot was started from unless the installer installs
@@ -100,14 +115,22 @@ pub(crate) fn targets<'a>(found: &'a Found, i: &dyn Installer) -> Vec<Shown<'a>>
         } else {
             None
         };
-        v.push(Shown { target: t, drive, out: out.map(String::from), room, damaged: i.damaged(drive) });
+        let (damaged, by_hand) = (i.damaged(drive), i.by_hand(drive));
+        let mut shown = Shown { target: t, drive, out: None, room, damaged, by_hand, only: None };
+        if let Some(why) = out {
+            shown.refuse(why.into());
+        }
+        v.push(shown);
     }
     for drive in &found.drives {
         if !v.iter().any(|s| s.drive.name == drive.name)
             && let Some(why) = i.not_target(drive)
         {
             let target = Target { drive: drive.name.clone(), ..Target::default() };
-            v.push(Shown { target, drive, out: Some(why), room: None, damaged: None });
+            let (damaged, by_hand) = (i.damaged(drive), i.by_hand(drive));
+            let mut shown = Shown { target, drive, out: None, room: None, damaged, by_hand, only: None };
+            shown.refuse(why);
+            v.push(shown);
         }
     }
     v
@@ -115,7 +138,7 @@ pub(crate) fn targets<'a>(found: &'a Found, i: &dyn Installer) -> Vec<Shown<'a>>
 
 /// What "Install" does to a drive, as the installer's targets have it.
 pub(super) fn install_note(shown: &[Shown]) -> &'static str {
-    let usable = || shown.iter().filter(|t| t.out.is_none());
+    let usable = || shown.iter().filter(|t| t.out.is_none() && t.only.is_none());
     match (usable().any(|t| t.room.is_some()), usable().any(|t| t.room.is_none())) {
         (true, false) => "In a drive's free space: nothing on it is erased",
         (false, true) => "On a drive this erases",
@@ -176,6 +199,9 @@ pub(crate) fn about(s: &Shown) -> String {
             free::place(s.drive, r)
         ),
     };
+    if let Some(why) = &s.only {
+        return format!("{line}. By hand only: {why}");
+    }
     match (&s.out, &s.damaged) {
         (Some(why), _) => format!("{line}. Not this one: {why}"),
         (None, Some(_)) => format!("{line}. Its partition table is repaired first"),

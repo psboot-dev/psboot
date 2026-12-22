@@ -144,11 +144,12 @@ mod child;
 mod flow;
 mod found;
 mod free;
+mod hand;
 mod model;
 mod remove;
 mod screens;
 mod update;
-pub use api::{Installer, Target};
+pub use api::{ByHand, Installer, Target};
 pub(crate) use child::{Doing, run_child, watched};
 pub(crate) use flow::{Outcome, flow, repaired};
 #[cfg(feature = "live")]

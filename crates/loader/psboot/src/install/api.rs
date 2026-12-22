@@ -1,5 +1,5 @@
 //! The installer a platform gives psboot, and the drives it is offered.
-use psboot_blk::drives::Drive;
+use psboot_blk::drives::{Drive, Partition};
 use psboot_blk::free::Room;
 use psboot_images::installer::Words;
 use psboot_images::settings::{Backend, FILESYSTEMS, Filesystem};
@@ -58,6 +58,24 @@ pub trait Installer: Sync {
         let _ = drive;
         None
     }
+    /// What it installs to on `drive` when a person divides it: the partitions they may pick, and with
+    /// [`Installer::partition`] change; None, the default, for a drive it only installs to as it sees fit.
+    fn by_hand(&self, drive: &Drive) -> Option<ByHand> {
+        let _ = drive;
+        None
+    }
+    /// Starts downloading the partitioning tool, `reference` as the catalog names it, on psboot's network: its log
+    /// as [`Installer::start`]'s.
+    fn partitioner(&self, reference: &str) -> Result<Child, String> {
+        let _ = reference;
+        Err("the installer has no partitioning tool".into())
+    }
+    /// Starts that tool on `drive` (the kernel's name), psboot's screen and input released: it has a screen of its
+    /// own, and the drive has the partitions it made once it ended.
+    fn partition(&self, drive: &str) -> Result<Child, String> {
+        let _ = drive;
+        Err("the installer has no partitioning tool".into())
+    }
     /// Whether it removes a system it installed in free space ([`Installer::remove`]).
     fn removes(&self) -> bool {
         false
@@ -92,6 +110,15 @@ pub trait Installer: Sync {
         let _ = (esp, check, net);
         Err("the installer updates nothing".into())
     }
+}
+
+/// A drive a person divides ([`Installer::by_hand`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ByHand {
+    /// The settings' lines that name the drive.
+    pub settings: String,
+    /// Its partitions a system or /home may go on, each with its GUID.
+    pub parts: Vec<Partition>,
 }
 
 /// A drive an [`Installer`] installs to.
