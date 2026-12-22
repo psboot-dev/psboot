@@ -145,12 +145,19 @@ pub fn vector_size(b: &[u8]) -> Option<(u32, u32)> {
     (w <= SIDE && h <= SIDE).then_some((w, h))
 }
 
+/// An SVG, with no files of psboot's own through an <image href>; from_str, as from_data would unpack an svgz.
+#[cfg(feature = "svg")]
+fn svg_tree(b: &[u8]) -> Option<resvg::usvg::Tree> {
+    use resvg::usvg;
+    let mut resolvers = usvg::Resolvers::default();
+    resolvers.image_href.resolve_string = Box::new(|_, _, _| None);
+    let text = std::str::from_utf8(b).ok().filter(|_| b.len() <= 4 << 20)?;
+    usvg::Tree::from_str(text, &usvg::Options::default(), &resolvers).ok()
+}
+
 #[cfg(feature = "svg")]
 fn svg_size(b: &[u8]) -> Option<(u32, u32)> {
-    let text = std::str::from_utf8(b).ok().filter(|_| b.len() <= 4 << 20)?;
-    let mut opt = resvg::usvg::Options::default();
-    opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    let s = resvg::usvg::Tree::from_str(text, &opt).ok()?.size();
+    let s = svg_tree(b)?.size();
     Some(((s.width().round() as u32).max(1), (s.height().round() as u32).max(1)))
 }
 
@@ -161,12 +168,8 @@ fn svg_size(_: &[u8]) -> Option<(u32, u32)> {
 
 #[cfg(feature = "svg")]
 fn svg(b: &[u8], size: usize) -> Option<Sprite> {
-    use resvg::{tiny_skia, usvg};
-    // No files of psboot's own through an <image href>; from_str, as from_data would unpack an svgz.
-    let mut opt = usvg::Options::default();
-    opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    let text = std::str::from_utf8(b).ok().filter(|_| b.len() <= 4 << 20)?;
-    let tree = usvg::Tree::from_str(text, &opt).ok()?;
+    use resvg::tiny_skia;
+    let tree = svg_tree(b)?;
     let s = tree.size();
     let k = size as f32 / s.width().max(s.height());
     let (w, h) = (((s.width() * k).round() as u32).max(1), ((s.height() * k).round() as u32).max(1));
