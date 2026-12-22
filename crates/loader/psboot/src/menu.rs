@@ -147,6 +147,7 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
     let choice = ui::choose(ui::Menu {
         title: title(),
         entries: &shown,
+        row: true,
         tools: &tools,
         default: r.picked.unwrap_or(default),
         secs: r.secs.filter(|_| entries > 0),
@@ -190,7 +191,7 @@ fn in_menu(choice: ui::Choice, roots: &[Root], at: &[At], more: &[Found], corner
         }
         ui::Choice::Tool(k) => match corner.get(k) {
             Some(c) => Pick::Item(c.plugin, Place::Corner, c.n),
-            None => submenu(Place::Power),
+            None => submenu(Place::Power, "Power"),
         },
         ui::Choice::Boot(i) if i < entries => picked(at.get(i)),
         ui::Choice::Waited(i) if i < entries => waited(at.get(i)),
@@ -357,8 +358,7 @@ pub(crate) use items::{items, listed};
 #[cfg(test)]
 pub(crate) use submenu::looked;
 use submenu::{CAME, advanced, opened, submenu};
-pub(crate) use submenu::{behind, looking, take_behind};
-pub(crate) use submenu::{came, submenus};
+pub(crate) use submenu::{HERE, behind, came, looking, submenus, take_behind};
 
 #[cfg(test)]
 mod tests {

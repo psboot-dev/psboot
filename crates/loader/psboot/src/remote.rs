@@ -319,11 +319,8 @@ impl Plugin for Remote {
                 (Some(why), _) => why.clone(),
                 (None, ip) => {
                     let ip = ip.unwrap_or_else(|| "<address>".into());
-                    format!(
-                        "ssh root@{ip}\nHost key {}\n{} keys from psboot/authorized_keys log in.\n\
-                         Files: ssh root@{ip} cat <file> > <file>",
-                        s.fingerprint, s.keys
-                    )
+                    let none = if s.keys == 0 { "\nNo key in psboot/authorized_keys: nobody can log in" } else { "" };
+                    format!("ssh root@{ip}{none}\nHost key {}", s.fingerprint)
                 }
             }
         };

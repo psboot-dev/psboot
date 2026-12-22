@@ -51,7 +51,7 @@ if [ "$ARCH" != aarch64 ] && group menu; then
         { echo "uki-type2: not its os-release and PCR signature in /.extra"; grep -a "PSBOOT-QEMU-STUB\|passed on" "$OUT/uki-type2.log"; exit 1; }
     # Advanced, File systems, the root, /boot, its kernel, its initrd, more kernel arguments.
     if have "files, iso, written" PSBOOT_FILES; then
-        KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: File systems:ret;psboot: kroot: /:ret;psboot: kroot: /boot:right,right,ret;psboot: Initrd for vmlinuz:ret;psboot: Kernel arguments for vmlinuz?:= psboot-test=files,ret" \
+        KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: File systems:ret;psboot: kroot: /:ret;psboot: kroot: /boot:down,down,ret;psboot: Initrd for vmlinuz:ret;psboot: Kernel arguments for vmlinuz?:= psboot-test=files,ret" \
             run files "PSBOOT-QEMU-FINAL console=$CON psboot-test=files" "psboot.root=LABEL=kroot"
         # Advanced, ISO images, the image, its entry, its arguments.
         KEYS=end,left,ret STEPS="psboot: Advanced:down,ret;psboot: ISO images:ret;psboot: test.iso:ret;psboot: Kernel arguments for Try psboot test?:ret" \
@@ -94,8 +94,8 @@ if [ "$ARCH" != aarch64 ] && group misc && have "wifi, wifi-menu" HOSTAP; then
     run wifi "PSBOOT-QEMU-FINAL.*psboot-test=wifi-2" "psboot.root=net psboot.entry=wifi-2 psboot-test.wifi"
     said wifi | grep -aE "psboot: (Wi-Fi|network)"
     # A hidden network with a passphrase typed in the menu (Wi-Fi icon, Other network), then Network's first entry.
-    wifi="psboot: menu through:end;psboot: Wi-Fi: wlan0, 1 networks known:end,left,ret;psboot: Wi-Fi networks:end,left,ret"
-    wifi+=";psboot: Network name?:=psboot-test,ret;psboot: network: entries from:end,left,left,ret;psboot: Advanced:end,ret"
+    wifi="psboot: menu through:end;psboot: Wi-Fi: wlan0, 1 networks known:end,left,ret;psboot: Wi-Fi networks:end,ret"
+    wifi+=";psboot: Network name?:=psboot-test,ret;psboot: network: entries from:end,left,left,ret;psboot: Advanced:end,up,ret"
     TYPE="psboot menu 42" STEPS="$wifi;psboot: Network: 2 entries:ret;psboot: Boot Wi-Fi entry:ret" \
         run wifi-menu "PSBOOT-QEMU-FINAL.*psboot-test=wifi-[12]" "psboot.root=LABEL=kroot psboot-test.wifi=menu"
     said wifi-menu | grep -aE "psboot: (Wi-Fi|network|Passphrase)"

@@ -81,6 +81,7 @@ impl Plugin for Commands {
         vec![ui::Item {
             title: "Command line".into(),
             root: "psboot's commands and sh".into(),
+            section: crate::menu::HERE.into(),
             look,
             ..Default::default()
         }]

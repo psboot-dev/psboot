@@ -106,7 +106,7 @@ pub(crate) fn flow(
         return Outcome::Nothing;
     }
     let confirm =
-        [line("Back", "", "advanced"), line(format!("Update psboot from {from}"), about(&f, esp, this), "network")];
+        [line("Back", "", "back"), line(format!("Update psboot from {from}"), about(&f, esp, this), "network")];
     if s.choose("Update psboot?", &confirm, 0) != Some(1) {
         return Outcome::Nothing;
     }

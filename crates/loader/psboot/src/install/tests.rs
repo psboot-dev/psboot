@@ -372,8 +372,17 @@ impl Keys {
 
 impl Screens for Keys {
     fn choose(&mut self, head: &str, items: &[Line], default: usize) -> Option<usize> {
-        let lines: Vec<String> =
-            items.iter().map(|l| format!("{} | {}{}", l.title, l.sub, if l.off { " (grey)" } else { "" })).collect();
+        let lines: Vec<String> = items
+            .iter()
+            .map(|l| {
+                format!(
+                    "{} | {}{}",
+                    l.title,
+                    if l.sub.is_empty() { &l.value } else { &l.sub },
+                    if l.off { " (grey)" } else { "" }
+                )
+            })
+            .collect();
         self.seen.push(format!("{head} [{default}]: {}", lines.join("; ")));
         self.answers.pop_front().unwrap_or(None)
     }
@@ -1122,10 +1131,8 @@ fn the_menus_items_of_an_installer() {
     assert_eq!(shown(&i), [Item::Install, Item::Update]);
     i.free = true;
     assert_eq!(shown(&i), [Item::Install, Item::Remove, Item::Update]);
-    assert_eq!(
-        update_note(&i, "0.1.0+20261214050521-g78a93b37ae51"),
-        "Its new files from asahi.psboot.dev. This is psboot 0.1.0+20261214050521-g78a93b37ae51"
-    );
+    assert_eq!(update_note(&i), "Its new files from asahi.psboot.dev");
+    assert_eq!(short("0.1.0+20261214050521-g78a93b37ae51"), "0.1.0");
 }
 
 #[test]

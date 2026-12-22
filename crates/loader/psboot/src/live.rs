@@ -40,7 +40,7 @@ impl Plugin for Live {
         if !offered(place, policy().typed_boot, Path::new(INIT).is_file()) {
             return vec![];
         }
-        let look = ui::Look::system("disk", ITEM, ui::accent::SYSTEM);
+        let look = ui::Look::system("play", ITEM, ui::accent::SYSTEM);
         vec![ui::Item {
             title: ITEM.into(),
             root: "An image stored on a drive, in memory".into(),
@@ -103,7 +103,7 @@ pub(crate) fn offers(found: &Found, i: Option<&dyn Installer>) -> Vec<Offer> {
 }
 
 fn line(title: String, sub: String, icon: &'static str) -> Line {
-    Line { title, sub, icon, off: false }
+    Line { title, sub, icon, ..Line::default() }
 }
 
 /// The screens, from the image to its boot; `look` reads the drives, the stores and, when asked to, the catalog;
