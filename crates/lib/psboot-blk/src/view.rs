@@ -236,6 +236,32 @@ mod tests {
     }
 
     #[test]
+    fn free_space_on_both_sides_of_macos() {
+        let d = [
+            e(1, APPLE_ISC, 6, 128_005, "iBootSystemContainer"),
+            e(2, APFS, 30_000_000, 60_000_005, "Container"),
+            e(3, APPLE_RECOVERY, 90_000_000, 91_310_714, "RecoveryOSContainer"),
+        ];
+        let usable = (6, 91_310_714);
+        let v = views(4096, usable, &d, Slots::of(&d)).unwrap();
+        assert_eq!(
+            v.iter().map(|v| (v.first, v.last)).collect::<Vec<_>>(),
+            [(128_256, 29_999_871), (60_000_256, 89_999_871)]
+        );
+        assert!(v.iter().all(|v| v.entries(&d).is_empty()));
+        // A root made in the first, a /home in the second.
+        let made = |uuid: &str| vec![Entry { uuid: uuid.into(), ..e(1, LINUX_DATA, 256, 5_000_191, "") }];
+        let all = merged(&d, &[(v[0], made("root")), (v[1], made("home"))], 128, Slots::Ordered).unwrap();
+        assert!(checked(usable, &all, Slots::Ordered).is_ok());
+        assert_eq!(
+            all.iter().map(|e| (e.n, e.first_lba)).collect::<Vec<_>>(),
+            [(1, 6), (2, 128_256), (3, 30_000_000), (4, 60_000_256), (5, 90_000_000)]
+        );
+        // Apple's as they were but for their numbers.
+        assert_eq!([&all[0], &all[2], &all[4]].map(|e| Entry { n: 0, ..e.clone() }), d.map(|e| Entry { n: 0, ..e }));
+    }
+
+    #[test]
     fn a_pc_keeps_its_numbers() {
         let mib = 2048;
         let windows = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
