@@ -13,7 +13,7 @@ chain = ["dep:psboot-wim"]
 uboot = []
 
 [dependencies]
-uefi-raw = "0.18"
+uefi-raw = "0.17"
 psboot-chain = { path = "../crates/lib/psboot-chain" }
 psboot-wim = { path = "../crates/lib/psboot-wim", optional = true }
 
