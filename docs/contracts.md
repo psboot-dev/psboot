@@ -141,7 +141,7 @@ psboot-ps5's ps5-install), and between `auto` and its progress page. The words a
 | What | Form | From | To |
 |---|---|---|---|
 | Settings | A file of `key=value` lines (below), mode 0600: `/run/psboot-install.conf` (psboot), `/run/psboot-ps5-install.conf` (psboot-ps5) | The menu, psboot-ps5's payload | The installer, by `--settings` |
-| Command | `auto LABEL=<label> --settings FILE [--net IFACE]`; `store --to DEV [--live] -- IMAGE`; psboot-install only: `remove DRIVE N --name NAME -y [--esp PART]`, `repair DRIVE -y`, `update --esp PART [--check] [--net IFACE]` | The menu | The installer |
+| Command | `auto LABEL=<label> --settings FILE [--net IFACE]`; `store --to DEV [--live] -- IMAGE`; psboot-install only: `remove DRIVE N --name NAME -y [--esp PART]`, `repair DRIVE -y`, `partition DRIVE -- PROGRAM ARGS` (PROGRAM's environment has `PSBOOT_DISKS`, the nodes of the disks it may change, a space between), `update --esp PART [--check] [--net IFACE]` | The menu | The installer |
 | Log | Lines on stdout and stderr, each `<program>: <text>` | The installer | The menu's screen |
 | Step | `<program>: step: TEXT` | The installer | The menu's screen |
 | Progress | `<program>: progress: N% DETAIL` (N of 100, a tenth at most), or `<program>: progress: DETAIL` | The installer | The menu's screen |

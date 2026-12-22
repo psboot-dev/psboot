@@ -141,6 +141,11 @@ Usage:
                                  it get a number one lower
   psboot-install repair DRIVE    write the copy of DRIVE's partition table that a write cut short left damaged
                                  again from its other copy; the partitions stay as they are
+  psboot-install partition DRIVE -- PROGRAM ARGS...
+                                 run a partitioning tool on DRIVE's free space and Linux partitions, each stretch
+                                 of them a disk of its own (PSBOOT_DISKS: their nodes): no other partition of
+                                 DRIVE is on it. What the tool formats is written at once, DRIVE's partition
+                                 table when it ends
   psboot-install store IMAGE --to DRIVE [--live]
                                  store IMAGE, the installer runtime and the kernel bundle IMAGE needs, if any, in
                                  the image store (psboot/images/) on DRIVE, a FAT, exFAT or ext4 partition or the
@@ -215,6 +220,9 @@ impl Program for Commands {
                 Err(_) => usage_error(&format!("{n}: not a partition number")),
             }),
             ["repair", drive] => as_root().and_then(|()| crate::free::repair(drive, a.yes)),
+            ["partition", drive, program @ ..] if !program.is_empty() => {
+                as_root().and_then(|()| crate::partition::command(drive, program))
+            }
             ["update"] => as_root().and_then(|()| match esp {
                 Some(esp) => update().and_then(|url| crate::update::command(url, esp, a.switch("--check"))),
                 None => usage_error("update needs --esp PARTITION"),

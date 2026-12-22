@@ -1099,3 +1099,44 @@ fn the_disk_is_locked_from_udev_while_its_table_changes() {
     drop(l);
     let _ = fs::remove_file(&img);
 }
+
+/// A partitioning tool on a loop device with a Mac's table: it sees one disk with the Linux partition on it, deletes
+/// that and makes two, one formatted; Apple's partitions and the ESP as they were, but for the recovery's number.
+#[test]
+#[ignore = "needs root, losetup, nbd and parted"]
+fn a_tool_partitions_a_macs_free_space_on_a_loop_device() {
+    let (img, f, _) = mac("tool", 256 * MIB);
+    let (was, e, _) = plan(&f, 4096, Some(32 * MIB), "old").unwrap();
+    add(&f, 4096, &was, &e).unwrap();
+    let Some(mut l) = Loop::new(&img, 4096) else { return };
+    let before = l.bytes();
+    let sh = |script: &str| crate::partition::command(&l.dev, &["sh", "-ec", script]);
+    // Nothing changed: the disk byte for byte as it was.
+    sh("test $(parted -ms $PSBOOT_DISKS unit s print | tee /dev/stderr | grep -c '^[0-9]:') = 1").unwrap();
+    assert_eq!(l.bytes(), before);
+    l.kernel_has_the_table(4096);
+    let e = sh("parted -s $PSBOOT_DISKS rm 1 mkpart x fat32 1MiB 50MiB set 1 esp on").unwrap_err();
+    assert!(e.contains("EFI system"), "{e}");
+    assert_eq!(l.bytes(), before);
+    l.kernel_has_the_table(4096);
+    sh("d=$PSBOOT_DISKS; parted -s $d rm 1 mkpart home ext4 60MiB 100MiB mkpart root ext4 1MiB 60MiB
+        udevadm settle; mkfs.ext4 -q -F -L made ${d}p1")
+    .unwrap();
+    l.kernel_has_the_table(4096);
+    l.verified();
+    let now = gpt::both(&File::open(&l.dev).unwrap(), 4096).unwrap().1;
+    let names: Vec<&str> = now[4..].iter().map(|e| e.name.as_str()).collect();
+    assert_eq!((names, &now[..4]), (vec!["root", "home", "RecoveryOSContainer"], &was[..4]));
+    // Written: the tables, and what was formatted.
+    let n = (5..7).find(|&n| probe(Path::new(&l.part(n))).is_some_and(|p| p.label == "made")).unwrap();
+    let e = &now[n as usize - 1];
+    let elsewhere = outside(&before, &l.bytes(), 4096, &[]);
+    assert!(elsewhere.iter().all(|i| (e.first_lba..=e.last_lba).contains(i)), "{elsewhere:?}");
+    // Refused while one is mounted.
+    l.mount(n);
+    let e = crate::partition::command(&l.dev, &["true"]).unwrap_err();
+    assert!(e.contains("is in use"), "{e}");
+    l.kernel_has_the_table(4096);
+    drop(l);
+    let _ = fs::remove_file(&img);
+}

@@ -30,7 +30,7 @@ fn is_block(path: &str) -> bool {
 }
 
 /// A new random GUID (version 4).
-fn guid() -> Res<String> {
+pub fn guid() -> Res<String> {
     let mut g = [0; 16];
     File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut g)).map_err(|e| format!("/dev/urandom: {e}"))?;
     g[7] = g[7] & 0x0f | 0x40;
@@ -128,7 +128,7 @@ pub fn delete(f: &File, sector: u64, was: &[Entry], n: u32) -> Res {
     read_back(f, sector, &without(was, n))
 }
 
-fn lbas(v: &[Entry]) -> Vec<(u32, u64, u64)> {
+pub fn lbas(v: &[Entry]) -> Vec<(u32, u64, u64)> {
     v.iter().map(|e| (e.n, e.first_lba, e.last_lba)).collect()
 }
 
@@ -178,7 +178,7 @@ fn kernel_kept(
     }
 }
 
-fn whole_disk(drive: &str) -> Res<String> {
+pub fn whole_disk(drive: &str) -> Res<String> {
     let disk = if drive.starts_with('/') { drive.to_string() } else { format!("/dev/{drive}") };
     if sysfs(&disk, "partition").is_some() {
         return Err(format!("{disk} is a partition, not a whole disk"));
@@ -186,7 +186,7 @@ fn whole_disk(drive: &str) -> Res<String> {
     Ok(disk)
 }
 
-fn open_rw(disk: &str) -> Res<File> {
+pub fn open_rw(disk: &str) -> Res<File> {
     OpenOptions::new().read(true).write(true).open(disk).map_err(|e| format!("{disk}: {e}"))
 }
 
