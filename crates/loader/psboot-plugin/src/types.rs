@@ -9,8 +9,10 @@ use alloc::vec::Vec;
 pub struct Item {
     pub id: String,
     pub title: String,
-    /// The line under the title.
+    /// What more there is to say of it, shown for the one picked.
     pub sub: String,
+    /// Short, at the end of its row: a size, a state. An older psboot does not show it.
+    pub value: String,
     /// A theme's icon id ("folder", "disk", "wifi"...).
     pub icon: String,
     /// Grey.

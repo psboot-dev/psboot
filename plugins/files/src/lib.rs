@@ -35,9 +35,18 @@ impl host::Plugin for Files {
             return vec![];
         }
         let sub = "A kernel or an entry on any disk".into();
-        let browse = Item { id: "browse".into(), title: "Browse files".into(), sub, icon: "folder".into(), off: false };
+        let browse = Item {
+            id: "browse".into(),
+            title: "Browse files".into(),
+            sub,
+            icon: "folder".into(),
+            ..Default::default()
+        };
         let sub = "Every .iso on the disks".into();
-        vec![browse, Item { id: "iso".into(), title: "ISO images".into(), sub, icon: "disk".into(), off: false }]
+        vec![
+            browse,
+            Item { id: "iso".into(), title: "ISO images".into(), sub, icon: "disc".into(), ..Default::default() },
+        ]
     }
 
     fn picked(&self, _place: Place, id: &str) -> Picked {
@@ -62,7 +71,8 @@ fn file_systems() {
             .iter()
             .map(|d| Item {
                 title: if d.label.is_empty() { name(&d.dev).into() } else { d.label.clone() },
-                sub: format!("{}, {}", d.kind, d.dev),
+                sub: d.dev.clone(),
+                value: d.kind.clone(),
                 icon: "disk".into(),
                 ..Default::default()
             })
@@ -245,16 +255,17 @@ fn folder(title: &str, d: &Disk, top: &str, dir: &str) {
             .iter()
             .map(|(p, at, k)| {
                 let bytes = || size(at.as_deref().map_or(0, size_of));
-                let (icon, sub) = match k {
-                    Kind::Dir => ("folder", "Folder".to_string()),
-                    Kind::Kernel => ("kernel", format!("Kernel, {}", bytes())),
-                    Kind::Uki => ("kernel", format!("Unified kernel image, {}", bytes())),
-                    Kind::Entry => ("file", "Boot entry".into()),
-                    Kind::Iso => ("disk", format!("ISO image, {}", bytes())),
-                    Kind::Other if at.is_none() => ("file", "A link out of its file system".into()),
-                    Kind::Other => ("file", bytes()),
+                let (icon, sub, value) = match k {
+                    Kind::Dir => ("folder", "", String::new()),
+                    Kind::Kernel => ("kernel", "Kernel", bytes()),
+                    Kind::Uki => ("kernel", "Unified kernel image", bytes()),
+                    Kind::Entry => ("play", "", "Boot entry".into()),
+                    Kind::Iso => ("disc", "ISO image", bytes()),
+                    Kind::Other if at.is_none() => ("file", "A link out of its file system", String::new()),
+                    Kind::Other => ("file", "", bytes()),
                 };
-                Item { title: name(p).into(), sub, icon: icon.into(), ..Default::default() }
+                let off = at.is_none();
+                Item { title: name(p).into(), sub: sub.into(), value, icon: icon.into(), off, ..Default::default() }
             })
             .collect();
         let Some(n) = host::choose(&format!("{title}: {shown}"), items, last.min(found.len() - 1)) else { return };
@@ -315,7 +326,7 @@ fn kernel(n: &str, dev: &str, top: &str, k: &str) -> Option<String> {
     initrds.dedup();
     let mut items: Vec<Item> = initrds
         .iter()
-        .map(|p| Item { title: name(p).into(), sub: size(size_of(p)), icon: "file".into(), ..Default::default() })
+        .map(|p| Item { title: name(p).into(), value: size(size_of(p)), icon: "file".into(), ..Default::default() })
         .collect();
     items.push(Item { title: "No initrd".into(), icon: "file".into(), ..Default::default() });
     let i = host::choose(&format!("Initrd for {n}"), items, 0)?;

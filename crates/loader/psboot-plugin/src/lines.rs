@@ -25,7 +25,7 @@ fn message(line: &str) -> Option<(String, Json)> {
 impl Item {
     fn json(&self) -> String {
         let mut f = vec![("id", quote(&self.id)), ("title", quote(&self.title))];
-        for (k, v) in [("sub", &self.sub), ("icon", &self.icon)] {
+        for (k, v) in [("sub", &self.sub), ("value", &self.value), ("icon", &self.icon)] {
             if !v.is_empty() {
                 f.push((k, quote(v)));
             }
@@ -42,6 +42,7 @@ impl Item {
             id: s("id"),
             title: s("title"),
             sub: s("sub"),
+            value: s("value"),
             icon: s("icon"),
             off: j.get("off") == Some(&Json::Bool(true)),
         }

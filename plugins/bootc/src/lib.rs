@@ -60,7 +60,13 @@ impl host::Plugin for Bootc {
             return vec![];
         }
         let sub = "A container image from its registry, run in memory".into();
-        vec![Item { id: "bootc".into(), title: "Container image…".into(), sub, icon: "net".into(), off: false }]
+        vec![Item {
+            id: "bootc".into(),
+            title: "Container image…".into(),
+            sub,
+            icon: "disc".into(),
+            ..Default::default()
+        }]
     }
 
     fn picked(&self, _place: Place, _id: &str) -> Picked {

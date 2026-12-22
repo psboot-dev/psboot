@@ -67,11 +67,11 @@ pub fn images() {
                 let on = if d.label.is_empty() { name(&d.dev) } else { &d.label };
                 if p.is_empty() {
                     let sub = format!("ISO image written to {}", d.dev);
-                    return Item { title: on.into(), sub, icon: "disk".into(), ..Default::default() };
+                    return Item { title: on.into(), sub, icon: "disc".into(), ..Default::default() };
                 }
                 let at = parent(p.strip_prefix(top.as_str()).unwrap_or(p));
-                let sub = format!("{on}:{}/, {}", at, size(size_of(p)));
-                Item { title: name(p).into(), sub, icon: "disk".into(), ..Default::default() }
+                let (sub, value) = (format!("{on}:{at}/"), size(size_of(p)));
+                Item { title: name(p).into(), sub, value, icon: "disc".into(), ..Default::default() }
             })
             .collect();
         let Some(n) = host::choose("ISO images", items, last) else { return };

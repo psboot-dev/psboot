@@ -61,7 +61,8 @@ impl host::Plugin for Windows {
         let item = |(n, f): (usize, &Found)| {
             let name = f.dev.trim_start_matches("/dev/");
             let sub = if f.usb { format!("USB drive, {name}") } else { name.to_string() };
-            Item { id: efi::auto_id(ID, n), title: "Windows".into(), sub, icon: "windows".into(), off: false }
+            let id = efi::auto_id(ID, n);
+            Item { id, title: "Windows".into(), sub, icon: "windows".into(), ..Default::default() }
         };
         self.found().iter().enumerate().map(item).collect()
     }
