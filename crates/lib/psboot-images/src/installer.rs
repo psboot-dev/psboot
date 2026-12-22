@@ -9,6 +9,8 @@ pub const LIST: &str = "list";
 /// Its target (the settings' `target=`): a new partition in a drive's free space, the partitions
 /// after it one number higher, nothing on them changed.
 pub const FREE: &str = "free";
+/// Another: a partition chosen for the root, all on it erased, and one for /home, as it is.
+pub const PART: &str = "part";
 /// Made while an install or a store runs, by any installer on psboot-install: it stops at its next safe point.
 pub const CANCEL: &str = "/run/psboot-install.cancel";
 /// Where psboot-install's `auto` keeps its whole log, which psboot's install page names.

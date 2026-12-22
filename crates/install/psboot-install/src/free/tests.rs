@@ -1099,3 +1099,131 @@ fn the_disk_is_locked_from_udev_while_its_table_changes() {
     drop(l);
     let _ = fs::remove_file(&img);
 }
+
+/// A partitioning tool on a loop device with a Mac's table: it sees one disk with the Linux partition on it, deletes
+/// that and makes two, one formatted; Apple's partitions and the ESP as they were, but for the recovery's number.
+#[test]
+#[ignore = "needs root, losetup, nbd and parted"]
+fn a_tool_partitions_a_macs_free_space_on_a_loop_device() {
+    let (img, f, _) = mac("tool", 256 * MIB);
+    let (was, e, _) = plan(&f, 4096, Some(32 * MIB), "old").unwrap();
+    add(&f, 4096, &was, &e).unwrap();
+    let Some(mut l) = Loop::new(&img, 4096) else { return };
+    let before = l.bytes();
+    let sh = |script: &str| crate::partition::command(&crate::partition::Ordinary, &l.dev, &["sh", "-ec", script]);
+    // Nothing changed: the disk byte for byte as it was.
+    sh("test $(parted -ms $PSBOOT_DISKS unit s print | tee /dev/stderr | grep -c '^[0-9]:') = 1").unwrap();
+    assert_eq!(l.bytes(), before);
+    l.kernel_has_the_table(4096);
+    let e = sh("parted -s $PSBOOT_DISKS rm 1 mkpart x fat32 1MiB 50MiB set 1 esp on").unwrap_err();
+    assert!(e.contains("EFI system"), "{e}");
+    assert_eq!(l.bytes(), before);
+    l.kernel_has_the_table(4096);
+    sh("d=$PSBOOT_DISKS; parted -s $d rm 1 mkpart home ext4 60MiB 100MiB mkpart root ext4 1MiB 60MiB
+        udevadm settle; mkfs.ext4 -q -F -L made ${d}p1")
+    .unwrap();
+    l.kernel_has_the_table(4096);
+    l.verified();
+    let now = gpt::both(&File::open(&l.dev).unwrap(), 4096).unwrap().1;
+    let names: Vec<&str> = now[4..].iter().map(|e| e.name.as_str()).collect();
+    assert_eq!((names, &now[..4]), (vec!["root", "home", "RecoveryOSContainer"], &was[..4]));
+    // Written: the tables, and what was formatted.
+    let n = (5..7).find(|&n| probe(Path::new(&l.part(n))).is_some_and(|p| p.label == "made")).unwrap();
+    let e = &now[n as usize - 1];
+    let elsewhere = outside(&before, &l.bytes(), 4096, &[]);
+    assert!(elsewhere.iter().all(|i| (e.first_lba..=e.last_lba).contains(i)), "{elsewhere:?}");
+    // Refused while one is mounted.
+    l.mount(n);
+    let e = crate::partition::command(&crate::partition::Ordinary, &l.dev, &["true"]).unwrap_err();
+    assert!(e.contains("is in use"), "{e}");
+    l.kernel_has_the_table(4096);
+    drop(l);
+    let _ = fs::remove_file(&img);
+}
+
+/// The root in one partition of a Mac's disk, /home in another: one name in the table changes, and /home gets its
+/// SELinux label and keeps its files. Refused: a partition that is not Linux's, /home on the root or without a file
+/// system, and a partition in use.
+#[test]
+#[ignore = "needs root and losetup"]
+fn the_partitions_chosen_on_a_loop_device() {
+    use crate::chosen::Chosen;
+    generic();
+    let (img, f, _) = mac("chosen", 256 * MIB);
+    for label in ["old", "data"] {
+        let (was, e, _) = plan(&f, 4096, Some(48 * MIB), label).unwrap();
+        add(&f, 4096, &was, &e).unwrap();
+    }
+    let Some(mut l) = Loop::new(&img, 4096) else { return };
+    let was = gpt::both(&f, 4096).unwrap().1;
+    let uuid = |n: u32| was[n as usize - 1].uuid.as_str();
+    let r = root("fedora");
+    let name = l.dev.trim_start_matches("/dev/").to_string();
+    let chosen = |root: &str, home: Option<&str>| {
+        let home = home.map_or(String::new(), |h| format!("home_part={h}\n"));
+        let conf = format!("target=part\ndrive={name}\ndrive_size={}\nroot_part={root}\n{home}", 256 * MIB);
+        let mut t = Chosen::new(&crate::partition::Ordinary, &conf).unwrap();
+        t.find("img", &r).map(|()| t)
+    };
+    let refused = |root: &str, home: Option<&str>| chosen(root, home).err().unwrap();
+    let no = refused(uuid(2), None);
+    assert!(no.contains("partition 2 (Container) is not a Linux partition"), "{no}");
+    assert!(refused(uuid(5), Some(uuid(5))).contains("one partition"));
+    assert!(refused(uuid(5), Some(uuid(6))).contains("has no file system"));
+    assert!(refused(&guid().unwrap(), None).contains("no partition"));
+
+    tool("mkfs.ext4", &["-q", "-F", "-L", "data"], Path::new(&l.part(6)), "");
+    l.mount(6);
+    fs::write(l.dir(6).join("file"), "mine").unwrap();
+    assert!(refused(uuid(5), Some(uuid(6))).contains("is mounted on"));
+    l.umount();
+    let mut t = chosen(uuid(5), Some(uuid(6))).unwrap();
+    t.prepare("img", &r).unwrap();
+    assert_eq!(t.parts(), [l.part(5)]);
+    let home = probe(Path::new(&l.part(6))).unwrap();
+    let karg = format!("systemd.mount-extra=UUID={}:/var/home:ext4:defaults", home.uuid);
+    assert_eq!(t.method_args(), ["--karg".to_string(), karg]);
+    let mut want = was.clone();
+    want[4].name = "psboot:fedora".into();
+    assert_eq!(gpt::both(&File::open(&l.dev).unwrap(), 4096).unwrap().1, want);
+    l.kernel_has_the_table(4096);
+    l.verified();
+    l.mount(6);
+    assert_eq!(fs::read_to_string(l.dir(6).join("file")).unwrap(), "mine");
+    let label = Command::new("getfattr").args(["-n", "security.selinux", "--only-values"]).arg(l.dir(6)).output();
+    if let Ok(o) = label {
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim_end_matches('\0'), "system_u:object_r:home_root_t:s0");
+    }
+    drop(l);
+    let _ = fs::remove_file(&img);
+}
+
+/// `target=part`: /home on a btrfs that two of the drive's partitions are.
+#[test]
+#[ignore = "needs root and losetup"]
+fn a_home_on_two_partitions_on_a_loop_device() {
+    use crate::chosen::Chosen;
+    generic();
+    let (img, f) = image("two", 512 * MIB);
+    let data = |at: u64, to: u64, name| (at * 256, to * 256 - 1, gpt::LINUX_DATA, name);
+    fdisk_4k(&img, &[data(1, 17, "old"), data(17, 217, "a"), data(217, 417, "b")]);
+    let Some(mut l) = Loop::new(&img, 4096) else { return };
+    let was = gpt::both(&f, 4096).unwrap().1;
+    let r = root("fedora");
+    let name = l.dev.trim_start_matches("/dev/").to_string();
+    let chosen = |root: u32, home: u32| {
+        let uuid = |n: u32| was[n as usize - 1].uuid.as_str();
+        let parts = format!("root_part={}\nhome_part={}\n", uuid(root), uuid(home));
+        let conf = format!("target=part\ndrive={name}\ndrive_size={}\n{parts}", 512 * MIB);
+        let mut t = Chosen::new(&crate::partition::Ordinary, &conf).unwrap();
+        t.find("img", &r).map(|()| t)
+    };
+    tool("mkfs.btrfs", &["-q", "-f", &l.part(2)], Path::new(&l.part(3)), "");
+    let forget = Command::new("btrfs").args(["device", "scan", "--forget"]).status();
+    assert!(forget.unwrap().success());
+    assert!(chosen(3, 1).err().unwrap().contains("is on other partitions too"));
+    chosen(1, 3).unwrap().prepare("img", &r).unwrap();
+    l.umount();
+    drop(l);
+    let _ = fs::remove_file(&img);
+}

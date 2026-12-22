@@ -61,7 +61,7 @@ jobs:
           shellcheck -x build/*.sh tests/*.sh tests/qemu/*.sh .github/*.sh
       - name: The crates, as a user
         run: |
-          sh .github/apt.sh install e2fsprogs fdisk gdisk dosfstools cryptsetup-bin lvm2 exfatprogs ntfs-3g xorriso squashfs-tools wimtools
+          sh .github/apt.sh install e2fsprogs fdisk gdisk parted dosfstools cryptsetup-bin lvm2 exfatprogs ntfs-3g xorriso squashfs-tools wimtools
           sh .github/rust.sh
           rustup component add rustfmt
           for m in Cargo.toml plugins/Cargo.toml stub/Cargo.toml uefi/Cargo.toml uefi/pc/Cargo.toml winpe/Cargo.toml tests/driver/Cargo.toml; do

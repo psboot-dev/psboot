@@ -1,7 +1,8 @@
 //! The screens of an install, from the image to the running installer.
-use super::api::Installer;
+use super::api::{Installer, Target};
 use super::child::{Doing, run_child};
-use super::free;
+use super::free::{self, How};
+use super::hand::{self, Hand};
 use super::model::{
     Found, Image, Part, Shown, about, contents, images, install_note, list, model, part_about, part_title,
     settings_text, size, store_parts, targets,
@@ -9,6 +10,8 @@ use super::model::{
 use super::screens::{Line, Screens, line};
 use crate::log;
 use psboot_blk::drives::Drive;
+use psboot_blk::free::Room;
+use psboot_images::catalog::List;
 use psboot_images::settings::Backend;
 use psboot_images::store::DIR;
 
@@ -47,7 +50,7 @@ pub(crate) enum Outcome {
 
 /// The drives and their image stores read again, after a store; the catalog as it came.
 pub(crate) fn again(look: &dyn Fn(bool) -> Found, old: Found) -> Found {
-    Found { catalog: old.catalog, ..look(false) }
+    Found { catalog: old.catalog, changed: old.changed, ..look(false) }
 }
 
 /// The screens, from the image to the install's end; `look` reads the drives, the stores and, when asked to, the
@@ -55,7 +58,20 @@ pub(crate) fn again(look: &dyn Fn(bool) -> Found, old: Found) -> Found {
 pub(crate) fn flow(s: &mut dyn Screens, i: &dyn Installer, look: &dyn Fn(bool) -> Found, net: Option<&str>) -> Outcome {
     s.busy("Looking for images");
     let mut found = look(true);
-    let list = list(&found, i.list());
+    match images_flow(s, i, look, &mut found, net) {
+        Outcome::Nothing if found.changed => Outcome::Failed,
+        o => o,
+    }
+}
+
+fn images_flow(
+    s: &mut dyn Screens,
+    i: &dyn Installer,
+    look: &dyn Fn(bool) -> Found,
+    found: &mut Found,
+    net: Option<&str>,
+) -> Outcome {
+    let list = list(found, i.list());
     let mut images = images(&found.layouts, list.as_ref(), i.list());
     if images.is_empty() {
         let net = match &found.catalog {
@@ -82,7 +98,7 @@ pub(crate) fn flow(s: &mut dyn Screens, i: &dyn Installer, look: &dyn Fn(bool) -
         let image = images[n].clone();
         if image.stored.is_empty() && i.stores() {
             let how = [
-                line("Install", install_note(&targets(&found, i)), "disk"),
+                line("Install", install_note(&targets(found, i)), "disk"),
                 line(
                     "Download to a USB drive",
                     format!("Saved in {}/ on it, for later without the network", DIR),
@@ -91,9 +107,9 @@ pub(crate) fn flow(s: &mut dyn Screens, i: &dyn Installer, look: &dyn Fn(bool) -
             ];
             match s.choose(&image.name, &how, 0) {
                 Some(1) => {
-                    if download(s, i, &found, &image.image, &image.name, false).is_some() {
+                    if download(s, i, found, &image.image, &image.name, false).is_some() {
                         s.busy("Looking for images");
-                        found = again(look, found);
+                        *found = again(look, std::mem::take(found));
                         images = self::images(&found.layouts, list.as_ref(), i.list());
                     }
                     continue;
@@ -102,41 +118,53 @@ pub(crate) fn flow(s: &mut dyn Screens, i: &dyn Installer, look: &dyn Fn(bool) -
                 None => continue,
             }
         }
-        // The catalog's runtime makes the root; a store that has the image names its own.
-        let runtime = list.as_ref().and_then(|l| l.runtime.as_deref());
-        match after_image(s, i, &found, &image, runtime, net) {
+        match after_image(s, i, look, found, &image, list.as_ref(), net) {
             Some(o) => return o,
             None => continue,
         }
     }
 }
 
+/// Where the system goes: a drive, and what of it.
+enum Place {
+    Erased,
+    /// In free space, with that many GiB or all of it.
+    Free(Room, Option<u64>),
+    Hand(Box<Hand>),
+}
+
 /// From the drive on; None: back to the images.
 fn after_image(
     s: &mut dyn Screens,
     i: &dyn Installer,
-    found: &Found,
+    look: &dyn Fn(bool) -> Found,
+    found: &mut Found,
     image: &Image,
-    runtime: Option<&str>,
+    list: Option<&List>,
     net: Option<&str>,
 ) -> Option<Outcome> {
-    // Its only store is no drive to erase; its free space is as good as any.
-    let mut shown: Vec<Shown> = targets(found, i);
-    for t in shown.iter_mut().filter(|t| t.room.is_none() && image.stored == [t.target.drive.as_str()]) {
-        t.out = Some(format!("{} is stored on it, and nowhere else", image.name));
-    }
-    let (usable, out): (Vec<&Shown>, Vec<&Shown>) = shown.iter().partition(|t| t.out.is_none());
-    if usable.is_empty() {
-        let why: Vec<String> =
-            out.iter().map(|t| format!("{}: {}", model(t.drive), t.out.as_deref().unwrap_or(""))).collect();
-        let note =
-            if why.is_empty() { "None of the drives here is one the installer takes.".into() } else { why.join("\n") };
-        s.tell("No drive to install to", &note);
-        return None;
-    }
-    // The drives left out after the others, grey, each with why.
-    let listed: Vec<&Shown> = usable.iter().chain(&out).copied().collect();
+    // The catalog's runtime makes the root; a store that has the image names its own.
+    let runtime = list.and_then(|l| l.runtime.as_deref());
     loop {
+        // Its only store is no drive to erase; its free space is as good as any.
+        let mut shown: Vec<Shown> = targets(found, i);
+        for t in shown.iter_mut().filter(|t| t.room.is_none() && image.stored == [t.target.drive.as_str()]) {
+            t.refuse(format!("{} is stored on it, and nowhere else", image.name));
+        }
+        let (usable, out): (Vec<&Shown>, Vec<&Shown>) = shown.iter().partition(|t| t.out.is_none());
+        if usable.is_empty() {
+            let why: Vec<String> =
+                out.iter().map(|t| format!("{}: {}", model(t.drive), t.out.as_deref().unwrap_or(""))).collect();
+            let note = if why.is_empty() {
+                "None of the drives here is one the installer takes.".into()
+            } else {
+                why.join("\n")
+            };
+            s.tell("No drive to install to", &note);
+            return None;
+        }
+        // The drives left out after the others, grey, each with why.
+        let listed: Vec<&Shown> = usable.iter().chain(&out).copied().collect();
         let lines: Vec<Line> = listed
             .iter()
             .map(|t| Line { off: t.out.is_some(), ..line(model(t.drive), about(t), "disk").value(size(t.drive.size)) })
@@ -150,58 +178,41 @@ fn after_image(
         if t.damaged.is_some() && !repaired(s, i, t.drive) {
             continue;
         }
-        // In free space: how much of it.
-        let gib = match &t.room {
-            None => None,
-            Some(r) => match free::how_much(s, r.bytes(t.drive.sector)) {
-                Some(g) => g,
-                None => continue,
-            },
+        let how = match (&t.only, &t.room, &t.by_hand) {
+            (Some(_), ..) => Some(How::ByHand),
+            (None, Some(r), hand) => free::how_much(s, r.bytes(t.drive.sector), hand.is_some()),
+            (None, None, Some(_)) => hand::erase_or(s, t.drive),
+            (None, None, None) => Some(How::Auto(None)),
+        };
+        let (mut drive, mut target, room) = (t.drive.clone(), t.target.clone(), t.room);
+        let place = match (how, room) {
+            (None, _) => continue,
+            (Some(How::Auto(gib)), Some(r)) => Place::Free(r, gib),
+            (Some(How::Auto(_)), None) => Place::Erased,
+            (Some(How::ByHand), _) => {
+                let Some(h) = hand::pick(s, i, found, look, list, &image.name, &drive.name) else { continue };
+                target.settings = h.by.settings.clone();
+                drive = h.drive.clone();
+                Place::Hand(Box::new(h))
+            }
         };
         let Some(fs) = pick(s, "File system", &i.filesystems(), |f| f.name) else { continue };
-        let Some(backend) = pick_backend(s, &i.backends(fs, t.drive, found.esp.as_deref())) else { continue };
-        // In free space, a backend that keeps its boot files on an ESP puts them on psboot's.
-        let esp = found.esp.as_deref().filter(|_| t.room.is_some() && backend.uses_esp());
-        let (head, confirm) = match &t.room {
-            None => {
-                let what = if t.target.what.is_empty() { "drive" } else { t.target.what.as_str() };
-                let erase = format!("Erase the {what} {}, {}", model(t.drive), size(t.drive.size));
-                let gone = match contents(t.drive).as_str() {
-                    "blank" => "It is blank.".to_string(),
-                    c => format!("All of it goes: {c}."),
-                };
-                (
-                    format!("Erase {}?", model(t.drive)),
-                    line(&erase, format!("{gone} Then {} is installed.", image.name), "warning"),
-                )
-            }
-            Some(r) => {
-                let new = size(gib.map_or(r.bytes(t.drive.sector), |g| g << 30));
-                let beside = esp.map_or(String::new(), |e| {
-                    format!(" Its boot entries and kernels go on psboot's ESP, {e}, beside psboot's files.")
-                });
-                let what = format!(
-                    "A new partition of {new} on {}, in the free space {}. {}Nothing on the drive is erased. Then {} \
-                     is installed.{beside}",
-                    model(t.drive),
-                    free::place(t.drive, r),
-                    free::renumbered(t.drive, r.slot, true),
-                    image.name
-                );
-                (
-                    format!("Install on {}?", model(t.drive)),
-                    line(format!("Install {} in free space", image.name), what, "disk"),
-                )
-            }
+        let esp = match &place {
+            Place::Hand(h) => h.by.esp.as_deref(),
+            _ => found.esp.as_deref(),
         };
+        let Some(backend) = pick_backend(s, &i.backends(fs, &drive, esp)) else { continue };
+        // On a drive that is not erased, a backend that keeps its boot files on an ESP puts them on psboot's.
+        let esp = esp.filter(|_| !matches!(place, Place::Erased) && backend.uses_esp());
+        let (head, confirm) = confirmation(image, &drive, &target, &place, esp);
         if s.choose(&head, &[line("Back", "", "back"), confirm], 0) != Some(1) {
             continue;
         }
-        let text = match t.room {
-            None => settings_text(image, &t.target, fs, backend, runtime),
-            Some(_) => settings_text(image, &t.target, fs, backend, runtime)
-                .and_then(|text| free::settings(text, &free::label(&image.name, &found.drives), gib, esp)),
-        };
+        let text = settings_text(image, &target, fs, backend, runtime).and_then(|text| match &place {
+            Place::Erased => Ok(text),
+            Place::Free(_, gib) => free::settings(text, &free::label(&image.name, &found.drives), *gib, esp),
+            Place::Hand(h) => free::settings(text + &h.parts()?, &h.label(&image.name, &found.drives), None, esp),
+        });
         let text = match text {
             Ok(t) => t,
             Err(e) => {
@@ -209,7 +220,40 @@ fn after_image(
                 continue;
             }
         };
-        return Some(run(s, i, &text, &format!("Installing {} on {}", image.name, model(t.drive)), net));
+        return Some(run(s, i, &text, &format!("Installing {} on {}", image.name, model(&drive)), net));
+    }
+}
+
+/// The last question before `image` is installed on `drive`: its head, and the line that agrees to it.
+fn confirmation(image: &Image, drive: &Drive, target: &Target, place: &Place, esp: Option<&str>) -> (String, Line) {
+    let (name, on) = (&image.name, model(drive));
+    let beside = esp.map_or(String::new(), |e| {
+        format!(" Its boot entries and kernels go on psboot's ESP, {e}, beside psboot's files.")
+    });
+    match place {
+        Place::Erased => {
+            let what = if target.what.is_empty() { "drive" } else { target.what.as_str() };
+            let gone = match contents(drive).as_str() {
+                "blank" => "It is blank.".to_string(),
+                c => format!("All of it goes: {c}."),
+            };
+            let erase = format!("Erase the {what} {on}, {}", size(drive.size));
+            (format!("Erase {on}?"), line(erase, format!("{gone} Then {name} is installed."), "warning"))
+        }
+        Place::Free(r, gib) => {
+            let new = size(gib.map_or(r.bytes(drive.sector), |g| g << 30));
+            let what = format!(
+                "A new partition of {new} on {on}, in the free space {}. {}Nothing on the drive is erased. Then {name} \
+                 is installed.{beside}",
+                free::place(drive, r),
+                free::renumbered(drive, r.slot, true),
+            );
+            (format!("Install on {on}?"), line(format!("Install {name} in free space"), what, "disk"))
+        }
+        Place::Hand(h) => {
+            let what = format!("{} Then {name} is installed.{beside}", h.what());
+            (format!("Install on {on}?"), line(format!("Erase partition {}", h.root.n), what, "warning"))
+        }
     }
 }
 

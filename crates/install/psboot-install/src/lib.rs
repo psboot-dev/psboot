@@ -6,6 +6,7 @@
 //! root; the modules are the crate's own.
 mod auto;
 mod blkpg;
+mod chosen;
 mod clock;
 mod config;
 mod esp;
@@ -16,7 +17,9 @@ mod kmod;
 mod live;
 mod method;
 mod mounts;
+mod nbd;
 mod net;
+mod partition;
 mod platform;
 mod program;
 mod root;
@@ -29,16 +32,18 @@ mod update;
 // What a platform's installer uses, by these names.
 pub use auto::{CANCEL, EXIT_NO_NETWORK, cancel_point};
 pub use blkpg::kernel_parts;
+pub use chosen::Chosen;
 pub use config::{Config, config, hook as test_hook};
 pub use generic::{COMMANDS as GENERIC_COMMANDS, GENERIC};
 pub use kmod::{DIR as MODULES_DIR, load as load_modules};
 pub use live::{make as make_live, make_split as make_live_split};
+pub use partition::{Divided, command as partition};
 pub use platform::{Bundle, Drive, Names, Platform, names, set as set_platform};
 pub use program::{Args, Program, as_root, main_with, usage_error};
 pub use psboot_core::config::replace;
 pub use psboot_images::installer::Words;
 pub use root::{PSBOOT_EFI, Root, find_runtime, image_psboot};
-pub use runtime::PLATFORM as METHOD_PLATFORM;
+pub use runtime::{PLATFORM as METHOD_PLATFORM, get_partitioner};
 pub use store::{on_disk as store_on_disk, pick as pick_stored};
 pub use target::{Target, fs_on, install, named as named_drive, unfinished};
 pub use udev::{props as udev_props, write_db as write_udev_db};

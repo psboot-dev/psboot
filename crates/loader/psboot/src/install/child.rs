@@ -79,6 +79,8 @@ pub(crate) enum Watch {
 pub(crate) enum Doing {
     Install,
     Store,
+    /// The partitioning tool, which has a screen of its own ([`on_screen`]).
+    Partition,
     Remove,
     Repair,
     /// Looking for an update, and the update.
@@ -91,6 +93,7 @@ impl Doing {
     pub(super) fn first(self) -> &'static str {
         match self {
             Doing::Install | Doing::Store => "Getting ready",
+            Doing::Partition => "Partitioning",
             Doing::Remove => "Removing",
             Doing::Repair => "Repairing",
             Doing::Check => "Looking for an update",
@@ -102,6 +105,7 @@ impl Doing {
         match self {
             Doing::Install => "install",
             Doing::Store => "download",
+            Doing::Partition => "partitioning",
             Doing::Remove => "removal",
             Doing::Repair => "repair",
             Doing::Check => "check",
@@ -131,7 +135,7 @@ pub(crate) fn watched(
     let note = match doing {
         Doing::Install => Some("It stops after the step it is in."),
         Doing::Store => Some("It stops before it reads on; what it saved so far is not offered."),
-        Doing::Remove => None,
+        Doing::Remove | Doing::Partition => None,
         Doing::Repair => Some("It writes at once: it is done before it can be stopped."),
         Doing::Check => Some("It stops before it reads on."),
         Doing::Update => Some("It stops before it writes; once it writes, it writes every file."),
@@ -145,6 +149,12 @@ pub(crate) fn watched(
             Watch::Log => s.show(&format!("{head}: the log so far"), &log.lines.lock().unwrap().join("\n")),
         }
     }
+    ended(s, &log, &ok, doing)
+}
+
+/// The child's whole log once it succeeded, its warnings told; else its failure shown.
+fn ended(s: &mut dyn Screens, log: &Log, ok: &Mutex<Option<bool>>, doing: Doing) -> Option<Vec<String>> {
+    let noun = doing.noun();
     if ok.lock().unwrap().unwrap_or(false) {
         let warnings = log.warnings.lock().unwrap().join("\n");
         if !warnings.is_empty() {
@@ -154,6 +164,18 @@ pub(crate) fn watched(
     }
     s.show(&format!("The {noun} failed"), &failed(doing, &log.last(FAILED_LINES), policy().console));
     None
+}
+
+/// Waits for `child`, which has a screen of its own, with psboot's released; whether it succeeded. A failure shows
+/// the log's last lines.
+pub(crate) fn on_screen(s: &mut dyn Screens, child: Child, doing: Doing) -> bool {
+    s.leave();
+    let log = Arc::new(Log::default());
+    let ok = follow(child, log.clone(), doing.noun());
+    while !log.ended() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    ended(s, &log, &ok, doing).is_some()
 }
 
 /// A failure's page: the log's last lines, then where the whole log is, and how to read it with the `console`.

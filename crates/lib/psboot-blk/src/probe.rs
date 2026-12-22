@@ -8,6 +8,8 @@ pub struct Fs {
     pub kind: &'static str,
     pub label: String,
     pub uuid: String,
+    /// How many devices it is on: more than one only for btrfs.
+    pub devices: u64,
 }
 
 /// How many bytes [`fs_in`] looks at.
@@ -55,22 +57,32 @@ pub fn fs_in(b: &[u8]) -> Option<Fs> {
     // The magic, and two fields a FAT with 0xef53 in that place seldom has as well: inodes, and blocks of 1 to
     // 64 KiB.
     if sb[0x38..0x3a] == [0x53, 0xef] && le(sb, 0, 4)? != 0 && le(sb, 0x18, 4)? <= 6 {
-        return Some(Fs { kind: "ext4", label: text(&sb[0x78..0x88]), uuid: uuid(&sb[0x68..0x78]) });
+        return Some(Fs { kind: "ext4", label: text(&sb[0x78..0x88]), uuid: uuid(&sb[0x68..0x78]), devices: 1 });
     }
     if &b[0x10040..0x10048] == b"_BHRfS_M" {
-        return Some(Fs { kind: "btrfs", label: text(&b[0x1012b..0x1022b]), uuid: uuid(&b[0x10020..0x10030]) });
+        return Some(Fs {
+            kind: "btrfs",
+            label: text(&b[0x1012b..0x1022b]),
+            uuid: uuid(&b[0x10020..0x10030]),
+            devices: le(b, 0x10088, 8)?,
+        });
     }
     if &b[..4] == b"XFSB" {
-        return Some(Fs { kind: "xfs", label: text(&b[0x6c..0x78]), uuid: uuid(&b[0x20..0x30]) });
+        return Some(Fs { kind: "xfs", label: text(&b[0x6c..0x78]), uuid: uuid(&b[0x20..0x30]), devices: 1 });
     }
     if &b[3..11] == b"EXFAT   " {
-        return Some(Fs { kind: "exfat", label: String::new(), uuid: serial(le(b, 0x64, 4)?) });
+        return Some(Fs { kind: "exfat", label: String::new(), uuid: serial(le(b, 0x64, 4)?), devices: 1 });
     }
     if &b[3..11] == b"NTFS    " {
-        return Some(Fs { kind: "ntfs", label: String::new(), uuid: format!("{:016X}", le(b, 0x48, 8)?) });
+        return Some(Fs { kind: "ntfs", label: String::new(), uuid: format!("{:016X}", le(b, 0x48, 8)?), devices: 1 });
     }
     if &b[0x8000..0x8006] == b"\x01CD001" {
-        return Some(Fs { kind: "iso9660", label: text(&b[0x8028..0x8048]), uuid: iso_uuid(&b[0x832d..0x833d]) });
+        return Some(Fs {
+            kind: "iso9660",
+            label: text(&b[0x8028..0x8048]),
+            uuid: iso_uuid(&b[0x832d..0x833d]),
+            devices: 1,
+        });
     }
     if b[0x1fe..0x200] == [0x55, 0xaa] {
         let at = if &b[0x52..0x57] == b"FAT32" {
@@ -82,7 +94,7 @@ pub fn fs_in(b: &[u8]) -> Option<Fs> {
         };
         let label = text(&b[at + 4..at + 15]);
         let label = if label == "NO NAME" { String::new() } else { label };
-        return Some(Fs { kind: "vfat", label, uuid: serial(le(b, at, 4)?) });
+        return Some(Fs { kind: "vfat", label, uuid: serial(le(b, at, 4)?), devices: 1 });
     }
     None
 }

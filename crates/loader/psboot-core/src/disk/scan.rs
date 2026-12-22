@@ -131,9 +131,17 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
     let (mut roots, mut looks) = (vec![], Looks::new());
     // The roots without entries, and the root= of the others' entries, each with its device.
     let (mut unlisted, mut named): (Vec<PathBuf>, Vec<(PathBuf, Option<String>)>) = (vec![], vec![]);
+    let mut shared = vec![];
     crate::home::find();
     for dev in Sysfs.devices() {
         let Some(f) = probe(&dev) else { continue };
+        // One file system on several devices is one root.
+        if f.devices > 1 {
+            if shared.contains(&f.uuid) {
+                continue;
+            }
+            shared.push(f.uuid.clone());
+        }
         if peek_as(&dev, MNT_C, false, Some(f.kind)).is_err() {
             continue;
         }

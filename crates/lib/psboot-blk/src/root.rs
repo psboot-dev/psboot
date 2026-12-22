@@ -235,6 +235,14 @@ impl Disks for Sysfs {
     }
 }
 
+/// Mount options that name the other devices of the btrfs on `dev`, when it is on several: the kernel does not look for
+/// them. Empty for any other file system.
+pub fn members(disks: &dyn Disks, dev: &Path) -> Vec<String> {
+    let Some(fs) = probe(dev).filter(|f| f.devices > 1) else { return vec![] };
+    let same = |d: &PathBuf| d != dev && probe(d).is_some_and(|f| f.kind == fs.kind && f.uuid == fs.uuid);
+    disks.devices().into_iter().filter(same).map(|d| format!("device={}", d.display())).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

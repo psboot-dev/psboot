@@ -2,13 +2,14 @@
 //! (psboot_images::installer): the image in a new partition in a drive's free space, sized here, nothing on another
 //! partition changed but, on a Mac's disk, the number of those after it, composefs's boot files on psboot's ESP
 //! beside psboot's. "Remove Linux…", which deletes such a partition again, is [`super::remove`].
-use super::{Drive, Installer, Line, Room, Screens, Target, line, size};
+use super::{ByHand, Drive, Installer, Line, Room, Screens, Target, line, size};
 use crate::log;
 use crate::stores::{part_node, with_store};
 use psboot_blk::drives::{Partition, Table};
 use psboot_blk::free::{self as room, MARK};
 use psboot_blk::gpt::{self, Damaged, Entry};
-use psboot_images::installer::{self, CANCEL, COMMAND, CONF, FREE, LIST, Words};
+use psboot_blk::view;
+use psboot_images::installer::{self, CANCEL, COMMAND, CONF, FREE, LIST, PART, Words};
 use psboot_images::settings::{self, Backend, Filesystem, SharedEsp, get};
 use std::fs;
 use std::io::Write;
@@ -23,6 +24,12 @@ pub(crate) const MIN: u64 = 16 << 30;
 const SIZES: [u64; 6] = [30, 60, 120, 250, 500, 1000];
 /// The settings an install follows.
 const SETTINGS: &str = "/run/psboot-install.conf";
+
+/// How a drive is divided: by the installer, in free space with that many GiB, or by hand.
+pub(crate) enum How {
+    Auto(Option<u64>),
+    ByHand,
+}
 
 pub(crate) struct Free {
     pub list: &'static str,
@@ -52,7 +59,7 @@ fn entries(d: &Drive) -> Vec<Entry> {
     let entry = |p: &Partition| Entry {
         n: p.n,
         kind: p.kind.clone(),
-        uuid: String::new(),
+        uuid: p.uuid.clone(),
         name: p.name.clone(),
         first_lba: p.start / s,
         last_lba: ((p.start + p.size) / s).saturating_sub(1),
@@ -67,10 +74,31 @@ pub(crate) fn room_on(d: &Drive) -> Result<Room, String> {
     if d.table != Table::Gpt {
         return Err("no GPT".into());
     }
-    let s = d.sector.max(1);
-    let usable = (d.usable.0 / s, (d.usable.1 / s).saturating_sub(1));
     let all = entries(d);
-    room::room(s, usable, d.slots, &all, room::Slots::of(&all))
+    room::room(d.sector.max(1), usable(d), d.slots, &all, room::Slots::of(&all))
+}
+
+/// The first and last LBA of `d` that partitions may use.
+fn usable(d: &Drive) -> (u64, u64) {
+    let s = d.sector.max(1);
+    (d.usable.0 / s, (d.usable.1 / s).saturating_sub(1))
+}
+
+/// The Linux partitions of `d` that psboot-install shows a partitioning tool, on a drive with any or with free space
+/// for one.
+pub(crate) fn by_hand(d: &Drive, esp: Option<&str>) -> Option<ByHand> {
+    if d.table != Table::Gpt {
+        return None;
+    }
+    let open = view::changeable(d.sector.max(1), usable(d), &entries(d))?;
+    let parts = d.parts.iter().filter(|p| open.iter().any(|e| e.n == p.n)).cloned().collect();
+    Some(ByHand { settings: drive_settings(PART, d), parts, esp: esp.map(String::from), ..ByHand::default() })
+}
+
+/// The settings' lines for `target` on `d`.
+fn drive_settings(target: &str, d: &Drive) -> String {
+    let (t, drive, bytes) = (settings::TARGET, settings::DRIVE, settings::DRIVE_SIZE);
+    format!("{t}={target}\n{drive}={}\n{bytes}={}\n", d.name, d.size)
 }
 
 /// Which copy of `d`'s GPT a write that was cut short left damaged, where the other is whole and psboot-install's
@@ -125,10 +153,8 @@ pub(crate) fn targets(drives: &[Drive]) -> Vec<Target> {
         if not_target(d).is_some() {
             return None;
         }
-        let (t, drive, bytes) = (settings::TARGET, settings::DRIVE, settings::DRIVE_SIZE);
-        let settings = format!("{t}={FREE}\n{drive}={}\n{bytes}={}\n", d.name, d.size);
         let what = if d.usb { "USB drive" } else { "Drive" };
-        Some(Target { drive: d.name.clone(), what: what.into(), settings, running: true })
+        Some(Target { drive: d.name.clone(), what: what.into(), settings: drive_settings(FREE, d), running: true })
     };
     drives.iter().filter_map(target).collect()
 }
@@ -148,11 +174,14 @@ pub(crate) fn sizes(free: u64) -> Vec<(String, String, Option<u64>)> {
     v
 }
 
-/// The new partition's size of `free` bytes, in GiB, None for all of it; None: Esc.
-pub(crate) fn how_much(s: &mut dyn Screens, free: u64) -> Option<Option<u64>> {
+/// The new partition's size of `free` bytes, in GiB, None for all of it, or, where the drive can be divided
+/// `by_hand`, that; None: Esc.
+pub(crate) fn how_much(s: &mut dyn Screens, free: u64, by_hand: bool) -> Option<How> {
     let choices = sizes(free);
-    let lines: Vec<Line> = choices.iter().map(|(t, sub, _)| line(t, "", "disk").value(sub)).collect();
-    s.choose("Size of the new partition", &lines, 0).map(|n| choices[n].2)
+    let mut lines: Vec<Line> = choices.iter().map(|(t, sub, _)| line(t, "", "disk").value(sub)).collect();
+    lines.extend(by_hand.then(super::hand::item));
+    let n = s.choose("Size of the new partition", &lines, 0)?;
+    Some(choices.get(n).map_or(How::ByHand, |c| How::Auto(c.2)))
 }
 
 /// `s` in `max` bytes: whole, else up to the last - or _ that leaves it so ("almalinux-base" in 12 is "almalinux"),
@@ -287,6 +316,18 @@ impl Installer for Free {
 
     fn room(&self, drive: &Drive) -> Option<Room> {
         room_on(drive).ok()
+    }
+
+    fn by_hand(&self, drive: &Drive, esp: Option<&str>) -> Option<ByHand> {
+        by_hand(drive, esp)
+    }
+
+    fn partitioner(&self, reference: &str) -> Result<Child, String> {
+        spawn(&["partitioner", reference])
+    }
+
+    fn partition(&self, drive: &str, _erase: bool) -> Result<Child, String> {
+        spawn(&["partition", drive])
     }
 
     /// Every backend. A backend that keeps its boot files on an ESP is offered where psboot-install can put them on

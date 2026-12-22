@@ -771,6 +771,29 @@ pub fn fill(f: &File, sector: u64, was: &[Entry], n: u32, e: Option<&Entry>) -> 
     rewrite(f, sector, (p, b), &now, |read| read == now, "not the ones written")
 }
 
+/// The GPT on `f`, whose used entries still are `was`, with the used entries `now` instead: one that `was` has too,
+/// but for its slot, keeps its 128 bytes. It is written and read back as [`fill`] does it, and refused as it is.
+#[cfg(feature = "write")]
+pub fn replace(f: &File, sector: u64, was: &[Entry], now: &[Entry]) -> io::Result<()> {
+    let changed = |why: String| io::Error::new(io::ErrorKind::InvalidData, format!("gpt: {why}"));
+    let (p, b) = halves(f, sector).map_err(changed)?;
+    let old = p.entries[..p.h.n * p.h.size].to_vec();
+    if used(&old, p.h.size) != was {
+        return Err(changed("the partitions are not the ones read before".into()));
+    }
+    let (l, _) = both(f, sector).map_err(changed)?;
+    check(&l, now, f.metadata()?.len().max(seek_end(f))).map_err(invalid)?;
+    let slot = |i: u32| (i as usize - 1) * 128..i as usize * 128;
+    let mut new = vec![0; old.len()];
+    for e in now {
+        match was.iter().find(|w| Entry { n: e.n, ..(*w).clone() } == *e) {
+            Some(w) => new[slot(e.n)].copy_from_slice(&old[slot(w.n)]),
+            None => new[slot(e.n)].copy_from_slice(&entry_bytes(e)),
+        }
+    }
+    rewrite(f, sector, (p, b), &new, |read| read == new, "not the ones written")
+}
+
 /// `now` written as the entries of both copies of the GPT on `f`, which [`halves`] read as `p` and `b`, in the order
 /// [`shift`] gives. Both copies read back have to pass `ok`; else the error says that their entries are `not` so.
 #[cfg(feature = "write")]
@@ -1139,6 +1162,14 @@ mod write_tests {
             assert_eq!(kind(fill(&f, sector, &holed, 4, Some(&at(4)))), io::ErrorKind::InvalidData);
             assert_eq!(std::fs::read(&img).unwrap(), after);
             fill(&f, sector, &now, 2, None).unwrap();
+            assert_eq!(std::fs::read(&img).unwrap(), before);
+            // The whole table at once: one kept in another slot, one taken out, one made.
+            let table = [Entry { n: 1, ..holed[1].clone() }, new.clone()];
+            replace(&f, sector, &holed, &table).unwrap();
+            assert_eq!(both(&f, sector), Ok((l.clone(), table.to_vec())));
+            assert_eq!(kind(replace(&f, sector, &holed, &table)), io::ErrorKind::InvalidData);
+            assert_eq!(kind(replace(&f, sector, &table, &[at(1), at(2)])), io::ErrorKind::InvalidInput);
+            replace(&f, sector, &table, &holed).unwrap();
             assert_eq!(std::fs::read(&img).unwrap(), before);
             let _ = std::fs::remove_file(&img);
         }

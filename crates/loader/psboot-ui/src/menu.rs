@@ -433,6 +433,15 @@ pub fn let_go() {
     }
 }
 
+/// The screen given up for a program that opens it itself, the log over the boot logo not on it either until the
+/// next menu or dialog is done.
+pub fn leave() {
+    if let Some(mut out) = crate::out::kept() {
+        out.done();
+    }
+    crate::logo::stop();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -33,6 +33,7 @@ A list:
 |---|---|---|
 | `method` | string | How its images install. `bootc` is the only value. |
 | `runtime` | string, optional | `ghcr.io/<owner>/psboot-install-runtime@sha256:<hex>`: the runtime the installer runs the method in, by the digest of its index. It is absent before one is pushed. A runtime not named by a sha256 digest is refused. |
+| `partitioner` | string, optional | `ghcr.io/<owner>/psboot-partitioner@sha256:<hex>`: a partitioning tool with a screen of its own, unpacked as the runtime is. psboot-install runs its `/usr/libexec/psboot-partitioner` chrooted, with the machine's `/dev`, `/proc`, `/sys` and `/usr/lib/modules`, on the disks `PSBOOT_DISKS` names (`/dev/nbd0 /dev/nbd1`), until it exits. psboot-images keeps it as read (`catalog::List::other`). |
 | `boot_files` | string, `ps5` only | `ghcr.io/<owner>/psboot-ps5@sha256:<hex>`: the boot files psboot-ps5's payload takes when its settings name none. psboot-images keeps it as read (`catalog::List::other`); psboot does not use it. |
 | `images` | list, optional | Image entries, in the order a chooser shows them. |
 | `per_release` | list, optional | Images built for each release of their base. |
@@ -141,7 +142,7 @@ psboot-ps5's ps5-install), and between `auto` and its progress page. The words a
 | What | Form | From | To |
 |---|---|---|---|
 | Settings | A file of `key=value` lines (below), mode 0600: `/run/psboot-install.conf` (psboot), `/run/psboot-ps5-install.conf` (psboot-ps5) | The menu, psboot-ps5's payload | The installer, by `--settings` |
-| Command | `auto LABEL=<label> --settings FILE [--net IFACE]`; `store --to DEV [--live] -- IMAGE`; psboot-install only: `remove DRIVE N --name NAME -y [--esp PART]`, `repair DRIVE -y`, `update --esp PART [--check] [--net IFACE]` | The menu | The installer |
+| Command | `auto LABEL=<label> --settings FILE [--net IFACE]`; `store --to DEV [--live] -- IMAGE`; psboot-install only: `remove DRIVE N --name NAME -y [--esp PART]`, `repair DRIVE -y`, `partitioner REF`, then `partition DRIVE`, `update --esp PART [--check] [--net IFACE]` | The menu | The installer |
 | Log | Lines on stdout and stderr, each `<program>: <text>` | The installer | The menu's screen |
 | Step | `<program>: step: TEXT` | The installer | The menu's screen |
 | Progress | `<program>: progress: N% DETAIL` (N of 100, a tenth at most), or `<program>: progress: DETAIL` | The installer | The menu's screen |
@@ -157,13 +158,14 @@ The settings' keys (`psboot_images::settings`). The first line of a key counts; 
 | Key | Meaning |
 |---|---|
 | `image` | The image: a reference, or an alias of one, from the platform's catalog list. |
-| `target` | The drive by the platform's name for it (ps5: `m2`, `usb`), or `free`: a new partition in a drive's free space. |
+| `target` | The drive by the platform's name for it (ps5: `m2`, `usb`), or `free`: a new partition in a drive's free space, or `part`: `root_part` of a drive. |
 | `drive`, `drive_size` | The drive by the kernel's name (`sda`) and its size in bytes; refused when they do not name one disk. |
 | `usb_size` | The USB drive of this many bytes, partitioned when it is not yet. |
 | `usb_data_gib` | A data partition of this many GiB at the end of a USB drive partitioned for the install. |
 | `size_gib` | With `target=free`: the new partition's GiB; none, all of the free space. |
+| `root_part`, `home_part` | With `target=part`: the GUID of the partition for the root, which is erased, and of one mounted as `/home` (ext4, btrfs, xfs), which is not; none, `/home` is in the root. |
 | `label`, `filesystem`, `backend` | The root's label, file system (`ext4`, `btrfs`, `xfs`) and bootc backend (`ostree`, `composefs`); empty, the defaults. |
-| `esp` | With `target=free` and a backend with boot files on an ESP: psboot's ESP (`/dev/nvme0n1p4`), never formatted. |
+| `esp` | With `target=free` or `part` and a backend with boot files on an ESP: psboot's ESP (`/dev/nvme0n1p4`), never formatted. |
 | `runtime` | The installer runtime, `<repository>@sha256:<hex>`, the catalog's. |
 | `dryrun` | Anything but `0`: look up the drive, image stores, the network and the registries only. |
 | `time` | Unix seconds when the settings were written. |

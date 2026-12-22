@@ -4,3 +4,4 @@ pub mod free;
 pub mod gpt;
 pub mod probe;
 pub mod root;
+pub mod view;

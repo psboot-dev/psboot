@@ -115,11 +115,12 @@ pub(crate) fn by_digest(runtime: &str) -> Res {
     Err(format!("the installer runtime {runtime} is named by a tag, not by its digest (name@sha256:…): not run"))
 }
 
-/// The runtime into dir, by way of a file beside it: unpacked as root only once its digest is checked.
-fn fetch(runtime: &str, dir: &Path) -> Res {
+/// The artifact `runtime`, `what`, into dir, by way of a file beside it: unpacked as root only once its digest is
+/// checked.
+fn fetch(runtime: &str, what: &str, dir: &Path) -> Res {
     by_digest(runtime)?;
-    step("Downloading the installer");
-    log(&format!("getting the installer runtime {runtime} from {}", registry_of(runtime)));
+    step(&format!("Downloading the {what}"));
+    log(&format!("getting the {what} {runtime} from {}", registry_of(runtime)));
     let blob = find_layer(runtime)?;
     let packed = dir.with_extension("tar.zst");
     let r = checked(&blob, &packed).and_then(|tar| unpack(tar, dir).map_err(|e| e.to_string()));
@@ -371,23 +372,10 @@ pub fn with_runtime(runtime: Option<&str>, stored: Option<&Layout>, f: impl FnOn
     let r = (|| {
         match stored {
             Some(l) => unpack_stored(runtime, l, root)?,
-            None => fetch(runtime, root)?,
+            None => fetch(runtime, "installer", root)?,
         }
         // bootc's podman wants cgroup v2 and /dev/shm.
-        for (at, how) in [
-            ("dev", ["-o", "bind", "/dev"]),
-            ("dev/shm", ["-t", "tmpfs", "tmpfs"]),
-            ("proc", ["-t", "proc", "proc"]),
-            ("sys", ["-t", "sysfs", "sysfs"]),
-            ("sys/fs/cgroup", ["-t", "cgroup2", "cgroup2"]),
-            // Without nosuid, which /run has: SELinux lets bootc's copy of itself there enter install_t.
-            ("tmp", ["-t", "tmpfs", "tmpfs"]),
-        ] {
-            let at = root.join(at);
-            fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
-            run("mount", &[&how[..], &[&*at.to_string_lossy()]].concat(), 0)?;
-            make_private(&at)?;
-        }
+        mount_in(root, &["dev", "dev/shm", "proc", "sys", "sys/fs/cgroup", "tmp"])?;
         // bootc bind-mounts these from PID 1's root, which in stage-1 does not have them.
         for d in ["/var/lib/containers", "/var/tmp", "/run/udev"] {
             fs::create_dir_all(d).map_err(|e| format!("{d}: {e}"))?;
@@ -403,6 +391,59 @@ pub fn with_runtime(runtime: Option<&str>, stored: Option<&Layout>, f: impl FnOn
     r.and(c)
 }
 
+/// The machine's directories `dirs` in the one at `root`, to chroot into.
+fn mount_in(root: &Path, dirs: &[&str]) -> Res {
+    for d in dirs {
+        let how = match *d {
+            "dev" => ["-o", "bind", "/dev"],
+            "proc" => ["-t", "proc", "proc"],
+            "sys" => ["-t", "sysfs", "sysfs"],
+            "sys/fs/cgroup" => ["-t", "cgroup2", "cgroup2"],
+            // tmp without nosuid, which /run has: SELinux lets bootc's copy of itself there enter install_t.
+            _ => ["-t", "tmpfs", "tmpfs"],
+        };
+        let at = root.join(d);
+        fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+        run("mount", &[&how[..], &[&*at.to_string_lossy()]].concat(), 0)?;
+        make_private(&at)?;
+    }
+    Ok(())
+}
+
+/// Where the catalog's `partitioner` is unpacked, and its program: a partitioning tool with a screen of its own.
+const PARTITIONER: &str = "/run/psboot-partitioner";
+const PARTITIONER_RUN: &str = "/usr/libexec/psboot-partitioner";
+
+/// `partitioner REF`: the catalog's partitioner downloaded and unpacked into RAM, for [`partitioner`].
+pub fn get_partitioner(reference: &str) -> Res {
+    crate::store::watch_cancel();
+    let dir = Path::new(PARTITIONER);
+    clean(dir)?;
+    fs::create_dir_all(dir).map_err(|e| format!("{PARTITIONER}: {e}"))?;
+    let r = fetch(reference, "partitioning tool", dir);
+    if r.is_err() {
+        let _ = clean(dir);
+    }
+    r
+}
+
+/// The partitioner [`get_partitioner`] unpacked, ready to run on the disks `env` names, and removed once `f` is
+/// done with it.
+pub fn partitioner<T>(env: &[(&str, &str)], f: impl FnOnce(&mut Command) -> Res<T>) -> Res<T> {
+    let dir = Path::new(PARTITIONER);
+    if !dir.join(PARTITIONER_RUN.trim_start_matches('/')).exists() {
+        return Err("the partitioning tool is not there: get it first".into());
+    }
+    let r = mount_in(dir, &["dev", "dev/shm", "proc", "sys", "run", "tmp"])
+        .and_then(|()| match Path::new("/lib/modules").exists() {
+            true => bind_ro(Path::new("/lib/modules"), &dir.join("usr/lib/modules")),
+            false => Ok(()),
+        })
+        .and_then(|()| f(&mut chrooted(dir, PARTITIONER_RUN, &[], false, env)?));
+    let c = clean(dir);
+    r.and_then(|t| c.map(|()| t))
+}
+
 /// The ESP the method is given with a root: one it formats for the root's boot files (`--esp`), or one that keeps
 /// the platform's loader, which it puts them beside (`--shared-esp`).
 #[derive(Clone, Debug, PartialEq)]
@@ -413,7 +454,14 @@ pub enum Esp {
 
 /// Makes root on part (and esp) with the runtime's [`METHOD`], labels it, then runs then on the installed tree,
 /// mounted.
-pub fn install(image: &str, part: &str, esp: Option<&Esp>, r: &Root, then: impl FnOnce(&Path) -> Res) -> Res {
+pub fn install(
+    image: &str,
+    part: &str,
+    esp: Option<&Esp>,
+    r: &Root,
+    more: &[String],
+    then: impl FnOnce(&Path) -> Res,
+) -> Res {
     let s = &r.stored;
     with_runtime(r.runtime.as_deref(), s.runtime_layout.as_ref(), |root| {
         let (fs, backend) = (r.fs.name, r.backend.name());
@@ -429,9 +477,10 @@ pub fn install(image: &str, part: &str, esp: Option<&Esp>, r: &Root, then: impl 
             Some(Esp::Shared(e)) => args.extend(["--shared-esp", e]),
             None => {}
         }
-        if !config().method_args.is_empty() {
+        let more: Vec<&str> = config().method_args.iter().chain(more).map(String::as_str).collect();
+        if !more.is_empty() {
             args.push("--");
-            args.extend(config().method_args.iter().map(String::as_str));
+            args.extend(more);
         }
         watch(image, s.image.as_ref(), part, || inside(root, METHOD, &args))?;
         // Without its label the root is an unfinished install, which the next one overwrites.

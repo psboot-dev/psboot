@@ -121,14 +121,14 @@ pub fn find_runtime(r: &Root) -> Res {
     Ok(())
 }
 
-/// image's root on part as root says, through the runtime, which formats esp first when it is one to format. then
-/// runs with the installed tree mounted (see [`image_root`]).
+/// image's root on part as root says, with args for its bootc install, through the runtime, which formats esp first
+/// when it is one to format. then runs with the installed tree mounted (see [`image_root`]).
 pub fn write_root(
     image: &str,
-    part: &str,
-    p: Dev,
+    (part, p): (&str, Dev),
     root: &Root,
     esp: Option<&Esp>,
+    args: &[String],
     yes: bool,
     then: impl FnOnce(&Path) -> Res,
 ) -> Res {
@@ -141,7 +141,7 @@ pub fn write_root(
     };
     confirm(yes, &format!("This erases {what}."))?;
     drop(p);
-    runtime::install(image, part, esp, root, then)
+    runtime::install(image, part, esp, root, args, then)
 }
 
 /// Where the image's /usr is: an ostree root's one deployment, else dir itself.
