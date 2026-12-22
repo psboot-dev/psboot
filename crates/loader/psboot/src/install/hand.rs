@@ -147,6 +147,7 @@ pub(crate) fn pick(
 /// Why no system goes on `p` of `d`.
 fn no_root(found: &Found, d: &Drive, p: &Partition) -> Option<String> {
     match in_use(found, d, p) {
+        None if p.shared => Some("its file system is on other partitions too, and would be lost".into()),
         None if p.size < MIN => Some(format!("a system takes {} at least", size(MIN))),
         why => why.map(String::from),
     }

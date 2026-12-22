@@ -10,6 +10,7 @@ use crate::target::{Target, named_disk, none_writable};
 use crate::{Dev, Res, blkpg, log, mounts, open, part_path, with_mounted_as};
 use psboot_blk::gpt::{self, Entry};
 use psboot_blk::probe::probe;
+use psboot_blk::root::{Sysfs, members};
 use psboot_blk::view;
 use psboot_images::settings::{self, Filesystem};
 use std::fs::File;
@@ -98,6 +99,9 @@ impl Chosen {
             None => Ok(()),
         };
         unmounted(&part)?;
+        if probe(Path::new(&part)).is_some_and(|fs| fs.devices > 1) {
+            return Err(format!("the file system of {part} is on other partitions too, and would be lost"));
+        }
         let home = match &self.home {
             None => None,
             Some(h) if h.eq_ignore_ascii_case(&self.root) => return Err("/home and the root are one partition".into()),
@@ -146,7 +150,9 @@ impl Target for Chosen {
         let now: Vec<Entry> = a.was.iter().map(|e| if e.n == a.entry.n { &a.entry } else { e }).cloned().collect();
         self.on.write(&f, a.sector, &a.was, &now).map_err(|e| format!("{disk}: {e}"))?;
         if let Some((_, home)) = &a.home {
-            with_mounted_as(home, &[], label_home)?;
+            let opts = members(&Sysfs, Path::new(home)).join(",");
+            let opts: &[&str] = if opts.is_empty() { &[] } else { &["-o", &opts] };
+            with_mounted_as(home, opts, label_home)?;
         }
         log(&format!("installing to {}", part_path(disk, a.entry.n)));
         Ok(())

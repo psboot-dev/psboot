@@ -41,6 +41,8 @@ pub struct Partition {
     /// The file system on it ("vfat"...) and its label, where [`crate::probe`] knows it.
     pub fs: String,
     pub label: String,
+    /// It is one of the several devices of its file system (btrfs).
+    pub shared: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -128,8 +130,9 @@ pub fn partitions(f: &File, sector: u64, entries: Vec<gpt::Entry>) -> Option<Vec
 
 fn part(f: &File, n: u32, start: u64, size: u64, name: String, kind: String) -> Partition {
     let fs = probe_at(f, start);
+    let shared = fs.as_ref().is_some_and(|fs| fs.devices > 1);
     let (fs, label) = fs.map_or_else(Default::default, |fs| (fs.kind.into(), fs.label));
-    Partition { n, start, size, name, kind, fs, label, ..Default::default() }
+    Partition { n, start, size, name, kind, fs, label, shared, ..Default::default() }
 }
 
 /// Extended partitions, whose EBRs chain the logical ones.

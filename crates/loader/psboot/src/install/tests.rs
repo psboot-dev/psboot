@@ -1016,10 +1016,13 @@ fn a_drive_divided_by_hand() {
     ];
     let sda = |n: usize| formatted(gpt_drive("sda", 256 << 30, false, &parts[..n]), &["vfat", "btrfs", "", "ext4"]);
     let found = |n| Found { drives: vec![sda(n)], catalog: Some(Ok(catalog.clone().into_bytes())), ..Found::default() };
+    // One btrfs on the second partition and another drive's.
+    let mut after = found(4);
+    after.drives[0].parts[1].shared = true;
     // bluefin; sda; by hand; change them; the third partition is too small; the fourth; /home on the third is not
     // formatted; on the second; ext4; ostree; erase; Boot it.
     let keys = [1, 0, 5, 1, 1, 2, 2, 1, 0, 0, 1, 0].map(Some);
-    let (o, k) = walk_on(&keys, &i, vec![found(2), found(4)]);
+    let (o, k) = walk_on(&keys, &i, vec![found(2), after]);
     k.saw(&[
         "Size of the new partition [0]: All of it | 210 GB; ",
         "; Partition by hand… | Pick the partitions",
@@ -1027,8 +1030,8 @@ fn a_drive_divided_by_hand() {
         "watch Getting the partitioning tool: psboot-install: done",
         "leave",
         "busy Looking at the drives",
-        "Partition for bluefin [0]: Partition 2 (home) | btrfs. All on it is erased; Partition 3 | No file system \
-         psboot knows. Not this one: a system takes 17 GB at least (grey); Partition 4 (psboot:bluefin) | ext4.",
+        "Partition for bluefin [2]: Partition 2 (home) | btrfs. Not this one: its file system is on other partitions \
+         too, and would be lost (grey); Partition 3 | No file system psboot knows. Not this one: a system takes 17 GB at least (grey); Partition 4 (psboot:bluefin) | ext4.",
         "tell Not on partition 3: a system takes 17 GB at least",
         "/home [0]: In the system's partition | Default; Partition 2 (home) | btrfs. It keeps what is on it; \
          Partition 3 | No file system psboot knows. Not this one: /home takes ext4, btrfs or xfs (grey)",

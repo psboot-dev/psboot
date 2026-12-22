@@ -1197,3 +1197,33 @@ fn the_partitions_chosen_on_a_loop_device() {
     drop(l);
     let _ = fs::remove_file(&img);
 }
+
+/// `target=part`: /home on a btrfs that two of the drive's partitions are.
+#[test]
+#[ignore = "needs root and losetup"]
+fn a_home_on_two_partitions_on_a_loop_device() {
+    use crate::chosen::Chosen;
+    generic();
+    let (img, f) = image("two", 512 * MIB);
+    let data = |at: u64, to: u64, name| (at * 256, to * 256 - 1, gpt::LINUX_DATA, name);
+    fdisk_4k(&img, &[data(1, 17, "old"), data(17, 217, "a"), data(217, 417, "b")]);
+    let Some(mut l) = Loop::new(&img, 4096) else { return };
+    let was = gpt::both(&f, 4096).unwrap().1;
+    let r = root("fedora");
+    let name = l.dev.trim_start_matches("/dev/").to_string();
+    let chosen = |root: u32, home: u32| {
+        let uuid = |n: u32| was[n as usize - 1].uuid.as_str();
+        let parts = format!("root_part={}\nhome_part={}\n", uuid(root), uuid(home));
+        let conf = format!("target=part\ndrive={name}\ndrive_size={}\n{parts}", 512 * MIB);
+        let mut t = Chosen::new(&crate::partition::Ordinary, &conf).unwrap();
+        t.find("img", &r).map(|()| t)
+    };
+    tool("mkfs.btrfs", &["-q", "-f", &l.part(2)], Path::new(&l.part(3)), "");
+    let forget = Command::new("btrfs").args(["device", "scan", "--forget"]).status();
+    assert!(forget.unwrap().success());
+    assert!(chosen(3, 1).err().unwrap().contains("is on other partitions too"));
+    chosen(1, 3).unwrap().prepare("img", &r).unwrap();
+    l.umount();
+    drop(l);
+    let _ = fs::remove_file(&img);
+}

@@ -2,7 +2,7 @@
 use super::Kind;
 use crate::{MNT_C, bls, log, text};
 use psboot_blk::probe::probe;
-use psboot_blk::root::{Disks, Sysfs};
+use psboot_blk::root::{Disks, Sysfs, members};
 use psboot_rt::sys_mount;
 use std::ffi::{CStr, CString};
 use std::fs;
@@ -192,7 +192,9 @@ fn mount_raw(dev: &Path, at: &CStr, flags: libc::c_ulong, fs: FsKind, data: Opti
     if Kind::of(dev) == Kind::Dir {
         return sys_mount(Some(&node), at, None, libc::MS_BIND, None);
     }
-    let (kind, data) = (c(fs.name)?, data.map(c).transpose()?);
+    let members = if fs.subvolumes { members(&Sysfs, dev) } else { vec![] };
+    let data: Vec<&str> = data.into_iter().chain(members.iter().map(String::as_str)).collect();
+    let (kind, data) = (c(fs.name)?, (!data.is_empty()).then(|| c(&data.join(","))).transpose()?);
     sys_mount(Some(&node), at, Some(&kind), flags | KEPT, data.as_deref())
 }
 
@@ -452,6 +454,35 @@ mod tests {
         drop(open);
         assert!(fs_root(&at).is_none(), "nothing left on it");
         sh(&format!("losetup -d {}", dev.display()));
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs root and losetup"]
+    fn a_btrfs_on_two_devices() {
+        let sh = |c: &str| {
+            let o = std::process::Command::new("sh").arg("-ec").arg(c).output().unwrap();
+            assert!(o.status.success(), "{c}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        let d = std::env::temp_dir().join(format!("psboot-two-{}", std::process::id()));
+        let at = d.join("at");
+        fs::create_dir_all(&at).unwrap();
+        let devs = ["a", "b"].map(|n| {
+            let img = d.join(n);
+            fs::File::create(&img).unwrap().set_len(256 << 20).unwrap();
+            sh(&format!("losetup -f --show {}", img.display()))
+        });
+        let (a, b, dir) = (&devs[0], &devs[1], at.display());
+        sh(&format!("mkfs.btrfs -q {a} {b}; mount -o device={b} {a} {dir}; mkdir -p {dir}/loader/entries"));
+        sh(&format!("echo 'linux /k' > {dir}/loader/entries/a.conf; umount {dir}; btrfs device scan --forget"));
+        for dev in &devs {
+            peek_at(Path::new(dev), at.to_str().unwrap(), false).unwrap();
+            assert!(bls::Mounted(&at).found());
+            umount(&c(at.to_str().unwrap()).unwrap());
+            sh("btrfs device scan --forget");
+        }
+        sh(&format!("losetup -d {a} {b}"));
         fs::remove_dir_all(d).unwrap();
     }
 
