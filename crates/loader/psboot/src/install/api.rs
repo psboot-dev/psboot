@@ -60,8 +60,9 @@ pub trait Installer: Sync {
     }
     /// What it installs to on `drive` when a person divides it: the partitions they may pick, and with
     /// [`Installer::partition`] change; None, the default, for a drive it only installs to as it sees fit.
-    fn by_hand(&self, drive: &Drive) -> Option<ByHand> {
-        let _ = drive;
+    /// `esp` is the partition psboot was started from.
+    fn by_hand(&self, drive: &Drive, esp: Option<&str>) -> Option<ByHand> {
+        let _ = (drive, esp);
         None
     }
     /// Starts downloading the partitioning tool, `reference` as the catalog names it, on psboot's network: its log
@@ -72,8 +73,9 @@ pub trait Installer: Sync {
     }
     /// Starts that tool on `drive` (the kernel's name), psboot's screen and input released: it has a screen of its
     /// own, and the drive has the partitions it made once it ended.
-    fn partition(&self, drive: &str) -> Result<Child, String> {
-        let _ = drive;
+    /// A drive of [`ByHand::erases`] is `erase`d first.
+    fn partition(&self, drive: &str, erase: bool) -> Result<Child, String> {
+        let _ = (drive, erase);
         Err("the installer has no partitioning tool".into())
     }
     /// Whether it removes a system it installed in free space ([`Installer::remove`]).
@@ -119,6 +121,12 @@ pub struct ByHand {
     pub settings: String,
     /// Its partitions a system or /home may go on, each with its GUID.
     pub parts: Vec<Partition>,
+    /// The ESP that a backend's boot files go on, beside the ones there.
+    pub esp: Option<String>,
+    /// The root's label where nothing else has it; empty: the image's name.
+    pub label: &'static str,
+    /// The drive is made ready before it can be divided, which erases it: what is lost, as a sentence.
+    pub erases: Option<String>,
 }
 
 /// A drive an [`Installer`] installs to.

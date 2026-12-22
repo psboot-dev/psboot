@@ -3,14 +3,15 @@
 //! drive's table keeps its partitions; the root's gets the name an install in free space gives its own, so that
 //! `remove` knows it. Boot files as [`crate::free`] has them.
 use crate::auto::Step;
-use crate::free::{clean_after, open_rw, part_name, sector_of, shared_with_psboot};
+use crate::free::{clean_after, open_rw, sector_of, shared_with_psboot};
+use crate::partition::Divided;
 use crate::root::Root;
 use crate::target::{Target, named_disk, none_writable};
 use crate::{Dev, Res, blkpg, log, mounts, open, part_path, with_mounted_as};
 use psboot_blk::gpt::{self, Entry};
 use psboot_blk::probe::probe;
 use psboot_blk::view;
-use psboot_images::settings::Filesystem;
+use psboot_images::settings::{self, Filesystem};
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
@@ -20,6 +21,7 @@ use std::path::Path;
 const HOME_LABEL: &str = "system_u:object_r:home_root_t:s0";
 
 pub struct Chosen {
+    on: &'static dyn Divided,
     name: String,
     bytes: u64,
     /// The partitions' GUIDs.
@@ -71,9 +73,13 @@ fn label_home(top: &Path) -> Res {
 }
 
 impl Chosen {
-    pub fn new(name: &str, bytes: u64, root: &str, home: Option<&str>, esp: Option<&str>) -> Chosen {
-        let own = |s: &str| s.to_string();
-        Chosen { name: name.into(), bytes, root: root.into(), home: home.map(own), esp: esp.map(own), at: None }
+    /// As the settings `conf` name them, on a drive that keeps its table as `on` has it.
+    pub fn new(on: &'static dyn Divided, conf: &str) -> Res<Chosen> {
+        let (name, bytes) = settings::drive(conf)?.ok_or("target=part without drive= and drive_size=")?;
+        let own = |k| settings::checked(conf, k).map(|v| v.map(String::from));
+        let root = own(settings::ROOT_PART)?.ok_or("target=part without root_part=")?;
+        let (home, esp) = (own(settings::HOME_PART)?, own(settings::ESP)?);
+        Ok(Chosen { on, name: name.into(), bytes, root, home, esp, at: None })
     }
 
     fn at(&self) -> Res<&At> {
@@ -84,7 +90,7 @@ impl Chosen {
     fn on(&self, disk: String, root: &Root) -> Res<At> {
         let sector = sector_of(&disk);
         let f = File::open(&disk).map_err(|e| format!("{disk}: {e}"))?;
-        let (_, was) = gpt::both(&f, sector)?;
+        let (_, was) = self.on.read(&f, sector)?;
         let e = chosen(&was, &self.root)?;
         let part = part_path(&disk, e.n);
         let unmounted = |p: &str| match mounts::of(p).first() {
@@ -104,8 +110,9 @@ impl Chosen {
         };
         let kind = if gpt::ROOT.is_empty() { gpt::LINUX_DATA } else { gpt::ROOT };
         let entry =
-            Entry { kind: kind.into(), name: part_name(&root.label)?, attrs: e.attrs | gpt::NO_AUTO, ..e.clone() };
-        let esp = shared_with_psboot(root, self.esp.as_deref(), &disk, &was)?.map(|n| part_path(&disk, n));
+            Entry { kind: kind.into(), name: self.on.name(&root.label)?, attrs: e.attrs | gpt::NO_AUTO, ..e.clone() };
+        let esp = self.on.esp(&disk, &was, self.esp.as_deref());
+        let esp = shared_with_psboot(root, esp.as_deref(), &disk, &was)?.map(|n| part_path(&disk, n));
         Ok(At { disk, sector, was, entry, home, esp })
     }
 }
@@ -137,7 +144,7 @@ impl Target for Chosen {
             return Err(format!("{disk} is another drive now; not changing it"));
         }
         let now: Vec<Entry> = a.was.iter().map(|e| if e.n == a.entry.n { &a.entry } else { e }).cloned().collect();
-        gpt::replace(&f, a.sector, &a.was, &now).map_err(|e| format!("{disk}: {e}"))?;
+        self.on.write(&f, a.sector, &a.was, &now).map_err(|e| format!("{disk}: {e}"))?;
         if let Some((_, home)) = &a.home {
             with_mounted_as(home, &[], label_home)?;
         }
@@ -161,8 +168,8 @@ impl Target for Chosen {
         Ok((part.clone(), open(&part, "was the drive unplugged?", true)?, None))
     }
 
-    fn boot_files(&mut self, _dir: &Path, _root: &Root) -> Res {
-        Ok(())
+    fn boot_files(&mut self, dir: &Path, root: &Root) -> Res {
+        self.on.boot_files(&self.at()?.disk, dir, root)
     }
 
     fn shared_esp(&self) -> Option<String> {

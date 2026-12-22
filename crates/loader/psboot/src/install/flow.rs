@@ -191,15 +191,19 @@ fn after_image(
             (Some(How::Auto(_)), None) => Place::Erased,
             (Some(How::ByHand), _) => {
                 let Some(h) = hand::pick(s, i, found, look, list, &image.name, &drive.name) else { continue };
-                target.settings = h.settings.clone();
+                target.settings = h.by.settings.clone();
                 drive = h.drive.clone();
                 Place::Hand(Box::new(h))
             }
         };
         let Some(fs) = pick(s, "File system", &i.filesystems(), |f| f.name) else { continue };
-        let Some(backend) = pick_backend(s, &i.backends(fs, &drive, found.esp.as_deref())) else { continue };
+        let esp = match &place {
+            Place::Hand(h) => h.by.esp.as_deref(),
+            _ => found.esp.as_deref(),
+        };
+        let Some(backend) = pick_backend(s, &i.backends(fs, &drive, esp)) else { continue };
         // On a drive that is not erased, a backend that keeps its boot files on an ESP puts them on psboot's.
-        let esp = found.esp.as_deref().filter(|_| !matches!(place, Place::Erased) && backend.uses_esp());
+        let esp = esp.filter(|_| !matches!(place, Place::Erased) && backend.uses_esp());
         let (head, confirm) = confirmation(image, &drive, &target, &place, esp);
         if s.choose(&head, &[line("Back", "", "back"), confirm], 0) != Some(1) {
             continue;
@@ -207,12 +211,7 @@ fn after_image(
         let text = settings_text(image, &target, fs, backend, runtime).and_then(|text| match &place {
             Place::Erased => Ok(text),
             Place::Free(_, gib) => free::settings(text, &free::label(&image.name, &found.drives), *gib, esp),
-            Place::Hand(h) => {
-                // The label of what is erased is free again.
-                let mut drives = found.drives.clone();
-                drives.iter_mut().for_each(|d| d.parts.retain(|p| p.uuid != h.root.uuid || p.uuid.is_empty()));
-                free::settings(text + &h.parts()?, &free::label(&image.name, &drives), None, esp)
-            }
+            Place::Hand(h) => free::settings(text + &h.parts()?, &h.label(&image.name, &found.drives), None, esp),
         });
         let text = match text {
             Ok(t) => t,

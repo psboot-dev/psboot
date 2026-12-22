@@ -86,15 +86,13 @@ fn usable(d: &Drive) -> (u64, u64) {
 
 /// The Linux partitions of `d` that psboot-install shows a partitioning tool, on a drive with any or with free space
 /// for one.
-pub(crate) fn by_hand(d: &Drive) -> Option<ByHand> {
+pub(crate) fn by_hand(d: &Drive, esp: Option<&str>) -> Option<ByHand> {
     if d.table != Table::Gpt {
         return None;
     }
-    let all = entries(d);
-    let views = view::views(d.sector.max(1), usable(d), &all, room::Slots::of(&all)).ok()?;
-    let shown = |e: &Entry| view::linux(&e.kind) && views.iter().any(|v| v.holds(e));
-    let parts = d.parts.iter().zip(&all).filter(|(_, e)| shown(e)).map(|(p, _)| p.clone()).collect();
-    (!views.is_empty()).then(|| ByHand { settings: drive_settings(PART, d), parts })
+    let open = view::changeable(d.sector.max(1), usable(d), &entries(d))?;
+    let parts = d.parts.iter().filter(|p| open.iter().any(|e| e.n == p.n)).cloned().collect();
+    Some(ByHand { settings: drive_settings(PART, d), parts, esp: esp.map(String::from), ..ByHand::default() })
 }
 
 /// The settings' lines for `target` on `d`.
@@ -320,15 +318,15 @@ impl Installer for Free {
         room_on(drive).ok()
     }
 
-    fn by_hand(&self, drive: &Drive) -> Option<ByHand> {
-        by_hand(drive)
+    fn by_hand(&self, drive: &Drive, esp: Option<&str>) -> Option<ByHand> {
+        by_hand(drive, esp)
     }
 
     fn partitioner(&self, reference: &str) -> Result<Child, String> {
         spawn(&["partitioner", reference])
     }
 
-    fn partition(&self, drive: &str) -> Result<Child, String> {
+    fn partition(&self, drive: &str, _erase: bool) -> Result<Child, String> {
         spawn(&["partition", drive])
     }
 

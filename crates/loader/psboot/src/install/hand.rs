@@ -1,9 +1,9 @@
 //! A drive divided by a person: the partition the system goes on, the one that is /home if they want one, and
 //! before that the installer's partitioning tool, which is downloaded only when it is asked for.
-use super::api::Installer;
+use super::api::{ByHand, Installer};
 use super::child::{Doing, on_screen, run_child};
 use super::flow::again;
-use super::free::{How, MIN};
+use super::free::{self, How, MIN};
 use super::model::{Found, model, size};
 use super::screens::{Line, Screens, line};
 use crate::log;
@@ -28,9 +28,9 @@ pub(crate) fn erase_or(s: &mut dyn Screens, drive: &Drive) -> Option<How> {
 
 /// The partitions picked on a drive.
 pub(crate) struct Hand {
+    /// With the partitions the installer has of it.
     pub drive: Drive,
-    /// The settings' lines that name the drive.
-    pub settings: String,
+    pub by: ByHand,
     pub root: Partition,
     pub home: Option<Partition>,
 }
@@ -47,6 +47,19 @@ impl Hand {
             model(&self.drive),
             size(self.root.size)
         )
+    }
+
+    /// The root's label, which nothing on `drives` has but the partition that is erased.
+    pub fn label(&self, image: &str, drives: &[Drive]) -> String {
+        let mut this = self.drive.clone();
+        this.parts.retain(|p| p.n != self.root.n);
+        let others = drives.iter().filter(|d| d.name != this.name).cloned();
+        let all: Vec<Drive> = others.chain([this.clone()]).collect();
+        let taken = all.iter().flat_map(|d| &d.parts).any(|p| p.label == self.by.label);
+        match self.by.label {
+            own if !own.is_empty() && !taken => own.into(),
+            _ => free::label(image, &all),
+        }
     }
 
     /// The settings' lines that name the partitions.
@@ -98,7 +111,7 @@ pub(crate) fn pick(
     };
     loop {
         let d = found.drives.iter().find(|d| d.name == drive)?.clone();
-        let hand = i.by_hand(&d)?;
+        let hand = i.by_hand(&d, found.esp.as_deref())?;
         let out: Vec<Option<String>> = hand.parts.iter().map(|p| no_root(found, &d, p)).collect();
         let rows = hand.parts.iter().zip(&out).map(|(p, o)| row(p, "All on it is erased", o.clone()));
         let change = match tool {
@@ -115,7 +128,7 @@ pub(crate) fn pick(
         let n = s.choose(&format!("Partition for {name}"), &lines, first)?;
         let Some(root) = hand.parts.get(n) else {
             match tool {
-                Ok(t) => change_them(s, i, found, look, t, &d),
+                Ok(t) => change_them(s, i, found, look, t, &d, hand.erases.as_deref()),
                 Err(why) => s.tell("The partitions cannot be changed here", why),
             }
             continue;
@@ -125,7 +138,8 @@ pub(crate) fn pick(
             continue;
         }
         if let Some(home) = pick_home(s, found, &d, &hand.parts, root) {
-            return Some(Hand { settings: hand.settings, root: root.clone(), home, drive: d });
+            let (root, drive) = (root.clone(), Drive { parts: hand.parts.clone(), ..d });
+            return Some(Hand { by: hand, root, home, drive });
         }
     }
 }
@@ -183,10 +197,17 @@ fn change_them(
     look: &dyn Fn(bool) -> Found,
     reference: &str,
     d: &Drive,
+    erases: Option<&str>,
 ) {
+    if let Some(what) = erases {
+        let agree = line(format!("Erase {}", model(d)), what, "warning");
+        if s.choose(&format!("Erase {}?", model(d)), &[line("Back", "", "back"), agree], 0) != Some(1) {
+            return;
+        }
+    }
     let child = match i.partitioner(reference) {
         Ok(child) => match run_child(s, i, child, "Getting the partitioning tool", Doing::Store) {
-            true => i.partition(&d.name),
+            true => i.partition(&d.name, erases.is_some()),
             false => return,
         },
         Err(e) => Err(e),

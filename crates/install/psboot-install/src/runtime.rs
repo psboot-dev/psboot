@@ -435,7 +435,10 @@ pub fn partitioner<T>(env: &[(&str, &str)], f: impl FnOnce(&mut Command) -> Res<
         return Err("the partitioning tool is not there: get it first".into());
     }
     let r = mount_in(dir, &["dev", "dev/shm", "proc", "sys", "run", "tmp"])
-        .and_then(|()| bind_ro(Path::new("/lib/modules"), &dir.join("usr/lib/modules")))
+        .and_then(|()| match Path::new("/lib/modules").exists() {
+            true => bind_ro(Path::new("/lib/modules"), &dir.join("usr/lib/modules")),
+            false => Ok(()),
+        })
         .and_then(|()| f(&mut chrooted(dir, PARTITIONER_RUN, &[], false, env)?));
     let c = clean(dir);
     r.and_then(|t| c.map(|()| t))

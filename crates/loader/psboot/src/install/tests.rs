@@ -219,8 +219,8 @@ impl Installer for StandIn {
         if self.free { super::free::room_on(drive).ok() } else { None }
     }
 
-    fn by_hand(&self, drive: &Drive) -> Option<super::ByHand> {
-        if self.hand { super::free::by_hand(drive) } else { None }
+    fn by_hand(&self, drive: &Drive, esp: Option<&str>) -> Option<super::ByHand> {
+        if self.hand { super::free::by_hand(drive, esp) } else { None }
     }
 
     fn partitioner(&self, reference: &str) -> Result<Child, String> {
@@ -228,7 +228,7 @@ impl Installer for StandIn {
         self.child()
     }
 
-    fn partition(&self, drive: &str) -> Result<Child, String> {
+    fn partition(&self, drive: &str, _erase: bool) -> Result<Child, String> {
         self.divided.lock().unwrap().push(drive.into());
         self.child()
     }

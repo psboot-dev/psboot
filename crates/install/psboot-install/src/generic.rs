@@ -1,10 +1,11 @@
-//! A platform whose targets are `target=free` ([`crate::free`]) and `part` ([`crate::chosen`]), for psboot-install: the catalog's list and its
-//! names from the config a platform's build puts in psboot's initramfs ([`psboot_images::installer::CONF`]). No
+//! A platform whose targets are `target=free` ([`crate::free`]) and `part` ([`crate::chosen`]), for psboot-install:
+//! the catalog's list and its names from the config a platform's build puts in psboot's initramfs ([`psboot_images::installer::CONF`]). No
 //! boot files, no Wi-Fi handed over, no drives for the method, no progress page. Its program ([`COMMANDS`]) is
 //! psboot-install's, whose command line removes and repairs what an install in free space wrote.
 use crate::Res;
 use crate::chosen::Chosen;
 use crate::free::Free;
+use crate::partition::Ordinary;
 use crate::platform::{Bundle, Drive, Names, Platform};
 use crate::program::{Args, Program, as_root, usage_error};
 use crate::target::Target;
@@ -78,19 +79,15 @@ impl Platform for Generic {
     /// The drive drive= and drive_size= name: size_gib= of its free space or all of it, or its partitions root_part=
     /// and home_part=.
     fn target(&self, conf: &str) -> Res<Box<dyn Target>> {
-        let target = get(conf, settings::TARGET).unwrap_or("");
-        if ![FREE, PART].contains(&target) {
-            return Err(format!("the installer settings have target={target}, not target={FREE} or {PART}"));
+        match get(conf, settings::TARGET) {
+            Some(FREE) => {
+                let (name, bytes) = settings::drive(conf)?.ok_or("target=free without drive= and drive_size=")?;
+                let esp = settings::checked(conf, settings::ESP)?;
+                Ok(Box::new(Free::new(name, bytes, settings::size_gib(conf)?, esp)))
+            }
+            Some(PART) => Ok(Box::new(Chosen::new(&Ordinary, conf)?)),
+            t => Err(format!("the installer settings have target={}, not target={FREE} or {PART}", t.unwrap_or(""))),
         }
-        let (name, bytes) =
-            settings::drive(conf)?.ok_or_else(|| format!("target={target} without drive= and drive_size="))?;
-        let checked = |key| get(conf, key).map(|v| settings::check(key, v).map(|()| v)).transpose();
-        let esp = checked(settings::ESP)?;
-        if target == FREE {
-            return Ok(Box::new(Free::new(name, bytes, settings::size_gib(conf)?, esp)));
-        }
-        let root = checked(settings::ROOT_PART)?.ok_or("target=part without root_part=")?;
-        Ok(Box::new(Chosen::new(name, bytes, root, checked(settings::HOME_PART)?, esp)))
     }
 
     fn installs_to(&self, _disk: &str) -> Option<&'static str> {
@@ -227,7 +224,9 @@ impl Program for Commands {
             }),
             ["repair", drive] => as_root().and_then(|()| crate::free::repair(drive, a.yes)),
             ["partitioner", reference] => as_root().and_then(|()| crate::runtime::get_partitioner(reference)),
-            ["partition", drive, program @ ..] => as_root().and_then(|()| crate::partition::command(drive, program)),
+            ["partition", drive, program @ ..] => {
+                as_root().and_then(|()| crate::partition::command(&Ordinary, drive, program))
+            }
             ["update"] => as_root().and_then(|()| match esp {
                 Some(esp) => update().and_then(|url| crate::update::command(url, esp, a.switch("--check"))),
                 None => usage_error("update needs --esp PARTITION"),

@@ -106,15 +106,7 @@ fn drive(dir: &Path, node: &Path, name: String) -> Option<Drive> {
         // A table whose numbers are past any disk is not one to install beside: the drive is left out.
         d.usable = (first.checked_mul(sector)?, last.checked_add(1)?.checked_mul(sector)?);
         d.slots = t.layout.entries;
-        d.parts = t
-            .entries
-            .into_iter()
-            .map(|e| {
-                let size = e.last_lba.checked_add(1)?.checked_sub(e.first_lba)?.checked_mul(sector)?;
-                let p = part(&f, e.n, e.first_lba.checked_mul(sector)?, size, e.name, e.kind);
-                Some(Partition { uuid: e.uuid, ..p })
-            })
-            .collect::<Option<_>>()?;
+        d.parts = partitions(&f, sector, t.entries)?;
     } else if protective(&f, sector) {
         d.table = Table::DamagedGpt;
     } else if let Some(p) = mbr(&f, sector).filter(|_| !matches!(d.fs.as_str(), "vfat" | "ntfs" | "exfat")) {
@@ -122,6 +114,16 @@ fn drive(dir: &Path, node: &Path, name: String) -> Option<Drive> {
         d.parts = p;
     }
     Some(d)
+}
+
+/// The GPT entries `entries` of the disk `f`, with what is on each; None where one is past any disk.
+pub fn partitions(f: &File, sector: u64, entries: Vec<gpt::Entry>) -> Option<Vec<Partition>> {
+    let one = |e: gpt::Entry| {
+        let size = e.last_lba.checked_add(1)?.checked_sub(e.first_lba)?.checked_mul(sector)?;
+        let p = part(f, e.n, e.first_lba.checked_mul(sector)?, size, e.name, e.kind);
+        Some(Partition { uuid: e.uuid, ..p })
+    };
+    entries.into_iter().map(one).collect()
 }
 
 fn part(f: &File, n: u32, start: u64, size: u64, name: String, kind: String) -> Partition {

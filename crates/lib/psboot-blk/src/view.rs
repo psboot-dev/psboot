@@ -133,6 +133,13 @@ pub fn views(sector: u64, usable: (u64, u64), entries: &[Entry], order: Slots) -
     Ok(found)
 }
 
+/// Of a disk's `entries`, the partitions a person may change ([`views`]); None where there is no stretch to change.
+pub fn changeable(sector: u64, usable: (u64, u64), entries: &[Entry]) -> Option<Vec<Entry>> {
+    let views = views(sector, usable, entries, Slots::of(entries)).ok().filter(|v| !v.is_empty())?;
+    let open = |e: &&Entry| linux(&e.kind) && views.iter().any(|v| v.holds(e));
+    Some(entries.iter().filter(open).cloned().collect())
+}
+
 /// The table of a disk that had `was`, `slots` slots of it, once each view has the entries `now` that a tool left in it:
 /// every partition not in a view as it was. A partition whose GUID the table had keeps its slot, a new one takes the
 /// first unused one; on an Apple Silicon disk the slots are the partitions' order on the disk. Refused: a new

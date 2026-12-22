@@ -1110,7 +1110,7 @@ fn a_tool_partitions_a_macs_free_space_on_a_loop_device() {
     add(&f, 4096, &was, &e).unwrap();
     let Some(mut l) = Loop::new(&img, 4096) else { return };
     let before = l.bytes();
-    let sh = |script: &str| crate::partition::command(&l.dev, &["sh", "-ec", script]);
+    let sh = |script: &str| crate::partition::command(&crate::partition::Ordinary, &l.dev, &["sh", "-ec", script]);
     // Nothing changed: the disk byte for byte as it was.
     sh("test $(parted -ms $PSBOOT_DISKS unit s print | tee /dev/stderr | grep -c '^[0-9]:') = 1").unwrap();
     assert_eq!(l.bytes(), before);
@@ -1134,7 +1134,7 @@ fn a_tool_partitions_a_macs_free_space_on_a_loop_device() {
     assert!(elsewhere.iter().all(|i| (e.first_lba..=e.last_lba).contains(i)), "{elsewhere:?}");
     // Refused while one is mounted.
     l.mount(n);
-    let e = crate::partition::command(&l.dev, &["true"]).unwrap_err();
+    let e = crate::partition::command(&crate::partition::Ordinary, &l.dev, &["true"]).unwrap_err();
     assert!(e.contains("is in use"), "{e}");
     l.kernel_has_the_table(4096);
     drop(l);
@@ -1160,7 +1160,9 @@ fn the_partitions_chosen_on_a_loop_device() {
     let r = root("fedora");
     let name = l.dev.trim_start_matches("/dev/").to_string();
     let chosen = |root: &str, home: Option<&str>| {
-        let mut t = Chosen::new(&name, 256 * MIB, root, home, None);
+        let home = home.map_or(String::new(), |h| format!("home_part={h}\n"));
+        let conf = format!("target=part\ndrive={name}\ndrive_size={}\nroot_part={root}\n{home}", 256 * MIB);
+        let mut t = Chosen::new(&crate::partition::Ordinary, &conf).unwrap();
         t.find("img", &r).map(|()| t)
     };
     let refused = |root: &str, home: Option<&str>| chosen(root, home).err().unwrap();

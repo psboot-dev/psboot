@@ -55,6 +55,11 @@ pub fn get<'a>(conf: &'a str, key: &str) -> Option<&'a str> {
     Some(v).filter(|v| !v.is_empty())
 }
 
+/// [`get`], refused as [`check`] refuses it.
+pub fn checked<'a>(conf: &'a str, key: &str) -> Result<Option<&'a str>, String> {
+    get(conf, key).map(|v| check(key, v).map(|()| v)).transpose()
+}
+
 /// `key=` with anything but 0.
 pub fn on(conf: &str, key: &str) -> bool {
     get(conf, key).is_some_and(|v| v != "0")

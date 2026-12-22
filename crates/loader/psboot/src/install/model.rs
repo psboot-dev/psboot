@@ -115,7 +115,7 @@ pub(crate) fn targets<'a>(found: &'a Found, i: &dyn Installer) -> Vec<Shown<'a>>
         } else {
             None
         };
-        let (damaged, by_hand) = (i.damaged(drive), i.by_hand(drive));
+        let (damaged, by_hand) = (i.damaged(drive), i.by_hand(drive, found.esp.as_deref()));
         let mut shown = Shown { target: t, drive, out: None, room, damaged, by_hand, only: None };
         if let Some(why) = out {
             shown.refuse(why.into());
@@ -127,7 +127,7 @@ pub(crate) fn targets<'a>(found: &'a Found, i: &dyn Installer) -> Vec<Shown<'a>>
             && let Some(why) = i.not_target(drive)
         {
             let target = Target { drive: drive.name.clone(), ..Target::default() };
-            let (damaged, by_hand) = (i.damaged(drive), i.by_hand(drive));
+            let (damaged, by_hand) = (i.damaged(drive), i.by_hand(drive, found.esp.as_deref()));
             let mut shown = Shown { target, drive, out: None, room: None, damaged, by_hand, only: None };
             shown.refuse(why);
             v.push(shown);
