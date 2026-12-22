@@ -12,7 +12,7 @@ use std::sync::Arc;
 mod builtin_icons;
 mod registry;
 
-use builtin_icons::builtin;
+use builtin_icons::{builtin, mark};
 pub use registry::{FILE, Installed, MAX, current, installed, installed_in, name_ok, pick, shown};
 use registry::{Kind, kind, themes, wanted};
 pub(crate) use registry::{burg_named, picks};
@@ -282,6 +282,15 @@ impl Theme {
 
     /// The same, psboot's own marks in `ink`.
     pub fn icon_in(&self, ids: &[String], ink: u32) -> Option<Vec<u8>> {
+        self.found_in(ids, |id| builtin(id, ink))
+    }
+
+    /// [`Theme::icon_in`], psboot's own as their marks alone, for a list's rows.
+    pub fn mark_in(&self, ids: &[String], ink: u32) -> Option<Vec<u8>> {
+        self.found_in(ids, |id| mark(id, ink))
+    }
+
+    fn found_in(&self, ids: &[String], builtin: impl Fn(&str) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
         for id in ids.iter().filter(|i| !i.contains('/')) {
             let own = |d: &Path| ["svg", "png"].iter().find_map(|e| read_in(d, &format!("icons/{id}.{e}")));
             if let Some(b) = self.dir.as_deref().and_then(own) {
@@ -292,7 +301,7 @@ impl Theme {
                     return Some(b);
                 }
             }
-            if let Some(b) = builtin(id, ink) {
+            if let Some(b) = builtin(id) {
                 return Some(b);
             }
         }
@@ -303,9 +312,18 @@ impl Theme {
     /// its system's; psboot's own marks in `ink`. Of the entry's disk a PNG or ICNS only: an SVG can take
     /// minutes to draw.
     pub fn entry_icon<'a>(&self, look: &'a Look, ink: u32) -> Option<Cow<'a, [u8]>> {
+        self.entry_with(look, |ids| self.icon_in(ids, ink))
+    }
+
+    /// [`Theme::entry_icon`] for a list's row, psboot's own as their marks alone.
+    pub fn entry_mark<'a>(&self, look: &'a Look, ink: u32) -> Option<Cow<'a, [u8]>> {
+        self.entry_with(look, |ids| self.mark_in(ids, ink))
+    }
+
+    fn entry_with<'a>(&self, look: &'a Look, of: impl Fn(&[String]) -> Option<Vec<u8>>) -> Option<Cow<'a, [u8]>> {
         let disk = look.icon.as_deref().filter(|b| crate::icons::raster(b));
         let own = disk.filter(|_| look.own);
-        let themed = if own.is_none() { self.icon_in(&look.ids, ink) } else { None };
+        let themed = if own.is_none() { of(&look.ids) } else { None };
         own.map(Cow::Borrowed).or(themed.map(Cow::Owned)).or(disk.map(Cow::Borrowed))
     }
 

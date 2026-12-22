@@ -6,7 +6,7 @@ use super::menu::{Entry, Item as Placed, Menu, choose_class, too_many};
 use super::node::{BUILT_MAX, Node};
 use super::state::{self, FOCUS, HOVER, OFF, WARN};
 use super::value::{Kind, Sheet, set_parm};
-use crate::menu::{BarAt, Item};
+use crate::menu::{BarAt, Item, MARKS};
 use psboot_rt::log;
 use std::sync::Mutex;
 
@@ -62,6 +62,14 @@ pub(crate) struct Now<'a> {
     pub rows: bool,
     /// The most rows any entry's root takes under its name, 0 to 3.
     pub rows_most: usize,
+    /// The entries are a list: the root's `list` is what is filled.
+    pub list: bool,
+}
+
+/// Whether item `i` begins a section: it has one, and the item before has another.
+fn heads(items: &[Item], i: usize) -> bool {
+    let of = |i: usize| items.get(i).map(|it| it.section.as_str()).unwrap_or_default();
+    !of(i).is_empty() && (i == 0 || of(i - 1) != of(i))
 }
 
 impl Now<'_> {
@@ -70,6 +78,12 @@ impl Now<'_> {
         match name {
             "item.warn" => item.and_then(|i| self.items.get(i)).is_some_and(|it| it.warn),
             "item.selected" => item == Some(self.sel),
+            "item.on" => item.and_then(|i| self.items.get(i)).is_some_and(|it| it.on),
+            "item.section" => item.is_some_and(|i| heads(self.items, i)),
+            "item.value" => item.and_then(|i| self.items.get(i)).is_some_and(|it| !it.value.is_empty()),
+            "item.mark" => item.and_then(|i| self.items.get(i)).is_some_and(|it| !it.marks.is_empty()),
+            "list.icons" => self.items.iter().any(|it| !it.look.ids.is_empty() || it.look.icon.is_some()),
+            "list.on" => self.items.iter().any(|it| it.on),
             "menu.back" => self.back,
             "countdown" => self.counting,
             "bar" => self.bar.is_some(),
@@ -88,7 +102,9 @@ impl Now<'_> {
         match name {
             "menu.title" => self.title.to_string(),
             "picked.title" => picked.map(|it| it.title.clone()).unwrap_or_default(),
-            "picked.root" => picked.map(|it| it.root.clone()).unwrap_or_default(),
+            "picked.root" => {
+                picked.map(|it| if self.list { it.root.clone() } else { it.said().to_string() }).unwrap_or_default()
+            }
             "countdown.seconds" => self.seconds.filter(|_| self.counting).map(|n| n.to_string()).unwrap_or_default(),
             "countdown.text" => match self.seconds.filter(|_| self.counting) {
                 Some(n) => crate::out::countdown_text(n),
@@ -198,9 +214,17 @@ fn each_outside(n: &Node, id: &str, skip: &[usize], path: &mut Vec<usize>, out: 
 /// Copies into a native `root` the built-in tree `base`'s places that its screen lacks ([`REQUIRED`]), each the
 /// built-in's node with its attachments, as the screen's last children; and the built-in's `__warn__` into its
 /// item template. A countdown inside the item template counts as the screen's. The built-in's node is the one in
-/// its `places`, else the one in its screen or item template. Returns a line for each.
+/// its `places`, else the one in its screen or item template. The same for its `list`. Returns a line for each.
 pub fn graft(root: &mut Node, base: &Node) -> Vec<String> {
-    let kept = |id: &str| base.child("places").and_then(|p| p.find_id(id).and_then(|at| p.at(&at))).cloned();
+    let mut said = graft_in(root, base, base);
+    if let (Some(l), Some(b)) = (root.children.iter_mut().find(|c| c.name == "list"), base.child("list")) {
+        said.extend(graft_in(l, b, base).into_iter().map(|s| format!("list: {s}")));
+    }
+    said
+}
+
+fn graft_in(root: &mut Node, base: &Node, all: &Node) -> Vec<String> {
+    let kept = |id: &str| all.child("places").and_then(|p| p.find_id(id).and_then(|at| p.at(&at))).cloned();
     let mut said = vec![];
     let item_has = |root: &Node, id: &str| {
         root.child("template_menuitem").and_then(|t| t.children.first()).is_some_and(|t| t.find_id(id).is_some())
@@ -232,17 +256,18 @@ pub fn graft(root: &mut Node, base: &Node) -> Vec<String> {
 }
 
 /// The boot menu as [`Menu::build`] makes it; in a native tree with `__tools__` and `template_toolitem`, the
-/// entries from `tools` on (the corner tools, at most [`TOOLS_MAX`]) go there instead of into `__menu__`.
-pub fn build(root: &Node, entries: &[Entry], tools: Option<usize>) -> Result<Menu, String> {
+/// entries from `tools` on (the corner tools, at most [`TOOLS_MAX`]) go there instead of into `__menu__`. `part` is
+/// the node of `root` with the screen: `root` itself, or its `list`.
+pub fn build(root: &Node, part: &Node, entries: &[Entry], tools: Option<usize>) -> Result<Menu, String> {
     let template = root.child("template_toolitem");
     let n = tools.filter(|&n| n <= entries.len() && entries.len() - n <= TOOLS_MAX && template.is_some());
-    let Some(n) = n.filter(|&n| n < entries.len()) else { return Menu::build(root, entries) };
-    let mut m = Menu::build(root, &entries[..n])?;
-    let Some(at) = find_outside(&m.screen, "__tools__", &m.menu) else { return Menu::build(root, entries) };
+    let Some(n) = n.filter(|&n| n < entries.len()) else { return Menu::build_in(root, part, entries) };
+    let mut m = Menu::build_in(root, part, &entries[..n])?;
+    let Some(at) = find_outside(&m.screen, "__tools__", &m.menu) else { return Menu::build_in(root, part, entries) };
     let classes = root.child("class");
     let template = template.map_or(&[][..], |t| &t.children[..]);
     let (each, mut built) = (template.iter().map(Node::count).sum::<usize>(), m.screen.count());
-    let Some(target) = m.screen.at_mut(&at) else { return Menu::build(root, entries) };
+    let Some(target) = m.screen.at_mut(&at) else { return Menu::build_in(root, part, entries) };
     for (k, e) in entries[n..].iter().enumerate() {
         built = built.saturating_add(each);
         if built > BUILT_MAX {
@@ -261,7 +286,7 @@ pub fn build(root: &Node, entries: &[Entry], tools: Option<usize>) -> Result<Men
         }
         // An empty template leaves the tool out: the items stay in psboot's order.
         if target.children.len() == first {
-            return Menu::build(root, entries);
+            return Menu::build_in(root, part, entries);
         }
         let mut path = at.clone();
         path.push(first);
@@ -270,14 +295,22 @@ pub fn build(root: &Node, entries: &[Entry], tools: Option<usize>) -> Result<Men
     Ok(m)
 }
 
-/// Fills `menu`, built from a native `root`, with what psboot shows now: the items' `root` parameter, their
+/// Fills `menu`, built from a native `root` with what psboot shows now: the items' `root` parameter, their
 /// states, the notes and the hints in their places, the binds, the countdown inside the picked item when the
 /// screen has none of its own, and drops the nodes whose `when` does not hold. `theme` names it in the log.
 /// Returns each hint's place among those asked for and the path to its clone.
 pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme: &str) -> Vec<(usize, Vec<usize>)> {
     for (it, placed) in now.items.iter().zip(&menu.items) {
         let Some(n) = menu.screen.at_mut(&placed.path) else { continue };
-        set_parm(n, "root", &it.root);
+        set_parm(n, "root", if now.list { &it.root } else { it.said() });
+        if now.list {
+            set_parm(n, "value", &it.value);
+            set_parm(n, "section", &it.section);
+            // The last at the row's end, whether one is before it or not.
+            for (k, m) in ["mark2", "mark1"].iter().zip(it.marks.iter().take(MARKS).rev()) {
+                set_parm(n, k, &format!("@mark/{m}"));
+            }
+        }
         let bits = if it.off { OFF } else { 0 } | if it.warn { WARN } else { 0 };
         state::add(n, bits);
         // The warning mark is psboot's own picture unless the theme names one.
@@ -418,6 +451,28 @@ pub fn focus(menu: &mut Menu, path: &[usize]) {
     }
 }
 
+/// The bar beside a list that is longer than its room: the one child of `__scroll__`, as high of it as the part of
+/// `__menu__` that shows is of the whole; none for a list that fits.
+pub fn thumb(menu: &mut Menu) {
+    let Some(at) = menu.screen.find_id("__scroll__") else { return };
+    let Some(m) = menu.screen.at(&menu.menu) else { return };
+    let room = m.laid.inner.intersect(m.laid.clip);
+    let shown = |c: &&Node| c.laid.kind.is_some() && c.laid.outer.h > 0;
+    let top = m.children.iter().filter(shown).map(|c| c.laid.outer.y).min().unwrap_or(0);
+    let end = m.children.iter().filter(shown).map(|c| c.laid.outer.bottom()).max().unwrap_or(0);
+    let all = i64::from(end) - i64::from(top);
+    let Some(n) = menu.screen.at_mut(&at) else { return };
+    let track = n.laid.outer;
+    let Some(c) = n.children.first_mut() else { return };
+    if all <= i64::from(room.h) || all <= 0 {
+        c.laid.visible = false;
+        return;
+    }
+    let part = |v: i32| (i64::from(v) * i64::from(track.h) / all) as i32;
+    let r = Rect { x: track.x, y: track.y + part(room.y.saturating_sub(top)), w: track.w, h: part(room.h).max(1) };
+    (c.laid.outer, c.laid.inner) = (r, r);
+}
+
 /// What the pointer can be over, in theme pixels as laid out: the items, the theme's buttons and the hints;
 /// each with its path.
 pub fn spots(menu: &Menu, sheet: &Sheet, hints: &[(usize, Vec<usize>)]) -> Vec<(Vec<usize>, Rect)> {
@@ -493,6 +548,7 @@ mod tests {
             pad: false,
             rows: false,
             rows_most: 0,
+            list: false,
         }
     }
 
@@ -525,18 +581,18 @@ mod tests {
     #[test]
     fn tools_go_in_their_own_place_and_keep_their_index() {
         let root = native(TREE);
-        let m = build(&root, &entries(4), Some(2)).unwrap();
+        let m = build(&root, &root, &entries(4), Some(2)).unwrap();
         let paths: Vec<_> = m.items.iter().map(|i| i.path.clone()).collect();
         assert_eq!(paths, [vec![0, 0], vec![0, 1], vec![1, 0], vec![1, 1]]);
         assert_eq!(m.screen.at(&[1, 1, 0]).unwrap().prop("text"), Some("E3"));
         assert_eq!(m.screen.at(&[1, 1]).unwrap().prop("index"), Some("3"));
         // Without the place or its template, as BURG: after the entries in the menu.
         for t in [TREE.replace("id = __tools__", ""), TREE.replace("template_toolitem", "x")] {
-            let m = build(&native(&t), &entries(4), Some(2)).unwrap();
+            let m = build(&native(&t), &native(&t), &entries(4), Some(2)).unwrap();
             assert_eq!(m.items[3].path, [0, 3]);
         }
         // Too many to place: all in the menu.
-        let m = build(&root, &entries(TOOLS_MAX + 3), Some(2)).unwrap();
+        let m = build(&root, &root, &entries(TOOLS_MAX + 3), Some(2)).unwrap();
         assert_eq!(m.items.last().unwrap().path, [0, TOOLS_MAX + 2]);
     }
 
@@ -546,7 +602,7 @@ mod tests {
         let sheet = Sheet::of(&root, Dialect::Native);
         let items = items();
         let notes = vec!["Network: eth0".to_string(), "Typed: x".to_string()];
-        let mut m = build(&root, &entries(4), Some(2)).unwrap();
+        let mut m = build(&root, &root, &entries(4), Some(2)).unwrap();
         let hints = fill(&mut m, &root, sheet, &now(&items, &notes), "t");
         let s = &m.screen;
         // The title and the picked entry's root.
@@ -592,10 +648,10 @@ mod tests {
         };
         let mut root = native("screen { panel { id = __menu__ } panel { id = __notes__ } panel { id = __notes__ } }");
         root.children.push(big("template_menuitem"));
-        assert!(build(&root, &entries(2), None).is_ok());
-        assert_eq!(build(&root, &entries(3), None).err(), Some(too_many()));
+        assert!(build(&root, &root, &entries(2), None).is_ok());
+        assert_eq!(build(&root, &root, &entries(3), None).err(), Some(too_many()));
         root.children.push(big("template_note"));
-        let mut m = build(&root, &entries(1), None).unwrap();
+        let mut m = build(&root, &root, &entries(1), None).unwrap();
         let (items, notes) = (items(), vec!["a".to_string(); 3]);
         fill(&mut m, &root, Sheet::of(&root, Dialect::Native), &now(&items, &notes), "t");
         assert!(m.screen.count() <= BUILT_MAX);
@@ -611,7 +667,7 @@ mod tests {
                  template_menuitem { panel { } }";
         let (dir, _) = setup("");
         let root = native(t);
-        let mut m = build(&root, &[], None).unwrap();
+        let mut m = build(&root, &root, &[], None).unwrap();
         let items = items();
         fill(&mut m, &root, Sheet::of(&root, Dialect::Native), &now(&items, &[]), "t");
         let mut e = env(&root, &dir);
@@ -647,6 +703,25 @@ mod tests {
     }
 
     #[test]
+    fn a_list_gets_the_places_it_lacks() {
+        let base = native(
+            "places { text { id = __title__ attach_top = 9 } }
+             screen { panel { id = __menu__ } } template_menuitem { panel { } }
+             list { screen { panel { id = __menu__ } } template_menuitem { panel { image { id = __warn__ } } } }",
+        );
+        let mut root = native(
+            "screen { panel { id = __menu__ } } template_menuitem { panel { } }
+             list { screen { panel { id = __menu__ } } template_menuitem { panel { } } }",
+        );
+        let said = graft(&mut root, &base);
+        assert_eq!(said.iter().filter(|s| s.starts_with("list: ")).count(), 2, "{said:?}");
+        let list = root.child("list").unwrap();
+        let title = list.child("screen").unwrap().find_id("__title__").unwrap();
+        assert_eq!(list.child("screen").unwrap().at(&title).unwrap().prop("attach_top"), Some("9"));
+        assert!(list.child("template_menuitem").unwrap().find_id("__warn__").is_some());
+    }
+
+    #[test]
     fn the_built_in_places_node_is_grafted_before_its_screen() {
         let base = native(
             "screen { text { id = __title__ attach_top = 9 } panel { id = __notes__ } }
@@ -669,13 +744,13 @@ mod tests {
              template_menuitem { panel { } } template_note { text { } }",
         );
         let (items, notes) = (items(), vec!["a".to_string(), "b".into()]);
-        let mut m = build(&root, &entries(4), None).unwrap();
+        let mut m = build(&root, &root, &entries(4), None).unwrap();
         fill(&mut m, &root, Sheet::of(&root, Dialect::Native), &Now { rows_most: 2, ..now(&items, &notes) }, "t");
         let s = &m.screen;
         assert_eq!((s.at(&[1]).unwrap().children.len(), s.at(&[2, 0]).unwrap().children.len()), (2, 2));
         let dropped: Vec<bool> = (3..6).map(|i| s.at(&[i]).unwrap().run.dropped).collect();
         assert_eq!(dropped, [false, false, true]);
-        let mut m = build(&root, &entries(4), None).unwrap();
+        let mut m = build(&root, &root, &entries(4), None).unwrap();
         fill(&mut m, &root, Sheet::of(&root, Dialect::Native), &now(&items[..2], &notes), "t");
         let dropped: Vec<bool> = (3..6).map(|i| m.screen.at(&[i]).unwrap().run.dropped).collect();
         assert_eq!(dropped, [true, true, false]);
@@ -692,7 +767,7 @@ mod tests {
              template_menuitem { panel { } }",
         );
         let sheet = Sheet::of(&root, Dialect::Native);
-        let mut m = build(&root, &[], None).unwrap();
+        let mut m = build(&root, &root, &[], None).unwrap();
         let bar = BarAt { bar: crate::menu::Bar { part: Some(0.9), ..Default::default() }, at: 0.75 };
         let items = items();
         let now = Now { bar: Some(&bar), ..now(&items, &[]) };
@@ -722,7 +797,7 @@ mod tests {
              template_menuitem { panel { } }",
         );
         let sheet = Sheet::of(&root, Dialect::Native);
-        let mut m = build(&root, &[], None).unwrap();
+        let mut m = build(&root, &root, &[], None).unwrap();
         let (dir, _) = setup("");
         let mut e = env(&root, &dir);
         e.sheet = sheet;

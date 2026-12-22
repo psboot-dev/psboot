@@ -1003,6 +1003,34 @@ fn advanced() -> Vec<Item> {
     ]
 }
 
+/// What a scan found: one in use, one with no passphrase, one with a name longer than its row.
+fn networks() -> Vec<Item> {
+    let one =
+        |title: &str, marks: &[&'static str]| Item { title: title.into(), marks: marks.to_vec(), ..Default::default() };
+    let long = "A name as long as a network can have ".repeat(4);
+    vec![
+        Item { on: true, value: "Connected".into(), ..one("Home 5G", &["locked", "signal-3"]) },
+        one("Home", &["locked", "signal-3"]),
+        one("Cafe", &["signal-2"]),
+        one(&long, &["locked", "signal-1"]),
+        Item { root: "One that does not show its name".into(), ..one("Other network…", &[]) },
+    ]
+}
+
+/// A directory with more than a screen holds, in two sections.
+fn files() -> Vec<Item> {
+    let file = |n: usize| Item {
+        title: format!("vmlinuz-6.17.{n}"),
+        value: format!("{} MB", n + 9),
+        section: if n < 3 { "Kernels" } else { "More" }.into(),
+        off: n % 4 == 3,
+        warn: n == 9,
+        look: Look::system("file", "vmlinuz", crate::accent::DEVICE),
+        ..Default::default()
+    };
+    (0..20).map(file).collect()
+}
+
 /// The boot menu of the default theme, `light` and `classic` in every scene the owner looks at, kept as
 /// `.n10-<theme>-<scene>-<w>x<h>`: every entry and tool on the screen, the tools at the top, the picked entry
 /// shown; a passphrase and a question drawn by psboot over it. Each picture of the menu is pinned by its sum in
@@ -1049,14 +1077,30 @@ fn the_shipped_themes_in_every_scene() {
         (("warned", named_items(6), "", 5, Some(0.9), &[], None, bind::COMMANDS, false), &two),
         (("notes", named_items(6), "", 0, None, &three, None, bind::COMMANDS, false), &two),
         (("pad", named_items(6), "", 2, Some(0.4), &notes, None, bind::COMMANDS, true), &two),
-        (("submenu", advanced(), "Advanced", 0, None, &[], None, bind::BACK, true), &all),
-        (("bar", named_items(6), "Installing Fedora Linux 43", 1, None, &notes, Some(&bar), 0, false), &all),
-        (("moving", named_items(6), "Installing Fedora Linux 43", 1, None, &[], Some(&moving), 0, false), &one),
+        (("submenu", advanced(), "Advanced", 0, None, &[], None, bind::BACK | bind::LIST, true), &all),
+        (("bar", named_items(6), "Installing Fedora Linux 43", 1, None, &notes, Some(&bar), bind::LIST, false), &all),
+        (
+            ("moving", named_items(6), "Installing Fedora Linux 43", 1, None, &[], Some(&moving), bind::LIST, false),
+            &one,
+        ),
         (("hover", named_items(6), "", 1, None, &notes, None, bind::COMMANDS, false), &two),
         (
-            ("question", question, "Delete partition 5 of nvme0n1 for good?", 1, None, &[], None, bind::BACK, false),
+            (
+                "question",
+                question,
+                "Delete partition 5 of nvme0n1 for good?",
+                1,
+                None,
+                &[],
+                None,
+                bind::BACK | bind::LIST,
+                false,
+            ),
             &two,
         ),
+        (("networks", networks(), "Wi-Fi", 1, None, &[], None, bind::BACK | bind::LIST, false), &all),
+        (("counted", advanced(), "Network", 0, Some(0.7), &notes, None, bind::BACK | bind::LIST, false), &one),
+        (("long", files(), "ESP", 12, None, &[], None, bind::BACK | bind::LIST, false), &two),
     ];
     for theme in [None, Some("light"), Some("classic")] {
         let t = shipped(theme);
@@ -1245,19 +1289,26 @@ default notes 1920x1080 3959e1995a47660c
 default notes 1280x720 f5674d7515ace431
 default pad 1920x1080 2c8aa7b26007cc07
 default pad 1280x720 229bc2740abba97d
-default submenu 1920x1080 6f8183b1690d54d7
-default submenu 1280x720 658c787c982e0dda
-default submenu 3840x2160 4a94cb69dffccf24
-default submenu 3024x1964 f98921553814b227
-default bar 1920x1080 105d6e345be04951
-default bar 1280x720 ccd216770c77ebc0
-default bar 3840x2160 73a3009504cc554a
-default bar 3024x1964 a9e140d35bf4624c
-default moving 1920x1080 0a451da54d18bf4f
+default submenu 1920x1080 6db367ffb4c80ca9
+default submenu 1280x720 0d912184789ad441
+default submenu 3840x2160 d22b82a900acc50d
+default submenu 3024x1964 c73f14de9e7b4d5a
+default bar 1920x1080 0db321a4057ae467
+default bar 1280x720 08a022129f485669
+default bar 3840x2160 eb306be6e4b3ab93
+default bar 3024x1964 f371badb71a7bd39
+default moving 1920x1080 590413eb52b9e758
 default hover 1920x1080 79ee62b1ab791909
 default hover 1280x720 b30d70726644dd9e
-default question 1920x1080 b9084c5269464e31
-default question 1280x720 fcd70da706fe2d01
+default question 1920x1080 272d64f1d2a963eb
+default question 1280x720 260544cd651bd92d
+default networks 1920x1080 d289c7e55a88a45e
+default networks 1280x720 9e4a1b28602b121d
+default networks 3840x2160 a0e5bf997e3a05b3
+default networks 3024x1964 b202c43fcf09541e
+default counted 1920x1080 6394865a3c707f36
+default long 1920x1080 592af6603ee87674
+default long 1280x720 cf6f40343ba63586
 light main 1920x1080 7935fbf5f172c9c1
 light main 1280x720 faf87a3d164cefae
 light main 3840x2160 6e092cacf2d5f8bc
@@ -1276,19 +1327,26 @@ light notes 1920x1080 eb8e487ac1601f53
 light notes 1280x720 1a4b608fdbc2bf59
 light pad 1920x1080 306893abb5872d11
 light pad 1280x720 4655ea2159b59ae4
-light submenu 1920x1080 3e027518084d1dce
-light submenu 1280x720 a54d8aa27bcedd63
-light submenu 3840x2160 c4ecdf2b1c332edb
-light submenu 3024x1964 09069a1f6fbb724c
-light bar 1920x1080 2872331a8b9c7faf
-light bar 1280x720 0b47f19098bcfbd0
-light bar 3840x2160 8deb1191f3b09c14
-light bar 3024x1964 efde1351d3b7e1b2
-light moving 1920x1080 ffd643db366b04ff
+light submenu 1920x1080 ab1de35753bdb235
+light submenu 1280x720 df65ee23732549a1
+light submenu 3840x2160 e6c53d7b205d3bec
+light submenu 3024x1964 cb4b337ef38e8acc
+light bar 1920x1080 7bbe4cc29fe2adfa
+light bar 1280x720 df6ac529a6a6bf1b
+light bar 3840x2160 d2b5a974d668aaa2
+light bar 3024x1964 beb1e7acd3526b39
+light moving 1920x1080 2083143b701164ec
 light hover 1920x1080 b4e61896d1fc9dbe
 light hover 1280x720 c5c6fb98721cd916
-light question 1920x1080 9a164f80db1ce733
-light question 1280x720 5fc131301658cd4a
+light question 1920x1080 e44e4f9aa41fa295
+light question 1280x720 b3654c89b778aed6
+light networks 1920x1080 5e637768c2b8de75
+light networks 1280x720 7e1adfede4b01d99
+light networks 3840x2160 50f7d041b540e3eb
+light networks 3024x1964 523b28ab2aba2814
+light counted 1920x1080 fa7952409c75fad0
+light long 1920x1080 438c48075d481db5
+light long 1280x720 9f7de0b2e4e0852d
 classic main 1920x1080 4ddf2adda4ba93f7
 classic main 1280x720 8f07e8ee7724d547
 classic main 3840x2160 2a0ebc202280e8f8
@@ -1307,19 +1365,26 @@ classic notes 1920x1080 108b684b827d54d4
 classic notes 1280x720 e2736b5e704c6e44
 classic pad 1920x1080 5ee06ae295aa616c
 classic pad 1280x720 8149f915596602c6
-classic submenu 1920x1080 a2f7716e7f49a3c7
-classic submenu 1280x720 2b24ea04532c0d20
-classic submenu 3840x2160 7f2a67d295a1a7c6
-classic submenu 3024x1964 b21012949f54db01
-classic bar 1920x1080 d68df89c7f8bb232
-classic bar 1280x720 43a383ed2a713e50
-classic bar 3840x2160 d9aa07d38ad27178
-classic bar 3024x1964 78764ed3c3f9a03e
-classic moving 1920x1080 88deebf528adb5be
+classic submenu 1920x1080 5c9c8d5f7a740c97
+classic submenu 1280x720 18337df3998f8353
+classic submenu 3840x2160 190c1cd8e6d28ed7
+classic submenu 3024x1964 3474cf9d1cfacab3
+classic bar 1920x1080 414a0cbb5973e9c5
+classic bar 1280x720 e675cfd5bd3951fe
+classic bar 3840x2160 71780fbfe28f7a22
+classic bar 3024x1964 d6b28cb81d2f7b7a
+classic moving 1920x1080 76c5c263840ce6eb
 classic hover 1920x1080 1841673a5dc28539
 classic hover 1280x720 7eb28fc112b345e6
-classic question 1920x1080 ae282f1093f92882
-classic question 1280x720 0e15ed443e14dff9
+classic question 1920x1080 a9d8e5e7a1ba6aef
+classic question 1280x720 0c5d9f7efd5433ee
+classic networks 1920x1080 b6ad95b668d66e76
+classic networks 1280x720 339f0c4b47f8ec58
+classic networks 3840x2160 ec35ea7da4331278
+classic networks 3024x1964 8895e4fe493410bd
+classic counted 1920x1080 3b115633c8041f49
+classic long 1920x1080 c5b2754801af8359
+classic long 1280x720 7097fa241d025c7f
 ";
 
 /// The same without the `svg` feature, where icons that are SVG are not drawn.
@@ -1342,19 +1407,26 @@ default notes 1920x1080 1471618d5cea0c9b
 default notes 1280x720 0ff0938f947be8cd
 default pad 1920x1080 846150833bf69ff7
 default pad 1280x720 063c1794f263c3ae
-default submenu 1920x1080 02e8589a119569dd
-default submenu 1280x720 fdc44993f59fd7e1
-default submenu 3840x2160 fb6ec9873e6a1fed
-default submenu 3024x1964 c59507e8c064bd55
-default bar 1920x1080 91e7b809b6a58261
-default bar 1280x720 2e237fbf5ad50ebf
-default bar 3840x2160 04cb466456aa79f0
-default bar 3024x1964 44cb8ee304c3e294
-default moving 1920x1080 5c1de183a33d7723
+default submenu 1920x1080 e243157609d48e6f
+default submenu 1280x720 46b4fa05ef7185b0
+default submenu 3840x2160 f355626a2dcc3fb6
+default submenu 3024x1964 ca0da7bb79b247e4
+default bar 1920x1080 c5f742f6f72439e0
+default bar 1280x720 56d7c87c5ddad751
+default bar 3840x2160 129ab243d82cdae5
+default bar 3024x1964 8ff8aad13086fcca
+default moving 1920x1080 49ebfc8f69c86339
 default hover 1920x1080 776e0d193ce8c570
 default hover 1280x720 cc26cbcd4d9b639e
-default question 1920x1080 05024a4a9ca0bca5
-default question 1280x720 f67c9ec9f9c271af
+default question 1920x1080 bdf79c795cecfc67
+default question 1280x720 a1cf410056867e6b
+default networks 1920x1080 80d791e2973b8447
+default networks 1280x720 863d2fdf5a880520
+default networks 3840x2160 ca831380b0c8e7ad
+default networks 3024x1964 98e512765aa8a38b
+default counted 1920x1080 db6b8c58701fc5cf
+default long 1920x1080 4d834e35bcf7c0f2
+default long 1280x720 c8c2dfcd04ed3a82
 light main 1920x1080 5607e56e312ff44e
 light main 1280x720 45d6c961c11f3954
 light main 3840x2160 c025e098b20e5ecf
@@ -1373,19 +1445,26 @@ light notes 1920x1080 c8622a815b1974b9
 light notes 1280x720 c7b339d71894af34
 light pad 1920x1080 d0047eb3e047441d
 light pad 1280x720 13f45d1b4d0aa0c6
-light submenu 1920x1080 005b1d71d65af6dd
-light submenu 1280x720 ade3348679f9429b
-light submenu 3840x2160 b76c5ffa1c2c979e
-light submenu 3024x1964 baf74b0b3333e82a
-light bar 1920x1080 31af5a8ecee6d605
-light bar 1280x720 8df29dabdd77a8a4
-light bar 3840x2160 af5095bd98b06b59
-light bar 3024x1964 a91ac773d179418e
-light moving 1920x1080 e803e0899a8e16bd
+light submenu 1920x1080 25cda2d15ff9b94d
+light submenu 1280x720 47ea867883406ecb
+light submenu 3840x2160 aca4eb52aa50e747
+light submenu 3024x1964 81879d37195b5ec4
+light bar 1920x1080 910b45ea4c6bf8a1
+light bar 1280x720 57d7b2a390d8c195
+light bar 3840x2160 8525a1206dd827b8
+light bar 3024x1964 94d39c3b4296c0f0
+light moving 1920x1080 cc767426b15d3e98
 light hover 1920x1080 82d11a12788793c0
 light hover 1280x720 b57b69149d000f9c
-light question 1920x1080 f1a14797b2b82f63
-light question 1280x720 c50784280242a081
+light question 1920x1080 43e05fcf02d6b668
+light question 1280x720 493382f6afd9f532
+light networks 1920x1080 31dede0e636dd807
+light networks 1280x720 a2b5d716395b70ec
+light networks 3840x2160 cc15481bb6c64066
+light networks 3024x1964 ba2393229d477466
+light counted 1920x1080 54ae25b07839bfb5
+light long 1920x1080 b18e170b071e7e03
+light long 1280x720 2364a1101e074056
 classic main 1920x1080 e0e0591362443fe8
 classic main 1280x720 9d19f13791b2f21e
 classic main 3840x2160 859dde4ed9ce6516
@@ -1404,17 +1483,24 @@ classic notes 1920x1080 6c1ddb9944134a17
 classic notes 1280x720 f080cb06463e0ccb
 classic pad 1920x1080 0840db85e1d1ca36
 classic pad 1280x720 5589de5b7941f567
-classic submenu 1920x1080 b0ec8cb997be4867
-classic submenu 1280x720 f7cf7c9c5e1fbf3b
-classic submenu 3840x2160 8727e9e18c5b7303
-classic submenu 3024x1964 c84e5d712c8a917b
-classic bar 1920x1080 142f6cda31f62761
-classic bar 1280x720 a7586c37d7691767
-classic bar 3840x2160 cc67d2b731212b92
-classic bar 3024x1964 ec37247cc4421db3
-classic moving 1920x1080 367e17ebbf9a9d85
+classic submenu 1920x1080 f5322d75b0be6608
+classic submenu 1280x720 7529f282b990f46e
+classic submenu 3840x2160 f1fde01bd347d6cf
+classic submenu 3024x1964 d6b270aef8d11788
+classic bar 1920x1080 3f104e3ee1376c22
+classic bar 1280x720 ce6d1b15d06d3eea
+classic bar 3840x2160 4a912ed6003ed64d
+classic bar 3024x1964 5319bb6252b777a1
+classic moving 1920x1080 2e06361aad11f050
 classic hover 1920x1080 2ae7a9aa9fd1c7ca
 classic hover 1280x720 d4fe44f2e7c215bf
-classic question 1920x1080 4c90475546b08419
-classic question 1280x720 18c2fbf50f164527
+classic question 1920x1080 ababec8ea03b90aa
+classic question 1280x720 0649b1b4f0cdc8a3
+classic networks 1920x1080 2444cec081b160b7
+classic networks 1280x720 db90d6e4b7178df8
+classic networks 3840x2160 bd4b1eb51e709a60
+classic networks 3024x1964 83ef3949cc3667f5
+classic counted 1920x1080 c53e6ead474f9bae
+classic long 1920x1080 f7026d47dfbc6ead
+classic long 1280x720 61f5d16220a2d847
 ";

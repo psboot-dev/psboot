@@ -95,14 +95,30 @@ fn text(
         s += &format!("  {}\x1b[K\n", fit(&b.bar.step, w));
         s += &format!("  {}\x1b[K\n\x1b[K\n", fit(&text_bar(b, w), w));
     }
-    let rw = items.iter().map(|i| i.root.chars().count()).max().unwrap_or(0).min(w / 3);
+    // A list's rows end with the value and the lock; what else there is to say of the picked one is under them.
+    let list = keys & bind::LIST != 0;
+    let ends: Vec<String> = items
+        .iter()
+        .map(|i| match i.marks.contains(&"locked") {
+            _ if !list => i.said().to_string(),
+            true if i.value.is_empty() => "locked".into(),
+            true => format!("{}, locked", i.value),
+            false => i.value.clone(),
+        })
+        .collect();
+    let rw = ends.iter().map(|e| e.chars().count()).max().unwrap_or(0).min(w / 3);
     for (i, it) in items.iter().enumerate().skip(top).take(room) {
-        let title = if it.warn { format!("! {}", it.title) } else { it.title.clone() };
-        let line = format!(" {:<tw$}  {:>rw$} ", fit(&title, w - rw - 4), fit(&it.root, rw), tw = w - rw - 4);
+        let title = match (it.warn, list && it.on) {
+            (true, _) => format!("! {}", it.title),
+            (false, true) => format!("* {}", it.title),
+            (false, false) => it.title.clone(),
+        };
+        let line = format!(" {:<tw$}  {:>rw$} ", fit(&title, w - rw - 4), fit(&ends[i], rw), tw = w - rw - 4);
         let mark = if i == sel { "\x1b[7m" } else { "" };
         s += &format!("  {mark}{line}\x1b[0m\x1b[K\n");
     }
-    s += "\x1b[K\n";
+    let more = items.get(sel).filter(|_| list).map(|i| fit(&i.root.replace('\n', " "), w)).unwrap_or_default();
+    s += &if more.is_empty() { "\x1b[K\n".to_string() } else { format!("  {more}\x1b[K\n") };
     let or = |key: &str, act| or(pad, key, bind::MENU.on(act));
     let edit = items.get(sel).is_some_and(|i| i.edit).then(|| format!("   {}: edit", or("e", Key::Edit)));
     let (enter, edit) = (or("Enter", Key::Boot), edit.unwrap_or_default());
@@ -358,6 +374,30 @@ mod tests {
 
     fn bar() -> BarAt {
         at("Downloading the image", Some(0.41), "1.2 of 2.9 GB", 0.4)
+    }
+
+    /// A list says the value, the lock and the one in use in its rows, and the picked one's root under them.
+    #[test]
+    fn a_list_in_text() {
+        let items = [
+            Item {
+                title: "Home".into(),
+                value: "Connected".into(),
+                marks: vec!["locked"],
+                on: true,
+                ..Item::default()
+            },
+            Item { title: "Cafe".into(), marks: vec!["signal-2"], ..Item::default() },
+            Item { title: "Other".into(), root: "Type\nits name".into(), ..Item::default() },
+        ];
+        let rows = |sel, keys| -> Vec<String> {
+            let s = text((25, 60), None, "Wi-Fi", &items, sel, None, &[], None, keys);
+            let plain = s.replace("\x1b[K", "").replace("\x1b[7m", "").replace("\x1b[0m", "");
+            plain.lines().skip(3).take(4).map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect()
+        };
+        assert_eq!(rows(2, bind::BACK | bind::LIST), ["* Home Connected, locked", "Cafe", "Other", "Type its name"]);
+        assert_eq!(rows(0, bind::BACK | bind::LIST)[3], "");
+        assert_eq!(rows(2, bind::BACK), ["Home Connected", "Cafe", "Other Typeits name", ""]);
     }
 
     /// psboot's own text menu, byte for byte: the serial console's tests read it.

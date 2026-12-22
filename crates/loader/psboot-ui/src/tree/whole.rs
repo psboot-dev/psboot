@@ -487,10 +487,11 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
         pad: g.below(2) == 0,
         rows: g.below(2) == 0,
         rows_most: g.below(5),
+        list: g.below(2) == 1,
     };
     let entries: Vec<Entry> =
         items.iter().map(|it| Entry { title: it.title.clone(), classes: vec![], command: Action::Choose }).collect();
-    let Ok(mut m) = places::build(&root, &entries, Some(n / 2)) else { return };
+    let Ok(mut m) = places::build(&root, &root, &entries, Some(n / 2)) else { return };
     BUILT.with(|b| b.set(b.get() + 1));
     assert!(m.items.len() <= n);
     let sheet = Sheet::of(&root, Dialect::Native);

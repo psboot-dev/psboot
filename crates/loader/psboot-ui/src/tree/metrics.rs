@@ -6,7 +6,7 @@ use crate::gfx::Canvas;
 use crate::osk;
 
 /// The most characters of one text drawn or measured.
-pub const TEXT_MAX: usize = 256;
+pub const TEXT_MAX: usize = 512;
 /// The most rows a native text wraps into, and the most space it puts between its letters, in theme pixels.
 pub const WRAP_MAX: usize = 8;
 pub const TRACKING_MAX: f32 = 100.0;
@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn scales() {
         assert_eq!((scale(720), scale(1080), scale(2160)), (1.0, 1.0, 2.0));
-        assert_eq!(shown(&"é".repeat(300)).chars().count(), TEXT_MAX);
+        assert_eq!(shown(&"é".repeat(600)).chars().count(), TEXT_MAX);
     }
 
     #[test]

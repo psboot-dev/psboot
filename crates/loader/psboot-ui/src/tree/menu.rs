@@ -119,9 +119,14 @@ impl Menu {
     /// theme has no `screen`, no `__menu__` in it, or no `template_menuitem`, or when the items would make the
     /// screen hold more than [`BUILT_MAX`] nodes.
     pub fn build(root: &Node, entries: &[Entry]) -> Result<Menu, String> {
-        let mut screen = root.child("screen").ok_or("the theme has no screen")?.clone();
+        Menu::build_in(root, root, entries)
+    }
+
+    /// [`Menu::build`] with the `screen` and `template_menuitem` of `part`, a node of `root`.
+    pub fn build_in(root: &Node, part: &Node, entries: &[Entry]) -> Result<Menu, String> {
+        let mut screen = part.child("screen").ok_or("the theme has no screen")?.clone();
         let menu = screen.find_id("__menu__").ok_or("the theme's screen has no __menu__")?;
-        let template = root.child("template_menuitem").ok_or("the theme has no template_menuitem")?;
+        let template = part.child("template_menuitem").ok_or("the theme has no template_menuitem")?;
         let classes = root.child("class");
         let timeout = screen.find_id("__timeout__");
         let each: usize = template.children.iter().map(Node::count).sum();

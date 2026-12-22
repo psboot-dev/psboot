@@ -57,6 +57,12 @@ pub fn add(node: &mut Node, bits: u8) {
 pub const FLAGS: &[&str] = &[
     "item.warn",
     "item.selected",
+    "item.on",
+    "item.section",
+    "item.value",
+    "item.mark",
+    "list.icons",
+    "list.on",
     "menu.back",
     "countdown",
     "bar",
