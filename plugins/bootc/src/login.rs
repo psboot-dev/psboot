@@ -15,7 +15,7 @@ pub fn ask() -> Option<String> {
         title: title.into(),
         sub: sub.into(),
         icon: "user".into(),
-        off: false,
+        ..Default::default()
     };
     let items = vec![
         item("image", "As the image has it", "Its own first boot setup, if it has one"),
@@ -79,6 +79,7 @@ pub fn selinux(policy: &Result<Option<Policy>, String>) -> Option<&'static str> 
         sub,
         icon: "locked".into(),
         off,
+        ..Default::default()
     };
     let items = vec![
         item(0, "Permissive", sub(0, "Denials are logged, not enforced"), false),

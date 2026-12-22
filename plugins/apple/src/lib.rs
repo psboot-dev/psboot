@@ -66,7 +66,7 @@ impl host::Plugin for Apple {
             title: f.group.name.clone(),
             sub: format!("{}, after a restart", f.dev.trim_start_matches("/dev/")),
             icon: "macos".into(),
-            off: false,
+            ..Default::default()
         };
         self.found().iter().enumerate().map(item).collect()
     }
