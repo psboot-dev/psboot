@@ -152,10 +152,15 @@ pub(crate) fn resolve(
                         let icon = t.entry_icon(&it.look, tint).and_then(|b| icons::decode(&b, side));
                         Some(icon.unwrap_or_else(|| letter(f, it, side)))
                     }
+                    (Source::Glyph, Some(it)) => {
+                        let icon = t.entry_mark(&it.look, tint).and_then(|b| icons::decode(&b, side));
+                        Some(icon.unwrap_or_else(|| letter(f, it, side)))
+                    }
                     (Source::Letter, Some(it)) => Some(letter(f, it, side)),
-                    (Source::Entry | Source::Letter, None) => None,
+                    (Source::Entry | Source::Glyph | Source::Letter, None) => None,
                     (Source::Warning, _) => t.icon(&["warning".into()]).and_then(|b| icons::decode(&b, side)),
                     (Source::Icon(id), _) => t.icon_in(&[id.into()], tint).and_then(|b| icons::decode(&b, side)),
+                    (Source::Mark(id), _) => t.mark_in(&[id.into()], tint).and_then(|b| icons::decode(&b, side)),
                     (Source::Pad(name), _) => pad(f, cache, name, b.h() as usize, tint),
                 };
                 if let Some(sp) = sp.as_mut().filter(|_| grey) {

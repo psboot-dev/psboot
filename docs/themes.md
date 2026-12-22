@@ -40,7 +40,7 @@ the end of the line, so a value with `#`, spaces, commas, brackets or `${…}` i
 
 | | |
 |---|---|
-| `name { … }` | replaces the built-in node of that name; `classic` replaces `screen`, `class` and the four templates |
+| `name { … }` | replaces the built-in node of that name; `classic` replaces `screen`, `class` and the four templates, and keeps the built-in `list` |
 | `+name { … }` | adds to it: a key given again gets the new value; inside, `+name { … }` goes into the first child of that name, `-name { … }` empties it first, and a plain `name { … }` is a new child |
 | `vars { … }` | adds to the variables, which `"${name}"` in any value is replaced by; theme.toml's win over theme.ui's, theme.ui's over the built-in's, and a value sees the variables before it |
 | `include "x.ui"` | that file, from the including file's directory; `-include` when it may be missing |
@@ -63,6 +63,7 @@ own, and `class { text { … } }` those of every `text`, and so for each node by
 | `direction` | how its children flow: `top_to_bottom` (default), `bottom_to_top`, `left_to_right`, `right_to_left` |
 | `space` | between two children |
 | `extend` | a child takes the room left in the flow, shared with the others that do |
+| `shrink` | a child gives up what the flow has too little room for, as much as the others that do |
 | `halign`, `valign` | `left`, `center`, `right`, and `top`, `center`, `bottom`, in its parent; without them stretched across the flow. On a panel also where its flow goes in the room left, which `justify` (`start`, `center`, `end`) says alone |
 | `padding_left` … `padding_bottom`, `padding_size` | room outside its fill and line |
 | `margin_left` … `margin_bottom`, `margin_size` | room inside them, round its children |
@@ -166,6 +167,20 @@ first `+panel` is the entry, the second its tile (the built-in's first `panel` i
   }
 }
 ```
+
+Every menu but the boot menu (Advanced, Wi-Fi, a folder, the installer's) is a list, drawn from the node `list`: its
+own `screen` and `template_menuitem`, with the root's other templates, `class` and `vars`. A `theme.ui` without a
+`list` gets the built-in one with its own variables (`list_width`, `list_fill`, `list_stroke`, `list_pick` and
+`list_pick_stroke`, the picked row's, `list_scroll`); `-list { }` leaves it out, and those menus look as the boot menu.
+In it:
+
+| | |
+|---|---|
+| parameters of `template_menuitem` | also `value`, short, for the end of the row; `section`, the heading the row is under; `mark1`, `mark2`, pictures for the end of the row (a lock, a signal), the last of them always `mark2` |
+| `picked.root` | what more there is to say of the picked row: the rows do not have to |
+| `image =` | `@glyph`, the entry's icon without its disc, in `tint` where it has one colour; `@mark/<id>`, that of an icon by id |
+| `when =` | `item.value`, `item.mark`; `item.section`, it begins a section; `item.on`, it is the one in use; `list.icons`, `list.on`, any row has an icon, is in use |
+| `__scroll__` | a panel beside `__menu__`, whose one child is as high of it as the part of the list that shows |
 
 psboot's other screens are drawn from the tree too; a `theme.ui` without these nodes gets the built-in ones with its
 own variables (`ask_*`, `prompt_*`, `key`, `key_held`, `key_focus`, `key_focus_text`, `sheet_*`):

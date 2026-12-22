@@ -472,3 +472,123 @@ vars {
   sheet_track = "alpha(${text}, 0.06)"
   sheet_mark = "alpha(${text}, 0.3)"
 }
+
+# Every menu but the boot menu: one sheet of rows on the background. A row has the item's mark, its name, and at
+# its end a value and small marks; what else there is to say of the picked one is one dim line under the sheet.
+vars {
+  list_width = "900"
+  list_fill = "linear(180, alpha(${text}, 0.06), alpha(${text}, 0.03))"
+  list_stroke = "alpha(${text}, 0.1)"
+  list_pick = "alpha(${selection}, ${selection_alpha}*1.25)"
+  list_pick_stroke = "alpha(${selection}, ${selection_alpha}*1.1)"
+  list_scroll = "alpha(${text}, 0.28)"
+}
+
+list {
+  screen {
+    panel { id = __tools__ attach_top = 28 attach_right = 40 direction = left_to_right space = 6 }
+    panel {
+      attach_left = 0 attach_right = 0 attach_top = 48 attach_bottom = 188 direction = top_to_bottom valign = center
+      text {
+        id = __title__ bind = menu.title width = 1152 halign = center align = center
+        font = "${font} 600 30" color = "${text}" tracking = 0.2
+      }
+      panel { width = 1 height = 8 }
+      panel { id = __notes__ when = notes halign = center direction = top_to_bottom }
+      panel { width = 1 height = 22 }
+      panel {
+        id = __bar__ when = bar width = 760 halign = center direction = top_to_bottom
+        panel {
+          width = 760 height = 116
+          text {
+            bind = bar.step attach_top = 0 attach_left = 40 attach_right = 40 align = center
+            font = "${font} 400 20" color = "${dim}"
+          }
+          progressbar {
+            bind = bar.part attach_top = 34 attach_left = 56 attach_right = 56 height = 8 radius = full
+            track = "${ring_track}" color = "${ring}"
+          }
+          text {
+            bind = bar.says attach_top = 52 attach_left = 40 attach_right = 40 align = center
+            font = "${font} 400 18" color = "${dim}"
+          }
+        }
+      }
+      panel {
+        width = "${list_width}" halign = center radius = 22 fill = "${list_fill}" stroke = "${list_stroke}"
+        stroke_width = 1.5 shadow = "${tile_shadow}"
+        panel {
+          id = __menu__ margin_left = 12 margin_right = 12 margin_top = 12 margin_bottom = 12 width = 100%
+          max_height = 742 direction = top_to_bottom space = 2
+        }
+        panel {
+          id = __scroll__ attach_right = 4 attach_top = 18 attach_bottom = 18 width = 4
+          panel { width = 4 height = 1 radius = full fill = "${list_scroll}" }
+        }
+      }
+    }
+    text {
+      bind = picked.root when = "!countdown" attach_left = 16% attach_right = 16% attach_bottom = 92 align = center
+      wrap = 3 font = "${font} 400 20" color = "${dim}"
+    }
+    text {
+      id = __timeout__ when = countdown bind = countdown.text attach_left = 16% attach_right = 16%
+      attach_bottom = 92 align = center font = "${font} 400 20" color = "${dim}"
+    }
+    panel { id = __hints__ attach_bottom = 36 attach_hcenter = 0 direction = left_to_right space = 44 }
+  }
+  template_menuitem {
+    panel {
+      width = 100% direction = top_to_bottom
+      parameters = "title=name.text:section=section.text:value=value.text:mark1=m1.image:mark2=m2.image"
+      panel {
+        when = item.section width = 100% height = 50
+        text {
+          id = section attach_left = 20 attach_bottom = 8 font = "${font} 600 17" color = "${dim}" tracking = 0.4
+        }
+      }
+      panel {
+        width = 100% height = 60 radius = 13
+        fill = "none" fill@hover = "${hover}" fill@selected = "${list_pick}"
+        stroke = "none" stroke@selected = "${list_pick_stroke}" stroke_width = 1.5
+        panel {
+          attach_left = 20 attach_top = 0 attach_bottom = 0 attach_right = 22 direction = left_to_right
+          panel {
+            when = list.on width = 40 height = 60
+            image {
+              when = item.on attach_left = 0 attach_vcenter = 0 width = 26 height = 26 image = "@mark/check"
+              tint = "${accent}"
+            }
+          }
+          panel {
+            when = list.icons width = 48 height = 60
+            image {
+              attach_left = 0 attach_vcenter = 0 width = 32 height = 32 image = "@glyph" tint = "${text}"
+              tint@off = "${dim}"
+            }
+          }
+          text {
+            id = name extend = 1 shrink = 1 valign = center font = "${font} 400 23" font@selected = "${font} 600 23"
+            color = "${text}" color@off = "${dim}"
+          }
+          image {
+            id = __warn__ when = item.warn valign = center margin_left = 12 width = 26 height = 26 image = "@warning"
+          }
+          panel {
+            when = item.value height = 60 margin_left = 20
+            text {
+              id = value attach_left = 0 attach_vcenter = 0 font = "${font} 400 20" color = "${dim}"
+              color@selected = "${text}"
+            }
+          }
+          panel {
+            when = item.mark height = 60 margin_left = 14 direction = left_to_right space = 12
+            image { id = m1 valign = center width = 26 height = 26 tint = "${dim}" tint@selected = "${text}" }
+            image { id = m2 valign = center width = 26 height = 26 tint = "${dim}" tint@selected = "${text}" }
+          }
+        }
+      }
+    }
+  }
+}
+

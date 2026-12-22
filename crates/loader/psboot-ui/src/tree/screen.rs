@@ -527,14 +527,22 @@ pub(crate) fn frame(
         .iter()
         .map(|it| Entry { title: it.title.clone(), classes: it.look.ids.clone(), command: Action::Choose })
         .collect();
+    let native = b.dialect == Dialect::Native;
+    // A `list` that cannot hold a menu, which `-list { }` makes it, is none.
+    let list = b.root.child("list").filter(|_| native && keys & bind::LIST != 0);
+    let list = list.filter(|l| Menu::build_in(&b.root, l, &[]).is_ok());
     let back = keys & bind::BACK != 0 && bar.is_none();
     let popup = if back { Menu::popup(&b.root, &entries).ok() } else { None };
-    let native = b.dialect == Dialect::Native;
     // In a native tree the corner tools, the last items, may have their own place.
     let tools = items.iter().position(|it| it.tool).filter(|&n| native && items[n..].iter().all(|it| it.tool));
     let (mut menu, base) = match popup {
         Some(p) => (p, Some(bare_screen(f, cache, b, c)?)),
-        None => (places::build(&b.root, &entries, tools).map_err(|e| places::tell(&cut(&b.name), e)).ok()?, None),
+        None => (
+            places::build(&b.root, list.unwrap_or(&b.root), &entries, tools)
+                .map_err(|e| places::tell(&cut(&b.name), e))
+                .ok()?,
+            None,
+        ),
     };
     let sheet = b.sheet();
     let root = b.themes_root.as_path();
@@ -559,6 +567,7 @@ pub(crate) fn frame(
                 pad: pad.is_some(),
                 rows,
                 rows_most: said.into_iter().max().unwrap_or(0),
+                list: list.is_some(),
             };
             places::fill(&mut menu, &b.root, sheet, &now, &cut(&b.name))
         }
@@ -639,6 +648,9 @@ pub(crate) fn frame(
                     menu.layout_over(&base.screen, env);
                 }
                 None => menu.layout(env, w, h),
+            }
+            if list.is_some() {
+                places::thumb(menu);
             }
             menu.buttons(env)
         })

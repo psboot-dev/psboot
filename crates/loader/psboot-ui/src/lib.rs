@@ -39,7 +39,7 @@ pub use bind::{Hot, keys};
 pub use dialogs::{Busy, busy, confirm, confirm_to, read, show, tell};
 pub use input::{held, key_down, key_held};
 pub use logo::{entry as logo_entry, now as logo_log_now, start as logo_log};
-pub use menu::{Bar, Choice, Item, Menu, Typed, again, choose, let_go};
+pub use menu::{Bar, Choice, Item, Menu, Typed, choose, let_go};
 pub use typing::{Console, Edited, ask, edit, edit_entry, secret};
 
 /// The themes installed, and the one the menu uses.

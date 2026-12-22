@@ -11,12 +11,16 @@ pub const SOURCE_NAME_MAX: usize = 64;
 pub enum Source<'a> {
     /// The entry's icon as psboot's menu finds it, else its letter tile.
     Entry,
+    /// The entry's icon, one of psboot's own as its mark alone, in the tint.
+    Glyph,
     /// The entry's letter on its OS's colour.
     Letter,
     /// The mark on what is not to be trusted.
     Warning,
     /// An icon by id: the theme's, a pack's, or psboot's own.
     Icon(&'a str),
+    /// An icon by id, psboot's own as its mark alone, in the tint.
+    Mark(&'a str),
     /// A pad's button by the name the pad's profile gives it: its shape, else its name on a pill.
     Pad(&'a str),
 }
@@ -30,13 +34,13 @@ pub fn source(v: &str) -> Option<Source<'_>> {
     };
     match v.trim() {
         "@entry" => Some(Source::Entry),
+        "@glyph" => Some(Source::Glyph),
         "@letter" => Some(Source::Letter),
         "@warning" => Some(Source::Warning),
-        v => match (v.strip_prefix("@icon/"), v.strip_prefix("@pad/")) {
-            (Some(id), _) => ok(id).then_some(Source::Icon(id)),
-            (_, Some(b)) => ok(b).then_some(Source::Pad(b)),
-            _ => None,
-        },
+        v => {
+            let of = |prefix, make: fn(_) -> _| v.strip_prefix(prefix).filter(|n| ok(n)).map(make);
+            of("@icon/", Source::Icon).or(of("@mark/", Source::Mark)).or(of("@pad/", Source::Pad))
+        }
     }
 }
 

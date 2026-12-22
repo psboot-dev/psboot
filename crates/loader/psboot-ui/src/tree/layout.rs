@@ -535,6 +535,10 @@ fn place_children(node: &mut Node, env: &Env, depth: usize) {
         let mut len = content;
         justify(s, node, horiz).apply(&mut cursor, &mut len, inner_main);
     }
+    // In a native container the children that `shrink` give up what the flow has too much, alike.
+    let shrinks = |c: &Node| s.dialect == Dialect::Native && s.get(c, "shrink").is_some();
+    let give = node.children.iter().zip(&flows).filter(|(c, f)| **f && shrinks(c)).count() as i32;
+    let less = if give > 0 && extra < 0 { extra.saturating_neg() / give } else { 0 };
     // As BURG: every extending child gets the same share of the spare space, whatever its `extend` value.
     extra = extra.max(0);
     if count > 1 {
@@ -553,6 +557,9 @@ fn place_children(node: &mut Node, env: &Env, depth: usize) {
         if flow {
             let (main_align, cross_align) = if horiz { (halign, valign) } else { (valign, halign) };
             let (mut len, mut cross) = if horiz { (c.laid.w, c.laid.h) } else { (c.laid.h, c.laid.w) };
+            if less > 0 && shrinks(c) {
+                len = len.saturating_sub(less).max(1);
+            }
             let slot = if extends(c) { len.saturating_add(extra) } else { len };
             let mut m = if dir.reverse() {
                 cursor = cursor.saturating_sub(slot);

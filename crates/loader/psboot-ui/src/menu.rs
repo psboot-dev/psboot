@@ -11,10 +11,22 @@ use psboot_core::icon::Look;
 use psboot_rt::debug;
 use std::time::{Duration, Instant};
 
+/// The most [`Item::marks`] shown.
+pub const MARKS: usize = 2;
+
 #[derive(Clone, Default, PartialEq)]
 pub struct Item {
     pub title: String,
     pub root: String,
+    /// In a list, short and at the end of its row: a size, an address. `root` is then said under the list of the
+    /// one picked.
+    pub value: String,
+    /// In a list, the heading over it, when the item before has another.
+    pub section: String,
+    /// In a list, ids of small pictures at the end of its row, at most [`MARKS`].
+    pub marks: Vec<&'static str>,
+    /// In a list, a check before it: the one in use.
+    pub on: bool,
     pub look: Look,
     /// One of [`choose`]'s small icons in the corner.
     pub tool: bool,
@@ -106,6 +118,8 @@ pub enum Typed {
 pub struct Menu<'a> {
     pub title: &'a str,
     pub entries: &'a [Item],
+    /// A row of tiles, the boot menu's; else a list.
+    pub row: bool,
     /// Small icons for the corner (Wi-Fi, Bluetooth), asked again each second.
     pub tools: &'a dyn Fn() -> Vec<Item>,
     /// The entry picked at first.
@@ -126,11 +140,22 @@ pub struct Menu<'a> {
     pub hot: &'a dyn Fn(Hot, usize) -> Typed,
 }
 
+/// How far Left and Right go in a list.
+const PAGE: usize = 8;
+
+impl Item {
+    /// What a menu with no place for a value says of it.
+    pub(crate) fn said(&self) -> &str {
+        if self.root.is_empty() { &self.value } else { &self.root }
+    }
+}
+
 impl Default for Menu<'_> {
     fn default() -> Self {
         Menu {
             title: "",
             entries: &[],
+            row: false,
             tools: &Vec::new,
             default: 0,
             secs: None,
@@ -151,8 +176,9 @@ fn hinted(back: bool, shell: bool) -> u8 {
 
 /// Shows the entries until one is picked, or the menu's seconds go by without input.
 pub fn choose(menu: Menu) -> Choice {
-    let Menu { title, entries, tools, default, secs, notes, bar, back, shell, news, hot: typed } = menu;
-    let state = hinted(back, shell);
+    let Menu { title, entries, row, tools, default, secs, notes, bar, back, shell, news, hot: typed } = menu;
+    let state = hinted(back, shell) | if row { 0 } else { bind::LIST };
+    let across = if row { 1 } else { PAGE };
     let n = entries.len();
     let mut items = entries.to_vec();
     let pick = |i: usize| if i < n { Choice::Boot(i) } else { Choice::Tool(i - n) };
@@ -359,8 +385,8 @@ pub fn choose(menu: Menu) -> Choice {
             match k {
                 Key::Up => sel = out.step(sel, items.len(), false),
                 Key::Down => sel = out.step(sel, items.len(), true),
-                Key::Left => sel = sel.saturating_sub(1),
-                Key::Right => sel = (sel + 1).min(items.len().saturating_sub(1)),
+                Key::Left => sel = sel.saturating_sub(across),
+                Key::Right => sel = (sel + across).min(items.len().saturating_sub(1)),
                 Key::First => sel = 0,
                 Key::Last => sel = items.len().saturating_sub(1),
                 Key::Boot if sel < items.len() => picked = Some(pick(sel)),
@@ -405,12 +431,6 @@ pub fn let_go() {
         out.done();
         settle();
     }
-}
-
-/// The one corner icon of a list of what was found: look again.
-pub fn again() -> Vec<Item> {
-    let look = Look::system("refresh", "Search again", crate::accent::SYSTEM);
-    vec![Item { title: "Search again".into(), look, ..Default::default() }]
 }
 
 #[cfg(test)]

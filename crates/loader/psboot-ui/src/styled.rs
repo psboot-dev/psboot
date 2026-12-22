@@ -1009,7 +1009,7 @@ pub(crate) mod tests {
                 _ => {}
             }
         }
-        assert!(blocks == 4 && names.len() > 50, "{blocks} {}", names.len());
+        assert!(blocks == 5 && names.len() > 50, "{blocks} {}", names.len());
         let over: Vec<(String, String)> =
             names.iter().enumerate().map(|(i, n)| (n.to_string(), format!("#{:06x}", i + 1))).collect();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../themes");

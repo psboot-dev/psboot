@@ -102,10 +102,10 @@ fn centre(c: &mut Canvas, f: &mut Fonts, bold: bool, size: f32, cx: f32, y: f32,
 /// over the screen's width.
 pub(crate) fn said(f: &mut Fonts, s: f32, w: f32, it: &Item) -> Vec<String> {
     let name = f.width(true, 28.0 * s, &it.title).min(w * 0.6);
-    if it.root.is_empty() || name + f.width(false, TEXT * s, &format!("   {}", it.root)) <= w * 0.9 {
+    if it.said().is_empty() || name + f.width(false, TEXT * s, &format!("   {}", it.said())) <= w * 0.9 {
         return vec![];
     }
-    words(f, false, TEXT * s, &it.root, w * 0.9, 3)
+    words(f, false, TEXT * s, it.said(), w * 0.9, 3)
 }
 
 /// How wide a bar is, of the screen's width; how much of it one that moves fills; how long it takes across.

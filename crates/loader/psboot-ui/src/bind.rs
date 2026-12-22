@@ -145,6 +145,8 @@ pub(crate) fn lines<'a>(hints: &[Shown<'a>], pad: Option<&Profile>) -> Vec<(Stri
 pub(crate) const BACK: u8 = 1;
 pub(crate) const EDIT: u8 = 2;
 pub(crate) const COMMANDS: u8 = 4;
+/// Its entries are a list.
+pub(crate) const LIST: u8 = 8;
 
 pub(crate) const MENU: Screen<Key> = Screen {
     binds: &[&[
@@ -163,7 +165,8 @@ pub(crate) const MENU: Screen<Key> = Screen {
         Bind { typed: Some('j'), ..bind(&[], Key::Down) },
     ]],
     hints: &[
-        hint(&[Key::Up, Key::Down, Key::Left, Key::Right], "← →", "choose"),
+        hint(&[Key::Up, Key::Down, Key::Left, Key::Right], "← →", "choose").unless(LIST),
+        hint(&[Key::Up, Key::Down], "↑ ↓", "choose").when(LIST),
         hint(&[Key::Boot], "Enter", "boot").unless(BACK),
         hint(&[Key::Boot], "Enter", "pick").when(BACK),
         hint(&[Key::Edit], "E", "edit").when(EDIT),

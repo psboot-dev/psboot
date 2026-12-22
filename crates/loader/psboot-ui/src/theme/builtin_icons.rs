@@ -31,10 +31,37 @@ const BUILTIN: &[(&[&str], Under, &str)] = &[
     (&["terminal", "efi-shell"], Under::Disc(GREY), include_str!("../../icons/terminal.svg")),
     (&["file"], Under::Disc(GREY), include_str!("../../icons/file.svg")),
     (&["disk"], Under::Disc(GREY), include_str!("../../icons/disk.svg")),
+    (&["back"], Under::Disc(GREY), include_str!("../../icons/back.svg")),
+    (&["check"], Under::Disc(GREY), include_str!("../../icons/check.svg")),
+    (&["signal-1"], Under::Disc(GREY), include_str!("../../icons/signal-1.svg")),
+    (&["signal-2"], Under::Disc(GREY), include_str!("../../icons/signal-2.svg")),
+    (&["signal-3"], Under::Disc(GREY), include_str!("../../icons/signal-3.svg")),
+    (&["theme"], Under::Disc(GREY), include_str!("../../icons/theme.svg")),
+    (&["update"], Under::Disc(GREY), include_str!("../../icons/update.svg")),
+    (&["remove"], Under::Disc(GREY), include_str!("../../icons/remove.svg")),
+    (&["disc"], Under::Disc(GREY), include_str!("../../icons/disc.svg")),
+    (&["play"], Under::Disc(GREY), include_str!("../../icons/play.svg")),
+    (&["install"], Under::Disc(GREY), include_str!("../../icons/install.svg")),
+    (&["edit"], Under::Disc(GREY), include_str!("../../icons/edit.svg")),
+    (&["user"], Under::Disc(GREY), include_str!("../../icons/user.svg")),
+    (&["pad"], Under::Disc(GREY), include_str!("../../icons/pad.svg")),
     (&["macos"], Under::Ink, include_str!("../../icons/macos.svg")),
     (&["windows"], Under::Ink, include_str!("../../icons/windows.svg")),
     (&["warning"], Under::Own, include_str!("../../icons/warning.svg")),
 ];
+
+/// The box of an icon's mark alone, without the disc's room.
+const MARK_BOX: &str = r#"viewBox="22 22 84 84""#;
+
+/// Icon `id` as its mark alone in `ink`; one with its own colours as it is.
+pub(super) fn mark(id: &str, ink: u32) -> Option<Vec<u8>> {
+    let (_, under, svg) = BUILTIN.iter().find(|b| b.0.contains(&id))?;
+    if let Under::Own = under {
+        return Some(svg.as_bytes().to_vec());
+    }
+    let svg = svg.replace("#fff", &format!("#{ink:06x}"));
+    Some(svg.replacen(r#"viewBox="0 0 128 128""#, MARK_BOX, 1).into_bytes())
+}
 
 pub(super) fn builtin(id: &str, ink: u32) -> Option<Vec<u8>> {
     let (_, under, svg) = BUILTIN.iter().find(|b| b.0.contains(&id))?;
