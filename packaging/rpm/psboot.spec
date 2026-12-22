@@ -38,8 +38,9 @@ Version:        %{base}^%{date}g%{shortcommit}
 %endif
 Release:        1%{?dist}
 Summary:        Boot loader that is a small Linux: boot menu, unified kernel images, plugins
-# psbootctl and psboot-build: psboot's code, their crates (`cargo tree -e normal -f '{l}'`), musl and libunwind.
-License:        Apache-2.0 AND MIT AND (Apache-2.0 WITH LLVM-exception) AND (MIT OR Apache-2.0) AND (0BSD OR MIT OR Apache-2.0) AND (MIT OR Zlib OR Apache-2.0) AND (Unlicense OR MIT)
+# psbootctl and psboot-build: psboot's code, their crates (`cargo tree -e normal -f '{l}'`), musl and libunwind, and
+# psboot-build's keyboard layouts (xkeyboard-config's licences).
+License:        Apache-2.0 AND MIT AND HPND AND HPND-sell-variant AND X11 AND X11-distribute-modifications-variant AND MIT-open-group AND xkeyboard-config-Zinoviev AND (Apache-2.0 WITH LLVM-exception) AND (MIT OR Apache-2.0) AND (0BSD OR MIT OR Apache-2.0) AND (MIT OR Zlib OR Apache-2.0) AND (Unlicense OR MIT)
 URL:            https://github.com/psboot-dev/psboot
 Source0:        psboot-%{commit}.tar.gz
 Source1:        psboot-%{commit}-vendor.tar.gz
@@ -81,9 +82,10 @@ disabled until you enable them.
 
 %package images
 Summary:        psboot's unified kernel images, plugins and U-Boot shim
-# Linux, BusyBox, U-Boot, wpa_supplicant with OpenSSL, libnl and glibc, Dropbear, musl, the fonts, Tux and Simple Icons,
+# Linux, BusyBox, U-Boot, wpa_supplicant with OpenSSL, libnl and glibc, Dropbear, musl, the fonts, Tux, Simple Icons,
+# the keyboard layouts (xkeyboard-config's licences)
 # and the crates of psboot, its plugins, stub, winpe and uboot-shim: LICENSES in the package names each.
-License:        Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND CDLA-Permissive-2.0 AND GPL-2.0-only AND GPL-2.0-or-later AND ISC AND LGPL-2.1-only AND LGPL-2.1-or-later AND MIT AND OFL-1.1 AND Zlib AND LicenseRef-Fedora-Public-Domain AND (Apache-2.0 WITH LLVM-exception) AND (MIT OR Apache-2.0) AND (0BSD OR MIT OR Apache-2.0) AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (MIT OR Apache-2.0 OR Zlib) AND (Unlicense OR MIT)
+License:        Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND CDLA-Permissive-2.0 AND GPL-2.0-only AND GPL-2.0-or-later AND ISC AND LGPL-2.1-only AND LGPL-2.1-or-later AND MIT AND OFL-1.1 AND Zlib AND HPND AND HPND-sell-variant AND X11 AND X11-distribute-modifications-variant AND MIT-open-group AND xkeyboard-config-Zinoviev AND LicenseRef-Fedora-Public-Domain AND (Apache-2.0 WITH LLVM-exception) AND (MIT OR Apache-2.0) AND (0BSD OR MIT OR Apache-2.0) AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (MIT OR Apache-2.0 OR Zlib) AND (Unlicense OR MIT)
 Provides:       bundled(kernel) = %{kernel}
 Provides:       bundled(busybox)
 Provides:       bundled(wpa_supplicant) = %{wpa_supplicant}
