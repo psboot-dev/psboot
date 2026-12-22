@@ -1003,6 +1003,25 @@ fn advanced() -> Vec<Item> {
     ]
 }
 
+/// `-list { }` in a theme.ui: its other menus are drawn as its boot menu.
+#[test]
+fn a_theme_without_a_list_draws_every_menu_as_the_boot_menu() {
+    let dir = std::env::temp_dir().join(format!("psboot-no-list-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("plain")).unwrap();
+    std::fs::write(dir.join("plain/theme.ui"), "-list { }\n").unwrap();
+    let (plain, own) = (Theme::from_dir("", &dir.join("plain")), shipped(None));
+    let draw = |t: &Theme, keys| {
+        let (mut c, mut f, mut cache) = (Canvas::new(1280, 720), Fonts::new(), Cache::default());
+        screens::frame(&mut c, &mut f, &mut cache, t, "Advanced", &advanced(), 0, None, &[], None, keys);
+        c.px
+    };
+    // The boot menu's hints say other keys.
+    let above = |px: Vec<u32>| px[..1280 * 600].to_vec();
+    assert!(above(draw(&plain, bind::BACK | bind::LIST)) == above(draw(&own, bind::BACK)));
+    assert!(above(draw(&own, bind::BACK | bind::LIST)) != above(draw(&own, bind::BACK)));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// What a scan found: one in use, one with no passphrase, one with a name longer than its row.
 fn networks() -> Vec<Item> {
     let one =
