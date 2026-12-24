@@ -2,7 +2,7 @@
 //! Started from its PE entry, the kernel's EFI stub would load the initrd from LoadFile2 and describe it in an
 //! INITRD config table, which outlives it, and which kernels kexec'd later read and wipe, over whatever is there by
 //! then.
-use crate::efi::{le16, le32, pages};
+use crate::efi::{le32, pages};
 use core::ptr;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
@@ -20,34 +20,15 @@ mod bp {
     /// Its second byte is how far the header goes past HEADER.
     pub const JUMP: usize = 0x200;
     pub const HEADER: usize = 0x202;
-    pub const VERSION: usize = 0x206;
     pub const TYPE_OF_LOADER: usize = 0x210;
     pub const RAMDISK_IMAGE: usize = 0x218;
     pub const RAMDISK_SIZE: usize = 0x21c;
     pub const CMD_LINE_PTR: usize = 0x228;
-    pub const XLOADFLAGS: usize = 0x236;
     /// The most bytes the kernel takes as its command line, without the NUL.
     pub const CMDLINE_SIZE: usize = 0x238;
-    pub const HANDOVER_OFFSET: usize = 0x264;
     /// The most the setup header takes.
     pub const HDR_END: usize = 0x290;
-
-    pub const MAGIC: &[u8; 4] = b"HdrS";
-    /// 2.11, which has handover_offset.
-    pub const VERSION_HANDOVER: u16 = 0x20b;
-    pub const XLF_EFI_HANDOVER_64: u16 = 1 << 3;
-    /// The 64-bit entry is this far past the 32-bit one, at handover_offset.
-    pub const HANDOVER_64: usize = 0x200;
     pub const LOADER_UNDEFINED: u8 = 0xff;
-}
-
-/// Where the kernel's 64-bit EFI handover entry is from its image's start.
-pub fn entry(linux: &[u8]) -> Option<usize> {
-    let ok = linux.get(bp::HEADER..bp::HEADER + 4) == Some(bp::MAGIC)
-        && le16(linux, bp::VERSION)? >= bp::VERSION_HANDOVER
-        && le16(linux, bp::XLOADFLAGS)? & bp::XLF_EFI_HANDOVER_64 != 0;
-    let off = le32(linux, bp::HANDOVER_OFFSET).filter(|&o| ok && o != 0)?;
-    Some((*linux.get(bp::SETUP_SECTS)? as usize + 1) * 512 + off as usize + bp::HANDOVER_64)
 }
 
 /// `w` up to its NUL in `out` as UTF-8 with a NUL, as the kernel's efi_convert_cmdline: an unpaired surrogate is

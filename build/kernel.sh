@@ -66,6 +66,8 @@ done
 if [ "${1:-}" = update ]; then
     k savedefconfig
     cp "$SRC/defconfig" "$CONFIG"
+    # savedefconfig leaves out a default; psboot-build wants this one, which a release may drop.
+    [ "$ARCH" != x86_64 ] || sed -i '/^CONFIG_EFI_HANDOVER_PROTOCOL=/d; /^CONFIG_EFI_STUB=y$/a CONFIG_EFI_HANDOVER_PROTOCOL=y' "$CONFIG"
     echo "$V" > "$HERE/kernel/version"
     exit
 fi

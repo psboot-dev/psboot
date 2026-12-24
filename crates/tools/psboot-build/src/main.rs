@@ -349,6 +349,9 @@ fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
 
     let Some((kdir, kver)) = kernel.filter(|_| !initrd_only) else { return Ok(()) };
     let pe = self::kernel(&arch, tree, &kdir, &kver, out)?;
+    if arch == "x86_64" {
+        handover(&pe)?;
+    }
     uki(efi, &kver, &pe, &initrd, cmdline, keys.as_ref(), &out.join(format!("{name}.efi")))
 }
 
@@ -596,6 +599,15 @@ fn kernel(arch: &str, tree: &Path, kdir: &Path, kver: &str, out: &Path) -> Resul
     let mut head = [0u8; 8];
     fs::File::open(&vmlinuz).and_then(|mut f| f.read_exact(&mut head)).map_err(|e| e.to_string())?;
     Ok(if &head[4..8] == b"zimg" { vmlinuz } else { linux })
+}
+
+/// Refuses an x86 kernel without the entry psboot-stub starts psboot's kernel by (stub/src/handover.rs).
+fn handover(linux: &Path) -> Result {
+    let b = fs::read(linux).map_err(|e| format!("{}: {e}", linux.display()))?;
+    psboot_chain::uki::handover(&b).map(|_| ()).ok_or(format!(
+        "{}: no EFI handover entry (CONFIG_EFI_HANDOVER_PROTOCOL=y), which psboot-stub starts psboot's kernel by",
+        linux.display()
+    ))
 }
 
 /// What a signed UKI's command line ends with. Under Secure Boot the stub ignores load options when the UKI has a
