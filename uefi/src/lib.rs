@@ -21,6 +21,8 @@ const ONESHOT: u64 = CMDBUF + 0x1000;
 const NOUART: u64 = ONESHOT + 0x1000;
 /// The platform's environment text, up to a page.
 const ENV: u64 = NOUART + 0x1000;
+/// The page of [`slots`].
+const SLOTS: u64 = ENV + 0x1000;
 /// Free in RESV, for the platform's hook: its code ([`hook`]), up to [`SCRATCH`].
 pub const FREE: u64 = RESV + 0xc0000;
 /// The platform's own in RESV, after its hook: what it keeps for the OS to read, such as a log.
@@ -99,22 +101,33 @@ mod lb {
     pub const CBMEM_ID_SMBIOS: u32 = 0x534d_4254;
 }
 
-pub mod bda;
 pub mod bgrt;
+pub mod slots;
 /// psboot's logo and the word psboot, as a platform draws them on its screen.
 pub use psboot_logo as logo;
 
-// Each of the 16-byte slots in bda on its own (HOOK and ENV share one, 8 bytes each).
+// Each of the 16-byte slots in SLOTS and on its own (ENV and ENV_LEN share one, 8 bytes each).
 const _: () = {
     assert!(MAPSAVE == 0x84_7000, "psboot-stub reads the magic there");
     assert!(MAPSAVE + size_of::<Saved>() as u64 <= STARTED, "psboot-stub reads STARTED");
-    assert!(ENV + 0x1000 <= FREE && STACK >= 0x2_0000 && size_of::<E820>() as u64 == bp::E820_ENTRY);
-    let s = [bda::ONESHOT, bda::CMDLINE, bda::HOOK, bda::ENV_LEN, bda::EFI, bda::MORE, bda::ESP, bda::PLATFORM];
+    assert!(SLOTS + 0x1000 <= FREE && STACK >= 0x2_0000 && size_of::<E820>() as u64 == bp::E820_ENTRY);
+    let s = [
+        slots::STAMP,
+        slots::HOOK,
+        slots::ENV,
+        slots::PLATFORM,
+        slots::CMDLINE,
+        slots::ONESHOT,
+        slots::EFI,
+        slots::MORE,
+        slots::ESP,
+    ];
     let mut i = 0;
     while i < s.len() {
+        assert!(SLOTS <= s[i] && s[i] + 16 <= SLOTS + 0x1000, "a slot outside SLOTS");
         let mut j = i + 1;
         while j < s.len() {
-            assert!(s[i] + 16 <= s[j] || s[j] + 16 <= s[i], "BDA slots overlap");
+            assert!(s[i] + 16 <= s[j] || s[j] + 16 <= s[i], "slots overlap");
             j += 1;
         }
         i += 1;
@@ -399,10 +412,10 @@ unsafe fn cmdline(bp: u64) {
         }
     }
     *os.add(on) = 0;
-    wr(bda::CMDLINE, cb as u64);
-    wr(bda::CMDLINE + 8, cn as u64);
-    wr(bda::ONESHOT, ONESHOT);
-    wr(bda::ONESHOT + 8, if on > 0 { (on as u64 + 1) * 2 } else { 0 });
+    wr(slots::CMDLINE, cb as u64);
+    wr(slots::CMDLINE + 8, cn as u64);
+    wr(slots::ONESHOT, ONESHOT);
+    wr(slots::ONESHOT + 8, if on > 0 { (on as u64 + 1) * 2 } else { 0 });
 }
 
 /// The end of the PE file at a: its last section or its signature, or 0.
@@ -457,6 +470,7 @@ unsafe fn esp_end(a: u64) -> u64 {
 pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     wr(STARTED, STARTED_MAGIC);
     wr(STARTED + 8, core::arch::x86_64::_rdtsc());
+    ptr::write_bytes(SLOTS as *mut u8, 0, 0x1000);
     cmdline(bp);
     ptr::copy(UBOOT_BIN.as_ptr(), UBOOT as *mut u8, UBOOT_BIN.len());
 
@@ -506,20 +520,23 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
         true => (pe_end(rda, rdsz), esp_end(rda)),
     };
     let end = if efi != 0 { efi } else { esp_end };
-    wr(bda::EFI, if efi != 0 { rda } else { 0 });
-    wr(bda::EFI + 8, efi);
-    wr(bda::ESP, if efi != 0 { 0 } else { rda });
-    wr(bda::ESP + 8, if efi != 0 { 0 } else { rdsz });
+    wr(slots::EFI, if efi != 0 { rda } else { 0 });
+    wr(slots::EFI + 8, efi);
+    wr(slots::ESP, if efi != 0 { 0 } else { rda });
+    wr(slots::ESP + 8, if efi != 0 { 0 } else { rdsz });
     let more = end != 0 && end < rdsz;
-    wr(bda::MORE, if more { rda + end } else { 0 });
-    wr(bda::MORE + 8, if more { rdsz - end } else { 0 });
+    wr(slots::MORE, if more { rda + end } else { 0 });
+    wr(slots::MORE + 8, if more { rdsz - end } else { 0 });
     let p = platform(bp);
-    wr(bda::HOOK, p.hook);
+    wr(slots::HOOK, p.hook);
+    wr(slots::OLD_HOOK, p.hook);
+    wr(slots::STAMP, slots::MAGIC);
+    wr(slots::STAMP + 8, rd::<u64>(STARTED + 8));
     let n = p.env.len().min(0xfff);
     ptr::copy(p.env.as_ptr(), ENV as *mut u8, n);
     wr(ENV + n as u64, 0u8);
-    wr(bda::ENV, if n != 0 { ENV } else { 0 });
-    wr(bda::ENV_LEN, n as u64);
+    wr(slots::ENV, if n != 0 { ENV } else { 0 });
+    wr(slots::ENV_LEN, n as u64);
     // Out of U-Boot's RAM, each where the ones before it leave room.
     let esp = ((rda & !0xfff), (rda + rdsz + 0xfff) & !0xfff, lb::MEM_RESERVED);
     let acpi = (p.acpi[0], p.acpi[0] + p.acpi[1], lb::MEM_ACPI);

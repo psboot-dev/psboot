@@ -19,13 +19,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # CONFIG_<$1> from the U-Boot script $2 (in uefi/, or a full path): its lines joined into one, @NAME@ (@NAME+8@)
-# the address of bda::NAME (+8).
+# the address of slots::NAME (+8).
 script() {
     f=$2
     [ "${f#/}" != "$f" ] || f=$here/$2
-    bda=$(sed -n 's/^pub const \([A-Z_]*\): u64 = 0x\([0-9a-f]*\);$/\1 \2/p' "$here/src/bda.rs" |
+    slots=$(sed -n 's/^pub const \([A-Z_]*\): u64 = 0x\([0-9a-f]*\);$/\1 \2/p' "$here/src/slots.rs" |
         while read -r n v; do printf 's/@%s@/%x/g; s/@%s+8@/%x/g; ' "$n" $((0x$v)) "$n" $((0x$v + 8)); done)
-    line=$(sed -e 's/^[[:space:]]*//' -e '/^#/d' -e '/^$/d' -e "$bda" "$f" |
+    line=$(sed -e 's/^[[:space:]]*//' -e '/^#/d' -e '/^$/d' -e "$slots" "$f" |
         awk '{ printf "%s%s", sep, $0; sep = /(then|else|do)$/ ? " " : "; " }')
     case $line in *@*) echo "$2: $line" >&2; exit 1 ;; esac
     printf 'CONFIG_%s="%s"\n' "$1" "$(printf '%s' "$line" | sed 's/[\\"]/\\&/g')"
