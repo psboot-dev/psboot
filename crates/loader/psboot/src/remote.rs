@@ -5,14 +5,17 @@
 use crate::connection::KEYS;
 use crate::{Picked, Place, Plugin, log, network, policy, scratch, title, ui};
 use std::collections::BTreeSet;
+use std::ffi::CString;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::thread;
+use std::thread::{self, sleep};
+use std::time::{Duration, Instant};
 
 const DROPBEAR: &str = "/usr/sbin/dropbear";
 /// dropbearkey as a distribution has it; else dropbear is dropbearkey too.
@@ -21,6 +24,11 @@ const KEYS_MAX: u64 = 64 << 10;
 const PORT: u16 = 22;
 /// How many times the sessions are looked for as they end: one may start a process as another ends.
 const END_ROUNDS: usize = 3;
+/// How long what is killed may take to be gone, and how often that is looked at.
+const END_WAIT: Duration = Duration::from_secs(1);
+const END_STEP: Duration = Duration::from_millis(10);
+/// The control group of the server and all it starts, in [`scratch::REMOTE_GROUPS`].
+const GROUP: &str = "psboot-remote";
 const PASSWD: &str = "/etc/passwd";
 /// The shell's user where the initramfs has none.
 const ROOT: &str = "root:x:0:0:root:/:/bin/sh\n";
@@ -50,6 +58,9 @@ pub static REMOTE: Remote = Remote(Mutex::new(State {
     had: (false, false),
 }));
 
+/// The last line dropbear logged.
+static SAID: Mutex<String> = Mutex::new(String::new());
+
 fn wanted() -> bool {
     psboot_core::option("remote").as_deref() == Some("1")
 }
@@ -62,6 +73,17 @@ fn keys(text: &str) -> usize {
 /// The fingerprint in what dropbearkey says of a key.
 fn fingerprint(said: &str) -> Option<&str> {
     said.lines().find_map(|l| l.strip_prefix("Fingerprint: ")).map(str::trim)
+}
+
+/// A line of dropbear's log without its `[<pid>] <month> <day> <time> `.
+fn message(line: &str) -> &str {
+    let line = line.trim();
+    let mut rest = line;
+    for _ in 0..4 {
+        let Some((_, r)) = rest.split_once(' ') else { return line };
+        rest = r.trim_start();
+    }
+    if line.starts_with('[') { rest } else { line }
 }
 
 fn address() -> Option<String> {
@@ -113,7 +135,7 @@ fn serve() -> Result<(Child, String, usize), String> {
     let dir = Path::new(scratch::REMOTE);
     let at = |e: io::Error| e.to_string();
     let _ = fs::remove_dir_all(dir);
-    let _ = fs::create_dir_all("/run");
+    dir.parent().map(fs::create_dir_all);
     fs::DirBuilder::new().mode(0o700).create(dir).map_err(at)?;
     fs::OpenOptions::new()
         .write(true)
@@ -143,6 +165,7 @@ fn serve() -> Result<(Child, String, usize), String> {
     let said = String::from_utf8_lossy(&made.stdout);
     let fp =
         fingerprint(&said).ok_or_else(|| format!("dropbearkey: {}", String::from_utf8_lossy(&made.stderr).trim()))?;
+    SAID.lock().unwrap().clear();
     // Public keys only, no forwarding; its log in psboot's.
     let mut c = Command::new(DROPBEAR)
         .arg0("dropbear")
@@ -161,9 +184,52 @@ fn serve() -> Result<(Child, String, usize), String> {
     thread::spawn(move || {
         for l in BufReader::new(said).lines().map_while(Result::ok) {
             log!("remote: {}", l.trim());
+            *SAID.lock().unwrap() = message(&l).into();
         }
     });
+    if let Err(e) = group(Path::new(scratch::REMOTE_GROUPS), c.id()) {
+        log!("remote: no control group: {e}");
+    }
     Ok((c, fp.to_string(), n))
+}
+
+/// Puts `server` in [`GROUP`], the control groups mounted on `top`: what it starts is in it too, whatever its parent
+/// and session.
+fn group(top: &Path, server: u32) -> io::Result<()> {
+    fs::create_dir_all(top)?;
+    let at = CString::new(top.as_os_str().as_bytes())?;
+    if !top.join("cgroup.procs").exists()
+        && unsafe { libc::mount(c"cgroup2".as_ptr(), at.as_ptr(), c"cgroup2".as_ptr(), 0, std::ptr::null()) } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let own = top.join(GROUP);
+    fs::create_dir_all(&own)?;
+    fs::write(own.join("cgroup.procs"), server.to_string()).inspect_err(|_| {
+        let _ = fs::remove_dir(&own);
+    })
+}
+
+/// Kills all that is in [`GROUP`]: whether none of it is left. Not where there is no such group, or the kernel has no
+/// cgroup.kill (before 5.14).
+fn end_group(top: &Path) -> bool {
+    let own = top.join(GROUP);
+    let kill = fs::OpenOptions::new().write(true).open(own.join("cgroup.kill"));
+    if kill.and_then(|mut f| f.write_all(b"1")).is_err() {
+        return false;
+    }
+    let left = || fs::read_to_string(own.join("cgroup.events")).is_ok_and(|e| e.contains("populated 1"));
+    let end = Instant::now() + END_WAIT;
+    while left() && Instant::now() < end {
+        sleep(END_STEP);
+    }
+    let gone = !left();
+    let _ = fs::remove_dir(own);
+    if let Ok(at) = CString::new(top.as_os_str().as_bytes()) {
+        unsafe { libc::umount2(at.as_ptr(), libc::MNT_DETACH) };
+    }
+    let _ = fs::remove_dir(top);
+    gone
 }
 
 /// A process's parent and session in its /proc/<pid>/stat; none for one that has ended.
@@ -203,19 +269,36 @@ fn started_by(all: &[(u32, u32, u32)], server: u32, own: u32, sessions: &mut BTr
         .collect()
 }
 
-/// Kills what the stopped `server` started. dropbear puts each connection in a session of its own, and the shell
-/// under it in another, so neither its process group nor its session holds them.
+/// Kills what the stopped `server` started, where [`end_group`] could not. dropbear puts each connection in a
+/// session of its own, and the shell under it in another, so neither its process group nor its session holds them.
 fn end_sessions(server: u32) {
     let own = unsafe { libc::getsid(0) } as u32;
     let mut sessions = BTreeSet::new();
+    let mut left = started_by(&processes(), server, own, &mut sessions);
     for _ in 0..END_ROUNDS {
-        let left = started_by(&processes(), server, own, &mut sessions);
+        for &p in &left {
+            unsafe { libc::kill(p as i32, libc::SIGKILL) };
+        }
         if left.is_empty() {
             return;
         }
-        for p in left {
-            unsafe { libc::kill(p as i32, libc::SIGKILL) };
-        }
+        sleep(END_STEP);
+        left = started_by(&processes(), server, own, &mut sessions);
+    }
+    if !left.is_empty() {
+        log!("remote: still there: {left:?}");
+    }
+}
+
+impl State {
+    /// A server that ended by itself is none, for the last reason it gave.
+    fn reap(&mut self) {
+        let Some(Ok(Some(status))) = self.server.as_mut().map(Child::try_wait) else { return };
+        self.server = None;
+        let said = SAID.lock().unwrap().clone();
+        let why = if said.is_empty() { status.to_string() } else { said };
+        log!("remote: dropbear ended: {why}");
+        self.not = Some(format!("dropbear ended: {why}"));
     }
 }
 
@@ -239,10 +322,15 @@ impl Remote {
     /// The server and every session it started end: none reaches what boots on this kernel. Its host key goes.
     fn end(&self) {
         let mut s = self.0.lock().unwrap();
-        if let Some(mut c) = s.server.take() {
-            // Stopped, it lets no one else in, and its sessions are still its children.
-            unsafe { libc::kill(c.id() as i32, libc::SIGSTOP) };
-            end_sessions(c.id());
+        let server = s.server.take();
+        // The sessions of a server that ended by itself are in the group too.
+        let gone = end_group(Path::new(scratch::REMOTE_GROUPS));
+        if let Some(mut c) = server {
+            if !gone {
+                // Stopped, it lets no one else in, and its sessions are still its children.
+                unsafe { libc::kill(c.id() as i32, libc::SIGSTOP) };
+                end_sessions(c.id());
+            }
             unsafe { libc::kill(c.id() as i32, libc::SIGKILL) };
             let _ = c.wait();
             log!("remote: stopped");
@@ -259,6 +347,7 @@ impl Remote {
             let mut s = self.0.lock().unwrap();
             let was = std::mem::replace(&mut s.on, w);
             let (now, had) = (present(), s.had);
+            s.reap();
             let came = (now.0 && !had.0) || (now.1 && !had.1);
             step(was, w, s.server.is_some(), came, policy().console)
         };
@@ -357,6 +446,53 @@ mod tests {
         // loader.conf's editor no, read after the server started.
         assert_eq!(step(true, true, true, false, false), Some(Step::Forbid));
         assert_eq!(step(false, false, false, true, false), None);
+    }
+
+    #[test]
+    fn a_server_that_ended_is_none() {
+        assert_eq!(message("[41] Dec  4 12:00:01 Early exit: No listening ports"), "Early exit: No listening ports");
+        assert_eq!(message("not a line of its log at all"), "not a line of its log at all");
+        let child = |sh: &str| Command::new("sh").args(["-c", sh]).stdin(Stdio::piped()).spawn().unwrap();
+        let mut s = State {
+            on: true,
+            server: Some(child("read x")),
+            fingerprint: String::new(),
+            keys: 1,
+            not: None,
+            had: (true, true),
+        };
+        s.reap();
+        assert!(s.server.is_some() && s.not.is_none(), "it runs");
+        // Its input ends, and so does it.
+        s.server.as_mut().unwrap().wait().unwrap();
+        s.reap();
+        assert!(s.server.is_none() && s.not.unwrap().starts_with("dropbear ended: "));
+    }
+
+    #[test]
+    #[ignore = "needs root and cgroup2"]
+    fn the_group_holds_what_left_its_parent_and_session() {
+        let top = std::env::temp_dir().join(format!("psboot-groups-{}", std::process::id()));
+        assert!(!end_group(&top), "none yet");
+        let mut c = Command::new("sh")
+            .args(["-c", "read x; setsid sleep 300 >/dev/null & read x"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        group(&top, c.id()).unwrap();
+        c.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+        let procs = || fs::read_to_string(top.join(GROUP).join("cgroup.procs")).unwrap_or_default();
+        let end = Instant::now() + END_WAIT;
+        while procs().lines().count() < 2 && Instant::now() < end {
+            sleep(END_STEP);
+        }
+        assert_eq!(procs().lines().count(), 2);
+        // The shell ends; what it left has init for its parent.
+        drop(c.stdin.take());
+        c.wait().unwrap();
+        let left: u32 = procs().trim().parse().unwrap();
+        assert!(end_group(&top) && !top.exists());
+        assert!(processes().iter().all(|p| p.0 != left), "it is gone");
     }
 
     #[test]
