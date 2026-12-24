@@ -1,30 +1,60 @@
 //! The old install moved aside at the top of the root, and the new install's deployment and /var found there.
 use super::{SAVED, err};
 use crate::bootc::Backend;
-use crate::ps5::{MOVING_COMPOSEFS, MOVING_OSTREE, OLD_COMPOSEFS, OLD_OSTREE};
 use crate::sys::{Res, log};
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
-/// Top-level entries that are not the new install's.
-pub(super) const KEEP: [&str; 6] = [OLD_OSTREE, OLD_COMPOSEFS, MOVING_OSTREE, MOVING_COMPOSEFS, SAVED, "lost+found"];
+/// Where an old install waits, at the top of the root, while the new one is tried.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Aside {
+    /// The old install's.
+    pub(super) backend: Backend,
+    /// The directory it waits in.
+    pub(super) dir: &'static str,
+    /// The directory it is moved into, which takes `dir`'s name once all of it is there.
+    moving: &'static str,
+}
 
-/// Where the old install waits while the new one is tried.
-pub(super) fn old_dir(b: Backend) -> &'static str {
-    match b {
-        Backend::Ostree => OLD_OSTREE,
-        Backend::Composefs => OLD_COMPOSEFS,
+const OSTREE: Aside = Aside { backend: Backend::Ostree, dir: ".convert-old-ostree", moving: ".convert-moving-ostree" };
+const COMPOSEFS: Aside =
+    Aside { backend: Backend::Composefs, dir: ".convert-old-composefs", moving: ".convert-moving-composefs" };
+/// 0.1's method's names, on a root that it left half way through a conversion.
+const OSTREE_3: Aside = Aside { backend: Backend::Ostree, dir: "ps5-ostree", moving: "ps5-ostree.tmp" };
+const COMPOSEFS_3: Aside = Aside { backend: Backend::Composefs, dir: "ps5-composefs", moving: "ps5-composefs.tmp" };
+const ALL: [Aside; 4] = [OSTREE, COMPOSEFS, OSTREE_3, COMPOSEFS_3];
+
+impl Aside {
+    /// For a conversion that starts now.
+    pub(super) fn new(old: Backend) -> Aside {
+        match old {
+            Backend::Ostree => OSTREE,
+            Backend::Composefs => COMPOSEFS,
+        }
     }
 }
 
-/// Where the old install is moved to: it takes [`old_dir`]'s name once all of it is there.
-pub(super) fn moving_dir(b: Backend) -> &'static str {
-    match b {
-        Backend::Ostree => MOVING_OSTREE,
-        Backend::Composefs => MOVING_COMPOSEFS,
+/// The old install that waits on `m`, and whether an earlier run stopped while it moved it there. Two are refused:
+/// which one the root's other files belong to cannot be told.
+pub(super) fn waiting(m: &Path) -> Res<Option<(Aside, bool)>> {
+    let dirs = ALL.into_iter().flat_map(|a| [(a, false), (a, true)]);
+    let name = |(a, moving): &(Aside, bool)| if *moving { a.moving } else { a.dir };
+    let found: Vec<_> = dirs.filter(|w| m.join(name(w)).is_dir()).collect();
+    match found[..] {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        _ => Err(format!(
+            "more than one old install at the top of the root: {}; nothing written",
+            found.iter().map(name).collect::<Vec<_>>().join(", ")
+        )),
     }
+}
+
+/// Top-level entries that are not the new install's.
+pub(super) fn keep() -> impl Iterator<Item = &'static str> {
+    ALL.into_iter().flat_map(|a| [a.dir, a.moving]).chain([SAVED, "lost+found"])
 }
 
 const FS_IOC_GETFLAGS: libc::Ioctl = 0x8008_6601u32 as _;
@@ -45,16 +75,16 @@ pub(super) fn mutable(p: &Path) -> Res {
     }
 }
 
-/// Top-level entries but [`KEEP`].
+/// Top-level entries but [`keep`]'s.
 pub(super) fn new_entries(root: &Path) -> Res<Vec<PathBuf>> {
     let rd = fs::read_dir(root).map_err(err(root))?;
-    Ok(rd.flatten().filter(|e| !KEEP.iter().any(|k| e.file_name() == *k)).map(|e| e.path()).collect())
+    Ok(rd.flatten().filter(|e| !keep().any(|k| e.file_name() == k)).map(|e| e.path()).collect())
 }
 
-/// Moves the old install of `from`, at the top of `t`, into [`old_dir`] by way of [`moving_dir`]. A run that stopped
-/// half way leaves [`moving_dir`] behind. What is at the top then is still the old install's, and it follows the rest.
-pub(super) fn move_old(t: &Path, from: Backend) -> Res {
-    let (moving, old_root) = (t.join(moving_dir(from)), t.join(old_dir(from)));
+/// Moves the old install at the top of `t` into `aside.dir` by way of `aside.moving`. A run that stopped half way
+/// leaves `aside.moving` behind. What is at the top then is still the old install's, and it follows the rest.
+pub(super) fn move_old(t: &Path, aside: Aside) -> Res {
+    let (moving, old_root) = (t.join(aside.moving), t.join(aside.dir));
     mutable(t)?;
     if !moving.is_dir() {
         fs::create_dir(&moving).map_err(err(&moving))?;
@@ -64,23 +94,19 @@ pub(super) fn move_old(t: &Path, from: Backend) -> Res {
         fs::rename(&e, &to).map_err(err(&e))?;
     }
     fs::rename(&moving, &old_root).map_err(err(&moving))?;
-    log(&format!("the old install is in /{} now", old_dir(from)));
+    log(&format!("the old install is in /{} now", aside.dir));
     Ok(())
 }
 
-/// The backend whose old install [`resume_move`] finishes moving on `m`, and what that does, for a question.
-pub(super) fn pending_move(m: &Path) -> Option<(Backend, String)> {
-    let b = Backend::ALL.into_iter().find(|&b| m.join(moving_dir(b)).is_dir())?;
-    Some((b, format!("finishes moving the old install to /{}, which an earlier convert stopped in", old_dir(b))))
+/// What [`resume_move`] does, for a question.
+pub(super) fn resume_says(aside: Aside) -> String {
+    format!("finishes moving the old install to /{}, which an earlier convert stopped in", aside.dir)
 }
 
 /// Finishes a move of the old install that an earlier run did not finish.
-pub(super) fn resume_move(m: &Path) -> Res {
-    for b in Backend::ALL.into_iter().filter(|&b| m.join(moving_dir(b)).is_dir()) {
-        log(&format!("an earlier convert stopped while it moved the old install to /{}: going on", old_dir(b)));
-        move_old(m, b)?;
-    }
-    Ok(())
+pub(super) fn resume_move(m: &Path, aside: Aside) -> Res {
+    log(&format!("an earlier convert stopped while it moved the old install to /{}: going on", aside.dir));
+    move_old(m, aside)
 }
 
 pub(super) fn remove(p: &Path) -> Res {
@@ -126,29 +152,50 @@ mod tests {
 
     #[test]
     fn old_install_moved_over_two_runs() {
-        let m = std::env::temp_dir().join(format!("ps5-convert-move-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&m);
-        // A run stopped after it had moved home. boot and ostree still belong to the old install.
-        for d in ["boot/loader/entries", "ostree/deploy", "lost+found", "ps5-ostree.tmp/home"] {
-            fs::create_dir_all(m.join(d)).unwrap();
-        }
+        let m = std::env::temp_dir().join(format!("psboot-method-move-{}", std::process::id()));
         let names = |d: &Path| {
             let mut v: Vec<_> = fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name()).collect();
             v.sort();
             v
         };
-        assert_eq!(new_entries(&m).unwrap().len(), 2);
-        resume_move(&m).unwrap();
-        assert_eq!(names(&m), ["lost+found", "ps5-ostree"]);
-        assert_eq!(names(&m.join("ps5-ostree")), ["boot", "home", "ostree"]);
-        assert!(m.join("ps5-ostree/boot/loader/entries").is_dir());
-        resume_move(&m).unwrap();
-        assert_eq!(names(&m), ["lost+found", "ps5-ostree"]);
-        // When an old install is there twice, nothing of either is written over.
-        fs::create_dir_all(m.join("ps5-composefs.tmp/state")).unwrap();
-        fs::create_dir_all(m.join("ps5-composefs/state")).unwrap();
-        assert!(resume_move(&m).is_err());
-        assert!(m.join("ps5-composefs.tmp/state").is_dir() && m.join("ps5-ostree/ostree").is_dir());
+        for (aside, dir, moving) in [
+            (Aside::new(Backend::Ostree), ".convert-old-ostree", ".convert-moving-ostree"),
+            (Aside::new(Backend::Composefs), ".convert-old-composefs", ".convert-moving-composefs"),
+            (OSTREE_3, "ps5-ostree", "ps5-ostree.tmp"),
+            (COMPOSEFS_3, "ps5-composefs", "ps5-composefs.tmp"),
+        ] {
+            let _ = fs::remove_dir_all(&m);
+            // A run stopped after it had moved home. boot and ostree still belong to the old install.
+            for d in ["boot/loader/entries", "ostree/deploy", "lost+found", &format!("{moving}/home")] {
+                fs::create_dir_all(m.join(d)).unwrap();
+            }
+            assert_eq!(new_entries(&m).unwrap().len(), 2);
+            assert_eq!(waiting(&m), Ok(Some((aside, true))));
+            resume_move(&m, aside).unwrap();
+            assert!(names(&m).len() == 2 && m.join("lost+found").is_dir());
+            assert_eq!(names(&m.join(dir)), ["boot", "home", "ostree"]);
+            assert!(m.join(dir).join("boot/loader/entries").is_dir());
+            assert_eq!(waiting(&m), Ok(Some((aside, false))));
+            assert!(new_entries(&m).unwrap().is_empty());
+        }
+        fs::remove_dir_all(&m).unwrap();
+    }
+
+    #[test]
+    fn two_old_installs_are_refused() {
+        let m = std::env::temp_dir().join(format!("psboot-method-two-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&m);
+        fs::create_dir_all(m.join("state/deploy")).unwrap();
+        assert_eq!(waiting(&m), Ok(None));
+        for (one, two) in [("ps5-ostree", ".convert-old-ostree"), ("ps5-composefs", "ps5-composefs.tmp")] {
+            fs::create_dir(m.join(one)).unwrap();
+            assert!(waiting(&m).is_ok_and(|w| w.is_some_and(|(a, moving)| a.dir == one && !moving)));
+            fs::create_dir(m.join(two)).unwrap();
+            let e = waiting(&m).unwrap_err();
+            assert!(e.contains(one) && e.contains(two) && e.ends_with("nothing written"), "{e}");
+            fs::remove_dir(m.join(one)).unwrap();
+            fs::remove_dir(m.join(two)).unwrap();
+        }
         fs::remove_dir_all(&m).unwrap();
     }
 }

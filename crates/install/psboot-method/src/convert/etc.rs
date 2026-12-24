@@ -8,8 +8,8 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A file in [`old_dir`](super::moving::old_dir), beside the old install. It says that the old install's /etc changes
-/// are in the new deployment ([`carry_etc_once`]).
+/// A file in [`Aside`](super::moving::Aside)'s directory, beside the old install. It says that the old install's /etc
+/// changes are in the new deployment ([`carry_etc_once`]).
 pub(super) const ETC_CARRIED: &str = ".convert-etc-carried";
 
 /// What changed in old, a deployment's /etc, against base, its /usr/etc, relative to both.
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn etc() {
-        let d = std::env::temp_dir().join(format!("ps5-convert-etc-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-method-etc-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         let (old, base) = (d.join("etc"), d.join("usr/etc"));
         for root in [&old, &base] {
@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn etc_named_like_an_option() {
-        let d = std::env::temp_dir().join(format!("ps5-convert-etc-dash-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-method-etc-dash-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         let (old, base, new) = (d.join("old/etc"), d.join("old/usr/etc"), d.join("new/etc"));
         for etc in [&old, &base, &new] {
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn etc_directory_mode() {
-        let d = std::env::temp_dir().join(format!("ps5-convert-etc-mode-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-method-etc-mode-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         let (old, base, new) = (d.join("old/etc"), d.join("old/usr/etc"), d.join("new/etc"));
         for (etc, mode) in [(&old, 0o700), (&base, 0o755), (&new, 0o755)] {
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn etc_carried_once() {
-        let d = std::env::temp_dir().join(format!("ps5-convert-etc-once-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-method-etc-once-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         let (old, base, new, done) = (d.join("old/etc"), d.join("old/usr/etc"), d.join("new/etc"), d.join("done"));
         for (etc, shadow) in [(&old, "old password"), (&base, "image"), (&new, "image")] {
