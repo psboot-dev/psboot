@@ -63,14 +63,20 @@ impl Root {
         {
             failed.push((format!("the installer runtime {}", self.runtime.as_deref().unwrap_or("")), e));
         }
-        let bundle = platform().kernel_bundle();
-        let find = |b: &str| find_layer(b).map(drop);
-        failed.extend(self.look_up_bundle(bundle, find, crate::kernel::registry_native, names().words.command));
+        failed.extend(self.stored.look_up_the_bundle());
         failed
     }
+}
 
-    /// The kernel bundle `platform` names, when no store has it: from a store, the image's layers say whether it
-    /// needs the bundle, which `find` then looks up; else, as nothing says so before the image is written, it is
+impl Found {
+    /// The platform's kernel bundle ([`Found::look_up_bundle`]) in its registry: (what, the lookup's error).
+    pub fn look_up_the_bundle(&self) -> Option<(String, String)> {
+        let find = |b: &str| find_layer(b).map(drop);
+        self.look_up_bundle(platform().kernel_bundle(), find, crate::kernel::registry_native, names().words.command)
+    }
+
+    /// The kernel bundle `platform` names, when no store has a good copy: from a store, the image's layers say whether
+    /// it needs the bundle, which `find` then looks up; else, as nothing says so before the image is written, it is
     /// looked up anyway. `read` gives the artifact's symbols where the platform gives none; `command` is the one
     /// that stores an image.
     fn look_up_bundle(
@@ -81,21 +87,28 @@ impl Root {
         command: &str,
     ) -> Option<(String, String)> {
         let b = crate::kernel::image(None, platform.as_ref().map(|b| b.image.as_str()))?;
-        if self.stored.kernel.is_some() {
+        if self.kernel.is_some() {
             return None;
         }
+        let why = |e: String| match &self.bad_kernel {
+            Some(bad) => format!("{e}; {bad}"),
+            None => e,
+        };
         let what = format!("the kernel bundle {b}, which an image whose kernel this machine does not run needs");
-        match &self.stored.image {
+        match &self.image {
             Some(l) => match crate::kernel::needed_by_layers(&l.dir, &l.image, platform, read) {
                 Ok(None) => None,
                 Ok(Some(_)) => find(&b).err().map(|e| {
-                    let again = format!(
-                        "{e}; not in an image store: store the image again with {command} store while the network is \
-                         up, which keeps the bundle beside it"
-                    );
+                    let again = match self.bad_kernel {
+                        Some(_) => why(e),
+                        None => format!(
+                            "{e}; not in an image store: store the image again with {command} store while the network \
+                             is up, which keeps the bundle beside it"
+                        ),
+                    };
                     (format!("the kernel bundle {b}, which the image needs"), again)
                 }),
-                Err(e) => Some((what, e)),
+                Err(e) => Some((what, why(e))),
             },
             // With the platform's symbols an image whose kernel the machine runs needs no bundle: a failed lookup
             // does not stop it.
@@ -104,7 +117,7 @@ impl Root {
                     log(&format!("{what}: {e}"));
                     None
                 }
-                r => r.err().map(|e| (what, e)),
+                r => r.err().map(|e| (what, why(e))),
             },
         }
     }
@@ -210,34 +223,47 @@ mod tests {
 
         // Needed, in no store and not found: refused, saying what to do.
         let r = root(Some("CONFIG_X86_PS5=n"), false);
-        let (what, e) = r.look_up_bundle(given(), offline, unread, "psboot-install").unwrap();
+        let (what, e) = r.stored.look_up_bundle(given(), offline, unread, "psboot-install").unwrap();
         assert_eq!(what, format!("the kernel bundle {B}, which the image needs"));
         assert_eq!(
             e,
             "failed to lookup address information; not in an image store: store the image again with psboot-install \
              store while the network is up, which keeps the bundle beside it"
         );
-        assert_eq!(r.look_up_bundle(given(), |_| Ok(()), unread, "psboot-install"), None);
+        assert_eq!(r.stored.look_up_bundle(given(), |_| Ok(()), unread, "psboot-install"), None);
         // In a store: not looked up.
         let r = root(Some("CONFIG_X86_PS5=n"), true);
-        assert_eq!(r.look_up_bundle(given(), unasked, unread, "psboot-install"), None);
+        assert_eq!(r.stored.look_up_bundle(given(), unasked, unread, "psboot-install"), None);
         // A kernel the machine runs, or one that says nothing of itself, in a store without the bundle (an older
         // one's): not looked up.
         for config in [Some("CONFIG_X86_PS5=y"), None] {
             let r = root(config, false);
-            assert_eq!(r.look_up_bundle(given(), unasked, unread, "psboot-install"), None, "{config:?}");
+            assert_eq!(r.stored.look_up_bundle(given(), unasked, unread, "psboot-install"), None, "{config:?}");
         }
+        // A bad copy alone in the stores: nothing to an image that needs no bundle, else looked up, and why it is bad
+        // said when that fails.
+        let bad = |config| {
+            let mut r = root(Some(config), false);
+            r.stored.bad_kernel = Some("the copy is bad; store it again".into());
+            r
+        };
+        let r = bad("CONFIG_X86_PS5=y");
+        assert_eq!(r.stored.look_up_bundle(given(), unasked, unread, "x"), None);
+        let r = bad("CONFIG_X86_PS5=n");
+        assert_eq!(r.stored.look_up_bundle(given(), |_| Ok(()), unread, "x"), None);
+        let (_, e) = r.stored.look_up_bundle(given(), offline, unread, "x").unwrap();
+        assert_eq!(e, "failed to lookup address information; the copy is bad; store it again");
         // No bundle named: nothing.
-        assert_eq!(root(Some("CONFIG_X86_PS5=n"), false).look_up_bundle(None, unasked, unread, "x"), None);
+        assert_eq!(root(Some("CONFIG_X86_PS5=n"), false).stored.look_up_bundle(None, unasked, unread, "x"), None);
 
         // From the registry: a failed lookup stops it only without the platform's symbols.
         let mut r = root(None, false);
         r.stored.image = None;
-        assert_eq!(r.look_up_bundle(given(), offline, unread, "x"), None);
+        assert_eq!(r.stored.look_up_bundle(given(), offline, unread, "x"), None);
         let what = format!("the kernel bundle {B}, which an image whose kernel this machine does not run needs");
         let without = Some(Bundle { image: B.into(), native: None });
         assert_eq!(
-            r.look_up_bundle(without, offline, unread, "x"),
+            r.stored.look_up_bundle(without, offline, unread, "x"),
             Some((what, "failed to lookup address information".into()))
         );
         fs::remove_dir_all(&t).unwrap();

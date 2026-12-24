@@ -121,9 +121,9 @@ pub fn run(root: &str) -> Res {
         Some(a) => format!("network on {up}: {a}"),
         None => format!("network on {up}"),
     });
-    // What no store has comes from a registry, over https: the image's, else the runtime's.
+    // What no store has, or only a bad copy of, comes from a registry, over https: the image's, else the runtime's.
     let first = if r.stored.image.is_none() { Some(image) } else { r.runtime.as_deref() };
-    if !missing.is_empty()
+    if (!missing.is_empty() || r.stored.bad_kernel.is_some())
         && let Some(first) = first
     {
         crate::clock::set_if_unset(first);
@@ -174,7 +174,9 @@ fn finish(dest: &mut dyn Target, image: &str, dry: bool, r: &Root) -> Res {
         return Ok(());
     }
     if let Some((what, e)) = r.look_up_the_rest(image).first() {
-        return Err(format!("{what}: {e}; it is in no image store either"));
+        let bad_copy = r.stored.bad_kernel.as_ref().is_some_and(|b| e.ends_with(b.as_str()));
+        let either = if bad_copy { "" } else { "; it is in no image store either" };
+        return Err(format!("{what}: {e}{either}"));
     }
     installed(dest, image, r)
 }
