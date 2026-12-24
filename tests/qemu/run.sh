@@ -21,6 +21,13 @@
 #   CONSOLE_MODE, EFI_SHELL, ESP_FILE, BOOT_VARS (disks.sh's uefi_disk), TABLE (images.sh's fat_disk)
 # Bash passes them on to psboot-test, which reads TYPE, POINT, STEPS and SERIAL_EARLY.
 
+# A TPM without anything in it, and QEMU's arguments for it.
+tpm() {
+    rm -rf "$W/tpm" && mkdir "$W/tpm"
+    swtpm socket --tpm2 --tpmstate "dir=$W/tpm" --ctrl "type=unixio,path=$W/tpm/sock" --terminate --daemon
+    TPM_ARGS=(-chardev "socket,id=tpm,path=$W/tpm/sock" -tpmdev "emulator,id=tpm,chardev=tpm" -device "tpm-tis,tpmdev=tpm")
+}
+
 run() { # <name> <what the serial log must show at the end> <extra kernel arguments>
     local name="$1" want="$2" args="$3" ok=0 ui=fb n=0 boot keys="${KEYS:-}" gpu=(-device "$GPU") serial=(-serial "file:$W/serial")
     # printk.time=1: psboot's kernel has no timestamps, and said() knows the kernel's lines by theirs. psboot.quiet=0:
@@ -75,11 +82,7 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
     [ -z "${NET:-}${FWD:-}" ] ||
         disks+=(-nic "user,model=virtio-net-pci${NET:+,bootfile=$NET}${TFTP:+,tftp=$TFTP}${FWD:+,hostfwd=tcp:127.0.0.1:$FWD-:22}")
     [[ "$args" != *psboot-test.wifi* ]] || disks+=(-nic none)
-    if [ -n "${TPM:-}" ]; then
-        rm -rf "$W/tpm" && mkdir "$W/tpm"
-        swtpm socket --tpm2 --tpmstate "dir=$W/tpm" --ctrl "type=unixio,path=$W/tpm/sock" --terminate --daemon
-        disks+=(-chardev "socket,id=tpm,path=$W/tpm/sock" -tpmdev "emulator,id=tpm,chardev=tpm" -device "tpm-tis,tpmdev=tpm")
-    fi
+    [ -z "${TPM:-}" ] || { tpm; disks+=("${TPM_ARGS[@]}"); }
     "${QEMU[@]}" -m 2048 -smp 2 "${reboot[@]}" -display none "${gpu[@]}" -device virtio-tablet-pci "${disks[@]}" "${boot[@]}" \
         ${SMBIOS:+-smbios "$SMBIOS"} "${serial[@]}" -qmp "unix:$W/qmp,server,nowait" -pidfile "$W/pid" -daemonize
     # An entry given on the command line skips the menu.
@@ -141,6 +144,33 @@ pcr11() { # <UKI>
         args+=("--${name#.}=$d/${name#.}")
     done
     /usr/lib/systemd/systemd-measure calculate --bank=sha256 --phase= "${args[@]}" | sed -n 's/^11:sha256=//p'
+}
+
+# PCRs 11 and 12, and the command line, of the second profile of a UKI on <stub> that systemd-boot starts with
+# arguments, an addon on the partition and one beside it.
+stub_pcrs() { # <name> <stub> [<ukify arguments>]
+    local d="$W/$1" esp="$W/$1.img@@1M" n
+    mkdir "$d"
+    ukify build --efi-arch "$EFI" --profile "ID=second" --output "$d/second.efi" > /dev/null
+    test_uki "$W/$1.efi" stub --stub "$2" --profile "ID=first" --join-profile "$d/second.efi" "${@:3}"
+    for n in 1 2; do
+        echo "file /psboot-test-$n $W/osrel 644" | t cpio > "$d/$n.cpio"
+        addon "$d/$n.addon.efi" "$n한글 " --section ".initrd:@$d/$n.cpio" --section ".ucode:@$d/$n.cpio" --section ".dtb:$n"
+    done
+    printf '%s\n' "title $1" "uki /uki.efi" "profile 1" "options console=$CON psboot-test=é" > "$d/test.conf"
+    fat_disk "$W/$1.img" 254 ESP
+    mmd -i "$esp" ::/EFI ::/EFI/BOOT ::/uki.efi.extra.d ::/loader ::/loader/addons ::/loader/entries
+    mcopy -i "$esp" "/usr/lib/systemd/boot/efi/systemd-boot$EFI.efi" "::/EFI/BOOT/$BOOTEFI"
+    mcopy -i "$esp" "$W/$1.efi" ::/uki.efi
+    mcopy -i "$esp" "$d/1.addon.efi" ::/loader/addons/
+    mcopy -i "$esp" "$d/2.addon.efi" ::/uki.efi.extra.d/
+    mcopy -i "$esp" "$d/test.conf" ::/loader/entries/
+    vars
+    tpm
+    timeout 300 "${QEMU[@]}" -m 2048 -smp 2 -no-reboot -display none -drive "file=$W/$1.img,format=raw,if=virtio" "${TPM_ARGS[@]}" \
+        -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF" -drive "if=pflash,format=raw,unit=1,file=$W/vars.fd" \
+        -serial "file:$OUT/$1.log" || :
+    said "$1" | grep -aoE "PSBOOT-QEMU-(PCR 1[12]=[0-9A-F]+|FINAL.*)"
 }
 
 signed() { # <name>
