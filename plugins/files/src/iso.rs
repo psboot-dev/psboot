@@ -295,7 +295,7 @@ mod tests {
         let want = want.into_iter().chain([("null", None, false), ("out", None, false)]);
         assert_eq!(seen, want.map(|(n, at, dir)| (n.to_string(), at, dir)).collect::<Vec<_>>());
         assert_eq!(find(d), [join(d, "isos/i.iso")]);
-        assert!(open("/dev/null").is_none() && open(&join(d, "isos/i.iso")).is_some());
+        assert!(open("/dev/null").is_err() && open(&join(d, "isos/i.iso")).is_ok());
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_dir_all(out).unwrap();
     }

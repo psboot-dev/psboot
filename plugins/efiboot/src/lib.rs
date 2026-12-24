@@ -12,7 +12,7 @@ use rustix::io::Errno;
 mod auto;
 mod file;
 pub use auto::{Cached, auto_id, auto_index, restart_after};
-pub use file::{block, check_magic, device, extents, find_any_case, fs_type, magic, within};
+pub use file::{block, check_magic, device, extents, find_any_case, fs_type, magic, open, within};
 
 /// The UEFI specification's own variables.
 const GLOBAL: &str = "8be4df61-93ca-11d2-aa0d-00e098032b8c";
