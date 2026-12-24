@@ -7,18 +7,6 @@ fn loader(mnt: &str) -> Option<String> {
     efi::find_any_case(mnt, efi::REMOVABLE_LOADER).and_then(|p| inside(mnt, &p)).filter(|p| is_file(p))
 }
 
-/// The windows plugin's file, which psboot loads from [`host::DIR`].
-const WINDOWS_PLUGIN: &str = "windows.so";
-
-/// Whether the image mounted on `mnt` is Windows' installer, and the windows plugin is there to start it here.
-pub fn windows_setup(mnt: &str) -> bool {
-    let has = |p: &str| efi::find_any_case(mnt, p).is_some();
-    efi::here()
-        && is_file(&format!("/{}/{WINDOWS_PLUGIN}", host::DIR))
-        && has("sources/boot.wim")
-        && ["install.wim", "install.esd", "install.swm"].iter().any(|f| has(&format!("sources/{f}")))
-}
-
 /// Whether the image mounted on `mnt` boots that way here.
 pub fn can(mnt: &str) -> bool {
     efi::here() && loader(mnt).is_some()

@@ -149,6 +149,14 @@ pub fn restart() -> String {
     }
 }
 
+/// What another plugin would do with `file` ([`Plugin::offers`]), to list: picked, [`open`] has it done.
+pub fn offers(file: &str) -> Option<Item> {
+    match call(&FromPlugin::Offers(file.into())) {
+        Some(ToPlugin::Items(i)) => i.into_iter().next(),
+        _ => None,
+    }
+}
+
 /// Has another plugin open `file`: whether one took it.
 pub fn open(file: &str) -> bool {
     matches!(call(&FromPlugin::Open(file.into())), Some(ToPlugin::Ok))

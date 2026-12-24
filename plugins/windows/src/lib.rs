@@ -67,9 +67,17 @@ impl host::Plugin for Windows {
         self.found().iter().enumerate().map(item).collect()
     }
 
+    fn offers(&self, file: &str) -> Option<Item> {
+        (efi::here() && target(file)? == Target::Setup).then(|| Item {
+            title: "Install Windows".into(),
+            sub: "Windows Setup".into(),
+            icon: "windows".into(),
+            ..Default::default()
+        })
+    }
+
     fn open(&self, file: &str) -> Option<Picked> {
-        let ext = file.rsplit_once('.')?.1;
-        let target = TARGETS.iter().find(|(e, _)| e.eq_ignore_ascii_case(ext))?.1;
+        let target = target(file)?;
         let e =
             if efi::here() { start(&self.found(), file, target) } else { "needs the PC's own UEFI firmware".into() };
         host::tell("Cannot start Windows", &e);
@@ -129,6 +137,19 @@ enum Target {
 
 const TARGETS: [(&str, Target); 4] =
     [("wim", Target::Wim), ("vhd", Target::Vhd), ("vhdx", Target::Vhd), ("iso", Target::Setup)];
+
+/// What `file` starts as, by its name; an ISO is Windows' installer or not one of these.
+fn target(file: &str) -> Option<Target> {
+    let ext = file.rsplit_once('.')?.1;
+    let target = TARGETS.iter().find(|(e, _)| e.eq_ignore_ascii_case(ext))?.1;
+    (target != Target::Setup || host::mount(file).is_ok_and(|top| installer(&top))).then_some(target)
+}
+
+/// Whether the ISO mounted on `top` is Windows' installer.
+fn installer(top: &str) -> bool {
+    let has = |p: &str| efi::find_any_case(top, p).is_some();
+    has(BOOT_WIM) && ["install.wim", "install.esd", "install.swm"].iter().any(|f| has(&format!("sources/{f}")))
+}
 
 /// The files on psboot-stub's FAT disk, the boot manager first.
 type Disk = Vec<(&'static str, Source)>;
@@ -300,6 +321,19 @@ mod tests {
         let Ok(bcd::Dev::Part { gpt: false, part, disk }) = named(&part, d, 512) else { panic!() };
         assert_eq!(u128::from_le_bytes(part), 0x2_0010_0000);
         assert_eq!(u128::from_le_bytes(disk), 0xa1b2_c3d4);
+    }
+
+    #[test]
+    fn what_windows_installer_looks_like() {
+        let dir = std::env::temp_dir().join(format!("psboot-windows-iso-{}", std::process::id()));
+        let top = dir.to_str().unwrap();
+        std::fs::create_dir_all(dir.join("SOURCES")).unwrap();
+        std::fs::write(dir.join("SOURCES/BOOT.WIM"), "").unwrap();
+        assert!(!installer(top), "Windows PE alone installs nothing");
+        std::fs::write(dir.join("SOURCES/Install.esd"), "").unwrap();
+        assert!(installer(top));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(target("/a/b.VHDX") == Some(Target::Vhd) && target("/a/b.txt").is_none());
     }
 
     #[test]

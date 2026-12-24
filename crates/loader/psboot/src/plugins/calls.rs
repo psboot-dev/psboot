@@ -49,6 +49,7 @@ pub(super) fn answer(m: FromPlugin) -> ToPlugin {
         }
         FromPlugin::Boot(l) => ToPlugin::Error(boot(l)),
         FromPlugin::Restart => ToPlugin::Error(crate::power(crate::Power::Restart)),
+        FromPlugin::Offers(file) => ToPlugin::Items(offers(k, file).into_iter().collect()),
         FromPlugin::Open(file) => open(k, file),
         FromPlugin::MayBoot => may_boot().map_or_else(|e| ToPlugin::Error(e.into()), |()| ToPlugin::Ok),
     }
@@ -77,6 +78,7 @@ fn on_screen(m: &FromPlugin) -> bool {
             | FromPlugin::Tell { .. }
             | FromPlugin::Boot(_)
             | FromPlugin::Restart
+            | FromPlugin::Offers(_)
             | FromPlugin::Open(_)
     )
 }
@@ -122,6 +124,15 @@ fn tell(label: &str, note: &str) -> ToPlugin {
     }
     ui::tell(title(), label, note);
     ToPlugin::Ok
+}
+
+/// What the first of the plugins but `k` that does something with `file` calls it.
+fn offers(k: usize, file: String) -> Option<Item> {
+    let n = FILES.objects.lock().unwrap().len();
+    (0..n).filter(|&o| o != k).find_map(|o| match call(o, false, Hook::Offers(file.clone())) {
+        Answer::Items(i) => i.into_iter().next(),
+        _ => None,
+    })
 }
 
 /// `file` to the plugins but `k`, until one opens it; what that brought is what the item of `k` did.

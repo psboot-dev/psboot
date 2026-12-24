@@ -176,6 +176,7 @@ pub enum Hook {
     Thread(String),
     Get { url: String, to: String, max: u64, headers: Vec<String> },
     Address(String),
+    Offers(String),
     Open(String),
 }
 
@@ -297,6 +298,7 @@ pub enum ToPlugin {
     /// Item n of the list shown.
     Chose(usize),
     Typed(String),
+    Items(Vec<Item>),
     /// Esc on a list or prompt.
     Back,
     Ok,
@@ -363,6 +365,9 @@ pub enum FromPlugin {
     Log(String),
     /// Stops psboot and restarts the machine; answered by Error when it cannot.
     Restart,
+    /// The item of the first other plugin that offers to open a file ([`Plugin::offers`]); answered by Items, none when
+    /// no plugin does.
+    Offers(String),
     /// Has another plugin open a file ([`Plugin::open`]); answered by Ok when one took it, else Error.
     Open(String),
     /// Whether a typed boot ([`Boot`](FromPlugin::Boot) of what is not a menu entry) is allowed: Ok, or Error with

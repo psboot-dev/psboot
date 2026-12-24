@@ -16,8 +16,8 @@ mod types;
 pub use entry::{Alloc, hook, panicked};
 pub use files::{arguments, consoles, read_file};
 pub use host::{
-    ask, boot, busy, call, choose, disks, drives, get, log, may_boot, minor, mount, open, resolve, restart, secret,
-    set_host, spawn, tell, uki,
+    ask, boot, busy, call, choose, disks, drives, get, log, may_boot, minor, mount, offers, open, resolve, restart,
+    secret, set_host, spawn, tell, uki,
 };
 pub use lock::Lock;
 pub use types::{
@@ -113,6 +113,11 @@ pub trait Plugin: Sync {
     /// An address typed in the Network menu that is no http://, https:// or tftp:// URL (an image's name,
     /// say): None when it does not take such a one, else as [`Plugin::picked`], and it may show what it needs to.
     fn address(&self, _text: &str) -> Option<Picked> {
+        None
+    }
+    /// What [`Plugin::open`] does with a file another plugin's file browser is at, as an item for its list; None when it
+    /// does not take such a one. It shows nothing.
+    fn offers(&self, _file: &str) -> Option<Item> {
         None
     }
     /// A file picked in another plugin's file browser that it does not start itself: None when it does not take

@@ -89,6 +89,11 @@ impl Plugin for Every {
         }
     }
 
+    fn offers(&self, file: &str) -> Option<Item> {
+        self.called("offers");
+        file.ends_with(".wim").then(|| Item { title: "Open".into(), ..Default::default() })
+    }
+
     fn open(&self, _file: &str) -> Option<Picked> {
         self.called("open");
         Some(Picked::Rescan)
@@ -112,6 +117,7 @@ fn method(h: &Hook) -> &'static str {
         Hook::Thread(_) => "thread",
         Hook::Get { .. } => "get",
         Hook::Address(_) => "address",
+        Hook::Offers(_) => "offers",
         Hook::Open(_) => "open",
     }
 }
@@ -149,6 +155,8 @@ fn every_hook_is_called_through_its_line() {
         (Hook::Address("another's".into()), Answer::None),
         (Hook::Address("mine".into()), Answer::Done),
         (Hook::Address("image:1".into()), Answer::Roots(vec![root("image:1")])),
+        (Hook::Offers("/run/a.iso".into()), Answer::None),
+        (Hook::Offers("/run/a.wim".into()), Answer::Items(vec![Item { title: "Open".into(), ..Default::default() }])),
         (Hook::Open("/run/a.wim".into()), Answer::Rescan),
     ];
     let mut sent = vec![];
