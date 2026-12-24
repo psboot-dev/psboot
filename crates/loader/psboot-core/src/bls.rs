@@ -397,9 +397,8 @@ pub trait Layout: Sync {
     fn id(&self, root: &Path, args: &[&str]) -> Option<String>;
     /// The entry's tree, relative to the root.
     fn tree(&self, args: &[&str]) -> Option<String>;
-    /// The entry's tree when it is an image file and no directory: the image, and the directory its files' data are
-    /// in, relative to the root.
-    fn image(&self, _args: &[&str]) -> Option<(String, String)> {
+    /// Names the tree [`Layout::read_tree`] mounts for the entry: entries with one name share the tree.
+    fn mounted_tree(&self, _args: &[&str]) -> Option<String> {
         None
     }
     /// The trees on the root `top`, besides the root itself.
@@ -442,10 +441,10 @@ pub fn tree_of(args: &[String]) -> Option<String> {
     layout(|l| l.tree(&args))
 }
 
-/// The entry's tree as an image file, as a [`Layout`] knows it.
-pub fn image_of(args: &[String]) -> Option<(String, String)> {
+/// [`Layout::mounted_tree`] of the first layout that knows the entry.
+pub fn mounted_tree_of(args: &[String]) -> Option<String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    layout(|l| l.image(&args))
+    layout(|l| l.mounted_tree(&args))
 }
 
 /// The entry's /var relative to its root, as a [`Layout`] knows it.

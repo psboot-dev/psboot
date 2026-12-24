@@ -20,7 +20,7 @@ pub(super) type Looks = HashMap<(PathBuf, Option<String>, Option<String>, Option
 /// in an opened LUKS volume), mounted read-only for it.
 pub(super) fn look(e: &Entry, dev: &Path, seen: &mut Looks) -> icon::Look {
     let opts = options(e);
-    let (rel, image) = (bls::tree_of(&opts), bls::image_of(&opts));
+    let rel = bls::tree_of(&opts);
     let (tree, uki) = (tree_on(Path::new(MNT), rel.as_deref()), e.osrel.as_deref());
     let arg = |k: &str| opts.iter().find_map(|a| a.strip_prefix(k));
     let released = tree.as_deref().is_some_and(icon::has_release);
@@ -29,7 +29,7 @@ pub(super) fn look(e: &Entry, dev: &Path, seen: &mut Looks) -> icon::Look {
     let Some(d) = other else { return look_on(Path::new(MNT), rel.as_deref(), &opts, uki) };
     let subvol = arg("rootflags=").and_then(|f| f.split(',').find_map(|o| o.strip_prefix("subvol=")));
     // A root's entries mostly name the one tree: it is mounted and read once.
-    let named = rel.clone().or_else(|| image.as_ref().map(|i| i.0.clone()));
+    let named = rel.clone().or_else(|| bls::mounted_tree_of(&opts));
     let key = (d.clone(), subvol.map(String::from), named, uki.map(String::from));
     if let Some(l) = seen.get(&key) {
         return l.clone();
