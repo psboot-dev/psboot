@@ -66,7 +66,7 @@ impl Default for Theme {
 fn parse(text: &str) -> Keys {
     let mut section = String::new();
     let mut out = HashMap::new();
-    for l in text.lines().map(str::trim) {
+    for l in text.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
         let head = l.split('#').next().unwrap_or_default().trim_end();
         if let Some(s) = head.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = s.trim().to_string();
@@ -85,7 +85,7 @@ fn parse(text: &str) -> Keys {
 /// The icon packs of `named` ("a, b"), in that order; every one there is, by name, when it names none.
 fn packs(named: &str) -> Vec<PathBuf> {
     let dir = Path::new("/").join(SHARE).join("icons");
-    let named: Vec<&str> = named.split([',', ' ']).filter(|p| !p.is_empty() && !p.contains('/')).collect();
+    let named: Vec<&str> = named.split([',', ' ']).filter(|p| name_ok(p)).collect();
     if !named.is_empty() {
         return named.iter().map(|p| dir.join(p)).collect();
     }
@@ -94,8 +94,10 @@ fn packs(named: &str) -> Vec<PathBuf> {
     all
 }
 
-/// The most of a theme.toml theme's font, background or icon read, as the tree reads a picture.
+/// The most of a theme.toml theme's font, background or icon read, or of a pack's icon, as the tree reads a picture;
+/// and the most of a theme.toml.
 const FILE_MAX: u64 = 16 << 20;
+const TOML_MAX: u64 = 64 << 10;
 
 fn color(s: &str) -> Option<u32> {
     let hex = s.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
@@ -132,13 +134,14 @@ impl Keys {
 }
 
 /// `rel` in the theme directory `dir`, as the tree loader has its files: below the themes, through no link.
-fn in_theme(dir: &Path, rel: &str) -> Option<PathBuf> {
-    crate::tree::node::confine(dir.parent()?, Path::new(dir.file_name()?), rel).ok()
+fn in_theme(dir: &Path, rel: &str) -> Result<PathBuf, String> {
+    let (themes, name) = dir.parent().zip(dir.file_name()).ok_or("no theme's directory")?;
+    crate::tree::node::confine(themes, Path::new(name), rel)
 }
 
-/// The file `rel` of the theme in `dir`: [`in_theme`], a regular file of at most [`FILE_MAX`].
+/// The file `rel` of the theme or icon pack in `dir`: [`in_theme`], a regular file of at most [`FILE_MAX`].
 fn read_in(dir: &Path, rel: &str) -> Option<Vec<u8>> {
-    psboot_rt::read_file(in_theme(dir, rel)?, FILE_MAX).ok()
+    psboot_rt::read_file(in_theme(dir, rel).ok()?, FILE_MAX).ok()
 }
 
 /// The tree of the native theme in `dir` whose theme.toml has keys `k`: its `[theme] tree`, else `theme.ui`,
@@ -181,7 +184,7 @@ fn vars(k: &Keys, dir: &Path) -> Vec<(String, String)> {
     put("bg_top", hex("background.top").or(both.clone()));
     put("bg_bottom", hex("background.bottom").or(both));
     put("bg_vignette", k.num("background.vignette").map(|v| v.clamp(0.0, 1.0).to_string()));
-    let image = k.file("background.image").and_then(|f| in_theme(dir, f));
+    let image = k.file("background.image").and_then(|f| in_theme(dir, f).ok());
     let image = image.filter(|p| p.is_file()).and_then(|p| p.to_str().map(String::from));
     put("bg_image", image.filter(|p| !p.contains([',', ':'])));
     put("text", hex("colors.text"));
@@ -194,7 +197,7 @@ fn vars(k: &Keys, dir: &Path) -> Vec<(String, String)> {
     );
     put("icon_size", k.num("layout.icon").map(|v| v.clamp(48.0, 320.0).to_string()));
     put("show_title", k.get("layout.title").map(|v| if v == "true" { "yes" } else { "no" }.into()));
-    let font = k.file("fonts.regular").and_then(|f| in_theme(dir, f)).filter(|p| p.is_file());
+    let font = k.file("fonts.regular").and_then(|f| in_theme(dir, f).ok()).filter(|p| p.is_file());
     put("font", font.map(|_| "Theme".into()));
     let mut own: Vec<(String, String)> =
         k.0.iter().filter_map(|(key, v)| Some((key.strip_prefix("vars.")?.to_string(), v.clone()))).collect();
@@ -297,7 +300,7 @@ impl Theme {
                 return Some(b);
             }
             for d in &self.icons {
-                if let Some(b) = ["svg", "png"].iter().find_map(|e| fs::read(d.join(format!("{id}.{e}"))).ok()) {
+                if let Some(b) = ["svg", "png"].iter().find_map(|e| read_in(d, &format!("{id}.{e}"))) {
                     return Some(b);
                 }
             }
@@ -409,6 +412,19 @@ mod tests {
         let ids = |v: &str| vec![v.to_string()];
         assert_eq!(t.icon(&ids("fedora")).unwrap(), b"png");
         assert!(t.icon(&ids("arch")).is_none());
+        // A pack's icons too.
+        let t = Theme { icons: vec![dir.join("icons")], ..Theme::default() };
+        assert_eq!(t.icon(&ids("fedora")).unwrap(), b"png");
+        assert!(t.icon(&ids("arch")).is_none());
+        // And theme.toml itself.
+        let toml = |d: &str| matches!(kind(&dir.join(d)), Kind::Toml(_));
+        fs::write(dir.join("real/theme.toml"), "").unwrap();
+        assert!(toml("real") && !toml("linked"));
+        fs::write(dir.join("icons/theme.toml"), " ".repeat(TOML_MAX as usize + 1)).unwrap();
+        assert!(!toml("icons"));
+        fs::remove_file(dir.join("icons/theme.toml")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real/theme.toml"), dir.join("icons/theme.toml")).unwrap();
+        assert!(!toml("icons"));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -416,6 +432,8 @@ mod tests {
     fn sections_with_a_comment_and_colours_of_six_digits() {
         let k = parse("[background]\ntop = \"#000001\"\n[colors] # mine\ntext = \"#102030\"\n");
         assert_eq!((k.color("colors.text"), k.get("background.text")), (Some(0x102030), None));
+        // A key commented out is none.
+        assert_eq!(parse("[vars]\n# accent = \"#ff00ff\"\n#a = 1\nb = 2\n").0.len(), 1);
         for bad in ["#+12345", "#-12345", "#12345", "#1234567", "102030", "#10203g"] {
             assert_eq!(color(bad), None, "{bad}");
         }
