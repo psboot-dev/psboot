@@ -9,7 +9,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Key {
@@ -169,6 +169,15 @@ impl Term {
         let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(CONSOLE).ok()?;
         Some(Term { _raw: Raw::on(file.as_raw_fd())?, file, keys: Default::default() })
     }
+
+    /// The keys typed since the last read, without waiting.
+    fn read(&mut self) -> Vec<line::Key> {
+        let mut b = [0u8; 64];
+        match self.file.read(&mut b) {
+            Ok(n @ 1..) => self.keys.feed(&b[..n]),
+            _ => self.keys.lapse(Instant::now()),
+        }
+    }
 }
 
 /// A key that counts as held for a hidden menu: a keyboard's, but not the power button that started the
@@ -209,7 +218,12 @@ pub fn held() -> Option<Option<bind::Hot>> {
     let mut t = term?;
     let n = t.file.read(&mut b).ok().filter(|&n| n > 0)?;
     let mut keys = t.keys.feed(&b[..n]);
-    keys.extend(t.keys.flush());
+    // The rest of an arrow's bytes, which the menu would take for keys of their own.
+    while t.keys.waits() {
+        let mut fd = libc::pollfd { fd: t.file.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        unsafe { libc::poll(&mut fd, 1, line::REST.as_millis() as _) };
+        keys.extend(t.read());
+    }
     Some(match keys.first() {
         Some(&line::Key::Char(c)) => bind::hot(c),
         _ => None,
@@ -325,13 +339,7 @@ impl Inputs {
 
     /// Keys typed on the serial console.
     pub(crate) fn term(&mut self) -> Vec<line::Key> {
-        let Some(t) = &mut self.term else { return vec![] };
-        let mut b = [0u8; 64];
-        match t.file.read(&mut b) {
-            Ok(n @ 1..) => t.keys.feed(&b[..n]),
-            // Nothing came after what it waits on: an Esc was the key, not the start of an arrow's.
-            _ => t.keys.flush(),
-        }
+        self.term.as_mut().map(Term::read).unwrap_or_default()
     }
 
     /// Type, code, value, a pad's keys as its profile has them; and what they did to the cursor.
