@@ -225,7 +225,6 @@ fn button_svg(name: &str, color: u32) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// Two systems of one name, each with its own icon, in the same place one after the other.
     #[test]
     fn the_lowest_row_of_tiles() {
         let at = |x: f32, y: f32| Some(Rect { x, y, w: 10.0, h: 10.0 });
@@ -235,6 +234,7 @@ mod tests {
         assert!(!l.lowest(2));
     }
 
+    /// Two systems of one name, each with its own icon, in the same place one after the other.
     #[test]
     fn an_icon_is_kept_for_its_look() {
         let item = |rgb| {

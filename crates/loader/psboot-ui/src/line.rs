@@ -340,7 +340,6 @@ impl Line {
     }
 }
 
-/// Lines edited as one text, as GRUB's editor of a menu entry has them: the caret goes from one to another,
 /// What was typed, a passphrase too, does not stay in memory freed.
 impl Drop for Line {
     fn drop(&mut self) {
@@ -367,6 +366,7 @@ fn wiped(v: &mut Vec<char>) {
     v.clear();
 }
 
+/// Lines edited as one text, as GRUB's editor of a menu entry has them: the caret goes from one to another,
 /// Enter cuts a line in two, and deleting at an end of one joins two.
 #[derive(Clone, Debug)]
 pub struct Lines {
