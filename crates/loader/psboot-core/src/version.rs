@@ -6,6 +6,10 @@ use std::io::{Read, Seek};
 /// `psbootctl update` puts in only a newer one ([`newer`]). Without it, the version is psboot-stub's.
 pub const VERSION: &str = ".psbver";
 
+/// The section with one word for the kind of machine a psboot.efi is for (`ps5`): `psbootctl update` puts no other
+/// one over it. A general build has none.
+pub const MACHINE: &str = ".psbmach";
+
 /// The first word of `f`'s section `name`; None for a file without it, or that is no UKI.
 pub fn word(f: &mut (impl Read + Seek), name: &str) -> Option<String> {
     let v = uki::section(f, 0, name, 4096).ok()??;

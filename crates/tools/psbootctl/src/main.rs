@@ -28,9 +28,9 @@ fn usage() -> &'static str {
                                          EFI/BOOT/BOOT<ARCH>.EFI without EFI variables, under U-Boot, or with
                                          --removable (over another boot loader: --force)
        psbootctl update [<psboot.efi>]   psboot where it is on the ESP when <psboot.efi> is newer (as bootctl
-                                         update: never older), with psboot/uboot-shim and the plugins that are
-                                         on the ESP from beside it, and psbootctl; --graceful: no error without
-                                         an ESP or psboot on it
+                                         update: never older) and for the same machine, with psboot/uboot-shim
+                                         and the plugins that are on the ESP from beside it, and psbootctl;
+                                         --graceful: no error without an ESP or psboot on it
        psbootctl remove                  EFI/psboot and its boot entries; psboot/ and EFI/BOOT stay
        psbootctl config [set <word>... | unset <key>...]
                                          psboot/config on the ESP: kernel command line words, psboot.* options
@@ -303,27 +303,30 @@ fn update(o: &Opts, given: Option<&str>) -> Result {
         return Err(format!("psboot is not on {}: psbootctl install", esp.display()));
     }
     let new = version_of(&data);
-    let (mut older, mut wrote) = (false, false);
+    let (mut left, mut wrote) = (false, false);
     for p in there {
         let have = read(&p)?;
         let had = version_of(&have);
         if have == data {
             println!("{}: the same", p.display());
+        } else if let Some(m) = other_machine(&have, &data) {
+            left = true;
+            println!("{}: psboot for {m}, which {} is not: left", p.display(), src.display());
         } else if version::newer(&new, &had) {
             put(&p, &data)?;
             wrote = true;
             println!("{}: psboot {new} from {} (was {had})", p.display(), src.display());
         } else {
-            older = true;
+            left = true;
             println!("{}: {had} there, not older than {new}: left", p.display());
         }
     }
-    if !older {
+    if !left {
         refresh_plugins(&esp, &src, wrote)?;
     }
     let shim = src.with_file_name("uboot-shim");
     let to = esp.join(SHIM);
-    if !older && shim.is_file() && to.is_file() {
+    if !left && shim.is_file() && to.is_file() {
         let b = read(&shim)?;
         if read(&to)? != b {
             put(&to, &b)?;
@@ -334,6 +337,12 @@ fn update(o: &Opts, given: Option<&str>) -> Result {
         refresh_self(&data);
     }
     Ok(())
+}
+
+/// The machine the psboot.efi `have` is for, when it names one and `new` is not for that one.
+fn other_machine(have: &[u8], new: &[u8]) -> Option<String> {
+    let of = |b: &[u8]| version::word(&mut Cursor::new(b), version::MACHINE);
+    of(have).filter(|m| of(new).as_ref() != Some(m))
 }
 
 /// The plugins on the ESP, where psboot reads them: psboot's directory and the ones in it.
@@ -464,11 +473,11 @@ fn status(o: &Opts) -> Result {
                 };
                 println!("  {}: {what}", p.display());
             }
-            let plugins: Vec<String> = fs::read_dir(esp.join("psboot/plugins"))
-                .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-                .unwrap_or_default();
+            let plugins = plugins(&esp);
             if !plugins.is_empty() {
-                println!("  plugins: {}", plugins.join(" "));
+                let top = esp.join("psboot");
+                let names = plugins.iter().map(|p| p.strip_prefix(&top).unwrap_or(p).to_string_lossy());
+                println!("  plugins: {}", names.collect::<Vec<_>>().join(" "));
             }
             let f = config_file(&esp);
             println!("  config: {}", words(&f).unwrap_or_default().join(" "));
@@ -591,6 +600,57 @@ mod tests {
         assert_eq!(machine(&x86[..19]), None);
         let me = fs::read(std::env::current_exe().unwrap()).unwrap();
         assert!(machine(&me).is_some());
+    }
+
+    /// A psboot.efi of a stub and `parts`.
+    fn efi(parts: &[(&str, &str)]) -> Vec<u8> {
+        let mut stub = vec![0u8; 0x400];
+        for (at, b) in [
+            (0, &b"MZ"[..]),
+            (0x3c, &[0x40]),
+            (0x40, b"PE\0\0"),
+            (0x54, &[0xf0]),
+            (0x58, &[0x0b, 2]),
+            (0x58 + 32, &[0, 0x10]),
+            (0x58 + 36, &[0, 2]),
+            (0x58 + 60, &[0, 4]),
+            (0x3c0, b"#### LoaderInfo: psboot-stub 0.1.0 ####"),
+        ] {
+            stub[at..at + b.len()].copy_from_slice(b);
+        }
+        let parts: Vec<_> = parts.iter().chain([&(".linux", "K")]).map(|(n, b)| (*n, b.as_bytes())).collect();
+        psboot_formats::pe::build(&stub, &parts).unwrap()
+    }
+
+    #[test]
+    fn update_is_newer_and_for_the_same_machine() {
+        let d = std::env::temp_dir().join(format!("psbootctl-update-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (own, shim, src) = (d.join("esp").join(OWN), d.join("esp").join(SHIM), d.join("lib/psboot.efi"));
+        put(&d.join("lib/uboot-shim"), b"new").unwrap();
+        let o = Opts { esp: Some(d.join("esp")), ..Default::default() };
+        let (v1, v2) = ((version::VERSION, "0.2.0"), (version::VERSION, "0.2.1"));
+        let (ps5, asahi) = ((version::MACHINE, "ps5"), (version::MACHINE, "asahi"));
+        // What is there, what it is updated from, and whether it is.
+        let cases = [
+            (efi(&[]), efi(&[v1]), true),
+            (efi(&[v2]), efi(&[v1]), false),
+            (efi(&[v1]), efi(&[v2]), true),
+            (efi(&[v1, ps5]), efi(&[v2, ps5]), true),
+            (efi(&[v2, ps5]), efi(&[v1, ps5]), false),
+            (efi(&[v1, ps5]), efi(&[v2]), false),
+            (efi(&[v1, ps5]), efi(&[v2, asahi]), false),
+            (efi(&[v1]), efi(&[v2, ps5]), true),
+        ];
+        for (i, (there, from, updated)) in cases.iter().enumerate() {
+            put(&own, there).unwrap();
+            put(&shim, b"old").unwrap();
+            put(&src, from).unwrap();
+            update(&o, src.to_str()).unwrap();
+            assert_eq!(read(&own).unwrap() == *from, *updated, "{i}");
+            assert_eq!(read(&shim).unwrap() == b"new", *updated, "{i}");
+        }
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
