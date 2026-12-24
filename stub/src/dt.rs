@@ -86,14 +86,18 @@ pub unsafe fn install(bs: &BootServices, dtb: &[u8]) -> Result<(), Status> {
             ptr::copy_nonoverlapping(dtb.as_ptr(), buf, dtb.len());
             let mut room = size.next_multiple_of(efi::PAGE);
             let flags = EFI_DT_APPLY_FIXUPS | EFI_DT_RESERVE_MEMORY;
-            match f.map_or(Status::SUCCESS, |f| ((*f).fixup)(f, buf as *mut c_void, &mut room, flags)) {
-                Status::BUFFER_TOO_SMALL if room > size => {
-                    efi::free_pages(bs, buf, size);
-                    size = room;
-                }
-                Status::SUCCESS => return efi::ok((bs.install_configuration_table)(&DT, buf as *const c_void)),
-                s => return Err(s),
+            let s = match f.map_or(Status::SUCCESS, |f| ((*f).fixup)(f, buf as *mut c_void, &mut room, flags)) {
+                Status::SUCCESS => (bs.install_configuration_table)(&DT, buf as *const c_void),
+                s => s,
+            };
+            if s == Status::SUCCESS {
+                return Ok(());
             }
+            efi::free_pages(bs, buf, size);
+            if s != Status::BUFFER_TOO_SMALL || room <= size {
+                return Err(s);
+            }
+            size = room;
         }
     }
 }

@@ -108,12 +108,13 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     let args = unsafe { build_cmdline(bs, this, given, sb, &addons, tree.spin, menu, dir) }?;
     let lockdown = sb && !locks_down(args.chars(None));
     let lead = lead(lockdown, args.spin);
-    // Not named, lockdown=integrity reaches the next kernel too, where it is at worst stricter.
-    if !unsafe { vars::added(table, lead) } && lockdown {
-        efi::print(
-            table,
-            Text::new().ascii(b"psboot-stub: StubOptionsAdded not set; lockdown=integrity is passed on\r\n").get(),
-        );
+    // Not named, they reach the next kernel too.
+    if !unsafe { vars::added(table, lead) }
+        && let Some(words) = lead
+    {
+        let mut t = Text::new();
+        t.ascii(b"psboot-stub: StubOptionsAdded not set; passed on: ").ascii(words).ascii(b"\r\n");
+        efi::print(table, t.get());
     }
     unsafe { args.set(bs, kli, lead) }?;
     if role == Role::Stub {

@@ -17,6 +17,9 @@ uefi-raw = "0.17"
 psboot-chain = { path = "../crates/lib/psboot-chain" }
 psboot-wim = { path = "../crates/lib/psboot-wim", optional = true }
 
+[dev-dependencies]
+psboot-chain = { path = "../crates/lib/psboot-chain", features = ["alloc"] }
+
 [profile.release]
 opt-level = "s"
 lto = true
