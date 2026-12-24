@@ -1,7 +1,12 @@
 # Themes
 
-A theme is a directory `themes/<name>/` in its directory, with a `theme.toml` (psboot's own format) or with a `theme`
-file (a BURG theme, below). psboot draws its boot menu from a tree of nodes, the built-in
+A theme is a directory `themes/<name>/`, with a `theme.toml` (psboot's own format) or with a `theme` file (a BURG
+theme, below), in psboot's directory (`psboot/` on the boot partition) or in `/usr/share/psboot/` of a plugin or of
+psboot's image; `<name>` is one word that does not start with `@`. It is picked in the Advanced menu (at the end), by
+`psboot.theme=<name>` on the command line or in `config`, or else by its name in a file `theme` in psboot's directory
+(`/etc/psboot/theme` in the image).
+
+psboot draws its boot menu from a tree of nodes, the built-in
 [`theme.ui`](../crates/loader/psboot-ui/themes/default/theme.ui). A `theme.toml` alone changes the tree's variables;
 [`themes/light/`](../themes/light/) is one. A `theme.ui` beside it adds to the tree or replaces parts of it;
 [`themes/classic/`](../themes/classic/), psboot's first look, replaces all of it, and a copy of it is where a look of
@@ -22,7 +27,7 @@ your own starts. A tree without a `screen`, a `__menu__` in it or a `template_me
 | `icon` | the icons' size in pixels at 1080 lines, 48 to 320 | 156 | `icon_size` |
 | `title` | `true`: the menu's title over the entries | `false` | `show_title` (`yes`, `no`) |
 | `[fonts]` `regular`, `bold` | TTF or OTF files in place of psboot's Inter; `bold` is `regular` when not given | | `font` (`Theme`) |
-| `[icons]` `packs` | the icon packs in `icons/` in its directory, in order (`"a, b"`); without it all, by name | | |
+| `[icons]` `packs` | the icon packs in `icons/` in psboot's directory, in order (`"a, b"`); without it all, by name | | |
 | `[vars]` | variables of the tree, `name = "value"` | | |
 | `[theme]` `tree` | the tree file, in place of `theme.ui` | `theme.ui` | |
 | `format` | 1; with another the tree is not read | 1 | |
@@ -185,7 +190,7 @@ In it:
 | `__scroll__` | a panel beside `__menu__` (one that is a column), whose one child is as high of it as the part of the list that shows |
 
 psboot's other screens are drawn from the tree too; a `theme.ui` without these nodes gets the built-in ones with its
-own variables (`ask_*`, `prompt_*`, `key`, `key_held`, `key_focus`, `key_focus_text`, `sheet_*`):
+own variables:
 
 | Screen | Nodes (template parameters) | Places | `bind` | `when` |
 |---|---|---|---|---|
@@ -193,23 +198,26 @@ own variables (`ask_*`, `prompt_*`, `key`, `key_held`, `key_focus`, `key_focus_t
 | typed line, passphrase | `dialog_line`, or `dialog_password` for a passphrase; `template_key` (`label`, `button`), the picked key `focus`, Shift held `pressed` | `__field__`, `__caps__` (Caps Lock's mark), `__osk__` (the keys; `cell`, `space`), `__hints__` | `prompt.title`, `prompt.label`, `prompt.note`, `field.before`, `field.after` (before and after the caret) | `secret`, `caps`, `osk`, `pad` |
 | command line, text pages, entry editor | none: a sheet in `text`, `dim`, `accent` and the `sheet_*` variables, hints as `template_hint`, the prompt's keys and `__caps__` | | | |
 
-The sheet's variables: `sheet_fill`, `sheet_stroke`, `sheet_stroke_width`, `sheet_shadow`, `sheet_radius`,
-`sheet_padding`, `sheet_title_font`, `sheet_head_font`, `sheet_text_font`, `sheet_line`, `sheet_field_font`,
-`sheet_field`, `sheet_field_stroke`, `sheet_focus`, `sheet_caret`, `sheet_rule`, `sheet_track`, `sheet_mark`.
+The question's variables: `ask_card`, `ask_stroke`, `ask_choice`, `ask_choice_hover`, `ask_pick`, `ask_pick_text`. The
+typed line's: `prompt_card`, `prompt_stroke`, `prompt_shadow`, `prompt_field`, `prompt_caret`, `prompt_caps`, and its
+keys' `key`, `key_held`, `key_focus`, `key_focus_text`. The sheet's: `sheet_fill`, `sheet_stroke`,
+`sheet_stroke_width`, `sheet_shadow`, `sheet_radius`, `sheet_padding`, `sheet_title_font`, `sheet_text_font` and
+`sheet_field_font` (44 at most), `sheet_head_font` (30 at most), `sheet_line` (a row's height, at least 1.2 times the
+text's), `sheet_field`, `sheet_field_stroke`, `sheet_focus`, `sheet_caret`, `sheet_rule`, `sheet_track`, `sheet_mark`.
 
 Nothing in a theme is run: `when`, `bind` and BURG's commands map to fixed tables, and values are read only as
 sizes, colours and names. Its files are read only from below `themes/` (and `fonts/` beside it), through no link and
 up to fixed sizes. Of a passphrase a theme only ever gets its length, as dots in `field.before` and `field.after`.
 Text mode and the boot logo are psboot's own.
 
-A BURG `themes/` tree copied as it is into `themes/` in its directory works with no conversion: a theme directory
+A BURG `themes/` tree copied as it is into `themes/` in psboot's directory works with no conversion: a theme directory
 with a `theme` file and no `theme.toml` is read as BURG's own format, includes and pictures (PNG, JPEG, TGA) from anywhere
 below `themes/`, and draws the boot menu, its entries and the corner's tools as the theme's items, at 1080 lines
 and scaled up beyond, and in text mode in character cells. psboot's messages, questions, typed lines, passphrases
 (as `*`) and entry editor show in its `dialog_*` boxes and a submenu in its `template_submenu` popup; Tab moves the
 focus between its anchors to its buttons. psboot's keys, hints and on-screen keyboard stay psboot's, and the help
 page, the dialogs in text mode and whatever the theme has no part for are psboot's own screens in its background and
-text colour. Its PF2 fonts are read from `fonts/` beside `themes/` in its directory (as in BURG's own directory),
+text colour. Its PF2 fonts are read from `fonts/` beside `themes/` in psboot's directory (as in BURG's own directory),
 from `themes/fonts/` and from the theme's own directory; a font it names that is not there is psboot's Inter. Its commands and keys map to psboot's own actions by
 a fixed table; nothing in a theme is run.
 

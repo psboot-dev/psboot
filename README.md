@@ -185,16 +185,9 @@ in its partition's `loader/`; the SMBIOS command line; and its PCR signature and
 
 ## Themes
 
-A theme is a directory `themes/<name>/` in its directory (`<name>` not starting with `@`), with a `theme.toml`
-(psboot's own format) or with a `theme` file (a BURG theme). psboot draws its boot menu from a tree of nodes, the
-built-in
-[`theme.ui`](crates/loader/psboot-ui/themes/default/theme.ui). A `theme.toml` alone changes the tree's variables;
-[`themes/light/`](themes/light/) is one. A `theme.ui` beside it adds to the tree or replaces parts of it;
-[`themes/classic/`](themes/classic/), psboot's first look, replaces all of it, and a copy of it is where a look of
-your own starts. A tree without a `screen`, a `__menu__` in it or a `template_menuitem` is logged and left out: the
-`theme.toml` alone is used.
-
-The theme files, every key, node and binding, and BURG themes: [docs/themes.md](docs/themes.md).
+A theme is a directory `themes/<name>/` in its directory, in psboot's own format (`theme.toml`, such as
+[`themes/light/`](themes/light/) and [`themes/classic/`](themes/classic/)) or BURG's. Where themes go, how one is
+picked, and every key, node and binding: [docs/themes.md](docs/themes.md).
 
 ## Plugins
 
