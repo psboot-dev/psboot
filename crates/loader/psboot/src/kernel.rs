@@ -196,11 +196,12 @@ fn kept_on(dev: &Path, entries: &[(String, String)]) -> Vec<Kept> {
         log!("cannot mount {}: {e}", dev.display());
         return vec![];
     }
+    let o = crate::opts();
     let mut kept = vec![];
     for (conf, e) in bls::mounted().entries() {
         let (name, id) = (bls::loader_id(&conf, &e), bls::mounted().entry_id(&conf, &e));
         let Some(n) = entries.iter().position(|x| *x == (name.clone(), id.clone())) else { continue };
-        let (title, options) = (bls::title(&conf, &e), bls::options(&e));
+        let (title, options) = (bls::title(&conf, &e), crate::arguments(&o, &[], dev, bls::options(&e)).0);
         let mode = Mode::of(&options);
         if mode == Mode::Entry || (policy().locked && bls::mounted().uki_file(&e).is_some()) {
             continue;
