@@ -372,7 +372,7 @@ pub(crate) use items::{items, listed};
 #[cfg(test)]
 pub(crate) use submenu::looked;
 use submenu::{CAME, advanced, opened, submenu};
-pub(crate) use submenu::{HERE, behind, came, looking, submenus, take_behind};
+pub(crate) use submenu::{behind, came, looking, section, submenus, take_behind};
 
 #[cfg(test)]
 mod tests {

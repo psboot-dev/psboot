@@ -22,7 +22,7 @@ pub(crate) fn item() -> ui::Item {
         title: "Theme".into(),
         root: "How the menu looks".into(),
         value: ui::themes::current().map_or("Default".into(), |n| ui::themes::shown(&n)),
-        section: crate::menu::HERE.into(),
+        section: crate::menu::section::SETTINGS.into(),
         look,
         ..Default::default()
     }

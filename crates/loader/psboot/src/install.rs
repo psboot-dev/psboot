@@ -80,7 +80,7 @@ impl Plugin for Install {
                 Item::Update => ("update", update_note(i), short(&crate::version()).into()),
             };
             let look = ui::Look::system(icon, kind.title(), ui::accent::SYSTEM);
-            let section = crate::menu::HERE.into();
+            let section = crate::menu::section::INSTALL.into();
             ui::Item { title: kind.title().into(), root, value, section, look, ..Default::default() }
         };
         shown(i).into_iter().map(item).collect()
