@@ -27,6 +27,15 @@ pub struct Entry {
     pub options: String,
 }
 
+/// What an image has besides its menu's entries.
+#[derive(Clone, Copy)]
+enum More {
+    /// What another plugin does with it.
+    Offered,
+    Firmware,
+    Files,
+}
+
 /// Whether the file at `p`, listed as `n`, is an ISO image.
 pub fn is_iso(n: &str, p: &str) -> bool {
     n.to_lowercase().ends_with(".iso") && head(p, 0x8006).get(0x8001..0x8006) == Some(b"CD001")
@@ -109,14 +118,6 @@ fn walk(top: &Top, dir: &str, depth: u32, out: &mut Vec<String>) {
     }
 }
 
-/// What an image's menu has after its Linux entries.
-#[derive(Clone, Copy)]
-enum Extra {
-    Setup,
-    Firmware,
-    Browse,
-}
-
 /// The image `iso` on `d`, mounted on `top` (`d` itself for an empty `iso`): its menu, then the arguments of the
 /// entry picked; the error, or None for Esc. Without a menu psboot knows, its files to pick a kernel from.
 pub fn boot(d: &Disk, top: &str, iso: &str) -> Option<String> {
@@ -131,8 +132,8 @@ pub fn boot(d: &Disk, top: &str, iso: &str) -> Option<String> {
     };
     let list = entries(&mnt, &rel, &d.uuid);
     let fw = !rel.is_empty() && firmware::can(&mnt);
-    let setup = !rel.is_empty() && firmware::windows_setup(&mnt);
-    if list.is_empty() && !fw && !setup {
+    let offered = (!rel.is_empty()).then(|| host::offers(iso)).flatten();
+    if list.is_empty() && !fw && offered.is_none() {
         folder(title, d, &mnt, &mnt);
         return None;
     }
@@ -151,23 +152,26 @@ pub fn boot(d: &Disk, top: &str, iso: &str) -> Option<String> {
                 ..Default::default()
             })
             .collect();
+        let item = |title: &str, sub: &str, icon: &str| Item {
+            title: title.into(),
+            sub: sub.into(),
+            icon: icon.into(),
+            ..Default::default()
+        };
         let extras = [
-            (setup, Extra::Setup, "Install Windows", "Windows Setup", "windows"),
-            (fw, Extra::Firmware, "Start with the firmware", "Its own boot loader", "disk"),
-            (list.is_empty(), Extra::Browse, "Browse files", "", "folder"),
+            (More::Offered, offered.clone()),
+            (More::Firmware, fw.then(|| item("Start with the firmware", "Its own boot loader", "disk"))),
+            (More::Files, list.is_empty().then(|| item("Browse files", "", "folder"))),
         ];
-        let extras: Vec<_> = extras.into_iter().filter(|e| e.0).collect();
-        for &(_, _, title, sub, icon) in &extras {
-            items.push(Item { title: title.into(), sub: sub.into(), icon: icon.into(), ..Default::default() });
-        }
+        let extras: Vec<(More, Item)> = extras.into_iter().filter_map(|(m, i)| Some((m, i?))).collect();
+        items.extend(extras.iter().map(|e| e.1.clone()));
         let n = host::choose(title, items, last)?;
         last = n;
         if n >= list.len() {
-            return match extras[n - list.len()].1 {
-                Extra::Setup if host::open(iso) => None,
-                Extra::Setup => Some("installing Windows needs psboot's windows plugin".into()),
-                Extra::Firmware => Some(firmware::boot(d, iso, &mnt)),
-                Extra::Browse => {
+            return match extras[n - list.len()].0 {
+                More::Offered => (!host::open(iso)).then(|| "no plugin opens it".into()),
+                More::Firmware => Some(firmware::boot(d, iso, &mnt)),
+                More::Files => {
                     folder(title, d, &mnt, &mnt);
                     None
                 }

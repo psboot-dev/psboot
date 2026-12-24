@@ -171,6 +171,7 @@ impl Hook {
             Hook::Thread(id) => fields(&[("thread", quote(id))]),
             Hook::Get { url, to, max, headers } => fields(&[("get", get_json(url, to, *max, headers))]),
             Hook::Address(t) => fields(&[("address", quote(t))]),
+            Hook::Offers(f) => fields(&[("offers", quote(f))]),
             Hook::Open(f) => fields(&[("open", quote(f))]),
         }
     }
@@ -201,6 +202,7 @@ impl Hook {
                 Hook::Get { url, to, max, headers }
             }
             "address" => Hook::Address(text()),
+            "offers" => Hook::Offers(text()),
             "open" => Hook::Open(text()),
             _ => return None,
         })
@@ -234,6 +236,7 @@ impl Hook {
                 };
             }
             Hook::Address(t) => return p.address(&t).map_or(Answer::None, brought),
+            Hook::Offers(f) => return p.offers(&f).map_or(Answer::None, |i| Answer::Items(vec![i])),
             Hook::Open(f) => return p.open(&f).map_or(Answer::None, brought),
         }
         Answer::Done
@@ -394,6 +397,7 @@ impl ToPlugin {
             ToPlugin::Status(s) => fields(&[("status", s.json())]),
             ToPlugin::Disks(d) => fields(&[("disks", list(d, Disk::json))]),
             ToPlugin::Drives(d) => fields(&[("drives", list(d, Drive::json))]),
+            ToPlugin::Items(i) => fields(&[("items", list(i, Item::json))]),
             ToPlugin::Text(t) => fields(&[("text", quote(t))]),
             ToPlugin::Size(n) => fields(&[("size", n.to_string())]),
             ToPlugin::Unknown => fields(&[("unknown", "true".into())]),
@@ -410,6 +414,7 @@ impl ToPlugin {
             "text" => ToPlugin::Text(j.str("text")?.into()),
             "size" => ToPlugin::Size(j.num("size")? as u64),
             "unknown" => ToPlugin::Unknown,
+            "items" => ToPlugin::Items(j.list("items").iter().map(Item::from).collect()),
             "disks" => ToPlugin::Disks(j.list("disks").iter().map(Disk::from).collect()),
             "drives" => ToPlugin::Drives(j.list("drives").iter().map(Drive::from).collect()),
             "back" => ToPlugin::Back,
@@ -456,6 +461,7 @@ impl FromPlugin {
             FromPlugin::Get { url, to, max, headers } => fields(&[("get", get_json(url, to, *max, headers))]),
             FromPlugin::Log(t) => fields(&[("log", quote(t))]),
             FromPlugin::Restart => fields(&[("restart", "true".into())]),
+            FromPlugin::Offers(f) => fields(&[("offers", quote(f))]),
             FromPlugin::Open(f) => fields(&[("open", quote(f))]),
             FromPlugin::MayBoot => fields(&[("may_boot", "true".into())]),
         }
@@ -497,6 +503,7 @@ impl FromPlugin {
             }
             "log" => FromPlugin::Log(text()),
             "restart" => FromPlugin::Restart,
+            "offers" => FromPlugin::Offers(text()),
             "open" => FromPlugin::Open(text()),
             "may_boot" => FromPlugin::MayBoot,
             _ => return None,
@@ -539,6 +546,7 @@ mod tests {
             FromPlugin::Get { url: "http://r/v2/".into(), to: "/x".into(), max: 9, headers: vec!["A: b".into()] },
             FromPlugin::Log("hi".into()),
             FromPlugin::Restart,
+            FromPlugin::Offers("/run/a/b.iso".into()),
             FromPlugin::Open("/run/a/b.wim".into()),
             FromPlugin::MayBoot,
         ];
@@ -596,6 +604,7 @@ mod tests {
                     ..Default::default()
                 },
             ]),
+            ToPlugin::Items(vec![item.clone()]),
             ToPlugin::Text("/run/x".into()),
             ToPlugin::Size((1 << 53) - 1),
             ToPlugin::Unknown,
@@ -632,6 +641,7 @@ mod tests {
             Hook::Get { url: "https://a".into(), to: "/x".into(), max: 1, headers: vec!["Accept: a/b".into()] },
             Hook::Items(Place::Menu(Place::NETWORK.into())),
             Hook::Address("quay.io/fedora/fedora-bootc:43".into()),
+            Hook::Offers("/run/a/b.iso".into()),
             Hook::Open("/run/a/b.vhdx".into()),
         ];
         for h in hooks {
