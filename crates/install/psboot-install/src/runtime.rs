@@ -203,11 +203,14 @@ impl Runtime<'_> {
         watch(image, s.image.as_ref(), part, || self.method(&args))?;
         // Without its label the root is an unfinished install, which the next one overwrites.
         crate::auto::cancel_point()?;
-        step("Writing the boot files");
-        set_label(&root.join(TARGET.trim_start_matches('/')), &r.label)?;
         let tree = root.join(TREE.trim_start_matches('/'));
         let tree = fs::read_to_string(&tree).map_err(|e| format!("{}: {e}", tree.display()))?;
-        then(&root.join(tree.trim().trim_start_matches('/')))?;
+        let tree = root.join(tree.trim().trim_start_matches('/'));
+        let shared = esp.and_then(|e| if let Esp::Shared(e) = e { Some(e.as_str()) } else { None });
+        crate::backends::check_tree(self, image, &tree, shared, r)?;
+        step("Writing the boot files");
+        set_label(&root.join(TARGET.trim_start_matches('/')), &r.label)?;
+        then(&tree)?;
         unsafe { libc::sync() };
         Ok(())
     }
