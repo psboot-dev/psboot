@@ -1,5 +1,17 @@
 //! Where psboot keeps what it makes as it runs, in its initramfs' memory. Each is one feature's.
 
+/// In [`psboot_rt::SCRATCH`]: a UKI's copy, and one fetched.
+pub const UKI: &str = "uki.efi";
+#[cfg(feature = "net")]
+pub const UKI_URL: &str = "uki-url.efi";
+/// There too: the kernel and the initrd kexec loads, and the kernel's copy Secure Boot's checks passed.
+pub const KERNEL: &str = "staged-kernel";
+pub const INITRD: &str = "staged-initrd";
+pub const CHECKED: &str = "checked-kernel";
+/// The directory there for a UKI's parts once it is checked whole. Nothing else may write to it: its kernel is not
+/// checked again.
+pub const SIGNED: &str = "signed";
+
 /// The menu was shown before, by this initramfs.
 pub const AGAIN: &str = "/tmp/psboot-again";
 /// An empty initramfs.

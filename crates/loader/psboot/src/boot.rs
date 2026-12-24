@@ -156,7 +156,7 @@ fn chosen(o: &Opts, roots: &[Root], args: &[String], c: menu::Chosen) -> Result<
             let uki = bls::mounted().uki_file(e);
             let image = uki
                 .as_deref()
-                .map(|u| measure::staged_checked(u, "uki.efi").map_err(|err| format!("{}: {err}", u.display())));
+                .map(|u| measure::staged_checked(u, scratch::UKI).map_err(|err| format!("{}: {err}", u.display())));
             let image = image.transpose()?;
             let read = &bls::Entry { file: image.clone().or_else(|| e.file.clone()), ..e.clone() };
             let checks = uki.as_deref().zip(image.as_deref()).filter(|_| policy().locked);
@@ -211,7 +211,7 @@ fn uki_url(e: bls::Entry) -> Result<bls::Entry, String> {
     let Some(url) = e.uki_url.clone() else { return Ok(e) };
     #[cfg(feature = "net")]
     {
-        let to = Path::new(psboot_rt::SCRATCH).join("uki-url.efi");
+        let to = Path::new(psboot_rt::SCRATCH).join(scratch::UKI_URL);
         log!("fetching {url}");
         network::fetch(&url, &to)?;
         Ok(bls::Entry { file: Some(to), ..e })
@@ -231,7 +231,8 @@ fn signed(uki: &Path, image: &Path, profile: u32) -> Result<(PathBuf, PathBuf, O
         .map_err(|e| format!("Secure Boot refused {}: {e}", uki.display()))?;
     let mut f = io::Cursor::new(&b);
     let own = psboot_core::uki::info_at(&mut f, profile).map_err(at)?.cmdline;
-    let (kernel, initrd) = psboot_core::uki::split_at(&mut f, Path::new(psboot_rt::SCRATCH), profile).map_err(at)?;
+    let to = Path::new(psboot_rt::SCRATCH).join(scratch::SIGNED);
+    let (kernel, initrd) = psboot_core::uki::split_at(&mut f, &to, profile).map_err(at)?;
     Ok((kernel, initrd, (!own.is_empty()).then(|| own.split_whitespace().map(String::from).collect())))
 }
 
@@ -262,7 +263,7 @@ pub(crate) fn exec_boot(b: &Boot, kernel: &Path, initrd: &Path, cmdline: &str) -
     let own = kernel == b.kernel;
     let staged =
         |f: &Path, name| measure::staged(f, name).unwrap_or_else(|e| failed_boot(format!("{}: {e}", f.display())));
-    let (loaded, initrd) = (staged(kernel, "staged-kernel"), staged(initrd, "staged-initrd"));
+    let (loaded, initrd) = (staged(kernel, scratch::KERNEL), staged(initrd, scratch::INITRD));
     let loaded = checked(b, kernel, loaded);
     let measured = || b.stub.loaded(&loaded, &initrd, cmdline);
     let before = || {
@@ -318,24 +319,40 @@ fn forget_volumes(_b: &Boot) {
     }
 }
 
-/// `kernel` as kexec is to load it. Under Secure Boot a kernel that could not be locked down checks no signature,
-/// so psboot checks it as the firmware would, and kexec loads the copy checked. `given`, before it was staged, is
-/// not checked again when it is the kernel of a UKI checked whole.
+/// `kernel` as kexec is to load it: under Secure Boot the copy checked as shim checks a loader's kernel. Its
+/// signature is the kernel's to check when that is locked down; no kexec checks SBAT. `given`, before it was staged,
+/// is not checked again when it is the kernel of a UKI checked whole.
 fn checked(b: &Boot, given: &Path, kernel: PathBuf) -> PathBuf {
-    if !policy().locked || b.stub.signed.as_deref() == Some(given) || kexec::kernel_locked_down() {
+    if !policy().locked || b.stub.signed.as_deref() == Some(given) {
         return kernel;
     }
     let refused = |e: String| -> ! { failed_boot(format!("Secure Boot refused {}: {e}", kernel.display())) };
     let read = psboot_rt::open_file(&kernel, 0).and_then(|f| psboot_rt::read_all(f, psboot_rt::room()));
     let image = read.unwrap_or_else(|e| refused(e.to_string()));
-    if let Err(e) = psboot_sig::pe::verify(&image) {
+    if !kexec::kernel_locked_down()
+        && let Err(e) = psboot_sig::pe::verify(&image)
+    {
         refused(format!("{e} (the kernel is not locked down: psboot checks what it boots)"));
     }
-    let to = Path::new(psboot_rt::SCRATCH).join("checked-kernel");
+    let to = Path::new(psboot_rt::SCRATCH).join(scratch::CHECKED);
     fs::create_dir_all(psboot_rt::SCRATCH)
         .and_then(|()| fs::write(&to, &image))
+        .and_then(|()| match pe(image, &to)? {
+            Some(pe) => psboot_sig::sbat::verify(&pe),
+            None => Ok(()),
+        })
         .unwrap_or_else(|e| refused(e.to_string()));
     to
+}
+
+/// The PE file in a kernel's `image`, which is in `file` too: itself (an EFI zboot image's `.sbat` is not in what it
+/// unpacks to), or what a gzip holds, as arm64's may be. None for another kind, which has no `.sbat`.
+fn pe(image: Vec<u8>, file: &Path) -> io::Result<Option<Vec<u8>>> {
+    let image = match image.starts_with(&[0x1f, 0x8b]) {
+        true => fs::read(psboot_core::image::plain(file, file.parent().unwrap_or(Path::new("/")))?)?,
+        false => image,
+    };
+    Ok(image.starts_with(b"MZ").then_some(image))
 }
 
 /// The entry did not start, for `why`: back to the menu, or the restart loader.conf's reboot-on-error asks
@@ -405,6 +422,25 @@ mod tests {
         assert_eq!(kexec_device_timeout(Some("10")), Duration::from_secs(10));
         assert_eq!(kexec_device_timeout(Some("0")), Duration::ZERO);
         assert_eq!(kexec_device_timeout(Some("x")), Duration::from_secs(3));
+    }
+
+    #[test]
+    fn the_pe_file_in_a_kernel() {
+        let d = std::env::temp_dir().join(format!("psboot-pe-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let f = d.join("vmlinuz");
+        let found = |b: &[u8]| {
+            fs::write(&f, b).unwrap();
+            pe(b.to_vec(), &f)
+        };
+        let zboot = [&b"MZ\0\0zimg"[..], &[0; 24]].concat();
+        assert_eq!(found(&zboot).unwrap(), Some(zboot));
+        // gzip's of "MZkernel".
+        let gzip = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\x03\xf3\x8d\xca\x4e\x2d\xca\x4b\xcd\x01\x00\xa4\x85\x0f\xbc\x08\x00\x00\x00";
+        assert_eq!(found(gzip).unwrap().as_deref(), Some(&b"MZkernel"[..]));
+        assert!(found(&gzip[..12]).is_err());
+        assert_eq!(found(b"\x7fELF").unwrap(), None);
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
