@@ -1,6 +1,8 @@
-//! The Linux entries of a GRUB configuration: menuentry (in submenus too) with linux and initrd, set, probe
-//! --fs-uuid, search --fs-uuid, variables and GRUB's quoting. Of an `if`, the commands of its first branch are read
-//! and those of `elif` and `else` skipped, without testing the condition. Everything else is skipped.
+//! The Linux entries of a GRUB configuration: menuentry (in submenus too) with linux and initrd, set and
+//! `name=value`, probe --fs-uuid, search --fs-uuid, variables and GRUB's quoting. Of an `if`, the commands of its
+//! first branch are read and those of `elif` and `else` skipped, without testing the condition. Everything else is
+//! skipped: `source` and `configfile` are not followed, a menuentry on one line is no entry, and the device of a
+//! path, `(hd0,gpt3)/vmlinuz`, is dropped.
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -121,6 +123,12 @@ fn searched(w: &[String]) -> Option<String> {
     (var == "root").then(|| uuid.clone())
 }
 
+/// The variable and value of `name=value`, a command that sets it as `set` does.
+fn assigned(cmd: &str) -> Option<(&str, &str)> {
+    let name = |k: &str| !k.is_empty() && k.chars().all(|x| x.is_ascii_alphanumeric() || x == '_');
+    cmd.split_once('=').filter(|(k, _)| name(k))
+}
+
 /// The entries in order; `vars` are set beforehand (iso_path), `uuid` is what `probe --fs-uuid` finds.
 pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
     let mut vars: BTreeMap<String, String> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -199,7 +207,11 @@ pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
                     e.initrd = w[1..].iter().map(|i| path(i)).collect();
                 }
             }
-            _ => {}
+            c => {
+                if let Some((k, v)) = assigned(c) {
+                    vars.insert(k.into(), v.into());
+                }
+            }
         }
         if opens {
             depth += 1;
@@ -308,6 +320,13 @@ menuentry 'Windows' {\n\tsearch --fs-uuid --set=root cccc\n\tchainloader /EFI/Mi
         // A search for another variable, or for a file, names no file system of the entry.
         let other = "menuentry a {\n search --fs-uuid --set=dev dddd\n search --file --set=root /x\n linux /k\n}\n";
         assert_eq!(entries(other, &[], "")[0].device, None);
+    }
+
+    #[test]
+    fn assignment() {
+        let cfg = "initrd_img=\"/boot/initrd.img\"\nmenuentry a {\n opts='ro quiet'\n linux /k $opts x=1\n initrd $initrd_img\n}\n";
+        let e = &entries(cfg, &[], "")[0];
+        assert_eq!((e.options.as_str(), &e.initrd[..]), ("\"ro quiet\" x=1", &["/boot/initrd.img".to_string()][..]));
     }
 
     #[test]
