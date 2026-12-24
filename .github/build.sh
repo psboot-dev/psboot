@@ -18,7 +18,7 @@ tools)
     sh .github/key.sh "$arch" >> "${GITHUB_OUTPUT:-/dev/stdout}"
     ;;
 psboot)
-    HOSTAP=work/hostap DROPBEAR_DIR=work/dropbear UBOOT_SHIM=work/uboot-shim KEPT=work/u-boot \
+    PSBOOT_HOSTAP=work/hostap DROPBEAR_DIR=work/dropbear UBOOT_SHIM=work/uboot-shim KEPT=work/u-boot \
         sh build/psboot.sh "$arch" work/psboot-kernel work/psboot
     ;;
 platform)

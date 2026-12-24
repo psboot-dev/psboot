@@ -91,11 +91,10 @@ pub fn fail(msg: impl std::fmt::Display) -> ! {
     exit(1)
 }
 
-/// This psboot's version, as its UKI's .psbver says it: the crate's, with BUILD where it was built with BUILD=
+/// This psboot's version, as its UKI's .psbver says it: the crate's, with the build PSBOOT_BUILD_ID= names
 /// (build/psboot.sh).
 pub(crate) fn version() -> String {
-    let build = option_env!("PSBOOT_BUILD_ID").or(option_env!("BUILD"));
-    psboot_core::version::version(env!("CARGO_PKG_VERSION"), build.unwrap_or_default())
+    psboot_core::version::version(env!("CARGO_PKG_VERSION"), option_env!("PSBOOT_BUILD_ID").unwrap_or_default())
 }
 
 /// The screen psboot keeps from its start: the kernel's lines and its own off the console unless psboot.quiet=0,

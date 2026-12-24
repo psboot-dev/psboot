@@ -3,11 +3,12 @@
 # them: the psboot-blk feature it adds partitions with, write, would otherwise reach psboot, which writes no
 # partition table. Its TLS has C in it: musl-gcc (Debian's and Ubuntu's musl-tools) compiles it.
 # Usage: build/install.sh x86_64|aarch64 -> target/<arch>-unknown-linux-musl/release/psboot-install
-#   FEATURES=<feature>,...  psboot's, as build/rust.sh takes them: checked with them
-#   PSBOOT_FEATURES=        as FEATURES=, which it wins over
+#   PSBOOT_FEATURES=<feature>,...  psboot's, as build/rust.sh takes them: checked with them
 #   PSBOOT_SOURCES=<dir>    build/sources.sh's downloads, no network (a Rust without musl's std: build/musl.sh)
 set -eu
-FEATURES=${PSBOOT_FEATURES:-${FEATURES:-}}
+# shellcheck source-path=SCRIPTDIR source=names.sh
+. "$(dirname "$0")/names.sh"
+long FEATURES
 m=$1-unknown-linux-musl
 if command -v rustup > /dev/null; then
     rustup component add rust-src
@@ -17,7 +18,7 @@ export RUSTC_BOOTSTRAP=1
 # shellcheck source-path=SCRIPTDIR source=musl.sh
 . "$(dirname "$0")/musl.sh"
 tree=$(cargo tree --locked -p psboot -p psboot-live -p psbootctl -p psboot-build -e features -i psboot-blk \
-    ${FEATURES:+--features "$(echo "$FEATURES" | sed 's/[^,]*/psboot\/&/g')"})
+    ${PSBOOT_FEATURES:+--features "$(echo "$PSBOOT_FEATURES" | sed 's/[^,]*/psboot\/&/g')"})
 case "$tree" in
 *'psboot-blk feature "write"'*) echo "psboot-blk's write feature reaches psboot" >&2 && exit 1 ;;
 esac

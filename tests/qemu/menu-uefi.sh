@@ -88,8 +88,10 @@ if [ "$ARCH" != aarch64 ] && group menu; then
     echo tool > "$W/tool"
     (
         # Not the programs of the other sets, which would be plugins.
-        unset PSBOOT_FILES PSBOOT_HTTPS PSBOOT_BOOTC PSBOOT_LIVE PSBOOT_WINDOWS PSBOOT_WINPE UBOOT_SHIM WPA_SUPPLICANT KVER
-        SETS="$W/sets" WITH=own PLUGINS=keymap INITRD_ONLY=1 NAME=only BUSYBOX="$BUSYBOX" PSBOOT_TEST_TOOL="$W/tool" \
+        unset PSBOOT_FILES PSBOOT_HTTPS PSBOOT_BOOTC PSBOOT_LIVE PSBOOT_WINDOWS PSBOOT_WINPE UBOOT_SHIM WPA_SUPPLICANT \
+            KVER PSBOOT_KVER
+        PSBOOT_SETS_DIR="$W/sets" PSBOOT_WITH=own PSBOOT_PLUGINS=keymap PSBOOT_INITRD_ONLY=1 PSBOOT_NAME=only \
+            PSBOOT_ARCH="$ARCH" PSBOOT_BUSYBOX="$BUSYBOX" PSBOOT_TEST_TOOL="$W/tool" \
             b "$PSBOOT" "$W/no-modules" "$W/only" > /dev/null
     )
     # shellcheck disable=SC2012 # the directory's names, compared as one line
