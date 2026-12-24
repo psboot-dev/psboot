@@ -15,6 +15,7 @@ use psboot_squashfs::blob::{Blob, Io, Tar};
 use psboot_squashfs::{layer, squashfs};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -241,6 +242,11 @@ pub fn make_split(dir: &Path, reference: &str, digest: &str, free: Option<u64>, 
         fs::remove_dir_all(&done).map_err(io(&done))?;
     }
     fs::rename(&part, &done).map_err(io(&part))?;
+    // The names too: a drive pulled now has live, not live.part.
+    let d = File::open(dir).map_err(io(dir))?;
+    if unsafe { libc::syncfs(d.as_raw_fd()) } != 0 {
+        return Err(format!("syncing {}: {}", dir.display(), std::io::Error::last_os_error()));
+    }
     log(&format!("live files for {reference}: {}", done.display()));
     Ok(())
 }
