@@ -168,6 +168,7 @@ SETS=<dir>              more sets, or ones in place of the built-in ones
 STUB=<psboot-stub.efi>  the UKI's stub in place of systemd-stub
 PSBOOTCTL=<psbootctl>   in the UKI (made on STUB without ukify, a shell then runs it)
 BUILD=<build>           the UKI's version, <release>+<build>, by which psbootctl update orders them
+PSBOOT_MACHINE=<word>   the kind of machine the UKI is for (ps5): psbootctl update puts no other over it
 SIGN_KEY=<key.pem>      with SIGN_CERT=<cert.pem>: the UKI signed (by ukify) and the plugins
 UKIFY_ARGS=<args>       more ukify arguments (the UKI is then made by ukify)
 PSBOOT_<NAME>=          as <NAME>= (each above but SETS and PSBOOTCTL), which it wins over; BUILD's is
@@ -634,6 +635,15 @@ fn version(build: &str) -> Option<String> {
     Some(build).filter(|b| !b.is_empty()).map(|b| psboot_core::version::version(env!("CARGO_PKG_VERSION"), b))
 }
 
+/// PSBOOT_MACHINE=, the UKI's [`psboot_core::version::MACHINE`].
+fn machine(word: &str) -> Result<Option<&str>> {
+    match word {
+        "" => Ok(None),
+        w if w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') => Ok(Some(w)),
+        w => Err(format!("PSBOOT_MACHINE={w}: not one word of a-z, 0-9 and -")),
+    }
+}
+
 /// SIGN_KEY= and SIGN_CERT=, which sign the UKI and the plugins: both or neither.
 fn signing(key: &str, cert: &str) -> Result<Option<(String, String)>> {
     match (key, cert) {
@@ -673,16 +683,17 @@ fn uki(
     let cmdline = cmdline.as_str();
     let osrel = format!("ID=psboot\nNAME=psboot\nPRETTY_NAME=\"psboot ({kver})\"\n");
     let (stub, ukify_args) = (env("STUB"), env("UKIFY_ARGS"));
-    let version = version(&env("BUILD"));
+    let (version, machine_word) = (version(&env("BUILD")), env("PSBOOT_MACHINE"));
+    let own =
+        [(psboot_core::version::VERSION, version.as_deref()), (psboot_core::version::MACHINE, machine(&machine_word)?)];
+    let own: Vec<(&str, &str)> = own.into_iter().filter_map(|(n, v)| Some((n, v?))).collect();
     let ctl = psbootctl()?;
     let sbat = sbat();
     if !stub.is_empty() && keys.is_none() && ukify_args.is_empty() {
         let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
         let (linux, initrd) = (read(pe)?, read(initrd)?);
         let mut parts = vec![(".osrel", osrel.as_bytes())];
-        if let Some(v) = &version {
-            parts.push((psboot_core::version::VERSION, v.as_bytes()));
-        }
+        parts.extend(own.iter().map(|(n, v)| (*n, v.as_bytes())));
         if !cmdline.is_empty() {
             parts.push((".cmdline", cmdline.as_bytes()));
         }
@@ -702,9 +713,7 @@ fn uki(
     if !cmdline.is_empty() {
         u.args(["--cmdline", cmdline]);
     }
-    if let Some(v) = &version {
-        u.arg(format!("--section={}:{v}", psboot_core::version::VERSION));
-    }
+    u.args(own.iter().map(|(n, v)| format!("--section={n}:{v}")));
     // ukify merges these rows with the stub's and the kernel's.
     u.arg(format!("--sbat={sbat}"));
     let dir = scratch()?;
@@ -1077,6 +1086,12 @@ mod tests {
         let v = version("20261209000000gabc1234").unwrap();
         assert_eq!(v, format!("{}+20261209000000gabc1234", env!("CARGO_PKG_VERSION")));
         assert!(psboot_core::version::newer(&v, env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn machine_is_one_word() {
+        assert_eq!((machine(""), machine("ps5")), (Ok(None), Ok(Some("ps5"))));
+        assert!(machine("ps5 pro").is_err() && machine("@/etc/passwd").is_err());
     }
 
     #[test]

@@ -321,6 +321,10 @@ What the other repositories run of psboot's checkout, and the inputs they set. E
 | `psboot-build <psboot> <tree> <out>` | `SETS`, `INITRD_ONLY`, `WITH`, `PLUGINS`, `NAME`, `BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd` | psboot-ps5 stage1/mkinitramfs.sh |
 | `psboot-build bundle <modules> <out>` | `NATIVE`, `CMDLINE`, `FIRMWARE`, `RUN`, `UPDATER`, `ESP` | The kernel bundle in `<out>` | psboot-ps5 kernel/bundle.sh, psboot-asahi bundle.sh |
 
+`PSBOOT_MACHINE=<word>` (for psboot-build and what runs it; `.psbmach:<word>` for `psboot-build uki`) names the machine
+a platform's psboot.efi is for, such as `ps5`: `psbootctl update` replaces it only with one of the same word. One without
+a word takes any newer one.
+
 psboot-asahi's build.sh also reads the line `const CMDLINE: &str = "...";` of
 `crates/tools/psboot-build/src/main.rs`, and keys its kernel cache on `kernel/aarch64.config` and `build/kernel.sh`.
 

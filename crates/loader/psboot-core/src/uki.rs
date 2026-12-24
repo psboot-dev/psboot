@@ -363,13 +363,20 @@ pub(crate) mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
-    /// As systemd-stub: UTF-8 without what UCS-2 cannot hold, and neither an empty section nor .efifw in PCR 11.
+    /// As systemd-stub: UTF-8 without what UCS-2 cannot hold, and in PCR 11 neither an empty section, .efifw nor one of
+    /// psboot's own.
     #[test]
     fn decoded_and_measured() {
         let dir = std::env::temp_dir().join(format!("psboot-uki-decoded-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let line = b" a=\xc3\xa9\xed\x95\x9c b=\xff\xf0\x9f\x98\xba! \0past";
-        let parts: [(&str, &[u8]); 4] = [(".linux", b"K"), (".cmdline", line), (".ucode", b""), (".efifw", b"F")];
+        let parts: [(&str, &[u8]); 5] = [
+            (".linux", b"K"),
+            (".cmdline", line),
+            (".ucode", b""),
+            (".efifw", b"F"),
+            (crate::version::MACHINE, b"ps5"),
+        ];
         let p = fake(&dir, &parts);
         let mut f = File::open(&p).unwrap();
         assert_eq!(info_at(&mut f, 0).unwrap().cmdline, "a=\u{e9}\u{d55c} b=!");
