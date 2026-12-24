@@ -10,7 +10,7 @@ use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// bundle/: paths, st_modes and bytes (a link's target).
 const BUNDLE: &[(&str, u32, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
@@ -74,10 +74,36 @@ fn at(p: &Path) -> impl Fn(io::Error) -> String + '_ {
     move |e| format!("{}: {e}", p.display())
 }
 
-/// `from` as `to` in `tree`, and what is below it but its entries named in `skip`: directories, files and links;
-/// with `deref`, what a link names in its place.
-fn add(from: &Path, to: &str, deref: bool, skip: &[&str], tree: &mut Tree) -> Result {
-    let m = if deref { fs::metadata(from) } else { fs::symlink_metadata(from) }.map_err(at(from))?;
+/// Whether the link `from` names a file by a path that stays in `top`, where `from` is.
+fn stays_in(from: &Path, top: &Path) -> bool {
+    let (Ok(target), Ok(rel)) = (fs::read_link(from), from.strip_prefix(top)) else { return false };
+    let mut p = rel.parent().unwrap_or(rel).to_path_buf();
+    for c in target.components() {
+        match c {
+            Component::Normal(n) => p.push(n),
+            Component::CurDir => {}
+            Component::ParentDir if p.pop() => {}
+            _ => return false,
+        }
+    }
+    let file = |p: &Path| fs::canonicalize(p).ok().filter(|p| p.is_file());
+    file(from).is_some_and(|f| file(&top.join(p)) == Some(f))
+}
+
+/// `from` as `to` in `tree`, and what is below it but its entries named in `skip`: directories, files and links.
+/// With `top`, the directory all of it is in: a link to a file there stays one, any other is what it names, and is
+/// left out when that is nothing.
+fn add(from: &Path, to: &str, top: Option<&Path>, skip: &[&str], tree: &mut Tree) -> Result {
+    let mut m = fs::symlink_metadata(from).map_err(at(from))?;
+    if let Some(top) = top.filter(|t| m.file_type().is_symlink() && !stays_in(from, t)) {
+        m = match fs::metadata(from) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && from != top => {
+                eprintln!("{}: a link to nothing, left out", from.display());
+                return Ok(());
+            }
+            m => m.map_err(at(from))?,
+        };
+    }
     let perm = m.permissions().mode() & 0o7777;
     if m.file_type().is_symlink() {
         let target = fs::read_link(from).map_err(at(from))?;
@@ -89,7 +115,7 @@ fn add(from: &Path, to: &str, deref: bool, skip: &[&str], tree: &mut Tree) -> Re
         for e in fs::read_dir(from).map_err(at(from))? {
             let name = e.map_err(at(from))?.file_name().to_string_lossy().into_owned();
             if !skip.contains(&name.as_str()) {
-                add(&from.join(&name), &format!("{to}/{name}"), deref, &[], tree)?;
+                add(&from.join(&name), &format!("{to}/{name}"), top, &[], tree)?;
             }
         }
     } else {
@@ -161,7 +187,7 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
     }
     // The modules only: the kernel is the bundle's vmlinuz, and the image's initramfs is its own.
     let mods = format!("usr/lib/modules/{kver}");
-    add(kdir, &mods, false, &["vmlinuz", "initramfs.img", "System.map", "build", "source"], &mut tree)?;
+    add(kdir, &mods, None, &["vmlinuz", "initramfs.img", "System.map", "build", "source"], &mut tree)?;
     if tree.get(&format!("{mods}/modules.dep")).is_none_or(|f| f.1.is_empty()) {
         // depmod -b reads <base>/lib/modules.
         let w = scratch()?;
@@ -171,7 +197,7 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
         for e in fs::read_dir(&at_w).map_err(at(&at_w))? {
             let name = e.map_err(at(&at_w))?.file_name().to_string_lossy().into_owned();
             if name.starts_with("modules.") {
-                add(&at_w.join(&name), &format!("{mods}/{name}"), false, &[], &mut tree)?;
+                add(&at_w.join(&name), &format!("{mods}/{name}"), None, &[], &mut tree)?;
             }
         }
     }
@@ -179,7 +205,7 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
         return Err(format!("no modules.dep for {kver}"));
     }
     if let Some(f) = &i.firmware {
-        add(f, &format!("{LIB}/firmware"), true, &[], &mut tree)?;
+        add(f, &format!("{LIB}/firmware"), Some(f), &[], &mut tree)?;
     }
 
     for (p, mode, b) in BUNDLE {
@@ -196,7 +222,7 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
         add_psbootctl(p, i.efi.is_some(), &mut tree)?;
     }
     if let Some(r) = &i.run {
-        add(r, &format!("{LIB}/run"), false, &[], &mut tree)?;
+        add(r, &format!("{LIB}/run"), None, &[], &mut tree)?;
     }
     if let Some(u) = &i.updater {
         let b = fs::read(u).map_err(at(u))?;
@@ -278,8 +304,9 @@ mod tests {
     use super::*;
     use std::process::Command;
 
-    /// The archive has the modules but the kernel and what is not a module, the firmware with its links followed,
-    /// psboot's files with RUN's over them and the updater; the other files say what NATIVE=, CMDLINE= and ESP= say.
+    /// The archive has the modules but the kernel and what is not a module, the firmware with its links out of it
+    /// followed, psboot's files with RUN's over them and the updater; the other files say what NATIVE=, CMDLINE= and
+    /// ESP= say.
     #[test]
     fn a_bundle() {
         let Ok(dir) = scratch() else { return };
@@ -294,6 +321,12 @@ mod tests {
         fs::create_dir_all(fw.join("amdgpu")).unwrap();
         fs::write(dir.join("blob"), "firmware").unwrap();
         symlink(dir.join("blob"), fw.join("amdgpu/x.bin")).unwrap();
+        fs::create_dir_all(fw.join("b")).unwrap();
+        fs::write(fw.join("b/y.bin"), "y").unwrap();
+        for (target, link) in [("../b/y.bin", "in"), ("../../fw/b/y.bin", "out"), ("../b", "dir"), ("../none", "none")]
+        {
+            symlink(target, fw.join("amdgpu").join(link)).unwrap();
+        }
         fs::create_dir_all(run.join("systemd/system")).unwrap();
         fs::write(run.join("systemd/system/psboot-kernel.service"), "[Unit]\n").unwrap();
         fs::write(dir.join("cmdline"), "# PS5\nconsole=ttyS0\n").unwrap();
@@ -351,6 +384,11 @@ mod tests {
             assert!(get(&format!("usr/lib/modules/7.0.1/{gone}")).is_none(), "{gone}");
         }
         assert_eq!(get("usr/lib/psboot-kernel/firmware/amdgpu/x.bin").unwrap(), (cpio::FILE | 0o644, &b"firmware"[..]));
+        let fw = |n: &str| get(&format!("usr/lib/psboot-kernel/firmware/amdgpu/{n}"));
+        assert_eq!(fw("in").unwrap(), (cpio::LINK | 0o777, &b"../b/y.bin"[..]));
+        assert_eq!(fw("out").unwrap(), (cpio::FILE | 0o644, &b"y"[..]));
+        assert_eq!(fw("dir/y.bin").unwrap(), (cpio::FILE | 0o644, &b"y"[..]));
+        assert!(fw("none").is_none());
         let unit = get("usr/lib/psboot-kernel/run/systemd/system/psboot-kernel.service").unwrap();
         assert_eq!(unit.1, b"[Unit]\n");
         assert!(get("usr/lib/psboot-kernel/run/systemd/system/psboot-kernel-update.timer").is_some());
