@@ -133,6 +133,17 @@ pub fn platform(step: &[&str]) -> Res {
     }
 }
 
+/// The environment that the platform's drives need the method's tools to have: `METHOD_PLATFORM env`'s lines.
+pub fn platform_env() -> Res<Vec<(String, String)>> {
+    parse_env(&output(&platform_program()?, &["env"])?)
+}
+
+fn parse_env(lines: &str) -> Res<Vec<(String, String)>> {
+    let key = |k: &str| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let pair = |l: &str| l.split_once('=').filter(|(k, _)| key(k)).map(|(k, v)| (k.into(), v.into()));
+    lines.lines().map(|l| pair(l).ok_or_else(|| format!("METHOD_PLATFORM env: {l:?} is not KEY=value"))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +153,16 @@ mod tests {
         assert_eq!(named(Some("/run/psboot-install/platform".into())).as_deref(), Ok("/run/psboot-install/platform"));
         for none in [None, Some(String::new())] {
             assert!(named(none).unwrap_err().starts_with("METHOD_PLATFORM is not set"));
+        }
+    }
+
+    #[test]
+    fn platform_envs() {
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(parse_env(""), Ok(vec![]));
+        assert_eq!(parse_env("A_1=1\nB=x y=z\nC=\n"), Ok(vec![pair("A_1", "1"), pair("B", "x y=z"), pair("C", "")]));
+        for bad in ["A", "=1", "A B=1", "A=1\n\n"] {
+            assert!(parse_env(bad).unwrap_err().ends_with("is not KEY=value"), "{bad}");
         }
     }
 

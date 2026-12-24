@@ -13,19 +13,24 @@ use convert::Drive;
 use std::process::exit;
 use sys::Res;
 
-/// The method contract this method speaks, which the installer names in METHOD_CONTRACT.
-const CONTRACT: &str = "3";
+/// The method contracts this method speaks, the newest first. The installer names the run's in METHOD_CONTRACT.
+/// .github/workflows/runtime.yml tags the runtime with each.
+const CONTRACTS: [&str; 2] = ["4", "3"];
+
+/// What 0.1's installers, which know no `METHOD_PLATFORM env`, need on the PS5: bootctl checks the ESP's partition type
+/// with libblkid, which cannot read the M.2 SSD's partition table.
+const ENV_3: (&str, &str) = ("SYSTEMD_RELAX_ESP_CHECKS", "1");
 
 const USAGE: &str = "\
-The bootc install method, which an installer runs in its runtime (method contract 3).
+The bootc install method, which an installer runs in its runtime (method contracts 4 and 3).
 
-Usage (on the PS5: sudo ps5-install method convert --target m2|usb ..., which names the drive's devices):
-  convert DRIVE [--filesystem FS] [--backend BACKEND] [--source oci:DIR] [IMAGE]
-                        convert a root in place (the M.2 SSD's from the USB drive's Linux, or the other way):
-                        ext4 to btrfs; btrfs back to the ext4 in ext2_saved, losing what was written since;
-                        or to another backend, installing IMAGE (default: the one the root follows) beside
-                        the old install, with its /var and /etc changes, and the kernel arguments added to
-                        an ostree install
+Usage (an installer's `method` command runs it, and its --target, where it has one, stands for DRIVE; on the PS5:
+sudo ps5-install method convert --target m2|usb ...):
+  convert DRIVE [--filesystem FS] [--backend BACKEND] [--image IMAGE] [--source oci:DIR]
+                        convert a root in place, from another drive's Linux: ext4 to btrfs; btrfs back to
+                        the ext4 in ext2_saved, losing what was written since; or to another backend,
+                        installing IMAGE (default: the one the root follows) beside the old install, with its
+                        /var and /etc changes, and the kernel arguments added to an ostree install
   convert DRIVE --rollback   go back to the old install (the file system stays)
   convert DRIVE --finish     delete the old install and ext4's copy
   -y, --yes             do not ask
@@ -34,7 +39,7 @@ Usage (on the PS5: sudo ps5-install method convert --target m2|usb ..., which na
 Run by the installer:
   install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP] --filesystem FS
           --backend BACKEND --label LABEL [-- BOOTC ARGS]
-  contract              the method contract it speaks
+  contract              the method contract it speaks: METHOD_CONTRACT's when it does, else its newest
 
 --esp ESP is formatted for the root's boot files. --shared-esp ESP (composefs only) keeps the platform's loader,
 which stays: it is not formatted, bootctl installs nothing there, every file on it before is there after, the
@@ -63,7 +68,7 @@ struct Args {
 
 const SWITCHES: [&str; 6] = ["-y", "--yes", "--rollback", "--finish", "--format-esp", "-h"];
 const INSTALL_OPTS: [&str; 8] = ["image", "source", "part", "esp", "shared-esp", "filesystem", "backend", "label"];
-const CONVERT_OPTS: [&str; 7] = ["root", "esp", "label", "shrink-for-esp", "filesystem", "backend", "source"];
+const CONVERT_OPTS: [&str; 8] = ["root", "esp", "label", "shrink-for-esp", "filesystem", "backend", "image", "source"];
 
 impl Args {
     fn parse(argv: impl IntoIterator<Item = String>) -> Res<Args> {
@@ -110,9 +115,6 @@ impl Args {
 }
 
 fn main() {
-    for (k, v) in ps5::ENV {
-        unsafe { std::env::set_var(k, v) };
-    }
     let a = Args::parse(std::env::args().skip(1)).unwrap_or_else(|e| usage_error(&e));
     if a.has("-h") || a.has("--help") {
         println!("{USAGE}");
@@ -126,15 +128,15 @@ fn main() {
     };
     let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["contract"] => {
-            println!("{CONTRACT}");
+            println!("{}", contract().unwrap_or(CONTRACTS[0]));
             exit(0)
         }
         // The contract is checked first because an installer of another contract passes other options.
-        ["install"] => contract().and_then(|_| {
+        ["install"] => begin().and_then(|_| {
             only(&INSTALL_OPTS);
             install(&a)
         }),
-        ["convert", ref image @ ..] if image.len() < 2 => contract().and_then(|_| {
+        ["convert", ref image @ ..] if image.len() < 2 => begin().and_then(|_| {
             only(&CONVERT_OPTS);
             convert(&a, image.first().copied(), yes)
         }),
@@ -147,15 +149,28 @@ fn main() {
     }
 }
 
-/// Checks that the installer speaks this method's contract.
-fn contract() -> Res {
-    match std::env::var("METHOD_CONTRACT") {
-        Ok(c) if c == CONTRACT => Ok(()),
-        c => Err(format!(
-            "the installer speaks method contract {}, this method {CONTRACT}: the runtime and the installer do not match",
-            c.ok().filter(|c| !c.is_empty()).as_deref().unwrap_or("none")
-        )),
+/// The one of [`CONTRACTS`] that the installer names.
+fn contract() -> Res<&'static str> {
+    let theirs = std::env::var("METHOD_CONTRACT").unwrap_or_default();
+    CONTRACTS.into_iter().find(|c| *c == theirs).ok_or_else(|| {
+        format!(
+            "the installer speaks method contract {}, this method {}: the runtime and the installer do not match",
+            if theirs.is_empty() { "none" } else { &theirs },
+            CONTRACTS.join(" and ")
+        )
+    })
+}
+
+/// Checks the contract and sets the environment that the platform's drives need.
+fn begin() -> Res {
+    let env = match contract()? {
+        "3" => vec![(ENV_3.0.into(), ENV_3.1.into())],
+        _ => sys::platform_env()?,
+    };
+    for (k, v) in env {
+        unsafe { std::env::set_var(k, v) };
     }
+    Ok(())
 }
 
 fn convert(a: &Args, image: Option<&str>, yes: bool) -> Res {
@@ -176,6 +191,11 @@ fn convert(a: &Args, image: Option<&str>, yes: bool) -> Res {
     if a.has("--finish") {
         return convert::finish(&d, yes);
     }
+    // Contract 3 has IMAGE as the last word.
+    let image = match (a.opt("image"), image) {
+        (Some(_), Some(word)) => usage_error(&format!("--image and {word}: one image or the other")),
+        (named, word) => named.or(word),
+    };
     let fs = a.opt("filesystem").map(Filesystem::named).transpose()?;
     let backend = a.opt("backend").map(str::parse).transpose()?;
     let source = source(a)?.map(String::from);
@@ -238,11 +258,13 @@ mod tests {
         let install = ["install", "--image=i", "--part", "p", "--esp", "e", "--filesystem", "f", "--backend", "b"];
         let a = p(&[&install[..], &["--source", "oci:/s", "--label", "l", "--", "--karg", "a"]].concat()).unwrap();
         assert_eq!(a.unknown(&INSTALL_OPTS), None);
-        assert_eq!(a.unknown(&CONVERT_OPTS), Some("image"));
+        assert_eq!(a.unknown(&CONVERT_OPTS), Some("part"));
         assert_eq!((a.opt("image"), a.opt("source")), (Some("i"), Some("oci:/s")));
         let a = p(&["convert", "--root", "r", "--source=oci:/s", "img"]).unwrap();
         assert_eq!((a.unknown(&CONVERT_OPTS), a.opt("source")), (None, Some("oci:/s")));
         assert_eq!(a.words, ["convert", "img"]);
+        let a = p(&["convert", "--root", "r", "--image", "img"]).unwrap();
+        assert_eq!((a.unknown(&CONVERT_OPTS), a.opt("image"), a.words.len()), (None, Some("img"), 1));
         let a = p(&["install", "--shared-esp=/dev/nvme0n1p4", "--part", "p"]).unwrap();
         assert_eq!((a.opt("shared-esp"), a.opt("esp"), a.unknown(&INSTALL_OPTS)), (Some("/dev/nvme0n1p4"), None, None));
         assert_eq!(a.unknown(&CONVERT_OPTS), Some("shared-esp"));
