@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(composefs_id("root=UUID=1 rw composefs=ab quiet").as_deref(), Some("ab"));
         assert_eq!(composefs_id("composefs.digest=v1-sha512-12:fed").as_deref(), Some("fed"));
         assert_eq!(composefs_id("root=UUID=1 ostree=/ostree/boot.1/default/a/0"), None);
-        let d = std::env::temp_dir().join(format!("ps5-convert-entries-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-method-entries-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         fs::write(d.join("a.conf"), "title A\nsort-key bootc-fedora-0\noptions root=UUID=1 rw composefs=ab\n").unwrap();
         fs::write(d.join("other.conf"), "title Other\noptions root=UUID=2\n").unwrap();
@@ -259,7 +259,7 @@ mod tests {
             assert_eq!(toml_strings(bad, "kargs"), Err("kargs is not an array of plain strings".into()), "{bad}");
         }
 
-        let d = std::env::temp_dir().join(format!("ps5-convert-kargs-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-method-kargs-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         assert!(image_args(&d).is_err());
         fs::create_dir_all(d.join("usr/lib/bootc/kargs.d")).unwrap();

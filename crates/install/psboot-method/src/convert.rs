@@ -2,8 +2,8 @@
 //! (btrfs-convert), ostree to composefs or back, or both. For the other backend it installs the image beside the old
 //! install and brings along the old install's /var, its changes to /etc and the kernel arguments that were added to
 //! an ostree install. When composefs needs an ESP and there is none, the platform makes one after the root. The old
-//! install stays in /ps5-ostree or /ps5-composefs, and ext4's copy in ext2_saved, until `--finish`. The method runs
-//! in the runtime, which has the tools.
+//! install stays in a directory at the top of the root ([`moving::Aside`]), and ext4's copy in ext2_saved, until
+//! `--finish`. The method runs in the runtime, which has the tools.
 mod cleanup;
 mod etc;
 mod moving;
@@ -16,7 +16,8 @@ use crate::bootc::{self, Backend, EFI_MOUNT, EXT4, Filesystem, Install, TARGET};
 use crate::sys::{Res, ask, live, log, ok, platform_program, probe, run, unused, with_mounted, with_mounted_as};
 use etc::{ETC_CARRIED, carry_etc_once};
 use moving::{
-    KEEP, deployment, move_old, mutable, new_entries, old_dir, pending_move, remove, resume_move, unlock_ostree, var_of,
+    Aside, deployment, keep, move_old, mutable, new_entries, remove, resume_move, resume_says, unlock_ostree, var_of,
+    waiting,
 };
 use old::{Entry, esp_entries, old_install};
 use plan::{FsStep, Now, plan};
@@ -59,13 +60,13 @@ pub struct Want {
     pub source: Option<String>,
 }
 
-/// The root's backend, and the old install's when a conversion is half way (it waits in [`old_dir`]).
-fn backend_of(root: &str) -> Res<(Backend, Option<Backend>)> {
+/// The root's backend (the old install's when a conversion is half way), and where the old install waits then.
+fn backend_of(root: &str) -> Res<(Backend, Option<Aside>)> {
     let mut r = Err(format!("{root} holds neither an ostree nor a composefs install"));
     with_mounted_as(root, &["-o", "ro"], |m| {
-        let half = Backend::ALL.into_iter().find(|&b| m.join(old_dir(b)).is_dir());
+        let half = waiting(m)?.map(|w| w.0);
         r = match (half, m.join("ostree/deploy").is_dir(), m.join("state/deploy").is_dir()) {
-            (Some(b), _, _) => Ok((b, Some(b))),
+            (Some(a), _, _) => Ok((a.backend, Some(a))),
             (_, true, _) => Ok((Backend::Ostree, None)),
             (_, _, true) => Ok((Backend::Composefs, None)),
             _ => return Ok(()),
@@ -83,15 +84,17 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     let fs_now = Filesystem::named(&kind)?;
     let mut pending = None;
     with_mounted_as(root, &["-o", "ro"], |m| {
-        pending = pending_move(m).map(|p| p.1);
+        pending = waiting(m)?.filter(|w| w.1).map(|w| w.0);
         Ok(())
     })?;
-    if let Some(p) = pending {
+    if let Some(aside) = pending {
         // What else convert does is read from the old install once all of it is in its place.
-        ask(yes, &format!("This {p}; then it says what else it does and asks again."), "CONVERT")?;
-        with_mounted(root, resume_move)?;
+        let what = format!("This {}; then it says what else it does and asks again.", resume_says(aside));
+        ask(yes, &what, "CONVERT")?;
+        with_mounted(root, |m| resume_move(m, aside))?;
     }
     let (backend_now, half) = backend_of(root)?;
+    let aside = half.unwrap_or(Aside::new(backend_now));
     let mut saved = false;
     with_mounted_as(root, &["-o", "ro"], |m| {
         saved = m.join(SAVED).is_dir();
@@ -118,7 +121,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         Some(_) => {
             let mut old = None;
             with_mounted_as(root, &["-o", "ro"], |m| {
-                let at = if half.is_some() { m.join(old_dir(backend_now)) } else { m.to_path_buf() };
+                let at = if half.is_some() { m.join(aside.dir) } else { m.to_path_buf() };
                 old = Some(old_install(&at, backend_now, &entries)?);
                 Ok(())
             })?;
@@ -154,7 +157,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         None => {}
     }
     if let (Some(i), Some(b)) = (&image, p.backend) {
-        let old = old_dir(backend_now);
+        let old = aside.dir;
         let from = w.source.as_ref().map_or(String::new(), |s| format!(" from {s}"));
         what.push(format!(
             "installs {i}{from} on {} beside the old install, which stays in /{old} until --finish",
@@ -206,8 +209,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     }
     let source = w.source.as_deref();
     let args: Vec<String> = added.into_iter().flat_map(|a| ["--karg".into(), a]).collect();
-    let b =
-        Beside { image: &image, source, root, esp: &d.esp, fs, from: backend_now, to, entries: &entries, args: &args };
+    let b = Beside { image: &image, source, root, esp: &d.esp, fs, aside, to, entries: &entries, args: &args };
     beside(&b, d.format_esp)?;
     // The new install's tree tells the installer to put the platform's loader from that tree on the ESP: bootctl wrote
     // systemd-boot onto it (composefs), or it is the root's own (`--format-esp`), which the system mounts and boots from.
@@ -231,7 +233,7 @@ struct Beside<'a> {
     root: &'a str,
     esp: &'a str,
     fs: &'static Filesystem,
-    from: Backend,
+    aside: Aside,
     to: Backend,
     /// The old install's boot entries, where they are on the ESP.
     entries: &'a [Entry],
@@ -244,12 +246,12 @@ struct Beside<'a> {
 fn beside(b: &Beside, fresh_esp: bool) -> Res {
     bootc::mount_target(b.root, b.fs)?;
     let t = Path::new(TARGET);
-    let old_name = old_dir(b.from);
-    let old_root = t.join(old_name);
+    let from = b.aside.backend;
+    let old_root = t.join(b.aside.dir);
     if !old_root.exists() {
-        move_old(t, b.from)?;
+        move_old(t, b.aside)?;
     }
-    let old = old_install(&old_root, b.from, b.entries)?;
+    let old = old_install(&old_root, from, b.entries)?;
 
     if deployment(t, b.to).is_none_or(|d| !d.join("etc").is_dir()) {
         // There is no new deployment with an /etc, so an earlier run stopped in bootc install: start that over.
@@ -262,7 +264,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
             bootc::mkfs_esp(b.root, b.esp, b.to)?;
         }
         // bootc wants an empty root, and it accepts directories that are mount points.
-        let hide: Vec<PathBuf> = KEEP.iter().map(|n| t.join(n)).filter(|p| p.is_dir()).collect();
+        let hide: Vec<PathBuf> = keep().map(|n| t.join(n)).filter(|p| p.is_dir()).collect();
         for h in &hide {
             run("mount", &["-t", "tmpfs", "-o", "size=1M,mode=0700", "tmpfs", &h.to_string_lossy()])?;
         }
@@ -293,7 +295,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
     let od = old_root.join(&old.deploy);
     // What /etc changed against: ostree keeps it in /usr/etc; composefs's is in its image, which is the new
     // deployment's when both are the same image.
-    let base = match b.from {
+    let base = match from {
         Backend::Ostree => od.join("usr/etc"),
         Backend::Composefs => {
             log(
@@ -336,7 +338,7 @@ mod tests {
 
     #[test]
     fn var_moved() {
-        let d = std::env::temp_dir().join(format!("ps5-convert-var-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-method-var-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         let (old_var, new_var, image_var) = (d.join("old/var"), d.join("new/var"), d.join("new/var.image"));
         // A run stopped after the image's /var became var.image, before it was deleted.

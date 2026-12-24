@@ -4,7 +4,6 @@
 //! METHOD_PLATFORM program for the steps that depend on the platform.
 mod bootc;
 mod convert;
-mod ps5;
 mod shared;
 mod sys;
 

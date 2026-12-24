@@ -8,7 +8,7 @@ pub(super) struct Now {
     pub(super) fs: &'static str,
     /// The install's backend. Half way through a conversion, it is the old install's.
     pub(super) backend: Backend,
-    /// Half way to the other backend: the old install waits in [`old_dir`](super::moving::old_dir).
+    /// Half way to the other backend: the old install waits in [`Aside`](super::moving::Aside)'s directory.
     pub(super) half_way: bool,
     /// btrfs-convert's copy of the ext4 it was.
     pub(super) saved: bool,

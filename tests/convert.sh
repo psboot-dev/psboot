@@ -1,7 +1,8 @@
 #!/bin/bash
 # `psboot-install method convert` on a loop disk with an ESP and a root bootc installed on ext4 on ostree: to btrfs on
 # composefs, back, to ext4 again, to btrfs on composefs for good, then to ostree there, back, and for good. What the
-# old install has of its own comes along each time: a home, a user, a file added to /etc and one deleted.
+# old install has of its own comes along each time: a home, a user, a file added to /etc and one deleted. It also goes
+# back and finishes from the directory where 0.1's method kept the old install.
 # Usage: sudo tests/convert.sh <psboot-install, whose own runtime is the one to test> <image with systemd-boot>
 set -euo pipefail
 BIN="$(realpath "$1")"
@@ -59,9 +60,21 @@ entry() {
     [ "$(grep -o 'systemd.mount-extra=[^ ]*:/boot[/a-z]*:' <<<"$entry")" = \
         "systemd.mount-extra=UUID=$(blkid -p -o value -s UUID "$ESP"):$2:" ]
 }
+# aside BACKEND: the old install, of BACKEND, waits at the top of the root; none does without BACKEND.
+aside() {
+    mount "$ROOT" "$W/m"
+    [ "$(find "$W/m" -maxdepth 1 '(' -name '.convert-*' -o -name 'ps5-*' ')' -printf '%P\n')" = "${1:+.convert-old-$1}" ]
+    umount "$W/m"
+}
+# from_0_1 BACKEND: the old install, of BACKEND, waits where 0.1's method put it.
+from_0_1() {
+    mount "$ROOT" "$W/m"
+    mv "$W/m/.convert-old-$1" "$W/m/ps5-$1"
+    umount "$W/m"
+}
 on_composefs() {
     mount "$ROOT" "$W/m"
-    ls "$W/m"
+    ls -A "$W/m"
     [ -d "$W/m/composefs" ]
     [ ! -e "$W/m/ostree/deploy" ]
     [ "$(cat "$W/m/state/os/default/var/home/test/file")" = kept ]
@@ -91,12 +104,14 @@ no_composefs_entry() {
 }
 
 echo "=== to btrfs on composefs"
-convert --filesystem btrfs --backend composefs
+convert --filesystem btrfs --backend composefs --image "$IMAGE"
 is btrfs
 on_composefs
+aside ostree
 echo "=== back to ostree, then to ext4"
 convert --rollback
 on_ostree
+aside
 no_composefs_entry
 convert --filesystem ext4
 is ext4
@@ -104,21 +119,27 @@ on_ostree
 echo "=== to btrfs on composefs, for good"
 convert --filesystem btrfs --backend composefs
 on_composefs
+from_0_1 ostree
 convert --finish
 is btrfs
 on_composefs
+aside
 # No ext4 to go back to now.
 if convert --filesystem ext4; then exit 1; fi
 echo "=== to ostree on btrfs, and back"
 convert --backend ostree
 on_ostree /boot/efi
+aside composefs
+from_0_1 composefs
 # ostree's deployments are immutable: rollback has to unlock them.
 convert --rollback
 on_composefs
+aside
 echo "=== to ostree on btrfs, for good"
 convert --backend ostree
 convert --finish
 on_ostree /boot/efi
+aside
 no_composefs_entry
 [ ! -e /run/psboot-install-runtime ]
 echo "=== conversions ok ==="
