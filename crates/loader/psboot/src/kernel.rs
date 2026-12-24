@@ -3,16 +3,21 @@
 //! archive after it. An update keeps the bundle before it that started: "Previous kernel" beside an entry's versions
 //! boots it on that one, and so does psboot itself once the new one failed to start [`TRIES`] times.
 use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, failed_boot, log, policy, ui};
-use psboot_core::kernel_bundle::{self as bundle, configs, kernel_configs, native, words};
+use psboot_core::kernel_bundle::{self as bundle, configs, native, words};
 use psboot_core::rooted;
 use std::ffi::CStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
+mod packages;
+
 /// Where the root is mounted when the entries came from another file system (a /boot partition, an ESP).
 const ROOT: &str = "/run/psboot-kernel-root";
 const ROOT_C: &CStr = c"/run/psboot-kernel-root";
+/// Where a /var that is not on the root's mount is.
+const VAR: &str = "/run/psboot-kernel-var";
+const VAR_C: &CStr = c"/run/psboot-kernel-var";
 /// Where the ESP psboot was started from is mounted for the bundle's [`bundle::ESP`] files.
 const ESP: &str = "/run/psboot-kernel-esp";
 const ESP_C: &CStr = c"/run/psboot-kernel-esp";
@@ -163,41 +168,35 @@ fn root(options: &[String], has: impl Fn(&Path) -> bool) -> Option<PathBuf> {
         return Some(MNT.into());
     }
     let dev = options.iter().rev().find_map(|a| a.strip_prefix("root=")).and_then(disk::node)?;
-    on_root(&dev, has).then(|| ROOT.into())
+    on_root(&dev, false, |r, _| has(r).then(|| r.into()))
 }
 
-/// `dev` on [`ROOT`] when `has` finds it there. A root without it is only looked at; the journal of one with it is
-/// replayed, as [`crate::mount`] does for the root that boots.
-fn on_root(dev: &Path, has: impl Fn(&Path) -> bool) -> bool {
-    let peek = || disk::peek_at(dev, ROOT, false);
-    let there = |mounted: std::io::Result<()>| {
-        let found = mounted.inspect_err(|e| log!("{}: {e}", dev.display())).is_ok() && has(Path::new(ROOT));
-        if !found {
-            disk::umount(ROOT_C);
+/// What `find` finds of `dev` on [`ROOT`], on btrfs' top level when `top`. A root without it is only looked at; the
+/// journal of one with it is replayed, as [`crate::mount`] does for the root that boots, and `find` told so.
+fn on_root<T>(dev: &Path, top: bool, find: impl Fn(&Path, bool) -> Option<T>) -> Option<T> {
+    let pass = |replay| {
+        let found = read_only(dev, ROOT, top, replay).then(|| find(Path::new(ROOT), replay)).flatten();
+        if found.is_none() || !replay {
+            unmount();
         }
         found
     };
-    if !there(fs::create_dir_all(ROOT).and_then(|()| peek())) {
-        return false;
-    }
-    disk::umount(ROOT_C);
-    there(disk::mount_at(dev, ROOT, libc::MS_RDONLY).or_else(|_| peek()))
+    pass(false).and_then(|_| pass(true))
 }
 
-/// The release of a kernel named as distributions install them: `vmlinuz-<release>`, or `<release>/linux` (BLS
-/// Type 1 as kernel-install lays it out).
-fn release(kernel: &Path) -> Option<String> {
-    let name = kernel.file_name()?.to_str()?;
-    match name.strip_prefix("vmlinuz-") {
-        Some(r) => Some(r.to_string()),
-        None if name == "linux" => kernel.parent()?.file_name()?.to_str().map(String::from),
-        None => None,
-    }
+/// `dev` on `at`, its journal replayed or not.
+fn read_only(dev: &Path, at: &str, top: bool, replay: bool) -> bool {
+    let peek = || disk::peek_at(dev, at, top);
+    let mounted = fs::create_dir_all(at).and_then(|()| match (replay, top) {
+        (false, _) => peek(),
+        (true, true) => disk::mount_top_at(dev, at).or_else(|_| peek()),
+        (true, false) => disk::mount_at(dev, at, libc::MS_RDONLY).or_else(|_| peek()),
+    });
+    mounted.inspect_err(|e| log!("{}: {e}", dev.display())).is_ok()
 }
 
-/// An entry's root, its bundle, and whether its image's kernel is one the machine runs (None: not known).
+/// An entry's bundle, and whether its image's kernel is one the machine runs (None: not known).
 struct Found {
-    root: PathBuf,
     bundle: Bundle,
     native: Option<bool>,
 }
@@ -208,7 +207,7 @@ impl Found {
     }
 
     /// A system whose layout knows the entry's /var (bootc's) has its image in the entry's tree; else the root is
-    /// the image, its kernel the release the entry's kernel file is named by.
+    /// the image. `kernel` is the entry's kernel, or its UKI.
     fn of(title: &str, options: &[String], kernel: &Path, which: Which) -> Option<Found> {
         if let Some(var) = bls::var_of(options) {
             let root = root(options, |r| r.join(&var).join(bundle::DIR).is_dir())?;
@@ -227,13 +226,15 @@ impl Found {
                     }
                 }
             }
-            return Some(Found { root, bundle, native: known });
+            return Some(Found { bundle, native: known });
         }
-        let release = release(kernel)?;
-        let root = root(options, |r| r.join("var").join(bundle::DIR).is_dir())?;
-        let bundle = Bundle::of(&root.join("var"), which)?;
-        let known = native(&kernel_configs(&root, &release, kernel), &bundle.native);
-        Some(Found { root, bundle, native: known })
+        let (root, var) = packages::root_and_var(options)?;
+        let bundle = Bundle::of(&var, which)?;
+        let known = native(&packages::configs(&root, kernel), &bundle.native);
+        // Arch's kernels have no configuration beside them: a bundle put in their root is there to boot. An entry
+        // without a root= is another program (memtest).
+        let known = known.or_else(|| packages::value(options, "root=").map(|_| false));
+        Some(Found { bundle, native: known })
     }
 }
 
@@ -325,9 +326,9 @@ impl Plugin for Kernel {
         if policy().locked && bls::mounted().uki_file(e).is_some() {
             return Err(SEALED.into());
         }
-        let kernel = bls::mounted().resolve(&e.linux).unwrap_or_default();
-        let found = Found::of(&title, &options, &kernel, Which::Other);
-        disk::umount(ROOT_C);
+        let file = bls::mounted().uki_file(e).or_else(|| bls::mounted().resolve(&e.linux));
+        let found = Found::of(&title, &options, &file.unwrap_or_default(), Which::Other);
+        unmount();
         match found {
             Some(f) if mode != Mode::Entry && f.wanted(mode) => {
                 self.0.lock().unwrap().picked = Some((dev.into(), bls::mounted().entry_id(conf, e)));
@@ -345,7 +346,8 @@ impl Plugin for Kernel {
             Mode::Previous => Which::Previous,
             _ => Which::Auto,
         };
-        let find = |b: &Boot| Found::of(&b.title, &b.options, &b.kernel, which);
+        let kernel = |b: &Boot| if b.stub.is_uki() { b.file.clone() } else { b.kernel.clone() };
+        let find = |b: &Boot| Found::of(&b.title, &b.options, &kernel(b), which);
         let (how, scratch) = (How { mode, picked, locked: policy().locked }, Path::new(psboot_core::SCRATCH));
         swap(b, how, scratch, find).unwrap_or_else(|e| failed_boot(e));
     }
@@ -356,6 +358,12 @@ struct How {
     mode: Mode,
     picked: bool,
     locked: bool,
+}
+
+/// What finding an entry's bundle mounted, if anything.
+fn unmount() {
+    disk::umount(VAR_C);
+    disk::umount(ROOT_C);
 }
 
 /// `b`'s kernel, initrd and arguments as the bundle has them when it is to boot. Locked down, a UKI was checked
@@ -378,10 +386,7 @@ fn swap(b: &mut Boot, how: How, scratch: &Path, find: impl Fn(&Boot) -> Option<F
         let files = stage(&f.bundle, &b.initrd, &to).inspect_err(|_| drop(fs::remove_dir_all(&to)));
         (counted, files, f.bundle.args.clone(), f.bundle.dir)
     });
-    if found.as_ref().is_none_or(|f| f.root.starts_with(ROOT)) {
-        // Mounted there or not: a root without a bundle is not left mounted either.
-        disk::umount(ROOT_C);
-    }
+    unmount();
     match staged {
         None => own(OWN),
         Some((counted, Ok((kernel, initrd)), mut args, dir)) => {
@@ -407,7 +412,8 @@ fn swap(b: &mut Boot, how: How, scratch: &Path, find: impl Fn(&Boot) -> Option<F
 /// Takes one of the bundle's tries before it boots ([`Bundle::tries`]), on its root's disk; whether it did.
 fn count(f: &Found) -> bool {
     let Some(left) = f.bundle.tries.and_then(|t| t.checked_sub(1)) else { return false };
-    let at = if f.root.starts_with(ROOT) { ROOT_C } else { psboot_core::MNT_C };
+    let on = |(dir, _): &(&str, _)| f.bundle.at.starts_with(dir);
+    let at = [(ROOT, ROOT_C), (VAR, VAR_C)].into_iter().find(on).map_or(psboot_core::MNT_C, |(_, at)| at);
     // It says why.
     if !disk::remount_rw_at(at) {
         return false;
@@ -544,14 +550,6 @@ mod tests {
     }
 
     #[test]
-    fn a_kernels_release() {
-        assert_eq!(release(Path::new("/mnt/boot/vmlinuz-6.12.48+deb13-amd64")).as_deref(), Some("6.12.48+deb13-amd64"));
-        let bls = Path::new("/mnt/boot/abc/7.3.9-200.fc44.x86_64/linux");
-        assert_eq!(release(bls).as_deref(), Some("7.3.9-200.fc44.x86_64"));
-        assert_eq!(release(Path::new("/mnt/boot/bzImage")), None);
-    }
-
-    #[test]
     fn a_bundle_needs_its_kernel_and_archive() {
         let var = std::env::temp_dir().join(format!("psboot-kernel-bundle-at-{}", std::process::id()));
         let _ = fs::remove_dir_all(&var);
@@ -664,9 +662,9 @@ mod tests {
         let dev = PathBuf::from(sh(&format!("losetup -f --show {at}/b")));
         let dirty = || sh(&format!("dumpe2fs -h {} 2>/dev/null", dev.display())).contains("needs_recovery");
         assert!(dirty());
-        assert!(!on_root(&dev, |r| r.join("none").is_dir()));
+        assert!(on_root(&dev, false, |r, _| r.join("none").is_dir().then_some(())).is_none());
         assert!(dirty(), "written to for a look");
-        assert!(on_root(&dev, |r| r.join("var").is_dir()));
+        assert!(on_root(&dev, false, |r, _| r.join("var").is_dir().then_some(())).is_some());
         assert!(disk::remount_rw_at(ROOT_C));
         fs::write(Path::new(ROOT).join("var/tries"), "1").unwrap();
         disk::umount(ROOT_C);
@@ -722,9 +720,7 @@ mod tests {
         }
         fs::write(&initrd, "INIT").unwrap();
         let root = d.to_path_buf();
-        let find = move |_: &Boot| {
-            Some(Found { root: root.clone(), bundle: Bundle::of(&root.join("var"), Which::Auto)?, native })
-        };
+        let find = move |_: &Boot| Some(Found { bundle: Bundle::of(&root.join("var"), Which::Auto)?, native });
         (Boot { initrd, ..uki_boot() }, find)
     }
 

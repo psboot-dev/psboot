@@ -1,7 +1,7 @@
 //! `psboot-build bundle`: a kernel bundle (README, "Another kernel"), which psboot boots for an image whose kernel the
 //! machine does not run. bundle.img is an archive the kernel unpacks after the image's initramfs: the kernel's modules,
 //! the firmware, bundle/initrd's unit, and bundle/run with RUN over it, which the unit puts in /run. The image's
-//! initramfs must start systemd (dracut's do).
+//! initramfs must start systemd (dracut's do) or be initramfs-tools'.
 use super::{Result, bzimage, depmod, pack, run, scratch};
 use psboot_formats::cpio;
 use psboot_formats::kernel_bundle::{
@@ -218,7 +218,8 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
     }
 
     let mut tree = Tree::new();
-    let made = ["usr", "usr/lib", "usr/lib/modules", LIB, "etc", "etc/systemd", "etc/systemd/system"];
+    let made =
+        ["usr", "usr/lib", "usr/lib/modules", LIB, "etc", "etc/systemd", "etc/systemd/system", "conf", "conf/conf.d"];
     for d in made.into_iter().map(String::from).chain([format!("{LIB}/firmware"), WANTS.into()]) {
         tree.insert(d, (cpio::DIR | 0o755, vec![]));
     }
@@ -250,6 +251,7 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
             "initrd" => continue,
             "initrd/initrd.sh" => (format!("{LIB}/initrd.sh"), cpio::FILE | 0o755),
             "initrd/psboot-kernel-initrd.service" => (format!("etc/systemd/system/{UNIT}"), cpio::FILE | 0o644),
+            "initrd/initramfs-tools.conf" => ("conf/conf.d/psboot-kernel".into(), cpio::FILE | 0o644),
             p if p == "run" || p.starts_with("run/") => (format!("{LIB}/{p}"), *mode),
             p => return Err(format!("bundle/{p}: not one of its files")),
         };
@@ -472,6 +474,7 @@ mod tests {
         assert_eq!(get("etc/systemd/system/psboot-kernel-initrd.service").unwrap().0, cpio::FILE | 0o644);
         let link = get("etc/systemd/system/sysinit.target.wants/psboot-kernel-initrd.service").unwrap();
         assert_eq!(link.1, b"../psboot-kernel-initrd.service");
+        assert_eq!(get("conf/conf.d/psboot-kernel").unwrap().0, cpio::FILE | 0o644);
         assert!(entries.iter().all(|e| !e.name.starts_with('/') && !e.name.contains("..")));
 
         // Without psboot, nothing that puts one on the ESP; without psbootctl, none of its units.

@@ -12,11 +12,16 @@ use std::sync::{Mutex, OnceLock};
 
 /// On /mnt; read-only, a journal or log is replayed, unless the system [`hibernated`].
 pub fn mount(dev: &Path, flags: libc::c_ulong) -> io::Result<()> {
-    mount_as(dev, MNT_C, flags, kind(dev))
+    mount_as(dev, MNT_C, flags, false)
 }
 
 pub fn mount_at(dev: &Path, at: &str, flags: libc::c_ulong) -> io::Result<()> {
-    mount_as(dev, &c(at)?, flags, kind(dev))
+    mount_as(dev, &c(at)?, flags, false)
+}
+
+/// Read-only as [`mount_at`], but btrfs' top level, whatever its default subvolume.
+pub fn mount_top_at(dev: &Path, at: &str) -> io::Result<()> {
+    mount_as(dev, &c(at)?, libc::MS_RDONLY, true)
 }
 
 /// Read-only on /mnt without replaying a journal or log: looking at every
@@ -129,9 +134,9 @@ impl FsKind {
     }
 }
 
-fn mount_as(dev: &Path, at: &CStr, flags: libc::c_ulong, kind: Option<&'static str>) -> io::Result<()> {
-    let fs = FsKind::of(dev, kind)?;
-    let subvolume = fs.subvolume(dev, false);
+fn mount_as(dev: &Path, at: &CStr, flags: libc::c_ulong, top: bool) -> io::Result<()> {
+    let fs = FsKind::of(dev, kind(dev))?;
+    let subvolume = fs.subvolume(dev, top);
     if Kind::of(dev) != Kind::Dir && held(fs.name, hibernated) {
         if flags & libc::MS_RDONLY == 0 {
             return Err(io::Error::new(io::ErrorKind::ReadOnlyFilesystem, HIBERNATED));
