@@ -109,6 +109,14 @@ fn walk(top: &Top, dir: &str, depth: u32, out: &mut Vec<String>) {
     }
 }
 
+/// What an image's menu has after its Linux entries.
+#[derive(Clone, Copy)]
+enum Extra {
+    Setup,
+    Firmware,
+    Browse,
+}
+
 /// The image `iso` on `d`, mounted on `top` (`d` itself for an empty `iso`): its menu, then the arguments of the
 /// entry picked; the error, or None for Esc. Without a menu psboot knows, its files to pick a kernel from.
 pub fn boot(d: &Disk, top: &str, iso: &str) -> Option<String> {
@@ -144,22 +152,22 @@ pub fn boot(d: &Disk, top: &str, iso: &str) -> Option<String> {
             })
             .collect();
         let extras = [
-            (setup, "Install Windows", "Windows Setup", "windows"),
-            (fw, "Start with the firmware", "Its own boot loader", "disk"),
-            (list.is_empty(), "Browse files", "", "folder"),
+            (setup, Extra::Setup, "Install Windows", "Windows Setup", "windows"),
+            (fw, Extra::Firmware, "Start with the firmware", "Its own boot loader", "disk"),
+            (list.is_empty(), Extra::Browse, "Browse files", "", "folder"),
         ];
         let extras: Vec<_> = extras.into_iter().filter(|e| e.0).collect();
-        for &(_, title, sub, icon) in &extras {
+        for &(_, _, title, sub, icon) in &extras {
             items.push(Item { title: title.into(), sub: sub.into(), icon: icon.into(), ..Default::default() });
         }
         let n = host::choose(title, items, last)?;
         last = n;
         if n >= list.len() {
             return match extras[n - list.len()].1 {
-                "Install Windows" if host::open(iso) => None,
-                "Install Windows" => Some("installing Windows needs psboot's windows plugin".into()),
-                "Start with the firmware" => Some(firmware::boot(d, iso, &mnt)),
-                _ => {
+                Extra::Setup if host::open(iso) => None,
+                Extra::Setup => Some("installing Windows needs psboot's windows plugin".into()),
+                Extra::Firmware => Some(firmware::boot(d, iso, &mnt)),
+                Extra::Browse => {
                     folder(title, d, &mnt, &mnt);
                     None
                 }

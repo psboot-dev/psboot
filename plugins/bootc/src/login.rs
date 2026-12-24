@@ -24,10 +24,11 @@ pub fn ask() -> Option<String> {
         item("autologin", "Root logs in on the consoles", "Without a password"),
     ];
     loop {
-        let r = match host::choose("Log in", items.clone(), 0)? {
-            1 => user(),
-            2 => password("root").map(|h| format!("root {h}\n")),
-            3 => Some("autologin\n".into()),
+        let n = host::choose("Log in", items.clone(), 0)?;
+        let r = match items[n].id.as_str() {
+            "user" => user(),
+            "root" => password("root").map(|h| format!("root {h}\n")),
+            "autologin" => Some("autologin\n".into()),
             _ => Some(String::new()),
         };
         if r.is_some() {
