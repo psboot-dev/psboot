@@ -87,13 +87,18 @@ pub struct Install<'a> {
     pub args: &'a [String],
 }
 
-/// Makes a FAT file system on `esp`, the ESP of a root on `part`. composefs's boot files go to the ESP bootc takes,
-/// so with that backend `esp` must be the one bootc takes before anything is formatted.
-pub fn mkfs_esp(part: &str, esp: &str, backend: Backend) -> Res {
+/// composefs's boot files go to the ESP bootc takes for a root on `part`: with that backend it must be `esp`.
+pub fn check_esp(part: &str, esp: &str, backend: Backend) -> Res {
     if backend == Backend::Composefs {
         platform(&["devices", part])?;
         bootc_takes(part, esp, false)?;
     }
+    Ok(())
+}
+
+/// Makes a FAT file system on `esp`, the ESP of a root on `part`, once [`check_esp`] has passed it.
+pub fn mkfs_esp(part: &str, esp: &str, backend: Backend) -> Res {
+    check_esp(part, esp, backend)?;
     log(&format!("making a FAT file system on {esp}, the ESP"));
     run("mkfs.vfat", &["-F", "32", esp])
 }

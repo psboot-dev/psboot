@@ -103,6 +103,15 @@ no_composefs_entry() {
     umount "$W/m"
 }
 
+echo "=== no ESP that bootc would take: refused before anything is written"
+sfdisk --quiet --part-type "$LOOP" 1 linux
+udevadm settle 2>/dev/null || sleep 1
+if convert --filesystem btrfs --backend composefs --image "$IMAGE"; then exit 1; fi
+is ext4
+on_ostree
+aside
+sfdisk --quiet --part-type "$LOOP" 1 uefi
+udevadm settle 2>/dev/null || sleep 1
 echo "=== to btrfs on composefs"
 convert --filesystem btrfs --backend composefs --image "$IMAGE"
 is btrfs
