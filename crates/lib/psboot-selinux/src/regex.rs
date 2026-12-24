@@ -217,6 +217,7 @@ impl Parser<'_> {
             }
             b'*' | b'+' | b'?' => return Err("nothing to repeat".into()),
             b'{' if self.counted(self.i - 1).is_some() => return Err("nothing to repeat".into()),
+            b'{' if self.like_a_count() => return Err("a count that is not {n}, {n,} or {n,m}".into()),
             c => Ast::Byte(c),
         })
     }
@@ -240,6 +241,17 @@ impl Parser<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Whether what follows a `{` that [`Parser::counted`] does not take is a count to some PCRE2, or an error:
+    /// `{,m}`, blanks around the numbers, or a range out of order.
+    fn like_a_count(&self) -> bool {
+        let s = &self.s[self.i..];
+        let Some(end) = s.iter().position(|&c| c == b'}') else { return false };
+        let mut nums = s[..end].split(|&c| c == b',').map(|n| n.trim_ascii());
+        let digits = |n: &[u8]| n.iter().all(u8::is_ascii_digit);
+        let (min, max) = (nums.next().unwrap_or_default(), nums.next().unwrap_or_default());
+        nums.next().is_none() && digits(min) && digits(max) && !(min.is_empty() && max.is_empty())
     }
 
     fn quant(&mut self, a: Ast) -> Result<Ast, String> {
@@ -511,6 +523,10 @@ mod tests {
         for bad in ["/a(", "/a)", "*a", "/a**", "/a++", "/[a", "/(?=a)", "/\\q", "/[z-a]", "/[[:nope:]]", "/a\\"] {
             assert!(Regex::new(bad).is_err(), "{bad}");
         }
+        for bad in ["/x{,3}", "/x{ 1, 2 }", "/x{1 }", "/x{2,1}", "/x+{,3}"] {
+            assert!(Regex::new(bad).is_err(), "{bad}");
+        }
+        assert!(m("/x{,}", "/x{,}") && m("/x{}", "/x{}") && m("/x{1,2,3}", "/x{1,2,3}") && m("/x\\{,3}", "/x{,3}"));
         assert!(Regex::new(&"(".repeat(100)).is_err());
         assert!(Regex::new("(((a{1000}){1000}){1000})").is_err());
         assert!(Regex::new("/a{65536}").is_err() && Regex::new("/a{1,4000000000}").is_err());
