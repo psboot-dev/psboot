@@ -4,7 +4,7 @@
 //! initramfs must start systemd (dracut's do).
 use super::{Result, bzimage, depmod, pack, run, scratch};
 use psboot_formats::cpio;
-use psboot_formats::kernel_bundle::{DIR, EFI, FILES, OPTIONAL, SIGNER, SUMS, UNITS};
+use psboot_formats::kernel_bundle::{DIR, EFI, FILE_MAX, FILES, OPTIONAL, SIGNER, SUMS, UNITS};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -147,6 +147,15 @@ fn indexed(tree: &Tree, mods: &str) -> bool {
     let mut files = tree.iter().filter(|(_, f)| f.0 & 0o170000 == cpio::FILE);
     !listed.is_empty()
         && files.all(|(p, _)| p.strip_prefix(mods).is_none_or(|p| !module(p) || listed.contains(&p[1..])))
+}
+
+/// An error for a file no system would take ([`FILE_MAX`]).
+fn fits(p: &Path) -> Result {
+    let size = fs::metadata(p).map_err(at(p))?.len();
+    if size > FILE_MAX {
+        return Err(format!("{}: {} bytes, more than the {FILE_MAX} a file of a bundle may have", p.display(), size));
+    }
+    Ok(())
 }
 
 /// psbootctl in the archive's bin/, and its units on it: the one that puts psboot on the ESP only for a bundle that
@@ -292,6 +301,7 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
         fs::write(&p, text).map_err(at(&p))?;
     }
     for p in [img, vmlinuz] {
+        fits(&p)?;
         fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).map_err(at(&p))?;
     }
     let sums = out.join(SUMS);
@@ -461,6 +471,18 @@ mod tests {
         assert!(indexed(&tree, "m/7"));
         tree.insert("m/7/kernel/b.ko.xz".into(), file(""));
         assert!(!indexed(&tree, "m/7"));
+    }
+
+    /// A file of the most a bundle's may have, and one of a byte more.
+    #[test]
+    fn a_file_too_large() {
+        let dir = scratch().unwrap();
+        let p = dir.join("bundle.img");
+        let sized = |n| fs::File::create(&p).and_then(|f| f.set_len(n)).unwrap();
+        sized(FILE_MAX);
+        assert_eq!(fits(&p), Ok(()));
+        sized(FILE_MAX + 1);
+        assert!(fits(&p).unwrap_err().contains("bundle.img: 268435457 bytes"));
     }
 
     /// One kernel's modules, and a kernel.
