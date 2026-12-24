@@ -111,9 +111,8 @@ fn with_saver(root: &Path, dev: &Path, rel: &str, initrd: &Path, cmdline: &str) 
     // In a btrfs subvolume (the default one, which psboot mounts), named for the save to mount the same one.
     let sub = psboot_core::disk::fs_root(root).filter(|r| r != "/");
     let seen = match (fs_uuid(dev), sub) {
-        (Some(uuid), Some(sub)) => format!("{rel} {uuid} {sub}"),
-        (Some(uuid), None) => format!("{rel} {uuid}"),
-        (None, _) => path,
+        (Some(uuid), sub) => [Some(rel.into()), Some(uuid), sub].into_iter().flatten().collect(),
+        (None, _) => vec![path],
     };
     let saver = fs::read(EFIVARS).and_then(|s| saver(&s, &seen, fs::metadata(initrd).map_or(0, |m| m.len())));
     (cmdline.to_string(), saver.unwrap_or_default())
@@ -157,11 +156,20 @@ pub struct Boot {
     pub shim: bool,
 }
 
-/// A cpio for after an initrd `len` bytes long: `script` and a unit that has
-/// systemd in the initrd run `script setup seen`, which installs the unit
-/// saving the variables to `seen` (DIR and the UUID= of the file system it is
-/// on, or DIR as the booted system sees it) in /run.
-fn saver(script: &[u8], seen: &str, len: u64) -> io::Result<Vec<u8>> {
+/// `a` as one argument in a unit's ExecStart=.
+fn unit_arg(a: &str) -> String {
+    let a = a.replace('%', "%%").replace('$', "$$");
+    match a.contains([' ', '\t', '"', '\'', '\\']) {
+        true => format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\"")),
+        false => a,
+    }
+}
+
+/// A cpio for after an initrd `len` bytes long: `script` and a unit that has systemd in the initrd run
+/// `script setup seen`, which installs the unit saving the variables to `seen` (DIR, the UUID= of the file system it
+/// is on and its subvolume, or DIR as the booted system sees it) in /run.
+fn saver(script: &[u8], seen: &[String], len: u64) -> io::Result<Vec<u8>> {
+    let seen = seen.iter().map(|a| unit_arg(a)).collect::<Vec<_>>().join(" ");
     let unit = format!(
         "[Unit]\nDescription=Have psboot-efivars.service save U-Boot's EFI variables\nDefaultDependencies=no\n\
          Before=initrd.target\n\n[Service]\nType=oneshot\nExecStart=/bin/sh {EFIVARS} setup {seen}\n"
@@ -704,8 +712,49 @@ mod tests {
     }
 
     #[test]
+    fn an_argument_of_a_unit() {
+        assert_eq!(unit_arg("/@/boot-1"), "/@/boot-1");
+        assert_eq!(unit_arg("/a%i$x"), "/a%%i$$x");
+        assert_eq!(unit_arg(r#"/my "root"\1"#), r#""/my \"root\"\\1""#);
+    }
+
+    /// Set up and saved by sh as the unit does it, its /run and variable in a directory and mount a stand-in.
+    #[test]
+    fn the_script_saves_to_a_subvolume_of_any_name() {
+        let d = std::env::temp_dir().join(format!("psboot-uboot-script-{}", std::process::id()));
+        fs::create_dir_all(d.join("bin")).unwrap();
+        let script = include_str!("../../../tools/psboot-build/sets/uefi/files/usr/lib/psboot/efivars");
+        let run = d.join("run").display().to_string();
+        let var = d.join("var");
+        fs::write(&var, b"\x07\0\0\0VARS").unwrap();
+        let script = script.replace("/run/", &format!("{run}/"));
+        let script = script.replace(&format!("/sys/firmware/efi/efivars/{VAR_TO_FILE}"), var.to_str().unwrap());
+        fs::write(d.join("efivars"), script).unwrap();
+        for (name, does) in [("findmnt", ""), ("umount", ""), ("mount", "printf '%s\n' \"$@\" > \"$MOUNTED\"")] {
+            let p = d.join("bin").join(name);
+            fs::write(&p, format!("#!/bin/sh\n{does}\n")).unwrap();
+            fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        let sh = |args: &[&str]| {
+            let path = format!("{}:{}", d.join("bin").display(), std::env::var("PATH").unwrap());
+            let mut c = std::process::Command::new("sh");
+            assert!(c.args(args).env("PATH", path).env("MOUNTED", d.join("mounted")).status().unwrap().success());
+        };
+        let sub = r"/my  root %i$HOME\1";
+        sh(&[d.join("efivars").to_str().unwrap(), "setup", "boot/psboot", "UUID=1234-ABCD", sub]);
+        let unit = fs::read_to_string(d.join("run/systemd/system/psboot-efivars.service")).unwrap();
+        assert!(unit.contains(&format!("ExecStop=/bin/sh {run}/psboot/efivars save\n")), "{unit}");
+        sh(&[&format!("{run}/psboot/efivars"), "save"]);
+        let at = d.join("run/psboot/fs");
+        let mounted = format!("-o\nsubvol={sub}\nUUID=1234-ABCD\n{}\n", at.display());
+        assert_eq!(fs::read_to_string(d.join("mounted")).unwrap(), mounted);
+        assert_eq!(fs::read(at.join("boot/psboot/ubootefi.var")).unwrap(), b"VARS");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn saver_follows_the_initrd() {
-        let b = saver(b"script", "boot/psboot UUID=1234-ABCD", 5).unwrap();
+        let b = saver(b"script", &["boot/psboot".into(), "UUID=1234-ABCD".into()], 5).unwrap();
         assert_eq!(&b[..3], &[0; 3]);
         let d = std::env::temp_dir().join(format!("psboot-uboot-saver-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
