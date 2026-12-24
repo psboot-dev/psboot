@@ -9,8 +9,8 @@ use crate::{Res, log};
 use psboot_bootc_layout::root_var;
 use psboot_core::kernel_bundle::configs;
 use psboot_formats::kernel_bundle::{
-    DIGESTS, DIR, EFI, FILES, FORMAT, GOOD, IMAGE, NATIVE, NEW, PREVIOUS, RELEASE, RUN, SIGNATURE, SIGNED, SIGNER,
-    SUMS, TRIES, kept, native_in, readable, words,
+    DIGESTS, DIR, EFI, FILES, FORMAT, GOOD, IMAGE, KERNEL, NATIVE, NEW, PREVIOUS, RELEASE, RUN, SIGNATURE, SIGNED,
+    SIGNER, SUMS, TRIES, kept, native_in, readable, words,
 };
 use psboot_images::oci::{self, Image};
 use psboot_registry::store as st;
@@ -306,7 +306,8 @@ fn put_held(source: &Source, held: Held, var: &Path, running: Option<&Running>) 
     let files = source.files(&held, &names)?;
     let new = var.join(NEW);
     if let Some(r) = running {
-        keep(&dir, &var.join(PREVIOUS), &new, r)?;
+        let kernel = files.iter().find(|(n, _)| n == KERNEL).map(|(_, d)| d.as_slice()).unwrap_or_default();
+        keep(&dir, &var.join(PREVIOUS), &new, r, kernel)?;
     }
     let _ = fs::remove_dir_all(&new);
     fs::create_dir_all(&new).map_err(|e| at(&new, e))?;
@@ -327,10 +328,15 @@ fn put_held(source: &Source, held: Held, var: &Path, running: Option<&Running>) 
 
 /// The bundle in `dir` as the one in `previous` too, by hard links made in `new`, when the system runs on it: an update
 /// then leaves one that is known to start. What is in `previous` stays when the system runs on that, or on neither, or
-/// has not come up whole on the one in `dir` yet ([`TRIES`]).
-fn keep(dir: &Path, previous: &Path, new: &Path, running: &Running) -> Res {
+/// has not come up whole on the one in `dir` yet ([`TRIES`]); and when the update has the same `kernel` as that one, and
+/// `previous` another: a fault of the kernel may show late.
+fn keep(dir: &Path, previous: &Path, new: &Path, running: &Running, kernel: &[u8]) -> Res {
     let tried = text(&dir.join(TRIES)).is_some_and(|t| t != GOOD);
     if running.is(previous) || !running.is(dir) || (tried && previous.is_dir()) {
+        return Ok(());
+    }
+    let has = |dir: &Path| fs::read(dir.join(KERNEL)).ok();
+    if has(dir).as_deref() == Some(kernel) && has(previous).is_some_and(|k| k != kernel) {
         return Ok(());
     }
     let _ = fs::remove_dir_all(new);
@@ -640,6 +646,10 @@ pub(crate) mod tests {
         update("8", Some(&on(DIR)));
         assert_eq!(both(), are("8", "7"));
         assert!(!var.join(DIR).join(TRIES).exists(), "a new one is tried anew");
+        // Another bundle of the kernel it runs.
+        fs::write(var.join(DIR).join(KERNEL), "9").unwrap();
+        update("9", Some(&on(DIR)));
+        assert_eq!(both(), are("9", "7"));
         fs::remove_dir_all(&t).unwrap();
     }
 
