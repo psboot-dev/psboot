@@ -226,12 +226,14 @@ impl Found {
 /// Boots the bundle in an entry's /var for an image whose kernel is not one the machine runs.
 pub struct Kernel(Mutex<State>);
 
-pub static KERNEL: Kernel = Kernel(Mutex::new(State { scanning: vec![], kept: vec![], picked: None }));
+pub static KERNEL: Kernel = Kernel(Mutex::new(State { scanning: vec![], kept: vec![], ukis: vec![], picked: None }));
 
 struct State {
     /// The bundles besides the one that boots ([`Which::Other`]): of the scan under way, and of the last one.
     scanning: Vec<Kept>,
     kept: Vec<Kept>,
+    /// The systems whose entries are all UKIs.
+    ukis: Vec<disk::System>,
     /// The entry picked to boot on its other bundle: its root and id.
     picked: Option<(PathBuf, String)>,
 }
@@ -242,6 +244,19 @@ struct Kept {
     var: PathBuf,
     release: String,
     latest: bool,
+}
+
+/// The systems of `roots` whose entries are all UKIs, by the entries' names.
+fn ukis(roots: &[Root]) -> Vec<disk::System> {
+    let entries = || roots.iter().flat_map(|r| &r.entries).filter_map(|e| Some((e.system.as_ref()?, &e.name)));
+    let uki = |name: &str| name.ends_with(".efi") || name.contains(".efi@");
+    let mut all: Vec<disk::System> = vec![];
+    for (s, _) in entries() {
+        if !all.contains(s) && entries().filter(|(of, _)| *of == s).all(|(_, name)| uki(name)) {
+            all.push(s.clone());
+        }
+    }
+    all
 }
 
 impl Plugin for Kernel {
@@ -261,14 +276,17 @@ impl Plugin for Kernel {
         self.0.lock().unwrap().scanning.extend(bls::vars(root).into_iter().filter_map(kept));
     }
 
-    fn scanned(&self, _roots: &[Root]) {
+    fn scanned(&self, roots: &[Root]) {
         let mut s = self.0.lock().unwrap();
         s.kept = std::mem::take(&mut s.scanning);
+        s.ukis = ukis(roots);
     }
 
     fn variants(&self, system: &disk::System) -> Vec<ui::Item> {
         let var = Path::new(system.var.as_deref().unwrap_or("var"));
         let s = self.0.lock().unwrap();
+        let own = psboot_core::option("kernel").as_deref() == Some("entry");
+        let off = if policy().locked && s.ukis.contains(system) { Some(SEALED) } else { own.then_some(OWN) };
         let item = |k: &Kept| {
             let (title, root) = match k.latest {
                 true => ("Newest kernel", "Its last update's kernel, which did not start"),
@@ -276,7 +294,8 @@ impl Plugin for Kernel {
             };
             ui::Item {
                 title: title.into(),
-                root: root.into(),
+                root: off.unwrap_or(root).into(),
+                off: off.is_some(),
                 value: k.release.clone(),
                 section: "Kernel".into(),
                 ..Default::default()
@@ -728,6 +747,28 @@ mod tests {
             assert!(boots(native, mode, picked).unwrap_err().starts_with(&why), "{native:?} {mode:?} {picked}");
         }
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn systems_of_ukis_alone() {
+        let system = |root: &str| disk::System { root: root.into(), ..Default::default() };
+        let entry = |name: &str, root: Option<&str>| disk::Choice {
+            id: String::new(),
+            name: name.into(),
+            title: String::new(),
+            version: String::new(),
+            system: root.map(system),
+            look: Default::default(),
+            uki_url: None,
+            bad: false,
+            program: false,
+        };
+        let root = |entries| Root { dev: "/dev/x".into(), spec: String::new(), name: String::new(), entries };
+        let roots = [
+            root(vec![entry("a.efi", Some("a")), entry("b.efi", Some("b")), entry("w.efi", None)]),
+            root(vec![entry("a.efi@1", Some("a")), entry("b.conf", Some("b")), entry("c.conf", Some("c"))]),
+        ];
+        assert_eq!(ukis(&roots), [system("a")]);
     }
 
     #[test]
