@@ -40,6 +40,31 @@ pub struct Item {
     pub warn: bool,
     /// The id systemd-boot gives such an entry (auto-reboot), where it has one: bootctl and systemctl ask for it by this.
     pub id: String,
+    pub role: Role,
+    pub os: Os,
+}
+
+/// What an item does that a key, or a setting of loader.conf, stands for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Role {
+    #[default]
+    None,
+    Restart,
+    /// Into the firmware's setup.
+    Firmware,
+    PowerOff,
+    /// An EFI shell.
+    Shell,
+}
+
+/// The system an item starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Os {
+    #[default]
+    None,
+    Linux,
+    Windows,
+    MacOs,
 }
 
 pub enum Choice {

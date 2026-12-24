@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 pub mod bcd;
 
 use psboot_efiboot::{self as efi, Part, Source, VARS, Vars, magic, within};
-use psboot_plugin::{self as host, Item, Picked, Place, Root};
+use psboot_plugin::{self as host, Item, Os, Picked, Place, Root};
 use rustix::fs::Mode;
 
 const BOOTMGR: &str = "EFI/Microsoft/Boot/bootmgfw.efi";
@@ -62,7 +62,7 @@ impl host::Plugin for Windows {
             let name = f.dev.trim_start_matches("/dev/");
             let sub = if f.usb { format!("USB drive, {name}") } else { name.to_string() };
             let id = efi::auto_id(ID, n);
-            Item { id, title: "Windows".into(), sub, icon: "windows".into(), ..Default::default() }
+            Item { id, title: "Windows".into(), sub, icon: "windows".into(), os: Os::Windows, ..Default::default() }
         };
         self.found().iter().enumerate().map(item).collect()
     }

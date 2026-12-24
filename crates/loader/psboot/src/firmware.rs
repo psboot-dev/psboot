@@ -117,6 +117,7 @@ impl Plugin for Firmware {
             Place::Power if setup_ui() => {
                 vec![ui::Item {
                     id: "auto-reboot-to-firmware-setup".into(),
+                    role: ui::Role::Firmware,
                     ..item("advanced", "Firmware setup".into())
                 }]
             }

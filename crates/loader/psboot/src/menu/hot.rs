@@ -3,23 +3,21 @@ use super::items::{Found, items};
 use super::{At, Pick, Resume, console};
 use crate::{Place, bli, keys, log, policy, themes, title, ui};
 
-/// What `l`, `w`, `a` or `s` looks for that an item is, by its id as systemd-boot names it: a root's entry is
-/// Linux unless it is an EFI program (`program`); a plugin's item counts as a program.
-pub(super) fn kind(id: &str, program: bool) -> char {
-    let of = |o: &str| id.strip_prefix(o).is_some_and(|n| n.is_empty() || n.starts_with('-'));
-    match id {
-        _ if !program => 'l',
-        _ if of("auto-windows") => 'w',
-        _ if of("auto-osx") => 'a',
-        "auto-efi-shell" => 's',
+/// What `l`, `w`, `a` or `s` looks for that a plugin's item is, ' ' none of them.
+pub(super) fn kind(i: &ui::Item) -> char {
+    match (i.os, i.role) {
+        (ui::Os::Linux, _) => 'l',
+        (ui::Os::Windows, _) => 'w',
+        (ui::Os::MacOs, _) => 'a',
+        (_, ui::Role::Shell) => 's',
         _ => ' ',
     }
 }
 
-/// The [`kind`] of each of a menu's items: its roots' entries `at`, then the plugins' items.
+/// The [`kind`] of each of a menu's items: its roots' entries `at`, Linux but for EFI programs, then the plugins'
+/// items.
 pub(super) fn kinds(shown: &[ui::Item], at: &[At]) -> Vec<char> {
-    let items = shown.iter().skip(at.len()).map(|i| kind(&i.id, true));
-    at.iter().map(|a| kind(&a.id, a.program)).chain(items).collect()
+    at.iter().map(|a| if a.program { ' ' } else { 'l' }).chain(shown.iter().skip(at.len()).map(kind)).collect()
 }
 
 /// The item of `kinds` (the entries' and items', not Advanced) an entry's own key held for the hidden menu stands
@@ -33,15 +31,14 @@ pub(super) fn shortcut(h: ui::Hot, default: usize, at: &[At], kinds: &[char]) ->
 
 /// The power icon's item a key stands for, when the menu has it: the firmware's setup, restart, shut down.
 fn power_item(h: ui::Hot) -> Option<Found> {
-    items(Place::Power).into_iter().find(|f| f.item.id == power_id(h))
+    items(Place::Power).into_iter().find(|f| f.item.role == power_role(h))
 }
 
-/// The id of the power icon's item a key stands for.
-pub(super) fn power_id(h: ui::Hot) -> &'static str {
+pub(super) fn power_role(h: ui::Hot) -> ui::Role {
     match h {
-        ui::Hot::Firmware => "auto-reboot-to-firmware-setup",
-        ui::Hot::Restart => "auto-reboot",
-        _ => "auto-poweroff",
+        ui::Hot::Firmware => ui::Role::Firmware,
+        ui::Hot::Restart => ui::Role::Restart,
+        _ => ui::Role::PowerOff,
     }
 }
 

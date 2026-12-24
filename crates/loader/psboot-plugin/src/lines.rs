@@ -1,7 +1,8 @@
 //! The lines as JSON: each message written and parsed, and a hook line run on a plugin.
+use crate::types::{ROLES, SYSTEMS};
 use crate::{
-    Answer, Boot, Disk, Drive, FromPlugin, GetError, Hook, Item, Kernel, Launch, Part, Picked, Place, Plugin, Root,
-    Status, ToPlugin,
+    Answer, Boot, Disk, Drive, FromPlugin, GetError, Hook, Item, Kernel, Launch, Os, Part, Picked, Place, Plugin, Role,
+    Root, Status, ToPlugin,
 };
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -33,6 +34,8 @@ impl Item {
         if self.off {
             f.push(("off", "true".into()));
         }
+        f.extend(ROLES.iter().find(|r| r.0 == self.role).map(|r| ("role", quote(r.1))));
+        f.extend(SYSTEMS.iter().find(|o| o.0 == self.os).map(|o| ("os", quote(o.1))));
         fields(&f)
     }
 
@@ -45,6 +48,8 @@ impl Item {
             value: s("value"),
             icon: s("icon"),
             off: j.get("off") == Some(&Json::Bool(true)),
+            role: ROLES.iter().find(|r| j.str("role") == Some(r.1)).map_or(Role::None, |r| r.0),
+            os: SYSTEMS.iter().find(|o| j.str("os") == Some(o.1)).map_or(Os::None, |o| o.0),
         }
     }
 }
@@ -645,6 +650,10 @@ mod tests {
             Answer::Status(Status { code: 401, authenticate: Some("Bearer realm=\"https://r/t\"".into()) }),
         ];
         for a in answers {
+            assert_eq!(Answer::parse(&a.line()), Some(a));
+        }
+        for (role, os) in ROLES.map(|r| (r.0, Os::None)).into_iter().chain(SYSTEMS.map(|o| (Role::None, o.0))) {
+            let a = Answer::Items(vec![Item { role, os, ..Default::default() }]);
             assert_eq!(Answer::parse(&a.line()), Some(a));
         }
     }
