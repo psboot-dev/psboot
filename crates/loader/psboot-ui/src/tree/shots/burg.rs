@@ -489,6 +489,28 @@ fn a_dialog_comes_up_over_no_countdown() {
     assert!(part(&counting) == part(&still));
 }
 
+/// A dialog over a menu to go back from has its own title in place of the menu's.
+#[test]
+fn a_dialog_over_a_submenu_has_one_title() {
+    use crate::tree::screen::{Shown, dialog};
+    let t = theme();
+    let b = t.own.as_ref().unwrap();
+    let mut f = Fonts::new();
+    let mut over = |title: &str| {
+        let (mut c, mut cache) = (Canvas::new(1920, 1080), Cache::default());
+        draw(&mut c, &mut cache, &t, 1, None);
+        let items = items();
+        screens::frame(&mut c, &mut f, &mut cache, &t, title, &items[..4], 2, None, &[], None, bind::BACK);
+        let menu = c.px.clone();
+        let ask = Shown::Message { answer: true };
+        dialog(&mut c, &mut f, &mut cache, &t, b, "psboot", "Boot?", "", ask, None, &bind::confirm("boot")).unwrap();
+        (menu, c.px)
+    };
+    let (wifi, advanced) = (over("Wi-Fi"), over("Advanced"));
+    assert!(wifi.0 != advanced.0, "the menu's title is drawn");
+    assert!(wifi.1 == advanced.1, "and not under the dialog");
+}
+
 /// A submenu pops up by the picked item; Tab's anchors take the focus to the theme's buttons, whose actions Enter
 /// does.
 #[test]

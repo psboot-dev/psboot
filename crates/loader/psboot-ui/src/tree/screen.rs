@@ -594,8 +594,19 @@ fn own_icons(menu: &mut Menu, b: &Loaded, cache: &mut Cache) -> Vec<(usize, Vec<
 }
 
 /// Keeps the picture on `c` for what comes up over it, where `drawn` is what the theme drew: a theme's own tree with
-/// a submenu or a dialog only.
-fn keep_under(c: &Canvas, t: &Theme, b: &Loaded, menu: &Menu, sel: usize, keys: u8, drawn: Vec<Px>) {
+/// a submenu or a dialog only. Kept without psboot's title, which is at `titled` over what is given with it: a
+/// dialog has its own there.
+#[allow(clippy::too_many_arguments)]
+fn keep_under(
+    c: &mut Canvas,
+    t: &Theme,
+    b: &Loaded,
+    menu: &Menu,
+    sel: usize,
+    keys: u8,
+    drawn: Vec<Px>,
+    titled: Option<(Area, Vec<u32>)>,
+) {
     let at = menu.items.get(sel).and_then(|it| {
         let (_, up) = it.path.split_last()?;
         let parent = menu.screen.at(up)?;
@@ -606,6 +617,11 @@ fn keep_under(c: &Canvas, t: &Theme, b: &Loaded, menu: &Menu, sel: usize, keys: 
     let typed = |n: &Node| b.dialect == Dialect::Native && matches!(n.name.as_str(), "dialog_line" | "dialog_password");
     let over = |n: &Node| n.name == "template_submenu" || (n.name.starts_with("dialog_") && !typed(n));
     if t.own.is_some() && b.root.children.iter().any(over) {
+        let titled = titled.map(|(area, under)| {
+            let with = c.grab(area);
+            c.restore(area, &under);
+            (area, with)
+        });
         let kept = Under {
             theme: (b.themes_root.clone(), b.name.clone()),
             size: (c.w, c.h),
@@ -620,6 +636,9 @@ fn keep_under(c: &Canvas, t: &Theme, b: &Loaded, menu: &Menu, sel: usize, keys: 
             }
             u.last = Some(kept);
         });
+        if let Some((area, with)) = titled {
+            c.restore(area, &with);
+        }
     }
 }
 
@@ -662,10 +681,19 @@ fn corners(
 
 /// psboot's title (with the baseline it is best at) and notes over a BURG theme's picture, where the theme leaves
 /// room, as near as can be to where psboot's own look has them: a title with no room is left out, notes with none stay
-/// in their corner. `busy` is where the theme draws; what is drawn is added.
-fn beside(c: &mut Canvas, f: &mut Fonts, t: &Theme, title: Option<(&str, f32)>, notes: &[String], busy: &mut Vec<Px>) {
+/// in their corner. `busy` is where the theme draws; what is drawn is added. Where the title is, and the picture
+/// without it there.
+fn beside(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    t: &Theme,
+    title: Option<(&str, f32)>,
+    notes: &[String],
+    busy: &mut Vec<Px>,
+) -> Option<(Area, Vec<u32>)> {
     let gs = c.scale();
     let (cw, mid) = (c.w as f32, c.w as f32 / 2.0);
+    let mut titled = None;
     if let Some((title, y)) = title {
         let (size, line) = (metrics::TITLE * gs, TITLE_LINE * gs);
         let rows = widgets::words(f, true, size, title, cw * TITLE_SHARE, 2);
@@ -676,14 +704,17 @@ fn beside(c: &mut Canvas, f: &mut Fonts, t: &Theme, title: Option<(&str, f32)>, 
         if let Some(top) = room(c, busy, x, tw, th, (y - ascent) as i64) {
             let font = NativeFont { bold: true, px: metrics::TITLE };
             let (y, color) = (top as f32 + ascent, widgets::solid(t.text));
+            let (at, pad) = (Px { x0: x, y0: top, x1: x + tw, y1: top + th }, (ROOM * gs) as i64);
+            let area = Px { x0: at.x0 - pad, y0: at.y0 - pad, x1: at.x1 + pad, y1: at.y1 + pad }.area(c.w, c.h);
+            titled = Some((area, c.grab(area)));
             widgets::centred(c, f, font, gs, mid, y, line, color, title, cw * TITLE_SHARE, 2);
-            busy.push(Px { x0: x, y0: top, x1: x + tw, y1: top + th });
+            busy.push(at);
         }
     }
     let size = NOTE_SIZE * gs;
     let (ascent, height) = f.line(false, size);
     if notes.is_empty() {
-        return;
+        return titled;
     }
     let mut fitted = vec![];
     for n in notes {
@@ -701,6 +732,7 @@ fn beside(c: &mut Canvas, f: &mut Fonts, t: &Theme, title: Option<(&str, f32)>, 
         f.text(c, false, size, right - nw, top as f32 + ascent + NOTE_STEP * gs * i as f32, t.text, n);
     }
     busy.push(Px { x0: x, y0: top, x1: x + widest, y1: top + bh });
+    titled
 }
 
 /// The line `foot` low on a BURG theme's picture, where `busy` leaves it room.
@@ -967,9 +999,10 @@ pub(crate) fn frame(
     taken(&menu.screen, sheet, s, &mut busy);
     busy.extend(rects.iter().map(|r| px(r.1, s)).filter(|p| !p.empty()));
     let drawn_by_theme = busy.clone();
+    let mut titled = None;
     if !native {
         let title = back.then(|| (title, heading(base.as_ref().map_or(&menu.screen, |m| &m.screen), s, c.scale())));
-        beside(c, f, t, title, notes, &mut busy);
+        titled = beside(c, f, t, title, notes, &mut busy);
     }
     let bar: Option<BarPlace> =
         bar.filter(|_| !native).map(|b| widgets::bar(c, f, t, Some(title), b, BAR_TOP * c.scale()));
@@ -990,7 +1023,7 @@ pub(crate) fn frame(
         })
         .collect();
     // Before the countdown is drawn, which stops when what comes up over it does.
-    keep_under(c, t, b, &menu, sel, keys, drawn_by_theme);
+    keep_under(c, t, b, &menu, sel, keys, drawn_by_theme, titled);
 
     // What the picked item says goes with it: no part of the picture kept.
     if !native {
