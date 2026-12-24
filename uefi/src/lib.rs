@@ -158,6 +158,8 @@ static UBOOT_BIN: [u8; 0] = [];
 #[cfg(not(test))]
 #[unsafe(link_section = ".rodata.uboot")]
 static UBOOT_BIN: [u8; include_bytes!(env!("UBOOT_BIN")).len()] = *include_bytes!(env!("UBOOT_BIN"));
+// GRUB loads the shim at 16 MiB (setup.S's pref_address), from where main copies U-Boot.
+const _: () = assert!(UBOOT + size_of_val(&UBOOT_BIN) as u64 <= 0x100_0000, "U-Boot ends past 16 MiB, in the shim");
 
 /// What the machine needs besides a PC's.
 #[derive(Default)]
