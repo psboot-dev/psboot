@@ -323,10 +323,18 @@ fn twice<'a>(vg: &V, found: &'a [(PathBuf, String, String)]) -> Option<Vec<&'a P
     })
 }
 
+/// Whether the metadata `text` of a physical volume is of the group `id`.
+fn of_group(text: &str, id: &str) -> bool {
+    parse(text).is_some_and(|top| top.sections().any(|(_, vg)| vg.s("id") == Some(id)))
+}
+
 /// The physical volumes of `vg` that are among the devices `found` (device, UUID, text), by their names in `vg`:
-/// their device and where their data starts. One whose start is not said is left out, as one missing.
+/// their device and where their data starts. One whose start is not said is left out, as one missing; so is one whose
+/// own metadata is another group's, as LVM has it: any drive's text can name any physical volume.
 fn pvs<'a>(vg: &'a V, found: &[(PathBuf, String, String)]) -> BTreeMap<&'a str, (PathBuf, u64)> {
     let mut pvs = BTreeMap::new();
+    let Some(group) = vg.s("id") else { return pvs };
+    let found: Vec<_> = found.iter().filter(|(_, _, text)| of_group(text, group)).collect();
     for (pv, p) in vg.get("physical_volumes").map(|v| v.sections().collect::<Vec<_>>()).unwrap_or_default() {
         let id = p.s("id").unwrap_or_default().replace('-', "");
         if let (Some((dev, _, _)), Some(start)) = (found.iter().find(|(_, u, _)| *u == id), p.n("pe_start")) {
@@ -454,8 +462,11 @@ version = 1
         assert!(table(vg, lvs.get("pool").unwrap(), &pvs).is_err());
         assert!(table(vg, lvs.get("root").unwrap(), &BTreeMap::new()).is_err());
         let found =
-            [(PathBuf::from("/dev/dm-0"), "Zx3Kp1-1111-2222-3333-4444-5555-666666".replace('-', ""), "".into())];
+            [(PathBuf::from("/dev/dm-0"), "Zx3Kp1-1111-2222-3333-4444-5555-666666".replace('-', ""), META.into())];
         assert_eq!(super::pvs(vg, &found), pvs);
+        // The same device, its own metadata another group's.
+        let other = [(found[0].0.clone(), found[0].1.clone(), META.replace("4o3hQk", "5o3hQk"))];
+        assert!(super::pvs(vg, &other).is_empty(), "a physical volume of another group");
         let top = parse(&META.replace("pe_start = 2048", "")).unwrap();
         assert!(super::pvs(top.sections().next().unwrap().1, &found).is_empty(), "no pe_start, no physical volume");
         assert_eq!(dm_name("my-vg", "root"), "my--vg-root");
