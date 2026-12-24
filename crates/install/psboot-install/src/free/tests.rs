@@ -1205,9 +1205,36 @@ fn the_partitions_chosen_on_a_loop_device() {
     fs::write(l.dir(6).join("file"), "mine").unwrap();
     assert!(refused(uuid(5), Some(uuid(6))).contains("is mounted on"));
     l.umount();
+    let swap = l.part(5);
+    let swap = Path::new(&swap);
+    tool("mkswap", &["-q"], swap, "");
+    tool("swapon", &[], swap, "");
+    let e = refused(uuid(5), Some(uuid(6)));
+    tool("swapoff", &[], swap, "");
+    assert!(e.contains("p5 is in use"), "{e}");
+
+    tool("mkfs.ext4", &["-q", "-F"], Path::new(&l.part(5)), "");
+    let mut t = chosen(uuid(5), Some(uuid(6))).unwrap();
+    // The install failed before it wrote to the root.
+    t.prepare("img", &r).unwrap();
+    let undone = t.undo(&r).unwrap().unwrap();
+    assert!(undone.ends_with("p5, named psboot:fedora now, keeps what was on it"), "{undone}");
+    // Another changed the table since it was read.
+    let put = |a: &[Entry], b: &[Entry]| {
+        let _lock = blkpg::lock(&l.dev).unwrap();
+        gpt::replace(&open_rw(&l.dev).unwrap(), 4096, a, b).unwrap()
+    };
+    put(&gpt::both(&File::open(&l.dev).unwrap(), 4096).unwrap().1, &was);
+    let mut t = chosen(uuid(5), Some(uuid(6))).unwrap();
+    let mut other = was.clone();
+    other[5].name = "other".into();
+    put(&was, &other);
+    assert!(t.prepare("img", &r).unwrap_err().contains("changed since they were read"));
+    assert_eq!(gpt::both(&File::open(&l.dev).unwrap(), 4096).unwrap().1, other);
+    put(&other, &was);
     let mut t = chosen(uuid(5), Some(uuid(6))).unwrap();
     t.prepare("img", &r).unwrap();
-    assert_eq!(t.parts(), [l.part(5)]);
+    assert_eq!(t.parts(), [l.part(5), l.part(6)]);
     assert_eq!(t.home(), Some(l.part(6)));
     let mut want = was.clone();
     want[4].name = "psboot:fedora".into();
