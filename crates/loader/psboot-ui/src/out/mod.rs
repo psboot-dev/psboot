@@ -355,6 +355,11 @@ impl Out {
         crate::tree::screen::next_class(self.own_tree()?, items, from, class)
     }
 
+    /// Whether nothing is below `sel` in the picture's rows of tiles; never in a column or in text, where Down moves.
+    pub(crate) fn lowest(&self, sel: usize) -> bool {
+        self.pic.as_ref().is_some_and(|p| p.layout.lowest(sel))
+    }
+
     /// The entry above or below in the picture; the one before or after in the list.
     pub(crate) fn step(&self, sel: usize, n: usize, down: bool) -> usize {
         match &self.pic {

@@ -77,6 +77,7 @@ impl Now<'_> {
     fn flag(&self, name: &str, item: Option<usize>) -> bool {
         match name {
             "item.warn" => item.and_then(|i| self.items.get(i)).is_some_and(|it| it.warn),
+            "item.more" => item.and_then(|i| self.items.get(i)).is_some_and(|it| it.more),
             "item.selected" => item == Some(self.sel),
             "item.on" => item.and_then(|i| self.items.get(i)).is_some_and(|it| it.on),
             "item.section" => item.is_some_and(|i| heads(self.items, i)),

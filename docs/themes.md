@@ -103,6 +103,7 @@ shown takes no room. A name psboot does not know is false, and logged.
 | Term | Holds |
 |---|---|
 | `item.selected`, `item.warn` | in the picked entry; in an entry not to be trusted |
+| `item.more` | in an entry with other versions to pick from |
 | `countdown` | the countdown runs |
 | `bar`, `bar.moving` | the installer bar shows; it has no part to show |
 | `menu.back` | a menu to go back from, without a bar |

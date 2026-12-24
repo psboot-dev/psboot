@@ -123,7 +123,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   finds the old bundle or the new one, whole.
 - `/var/lib/psboot/kernel.previous/`: the bundle before it that a system came up on, whole, with the same files.
   `psboot-install kernel` in the OS keeps the one the system runs on there before it swaps; one never booted is not
-  kept. psboot boots it when asked to (`psboot.kernel=previous`, "Previous kernel" in Advanced).
+  kept. psboot boots it when asked to (`psboot.kernel=previous`, "Previous kernel" among the entry's versions).
 - `/run/psboot-kernel/digests` in the OS: the `digests` of the bundle psboot booted, which psboot adds to the archive's
   `usr/lib/psboot-kernel/run/`. Without it (an earlier psboot), `release` tells the bundle the system runs on.
 - The artifact: an OCI artifact, a layer a file, named by its `org.opencontainers.image.title`. `vmlinuz`,

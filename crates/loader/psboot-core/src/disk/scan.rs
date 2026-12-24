@@ -2,6 +2,7 @@
 use super::entries::{Choice, Root, spec};
 use super::look::{Looks, look};
 use super::mount::{peek, peek_as, umount};
+use super::system::Systems;
 use crate::{MNT, MNT_C, bls};
 use psboot_blk::gpt;
 use psboot_blk::probe::probe;
@@ -128,7 +129,7 @@ pub fn node(spec: &str) -> Option<PathBuf> {
 /// entries ([`bls::Mounted::unlisted`]) is left out when another's entries boot it: those are its own.
 pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
     let parts = Sysfs.partitions();
-    let (mut roots, mut looks) = (vec![], Looks::new());
+    let (mut roots, mut looks, mut systems) = (vec![], Looks::new(), Systems::default());
     // The roots without entries, and the root= of the others' entries, each with its device.
     let (mut unlisted, mut named): (Vec<PathBuf>, Vec<(PathBuf, Option<String>)>) = (vec![], vec![]);
     let mut shared = vec![];
@@ -176,6 +177,8 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
                         Some((0, _)) => format!("{} (failed)", bls::title(c, e)),
                         _ => bls::title(c, e),
                     },
+                    version: e.version.clone().unwrap_or_default(),
+                    system: systems.of(&dev, &bls::title(c, e), e),
                     look: look(e, &dev, &mut looks),
                     uki_url: e.uki_url.clone(),
                     bad: e.tries.is_some_and(|t| t.0 == 0),

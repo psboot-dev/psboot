@@ -85,6 +85,10 @@ name beside it.
 `bootctl status` shows it under "Boot Loaders Listed in EFI Variables"; under "Available Boot Loaders on ESP", with
 its version, only from `EFI/BOOT`.
 
+Entries that boot one system, its root the same, are one in the menu: its images to go back to and its other kernels.
+It boots the one that is the default, else the first; `m`, R1 on a pad or down opens the others. Systems in
+subvolumes or ostree stateroots of their own on one partition stay apart.
+
 In the menu `e` edits an entry for one boot and `c` opens a command line (`help`); under Secure Boot there is no
 editor, command line or shell. systemd-boot's keys work too (`h` lists them): `d`/`D` keep the entry as the default and `t`/`T` the
 countdown in EFI variables.
@@ -250,8 +254,8 @@ bundle's archive after it. The archive has the kernel's modules, its firmware an
 them and the bundle's run files to `/run`; in the OS the modules are bound over `/usr/lib/modules`, firmware is
 looked up there first (`firmware_class.path=`), and a timer runs `<updater> kernel` daily, which fetches the bundle
 again when its artifact changed. The bundle the system runs on then stays as `kernel.previous`, whatever number of
-updates come before the next start: when a new kernel does not start, "Previous kernel" in the menu's Advanced boots
-on that one, once, and `psboot.kernel=previous` always. The bind hides the image's own kernel folders while the OS
+updates come before the next start: when a new kernel does not start, "Previous kernel" among an entry's versions
+in the menu boots on that one, once, and `psboot.kernel=previous` always. The bind hides the image's own kernel folders while the OS
 runs: a tool that looks at the image's kernel there (kdump, `dracut`, `rpm -V`) sees the bundle's. Nothing in the
 image changes, so the image updates and rolls back as it always does; the kernel is the bundle's whatever deployment
 boots. ostree, composefs and plain BLS roots (a kernel named `vmlinuz-<release>` or `<release>/linux`) are known;

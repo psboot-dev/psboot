@@ -79,8 +79,18 @@ pub(crate) fn listed<'a>(roots: impl Iterator<Item = &'a Root>) -> (Vec<ui::Item
                 off: off.is_some(),
                 ..Default::default()
             });
-            let (dev, name, id, title) = (r.dev.clone(), e.name.clone(), e.id.clone(), e.title.clone());
-            at.push(At { dev, name, id, title, why, off, program: e.program, look: e.look.clone() });
+            at.push(At {
+                dev: r.dev.clone(),
+                name: e.name.clone(),
+                id: e.id.clone(),
+                title: e.title.clone(),
+                version: e.version.clone(),
+                system: e.system.clone(),
+                why,
+                off,
+                program: e.program,
+                look: e.look.clone(),
+            });
         }
     }
     (shown, at)

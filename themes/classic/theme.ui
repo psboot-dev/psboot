@@ -149,6 +149,11 @@ template_menuitem {
       id = __warn__ when = item.warn attach_left = "${icon_size}*0.93" attach_top = "${icon_size}*0.76"
       width = "${icon_size}*0.36" height = "${icon_size}*0.36"
     }
+    # It has other versions.
+    image {
+      when = item.more attach_left = "${icon_size}*1.32" attach_top = "${icon_size}*0.05" width = "${icon_size}*0.22"
+      height = "${icon_size}*0.22" image = "@mark/more" tint = "${dim}" tint@selected = "${text}"
+    }
     text {
       id = name attach_left = "${icon_size}*0.05" attach_right = "${icon_size}*0.05" attach_top = "${icon_size}*1.235"
       align = center color = "${text}" font = "${font} 400 ${icon_size}*0.17"

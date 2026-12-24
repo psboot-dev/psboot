@@ -1,6 +1,6 @@
 #[cfg(feature = "install")]
 use crate::install;
-use crate::{Boot, Opts, Power, PowerMenu, Root, bls, ui};
+use crate::{Boot, Opts, Power, PowerMenu, Root, bls, disk, ui};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -34,8 +34,6 @@ pub enum Picked {
     Roots(Vec<Root>),
     /// The disks changed: scan them again.
     Rescan,
-    /// The entry of this number of the root on this device: it boots, as picked in the menu.
-    Entry(PathBuf, usize),
 }
 
 /// A part of psboot: what a feature or a machine adds. Every hook has a default that does nothing; they run
@@ -168,6 +166,17 @@ pub trait Plugin: Sync {
     /// Item `n` of [`Plugin::items`] for `place` was picked.
     fn picked(&self, _place: Place, _n: usize) -> Picked {
         Picked::Nothing
+    }
+
+    /// Other ways to start an entry of `system` than its versions, in the menu beside them: another kernel.
+    fn variants(&self, _system: &disk::System) -> Vec<ui::Item> {
+        vec![]
+    }
+
+    /// Item `v` of [`Plugin::variants`] was picked for the entry `e` of `conf`, its root `dev` on /mnt: it boots next, or
+    /// why it cannot.
+    fn variant(&self, _v: usize, _dev: &Path, _conf: &Path, _e: &bls::Entry) -> Result<(), String> {
+        Ok(())
     }
 
     /// Its command line, opened by `c` in the menu and Ctrl-c in the entry editor.

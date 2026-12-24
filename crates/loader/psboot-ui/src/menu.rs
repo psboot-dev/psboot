@@ -34,6 +34,8 @@ pub struct Item {
     pub off: bool,
     /// Triangle or E returns [`Choice::Edit`] for it.
     pub edit: bool,
+    /// It has more to pick from, which M, R1 or, in the lowest row of tiles, Down opens: [`Choice::More`].
+    pub more: bool,
     /// A warning in the corner of its icon: not to be trusted.
     pub warn: bool,
     /// The id systemd-boot gives such an entry (auto-reboot), where it has one: bootctl and systemctl ask for it by this.
@@ -52,6 +54,8 @@ pub enum Choice {
     Back,
     /// An entry's options, to change before it boots.
     Edit(usize),
+    /// What more there is of an item ([`Item::more`]).
+    More(usize),
     /// [`Menu::news`] said so: what was picked then, the seconds left of the countdown, and whether there was
     /// input, which stops a countdown.
     News(usize, Option<u64>, bool),
@@ -260,14 +264,15 @@ pub fn choose(menu: Menu) -> Choice {
         let (events, acts) = inputs.events(Duration::from_millis(if even { 33 } else { 100 }), &mut cur);
         // A key held since before the menu is none of its keys, but stops the countdown.
         touched |= inputs.held();
-        // A click on a BURG theme's button does its action.
-        let mut button = None;
+        // A click on a BURG theme's button does its action, one on a hint what its key does.
+        let (mut button, mut hint) = (None, None);
         if !acts.is_empty() {
             let click = acts.iter().any(|a| matches!(a, Act::Click));
             let hit = out.hit(&cur);
             // A click, or the pointer on an entry, stops the countdown; a mouse that shakes or a palm on a touchpad
             // does not.
             touched |= click || hit.is_some();
+            hint = out.hint(&cur).filter(|_| click && hit.is_none());
             // Pointing picks the entry under the cursor, clicking boots it.
             match hit {
                 Some(i) if click => picked = Some(pick(i)),
@@ -312,6 +317,8 @@ pub fn choose(menu: Menu) -> Choice {
             })
             .collect();
         keys.extend(button.map(|a| (Key::Other, None, false, Some(a))));
+        let hint = hint.and_then(|i| bind::MENU.hint(bind::on_item(state, items.get(sel)), i));
+        keys.extend(hint.filter(|k| *k != Key::Up).map(|k| (k, None, false, None)));
         for (k, h, held, mut theme) in keys {
             touched = true;
             // Enter does what the node with the focus does, nothing when that is none of psboot's actions.
@@ -384,6 +391,7 @@ pub fn choose(menu: Menu) -> Choice {
             }
             match k {
                 Key::Up => sel = out.step(sel, items.len(), false),
+                Key::Down if row && sel < n && items[sel].more && out.lowest(sel) => picked = Some(Choice::More(sel)),
                 Key::Down => sel = out.step(sel, items.len(), true),
                 Key::Left => sel = sel.saturating_sub(across),
                 Key::Right => sel = (sel + across).min(items.len().saturating_sub(1)),
@@ -402,7 +410,8 @@ pub fn choose(menu: Menu) -> Choice {
                     Typed::Go(i) => sel = i.min(items.len().saturating_sub(1)),
                     Typed::End => picked = h.map(|h| Choice::Hot(h, sel)),
                 },
-                Key::Edit => {}
+                Key::More if sel < n && items[sel].more => picked = Some(Choice::More(sel)),
+                Key::Edit | Key::More => {}
             }
         }
         if let Some(p) = picked {

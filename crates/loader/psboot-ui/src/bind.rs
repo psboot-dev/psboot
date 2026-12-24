@@ -4,6 +4,7 @@ use crate::evdev::*;
 use crate::input::Key;
 use crate::keymap;
 use crate::line::Key as T;
+use crate::menu::Item;
 use crate::osk::Press;
 use crate::pad::{EAST, L1, L2, NORTH, Profile, R1, R2, SELECT, SOUTH, START, WEST};
 
@@ -147,6 +148,14 @@ pub(crate) const EDIT: u8 = 2;
 pub(crate) const COMMANDS: u8 = 4;
 /// Its entries are a list.
 pub(crate) const LIST: u8 = 8;
+/// The entry picked has other versions.
+pub(crate) const MORE: u8 = 16;
+
+/// A menu's `state` with what the item `picked` adds to it.
+pub(crate) fn on_item(state: u8, picked: Option<&Item>) -> u8 {
+    let of = |is: fn(&Item) -> bool, bit| if picked.is_some_and(is) { bit } else { 0 };
+    state | of(|i| i.edit, EDIT) | of(|i| i.more, MORE)
+}
 
 pub(crate) const MENU: Screen<Key> = Screen {
     binds: &[&[
@@ -160,6 +169,7 @@ pub(crate) const MENU: Screen<Key> = Screen {
         bind(&[START], Key::Boot),
         Bind { typed: Some('c'), ..bind(&[WEST], Key::Shell) },
         Bind { typed: Some('e'), ..bind(&[NORTH], Key::Edit) },
+        Bind { typed: Some('m'), ..bind(&[R1], Key::More) },
         bind(&[KEY_ESC, KEY_BACK, EAST], Key::Back),
         Bind { typed: Some('k'), ..bind(&[], Key::Up) },
         Bind { typed: Some('j'), ..bind(&[], Key::Down) },
@@ -169,6 +179,7 @@ pub(crate) const MENU: Screen<Key> = Screen {
         hint(&[Key::Up, Key::Down], "↑ ↓", "choose").when(LIST),
         hint(&[Key::Boot], "Enter", "boot").unless(BACK),
         hint(&[Key::Boot], "Enter", "pick").when(BACK),
+        hint(&[Key::More], "M", "versions").when(MORE),
         hint(&[Key::Edit], "E", "edit").when(EDIT),
         hint(&[Key::Back], "Esc", "back").when(BACK),
         hint(&[Key::Shell], "C", "commands").when(COMMANDS),
@@ -224,6 +235,7 @@ pub fn keys(edit: bool, commands: bool) -> String {
     let fixed = [
         ("↑ ↓ ← → k j", "choose (Home, End: the first, the last)", true),
         ("Enter", "boot the entry", true),
+        ("m", "the entry's other versions: earlier images, other kernels (↓ too)", true),
         ("e", "edit the entry for this boot", edit),
         ("c", "the command line", commands),
         ("1 … 9", "the entry of that place", true),
@@ -427,6 +439,13 @@ mod tests {
                 "dpad: ← → choose | cross: Enter pick | triangle: E edit | circle: Esc back"
             ]
         );
+        assert_eq!(
+            shown(&MENU, on_item(0, Some(&Item { edit: true, more: true, ..Default::default() })), ds),
+            [
+                "← → choose | Enter boot | M versions | E edit",
+                "dpad: ← → choose | cross: Enter boot | R1: M versions | triangle: E edit"
+            ]
+        );
         assert_eq!(shown(&TELL, 0, ds), ["Enter OK | Esc back", "cross: Enter OK | circle: Esc back"]);
         assert_eq!(shown(&CONFIRM, 0, ds), ["Enter boot | Esc back", "cross: Enter boot | circle: Esc back"]);
         assert_eq!(shown(&MENU, BACK | COMMANDS, ds)[0], "← → choose | Enter pick | Esc back | C commands");
@@ -510,8 +529,8 @@ mod tests {
         // No character is a bind's and a typed key's.
         assert!(MENU.all().filter_map(|b| b.typed).all(|c| hot(c).is_none()));
         assert_eq!([T::Char('k'), T::Char('j')].map(|k| MENU.term(k)), [Some(Key::Up), Some(Key::Down)]);
-        assert!(keys(true, true).contains("\nO            shut down\n") && keys(true, true).lines().count() == 16);
+        assert!(keys(true, true).contains("\nO            shut down\n") && keys(true, true).lines().count() == 17);
         let locked = keys(false, false);
-        assert!(locked.lines().count() == 14 && !locked.contains("\ne ") && !locked.contains("\nc "));
+        assert!(locked.lines().count() == 15 && !locked.contains("\ne ") && !locked.contains("\nc "));
     }
 }

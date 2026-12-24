@@ -182,7 +182,7 @@ fi
 # the image's own kernel does not set. psboot boots it with the image's initramfs, the bundle's archive and a file of
 # the ESP it was started from (as a Mac's vendorfw); the OS comes up on it with the bundle's modules on
 # /usr/lib/modules, its firmware, its run files and its update timer, SELinux enforcing without denials. Then on the
-# one kept before it, by Advanced's "Previous kernel".
+# one kept before it, by "Previous kernel" among the entry's versions.
 if have bundle BUNDLE_MODULES OVMF; then
     b="$W/bundle"
     rm -rf "$b" && mkdir -p "$b/run/systemd/system/multi-user.target.wants" "$b/esp/vendorfw"
@@ -250,7 +250,7 @@ CHECKS
         check "PSBOOT-TEST label .*modules_object_t" "the modules are not labeled as modules"
         ! grep -aq "PSBOOT-TEST avc " <<<"$log" || { echo "bundle: SELinux denials"; exit 1; }
     fi
-    BOOTC_DISK="$W/bundle.img" ESP_FILE="$W/psboot-test.cpio" FW=uefi KEYS=end,left,ret STEPS="psboot: Advanced:ret" \
+    BOOTC_DISK="$W/bundle.img" ESP_FILE="$W/psboot-test.cpio" FW=uefi KEYS=down STEPS=" versions:end,ret" \
         run bundle-previous "PSBOOT-TEST digests sha256:kernel.previous" "psboot.root=LABEL=EFI-SYSTEM"
     told bundle-previous "booting the kernel in its /var/lib/psboot/kernel.previous" ||
         { echo "bundle-previous: psboot did not boot the bundle kept"; exit 1; }

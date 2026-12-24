@@ -184,6 +184,11 @@ template_menuitem {
         fill = "none" fill@selected = "alpha(${selection}, ${selection_alpha})"
       }
     }
+    # It has other versions.
+    image {
+      when = item.more attach_left = "${icon_size}*1.33" attach_top = "${icon_size}*0.06" width = "${icon_size}*0.2"
+      height = "${icon_size}*0.2" image = "@mark/more" tint = "${dim}" tint@selected = "${text}"
+    }
     panel {
       when = item.selected attach_hcenter = 0 attach_top = "${icon_size}*1.872" width = "${icon_size}*0.282"
       height = "${icon_size}*0.282" radius = full fill = "${button}"

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 /// The hooks only [`crate::run`] and [`crate::boot::launch`] call, or the menu's screen, or [`crate::setup`], which
 /// unmounts /mnt: implemented below, so their signatures are pinned, but not called.
-const PINNED: [&str; 18] = [
+const PINNED: [&str; 19] = [
     "not_passed",
     "early",
     "home",
@@ -25,6 +25,7 @@ const PINNED: [&str; 18] = [
     "arguments",
     "start",
     "picked",
+    "variant",
     "fetch",
     "prepare",
     "boot",
@@ -47,6 +48,8 @@ fn root() -> Root {
         id: "hooks-1".into(),
         name: "hooks-1.conf".into(),
         title: "Hooks".into(),
+        version: String::new(),
+        system: Some(disk::System { root: "/dev/hooks".into(), ..Default::default() }),
         look: Default::default(),
         uki_url: None,
         bad: false,
@@ -202,6 +205,16 @@ impl Plugin for Hooks {
         Picked::Rescan
     }
 
+    fn variants(&self, system: &disk::System) -> Vec<ui::Item> {
+        called("variants");
+        vec![ui::Item { title: format!("Another of {}", system.root.display()), ..Default::default() }]
+    }
+
+    fn variant(&self, _v: usize, _dev: &Path, _conf: &Path, _e: &bls::Entry) -> Result<(), String> {
+        called("variant");
+        Ok(())
+    }
+
     fn console(&self) -> Option<fn()> {
         called("console");
         Some(|| OPENED.store(true, Ordering::Relaxed))
@@ -272,6 +285,8 @@ fn every_hook() {
     assert_eq!(menus.iter().map(|(p, m)| (p.name(), m.id)).collect::<Vec<_>>(), [("hooks", "hooks")]);
     let (shown, at) = listed([root()].iter());
     assert!(shown[0].warn && at[0].why.as_deref() == Some("entry 0 is the test's"));
+    let one = crate::menu::grouped(&at, 0);
+    assert!(one[0].item(&shown, &at).more, "a plugin's variants of its one entry");
     let late = RefCell::new(vec![]);
     assert!(came(&late) && late.borrow()[0].dev == Path::new("/run/hooks"));
     // Behind the menu: a look each second with the devices made, and nothing unlocked, which may ask on the screen;

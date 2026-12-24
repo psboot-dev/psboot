@@ -549,8 +549,7 @@ pub(crate) fn frame(
     cache.images.vector = native;
     let hints = match native {
         true => {
-            let edit = items.get(sel).is_some_and(|i| i.edit);
-            let asked = bind::MENU.hints(keys | if edit { bind::EDIT } else { 0 });
+            let asked = bind::MENU.hints(bind::on_item(keys, items.get(sel)));
             let pad = cache.pad.as_ref();
             let said: Vec<usize> = items.iter().map(|it| widgets::said(f, c.scale(), c.w as f32, it).len()).collect();
             let rows = said.get(sel).is_some_and(|&n| n > 0);
