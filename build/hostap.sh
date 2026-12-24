@@ -40,7 +40,8 @@ for p in wpa_supplicant hostapd; do
         { tail -30 "$W/$p.log"; exit 1; }
     strip -o "$OUT/$p" "$W/src/$p/$p"
 done
-# What wpa_supplicant links statically, for build/licenses.sh: a name and version a line.
+# For build/licenses.sh: wpa_supplicant's licence, and what it links statically, a name and version a line.
+cp "$W/src/COPYING" "$OUT/"
 {
     echo "OpenSSL $(pkg-config --modversion libcrypto)"
     echo "libnl $(pkg-config --modversion libnl-3.0)"

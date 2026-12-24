@@ -1,12 +1,12 @@
 #!/bin/sh
 # <out>/LICENSES (build/psboot.sh's): what the release's files carry, a line each with its version or commit, licence
-# and source, then the licence texts in the tree (psboot's, the fonts' and the keyboard layouts'). The same for x86_64 and arm64: the
-# crates are those of both. Run in the checkout, after the build.
-# Usage: build/licenses.sh <out> <hostap: build/hostap.sh's out> [<uboot-shim>]
+# and source, then the licence texts in the tree and those build/hostap.sh and build/dropbear.sh put beside their
+# programs. The same for x86_64 and arm64: the crates are those of both. Run in the checkout, after the build.
+# Usage: build/licenses.sh <out> <hostap: build/hostap.sh's out> [<uboot-shim, or empty> [<build/dropbear.sh's out>]]
 #   PSBOOT_LICENSE_KERNEL=<line>  a platform's own kernel's line, in place of kernel.org's Linux
 #   PSBOOT_LICENSES=<file>        a platform's lines (its boot chain's), after psboot's own components
 set -eu
-out=$1 hostap=$2 shim=${3:-}
+out=$1 hostap=$2 shim=${3:-} dropbear_out=${4:-}
 ver() { awk -v n="$1" '$1 == n { print $2 }' build/versions; }
 release=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
 kernel=$(cat kernel/version) uboot=$(cat uefi/u-boot.rev) dropbear=$(ver dropbear) wpa=$(ver wpa_supplicant)
@@ -64,9 +64,11 @@ crates() {
     } | LC_ALL=C sort -u | while read -r name v licence; do
         row "$name" "${v#v}" "$licence" "https://crates.io/crates/$name/${v#v}"
     done
-    for f in LICENSE crates/loader/psboot-ui/fonts/OFL.txt crates/loader/psboot-ui/fonts/terminus/OFL.txt \
-        crates/tools/psboot-build/keymaps.COPYING; do
-        printf '\n==> %s <==\n\n' "$f"
-        cat "$f"
+    text() { printf '\n==> %s <==\n\n' "$1" && cat "${2:-$1}"; }
+    for f in LICENSE build/GPL-2.0.txt crates/loader/psboot-ui/fonts/OFL.txt \
+        crates/loader/psboot-ui/fonts/terminus/OFL.txt crates/tools/psboot-build/keymaps.COPYING; do
+        text "$f"
     done
+    [ ! -f "$hostap/COPYING" ] || text "wpa_supplicant's COPYING" "$hostap/COPYING"
+    [ ! -f "$dropbear_out/LICENSE" ] || text "Dropbear's LICENSE" "$dropbear_out/LICENSE"
 } > "$out/LICENSES"

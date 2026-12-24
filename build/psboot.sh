@@ -85,7 +85,7 @@ fi
 WITH='' NAME="psboot-$arch-minimal" "$r/psboot-build" "$r/psboot" "$kernel" "$out"
 NAME='' "$r/psboot-build" "$r/psboot" "$kernel" "$out"
 # What the files carry and their licences, before the zip, which has it too.
-sh build/licenses.sh "$out" "$hostap" ${shim:+"$shim"}
+sh build/licenses.sh "$out" "$hostap" "$shim" "$dropbear"
 # The default with the plugins that are not in it, and the shim, as they go on an ESP.
 sh build/esp.sh "$out" "$arch" ${shim:+"$shim"}
 cp "$kernel"/lib/modules/*/config "$out/psboot-$arch.config"
