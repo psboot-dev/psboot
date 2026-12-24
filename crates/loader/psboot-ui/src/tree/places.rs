@@ -4,11 +4,10 @@
 use super::layout::Rect;
 use super::menu::{Entry, Item as Placed, Menu, choose_class, too_many};
 use super::node::{BUILT_MAX, Node};
+use super::screen::said;
 use super::state::{self, FOCUS, HOVER, OFF, WARN};
 use super::value::{Kind, Sheet, set_parm};
 use crate::menu::{BarAt, Item, MARKS};
-use psboot_rt::log;
-use std::sync::Mutex;
 
 /// The most notes, hints and corner tools put in their places.
 pub const NOTES_MAX: usize = 8;
@@ -156,21 +155,6 @@ fn set_text(n: &mut Node, t: &str) {
         n.set("gfx_text", t);
     }
     n.set("text", t);
-}
-
-/// Lines [`tell`] says in a process at most, and the characters of one.
-const TOLD_MAX: usize = 32;
-const TOLD_LINE_MAX: usize = 240;
-
-/// Says `what` of theme `theme` once a process, at most [`TOLD_MAX`] such lines.
-pub(crate) fn tell(theme: &str, what: String) {
-    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    let line: String = format!("theme {theme}: {what}").chars().take(TOLD_LINE_MAX).collect();
-    if said.len() < TOLD_MAX && !said.contains(&line) {
-        log!("{line}");
-        said.push(line);
-    }
 }
 
 /// The path from `n` to the first node in pre-order whose `id` is `id`, not looking below `skip`.
@@ -359,7 +343,7 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
         }
     }
     if full {
-        tell(theme, format!("its notes and hints would make the screen hold more than {BUILT_MAX} nodes"));
+        said(theme, &format!("its notes and hints would make the screen hold more than {BUILT_MAX} nodes"));
     }
     if menu.timeout.is_none() {
         for (i, placed) in menu.items.iter().enumerate() {
@@ -376,7 +360,7 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
     let mut unknown = vec![];
     walk(&mut menu.screen, &mut vec![], None, &items, sheet, root.child("vars"), now, &mut unknown);
     for u in unknown {
-        tell(theme, u);
+        said(theme, &u);
     }
     hints
 }
