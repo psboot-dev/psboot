@@ -1,6 +1,6 @@
 //! A root that is the image itself, not a tree of a layout's: a distribution installed from its packages.
-use super::{MNT, VAR, VAR_C, bundle, disk, on_root, read_only};
-use psboot_core::{rooted, uki};
+use super::{MNT, VAR, VAR_C, disk, on_root, read_only};
+use psboot_core::{kernel_bundle, rooted, uki};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -42,8 +42,8 @@ fn own_var(tree: &Path, replay: bool, has: &dyn Fn(&Path) -> bool) -> Option<Pat
 /// The configurations of `kernel`, a kernel's file or a UKI, booted with the root `tree`: of its release, in the
 /// modules' directory or beside it, as Debian and Ubuntu have it; of every kernel in the tree when it does not say.
 pub fn configs(tree: &Path, kernel: &Path) -> Vec<PathBuf> {
-    let Some(release) = release(kernel) else { return bundle::configs(tree, None) };
-    bundle::kernel_configs(tree, &release, kernel)
+    let Some(release) = release(kernel) else { return kernel_bundle::configs(tree, None) };
+    kernel_bundle::kernel_configs(tree, &release, kernel)
 }
 
 /// The configuration beside `kernel`, where that says its release: without its root.
@@ -59,7 +59,7 @@ fn release(kernel: &Path) -> Option<String> {
         return Some(r.to_string());
     }
     if name.to_ascii_lowercase().ends_with(".efi") {
-        let uname = uki::section(&mut psboot_core::open_file(kernel, 0).ok()?, 0, ".uname", 4096).ok()??;
+        let uname = uki::section(&mut psboot_rt::open_file(kernel, 0).ok()?, 0, ".uname", 4096).ok()??;
         return Some(String::from_utf8_lossy(&uname).trim_end_matches('\0').trim().into());
     }
     let dir = kernel.parent()?;

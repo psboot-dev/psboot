@@ -306,7 +306,7 @@ pub(crate) fn choose(
                     match p.variant(v, &c.dev, conf, e) {
                         Ok(()) => return Ended::Chosen(c),
                         Err(e) => {
-                            disk::umount(psboot_core::MNT_C);
+                            disk::umount(psboot_rt::MNT_C);
                             log!("{}: {e}", a.title);
                             ui::tell(title(), &format!("Cannot boot {}", a.title), &e);
                         }

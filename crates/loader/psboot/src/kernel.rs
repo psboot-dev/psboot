@@ -1,11 +1,12 @@
 //! Another kernel (README): an entry whose image's kernel is not one the machine runs boots the kernel bundle in
-//! its root's /var ([`psboot_core::kernel_bundle`]) instead, with the entry's own initramfs and the bundle's
+//! its root's /var ([`psboot_formats::kernel_bundle`]) instead, with the entry's own initramfs and the bundle's
 //! archive after it. An update keeps the bundle before it that started: "Previous kernel" beside an entry's versions
 //! boots it on that one, and so does psboot itself once the new one failed to start [`TRIES`] times. A system that has
 //! none (a live image, one just installed from it) boots the one in psboot's own directory ([`OWN_BUNDLE`]).
 use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, failed_boot, log, policy, ui};
-use psboot_core::kernel_bundle::{self as bundle, configs, native, words};
+use psboot_core::kernel_bundle::{configs, native};
 use psboot_core::rooted;
+use psboot_formats::kernel_bundle::{self as bundle, words};
 use std::ffi::CStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -425,7 +426,7 @@ impl Plugin for Kernel {
                 }
             }
         };
-        let (how, scratch) = (How { mode, picked, locked: policy().locked }, Path::new(psboot_core::SCRATCH));
+        let (how, scratch) = (How { mode, picked, locked: policy().locked }, Path::new(psboot_rt::SCRATCH));
         swap(b, how, scratch, find).unwrap_or_else(|e| failed_boot(e));
     }
 }
@@ -495,7 +496,7 @@ fn swap(b: &mut Boot, how: How, scratch: &Path, find: impl Fn(&Boot) -> Option<F
 fn count(f: &Found) -> bool {
     let Some(left) = f.bundle.tries.and_then(|t| t.checked_sub(1)) else { return false };
     let on = |(dir, _): &(&str, _)| f.bundle.at.starts_with(dir);
-    let at = [(ROOT, ROOT_C), (VAR, VAR_C)].into_iter().find(on).map_or(psboot_core::MNT_C, |(_, at)| at);
+    let at = [(ROOT, ROOT_C), (VAR, VAR_C)].into_iter().find(on).map_or(psboot_rt::MNT_C, |(_, at)| at);
     // It says why.
     if !disk::remount_rw_at(at) {
         return false;
@@ -529,7 +530,7 @@ fn run_files(digests: &str) -> std::io::Result<Vec<u8>> {
 /// after it, in `scratch`, in memory: the root they are on is unmounted before the kexec.
 fn stage(bundle: &Bundle, initrd: &Path, scratch: &Path) -> Result<(PathBuf, PathBuf), String> {
     let size = |p: &Path| fs::metadata(p).map_or(0, |m| m.len());
-    let room = psboot_core::room();
+    let room = psboot_rt::room();
     let total = size(&bundle.kernel) + size(&bundle.archive) + size(initrd);
     if total > room {
         return Err(too_big(total));

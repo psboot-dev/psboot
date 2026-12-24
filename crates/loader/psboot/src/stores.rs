@@ -70,7 +70,7 @@ pub(crate) fn stores_on(d: &Drive) -> Vec<Layout> {
 
 /// A store's small file: a regular file of `max` bytes at most, and no link, which may lead to what never ends.
 fn read(p: &Path, max: u64) -> Option<Vec<u8>> {
-    psboot_core::read_file(p, max).ok()
+    psboot_rt::read_file(p, max).ok()
 }
 
 /// The layouts under `images`, by their directories' names.

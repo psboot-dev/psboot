@@ -59,7 +59,7 @@ pub(crate) use opts::{Want, one_shot, opts, policy};
 pub(crate) use power::reboot;
 pub use power::{Power, power};
 use power::{PowerMenu, power_button};
-pub use psboot_core::{bls, cmdline, config, disk, kexec, modules, option};
+pub use psboot_core::{cmdline, config, disk, kexec, modules, option};
 pub use psboot_formats::cpio;
 pub use psboot_rt::{MNT, MNT_C, boolean, kernel_cmdline, kernel_option, log, name, set_kernel_cmdline, set_name};
 pub use psboot_ui as ui;
@@ -72,6 +72,14 @@ use std::fs;
 use std::path::Path;
 use std::process::exit;
 use std::sync::atomic::Ordering;
+
+/// A root's entries ([`psboot_core::bls`]) and what their files say ([`psboot_formats::bls`]).
+pub mod bls {
+    /// psboot-ps5's name for it.
+    pub use psboot_core::bls::Mounted as Root;
+    pub use psboot_core::bls::*;
+    pub use psboot_formats::bls::{Entry, counter, entry_files, loader_id, named, options};
+}
 
 pub fn fail(msg: impl std::fmt::Display) -> ! {
     ui::quiet(false);
@@ -97,7 +105,7 @@ pub fn screen() {
         if std::process::id() != 1 && std::env::args_os().nth(1).is_some_and(|a| a == kexec::ASK_LOCKED) {
             exit(kexec::locked_answer(kexec::locked_down()));
         }
-        psboot_core::hush_by_default();
+        psboot_rt::hush_by_default();
         ui::hush();
         ui::logo_log();
     });
@@ -115,7 +123,7 @@ fn setup(title: &'static str, plugins: Vec<&'static dyn Plugin>) {
         asked.or_else(|| psboot_core::home::holds_own_dir(name).then_some(0))
     });
     ui::on_power(power_button);
-    disk::umount(psboot_core::MNT_C);
+    disk::umount(psboot_rt::MNT_C);
 }
 
 /// No menu, whatever its seconds: an entry or a shell is asked for, or a plugin says so.

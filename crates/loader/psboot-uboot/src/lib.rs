@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use psboot_blk::gpt;
-use psboot_core::cpio::{self, Entry};
+use psboot_core::cpio::append_to;
 use psboot_core::disk::Kind;
+use psboot_formats::cpio::{self, Entry};
 use psboot_rt::efivar::{self, LOADER, NV_BS_RT};
 
 /// The uefi plugin's shim, for kernels that no UEFI (or only U-Boot's) started.
@@ -124,7 +125,7 @@ fn initrd_and(initrd: &Path, more: &[u8], tmp: &Path) -> io::Result<PathBuf> {
         return Ok(initrd.to_path_buf());
     }
     let out = tmp.join("initrd");
-    cpio::append_to(initrd, more, &out)?;
+    append_to(initrd, more, &out)?;
     Ok(out)
 }
 
@@ -709,7 +710,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("psboot-uboot-saver-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         fs::write(d.join("initrd"), b"07070").unwrap();
-        cpio::append_to(&d.join("initrd"), &b, &d.join("out")).unwrap();
+        append_to(&d.join("initrd"), &b, &d.join("out")).unwrap();
         let both = fs::read(d.join("out")).unwrap();
         assert_eq!((&both[..8], &both[8..]), (&b"07070\0\0\0"[..], &b[3..]));
         fs::remove_dir_all(&d).unwrap();

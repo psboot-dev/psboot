@@ -1,11 +1,10 @@
 //! A system psboot-install put in free space, deleted with its boot entries on psboot's ESP.
 use super::free::renumbered;
 use super::{Doing, Drive, Found, Installer, Line, Outcome, Screens, line, model, run_child, size};
-use crate::log;
 use crate::stores::{part_node, with_store};
+use crate::{bls, log};
 use psboot_blk::drives::{Partition, Table};
 use psboot_blk::free::MARK;
-use psboot_core::bls;
 use std::path::Path;
 
 /// A partition that can be removed: its drive, it, the system on it, where its root or psboot's ESP says, and
@@ -43,7 +42,7 @@ pub(crate) fn on_esp(d: &Drive, p: &Partition) -> Vec<String> {
     let want = format!("root=UUID={uuid}");
     let names = |e: &bls::Entry| bls::options(e).iter().any(|o| o.eq_ignore_ascii_case(&want));
     let titles = with_store(&esp, |top| {
-        bls::Root(top).entries().iter().filter(|(_, e)| names(e)).map(|(c, e)| bls::title(c, e)).collect()
+        bls::Mounted(top).entries().iter().filter(|(_, e)| names(e)).map(|(c, e)| bls::title(c, e)).collect()
     });
     titles.unwrap_or_default()
 }
@@ -51,7 +50,7 @@ pub(crate) fn on_esp(d: &Drive, p: &Partition) -> Vec<String> {
 /// The system on partition `p` of `d`: the title of the first of its boot entries, read with the partition mounted
 /// read-only; None where there is none.
 pub(crate) fn system(d: &Drive, p: &Partition) -> Option<String> {
-    let entries = with_store(&part_node(&d.name, p.n), |top| bls::Root(top).entries()).ok()?;
+    let entries = with_store(&part_node(&d.name, p.n), |top| bls::Mounted(top).entries()).ok()?;
     entries.first().map(|(conf, e)| bls::title(conf, e)).filter(|t| !t.is_empty())
 }
 

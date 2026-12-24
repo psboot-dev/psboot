@@ -25,7 +25,7 @@ pub(super) struct Conf {
     pub(super) auto: [Option<bool>; 4],
     pub(super) on_error: OnError,
     pub(super) beep: bool,
-    /// `log-level`, as [`psboot_core::level`] numbers it.
+    /// `log-level`, as [`psboot_rt::level`] numbers it.
     pub(super) level: Option<u8>,
     /// As read, which systemd-boot measures.
     pub(super) text: Option<String>,
@@ -125,7 +125,7 @@ fn keys(at: &Path) -> Vec<Keys> {
         .filter_map(|d| {
             let vars: Vec<_> = ["db", "dbx", "KEK", "PK"]
                 .into_iter()
-                .filter_map(|v| Some((v, psboot_core::read_file(d.path().join(format!("{v}.auth")), AUTH_MAX).ok()?)))
+                .filter_map(|v| Some((v, psboot_rt::read_file(d.path().join(format!("{v}.auth")), AUTH_MAX).ok()?)))
                 .collect();
             let have = |n| vars.iter().any(|(v, _)| *v == n);
             (have("db") && have("KEK") && have("PK"))
@@ -193,7 +193,7 @@ fn conf_on(dev: &Path) -> Option<Conf> {
 /// loader.conf and the keys in the loader directory of the file system on `top`; none when it has neither.
 pub(super) fn conf_in(top: &Path) -> Option<Conf> {
     let at = ["loader", "boot/loader"].iter().map(|d| top.join(d)).find(|d| d.is_dir())?;
-    let text = psboot_core::read_text(at.join("loader.conf"), CONF_MAX).ok();
+    let text = psboot_rt::read_text(at.join("loader.conf"), CONF_MAX).ok();
     if text.is_none() && !at.join("keys").is_dir() {
         return None;
     }
@@ -212,15 +212,15 @@ pub(super) fn conf(text: &str) -> Conf {
             Some(("preferred", v)) => c.preferred = Some(v.into()),
             Some(("default", v)) => c.default = Some(v.into()),
             Some(("timeout", v)) => c.menu = timeout(v),
-            Some(("editor", v)) => c.editor = psboot_core::boolean(v).unwrap_or(c.editor),
-            Some(("beep", v)) => c.beep = psboot_core::boolean(v).unwrap_or(c.beep),
-            Some(("log-level", v)) => c.level = psboot_core::level(v).or(c.level),
+            Some(("editor", v)) => c.editor = psboot_rt::boolean(v).unwrap_or(c.editor),
+            Some(("beep", v)) => c.beep = psboot_rt::boolean(v).unwrap_or(c.beep),
+            Some(("log-level", v)) => c.level = psboot_rt::level(v).or(c.level),
             Some((k, v)) if AUTO.contains(&k) => {
                 let n = AUTO.iter().position(|a| *a == k).unwrap_or_default();
-                c.auto[n] = psboot_core::boolean(v).or(c.auto[n]);
+                c.auto[n] = psboot_rt::boolean(v).or(c.auto[n]);
             }
             Some(("reboot-on-error", v)) => {
-                c.on_error = match (v, psboot_core::boolean(v)) {
+                c.on_error = match (v, psboot_rt::boolean(v)) {
                     ("auto", _) => OnError::Auto,
                     (_, Some(true)) => OnError::Yes,
                     (_, Some(false)) => OnError::No,

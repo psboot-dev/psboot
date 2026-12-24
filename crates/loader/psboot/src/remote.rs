@@ -127,7 +127,7 @@ fn serve() -> Result<(Child, String, usize), String> {
     if !Path::new(DROPBEAR).exists() {
         return Err("no dropbear: the remote plugin is not there".into());
     }
-    let text = psboot_core::read_text(KEYS, KEYS_MAX).unwrap_or_default();
+    let text = psboot_rt::read_text(KEYS, KEYS_MAX).unwrap_or_default();
     let n = keys(&text);
     if n == 0 {
         return Err("no keys in psboot/authorized_keys".into());

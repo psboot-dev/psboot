@@ -1,8 +1,8 @@
 //! Boot counting: the tries left in an entry's file name, counted down before its boot.
 use super::conf::{CONF, OnError};
-use crate::log;
-use psboot_core::bls;
-use psboot_core::{disk, efivar};
+use crate::{bls, log};
+use psboot_core::disk;
+use psboot_rt::efivar;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -81,7 +81,7 @@ pub fn forget_counted() {
 /// partition used and replaced ([`psboot_core::seed`]); both write to its disk, `dev`. A directory (a network's
 /// entries) is no disk: nothing there is written, nor on one [`disk::unwritable`].
 pub fn before_boot(dev: &Path, file: &Path, arg_ok: bool) -> Option<Counted> {
-    let root = Path::new(psboot_core::MNT);
+    let root = Path::new(psboot_rt::MNT);
     if disk::Kind::of(dev) != disk::Kind::Disk {
         return None;
     }
@@ -97,11 +97,11 @@ pub fn before_boot(dev: &Path, file: &Path, arg_ok: bool) -> Option<Counted> {
     if how.is_none() && seed.is_none() {
         return None;
     }
-    if let Some(why) = disk::unwritable(psboot_core::MNT_C) {
+    if let Some(why) = disk::unwritable(psboot_rt::MNT_C) {
         log!("not counting this boot or using a random seed: {why}");
         return None;
     }
-    if !disk::remount_rw_at(psboot_core::MNT_C) {
+    if !disk::remount_rw_at(psboot_rt::MNT_C) {
         log!("not counting this boot or using a random seed: {} is read-only", root.display());
         return None;
     }
@@ -113,7 +113,7 @@ pub fn before_boot(dev: &Path, file: &Path, arg_ok: bool) -> Option<Counted> {
     }
     let counted = how.and_then(|how| count(dev, root, file, how));
     unsafe { libc::sync() };
-    disk::remount_ro_at(psboot_core::MNT_C);
+    disk::remount_ro_at(psboot_rt::MNT_C);
     counted
 }
 

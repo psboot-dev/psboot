@@ -1,6 +1,8 @@
 //! Plugins: `.psb` cpio archives (zstd or not) in psboot's own directory, unpacked into its root. Under Secure
 //! Boot an unsigned one may only bring modules, features, themes, icons, fonts and pads.
-use psboot_core::{cpio, kexec, tpm};
+use psboot_core::cpio::{under, unpack_without_links};
+use psboot_core::{kexec, tpm};
+use psboot_formats::cpio;
 use psboot_rt::{CONNECTIONS, KEYS, SHARE, THEME, log};
 use psboot_sig as sig;
 use std::borrow::Cow;
@@ -166,9 +168,9 @@ fn unpack_as(
             ));
         }
         // A link there before, a signed plugin's say, would take its files elsewhere.
-        return cpio::unpack_without_links(&entries, root).map(|_| ());
+        return unpack_without_links(&entries, root).map(|_| ());
     }
-    cpio::unpack(&entries, root).map(|_| ())
+    psboot_core::cpio::unpack(&entries, root).map(|_| ())
 }
 
 /// The whole file into PCR 12 when there is a TPM, before anything of it is used; one that cannot be is left out.
@@ -196,7 +198,7 @@ fn data(e: &cpio::Entry) -> bool {
         return true;
     }
     let root = Path::new("/");
-    let Some(p) = cpio::under(root, e.name).filter(|_| e.mode & 0o170000 == cpio::FILE) else { return false };
+    let Some(p) = under(root, e.name).filter(|_| e.mode & 0o170000 == cpio::FILE) else { return false };
     let below = |d: &Path| p.strip_prefix(root.join(d)).is_ok_and(|r| r.components().next().is_some());
     MODULES.iter().chain(&[FEATURES]).map(Path::new).any(below)
         || UNSIGNED_SHARE.iter().any(|d| below(&Path::new(SHARE).join(d)))
@@ -231,7 +233,7 @@ pub fn modules(feature: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psboot_core::cpio::{DIR as D, Entry, FILE};
+    use psboot_formats::cpio::{DIR as D, Entry, FILE};
 
     #[test]
     fn loads_once_and_for_its_kernel() {

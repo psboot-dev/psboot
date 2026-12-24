@@ -185,7 +185,7 @@ pub fn download(url: &str, to: &Path, max: u64, headers: &[String]) -> Result<u6
 /// [`download`], a server's refusal an [`http::Status`] in the error.
 pub fn get(url: &str, to: &Path, max: u64, headers: &[String]) -> std::io::Result<u64> {
     ready();
-    let max = max.min(psboot_core::room());
+    let max = max.min(psboot_rt::room());
     if url.starts_with(HTTP) {
         return http::file(url, to, max, headers);
     }

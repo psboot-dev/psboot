@@ -1,7 +1,9 @@
 //! What is typed to boot, at the command line or in an entry's editor: GRUB's `linux` and `initrd`, and `uki`
 //! for a unified kernel image, their files on the root mounted on /mnt. Under Secure Boot none of it is taken.
 use crate::scratch;
-use psboot_core::{MNT, bls, cpio, uki};
+use psboot_core::{bls, uki};
+use psboot_formats::cpio;
+use psboot_rt::MNT;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -49,8 +51,8 @@ impl Typed {
         let file = self.file(args.next().ok_or_else(|| format!("{word} <file> [<argument>...]"))?)?;
         let kernel = match word {
             "uki" => {
-                let (kernel, initrd) = uki::split(&file, Path::new(psboot_core::SCRATCH))
-                    .map_err(|e| format!("{}: {e}", file.display()))?;
+                let (kernel, initrd) =
+                    uki::split(&file, Path::new(psboot_rt::SCRATCH)).map_err(|e| format!("{}: {e}", file.display()))?;
                 self.initrd = vec![initrd];
                 kernel
             }

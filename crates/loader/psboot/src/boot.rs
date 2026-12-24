@@ -51,7 +51,7 @@ pub(crate) fn entry_on(dev: &Path, name: &str, id: &str) -> Result<(Vec<(PathBuf
     match list.iter().position(|x| named(x) && same(x)).or_else(|| list.iter().position(named)) {
         Some(at) => Ok((list, at)),
         None => {
-            disk::umount(psboot_core::MNT_C);
+            disk::umount(psboot_rt::MNT_C);
             Err(format!("{name} is no longer on {}", dev.display()))
         }
     }
@@ -163,9 +163,7 @@ fn chosen(o: &Opts, roots: &[Root], args: &[String], c: menu::Chosen) -> Result<
             let whole = checks.is_some();
             let (kernel, initrd, own) = match checks {
                 Some((u, i)) => signed(u, i, e.profile),
-                None => {
-                    bls::mounted().boot_files(conf, read, Path::new(psboot_core::SCRATCH)).map(|(k, i)| (k, i, None))
-                }
+                None => bls::mounted().boot_files(conf, read, Path::new(psboot_rt::SCRATCH)).map(|(k, i)| (k, i, None)),
             }?;
             let mut stub = Stub::entry(uki.zip(image).map(|(u, i)| (u, i, e.profile)));
             stub.sealed = own.is_some();
@@ -192,7 +190,7 @@ fn devicetree(e: &bls::Entry) -> Result<Option<Vec<u8>>, String> {
         }
         (Some(p), _) => {
             let file = bls::mounted().resolve(p).ok_or_else(|| io::Error::other("not found"));
-            let tree = file.and_then(|f| psboot_core::read_file(f, psboot_core::uki::DTB_MAX));
+            let tree = file.and_then(|f| psboot_rt::read_file(f, psboot_core::uki::DTB_MAX));
             Some(tree.map_err(|err| format!("devicetree {p}: {err}"))?)
         }
         (None, Some(u)) if taken => psboot_core::uki::dtb(&u, e.profile, psboot_core::chid::Machine::this())
@@ -213,7 +211,7 @@ fn uki_url(e: bls::Entry) -> Result<bls::Entry, String> {
     let Some(url) = e.uki_url.clone() else { return Ok(e) };
     #[cfg(feature = "net")]
     {
-        let to = Path::new(psboot_core::SCRATCH).join("uki-url.efi");
+        let to = Path::new(psboot_rt::SCRATCH).join("uki-url.efi");
         log!("fetching {url}");
         network::fetch(&url, &to)?;
         Ok(bls::Entry { file: Some(to), ..e })
@@ -227,13 +225,13 @@ fn uki_url(e: bls::Entry) -> Result<bls::Entry, String> {
 fn signed(uki: &Path, image: &Path, profile: u32) -> Result<(PathBuf, PathBuf, Option<Vec<String>>), String> {
     let at = |e: io::Error| format!("{}: {e}", uki.display());
     // Read once: what is checked is what boots.
-    let b = psboot_core::open_file(image, 0).and_then(|f| psboot_core::read_all(f, psboot_core::room())).map_err(at)?;
+    let b = psboot_rt::open_file(image, 0).and_then(|f| psboot_rt::read_all(f, psboot_rt::room())).map_err(at)?;
     psboot_sig::pe::verify(&b)
         .and_then(|()| psboot_sig::sbat::verify(&b))
         .map_err(|e| format!("Secure Boot refused {}: {e}", uki.display()))?;
     let mut f = io::Cursor::new(&b);
     let own = psboot_core::uki::info_at(&mut f, profile).map_err(at)?.cmdline;
-    let (kernel, initrd) = psboot_core::uki::split_at(&mut f, Path::new(psboot_core::SCRATCH), profile).map_err(at)?;
+    let (kernel, initrd) = psboot_core::uki::split_at(&mut f, Path::new(psboot_rt::SCRATCH), profile).map_err(at)?;
     Ok((kernel, initrd, (!own.is_empty()).then(|| own.split_whitespace().map(String::from).collect())))
 }
 
@@ -328,13 +326,13 @@ fn checked(b: &Boot, given: &Path, kernel: PathBuf) -> PathBuf {
         return kernel;
     }
     let refused = |e: String| -> ! { failed_boot(format!("Secure Boot refused {}: {e}", kernel.display())) };
-    let read = psboot_core::open_file(&kernel, 0).and_then(|f| psboot_core::read_all(f, psboot_core::room()));
+    let read = psboot_rt::open_file(&kernel, 0).and_then(|f| psboot_rt::read_all(f, psboot_rt::room()));
     let image = read.unwrap_or_else(|e| refused(e.to_string()));
     if let Err(e) = psboot_sig::pe::verify(&image) {
         refused(format!("{e} (the kernel is not locked down: psboot checks what it boots)"));
     }
-    let to = Path::new(psboot_core::SCRATCH).join("checked-kernel");
-    fs::create_dir_all(psboot_core::SCRATCH)
+    let to = Path::new(psboot_rt::SCRATCH).join("checked-kernel");
+    fs::create_dir_all(psboot_rt::SCRATCH)
         .and_then(|()| fs::write(&to, &image))
         .unwrap_or_else(|e| refused(e.to_string()));
     to
@@ -423,7 +421,7 @@ mod tests {
 
     #[test]
     fn an_initrd_that_does_not_unpack_leaves_the_root() {
-        use psboot_core::cpio::{Entry, FILE, write};
+        use psboot_formats::cpio::{Entry, FILE, write};
         let d = std::env::temp_dir().join(format!("psboot-switch-{}", std::process::id()));
         let (root, initrd, staged) = (d.join("root"), d.join("initrd"), d.join("root/staged"));
         fs::create_dir_all(root.join("usr/lib")).unwrap();

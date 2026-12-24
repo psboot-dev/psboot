@@ -1,7 +1,7 @@
 //! An entry's editor: its lines as GRUB's editor shows them, booted as changed for this boot.
 use super::{At, console};
 use crate::{Files, Opts, bls, disk, log, plugins, policy, title, typed, ui};
-use psboot_core::MNT;
+use psboot_rt::MNT;
 use std::path::Path;
 
 /// An entry as GRUB's editor shows one: `word` (linux, or uki) with `kernel` and the arguments it would boot
@@ -51,7 +51,7 @@ pub(super) fn edit(o: &Opts, args: &[String], a: &At) -> Option<Files> {
             ui::Edited::Back => break None,
         }
     };
-    disk::umount(psboot_core::MNT_C);
+    disk::umount(psboot_rt::MNT_C);
     if files.is_some() {
         log!("{title} as edited: {}", lines.join("; "));
     }
@@ -77,7 +77,7 @@ fn to_edit(o: &Opts, args: &[String], a: &At) -> Option<(String, Vec<String>)> {
 
 /// The editor's shell, with the root on `dev` off /mnt until it ends; false when the root cannot go back.
 fn shell_on(dev: &Path, console: Option<fn()>) -> bool {
-    disk::umount(psboot_core::MNT_C);
+    disk::umount(psboot_rt::MNT_C);
     if let Some(open) = console {
         open();
     }
