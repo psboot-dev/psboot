@@ -106,13 +106,28 @@ fn profiles(s: &[Section]) -> u32 {
 }
 
 fn text(f: &mut (impl Read + Seek), s: &Section) -> io::Result<String> {
+    Ok(String::from_utf8_lossy(&bytes(f, s)?).trim_end_matches('\0').trim().to_string())
+}
+
+/// A .cmdline, as [`decoded`].
+fn cmdline(f: &mut (impl Read + Seek), s: &Section) -> io::Result<String> {
+    Ok(decoded(&bytes(f, s)?).trim().to_string())
+}
+
+/// A text section's bytes.
+fn bytes(f: &mut (impl Read + Seek), s: &Section) -> io::Result<Vec<u8>> {
     if s.len > TEXT_MAX {
         return Err(bad("a text section that large"));
     }
     let mut b = vec![0u8; s.len as usize];
     f.seek(SeekFrom::Start(s.at))?;
     f.read_exact(&mut b)?;
-    Ok(String::from_utf8_lossy(&b).trim_end_matches('\0').trim().to_string())
+    Ok(b)
+}
+
+/// Kernel arguments as systemd-stub decodes them, and so measures them.
+pub(crate) fn decoded(b: &[u8]) -> String {
+    String::from_utf16_lossy(&psboot_chain::ucs2::decode(b).collect::<Vec<_>>())
 }
 
 /// Its command line and os-release, for the menu and the entry id, of one profile; how many it has, and that
@@ -142,8 +157,9 @@ pub fn info_at(f: &mut (impl Read + Seek), n: u32) -> io::Result<Info> {
     if find(&s, ".linux").is_none() {
         return Err(bad("no .linux"));
     }
+    let cmdline = find(&s, ".cmdline").map_or(Ok(String::new()), |x| cmdline(f, x))?;
     let mut get = |n| find(&s, n).map_or(Ok(String::new()), |x| text(f, x));
-    let (cmdline, osrel, profile) = (get(".cmdline")?, get(".osrel")?, get(".profile")?);
+    let (osrel, profile) = (get(".osrel")?, get(".profile")?);
     Ok(Info { cmdline, osrel, profiles: profiles(&all), profile })
 }
 
@@ -154,10 +170,11 @@ pub fn osrel<'a>(osrel: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// The sections systemd-stub measures into PCR 11, in its order: its unified sections but .pcrsig; of the
-/// .dtbauto, the one it picks.
-const MEASURED: [&str; 14] = [
+/// .dtbauto, the one it picks; no .efifw, which it measures only once one is for the machine's hardware ID, as none
+/// is up to its v261.
+const MEASURED: [&str; 13] = [
     ".linux", ".osrel", ".cmdline", ".initrd", ".ucode", ".splash", ".dtb", ".uname", ".sbat", ".pcrpkey", ".profile",
-    ".dtbauto", ".hwids", ".efifw",
+    ".dtbauto", ".hwids",
 ];
 
 /// What systemd-stub measures of profile `n` on `machine`, to `each`: each section's name and its data as it
@@ -172,7 +189,8 @@ pub fn measured(
     let s = profile(&all, n)?;
     let auto = dtbauto(f, &groups(&all, n), machine);
     for name in MEASURED {
-        let Some(x) = (if name == ".dtbauto" { auto } else { find(&s, name) }) else { continue };
+        let x = if name == ".dtbauto" { auto } else { find(&s, name) };
+        let Some(x) = x.filter(|x| x.virt > 0) else { continue };
         f.seek(SeekFrom::Start(x.at))?;
         let exact = Exact { inner: f.by_ref(), left: x.len };
         each(name, &mut exact.chain(io::repeat(0).take(x.virt.saturating_sub(x.len))))?;
@@ -256,8 +274,9 @@ pub fn addon(b: &[u8], machine: &Machine) -> io::Result<Addon> {
         Some(x) => Some(data(f, x, max)?),
         None => dtb,
     };
-    let mut text = |name| find(&s, name).map(|x| text(f, x)).transpose();
-    Ok(Addon { cmdline: text(".cmdline")?, uname: text(".uname")?, dtb, ucode, initrd })
+    let cmdline = find(&s, ".cmdline").map(|x| cmdline(f, x)).transpose()?;
+    let uname = find(&s, ".uname").map(|x| text(f, x)).transpose()?;
+    Ok(Addon { cmdline, uname, dtb, ucode, initrd })
 }
 
 /// The kernel and initrd as files in `dir`: its microcode (.ucode) first in the initrd, as systemd-stub puts
@@ -348,6 +367,31 @@ pub(crate) mod tests {
         };
         assert!(measure(&b).is_ok());
         assert_eq!(measure(&b[..at + 3]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// As systemd-stub: UTF-8 without what UCS-2 cannot hold, and neither an empty section nor .efifw in PCR 11.
+    #[test]
+    fn decoded_and_measured() {
+        let dir = std::env::temp_dir().join(format!("psboot-uki-decoded-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let line = b" a=\xc3\xa9\xed\x95\x9c b=\xff\xf0\x9f\x98\xba! \0past";
+        let parts: [(&str, &[u8]); 4] = [(".linux", b"K"), (".cmdline", line), (".ucode", b""), (".efifw", b"F")];
+        let p = fake(&dir, &parts);
+        let mut f = File::open(&p).unwrap();
+        assert_eq!(info_at(&mut f, 0).unwrap().cmdline, "a=\u{e9}\u{d55c} b=!");
+        let mut names = vec![];
+        measured(&mut f, 0, &Machine::Ids(vec![]), |n, _| {
+            names.push(n.to_string());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(names, [".linux", ".cmdline"]);
+        let p = fake(&dir, &[(".cmdline", line)]);
+        assert_eq!(
+            addon(&fs::read(p).unwrap(), &Machine::Ids(vec![])).unwrap().cmdline.as_deref(),
+            Some("a=\u{e9}\u{d55c} b=!")
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 

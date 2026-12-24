@@ -46,31 +46,11 @@ const KINDS: [&[usize]; 12] = [
 /// Microsoft's namespace for them, 70ffd812-4c7f-4c7d-0000-000000000000.
 const NAMESPACE: Chid = [0x70, 0xff, 0xd8, 0x12, 0x4c, 0x7f, 0x4c, 0x7d, 0, 0, 0, 0, 0, 0, 0, 0];
 
-/// An SMBIOS string as it is hashed: without leading spaces, then leading zeros, and trailing spaces, in UTF-16
-/// as systemd-stub decodes UTF-8 (xstrn8_to_16: what is not a character of the BMP is left out).
+/// An SMBIOS string as it is hashed: without leading spaces, then leading zeros, and trailing spaces, in UCS-2.
 fn hashable(s: &[u8]) -> Vec<u16> {
     let s = &s[..s.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1)];
     let s = &s[s.iter().position(|&b| b != b' ').unwrap_or(s.len())..];
-    let mut s = &s[s.iter().position(|&b| b != b'0').unwrap_or(s.len())..];
-    let mut v = vec![];
-    while let Some(&b) = s.first() {
-        let (len, bits) = match b {
-            0..0x80 => (1, b as u32),
-            _ if b & 0xe0 == 0xc0 => (2, b as u32 & 0x1f),
-            _ if b & 0xf0 == 0xe0 => (3, b as u32 & 0x0f),
-            _ if b & 0xf8 == 0xf0 => (4, b as u32 & 0x07),
-            _ if b & 0xfc == 0xf8 => (5, b as u32 & 0x03),
-            _ if b & 0xfe == 0xfc => (6, b as u32 & 0x01),
-            _ => (1, u32::MAX),
-        };
-        let rest = s.get(1..len).filter(|r| r.iter().all(|&c| c & 0xc0 == 0x80));
-        let c = rest.map_or(u32::MAX, |r| r.iter().fold(bits, |c, &r| c << 6 | (r & 0x3f) as u32));
-        if c < 0xd800 || (0xe000..0x10000).contains(&c) {
-            v.push(c as u16);
-        }
-        s = s.get(len..).unwrap_or_default();
-    }
-    v
+    psboot_chain::ucs2::decode(&s[s.iter().position(|&b| b != b'0').unwrap_or(s.len())..]).collect()
 }
 
 impl Fields {
