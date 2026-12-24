@@ -1,4 +1,5 @@
-# The bundle's next version into /var/lib/psboot/kernel, which psboot boots from the next start.
+# The bundle's next version into /var/lib/psboot/kernel, which psboot boots from the next start. The updater writes
+# below /var/lib/psboot only.
 [Unit]
 Description=Update the kernel bundle
 ConditionFileIsExecutable=/run/psboot-kernel/update
@@ -8,3 +9,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/run/psboot-kernel/update kernel
+StateDirectory=psboot
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

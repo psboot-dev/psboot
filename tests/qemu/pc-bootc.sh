@@ -207,7 +207,7 @@ echo "PSBOOT-TEST tries $(cat /var/lib/psboot/kernel/tries)"
 systemctl list-timers --all --no-legend | grep -q psboot-kernel-update && echo "PSBOOT-TEST timer"
 # Without network-online.target: QEMU's NetworkManager starts hostnamed, whose socket Fedora's policy denies.
 systemctl start --job-mode=ignore-dependencies psboot-kernel-update.service
-echo "PSBOOT-TEST update $(cat /var/lib/psboot-test-update 2>/dev/null)"
+echo "PSBOOT-TEST update $(cat /var/lib/psboot/test-update 2>/dev/null)"
 systemctl start psboot-bless.service
 echo "PSBOOT-TEST bless $(/run/psboot-kernel/bin/psbootctl bless status) health $(systemctl is-active psboot-health.service)"
 echo "PSBOOT-TEST bootupd $(systemctl show -P ConditionResult bootloader-update.service)"
@@ -224,7 +224,7 @@ CHECKS
     printf '%s\n' '[Unit]' 'After=multi-user.target psboot-kernel-good.service' '[Service]' Type=oneshot 'ExecStart=/bin/bash /run/psboot-test.sh' \
         > "$b/run/systemd/system/psboot-test.service"
     ln -s ../psboot-test.service "$b/run/systemd/system/multi-user.target.wants/"
-    printf '#!/bin/sh\necho "$*" > /var/lib/psboot-test-update\n' > "$b/update"
+    printf '#!/bin/sh\necho "$*" > /var/lib/psboot/test-update\n' > "$b/update"
     echo firmware > "$b/esp/vendorfw/psboot-test.fw"
     (cd "$b/esp" && find vendorfw | cpio -o -H newc -R 0:0 --quiet) > "$W/psboot-test.cpio"
     echo systemd.firstboot=no > "$b/cmdline"

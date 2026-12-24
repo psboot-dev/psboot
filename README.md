@@ -252,10 +252,11 @@ the root's `/var/lib/psboot/kernel` has a kernel bundle, which psboot boots in p
 kernel sets none of the bundle's `native` configuration symbols, with the entry's own initramfs and the bundle's
 archive after it. The archive has the kernel's modules, its firmware and a unit that, before udev, copies them and the
 bundle's run files to `/run`; in the OS the modules are bound over `/usr/lib/modules`, firmware is looked up there
-first (`firmware_class.path=`), and a timer runs `<updater> kernel` daily, which fetches the bundle again when its
-artifact changed. The bundle the system runs on then stays as `kernel.previous`, whatever number of updates come
-before the next start: when a new kernel does not start, "Previous kernel" among an entry's versions in the menu boots
-on that one, once, and `psboot.kernel=previous` always.
+first (`firmware_class.path=`), and a timer runs `<updater> kernel` a few minutes after each boot and daily, which
+fetches the bundle again when its artifact changed (`systemctl mask psboot-kernel-update.timer` turns it off). The
+bundle the system runs on then stays as `kernel.previous`, whatever number of updates come before the next start: when
+a new kernel does not start, "Previous kernel" among an entry's versions in the menu boots on that one, once, and
+`psboot.kernel=previous` always.
 
 psboot does so by itself after two boots on a new kernel that did not get to the OS's `default.target`: it counts them
 in the bundle's `tries`, on the root's disk, and such a boot restarts on a panic (`panic=30`) and in place of dracut's
