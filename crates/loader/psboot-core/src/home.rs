@@ -1,7 +1,8 @@
 //! psboot's own directory, as GRUB's prefix: `psboot` at the top of the partition its image was started from, as
 //! the Boot Loader Interface's variables name it, or what `psboot.dir=<spec>[:<dir>]` on the kernel command line
 //! names (no `<dir>`: `psboot` at the top of `<spec>`). And psboot's version, as a psboot.efi carries it ([`VERSION`]).
-use crate::{disk, efivar, log};
+use crate::disk;
+use psboot_rt::{efivar, log};
 use std::cell::Cell;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -109,14 +110,14 @@ fn plain(root: &Path, dir: &Path) -> bool {
 }
 
 fn place() -> Option<(String, PathBuf)> {
-    crate::efivarfs();
-    place_in(&crate::kernel_cmdline(), Path::new(crate::text(crate::EFIVARS)))
+    psboot_rt::efivarfs();
+    place_in(&psboot_rt::kernel_cmdline(), Path::new(psboot_rt::text(psboot_rt::EFIVARS)))
 }
 
 /// Its file system as psboot.root= names one, and the directory on it: the option on `kernel`, the kernel's own
 /// command line (empty: none), else the partition the variables in `vars` name.
 fn place_in(kernel: &str, vars: &Path) -> Option<(String, PathBuf)> {
-    if let Some(v) = crate::option_in(kernel, "dir") {
+    if let Some(v) = psboot_rt::option_in(kernel, "dir") {
         let (spec, dir) = v.split_once(':').map_or((v.as_str(), Path::new(TOP)), |(s, d)| (s, Path::new(d)));
         return Some((spec.to_string(), clean(dir)?)).filter(|_| !spec.is_empty());
     }
@@ -135,8 +136,8 @@ fn place_in(kernel: &str, vars: &Path) -> Option<(String, PathBuf)> {
 /// started without UEFI, or over the network), and from a file system on no partition (a whole-disk FAT), which
 /// the stub names nothing on: no PARTUUID names it.
 pub fn image() -> Option<(String, PathBuf)> {
-    crate::efivarfs();
-    image_in(Path::new(crate::text(crate::EFIVARS)))
+    psboot_rt::efivarfs();
+    image_in(Path::new(psboot_rt::text(psboot_rt::EFIVARS)))
 }
 
 fn image_in(vars: &Path) -> Option<(String, PathBuf)> {
@@ -151,8 +152,8 @@ fn image_in(vars: &Path) -> Option<(String, PathBuf)> {
 /// else the loader's LoaderDevicePartUUID; never psboot.dir='s, which may be another. psboot-install's update writes
 /// psboot's new files there.
 pub fn started_on() -> Option<String> {
-    crate::efivarfs();
-    started_on_in(Path::new(crate::text(crate::EFIVARS)))
+    psboot_rt::efivarfs();
+    started_on_in(Path::new(psboot_rt::text(psboot_rt::EFIVARS)))
 }
 
 /// The device node of [`started_on`].
@@ -356,6 +357,6 @@ mod tests {
     fn no_option_from_a_disk() {
         crate::config::once("psboot.dir=LABEL=other");
         assert_eq!(crate::option("dir").as_deref(), Some("LABEL=other"));
-        assert_eq!(place_in(&crate::kernel_cmdline(), Path::new("/nonexistent")), None);
+        assert_eq!(place_in(&psboot_rt::kernel_cmdline(), Path::new("/nonexistent")), None);
     }
 }

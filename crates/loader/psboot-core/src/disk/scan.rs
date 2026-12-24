@@ -3,11 +3,12 @@ use super::entries::{Choice, Root, spec};
 use super::look::{Looks, look};
 use super::mount::{peek, peek_as, umount};
 use super::system::Systems;
-use crate::{MNT, MNT_C, bls};
+use crate::bls;
 use psboot_blk::gpt;
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
-use psboot_rt::mapped;
+use psboot_formats::bls::{loader_id, options};
+use psboot_rt::{MNT, MNT_C, mapped};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -71,7 +72,7 @@ fn roots_named(dev: &Path) -> Vec<Option<String>> {
         .entries()
         .iter()
         .filter(|(_, e)| !e.missing)
-        .map(|(_, e)| bls::options(e).iter().find_map(|a| a.strip_prefix("root=").map(String::from)))
+        .map(|(_, e)| options(e).iter().find_map(|a| a.strip_prefix("root=").map(String::from)))
         .collect();
     umount(MNT_C);
     roots
@@ -155,7 +156,7 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
                 unlisted.push(dev.clone());
             } else {
                 for (_, e) in &list {
-                    let root = bls::options(e).iter().find_map(|a| a.strip_prefix("root=").map(String::from));
+                    let root = options(e).iter().find_map(|a| a.strip_prefix("root=").map(String::from));
                     if !named.iter().any(|(d, r)| *d == dev && *r == root) {
                         named.push((dev.clone(), root));
                     }
@@ -171,7 +172,7 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
                 .iter()
                 .map(|(c, e)| Choice {
                     id: bls::mounted().entry_id(c, e),
-                    name: bls::loader_id(c, e),
+                    name: loader_id(c, e),
                     // As systemd-boot sorts it: last, out of tries.
                     title: match e.tries {
                         Some((0, _)) => format!("{} (failed)", bls::title(c, e)),

@@ -1,7 +1,6 @@
-//! newc cpio: written for initrds, read for plugins ([`psboot_formats::cpio`]), and unpacked as the kernel unpacks
-//! it but for owners, times, device nodes, FIFOs and sockets, and archives compressed.
-pub use psboot_formats::cpio::{CHR, DIR, EMPTY, Entry, FILE, LINK, read, write};
-use psboot_formats::cpio::{HEADER, header};
+//! newc cpio ([`psboot_formats::cpio`]) unpacked as the kernel unpacks it but for owners, times, device nodes, FIFOs
+//! and sockets, and archives compressed.
+use psboot_formats::cpio::{DIR, Entry, FILE, HEADER, LINK, header};
 use std::ffi::{CString, OsStr};
 use std::fs;
 use std::io::{self, Write as _};
@@ -254,6 +253,7 @@ fn at(dir: &fs::File, name: &OsStr, call: impl Fn(i32, *const libc::c_char) -> i
 #[cfg(test)]
 mod tests {
     use super::*;
+    use psboot_formats::cpio::{EMPTY, read, write};
 
     #[test]
     fn stays_under_root() {

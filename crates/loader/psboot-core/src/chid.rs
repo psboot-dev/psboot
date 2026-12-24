@@ -1,7 +1,7 @@
 //! Hardware IDs (CHIDs: Microsoft's ComputerHardwareIds, fwupd's HWIDs) and a UKI's `.hwids`, which names the
 //! DeviceTree for the machine they identify: how systemd-stub picks a `.dtbauto` where the firmware gives no
 //! DeviceTree (systemd's src/fundamental/chid.c, src/boot/chid.c and pe.c).
-use crate::log;
+use psboot_rt::log;
 use sha1::{Digest, Sha1};
 use std::fs;
 use std::sync::OnceLock;

@@ -1,5 +1,5 @@
 //! How psboot hands over to the next kernel ([`Loader`]), and whether the kernel is locked down.
-use crate::disk::sys_mount;
+use psboot_rt::sys_mount;
 use std::ffi::{CStr, CString};
 use std::fs::File;
 use std::io;
@@ -38,14 +38,14 @@ impl Loader {
     }
 
     pub fn load(&self, kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()> {
-        let plain = |k| crate::image::plain(k, Path::new(crate::SCRATCH));
+        let plain = |k| crate::image::plain(k, Path::new(psboot_rt::SCRATCH));
         match self {
             Loader::File => file_load(&plain(kernel)?, initrd, cmdline),
             Loader::Tree(dtb) => {
                 let kernel = plain(kernel)?;
                 match crate::devicetree::load(&kernel, initrd, cmdline, dtb) {
                     Err(e) if e.raw_os_error() == Some(libc::EPERM) => {
-                        crate::log!(
+                        psboot_rt::log!(
                             "kexec_load refused the entry's DeviceTree (locked down?): booting with the firmware's"
                         );
                         file_load(&kernel, initrd, cmdline)
@@ -88,11 +88,11 @@ impl Loader {
 
 /// A stand-in's run: what it prints in psboot's log, which is not on the console while psboot is quiet.
 fn run(c: &mut Command) -> io::Result<std::process::ExitStatus> {
-    if !crate::hushed() {
+    if !psboot_rt::hushed() {
         return c.status();
     }
     let o = c.output()?;
-    String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).lines().for_each(|l| crate::log!("{l}"));
+    String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).lines().for_each(|l| psboot_rt::log!("{l}"));
     Ok(o.status)
 }
 
@@ -128,7 +128,7 @@ pub fn load(kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()> {
 /// says. Only kernels signed by a key trusted then boot.
 pub fn locked_down() -> bool {
     static LOCKED: OnceLock<bool> = OnceLock::new();
-    *LOCKED.get_or_init(|| locked(read_lockdown(), crate::efivar::secure_boot()))
+    *LOCKED.get_or_init(|| locked(read_lockdown(), psboot_rt::efivar::secure_boot()))
 }
 
 fn locked(kernel: bool, secure_boot: bool) -> bool {
@@ -148,12 +148,14 @@ pub fn locked_answer(locked: bool) -> i32 {
 /// Under Secure Boot, a kernel that did not lock itself down (its command line has no lockdown=) is locked down
 /// now, for kexec to check signatures.
 pub fn lock_down() {
-    if !crate::efivar::secure_boot() || read_lockdown() {
+    if !psboot_rt::efivar::secure_boot() || read_lockdown() {
         return;
     }
     match std::fs::write(lockdown_file(), "integrity") {
-        Ok(()) => crate::log!("Secure Boot: the kernel was not locked down; it is now"),
-        Err(e) => crate::log!("Secure Boot, but the kernel cannot be locked down ({e}): it checks no kernel it loads"),
+        Ok(()) => psboot_rt::log!("Secure Boot: the kernel was not locked down; it is now"),
+        Err(e) => {
+            psboot_rt::log!("Secure Boot, but the kernel cannot be locked down ({e}): it checks no kernel it loads")
+        }
     }
 }
 
@@ -164,7 +166,7 @@ pub fn kernel_locked_down() -> bool {
 
 fn lockdown_file() -> PathBuf {
     const AT: &CStr = c"/sys/kernel/security";
-    let p = Path::new(crate::text(AT)).join("lockdown");
+    let p = Path::new(psboot_rt::text(AT)).join("lockdown");
     if !p.exists() {
         let _ = sys_mount(Some(c"securityfs"), AT, Some(c"securityfs"), 0, None);
     }
@@ -175,7 +177,7 @@ fn read_lockdown() -> bool {
     match std::fs::read_to_string(lockdown_file()) {
         Ok(s) => !s.contains("[none]"),
         // A kernel without securityfs does not say; its command line locked it down, or nothing did.
-        Err(_) => locks(&crate::kernel_cmdline()),
+        Err(_) => locks(&psboot_rt::kernel_cmdline()),
     }
 }
 
@@ -202,11 +204,11 @@ pub fn exec(
         return Err(e);
     }
     let mut unmounted = true;
-    if unsafe { libc::umount(crate::MNT_C.as_ptr()) } != 0 {
+    if unsafe { libc::umount(psboot_rt::MNT_C.as_ptr()) } != 0 {
         let e = io::Error::last_os_error();
         // EINVAL: nothing is mounted there.
         if e.raw_os_error() != Some(libc::EINVAL) {
-            crate::log!("{} stays mounted: {e}", crate::MNT);
+            psboot_rt::log!("{} stays mounted: {e}", psboot_rt::MNT);
             unmounted = false;
         }
     }

@@ -1,9 +1,9 @@
 //! What systemd-stub adds to a UKI it starts, which psboot adds to the UKIs it boots: the credentials and
 //! extensions beside it as initrds under /.extra, and the SMBIOS OEM strings' kernel arguments.
 use crate::chid::Machine;
-use crate::cpio::{self, DIR, FILE};
-use crate::log;
 use crate::tpm::{KERNEL_CONFIG, SYSEXTS};
+use psboot_formats::cpio::{self, DIR, FILE};
+use psboot_rt::log;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -70,9 +70,9 @@ const EMBEDDED: [(&str, &str); 4] = [
 /// an archive: the signature of the PCRs is no input to them, the rest is in PCR 11 as sections.
 pub fn embedded(uki: &Path, n: u32) -> Vec<u8> {
     let mut v = vec![];
-    let Ok(mut f) = crate::open_file(uki, 0) else { return v };
+    let Ok(mut f) = psboot_rt::open_file(uki, 0) else { return v };
     for (section, name) in EMBEDDED {
-        let b = match crate::uki::section(&mut f, n, section, crate::room().min(u32::MAX.into())) {
+        let b = match crate::uki::section(&mut f, n, section, psboot_rt::room().min(u32::MAX.into())) {
             Ok(Some(b)) => b,
             Ok(None) => continue,
             Err(e) => {
@@ -113,7 +113,7 @@ impl Addons {
 /// trust), a UKI, one for another kernel release (.uname) than the UKI's. Their DeviceTrees are for `machine`.
 pub fn addons(uki: &Path, n: u32, machine: &Machine, trusted: &dyn Fn(&Path, &[u8]) -> bool) -> Addons {
     let mut a = Addons::default();
-    let uname = crate::open_file(uki, 0).and_then(|mut f| crate::uki::section(&mut f, n, ".uname", 1 << 16));
+    let uname = psboot_rt::open_file(uki, 0).and_then(|mut f| crate::uki::section(&mut f, n, ".uname", 1 << 16));
     let uname = uname.ok().flatten().map(|u| String::from_utf8_lossy(&u).trim_end_matches('\0').trim().to_string());
     let mut cmdline = vec![];
     for dir in partition(uki).map(|p| p.join("loader/addons")).into_iter().chain([extra_dir(uki)]) {
@@ -157,7 +157,7 @@ fn partition(uki: &Path) -> Option<&Path> {
 
 /// `<uki>.extra.d`, of the name without a boot counter (`+3-0`).
 fn extra_dir(uki: &Path) -> PathBuf {
-    let name = crate::bls::counter(&uki.file_name().unwrap_or_default().to_string_lossy()).0;
+    let name = psboot_formats::bls::counter(&uki.file_name().unwrap_or_default().to_string_lossy()).0;
     uki.with_file_name(format!("{name}.extra.d"))
 }
 
@@ -176,7 +176,7 @@ fn picked(dir: &Path, suffix: &str, not: Option<&str>) -> Vec<(String, Vec<u8>)>
             let lower = n.to_ascii_lowercase();
             lower.ends_with(suffix) && not.is_none_or(|x| !lower.ends_with(x)) && p.is_file()
         })
-        .filter_map(|(n, p)| Some((n, crate::read_file(&p, crate::room().min(u32::MAX.into())).ok()?)))
+        .filter_map(|(n, p)| Some((n, psboot_rt::read_file(&p, psboot_rt::room().min(u32::MAX.into())).ok()?)))
         .collect();
     v.sort();
     v

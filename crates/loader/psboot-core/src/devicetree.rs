@@ -102,8 +102,8 @@ struct Segment {
 
 /// kexec_load of `kernel` (a plain Image), `initrd` and the tree `dtb`.
 pub fn load(kernel: &Path, initrd: &Path, cmdline: &str, dtb: &[u8]) -> io::Result<()> {
-    let k = crate::read_all(crate::open_file(kernel, 0)?, crate::room())?;
-    let i = crate::read_all(crate::open_file(initrd, 0)?, crate::room())?;
+    let k = psboot_rt::read_all(psboot_rt::open_file(kernel, 0)?, psboot_rt::room())?;
+    let i = psboot_rt::read_all(psboot_rt::open_file(initrd, 0)?, psboot_rt::room())?;
     let (offset, size) = image(&k)?;
     let size = size.max(k.len() as u64);
     let running = fs::read("/sys/firmware/fdt").ok().and_then(|b| Fdt::read(&b).ok());

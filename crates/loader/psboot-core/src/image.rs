@@ -7,16 +7,16 @@ use std::path::{Path, PathBuf};
 /// `kernel`, else its Image unpacked to `dir`.
 pub fn plain(kernel: &Path, dir: &Path) -> io::Result<PathBuf> {
     // A file and what it unpacks to: no more than there is room for.
-    let room = crate::room();
+    let room = psboot_rt::room();
     let mut head = [0u8; 32];
-    let n = crate::open_file(kernel, 0)?.read(&mut head)?;
+    let n = psboot_rt::open_file(kernel, 0)?.read(&mut head)?;
     let head = &head[..n];
     let gzip = head.starts_with(&[0x1f, 0x8b]);
     let zboot = head.len() == 32 && head.starts_with(b"MZ") && &head[4..8] == b"zimg";
     if !(gzip || zboot) {
         return Ok(kernel.to_path_buf());
     }
-    let all = crate::read_all(crate::open_file(kernel, 0)?, room)?;
+    let all = psboot_rt::read_all(psboot_rt::open_file(kernel, 0)?, room)?;
     let (data, kind) = if gzip {
         (&all[..], "gzip".to_string())
     } else {
@@ -27,7 +27,7 @@ pub fn plain(kernel: &Path, dir: &Path) -> io::Result<PathBuf> {
         (data, String::from_utf8_lossy(&head[24..32]).trim_end_matches('\0').to_string())
     };
     let out = match kind.as_str() {
-        "gzip" => crate::read_all(flate2::read::MultiGzDecoder::new(data), room)?,
+        "gzip" => psboot_rt::read_all(flate2::read::MultiGzDecoder::new(data), room)?,
         k if k.starts_with("zstd") => crate::unzstd(data, room)?,
         k => return Err(io::Error::other(format!("{}: {k} compression", kernel.display()))),
     };
