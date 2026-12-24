@@ -50,14 +50,19 @@ request's from this repository: its head commit's, and `pr-<n>`), hold, for x86_
 | `psboot-<arch>-minimal.efi`, `-minimal.initrd` | disks, USB, input and file systems only |
 | `psboot-<arch>-<name>.psb` | plugins (below) |
 | `psbootctl-<arch>` | installs and manages psboot from Linux (below); each `.efi` has it too |
-| `LICENSES` | what the files carry, a line each with its version, licence and source, then the licence texts the tree has (below) |
+| `LICENSES` | what the files carry, a line each with its version, licence and source, then the licence texts (below) |
 | `psboot-build-<arch>`, `psboot-stub-<arch>.efi`, `psboot-https-<arch>.so`, `psboot-live-<arch>` | static psboot-build, the UKIs' stub, the https plugin's program (`PSBOOT_HTTPS`) and the live /init (`PSBOOT_LIVE`, the live set's), for platform repositories (ghcr.io only) |
 | `psboot-install-<arch>` | static psboot-install, psboot's own installer, which puts a system in a drive's free space (`PSBOOT_INSTALLER`, the install set's, beside the platform's config, `PSBOOT_INSTALLER_CONF`), for platform repositories (ghcr.io only) |
 | `psboot-rootfs.tar` | the units an OS image unpacks at its `/` ([`crates/tools/psbootctl/rootfs/`](crates/tools/psbootctl/rootfs/); ghcr.io only) |
 
 A release is tagged `v<version>`, and its [release page](https://github.com/psboot-dev/psboot/releases) has the
-nightly release's files. A build between releases has the version `<release>+<time>g<hash>`, such as
-`0.1.1+202612160500gabcdef0`, which `psbootctl update` takes as newer than that release and older than the next.
+nightly release's files. A build between releases has the version `<release>+<time>g<hash>` (its commit's),
+which `psbootctl update` takes as newer than that release and older than the next.
+
+[`packaging/rpm/`](packaging/rpm/) makes RPMs, by COPR too ([`.copr/Makefile`](.copr/Makefile)): `psboot` is
+`psbootctl`, `psboot-build` and the units of `crates/tools/psbootctl/rootfs/`, disabled; `psboot-images` is the
+release's files in `/usr/lib/psboot`, unsigned, which psboot-update.service, once enabled, copies to the ESP psboot
+is installed on.
 
 ## Install
 
