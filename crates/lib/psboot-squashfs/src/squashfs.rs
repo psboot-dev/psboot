@@ -414,7 +414,6 @@ impl<O: Out> Writer<O> {
     /// Another name for `n`, a hard link, new in the directory `dir`; none to a directory.
     pub fn link(&mut self, dir: usize, name: &str, n: usize) -> Result<(), String> {
         self.new_name(dir, name)?;
-        self.end_file()?;
         if matches!(self.nodes[n].kind, Kind::Dir(_)) {
             return Ok(());
         }
@@ -459,8 +458,11 @@ impl<O: Out> Writer<O> {
         set
     }
 
-    /// More of the file last added.
+    /// More of the file last added, links made since or not; an error when what was last added is no file.
     pub fn data(&mut self, mut b: &[u8]) -> Result<(), String> {
+        if self.file.is_none() && !b.is_empty() {
+            return Err("data for no file of the image".into());
+        }
         while !b.is_empty() {
             let n = (BLOCK - self.block.len()).min(b.len());
             self.block.extend_from_slice(&b[..n]);

@@ -805,7 +805,8 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         let (mut w, mut gone) = (Writer::new(vec![], 0), Gone::default());
         for l in layers {
-            unpack(&mut &l[..], &mut w, &mut gone, &mut Kept::default()).unwrap();
+            let later = unpack(&mut &l[..], &mut w, &mut gone, &mut Kept::default()).unwrap();
+            links(&mut &l[..], &mut w, &later, &mut Kept::default()).unwrap();
         }
         let (out, size) = w.finish(0).unwrap().remove(0);
         std::fs::write(dir.join("img"), &out[..size as usize]).unwrap();
@@ -889,6 +890,37 @@ mod tests {
         assert_eq!(kept.0, ["c/vmlinuz=tt", "d/vmlinuz=d", "e/vmlinuz=ooo"]);
         let big = tar_of("e/vmlinuz", 65, 0);
         assert_eq!(keep_only(&mut &big[..], &mut gone, &mut kept).err(), Some("too big to keep".into()));
+    }
+
+    /// A lower file with more than one other name, its first replaced above: the others are the file, one inode, and
+    /// the next file is its own bytes; also when the file is longer than a block.
+    fn links_to_a_replaced_file(size: usize) {
+        let dir = std::env::temp_dir().join(format!("psboot-replaced-{size}-{}", std::process::id()));
+        let named = |name: &str| {
+            let mut t = entry(name, b'1', b"0000644", 0, 0);
+            t[157] = b'a';
+            sealed(t)
+        };
+        let low = [tar_of("a", size, b'l'), named("b"), named("c"), tar_of("z", 3, b'z')].concat();
+        let x = unpacked(&dir, &[tar_of("a", 2, b'u'), low, tar_of("next", 4, b'n')]);
+        let read = |p: &str| std::fs::read(x.join(p)).unwrap();
+        assert_eq!((read("a"), read("z"), read("next")), (b"uu".into(), b"zzz".into(), b"nnnn".into()));
+        for p in ["b", "c"] {
+            let data = read(p);
+            assert!(data.len() == size && data.iter().all(|&c| c == b'l'), "{p}: {} bytes", data.len());
+            assert_eq!(std::os::unix::fs::MetadataExt::nlink(&std::fs::metadata(x.join(p)).unwrap()), 2);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn links_to_a_replaced_small_file() {
+        links_to_a_replaced_file(1000);
+    }
+
+    #[test]
+    fn links_to_a_replaced_large_file() {
+        links_to_a_replaced_file(200_000);
     }
 
     fn sh(dir: &std::path::Path, script: &str) {
