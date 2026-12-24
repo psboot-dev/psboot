@@ -62,6 +62,9 @@ pub trait Platform: Sync {
     fn drive(&self, target: &str) -> Res<Drive>;
     /// A step the method asks for, run as the runtime's METHOD_PLATFORM ([`crate::runtime::PLATFORM`]).
     fn step(&self, step: &[String]) -> Res;
+    /// The environment that this platform's drives need the method's tools to have: what METHOD_PLATFORM's `env` prints,
+    /// for the method to set. The copy in the runtime has read no configuration.
+    fn env(&self) -> &'static [(&'static str, &'static str)];
     /// Whether `auto` serves its progress page (`serve-log`, its own process, which stays after it, which
     /// [`crate::main_with`] runs): by default, for a loader whose screen shows the page's address and not the log.
     fn progress_page(&self) -> bool {

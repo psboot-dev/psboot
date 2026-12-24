@@ -151,7 +151,9 @@ pub fn main_with(platform: &'static dyn Platform, program: &'static dyn Program)
     // The copy in the runtime, which a method runs for the platform's steps: they need no configuration.
     if me() == Path::new(PLATFORM) {
         let step: Vec<String> = std::env::args().skip(1).collect();
-        if let Err(e) = platform.step(&step) {
+        if step == ["env"] {
+            platform.env().iter().for_each(|(k, v)| println!("{k}={v}"));
+        } else if let Err(e) = platform.step(&step) {
             program.step_failed(&e);
             exit(1);
         }

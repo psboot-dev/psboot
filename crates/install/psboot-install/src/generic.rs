@@ -131,6 +131,10 @@ impl Platform for Generic {
         }
     }
 
+    fn env(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
     /// None: psboot's Install from bootc shows the log and cancels the install itself.
     fn progress_page(&self) -> bool {
         false

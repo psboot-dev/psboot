@@ -4,7 +4,7 @@
 use crate::Res;
 use crate::config::config;
 use crate::platform::{names, platform};
-use crate::runtime::{METHOD, TREE, bind_source, inside_code, with_runtime};
+use crate::runtime::{METHOD, TREE, bind_source, with_runtime};
 use crate::store::{self, Found};
 use std::fs;
 
@@ -42,12 +42,13 @@ pub fn run(args: &[&str]) -> Res {
         }
     }
     let mut code = 0;
-    with_runtime(runtime.as_deref(), found.runtime_layout.as_ref(), |root| {
+    with_runtime(runtime.as_deref(), found.runtime_layout.as_ref(), |runtime| {
+        let root = runtime.root;
         if let Some(l) = &found.image {
             args.splice(1..1, ["--source".to_string(), bind_source(root, l)?]);
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        code = inside_code(root, METHOD, &args, true, &[("METHOD_COMMAND", &again)])?;
+        code = runtime.method_code(&args, true, &[("METHOD_COMMAND", &again)])?;
         let tree = root.join(TREE.trim_start_matches('/'));
         if let (0, Ok(tree)) = (code, fs::read_to_string(&tree)) {
             let tree = root.join(tree.trim().trim_start_matches('/'));
