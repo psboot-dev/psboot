@@ -1,11 +1,12 @@
 //! The themes installed, the one picked, and where they are.
 use crate::tree::screen::Loaded;
 use psboot_core::option;
-use psboot_rt::SHARE;
+use psboot_rt::{SHARE, log};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 
 /// The theme picked in the menu for this boot: `Some(None)` is psboot's own look.
 static PICKED: Mutex<Option<Option<String>>> = Mutex::new(None);
@@ -97,9 +98,19 @@ pub(super) fn wanted() -> Option<String> {
     if let Some(p) = PICKED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return p;
     }
-    let want = option("theme");
-    let want = want.or_else(|| fs::read_to_string(FILE).ok().map(|s| s.trim().to_string()));
-    want.filter(|w| name_ok(w))
+    let given = option("theme");
+    if let Some(name) = given.as_deref().filter(|n| !n.is_empty() && !n.starts_with('@') && !name_ok(n)) {
+        static SAID: Once = Once::new();
+        SAID.call_once(|| log!("psboot.theme={}: not a theme's name", shown(name)));
+    }
+    given.or_else(named_in_file).filter(|w| name_ok(w))
+}
+
+/// The name in [`FILE`], which is a word.
+fn named_in_file() -> Option<String> {
+    let mut s = String::new();
+    fs::File::open(FILE).ok()?.take(4096).read_to_string(&mut s).ok()?;
+    Some(s.trim().to_string())
 }
 
 pub(super) fn themes() -> PathBuf {
@@ -117,7 +128,8 @@ pub(super) enum Kind {
 }
 
 pub(super) fn kind(dir: &Path) -> Kind {
-    match fs::read_to_string(dir.join("theme.toml")) {
+    let file = super::in_theme(dir, "theme.toml").map_err(std::io::Error::other);
+    match file.and_then(|p| psboot_rt::read_text(p, super::TOML_MAX)) {
         Ok(t) => Kind::Toml(t),
         Err(_) if dir.join("theme").is_file() => Kind::Burg,
         Err(e) => Kind::Neither(e),
