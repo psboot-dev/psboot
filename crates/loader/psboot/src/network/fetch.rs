@@ -199,7 +199,10 @@ pub fn get(url: &str, to: &Path, max: u64, headers: &[String]) -> std::io::Resul
     if let Some(r) = crate::plugins::get(url, to, max, headers) {
         return r;
     }
-    Err(std::io::Error::other("no plugin takes it"))
+    Err(std::io::Error::other(match url.starts_with(super::HTTPS) {
+        true => "https needs https.psb, psboot's https plugins, in psboot's directory",
+        false => "no plugin takes it",
+    }))
 }
 
 /// A list of entries.
