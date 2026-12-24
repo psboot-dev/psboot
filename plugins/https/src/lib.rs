@@ -102,9 +102,9 @@ fn fetch(url: &str, out: &OwnedFd, max: u64, headers: &[String]) -> Result<u64, 
 
 /// The time a server said, seconds since 1970, and the monotonic clock's seconds then; 0: none asked yet.
 static SAID: AtomicU64 = AtomicU64::new(0);
-/// [`SAID`] once a server was asked and said no time after the build's: it is not asked again.
-const SAID_NOTHING: u64 = 1;
 static SAID_AT: AtomicU64 = AtomicU64::new(0);
+/// The servers that answered with no time after the build's: they are not asked again.
+static SILENT: host::Lock<Vec<String>> = host::Lock::new(vec![]);
 
 fn built() -> u64 {
     env!("BUILT").parse().unwrap_or(0)
@@ -133,38 +133,48 @@ impl rustls::time_provider::TimeProvider for Clock {
     }
 }
 
-/// On a machine whose clock is not set, the time `host` says, once: a certificate issued after the plugin was built
-/// is not valid yet at the build's time. The server is asked on a connection of its own, which takes such a
-/// certificate and checks everything else as ever (psboot_clock, as psboot's installer does it); the file comes on
-/// one checked as usual, at the time learned. A server that does not say leaves the build's time.
+/// On a machine whose clock is not set, the time `host` says, unless a server said it already: a certificate issued
+/// after the plugin was built is not valid yet at the build's time. The server is asked on a connection of its own,
+/// which takes such a certificate and checks everything else as ever (psboot_clock, as psboot's installer does it);
+/// the file comes on one checked as usual, at the time learned. A server that does not say leaves the build's time.
 fn ask_time(host: &str, port: u16, end: Duration) -> Result<(), String> {
-    if clock() >= built() || SAID.load(Ordering::Relaxed) != 0 {
+    let authority = if port == 443 { host.to_string() } else { format!("{host}:{port}") };
+    if clock() >= built() || SAID.load(Ordering::Relaxed) != 0 || silent(&authority) {
         return Ok(());
     }
     // A host that cannot be reached fails the download here.
     let mut c = Conn::connect(host, port, end, true)?;
-    let authority = if port == 443 { host.to_string() } else { format!("{host}:{port}") };
-    let unset = "https: the clock is not set";
-    let date = match c.date(&authority) {
-        Ok(d) => d,
-        Err(e) => {
-            SAID.store(SAID_NOTHING, Ordering::Relaxed);
-            host::log(&format!("{unset}, and {host}'s time: {e}"));
-            return Ok(());
+    let head = c.head(&authority);
+    host::log(&format!("https: the clock is not set{}", learn(&authority, head, clock(), built())));
+    Ok(())
+}
+
+fn silent(authority: &str) -> bool {
+    SILENT.with(|s| s.iter().any(|a| a == authority))
+}
+
+/// Keeps what `head`, `authority`'s answer, says of the time, and says it for the log. A connection that failed says
+/// nothing of the server: it is asked again.
+fn learn(authority: &str, head: Result<Vec<u8>, String>, clock: u64, built: u64) -> String {
+    let date = match head.map(|h| psboot_clock::answer_date(&h)) {
+        Err(e) => return format!(", and {authority}'s time: {e}"),
+        Ok(Err(e)) => {
+            SILENT.with(|s| s.push(authority.into()));
+            return format!(", and {authority}'s time: {e}");
         }
+        Ok(Ok(date)) => date,
     };
-    match psboot_clock::http_date(&date).and_then(|s| psboot_clock::decide(clock(), built(), Some(s))) {
-        Some(t) if t > built() => {
+    match psboot_clock::http_date(&date).and_then(|s| psboot_clock::decide(clock, built, Some(s))) {
+        Some(t) if t > built => {
             SAID_AT.store(now().as_secs(), Ordering::Relaxed);
             SAID.store(t, Ordering::Relaxed);
-            host::log(&format!("{unset}: certificates are checked as of {date}, as {host} says"));
+            format!(": certificates are checked as of {date}, as {authority} says")
         }
         _ => {
-            SAID.store(SAID_NOTHING, Ordering::Relaxed);
-            host::log(&format!("{unset}, and {host}'s time, {date:?}, is none after this plugin's build"));
+            SILENT.with(|s| s.push(authority.into()));
+            format!(", and {authority}'s time, {date:?}, is none after this plugin's build")
         }
     }
-    Ok(())
 }
 
 /// The two configurations of [`config`], made at their first use.
@@ -263,8 +273,8 @@ impl Conn {
         })
     }
 
-    /// The Date header of the server's answer to a HEAD for /, whatever its status.
-    fn date(&mut self, authority: &str) -> Result<String, String> {
+    /// The head of the server's answer to a HEAD for /, for its Date.
+    fn head(&mut self, authority: &str) -> Result<Vec<u8>, String> {
         use http1::Conn as _;
         let ask = format!("HEAD / HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: psboot\r\nConnection: close\r\n\r\n");
         self.send(ask.as_bytes())?;
@@ -277,7 +287,7 @@ impl Conn {
             self.consume(more.len());
             head.extend_from_slice(&more);
         }
-        psboot_clock::answer_date(&head).map_err(String::from)
+        if head.is_empty() { Err("the server closed the connection".into()) } else { Ok(head) }
     }
 
     /// Runs TLS until `data` is sent, or with none until it brings something to read or ends.
@@ -451,9 +461,22 @@ mod tests {
         assert_eq!(time(2000, 1000, 0, 5), 2000);
         assert_eq!(time(76, 1000, 0, 5), 1000);
         assert_eq!(time(76, 1000, 3000, 5), 3005);
-        assert_eq!(time(76, 1000, SAID_NOTHING, 5), 1000);
         assert_eq!(time(4000, 1000, 3000, 5), 4000);
         assert!(built() > 1_700_000_000 && clock() >= built());
+    }
+
+    #[test]
+    fn a_server_that_says_no_time() {
+        let answer = |date: &str| Ok(format!("HTTP/1.1 200 OK\r\n{date}\r\n").into_bytes());
+        // A failure is not kept; an answer without a time, or with an old one, is, for that server alone.
+        learn("a", Err("timed out".into()), 76, 1000);
+        assert!(!silent("a"));
+        learn("a", answer(""), 76, 1000);
+        learn("b", answer("Date: Thu, 01 Jan 1970 00:05:00 GMT\r\n"), 76, 1000);
+        assert!(silent("a") && silent("b") && !silent("c"));
+        assert_eq!(SAID.load(Ordering::Relaxed), 0);
+        learn("c", answer("Date: Thu, 01 Jan 1970 01:00:00 GMT\r\n"), 76, 1000);
+        assert_eq!(SAID.load(Ordering::Relaxed), 3600);
     }
 
     #[test]
