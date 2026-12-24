@@ -156,12 +156,13 @@ fn add_args(options: &mut Vec<String>, extra: &mut Vec<String>, more: &[String])
     }
 }
 
-/// The root's file system for `options`: /mnt when `has` finds it there, else the one `root=` names, on [`ROOT`].
+/// The root's file system for `options`: /mnt when `has` finds it there, else the one the last `root=` names, as the
+/// kernel takes it, on [`ROOT`].
 fn root(options: &[String], has: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     if has(Path::new(MNT)) {
         return Some(MNT.into());
     }
-    let dev = options.iter().find_map(|a| a.strip_prefix("root=")).and_then(disk::node)?;
+    let dev = options.iter().rev().find_map(|a| a.strip_prefix("root=")).and_then(disk::node)?;
     on_root(&dev, has).then(|| ROOT.into())
 }
 
