@@ -10,6 +10,7 @@ use super::screen::{Loaded, foot, one_text};
 use super::shape::{self, Painter, Ticks};
 use super::value::{Bitmap, Kind, Mode, Sheet, pick};
 use crate::bind;
+use crate::line::cols;
 use crate::menu::{BarAt, Item};
 use std::sync::Arc;
 
@@ -138,11 +139,22 @@ impl Painter for Paint<'_> {
     }
 }
 
+/// As much of `s` as takes at most `most` columns, and how many it takes.
+fn cut(s: &str, most: usize) -> (&str, usize) {
+    let mut w = 0;
+    for (i, ch) in s.char_indices() {
+        if w + cols(ch) > most {
+            return (&s[..i], w);
+        }
+        w += cols(ch);
+    }
+    (s, w)
+}
+
 /// `s` in the middle of row `y`.
 fn centred(c: &mut Cells, y: usize, s: &str, p: Pair) {
-    let n = s.chars().count().min(c.w);
-    let all = c.all();
-    c.text(((c.w - n) / 2) as i32, y as i32, &s.chars().take(n).collect::<String>(), p, all);
+    let (s, w) = cut(s, c.w);
+    c.text(((c.w - w) / 2) as i32, y as i32, s, p, c.all());
 }
 
 /// The rows the theme leaves as its screen's background, for psboot's own text; a row is taken once given.
@@ -247,9 +259,9 @@ pub(crate) fn screen(
         }
     }
     for (i, n) in notes.iter().enumerate() {
-        let n: String = n.chars().take(w * 45 / 100).collect();
+        let (n, wide) = cut(n, w * 45 / 100);
         if let Some(y) = rows.take(i) {
-            c.text(w.saturating_sub(1 + n.chars().count()) as i32, y as i32, &n, ink, all);
+            c.text(w.saturating_sub(1 + wide) as i32, y as i32, n, ink, all);
         }
     }
     let own = timeout.iter().any(|t| menu.screen.at(t).is_some_and(|n| n.laid.visible));
@@ -534,6 +546,18 @@ pub(crate) mod tests {
         let b = Loaded::get(&themes(), "plain").unwrap();
         let (c, _) = screen(&b, (25, 80), "Advanced", &items(), 0, None, &[], None, bind::BACK, &mut (0, 0)).unwrap();
         assert_eq!(col(&c, 1, "Advanced"), (79 - 8) / 2);
+    }
+
+    /// An entry whose title has characters two columns wide shows it whole, and its row is no wider for it.
+    #[test]
+    fn a_title_of_wide_characters_keeps_its_row() {
+        let b = loaded("screen { panel { id = __menu__ } } template_menuitem { text { parameters = \"title=text\" } }");
+        let one = [Item { title: "우분투 24.04".into(), ..Default::default() }];
+        let (c, _) = screen(&b, (25, 80), "무선", &one, 0, None, &[], None, bind::BACK, &mut (0, 0)).unwrap();
+        let plain = c.plain();
+        assert!(plain.contains("우분투 24.04"), "{plain}");
+        let title = plain.lines().find(|l| l.contains("무선")).unwrap();
+        assert_eq!(title.chars().take_while(|&c| c == ' ').count(), (79 - 4) / 2);
     }
 
     fn loaded(text: &str) -> Arc<Loaded> {

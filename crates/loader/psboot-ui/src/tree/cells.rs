@@ -2,6 +2,7 @@
 //! BURG's colour values as text mode reads them (menu/ext/data_type.c `grub_menu_parse_color`, format.md 3.4).
 use super::layout::Rect;
 use super::value::NAMED;
+use crate::line::cols;
 
 /// The most columns or rows drawn, whatever the terminal says.
 pub const SIDE_MAX: usize = 512;
@@ -15,6 +16,9 @@ pub struct Cell {
     pub fg: u8,
     pub bg: u8,
 }
+
+/// What the second cell of a character two columns wide holds.
+const SECOND: char = '\0';
 
 const BLANK: Cell = Cell { ch: ' ', fg: FG, bg: BG };
 
@@ -115,7 +119,16 @@ impl Cells {
         if x < r.x || y < r.y || x >= r.right() || y >= r.bottom() {
             return false;
         }
-        let c = &mut self.cells[y as usize * self.w + x as usize];
+        let i = y as usize * self.w + x as usize;
+        if ch.is_some() {
+            // Half of a wide character is none.
+            if self.cells[i].ch == SECOND && x > 0 {
+                self.cells[i - 1].ch = ' ';
+            } else if cols(self.cells[i].ch) > 1 && (x as usize) + 1 < self.w {
+                self.cells[i + 1].ch = ' ';
+            }
+        }
+        let c = &mut self.cells[i];
         c.ch = ch.unwrap_or(c.ch);
         c.fg = p.fg.unwrap_or(c.fg);
         c.bg = p.bg.unwrap_or(c.bg);
@@ -132,16 +145,26 @@ impl Cells {
         }
     }
 
-    /// `s` from (x, y) along its row, inside `clip`: one cell a character, a control character a `?`, line breaks
-    /// left out. Returns how many that are not spaces were put.
+    /// `s` from (x, y) along its row, inside `clip`: a cell a column, a space for a wide character that is cut, a
+    /// control character a `?`, line breaks left out. Returns how many that are not spaces were put.
     pub fn text(&mut self, x: i32, y: i32, s: &str, p: Pair, clip: Rect) -> usize {
         let mut n = 0;
-        let shown = s.chars().filter(|&c| c != '\n').take(SIDE_MAX);
-        for (i, c) in shown.enumerate() {
+        let mut at = x;
+        for c in s.chars().filter(|&c| c != '\n').take(SIDE_MAX) {
             let c = if c.is_control() { '?' } else { c };
-            if self.put(x.saturating_add(i as i32), y, Some(c), p, clip) && c != ' ' {
+            let next = at.saturating_add(1);
+            if cols(c) < 2 {
+                n += usize::from(self.put(at, y, Some(c), p, clip) && c != ' ');
+                at = next;
+                continue;
+            }
+            let (first, second) = (self.put(at, y, Some(' '), p, clip), self.put(next, y, Some(' '), p, clip));
+            if first && second {
+                let i = y as usize * self.w + at as usize;
+                (self.cells[i].ch, self.cells[i + 1].ch) = (c, SECOND);
                 n += 1;
             }
+            at = next.saturating_add(1);
         }
         n
     }
@@ -149,7 +172,10 @@ impl Cells {
     /// The characters alone, a line a row, without the spaces at their ends.
     #[cfg(test)]
     pub fn plain(&self) -> String {
-        let rows = self.cells.chunks(self.w.max(1)).map(|r| r.iter().map(|c| c.ch).collect::<String>());
+        let rows = self
+            .cells
+            .chunks(self.w.max(1))
+            .map(|r| r.iter().map(|c| c.ch).filter(|&c| c != SECOND).collect::<String>());
         rows.map(|r| r.trim_end().to_string()).collect::<Vec<_>>().join("\n")
     }
 
@@ -162,7 +188,7 @@ impl Cells {
                 s.push('\n');
             }
             let mut was = None;
-            for c in row {
+            for c in row.iter().filter(|c| c.ch != SECOND) {
                 if was != Some((c.fg, c.bg)) {
                     s += &sgr(c.fg, c.bg);
                     was = Some((c.fg, c.bg));
@@ -256,6 +282,27 @@ mod tests {
         assert_eq!(c.plain(), "  b?cde\n");
         assert_eq!(c.text(0, 1, "x", Pair::default(), clip), 0);
         assert_eq!(c.text(i32::MAX - 1, 0, "xyz", Pair::default(), Rect { x: 0, y: 0, w: i32::MAX, h: 1 }), 0);
+    }
+
+    #[test]
+    fn a_wide_character_takes_two_cells() {
+        let mut c = Cells::new(8, 1);
+        assert_eq!(c.text(0, 0, "a한글b", Pair::default(), c.all()), 4);
+        assert_eq!(c.plain(), "a한글b");
+        // The row is as wide as the terminal: its columns are the cells.
+        let width = |c: &Cells| {
+            c.ansi().chars().skip_while(|&c| c != 'm').skip(1).take_while(|&c| c != '\x1b').map(cols).sum::<usize>()
+        };
+        assert_eq!(width(&c), 8);
+        // Drawn over in part, or cut by the clip, there is nothing of it.
+        c.text(2, 0, "x", Pair::default(), c.all());
+        assert_eq!(c.plain(), "a x글b");
+        c.text(3, 0, "y", Pair::default(), c.all());
+        assert_eq!(c.plain(), "a xy b");
+        assert_eq!(width(&c), 8);
+        let mut c = Cells::new(4, 1);
+        assert_eq!(c.text(1, 0, "한글", Pair::default(), c.all()), 1);
+        assert_eq!(c.plain(), " 한");
     }
 
     #[test]

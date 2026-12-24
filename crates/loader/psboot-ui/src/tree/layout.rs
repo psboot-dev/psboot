@@ -263,7 +263,8 @@ fn own_size(env: &Env, node: &Node, kind: Kind) -> (i32, i32) {
     }
     let text = |t: &str| {
         if s.mode == Mode::Text {
-            return (t.chars().filter(|&c| c != '\n').take(TEXT_MAX).count() as i32, 1);
+            let shown = t.chars().filter(|&c| c != '\n').take(TEXT_MAX);
+            return (shown.map(crate::line::cols).sum::<usize>() as i32, 1);
         }
         wh((env.text_size)(t, s.get(node, "font").unwrap_or(pf2::DEFAULT)))
     };
