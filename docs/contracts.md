@@ -379,4 +379,5 @@ psboot-asahi and the images repository build psboot's programs and use none of i
   psboot-ps5 uses lists, under "pin bump", each psboot-ps5 file to change with the old and the new path.
 - tests.yml's `psboot-ps5` job checks psboot-ps5's main workspace with a pull request's crates. A failure is a
   warning on the pull request, not a failed check.
-- The plugin ABI (`crates/loader/psboot-plugin`, its `VERSION`) is not part of it: third-party plugins depend on it.
+- The plugin ABI is not part of it: third-party plugins depend on it, and [plugin-abi.md](plugin-abi.md) says what they
+  can count on.

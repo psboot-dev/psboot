@@ -1,5 +1,5 @@
 //! The ABI of psboot's plugins: no_std shared objects that psboot loads and calls with JSON lines; they ask psboot
-//! for what they need through [`Host::call`]. [`plugin!`] makes one.
+//! for what they need through [`Host::call`]. [`plugin!`] makes one. docs/plugin-abi.md is the contract.
 #![no_std]
 extern crate alloc;
 use alloc::string::String;
@@ -27,6 +27,23 @@ pub use types::{
 
 /// Where plugins are, under the initramfs' root.
 pub const DIR: &str = "usr/lib/psboot/plugins";
+
+/// What a plugin may need of psboot besides [`Host`]; one gone is a new [`MAJOR`].
+pub const IMPORTS: [&str; 13] = [
+    "memcpy",
+    "memmove",
+    "memset",
+    "memcmp",
+    "bcmp",
+    "strlen",
+    "syscall",
+    "__errno_location",
+    "getauxval",
+    "__stack_chk_fail",
+    "__stack_chk_guard",
+    "_Unwind_Resume",
+    "rust_eh_personality",
+];
 
 /// Raised when [`Host`] or what the lines say changes: [`MAJOR`] in the low 16 bits, [`MINOR`] in the high ones. A
 /// plugin has it as `psboot_plugin_version`, a u32 psboot reads before anything of the plugin runs.
@@ -71,7 +88,7 @@ pub struct Host {
 }
 
 /// A plugin; every hook defaults to doing nothing. Hooks run on psboot's main thread, [`Plugin::thread`] on its
-/// own, [`Plugin::get`] on any.
+/// own, [`Plugin::get`] and [`Plugin::stop`] on any.
 pub trait Plugin: Sync {
     /// First thing, before the disks are looked for; for one that comes in a plugin file, as psboot loads it.
     fn early(&self) {}
@@ -91,7 +108,7 @@ pub trait Plugin: Sync {
     fn items(&self, _place: Place) -> Vec<Item> {
         vec![]
     }
-    /// Its item `id` was picked: the only hook that may show anything.
+    /// Its item `id` was picked: this hook, [`Plugin::address`] and [`Plugin::open`] may show things, no other.
     fn picked(&self, _place: Place, _id: &str) -> Picked {
         Picked::Nothing
     }
