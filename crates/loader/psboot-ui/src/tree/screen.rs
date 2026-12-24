@@ -303,11 +303,12 @@ pub struct BarDrawn {
 /// The seconds an arrow takes to turn.
 const TURN: f32 = 0.18;
 
-/// The arrow (`__more__`) of an item with more to pick from as drawn: right, and down once the item is picked.
+/// The arrow (`__more__`) of an item with more to pick from as drawn: down, and right once the item is picked.
 pub struct Arrow {
     pub(crate) item: usize,
-    /// Whether it is to point down.
-    down: bool,
+    /// Whether it is to point right.
+    right: bool,
+    tint: u32,
     patch: Patch,
 }
 
@@ -319,11 +320,11 @@ impl Arrow {
     }
 }
 
-/// The arrow at `path` turned down by `part` of 1, `own` its picture as it points right.
-fn arrow(d: &mut Draw, n: &Node, path: &[usize], own: &[(Vec<usize>, Rc<crate::icons::Sprite>)], part: f32) {
+/// The arrow at `path`, `area` on the screen, `part` of 1 turned right.
+fn arrow(d: &mut Draw, n: &Node, path: &[usize], area: Area, tint: u32, part: f32) {
     let slow = part * part * (3.0 - 2.0 * part);
-    let turned = own.iter().map(|(p, sp)| (p.clone(), Rc::new(crate::icons::turned(sp, 90.0 * slow)))).collect();
-    let was = std::mem::replace(&mut d.p.images.own, turned);
+    let sp = sprites::arrow(area.w.min(area.h).max(1), tint, slow);
+    let was = std::mem::replace(&mut d.p.images.own, vec![(path.to_vec(), Rc::new(sp))]);
     d.tree(n, &mut path.to_vec(), &[], true);
     d.p.images.own = was;
 }
@@ -338,15 +339,15 @@ pub(crate) fn arrow_tick(
     dt: f32,
 ) -> Option<Area> {
     let b = t.menu_tree()?;
-    let to = if a.down { 1.0 } else { 0.0 };
+    let to = if a.right { 1.0 } else { 0.0 };
     let part = cache.turns.get_mut(a.item).filter(|p| **p != to)?;
     let step = dt / TURN;
-    *part = if a.down { (*part + step).min(1.0) } else { (*part - step).max(0.0) };
+    *part = if a.right { (*part + step).min(1.0) } else { (*part - step).max(0.0) };
     let part = *part;
     let n = a.patch.menu.screen.at(&a.patch.path)?;
     c.restore(a.patch.area, &a.patch.under);
     let mut d = b.draw(c, f, &mut cache.images, a.patch.s, 0.0);
-    arrow(&mut d, n, &a.patch.path, &a.patch.own, part);
+    arrow(&mut d, n, &a.patch.path, a.patch.area, a.tint, part);
     Some(a.patch.area)
 }
 
@@ -751,7 +752,7 @@ pub(crate) fn frame(
         let mut path = at.clone();
         path.extend(menu.screen.at(at)?.find_id("__more__")?);
         let n = menu.screen.at(&path)?;
-        (native && n.laid.visible && source::of(&sheet, n).is_some()).then_some((i, path))
+        (native && n.laid.visible).then_some((i, path))
     };
     let arrows: Vec<(usize, Vec<usize>)> = (0..items.len()).filter_map(more).collect();
     let skip = timeout.iter().chain(&bar_at).chain(icons.iter().map(|i| &i.0)).chain(arrows.iter().map(|a| &a.1));
@@ -764,9 +765,9 @@ pub(crate) fn frame(
     for (_, at, clip, sp) in &icons {
         d.p.sprite(sp, at.0, at.1, *clip);
     }
-    let down = |i: usize| i == sel && focus.is_none();
+    let right = |i: usize| i == sel && focus.is_none();
     if cache.turns.len() != items.len() {
-        cache.turns = (0..items.len()).map(|i| if down(i) { 1.0 } else { 0.0 }).collect();
+        cache.turns = (0..items.len()).map(|i| if right(i) { 1.0 } else { 0.0 }).collect();
     }
     let arrows: Vec<_> = arrows
         .into_iter()
@@ -774,9 +775,9 @@ pub(crate) fn frame(
             let n = menu.screen.at(&path)?;
             let area = d.area(n).area(d.p.c.w, d.p.c.h);
             let under = d.p.c.grab(area);
-            let own: Vec<_> = d.p.images.own.iter().filter(|o| o.0 == path).cloned().collect();
-            arrow(&mut d, n, &path, &own, cache.turns[i]);
-            Some((i, (path, area, under, own)))
+            let tint = sheet.get_state(n, "tint").and_then(|v| sheet.color(v)).unwrap_or(t.text);
+            arrow(&mut d, n, &path, area, tint, cache.turns[i]);
+            Some((i, tint, (path, area, under, vec![])))
         })
         .collect();
 
@@ -926,7 +927,8 @@ pub(crate) fn frame(
     let patch = |(path, area, under, own)| Patch { menu: menu.clone(), path, area, under, s, own };
     let countdown = countdown.map(patch);
     let bar_drawn = bar_drawn.map(|p| BarDrawn { patch: patch(p), size: (w, h), moving });
-    let arrows = arrows.into_iter().map(|(i, p)| Arrow { item: i, down: down(i), patch: patch(p) }).collect();
+    let arrows =
+        arrows.into_iter().map(|(i, tint, p)| Arrow { item: i, right: right(i), tint, patch: patch(p) }).collect();
     let buttons = buttons.into_iter().map(|(r, a)| (Rect::from(px(r, s)), a)).collect();
     let mut l = Layout::listed(cells, bar, countdown, buttons);
     if menu.screen.at(&menu.menu).is_some_and(|m| layout::is_grid(&sheet, m)) {

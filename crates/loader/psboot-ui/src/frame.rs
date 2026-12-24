@@ -117,7 +117,7 @@ pub(crate) struct Cache {
     /// The countdown's whole seconds left, and where the pointer is, for a native tree.
     pub(crate) seconds: Option<u64>,
     pub(crate) pointer: Option<(f32, f32)>,
-    /// How far each item's arrow is turned down, of 1.
+    /// How far each item's arrow is turned right, of 1.
     pub(crate) turns: Vec<f32>,
 }
 

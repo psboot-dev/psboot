@@ -106,19 +106,25 @@ fn pad(f: &mut Fonts, cache: &mut Cache, name: &str, h: usize, tint: u32) -> Opt
     Some(Sprite { w: w as usize, h, px })
 }
 
-/// `icons/more.svg` in `tint`, `side` across, for a psboot without SVG.
-fn arrow(side: usize, tint: u32) -> Sprite {
-    let lines = [((44.0f32, 64.0f32), (84.0f32, 64.0f32)), ((68.0, 48.0), (84.0, 64.0)), ((84.0, 64.0), (68.0, 80.0))];
-    let k = side as f32 / 128.0;
-    let away = |x: f32, y: f32, ((ax, ay), (bx, by)): ((f32, f32), (f32, f32))| {
-        let (dx, dy) = (bx - ax, by - ay);
-        let part = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-        (x - ax - part * dx).hypot(y - ay - part * dy)
+/// The mark of an entry with versions in `tint`, `side` across: a chevron down that gets a shaft as `part` of 1 of it
+/// turns right.
+pub(super) fn arrow(side: usize, tint: u32, part: f32) -> Sprite {
+    let mix = |a: f32, b: f32| a + (b - a) * part;
+    // As it points right, from the middle of the box, which is 1 across.
+    let (tip, back, half, thick) = (mix(0.11, 0.15), mix(-0.11, 0.03), mix(0.26, 0.12), mix(0.042, 0.026));
+    let lines = [(mix(tip, -0.15), 0.0), (back, -half), (back, half)];
+    let (sin, cos) = ((1.0 - part) * std::f32::consts::FRAC_PI_2).sin_cos();
+    let k = side as f32;
+    let away = |x: f32, y: f32, (ax, ay): (f32, f32)| {
+        let (dx, dy) = (ax - tip, ay);
+        let at = (((x - tip) * dx + y * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+        (x - tip - at * dx).hypot(y - at * dy)
     };
     let pixel = |i: usize| {
-        let (x, y) = (((i % side) as f32 + 0.5) / k, ((i / side) as f32 + 0.5) / k);
+        let (x, y) = (((i % side) as f32 + 0.5) / k - 0.5, ((i / side) as f32 + 0.5) / k - 0.5);
+        let (x, y) = (x * cos + y * sin, y * cos - x * sin);
         let near = lines.iter().map(|&l| away(x, y, l)).fold(f32::MAX, f32::min);
-        premul(tint, (((3.5 - near) * k + 0.5).clamp(0.0, 1.0) * 255.0) as u32)
+        premul(tint, (((thick - near) * k + 0.5).clamp(0.0, 1.0) * 255.0) as u32)
     };
     Sprite { w: side, h: side, px: (0..side * side).map(pixel).collect() }
 }
@@ -177,10 +183,7 @@ pub(crate) fn resolve(
                     (Source::Entry | Source::Glyph | Source::Letter, None) => None,
                     (Source::Warning, _) => t.icon(&["warning".into()]).and_then(|b| icons::decode(&b, side)),
                     (Source::Icon(id), _) => t.icon_in(&[id.into()], tint).and_then(|b| icons::decode(&b, side)),
-                    (Source::Mark(id), _) => {
-                        let icon = t.mark_in(&[id.into()], tint).and_then(|b| icons::decode(&b, side));
-                        icon.or_else(|| (id == "more").then(|| arrow(side, tint)))
-                    }
+                    (Source::Mark(id), _) => t.mark_in(&[id.into()], tint).and_then(|b| icons::decode(&b, side)),
                     (Source::Pad(name), _) => pad(f, cache, name, b.h() as usize, tint),
                 };
                 if let Some(sp) = sp.as_mut().filter(|_| grey) {

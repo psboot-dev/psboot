@@ -1293,8 +1293,8 @@ fn sum(c: &Canvas) -> u64 {
 
 /// The sums of [`the_shipped_themes_in_every_scene`]'s pictures of the boot menu: theme, scene, size, sum.
 const SHIPPED: &str = "\
-default versions 1920x1080 18b0a4a1e9eb24d6
-default versions 1280x720 2d6c43bcd751bb5f
+default versions 1920x1080 e3995631102dacad
+default versions 1280x720 c0cc769002fb2177
 default main 1920x1080 70c914412d594243
 default main 1280x720 ed160a8d8c5cfc4d
 default main 3840x2160 33bdbee2a7dae4f5
@@ -1333,8 +1333,8 @@ default networks 3024x1964 4b06ac7f073a175e
 default counted 1920x1080 6394865a3c707f36
 default long 1920x1080 592af6603ee87674
 default long 1280x720 cf6f40343ba63586
-light versions 1920x1080 d9b339cd4945ff48
-light versions 1280x720 193300acf341e050
+light versions 1920x1080 9c37080be006f465
+light versions 1280x720 f9984f957bb9b703
 light main 1920x1080 7935fbf5f172c9c1
 light main 1280x720 faf87a3d164cefae
 light main 3840x2160 6e092cacf2d5f8bc
@@ -1373,8 +1373,8 @@ light networks 3024x1964 3e633d7d2b21cb34
 light counted 1920x1080 fa7952409c75fad0
 light long 1920x1080 438c48075d481db5
 light long 1280x720 9f7de0b2e4e0852d
-classic versions 1920x1080 c82a5eae066850ef
-classic versions 1280x720 99baa576f5a55edd
+classic versions 1920x1080 a2572a45f38962cf
+classic versions 1280x720 0f8a156409dada5f
 classic main 1920x1080 4ddf2adda4ba93f7
 classic main 1280x720 8f07e8ee7724d547
 classic main 3840x2160 2a0ebc202280e8f8
@@ -1417,8 +1417,8 @@ classic long 1280x720 7097fa241d025c7f
 
 /// The same without the `svg` feature, where icons that are SVG are not drawn.
 const SHIPPED_PLAIN: &str = "\
-default versions 1920x1080 e550c60260dcd9a6
-default versions 1280x720 7da5108cd99d8993
+default versions 1920x1080 c56d21368c05b652
+default versions 1280x720 d20c4c7a90f70b03
 default main 1920x1080 6f636b78c326fed8
 default main 1280x720 8149230fe1281319
 default main 3840x2160 0d05784bcbd3a65d
@@ -1457,8 +1457,8 @@ default networks 3024x1964 53ae07e9b3658c4b
 default counted 1920x1080 db6b8c58701fc5cf
 default long 1920x1080 4d834e35bcf7c0f2
 default long 1280x720 c8c2dfcd04ed3a82
-light versions 1920x1080 5651051397a9a2af
-light versions 1280x720 e9e46e7f3376bdc3
+light versions 1920x1080 b7a93101c681ad46
+light versions 1280x720 a7ae7291f3fa9591
 light main 1920x1080 5607e56e312ff44e
 light main 1280x720 45d6c961c11f3954
 light main 3840x2160 c025e098b20e5ecf
@@ -1497,8 +1497,8 @@ light networks 3024x1964 c61e33f2408a2eca
 light counted 1920x1080 54ae25b07839bfb5
 light long 1920x1080 b18e170b071e7e03
 light long 1280x720 2364a1101e074056
-classic versions 1920x1080 fe16fad622a2e960
-classic versions 1280x720 e8438482824f4f46
+classic versions 1920x1080 6874432dc9100d04
+classic versions 1280x720 22446f4e4b06ffe2
 classic main 1920x1080 e0e0591362443fe8
 classic main 1280x720 9d19f13791b2f21e
 classic main 3840x2160 859dde4ed9ce6516
@@ -1539,10 +1539,10 @@ classic long 1920x1080 f7026d47dfbc6ead
 classic long 1280x720 61f5d16220a2d847
 ";
 
-/// The arrow of an entry with versions points right and, once it is picked, turns until it points down, and the one
+/// The arrow of an entry with versions points down and, once it is picked, turns until it points right, and the one
 /// picked before turns back: in steps drawn alone, which end as the picture drawn at once.
 #[test]
-fn the_arrow_turns_down_in_the_picked_entry() {
+fn the_arrow_turns_right_in_the_picked_entry() {
     for theme in [None, Some("light"), Some("classic")] {
         let t = shipped(theme);
         let mut f = Fonts::new();
