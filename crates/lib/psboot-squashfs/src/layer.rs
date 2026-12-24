@@ -1,7 +1,7 @@
 //! A layer's tar into the image, top layer first: an entry is kept only when no upper layer has its path or
 //! whited it out, so nothing is unpacked twice.
 use crate::squashfs::{self, Kind, Meta, NAME_MAX, Out, Writer};
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -297,19 +297,16 @@ fn data(
     Ok(())
 }
 
-/// Files and their hard links: (file, links).
-type Links = Vec<(String, Vec<String>)>;
+/// Files and their hard links.
+type Links = BTreeMap<String, Vec<String>>;
 
 fn link(l: &mut Links, file: &str, path: &str) {
-    match l.iter_mut().find(|l| l.0 == file) {
-        Some(l) => l.1.push(path.into()),
-        None => l.push((file.into(), vec![path.into()])),
-    }
+    l.entry(file.into()).or_default().push(path.into());
 }
 
 /// The links of what `e` is.
 fn of<'a>(l: &'a Links, e: &Entry) -> &'a [String] {
-    l.iter().find(|l| l.0 == e.path).map_or(&[], |l| &l.1)
+    l.get(&e.path).map_or(&[], |l| l)
 }
 
 /// What [`links`] reads a layer again for: hard links whose target the layer did not keep (an upper layer has or
@@ -461,6 +458,7 @@ pub fn links<O: Out>(r: &mut dyn Read, w: &mut Writer<O>, later: &Later, keep: &
     let mut buf = vec![0u8; 64 << 10];
     let mut seen = Seen::default();
     while let Some(e) = entries.next(r)? {
+        seen.more(e.weight(), keep)?;
         let paths = if matches!(e.kind, b'1' | b'5') { &[][..] } else { of(&later.links, &e) };
         let wanted = if e.file() { of(&later.keep, &e) } else { &[] };
         let mut first = None;
@@ -488,11 +486,8 @@ pub fn links<O: Out>(r: &mut dyn Read, w: &mut Writer<O>, later: &Later, keep: &
             if let Some(k) = &mut kept {
                 k.extend_from_slice(b);
             }
-            if first.is_none() {
-                return Ok(());
-            }
             seen.more(b.len() as u64, keep)?;
-            w.data(b)
+            if first.is_some() { w.data(b) } else { Ok(()) }
         })?;
         if let Some(k) = kept {
             wanted.iter().for_each(|p| keep.got(p, k.clone()));
@@ -788,7 +783,11 @@ mod tests {
         assert_eq!(unpack(tar_of("big", ROOM_EVERY as usize - 1024, 0)), Ok(()));
         assert_eq!(unpack(tar_of("big", ROOM_EVERY as usize - 512, 0)), Err("out of memory".into()));
         let many: Vec<u8> = (0..ROOM_EVERY / 512).flat_map(|i| tar_of(&format!("{i}"), 0, 0)).collect();
-        assert_eq!(unpack(many), Err("out of memory".into()));
+        assert_eq!(unpack(many.clone()), Err("out of memory".into()));
+        for tar in [many, tar_of("big", ROOM_EVERY as usize, 0)] {
+            let again = links(&mut &tar[..], &mut Writer::new(vec![], 0), &Later::default(), &mut Kept::default());
+            assert_eq!(again, Err("out of memory".into()));
+        }
     }
 
     /// A tar entry of type `kind` and mode `mode`, its data `size` bytes of `fill`.
