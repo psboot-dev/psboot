@@ -87,13 +87,16 @@ deleted, so a digest stays good.
 - Mounted in the runtime: the host's `/dev`, a tmpfs on `/dev/shm`, `/proc`, `/sys`, cgroup2 on `/sys/fs/cgroup` and
   a tmpfs on `/tmp`. The runtime has a copy of the host's `/etc/resolv.conf`. The host has `/var/lib/containers`,
   `/var/tmp` and `/run/udev`. The installer takes these mounts away when the method is done.
-- `install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP] --filesystem ext4|btrfs|xfs
-  --backend ostree|composefs --label LABEL [-- ARGS]` makes the root's file system on PART, installs IMAGE there
-  with ARGS, leaves the root mounted writable on `/target`, and writes the path of the installed tree, in the
-  runtime, to `/run/psboot-install/tree`. `--esp` is formatted (FAT) for the root's boot files. `--shared-esp`
-  (composefs only) keeps the platform's loader: it is not formatted, every file on it before is there after, the
-  same, and the root's boot entry and kernel go beside them. The installer sets the root's label last, then writes
-  the platform's boot files: a root without its label is an unfinished install.
+- `install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP] [--home HOME]
+  --filesystem ext4|btrfs|xfs --backend ostree|composefs --label LABEL [-- ARGS]` makes the root's file system
+  on PART, installs IMAGE there with ARGS, leaves the root mounted writable on `/target`, and writes the path of the
+  installed tree, in the runtime, to `/run/psboot-install/tree`. `--esp` is formatted (FAT) for the root's boot files.
+  `--shared-esp` (composefs only) keeps the platform's loader: it is not formatted, every file on it before is there
+  after, the same, and the root's boot entry and kernel go beside them. The installer sets the root's label last, then
+  writes the platform's boot files: a root without its label is an unfinished install.
+- `--home HOME`: the partition HOME has an ext4, btrfs or xfs file system, which the installed system mounts as `/home`,
+  read-write, in every later deployment too. The method writes nothing to HOME, and fails before it writes PART when it
+  cannot do this. Without it, `/home` is in the root.
 - `--source oci:DIR`: DIR is `/run/psboot-install/source`, a read-only OCI image layout with IMAGE by the digest the
   catalog names. The method installs from it and fetches nothing for the image. The installed root follows IMAGE on
   its registry all the same.
@@ -115,8 +118,9 @@ deleted, so a digest stays good.
   command that wrote `/run/psboot-install/tree` the installer writes the platform's boot files from that tree.
   psboot-method's `convert` is such a command; a method may have none.
 - Exit status 0 is done, 64 is a usage error, and anything else failed, with the reason in the output.
-- Contract 3, of 0.1's installers and runtimes: no `env` (the method sets what the PS5's drives need by itself), and
-  `convert` takes IMAGE as its last word.
+- Contract 3, of 0.1's installers and runtimes: no `env` (the method sets what the PS5's drives need by itself), no
+  `--home` (ARGS after `--` have the kernel argument that mounts it, `--karg systemd.mount-extra=...`), and `convert`
+  takes IMAGE as its last word.
 
 ## Kernel bundle, 1
 

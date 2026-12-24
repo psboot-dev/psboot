@@ -6,6 +6,8 @@ use crate::platform::names;
 use crate::root::Root;
 use crate::store::{Layout, SOURCE, registry_of};
 use crate::{Res, log, me, out, progress, run, step};
+use psboot_blk::probe::probe;
+use psboot_images::settings::Filesystem;
 use psboot_registry::{checked, find_layer};
 use std::ffi::CString;
 use std::fs::{self, File};
@@ -27,11 +29,11 @@ const LOCK: &str = "/run/psboot-install-runtime.lock";
 /// image store, may speak the other.
 const CONTRACTS: [&str; 2] = ["4", "3"];
 /// In the runtime: `METHOD install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP]
-/// --filesystem FS --backend BACKEND --label LABEL [-- ARGS]` makes the root's file system on PART (and a FAT on ESP;
-/// a shared ESP keeps the platform's loader and is not formatted, composefs's boot files go beside it), mounts it on
-/// [`TARGET`] writable, installs IMAGE there (from the OCI image layout DIR, [`crate::store::SOURCE`], when given),
-/// and writes to [`TREE`] where the installed system's tree is. It leaves its mounts; the label is the installer's
-/// to set, last: a root without it is unfinished.
+/// [--home HOME] --filesystem FS --backend BACKEND --label LABEL [-- ARGS]` makes the root's file system on PART (and a
+/// FAT on ESP; a shared ESP keeps the platform's loader and is not formatted, composefs's boot files go beside it),
+/// mounts it on [`TARGET`] writable, installs IMAGE there (from the OCI image layout DIR, [`crate::store::SOURCE`], when
+/// given) with the file system on HOME for its /home, and writes to [`TREE`] where the installed system's tree is. It
+/// leaves its mounts; the label is the installer's to set, last: a root without it is unfinished.
 pub const METHOD: &str = "/usr/libexec/psboot-install/method";
 pub const TARGET: &str = "/target";
 pub const TREE: &str = "/run/psboot-install/tree";
@@ -485,33 +487,50 @@ pub enum Esp {
     Shared(String),
 }
 
+/// The method's arguments by `contract` for a /home on the partition `home`, and those after `--`: contract 3 knows no
+/// `--home`, and its method, bootc's, gets the kernel argument that mounts it.
+fn home_args(contract: &str, home: &str) -> Res<(Vec<String>, Vec<String>)> {
+    if contract != "3" {
+        return Ok((vec!["--home".into(), home.into()], vec![]));
+    }
+    let on = probe(Path::new(home)).ok_or_else(|| format!("{home}, for /home, has no file system"))?;
+    Ok((vec![], vec!["--karg".into(), home_karg(Filesystem::named(on.kind)?, &on.uuid)]))
+}
+
+/// As psboot-method's of the same name.
+fn home_karg(fs: &Filesystem, uuid: &str) -> String {
+    format!("systemd.mount-extra=UUID={uuid}:/var/home:{}:{}", fs.name, fs.mount_options.replace(':', "\\x3a"))
+}
+
 /// Makes root on part (and esp) with the runtime's [`METHOD`], labels it, then runs then on the installed tree,
 /// mounted.
 pub fn install(
     image: &str,
     part: &str,
     esp: Option<&Esp>,
+    home: Option<&str>,
     r: &Root,
-    more: &[String],
     then: impl FnOnce(&Path) -> Res,
 ) -> Res {
     let s = &r.stored;
     with_runtime(r.runtime.as_deref(), s.runtime_layout.as_ref(), |runtime| {
         let root = runtime.root;
-        let (fs, backend) = (r.fs.name, r.backend.name());
         let source = s.image.as_ref().map(|l| bind_source(root, l)).transpose()?;
         let mut args = vec!["install", "--image", image];
         if let Some(src) = &source {
             args.extend(["--source", src]);
         }
-        args.extend(["--part", part, "--filesystem", fs, "--backend", backend]);
+        args.extend(["--part", part, "--filesystem", r.fs.name, "--backend", r.backend.name()]);
         args.extend(["--label", &r.label]);
         match esp {
             Some(Esp::Format(e)) => args.extend(["--esp", e]),
             Some(Esp::Shared(e)) => args.extend(["--shared-esp", e]),
             None => {}
         }
-        let more: Vec<&str> = config().method_args.iter().chain(more).map(String::as_str).collect();
+        let home = home.map(|h| home_args(runtime.contract, h)).transpose()?;
+        let (home, home_3) = home.unwrap_or_default();
+        args.extend(home.iter().map(String::as_str));
+        let more: Vec<&str> = config().method_args.iter().chain(&home_3).map(String::as_str).collect();
         if !more.is_empty() {
             args.push("--");
             args.extend(more);
@@ -540,6 +559,16 @@ mod tests {
                       wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n";
         assert_eq!(super::default_routes(routes), ["eth0", "wlan0"]);
         assert!(super::default_routes("Iface\tDestination\n").is_empty());
+    }
+
+    #[test]
+    fn homes_arguments() {
+        let s = |a: &[&str]| a.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::home_args("4", "/dev/sda3"), Ok((s(&["--home", "/dev/sda3"]), vec![])));
+        assert!(super::home_args("3", "/dev/null").is_err());
+        let karg = |fs| super::home_karg(psboot_images::settings::Filesystem::named(fs).unwrap(), "ab");
+        assert_eq!(karg("ext4"), "systemd.mount-extra=UUID=ab:/var/home:ext4:defaults");
+        assert_eq!(karg("btrfs"), r"systemd.mount-extra=UUID=ab:/var/home:btrfs:compress=zstd\x3a1");
     }
 
     #[test]

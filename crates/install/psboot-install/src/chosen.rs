@@ -37,8 +37,8 @@ struct At {
     was: Vec<Entry>,
     /// The root's, as it is to be.
     entry: Entry,
-    /// The kernel argument that mounts /home, and its partition.
-    home: Option<(String, String)>,
+    /// /home's partition.
+    home: Option<String>,
     /// psboot's ESP, where the backend keeps its boot files on it.
     esp: Option<String>,
 }
@@ -50,13 +50,6 @@ fn chosen<'a>(table: &'a [Entry], uuid: &str) -> Res<&'a Entry> {
         true => Ok(e),
         false => Err(format!("partition {} ({}) is not a Linux partition", e.n, e.name)),
     }
-}
-
-/// The kernel argument that mounts the file system of `kind` with `uuid` on /var/home, which /home is in every
-/// bootc image: read from the command line, it is carried into every later deployment.
-fn home_karg(kind: &str, uuid: &str) -> Res<String> {
-    let fs = Filesystem::named(kind)?;
-    Ok(format!("systemd.mount-extra=UUID={uuid}:/var/home:{}:{}", fs.name, fs.mount_options))
 }
 
 impl Chosen {
@@ -95,7 +88,8 @@ impl Chosen {
                 let p = part_path(&disk, chosen(&was, h)?.n);
                 unmounted(&p)?;
                 let fs = probe(Path::new(&p)).ok_or_else(|| format!("{p}, for /home, has no file system"))?;
-                Some((home_karg(fs.kind, &fs.uuid).map_err(|e| format!("{p}, for /home: {e}"))?, p))
+                Filesystem::named(fs.kind).map_err(|e| format!("{p}, for /home: {e}"))?;
+                Some(p)
             }
         };
         let kind = if gpt::ROOT.is_empty() { gpt::LINUX_DATA } else { gpt::ROOT };
@@ -117,7 +111,7 @@ impl Target for Chosen {
         let a = self.on(disk.clone(), root).map_err(|e| format!("{disk}: {e}; not changing it"))?;
         let mib = ((a.entry.last_lba + 1 - a.entry.first_lba) * a.sector) >> 20;
         log(&format!("{}: the root, {mib} MiB: all on it is erased", part_path(&disk, a.entry.n)));
-        if let Some((_, p)) = &a.home {
+        if let Some(p) = &a.home {
             log(&format!("{p}: /home, as it is"));
         }
         self.at = Some(a);
@@ -135,7 +129,7 @@ impl Target for Chosen {
         }
         let now: Vec<Entry> = a.was.iter().map(|e| if e.n == a.entry.n { &a.entry } else { e }).cloned().collect();
         self.on.write(&f, a.sector, &a.was, &now).map_err(|e| format!("{disk}: {e}"))?;
-        if let Some((_, home)) = &a.home {
+        if let Some(home) = &a.home {
             let opts = members(&Sysfs, Path::new(home)).join(",");
             let opts: &[&str] = if opts.is_empty() { &[] } else { &["-o", &opts] };
             with_mounted_as(home, opts, |top| label(top, HOME_LABEL))?;
@@ -168,9 +162,8 @@ impl Target for Chosen {
         self.at().ok()?.esp.clone()
     }
 
-    fn method_args(&self) -> Vec<String> {
-        let home = self.at.as_ref().and_then(|a| a.home.as_ref());
-        home.map_or(vec![], |(karg, _)| vec!["--karg".into(), karg.clone()])
+    fn home(&self) -> Option<String> {
+        self.at().ok()?.home.clone()
     }
 
     fn keep(&self) -> Vec<String> {
@@ -182,18 +175,5 @@ impl Target for Chosen {
 
     fn parts(&self) -> Vec<String> {
         self.at().map(|a| part_path(&a.disk, a.entry.n)).into_iter().collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn homes_argument() {
-        let karg = "systemd.mount-extra=UUID=ab:/var/home:btrfs:compress=zstd:1";
-        assert_eq!(home_karg("btrfs", "ab").as_deref(), Ok(karg));
-        assert_eq!(home_karg("ext4", "ab").as_deref(), Ok("systemd.mount-extra=UUID=ab:/var/home:ext4:defaults"));
-        assert!(home_karg("vfat", "ab").is_err());
     }
 }
