@@ -307,7 +307,7 @@ fn exercise_in(root: &Node, dir: &Path, g: &mut Rng, dialect: Dialect) {
     assert!(root.count() <= NODES_MAX + 1);
     assert!(root.depth() <= TREE_DEPTH + 1);
     let _ = bindings(root);
-    let env = Env { sheet: Sheet::of(root, dialect), themes_root: dir, image_size: &fake_image, text_size: &fake_text };
+    let env = Env { sheet: Sheet::of(root, dialect), image_size: &fake_image, text_size: &fake_text };
     let mut m = match Menu::build(root, &entries(g.below(6))) {
         Ok(m) => m,
         Err(_) => Menu {
@@ -354,6 +354,7 @@ fn exercise_in(root: &Node, dir: &Path, g: &mut Rng, dialect: Dialect) {
         }
         layout_over(&m.screen, &mut d.node, &env);
         let (mut c, mut images) = (Canvas::new(48, 32), Images::default());
+        images.theme(dir, dialect == Dialect::Native);
         let faces = Faces::default();
         FONTS.with_borrow_mut(|f| {
             let mut dr = Draw {
@@ -361,7 +362,6 @@ fn exercise_in(root: &Node, dir: &Path, g: &mut Rng, dialect: Dialect) {
                 f,
                 faces: &faces,
                 sheet: env.sheet,
-                themes_root: dir,
                 done: 0.5,
             };
             dr.tree(&d.node, &mut vec![], &[], false);
@@ -380,6 +380,7 @@ fn exercise_in(root: &Node, dir: &Path, g: &mut Rng, dialect: Dialect) {
     } else {
         // The menu drawn with its pictures, as a frame draws it.
         let mut cache = crate::frame::Cache::default();
+        cache.images.theme(dir, true);
         let it = crate::menu::Item { title: "A b".into(), ..Default::default() };
         let items: Vec<(&[usize], &crate::menu::Item)> = m.items.iter().map(|m| (&m.path[..], &it)).collect();
         let t = crate::theme::Theme::default();
@@ -395,7 +396,6 @@ fn exercise_in(root: &Node, dir: &Path, g: &mut Rng, dialect: Dialect) {
                 f,
                 faces: &faces,
                 sheet: env.sheet,
-                themes_root: dir,
                 done: 0.4,
             };
             dr.tree(&m.screen, &mut vec![], &[], g.below(2) == 0);
@@ -511,7 +511,7 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
     m.select(now.sel);
     places::focus(&mut m, &[0, usize::MAX]);
     places::focus(&mut m, &[0]);
-    let env = Env { sheet, themes_root: dir, image_size: &fake_image, text_size: &fake_text };
+    let env = Env { sheet, image_size: &fake_image, text_size: &fake_text };
     let sizes = [(1920, 1080), (0, 0), (i32::MAX, i32::MAX)];
     let (w, h) = sizes[g.below(sizes.len())];
     m.layout(&env, w, h);
@@ -523,6 +523,7 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
     }
     let _ = (m.item_rects(), m.buttons(&env));
     let (mut c, mut cache, faces) = (Canvas::new(48, 32), crate::frame::Cache::default(), Faces::default());
+    cache.images.theme(dir, true);
     let t = crate::theme::Theme::default();
     let shown: Vec<(&[usize], &Item)> = m.items.iter().zip(&items).map(|(m, it)| (&m.path[..], it)).collect();
     FONTS.with_borrow_mut(|f| {
@@ -530,7 +531,7 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
         super::sprites::resolve(f, &mut cache, &t, &m.screen, sheet, 0.02, &shown, &mut own);
         cache.images.own = own;
         let p = Pics { c: &mut c, images: &mut cache.images, s: 0.02, faces: None };
-        let mut d = Draw { p, f, faces: &faces, sheet, themes_root: dir, done: 0.5 };
+        let mut d = Draw { p, f, faces: &faces, sheet, done: 0.5 };
         d.tree(&m.screen, &mut vec![], &[], true);
     });
     // The bar moved on, or stopped moving, and its place laid out and drawn again alone.
@@ -546,7 +547,7 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
         BARS.with(|k| k.set(k.get() + 1));
         FONTS.with_borrow_mut(|f| {
             let p = Pics { c: &mut c, images: &mut cache.images, s: 1.0, faces: None };
-            let mut d = Draw { p, f, faces: &faces, sheet, themes_root: dir, done: 0.5 };
+            let mut d = Draw { p, f, faces: &faces, sheet, done: 0.5 };
             d.tree(n, &mut vec![], &[], true);
         });
     }

@@ -2,7 +2,7 @@
 //! psboot's filters, text in psboot's fonts at its size times the scale.
 use super::layout::Rect;
 use super::metrics::{Align, TextStyle, shown, wrap};
-use super::node::Node;
+use super::node::{Node, confine};
 use super::paint;
 use super::pf2::{self, Face, Faces};
 use super::shape::{self, Painter, Ticks};
@@ -70,6 +70,9 @@ type Sizes = HashMap<(PathBuf, bool), Option<(u32, u32)>>;
 /// The theme's pictures: their sizes, and the scaled ones drawn, kept between frames.
 #[derive(Default)]
 pub struct Images {
+    /// The themes root, and the files below it that its bitmaps name, `None` for one that may not be read.
+    root: PathBuf,
+    found: RefCell<HashMap<String, Option<PathBuf>>>,
     sizes: RefCell<Sizes>,
     /// The scaled pictures, each with when it was last asked for; and their pixels.
     scaled: HashMap<Made, (Option<Sprite>, u64)>,
@@ -78,9 +81,9 @@ pub struct Images {
     /// The last picture decoded at its own size.
     last: Option<(PathBuf, bool, Option<Rc<Sprite>>)>,
     /// Glyph fills' tiles by code point, colour and scale.
-    glyphs: HashMap<(u32, u32, u32), Option<Rc<Sprite>>>,
+    glyphs: HashMap<(u32, Rgba, u32), Option<Rc<Sprite>>>,
     /// SVG and ICNS files are pictures too: the theme is a native one.
-    pub(crate) vector: bool,
+    vector: bool,
     /// A native theme's gradients and shadows, and the pictures its sources name.
     pub(crate) paint: Kept,
     pub(crate) pictures: Kept,
@@ -100,6 +103,30 @@ fn size_of(p: &Path, b: &[u8], vector: bool) -> Option<(u32, u32)> {
 }
 
 impl Images {
+    /// The pictures are from now on those of a theme below `root`, with `vector` a native one.
+    pub(super) fn theme(&mut self, root: &Path, vector: bool) {
+        self.vector = vector;
+        if self.root != root {
+            self.root = root.to_path_buf();
+            self.found.get_mut().clear();
+        }
+    }
+
+    /// The file a bitmap names, looked for once: below the themes root and through no link.
+    fn path(&self, name: &str) -> Option<PathBuf> {
+        if let Some(p) = self.found.borrow().get(name) {
+            return p.clone();
+        }
+        let p = confine(&self.root, Path::new(""), name).ok();
+        self.found.borrow_mut().insert(name.to_string(), p.clone());
+        p
+    }
+
+    /// The own size of the picture a bitmap names; `None` when it does not load.
+    pub fn named(&self, name: &str) -> Option<(u32, u32)> {
+        self.size(&self.path(name)?)
+    }
+
     /// A picture's own size; `None` when it does not load.
     pub fn size(&self, p: &Path) -> Option<(u32, u32)> {
         let key = (p.to_path_buf(), self.vector);
@@ -193,8 +220,13 @@ fn repeat(s: &Sprite, rx: usize, ry: usize) -> Sprite {
 /// One cell of a glyph fill: the glyph of `code` in `color` on nothing, scaled by `s`. The cell is the glyph's
 /// advance across and the font's ascent and descent down, as BURG's gfx_region tiles it; from `face` (BURG's
 /// graphics font), else from the built-in font at BURG's cell height. `None` when neither has the character.
-fn glyph_tile(face: Option<&Face>, code: u32, color: u32, s: f32) -> Option<Sprite> {
-    let rgb = color & 0xff_ffff;
+fn glyph_tile(face: Option<&Face>, code: u32, color: Rgba, s: f32) -> Option<Sprite> {
+    // A premultiplied pixel, `cover` of 255 of it covered.
+    let dot = |cover: u32| {
+        let a = (u32::from(color.a) * cover + 127) / 255;
+        let ch = |sh: u32| (((color.rgb >> sh) & 0xff) * a + 127) / 255;
+        a << 24 | ch(16) << 16 | ch(8) << 8 | ch(0)
+    };
     let side = |v: f32| (v * s).round().clamp(1.0, GLYPH_TILE_MAX as f32) as usize;
     if let Some(face) = face
         && let Some(g) = face.glyph(code)
@@ -205,7 +237,7 @@ fn glyph_tile(face: Option<&Face>, code: u32, color: u32, s: f32) -> Option<Spri
         for (i, p) in px.iter_mut().enumerate() {
             let (x, y) = (((i % w) as f32 / s) as i32 - gx, ((i / w) as f32 / s) as i32 - top);
             if x >= 0 && y >= 0 && g.on(x as usize, y as usize) {
-                *p = 0xff00_0000 | rgb;
+                *p = dot(255);
             }
         }
         return Some(Sprite { w, h, px });
@@ -218,9 +250,7 @@ fn glyph_tile(face: Option<&Face>, code: u32, color: u32, s: f32) -> Option<Spri
     for (i, &a) in bits.iter().enumerate() {
         let (x, y) = (gx + (i % m.width.max(1)) as i64, gy + (i / m.width.max(1)) as i64);
         if a > 0 && (0..w as i64).contains(&x) && (0..h as i64).contains(&y) {
-            let a = a as u32;
-            let ch = |sh: u32| (((rgb >> sh) & 0xff) * a + 127) / 255;
-            px[y as usize * w + x as usize] = a << 24 | ch(16) << 16 | ch(8) << 8 | ch(0);
+            px[y as usize * w + x as usize] = dot(u32::from(a));
         }
     }
     Some(Sprite { w, h, px })
@@ -381,19 +411,18 @@ impl Pics<'_> {
         Px::new(0, 0, self.c.w as i64, self.c.h as i64)
     }
 
-    /// `b` filled with `color`, inside `clip`; a native colour may have 255 less its alpha in its top byte.
-    pub fn fill(&mut self, b: Px, clip: Px, color: u32) {
+    /// `b` filled with `c`, inside `clip`.
+    pub fn fill(&mut self, b: Px, clip: Px, c: Rgba) {
         let b = b.and(clip).and(self.canvas());
         if b.empty() {
             return;
         }
-        if color >> 24 != 0 {
-            let c = Rgba { rgb: color & 0xff_ffff, a: 255 - (color >> 24) as u8 };
+        if c.a < 255 {
             return paint::rounded(self.c, b, [b.x0 as f32, b.y0 as f32, b.w() as f32, b.h() as f32], 0.0, None, c);
         }
         let w = self.c.w;
         for y in b.y0 as usize..b.y1 as usize {
-            self.c.px[y * w + b.x0 as usize..y * w + b.x1 as usize].fill(color & 0xff_ffff);
+            self.c.px[y * w + b.x0 as usize..y * w + b.x1 as usize].fill(c.rgb);
         }
     }
 
@@ -428,7 +457,7 @@ impl Pics<'_> {
     }
 
     /// The glyph of `code` in `color` tiled over `to` from its top left, inside `clip`; false when no font has it.
-    fn glyphs(&mut self, code: u32, color: u32, to: Px, clip: Px) -> bool {
+    fn glyphs(&mut self, code: u32, color: Rgba, to: Px, clip: Px) -> bool {
         let key = (code, color, self.s.to_bits());
         if !self.images.glyphs.contains_key(&key) {
             if self.images.glyphs.len() >= GLYPHS_KEPT {
@@ -456,10 +485,11 @@ impl Pics<'_> {
     /// file does not load and a fill is given.
     pub fn bitmap(&mut self, b: &Bitmap, to: Px, clip: Px) {
         let clip = clip.and(to);
-        let Some((p, n)) = b.path().and_then(|p| Some((p.to_path_buf(), self.images.size(p)?))) else {
+        let file = b.file.as_deref().and_then(|f| self.images.path(f));
+        let Some((p, n)) = file.and_then(|p| self.images.size(&p).map(|n| (p, n))) else {
             // A glyph no font has is drawn as its colour alone; without a colour a glyph fill is nothing.
             match (b.fill, b.color) {
-                (Some(0), c) => self.fill(to, clip, c.unwrap_or(0)),
+                (Some(0), c) => self.fill(to, clip, c.unwrap_or(Rgba::opaque(0))),
                 (Some(code), Some(c)) if !self.glyphs(code, c, to, clip) => self.fill(to, clip, c),
                 _ => {}
             }
@@ -507,14 +537,13 @@ impl Pics<'_> {
     }
 }
 
-/// What drawing a tree needs besides the pictures: the fonts, the style sheet, where the files are, and how much
-/// of the countdown has gone (0 to 1).
+/// What drawing a tree needs besides the pictures: the fonts, the style sheet, and how much of the countdown
+/// has gone (0 to 1).
 pub struct Draw<'a> {
     pub p: Pics<'a>,
     pub f: &'a mut Fonts,
     pub faces: &'a Faces,
     pub sheet: Sheet<'a>,
-    pub themes_root: &'a Path,
     pub done: f32,
 }
 
@@ -545,7 +574,7 @@ impl Draw<'_> {
         blit(self.p.c, &sp, o.x0 + (o.w() - sp.w as i64) / 2, o.y0 + (o.h() - sp.h as i64) / 2, clip);
     }
 
-    /// A native colour property of the node for its selection state; `None` when it is not set or draws nothing.
+    /// A colour property of the node for its selection state; `None` when it is not set or draws nothing.
     fn rgba(&self, n: &Node, key: &str) -> Option<Rgba> {
         self.sheet.get_state(n, key).and_then(|v| self.sheet.rgba(v)).filter(|c| c.a > 0)
     }
@@ -614,7 +643,7 @@ impl Draw<'_> {
             Some(Kind::Screen) => {
                 let filled = fill_of(&mut self.p, &self.sheet, n, outer, outer, 0.0);
                 let fill = if filled { None } else { Some(0) };
-                if let Some(b) = bitmap_of(&self.sheet, n, "background", fill, self.themes_root) {
+                if let Some(b) = bitmap_of(&self.sheet, n, "background", fill) {
                     self.p.bitmap(&b, outer, outer);
                 }
             }
@@ -632,8 +661,8 @@ impl Draw<'_> {
             }
             Some(Kind::Panel) => self.panel(n, l, clip),
             Some(Kind::Image) => {
-                if let Some(b) = bitmap_of(&self.sheet, n, "image", None, self.themes_root)
-                    && super::source::of(&self.sheet, n).is_none()
+                if super::source::of(&self.sheet, n).is_none()
+                    && let Some(b) = bitmap_of(&self.sheet, n, "image", None)
                 {
                     self.p.bitmap(&b, outer, clip);
                 }
@@ -771,7 +800,7 @@ impl Draw<'_> {
             let color = color_of(&self.sheet, n, "color").unwrap_or(0);
             let h = ((2.0 * self.p.s).round() as i64).max(1).min(lh - ascent);
             let y = inner.y0 + (at.0 - first) as i64 * lh + ascent;
-            self.p.fill(Px::new(inner.x0 - dx + caret_x, y, cw.max(1), h), clip, color);
+            self.p.fill(Px::new(inner.x0 - dx + caret_x, y, cw.max(1), h), clip, Rgba::opaque(color));
         }
     }
 
@@ -781,11 +810,11 @@ impl Draw<'_> {
             ..outer
         };
         if let Some(v) = self.sheet.get(n, "image") {
-            let [fg, bg] = [false, true].map(|bg| self.sheet.bitmap(pick(v, bg), None, self.themes_root));
+            let [fg, bg] = [false, true].map(|bg| self.sheet.bitmap(pick(v, bg), None));
             self.p.bitmap(&bg, outer, clip);
             self.p.bitmap(&fg, outer, clip.and(full));
         } else if let Some(v) = self.sheet.get(n, "color") {
-            let (fg, bg) = (self.sheet.color(pick(v, false)), self.sheet.color(pick(v, true)));
+            let (fg, bg) = (self.sheet.rgba(pick(v, false)), self.sheet.rgba(pick(v, true)));
             if let Some(c) = bg {
                 self.p.fill(outer, clip, c);
             }
@@ -840,11 +869,11 @@ impl Draw<'_> {
 
     fn circle(&mut self, n: &Node, outer: Px, clip: Px) {
         let sheet = self.sheet;
-        let bitmap = |key| bitmap_of(&sheet, n, key, None, self.themes_root);
+        let bitmap = |key| bitmap_of(&sheet, n, key, None);
         let (bg, tick) = (bitmap("background"), bitmap("tick"));
         let s = f64::from(self.p.s);
         let size = |b: &Option<Bitmap>| {
-            let n = b.as_ref().and_then(|b| b.path()).and_then(|p| self.p.images.size(p)).unwrap_or((0, 0));
+            let n = b.as_ref().and_then(|b| self.p.images.named(b.file.as_deref()?)).unwrap_or((0, 0));
             ((f64::from(n.0) * s).round() as i64, (f64::from(n.1) * s).round() as i64)
         };
         let (bs, ts) = (size(&bg), size(&tick));
@@ -904,11 +933,7 @@ impl Painter for Draw<'_> {
     }
 
     fn border(&mut self, n: &Node, strips: [Rect; 4], clip: Px) {
-        let color = match self.sheet.dialect {
-            Dialect::Burg => color_of(&self.sheet, n, "border_color"),
-            Dialect::Native => self.rgba(n, "border_color").map(|c| u32::from(255 - c.a) << 24 | c.rgb),
-        };
-        if let Some(c) = color {
+        if let Some(c) = self.rgba(n, "border_color") {
             for s in strips {
                 self.p.fill(px(s, self.p.s), clip, c);
             }
@@ -916,7 +941,7 @@ impl Painter for Draw<'_> {
     }
 
     fn piece(&mut self, n: &Node, key: &str, to: Rect, clip: Px) {
-        if let Some(b) = bitmap_of(&self.sheet, n, key, None, self.themes_root) {
+        if let Some(b) = bitmap_of(&self.sheet, n, key, None) {
             self.p.bitmap(&b, px(to, self.p.s), clip);
         }
     }
@@ -933,11 +958,12 @@ pub fn background(
     h: usize,
 ) -> Canvas {
     let mut c = Canvas::new(w, h);
-    let mut images = Images { vector: sheet.dialect == Dialect::Native, ..Images::default() };
+    let mut images = Images::default();
+    images.theme(themes_root, sheet.dialect == Dialect::Native);
     let mut p = Pics { c: &mut c, images: &mut images, s: sheet.scale(h), faces };
     let all = Px::new(0, 0, w as i64, h as i64);
     let fill = if fill_of(&mut p, &sheet, screen, all, all, 0.0) { None } else { Some(0) };
-    if let Some(b) = bitmap_of(&sheet, screen, "background", fill, themes_root) {
+    if let Some(b) = bitmap_of(&sheet, screen, "background", fill) {
         p.bitmap(&b, all, all);
     }
     c
@@ -1035,7 +1061,6 @@ mod tests {
     use super::*;
     use crate::tree::layout::{Env, layout};
     use crate::tree::node::tests::{put, scratch};
-    use crate::tree::value::File;
     use std::fs;
 
     /// An opaque `w`×`h` PNG, each pixel `px(x, y)`.
@@ -1062,12 +1087,19 @@ mod tests {
     }
 
     fn bitmap(p: &Path, scale: Scale, color: Option<u32>, fill: Option<u32>) -> Bitmap {
-        Bitmap { file: File::Found(p.to_path_buf()), scale, color, fill }
+        Bitmap { file: p.to_str().map(String::from), scale, color: color.map(Rgba::opaque), fill }
+    }
+
+    /// Pictures of a theme that may name any file.
+    fn anywhere() -> Images {
+        let mut images = Images::default();
+        images.theme(Path::new("/"), false);
+        images
     }
 
     /// `b` drawn into `to` on a black 40×40 canvas at scale `s`.
     fn drawn(b: &Bitmap, to: Px, s: f32) -> Canvas {
-        let (mut c, mut images) = (Canvas::new(40, 40), Images::default());
+        let (mut c, mut images) = (Canvas::new(40, 40), anywhere());
         let all = Px::new(0, 0, 40, 40);
         Pics { c: &mut c, images: &mut images, s, faces: None }.bitmap(b, to, all);
         c
@@ -1144,7 +1176,7 @@ mod tests {
         let faces = Faces::new(vec![font]);
         let gone = Path::new("/nonexistent/psboot/x.png");
         let fill = |code, s: f32, faces: Option<&Faces>| {
-            let (mut c, mut images) = (Canvas::new(40, 40), Images::default());
+            let (mut c, mut images) = (Canvas::new(40, 40), anywhere());
             let all = Px::new(0, 0, 40, 40);
             let b = bitmap(gone, Scale::Stretch, Some(0x00ff00), Some(code));
             Pics { c: &mut c, images: &mut images, s, faces }.bitmap(&b, Px::new(2, 2, 10, 6), all);
@@ -1214,6 +1246,37 @@ mod tests {
     }
 
     #[test]
+    fn a_bitmaps_file_is_confined() {
+        let r = scratch("bitmapout");
+        file(&r, "real.png", &png(3, 2, |_, _| 0));
+        std::os::unix::fs::symlink(r.join("real.png"), r.join("link.png")).unwrap();
+        let mut images = Images::default();
+        images.theme(&r, false);
+        assert_eq!(images.named("real.png"), Some((3, 2)));
+        assert_eq!(images.named(r.join("real.png").to_str().unwrap()), Some((3, 2)));
+        for bad in ["/etc/passwd", "../x.png", "(hd0,1)/boot/x.png", "t/../../x.png", "link.png", "#250040"] {
+            assert_eq!(images.path(bad), None, "{bad}");
+        }
+        // The same name below another root is another file.
+        images.theme(&r.join("t"), false);
+        assert_eq!(images.named("real.png"), None);
+    }
+
+    #[test]
+    fn a_see_through_glyph_fill_is_see_through() {
+        let face = Face::parse(pf2::tests::small("T Regular 3", "T", false, 3)).unwrap();
+        for face in [Some(&face), None] {
+            let tile = |a| glyph_tile(face, u32::from('T'), Rgba { rgb: 0xffffff, a }, 4.0).unwrap();
+            let (full, half) = (tile(255), tile(128));
+            assert!(full.px.iter().any(|&p| p == 0xffff_ffff));
+            for (f, h) in full.px.iter().zip(&half.px) {
+                assert_eq!(h >> 24, ((f >> 24) * 128 + 127) / 255);
+                assert_eq!(h & 0xff, h >> 24);
+            }
+        }
+    }
+
+    #[test]
     fn a_picture_that_does_not_load_pushes_none_out() {
         let dir = scratch("scaled");
         let red = file(&dir, "red.png", &png(3, 3, |_, _| 0xff0000));
@@ -1271,24 +1334,23 @@ mod tests {
         );
         let (mut root, warnings) = super::super::node::load(&dir, &super::super::theme_files(&dir, "t"));
         assert!(warnings.is_empty(), "{warnings:?}");
-        let images = Images::default();
-        let sizes = |p: &Path| images.size(p);
+        let images = anywhere();
+        let sizes = |n: &str| images.named(n);
         let text = |_: &str, _: &str| (0, 0);
         let screen = root.children.iter_mut().find(|n| n.name == "screen").unwrap();
         {
             let sheet_root = Node::default();
-            let env = Env { sheet: Sheet::new(&sheet_root), themes_root: &dir, image_size: &sizes, text_size: &text };
+            let env = Env { sheet: Sheet::new(&sheet_root), image_size: &sizes, text_size: &text };
             layout(screen, &env, 100, 100);
         }
         let screen = screen.clone();
-        let (mut c, mut images, mut f) = (Canvas::new(100, 100), Images::default(), Fonts::new());
+        let (mut c, mut images, mut f) = (Canvas::new(100, 100), anywhere(), Fonts::new());
         let sheet_root = Node::default();
         let mut d = Draw {
             p: Pics { c: &mut c, images: &mut images, s: 1.0, faces: None },
             f: &mut f,
             faces: &Faces::default(),
             sheet: Sheet::new(&sheet_root),
-            themes_root: &dir,
             done,
         };
         d.tree(&screen, &mut vec![], &[], false);

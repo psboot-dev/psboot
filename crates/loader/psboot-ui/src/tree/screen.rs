@@ -198,9 +198,8 @@ impl Loaded {
         let sheet = Sheet::of(&root, dialect);
         let text = text_color(&root, sheet);
         let screen = root.child("screen");
-        let back =
-            screen.and_then(|s| sheet.get(s, "background")).map(|v| sheet.bitmap(pick(v, false), Some(0), themes_root));
-        let back = back.and_then(|b| b.color).unwrap_or(0);
+        let back = screen.and_then(|s| sheet.get(s, "background")).map(|v| sheet.bitmap(pick(v, false), Some(0)));
+        let back = back.and_then(|b| b.color).map_or(0, |c| c.rgb);
         Some(Loaded {
             name: name.to_string(),
             themes_root: themes_root.to_path_buf(),
@@ -235,8 +234,9 @@ impl Loaded {
         s: f32,
         done: f32,
     ) -> Draw<'a> {
+        images.theme(&self.themes_root, self.dialect == Dialect::Native);
         let p = Pics { c, images, s, faces: Some(&self.faces) };
-        Draw { p, f, faces: &self.faces, sheet: self.sheet(), themes_root: &self.themes_root, done }
+        Draw { p, f, faces: &self.faces, sheet: self.sheet(), done }
     }
 }
 
@@ -468,7 +468,7 @@ fn kept_px(px: &[u32], both: bool) -> Vec<u32> {
 
 /// The layout's surroundings for theme `b`: its style sheet, its pictures' and texts' sizes.
 pub(super) fn with_env<R>(f: &mut Fonts, images: &mut Images, b: &Loaded, go: impl FnOnce(&Env) -> R) -> R {
-    images.vector = b.dialect == Dialect::Native;
+    images.theme(&b.themes_root, b.dialect == Dialect::Native);
     let images = &*images;
     let fonts = RefCell::new(f);
     let text_size = |t: &str, name: &str| {
@@ -486,12 +486,7 @@ pub(super) fn with_env<R>(f: &mut Fonts, images: &mut Images, b: &Loaded, go: im
         let wide = f.width(bold, px as f32, shown(t)).ceil();
         (wide as u32, f.line(bold, px as f32).1.ceil() as u32)
     };
-    let env = Env {
-        sheet: b.sheet(),
-        themes_root: b.themes_root.as_path(),
-        image_size: &|p| images.size(p),
-        text_size: &text_size,
-    };
+    let env = Env { sheet: b.sheet(), image_size: &|n| images.named(n), text_size: &text_size };
     go(&env)
 }
 
@@ -569,7 +564,7 @@ fn heading(screen: &Node, s: f32, gs: f32) -> f32 {
 /// The images of `menu` that show psboot's icon, by item: those without a class. One that has no picture
 /// of its own gets a size.
 fn own_icons(menu: &mut Menu, b: &Loaded, cache: &mut Cache) -> Vec<(usize, Vec<usize>)> {
-    let (sheet, native, root) = (b.sheet(), b.dialect == Dialect::Native, b.themes_root.as_path());
+    let (sheet, native) = (b.sheet(), b.dialect == Dialect::Native);
     let mut own: Vec<(usize, Vec<usize>)> = vec![];
     for (i, it) in menu.items.iter().enumerate() {
         if it.class.is_some() {
@@ -582,8 +577,8 @@ fn own_icons(menu: &mut Menu, b: &Loaded, cache: &mut Cache) -> Vec<(usize, Vec<
     own.retain(|(_, p)| menu.screen.at(p).is_none_or(|n| source::of(&sheet, n).is_none()));
     for (_, path) in &own {
         let Some(n) = menu.screen.at(path) else { continue };
-        let pic = sheet.get(n, "image").map(|v| Bitmap::parse(pick(v, false), None, root));
-        let sized = pic.as_ref().and_then(|p| p.path()).and_then(|p| cache.images.size(p)).is_some();
+        let pic = sheet.get(n, "image").map(|v| Bitmap::parse(pick(v, false), None));
+        let sized = pic.as_ref().and_then(|p| cache.images.named(p.file.as_deref()?)).is_some();
         let sized = sized || pic.is_some_and(|p| p.fill.is_some());
         let set = |n: &mut Node, k: &str| {
             if sheet.get(n, k).is_none() {
@@ -787,7 +782,7 @@ pub(crate) fn frame(
         ),
     };
     let sheet = b.sheet();
-    cache.images.vector = native;
+    cache.images.theme(&b.themes_root, native);
     let hints = match native {
         true => {
             let asked = bind::MENU.hints(bind::on_item(keys, items.get(sel)));
