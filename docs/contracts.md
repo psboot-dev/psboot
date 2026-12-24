@@ -340,10 +340,29 @@ psboot-asahi and the images repository build psboot's programs and use none of i
   `psboot-install`; both re-export what a platform needs of psboot's other crates.
 - A platform's installer program is `psboot_install::main_with(platform, program)`: the command line, the commands
   every installer has, the words it runs its own program with and the copy in the runtime are psboot-install's.
-- What uboot-shim leaves in memory has its addresses in `uefi/src/layout.rs` and `uefi/src/slots.rs`. A platform's
-  shim crate and a U-Boot script (`UBOOT_BOOTCMD`, `@NAME@`) name a slot, never its address; `slots::PLATFORM` is the
-  platform's own. psboot-stub works under a shim of another release: under 0.1's it finds the hook at `OLD_HOOK`, where
-  uboot-shim leaves it for 0.1's stubs too.
+- What uboot-shim leaves in memory is in 1 MiB at 8 MiB that no OS gets (`uefi/src/layout.rs`). From the bottom: the page
+  tables and the GDT U-Boot keeps, the firmware's memory map, the page of slots (`uefi/src/slots.rs`), the platform's
+  hook (`FREE`, 64 KiB), `SCRATCH` (64 KiB, the platform's, for the OS to read) and U-Boot's first stack. A platform's
+  shim crate and a U-Boot script (`UBOOT_BOOTCMD`, `@NAME@`) name a slot, never its address; `slots::PLATFORM`
+  (16 bytes) is the platform's own.
+- A platform's hook is `extern "C" fn(argc: i32, argv: *const *const u8) -> i64` (System V's ABI), called on the
+  caller's stack at each step, a digit in `argv[1]`. All its code is in `.text.hook`, with no calls or `%rip` addressing:
+  it runs copied. U-Boot (`preboot.cmd`, `bootcmd.cmd`) calls it, then psboot-stub, but not under Secure Boot:
+
+  | Step | From U-Boot | From psboot-stub |
+  |---|---|---|
+  | 1 | Its devices are up | It starts |
+  | 2 | The boot script starts | Drivers and addons are loaded |
+  | 3 | An ESP image's block device exists | The initrd and the DeviceTree are ready |
+  | 4 | The initrd is an ESP image | The kernel is loaded |
+  | 5 | The ESP image is on its block device | The kernel starts |
+  | 6 | Its `BOOTX64.EFI` is looked for | psboot-stub ends: the kernel returned, or did not start |
+  | 7 | The EFI program starts | |
+  | 0 | Nothing in the initrd started: the disks are searched | |
+
+- psboot-stub works under a shim of another release: under 0.1's it finds the hook at `OLD_HOOK`, where uboot-shim leaves
+  it for 0.1's stubs too.
+- The ACPI tables of `Platform.acpi` are in the memory map as runtime memory, so that Linux hands them on across kexec.
 - psboot-ps5 pins one psboot commit in its three `Cargo.lock` files; its `bump` workflow moves the pin to psboot's
   main.
 - Any `pub` item may change at a pin bump. A psboot pull request that moves, renames or removes a `pub` path
