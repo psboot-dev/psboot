@@ -1,4 +1,4 @@
-//! Theme in the Advanced menu: the themes installed, by name. The one picked is used at once and kept as
+//! Theme in Settings: the themes installed, by name. The one picked is used at once and kept as
 //! `psboot.theme=` in psboot/config when the command line's `save` could write it too.
 use crate::opts::Policy;
 use crate::{log, ui};
@@ -11,7 +11,7 @@ const KEY: &str = "psboot.theme";
 /// Why the theme picked last was not saved: a line under the menu.
 static NOTE: Mutex<Option<String>> = Mutex::new(None);
 
-/// Whether Advanced has Theme: some theme is installed, so there is more than psboot's own look to pick.
+/// Whether Settings has Theme: some theme is installed, so there is more than psboot's own look to pick.
 pub(crate) fn offered() -> bool {
     !ui::themes::installed().is_empty()
 }
@@ -22,7 +22,6 @@ pub(crate) fn item() -> ui::Item {
         title: "Theme".into(),
         root: "How the menu looks".into(),
         value: ui::themes::current().map_or("Default".into(), |n| ui::themes::shown(&n)),
-        section: crate::menu::section::SETTINGS.into(),
         look,
         ..Default::default()
     }

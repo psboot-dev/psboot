@@ -18,7 +18,7 @@
 #                                         psbootctl-<arch>, psboot installed from Linux by the UKI as a script
 #   HOSTAP=<build/hostap.sh's out>        network boot over Wi-Fi (mac80211_hwsim, hostapd, WPA3)
 #   UBOOT_SHIM=<uefi/build.sh's out>      through U-Boot's UEFI; with PSBOOT_OUT, a BIOS PC's disk
-#   PSBOOT_FILES=<libpsboot_files.so>     the Advanced menu's file browser and ISO images
+#   PSBOOT_FILES=<libpsboot_files.so>     the Advanced menu's Boot from file
 #   PSBOOT_WINDOWS=<libpsboot_windows.so> with OVMF, Windows by BootNext (its boot manager a UKI of the test's)
 #   PSBOOT_QEMU_PLUGIN=<libpsboot_qemu.so> with OVMF and STUB, a plugin boots the running psboot again with an archive
 #                                         of its own (default: beside PSBOOT_FILES)

@@ -34,6 +34,8 @@ enum Pick {
     /// The same, started the way of the plugin's [`Plugin::variants`] of this number.
     Variant(At, &'static dyn Plugin, usize),
     Item(&'static dyn Plugin, Place, usize),
+    /// An item picked in Settings brought this.
+    Done(Picked),
     /// Roots that came while the menu was up.
     More(Vec<Root>, Resume),
     Again,
@@ -114,7 +116,7 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
     if let Some((p, m)) = up.or(there.filter(|_| r.secs.is_some() && r.picked.is_none())) {
         return (opened(*p, m, roots, r.secs), None);
     }
-    let advanced = !menus.is_empty() || !items(Place::Advanced).is_empty() || themes::offered();
+    let advanced = has_advanced();
     let start = dev.filter(|_| there.is_none()).map(|dev| {
         let before: usize = own().take_while(|x| x.dev != dev).map(|x| x.entries.len()).sum();
         start_on(roots, dev, wants, before, rows.len())
@@ -318,6 +320,7 @@ pub(crate) fn choose(
                 resume.menu = if let Place::Menu(id) = place { Some(id) } else { None };
                 item_picked(roots, p.picked(place, n));
             }
+            Pick::Done(what) => item_picked(roots, what),
             Pick::Again => {}
         }
         // Back in the menu, on what was picked in it.
@@ -387,8 +390,8 @@ pub(crate) use items::{item_ids, look_of, pick_item};
 pub(crate) use items::{items, listed};
 #[cfg(test)]
 pub(crate) use submenu::looked;
-use submenu::{CAME, advanced, opened, submenu};
-pub(crate) use submenu::{behind, came, looking, section, submenus, take_behind};
+use submenu::{CAME, advanced, has_advanced, opened, submenu};
+pub(crate) use submenu::{SETTINGS, behind, came, looking, submenus, take_behind};
 pub(crate) use versions::grouped;
 
 #[cfg(test)]

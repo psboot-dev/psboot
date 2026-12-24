@@ -503,7 +503,6 @@ impl Plugin for Wifi {
         vec![ui::Item {
             title: "Wi-Fi".into(),
             root: on.as_deref().map_or_else(|| "Not connected".into(), name),
-            section: crate::menu::section::SETTINGS.into(),
             look: ui::Look::system("wifi", "Wi-Fi", ui::accent::DEVICE),
             tool: true,
             off: on.is_none(),

@@ -1,8 +1,8 @@
-//! Advanced, the plugins' own menus, and the root looked for behind the menu.
+//! Advanced, Settings, the plugins' own menus, and the root looked for behind the menu.
 use super::hot::{ended, kinds, typed_key};
 use super::items::{Found, items, listed};
 use super::{Pick, Resume, console, notes, shell, waited};
-use crate::{Behind, Place, Plugin, Root, Step, Submenu, log, plugins, themes, ui};
+use crate::{Behind, Picked, Place, Plugin, Root, Step, Submenu, log, plugins, themes, ui};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -27,66 +27,121 @@ pub(crate) fn submenus() -> Vec<(&'static dyn Plugin, Submenu)> {
     plugins().iter().filter_map(|p| p.submenu().map(|m| (*p, m))).collect()
 }
 
-/// Advanced's sections, in their order: an item that names none is in the first.
-const SECTIONS: [&str; 4] = ["Start something else", section::INSTALL, section::SETTINGS, section::TOOLS];
-
-pub(crate) mod section {
-    pub(crate) const INSTALL: &str = "Install";
-    pub(crate) const SETTINGS: &str = "Settings";
-    pub(crate) const TOOLS: &str = "Tools";
-}
+/// The place of the plugins' items in Settings, after the corner's icons.
+pub(crate) const SETTINGS: Place = Place::Menu("settings");
 
 /// What an item of Advanced is.
-enum Of<'a> {
-    Found(&'a Found, Place),
-    Own(&'static dyn Plugin, &'a Submenu),
-    Theme,
+enum Of {
+    Found(Found),
+    Own(&'static dyn Plugin, Submenu),
+    Settings,
 }
 
-/// `all` in their sections, each in the order it is in; with one section there is no heading.
-fn sections<T>(all: Vec<(ui::Item, T)>) -> (Vec<ui::Item>, Vec<T>) {
-    let of = |i: &ui::Item| SECTIONS.iter().position(|s| *s == i.section).unwrap_or(0);
-    let mut all: Vec<(usize, ui::Item, T)> = all.into_iter().map(|(i, t)| (of(&i), i, t)).collect();
-    all.sort_by_key(|(n, ..)| *n);
-    let one = all.first().map(|x| x.0) == all.last().map(|x| x.0);
-    let head = |n: usize| if one { String::new() } else { SECTIONS[n].into() };
-    all.into_iter().map(|(n, i, t)| (ui::Item { section: head(n), ..i }, t)).unzip()
+/// Whether there is an Advanced menu. The corner's icons alone make none.
+pub(super) fn has_advanced() -> bool {
+    !items(Place::Advanced).is_empty() || !submenus().is_empty() || themes::offered() || !items(SETTINGS).is_empty()
 }
 
-/// A corner icon as a row of Advanced: what it says of itself, at the end.
+/// Advanced's items: each plugin's, then its own menu, in the plugins' order; Settings last.
+fn advanced_items() -> (Vec<ui::Item>, Vec<Of>) {
+    let (mut found, mut own) = (items(Place::Advanced), submenus());
+    let mut all = vec![];
+    for p in plugins() {
+        let its = found.extract_if(.., |f| f.plugin.name() == p.name());
+        all.extend(its.map(|f| (f.item.clone(), Of::Found(f))));
+        let its = own.extract_if(.., |(o, _)| o.name() == p.name());
+        all.extend(its.map(|(p, m)| (m.item.clone(), Of::Own(p, m))));
+    }
+    if !settings_items().is_empty() {
+        let look = ui::Look::system("advanced", "Settings", ui::accent::SYSTEM);
+        all.push((ui::Item { title: "Settings".into(), look, ..Default::default() }, Of::Settings));
+    }
+    all.into_iter().unzip()
+}
+
+/// Advanced, until something in it is picked or Esc; back in it from Settings.
+pub(super) fn advanced(roots: &[Root]) -> Pick {
+    let mut default = 0;
+    loop {
+        let (shown, mut of) = advanced_items();
+        let menu = ui::Menu {
+            title: "Advanced",
+            entries: &shown,
+            default,
+            back: true,
+            shell: console().is_some(),
+            ..Default::default()
+        };
+        let i = match ui::choose(menu) {
+            ui::Choice::Boot(i) if i < of.len() => i,
+            ui::Choice::Shell(_) => return shell(),
+            _ => return Pick::Again,
+        };
+        match of.swap_remove(i) {
+            Of::Found(f) => return Pick::Item(f.plugin, Place::Advanced, f.n),
+            Of::Own(p, m) => return opened(p, &m, roots, None),
+            Of::Settings => match settings() {
+                Picked::Nothing => default = i,
+                done => return Pick::Done(done),
+            },
+        }
+    }
+}
+
+/// An item of Settings: a plugin's in a place, or None for Theme.
+type Setting = (ui::Item, Option<(Found, Place)>);
+
+/// The corner's icons, what the plugins put in [`SETTINGS`], and Theme when a theme is installed.
+fn settings_items() -> Vec<Setting> {
+    let corner = items(Place::Corner).into_iter().map(|f| (row(&f.item), Some((f, Place::Corner))));
+    let own = items(SETTINGS).into_iter().map(|f| (f.item.clone(), Some((f, SETTINGS))));
+    corner.chain(themes::offered().then(|| (themes::item(), None))).chain(own).collect()
+}
+
+/// A corner icon as a row: what it says of itself, at the end.
 fn row(i: &ui::Item) -> ui::Item {
     let i = i.clone();
     ui::Item { value: i.root, root: String::new(), tool: false, off: false, ..i }
 }
 
-/// Advanced: what the plugins put there, the items of their own menus, and those of the corner's icons that name a
-/// section; it does not change as they come. Theme when a theme is installed.
-pub(super) fn advanced(roots: &[Root]) -> Pick {
-    let (found, own) = (items(Place::Advanced), submenus());
-    let corner: Vec<Found> = items(Place::Corner).into_iter().filter(|f| !f.item.section.is_empty()).collect();
-    let theme = themes::offered().then(|| (themes::item(), Of::Theme));
-    let all = found.iter().map(|f| (f.item.clone(), Of::Found(f, Place::Advanced)));
-    let all = all.chain(own.iter().map(|(p, m)| (m.item.clone(), Of::Own(*p, m))));
-    let all = all.chain(corner.iter().map(|f| (row(&f.item), Of::Found(f, Place::Corner)))).chain(theme);
-    let (shown, of) = sections(all.collect());
-    match ui::choose(ui::Menu {
-        title: "Advanced",
-        entries: &shown,
-        back: true,
-        shell: console().is_some(),
-        ..Default::default()
-    }) {
-        ui::Choice::Boot(i) => match of.get(i) {
-            Some(Of::Found(f, place)) => Pick::Item(f.plugin, *place, f.n),
-            Some(Of::Own(p, m)) => opened(*p, m, roots, None),
-            Some(Of::Theme) => {
-                themes::picker(console().is_some());
-                Pick::Again
+/// Settings, until Esc or an item changed what there is to boot.
+fn settings() -> Picked {
+    log!("Settings");
+    let mut default = 0;
+    loop {
+        let all = settings_items();
+        let shown: Vec<ui::Item> = all.iter().map(|s| s.0.clone()).collect();
+        let said = |i: &ui::Item| (i.title.clone(), i.value.clone());
+        let news = || !settings_items().iter().map(|s| said(&s.0)).eq(shown.iter().map(said));
+        let menu = ui::Menu {
+            title: "Settings",
+            entries: &shown,
+            default,
+            back: true,
+            shell: console().is_some(),
+            notes: &notes,
+            news: &news,
+            ..Default::default()
+        };
+        match ui::choose(menu) {
+            ui::Choice::News(i, ..) => default = i,
+            ui::Choice::Boot(i) => {
+                default = i;
+                match all.get(i) {
+                    Some((_, Some((f, place)))) => match f.plugin.picked(*place, f.n) {
+                        Picked::Nothing => {}
+                        done => return done,
+                    },
+                    Some((_, None)) => themes::picker(console().is_some()),
+                    None => return Picked::Nothing,
+                }
             }
-            None => Pick::Again,
-        },
-        ui::Choice::Shell(_) => shell(),
-        _ => Pick::Again,
+            ui::Choice::Shell(i) => {
+                default = i;
+                shell();
+            }
+            _ => return Picked::Nothing,
+        }
     }
 }
 
@@ -177,24 +232,7 @@ pub(super) fn opened(p: &dyn Plugin, m: &Submenu, roots: &[Root], secs: Option<u
 
 #[cfg(test)]
 mod tests {
-    use super::section::{INSTALL, SETTINGS, TOOLS};
     use super::*;
-
-    #[test]
-    fn advanced_in_its_sections() {
-        let item = |title: &str, section: &str| {
-            (ui::Item { title: title.into(), section: section.into(), ..Default::default() }, title.to_string())
-        };
-        let all = [("Shell", TOOLS), ("Install", INSTALL), ("Files", ""), ("Theme", SETTINGS), ("Net", "")];
-        let (shown, of) = sections(all.map(|(t, s)| item(t, s)).into());
-        assert_eq!(of, ["Files", "Net", "Install", "Theme", "Shell"]);
-        let heads: Vec<&str> = shown.iter().map(|i| i.section.as_str()).collect();
-        assert_eq!(heads, [SECTIONS[0], SECTIONS[0], INSTALL, SETTINGS, TOOLS]);
-        for one in ["", TOOLS] {
-            let (shown, _) = sections(vec![item("a", one), item("b", one)]);
-            assert!(shown.iter().all(|i| i.section.is_empty()));
-        }
-    }
 
     #[test]
     fn a_corner_icon_as_a_row() {

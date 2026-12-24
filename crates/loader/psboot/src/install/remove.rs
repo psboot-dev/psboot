@@ -1,4 +1,4 @@
-//! "Remove Linux": a system psboot-install put in free space, deleted with its boot entries on psboot's ESP.
+//! A system psboot-install put in free space, deleted with its boot entries on psboot's ESP.
 use super::free::renumbered;
 use super::{Doing, Drive, Found, Installer, Line, Outcome, Screens, line, model, run_child, size};
 use crate::log;
@@ -8,7 +8,7 @@ use psboot_blk::free::MARK;
 use psboot_core::bls;
 use std::path::Path;
 
-/// A partition "Remove Linux" offers: its drive, it, the system on it, where its root or psboot's ESP says, and
+/// A partition that can be removed: its drive, it, the system on it, where its root or psboot's ESP says, and
 /// the titles of its entries on psboot's ESP (composefs's).
 pub(crate) struct Ours<'a> {
     pub drive: &'a Drive,
@@ -76,60 +76,37 @@ fn our_about(o: &Ours) -> String {
     format!("Partition {} of {}, {}{system}", o.part.n, o.drive.name, size(o.part.size))
 }
 
-/// "Remove Linux": a partition an installer made in free space picked, deleted once agreed to twice.
-pub(crate) fn remove_flow(
-    s: &mut dyn Screens,
-    i: &dyn Installer,
-    look: &dyn Fn(bool) -> Found,
-    system: &dyn Fn(&Drive, &Partition) -> Option<String>,
-    on_esp: &dyn Fn(&Drive, &Partition) -> Vec<String>,
-) -> Outcome {
-    s.busy("Looking for systems");
-    let found = look(false);
-    let all = ours(&found, (system, on_esp));
-    if all.is_empty() {
-        s.tell("Nothing to remove", "No partition here was made by Install Linux in free space.");
-        return Outcome::Nothing;
+/// The line that removes `o`.
+pub(crate) fn row(o: &Ours) -> Line {
+    let title = o.part.label.as_str();
+    let title = if title.is_empty() { o.part.name.strip_prefix(MARK).unwrap_or(&o.part.name) } else { title };
+    line(format!("Remove {title}"), our_about(o), "remove")
+}
+
+/// `o` deleted once agreed to twice; None: left.
+pub(crate) fn remove(s: &mut dyn Screens, i: &dyn Installer, o: &Ours, esp: Option<&str>) -> Option<Outcome> {
+    let (p, drive) = (o.part, model(o.drive));
+    let then = renumbered(o.drive, p.n, false);
+    let what =
+        format!("{}. All on it is deleted.{} {then}Nothing else on the drive changes.", our_about(o), our_entries(o));
+    let confirm = [line("Back", "", "back"), line(format!("Delete partition {} of {drive}", p.n), what, "warning")];
+    if s.choose(&format!("Remove {}?", our_title(o)), &confirm, 0) != Some(1) {
+        return None;
     }
-    loop {
-        let lines: Vec<Line> = all.iter().map(|o| line(our_title(o), our_about(o), "disk")).collect();
-        let Some(n) = s.choose("Remove", &lines, 0) else { return Outcome::Nothing };
-        let o = &all[n];
-        if !super::repaired(s, i, o.drive) {
-            continue;
-        }
-        let (p, drive) = (o.part, model(o.drive));
-        let then = renumbered(o.drive, p.n, false);
-        let confirm = [
-            line("Back", "", "back"),
-            line(
-                format!("Delete partition {} of {drive}", p.n),
-                format!(
-                    "{}. All on it is deleted.{} {then}Nothing else on the drive changes.",
-                    our_about(o),
-                    our_entries(o)
-                ),
-                "warning",
-            ),
-        ];
-        if s.choose(&format!("Remove {}?", our_title(o)), &confirm, 0) != Some(1) {
-            continue;
-        }
-        let again = [line("Back", "", "back"), line("Delete it", "This cannot be undone.", "warning")];
-        if s.choose(&format!("Delete partition {} of {drive} for good?", p.n), &again, 0) != Some(1) {
-            continue;
-        }
-        log!("remove: partition {} ({}) of {}", p.n, p.name, o.drive.name);
-        let child = match i.remove(&o.drive.name, p.n, &p.name, found.esp.as_deref()) {
-            Ok(c) => c,
-            Err(e) => {
-                s.tell("The installer did not start", &e);
-                return Outcome::Nothing;
-            }
-        };
-        return match run_child(s, i, child, &format!("Removing {}", our_title(o)), Doing::Remove) {
-            true => Outcome::Boot,
-            false => Outcome::Failed,
-        };
+    let again = [line("Back", "", "back"), line("Delete it", "This cannot be undone.", "warning")];
+    if s.choose(&format!("Delete partition {} of {drive} for good?", p.n), &again, 0) != Some(1) {
+        return None;
     }
+    log!("remove: partition {} ({}) of {}", p.n, p.name, o.drive.name);
+    let child = match i.remove(&o.drive.name, p.n, &p.name, esp) {
+        Ok(c) => c,
+        Err(e) => {
+            s.tell("The installer did not start", &e);
+            return None;
+        }
+    };
+    Some(match run_child(s, i, child, &format!("Removing {}", our_title(o)), Doing::Remove) {
+        true => Outcome::Boot,
+        false => Outcome::Failed,
+    })
 }

@@ -3,7 +3,7 @@
 use crate::boot::launch;
 use crate::opts::Policy;
 use crate::typed::{self, Typed};
-use crate::{Boot, Picked, Place, Plugin, Power, disk, fail, log, mount, policy, title, ui};
+use crate::{Boot, Plugin, Power, disk, fail, log, mount, policy, title, ui};
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_core::{MNT, config};
@@ -71,25 +71,6 @@ pub struct Commands;
 impl Plugin for Commands {
     fn name(&self) -> &'static str {
         "commands"
-    }
-
-    fn items(&self, place: Place) -> Vec<ui::Item> {
-        if place != Place::Advanced || !policy().console {
-            return vec![];
-        }
-        let look = ui::Look::system("terminal", "Command line", ui::accent::SYSTEM);
-        vec![ui::Item {
-            title: "Command line".into(),
-            root: "psboot's commands and sh".into(),
-            section: crate::menu::section::TOOLS.into(),
-            look,
-            ..Default::default()
-        }]
-    }
-
-    fn picked(&self, _place: Place, _n: usize) -> Picked {
-        run();
-        Picked::Nothing
     }
 
     fn console(&self) -> Option<fn()> {

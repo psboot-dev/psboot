@@ -428,7 +428,7 @@ pub fn command(image: &str, to: &str, url: Option<&str>, live: bool) -> Res {
         let r = live_files(&layout, &catalog, image, fs, free(&m.dir));
         unsafe { libc::sync() };
         r?;
-        log(&format!("psboot's Try Linux boots {image} from {}", m.dev));
+        log(&format!("psboot's menu tries {image} from {}", m.dev));
     }
     unsafe { libc::sync() };
     log(&format!("done: {} take {image} from {}", names().store_users, m.dev));

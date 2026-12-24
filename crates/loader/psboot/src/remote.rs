@@ -305,7 +305,6 @@ impl Plugin for Remote {
         vec![ui::Item {
             title: "Remote shell".into(),
             root,
-            section: crate::menu::section::TOOLS.into(),
             look: ui::Look::system("terminal", "Remote shell", ui::accent::SYSTEM),
             tool: true,
             off: s.server.is_none() || address().is_none(),

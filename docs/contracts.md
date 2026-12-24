@@ -140,7 +140,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 
 ## Installer protocol, 1
 
-Between psboot's menu ("Install Linux", "Remove Linux", "Update psboot") and an installer (psboot-install,
+Between psboot's menu ("Install from bootc", "Partition", "Update psboot") and an installer (psboot-install,
 psboot-ps5's ps5-install), and between `auto` and its progress page. The words are in `psboot_images::installer` and
 `psboot_images::settings`.
 

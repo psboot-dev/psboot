@@ -445,6 +445,11 @@ impl Screens for Keys {
     }
 }
 
+/// The flow with nothing to try.
+fn flow(k: &mut Keys, i: &dyn Installer, look: &dyn Fn(bool) -> Found, net: Option<&str>) -> Outcome {
+    super::flow(k, i, look, net, None)
+}
+
 fn walk(keys: &[Option<usize>], i: &StandIn, f: Found) -> (Outcome, Keys) {
     walk_on(keys, i, vec![f])
 }
@@ -654,7 +659,7 @@ fn a_download_cancelled_or_failing() {
 #[cfg(feature = "live")]
 mod try_linux {
     use super::*;
-    use crate::live::{Offer, Try, flow, offers};
+    use crate::live::{Offer, Try, offers};
     use psboot_images::live::Description;
 
     fn ready(mut l: Layout, image: &str, digest: &str) -> Layout {
@@ -668,42 +673,65 @@ mod try_linux {
         l
     }
 
-    /// The flow's screens with the keys, and the images it booted.
-    fn walk(keys: &[Option<usize>], i: Option<&StandIn>, f: Vec<Found>) -> (Keys, Vec<String>) {
+    /// The screens of an install with the keys, and the images it booted to try.
+    fn walk(keys: &[Option<usize>], i: &StandIn, f: Vec<Found>) -> (Keys, Vec<String>) {
         let mut k = Keys::new(keys);
         let mut booted = vec![];
         let mut boot = |t: &Try| {
             booted.push(format!("{} from {}", t.live.image, t.layout.dev));
             "no kexec here".to_string()
         };
-        flow(&mut k, i.map(|i| i as &dyn Installer), &looks(f), &mut boot);
+        assert_eq!(crate::install::flow(&mut k, i, &looks(f), None, Some(&mut boot)), Outcome::Nothing);
+        assert!(i.started.lock().unwrap().is_empty());
         (k, booted)
     }
 
     #[test]
-    fn ready_ones_only_without_a_store_command() {
+    fn ready_ones_without_an_installer() {
         let cat = catalog_json('b');
-        let mut f = found(Some(&cat));
+        let mut f = found(None);
         f.layouts[0] = ready(f.layouts[0].clone(), &format!("{O}bazzite:stable"), &d('a'));
-        let (k, booted) = walk(&[Some(0), None], None, vec![f]);
-        assert_eq!(booted, [format!("{O}bazzite:stable from /dev/sdb1")]);
-        assert_eq!(
-            k.seen,
-            [
-                "busy Looking for images",
-                "Try Linux [0]: Try bazzite | stable, on sdb",
-                "tell Cannot try bazzite: no kexec here",
-                "Try Linux [0]: Try bazzite | stable, on sdb",
-            ]
-        );
-        let (k, _) = walk(&[], None, vec![found(Some(&cat))]);
+        let mut booted = vec![];
+        let mut boot = |t: &Try| {
+            booted.push(t.layout.dev.clone());
+            "no kexec here".to_string()
+        };
+        let mut k = Keys::new(&[Some(0), None]);
+        crate::live::flow(&mut k, &looks(vec![f]), &mut boot);
+        let list = "Try Linux [0]: bazzite | stable, on sdb";
+        assert_eq!(k.seen, ["busy Looking for images", list, "tell Cannot try bazzite: no kexec here", list]);
+        assert_eq!(booted, ["/dev/sdb1"]);
+        let mut k = Keys::default();
+        crate::live::flow(&mut k, &looks(vec![found(Some(&cat))]), &mut |_| panic!("nothing to boot"));
         assert_eq!(
             k.seen.last().unwrap(),
             "tell No image to try: No image stored on a drive here has live files: its installer's store --live makes them."
         );
-        // An installer without a store command is as none.
+    }
+
+    /// Without a store command only what is ready is tried; one that no catalog of the installer's names is only
+    /// tried.
+    #[test]
+    fn beside_an_install() {
         let i = StandIn::default();
-        assert!(offers(&found(Some(&cat)), Some(&i).filter(|i| i.stores()).map(|i| i as &dyn Installer)).is_empty());
+        let cat = catalog_json('b');
+        let mut f = found(Some(&cat));
+        f.layouts[0] = ready(f.layouts[0].clone(), &format!("{O}bazzite:stable"), &d('a'));
+        f.layouts.push(ready(stored("sda", &d('c'), None), "quay.io/fedora/fedora-bootc:42", &d('c')));
+        let (k, booted) = walk(&[Some(0), Some(1), Some(2), Some(1), None, None], &i, vec![f]);
+        assert_eq!(
+            booted,
+            [format!("{O}bazzite:stable from /dev/sdb1"), "quay.io/fedora/fedora-bootc:42 from /dev/sda1".into()]
+        );
+        k.saw(&[
+            "Image [0]: bazzite | stable, stored on sdb; bluefin | stable, from the network; fedora-bootc | 42, on sda\n",
+            "bazzite [0]: Install | On a drive this erases; Try without installing | In memory, read from sdb; nothing \
+             is installed\n",
+            "tell Cannot try bazzite: no kexec here",
+            "tell Cannot try fedora-bootc: no kexec here",
+            // bluefin is not ready: nothing to ask.
+            "Install bluefin on [0]",
+        ]);
     }
 
     #[test]
@@ -713,21 +741,21 @@ mod try_linux {
         let mut after = found(None);
         after.layouts[0] = ready(after.layouts[0].clone(), &format!("{O}bazzite:stable"), &d('a'));
         // bazzite stored on sdb without live files: made ready, on Back first; then booted, which fails here; Esc.
-        let keys = [Some(0), None, Some(0), Some(1), None];
-        let (k, booted) = walk(&keys, Some(&i), vec![found(Some(&cat)), after]);
+        let keys = [Some(0), Some(1), None, Some(0), Some(1), Some(1), Some(0), None, None];
+        let (k, booted) = walk(&keys, &i, vec![found(Some(&cat)), after]);
         assert_eq!(*i.saved.lock().unwrap(), [(format!("{O}bazzite:stable"), "/dev/sdb1".into(), true)]);
         assert_eq!(booted, [format!("{O}bazzite:stable from /dev/sdb1")]);
         k.saw(&[
-            "Try Linux [0]: Make bazzite ready to try | stable, stored on sdb; its live files are made there; \
-             Download and try bluefin | stable, from the network; saved on a USB drive",
+            "Try without installing | In memory, once its live files are made on sdb\n",
             "Save on STORE on sdb? [0]: Back | ; Make bazzite ready to try | bazzite's live files are saved in \
              psboot/images/ on STORE on sdb; nothing else on it changes.",
-            "Try Linux [0]: Make bazzite",
+            "Image [0]",
             "Save on STORE on sdb?",
             "watch Making bazzite ready to try on STORE on sdb: ps5-install: live files made",
             "busy Looking for images",
             "tell Cannot try bazzite: no kexec here",
-            "Try Linux [0]: Try bazzite | stable, on sdb; Download and try bluefin",
+            "Image [0]",
+            "Try without installing | In memory, read from sdb",
         ]);
     }
 
@@ -737,22 +765,17 @@ mod try_linux {
         let cat = catalog_json('b');
         let mut after = found(None);
         after.layouts.push(ready(stored("sda", &d('b'), Some(&cat)), &format!("{O}bluefin:stable"), &d('b')));
-        // Download and try bluefin, on sda's FAT partition.
-        let (k, booted) = walk(&[Some(1), Some(0), Some(1), None], Some(&i), vec![found(Some(&cat)), after]);
+        // bluefin tried, on sda's FAT partition.
+        let (k, booted) = walk(&[Some(1), Some(1), Some(0), Some(1), None], &i, vec![found(Some(&cat)), after]);
         assert_eq!(*i.saved.lock().unwrap(), [(format!("{O}bluefin:stable"), "/dev/sda1".into(), true)]);
         assert_eq!(booted, [format!("{O}bluefin:stable from /dev/sda1")]);
         k.saw(&[
+            "Try without installing | In memory, once it is downloaded to a USB drive; Download to a USB drive",
             "Save bluefin on [0]: ps5boot on SanDisk 3.2Gen1 (sda) | FAT, 0 MB; STORE on sdb",
             "Save on ps5boot on SanDisk 3.2Gen1 (sda)?",
             "watch Saving bluefin on ps5boot on SanDisk 3.2Gen1 (sda): ps5-install: stored",
             "tell Cannot try bluefin: no kexec here",
         ]);
-        // Without the network: what is stored only.
-        let (k, _) = walk(&[None], Some(&i), vec![found(None)]);
-        assert_eq!(
-            k.seen[1],
-            "Try Linux [0]: Make bazzite ready to try | stable, stored on sdb; its live files are made there"
-        );
     }
 
     #[test]
@@ -760,32 +783,19 @@ mod try_linux {
         let i =
             StandIn { script: "echo 'ps5-install: no room' >&2; exit 1".into(), stores: true, ..Default::default() };
         let cat = catalog_json('b');
-        let (k, booted) = walk(&[Some(1), Some(1), Some(1), None], Some(&i), vec![found(Some(&cat))]);
+        let (k, booted) = walk(&[Some(1), Some(1), Some(1), Some(1), None], &i, vec![found(Some(&cat))]);
         assert!(booted.is_empty());
-        k.saw(&["show The download failed: ps5-install: no room", "Try Linux [0]"]);
+        k.saw(&["show The download failed: ps5-install: no room", "Image [0]"]);
         // Cancelled.
         let i = StandIn { script: "sleep 0.2; exit 1".into(), stores: true, ..Default::default() };
-        let mut k = Keys { cancel: true, stop: true, ..Keys::new(&[Some(0), Some(1), None]) };
+        let mut k = Keys { cancel: true, stop: true, ..Keys::new(&[Some(0), Some(1), Some(1), None]) };
         let mut boot = |_: &Try| -> String { panic!("nothing to boot") };
-        flow(&mut k, Some(&i), &looks(vec![found(Some(&cat))]), &mut boot);
+        crate::install::flow(&mut k, &i, &looks(vec![found(Some(&cat))]), None, Some(&mut boot));
         assert!(*i.cancelled.lock().unwrap());
         k.saw(&["watch Making bazzite ready to try on STORE on sdb: Stop the download", "confirm Stop the download?"]);
         // A store on the partition psboot was started from is not made ready there.
         let f = Found { home: vec!["/dev/sdb1".into()], ..found(None) };
         assert!(!offers(&f, Some(&i)).iter().any(|o| matches!(o, Offer::Make { .. })));
-    }
-}
-
-#[test]
-fn locked_down_none_of_it() {
-    assert!(offered(Place::Advanced, true));
-    assert!(!offered(Place::Advanced, false));
-    assert!(!offered(Place::Entries, true));
-    #[cfg(feature = "live")]
-    {
-        assert!(crate::live::offered(Place::Advanced, true, true));
-        assert!(!crate::live::offered(Place::Advanced, false, true));
-        assert!(!crate::live::offered(Place::Advanced, true, false));
     }
 }
 
@@ -1175,40 +1185,41 @@ fn removed_from_the_menu() {
     let look = |drives: Vec<Drive>| looks(vec![Found { drives, ..Found::default() }]);
     let system = |_: &Drive, p: &Partition| (p.n == 5).then(|| "Fedora Linux 42 (ostree:0)".to_string());
     // The first, not the table's last: Back on the confirmation, Back on the second, then deleted.
-    let mut k = Keys::new(&[Some(0), None, Some(0), Some(1), Some(0), Some(0), Some(1), Some(1)]);
+    let mut k = Keys::new(&[0, 0, 0, 0, 1, 0, 0, 1, 1].map(Some));
     let none = |_: &Drive, _: &Partition| vec![];
-    assert_eq!(remove::remove_flow(&mut k, &i, &look(d.clone()), &system, &none), Outcome::Boot);
+    assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), (&system, &none)), Outcome::Boot);
     assert_eq!(*i.removed.lock().unwrap(), [("nvme0n1".to_string(), 5, "psboot:fedora".to_string(), None)]);
     k.saw(&[
-        "busy Looking for systems",
-        "Remove [0]: fedora on nvme0n1 | Partition 5 of nvme0n1, 69 GB, Fedora Linux 42 (ostree:0); blue on nvme0n1 \
-         | Partition 6 of nvme0n1, 34 GB\n",
+        "busy Looking at the drives",
+        "Partition [0]: nvme0n1 | ",
+        "nvme0n1 [0]: Remove fedora | Partition 5 of nvme0n1, 69 GB, Fedora Linux 42 (ostree:0); Remove blue | \
+         Partition 6 of nvme0n1, 34 GB\n",
         "Remove fedora on nvme0n1? [0]: Back | ; Delete partition 5 of nvme0n1 | Partition 5 of nvme0n1, 69 GB, \
          Fedora Linux 42 (ostree:0). All on it is deleted. Partitions 6 to 7 become partitions 5 to 6. Nothing else \
          on the drive changes.",
-        "Remove [0]",
+        "nvme0n1 [0]",
         "Remove fedora on nvme0n1? [0]",
         "Delete partition 5 of nvme0n1 for good? [0]: Back | ; Delete it | This cannot be undone.",
-        "Remove [0]",
+        "nvme0n1 [0]",
         "Remove fedora on nvme0n1? [0]",
         "Delete partition 5 of nvme0n1 for good? [0]",
         "watch Removing fedora on nvme0n1: psboot-install: deleted",
     ]);
     // A damaged copy of the drive's partition table: repaired first, once agreed to.
     *i.damaged.lock().unwrap() = Some("nvme0n1".into());
-    let mut k = Keys::new(&[Some(0), Some(0), Some(0), Some(1), Some(0), None]);
-    assert_eq!(remove::remove_flow(&mut k, &i, &look(d.clone()), &system, &none), Outcome::Nothing);
-    k.saw(&["Remove [0]", "Repair nvme0n1 first? [0]", "Remove [0]", "Repair nvme0n1 first? [0]", "watch Repairing"]);
+    let mut k = Keys::new(&[Some(0), Some(0), Some(0), Some(0), Some(1), Some(0), None, None]);
+    assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), (&system, &none)), Outcome::Nothing);
+    k.saw(&["nvme0n1 [0]", "Repair nvme0n1 first? [0]", "nvme0n1 [0]", "Repair nvme0n1 first? [0]", "watch Repairing"]);
     k.saw(&["watch Repairing", "Remove fedora on nvme0n1? [0]"]);
     assert_eq!((i.repaired.lock().unwrap().len(), i.removed.lock().unwrap().len()), (1, 1));
     // One that fails: the drives are read again.
     let failing = StandIn { script: "exit 1".into(), free: true, ..Default::default() };
-    let mut k = Keys::new(&[Some(0), Some(1), Some(1)]);
-    assert_eq!(remove::remove_flow(&mut k, &failing, &look(d.clone()), &system, &none), Outcome::Failed);
+    let mut k = Keys::new(&[0, 0, 1, 1].map(Some));
+    assert_eq!(partition::partition_flow(&mut k, &failing, &look(d.clone()), (&system, &none)), Outcome::Failed);
     // None: said so.
     let mut k = Keys::default();
-    remove::remove_flow(&mut k, &i, &look(free_drives()), &system, &none);
-    assert_eq!(k.seen[1], "tell Nothing to remove: No partition here was made by Install Linux in free space.");
+    partition::partition_flow(&mut k, &i, &look(free_drives()), (&system, &none));
+    assert_eq!(k.seen[1], "tell No drive to partition: None of the drives here is one the installer divides.");
     assert_eq!(i.removed.lock().unwrap().len(), 1);
     // A composefs system: its entries on psboot's ESP, which go too, and which name it.
     let esp = Some("/dev/nvme0n1p4".to_string());
@@ -1218,10 +1229,10 @@ fn removed_from_the_menu() {
         _ => vec![],
     };
     let unread = |_: &Drive, _: &Partition| None;
-    let mut k = Keys::new(&[Some(0), Some(1), Some(1)]);
-    assert_eq!(remove::remove_flow(&mut k, &i, &look(d.clone()), &unread, &on_esp), Outcome::Boot);
+    let mut k = Keys::new(&[0, 0, 1, 1].map(Some));
+    assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), (&unread, &on_esp)), Outcome::Boot);
     k.saw(&[
-        "Remove [0]: fedora on nvme0n1 | Partition 5 of nvme0n1, 69 GB, Fedora Linux 43 (composefs); blue",
+        "nvme0n1 [0]: Remove fedora | Partition 5 of nvme0n1, 69 GB, Fedora Linux 43 (composefs); Remove blue",
         "Delete partition 5 of nvme0n1 | Partition 5 of nvme0n1, 69 GB, Fedora Linux 43 (composefs). All on it is \
          deleted. Its 2 boot entries on psboot's ESP go too, with the kernels only they name. Partitions 6 to 7",
     ]);
@@ -1229,20 +1240,48 @@ fn removed_from_the_menu() {
     assert_eq!(removed[1], ("nvme0n1".to_string(), 5, "psboot:fedora".to_string(), esp.clone()));
     drop(removed);
     // A removal offers no stop: Cancel asks nothing and the removal goes on to its end.
-    let mut k = Keys { cancel: true, stop: true, ..Keys::new(&[Some(0), Some(1), Some(1)]) };
-    assert_eq!(remove::remove_flow(&mut k, &i, &look(d.clone()), &unread, &on_esp), Outcome::Boot);
+    let mut k = Keys { cancel: true, stop: true, ..Keys::new(&[0, 0, 1, 1].map(Some)) };
+    assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), (&unread, &on_esp)), Outcome::Boot);
     k.saw(&["watch Removing fedora on nvme0n1: cannot be stopped", "watch Removing fedora on nvme0n1: psboot-install"]);
     assert!(!k.seen.iter().any(|l| l.starts_with("confirm")), "{:?}", k.seen);
+}
+
+/// The partitioning tool, from Partition: the drive's screen again after it, and the menu reads the disks once left.
+#[test]
+fn a_drive_changed_from_the_menu() {
+    let i = StandIn { script: "echo psboot-install: done".into(), free: true, hand: true, ..Default::default() };
+    let catalog = catalog_json('b').replacen(r#""method""#, r#""partitioner":"x","method""#, 1);
+    let f = |catalog: Option<&str>| Found {
+        drives: free_drives(),
+        catalog: catalog.map(|c| Ok(c.as_bytes().to_vec())),
+        ..Found::default()
+    };
+    let none = |_: &Drive, _: &Partition| vec![];
+    let mut k = Keys::new(&[Some(0), Some(0), None, None]);
+    let looks_ = looks(vec![f(Some(&catalog)), f(None)]);
+    assert_eq!(partition::partition_flow(&mut k, &i, &looks_, (&|_, _| None, &none)), Outcome::Failed);
+    assert_eq!(*i.divided.lock().unwrap(), ["x".to_string(), "nvme0n1".into()]);
+    k.saw(&[
+        "Partition [0]: nvme0n1 | ",
+        "nvme0n1 [0]: Change the partitions | In a partitioning tool",
+        "watch Getting the partitioning tool: psboot-install: done",
+        "leave",
+        "nvme0n1 [0]: Change the partitions",
+        "Partition [0]",
+    ]);
+    // Without a network it is grey, and says why.
+    let mut k = Keys::new(&[Some(0), Some(0), None, None]);
+    assert_eq!(partition::partition_flow(&mut k, &i, &looks(vec![f(None)]), (&|_, _| None, &none)), Outcome::Nothing);
+    k.saw(&["there is no network (grey)", "tell The partitions cannot be changed here"]);
 }
 
 #[test]
 fn the_menus_items_of_an_installer() {
     let mut i = StandIn::default();
-    assert_eq!(shown(&i), [Item::Install]);
+    assert_eq!(shown(&i, Place::Advanced), [Item::Install, Item::Partition]);
+    assert!(shown(&i, SETTINGS).is_empty() && shown(&i, Place::Corner).is_empty());
     i.updates_from = Some("asahi.psboot.dev");
-    assert_eq!(shown(&i), [Item::Install, Item::Update]);
-    i.free = true;
-    assert_eq!(shown(&i), [Item::Install, Item::Remove, Item::Update]);
+    assert_eq!(shown(&i, SETTINGS), [Item::Update]);
     assert_eq!(update_note(&i), "Its new files from asahi.psboot.dev");
     assert_eq!(short("0.1.0+20261214050521-g78a93b37ae51"), "0.1.0");
 }
@@ -1415,9 +1454,9 @@ fn drives_left_out_say_why() {
         "bluefin [0]: Install | In a drive's free space: nothing on it is erased; Download to a USB drive",
         "Install bluefin on [0]: nvme0n1 | Drive, 537 GB",
         "; sdb | USB, 34 GB: data. Not this one: 11 GB free where a partition can go, and one takes 17 GB at least \
-         (grey); sdc | USB, 69 GB: blank. Not this one: it has no partition table: Install Linux adds a partition \
+         (grey); sdc | USB, 69 GB: blank. Not this one: it has no partition table: the installer adds a partition \
          to a GPT and makes none (grey)",
-        "tell Not on sdc: it has no partition table: Install Linux adds a partition to a GPT and makes none",
+        "tell Not on sdc: it has no partition table: the installer adds a partition to a GPT and makes none",
     ]);
     // An installer that erases says so.
     let erases = StandIn { stores: true, ..Default::default() };
