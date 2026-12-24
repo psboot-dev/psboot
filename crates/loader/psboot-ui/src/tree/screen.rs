@@ -15,7 +15,7 @@ use super::places;
 use super::source;
 use super::sprites;
 use super::theme_files;
-use super::value::{Bitmap, Dialect, Kind, Sheet, font, int, native_font, pick};
+use super::value::{Bitmap, Dialect, Kind, NativeFont, Sheet, font, int, native_font, pick};
 use crate::bind;
 use crate::frame::{BarPlace, Cache, Layout};
 use crate::gfx::{Area, Canvas, Fonts, Rect};
@@ -679,7 +679,9 @@ fn beside(c: &mut Canvas, f: &mut Fonts, t: &Theme, title: Option<(&str, f32)>, 
         let th = (height + line * rows.len().saturating_sub(1) as f32).ceil() as i64;
         let x = (mid - tw as f32 / 2.0) as i64;
         if let Some(top) = room(c, busy, x, tw, th, (y - ascent) as i64) {
-            widgets::centred(c, f, true, size, mid, top as f32 + ascent, line, t.text, title, cw * TITLE_SHARE, 2);
+            let font = NativeFont { bold: true, px: metrics::TITLE };
+            let (y, color) = (top as f32 + ascent, widgets::solid(t.text));
+            widgets::centred(c, f, font, gs, mid, y, line, color, title, cw * TITLE_SHARE, 2);
             busy.push(Px { x0: x, y0: top, x1: x + tw, y1: top + th });
         }
     }
@@ -1197,8 +1199,9 @@ pub(crate) fn dialog(
     // psboot's own over it: its text just above the dialog's box where the dialog has no place for it, the title,
     // the hints, Caps Lock, the keyboard.
     let gs = c.scale();
-    let (cw, mid) = (c.w as f32, c.w as f32 / 2.0);
+    let (cw, mid, color) = (c.w as f32, c.w as f32 / 2.0, widgets::solid(t.text));
     if d.rows.is_empty() {
+        let font = NativeFont { bold: false, px: ASIDE_SIZE };
         let o = px(d.node.laid.outer.intersect(d.node.laid.clip), s);
         let (size, step, gap) = (ASIDE_SIZE * gs, ASIDE_STEP * gs, ASIDE_GAP * gs);
         let text = if note.trim().is_empty() { label.to_string() } else { format!("{label}\n\n{note}") };
@@ -1209,15 +1212,16 @@ pub(crate) fn dialog(
         if above >= 1.0 {
             let rows = widgets::words(f, false, size, &text, max, (above as usize).min(ROWS_MAX));
             let top = o.y0 as f32 - gap - height - step * rows.len().saturating_sub(1) as f32;
-            widgets::centred(c, f, false, size, cx, top + ascent, step, t.text, &text, max, rows.len());
+            widgets::centred(c, f, font, gs, cx, top + ascent, step, color, &text, max, rows.len());
         } else {
-            widgets::centred(c, f, false, size, cx, o.y1 as f32 + gap + ascent, step, t.text, &text, max, ROWS_MAX);
+            widgets::centred(c, f, font, gs, cx, o.y1 as f32 + gap + ascent, step, color, &text, max, ROWS_MAX);
         }
     }
     let y = heading(&screen.screen, s, gs);
-    widgets::centred(c, f, true, metrics::TITLE * gs, mid, y, TITLE_LINE * gs, t.text, title, cw * TITLE_SHARE, 2);
+    let font = NativeFont { bold: true, px: metrics::TITLE };
+    widgets::centred(c, f, font, gs, mid, y, TITLE_LINE * gs, color, title, cw * TITLE_SHARE, 2);
     let foot = metrics::foot(c);
-    widgets::hints(c, f, cache, t, mid, foot, gs, keys);
+    widgets::hints(c, f, cache, &widgets::Hint::plain(t), mid, keys);
     if let (Shown::Message { answer: true }, Some(n)) = (&typed, d.focus.as_ref().and_then(|p| d.node.at(p)))
         && !cache.hints.is_empty()
     {
@@ -1228,7 +1232,9 @@ pub(crate) fn dialog(
         // At the end of its first line, as psboot's own field has it.
         let o = px(n.laid.outer, s);
         let line = (o.h() as f32).min(CAPS_LINE * gs);
-        widgets::caps_lock(c, f, t, o.x1 as f32 - CAPS_RIGHT * gs, o.y0 as f32 + line / 2.0, line / CAPS_LINE);
+        let u = line / CAPS_LINE;
+        let (right, middle, size) = (o.x1 as f32 - CAPS_RIGHT * gs, o.y0 as f32 + line / 2.0, (20.0 * u, 36.0 * u));
+        widgets::caps_lock(c, f, widgets::solid(t.dim), right, middle, size);
     }
     let Some(osk) = osk else { return Some(vec![]) };
     let bw = (KEYBOARD_WIDTH * gs).min(cw * KEYBOARD_SHARE);

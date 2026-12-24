@@ -2,22 +2,22 @@
 //! editor. In a native theme each is a sheet on the theme's background in the colours, fonts and paint of the tree
 //! that draws the boot menu (its `vars`, its `template_hint`); in a BURG theme, and in a theme with no tree, they are
 //! on the background alone in psboot's own look ([`Style::plain`]).
-use crate::bind::{self, Shown};
+use crate::bind::Shown;
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
 use crate::osk::{self, Osk};
-use crate::render::common::{CAPS, window, wrap};
-use crate::render::widgets;
+use crate::render::common::{window, wrap};
+use crate::render::widgets::{self, Hint, MIDDLE, centre, centred, hints, put, width};
 use crate::theme::Theme;
+use crate::tree::dialog::parm_node;
 use crate::tree::draw::Px;
 use crate::tree::metrics;
 use crate::tree::node::Node;
 use crate::tree::paint::{self, Fill, Shadow};
 use crate::tree::prompt;
-use crate::tree::screen::Loaded;
 use crate::tree::sprites;
 use crate::tree::value::{Dialect, NativeFont, Rgba, native_color, native_font, number};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The sheet's top and bottom, at [`crate::gfx::LINES`].
 const TOP: f32 = 32.0;
@@ -26,11 +26,13 @@ const BOTTOM: f32 = 92.0;
 const TITLE_AT: f32 = 80.0;
 const HEAD_AT: f32 = 120.0;
 const RULE_AT: f32 = 146.0;
-/// psboot's own look: the size of the line under the title, of a hint's button and its words; a field's text, of
-/// its height.
+/// The largest title, text and typed line, and the largest line under the title, that leave each other room; a row
+/// is at least this many times as high as its text.
+const FONT_MOST: f32 = 44.0;
+const HEAD_MOST: f32 = 30.0;
+const ROW_LEAST: f32 = 1.2;
+/// psboot's own look: the size of the line under the title; a field's text, of its height.
 const PLAIN_HEAD: f32 = 26.0;
-const PLAIN_GLYPH: f32 = 30.0;
-const PLAIN_HINT: f32 = 22.0;
 const FIELD_TEXT: f32 = 34.0 / 72.0;
 /// A prompt's place at 1080 lines: how wide, its title's baseline with and without the keyboard, the question's
 /// size, the rows' step; the field's height, the widest key.
@@ -81,18 +83,6 @@ pub(crate) struct Style {
     hint: Hint,
 }
 
-/// The menu's hints as its `template_hint` and `__hints__` have them.
-#[derive(Debug)]
-struct Hint {
-    glyph: f32,
-    tint: Rgba,
-    key: (NativeFont, Rgba),
-    what: (NativeFont, Rgba),
-    gap: f32,
-    space: f32,
-    bottom: f32,
-}
-
 fn rgba(rgb: u32, a: u8) -> Rgba {
     Rgba { rgb, a }
 }
@@ -100,21 +90,19 @@ fn rgba(rgb: u32, a: u8) -> Rgba {
 impl Style {
     /// The style of a native theme's tree, or of the built-in tree with a theme.toml's variables; none for a BURG
     /// theme, whose screens stay as psboot draws them.
-    pub(crate) fn of(t: &Theme) -> Option<Arc<Style>> {
+    pub(crate) fn of(cache: &mut Cache, t: &Theme) -> Option<Arc<Style>> {
         let b = t.menu_tree().filter(|b| b.dialect == Dialect::Native)?;
-        static LAST: Mutex<Option<(Arc<Loaded>, Arc<Style>)>> = Mutex::new(None);
-        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, s)) = last.as_ref().filter(|l| Arc::ptr_eq(&l.0, b)) {
+        if let Some((_, s)) = cache.style.as_ref().filter(|l| Arc::ptr_eq(&l.0, b)) {
             return Some(s.clone());
         }
         let s = Arc::new(Style::read(&b.root, t));
-        *last = Some((b.clone(), s.clone()));
+        cache.style = Some((b.clone(), s.clone()));
         Some(s)
     }
 
     /// The style of `t`'s screens: its tree's sheet, else psboot's own look.
-    pub(crate) fn own(t: &Theme) -> Arc<Style> {
-        Style::of(t).unwrap_or_else(|| Arc::new(Style::plain(t)))
+    pub(crate) fn own(cache: &mut Cache, t: &Theme) -> Arc<Style> {
+        Style::of(cache, t).unwrap_or_else(|| Arc::new(Style::plain(t)))
     }
 
     /// psboot's own look in the flat colours of `t`: no sheet, its own fonts and hints.
@@ -145,7 +133,7 @@ impl Style {
             rule: none,
             track: none,
             mark: none,
-            hint: Hint::plain(text, dim),
+            hint: Hint::plain(t),
         }
     }
 
@@ -154,11 +142,15 @@ impl Style {
         let var = |k: &str| vars.iter().rev().find(|p| p.0 == k).map(|p| p.1.as_str());
         let color = |k: &str, or: Rgba| var(k).and_then(native_color).unwrap_or(or);
         let size = |k: &str, or: f32, most: f32| var(k).and_then(number).map_or(or, |n| n.clamp(0.0, most));
-        let font = |k: &str, or: NativeFont| var(k).map_or(or, native_font);
+        let font = |k: &str, or: NativeFont, most: f32| {
+            let font = var(k).map_or(or, native_font);
+            NativeFont { px: font.px.min(most), ..font }
+        };
         let text = color("text", rgba(t.text, 255));
         let dim = color("dim", rgba(t.dim, 255));
         let soft = |a: f32| Rgba { a: (f32::from(text.a) * a) as u8, ..text };
         let accent = color("accent", rgba(t.selection, 255));
+        let body = font("sheet_text_font", NativeFont { bold: false, px: 24.0 }, FONT_MOST);
         Style {
             sheet: true,
             text,
@@ -169,11 +161,11 @@ impl Style {
             shadow: var("sheet_shadow").and_then(paint::shadow),
             radius: size("sheet_radius", 24.0, 256.0),
             padding: size("sheet_padding", 40.0, 256.0),
-            title: font("sheet_title_font", NativeFont { bold: true, px: 30.0 }),
-            head: font("sheet_head_font", NativeFont { bold: false, px: 22.0 }),
-            body: font("sheet_text_font", NativeFont { bold: false, px: 24.0 }),
-            line: size("sheet_line", 34.0, 256.0).max(4.0),
-            field_font: font("sheet_field_font", NativeFont { bold: false, px: 26.0 }),
+            title: font("sheet_title_font", NativeFont { bold: true, px: 30.0 }, FONT_MOST),
+            head: font("sheet_head_font", NativeFont { bold: false, px: 22.0 }, HEAD_MOST),
+            body,
+            line: size("sheet_line", 34.0, 256.0).max(ROW_LEAST * body.px),
+            field_font: font("sheet_field_font", NativeFont { bold: false, px: 26.0 }, FONT_MOST),
             field: color("sheet_field", soft(0.06)),
             field_stroke: color("sheet_field_stroke", soft(0.14)),
             focus: color("sheet_focus", accent),
@@ -181,86 +173,33 @@ impl Style {
             rule: color("sheet_rule", soft(0.1)),
             track: color("sheet_track", soft(0.06)),
             mark: color("sheet_mark", soft(0.3)),
-            hint: Hint::read(root, text, dim),
+            hint: hint(root, text, dim),
         }
     }
 }
 
-impl Hint {
-    /// psboot's own hints: as large as its look's, from the bottom where its look has them.
-    fn plain(text: Rgba, dim: Rgba) -> Hint {
-        let glyph = PLAIN_GLYPH;
-        let font = |bold| NativeFont { bold, px: PLAIN_HINT };
-        // The glyphs' middle on the text's middle, the text's baseline on the foot.
-        let bottom = metrics::FOOT + PLAIN_HINT * 0.36 - glyph / 2.0;
-        Hint { glyph, tint: dim, key: (font(true), text), what: (font(false), dim), gap: 10.0, space: 40.0, bottom }
+/// The menu's hints as its `template_hint` and `__hints__` have them.
+fn hint(root: &Node, text: Rgba, dim: Rgba) -> Hint {
+    let hint = root.child("template_hint").and_then(|h| h.children.first());
+    let part = |name: &str| hint.and_then(|h| h.at(&parm_node(h, name)?));
+    let place = ["screen", "places"].iter().find_map(|n| {
+        let n = root.child(n)?;
+        n.at(&n.find_id("__hints__")?)
+    });
+    let num =
+        |n: Option<&Node>, k: &str, or: f32| n.and_then(|n| number(n.prop(k)?)).map_or(or, |v| v.clamp(0.0, 256.0));
+    let font = |n: Option<&Node>, or: NativeFont| n.and_then(|n| n.prop("font")).map_or(or, native_font);
+    let color = |n: Option<&Node>, k: &str, or: Rgba| n.and_then(|n| native_color(n.prop(k)?)).unwrap_or(or);
+    let (b, k, w) = (part("button"), part("key"), part("what"));
+    Hint {
+        glyph: num(b, "height", 28.0).max(1.0),
+        tint: color(b, "tint", text),
+        key: (font(k, NativeFont { bold: true, px: 19.0 }), color(k, "color", text)),
+        what: (font(w, NativeFont { bold: false, px: 19.0 }), color(w, "color", dim)),
+        gap: num(hint, "space", 9.0),
+        space: num(place, "space", 44.0),
+        bottom: num(place, "attach_bottom", 36.0),
     }
-
-    fn read(root: &Node, text: Rgba, dim: Rgba) -> Hint {
-        let hint = root.child("template_hint");
-        let part = |id: &str| hint.and_then(|h| h.at(&h.find_id(id)?));
-        let place = ["screen", "places"].iter().find_map(|n| {
-            let n = root.child(n)?;
-            n.at(&n.find_id("__hints__")?)
-        });
-        let num =
-            |n: Option<&Node>, k: &str, or: f32| n.and_then(|n| number(n.prop(k)?)).map_or(or, |v| v.clamp(0.0, 256.0));
-        let font = |n: Option<&Node>, or: NativeFont| n.and_then(|n| n.prop("font")).map_or(or, native_font);
-        let color = |n: Option<&Node>, k: &str, or: Rgba| n.and_then(|n| native_color(n.prop(k)?)).unwrap_or(or);
-        let (b, k, w) = (part("b"), part("k"), part("w"));
-        Hint {
-            glyph: num(b, "height", 28.0).max(1.0),
-            tint: color(b, "tint", text),
-            key: (font(k, NativeFont { bold: true, px: 19.0 }), color(k, "color", text)),
-            what: (font(w, NativeFont { bold: false, px: 19.0 }), color(w, "color", dim)),
-            gap: num(hint.and_then(|h| h.children.first()), "space", 9.0),
-            space: num(place, "space", 44.0),
-            bottom: num(place, "attach_bottom", 36.0),
-        }
-    }
-}
-
-fn alpha(c: Rgba) -> f32 {
-    f32::from(c.a) / 255.0
-}
-
-fn put(c: &mut Canvas, f: &mut Fonts, font: NativeFont, s: f32, x: f32, y: f32, color: Rgba, t: &str) -> f32 {
-    let all = c.all();
-    f.text_alpha(c, all, font.bold, font.px * s, x, y, color.rgb, alpha(color), t)
-}
-
-fn width(f: &mut Fonts, font: NativeFont, s: f32, t: &str) -> f32 {
-    f.width(font.bold, font.px * s, t)
-}
-
-/// `t` centred on `cx`, cut with … to `max`.
-fn centre(c: &mut Canvas, f: &mut Fonts, font: NativeFont, s: f32, cx: f32, y: f32, color: Rgba, t: &str, max: f32) {
-    let t = f.fit(font.bold, font.px * s, t, max);
-    let w = width(f, font, s, &t);
-    put(c, f, font, s, cx - w / 2.0, y, color, &t);
-}
-
-/// `text` in rows no wider than `max`, `most` of them, centred on `cx`, the first row's baseline at `y`, each `step`
-/// under the one before; how many rows.
-fn centred(
-    c: &mut Canvas,
-    f: &mut Fonts,
-    font: NativeFont,
-    s: f32,
-    cx: f32,
-    y: f32,
-    step: f32,
-    color: Rgba,
-    text: &str,
-    max: f32,
-    most: usize,
-) -> usize {
-    let rows = widgets::words(f, font.bold, font.px * s, text, max, most);
-    for (i, r) in rows.iter().enumerate() {
-        let w = width(f, font, s, r);
-        put(c, f, font, s, cx - w / 2.0, y + step * i as f32, color, r);
-    }
-    rows.len()
 }
 
 fn bar(c: &mut Canvas, b: [f32; 4], r: f32, color: Rgba) {
@@ -309,8 +248,6 @@ impl Sheet {
 
 /// The theme's background with the sheet on it, made once for a size and kept: the screens draw again on each key.
 fn backdrop(c: &mut Canvas, cache: &mut Cache, t: &Theme, st: &Arc<Style>, sheet: &Sheet) {
-    type Kept = (Arc<Canvas>, Arc<Style>, [u32; 4], Arc<Canvas>);
-    static LAST: Mutex<Option<Kept>> = Mutex::new(None);
     if cache.bg.as_ref().is_none_or(|b| (b.w, b.h) != (c.w, c.h)) {
         cache.background(c, t);
     }
@@ -319,10 +256,9 @@ fn backdrop(c: &mut Canvas, cache: &mut Cache, t: &Theme, st: &Arc<Style>, sheet
         return c.px.copy_from_slice(&bg.px);
     }
     let at = sheet.at.map(f32::to_bits);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(k) = last.as_ref().filter(|k| Arc::ptr_eq(&k.0, &bg) && Arc::ptr_eq(&k.1, st) && k.2 == at) {
-        c.px.copy_from_slice(&k.3.px);
-        return;
+    let made = cache.sheet.as_ref().filter(|k| Arc::ptr_eq(&k.0, &bg) && Arc::ptr_eq(&k.1, st) && k.2 == at);
+    if let Some(k) = made {
+        return c.px.copy_from_slice(&k.3.px);
     }
     c.px.copy_from_slice(&bg.px);
     let s = sheet.s;
@@ -342,40 +278,7 @@ fn backdrop(c: &mut Canvas, cache: &mut Cache, t: &Theme, st: &Arc<Style>, sheet
     }
     let mut made = Canvas::new(c.w, c.h);
     made.px.copy_from_slice(&c.px);
-    *last = Some((bg, st.clone(), at, Arc::new(made)));
-}
-
-/// The hints along the bottom as the menu's are, centred on `mid`. Where each is, for a click on it, is kept in
-/// `cache` as [`widgets::hints`] keeps it.
-fn hints(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, st: &Style, mid: f32, hints: &[Shown]) {
-    let (s, h) = (c.scale(), &st.hint);
-    let y = c.h as f32 - (h.bottom + h.glyph / 2.0) * s;
-    let (size, gap) = (h.glyph * s, h.gap * s);
-    let pad = cache.pad.clone();
-    let line = |(i, x)| Some((i, bind::lines(std::slice::from_ref(x), pad.as_ref()).pop()?));
-    let hints: Vec<(usize, (String, &str, &str))> = hints.iter().enumerate().filter_map(line).collect();
-    let mut draw = |mut c: Option<&mut Canvas>, f: &mut Fonts, x0: f32| {
-        let (mut x, mut at) = (x0, vec![]);
-        for (n, (i, (pad, key, what))) in hints.iter().enumerate() {
-            if n > 0 {
-                x += h.space * s;
-            }
-            let from = x;
-            let g = widgets::button_glyph(c.as_deref_mut(), f, cache, pad, x, y, size, h.tint.rgb);
-            x += g + if g > 0.0 { gap } else { 0.0 };
-            for (text, (font, color)) in [(*key, h.key), (*what, h.what)].into_iter().filter(|p| !p.0.is_empty()) {
-                if let Some(c) = c.as_deref_mut() {
-                    put(c, f, font, s, x, y + font.px * s * 0.36, color, text);
-                }
-                x += width(f, font, s, text) + gap;
-            }
-            let m = (h.space * s / 2.0 - gap).max(0.0);
-            at.push((*i, Rect { x: from - m, y: y - size, w: x - gap - from + 2.0 * m, h: 2.0 * size }));
-        }
-        (x - gap - x0, at)
-    };
-    let w = draw(None, f, 0.0).0;
-    cache.hints = draw(Some(c), f, mid - w / 2.0).1;
+    cache.sheet = Some((bg, st.clone(), at, made));
 }
 
 /// `text` in rows as wide as the console's, in the theme's text.
@@ -416,7 +319,7 @@ fn field(
     let (u, mid) = (h / 72.0, y + h / 2.0);
     // As large as the field is high, against the command line's.
     let font = NativeFont { px: st.field_font.px * h / (metrics::FIELD * s), ..st.field_font };
-    let base = mid + font.px * s * 0.36;
+    let base = mid + font.px * s * MIDDLE;
     bar(c, b, h / 2.0, st.field);
     let all = Px { x0: 0, y0: 0, x1: c.w as i64, y1: c.h as i64 };
     let edge = if focus { st.focus } else { st.field_stroke };
@@ -427,14 +330,9 @@ fn field(
     if let Some(left) = tree.and_then(|tb| prompt::caps(c, f, cache, t, tb, b, s)) {
         room = left - x - 48.0 * u;
     } else if cache.caps && !st.sheet {
-        room -= widgets::caps_lock(c, f, t, right, mid, u) + 6.0 * u;
+        room -= widgets::caps_lock(c, f, st.dim, right, mid, (20.0 * u, 36.0 * u)) + 6.0 * u;
     } else if cache.caps {
-        let (cf, ph) = (NativeFont { bold: true, px: 18.0 }, 36.0 * u);
-        let pw = width(f, cf, s, CAPS) + ph;
-        let px = right - pw;
-        paint::rounded(c, all, [px, mid - ph / 2.0, pw, ph], ph / 2.0, Some((1.5 * s).max(1.0)), st.dim);
-        put(c, f, cf, s, px + ph / 2.0, mid + 18.0 * s * 0.36, st.dim, CAPS);
-        room -= pw + 6.0 * u;
+        room -= widgets::caps_lock(c, f, st.dim, right, mid, (18.0 * s, 36.0 * u)) + 6.0 * u;
     }
     let lw = put(c, f, font, s, x + 32.0 * u, base, st.dim, label);
     let x = x + 32.0 * u + lw;
@@ -445,19 +343,10 @@ fn field(
     bar(c, [(x + width(f, font, s, &before)).round(), mid - 20.0 * u, cw, 40.0 * u], 0.0, st.caret);
 }
 
-/// Where psboot's own keyboard has its keys, row 0 at `y0`, a cell `unit` wide: where a click finds a key, whoever
-/// draws it.
-fn boxes(c: &Canvas, osk: &Osk, y0: f32, unit: f32) -> Vec<Rect> {
-    let (x0, kh, gap) = (c.w as f32 / 2.0 - unit * osk::WIDTH / 2.0, unit * 0.86, unit * 0.12);
-    let key =
-        |k: &osk::Cap| Rect { x: x0 + k.x * unit + gap / 2.0, y: y0 + k.row as f32 * unit, w: k.w * unit - gap, h: kh };
-    osk.caps().iter().map(key).collect()
-}
-
 /// The keyboard as the theme's prompt draws it, else as psboot does; where a click finds each key.
 fn keyboard(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, osk: &Osk, y0: f32, unit: f32) -> Vec<Rect> {
     match t.menu_tree().and_then(|b| prompt::keyboard(c, f, cache, t, b, osk, y0, unit)) {
-        Some(_) => boxes(c, osk, y0, unit),
+        Some(_) => widgets::boxes(c, osk, y0, unit),
         None => widgets::keyboard(c, f, cache, t, osk, y0, unit),
     }
 }
@@ -482,7 +371,7 @@ pub(crate) fn page(
     centre(c, f, st.title, s, mid, TITLE_AT * s, st.text, title, bw);
     centre(c, f, st.head, s, mid, HEAD_AT * s, st.dim, head, bw);
     sh.rule(c, st);
-    hints(c, f, cache, st, mid, keys);
+    hints(c, f, cache, &st.hint, mid, keys);
     let (line, top) = (st.line * s, metrics::PAGE_TOP * s);
     let rows = wrap(f, st.body.bold, st.body.px * s, text, bw);
     let per = (((metrics::foot(c) - metrics::ABOVE_FOOT * s - top) / line) as usize).max(1);
@@ -515,7 +404,7 @@ pub(crate) fn console(
     let (s, mid, bw, x) = (sh.s, sh.mid, sh.bw, sh.x);
     backdrop(c, cache, t, st, &sh);
     centre(c, f, st.title, s, mid, TITLE_AT * s, st.text, title, bw * 0.6);
-    hints(c, f, cache, st, mid, keys);
+    hints(c, f, cache, &st.hint, mid, keys);
     // From the bottom: the keyboard, the field over it, the rows in what is left.
     let foot = metrics::foot(c);
     let (unit, keys_top) = metrics::osk_place(foot, s, bw, osk.is_some());
@@ -562,7 +451,7 @@ pub(crate) fn entry(
     centre(c, f, st.title, s, mid, TITLE_AT * s, st.text, title, bw);
     centre(c, f, st.head, s, mid, HEAD_AT * s, st.dim, head, bw);
     sh.rule(c, st);
-    hints(c, f, cache, st, mid, keys);
+    hints(c, f, cache, &st.hint, mid, keys);
     // From the bottom: the keyboard, the note over it, the lines in what is left.
     let foot = metrics::foot(c);
     let (unit, keys_top) = metrics::osk_place(foot, s, bw, osk.is_some());
@@ -577,7 +466,7 @@ pub(crate) fn entry(
             field(c, f, cache, t, st, [x, y, bw, h], "", l, at.1, true);
         } else {
             let l = f.fit(font.bold, font.px * s, l, bw - 60.0 * u);
-            put(c, f, font, s, x + 32.0 * u, y + h / 2.0 + font.px * s * 0.36, st.dim, &l);
+            put(c, f, font, s, x + 32.0 * u, y + h / 2.0 + font.px * s * MIDDLE, st.dim, &l);
         }
     }
     let shown = room.min(lines.len()).max(1);
@@ -612,7 +501,7 @@ pub(crate) fn prompt(
     let more = |rows: usize| step * rows.saturating_sub(1) as f32;
     let asked = centred(c, f, PROMPT_LABEL, s, mid, top + LABEL_BELOW * s, step, st.text, label, bw, LABEL_ROWS);
     let top = top + more(asked);
-    hints(c, f, cache, st, mid, keys);
+    hints(c, f, cache, &st.hint, mid, keys);
     let Some((typed, at)) = typed else {
         let y = top + NOTE_BELOW * s;
         let room = ((foot - metrics::ABOVE_FOOT * s - y) / step) as usize + 1;
@@ -634,23 +523,15 @@ pub(crate) fn prompt(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::bind;
     use crate::out::screens;
     use crate::render::widgets::tests::keep;
+    use crate::tree::prompt::tests::shipped;
+    use crate::tree::screen::Loaded;
     use std::path::Path;
 
-    /// The default theme (`None`) or one of the repository's themes/, as psboot loads it.
-    fn shipped(name: Option<&str>) -> Theme {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../themes");
-        match name {
-            Some(n) => {
-                Theme::from_dir(&std::fs::read_to_string(root.join(n).join("theme.toml")).unwrap(), &root.join(n))
-            }
-            None => {
-                let mut t = Theme::default();
-                t.builtin = Loaded::builtin(&root, "", &[]);
-                t
-            }
-        }
+    fn style(t: &Theme) -> Option<Arc<Style>> {
+        Style::of(&mut Cache::default(), t)
     }
 
     /// psboot's own look of the same theme, which the sheet keeps the rows of.
@@ -695,8 +576,8 @@ pub(crate) mod tests {
         let osk = osk.then_some(&k);
         let tag = |screen: &str| format!(".n8-{name}-{screen}{}-{w}x{h}", if osk.is_some() { "-osk" } else { "" });
         // The console with what a command wrote and a line being typed.
-        let rows = screens::rows(&c, &mut f, t, &said());
-        assert_eq!(rows, screens::rows(&c, &mut f, &plain, &said()), "{name} {w}x{h}");
+        let rows = screens::rows(&c, &mut f, &mut cache, t, &said());
+        assert_eq!(rows, screens::rows(&c, &mut f, &mut oc, &plain, &said()), "{name} {w}x{h}");
         let typed = Some(("psboot> ", "linux /boot/vmlinuz-6.17 root=UUID=1234 rw quiet", 18));
         let keys = bind::CONSOLE.screen.hints(0);
         let (per, boxes) = screens::console(&mut c, &mut f, &mut cache, t, "psboot", &rows, 0, typed, osk, &keys);
@@ -756,7 +637,7 @@ pub(crate) mod tests {
     fn the_sheet_screens_in_the_shipped_themes() {
         for theme in [None, Some("light"), Some("classic")] {
             let t = shipped(theme);
-            assert!(Style::of(&t).is_some());
+            assert!(style(&t).is_some());
             for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160)] {
                 screens(&t, theme, w, h, false);
             }
@@ -771,7 +652,7 @@ pub(crate) mod tests {
         let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
         let draw = |t: &Theme| {
             let (mut c, mut f, mut cache) = (Canvas::new(960, 540), Fonts::with(t.fonts.as_ref()), Cache::default());
-            let rows = screens::rows(&c, &mut f, t, &said());
+            let rows = screens::rows(&c, &mut f, &mut cache, t, &said());
             let typed = Some(("psboot> ", "ls /boot", 4));
             screens::console(
                 &mut c,
@@ -797,7 +678,7 @@ pub(crate) mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("r.otf"), std::fs::read(fonts.join("Inter-SemiBold.otf")).unwrap()).unwrap();
             let t = Theme::from_dir(toml, &dir);
-            assert!(Style::of(&t).is_some(), "{toml}");
+            assert!(style(&t).is_some(), "{toml}");
             t
         };
         let base = draw(&theme(0, ""));
@@ -824,14 +705,39 @@ pub(crate) mod tests {
             }
         }
         // A colour the theme's tree gives in its own vars, and the menu's hint style from its template_hint.
-        let st = Style::of(&shipped(Some("classic"))).unwrap();
+        let st = style(&shipped(Some("classic"))).unwrap();
         assert_eq!((st.text.rgb, st.dim.rgb, st.hint.glyph, st.hint.space), (0xf2f4f7, 0x8a94a3, 30.0, 50.0));
-        let st = Style::of(&shipped(Some("light"))).unwrap();
+        let st = style(&shipped(Some("light"))).unwrap();
         assert_eq!((st.text.rgb, st.caret.rgb), (0x15171b, 0x2f6fed));
         let burg = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes");
-        assert!(Style::of(&Theme::burg(&burg, "plain").unwrap()).is_none());
-        assert!(Style::of(&Theme::default()).is_none());
+        assert!(style(&Theme::burg(&burg, "plain").unwrap()).is_none());
+        assert!(style(&Theme::default()).is_none());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The hints follow the nodes that `template_hint`'s parameters go to, whatever their ids.
+    #[test]
+    fn the_hints_are_the_templates_by_its_parameters() {
+        let text = "vars { text = \"#ffffff\" } template_hint { panel { space = 7
+            parameters = \"button=pic.image:key=cap.text:what=does.text\"
+            image { id = pic height = 40 tint = \"#010203\" } text { id = cap font = \"Inter 700 31\" color = \"#040506\" }
+            text { id = does font = \"Inter 400 13\" color = \"#070809\" } } }";
+        let (root, _) = crate::tree::node::parse_str_in(Path::new("/nowhere"), text, true);
+        let h = Style::read(&root, &Theme::default()).hint;
+        assert_eq!((h.glyph, h.gap, h.tint.rgb), (40.0, 7.0, 0x010203));
+        assert_eq!((h.key.0.px, h.key.1.rgb, h.what.0.px, h.what.1.rgb), (31.0, 0x040506, 13.0, 0x070809));
+    }
+
+    /// Fonts too large for the sheet are as large as there is room for, and its rows as high as its text needs.
+    #[test]
+    fn the_sheets_fonts_have_a_most() {
+        let text = "vars { sheet_title_font = \"Inter 600 60\" sheet_head_font = \"Inter 90\" sheet_line = 10
+            sheet_text_font = \"Inter 100\" sheet_field_font = \"Inter 100\" }";
+        let (root, _) = crate::tree::node::parse_str_in(Path::new("/nowhere"), text, true);
+        let st = Style::read(&root, &Theme::default());
+        let fonts = [st.title, st.head, st.body, st.field_font].map(|f| f.px);
+        assert_eq!((fonts, st.title.bold), ([FONT_MOST, HEAD_MOST, FONT_MOST, FONT_MOST], true));
+        assert_eq!(st.line, ROW_LEAST * FONT_MOST);
     }
 
     /// The console's and the editor's keyboard is the prompt's: a `template_key` on each of psboot's own keys, the
@@ -981,7 +887,7 @@ pub(crate) mod tests {
     #[ignore]
     fn the_console_keys_timed() {
         let (mut c, mut f, mut cache, t) = (Canvas::new(3840, 2160), Fonts::new(), Cache::default(), shipped(None));
-        let rows = screens::rows(&c, &mut f, &t, &said());
+        let rows = screens::rows(&c, &mut f, &mut cache, &t, &said());
         let (keys, typed) = (bind::CONSOLE.screen.hints(0), Some(("psboot> ", "ls /boot", 8)));
         let mut osk = Osk::default();
         screens::console(&mut c, &mut f, &mut cache, &t, "psboot", &rows, 0, typed, Some(&osk), &keys);
@@ -1040,7 +946,7 @@ pub(crate) mod tests {
     pub(crate) fn exercise(themes: &Path, over: &[(String, String)], pick: usize) {
         let mut t = Theme::default();
         t.builtin = Loaded::builtin(themes, "", over);
-        let Some(st) = Style::of(&t) else { return };
+        let Some(st) = style(&t) else { return };
         draw_all(&t, &st, pick);
     }
 
@@ -1051,7 +957,7 @@ pub(crate) mod tests {
     }
 
     fn draw_all(t: &Theme, st: &Arc<Style>, pick: usize) {
-        assert!(st.radius.is_finite() && st.padding.is_finite() && st.line >= 4.0 && st.hint.glyph >= 1.0);
+        assert!(st.radius.is_finite() && st.padding.is_finite() && st.line >= ROW_LEAST && st.hint.glyph >= 1.0);
         let (w, h) = [(1, 1), (64, 48), (320, 240), (200, 900)][pick % 4];
         let (mut c, mut f, mut cache) = (Canvas::new(w, h), Fonts::new(), Cache::default());
         let k = Osk::default();

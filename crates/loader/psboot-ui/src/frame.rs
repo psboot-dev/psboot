@@ -4,8 +4,10 @@ use crate::Item;
 use crate::gfx::{Area, Canvas, Rect};
 use crate::icons::{self, Sprite};
 use crate::pad::Profile;
+use crate::styled::Style;
 use crate::theme::Theme;
 use crate::tree::metrics::shape;
+use crate::tree::screen::Loaded;
 use psboot_core::icon::Look;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -100,6 +102,9 @@ pub(crate) struct Cache {
     /// The pad there is, for its buttons in the hints.
     pub(crate) pad: Option<Profile>,
     pub(crate) bg: Option<Arc<Canvas>>,
+    /// The style of the theme's sheet, for its tree; and [`Cache::bg`] with a sheet of a style on it, by its place.
+    pub(crate) style: Option<(Arc<Loaded>, Arc<Style>)>,
+    pub(crate) sheet: Option<(Arc<Canvas>, Arc<Style>, [u32; 4], Canvas)>,
     /// Each item's icon, by its look, its size and whether it is grey.
     got: Vec<Option<Got>>,
     /// A pad's buttons that are shapes, by name, size and colour.

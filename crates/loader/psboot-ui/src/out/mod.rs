@@ -471,7 +471,7 @@ impl Out {
     /// `text` in rows as wide as the console's.
     pub(crate) fn rows(&mut self, text: &str) -> Vec<String> {
         match &mut self.pic {
-            Some(p) => screens::rows(&p.c, &mut p.f, &p.theme, text),
+            Some(p) => screens::rows(&p.c, &mut p.f, &mut p.cache, &p.theme, text),
             None => {
                 let w = text_width(size(&self.tty).1);
                 text.lines().flat_map(|l| cut(&safe(&l.replace('\t', "    ")), w)).collect()

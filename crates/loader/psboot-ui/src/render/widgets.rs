@@ -8,7 +8,8 @@ use crate::menu::BarAt;
 use crate::osk::{self, Osk};
 use crate::render::common::CAPS;
 use crate::theme::Theme;
-use crate::tree::metrics::{PILL_FONT, PILL_PAD, TEXT, shape};
+use crate::tree::metrics::{FOOT, PILL_FONT, PILL_PAD, TEXT, shape};
+use crate::tree::value::{NativeFont, Rgba};
 
 /// The letter of an entry without an icon, and the colour it is on: its OS's.
 pub(crate) fn letter_of(it: &Item) -> (char, u32) {
@@ -46,24 +47,45 @@ pub(crate) fn button_glyph(
     let w = f.width(true, fs, name) + size * PILL_PAD;
     if let Some(c) = c {
         c.outline(x, y - size * 0.4, w, size * 0.8, size * 0.4, (size * 0.06).max(1.5), color, 0.9);
-        f.text(c, true, fs, x + size * 0.3, y + fs * 0.36, color, name);
+        f.text(c, true, fs, x + size * 0.3, y + fs * MIDDLE, color, name);
     }
     w
 }
 
-/// The hints along the bottom, centred on `mid`, their baseline at `y`. Where each is, for a click on it, is kept
-/// in `cache`.
-pub(crate) fn hints(
-    c: &mut Canvas,
-    f: &mut Fonts,
-    cache: &mut Cache,
-    t: &Theme,
-    mid: f32,
-    y: f32,
-    s: f32,
-    hints: &[Shown],
-) {
-    let (size, fs, gap) = (30.0 * s, 22.0 * s, 10.0 * s);
+/// How the hints along the bottom are drawn: a pad's button's height and colour, the fonts and colours of the key and
+/// of what it does, the room between those and between two hints, and the buttons' distance from the bottom.
+#[derive(Debug)]
+pub(crate) struct Hint {
+    pub(crate) glyph: f32,
+    pub(crate) tint: Rgba,
+    pub(crate) key: (NativeFont, Rgba),
+    pub(crate) what: (NativeFont, Rgba),
+    pub(crate) gap: f32,
+    pub(crate) space: f32,
+    pub(crate) bottom: f32,
+}
+
+/// psboot's own hints: the size of a button and of its words.
+const PLAIN_GLYPH: f32 = 30.0;
+const PLAIN_HINT: f32 = 22.0;
+
+impl Hint {
+    /// psboot's own, in the flat colours of `t`.
+    pub(crate) fn plain(t: &Theme) -> Hint {
+        let (text, dim) = (solid(t.text), solid(t.dim));
+        let font = |bold| NativeFont { bold, px: PLAIN_HINT };
+        // The glyphs' middle on the text's middle, the text's baseline on the foot.
+        let bottom = FOOT + PLAIN_HINT * MIDDLE - PLAIN_GLYPH / 2.0;
+        let (key, what) = ((font(true), text), (font(false), dim));
+        Hint { glyph: PLAIN_GLYPH, tint: dim, key, what, gap: 10.0, space: 40.0, bottom }
+    }
+}
+
+/// The hints along the bottom, centred on `mid`. Where each is, for a click on it, is kept in `cache`.
+pub(crate) fn hints(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, h: &Hint, mid: f32, hints: &[Shown]) {
+    let s = c.scale();
+    let y = c.h as f32 - (h.bottom + h.glyph / 2.0) * s;
+    let (size, gap) = (h.glyph * s, h.gap * s);
     let pad = cache.pad.as_ref();
     let line = |(i, h)| Some((i, bind::lines(std::slice::from_ref(h), pad).pop()?));
     let hints: Vec<(usize, (String, &str, &str))> = hints.iter().enumerate().filter_map(line).collect();
@@ -71,20 +93,20 @@ pub(crate) fn hints(
         let (mut x, mut at) = (x0, vec![]);
         for (n, (i, (pad, key, what))) in hints.iter().enumerate() {
             if n > 0 {
-                x += 40.0 * s;
+                x += h.space * s;
             }
             let from = x;
-            let g = button_glyph(c.as_deref_mut(), f, cache, pad, x, y - fs * 0.36, size, t.dim);
+            let g = button_glyph(c.as_deref_mut(), f, cache, pad, x, y, size, h.tint.rgb);
             x += g + if g > 0.0 { gap } else { 0.0 };
-            for (text, bold) in [(*key, true), (*what, false)].into_iter().filter(|p| !p.0.is_empty()) {
+            for (text, (font, color)) in [(*key, h.key), (*what, h.what)].into_iter().filter(|p| !p.0.is_empty()) {
                 if let Some(c) = c.as_deref_mut() {
-                    f.text(c, bold, fs, x, y, if bold { t.text } else { t.dim }, text);
+                    put(c, f, font, s, x, y + font.px * s * MIDDLE, color, text);
                 }
-                x += f.width(bold, fs, text) + gap;
+                x += width(f, font, s, text) + gap;
             }
             // A little more than it is drawn on: half the room to the next one, and as high as two rows of it.
-            let (m, mid) = (20.0 * s - gap, y - fs * 0.36);
-            at.push((*i, Rect { x: from - m, y: mid - size, w: x - gap - from + 2.0 * m, h: 2.0 * size }));
+            let m = (h.space * s / 2.0 - gap).max(0.0);
+            at.push((*i, Rect { x: from - m, y: y - size, w: x - gap - from + 2.0 * m, h: 2.0 * size }));
         }
         (x - gap - x0, at)
     };
@@ -92,10 +114,47 @@ pub(crate) fn hints(
     cache.hints = draw(Some(c), f, mid - w / 2.0).1;
 }
 
-fn centre(c: &mut Canvas, f: &mut Fonts, bold: bool, size: f32, cx: f32, y: f32, color: u32, s: &str, max: f32) {
-    let s = f.fit(bold, size, s, max);
-    let w = f.width(bold, size, &s);
-    f.text(c, bold, size, cx - w / 2.0, y, color, &s);
+/// How far a text's baseline is under its middle, of its size.
+pub(crate) const MIDDLE: f32 = 0.36;
+
+pub(crate) fn solid(rgb: u32) -> Rgba {
+    Rgba { rgb, a: 255 }
+}
+
+pub(crate) fn width(f: &mut Fonts, font: NativeFont, s: f32, t: &str) -> f32 {
+    f.width(font.bold, font.px * s, t)
+}
+
+/// `t` in `font` at scale `s` from `x`, its baseline at `y`; how wide it is.
+pub(crate) fn put(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    font: NativeFont,
+    s: f32,
+    x: f32,
+    y: f32,
+    color: Rgba,
+    t: &str,
+) -> f32 {
+    let all = c.all();
+    f.text_alpha(c, all, font.bold, font.px * s, x, y, color.rgb, f32::from(color.a) / 255.0, t)
+}
+
+/// `t` centred on `cx`, cut with … to `max`.
+pub(crate) fn centre(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    font: NativeFont,
+    s: f32,
+    cx: f32,
+    y: f32,
+    color: Rgba,
+    t: &str,
+    max: f32,
+) {
+    let t = f.fit(font.bold, font.px * s, t, max);
+    let w = width(f, font, s, &t);
+    put(c, f, font, s, cx - w / 2.0, y, color, &t);
 }
 
 /// What the picked entry says of itself, when the row with its name does not hold it too: in rows under the name,
@@ -121,7 +180,8 @@ pub(crate) fn bar(c: &mut Canvas, f: &mut Fonts, t: &Theme, title: Option<&str>,
     let (s, w) = (c.scale(), c.w as f32);
     let top = match title {
         Some(title) => {
-            centre(c, f, true, 28.0 * s, w / 2.0, top + 30.0 * s, t.text, title, w * 0.8);
+            let font = NativeFont { bold: true, px: 28.0 };
+            centre(c, f, font, s, w / 2.0, top + 30.0 * s, solid(t.text), title, w * 0.8);
             top + 50.0 * s
         }
         None => top,
@@ -146,7 +206,8 @@ fn bar_parts(c: &mut Canvas, f: &mut Fonts, t: &Theme, b: &BarAt, top: f32) {
     let s = c.scale();
     let (w, mid) = (c.w as f32 * BAR_WIDTH, c.w as f32 / 2.0);
     let (x, y, h) = (mid - w / 2.0, top + 54.0 * s, 14.0 * s);
-    centre(c, f, false, TEXT * s, mid, top + 30.0 * s, t.dim, &b.bar.step, c.w as f32 * 0.8);
+    let (font, dim) = (|px| NativeFont { bold: false, px }, solid(t.dim));
+    centre(c, f, font(TEXT), s, mid, top + 30.0 * s, dim, &b.bar.step, c.w as f32 * 0.8);
     c.rounded(x, y, w, h, h / 2.0, t.dim, 0.3);
     let (from, to) = match b.bar.part {
         Some(_) => (0.0, b.at.clamp(0.0, 1.0)),
@@ -155,7 +216,7 @@ fn bar_parts(c: &mut Canvas, f: &mut Fonts, t: &Theme, b: &BarAt, top: f32) {
     if to > from {
         c.rounded(x + from * w, y, ((to - from) * w).max(h), h, h / 2.0, t.text, 0.85);
     }
-    centre(c, f, false, 20.0 * s, mid, top + BAR_HIGH * s, t.dim, &b.bar.says(), w);
+    centre(c, f, font(20.0), s, mid, top + BAR_HIGH * s, dim, &b.bar.says(), w);
 }
 
 /// The part of a bar that moves, `at` seconds after it began: across and back again.
@@ -203,33 +264,42 @@ pub(crate) fn words(f: &mut Fonts, bold: bool, size: f32, text: &str, max: f32, 
 pub(crate) fn centred(
     c: &mut Canvas,
     f: &mut Fonts,
-    bold: bool,
-    size: f32,
+    font: NativeFont,
+    s: f32,
     cx: f32,
     y: f32,
     step: f32,
-    color: u32,
+    color: Rgba,
     text: &str,
     max: f32,
     most: usize,
 ) -> usize {
-    let rows = words(f, bold, size, text, max, most);
+    let rows = words(f, font.bold, font.px * s, text, max, most);
     for (i, r) in rows.iter().enumerate() {
-        let w = f.width(bold, size, r);
-        f.text(c, bold, size, cx - w / 2.0, y + step * i as f32, color, r);
+        let w = width(f, font, s, r);
+        put(c, f, font, s, cx - w / 2.0, y + step * i as f32, color, r);
     }
     rows.len()
 }
 
-/// "Caps Lock" in a pill that ends at `right`, its middle at `mid`, sized by `u`; how wide it is.
-pub(crate) fn caps_lock(c: &mut Canvas, f: &mut Fonts, t: &Theme, right: f32, mid: f32, u: f32) -> f32 {
-    let s = c.scale();
-    let (fs, ph) = (20.0 * u, 36.0 * u);
-    let pw = f.width(true, fs, CAPS) + ph;
+/// "Caps Lock", its text `fs` high, in a pill `ph` high that ends at `right`, its middle at `mid`; how wide it is.
+pub(crate) fn caps_lock(c: &mut Canvas, f: &mut Fonts, color: Rgba, right: f32, mid: f32, (fs, ph): (f32, f32)) -> f32 {
+    let line = (1.5 * c.scale()).max(1.5);
+    let font = NativeFont { bold: true, px: fs };
+    let pw = width(f, font, 1.0, CAPS) + ph;
     let px = right - pw;
-    c.outline(px, mid - ph / 2.0, pw, ph, ph / 2.0, (1.5 * s).max(1.5), t.dim, 0.9);
-    f.text(c, true, fs, px + ph / 2.0, mid + fs * 0.36, t.dim, CAPS);
+    c.outline(px, mid - ph / 2.0, pw, ph, ph / 2.0, line, color.rgb, 0.9);
+    put(c, f, font, 1.0, px + ph / 2.0, mid + fs * MIDDLE, color, CAPS);
     pw
+}
+
+/// Where psboot's own keyboard has its keys, row 0 at `y0`, a cell `unit` wide: where a click finds a key, whoever
+/// draws it.
+pub(crate) fn boxes(c: &Canvas, osk: &Osk, y0: f32, unit: f32) -> Vec<Rect> {
+    let (x0, kh, gap) = (c.w as f32 / 2.0 - unit * osk::WIDTH / 2.0, unit * 0.86, unit * 0.12);
+    let key =
+        |k: &osk::Cap| Rect { x: x0 + k.x * unit + gap / 2.0, y: y0 + k.row as f32 * unit, w: k.w * unit - gap, h: kh };
+    osk.caps().iter().map(key).collect()
 }
 
 /// The keyboard on the screen, its top at `y0`, a key `unit` wide. Returns its keys' boxes.
@@ -243,30 +313,26 @@ pub(crate) fn keyboard(
     unit: f32,
 ) -> Vec<Rect> {
     let s = c.scale();
-    let (x0, kh, gap) = (c.w as f32 / 2.0 - unit * osk::WIDTH / 2.0, unit * 0.86, unit * 0.12);
     let here = osk.at();
-    osk.caps()
-        .iter()
-        .map(|k| {
-            let (kx, ky, kw) = (x0 + k.x * unit + gap / 2.0, y0 + k.row as f32 * unit, k.w * unit - gap);
-            let on = k.row == here.row && k.x == here.x;
-            let lit = k.label == "Shift" && osk.shift;
-            let alpha =
-                if on { (t.selection_alpha * 3.0).min(1.0) } else { t.selection_alpha * if lit { 2.0 } else { 0.8 } };
-            c.rounded(kx, ky, kw, kh, 10.0 * s, t.selection, alpha);
-            if on {
-                c.outline(kx, ky, kw, kh, 10.0 * s, 2.5 * s, t.text, 0.9);
-            }
-            let size = if k.label.chars().count() > 1 { 22.0 } else { 30.0 } * s;
-            // The wide keys show their pad button too.
-            let pad = &bind::name(cache.pad.as_ref(), bind::wide(k.press)).to_string();
-            let (lw, gw) = (f.width(on, size, &k.label), button_glyph(None, f, cache, pad, 0.0, 0.0, kh * 0.45, t.dim));
-            let lx = kx + (kw - lw - if gw > 0.0 { gw + 10.0 * s } else { 0.0 }) / 2.0;
-            f.text(c, on, size, lx, ky + kh / 2.0 + size * 0.36, t.text, &k.label);
-            button_glyph(Some(c), f, cache, pad, lx + lw + 10.0 * s, ky + kh / 2.0, kh * 0.45, t.dim);
-            Rect { x: kx, y: ky, w: kw, h: kh }
-        })
-        .collect()
+    let boxes = boxes(c, osk, y0, unit);
+    for (k, &Rect { x: kx, y: ky, w: kw, h: kh }) in osk.caps().iter().zip(&boxes) {
+        let on = k.row == here.row && k.x == here.x;
+        let lit = k.label == "Shift" && osk.shift;
+        let alpha =
+            if on { (t.selection_alpha * 3.0).min(1.0) } else { t.selection_alpha * if lit { 2.0 } else { 0.8 } };
+        c.rounded(kx, ky, kw, kh, 10.0 * s, t.selection, alpha);
+        if on {
+            c.outline(kx, ky, kw, kh, 10.0 * s, 2.5 * s, t.text, 0.9);
+        }
+        let size = if k.label.chars().count() > 1 { 22.0 } else { 30.0 } * s;
+        // The wide keys show their pad button too.
+        let pad = &bind::name(cache.pad.as_ref(), bind::wide(k.press)).to_string();
+        let (lw, gw) = (f.width(on, size, &k.label), button_glyph(None, f, cache, pad, 0.0, 0.0, kh * 0.45, t.dim));
+        let lx = kx + (kw - lw - if gw > 0.0 { gw + 10.0 * s } else { 0.0 }) / 2.0;
+        f.text(c, on, size, lx, ky + kh / 2.0 + size * MIDDLE, t.text, &k.label);
+        button_glyph(Some(c), f, cache, pad, lx + lw + 10.0 * s, ky + kh / 2.0, kh * 0.45, t.dim);
+    }
+    boxes
 }
 
 #[cfg(test)]
