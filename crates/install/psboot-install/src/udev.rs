@@ -55,7 +55,7 @@ pub(crate) fn disk_of(sys: &Path, name: &str) -> Option<(String, Option<u32>)> {
 }
 
 /// What udev's blkid builtin would say of name (nvme0n1, nvme0n1p2), had it
-/// found its disk's `table`; nothing for disks with an ordinary one.
+/// found its disk's `table`; nothing for disks with an ordinary one. No ID_PART_TABLE_UUID, which `table` does not say.
 pub fn props(name: &str, table: Table) -> Vec<(String, String)> {
     props_in(Path::new(SYS), Path::new("/dev"), name, &table)
 }
@@ -63,7 +63,10 @@ pub fn props(name: &str, table: Table) -> Vec<(String, String)> {
 fn props_in(sys: &Path, dev: &Path, name: &str, table: Read) -> Vec<(String, String)> {
     let Some((disk, n)) = disk_of(sys, name) else { return vec![] };
     let sector = read(sys.join(&disk).join("queue/logical_block_size")).and_then(|s| s.parse().ok());
-    let Some(table) = table(&dev.join(&disk), sector.unwrap_or(512)) else { return vec![] };
+    let sector = sector.unwrap_or(512);
+    let Some(table) = table(&dev.join(&disk), sector) else { return vec![] };
+    // udev counts 512-byte sectors on every disk.
+    let units = |lbas: u64| (lbas * (sector / 512)).to_string();
     let mut v = vec![];
     let mut add = |k: &str, val: String| {
         if !val.is_empty() {
@@ -79,9 +82,10 @@ fn props_in(sys: &Path, dev: &Path, name: &str, table: Read) -> Vec<(String, Str
     add("ID_PART_ENTRY_TYPE", e.kind.clone());
     add("ID_PART_ENTRY_UUID", e.uuid.clone());
     add("ID_PART_ENTRY_NAME", enc(&e.name));
+    add("ID_PART_ENTRY_FLAGS", if e.attrs == 0 { String::new() } else { format!("{:#x}", e.attrs) });
     add("ID_PART_ENTRY_NUMBER", n.to_string());
-    add("ID_PART_ENTRY_OFFSET", e.first_lba.to_string());
-    add("ID_PART_ENTRY_SIZE", (e.last_lba - e.first_lba + 1).to_string());
+    add("ID_PART_ENTRY_OFFSET", units(e.first_lba));
+    add("ID_PART_ENTRY_SIZE", units(e.last_lba - e.first_lba + 1));
     add("ID_PART_ENTRY_DISK", read(sys.join(&disk).join("dev")).unwrap_or_default());
     if let Some(f) = probe(&dev.join(name)) {
         add("ID_FS_USAGE", "filesystem".into());
@@ -221,6 +225,20 @@ mod tests {
         assert_eq!(get("ID_PART_ENTRY_NUMBER"), Some("2"));
         assert_eq!(get("ID_PART_ENTRY_SIZE"), Some("2048"));
         assert_eq!(get("ID_PART_ENTRY_DISK"), Some("259:0"));
+        // In 512-byte sectors on a disk of 4096-byte ones too.
+        fs::create_dir_all(devices.join("queue")).unwrap();
+        fs::write(devices.join("queue/logical_block_size"), "4096\n").unwrap();
+        let table = |_: &Path, sector: u64| {
+            assert_eq!(sector, 4096);
+            let mut t = at_65537(&dev.join("nvme0n1"), 512).unwrap();
+            (t[0].first_lba, t[0].last_lba, t[0].attrs) = (256, 511, gpt::NO_AUTO);
+            Some(t)
+        };
+        let p = props_in(&sys, &dev, "nvme0n1p2", &table);
+        let get = |k: &str| p.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str());
+        assert_eq!((get("ID_PART_ENTRY_OFFSET"), get("ID_PART_ENTRY_SIZE")), (Some("2048"), Some("2048")));
+        assert_eq!(get("ID_PART_ENTRY_FLAGS"), Some("0x8000000000000000"));
+        fs::remove_dir_all(devices.join("queue")).unwrap();
         assert_eq!(props_in(&sys, &dev, "nvme0n1", &at_65537), [("ID_PART_TABLE_TYPE".into(), "gpt".into())]);
         assert_eq!(enc("a root/é"), "a\\x20root\\x2fé");
         assert_eq!(enc("a\nSYSTEMD_WANTS=b\\"), "a\\x0aSYSTEMD_WANTS=b\\x5c");
