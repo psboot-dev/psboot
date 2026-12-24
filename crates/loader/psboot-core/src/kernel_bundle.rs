@@ -1,24 +1,31 @@
 //! A kernel bundle's files read from a tree; the format itself is [`psboot_formats::kernel_bundle`].
 use crate::rooted::real;
 pub use psboot_formats::kernel_bundle::*;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// More than a kernel's configuration has, some 300 kB.
 const CONFIG_MAX: u64 = 4 << 20;
 
-/// The configurations there are of a tree's kernels: `release`'s, else every kernel's in usr/lib/modules.
+/// The configurations there are of a tree's kernels: `release`'s, else every kernel's in usr/lib/modules, and those
+/// Debian and Ubuntu keep in /boot.
 pub fn configs(tree: &Path, release: Option<&str>) -> Vec<PathBuf> {
     const MODULES: &str = "usr/lib/modules";
-    let releases = match release {
-        Some(r) => vec![r.into()],
+    let config = |r: &OsStr| Path::new(MODULES).join(r).join("config");
+    let all = match release {
+        Some(r) => vec![config(r.as_ref())],
         None => {
-            let dirs = real(tree, MODULES).and_then(fs::read_dir);
-            dirs.into_iter().flatten().flatten().map(|d| d.file_name()).collect()
+            let names = |dir: &str| {
+                let dir = real(tree, dir).and_then(fs::read_dir);
+                dir.into_iter().flatten().flatten().map(|e| e.file_name()).collect::<Vec<_>>()
+            };
+            let boot = names("boot").into_iter().filter(|n| n.as_encoded_bytes().starts_with(b"config-"));
+            let boot = boot.map(|n| Path::new("boot").join(n));
+            names(MODULES).iter().map(|r| config(r)).chain(boot).collect()
         }
     };
-    let config = |r| real(tree, Path::new(MODULES).join(r).join("config")).ok();
-    releases.iter().filter_map(config).collect()
+    all.iter().filter_map(|c| real(tree, c).ok()).collect()
 }
 
 /// The configurations of kernel `release` booted with `tree`: [`configs`], then `config-<release>` beside its kernel
@@ -63,6 +70,8 @@ mod tests {
         let debian = kernel_configs(&t, "6.12.1", &t.join("boot/vmlinuz-6.12.1"));
         assert_eq!(debian, [t.join("boot/config-6.12.1")]);
         assert_eq!(native(&debian, &asahi), Some(true));
+        fs::remove_dir_all(&m).unwrap();
+        assert_eq!(native(&configs(&t, None), &asahi), Some(true));
         fs::remove_dir_all(&t).unwrap();
     }
 

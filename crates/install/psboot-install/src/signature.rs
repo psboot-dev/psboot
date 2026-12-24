@@ -57,10 +57,10 @@ impl Signed {
         self.files.iter().map(|f| f.path.as_str())
     }
 
-    /// Whether `data` is the file `name` the signer signed.
-    pub fn check(&self, name: &str, data: &[u8]) -> Res {
+    /// Whether what has `digest` is the file `name` the signer signed.
+    pub fn check(&self, name: &str, digest: &str) -> Res {
         let listed = self.files.iter().find(|f| f.path == name).ok_or_else(|| format!("{name} is not signed"))?;
-        if oci::digest(data) != format!("sha256:{}", listed.sha256) {
+        if digest != format!("sha256:{}", listed.sha256) {
             return Err(format!("{name} is not the file that was signed"));
         }
         Ok(())
@@ -120,9 +120,12 @@ mod tests {
         let sums = format!("{HEADER}{}\n{lines}", s.image);
         let signed = s.listed(sums.as_bytes(), 7).unwrap();
         assert_eq!(signed.time, 7);
-        assert_eq!(signed.check("vmlinuz", b"kernel"), Ok(()));
-        assert_eq!(signed.check("vmlinuz", b"other"), Err("vmlinuz is not the file that was signed".into()));
-        assert_eq!(signed.check("esp", b""), Err("esp is not signed".into()));
+        assert_eq!(signed.check("vmlinuz", &oci::digest(b"kernel")), Ok(()));
+        assert_eq!(
+            signed.check("vmlinuz", &oci::digest(b"other")),
+            Err("vmlinuz is not the file that was signed".into())
+        );
+        assert_eq!(signed.check("esp", ""), Err("esp is not signed".into()));
         // Another artifact's, and another list the same workflow signs.
         for other in [format!("{HEADER}ghcr.io/a/other:latest\n{lines}"), lines] {
             assert!(s.listed(other.as_bytes(), 7).unwrap_err().starts_with("SHA256SUMS is not of "));

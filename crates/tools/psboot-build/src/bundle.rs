@@ -4,7 +4,10 @@
 //! initramfs must start systemd (dracut's do).
 use super::{Result, bzimage, depmod, pack, run, scratch};
 use psboot_formats::cpio;
-use psboot_formats::kernel_bundle::{DIR, EFI, FILE_MAX, FILES, OPTIONAL, SIGNER, SUMS, UNITS};
+use psboot_formats::kernel_bundle::{
+    ARCHIVE, CMDLINE, DIR, EFI, ESP, FILE_MAX, FILES, FORMAT, KERNEL, NATIVE, OPTIONAL, RELEASE, SIGNER, SUMS, TO_RUN,
+    TO_RUN_OWN, UNITS, VERSION,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -161,7 +164,7 @@ fn fits(p: &Path) -> Result {
 /// psbootctl in the archive's bin/, and its units on it: the one that puts psboot on the ESP only for a bundle that
 /// `has_efi`.
 fn add_psbootctl(from: &Path, has_efi: bool, tree: &mut Tree) -> Result {
-    let bin = format!("{LIB}/run/psboot-kernel/bin");
+    let bin = format!("{TO_RUN_OWN}/bin");
     tree.insert(bin.clone(), (cpio::DIR | 0o755, vec![]));
     tree.insert(format!("{bin}/psbootctl"), (cpio::FILE | 0o755, fs::read(from).map_err(at(from))?));
     for (p, mode, b) in PSBOOTCTL_UNITS.iter().filter(|(p, ..)| has_efi || !p.ends_with(UPDATE_UNIT)) {
@@ -172,7 +175,7 @@ fn add_psbootctl(from: &Path, has_efi: bool, tree: &mut Tree) -> Result {
                 .into_bytes(),
             _ => b.to_vec(),
         };
-        tree.insert(format!("{LIB}/run/systemd/system/{p}"), (*mode, b));
+        tree.insert(format!("{TO_RUN}/systemd/system/{p}"), (*mode, b));
     }
     Ok(())
 }
@@ -245,32 +248,32 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
         add_psbootctl(p, i.efi.is_some(), &mut tree)?;
     }
     if let Some(r) = &i.run {
-        add(r, &format!("{LIB}/run"), None, &[], &mut tree)?;
+        add(r, TO_RUN, None, &[], &mut tree)?;
     }
     if let Some(u) = &i.updater {
         let b = fs::read(u).map_err(at(u))?;
-        tree.insert(format!("{LIB}/run/psboot-kernel/update"), (cpio::FILE | 0o755, b));
+        tree.insert(format!("{TO_RUN_OWN}/update"), (cpio::FILE | 0o755, b));
     }
     match (&i.image, &i.signer) {
         (Some(image), Some(signer)) => {
-            let to = format!("{}/psboot-kernel/{SIGNER}", psboot_formats::kernel_bundle::TO_RUN);
+            let to = format!("{TO_RUN_OWN}/{SIGNER}");
             tree.insert(to, (cpio::FILE | 0o644, format!("{image} {signer}\n").into_bytes()));
         }
         (None, Some(_)) => return Err("SIGNER without IMAGE".into()),
         _ => {}
     }
     tree.insert(format!("{WANTS}/{UNIT}"), (cpio::LINK | 0o777, format!("../{UNIT}").into_bytes()));
-    let system = format!("{LIB}/run/systemd/system/");
+    let system = format!("{TO_RUN}/systemd/system/");
     let files = tree.iter().filter(|(_, (mode, _))| mode & 0o170000 == cpio::FILE);
     let units = files.filter_map(|(p, _)| p.strip_prefix(&system).filter(|n| !n.contains('/')).map(String::from));
     let units: Vec<String> = units.collect();
 
     fs::create_dir_all(out).map_err(at(out))?;
-    let img = out.join("bundle.img");
+    let img = out.join(ARCHIVE);
     // Every file root's, as a package's are, and of one time (cpio::write's): the same files make the same archive,
     // which an update then leaves alone.
     pack(&tree.into_iter().map(|(p, (m, b))| (p, m, b)).collect(), &img, LEVEL)?;
-    let vmlinuz = out.join("vmlinuz");
+    let vmlinuz = out.join(KERNEL);
     fs::copy(&kernel, &vmlinuz).map_err(at(&vmlinuz))?;
     let mut cmdline =
         "# The bundle's firmware before the image's.\nfirmware_class.path=/run/psboot-kernel/firmware\n".to_string();
@@ -278,7 +281,7 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
         cmdline.push_str(&fs::read_to_string(c).map_err(at(c))?);
     }
     let lines = |words: &[String]| words.iter().map(|w| format!("{w}\n")).collect::<String>();
-    let esp = out.join("esp");
+    let esp = out.join(ESP);
     let _ = fs::remove_file(&esp);
     for name in EFI {
         let to = out.join(name);
@@ -291,9 +294,10 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
             fs::set_permissions(&to, fs::Permissions::from_mode(0o644)).map_err(at(&to))?;
         }
     }
-    let mut written = vec![(out.join("cmdline"), cmdline), (out.join("release"), format!("{kver}\n"))];
-    written.push((out.join("native"), lines(&i.native)));
+    let mut written = vec![(out.join(CMDLINE), cmdline), (out.join(RELEASE), format!("{kver}\n"))];
+    written.push((out.join(NATIVE), lines(&i.native)));
     written.push((out.join(UNITS), lines(&units)));
+    written.push((out.join(FORMAT), format!("{VERSION}\n")));
     if !i.esp.is_empty() {
         written.push((esp, lines(&i.esp)));
     }
@@ -396,7 +400,7 @@ mod tests {
         assert_eq!(listed, FILES.into_iter().chain(OPTIONAL).collect::<Vec<_>>());
         let checked = Command::new("sha256sum").args(["-c", "--quiet", SUMS]).current_dir(&out).status();
         assert!(checked.is_ok_and(|s| s.success()));
-        let z = psboot_core::unzstd(&fs::read(out.join("bundle.img")).unwrap(), u64::MAX).unwrap();
+        let z = psboot_core::unzstd(&fs::read(out.join(ARCHIVE)).unwrap(), u64::MAX).unwrap();
         let entries = cpio::read(&z).unwrap();
         let get = |n: &str| entries.iter().find(|e| e.name == n).map(|e| (e.mode, e.data));
         let names: Vec<&str> = entries.iter().map(|e| e.name).collect();

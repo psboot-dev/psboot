@@ -25,9 +25,10 @@ fn quoted(cell: &str) -> Vec<&str> {
 #[test]
 fn the_kernel_bundles_files() {
     assert!(DOC.contains(&format!("`/var/{}/`", kernel_bundle::DIR)));
-    let listed: Vec<String> = table("Kernel bundle, 1").iter().map(|r| r[0].trim_matches('`').to_string()).collect();
-    for f in kernel_bundle::FILES.iter().chain([&kernel_bundle::ESP]) {
-        assert!(listed.iter().any(|l| l == f), "{f} is not in the kernel bundle's table");
+    let rows = table("Kernel bundle, 1");
+    let listed: Vec<&str> = rows.iter().flat_map(|r| quoted(&r[0])).collect();
+    for f in kernel_bundle::FILES.iter().chain(&kernel_bundle::OPTIONAL) {
+        assert!(listed.contains(f), "{f} is not in the kernel bundle's table");
     }
 }
 
