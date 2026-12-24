@@ -123,6 +123,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 | `esp` | `psboot-build bundle` (`ESP=`), optional | psboot | Files of the ESP psboot was started from to unpack after the archive, one path a line. |
 | `units` | `psboot-build bundle` | psboot-bootc-layout | The systemd units the archive brings the OS, one a line; a bundle without the file brings none that are counted on. |
 | `psboot.efi`, `uboot-shim` | `psboot-build bundle` (`EFI=`), optional | psboot-install, `psboot-update.service` | psboot for the ESP: an install takes it before the image's own, the unit puts it there when newer. |
+| `hook` | the platform (`FILES=`), optional | psboot-install | The platform's own program for what its machine wants of a system beside the kernel, below. psboot-install makes it executable. |
 | `format` | `psboot-build bundle`, optional | psboot, psboot-install | The number of this contract; none is 1. |
 | `digests` | psboot-install | psboot, psboot-install | The digests of the artifact's layers the files came from. |
 | `image` | psboot-install | psboot-install | The artifact's reference. |
@@ -143,6 +144,13 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   counted in `tries` before it, then boots `kernel.previous` in its place until an update brings another. psboot adds
   `psboot-kernel-good.service` to the archive's `usr/lib/psboot-kernel/run/`, which writes `good` after
   `default.target`; a bundle needs nothing for it. A root psboot cannot write to (hibernated, say) is not counted.
+- `hook <event> <root>`: `<root>` is where the system is that it is for, writable, with its /var in place; the bundle's
+  other files are beside the program (`${0%/*}`). psboot knows nothing of what it does. `install`: a new root, never
+  booted, once the bundle is in it; run by psboot-install in the installer's runtime (a shell and the usual tools are
+  there), without a terminal, with the network the install has. `setup`: the system that runs, its root `/`; run by
+  whoever sets a bundle up there, as root. It may be run again, and does nothing and exits 0 for an event it does not
+  know. Its output goes to the log. Any exit status but 0 is a failure, which is logged and stops nothing: what a boot
+  needs is not for the hook.
 - The artifact: an OCI artifact, a layer a file, named by its `org.opencontainers.image.title`. `vmlinuz`,
   `bundle.img`, `cmdline`, `release` and `native` must be there, and no file may be over 256 MiB: psboot-install
   takes none, and `psboot-build bundle` fails. psboot-install puts every other file it has beside them too, also one it

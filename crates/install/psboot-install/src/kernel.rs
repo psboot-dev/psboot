@@ -5,19 +5,20 @@ use crate::root::image_root;
 use crate::runtime;
 use crate::signature::{Signed, Signer};
 use crate::store::Layout;
-use crate::{Res, log};
+use crate::{Res, log, step};
 use psboot_bootc_layout::root_var;
 use psboot_core::kernel_bundle::configs;
 use psboot_formats::kernel_bundle::{
-    DIGESTS, DIR, EFI, FILES, FORMAT, GOOD, IMAGE, KERNEL, NATIVE, NEW, PREVIOUS, RELEASE, RUN, SIGNATURE, SIGNED,
-    SIGNER, SUMS, TRIES, kept, native_in, readable, words,
+    DIGESTS, DIR, EFI, FILES, FORMAT, GOOD, HOOK, IMAGE, KERNEL, NATIVE, NEW, PREVIOUS, RELEASE, RUN, SIGNATURE,
+    SIGNED, SIGNER, SUMS, TRIES, kept, native_in, readable, words,
 };
 use psboot_images::oci::{self, Image};
 use psboot_registry::store as st;
 use std::ffi::CString;
-use std::fs::{self, File};
+use std::fs::{self, File, Permissions};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// The artifact, in place of any other.
@@ -199,17 +200,26 @@ pub fn for_install_with(tree: &Path, stored: Option<&Layout>) -> Res {
     let target = Path::new(runtime::DIR).join(runtime::TARGET.trim_start_matches('/'));
     let variant = variant(&tree_configs(tree)?, platform().kernel_variants());
     let var = root_var(&target)?;
+    put_new(&image, variant, stored, signer.as_ref(), &var)?;
+    if let Err(e) = hook(&var) {
+        log(&format!("what the machine wants beside the kernel: {e}; the install goes on without"));
+    }
+    Ok(())
+}
+
+/// The bundle `image`, or its `variant` for the image's kernel, in the /var `var` of a new root.
+fn put_new(image: &str, variant: Option<String>, stored: Option<&Layout>, signer: Option<&Signer>, var: &Path) -> Res {
     let why = "the image's kernel is not one this machine runs: the kernel bundle";
     if let Some(v) = variant.as_ref().filter(|_| stored.is_none()) {
         log(&format!("{why} {v}"));
-        let signer = signer.as_ref().map(|s| Signer { image: v.clone(), identity: s.identity.clone() });
-        match put(&Source::of(v, None, signer.as_ref()), &var, None) {
+        let signer = signer.map(|s| Signer { image: v.clone(), identity: s.identity.clone() });
+        match put(&Source::of(v, None, signer.as_ref()), var, None) {
             Ok(_) => return Ok(()),
             Err(e) => log(&format!("not taken: {e}")),
         }
     }
     log(&format!("{why} {image}"));
-    put(&Source::of(&image, stored, signer.as_ref()), &var, None)
+    put(&Source::of(image, stored, signer), var, None)
         .map_err(|e| format!("the kernel bundle, which the image needs: {e}"))?;
     variant.map_or(Ok(()), |v| {
         log(&format!("{v} follows with the first update"));
@@ -226,6 +236,18 @@ fn follow(dir: &Path, image: &str) -> Res {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(at(&dir.join(SIGNED), e)),
         _ => Ok(()),
     }
+}
+
+/// The [`HOOK`] of the bundle in `var`, of the root an install made on [`runtime::TARGET`], when it has one.
+fn hook(var: &Path) -> Res {
+    let hook = var.join(DIR).join(HOOK);
+    if !hook.is_file() {
+        return Ok(());
+    }
+    step("Adding what the machine wants");
+    let root = Path::new(runtime::DIR);
+    let inside = Path::new("/").join(hook.strip_prefix(root).map_err(|e| e.to_string())?);
+    runtime::inside(root, &inside.to_string_lossy(), &["install", runtime::TARGET])
 }
 
 /// The psboot.efi of the bundle an install put in the new root's /var, when it has one.
@@ -356,6 +378,9 @@ fn put_held(source: &Source, held: Held, var: &Path, running: Option<&Running>) 
     for (name, data) in files.iter().map(|(n, d)| (n.as_str(), d.as_slice())).chain(own) {
         let p = new.join(name);
         File::create(&p).and_then(|mut f| f.write_all(data).and_then(|()| f.sync_all())).map_err(|e| at(&p, e))?;
+        if name == HOOK {
+            fs::set_permissions(&p, Permissions::from_mode(0o755)).map_err(|e| at(&p, e))?;
+        }
     }
     place(&new, &dir)?;
     let release = files.iter().find(|(n, _)| n == RELEASE).map(|(_, d)| String::from_utf8_lossy(d).trim().to_string());
@@ -504,7 +529,7 @@ pub(crate) mod tests {
         let t = std::env::temp_dir().join(format!("psboot-install-kernel-stored-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         const B: &str = "registry.invalid/o/platform:latest";
-        let files: [(&str, &[u8]); 8] = [
+        let files: [(&str, &[u8]); 9] = [
             ("vmlinuz", b"kernel"),
             ("bundle.img", b"modules"),
             ("cmdline", b"quiet\n"),
@@ -512,6 +537,7 @@ pub(crate) mod tests {
             ("native", b"CONFIG_X86_PS5\n"),
             ("format", b"1\n"),
             ("other", b"of a later psboot"),
+            (HOOK, b"#!/bin/sh\n"),
             ("tries", b"good\n"),
         ];
         let (dir, digest) = bundle_layout(&t, B, &files);
@@ -520,9 +546,10 @@ pub(crate) mod tests {
         let source = Source::of(B, Some(&l), None);
         assert_eq!(put(&source, &var, None), Ok(true));
         let kept = var.join(DIR);
-        for (name, data) in &files[..7] {
+        for (name, data) in &files[..8] {
             assert_eq!(fs::read(kept.join(name)).unwrap(), *data, "{name}");
         }
+        assert_eq!(fs::metadata(kept.join(HOOK)).unwrap().permissions().mode() & 0o777, 0o755);
         assert!(!kept.join(TRIES).exists() && !kept.join("esp").exists());
         let layers: Vec<String> = l.image.layers.iter().map(|d| d.digest.clone()).collect();
         assert_eq!(fs::read_to_string(kept.join(DIGESTS)).unwrap(), format!("{}\n", layers.join(" ")));

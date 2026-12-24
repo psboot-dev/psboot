@@ -280,6 +280,11 @@ image has no setup of its own (`systemd.firstboot=no` turns that off); with `PSB
 for installs and updates of the ESP. `RUN=` puts a platform's own units, udev rules and, in `psboot-kernel/bin`, programs
 beside them.
 
+What the machine wants and is not the kernel's (a Mac's speakers need a daemon) is the platform's own affair: a program
+`hook` among `FILES=`, which an install runs for the new root once the bundle is in it, and
+`sudo /var/lib/psboot/kernel/hook setup /` for a system that is there already (docs/contracts.md, "Kernel bundle").
+psboot-asahi's has packages added in a layer over the image.
+
 `psboot-build bundle <modules> <out>` makes one (`psboot-build` says what it takes): `vmlinuz`, `bundle.img`,
 `cmdline` (arguments the entry gets where it names no such key), `release`, `native`, and `esp`, files of the ESP
 psboot was started from to unpack after the archive (a Mac's `vendorfw/firmware.cpio`), `units`, and with `EFI=`
