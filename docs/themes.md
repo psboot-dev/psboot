@@ -207,8 +207,8 @@ text's), `sheet_field`, `sheet_field_stroke`, `sheet_focus`, `sheet_caret`, `she
 
 Nothing in a theme is run: `when`, `bind` and BURG's commands map to fixed tables, and values are read only as
 sizes, colours and names. Its files are read only from below `themes/` (and `fonts/` beside it), through no link and
-up to fixed sizes. Of a passphrase a theme only ever gets its length, as dots in `field.before` and `field.after`.
-Text mode and the boot logo are psboot's own.
+up to fixed sizes; an icon pack's picture may be a link to another one below `icons/`. Of a passphrase a theme only
+ever gets its length, as dots in `field.before` and `field.after`. Text mode and the boot logo are psboot's own.
 
 A BURG `themes/` tree copied as it is into `themes/` in psboot's directory works with no conversion: a theme directory
 with a `theme` file and no `theme.toml` is read as BURG's own format, includes and pictures (PNG, JPEG, TGA) from anywhere

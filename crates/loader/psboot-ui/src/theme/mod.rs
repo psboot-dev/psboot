@@ -144,6 +144,15 @@ fn read_in(dir: &Path, rel: &str) -> Option<Vec<u8>> {
     psboot_rt::read_file(in_theme(dir, rel).ok()?, FILE_MAX).ok()
 }
 
+/// An icon pack's file `rel`: as [`read_in`], or through links that end at a file below the packs' directory, as a
+/// pack made from an icon theme has one picture under several names.
+fn read_pack(dir: &Path, rel: &str) -> Option<Vec<u8>> {
+    read_in(dir, rel).or_else(|| {
+        let (packs, to) = (dir.parent()?.canonicalize().ok()?, dir.join(rel).canonicalize().ok()?);
+        psboot_rt::read_file(to.strip_prefix(&packs).ok().map(|_| &to)?, FILE_MAX).ok()
+    })
+}
+
 /// The tree of the native theme in `dir` whose theme.toml has keys `k`: its `[theme] tree`, else `theme.ui`,
 /// when that file is there and `[theme] format` is 1 or not given.
 fn native(k: &Keys, dir: &Path) -> Option<Arc<Loaded>> {
@@ -300,7 +309,7 @@ impl Theme {
                 return Some(b);
             }
             for d in &self.icons {
-                if let Some(b) = ["svg", "png"].iter().find_map(|e| read_in(d, &format!("{id}.{e}"))) {
+                if let Some(b) = ["svg", "png"].iter().find_map(|e| read_pack(d, &format!("{id}.{e}"))) {
                     return Some(b);
                 }
             }
@@ -412,10 +421,26 @@ mod tests {
         let ids = |v: &str| vec![v.to_string()];
         assert_eq!(t.icon(&ids("fedora")).unwrap(), b"png");
         assert!(t.icon(&ids("arch")).is_none());
-        // A pack's icons too.
+        // A pack's icon may be another name of a picture among the packs, and of nothing else.
         let t = Theme { icons: vec![dir.join("icons")], ..Theme::default() };
         assert_eq!(t.icon(&ids("fedora")).unwrap(), b"png");
-        assert!(t.icon(&ids("arch")).is_none());
+        assert_eq!(t.icon(&ids("arch")).unwrap(), b"png");
+        fs::create_dir_all(dir.join("packs/a")).unwrap();
+        fs::create_dir_all(dir.join("packs/b")).unwrap();
+        fs::write(dir.join("packs/a/fedora.png"), b"png").unwrap();
+        std::os::unix::fs::symlink("fedora.png", dir.join("packs/a/nobara.png")).unwrap();
+        std::os::unix::fs::symlink("../a/fedora.png", dir.join("packs/b/bazzite.png")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real/font.otf"), dir.join("packs/a/arch.png")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", dir.join("packs/a/zero.png")).unwrap();
+        std::os::unix::fs::symlink(dir.join("big.png"), dir.join("packs/a/big.png")).unwrap();
+        fs::File::create(dir.join("packs/b/large.png")).unwrap().set_len(FILE_MAX + 1).unwrap();
+        std::os::unix::fs::symlink("../b/large.png", dir.join("packs/a/large.png")).unwrap();
+        let t = Theme { icons: vec![dir.join("packs/a"), dir.join("packs/b")], ..Theme::default() };
+        assert_eq!(t.icon(&ids("nobara")).unwrap(), b"png");
+        assert_eq!(t.icon(&ids("bazzite")).unwrap(), b"png");
+        for out in ["arch", "zero", "big", "large"] {
+            assert!(t.icon(&ids(out)).is_none(), "{out}");
+        }
         // And theme.toml itself.
         let toml = |d: &str| matches!(kind(&dir.join(d)), Kind::Toml(_));
         fs::write(dir.join("real/theme.toml"), "").unwrap();
