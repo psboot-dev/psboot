@@ -6,7 +6,7 @@ use super::{Result, bzimage, depmod, pack, run, scratch};
 use psboot_formats::cpio;
 use psboot_formats::kernel_bundle::{
     ARCHIVE, CMDLINE, DIR, EFI, ESP, FILE_MAX, FILES, FORMAT, KERNEL, NATIVE, OPTIONAL, RELEASE, SIGNER, SUMS, TO_RUN,
-    TO_RUN_OWN, UNITS, VERSION,
+    TO_RUN_OWN, UNITS, VERSION, kept,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -33,7 +33,7 @@ const LEVEL: u8 = 12;
 type Tree = BTreeMap<String, (u32, Vec<u8>)>;
 
 /// What a bundle takes besides its modules, from NATIVE=, KERNEL=, CMDLINE=, FIRMWARE=, RUN=, UPDATER=, PSBOOTCTL=,
-/// EFI=, ESP=, IMAGE= and SIGNER=.
+/// EFI=, ESP=, FILES=, IMAGE= and SIGNER=.
 #[derive(Default)]
 pub struct Inputs {
     /// The configuration symbols by which an image's own kernel is one the machine runs.
@@ -48,6 +48,8 @@ pub struct Inputs {
     pub efi: Option<PathBuf>,
     /// Files of the ESP psboot was started from, unpacked after the archive.
     pub esp: Vec<String>,
+    /// A platform's own files beside the bundle's, by their names.
+    pub files: Vec<PathBuf>,
     /// The artifact the bundle is pushed as, and the workflow that signs it there.
     pub image: Option<String>,
     pub signer: Option<String>,
@@ -67,6 +69,7 @@ impl Inputs {
             psbootctl: path("PSBOOTCTL"),
             efi: path("EFI"),
             esp: words("ESP"),
+            files: words("FILES").into_iter().map(PathBuf::from).collect(),
             image: words("IMAGE").pop(),
             signer: words("SIGNER").pop(),
         }
@@ -186,6 +189,14 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
     if i.native.is_empty() {
         return Err("NATIVE: no symbols of the machine's own kernels".into());
     }
+    let mut names: Vec<&str> = FILES.into_iter().chain(OPTIONAL).collect();
+    for f in &i.files {
+        let name = f.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if !kept(name) || names.contains(&name) {
+            return Err(format!("FILES: {}: a name of the bundle's own", f.display()));
+        }
+        names.push(name);
+    }
     let mut kernels = vec![];
     for e in fs::read_dir(modules).map_err(at(modules))? {
         let e = e.map_err(at(modules))?;
@@ -304,15 +315,21 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
     for (p, text) in written {
         fs::write(&p, text).map_err(at(&p))?;
     }
+    for f in &i.files {
+        let to = out.join(f.file_name().unwrap_or_default());
+        fs::copy(f, &to).map_err(at(f))?;
+        fs::set_permissions(&to, fs::Permissions::from_mode(0o644)).map_err(at(&to))?;
+    }
+    names.retain(|f| out.join(f).is_file());
+    names.iter().try_for_each(|f| fits(&out.join(f)))?;
     for p in [img, vmlinuz] {
-        fits(&p)?;
         fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).map_err(at(&p))?;
     }
     let sums = out.join(SUMS);
     let _ = fs::remove_file(&sums);
     if let Some(image) = &i.image {
         let mut text = format!("# psboot kernel bundle {image}\n");
-        for f in FILES.into_iter().chain(OPTIONAL).filter(|f| out.join(f).is_file()) {
+        for f in names {
             let p = out.join(f);
             let digest = psboot_images::oci::digest(&fs::read(&p).map_err(at(&p))?);
             text.push_str(&format!("{}  {f}\n", digest.trim_start_matches("sha256:")));
@@ -362,6 +379,7 @@ mod tests {
         fs::write(dir.join("psbootctl"), "ctl").unwrap();
         fs::write(dir.join("psboot-ps5.efi"), "MZ").unwrap();
         fs::write(dir.join("uboot-shim"), "shim").unwrap();
+        fs::write(dir.join("packages.toml"), "[a]").unwrap();
         let out = dir.join("out");
         let mut i = Inputs {
             firmware: Some(fw),
@@ -371,6 +389,7 @@ mod tests {
             psbootctl: Some(dir.join("psbootctl")),
             efi: Some(dir.join("psboot-ps5.efi")),
             esp: vec!["vendorfw/firmware.cpio".into()],
+            files: vec![dir.join("packages.toml")],
             ..Default::default()
         };
         assert!(make(&m, &out, &i).unwrap_err().starts_with("NATIVE"));
@@ -397,7 +416,10 @@ mod tests {
         let sums = read(SUMS);
         assert!(sums.starts_with("# psboot kernel bundle ghcr.io/a/platform:latest\n"));
         let listed: Vec<&str> = sums.lines().skip(1).filter_map(|l| l.split_once("  ").map(|(_, f)| f)).collect();
-        assert_eq!(listed, FILES.into_iter().chain(OPTIONAL).collect::<Vec<_>>());
+        assert_eq!(listed, FILES.into_iter().chain(OPTIONAL).chain(["packages.toml"]).collect::<Vec<_>>());
+        i.files.push(dir.join("cmdline"));
+        assert!(make(&m, &out, &i).unwrap_err().starts_with("FILES: "));
+        i.files.pop();
         let checked = Command::new("sha256sum").args(["-c", "--quiet", SUMS]).current_dir(&out).status();
         assert!(checked.is_ok_and(|s| s.success()));
         let z = psboot_core::unzstd(&fs::read(out.join(ARCHIVE)).unwrap(), u64::MAX).unwrap();
