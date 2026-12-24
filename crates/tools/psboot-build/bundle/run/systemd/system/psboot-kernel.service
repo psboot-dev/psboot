@@ -1,10 +1,12 @@
-# In the OS: the bundle's modules on /usr/lib/modules, before udev or anything loads one.
+# In the OS: the bundle's modules on /usr/lib/modules, before udev or anything loads one, and before system extensions
+# are merged into /usr.
 [Unit]
 Description=Kernel bundle modules
 DefaultDependencies=no
 ConditionPathExists=!/etc/initrd-release
 ConditionPathIsDirectory=/run/psboot-kernel/modules
 Before=sysinit.target systemd-udevd.service systemd-udev-trigger.service systemd-modules-load.service
+Before=rpm-sysext-select.service dpkg-sysext-select.service pacman-sysext-select.service systemd-sysext.service
 
 [Service]
 Type=oneshot

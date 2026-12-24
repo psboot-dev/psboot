@@ -191,6 +191,8 @@ exec >/dev/ttyS0 2>&1
 k="$(uname -r)"
 echo "PSBOOT-TEST uname $k"
 echo "PSBOOT-TEST modules $(findmnt -n -o SOURCE /usr/lib/modules)"
+systemctl restart psboot-kernel.service
+echo "PSBOOT-TEST binds $(grep -c ' /usr/lib/modules ' /proc/self/mountinfo)"
 for m in dummy tun veth; do
     [ -n "$(find "/usr/lib/modules/$k" -name "$m.ko*")" ] || continue
     modprobe "$m" && grep -q "^$m " /proc/modules && echo "PSBOOT-TEST modprobe $m"
@@ -242,6 +244,7 @@ CHECKS
     check "PSBOOT-TEST digests sha256:kernel[[:space:]]*$" "the system does not know its bundle"
     check "PSBOOT-TEST uname $want" "not booted on $want"
     check "PSBOOT-TEST modules .*psboot-kernel/modules" "/usr/lib/modules is not the bundle's"
+    check "PSBOOT-TEST binds 1[[:space:]]*$" "the modules are bound again when psboot-kernel.service runs again"
     check "PSBOOT-TEST modprobe " "no module loaded from the bundle"
     check "PSBOOT-TEST esp file" "the ESP's file is not in the bundle's firmware"
     check "PSBOOT-TEST timer" "the update timer is not loaded"
