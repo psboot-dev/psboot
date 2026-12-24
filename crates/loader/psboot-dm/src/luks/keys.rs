@@ -1,12 +1,13 @@
 //! The passphrases that opened volumes, handed on to an entry's initrd.
 use super::crypto::Secret;
 use super::{NAME, word};
+use crate::dm;
 use psboot_formats::cpio::{self, Entry};
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 
 /// A passphrase that opened a volume, with the volume's name and UUID and the device it is open as (its name in sysfs).
 pub(super) struct Key {
@@ -26,15 +27,40 @@ pub const KEYED: &str = "/tmp/psboot-initrd";
 pub fn kept() -> bool {
     !KEYS.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
         || fs::symlink_metadata(KEYED).is_ok()
-        || crate::dm::made().iter().any(|m| m.name.starts_with(NAME))
+        || dm::made().iter().any(|m| m.name.starts_with(NAME))
+}
+
+/// Keeps `k` until [`forget`], or until psboot ends, however it does: a process' memory is not wiped with it.
+pub(super) fn keep(k: Key) {
+    extern "C" fn at_exit() {
+        // Not waited for: a thread that has the lock may not run any more.
+        if let Ok(mut keys) = KEYS.try_lock() {
+            keys.clear();
+        }
+    }
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        unsafe { libc::atexit(at_exit) };
+    });
+    KEYS.lock().unwrap_or_else(|e| e.into_inner()).push(k);
 }
 
 /// The passphrases go, wiped, and the initrd that had them ([`KEYED`]).
 pub fn forget() -> io::Result<()> {
     KEYS.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    match fs::remove_file(KEYED) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+    remove_wiped(Path::new(KEYED))
+}
+
+/// Removes `file`, if it is there, zeros written over it first: in memory, its pages are freed as they are.
+fn remove_wiped(file: &Path) -> io::Result<()> {
+    let open = File::options().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(file);
+    let wiped = match open.and_then(|f| Ok((f.metadata()?, f))) {
+        Ok((m, mut f)) if m.is_file() => io::copy(&mut io::repeat(0).take(m.len()), &mut f).map(drop),
         _ => Ok(()),
+    };
+    match fs::remove_file(file) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => wiped,
     }
 }
 
@@ -85,13 +111,14 @@ fn named<'a>(args: &'a [String], uuid: &str, name: &'a str) -> &'a str {
 /// The initrd with the passphrases of the volumes that hold the file system on `dev` (the entry's root) added as
 /// /etc/cryptsetup-keys.d/<name>.key, where systemd-cryptsetup looks before it asks, the name the one the entry's
 /// kernel arguments `args` give it ([`named`]); the same when there are none. An entry from elsewhere (another file
-/// system on the disk, another disk, the network) gets none.
+/// system on the disk, another disk, the network) gets none. For one that gets some, the volumes psboot opened that
+/// it is not on close, and psboot forgets every passphrase.
 pub fn with_keys(initrd: &Path, dev: &Path, args: &[String]) -> io::Result<PathBuf> {
     let sys = Path::new("/sys/class/block");
     let on = fs::canonicalize(dev).ok().and_then(|d| Some(d.file_name()?.to_string_lossy().into_owned()));
     let Some(on) = on else { return Ok(initrd.into()) };
-    let keys = KEYS.lock().unwrap();
-    let keys: Vec<_> = keys.iter().filter(|k| gets(k, &keys, &on, sys)).collect();
+    let mut kept = KEYS.lock().unwrap();
+    let keys: Vec<_> = kept.iter().filter(|k| gets(k, &kept, &on, sys)).collect();
     if keys.is_empty() {
         return Ok(initrd.into());
     }
@@ -103,12 +130,17 @@ pub fn with_keys(initrd: &Path, dev: &Path, args: &[String]) -> io::Result<PathB
     // A file of psboot's alone: one there before, a link say, is replaced.
     let out = PathBuf::from(KEYED);
     fs::create_dir_all("/tmp")?;
-    let _ = fs::remove_file(&out);
+    remove_wiped(&out)?;
     let mut o = File::options().write(true).create_new(true).mode(0o600).open(&out)?;
     let len = io::copy(&mut File::open(initrd)?, &mut o)?;
     // An archive starts at a multiple of 4.
     o.write_all(&[0; 3][..(len.next_multiple_of(4) - len) as usize])?;
     o.write_all(&archive)?;
+    kept.clear();
+    // Not by force: a btrfs root may be on another of them too, and its kernel is not read yet.
+    for e in dm::remove_but(&beneath(&on, sys), false) {
+        psboot_rt::log!("{e}: stays");
+    }
     Ok(out)
 }
 
@@ -135,6 +167,25 @@ mod tests {
             "rd.luks.name=1b4e28ba-2fa1-11d2-883f-0016d3cca427=../x",
         ]);
         assert_eq!(named(&a, uuid, name), name);
+    }
+
+    #[test]
+    fn a_file_removed_is_zeroed() {
+        let file = std::env::temp_dir().join(format!("psboot-luks-wiped-{}", std::process::id()));
+        fs::write(&file, b"initrd, passphrase").unwrap();
+        let mut held = File::open(&file).unwrap();
+        remove_wiped(&file).unwrap();
+        let mut left = vec![];
+        held.read_to_end(&mut left).unwrap();
+        assert_eq!(left, [0; 18]);
+        assert!(!file.exists() && remove_wiped(&file).is_ok());
+        // A link goes, what it leads to stays.
+        let other = file.with_extension("other");
+        fs::write(&other, "x").unwrap();
+        std::os::unix::fs::symlink(&other, &file).unwrap();
+        remove_wiped(&file).unwrap();
+        assert!(fs::symlink_metadata(&file).is_err() && fs::read(&other).unwrap() == b"x");
+        fs::remove_file(other).unwrap();
     }
 
     /// LVM in LUKS on sda2, /boot on sda1: the passphrase goes to the roots in the volume only.

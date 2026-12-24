@@ -114,6 +114,15 @@ pub fn remove(name: &str) -> io::Result<()> {
     }
 }
 
+/// Gives the device `m` a table of errors in place of its own, which goes with the key in it, as `dmsetup remove
+/// --force` does: what still holds the device does not hold that.
+fn empty(m: &Made) -> io::Result<()> {
+    let ctl = OpenOptions::new().read(true).write(true).open("/dev/mapper/control")?;
+    let errors = Target { start: 0, len: sectors(Path::new(&m.node))?, kind: "error", params: String::new() };
+    ioctl(&ctl, LOAD, &m.name, "", READONLY, &[errors])?;
+    ioctl(&ctl, RESUME, &m.name, "", 0, &[]).map(drop)
+}
+
 /// A device psboot made.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Made {
@@ -154,9 +163,14 @@ fn number(mm: &str) -> Option<u64> {
 }
 
 /// Removes every device psboot made ([`made`]), after unmounting what is mounted from them; what could not be
-/// unmounted or removed, said each.
+/// unmounted or removed, said each. A device that is held loses its table at least ([`empty`]).
 pub fn remove_made() -> Vec<String> {
-    let made = made();
+    remove_but(&[], true)
+}
+
+/// [`remove_made`] but for the devices `keep`, by their names in sysfs; one that is held stays as it is unless `force`.
+pub(crate) fn remove_but(keep: &[String], force: bool) -> Vec<String> {
+    let made: Vec<Made> = made().into_iter().filter(|m| !keep.contains(&m.node)).collect();
     let devs: Vec<u64> = made.iter().map(|m| m.dev).collect();
     let mut failed = vec![];
     let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
@@ -166,10 +180,14 @@ pub fn remove_made() -> Vec<String> {
             failed.push(format!("{}: {}", at.display(), io::Error::last_os_error()));
         }
     }
-    for Made { name, .. } in &made {
-        if let Err(e) = remove(name) {
-            failed.push(format!("{name}: {e}"));
-        }
+    for m in &made {
+        let Err(e) = remove(&m.name) else { continue };
+        let table = match force.then(|| empty(m)) {
+            None => String::new(),
+            Some(Ok(())) => ", without its table".into(),
+            Some(Err(e)) => format!(", with its table ({e})"),
+        };
+        failed.push(format!("{}{table}: {e}", m.name));
     }
     failed
 }
