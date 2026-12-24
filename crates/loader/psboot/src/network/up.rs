@@ -8,6 +8,14 @@ use std::sync::mpsc::channel;
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// Once it brought entries, [`start`] may run again when their link is lost.
+pub(super) fn lost(s: &mut State) {
+    let over = s.base.is_some() && s.done.is_none() && !NET.1.load(Ordering::Relaxed);
+    if over && net::lease().is_none() {
+        s.started = false;
+    }
+}
+
 pub(super) fn start(s: &mut State) {
     if s.started {
         return;
@@ -32,6 +40,7 @@ pub(crate) fn ready() {
     }
     let was = {
         let mut s = NET.0.lock().unwrap();
+        lost(&mut s);
         let was = s.started;
         s.asked = true;
         start(&mut s);
