@@ -262,6 +262,10 @@ in the bundle's `tries`, on the root's disk, and such a boot restarts on a panic
 emergency shell. That one is then "Newest kernel" among the versions, and an update that brings another is tried
 again.
 
+A bundle that cannot be read, or has no room in memory, brings the menu back with the reason when the entry's own
+kernel does not run on the machine or another was picked, and counts as a boot that failed; any other entry then boots
+its own kernel.
+
 The bind hides the image's own kernel folders while the OS runs: a tool that looks at the image's kernel there (kdump,
 `dracut`, `rpm -V`) sees the bundle's. Nothing in the image changes, so the image updates and rolls back as it always
 does; the kernel is the bundle's whatever deployment boots. ostree, composefs and plain BLS roots (a kernel named
