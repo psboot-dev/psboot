@@ -20,7 +20,7 @@ pub mod tpm;
 pub mod uki;
 pub mod version;
 
-use psboot_rt::{kernel_cmdline, option_in, read_all, switch_in};
+use psboot_rt::{given_cmdline, kernel_cmdline, option_in, read_all, switch_in};
 
 use std::io;
 
@@ -34,12 +34,12 @@ pub fn switch(key: &str) -> Option<bool> {
     switch_in(&cmdline(), key)
 }
 
-/// The kernel command line (PSBOOT_CMDLINE stands in for it in tests), then the words of psboot's config,
+/// The kernel command line (PSBOOT_CMDLINE stands in for it in tests, but not locked down), then the words of psboot's config,
 /// then PsbootOptionsOneShot's psboot ones. Locked down the kernel's come last, so they win: the others are not
 /// signed.
 pub fn cmdline() -> String {
     let other = [config::words(), config::once_words()].concat().join(" ");
-    let words = if kexec::locked_down() { [other, kernel_cmdline()] } else { [kernel_cmdline(), other] };
+    let words = if kexec::locked_down() { [other, given_cmdline()] } else { [kernel_cmdline(), other] };
     words.join(" ").trim().to_string()
 }
 
