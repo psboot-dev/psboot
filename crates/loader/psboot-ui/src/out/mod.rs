@@ -1,9 +1,11 @@
 //! Where the menu goes: a picture on the framebuffer or through KMS, else text on a terminal.
 use crate::bind::{self, Act, Shown};
-use crate::menu::{BarAt, Item};
+use crate::menu::{BarAt, Item, Places};
 use crate::osk::Osk;
 use crate::pointer::Cursor;
 use crate::render::widgets;
+use crate::tree::keys::Action;
+use crate::tree::screen::Stop;
 use crate::tree::text::Kept;
 use crate::turn::Turn;
 use crate::{CONSOLE, QUIET, TTY, connected, fb, gfx, line, pad, quiet, theme};
@@ -22,7 +24,7 @@ pub(crate) mod screens;
 mod text;
 
 pub(crate) use pixels::Pixels;
-use text::{big_font, caret, cut, text_menu, text_page, text_prompt, text_width};
+use text::{big_font, caret, cut, fit, text_menu, text_page, text_prompt, text_width};
 pub(crate) use text::{countdown_text, or, safe, size, text_bar};
 
 pub(crate) struct Pic {
@@ -274,7 +276,9 @@ impl Out {
 
     /// The entry whose arrow is under the cursor.
     pub(crate) fn arrow(&self, cur: &Cursor) -> Option<usize> {
-        self.pic.as_ref()?.layout.arrows.iter().find(|a| a.has(cur.x, cur.y)).map(|a| a.item)
+        let l = &self.pic.as_ref()?.layout;
+        let arrow = l.arrows.iter().find(|a| a.has(cur.x, cur.y)).map(|a| a.item);
+        arrow.or_else(|| l.marks.iter().find(|m| m.1.contains(cur.x, cur.y)).map(|m| m.0))
     }
 
     /// A part of the picture drawn again by `draw`, which says where, to the screen, the cursor over it; false: `draw`
@@ -320,7 +324,7 @@ impl Out {
     }
 
     /// The action of a BURG theme's button under the cursor.
-    pub(crate) fn button(&self, cur: &Cursor) -> Option<crate::tree::keys::Action> {
+    pub(crate) fn button(&self, cur: &Cursor) -> Option<Action> {
         let p = self.pic.as_ref()?;
         p.layout.buttons.iter().find(|b| b.0.contains(cur.x, cur.y)).map(|b| b.1.clone())
     }
@@ -340,8 +344,8 @@ impl Out {
     }
 
     /// What a theme binds to a key psboot leaves unbound; on a BURG theme's screen, Tab moves the focus as BURG's does.
-    pub(crate) fn theme_key(&self, key: crate::tree::keys::KeyName) -> Option<crate::tree::keys::Action> {
-        use crate::tree::keys::{Action, KeyName};
+    pub(crate) fn theme_key(&self, key: crate::tree::keys::KeyName) -> Option<Action> {
+        use crate::tree::keys::KeyName;
         let b = self.own_tree()?;
         let screen = self.pic.is_some();
         let burg = b.dialect == crate::tree::value::Dialect::Burg;
@@ -352,43 +356,6 @@ impl Out {
     pub(crate) fn focus(&mut self, at: Option<Vec<usize>>) {
         if let Some(p) = &mut self.pic {
             p.cache.focus = at;
-        }
-    }
-
-    /// Where a BURG theme's anchors (with `anchors`, else its nodes one by one) take the focus from `focus`, else
-    /// from the item `sel`; `None` in text, where nothing but an item has it.
-    pub(crate) fn anchor(
-        &self,
-        focus: Option<&[usize]>,
-        sel: usize,
-        forward: bool,
-        anchors: bool,
-    ) -> Option<crate::tree::screen::Stop> {
-        self.pic.as_ref()?.layout.drawn.as_ref()?.step(focus, sel, forward, anchors)
-    }
-
-    /// The fixed action of the node with the focus.
-    pub(crate) fn focused(&self, at: &[usize]) -> Option<crate::tree::keys::Action> {
-        let p = self.pic.as_ref()?;
-        p.layout.drawn.as_ref()?.action(p.theme.own.as_deref()?, at)
-    }
-
-    /// The next of `items` after `from` whose BURG class is `class`, or that of `from`.
-    pub(crate) fn next_class(&self, items: &[Item], from: usize, class: Option<&str>) -> Option<usize> {
-        crate::tree::screen::next_class(self.own_tree()?, items, from, class)
-    }
-
-    /// Whether nothing is below `sel` in the picture's rows of tiles; never in a column or in text, where Down moves.
-    pub(crate) fn lowest(&self, sel: usize) -> bool {
-        self.pic.as_ref().is_some_and(|p| p.layout.lowest(sel))
-    }
-
-    /// The entry above or below in the picture; the one before or after in the list.
-    pub(crate) fn step(&self, sel: usize, n: usize, down: bool) -> usize {
-        match &self.pic {
-            Some(p) => p.layout.step(sel, down),
-            None if down => (sel + 1).min(n.saturating_sub(1)),
-            None => sel.saturating_sub(1),
         }
     }
 
@@ -494,7 +461,7 @@ impl Out {
                 let (boot, back) = (or("Ctrl-x", Act::Done), or("Esc", Act::Line(line::Key::Esc)));
                 let commands = if shell { "   Ctrl-c: commands" } else { "" };
                 let keys = format!("Up, Down: line   {boot}: boot{commands}   {back}: discard");
-                let fit = |s: &str| safe(s).chars().take(w).collect::<String>();
+                let fit = |s: &str| fit(&safe(s), w);
                 s += &format!("\x1b[K\n  {}\x1b[K\n\x1b[K\n  {}\x1b[K\n\x1b[J", fit(&keys), fit(note));
                 let _ = self.tty.write_all(s.as_bytes());
             }
@@ -507,8 +474,7 @@ impl Out {
             Some(p) => screens::rows(&p.c, &mut p.f, &p.theme, text),
             None => {
                 let w = text_width(size(&self.tty).1);
-                let clean = |l: &str| l.replace('\t', "    ").chars().filter(|c| !c.is_control()).collect::<String>();
-                text.lines().flat_map(|l| cut(&clean(l), w)).collect()
+                text.lines().flat_map(|l| cut(&safe(&l.replace('\t', "    ")), w)).collect()
             }
         }
     }
@@ -679,5 +645,32 @@ impl Out {
         (p.layout.hover, p.layout.hovered) = (shown.hover, shown.hovered);
         self.fresh(cur);
         true
+    }
+}
+
+impl Places for Out {
+    fn anchor(&self, focus: Option<&[usize]>, sel: usize, forward: bool, anchors: bool) -> Option<Stop> {
+        self.pic.as_ref()?.layout.drawn.as_ref()?.step(focus, sel, forward, anchors)
+    }
+
+    fn focused(&self, at: &[usize]) -> Option<Action> {
+        let p = self.pic.as_ref()?;
+        p.layout.drawn.as_ref()?.action(p.theme.own.as_deref()?, at)
+    }
+
+    fn next_class(&self, items: &[Item], from: usize, class: Option<&str>) -> Option<usize> {
+        crate::tree::screen::next_class(self.own_tree()?, items, from, class)
+    }
+
+    fn lowest(&self, sel: usize) -> bool {
+        self.pic.as_ref().is_some_and(|p| p.layout.lowest(sel))
+    }
+
+    fn step(&self, sel: usize, n: usize, down: bool) -> usize {
+        match &self.pic {
+            Some(p) => p.layout.step(sel, down),
+            None if down => (sel + 1).min(n.saturating_sub(1)),
+            None => sel.saturating_sub(1),
+        }
     }
 }

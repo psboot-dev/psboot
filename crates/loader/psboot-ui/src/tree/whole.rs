@@ -483,7 +483,14 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
         notes: &notes,
         bar: (g.below(2) == 0).then_some(&bar),
         back: g.below(2) == 0,
-        hints: (0..g.below(30)).map(|i| (i, ["", "cross", "a b"][g.below(3)].to_string(), "K", "what")).collect(),
+        hints: (0..g.below(30))
+            .map(|place| super::ask::Line {
+                place,
+                button: ["", "cross", "a b"][g.below(3)].into(),
+                key: "K",
+                what: "what",
+            })
+            .collect(),
         pad: g.below(2) == 0,
         rows: g.below(2) == 0,
         rows_most: g.below(5),
@@ -1094,7 +1101,7 @@ thread_local! {
 /// any shape and the places of the answers and hints anywhere in `ask`, and the built-in tree with hostile
 /// variables; titles and texts of any length and letters, any answers, defaults and pointers, at any size.
 fn exercise_ask(themes: &Path, g: &mut Rng) {
-    use super::ask::{Asked, CHOICES_MAX, HINTS_MAX, draw};
+    use super::ask::{Asked, CHOICES_MAX, HINTS_MAX, Line, draw};
     let long = "é\n\t\u{202e}\0a ".repeat(3000);
     let longer = "word ".repeat(5000);
     let words = ["", "x", long.as_str(), longer.as_str(), "\n\n\n", "Boot Network boot?"];
@@ -1145,11 +1152,12 @@ fn exercise_ask(themes: &Path, g: &mut Rng) {
             faces: Faces::default(),
             dialect: Dialect::Native,
         };
-        let lines = |n: usize, g: &mut Rng| -> Vec<(usize, String, &'static str, &'static str)> {
+        let lines = |n: usize, g: &mut Rng| -> Vec<Line<'static>> {
             (0..n)
                 .map(|i| {
                     let what = ["", "boot", "a very long thing to do with it all ", "é"][g.below(4)];
-                    (i * g.below(3), buttons[g.below(buttons.len())].to_string(), keys[g.below(keys.len())], what)
+                    let (place, button) = (i * g.below(3), buttons[g.below(buttons.len())].to_string());
+                    Line { place, button, key: keys[g.below(keys.len())], what }
                 })
                 .collect()
         };

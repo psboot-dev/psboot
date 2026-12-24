@@ -186,7 +186,9 @@ impl Loaded {
         if warnings.len() > WARNINGS {
             log!("theme {named}: {} more warnings", warnings.len() - WARNINGS);
         }
-        if let Err(e) = Menu::build(&root, &[]) {
+        let one = Entry { title: String::new(), classes: vec![], command: Action::Choose };
+        let shows = |m: Menu| if m.items.is_empty() { Err("its template_menuitem is empty".into()) } else { Ok(()) };
+        if let Err(e) = Menu::build(&root, &[one]).and_then(shows) {
             match dialect {
                 Dialect::Burg => log!("theme {named}: {e}; psboot's own look instead"),
                 Dialect::Native => log!("theme {named}: {e}; its theme.toml alone instead"),
@@ -548,6 +550,13 @@ fn free_top(taken: &[Px], x: i64, w: i64, h: i64, want: i64, step: i64, bottom: 
     (0..=bottom / step).flat_map(|k| [want + k * step, want - k * step]).find(|&y| fits(y))
 }
 
+/// [`free_top`] with [`ROOM`] round what is taken.
+fn room(c: &Canvas, busy: &[Px], x: i64, w: i64, h: i64, want: i64) -> Option<i64> {
+    let step = (ROOM * c.scale()) as i64;
+    let grow = |p: &Px| Px { x0: p.x0 - step, y0: p.y0 - step, x1: p.x1 + step, y1: p.y1 + step };
+    free_top(&busy.iter().map(grow).collect::<Vec<_>>(), x, w, h, want, step, c.h as i64)
+}
+
 /// The baseline of a title over a theme's laid `screen`: under the lowest of the strips across its top, else where
 /// psboot's own look has it.
 fn heading(screen: &Node, s: f32, gs: f32) -> f32 {
@@ -555,6 +564,184 @@ fn heading(screen: &Node, s: f32, gs: f32) -> f32 {
     let top = |n: &&Node| n.laid.visible && n.laid.outer.y <= inner.y && n.laid.outer.w.saturating_mul(2) >= inner.w;
     let low = screen.children.iter().filter(top).map(|n| n.laid.outer.bottom()).max();
     low.map_or(TITLE_BASE * gs, |b| (b as f32 * s + TITLE_LINE * gs).max(TITLE_BASE * gs))
+}
+
+/// The images of `menu` that show psboot's icon, by item: those without a class. One that has no picture
+/// of its own gets a size.
+fn own_icons(menu: &mut Menu, b: &Loaded, cache: &mut Cache) -> Vec<(usize, Vec<usize>)> {
+    let (sheet, native, root) = (b.sheet(), b.dialect == Dialect::Native, b.themes_root.as_path());
+    let mut own: Vec<(usize, Vec<usize>)> = vec![];
+    for (i, it) in menu.items.iter().enumerate() {
+        if it.class.is_some() {
+            continue;
+        }
+        let Some(mut path) = menu.screen.at(&it.path).and_then(|n| first_image(n, native)) else { continue };
+        path.splice(0..0, it.path.iter().copied());
+        own.push((i, path));
+    }
+    own.retain(|(_, p)| menu.screen.at(p).is_none_or(|n| source::of(&sheet, n).is_none()));
+    for (_, path) in &own {
+        let Some(n) = menu.screen.at(path) else { continue };
+        let pic = sheet.get(n, "image").map(|v| Bitmap::parse(pick(v, false), None, root));
+        let sized = pic.as_ref().and_then(|p| p.path()).and_then(|p| cache.images.size(p)).is_some();
+        let sized = sized || pic.is_some_and(|p| p.fill.is_some());
+        let set = |n: &mut Node, k: &str| {
+            if sheet.get(n, k).is_none() {
+                n.set(k, ICON);
+            }
+        };
+        if !sized && let Some(n) = menu.screen.at_mut(path) {
+            set(n, "width");
+            set(n, "height");
+        }
+    }
+    own
+}
+
+/// Keeps the picture on `c` for what comes up over it, where `drawn` is what the theme drew: a theme's own tree with
+/// a submenu or a dialog only.
+fn keep_under(c: &Canvas, t: &Theme, b: &Loaded, menu: &Menu, sel: usize, keys: u8, drawn: Vec<Px>) {
+    let at = menu.items.get(sel).and_then(|it| {
+        let (_, up) = it.path.split_last()?;
+        let parent = menu.screen.at(up)?;
+        let raw = |k: &str| parent.prop(k).map(String::from);
+        Some((menu.screen.at(&it.path)?.laid.outer, raw("popup"), raw("direction")))
+    });
+    // A native tree's typed line and passphrase are drawn over the background only (tree::prompt).
+    let typed = |n: &Node| b.dialect == Dialect::Native && matches!(n.name.as_str(), "dialog_line" | "dialog_password");
+    let over = |n: &Node| n.name == "template_submenu" || (n.name.starts_with("dialog_") && !typed(n));
+    if t.own.is_some() && b.root.children.iter().any(over) {
+        let kept = Under {
+            theme: (b.themes_root.clone(), b.name.clone()),
+            size: (c.w, c.h),
+            px: Rc::new(kept_px(&c.px, keys & bind::BACK == 0)),
+            at,
+            taken: Rc::new(drawn),
+        };
+        UNDER.with(|u| {
+            let mut u = u.borrow_mut();
+            if keys & bind::BACK == 0 {
+                u.menu = Some(kept.clone());
+            }
+            u.last = Some(kept);
+        });
+    }
+}
+
+/// psboot's marks on the corners of a BURG theme's `items`, in the boxes `rects`: of a warning, and of more to pick
+/// from, as `right` says of an item. Where the latter are.
+fn corners(
+    c: &mut Canvas,
+    cache: &mut Cache,
+    t: &Theme,
+    items: &[Item],
+    rects: &[(layout::Rect, layout::Rect)],
+    s: f32,
+    right: impl Fn(usize) -> bool,
+) -> Vec<(usize, Rect)> {
+    let mut more = vec![];
+    for (i, (it, (outer, shown))) in items.iter().zip(rects).enumerate() {
+        if shown.is_empty() {
+            continue;
+        }
+        let (o, clip) = (px(*outer, s), px(*shown, s));
+        let mark = ((o.w().min(o.h()) as f32 * MARK_SHARE).clamp(MARK_MIN * s, MARK_MAX * s)) as usize;
+        let inset = (MARK_INSET * s) as i64;
+        let mut x = o.x1 - inset;
+        let warning = cache.warning(t, mark).filter(|_| it.warn).cloned();
+        let arrow = it.more.then(|| sprites::arrow(mark, t.text, if right(i) { 1.0 } else { 0.0 }));
+        let at_more = arrow.is_some();
+        for (sp, is_more) in [(warning, false), (arrow, at_more)] {
+            let Some(sp) = sp else { continue };
+            x -= sp.w as i64;
+            let y = o.y0 + inset;
+            Pics { c: &mut *c, images: &mut cache.images, s, faces: None }.sprite(&sp, x, y, clip);
+            let at = Px { x0: x, y0: y, x1: x + sp.w as i64, y1: y + sp.h as i64 }.and(clip);
+            if is_more && !at.empty() {
+                more.push((i, Rect::from(at)));
+            }
+        }
+    }
+    more
+}
+
+/// psboot's title (with the baseline it is best at) and notes over a BURG theme's picture, where the theme leaves
+/// room, as near as can be to where psboot's own look has them: a title with no room is left out, notes with none stay
+/// in their corner. `busy` is where the theme draws; what is drawn is added.
+fn beside(c: &mut Canvas, f: &mut Fonts, t: &Theme, title: Option<(&str, f32)>, notes: &[String], busy: &mut Vec<Px>) {
+    let gs = c.scale();
+    let (cw, mid) = (c.w as f32, c.w as f32 / 2.0);
+    if let Some((title, y)) = title {
+        let (size, line) = (metrics::TITLE * gs, TITLE_LINE * gs);
+        let rows = widgets::words(f, true, size, title, cw * TITLE_SHARE, 2);
+        let tw = rows.iter().map(|r| f.width(true, size, r)).fold(0.0f32, f32::max).ceil() as i64;
+        let (ascent, height) = f.line(true, size);
+        let th = (height + line * rows.len().saturating_sub(1) as f32).ceil() as i64;
+        let x = (mid - tw as f32 / 2.0) as i64;
+        if let Some(top) = room(c, busy, x, tw, th, (y - ascent) as i64) {
+            widgets::centred(c, f, true, size, mid, top as f32 + ascent, line, t.text, title, cw * TITLE_SHARE, 2);
+            busy.push(Px { x0: x, y0: top, x1: x + tw, y1: top + th });
+        }
+    }
+    let size = NOTE_SIZE * gs;
+    let (ascent, height) = f.line(false, size);
+    if notes.is_empty() {
+        return;
+    }
+    let mut fitted = vec![];
+    for n in notes {
+        let n = f.fit(false, size, n, cw * NOTE_SHARE);
+        let nw = f.width(false, size, &n);
+        fitted.push((n, nw));
+    }
+    let widest = fitted.iter().map(|n| n.1).fold(0.0f32, f32::max).ceil() as i64;
+    let bh = (height + NOTE_STEP * gs * (notes.len() - 1) as f32).ceil() as i64;
+    let right = cw - NOTE_RIGHT * gs;
+    let want = (NOTE_BASE * gs - ascent) as i64;
+    let x = right as i64 - widest;
+    let top = room(c, busy, x, widest, bh, want).unwrap_or(want);
+    for (i, (n, nw)) in fitted.iter().enumerate() {
+        f.text(c, false, size, right - nw, top as f32 + ascent + NOTE_STEP * gs * i as f32, t.text, n);
+    }
+    busy.push(Px { x0: x, y0: top, x1: x + widest, y1: top + bh });
+}
+
+/// The line `foot` low on a BURG theme's picture, where `busy` leaves it room.
+fn draw_foot(c: &mut Canvas, f: &mut Fonts, t: &Theme, foot: &str, busy: &[Px]) {
+    if foot.is_empty() {
+        return;
+    }
+    let size = NOTE_SIZE * c.scale();
+    let foot = f.fit(false, size, foot, c.w as f32 * TITLE_SHARE);
+    let (ascent, height) = f.line(false, size);
+    let (w, h) = (f.width(false, size, &foot).ceil() as i64, height.ceil() as i64);
+    let x = (c.w as i64 - w) / 2;
+    if let Some(top) = room(c, busy, x, w, h, c.h as i64 - h - (NOTE_BASE * c.scale()) as i64) {
+        f.text(c, false, size, x as f32, top as f32 + ascent, t.text, &foot);
+    }
+}
+
+/// What a BURG theme shows of `it`, whose items have one text: in a list the one in use marked, and its row's end.
+pub(super) fn one_text(it: &Item, keys: u8) -> String {
+    if keys & bind::LIST == 0 {
+        return it.title.clone();
+    }
+    let end = it.end();
+    [if it.on { "* " } else { "" }, &it.title, if end.is_empty() { "" } else { "  " }, &end].concat()
+}
+
+/// The line psboot has under a BURG theme's menu for the item `picked`: what its template may cut or has no place
+/// for, and the key `more` where there are versions to pick from.
+pub(super) fn foot(picked: Option<&Item>, keys: u8, more: &str) -> String {
+    let Some(it) = picked else { return String::new() };
+    let said = match keys & bind::LIST {
+        0 if !it.more => [String::new(), String::new()],
+        0 => [it.said().to_string(), String::new()],
+        _ => [it.end(), it.root.replace('\n', " ")],
+    };
+    let versions = if it.more { format!("{more}: versions") } else { String::new() };
+    let parts: Vec<String> = said.into_iter().chain([versions]).filter(|s| !s.is_empty()).collect();
+    parts.join(" · ")
 }
 
 /// The boot menu in the theme `b`; `None` when the theme cannot make one. Like [`crate::out::screens::frame`]:
@@ -574,11 +761,15 @@ pub(crate) fn frame(
     bar: Option<&BarAt>,
     keys: u8,
 ) -> Option<Layout> {
+    let native = b.dialect == Dialect::Native;
     let entries: Vec<Entry> = items
         .iter()
-        .map(|it| Entry { title: it.title.clone(), classes: it.look.ids.clone(), command: Action::Choose })
+        .map(|it| Entry {
+            title: if native { it.title.clone() } else { one_text(it, keys) },
+            classes: it.look.ids.clone(),
+            command: Action::Choose,
+        })
         .collect();
-    let native = b.dialect == Dialect::Native;
     // A `list` that cannot hold a menu, which `-list { }` makes it, is none.
     let list = b.root.child("list").filter(|_| native && keys & bind::LIST != 0);
     let list = list.filter(|l| Menu::build_in(&b.root, l, &[]).is_ok());
@@ -596,7 +787,6 @@ pub(crate) fn frame(
         ),
     };
     let sheet = b.sheet();
-    let root = b.themes_root.as_path();
     cache.images.vector = native;
     let hints = match native {
         true => {
@@ -623,36 +813,9 @@ pub(crate) fn frame(
         }
         false => vec![],
     };
-    // The images that show psboot's icon: those of items without a class. One that has no picture of its own gets
-    // a size.
-    let mut own: Vec<(usize, Vec<usize>)> = vec![];
-    for (i, it) in menu.items.iter().enumerate() {
-        if it.class.is_some() {
-            continue;
-        }
-        let Some(mut path) = menu.screen.at(&it.path).and_then(|n| first_image(n, native)) else { continue };
-        path.splice(0..0, it.path.iter().copied());
-        own.push((i, path));
-    }
-    own.retain(|(_, p)| menu.screen.at(p).is_none_or(|n| source::of(&sheet, n).is_none()));
-    for (_, path) in &own {
-        let Some(n) = menu.screen.at(path) else { continue };
-        let pic = sheet.get(n, "image").map(|v| Bitmap::parse(pick(v, false), None, root));
-        let sized = pic.as_ref().and_then(|p| p.path()).and_then(|p| cache.images.size(p)).is_some();
-        let sized = sized || pic.is_some_and(|p| p.fill.is_some());
-        let set = |n: &mut Node, k: &str| {
-            if sheet.get(n, k).is_none() {
-                n.set(k, ICON);
-            }
-        };
-        if !sized && let Some(n) = menu.screen.at_mut(path) {
-            set(n, "width");
-            set(n, "height");
-        }
-    }
+    let own = own_icons(&mut menu, b, cache);
     let s = b.sheet().scale(c.h);
     let (w, h) = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
-    let faces = Some(&b.faces);
     let scroll = if base.is_some() { cache.popup_scroll } else { cache.scroll };
     if let Some(m) = menu.screen.at_mut(&menu.menu)
         && scroll.0 == items.len()
@@ -781,25 +944,12 @@ pub(crate) fn frame(
         })
         .collect();
 
-    // psboot's own: a warning on an item's corner, the title of a menu to go back from, the notes, a bar.
+    // psboot's own over a BURG theme's: marks on its items' corners, the title of a menu to go back from, the notes.
     let rects = menu.item_rects();
-    for (it, (outer, shown)) in items.iter().zip(&rects) {
-        if !it.warn || shown.is_empty() || native {
-            continue;
-        }
-        let (o, clip) = (px(*outer, s), px(*shown, s));
-        let mark = ((o.w().min(o.h()) as f32 * MARK_SHARE).clamp(MARK_MIN * s, MARK_MAX * s)) as usize;
-        let inset = (MARK_INSET * s) as i64;
-        if let Some(sp) = cache.warning(t, mark) {
-            let sp = sp.clone();
-            Pics { c: &mut *c, images: &mut cache.images, s, faces }.sprite(
-                &sp,
-                o.x1 - inset - sp.w as i64,
-                o.y0 + inset,
-                clip,
-            );
-        }
-    }
+    let marks = match native {
+        true => vec![],
+        false => corners(c, cache, t, items, &rects, s, |i| right(i)),
+    };
     // A native tree's hints' boxes, for a click.
     if native {
         let shown = |p: &Vec<usize>| {
@@ -822,51 +972,12 @@ pub(crate) fn frame(
     taken(&menu.screen, sheet, s, &mut busy);
     busy.extend(rects.iter().map(|r| px(r.1, s)).filter(|p| !p.empty()));
     let drawn_by_theme = busy.clone();
-    // psboot's title and notes go where the theme leaves room, as near as can be to where psboot's own look has
-    // them; a title with no room is left out, notes with none stay in their corner.
-    let gs = c.scale();
-    let (cw, mid) = (c.w as f32, c.w as f32 / 2.0);
-    let pad = (ROOM * gs) as i64;
-    let grow = |p: Px| Px { x0: p.x0 - pad, y0: p.y0 - pad, x1: p.x1 + pad, y1: p.y1 + pad };
-    let step = (ROOM * gs) as i64;
-    if back && !native {
-        let y = heading(base.as_ref().map_or(&menu.screen, |m| &m.screen), s, gs);
-        let (size, line) = (metrics::TITLE * gs, TITLE_LINE * gs);
-        let rows = widgets::words(f, true, size, title, cw * TITLE_SHARE, 2);
-        let tw = rows.iter().map(|r| f.width(true, size, r)).fold(0.0f32, f32::max).ceil() as i64;
-        let (ascent, height) = f.line(true, size);
-        let th = (height + line * rows.len().saturating_sub(1) as f32).ceil() as i64;
-        let x = (mid - tw as f32 / 2.0) as i64;
-        let want = (y - ascent) as i64;
-        if let Some(top) =
-            free_top(&busy.iter().map(|&p| grow(p)).collect::<Vec<_>>(), x, tw, th, want, step, c.h as i64)
-        {
-            widgets::centred(c, f, true, size, mid, top as f32 + ascent, line, t.text, title, cw * TITLE_SHARE, 2);
-            busy.push(Px { x0: x, y0: top, x1: x + tw, y1: top + th });
-        }
+    if !native {
+        let title = back.then(|| (title, heading(base.as_ref().map_or(&menu.screen, |m| &m.screen), s, c.scale())));
+        beside(c, f, t, title, notes, &mut busy);
     }
-    if !notes.is_empty() && !native {
-        let size = NOTE_SIZE * gs;
-        let fitted: Vec<(String, f32)> = notes
-            .iter()
-            .map(|n| {
-                let n = f.fit(false, size, n, cw * NOTE_SHARE);
-                let nw = f.width(false, size, &n);
-                (n, nw)
-            })
-            .collect();
-        let widest = fitted.iter().map(|n| n.1).fold(0.0f32, f32::max).ceil() as i64;
-        let (ascent, height) = f.line(false, size);
-        let bh = (height + NOTE_STEP * gs * (notes.len() - 1) as f32).ceil() as i64;
-        let right = cw - NOTE_RIGHT * gs;
-        let want = (NOTE_BASE * gs - ascent) as i64;
-        let grown: Vec<Px> = busy.iter().map(|&p| grow(p)).collect();
-        let top = free_top(&grown, right as i64 - widest, widest, bh, want, step, c.h as i64).unwrap_or(want);
-        for (i, (n, nw)) in fitted.iter().enumerate() {
-            f.text(c, false, size, right - nw, top as f32 + ascent + NOTE_STEP * gs * i as f32, t.text, n);
-        }
-    }
-    let bar: Option<BarPlace> = bar.filter(|_| !native).map(|b| widgets::bar(c, f, t, Some(title), b, BAR_TOP * gs));
+    let bar: Option<BarPlace> =
+        bar.filter(|_| !native).map(|b| widgets::bar(c, f, t, Some(title), b, BAR_TOP * c.scale()));
     let bar_drawn = bar_at.and_then(|path| {
         let n = menu.screen.at(&path)?;
         let mut d = b.draw(c, f, &mut cache.images, s, done);
@@ -883,33 +994,14 @@ pub(crate) fn frame(
             (!p.empty()).then(|| Rect::from(p))
         })
         .collect();
-    // What a popup or a dialog comes up over: this picture, and for a boot menu where its picked item is.
-    let at = menu.items.get(sel).and_then(|it| {
-        let (_, up) = it.path.split_last()?;
-        let parent = menu.screen.at(up)?;
-        let raw = |k: &str| parent.prop(k).map(String::from);
-        Some((menu.screen.at(&it.path)?.laid.outer, raw("popup"), raw("direction")))
-    });
-    // Only a theme's own tree with a submenu or a dialog has something to come up over this picture; kept before
-    // the countdown is drawn, which stops when what comes up over it does.
-    // A native tree's typed line and passphrase are drawn over the background only (tree::prompt).
-    let typed = |n: &Node| b.dialect == Dialect::Native && matches!(n.name.as_str(), "dialog_line" | "dialog_password");
-    let over = |n: &Node| n.name == "template_submenu" || (n.name.starts_with("dialog_") && !typed(n));
-    if t.own.is_some() && b.root.children.iter().any(over) {
-        let kept = Under {
-            theme: (b.themes_root.clone(), b.name.clone()),
-            size: (c.w, c.h),
-            px: Rc::new(kept_px(&c.px, keys & bind::BACK == 0)),
-            at,
-            taken: Rc::new(drawn_by_theme),
-        };
-        UNDER.with(|u| {
-            let mut u = u.borrow_mut();
-            if keys & bind::BACK == 0 {
-                u.menu = Some(kept.clone());
-            }
-            u.last = Some(kept);
-        });
+    // Before the countdown is drawn, which stops when what comes up over it does.
+    keep_under(c, t, b, &menu, sel, keys, drawn_by_theme);
+
+    // What the picked item says goes with it: no part of the picture kept.
+    if !native {
+        let more = bind::name(cache.pad.as_ref(), bind::MENU.on(crate::input::Key::More));
+        let foot = foot(items.get(sel), keys, if more.is_empty() { "M" } else { more });
+        draw_foot(c, f, t, &foot, &busy);
     }
 
     // The countdown last, over what is under it, kept to draw it again alone.
@@ -939,6 +1031,7 @@ pub(crate) fn frame(
     l.hovered = hovered;
     l.tree_bar = bar_drawn;
     l.arrows = arrows;
+    l.marks = marks;
     Some(l)
 }
 

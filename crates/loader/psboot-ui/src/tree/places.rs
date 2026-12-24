@@ -54,8 +54,7 @@ pub(crate) struct Now<'a> {
     pub bar: Option<&'a BarAt>,
     /// A menu to go back from, without a bar.
     pub back: bool,
-    /// Each hint by its place among those asked for: the pad's button, the keys, what they do.
-    pub hints: Vec<(usize, String, &'static str, &'a str)>,
+    pub hints: Vec<super::ask::Line<'a>>,
     /// A pad is there.
     pub pad: bool,
     /// The picked entry's root goes in rows under its name.
@@ -354,24 +353,9 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
         && let Some(target) = menu.screen.at_mut(&at)
     {
         let each: usize = t.children.iter().map(Node::count).sum();
-        for (place, button, key, what) in now.hints.iter().take(HINTS_MAX) {
-            if !fits(each) {
-                break;
-            }
-            let first = target.children.len();
-            for c in &t.children {
-                let mut c = c.clone();
-                let button = button.split(' ').next().filter(|b| !b.is_empty());
-                set_parm(&mut c, "button", &button.map(|b| format!("@pad/{b}")).unwrap_or_default());
-                set_parm(&mut c, "key", key);
-                set_parm(&mut c, "what", what);
-                target.children.push(c);
-            }
-            if target.children.len() > first {
-                let mut path = at.clone();
-                path.push(first);
-                hints.push((*place, path));
-            }
+        let shown = now.hints.iter().take(HINTS_MAX).take_while(|_| fits(each)).count();
+        for (place, k) in super::ask::clones(target, &t.children, &now.hints[..shown], None, false) {
+            hints.push((place, [&at[..], &[k]].concat()));
         }
     }
     if full {
@@ -515,6 +499,7 @@ pub fn hover(menu: &mut Menu, path: &[usize]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tree::ask::Line;
     use crate::tree::keys::Action;
     use crate::tree::layout::tests::{env, setup};
     use crate::tree::node::parse_str_in;
@@ -545,7 +530,10 @@ mod tests {
             notes,
             bar: None,
             back: true,
-            hints: vec![(0, "cross".into(), "Enter", "start"), (2, String::new(), "Esc", "back")],
+            hints: vec![
+                Line { place: 0, button: "cross".into(), key: "Enter", what: "start" },
+                Line { place: 2, button: String::new(), key: "Esc", what: "back" },
+            ],
             pad: false,
             rows: false,
             rows_most: 0,
@@ -658,6 +646,34 @@ mod tests {
         assert!(m.screen.count() <= BUILT_MAX);
         let placed: usize = m.screen.children[1..].iter().map(|n| n.children.len()).sum();
         assert_eq!(placed, 1);
+    }
+
+    /// A list 100 high of three rows of 100, scrolled: the thumb is a third of its bar, as far down as what shows.
+    #[test]
+    fn the_thumb_is_the_part_that_shows() {
+        let t = |row: u32| {
+            native(&format!(
+                "screen {{ panel {{ id = __menu__ direction = top_to_bottom width = 50 height = 100 }}
+                   panel {{ id = __scroll__ attach_left = 60 attach_top = 10 width = 4 height = 90
+                     panel {{ width = 4 height = 1 }} }} }}
+                 template_menuitem {{ panel {{ width = 50 height = {row} }} }}"
+            ))
+        };
+        let (dir, _) = setup("");
+        let thumb_of = |row: u32, scroll: i32| {
+            let root = t(row);
+            let mut m = build(&root, &root, &entries(3), None).unwrap();
+            m.screen.at_mut(&m.menu.clone()).unwrap().scroll = scroll;
+            m.select((scroll / 100) as usize);
+            let mut e = env(&root, &dir);
+            e.sheet = Sheet::of(&root, Dialect::Native);
+            m.layout(&e, 100, 100);
+            thumb(&mut m);
+            let l = &m.screen.children[1].children[0].laid;
+            l.visible.then_some((l.outer.x, l.outer.y, l.outer.w, l.outer.h))
+        };
+        assert_eq!([0, 100, 200].map(|s| thumb_of(100, s)), [10, 40, 70].map(|y| Some((60, y, 4, 30))));
+        assert_eq!(thumb_of(30, 0), None, "a list that fits");
     }
 
     #[test]

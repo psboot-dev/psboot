@@ -23,17 +23,28 @@ pub const ASK_ROWS_MAX: usize = 12;
 /// What a node of `ask` may `bind`: the question or message, and the text under it.
 pub const BINDS: [&str; 2] = ["ask.title", "ask.text"];
 
-/// What psboot asks: `title` (the question or the message) and `text` under it, a warning when `warn`; each
-/// answer as a hint is drawn (its place among the screen's hints, the pad's buttons, the keys, what it does), the
-/// default one by its place; the hints the same way; whether a pad is there; where the pointer is, in screen
+/// A hint, or an answer, as drawn.
+#[derive(Clone, Debug)]
+pub(crate) struct Line<'a> {
+    /// Its place among those asked for.
+    pub place: usize,
+    /// The pad's buttons, by their names.
+    pub button: String,
+    pub key: &'static str,
+    /// What it does.
+    pub what: &'a str,
+}
+
+/// What psboot asks: `title` (the question or the message) and `text` under it, a warning when `warn`; its answers,
+/// the default one by its place; the hints; whether a pad is there; where the pointer is, in screen
 /// pixels.
 pub(crate) struct Asked<'a> {
     pub title: &'a str,
     pub text: &'a str,
     pub warn: bool,
-    pub choices: Vec<(usize, String, &'static str, &'a str)>,
+    pub choices: Vec<Line<'a>>,
     pub default: Option<usize>,
-    pub hints: Vec<(usize, String, &'static str, &'a str)>,
+    pub hints: Vec<Line<'a>>,
     pub pad: bool,
     pub pointer: Option<(f32, f32)>,
 }
@@ -47,13 +58,10 @@ pub(crate) struct Shown {
 
 /// Each of `keys` as drawn with `pad`, by its place among them: the pad's buttons, the keys, what they do. One
 /// for a pad that is not there is left out.
-pub(crate) fn lines<'a>(
-    keys: &[crate::bind::Shown<'a>],
-    pad: Option<&crate::pad::Profile>,
-) -> Vec<(usize, String, &'static str, &'a str)> {
+pub(crate) fn lines<'a>(keys: &[crate::bind::Shown<'a>], pad: Option<&crate::pad::Profile>) -> Vec<Line<'a>> {
     let one = |(i, h): (usize, &crate::bind::Shown<'a>)| {
         let (button, key, what) = crate::bind::lines(std::slice::from_ref(h), pad).pop()?;
-        Some((i, button, key, what))
+        Some(Line { place: i, button, key, what })
     };
     keys.iter().enumerate().filter_map(one).collect()
 }
@@ -111,12 +119,12 @@ fn walk(n: &mut Node, sheet: Sheet, vars: Option<&Node>, a: &Asked, unknown: &mu
 pub(super) fn clones(
     target: &mut Node,
     template: &[Node],
-    lines: &[(usize, String, &'static str, &str)],
+    lines: &[Line],
     pick: Option<usize>,
     capitals: bool,
 ) -> Vec<(usize, usize)> {
     let mut at = vec![];
-    for (place, button, key, what) in lines {
+    for Line { place, button, key, what } in lines {
         let first = target.children.len();
         for c in template {
             let mut c = c.clone();
@@ -272,8 +280,8 @@ pub(crate) fn draw(
     let mut unknown = vec![];
     let choices: Vec<_> = a.choices.iter().take(CHOICES_MAX).cloned().collect();
     // The default answer last, where a reader ends.
-    let mut order: Vec<_> = choices.iter().filter(|c| Some(c.0) != a.default).cloned().collect();
-    order.extend(choices.iter().filter(|c| Some(c.0) == a.default).cloned());
+    let mut order: Vec<_> = choices.iter().filter(|c| Some(c.place) != a.default).cloned().collect();
+    order.extend(choices.iter().filter(|c| Some(c.place) == a.default).cloned());
     let mut choices_at = None;
     let mut placed: Vec<usize> = vec![];
     // Each answer is a clone of the first node of `template_choice`.
@@ -358,14 +366,15 @@ mod tests {
     use crate::render::widgets::tests::keep;
     use std::path::Path;
 
-    type Line = (usize, String, &'static str, &'static str);
-
     use crate::tree::prompt::tests::shipped;
 
     /// The answers of a question as a pad shows them, or the keys alone.
-    fn answers(said: &[(&'static str, &'static str, &'static str)], pad: bool) -> Vec<Line> {
-        let line = |(i, (b, k, w)): (usize, &(&'static str, &'static str, &'static str))| {
-            (i, if pad { b.to_string() } else { String::new() }, *k, *w)
+    fn answers(said: &[(&'static str, &'static str, &'static str)], pad: bool) -> Vec<Line<'static>> {
+        let line = |(i, (b, k, w)): (usize, &(&'static str, &'static str, &'static str))| Line {
+            place: i,
+            button: if pad { b.to_string() } else { String::new() },
+            key: k,
+            what: w,
         };
         said.iter().enumerate().map(line).collect()
     }
