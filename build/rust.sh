@@ -5,10 +5,11 @@
 # Usage: build/rust.sh x86_64|aarch64
 #        -> target/<arch>-unknown-linux-musl/release/{psboot,psboot-live,psbootctl,psboot-build},
 #           plugins/target/<arch>-unknown-linux-gnu/release/*.so
-#   FEATURES=<feature>,...  psboot's cargo features besides its default ones (install: a platform's that ships psboot-install)
-#   PSBOOT_FEATURES=        as FEATURES=, which it wins over
+#   PSBOOT_FEATURES=<feature>,...  psboot's cargo features besides its default ones (install: a platform's that ships psboot-install)
 set -eu
-FEATURES=${PSBOOT_FEATURES:-${FEATURES:-}}
+# shellcheck source-path=SCRIPTDIR source=names.sh
+. "$(dirname "$0")/names.sh"
+long FEATURES BUILD
 m=$1-unknown-linux-musl g=$1-unknown-linux-gnu
 if command -v rustup > /dev/null; then
     rustup component add rust-src
@@ -19,7 +20,7 @@ export RUSTC_BOOTSTRAP=1
 . "$(dirname "$0")/musl.sh"
 RUSTFLAGS="-C force-unwind-tables=no -C relocation-model=static $musl" \
     cargo build --locked --release -p psboot -p psboot-live -p psbootctl -p psboot-build --target "$m" \
-    ${FEATURES:+--features "$(echo "$FEATURES" | sed 's/[^,]*/psboot\/&/g')"} \
+    ${PSBOOT_FEATURES:+--features "$(echo "$PSBOOT_FEATURES" | sed 's/[^,]*/psboot\/&/g')"} \
     -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size
 RUSTFLAGS="-C force-unwind-tables=no" cargo build --locked --release --manifest-path plugins/Cargo.toml --target "$g" \
     -Z build-std=core,alloc -Z build-std-features=optimize_for_size

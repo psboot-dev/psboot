@@ -6,12 +6,15 @@
 #   PSBOOT_LICENSE_KERNEL=<line>  a platform's own kernel's line, in place of kernel.org's Linux
 #   PSBOOT_LICENSES=<file>        a platform's lines (its boot chain's), after psboot's own components
 set -eu
+# shellcheck source-path=SCRIPTDIR source=names.sh
+. "$(dirname "$0")/names.sh"
+long BUILD BUSYBOX
 out=$1 hostap=$2 shim=${3:-} dropbear_out=${4:-}
 ver() { awk -v n="$1" '$1 == n { print $2 }' build/versions; }
 release=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
 kernel=$(cat kernel/version) uboot=$(cat uefi/u-boot.rev) dropbear=$(ver dropbear) wpa=$(ver wpa_supplicant)
 rust=$(rustc -V | cut -d' ' -f2)
-bb=${PSBOOT_BUSYBOX:-${BUSYBOX:-$(command -v busybox || true)}}
+bb=${PSBOOT_BUSYBOX:-$(command -v busybox || true)}
 busybox=$([ -z "$bb" ] || "$bb" 2>&1 | sed -n '1s/^BusyBox \(.*\) multi-call binary.*/\1/p')
 distro="its version's source package of the build machine's distribution"
 # The version build/hostap.sh linked wpa_supplicant with.
@@ -22,10 +25,10 @@ crates() {
 }
 
 {
-    echo "psboot $release${BUILD:+ ($BUILD)}: what its files carry, the licence of each and where its source is."
+    echo "psboot $release${PSBOOT_BUILD_ID:+ ($PSBOOT_BUILD_ID)}: what its files carry, the licence of each and where its source is."
     echo
     row() { printf '%s%s: %s; %s\n' "$1" "${2:+ $2}" "$3" "$4"; }
-    row psboot "$release${BUILD:+ $BUILD}" Apache-2.0 "https://github.com/psboot-dev/psboot (the text below)"
+    row psboot "$release${PSBOOT_BUILD_ID:+ $PSBOOT_BUILD_ID}" Apache-2.0 "https://github.com/psboot-dev/psboot (the text below)"
     if [ -n "${PSBOOT_LICENSE_KERNEL:-}" ]; then
         echo "$PSBOOT_LICENSE_KERNEL"
     else

@@ -234,7 +234,7 @@ echo "PSBOOT-TEST update $(cat /var/lib/psboot/test-update 2>/dev/null)"
 systemctl start psboot-bless.service
 echo "PSBOOT-TEST bless $(/run/psboot-kernel/bin/psbootctl bless status) health $(systemctl is-active psboot-health.service)"
 echo "PSBOOT-TEST bootupd $(systemctl show -P ConditionResult bootloader-update.service)"
-# What the console asks for, here by hand: the unit is off (CMDLINE=).
+# What the console asks for, here by hand: the unit is off (PSBOOT_BUNDLE_CMDLINE=).
 printf '%s\n' 'no name' x x tester 'psboot 42' other tester 'psboot 42' 'psboot 42' | sh /run/psboot-kernel/first-user.sh
 echo "PSBOOT-TEST user $(id -Gn tester) $(ls -Zd /home/tester/) $(grep -c '^tester:\$' /etc/shadow)"
 sh /run/psboot-kernel/first-user.sh </dev/null && echo "PSBOOT-TEST user not asked again"
@@ -254,8 +254,9 @@ CHECKS
     echo firmware > "$b/esp/vendorfw/psboot-test.fw"
     (cd "$b/esp" && find vendorfw | cpio -o -H newc -R 0:0 --quiet) > "$W/psboot-test.cpio"
     echo systemd.firstboot=no > "$b/cmdline"
-    NATIVE=CONFIG_PSBOOT_TEST_NATIVE RUN="$b/run" UPDATER="$b/update" ESP=psboot-test.cpio CMDLINE="$b/cmdline" \
-        PSBOOTCTL="$PSBOOT_OUT/psbootctl-$ARCH" \
+    PSBOOT_BUNDLE_NATIVE=CONFIG_PSBOOT_TEST_NATIVE PSBOOT_BUNDLE_RUN="$b/run" PSBOOT_BUNDLE_UPDATER="$b/update" \
+        PSBOOT_BUNDLE_ESP=psboot-test.cpio PSBOOT_BUNDLE_CMDLINE="$b/cmdline" \
+        PSBOOT_BUNDLE_PSBOOTCTL="$PSBOOT_OUT/psbootctl-$ARCH" \
         b bundle "$BUNDLE_MODULES" "$b/out"
     cp --sparse=always "$BOOTC_DISK" "$W/bundle.img"
     # In a subshell, whose trap leaves no mount and no loop device when a step fails.

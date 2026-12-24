@@ -1,8 +1,8 @@
 //! `psboot-build bundle`: a kernel bundle (README, "Another kernel"), which psboot boots for an image whose kernel the
 //! machine does not run. bundle.img is an archive the kernel unpacks after the image's initramfs: the kernel's modules,
-//! the firmware, bundle/initrd's unit, and bundle/run with RUN over it, which the unit puts in /run. The image's
-//! initramfs must start systemd (dracut's do) or be initramfs-tools'.
-use super::{Result, bzimage, depmod, pack, run, scratch};
+//! the firmware, bundle/initrd's unit, and bundle/run with PSBOOT_BUNDLE_RUN over it, which the unit puts in /run. The
+//! image's initramfs must start systemd (dracut's do) or be initramfs-tools'.
+use super::{Result, bzimage, depmod, input, pack, run, scratch};
 use psboot_formats::cpio;
 use psboot_formats::kernel_bundle::{
     ARCHIVE, CMDLINE, DIR, EFI, ESP, FILE_MAX, FILES, FORMAT, KERNEL, NATIVE, OPTIONAL, RELEASE, SIGNER, SUMS, TO_RUN,
@@ -32,8 +32,7 @@ const LEVEL: u8 = 12;
 /// The archive's files by path: st_mode and bytes (a link's target).
 type Tree = BTreeMap<String, (u32, Vec<u8>)>;
 
-/// What a bundle takes besides its modules, from NATIVE=, KERNEL=, CMDLINE=, FIRMWARE=, RUN=, UPDATER=, PSBOOTCTL=,
-/// EFI=, ESP=, FILES=, IMAGE= and SIGNER=.
+/// What a bundle takes besides its modules, from PSBOOT_BUNDLE_NATIVE= and the others.
 #[derive(Default)]
 pub struct Inputs {
     /// The configuration symbols by which an image's own kernel is one the machine runs.
@@ -57,8 +56,12 @@ pub struct Inputs {
 
 impl Inputs {
     pub fn from_env() -> Inputs {
-        let path = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let words = |k: &str| std::env::var(k).unwrap_or_default().split_whitespace().map(String::from).collect();
+        let var = |k: &str| input(&format!("PSBOOT_BUNDLE_{k}"), k).filter(|v| !v.is_empty());
+        let path = |k: &str| var(k).map(PathBuf::from);
+        let words = |k: &str| {
+            let v = var(k).unwrap_or_default();
+            v.to_string_lossy().split_whitespace().map(String::from).collect()
+        };
         Inputs {
             native: words("NATIVE"),
             kernel: path("KERNEL"),
@@ -184,16 +187,16 @@ fn add_psbootctl(from: &Path, has_efi: bool, tree: &mut Tree) -> Result {
 }
 
 /// The bundle of `modules`, the kernel's `<version>/`, in `out`: vmlinuz, bundle.img, cmdline, release, native, units,
-/// esp with ESP=, and psboot.efi and uboot-shim with EFI=.
+/// esp with `esp`, and psboot.efi and uboot-shim with `efi`.
 pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
     if i.native.is_empty() {
-        return Err("NATIVE: no symbols of the machine's own kernels".into());
+        return Err("PSBOOT_BUNDLE_NATIVE: no symbols of the machine's own kernels".into());
     }
     let mut names: Vec<&str> = FILES.into_iter().chain(OPTIONAL).collect();
     for f in &i.files {
         let name = f.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         if !kept(name) || names.contains(&name) {
-            return Err(format!("FILES: {}: a name of the bundle's own", f.display()));
+            return Err(format!("PSBOOT_BUNDLE_FILES: {}: a name of the bundle's own", f.display()));
         }
         names.push(name);
     }
@@ -352,8 +355,8 @@ mod tests {
     use std::process::Command;
 
     /// The archive has the modules but the kernel and what is not a module, the firmware with its links out of it
-    /// followed, psboot's files with RUN's over them and the updater; the other files say what NATIVE=, CMDLINE= and
-    /// ESP= say.
+    /// followed, psboot's files with RUN's over them and the updater; the other files say what `native`, `cmdline` and
+    /// `esp` say.
     #[test]
     fn a_bundle() {
         let Ok(dir) = scratch() else { return };
@@ -394,7 +397,7 @@ mod tests {
             files: vec![dir.join("packages.toml")],
             ..Default::default()
         };
-        assert!(make(&m, &out, &i).unwrap_err().starts_with("NATIVE"));
+        assert!(make(&m, &out, &i).unwrap_err().starts_with("PSBOOT_BUNDLE_NATIVE"));
         i.signer = Some("https://github.com/a/b/w@main".into());
         i.native = vec!["CONFIG_X86_PS5".into(), "CONFIG_Y".into()];
         if Command::new("zstd").arg("-V").output().is_err() {
@@ -420,7 +423,7 @@ mod tests {
         let listed: Vec<&str> = sums.lines().skip(1).filter_map(|l| l.split_once("  ").map(|(_, f)| f)).collect();
         assert_eq!(listed, FILES.into_iter().chain(OPTIONAL).chain(["packages.toml"]).collect::<Vec<_>>());
         i.files.push(dir.join("cmdline"));
-        assert!(make(&m, &out, &i).unwrap_err().starts_with("FILES: "));
+        assert!(make(&m, &out, &i).unwrap_err().starts_with("PSBOOT_BUNDLE_FILES: "));
         i.files.pop();
         let checked = Command::new("sha256sum").args(["-c", "--quiet", SUMS]).current_dir(&out).status();
         assert!(checked.is_ok_and(|s| s.success()));

@@ -2,11 +2,13 @@
 //! the helpers around them; `usage()` lists the commands.
 use psboot_formats::cpio::{self, Entry};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::Mutex;
 
 mod bios;
 mod bundle;
@@ -69,7 +71,7 @@ impl Set {
     }
 }
 
-/// Every set: the ones that come with psboot-build, and `SETS=<directory>`'s in place of or beside them.
+/// Every set: the ones that come with psboot-build, and `PSBOOT_SETS_DIR=<directory>`'s in place of or beside them.
 fn sets() -> Result<Vec<Set>> {
     let mut all: BTreeMap<String, (u32, Vec<u8>)> =
         SETS.iter().map(|(p, m, b)| (p.to_string(), (*m, b.to_vec()))).collect();
@@ -119,6 +121,10 @@ fn main() -> ExitCode {
         ["uboot-shim", setup, shim, end, out] => uboot_shim(setup, shim, end, out),
         ["uki", stub, out, ref sections @ ..] => uki_of(stub, out, sections),
         ["sign", key, ref files @ ..] if !files.is_empty() => files.iter().try_for_each(|f| sign(key, Path::new(f))),
+        ["cmdline"] => {
+            println!("{CMDLINE}");
+            Ok(())
+        }
         [psboot, tree, out] => build(psboot, tree, out, CMDLINE),
         [psboot, tree, out, cmdline] => build(psboot, tree, out, cmdline),
         _ => {
@@ -142,9 +148,10 @@ const CMDLINE: &str = "quiet loglevel=3";
 fn usage() -> String {
     let mut u = String::from(
         "usage: psboot-build <psboot> <tree> <out> [<kernel arguments>]
-         <out>/<NAME>.initrd, .efi (the UKI, its command line the arguments, default quiet loglevel=3),
-         psboot-<arch>.linux and a psboot-<arch>-<set>.psb for each set not in WITH, from <tree>'s
+         <out>/<name>.initrd, .efi (the UKI, its command line the arguments, default `psboot-build cmdline`'s),
+         psboot-<arch>.linux and a psboot-<arch>-<set>.psb for each set not in PSBOOT_WITH, from <tree>'s
          (usr/)lib/modules/<kver>; a set's files/init replaces psboot's /init
+       psboot-build cmdline                           writes the kernel arguments a UKI gets by default
        psboot-build sign <key.pem> <plugin.psb>...    signs plugins with a key in db or the MOK list
        psboot-build kernel <vmlinuz> <out>            arm64's plain Image, for U-Boot's booti and QEMU's -kernel
        psboot-build bios <disk> <uboot-shim> [<kernel arguments>]
@@ -155,40 +162,40 @@ fn usage() -> String {
                                                       a UKI of the stub and the sections, in that order, as
                                                       ukify's --section
        psboot-build bundle <modules> <out>            a kernel bundle (README, \"Another kernel\") of <modules>'
-                                                      <version>/ in <out>, with NATIVE= and the others below
-ARCH=x86_64|aarch64     default: this machine's
-KVER=<kver>             the kernel, when the tree has several
-NAME=<name>             the initrd's and UKI's, default psboot-<arch>
-WITH=<set>,...          sets in the initramfs, not plugins
-BUSYBOX=<busybox>       static; default: the one on PATH
-FIRMWARE=1              the sets' firmware from the tree's (usr/)lib/firmware
-INITRD_ONLY=1           no kernel or UKI; a tree without (usr/)lib/modules gives an initramfs without modules
-PLUGINS=<set>,...       the only plugins to make, default every set not in WITH
-SETS=<dir>              more sets, or ones in place of the built-in ones
-STUB=<psboot-stub.efi>  the UKI's stub in place of systemd-stub
-PSBOOTCTL=<psbootctl>   in the UKI (made on STUB without ukify, a shell then runs it)
-BUILD=<build>           the UKI's version, <release>+<build>, by which psbootctl update orders them
-PSBOOT_MACHINE=<word>   the kind of machine the UKI is for (ps5): psbootctl update puts no other over it
-SIGN_KEY=<key.pem>      with SIGN_CERT=<cert.pem>: the UKI signed (by ukify) and the plugins
-UKIFY_ARGS=<args>       more ukify arguments (the UKI is then made by ukify)
-PSBOOT_<NAME>=          as <NAME>= (each above but SETS and PSBOOTCTL), which it wins over; BUILD's is
-                        PSBOOT_BUILD_ID
-bundle's, under these names only:
-NATIVE=<symbols>        the configuration symbols by which an image's own kernel is one the machine runs
-                        (CONFIG_X86_PS5); an image whose kernel sets none of them boots the bundle
-KERNEL=<file>           the kernel, default <modules>/<version>/vmlinuz; an x86 one must be <version>'s
-CMDLINE=<file>          kernel arguments the entry gets where it names no such key, # for comments
-FIRMWARE=<dir>          firmware as /usr/lib/firmware lays it out, looked up before the image's
-RUN=<dir>               more files for /run: units in systemd/system, udev/rules.d, modprobe.d...
-UPDATER=<program>       `<program> kernel` keeps the bundle current, daily (psboot-install, or a platform's)
-PSBOOTCTL=<psbootctl>   for the OS, with its units: boot counting on an image without psbootctl
-EFI=<psboot.efi>        psboot itself, with uboot-shim beside it when there: PSBOOTCTL='s puts it on the ESP when
-                        newer, for an image without psboot
-ESP=<paths>             files of the ESP psboot was started from, unpacked after the archive
-                        (vendorfw/firmware.cpio)
-IMAGE=<reference>       the artifact it is pushed as: SHA256SUMS, for its signature (docs/contracts.md)
-FILES=<files>           a platform's own beside the others, signed with them: psboot-install puts them in /var too
-SIGNER=<workflow>       the GitHub workflow that signs it there, which an update from this bundle on asks for
+                                                      <version>/ in <out>, with PSBOOT_BUNDLE_NATIVE= and the
+                                                      others below
+PSBOOT_ARCH=x86_64|aarch64    default: this machine's
+PSBOOT_KVER=<kver>            the kernel, when the tree has several
+PSBOOT_NAME=<name>            the initrd's and UKI's, default psboot-<arch>
+PSBOOT_WITH=<set>,...         sets in the initramfs, not plugins
+PSBOOT_BUSYBOX=<busybox>      static; default: the one on PATH
+PSBOOT_FIRMWARE=1             the sets' firmware from the tree's (usr/)lib/firmware
+PSBOOT_INITRD_ONLY=1          no kernel or UKI; a tree without (usr/)lib/modules gives an initramfs without modules
+PSBOOT_PLUGINS=<set>,...      the only plugins to make, default every set not in PSBOOT_WITH
+PSBOOT_SETS_DIR=<dir>         more sets, or ones in place of the built-in ones
+PSBOOT_STUB=<psboot-stub.efi> the UKI's stub in place of systemd-stub
+PSBOOTCTL=<psbootctl>         in the UKI (made on PSBOOT_STUB without ukify, a shell then runs it)
+PSBOOT_BUILD_ID=<build>       the UKI's version, <release>+<build>, by which psbootctl update orders them
+PSBOOT_MACHINE=<word>         the kind of machine the UKI is for (ps5): psbootctl update puts no other over it
+PSBOOT_SIGN_KEY=<key.pem>     with PSBOOT_SIGN_CERT=<cert.pem>: the UKI signed (by ukify) and the plugins
+PSBOOT_UKIFY_ARGS=<args>      more ukify arguments (the UKI is then made by ukify)
+bundle's:
+PSBOOT_BUNDLE_NATIVE=<symbols>   the configuration symbols by which an image's own kernel is one the machine runs
+                                 (CONFIG_X86_PS5); an image whose kernel sets none of them boots the bundle
+PSBOOT_BUNDLE_KERNEL=<file>      the kernel, default <modules>/<version>/vmlinuz; an x86 one must be <version>'s
+PSBOOT_BUNDLE_CMDLINE=<file>     kernel arguments the entry gets where it names no such key, # for comments
+PSBOOT_BUNDLE_FIRMWARE=<dir>     firmware as /usr/lib/firmware lays it out, looked up before the image's
+PSBOOT_BUNDLE_RUN=<dir>          more files for /run: units in systemd/system, udev/rules.d, modprobe.d...
+PSBOOT_BUNDLE_UPDATER=<program>  `<program> kernel` keeps the bundle current, daily (psboot-install, or a platform's)
+PSBOOT_BUNDLE_PSBOOTCTL=<psbootctl>  for the OS, with its units: boot counting on an image without psbootctl
+PSBOOT_BUNDLE_EFI=<psboot.efi>   psboot itself, with uboot-shim beside it when there: PSBOOT_BUNDLE_PSBOOTCTL='s puts
+                                 it on the ESP when newer, for an image without psboot
+PSBOOT_BUNDLE_ESP=<paths>        files of the ESP psboot was started from, unpacked after the archive
+                                 (vendorfw/firmware.cpio)
+PSBOOT_BUNDLE_IMAGE=<reference>  the artifact it is pushed as: SHA256SUMS, for its signature (docs/contracts.md)
+PSBOOT_BUNDLE_FILES=<files>      a platform's own beside the others, signed with them: psboot-install puts them in /var
+PSBOOT_BUNDLE_SIGNER=<workflow>  the GitHub workflow that signs it there, which an update from this bundle on asks for
+The same names without PSBOOT_ or PSBOOT_BUNDLE_ (BUILD= for the build id, SETS= for the sets) work until 0.3.
 A set's programs (each given, or the set makes no plugin):",
     );
     for s in sets().unwrap_or_default().iter().filter(|s| !s.bins.is_empty()) {
@@ -251,9 +258,9 @@ fn plain(vmlinuz: &Path, to: &Path) -> Result {
         .and_then(|k| copy(&k, to))
 }
 
-/// The inputs that are read as PSBOOT_<name> too, which wins; BUILD as PSBOOT_BUILD_ID, since PSBOOT_BUILD names
-/// psboot-build itself in the scripts. Not SETS: for cargo, PSBOOT_SETS is the built-in sets' directory.
-const LONG: [&str; 13] = [
+/// The inputs named PSBOOT_<name>; BUILD is PSBOOT_BUILD_ID, since PSBOOT_BUILD names psboot-build itself in the
+/// scripts, and SETS PSBOOT_SETS_DIR: for cargo, PSBOOT_SETS is the built-in sets' directory.
+const LONG: [&str; 14] = [
     "ARCH",
     "KVER",
     "NAME",
@@ -262,6 +269,7 @@ const LONG: [&str; 13] = [
     "FIRMWARE",
     "INITRD_ONLY",
     "PLUGINS",
+    "SETS",
     "STUB",
     "BUILD",
     "SIGN_KEY",
@@ -269,13 +277,30 @@ const LONG: [&str; 13] = [
     "UKIFY_ARGS",
 ];
 
+fn long(k: &str) -> String {
+    match k {
+        "BUILD" => "PSBOOT_BUILD_ID".into(),
+        "SETS" => "PSBOOT_SETS_DIR".into(),
+        k if LONG.contains(&k) => format!("PSBOOT_{k}"),
+        k => k.into(),
+    }
+}
+
 fn env(k: &str) -> String {
-    let long = match k {
-        "BUILD" => Some("PSBOOT_BUILD_ID".into()),
-        k if LONG.contains(&k) => Some(format!("PSBOOT_{k}")),
-        _ => None,
-    };
-    long.and_then(|l| std::env::var(l).ok()).or_else(|| std::env::var(k).ok()).unwrap_or_default()
+    input(&long(k), k).and_then(|v| v.into_string().ok()).unwrap_or_default()
+}
+
+/// The variable `long`, else 0.1's name for it, `short`, which works until 0.3 and is said once.
+fn input(long: &str, short: &str) -> Option<OsString> {
+    static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    if let Some(v) = std::env::var_os(long) {
+        return Some(v);
+    }
+    let v = std::env::var_os(short).filter(|v| !v.is_empty())?;
+    if SAID.lock().unwrap().insert(long.into()) {
+        eprintln!("psboot-build: {short}= works until 0.3: use {long}=");
+    }
+    Some(v)
 }
 
 fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
@@ -377,7 +402,7 @@ fn left_out(
             return Err(format!("{}: no {names}, though its other programs are given", s.name));
         }
         if with.contains(&s.name) {
-            return Err(format!("{}: in WITH, but no {names}", s.name));
+            return Err(format!("{}: in PSBOOT_WITH, but no {names}", s.name));
         }
         eprintln!("{}: no {names}, no plugin", s.name);
         out.insert(s.name.clone());
@@ -396,7 +421,7 @@ fn left_out(
     Ok(out)
 }
 
-/// The one kernel under `mods_root`; with several, KVER= has to name one.
+/// The one kernel under `mods_root`; with several, PSBOOT_KVER= has to name one.
 fn only_kernel(mods_root: &Path) -> Result<String> {
     let at = |e: io::Error| format!("{}: {e}", mods_root.display());
     let mut kvers = vec![];
@@ -410,7 +435,7 @@ fn only_kernel(mods_root: &Path) -> Result<String> {
     match &kvers[..] {
         [k] => Ok(k.clone()),
         [] => Err(format!("{}: no kernel", mods_root.display())),
-        _ => Err(format!("{}: kernels {}; KVER= names one", mods_root.display(), kvers.join(", "))),
+        _ => Err(format!("{}: kernels {}; PSBOOT_KVER= names one", mods_root.display(), kvers.join(", "))),
     }
 }
 
@@ -644,11 +669,11 @@ fn machine(word: &str) -> Result<Option<&str>> {
     }
 }
 
-/// SIGN_KEY= and SIGN_CERT=, which sign the UKI and the plugins: both or neither.
+/// PSBOOT_SIGN_KEY= and PSBOOT_SIGN_CERT=, which sign the UKI and the plugins: both or neither.
 fn signing(key: &str, cert: &str) -> Result<Option<(String, String)>> {
     match (key, cert) {
         ("", "") => Ok(None),
-        ("", _) | (_, "") => Err("SIGN_KEY= and SIGN_CERT= go together".into()),
+        ("", _) | (_, "") => Err("PSBOOT_SIGN_KEY= and PSBOOT_SIGN_CERT= go together".into()),
         (k, c) => Ok(Some((k.into(), c.into()))),
     }
 }
@@ -1029,7 +1054,7 @@ mod tests {
         let e = left_out(&all, &[], &[], &g).err().unwrap();
         assert_eq!(e, "bootc: no PSBOOT_LIVE, though its other programs are given");
         let e = left_out(&all, &names(&["live"]), &[], &given(&[])).err().unwrap();
-        assert_eq!(e, "live: in WITH, but no PSBOOT_LIVE");
+        assert_eq!(e, "live: in PSBOOT_WITH, but no PSBOOT_LIVE");
     }
 
     #[test]
@@ -1086,6 +1111,31 @@ mod tests {
         let v = version("20261209000000gabc1234").unwrap();
         assert_eq!(v, format!("{}+20261209000000gabc1234", env!("CARGO_PKG_VERSION")));
         assert!(psboot_core::version::newer(&v, env!("CARGO_PKG_VERSION")));
+    }
+
+    /// Here and in the scripts: 0.1's name is said and taken where the long one is not set.
+    #[test]
+    fn short_names_until_0_3() {
+        let names = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../build/names.sh");
+        for k in LONG {
+            let long = long(k);
+            let run = |vars: &[(&str, &str)]| {
+                let line = format!(". \"$0\"; long {k}; echo \"${{{long}-none}}\" \"${{{k}-none}}\"");
+                let mut c = Command::new("sh");
+                c.args(["-c", &line, names]).env_remove(&long).env_remove(k).envs(vars.iter().copied());
+                let o = c.output().unwrap();
+                (String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+            };
+            let said = format!("{k}= works until 0.3: use {long}=\n");
+            assert_eq!(run(&[(k, "a b")]), ("a b none\n".into(), said));
+            assert_eq!(run(&[(k, "a"), (&long, "")]), (" none\n".into(), "".into()));
+            assert_eq!(run(&[]), ("none none\n".into(), "".into()));
+        }
+        // SAFETY: no other thread of the tests reads the environment but through std.
+        unsafe { std::env::set_var("SHORT_FOR_TEST", "x") };
+        assert_eq!(input("PSBOOT_LONG_FOR_TEST", "SHORT_FOR_TEST").as_deref(), Some("x".as_ref()));
+        unsafe { std::env::set_var("PSBOOT_LONG_FOR_TEST", "") };
+        assert_eq!(input("PSBOOT_LONG_FOR_TEST", "SHORT_FOR_TEST").as_deref(), Some("".as_ref()));
     }
 
     #[test]

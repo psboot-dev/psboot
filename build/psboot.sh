@@ -1,25 +1,24 @@
 #!/bin/sh
 # psboot for PCs and boards on a kernel build/kernel.sh made, built in this checkout on an <arch> machine: the
-# release's files in <out>. psboot-<arch>.efi, .initrd and .linux with WITH's sets in the initramfs; the minimal
+# release's files in <out>. psboot-<arch>.efi, .initrd and .linux with PSBOOT_WITH's sets in the initramfs; the minimal
 # psboot-<arch>-minimal.efi and .initrd; the plugins, psboot-<arch>-<set>.psb; psboot-<arch>.zip (build/esp.sh);
 # psboot-<arch>.config, the kernel's; psbootctl-<arch>; LICENSES (build/licenses.sh). psboot-build (static, musl)
 # and psboot-stub.efi stay where cargo put them.
 # Usage: build/psboot.sh x86_64|aarch64 <kernel-out> <out>
-#   WITH=<set>,...     the sets in psboot-<arch>.efi's initramfs, default bt,keymap,net,pad,wifi
-#   HOSTAP=<dir>       build/hostap.sh's wpa_supplicant and hostapd, built there unless both are; default: a scratch one
-#   DROPBEAR_DIR=<dir> build/dropbear.sh's dropbear, built there unless it is; default: a scratch one
-#   UBOOT_SHIM=<file>  uefi/build.sh's (KEPT= as it takes it), made there: on the ESP, and on x86_64 the uefi plugin's
-#   BUILD=<build>      the UKIs' version, as psboot-build takes it, and psboot's own (its menu's v); default: the
-#                      checkout's commit by its time, 202612140505g78a93b3, and none at the release's tag
-#                      (v<version>) or outside git
-#   PSBOOT_WITH=, PSBOOT_HOSTAP=, PSBOOT_BUILD_ID=  as WITH=, HOSTAP=, BUILD=, which they win over
+#   PSBOOT_WITH=<set>,...    the sets in psboot-<arch>.efi's initramfs, default bt,keymap,net,pad,wifi
+#   PSBOOT_HOSTAP=<dir>      build/hostap.sh's wpa_supplicant and hostapd, built there unless both are; default: a scratch one
+#   DROPBEAR_DIR=<dir>       build/dropbear.sh's dropbear, built there unless it is; default: a scratch one
+#   UBOOT_SHIM=<file>        uefi/build.sh's (KEPT= as it takes it), made there: on the ESP, and on x86_64 the uefi plugin's
+#   PSBOOT_BUILD_ID=<build>  the UKIs' version, as psboot-build takes it, and psboot's own (its menu's v); default: the
+#                            checkout's commit by its time, 202612140505g78a93b3, and none at the release's tag
+#                            (v<version>) or outside git
+#   PSBOOT_FEATURES=<feature>,...  as build/rust.sh takes them
 #   PSBOOT_LICENSE_KERNEL=, PSBOOT_LICENSES=  a platform's own kernel and boot chain in LICENSES (build/licenses.sh)
-# psboot-build's other inputs pass through.
+# psboot-build's other inputs pass through; each short name without PSBOOT_ (build/names.sh) works until 0.3.
 set -eu
-WITH=${PSBOOT_WITH-${WITH-bt,keymap,net,pad,wifi}}
-HOSTAP=${PSBOOT_HOSTAP:-${HOSTAP:-}} BUILD=${PSBOOT_BUILD_ID:-${BUILD:-}}
-# psboot-build takes this script's ARCH, WITH, NAME, STUB and BUILD, not the ones under PSBOOT_ names it reads first.
-unset PSBOOT_ARCH PSBOOT_WITH PSBOOT_NAME PSBOOT_STUB PSBOOT_BUILD_ID
+# shellcheck source-path=SCRIPTDIR source=names.sh
+. "$(dirname "$0")/names.sh"
+long WITH HOSTAP BUILD FEATURES KVER BUSYBOX FIRMWARE INITRD_ONLY PLUGINS SETS SIGN_KEY SIGN_CERT UKIFY_ARGS
 arch=$1
 case "$arch" in
 x86_64 | aarch64) ;;
@@ -30,7 +29,7 @@ mkdir -p "$3"
 out=$(realpath "$3")
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
-hostap=$(realpath -m "${HOSTAP:-$t/hostap}") dropbear=$(realpath -m "${DROPBEAR_DIR:-$t/dropbear}")
+hostap=$(realpath -m "${PSBOOT_HOSTAP:-$t/hostap}") dropbear=$(realpath -m "${DROPBEAR_DIR:-$t/dropbear}")
 shim=${UBOOT_SHIM:+$(realpath -m "$UBOOT_SHIM")}
 [ -z "${KEPT:-}" ] || KEPT=$(realpath -m "$KEPT")
 cd "$(dirname "$0")/.."
@@ -39,10 +38,11 @@ r=${d:-target}/$arch-unknown-linux-musl/release g=${d:-plugins/target}/$arch-unk
 
 # The release's own tag (v<the workspace's version>) on HEAD makes it the release, with no build id.
 release=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-if [ -z "${BUILD:-}" ] && ! git tag -l --points-at HEAD "v$release" 2>/dev/null | grep -q .; then
-    BUILD=$(TZ=UTC git log -1 --abbrev=7 --date=format-local:%Y%m%d%H%M --format=%cdg%h 2>/dev/null) || BUILD=''
+if [ -z "${PSBOOT_BUILD_ID:-}" ] && ! git tag -l --points-at HEAD "v$release" 2>/dev/null | grep -q .; then
+    PSBOOT_BUILD_ID=$(TZ=UTC git log -1 --abbrev=7 --date=format-local:%Y%m%d%H%M --format=%cdg%h 2>/dev/null) ||
+        PSBOOT_BUILD_ID=''
 fi
-export BUILD
+export PSBOOT_BUILD_ID
 sh build/rust.sh "$arch"
 if [ ! -e "$hostap/wpa_supplicant" ] || [ ! -e "$hostap/hostapd" ]; then
     bash build/hostap.sh "$hostap"
@@ -70,20 +70,20 @@ if [ -n "$shim" ]; then
     [ "$arch" != x86_64 ] || export UBOOT_SHIM="$shim"
 fi
 
-export ARCH="$arch" WITH
+export PSBOOT_ARCH="$arch" PSBOOT_WITH="${PSBOOT_WITH-bt,keymap,net,pad,wifi}"
 export PSBOOT_FILES="$g/libpsboot_files.so" PSBOOT_BOOTC="$g/libpsboot_bootc.so" PSBOOT_HTTPS="$g/libpsboot_https.so" \
     PSBOOT_WINDOWS="$g/libpsboot_windows.so" PSBOOT_LIVE="$r/psboot-live" PSBOOTCTL="$r/psbootctl" \
     PSBOOT_WINPE="${d:-winpe/target}/$arch-pc-windows-msvc/release/psboot-winpe.exe" \
-    STUB="${d:-stub/target}/$arch-unknown-uefi/release/psboot-stub.efi" WPA_SUPPLICANT="$hostap/wpa_supplicant" \
+    PSBOOT_STUB="${d:-stub/target}/$arch-unknown-uefi/release/psboot-stub.efi" WPA_SUPPLICANT="$hostap/wpa_supplicant" \
     DROPBEAR="$dropbear/dropbear"
 if [ "$arch" = aarch64 ]; then
     export PSBOOT_APPLE="$g/libpsboot_apple.so"
 else
     unset PSBOOT_APPLE
 fi
-# Minimal (the base, and every feature as a plugin), then the default with WITH's in it.
-WITH='' NAME="psboot-$arch-minimal" "$r/psboot-build" "$r/psboot" "$kernel" "$out"
-NAME='' "$r/psboot-build" "$r/psboot" "$kernel" "$out"
+# Minimal (the base, and every feature as a plugin), then the default with PSBOOT_WITH's in it.
+PSBOOT_WITH='' PSBOOT_NAME="psboot-$arch-minimal" "$r/psboot-build" "$r/psboot" "$kernel" "$out"
+PSBOOT_NAME='' "$r/psboot-build" "$r/psboot" "$kernel" "$out"
 # What the files carry and their licences, before the zip, which has it too.
 sh build/licenses.sh "$out" "$hostap" "$shim" "$dropbear"
 # The default with the plugins that are not in it, and the shim, as they go on an ESP.

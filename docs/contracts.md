@@ -116,14 +116,14 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 | File | Written by | Read by | Holds |
 |---|---|---|---|
 | `vmlinuz` | `psboot-build bundle` | psboot | The kernel. |
-| `bundle.img` | `psboot-build bundle` | psboot | A zstd cpio archive the kernel unpacks after the entry's initramfs: the kernel's modules, firmware, `RUN=`'s files and the unit that copies them to `/run`. |
-| `cmdline` | `psboot-build bundle` (`CMDLINE=` after its own `firmware_class.path=`) | psboot | Kernel arguments the entry gets where it names no such key. `#` starts a comment. |
+| `bundle.img` | `psboot-build bundle` | psboot | A zstd cpio archive the kernel unpacks after the entry's initramfs: the kernel's modules, firmware, `PSBOOT_BUNDLE_RUN=`'s files and the unit that copies them to `/run`. |
+| `cmdline` | `psboot-build bundle` (`PSBOOT_BUNDLE_CMDLINE=` after its own `firmware_class.path=`) | psboot | Kernel arguments the entry gets where it names no such key. `#` starts a comment. |
 | `release` | `psboot-build bundle` | psboot, psboot-install | The kernel's release. |
-| `native` | `psboot-build bundle` (`NATIVE=`) | psboot, psboot-install | Configuration symbols of a kernel the machine runs (`CONFIG_X86_PS5`), one a line. |
-| `esp` | `psboot-build bundle` (`ESP=`), optional | psboot | Files of the ESP psboot was started from to unpack after the archive, one path a line. |
+| `native` | `psboot-build bundle` (`PSBOOT_BUNDLE_NATIVE=`) | psboot, psboot-install | Configuration symbols of a kernel the machine runs (`CONFIG_X86_PS5`), one a line. |
+| `esp` | `psboot-build bundle` (`PSBOOT_BUNDLE_ESP=`), optional | psboot | Files of the ESP psboot was started from to unpack after the archive, one path a line. |
 | `units` | `psboot-build bundle` | psboot-bootc-layout | The systemd units the archive brings the OS, one a line; a bundle without the file brings none that are counted on. |
-| `psboot.efi`, `uboot-shim` | `psboot-build bundle` (`EFI=`), optional | psboot-install, `psboot-update.service` | psboot for the ESP: an install takes it before the image's own, the unit puts it there when newer. |
-| `hook` | the platform (`FILES=`), optional | psboot-install | The platform's own program for what its machine wants of a system beside the kernel, below. psboot-install makes it executable. |
+| `psboot.efi`, `uboot-shim` | `psboot-build bundle` (`PSBOOT_BUNDLE_EFI=`), optional | psboot-install, `psboot-update.service` | psboot for the ESP: an install takes it before the image's own, the unit puts it there when newer. |
+| `hook` | the platform (`PSBOOT_BUNDLE_FILES=`), optional | psboot-install | The platform's own program for what its machine wants of a system beside the kernel, below. psboot-install makes it executable. |
 | `format` | `psboot-build bundle`, optional | psboot, psboot-install | The number of this contract; none is 1. |
 | `digests` | psboot-install | psboot, psboot-install | The digests of the artifact's layers the files came from. |
 | `image` | psboot-install | psboot-install | The artifact's reference. |
@@ -157,15 +157,15 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   `bundle.img`, `cmdline`, `release` and `native` must be there, and no file may be over 256 MiB: psboot-install
   takes none, and `psboot-build bundle` fails. psboot-install puts every other file it has beside them too, also one it
   does not know, but names with a `/` or a dot in front and those it writes itself. The updater of the bundle that runs
-  fetches the next one: a reader treats a new file as one that may be missing. `FILES=` of `psboot-build
-  bundle` adds a platform's own. psboot-ps5 pushes `ghcr.io/<owner>/psboot-ps5-platform:latest`,
+  fetches the next one: a reader treats a new file as one that may be missing. `PSBOOT_BUNDLE_FILES=` of
+  `psboot-build bundle` adds a platform's own. psboot-ps5 pushes `ghcr.io/<owner>/psboot-ps5-platform:latest`,
   psboot-asahi `ghcr.io/<owner>/psboot-asahi-platform:latest`.
-- Signed, it has two more files: `SHA256SUMS` (`psboot-build bundle` with `IMAGE=`), `# psboot kernel bundle <reference>`
-  and then sha256sum's line for each file, and `SHA256SUMS.sigstore.json`, a Sigstore bundle of it by a GitHub
+- Signed, it has two more files: `SHA256SUMS` (`psboot-build bundle` with `PSBOOT_BUNDLE_IMAGE=`), `# psboot kernel bundle
+  <reference>` and then sha256sum's line for each file, and `SHA256SUMS.sigstore.json`, a Sigstore bundle of it by a GitHub
   workflow: `cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS`.
 - Who signs it: `signer=` beside `kernel=` in psboot-install's config, `Platform::kernel_signer` in a platform's
-  installer; in the OS, `/run/psboot-kernel/signer` from the running bundle (`SIGNER=`: the reference, a space, the
-  workflow). The workflow is as its certificate names it:
+  installer; in the OS, `/run/psboot-kernel/signer` from the running bundle (`PSBOOT_BUNDLE_SIGNER=`: the reference,
+  a space, the workflow). The workflow is as its certificate names it:
   `https://github.com/<owner>/<repo>/.github/workflows/<file>@refs/heads/main`. psboot-install refuses a bundle of
   exactly that reference that the workflow did not sign, or signed before the one there of that reference, or that has a
   file the list does not have or lacks one it has. An install checks this before it writes the disk. It reads another
@@ -193,12 +193,13 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   bundle, the bundle's unit where it can, and that binds its modules to it. Without it, as in an image, the unit binds
   the modules over all of `/usr/lib/modules`.
 - In the OS: `psboot-kernel-update.timer` runs `/run/psboot-kernel/update kernel` a few minutes after each boot and
-  daily, not where `/var/lib` is in memory (a live image). `update` is `UPDATER=`: psboot-install or ps5-install. Its
-  service lets it write below `/var/lib/psboot`, in `/usr/lib/modules` and in a `/tmp` of its own, nowhere else.
+  daily, not where `/var/lib` is in memory (a live image). `update` is `PSBOOT_BUNDLE_UPDATER=`: psboot-install or
+  ps5-install. Its service lets it write below `/var/lib/psboot`, in `/usr/lib/modules` and in a `/tmp` of its own,
+  nowhere else.
 - Modules of a system extension for the bundle's kernel, in `/usr/lib/modules/<release>/extra` and `updates`, are copied
   to `updates/below` of the bundle's whenever `systemd-sysext.service` starts or reloads, by a drop-in of that.
-- Programs in the archive's `usr/lib/psboot-kernel/run/psboot-kernel/bin/` (`RUN=`'s, and psbootctl with `PSBOOTCTL=`)
-  are in `/run/psboot-kernel/bin/` in the OS, with SELinux's label of `/usr/bin/true`.
+- Programs in the archive's `usr/lib/psboot-kernel/run/psboot-kernel/bin/` (`PSBOOT_BUNDLE_RUN=`'s, and psbootctl with
+  `PSBOOT_BUNDLE_PSBOOTCTL=`) are in `/run/psboot-kernel/bin/` in the OS, with SELinux's label of `/usr/bin/true`.
 - Boot counting: a deployment without its own `psboot-bless.service` is counted when it boots the bundle and `units`
   names one, in `kernel.previous` too where that is.
 - `psbootctl setup [ROOT]` runs `update kernel [ROOT]` in a system on a bundle, else `kernel [ROOT]` of
@@ -278,10 +279,10 @@ What psboot's initramfs and each plugin hold: `crates/tools/psboot-build/sets/<n
   it), `module <name>`, `always <module>` (loaded whatever the devices), `bin <VARIABLE> <path>` (a program, mode
   0755) and `conf <VARIABLE> <path>` (a file, 0644). `#` starts a comment.
 - `<name>/files/`: copied as they are, with their modes. `files/init` in the initramfs replaces psboot's `/init`.
-- `base` and `base-<arch>` are always in the initramfs; `WITH=` names the other sets in it. Each other set is a
-  plugin, `psboot-<arch>-<set>.psb` (`PLUGINS=` names the only ones to make). A set whose programs are not all given
+- `base` and `base-<arch>` are always in the initramfs; `PSBOOT_WITH=` names the other sets in it. Each other set is a
+  plugin, `psboot-<arch>-<set>.psb` (`PSBOOT_PLUGINS=` names the only ones to make). A set whose programs are not all given
   makes no plugin.
-- `SETS=<dir>`: each set there replaces the built-in one of its name, or is added (psboot-ps5's stage-1 replaces
+- `PSBOOT_SETS_DIR=<dir>`: each set there replaces the built-in one of its name, or is added (psboot-ps5's stage-1 replaces
   `base`).
 
 | Set | Programs and files it takes (`VARIABLE`: path) |
@@ -312,21 +313,26 @@ What the other repositories run of psboot's checkout, and the inputs they set. E
 
 | Command | Inputs set by other repositories | Gives | Run by |
 |---|---|---|---|
-| `build/psboot.sh x86_64\|aarch64 <kernel-out> <out>` | `WITH`, `HOSTAP`, `FEATURES`, psboot-build's (`PSBOOT_INSTALLER`, `PSBOOT_INSTALLER_CONF`, `PSBOOT_LOGO`) | `<out>/psboot-<arch>.zip` and the release's files | psboot-asahi build.sh |
+| `build/psboot.sh x86_64\|aarch64 <kernel-out> <out>` | `PSBOOT_WITH`, `PSBOOT_HOSTAP`, `PSBOOT_FEATURES`, psboot-build's (`PSBOOT_INSTALLER`, `PSBOOT_INSTALLER_CONF`, `PSBOOT_LOGO`) | `<out>/psboot-<arch>.zip` and the release's files | psboot-asahi build.sh |
 | `build/kernel.sh <out>` | `KERNEL_TREE`, `KERNEL_CONFIG` | `<out>/lib/modules/<kver>/` | psboot-asahi build.sh |
 | `build/hostap.sh <out>` | | `<out>/wpa_supplicant`, `<out>/hostapd` | psboot-asahi build.sh |
-| `build/install.sh x86_64\|aarch64` | `FEATURES` | `target/<arch>-unknown-linux-musl/release/psboot-install` | psboot-asahi build.sh |
+| `build/install.sh x86_64\|aarch64` | `PSBOOT_FEATURES` | `target/<arch>-unknown-linux-musl/release/psboot-install` | psboot-asahi build.sh |
 | `uefi/build.sh <out> [x86_64\|aarch64]` | `SHIM`; `KEPT`, `UBOOT_REPO`, `UBOOT_REV`, `UBOOT_PATCH`, `UBOOT_DEFCONFIG`, `UBOOT_CONFIG`, `UBOOT_BOOTCMD`, `UBOOT_TARGET` | `<out>`: uboot-shim, or (aarch64) U-Boot | psboot-ps5 stage1/build.sh, psboot-asahi build.sh |
 | `sh .github/rust.sh`, in the checkout | | Rust as rust-toolchain.toml names it | psboot-asahi pages.yml |
-| `psboot-build <psboot> <tree> <out>` | `SETS`, `INITRD_ONLY`, `WITH`, `PLUGINS`, `NAME`, `BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd` | psboot-ps5 stage1/mkinitramfs.sh |
-| `psboot-build bundle <modules> <out>` | `NATIVE`, `CMDLINE`, `FIRMWARE`, `RUN`, `UPDATER`, `ESP` | The kernel bundle in `<out>` | psboot-ps5 kernel/bundle.sh, psboot-asahi bundle.sh |
+| `psboot-build <psboot> <tree> <out>` | `PSBOOT_SETS_DIR`, `PSBOOT_INITRD_ONLY`, `PSBOOT_WITH`, `PSBOOT_PLUGINS`, `PSBOOT_NAME`, `PSBOOT_BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd` | psboot-ps5 stage1/mkinitramfs.sh |
+| `psboot-build bundle <modules> <out>` | `PSBOOT_BUNDLE_` and `NATIVE`, `CMDLINE`, `FIRMWARE`, `RUN`, `UPDATER`, `PSBOOTCTL`, `EFI`, `ESP` | The kernel bundle in `<out>` | psboot-ps5 kernel/bundle.sh, psboot-asahi bundle.sh |
+| `psboot-build cmdline` | | The kernel arguments psboot-build puts in a UKI | a build that adds to them |
+
+Until 0.3 the scripts and psboot-build take 0.1's names too, those without `PSBOOT_` or `PSBOOT_BUNDLE_` (`BUILD` for
+`PSBOOT_BUILD_ID`, `SETS` for `PSBOOT_SETS_DIR`), and say so on stderr. `KERNEL_TREE`, `DROPBEAR_DIR`, `UBOOT_SHIM` and
+the others with one name keep it.
 
 `PSBOOT_MACHINE=<word>` (for psboot-build and what runs it; `.psbmach:<word>` for `psboot-build uki`) names the machine
 a platform's psboot.efi is for, such as `ps5`: `psbootctl update` replaces it only with one of the same word. One without
 a word takes any newer one.
 
-psboot-asahi's build.sh also reads the line `const CMDLINE: &str = "...";` of
-`crates/tools/psboot-build/src/main.rs`, and keys its kernel cache on `kernel/aarch64.config` and `build/kernel.sh`.
+psboot-asahi's build.sh reads the line `const CMDLINE: &str = "...";` of `crates/tools/psboot-build/src/main.rs` for
+what `psboot-build cmdline` writes, and keys its kernel cache on `kernel/aarch64.config` and `build/kernel.sh`.
 
 ## The platform API
 

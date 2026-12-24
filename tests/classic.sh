@@ -65,7 +65,7 @@ printf '%s\n' '[Unit]' After=basic.target '[Service]' Type=exec 'ExecStart=/bin/
 ln -s ../psboot-test.service "$W/run/systemd/system/multi-user.target.wants/"
 # As psboot-install does: below /var/lib/psboot, and a directory for the next kernel's modules.
 printf '#!/bin/sh\nmkdir -p /usr/lib/modules/psboot-test && echo "$*" > /var/lib/psboot/test-update\n' > "$W/update"
-NATIVE=CONFIG_PSBOOT_TEST_NATIVE RUN="$W/run" UPDATER="$W/update" "$PSBOOT_BUILD" bundle "$MODULES" "$W/bundle"
+PSBOOT_BUNDLE_NATIVE=CONFIG_PSBOOT_TEST_NATIVE PSBOOT_BUNDLE_RUN="$W/run" PSBOOT_BUNDLE_UPDATER="$W/update" "$PSBOOT_BUILD" bundle "$MODULES" "$W/bundle"
 
 # A platform's psboot.efi, whose installer is this in place of psboot-install, which has its bundle from a registry.
 mkdir -p "$W/platform/usr/lib/psboot" "$W/platform/etc/psboot"

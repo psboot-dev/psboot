@@ -298,30 +298,30 @@ machine does not run (`psboot.kernel=entry` boots it all the same).
 
 The bundle also brings what an image not made for psboot lacks: conditions that skip bootupd's and greenboot's GRUB
 units where there is no `/boot/grub2/grubenv`; a first user, asked for on the console, where nobody can log in and the
-image has no setup of its own (`systemd.firstboot=no` turns that off); with `PSBOOTCTL=`, psbootctl in
-`/run/psboot-kernel/bin` and its units, so that boot counting (`psboot.counted=`) works; and with `EFI=`, psboot itself,
-for installs and updates of the ESP. `RUN=` puts a platform's own units, udev rules and, in `psboot-kernel/bin`, programs
-beside them.
+image has no setup of its own (`systemd.firstboot=no` turns that off); with `PSBOOT_BUNDLE_PSBOOTCTL=`, psbootctl in
+`/run/psboot-kernel/bin` and its units, so that boot counting (`psboot.counted=`) works; and with `PSBOOT_BUNDLE_EFI=`,
+psboot itself, for installs and updates of the ESP. `PSBOOT_BUNDLE_RUN=` puts a platform's own units, udev rules and, in
+`psboot-kernel/bin`, programs beside them.
 
 What the machine wants and is not the kernel's (a Mac's speakers need a daemon) is the platform's own affair: a program
-`hook` among `FILES=`, which an install runs for the new root once the bundle is in it, and
+`hook` among `PSBOOT_BUNDLE_FILES=`, which an install runs for the new root once the bundle is in it, and
 `psbootctl setup` for the system it runs in, as `sudo /var/lib/psboot/kernel/hook setup /` does (docs/contracts.md,
 "Kernel bundle"). psboot-asahi's has packages added in a layer over the image.
 
-`psboot-build bundle <modules> <out>` makes one (`psboot-build` says what it takes): `vmlinuz`, `bundle.img`,
-`cmdline` (arguments the entry gets where it names no such key), `release`, `native`, and `esp`, files of the ESP
-psboot was started from to unpack after the archive (a Mac's `vendorfw/firmware.cpio`), `units`, and with `EFI=`
+`psboot-build bundle <modules> <out>` makes one (`psboot-build` says what it takes): `vmlinuz`, `bundle.img`, `cmdline`
+(arguments the entry gets where it names no such key), `release`, `native`, and `esp`, files of the ESP psboot was
+started from to unpack after the archive (a Mac's `vendorfw/firmware.cpio`), `units`, and with `PSBOOT_BUNDLE_EFI=`
 `psboot.efi` and `uboot-shim`. A platform pushes them as an OCI artifact, a layer a file by its
 `org.opencontainers.image.title`; `psboot-install kernel [ROOT]` puts that in a root's /var, and an install puts it in
 the new root's when the image needs it and the installer's config names it with `kernel=` (a platform's own installer:
-`Platform::kernel_bundle`). With its `native` symbols beside it
-(`native=`), an install without the network knows an image's kernel the machine runs; without them, such an install
-stops before it writes anything. `psboot-install store` keeps the bundle beside an image that needs it, in the image
+`Platform::kernel_bundle`). With its `native` symbols beside it (`native=`), an install without the network knows an
+image's kernel the machine runs; without them, such an install stops before it writes anything. `psboot-install store`
+keeps the bundle beside an image that needs it, in the image
 store's `psboot/images/kernel-<12 hex digits of its digest>`, where an install takes it from first.
 
-A platform's workflow can sign its bundle with cosign, without a key (`IMAGE=` and `SIGNER=` of `psboot-build bundle`,
-`signer=` of the config; [docs/contracts.md](docs/contracts.md) has the files): psboot-install then takes nothing else
-under that name, and nothing signed before the bundle there. `psboot-install signed` checks one before it is pushed.
+A platform's workflow can sign its bundle with cosign, without a key (`PSBOOT_BUNDLE_IMAGE=` and
+`PSBOOT_BUNDLE_SIGNER=` of `psboot-build bundle`, `signer=` of the config; [docs/contracts.md](docs/contracts.md) has
+the files): psboot-install then takes nothing else under that name, and nothing signed before the bundle there. `psboot-install signed` checks one before it is pushed.
 
 ## Without UEFI, in a browser
 

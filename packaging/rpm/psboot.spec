@@ -121,7 +121,7 @@ EOT
 
 %build
 # No git above this tree names the build: a release has none.
-export CARGO_HOME=$PWD/.cargo-home PSBOOT_SOURCES=$PWD/sources PSBOOT_JOBS=%{_smp_build_ncpus} BUILD=%{build_id}
+export CARGO_HOME=$PWD/.cargo-home PSBOOT_SOURCES=$PWD/sources PSBOOT_JOBS=%{_smp_build_ncpus} PSBOOT_BUILD_ID=%{build_id}
 export GIT_CEILING_DIRECTORIES=$PWD
 RUSTC_BOOTSTRAP=1 cargo metadata -q --locked --format-version 1 > /dev/null \
     --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml" ||
@@ -139,7 +139,7 @@ s=$PWD/static
     make -s -j%{_smp_build_ncpus} && make -s install)
 PKG_CONFIG_PATH=$s/lib/pkgconfig CPATH=$s/include LIBRARY_PATH=$s/lib bash build/hostap.sh work/hostap
 bash build/kernel.sh work/kernel
-UBOOT_SHIM=work/release/uboot-shim HOSTAP=work/hostap sh build/psboot.sh %{_arch} work/kernel work/release
+UBOOT_SHIM=work/release/uboot-shim PSBOOT_HOSTAP=work/hostap sh build/psboot.sh %{_arch} work/kernel work/release
 
 %install
 r=target/%{_arch}-unknown-linux-musl/release
