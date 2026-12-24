@@ -93,7 +93,7 @@ pub fn fail(msg: impl std::fmt::Display) -> ! {
 /// (build/psboot.sh).
 pub(crate) fn version() -> String {
     let build = option_env!("PSBOOT_BUILD_ID").or(option_env!("BUILD"));
-    psboot_core::home::version(env!("CARGO_PKG_VERSION"), build.unwrap_or_default())
+    psboot_core::version::version(env!("CARGO_PKG_VERSION"), build.unwrap_or_default())
 }
 
 /// The screen psboot keeps from its start: the kernel's lines and its own off the console unless psboot.quiet=0,

@@ -631,7 +631,7 @@ fn sbat() -> String {
 
 /// The UKI's version of a build: `<commit's UTC time, YYYYMMDDhhmm>g<commit>` (build/psboot.sh).
 fn version(build: &str) -> Option<String> {
-    Some(build).filter(|b| !b.is_empty()).map(|b| psboot_core::home::version(env!("CARGO_PKG_VERSION"), b))
+    Some(build).filter(|b| !b.is_empty()).map(|b| psboot_core::version::version(env!("CARGO_PKG_VERSION"), b))
 }
 
 /// SIGN_KEY= and SIGN_CERT=, which sign the UKI and the plugins: both or neither.
@@ -681,7 +681,7 @@ fn uki(
         let (linux, initrd) = (read(pe)?, read(initrd)?);
         let mut parts = vec![(".osrel", osrel.as_bytes())];
         if let Some(v) = &version {
-            parts.push((psboot_core::home::VERSION, v.as_bytes()));
+            parts.push((psboot_core::version::VERSION, v.as_bytes()));
         }
         if !cmdline.is_empty() {
             parts.push((".cmdline", cmdline.as_bytes()));
@@ -703,7 +703,7 @@ fn uki(
         u.args(["--cmdline", cmdline]);
     }
     if let Some(v) = &version {
-        u.arg(format!("--section={}:{v}", psboot_core::home::VERSION));
+        u.arg(format!("--section={}:{v}", psboot_core::version::VERSION));
     }
     // ukify merges these rows with the stub's and the kernel's.
     u.arg(format!("--sbat={sbat}"));
@@ -1076,7 +1076,7 @@ mod tests {
         assert_eq!(version(""), None);
         let v = version("20261209000000gabc1234").unwrap();
         assert_eq!(v, format!("{}+20261209000000gabc1234", env!("CARGO_PKG_VERSION")));
-        assert!(psboot_core::home::newer(&v, env!("CARGO_PKG_VERSION")));
+        assert!(psboot_core::version::newer(&v, env!("CARGO_PKG_VERSION")));
     }
 
     #[test]

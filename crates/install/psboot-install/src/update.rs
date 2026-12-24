@@ -8,7 +8,7 @@ use crate::mounts;
 use crate::net::{address, network};
 use crate::{Res, log, step};
 use psboot_blk::probe::probe;
-use psboot_core::{home, uki};
+use psboot_core::version::{self, VERSION};
 use psboot_images::installer::{CANCEL, Updated};
 use psboot_images::oci::{self, Sha256};
 use std::ffi::CString;
@@ -142,7 +142,7 @@ pub fn plan(top: &Path, list: &[Listed]) -> Res<Vec<Planned>> {
             Some(p) => {
                 let mut f = open_plain(&p).map_err(|e| format!("{}: {e}", l.path))?;
                 let old = f.metadata().map_err(|e| format!("{}: {e}", l.path))?.len();
-                let version = version(&mut f);
+                let version = version::word(&mut f, VERSION);
                 let same = sha256(&mut f).map_err(|e| format!("{}: {e}", l.path))? == format!("sha256:{}", l.sha256);
                 (if same { Change::Same } else { Change::Changed }, old, version)
             }
@@ -188,12 +188,6 @@ fn sha256(f: &mut File) -> io::Result<String> {
             n => h.update(&b[..n]),
         }
     }
-}
-
-/// The psboot version of a UKI (its .psbver), as psbootctl reads it; None for any other file.
-fn version(f: &mut (impl Read + Seek)) -> Option<String> {
-    let v = uki::section(f, 0, home::VERSION, 4096).ok()??;
-    String::from_utf8_lossy(&v).split_whitespace().next().map(String::from)
 }
 
 /// `path` under the URL `base`, its bytes but letters, digits, `/` and `-._~` in %XX.
@@ -471,7 +465,7 @@ fn run(
 /// The versions of the psboot files replaced, and the end.
 fn report(files: &[(&Planned, &[u8])]) {
     for (p, b) in files {
-        if let Some(new) = version(&mut io::Cursor::new(b)) {
+        if let Some(new) = version::word(&mut io::Cursor::new(b), VERSION) {
             log(&Updated::Version(p.version.as_deref().unwrap_or("-"), &new, &p.listed.path).line());
         }
     }

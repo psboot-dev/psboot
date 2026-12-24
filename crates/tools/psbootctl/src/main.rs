@@ -4,7 +4,7 @@ mod bootvar;
 mod count;
 mod setup;
 
-use psboot_core::{config, home, uki};
+use psboot_core::{config, uki, version};
 use psboot_rt::efivar;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -302,14 +302,14 @@ fn update(o: &Opts, given: Option<&str>) -> Result {
         }
         return Err(format!("psboot is not on {}: psbootctl install", esp.display()));
     }
-    let new = version(&data);
+    let new = version_of(&data);
     let (mut older, mut wrote) = (false, false);
     for p in there {
         let have = read(&p)?;
-        let had = version(&have);
+        let had = version_of(&have);
         if have == data {
             println!("{}: the same", p.display());
-        } else if home::newer(&new, &had) {
+        } else if version::newer(&new, &had) {
             put(&p, &data)?;
             wrote = true;
             println!("{}: psboot {new} from {} (was {had})", p.display(), src.display());
@@ -366,10 +366,10 @@ fn refresh_plugins(esp: &Path, src: &Path, said: bool) -> Result {
     Ok(())
 }
 
-/// A psboot.efi's version: its [`home::VERSION`] section, else its stub's LoaderInfo.
-fn version(b: &[u8]) -> String {
-    if let Ok(Some(v)) = uki::section(&mut Cursor::new(b), 0, home::VERSION, 4096) {
-        return String::from_utf8_lossy(&v).trim().to_string();
+/// A psboot.efi's version: its [`version::VERSION`] section, else its stub's LoaderInfo.
+fn version_of(b: &[u8]) -> String {
+    if let Some(v) = version::word(&mut Cursor::new(b), version::VERSION) {
+        return v;
     }
     let m = b"#### LoaderInfo: psboot-stub ";
     let at = b.windows(m.len()).position(|w| w == m).map(|i| i + m.len());
@@ -547,22 +547,6 @@ fn gunzip(gz: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn versions() {
-        assert!(home::newer("0.1.0+nightly.20261209000000-gabc", "0.1.0+nightly.20261208235959-gfff"));
-        assert!(!home::newer("0.1.0+nightly.20261208000000-gabc", "0.1.0+nightly.20261208000000-gabc"));
-        assert!(!home::newer("0.1.0", "0.1.0+nightly.20261208000000-gabc"));
-        // A copy without .psbver has its stub's version.
-        assert!(home::newer("0.1.0+nightly.20261208000000-gabc", "0.1.0"));
-        assert!(home::newer("0.10.0", "0.9.3"));
-        assert!(home::newer("0.1.0", ""));
-        assert!(!home::newer("", "0.1.0"));
-        // An ESP that had a nightly zip takes a later build of any kind.
-        assert!(home::newer("0.1.0+20261209000000-g123", "0.1.0+nightly.20261208000000-gabc"));
-        assert!(home::newer("0.1.1~20261201000000g123", "0.1.0+nightly.20261208000000-gabc"));
-        assert!(home::newer("0.1.1+20261201000000g123", "0.1.1~20261208000000gabc"));
-    }
 
     #[test]
     fn the_esp_is_found_in_bootctl_order() {
