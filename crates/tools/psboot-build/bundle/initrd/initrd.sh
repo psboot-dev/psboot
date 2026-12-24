@@ -15,6 +15,8 @@ if ! { cp -a "/usr/lib/modules/$(uname -r)" "$r/modules.new/" && mv "$r/modules.
 	rm -rf "$r/modules.new"
 	echo "psboot-kernel: the modules are not in $r: not all could be copied" > /dev/kmsg || :
 fi
+# A file of the second in place of a link of the first, not written through it.
 for f in /usr/lib/psboot-kernel/firmware /vendorfw; do
-	[ ! -d "$f" ] || cp -a "$f/." "$r/firmware/" || echo "psboot-kernel: $f not all in $r/firmware" > /dev/kmsg || :
+	[ ! -d "$f" ] || cp -a --remove-destination "$f/." "$r/firmware/" ||
+		echo "psboot-kernel: $f not all in $r/firmware" > /dev/kmsg || :
 done
