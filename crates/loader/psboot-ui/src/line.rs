@@ -2,6 +2,7 @@
 //! drawn; with history, Tab completion and a terminal's window on a long line.
 use crate::evdev::*;
 use crate::keymap;
+use std::time::{Duration, Instant};
 
 /// A key of a text field.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,31 +101,44 @@ pub fn keyboard(code: u16, m: Mods) -> Option<Key> {
 }
 
 /// A terminal's bytes as keys. An escape sequence may come in parts: what may be the start of one is kept
-/// until more comes, or until [`Decoder::flush`] says that none did.
+/// until more comes, or until none did for [`REST`].
 #[derive(Default)]
-pub struct Decoder(Vec<u8>);
+pub struct Decoder {
+    bytes: Vec<u8>,
+    /// When the last of them came.
+    came: Option<Instant>,
+}
+
+/// An Esc is the key, not the start of an arrow's, when nothing comes after it for this long.
+pub const REST: Duration = Duration::from_millis(50);
 
 impl Decoder {
     pub fn feed(&mut self, b: &[u8]) -> Vec<Key> {
-        self.0.extend_from_slice(b);
+        self.bytes.extend_from_slice(b);
+        self.came = Some(Instant::now());
         let (mut keys, mut i) = (vec![], 0);
-        while let Some((k, n)) = one(&self.0[i..]) {
+        while let Some((k, n)) = one(&self.bytes[i..]) {
             keys.extend(k);
             i += n;
         }
-        self.0.drain(..i);
+        self.bytes.drain(..i);
         keys
     }
 
     /// Whether it has the start of something, and waits for the rest.
     pub fn waits(&self) -> bool {
-        !self.0.is_empty()
+        !self.bytes.is_empty()
     }
 
-    /// Nothing more came: an Esc alone was the key.
+    /// Nothing more came until `now`: after [`REST`], an Esc alone was the key.
+    pub fn lapse(&mut self, now: Instant) -> Vec<Key> {
+        if self.came.is_some_and(|c| now.duration_since(c) >= REST) { self.flush() } else { vec![] }
+    }
+
+    /// Nothing more comes: an Esc alone was the key.
     pub fn flush(&mut self) -> Vec<Key> {
-        let esc = self.0 == [0x1b];
-        self.0.clear();
+        let esc = self.bytes == [0x1b];
+        self.bytes.clear();
         if esc { vec![Key::Esc] } else { vec![] }
     }
 }
@@ -721,6 +735,18 @@ mod tests {
         assert_eq!(d.feed(b"\xac\xff\xc3(\x80"), [Key::Char('€'), Key::Char('(')]);
         // A sequence without an end does not grow for ever.
         assert_eq!(d.feed(&[b"\x1b[".as_slice(), &[b'1'; 40]].concat()), []);
+        assert!(!d.waits());
+    }
+
+    /// A read that brings nothing between an arrow's bytes does not cut it.
+    #[test]
+    fn an_arrow_cut_by_an_empty_read() {
+        let (mut d, start) = (Decoder::default(), Instant::now());
+        assert_eq!((d.feed(b"\x1b"), d.lapse(start)), (vec![], vec![]));
+        assert_eq!((d.feed(b"["), d.lapse(start)), (vec![], vec![]));
+        assert_eq!(d.feed(b"B"), [Key::Down]);
+        assert_eq!(d.feed(b"\x1b"), []);
+        assert_eq!(d.lapse(Instant::now() + REST), [Key::Esc]);
         assert!(!d.waits());
     }
 

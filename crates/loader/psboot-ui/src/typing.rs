@@ -222,8 +222,8 @@ impl Stdin {
                 return Some(k);
             }
             let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
-            // An Esc is the key, not the start of an arrow's, when nothing comes after it for this long.
-            match unsafe { libc::poll(&mut fd, 1, if self.bytes.waits() { 50 } else { -1 }) } {
+            let wait = if self.bytes.waits() { line::REST.as_millis() as _ } else { -1 };
+            match unsafe { libc::poll(&mut fd, 1, wait) } {
                 0 => self.keys.extend(self.bytes.flush()),
                 n if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted => return None,
                 n if n < 0 => {}
