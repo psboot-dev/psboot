@@ -308,13 +308,15 @@ impl Plugin for Kernel {
             Mode::Previous => Which::Previous,
             _ => Which::Auto,
         };
-        swap(b, mode, policy().locked, |b| Found::of(&b.title, &b.options, &b.kernel, which));
+        swap(b, mode, policy().locked, Path::new(psboot_core::SCRATCH), |b| {
+            Found::of(&b.title, &b.options, &b.kernel, which)
+        });
     }
 }
 
 /// `b`'s kernel, initrd and arguments as the bundle has them when it is to boot. Locked down, a UKI was checked
 /// whole and its files are not replaced by unsigned ones from /var.
-fn swap(b: &mut Boot, mode: Mode, locked: bool, find: impl Fn(&Boot) -> Option<Found>) {
+fn swap(b: &mut Boot, mode: Mode, locked: bool, scratch: &Path, find: impl Fn(&Boot) -> Option<Found>) {
     if mode == Mode::Entry {
         return;
     }
@@ -323,10 +325,9 @@ fn swap(b: &mut Boot, mode: Mode, locked: bool, find: impl Fn(&Boot) -> Option<F
         return;
     }
     let found = find(b);
-    let staged = found
-        .as_ref()
-        .filter(|f| f.wanted(mode))
-        .map(|f| (stage(&f.bundle, &b.initrd).map(|files| (files, count(f))), f.bundle.args.clone(), f.bundle.dir));
+    let staged = found.as_ref().filter(|f| f.wanted(mode)).map(|f| {
+        (stage(&f.bundle, &b.initrd, scratch).map(|files| (files, count(f))), f.bundle.args.clone(), f.bundle.dir)
+    });
     if found.as_ref().is_none_or(|f| f.root.starts_with(ROOT)) {
         // Mounted there or not: a root without a bundle is not left mounted either.
         disk::umount(ROOT_C);
@@ -336,6 +337,7 @@ fn swap(b: &mut Boot, mode: Mode, locked: bool, find: impl Fn(&Boot) -> Option<F
         Some((Ok(((kernel, initrd), counted)), mut args, dir)) => {
             log!("{}: booting the kernel in its /var/{dir}", b.title);
             (b.kernel, b.initrd) = (kernel, initrd);
+            b.stub.other_kernel();
             args.extend(TRIED.iter().filter(|_| counted).map(|a| a.to_string()));
             if !b.stub.sealed {
                 add_args(&mut b.options, &mut b.extra, &args);
@@ -379,14 +381,13 @@ fn run_files(digests: &str) -> std::io::Result<Vec<u8>> {
 }
 
 /// The bundle's kernel and the entry's `initrd` with the archive, its digests for the system's /run and the ESP's files
-/// after it, in psboot's scratch directory: the root they are on is unmounted before the kexec.
-fn stage(bundle: &Bundle, initrd: &Path) -> Result<(PathBuf, PathBuf), String> {
+/// after it, in `scratch`, in memory: the root they are on is unmounted before the kexec.
+fn stage(bundle: &Bundle, initrd: &Path, scratch: &Path) -> Result<(PathBuf, PathBuf), String> {
     let size = |p: &Path| fs::metadata(p).map_or(0, |m| m.len());
     let total = size(&bundle.kernel) + size(&bundle.archive) + size(initrd);
     if total > psboot_core::room() {
         return Err(format!("{} MiB, more than the memory free for it", total >> 20));
     }
-    let scratch = Path::new(psboot_core::SCRATCH);
     let (kernel, out) = (scratch.join("bundle-vmlinuz"), scratch.join("bundle-initrd.img"));
     fs::create_dir_all(scratch).map_err(|e| at(scratch, e))?;
     fs::copy(&bundle.kernel, &kernel).map_err(|e| at(&bundle.kernel, e))?;
@@ -604,10 +605,9 @@ mod tests {
         assert_eq!(on_esp("/"), None);
     }
 
-    #[test]
-    fn a_uki_under_secure_boot_keeps_its_kernel() {
+    fn uki_boot() -> Boot {
         let uki = PathBuf::from("/mnt/EFI/Linux/a.efi");
-        let mut b = Boot {
+        Boot {
             dev: "/dev/sda2".into(),
             spec: String::new(),
             id: String::new(),
@@ -619,9 +619,44 @@ mod tests {
             file: uki.clone(),
             trusted: true,
             stub: crate::stub::Stub::entry(Some((uki.clone(), uki, 0))),
-        };
-        swap(&mut b, Mode::Bundle, true, |_| panic!("a bundle looked for"));
+        }
+    }
+
+    #[test]
+    fn a_uki_under_secure_boot_keeps_its_kernel() {
+        let mut b = uki_boot();
+        swap(&mut b, Mode::Bundle, true, Path::new("/dev/null"), |_| panic!("a bundle looked for"));
         assert_eq!((b.kernel, b.initrd), ("/run/psboot/vmlinuz-6.1".into(), "/run/psboot/initrd".into()));
         assert_eq!(b.options, o("root=/dev/psboot-test-none psboot.kernel=bundle"));
+        assert!(b.stub.is_uki());
+    }
+
+    /// The bundle in `d`/var as found for an entry, and that entry, its initrd in `d`.
+    fn with_bundle(d: &Path, native: Option<bool>) -> (Boot, impl Fn(&Boot) -> Option<Found>) {
+        let _ = fs::remove_dir_all(d);
+        let (var, initrd) = (d.join("var"), d.join("initrd"));
+        fs::create_dir_all(var.join(bundle::DIR)).unwrap();
+        for (name, data) in [("vmlinuz", "KERNEL"), ("bundle.img", "ARCHIVE_"), ("cmdline", "idle=halt")] {
+            fs::write(var.join(bundle::DIR).join(name), data).unwrap();
+        }
+        fs::write(&initrd, "INIT").unwrap();
+        let root = d.to_path_buf();
+        let find = move |_: &Boot| {
+            Some(Found { root: root.clone(), bundle: Bundle::of(&root.join("var"), Which::Auto)?, native })
+        };
+        (Boot { initrd, ..uki_boot() }, find)
+    }
+
+    /// What is measured is then the kernel and the initrd loaded, not the UKI.
+    #[test]
+    fn a_uki_on_a_bundle_is_no_uki() {
+        let d = std::env::temp_dir().join(format!("psboot-kernel-swap-{}", std::process::id()));
+        let (mut b, find) = with_bundle(&d, Some(false));
+        swap(&mut b, Mode::Auto, false, &d.join("scratch"), find);
+        assert_eq!(fs::read_to_string(&b.kernel).unwrap(), "KERNEL");
+        assert_eq!(fs::read_to_string(&b.initrd).unwrap(), "INITARCHIVE_");
+        assert_eq!(b.extra, o("idle=halt"));
+        assert!(!b.stub.is_uki());
+        fs::remove_dir_all(&d).unwrap();
     }
 }
