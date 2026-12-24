@@ -70,6 +70,10 @@ pub(super) fn unlock2(
         else {
             continue;
         };
+        // An unbound keyslot (cryptsetup luksAddKey --unbound): its key opens no segment.
+        if matches!(digest.get("segments"), Some(Json::List(l)) if l.is_empty()) {
+            continue;
+        }
         let seg = segment_of(j, digest)?;
         if std::mem::replace(&mut tried, true) && stop() {
             return Err(stopped());
@@ -119,9 +123,8 @@ fn kdf(kdf: &Json, pass: &[u8], len: usize) -> io::Result<Secret> {
         }
         t @ ("argon2i" | "argon2id") => {
             let algo = if t == "argon2i" { argon2::Algorithm::Argon2i } else { argon2::Algorithm::Argon2id };
-            // A header asking for more than there is free would have the kernel kill psboot.
-            let free = psboot_rt::meminfo("MemAvailable").unwrap_or_else(psboot_rt::room);
-            let memory = number(kdf.get("memory"), "memory", 8..=MEMORY.min(free >> 10))?;
+            // A header asking for all that is free would have the kernel kill psboot.
+            let memory = number(kdf.get("memory"), "memory", 8..=MEMORY.min(psboot_rt::room() >> 10))?;
             let time = number(kdf.get("time"), "time", 1..=WORK / memory)?;
             let cpus = number(kdf.get("cpus"), "cpus", 1..=64)?;
             let params = argon2::Params::new(memory as u32, time as u32, cpus as u32, Some(len))
