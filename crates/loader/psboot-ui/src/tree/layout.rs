@@ -463,6 +463,18 @@ fn init_sizes(env: &Env, node: &mut Node, iw: i32, ih: i32) -> Vec<(Attach, Atta
         {
             c.laid.h = h;
         }
+        // One without a width wraps in the room it has.
+        let room = iw.saturating_sub(ax.start.or(ax.end).unwrap_or(0));
+        if !c.laid.fixed_w
+            && c.laid.w > room
+            && room > 0
+            && let Some(h) = wrapped_height(env, c, room)
+        {
+            c.laid.w = room;
+            if !c.laid.fixed_h {
+                c.laid.h = h;
+            }
+        }
         at.push((ax, ay));
     }
     at
@@ -521,22 +533,23 @@ fn place_children(node: &mut Node, env: &Env, depth: usize) {
         count += i32::from(extends(c));
     }
     let mut extra = inner_main.saturating_sub(content);
+    // In a native container the children that `shrink` give up what the flow has too much, alike; a grid's `shrink`
+    // is its own sizes.
+    let shrinks = |c: &Node| s.dialect == Dialect::Native && !is_grid(s, c) && s.get(c, "shrink").is_some();
+    let give = node.children.iter().zip(&flows).filter(|(c, f)| **f && shrinks(c)).count() as i32;
+    let less = if give > 0 && extra < 0 { extra.saturating_neg() / give } else { 0 };
     // As BURG: a reverse flow starts at the content's size, not the inner size, unless a child extends into spare
     // space.
     let mut cursor = match (dir.reverse(), extra > 0 && count > 0) {
         (false, _) => 0,
         (true, true) => inner_main,
-        (true, false) => content,
+        (true, false) => content.saturating_sub(give.saturating_mul(less)),
     };
     // A native container places the whole flow in its spare room.
     if s.dialect == Dialect::Native && count == 0 && extra > 0 {
         let mut len = content;
         justify(s, node, horiz).apply(&mut cursor, &mut len, inner_main);
     }
-    // In a native container the children that `shrink` give up what the flow has too much, alike.
-    let shrinks = |c: &Node| s.dialect == Dialect::Native && s.get(c, "shrink").is_some();
-    let give = node.children.iter().zip(&flows).filter(|(c, f)| **f && shrinks(c)).count() as i32;
-    let less = if give > 0 && extra < 0 { extra.saturating_neg() / give } else { 0 };
     // As BURG: every extending child gets the same share of the spare space, whatever its `extend` value.
     extra = extra.max(0);
     if count > 1 {
@@ -950,6 +963,37 @@ pub(crate) mod tests {
         let (_, s) = laid(t, 100, 50);
         assert_eq!(at(&s, &[0]).outer, r(0, 0, 16, 50));
         assert_eq!(at(&s, &[1]).outer, r(16, 0, 24, 50));
+    }
+
+    #[test]
+    fn children_that_shrink_stay_in_their_container_in_both_directions() {
+        let row = |dir: &str, kid: &str| {
+            let kids = format!("{kid} {{ width = 100 height = 10 shrink = 1 }} ").repeat(3);
+            let s = native(
+                &format!("screen {{ panel {{ width = 240 height = 10 halign = left direction = {dir} {kids} }} }}"),
+                500,
+                50,
+            );
+            [0, 1, 2].map(|i| (at(&s, &[0, i]).outer.x, at(&s, &[0, i]).outer.w))
+        };
+        assert_eq!(row("left_to_right", "panel"), [(0, 80), (80, 80), (160, 80)]);
+        assert_eq!(row("right_to_left", "panel"), [(160, 80), (80, 80), (0, 80)]);
+        // A grid's `shrink` is its cells' sizes.
+        assert_eq!(row("left_to_right", "grid"), [(0, 100), (100, 100), (200, 100)]);
+    }
+
+    #[test]
+    fn a_text_that_wraps_without_a_width_wraps_in_its_container() {
+        // 18 characters of 8 pixels in 80: two rows of 16.
+        let col = |own: &str| {
+            let t = format!(
+                "screen {{ panel {{ width = 80 height = 90 halign = left text {{ text = \"one two three four\" {own} }} }} }}"
+            );
+            at(&native(&t, 500, 100), &[0, 0]).outer
+        };
+        assert_eq!(col("wrap = 3"), r(0, 0, 80, 32));
+        assert_eq!(col("wrap = 3 attach_left = 20 attach_top = 0"), r(20, 0, 60, 48));
+        assert_eq!(col(""), r(0, 0, 144, 16));
     }
 
     #[test]
