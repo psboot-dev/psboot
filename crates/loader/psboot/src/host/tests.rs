@@ -210,7 +210,7 @@ impl Plugin for Hooks {
         vec![ui::Item { title: format!("Another of {}", system.root.display()), ..Default::default() }]
     }
 
-    fn variant(&self, _v: usize, _dev: &Path, _conf: &Path, _e: &bls::Entry) -> Result<(), String> {
+    fn variant(&self, _v: usize, _dev: &Path, _conf: &Path, _e: &bls::Entry, _args: &[String]) -> Result<(), String> {
         called("variant");
         Ok(())
     }

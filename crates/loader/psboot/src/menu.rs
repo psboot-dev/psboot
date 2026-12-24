@@ -303,7 +303,7 @@ pub(crate) fn choose(
                     && let Some(c) = found(&a, None)
                 {
                     let (conf, e) = &c.list[c.at];
-                    match p.variant(v, &c.dev, conf, e) {
+                    match p.variant(v, &c.dev, conf, e, args) {
                         Ok(()) => return Ended::Chosen(c),
                         Err(e) => {
                             disk::umount(psboot_rt::MNT_C);
