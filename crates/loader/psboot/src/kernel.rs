@@ -4,6 +4,7 @@
 //! boots it on that one, and so does psboot itself once the new one failed to start [`TRIES`] times.
 use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, log, policy, ui};
 use psboot_core::kernel_bundle::{self as bundle, configs, kernel_configs, native, words};
+use psboot_core::rooted;
 use std::ffi::CStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -184,7 +185,10 @@ impl Found {
             let bundle = Bundle::of(&root.join(&var), which)?;
             let mut known = None;
             match bls::tree_of(options) {
-                Some(t) => known = native(&configs(&root.join(t.trim_start_matches('/')), None), &bundle.native),
+                Some(t) => {
+                    let tree = rooted::real(&root, t).map(|t| configs(&t, None)).unwrap_or_default();
+                    known = native(&tree, &bundle.native);
+                }
                 None => {
                     let read =
                         bls::read_tree(&root, options, &mut |t| known = native(&configs(t, None), &bundle.native));

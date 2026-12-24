@@ -1,15 +1,24 @@
 //! A kernel bundle's files read from a tree; the format itself is [`psboot_formats::kernel_bundle`].
+use crate::rooted::real;
 pub use psboot_formats::kernel_bundle::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The configurations of a tree's kernels: `release`'s, else every kernel's in usr/lib/modules.
+/// More than a kernel's configuration has, some 300 kB.
+const CONFIG_MAX: u64 = 4 << 20;
+
+/// The configurations there are of a tree's kernels: `release`'s, else every kernel's in usr/lib/modules.
 pub fn configs(tree: &Path, release: Option<&str>) -> Vec<PathBuf> {
-    let modules = tree.join("usr/lib/modules");
-    match release {
-        Some(r) => vec![modules.join(r).join("config")],
-        None => fs::read_dir(modules).into_iter().flatten().flatten().map(|d| d.path().join("config")).collect(),
-    }
+    const MODULES: &str = "usr/lib/modules";
+    let releases = match release {
+        Some(r) => vec![r.into()],
+        None => {
+            let dirs = real(tree, MODULES).and_then(fs::read_dir);
+            dirs.into_iter().flatten().flatten().map(|d| d.file_name()).collect()
+        }
+    };
+    let config = |r| real(tree, Path::new(MODULES).join(r).join("config")).ok();
+    releases.iter().filter_map(config).collect()
 }
 
 /// The configurations of kernel `release` booted with `tree`: [`configs`], then `config-<release>` beside its kernel
@@ -23,7 +32,7 @@ pub fn kernel_configs(tree: &Path, release: &str, kernel: &Path) -> Vec<PathBuf>
 /// Whether one of `configs` sets one of `symbols` (`CONFIG_<name>`), built in or as a module: the kernel is one the
 /// machine runs. None when none can be read.
 pub fn native(configs: &[PathBuf], symbols: &[String]) -> Option<bool> {
-    let read: Vec<String> = configs.iter().filter_map(|c| fs::read_to_string(c).ok()).collect();
+    let read: Vec<String> = configs.iter().filter_map(|c| crate::read_text(c, CONFIG_MAX).ok()).collect();
     native_in(&read, symbols)
 }
 
@@ -52,8 +61,33 @@ mod tests {
         fs::create_dir_all(t.join("boot")).unwrap();
         fs::write(t.join("boot/config-6.12.1"), "CONFIG_DRM_ASAHI=y\n").unwrap();
         let debian = kernel_configs(&t, "6.12.1", &t.join("boot/vmlinuz-6.12.1"));
-        assert_eq!(debian, [m.join("6.12.1/config"), t.join("boot/config-6.12.1")]);
+        assert_eq!(debian, [t.join("boot/config-6.12.1")]);
         assert_eq!(native(&debian, &asahi), Some(true));
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    /// A config that is a link out of the tree, a device, or too long, is none.
+    #[test]
+    fn only_a_trees_own_files() {
+        use std::os::unix::fs::symlink;
+        let t = std::env::temp_dir().join(format!("psboot-kernel-bundle-links-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let m = t.join("tree/usr/lib/modules");
+        for d in ["out", "zero", "long", "in"] {
+            fs::create_dir_all(m.join(d)).unwrap();
+        }
+        fs::write(t.join("config"), "CONFIG_A=y\n").unwrap();
+        symlink("../../../../../config", m.join("out/config")).unwrap();
+        symlink("/dev/zero", m.join("zero/config")).unwrap();
+        fs::File::create(m.join("long/config")).unwrap().set_len(CONFIG_MAX + 1).unwrap();
+        let of = |r| native(&configs(&t.join("tree"), r), &["CONFIG_A".into()]);
+        assert_eq!((of(Some("out")), of(Some("../../../../..")), of(None)), (None, None, None));
+        fs::write(t.join("tree/config"), "CONFIG_A=m\n").unwrap();
+        symlink("/config", m.join("in/config")).unwrap();
+        assert_eq!((of(Some("in")), of(None)), (Some(true), Some(true)), "a link as the tree has it");
+        // Beside the kernel nothing says where its tree ends: no link at all.
+        symlink("/dev/zero", t.join("config-1")).unwrap();
+        assert_eq!(native(&kernel_configs(&t, "1", &t.join("vmlinuz-1")), &[]), None);
         fs::remove_dir_all(&t).unwrap();
     }
 }
