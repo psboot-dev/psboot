@@ -26,7 +26,8 @@ fn usage() -> &'static str {
     "usage: psbootctl [status]               psboot on the ESP, and what booted
        psbootctl install [<psboot.efi>]  as EFI/psboot/psboot.efi, first in the firmware's BootOrder; as
                                          EFI/BOOT/BOOT<ARCH>.EFI without EFI variables, under U-Boot, or with
-                                         --removable (over another boot loader: --force)
+                                         --removable (over another boot loader or another
+                                         machine's psboot: --force)
        psbootctl update [<psboot.efi>]   psboot where it is on the ESP when <psboot.efi> is newer (as bootctl
                                          update: never older) and for the same machine, with psboot/uboot-shim
                                          and the plugins that are on the ESP from beside it, and psbootctl;
@@ -248,8 +249,8 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
     let rel = if removable { REMOVABLE } else { OWN };
     let to = esp.join(rel);
     let other = fs::read(&to).ok().and_then(|b| match loader_of(&b) {
-        Some("psboot") => None,
-        l => Some(l.unwrap_or("another boot loader")),
+        Some("psboot") => other_machine(&b, &data).map(|m| format!("psboot for {m}, which {} is not", src.display())),
+        l => Some(l.unwrap_or("another boot loader").into()),
     });
     if let Some(l) = other.filter(|_| !o.force) {
         return Err(format!("{} is {l}: --force to put psboot over it", to.display()));
@@ -452,10 +453,12 @@ fn vars() -> Result {
 
 fn once(words: &str) -> Result {
     vars()?;
+    let words = words.split_whitespace().map(|w| config::word_to_set(w, &config::OPTIONS));
+    let words = words.collect::<Result<Vec<_>>>()?.join(" ");
     let p = efivar::path(&efivar::name(efivar::OPTIONS_ONE_SHOT, efivar::PSBOOT));
     let r = match words.is_empty() {
         true => efivar::unset(&p).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
-        false => efivar::set(&p, &[&efivar::NV_BS_RT.to_le_bytes()[..], &efivar::utf16([words])].concat()),
+        false => efivar::set(&p, &[&efivar::NV_BS_RT.to_le_bytes()[..], &efivar::utf16([&*words])].concat()),
     };
     r.map_err(|e| format!("{}: {e}", efivar::OPTIONS_ONE_SHOT))
 }
