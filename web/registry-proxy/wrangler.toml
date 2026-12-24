@@ -9,7 +9,7 @@ routes = [{ pattern = "proxy.psboot.dev", custom_domain = true }]
 [vars]
 ORIGINS = "https://psboot.dev"
 
-# Requests a minute for each client address (cf-connecting-ip); the namespace ids are this account's own numbers.
+# Requests a minute for each client address (cf-connecting-ip, the /64 of an IPv6 one); the namespace ids are this account's own numbers.
 [[ratelimits]]
 name = "REQUESTS"
 namespace_id = "1001"
