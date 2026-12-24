@@ -150,6 +150,10 @@ pub fn find(meta: &[u8], path: &[&str]) -> Option<usize> {
     let mut at = root(meta)?;
     for name in path {
         let mut child = usize::try_from(u64_at(meta, at.checked_add(16)?)?).ok()?;
+        if child == 0 {
+            // A file, which has nothing below it.
+            return None;
+        }
         at = loop {
             let len = u64_at(meta, child)?;
             if len == 0 {
@@ -251,7 +255,7 @@ pub fn layout(meta: usize, lookup: usize) -> (usize, usize) {
 }
 
 /// Makes the boot image's file at `at` in `tail`'s metadata (filled as [`layout`] says, its program last) the
-/// program, which ends `tail`. The WIM was `size` bytes.
+/// program, which ends `tail`. The WIM was `size` bytes. Metadata whose hash is not the lookup table's is refused.
 pub fn patch(h: &Header, size: u64, tail: &mut [u8], at: usize) -> Result<Patch, Error> {
     let len = |r: Res| usize::try_from(r.raw).map_err(|_| Error::Corrupt);
     let (meta_len, lookup_len) = (len(h.boot())?, len(h.lookup())?);
@@ -268,6 +272,7 @@ pub fn patch(h: &Header, size: u64, tail: &mut [u8], at: usize) -> Result<Patch,
     let program = Res { size: len, flags: 0, at: start + program_at as u64, raw: len };
     // Each entry of that data, also under other names.
     let meta = &mut tail[..meta_len];
+    let read_hash = sha1(meta);
     let mut budget = meta_len / 8;
     rehash(meta, root(meta).ok_or(Error::Corrupt)?, 0, &mut budget, &old, &new).ok_or(Error::Corrupt)?;
     let meta_res = Res { size: meta_len as u64, flags: METADATA, at: start, raw: meta_len as u64 };
@@ -281,6 +286,9 @@ pub fn patch(h: &Header, size: u64, tail: &mut [u8], at: usize) -> Result<Patch,
             e[30..50].copy_from_slice(&new);
             found_file = true;
         } else if r.flags & METADATA != 0 && r.at == boot.at {
+            if e[30..50] != read_hash {
+                return Err(Error::Corrupt);
+            }
             meta_res.put(e);
             e[30..50].copy_from_slice(&meta_hash);
             found_meta = true;

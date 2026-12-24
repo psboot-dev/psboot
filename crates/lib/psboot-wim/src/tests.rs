@@ -53,6 +53,7 @@ fn reads_files() {
     let h = Header::read(&mut Mem(WIM)).unwrap();
     let meta = read(WIM, &h, &h.boot());
     assert_eq!(find(&meta, &["Windows", "nothing"]), None);
+    assert_eq!(find(&meta, &["Windows", "System32", "count.txt", "x"]), None);
 }
 
 /// The WIM with winpeshl.exe made `program`, after `edit` had the tail's metadata.
@@ -65,6 +66,13 @@ fn patched(program: &[u8], edit: impl FnOnce(&mut [u8])) -> Vec<u8> {
     h.resource(&mut Mem(WIM), &lookup, &mut tail[lookup_at..lookup_at + lookup.raw as usize], &mut [0; CHUNK]).unwrap();
     tail[program_at..].copy_from_slice(program);
     edit(&mut tail[..boot.raw as usize]);
+    // The lookup table has the edited metadata's hash.
+    let hash = sha1(&tail[..boot.raw as usize]);
+    for e in tail[lookup_at..lookup_at + lookup.raw as usize].chunks_exact_mut(ENTRY) {
+        if Res::parse(e).at == boot.at {
+            e[30..50].copy_from_slice(&hash);
+        }
+    }
     let at = find(&tail[..boot.raw as usize], &["Windows", "System32", "winpeshl.exe"]).unwrap();
     let p = patch(&h, WIM.len() as u64, &mut tail, at).unwrap();
     let mut out = WIM.to_vec();
@@ -147,6 +155,21 @@ fn all_resources() {
             assert_eq!(sha1(&data), e[30..50]);
         }
     }
+}
+
+/// Metadata read otherwise than it was written: refused by its hash.
+#[test]
+fn damaged_metadata() {
+    let h = Header::read(&mut Mem(WIM)).unwrap();
+    let (mut meta, lookup) = (read(WIM, &h, &h.boot()), read(WIM, &h, &h.lookup()));
+    let at = find(&meta, &["Windows", "System32", "winpeshl.exe"]).unwrap();
+    // One of its times.
+    meta[at + 40] ^= 1;
+    let (lookup_at, program_at) = layout(meta.len(), lookup.len());
+    let mut tail = vec![0; program_at + 1];
+    tail[..meta.len()].copy_from_slice(&meta);
+    tail[lookup_at..lookup_at + lookup.len()].copy_from_slice(&lookup);
+    assert_eq!(patch(&h, WIM.len() as u64, &mut tail, at).err(), Some(Error::Corrupt));
 }
 
 /// A tail shorter than the header's lengths say: refused, nothing indexed past it.
