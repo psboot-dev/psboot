@@ -50,7 +50,8 @@ pub fn initrd(uki: &Path) -> Vec<(u32, Vec<u8>)> {
         let head = [cpio::Entry::new(".extra", DIR | 0o555, &[]), cpio::Entry::new(t.dir, DIR | t.dir_mode, &[])];
         let names: Vec<_> = found.iter().map(|(name, _)| format!("{}/{name}", t.dir)).collect();
         let files = found.iter().zip(&names).map(|((_, d), n)| cpio::Entry::new(n, FILE | t.mode, d));
-        match cpio::write(head.into_iter().chain(files)) {
+        let all = head.into_iter().chain(files);
+        match cpio::write(all) {
             Ok(b) => v.push((t.pcr, b)),
             Err(e) => log!("{}: not passed on: {e}", t.dir),
         }

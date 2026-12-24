@@ -64,15 +64,16 @@ pub fn header_of(name: &str, mode: u32, len: u64) -> io::Result<Vec<u8>> {
     Ok(b)
 }
 
-/// The entries, then the trailer; an error (InvalidInput) for an entry or a name of 4 GiB or more, which newc's
-/// 32-bit sizes cannot hold.
+/// The entries, then [`EMPTY`], as systemd-stub ends its archives; an error (InvalidInput) for an entry or a name of
+/// 4 GiB or more, which newc's 32-bit sizes cannot hold.
 pub fn write<'a>(entries: impl IntoIterator<Item = Entry<'a>>) -> io::Result<Vec<u8>> {
     let mut b = vec![];
-    for (ino, e) in (1..).zip(entries.into_iter().chain([Entry::new("TRAILER!!!", 0, &[])])) {
+    for (ino, e) in (1..).zip(entries) {
         head(&mut b, ino, e.name, e.mode, e.data.len() as u64, e.rdev)?;
         b.extend(e.data);
         pad(&mut b);
     }
+    b.extend(EMPTY);
     Ok(b)
 }
 
@@ -253,6 +254,7 @@ mod tests {
         let got: Vec<_> = e.iter().map(|e| (e.name, e.mode, e.data)).collect();
         assert_eq!(got, [("a", FILE | 0o400, &b"xy"[..]), ("d", DIR | 0o755, b""), ("l", LINK | 0o777, b"a")]);
         assert!(read(EMPTY).unwrap().is_empty());
+        assert!(c.ends_with(EMPTY));
         assert!(read(&c[..c.len() - 20]).is_err());
     }
 
