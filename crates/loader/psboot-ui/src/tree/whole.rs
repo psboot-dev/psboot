@@ -613,7 +613,7 @@ fn no_font_or_tga_bytes_panic() {
     use super::pf2::Face;
     use crate::gfx::{Canvas, Fonts};
     let mut g = Rng(0x2545_f491_4f6c_dd1d);
-    let fonts = [super::pf2::tests::small("T Regular 3", "T", false, 3), super::shots::test_fonts().0];
+    let fonts = [super::pf2::tests::small("T Regular 3", "T", false, 3), super::shots::burg::test_fonts().0];
     let tgas = [
         super::tga::tests::rgba_2x2(0x20),
         std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes/plain/tick.tga")).unwrap(),
