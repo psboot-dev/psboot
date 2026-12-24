@@ -86,10 +86,8 @@ entry64:
 	/* The loader's map may cover only RAM (kexec): map everything first,
 	 * from a table inside this image, before touching reserved memory. */
 	lea	early_pt(%rip), %rdi
-	mov	$4, %esi
-	mov	%r15, %rdx
-	mov	%rdi, %rcx
-	call	idmap
+	mov	%r15, %rsi
+	call	early_map
 	mov	%rax, %cr3
 	mov	%r15, %rdi
 	call	shim_main		/* returns CR3 */
@@ -114,7 +112,7 @@ entry64:
 	.pushsection .bss, "aw", @nobits
 	.balign 4096
 early_pt:
-	.space 0xa000
+	.space {early_pt}
 boot_pt:
 	.space 0x6000
 	.balign 16

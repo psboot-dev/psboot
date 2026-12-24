@@ -3,14 +3,19 @@
 //! U-Boot to its TEXT_BASE and leaves page tables and a GDT in RESV, which
 //! U-Boot keeps using. A final crate (pc/, or a machine's own) has shim!
 //! name its platform.
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 #![allow(unsafe_op_in_unsafe_fn, clippy::missing_safety_doc)]
 
-use core::arch::{asm, global_asm, x86_64::__cpuid};
+use core::arch::{asm, x86_64::__cpuid};
 use core::ptr;
+use paging::{Map, Tables};
+use ram::{HOLES, Range};
 
 mod layout;
-use layout::{GDT_DESC, MAPSAVE, MAPSAVE_MAGIC, STARTED_MAGIC};
+mod paging;
+mod parse;
+mod ram;
+use layout::{GDT_DESC, MAPSAVE, MAPSAVE_MAGIC, PT_SIZE, STARTED_MAGIC};
 /// [`main`] sets [`STARTED`]; a platform that started earlier may put its own start there.
 pub use layout::{RESV, RESV_SIZE, STARTED};
 /// "bootargs=" and the loader's command line.
@@ -92,9 +97,12 @@ mod lb {
     pub const ACPI_RSDP: u32 = 0x43;
     pub const MEM_RAM: u32 = 1;
     pub const MEM_RESERVED: u32 = 2;
-    pub const MEM_ACPI: u32 = 3;
     pub const MEM_UNUSABLE: u32 = 5;
     pub const MEM_TABLE: u32 = 16;
+    /// psboot's own, which u-boot.patch knows (E820_UNMAPPED, E820_ACPI_KEPT): RAM that is the OS's alone, and ACPI
+    /// tables that stay in the memory map Linux hands on across kexec.
+    pub const MEM_UNMAPPED: u32 = 0x7073_0001;
+    pub const MEM_ACPI_KEPT: u32 = 0x7073_0003;
     pub const SERIAL_IO_MAPPED: u32 = 1;
     pub const SERIAL_MEMORY_MAPPED: u32 = 2;
     /// A CBMEM_ENTRY's id for the SMBIOS entry point, which U-Boot installs as the SMBIOS table.
@@ -108,6 +116,7 @@ pub use psboot_logo as logo;
 
 // Each of the 16-byte slots in SLOTS and on its own (ENV and ENV_LEN share one, 8 bytes each).
 const _: () = {
+    assert!(Map::pages(LOW_GIB) * 0x1000 == PT_SIZE);
     assert!(MAPSAVE == 0x84_7000, "psboot-stub reads the magic there");
     assert!(MAPSAVE + size_of::<Saved>() as u64 <= STARTED, "psboot-stub reads STARTED");
     assert!(SLOTS + 0x1000 <= FREE && STACK >= 0x2_0000 && size_of::<E820>() as u64 == bp::E820_ENTRY);
@@ -134,14 +143,19 @@ const _: () = {
     }
 };
 
-global_asm!(
+#[cfg(not(test))]
+core::arch::global_asm!(
     include_str!("head.s"),
     gdt_desc = const GDT_DESC,
+    early_pt = const Map::pages(EARLY_GIB) * 0x1000,
     stack = const RESV + RESV_SIZE,
     uboot = const UBOOT,
     options(att_syntax)
 );
 
+#[cfg(test)]
+static UBOOT_BIN: [u8; 0] = [];
+#[cfg(not(test))]
 #[unsafe(link_section = ".rodata.uboot")]
 static UBOOT_BIN: [u8; include_bytes!(env!("UBOOT_BIN")).len()] = *include_bytes!(env!("UBOOT_BIN"));
 
@@ -158,7 +172,7 @@ pub struct Platform {
     pub ram_uart: bool,
     /// The TSC's rate, when U-Boot cannot measure it (no PIT).
     pub tsc_khz: u32,
-    /// MMIO to map uncached.
+    /// MMIO to map uncached, each address with the 2 MiB page around it.
     pub uncached: [u64; 2],
     /// Start and size of RAM the platform filled with ACPI tables the OS keeps.
     pub acpi: [u64; 2],
@@ -182,6 +196,7 @@ pub type Hook = unsafe extern "C" fn(argc: i32, argv: *const *const u8) -> i64;
 
 /// Copies the code in .text.hook (shim.ld), all that f runs, to FREE, where
 /// U-Boot leaves it; f's address there.
+#[cfg(not(test))]
 pub unsafe fn hook(f: Hook) -> u64 {
     unsafe extern "C" {
         static hook_start: u8;
@@ -241,25 +256,11 @@ impl Table {
         wr(CB + self.len, v);
         self.len += 1;
     }
-    unsafe fn range(&mut self, a: u64, s: u64, ty: u32) {
-        if s != 0 {
-            self.p64(a);
-            self.p64(s);
-            self.p32(ty);
-        }
-    }
-    /// RAM [a, e) minus the holes (sorted, apart), which get their own type.
-    unsafe fn ram(&mut self, mut a: u64, e: u64, holes: &[(u64, u64, u32)]) {
-        for &(ha, he, ty) in holes {
-            let (ha, he) = (ha.max(a), he.min(e));
-            if ha < he {
-                self.range(a, ha - a, lb::MEM_RAM);
-                self.range(ha, he - ha, ty);
-                a = he;
-            }
-        }
+    unsafe fn range(&mut self, (a, e, ty): Range) {
         if a < e {
-            self.range(a, e - a, lb::MEM_RAM);
+            self.p64(a);
+            self.p64(e - a);
+            self.p32(ty);
         }
     }
 }
@@ -277,6 +278,8 @@ unsafe fn ipsum(a: u64, n: u64) -> u32 {
     !s & 0xffff
 }
 
+/// The BIOS's segment, 64 KiB.
+const BIOS: u64 = 0xf_0000;
 /// The BIOS data area's word that holds the EBDA's segment.
 const EBDA_SEGMENT: u64 = 0x40e;
 
@@ -291,54 +294,39 @@ unsafe fn find_rsdp() -> u64 {
         .unwrap_or(0)
 }
 
-/// The BIOS's SMBIOS entry point, its checksum right: a 64-bit one (_SM3_), else a 32-bit one (_SM_), in
-/// 0xF0000-0xFFFFF. Its address and length, or zeros.
-unsafe fn find_smbios() -> (u64, u64) {
-    let len = |a: u64| rd::<u8>(a) as u64;
-    let whole = |a: u64, n: u64| n >= 16 && (0..n).fold(0u8, |s, i| s.wrapping_add(rd::<u8>(a + i))) == 0;
-    let segment = || (0xf0000..0x100000u64).step_by(16);
-    let sm3 = segment().find(|&a| rd::<[u8; 5]>(a) == *b"_SM3_" && whole(a, len(a + 6))).map(|a| (a, len(a + 6)));
-    let sm = || segment().find(|&a| rd::<[u8; 4]>(a) == *b"_SM_" && whole(a, len(a + 5))).map(|a| (a, len(a + 5)));
-    sm3.or_else(sm).unwrap_or((0, 0))
+/// The first GiBs [`main`] maps on a CPU without 1 GiB pages.
+const LOW_GIB: u64 = 62;
+/// The same of [`early_map`].
+const EARLY_GIB: u64 = 4;
+
+/// The initrd's address and size, or zeros.
+unsafe fn initrd(bp: u64) -> (u64, u64) {
+    let hi = |lo: u64, hi: u64| unsafe { rd::<u32>(bp + lo) as u64 | (rd::<u32>(bp + hi) as u64) << 32 };
+    match hi(bp::RAMDISK_SIZE, bp::EXT_RAMDISK_SIZE) {
+        0 => (0, 0),
+        n => (hi(bp::RAMDISK_IMAGE, bp::EXT_RAMDISK_IMAGE), n),
+    }
 }
 
-/// Identity map of the first 1 TiB in 1 GiB pages. CPUs without them get
-/// 2 MiB pages for the first low_gib GiB plus the GiB holding x and y (pt
-/// needs 4 + low_gib + 2 pages then). A PML5 sits on top for kernels running
-/// LA57. Returns the CR3 value to use.
+/// What the shim itself has mapped: the first 4 GiB, boot_params, the shim (`at`) and the initrd's ends.
+unsafe fn early(bp: u64, at: u64) -> Map {
+    let (rda, rdsz) = initrd(bp);
+    Map { gib_pages: gib_pages(), low: EARLY_GIB, more: [bp, at, rda, rda.wrapping_add(rdsz.saturating_sub(1))] }
+}
+
+/// head.s's: page tables at pt, of Map::pages(EARLY_GIB) pages. Returns the CR3 value to use.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn idmap(pt: *mut u64, low_gib: u64, x: u64, y: u64) -> u64 {
-    ptr::write_bytes(pt, 0, (4 + low_gib as usize + 2) * 512);
-    let (pml5, pml4, pdpt) = (pt, pt.add(512), pt.add(1024));
-    *pml5 = pml4 as u64 | 3;
-    *pml4 = pdpt as u64 | 3;
-    *pml4.add(1) = pdpt.add(512) as u64 | 3;
-    let gib_pages = gib_pages();
-    let mut pd = pt.add(2048);
-    for g in 0..1024u64 {
-        if gib_pages {
-            *pdpt.add(g as usize) = g << 30 | 0x83;
-        } else if g < low_gib || g == x >> 30 || g == y >> 30 {
-            for i in 0..512u64 {
-                *pd.add(i as usize) = (g << 30) + (i << 21) + 0x83;
-            }
-            *pdpt.add(g as usize) = pd as u64 | 3;
-            pd = pd.add(512);
-        }
-    }
+pub unsafe extern "C" fn early_map(pt: *mut u64, bp: u64) -> u64 {
+    const LEN: usize = Map::pages(EARLY_GIB) as usize * 512;
+    cr3(&Tables::new(core::slice::from_raw_parts_mut(pt, LEN), &early(bp, pt as u64)))
+}
+
+/// The root of `t` for CR3: its PML5 for kernels running LA57.
+unsafe fn cr3(t: &Tables) -> u64 {
     let cr4: u64;
     asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack));
-    if cr4 & 1 << 12 != 0 { pml5 as u64 } else { pml4 as u64 }
-}
-
-/// The GiBs [`main`] maps with 2 MiB pages on a CPU without 1 GiB pages.
-const LOW_GIB: u64 = 64;
-
-/// Whether [`main`]'s [`idmap`] maps all of [a, a + n).
-fn mapped(a: u64, n: u64, uncached: [u64; 2]) -> bool {
-    let Some(last) = a.checked_add(n.saturating_sub(1)) else { return false };
-    let gib_pages = gib_pages();
-    (a >> 30..=last >> 30).all(|g| g < 1024 && (gib_pages || g < LOW_GIB || uncached.iter().any(|&u| u >> 30 == g)))
+    let (pml5, pml4) = t.roots();
+    if cr4 & 1 << 12 != 0 { pml5 } else { pml4 }
 }
 
 #[allow(unused_unsafe)] // __cpuid is safe in newer Rust, unsafe down to 1.92
@@ -346,43 +334,9 @@ fn gib_pages() -> bool {
     unsafe { __cpuid(0x8000_0001) }.edx & 1 << 26 != 0
 }
 
-/// Uncached, for MMIO.
-unsafe fn uncached(pt: *mut u64, a: u64) {
-    let g = a >> 30;
-    if g >= 1024 {
-        return;
-    }
-    let e = pt.add(1024 + g as usize);
-    if *e & 0x80 != 0 {
-        *e |= 0x18;
-    } else if *e & 1 != 0 {
-        *((*e & !0xfff) as *mut u64).add((a >> 21 & 511) as usize) |= 0x18;
-    }
-}
-
-/// Write-combining for the framebuffer [a, a + n), as Linux maps one: in RAM (a GPU's carve-out)
-/// U-Boot's console would otherwise stay in the CPU's caches. Its 2 MiB pages get PAT entry 1,
-/// which becomes WC as Linux sets it; a 1 GiB page there is split first, into a PD from those
-/// that 1 GiB pages leave unused.
-unsafe fn write_combining(pt: *mut u64, a: u64, n: u64) {
-    let mut spare = pt.add(2048);
-    for m in (a & !0x1f_ffff..a + n).step_by(0x20_0000) {
-        let g = m >> 30;
-        if g >= 1024 {
-            return;
-        }
-        let e = pt.add(1024 + g as usize);
-        if *e & 0x80 != 0 {
-            for i in 0..512u64 {
-                *spare.add(i as usize) = (g << 30) + (i << 21) + 0x83;
-            }
-            *e = spare as u64 | 3;
-            spare = spare.add(512);
-        }
-        if *e & 1 != 0 {
-            *((*e & !0xfff) as *mut u64).add((m >> 21 & 511) as usize) |= 0x8;
-        }
-    }
+/// PAT entry 1 is write-combining, as Linux sets it: for the framebuffer, as Linux maps one. In RAM (a GPU's
+/// carve-out) U-Boot's console would otherwise stay in the CPU's caches.
+unsafe fn pat1_write_combining() {
     let (lo, hi): (u32, u32);
     asm!("rdmsr", in("ecx") IA32_PAT, out("eax") lo, out("edx") hi, options(nomem, nostack));
     asm!("wrmsr", in("ecx") IA32_PAT, in("eax") lo & !0xff00 | 0x100, in("edx") hi, options(nomem, nostack));
@@ -402,68 +356,16 @@ unsafe fn cmdline(bp: u64) {
     }
     *cb.add(cn) = 0;
     let os = ONESHOT as *mut u16;
-    let mut on = 0;
-    for a in core::slice::from_raw_parts(cb, cn).split(|&c| c == b' ') {
-        if let Some(v) = a.strip_prefix(b"psboot.uefi.entry=") {
-            on = v.len().min(255);
-            for (i, &c) in v.iter().take(on).enumerate() {
-                *os.add(i) = c as u16;
-            }
-        }
+    let entry = parse::one_shot(core::slice::from_raw_parts(cb, cn)).unwrap_or_default();
+    let on = entry.len().min(255);
+    for (i, &c) in entry[..on].iter().enumerate() {
+        *os.add(i) = c as u16;
     }
     *os.add(on) = 0;
     wr(slots::CMDLINE, cb as u64);
     wr(slots::CMDLINE + 8, cn as u64);
     wr(slots::ONESHOT, ONESHOT);
     wr(slots::ONESHOT + 8, if on > 0 { (on as u64 + 1) * 2 } else { 0 });
-}
-
-/// The end of the PE file at a: its last section or its signature, or 0.
-/// Its headers have to be in its first page.
-unsafe fn pe_end(a: u64, size: u64) -> u64 {
-    let head = size.min(0x1000);
-    let pe = rd::<u32>(a + 0x3c) as u64;
-    if rd::<u16>(a) != 0x5a4d || pe + 0x108 > head || rd::<u32>(a + pe) != 0x4550 || rd::<u16>(a + pe + 0x18) != 0x20b {
-        return 0;
-    }
-    let (n, opt) = (rd::<u16>(a + pe + 6) as u64, rd::<u16>(a + pe + 0x14) as u64);
-    // PE32+: the certificate table, a file offset, is data directory 4.
-    let mut end = match opt >= 0x98 {
-        true => rd::<u32>(a + pe + 0x18 + 0x90) as u64 + rd::<u32>(a + pe + 0x18 + 0x94) as u64,
-        false => 0,
-    };
-    let sections = a + pe + 0x18 + opt;
-    for i in 0..n {
-        let s = sections + i * 40;
-        if s + 40 - a > head {
-            return 0;
-        }
-        end = end.max(rd::<u32>(s + 20) as u64 + rd::<u32>(s + 16) as u64);
-    }
-    if end <= size { end } else { 0 }
-}
-
-/// The length of the cpio archives (newc) at a, up to their last trailer, or 0.
-unsafe fn cpio_len(a: u64, size: u64) -> u64 {
-    let hex = |p: u64| (0..8).try_fold(0, |v, i| Some(v << 4 | (rd::<u8>(p + i) as char).to_digit(16)? as u64));
-    let (mut off, mut end) = (0, 0);
-    while off + 110 <= size && rd::<[u8; 5]>(a + off) == *b"07070" {
-        let (Some(len), Some(nlen)) = (hex(a + off + 54), hex(a + off + 94)) else { break };
-        let name = a + off + 110;
-        off = ((off + 110 + nlen).next_multiple_of(4) + len).next_multiple_of(4);
-        if off <= size && nlen == 11 && rd::<[u8; 11]>(name) == *b"TRAILER!!!\0" {
-            end = off;
-        }
-    }
-    end
-}
-
-/// The end of the ESP image (an MBR, partition 1 of type 0xef) at a, or 0.
-unsafe fn esp_end(a: u64) -> u64 {
-    if rd::<u16>(a + 510) != 0xaa55 || rd::<u8>(a + 450) != 0xef {
-        return 0;
-    }
-    (rd::<u32>(a + 454) as u64 + rd::<u32>(a + 458) as u64) * 512
 }
 
 /// shim!'s: boot_params and the platform function; returns the CR3 value for U-Boot.
@@ -496,30 +398,25 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
             wr(bp + bp::ACPI_RSDP_ADDR, (*sv).rsdp);
         }
     }
-    let map = &(&(*sv).map)[..((*sv).n as usize).min(bp::E820_MAX as usize)];
+    let e820 = &(&(*sv).map)[..((*sv).n as usize).min(bp::E820_MAX as usize)];
 
-    let rdsz = rd::<u32>(bp + bp::RAMDISK_SIZE) as u64 | (rd::<u32>(bp + bp::EXT_RAMDISK_SIZE) as u64) << 32;
-    let rda = match rdsz {
-        0 => 0,
-        _ => rd::<u32>(bp + bp::RAMDISK_IMAGE) as u64 | (rd::<u32>(bp + bp::EXT_RAMDISK_IMAGE) as u64) << 32,
-    };
+    let (rda, rdsz) = initrd(bp);
+    let mut map =
+        Map { gib_pages: gib_pages(), low: LOW_GIB, more: [0, 0, rda, rda.wrapping_add(rdsz.saturating_sub(1))] };
+    // None where U-Boot could not read it.
+    let (rda, rdsz) = if map.covers(rda, rdsz) { (rda, rdsz) } else { (0, 0) };
     // The initrd is an EFI application (a UKI, or a kernel with its initramfs
     // after it) or an ESP image; what follows either is the application's
     // initrd or goes after the ESP's initrd.img. A cpio the loader put
     // in front (its files for the OS) goes behind.
-    // head.s maps only the first 4 GiB here without 1 GiB pages.
-    if rdsz >= 512 && (gib_pages() || rda + rdsz <= 1 << 32) {
-        let pre = cpio_len(rda, rdsz);
-        if pre != 0 && pre + 512 <= rdsz && (pe_end(rda + pre, rdsz - pre) != 0 || esp_end(rda + pre) != 0) {
-            core::slice::from_raw_parts_mut(rda as *mut u8, rdsz as usize).rotate_left(pre as usize);
-        }
+    let seen = rdsz != 0 && early(bp, 0).covers(rda, rdsz);
+    let b = if seen { core::slice::from_raw_parts_mut(rda as *mut u8, rdsz as usize) } else { &mut [] };
+    let pre = parse::cpio_len(b);
+    if pre != 0 && (parse::pe_end(&b[pre..]).is_some() || parse::esp_end(&b[pre..]).is_some()) {
+        b.rotate_left(pre);
     }
-    let seen = rdsz >= 512 && (gib_pages() || rda + 0x1000 <= 1 << 32);
-    let (efi, esp_end) = match seen {
-        false => (0, 0),
-        true => (pe_end(rda, rdsz), esp_end(rda)),
-    };
-    let end = if efi != 0 { efi } else { esp_end };
+    let efi = parse::pe_end(b).unwrap_or(0) as u64;
+    let end = if efi != 0 { efi } else { parse::esp_end(b).unwrap_or(0) as u64 };
     wr(slots::EFI, if efi != 0 { rda } else { 0 });
     wr(slots::EFI + 8, efi);
     wr(slots::ESP, if efi != 0 { 0 } else { rda });
@@ -539,36 +436,22 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     wr(slots::ENV_LEN, n as u64);
     // Out of U-Boot's RAM, each where the ones before it leave room.
     let esp = ((rda & !0xfff), (rda + rdsz + 0xfff) & !0xfff, lb::MEM_RESERVED);
-    let acpi = (p.acpi[0], p.acpi[0] + p.acpi[1], lb::MEM_ACPI);
-    let (mut holes, mut nh) = ([(0u64, 0u64, 0u32); 7], 0);
-    for (s, e, ty) in [(RESV, RESV + RESV_SIZE, lb::MEM_TABLE), esp, acpi] {
-        let before = nh;
-        let mut a = s;
-        while a < e {
-            if let Some(o) = holes[..before].iter().find(|o| (o.0..o.1).contains(&a)) {
-                a = o.1;
-                continue;
-            }
-            let b = holes[..before].iter().map(|o| o.0).filter(|&b| b > a).fold(e, u64::min);
-            holes[nh] = (a, b, ty);
-            nh += 1;
-            a = b;
-        }
-    }
-    let holes = &mut holes[..nh];
-    holes.sort_unstable_by_key(|h| h.0);
+    let acpi = (p.acpi[0], p.acpi[0] + p.acpi[1], lb::MEM_ACPI_KEPT);
+    let mut holes = [(0, 0, 0); HOLES];
+    let holes = ram::holes([(RESV, RESV + RESV_SIZE, lb::MEM_TABLE), esp, acpi], &mut holes);
+    map.more[..2].copy_from_slice(&p.uncached);
 
     let mut t = Table { len: 24, n: 0 };
     let rec = t.len;
     t.p32(lb::MEMORY);
     t.p32(0);
-    for e in map {
-        let (a, s) = (e.addr, e.size);
+    for e in e820 {
+        let (a, end) = (e.addr, e.addr.saturating_add(e.size));
         // E820's types up to 5 are coreboot's too.
         match e.ty {
-            lb::MEM_RAM => t.ram(a, a + s, holes),
-            ty @ 0..=lb::MEM_UNUSABLE => t.range(a, s, ty),
-            _ => t.range(a, s, lb::MEM_RESERVED),
+            lb::MEM_RAM => ram::ram(a, end, holes, map.end(), |r| t.range(r)),
+            ty @ 0..=lb::MEM_UNUSABLE => t.range((a, end, ty)),
+            _ => t.range((a, end, lb::MEM_RESERVED)),
         }
     }
     wr(CB + rec + 4, (t.len - rec) as u32);
@@ -596,11 +479,10 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
         t.p64(rsdp);
         t.n += 1;
     }
-    let (smbios, len) = find_smbios();
-    if smbios != 0 {
+    if let Some((at, len)) = parse::smbios(core::slice::from_raw_parts(BIOS as *const u8, 0x1_0000)) {
         t.p32(lb::CBMEM_ENTRY);
         t.p32(24);
-        t.p64(smbios);
+        t.p64(BIOS + at as u64);
         t.p32(len as u32);
         t.p32(lb::CBMEM_ID_SMBIOS);
         t.n += 1;
@@ -622,7 +504,7 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
         }
     }
     // U-Boot keeps these page tables: a framebuffer outside them faults at its first write.
-    if lfb && mapped(fb.0, fb.1, p.uncached) {
+    if lfb && map.covers(fb.0, fb.1) {
         t.p32(lb::FRAMEBUFFER);
         t.p32(40);
         t.p64(fb.0);
@@ -647,14 +529,13 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     wr(CB + 8, 0u32);
     wr(CB + 8, ipsum(CB, 24));
 
-    let pt = RESV as *mut u64;
-    let cr3 = idmap(pt, LOW_GIB, p.uncached[0], p.uncached[1]);
-    for a in p.uncached.into_iter().filter(|&a| a != 0) {
-        uncached(pt, a);
-    }
+    let mut pt = Tables::new(core::slice::from_raw_parts_mut(RESV as *mut u64, PT_SIZE as usize / 8), &map);
+    p.uncached.into_iter().filter(|&a| a != 0).for_each(|a| pt.uncached(a));
     if fb.0 != 0 && fb.1 != 0 {
-        write_combining(pt, fb.0, fb.1);
+        pt.write_combining(fb.0, fb.1);
+        pat1_write_combining();
     }
+    let cr3 = cr3(&pt);
     ptr::write_bytes(GDT_DESC as *mut u8, 0, 0x1000);
     let gdt = (GDT_DESC + 0x10) as *mut u64;
     *gdt.add(2) = 0x00cf9b000000ffff;
@@ -666,6 +547,7 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     cr3
 }
 
+#[cfg(not(test))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     loop {

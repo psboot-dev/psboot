@@ -5,6 +5,10 @@ edition = "2024"
 license = "Apache-2.0"
 publish = false
 
+# rustdoc would link head.s.
+[lib]
+doctest = false
+
 [dependencies]
 psboot-logo = { path = "../crates/lib/psboot-logo" }
 
