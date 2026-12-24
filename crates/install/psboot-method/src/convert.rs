@@ -116,6 +116,8 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     if shrink.is_some() {
         // The installer makes the ESP after the root, so its program must be there before anything shrinks.
         platform_program().map_err(|e| format!("{e}: nothing would make the ESP"))?;
+    } else if let Some(to) = p.backend {
+        bootc::check_esp(root, &d.esp, to)?;
     }
     let (image, added) = match p.backend {
         Some(_) => {
@@ -184,6 +186,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         }
         // The platform program adds the ESP to the partition table and tells the kernel.
         live(&platform_program()?, &["esp"])?;
+        bootc::check_esp(root, &d.esp, Backend::Composefs)?;
     }
     match p.fs {
         Some(FsStep::ToBtrfs) => {
