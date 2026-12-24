@@ -1,0 +1,167 @@
+name: runtime
+
+# What psboot's installers unpack into RAM, as OCI artifacts by one index for amd64 and arm64:
+# ghcr.io/<owner>/psboot-install-runtime (build/runtime, with the install method) and psboot-partitioner
+# (build/partitioner), and psboot-install through that runtime. tests.yml runs it; on its own each week, for a base
+# image that moved.
+# An installer names them by digest, so a build stays: it is tagged by its key (build/runtime.sh key) and pushed once, by
+# the pull request that changes it or by main, and none is deleted. main also tags its build contract-<n>, the newest
+# that speaks that method contract, and latest.
+
+on:
+  workflow_call:
+  schedule:
+    - cron: "0 0 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FEDORA: 45
+
+jobs:
+  key:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      runtime: ${{ steps.key.outputs.runtime }}
+      partitioner: ${{ steps.key.outputs.partitioner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: key
+        run: |
+          for what in runtime partitioner; do
+            key="$(bash build/runtime.sh key "$what")"
+            echo "$what $key"
+            echo "$what=$key" >> "$GITHUB_OUTPUT"
+          done
+
+  build:
+    needs: key
+    name: ${{ matrix.what }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [runtime, partitioner]
+        arch: [amd64, arm64]
+    env:
+      WHAT: ${{ matrix.what }}
+      IMAGE: ${{ matrix.what == 'runtime' && 'psboot-install-runtime' || 'psboot-partitioner' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Whether this build is there already
+        id: have
+        env:
+          KEY: ${{ needs.key.outputs[matrix.what] }}
+        run: |
+          command -v skopeo > /dev/null || sh .github/apt.sh install skopeo
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE:${KEY#* }-${{ matrix.arch }}"
+          { echo "base=${KEY% *}"; echo "image=$image"; } >> "$GITHUB_OUTPUT"
+          ! skopeo inspect --raw "docker://$image" > /dev/null || echo "there=true" >> "$GITHUB_OUTPUT"
+      - name: Build
+        if: steps.have.outputs.there != 'true'
+        env:
+          BASE: ${{ steps.have.outputs.base }}
+        run: |
+          sh .github/apt.sh install podman zstd
+          [ "$WHAT" = partitioner ] || sh .github/rust.sh
+          PODMAN="sudo podman" bash build/runtime.sh build "$WHAT" "$BASE" "$WHAT.tar.zst"
+      - name: blivet-gui sees the disks it may change and no other, and leaves none in use
+        if: steps.have.outputs.there != 'true' && matrix.what == 'partitioner'
+        run: |
+          sh .github/apt.sh install qemu-utils gdisk cryptsetup-bin
+          sudo bash tests/partitioner.sh localhost/psboot-partitioner
+      - name: Push
+        if: steps.have.outputs.there != 'true'
+        env:
+          TOKEN: ${{ github.token }}
+          TAGGED: ${{ steps.have.outputs.image }}
+        run: |
+          echo "$TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          sudo podman artifact add "$TAGGED" "$WHAT.tar.zst"
+          sudo podman artifact push "$TAGGED"
+
+  index:
+    needs: [key, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      runtime: ${{ steps.runtime.outputs.ref }}
+      partitioner: ${{ steps.partitioner.outputs.ref }}
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: runtime
+        env:
+          KEY: ${{ needs.key.outputs.runtime }}
+        run: |
+          tags=()
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            contract="$(sed -n 's/^const CONTRACT: &str = "\([0-9]*\)";$/\1/p' crates/install/psboot-method/src/main.rs)"
+            tags=("contract-${contract:?}" latest)
+          fi
+          bash .github/index.sh psboot-install-runtime "${KEY#* }" "${tags[@]}"
+      - id: partitioner
+        env:
+          KEY: ${{ needs.key.outputs.partitioner }}
+        run: |
+          tags=()
+          [ "$GITHUB_REF" != refs/heads/main ] || tags=(latest)
+          bash .github/index.sh psboot-partitioner "${KEY#* }" "${tags[@]}"
+
+  install:
+    needs: index
+    name: ${{ matrix.test }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { test: install, arch: amd64 }
+          - { test: install, arch: arm64 }
+          - { test: convert, arch: amd64 }
+    env:
+      RUNTIME: ${{ needs.index.outputs.runtime }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: psboot-install, with this runtime for its own
+        run: |
+          sh .github/apt.sh install musl-tools podman skopeo dosfstools mtools gdisk btrfs-progs
+          sh .github/rust.sh
+          PSBOOT_INSTALL_RUNTIME="$RUNTIME" sh build/install.sh "$(uname -m)"
+      # The composefs backend installs an image with systemd-boot in it: made again for a new base.
+      - name: The image to install, fedora-bootc with systemd-boot
+        id: image
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          base="quay.io/fedora/fedora-bootc:$FEDORA"
+          base="${base%:*}@sha256:$(skopeo inspect --raw --retry-times 3 "docker://$base" | sha256sum | cut -d' ' -f1)"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-install-test:fedora-bootc-$FEDORA-${base: -64:12}-${{ matrix.arch }}"
+          echo "ref=$image" >> "$GITHUB_OUTPUT"
+          ! skopeo inspect --raw "docker://$image" > /dev/null || exit 0
+          bash tests/pull.sh "$base"
+          printf 'FROM %s\nRUN dnf -y install systemd-boot-unsigned && dnf clean all\n' "$base" |
+            sudo podman build -q -t "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - .
+          echo "$TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          sudo podman push "$image"
+      - name: In the free space of a Mac's disk, beside psboot, and removed again
+        if: matrix.test == 'install'
+        run: sudo bash tests/install.sh "target/$(uname -m)-unknown-linux-musl/release/psboot-install" "$RUNTIME" "${{ steps.image.outputs.ref }}"
+      - name: A root converted in place, back, and for good
+        if: matrix.test == 'convert'
+        run: sudo bash tests/convert.sh "target/$(uname -m)-unknown-linux-musl/release/psboot-install" "${{ steps.image.outputs.ref }}"

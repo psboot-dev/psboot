@@ -10,7 +10,7 @@ and the platform API. This file is the one place that states them.
   The kernel bundle, the installer protocol, `connection.json` and the sets have their number here only.
 - A reader ignores catalog keys it does not know. Adding a key to the catalog does not raise its version.
 - Only a breaking change raises a number: a key, option, step or file removed or renamed, a meaning or type
-  changed, or something added that the other side must understand to work. The images' method refuses options it
+  changed, or something added that the other side must understand to work. The method refuses options it
   does not know, so a new option that the installer passes to the method is a breaking change.
 
 ## Image catalog, version 3
@@ -70,6 +70,12 @@ A `digest` is also the digest in the `index.json` of an OCI image layout copied 
 
 The installer (psboot-install, psboot-ps5's ps5-install) unpacks the list's `runtime` and runs its method chrooted
 into it. The method knows how the images install; the installer knows the platform and its drives.
+
+The runtime is `ghcr.io/<owner>/psboot-install-runtime`, an OCI index for amd64 and arm64 of an artifact with one
+layer, a `tar.zst` of its file system. `build/runtime.sh` builds it from `build/runtime` and the method,
+`crates/install/psboot-method`; tests.yml pushes it (`.github/workflows/runtime.yml`). Its tag `contract-3` is the
+newest build whose method speaks contract 3, and `latest` the newest of all. A build is never deleted, so a digest
+stays good.
 
 - The method is `/usr/libexec/psboot-install/method` in the runtime.
 - `method contract` prints `3` and exits with 0. The installer refuses a runtime whose method prints another value

@@ -1,0 +1,290 @@
+//! The bootc install method: /usr/libexec/psboot-install/method in the runtime (build/runtime). An installer
+//! (psboot-install, or psboot-ps5's ps5-install) runs it chrooted there for every root and for `convert`, by the
+//! method contract in docs/contracts.md. The installer names the devices, and the method asks the installer's
+//! METHOD_PLATFORM program for the steps that depend on the platform.
+mod bootc;
+mod convert;
+mod ps5;
+mod shared;
+mod sys;
+
+use bootc::{Backend, Filesystem, Install};
+use convert::Drive;
+use std::process::exit;
+use sys::Res;
+
+/// The method contract this method speaks, which the installer names in METHOD_CONTRACT.
+const CONTRACT: &str = "3";
+
+const USAGE: &str = "\
+The bootc install method, which an installer runs in its runtime (method contract 3).
+
+Usage (on the PS5: sudo ps5-install method convert --target m2|usb ..., which names the drive's devices):
+  convert DRIVE [--filesystem FS] [--backend BACKEND] [--source oci:DIR] [IMAGE]
+                        convert a root in place (the M.2 SSD's from the USB drive's Linux, or the other way):
+                        ext4 to btrfs; btrfs back to the ext4 in ext2_saved, losing what was written since;
+                        or to another backend, installing IMAGE (default: the one the root follows) beside
+                        the old install, with its /var and /etc changes, and the kernel arguments added to
+                        an ostree install
+  convert DRIVE --rollback   go back to the old install (the file system stays)
+  convert DRIVE --finish     delete the old install and ext4's copy
+  -y, --yes             do not ask
+  DRIVE: --root DEV --esp DEV --label LABEL [--format-esp] [--shrink-for-esp SECTORS]
+
+Run by the installer:
+  install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP] --filesystem FS
+          --backend BACKEND --label LABEL [-- BOOTC ARGS]
+  contract              the method contract it speaks
+
+--esp ESP is formatted for the root's boot files. --shared-esp ESP (composefs only) keeps the platform's loader,
+which stays: it is not formatted, bootctl installs nothing there, every file on it before is there after, the
+same, or the install fails; it must be its disk's only ESP that bootc sees, hold no other system's boot entries
+and have 256 MiB free.
+
+IMAGE is the registry's, which the installed system follows. --source oci:DIR installs it from DIR, an OCI image
+layout holding that one image (skopeo copy --preserve-digests docker://IMAGE@DIGEST oci:DIR), fetching nothing.";
+
+/// sysexits.h's EX_USAGE.
+const EXIT_USAGE: i32 = 64;
+
+fn usage_error(msg: &str) -> ! {
+    eprintln!("method: {msg}\n\n{USAGE}");
+    exit(EXIT_USAGE)
+}
+
+/// `--name value` and `--name=value` options, switches, the words, and what follows `--`.
+#[derive(Default)]
+struct Args {
+    opts: Vec<(String, String)>,
+    switches: Vec<String>,
+    words: Vec<String>,
+    rest: Vec<String>,
+}
+
+const SWITCHES: [&str; 6] = ["-y", "--yes", "--rollback", "--finish", "--format-esp", "-h"];
+const INSTALL_OPTS: [&str; 8] = ["image", "source", "part", "esp", "shared-esp", "filesystem", "backend", "label"];
+const CONVERT_OPTS: [&str; 7] = ["root", "esp", "label", "shrink-for-esp", "filesystem", "backend", "source"];
+
+impl Args {
+    fn parse(argv: impl IntoIterator<Item = String>) -> Res<Args> {
+        let mut a = Args::default();
+        let mut argv = argv.into_iter();
+        while let Some(arg) = argv.next() {
+            if arg == "--" {
+                a.rest.extend(argv);
+                break;
+            }
+            if SWITCHES.contains(&arg.as_str()) || arg == "--help" {
+                a.switches.push(arg);
+            } else if let Some(o) = arg.strip_prefix("--") {
+                let (name, value) = match o.split_once('=') {
+                    Some((n, v)) => (n.to_string(), v.to_string()),
+                    None => (o.to_string(), argv.next().ok_or_else(|| format!("--{o} needs a value"))?),
+                };
+                a.opts.push((name, value));
+            } else if arg.starts_with('-') && arg.len() > 1 {
+                return Err(format!("unknown option {arg}"));
+            } else {
+                a.words.push(arg);
+            }
+        }
+        Ok(a)
+    }
+
+    fn opt(&self, name: &str) -> Option<&str> {
+        self.opts.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
+    fn need(&self, name: &str) -> Res<&str> {
+        self.opt(name).ok_or_else(|| format!("no --{name}"))
+    }
+
+    fn has(&self, s: &str) -> bool {
+        self.switches.iter().any(|w| w == s)
+    }
+
+    /// The first option that is not one of allowed.
+    fn unknown(&self, allowed: &[&str]) -> Option<&str> {
+        self.opts.iter().map(|(n, _)| n.as_str()).find(|n| !allowed.contains(n))
+    }
+}
+
+fn main() {
+    for (k, v) in ps5::ENV {
+        unsafe { std::env::set_var(k, v) };
+    }
+    let a = Args::parse(std::env::args().skip(1)).unwrap_or_else(|e| usage_error(&e));
+    if a.has("-h") || a.has("--help") {
+        println!("{USAGE}");
+        exit(0);
+    }
+    let yes = a.has("-y") || a.has("--yes");
+    let only = |allowed: &[&str]| {
+        if let Some(o) = a.unknown(allowed) {
+            usage_error(&format!("unknown option --{o}"))
+        }
+    };
+    let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["contract"] => {
+            println!("{CONTRACT}");
+            exit(0)
+        }
+        // The contract is checked first because an installer of another contract passes other options.
+        ["install"] => contract().and_then(|_| {
+            only(&INSTALL_OPTS);
+            install(&a)
+        }),
+        ["convert", ref image @ ..] if image.len() < 2 => contract().and_then(|_| {
+            only(&CONVERT_OPTS);
+            convert(&a, image.first().copied(), yes)
+        }),
+        [] => usage_error("no command"),
+        _ => usage_error(&format!("unknown command: {}", a.words.join(" "))),
+    };
+    if let Err(e) = r {
+        sys::log(&e);
+        exit(1);
+    }
+}
+
+/// Checks that the installer speaks this method's contract.
+fn contract() -> Res {
+    match std::env::var("METHOD_CONTRACT") {
+        Ok(c) if c == CONTRACT => Ok(()),
+        c => Err(format!(
+            "the installer speaks method contract {}, this method {CONTRACT}: the runtime and the installer do not match",
+            c.ok().filter(|c| !c.is_empty()).as_deref().unwrap_or("none")
+        )),
+    }
+}
+
+fn convert(a: &Args, image: Option<&str>, yes: bool) -> Res {
+    let shrink_for_esp =
+        a.opt("shrink-for-esp").map(|s| s.parse().map_err(|_| format!("--shrink-for-esp {s}: sectors")));
+    let d = Drive {
+        root: a.need("root")?.into(),
+        esp: a.need("esp")?.into(),
+        format_esp: a.has("--format-esp"),
+        shrink_for_esp: shrink_for_esp.transpose()?,
+        again: std::env::var("METHOD_COMMAND").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| "convert".into()),
+    };
+    // The contract requires --label. The method does not use it because bootc names the root by its UUID.
+    a.need("label")?;
+    if a.has("--rollback") {
+        return convert::rollback(&d, yes);
+    }
+    if a.has("--finish") {
+        return convert::finish(&d, yes);
+    }
+    let fs = a.opt("filesystem").map(Filesystem::named).transpose()?;
+    let backend = a.opt("backend").map(str::parse).transpose()?;
+    let source = source(a)?.map(String::from);
+    convert::start(&d, &convert::Want { fs, backend, image: image.map(String::from), source }, yes)
+}
+
+/// `--source oci:DIR`'s DIR, which holds an OCI image layout.
+fn source(a: &Args) -> Res<Option<&str>> {
+    let dir = a.opt("source").map(bootc::oci_dir).transpose()?;
+    dir.map(bootc::has_layout).transpose()?;
+    Ok(dir)
+}
+
+fn install(a: &Args) -> Res {
+    let i = Install {
+        image: a.need("image")?,
+        source: source(a)?,
+        part: a.need("part")?,
+        esp: a.opt("esp"),
+        shared_esp: a.opt("shared-esp"),
+        fs: Filesystem::named(a.need("filesystem")?)?,
+        backend: a.need("backend")?.parse()?,
+        args: &a.rest,
+    };
+    // The installer labels the root with --label once the method is done. bootc names the root by its UUID.
+    a.need("label")?;
+    shared_esp_ok(&i)?;
+    bootc::install(&i)
+}
+
+/// Checks that --shared-esp comes without --esp and with composefs, which keeps its boot files on an ESP.
+fn shared_esp_ok(i: &Install) -> Res {
+    match (i.esp, i.shared_esp, i.backend) {
+        (Some(_), Some(_), _) => Err("--esp and --shared-esp: one ESP or the other".into()),
+        (_, Some(_), Backend::Ostree) => {
+            Err("--shared-esp is for composefs: ostree keeps its boot files in /boot".into())
+        }
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn args() {
+        let p = |v: &[&str]| Args::parse(v.iter().map(|s| s.to_string()));
+        let a = p(&["install", "--image=i", "--part", "/dev/x", "--", "--karg", "a"]).unwrap();
+        assert_eq!((a.opt("image"), a.opt("part")), (Some("i"), Some("/dev/x")));
+        assert_eq!((a.words, a.rest), (vec!["install".to_string()], vec!["--karg".to_string(), "a".into()]));
+        let a = p(&["convert", "-y", "--root", "/dev/r", "--esp=/dev/e", "--format-esp", "--finish"]).unwrap();
+        assert!(a.has("-y") && a.has("--finish") && a.has("--format-esp") && a.opt("esp") == Some("/dev/e"));
+        assert_eq!((a.opt("root"), a.unknown(&CONVERT_OPTS)), (Some("/dev/r"), None));
+        assert_eq!(a.words, ["convert"]);
+        assert_eq!(p(&["install", "--part"]).err().as_deref(), Some("--part needs a value"));
+        assert_eq!(p(&["-x"]).err().as_deref(), Some("unknown option -x"));
+        let a = p(&["convert", "--root", "r", "--filesytem", "btrfs"]).unwrap();
+        assert_eq!(a.unknown(&CONVERT_OPTS), Some("filesytem"));
+        let install = ["install", "--image=i", "--part", "p", "--esp", "e", "--filesystem", "f", "--backend", "b"];
+        let a = p(&[&install[..], &["--source", "oci:/s", "--label", "l", "--", "--karg", "a"]].concat()).unwrap();
+        assert_eq!(a.unknown(&INSTALL_OPTS), None);
+        assert_eq!(a.unknown(&CONVERT_OPTS), Some("image"));
+        assert_eq!((a.opt("image"), a.opt("source")), (Some("i"), Some("oci:/s")));
+        let a = p(&["convert", "--root", "r", "--source=oci:/s", "img"]).unwrap();
+        assert_eq!((a.unknown(&CONVERT_OPTS), a.opt("source")), (None, Some("oci:/s")));
+        assert_eq!(a.words, ["convert", "img"]);
+        let a = p(&["install", "--shared-esp=/dev/nvme0n1p4", "--part", "p"]).unwrap();
+        assert_eq!((a.opt("shared-esp"), a.opt("esp"), a.unknown(&INSTALL_OPTS)), (Some("/dev/nvme0n1p4"), None, None));
+        assert_eq!(a.unknown(&CONVERT_OPTS), Some("shared-esp"));
+    }
+
+    #[test]
+    fn shared_esps() {
+        let i = |esp, shared, backend| Install {
+            image: "i",
+            source: None,
+            part: "/dev/p",
+            esp,
+            shared_esp: shared,
+            fs: &bootc::EXT4,
+            backend,
+            args: &[],
+        };
+        assert_eq!(shared_esp_ok(&i(None, Some("/dev/e"), Backend::Composefs)), Ok(()));
+        assert_eq!(shared_esp_ok(&i(Some("/dev/e"), None, Backend::Composefs)), Ok(()));
+        assert_eq!(shared_esp_ok(&i(None, None, Backend::Ostree)), Ok(()));
+        let both = shared_esp_ok(&i(Some("/dev/e"), Some("/dev/e"), Backend::Composefs));
+        assert_eq!(both.err().as_deref(), Some("--esp and --shared-esp: one ESP or the other"));
+        let ostree = shared_esp_ok(&i(None, Some("/dev/e"), Backend::Ostree));
+        assert_eq!(
+            ostree.err().as_deref(),
+            Some("--shared-esp is for composefs: ostree keeps its boot files in /boot")
+        );
+    }
+
+    #[test]
+    fn sources() {
+        let src =
+            |v: &[&str]| source(&Args::parse(v.iter().map(|s| s.to_string())).unwrap()).map(|d| d.map(String::from));
+        assert_eq!(src(&["install", "--image", "i"]), Ok(None));
+        let e = src(&["install", "--source", "oci:/a:latest"]);
+        assert_eq!(e.err().as_deref(), Some("--source oci:/a:latest: oci:DIR, DIR an absolute path without a colon"));
+        let t = std::env::temp_dir().join(format!("psboot-method-source-{}", std::process::id()));
+        std::fs::create_dir_all(&t).unwrap();
+        let (dir, s) = (t.display().to_string(), format!("oci:{}", t.display()));
+        assert_eq!(src(&["install", "--source", &s]), Err(format!("{dir}: no OCI image layout (no index.json)")));
+        std::fs::write(t.join("index.json"), "{}").unwrap();
+        assert_eq!(src(&["install", "--source", &s]), Ok(Some(dir)));
+        std::fs::remove_dir_all(&t).unwrap();
+    }
+}

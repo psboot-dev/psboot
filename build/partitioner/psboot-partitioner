@@ -1,0 +1,56 @@
+#!/bin/bash
+# blivet-gui on the disks PSBOOT_DISKS names, until it is closed. In a chroot with the machine's /dev, /proc, /sys and
+# /lib/modules, and its own /run and /tmp; psboot has let go of the screen and the input devices.
+set -u
+export PATH=/usr/sbin:/usr/bin HOME=/root LANG="${LANG:-C.UTF-8}"
+# udevadm does nothing in a chroot otherwise.
+export SYSTEMD_IGNORE_CHROOT=1
+: "${PSBOOT_DISKS:?the disks to change}"
+
+mkdir -p /run/udev /run/lock /run/lvm /run/user/0
+chmod 700 /run/user/0
+/usr/lib/systemd/systemd-udevd --daemon
+udevadm trigger --action=add --subsystem-match=input --subsystem-match=drm --subsystem-match=graphics
+# No other disk: psboot-install has the drive locked, which udev would wait for.
+for d in $PSBOOT_DISKS; do
+    udevadm trigger --action=add --subsystem-match=block --sysname-match="${d##*/}" --sysname-match="${d##*/}p*"
+done
+udevadm settle -t 20
+
+# Device-mapper's from before are psboot's.
+dm() { find /sys/block -maxdepth 1 -name 'dm-*' -printf '%f\n' | sort; }
+PSBOOT_NOT="$(dm | tr '\n' ' ')"
+export PSBOOT_NOT
+
+# Text as large on a TV as psboot's own.
+lines="$(cat /sys/class/drm/*/modes 2>/dev/null | head -n 1 | sed 's/.*x\([0-9]*\).*/\1/')"
+GDK_DPI_SCALE="$(awk -v l="${lines:-1080}" 'BEGIN { s = l / 675; print s < 1 ? 1 : s }')"
+export GDK_DPI_SCALE GDK_BACKEND=wayland GTK_A11Y=none NO_AT_BRIDGE=1
+# GTK's icons, which are this image's own: bwrap cannot leave an initramfs, and GTK would have none.
+export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
+export XDG_RUNTIME_DIR=/run/user/0 WLR_RENDERER=pixman LIBSEAT_BACKEND=seatd
+seatd &
+seat=$!
+for _ in $(seq 50); do [ -S /run/seatd.sock ] && break; sleep 0.1; done
+cage -d -- blivet-gui
+status=$?
+
+# What it opened on the disks, closed again: nothing of it in use, all of it written. One a program that ends or udev
+# still reads takes another try.
+last=
+for _ in $(seq 20); do
+    udevadm settle -t 5
+    new="$(dm | grep -vxF "$(tr ' ' '\n' <<<"${PSBOOT_NOT:-none}")")"
+    [ -n "$new" ] || break
+    for d in $new; do
+        umount "/dev/$d" 2>/dev/null
+        # Only swap in use: swapoff opens any device to write, after which udev reads it, and it is busy again.
+        ! grep -q "^/dev/${d}[[:space:]]" /proc/swaps || swapoff "/dev/$d"
+        why="$(dmsetup remove --retry "/dev/$d" 2>&1)" || last="$d: $why"
+    done
+    sleep 0.5
+done
+[ -z "$new" ] || echo "still open: $last"
+kill "$seat"
+udevadm control --exit
+exit "$status"
