@@ -5,7 +5,7 @@
 use super::{Result, depmod, pack, run, scratch};
 use psboot_formats::cpio;
 use psboot_formats::kernel_bundle::{DIR, EFI, FILES, OPTIONAL, SIGNER, SUMS, UNITS};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -139,6 +139,16 @@ fn write_out(tree: &Tree, top: &str, dir: &Path) -> Result {
     Ok(())
 }
 
+/// Whether the modules.dep of `mods` in `tree` has all its modules: one added after depmod ran is found by no one.
+fn indexed(tree: &Tree, mods: &str) -> bool {
+    let dep = tree.get(&format!("{mods}/modules.dep")).map(|f| String::from_utf8_lossy(&f.1)).unwrap_or_default();
+    let listed: BTreeSet<&str> = dep.lines().filter_map(|l| l.split_once(':').map(|(m, _)| m)).collect();
+    let module = |p: &str| [".ko", ".ko.gz", ".ko.xz", ".ko.zst"].iter().any(|e| p.ends_with(e));
+    let mut files = tree.iter().filter(|(_, f)| f.0 & 0o170000 == cpio::FILE);
+    !listed.is_empty()
+        && files.all(|(p, _)| p.strip_prefix(mods).is_none_or(|p| !module(p) || listed.contains(&p[1..])))
+}
+
 /// psbootctl in the archive's bin/, and its units on it: the one that puts psboot on the ESP only for a bundle that
 /// `has_efi`.
 fn add_psbootctl(from: &Path, has_efi: bool, tree: &mut Tree) -> Result {
@@ -188,7 +198,7 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
     // The modules only: the kernel is the bundle's vmlinuz, and the image's initramfs is its own.
     let mods = format!("usr/lib/modules/{kver}");
     add(kdir, &mods, None, &["vmlinuz", "initramfs.img", "System.map", "build", "source"], &mut tree)?;
-    if tree.get(&format!("{mods}/modules.dep")).is_none_or(|f| f.1.is_empty()) {
+    if !indexed(&tree, &mods) {
         // depmod -b reads <base>/lib/modules.
         let w = scratch()?;
         let at_w = w.join("lib/modules").join(&kver);
@@ -432,6 +442,21 @@ mod tests {
         i.psbootctl = None;
         make(&m, &out, &i).unwrap();
         assert!(!read("units").contains("psboot-bless.service"));
+    }
+
+    /// A module that modules.dep does not name needs depmod; a link and what is not a module do not.
+    #[test]
+    fn modules_indexed() {
+        let file = |b: &str| (cpio::FILE | 0o644, b.as_bytes().to_vec());
+        let mut tree = Tree::from([("m/7/kernel/a.ko.xz".into(), file("")), ("m/7/modules.order".into(), file(""))]);
+        assert!(!indexed(&tree, "m/7"));
+        tree.insert("m/7/modules.dep".into(), file(""));
+        assert!(!indexed(&tree, "m/7"));
+        tree.insert("m/7/modules.dep".into(), file("kernel/a.ko.xz: kernel/b.ko.xz\n"));
+        tree.insert("m/7/weak-updates/a.ko.xz".into(), (cpio::LINK | 0o777, b"../kernel/a.ko.xz".to_vec()));
+        assert!(indexed(&tree, "m/7"));
+        tree.insert("m/7/kernel/b.ko.xz".into(), file(""));
+        assert!(!indexed(&tree, "m/7"));
     }
 
     /// One kernel's modules, and a kernel.
