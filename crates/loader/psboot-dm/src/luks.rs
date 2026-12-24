@@ -295,7 +295,7 @@ mod tests {
             ("digests/0/iterations", &[None, Some("0"), Some("1.5"), Some(r#""x""#)]),
             ("digests/0/hash", &[None, Some("1")]),
             ("digests/0/salt", &[Some(r#""*""#)]),
-            ("digests/0/segments", &[None, Some("[]"), Some("[0]"), Some(r#""0""#), Some(r#"["1"]"#)]),
+            ("digests/0/segments", &[None, Some("[0]"), Some(r#""0""#), Some(r#"["1"]"#)]),
             ("segments", &[None, Some("[]")]),
             ("segments/0", &[Some("null"), Some(r#""x""#)]),
             ("segments/0/offset", &[None, Some("true"), Some("-512"), Some("512.5"), Some(r#""x""#)]),
@@ -326,6 +326,7 @@ mod tests {
             ("digests/0", &[Some("1")]),
             ("digests/0/keyslots", &[None, Some("[]"), Some("[0]"), Some(r#""0""#), Some(r#"["1"]"#)]),
             ("digests/0/salt", &[None, Some("1")]),
+            ("digests/0/segments", &[Some("[]")]),
             ("digests/0/digest", &[Some(&format!("\"{salt}\""))]),
         ] {
             for &bad in bad {
@@ -375,6 +376,13 @@ mod tests {
         };
         let e = unlock2(&two, &f, b"any", 2048, &img, &stop).err().unwrap();
         assert_eq!((e.kind(), asked.get()), (io::ErrorKind::Interrupted, 1));
+
+        // An unbound keyslot before the one that opens it.
+        let unbound = header
+            .replace(r#""keyslots": {"0""#, r#""keyslots": {"0": {"type": "luks2"}, "1""#)
+            .replace(r#""keyslots": ["0"]"#, r#""keyslots": ["1"]"#)
+            .replace(r#""digests": {"0""#, r#""digests": {"1": {"keyslots": ["0"], "segments": []}, "0""#);
+        assert!(unlock(&Json::parse(&unbound).unwrap()).unwrap().is_some());
 
         // A keyslot or a segment is the one its digest names, whatever the name; of keyslots, the first 32.
         let named = |slot: &str, by: &str, more: usize| {
