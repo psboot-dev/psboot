@@ -3,7 +3,7 @@ use crate::bind::{self, Read};
 use crate::evdev::*;
 use crate::input::{Inputs, Key, Term};
 use crate::line;
-use crate::out::{OnScreen, Out, or, safe};
+use crate::out::{OnScreen, Out, safe};
 use crate::pointer::{Act, Cursor};
 use crate::{CONSOLE, serial};
 use psboot_rt::log;
@@ -47,15 +47,10 @@ struct Turn {
 
 /// One turn of a dialog's loop: the devices looked for again, a pad's change told to `out`, `draw` called with the
 /// cursor and whether the pad changed, then what the keys, the pointer and the serial console did within [`WAIT`].
-fn turn(
-    inputs: &mut Inputs,
-    out: &mut Out,
-    cur: &mut Cursor,
-    draw: impl FnOnce(&mut Out, &Inputs, &Cursor, bool),
-) -> Turn {
+fn turn(inputs: &mut Inputs, out: &mut Out, cur: &mut Cursor, draw: impl FnOnce(&mut Out, &Cursor, bool)) -> Turn {
     inputs.scan();
     let changed = out.pad(inputs.pad());
-    draw(out, inputs, cur, changed);
+    draw(out, cur, changed);
     let (events, acts) = inputs.events(WAIT, cur);
     let clicked = clicked(out, cur, &acts);
     Turn { events, term: inputs.term(), clicked }
@@ -83,7 +78,7 @@ pub fn tell(title: &str, label: &str, note: &str) {
     let ok = |&(kind, code, v): &(u16, u16, i32)| kind == EV_KEY && v == 1 && bind::TELL.event(kind, code, v).is_some();
     let (mut shown, mut card) = (false, false);
     loop {
-        let t = turn(&mut inputs, &mut out, &mut cur, |out, _, cur, changed| {
+        let t = turn(&mut inputs, &mut out, &mut cur, |out, cur, changed| {
             if changed || !shown || (card && out.hover_moved(&cur)) {
                 let keys = bind::TELL.hints(0);
                 card = out.ask(label, note, false, &keys, Some(0), &cur);
@@ -120,13 +115,8 @@ pub fn confirm_to(title: &str, label: &str, note: &str, verb: &str, warn: bool) 
     let mut cur = out.cursor();
     let (mut shown, mut card) = (false, false);
     let yes = loop {
-        let t = turn(&mut inputs, out, &mut cur, |out, inputs, cur, changed| {
+        let t = turn(&mut inputs, out, &mut cur, |out, cur, changed| {
             if changed || !shown || (card && out.hover_moved(&cur)) {
-                // Text has no hints: the keys go under the note.
-                let or = |key, act| or(inputs.pad(), key, bind::CONFIRM.on(act));
-                let keys = format!("{}: {verb}   {}: back", or("Enter", Key::Boot), or("Esc", Key::Back));
-                let text = format!("{}\n\n  {keys}", note.replace('\n', "\n  "));
-                let note = if out.pic.is_some() { note } else { &text };
                 let keys = bind::confirm(verb);
                 card = out.ask(label, note, warn, &keys, Some(0), &cur);
                 if !card {
