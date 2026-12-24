@@ -1,13 +1,13 @@
 //! What is trusted of what came over the network: https, pins, Secure Boot.
 use super::fetch::below;
 use super::{HTTPS, Pins};
-use psboot_net::http;
+use psboot_net::url::join;
 use std::path::Path;
 
 /// Where the list at `base` has its file `f`. https vouches for a list and for what it names on https: a file
 /// it names elsewhere it must pin.
 pub(super) fn file_url(base: &str, f: &str, pinned: bool) -> Result<String, String> {
-    let url = http::join(base, f);
+    let url = join(base, f);
     if base.starts_with(HTTPS) && !url.starts_with(HTTPS) && !pinned {
         return Err(format!("{url}: not https:// as its list is, and the list does not pin it"));
     }

@@ -31,7 +31,7 @@ mod udev;
 mod update;
 
 // What a platform's installer uses, by these names.
-pub use auto::{CANCEL, EXIT_NO_NETWORK, cancel_point};
+pub use auto::{EXIT_NO_NETWORK, cancel_point};
 pub use blkpg::kernel_parts;
 pub use chosen::Chosen;
 pub use config::{Config, config, hook as test_hook};
@@ -42,7 +42,7 @@ pub use partition::{Divided, command as partition};
 pub use platform::{Bundle, Drive, Names, Platform, names, set as set_platform};
 pub use program::{Args, Program, as_root, main_with, usage_error};
 pub use psboot_core::config::replace;
-pub use psboot_images::installer::Words;
+pub use psboot_images::installer::{CANCEL, Words};
 pub use root::{PSBOOT_EFI, Root, find_runtime, image_psboot};
 pub use runtime::{PLATFORM as METHOD_PLATFORM, get_partitioner};
 pub use store::{on_disk as store_on_disk, pick as pick_stored};

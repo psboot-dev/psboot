@@ -431,7 +431,7 @@ fn destination(to: &str) -> Res<(Mount, FileSystem)> {
 /// `store IMAGE --to DRIVE [--live]`: IMAGE and the runtime the catalog names, by their digests, into the image store
 /// on DRIVE, with the catalog; with `live`, the image's live files beside it (crate::live), for psboot to try it.
 /// Without the catalog, the one stored beside IMAGE there: its live files are made without the network. A loader's
-/// menu stops it as it stops `auto` (crate::auto::CANCEL): before the next piece is read, what is half made not
+/// menu stops it as it stops `auto` (crate::CANCEL): before the next piece is read, what is half made not
 /// offered.
 pub fn command(image: &str, to: &str, url: Option<&str>, live: bool) -> Res {
     let (m, fs) = destination(to)?;
@@ -470,12 +470,12 @@ fn stored_catalog(top: &Path, image: &str) -> Option<Vec<u8>> {
     found?.0.catalog.clone()
 }
 
-/// psboot_registry's CANCEL once the menu asks, by crate::auto::CANCEL; an earlier ask is forgotten.
+/// psboot_registry's CANCEL once the menu asks, by crate::CANCEL; an earlier ask is forgotten.
 pub(crate) fn watch_cancel() {
     const POLL: std::time::Duration = std::time::Duration::from_millis(200);
-    let _ = fs::remove_file(crate::auto::CANCEL);
+    let _ = fs::remove_file(crate::CANCEL);
     std::thread::spawn(|| {
-        while !Path::new(crate::auto::CANCEL).exists() {
+        while !Path::new(crate::CANCEL).exists() {
             std::thread::sleep(POLL);
         }
         log("cancelled; stopping before the next piece is read");

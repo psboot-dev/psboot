@@ -1,7 +1,7 @@
 //! The ciphers and hashes of a key slot, and the key material they guard.
 use super::{STRIPES, within};
-pub use crate::dm::wipe;
 use aes::cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
+use psboot_rt::wipe;
 use sha2::Digest;
 use std::fs::File;
 use std::io;

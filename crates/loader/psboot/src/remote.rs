@@ -2,8 +2,8 @@
 //! `sh` gives, for the keys in authorized_keys in psboot's directory and no password; none where there is no such
 //! shell (Secure Boot, loader.conf's `editor no`). Its host key is made in memory as it starts: the menu shows its
 //! fingerprint.
-use crate::connection::KEYS;
 use crate::{Picked, Place, Plugin, log, network, policy, scratch, title, ui};
+use psboot_rt::KEYS;
 use std::collections::BTreeSet;
 use std::ffi::CString;
 use std::fs;

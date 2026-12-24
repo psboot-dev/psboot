@@ -3,13 +3,13 @@
 //! `<url>/<path>`. The files that differ are downloaded and checked, all of them, before the first is written; each is
 //! then written beside its old copy and renamed over it. Nothing the list does not name is written, nothing is
 //! deleted, and no other partition is read.
-use crate::auto::{CANCEL, cancel_point};
+use crate::auto::cancel_point;
 use crate::mounts;
 use crate::net::{address, network};
 use crate::{Res, log, step};
 use psboot_blk::probe::probe;
 use psboot_core::{home, uki};
-use psboot_images::installer::Updated;
+use psboot_images::installer::{CANCEL, Updated};
 use psboot_images::oci::{self, Sha256};
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};

@@ -9,7 +9,7 @@ mod keys;
 mod keyslots;
 mod volume;
 
-pub use crypto::{Secret, wipe};
+pub use crypto::Secret;
 pub use keys::{KEYED, forget, kept, with_keys};
 pub use volume::{Volume, locked};
 
