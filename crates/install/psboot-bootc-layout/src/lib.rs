@@ -118,13 +118,12 @@ impl Layout for Bootc {
         arg(args, "ostree=").map(String::from)
     }
 
-    fn image(&self, args: &[&str]) -> Option<(String, String)> {
-        image(args).map(|d| (format!("{IMAGES}/{d}"), OBJECTS.into()))
+    fn mounted_tree(&self, args: &[&str]) -> Option<String> {
+        image(args)
     }
 
     fn read_tree(&self, top: &Path, args: &[&str], read: &mut dyn FnMut(&Path)) -> Option<io::Result<()>> {
-        let (image, data) = self.image(args)?;
-        Some(read_image(top, &image, &data, read))
+        Some(read_image(top, &format!("{IMAGES}/{}", image(args)?), OBJECTS, read))
     }
 
     fn var(&self, args: &[&str]) -> Option<String> {
@@ -222,9 +221,9 @@ mod tests {
         );
         let v1 = ["root=UUID=2a52", "rw", "composefs.digest=?v1-sha512-12:fed"];
         assert_eq!(Bootc.id(&d, &v1), Some("fed".into()));
-        assert_eq!(Bootc.image(&v1), Some(("composefs/images/fed".into(), "composefs/objects".into())));
-        assert_eq!(Bootc.image(&ostree), None);
-        assert_eq!(Bootc.image(&["composefs=../../x"]), None);
+        assert_eq!(Bootc.mounted_tree(&v1), Some("fed".into()));
+        assert_eq!(Bootc.mounted_tree(&ostree), None);
+        assert_eq!(Bootc.mounted_tree(&["composefs=../../x"]), None);
         assert_eq!(Bootc.id(&d, &["root=/dev/sda2"]), None);
         fs::create_dir_all(d.join("ostree/deploy/fedora/deploy/abc.0")).unwrap();
         assert_eq!(Bootc.trees(&d), [d.join("ostree/deploy/fedora/deploy/abc.0")]);
