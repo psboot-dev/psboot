@@ -4,6 +4,7 @@
 //! initramfs must start systemd (dracut's do).
 use super::{Result, depmod, pack, run, scratch};
 use psboot_formats::cpio;
+use psboot_formats::kernel_bundle::{DIR, EFI, UNITS};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -14,6 +15,11 @@ use std::path::{Path, PathBuf};
 /// bundle/: paths, st_modes and bytes (a link's target).
 const BUNDLE: &[(&str, u32, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
 
+/// psbootctl's units, as [`BUNDLE`].
+const PSBOOTCTL_UNITS: &[(&str, u32, &[u8])] = include!(concat!(env!("OUT_DIR"), "/units.rs"));
+/// What those of them that put psboot on the ESP are named by.
+const UPDATE_UNIT: &str = "psboot-update.service";
+
 /// Where the archive has the bundle's own files.
 const LIB: &str = "usr/lib/psboot-kernel";
 
@@ -23,7 +29,8 @@ const LEVEL: u8 = 12;
 /// The archive's files by path: st_mode and bytes (a link's target).
 type Tree = BTreeMap<String, (u32, Vec<u8>)>;
 
-/// What a bundle takes besides its modules, from NATIVE=, KERNEL=, CMDLINE=, FIRMWARE=, RUN=, UPDATER= and ESP=.
+/// What a bundle takes besides its modules, from NATIVE=, KERNEL=, CMDLINE=, FIRMWARE=, RUN=, UPDATER=, PSBOOTCTL=,
+/// EFI= and ESP=.
 #[derive(Default)]
 pub struct Inputs {
     /// The configuration symbols by which an image's own kernel is one the machine runs.
@@ -33,6 +40,9 @@ pub struct Inputs {
     pub firmware: Option<PathBuf>,
     pub run: Option<PathBuf>,
     pub updater: Option<PathBuf>,
+    pub psbootctl: Option<PathBuf>,
+    /// psboot.efi, with uboot-shim beside it where the machine starts it so.
+    pub efi: Option<PathBuf>,
     /// Files of the ESP psboot was started from, unpacked after the archive.
     pub esp: Vec<String>,
 }
@@ -48,6 +58,8 @@ impl Inputs {
             firmware: path("FIRMWARE"),
             run: path("RUN"),
             updater: path("UPDATER"),
+            psbootctl: path("PSBOOTCTL"),
+            efi: path("EFI"),
             esp: words("ESP"),
         }
     }
@@ -96,8 +108,27 @@ fn write_out(tree: &Tree, top: &str, dir: &Path) -> Result {
     Ok(())
 }
 
-/// The bundle of `modules`, the kernel's `<version>/`, in `out`: vmlinuz, bundle.img, cmdline, release, native, and
-/// esp with ESP=.
+/// psbootctl in the archive's bin/, and its units on it: the one that puts psboot on the ESP only for a bundle that
+/// `has_efi`.
+fn add_psbootctl(from: &Path, has_efi: bool, tree: &mut Tree) -> Result {
+    let bin = format!("{LIB}/run/psboot-kernel/bin");
+    tree.insert(bin.clone(), (cpio::DIR | 0o755, vec![]));
+    tree.insert(format!("{bin}/psbootctl"), (cpio::FILE | 0o755, fs::read(from).map_err(at(from))?));
+    for (p, mode, b) in PSBOOTCTL_UNITS.iter().filter(|(p, ..)| has_efi || !p.ends_with(UPDATE_UNIT)) {
+        let b = match mode & 0o170000 {
+            cpio::FILE => String::from_utf8_lossy(b)
+                .replace("/usr/bin/psbootctl", "/run/psboot-kernel/bin/psbootctl")
+                .replace("/usr/lib/psboot/psboot.efi", &format!("/var/{DIR}/{}", EFI[0]))
+                .into_bytes(),
+            _ => b.to_vec(),
+        };
+        tree.insert(format!("{LIB}/run/systemd/system/{p}"), (*mode, b));
+    }
+    Ok(())
+}
+
+/// The bundle of `modules`, the kernel's `<version>/`, in `out`: vmlinuz, bundle.img, cmdline, release, native, units,
+/// esp with ESP=, and psboot.efi and uboot-shim with EFI=.
 pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
     if i.native.is_empty() {
         return Err("NATIVE: no symbols of the machine's own kernels".into());
@@ -156,6 +187,9 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
         };
         tree.insert(to.0, (to.1, b.to_vec()));
     }
+    if let Some(p) = &i.psbootctl {
+        add_psbootctl(p, i.efi.is_some(), &mut tree)?;
+    }
     if let Some(r) = &i.run {
         add(r, &format!("{LIB}/run"), false, &[], &mut tree)?;
     }
@@ -164,6 +198,10 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
         tree.insert(format!("{LIB}/run/psboot-kernel/update"), (cpio::FILE | 0o755, b));
     }
     tree.insert(format!("{WANTS}/{UNIT}"), (cpio::LINK | 0o777, format!("../{UNIT}").into_bytes()));
+    let system = format!("{LIB}/run/systemd/system/");
+    let files = tree.iter().filter(|(_, (mode, _))| mode & 0o170000 == cpio::FILE);
+    let units = files.filter_map(|(p, _)| p.strip_prefix(&system).filter(|n| !n.contains('/')).map(String::from));
+    let units: Vec<String> = units.collect();
 
     fs::create_dir_all(out).map_err(at(out))?;
     let img = out.join("bundle.img");
@@ -180,8 +218,20 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
     let lines = |words: &[String]| words.iter().map(|w| format!("{w}\n")).collect::<String>();
     let esp = out.join("esp");
     let _ = fs::remove_file(&esp);
+    for name in EFI {
+        let to = out.join(name);
+        let _ = fs::remove_file(&to);
+        let Some(from) = i.efi.as_ref().map(|e| if name == EFI[0] { e.clone() } else { e.with_file_name(name) }) else {
+            continue;
+        };
+        if name == EFI[0] || from.is_file() {
+            fs::copy(&from, &to).map_err(at(&from))?;
+            fs::set_permissions(&to, fs::Permissions::from_mode(0o644)).map_err(at(&to))?;
+        }
+    }
     let mut written = vec![(out.join("cmdline"), cmdline), (out.join("release"), format!("{kver}\n"))];
     written.push((out.join("native"), lines(&i.native)));
+    written.push((out.join(UNITS), lines(&units)));
     if !i.esp.is_empty() {
         written.push((esp, lines(&i.esp)));
     }
@@ -224,12 +274,17 @@ mod tests {
         fs::write(run.join("systemd/system/psboot-kernel.service"), "[Unit]\n").unwrap();
         fs::write(dir.join("cmdline"), "# PS5\nconsole=ttyS0\n").unwrap();
         fs::write(dir.join("update"), "#!/bin/sh\n").unwrap();
+        fs::write(dir.join("psbootctl"), "ctl").unwrap();
+        fs::write(dir.join("psboot-ps5.efi"), "MZ").unwrap();
+        fs::write(dir.join("uboot-shim"), "shim").unwrap();
         let out = dir.join("out");
         let mut i = Inputs {
             firmware: Some(fw),
             run: Some(run),
             cmdline: Some(dir.join("cmdline")),
             updater: Some(dir.join("update")),
+            psbootctl: Some(dir.join("psbootctl")),
+            efi: Some(dir.join("psboot-ps5.efi")),
             esp: vec!["vendorfw/firmware.cpio".into()],
             ..Default::default()
         };
@@ -246,6 +301,11 @@ mod tests {
         assert_eq!(read("native"), "CONFIG_X86_PS5\nCONFIG_Y\n");
         assert_eq!(read("esp"), "vendorfw/firmware.cpio\n");
         assert!(read("cmdline").contains("firmware_class.path=/run/psboot-kernel/firmware\n# PS5\nconsole=ttyS0\n"));
+        assert_eq!((read("psboot.efi"), read("uboot-shim")), ("MZ".into(), "shim".into()));
+        for u in ["psboot-bless.service", "psboot-first-user.service", "psboot-kernel-update.timer"] {
+            assert!(read("units").lines().any(|l| l == u), "{u} in {}", read("units"));
+        }
+        assert!(!read("units").contains('/'));
         let z = psboot_core::unzstd(&fs::read(out.join("bundle.img")).unwrap(), u64::MAX).unwrap();
         let entries = cpio::read(&z).unwrap();
         let get = |n: &str| entries.iter().find(|e| e.name == n).map(|e| (e.mode, e.data));
@@ -263,6 +323,24 @@ mod tests {
         assert!(get("usr/lib/psboot-kernel/run/systemd/system/psboot-kernel-update.timer").is_some());
         let wants = get("usr/lib/psboot-kernel/run/systemd/system/sysinit.target.wants/psboot-kernel.service");
         assert_eq!(wants.unwrap(), (cpio::LINK | 0o777, &b"../psboot-kernel.service"[..]));
+        // psbootctl's units run the bundle's, on the psboot.efi in /var.
+        assert_eq!(
+            get("usr/lib/psboot-kernel/run/psboot-kernel/bin/psbootctl").unwrap(),
+            (cpio::FILE | 0o755, &b"ctl"[..])
+        );
+        let system = "usr/lib/psboot-kernel/run/systemd/system";
+        for (p, mode, _) in PSBOOTCTL_UNITS.iter().filter(|(_, m, _)| m & 0o170000 == cpio::FILE) {
+            let (got, b) = get(&format!("{system}/{p}")).unwrap();
+            let b = String::from_utf8_lossy(b);
+            assert!(
+                got == *mode && b.contains("ExecStart=/run/psboot-kernel/bin/psbootctl ") && !b.contains("=/usr/"),
+                "{b}"
+            );
+        }
+        let update = String::from_utf8_lossy(get(&format!("{system}/psboot-update.service")).unwrap().1).into_owned();
+        assert!(update.contains("\nConditionPathExists=/var/lib/psboot/kernel/psboot.efi\n"), "{update}");
+        let requires = get(&format!("{system}/boot-complete.target.requires/psboot-health.service")).unwrap();
+        assert_eq!(requires, (cpio::LINK | 0o777, &b"../psboot-health.service"[..]));
         // Where psboot adds the digests of the bundle it boots.
         let run = format!("{}/psboot-kernel", psboot_formats::kernel_bundle::TO_RUN);
         assert_eq!(get(&run).unwrap().0 & 0o170000, cpio::DIR);
@@ -272,6 +350,15 @@ mod tests {
         let link = get("etc/systemd/system/sysinit.target.wants/psboot-kernel-initrd.service").unwrap();
         assert_eq!(link.1, b"../psboot-kernel-initrd.service");
         assert!(entries.iter().all(|e| !e.name.starts_with('/') && !e.name.contains("..")));
+
+        // Without psboot, nothing that puts one on the ESP; without psbootctl, none of its units.
+        i.efi = None;
+        make(&m, &out, &i).unwrap();
+        assert!(!out.join("psboot.efi").exists() && !out.join("uboot-shim").exists());
+        assert!(read("units").contains("psboot-bless.service\n") && !read("units").contains("psboot-update.service"));
+        i.psbootctl = None;
+        make(&m, &out, &i).unwrap();
+        assert!(!read("units").contains("psboot-bless.service"));
     }
 
     /// One kernel's modules, and a kernel.

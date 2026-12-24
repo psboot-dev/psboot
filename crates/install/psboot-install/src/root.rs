@@ -152,8 +152,12 @@ pub fn image_root(dir: &Path) -> Res<PathBuf> {
     Bootc.trees(dir).into_iter().find(|p| p.is_dir()).ok_or_else(|| "no deployment in the new root".into())
 }
 
-/// The psboot.efi the image ships, in the deployment under dir.
+/// The psboot.efi of the kernel bundle the install put in the root's /var, which is the machine's; else the one the
+/// image ships, in the deployment under dir.
 pub fn image_psboot(dir: &Path) -> Res<PathBuf> {
+    if let Some(efi) = crate::kernel::installed_efi() {
+        return Ok(efi);
+    }
     let efi = image_root(dir)?.join(PSBOOT_EFI);
     if !efi.is_file() {
         return Err(format!("{}: the image has no psboot ({PSBOOT_EFI})", efi.display()));

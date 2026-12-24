@@ -179,6 +179,9 @@ CMDLINE=<file>          kernel arguments the entry gets where it names no such k
 FIRMWARE=<dir>          firmware as /usr/lib/firmware lays it out, looked up before the image's
 RUN=<dir>               more files for /run: units in systemd/system, udev/rules.d, modprobe.d...
 UPDATER=<program>       `<program> kernel` keeps the bundle current, daily (psboot-install, or a platform's)
+PSBOOTCTL=<psbootctl>   for the OS, with its units: boot counting on an image without psbootctl
+EFI=<psboot.efi>        psboot itself, with uboot-shim beside it when there: PSBOOTCTL='s puts it on the ESP when
+                        newer, for an image without psboot
 ESP=<paths>             files of the ESP psboot was started from, unpacked after the archive
                         (vendorfw/firmware.cpio)
 A set's programs (each given, or the set makes no plugin):",
