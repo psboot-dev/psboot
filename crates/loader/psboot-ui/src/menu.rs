@@ -248,6 +248,7 @@ pub fn choose(menu: Menu) -> Choice {
             }
             (eased, eased_at) = (Some(b), Instant::now());
         }
+        let turning = out.arrows(&cur);
         // systemd-boot's beeps, as many as the picked entry's place: each second of the countdown, and at a key.
         if beeped != Some((sel, left)) {
             beep::beep(sel + 1);
@@ -261,7 +262,16 @@ pub fn choose(menu: Menu) -> Choice {
             shown = None;
         }
         let mut picked = None;
-        let (events, acts) = inputs.events(Duration::from_millis(if even { 33 } else { 100 }), &mut cur);
+        let (events, acts) = inputs.events(
+            Duration::from_millis(if turning {
+                16
+            } else if even {
+                33
+            } else {
+                100
+            }),
+            &mut cur,
+        );
         // A key held since before the menu is none of its keys, but stops the countdown.
         touched |= inputs.held();
         // A click on a BURG theme's button does its action, one on a hint what its key does.
@@ -273,8 +283,10 @@ pub fn choose(menu: Menu) -> Choice {
             // does not.
             touched |= click || hit.is_some();
             hint = out.hint(&cur).filter(|_| click && hit.is_none());
+            let arrow = out.arrow(&cur).filter(|_| click);
             // Pointing picks the entry under the cursor, clicking boots it.
             match hit {
+                Some(_) if arrow.is_some() => picked = arrow.map(Choice::More),
                 Some(i) if click => picked = Some(pick(i)),
                 Some(i) if i != sel || focus.is_some() => (sel, focus) = (i, None),
                 // Onto or off a native theme's part that has a look for the pointer: drawn again.

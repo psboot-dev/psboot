@@ -106,6 +106,23 @@ fn pad(f: &mut Fonts, cache: &mut Cache, name: &str, h: usize, tint: u32) -> Opt
     Some(Sprite { w: w as usize, h, px })
 }
 
+/// `icons/more.svg` in `tint`, `side` across, for a psboot without SVG.
+fn arrow(side: usize, tint: u32) -> Sprite {
+    let lines = [((44.0f32, 64.0f32), (84.0f32, 64.0f32)), ((68.0, 48.0), (84.0, 64.0)), ((84.0, 64.0), (68.0, 80.0))];
+    let k = side as f32 / 128.0;
+    let away = |x: f32, y: f32, ((ax, ay), (bx, by)): ((f32, f32), (f32, f32))| {
+        let (dx, dy) = (bx - ax, by - ay);
+        let part = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        (x - ax - part * dx).hypot(y - ay - part * dy)
+    };
+    let pixel = |i: usize| {
+        let (x, y) = (((i % side) as f32 + 0.5) / k, ((i / side) as f32 + 0.5) / k);
+        let near = lines.iter().map(|&l| away(x, y, l)).fold(f32::MAX, f32::min);
+        premul(tint, (((3.5 - near) * k + 0.5).clamp(0.0, 1.0) * 255.0) as u32)
+    };
+    Sprite { w: side, h: side, px: (0..side * side).map(pixel).collect() }
+}
+
 /// Pictures for the native image nodes of `screen` (laid out, its paths from it) that name a source, by where they
 /// are; inside an item's subtree `items` gives the entry (its path, its item). `s` is the scale; pictures are kept
 /// in the cache between frames.
@@ -160,7 +177,10 @@ pub(crate) fn resolve(
                     (Source::Entry | Source::Glyph | Source::Letter, None) => None,
                     (Source::Warning, _) => t.icon(&["warning".into()]).and_then(|b| icons::decode(&b, side)),
                     (Source::Icon(id), _) => t.icon_in(&[id.into()], tint).and_then(|b| icons::decode(&b, side)),
-                    (Source::Mark(id), _) => t.mark_in(&[id.into()], tint).and_then(|b| icons::decode(&b, side)),
+                    (Source::Mark(id), _) => {
+                        let icon = t.mark_in(&[id.into()], tint).and_then(|b| icons::decode(&b, side));
+                        icon.or_else(|| (id == "more").then(|| arrow(side, tint)))
+                    }
                     (Source::Pad(name), _) => pad(f, cache, name, b.h() as usize, tint),
                 };
                 if let Some(sp) = sp.as_mut().filter(|_| grey) {

@@ -30,6 +30,8 @@ pub(crate) struct Layout {
     pub(crate) hovered: Option<usize>,
     /// A native tree's installer bar, to draw again alone.
     pub(crate) tree_bar: Option<crate::tree::screen::BarDrawn>,
+    /// A native tree's arrows on the entries with more to pick from, to turn alone.
+    pub(crate) arrows: Vec<crate::tree::screen::Arrow>,
 }
 
 /// A bar's place: its top, and the picture under it.
@@ -115,6 +117,8 @@ pub(crate) struct Cache {
     /// The countdown's whole seconds left, and where the pointer is, for a native tree.
     pub(crate) seconds: Option<u64>,
     pub(crate) pointer: Option<(f32, f32)>,
+    /// How far each item's arrow is turned down, of 1.
+    pub(crate) turns: Vec<f32>,
 }
 
 /// An item's icon, and what it was made for.

@@ -258,6 +258,32 @@ pub(crate) fn grey(s: &mut Sprite) {
     }
 }
 
+/// `s` turned clockwise by `degrees` about its middle, in a box of its own size.
+pub(crate) fn turned(s: &Sprite, degrees: f32) -> Sprite {
+    if degrees == 0.0 {
+        return s.clone();
+    }
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (mx, my) = (s.w as f32 / 2.0, s.h as f32 / 2.0);
+    let at = |x: i32, y: i32| match (0..s.w as i32).contains(&x) && (0..s.h as i32).contains(&y) {
+        true => s.px[y as usize * s.w + x as usize],
+        false => 0,
+    };
+    let pixel = |i: usize| {
+        let (dx, dy) = ((i % s.w) as f32 + 0.5 - mx, (i / s.w) as f32 + 0.5 - my);
+        let (x, y) = (dx * cos + dy * sin + mx - 0.5, dy * cos - dx * sin + my - 0.5);
+        let (x0, y0) = (x.floor(), y.floor());
+        let (kx, ky) = (x - x0, y - y0);
+        let near = [(0, 0, (1.0 - kx) * (1.0 - ky)), (1, 0, kx * (1.0 - ky)), (0, 1, (1.0 - kx) * ky), (1, 1, kx * ky)]
+            .map(|(a, b, k)| (at(x0 as i32 + a, y0 as i32 + b), k));
+        [24, 16, 8, 0].iter().fold(0, |p, sh| {
+            let v: f32 = near.iter().map(|(c, k)| (c >> sh & 0xff) as f32 * k).sum();
+            p | (v.round() as u32).min(255) << sh
+        })
+    };
+    Sprite { w: s.w, h: s.h, px: (0..s.w * s.h).map(pixel).collect() }
+}
+
 /// Boxes of `kx`×`ky` averaged.
 fn boxes(s: &Sprite, kx: usize, ky: usize) -> Sprite {
     let (w, h) = ((s.w / kx).max(1), (s.h / ky).max(1));
