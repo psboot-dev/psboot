@@ -302,6 +302,9 @@ impl Wifi {
             sleep(Duration::from_millis(100));
             links = psboot_net::wireless();
         }
+        if links.is_empty() {
+            return;
+        }
         fs::create_dir_all("/run").ok();
         let written = fs::OpenOptions::new()
             .write(true)
