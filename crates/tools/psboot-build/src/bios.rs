@@ -1,6 +1,5 @@
-//! A BIOS PC: the uefi plugin's shim on the disk, started by boot code in its
-//! MBR (the shim's first 0x1b8 bytes, uefi/setup.S). U-Boot then boots the
-//! ESP's EFI/BOOT/BOOTX64.EFI.
+//! A BIOS PC: the uefi plugin's shim on the disk, started by boot code in its MBR (the shim's first 0x1b8 bytes,
+//! uefi/setup.S). U-Boot then boots the ESP's EFI/BOOT/BOOTX64.EFI.
 use psboot_blk::gpt::{self, BIOS_BOOT};
 use std::fs::File;
 use std::io;
@@ -32,9 +31,8 @@ fn block_size(disk: &File) -> io::Result<u64> {
     Ok(n as u64)
 }
 
-/// Where the shim goes: the BIOS boot partition of a GPT disk (one partition of
-/// the MBR is GPT's, a hybrid MBR's too), else the gap between an MBR and its
-/// first partition. Its first LBA and sectors.
+/// Where the shim goes: the BIOS boot partition of a GPT disk (one partition of the MBR is GPT's, a hybrid MBR's too),
+/// else the gap between an MBR and its first partition. Its first LBA and sectors.
 fn place(disk: &File) -> io::Result<(u64, u64)> {
     let size = block_size(disk)?;
     if size != SECTOR {
@@ -56,9 +54,8 @@ fn place(disk: &File) -> io::Result<(u64, u64)> {
     Ok((1, first.saturating_sub(1)))
 }
 
-/// Writes the shim to its place on the disk and its boot code to the MBR,
-/// with cmdline as the kernel command line U-Boot gives psboot.efi.
-/// Returns the shim's first LBA.
+/// Writes the shim to its place on the disk and its boot code to the MBR, with cmdline as the kernel command line
+/// U-Boot gives psboot.efi. Returns the shim's first LBA.
 pub fn install(disk: &File, shim: &[u8], cmdline: &str) -> io::Result<u64> {
     if shim.len() < CMDLINE + 512 || shim[0x1fe..0x200] != [0x55, 0xaa] || shim[0x1f1] != 5 {
         return Err(bad("not a uboot-shim with MBR boot code".into()));

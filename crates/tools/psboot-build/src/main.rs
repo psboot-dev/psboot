@@ -861,8 +861,8 @@ while :; do
 done
 "#;
 
-/// A BIOS PC's disk: the shim in its BIOS boot partition (or after the MBR),
-/// started by the MBR; U-Boot boots the ESP's psboot.efi with cmdline.
+/// A BIOS PC's disk: the shim in its BIOS boot partition (or after the MBR), started by the MBR; U-Boot boots the ESP's
+/// psboot.efi with cmdline.
 fn bios(disk: &str, shim: &str, cmdline: &str) -> Result {
     let s = fs::read(shim).map_err(|e| format!("{shim}: {e}"))?;
     let d = fs::OpenOptions::new().read(true).write(true).open(disk).map_err(|e| format!("{disk}: {e}"))?;

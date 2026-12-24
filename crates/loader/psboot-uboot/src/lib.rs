@@ -22,11 +22,9 @@ const VAR_FILE_MAX: u64 = 1 << 20;
 /// The ESP image's room besides its files, for FAT's own.
 const ESP_SLACK: u64 = 8 << 20;
 
-/// What boots the entry with UEFI, files in `tmp`. Under U-Boot's UEFI (U-Boot
-/// started psboot): the entry's kernel, with the root's saved variables put
-/// back. Else, without UEFI, a shim (the root's own, else BUILTIN): the
-/// shim, with the entry on an ESP image. None: no UEFI to give.
-/// `dev` is the device mounted on `root`.
+/// What boots the entry with UEFI, files in `tmp`. Under U-Boot's UEFI (U-Boot started psboot): the entry's kernel,
+/// with the root's saved variables put back. Else, without UEFI, a shim (the root's own, else BUILTIN): the shim, with
+/// the entry on an ESP image. None: no UEFI to give. `dev` is the device mounted on `root`.
 pub fn wrap(
     root: &Path,
     dev: &Path,
@@ -200,8 +198,7 @@ enum Firmware {
     None,
     /// Firmware UEFI.
     Real,
-    /// U-Boot's, which started psboot or an earlier kernel (kexec hands the
-    /// runtime services on).
+    /// U-Boot's, which started psboot or an earlier kernel (kexec hands the runtime services on).
     UBoot,
 }
 
@@ -301,10 +298,9 @@ fn efivarfs_name(v: &Var) -> String {
     format!("{}-{}", String::from_utf16_lossy(&v.name), gpt::guid(&v.guid))
 }
 
-/// U-Boot keeps its variables in memory only. Started from an ESP that does
-/// not have the root's ubootefi.var (a loader's), it does not know them: the
-/// non-volatile ones that the runtime can set go back through efivarfs, but
-/// those `skip` names. Those that efivarfs has as the file does now.
+/// U-Boot keeps its variables in memory only. Started from an ESP that does not have the root's ubootefi.var (a
+/// loader's), it does not know them: the non-volatile ones that the runtime can set go back through efivarfs, but those
+/// `skip` names. Those that efivarfs has as the file does now.
 fn restore(file: &Path, skip: &[String]) -> Vec<String> {
     let Ok(b) = psboot_rt::read_file(file, VAR_FILE_MAX) else {
         return vec![];
@@ -422,9 +418,8 @@ fn with_var(b: &[u8], name: &str, guid: &str, attr: u32, data: Option<&[u8]>) ->
     var_file(&v)
 }
 
-/// Each variable in U-Boot's file `b` that the runtime can set, as its
-/// efivarfs name and file (attributes, then data). Not LoaderDevicePartUUID:
-/// a saved one names the partition an earlier loader was started from.
+/// Each variable in U-Boot's file `b` that the runtime can set, as its efivarfs name and file (attributes, then data).
+/// Not LoaderDevicePartUUID: a saved one names the partition an earlier loader was started from.
 fn saved_vars(b: &[u8]) -> Vec<(String, Vec<u8>)> {
     const NV: u32 = 1;
     const RT: u32 = 4;
@@ -474,8 +469,8 @@ fn secure_boot_state(name: &str, guid: &str) -> bool {
     guid == SECURITY_DB || guid == SHIM || (guid == GLOBAL && GLOBAL_SECURITY.contains(&name))
 }
 
-/// `cmdline` with `seen`/init as its init=, the entry's own init= kept as
-/// EFIVARS_INIT=, which the kernel hands to init in its environment.
+/// `cmdline` with `seen`/init as its init=, the entry's own init= kept as EFIVARS_INIT=, which the kernel hands to init
+/// in its environment.
 fn with_init(cmdline: &str, seen: &str) -> String {
     let mut args: Vec<String> = cmdline
         .split_whitespace()
@@ -486,8 +481,8 @@ fn with_init(cmdline: &str, seen: &str) -> String {
     args.join(" ")
 }
 
-/// An MBR disk image with one ESP (type 0xef, which U-Boot takes as the
-/// system partition) holding `files` in its root, each a file's bytes and more.
+/// An MBR disk image with one ESP (type 0xef, which U-Boot takes as the system partition) holding `files` in its root,
+/// each a file's bytes and more.
 pub fn esp(files: &[(&str, PathBuf, Vec<u8>)], out: &Path) -> io::Result<()> {
     let mut size = ESP_SLACK;
     for (_, p, more) in files {
