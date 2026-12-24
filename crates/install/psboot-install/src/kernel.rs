@@ -3,11 +3,14 @@
 use crate::platform::{Bundle, platform};
 use crate::root::image_root;
 use crate::runtime;
+use crate::signature::{Signed, Signer};
 use crate::store::Layout;
 use crate::{Res, log};
 use psboot_bootc_layout::root_var;
 use psboot_core::kernel_bundle::configs;
-use psboot_formats::kernel_bundle::{DIGESTS, DIR, EFI, FILES, GOOD, OPTIONAL, PREVIOUS, RUN, TRIES, native_in, words};
+use psboot_formats::kernel_bundle::{
+    DIGESTS, DIR, EFI, FILES, GOOD, OPTIONAL, PREVIOUS, RUN, SIGNATURE, SIGNED, SIGNER, SUMS, TRIES, native_in, words,
+};
 use psboot_images::oci::Image;
 use psboot_registry::store as st;
 use std::ffi::CString;
@@ -30,14 +33,84 @@ pub fn image(var: Option<&Path>, default: Option<&str>) -> Option<String> {
 }
 
 /// `kernel [ROOT]`: the bundle in the /var of ROOT (an install's root, mounted), else of this system, from the
-/// artifact [`image`] names.
-pub fn command(root: Option<&str>, default: Option<&str>) -> Res {
+/// artifact [`image`] names. `identity` signs `default`; without it, whom the running bundle names.
+pub fn command(root: Option<&str>, default: Option<String>, identity: Option<String>) -> Res {
     let (var, running) = match root {
         Some(r) => (root_var(Path::new(r))?, None),
         None => (PathBuf::from("/var"), Running::here()),
     };
-    let image = image(Some(&var), default).ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
-    put(&image, &var, None, running.as_ref()).map(drop)
+    let image =
+        image(Some(&var), default.as_deref()).ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
+    let named = default.zip(identity).map(|(image, identity)| Signer { image, identity });
+    let signer = named.or_else(|| Signer::read(&text(&Path::new(RUN).join(SIGNER))?));
+    put(&Source::of(&image, None, signer.as_ref()), &var, running.as_ref()).map(drop)
+}
+
+/// `signed DIR IMAGE WORKFLOW`: the bundle's files in `dir` against its list and signature there.
+pub fn signed(dir: &Path, image: &str, identity: &str) -> Res {
+    let read = |n: &str| fs::read(dir.join(n)).map_err(|e| at(&dir.join(n), e));
+    let s = Signer { image: image.into(), identity: identity.into() }.signed(&read(SUMS)?, &read(SIGNATURE)?)?;
+    FILES.into_iter().chain(s.names()).try_for_each(|f| s.check(f, &read(f)?))
+}
+
+/// Who signs the platform's bundle, if anyone.
+fn platform_signer() -> Option<Signer> {
+    let p = platform();
+    Some(Signer { image: p.kernel_bundle()?.image, identity: p.kernel_signer()? })
+}
+
+/// The artifact `image`: from the registry, or from `stored`, an image store's layout of it, checked. `signer`: who
+/// signs it, when that is known.
+struct Source<'a> {
+    image: &'a str,
+    stored: Option<&'a Layout>,
+    signer: Option<&'a Signer>,
+}
+
+impl<'a> Source<'a> {
+    /// `signer` counts for its own artifact alone: another one, or another tag, is one that root named.
+    fn of(image: &'a str, stored: Option<&'a Layout>, signer: Option<&'a Signer>) -> Source<'a> {
+        Source { image, stored, signer: signer.filter(|s| s.image == image) }
+    }
+
+    fn titles(&self) -> Res<Vec<(String, String)>> {
+        match self.stored {
+            Some(l) => st::titles(&l.dir, &l.digest),
+            None => psboot_registry::titles(self.image),
+        }
+    }
+
+    fn read(&self, names: &[&str]) -> Res<Vec<(String, Vec<u8>)>> {
+        match self.stored {
+            Some(l) => st::files(&l.dir, &l.digest, names),
+            None => psboot_registry::files(self.image, names),
+        }
+    }
+
+    /// The signer's list, the signature checked before anything else is downloaded. None without a signer.
+    fn signed(&self) -> Res<Option<Signed>> {
+        let Some(s) = self.signer else { return Ok(None) };
+        let files = self.read(&[SUMS, SIGNATURE])?;
+        let file = |n: &str| {
+            let f = files.iter().find(|(t, _)| t == n);
+            f.map(|(_, d)| d.as_slice()).ok_or_else(|| format!("{} is not signed: it has no {n}", self.image))
+        };
+        s.signed(file(SUMS)?, file(SIGNATURE)?).map(Some).map_err(|e| format!("{}: {e}", self.image))
+    }
+
+    /// The files with these `names` it has, each as `signed` has it.
+    fn files(&self, names: &[&str], signed: Option<&Signed>) -> Res<Vec<(String, Vec<u8>)>> {
+        let files = self.read(names)?;
+        if let Some(s) = signed {
+            files.iter().try_for_each(|(n, d)| s.check(n, d)).map_err(|e| format!("{}: {e}", self.image))?;
+        }
+        Ok(files)
+    }
+
+    fn native(&self) -> Res<String> {
+        let files = self.files(&["native"], self.signed()?.as_ref())?;
+        Ok(files.first().map(|(_, d)| String::from_utf8_lossy(d).into_owned()).unwrap_or_default())
+    }
 }
 
 /// The bundle this system runs on: its digests as psboot left them in [`RUN`]; a psboot that leaves none, or a bundle
@@ -74,15 +147,14 @@ fn text(p: &Path) -> Option<String> {
 /// from `stored` when given, an image store's layout of it, checked (`kernel` of [`crate::store::Found`]), and nothing
 /// of it read from the registry.
 pub fn for_install_with(tree: &Path, stored: Option<&Layout>) -> Res {
-    let read = |image: &str| match stored {
-        Some(l) => native_of(st::files(&l.dir, &l.digest, &["native"])?),
-        None => registry_native(image),
-    };
+    let signer = platform_signer();
+    let read = |image: &str| Source::of(image, stored, signer.as_ref()).native();
     let Some(image) = needed(tree, platform().kernel_bundle(), read)? else { return Ok(()) };
     let target = Path::new(runtime::DIR).join(runtime::TARGET.trim_start_matches('/'));
     log(&format!("the image's kernel is not one this machine runs: the kernel bundle {image}"));
     let var = root_var(&target)?;
-    put(&image, &var, stored, None).map(drop).map_err(|e| format!("the kernel bundle, which the image needs: {e}"))
+    let source = Source::of(&image, stored, signer.as_ref());
+    put(&source, &var, None).map(drop).map_err(|e| format!("the kernel bundle, which the image needs: {e}"))
 }
 
 /// The psboot.efi of the bundle an install put in the new root's /var, when it has one.
@@ -146,38 +218,48 @@ pub(crate) fn given(platform: Option<Bundle>, image: &str) -> Option<Vec<String>
 
 /// The artifact's `native` file.
 pub(crate) fn registry_native(image: &str) -> Res<String> {
-    native_of(psboot_registry::files(image, &["native"])?)
-}
-
-fn native_of(files: Vec<(String, Vec<u8>)>) -> Res<String> {
-    Ok(files.first().map(|(_, d)| String::from_utf8_lossy(d).into_owned()).unwrap_or_default())
+    Source::of(image, None, platform_signer().as_ref()).native()
 }
 
 fn at(p: &Path, e: std::io::Error) -> String {
     format!("{}: {e}", p.display())
 }
 
-/// image's files into var's bundle, unless it has them already: written beside it, then swapped in whole; from
-/// `stored` when given (an image store's layout of image, checked). The bundle there is kept as the previous one when
-/// it is the `running` one. Whether the files were new.
-fn put(image: &str, var: &Path, stored: Option<&Layout>, running: Option<&Running>) -> Res<bool> {
+/// source's files into var's bundle, unless it has them already: written beside it, then swapped in whole. The bundle
+/// there is kept as the previous one when it is the `running` one. Whether the files were new.
+fn put(source: &Source, var: &Path, running: Option<&Running>) -> Res<bool> {
+    put_signed(source, var, running, || source.signed())
+}
+
+fn put_signed(
+    source: &Source,
+    var: &Path,
+    running: Option<&Running>,
+    signed: impl FnOnce() -> Res<Option<Signed>>,
+) -> Res<bool> {
+    let image = source.image;
     let dir = var.join(DIR);
-    let from = stored.map_or_else(|| image.to_string(), |l| l.to_string());
-    let digests = match stored {
-        Some(l) => st::digests(&l.dir, &l.digest)?,
-        None => psboot_registry::digests(image)?,
-    };
+    let from = source.stored.map_or_else(|| image.to_string(), |l| l.to_string());
+    // Not the signature's: the same files signed again are the same bundle.
+    let layers = source.titles()?.into_iter().filter(|(t, _)| t != SIGNATURE).map(|(_, d)| d);
+    let digests = layers.collect::<Vec<_>>().join(" ");
     if fs::read_to_string(dir.join(DIGESTS)).is_ok_and(|d| d.trim() == digests)
         && FILES.iter().all(|f| dir.join(f).is_file())
     {
         log(&format!("{}: the kernel bundle from {from} is current", dir.display()));
         return Ok(false);
     }
+    let signed = signed()?;
+    let time = signed.as_ref().map(|s| s.time);
+    let before = text(&dir.join(SIGNED)).and_then(|t| t.parse::<i64>().ok());
+    if let Some((new, _)) = time.zip(before).filter(|(new, old)| new < old) {
+        return Err(format!(
+            "{image} was signed before the bundle in {} was ({new} is older): not taken",
+            dir.display()
+        ));
+    }
     let names: Vec<&str> = FILES.iter().copied().chain(OPTIONAL).collect();
-    let files = match stored {
-        Some(l) => st::files(&l.dir, &l.digest, &names)?,
-        None => psboot_registry::files(image, &names)?,
-    };
+    let files = source.files(&names, signed.as_ref())?;
     if let Some(f) = FILES.iter().find(|f| !files.iter().any(|(n, _)| n == *f)) {
         return Err(format!("{image} has no {f}"));
     }
@@ -188,7 +270,9 @@ fn put(image: &str, var: &Path, stored: Option<&Layout>, running: Option<&Runnin
     let _ = fs::remove_dir_all(&new);
     fs::create_dir_all(&new).map_err(|e| at(&new, e))?;
     let (digests, named) = (format!("{digests}\n"), format!("{image}\n"));
+    let time = time.map(|t| format!("{t}\n"));
     let kept = [(DIGESTS, digests.as_bytes()), (IMAGE, named.as_bytes())];
+    let kept = kept.into_iter().chain(time.as_ref().map(|t| (SIGNED, t.as_bytes())));
     for (name, data) in files.iter().map(|(n, d)| (n.as_str(), d.as_slice())).chain(kept) {
         let p = new.join(name);
         File::create(&p).and_then(|mut f| f.write_all(data).and_then(|()| f.sync_all())).map_err(|e| at(&p, e))?;
@@ -196,7 +280,8 @@ fn put(image: &str, var: &Path, stored: Option<&Layout>, running: Option<&Runnin
     place(&new, &dir)?;
     let release =
         files.iter().find(|(n, _)| n == "release").map(|(_, d)| String::from_utf8_lossy(d).trim().to_string());
-    log(&format!("{}: the kernel {} from {from}", dir.display(), release.unwrap_or_default()));
+    let by = source.signer.map_or_else(|| "its signature not checked".into(), |s| format!("signed by {}", s.identity));
+    log(&format!("{}: the kernel {} from {from}, {by}", dir.display(), release.unwrap_or_default()));
     Ok(true)
 }
 
@@ -334,7 +419,8 @@ pub(crate) mod tests {
         let (dir, digest) = bundle_layout(&t, B, &files);
         let l = Layout::standin(&t, &dir, &digest);
         let var = t.join("var");
-        assert_eq!(put(B, &var, Some(&l), None), Ok(true));
+        let source = Source::of(B, Some(&l), None);
+        assert_eq!(put(&source, &var, None), Ok(true));
         let kept = var.join(DIR);
         for (name, data) in &files[..5] {
             assert_eq!(fs::read(kept.join(name)).unwrap(), *data, "{name}");
@@ -344,12 +430,12 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(kept.join(DIGESTS)).unwrap(), format!("{}\n", layers.join(" ")));
         assert_eq!(fs::read_to_string(kept.join(IMAGE)).unwrap(), format!("{B}\n"));
         assert_eq!(image(Some(&var), None).as_deref(), Some(B));
-        assert_eq!(put(B, &var, Some(&l), None), Ok(false));
+        assert_eq!(put(&source, &var, None), Ok(false));
         // Its native symbols, for a platform that gives none.
         fs::create_dir_all(t.join("tree/usr/lib/modules/6.1")).unwrap();
         fs::write(t.join("tree/usr/lib/modules/6.1/config"), "CONFIG_X86_PS5=y\n").unwrap();
         let bundle = Some(Bundle { image: B.into(), native: None });
-        let stored = |_: &str| native_of(st::files(&l.dir, &l.digest, &["native"])?);
+        let stored = |_: &str| source.native();
         assert_eq!(needed(&t.join("tree"), bundle.clone(), stored), Ok(None));
         fs::write(t.join("tree/usr/lib/modules/6.1/config"), "CONFIG_DRM_ASAHI=y\n").unwrap();
         assert_eq!(needed(&t.join("tree"), bundle, stored), Ok(Some(B.into())));
@@ -387,6 +473,62 @@ pub(crate) mod tests {
         fs::remove_dir_all(&t).unwrap();
     }
 
+    /// A signer's artifact: its files as signed, and none signed earlier than what is there; without a signature
+    /// refused. The same files signed again are the bundle there is. Another artifact is not checked.
+    #[test]
+    fn a_signed_bundle() {
+        let t = std::env::temp_dir().join(format!("psboot-install-kernel-signed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        const B: &str = "registry.invalid/o/platform:latest";
+        let signer = Signer { image: B.into(), identity: "a workflow".into() };
+        let var = t.join("var");
+        let kernel = || fs::read_to_string(var.join(DIR).join("vmlinuz")).ok();
+        let take = |n: &str, listed: &str, signature: Option<&str>, time: i64| {
+            let files = |k: &str| {
+                let k = k.to_string().into_bytes();
+                [("vmlinuz", k), ("bundle.img", b"m".to_vec()), ("cmdline", vec![]), ("release", b"6".to_vec())]
+                    .into_iter()
+                    .chain([("native", b"X".to_vec())])
+                    .collect::<Vec<_>>()
+            };
+            let line = |(f, d): &(&str, Vec<u8>)| format!("{}  {f}\n", &psboot_images::oci::digest(d)[7..]);
+            let sums = files(listed).iter().map(line).collect::<String>();
+            let sums = format!("{}{B}\n{sums}", crate::signature::HEADER);
+            let mut files = files(n);
+            files.push((SUMS, sums.clone().into_bytes()));
+            files.extend(signature.map(|s| (SIGNATURE, s.as_bytes().to_vec())));
+            let files: Vec<(&str, &[u8])> = files.iter().map(|(f, d)| (*f, d.as_slice())).collect();
+            let store = t.join(format!("{n}-{listed}-{}", signature.unwrap_or("none")));
+            let (dir, digest) = bundle_layout(&store, B, &files);
+            let l = Layout::standin(&store, &dir, &digest);
+            let source = Source::of(B, Some(&l), Some(&signer));
+            // The signature itself: signature.rs's tests.
+            put_signed(&source, &var, None, || {
+                source.signed().or_else(|e| match signature {
+                    Some("bad") | None => Err(e),
+                    Some(_) => signer.listed(sums.as_bytes(), time).map(Some),
+                })
+            })
+        };
+        let e = take("k1", "k1", None, 0).unwrap_err();
+        assert_eq!(e, format!("{B} is not signed: it has no {SIGNATURE}"));
+        let e = take("k1", "k1", Some("bad"), 0).unwrap_err();
+        assert!(e.starts_with(&format!("{B}: the signature is not a workflow's: ")), "{e}");
+        assert_eq!(take("k1", "k0", Some("s"), 5), Err(format!("{B}: vmlinuz is not the file that was signed")));
+        assert_eq!(kernel(), None);
+        assert_eq!(take("k1", "k1", Some("s"), 5), Ok(true));
+        assert_eq!(fs::read_to_string(var.join(DIR).join(SIGNED)).unwrap(), "5\n");
+        assert_eq!(take("k1", "k1", Some("s2"), 6), Ok(false), "signed again");
+        assert!(take("k0", "k0", Some("s"), 4).unwrap_err().contains("was signed before"));
+        assert_eq!(kernel().as_deref(), Some("k1"));
+        assert_eq!(take("k2", "k2", Some("s"), 7), Ok(true));
+        assert_eq!(kernel().as_deref(), Some("k2"));
+        for other in ["registry.invalid/o/platform:pr-1", "registry.invalid/o/x:latest"] {
+            assert!(Source::of(other, None, Some(&signer)).signer.is_none());
+        }
+        fs::remove_dir_all(&t).unwrap();
+    }
+
     /// Of the bundles there were, the one the system runs on outlives any number of updates; one that never started
     /// is not kept.
     #[test]
@@ -400,7 +542,8 @@ pub(crate) mod tests {
             let files = files.map(|(name, data)| (name, data.as_bytes()));
             let b = format!("registry.invalid/o/{n}:latest");
             let (dir, digest) = bundle_layout(&t.join(n), &b, &files);
-            put(&b, &var, Some(&Layout::standin(&t.join(n), &dir, &digest)), running).unwrap();
+            let l = Layout::standin(&t.join(n), &dir, &digest);
+            put(&Source::of(&b, Some(&l), None), &var, running).unwrap();
         };
         let kernel = |dir: &str| fs::read_to_string(var.join(dir).join("vmlinuz")).ok();
         let both = || (kernel(DIR), kernel(PREVIOUS));

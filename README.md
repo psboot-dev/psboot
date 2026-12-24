@@ -285,6 +285,10 @@ the new root's when the image needs it and the installer's config names it with 
 stops before it writes anything. `psboot-install store` keeps the bundle beside an image that needs it, in the image
 store's `psboot/images/kernel-<12 hex digits of its digest>`, where an install takes it from first.
 
+A platform's workflow can sign its bundle with cosign, without a key (`IMAGE=` and `SIGNER=` of `psboot-build bundle`,
+`signer=` of the config; [docs/contracts.md](docs/contracts.md) has the files): psboot-install then takes nothing else
+under that name, and nothing signed before the bundle there. `psboot-install signed` checks one before it is pushed.
+
 ## Without UEFI, in a browser
 
 `uefi/build.sh` builds `uboot-shim`, U-Boot behind a Linux kernel's header, which starts its initrd `psboot.efi`

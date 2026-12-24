@@ -407,6 +407,11 @@ pub fn digests(image: &str) -> Result<String, String> {
     Ok(layers(image)?.iter().map(|b| b.digest.as_str()).collect::<Vec<_>>().join(" "))
 }
 
+/// The files image names now: each one's name and digest.
+pub fn titles(image: &str) -> Result<Vec<(String, String)>, String> {
+    Ok(layers(image)?.into_iter().map(|b| (b.title, b.digest)).collect())
+}
+
 /// The bytes a pull of image downloads: its layers, compressed.
 pub fn size(image: &str) -> Result<u64, String> {
     Ok(layers(image)?.iter().map(|b| b.size).sum())

@@ -76,6 +76,11 @@ pub trait Platform: Sync {
     fn kernel_bundle(&self) -> Option<Bundle> {
         None
     }
+    /// The GitHub workflow that signs it (`https://github.com/OWNER/REPO/.github/workflows/FILE@refs/heads/main`): a
+    /// bundle under that reference which it did not sign is refused. None by default: nothing is checked.
+    fn kernel_signer(&self) -> Option<String> {
+        None
+    }
 }
 
 static PLATFORM: OnceLock<&'static dyn Platform> = OnceLock::new();

@@ -125,6 +125,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 | `psboot.efi`, `uboot-shim` | `psboot-build bundle` (`EFI=`), optional | psboot-install, `psboot-update.service` | psboot for the ESP: an install takes it before the image's own, the unit puts it there when newer. |
 | `digests` | psboot-install | psboot, psboot-install | The digests of the artifact's layers the files came from. |
 | `image` | psboot-install | psboot-install | The artifact's reference. |
+| `signed` | psboot-install | psboot-install | When the bundle was signed, in unix seconds, if its signature was checked. |
 | `tries` | psboot, the OS | psboot, psboot-install | How often psboot may still try the bundle, or `good` once a system came up on it. None: a new one. |
 
 - psboot boots a bundle only where `vmlinuz` and `bundle.img` are files.
@@ -142,6 +143,17 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 - The artifact: an OCI artifact, a layer a file, named by its `org.opencontainers.image.title`. `vmlinuz`,
   `bundle.img`, `cmdline`, `release` and `native` must be there. psboot-ps5 pushes
   `ghcr.io/<owner>/psboot-ps5-platform:latest`, psboot-asahi `ghcr.io/<owner>/psboot-asahi-platform:latest`.
+- Signed, it has two more files: `SHA256SUMS` (`psboot-build bundle` with `IMAGE=`), `# psboot kernel bundle <reference>`
+  and then sha256sum's line for each file, and `SHA256SUMS.sigstore.json`, a Sigstore bundle of it by a GitHub
+  workflow: `cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS`.
+- Who signs it: `signer=` beside `kernel=` in psboot-install's config, `Platform::kernel_signer` in a platform's
+  installer; in the OS, `/run/psboot-kernel/signer` from the running bundle (`SIGNER=`: the reference, a space, the
+  workflow). The workflow is as its certificate names it:
+  `https://github.com/<owner>/<repo>/.github/workflows/<file>@refs/heads/main`. psboot-install refuses a bundle of
+  exactly that reference that the workflow did not sign, or signed before the one there. It reads another reference
+  (`PSBOOT_KERNEL_BUNDLE=`, `:pr-N`), and any without a signer, unchecked.
+- Sigstore's roots are the ones built into psboot-install, so a check needs no network; an installer older than a
+  change of those roots refuses what is signed after it.
 - Which artifact: `PSBOOT_KERNEL_BUNDLE=`, else the bundle's own `image`, else the platform's: `kernel=` in
   psboot-install's config, `Platform::kernel_bundle` in a platform's installer. `native=` there gives the symbols
   without the registry.
@@ -195,7 +207,8 @@ The settings' keys (`psboot_images::settings`). The first line of a key counts; 
 
 psboot-install's own config, `/etc/psboot/install.conf` in psboot's initramfs (the install set's
 `PSBOOT_INSTALLER_CONF`), has the same form: `list=` (the catalog list, required), `update=` (an https:// directory
-with psboot's ESP files and their `SHA256SUMS`), `kernel=` and `native=` (the kernel bundle).
+with psboot's ESP files and their `SHA256SUMS`), `kernel=`, `native=` and `signer=` (the kernel
+bundle).
 
 ## connection.json, 1
 

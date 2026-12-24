@@ -24,6 +24,8 @@ pub const KERNEL: &str = "kernel";
 /// With it, the symbols of the bundle's `native` file: an install then knows an image's kernel as one the machine
 /// runs without the network.
 pub const NATIVE: &str = "native";
+/// With it, the GitHub workflow that signs the bundle, as its certificate names it: one it did not sign is refused.
+pub const SIGNER: &str = "signer";
 
 /// What a platform's installer is called by, both in its psboot's menu (psboot's `install::Installer`) and in the
 /// installer itself (psboot-install's `Names`): one definition for the two programs.

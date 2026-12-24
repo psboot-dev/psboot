@@ -356,9 +356,13 @@ pub fn files(dir: &Path, digest: &str, names: &[&str]) -> Result<Vec<(String, Ve
     Ok(files)
 }
 
-/// What the artifact the layout `dir` holds as `digest` names: its layers' digests, as [`crate::digests`] gives them.
-pub fn digests(dir: &Path, digest: &str) -> Result<String, String> {
-    Ok(read_image(dir, digest)?.layers.iter().map(|l| l.digest.as_str()).collect::<Vec<_>>().join(" "))
+/// The files of the artifact the layout `dir` holds as `digest`, as [`crate::titles`] gives them.
+pub fn titles(dir: &Path, digest: &str) -> Result<Vec<(String, String)>, String> {
+    let (manifest, _) = read_manifest(dir, digest, &Platform::NATIVE)?;
+    let v: serde_json::Value = serde_json::from_slice(&manifest).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    let title = |l: &serde_json::Value| text(&l["annotations"]["org.opencontainers.image.title"]);
+    Ok(v["layers"].as_array().into_iter().flatten().map(|l| (title(l), text(&l["digest"]))).collect())
 }
 
 /// What the registry sent for a [`Wanted`]: the manifest, and the index it was reached through (a runtime's).
@@ -1031,7 +1035,7 @@ mod tests {
         check(&dir, &d1).unwrap();
         let names = ["vmlinuz", "bundle.img", "native"];
         assert_eq!(files(&dir, &d1, &names).unwrap(), crate::files(B, &names).unwrap());
-        assert_eq!(digests(&dir, &d1).unwrap(), crate::digests(B).unwrap());
+        assert_eq!(titles(&dir, &d1).unwrap(), crate::titles(B).unwrap());
         assert_eq!(store_bundle(&top, FileSystem::Fat, None, B).unwrap(), (dir.clone(), false));
 
         // A newer bundle under the tag: its own layout, the kernel moved from the earlier one, which goes.

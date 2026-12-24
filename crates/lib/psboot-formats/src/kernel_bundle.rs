@@ -26,6 +26,14 @@ pub const DIGESTS: &str = "digests";
 /// Beside them once psboot counted a boot on the bundle: the tries left, or [`GOOD`] once a system came up on it.
 pub const TRIES: &str = "tries";
 pub const GOOD: &str = "good";
+/// Among the artifact's files, not kept beside the bundle: sha256sum's list of them, after a line that names the
+/// artifact, and cosign's signature of that list.
+pub const SUMS: &str = "SHA256SUMS";
+pub const SIGNATURE: &str = "SHA256SUMS.sigstore.json";
+/// Beside a bundle whose signature was checked: when it was signed, in unix seconds. An older one does not follow it.
+pub const SIGNED: &str = "signed";
+/// In [`RUN`], from the running bundle: the artifact, a space, and the workflow that signs it.
+pub const SIGNER: &str = "signer";
 /// Where the running system has the bundle's files, among them the [`DIGESTS`] of the one psboot booted.
 pub const RUN: &str = "/run/psboot-kernel";
 /// What the bundle's archive has that is copied to /run.

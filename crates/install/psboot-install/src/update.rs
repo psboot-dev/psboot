@@ -20,7 +20,7 @@ use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-pub const SUMS: &str = "SHA256SUMS";
+pub use psboot_formats::kernel_bundle::SUMS;
 /// The most the list may be, in bytes and in files; the most a file may be, and all that is downloaded.
 const SUMS_MAX: u64 = 64 << 10;
 const FILES_MAX: usize = 256;

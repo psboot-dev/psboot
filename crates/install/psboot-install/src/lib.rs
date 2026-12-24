@@ -24,6 +24,7 @@ mod platform;
 mod program;
 mod root;
 mod runtime;
+mod signature;
 mod store;
 mod target;
 mod udev;

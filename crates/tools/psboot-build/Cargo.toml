@@ -13,6 +13,7 @@ psboot-sig.workspace = true
 psboot-core.workspace = true
 psboot-efi.workspace = true
 psboot-formats.workspace = true
+psboot-images.workspace = true
 
 [dev-dependencies]
 psboot-ui.workspace = true
