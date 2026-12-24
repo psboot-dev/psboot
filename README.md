@@ -247,19 +247,25 @@ is in `crates/tools/psboot-build/sets/keymap/set`.
 
 ## Another kernel
 
-A machine that needs its own kernel (a PS5, a Mac) can still boot an image as it comes, Fedora's or a plain bootc
-one: the root's `/var/lib/psboot/kernel` has a kernel bundle, which psboot boots in place of the entry's kernel when
-that kernel sets none of the bundle's `native` configuration symbols, with the entry's own initramfs and the
-bundle's archive after it. The archive has the kernel's modules, its firmware and a unit that, before udev, copies
-them and the bundle's run files to `/run`; in the OS the modules are bound over `/usr/lib/modules`, firmware is
-looked up there first (`firmware_class.path=`), and a timer runs `<updater> kernel` daily, which fetches the bundle
-again when its artifact changed. The bundle the system runs on then stays as `kernel.previous`, whatever number of
-updates come before the next start: when a new kernel does not start, "Previous kernel" among an entry's versions
-in the menu boots on that one, once, and `psboot.kernel=previous` always. The bind hides the image's own kernel folders while the OS
-runs: a tool that looks at the image's kernel there (kdump, `dracut`, `rpm -V`) sees the bundle's. Nothing in the
-image changes, so the image updates and rolls back as it always does; the kernel is the bundle's whatever deployment
-boots. ostree, composefs and plain BLS roots (a kernel named `vmlinuz-<release>` or `<release>/linux`) are known;
-the image's initramfs must start systemd.
+A machine that needs its own kernel (a PS5, a Mac) can still boot an image as it comes, Fedora's or a plain bootc one:
+the root's `/var/lib/psboot/kernel` has a kernel bundle, which psboot boots in place of the entry's kernel when that
+kernel sets none of the bundle's `native` configuration symbols, with the entry's own initramfs and the bundle's
+archive after it. The archive has the kernel's modules, its firmware and a unit that, before udev, copies them and the
+bundle's run files to `/run`; in the OS the modules are bound over `/usr/lib/modules`, firmware is looked up there
+first (`firmware_class.path=`), and a timer runs `<updater> kernel` daily, which fetches the bundle again when its
+artifact changed. The bundle the system runs on then stays as `kernel.previous`, whatever number of updates come
+before the next start: when a new kernel does not start, "Previous kernel" among an entry's versions in the menu boots
+on that one, once, and `psboot.kernel=previous` always.
+
+psboot does so by itself after two boots on a new kernel that did not get to the OS's `default.target`: it counts them
+in the bundle's `tries`, on the root's disk, and such a boot restarts on a panic (`panic=30`) and in place of dracut's
+emergency shell. That one is then "Newest kernel" among the versions, and an update that brings another is tried
+again.
+
+The bind hides the image's own kernel folders while the OS runs: a tool that looks at the image's kernel there (kdump,
+`dracut`, `rpm -V`) sees the bundle's. Nothing in the image changes, so the image updates and rolls back as it always
+does; the kernel is the bundle's whatever deployment boots. ostree, composefs and plain BLS roots (a kernel named
+`vmlinuz-<release>` or `<release>/linux`) are known; the image's initramfs must start systemd.
 
 `psboot-build bundle <modules> <out>` makes one (`psboot-build` says what it takes): `vmlinuz`, `bundle.img`,
 `cmdline` (arguments the entry gets where it names no such key), `release`, `native`, and `esp`, files of the ESP

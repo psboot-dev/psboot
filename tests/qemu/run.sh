@@ -9,6 +9,7 @@
 #   WRITTEN=<disk>          that one too, read-only, not with FW=pc|board
 #   DRIVE=<disk>            that one too, read-only, with FW=pc|board too
 #   BOOTC_DISK=<disk>       that one too, written only with SNAPSHOT=off
+#   RESTART=1               the machine may restart
 #   MENU=                   no psboot.menu=6; PROFILE=<text> goes before the command line
 #   KEYS=<key>,...          keys at the menu, not with FW=pc; TYPE, POINT and STEPS as psboot-test's shots.rs takes them
 #   SERIAL_KEYS=<keys>|...  with FW=board, keys on the serial console; SERIAL_EARLY=<keys> before them, as init starts
@@ -32,6 +33,7 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
     local reboot=(-no-reboot)
     [ -z "${WIN:-}" ] || { disks=(-drive "file=$WIN,format=raw,if=virtio"); reboot=(); }
     [ -z "${EXTRA:-}" ] || { disks+=(-drive "file=$EXTRA,format=raw,if=virtio,readonly=on"); reboot=(); }
+    [ -z "${RESTART:-}" ] || reboot=()
     [[ "$args" == *psboot.ui=kms* ]] && ui=kms
     rm -f "$W/serial" "$W/qmp" "$W/console"
     if [[ "${FW:-}" = pc || "${FW:-}" = board ]]; then

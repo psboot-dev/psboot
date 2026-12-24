@@ -1,7 +1,7 @@
 //! Another kernel (README): an entry whose image's kernel is not one the machine runs boots the kernel bundle in
 //! its root's /var ([`psboot_core::kernel_bundle`]) instead, with the entry's own initramfs and the bundle's
 //! archive after it. An update keeps the bundle before it that started: "Previous kernel" beside an entry's versions
-//! boots it on that one.
+//! boots it on that one, and so does psboot itself once the new one failed to start [`TRIES`] times.
 use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, log, policy, ui};
 use psboot_core::kernel_bundle::{self as bundle, configs, kernel_configs, native, words};
 use std::ffi::CStr;
@@ -44,9 +44,27 @@ impl Mode {
     }
 }
 
-/// A bundle's files, in `dir` of a /var.
+/// How often a new bundle is tried before the one kept boots: fewer than an entry's own tries (3 as a rule), so that the
+/// kernel's failures do not use those up.
+const TRIES: u32 = 2;
+/// The arguments of a boot that counts: a kernel that panics, or finds no root in dracut's initramfs, restarts.
+const TRIED: [&str; 3] = ["panic=30", "rd.shell=0", "rd.emergency=reboot"];
+
+/// Which of a /var's bundles.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Which {
+    /// The latest; the one kept when that did not start.
+    Auto,
+    /// The one [`Which::Auto`] is not.
+    Other,
+    /// The one kept, else the latest.
+    Previous,
+}
+
+/// A bundle's files, in `dir` of a /var; `at` is that directory.
 struct Bundle {
     dir: &'static str,
+    at: PathBuf,
     kernel: PathBuf,
     archive: PathBuf,
     args: Vec<String>,
@@ -54,12 +72,30 @@ struct Bundle {
     esp: Vec<String>,
     release: String,
     digests: String,
+    /// The tries it has left, where there is one kept to boot after them; None: none are counted.
+    tries: Option<u32>,
 }
 
 impl Bundle {
-    /// The one in `var` to boot: with `previous` the one kept, else the latest.
-    fn of(var: &Path, previous: bool) -> Option<Bundle> {
-        previous.then(|| Bundle::at(var, bundle::PREVIOUS)).flatten().or_else(|| Bundle::at(var, bundle::DIR))
+    fn of(var: &Path, which: Which) -> Option<Bundle> {
+        let (latest, kept) = (Bundle::at(var, bundle::DIR), Bundle::kept(var));
+        let Some(kept) = kept else {
+            return match which {
+                Which::Auto => latest,
+                Which::Other => None,
+                Which::Previous => Bundle::at(var, bundle::PREVIOUS).or(latest),
+            };
+        };
+        let latest = latest.map(|b| Bundle { tries: b.left(), ..b });
+        let failed = latest.as_ref().is_none_or(|b| b.tries == Some(0));
+        if which == Which::Previous || (which == Which::Auto) == failed { Some(kept) } else { latest }
+    }
+
+    /// The tries left of [`TRIES`]; None once a system came up on it, and without digests, by which one knows it.
+    fn left(&self) -> Option<u32> {
+        let tries = fs::read_to_string(self.at.join(bundle::TRIES)).unwrap_or_default();
+        (!self.digests.is_empty() && tries.trim() != bundle::GOOD)
+            .then(|| tries.trim().parse().map_or(TRIES, |t: u32| t.min(TRIES)))
     }
 
     /// The one kept in `var`, when it is another than the latest.
@@ -78,6 +114,7 @@ impl Bundle {
         let read = |name: &str| words(&text(name));
         Some(Bundle {
             dir: name,
+            at: dir.clone(),
             kernel,
             archive,
             args: read("cmdline"),
@@ -85,6 +122,7 @@ impl Bundle {
             esp: read(bundle::ESP),
             release: text("release").trim().into(),
             digests: text(bundle::DIGESTS).trim().into(),
+            tries: None,
         })
     }
 }
@@ -140,10 +178,10 @@ impl Found {
 
     /// A system whose layout knows the entry's /var (bootc's) has its image in the entry's tree; else the root is
     /// the image, its kernel the release the entry's kernel file is named by.
-    fn of(title: &str, options: &[String], kernel: &Path, previous: bool) -> Option<Found> {
+    fn of(title: &str, options: &[String], kernel: &Path, which: Which) -> Option<Found> {
         if let Some(var) = bls::var_of(options) {
             let root = root(options, |r| r.join(&var).join(bundle::DIR).is_dir())?;
-            let bundle = Bundle::of(&root.join(&var), previous)?;
+            let bundle = Bundle::of(&root.join(&var), which)?;
             let mut known = None;
             match bls::tree_of(options) {
                 Some(t) => known = native(&configs(&root.join(t.trim_start_matches('/')), None), &bundle.native),
@@ -159,7 +197,7 @@ impl Found {
         }
         let release = release(kernel)?;
         let root = root(options, |r| r.join("var").join(bundle::DIR).is_dir())?;
-        let bundle = Bundle::of(&root.join("var"), previous)?;
+        let bundle = Bundle::of(&root.join("var"), which)?;
         let known = native(&kernel_configs(&root, &release, kernel), &bundle.native);
         Some(Found { root, bundle, native: known })
     }
@@ -171,18 +209,19 @@ pub struct Kernel(Mutex<State>);
 pub static KERNEL: Kernel = Kernel(Mutex::new(State { scanning: vec![], kept: vec![], picked: None }));
 
 struct State {
-    /// The kept bundles ([`Bundle::kept`]): of the scan under way, and of the last one.
+    /// The bundles besides the one that boots ([`Which::Other`]): of the scan under way, and of the last one.
     scanning: Vec<Kept>,
     kept: Vec<Kept>,
-    /// The entry picked to boot on its kept bundle: its root and id.
+    /// The entry picked to boot on its other bundle: its root and id.
     picked: Option<(PathBuf, String)>,
 }
 
-/// A kept bundle: its root, its /var there, and its kernel's release.
+/// A bundle besides the one that boots: its root, its /var there, its kernel's release, and whether it is the latest.
 struct Kept {
     dev: PathBuf,
     var: PathBuf,
     release: String,
+    latest: bool,
 }
 
 impl Plugin for Kernel {
@@ -196,8 +235,8 @@ impl Plugin for Kernel {
 
     fn scanning(&self, dev: &Path, root: &Path) {
         let kept = |v: PathBuf| {
-            let release = Bundle::kept(&v)?.release;
-            Some(Kept { dev: dev.into(), var: v.strip_prefix(root).ok()?.into(), release })
+            let Bundle { release, dir, .. } = Bundle::of(&v, Which::Other)?;
+            Some(Kept { dev: dev.into(), var: v.strip_prefix(root).ok()?.into(), release, latest: dir == bundle::DIR })
         };
         self.0.lock().unwrap().scanning.extend(bls::vars(root).into_iter().filter_map(kept));
     }
@@ -210,12 +249,18 @@ impl Plugin for Kernel {
     fn variants(&self, system: &disk::System) -> Vec<ui::Item> {
         let var = Path::new(system.var.as_deref().unwrap_or("var"));
         let s = self.0.lock().unwrap();
-        let item = |k: &Kept| ui::Item {
-            title: "Previous kernel".into(),
-            root: "The kernel from before its last update".into(),
-            value: k.release.clone(),
-            section: "Kernel".into(),
-            ..Default::default()
+        let item = |k: &Kept| {
+            let (title, root) = match k.latest {
+                true => ("Newest kernel", "Its last update's kernel, which did not start"),
+                false => ("Previous kernel", "The kernel from before its last update"),
+            };
+            ui::Item {
+                title: title.into(),
+                root: root.into(),
+                value: k.release.clone(),
+                section: "Kernel".into(),
+                ..Default::default()
+            }
         };
         s.kept.iter().filter(|k| k.dev == system.root && k.var == var).map(item).take(1).collect()
     }
@@ -228,10 +273,10 @@ impl Plugin for Kernel {
             return Err("Under Secure Boot it boots its own kernel only.".into());
         }
         let kernel = bls::mounted().resolve(&e.linux).unwrap_or_default();
-        let found = Found::of(&title, &options, &kernel, true);
+        let found = Found::of(&title, &options, &kernel, Which::Other);
         disk::umount(ROOT_C);
         match found {
-            Some(f) if mode != Mode::Entry && f.bundle.dir == bundle::PREVIOUS && f.wanted(mode) => {
+            Some(f) if mode != Mode::Entry && f.wanted(mode) => {
                 self.0.lock().unwrap().picked = Some((dev.into(), bls::mounted().entry_id(conf, e)));
                 Ok(())
             }
@@ -242,8 +287,12 @@ impl Plugin for Kernel {
     fn prepare(&self, b: &mut Boot) {
         let picked = self.0.lock().unwrap().picked.take().is_some_and(|(dev, id)| dev == b.dev && id == b.id);
         let mode = Mode::of(&b.options);
-        let previous = picked || mode == Mode::Previous;
-        swap(b, mode, policy().locked, |b| Found::of(&b.title, &b.options, &b.kernel, previous));
+        let which = match mode {
+            _ if picked => Which::Other,
+            Mode::Previous => Which::Previous,
+            _ => Which::Auto,
+        };
+        swap(b, mode, policy().locked, |b| Found::of(&b.title, &b.options, &b.kernel, which));
     }
 }
 
@@ -261,22 +310,56 @@ fn swap(b: &mut Boot, mode: Mode, locked: bool, find: impl Fn(&Boot) -> Option<F
     let staged = found
         .as_ref()
         .filter(|f| f.wanted(mode))
-        .map(|f| (stage(&f.bundle, &b.initrd), f.bundle.args.clone(), f.bundle.dir));
+        .map(|f| (stage(&f.bundle, &b.initrd).map(|files| (files, count(f))), f.bundle.args.clone(), f.bundle.dir));
     if found.as_ref().is_none_or(|f| f.root.starts_with(ROOT)) {
         // Mounted there or not: a root without a bundle is not left mounted either.
         disk::umount(ROOT_C);
     }
     match staged {
         None => {}
-        Some((Ok((kernel, initrd)), args, dir)) => {
+        Some((Ok(((kernel, initrd), counted)), mut args, dir)) => {
             log!("{}: booting the kernel in its /var/{dir}", b.title);
             (b.kernel, b.initrd) = (kernel, initrd);
+            args.extend(TRIED.iter().filter(|_| counted).map(|a| a.to_string()));
             if !b.stub.sealed {
                 add_args(&mut b.options, &mut b.extra, &args);
             }
         }
         Some((Err(e), ..)) => log!("the kernel bundle not staged ({e}): booting the entry's"),
     }
+}
+
+/// Takes one of the bundle's tries before it boots ([`Bundle::tries`]), on its root's disk; whether it did.
+fn count(f: &Found) -> bool {
+    let Some(left) = f.bundle.tries.and_then(|t| t.checked_sub(1)) else { return false };
+    let at = if f.root.starts_with(ROOT) { ROOT_C } else { psboot_core::MNT_C };
+    // It says why.
+    if !disk::remount_rw_at(at) {
+        return false;
+    }
+    let written = psboot_core::config::replace(&f.bundle.at.join(bundle::TRIES), format!("{left}\n").as_bytes());
+    disk::remount_ro_at(at);
+    match &written {
+        Ok(()) => log!("the kernel {} is new: try {} of {TRIES}", f.bundle.release, TRIES - left),
+        Err(e) => log!("not counting this boot of the kernel {}: {e}", f.bundle.release),
+    }
+    written.is_ok()
+}
+
+/// What the archive has for the system's /run besides the bundle's own files: its digests, and the unit that marks it as
+/// good.
+fn run_files(digests: &str) -> std::io::Result<Vec<u8>> {
+    let unit = "psboot-kernel-good.service";
+    let units = format!("{}/systemd/system", bundle::TO_RUN);
+    let wants = format!("{units}/multi-user.target.wants");
+    let files = [
+        (format!("{}/psboot-kernel/{}", bundle::TO_RUN, bundle::DIGESTS), cpio::FILE | 0o644, digests),
+        (format!("{}/psboot-kernel/good.sh", bundle::TO_RUN), cpio::FILE | 0o755, include_str!("kernel/good.sh")),
+        (format!("{units}/{unit}"), cpio::FILE | 0o644, include_str!("kernel/psboot-kernel-good.service")),
+        (wants.clone(), cpio::DIR | 0o755, ""),
+        (format!("{wants}/{unit}"), cpio::LINK | 0o777, "../psboot-kernel-good.service"),
+    ];
+    cpio::write(files.iter().map(|(name, mode, data)| cpio::Entry::new(name, *mode, data.as_bytes())))
 }
 
 /// The bundle's kernel and the entry's `initrd` with the archive, its digests for the system's /run and the ESP's files
@@ -293,10 +376,8 @@ fn stage(bundle: &Bundle, initrd: &Path) -> Result<(PathBuf, PathBuf), String> {
     fs::copy(&bundle.kernel, &kernel).map_err(|e| at(&bundle.kernel, e))?;
     let mut files = vec![initrd.to_path_buf(), bundle.archive.clone()];
     if !bundle.digests.is_empty() {
-        let (name, to) =
-            (format!("{}/psboot-kernel/{}", bundle::TO_RUN, bundle::DIGESTS), scratch.join("bundle-digests.cpio"));
-        let archive = cpio::write([cpio::Entry::new(&name, cpio::FILE | 0o644, bundle.digests.as_bytes())]);
-        archive.and_then(|a| fs::write(&to, a)).map_err(|e| at(&to, e))?;
+        let to = scratch.join("bundle-run.cpio");
+        run_files(&bundle.digests).and_then(|a| fs::write(&to, a)).map_err(|e| at(&to, e))?;
         files.push(to);
     }
     let esp = esp_files(&bundle.esp, scratch);
@@ -386,15 +467,15 @@ mod tests {
         let _ = fs::remove_dir_all(&var);
         let t = var.join(bundle::DIR);
         fs::create_dir_all(&t).unwrap();
-        assert!(Bundle::of(&var, false).is_none());
+        assert!(Bundle::of(&var, Which::Auto).is_none());
         fs::write(t.join("vmlinuz"), "k").unwrap();
-        assert!(Bundle::of(&var, false).is_none());
+        assert!(Bundle::of(&var, Which::Auto).is_none());
         fs::write(t.join("bundle.img"), "a").unwrap();
-        assert!(Bundle::of(&var, false).unwrap().args.is_empty());
+        assert!(Bundle::of(&var, Which::Auto).unwrap().args.is_empty());
         fs::write(t.join("cmdline"), "x=1 # y\n").unwrap();
         fs::write(t.join("native"), "CONFIG_DRM_ASAHI\n").unwrap();
         fs::write(t.join("esp"), "vendorfw/firmware.cpio\n").unwrap();
-        let b = Bundle::of(&var, false).unwrap();
+        let b = Bundle::of(&var, Which::Auto).unwrap();
         assert_eq!((b.args, b.native, b.esp), (o("x=1"), o("CONFIG_DRM_ASAHI"), o("vendorfw/firmware.cpio")));
         fs::remove_dir_all(&var).unwrap();
     }
@@ -410,16 +491,62 @@ mod tests {
                 fs::write(d.join(name), data).unwrap();
             }
         };
-        let of = |previous| Bundle::of(&var, previous).map(|b| b.release).unwrap();
+        let of = |which| Bundle::of(&var, which).map(|b| (b.release, b.tries));
+        let is = |release: &str, tries| Some((release.to_string(), tries));
+        let tries = |t: &str| fs::write(var.join(bundle::DIR).join(bundle::TRIES), t).unwrap();
         bundle(bundle::DIR, "7.4\n", "sha256:b\n");
-        assert_eq!((of(false), of(true)), ("7.4".into(), "7.4".into()), "none kept");
-        assert!(Bundle::kept(&var).is_none());
+        assert_eq!((of(Which::Auto), of(Which::Previous)), (is("7.4", None), is("7.4", None)), "none kept");
+        assert_eq!(of(Which::Other), None);
+        tries("0");
+        assert_eq!(of(Which::Auto), is("7.4", None), "nothing to boot in its place");
+        fs::remove_file(var.join(bundle::DIR).join(bundle::TRIES)).unwrap();
         bundle(bundle::PREVIOUS, "7.3\n", "sha256:a\n");
-        assert_eq!((of(false), of(true)), ("7.4".into(), "7.3".into()));
-        assert_eq!(Bundle::kept(&var).unwrap().release, "7.3");
+        for (t, left) in [("", Some(TRIES)), ("1\n", Some(1)), ("good\n", None)] {
+            tries(t);
+            assert_eq!((of(Which::Auto), of(Which::Other)), (is("7.4", left), is("7.3", None)), "{t}");
+            assert_eq!(of(Which::Previous), is("7.3", None));
+        }
+        tries("0\n");
+        assert_eq!((of(Which::Auto), of(Which::Other)), (is("7.3", None), is("7.4", Some(0))), "it did not start");
+        assert_eq!(of(Which::Previous), is("7.3", None));
         bundle(bundle::PREVIOUS, "7.4\n", "sha256:b\n");
-        assert!(Bundle::kept(&var).is_none(), "the latest itself");
+        assert_eq!((of(Which::Auto), of(Which::Other)), (is("7.4", None), None), "the latest itself");
         fs::remove_dir_all(&var).unwrap();
+    }
+
+    /// What is added for /run is whole, and its script marks the bundle the system runs on, no other.
+    #[test]
+    fn marked_good() {
+        let t = std::env::temp_dir().join(format!("psboot-kernel-good-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let dir = t.join("var").join(bundle::DIR);
+        fs::create_dir_all(&dir).unwrap();
+        let archive = run_files("sha256:a").unwrap();
+        for e in cpio::read(&archive).unwrap() {
+            let to = t.join(e.name.strip_prefix(bundle::TO_RUN).unwrap().trim_start_matches('/'));
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            match e.mode & 0o170000 {
+                cpio::DIR => fs::create_dir_all(&to).unwrap(),
+                cpio::LINK => std::os::unix::fs::symlink(std::str::from_utf8(e.data).unwrap(), &to).unwrap(),
+                _ => fs::write(&to, e.data).unwrap(),
+            }
+        }
+        let wanted = t.join("systemd/system/multi-user.target.wants/psboot-kernel-good.service");
+        assert!(fs::read_to_string(wanted).unwrap().contains("ExecStart=/bin/sh /run/psboot-kernel/good.sh"));
+        let script = fs::read_to_string(t.join("psboot-kernel/good.sh")).unwrap();
+        let script =
+            script.replace("/run/", &format!("{}/", t.display())).replace("d=/var", &format!("d={}/var", t.display()));
+        let run = || {
+            assert!(std::process::Command::new("sh").args(["-c", &script]).status().unwrap().success());
+            fs::read_to_string(dir.join(bundle::TRIES)).ok()
+        };
+        fs::write(dir.join(bundle::DIGESTS), "sha256:b\n").unwrap();
+        assert_eq!(run(), None);
+        fs::write(dir.join(bundle::DIGESTS), "sha256:a\n").unwrap();
+        assert_eq!(run().as_deref(), Some("good\n"));
+        fs::write(dir.join(bundle::TRIES), "1\n").unwrap();
+        assert_eq!(run().as_deref(), Some("good\n"));
+        fs::remove_dir_all(&t).unwrap();
     }
 
     #[test]

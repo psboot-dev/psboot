@@ -182,7 +182,7 @@ fi
 # the image's own kernel does not set. psboot boots it with the image's initramfs, the bundle's archive and a file of
 # the ESP it was started from (as a Mac's vendorfw); the OS comes up on it with the bundle's modules on
 # /usr/lib/modules, its firmware, its run files and its update timer, SELinux enforcing without denials. Then on the
-# one kept before it, by "Previous kernel" among the entry's versions.
+# one kept before it, by "Previous kernel" among the entry's versions, and by itself when the new one fails twice.
 if have bundle BUNDLE_MODULES OVMF; then
     b="$W/bundle"
     rm -rf "$b" && mkdir -p "$b/run/systemd/system/multi-user.target.wants" "$b/esp/vendorfw"
@@ -201,6 +201,7 @@ done
 echo "PSBOOT-TEST selinux $(getenforce 2>/dev/null)"
 echo "PSBOOT-TEST label $(stat -c %C "/usr/lib/modules/$k/modules.dep" 2>/dev/null)"
 echo "PSBOOT-TEST digests $(cat /run/psboot-kernel/digests)"
+echo "PSBOOT-TEST tries $(cat /var/lib/psboot/kernel/tries)"
 [ -s /run/psboot-kernel/firmware/psboot-test.fw ] && echo "PSBOOT-TEST esp file"
 systemctl list-timers --all --no-legend | grep -q psboot-kernel-update && echo "PSBOOT-TEST timer"
 # Without network-online.target: QEMU's NetworkManager starts hostnamed, whose socket Fedora's policy denies.
@@ -212,7 +213,7 @@ systemctl list-units --failed --no-legend --plain | sed 's/^/PSBOOT-TEST failed 
 echo "PSBOOT-TEST done"
 systemctl --no-block poweroff
 CHECKS
-    printf '%s\n' '[Unit]' After=multi-user.target '[Service]' Type=oneshot 'ExecStart=/bin/bash /run/psboot-test.sh' \
+    printf '%s\n' '[Unit]' 'After=multi-user.target psboot-kernel-good.service' '[Service]' Type=oneshot 'ExecStart=/bin/bash /run/psboot-test.sh' \
         > "$b/run/systemd/system/psboot-test.service"
     ln -s ../psboot-test.service "$b/run/systemd/system/multi-user.target.wants/"
     printf '#!/bin/sh\necho "$*" > /var/lib/psboot-test-update\n' > "$b/update"
@@ -221,27 +222,31 @@ CHECKS
     NATIVE=CONFIG_PSBOOT_TEST_NATIVE RUN="$b/run" UPDATER="$b/update" ESP=psboot-test.cpio \
         b bundle "$BUNDLE_MODULES" "$b/out"
     cp --sparse=always "$BOOTC_DISK" "$W/bundle.img"
-    loop="$(sudo losetup -P --show -f "$W/bundle.img")"
-    mkdir -p "$b/m"
-    for p in "$loop"p*; do
-        sudo mount "$p" "$b/m" 2>/dev/null || continue
-        if [ -d "$b/m/composefs" ]; then
-            for k in kernel kernel.previous; do
-                sudo mkdir -p "$b/m/state/os/default/var/lib/psboot/$k"
-                sudo cp "$b/out"/* "$b/m/state/os/default/var/lib/psboot/$k/"
-                echo "sha256:$k" | sudo tee "$b/m/state/os/default/var/lib/psboot/$k/digests" >/dev/null
-            done
-        fi
-        sudo umount "$b/m"
-    done
-    sudo losetup -d "$loop"
+    in_var() { # <shell commands, in the install's /var/lib/psboot>
+        local loop p
+        loop="$(sudo losetup -P --show -f "$W/bundle.img")"
+        mkdir -p "$b/m"
+        for p in "$loop"p*; do
+            sudo mount "$p" "$b/m" 2>/dev/null || continue
+            if [ -d "$b/m/composefs" ]; then
+                sudo mkdir -p "$b/m/state/os/default/var/lib/psboot"
+                sudo sh -ec "cd '$b/m/state/os/default/var/lib/psboot'; $1"
+            fi
+            sudo umount "$b/m"
+        done
+        sudo losetup -d "$loop"
+    }
+    in_var "for k in kernel kernel.previous; do mkdir \$k; cp '$b/out'/* \$k/; echo sha256:\$k > \$k/digests; done"
     want="$(cat "$b/out/release")"
-    BOOTC_DISK="$W/bundle.img" ESP_FILE="$W/psboot-test.cpio" FW=uefi run bundle "PSBOOT-TEST done" "psboot.root=LABEL=EFI-SYSTEM"
+    BOOTC_DISK="$W/bundle.img" SNAPSHOT=off ESP_FILE="$W/psboot-test.cpio" FW=uefi \
+        run bundle "PSBOOT-TEST done" "psboot.root=LABEL=EFI-SYSTEM"
     log="$(said bundle)"
     grep -a "PSBOOT-TEST\|psboot: .*kernel" <<<"$log"
     check() { grep -aq "$1" <<<"$log" || { echo "bundle: $2"; exit 1; }; }
     check "psboot: .*: booting the kernel in its /var/lib/psboot/kernel[[:space:]]*$" "psboot did not boot the bundle"
     check "PSBOOT-TEST digests sha256:kernel[[:space:]]*$" "the system does not know its bundle"
+    check "psboot: the kernel $want is new: try 1 of 2" "the new bundle's boot was not counted"
+    check "PSBOOT-TEST tries good" "the bundle was not marked good"
     check "PSBOOT-TEST uname $want" "not booted on $want"
     check "PSBOOT-TEST modules .*psboot-kernel/modules" "/usr/lib/modules is not the bundle's"
     check "PSBOOT-TEST binds 1[[:space:]]*$" "the modules are bound again when psboot-kernel.service runs again"
@@ -257,5 +262,11 @@ CHECKS
         run bundle-previous "PSBOOT-TEST digests sha256:kernel.previous" "psboot.root=LABEL=EFI-SYSTEM"
     told bundle-previous "booting the kernel in its /var/lib/psboot/kernel.previous" ||
         { echo "bundle-previous: psboot did not boot the bundle kept"; exit 1; }
+    # A new kernel that panics: it has no init to run, and no root it can mount.
+    in_var "rm kernel/tries; echo rdinit=/psboot-test-none >> kernel/cmdline"
+    BOOTC_DISK="$W/bundle.img" SNAPSHOT=off RESTART=1 ESP_FILE="$W/psboot-test.cpio" FW=uefi \
+        run bundle-fallback "PSBOOT-TEST digests sha256:kernel.previous" "psboot.root=LABEL=EFI-SYSTEM"
+    told bundle-fallback "the kernel $want is new: try 2 of 2" ||
+        { echo "bundle-fallback: the new kernel was not tried twice"; exit 1; }
     rm -rf "$W/bundle.img" "$b"
 fi

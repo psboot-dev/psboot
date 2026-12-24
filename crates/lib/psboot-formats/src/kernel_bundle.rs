@@ -17,6 +17,9 @@ pub const FILES: [&str; 5] = ["vmlinuz", "bundle.img", "cmdline", "release", "na
 pub const ESP: &str = "esp";
 /// Written beside them by psboot-install: the digests of the layers they came from, which tell one bundle from another.
 pub const DIGESTS: &str = "digests";
+/// Beside them once psboot counted a boot on the bundle: the tries left, or [`GOOD`] once a system came up on it.
+pub const TRIES: &str = "tries";
+pub const GOOD: &str = "good";
 /// Where the running system has the bundle's files, among them the [`DIGESTS`] of the one psboot booted.
 pub const RUN: &str = "/run/psboot-kernel";
 /// What the bundle's archive has that is copied to /run.

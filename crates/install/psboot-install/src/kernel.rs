@@ -7,7 +7,7 @@ use crate::store::Layout;
 use crate::{Res, log};
 use psboot_bootc_layout::root_var;
 use psboot_core::kernel_bundle::configs;
-use psboot_formats::kernel_bundle::{DIGESTS, DIR, ESP, FILES, PREVIOUS, RUN, native_in, words};
+use psboot_formats::kernel_bundle::{DIGESTS, DIR, ESP, FILES, GOOD, PREVIOUS, RUN, TRIES, native_in, words};
 use psboot_images::oci::Image;
 use psboot_registry::store as st;
 use std::ffi::CString;
@@ -195,9 +195,11 @@ fn put(image: &str, var: &Path, stored: Option<&Layout>, running: Option<&Runnin
 }
 
 /// The bundle in `dir` as the one in `previous` too, by hard links made in `new`, when the system runs on it: an update
-/// then leaves one that is known to start. What is in `previous` stays when the system runs on that, or on neither.
+/// then leaves one that is known to start. What is in `previous` stays when the system runs on that, or on neither, or
+/// has not come up whole on the one in `dir` yet ([`TRIES`]).
 fn keep(dir: &Path, previous: &Path, new: &Path, running: &Running) -> Res {
-    if running.is(previous) || !running.is(dir) {
+    let tried = text(&dir.join(TRIES)).is_some_and(|t| t != GOOD);
+    if running.is(previous) || !running.is(dir) || (tried && previous.is_dir()) {
         return Ok(());
     }
     let _ = fs::remove_dir_all(new);
@@ -419,6 +421,14 @@ pub(crate) mod tests {
         update("6b", Some(&six));
         assert_eq!(both(), are("6b", "6"));
         assert!(!var.join("lib/psboot/kernel.new").exists());
+        // On its first try, not marked good yet; then marked.
+        fs::write(var.join(DIR).join(TRIES), "1\n").unwrap();
+        update("7", Some(&on(DIR)));
+        assert_eq!(both(), are("7", "6"));
+        fs::write(var.join(DIR).join(TRIES), "good\n").unwrap();
+        update("8", Some(&on(DIR)));
+        assert_eq!(both(), are("8", "7"));
+        assert!(!var.join(DIR).join(TRIES).exists(), "a new one is tried anew");
         fs::remove_dir_all(&t).unwrap();
     }
 
