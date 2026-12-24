@@ -1,6 +1,5 @@
 //! The menu's lists: the roots' entries, the plugins' items in each place, and what is asked for by name.
 use super::At;
-use super::hot::kind;
 use crate::{Place, Plugin, Root, Want, bli, bls, disk, log, plugins, policy, program, ui};
 use std::path::{Path, PathBuf};
 
@@ -17,7 +16,7 @@ pub(crate) fn items(place: Place) -> Vec<Found> {
         let plugin = *p;
         p.items(place).into_iter().enumerate().map(move |(n, item)| Found { plugin, n, item })
     };
-    plugins().iter().flat_map(of).filter(|f| bli::shown(&f.item.id)).collect()
+    plugins().iter().flat_map(of).filter(|f| bli::shown(&f.item)).collect()
 }
 
 /// The places whose items systemd-boot has entries for; behind the power icon, those that restart or shut down.
@@ -104,13 +103,13 @@ pub(super) fn entry_at(entries: &[disk::Choice], w: &Want) -> Option<usize> {
 
 /// Windows' and macOS' items: picking one writes the firmware's variables, a Mac's NVRAM, and restarts into that
 /// system.
-pub(super) fn restarts_into(id: &str) -> bool {
-    matches!(kind(id, true), 'w' | 'a')
+pub(super) fn restarts_into(i: &ui::Item) -> bool {
+    matches!(i.os, ui::Os::Windows | ui::Os::MacOs)
 }
 
 /// One of those picked: its icon to the restart, as an entry's to the kexec.
 pub(super) fn restart_look(f: &Found) {
-    if restarts_into(&f.item.id) {
+    if restarts_into(&f.item) {
         ui::logo_entry(&f.item.look);
     }
 }

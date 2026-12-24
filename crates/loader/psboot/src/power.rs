@@ -11,22 +11,26 @@ impl Plugin for PowerMenu {
     }
 
     fn items(&self, place: Place) -> Vec<ui::Item> {
-        let item = |icon, title: &str, id: &str| ui::Item {
+        let item = |icon, title: &str, id: &str, role| ui::Item {
             title: title.into(),
             look: ui::Look::system(icon, title, ui::accent::SYSTEM),
             id: id.into(),
+            role,
             ..Default::default()
         };
         match place {
             Place::Power => {
-                vec![item("restart", "Restart", "auto-reboot"), item("power", "Shut down", "auto-poweroff")]
+                vec![
+                    item("restart", "Restart", "auto-reboot", ui::Role::Restart),
+                    item("power", "Shut down", "auto-poweroff", ui::Role::PowerOff),
+                ]
             }
             _ => vec![],
         }
     }
 
     fn picked(&self, place: Place, n: usize) -> Picked {
-        let restart = self.items(place).get(n).is_some_and(|i| i.id == "auto-reboot");
+        let restart = self.items(place).get(n).is_some_and(|i| i.role == ui::Role::Restart);
         fail(power(if restart { Power::Restart } else { Power::Off }))
     }
 }

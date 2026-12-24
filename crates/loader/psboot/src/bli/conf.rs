@@ -1,6 +1,6 @@
 //! loader.conf and the keys beside it, as systemd-boot reads them.
 use super::{DISABLED, FOREVER};
-use crate::{log, scratch};
+use crate::{log, scratch, ui};
 use psboot_core::disk;
 use std::fs;
 use std::path::Path;
@@ -69,19 +69,19 @@ pub enum OnError {
     Auto,
 }
 
-/// Whether the item with systemd-boot's `id` is in the menu: loader.conf's auto-firmware, auto-reboot and
-/// auto-poweroff take theirs away, auto-entries the other `auto-` ones (Windows).
-pub fn shown(id: &str) -> bool {
-    CONF.get().is_none_or(|c| hides(&c.auto, id) != Some(true))
+/// Whether `item` is in the menu: loader.conf's auto-firmware, auto-reboot and auto-poweroff take theirs away,
+/// auto-entries the others with an id of systemd-boot's, `auto-` and more (Windows).
+pub fn shown(item: &ui::Item) -> bool {
+    CONF.get().is_none_or(|c| hides(&c.auto, item) != Some(true))
 }
 
-pub(super) fn hides(auto: &[Option<bool>; 4], id: &str) -> Option<bool> {
+pub(super) fn hides(auto: &[Option<bool>; 4], item: &ui::Item) -> Option<bool> {
     let [entries, firmware, reboot, poweroff] = *auto;
-    let on = match id {
-        "auto-reboot-to-firmware-setup" => firmware,
-        "auto-reboot" => reboot,
-        "auto-poweroff" => poweroff,
-        _ if id.starts_with("auto-") => entries,
+    let on = match item.role {
+        ui::Role::Firmware => firmware,
+        ui::Role::Restart => reboot,
+        ui::Role::PowerOff => poweroff,
+        _ if item.id.starts_with("auto-") => entries,
         _ => None,
     };
     on.map(|on| !on)

@@ -21,8 +21,8 @@ pub use host::{
 };
 pub use lock::Lock;
 pub use types::{
-    Answer, Boot, Disk, Drive, FromPlugin, GetError, Hook, Item, Kernel, Launch, Part, Picked, Place, Root, Status,
-    ToPlugin,
+    Answer, Boot, Disk, Drive, FromPlugin, GetError, Hook, Item, Kernel, Launch, Os, Part, Picked, Place, Role, Root,
+    Status, ToPlugin,
 };
 
 /// Where plugins are, under the initramfs' root.

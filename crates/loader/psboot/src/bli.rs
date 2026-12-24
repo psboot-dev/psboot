@@ -159,6 +159,7 @@ mod tests {
     use super::count::{Tell, restarts, tell};
     use super::vars::exec_usec;
     use super::*;
+    use crate::ui::{self, Role};
     use std::fs;
 
     #[test]
@@ -237,10 +238,12 @@ mod tests {
         assert_eq!((conf("reboot-on-error x").on_error, Conf::default().on_error), (OnError::Auto, OnError::Auto));
         assert_eq!(conf("reboot-on-error no").on_error, OnError::No);
         // What loader.conf does not say stays as psboot shows it.
-        let hidden = |id| hides(&c.auto, id) == Some(true);
-        assert!(hidden("auto-reboot") && hidden("auto-windows") && hidden("auto-windows-2"));
-        assert!(!hidden("auto-poweroff") && !hidden("auto-reboot-to-firmware-setup") && !hidden("a.conf"));
-        assert_eq!(hides(&conf("auto-firmware no").auto, "auto-reboot-to-firmware-setup"), Some(true));
+        let named = |id: &str| ui::Item { id: id.into(), ..Default::default() };
+        let does = |role| ui::Item { role, ..named("auto-x") };
+        let hidden = |i| hides(&c.auto, &i) == Some(true);
+        assert!(hidden(does(Role::Restart)) && hidden(named("auto-windows")) && hidden(does(Role::Shell)));
+        assert!(!hidden(does(Role::PowerOff)) && !hidden(does(Role::Firmware)) && !hidden(named("a.conf")));
+        assert_eq!(hides(&conf("auto-firmware no").auto, &does(Role::Firmware)), Some(true));
         // A restart after an entry that did not start: when asked for, or its boot was counted and tries are left.
         assert!(restarts(OnError::Yes, None) && restarts(OnError::Auto, Some(2)));
         assert!(!restarts(OnError::Auto, Some(0)) && !restarts(OnError::Auto, None) && !restarts(OnError::No, Some(2)));

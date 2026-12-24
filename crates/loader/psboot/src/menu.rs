@@ -403,30 +403,36 @@ pub(crate) use versions::grouped;
 
 #[cfg(test)]
 mod tests {
-    use super::hot::{kind, power_id};
+    use super::hot::{kind, power_role};
     use super::items::{entry_at, restarts_into};
     use super::*;
+    use ui::{Os, Role};
 
-    #[test]
-    fn windows_and_macos_restart_into_them() {
-        assert!(["auto-windows", "auto-windows-2", "auto-osx", "auto-osx-3"].into_iter().all(restarts_into));
-        assert!(!["auto-windowsx", "auto-reboot", "auto-poweroff", "", "fedora.conf"].into_iter().any(restarts_into));
+    fn item(id: &str, role: Role, os: Os) -> ui::Item {
+        ui::Item { id: id.into(), role, os, ..Default::default() }
     }
 
-    /// `l` passes an EFI program over; `w`, `a` and `s` go by the item's id, whatever its icon.
+    /// `w`, `a` and `s`, and what psboot restarts into, go by what an item says it is, whatever its id.
     #[test]
-    fn kinds_by_id() {
-        let ids = [("fedora.conf", false), ("memtest.conf", true), ("auto-windows-2", true), ("auto-osx", true)];
-        let more = [("auto-efi-shell", true), ("auto-reboot", true), ("auto-windowsx", true), ("auto-windows", false)];
-        assert_eq!(ids.into_iter().chain(more).map(|(id, p)| kind(id, p)).collect::<String>(), "l was  l");
+    fn kinds_by_role_and_system() {
+        let of = |role, os| item("x", role, os);
+        let list = [
+            of(Role::None, Os::Linux),
+            of(Role::None, Os::Windows),
+            of(Role::None, Os::MacOs),
+            of(Role::Shell, Os::None),
+            of(Role::Restart, Os::None),
+            item("auto-windows", Role::None, Os::None),
+        ];
+        assert_eq!(list.iter().map(kind).collect::<String>(), "lwas  ");
+        assert_eq!(list.iter().map(|i| restarts_into(i) as u8).collect::<Vec<_>>(), [0, 1, 1, 0, 0, 0]);
     }
 
-    /// B and O find the power icon's items by their ids.
+    /// B and O find the power icon's items by their roles.
     #[test]
     fn restart_and_shut_down_keys_find_their_items() {
-        let ids: Vec<String> = crate::PowerMenu.items(Place::Power).into_iter().map(|i| i.id).collect();
-        assert!([ui::Hot::Restart, ui::Hot::Off].map(power_id).iter().all(|id| ids.iter().any(|i| i == id)));
-        assert_ne!(power_id(ui::Hot::Restart), power_id(ui::Hot::Off));
+        let roles: Vec<Role> = crate::PowerMenu.items(Place::Power).into_iter().map(|i| i.role).collect();
+        assert_eq!([ui::Hot::Restart, ui::Hot::Off].map(power_role)[..], roles);
     }
 
     #[test]

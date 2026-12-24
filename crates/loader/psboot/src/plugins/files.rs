@@ -223,6 +223,19 @@ pub(super) fn ui_item(i: &Item) -> ui::Item {
         value: i.value.clone(),
         look: ui::Look::system(icon, &i.title, ui::accent::DEVICE),
         off: i.off,
+        role: match i.role {
+            abi::Role::Restart => ui::Role::Restart,
+            abi::Role::Firmware => ui::Role::Firmware,
+            abi::Role::PowerOff => ui::Role::PowerOff,
+            abi::Role::Shell => ui::Role::Shell,
+            _ => ui::Role::None,
+        },
+        os: match i.os {
+            abi::Os::Linux => ui::Os::Linux,
+            abi::Os::Windows => ui::Os::Windows,
+            abi::Os::MacOs => ui::Os::MacOs,
+            _ => ui::Os::None,
+        },
         // One that systemd-boot has too, by its name there.
         id: Some(&i.id).filter(|id| id.starts_with("auto-")).cloned().unwrap_or_default(),
         ..Default::default()

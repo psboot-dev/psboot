@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 /// Something to pick: in a plugin's [`Item`]s, or in a list it shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
+    /// What [`Plugin::picked`] is told. `auto-` and more is an id systemd-boot has too ("auto-windows"), by which bootctl,
+    /// systemctl and psboot.entry= ask for it.
     pub id: String,
     pub title: String,
     /// What more there is to say of it, shown for the one picked.
@@ -17,7 +19,39 @@ pub struct Item {
     pub icon: String,
     /// Grey.
     pub off: bool,
+    pub role: Role,
+    pub os: Os,
 }
+
+/// What an item does that psboot has a key, and loader.conf a setting, for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub enum Role {
+    #[default]
+    None,
+    Restart,
+    /// Into the firmware's setup.
+    Firmware,
+    PowerOff,
+    /// An EFI shell.
+    Shell,
+}
+
+/// The system an item starts. Windows and macOS are what psboot restarts into.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub enum Os {
+    #[default]
+    None,
+    Linux,
+    Windows,
+    MacOs,
+}
+
+pub(crate) const ROLES: [(Role, &str); 4] =
+    [(Role::Restart, "restart"), (Role::Firmware, "firmware"), (Role::PowerOff, "poweroff"), (Role::Shell, "shell")];
+
+pub(crate) const SYSTEMS: [(Os, &str); 3] = [(Os::Linux, "linux"), (Os::Windows, "windows"), (Os::MacOs, "macos")];
 
 /// Where in the menu items go. A plugin has none for a place it does not know.
 #[derive(Clone, Debug, PartialEq)]

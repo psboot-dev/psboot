@@ -1,5 +1,7 @@
 //! A plugin made for 6.0 under a psboot of a later minor: each way a minor grows, none of which it knows.
-use psboot_plugin::{Disk, FromPlugin, Host, Item, Picked, Place, Plugin, ToPlugin, call, fits, minor, version};
+use psboot_plugin::{
+    Answer, Disk, FromPlugin, Host, Item, Picked, Place, Plugin, ToPlugin, call, fits, minor, version,
+};
 use std::alloc::{Layout, alloc, dealloc};
 
 struct First;
@@ -80,6 +82,8 @@ fn what_a_minor_adds_breaks_no_plugin() {
     // The other way round, a plugin of a later minor that needs only 6.0: its keys are passed over, a kernel psboot
     // does not know is not another one in its place.
     let boot = |kernel: &str| FromPlugin::parse(&format!(r#"{{"boot":{{"title":"a","kernel":{kernel},"later":1}}}}"#));
+    let item = Answer::parse(r#"{"items":[{"id":"a","title":"A","role":"later","os":"later","later":1}]}"#);
+    assert_eq!(item, Some(Answer::Items(First.items(Place::Entries))));
     assert!(matches!(boot(r#"{"file":"/a","later":1}"#), Some(FromPlugin::Boot(_))));
     assert_eq!((boot(r#""later""#), boot(r#"{"later":"/a"}"#)), (None, None));
     assert_eq!(ToPlugin::parse(r#"{"unknown":true}"#), Some(ToPlugin::Unknown));

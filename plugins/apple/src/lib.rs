@@ -10,7 +10,7 @@ pub mod apfs;
 pub mod nvram;
 
 use psboot_efiboot as efi;
-use psboot_plugin::{self as host, Item, Picked, Place, Root};
+use psboot_plugin::{self as host, Item, Os, Picked, Place, Root};
 use rustix::fs::{Mode, OFlags};
 use rustix::ioctl::{Setter, ioctl, opcode};
 
@@ -66,6 +66,7 @@ impl host::Plugin for Apple {
             title: f.group.name.clone(),
             sub: f.dev.trim_start_matches("/dev/").into(),
             icon: "macos".into(),
+            os: Os::MacOs,
             ..Default::default()
         };
         self.found().iter().enumerate().map(item).collect()

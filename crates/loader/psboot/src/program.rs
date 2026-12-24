@@ -12,6 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+const OSX: &str = "auto-osx";
+const SHELL: &str = "auto-efi-shell";
 /// Its boot option's description: the one option, deleted when psboot starts again.
 const MINE: &str = "EFI program (psboot)";
 /// Why an entry for one is grey.
@@ -54,9 +56,9 @@ fn auto(dev: &Path, root: &Path, own: bool, images: &[String]) -> Vec<Auto> {
         root.join(&file).is_file().then(|| Auto { id, title, icon, dev: dev.into(), file })
     };
     let mut v: Vec<Auto> =
-        found("auto-osx", "macOS", "macos", "System/Library/CoreServices/boot.efi".into()).into_iter().collect();
+        found(OSX, "macOS", "macos", "System/Library/CoreServices/boot.efi".into()).into_iter().collect();
     if own {
-        v.extend(found("auto-efi-shell", "EFI Shell", "efi-shell", format!("shell{arch}.efi")));
+        v.extend(found(SHELL, "EFI Shell", "efi-shell", format!("shell{arch}.efi")));
         let default = format!("EFI/BOOT/BOOT{arch}.efi");
         let plain = |p: &str| p.replace('\\', "/").trim_start_matches('/').to_lowercase();
         let started = images.iter().any(|i| plain(i) == plain(&default));
@@ -159,7 +161,7 @@ impl Plugin for Programs {
     fn scanned(&self, _roots: &[Root]) {
         let mut a = self.auto.lock().unwrap();
         a.1 = std::mem::take(&mut a.0);
-        a.1.sort_by_key(|f| ["auto-osx", "auto-efi-shell", "auto-efi-default"].iter().position(|id| *id == f.id));
+        a.1.sort_by_key(|f| [OSX, SHELL, "auto-efi-default"].iter().position(|id| *id == f.id));
         if startable() {
             forget();
         }
@@ -173,6 +175,8 @@ impl Plugin for Programs {
             id: a.id.into(),
             title: a.title.into(),
             look: ui::Look::system(a.icon, a.title, ui::accent::SYSTEM),
+            os: if a.id == OSX { ui::Os::MacOs } else { ui::Os::None },
+            role: if a.id == SHELL { ui::Role::Shell } else { ui::Role::None },
             ..Default::default()
         };
         self.auto.lock().unwrap().1.iter().map(item).collect()
