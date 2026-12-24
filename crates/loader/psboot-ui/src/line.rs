@@ -213,7 +213,7 @@ pub struct Line {
     killed: Vec<char>,
 }
 
-/// The characters a line has room for before its buffer moves, which would leave a copy of a passphrase behind.
+/// The characters a line has room for before its buffer moves.
 const ROOM: usize = 256;
 
 impl Line {
@@ -289,6 +289,7 @@ impl Line {
         let end = self.text.len();
         match k {
             Key::Char(c) => {
+                room(&mut self.text, 1);
                 self.text.insert(self.at, c);
                 self.at += 1;
             }
@@ -308,6 +309,7 @@ impl Line {
             Key::KillStart => self.cut(0, self.at),
             Key::KillWord => self.cut(self.word_left(), self.at),
             Key::Yank => {
+                room(&mut self.text, self.killed.len());
                 self.text.splice(self.at..self.at, self.killed.iter().copied());
                 self.at += self.killed.len();
             }
@@ -344,6 +346,17 @@ impl Drop for Line {
     fn drop(&mut self) {
         wiped(&mut self.text);
         wiped(&mut self.killed);
+    }
+}
+
+/// Room in `v` for `more`; the buffer it moves from is wiped, as a passphrase may be in it.
+fn room(v: &mut Vec<char>, more: usize) {
+    let len = v.len() + more;
+    if len > v.capacity() {
+        let mut moved = Vec::with_capacity(len.max(v.capacity() * 2).max(ROOM));
+        moved.extend_from_slice(v);
+        wiped(v);
+        *v = moved;
     }
 }
 
@@ -595,6 +608,18 @@ mod tests {
         assert_eq!(l.text(), "initrd /vmlinuz  ");
         l.set("a b", 1);
         assert_eq!((l.split().as_str(), l.text().as_str(), l.at()), (" b", "a", 1));
+    }
+
+    #[test]
+    fn a_line_longer_than_its_room() {
+        let (mut l, long) = (Line::new(""), "0123456789".repeat(ROOM / 10 + 1));
+        typed(&mut l, &long);
+        assert_eq!((l.text().as_str(), l.at()), (long.as_str(), long.len()));
+        l.key(Key::KillStart);
+        for _ in 0..3 {
+            l.key(Key::Yank);
+        }
+        assert_eq!((l.text(), l.at()), (long.repeat(3), long.len() * 3));
     }
 
     #[test]

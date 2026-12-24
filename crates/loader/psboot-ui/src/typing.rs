@@ -265,6 +265,8 @@ impl Stdin {
             let done = match self.key() {
                 Some(Key::Enter) => Some(line.text()),
                 Some(Key::Esc) | None => None,
+                // They copy the line, and a passphrase has no history or completion.
+                Some(Key::Up | Key::Down | Key::Tab) if !shown => continue,
                 Some(k) => {
                     if let Some(found) = command_key(&mut line, k, history, complete) {
                         let _ = writeln!(out, "\n{}", safe(&found));
