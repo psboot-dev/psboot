@@ -1,5 +1,5 @@
-//! A native tree's picture sources: an image whose `image` is `@entry`, `@letter`, `@warning`, `@icon/<id>` or
-//! `@pad/<button>` shows psboot's own picture ([`super::sprites`]).
+//! A native tree's picture sources: an image whose `image` is `@entry`, `@glyph`, `@letter`, `@warning`,
+//! `@icon/<id>`, `@mark/<id>` or `@pad/<button>` shows psboot's own picture ([`super::sprites`]).
 use super::node::Node;
 use super::value::{Dialect, Sheet};
 
@@ -59,11 +59,25 @@ mod tests {
     #[test]
     fn sources_by_name() {
         assert_eq!(source("@entry"), Some(Source::Entry));
+        assert_eq!(source("@glyph"), Some(Source::Glyph));
         assert_eq!(source(" @letter "), Some(Source::Letter));
         assert_eq!(source("@warning"), Some(Source::Warning));
         assert_eq!(source("@icon/efi-shell"), Some(Source::Icon("efi-shell")));
+        assert_eq!(source("@mark/lock"), Some(Source::Mark("lock")));
         assert_eq!(source("@pad/cross"), Some(Source::Pad("cross")));
-        for bad in ["@icon/", "@icon/../x", "@icon/a b", "@pad/", "@entry/selected", "@Entry", "entry", "x.png", ""] {
+        for bad in [
+            "@icon/",
+            "@icon/../x",
+            "@icon/a b",
+            "@mark/",
+            "@mark/../x",
+            "@pad/",
+            "@entry/selected",
+            "@Entry",
+            "entry",
+            "x.png",
+            "",
+        ] {
             assert_eq!(source(bad), None, "{bad}");
         }
         assert_eq!(source(&format!("@icon/{}", "x".repeat(SOURCE_NAME_MAX + 1))), None);
