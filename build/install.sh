@@ -21,6 +21,10 @@ tree=$(cargo tree --locked -p psboot -p psboot-live -p psbootctl -p psboot-build
 case "$tree" in
 *'psboot-blk feature "write"'*) echo "psboot-blk's write feature reaches psboot" >&2 && exit 1 ;;
 esac
+# The time built into it is the commit's: the same commit gives the same psboot-install, and the kernel bundle with it
+# stays the same.
+: "${SOURCE_DATE_EPOCH:=$(git log -1 --format=%ct 2> /dev/null)}"
+export SOURCE_DATE_EPOCH
 env "CC_$1_unknown_linux_musl=musl-gcc" RUSTFLAGS="-C force-unwind-tables=no -C relocation-model=static $musl" \
     cargo build --locked --release -p psboot-install --target "$m" \
     -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size
