@@ -34,6 +34,11 @@ pub trait Program: Sync {
     }
     /// The kernel bundle `kernel` fetches when the environment names none ([`crate::kernel`]).
     fn kernel_bundle(&self, a: &Args) -> Option<String>;
+    /// Who signs it, as [`Platform::kernel_signer`]. None by default: whoever the running bundle names, if any.
+    fn kernel_signer(&self, a: &Args) -> Option<String> {
+        let _ = a;
+        None
+    }
     /// Before every command but `kernel`: the platform's own config read. A failure ends the program.
     fn setup(&self, a: &Args) -> Res {
         let _ = a;
@@ -159,7 +164,10 @@ pub fn main_with(platform: &'static dyn Platform, program: &'static dyn Program)
         && root.len() < 2
     {
         psboot_registry::set_hooks(psboot_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
-        end(kernel::command(root.first().copied(), program.kernel_bundle(&a).as_deref()));
+        end(kernel::command(root.first().copied(), program.kernel_bundle(&a), program.kernel_signer(&a)));
+    }
+    if let ["signed", dir, image, identity] = words[..] {
+        end(kernel::signed(Path::new(dir), image, identity));
     }
     psboot_registry::set_hooks(program.registry_hooks());
     if let Err(e) = program.setup(&a) {

@@ -9,7 +9,7 @@ use crate::partition::Ordinary;
 use crate::platform::{Bundle, Drive, Names, Platform};
 use crate::program::{Args, Program, as_root, usage_error};
 use crate::target::Target;
-use psboot_images::installer::{COMMAND, CONF, FREE, KERNEL, LIST, NATIVE, PART, UPDATE, Words};
+use psboot_images::installer::{COMMAND, CONF, FREE, KERNEL, LIST, NATIVE, PART, SIGNER, UPDATE, Words};
 use psboot_images::settings::{self, get};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -23,6 +23,8 @@ static NAMES: OnceLock<Names> = OnceLock::new();
 static SOURCE: OnceLock<Res<String>> = OnceLock::new();
 /// The config's kernel bundle ([`KERNEL`], [`NATIVE`]).
 static BUNDLE: OnceLock<Option<Bundle>> = OnceLock::new();
+/// Who signs it ([`SIGNER`]).
+static SIGNED_BY: OnceLock<Option<String>> = OnceLock::new();
 
 fn leak(s: &str) -> &'static str {
     Box::leak(s.into())
@@ -52,6 +54,7 @@ pub fn load(path: &Path) -> Res {
     let _ = NAMES.set(names);
     let _ = SOURCE.set(update_from(&conf).map_err(|e| format!("{}: {e}", path.display())));
     let _ = BUNDLE.set(bundle_from(&conf));
+    let _ = SIGNED_BY.set(get(&conf, SIGNER).map(String::from));
     Ok(())
 }
 
@@ -126,6 +129,10 @@ impl Platform for Generic {
     fn kernel_bundle(&self) -> Option<Bundle> {
         BUNDLE.get().cloned().flatten()
     }
+
+    fn kernel_signer(&self) -> Option<String> {
+        SIGNED_BY.get().cloned().flatten()
+    }
 }
 
 const USAGE: &str = "\
@@ -162,6 +169,9 @@ Usage:
                                  system, from the artifact PSBOOT_KERNEL_BUNDLE, the bundle's own or the
                                  config's kernel= names, when it changed; the OS's timer runs it (psboot's README,
                                  \"Another kernel\")
+  psboot-install signed DIR IMAGE WORKFLOW
+                                 whether the kernel bundle's files in DIR, to be pushed as IMAGE, are signed by the
+                                 GitHub workflow WORKFLOW, as an install that names it as the signer checks them
   psboot-install method ARGS...  the image list's own commands, in its runtime (see the list's README)
 
 Options:
@@ -177,7 +187,8 @@ Options:
   --check              update: say what would change, and write nothing
   --config FILE        the platform's config (default /etc/psboot/install.conf): list=, its catalog list;
                        update=, the https:// URL of psboot's boot files for update; kernel=, the kernel
-                       bundle an image whose kernel the machine does not run gets; native=, its symbols
+                       bundle an image whose kernel the machine does not run gets; native=, its symbols;
+                       signer=, the GitHub workflow that signs it
   -h, --help           show this";
 
 /// psboot-install's program: the generic platform's config, and the commands that change a drive's free space.
@@ -209,6 +220,10 @@ impl Program for Commands {
     /// The config's, where there is one: the bundle names its artifact.
     fn kernel_bundle(&self, a: &Args) -> Option<String> {
         std::fs::read_to_string(conf(a)).ok().and_then(|c| settings::get(&c, KERNEL).map(String::from))
+    }
+
+    fn kernel_signer(&self, a: &Args) -> Option<String> {
+        std::fs::read_to_string(conf(a)).ok().and_then(|c| settings::get(&c, SIGNER).map(String::from))
     }
 
     fn setup(&self, a: &Args) -> Res {
@@ -260,6 +275,12 @@ mod tests {
             bundle_from("kernel=ghcr.io/a/b:latest\nnative=CONFIG_A CONFIG_B\n"),
             Some(Bundle { image: "ghcr.io/a/b:latest".into(), native: Some("CONFIG_A CONFIG_B".into()) })
         );
+        let conf = std::env::temp_dir().join(format!("psboot-install-conf-{}", std::process::id()));
+        std::fs::write(&conf, "list=asahi\nkernel=ghcr.io/a/b:latest\nsigner=https://github.com/a/b/w@main\n").unwrap();
+        let a = Args::parse(["--config".into(), conf.to_string_lossy().into_owned()], COMMANDS.options()).unwrap();
+        assert_eq!(COMMANDS.kernel_bundle(&a).as_deref(), Some("ghcr.io/a/b:latest"));
+        assert_eq!(COMMANDS.kernel_signer(&a).as_deref(), Some("https://github.com/a/b/w@main"));
+        std::fs::remove_file(&conf).unwrap();
         let _ = NAMES.set(n);
         crate::platform::set(&GENERIC);
         let target = |conf: &str| GENERIC.target(conf).map(|t| t.name());

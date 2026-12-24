@@ -26,6 +26,10 @@ psboot-rt.workspace = true
 psboot-selinux.workspace = true
 psboot-squashfs.workspace = true
 serde_json.workspace = true
+# A kernel bundle's signature: Sigstore's own, its roots built in (none fetched), with aws-lc-rs as rustls has.
+sigstore-trust-root = { version = "0.18", default-features = false }
+sigstore-types = { version = "0.18", default-features = false }
+sigstore-verify = "0.18"
 tar = { version = "0.4", default-features = false }
 
 [dev-dependencies]

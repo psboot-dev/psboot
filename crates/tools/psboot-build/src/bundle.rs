@@ -4,7 +4,7 @@
 //! initramfs must start systemd (dracut's do).
 use super::{Result, depmod, pack, run, scratch};
 use psboot_formats::cpio;
-use psboot_formats::kernel_bundle::{DIR, EFI, UNITS};
+use psboot_formats::kernel_bundle::{DIR, EFI, FILES, OPTIONAL, SIGNER, SUMS, UNITS};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -30,7 +30,7 @@ const LEVEL: u8 = 12;
 type Tree = BTreeMap<String, (u32, Vec<u8>)>;
 
 /// What a bundle takes besides its modules, from NATIVE=, KERNEL=, CMDLINE=, FIRMWARE=, RUN=, UPDATER=, PSBOOTCTL=,
-/// EFI= and ESP=.
+/// EFI=, ESP=, IMAGE= and SIGNER=.
 #[derive(Default)]
 pub struct Inputs {
     /// The configuration symbols by which an image's own kernel is one the machine runs.
@@ -45,6 +45,9 @@ pub struct Inputs {
     pub efi: Option<PathBuf>,
     /// Files of the ESP psboot was started from, unpacked after the archive.
     pub esp: Vec<String>,
+    /// The artifact the bundle is pushed as, and the workflow that signs it there.
+    pub image: Option<String>,
+    pub signer: Option<String>,
 }
 
 impl Inputs {
@@ -61,6 +64,8 @@ impl Inputs {
             psbootctl: path("PSBOOTCTL"),
             efi: path("EFI"),
             esp: words("ESP"),
+            image: words("IMAGE").pop(),
+            signer: words("SIGNER").pop(),
         }
     }
 }
@@ -197,6 +202,14 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
         let b = fs::read(u).map_err(at(u))?;
         tree.insert(format!("{LIB}/run/psboot-kernel/update"), (cpio::FILE | 0o755, b));
     }
+    match (&i.image, &i.signer) {
+        (Some(image), Some(signer)) => {
+            let to = format!("{}/psboot-kernel/{SIGNER}", psboot_formats::kernel_bundle::TO_RUN);
+            tree.insert(to, (cpio::FILE | 0o644, format!("{image} {signer}\n").into_bytes()));
+        }
+        (None, Some(_)) => return Err("SIGNER without IMAGE".into()),
+        _ => {}
+    }
     tree.insert(format!("{WANTS}/{UNIT}"), (cpio::LINK | 0o777, format!("../{UNIT}").into_bytes()));
     let system = format!("{LIB}/run/systemd/system/");
     let files = tree.iter().filter(|(_, (mode, _))| mode & 0o170000 == cpio::FILE);
@@ -240,6 +253,17 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
     }
     for p in [img, vmlinuz] {
         fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).map_err(at(&p))?;
+    }
+    let sums = out.join(SUMS);
+    let _ = fs::remove_file(&sums);
+    if let Some(image) = &i.image {
+        let mut text = format!("# psboot kernel bundle {image}\n");
+        for f in FILES.into_iter().chain(OPTIONAL).filter(|f| out.join(f).is_file()) {
+            let p = out.join(f);
+            let digest = psboot_images::oci::digest(&fs::read(&p).map_err(at(&p))?);
+            text.push_str(&format!("{}  {f}\n", digest.trim_start_matches("sha256:")));
+        }
+        fs::write(&sums, text).map_err(at(&sums))?;
     }
     println!("kernel bundle {kver} in {}", out.display());
     Ok(())
@@ -289,10 +313,13 @@ mod tests {
             ..Default::default()
         };
         assert!(make(&m, &out, &i).unwrap_err().starts_with("NATIVE"));
+        i.signer = Some("https://github.com/a/b/w@main".into());
         i.native = vec!["CONFIG_X86_PS5".into(), "CONFIG_Y".into()];
         if Command::new("zstd").arg("-V").output().is_err() {
             return;
         }
+        assert_eq!(make(&m, &out, &i), Err("SIGNER without IMAGE".into()));
+        i.image = Some("ghcr.io/a/platform:latest".into());
         make(&m, &out, &i).unwrap();
 
         let read = |n: &str| fs::read_to_string(out.join(n)).unwrap();
@@ -306,6 +333,12 @@ mod tests {
             assert!(read("units").lines().any(|l| l == u), "{u} in {}", read("units"));
         }
         assert!(!read("units").contains('/'));
+        let sums = read(SUMS);
+        assert!(sums.starts_with("# psboot kernel bundle ghcr.io/a/platform:latest\n"));
+        let listed: Vec<&str> = sums.lines().skip(1).filter_map(|l| l.split_once("  ").map(|(_, f)| f)).collect();
+        assert_eq!(listed, FILES.into_iter().chain(OPTIONAL).collect::<Vec<_>>());
+        let checked = Command::new("sha256sum").args(["-c", "--quiet", SUMS]).current_dir(&out).status();
+        assert!(checked.is_ok_and(|s| s.success()));
         let z = psboot_core::unzstd(&fs::read(out.join("bundle.img")).unwrap(), u64::MAX).unwrap();
         let entries = cpio::read(&z).unwrap();
         let get = |n: &str| entries.iter().find(|e| e.name == n).map(|e| (e.mode, e.data));
@@ -345,6 +378,8 @@ mod tests {
         let run = format!("{}/psboot-kernel", psboot_formats::kernel_bundle::TO_RUN);
         assert_eq!(get(&run).unwrap().0 & 0o170000, cpio::DIR);
         assert_eq!(get("usr/lib/psboot-kernel/run/psboot-kernel/update").unwrap().0, cpio::FILE | 0o755);
+        let signer = get("usr/lib/psboot-kernel/run/psboot-kernel/signer").unwrap().1;
+        assert_eq!(signer, b"ghcr.io/a/platform:latest https://github.com/a/b/w@main\n");
         assert_eq!(get("usr/lib/psboot-kernel/initrd.sh").unwrap().0, cpio::FILE | 0o755);
         assert_eq!(get("etc/systemd/system/psboot-kernel-initrd.service").unwrap().0, cpio::FILE | 0o644);
         let link = get("etc/systemd/system/sysinit.target.wants/psboot-kernel-initrd.service").unwrap();
