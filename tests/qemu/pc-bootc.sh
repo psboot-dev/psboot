@@ -232,17 +232,17 @@ CHECKS
         PSBOOTCTL="$PSBOOT_OUT/psbootctl-$ARCH" \
         b bundle "$BUNDLE_MODULES" "$b/out"
     cp --sparse=always "$BOOTC_DISK" "$W/bundle.img"
-    on_each() { # <shell commands, in each file system of the install>
-        local loop p
+    # In a subshell, whose trap leaves no mount and no loop device when a step fails.
+    on_each() ( # <shell commands, in each file system of the install>
         loop="$(sudo losetup -P --show -f "$W/bundle.img")"
+        trap 'sudo umount "$b/m" 2>/dev/null || :; sudo losetup -d "$loop"' EXIT
         mkdir -p "$b/m"
         for p in "$loop"p*; do
             sudo mount "$p" "$b/m" 2>/dev/null || continue
             (cd "$b/m" && sudo sh -ec "$1")
             sudo umount "$b/m"
         done
-        sudo losetup -d "$loop"
-    }
+    )
     in_var() { # <shell commands, in the install's /var/lib/psboot>
         on_each "[ -d composefs ] || exit 0; mkdir -p state/os/default/var/lib/psboot; cd state/os/default/var/lib/psboot; $1"
     }
