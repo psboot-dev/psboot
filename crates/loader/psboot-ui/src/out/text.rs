@@ -1,5 +1,5 @@
 //! The menu and psboot's screens as text on a terminal.
-use crate::bind;
+use crate::bind::{self, Shown};
 use crate::input::Key;
 use crate::line;
 use crate::menu::{BarAt, Item};
@@ -10,6 +10,7 @@ use std::fs::File;
 use std::os::fd::AsRawFd;
 
 const KDFONTOP: libc::Ioctl = 0x4b72;
+const KD_FONT_OP_SET_DEFAULT: u32 = 2;
 
 #[repr(C)]
 struct FontOp {
@@ -23,7 +24,8 @@ struct FontOp {
 
 /// A font that reads on a TV, when the kernel has it.
 pub(super) fn big_font(tty: &File) {
-    let op = FontOp { op: 2, flags: 0, width: 0, height: 0, charcount: 0, data: c"TER16x32".as_ptr().cast() };
+    let data = c"TER16x32".as_ptr().cast();
+    let op = FontOp { op: KD_FONT_OP_SET_DEFAULT, flags: 0, width: 0, height: 0, charcount: 0, data };
     unsafe { libc::ioctl(tty.as_raw_fd(), KDFONTOP, &op) };
 }
 
@@ -36,7 +38,7 @@ pub(crate) fn size(tty: &File) -> (usize, usize) {
 }
 
 /// A key, and the pad's button of `on` when it has one.
-pub(crate) fn or(pad: Option<&pad::Profile>, key: &str, on: &[u16]) -> String {
+pub(super) fn or(pad: Option<&pad::Profile>, key: &str, on: &[u16]) -> String {
     match bind::name(pad, on) {
         "" => key.to_string(),
         n => format!("{key} or {n}"),
@@ -193,20 +195,33 @@ pub(super) fn text_page(
 }
 
 /// A prompt on a terminal `cols` wide: `label` and `note` each line indented and cut to the width, a passphrase's
-/// dots as stars, which every console font has.
+/// dots as stars, which every console font has. A message or question (`typed` None) has `keys` under its note, with
+/// the buttons of `pad`, in place of the field.
 pub(super) fn text_prompt(
     cols: usize,
     title: &str,
     label: &str,
-    typed: (&str, usize),
+    typed: Option<(&str, usize)>,
     caps: bool,
     note: &str,
+    keys: &[Shown],
+    pad: Option<&pad::Profile>,
 ) -> String {
-    let caps = if caps { format!("   [{}]", CAPS) } else { String::new() };
-    let typed = caret(&typed.0.replace('•', "*"), typed.1, cols.saturating_sub(4 + caps.len()));
     let w = text_width(cols);
     let indented = |s: &str| -> String { safe(s).split('\n').map(|l| format!("  {}\n", fit(l, w))).collect() };
-    format!("\x1b[H\x1b[J\n  {}\n\n{}\n  {typed}{caps}\n\n{}", safe(title), indented(label), indented(note))
+    let s = format!("\x1b[H\x1b[J\n  {}\n\n{}\n", safe(title), indented(label));
+    if let Some((text, at)) = typed {
+        let caps = if caps { format!("   [{}]", CAPS) } else { String::new() };
+        let typed = caret(&text.replace('•', "*"), at, cols.saturating_sub(4 + caps.len()));
+        return format!("{s}  {typed}{caps}\n\n{}", indented(note));
+    }
+    let key = |(button, key, what): (String, &str, &str)| match (button.as_str(), key) {
+        ("", k) | (k, "") => format!("{k}: {what}"),
+        (b, k) => format!("{k} or {b}: {what}"),
+    };
+    let keys: Vec<String> = bind::lines(keys, pad).into_iter().map(key).collect();
+    let parts = [note, &keys.join("   ")].map(|p| if p.is_empty() { String::new() } else { indented(p) });
+    s + &parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
 /// The columns `s` takes.
@@ -270,9 +285,11 @@ mod tests {
             30,
             "• Disk •",
             "Passphrase for\nsda2",
-            ("•••", 3),
+            Some(("•••", 3)),
             false,
             &format!("• {}\nnext", "n".repeat(40)),
+            &[],
+            None,
         );
         assert_eq!(
             s,
@@ -281,8 +298,20 @@ mod tests {
                 "n".repeat(24)
             )
         );
-        let s = text_prompt(30, "T", "", ("", 0), true, "한국어 노트가 아주 깁니다 정말로 깁니다");
+        let s = text_prompt(30, "T", "", Some(("", 0)), true, "한국어 노트가 아주 깁니다 정말로 깁니다", &[], None);
         assert!(s.ends_with("[Caps Lock]\n\n  한국어 노트가 아주 깁니다 \n"), "{s:?}");
+    }
+
+    /// A message has no field; it and a question name their keys, and a pad's buttons with one.
+    #[test]
+    fn text_messages() {
+        let pad = pad::parse("id *\nsouth cross\neast circle\n");
+        let say = |note: &str, keys: &[Shown], pad| text_prompt(60, "T", "Gone", None, true, note, keys, pad);
+        assert_eq!(say("Why\nso", &[], None), "\x1b[H\x1b[J\n  T\n\n  Gone\n\n  Why\n  so\n");
+        let tell = bind::TELL.hints(0);
+        assert_eq!(say("", &tell, None), "\x1b[H\x1b[J\n  T\n\n  Gone\n\n  Enter: OK   Esc: back\n");
+        let s = say("Why", &bind::confirm("stop"), pad.as_ref());
+        assert!(s.ends_with("  Gone\n\n  Why\n\n  Enter or cross: stop   Esc or circle: back\n"), "{s:?}");
     }
 
     /// A line wider than the terminal takes the rows under it, and the page counts them.

@@ -137,6 +137,11 @@ struct Got {
 }
 
 impl Cache {
+    /// An empty one for another theme, with the same pad and Caps Lock.
+    pub(crate) fn fresh(&mut self) -> Cache {
+        Cache { pad: self.pad.take(), caps: self.caps, ..Default::default() }
+    }
+
     pub(crate) fn icon(&mut self, i: usize, it: &Item, t: &Theme, size: usize) -> Option<&Sprite> {
         if self.got.len() <= i {
             self.got.resize_with(i + 1, || None);

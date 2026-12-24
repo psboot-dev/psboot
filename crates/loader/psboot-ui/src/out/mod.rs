@@ -1,5 +1,6 @@
 //! Where the menu goes: a picture on the framebuffer or through KMS, else text on a terminal.
 use crate::bind::{self, Act, Shown};
+use crate::frame::Cache;
 use crate::menu::{BarAt, Item, Places};
 use crate::osk::Osk;
 use crate::pointer::Cursor;
@@ -24,8 +25,8 @@ pub(crate) mod screens;
 mod text;
 
 pub(crate) use pixels::Pixels;
-use text::{big_font, caret, cut, fit, text_menu, text_page, text_prompt, text_width};
-pub(crate) use text::{countdown_text, or, safe, size, text_bar};
+use text::{big_font, caret, cut, fit, or, text_menu, text_page, text_prompt, text_width};
+pub(crate) use text::{countdown_text, safe, size, text_bar};
 
 pub(crate) struct Pic {
     px: Pixels,
@@ -37,7 +38,6 @@ pub(crate) struct Pic {
     /// Where the cursor is drawn, and the picture under it.
     under: Option<(gfx::Area, Vec<u32>)>,
     f: gfx::Fonts,
-    cache: crate::frame::Cache,
     theme: theme::Theme,
     layout: crate::frame::Layout,
     /// The keyboard's keys on the screen.
@@ -50,10 +50,8 @@ pub(crate) struct Pic {
 pub(crate) struct Out {
     tty: File,
     pub(crate) pic: Option<Pic>,
-    /// Caps Lock is on, as the keys typed have it.
-    caps: bool,
-    /// The pad whose buttons the hints name.
-    pad: Option<pad::Profile>,
+    /// What the pictures keep; in text too, the pad whose buttons the hints name and whether Caps Lock is on.
+    cache: Cache,
     /// A BURG theme's menu in text.
     cells: Kept,
     /// [`theme::picks`] when its theme was loaded.
@@ -73,7 +71,6 @@ impl Pic {
             c: gfx::Canvas::new(w, h),
             under: None,
             f: gfx::Fonts::with(theme.fonts.as_ref()),
-            cache: Default::default(),
             theme,
             layout: Default::default(),
             keys: vec![],
@@ -101,6 +98,10 @@ pub(crate) fn kept() -> Option<Out> {
 }
 
 impl Out {
+    fn with(tty: File, pic: Option<Pic>) -> Out {
+        Out { tty, pic, cache: Cache::default(), cells: Kept::default(), picks: theme::picks() }
+    }
+
     pub(crate) fn open(tty: File) -> Out {
         if let Some(out) = kept().filter(|o| o.pic.is_some()) {
             return out;
@@ -108,28 +109,26 @@ impl Out {
         // The last picture's screen, still showing it: the next is drawn over it.
         if let Some(px) = crate::logo::unpark() {
             crate::logo::stop();
-            return Out {
-                tty,
-                pic: Some(Pic::new(px)),
-                pad: None,
-                caps: false,
-                cells: Default::default(),
-                picks: theme::picks(),
-            };
+            return Out::with(tty, Some(Pic::new(px)));
         }
         let ui = option("ui");
         let order: &[&str] = match ui.as_deref() {
             Some("text") => &[],
             Some("kms") => &["kms", "fb"],
             Some("fb") => &["fb", "kms"],
-            _ => match fb::copied() {
-                // The kernel takes what is written to such an fb0 to the screen only every 50 ms.
-                Some(name) => {
-                    log!("fb0 is {name}'s copy: KMS first");
-                    &["kms", "fb"]
+            other => {
+                if let Some(v) = other.filter(|v| !v.is_empty()) {
+                    log!("psboot.ui={}: not text, kms or fb", theme::shown(v));
                 }
-                None => &["fb", "kms"],
-            },
+                match fb::copied() {
+                    // The kernel takes what is written to such an fb0 to the screen only every 50 ms.
+                    Some(name) => {
+                        log!("fb0 is {name}'s copy: KMS first");
+                        &["kms", "fb"]
+                    }
+                    None => &["fb", "kms"],
+                }
+            }
         };
         for how in order {
             match Pixels::open(how, &tty) {
@@ -137,14 +136,7 @@ impl Out {
                     // The log over the boot logo stops once the picture has the screen: no console between.
                     crate::logo::stop();
                     log!("menu through {how}");
-                    return Out {
-                        tty,
-                        pic: Some(Pic::new(p)),
-                        pad: None,
-                        caps: false,
-                        cells: Default::default(),
-                        picks: theme::picks(),
-                    };
+                    return Out::with(tty, Some(Pic::new(p)));
                 }
                 Err(e) => log!("no {how} menu: {e}"),
             }
@@ -158,12 +150,10 @@ impl Out {
     fn themed(&mut self) {
         self.picks = theme::picks();
         self.cells = Default::default();
+        self.cache = self.cache.fresh();
         if let Some(p) = &mut self.pic {
             let theme = theme::Theme::load();
             p.f = gfx::Fonts::with(theme.fonts.as_ref());
-            let (pad, caps) = (p.cache.pad.take(), p.cache.caps);
-            p.cache = Default::default();
-            (p.cache.pad, p.cache.caps) = (pad, caps);
             p.layout = Default::default();
             p.theme = theme;
         }
@@ -177,28 +167,21 @@ impl Out {
     pub(crate) fn text(mut tty: File) -> Out {
         crate::logo::stop();
         let _ = tty.write_all(b"\x1b[2J");
-        Out { tty, pic: None, pad: None, caps: false, cells: Default::default(), picks: theme::picks() }
+        Out::with(tty, None)
     }
 
     /// The pad there is now; true when it is another than before, for the hints to be drawn again.
     pub(crate) fn pad(&mut self, pad: Option<&pad::Profile>) -> bool {
-        if self.pad.as_ref() == pad {
+        if self.cache.pad.as_ref() == pad {
             return false;
         }
-        self.pad = pad.cloned();
-        if let Some(p) = &mut self.pic {
-            p.cache.pad = self.pad.clone();
-        }
+        self.cache.pad = pad.cloned();
         true
     }
 
     /// Whether Caps Lock is on now; true when that changed, for a field to be drawn again.
     pub(crate) fn caps(&mut self, on: bool) -> bool {
-        let was = std::mem::replace(&mut self.caps, on);
-        if let Some(p) = &mut self.pic {
-            p.cache.caps = on;
-        }
-        was != on
+        std::mem::replace(&mut self.cache.caps, on) != on
     }
 
     pub(crate) fn cursor(&self) -> Cursor {
@@ -220,7 +203,7 @@ impl Out {
     ) {
         match &mut self.pic {
             Some(p) => {
-                let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
+                let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut self.cache, &p.theme);
                 (cache.seconds, cache.pointer) = (left.map(|l| l.0), cur.shown.then_some((cur.x, cur.y)));
                 p.layout = screens::frame(c, f, cache, t, title, items, sel, left.map(|l| l.1), notes, bar, keys);
                 p.turned = std::time::Instant::now();
@@ -228,7 +211,7 @@ impl Out {
             }
             None => {
                 self.cells.load(theme::burg_named);
-                let (size, pad) = (size(&self.tty), self.pad.as_ref());
+                let (size, pad) = (size(&self.tty), self.cache.pad.as_ref());
                 let s = text_menu(&mut self.cells, size, pad, title, items, sel, left, notes, bar, keys);
                 let _ = self.tty.write_all(s.as_bytes());
             }
@@ -245,17 +228,17 @@ impl Out {
 
     /// The countdown's ring alone with `left` of it, between the seconds; false: no picture has one.
     pub(crate) fn ring(&mut self, left: f32, cur: &Cursor) -> bool {
-        self.part(cur, |p| {
+        self.part(cur, |p, cache| {
             let cd = p.layout.countdown.as_ref()?;
-            crate::tree::screen::tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, cd, left)
+            crate::tree::screen::tick(&mut p.c, &mut p.f, cache, &p.theme, cd, left)
         })
     }
 
     /// The bar alone, between the seconds; false: no picture has one.
     pub(crate) fn bar(&mut self, b: &BarAt, cur: &Cursor) -> bool {
-        self.part(cur, |p| match (&p.layout.bar, &p.layout.tree_bar) {
+        self.part(cur, |p, cache| match (&p.layout.bar, &p.layout.tree_bar) {
             (Some(at), _) => Some(widgets::bar_again(&mut p.c, &mut p.f, &p.theme, at, b)),
-            (None, Some(bd)) => crate::tree::screen::bar_tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, bd, b),
+            (None, Some(bd)) => crate::tree::screen::bar_tick(&mut p.c, &mut p.f, cache, &p.theme, bd, b),
             (None, None) => None,
         })
     }
@@ -267,8 +250,8 @@ impl Out {
         let n = p.layout.arrows.len();
         let mut turning = false;
         for i in 0..n {
-            turning |= self.part(cur, |p| {
-                crate::tree::screen::arrow_tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, &p.layout.arrows[i], dt)
+            turning |= self.part(cur, |p, cache| {
+                crate::tree::screen::arrow_tick(&mut p.c, &mut p.f, cache, &p.theme, &p.layout.arrows[i], dt)
             });
         }
         turning
@@ -283,13 +266,13 @@ impl Out {
 
     /// A part of the picture drawn again by `draw`, which says where, to the screen, the cursor over it; false: `draw`
     /// had nothing to draw.
-    fn part(&mut self, cur: &Cursor, draw: impl FnOnce(&mut Pic) -> Option<gfx::Area>) -> bool {
+    fn part(&mut self, cur: &Cursor, draw: impl FnOnce(&mut Pic, &mut Cache) -> Option<gfx::Area>) -> bool {
         let Some(p) = &mut self.pic else { return false };
         let was = p.under.take().map(|(a, px)| {
             p.c.restore(a, &px);
             a
         });
-        let a = draw(p);
+        let a = draw(p, &mut self.cache);
         p.under = cur.shown.then(|| p.c.arrow(cur.x, cur.y, ARROW * p.c.scale()));
         // Nothing drawn: the picture is as it was.
         let Some(a) = a else { return false };
@@ -340,7 +323,7 @@ impl Out {
     /// The hint under the cursor, by its place among the screen's.
     pub(crate) fn hint(&self, cur: &Cursor) -> Option<usize> {
         let at = |h: &&(usize, gfx::Rect)| h.1.contains(cur.x, cur.y);
-        self.pic.as_ref().and_then(|p| p.cache.hints.iter().find(at).map(|h| h.0))
+        self.cache.hints.iter().find(at).map(|h| h.0)
     }
 
     /// What a theme binds to a key psboot leaves unbound; on a BURG theme's screen, Tab moves the focus as BURG's does.
@@ -354,9 +337,7 @@ impl Out {
 
     /// The node of a BURG theme's screen that has the focus instead of an item, for the next picture.
     pub(crate) fn focus(&mut self, at: Option<Vec<usize>>) {
-        if let Some(p) = &mut self.pic {
-            p.cache.focus = at;
-        }
+        self.cache.focus = at;
     }
 
     /// `typed`: what to show of the text so far and where the caret is, with `secret` a passphrase as dots; None: no
@@ -379,7 +360,7 @@ impl Out {
                     Some((text, at)) => In::Line { text, at, secret },
                     None => In::Message { answer: !keys.is_empty() },
                 };
-                let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
+                let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut self.cache, &p.theme);
                 let own = t.own.as_ref().and_then(|b| dialog(c, f, cache, t, b, title, label, note, shown, osk, keys));
                 p.keys = match own {
                     Some(k) => k,
@@ -388,7 +369,8 @@ impl Out {
                 self.fresh(cur);
             }
             None => {
-                let s = text_prompt(size(&self.tty).1, title, label, typed.unwrap_or_default(), self.caps, note);
+                let (cols, pad) = (size(&self.tty).1, self.cache.pad.as_ref());
+                let s = text_prompt(cols, title, label, typed, self.cache.caps, note, keys, pad);
                 let _ = self.tty.write_all(s.as_bytes());
             }
         }
@@ -407,7 +389,7 @@ impl Out {
         keys: &[Shown],
     ) {
         if let Some(p) = &mut self.pic {
-            let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
+            let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut self.cache, &p.theme);
             let tree = t.menu_tree().filter(|b| b.dialect == crate::tree::value::Dialect::Native);
             let drawn =
                 tree.and_then(|b| crate::tree::prompt::draw(c, f, cache, t, b, title, label, note, field, osk, keys));
@@ -436,7 +418,7 @@ impl Out {
     ) {
         match &mut self.pic {
             Some(p) => {
-                let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
+                let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut self.cache, &p.theme);
                 let keys = bind::ENTRY.screen.hints(if shell { bind::SHELL } else { 0 });
                 let shown = crate::tree::screen::Shown::Lines { lines, at };
                 let own = t.own.as_ref();
@@ -457,7 +439,7 @@ impl Out {
                     let l = if i == at.0 { caret(l, at.1, w) } else { line::window(&safe(l), 0, w).0 };
                     s += &format!("  {l}\x1b[K\n");
                 }
-                let or = |key, act| or(self.pad.as_ref(), key, bind::ENTRY.screen.on(act));
+                let or = |key, act| or(self.cache.pad.as_ref(), key, bind::ENTRY.screen.on(act));
                 let (boot, back) = (or("Ctrl-x", Act::Done), or("Esc", Act::Line(line::Key::Esc)));
                 let commands = if shell { "   Ctrl-c: commands" } else { "" };
                 let keys = format!("Up, Down: line   {boot}: boot{commands}   {back}: discard");
@@ -471,7 +453,7 @@ impl Out {
     /// `text` in rows as wide as the console's.
     pub(crate) fn rows(&mut self, text: &str) -> Vec<String> {
         match &mut self.pic {
-            Some(p) => screens::rows(&p.c, &mut p.f, &mut p.cache, &p.theme, text),
+            Some(p) => screens::rows(&p.c, &mut p.f, &mut self.cache, &p.theme, text),
             None => {
                 let w = text_width(size(&self.tty).1);
                 text.lines().flat_map(|l| cut(&safe(&l.replace('\t', "    ")), w)).collect()
@@ -492,7 +474,7 @@ impl Out {
     ) -> usize {
         match &mut self.pic {
             Some(p) => {
-                let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
+                let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut self.cache, &p.theme);
                 let (per, keys) =
                     screens::console(c, f, cache, t, title, rows, back, typed, osk, &bind::CONSOLE.screen.hints(0));
                 p.keys = keys;
@@ -523,7 +505,7 @@ impl Out {
         match &mut self.pic {
             Some(p) => {
                 let keys = bind::READ.hints(0);
-                let r = screens::page(&mut p.c, &mut p.f, &mut p.cache, &p.theme, title, head, text, first, &keys);
+                let r = screens::page(&mut p.c, &mut p.f, &mut self.cache, &p.theme, title, head, text, first, &keys);
                 self.fresh(cur);
                 r
             }
@@ -625,7 +607,7 @@ impl Out {
     ) -> bool {
         let Some(p) = &mut self.pic else { return false };
         let Some(b) = p.theme.menu_tree().cloned() else { return false };
-        let pad = p.cache.pad.as_ref();
+        let pad = self.cache.pad.as_ref();
         let lines = crate::tree::ask::lines(keys, pad);
         let a = crate::tree::ask::Asked {
             title: label,
@@ -637,7 +619,7 @@ impl Out {
             pad: pad.is_some(),
             pointer: cur.shown.then_some((cur.x, cur.y)),
         };
-        let Some(shown) = crate::tree::ask::draw(&mut p.c, &mut p.f, &mut p.cache, &p.theme, &b, &a) else {
+        let Some(shown) = crate::tree::ask::draw(&mut p.c, &mut p.f, &mut self.cache, &p.theme, &b, &a) else {
             return false;
         };
         p.keys = vec![];
