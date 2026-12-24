@@ -522,8 +522,8 @@ jobs:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
-  # ghcr.io/<owner>/psboot:<commit, 12 digits>, latest on main, pr-<n> for a pull request from this repository:
-  # psboot-<arch>.efi, .linux, .initrd, the minimal ones, the plugins and psbootctl-<arch>, and for platform
+  # ghcr.io/<owner>/psboot:<commit, 12 digits>, written once, latest on main, pr-<n> for a pull request from this
+  # repository: psboot-<arch>.efi, .linux, .initrd, the minimal ones, the plugins and psbootctl-<arch>, and for platform
   # repositories, which pin a commit, psboot-build-<arch> (static) and psboot-stub-<arch>.efi. Not the release's
   # archives: a pull brings every file.
   push:
@@ -556,7 +556,18 @@ jobs:
           echo "$TOKEN" | sudo podman login ghcr.io -u "$ACTOR" --password-stdin
           rm -f psboot/*.zip
           ls -l psboot
-          tags="${COMMIT::12}"
+          repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot"
+          # A commit's tag stays as it was first pushed: psboot-ps5 pins its digest. ghcr.io says denied of a package it
+          # does not have yet; any other failure stops the job.
+          tags=""
+          if said="$(sudo skopeo inspect --raw "docker://$repo:${COMMIT::12}" 2>&1 > /dev/null)"; then
+            echo "$repo:${COMMIT::12} is there already: not pushed again"
+          elif grep -qE 'manifest unknown|name unknown|denied' <<<"$said"; then
+            tags="${COMMIT::12}"
+          else
+            echo "::error::$repo:${COMMIT::12}: $said"
+            exit 1
+          fi
           # latest only when main has nothing newer but docs/*.md, which starts no run: a run of an older commit
           # that finishes last leaves it alone.
           if [ "$GITHUB_REF_NAME" = main ] && [ "$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" \
@@ -565,9 +576,8 @@ jobs:
           fi
           [ "$GITHUB_EVENT_NAME" != pull_request ] || tags+=" pr-$PR"
           for tag in $tags; do
-            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot:$tag"
-            sudo podman artifact add "$image" psboot/*
-            sudo podman artifact push "$image"
+            sudo podman artifact add "$repo:$tag" psboot/*
+            sudo podman artifact push "$repo:$tag"
           done
 
   # The nightly release, its files and tag updated on each push to main (a new release each time would fill feeds).
