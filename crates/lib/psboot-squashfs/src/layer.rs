@@ -44,12 +44,19 @@ impl Gone {
     }
 }
 
-fn octal(b: &[u8]) -> u64 {
+/// A header's number: octal, or base-256; an empty field is 0.
+fn number(b: &[u8]) -> Result<u64, String> {
     if b.first().is_some_and(|&c| c & 0x80 != 0) {
-        return b[1..].iter().fold((b[0] & 0x7f) as u64, |v, &c| (v << 8) | c as u64);
+        return Ok(b[1..].iter().fold((b[0] & 0x7f) as u64, |v, &c| (v << 8) | c as u64));
     }
-    let s = core::str::from_utf8(b).unwrap_or("");
-    u64::from_str_radix(s.trim_matches(|c: char| c == '\0' || c == ' '), 8).unwrap_or(0)
+    let pad = |c: &u8| matches!(c, 0 | b' ');
+    let start = b.iter().position(|c| !pad(c)).unwrap_or(b.len());
+    let s = b[start..].split(|&c| c == 0).next().unwrap_or_default().trim_ascii_end();
+    if s.is_empty() {
+        return Ok(0);
+    }
+    let n = core::str::from_utf8(s).ok().and_then(|s| u64::from_str_radix(s, 8).ok());
+    n.ok_or_else(|| "a tar header with a number that is not one".into())
 }
 
 /// A name or a link target up to its first NUL: a layer whose names are not UTF-8 is refused, as the image's tree
@@ -89,6 +96,15 @@ fn norm(p: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
+/// The first record of a pax header, `<its length> <key>=<value>\n`: key, value, and what follows it.
+fn record(b: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let sp = b.iter().position(|&c| c == b' ')?;
+    let n = core::str::from_utf8(&b[..sp]).ok()?.parse::<usize>().ok()?;
+    let rec = b.get(sp + 1..n)?.strip_suffix(b"\n")?;
+    let eq = rec.iter().position(|&c| c == b'=').filter(|&eq| eq > 0)?;
+    Some((&rec[..eq], &rec[eq + 1..], &b[n..]))
+}
+
 /// What a pax header says.
 #[derive(Default)]
 struct Pax {
@@ -105,26 +121,27 @@ struct Pax {
 
 impl Pax {
     fn parse(&mut self, mut b: &[u8]) -> Result<(), String> {
-        while let Some(sp) = b.iter().position(|&c| c == b' ') {
-            let Some(n) = core::str::from_utf8(&b[..sp]).ok().and_then(|n| n.parse::<usize>().ok()) else {
-                return Ok(());
-            };
-            if n <= sp + 1 || n > b.len() {
-                return Ok(());
-            }
-            let rec = &b[sp + 1..n - 1];
-            b = &b[n..];
-            let Some(eq) = rec.iter().position(|&c| c == b'=') else { continue };
-            let (k, v) = (utf8(&rec[..eq])?, &rec[eq + 1..]);
-            let s = || String::from_utf8_lossy(v).into_owned();
-            let num = || s().split('.').next().and_then(|n| n.parse::<u64>().ok());
+        while !b.is_empty() {
+            let (k, v, rest) = record(b).ok_or("a damaged pax header in a layer")?;
+            b = rest;
+            let k = utf8(k)?;
+            let bad = || format!("a pax header whose {k} is not a number in a layer");
+            let num = || core::str::from_utf8(v).ok().and_then(|n| n.parse::<u64>().ok()).ok_or_else(bad);
+            let id = || num().and_then(|n| u32::try_from(n).map_err(|_| bad()));
             match &*k {
+                // The header's own field holds.
+                "path" | "linkpath" | "size" | "uid" | "gid" | "mtime" if v.is_empty() => {}
                 "path" => self.path = Some(utf8(v)?),
                 "linkpath" => self.link = Some(utf8(v)?),
-                "size" => self.size = num(),
-                "uid" => self.uid = num().map(|n| n as u32),
-                "gid" => self.gid = num().map(|n| n as u32),
-                "mtime" => self.mtime = num().map(|n| n as u32),
+                "size" => self.size = Some(num()?),
+                "uid" => self.uid = Some(id()?),
+                "gid" => self.gid = Some(id()?),
+                "mtime" => {
+                    // Seconds, with a fraction or before 1970; squashfs has 32 bits from there.
+                    let whole = v.split(|&c| c == b'.').next().unwrap_or_default();
+                    let n = core::str::from_utf8(whole).ok().and_then(|n| n.parse::<i64>().ok()).ok_or_else(bad)?;
+                    self.mtime = Some(n.clamp(0, u32::MAX as i64) as u32);
+                }
                 k if k.starts_with("GNU.sparse.") => self.sparse = true,
                 k => {
                     if let Some(name) = k.strip_prefix("SCHILY.xattr.") {
@@ -179,7 +196,8 @@ struct Entry {
     link: String,
     size: u64,
     m: Meta,
-    dev: [u8; 16],
+    /// A device's number.
+    dev: u32,
 }
 
 impl Entry {
@@ -203,8 +221,7 @@ fn summed(h: &[u8; 512]) -> bool {
         unsigned += c as u64;
         signed += c as i8 as i64;
     }
-    let want = octal(&h[148..156]);
-    want == unsigned || want as i64 == signed
+    number(&h[148..156]).is_ok_and(|want| want == unsigned || want as i64 == signed)
 }
 
 /// A tar's entries, pax and GNU long names folded in.
@@ -222,13 +239,17 @@ impl Entries {
             if !exact(r, &mut h)? {
                 return Ok(None);
             }
+            // Two blocks of zeros end the archive, whatever follows them.
             if h.iter().all(|&c| c == 0) {
-                continue;
+                if !exact(r, &mut h)? || h.iter().all(|&c| c == 0) {
+                    return Ok(None);
+                }
+                return Err("a lone block of zeros between a layer's entries".into());
             }
             if !summed(&h) {
                 return Err("a tar header whose checksum is wrong".into());
             }
-            let size = octal(&h[124..136]);
+            let size = number(&h[124..136])?;
             let kind = h[156];
             if matches!(kind, b'x' | b'g' | b'L' | b'K') {
                 if size > 1 << 20 {
@@ -264,20 +285,26 @@ impl Entries {
             if core::mem::take(&mut pax.sparse) || kind == b'S' {
                 return Err(format!("{name}: a sparse file in a layer, which psboot does not unpack"));
             }
+            // As old tars have a directory.
+            let kind = if kind == 0 && name.ends_with('/') { b'5' } else { kind };
             if link.len() > LINK_MAX {
                 return Err(format!("{name}: a link target longer than Linux takes in a layer"));
             }
             let m = Meta {
-                mode: octal(&h[100..108]) as u32,
-                uid: pax.uid.take().unwrap_or(octal(&h[108..116]) as u32),
-                gid: pax.gid.take().unwrap_or(octal(&h[116..124]) as u32),
-                mtime: pax.mtime.take().unwrap_or(octal(&h[136..148]) as u32),
+                mode: number(&h[100..108])? as u32,
+                uid: pax.uid.take().unwrap_or(number(&h[108..116])? as u32),
+                gid: pax.gid.take().unwrap_or(number(&h[116..124])? as u32),
+                mtime: pax.mtime.take().unwrap_or(number(&h[136..148])? as u32),
                 xattrs: core::mem::take(&mut pax.xattrs),
             };
             let size = pax.size.take().unwrap_or(size);
             // Links, devices, directories and FIFOs are their header; any other type, known or not, has data.
             let size = if matches!(kind, b'1'..=b'6') { 0 } else { size };
-            return Ok(Some(Entry { path: norm(&name)?, kind, link, size, m, dev: h[329..345].try_into().unwrap() }));
+            let dev = match kind {
+                b'3' | b'4' => squashfs::dev(number(&h[329..337])? as u32, number(&h[337..345])? as u32),
+                _ => 0,
+            };
+            return Ok(Some(Entry { path: norm(&name)?, kind, link, size, m, dev }));
         }
     }
 }
@@ -335,7 +362,9 @@ pub fn unpack<O: Out>(
     let mut mine = BTreeSet::new();
     let mut entries = Entries::default();
     let mut buf = vec![0u8; 64 << 10];
-    let mut left_out = BTreeSet::new();
+    // The paths this layer has that are not its own in the image, each with the path of its file: itself, or for a
+    // hard link its target.
+    let mut aside = BTreeMap::new();
     let mut later = Later::default();
     let mut seen = Seen::default();
     while let Some(e) = entries.next(r)? {
@@ -360,20 +389,39 @@ pub fn unpack<O: Out>(
                 }
                 continue;
             }
-            Some(Put::Link(to)) => {
+            node if e.kind == b'1' => {
+                let ours = |w: &Writer<O>, p: &str| w.find(p).filter(|n| mine.contains(n));
+                let to = norm(&e.link)?;
+                let to = if ours(w, &to).is_some() { Some(to) } else { aside.get(&to).cloned() };
+                let Some(to) = to else {
+                    // Nothing is missing when the link is hidden itself, or a whiteout.
+                    if node.is_none() {
+                        continue;
+                    }
+                    return Err(format!(
+                        "{}: a hard link to {}, which its layer does not have before it",
+                        e.path, e.link
+                    ));
+                };
+                if node.is_none() {
+                    aside.insert(e.path, to);
+                    continue;
+                }
                 if keep.wants(&e.path) {
                     link(&mut later.keep, &to, &e.path);
                 }
-                if left_out.contains(&to) {
+                if let Some(n) = ours(w, &to) {
+                    if let Some((dir, base)) = split(w, &e.path) {
+                        w.link(dir, base, n)?;
+                    }
+                } else {
                     link(&mut later.links, &to, &e.path);
-                } else if let (Some(n), Some((dir, base))) =
-                    (w.find(&to).filter(|n| mine.contains(n)), split(w, &e.path))
-                {
-                    w.link(dir, base, n)?;
+                    aside.insert(e.path, to);
                 }
+                continue;
             }
-            None if !matches!(e.kind, b'1' | b'5') => {
-                left_out.insert(e.path);
+            None if e.kind != b'5' => {
+                aside.insert(e.path.clone(), e.path);
             }
             _ => {}
         }
@@ -516,8 +564,8 @@ fn copy(
 
 enum Put {
     Node,
-    /// A hard link, to this path.
-    Link(String),
+    /// A hard link, for the caller to make.
+    Link,
 }
 
 /// The directory `path` is in, made as needed, and its name.
@@ -528,12 +576,11 @@ fn split<'a, O: Out>(w: &mut Writer<O>, path: &'a str) -> Option<(usize, &'a str
 
 /// What `e` is in the image: None for a hard link and a type this does not know.
 fn kind(e: &Entry) -> Option<Kind> {
-    let (major, minor) = (octal(&e.dev[..8]) as u32, octal(&e.dev[8..]) as u32);
     Some(match e.kind {
         b'0' | 0 | b'7' => Kind::File { start: 0, size: e.size, blocks: vec![] },
         b'2' => Kind::Symlink(e.link.clone()),
-        b'3' => Kind::Char(squashfs::dev(major, minor)),
-        b'4' => Kind::Block(squashfs::dev(major, minor)),
+        b'3' => Kind::Char(e.dev),
+        b'4' => Kind::Block(e.dev),
         b'5' => Kind::Dir(Default::default()),
         b'6' => Kind::Fifo,
         _ => return None,
@@ -575,7 +622,7 @@ fn put<O: Out>(
         w.unlink(path);
     }
     if e.kind == b'1' {
-        return Ok(Some(Put::Link(norm(&e.link)?)));
+        return Ok(Some(Put::Link));
     }
     let Some(parent) = w.dir(dir) else { return Ok(None) };
     let Some(k) = kind(e) else { return Ok(None) };
@@ -742,8 +789,8 @@ mod tests {
         assert_eq!(next(&t), Err("f\u{fffd}: a name that is not UTF-8 in a layer".into()));
     }
 
-    /// A hard link to a symlink of its layer that an upper layer replaced, hid or has before the symlink comes: the
-    /// lower symlink under the link's path, as overlayfs shows it, and never the upper layer's node.
+    /// A hard link to a symlink of its layer that an upper layer replaced or hid: the lower symlink under the link's
+    /// path, as overlayfs shows it, and never the upper layer's node. One before its target is refused.
     #[test]
     fn hard_links_to_a_symlink() {
         let named = |name: &str, kind: u8, to: &str| {
@@ -757,17 +804,94 @@ mod tests {
             Some(Kind::Symlink(t)) => Some(t.clone()),
             _ => None,
         };
-        for (up, low, kept) in [
-            (tar_of("s", 1, b'u'), [sym.clone(), link.clone()].concat(), true),
-            (tar_of(".wh.s", 0, 0), [sym.clone(), link.clone()].concat(), true),
-            (tar_of("s", 1, b'u'), [link.clone(), sym.clone()].concat(), false),
-        ] {
-            let (mut w, mut gone, mut kept_files) = (Writer::new(vec![], 0), Gone::default(), Kept::default());
-            unpack(&mut &up[..], &mut w, &mut gone, &mut kept_files).unwrap();
-            let later = unpack(&mut &low[..], &mut w, &mut gone, &mut kept_files).unwrap();
-            links(&mut &low[..], &mut w, &later, &mut kept_files).unwrap();
+        for up in [tar_of("s", 1, b'u'), tar_of(".wh.s", 0, 0)] {
+            let (mut w, mut gone, mut kept) = (Writer::new(vec![], 0), Gone::default(), Kept::default());
+            unpack(&mut &up[..], &mut w, &mut gone, &mut kept).unwrap();
+            let low = [sym.clone(), link.clone()].concat();
+            let later = unpack(&mut &low[..], &mut w, &mut gone, &mut kept).unwrap();
+            links(&mut &low[..], &mut w, &later, &mut kept).unwrap();
             assert_ne!(w.find("h"), w.find("s"));
-            assert_eq!(symlink(&w, "h").as_deref(), kept.then_some("target"));
+            assert_eq!(symlink(&w, "h").as_deref(), Some("target"));
+            let turned = [link.clone(), sym.clone()].concat();
+            assert_eq!(
+                unpack(&mut &turned[..], &mut Writer::new(vec![], 0), &mut Gone::default(), &mut kept).err(),
+                Some("h: a hard link to s, which its layer does not have before it".into())
+            );
+        }
+    }
+
+    /// A hard link to a hard link is to its file, wherever upper layers have or hide either.
+    #[test]
+    fn links_to_links() {
+        let named = |name: &str, to: u8| {
+            let mut t = entry(name, b'1', b"0000644", 0, 0);
+            t[157] = to;
+            sealed(t)
+        };
+        let low = [tar_of("a", 3, b'l'), named("b", b'a'), named("c", b'b')].concat();
+        for up in ["a", "b", ".wh.a", ".wh.b", "other"] {
+            let (mut w, mut gone, mut kept) = (Writer::new(vec![], 0), Gone::default(), Kept::default());
+            unpack(&mut &tar_of(up, 1, b'u')[..], &mut w, &mut gone, &mut kept).unwrap();
+            let upper = w.find(up);
+            let later = unpack(&mut &low[..], &mut w, &mut gone, &mut kept).unwrap();
+            links(&mut &low[..], &mut w, &later, &mut kept).unwrap();
+            let c = w.find("c");
+            assert!(c.is_some() && c != upper, "{up}");
+            for p in ["a", "b"] {
+                let n = w.find(p);
+                assert!(n == c || (p == up && n == upper) || (n.is_none() && up.ends_with(p)), "{up}: {p}");
+            }
+        }
+    }
+
+    /// Two blocks of zeros end a layer, and one alone is damage; an old tar's directory is a regular entry whose name
+    /// ends in a slash.
+    #[test]
+    fn as_podman_reads_it() {
+        let read = |parts: &[&[u8]]| {
+            let mut w = Writer::new(vec![], 0);
+            unpack(&mut &parts.concat()[..], &mut w, &mut Gone::default(), &mut Kept::default()).map(|_| w)
+        };
+        let (f, ghost, zeros) = (tar_of("f", 0, 0), tar_of("ghost", 0, 0), [0; 1024]);
+        let w = read(&[&f, &zeros, &ghost]).unwrap();
+        assert!(w.find("f").is_some() && w.find("ghost").is_none());
+        assert!(read(&[&f, &zeros[..512]]).is_ok());
+        assert_eq!(
+            read(&[&f, &zeros[..512], &ghost]).err().unwrap(),
+            "a lone block of zeros between a layer's entries"
+        );
+        let w = read(&[&entry("d/", 0, b"0000755", 0, 0), &tar_of("d/in", 0, 0)]).unwrap();
+        assert!(w.find("d").is_some_and(|n| w.is_dir(n)) && w.find("d/in").is_some());
+    }
+
+    /// Numbers that are not numbers and pax records that are damaged, refused.
+    #[test]
+    fn damaged_headers() {
+        let next = |t: Vec<u8>| Entries::default().next(&mut &t[..]).map(|e| e.unwrap());
+        let field = |at: usize, v: &[u8]| {
+            let mut t = tar_of("f", 0, 0);
+            t[at..at + v.len()].copy_from_slice(v);
+            next(sealed(t))
+        };
+        for at in [100, 108, 116, 124, 136] {
+            assert_eq!(field(at, b"0000x44").err().unwrap(), "a tar header with a number that is not one", "{at}");
+        }
+        assert_eq!(field(108, b" 17 \0\0\0\0").unwrap().m.uid, 0o17);
+        assert_eq!(field(108, b"\x80\0\0\0\0\x01\0\0").unwrap().m.uid, 65536);
+        let with = |records: &[(&str, &[u8])]| next([pax(records), tar_of("f", 0, 0)].concat());
+        for k in ["size", "uid", "gid", "mtime"] {
+            let e = with(&[(k, b"1x")]).err().unwrap();
+            assert_eq!(e, format!("a pax header whose {k} is not a number in a layer"));
+        }
+        assert!(with(&[("uid", b"4294967296")]).is_err());
+        assert_eq!(with(&[("mtime", b"12.75")]).unwrap().m.mtime, 12);
+        assert_eq!(with(&[("mtime", b"-1.5")]).unwrap().m.mtime, 0);
+        assert_eq!(with(&[("path", b"")]).unwrap().path, "f");
+        for bad in ["8 path=g\n", "99 path=g\n", "x path=g\n", "10 path=gg", "7 path\n", "6 =ab\n", "junk"] {
+            let mut t = entry("x", b'x', b"0000644", bad.len(), 0);
+            t[512..512 + bad.len()].copy_from_slice(bad.as_bytes());
+            let e = next([t, tar_of("f", 0, 0)].concat()).err();
+            assert_eq!(e.as_deref(), Some("a damaged pax header in a layer"), "{bad}");
         }
     }
 
