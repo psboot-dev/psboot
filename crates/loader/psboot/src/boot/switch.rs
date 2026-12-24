@@ -65,6 +65,14 @@ pub(crate) fn switch(title: &str, initrd: &Path) -> String {
     let _ = fs::remove_file(measured);
     stop();
     crate::connection::forget();
+    // What starts here gets no passphrase, so it finds no volume open either: the initrd that had one goes before
+    // /tmp may be detached, the volumes after what may hold them is.
+    #[cfg(feature = "luks")]
+    let volumes_open = psboot_dm::luks::kept();
+    #[cfg(feature = "luks")]
+    if let Err(e) = psboot_dm::luks::forget() {
+        log!("{}: {e}", psboot_dm::luks::KEYED);
+    }
     let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     let mut points: Vec<&str> = mounts.lines().filter_map(|l| l.split(' ').nth(4)).collect();
     let kept =
@@ -74,6 +82,12 @@ pub(crate) fn switch(title: &str, initrd: &Path) -> String {
     points.sort_by_key(|p| std::cmp::Reverse(p.len()));
     for p in points {
         let _ = std::ffi::CString::new(p).map(|c| unsafe { libc::umount2(c.as_ptr(), libc::MNT_DETACH) });
+    }
+    #[cfg(feature = "luks")]
+    if volumes_open {
+        for e in psboot_dm::dm::remove_made() {
+            log!("{e}: stays");
+        }
     }
     unsafe { libc::sync() };
     if let Some(c) = code.filter(|_| std::process::id() != 1) {
