@@ -29,11 +29,11 @@ const LOCK: &str = "/run/psboot-install-runtime.lock";
 /// image store, may speak the other.
 const CONTRACTS: [&str; 2] = ["4", "3"];
 /// In the runtime: `METHOD install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP]
-/// [--home HOME] --filesystem FS --backend BACKEND --label LABEL [-- ARGS]` makes the root's file system on PART (and a
-/// FAT on ESP; a shared ESP keeps the platform's loader and is not formatted, composefs's boot files go beside it),
-/// mounts it on [`TARGET`] writable, installs IMAGE there (from the OCI image layout DIR, [`crate::store::SOURCE`], when
-/// given) with the file system on HOME for its /home, and writes to [`TREE`] where the installed system's tree is. It
-/// leaves its mounts; the label is the installer's to set, last: a root without it is unfinished.
+/// [--home HOME] --filesystem FS --backend BACKEND --label LABEL [-- ARGS]` makes the root's file system on PART (and
+/// a FAT on ESP; a shared ESP keeps the platform's loader and is not formatted, composefs's boot files go beside it),
+/// mounts it on [`TARGET`] writable, installs IMAGE there (from the OCI image layout DIR, [`crate::store::SOURCE`],
+/// when given) with the file system on HOME for its /home, and writes to [`TREE`] where the installed system's tree
+/// is. It leaves its mounts; the label is the installer's to set, last: a root without it is unfinished.
 pub const METHOD: &str = "/usr/libexec/psboot-install/method";
 pub const TARGET: &str = "/target";
 pub const TREE: &str = "/run/psboot-install/tree";
@@ -133,7 +133,7 @@ fn fetch(runtime: &str, what: &str, dir: &Path) -> Res {
 /// The runtime unpacked at `root`, and the contract its method and the installer both speak.
 pub struct Runtime<'a> {
     pub root: &'a Path,
-    contract: &'static str,
+    pub(crate) contract: &'static str,
 }
 
 impl Runtime<'_> {
@@ -146,6 +146,70 @@ impl Runtime<'_> {
     /// terminal: with its stdin, output not logged.
     pub fn method_code(&self, args: &[&str], terminal: bool, env: &[(&str, &str)]) -> Res<i32> {
         inside_code(self.root, METHOD, args, terminal, &[&[("METHOD_CONTRACT", self.contract)], env].concat())
+    }
+
+    /// What `METHOD backends` says ([`crate::backends`]) for a root whose boot files go to `shared_esp`, if there is
+    /// one; None from a method of contract 3, which has no such command.
+    pub fn backends(&self, shared_esp: Option<&str>) -> Res<Option<String>> {
+        if self.contract == "3" {
+            return Ok(None);
+        }
+        let args = [&["backends"][..], &shared_esp.map_or(vec![], |e| vec!["--shared-esp", e])].concat();
+        let o = chrooted(self.root, METHOD, &args, false, &[("METHOD_CONTRACT", self.contract)])?.output();
+        let o = o.map_err(|e| format!("{METHOD}: {e}"))?;
+        if !o.status.success() {
+            return Err(format!(
+                "{METHOD} backends failed ({}): {}",
+                o.status,
+                String::from_utf8_lossy(&o.stderr).trim()
+            ));
+        }
+        Ok(Some(String::from_utf8_lossy(&o.stdout).into_owned()))
+    }
+
+    /// Makes root on part (and esp) with the runtime's [`METHOD`], labels it, then runs then on the installed tree,
+    /// mounted.
+    pub fn install(
+        &self,
+        image: &str,
+        part: &str,
+        esp: Option<&Esp>,
+        home: Option<&str>,
+        r: &Root,
+        then: impl FnOnce(&Path) -> Res,
+    ) -> Res {
+        let s = &r.stored;
+        let root = self.root;
+        let source = s.image.as_ref().map(|l| bind_source(root, l)).transpose()?;
+        let mut args = vec!["install", "--image", image];
+        if let Some(src) = &source {
+            args.extend(["--source", src]);
+        }
+        args.extend(["--part", part, "--filesystem", r.fs.name, "--backend", r.backend.name()]);
+        args.extend(["--label", &r.label]);
+        match esp {
+            Some(Esp::Format(e)) => args.extend(["--esp", e]),
+            Some(Esp::Shared(e)) => args.extend(["--shared-esp", e]),
+            None => {}
+        }
+        let home = home.map(|h| home_args(self.contract, h)).transpose()?;
+        let (home, home_3) = home.unwrap_or_default();
+        args.extend(home.iter().map(String::as_str));
+        let more: Vec<&str> = config().method_args.iter().chain(&home_3).map(String::as_str).collect();
+        if !more.is_empty() {
+            args.push("--");
+            args.extend(more);
+        }
+        watch(image, s.image.as_ref(), part, || self.method(&args))?;
+        // Without its label the root is an unfinished install, which the next one overwrites.
+        crate::auto::cancel_point()?;
+        step("Writing the boot files");
+        set_label(&root.join(TARGET.trim_start_matches('/')), &r.label)?;
+        let tree = root.join(TREE.trim_start_matches('/'));
+        let tree = fs::read_to_string(&tree).map_err(|e| format!("{}: {e}", tree.display()))?;
+        then(&root.join(tree.trim().trim_start_matches('/')))?;
+        unsafe { libc::sync() };
+        Ok(())
     }
 }
 
@@ -500,52 +564,6 @@ fn home_args(contract: &str, home: &str) -> Res<(Vec<String>, Vec<String>)> {
 /// As psboot-method's of the same name.
 fn home_karg(fs: &Filesystem, uuid: &str) -> String {
     format!("systemd.mount-extra=UUID={uuid}:/var/home:{}:{}", fs.name, fs.mount_options.replace(':', "\\x3a"))
-}
-
-/// Makes root on part (and esp) with the runtime's [`METHOD`], labels it, then runs then on the installed tree,
-/// mounted.
-pub fn install(
-    image: &str,
-    part: &str,
-    esp: Option<&Esp>,
-    home: Option<&str>,
-    r: &Root,
-    then: impl FnOnce(&Path) -> Res,
-) -> Res {
-    let s = &r.stored;
-    with_runtime(r.runtime.as_deref(), s.runtime_layout.as_ref(), |runtime| {
-        let root = runtime.root;
-        let source = s.image.as_ref().map(|l| bind_source(root, l)).transpose()?;
-        let mut args = vec!["install", "--image", image];
-        if let Some(src) = &source {
-            args.extend(["--source", src]);
-        }
-        args.extend(["--part", part, "--filesystem", r.fs.name, "--backend", r.backend.name()]);
-        args.extend(["--label", &r.label]);
-        match esp {
-            Some(Esp::Format(e)) => args.extend(["--esp", e]),
-            Some(Esp::Shared(e)) => args.extend(["--shared-esp", e]),
-            None => {}
-        }
-        let home = home.map(|h| home_args(runtime.contract, h)).transpose()?;
-        let (home, home_3) = home.unwrap_or_default();
-        args.extend(home.iter().map(String::as_str));
-        let more: Vec<&str> = config().method_args.iter().chain(&home_3).map(String::as_str).collect();
-        if !more.is_empty() {
-            args.push("--");
-            args.extend(more);
-        }
-        watch(image, s.image.as_ref(), part, || runtime.method(&args))?;
-        // Without its label the root is an unfinished install, which the next one overwrites.
-        crate::auto::cancel_point()?;
-        step("Writing the boot files");
-        set_label(&root.join(TARGET.trim_start_matches('/')), &r.label)?;
-        let tree = root.join(TREE.trim_start_matches('/'));
-        let tree = fs::read_to_string(&tree).map_err(|e| format!("{}: {e}", tree.display()))?;
-        then(&root.join(tree.trim().trim_start_matches('/')))?;
-        unsafe { libc::sync() };
-        Ok(())
-    })
 }
 
 #[cfg(test)]

@@ -452,7 +452,7 @@ fn not_added_to_a_table_that_changed() {
     let _ = fs::remove_file(&img);
 }
 /// The platform set, with psboot-install's names, for the messages.
-fn generic() {
+pub(crate) fn generic() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let conf = std::env::temp_dir().join(format!("psboot-install-free-conf-{}", std::process::id()));

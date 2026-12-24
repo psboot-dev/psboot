@@ -72,6 +72,16 @@ impl Filesystem {
     }
 }
 
+/// What each backend needs of an image, as the contract's `backends` prints it. bootc's bootctl takes systemd-boot from
+/// the image, but with a shared ESP it installs none ([`shared`]).
+pub fn backends(shared_esp: bool) -> String {
+    let systemd_boot = "composefs usr/lib/systemd/boot/efi/systemd-boot*.efi systemd-boot\n";
+    format!(
+        "ostree\n{}composefs initramfs:usr/lib/bootc/initramfs-setup bootc's initramfs-setup, which mounts the root\n",
+        if shared_esp { "" } else { systemd_boot }
+    )
+}
+
 pub struct Install<'a> {
     /// What the installed system follows: a registry's image.
     pub image: &'a str,

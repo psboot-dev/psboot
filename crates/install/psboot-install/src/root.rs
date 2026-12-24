@@ -2,7 +2,7 @@
 use crate::auto::Step;
 use crate::config::config;
 use crate::platform::{Bundle, names, platform};
-use crate::runtime::{self, Esp};
+use crate::runtime::Esp;
 use crate::store::{self, Found};
 use crate::{Dev, Res, confirm, log};
 use psboot_bootc_layout::Bootc;
@@ -135,18 +135,10 @@ pub fn find_runtime(r: &Root) -> Res {
     Ok(())
 }
 
-/// image's root on part as root says, its /home on the partition `home` when there is one, through the runtime, which
-/// formats esp first when it is one to format. then runs with the installed tree mounted (see [`image_root`]).
-pub fn write_root(
-    image: &str,
-    (part, p): (&str, Dev),
-    root: &Root,
-    esp: Option<&Esp>,
-    home: Option<&str>,
-    yes: bool,
-    then: impl FnOnce(&Path) -> Res,
-) -> Res {
-    let _step = Step::start("writing the image")?;
+/// What the install of image as root says erases, logged and asked about: `part`, and `esp` when it is one to format.
+/// The step runs until the root is written.
+pub fn begin(image: &str, (part, p): (&str, Dev), root: &Root, esp: Option<&Esp>, yes: bool) -> Res<Step> {
+    let step = Step::start("writing the image")?;
     let (fs, backend) = (root.fs.name, root.backend.name());
     log(&format!("installs {image} as {fs} on {backend} to {part} ({} MiB)", p.size >> 20));
     let what = match esp {
@@ -154,8 +146,7 @@ pub fn write_root(
         _ => part.to_string(),
     };
     confirm(yes, &format!("This erases {what}."))?;
-    drop(p);
-    runtime::install(image, part, esp, home, root, then)
+    Ok(step)
 }
 
 /// Where the image's /usr is: an ostree root's one deployment, else dir itself.

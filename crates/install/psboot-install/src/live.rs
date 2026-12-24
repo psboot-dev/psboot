@@ -129,7 +129,14 @@ impl layer::Keep for Configs {
 /// layer first as [`make`] reads them, nothing written. By them an image's need of a kernel bundle (crate::kernel)
 /// is known before it is installed.
 pub(crate) fn kernel_configs(dir: &Path, image: &oci::Image) -> Res<Vec<String>> {
-    let (mut gone, mut configs) = (layer::Gone::default(), Configs::default());
+    let mut configs = Configs::default();
+    read_layers(dir, image, &mut configs)?;
+    Ok(configs.files.into_values().map(|c| String::from_utf8_lossy(&c).into_owned()).collect())
+}
+
+/// The files `keep` wants of `image`, the layout `dir`'s, to it, top layer first; nothing is written.
+pub(crate) fn read_layers(dir: &Path, image: &oci::Image, keep: &mut dyn layer::Keep) -> Res {
+    let mut gone = layer::Gone::default();
     for l in image.layers.iter().rev() {
         let path = dir.join(oci::blob_path(&l.digest)?);
         let at = |e: String| format!("{}: {e}", path.display());
@@ -137,12 +144,12 @@ pub(crate) fn kernel_configs(dir: &Path, image: &oci::Image) -> Res<Vec<String>>
             let f = File::open(&path).map_err(|e| at(e.to_string()))?;
             Tar::new(&l.media_type, Blob::new(Io(f))).map_err(at)
         };
-        let later = layer::keep_only(&mut tar()?, &mut gone, &mut configs).map_err(at)?;
+        let later = layer::keep_only(&mut tar()?, &mut gone, keep).map_err(at)?;
         if !later.is_empty() {
-            layer::keep_links(&mut tar()?, &later, &mut configs).map_err(at)?;
+            layer::keep_links(&mut tar()?, &later, keep).map_err(at)?;
         }
     }
-    Ok(configs.files.into_values().map(|c| String::from_utf8_lossy(&c).into_owned()).collect())
+    Ok(())
 }
 
 /// The bytes written to the squashfs files, against what is free.
