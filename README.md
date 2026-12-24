@@ -265,7 +265,8 @@ again.
 The bind hides the image's own kernel folders while the OS runs: a tool that looks at the image's kernel there (kdump,
 `dracut`, `rpm -V`) sees the bundle's. Nothing in the image changes, so the image updates and rolls back as it always
 does; the kernel is the bundle's whatever deployment boots. ostree, composefs and plain BLS roots (a kernel named
-`vmlinuz-<release>` or `<release>/linux`) are known; the image's initramfs must start systemd.
+`vmlinuz-<release>` or `<release>/linux`) are known; the image's initramfs must start systemd. With a TPM the bundle's
+kernel and the initramfs as it boots are measured into PCR 11, for a UKI too: what is sealed to that UKI does not open.
 
 The bundle also brings what an image not made for psboot lacks: conditions that skip bootupd's and greenboot's GRUB
 units where there is no `/boot/grub2/grubenv`; a first user, asked for on the console, where nobody can log in and the

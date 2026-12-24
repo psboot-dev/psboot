@@ -6,7 +6,8 @@
 //! - PCR 5: loader.conf, when psboot is the boot loader.
 //! - PCR 9: the command line and the initrd, as the kernel's EFI stub, which kexec does not run; an initrd booted on
 //!   psboot's own kernel ([`switched`]).
-//! - PCR 11: a UKI's sections, as systemd-stub; a kernel and initrd of a Type #1 entry as .linux and .initrd.
+//! - PCR 11: a UKI's sections, as systemd-stub; the kernel and initrd of a Type #1 entry, or of any entry on a kernel
+//!   bundle, as .linux and .initrd.
 //! - PCR 12: a UKI's profile when not 0; the command line, unless it is the UKI's own with only its addons' and
 //!   the SMBIOS one after it; each of those two; the addons' DeviceTrees; the credentials and configuration
 //!   extensions beside it; the addons' microcode and initrds; the initrds a plugin added. Before those, each
@@ -73,7 +74,7 @@ pub fn switched(initrd: &Path) -> io::Result<PathBuf> {
 /// The TCG's EV_SEPARATOR for an error.
 const ERROR: [u8; 4] = 1u32.to_le_bytes();
 
-/// Measures what boots: `kernel`, `initrd` and `cmdline`, as loaded, and the UKI they came from if they did.
+/// Measures what boots: `kernel`, `initrd` and `cmdline`, as loaded, and the UKI both came from if they did.
 pub fn boot(kernel: &Path, initrd: &Path, cmdline: &str, uki: Option<&Uki>) -> io::Result<()> {
     if !tpm::there() {
         if no_driver() {

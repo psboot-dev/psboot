@@ -71,6 +71,11 @@ impl Stub {
         self.uki.is_some()
     }
 
+    /// Another kernel boots with the entry's initrd: both are measured as they are loaded, not as a UKI they came from.
+    pub fn other_kernel(&mut self) {
+        self.uki = None;
+    }
+
     /// A kernel typed or handed over by a plugin.
     #[cfg_attr(not(any(feature = "commands", feature = "plugins", feature = "live")), allow(dead_code))]
     pub fn other() -> Stub {
