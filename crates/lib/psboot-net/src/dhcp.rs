@@ -236,7 +236,7 @@ pub fn lease(index: i32, mac: [u8; 6], wait: Duration) -> io::Result<Lease> {
             }
         }
     }
-    Err(io::Error::new(io::ErrorKind::TimedOut, "no DHCP lease"))
+    Err(io::Error::new(io::ErrorKind::TimedOut, "no DHCP lease (IPv4 only)"))
 }
 
 #[cfg(test)]

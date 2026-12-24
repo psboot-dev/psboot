@@ -102,6 +102,7 @@ impl Network {
         for _ in 0..2 {
             {
                 let mut s = self.0.lock().unwrap();
+                lost(&mut s);
                 s.asked = true;
                 start(&mut s);
             }
@@ -366,7 +367,7 @@ pub use fetch::fetch;
 pub use fetch::get;
 use fetch::{below, local, typed};
 use trust::{entry_doubt, file_url, is_uki, origin, pinned};
-use up::{asked_for, host_boots, start, started_from_network};
+use up::{asked_for, host_boots, lost, start, started_from_network};
 #[cfg(any(feature = "install", feature = "live"))]
 pub(crate) use {fetch::download, up::ready};
 

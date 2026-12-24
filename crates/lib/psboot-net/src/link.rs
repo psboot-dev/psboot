@@ -11,7 +11,16 @@ use std::{
 };
 
 static STATUS: Mutex<String> = Mutex::new(String::new());
-static LEASE: Mutex<Option<(String, Lease)>> = Mutex::new(None);
+static LEASE: Mutex<Option<Leased>> = Mutex::new(None);
+
+/// A lease, and what the kernel counted of its link's carrier when it was asked for: another count is a cable pulled
+/// or another network joined since.
+#[derive(Clone)]
+struct Leased {
+    link: String,
+    lease: Lease,
+    changes: Option<u64>,
+}
 
 /// For the menu: what the network is doing.
 pub fn status() -> String {
@@ -55,9 +64,38 @@ pub(crate) fn save(to: &Path, get: impl FnOnce(&mut dyn io::Write) -> io::Result
     r
 }
 
-/// The interface and lease once there is one.
+/// The interface and lease once there is one, for as long as its link stays up.
 pub fn lease() -> Option<(String, Lease)> {
-    LEASE.lock().ok()?.clone()
+    let l = LEASE.lock().ok()?.clone()?;
+    let holds = l.holds(carrier(&l.link), changes(&l.link), address(&l.link));
+    holds.then_some((l.link, l.lease))
+}
+
+impl Leased {
+    /// Whether it is still good on a link with this carrier, this count of its changes and this address.
+    fn holds(&self, carrier: bool, changes: Option<u64>, address: Option<Ipv4Addr>) -> bool {
+        carrier && changes == self.changes && address == Some(self.lease.ip)
+    }
+}
+
+/// Lets go of a lease whose link was lost, its address too, so that the link is asked again.
+fn drop_lost() {
+    if lease().is_some() {
+        return;
+    }
+    if let Some(l) = LEASE.lock().unwrap().take()
+        && address(&l.link) == Some(l.lease.ip)
+    {
+        let _ = set_addr(&l.link, libc::SIOCSIFADDR, Ipv4Addr::UNSPECIFIED);
+    }
+}
+
+fn carrier(i: &str) -> bool {
+    fs::read_to_string(format!("/sys/class/net/{i}/carrier")).is_ok_and(|c| c.trim() == "1")
+}
+
+fn changes(i: &str) -> Option<u64> {
+    fs::read_to_string(format!("/sys/class/net/{i}/carrier_changes")).ok()?.trim().parse().ok()
 }
 
 /// Ethernet and Wi-Fi interfaces, not bridges or tunnels; a paravirtual
@@ -108,7 +146,8 @@ pub fn wired() -> Option<String> {
 
 /// Whether something other than psboot gave an Ethernet or Wi-Fi interface an address (a browser's host).
 pub fn configured() -> bool {
-    let theirs = |i: &String| lease().is_none_or(|(l, _)| l != *i);
+    let ours = LEASE.lock().ok().and_then(|l| Some(l.as_ref()?.link.clone()));
+    let theirs = |i: &String| ours.as_ref() != Some(i);
     interfaces(|_| true).iter().any(|i| theirs(i) && addressed(i))
 }
 
@@ -140,6 +179,7 @@ fn next_turn<'a>(cabled: &'a [String], last: Option<&str>) -> Option<&'a String>
 /// Brings the links up and takes the first lease one gets within `wait`,
 /// waiting for a driver and a cable or an association meanwhile.
 pub fn up(wait: Duration) -> Option<(String, Lease)> {
+    drop_lost();
     let end = Instant::now() + wait;
     let mut tried = vec![];
     let mut last: Option<String> = None;
@@ -150,19 +190,18 @@ pub fn up(wait: Duration) -> Option<(String, Lease)> {
                 tried.push(i);
             }
         }
-        let carrier =
-            |i: &&String| fs::read_to_string(format!("/sys/class/net/{i}/carrier")).is_ok_and(|c| c.trim() == "1");
-        let cabled: Vec<String> = tried.iter().filter(carrier).cloned().collect();
+        let cabled: Vec<String> = tried.iter().filter(|i| carrier(i)).cloned().collect();
         if let Some(i) = next_turn(&cabled, last.as_deref()).cloned() {
             set(format!("{i}: asking for an address"));
             last = Some(i.clone());
             // A DHCP exchange takes a while: a few seconds, if the caller has as long.
             let left =
                 end.saturating_duration_since(Instant::now()).max(Duration::from_secs(4).min(wait)).min(DHCP_TURN);
+            let changes = changes(&i);
             match configure(&i, left) {
                 Ok(l) => {
                     set(format!("{i}: {}", l.ip));
-                    *LEASE.lock().unwrap() = Some((i.clone(), l.clone()));
+                    *LEASE.lock().unwrap() = Some(Leased { link: i.clone(), lease: l.clone(), changes });
                     return Some((i, l));
                 }
                 Err(e) => set(format!("{i}: {e}")),
@@ -180,7 +219,7 @@ fn configure(i: &str, wait: Duration) -> io::Result<Lease> {
     let l = dhcp::lease(index, mac, wait)?;
     set_addr(i, libc::SIOCSIFADDR, l.ip)?;
     let routed =
-        set_addr(i, libc::SIOCSIFNETMASK, l.mask).and_then(|_| l.router.map_or(Ok(()), |r| default_route(i, r)));
+        set_addr(i, libc::SIOCSIFNETMASK, l.mask).and_then(|_| l.router.map_or(Ok(()), |r| default_route(i, &l, r)));
     if let Err(e) = routed {
         // The address 0.0.0.0 takes it off, so the link is asked again and not taken for someone else's.
         let _ = set_addr(i, libc::SIOCSIFADDR, Ipv4Addr::UNSPECIFIED);
@@ -222,8 +261,15 @@ fn ioctl(req: libc::Ioctl, arg: *mut libc::c_void) -> io::Result<()> {
 }
 
 fn addressed(i: &str) -> bool {
+    address(i).is_some()
+}
+
+fn address(i: &str) -> Option<Ipv4Addr> {
     let mut r = ifreq(i);
-    ioctl(libc::SIOCGIFADDR as _, (&raw mut r).cast()).is_ok()
+    ioctl(libc::SIOCGIFADDR as _, (&raw mut r).cast()).ok()?;
+    // As in set_addr.
+    let a = unsafe { (&raw const r.ifr_ifru.ifru_addr).cast::<libc::sockaddr_in>().read() };
+    Some(u32::from_be(a.sin_addr.s_addr).into())
 }
 
 fn link_up(i: &str) -> io::Result<()> {
@@ -265,14 +311,28 @@ struct RtEntry {
     irtt: libc::c_ushort,
 }
 
-fn default_route(i: &str, via: Ipv4Addr) -> io::Result<()> {
+/// Whether `r` is in the subnet of `l`.
+fn on_link(l: &Lease, r: Ipv4Addr) -> bool {
+    (u32::from(l.ip) ^ u32::from(r)) & u32::from(l.mask) == 0
+}
+
+/// A route by the router `via`; one outside the subnet (a /32 lease) needs a route to itself first.
+fn default_route(i: &str, l: &Lease, via: Ipv4Addr) -> io::Result<()> {
+    const ANY: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
+    if !on_link(l, via) {
+        route(i, via, Ipv4Addr::BROADCAST, ANY, libc::RTF_HOST)?;
+    }
+    route(i, ANY, ANY, via, libc::RTF_GATEWAY)
+}
+
+fn route(i: &str, dst: Ipv4Addr, mask: Ipv4Addr, via: Ipv4Addr, kind: libc::c_ushort) -> io::Result<()> {
     let mut dev = ifreq(i).ifr_name;
     let mut rt = RtEntry {
         pad1: 0,
-        dst: sin(Ipv4Addr::UNSPECIFIED),
+        dst: sin(dst),
         gateway: sin(via),
-        genmask: sin(Ipv4Addr::UNSPECIFIED),
-        flags: (libc::RTF_UP | libc::RTF_GATEWAY) as _,
+        genmask: sin(mask),
+        flags: libc::RTF_UP | kind,
         pad2: 0,
         pad3: 0,
         pad4: std::ptr::null_mut(),
@@ -303,5 +363,49 @@ mod tests {
         assert_eq!(next_turn(&two, Some("eth1")).unwrap(), "eth0");
         assert_eq!(next_turn(&l(&["eth0"]), Some("eth0")).unwrap(), "eth0");
         assert_eq!(next_turn(&[], Some("eth0")), None);
+    }
+
+    fn leased(ip: [u8; 4], mask: [u8; 4]) -> Lease {
+        let (ip, mask) = (ip.into(), mask.into());
+        Lease { ip, mask, router: None, dns: vec![], server: None, bootfile: None, next: None }
+    }
+
+    #[test]
+    fn a_lease_goes_with_its_link() {
+        let l = Leased { link: "eth0".into(), lease: leased([10, 0, 0, 5], [255, 255, 255, 0]), changes: Some(3) };
+        let ip = Some(l.lease.ip);
+        assert!(l.holds(true, Some(3), ip));
+        assert!(!l.holds(false, Some(4), ip));
+        // Back up, maybe on another network.
+        assert!(!l.holds(true, Some(5), ip));
+        assert!(!l.holds(true, Some(3), None));
+        assert!(!l.holds(true, Some(3), Some([10, 0, 0, 6].into())));
+    }
+
+    #[test]
+    fn routers_on_the_link() {
+        let on = |ip, mask, r: [u8; 4]| on_link(&leased(ip, mask), r.into());
+        assert!(on([192, 168, 1, 7], [255, 255, 255, 0], [192, 168, 1, 1]));
+        assert!(!on([192, 168, 1, 7], [255, 255, 255, 0], [192, 168, 2, 1]));
+        assert!(!on([10, 1, 2, 3], [255; 4], [10, 1, 2, 1]));
+    }
+
+    #[test]
+    #[ignore = "needs root, for a network namespace"]
+    fn a_router_outside_the_subnet() {
+        let routed = std::thread::spawn(|| {
+            assert_eq!(unsafe { libc::unshare(libc::CLONE_NEWNET) }, 0, "{}", io::Error::last_os_error());
+            let l = leased([10, 1, 2, 3], [255; 4]);
+            link_up("lo").unwrap();
+            set_addr("lo", libc::SIOCSIFADDR, l.ip).unwrap();
+            set_addr("lo", libc::SIOCSIFNETMASK, l.mask).unwrap();
+            assert_eq!(address("lo"), Some(l.ip));
+            let via = Ipv4Addr::new(10, 1, 9, 1);
+            assert!(route("lo", Ipv4Addr::UNSPECIFIED, Ipv4Addr::UNSPECIFIED, via, libc::RTF_GATEWAY).is_err());
+            default_route("lo", &l, via).unwrap();
+            fs::read_to_string("/proc/thread-self/net/route").unwrap().lines().count()
+        });
+        // The heading, the router and the default.
+        assert_eq!(routed.join().unwrap(), 3);
     }
 }
