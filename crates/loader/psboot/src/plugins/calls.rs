@@ -228,7 +228,7 @@ fn mount(dev: &str) -> Result<String, String> {
 fn initrds<'a>(files: impl Iterator<Item = &'a str>) -> Result<PathBuf, String> {
     use std::io::Write;
     let to = PathBuf::from(scratch::PLUGIN_INITRD);
-    fs::create_dir_all("/tmp").map_err(|e| e.to_string())?;
+    to.parent().map_or(Ok(()), fs::create_dir_all).map_err(|e| e.to_string())?;
     let mut out = fs::File::create(&to).map(std::io::BufWriter::new).map_err(|e| e.to_string())?;
     let mut n = 0u64;
     for f in files {

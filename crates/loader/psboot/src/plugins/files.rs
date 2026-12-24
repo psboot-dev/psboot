@@ -22,8 +22,9 @@ pub struct Files {
     pub(super) starting: Mutex<Option<String>>,
     /// Shared objects that are no plugin for this psboot.
     pub(super) refused: Mutex<Vec<String>>,
-    /// The disks are scanned: every .psb's plugins are loaded.
-    scanned: (Mutex<bool>, Condvar),
+    /// The disks are scanned: every .psb's plugins are loaded. And what says so to who waits.
+    scanned: Mutex<bool>,
+    scan_ended: Condvar,
     /// The items shown last, by place: their plugin and id.
     shown: Mutex<Vec<(Place, usize, String)>>,
     /// Where plugins' file systems are mounted, and the image file of each that is one.
@@ -35,7 +36,8 @@ pub static FILES: Files = Files {
     objects: Mutex::new(vec![]),
     starting: Mutex::new(None),
     refused: Mutex::new(vec![]),
-    scanned: (Mutex::new(false), Condvar::new()),
+    scanned: Mutex::new(false),
+    scan_ended: Condvar::new(),
     shown: Mutex::new(vec![]),
     mounted: Mutex::new(vec![]),
 };
@@ -76,8 +78,8 @@ impl crate::Plugin for Files {
             load();
         }
         all(|| Hook::Scanned(roots.iter().map(info).collect()));
-        *self.scanned.0.lock().unwrap() = true;
-        self.scanned.1.notify_all();
+        *self.scanned.lock().unwrap() = true;
+        self.scan_ended.notify_all();
     }
 
     fn roots(&self) -> Vec<Root> {
@@ -160,7 +162,7 @@ impl crate::Plugin for Files {
 #[cfg(feature = "net")]
 pub fn get(url: &str, to: &Path, max: u64, headers: &[String]) -> Option<std::io::Result<u64>> {
     use std::io::Error;
-    drop(FILES.scanned.1.wait_timeout_while(FILES.scanned.0.lock().unwrap(), SCAN_WAIT, |scanned| !*scanned));
+    drop(FILES.scan_ended.wait_timeout_while(FILES.scanned.lock().unwrap(), SCAN_WAIT, |scanned| !*scanned));
     let n = FILES.objects.lock().unwrap().len();
     (0..n).find_map(|k| {
         let to = to.display().to_string();

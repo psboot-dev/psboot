@@ -27,6 +27,8 @@ const PXE: &str = "pxe-";
 /// The Network menu, for its Address; the plugin files' items for their place `network` are in it too.
 const MENU_ID: &str = "network";
 const TITLE: &str = "Boot from network";
+/// psboot.root= for the network's entries.
+const SPEC: &str = "net";
 const MENU: Place = Place::Menu(MENU_ID);
 /// The URLs the Network menu takes.
 const SCHEMES: [&str; 3] = [HTTPS, HTTP, TFTP];
@@ -70,6 +72,10 @@ struct Source {
     /// Nothing more to fetch.
     whole: bool,
     pins: Pins,
+}
+
+fn look(name: &str) -> Look {
+    Look::system("network", name, ui::accent::NETWORK)
 }
 
 /// Its state, and whether [`start`]'s thread is bringing the network up and fetching the entries.
@@ -149,8 +155,7 @@ impl Network {
             Ok((whole, pins)) => {
                 log!("network: entries from {text}");
                 self.0.lock().unwrap().typed = Some((text.into(), whole, pins));
-                let look = Look::system("network", "Network", ui::accent::NETWORK);
-                Picked::Roots(disk::dir_root(Path::new(TYPED), origin(text), &look).into_iter().collect())
+                Picked::Roots(disk::dir_root(Path::new(TYPED), origin(text), &look("Network")).into_iter().collect())
             }
             Err(e) => {
                 log!("network: {e}");
@@ -169,9 +174,8 @@ impl Network {
                 let mut s = self.0.lock().unwrap();
                 (s.base, s.pins) = (Some(base), pins);
                 drop(s);
-                let look = Look::system("network", "Network", ui::accent::NETWORK);
-                disk::dir_root(Path::new(DIR), "Network", &look)
-                    .map(|r| Root { spec: "net".into(), ..r })
+                disk::dir_root(Path::new(DIR), "Network", &look("Network"))
+                    .map(|r| Root { spec: SPEC.into(), ..r })
                     .into_iter()
                     .collect()
             }
@@ -216,7 +220,7 @@ impl Plugin for Network {
 
     /// psboot.root=net boots an entry from the network without waiting for disks.
     fn find_root(&self, o: &Opts) -> Option<PathBuf> {
-        (o.root.as_deref() == Some("net")).then(|| DIR.into())
+        (o.root.as_deref() == Some(SPEC)).then(|| DIR.into())
     }
 
     /// The menu waits for them only when the network is asked for (the entries to boot are known now), and a
@@ -258,7 +262,7 @@ impl Plugin for Network {
             (None, None) if has_modules("net") || net::wired().is_some() => "Not connected".into(),
             (None, None) => return None,
         };
-        let look = Look::system("network", TITLE, ui::accent::NETWORK);
+        let look = look(TITLE);
         let root = "A server's entries, or an address".into();
         let item = ui::Item { title: TITLE.into(), root, value, look, ..Default::default() };
         Some(Submenu { id: MENU_ID, item })
