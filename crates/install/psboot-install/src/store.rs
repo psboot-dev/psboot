@@ -188,13 +188,15 @@ impl fmt::Display for Layout {
 }
 
 /// What an install takes from stores: the image's layout, the runtime (as the store's catalog names it, when the
-/// image is from a store) and its layout, and the layout of the platform's kernel bundle (crate::kernel).
+/// image is from a store) and its layout, and the layout of the platform's kernel bundle (crate::kernel), or why each
+/// copy of that was refused.
 #[derive(Clone, Default)]
 pub struct Found {
     pub image: Option<Layout>,
     pub runtime: Option<String>,
     pub runtime_layout: Option<Layout>,
     pub kernel: Option<Layout>,
+    pub bad_kernel: Option<String>,
 }
 
 /// What a store-by-store look gives, before the blobs are checked: (store index, layout directory, digest).
@@ -246,7 +248,8 @@ pub fn pick(stores: &[(&str, &Store)], image: &str, runtime: Option<&str>) -> Pi
 }
 
 /// The stores on attached drives but `skip`'s, for `image` and `runtime` (see [`pick`]); what is taken from one is
-/// checked blob by blob, a bad copy refused. Logs where each comes from.
+/// checked blob by blob, a bad copy refused; one of the kernel bundle, which the image may not need, passed over. Logs
+/// where each comes from.
 pub fn find(image: &str, runtime: Option<&str>, skip: &[String]) -> Res<Found> {
     let stores = open_all(skip);
     let named: Vec<(&str, &Store)> = stores.iter().map(|(m, s)| (m.dev.as_str(), s)).collect();
@@ -255,28 +258,51 @@ pub fn find(image: &str, runtime: Option<&str>, skip: &[String]) -> Res<Found> {
     if p.image.is_none() {
         p.notes.iter().for_each(|n| log(n));
     }
-    let checked = |(i, dir, digest): (usize, PathBuf, String)| -> Res<Layout> {
-        let image = st::check(&dir, &digest)
-            .map_err(|e| format!("{e}: the copy in the image store on {} is bad; store it again", stores[i].0.dev))?;
-        Ok(Layout { dir, digest, image: Arc::new(image), mount: stores[i].0.clone() })
-    };
-    // The bundle an install would fetch (crate::kernel::image): from the first store that has it, whether or not the
-    // image turns out to need it.
+    let checked = |(i, dir, digest): (usize, PathBuf, String)| checked(&stores[i].0, dir, digest);
+    // The bundle an install would fetch (crate::kernel::image): from the first store with a good copy, whether or
+    // not the image turns out to need it.
     let bundle = crate::kernel::image(None, platform().kernel_bundle().as_ref().map(|b| b.image.as_str()));
-    let kernel = bundle.as_deref().and_then(|b| {
-        stores.iter().enumerate().find_map(|(i, (_, s))| s.bundle(b).map(|(dir, digest)| (i, dir, digest)))
+    let copies = bundle.iter().flat_map(|b| {
+        let has = |(i, (_, s)): (usize, &(Arc<Mount>, Store))| s.bundle(b).map(|(dir, digest)| (i, dir, digest));
+        stores.iter().enumerate().filter_map(has)
     });
+    let (kernel, bad_kernel) = first_good(copies.map(checked))?;
     let found = Found {
         image: p.image.map(checked).transpose()?,
         runtime: p.runtime,
         runtime_layout: p.runtime_layout.map(checked).transpose()?,
-        kernel: kernel.map(checked).transpose()?,
+        kernel,
+        bad_kernel,
     };
     found.log(image);
     if let (Some(b), Some(l)) = (&bundle, &found.kernel) {
         log(&format!("kernel bundle {b} from {l}"));
     }
     Ok(found)
+}
+
+/// The layout `dir` in the store on `mount`, checked blob by blob.
+fn checked(mount: &Arc<Mount>, dir: PathBuf, digest: String) -> Res<Layout> {
+    let image = st::check(&dir, &digest)
+        .map_err(|e| format!("{e}: the copy in the image store on {} is bad; store it again", mount.dev))?;
+    Ok(Layout { dir, digest, image: Arc::new(image), mount: mount.clone() })
+}
+
+/// The first of the kernel bundle's `copies` that passes its check, else why each was refused. Cancelled, no copy is
+/// bad.
+fn first_good(copies: impl Iterator<Item = Res<Layout>>) -> Res<(Option<Layout>, Option<String>)> {
+    let mut bad = vec![];
+    for c in copies {
+        match c {
+            Ok(l) => return Ok((Some(l), None)),
+            Err(e) if psboot_registry::CANCEL.load(Ordering::Relaxed) => return Err(e),
+            Err(e) => {
+                log(&format!("kernel bundle: {e}"));
+                bad.push(e);
+            }
+        }
+    }
+    Ok((None, (!bad.is_empty()).then(|| bad.join("; "))))
 }
 
 /// Whether `disk` (a kernel name) is the one the platform installs to.
@@ -697,6 +723,33 @@ mod tests {
         );
         fs::remove_file(&bad).unwrap();
         assert!(st::check(&dir, &digest).unwrap_err().starts_with(&bad.display().to_string()));
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    /// A bad copy of the kernel bundle is passed over for the next store's; with none good, said why.
+    #[test]
+    fn a_bad_bundle_is_passed_over() {
+        let t = std::env::temp_dir().join(format!("psboot-install-store-bundle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let copy = |dev: &str, bad: bool| {
+            let top = t.join(dev);
+            let (dir, digest) = crate::kernel::tests::bundle_layout(&top, "r.invalid/o/b:x", &[("vmlinuz", b"k")]);
+            let blob = dir.join(oci::blob_path(&oci::digest(b"k")).unwrap());
+            if bad {
+                fs::write(&blob, b"x").unwrap();
+            }
+            (checked(&Arc::new(Mount { dev: dev.into(), dir: top, ours: false }), dir, digest), blob)
+        };
+        let ((bad, blob), (good, _)) = (copy("sda1", true), copy("sdb1", false));
+        let why = bad.as_ref().err().cloned().unwrap();
+        assert!(why.starts_with(&blob.display().to_string()), "{why}");
+        assert!(why.ends_with("the copy in the image store on sda1 is bad; store it again"), "{why}");
+        let (kernel, bad_kernel) = first_good([bad.clone(), good].into_iter()).unwrap();
+        assert_eq!((kernel.unwrap().dev(), bad_kernel), ("sdb1", None));
+        let (kernel, bad_kernel) = first_good([bad].into_iter()).unwrap();
+        assert!(kernel.is_none());
+        assert_eq!(bad_kernel, Some(why));
+        assert!(matches!(first_good([].into_iter()), Ok((None, None))));
         fs::remove_dir_all(&t).unwrap();
     }
 

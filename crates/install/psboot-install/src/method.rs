@@ -34,6 +34,12 @@ pub fn run(args: &[&str]) -> Res {
     if let Some(image) = convert_image(&args) {
         found = store::find(&image, runtime.as_deref(), d.as_ref().map_or(&[][..], |d| &d.parts))?;
         runtime = found.runtime.clone();
+        // Before the method writes: whether the bundle can still be had.
+        if found.bad_kernel.is_some()
+            && let Some((what, e)) = found.look_up_the_bundle()
+        {
+            return Err(format!("{what}: {e}"));
+        }
     }
     let mut code = 0;
     with_runtime(runtime.as_deref(), found.runtime_layout.as_ref(), |root| {
