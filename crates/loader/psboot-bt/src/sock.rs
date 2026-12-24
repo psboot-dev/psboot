@@ -2,6 +2,8 @@
 use std::io;
 use std::mem::size_of;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::thread::sleep;
+use std::time::Duration;
 
 pub const BTPROTO_L2CAP: libc::c_int = 0;
 const BTPROTO_HCI: libc::c_int = 1;
@@ -146,10 +148,42 @@ pub fn connect(psm: u16, peer: [u8; 6]) -> io::Result<OwnedFd> {
     Ok(fd)
 }
 
+/// The pause after a call that failed, so that an error that stays does not spin.
+pub const PAUSE: Duration = Duration::from_millis(100);
+/// How many times in a row [`again`] lets a call fail.
+const TRIES: usize = 10;
+
+/// `f`, again after a [`PAUSE`] when it fails (too little memory, a peer already gone), [`TRIES`] times at most.
+pub fn again<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 1..TRIES {
+        if let Ok(t) = f() {
+            return Ok(t);
+        }
+        sleep(PAUSE);
+    }
+    f()
+}
+
 pub fn accept(fd: &OwnedFd) -> io::Result<(OwnedFd, [u8; 6])> {
     let mut a = [0u8; 14];
     let mut len = a.len() as libc::socklen_t;
     let c = unsafe { libc::accept4(fd.as_raw_fd(), a.as_mut_ptr().cast(), &mut len, libc::SOCK_CLOEXEC) };
     check(c)?;
     Ok((unsafe { OwnedFd::from_raw_fd(c) }, a[4..10].try_into().unwrap()))
+}
+
+#[cfg(test)]
+#[test]
+fn a_call_that_fails() {
+    let mut n = 0;
+    let mut until = |good: usize| {
+        n = 0;
+        let r = again(|| {
+            n += 1;
+            if n == good { Ok(n) } else { Err(io::Error::other("no")) }
+        });
+        (r.ok(), n)
+    };
+    assert_eq!(until(3), (Some(3), 3));
+    assert_eq!(until(TRIES + 1), (None, TRIES));
 }

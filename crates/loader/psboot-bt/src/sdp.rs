@@ -1,5 +1,5 @@
 //! SDP: the pad's records (client) and the host's (server).
-use super::sock::{accept, connect, listen, recv, send, timeout};
+use super::sock::{accept, again, connect, listen, recv, send, timeout};
 use super::trace::note;
 use std::io;
 use std::sync::Arc;
@@ -299,7 +299,7 @@ pub fn sdp_server() -> io::Result<()> {
     // Each connection's thread holds a clone: the count is the connections open.
     let open = Arc::new(());
     loop {
-        let (c, peer) = accept(&l)?;
+        let (c, peer) = again(|| accept(&l))?;
         // Anyone in range gets here, with no pairing: a few at a time, each for half a minute.
         if Arc::strong_count(&open) > CLIENTS {
             continue;

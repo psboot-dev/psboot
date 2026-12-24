@@ -14,7 +14,7 @@ pub use trace::trace;
 
 use hid::add;
 use sdp::sdp_server;
-use sock::{BT_SECURITY_MEDIUM, Mgmt, accept, listen, mgmt, recv};
+use sock::{BT_SECURITY_MEDIUM, Mgmt, PAUSE, accept, listen, mgmt, recv};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
@@ -252,13 +252,22 @@ fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
     loop {
         let mut fds =
             [&ctrl, &intr, &m.fd].map(|f| libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLIN, revents: 0 });
-        unsafe { libc::poll(fds.as_mut_ptr(), 3, -1) };
+        if unsafe { libc::poll(fds.as_mut_ptr(), 3, -1) } < 0 {
+            sleep(PAUSE);
+            continue;
+        }
+        if fds[..2].iter().any(|f| f.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0) {
+            return Err(io::Error::other("the sockets pads connect to failed"));
+        }
         if fds[2].revents != 0 {
             event(&m, &up);
         }
         if fds[0].revents != 0 {
             match accept(&ctrl) {
-                Err(e) => fail(format!("accepting a pad: {e}")),
+                Err(e) => {
+                    fail(format!("accepting a pad: {e}"));
+                    sleep(PAUSE);
+                }
                 // Anyone may connect this far: the trace says so, the status is the paired pads'.
                 Ok((_, peer)) if name(peer).is_none() => note(format!("not paired: {}", show(peer))),
                 Ok((c, peer)) => {
@@ -270,7 +279,10 @@ fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
         }
         if fds[1].revents != 0 {
             match accept(&intr) {
-                Err(e) => fail(format!("accepting a pad: {e}")),
+                Err(e) => {
+                    fail(format!("accepting a pad: {e}"));
+                    sleep(PAUSE);
+                }
                 Ok((i, peer)) => {
                     let Some(at) = waiting.iter().position(|(_, p)| *p == peer) else {
                         continue;
