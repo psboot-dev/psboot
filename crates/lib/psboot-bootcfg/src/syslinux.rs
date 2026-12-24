@@ -7,7 +7,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// The ends of the file names SYSLINUX boots as something other than a Linux kernel.
-const NOT_LINUX: [&str; 7] = [".c32", ".cbt", ".com", ".bin", ".bs", ".bss", ".0"];
+const NOT_LINUX: [&str; 6] = [".c32", ".cbt", ".com", ".bin", ".bs", ".bss"];
+/// The end PXELINUX alone reads as a network boot program: elsewhere `vmlinuz-6.8.0` is a kernel.
+const PXE: &str = ".0";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Entry {
@@ -32,8 +34,17 @@ fn appended(v: &str) -> (String, Option<Vec<String>>) {
     (words.join(" "), initrd)
 }
 
-/// The entries in order, the default one first; `include` reads a file INCLUDE names.
+/// PXELINUX's entries in order, the default one first; `include` reads a file INCLUDE names.
 pub fn entries(cfg: &str, include: &mut dyn FnMut(&str) -> Option<String>) -> Vec<Entry> {
+    read(cfg, true, include)
+}
+
+/// [`entries`] of a configuration on a disk or an image, ISOLINUX's or SYSLINUX's.
+pub fn disk_entries(cfg: &str, include: &mut dyn FnMut(&str) -> Option<String>) -> Vec<Entry> {
+    read(cfg, false, include)
+}
+
+fn read(cfg: &str, pxe: bool, include: &mut dyn FnMut(&str) -> Option<String>) -> Vec<Entry> {
     let mut list: Vec<Entry> = vec![];
     let mut default = String::new();
     let mut lines: Vec<String> = cfg.lines().rev().map(String::from).collect();
@@ -116,7 +127,8 @@ pub fn entries(cfg: &str, include: &mut dyn FnMut(&str) -> Option<String>) -> Ve
     }
     let linux = |(e, forced): &(Entry, bool)| {
         let file = e.kernel.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
-        !file.is_empty() && file != "memdisk" && (*forced || !NOT_LINUX.iter().any(|x| file.ends_with(x)))
+        let other = NOT_LINUX.iter().any(|x| file.ends_with(x)) || pxe && file.ends_with(PXE);
+        !file.is_empty() && file != "memdisk" && (*forced || !other)
     };
     let mut list: Vec<Entry> = list.into_iter().zip(forced).filter(linux).map(|(e, _)| e).collect();
     for e in &mut list {
@@ -190,6 +202,10 @@ mod tests {
             label dos\n kernel /tools/memtest.com\nlabel bs\n kernel boot.bss\nlabel l\n linux /boot/vmlinuz-6.8.0\n";
         let e = entries(cfg, &mut |_| None);
         assert_eq!(e.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["l"]);
+        let cfg = "label k\n kernel /boot/vmlinuz-6.8.0\nlabel m\n kernel menu.c32\n";
+        assert_eq!(entries(cfg, &mut |_| None), []);
+        let e = disk_entries(cfg, &mut |_| None);
+        assert_eq!(e.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["k"]);
     }
 
     #[test]
