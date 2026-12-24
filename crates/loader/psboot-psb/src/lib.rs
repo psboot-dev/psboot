@@ -199,11 +199,12 @@ fn measure(file: &[u8]) -> io::Result<()> {
 }
 
 /// The kernel that the first of `entries` with modules for another kernel than `kver` has them for.
-fn other_kernel<'a>(entries: &[cpio::Entry<'a>], kver: &str) -> Option<&'a str> {
+fn other_kernel(entries: &[cpio::Entry], kver: &str) -> Option<String> {
+    let root = Path::new("/");
     entries.iter().find_map(|e| {
-        let p = Path::new(e.name.trim_start_matches('/'));
-        let k = MODULES.iter().find_map(|d| p.strip_prefix(d).ok())?.components().next()?;
-        k.as_os_str().to_str().filter(|&k| k != kver)
+        let p = under(root, e.name)?;
+        let k = MODULES.iter().find_map(|d| p.strip_prefix(root.join(d)).ok())?.components().next()?;
+        k.as_os_str().to_str().filter(|&k| k != kver).map(String::from)
     })
 }
 
@@ -414,7 +415,9 @@ mod tests {
         let other = |names: &[&'static str]| other_kernel(&names.iter().map(|&n| f(n)).collect::<Vec<_>>(), "6.1.0");
         assert_eq!(other(&["lib/modules/6.1.0/x.ko", "usr/lib/modules/6.1.0/y.ko"]), None);
         assert_eq!(other(&["lib/modules", "usr/lib/modules/", "lib/modules-x/5.0/x.ko"]), None);
-        assert_eq!(other(&["usr/lib/modules/5.0.0/x.ko"]), Some("5.0.0"));
-        assert_eq!(other(&["/lib/modules//./5.0.0/x.ko"]), Some("5.0.0"));
+        assert_eq!(other(&["usr/lib/modules/5.0.0/x.ko"]), Some("5.0.0".into()));
+        for name in ["/lib/modules//./5.0.0/x.ko", "./lib/modules/5.0.0/x.ko", "./usr/./lib/modules/5.0.0/x.ko"] {
+            assert_eq!(other(&[name]).as_deref(), Some("5.0.0"), "{name}");
+        }
     }
 }

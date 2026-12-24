@@ -77,8 +77,6 @@ use std::sync::atomic::Ordering;
 
 /// A root's entries ([`psboot_core::bls`]) and what their files say ([`psboot_formats::bls`]).
 pub mod bls {
-    /// psboot-ps5's name for it.
-    pub use psboot_core::bls::Mounted as Root;
     pub use psboot_core::bls::*;
     pub use psboot_formats::bls::{Entry, counter, entry_files, loader_id, named, options};
 }

@@ -261,7 +261,7 @@ Bluetooth pairings and Wi-Fi networks handed to psboot (`crates/loader/psboot/sr
 
 | Key | Type | Meaning |
 |---|---|---|
-| `version` | number | `2`. psboot does not read it. |
+| `version` | number | `2`, the file's own number, which psboot does not read; this contract's is 1. |
 | `devices` | list | Pairings: `peer` (`AA:BB:CC:DD:EE:FF`), `key` (the link key, 32 hex digits), `type` (link key type, 0 to 8, default 4), `name` (optional). |
 | `networks` | list | `ssid`, and `psk` (the passphrase; absent: an open network). |
 
@@ -280,10 +280,10 @@ What psboot's initramfs and each plugin hold: `crates/tools/psboot-build/sets/<n
   0755) and `conf <VARIABLE> <path>` (a file, 0644). `#` starts a comment.
 - `<name>/files/`: copied as they are, with their modes. `files/init` in the initramfs replaces psboot's `/init`.
 - `base` and `base-<arch>` are always in the initramfs; `PSBOOT_WITH=` names the other sets in it. Each other set is a
-  plugin, `psboot-<arch>-<set>.psb` (`PSBOOT_PLUGINS=` names the only ones to make). A set whose programs are not all given
-  makes no plugin.
-- `PSBOOT_SETS_DIR=<dir>`: each set there replaces the built-in one of its name, or is added (psboot-ps5's stage-1 replaces
-  `base`).
+  plugin, `psboot-<arch>-<set>.psb` (`PSBOOT_PLUGINS=` names the only ones to make). A set whose programs are not all
+  given makes no plugin.
+- `PSBOOT_SETS_DIR=<dir>`: each set there replaces the built-in one of its name, or is added (psboot-ps5's stage-1
+  replaces `base`).
 
 | Set | Programs and files it takes (`VARIABLE`: path) |
 |---|---|
@@ -328,8 +328,8 @@ Until 0.3 the scripts and psboot-build take 0.1's names too, those without `PSBO
 the others with one name keep it.
 
 `PSBOOT_MACHINE=<word>` (for psboot-build and what runs it; `.psbmach:<word>` for `psboot-build uki`) names the machine
-a platform's psboot.efi is for, such as `ps5`: `psbootctl update` replaces it only with one of the same word. One without
-a word takes any newer one.
+a platform's psboot.efi is for, such as `ps5`: `psbootctl update` replaces it only with one of the same word. One
+without a word takes any newer one.
 
 psboot-asahi's build.sh reads the line `const CMDLINE: &str = "...";` of `crates/tools/psboot-build/src/main.rs` for
 what `psboot-build cmdline` writes, and keys its kernel cache on `kernel/aarch64.config` and `build/kernel.sh`.
@@ -340,7 +340,7 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
 
 | Repository | Manifest | psboot's crates it uses |
 |---|---|---|
-| psboot-ps5 | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-images`, `psboot-install`, `psboot-registry`; for its tests `psboot-test` |
+| psboot-ps5 | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-install`, `psboot-registry`; for its tests `psboot-test` |
 | psboot-ps5 | `payload/Cargo.toml` | `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-logo`, `psboot-registry`; for its tests `psboot-test` |
 | psboot-ps5 | `shim/Cargo.toml` | `uboot-shim` (`uefi/`) |
 
