@@ -58,7 +58,7 @@ pub(crate) fn ready() {
 /// Whether the network is asked for: psboot.url= (`url`), psboot.root=net, psboot itself started from the network
 /// (`fetched`), or an entry to boot (`wanted`) that is one psboot names from PXELINUX's configuration.
 pub(super) fn asked_for(url: bool, root: Option<&str>, fetched: bool, wanted: &[String]) -> bool {
-    url || root == Some("net") || fetched || wanted.iter().any(|w| w.starts_with(PXE))
+    url || root == Some(super::SPEC) || fetched || wanted.iter().any(|w| w.starts_with(PXE))
 }
 
 /// psboot was started from the network, as its stub says.

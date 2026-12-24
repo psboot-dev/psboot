@@ -198,9 +198,12 @@ fn pick_home(
     let lines: Vec<Line> =
         [line("In the system's partition", "", "disk").value("Default")].into_iter().chain(rows).collect();
     loop {
-        let Some(p) = others.get(s.choose("/home", &lines, 0)?.wrapping_sub(1)) else { return Some(None) };
+        let p = match s.choose("/home", &lines, 0)? {
+            0 => return Some(None),
+            n => others[n - 1],
+        };
         match out(p) {
-            None => return Some(Some((*p).clone())),
+            None => return Some(Some(p.clone())),
             Some(why) => s.tell(&format!("No /home on {}", title(p)), why),
         }
     }
