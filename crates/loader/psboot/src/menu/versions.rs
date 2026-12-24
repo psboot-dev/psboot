@@ -44,7 +44,15 @@ impl Group {
         let titles: Vec<&str> = self.all.iter().map(|&i| at[i].title.as_str()).collect();
         let more = titles.len() > 1 || !variants(&at[self.head]).is_empty();
         let title = if titles.len() > 1 { common(&titles, &head.title) } else { head.title.clone() };
-        ui::Item { title, more, ..head }
+        // Another than the newest is what it says it boots.
+        let root = match &at[self.head] {
+            a if self.all[0] == self.head || a.off.is_some() => head.root.clone(),
+            a => {
+                let version = if a.version.is_empty() { &a.name } else { &a.version };
+                [version, &head.root].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ")
+            }
+        };
+        ui::Item { title, root, more, ..head }
     }
 
     /// What to boot of it: its versions, then the plugins' [`variants`] of the one its item boots. `n` is its place in
@@ -119,6 +127,16 @@ mod tests {
         assert_eq!(of(0), [(0, vec![0, 3]), (1, vec![1]), (2, vec![2]), (4, vec![4])]);
         assert_eq!(of(3)[0], (3, vec![0, 3]), "the default one is what it boots");
         assert_eq!(of(9)[0].0, 0);
+    }
+
+    #[test]
+    fn the_tile_says_an_older_version() {
+        let list: Vec<At> = ["6.17.8", "6.17.7", ""]
+            .map(|v| At { version: v.into(), name: format!("fedora-{v}.conf"), ..at("Fedora", Some("/dev/a")) })
+            .into();
+        let shown = vec![ui::Item { title: "Fedora".into(), root: "SSD".into(), ..Default::default() }; 3];
+        let root = |default| grouped(&list, default)[0].item(&shown, &list).root;
+        assert_eq!([root(0), root(1), root(2)], ["SSD", "6.17.7 · SSD", "fedora-.conf · SSD"]);
     }
 
     #[test]

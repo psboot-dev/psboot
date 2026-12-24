@@ -27,6 +27,8 @@ const SCAN_WAIT: Duration = Duration::from_secs(10);
 /// How often the menu of networks looks again, and the most it shows.
 const SCAN_EACH: Duration = Duration::from_secs(10);
 const SHOWN: usize = 30;
+/// The bytes of a network's name.
+const SSID_MAX: usize = 32;
 /// Its title, and that of the screens it asks on.
 const TITLE: &str = "Wi-Fi";
 /// For a wireless interface, after the disks are scanned: its driver may be in a plugin.
@@ -353,7 +355,16 @@ impl Wifi {
     /// Connects to `s`, asking its passphrase when it has none or the one it has is wrong.
     fn join(&self, c: &Ctrl, ev: &Ctrl, s: &Seen) -> bool {
         let n = name(&s.ssid);
-        if connected(&c.ask("STATUS")).as_deref() == Some(&s.ssid[..]) {
+        let status = c.ask("STATUS");
+        if status.is_empty() {
+            ui::tell(
+                TITLE,
+                "Wi-Fi is not answering",
+                "Its driver or its firmware may have stopped: restart the machine",
+            );
+            return false;
+        }
+        if connected(&status).as_deref() == Some(&s.ssid[..]) {
             return true;
         }
         let (mut id, mut added, mut note) = (c.listed(&s.ssid), false, String::new());
@@ -390,7 +401,7 @@ impl Wifi {
                 key.into_iter().for_each(|(_, v)| psboot_core::wipe_text(v));
                 id = Some(i);
                 if !ok {
-                    log!("Wi-Fi: wpa_supplicant did not take {n}");
+                    ui::tell(TITLE, &format!("Cannot connect to {n}"), "wpa_supplicant did not take the network");
                     break;
                 }
             }
@@ -467,12 +478,11 @@ fn rows(found: &[Seen], on: Option<&[u8]>) -> Vec<ui::Item> {
 fn hidden() -> Option<Seen> {
     log!("Network name?");
     let ssid = ui::ask(TITLE, "Network name", "Of a network that does not show it")?;
-    (!ssid.is_empty() && ssid.len() <= 32).then(|| Seen {
-        ssid: ssid.into_bytes(),
-        signal: 0,
-        kind: Kind::Wpa,
-        hidden: true,
-    })
+    if ssid.len() > SSID_MAX {
+        ui::tell(TITLE, "This name is too long", "A network's name is at most 32 bytes");
+        return None;
+    }
+    (!ssid.is_empty()).then(|| Seen { ssid: ssid.into_bytes(), signal: 0, kind: Kind::Wpa, hidden: true })
 }
 
 impl Plugin for Wifi {

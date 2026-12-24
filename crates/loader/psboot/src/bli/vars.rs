@@ -95,7 +95,10 @@ pub(crate) fn prefer(id: &str, preferred: bool) -> String {
     let set = VARS.iter().find_map(|v| efivar::text(v)).as_deref() != Some(id);
     VARS.iter().for_each(|v| keep(v));
     let kept = if set { efivar::set_loader(var, &efivar::utf16([id])) } else { forget(var) };
-    match kept.and_then(|()| forget(other)) {
+    let done = kept.and_then(|()| forget(other));
+    // For the menu when it shows again: a system's item boots its default version.
+    *super::PREFERRED.lock().unwrap() = Some(VARS.map(efivar::text));
+    match done {
         Ok(()) if set => format!("{} boot entry selected: {id}", if preferred { "Preferred" } else { "Default" }),
         Ok(()) => format!("{} boot entry cleared.", if preferred { "Preferred" } else { "Default" }),
         Err(e) => format!("Cannot keep it in {var}: {e}"),

@@ -4,7 +4,7 @@
 use crate::{Opts, Want, log};
 use psboot_core::efivar;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// A timeout of menu-force: the menu waits.
 pub const FOREVER: u64 = u64::MAX;
@@ -15,7 +15,7 @@ const DISABLED: u64 = u64::MAX - 1;
 /// The pseudo-entry for the one booted last.
 const SAVED: &str = "@saved";
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Asked {
     entry: Option<String>,
     menu_once: Option<u64>,
@@ -71,6 +71,18 @@ fn asked() -> &'static Asked {
     })
 }
 
+/// LoaderEntryPreferred and LoaderEntryDefault, once the menu has set them ([`vars::prefer`]).
+static PREFERRED: Mutex<Option<[Option<String>; 2]>> = Mutex::new(None);
+
+/// [`asked`] with what the menu has set since.
+fn now() -> Asked {
+    let mut a = asked().clone();
+    if let Some([preferred, default]) = PREFERRED.lock().unwrap().clone() {
+        (a.preferred, a.default) = (preferred, default);
+    }
+    a
+}
+
 /// What was asked of this boot, before the options are read again: loader.conf ([`read_conf`]), and the
 /// variables. `dev` is the root the menu starts on.
 pub fn read(dev: Option<&Path>) {
@@ -93,7 +105,7 @@ pub fn one_shot_args() -> &'static [String] {
 /// where the menu starts when no entry is named, in systemd-boot's order: the preferred entry that has tries
 /// left, the variable's before loader.conf's, then the default one.
 pub fn apply(o: &mut Opts) {
-    with(o, asked(), conf_read());
+    with(o, &now(), conf_read());
 }
 
 fn with(o: &mut Opts, a: &Asked, c: &Conf) {
@@ -114,7 +126,7 @@ fn with(o: &mut Opts, a: &Asked, c: &Conf) {
 /// The entries asked for by name, as [`apply`] takes them, and LoaderEntrySysFail.
 #[cfg(feature = "net")]
 pub(crate) fn names() -> Vec<String> {
-    let (a, c) = (asked(), conf_read());
+    let (a, c) = (now(), conf_read());
     let saved = |n: &Option<String>| if n.as_deref() == Some(SAVED) { a.last.clone() } else { n.clone() };
     let named = [a.entry.clone(), a.preferred.clone(), c.preferred.clone(), saved(&a.default), saved(&c.default)];
     named.into_iter().chain([a.sysfail.clone()]).flatten().collect()
@@ -129,7 +141,7 @@ pub fn sysfail() -> Option<Want> {
 /// it then only.
 fn saving() -> bool {
     let c = conf_read();
-    asked().default.as_deref().or(c.default.as_deref()) == Some(SAVED)
+    now().default.as_deref().or(c.default.as_deref()) == Some(SAVED)
 }
 
 mod conf;
