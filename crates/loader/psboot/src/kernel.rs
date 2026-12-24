@@ -2,7 +2,7 @@
 //! its root's /var ([`psboot_core::kernel_bundle`]) instead, with the entry's own initramfs and the bundle's
 //! archive after it. An update keeps the bundle before it that started: "Previous kernel" beside an entry's versions
 //! boots it on that one, and so does psboot itself once the new one failed to start [`TRIES`] times.
-use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, log, policy, ui};
+use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, failed_boot, log, policy, ui};
 use psboot_core::kernel_bundle::{self as bundle, configs, kernel_configs, native, words};
 use psboot_core::rooted;
 use std::ffi::CStr;
@@ -50,6 +50,10 @@ impl Mode {
 const TRIES: u32 = 2;
 /// The arguments of a boot that counts: a kernel that panics, or finds no root in dracut's initramfs, restarts.
 const TRIED: [&str; 3] = ["panic=30", "rd.shell=0", "rd.emergency=reboot"];
+
+/// Why an entry boots no bundle.
+const OWN: &str = "It boots its own kernel, not a kernel bundle.";
+const SEALED: &str = "Under Secure Boot it boots its own kernel only.";
 
 /// Which of a /var's bundles.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -286,7 +290,7 @@ impl Plugin for Kernel {
         let (title, options) = (bls::title(conf, e), crate::arguments(&crate::opts(), &[], dev, bls::options(e)).0);
         let mode = Mode::of(&options);
         if policy().locked && bls::mounted().uki_file(e).is_some() {
-            return Err("Under Secure Boot it boots its own kernel only.".into());
+            return Err(SEALED.into());
         }
         let kernel = bls::mounted().resolve(&e.linux).unwrap_or_default();
         let found = Found::of(&title, &options, &kernel, Which::Other);
@@ -296,7 +300,7 @@ impl Plugin for Kernel {
                 self.0.lock().unwrap().picked = Some((dev.into(), bls::mounted().entry_id(conf, e)));
                 Ok(())
             }
-            _ => Err("It boots its own kernel, not a kernel bundle.".into()),
+            _ => Err(OWN.into()),
         }
     }
 
@@ -308,33 +312,46 @@ impl Plugin for Kernel {
             Mode::Previous => Which::Previous,
             _ => Which::Auto,
         };
-        swap(b, mode, policy().locked, Path::new(psboot_core::SCRATCH), |b| {
-            Found::of(&b.title, &b.options, &b.kernel, which)
-        });
+        let find = |b: &Boot| Found::of(&b.title, &b.options, &b.kernel, which);
+        let (how, scratch) = (How { mode, picked, locked: policy().locked }, Path::new(psboot_core::SCRATCH));
+        swap(b, how, scratch, find).unwrap_or_else(|e| failed_boot(e));
     }
 }
 
+/// How an entry boots: as psboot.kernel= says, on the bundle `picked` in the menu, or `locked` down.
+struct How {
+    mode: Mode,
+    picked: bool,
+    locked: bool,
+}
+
 /// `b`'s kernel, initrd and arguments as the bundle has them when it is to boot. Locked down, a UKI was checked
-/// whole and its files are not replaced by unsigned ones from /var.
-fn swap(b: &mut Boot, mode: Mode, locked: bool, scratch: &Path, find: impl Fn(&Boot) -> Option<Found>) {
-    if mode == Mode::Entry {
-        return;
+/// whole and its files are not replaced by unsigned ones from /var. An error when the bundle does not boot and the
+/// entry's own kernel is not to: it does not run, or the bundle was picked.
+fn swap(b: &mut Boot, how: How, scratch: &Path, find: impl Fn(&Boot) -> Option<Found>) -> Result<(), String> {
+    let own = |why: &str| if how.picked { Err(why.to_string()) } else { Ok(()) };
+    if how.mode == Mode::Entry {
+        return own(OWN);
     }
-    if locked && b.stub.is_uki() {
+    if how.locked && b.stub.is_uki() {
         log!("{}: a UKI under Secure Boot boots its own kernel, not a kernel bundle", b.title);
-        return;
+        return own(SEALED);
     }
     let found = find(b);
-    let staged = found.as_ref().filter(|f| f.wanted(mode)).map(|f| {
-        (stage(&f.bundle, &b.initrd, scratch).map(|files| (files, count(f))), f.bundle.args.clone(), f.bundle.dir)
+    // One that cannot be staged used a try too: twice, and the one kept boots.
+    let staged = found.as_ref().filter(|f| f.wanted(how.mode)).map(|f| {
+        let (counted, to) = (count(f), scratch.join("bundle"));
+        // The menu's next boot needs the memory.
+        let files = stage(&f.bundle, &b.initrd, &to).inspect_err(|_| drop(fs::remove_dir_all(&to)));
+        (counted, files, f.bundle.args.clone(), f.bundle.dir)
     });
     if found.as_ref().is_none_or(|f| f.root.starts_with(ROOT)) {
         // Mounted there or not: a root without a bundle is not left mounted either.
         disk::umount(ROOT_C);
     }
     match staged {
-        None => {}
-        Some((Ok(((kernel, initrd), counted)), mut args, dir)) => {
+        None => own(OWN),
+        Some((counted, Ok((kernel, initrd)), mut args, dir)) => {
             log!("{}: booting the kernel in its /var/{dir}", b.title);
             (b.kernel, b.initrd) = (kernel, initrd);
             b.stub.other_kernel();
@@ -342,8 +359,15 @@ fn swap(b: &mut Boot, mode: Mode, locked: bool, scratch: &Path, find: impl Fn(&B
             if !b.stub.sealed {
                 add_args(&mut b.options, &mut b.extra, &args);
             }
+            Ok(())
         }
-        Some((Err(e), ..)) => log!("the kernel bundle not staged ({e}): booting the entry's"),
+        Some((_, Err(e), _, dir)) => {
+            if how.picked || found.is_some_and(|f| f.native == Some(false)) {
+                return Err(format!("cannot boot the kernel in its /var/{dir}: {e}"));
+            }
+            log!("the kernel in its /var/{dir} not staged ({e}): booting the entry's");
+            Ok(())
+        }
     }
 }
 
@@ -384,20 +408,21 @@ fn run_files(digests: &str) -> std::io::Result<Vec<u8>> {
 /// after it, in `scratch`, in memory: the root they are on is unmounted before the kexec.
 fn stage(bundle: &Bundle, initrd: &Path, scratch: &Path) -> Result<(PathBuf, PathBuf), String> {
     let size = |p: &Path| fs::metadata(p).map_or(0, |m| m.len());
+    let room = psboot_core::room();
     let total = size(&bundle.kernel) + size(&bundle.archive) + size(initrd);
-    if total > psboot_core::room() {
-        return Err(format!("{} MiB, more than the memory free for it", total >> 20));
+    if total > room {
+        return Err(too_big(total));
     }
-    let (kernel, out) = (scratch.join("bundle-vmlinuz"), scratch.join("bundle-initrd.img"));
+    let (kernel, out) = (scratch.join("vmlinuz"), scratch.join("initrd.img"));
     fs::create_dir_all(scratch).map_err(|e| at(scratch, e))?;
     fs::copy(&bundle.kernel, &kernel).map_err(|e| at(&bundle.kernel, e))?;
     let mut files = vec![initrd.to_path_buf(), bundle.archive.clone()];
     if !bundle.digests.is_empty() {
-        let to = scratch.join("bundle-run.cpio");
+        let to = scratch.join("run.cpio");
         run_files(&bundle.digests).and_then(|a| fs::write(&to, a)).map_err(|e| at(&to, e))?;
         files.push(to);
     }
-    let esp = esp_files(&bundle.esp, scratch);
+    let esp = esp_files(&bundle.esp, scratch, room - total)?;
     files.extend(esp.iter().cloned());
     let joined = bls::joined(&files, &out).map(drop).map_err(|e| at(&out, e));
     esp.iter().for_each(|f| drop(fs::remove_file(f)));
@@ -405,34 +430,49 @@ fn stage(bundle: &Bundle, initrd: &Path, scratch: &Path) -> Result<(PathBuf, Pat
     Ok((kernel, out))
 }
 
-/// `names` from the ESP psboot was started from, copied into `scratch`: those it has.
-fn esp_files(names: &[String], scratch: &Path) -> Vec<PathBuf> {
+fn too_big(bytes: u64) -> String {
+    format!("{} MiB, more than the memory free for it", bytes.div_ceil(1 << 20))
+}
+
+/// `names` from the ESP psboot was started from, copied into `scratch`: those it has, as [`copied`].
+fn esp_files(names: &[String], scratch: &Path, room: u64) -> Result<Vec<PathBuf>, String> {
     if names.is_empty() {
-        return vec![];
+        return Ok(vec![]);
     }
     let Some(dev) = psboot_core::home::started_node() else {
         log!("no ESP psboot was started from: the bundle's {} left out", names.join(", "));
-        return vec![];
+        return Ok(vec![]);
     };
     if let Err(e) = fs::create_dir_all(ESP).and_then(|()| disk::peek_at(&dev, ESP, false)) {
         log!("{}: {e}; the bundle's {} left out", dev.display(), names.join(", "));
-        return vec![];
+        return Ok(vec![]);
     }
-    let mut copied = vec![];
+    let files = copied(Path::new(ESP), names, scratch, room);
+    disk::umount(ESP_C);
+    files
+}
+
+/// `names` on the ESP `esp`, copied into `scratch`: those it has. An error when they need more than `room`, in
+/// memory twice until they are joined to the initrd.
+fn copied(esp: &Path, names: &[String], scratch: &Path, room: u64) -> Result<Vec<PathBuf>, String> {
+    let (mut files, mut total) = (vec![], 0);
     for (i, name) in names.iter().enumerate() {
         let Some(rel) = on_esp(name) else {
             log!("{name}: not a file on the ESP; left out");
             continue;
         };
-        let from = Path::new(ESP).join(rel);
-        let to = scratch.join(format!("bundle-esp-{i}"));
+        let from = esp.join(rel);
+        total += 2 * fs::metadata(&from).map_or(0, |m| m.len());
+        if total > room {
+            return Err(format!("with {name} {}", too_big(total)));
+        }
+        let to = scratch.join(format!("esp-{i}"));
         match fs::copy(&from, &to) {
-            Ok(_) => copied.push(to),
-            Err(e) => log!("{name} on {}: {e}; left out", dev.display()),
+            Ok(_) => files.push(to),
+            Err(e) => log!("{name} on the ESP: {e}; left out"),
         }
     }
-    disk::umount(ESP_C);
-    copied
+    Ok(files)
 }
 
 /// `name` as a path under the ESP: one of normal components only, so that it cannot leave the ESP.
@@ -625,7 +665,10 @@ mod tests {
     #[test]
     fn a_uki_under_secure_boot_keeps_its_kernel() {
         let mut b = uki_boot();
-        swap(&mut b, Mode::Bundle, true, Path::new("/dev/null"), |_| panic!("a bundle looked for"));
+        let how = |picked| How { mode: Mode::Bundle, picked, locked: true };
+        let none = |_: &Boot| panic!("a bundle looked for");
+        swap(&mut b, how(false), Path::new("/dev/null"), none).unwrap();
+        assert_eq!(swap(&mut b, how(true), Path::new("/dev/null"), none).unwrap_err(), SEALED);
         assert_eq!((b.kernel, b.initrd), ("/run/psboot/vmlinuz-6.1".into(), "/run/psboot/initrd".into()));
         assert_eq!(b.options, o("root=/dev/psboot-test-none psboot.kernel=bundle"));
         assert!(b.stub.is_uki());
@@ -652,11 +695,61 @@ mod tests {
     fn a_uki_on_a_bundle_is_no_uki() {
         let d = std::env::temp_dir().join(format!("psboot-kernel-swap-{}", std::process::id()));
         let (mut b, find) = with_bundle(&d, Some(false));
-        swap(&mut b, Mode::Auto, false, &d.join("scratch"), find);
+        swap(&mut b, How { mode: Mode::Auto, picked: false, locked: false }, &d.join("scratch"), find).unwrap();
         assert_eq!(fs::read_to_string(&b.kernel).unwrap(), "KERNEL");
         assert_eq!(fs::read_to_string(&b.initrd).unwrap(), "INITARCHIVE_");
         assert_eq!(b.extra, o("idle=halt"));
         assert!(!b.stub.is_uki());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A bundle that cannot be staged is an error where the entry's own kernel does not run or another was picked.
+    #[test]
+    fn a_bundle_not_staged() {
+        let d = std::env::temp_dir().join(format!("psboot-kernel-unstaged-{}", std::process::id()));
+        let scratch = d.join("scratch");
+        let boots = |native, mode, picked| {
+            let (b, find) = with_bundle(&d, native);
+            let mut b = Boot { initrd: d.join("none"), ..b };
+            let booted = swap(&mut b, How { mode, picked, locked: false }, &scratch, find);
+            assert!(!scratch.join("bundle").exists());
+            assert!(b.stub.is_uki() && b.extra.is_empty());
+            booted
+        };
+        assert_eq!(boots(None, Mode::Bundle, false), Ok(()));
+        assert_eq!(boots(Some(true), Mode::Bundle, false), Ok(()));
+        let why = format!("cannot boot the kernel in its /var/{}: ", bundle::DIR);
+        for (native, mode, picked) in [
+            (Some(false), Mode::Auto, false),
+            (Some(false), Mode::Previous, false),
+            (Some(false), Mode::Bundle, false),
+            (None, Mode::Bundle, true),
+        ] {
+            assert!(boots(native, mode, picked).unwrap_err().starts_with(&why), "{native:?} {mode:?} {picked}");
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn picked_boots_no_other_kernel() {
+        let mut b = uki_boot();
+        let how = |mode, picked| How { mode, picked, locked: false };
+        for mode in [Mode::Auto, Mode::Entry] {
+            assert_eq!(swap(&mut b, how(mode, false), Path::new("/dev/null"), |_| None), Ok(()));
+            assert_eq!(swap(&mut b, how(mode, true), Path::new("/dev/null"), |_| None).unwrap_err(), OWN);
+        }
+    }
+
+    #[test]
+    fn the_esps_files_have_room() {
+        let d = std::env::temp_dir().join(format!("psboot-kernel-esp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("scratch")).unwrap();
+        fs::write(d.join("a"), [0; 100]).unwrap();
+        fs::write(d.join("b"), [0; 20]).unwrap();
+        let of = |room| copied(&d, &o("/a none ../x b"), &d.join("scratch"), room);
+        assert_eq!(of(240).unwrap(), [d.join("scratch/esp-0"), d.join("scratch/esp-3")]);
+        assert!(of(239).unwrap_err().starts_with("with b "));
         fs::remove_dir_all(&d).unwrap();
     }
 }
