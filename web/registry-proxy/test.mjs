@@ -53,12 +53,27 @@ counted = [];
 await ask("/docker.io/v2/library/alpine/manifests/latest", { headers: { "cf-connecting-ip": "192.0.2.1" } });
 await ask("/docker.io/v2/library/alpine/blobs/sha256:1", { headers: { "cf-connecting-ip": "192.0.2.1" } });
 check(counted.join() === "REQUESTS 192.0.2.1,DOCKER_MANIFESTS 192.0.2.1,REQUESTS 192.0.2.1", "requests are counted by client address");
+counted = [];
+for (const ip of ["2001:db8:0:1::5", "2001:db8:0:1:a:b:c:d", "2001:0db8::1:0:0:0:9", "2001:db8:0:2::5", "2001:db8::1"])
+  await ask("/ghcr.io/v2/a/manifests/1", { headers: { "cf-connecting-ip": ip } });
+check(counted.join() === "1,1,1,2,0".split(",").map((n) => `REQUESTS 2001:db8:0:${n}::/64`).join(), "an IPv6 client is counted by its /64");
+counted = [];
+await ask("/ghcr.io/v2/a/manifests/1", { origin: "" });
+await ask("/ghcr.io/v2/a/manifests/1", { method: "POST" });
+await ask("/");
+check(counted.length === 3, "refused requests are counted too");
 limited = ["DOCKER_MANIFESTS"];
 const over = await ask("/docker.io/v2/library/alpine/manifests/latest");
 check(over.status === 429 && over.headers.get("access-control-allow-origin") === ORIGIN && sent.length === 0 &&
   (await ask("/ghcr.io/v2/a/manifests/1")).status === 200, "over DOCKER_MANIFESTS, only docker.io manifests get 429");
 limited = ["REQUESTS"];
-check((await ask("/ghcr.io/v2/a/blobs/sha256:1")).status === 429 && sent.length === 0, "over REQUESTS, everything gets 429");
+const statusesOver = [];
+for (const [path, o] of [["/ghcr.io/v2/a/blobs/sha256:1"], ["/"], ["/", { method: "POST" }], ["/", { origin: "" }], ["/", { origin: "", method: "OPTIONS" }]])
+  statusesOver.push((await ask(path, o)).status);
+check(statusesOver.every((s) => s === 429) && sent.length === 0, "over REQUESTS, everything gets 429");
+const last = await ask("/ghcr.io/v2/a/blobs/sha256:1");
+check(last.headers.get("retry-after") === "60" && /\bretry-after\b/.test(last.headers.get("access-control-expose-headers")), "with how long to wait, which the page may read");
+check((await ask("/ghcr.io/v2/a/manifests/1", { method: "OPTIONS" })).status === 204, "but a page's preflight");
 limited = [];
 
 // Tokens: a 401 with a Bearer challenge is answered with an anonymous token, which is kept for the repository.
