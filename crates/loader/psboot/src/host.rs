@@ -4,6 +4,7 @@ use crate::install;
 use crate::{Boot, Opts, Power, PowerMenu, Root, bls, disk, ui};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Where in the menu a plugin's items go.
 #[derive(Clone, Copy, PartialEq)]
@@ -267,10 +268,20 @@ pub(crate) fn load_modules(group: &str) -> Vec<String> {
     plugins().iter().flat_map(|p| p.load_modules(group)).collect()
 }
 
-/// Stops every plugin ([`Plugin::stop`]), and has the log over a boot logo drawn to its end.
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// Stops every plugin ([`Plugin::stop`]), before a kexec, and has the log over a boot logo drawn to its end.
 pub fn stop() {
+    STOPPED.store(true, Ordering::Relaxed);
     each(|p| p.stop());
     ui::logo_log_now();
+}
+
+/// [`stop`], unless it ran or runs: a plugin may fail as it stops.
+pub(crate) fn stop_once() {
+    if !STOPPED.load(Ordering::Relaxed) {
+        stop();
+    }
 }
 
 /// The plugins built in, by their cargo features. A feature's drivers are in the initramfs or come in a `.psb`.

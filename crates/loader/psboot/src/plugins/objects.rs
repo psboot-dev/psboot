@@ -167,6 +167,16 @@ pub(super) fn name_of(k: usize) -> String {
     loaded.or_else(|| FILES.starting.lock().unwrap().clone()).unwrap_or_else(|| "unknown".into())
 }
 
+/// Plugin `k` panicked: its hook is called no more, as a lock it held then stays held.
+pub(super) fn silence(k: usize) {
+    unsafe extern "C" fn none(_: *const u8, _: usize, _: *mut usize) -> *mut u8 {
+        std::ptr::null_mut()
+    }
+    if let Some(p) = FILES.objects.lock().unwrap().get_mut(k) {
+        p.hook = none;
+    }
+}
+
 /// Calls the hook of plugin `k`; `picked`: it may show things.
 pub(super) fn call(k: usize, picked: bool, h: Hook) -> Answer {
     let Some(f) = FILES.objects.lock().unwrap().get(k).map(|p| p.hook) else { return Answer::None };

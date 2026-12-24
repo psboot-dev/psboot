@@ -312,8 +312,13 @@ fn every_hook() {
         // Locked down there is none, the plugin's either.
         assert!(console().is_none() && crate::plugins().iter().any(|p| p.console().is_some()));
     }
-    crate::stop();
+    // psboot ends by `fail`, whether what it was about to do had stopped them or not.
+    crate::host::stop_once();
+    crate::host::stop_once();
     assert_eq!(times("stop"), 1);
+    crate::stop();
+    crate::host::stop_once();
+    assert_eq!(times("stop"), 2);
     // Taken by the plugin, which returned: psboot does not restart the machine itself.
     assert_eq!(crate::power(Power::Off), "the hooks plugin did not shut down");
 

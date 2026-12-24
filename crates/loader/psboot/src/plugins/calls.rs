@@ -1,7 +1,7 @@
 //! What a plugin asks of psboot: screens, disks and mounts, downloads, and an entry to boot.
 use super::FILES;
 use super::files::ui_item;
-use super::objects::{IN, call, name_of};
+use super::objects::{IN, call, name_of, silence};
 use crate::boot::launch;
 use crate::{Boot, log, scratch, title, ui};
 use psboot_blk::probe::probe;
@@ -32,7 +32,11 @@ pub(super) fn answer(m: FromPlugin) -> ToPlugin {
             ToPlugin::Ok
         }
         // On the console, as psboot's own panic is.
-        FromPlugin::Panic(t) => crate::fail(format!("the {} plugin panicked: {t}", name_of(k))),
+        FromPlugin::Panic(t) => {
+            let name = name_of(k);
+            silence(k);
+            crate::fail(format!("the {name} plugin panicked: {t}"))
+        }
         FromPlugin::Choose { head, items, default } => choose(&head, &items, default),
         FromPlugin::Ask { label, note, text, secret } => ask(&label, &note, &text, secret),
         FromPlugin::Busy { text, note } => busy(&text, &note),

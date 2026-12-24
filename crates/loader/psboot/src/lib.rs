@@ -81,9 +81,11 @@ pub mod bls {
     pub use psboot_formats::bls::{Entry, counter, entry_files, loader_id, named, options};
 }
 
+/// Ends psboot for `msg`, what its plugins started first: the init may start it again.
 pub fn fail(msg: impl std::fmt::Display) -> ! {
     ui::quiet(false);
     log!("{msg}");
+    host::stop_once();
     // When it is init, its end panics the kernel, which does not wait for the console.
     unsafe { libc::tcdrain(1) };
     exit(1)
