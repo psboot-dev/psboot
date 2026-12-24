@@ -1,6 +1,6 @@
 # Pull requests for the actions' pinned commits and the crates of the lock files. The kernel has kernel-bump.yml; the
 # other pins move by hand: build/versions, uefi/u-boot.rev, the spec's OpenSSL, libnl, musl and std_rusts,
-# .github/rust.sh's rustup-init and rust-toolchain.toml.
+# .github/rust.sh's rustup-init, rust-toolchain.toml, and the npm packages of web/ and web/registry-proxy/.
 version: 2
 updates:
   - package-ecosystem: github-actions
