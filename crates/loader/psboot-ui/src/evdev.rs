@@ -65,6 +65,8 @@ pub const BTN_TL2: u16 = 0x138;
 pub const BTN_TR2: u16 = 0x139;
 pub const BTN_SELECT: u16 = 0x13a;
 pub const BTN_START: u16 = 0x13b;
+/// What says that a finger or a pen touches, BTN_TOOL_PEN to BTN_TOOL_QUADTAP.
+pub const BTN_DIGI: std::ops::RangeInclusive<u16> = 0x140..=0x14f;
 pub const BTN_TOOL_FINGER: u16 = 0x145;
 pub const BTN_TOUCH: u16 = 0x14a;
 pub const BTN_DPAD_UP: u16 = 0x220;

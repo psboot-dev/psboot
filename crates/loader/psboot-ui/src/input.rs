@@ -27,10 +27,10 @@ pub(crate) enum Key {
     Other,
 }
 
-/// What an input event is in the menu: [`bind::MENU`]'s, else Other for any other key pressed. With Ctrl or
-/// Alt down (`chord`) a letter is none of the menu's.
+/// What an input event is in the menu: [`bind::MENU`]'s, else Other for any other key pressed; a mouse's button and
+/// a touch are the pointer's. With Ctrl or Alt down (`chord`) a letter is none of the menu's.
 pub(crate) fn key(kind: u16, code: u16, value: i32, chord: bool) -> Option<Key> {
-    let pressed = kind == EV_KEY && matches!(value, 1 | 2) && !BTN_MOUSE.contains(&code);
+    let pressed = kind == EV_KEY && matches!(value, 1 | 2) && !BTN_MOUSE.contains(&code) && !BTN_DIGI.contains(&code);
     let k = if chord { bind::MENU.keyed(kind, code, value) } else { bind::MENU.event(kind, code, value) };
     k.or(pressed.then_some(Key::Other))
 }
@@ -424,7 +424,10 @@ mod tests {
         assert_eq!((key(1, 1, 1, false), key(1, 0x131, 1, false)), (Some(Key::Back), Some(Key::Back)));
         assert_eq!(key(3, 0x10, 1, false), Some(Key::Right));
         assert_eq!((key(1, 46, 1, false), key(1, 0x134, 1, false)), (Some(Key::Shell), Some(Key::Shell)));
-        assert_eq!(key(1, 0x110, 1, false), None);
+        assert_eq!(
+            (key(1, 0x110, 1, false), key(1, BTN_TOOL_FINGER, 1, false), key(1, BTN_TOUCH, 1, false)),
+            (None, None, None)
+        );
         let mut d = line::Decoder::default();
         let term = |b: &[u8], d: &mut line::Decoder| d.feed(b).into_iter().map(term_key).collect::<Vec<_>>();
         assert_eq!(
