@@ -48,9 +48,24 @@ fn beneath(name: &str, sys: &Path) -> Vec<String> {
     all
 }
 
-/// Whether the volume open as `mapped` holds the file system on `dev`: it is that device, or one `dev` is on.
-fn holds(mapped: &str, dev: &str, sys: &Path) -> bool {
-    beneath(dev, sys).iter().any(|n| n == mapped)
+/// How deep a device mapper stack is looked into.
+const DEEP: usize = 8;
+
+/// Whether all of `dev` is on the devices `volumes`: it is one, or each device it is on is so.
+fn all_on(dev: &str, volumes: &[&str], sys: &Path, deep: usize) -> bool {
+    if volumes.contains(&dev) {
+        return true;
+    }
+    let under = fs::read_dir(sys.join(dev).join("slaves")).into_iter().flatten().flatten();
+    let under: Vec<String> = under.map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    deep > 0 && !under.is_empty() && under.iter().all(|d| all_on(d, volumes, sys, deep - 1))
+}
+
+/// Whether the file system on `dev` gets the passphrase of the volume `k`, one of the open ones `keys`: it is on `k`,
+/// and all of it on volumes that passphrase opened. A device made in part of another drive's is not.
+fn gets(k: &Key, keys: &[Key], dev: &str, sys: &Path) -> bool {
+    let same: Vec<&str> = keys.iter().filter(|o| o.pass[..] == k.pass[..]).map(|o| o.mapped.as_str()).collect();
+    beneath(dev, sys).contains(&k.mapped) && all_on(dev, &same, sys, DEEP)
 }
 
 /// The name the kernel arguments `args` give the volume `uuid` by rd.luks.name=<uuid>=<name>, the last such; else
@@ -73,7 +88,7 @@ pub fn with_keys(initrd: &Path, dev: &Path, args: &[String]) -> io::Result<PathB
     let on = fs::canonicalize(dev).ok().and_then(|d| Some(d.file_name()?.to_string_lossy().into_owned()));
     let Some(on) = on else { return Ok(initrd.into()) };
     let keys = KEYS.lock().unwrap();
-    let keys: Vec<_> = keys.iter().filter(|k| holds(&k.mapped, &on, sys)).collect();
+    let keys: Vec<_> = keys.iter().filter(|k| gets(k, &keys, &on, sys)).collect();
     if keys.is_empty() {
         return Ok(initrd.into());
     }
@@ -128,8 +143,27 @@ mod tests {
         }
         fs::create_dir_all(sys.join("sda1")).unwrap();
         assert_eq!(beneath("dm-1", &sys), ["dm-1", "dm-0", "sda2"]);
-        assert!(holds("dm-0", "dm-1", &sys) && holds("dm-0", "dm-0", &sys));
-        assert!(!holds("dm-0", "sda1", &sys) && !holds("dm-0", "sda2", &sys) && !holds("dm-0", "sdb1", &sys));
+        let key = |mapped: &str, pass: &str| Key {
+            name: String::new(),
+            uuid: String::new(),
+            mapped: mapped.into(),
+            pass: Secret::new(pass.into()),
+        };
+        let one = [key("dm-0", "a")];
+        let gets_it = |dev: &str| gets(&one[0], &one, dev, &sys);
+        assert!(gets_it("dm-1") && gets_it("dm-0"));
+        assert!(!gets_it("sda1") && !gets_it("sda2") && !gets_it("sdb1"));
+
+        // A logical volume partly on a USB drive; one on two volumes.
+        for (dev, under) in [("dm-2", "dm-0"), ("dm-2", "sdb1"), ("dm-3", "dm-0"), ("dm-3", "dm-4"), ("dm-4", "sdc1")] {
+            fs::create_dir_all(sys.join(dev).join("slaves").join(under)).unwrap();
+        }
+        assert!(!gets_it("dm-2") && !gets_it("dm-3"));
+        let two = [key("dm-0", "a"), key("dm-4", "a")];
+        assert!(gets(&two[0], &two, "dm-3", &sys) && gets(&two[1], &two, "dm-3", &sys));
+        assert!(!gets(&two[1], &two, "dm-1", &sys));
+        let two = [key("dm-0", "a"), key("dm-4", "b")];
+        assert!(!gets(&two[0], &two, "dm-3", &sys) && !gets(&two[1], &two, "dm-3", &sys));
         fs::remove_dir_all(&sys).unwrap();
         let mut s = Secret::new(b"psboot test".to_vec());
         wipe(&mut s);
