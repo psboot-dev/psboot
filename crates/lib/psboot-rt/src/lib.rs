@@ -210,7 +210,7 @@ pub fn key_value(w: &str) -> (&str, Option<&str>) {
 static KERNEL_CMDLINE: Mutex<Option<String>> = Mutex::new(None);
 
 /// The part of psboot-core's `cmdline` that whoever started psboot gave it: [`set_kernel_cmdline`]'s, else
-/// /proc/cmdline.
+/// PSBOOT_CMDLINE, which tests set, else /proc/cmdline.
 pub fn kernel_cmdline() -> String {
     static PROC: OnceLock<String> = OnceLock::new();
     let proc = || PROC.get_or_init(|| fs::read_to_string("/proc/cmdline").unwrap_or_default()).clone();

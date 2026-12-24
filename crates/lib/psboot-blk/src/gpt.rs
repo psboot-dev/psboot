@@ -219,13 +219,19 @@ pub fn found_at(f: &File, lba: u64, sector: u64) -> Option<Found> {
     Some(Found { layout, entry_size: h.size, entries: used(&e, h.size) })
 }
 
-/// The GPT on `f`: its primary header's, else its backup's at the last LBA.
+/// The GPT on `f`: its primary header's, else its backup's at the last LBA, the layout then the primary's all the same.
+/// The backup counts only behind a protective MBR, as for Linux: a disk with an MBR may still have one of an old GPT.
 pub fn found(f: &File, sector: u64) -> Option<Found> {
     if !sector_ok(sector) {
         return None;
     }
     let last = (f.metadata().ok()?.len().max(seek_end(f)) / sector).checked_sub(1);
-    found_at(f, 1, sector).or_else(|| found_at(f, last?, sector))
+    found_at(f, 1, sector).or_else(|| {
+        let backup = last.filter(|_| crate::drives::protective(f, sector))?;
+        let t = found_at(f, backup, sector)?;
+        let layout = Layout { start: t.layout.backup.checked_sub(1)?, backup, mbr: true, ..t.layout };
+        Some(Found { layout, ..t })
+    })
 }
 
 /// The used entries of the GPT whose header is at `lba` ([`found_at`]).
@@ -639,7 +645,8 @@ fn header_bytes(l: &Layout, lba: u64, alt: u64, at: u64, crc: u32) -> Vec<u8> {
 /// `parts`, each in its slot `n`, as the GPT `l` says, on the disk or disk image `f`: the backup and a sync, the
 /// primary and a sync, then the protective MBR. An MBR already there keeps its boot code; its disk signature and its
 /// other partitions, also a hybrid MBR's, are cleared. A backup header the table had elsewhere (the disk grew) is
-/// wiped last. Nothing is written when `l` or `parts` is wrong (InvalidInput).
+/// wiped last. Nothing is written when `l` or `parts` is wrong (InvalidInput). The caller keeps udev from reading a disk
+/// in between, with an exclusive flock on it.
 #[cfg(feature = "write")]
 pub fn write(f: &File, l: &Layout, parts: &[Entry]) -> io::Result<()> {
     let size = f.metadata()?.len().max(seek_end(f));
@@ -938,7 +945,10 @@ mod write_tests {
         // The backup, alone, the same.
         assert_eq!(read_layout(&f, 16383, 512).map(|(b, p)| (b.backup, p)), Some((1, parts())));
         f.write_all_at(&[0; 512], 512).unwrap();
-        assert_eq!(read(&f, 512).unwrap(), parts());
+        assert_eq!(found(&f, 512).map(|t| (t.layout, t.entries)), Some((l.clone(), parts())));
+        // The type of the protective MBR's partition changed: an MBR disk's, with an old GPT's backup.
+        f.write_all_at(&[0x83], 450).unwrap();
+        assert!(read(&f, 512).is_none());
         write(&f, &l, &parts()).unwrap();
 
         let mut mbr = [0; 512];
