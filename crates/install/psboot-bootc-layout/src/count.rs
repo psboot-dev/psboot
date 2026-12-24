@@ -5,8 +5,9 @@
 //! A platform names its own state files in a [`Counter`].
 use crate::counted::good;
 use crate::next::{self, Deployment, Next};
-use psboot_core::bls::Root;
-use psboot_core::kernel_bundle::{self as bundle, configs, native, words};
+use psboot_core::bls::Mounted;
+use psboot_core::kernel_bundle::{configs, native};
+use psboot_formats::kernel_bundle::{self as bundle, words};
 use psboot_rt::log;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -138,7 +139,7 @@ pub fn add_tries_in(
     tries: u32,
     bind: &Path,
 ) -> std::io::Result<Option<PathBuf>> {
-    let entries = Root(top).entries();
+    let entries = Mounted(top).entries();
     let conf = |f: &Path| f.extension().is_some_and(|x| x == "conf");
     let Some((file, e)) = entries.iter().find(|(f, e)| conf(f) && boots(&e.options.join(" "), d, sysroot)) else {
         return Ok(None);
@@ -154,7 +155,7 @@ pub fn counting(top: &Path, sysroot: &Path) -> Vec<(PathBuf, String, PathBuf)> {
         crate::Deployment::Ostree(link) => Deployment::Ostree(next::checkout(sysroot, &link)?).id(),
         crate::Deployment::Composefs(v) => Some(v),
     };
-    let entries = Root(top).entries().into_iter().filter(|(f, _)| f.extension().is_some_and(|x| x == "conf"));
+    let entries = Mounted(top).entries().into_iter().filter(|(f, _)| f.extension().is_some_and(|x| x == "conf"));
     entries.filter_map(|(f, e)| Some((good(&f)?, id(&e.options.join(" "))?, f))).collect()
 }
 

@@ -2,7 +2,7 @@
 //! as systemd-boot takes them; where psboot stands in for the firmware, also the entries there are and the one
 //! booted. And psboot's own PsbootOptionsOneShot.
 use crate::{Opts, Want, log};
-use psboot_core::efivar;
+use psboot_rt::efivar;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
@@ -88,9 +88,9 @@ fn now() -> Asked {
 pub fn read(dev: Option<&Path>) {
     read_conf(dev);
     // loader.conf's level, else the machine's (SMBIOS).
-    let machine = || psboot_core::extras::smbios_loglevel().and_then(|l| psboot_core::level(&l));
+    let machine = || psboot_core::extras::smbios_loglevel().and_then(|l| psboot_rt::level(&l));
     if let Some(l) = CONF.get().and_then(|c| c.level).or_else(machine) {
-        psboot_core::set_level(l);
+        psboot_rt::set_level(l);
     }
     asked();
 }

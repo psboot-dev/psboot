@@ -63,7 +63,7 @@ pub(super) fn asked_for(url: bool, root: Option<&str>, fetched: bool, wanted: &[
 
 /// psboot was started from the network, as its stub says.
 pub(super) fn started_from_network() -> bool {
-    ["StubDeviceURL", "LoaderDeviceURL"].iter().any(|v| psboot_core::efivar::text(v).is_some())
+    ["StubDeviceURL", "LoaderDeviceURL"].iter().any(|v| psboot_rt::efivar::text(v).is_some())
 }
 
 /// A host boots the entry itself (psboot.handoff=, a browser's page): the network is its own.

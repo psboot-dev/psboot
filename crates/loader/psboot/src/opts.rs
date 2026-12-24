@@ -86,7 +86,7 @@ impl Opts {
 
 pub(crate) fn opts() -> Opts {
     let (mut o, allowed) = (Opts::default(), policy());
-    let (all, kernel) = (cmdline(), psboot_core::kernel_cmdline());
+    let (all, kernel) = (cmdline(), psboot_rt::kernel_cmdline());
     // Locked down, the disk's words come first ([`cmdline`]) and add no kernel arguments: only psboot's options.
     let unsigned = match allowed.locked {
         true => all.split_whitespace().count().saturating_sub(kernel.split_whitespace().count()),
@@ -97,7 +97,7 @@ pub(crate) fn opts() -> Opts {
     let stub = unsigned..unsigned + added;
     let mut dashes = false;
     for (n, arg) in all.split_whitespace().enumerate() {
-        let (k, v) = psboot_core::config::key_value(arg);
+        let (k, v) = psboot_rt::key_value(arg);
         dashes |= arg == "--";
         match (own(k), v) {
             _ if stub.contains(&n) => {}
@@ -138,7 +138,7 @@ fn unnamed_one_cpu(kernel: &str, added: usize) -> bool {
 
 /// psboot-stub's StubOptionsAdded, set this boot: volatile, for boot and runtime services.
 fn stub_added_var() -> Option<String> {
-    use psboot_core::efivar::{PSBOOT, name, path};
+    use psboot_rt::efivar::{PSBOOT, name, path};
     let v = fs::read(path(&name("StubOptionsAdded", PSBOOT))).ok()?;
     Some(psboot_chain::load::text(v.strip_prefix(&6u32.to_le_bytes()[..])?).0)
 }
@@ -146,7 +146,7 @@ fn stub_added_var() -> Option<String> {
 /// `psboot.<key>=` that says where the boot comes from or goes: locked down, only the kernel's command line's.
 #[cfg(any(feature = "net", feature = "handoff"))]
 pub(crate) fn signed_option(key: &str) -> Option<String> {
-    if policy().locked { psboot_core::kernel_option(key) } else { psboot_core::option(key) }
+    if policy().locked { psboot_rt::kernel_option(key) } else { psboot_core::option(key) }
 }
 
 /// `key` without psboot.: one of psboot's own.
@@ -177,7 +177,7 @@ pub(crate) fn options() -> Vec<&'static str> {
 /// PsbootOptionsOneShot's words ([`bli`]): psboot's join its command line for this boot, so the options and the
 /// plugins see them; returns the others, kernel arguments for the entry booted: locked down, none.
 pub(crate) fn one_shot(args: &str) -> Vec<String> {
-    log!("{} for this boot: {args}", psboot_core::efivar::OPTIONS_ONE_SHOT);
+    log!("{} for this boot: {args}", psboot_rt::efivar::OPTIONS_ONE_SHOT);
     let key = psboot_core::config::key;
     let (mine, more): (Vec<&str>, Vec<&str>) = args.split_whitespace().partition(|a| own(key(a)).is_some());
     mine.into_iter().for_each(psboot_core::config::once);
@@ -238,7 +238,7 @@ mod tests {
         let line = psboot_core::config::once_words().join(" ");
         assert_eq!(line, "psboot.hop=0 psboot.uefi=0");
         // Locked down, the kernel's own words win.
-        let kernel = psboot_core::kernel_cmdline();
+        let kernel = psboot_rt::kernel_cmdline();
         match policy().locked {
             true => assert!(cmdline().starts_with(&line) && cmdline().ends_with(&kernel)),
             false => assert!(cmdline().starts_with(&kernel) && cmdline().ends_with(&line)),

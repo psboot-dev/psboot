@@ -376,7 +376,7 @@ impl Wifi {
                         log!("{label}?");
                         let Some(p) = ui::secret(TITLE, &label, &note) else { break };
                         let key = wpa::key(Some(&p));
-                        psboot_core::wipe_text(p);
+                        psboot_rt::wipe_text(p);
                         match key {
                             Ok(k) => k,
                             Err(e) => {
@@ -398,7 +398,7 @@ impl Wifi {
                 let ok = wpa::ssid(&s.ssid).is_ok_and(|x| c.set(&i, "ssid", &x))
                     && (!s.hidden || c.set(&i, "scan_ssid", "1"))
                     && key.iter().all(|(k, v)| c.set(&i, k, v));
-                key.into_iter().for_each(|(_, v)| psboot_core::wipe_text(v));
+                key.into_iter().for_each(|(_, v)| psboot_rt::wipe_text(v));
                 id = Some(i);
                 if !ok {
                     ui::tell(TITLE, &format!("Cannot connect to {n}"), "wpa_supplicant did not take the network");

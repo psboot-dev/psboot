@@ -162,13 +162,13 @@ fn beside(u: &measure::Uki, initrd: PathBuf) -> PathBuf {
     if front.is_empty() && back.is_empty() && u.more.is_empty() {
         return initrd;
     }
-    let out = Path::new(psboot_core::SCRATCH).join("initrd-extras");
+    let out = Path::new(psboot_rt::SCRATCH).join("initrd-extras");
     match joined(&front, &initrd, &back, &u.more, &out) {
         Ok(()) => {
             if !(u.sets.is_empty() && u.addons.is_empty()) {
                 log!("with what is beside {}: {}", u.path.display(), listed(u));
             }
-            if initrd.starts_with(psboot_core::SCRATCH) {
+            if initrd.starts_with(psboot_rt::SCRATCH) {
                 let _ = fs::remove_file(&initrd);
             }
             out
@@ -210,7 +210,7 @@ fn joined(front: &[&[u8]], initrd: &Path, back: &[&[u8]], more: &[PathBuf], out:
         let n = io::copy(r, &mut f)?;
         f.write_all(&[0; 3][..(n.next_multiple_of(4) - n) as usize])
     };
-    let open = |p: &Path| psboot_core::open_file(p, 0).map_err(at(p));
+    let open = |p: &Path| psboot_rt::open_file(p, 0).map_err(at(p));
     front.iter().try_for_each(|&(mut b)| put(&mut b)).map_err(at(out))?;
     put(&mut open(initrd)?).map_err(at(out))?;
     back.iter().try_for_each(|&(mut b)| put(&mut b)).map_err(at(out))?;

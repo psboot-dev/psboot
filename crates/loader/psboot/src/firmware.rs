@@ -3,7 +3,7 @@
 //! setup mode (loader.conf's secure-boot-enroll).
 use crate::bli::{self, Mode};
 use crate::{Picked, Place, Plugin, Power, fail, log, reboot, title, ui};
-use psboot_core::efivar::{self, GLOBAL, SECURITY_DB};
+use psboot_rt::efivar::{self, GLOBAL, SECURITY_DB};
 use std::fs;
 
 /// OsIndications' boot into the firmware's setup.

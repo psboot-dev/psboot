@@ -6,7 +6,8 @@ use crate::typed::{self, Typed};
 use crate::{Boot, Plugin, Power, disk, fail, log, mount, policy, title, ui};
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
-use psboot_core::{MNT, config};
+use psboot_core::config;
+use psboot_rt::MNT;
 use std::fs;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
@@ -137,7 +138,7 @@ fn run() {
     }
     let _ = std::env::set_current_dir(&was).or_else(|_| std::env::set_current_dir("/"));
     if t.root.is_some() {
-        disk::umount(psboot_core::MNT_C);
+        disk::umount(psboot_rt::MNT_C);
     }
 }
 
@@ -222,7 +223,7 @@ fn root(t: &mut Typed, spec: &str) -> Result<String, String> {
     let dev = disk::node(spec).or_else(|| Some(PathBuf::from(spec)).filter(|p| p.exists()));
     let dev = dev.ok_or_else(|| format!("{spec}: not found"))?;
     if t.root.take().is_some() {
-        disk::umount(psboot_core::MNT_C);
+        disk::umount(psboot_rt::MNT_C);
     }
     mount(&dev).map_err(|e| format!("cannot mount {}: {e}", dev.display()))?;
     t.root = Some(dev.clone());
@@ -259,7 +260,7 @@ fn with_file(file: &str) -> Option<PathBuf> {
             return false;
         }
         let there = Path::new(MNT).join(file.trim_start_matches('/')).exists();
-        disk::umount(psboot_core::MNT_C);
+        disk::umount(psboot_rt::MNT_C);
         there
     })
 }

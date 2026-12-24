@@ -8,7 +8,7 @@ use crate::mounts;
 use crate::net::{address, network};
 use crate::{Res, log, step};
 use psboot_blk::probe::probe;
-use psboot_core::uki;
+use psboot_core::{home, uki};
 use psboot_images::installer::Updated;
 use psboot_images::oci::{self, Sha256};
 use std::ffi::CString;
@@ -192,7 +192,7 @@ fn sha256(f: &mut File) -> io::Result<String> {
 
 /// The psboot version of a UKI (its .psbver), as psbootctl reads it; None for any other file.
 fn version(f: &mut (impl Read + Seek)) -> Option<String> {
-    let v = uki::section(f, 0, uki::VERSION, 4096).ok()??;
+    let v = uki::section(f, 0, home::VERSION, 4096).ok()??;
     String::from_utf8_lossy(&v).split_whitespace().next().map(String::from)
 }
 

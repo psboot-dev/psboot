@@ -4,8 +4,10 @@
 //! BootNext names, and verifies it as its Secure Boot has it.
 use crate::{Picked, Place, Plugin, Power, Root, log, policy, reboot, title, ui};
 use psboot_chain::load;
-use psboot_core::efivar::{self, GLOBAL, NV_BS_RT};
-use psboot_core::{MNT, MNT_C, bls, disk, home, uki};
+use psboot_core::{disk, home, uki};
+use psboot_formats::bls;
+use psboot_rt::efivar::{self, GLOBAL, NV_BS_RT};
+use psboot_rt::{MNT, MNT_C};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -39,7 +41,7 @@ pub fn startable() -> bool {
 
 /// Whether `file` is psboot: its stub says so (.sdmagic), as systemd-boot knows itself.
 fn psboot(file: &Path) -> bool {
-    let magic = psboot_core::open_file(file, 0).and_then(|mut f| uki::section(&mut f, 0, ".sdmagic", 256));
+    let magic = psboot_rt::open_file(file, 0).and_then(|mut f| uki::section(&mut f, 0, ".sdmagic", 256));
     magic.is_ok_and(|m| m.is_some_and(|m| m.starts_with(b"#### LoaderInfo: psboot")))
 }
 
@@ -112,7 +114,7 @@ pub fn start(title: &str, dev: &Path, root: &Path, file: &str, options: &str) ->
         return format!("{title}: an EFI program that is not Linux {NEEDS}");
     }
     let Some(part) = partition(dev) else { return format!("{title}: the firmware cannot name {}", dev.display()) };
-    let image = || psboot_core::read_all(psboot_core::open_file(&root.join(file), 0)?, psboot_core::room());
+    let image = || psboot_rt::read_all(psboot_rt::open_file(&root.join(file), 0)?, psboot_rt::room());
     if policy().locked
         && let Err(e) = image().and_then(|b| psboot_sig::pe::verify(&b))
     {

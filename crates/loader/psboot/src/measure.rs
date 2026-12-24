@@ -16,7 +16,8 @@
 //!
 //! Not in the firmware's event log: Linux cannot add to it. When a measurement fails, each of these PCRs gets the
 //! TCG's error separator, so that nothing sealed to them opens; when even that fails, psboot does not boot it.
-use psboot_core::{efivar, extras, log, tpm, uki};
+use psboot_core::{extras, tpm, uki};
+use psboot_rt::{efivar, log};
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -62,7 +63,7 @@ pub fn switched(initrd: &Path) -> io::Result<PathBuf> {
         }
         return Ok(copy);
     }
-    if let Err(e) = psboot_core::open_file(&copy, 0).and_then(|f| tpm::extend_from(INITRD, f)) {
+    if let Err(e) = psboot_rt::open_file(&copy, 0).and_then(|f| tpm::extend_from(INITRD, f)) {
         log!("cannot measure {} into the TPM: {e}; marking PCR {INITRD} as failed", initrd.display());
         tpm::extend(INITRD, &ERROR).map_err(|f| {
             io::Error::other(format!("cannot measure it into the TPM ({e}), nor mark PCR {INITRD} as failed ({f})"))
@@ -97,7 +98,7 @@ pub fn boot(kernel: &Path, initrd: &Path, cmdline: &str, uki: Option<&Uki>) -> i
 }
 
 fn measure(kernel: &Path, initrd: &Path, cmdline: &str, uki: Option<&Uki>, loader: bool) -> io::Result<()> {
-    let file = |p: &Path| psboot_core::open_file(p, 0);
+    let file = |p: &Path| psboot_rt::open_file(p, 0);
     if loader {
         for s in extras::smbios_measured() {
             tpm::extend(tpm::PLATFORM_CONFIG, &s)?;
@@ -167,13 +168,13 @@ pub fn staged_checked(file: &Path, name: &str) -> io::Result<PathBuf> {
 
 fn stage_if(copy: bool, file: &Path, name: &str) -> io::Result<PathBuf> {
     match copy {
-        true => stage(file, &Path::new(psboot_core::SCRATCH).join(name), in_memory),
+        true => stage(file, &Path::new(psboot_rt::SCRATCH).join(name), in_memory),
         false => Ok(file.to_path_buf()),
     }
 }
 
 fn stage(file: &Path, to: &Path, in_memory: impl Fn(&File) -> bool) -> io::Result<PathBuf> {
-    let mut f = psboot_core::open_file(file, 0)?;
+    let mut f = psboot_rt::open_file(file, 0)?;
     if in_memory(&f) {
         return Ok(file.to_path_buf());
     }

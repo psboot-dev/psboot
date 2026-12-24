@@ -4,7 +4,7 @@ mod bootvar;
 mod count;
 mod setup;
 
-use psboot_core::{config, uki};
+use psboot_core::{config, home, uki};
 use psboot_rt::efivar;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -309,7 +309,7 @@ fn update(o: &Opts, given: Option<&str>) -> Result {
         let had = version(&have);
         if have == data {
             println!("{}: the same", p.display());
-        } else if uki::newer(&new, &had) {
+        } else if home::newer(&new, &had) {
             put(&p, &data)?;
             wrote = true;
             println!("{}: psboot {new} from {} (was {had})", p.display(), src.display());
@@ -366,9 +366,9 @@ fn refresh_plugins(esp: &Path, src: &Path, said: bool) -> Result {
     Ok(())
 }
 
-/// A psboot.efi's version: its [`uki::VERSION`] section, else its stub's LoaderInfo.
+/// A psboot.efi's version: its [`home::VERSION`] section, else its stub's LoaderInfo.
 fn version(b: &[u8]) -> String {
-    if let Ok(Some(v)) = uki::section(&mut Cursor::new(b), 0, uki::VERSION, 4096) {
+    if let Ok(Some(v)) = uki::section(&mut Cursor::new(b), 0, home::VERSION, 4096) {
         return String::from_utf8_lossy(&v).trim().to_string();
     }
     let m = b"#### LoaderInfo: psboot-stub ";
@@ -550,18 +550,18 @@ mod tests {
 
     #[test]
     fn versions() {
-        assert!(uki::newer("0.1.0+nightly.20261209000000-gabc", "0.1.0+nightly.20261208235959-gfff"));
-        assert!(!uki::newer("0.1.0+nightly.20261208000000-gabc", "0.1.0+nightly.20261208000000-gabc"));
-        assert!(!uki::newer("0.1.0", "0.1.0+nightly.20261208000000-gabc"));
+        assert!(home::newer("0.1.0+nightly.20261209000000-gabc", "0.1.0+nightly.20261208235959-gfff"));
+        assert!(!home::newer("0.1.0+nightly.20261208000000-gabc", "0.1.0+nightly.20261208000000-gabc"));
+        assert!(!home::newer("0.1.0", "0.1.0+nightly.20261208000000-gabc"));
         // A copy without .psbver has its stub's version.
-        assert!(uki::newer("0.1.0+nightly.20261208000000-gabc", "0.1.0"));
-        assert!(uki::newer("0.10.0", "0.9.3"));
-        assert!(uki::newer("0.1.0", ""));
-        assert!(!uki::newer("", "0.1.0"));
+        assert!(home::newer("0.1.0+nightly.20261208000000-gabc", "0.1.0"));
+        assert!(home::newer("0.10.0", "0.9.3"));
+        assert!(home::newer("0.1.0", ""));
+        assert!(!home::newer("", "0.1.0"));
         // An ESP that had a nightly zip takes a later build of any kind.
-        assert!(uki::newer("0.1.0+20261209000000-g123", "0.1.0+nightly.20261208000000-gabc"));
-        assert!(uki::newer("0.1.1~20261201000000g123", "0.1.0+nightly.20261208000000-gabc"));
-        assert!(uki::newer("0.1.1+20261201000000g123", "0.1.1~20261208000000gabc"));
+        assert!(home::newer("0.1.0+20261209000000-g123", "0.1.0+nightly.20261208000000-gabc"));
+        assert!(home::newer("0.1.1~20261201000000g123", "0.1.0+nightly.20261208000000-gabc"));
+        assert!(home::newer("0.1.1+20261201000000g123", "0.1.1~20261208000000gabc"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! What the boot menu's typed keys say, as systemd-boot's do: the countdown t and T step, v's line, p's page.
 use crate::{bli, policy};
-use psboot_core::efivar;
+use psboot_rt::efivar;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};

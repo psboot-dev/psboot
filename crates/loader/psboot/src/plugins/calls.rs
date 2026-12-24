@@ -253,7 +253,7 @@ fn own_or(path: &str) -> Result<PathBuf, String> {
     let dev = disk::node(&spec).ok_or_else(|| format!("{spec}, which psboot was started from: not found"))?;
     let own = Path::new(&mount(&dev.display().to_string())?).join(&file);
     let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-    let uname = psboot_core::open_file(&own, 0).and_then(|mut f| uki::section(&mut f, 0, ".uname", 4096));
+    let uname = psboot_rt::open_file(&own, 0).and_then(|mut f| uki::section(&mut f, 0, ".uname", 4096));
     match uname.map_err(|e| format!("{}: {e}", own.display()))? {
         Some(u) if String::from_utf8_lossy(&u).trim_end_matches('\0').trim() != release.trim() => {
             Err(format!("{}: not the psboot that is running, whose kernel is {}", own.display(), release.trim()))

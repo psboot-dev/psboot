@@ -1,8 +1,8 @@
 //! What psboot tells through the Boot Loader Interface's variables, and what the menu's keys keep there.
 use super::{FOREVER, saving};
 use crate::log;
-use psboot_core::bls::{self, Entry};
-use psboot_core::efivar;
+use psboot_formats::bls::{self, Entry};
+use psboot_rt::efivar;
 use std::path::PathBuf;
 
 /// Whether psboot is the boot loader the variables speak of: where it stands in for the firmware
