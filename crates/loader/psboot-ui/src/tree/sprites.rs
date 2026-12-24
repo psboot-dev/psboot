@@ -106,13 +106,12 @@ fn pad(f: &mut Fonts, cache: &mut Cache, name: &str, h: usize, tint: u32) -> Opt
     Some(Sprite { w: w as usize, h, px })
 }
 
-/// The mark of an entry with versions in `tint`, `side` across: a chevron down that gets a shaft as `part` of 1 of it
-/// turns right.
+/// The mark of an entry with versions in `tint`, `side` across: a chevron, down, or `part` of 1 turned right.
 pub(super) fn arrow(side: usize, tint: u32, part: f32) -> Sprite {
     let mix = |a: f32, b: f32| a + (b - a) * part;
     // As it points right, from the middle of the box, which is 1 across.
-    let (tip, back, half, thick) = (mix(0.11, 0.15), mix(-0.11, 0.03), mix(0.26, 0.12), mix(0.042, 0.026));
-    let lines = [(mix(tip, -0.15), 0.0), (back, -half), (back, half)];
+    let (tip, back, half, thick) = (mix(0.11, 0.1), mix(-0.11, -0.08), mix(0.26, 0.18), mix(0.042, 0.036));
+    let lines = [(back, -half), (back, half)];
     let (sin, cos) = ((1.0 - part) * std::f32::consts::FRAC_PI_2).sin_cos();
     let k = side as f32;
     let away = |x: f32, y: f32, (ax, ay): (f32, f32)| {
