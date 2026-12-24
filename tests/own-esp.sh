@@ -16,7 +16,7 @@ cleanup() {
     rm -rf "$W"
 }
 trap cleanup EXIT
-echo list=test >"$W/install.conf"
+: >"$W/install.conf"
 
 truncate -s 16G "$W/disk.img"
 sfdisk --quiet "$W/disk.img" <<<$'label: gpt\nsize=1GiB, type=uefi\ntype=linux'

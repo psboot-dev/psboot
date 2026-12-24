@@ -6,7 +6,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::str::FromStr;
 
-/// The image to install: a reference, or an alias of one, from the platform's list of the catalog.
+/// The image to install, by its reference; in an installer's config, one its menu names ([`crate::known`]).
 pub const IMAGE: &str = "image";
 /// The drive to install to, by the platform's name for it (ps5: `m2`, `usb`); never a default.
 pub const TARGET: &str = "target";
@@ -31,7 +31,7 @@ pub const BACKEND: &str = "backend";
 /// With `target=free` or `part` and a backend that keeps its boot files on an ESP: that ESP, the partition psboot was started
 /// from (`/dev/nvme0n1p4`), which keeps psboot's files beside the system's and is never formatted ([`SharedEsp`]).
 pub const ESP: &str = "esp";
-/// The installer runtime, `<repository>@sha256:<hex>`: the catalog's for the platform's list.
+/// Another installer runtime than the one the installer pins, `<repository>@sha256:<hex>`.
 pub const RUNTIME: &str = "runtime";
 /// Anything but 0: only look the drive, image stores, the network and the registries up.
 pub const DRYRUN: &str = "dryrun";
@@ -53,6 +53,11 @@ fn split(line: &str) -> Option<(&str, &str)> {
 pub fn get<'a>(conf: &'a str, key: &str) -> Option<&'a str> {
     let v = conf.lines().filter_map(split).find_map(|(k, v)| (k == key).then_some(v))?;
     Some(v).filter(|v| !v.is_empty())
+}
+
+/// Every `key=`, in order, but the empty ones.
+pub fn all<'a>(conf: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
+    conf.lines().filter_map(split).filter(move |(k, v)| *k == key && !v.is_empty()).map(|(_, v)| v)
 }
 
 /// [`get`], refused as [`check`] refuses it.

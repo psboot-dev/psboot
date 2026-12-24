@@ -79,7 +79,7 @@ cp "$W/bundle"/* "\$4/var/lib/psboot/kernel/"
 echo sha256:kernel > "\$4/var/lib/psboot/kernel/digests"
 INSTALLER
 chmod +x "$W/platform/usr/lib/psboot/psboot-install"
-printf 'list=test\nkernel=registry.invalid/test\n' > "$W/platform/etc/psboot/install.conf"
+printf 'kernel=registry.invalid/test\n' > "$W/platform/etc/psboot/install.conf"
 (cd "$W/platform" && find . -mindepth 1 | cpio -o -H newc --quiet | zstd -q > "$W/platform.img")
 "$PSBOOT_BUILD" uki "$STUB" "$W/platform.efi" ".initrd:@$W/platform.img"
 

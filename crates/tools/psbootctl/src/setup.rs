@@ -227,8 +227,8 @@ mod tests {
             installer_of(&cpio::write(e).unwrap()).unwrap()
         };
         assert!(of(&[("init", cpio::FILE | 0o755, "x")]).is_none());
-        let i = of(&[(INSTALLER, cpio::FILE | 0o755, "elf"), (CONF, cpio::FILE | 0o644, "list=a\n")]).unwrap();
-        assert_eq!((&i.program[..], i.conf.as_deref()), (&b"elf"[..], Some(&b"list=a\n"[..])));
+        let i = of(&[(INSTALLER, cpio::FILE | 0o755, "elf"), (CONF, cpio::FILE | 0o644, "kernel=a\n")]).unwrap();
+        assert_eq!((&i.program[..], i.conf.as_deref()), (&b"elf"[..], Some(&b"kernel=a\n"[..])));
         for to in ["/usr/bin/own", "../../bin/own"] {
             let own = [("usr/bin/own", cpio::FILE | 0o755, "own"), (INSTALLER, cpio::LINK | 0o777, to)];
             let i = of(&own).unwrap();

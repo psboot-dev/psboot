@@ -456,7 +456,7 @@ pub(crate) fn generic() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let conf = std::env::temp_dir().join(format!("psboot-install-free-conf-{}", std::process::id()));
-        fs::write(&conf, "list=x\n").unwrap();
+        fs::write(&conf, "").unwrap();
         crate::generic::load(&conf).unwrap();
         let _ = fs::remove_file(&conf);
         crate::platform::set(&crate::generic::GENERIC);

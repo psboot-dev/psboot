@@ -1,9 +1,9 @@
 //! Image stores (psboot-ps5's README, "Offline installs"): `psboot/images/` at the top of a FAT, exFAT or ext4
 //! partition of any drive but the one the platform installs to, mounted read-only; with the generic platform, any
 //! drive, the target's other partitions too. The image comes from the first layout, stores in the kernel's order of
-//! their partitions and a store's layouts by name, that is its (by the digest it names, or the digest the catalog
-//! stored beside the layout gives it), with the runtime that catalog names; the runtime from the first layout holding
-//! its digest for this machine (an index's manifest for its architecture); the platform's kernel bundle from the
+//! their partitions and a store's layouts by name, that is its (by the reference it was stored by, or the digest it
+//! names); the runtime from the first layout holding its digest for this machine (an index's manifest for its
+//! architecture), else, with an image from a store, the one stored with it; the platform's kernel bundle from the
 //! first layout `store` made for its reference (crate::kernel). Each is checked blob by blob before use, which shows
 //! only that the store agrees with itself: whoever can write a store chooses the system installed, the runtime,
 //! which runs as root, and the kernel. What no store has comes from its registry.
@@ -14,6 +14,7 @@ use crate::{Res, kernel, log, run};
 use psboot_blk::probe::probe;
 use psboot_images::oci::{ARCH, Image};
 use psboot_images::store::{DIR, FileSystem};
+use psboot_registry::Reference;
 use psboot_registry::store::{self as st, Store};
 use std::fmt;
 use std::fs;
@@ -123,7 +124,7 @@ fn open_all(skip: &[String]) -> Vec<(Arc<Mount>, Store)> {
                 continue;
             }
         };
-        if let Some(s) = Store::open(&m.dir, names().words.list) {
+        if let Some(s) = Store::open(&m.dir) {
             log(&format!("an image store on {dev} ({kind}): {} layouts", s.layouts.len()));
             out.push((m, s));
         }
@@ -187,14 +188,12 @@ impl fmt::Display for Layout {
     }
 }
 
-/// What an install takes from stores: the image's layout, the runtime (as the store's catalog names it, when the
-/// image is from a store) and its layout, and the layout of the platform's kernel bundle (crate::kernel), or why each
-/// copy of that was refused.
+/// What an install takes from stores: the layouts of the image, of a runtime, and of the platform's kernel bundle
+/// (crate::kernel), or why each copy of that was refused.
 #[derive(Clone, Default)]
 pub struct Found {
     pub image: Option<Layout>,
-    pub runtime: Option<String>,
-    pub runtime_layout: Option<Layout>,
+    pub runtime: Option<Layout>,
     pub kernel: Option<Layout>,
     pub bad_kernel: Option<String>,
 }
@@ -203,46 +202,38 @@ pub struct Found {
 #[derive(Debug, Default, PartialEq)]
 pub struct Picked {
     pub image: Option<(usize, PathBuf, String)>,
-    pub runtime: Option<String>,
-    pub runtime_layout: Option<(usize, PathBuf, String)>,
+    pub runtime: Option<(usize, PathBuf, String)>,
     /// A line for each store that does not have the image.
     pub notes: Vec<String>,
-    /// A line for each catalog beside a layout that could not be read.
-    pub bad: Vec<String>,
-    /// Why a store's runtime is not taken: it is there for another architecture only.
+    /// Why another runtime is taken than the one named, or none from a store that has it for another architecture.
     pub runtime_note: Option<String>,
 }
 
-/// The image and the runtime in `stores` (in order: the first that has one wins, see [`Store::image`]). `runtime`
-/// is the one the settings name, which the catalog stored beside the image's layout replaces.
-pub fn pick(stores: &[(&str, &Store)], image: &str, runtime: Option<&str>) -> Picked {
-    let mut p = Picked { runtime: runtime.map(String::from), ..Picked::default() };
+/// The image and `runtime`, the one this installer names, in `stores` (in order: the first that has one wins, see
+/// [`Store::image`]). An image from a store whose runtime is another, which another version of the installer stored, is
+/// installed by that one: no network is needed.
+pub fn pick(stores: &[(&str, &Store)], image: &str, runtime: &str) -> Picked {
+    let mut p = Picked::default();
     for (i, (dev, s)) in stores.iter().enumerate() {
-        let (found, bad) = s.image(image);
-        p.bad.extend(bad.into_iter().map(|e| format!("the image store on {dev}: {e}; that layout is passed over")));
-        match found {
-            Some((dir, st)) => {
-                p.image = Some((i, dir, st.digest));
-                p.runtime = st.runtime.or(p.runtime);
-                break;
-            }
-            None => {
-                let n = s.layouts.len();
-                p.notes.push(format!("the image store on {dev}: {n} layouts, none stored as {image}"))
-            }
+        if let Some((dir, digest)) = s.image(image) {
+            p.image = Some((i, dir, digest));
+            break;
         }
+        p.notes.push(format!("the image store on {dev}: {} layouts, none stored as {image}", s.layouts.len()));
     }
-    let digest = p.runtime.as_deref().and_then(|r| r.split_once('@')).map(|(_, d)| d.to_string());
-    if let Some(d) = digest {
-        p.runtime_layout = stores.iter().enumerate().find_map(|(i, (_, s))| Some((i, s.holding(&d)?, d.clone())));
-        let elsewhere = stores.iter().find(|(_, s)| s.layouts.iter().any(|l| l.holds(&d)));
-        if let (None, Some((dev, _))) = (&p.runtime_layout, elsewhere) {
-            p.runtime_note = Some(format!(
-                "the image store on {dev} has the installer runtime {} for another architecture, not this \
-                 machine's ({ARCH}), which comes from its registry; storing the image again on this machine adds it",
-                p.runtime.as_deref().unwrap_or_default()
-            ));
-        }
+    let digest = runtime.split_once('@').map_or("", |(_, d)| d);
+    p.runtime = stores.iter().enumerate().find_map(|(i, (_, s))| Some((i, s.holding(digest)?, digest.to_string())));
+    if p.runtime.is_some() {
+        return p;
+    }
+    if let Some((i, (dir, d))) = p.image.as_ref().and_then(|(i, ..)| Some((*i, stores[*i].1.runtime()?))) {
+        p.runtime_note = Some(format!("{runtime} is in no image store; the one stored with the image, {d}, is used"));
+        p.runtime = Some((i, dir, d));
+    } else if let Some((dev, _)) = stores.iter().find(|(_, s)| s.layouts.iter().any(|l| l.holds(digest))) {
+        p.runtime_note = Some(format!(
+            "the image store on {dev} has the installer runtime {runtime} for another architecture, not this machine's \
+             ({ARCH}), which comes from its registry; storing the image again on this machine adds it"
+        ));
     }
     p
 }
@@ -250,11 +241,11 @@ pub fn pick(stores: &[(&str, &Store)], image: &str, runtime: Option<&str>) -> Pi
 /// The stores on attached drives but `skip`'s, for `image` and `runtime` (see [`pick`]); what is taken from one is
 /// checked blob by blob, a bad copy refused; one of the kernel bundle, which the image may not need, passed over. Logs
 /// where each comes from.
-pub fn find(image: &str, runtime: Option<&str>, skip: &[String]) -> Res<Found> {
+pub fn find(image: &str, runtime: &str, skip: &[String]) -> Res<Found> {
     let stores = open_all(skip);
     let named: Vec<(&str, &Store)> = stores.iter().map(|(m, s)| (m.dev.as_str(), s)).collect();
     let p = pick(&named, image, runtime);
-    p.bad.iter().chain(&p.runtime_note).for_each(|n| log(n));
+    p.runtime_note.iter().for_each(|n| log(n));
     if p.image.is_none() {
         p.notes.iter().for_each(|n| log(n));
     }
@@ -271,12 +262,15 @@ pub fn find(image: &str, runtime: Option<&str>, skip: &[String]) -> Res<Found> {
     let (kernel, bad_kernel) = first_good(good)?;
     let found = Found {
         image: p.image.map(checked).transpose()?,
-        runtime: p.runtime,
-        runtime_layout: p.runtime_layout.map(checked).transpose()?,
+        runtime: p.runtime.map(checked).transpose()?,
         kernel,
         bad_kernel,
     };
-    found.log(image);
+    log(&format!("image {}", found.image_from(image)));
+    log(&match &found.runtime {
+        Some(l) => format!("installer runtime from {l}"),
+        None => format!("installer runtime {runtime} from {}", registry_of(runtime)),
+    });
     if let (Some(b), Some(l)) = (&bundle, &found.kernel) {
         log(&format!("kernel bundle {b} from {l}"));
     }
@@ -324,8 +318,8 @@ impl Found {
         if self.image.is_none() {
             m.push(format!("the image {image}"));
         }
-        if self.runtime_layout.is_none() {
-            m.push(format!("the installer runtime {}", self.runtime.as_deref().unwrap_or("(none named)")));
+        if self.runtime.is_none() {
+            m.push("the installer runtime".into());
         }
         m
     }
@@ -337,31 +331,6 @@ impl Found {
             None => format!("{image} from {}", registry_of(image)),
         }
     }
-
-    fn log(&self, image: &str) {
-        log(&format!("image {}", self.image_from(image)));
-        if let Some(r) = &self.runtime {
-            match &self.runtime_layout {
-                Some(l) => log(&format!("installer runtime {r} from {l}")),
-                None => log(&format!("installer runtime {r} from {}", registry_of(r))),
-            }
-        }
-    }
-}
-
-/// The catalog `store` reads: `--catalog`, else PSBOOT_CATALOG at build time (the repository's CATALOG variable),
-/// else psboot's. PSBOOT_INSTALL_CATALOG (tests: the stand-in's over http, or a file) before them.
-fn catalog(url: Option<&str>) -> Res<Vec<u8>> {
-    if let Some(u) = hook("CATALOG") {
-        if u.starts_with('/') {
-            return fs::read(&u).map_err(|e| format!("{u}: {e}"));
-        }
-        return psboot_registry::get_bytes(&u);
-    }
-    let built = option_env!("PSBOOT_CATALOG").filter(|u| !u.is_empty());
-    let url = url.or(built).unwrap_or(psboot_images::catalog::URL);
-    log(&format!("reading the catalog {url}"));
-    psboot_registry::get_https(url).map_err(|e| format!("{e} (the catalog is read over https only)"))
 }
 
 /// The disk a partition is on: itself for a whole disk.
@@ -428,32 +397,23 @@ fn destination(to: &str) -> Res<(Mount, FileSystem)> {
     Ok((Mount { dev, dir, ours: false }, fs))
 }
 
-/// `store IMAGE --to DRIVE [--live]`: IMAGE and the runtime the catalog names, by their digests, into the image store
-/// on DRIVE, with the catalog; with `live`, the image's live files beside it (crate::live), for psboot to try it.
-/// Without the catalog, the one stored beside IMAGE there: its live files are made without the network. A loader's
-/// menu stops it as it stops `auto` (crate::CANCEL): before the next piece is read, what is half made not
-/// offered.
-pub fn command(image: &str, to: &str, url: Option<&str>, live: bool) -> Res {
+/// `store IMAGE --to DRIVE [--live]`: IMAGE and the runtime, by their digests, into the image store on DRIVE; with
+/// `live`, the image's live files beside it (crate::live), for psboot to try it. Without the network, IMAGE as it is
+/// stored there: its live files are made. A loader's menu stops it as it stops `auto` (crate::CANCEL): before
+/// the next piece is read, what is half made not offered.
+pub fn command(image: &str, to: &str, live: bool) -> Res {
+    let image = &Reference::parse(image)?.to_string();
     let (m, fs) = destination(to)?;
     log(&format!("storing {image} in the image store on {} ({fs:?}, {})", m.dev, m.dir.display()));
     watch_cancel();
     crate::clock::set_if_unset(image);
-    let catalog = match catalog(url) {
-        Ok(c) => c,
-        Err(e) => match stored_catalog(&m.dir, image) {
-            Some(c) => {
-                log(&format!("{e}; the catalog stored beside {image} is read instead"));
-                c
-            }
-            None => return Err(e),
-        },
-    };
     crate::step("Downloading the image");
-    let layout = psboot_registry::store::store(&m.dir, names().words.list, fs, free(&m.dir), &catalog, image)?;
-    keep_bundle(&m.dir, &layout, &catalog, image, fs)?;
+    let runtime = &config().runtime;
+    let (layout, digest) = psboot_registry::store::store(&m.dir, fs, free(&m.dir), image, runtime)?;
+    keep_bundle(&m.dir, (&layout, &digest), image, fs)?;
     if live {
         crate::step("Making the live files");
-        let r = live_files(&layout, &catalog, image, fs, free(&m.dir));
+        let r = crate::live::make(&layout, image, &digest, fs, free(&m.dir));
         unsafe { libc::sync() };
         r?;
         log(&format!("psboot's menu tries {image} from {}", m.dev));
@@ -461,13 +421,6 @@ pub fn command(image: &str, to: &str, url: Option<&str>, live: bool) -> Res {
     unsafe { libc::sync() };
     log(&format!("done: {} take {image} from {}", names().store_users, m.dev));
     Ok(())
-}
-
-/// The catalog stored beside the layout that is `image`'s in the store at `top`.
-fn stored_catalog(top: &Path, image: &str) -> Option<Vec<u8>> {
-    let have = st::layouts(&top.join(DIR));
-    let (found, _) = st::image_of(&have, names().words.list, image);
-    found?.0.catalog.clone()
 }
 
 /// psboot_registry's CANCEL once the menu asks, by crate::CANCEL; an earlier ask is forgotten.
@@ -483,19 +436,10 @@ pub(crate) fn watch_cancel() {
     });
 }
 
-/// The reference and digest `catalog` stored `image` as.
-fn stored_as(catalog: &[u8], image: &str) -> Res<(String, String)> {
-    let list = psboot_images::catalog::list(catalog, names().words.list)?;
-    let o = st::offer(&list, image).ok_or_else(|| format!("the catalog does not name {image}"))?;
-    let digest = o.digest.ok_or_else(|| format!("{}: the catalog has no digest for it", o.image))?;
-    Ok((o.image, digest))
-}
-
-/// The kernel bundle the image `layout` holds needs, by its layers (crate::kernel), into the store at `top` beside
-/// it, for an install without the network.
-fn keep_bundle(top: &Path, layout: &Path, catalog: &[u8], image: &str, fs: FileSystem) -> Res {
-    let (_, digest) = stored_as(catalog, image)?;
-    let manifest = st::read_image(layout, &digest)?;
+/// The kernel bundle the image `layout` holds as `digest` needs, by its layers (crate::kernel), into the store at
+/// `top` beside it, for an install without the network.
+fn keep_bundle(top: &Path, (layout, digest): (&Path, &str), image: &str, fs: FileSystem) -> Res {
+    let manifest = st::read_image(layout, digest)?;
     let needed =
         crate::kernel::needed_by_layers(layout, &manifest, platform().kernel_bundle(), kernel::registry_native);
     let Some(bundle) = needed? else { return Ok(()) };
@@ -512,12 +456,6 @@ fn keep_bundle(top: &Path, layout: &Path, catalog: &[u8], image: &str, fs: FileS
     Ok(())
 }
 
-/// The live files of the image `layout` holds, which `catalog` stored as `image`.
-fn live_files(layout: &Path, catalog: &[u8], image: &str, fs: FileSystem, free: Option<u64>) -> Res {
-    let (reference, digest) = stored_as(catalog, image)?;
-    crate::live::make(layout, &reference, &digest, fs, free)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,39 +466,33 @@ mod tests {
         format!("sha256:{}", c.to_string().repeat(64))
     }
 
-    const O: &str = "ghcr.io/o/ps5-";
-
-    /// A catalog: bazzite:stable at `image` (none: not pushed yet), the runtime at `runtime`.
-    fn catalog(image: Option<&str>, runtime: char) -> String {
-        let digest = image.map_or("null".into(), |d| format!("\"{d}\""));
-        format!(
-            r#"{{"version":3,"platforms":{{"ps5":{{"method":"bootc","runtime":"ghcr.io/o/psboot-install-runtime@{}",
-              "images":[{{"name":"bazzite","image":"{O}bazzite:stable","tag":"stable","aliases":["latest"],"digest":{digest}}},
-                        {{"name":"bluefin","image":"{O}bluefin:lts","tag":"lts"}}]}}}}}}"#,
-            d(runtime)
-        )
-    }
-
-    /// A store in dir of the layouts `held`: (directory, the digest it holds, the catalog beside it).
-    fn store(dir: &Path, held: &[(&str, char, Option<String>)]) -> Store {
+    /// A store in dir of the layouts `held`: (directory, the digest it holds, the image it is stored as).
+    fn store(dir: &Path, held: &[(&str, char, Option<&str>)]) -> Store {
         let images = dir.join("psboot/images");
         let _ = fs::remove_dir_all(&images);
         fs::create_dir_all(&images).unwrap();
-        for (name, digest, catalog) in held {
+        for (name, digest, image) in held {
             let l = images.join(name);
             fs::create_dir_all(&l).unwrap();
             fs::write(l.join("oci-layout"), psboot_images::store::LAYOUT_VERSION).unwrap();
+            let named = image.map_or(String::new(), |i| format!(r#","annotations":{{"{}":"{i}"}}"#, oci::REF_NAME));
             let index = format!(
-                r#"{{"schemaVersion":2,"manifests":[{{"mediaType":"{}","digest":"{}","size":1}}]}}"#,
+                r#"{{"schemaVersion":2,"manifests":[{{"mediaType":"{}","digest":"{}","size":1{named}}}]}}"#,
                 oci::MANIFEST,
                 d(*digest)
             );
             fs::write(l.join("index.json"), index).unwrap();
-            if let Some(c) = catalog {
-                fs::write(l.join("catalog.json"), c).unwrap();
-            }
         }
-        Store::open(dir, "ps5").unwrap()
+        Store::open(dir).unwrap()
+    }
+
+    const BAZZITE: &str = "ghcr.io/o/bazzite:stable";
+    const BLUEFIN: &str = "ghcr.io/o/bluefin:lts";
+    const RT_E: &str = "runtime-eeeeeeeeeeee";
+    const RT_F: &str = "runtime-ffffffffffff";
+
+    fn rt(c: char) -> String {
+        format!("ghcr.io/o/psboot-install-runtime@{}", d(c))
     }
 
     #[test]
@@ -568,88 +500,50 @@ mod tests {
         let t = std::env::temp_dir().join(format!("psboot-install-store-pick-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         let (a, b) = (t.join("a"), t.join("b"));
-        let bazzite = format!("{O}bazzite:stable");
-        let rt = |c| format!("ghcr.io/o/psboot-install-runtime@{}", d(c));
-        let settings_rt = rt('9');
-        let by = |image: char, runtime: char| Some(catalog(Some(&d(image)), runtime));
+        let at =
+            |i: usize, name: &str, c| Some((i, if i == 0 { &a } else { &b }.join("psboot/images").join(name), d(c)));
 
-        // No store: psboot/images without a layout is none; everything from the registry, the settings' runtime.
+        // No store: psboot/images without a layout is none.
         fs::create_dir_all(a.join("psboot/images/empty")).unwrap();
-        assert!(Store::open(&a, "ps5").is_none());
-        let p = pick(&[], &bazzite, Some(&settings_rt));
-        assert_eq!(p, Picked { runtime: Some(settings_rt.clone()), ..Picked::default() });
+        assert!(Store::open(&a).is_none());
+        assert_eq!(pick(&[], BAZZITE, &rt('e')), Picked::default());
 
-        // A store without the image: another image's layout, a runtime; one line for the store.
-        let s1 = store(&a, &[("other", 'c', None), ("bluefin", 'b', by('a', 'e')), ("rt", 'e', None)]);
-        let p = pick(&[("/dev/sda1", &s1)], &bazzite, Some(&settings_rt));
-        assert_eq!((p.image, p.runtime.as_deref()), (None, Some(settings_rt.as_str())));
-        assert_eq!(p.notes, [format!("the image store on /dev/sda1: 3 layouts, none stored as {bazzite}")]);
-        assert!(p.bad.is_empty() && p.runtime_layout.is_none());
+        // A store without the image: another image's layout, another runtime, which is not taken for it.
+        let s = store(&a, &[("bluefin", 'b', Some(BLUEFIN)), ("other", 'c', None), (RT_F, 'f', None)]);
+        let p = pick(&[("/dev/sda1", &s)], BAZZITE, &rt('e'));
+        assert_eq!((p.image, p.runtime, p.runtime_note), (None, None, None));
+        assert_eq!(p.notes, [format!("the image store on /dev/sda1: 3 layouts, none stored as {BAZZITE}")]);
 
-        // A wrong digest: the layout holds another manifest of the image than its catalog gives.
-        let s1 = store(&a, &[("bazzite", 'b', by('a', 'e'))]);
-        assert_eq!(pick(&[("/dev/sda1", &s1)], &bazzite, None).image, None);
-        // A catalog that cannot be read, or of another version: the layout is passed over, with a line.
-        let s1 = store(&a, &[("bazzite", 'a', Some("{".into())), ("old", 'a', Some(r#"{"version":2}"#.into()))]);
-        let p = pick(&[("/dev/sda1", &s1)], &bazzite, None);
-        assert_eq!(p.image, None);
-        assert_eq!(
-            p.bad,
-            [
-                "the image store on /dev/sda1: psboot/images/bazzite/catalog.json: the catalog is not JSON; that layout is passed over",
-                "the image store on /dev/sda1: psboot/images/old/catalog.json: catalog version 2, this reads version 3; that layout is passed over",
-            ]
-        );
-
-        // The image, by an alias and by its digest too, and the runtime its catalog names, not the settings'.
-        let s1 = store(&a, &[("bazzite", 'a', by('a', 'e')), ("rt", 'e', None)]);
-        for i in [bazzite.clone(), format!("{O}bazzite:latest"), format!("{O}bazzite@{}", d('a'))] {
-            let p = pick(&[("/dev/sda1", &s1)], &i, Some(&settings_rt));
-            assert_eq!(p.image, Some((0, a.join("psboot/images/bazzite"), d('a'))), "{i}");
-            assert_eq!(p.runtime, Some(rt('e')));
-            assert_eq!(p.runtime_layout, Some((0, a.join("psboot/images/rt"), d('e'))));
+        // The image, by its digest too, and the runtime.
+        let s = store(&a, &[("bazzite", 'a', Some(BAZZITE)), (RT_E, 'e', None), (RT_F, 'f', None)]);
+        for i in [BAZZITE, &format!("ghcr.io/o/bazzite@{}", d('a'))] {
+            let p = pick(&[("/dev/sda1", &s)], i, &rt('f'));
+            assert_eq!((p.image, p.runtime, p.runtime_note), (at(0, "bazzite", 'a'), at(0, RT_F, 'f'), None), "{i}");
         }
-        // By its digest, in a layout skopeo wrote without a catalog: the settings' runtime.
-        let s1 = store(&a, &[("mine", 'a', None)]);
-        let p = pick(&[("/dev/sda1", &s1)], &format!("{O}bazzite@{}", d('a')), Some(&settings_rt));
-        assert_eq!((p.image.map(|i| i.2), p.runtime), (Some(d('a')), Some(settings_rt.clone())));
-        assert!(pick(&[("/dev/sda1", &s1)], &bazzite, None).image.is_none());
+        // Another version's runtime with the image: that one, said so.
+        let p = pick(&[("/dev/sda1", &s)], BAZZITE, &rt('9'));
+        assert_eq!(p.runtime, at(0, RT_E, 'e'));
+        assert!(p.runtime_note.unwrap().ends_with(&format!("the one stored with the image, {}, is used", d('e'))));
 
-        // Two images stored on different days by two catalogs: each found by its own, with its own runtime.
-        let bluefin = catalog(None, 'f').replace(r#""tag":"lts"}"#, &format!(r#""tag":"lts","digest":"{}"}}"#, d('b')));
-        let s1 = store(&a, &[("bazzite", 'a', by('a', 'e')), ("bluefin", 'b', Some(bluefin))]);
-        let p = pick(&[("/dev/sda1", &s1)], &bazzite, None);
-        assert_eq!((p.image.map(|i| i.1), p.runtime), (Some(a.join("psboot/images/bazzite")), Some(rt('e'))));
-        let p = pick(&[("/dev/sda1", &s1)], &format!("{O}bluefin:lts"), None);
-        assert_eq!((p.image.map(|i| i.1), p.runtime), (Some(a.join("psboot/images/bluefin")), Some(rt('f'))));
-
-        // Two stores: the first with the image wins, with its catalog's runtime, which the second holds; a store's
-        // layouts by name.
-        let s1 = store(&a, &[("rt", 'f', None)]);
-        let s2 = store(&b, &[("x", 'a', by('a', 'e')), ("y", 'a', by('a', 'f')), ("rt", 'e', None)]);
-        let p = pick(&[("/dev/sda1", &s1), ("/dev/sdb1", &s2)], &bazzite, None);
-        assert_eq!(p.image, Some((1, b.join("psboot/images/x"), d('a'))));
-        assert_eq!((p.runtime, p.runtime_layout), (Some(rt('e')), Some((1, b.join("psboot/images/rt"), d('e')))));
-        let s1 = store(&a, &[("bazzite", 'a', by('a', 'f')), ("rt", 'f', None)]);
-        let p = pick(&[("/dev/sda1", &s1), ("/dev/sdb1", &s2)], &bazzite, None);
-        assert_eq!(p.image, Some((0, a.join("psboot/images/bazzite"), d('a'))));
-        assert_eq!(p.runtime_layout, Some((0, a.join("psboot/images/rt"), d('f'))));
-        let s1 = store(&a, &[("bazzite", 'a', by('a', 'e'))]);
-        let p = pick(&[("/dev/sda1", &s1), ("/dev/sdb1", &s2)], &bazzite, None);
-        assert_eq!(p.runtime_layout, Some((1, b.join("psboot/images/rt"), d('e'))));
+        // Two stores: the first with the image wins, the runtime from the other.
+        let two = store(&b, &[("x", 'c', Some(BAZZITE)), ("y", 'a', Some(BAZZITE)), (RT_E, 'e', None)]);
+        let p = pick(&[("/dev/sda1", &store(&a, &[(RT_F, 'f', None)])), ("/dev/sdb1", &two)], BAZZITE, &rt('f'));
+        assert_eq!((p.image, p.runtime), (at(1, "x", 'c'), at(0, RT_F, 'f')));
+        let one = store(&a, &[("bazzite", 'a', Some(BAZZITE))]);
+        let p = pick(&[("/dev/sda1", &one), ("/dev/sdb1", &two)], BAZZITE, &rt('e'));
+        assert_eq!((p.image, p.runtime), (at(0, "bazzite", 'a'), at(1, RT_E, 'e')));
         fs::remove_dir_all(&t).unwrap();
     }
 
-    /// A runtime the catalog names by its index's digest: taken from a layout that has the index's manifest for this
-    /// machine, else from its registry, said why.
+    /// A runtime named by its index's digest: taken from a layout that has the index's manifest for this machine, else
+    /// from its registry, said why.
     #[test]
     fn a_runtime_by_its_index() {
         let t = std::env::temp_dir().join(format!("psboot-install-store-index-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
-        let bazzite = format!("{O}bazzite:stable");
         let other = if ARCH == "arm64" { "amd64" } else { "arm64" };
         let runtime = |archs: &[&str]| {
-            let mut s = store(&t, &[("bazzite", 'a', Some(catalog(Some(&d('a')), 'e'))), ("runtime", 'e', None)]);
+            let mut s = store(&t, &[("bazzite", 'a', Some(BAZZITE)), (RT_E, 'e', None)]);
             let children = archs.iter().map(|a| {
                 format!(
                     r#",{{"mediaType":"{}","digest":"{}","size":1,"platform":{{"architecture":"{a}","os":"linux"}}}}"#,
@@ -667,18 +561,20 @@ mod tests {
             s
         };
         let s = runtime(&[other, ARCH]);
-        let p = pick(&[("/dev/sda1", &s)], &bazzite, None);
-        assert_eq!((p.runtime_layout.map(|r| r.1), p.runtime_note), (Some(t.join("psboot/images/runtime")), None));
+        let p = pick(&[("/dev/sda1", &s)], BAZZITE, &rt('e'));
+        assert_eq!((p.runtime.map(|r| r.1), p.runtime_note), (Some(t.join("psboot/images").join(RT_E)), None));
+        let p = pick(&[("/dev/sda1", &s)], BAZZITE, &rt('9'));
+        assert_eq!(p.runtime, Some((0, t.join("psboot/images").join(RT_E), d('e'))));
         let s = runtime(&[other]);
-        let p = pick(&[("/dev/sda1", &s)], &bazzite, None);
-        assert_eq!(p.runtime_layout, None);
+        assert_eq!(pick(&[("/dev/sda1", &s)], BAZZITE, &rt('9')).runtime, None);
+        let p = pick(&[("/dev/sda1", &s)], BAZZITE, &rt('e'));
+        assert_eq!(p.runtime, None);
         assert_eq!(
             p.runtime_note.unwrap(),
             format!(
-                "the image store on /dev/sda1 has the installer runtime ghcr.io/o/psboot-install-runtime@{} for \
-                 another architecture, not this machine's ({ARCH}), which comes from its registry; storing the image \
-                 again on this machine adds it",
-                d('e')
+                "the image store on /dev/sda1 has the installer runtime {} for another architecture, not this \
+                 machine's ({ARCH}), which comes from its registry; storing the image again on this machine adds it",
+                rt('e')
             )
         );
         fs::remove_dir_all(&t).unwrap();
@@ -699,7 +595,7 @@ mod tests {
             layer.0
         );
         let digest = oci::digest(manifest.as_bytes());
-        let plan = psboot_images::store::Plan::new(manifest.as_bytes(), &digest, None).unwrap();
+        let plan = psboot_images::store::Plan::new(manifest.as_bytes(), &digest).unwrap();
         let dir = t.join("l");
         fs::create_dir_all(dir.join("blobs/sha256")).unwrap();
         for (d, b) in [&config, &layer, &(digest.clone(), manifest.clone().into_bytes())] {

@@ -28,9 +28,9 @@ fn method() {
         )
     };
     let reg = Registry::start(runtime(&w, "rt", &script("3|4) echo $METHOD_CONTRACT")), None);
-    fs::write(w.p("install.conf"), "list=test\n").unwrap();
+    fs::write(w.p("install.conf"), "").unwrap();
     let conf = w.p("install.conf").to_string_lossy().into_owned();
-    // The runtime by its digest, as a catalog names it.
+    // The runtime by its digest, as an installer names it.
     let run = |args: &[&str]| {
         let runtime = format!("ghcr.io/test/runtime@{}", reg.with(|s| sha256(&s.manifest())));
         let env = [

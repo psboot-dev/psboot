@@ -4,15 +4,16 @@ use super::child::{Doing, run_child};
 use super::free::{self, How};
 use super::hand::{self, Hand};
 use super::model::{
-    Found, Image, Part, Shown, about, contents, images, install_note, list, model, part_about, part_title,
-    settings_text, size, store_parts, targets,
+    Found, Image, Part, Shown, about, contents, images, install_note, model, part_about, part_title, settings_text,
+    size, store_parts, targets,
 };
 use super::screens::{Line, Screens, line};
 use crate::live::{self, Offer, Try};
 use crate::log;
 use psboot_blk::drives::Drive;
 use psboot_blk::free::Room;
-use psboot_images::catalog::List;
+use psboot_images::known::{self, Known};
+use psboot_images::registry::Reference;
 use psboot_images::settings::Backend;
 use psboot_images::store::DIR;
 
@@ -49,22 +50,22 @@ pub(crate) enum Outcome {
     Restart,
 }
 
-/// The drives and their image stores read again, after a store; the catalog as it came.
-pub(crate) fn again(look: &dyn Fn(bool) -> Found, old: Found) -> Found {
-    Found { catalog: old.catalog, changed: old.changed, ..look(false) }
+/// The drives and their image stores read again, after a store.
+pub(crate) fn again(look: &dyn Fn() -> Found, old: &Found) -> Found {
+    Found { changed: old.changed, ..look() }
 }
 
-/// The screens, from the image to the install's end; `look` reads the drives, the stores and, when asked to, the
-/// catalog. `live` boots an image to try it, and says why not; None: none is offered to try.
+/// The screens, from the image to the install's end; `look` reads the drives and the stores. `live` boots an image to
+/// try it, and says why not; None: none is offered to try.
 pub(crate) fn flow(
     s: &mut dyn Screens,
     i: &dyn Installer,
-    look: &dyn Fn(bool) -> Found,
+    look: &dyn Fn() -> Found,
     net: Option<&str>,
     live: Option<Boots>,
 ) -> Outcome {
     s.busy("Looking for images");
-    let mut found = look(true);
+    let mut found = look();
     match images_flow(s, i, look, &mut found, net, live) {
         Outcome::Nothing if found.changed => Outcome::Failed,
         o => o,
@@ -81,56 +82,77 @@ enum What<'a> {
     Download,
 }
 
+const NO_NETWORK: &str = "There is no network to download it with";
+
 fn images_flow(
     s: &mut dyn Screens,
     i: &dyn Installer,
-    look: &dyn Fn(bool) -> Found,
+    look: &dyn Fn() -> Found,
     found: &mut Found,
     net: Option<&str>,
     mut live: Option<Boots>,
 ) -> Outcome {
-    let list = list(found, i.list());
+    let known = i.images();
     let some = |found: &Found, live: bool| {
-        let images = images(&found.layouts, list.as_ref(), i.list());
-        let offers = if live { live::offers(found, Some(i).filter(|i| i.stores())) } else { vec![] };
-        // Those a store has with no catalog of the installer's are only tried.
+        let images = images(&found.layouts, &known);
+        let offers = if live { live::offers(found, Some(i).filter(|i| i.stores()), &known) } else { vec![] };
+        // Those stored under no reference are only tried.
         let (offers, only): (Vec<Offer>, Vec<Offer>) =
             offers.into_iter().partition(|o| images.iter().any(|m| m.image == o.image()));
         (images, offers, only)
     };
+    // The last picked, which the list comes back to, and the last typed.
+    let (mut last, mut typed) = (None, None);
     loop {
-        let (images, offers, only) = some(found, live.is_some());
-        if images.is_empty() && only.is_empty() {
-            let net = match &found.catalog {
-                None => "No network, and no image stored on a drive here.",
-                Some(_) => "None from the catalog, and no image stored on a drive here.",
-            };
-            s.tell(
-                "No image to install",
-                &format!("{net} Connect to a network, or {}.", i.words().store_how_in_menu()),
-            );
-            return Outcome::Nothing;
-        }
+        let (images, mut offers, only) = some(found, live.is_some());
         let try_only = only.iter().filter_map(|o| if let Offer::Ready(t) = o { Some(live::row(t)) } else { None });
+        let other = match net {
+            Some(_) => line("Another image", "Any bootc image in a registry, by its reference", "edit"),
+            None => Line { off: true, ..line("Another image", NO_NETWORK, "edit") },
+        };
         let lines: Vec<Line> = images
             .iter()
-            .map(|m| match (m.stored.is_empty(), m.offline) {
-                (true, _) => line(&m.name, format!("{}, from the network", m.tag), "network").value("Download"),
-                (false, true) => line(&m.name, format!("{}, stored on {}", m.tag, m.stored.join(", ")), "disk"),
-                (false, false) => line(
-                    &m.name,
-                    format!("{}, stored on {}; its installer from the network", m.tag, m.stored.join(", ")),
-                    "disk",
-                ),
+            .map(|m| {
+                let on = m.stored.join(", ");
+                match (m.stored.is_empty(), m.offline, net) {
+                    (true, _, Some(_)) => line(&m.name, format!("{}, from the network", m.image), "network"),
+                    (true, _, None) => {
+                        Line { off: true, ..line(&m.name, format!("{}. {NO_NETWORK}", m.image), "network") }
+                    }
+                    (false, true, _) => line(&m.name, format!("{}, stored on {on}", m.image), "disk").value("Stored"),
+                    (false, false, _) => {
+                        let sub = format!("{}, stored on {on}; its installer from the network", m.image);
+                        line(&m.name, sub, "disk").value("Stored")
+                    }
+                }
             })
             .chain(try_only.map(|l| l.value("Try only")))
+            .chain([other])
             .collect();
-        let Some(n) = s.choose("Image", &lines, 0) else { return Outcome::Nothing };
+        let at = last.as_ref().and_then(|l| images.iter().position(|m| m.image == *l));
+        let at = at.or(typed.as_ref().filter(|_| last.is_some()).map(|_| lines.len() - 1)).unwrap_or(0);
+        let Some(n) = s.choose("Image", &lines, at) else { return Outcome::Nothing };
+        if lines[n].off {
+            let note = format!("Connect to a network, or {}.", i.words().store_how_in_menu());
+            s.tell("No network", &note);
+            continue;
+        }
         if let (Some(o), Some(boot)) = (n.checked_sub(images.len()).and_then(|n| only.get(n)), &mut live) {
             live::try_it(s, i, look, found, o, *boot);
             continue;
         }
-        let image = images[n].clone();
+        let image = match images.get(n) {
+            Some(m) => m.clone(),
+            None => {
+                let Some(m) = another(s, typed.as_deref().unwrap_or_default(), &images, &known) else { continue };
+                typed = Some(m.image.clone());
+                if live.is_some() && i.stores() && !images.iter().any(|o| o.image == m.image) {
+                    offers.push(Offer::Download(m.clone()));
+                }
+                m
+            }
+        };
+        last = Some(image.image.clone());
         let mut how = vec![(What::Install, line("Install", install_note(&targets(found, i)), "install"))];
         if let Some(o) = offers.iter().find(|o| o.image() == image.image) {
             how.push((What::Try(o), line("Try without installing", o.note(), "play")));
@@ -149,7 +171,7 @@ fn images_flow(
         };
         match picked.map(|n| &how[n].0) {
             Some(What::Install) => {
-                if let Some(o) = after_image(s, i, look, found, &image, list.as_ref(), net) {
+                if let Some(o) = after_image(s, i, look, found, &image, net) {
                     return o;
                 }
             }
@@ -162,10 +184,28 @@ fn images_flow(
                 let saved = download(s, i, found, &image.image, &image.name, false);
                 if saved.is_some() {
                     s.busy("Looking for images");
-                    *found = again(look, std::mem::take(found));
+                    *found = again(look, found);
                 }
             }
             None => {}
+        }
+    }
+}
+
+/// The image whose reference is typed, `last` at first; None: Esc. One of `images` is that one.
+fn another(s: &mut dyn Screens, last: &str, images: &[Image], known: &[Known]) -> Option<Image> {
+    let mut text = last.to_string();
+    let mut note = "A bootc image for this machine, as quay.io/fedora/fedora-bootc:45".to_string();
+    loop {
+        text = s.ask("Image", &note, &text)?;
+        match Reference::parse(text.trim()) {
+            Ok(r) => {
+                let image = r.to_string();
+                let listed = images.iter().find(|m| m.image == image).cloned();
+                let name = known::named(known, &image);
+                return Some(listed.unwrap_or(Image { name, image, stored: vec![], offline: false }));
+            }
+            Err(e) => note = e,
         }
     }
 }
@@ -182,14 +222,11 @@ enum Place {
 fn after_image(
     s: &mut dyn Screens,
     i: &dyn Installer,
-    look: &dyn Fn(bool) -> Found,
+    look: &dyn Fn() -> Found,
     found: &mut Found,
     image: &Image,
-    list: Option<&List>,
     net: Option<&str>,
 ) -> Option<Outcome> {
-    // The catalog's runtime makes the root; a store that has the image names its own.
-    let runtime = list.and_then(|l| l.runtime.as_deref());
     loop {
         // Its only store is no drive to erase; its free space is as good as any.
         let mut shown: Vec<Shown> = targets(found, i);
@@ -235,7 +272,7 @@ fn after_image(
             (Some(How::Auto(gib)), Some(r)) => Place::Free(r, gib),
             (Some(How::Auto(_)), None) => Place::Erased,
             (Some(How::ByHand), _) => {
-                let Some(h) = hand::pick(s, i, found, look, list, &image.name, &drive.name) else { continue };
+                let Some(h) = hand::pick(s, i, found, look, net.is_some(), &image.name, &drive.name) else { continue };
                 target.settings = h.by.settings.clone();
                 drive = h.drive.clone();
                 Place::Hand(Box::new(h))
@@ -253,7 +290,7 @@ fn after_image(
         if s.choose(&head, &[line("Back", "", "back"), confirm], 0) != Some(1) {
             continue;
         }
-        let text = settings_text(image, &target, fs, backend, runtime).and_then(|text| match &place {
+        let text = settings_text(image, &target, fs, backend).and_then(|text| match &place {
             Place::Erased => Ok(text),
             Place::Free(_, gib) => free::settings(text, &free::label(&image.name, &found.drives), *gib, esp),
             Place::Hand(h) => free::settings(text + &h.parts()?, &h.label(&image.name, &found.drives), None, esp),

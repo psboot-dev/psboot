@@ -1,5 +1,4 @@
-//! `method ARGS`: the image list's method at the terminal, for the list's own commands (converting a root in place,
-//! for one). `--target T` in ARGS names a drive by the platform's name for it, which the method gets as devices
+//! `method ARGS`: the runtime's method at the terminal, for its commands (converting a root in place, for one). `--target T` in ARGS names a drive by the platform's name for it, which the method gets as devices
 //! ([`crate::platform::Platform::drive`]); the platform's steps it asks for while it runs are its `step`'s.
 use crate::Res;
 use crate::config::config;
@@ -39,10 +38,9 @@ pub fn run(args: &[&str]) -> Res {
     if let Some(d) = &d {
         args.splice(1..1, d.args.iter().cloned());
     }
-    let (mut found, mut runtime) = (Found::default(), config().runtime.clone());
+    let (mut found, runtime) = (Found::default(), &config().runtime);
     if let Some(image) = image_of(&args) {
-        found = store::find(&image, runtime.as_deref(), d.as_ref().map_or(&[][..], |d| &d.parts))?;
-        runtime = found.runtime.clone();
+        found = store::find(&image, runtime, d.as_ref().map_or(&[][..], |d| &d.parts))?;
         // Before the method writes: whether the bundle can still be had.
         if found.bad_kernel.is_some()
             && let Some((what, e)) = found.look_up_the_bundle()
@@ -51,7 +49,7 @@ pub fn run(args: &[&str]) -> Res {
         }
     }
     let mut code = 0;
-    with_runtime(runtime.as_deref(), found.runtime_layout.as_ref(), |runtime| {
+    with_runtime(runtime, found.runtime.as_ref(), |runtime| {
         let root = runtime.root;
         if let Some(l) = &found.image {
             args.splice(1..1, ["--source".to_string(), bind_source(root, l)?]);

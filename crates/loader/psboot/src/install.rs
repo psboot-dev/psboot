@@ -5,9 +5,9 @@
 //! in its free space. The image may be tried first ([`crate::live`]) and, with the installer's store command, one
 //! from the network saved in the image store on a USB drive's partition picked here. "Partition" changes a drive's
 //! partitions or deletes one psboot-install made ([`partition`]), and "Update psboot" in Settings has it put psboot's
-//! new boot files on the partition psboot was started from ([`update`]). psboot reads image stores read-only and the
-//! catalog into memory; what writes is the installer, started once the drive's erasing, the new partition, what is
-//! saved where or what is deleted is agreed to.
+//! new boot files on the partition psboot was started from ([`update`]). psboot reads image stores read-only; what
+//! writes is the installer, started once the drive's erasing, the new partition, what is saved where or what is
+//! deleted is agreed to.
 #![cfg_attr(not(feature = "install"), allow(dead_code, unused_imports))]
 use crate::menu::SETTINGS;
 pub(crate) use crate::stores::Layout;
@@ -93,9 +93,8 @@ impl Plugin for Install {
                 flow(&mut Ui(None), i, &found, net.as_deref(), live)
             }
             Item::Partition => {
-                // The catalog names the partitioning tool.
-                net();
-                partition::partition_flow(&mut Ui(None), i, &found::drives, (&remove::system, &remove::on_esp))
+                let net = net().is_some();
+                partition::partition_flow(&mut Ui(None), i, &found::drives, net, (&remove::system, &remove::on_esp))
             }
             Item::Update => {
                 update::flow(&mut Ui(None), i, update::esp().as_deref(), net().as_deref(), &crate::version())
@@ -155,7 +154,7 @@ pub(crate) use flow::{Outcome, flow};
 pub(crate) use flow::{Saved, again, download, save};
 pub(crate) use found::found;
 pub(crate) use model::{Found, model, size};
-pub(crate) use model::{Image, images, list, store_parts};
+pub(crate) use model::{Image, images, store_parts};
 pub use psboot_images::installer::Words;
 use screens::line;
 pub(crate) use screens::{Line, Screens, Ui};

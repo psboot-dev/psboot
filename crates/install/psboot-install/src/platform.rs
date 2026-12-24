@@ -8,13 +8,10 @@ use std::sync::OnceLock;
 
 /// A platform's names, in paths and messages.
 pub struct Names {
-    /// The catalog's list of its images, which image stores are read for, the installer's command, and how to store an
-    /// image without the network: the words its psboot's menu has too.
+    /// The installer's command, and how to store an image without the network: the words its psboot's menu has too.
     pub words: Words,
     /// The installer in an OS image, relative to /: what it runs as when the running program cannot be read.
     pub installer: &'static str,
-    /// The runtime an OS image names for the installer in it, relative to /: one line.
-    pub runtime: &'static str,
     /// At the root of the installer's initramfs, from the loader: the settings `auto` follows, and the time in unix
     /// seconds.
     pub settings: &'static str,
@@ -22,7 +19,7 @@ pub struct Names {
     /// The progress page's title, and the system its restart button starts.
     pub title: &'static str,
     pub restart_into: &'static str,
-    /// How to store an image again with this installer's catalog.
+    /// How to store an image again with this installer.
     pub store_again: &'static str,
     /// What takes an image from a store this installer wrote.
     pub store_users: &'static str,

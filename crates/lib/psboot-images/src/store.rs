@@ -1,20 +1,25 @@
 //! The image store: `psboot/images/` at the top of a partition (FAT, exFAT or ext4) of a USB drive, holding, in
-//! directories of any name, OCI image layouts as `skopeo copy --preserve-digests docker://<image>@<digest> oci:<dir>`
-//! writes them. A layout holds an image when its index.json names that image's manifest digest. Beside its
-//! index.json a layout has the catalog as it was when its image was stored: what names the image by that digest, and
-//! the runtime that installs it. Images stored on different days are each found by their own. A runtime named by an
-//! image index's digest is kept with its index: index.json names the index, then the index's manifest for each
-//! architecture stored there, with its platform ([`Plan::through`]).
+//! directories of any name, OCI image layouts. An image's index.json names its manifest by the reference it was stored
+//! by (`org.opencontainers.image.ref.name`), as `skopeo copy docker://<image> oci:<dir>:<image>` does. The installer's
+//! runtimes and a platform's kernel bundles are layouts too, in directories [`made_for`] tells. A runtime is named by
+//! its image index's digest and kept with its index: index.json names the index, then the index's manifest for each
+//! architecture stored there, with its platform ([`Plan::through`]). psboot 0.1 named no reference: the catalog beside
+//! index.json did, which [`images`] still reads.
+use crate::catalog::Catalog;
 use crate::oci::{self, CONFIG, Descriptor, INDEX, ImagePlatform, MANIFEST, Manifest, Platform, REF_NAME};
+use crate::registry::Reference;
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use psboot_json::{Json, quote};
 
 pub const DIR: &str = "psboot/images";
-/// In a layout's directory: the catalog its image was stored by.
+/// In a layout's directory: the catalog psboot 0.1 stored its image by.
 pub const CATALOG: &str = "catalog.json";
+/// The kinds of [`made_for`].
+pub const RUNTIME: &str = "runtime";
+pub const KERNEL: &str = "kernel";
 /// A layout's files besides its blobs.
 pub const OCI_LAYOUT: &str = "oci-layout";
 pub const INDEX_JSON: &str = "index.json";
@@ -53,16 +58,49 @@ pub fn holds_for(index_json: &str, digest: &str, p: &Platform) -> Result<bool, S
     if e.media_type != INDEX {
         return Ok(true);
     }
-    let beside: Vec<Descriptor> = m.iter().filter(|m| m.media_type != INDEX).cloned().collect();
-    if beside.iter().all(|m| m.platform.is_none()) {
-        return Ok(!beside.is_empty());
-    }
-    Ok(oci::pick(&beside, p).is_some())
+    Ok(has_for(m, p))
 }
 
-/// Of the layouts `(directory, its index.json)`, the first that holds `digest`; one that cannot be read is passed.
-pub fn find<'a>(layouts: impl IntoIterator<Item = (&'a str, &'a str)>, digest: &str) -> Option<&'a str> {
-    layouts.into_iter().find(|(_, i)| holds(i, digest) == Ok(true)).map(|(d, _)| d)
+/// Whether one of `m`'s manifests is for `p`, or any where none says its platform.
+fn has_for(mut m: Vec<Descriptor>, p: &Platform) -> bool {
+    m.retain(|m| m.media_type != INDEX);
+    match m.iter().all(|m| m.platform.is_none()) {
+        true => !m.is_empty(),
+        false => oci::pick(&m, p).is_some(),
+    }
+}
+
+/// Whether the directory `name` is one an installer made for a `kind` of its own (`runtime`, `kernel`), which is no
+/// image to install: `<kind>-<12 hex digits>`.
+pub fn made_for(kind: &str, name: &str) -> bool {
+    let hex = name.strip_prefix(kind).and_then(|r| r.strip_prefix('-')).unwrap_or_default();
+    hex.len() == 12 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The images for `p` the layout `name` holds, by the references they were stored by: those index.json names, and, in
+/// a layout of psboot 0.1, those the catalog beside it names. One that says no platform is for any.
+pub fn images(name: &str, index_json: &str, catalog: Option<&[u8]>, p: &Platform) -> Vec<(String, String)> {
+    if [RUNTIME, KERNEL].iter().any(|k| made_for(k, name)) {
+        return vec![];
+    }
+    let mut held = manifests(index_json).unwrap_or_default();
+    held.retain(|m| m.platform.as_ref().is_none_or(|i| p.fits(i)));
+    // Skopeo's own ref name may be a tag alone.
+    let reference = |n: &String| n.contains('/').then(|| Reference::parse(n).ok()).flatten().map(|r| r.to_string());
+    let mut out: Vec<(String, String)> =
+        held.iter().filter_map(|m| Some((reference(m.ref_name.as_ref()?)?, m.digest.clone()))).collect();
+    let old = catalog.and_then(|c| Catalog::parse(c).ok());
+    for (image, digest) in old.into_iter().flat_map(|c| c.images) {
+        if held.iter().any(|m| m.digest == digest) && !out.iter().any(|(i, _)| *i == image) {
+            out.push((image, digest));
+        }
+    }
+    out
+}
+
+/// Whether the layout `name` is an installer runtime for `p`.
+pub fn runtime_for(name: &str, index_json: &str, p: &Platform) -> bool {
+    made_for(RUNTIME, name) && manifests(index_json).is_ok_and(|m| has_for(m, p))
 }
 
 /// A directory's name for an image: its name and tag, in letters FAT keeps (lowercase, digits, `.`, `_`, `-`).
@@ -111,8 +149,8 @@ pub struct Blob {
     pub path: String,
 }
 
-/// How an image manifest goes into a layout of its own: the blobs, written first (the manifest's own last), then the
-/// catalog to [`CATALOG`], [`LAYOUT_VERSION`] to [`OCI_LAYOUT`] and `index_json` to [`INDEX_JSON`], so that a layout
+/// How an image manifest goes into a layout of its own: the blobs, written first (the manifest's own last), then
+/// [`LAYOUT_VERSION`] to [`OCI_LAYOUT`] and `index_json` to [`INDEX_JSON`], so that a layout
 /// cut short holds nothing.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Plan {
@@ -143,9 +181,8 @@ fn index_json(entries: &[String]) -> String {
 }
 
 impl Plan {
-    /// For the manifest `manifest`, which the registry sent for `digest`; `name` is index.json's ref name
-    /// (skopeo's `oci:<dir>:<name>`), or none as `oci:<dir>` writes it.
-    pub fn new(manifest: &[u8], digest: &str, name: Option<&str>) -> Result<Plan, String> {
+    /// For the manifest `manifest`, which the registry sent for `digest`; index.json gives it no name.
+    pub fn new(manifest: &[u8], digest: &str) -> Result<Plan, String> {
         oci::sha256(digest)?;
         if oci::digest(manifest) != digest {
             return Err(format!("{digest}: the manifest is not what it names"));
@@ -177,8 +214,15 @@ impl Plan {
             }
         }
         blobs.push(Blob { digest: digest.into(), size: manifest.len() as u64, path: oci::blob_path(digest)? });
-        let index_json = index_json(&[entry(MANIFEST, digest, manifest.len() as u64, None, name)]);
+        let index_json = index_json(&[entry(MANIFEST, digest, manifest.len() as u64, None, None)]);
         Ok(Plan { digest: digest.into(), blobs, index_json, index: None })
+    }
+
+    /// index.json names the manifest by the reference `name`, and says the platform it is for when that is known.
+    pub fn named(mut self, name: &str, platform: Option<&ImagePlatform>) -> Plan {
+        let size = self.blobs.last().map_or(0, |b| b.size);
+        self.index_json = index_json(&[entry(MANIFEST, &self.digest, size, platform, Some(name))]);
+        self
     }
 
     /// The same manifest, reached through the image index `index`, which the registry sent for `index_digest` and
@@ -264,7 +308,7 @@ mod tests {
     fn plans_a_layout() {
         let m = manifest(2 << 30);
         let digest = oci::digest(m.as_bytes());
-        let p = Plan::new(m.as_bytes(), &digest, Some("stable")).unwrap();
+        let p = Plan::new(m.as_bytes(), &digest).unwrap().named("stable", None);
         let got: Vec<_> = p.blobs.iter().map(|b| (b.digest.as_str(), b.size)).collect();
         let (a, b, c) = (d('a'), d('b'), d('c'));
         assert_eq!(got, [(c.as_str(), 15210), (a.as_str(), 2 << 30), (b.as_str(), 1 << 20), (&digest, m.len() as u64)]);
@@ -277,7 +321,7 @@ mod tests {
             )
         );
         assert!(holds(&p.index_json, &digest).unwrap() && !holds(&p.index_json, &a).unwrap());
-        let unnamed = Plan::new(m.as_bytes(), &digest, None).unwrap();
+        let unnamed = Plan::new(m.as_bytes(), &digest).unwrap();
         assert_eq!(manifests(&unnamed.index_json).unwrap()[0].ref_name, None);
         assert_eq!(manifests(&p.index_json).unwrap()[0].ref_name.as_deref(), Some("stable"));
         assert_eq!(layout(LAYOUT_VERSION), Ok(()));
@@ -287,14 +331,14 @@ mod tests {
     #[test]
     fn a_blob_over_4_gib_on_fat() {
         let m = manifest(5 << 30);
-        let p = Plan::new(m.as_bytes(), &oci::digest(m.as_bytes()), None).unwrap();
+        let p = Plan::new(m.as_bytes(), &oci::digest(m.as_bytes())).unwrap();
         assert_eq!(
             p.fits(FileSystem::Fat),
             Err(format!("{}: 5120 MiB, more than a file on Fat holds (4095 MiB)", d('a')))
         );
         assert!(p.fits(FileSystem::ExFat).is_ok() && p.fits(FileSystem::Ext4).is_ok());
         let m = manifest(u32::MAX as u64);
-        let p = Plan::new(m.as_bytes(), &oci::digest(m.as_bytes()), None).unwrap();
+        let p = Plan::new(m.as_bytes(), &oci::digest(m.as_bytes())).unwrap();
         assert!(p.fits(FileSystem::Fat).is_ok());
         assert_eq!(FileSystem::of("vfat"), Some(FileSystem::Fat));
         assert_eq!(FileSystem::of("ntfs"), None);
@@ -316,7 +360,7 @@ mod tests {
     fn refuses() {
         let m = manifest(1);
         let digest = oci::digest(m.as_bytes());
-        let e = |m: &str, d: &str| Plan::new(m.as_bytes(), d, None).unwrap_err();
+        let e = |m: &str, d: &str| Plan::new(m.as_bytes(), d).unwrap_err();
         assert_eq!(e(&m, &d('a')), format!("{}: the manifest is not what it names", d('a')));
         assert_eq!(e(&m, "sha256:x"), "sha256:x: not a sha256 digest");
         let docker = m.replace(
@@ -340,25 +384,39 @@ mod tests {
         assert!(holds("[]", &digest).is_err());
     }
 
-    /// index.json as skopeo writes it, with a name (`oci:<dir>:stable`) and without; the store's layouts found by
-    /// digest.
+    /// The images a layout has: by index.json's names, one that is a tag alone (`oci:<dir>:stable`) none; by the catalog
+    /// beside it; of a runtime, none.
     #[test]
-    fn finds_a_layout() {
-        let named = format!(
-            r#"{{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"{}","size":1404,"annotations":{{"org.opencontainers.image.ref.name":"stable"}}}}]}}"#,
-            d('a')
-        );
-        let unnamed = format!(
-            r#"{{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"{}","size":1404}}]}}"#,
+    fn the_images_of_a_layout() {
+        let index = |c: char, more: &str| {
+            format!(
+                r#"{{"schemaVersion":2,"manifests":[{{"mediaType":"{MANIFEST}","digest":"{}","size":1404{more}}}]}}"#,
+                d(c)
+            )
+        };
+        let named = |name: &str| format!(r#","annotations":{{"org.opencontainers.image.ref.name":"{name}"}}"#);
+        let amd64 = Platform { arch: "amd64", variant: None };
+        let of = |index: &str, catalog: Option<&str>| images("x", index, catalog.map(str::as_bytes), &amd64);
+        let is = |i: &str, c| vec![(i.to_string(), d(c))];
+        assert_eq!(of(&index('a', &named("ghcr.io/o/a:1")), None), is("ghcr.io/o/a:1", 'a'));
+        assert_eq!(of(&index('a', &named("ghcr.io/o/a")), None), is("ghcr.io/o/a:latest", 'a'));
+        assert_eq!(of(&index('a', &named("stable")), None), []);
+        assert_eq!(of(&index('a', ""), None), []);
+        assert_eq!(of("{", None), []);
+        for (arch, there) in [("amd64", true), ("arm64", false)] {
+            let platform = format!(r#","platform":{{"architecture":"{arch}","os":"linux"}}{}"#, named("ghcr.io/o/a:1"));
+            assert_eq!(of(&index('a', &platform), None).len(), usize::from(there), "{arch}");
+        }
+        let catalog = format!(
+            r#"{{"version":3,"platforms":{{"ps5":{{"images":[{{"image":"ghcr.io/o/a:1","digest":"{}"}},{{"image":"ghcr.io/o/b:1","digest":"{}"}}]}}}}}}"#,
+            d('a'),
             d('b')
         );
-        let layouts = [("broken", "{"), ("bazzite-stable", named.as_str()), ("bluefin-lts", unnamed.as_str())];
-        assert_eq!(find(layouts.iter().copied(), &d('a')), Some("bazzite-stable"));
-        assert_eq!(find(layouts.iter().copied(), &d('b')), Some("bluefin-lts"));
-        assert_eq!(find(layouts.iter().copied(), &d('c')), None);
-        assert_eq!(layout_name("bazzite", "stable"), "bazzite-stable");
-        assert_eq!(layout_name("Fedora/Kinoite", "4:3"), "fedora-kinoite-4-3");
-        assert_eq!(layout_name("..x", "y"), "x-y");
+        assert_eq!(of(&index('b', ""), Some(&catalog)), is("ghcr.io/o/b:1", 'b'));
+        assert_eq!(of(&index('b', ""), Some("{")), []);
+        assert_eq!(images("runtime-0123456789ab", &index('a', &named("ghcr.io/o/a:1")), None, &amd64), []);
+        assert!(made_for(RUNTIME, "runtime-0123456789ab") && !made_for(RUNTIME, "runtime-latest-0123456789ab"));
+        assert!(!made_for(KERNEL, "runtime-0123456789ab") && !made_for(KERNEL, "kernel-0123456789AB"));
     }
 
     /// A runtime's manifest reached through its index: index.json names the index, the manifest with its platform,
@@ -379,8 +437,7 @@ mod tests {
             entry(&md, "arm64")
         );
         let id = oci::digest(index.as_bytes());
-        let plan =
-            |also: &[Descriptor]| Plan::new(m.as_bytes(), &md, None).unwrap().through(index.as_bytes(), &id, also);
+        let plan = |also: &[Descriptor]| Plan::new(m.as_bytes(), &md).unwrap().through(index.as_bytes(), &id, also);
         let p = plan(&[]).unwrap();
         assert_eq!((p.digest.as_str(), p.index.as_deref()), (md.as_str(), Some(id.as_str())));
         assert_eq!(p.blobs.last().map(|b| (b.digest.as_str(), b.size)), Some((id.as_str(), index.len() as u64)));
@@ -412,13 +469,12 @@ mod tests {
             (Ok(true), Ok(true))
         );
         // A plain manifest's layout holds it for any platform.
-        let plain = Plan::new(m.as_bytes(), &md, None).unwrap();
+        let plain = Plan::new(m.as_bytes(), &md).unwrap();
         assert_eq!(holds_for(&plain.index_json, &md, &amd64), Ok(true));
         // An index that is not what it names, or does not name the manifest.
-        assert!(Plan::new(m.as_bytes(), &md, None).unwrap().through(index.as_bytes(), &d('1'), &[]).is_err());
+        assert!(Plan::new(m.as_bytes(), &md).unwrap().through(index.as_bytes(), &d('1'), &[]).is_err());
         let other = index.replace(&md, &d('8'));
-        let e =
-            Plan::new(m.as_bytes(), &md, None).unwrap().through(other.as_bytes(), &oci::digest(other.as_bytes()), &[]);
+        let e = Plan::new(m.as_bytes(), &md).unwrap().through(other.as_bytes(), &oci::digest(other.as_bytes()), &[]);
         assert!(e.unwrap_err().ends_with(&format!("the index does not name {md}")));
     }
 }

@@ -3,7 +3,7 @@
 //! the image's kernel, and an initrd of psboot's live /init (the bootc set's), what tells it where the squashfs files
 //! are, and the modules it needs to get there. psboot reads the drive and writes nothing to it. "Install from bootc"
 //! (crate::install) offers it for the image picked; with a store command, its installer makes a stored image ready to
-//! try, or downloads one of the catalog, on a USB drive's partition picked here, in psboot/images/ there. Without an
+//! try, or downloads another, on a USB drive's partition picked here, in psboot/images/ there. Without an
 //! installer, "Try Linux" in the Advanced menu has the images that are ready. Not when locked down: what it boots is
 //! not signed.
 #![cfg_attr(not(feature = "live"), allow(dead_code))]
@@ -12,9 +12,8 @@ use crate::stores::{Layout, with_store};
 use crate::stub::Stub;
 use crate::{Boot, Picked, Place, Plugin, log, policy, scratch, ui};
 use psboot_formats::cpio::{self, Entry};
-use psboot_images::catalog::{self, Catalog};
+use psboot_images::known::{self, Known};
 use psboot_images::live::{self, Description};
-use psboot_images::store as layout;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -72,10 +71,9 @@ pub(crate) fn init() -> bool {
 pub(crate) enum Offer {
     /// Its live files are there.
     Ready(Try),
-    /// Stored without them, on a partition the installer stores on: its name, its tag and its reference as its
-    /// catalog has them.
-    Make { name: String, tag: String, image: String, layout: Layout },
-    /// The catalog's, from the network.
+    /// Stored without them, on a partition the installer stores on: its name and its reference.
+    Make { name: String, image: String, layout: Layout },
+    /// From the network.
     Download(Image),
 }
 
@@ -99,39 +97,33 @@ impl Offer {
     }
 }
 
-/// What to offer: the images ready to try; with an installer that stores, the stored ones it makes ready, then the
-/// catalog's that are neither.
-pub(crate) fn offers(found: &Found, i: Option<&dyn Installer>) -> Vec<Offer> {
-    let ready = tries(&found.layouts);
+/// What to offer: the images ready to try; with an installer that stores, the stored ones it makes ready, then those
+/// of `known` that are neither.
+pub(crate) fn offers(found: &Found, i: Option<&dyn Installer>, known: &[Known]) -> Vec<Offer> {
+    let ready = tries(&found.layouts, known);
     let Some(i) = i else { return ready.into_iter().map(Offer::Ready).collect() };
     let parts = store_parts(found, i);
     let ours = |dev: &str| parts.iter().any(|p| p.dev == dev && p.out.is_none());
     let mut make = vec![];
     for l in found.layouts.iter().filter(|l| l.live.is_none() && ours(&l.dev)) {
-        let Some(own) = l.catalog.as_deref().and_then(|c| catalog::list(c, i.list()).ok()) else { continue };
-        let held = |o: &catalog::Offer| o.digest.as_deref().is_some_and(|d| layout::holds(&l.index, d) == Ok(true));
-        for o in own.offered().into_iter().filter(held) {
-            make.push(Offer::Make { name: o.name, tag: o.tag, image: o.image, layout: l.clone() });
+        for (image, _) in l.images() {
+            make.push(Offer::Make { name: known::named(known, &image), image, layout: l.clone() });
         }
     }
     let has = |image: &str| {
         ready.iter().any(|t| t.live.image == image)
             || make.iter().any(|m| matches!(m, Offer::Make { image: i, .. } if i == image))
     };
-    let list = install::list(found, i.list());
-    let net: Vec<Offer> = install::images(&[], list.as_ref(), i.list())
-        .into_iter()
-        .filter(|m| !has(&m.image))
-        .map(Offer::Download)
-        .collect();
+    let net: Vec<Offer> =
+        install::images(&[], known).into_iter().filter(|m| !has(&m.image)).map(Offer::Download).collect();
     ready.into_iter().map(Offer::Ready).chain(make).chain(net).collect()
 }
 
 /// "Try Linux": the images ready to try, until Esc; `look` reads the drives and the stores; `boot` boots one, and says
 /// why not.
-pub(crate) fn flow(s: &mut dyn Screens, look: &dyn Fn(bool) -> Found, boot: &mut dyn FnMut(&Try) -> String) {
+pub(crate) fn flow(s: &mut dyn Screens, look: &dyn Fn() -> Found, boot: &mut dyn FnMut(&Try) -> String) {
     s.busy("Looking for images");
-    let tries = tries(&look(false).layouts);
+    let tries = tries(&look().layouts, &known::builtin());
     if tries.is_empty() {
         let note = "No image stored on a drive here has live files: its installer's store --live makes them.";
         return s.tell("No image to try", note);
@@ -144,7 +136,12 @@ pub(crate) fn flow(s: &mut dyn Screens, look: &dyn Fn(bool) -> Found, boot: &mut
 
 /// An image ready to try, in a list.
 pub(crate) fn row(t: &Try) -> Line {
-    Line { title: t.name.clone(), sub: format!("{}, on {}", t.tag, t.layout.drive), icon: "play", ..Line::default() }
+    Line {
+        title: t.name.clone(),
+        sub: format!("{}, on {}", t.live.image, t.layout.drive),
+        icon: "play",
+        ..Line::default()
+    }
 }
 
 fn tried(s: &mut dyn Screens, t: &Try, boot: &mut dyn FnMut(&Try) -> String) {
@@ -157,7 +154,7 @@ fn tried(s: &mut dyn Screens, t: &Try, boot: &mut dyn FnMut(&Try) -> String) {
 pub(crate) fn try_it(
     s: &mut dyn Screens,
     i: &dyn Installer,
-    look: &dyn Fn(bool) -> Found,
+    look: &dyn Fn() -> Found,
     found: &mut Found,
     offer: &Offer,
     boot: &mut dyn FnMut(&Try) -> String,
@@ -178,8 +175,8 @@ pub(crate) fn try_it(
         },
     };
     s.busy("Looking for images");
-    *found = again(look, std::mem::take(found));
-    match tries(&found.layouts).into_iter().find(|t| t.layout.dev == dev && t.live.image == *image) {
+    *found = again(look, found);
+    match tries(&found.layouts, &i.images()).into_iter().find(|t| t.layout.dev == dev && t.live.image == *image) {
         Some(t) => tried(s, &t, boot),
         None => s.tell("Cannot try it", &format!("No live files of {image} on {dev} after all")),
     }
@@ -189,33 +186,17 @@ pub(crate) fn try_it(
 #[derive(Debug, PartialEq)]
 pub(crate) struct Try {
     pub name: String,
-    pub tag: String,
     pub layout: Layout,
     pub live: Description,
 }
 
-/// The layouts with live files, named as the catalog they were stored by names their image, else by its reference.
-pub(crate) fn tries(layouts: &[Layout]) -> Vec<Try> {
-    let mut out = vec![];
-    for l in layouts {
-        let Some(live) = &l.live else { continue };
-        let catalog = l.catalog.as_deref().and_then(|c| Catalog::parse(c).ok());
-        let offer = catalog
-            .iter()
-            .flat_map(|c| c.platforms.values())
-            .flat_map(|p| p.offered())
-            .find(|o| o.image == live.image && o.digest.as_deref() == Some(&live.digest));
-        let (name, tag) = match offer {
-            Some(o) => (o.name, o.tag),
-            None => {
-                let (name, tag) =
-                    live.image.rsplit_once(':').filter(|(_, t)| !t.contains('/')).unwrap_or((&live.image, ""));
-                (name.rsplit('/').next().unwrap_or(name).to_string(), tag.to_string())
-            }
-        };
-        out.push(Try { name, tag, layout: l.clone(), live: live.clone() });
-    }
-    out
+/// The layouts with live files, named as `known` names their image.
+pub(crate) fn tries(layouts: &[Layout], known: &[Known]) -> Vec<Try> {
+    let one = |l: &Layout| {
+        let live = l.live.clone()?;
+        Some(Try { name: known::named(known, &live.image), layout: l.clone(), live })
+    };
+    layouts.iter().filter_map(one).collect()
 }
 
 /// The kernel and initrd, in memory, and kexecs them; why not.
@@ -298,15 +279,8 @@ pub(crate) fn options(own: &str, cmdline: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn layout(name: &str, catalog: Option<String>, live: Option<Description>) -> Layout {
-        Layout {
-            drive: "sdb".into(),
-            dev: "/dev/sdb1".into(),
-            name: name.into(),
-            catalog: catalog.map(String::into_bytes),
-            live,
-            ..Layout::default()
-        }
+    fn layout(name: &str, live: Option<Description>) -> Layout {
+        Layout { drive: "sdb".into(), dev: "/dev/sdb1".into(), name: name.into(), live, ..Layout::default() }
     }
 
     #[test]
@@ -319,25 +293,14 @@ mod tests {
             squashfs: vec!["root.0.squashfs".into()],
             ..Description::default()
         };
-        let catalog = format!(
-            r#"{{"version":3,"platforms":{{"ps5":{{"method":"bootc","images":[{{"name":"Bazzite","image":"ghcr.io/o/bazzite:stable","tag":"stable","digest":"{}"}}]}}}}}}"#,
-            d('a')
-        );
+        let known = [Known { name: "Bazzite".into(), image: "ghcr.io/o/bazzite:stable".into() }];
         let l = [
-            layout("a", Some(catalog.clone()), Some(live("ghcr.io/o/bazzite:stable", 'a'))),
-            layout("b", Some(catalog.clone()), None),
-            layout("c", None, Some(live("quay.io/fedora/fedora-bootc:42", 'c'))),
-            layout("d", Some(catalog), Some(live("ghcr.io/o/bazzite:stable", 'e'))),
+            layout("a", Some(live("ghcr.io/o/bazzite:stable", 'a'))),
+            layout("b", None),
+            layout("c", Some(live("quay.io/fedora/fedora-bootc:42", 'c'))),
         ];
-        let t: Vec<(String, String, String)> = tries(&l).into_iter().map(|t| (t.name, t.tag, t.layout.name)).collect();
-        assert_eq!(
-            t,
-            [
-                ("Bazzite".into(), "stable".into(), "a".into()),
-                ("fedora-bootc".into(), "42".into(), "c".into()),
-                ("bazzite".into(), "stable".into(), "d".into())
-            ]
-        );
+        let t: Vec<(String, String)> = tries(&l, &known).into_iter().map(|t| (t.name, t.layout.name)).collect();
+        assert_eq!(t, [("Bazzite".into(), "a".into()), ("fedora-bootc 42".into(), "c".into())]);
     }
 
     #[test]

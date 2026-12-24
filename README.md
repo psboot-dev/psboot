@@ -362,6 +362,8 @@ cargo run -p psboot-build -- target/x86_64-unknown-linux-musl/release/psboot wor
 (its inputs at its top). `build/install.sh x86_64` builds psboot-install; the C in its TLS needs musl-gcc (Debian's
 and Ubuntu's `musl-tools`). `build/runtime.sh` builds the runtime an installer makes a root in (`build/runtime`, with
 the install method, `crates/install/psboot-method`) and the partitioning tool "Partition" runs (`build/partitioner`).
+The installers name both by digest (`crates/lib/psboot-images/src/pins`), and `.github/workflows/installer-bump.yml`
+keeps them current; `PSBOOT_INSTALL_RUNTIME=` and `PSBOOT_INSTALL_PARTITIONER=` name others at build time.
 
 `psboot-build` without arguments prints its usage. What the initramfs and each plugin hold is a set in
 `crates/tools/psboot-build/sets`: `<name>/files/` goes in as it is, with its modes (a `files/init` in the initramfs
@@ -377,11 +379,12 @@ it says why and restarts the machine after 30 seconds, or stays on the message w
 command line. With an installer that has a store command, both save images in `psboot/images/` on a USB drive's FAT or
 exFAT partition picked in the menu, after a screen that says so: "Download to a USB drive" an image from the network,
 "Try without installing" a stored image's live files or an image from the network with them, then boots it.
-psboot-install's config (`etc/psboot/install.conf`: `list=`, the catalog's list) may name `update=`, an https://
-directory with psboot's ESP files and their `SHA256SUMS`: then "Update psboot" in Settings, in the Advanced menu,
-downloads and checks the files that differ and, after a screen that lists them, puts them on the partition psboot was
-started from, nothing else on it changed. What else the installer may write to a drive, each after a screen that says
-what changes:
+The images it offers by name are those of `crates/lib/psboot-images/src/known`, or `image=REFERENCE NAME` lines in
+psboot-install's config (`etc/psboot/install.conf`); any other bootc image's reference can be typed. The config may
+name `update=`, an https:// directory with psboot's ESP files and their `SHA256SUMS`: then "Update psboot" in Settings,
+in the Advanced menu, downloads and checks the files that differ and, after a screen that lists them, puts them on the
+partition psboot was started from, nothing else on it changed. What else the installer may write to a drive, each after
+a screen that says what changes:
 
 - "Install": a new partition in free space with nothing erased, or the whole drive or the partition picked erased;
   with some layouts the boot entries on psboot's ESP too.
@@ -390,7 +393,7 @@ what changes:
 - Before either, a partition table whose second copy is damaged written again from the whole one.
 
 What psboot shares with the images repository, psboot-ps5 and psboot-asahi is in
-[docs/contracts.md](docs/contracts.md): the image catalog, the method contract, the kernel bundle, the installer
+[docs/contracts.md](docs/contracts.md): the image store, the method contract, the kernel bundle, the installer
 protocol, `connection.json`, the sets, the build scripts' command lines, and the platform API (psboot's crates as
 psboot-ps5 uses them, changed at a pin bump).
 

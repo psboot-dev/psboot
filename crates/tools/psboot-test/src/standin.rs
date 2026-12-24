@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const MIB: usize = 1 << 20;
-/// The installer runtime's repository, as images publishes it.
+/// The installer runtime's repository, as psboot publishes it.
 pub const RUNTIME_REPO: &str = "test/psboot-install-runtime";
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const INDEX: &str = "application/vnd.oci.image.index.v1+json";
@@ -25,8 +25,6 @@ pub struct State {
     pub cut: bool,
     pub slow: bool,
     pub manifests: Vec<String>,
-    /// Served as /images.json, as on the Pages site.
-    pub images: String,
     /// Served as /ps5-linux-loader.elf.
     pub loader: Vec<u8>,
     /// OCI images by repository, tag and digest, before any other name's manifest; a tag names the first that has it.
@@ -83,7 +81,7 @@ impl Oci {
         Oci { repo: repo.into(), tag: tag.into(), digest: sha256(&manifest), manifest, blobs, media_type, children }
     }
 
-    /// One architecture's installer runtime as images publishes it: an artifact manifest of `layer`, an empty config.
+    /// One architecture's installer runtime as psboot publishes it: an artifact manifest of `layer`, an empty config.
     pub fn artifact(repo: &str, layer: Vec<u8>) -> Oci {
         let config = b"{}".to_vec();
         let manifest = json!({
@@ -120,7 +118,7 @@ impl Oci {
         Oci::of(repo, tag, manifest, blobs.collect(), MANIFEST, vec![])
     }
 
-    /// The installer runtime as images publishes it, [`RUNTIME_REPO`]:`tag` named by its index's digest: the index
+    /// The installer runtime as psboot publishes it, [`RUNTIME_REPO`]:`tag` named by its index's digest: the index
     /// over an amd64 artifact of `layer` and an arm64 one of other bytes.
     pub fn runtime_index(tag: &str, layer: Vec<u8>) -> Oci {
         let arm64 = [b"arm64 ".as_slice(), &layer].concat();
@@ -157,7 +155,6 @@ impl Registry {
             cut: true,
             slow: false,
             manifests: vec![],
-            images: String::new(),
             loader: vec![],
             oci: vec![],
             blobs_asked: vec![],
@@ -264,9 +261,7 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
         let status = if start > 0 { "206 Partial Content" } else { "200 OK" };
         return head(&mut c, status, body.len() - start, &kind)?.write_all(&body[start..]);
     }
-    let body = if path == "/images.json" && !s.images.is_empty() {
-        s.images.clone().into_bytes()
-    } else if path == "/ps5-linux-loader.elf" && !s.loader.is_empty() {
+    let body = if path == "/ps5-linux-loader.elf" && !s.loader.is_empty() {
         s.loader.clone()
     } else if path.starts_with("/token") && path.contains("service=standin") {
         json!({"token": "t"}).to_string().into_bytes()

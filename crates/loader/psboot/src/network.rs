@@ -371,9 +371,9 @@ pub use fetch::fetch;
 pub use fetch::get;
 use fetch::{below, local, typed};
 use trust::{entry_doubt, file_url, is_uki, origin, pinned};
-use up::{asked_for, host_boots, lost, start, started_from_network};
 #[cfg(any(feature = "install", feature = "live"))]
-pub(crate) use {fetch::download, up::ready};
+pub(crate) use up::ready;
+use up::{asked_for, host_boots, lost, start, started_from_network};
 
 #[cfg(test)]
 mod tests {

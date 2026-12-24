@@ -30,6 +30,8 @@ impl Line {
 pub(crate) trait Screens {
     /// The line picked, None for Esc.
     fn choose(&mut self, head: &str, items: &[Line], default: usize) -> Option<usize>;
+    /// What is typed, `text` at first; None for Esc.
+    fn ask(&mut self, label: &str, note: &str, text: &str) -> Option<String>;
     fn tell(&mut self, label: &str, note: &str);
     fn show(&mut self, head: &str, text: &str);
     /// Shown until the next screen.
@@ -67,6 +69,11 @@ impl Screens for Ui {
             ui::Choice::Boot(n) => Some(n),
             _ => None,
         }
+    }
+
+    fn ask(&mut self, label: &str, note: &str, text: &str) -> Option<String> {
+        self.0 = None;
+        ui::edit(title(), label, note, text)
     }
 
     fn tell(&mut self, label: &str, note: &str) {

@@ -1,12 +1,11 @@
 //! What the screens are made of: the drives and images found, and their text.
 use super::api::{ByHand, Installer, Target};
 use super::{Layout, free};
-use crate::log;
 use crate::stores::part_node;
 use psboot_blk::drives::Drive;
 use psboot_blk::free::Room;
 use psboot_blk::gpt;
-use psboot_images::catalog::{self, List};
+use psboot_images::known::{self, Known};
 use psboot_images::oci::Platform;
 use psboot_images::settings::{self, Backend, Filesystem};
 use psboot_images::store as layout;
@@ -20,8 +19,6 @@ pub(crate) struct Found {
     /// The device psboot's directory is on.
     pub home: Vec<String>,
     pub layouts: Vec<Layout>,
-    /// The catalog: None without a network, else what came.
-    pub catalog: Option<Result<Vec<u8>, String>>,
     /// The partition psboot was started from, as "Update psboot" knows it.
     pub esp: Option<String>,
     /// The partitioning tool ran: the drives' partitions may not be the ones the menu read.
@@ -34,40 +31,30 @@ pub(crate) struct Image {
     pub name: String,
     /// Its reference, as `image=` names it.
     pub image: String,
-    pub tag: String,
     /// The drives that have it in an image store; none: from the network.
     pub stored: Vec<String>,
-    /// A store has its runtime too, for this machine: it needs no network.
+    /// A store has a runtime too, for this machine: it needs no network.
     pub offline: bool,
 }
 
-/// The images to offer: those in image stores, each stored as its own catalog says, in the stores' order; then the
-/// catalog's that no store has. Ones not pushed yet are left out.
-pub(crate) fn images(layouts: &[Layout], catalog: Option<&List>, list: &str) -> Vec<Image> {
+/// The images to offer: those in image stores, in the stores' order, then those of `known` that no store has.
+pub(crate) fn images(layouts: &[Layout], known: &[Known]) -> Vec<Image> {
+    let offline = layouts.iter().any(|l| layout::runtime_for(&l.name, &l.index, &Platform::NATIVE));
     let mut out: Vec<Image> = vec![];
     for l in layouts {
-        let Some(own) = l.catalog.as_deref().and_then(|c| catalog::list(c, list).ok()) else { continue };
-        let here = |d: &str, r: &Layout| layout::holds_for(&r.index, d, &Platform::NATIVE) == Ok(true);
-        let runtime = own.runtime_digest().is_some_and(|d| layouts.iter().any(|r| here(d, r)));
-        let held = |o: &catalog::Offer| o.digest.as_deref().is_some_and(|d| layout::holds(&l.index, d) == Ok(true));
-        for o in own.offered().into_iter().filter(held) {
-            match out.iter_mut().find(|i| i.image == o.image) {
-                Some(i) => {
-                    if !i.stored.contains(&l.drive) {
-                        i.stored.push(l.drive.clone());
-                    }
-                    i.offline |= runtime;
-                }
+        for (image, _) in l.images() {
+            match out.iter_mut().find(|i| i.image == image) {
+                Some(i) if i.stored.contains(&l.drive) => {}
+                Some(i) => i.stored.push(l.drive.clone()),
                 None => {
-                    let stored = vec![l.drive.clone()];
-                    out.push(Image { name: o.name, image: o.image, tag: o.tag, stored, offline: runtime })
+                    out.push(Image { name: known::named(known, &image), image, stored: vec![l.drive.clone()], offline })
                 }
             }
         }
     }
-    for o in catalog.map(List::offered).unwrap_or_default() {
-        if o.digest.is_some() && !out.iter().any(|i| i.image == o.image) {
-            out.push(Image { name: o.name, image: o.image, tag: o.tag, stored: vec![], offline: false });
+    for k in known {
+        if !out.iter().any(|i| i.image == k.image) {
+            out.push(Image { name: k.name.clone(), image: k.image.clone(), stored: vec![], offline: false });
         }
     }
     out
@@ -210,18 +197,10 @@ pub(crate) fn about(s: &Shown) -> String {
 }
 
 /// The settings the installer is started with.
-pub(crate) fn settings_text(
-    image: &Image,
-    t: &Target,
-    fs: &Filesystem,
-    backend: Backend,
-    runtime: Option<&str>,
-) -> Result<String, String> {
+pub(crate) fn settings_text(image: &Image, t: &Target, fs: &Filesystem, backend: Backend) -> Result<String, String> {
     let mut text = String::new();
     for (k, v) in
         [(settings::IMAGE, image.image.as_str()), (settings::FILESYSTEM, fs.name), (settings::BACKEND, backend.name())]
-            .into_iter()
-            .chain(runtime.map(|r| (settings::RUNTIME, r)))
     {
         settings::check(k, v)?;
         text.push_str(&format!("{k}={v}\n"));
@@ -232,18 +211,6 @@ pub(crate) fn settings_text(
         text.push_str(&format!("{l}\n"));
     }
     Ok(text)
-}
-
-/// The catalog's list of `found`, when it came and can be read.
-pub(crate) fn list(found: &Found, name: &str) -> Option<List> {
-    match &found.catalog {
-        Some(Ok(b)) => catalog::list(b, name).map_err(|e| log!("install: the catalog: {e}")).ok(),
-        Some(Err(e)) => {
-            log!("install: no catalog: {e}");
-            None
-        }
-        None => None,
-    }
 }
 
 /// A partition an image is saved on: its drive, its device, what it is called, its file system, its size, and why

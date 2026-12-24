@@ -1,81 +1,52 @@
 # Contracts between psboot and the other repositories
 
-What psboot shares with the images repository, psboot-ps5 and psboot-asahi: the image catalog, the install method,
+What psboot shares with the images repository, psboot-ps5 and psboot-asahi: the image store, the install method,
 the kernel bundle, the installer protocol, `connection.json`, psboot-build's sets, the build scripts' command lines
 and the platform API. This file is the one place that states them.
 
 ## Versioning
 
-- The catalog's `version` and the method's `contract` are read at run time: a reader refuses a number it does not speak.
-  The kernel bundle, the installer protocol, `connection.json` and the sets have their number here only.
-- A reader ignores catalog keys it does not know. Adding a key to the catalog does not raise its version.
+- The method's `contract` is read at run time: a reader refuses a number it does not speak. The image store, the kernel
+  bundle, the installer protocol, `connection.json` and the sets have their number here only.
 - Only a breaking change raises a number: a key, option, step or file removed or renamed, a meaning or type
   changed, or something added that the other side must understand to work. The method refuses options it
   does not know, so a new option that the installer passes to the method is a breaking change.
 
-## Image catalog, version 3
+## Image store, 2
 
-`https://images.psboot.dev/catalog.json`, written by the images repository's `.github/workflows/catalog.yml`. An image
-store keeps a copy beside each image (`catalog.json`). psboot-images reads it
-(`crates/lib/psboot-images/src/catalog.rs`, for psboot, psboot-install and psboot-registry), and so does psboot-ps5's
-payload (its `ps5` list).
+`psboot/images/` at the top of a FAT, exFAT or ext4 partition of a USB drive: OCI image layouts, one a directory. An
+installer's `store` and psboot-ps5's payload write it (`psboot_registry::store`); psboot's menu and the installers read
+it (`psboot_images::store`).
 
-Top level:
+| Directory | Holds |
+|---|---|
+| `<name>-<tag>-<12 hex>/`, or any other name | An image: one manifest, for one machine. `index.json` names it by the reference it was stored by (`org.opencontainers.image.ref.name`, with registry and tag), and gives its `platform` where it is known. `skopeo copy docker://IMAGE oci:DIR:IMAGE` writes the same. |
+| `runtime-<12 hex>/` | An installer runtime by its index's digest: `index.json` names the index, then the index's manifest for each architecture stored there. |
+| `kernel-<12 hex>/` | A kernel bundle (below). |
 
-| Key | Type | Meaning |
-|---|---|---|
-| `version` | number | `3` |
-| `platforms` | object | One list for each platform (`ps5`, `asahi`), by its name. |
+- The 12 hex digits are the first of the digest. A directory without `index.json` is a download cut short, which the
+  next one goes on from.
+- `live/` in an image's directory: its live files (`psboot_images::live`).
+- An image is found by its reference, or by its digest when it is named by one. It is installed by the runtime its
+  installer pins when a store has it, else by one stored for this machine: no network is needed.
+- psboot 0.1 wrote the catalog it stored an image by beside `index.json` (`catalog.json`) and no reference: such a store
+  is still read.
 
-A list:
-
-| Key | Type | Meaning |
-|---|---|---|
-| `method` | string | How its images install. `bootc` is the only value. |
-| `runtime` | string, optional | `ghcr.io/<owner>/psboot-install-runtime@sha256:<hex>`: the runtime the installer runs the method in, by the digest of its index. It is absent before one is pushed. A runtime not named by a sha256 digest is refused. |
-| `partitioner` | string, optional | `ghcr.io/<owner>/psboot-partitioner@sha256:<hex>`: a partitioning tool with a screen of its own, unpacked as the runtime is. psboot-install runs its `/usr/libexec/psboot-partitioner` chrooted, with the machine's `/dev`, `/proc`, `/sys` and `/usr/lib/modules`, on the disks `PSBOOT_DISKS` names (`/dev/nbd0 /dev/nbd1`), until it exits. psboot-images keeps it as read (`catalog::List::other`). |
-| `boot_files` | string, `ps5` only | `ghcr.io/<owner>/psboot-ps5@sha256:<hex>`: the boot files psboot-ps5's payload takes when its settings name none. psboot-images keeps it as read (`catalog::List::other`); psboot does not use it. |
-| `images` | list, optional | Image entries, in the order a chooser shows them. |
-| `per_release` | list, optional | Images built for each release of their base. |
-
-An image entry:
-
-| Key | Type | Meaning |
-|---|---|---|
-| `name` | string | The image's name in the list. |
-| `base` | string | The base image it is built on, with its tag. |
-| `kernel` | string, optional | The kernel it takes in place of the platform's usual one (`ogc`), as the images repository's `.github/images.json` names it. |
-| `image` | string | `ghcr.io/<owner>/<platform>-<name>:<tag>` |
-| `tag` | string | The tag of `image`. |
-| `aliases` | list of strings, optional | The image's other tags that named the same manifest when the catalog was made, version-sorted. |
-| `digest` | string, optional | `sha256:<hex>`: the manifest `tag` named when the catalog was made. It is absent or null before the image is pushed. Any other value is refused. |
-
-An entry without `name`, `image` or `tag` is left out.
-
-A `per_release` entry:
-
-| Key | Type | Meaning |
-|---|---|---|
-| `name` | string | The image's name in the list. |
-| `base` | string | The base's repository, without a tag. |
-| `image` | string | `ghcr.io/<owner>/<platform>-<name>:latest` |
-| `releases` | list, optional | One entry for each release tag the image has (`latest` and release numbers), `latest` first, then the newest. It is absent before the image is pushed. |
-
-A release has `tag`, `image` and `digest`, as an image entry has them. A release without `tag` or `image` is left out.
-
-A `digest` is also the digest in the `index.json` of an OCI image layout copied by it (`skopeo copy
---preserve-digests docker://<image>@<digest> oci:DIR`). An installer finds an image in an image store by it.
+psboot 0.1's installers read https://images.psboot.dev/catalog.json (version 3; its keys are in this file at
+[v0.1.2](https://github.com/psboot-dev/psboot/blob/v0.1.2/docs/contracts.md)). Its last copy stays there for them, and
+nothing newer reads it.
 
 ## Install method contract, 4
 
-The installer (psboot-install, psboot-ps5's ps5-install) unpacks the list's `runtime` and runs its method chrooted
-into it. The method knows how the images install; the installer knows the platform and its drives.
+The installer (psboot-install, psboot-ps5's ps5-install) unpacks its runtime and runs the runtime's method
+chrooted into it. The method knows how the images install; the installer knows the platform and its drives.
 
 The runtime is `ghcr.io/<owner>/psboot-install-runtime`, an OCI index for amd64 and arm64 of an artifact with one
 layer, a `tar.zst` of its file system. `build/runtime.sh` builds it from `build/runtime` and the method,
 `crates/install/psboot-method`; tests.yml pushes it (`.github/workflows/runtime.yml`). Its tag
 `contract-<n>` is the newest build whose method speaks contract n, and `latest` the newest of all. A build is never
-deleted, so a digest stays good.
+deleted, so a digest stays good. psboot-install, and with it every platform's installer, names its runtime by digest
+(`crates/lib/psboot-images/src/pins/runtime.pin`): a pull request that raises the contract moves that pin too.
 
 - The method is `/usr/libexec/psboot-install/method` in the runtime.
 - `method contract` prints a number and exits with 0: the one in `METHOD_CONTRACT` when the method speaks it, else the
@@ -105,9 +76,9 @@ deleted, so a digest stays good.
 - `--home HOME`: the partition HOME has an ext4, btrfs or xfs file system, which the installed system mounts as `/home`,
   read-write, in every later deployment too. The method writes nothing to HOME, and fails before it writes PART when it
   cannot do this. Without it, `/home` is in the root.
-- `--source oci:DIR`: DIR is `/run/psboot-install/source`, a read-only OCI image layout with IMAGE by the digest the
-  catalog names. The method installs from it and fetches nothing for the image. The installed root follows IMAGE on
-  its registry all the same.
+- `--source oci:DIR`: DIR is `/run/psboot-install/source`, a read-only OCI image layout that holds IMAGE's manifest and
+  no other. The method installs from it and fetches nothing for the image. The installed root follows IMAGE on its
+  registry all the same.
 - `METHOD_PLATFORM` is a program that does the platform's steps. The method asks for these only:
   - `env`, before anything else in every command but `contract` and `backends`: it prints `KEY=value` lines, the
     environment the platform's drives need, which the method sets for itself and the tools it runs. None for
@@ -230,7 +201,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   there. A platform with an installer of its own has a link to it at that path. Without ROOT it then runs the
   bundle's `hook setup /`, when there is one.
 
-## Installer protocol, 1
+## Installer protocol, 2
 
 Between psboot's menu ("Install from bootc", "Partition", "Update psboot") and an installer (psboot-install,
 psboot-ps5's ps5-install), and between `auto` and its progress page. The words are in `psboot_images::installer` and
@@ -239,7 +210,7 @@ psboot-ps5's ps5-install), and between `auto` and its progress page. The words a
 | What | Form | From | To |
 |---|---|---|---|
 | Settings | A file of `key=value` lines (below), mode 0600: `/run/psboot-install.conf` (psboot), `/run/psboot-ps5-install.conf` (psboot-ps5) | The menu, psboot-ps5's payload | The installer, by `--settings` |
-| Command | `auto LABEL=<label> --settings FILE [--net IFACE]`; `store --to DEV [--live] -- IMAGE`; psboot-install only: `remove DRIVE N --name NAME -y [--esp PART]`, `repair DRIVE -y`, `partitioner REF`, then `partition DRIVE`, `update --esp PART [--check] [--net IFACE]` | The menu | The installer |
+| Command | `auto LABEL=<label> --settings FILE [--net IFACE]`; `store --to DEV [--live] -- IMAGE`; psboot-install only: `remove DRIVE N --name NAME -y [--esp PART]`, `repair DRIVE -y`, `partitioner`, then `partition DRIVE`, `update --esp PART [--check] [--net IFACE]` | The menu | The installer |
 | Log | Lines on stdout and stderr, each `<program>: <text>` | The installer | The menu's screen |
 | Step | `<program>: step: TEXT` | The installer | The menu's screen |
 | Progress | `<program>: progress: N% DETAIL` (N of 100, a tenth at most), or `<program>: progress: DETAIL` | The installer | The menu's screen |
@@ -254,7 +225,7 @@ The settings' keys (`psboot_images::settings`). The first line of a key counts; 
 
 | Key | Meaning |
 |---|---|
-| `image` | The image: a reference, or an alias of one, from the platform's catalog list. |
+| `image` | The image's reference. |
 | `target` | The drive by the platform's name for it (ps5: `m2`, `usb`), or `free`: a new partition in a drive's free space, or `part`: `root_part` of a drive. |
 | `drive`, `drive_size` | The drive by the kernel's name (`sda`) and its size in bytes; refused when they do not name one disk. |
 | `usb_size` | The USB drive of this many bytes, partitioned when it is not yet. |
@@ -263,15 +234,20 @@ The settings' keys (`psboot_images::settings`). The first line of a key counts; 
 | `root_part`, `home_part` | With `target=part`: the GUID of the partition for the root, which is erased, and of one mounted as `/home` (ext4, btrfs, xfs), which is not; none, `/home` is in the root. |
 | `label`, `filesystem`, `backend` | The root's label, file system (`ext4`, `btrfs`, `xfs`) and bootc backend (`ostree`, `composefs`); empty, the defaults. |
 | `esp` | With `target=free` or `part` and a backend with boot files on an ESP: psboot's ESP (`/dev/nvme0n1p4`), never formatted. |
-| `runtime` | The installer runtime, `<repository>@sha256:<hex>`, the catalog's. |
+| `runtime` | Another installer runtime than the one the installer pins, `<repository>@sha256:<hex>`. |
 | `dryrun` | Anything but `0`: look up the drive, image stores, the network and the registries only. |
 | `time` | Unix seconds when the settings were written. |
 | `wifi_ssid`, `wifi_psk` | The Wi-Fi to join. |
 
 psboot-install's own config, `/etc/psboot/install.conf` in psboot's initramfs (the install set's
-`PSBOOT_INSTALLER_CONF`), has the same form: `list=` (the catalog list, required), `update=` (an https:// directory
-with psboot's ESP files and their `SHA256SUMS`), `kernel=`, `native=`, `variants=` and `signer=`
-(the kernel bundle).
+`PSBOOT_INSTALLER_CONF`), has the same form: `update=` (an https:// directory with psboot's ESP files and their
+`SHA256SUMS`), `kernel=`, `native=`, `variants=` and `signer=` (the kernel bundle), and `image=REFERENCE NAME` lines,
+the images psboot's menu names in place of its own (`crates/lib/psboot-images/src/known`). Every line is optional.
+
+The partitioning tool, `ghcr.io/<owner>/psboot-partitioner` (`build/partitioner`, `partitioner.pin` beside
+`runtime.pin`), is an artifact as the runtime is. psboot-install runs its `/usr/libexec/psboot-partitioner` chrooted,
+with the machine's `/dev`, `/proc`, `/sys` and `/usr/lib/modules`, on the disks `PSBOOT_DISKS` names (`/dev/nbd0
+/dev/nbd1`), until it exits.
 
 ## connection.json, 1
 
@@ -373,6 +349,12 @@ psboot-asahi and the images repository build psboot's programs and use none of i
   `psboot-install`; both re-export what a platform needs of psboot's other crates.
 - A platform's installer program is `psboot_install::main_with(platform, program)`: the command line, the commands
   every installer has, the words it runs its own program with and the copy in the runtime are psboot-install's.
+- An image is a reference everywhere (`psboot_registry::Reference`): a platform keeps no list of images and asks for
+  none. The names for some are `psboot_images::known::builtin()`'s, or those a platform gives (`known::read`), and any
+  other image is called by its reference (`known::name`).
+- The runtime and the partitioning tool are `psboot_images::pins`', in the program by digest. A platform that builds
+  with others sets `PSBOOT_INSTALL_RUNTIME` and `PSBOOT_INSTALL_PARTITIONER`; one that pins artifacts of its own
+  (psboot-ps5's boot files) does it in its own build.
 - What uboot-shim leaves in memory is in 1 MiB at 8 MiB that no OS gets (`uefi/src/layout.rs`). From the bottom: the page
   tables and the GDT U-Boot keeps, the firmware's memory map, the page of slots (`uefi/src/slots.rs`), the platform's
   hook (`FREE`, 64 KiB), `SCRATCH` (64 KiB, the platform's, for the OS to read) and U-Boot's first stack. A platform's

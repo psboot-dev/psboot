@@ -4,8 +4,9 @@ use super::model::{about, contents, part_about, part_title, settings_text, targe
 use super::*;
 use psboot_blk::drives::{Partition, Table};
 use psboot_blk::gpt;
-use psboot_images::catalog::{self, List};
 use psboot_images::installer::Words;
+use psboot_images::known::Known;
+use psboot_images::oci::ARCH;
 use psboot_images::settings::{self, Backend, FILESYSTEMS, Filesystem, SharedEsp};
 use std::collections::VecDeque;
 use std::process::Child;
@@ -19,88 +20,73 @@ fn d(c: char) -> String {
 
 const O: &str = "ghcr.io/o/ps5-";
 
-/// The runtime [`catalog_json`] names.
-fn runtime() -> String {
-    format!("{O}install-runtime@sha256:{}", "e".repeat(64))
+/// A layout as an installer stores one: `name`'s of `O`, for the digest.
+fn stored(drive: &str, digest: &str, name: &str) -> Layout {
+    let own = format!(r#","annotations":{{"org.opencontainers.image.ref.name":"{O}{name}:stable"}}"#);
+    layout(drive, digest, if name.is_empty() { "" } else { &own })
 }
 
-/// A catalog whose ps5 list has bazzite (digest a), bluefin (b), an image not pushed yet, and the runtime (e).
-fn catalog_json(bluefin: char) -> String {
-    format!(
-        r#"{{"version":3,"platforms":{{"ps5":{{"method":"bootc","runtime":"{O}install-runtime@{rt}","images":[
-  {{"name":"bazzite","image":"{O}bazzite:stable","tag":"stable","digest":"{a}"}},
-  {{"name":"bluefin","image":"{O}bluefin:stable","tag":"stable","digest":"{b}"}},
-  {{"name":"aurora","image":"{O}aurora:stable","tag":"stable"}}]}}}}}}"#,
-        rt = d('e'),
-        a = d('a'),
-        b = d(bluefin),
-    )
+/// One of a runtime, for `arch`.
+fn runtime(drive: &str, arch: &str) -> Layout {
+    let own = format!(r#","platform":{{"architecture":"{arch}","os":"linux"}}"#);
+    Layout { name: "runtime-eeeeeeeeeeee".into(), ..layout(drive, &d('e'), &own) }
 }
 
-fn index(digest: &str) -> String {
-    format!(
-        r#"{{"schemaVersion":2,"manifests":[{{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"{digest}","size":1}}]}}"#
-    )
+fn layout(drive: &str, digest: &str, own: &str) -> Layout {
+    let index = format!(
+        r#"{{"schemaVersion":2,"manifests":[{{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"{digest}","size":1{own}}}]}}"#
+    );
+    Layout { drive: drive.into(), dev: format!("/dev/{drive}1"), index, ..Layout::default() }
 }
 
-fn stored(drive: &str, digest: &str, catalog: Option<&str>) -> Layout {
-    Layout {
-        drive: drive.into(),
-        dev: format!("/dev/{drive}1"),
-        index: index(digest),
-        catalog: catalog.map(|c| c.as_bytes().to_vec()),
-        ..Layout::default()
-    }
-}
-
-fn ps5(b: &[u8]) -> List {
-    catalog::list(b, "ps5").unwrap()
+/// The stand-in's own list.
+fn two() -> Vec<Known> {
+    ["bazzite", "bluefin"].map(|n| Known { name: n.into(), image: format!("{O}{n}:stable") }).to_vec()
 }
 
 #[test]
-fn stored_images_first_then_the_catalogs() {
-    let cat = catalog_json('b');
-    // On sdb: bazzite, stored by the catalog of its day; its runtime (no catalog, as store keeps one); bluefin by an
-    // older catalog, whose digest is another (c).
+fn stored_images_first_then_the_known_ones() {
+    let known = two();
+    // On sdb: bazzite and a runtime; on sdc: one the list does not have, skopeo's own copy under no name, bazzite
+    // again.
     let layouts = [
-        stored("sdb", &d('a'), Some(&cat)),
-        stored("sdb", &d('e'), None),
-        stored("sdc", &d('c'), Some(&catalog_json('c'))),
-        stored("sdc", &d('a'), Some(&cat)),
-        // Skopeo's own copy, with no catalog: no image's.
-        stored("sdc", &d('b'), None),
+        stored("sdb", &d('a'), "bazzite"),
+        runtime("sdb", ARCH),
+        stored("sdc", &d('c'), "aurora"),
+        stored("sdc", &d('b'), ""),
+        stored("sdc", &d('a'), "bazzite"),
     ];
-    let got = images(&layouts, Some(&ps5(cat.as_bytes())), "ps5");
+    let got = images(&layouts, &known);
     let names: Vec<(&str, Vec<&str>, bool)> =
         got.iter().map(|i| (i.name.as_str(), i.stored.iter().map(String::as_str).collect(), i.offline)).collect();
-    // The catalog's bluefin is the same reference as the stored one: offered once, as stored; aurora is not pushed.
-    assert_eq!(names, [("bazzite", vec!["sdb", "sdc"], true), ("bluefin", vec!["sdc"], true)]);
-    assert_eq!(got[1].image, format!("{O}bluefin:stable"));
-    // Without the network: the stores only. Without a runtime stored: the network for it.
-    let alone = images(&layouts[..1], None, "ps5");
-    assert_eq!((alone.len(), alone[0].offline, alone[0].tag.as_str()), (1, false, "stable"));
-    // The catalog alone.
-    let net = images(&[], Some(&ps5(cat.as_bytes())), "ps5");
+    let want =
+        [("bazzite", vec!["sdb", "sdc"], true), ("ps5-aurora stable", vec!["sdc"], true), ("bluefin", vec![], false)];
+    assert_eq!(names, want);
+    // Without a runtime stored, or with another machine's: the network for it.
+    assert!(!images(&layouts[..1], &known)[0].offline);
+    let other = if ARCH == "arm64" { "amd64" } else { "arm64" };
+    assert!(!images(&[layouts[0].clone(), runtime("sdb", other)], &known)[0].offline);
+    let net = images(&[], &known);
     assert_eq!(net.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["bazzite", "bluefin"]);
-    assert!(net.iter().all(|i| i.stored.is_empty() && !i.offline));
-    assert!(images(&layouts, None, "asahi").is_empty());
-    // A runtime named by its index's digest: offline only with the index's manifest for this machine beside it.
-    let by_index = |arch: &str| {
-        let index = format!(
-            r#"{{"schemaVersion":2,"manifests":[{{"mediaType":"{}","digest":"{}","size":1}},
-              {{"mediaType":"{}","digest":"{}","size":1,"platform":{{"architecture":"{arch}","os":"linux"}}}}]}}"#,
-            psboot_images::oci::INDEX,
-            d('e'),
-            psboot_images::oci::MANIFEST,
-            d('f')
-        );
-        Layout { index, ..stored("sdb", &d('e'), None) }
-    };
-    let other = if psboot_images::oci::ARCH == "arm64" { "amd64" } else { "arm64" };
-    for (arch, offline) in [(psboot_images::oci::ARCH, true), (other, false)] {
-        let got = images(&[layouts[0].clone(), by_index(arch)], None, "ps5");
-        assert_eq!(got[0].offline, offline, "{arch}");
-    }
+}
+
+/// A store of psboot 0.1: its images by the catalog beside each.
+#[test]
+fn an_older_store() {
+    let catalog = format!(
+        r#"{{"version":3,"platforms":{{"ps5":{{"method":"bootc","images":[
+  {{"name":"bazzite","image":"{O}bazzite:stable","tag":"stable","digest":"{}"}},
+  {{"name":"bluefin","image":"{O}bluefin:stable","tag":"stable","digest":"{}"}}]}}}}}}"#,
+        d('a'),
+        d('b')
+    );
+    let l = Layout { catalog: Some(catalog.into_bytes()), ..stored("sdb", &d('a'), "") };
+    let got = images(&[l, runtime("sdb", ARCH)], &[]);
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        (got[0].name.as_str(), &got[0].image, got[0].offline),
+        ("ps5-bazzite stable", &format!("{O}bazzite:stable"), true)
+    );
 }
 
 fn drive(name: &str, size: u64, usb: bool, model: &str, parts: &[(&str, &str, &str)]) -> Drive {
@@ -161,7 +147,11 @@ impl StandIn {
 
 impl Installer for StandIn {
     fn words(&self) -> Words {
-        Words { list: "ps5", command: "ps5-install", download: None }
+        Words { command: "ps5-install", download: None }
+    }
+
+    fn images(&self) -> Vec<Known> {
+        two()
     }
 
     fn targets(&self, drives: &[Drive]) -> Vec<Target> {
@@ -223,8 +213,8 @@ impl Installer for StandIn {
         if self.hand { super::free::by_hand(drive, esp) } else { None }
     }
 
-    fn partitioner(&self, reference: &str) -> Result<Child, String> {
-        self.divided.lock().unwrap().push(reference.into());
+    fn partitioner(&self) -> Result<Child, String> {
+        self.divided.lock().unwrap().push("the tool".into());
         self.child()
     }
 
@@ -265,7 +255,7 @@ impl Installer for StandIn {
     }
 }
 
-pub(crate) fn found(cat: Option<&str>) -> Found {
+pub(crate) fn found() -> Found {
     Found {
         drives: vec![
             drive("nvme0n1", 2_000_398_934_016, false, "WD_BLACK SN850X", &[]),
@@ -276,15 +266,14 @@ pub(crate) fn found(cat: Option<&str>) -> Found {
         ],
         running: vec!["sdc".into()],
         home: vec!["/dev/sdc1".into()],
-        layouts: vec![stored("sdb", &d('a'), Some(&catalog_json('b'))), stored("sdb", &d('e'), None)],
-        catalog: cat.map(|c| Ok(c.as_bytes().to_vec())),
+        layouts: vec![stored("sdb", &d('a'), "bazzite"), runtime("sdb", ARCH)],
         ..Found::default()
     }
 }
 
 #[test]
 fn drives_as_shown() {
-    let f = found(None);
+    let f = found();
     let i = StandIn::default();
     let shown = targets(&f, &i);
     let lines: Vec<(String, String)> = shown.iter().map(|s| (model(s.drive), about(s))).collect();
@@ -296,7 +285,7 @@ fn drives_as_shown() {
     ];
     assert_eq!(lines, want.map(|(a, b)| (a.to_string(), b.to_string())));
     // psboot runs from sda, which the platform installs to as well.
-    let f = Found { running: vec!["sda".into()], ..found(None) };
+    let f = Found { running: vec!["sda".into()], ..found() };
     assert_eq!(targets(&f, &i)[1].out, None);
     assert_eq!(
         (size(999_999_999), size(1_500_000_000), size(512 << 20)),
@@ -312,13 +301,7 @@ fn drives_as_shown() {
 }
 
 fn image(name: &str) -> Image {
-    Image {
-        name: name.into(),
-        image: format!("{O}{name}:stable"),
-        tag: "stable".into(),
-        stored: vec![],
-        offline: false,
-    }
+    Image { name: name.into(), image: format!("{O}{name}:stable"), stored: vec![], offline: false }
 }
 
 #[test]
@@ -328,19 +311,17 @@ fn the_settings_for_each_choice() {
         settings: "target=usb\ndrive=sda\ndrive_size=32017047552\n".into(),
         ..Default::default()
     };
-    let rt = runtime();
-    let text = settings_text(&image("bazzite"), &usb, &settings::BTRFS, Backend::Composefs, Some(&rt)).unwrap();
+    let text = settings_text(&image("bazzite"), &usb, &settings::BTRFS, Backend::Composefs).unwrap();
     assert_eq!(
         text,
         format!(
-            "image={O}bazzite:stable\nfilesystem=btrfs\nbackend=composefs\nruntime={rt}\ntarget=usb\ndrive=sda\n\
+            "image={O}bazzite:stable\nfilesystem=btrfs\nbackend=composefs\ntarget=usb\ndrive=sda\n\
              drive_size=32017047552\n"
         )
     );
     assert_eq!(settings::drive(&text), Ok(Some(("sda", 32017047552))));
     let m2 = Target { settings: "target=m2\n\ndrive=nvme0n1\ndrive_size=2000398934016".into(), ..Default::default() };
-    // No catalog came: the installer's own runtime, or a store's.
-    let text = settings_text(&image("bluefin"), &m2, &settings::EXT4, Backend::Ostree, None).unwrap();
+    let text = settings_text(&image("bluefin"), &m2, &settings::EXT4, Backend::Ostree).unwrap();
     assert!(
         text.ends_with("filesystem=ext4\nbackend=ostree\ntarget=m2\ndrive=nvme0n1\ndrive_size=2000398934016\n"),
         "{text}"
@@ -348,21 +329,22 @@ fn the_settings_for_each_choice() {
     // What the installer would refuse is refused here.
     let bad = Target { settings: "drive=/dev/sda\n".into(), ..Default::default() };
     assert_eq!(
-        settings_text(&image("x"), &bad, &settings::EXT4, Backend::Ostree, None),
+        settings_text(&image("x"), &bad, &settings::EXT4, Backend::Ostree),
         Err("drive /dev/sda: a disk's name, as sda".into())
     );
     let bare = Target { settings: "usb\n".into(), ..Default::default() };
-    assert!(settings_text(&image("x"), &bare, &settings::EXT4, Backend::Ostree, None).is_err());
+    assert!(settings_text(&image("x"), &bare, &settings::EXT4, Backend::Ostree).is_err());
     let mut broken = image("x");
     broken.image = "a\nb".into();
-    assert!(settings_text(&broken, &usb, &settings::EXT4, Backend::Ostree, None).is_err());
-    assert!(settings_text(&image("x"), &usb, &settings::EXT4, Backend::Ostree, Some("a\nb")).is_err());
+    assert!(settings_text(&broken, &usb, &settings::EXT4, Backend::Ostree).is_err());
 }
 
 /// Keys pressed: each screen's answer in turn, and what the screens showed.
 #[derive(Default)]
 pub(crate) struct Keys {
     pub answers: VecDeque<Option<usize>>,
+    /// What is typed, in turn.
+    pub typed: VecDeque<Option<String>>,
     pub seen: Vec<String>,
     /// Watching the install: Cancel first, then until it ends.
     pub cancel: bool,
@@ -408,6 +390,11 @@ impl Screens for Keys {
         self.answers.pop_front().unwrap_or(None)
     }
 
+    fn ask(&mut self, label: &str, note: &str, text: &str) -> Option<String> {
+        self.seen.push(format!("ask {label} ({note}): {text}"));
+        self.typed.pop_front().unwrap_or(None)
+    }
+
     fn tell(&mut self, label: &str, note: &str) {
         self.seen.push(format!("tell {label}: {note}"));
     }
@@ -446,7 +433,7 @@ impl Screens for Keys {
 }
 
 /// The flow with nothing to try.
-fn flow(k: &mut Keys, i: &dyn Installer, look: &dyn Fn(bool) -> Found, net: Option<&str>) -> Outcome {
+fn flow(k: &mut Keys, i: &dyn Installer, look: &dyn Fn() -> Found, net: Option<&str>) -> Outcome {
     super::flow(k, i, look, net, None)
 }
 
@@ -454,18 +441,10 @@ fn walk(keys: &[Option<usize>], i: &StandIn, f: Found) -> (Outcome, Keys) {
     walk_on(keys, i, vec![f])
 }
 
-/// `looks`: what the drives are found with, first, then after each store; a look without the catalog has none.
-pub(crate) fn looks(looks: Vec<Found>) -> impl Fn(bool) -> Found {
-    let n = Mutex::new(vec![]);
+/// `looks`: what the drives are found with, first, then after each store.
+pub(crate) fn looks(looks: Vec<Found>) -> impl Fn() -> Found {
     let looks = Mutex::new(VecDeque::from(looks));
-    move |catalog| {
-        n.lock().unwrap().push(catalog);
-        let mut f = looks.lock().unwrap().pop_front().expect("no more looks");
-        if !catalog {
-            f.catalog = None;
-        }
-        f
-    }
+    move || looks.lock().unwrap().pop_front().expect("no more looks")
 }
 
 fn walk_on(keys: &[Option<usize>], i: &StandIn, f: Vec<Found>) -> (Outcome, Keys) {
@@ -480,7 +459,7 @@ fn an_install_from_the_screens() {
     // bluefin from the network; the M.2 SSD; btrfs; Esc on the confirmation (Back), then the USB drive sda, ext4,
     // Erase; Boot it.
     let keys = [Some(1), Some(0), Some(1), None, Some(1), Some(0), Some(1), Some(0)];
-    let (o, k) = walk(&keys, &i, found(Some(&catalog_json('b'))));
+    let (o, k) = walk(&keys, &i, found());
     assert_eq!(o, Outcome::Boot);
     let started = i.started.lock().unwrap();
     assert_eq!(started.len(), 1);
@@ -488,9 +467,8 @@ fn an_install_from_the_screens() {
         started[0],
         (
             format!(
-                "image={O}bluefin:stable\nfilesystem=ext4\nbackend=ostree\nruntime={}\ntarget=usb\ndrive=sda\n\
-                 drive_size=32017047552\n",
-                runtime()
+                "image={O}bluefin:stable\nfilesystem=ext4\nbackend=ostree\ntarget=usb\ndrive=sda\n\
+                 drive_size=32017047552\n"
             ),
             Some("eth0".into())
         )
@@ -498,7 +476,7 @@ fn an_install_from_the_screens() {
     let seen = k.seen.join("\n");
     let want = [
         "busy Looking for images",
-        "Image [0]: bazzite | stable, stored on sdb; bluefin | stable, from the network",
+        "Image [0]: bazzite | ghcr.io/o/ps5-bazzite:stable, stored on sdb; bluefin | ghcr.io/o/ps5-bluefin:stable, from the network",
         "Install bluefin on [0]: WD_BLACK SN850X (nvme0n1) | M.2 SSD, 2.0 TB: blank; SanDisk 3.2Gen1 (sda) | USB drive, 32 GB: ps5boot, ps5root",
         "File system [0]: ext4 | Default; btrfs | ; xfs | ",
         "Erase WD_BLACK SN850X (nvme0n1)? [0]: Back | ; Erase the M.2 SSD WD_BLACK SN850X (nvme0n1), 2.0 TB | It is blank. Then bluefin is installed.",
@@ -512,7 +490,7 @@ fn an_install_from_the_screens() {
         at += seen[at..].find(w).unwrap_or_else(|| panic!("no {w:?} after {at} in\n{seen}"));
     }
     // The image's line says where it is from; the store's drive is no target.
-    assert!(seen.contains("bazzite | stable, stored on sdb"), "{seen}");
+    assert!(seen.contains("bazzite | ghcr.io/o/ps5-bazzite:stable, stored on sdb"), "{seen}");
     assert!(!seen.contains("(sdb) |") && !seen.contains("\nsdb |"), "{seen}");
 }
 
@@ -525,7 +503,7 @@ fn a_stored_image_cancelled_and_failed() {
     // No network: bazzite from the store, its runtime there too; the SSD; xfs; Erase. Cancel, which is agreed to.
     let keys = [Some(0), Some(0), Some(2), Some(1)];
     let mut k = Keys { answers: keys.into_iter().collect(), cancel: true, stop: true, ..Default::default() };
-    let o = flow(&mut k, &i, &|_| found(None), None);
+    let o = flow(&mut k, &i, &found, None);
     // The menu reads the drives again: the installer may have changed their partitions.
     assert_eq!(o, Outcome::Failed);
     assert!(*i.cancelled.lock().unwrap());
@@ -533,7 +511,7 @@ fn a_stored_image_cancelled_and_failed() {
     assert_eq!(started[0].1, None);
     assert!(started[0].0.starts_with(&format!("image={O}bazzite:stable\nfilesystem=xfs\n")), "{}", started[0].0);
     let seen = k.seen.join("\n");
-    assert!(seen.contains("Image [0]: bazzite | stable, stored on sdb\n"), "{seen}");
+    assert!(seen.contains("Image [0]: bazzite | ghcr.io/o/ps5-bazzite:stable, stored on sdb; bluefin | "), "{seen}");
     assert!(seen.contains("confirm Stop the install?"), "{seen}");
     assert!(
         seen.contains(
@@ -545,21 +523,53 @@ fn a_stored_image_cancelled_and_failed() {
 }
 
 #[test]
-fn nothing_to_install() {
+fn without_a_network() {
     let i = StandIn::default();
-    let none = Found { layouts: vec![], ..found(None) };
-    let (o, k) = walk(&[], &i, none);
-    assert_eq!(o, Outcome::Nothing);
-    assert_eq!(
-        k.seen.last().unwrap(),
-        "tell No image to install: No network, and no image stored on a drive here. Connect to a network, or store one on a USB drive (ps5-install store IMAGE --to DRIVE in Linux)."
-    );
-    // A catalog that cannot be had is as none.
-    let failed = Found { layouts: vec![], catalog: Some(Err("no plugin takes it".into())), ..found(None) };
-    let (_, k) = walk(&[], &i, failed);
-    assert!(k.seen.last().unwrap().starts_with("tell No image to install: None from the catalog"));
+    let none = Found { layouts: vec![], ..found() };
+    let mut k = Keys::new(&[Some(0), Some(2), None]);
+    assert_eq!(flow(&mut k, &i, &looks(vec![none]), None), Outcome::Nothing);
+    k.saw(&[
+        "Image [0]: bazzite | ghcr.io/o/ps5-bazzite:stable. There is no network to download it with (grey); bluefin | ",
+        "Another image | There is no network to download it with (grey)",
+        "tell No network: Connect to a network, or store one on a USB drive (ps5-install store IMAGE --to DRIVE in \
+         Linux).",
+        "tell No network",
+        "Image [0]",
+    ]);
+}
+
+/// An image that is not listed: its reference typed, asked again while it is none; one that is listed is that one.
+#[test]
+fn another_image() {
+    let i = StandIn { script: "echo ps5-install: done".into(), stores: true, ..Default::default() };
+    let typed =
+        [None, Some("Fedora Bootc"), Some(" quay.io/fedora/fedora-bootc:45 "), Some("ghcr.io/o/ps5-bazzite:stable")];
+    // Esc from the prompt; a bad one, a good one, then Esc on what to do with it; bazzite, stored: Install, the SSD.
+    let mut k = Keys {
+        typed: typed.map(|t| t.map(String::from)).into(),
+        ..Keys::new(&[Some(2), Some(2), None, Some(2), Some(0), None, None])
+    };
+    assert_eq!(flow(&mut k, &i, &looks(vec![found()]), Some("eth0")), Outcome::Nothing);
+    k.saw(&[
+        "Image [0]",
+        "ask Image (A bootc image for this machine, as quay.io/fedora/fedora-bootc:45): \n",
+        "Image [0]",
+        "ask Image (A bootc image for this machine, as quay.io/fedora/fedora-bootc:45): \n",
+        "ask Image (Fedora Bootc: bad repository name",
+        "): Fedora Bootc\n",
+        "fedora-bootc 45 [0]: Install | On a drive this erases; Download to a USB drive",
+        "Image [2]",
+        "ask Image (A bootc image for this machine, as quay.io/fedora/fedora-bootc:45): quay.io/fedora/fedora-bootc:45\n",
+        "Install bazzite on [0]",
+        "Image [0]",
+    ]);
+}
+
+#[test]
+fn no_drive_to_install_to() {
+    let i = StandIn::default();
     // Only drives it may not erase: said so, then the images again; Esc there.
-    let few = Found { drives: found(None).drives[2..].to_vec(), ..found(None) };
+    let few = Found { drives: found().drives[2..].to_vec(), ..found() };
     let (o, k) = walk(&[Some(0)], &i, few);
     assert_eq!(o, Outcome::Nothing);
     assert!(
@@ -575,18 +585,17 @@ fn nothing_to_install() {
 #[test]
 fn downloaded_to_a_usb_drive() {
     let i = StandIn { script: "echo ps5-install: stored".into(), stores: true, ..Default::default() };
-    let cat = catalog_json('b');
-    let mut after = found(Some(&cat));
-    after.layouts.push(stored("sdb", &d('b'), Some(&cat)));
+    let mut after = found();
+    after.layouts.push(stored("sdb", &d('b'), "bluefin"));
     // bluefin, from the network; Download; sdb's STORE; Back on the confirmation; STORE again, Save. The list again,
     // bluefin stored now; Esc.
     let keys = [Some(1), Some(1), Some(1), None, Some(1), Some(1), None];
-    let (o, k) = walk_on(&keys, &i, vec![found(Some(&cat)), after]);
+    let (o, k) = walk_on(&keys, &i, vec![found(), after]);
     assert_eq!(o, Outcome::Nothing);
     assert!(i.started.lock().unwrap().is_empty());
     assert_eq!(*i.saved.lock().unwrap(), [(format!("{O}bluefin:stable"), "/dev/sdb1".into(), false)]);
     k.saw(&[
-        "Image [0]: bazzite | stable, stored on sdb; bluefin | stable, from the network",
+        "Image [0]: bazzite | ghcr.io/o/ps5-bazzite:stable, stored on sdb; bluefin | ghcr.io/o/ps5-bluefin:stable, from the network",
         "bluefin [0]: Install | On a drive this erases; Download to a USB drive | Saved in psboot/images/ on it",
         // sda's ext4 is not offered, nor sdc's NTFS.
         "Save bluefin on [0]: ps5boot on SanDisk 3.2Gen1 (sda) | FAT, 0 MB; STORE on sdb | exFAT, 0 MB; it has an image store\n",
@@ -594,11 +603,12 @@ fn downloaded_to_a_usb_drive() {
         "Save bluefin on [0]",
         "watch Saving bluefin on STORE on sdb: ps5-install: stored",
         "busy Looking for images",
-        "Image [0]: bazzite | stable, stored on sdb; bluefin | stable, stored on sdb",
+        "Image [1]: bazzite | ghcr.io/o/ps5-bazzite:stable, stored on sdb; bluefin | ghcr.io/o/ps5-bluefin:stable, \
+         stored on sdb",
     ]);
     // Without a store command, the image goes to the drives at once.
     let i = StandIn::default();
-    let (_, k) = walk(&[Some(1)], &i, found(Some(&cat)));
+    let (_, k) = walk(&[Some(1)], &i, found());
     k.saw(&["Image [0]", "Install bluefin on [0]"]);
     assert!(!k.seen.join("\n").contains("Download"));
 }
@@ -606,7 +616,7 @@ fn downloaded_to_a_usb_drive() {
 #[test]
 fn where_images_are_saved() {
     let i = StandIn { stores: true, ..Default::default() };
-    let mut f = found(None);
+    let mut f = found();
     let mut card =
         drive("sdd", 16 << 30, true, "Card", &[("EFI", "", "vfat"), ("", "", "exfat"), ("ROOT", "", "ext4")]);
     card.parts[0].kind = gpt::ESP.to_uppercase();
@@ -625,7 +635,7 @@ fn where_images_are_saved() {
     ];
     assert_eq!(got, want.map(|(a, b, c)| (a.to_string(), b, c.to_string())));
     // The partition psboot was started from: said why, and none other left, said so.
-    let f = Found { home: vec!["/dev/sdb1".into()], drives: found(None).drives[2..4].to_vec(), ..found(None) };
+    let f = Found { home: vec!["/dev/sdb1".into()], drives: found().drives[2..4].to_vec(), ..found() };
     assert_eq!(store_parts(&f, &i)[0].out, Some("psboot was started from it"));
     let mut k = Keys::default();
     assert_eq!(download(&mut k, &i, &f, "x", "x", false), None);
@@ -635,7 +645,6 @@ fn where_images_are_saved() {
 
 #[test]
 fn a_download_cancelled_or_failing() {
-    let cat = catalog_json('b');
     for (cancel, script, last) in [
         (
             true,
@@ -646,7 +655,7 @@ fn a_download_cancelled_or_failing() {
     ] {
         let i = StandIn { script: script.into(), stores: true, ..Default::default() };
         let mut k = Keys { cancel, stop: true, ..Keys::new(&[Some(1), Some(1), Some(1), Some(1), None]) };
-        let o = flow(&mut k, &i, &looks(vec![found(Some(&cat))]), None);
+        let o = flow(&mut k, &i, &looks(vec![found()]), Some("eth0"));
         assert_eq!(o, Outcome::Nothing);
         assert_eq!(*i.cancelled.lock().unwrap(), cancel);
         let seen = k.seen.join("\n");
@@ -681,15 +690,14 @@ mod try_linux {
             booted.push(format!("{} from {}", t.live.image, t.layout.dev));
             "no kexec here".to_string()
         };
-        assert_eq!(crate::install::flow(&mut k, i, &looks(f), None, Some(&mut boot)), Outcome::Nothing);
+        assert_eq!(crate::install::flow(&mut k, i, &looks(f), Some("eth0"), Some(&mut boot)), Outcome::Nothing);
         assert!(i.started.lock().unwrap().is_empty());
         (k, booted)
     }
 
     #[test]
     fn ready_ones_without_an_installer() {
-        let cat = catalog_json('b');
-        let mut f = found(None);
+        let mut f = found();
         f.layouts[0] = ready(f.layouts[0].clone(), &format!("{O}bazzite:stable"), &d('a'));
         let mut booted = vec![];
         let mut boot = |t: &Try| {
@@ -698,37 +706,39 @@ mod try_linux {
         };
         let mut k = Keys::new(&[Some(0), None]);
         crate::live::flow(&mut k, &looks(vec![f]), &mut boot);
-        let list = "Try Linux [0]: bazzite | stable, on sdb";
-        assert_eq!(k.seen, ["busy Looking for images", list, "tell Cannot try bazzite: no kexec here", list]);
+        let list = "Try Linux [0]: ps5-bazzite stable | ghcr.io/o/ps5-bazzite:stable, on sdb";
+        assert_eq!(
+            k.seen,
+            ["busy Looking for images", list, "tell Cannot try ps5-bazzite stable: no kexec here", list]
+        );
         assert_eq!(booted, ["/dev/sdb1"]);
         let mut k = Keys::default();
-        crate::live::flow(&mut k, &looks(vec![found(Some(&cat))]), &mut |_| panic!("nothing to boot"));
+        crate::live::flow(&mut k, &looks(vec![found()]), &mut |_| panic!("nothing to boot"));
         assert_eq!(
             k.seen.last().unwrap(),
             "tell No image to try: No image stored on a drive here has live files: its installer's store --live makes them."
         );
     }
 
-    /// Without a store command only what is ready is tried; one that no catalog of the installer's names is only
+    /// Without a store command only what is ready is tried; one stored under no name is only
     /// tried.
     #[test]
     fn beside_an_install() {
         let i = StandIn::default();
-        let cat = catalog_json('b');
-        let mut f = found(Some(&cat));
+        let mut f = found();
         f.layouts[0] = ready(f.layouts[0].clone(), &format!("{O}bazzite:stable"), &d('a'));
-        f.layouts.push(ready(stored("sda", &d('c'), None), "quay.io/fedora/fedora-bootc:42", &d('c')));
+        f.layouts.push(ready(stored("sda", &d('c'), ""), "quay.io/fedora/fedora-bootc:42", &d('c')));
         let (k, booted) = walk(&[Some(0), Some(1), Some(2), Some(1), None, None], &i, vec![f]);
         assert_eq!(
             booted,
             [format!("{O}bazzite:stable from /dev/sdb1"), "quay.io/fedora/fedora-bootc:42 from /dev/sda1".into()]
         );
         k.saw(&[
-            "Image [0]: bazzite | stable, stored on sdb; bluefin | stable, from the network; fedora-bootc | 42, on sda\n",
+            "Image [0]: bazzite | ghcr.io/o/ps5-bazzite:stable, stored on sdb; bluefin | ghcr.io/o/ps5-bluefin:stable, from the network; fedora-bootc 42 | quay.io/fedora/fedora-bootc:42, on sda; Another image | ",
             "bazzite [0]: Install | On a drive this erases; Try without installing | In memory, read from sdb; nothing \
              is installed\n",
             "tell Cannot try bazzite: no kexec here",
-            "tell Cannot try fedora-bootc: no kexec here",
+            "tell Cannot try fedora-bootc 42: no kexec here",
             // bluefin is not ready: nothing to ask.
             "Install bluefin on [0]",
         ]);
@@ -737,12 +747,11 @@ mod try_linux {
     #[test]
     fn made_ready_then_tried() {
         let i = StandIn { script: "echo ps5-install: live files made".into(), stores: true, ..Default::default() };
-        let cat = catalog_json('b');
-        let mut after = found(None);
+        let mut after = found();
         after.layouts[0] = ready(after.layouts[0].clone(), &format!("{O}bazzite:stable"), &d('a'));
         // bazzite stored on sdb without live files: made ready, on Back first; then booted, which fails here; Esc.
         let keys = [Some(0), Some(1), None, Some(0), Some(1), Some(1), Some(0), None, None];
-        let (k, booted) = walk(&keys, &i, vec![found(Some(&cat)), after]);
+        let (k, booted) = walk(&keys, &i, vec![found(), after]);
         assert_eq!(*i.saved.lock().unwrap(), [(format!("{O}bazzite:stable"), "/dev/sdb1".into(), true)]);
         assert_eq!(booted, [format!("{O}bazzite:stable from /dev/sdb1")]);
         k.saw(&[
@@ -762,11 +771,10 @@ mod try_linux {
     #[test]
     fn downloaded_then_tried() {
         let i = StandIn { script: "echo ps5-install: stored".into(), stores: true, ..Default::default() };
-        let cat = catalog_json('b');
-        let mut after = found(None);
-        after.layouts.push(ready(stored("sda", &d('b'), Some(&cat)), &format!("{O}bluefin:stable"), &d('b')));
+        let mut after = found();
+        after.layouts.push(ready(stored("sda", &d('b'), "bluefin"), &format!("{O}bluefin:stable"), &d('b')));
         // bluefin tried, on sda's FAT partition.
-        let (k, booted) = walk(&[Some(1), Some(1), Some(0), Some(1), None], &i, vec![found(Some(&cat)), after]);
+        let (k, booted) = walk(&[Some(1), Some(1), Some(0), Some(1), None], &i, vec![found(), after]);
         assert_eq!(*i.saved.lock().unwrap(), [(format!("{O}bluefin:stable"), "/dev/sda1".into(), true)]);
         assert_eq!(booted, [format!("{O}bluefin:stable from /dev/sda1")]);
         k.saw(&[
@@ -782,20 +790,19 @@ mod try_linux {
     fn a_store_that_fails_boots_nothing() {
         let i =
             StandIn { script: "echo 'ps5-install: no room' >&2; exit 1".into(), stores: true, ..Default::default() };
-        let cat = catalog_json('b');
-        let (k, booted) = walk(&[Some(1), Some(1), Some(1), Some(1), None], &i, vec![found(Some(&cat))]);
+        let (k, booted) = walk(&[Some(1), Some(1), Some(1), Some(1), None], &i, vec![found()]);
         assert!(booted.is_empty());
-        k.saw(&["show The download failed: ps5-install: no room", "Image [0]"]);
+        k.saw(&["show The download failed: ps5-install: no room", "Image [1]"]);
         // Cancelled.
         let i = StandIn { script: "sleep 0.2; exit 1".into(), stores: true, ..Default::default() };
         let mut k = Keys { cancel: true, stop: true, ..Keys::new(&[Some(0), Some(1), Some(1), None]) };
         let mut boot = |_: &Try| -> String { panic!("nothing to boot") };
-        crate::install::flow(&mut k, &i, &looks(vec![found(Some(&cat))]), None, Some(&mut boot));
+        crate::install::flow(&mut k, &i, &looks(vec![found()]), None, Some(&mut boot));
         assert!(*i.cancelled.lock().unwrap());
         k.saw(&["watch Making bazzite ready to try on STORE on sdb: Stop the download", "confirm Stop the download?"]);
         // A store on the partition psboot was started from is not made ready there.
-        let f = Found { home: vec!["/dev/sdb1".into()], ..found(None) };
-        assert!(!offers(&f, Some(&i)).iter().any(|o| matches!(o, Offer::Make { .. })));
+        let f = Found { home: vec!["/dev/sdb1".into()], ..found() };
+        assert!(!offers(&f, Some(&i), &two()).iter().any(|o| matches!(o, Offer::Make { .. })));
     }
 }
 
@@ -908,7 +915,7 @@ fn free_space_where_it_can_be_used() {
 #[test]
 fn an_install_in_free_space() {
     let i = StandIn { script: "echo psboot-install: done".into(), free: true, ..Default::default() };
-    let f = Found { drives: free_drives(), catalog: Some(Ok(catalog_json('b').into_bytes())), ..Found::default() };
+    let f = Found { drives: free_drives(), ..Found::default() };
     // bluefin; sda; Esc on the sizes, sda again, 60 GB; ext4; ostree; Back on the confirmation, then sda, all of
     // it, xfs, composefs (grey: said why), ostree, install; Boot it.
     let keys = [
@@ -950,9 +957,8 @@ fn an_install_in_free_space() {
         started[..],
         [(
             format!(
-                "image={O}bluefin:stable\nfilesystem=xfs\nbackend=ostree\nruntime={}\ntarget=free\ndrive=sda\n\
-                 drive_size=274877906944\nlabel=bluefin\n",
-                runtime()
+                "image={O}bluefin:stable\nfilesystem=xfs\nbackend=ostree\ntarget=free\ndrive=sda\n\
+                 drive_size=274877906944\nlabel=bluefin\n"
             ),
             Some("eth0".into())
         )]
@@ -965,7 +971,7 @@ fn an_install_in_free_space() {
 fn a_damaged_partition_table_is_repaired_first() {
     let damaged = Mutex::new(Some("sda".to_string()));
     let i = StandIn { script: "echo psboot-install: done".into(), free: true, damaged, ..Default::default() };
-    let f = Found { drives: free_drives(), catalog: Some(Ok(catalog_json('b').into_bytes())), ..Found::default() };
+    let f = Found { drives: free_drives(), ..Found::default() };
     // bluefin; sda, Back on the repair; sda, repaired; all of it; ext4; ostree; install; Boot it.
     let keys = [Some(1), Some(1), Some(0), Some(1), Some(1), Some(0), Some(0), Some(0), Some(1), Some(0)];
     let (o, k) = walk(&keys, &i, f);
@@ -988,14 +994,14 @@ fn a_damaged_partition_table_is_repaired_first() {
 fn the_drive_of_the_images_only_store() {
     let only_on = |drives: Vec<Drive>, on: &str| Found {
         drives,
-        layouts: vec![stored(on, &d('a'), Some(&catalog_json('b'))), stored(on, &d('e'), None)],
-        ..found(None)
+        layouts: vec![stored(on, &d('a'), "bazzite"), runtime(on, ARCH)],
+        ..found()
     };
     let i = StandIn { free: true, ..Default::default() };
     let (_, k) = walk(&[Some(0)], &i, only_on(free_drives(), "sda"));
     k.saw(&["Install bazzite on [0]: nvme0n1 | Drive, 537 GB: 319 GB free between partition 4 (EFI system) and \
              partition 5 (Apple recovery); sda | Drive, 275 GB: 168 GB free after partition 2 (Linux)"]);
-    let (_, k) = walk(&[Some(0)], &StandIn::default(), only_on(found(None).drives, "sdb"));
+    let (_, k) = walk(&[Some(0)], &StandIn::default(), only_on(found().drives, "sdb"));
     k.saw(&["; sdb | USB drive, 64 GB: STORE. Not this one: bazzite is stored on it, and nowhere else (grey)"]);
 }
 
@@ -1018,8 +1024,6 @@ fn a_drive_divided_by_hand() {
     let shared = Some(SharedEsp::default());
     let i =
         StandIn { script: "echo psboot-install: done".into(), free: true, hand: true, shared, ..Default::default() };
-    let tool = format!("{O}psboot-partitioner@{}", d('f'));
-    let catalog = catalog_json('b').replacen(r#""method""#, &format!(r#""partitioner":"{tool}","method""#), 1);
     let parts = [
         (1, 513, gpt::ESP, "esp"),
         (513, 60 * 1024, gpt::LINUX_DATA, "home"),
@@ -1027,8 +1031,8 @@ fn a_drive_divided_by_hand() {
         (61 * 1024, 200 * 1024, gpt::LINUX_DATA, "psboot:bluefin"),
     ];
     let sda = |n: usize| formatted(gpt_drive("sda", 256 << 30, false, &parts[..n]), &["vfat", "btrfs", "", "ext4"]);
-    let (catalog, esp) = (Some(Ok(catalog.into_bytes())), Some("/dev/sda1".to_string()));
-    let found = |n| Found { drives: vec![sda(n)], catalog: catalog.clone(), esp: esp.clone(), ..Found::default() };
+    let esp = Some("/dev/sda1".to_string());
+    let found = |n| Found { drives: vec![sda(n)], esp: esp.clone(), ..Found::default() };
     // One btrfs on the second partition and another drive's.
     let mut after = found(4);
     after.drives[0].parts[1].shared = true;
@@ -1055,7 +1059,7 @@ fn a_drive_divided_by_hand() {
          psboot's files.",
     ]);
     assert_eq!(o, Outcome::Boot);
-    assert_eq!(*i.divided.lock().unwrap(), [tool, "sda".into()]);
+    assert_eq!(*i.divided.lock().unwrap(), ["the tool", "sda"]);
     let started = i.started.lock().unwrap();
     let want = format!(
         "target=part\ndrive=sda\ndrive_size={}\nroot_part={}\nhome_part={}\nlabel=bluefin\nesp=/dev/sda1\n",
@@ -1073,9 +1077,10 @@ fn by_hand_without_the_tool() {
     let i = StandIn { free: true, hand: true, reasons: true, ..Default::default() };
     let drives =
         || vec![formatted(gpt_drive("sda", 32 << 30, false, &[(1, 30 << 10, gpt::LINUX_DATA, "old")]), &["xfs"])];
-    let layouts = found(None).layouts;
+    let layouts = found().layouts;
     let f = Found { drives: drives(), layouts, ..Found::default() };
-    let (o, k) = walk(&[Some(0), Some(0), Some(1), None, None], &i, f);
+    let mut k = Keys::new(&[Some(0), Some(0), Some(1), None, None]);
+    let o = flow(&mut k, &i, &looks(vec![f]), None);
     assert_eq!(o, Outcome::Nothing);
     k.saw(&[
         "By hand only: ",
@@ -1084,8 +1089,7 @@ fn by_hand_without_the_tool() {
         "tell The partitions cannot be changed here",
     ]);
     let i = StandIn { script: "exit 0".into(), ..i };
-    let catalog = catalog_json('b').replacen(r#""method""#, r#""partitioner":"x","method""#, 1);
-    let f = || Found { drives: drives(), catalog: Some(Ok(catalog.clone().into_bytes())), ..Found::default() };
+    let f = || Found { drives: drives(), ..Found::default() };
     let (o, _) = walk_on(&[Some(1), Some(0), Some(1), None, None, None], &i, vec![f(), f()]);
     assert_eq!(o, Outcome::Failed);
 }
@@ -1094,7 +1098,7 @@ fn by_hand_without_the_tool() {
 #[test]
 fn an_install_on_a_mac() {
     let i = StandIn { script: "echo psboot-install: done".into(), free: true, ..Default::default() };
-    let f = Found { drives: free_drives(), catalog: Some(Ok(catalog_json('b').into_bytes())), ..Found::default() };
+    let f = Found { drives: free_drives(), ..Found::default() };
     // bluefin; the Mac's SSD; 60 GB; ext4; ostree; install.
     let (o, k) = walk(&[Some(1), Some(0), Some(3), Some(0), Some(0), Some(1), Some(0)], &i, f);
     assert_eq!(o, Outcome::Boot);
@@ -1123,8 +1127,7 @@ fn composefs_beside_psboot() {
     assert_eq!(why(&fat_less[0], esp, ok.clone()).unwrap(), "psboot's ESP is not FAT");
 
     let i = StandIn { script: "echo psboot-install: done".into(), free: true, shared: Some(ok), ..Default::default() };
-    let catalog = Some(Ok(catalog_json('b').into_bytes()));
-    let f = Found { drives, catalog, esp: esp.map(String::from), ..Found::default() };
+    let f = Found { drives, esp: esp.map(String::from), ..Found::default() };
     // bluefin; the Mac's SSD; all of it; ext4; composefs; install.
     let (o, k) = walk(&[Some(1), Some(0), Some(0), Some(0), Some(1), Some(1), Some(0)], &i, f);
     assert_eq!(o, Outcome::Boot);
@@ -1142,7 +1145,7 @@ fn composefs_beside_psboot() {
 /// grey with why where psboot's ESP cannot take it (none of these ESPs is read).
 #[test]
 fn a_macs_installer_asks_for_the_backend() {
-    let i = free::Free { list: "ps5", update: Some("https://asahi.psboot.dev/esp") };
+    let i = free::Free { images: vec![], update: Some("https://asahi.psboot.dev/esp") };
     let mut not_fat = free_drives();
     not_fat[0].parts[3].fs = "apfs".into();
     for (esp, drives, why) in [
@@ -1151,8 +1154,7 @@ fn a_macs_installer_asks_for_the_backend() {
         (Some("/dev/sda1"), free_drives(), "psboot's ESP is on another drive"),
     ] {
         for (n, fs) in FILESYSTEMS.iter().enumerate() {
-            let catalog = Some(Ok(catalog_json('b').into_bytes()));
-            let f = Found { drives: drives.clone(), catalog, esp: esp.map(String::from), ..Found::default() };
+            let f = Found { drives: drives.clone(), esp: esp.map(String::from), ..Found::default() };
             // bluefin, installed; the Mac's SSD; all of it; the file system; Esc back to the images, Esc.
             let mut k = Keys::new(&[Some(1), Some(0), Some(0), Some(0), Some(n), None, None, None, None]);
             assert_eq!(flow(&mut k, &i, &looks(vec![f]), Some("eth0")), Outcome::Nothing);
@@ -1187,7 +1189,7 @@ fn removed_from_the_menu() {
     // The first, not the table's last: Back on the confirmation, Back on the second, then deleted.
     let mut k = Keys::new(&[0, 0, 0, 0, 1, 0, 0, 1, 1].map(Some));
     let none = |_: &Drive, _: &Partition| vec![];
-    assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), (&system, &none)), Outcome::Boot);
+    assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), false, (&system, &none)), Outcome::Boot);
     assert_eq!(*i.removed.lock().unwrap(), [("nvme0n1".to_string(), 5, "psboot:fedora".to_string(), None)]);
     k.saw(&[
         "busy Looking at the drives",
@@ -1208,17 +1210,17 @@ fn removed_from_the_menu() {
     // A damaged copy of the drive's partition table: repaired first, once agreed to.
     *i.damaged.lock().unwrap() = Some("nvme0n1".into());
     let mut k = Keys::new(&[Some(0), Some(0), Some(0), Some(0), Some(1), Some(0), None, None]);
-    assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), (&system, &none)), Outcome::Nothing);
+    assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), false, (&system, &none)), Outcome::Nothing);
     k.saw(&["nvme0n1 [0]", "Repair nvme0n1 first? [0]", "nvme0n1 [0]", "Repair nvme0n1 first? [0]", "watch Repairing"]);
     k.saw(&["watch Repairing", "Remove fedora on nvme0n1? [0]"]);
     assert_eq!((i.repaired.lock().unwrap().len(), i.removed.lock().unwrap().len()), (1, 1));
     // One that fails: the drives are read again.
     let failing = StandIn { script: "exit 1".into(), free: true, ..Default::default() };
     let mut k = Keys::new(&[0, 0, 1, 1].map(Some));
-    assert_eq!(partition::partition_flow(&mut k, &failing, &look(d.clone()), (&system, &none)), Outcome::Failed);
+    assert_eq!(partition::partition_flow(&mut k, &failing, &look(d.clone()), false, (&system, &none)), Outcome::Failed);
     // None: said so.
     let mut k = Keys::default();
-    partition::partition_flow(&mut k, &i, &look(free_drives()), (&system, &none));
+    partition::partition_flow(&mut k, &i, &look(free_drives()), false, (&system, &none));
     assert_eq!(k.seen[1], "tell No drive to partition: None of the drives here is one the installer divides.");
     assert_eq!(i.removed.lock().unwrap().len(), 1);
     // A composefs system: its entries on psboot's ESP, which go too, and which name it.
@@ -1230,7 +1232,7 @@ fn removed_from_the_menu() {
     };
     let unread = |_: &Drive, _: &Partition| None;
     let mut k = Keys::new(&[0, 0, 1, 1].map(Some));
-    assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), (&unread, &on_esp)), Outcome::Boot);
+    assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), false, (&unread, &on_esp)), Outcome::Boot);
     k.saw(&[
         "nvme0n1 [0]: Remove fedora | Partition 5 of nvme0n1, 69 GB, Fedora Linux 43 (composefs); Remove blue",
         "Delete partition 5 of nvme0n1 | Partition 5 of nvme0n1, 69 GB, Fedora Linux 43 (composefs). All on it is \
@@ -1241,7 +1243,7 @@ fn removed_from_the_menu() {
     drop(removed);
     // A removal offers no stop: Cancel asks nothing and the removal goes on to its end.
     let mut k = Keys { cancel: true, stop: true, ..Keys::new(&[0, 0, 1, 1].map(Some)) };
-    assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), (&unread, &on_esp)), Outcome::Boot);
+    assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), false, (&unread, &on_esp)), Outcome::Boot);
     k.saw(&["watch Removing fedora on nvme0n1: cannot be stopped", "watch Removing fedora on nvme0n1: psboot-install"]);
     assert!(!k.seen.iter().any(|l| l.starts_with("confirm")), "{:?}", k.seen);
 }
@@ -1250,17 +1252,12 @@ fn removed_from_the_menu() {
 #[test]
 fn a_drive_changed_from_the_menu() {
     let i = StandIn { script: "echo psboot-install: done".into(), free: true, hand: true, ..Default::default() };
-    let catalog = catalog_json('b').replacen(r#""method""#, r#""partitioner":"x","method""#, 1);
-    let f = |catalog: Option<&str>| Found {
-        drives: free_drives(),
-        catalog: catalog.map(|c| Ok(c.as_bytes().to_vec())),
-        ..Found::default()
-    };
+    let f = || Found { drives: free_drives(), ..Found::default() };
     let none = |_: &Drive, _: &Partition| vec![];
     let mut k = Keys::new(&[Some(0), Some(0), None, None]);
-    let looks_ = looks(vec![f(Some(&catalog)), f(None)]);
-    assert_eq!(partition::partition_flow(&mut k, &i, &looks_, (&|_, _| None, &none)), Outcome::Failed);
-    assert_eq!(*i.divided.lock().unwrap(), ["x".to_string(), "nvme0n1".into()]);
+    let looks_ = looks(vec![f(), f()]);
+    assert_eq!(partition::partition_flow(&mut k, &i, &looks_, true, (&|_, _| None, &none)), Outcome::Failed);
+    assert_eq!(*i.divided.lock().unwrap(), ["the tool", "nvme0n1"]);
     k.saw(&[
         "Partition [0]: nvme0n1 | ",
         "nvme0n1 [0]: Change the partitions | In a partitioning tool",
@@ -1271,7 +1268,10 @@ fn a_drive_changed_from_the_menu() {
     ]);
     // Without a network it is grey, and says why.
     let mut k = Keys::new(&[Some(0), Some(0), None, None]);
-    assert_eq!(partition::partition_flow(&mut k, &i, &looks(vec![f(None)]), (&|_, _| None, &none)), Outcome::Nothing);
+    assert_eq!(
+        partition::partition_flow(&mut k, &i, &looks(vec![f()]), false, (&|_, _| None, &none)),
+        Outcome::Nothing
+    );
     k.saw(&["there is no network (grey)", "tell The partitions cannot be changed here"]);
 }
 
@@ -1446,7 +1446,7 @@ fn a_warning_once_it_ended() {
 #[test]
 fn drives_left_out_say_why() {
     let i = StandIn { free: true, reasons: true, stores: true, ..Default::default() };
-    let f = Found { drives: free_drives(), catalog: Some(Ok(catalog_json('b').into_bytes())), ..Found::default() };
+    let f = Found { drives: free_drives(), ..Found::default() };
     // bluefin; Install; the blank USB drive, which is told why not; Esc to the images, Esc.
     let (o, k) = walk(&[Some(1), Some(0), Some(3), None, None], &i, f);
     assert_eq!(o, Outcome::Nothing);
@@ -1460,7 +1460,7 @@ fn drives_left_out_say_why() {
     ]);
     // An installer that erases says so.
     let erases = StandIn { stores: true, ..Default::default() };
-    let (_, k) = walk(&[Some(1), None, None], &erases, found(Some(&catalog_json('b'))));
+    let (_, k) = walk(&[Some(1), None, None], &erases, found());
     k.saw(&["bluefin [0]: Install | On a drive this erases; Download to a USB drive"]);
 }
 

@@ -9,7 +9,8 @@ use psboot_blk::drives::{Partition, Table};
 use psboot_blk::free::{self as room, MARK};
 use psboot_blk::gpt::{self, Damaged, Entry};
 use psboot_blk::view;
-use psboot_images::installer::{self, CANCEL, COMMAND, CONF, FREE, LIST, PART, Words};
+use psboot_images::installer::{self, CANCEL, COMMAND, CONF, FREE, PART, Words};
+use psboot_images::known::{self, Known};
 use psboot_images::settings::{self, Backend, Filesystem, SharedEsp, get};
 use std::fs;
 use std::io::Write;
@@ -32,7 +33,8 @@ pub(crate) enum How {
 }
 
 pub(crate) struct Free {
-    pub list: &'static str,
+    /// Its config's images; none: psboot's own list.
+    pub images: Vec<Known>,
     /// Its config's update= ([`psboot_images::installer::update`]): where psboot-install update reads psboot's files.
     pub update: Option<&'static str>,
 }
@@ -41,14 +43,14 @@ fn command() -> PathBuf {
     Path::new("/").join(COMMAND)
 }
 
-/// psboot-install with its config's list, where the initramfs has both.
+/// psboot-install with its config, where the initramfs has both.
 pub(crate) fn installer() -> Option<&'static dyn Installer> {
     static FOUND: OnceLock<Option<Free>> = OnceLock::new();
     let found = FOUND.get_or_init(|| {
         let conf = fs::read_to_string(Path::new("/").join(CONF)).ok().filter(|_| command().exists())?;
         let update = installer::update(&conf).map_err(|e| log!("install: {CONF}: {e}")).ok().flatten();
         let leak = |s: &str| -> &'static str { Box::leak(s.into()) };
-        Some(Free { list: leak(get(&conf, LIST)?), update: update.map(leak) })
+        Some(Free { images: known::read(&conf), update: update.map(leak) })
     });
     found.as_ref().map(|f| f as &dyn Installer)
 }
@@ -303,7 +305,11 @@ fn spawn(args: &[&str]) -> Result<Child, String> {
 
 impl Installer for Free {
     fn words(&self) -> Words {
-        Words::own(self.list)
+        Words::OWN
+    }
+
+    fn images(&self) -> Vec<Known> {
+        if self.images.is_empty() { known::builtin() } else { self.images.clone() }
     }
 
     fn targets(&self, drives: &[Drive]) -> Vec<Target> {
@@ -322,8 +328,8 @@ impl Installer for Free {
         by_hand(drive, esp)
     }
 
-    fn partitioner(&self, reference: &str) -> Result<Child, String> {
-        spawn(&["partitioner", reference])
+    fn partitioner(&self) -> Result<Child, String> {
+        spawn(&["partitioner"])
     }
 
     fn partition(&self, drive: &str, _erase: bool) -> Result<Child, String> {

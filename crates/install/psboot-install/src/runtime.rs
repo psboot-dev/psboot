@@ -1,4 +1,4 @@
-//! Every root: the image list's runtime, unpacked into RAM, makes it with its [`METHOD`], by the method contract
+//! Every root: the installer's runtime, unpacked into RAM, makes it with its [`METHOD`], by the method contract
 //! ([`CONTRACTS`], in docs/contracts.md).
 use crate::config::{METHOD_DISK, config};
 use crate::mounts::mount_points_read;
@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 pub const DIR: &str = "/run/psboot-install-runtime";
 /// Held while a run has the runtime at [`DIR`]: a second run is refused rather than removing the first one's.
 const LOCK: &str = "/run/psboot-install-runtime.lock";
-/// The method contracts the installer speaks, the one it asks for first. A runtime of an older catalog, or one in an
+/// The method contracts the installer speaks, the one it asks for first. A runtime named in the settings, or one in an
 /// image store, may speak the other.
 const CONTRACTS: [&str; 2] = ["4", "3"];
 /// In the runtime: `METHOD install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP]
@@ -97,7 +97,7 @@ fn unpack(r: impl Read, dir: &Path) -> io::Result<()> {
 /// The runtime into dir from a store's layout, checked already.
 fn unpack_stored(runtime: &str, l: &Layout, dir: &Path) -> Res {
     step("Unpacking the installer");
-    log(&format!("unpacking the installer runtime {runtime} from {l}"));
+    log(&format!("unpacking the installer runtime {} from {l}", l.digest));
     let layer = psboot_registry::store::first_layer(&l.dir, &l.image)?;
     let tar = File::open(&layer).and_then(psboot_registry::unzstd).map_err(|e| format!("{}: {e}", layer.display()))?;
     unpack(tar, dir).map_err(|e| format!("{runtime}: {e}"))
@@ -264,8 +264,7 @@ fn chrooted(root: &Path, cmd: &str, args: &[&str], terminal: bool, env: &[(&str,
     Ok(c)
 }
 
-/// The one of [`CONTRACTS`] that the runtime's method answers `contract` with, asked for the first. One from an image
-/// store came with the catalog its image was stored by.
+/// The one of [`CONTRACTS`] that the runtime's method answers `contract` with, asked for the first.
 fn agreed_contract(root: &Path, runtime: &str, stored: Option<&Layout>) -> Res<&'static str> {
     let o = chrooted(root, METHOD, &["contract"], false, &[("METHOD_CONTRACT", CONTRACTS[0])])?
         .output()
@@ -275,10 +274,7 @@ fn agreed_contract(root: &Path, runtime: &str, stored: Option<&Layout>) -> Res<&
     CONTRACTS.into_iter().find(|c| *c == theirs).ok_or_else(|| {
         let (cmd, again) = (names().words.command, names().store_again);
         let store = stored.map_or(String::new(), |l| {
-            format!(
-                "; it is from {l}, named by the catalog the image was stored by: store the image again with this \
-                 {cmd}'s catalog ({again})"
-            )
+            format!("; it is from {l}, which another version of {cmd} stored: store the image again ({again})")
         });
         format!(
             "{runtime}'s method speaks method contract {theirs}, this {cmd} {}: the runtime and {cmd} do not match{store}",
@@ -449,8 +445,7 @@ fn lock(path: &Path, what: &str) -> Res<File> {
 
 /// Runs f with the runtime unpacked at DIR, ready to chroot into; removes it after. From the store's layout when
 /// `stored` is one, else from its registry.
-pub fn with_runtime(runtime: Option<&str>, stored: Option<&Layout>, f: impl FnOnce(&Runtime) -> Res) -> Res {
-    let runtime = runtime.ok_or("no runtime named: this needs the image list's (runtime= in the settings)")?;
+pub fn with_runtime(runtime: &str, stored: Option<&Layout>, f: impl FnOnce(&Runtime) -> Res) -> Res {
     let _lock = lock(Path::new(LOCK), "another install is running")?;
     let root = Path::new(DIR);
     clean(root)?;
@@ -496,7 +491,7 @@ fn mount_in(root: &Path, dirs: &[&str]) -> Res {
     Ok(())
 }
 
-/// Where the catalog's `partitioner` is unpacked, and its program: a partitioning tool with a screen of its own.
+/// Where the partitioner is unpacked, and its program: a partitioning tool with a screen of its own.
 const PARTITIONER: &str = "/run/psboot-partitioner";
 const PARTITIONER_RUN: &str = "/usr/libexec/psboot-partitioner";
 
@@ -505,10 +500,10 @@ fn lock_partitioner(dir: &Path) -> Res<File> {
     lock(&dir.with_extension("lock"), "the partitioning tool is in use")
 }
 
-/// `partitioner REF`: the catalog's partitioner downloaded and unpacked into RAM, for [`partitioner`].
-pub fn get_partitioner(reference: &str) -> Res {
+/// `partitioner`: the one this build pins downloaded and unpacked into RAM, for [`partitioner`].
+pub fn get_partitioner() -> Res {
     crate::store::watch_cancel();
-    get_partitioner_at(Path::new(PARTITIONER), reference)
+    get_partitioner_at(Path::new(PARTITIONER), &config().partitioner)
 }
 
 fn get_partitioner_at(dir: &Path, reference: &str) -> Res {
