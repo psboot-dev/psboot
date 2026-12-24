@@ -1,3 +1,5 @@
+//! Tests of whole themes: one written theme laid out, then random trees, files and data made from fixed seeds,
+//! which must not panic or break a cap.
 use super::dialog::{Ask, build};
 use super::draw::{Draw, Images, Pics, Typed};
 use super::keys::{Action, bindings};
@@ -299,6 +301,32 @@ fn random_text(g: &mut Rng) -> String {
     toks.join(sep)
 }
 
+thread_local! {
+    static FONTS: std::cell::RefCell<Fonts> = std::cell::RefCell::new(Fonts::new());
+    static SEEN: std::cell::Cell<Seen> = std::cell::Cell::new(Seen::default());
+}
+
+/// What this test's random trees came to, so that it can tell they were more than refused.
+#[derive(Clone, Copy, Debug, Default)]
+struct Seen {
+    /// Native trees that made a menu with psboot's places.
+    built: usize,
+    /// Grids that showed cells.
+    grids: usize,
+    /// Bars drawn again alone.
+    bars: usize,
+    /// Boot menus the built-in tree drew.
+    frames: usize,
+    /// Questions a native tree drew as cards.
+    asked: usize,
+}
+
+fn saw(add: impl FnOnce(&mut Seen)) {
+    let mut seen = SEEN.get();
+    add(&mut seen);
+    SEEN.set(seen);
+}
+
 fn exercise(root: &Node, dir: &Path, g: &mut Rng) {
     exercise_in(root, dir, g, Dialect::Burg);
 }
@@ -341,9 +369,6 @@ fn exercise_in(root: &Node, dir: &Path, g: &mut Rng, dialect: Dialect) {
         p.select(g.below(6));
         p.layout_over(&m.screen, &env);
         let _ = (p.item_rects(), p.anchor_step(&[0], true));
-    }
-    thread_local! {
-        static FONTS: std::cell::RefCell<Fonts> = std::cell::RefCell::new(Fonts::new());
     }
     let lines: Vec<String> = (0..g.below(4)).map(|i| "é x".repeat(i * 40)).collect();
     for ask in [Ask::Message { answer: g.below(2) == 0 }, Ask::Line, Ask::Secret, Ask::Lines] {
@@ -404,24 +429,11 @@ fn exercise_in(root: &Node, dir: &Path, g: &mut Rng, dialect: Dialect) {
     }
 }
 
-thread_local! {
-    /// How many native trees made a menu with psboot's places.
-    static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many grids showed cells, and how many bars were drawn again.
-    static GRIDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static BARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many boot menus the built-in tree drew.
-    static FRAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// psboot's places, binds, states and conditions in a native tree with the built-in's places grafted, filled
 /// with random data, laid out and drawn.
 fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
     use super::places::{self, HINTS_MAX, NOTES_MAX, Now};
     use crate::menu::{Bar, BarAt, Item};
-    thread_local! {
-        static FONTS: std::cell::RefCell<Fonts> = std::cell::RefCell::new(Fonts::new());
-    }
     let mut root = root.clone();
     let (base, _) = super::native::load(dir, None, &[]);
     let _ = places::graft(&mut root, &base);
@@ -499,15 +511,16 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
     let entries: Vec<Entry> =
         items.iter().map(|it| Entry { title: it.title.clone(), classes: vec![], command: Action::Choose }).collect();
     let Ok(mut m) = places::build(&root, &root, &entries, Some(n / 2)) else { return };
-    BUILT.with(|b| b.set(b.get() + 1));
+    saw(|s| s.built += 1);
     assert!(m.items.len() <= n);
     let sheet = Sheet::of(&root, Dialect::Native);
+    let place = m.screen.find_id("__notes__");
+    let in_place = |m: &Menu| place.as_ref().and_then(|p| m.screen.at(p)).map_or(0, |n| n.children.len());
+    let before = in_place(&m);
     let hints = places::fill(&mut m, &root, sheet, &now, "fuzz");
     assert!(hints.len() <= HINTS_MAX);
-    if let Some(t) = m.screen.find_id("__notes__").and_then(|p| m.screen.at(&p)) {
-        let each = root.child("template_note").map_or(0, |t| t.children.len());
-        assert!(t.children.len() <= NOTES_MAX * each + t.children.len().min(NODES_MAX));
-    }
+    let each = root.child("template_note").map_or(0, |t| t.children.len());
+    assert!(in_place(&m) <= before + NOTES_MAX * each);
     m.select(now.sel);
     places::focus(&mut m, &[0, usize::MAX]);
     places::focus(&mut m, &[0]);
@@ -544,7 +557,7 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
         }
         m.layout(&env, w, h);
         let Some(n) = m.screen.at(&p) else { return };
-        BARS.with(|k| k.set(k.get() + 1));
+        saw(|s| s.bars += 1);
         FONTS.with_borrow_mut(|f| {
             let p = Pics { c: &mut c, images: &mut cache.images, s: 1.0, faces: None };
             let mut d = Draw { p, f, faces: &faces, sheet, done: 0.5 };
@@ -584,7 +597,7 @@ fn grid_capped(n: &Node, sheet: Sheet) {
         assert!(rows.len() <= GRID_ROWS);
         assert!(n.scroll >= 0 && n.scroll as usize <= GRID_CELLS);
         if !shown.is_empty() {
-            GRIDS.with(|k| k.set(k.get() + 1));
+            saw(|s| s.grids += 1);
         }
     }
     for c in &n.children {
@@ -881,7 +894,7 @@ fn check_vars(root: &Node) {
 fn built_in_frame(themes: &Path, over: &[(String, String)], g: &mut Rng) {
     use crate::menu::{Bar, BarAt, Item};
     let mut t = crate::theme::Theme::default();
-    t.builtin = super::screen::Loaded::builtin(themes, "", over);
+    t.builtin = super::screen::Loaded::builtin(themes, "fuzz", over);
     let words = ["", "SSD", &"a long root of many words ".repeat(40), "é\n\tx"];
     let items: Vec<Item> = (0..g.below(20))
         .map(|i| Item {
@@ -906,7 +919,7 @@ fn built_in_frame(themes: &Path, over: &[(String, String)], g: &mut Rng) {
         let (sel, keys) = (g.below(25), g.below(256) as u8);
         let l = crate::out::screens::frame(&mut c, f, &mut cache, &t, title, &items, sel, left, &notes, bar, keys);
         if l.drawn.is_some() {
-            FRAMES.with(|k| k.set(k.get() + 1));
+            saw(|s| s.frames += 1);
         }
         if let Some(cd) = &l.countdown {
             let _ = super::screen::tick(&mut c, f, &mut cache, &t, cd, 0.1);
@@ -917,12 +930,33 @@ fn built_in_frame(themes: &Path, over: &[(String, String)], g: &mut Rng) {
     });
 }
 
-thread_local! {
-    static FONTS: std::cell::RefCell<Fonts> = std::cell::RefCell::new(Fonts::new());
-}
+/// theme.toml's variables that the built-in boot menu uses.
+const VARS: [&str; 21] = [
+    "bg_top",
+    "bg_bottom",
+    "bg_vignette",
+    "text",
+    "dim",
+    "selection",
+    "selection_alpha",
+    "selection_style",
+    "icon_size",
+    "show_title",
+    "font",
+    "accent",
+    "tile_top",
+    "tile_bottom",
+    "tile_stroke",
+    "tile_shadow",
+    "hover",
+    "button",
+    "ring",
+    "ring_track",
+    "tool_pick",
+];
 
 #[test]
-fn no_native_input_panics_or_breaks_a_cap() {
+fn no_native_text_panics_or_breaks_a_cap() {
     let mut g = Rng(0x2545_f491_4f6c_dd1d);
     for _ in 0..2000 {
         let raw = random_text(&mut g);
@@ -934,7 +968,14 @@ fn no_native_input_panics_or_breaks_a_cap() {
         assert!([0, 1, 720, 1080, usize::MAX].iter().all(|&h| s.scale(h).is_finite() && s.scale(h) > 0.0));
         exercise_in(&root, Path::new("/nowhere"), &mut g, Dialect::Native);
     }
-    // Whole trees of the drawn kinds, each with paint, text and picture properties set to native words.
+    let seen = SEEN.get();
+    assert!(seen.built > 300 && seen.grids > 70 && seen.bars > 300, "{seen:?}");
+}
+
+/// Whole trees of the drawn kinds, each with paint, text and picture properties set to native words.
+#[test]
+fn no_tree_of_drawn_nodes_panics_or_breaks_a_cap() {
+    let mut g = Rng(0x2545_f491_4f6c_dd1d);
     let kinds = ["panel", "text", "image", "progressbar", "circular_progress", "grid"];
     let keys = &NATIVE[NATIVE.iter().position(|w| *w == "fill").unwrap()..];
     for _ in 0..1500 {
@@ -952,6 +993,13 @@ fn no_native_input_panics_or_breaks_a_cap() {
         super::native::resolve(&mut root, &overrides(&mut g), &mut w);
         exercise_in(&root, Path::new("/nowhere"), &mut g, Dialect::Native);
     }
+    let seen = SEEN.get();
+    assert!(seen.built > 400 && seen.grids > 400 && seen.bars > 400, "{seen:?}");
+}
+
+#[test]
+fn no_native_files_panic_or_break_a_cap() {
+    let mut g = Rng(0x2545_f491_4f6c_dd1d);
     let r = scratch("fuzz-native");
     put(&r, "outside", "screen { }");
     let themes = r.join("themes");
@@ -968,33 +1016,18 @@ fn no_native_input_panics_or_breaks_a_cap() {
         check_vars(&root);
         exercise_in(&root, &themes, &mut g, Dialect::Native);
     }
-    // The built-in tree with any of theme.toml's variables, and drawn as the boot menu with any of psboot's data.
-    let keys = [
-        "bg_top",
-        "bg_bottom",
-        "bg_vignette",
-        "text",
-        "dim",
-        "selection",
-        "selection_alpha",
-        "selection_style",
-        "icon_size",
-        "show_title",
-        "font",
-        "accent",
-        "tile_top",
-        "tile_bottom",
-        "tile_stroke",
-        "tile_shadow",
-        "hover",
-        "button",
-        "ring",
-        "ring_track",
-        "tool_pick",
-    ];
+    let seen = SEEN.get();
+    assert!(seen.built > 60 && seen.grids > 30 && seen.bars > 60, "{seen:?}");
+}
+
+/// The built-in tree with any of theme.toml's variables, and drawn as the boot menu with any of psboot's data.
+#[test]
+fn no_variables_break_the_built_in_tree() {
+    let mut g = Rng(0x2545_f491_4f6c_dd1d);
+    let themes = scratch("fuzz-built-in");
     for i in 0..150 {
         let over: Vec<(String, String)> = (0..g.below(10))
-            .map(|_| (keys[g.below(keys.len())].to_string(), NATIVE[g.below(NATIVE.len())].to_string()))
+            .map(|_| (VARS[g.below(VARS.len())].to_string(), NATIVE[g.below(NATIVE.len())].to_string()))
             .collect();
         let (root, _) = super::native::load(&themes, None, &over);
         check_vars(&root);
@@ -1003,14 +1036,15 @@ fn no_native_input_panics_or_breaks_a_cap() {
             built_in_frame(&themes, &over, &mut g);
         }
     }
-    // Many of them had psboot's places filled.
-    assert!(BUILT.with(|b| b.get()) > 500);
-    assert!(GRIDS.with(|k| k.get()) > 100 && BARS.with(|k| k.get()) > 100);
-    assert!(FRAMES.with(|k| k.get()) > 30);
-    // psboot's questions as cards of native trees.
-    exercise_ask(&themes, &mut g);
-    assert!(ASKED.with(|k| k.get()) > 100);
-    // psboot's typed line and passphrase in random dialogs and keys, and in the built-in one with any variables.
+    let seen = SEEN.get();
+    assert!(seen.built > 60 && seen.grids > 30 && seen.bars > 60 && seen.frames > 30, "{seen:?}");
+}
+
+/// psboot's typed line and passphrase in random dialogs and keys, and in the built-in one with any variables.
+#[test]
+fn no_tree_breaks_psboots_prompts() {
+    let mut g = Rng(0x2545_f491_4f6c_dd1d);
+    let themes = scratch("fuzz-prompts");
     let mut drew = [0; 2];
     for i in 0..400 {
         let paint = &NATIVE[NATIVE.iter().position(|w| *w == "fill").unwrap()..];
@@ -1030,7 +1064,7 @@ fn no_native_input_panics_or_breaks_a_cap() {
         }
         let (root, _) = if i % 4 == 0 {
             let over: Vec<(String, String)> = (0..g.below(10))
-                .map(|_| (keys[g.below(keys.len())].to_string(), NATIVE[g.below(NATIVE.len())].to_string()))
+                .map(|_| (VARS[g.below(VARS.len())].to_string(), NATIVE[g.below(NATIVE.len())].to_string()))
                 .collect();
             super::native::load(&themes, None, &over)
         } else {
@@ -1041,8 +1075,14 @@ fn no_native_input_panics_or_breaks_a_cap() {
         drew[usize::from(i % 4 == 0)] += usize::from(drawn);
     }
     assert!(drew[0] > 100 && drew[1] > 90, "{drew:?} prompts drawn");
-    // psboot's console, pages and entry editor styled by the built-in tree with any of their variables, or by
-    // any tree's vars and template_hint.
+}
+
+/// psboot's console, pages and entry editor styled by the built-in tree with any of their variables, or by any
+/// tree's vars and template_hint.
+#[test]
+fn no_tree_breaks_psboots_pages() {
+    let mut g = Rng(0x2545_f491_4f6c_dd1d);
+    let themes = scratch("fuzz-pages");
     let sheet = [
         "text",
         "dim",
@@ -1093,16 +1133,14 @@ fn no_native_input_panics_or_breaks_a_cap() {
     }
 }
 
-thread_local! {
-    /// How many questions a native tree drew as cards.
-    static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// psboot's questions drawn by native trees: random trees with `ask`, `template_choice` and `template_hint` of
 /// any shape and the places of the answers and hints anywhere in `ask`, and the built-in tree with hostile
 /// variables; titles and texts of any length and letters, any answers, defaults and pointers, at any size.
-fn exercise_ask(themes: &Path, g: &mut Rng) {
+#[test]
+fn no_tree_breaks_psboots_questions() {
     use super::ask::{Asked, CHOICES_MAX, HINTS_MAX, Line, draw};
+    let g = &mut Rng(0x2545_f491_4f6c_dd1d);
+    let themes = &scratch("fuzz-questions");
     let long = "é\n\t\u{202e}\0a ".repeat(3000);
     let longer = "word ".repeat(5000);
     let words = ["", "x", long.as_str(), longer.as_str(), "\n\n\n", "Boot Network boot?"];
@@ -1180,7 +1218,7 @@ fn exercise_ask(themes: &Path, g: &mut Rng) {
         let t = crate::theme::Theme::default();
         FONTS.with_borrow_mut(|f| {
             if let Some(shown) = draw(&mut c, f, &mut cache, &t, &b, &a) {
-                ASKED.with(|k| k.set(k.get() + 1));
+                saw(|s| s.asked += 1);
                 assert!(cache.hints.len() <= CHOICES_MAX + HINTS_MAX);
                 assert_eq!(shown.hover.len(), cache.hints.len());
                 assert!(shown.hovered.is_none_or(|k| k < shown.hover.len()));
@@ -1189,4 +1227,6 @@ fn exercise_ask(themes: &Path, g: &mut Rng) {
             }
         });
     }
+    let seen = SEEN.get();
+    assert!(seen.asked > 100, "{seen:?}");
 }
