@@ -1,6 +1,6 @@
 //! The time for a machine that keeps none (an Apple Silicon Mac under psboot reads 1970), learned from an https
 //! server: psboot's installer and its https plugin share it. Such a machine starts at the time its psboot was built,
-//! and a certificate issued after that is not valid yet by its clock. So the server is asked its time once, on a
+//! and a certificate issued after that is not valid yet by its clock. So the server is asked its time on a
 //! connection of its own checked by [`NotYetValid`], the clock is set from the answer's Date header ([`http_date`],
 //! [`decide`]), and everything else is read on connections checked as usual. No std, so that plugins link it.
 //!
@@ -9,7 +9,8 @@
 //! at some time after the build, any later time up to the year 9999, where certificates then read as expired for
 //! that run. Over plain http (the installer's `http://` registries) anyone on the path can do the second, and the
 //! installer sets the system clock from it; nothing over http is checked by the time, but a later https host of the
-//! same run is. In the https plugin the first host asked sets the time for every host of the run.
+//! same run is. In the https plugin the first host that says a time after the build sets it
+//! for every host of the run.
 #![no_std]
 extern crate alloc;
 use alloc::string::String;
