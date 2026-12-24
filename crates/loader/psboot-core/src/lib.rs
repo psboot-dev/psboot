@@ -18,6 +18,7 @@ pub mod rooted;
 pub mod seed;
 pub mod tpm;
 pub mod uki;
+pub mod version;
 
 use psboot_rt::{kernel_cmdline, option_in, read_all};
 

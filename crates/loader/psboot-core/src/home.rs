@@ -1,6 +1,6 @@
 //! psboot's own directory, as GRUB's prefix: `psboot` at the top of the partition its image was started from, as
 //! the Boot Loader Interface's variables name it, or what `psboot.dir=<spec>[:<dir>]` on the kernel command line
-//! names (no `<dir>`: `psboot` at the top of `<spec>`). And psboot's version, as a psboot.efi carries it ([`VERSION`]).
+//! names (no `<dir>`: `psboot` at the top of `<spec>`).
 use crate::disk;
 use psboot_rt::{efivar, log};
 use std::cell::Cell;
@@ -185,61 +185,9 @@ fn text(vars: &Path, name: &str) -> Option<String> {
     efivar::decode(&fs::read(vars.join(name)).ok()?)
 }
 
-/// The section with a psboot.efi's version, text such as `0.1.1+202612080057g1ce357a` ([`version`]):
-/// `psbootctl update` puts in only a newer one ([`newer`]). Without it, the version is psboot-stub's.
-pub const VERSION: &str = ".psbver";
-
-/// A psboot's version: `release`, the last release's (the crate's); for a build between releases, `build` after the
-/// release and a `+`, which sorts it after that release and before the next one.
-pub fn version(release: &str, build: &str) -> String {
-    if build.is_empty() {
-        return release.into();
-    }
-    format!("{release}+{build}")
-}
-
-/// Whether psboot version `a` is newer than `b` in UAPI version order. Some builds before 0.1.1 had `nightly.` after
-/// the `+`, which says nothing about their order. Builds just before 0.1.1 were `0.1.1~<build>`, which sorts before
-/// 0.1.1.
-pub fn newer(a: &str, b: &str) -> bool {
-    let plain = |v: &str| v.replacen("+nightly.", "+", 1);
-    psboot_formats::bls::vercmp(&plain(a), &plain(b)).is_gt()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn versions() {
-        assert_eq!(version("0.1.0", ""), "0.1.0");
-        assert_eq!(version("0.1.1", "202612160500gabcdef0"), "0.1.1+202612160500gabcdef0");
-        assert_eq!(version("0.1.9", "x"), "0.1.9+x");
-        assert_eq!(version("1", "x"), "1+x");
-        // Oldest first: each is newer than all before it.
-        let order = [
-            "",
-            "0.1.0",
-            "0.1.0+20261215000000-gfff",
-            "0.1.0+nightly.20261216000000-gabc",
-            "0.1.0+20261216100000-gabc",
-            "0.1.1~20261217000000g123",
-            "0.1.1~20261218000000g0",
-            "0.1.1",
-            "0.1.1+202612160500gabcdef0",
-            "0.1.1+202612190000g0000000",
-            "0.1.2",
-        ];
-        for (i, a) in order.iter().enumerate() {
-            for (j, b) in order.iter().enumerate() {
-                assert_eq!(newer(a, b), i > j, "{a} {b}");
-            }
-        }
-        assert!(newer("0.1.0+nightly.20261209000000-gabc", "0.1.0+nightly.20261208235959-gfff"));
-        assert!(newer("0.1.0+20261209000000-gabc", "0.1.0+nightly.20261208235959-gfff"));
-        assert!(!newer("0.1.0+nightly.20261208000000-gabc", "0.1.0+20261208000000-gabc"));
-        assert!(newer("0.10.0", "0.9.3"));
-    }
 
     fn var(vars: &Path, name: &str, text: &str) {
         var_in(vars, &efivar::loader(name), text);
