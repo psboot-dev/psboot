@@ -1133,8 +1133,18 @@ fn a_tool_partitions_a_macs_free_space_on_a_loop_device() {
     sh("test $(parted -ms $PSBOOT_DISKS unit s print | tee /dev/stderr | grep -c '^[0-9]:') = 1").unwrap();
     assert_eq!(l.bytes(), before);
     l.kernel_has_the_table(4096);
-    let e = sh("parted -s $PSBOOT_DISKS rm 1 mkpart x fat32 1MiB 50MiB set 1 esp on").unwrap_err();
-    assert!(e.contains("EFI system"), "{e}");
+    // An ESP beside it: a write in it fails for a tool that waits for it, one that waited in the kernel is not
+    // written either, and it is left out.
+    let esp = "d=$PSBOOT_DISKS; parted -s $d mkpart x fat32 40MiB 60MiB set 2 esp on
+        w='bs=4096 seek=10240 count=1 conv=notrunc,nocreat'
+        dd if=/dev/urandom of=$d $w,fsync && exit 9
+        dd if=/dev/urandom of=$d $w";
+    let e = sh(esp).unwrap_err();
+    assert!(e.contains("left out: its type was to be EFI system") && !e.contains("failed"), "{e}");
+    assert_eq!(l.bytes(), before);
+    l.kernel_has_the_table(4096);
+    let e = sh("exit 3").unwrap_err();
+    assert!(e.contains("the partitioning tool failed (exit status: 3)"), "{e}");
     assert_eq!(l.bytes(), before);
     l.kernel_has_the_table(4096);
     sh("d=$PSBOOT_DISKS; parted -s $d rm 1 mkpart home ext4 60MiB 100MiB mkpart root ext4 1MiB 60MiB
@@ -1160,8 +1170,8 @@ fn a_tool_partitions_a_macs_free_space_on_a_loop_device() {
 }
 
 /// The root in one partition of a Mac's disk, /home in another: one name in the table changes, and /home gets its
-/// SELinux label and keeps its files. Refused: a partition that is not Linux's, /home on the root or without a file
-/// system, and a partition in use.
+/// SELinux label and keeps its files. Refused, nothing written: a partition that is not Linux's, /home on the root or
+/// without a file system, a partition in use, by swap too, and a table that changed since.
 #[test]
 #[ignore = "needs root and losetup"]
 fn the_partitions_chosen_on_a_loop_device() {

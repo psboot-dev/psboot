@@ -3,15 +3,17 @@
 //! device. A partitioning tool takes it for a disk: blivet does not take a loop or device-mapper device for one.
 use crate::{Res, ok, wait_for};
 use psboot_blk::gpt::{self, Entry};
-use psboot_blk::view::View;
+use psboot_blk::view::{View, linux};
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::ops::Range;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::FileExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread::JoinHandle;
 
 // linux/nbd.h
@@ -37,6 +39,10 @@ pub struct Shown {
     /// The view's size, holding only its table: what is before and after the stretch.
     table: File,
     disk: File,
+    /// A write was refused ([`Shown::closed`]).
+    refused: AtomicBool,
+    /// The disk failed to write.
+    failed: AtomicBool,
 }
 
 impl Shown {
@@ -52,12 +58,27 @@ impl Shown {
             .set_len(view.sectors() * view.sector)
             .and_then(|()| gpt::write(&table, &view.layout(guid), &view.entries(entries)))
             .map_err(|e| format!("the view's table: {e}"))?;
-        Ok(Shown { view, table, disk })
+        Ok(Shown { view, table, disk, refused: false.into(), failed: false.into() })
     }
 
     /// The used entries of the view's table now.
     pub fn table(&self) -> Res<Vec<Entry>> {
         gpt::both(&self.table, self.view.sector).map(|(_, t)| t)
+    }
+
+    /// The bytes of the stretch that the view's table gives partitions of a type that is not Linux's, which the disk's
+    /// table does not take; None while a tool is half way through writing the table.
+    fn closed(&self) -> Option<Vec<Range<u64>>> {
+        let bytes = |e: &Entry| {
+            let (first, end) = (e.first_lba.max(self.view.head()), e.last_lba.saturating_add(1).min(self.view.tail()));
+            first * self.view.sector..end * self.view.sector
+        };
+        Some(self.table().ok()?.iter().filter(|e| !linux(&e.kind)).map(bytes).collect())
+    }
+
+    /// An error of the disk's own, which the error of a refused write does not stand for.
+    fn own(&self, r: io::Result<()>) -> io::Result<()> {
+        r.inspect_err(|_| self.failed.store(true, Relaxed))
     }
 
     /// Where the `len` bytes at `at` are, a part at a time: the file, where in it, and how many of them.
@@ -71,12 +92,7 @@ impl Shown {
         (file, there, len.min(room.min(MOST as u64) as usize))
     }
 
-    fn each(
-        &self,
-        at: u64,
-        len: usize,
-        mut f: impl FnMut(&File, u64, std::ops::Range<usize>) -> io::Result<()>,
-    ) -> i32 {
+    fn each(&self, at: u64, len: usize, mut f: impl FnMut(&File, u64, Range<usize>) -> io::Result<()>) -> i32 {
         let size = self.view.sectors() * self.view.sector;
         if at.checked_add(len as u64).is_none_or(|end| end > size) {
             return libc::EINVAL;
@@ -92,8 +108,11 @@ impl Shown {
         0
     }
 
-    /// The kernel's requests on `s` answered until it disconnects.
+    /// The kernel's requests on `s` answered until it disconnects. A write in what is [`Shown::closed`] fails: a tool
+    /// cannot format a partition that the disk will not have.
     fn serve(&self, mut s: impl Read + Write) -> io::Result<()> {
+        let stretch = self.view.head() * self.view.sector..self.view.tail() * self.view.sector;
+        let mut closed = vec![];
         let mut buf = vec![];
         loop {
             let mut r = [0; 28];
@@ -108,10 +127,20 @@ impl Shown {
                 0 => self.each(at, len, |f, there, part| f.read_exact_at(&mut buf[part], there)),
                 1 => {
                     s.read_exact(&mut buf)?;
-                    self.each(at, len, |f, there, part| f.write_all_at(&buf[part], there))
+                    let end = at.saturating_add(len as u64);
+                    if closed.iter().any(|c: &Range<u64>| at < c.end && end > c.start) {
+                        self.refused.store(true, Relaxed);
+                        libc::EPERM
+                    } else {
+                        let error = self.each(at, len, |f, there, part| self.own(f.write_all_at(&buf[part], there)));
+                        if at < stretch.start || end > stretch.end {
+                            closed = self.closed().unwrap_or(closed);
+                        }
+                        error
+                    }
                 }
                 2 => return self.disk.sync_data(),
-                3 => self.disk.sync_data().err().map_or(0, |e| e.raw_os_error().unwrap_or(libc::EIO)),
+                3 => self.own(self.disk.sync_data()).err().map_or(0, |e| e.raw_os_error().unwrap_or(libc::EIO)),
                 _ => libc::EINVAL,
             };
             let mut reply = [0; 16];
@@ -201,7 +230,10 @@ impl Nbd {
             crate::warn(&format!("a partition of {} is still in use", self.dev));
         }
         unsafe { libc::sync() };
-        self.f.sync_all().map_err(|e| format!("{}: {e}", self.dev))?;
+        // A refused write that waited in the kernel is this file's error, once; the rest is written all the same.
+        let refused = || self.shown.refused.load(Relaxed) && !self.shown.failed.load(Relaxed);
+        let synced = self.f.sync_all().or_else(|e| if refused() { self.f.sync_all() } else { Err(e) });
+        synced.map_err(|e| format!("{}: {e}", self.dev))?;
         self.shown.table()
     }
 }
@@ -227,6 +259,13 @@ mod tests {
     fn e(n: u32, kind: &str, first: u64, last: u64) -> Entry {
         let uuid = format!("01234567-89ab-cdef-0123-4567890000{n:02x}");
         Entry { n, kind: kind.into(), uuid, name: String::new(), first_lba: first, last_lba: last, attrs: 0 }
+    }
+
+    /// `size` bytes of a file in memory.
+    fn in_memory(size: u64) -> File {
+        let f = unsafe { File::from_raw_fd(libc::memfd_create(c"psboot-test".as_ptr(), libc::MFD_CLOEXEC)) };
+        f.set_len(size).unwrap();
+        f
     }
 
     #[test]
@@ -273,6 +312,27 @@ mod tests {
                 assert_eq!(ask(1, 9 * MIB - 512, 1024, &[2; 1024]).0, 0);
                 assert_eq!((ask(3, 0, 0, &[]).0, ask(4, 0, 512, &[]).0), (0, libc::EINVAL));
                 assert_eq!(ask(0, MIB - 512, 1024, &[]).1, [1; 1024]);
+                // Not in a partition that is an ESP, once the whole table says so, until it is none.
+                let table = |kind: &str| {
+                    let t = in_memory(size);
+                    gpt::write(&t, &view.layout(DISK), &[e(1, kind, 2 * mib, 3 * mib - 1)]).unwrap();
+                    let part = |at: u64, len: u64| {
+                        let mut b = vec![0; len as usize];
+                        t.read_exact_at(&mut b, at).unwrap();
+                        (at, b)
+                    };
+                    [part(0, MIB), part(9 * MIB, size - 9 * MIB)]
+                };
+                let mib_2 = 2 * MIB;
+                for (kind, error) in [(ESP, libc::EPERM), (LINUX_DATA, 0)] {
+                    for (at, b) in table(kind) {
+                        assert_eq!(ask(1, at, b.len(), &b).0, 0);
+                    }
+                    assert_eq!(ask(1, mib_2 - 512, 1024, &[7; 1024]).0, error);
+                    assert_eq!(ask(1, 3 * MIB - 512, 512, &[7; 512]).0, error);
+                    assert_eq!((ask(1, mib_2 - 512, 512, &[7; 512]).0, ask(1, 3 * MIB, 512, &[7; 512]).0), (0, 0));
+                }
+                assert!(shown.refused.load(Relaxed) && !shown.failed.load(Relaxed));
                 ask(2, 0, 0, &[]);
             });
             let now = fs::read(&path).unwrap();
