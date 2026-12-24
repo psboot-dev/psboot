@@ -82,7 +82,15 @@ jobs:
             [ "$w" = "$v" ] || { echo "::error::$f has version $w, Cargo.toml has $v"; exit 1; }
           done
       - name: The CI scripts psboot's repositories share are the ones .github/shared.sha256 names
-        run: sha256sum --strict -c .github/shared.sha256
+        run: |
+          sha256sum --strict -c .github/shared.sha256
+          # A warning: a change lands in one repository first.
+          for r in psboot-ps5 psboot-asahi images; do
+            url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY_OWNER/$r/main/.github/shared.sha256"
+            curl -sSfL "$url" -o "$RUNNER_TEMP/shared" || continue
+            cmp "$RUNNER_TEMP/shared" .github/shared.sha256 ||
+              echo "::warning::$r's shared CI scripts are not the ones here: .github/shared.sha256 differs"
+          done
       # Each script in the shell its #! or shellcheck directive names; -x follows the files a script sources.
       - name: shellcheck finds nothing in the scripts
         run: |
