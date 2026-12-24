@@ -31,6 +31,8 @@ pub const ESP: &str = "esp";
 pub const EFI: [&str; 2] = ["psboot.efi", "uboot-shim"];
 /// And the names of the systemd units the archive brings the OS, one a line.
 pub const UNITS: &str = "units";
+/// And the platform's own program for what its machine wants of a system beside the kernel (docs/contracts.md).
+pub const HOOK: &str = "hook";
 /// The files a bundle need not have.
 pub const OPTIONAL: [&str; 5] = [ESP, EFI[0], EFI[1], UNITS, FORMAT];
 /// Written beside them by psboot-install: the digests of the layers they came from, which tell one bundle from another.
