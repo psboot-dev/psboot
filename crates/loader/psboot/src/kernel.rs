@@ -384,9 +384,9 @@ impl Plugin for Kernel {
         s.kept.iter().filter(|k| k.dev == system.root && k.var == var).map(item).take(1).collect()
     }
 
-    fn variant(&self, _v: usize, dev: &Path, conf: &Path, e: &bls::Entry) -> Result<(), String> {
+    fn variant(&self, _v: usize, dev: &Path, conf: &Path, e: &bls::Entry, args: &[String]) -> Result<(), String> {
         // As it boots: an entry on an ESP may name no root=.
-        let (title, options) = (bls::title(conf, e), crate::arguments(&crate::opts(), &[], dev, bls::options(e)).0);
+        let (title, options) = (bls::title(conf, e), crate::arguments(&crate::opts(), args, dev, bls::options(e)).0);
         let mode = Mode::of(&options);
         if policy().locked && bls::mounted().uki_file(e).is_some() {
             return Err(SEALED.into());

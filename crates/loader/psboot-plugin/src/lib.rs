@@ -92,7 +92,8 @@ pub trait Plugin: Sync {
     }
     /// The entry is about to load: change it.
     fn prepare(&self, _b: &mut Boot) {}
-    /// The kexec is next.
+    /// psboot is about to leave: for a kexec, a system on its own kernel, psboot started again, a restart or power off.
+    /// End what it started; what only a kexec may let go of is for [`Plugin::kexec`].
     fn stop(&self) {}
     /// The kexec is now: psboot's root and the plugins' disks are unmounted, all is synced. Not when the root stays
     /// mounted.

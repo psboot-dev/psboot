@@ -1,3 +1,4 @@
+//! What a part of psboot can add to it, a feature's or a platform's: [`Plugin`] and the places in the menu.
 #[cfg(feature = "install")]
 use crate::install;
 use crate::{Boot, Opts, Power, PowerMenu, Root, bls, disk, ui};
@@ -174,8 +175,8 @@ pub trait Plugin: Sync {
     }
 
     /// Item `v` of [`Plugin::variants`] was picked for the entry `e` of `conf`, its root `dev` on /mnt: it boots next, or
-    /// why it cannot.
-    fn variant(&self, _v: usize, _dev: &Path, _conf: &Path, _e: &bls::Entry) -> Result<(), String> {
+    /// why it cannot. `args`: every plugin's [`Plugin::arguments`].
+    fn variant(&self, _v: usize, _dev: &Path, _conf: &Path, _e: &bls::Entry, _args: &[String]) -> Result<(), String> {
         Ok(())
     }
 
@@ -201,7 +202,8 @@ pub trait Plugin: Sync {
     /// Boots it another way; returns when it does not.
     fn boot(&self, _b: &Boot) {}
 
-    /// The entry's kernel is loaded; the kexec is next.
+    /// psboot is about to leave: for a kexec, a system on its own kernel, psboot started again, a restart or power off,
+    /// a handoff. End what it started; what only a kexec may let go of is for [`Plugin::kexec`].
     fn stop(&self) {}
 
     /// The kexec is now: /mnt and what the plugins mounted are unmounted, all is synced. Not when /mnt stays
@@ -265,7 +267,7 @@ pub(crate) fn load_modules(group: &str) -> Vec<String> {
     plugins().iter().flat_map(|p| p.load_modules(group)).collect()
 }
 
-/// Stops every plugin, before a kexec, and has the log over a boot logo drawn to its end.
+/// Stops every plugin ([`Plugin::stop`]), and has the log over a boot logo drawn to its end.
 pub fn stop() {
     each(|p| p.stop());
     ui::logo_log_now();
