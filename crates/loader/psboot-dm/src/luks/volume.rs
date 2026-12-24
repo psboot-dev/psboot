@@ -2,7 +2,7 @@
 use super::crypto::{Hash, Secret, material};
 use super::keys::{KEYS, Key};
 use super::keyslots::unlock2;
-use super::{CSUM, JSON_MAX, KEY, MAGIC, MAGIC2, ROUNDS, SECONDARY_AT, bad, crypt, stopped, within, word};
+use super::{CSUM, JSON_MAX, KEY, MAGIC, MAGIC2, NAME, ROUNDS, SECONDARY_AT, bad, crypt, stopped, within, word};
 use crate::dm;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_json::Json;
@@ -80,7 +80,7 @@ impl Volume {
 
     /// The name systemd-cryptsetup gives it from rd.luks.uuid=.
     pub fn name(&self) -> String {
-        format!("luks-{}", self.uuid)
+        format!("{NAME}{}", self.uuid)
     }
 
     pub fn is_open(&self) -> bool {

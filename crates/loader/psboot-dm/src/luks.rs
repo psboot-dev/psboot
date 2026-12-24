@@ -13,6 +13,8 @@ pub use crypto::Secret;
 pub use keys::{KEYED, forget, kept, with_keys};
 pub use volume::{Volume, locked};
 
+/// What an open volume's name starts with, its UUID after it.
+const NAME: &str = "luks-";
 const MAGIC: &[u8] = b"LUKS\xba\xbe";
 /// A LUKS2 secondary header's, and where cryptsetup looks for one when the first header gives no size.
 const MAGIC2: &[u8] = b"SKUL\xba\xbe";
@@ -504,11 +506,14 @@ mod tests {
             let node = psboot_rt::mapped(&v.name()).unwrap();
             sh(&format!("mount -o ro {} {}", node.display(), mnt.display()));
             let file = held.then(|| File::open(mnt.join("lost+found")).unwrap());
+            // A psboot started again has no passphrase, but the volume is still open.
+            super::keys::KEYS.lock().unwrap().clear();
+            assert!(kept());
             let failed = crate::dm::remove_made();
             assert_eq!(failed.len(), held as usize * 2, "{failed:?}");
             assert_eq!(psboot_rt::mapped(&v.name()).is_none(), !held);
             forget().unwrap();
-            assert!(!kept() && !Path::new(KEYED).exists());
+            assert!(kept() == held && !Path::new(KEYED).exists());
             drop(file);
             if held {
                 sh(&format!("umount {} && dmsetup remove {}", mnt.display(), v.name()));
