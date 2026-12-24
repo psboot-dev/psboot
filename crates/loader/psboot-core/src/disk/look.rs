@@ -15,9 +15,8 @@ const OTHER: &CStr = c"/tmp/psboot-root";
 /// The looks read from other roots in one scan: by device, subvolume, tree and the UKI's os-release.
 pub(super) type Looks = HashMap<(PathBuf, Option<String>, Option<String>, Option<String>), icon::Look>;
 
-/// How the entry looks: from its own tree when that has an os-release, else
-/// from the root= it names (a root apart from /boot, in a subvolume, on LVM,
-/// in an opened LUKS volume), mounted read-only for it.
+/// How the entry looks: from its own tree when that has an os-release, else from the root= it names (a root apart from
+/// /boot, in a subvolume, on LVM, in an opened LUKS volume), mounted read-only for it.
 pub(super) fn look(e: &Entry, dev: &Path, seen: &mut Looks) -> icon::Look {
     let opts = options(e);
     let rel = bls::tree_of(&opts);
