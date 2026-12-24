@@ -140,7 +140,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 
 ## Installer protocol, 1
 
-Between psboot's menu ("Install Linux…", "Remove Linux…", "Update psboot…") and an installer (psboot-install,
+Between psboot's menu ("Install Linux", "Remove Linux", "Update psboot") and an installer (psboot-install,
 psboot-ps5's ps5-install), and between `auto` and its progress page. The words are in `psboot_images::installer` and
 `psboot_images::settings`.
 
@@ -152,7 +152,7 @@ psboot-ps5's ps5-install), and between `auto` and its progress page. The words a
 | Step | `<program>: step: TEXT` | The installer | The menu's screen |
 | Progress | `<program>: progress: N% DETAIL` (N of 100, a tenth at most), or `<program>: progress: DETAIL` | The installer | The menu's screen |
 | Warning | `<program>: warning: TEXT`: what went wrong without stopping it, shown once it ended; a reader that does not know it keeps it as a line of the log | The installer | The menu's screen |
-| Update | `<program>: update: now VERSION PATH`, `update: new BYTES PATH`, `update: changed BYTES PATH` (BYTES `?` when not known), `update: download BYTES`, `update: version OLD NEW PATH` (OLD `-` when not known) | psboot-install update | "Update psboot…" |
+| Update | `<program>: update: now VERSION PATH`, `update: new BYTES PATH`, `update: changed BYTES PATH` (BYTES `?` when not known), `update: download BYTES`, `update: version OLD NEW PATH` (OLD `-` when not known) | psboot-install update | "Update psboot" |
 | Exit status | 0 done; 2 `auto` found no network; 64 a usage error; any other failed | The installer | The menu |
 | Cancel | The file `/run/psboot-install.cancel`: `auto`, `store` and `update` stop at their next safe point | The menu, the progress page | The installer |
 | Whole log | `/tmp/psboot-install.log`, written by `auto` | psboot-install | The menu's failure page names it; the progress page |

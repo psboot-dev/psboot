@@ -1,6 +1,6 @@
 //! Image stores (psboot_images::store) on the drives here, read-only: the layouts in them, each with the catalog it
-//! was stored by and its live files' description, if it has whole ones (psboot_images::live). What "Install Linux…"
-//! installs from and "Try Linux…" boots.
+//! was stored by and its live files' description, if it has whole ones (psboot_images::live). What "Install Linux"
+//! installs from and "Try Linux" boots.
 use crate::{log, scratch};
 use psboot_blk::drives::Drive;
 use psboot_core::disk;

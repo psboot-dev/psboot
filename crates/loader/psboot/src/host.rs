@@ -184,7 +184,7 @@ pub trait Plugin: Sync {
         None
     }
 
-    /// The platform's installer, which "Install Linux…" runs (the install feature).
+    /// The platform's installer, which "Install Linux" runs (the install feature).
     #[cfg(feature = "install")]
     fn installer(&self) -> Option<&'static dyn install::Installer> {
         None

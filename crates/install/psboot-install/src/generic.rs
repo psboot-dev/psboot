@@ -41,7 +41,7 @@ pub fn names_from(conf: &str) -> Res<Names> {
         title: "",
         restart_into: "",
         store_again: "psboot-install store, or psboot's \"Download to a USB drive\"",
-        store_users: "psboot-install and psboot's Install Linux…",
+        store_users: "psboot-install and psboot's Install Linux",
     })
 }
 
@@ -113,12 +113,12 @@ impl Platform for Generic {
         }
     }
 
-    /// None: psboot's Install Linux… shows the log and cancels the install itself.
+    /// None: psboot's Install Linux shows the log and cancels the install itself.
     fn progress_page(&self) -> bool {
         false
     }
 
-    /// psboot's Install Linux…, or psboot-install auto, runs it.
+    /// psboot's Install Linux, or psboot-install auto, runs it.
     fn retry(&self) -> &'static str {
         "install again to retry"
     }
@@ -130,7 +130,7 @@ impl Platform for Generic {
 
 const USAGE: &str = "\
 Installs a Linux image from an image list in a new partition in a drive's free space, nothing on the drive's
-other partitions changed but, on a Mac's disk, the number of those after it: psboot's Install Linux… runs it.
+other partitions changed but, on a Mac's disk, the number of those after it: psboot's Install Linux runs it.
 
 Usage:
   psboot-install auto ROOT --settings FILE [--net IFACE]
@@ -153,7 +153,7 @@ Usage:
                                  store IMAGE, the installer runtime and the kernel bundle IMAGE needs, if any, in
                                  the image store (psboot/images/) on DRIVE, a FAT, exFAT or ext4 partition or the
                                  directory one is mounted on, for an install without the network; with IMAGE's
-                                 live files for psboot's Try Linux…
+                                 live files for psboot's Try Linux
   psboot-install update --esp PARTITION [--check] [--net IFACE]
                                  psboot's boot files on PARTITION, the ESP psboot was started from, as the
                                  directory the config's update= names has them (its SHA256SUMS): the files that

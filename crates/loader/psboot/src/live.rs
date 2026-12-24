@@ -1,4 +1,4 @@
-//! "Try Linux…" in the Advanced menu: an image in an image store on a drive here, with the live files
+//! "Try Linux" in the Advanced menu: an image in an image store on a drive here, with the live files
 //! psboot-install's `store --live` made beside it (psboot_images::live), booted as the bootc plugin boots one it
 //! pulled, but its root read from the drive: the image's kernel, and an initrd of psboot's live /init (the bootc
 //! set's), what tells it where the squashfs files are, and the modules it needs to get there. psboot reads the drive
@@ -17,7 +17,7 @@ use psboot_images::store as layout;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const ITEM: &str = "Try Linux…";
+const ITEM: &str = "Try Linux";
 /// psboot's live /init, from the bootc set.
 const INIT: &str = "/usr/lib/psboot/live";
 /// The most the live /init, the kernel and the modules' cpio may have.
@@ -57,12 +57,12 @@ impl Plugin for Live {
     }
 }
 
-/// Whether "Try Linux…" is in `place`: the Advanced menu, not when locked down, and with psboot's live /init.
+/// Whether "Try Linux" is in `place`: the Advanced menu, not when locked down, and with psboot's live /init.
 pub(crate) fn offered(place: Place, typed_boot: bool, init: bool) -> bool {
     place == Place::Advanced && typed_boot && init
 }
 
-/// A line of "Try Linux…".
+/// A line of "Try Linux".
 #[derive(Debug, PartialEq)]
 pub(crate) enum Offer {
     /// Its live files are there.

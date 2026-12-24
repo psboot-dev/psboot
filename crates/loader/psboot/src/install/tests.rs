@@ -691,9 +691,9 @@ mod try_linux {
             k.seen,
             [
                 "busy Looking for images",
-                "Try Linux… [0]: Try bazzite | stable, on sdb",
+                "Try Linux [0]: Try bazzite | stable, on sdb",
                 "tell Cannot try bazzite: no kexec here",
-                "Try Linux… [0]: Try bazzite | stable, on sdb",
+                "Try Linux [0]: Try bazzite | stable, on sdb",
             ]
         );
         let (k, _) = walk(&[], None, vec![found(Some(&cat))]);
@@ -718,16 +718,16 @@ mod try_linux {
         assert_eq!(*i.saved.lock().unwrap(), [(format!("{O}bazzite:stable"), "/dev/sdb1".into(), true)]);
         assert_eq!(booted, [format!("{O}bazzite:stable from /dev/sdb1")]);
         k.saw(&[
-            "Try Linux… [0]: Make bazzite ready to try | stable, stored on sdb; its live files are made there; \
+            "Try Linux [0]: Make bazzite ready to try | stable, stored on sdb; its live files are made there; \
              Download and try bluefin | stable, from the network; saved on a USB drive",
             "Save on STORE on sdb? [0]: Back | ; Make bazzite ready to try | bazzite's live files are saved in \
              psboot/images/ on STORE on sdb; nothing else on it changes.",
-            "Try Linux… [0]: Make bazzite",
+            "Try Linux [0]: Make bazzite",
             "Save on STORE on sdb?",
             "watch Making bazzite ready to try on STORE on sdb: ps5-install: live files made",
             "busy Looking for images",
             "tell Cannot try bazzite: no kexec here",
-            "Try Linux… [0]: Try bazzite | stable, on sdb; Download and try bluefin",
+            "Try Linux [0]: Try bazzite | stable, on sdb; Download and try bluefin",
         ]);
     }
 
@@ -751,7 +751,7 @@ mod try_linux {
         let (k, _) = walk(&[None], Some(&i), vec![found(None)]);
         assert_eq!(
             k.seen[1],
-            "Try Linux… [0]: Make bazzite ready to try | stable, stored on sdb; its live files are made there"
+            "Try Linux [0]: Make bazzite ready to try | stable, stored on sdb; its live files are made there"
         );
     }
 
@@ -762,7 +762,7 @@ mod try_linux {
         let cat = catalog_json('b');
         let (k, booted) = walk(&[Some(1), Some(1), Some(1), None], Some(&i), vec![found(Some(&cat))]);
         assert!(booted.is_empty());
-        k.saw(&["show The download failed: ps5-install: no room", "Try Linux… [0]"]);
+        k.saw(&["show The download failed: ps5-install: no room", "Try Linux [0]"]);
         // Cancelled.
         let i = StandIn { script: "sleep 0.2; exit 1".into(), stores: true, ..Default::default() };
         let mut k = Keys { cancel: true, stop: true, ..Keys::new(&[Some(0), Some(1), None]) };
@@ -1028,8 +1028,8 @@ fn a_drive_divided_by_hand() {
     let (o, k) = walk_on(&keys, &i, vec![found(2), after]);
     k.saw(&[
         "Size of the new partition [0]: All of it | 210 GB; ",
-        "; Partition by hand… | Pick the partitions",
-        "Partition for bluefin [0]: Partition 2 (home) | btrfs. All on it is erased; Change the partitions… | In a",
+        "; Partition by hand | Pick the partitions",
+        "Partition for bluefin [0]: Partition 2 (home) | btrfs. All on it is erased; Change the partitions | In a",
         "watch Getting the partitioning tool: psboot-install: done",
         "leave",
         "busy Looking at the drives",
@@ -1069,7 +1069,7 @@ fn by_hand_without_the_tool() {
     assert_eq!(o, Outcome::Nothing);
     k.saw(&[
         "By hand only: ",
-        "Partition for bazzite [0]: Partition 1 (old) | xfs. All on it is erased; Change the partitions… | the tool \
+        "Partition for bazzite [0]: Partition 1 (old) | xfs. All on it is erased; Change the partitions | the tool \
          for it is downloaded, and there is no network (grey)",
         "tell The partitions cannot be changed here",
     ]);
@@ -1208,7 +1208,7 @@ fn removed_from_the_menu() {
     // None: said so.
     let mut k = Keys::default();
     remove::remove_flow(&mut k, &i, &look(free_drives()), &system, &none);
-    assert_eq!(k.seen[1], "tell Nothing to remove: No partition here was made by Install Linux… in free space.");
+    assert_eq!(k.seen[1], "tell Nothing to remove: No partition here was made by Install Linux in free space.");
     assert_eq!(i.removed.lock().unwrap().len(), 1);
     // A composefs system: its entries on psboot's ESP, which go too, and which name it.
     let esp = Some("/dev/nvme0n1p4".to_string());
@@ -1415,9 +1415,9 @@ fn drives_left_out_say_why() {
         "bluefin [0]: Install | In a drive's free space: nothing on it is erased; Download to a USB drive",
         "Install bluefin on [0]: nvme0n1 | Drive, 537 GB",
         "; sdb | USB, 34 GB: data. Not this one: 11 GB free where a partition can go, and one takes 17 GB at least \
-         (grey); sdc | USB, 69 GB: blank. Not this one: it has no partition table: Install Linux… adds a partition \
+         (grey); sdc | USB, 69 GB: blank. Not this one: it has no partition table: Install Linux adds a partition \
          to a GPT and makes none (grey)",
-        "tell Not on sdc: it has no partition table: Install Linux… adds a partition to a GPT and makes none",
+        "tell Not on sdc: it has no partition table: Install Linux adds a partition to a GPT and makes none",
     ]);
     // An installer that erases says so.
     let erases = StandIn { stores: true, ..Default::default() };

@@ -120,7 +120,7 @@ if group pc && have "pc, psbootctl, bios-pc, board, board-locked, net, net-menu,
             told bootc-own "$w" || { echo "bootc-own: no '$w'"; grep -aE "PSBOOT-QEMU|psboot-live|psboot: (booting|Cannot)" "$OUT/bootc-own.log"; exit 1; }
         done
         unset SERIAL_KEYS
-        # The same image stored on a drive with live files, tried: Advanced, "Try Linux…", the image. Its root is
+        # The same image stored on a drive with live files, tried: Advanced, "Try Linux", the image. Its root is
         # the overlay over the squashfs files on the drive's FAT, through loop devices; the kernel read through them
         # is the one stored. Then split, the root in every part, each file in one: overlayfs stacks them.
         md5="$(md5sum "$VMLINUZ" | cut -c1-32)"

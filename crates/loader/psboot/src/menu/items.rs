@@ -126,7 +126,7 @@ pub(crate) fn look_of(roots: &[Root], dev: &Path, list: &[(PathBuf, bls::Entry)]
 
 pub(super) fn advanced_item() -> ui::Item {
     let look = ui::Look::system("advanced", "Advanced", ui::accent::SYSTEM);
-    ui::Item { title: "Advanced".into(), root: "Other ways to boot, and setup".into(), look, ..Default::default() }
+    ui::Item { title: "Advanced".into(), look, ..Default::default() }
 }
 
 /// The menu's corner: the plugins' icons `corner`, then power's.
