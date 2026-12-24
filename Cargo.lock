@@ -1362,7 +1362,6 @@ dependencies = [
  "psboot-chain",
  "psboot-core",
  "psboot-dm",
- "psboot-efi",
  "psboot-formats",
  "psboot-images",
  "psboot-json",
@@ -1371,6 +1370,7 @@ dependencies = [
  "psboot-psb",
  "psboot-rt",
  "psboot-sig",
+ "psboot-uboot",
  "psboot-ui",
  "sha2",
 ]
@@ -1456,17 +1456,6 @@ dependencies = [
  "psboot-rt",
  "sha1",
  "sha2",
-]
-
-[[package]]
-name = "psboot-efi"
-version = "0.1.2"
-dependencies = [
- "fatfs",
- "libc",
- "psboot-blk",
- "psboot-core",
- "psboot-rt",
 ]
 
 [[package]]
@@ -1615,6 +1604,17 @@ dependencies = [
  "psboot-install",
  "psboot-registry",
  "serde_json",
+]
+
+[[package]]
+name = "psboot-uboot"
+version = "0.1.2"
+dependencies = [
+ "fatfs",
+ "libc",
+ "psboot-blk",
+ "psboot-core",
+ "psboot-rt",
 ]
 
 [[package]]

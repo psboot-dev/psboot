@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn esp_has_the_files() {
-        let d = std::env::temp_dir().join(format!("psboot-efi-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-uboot-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         fs::write(d.join("k"), vec![7u8; 3 << 20]).unwrap();
         fs::write(d.join("i"), b"initrd").unwrap();
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn a_one_shot_leaves_the_file() {
-        let d = std::env::temp_dir().join(format!("psboot-efi-once-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-uboot-once-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         let file = d.join("ubootefi.var");
         let mut b = with_var(&[], "BootOrder", efivar::GLOBAL, NV_BS_RT, Some(&[0, 0]));
@@ -706,7 +706,7 @@ mod tests {
     fn saver_follows_the_initrd() {
         let b = saver(b"script", "boot/psboot UUID=1234-ABCD", 5).unwrap();
         assert_eq!(&b[..3], &[0; 3]);
-        let d = std::env::temp_dir().join(format!("psboot-efi-saver-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-uboot-saver-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         fs::write(d.join("initrd"), b"07070").unwrap();
         cpio::append_to(&d.join("initrd"), &b, &d.join("out")).unwrap();

@@ -21,7 +21,7 @@ psboot-sig = { path = "crates/lib/psboot-sig" }
 psboot-core = { path = "crates/loader/psboot-core" }
 psboot-rt = { path = "crates/lib/psboot-rt" }
 psboot-dm = { path = "crates/loader/psboot-dm", default-features = false }
-psboot-efi = { path = "crates/loader/psboot-efi" }
+psboot-uboot = { path = "crates/loader/psboot-uboot" }
 psboot-formats = { path = "crates/lib/psboot-formats" }
 psboot-images = { path = "crates/lib/psboot-images" }
 psboot-net = { path = "crates/lib/psboot-net" }
