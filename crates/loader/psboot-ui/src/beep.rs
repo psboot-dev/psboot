@@ -74,10 +74,11 @@ pub(crate) fn beep(count: usize) {
     });
 }
 
-/// No more beeps of the ones asked for, and none left on for what boots.
+/// No more beeps of the ones asked for, and none left on for what boots: the one that sounds ends first.
 pub(crate) fn stop() {
     if ON.load(Ordering::Relaxed) {
         TURN.fetch_add(1, Ordering::Relaxed);
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ports) = ports() {
             speaker(&ports, false);
         }
