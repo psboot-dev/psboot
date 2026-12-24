@@ -92,7 +92,11 @@ pub(crate) fn notes() -> Vec<String> {
     let locked = policy().locked.then(|| "Secure Boot: only signed kernels boot".to_string());
     let tpm = crate::measure::no_driver().then(|| "TPM: no driver for it, nothing is measured".to_string());
     // That no root is there, or is still looked for behind the menu, is in the log alone.
-    locked.into_iter().chain(tpm).chain(themes::note()).collect()
+    #[cfg(feature = "plugins")]
+    let plugins = crate::plugins::note();
+    #[cfg(not(feature = "plugins"))]
+    let plugins = None;
+    locked.into_iter().chain(tpm).chain(plugins).chain(themes::note()).collect()
 }
 
 /// Asks before an entry that is not to be trusted boots; says why one that cannot start does not.

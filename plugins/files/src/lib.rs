@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use psboot_efiboot::{list, open};
 use psboot_formats::bls;
-use psboot_plugin::{self as host, Disk, Item, Picked, Place};
+use psboot_plugin::{self as host, Disk, Item, Kernel, Launch, Picked, Place};
 use rustix::fd::{AsRawFd, OwnedFd};
 use rustix::fs::{self as fs, FileType, Mode, OFlags, ResolveFlags};
 
@@ -60,7 +60,7 @@ fn file_systems() {
             .map(|d| Item {
                 title: if d.label.is_empty() { name(&d.dev).into() } else { d.label.clone() },
                 sub: d.dev.clone(),
-                value: d.kind.clone(),
+                value: d.fs.clone(),
                 icon: "disk".into(),
                 ..Default::default()
             })
@@ -174,7 +174,7 @@ fn text(p: &str) -> Option<String> {
 
 #[cfg(not(test))]
 fn is_uki(p: &str) -> bool {
-    host::uki(p).is_ok()
+    host::uki(Some(p)).is_ok()
 }
 
 #[cfg(test)]
@@ -280,8 +280,8 @@ fn folder(title: &str, d: &Disk, top: &str, dir: &str) {
             Kind::Dir => None,
             Kind::Kernel => kernel(n, dev, top, p),
             Kind::Uki => {
-                let given = host::uki(p).unwrap_or_default();
-                arguments(n, &given).map(|a| host::boot(n, p, "", &a, dev))
+                let given = host::uki(Some(p)).unwrap_or_default();
+                arguments(n, &given).map(|a| boot_with(n, dev, p, vec![], &a))
             }
             Kind::Entry => boot_entry(dev, top, p),
             Kind::Iso => iso::boot(d, top, p),
@@ -300,6 +300,13 @@ fn folder(title: &str, d: &Disk, top: &str, dir: &str) {
 /// The kernel arguments to boot with, starting as `given`; None for Esc.
 fn arguments(name: &str, given: &str) -> Option<String> {
     host::ask(&format!("Kernel arguments for {name}"), "Esc goes back", given)
+}
+
+/// Boots `kernel` of the device `dev` with the arguments `typed`, a UKI with its own where there are none; why not.
+fn boot_with(title: &str, dev: &str, kernel: &str, initrd: Vec<String>, typed: &str) -> String {
+    let options = Some(host::arguments(typed)).filter(|o| !o.is_empty());
+    let new = Launch::new(title, Kernel::File(kernel.into()));
+    host::boot(Launch { initrd, options, root: dev.into(), ..new })
 }
 
 /// A kernel: an initrd from its folder, or none, then its arguments; the error, or None for Esc.
@@ -322,9 +329,9 @@ fn kernel(n: &str, dev: &str, top: &str, k: &str) -> Option<String> {
         .collect();
     items.push(Item { title: "No initrd".into(), icon: "file".into(), ..Default::default() });
     let i = host::choose(&format!("Initrd for {n}"), items, 0)?;
-    let initrd = initrds.get(i).cloned().unwrap_or_default();
+    let initrd = initrds.get(i).cloned().into_iter().collect();
     let args = arguments(n, &host::consoles().join(" "))?;
-    Some(host::boot(n, k, &initrd, &args, dev))
+    Some(boot_with(n, dev, k, initrd, &args))
 }
 
 /// The BLS type 1 entry in the file `p`, read as psboot's menu reads one.
@@ -353,15 +360,14 @@ fn boot_entry(dev: &str, top: &str, conf: &str) -> Option<String> {
             None => return Some(format!("{i}: not found")),
         }
     }
-    let initrd = initrds.join("\n");
     let options = bls::options(&e).join(" ");
     let given = if options.is_empty() && kind(name(&kernel), &kernel) == Kind::Uki {
-        host::uki(&kernel).unwrap_or_default()
+        host::uki(Some(&kernel)).unwrap_or_default()
     } else {
         options
     };
     let args = arguments(&title, &given)?;
-    Some(host::boot(&title, &kernel, &initrd, &args, dev))
+    Some(boot_with(&title, dev, &kernel, initrds, &args))
 }
 
 #[cfg(test)]

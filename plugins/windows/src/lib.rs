@@ -107,7 +107,7 @@ fn boot_next(vars: &Vars, part: &Part) -> Result<(u16, Option<String>), String> 
 /// The FAT partitions with Windows' boot manager.
 fn look() -> Vec<Found> {
     let mut found = Vec::new();
-    for d in host::disks().into_iter().filter(|d| d.kind == "vfat") {
+    for d in host::disks().into_iter().filter(|d| d.fs == "vfat") {
         let Some((part, usb)) = efi::partition(&d.dev) else { continue };
         if host::mount(&d.dev).is_ok_and(|top| rustix::fs::stat(format!("{top}/{BOOTMGR}")).is_ok()) {
             host::log(&format!("windows: {BOOTMGR} on {}", d.dev));
@@ -225,7 +225,7 @@ fn named(part: &Part, disk: &str, sector: u64) -> Result<bcd::Dev<'static>, Stri
 fn sdi(file: &str) -> Option<String> {
     let dir = file.rsplit_once('/').map_or(".", |d| d.0);
     efi::find_any_case(dir, "boot.sdi").or_else(|| {
-        host::disks().into_iter().filter(|d| d.kind == "ntfs" || d.kind == "ntfs3").find_map(|d| {
+        host::disks().into_iter().filter(|d| d.fs == "ntfs" || d.fs == "ntfs3").find_map(|d| {
             let top = host::mount(&d.dev).ok()?;
             SDI_ON_WINDOWS.into_iter().find_map(|p| efi::find_any_case(&top, p))
         })

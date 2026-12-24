@@ -2,7 +2,7 @@
 use super::FILES;
 use super::calls::answer;
 use crate::{log, so, ui};
-use psboot_plugin::{self as abi, Answer, DIR, FromPlugin, Hook, Host, VERSION};
+use psboot_plugin::{self as abi, Answer, DIR, FromPlugin, Hook, Host, ToPlugin, VERSION};
 use std::alloc::{Layout, alloc, dealloc};
 use std::cell::RefCell;
 use std::fs;
@@ -10,7 +10,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-type Start = unsafe extern "C" fn(*const Host) -> u32;
+type Start = unsafe extern "C" fn(*const Host);
 type HookFn = unsafe extern "C" fn(*const u8, usize, *mut usize) -> *mut u8;
 
 pub(super) struct Object {
@@ -18,13 +18,16 @@ pub(super) struct Object {
     pub(super) hook: HookFn,
 }
 
-static HOST: Host = Host { version: VERSION, alloc: host_alloc, free: host_free, call: host_call };
+static HOST: Host =
+    Host { version: VERSION, size: size_of::<Host>() as u32, alloc: host_alloc, free: host_free, call: host_call };
 
 /// The plugin psboot is in, and whether one of its items was picked.
 pub(super) struct In {
     pub(super) k: usize,
     pub(super) picked: bool,
     pub(super) busy: Option<ui::Busy>,
+    /// What a file it had another plugin open brought.
+    pub(super) brought: Option<Answer>,
 }
 
 thread_local! {
@@ -43,11 +46,14 @@ unsafe extern "C" fn host_free(p: *mut u8, n: usize, align: usize) {
 
 unsafe extern "C" fn host_call(p: *const u8, n: usize, len: *mut usize) -> *mut u8 {
     let line = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, n) }).into_owned();
-    let Some(m) = FromPlugin::parse(&line) else {
-        log!("a plugin said: {line}");
-        return std::ptr::null_mut();
+    let answer = match FromPlugin::parse(&line) {
+        Some(m) => answer(m),
+        None => {
+            log!("a plugin said: {line}");
+            ToPlugin::Unknown
+        }
     };
-    let answer = answer(m).line();
+    let answer = answer.line();
     let out = unsafe { host_alloc(answer.len(), 1) };
     if !out.is_null() {
         unsafe {
@@ -123,21 +129,36 @@ fn add(f: &Path, name: &str) -> Result<(), String> {
     let o = fs::read(f).and_then(|b| so::map(&b)).map_err(|e| e.to_string())?;
     let found = (o.symbol("psboot_plugin_start"), o.symbol("psboot_plugin_hook"));
     let (Some(start), Some(hook)) = found else { return Err("not a psboot plugin".into()) };
+    // Before anything of it is linked or runs.
+    made_for(o.number("psboot_plugin_version")).inspect_err(|_| FILES.others.lock().unwrap().push(name.into()))?;
     o.link(&export).map_err(|e| e.to_string())?;
     let (start, hook) =
         unsafe { (std::mem::transmute::<usize, Start>(start), std::mem::transmute::<usize, HookFn>(hook)) };
     let k = FILES.objects.lock().unwrap().len();
     *FILES.starting.lock().unwrap() = Some(name.into());
-    let v = inside(k, false, || unsafe { start(&HOST) });
+    inside(k, false, || unsafe { start(&HOST) });
     *FILES.starting.lock().unwrap() = None;
-    if !abi::fits(VERSION, v) {
-        let ((m, n), (hm, hn)) = (abi::split(v), abi::split(VERSION));
-        let why = if m == hm { "a newer psboot" } else { "another psboot" };
-        return Err(format!("made for plugin version {m}.{n}, needs {why} (this one has {hm}.{hn})"));
-    }
     o.keep();
     FILES.objects.lock().unwrap().push(Object { name: name.into(), hook });
     Ok(())
+}
+
+/// Whether psboot runs a plugin of version `v`, None: one from before 6.0, which says none; why not.
+fn made_for(v: Option<u32>) -> Result<(), String> {
+    let (hm, hn) = abi::split(VERSION);
+    let Some(v) = v else { return Err(format!("made for plugin version 5 or older; this psboot has {hm}.{hn}")) };
+    let (m, n) = abi::split(v);
+    match abi::fits(VERSION, v) {
+        true => Ok(()),
+        false => Err(format!("made for plugin version {m}.{n}; this psboot has {hm}.{hn}")),
+    }
+}
+
+/// For the menu: the plugins made for another psboot, if any.
+pub fn note() -> Option<String> {
+    let others = FILES.others.lock().unwrap();
+    let files = others.iter().map(|n| format!("{n}.so")).collect::<Vec<_>>().join(", ");
+    (!others.is_empty()).then(|| format!("Left out, made for another version of psboot: {files}"))
 }
 
 /// The name of plugin `k`, for a message.
@@ -148,17 +169,20 @@ pub(super) fn name_of(k: usize) -> String {
 
 /// Calls the hook of plugin `k`; `picked`: it may show things.
 pub(super) fn call(k: usize, picked: bool, h: Hook) -> Answer {
-    let Some(f) = FILES.objects.lock().unwrap().get(k).map(|p| p.hook) else { return Answer::Done };
+    let Some(f) = FILES.objects.lock().unwrap().get(k).map(|p| p.hook) else { return Answer::None };
     let line = h.line();
     inside(k, picked, || {
         let mut n = 0;
         let p = unsafe { f(line.as_ptr(), line.len(), &mut n) };
         if p.is_null() {
-            return Answer::Done;
+            return Answer::None;
         }
         let a = std::str::from_utf8(unsafe { std::slice::from_raw_parts(p, n) }).ok().and_then(Answer::parse);
         unsafe { host_free(p, n, 1) };
-        a.unwrap_or(Answer::Done)
+        match a.unwrap_or(Answer::None) {
+            Answer::Done => IN.with(|i| i.borrow_mut().as_mut()?.brought.take()).unwrap_or(Answer::Done),
+            a => a,
+        }
     })
 }
 
@@ -170,8 +194,47 @@ pub(super) fn all(h: impl Fn() -> Hook) -> Vec<(usize, Answer)> {
 
 /// Runs `f` as plugin `k`.
 fn inside<T>(k: usize, picked: bool, f: impl FnOnce() -> T) -> T {
-    let outer = IN.with(|i| i.borrow_mut().replace(In { k, picked, busy: None }));
+    let outer = IN.with(|i| i.borrow_mut().replace(In { k, picked, busy: None, brought: None }));
     let r = f();
     IN.with(|i| *i.borrow_mut() = outer);
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::so::tests::{PAGE, built};
+
+    /// Its version is read before it is linked: `needs` nothing psboot exports, and nothing in it could run.
+    #[test]
+    fn another_version_is_refused_before_it_runs() {
+        let file = std::env::temp_dir().join(format!("psboot-another-{}.so", std::process::id()));
+        let at = |n: usize| Some(PAGE + n);
+        let add = |name: &str, version: Option<u32>| {
+            let mut symbols =
+                vec![("psboot_plugin_start", at(8)), ("psboot_plugin_hook", at(8)), ("of a later libc", None)];
+            symbols.extend(version.map(|_| ("psboot_plugin_version", at(0))));
+            fs::write(&file, built(&symbols, &[], &version.unwrap_or(0).to_le_bytes())).unwrap();
+            super::add(&file, name).unwrap_err()
+        };
+        let (m, n) = abi::split(VERSION);
+        assert_eq!(add("old", None), format!("made for plugin version 5 or older; this psboot has {m}.{n}"));
+        let newer = add("newer", Some(abi::version(m, n + 1)));
+        assert_eq!(newer, format!("made for plugin version {m}.{}; this psboot has {m}.{n}", n + 1));
+        assert!(add("next", Some(abi::version(m + 1, 0))).starts_with(&format!("made for plugin version {}.0", m + 1)));
+        assert!(note().is_some_and(|n| n.ends_with(": old.so, newer.so, next.so")));
+        fs::write(&file, built(&[("f", at(0))], &[], &[0])).unwrap();
+        assert_eq!(super::add(&file, "none"), Err("not a psboot plugin".into()));
+        fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_call_this_psboot_does_not_have_is_answered() {
+        let line = r#"{"later":{"a":1}}"#;
+        let mut n = 0;
+        let p = unsafe { host_call(line.as_ptr(), line.len(), &mut n) };
+        let said = unsafe { std::slice::from_raw_parts(p, n) }.to_vec();
+        unsafe { host_free(p, n, 1) };
+        assert_eq!(said, br#"{"unknown":true}"#);
+    }
 }

@@ -348,6 +348,11 @@ impl Object {
         })
     }
 
+    /// The u32 that is the symbol `name`.
+    pub fn number(&self, name: &str) -> Option<u32> {
+        self.half(self.symbol(name)? - self.base).ok().map(|n| n as u32)
+    }
+
     /// Leaves it where it is, for psboot's life.
     pub fn keep(self) {
         std::mem::forget(self);
@@ -355,10 +360,10 @@ impl Object {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    const PAGE: usize = 0x10000;
+    pub(crate) const PAGE: usize = 0x10000;
 
     fn load(b: &[u8], export: &dyn Fn(&str) -> Option<usize>) -> io::Result<Object> {
         let o = map(b)?;
@@ -384,7 +389,7 @@ mod tests {
     /// An object laid out as a linker does: tables at the start, then at [`PAGE`] two pages of data, `data` at its
     /// start and the first of them read-only once linked. `symbols` by name, those without an address needed from
     /// psboot; `tags` for its dynamic section, whose addresses are in `data`.
-    fn built(symbols: &[(&str, Option<usize>)], tags: &[(usize, usize)], data: &[u8]) -> Vec<u8> {
+    pub(crate) fn built(symbols: &[(&str, Option<usize>)], tags: &[(usize, usize)], data: &[u8]) -> Vec<u8> {
         let word = |v: usize| (v as u64).to_le_bytes();
         let (mut strings, mut table) = (vec![0u8], vec![0u8; 24]);
         for (name, at) in symbols {
@@ -476,7 +481,8 @@ mod tests {
     #[test]
     fn constructors_are_not_passed_over() {
         for tag in [DT_INIT, DT_INIT_ARRAY, DT_PREINIT_ARRAY] {
-            let o = map(&built(&[("n", Some(PAGE + 4))], &[(tag, PAGE)], &[0])).unwrap();
+            let o = map(&built(&[("n", Some(PAGE + 4))], &[(tag, PAGE)], &[1, 0, 0, 0, 6, 0, 1, 0])).unwrap();
+            assert_eq!((o.number("n"), o.number("m")), (Some(0x1_0006), None));
             assert!(o.link(&|_| None).err().unwrap().to_string().starts_with("has constructors"), "{tag}");
         }
     }

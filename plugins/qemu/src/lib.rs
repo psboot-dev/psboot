@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use psboot_formats::cpio;
-use psboot_plugin::{self as host, Item, Picked, Place};
+use psboot_plugin::{self as host, Item, Kernel, Launch, Picked, Place};
 use rustix::fs::{Mode, OFlags};
 
 struct Qemu;
@@ -55,17 +55,17 @@ fn drive(d: &host::Drive) -> String {
 
 /// Boots the running psboot with [`MORE`], to boot the entry `test`; why it did not.
 fn again() -> String {
-    let own = match host::uki("") {
+    let own = match host::uki(None) {
         Ok(c) => c,
         Err(e) => return e,
     };
     let kept = own.split_whitespace().filter(|w| !w.starts_with("psboot.entry=") && *w != ASKED);
-    let cmdline = kept.chain(["psboot.entry=test"]).collect::<Vec<_>>().join(" ");
+    let options = Some(kept.chain(["psboot.entry=test"]).map(String::from).collect());
     let more = cpio::write([cpio::Entry::new("psboot-test-more-plugin", cpio::FILE | 0o644, b"plugin\n")]);
     if let Err(e) = more.map_err(|e| format!("{e}")).and_then(|b| write(MORE, &b)) {
         return e;
     }
-    host::boot("psboot again", "", MORE, &cmdline, "")
+    host::boot(Launch { initrd: vec![MORE.into()], options, ..Launch::new("psboot again", Kernel::Own) })
 }
 
 fn write(path: &str, mut b: &[u8]) -> Result<(), String> {

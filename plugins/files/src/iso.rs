@@ -34,13 +34,13 @@ pub fn is_iso(n: &str, p: &str) -> bool {
 
 /// Every .iso on the disks, three folders deep at most, and the disks ISO images were written to, to boot one.
 pub fn images() {
-    host::busy("Looking for ISO images");
+    host::busy("Looking for ISO images", "");
     // The image's path, empty for a disk.
     let mut found: Vec<(Disk, String, String)> = vec![];
     let mut uuids = vec![];
     // Loop devices are psboot's own, the images mounted.
     for d in host::disks().into_iter().filter(|d| !d.dev.starts_with("/dev/loop")) {
-        let iso = d.kind == "iso9660";
+        let iso = d.fs == "iso9660";
         // A hybrid image's first partition is the whole disk again.
         if iso && !d.uuid.is_empty() {
             if uuids.contains(&d.uuid) {
@@ -187,7 +187,7 @@ pub fn boot(d: &Disk, top: &str, iso: &str) -> Option<String> {
             options = format!("{options} {}", host::consoles().join(" ")).trim().into();
         }
         let Some(args) = arguments(&e.title, &options) else { continue };
-        return Some(host::boot(&e.title, &files[0], &files[1..].join("\n"), &args, &d.dev));
+        return Some(boot_with(&e.title, &d.dev, &files[0], files[1..].to_vec(), &args));
     }
 }
 

@@ -34,14 +34,25 @@ pub fn panicked(i: &core::panic::PanicInfo) -> ! {
     }
 }
 
-/// The plugin's entry points for `$p`, a static [`Plugin`]; its allocator and panic handler.
+/// The plugin's version and entry points for `$p`, a static [`Plugin`]; its allocator and panic handler. `needs`: the
+/// lowest [`MINOR`](crate::MINOR) of psboot it works with, where that is not the one it is built with; it asks
+/// [`minor`](crate::minor) before it uses what came later.
 #[macro_export]
 macro_rules! plugin {
     ($p:expr) => {
+        $crate::plugin!($p, needs = $crate::MINOR);
+    };
+    ($p:expr, needs = $minor:expr) => {
+        #[allow(non_upper_case_globals)]
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn psboot_plugin_start(h: *const $crate::Host) -> u32 {
+        pub static psboot_plugin_version: u32 = {
+            assert!($minor <= $crate::MINOR, "a minor newer than psboot-plugin's");
+            $crate::version($crate::MAJOR, $minor)
+        };
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn psboot_plugin_start(h: *const $crate::Host) {
             unsafe { $crate::set_host(h) };
-            $crate::VERSION
         }
 
         #[unsafe(no_mangle)]
@@ -68,7 +79,7 @@ macro_rules! plugin {
 pub unsafe fn hook(p: &dyn Plugin, line: &[u8], len: *mut usize) -> *mut u8 {
     let answer = match core::str::from_utf8(line).ok().and_then(Hook::parse) {
         Some(h) => h.call(p).line(),
-        None => Answer::Done.line(),
+        None => Answer::None.line(),
     };
     let out = unsafe { (host().alloc)(answer.len(), 1) };
     if !out.is_null() {

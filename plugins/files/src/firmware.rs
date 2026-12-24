@@ -26,7 +26,7 @@ pub fn can(mnt: &str) -> bool {
 
 /// Starts `iso` on `d`, mounted on `mnt`: returns why it did not.
 pub fn boot(d: &Disk, iso: &str, mnt: &str) -> String {
-    host::busy(&format!("Finding {} on {}", name(iso), d.dev));
+    host::busy(&format!("Finding {} on {}", name(iso), d.dev), "");
     let set = || {
         let (part, _) = efi::partition(&d.dev).ok_or("not on a partition")?;
         let extents = extents(iso)?;

@@ -82,7 +82,11 @@ impl Plugin for Every {
 
     fn address(&self, text: &str) -> Option<Picked> {
         self.called("address");
-        Some(Picked::Roots(vec![root(text)]))
+        match text {
+            "another's" => None,
+            "mine" => Some(Picked::Nothing),
+            _ => Some(Picked::Roots(vec![root(text)])),
+        }
     }
 
     fn open(&self, _file: &str) -> Option<Picked> {
@@ -131,7 +135,7 @@ fn every_hook_is_called_through_its_line() {
         (Hook::Arguments(vec![root("a"), root("b")]), Answer::Words(vec!["roots=2".into()])),
         (Hook::Start, Answer::Done),
         (
-            Hook::Items(Place::Network),
+            Hook::Items(Place::Menu("network".into())),
             Answer::Items(vec![Item { id: "network".into(), title: "Item".into(), ..Default::default() }]),
         ),
         (Hook::Picked(Place::Advanced, "x".into()), Answer::Roots(vec![root("x")])),
@@ -142,6 +146,8 @@ fn every_hook_is_called_through_its_line() {
         (Hook::Thread("worker".into()), Answer::Done),
         (get("https://a/b"), Answer::Size(7)),
         (get("https://a/missing"), Answer::Status(Status { code: 404, authenticate: None })),
+        (Hook::Address("another's".into()), Answer::None),
+        (Hook::Address("mine".into()), Answer::Done),
         (Hook::Address("image:1".into()), Answer::Roots(vec![root("image:1")])),
         (Hook::Open("/run/a.wim".into()), Answer::Rescan),
     ];

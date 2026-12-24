@@ -24,7 +24,7 @@ pub enum Place {
 /// [`Plugin::behind`] it, then the plugins' items for [`Place::Menu`] of its `id`. When the root to boot is
 /// behind it, the countdown is there.
 pub struct Submenu {
-    /// Its [`Place::Menu`]; the plugin files' place of that name too, if they have one.
+    /// Its [`Place::Menu`], and that of plugin files.
     pub id: &'static str,
     pub item: ui::Item,
 }

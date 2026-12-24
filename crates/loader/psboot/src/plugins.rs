@@ -6,6 +6,7 @@ mod objects;
 pub use files::FILES;
 #[cfg(feature = "net")]
 pub use files::{address, get};
+pub use objects::note;
 
 #[cfg(all(test, feature = "net"))]
 mod tests {

@@ -18,10 +18,11 @@ pub struct Files {
     new: AtomicBool,
     /// The shared objects loaded, in the order they started.
     pub(super) objects: Mutex<Vec<Object>>,
-    /// The one whose start runs: it is among `objects` only once it has said its version.
+    /// The one whose start runs: it is among `objects` only after.
     pub(super) starting: Mutex<Option<String>>,
-    /// Shared objects that are no plugin for this psboot.
+    /// Shared objects that are no plugin for this psboot, and those of them made for another version of it.
     pub(super) refused: Mutex<Vec<String>>,
+    pub(super) others: Mutex<Vec<String>>,
     /// The disks are scanned: every .psb's plugins are loaded. And what says so to who waits.
     scanned: Mutex<bool>,
     scan_ended: Condvar,
@@ -36,6 +37,7 @@ pub static FILES: Files = Files {
     objects: Mutex::new(vec![]),
     starting: Mutex::new(None),
     refused: Mutex::new(vec![]),
+    others: Mutex::new(vec![]),
     scanned: Mutex::new(false),
     scan_ended: Condvar::new(),
     shown: Mutex::new(vec![]),
@@ -96,7 +98,7 @@ impl crate::Plugin for Files {
     }
 
     fn items(&self, place: Place) -> Vec<ui::Item> {
-        let answers = abi_place(place).map_or(vec![], |at| all(|| Hook::Items(at)));
+        let answers = all(|| Hook::Items(abi_place(place)));
         let mut shown = self.shown.lock().unwrap();
         shown.retain(|s| s.0 != place);
         let mut list = vec![];
@@ -114,12 +116,7 @@ impl crate::Plugin for Files {
         let Some((_, k, id)) = self.shown.lock().unwrap().iter().filter(|s| s.0 == place).nth(n).cloned() else {
             return Picked::Nothing;
         };
-        let Some(at) = abi_place(place) else { return Picked::Nothing };
-        match call(k, true, Hook::Picked(at, id)) {
-            Answer::Roots(r) => Picked::Roots(roots(Answer::Roots(r))),
-            Answer::Rescan => Picked::Rescan,
-            _ => Picked::Nothing,
-        }
+        brought(call(k, true, Hook::Picked(abi_place(place), id))).unwrap_or(Picked::Nothing)
     }
 
     fn prepare(&self, b: &mut Boot) {
@@ -180,23 +177,27 @@ pub fn get(url: &str, to: &Path, max: u64, headers: &[String]) -> Option<std::io
 #[cfg_attr(not(feature = "net"), allow(dead_code))]
 pub fn address(text: &str) -> Option<Picked> {
     let n = FILES.objects.lock().unwrap().len();
-    (0..n).find_map(|k| match call(k, true, Hook::Address(text.into())) {
-        Answer::Roots(r) if r.is_empty() => Some(Picked::Nothing),
-        Answer::Roots(r) => Some(Picked::Roots(roots(Answer::Roots(r)))),
-        Answer::Rescan => Some(Picked::Rescan),
-        _ => None,
-    })
+    (0..n).find_map(|k| brought(call(k, true, Hook::Address(text.into()))))
 }
 
-/// A place as plugin files know it: a plugin's own menu by its id, when they have a place of that name.
-fn abi_place(p: Place) -> Option<abi::Place> {
-    Some(match p {
+/// What a plugin did; None: nothing, what was asked is not its own.
+fn brought(a: Answer) -> Option<Picked> {
+    match a {
+        Answer::Done => Some(Picked::Nothing),
+        Answer::Roots(_) => Some(Picked::Roots(roots(a))),
+        Answer::Rescan => Some(Picked::Rescan),
+        _ => None,
+    }
+}
+
+fn abi_place(p: Place) -> abi::Place {
+    match p {
         Place::Entries => abi::Place::Entries,
         Place::Advanced => abi::Place::Advanced,
         Place::Corner => abi::Place::Corner,
         Place::Power => abi::Place::Power,
-        Place::Menu(id) => return abi::Place::from(id),
-    })
+        Place::Menu(id) => abi::Place::Menu(id.into()),
+    }
 }
 
 fn info(r: &Root) -> abi::Root {
