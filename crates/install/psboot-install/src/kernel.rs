@@ -287,7 +287,7 @@ fn hook(var: &Path) -> Res {
     step("Adding what the machine wants");
     let root = Path::new(runtime::DIR);
     let inside = Path::new("/").join(hook.strip_prefix(root).map_err(|e| e.to_string())?);
-    runtime::inside(root, &inside.to_string_lossy(), &["install", runtime::TARGET])
+    runtime::inside(root, &inside.to_string_lossy(), &["install", runtime::TARGET], &[])
 }
 
 /// The psboot.efi of the bundle an install put in the new root's /var, when it has one.

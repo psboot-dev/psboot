@@ -6,7 +6,7 @@ and the platform API. This file is the one place that states them.
 
 ## Versioning
 
-- The catalog's `version` and the method's `contract` are read at run time: a reader of one number refuses another.
+- The catalog's `version` and the method's `contract` are read at run time: a reader refuses a number it does not speak.
   The kernel bundle, the installer protocol, `connection.json` and the sets have their number here only.
 - A reader ignores catalog keys it does not know. Adding a key to the catalog does not raise its version.
 - Only a breaking change raises a number: a key, option, step or file removed or renamed, a meaning or type
@@ -66,7 +66,7 @@ A release has `tag`, `image` and `digest`, as an image entry has them. A release
 A `digest` is also the digest in the `index.json` of an OCI image layout copied by it (`skopeo copy
 --preserve-digests docker://<image>@<digest> oci:DIR`). An installer finds an image in an image store by it.
 
-## Install method contract, 3
+## Install method contract, 4
 
 The installer (psboot-install, psboot-ps5's ps5-install) unpacks the list's `runtime` and runs its method chrooted
 into it. The method knows how the images install; the installer knows the platform and its drives.
@@ -78,11 +78,12 @@ layer, a `tar.zst` of its file system. `build/runtime.sh` builds it from `build/
 deleted, so a digest stays good.
 
 - The method is `/usr/libexec/psboot-install/method` in the runtime.
-- `method contract` prints `3` and exits with 0. The installer refuses a runtime whose method prints another value
-  or fails.
+- `method contract` prints a number and exits with 0: the one in `METHOD_CONTRACT` when the method speaks it, else the
+  newest it speaks. The installer runs it first, with its own newest number, and refuses a runtime whose method prints
+  a number it does not speak, or fails. The number printed is the contract of the run. This installer speaks 4 and 3.
 - The method runs as root with an empty environment but `PATH=/usr/sbin:/usr/bin`, `HOME=/root`, `TERM` (`dumb`, or
-  `linux` at a terminal), `LANG=C.UTF-8`, `METHOD_CONTRACT=3`, `METHOD_PLATFORM` and the installer's own variables
-  for `METHOD_PLATFORM`. It refuses to run when `METHOD_CONTRACT` is not its number.
+  `linux` at a terminal), `LANG=C.UTF-8`, `METHOD_CONTRACT` with the contract of the run, `METHOD_PLATFORM` and the
+  installer's own variables for `METHOD_PLATFORM`. It refuses to run by a contract it does not speak.
 - Mounted in the runtime: the host's `/dev`, a tmpfs on `/dev/shm`, `/proc`, `/sys`, cgroup2 on `/sys/fs/cgroup` and
   a tmpfs on `/tmp`. The runtime has a copy of the host's `/etc/resolv.conf`. The host has `/var/lib/containers`,
   `/var/tmp` and `/run/udev`. The installer takes these mounts away when the method is done.
@@ -97,6 +98,8 @@ deleted, so a digest stays good.
   catalog names. The method installs from it and fetches nothing for the image. The installed root follows IMAGE on
   its registry all the same.
 - `METHOD_PLATFORM` is a program that does the platform's steps. The method asks for these only:
+  - `env`, before anything else but `contract`: it prints `KEY=value` lines, the environment the platform's drives need,
+    which the method sets for itself and the tools it runs. None for psboot-install.
   - `devices DEV`, before anything reads udev's database (`bootc install`, lsblk): the database for DEV's disk where
     udev cannot write it.
   - `devices DEV ESP`, with `--shared-esp`: a database in which ESP is the only ESP of DEV's disk.
@@ -107,6 +110,7 @@ deleted, so a digest stays good.
   method ARGS`), with `METHOD_COMMAND` naming that command for the method's hints. psboot-ps5's README describes
   `convert` and `--target`.
 - Exit status 0 is done, 64 is a usage error, and anything else failed, with the reason in the output.
+- Contract 3, of 0.1's installers and runtimes: no `env` (the method sets what the PS5's drives need by itself).
 
 ## Kernel bundle, 1
 

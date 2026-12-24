@@ -1,5 +1,5 @@
 //! Every root: the image list's runtime, unpacked into RAM, makes it with its [`METHOD`], by the method contract
-//! ([`CONTRACT`], in docs/contracts.md).
+//! ([`CONTRACTS`], in docs/contracts.md).
 use crate::config::{METHOD_DISK, config};
 use crate::mounts::mount_points_read;
 use crate::platform::names;
@@ -23,9 +23,9 @@ use std::time::{Duration, Instant};
 pub const DIR: &str = "/run/psboot-install-runtime";
 /// Held while a run has the runtime at [`DIR`]: a second run is refused rather than removing the first one's.
 const LOCK: &str = "/run/psboot-install-runtime.lock";
-/// The method contract the installer speaks: the method's `contract` says the same, and the method checks it in
-/// METHOD_CONTRACT.
-pub const CONTRACT: &str = "3";
+/// The method contracts the installer speaks, the one it asks for first. A runtime of an older catalog, or one in an
+/// image store, may speak the other.
+const CONTRACTS: [&str; 2] = ["4", "3"];
 /// In the runtime: `METHOD install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP]
 /// --filesystem FS --backend BACKEND --label LABEL [-- ARGS]` makes the root's file system on PART (and a FAT on ESP;
 /// a shared ESP keeps the platform's loader and is not formatted, composefs's boot files go beside it), mounts it on
@@ -128,43 +128,36 @@ fn fetch(runtime: &str, what: &str, dir: &Path) -> Res {
     r.map_err(|e| format!("{runtime}: {e}"))
 }
 
-/// Runs cmd chrooted into the runtime, logging its output as it comes.
-pub fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
-    match inside_code(root, cmd, args, false, &[])? {
+/// The runtime unpacked at `root`, and the contract its method and the installer both speak.
+pub struct Runtime<'a> {
+    pub root: &'a Path,
+    contract: &'static str,
+}
+
+impl Runtime<'_> {
+    /// Runs [`METHOD`] with args, logging its output as it comes.
+    fn method(&self, args: &[&str]) -> Res {
+        inside(self.root, METHOD, args, &[("METHOD_CONTRACT", self.contract)])
+    }
+
+    /// Like [`Runtime::method`], but returns the exit status instead of failing on one that is not 0. At the
+    /// terminal: with its stdin, output not logged.
+    pub fn method_code(&self, args: &[&str], terminal: bool, env: &[(&str, &str)]) -> Res<i32> {
+        inside_code(self.root, METHOD, args, terminal, &[&[("METHOD_CONTRACT", self.contract)], env].concat())
+    }
+}
+
+/// Runs cmd chrooted into the runtime at root, logging its output as it comes.
+pub fn inside(root: &Path, cmd: &str, args: &[&str], env: &[(&str, &str)]) -> Res {
+    match inside_code(root, cmd, args, false, env)? {
         0 => Ok(()),
         c => Err(format!("{cmd} {} failed (exit status: {c})", args.join(" "))),
     }
 }
 
-/// cmd chrooted into the runtime, with the method contract's environment and env. The disk, when one is named,
-/// goes along for [`PLATFORM`].
-fn chrooted(root: &Path, cmd: &str, args: &[&str], terminal: bool, env: &[(&str, &str)]) -> Res<Command> {
-    let dir = CString::new(root.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-    let mut c = Command::new(cmd);
-    c.args(args)
-        .env_clear()
-        .env("PATH", "/usr/sbin:/usr/bin")
-        .env("HOME", "/root")
-        .env("TERM", if terminal { "linux" } else { "dumb" })
-        .env("LANG", "C.UTF-8")
-        .env("METHOD_CONTRACT", CONTRACT)
-        .env("METHOD_PLATFORM", PLATFORM)
-        .envs(env.iter().copied())
-        .envs(config().disk.as_deref().map(|d| (METHOD_DISK, d)));
-    unsafe {
-        c.pre_exec(move || {
-            if libc::chroot(dir.as_ptr()) != 0 || libc::chdir(c"/".as_ptr()) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        })
-    };
-    Ok(c)
-}
-
-/// Like [`inside`], but returns the exit status instead of failing on one that is not 0. At the terminal: with
-/// its stdin, output not logged.
-pub fn inside_code(root: &Path, cmd: &str, args: &[&str], terminal: bool, env: &[(&str, &str)]) -> Res<i32> {
+/// Like [`inside`], but returns the exit status instead of failing on one that is not 0. At the terminal: with its
+/// stdin, output not logged.
+fn inside_code(root: &Path, cmd: &str, args: &[&str], terminal: bool, env: &[(&str, &str)]) -> Res<i32> {
     let mut c = chrooted(root, cmd, args, terminal, env)?;
     if !terminal {
         c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -180,13 +173,40 @@ pub fn inside_code(root: &Path, cmd: &str, args: &[&str], terminal: bool, env: &
     s.code().ok_or_else(|| format!("{cmd} {} failed ({s})", args.join(" ")))
 }
 
-/// The runtime's method speaks [`CONTRACT`] (its `contract`, which a method from before has not). One from an image
+/// cmd chrooted into the runtime, with the method contract's environment and env. The disk, when one is named,
+/// goes along for [`PLATFORM`].
+fn chrooted(root: &Path, cmd: &str, args: &[&str], terminal: bool, env: &[(&str, &str)]) -> Res<Command> {
+    let dir = CString::new(root.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let mut c = Command::new(cmd);
+    c.args(args)
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin")
+        .env("HOME", "/root")
+        .env("TERM", if terminal { "linux" } else { "dumb" })
+        .env("LANG", "C.UTF-8")
+        .env("METHOD_PLATFORM", PLATFORM)
+        .envs(env.iter().copied())
+        .envs(config().disk.as_deref().map(|d| (METHOD_DISK, d)));
+    unsafe {
+        c.pre_exec(move || {
+            if libc::chroot(dir.as_ptr()) != 0 || libc::chdir(c"/".as_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    };
+    Ok(c)
+}
+
+/// The one of [`CONTRACTS`] that the runtime's method answers `contract` with, asked for the first. One from an image
 /// store came with the catalog its image was stored by.
-fn check_contract(root: &Path, runtime: &str, stored: Option<&Layout>) -> Res {
-    let o = chrooted(root, METHOD, &["contract"], false, &[])?.output().map_err(|e| format!("{METHOD}: {e}"))?;
+fn agreed_contract(root: &Path, runtime: &str, stored: Option<&Layout>) -> Res<&'static str> {
+    let o = chrooted(root, METHOD, &["contract"], false, &[("METHOD_CONTRACT", CONTRACTS[0])])?
+        .output()
+        .map_err(|e| format!("{METHOD}: {e}"))?;
     let theirs = String::from_utf8_lossy(&o.stdout).trim().to_string();
-    if !o.status.success() || theirs != CONTRACT {
-        let theirs = if o.status.success() && !theirs.is_empty() { theirs.as_str() } else { "none" };
+    let theirs = if o.status.success() && !theirs.is_empty() { theirs.as_str() } else { "none" };
+    CONTRACTS.into_iter().find(|c| *c == theirs).ok_or_else(|| {
         let (cmd, again) = (names().words.command, names().store_again);
         let store = stored.map_or(String::new(), |l| {
             format!(
@@ -194,11 +214,11 @@ fn check_contract(root: &Path, runtime: &str, stored: Option<&Layout>) -> Res {
                  {cmd}'s catalog ({again})"
             )
         });
-        return Err(format!(
-            "{runtime}'s method speaks method contract {theirs}, this {cmd} {CONTRACT}: the runtime and {cmd} do not match{store}"
-        ));
-    }
-    Ok(())
+        format!(
+            "{runtime}'s method speaks method contract {theirs}, this {cmd} {}: the runtime and {cmd} do not match{store}",
+            CONTRACTS.join(" and ")
+        )
+    })
 }
 
 /// The installer, copied into the runtime as [`PLATFORM`].
@@ -363,7 +383,7 @@ fn lock(path: &Path, what: &str) -> Res<File> {
 
 /// Runs f with the runtime unpacked at DIR, ready to chroot into; removes it after. From the store's layout when
 /// `stored` is one, else from its registry.
-pub fn with_runtime(runtime: Option<&str>, stored: Option<&Layout>, f: impl FnOnce(&Path) -> Res) -> Res {
+pub fn with_runtime(runtime: Option<&str>, stored: Option<&Layout>, f: impl FnOnce(&Runtime) -> Res) -> Res {
     let runtime = runtime.ok_or("no runtime named: this needs the image list's (runtime= in the settings)")?;
     let _lock = lock(Path::new(LOCK), "another install is running")?;
     let root = Path::new(DIR);
@@ -383,9 +403,9 @@ pub fn with_runtime(runtime: Option<&str>, stored: Option<&Layout>, f: impl FnOn
         let resolv = root.join("etc/resolv.conf");
         let _ = fs::remove_file(&resolv);
         let _ = fs::copy("/etc/resolv.conf", &resolv);
-        check_contract(root, runtime, stored)?;
+        let contract = agreed_contract(root, runtime, stored)?;
         put_platform(root)?;
-        f(root)
+        f(&Runtime { root, contract })
     })();
     let c = clean(root);
     r.and(c)
@@ -476,7 +496,8 @@ pub fn install(
     then: impl FnOnce(&Path) -> Res,
 ) -> Res {
     let s = &r.stored;
-    with_runtime(r.runtime.as_deref(), s.runtime_layout.as_ref(), |root| {
+    with_runtime(r.runtime.as_deref(), s.runtime_layout.as_ref(), |runtime| {
+        let root = runtime.root;
         let (fs, backend) = (r.fs.name, r.backend.name());
         let source = s.image.as_ref().map(|l| bind_source(root, l)).transpose()?;
         let mut args = vec!["install", "--image", image];
@@ -495,7 +516,7 @@ pub fn install(
             args.push("--");
             args.extend(more);
         }
-        watch(image, s.image.as_ref(), part, || inside(root, METHOD, &args))?;
+        watch(image, s.image.as_ref(), part, || runtime.method(&args))?;
         // Without its label the root is an unfinished install, which the next one overwrites.
         crate::auto::cancel_point()?;
         step("Writing the boot files");
