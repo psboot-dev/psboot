@@ -63,12 +63,17 @@ struct Huff<const N: usize> {
 }
 
 impl<const N: usize> Huff<N> {
-    fn new(lens: &[u8]) -> Huff<N> {
+    /// The code with lengths `lens`; an error when no code has that many symbols that short.
+    fn new(lens: &[u8]) -> Result<Huff<N>, Error> {
         let mut h = Huff { count: [0; 17], symbol: [0; N] };
         for &l in lens {
             h.count[l as usize] += 1;
         }
         h.count[0] = 0;
+        let used: u32 = (1..=16).map(|l| (h.count[l] as u32) << (16 - l)).sum();
+        if used > 1 << 16 {
+            return Err(Error::Corrupt);
+        }
         let mut offs = [0u16; 17];
         for l in 1..16 {
             offs[l + 1] = offs[l] + h.count[l];
@@ -79,7 +84,7 @@ impl<const N: usize> Huff<N> {
                 offs[l as usize] += 1;
             }
         }
-        h
+        Ok(h)
     }
 
     fn decode(&self, b: &mut Bits) -> Result<usize, Error> {
@@ -104,7 +109,7 @@ fn lengths(b: &mut Bits, lens: &mut [u8]) -> Result<(), Error> {
     for l in &mut pre {
         *l = b.read(4) as u8;
     }
-    let pre = Huff::<20>::new(&pre);
+    let pre = Huff::<20>::new(&pre)?;
     let mut i = 0;
     while i < lens.len() {
         let (n, v) = match pre.decode(b)? {
@@ -163,11 +168,11 @@ pub fn decompress(src: &[u8], dst: &mut [u8]) -> Result<(), Error> {
                         *l = b.read(3) as u8;
                     }
                 }
-                let al = Huff::<ALIGNED>::new(&al);
+                let al = Huff::<ALIGNED>::new(&al)?;
                 lengths(&mut b, &mut main[..256])?;
                 lengths(&mut b, &mut main[256..])?;
                 lengths(&mut b, &mut len)?;
-                let (m, l) = (Huff::<MAIN>::new(&main), Huff::<LENGTHS>::new(&len));
+                let (m, l) = (Huff::<MAIN>::new(&main)?, Huff::<LENGTHS>::new(&len)?);
                 while pos < end {
                     let s = m.decode(&mut b)?;
                     if s < 256 {
@@ -242,5 +247,18 @@ fn e8(d: &mut [u8]) {
         } else {
             i += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_lengths() {
+        for (lens, ok) in [(&[1, 1][..], true), (&[1, 2, 2], true), (&[1], true), (&[], true), (&[1, 1, 1], false)] {
+            assert_eq!(Huff::<20>::new(lens).is_ok(), ok, "{lens:?}");
+        }
+        assert!(Huff::<20>::new(&[1, 1, 16]).is_err());
     }
 }
