@@ -2,7 +2,7 @@
 //! machine does not run. bundle.img is an archive the kernel unpacks after the image's initramfs: the kernel's modules,
 //! the firmware, bundle/initrd's unit, and bundle/run with RUN over it, which the unit puts in /run. The image's
 //! initramfs must start systemd (dracut's do).
-use super::{Result, depmod, pack, run, scratch};
+use super::{Result, bzimage, depmod, pack, run, scratch};
 use psboot_formats::cpio;
 use psboot_formats::kernel_bundle::{DIR, EFI, FILES, OPTIONAL, SIGNER, SUMS, UNITS};
 use std::collections::{BTreeMap, BTreeSet};
@@ -188,6 +188,10 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
     let kernel = i.kernel.clone().unwrap_or_else(|| kdir.join("vmlinuz"));
     if !kernel.is_file() {
         return Err(format!("no kernel: {}", kernel.display()));
+    }
+    let bytes = fs::read(&kernel).map_err(at(&kernel))?;
+    if let Some(r) = bzimage::release(&bytes).filter(|r| *r != kver) {
+        return Err(format!("{}: the kernel is {r}, the modules are {kver}'s", kernel.display()));
     }
 
     let mut tree = Tree::new();
@@ -467,5 +471,13 @@ mod tests {
         assert!(make(&dir, &dir.join("out"), &i).unwrap_err().starts_with("expected one kernel"));
         fs::create_dir_all(dir.join("m/7.0.1")).unwrap();
         assert!(make(&dir.join("m"), &dir.join("out"), &i).unwrap_err().starts_with("no kernel"));
+        // A bzImage of another release than the modules'.
+        let mut k = vec![0; 0x400];
+        k[0x202..0x206].copy_from_slice(b"HdrS");
+        k[0x20f] = 1;
+        k[0x300..0x306].copy_from_slice(b"6.9.1 ");
+        fs::write(dir.join("m/7.0.1/vmlinuz"), k).unwrap();
+        let e = make(&dir.join("m"), &dir.join("out"), &i).unwrap_err();
+        assert!(e.ends_with("the kernel is 6.9.1, the modules are 7.0.1's"), "{e}");
     }
 }

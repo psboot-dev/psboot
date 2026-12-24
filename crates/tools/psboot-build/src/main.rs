@@ -174,7 +174,7 @@ PSBOOT_<NAME>=          as <NAME>= (each above but SETS and PSBOOTCTL), which it
 bundle's, under these names only:
 NATIVE=<symbols>        the configuration symbols by which an image's own kernel is one the machine runs
                         (CONFIG_X86_PS5); an image whose kernel sets none of them boots the bundle
-KERNEL=<file>           the kernel, default <modules>/<version>/vmlinuz
+KERNEL=<file>           the kernel, default <modules>/<version>/vmlinuz; an x86 one must be <version>'s
 CMDLINE=<file>          kernel arguments the entry gets where it names no such key, # for comments
 FIRMWARE=<dir>          firmware as /usr/lib/firmware lays it out, looked up before the image's
 RUN=<dir>               more files for /run: units in systemd/system, udev/rules.d, modprobe.d...
