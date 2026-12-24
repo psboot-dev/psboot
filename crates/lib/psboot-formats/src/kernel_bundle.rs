@@ -38,6 +38,8 @@ pub const SIGNER: &str = "signer";
 pub const RUN: &str = "/run/psboot-kernel";
 /// What the bundle's archive has that is copied to /run.
 pub const TO_RUN: &str = "usr/lib/psboot-kernel/run";
+/// The most a file of a bundle may have: psboot-registry reads none that is larger.
+pub const FILE_MAX: u64 = 256 << 20;
 
 /// The words of a file of kernel arguments or symbols, without its comments.
 pub fn words(text: &str) -> Vec<String> {
