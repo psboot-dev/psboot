@@ -1,0 +1,500 @@
+//! The default theme, `light` and `classic` in every scene, pinned by the sums under tests/pins.
+use super::native::native;
+use super::{inside, items};
+use crate::bind;
+use crate::frame::Cache;
+use crate::gfx::{Canvas, Fonts};
+use crate::menu::Item;
+use crate::out::screens;
+use crate::render::widgets::tests::keep;
+use crate::theme::Theme;
+use crate::tree::prompt::tests::shipped;
+use psboot_core::icon::Look;
+use std::path::Path;
+
+/// A selection move at 3840x2160 timed: the menu drawn by the paint test tree, by the built-in tree as the default
+/// theme and as `light`, and by `classic`'s own tree:
+/// `cargo test --release -p psboot-ui -- --ignored a_4k_selection_move --nocapture`.
+#[test]
+#[ignore]
+fn a_4k_selection_move_timed() {
+    let mut items = items();
+    items[1].root = "SSD".into();
+    let notes = ["Network: eth0: 192.168.7.20".to_string()];
+    let mut f = Fonts::new();
+    let themes = [
+        ("paint", native("paint")),
+        ("built-in", shipped(None)),
+        ("light", shipped(Some("light"))),
+        ("classic", shipped(Some("classic"))),
+    ];
+    for (name, t) in themes {
+        let (mut c, mut cache) = (Canvas::new(3840, 2160), Cache::default());
+        let mut frame = |sel: usize| {
+            screens::frame(&mut c, &mut f, &mut cache, &t, "", &items, sel, Some(0.4), &notes, None, bind::COMMANDS);
+        };
+        frame(0);
+        let mut best = std::time::Duration::MAX;
+        let started = std::time::Instant::now();
+        for i in 0..20 {
+            let one = std::time::Instant::now();
+            frame(1 + i % 4);
+            best = best.min(one.elapsed());
+        }
+        eprintln!("{name}: {:?} a move, {best:?} at best", started.elapsed() / 20);
+    }
+}
+
+/// The QEMU test with `classic` (psboot-test's `click_next`) looks for the pixels of exactly classic's selection
+/// colour, `#2f6fed`, and clicks beside their box at its middle height, to the side with more room: that has to
+/// be another entry. The box is the picked entry's tile and start button: the cell's width, from its top down to
+/// under the button.
+#[test]
+fn classics_picked_tile_is_where_the_qemu_test_looks_for_it() {
+    let t = shipped(Some("classic"));
+    assert_eq!(t.selection, 0x2f6fed);
+    let mut f = Fonts::new();
+    let notes = ["Network: eth0: 10.0.2.15".to_string()];
+    for (w, h) in [(640, 480), (1024, 768), (1280, 800), (1920, 1080)] {
+        for sel in [0, 1, 4] {
+            let mut c = Canvas::new(w, h);
+            let l = screens::frame(
+                &mut c,
+                &mut f,
+                &mut Cache::default(),
+                &t,
+                "psboot",
+                &items(),
+                sel,
+                Some(0.8),
+                &notes,
+                None,
+                bind::COMMANDS,
+            );
+            let at: Vec<(usize, usize)> =
+                (0..c.px.len()).filter(|&i| c.px[i] == 0x2f6fed).map(|i| (i % w, i / w)).collect();
+            let (x0, x1) = (at.iter().map(|p| p.0).min().unwrap(), at.iter().map(|p| p.0).max().unwrap());
+            let (y0, y1) = (at.iter().map(|p| p.1).min().unwrap(), at.iter().map(|p| p.1).max().unwrap());
+            let cell = l.cells[sel].unwrap();
+            // Every such pixel is the picked entry's: its tile and its start button.
+            assert!(at.iter().all(|&(x, y)| cell.contains(x as f32 + 0.5, y as f32 + 0.5)), "{w}x{h} {sel}");
+            let near = |p: usize, q: f32| (p as f32 - q).abs() <= 3.0;
+            let bottom = cell.y + cell.h * 2.16 / 2.26;
+            assert!(near(x0, cell.x) && near(x1, cell.x + cell.w - 1.0), "{w}x{h} {sel}: {x0} {x1} {cell:?}");
+            assert!(near(y0, cell.y) && near(y1, bottom), "{w}x{h} {sel}: {y0} {y1} {cell:?}");
+            let step = (x1 - x0) / 2 + 10;
+            let x = if (x0 + x1) / 2 < w / 2 { x1 + step } else { x0 - step };
+            let hit = l.hit(x as f32, ((y0 + y1) / 2) as f32);
+            assert!(hit.is_some_and(|i| i != sel && !items()[i].tool), "{w}x{h} {sel}: {hit:?}");
+        }
+    }
+}
+
+/// Entries as systems name themselves: names, os-release ids and ANSI colours, the network boot warned of. `n` is
+/// 2, 6 or 14; three corner tools follow, Wi-Fi not connected.
+fn named_items(n: usize) -> Vec<Item> {
+    let entry = |title: &str, id: &str, color: Option<u32>, root: &str| Item {
+        title: title.into(),
+        root: root.into(),
+        look: Look { name: title.into(), ids: vec![id.into()], color, ..Default::default() },
+        edit: true,
+        ..Default::default()
+    };
+    let all = [
+        entry("Fedora Linux 43", "fedora", Some(0x3c6eb4), "Samsung 990 PRO"),
+        entry("Ubuntu 24.04.3 LTS", "ubuntu", Some(0xe95420), "Samsung 990 PRO"),
+        entry("Debian GNU/Linux 13", "debian", Some(0xc70036), "WD Blue SN580"),
+        entry("Windows 11", "windows", None, "WD Blue SN580"),
+        entry("Arch Linux", "arch", Some(0x1793d1), "USB drive"),
+        entry("openSUSE Tumbleweed", "opensuse-tumbleweed", Some(0x73ba25), "Samsung 990 PRO"),
+        entry("NixOS 25.11", "nixos", Some(0x7ebae4), "Crucial P3"),
+        entry("Linux Mint 22.2", "linuxmint", Some(0x6fb53b), "Crucial P3"),
+        entry("Pop!_OS 24.04", "pop", Some(0x48b9c7), "Crucial P3"),
+        entry("Fedora Silverblue 43", "fedora", Some(0x3c6eb4), "Samsung 990 PRO"),
+        entry("elementary OS 8", "elementary", Some(0x64baff), "USB drive"),
+        entry("Alpine Linux 3.22", "alpine", Some(0x0d597f), "USB drive"),
+        entry("macOS Sequoia", "macos", None, "Macintosh HD"),
+    ];
+    let net = Item {
+        warn: true,
+        look: Look::system("network", "Network", crate::accent::NETWORK),
+        ..entry("Network boot", "network", None, "tftp 192.168.7.1")
+    };
+    let mut v: Vec<Item> = match n {
+        2 => vec![all[0].clone(), all[3].clone()],
+        6 => all[..5].iter().cloned().chain([net]).collect(),
+        _ => all.iter().cloned().chain([net]).collect(),
+    };
+    for (t, id, state) in [("Wi-Fi", "wifi", "Not connected"), ("Bluetooth", "bluetooth", "On"), ("Power", "power", "")]
+    {
+        v.push(Item {
+            title: t.into(),
+            root: state.into(),
+            off: id == "wifi",
+            look: Look::system(id, t, crate::accent::DEVICE),
+            tool: true,
+            ..Default::default()
+        });
+    }
+    v
+}
+
+/// An Advanced submenu of five items.
+fn advanced() -> Vec<Item> {
+    let fedora = |title: &str| Item {
+        title: title.into(),
+        root: "Samsung 990 PRO".into(),
+        look: Look {
+            name: "Fedora Linux 43".into(),
+            ids: vec!["fedora".into()],
+            color: Some(0x3c6eb4),
+            ..Default::default()
+        },
+        edit: true,
+        ..Default::default()
+    };
+    let system = |title: &str, id: &str| Item {
+        title: title.into(),
+        look: Look::system(id, title, crate::accent::DEVICE),
+        ..Default::default()
+    };
+    vec![
+        fedora("Fedora Linux 43 (6.17.7)"),
+        fedora("Fedora Linux 43 (6.17.4)"),
+        system("Boot from a file", "folder"),
+        system("Firmware settings", "advanced"),
+        system("Restart", "refresh"),
+    ]
+}
+
+/// `-list { }` in a theme.ui: its other menus are drawn as its boot menu.
+#[test]
+fn a_theme_without_a_list_draws_every_menu_as_the_boot_menu() {
+    let dir = std::env::temp_dir().join(format!("psboot-no-list-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("plain")).unwrap();
+    std::fs::write(dir.join("plain/theme.ui"), "-list { }\n").unwrap();
+    let (plain, own) = (Theme::from_dir("", &dir.join("plain")), shipped(None));
+    let draw = |t: &Theme, keys| {
+        let (mut c, mut f, mut cache) = (Canvas::new(1280, 720), Fonts::new(), Cache::default());
+        screens::frame(&mut c, &mut f, &mut cache, t, "Advanced", &advanced(), 0, None, &[], None, keys);
+        c.px
+    };
+    // The boot menu's hints say other keys.
+    let above = |px: Vec<u32>| px[..1280 * 600].to_vec();
+    assert!(above(draw(&plain, bind::BACK | bind::LIST)) == above(draw(&own, bind::BACK)));
+    assert!(above(draw(&own, bind::BACK | bind::LIST)) != above(draw(&own, bind::BACK)));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What a scan found: one in use, one with no passphrase, one with a name longer than its row.
+fn networks() -> Vec<Item> {
+    let one =
+        |title: &str, marks: &[&'static str]| Item { title: title.into(), marks: marks.to_vec(), ..Default::default() };
+    let long = "A name as long as a network can have ".repeat(4);
+    vec![
+        Item { on: true, value: "Connected".into(), ..one("Home 5G", &["locked", "signal-3"]) },
+        one("Home", &["locked", "signal-3"]),
+        one("Cafe", &["signal-2"]),
+        one(&long, &["locked", "signal-1"]),
+        Item { root: "One that does not show its name".into(), ..one("Other network", &[]) },
+    ]
+}
+
+/// A directory with more than a screen holds, in two sections.
+fn files() -> Vec<Item> {
+    let file = |n: usize| Item {
+        title: format!("vmlinuz-6.17.{n}"),
+        value: format!("{} MB", n + 9),
+        section: if n < 3 { "Kernels" } else { "More" }.into(),
+        off: n % 4 == 3,
+        warn: n == 9,
+        look: Look::system("file", "vmlinuz", crate::accent::DEVICE),
+        ..Default::default()
+    };
+    (0..20).map(file).collect()
+}
+
+/// The boot menu of the default theme, `light` and `classic` in every scene the owner looks at, kept as
+/// `.n10-<theme>-<scene>-<w>x<h>`: every entry and tool on the screen, the tools at the top, the picked entry
+/// shown; a passphrase and a question drawn by psboot over it. Each picture of the menu's theme, scene, size and sum,
+/// a line each.
+fn scenes() -> String {
+    use crate::menu::{Bar, BarAt};
+    let themes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../themes");
+    let (_, w) = crate::tree::native::load(&themes, Some(Path::new("classic/theme.ui")), &[]);
+    assert!(w.is_empty(), "classic: {w:?}");
+    let pad = crate::pad::parse(
+        "id *\nsouth cross\neast circle\nnorth triangle\nwest square\nselect Create\nstart Options\n",
+    );
+    let notes = ["Network: eth0 192.168.7.20".to_string()];
+    let three: Vec<String> = ["Bluetooth: connected to Wireless Controller", "Network: eth0 192.168.7.20", "Typed: 3"]
+        .map(String::from)
+        .into();
+    let bar = BarAt {
+        bar: Bar { step: "Copying the system".into(), part: Some(0.4), detail: "1.2 of 2.9 GB".into() },
+        at: 0.4,
+    };
+    let moving = BarAt { bar: Bar { step: "Reading the image".into(), part: None, detail: String::new() }, at: 1.3 };
+    let gone = "Fedora Linux 43 on it and everything else it holds are gone, and nothing brings them back. ".repeat(3);
+    let question: Vec<Item> = [("Back", ""), ("Delete it", gone.trim_end())]
+        .map(|(title, root)| Item {
+            title: title.into(),
+            root: root.into(),
+            look: Look::system("disk", title, crate::accent::DEVICE),
+            ..Default::default()
+        })
+        .into();
+    let all = [(1920, 1080), (1280, 720), (3840, 2160), (3024, 1964)];
+    let two = [(1920, 1080), (1280, 720)];
+    let one = [(1920, 1080)];
+    let mut f = Fonts::new();
+    let mut sums = String::new();
+    type Scene<'a> = (&'a str, Vec<Item>, &'a str, usize, Option<f32>, &'a [String], Option<&'a BarAt>, u8, bool);
+    // Name, items, title, picked, countdown, notes, bar, keys, pad.
+    let mut versions = named_items(6);
+    (versions[0].more, versions[1].more, versions[4].more) = (true, true, true);
+    let scenes: Vec<(Scene, &[(usize, usize)])> = vec![
+        (("versions", versions, "", 1, Some(0.4), &notes, None, bind::COMMANDS, false), &two),
+        (("main", named_items(6), "", 1, Some(0.4), &notes, None, bind::COMMANDS, false), &all),
+        (("two", named_items(2), "", 0, Some(0.7), &notes, None, bind::COMMANDS, false), &all),
+        (("many", named_items(14), "", 9, Some(0.4), &notes, None, bind::COMMANDS, false), &all),
+        (("warned", named_items(6), "", 5, Some(0.9), &[], None, bind::COMMANDS, false), &two),
+        (("notes", named_items(6), "", 0, None, &three, None, bind::COMMANDS, false), &two),
+        (("pad", named_items(6), "", 2, Some(0.4), &notes, None, bind::COMMANDS, true), &two),
+        (("submenu", advanced(), "Advanced", 0, None, &[], None, bind::BACK | bind::LIST, true), &all),
+        (("bar", named_items(6), "Installing Fedora Linux 43", 1, None, &notes, Some(&bar), bind::LIST, false), &all),
+        (
+            ("moving", named_items(6), "Installing Fedora Linux 43", 1, None, &[], Some(&moving), bind::LIST, false),
+            &one,
+        ),
+        (("hover", named_items(6), "", 1, None, &notes, None, bind::COMMANDS, false), &two),
+        (
+            (
+                "question",
+                question,
+                "Delete partition 5 of nvme0n1 for good?",
+                1,
+                None,
+                &[],
+                None,
+                bind::BACK | bind::LIST,
+                false,
+            ),
+            &two,
+        ),
+        (("networks", networks(), "Wi-Fi", 1, None, &[], None, bind::BACK | bind::LIST, false), &all),
+        (("counted", advanced(), "Network", 0, Some(0.7), &notes, None, bind::BACK | bind::LIST, false), &one),
+        (("long", files(), "ESP", 12, None, &[], None, bind::BACK | bind::LIST, false), &two),
+    ];
+    for theme in [None, Some("light"), Some("classic")] {
+        let t = shipped(theme);
+        let name = theme.unwrap_or("default");
+        for ((scene, items, title, sel, left, notes, bar, keys, pad_on), sizes) in &scenes {
+            for &(w, h) in sizes.iter() {
+                let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
+                cache.seconds = left.map(|_| 4);
+                cache.pad = if *pad_on { pad.clone() } else { None };
+                let s = h as f32 / 1080.0;
+                let mut frame = |c: &mut Canvas, cache: &mut Cache| {
+                    screens::frame(c, &mut f, cache, &t, title, items, *sel, *left, notes, *bar, *keys)
+                };
+                if *scene == "hover" {
+                    let l = frame(&mut c, &mut cache);
+                    let r = l.cells[3].unwrap();
+                    cache.pointer = Some((r.x + r.w / 2.0, r.y + r.h / 2.0));
+                }
+                let l = frame(&mut c, &mut cache);
+                keep(&c, &format!(".n10-{name}-{scene}-{w}x{h}"));
+                sums.push_str(&format!("{name} {scene} {w}x{h} {:016x}\n", sum(&c)));
+                assert!(l.cells[*sel].is_some_and(|r| inside(&r, &c)), "{name} {scene} {w}x{h}");
+                assert!(l.cells.iter().flatten().all(|r| inside(r, &c)), "{name} {scene} {w}x{h}");
+                if items.last().is_some_and(|i| i.tool) {
+                    let tools = &l.cells[l.cells.len() - 3..];
+                    assert!(tools.iter().all(|r| r.is_some_and(|r| r.y < 120.0 * s)), "{name} {scene} {w}x{h}");
+                }
+                if *scene == "hover" {
+                    assert!(l.hovered.is_some());
+                }
+                if *scene == "main" && (w, h) == (1920, 1080) {
+                    let why = "Nothing checks what comes from tftp://192.168.7.1:\nanyone on this network can have put it \
+                               there.";
+                    let mut d = Canvas::new(w, h);
+                    d.px.copy_from_slice(&c.px);
+                    let hints = bind::CONFIRM.hints(0);
+                    crate::out::screens::prompt(
+                        &mut d,
+                        &mut f,
+                        &mut cache,
+                        &t,
+                        "psboot",
+                        "Boot Network boot?",
+                        None,
+                        why,
+                        None,
+                        &hints,
+                    );
+                    keep(&d, &format!(".n10-{name}-confirm-{w}x{h}"));
+                    let (osk, keys) = (crate::osk::Osk::default(), bind::LINE.screen.hints(0));
+                    cache.caps = true;
+                    let label = "Unlock Samsung 990 PRO";
+                    let typed = Some(("••••••••", 8));
+                    let note = "Fedora Linux 43 is encrypted.";
+                    crate::out::screens::prompt(
+                        &mut c,
+                        &mut f,
+                        &mut cache,
+                        &t,
+                        "psboot",
+                        label,
+                        typed,
+                        note,
+                        Some(&osk),
+                        &keys,
+                    );
+                    keep(&c, &format!(".n10-{name}-passphrase-{w}x{h}"));
+                }
+            }
+        }
+    }
+    sums
+}
+
+/// The pinned sums of [`scenes`]; without the `svg` feature icons that are SVG are not drawn.
+const PINS: &str = if cfg!(feature = "svg") { "tests/pins/shipped.txt" } else { "tests/pins/shipped-plain.txt" };
+
+/// A change of the look fails here until [`pin_the_scenes`] has pinned it.
+#[test]
+fn the_shipped_themes_in_every_scene() {
+    let sums = scenes();
+    let pinned = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(PINS)).unwrap();
+    let changed: Vec<&str> = sums.lines().filter(|l| !pinned.lines().any(|p| p == *l)).collect();
+    assert!(
+        changed.is_empty() && sums.lines().count() == pinned.lines().count(),
+        "the boot menu's pictures changed: {changed:?}\nAfter looking at them, pin them with pin_the_scenes"
+    );
+}
+
+/// Pins the pictures as they are now, once they are approved: run it as it is and with `--no-default-features`.
+/// `cargo test -p psboot-ui -- --ignored pin_the_scenes`
+#[test]
+#[ignore]
+fn pin_the_scenes() {
+    std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join(PINS), scenes()).unwrap();
+}
+
+/// Each released theme.toml key changes the boot menu that the built-in tree draws with it, and an empty theme.toml
+/// draws the default theme.
+#[test]
+fn every_theme_toml_key_changes_the_built_in_look() {
+    let root = crate::tree::node::tests::scratch("keys");
+    let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
+    let png = |rgb: [u8; 3]| {
+        let mut out = vec![];
+        let mut e = png::Encoder::new(&mut out, 16, 16);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().unwrap().write_image_data(&rgb.repeat(256)).unwrap();
+        out
+    };
+    let notes = ["Network: eth0 192.168.7.20".to_string()];
+    let items = named_items(6);
+    let draw = |t: &Theme| {
+        let mut c = Canvas::new(960, 540);
+        let mut f = Fonts::with(t.fonts.as_ref());
+        screens::frame(
+            &mut c,
+            &mut f,
+            &mut Cache::default(),
+            t,
+            "psboot",
+            &items,
+            1,
+            Some(0.4),
+            &notes,
+            None,
+            bind::COMMANDS,
+        );
+        c
+    };
+    let theme = |n: usize, toml: &str, files: &[(&str, Vec<u8>)]| {
+        let dir = root.join(format!("t{n}"));
+        std::fs::create_dir_all(dir.join("icons")).unwrap();
+        for (f, b) in files {
+            std::fs::write(dir.join(f), b).unwrap();
+        }
+        let t = Theme::from_dir(toml, &dir);
+        assert!(t.builtin.is_some() && t.own.is_none(), "{toml}");
+        t
+    };
+    let base = draw(&theme(0, "", &[]));
+    assert!(base.px == draw(&shipped(None)).px, "an empty theme.toml");
+    let otf = |name: &str| std::fs::read(fonts.join(name)).unwrap();
+    type Files<'a> = Vec<(&'a str, Vec<u8>)>;
+    let cases: Vec<(&str, Files)> = vec![
+        ("[background]\ncolor = \"#203040\"", vec![]),
+        ("[background]\ntop = \"#405060\"", vec![]),
+        ("[background]\nbottom = \"#402010\"", vec![]),
+        ("[background]\nvignette = 0.9", vec![]),
+        ("[background]\nimage = \"bg.png\"", vec![("bg.png", png([0xa0, 0x30, 0x30]))]),
+        ("[colors]\ntext = \"#ff8000\"", vec![]),
+        ("[colors]\ndim = \"#00ff00\"", vec![]),
+        ("[colors]\nselection = \"#ff0000\"", vec![]),
+        ("[colors]\nselection_alpha = 0.6", vec![]),
+        ("[layout]\nselection = \"ring\"", vec![]),
+        ("[layout]\nselection = \"underline\"", vec![]),
+        ("[layout]\nicon = 100", vec![]),
+        ("[layout]\ntitle = true", vec![]),
+        ("[fonts]\nregular = \"r.otf\"", vec![("r.otf", otf("Inter-SemiBold.otf"))]),
+        (
+            "[fonts]\nregular = \"r.otf\"\nbold = \"b.otf\"",
+            vec![("r.otf", otf("Inter-Regular.otf")), ("b.otf", otf("Inter-Regular.otf"))],
+        ),
+        ("", vec![("icons/ubuntu.png", png([0x30, 0xa0, 0x30]))]),
+        ("[vars]\naccent = \"#ff00ff\"", vec![]),
+    ];
+    for (n, (toml, files)) in cases.iter().enumerate() {
+        let c = draw(&theme(n + 1, toml, files));
+        keep(&c, &format!(".n10-key-{n}"));
+        let changed = (0..c.px.len()).filter(|&i| c.px[i] != base.px[i]).count();
+        assert!(changed > 50, "{toml} {:?}: {changed} pixels changed", files.iter().map(|f| f.0).collect::<Vec<_>>());
+    }
+    // A picture that does not read leaves the tree's background.
+    let bad = theme(99, "[background]\nimage = \"bad.png\"", &[("bad.png", b"not a picture".to_vec())]);
+    assert!(draw(&bad).px == base.px);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// FNV-1a of a picture's pixels.
+fn sum(c: &Canvas) -> u64 {
+    c.px.iter()
+        .flat_map(|p| p.to_le_bytes())
+        .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+}
+
+/// The arrow of an entry with versions points down and, once it is picked, turns until it points right, and the one
+/// picked before turns back: in steps drawn alone, which end as the picture drawn at once.
+#[test]
+fn the_arrow_turns_right_in_the_picked_entry() {
+    for theme in [None, Some("light"), Some("classic")] {
+        let t = shipped(theme);
+        let mut f = Fonts::new();
+        let mut items = named_items(6);
+        (items[0].more, items[1].more) = (true, true);
+        let mut frame = |c: &mut Canvas, cache: &mut Cache, sel: usize| {
+            screens::frame(c, &mut f, cache, &t, "", &items, sel, None, &[], None, bind::COMMANDS)
+        };
+        let (mut once, mut c, mut cache) = (Canvas::new(1280, 720), Canvas::new(1280, 720), Cache::default());
+        frame(&mut once, &mut Cache::default(), 1);
+        frame(&mut c, &mut cache, 0);
+        assert_eq!(cache.turns[..3], [1.0, 0.0, 0.0]);
+        let l = frame(&mut c, &mut cache, 1);
+        assert_eq!(l.arrows.iter().map(|a| a.item).collect::<Vec<_>>(), [0, 1]);
+        assert!(c.px != once.px);
+        let mut f = Fonts::new();
+        let mut turn = |c: &mut Canvas, a| crate::tree::screen::arrow_tick(c, &mut f, &mut cache, &t, a, 0.05);
+        for a in &l.arrows {
+            assert_eq!((0..9).filter(|_| turn(&mut c, a).is_some()).count(), 4);
+        }
+        assert!(c.px == once.px);
+    }
+}
