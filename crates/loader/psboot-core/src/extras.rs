@@ -231,7 +231,7 @@ pub(crate) fn structures(mut t: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
 fn oem_string(t: &[u8], prefix: &str) -> Option<String> {
     structures(t).filter(|(f, _)| f[0] == 11).find_map(|(_, strings)| {
         let s = strings.split(|&b| b == 0).find_map(|s| s.strip_prefix(prefix.as_bytes()))?;
-        Some(String::from_utf8_lossy(s).into_owned())
+        Some(crate::uki::decoded(s))
     })
 }
 
@@ -359,6 +359,7 @@ mod tests {
         t.extend([127, 4, 2, 0, 0, 0]);
         assert_eq!(oem_string(&t, "io.systemd.stub.kernel-cmdline-extra=").as_deref(), Some("quiet a=b"));
         assert_eq!(oem_string(&t, "none="), None);
+        assert_eq!(oem_string(b"\x0b\x04\0\0x=\xc3\xa9\xff\xf0\x9f\x98\xba!\0\0", "x=").as_deref(), Some("\u{e9}!"));
         assert_eq!(oem_string(&t[..9], "x"), None);
         assert!(!smbios_virtual(&t));
         assert_eq!(

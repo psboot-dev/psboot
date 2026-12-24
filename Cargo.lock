@@ -1434,6 +1434,7 @@ dependencies = [
  "libc",
  "psboot-blk",
  "psboot-bootcfg",
+ "psboot-chain",
  "psboot-formats",
  "psboot-rt",
  "ruzstd",
