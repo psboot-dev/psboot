@@ -34,6 +34,7 @@ use core::iter::once;
 use core::ptr::{null, null_mut};
 use efi::pages;
 use pe::{Pe, loaded, section};
+use psboot_chain::ucs2::decode;
 use text::Text;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
@@ -90,34 +91,33 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
         unsafe { drivers::load(table, bs, image, li, sb) };
         unsafe { console::set(table, bs, li) };
     }
-    let addons = unsafe { addon::load(table, bs, image, li, sb, this.section(b".uname")) };
-    let all = || once(this).chain(addons.iter().map(Pe::whole));
+    let mut addons = unsafe { addon::load(table, bs, image, li, sb, this.section(b".uname")) };
     step(2);
     // Not the PE entry: Linux's EFI stub would leave an INITRD table that kernels kexec'd later wipe (handover.rs).
     #[cfg(target_arch = "x86_64")]
     let handover = handover::entry(linux);
     #[cfg(not(target_arch = "x86_64"))]
     let handover: Option<usize> = None;
-    unsafe { assemble_initrd(bs, all, sb, handover.is_none()) }?;
-    let tree = unsafe { pick_devicetree(table, bs, all) };
+    unsafe { assemble_initrd(bs, this, &addons, sb, handover.is_none()) }?;
+    let tree = unsafe { install_devicetree(table, bs, this, &mut addons) };
     step(3);
     let kernel = unsafe { security::load(bs, image, null(), linux, sb, true) }?;
     step(4);
     let kli = unsafe { efi::protocol::<LoadedImageProtocol>(bs, kernel, &LoadedImageProtocol::GUID) };
     let kli = unsafe { &mut *kli.ok_or(Status::LOAD_ERROR)? };
-    let mut args = build_cmdline(this, given, sb, &addons, tree.spin, menu, dir);
-    let lockdown = sb && !locks_down(args.line());
+    let args = unsafe { build_cmdline(bs, this, given, sb, &addons, tree.spin, menu, dir) }?;
+    let lockdown = sb && !locks_down(args.chars(None));
+    let lead = lead(lockdown, args.spin);
     // Not named, lockdown=integrity reaches the next kernel too, where it is at worst stricter.
-    if !unsafe { vars::added(table, lead(lockdown, args.spin)) } && lockdown {
+    if !unsafe { vars::added(table, lead) } && lockdown {
         efi::print(
             table,
             Text::new().ascii(b"psboot-stub: StubOptionsAdded not set; lockdown=integrity is passed on\r\n").get(),
         );
     }
-    args.lockdown = lockdown;
-    unsafe { args.set(bs, kli) }?;
+    unsafe { args.set(bs, kli, lead) }?;
     if role == Role::Stub {
-        let (image, params) = unsafe { measure::measure(bs, this, profile, tree.machine, &args) };
+        let (image, params) = unsafe { measure::measure(bs, this, profile, tree.machine, &args, &addons) };
         unsafe { vars::measured(table, image, params, false) };
         // As the loader psboot sets them again: removing them first would only be two more writes to NVRAM.
         unsafe { vars::forget_earlier(table, bs) };
@@ -187,10 +187,12 @@ fn after_word(o: &[u16]) -> &[u16] {
 /// Up to this many parts make the initrd.
 const PARTS: usize = 2 * addon::MAX + 3;
 
-/// Microcode first, then the initrds, the one a loader registered last (not under Secure Boot).
-unsafe fn assemble_initrd<I: Iterator<Item = Pe<'static>>>(
+/// Microcode first, the last addon's before the others' and this image's, as the kernel takes the first that fits;
+/// then the initrds, the one a loader registered last (not under Secure Boot).
+unsafe fn assemble_initrd(
     bs: &BootServices,
-    all: impl Fn() -> I,
+    this: Pe<'static>,
+    addons: &Addons,
     sb: bool,
     offer: bool,
 ) -> Result<(), Status> {
@@ -200,7 +202,10 @@ unsafe fn assemble_initrd<I: Iterator<Item = Pe<'static>>>(
     };
     let mut parts = [&[][..]; PARTS];
     let mut n = 0;
-    for p in all().filter_map(|b| b.section(b".ucode")).chain(all().filter_map(|b| b.section(b".initrd"))) {
+    let ucode = addons.iter().rev().filter_map(|a| section(a.image, b".ucode")).chain(this.section(b".ucode"));
+    let initrds =
+        this.section(b".initrd").into_iter().chain(addons.iter().filter_map(|a| section(a.image, b".initrd")));
+    for p in ucode.chain(initrds) {
         parts[n] = p;
         n += 1;
     }
@@ -217,39 +222,43 @@ struct Tree {
     spin: bool,
 }
 
-/// The last .dtb, or a .dtbauto for the firmware's machine, of this image and then the addons, installed.
-unsafe fn pick_devicetree<I: Iterator<Item = Pe<'static>>>(
-    st: &SystemTable,
-    bs: &BootServices,
-    all: impl Fn() -> I,
-) -> Tree {
+/// The DeviceTree of this image and then of each addon installed, its .dtbauto for the firmware's machine or else its
+/// .dtb: the last stays.
+unsafe fn install_devicetree(st: &SystemTable, bs: &BootServices, this: Pe<'static>, addons: &mut Addons) -> Tree {
     let firmware = dt::firmware(st);
     let machine = firmware.and_then(dt::compatible);
-    let tree = all().fold(None, |t, b| {
-        let auto = b.sections(b".dtbauto").find(|d| machine.is_some() && dt::compatible(d) == machine);
-        auto.or(b.section(b".dtb")).or(t)
-    });
+    let install = |b: Pe<'static>| {
+        let auto = b.find(b".dtbauto", |d| machine.is_some() && dt::compatible(d) == machine);
+        auto.or(b.section(b".dtb")).filter(|d| unsafe { dt::install(bs, d) }.is_ok())
+    };
+    let mut tree = install(this);
+    for a in addons.iter_mut() {
+        a.tree = install(Pe::whole(a.image));
+        tree = a.tree.or(tree);
+    }
     let spin = tree.or(firmware).is_some_and(dt::spin_table);
-    let installed = tree.is_some_and(|d| unsafe { dt::install(bs, d) }.is_ok());
-    Tree { firmware, machine, installed, spin }
+    Tree { firmware, machine, installed: tree.is_some(), spin }
 }
 
-/// The kernel's arguments: `given`, else this image's .cmdline, then the addons', and for a key pressed at the
-/// firmware's console psboot's menu without a countdown; as the boot loader, the partition it was started from
-/// (`psboot.dir=`). First go the words [`lead`] names: under Secure Boot [`LOCKDOWN`], where nothing locks the kernel
-/// down, and for CPUs on a spin table [`ONE_CPU`] (psboot keeps to one CPU, and the next kernel starts them).
-pub struct Args<'a> {
+/// The kernel's arguments, each part in UCS-2 with a NUL after it, or empty.
+pub struct Args {
+    /// The loader's.
     pub given: &'static [u16],
-    own: &'static [u8],
-    addons: &'a Addons,
-    spin: bool,
-    menu: bool,
+    /// This image's .cmdline, unless the loader gave some.
+    own: &'static [u16],
+    /// The addons' .cmdline.
+    pub addons: &'static [u16],
+    /// CPUs on a spin table: [`ONE_CPU`] goes first (psboot keeps to one CPU, and the next kernel starts them).
+    pub spin: bool,
+    /// For a key pressed at the firmware's console, psboot's menu without a countdown.
+    menu: Option<&'static [u8]>,
+    /// As the boot loader, the partition it was started from (`psboot.dir=`).
     dir: Option<&'static [u8]>,
-    lockdown: bool,
 }
 
+/// Goes first under Secure Boot, where nothing locks the kernel down.
 const LOCKDOWN: &[u8] = b"lockdown=integrity";
-const ONE_CPU: &[u8] = b"nr_cpus=1";
+pub const ONE_CPU: &[u8] = b"nr_cpus=1";
 
 /// The words that go first on the line, as StubOptionsAdded names them for psboot not to pass on. A `--` in the
 /// arguments cannot make them init's there.
@@ -265,84 +274,68 @@ fn lead(lockdown: bool, spin: bool) -> Option<&'static [u8]> {
 /// The option [`vars::dir_option`] gives, unless the arguments name the directory themselves.
 const DIR: &[u8] = b"psboot.dir=";
 
-impl Args<'_> {
-    /// The words after `given` or `own` as measured. The measurement keeps [`ONE_CPU`] after the addons' words, so
-    /// PCR 12 values stay the same across stub versions. [`LOCKDOWN`] is not measured: whether it is passed follows
-    /// from Secure Boot, which PCR 7 holds, and from the measured words.
-    pub fn extra(&self) -> impl Iterator<Item = &'static [u8]> + '_ {
-        self.after(self.spin)
-    }
-
-    /// The words after `given` or `own`, with [`ONE_CPU`] after the addons' words if `one`.
-    fn after(&self, one: bool) -> impl Iterator<Item = &'static [u8]> + '_ {
-        let one = one.then_some(ONE_CPU);
-        let menu = self.menu.then_some(&b"psboot.menu=18446744073709551615"[..]);
-        let addons = self.addons.iter().filter_map(|b| section(b, b".cmdline")).map(text);
-        let named = |t: &[u8]| t.windows(DIR.len()).any(|w| w == DIR);
-        let given: &[u16] = self.given;
-        let dir = self.dir.filter(|_| {
-            !(given.windows(DIR.len()).any(|w| w.iter().zip(DIR).all(|(&a, &b)| a == b as u16))
-                || named(self.own)
-                || self.addons.iter().filter_map(|b| section(b, b".cmdline")).any(named))
-        });
-        addons.filter(|t| !t.is_empty()).chain(one).chain(menu).chain(dir)
-    }
-
-    /// The arguments without [`LOCKDOWN`].
-    fn line(&self) -> impl Iterator<Item = u16> + '_ {
-        let first = self.given.iter().copied().chain(self.own.iter().map(|&b| b as u16));
-        first.chain(self.extra().flat_map(|t| once(b' ' as u16).chain(t.iter().map(|&b| b as u16))))
-    }
-
-    /// How many characters the kernel's load options are at most, without their NUL.
-    fn len(&self) -> usize {
-        let lead = lead(self.lockdown, self.spin).map_or(0, |l| l.len() + 1);
-        lead + self.given.len() + self.own.len() + self.after(false).map(|t| t.len() + 1).sum::<usize>()
-    }
-
-    /// The kernel's load options in `w`, which is [`Args::len`] and one long, a NUL after them. Returns how many
-    /// characters they are.
-    fn write(&self, w: &mut [u16]) -> usize {
-        let first = lead(self.lockdown, self.spin).unwrap_or_default();
-        let lead = if first.is_empty() { 0 } else { first.len() + 1 };
-        for (w, &b) in w.iter_mut().zip(first.iter().chain(b" ")).take(lead) {
-            *w = b as u16;
-        }
-        let n = match arguments(&mut w[lead..], self.given, self.own, self.after(false)) {
-            0 => lead.saturating_sub(1),
-            n => lead + n,
-        };
-        w[n] = 0;
-        n
+impl Args {
+    /// `lead`, then the arguments, a space between two parts.
+    fn chars(&self, lead: Option<&'static [u8]>) -> impl Iterator<Item = u16> + '_ {
+        let ascii = |t: Option<&'static [u8]>| t.into_iter().flat_map(|t| b" ".iter().chain(t)).map(|&b| b as u16);
+        let text = [self.given, self.own, self.addons].into_iter().filter(|t| !t.is_empty());
+        let text = text.flat_map(|t| once(b' ' as u16).chain(t.iter().copied()));
+        ascii(lead).chain(text).chain(ascii(self.menu)).chain(ascii(self.dir)).skip(1)
     }
 
     /// As the kernel's load options.
-    unsafe fn set(&self, bs: &BootServices, kli: &mut LoadedImageProtocol) -> Result<(), Status> {
-        let len = self.len();
+    unsafe fn set(
+        &self,
+        bs: &BootServices,
+        kli: &mut LoadedImageProtocol,
+        lead: Option<&'static [u8]>,
+    ) -> Result<(), Status> {
+        let len = self.chars(lead).count();
         if len > 0 {
             let w = unsafe { core::slice::from_raw_parts_mut(pages(bs, (len + 1) * 2)? as *mut u16, len + 1) };
-            let n = self.write(w);
+            w.iter_mut().zip(self.chars(lead).chain(once(0))).for_each(|(w, c)| *w = c);
             kli.load_options = w.as_ptr() as *const c_void;
-            kli.load_options_size = ((n + 1) * 2) as u32;
+            kli.load_options_size = ((len + 1) * 2) as u32;
         }
         Ok(())
     }
 }
 
 /// Under Secure Boot a .cmdline is not overridden.
-fn build_cmdline<'a>(
+#[allow(clippy::too_many_arguments)]
+unsafe fn build_cmdline(
+    bs: &BootServices,
     this: Pe<'static>,
     given: &'static [u16],
     sb: bool,
-    addons: &'a Addons,
+    addons: &Addons,
     spin: bool,
     menu: bool,
     dir: Option<&'static [u8]>,
-) -> Args<'a> {
+) -> Result<Args, Status> {
     let cmdline = this.section(b".cmdline");
     let given = if sb && cmdline.is_some() { &[] } else { given };
-    let own = if given.is_empty() { cmdline.map_or(&[][..], text) } else { &[] };
-    Args { given, own, addons, spin, menu, dir, lockdown: false }
+    let given = unsafe { line(bs, given.len() + 1, once(given.iter().copied())) }?;
+    let own = cmdline.filter(|_| given.is_empty());
+    let own = unsafe { line(bs, own.map_or(0, <[u8]>::len) + 1, own.into_iter().map(decode)) }?;
+    let texts = || addons.iter().filter_map(|a| section(a.image, b".cmdline"));
+    let addons = unsafe { line(bs, texts().map(|t| t.len() + 1).sum(), texts().map(decode)) }?;
+    let named = |t: &[u16]| t.windows(DIR.len()).any(|w| w.iter().zip(DIR).all(|(&a, &b)| a == b as u16));
+    let dir = dir.filter(|_| ![given, own, addons].into_iter().any(named));
+    let menu = menu.then_some(&b"psboot.menu=18446744073709551615"[..]);
+    Ok(Args { given, own, addons, spin, menu, dir })
+}
+
+/// [`text::join`]'s in memory of its own, `max` the most it can be, and a NUL after them.
+unsafe fn line<P: IntoIterator<Item = u16>>(
+    bs: &BootServices,
+    max: usize,
+    parts: impl Iterator<Item = P>,
+) -> Result<&'static [u16], Status> {
+    let w = unsafe { core::slice::from_raw_parts_mut(pages(bs, (max + 1) * 2)? as *mut u16, max + 1) };
+    let n = text::join(w, parts);
+    w[n] = 0;
+    Ok(&w[..n])
 }
 
 /// Whether a kernel argument before any "--" locks the kernel down: such a word of its own, unquoted.
@@ -368,33 +361,6 @@ fn locks_down(line: impl Iterator<Item = u16>) -> bool {
         n = 0;
     }
     false
-}
-
-/// A section's text: up to its NUL, without the spaces around it.
-fn text(s: &[u8]) -> &[u8] {
-    s[..s.iter().position(|&b| b == 0).unwrap_or(s.len())].trim_ascii()
-}
-
-/// The kernel's arguments in `w`, a NUL after them: `given`, else `own`, then each of `extra` after a space.
-/// Returns how many characters they are.
-pub fn arguments<'a>(w: &mut [u16], given: &[u16], own: &[u8], extra: impl Iterator<Item = &'a [u8]>) -> usize {
-    let mut at = 0;
-    for c in given.iter().copied().chain(own.iter().map(|&b| b as u16)) {
-        w[at] = c;
-        at += 1;
-    }
-    for t in extra {
-        if at > 0 {
-            w[at] = b' ' as u16;
-            at += 1;
-        }
-        for &b in t {
-            w[at] = b as u16;
-            at += 1;
-        }
-    }
-    w[at] = 0;
-    at
 }
 
 /// The profile an "@<n>" before the arguments chooses (else 0), and the arguments after it and one space.
@@ -464,20 +430,18 @@ mod tests {
     fn added_words_go_first_as_the_variable_names_them() {
         assert_eq!(lead(true, true), Some(&[LOCKDOWN, b" ", ONE_CPU].concat()[..]));
         assert_eq!((lead(true, false), lead(false, true), lead(false, false)), (Some(LOCKDOWN), Some(ONE_CPU), None));
-        let line = |given: &str, lockdown, spin, menu| {
-            let given: &'static [u16] = Vec::leak(given.encode_utf16().collect());
-            let args = Args { given, own: b"", addons: &addon::NONE, spin, menu, dir: None, lockdown };
-            let mut w = vec![0xffff; args.len() + 1];
-            let n = args.write(&mut w);
-            assert_eq!(w[n], 0);
-            let measured: Vec<_> = args.extra().map(|t| String::from_utf8_lossy(t).into_owned()).collect();
-            (String::from_utf16_lossy(&w[..n]), measured.join(" "))
+        let utf16 = |s: &str| -> &'static [u16] { Vec::leak(s.encode_utf16().collect()) };
+        let line = |given: &str, own: &str, addons: &str, lockdown, spin, menu: bool| {
+            let menu = menu.then_some(&b"psboot.menu=9"[..]);
+            let args = Args { given: utf16(given), own: utf16(own), addons: utf16(addons), spin, menu, dir: None };
+            String::from_utf16_lossy(&args.chars(lead(lockdown, spin)).collect::<Vec<_>>())
         };
-        let (l, m) = line("quiet -- x", true, true, true);
-        assert_eq!(l, "lockdown=integrity nr_cpus=1 quiet -- x psboot.menu=18446744073709551615");
-        assert_eq!(m, "nr_cpus=1 psboot.menu=18446744073709551615");
-        assert_eq!(line("quiet", false, true, false).0, "nr_cpus=1 quiet");
-        assert_eq!(line("", true, false, false).0, "lockdown=integrity");
-        assert_eq!(line("", false, false, false).0, "");
+        let l = line("quiet -- x", "", "é=1", true, true, true);
+        assert_eq!(l, "lockdown=integrity nr_cpus=1 quiet -- x é=1 psboot.menu=9");
+        assert_eq!(line("quiet", "", "", false, true, false), "nr_cpus=1 quiet");
+        assert_eq!(line("", "root=한", "", false, false, false), "root=한");
+        assert_eq!(line("", "", "a=1", false, false, false), "a=1");
+        assert_eq!(line("", "", "", true, false, false), "lockdown=integrity");
+        assert_eq!(line("", "", "", false, false, false), "");
     }
 }

@@ -31,8 +31,8 @@ pub fn table(image: &[u8]) -> impl Iterator<Item = (&[u8], Option<&[u8]>)> {
     })
 }
 
-/// A PE's sections as one of a UKI's profiles sees them: the profile's own (those after its .profile, up to the
-/// next), else the base's (those before the first .profile).
+/// A PE's sections as one of a UKI's profiles sees them: the profile's own (from its .profile up to the next), else
+/// the base's (those before the first .profile).
 #[derive(Clone, Copy)]
 pub struct Pe<'a> {
     image: &'a [u8],
@@ -54,21 +54,60 @@ impl<'a> Pe<'a> {
         Some(Pe { image, base, own: (start, end.unwrap_or(usize::MAX)) })
     }
 
-    pub fn sections(self, name: &'a [u8]) -> impl Iterator<Item = &'a [u8]> {
-        let (lo, hi) = self.own;
-        let own = move |i: usize| lo < i && i < hi;
-        let mine = table(self.image).enumerate().any(|(i, (id, _))| own(i) && id == name);
-        table(self.image)
-            .enumerate()
-            .filter(move |&(i, (id, _))| id == name && if mine { own(i) } else { i < self.base })
-            .filter_map(|(_, (_, d))| d)
+    /// The first section `name` that `fits`, of the profile's own, else of the base's.
+    pub fn find(self, name: &[u8], fits: impl Fn(&[u8]) -> bool) -> Option<&'a [u8]> {
+        let first = |lo: usize, hi: usize| {
+            let of = table(self.image).enumerate().filter(|&(i, (id, _))| id == name && lo <= i && i < hi);
+            of.filter_map(|(_, (_, d))| d).find(|d| fits(d))
+        };
+        first(self.own.0, self.own.1).or_else(|| first(0, self.base))
     }
 
-    pub fn section(self, name: &'a [u8]) -> Option<&'a [u8]> {
-        self.sections(name).next()
+    pub fn section(self, name: &[u8]) -> Option<&'a [u8]> {
+        self.find(name, |_| true)
     }
 }
 
-pub fn section<'a>(image: &'a [u8], name: &'a [u8]) -> Option<&'a [u8]> {
+pub fn section<'a>(image: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
     Pe::whole(image).section(name)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// An image as loaded, with these sections.
+    pub fn image(sections: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut b = vec![0u8; 0x40 + OPTIONAL_HEADER + sections.len() * SECTION_HEADER];
+        b[E_LFANEW] = 0x40;
+        b[0x40 + NUMBER_OF_SECTIONS] = sections.len() as u8;
+        for (i, (name, data)) in sections.iter().enumerate() {
+            let (s, at) = (0x40 + OPTIONAL_HEADER + i * SECTION_HEADER, b.len() as u32);
+            b[s..s + name.len()].copy_from_slice(name.as_bytes());
+            b[s + VIRTUAL_SIZE..s + VIRTUAL_SIZE + 4].copy_from_slice(&(data.len() as u32).to_le_bytes());
+            b[s + VIRTUAL_ADDRESS..s + VIRTUAL_ADDRESS + 4].copy_from_slice(&at.to_le_bytes());
+            b.extend(*data);
+        }
+        b
+    }
+
+    #[test]
+    fn a_profiles_sections() {
+        let b = image(&[
+            (".linux", b"K"),
+            (".cmdline", b"base"),
+            (".dtbauto", b"x"),
+            (".profile", b"ID=a"),
+            (".profile", b"ID=b"),
+            (".cmdline", b"own"),
+            (".dtbauto", b"y"),
+        ]);
+        let get = |n, name: &str| Pe::profile(&b, n).unwrap().section(name.as_bytes());
+        assert_eq!((get(0, ".cmdline"), get(1, ".cmdline")), (Some(&b"base"[..]), Some(&b"own"[..])));
+        assert_eq!((get(0, ".profile"), get(1, ".profile")), (Some(&b"ID=a"[..]), Some(&b"ID=b"[..])));
+        assert_eq!((get(1, ".linux"), get(1, ".initrd")), (Some(&b"K"[..]), None));
+        // The profile's own does not fit: the base's.
+        assert_eq!(Pe::profile(&b, 1).unwrap().find(b".dtbauto", |d| d == b"x"), Some(&b"x"[..]));
+        assert!(Pe::profile(&b, 2).is_none());
+    }
 }

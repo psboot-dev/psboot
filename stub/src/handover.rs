@@ -26,6 +26,8 @@ mod bp {
     pub const RAMDISK_SIZE: usize = 0x21c;
     pub const CMD_LINE_PTR: usize = 0x228;
     pub const XLOADFLAGS: usize = 0x236;
+    /// The most bytes the kernel takes as its command line, without the NUL.
+    pub const CMDLINE_SIZE: usize = 0x238;
     pub const HANDOVER_OFFSET: usize = 0x264;
     /// The most the setup header takes.
     pub const HDR_END: usize = 0x290;
@@ -48,6 +50,26 @@ pub fn entry(linux: &[u8]) -> Option<usize> {
     Some((*linux.get(bp::SETUP_SECTS)? as usize + 1) * 512 + off as usize + bp::HANDOVER_64)
 }
 
+/// `w` up to its NUL in `out` as UTF-8 with a NUL, as the kernel's efi_convert_cmdline: an unpaired surrogate is
+/// U+FFFD, and what does not fit is cut at its last space outside quotes.
+fn encode(w: &[u16], out: &mut [u8]) {
+    let (mut n, mut space, mut quoted) = (0, 0, false);
+    let max = out.len() - 1;
+    for c in char::decode_utf16(w.iter().copied().take_while(|&c| c != 0)) {
+        let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
+        quoted ^= c == '"';
+        if !quoted && c.is_ascii_whitespace() {
+            space = n;
+        }
+        if n + c.len_utf8() > max {
+            n = space;
+            break;
+        }
+        n += c.encode_utf8(&mut out[n..]).len();
+    }
+    out[n] = 0;
+}
+
 /// Starts the kernel at `entry` with boot_params: its setup header, the command line, `initrd`.
 pub unsafe fn boot(
     bs: &BootServices,
@@ -68,19 +90,15 @@ pub unsafe fn boot(
             ptr::write_unaligned(p.add(lo) as *mut u32, v as u32);
             ptr::write_unaligned(p.add(hi) as *mut u32, (v >> 32) as u32);
         };
-        // The load options, as ASCII.
         let w = match kli.load_options.is_null() {
             true => &[][..],
             false => core::slice::from_raw_parts(kli.load_options as *const u16, kli.load_options_size as usize / 2),
         };
-        let cmdline = pages(bs, w.len() + 1)?;
-        let mut at = 0;
-        for &c in w.iter().take_while(|&&c| c != 0) {
-            *cmdline.add(at) = if c < 0x80 { c as u8 } else { b'?' };
-            at += 1;
-        }
-        *cmdline.add(at) = 0;
-        set(bp::CMD_LINE_PTR, bp::EXT_CMD_LINE_PTR, cmdline as u64);
+        // UTF-8 takes at most three bytes for a unit of UTF-16.
+        let max = (3 * w.len()).min(le32(linux, bp::CMDLINE_SIZE).unwrap_or(0) as usize);
+        let cmdline = core::slice::from_raw_parts_mut(pages(bs, max + 1)?, max + 1);
+        encode(w, cmdline);
+        set(bp::CMD_LINE_PTR, bp::EXT_CMD_LINE_PTR, cmdline.as_ptr() as u64);
         if !initrd.is_empty() {
             set(bp::RAMDISK_IMAGE, bp::EXT_RAMDISK_IMAGE, initrd.as_ptr() as u64);
             set(bp::RAMDISK_SIZE, bp::EXT_RAMDISK_SIZE, initrd.len() as u64);
@@ -89,5 +107,36 @@ pub unsafe fn boot(
             core::mem::transmute(kli.image_base as usize + entry);
         f(kernel, st, p);
         Err(Status::LOAD_ERROR)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_line_as_the_kernel_converts_it() {
+        let line = |w: &[u16], max: usize| {
+            let mut out = vec![0xff; max + 1];
+            encode(w, &mut out);
+            out.truncate(out.iter().position(|&b| b == 0).unwrap());
+            String::from_utf8(out).unwrap()
+        };
+        let whole = |s: &str| {
+            let w: Vec<u16> = s.encode_utf16().chain([0, b'x' as u16]).collect();
+            line(&w, 3 * w.len())
+        };
+        for s in ["", "root=LABEL=os rw quiet", "root=LABEL=저장소 a=\"é ü\"", "\u{ffff}\u{ffff}", "a=😺😺"] {
+            assert_eq!(whole(s), s);
+        }
+        let (high, low, a) = (0xd83d, 0xde3a, b'a' as u16);
+        assert_eq!(line(&[high, a, low, a, high], 20), "\u{fffd}a\u{fffd}a\u{fffd}");
+        // Cut at a space outside quotes, never in a character.
+        let w: Vec<u16> = "a=1 b=\"2 3\" c=é".encode_utf16().collect();
+        assert_eq!(line(&w, 16), "a=1 b=\"2 3\" c=é");
+        assert_eq!(line(&w, 15), "a=1 b=\"2 3\"");
+        assert_eq!(line(&w, 11), "a=1 b=\"2 3\"");
+        assert_eq!(line(&w, 10), "a=1");
+        assert_eq!(line(&w, 2), "");
     }
 }
