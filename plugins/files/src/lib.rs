@@ -158,8 +158,18 @@ fn head(p: &str, max: usize) -> Vec<u8> {
     b
 }
 
+/// The longest menu or entry file read.
+const TEXT_MAX: u64 = 1 << 20;
+
+/// A menu or entry file, whole; None for one that is longer than [`TEXT_MAX`] or not UTF-8.
 fn text(p: &str) -> Option<String> {
-    String::from_utf8(head(p, 1 << 16)).ok()
+    let len = size_of(p);
+    if len > TEXT_MAX {
+        #[cfg(not(test))]
+        host::log(&format!("files: {p} is not read: {} is too long for a menu", size(len)));
+        return None;
+    }
+    String::from_utf8(head(p, len as usize)).ok()
 }
 
 #[cfg(not(test))]
@@ -385,6 +395,11 @@ mod tests {
         assert_eq!(entry(&conf).unwrap().initrd, ["/ucode", "/initrd-6"]);
         // As the menu reads them: `uki` is an `efi`; an entry for another architecture is none.
         std::fs::write(&conf, "uki /a.efi\narchitecture x\n").unwrap();
+        assert!(entry(&conf).is_none());
+        // A long one is read to its end, one too long not at all.
+        std::fs::write(&conf, format!("#{}\nuki /a.efi\n", "x".repeat(1 << 16))).unwrap();
+        assert!(entry(&conf).is_some());
+        std::fs::write(&conf, format!("uki /a.efi\n#{}", "x".repeat(1 << 20))).unwrap();
         assert!(entry(&conf).is_none());
         std::fs::write(&conf, "uki /a.efi\n").unwrap();
         assert_eq!(entry(&conf).unwrap().efi.as_deref(), Some("/a.efi"));
