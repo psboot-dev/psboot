@@ -1,0 +1,15 @@
+# Not after boot-complete.target: a check that fails for a reason of its own (greenboot's without GRUB) says nothing of
+# the kernel. No default dependencies: multi-user.target, which pulls it in, would wait for it.
+[Unit]
+Description=Mark the kernel bundle as good for psboot
+DefaultDependencies=no
+ConditionPathExists=!/etc/initrd-release
+RequiresMountsFor=/var/lib/psboot
+After=default.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /run/psboot-kernel/good.sh

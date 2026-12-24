@@ -117,6 +117,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 | `esp` | `psboot-build bundle` (`ESP=`), optional | psboot | Files of the ESP psboot was started from to unpack after the archive, one path a line. |
 | `digests` | psboot-install | psboot, psboot-install | The digests of the artifact's layers the files came from. |
 | `image` | psboot-install | psboot-install | The artifact's reference. |
+| `tries` | psboot, the OS | psboot, psboot-install | How often psboot may still try the bundle, or `good` once a system came up on it. None: a new one. |
 
 - psboot boots a bundle only where `vmlinuz` and `bundle.img` are files.
 - psboot-install writes a new bundle in `kernel.new` beside it, then swaps the two directories in one step: psboot
@@ -126,6 +127,10 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   kept. psboot boots it when asked to (`psboot.kernel=previous`, "Previous kernel" among the entry's versions).
 - `/run/psboot-kernel/digests` in the OS: the `digests` of the bundle psboot booted, which psboot adds to the archive's
   `usr/lib/psboot-kernel/run/`. Without it (an earlier psboot), `release` tells the bundle the system runs on.
+- While there is a `kernel.previous` with other `digests`, psboot tries a bundle not marked `good` twice, each boot
+  counted in `tries` before it, then boots `kernel.previous` in its place until an update brings another. psboot adds
+  `psboot-kernel-good.service` to the archive's `usr/lib/psboot-kernel/run/`, which writes `good` after
+  `default.target`; a bundle needs nothing for it. A root psboot cannot write to (hibernated, say) is not counted.
 - The artifact: an OCI artifact, a layer a file, named by its `org.opencontainers.image.title`. `vmlinuz`,
   `bundle.img`, `cmdline`, `release` and `native` must be there. psboot-ps5 pushes
   `ghcr.io/<owner>/psboot-ps5-platform:latest`, psboot-asahi `ghcr.io/<owner>/psboot-asahi-platform:latest`.
