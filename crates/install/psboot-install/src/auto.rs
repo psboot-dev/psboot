@@ -108,7 +108,10 @@ pub fn run(root: &str) -> Res {
         if missing.is_empty() {
             let page = if page { format!(" ({check} for the progress page)") } else { String::new() };
             log(&format!("no network{page}: none needed, the image and the runtime are in image stores"));
-            return finish(dest.as_mut(), image, dry, &r);
+            return match dry {
+                true => dry_run(image, &r, "the image and the runtime are in image stores"),
+                false => finish(dest.as_mut(), image, &r),
+            };
         }
         offline(&format!(
             "no network: {check}. {} not in an image store: {}",
@@ -147,36 +150,31 @@ pub fn run(root: &str) -> Res {
         }
     }
     if dry {
-        if let Some((what, e)) = r.look_up_the_rest(image).first() {
-            offline(&format!("dryrun: could not look {what} up: {e}"));
-        }
         let via = wifi.filter(|w| *w == up).and(ssid).map_or(String::new(), |s| format!("the Wi-Fi {s} and "));
         let works = match first.filter(|_| !missing.is_empty()) {
             Some(f) => format!("{via}{}", store::registry_of(f)),
             None => "image stores".to_string(),
         };
-        log(&format!("dryrun: {works} work; remove dryrun=, then {}", platform().retry()));
-        return Ok(());
+        return dry_run(image, &r, &format!("{works} work"));
     }
-    finish(dest.as_mut(), image, dry, &r)
+    finish(dest.as_mut(), image, &r)
+}
+
+/// The end of a dry run, once what no store has is looked up: `found` says where the install comes from.
+fn dry_run(image: &str, r: &Root, found: &str) -> Res {
+    if let Some((what, e)) = r.look_up_the_rest(image).first() {
+        offline(&format!("dryrun: could not look {what} up: {e}"));
+    }
+    log(&format!("dryrun: {found}; remove dryrun=, then {}", platform().retry()));
+    Ok(())
 }
 
 /// The install, once what no store has is looked up: the drive made ready, then the root.
-fn finish(dest: &mut dyn Target, image: &str, dry: bool, r: &Root) -> Res {
-    if dry {
-        if let Some((what, e)) = r.look_up_the_rest(image).first() {
-            offline(&format!("dryrun: could not look {what} up: {e}"));
-        }
-        log(&format!(
-            "dryrun: the image and the runtime are in image stores; remove dryrun=, then {}",
-            platform().retry()
-        ));
-        return Ok(());
-    }
+fn finish(dest: &mut dyn Target, image: &str, r: &Root) -> Res {
     if let Some((what, e)) = r.look_up_the_rest(image).first() {
         let bad_copy = r.stored.bad_kernel.as_ref().is_some_and(|b| e.ends_with(b.as_str()));
-        let either = if bad_copy { "" } else { "; it is in no image store either" };
-        return Err(format!("{what}: {e}{either}"));
+        let place = if bad_copy { "" } else { ", in no image store" };
+        return Err(format!("{what}{place}: {e}"));
     }
     installed(dest, image, r)
 }
