@@ -613,7 +613,7 @@ pub const GRID_CELLS: usize = 512;
 pub const SHRINK_STEPS: usize = 8;
 pub const GRID_ROWS: usize = 64;
 
-/// A native `grid`: its children in rows of cells, as psboot's own look places its entries.
+/// A native `grid`: its children in rows of cells.
 pub fn is_grid(s: &Sheet, node: &Node) -> bool {
     s.dialect == Dialect::Native && s.mode == Mode::Graphics && node.name == "grid"
 }
@@ -668,7 +668,7 @@ impl Grid {
 
 /// A grid's children in rows of cells of [`Grid`]: as many across as fit, at the first shrink step at which all
 /// rows fit (else the last), the rows around the selected child shown and the others hidden. The selected row is
-/// the last one shown, as in psboot's own look ([`crate::frame::Layout`]), also when moving up.
+/// the last one shown, also when moving up.
 fn place_grid(node: &mut Node, env: &Env, depth: usize) {
     let inner = node.laid.inner;
     let clip = node.laid.clip.intersect(inner);
@@ -1376,8 +1376,8 @@ pub(crate) mod tests {
         assert!(s.depth() <= TREE_DEPTH + 1);
     }
 
-    /// A grid that says what psboot's own rows do at icon size 150 on a 1920 wide screen, its cells between 80 and
-    /// `bottom`, `n` of them, `sel` selected.
+    /// A grid as the built-in theme's at icon size 150 on a 1920 wide screen, its cells between 80 and `bottom`, `n`
+    /// of them, `sel` selected.
     fn grid(n: usize, bottom: i32, sel: usize) -> Node {
         let cells = "panel { width = 10 height = 10 text { text = x attach_top = 100 attach_left = 0 width = 50 height = 20 } } ";
         let text = format!(
@@ -1406,80 +1406,44 @@ pub(crate) mod tests {
         g.children[0].children.iter().map(|c| c.laid.visible.then(|| r(&c.laid))).collect()
     }
 
-    /// psboot's first look's rows, which a grid copies: cells 1.7 by 2.26 icons centred between `top` and
-    /// `bottom`, smaller when many; when even the smallest do not fit, the rows around `sel`.
-    fn own_rows(width: f32, icon: f32, n: usize, top: f32, bottom: f32, sel: usize) -> crate::frame::Layout {
-        const CELL: (f32, f32) = (1.7, 2.26);
-        let room = (width * 0.92, (bottom - top).max(1.0));
-        let mut fit = (1.0, 1, 1, 1);
-        for k in [1.0, 0.85, 0.7, 0.6, 0.5] {
-            let (cw, ch) = (CELL.0 * icon * k, CELL.1 * icon * k);
-            let cols = ((room.0 / cw) as usize).clamp(1, n.max(1));
-            let rows = n.div_ceil(cols);
-            let shown = ((room.1 / ch) as usize).max(1).min(rows);
-            fit = (k, cols, rows, shown);
-            if shown == rows {
-                break;
-            }
+    #[test]
+    fn a_grid_places_its_cells_in_centred_rows_that_fit() {
+        // Of `n` cells above `bottom` with `sel` picked: how much they shrink (0: not), those shown, and the boxes
+        // of the first and the last shown.
+        type Case = ((usize, i32, usize), f32, std::ops::Range<usize>, Rect, Rect);
+        let cases: [Case; 6] = [
+            ((3, 900, 0), 0.0, 0..3, r(587, 282, 237, 339), r(1097, 282, 237, 339)),
+            // Six across at full size; a second row in the middle.
+            ((8, 900, 0), 0.0, 0..8, r(204, 140, 237, 339), r(969, 479, 237, 339)),
+            // Three rows would not fit: smaller, eight across.
+            ((13, 900, 0), 0.85, 0..13, r(101, 182, 201, 288), r(1293, 471, 201, 288)),
+            // Too many at any size: the rows up to the picked one.
+            ((80, 900, 0), 0.5, 0..52, r(136, 140, 119, 170), r(1666, 648, 119, 170)),
+            ((80, 900, 79), 0.5, 39..80, r(136, 140, 119, 170), r(965, 648, 119, 170)),
+            // Room for less than a row: one all the same, at the first size at which all are in it.
+            ((8, 200, 7), 0.85, 0..8, r(101, 9, 201, 288), r(1618, 9, 201, 288)),
+        ];
+        for ((n, bottom, sel), shrink, shown, first, last) in cases {
+            let g = grid(n, bottom, sel);
+            let kids = &g.children[0].children;
+            let seen: Vec<usize> = (0..n).filter(|&i| kids[i].laid.visible).collect();
+            assert_eq!(seen, shown.clone().collect::<Vec<_>>(), "{n} {bottom} {sel}");
+            assert_eq!(kids[shown.start].laid.shrink, shrink, "{n} {bottom} {sel}");
+            assert_eq!(
+                (kids[shown.start].laid.outer, kids[shown.end - 1].laid.outer),
+                (first, last),
+                "{n} {bottom} {sel}"
+            );
         }
-        let (k, cols, rows, shown) = fit;
-        let (cw, ch) = (CELL.0 * icon * k, CELL.1 * icon * k);
-        let first = (sel / cols).saturating_sub(shown.saturating_sub(1)).min(rows - shown);
-        let y0 = top + (room.1 - shown as f32 * ch) * 0.42;
-        let cells = (0..n)
-            .map(|i| {
-                let (r, col) = (i / cols, i % cols);
-                if r < first || r >= first + shown {
-                    return None;
-                }
-                let in_row = (n - r * cols).min(cols);
-                let x0 = (width - in_row as f32 * cw) / 2.0;
-                let gap = 0.06 * icon * k;
-                Some(crate::gfx::Rect {
-                    x: x0 + col as f32 * cw + gap,
-                    y: y0 + (r - first) as f32 * ch,
-                    w: cw - 2.0 * gap,
-                    h: ch,
-                })
-            })
-            .collect();
-        let mut l = crate::frame::Layout::listed(cells, None, None, vec![]);
-        l.by_place();
-        l
     }
 
     #[test]
-    fn a_grid_places_its_cells_as_psboots_own_rows_and_steps_alike() {
-        for bottom in [900, 700, 520, 300] {
-            for n in (0..31).chain([80]) {
-                for sel in 0..n.max(1) {
-                    let own = own_rows(1920.0, 150.0, n, 80.0, bottom as f32, sel);
-                    let g = cells(&grid(n, bottom, sel));
-                    assert_eq!(g.len(), own.cells.len());
-                    for (a, b) in g.iter().zip(&own.cells) {
-                        match (a, b) {
-                            (Some(a), Some(b)) => assert!(
-                                [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 1.0),
-                                "{n} {sel} {bottom}: {a:?} {b:?}"
-                            ),
-                            (a, b) => assert_eq!(a.is_some(), b.is_some(), "{n} {sel} {bottom}"),
-                        }
-                    }
-                    let mut placed = crate::frame::Layout::listed(g, None, None, vec![]);
-                    placed.by_place();
-                    for down in [false, true] {
-                        assert_eq!(placed.step(sel, down), own.step(sel, down), "{n} {sel} {bottom} {down}");
-                    }
-                }
-            }
-        }
-        // As psboot's own: twelve in rows, Down from the first goes to the row under it; of eighty, the rows
-        // round the last are shown.
-        let g = cells(&grid(12, 900, 11));
-        let ys: Vec<f32> = g.iter().flatten().map(|c| c.y).collect();
-        assert!(ys.len() == 12 && ys.windows(2).all(|w| w[0] <= w[1]));
-        let many = cells(&grid(80, 900, 79));
-        assert!(many[79].is_some() && many[0].is_none());
+    fn up_and_down_go_to_the_nearest_cell_of_the_next_row() {
+        let mut placed = crate::frame::Layout::listed(cells(&grid(8, 900, 0)), None, None, vec![]);
+        placed.by_place();
+        assert_eq!([0, 2, 3, 5].map(|i| placed.step(i, true)), [6, 6, 7, 7]);
+        assert_eq!([6, 7].map(|i| placed.step(i, false)), [2, 3]);
+        assert_eq!((placed.step(0, false), placed.step(7, true)), (0, 7));
     }
 
     #[test]

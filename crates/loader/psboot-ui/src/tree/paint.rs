@@ -491,10 +491,7 @@ mod tests {
     fn gradients_run_as_css_says_and_are_kept() {
         let s = fill_sprite(&fill("linear(180, #000, #fff)").unwrap(), 4, 100, 0.0, 0.0);
         let at = |x: usize, y: usize| s.px[y * 4 + x] & 0xff;
-        assert!(
-            at(0, 0) < 4 && at(0, 99) > 251 && at(0, 50).abs_diff(128) < 4 && at(0, 10) == at(3, 10)
-                || at(0, 10).abs_diff(at(3, 10)) <= 1
-        );
+        assert!(at(0, 0) < 4 && at(0, 99) > 251 && at(0, 50).abs_diff(128) < 4 && at(0, 10).abs_diff(at(3, 10)) <= 1);
         let s = fill_sprite(&fill("linear(90, #000, #fff)").unwrap(), 100, 2, 0.0, 0.0);
         assert!((s.px[0] & 0xff) < 4 && (s.px[99] & 0xff) > 251);
         // Round corners leave its corners clear; a radial gradient is darker away from the middle.
