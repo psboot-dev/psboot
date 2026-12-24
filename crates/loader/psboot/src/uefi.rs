@@ -1,8 +1,8 @@
-//! The entry booted with UEFI ([`psboot_efi`]), unless psboot.uefi=0: through U-Boot behind a shim, the
+//! The entry booted with UEFI ([`psboot_uboot`]), unless psboot.uefi=0: through U-Boot behind a shim, the
 //! entry on an ESP image.
 use crate::boot::exec_boot;
 use crate::{Boot, MNT, Plugin, log, scratch};
-use psboot_efi as efi;
+use psboot_uboot::wrap;
 use std::path::Path;
 
 pub struct Uefi;
@@ -17,12 +17,12 @@ impl Plugin for Uefi {
     }
 
     fn uefi_stand_in(&self) -> bool {
-        efi::uboot()
+        psboot_uboot::uboot()
     }
 
     fn found(&self, dev: &Path) {
         if psboot_core::option("uefi").as_deref() != Some("0") {
-            efi::restore_from(dev)
+            psboot_uboot::restore_from(dev)
         }
     }
 
@@ -30,7 +30,7 @@ impl Plugin for Uefi {
         if psboot_core::option("uefi").as_deref() == Some("0") {
             return;
         }
-        match efi::wrap(Path::new(MNT), &b.dev, &b.kernel, &b.initrd, &b.options.join(" "), Path::new(scratch::EFI)) {
+        match wrap(Path::new(MNT), &b.dev, &b.kernel, &b.initrd, &b.options.join(" "), Path::new(scratch::EFI)) {
             Ok(Some(w)) => {
                 if w.shim {
                     log!("booting through UEFI: {} with the entry on an ESP", w.kernel.display());

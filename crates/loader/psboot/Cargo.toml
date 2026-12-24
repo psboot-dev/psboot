@@ -44,13 +44,13 @@ install = ["dep:psboot-images"]
 # set's or the live set's), its root read from the drive.
 live = ["dep:psboot-images"]
 # Entries booted with UEFI, through U-Boot behind a shim.
-uefi = ["dep:psboot-efi"]
+uefi = ["dep:psboot-uboot"]
 
 [dependencies]
 psboot-bootc-layout = { workspace = true, optional = true }
 psboot-bt = { workspace = true, optional = true }
 psboot-dm = { workspace = true, optional = true }
-psboot-efi = { workspace = true, optional = true }
+psboot-uboot = { workspace = true, optional = true }
 psboot-images = { workspace = true, optional = true }
 psboot-formats.workspace = true
 psboot-json = { workspace = true, optional = true }

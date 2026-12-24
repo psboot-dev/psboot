@@ -81,7 +81,7 @@ fn forget(name: &str) -> std::io::Result<()> {
 /// Under U-Boot, what the menu set stays as set when the root's saved variables are put back at the boot.
 fn keep(_name: &str) {
     #[cfg(feature = "uefi")]
-    psboot_efi::keep(_name);
+    psboot_uboot::keep(_name);
 }
 
 /// The menu's d (`preferred`) and D: entry `id` in LoaderEntryPreferred or LoaderEntryDefault and the other
