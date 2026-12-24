@@ -348,13 +348,13 @@ pub fn bind_source(root: &Path, l: &Layout) -> Res<String> {
     Ok(format!("oci:{SOURCE}"))
 }
 
-/// `path` locked (flock) until the returned file is dropped: another lock of it is refused meanwhile.
-fn lock(path: &Path) -> Res<File> {
+/// `path` locked (flock) until the returned file is dropped: another lock of it is refused meanwhile, by `what`.
+fn lock(path: &Path, what: &str) -> Res<File> {
     let f = File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         let e = io::Error::last_os_error();
         return Err(match e.raw_os_error() {
-            Some(libc::EWOULDBLOCK) => format!("another install is running ({} is locked)", path.display()),
+            Some(libc::EWOULDBLOCK) => format!("{what} ({} is locked)", path.display()),
             _ => format!("{}: {e}", path.display()),
         });
     }
@@ -365,7 +365,7 @@ fn lock(path: &Path) -> Res<File> {
 /// `stored` is one, else from its registry.
 pub fn with_runtime(runtime: Option<&str>, stored: Option<&Layout>, f: impl FnOnce(&Path) -> Res) -> Res {
     let runtime = runtime.ok_or("no runtime named: this needs the image list's (runtime= in the settings)")?;
-    let _lock = lock(Path::new(LOCK))?;
+    let _lock = lock(Path::new(LOCK), "another install is running")?;
     let root = Path::new(DIR);
     clean(root)?;
     fs::create_dir_all(root).map_err(|e| format!("{DIR}: {e}"))?;
@@ -414,12 +414,21 @@ fn mount_in(root: &Path, dirs: &[&str]) -> Res {
 const PARTITIONER: &str = "/run/psboot-partitioner";
 const PARTITIONER_RUN: &str = "/usr/libexec/psboot-partitioner";
 
+/// Held while a run fills, uses or removes the partitioner's directory `dir`: another run is refused meanwhile.
+fn lock_partitioner(dir: &Path) -> Res<File> {
+    lock(&dir.with_extension("lock"), "the partitioning tool is in use")
+}
+
 /// `partitioner REF`: the catalog's partitioner downloaded and unpacked into RAM, for [`partitioner`].
 pub fn get_partitioner(reference: &str) -> Res {
     crate::store::watch_cancel();
-    let dir = Path::new(PARTITIONER);
+    get_partitioner_at(Path::new(PARTITIONER), reference)
+}
+
+fn get_partitioner_at(dir: &Path, reference: &str) -> Res {
+    let _lock = lock_partitioner(dir)?;
     clean(dir)?;
-    fs::create_dir_all(dir).map_err(|e| format!("{PARTITIONER}: {e}"))?;
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let r = fetch(reference, "partitioning tool", dir);
     if r.is_err() {
         let _ = clean(dir);
@@ -430,7 +439,11 @@ pub fn get_partitioner(reference: &str) -> Res {
 /// The partitioner [`get_partitioner`] unpacked, ready to run on the disks `env` names, and removed once `f` is
 /// done with it.
 pub fn partitioner<T>(env: &[(&str, &str)], f: impl FnOnce(&mut Command) -> Res<T>) -> Res<T> {
-    let dir = Path::new(PARTITIONER);
+    partitioner_at(Path::new(PARTITIONER), env, f)
+}
+
+fn partitioner_at<T>(dir: &Path, env: &[(&str, &str)], f: impl FnOnce(&mut Command) -> Res<T>) -> Res<T> {
+    let _lock = lock_partitioner(dir)?;
     if !dir.join(PARTITIONER_RUN.trim_start_matches('/')).exists() {
         return Err("the partitioning tool is not there: get it first".into());
     }
@@ -511,18 +524,35 @@ mod tests {
     #[test]
     fn a_second_run_is_refused() {
         let p = std::env::temp_dir().join(format!("psboot-install-lock-{}", std::process::id()));
-        let first = super::lock(&p).unwrap();
-        let second = super::lock(&p).map(drop);
-        assert_eq!(second, Err(format!("another install is running ({} is locked)", p.display())));
+        let first = super::lock(&p, "in use").unwrap();
+        let second = super::lock(&p, "in use").map(drop);
+        assert_eq!(second, Err(format!("in use ({} is locked)", p.display())));
         drop(first);
         // A child another test has forked holds the file, and so the lock, until it execs.
         let mut tries = 0;
-        while super::lock(&p).is_err() {
+        while super::lock(&p, "in use").is_err() {
             tries += 1;
             assert!(tries < 200, "still locked");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn a_partitioner_in_use_is_left_alone() {
+        let dir = std::env::temp_dir().join(format!("psboot-partitioner-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("tool");
+        std::fs::write(&tool, "").unwrap();
+        let first = super::lock_partitioner(&dir).unwrap();
+        let lock = dir.with_extension("lock");
+        let refused = Err(format!("the partitioning tool is in use ({} is locked)", lock.display()));
+        assert_eq!(super::get_partitioner_at(&dir, "x@sha256:"), refused);
+        assert_eq!(super::partitioner_at(&dir, &[], |_| Ok(())), refused);
+        assert!(tool.exists());
+        drop(first);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_file(&lock).unwrap();
     }
 
     #[test]
