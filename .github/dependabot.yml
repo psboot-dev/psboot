@@ -1,6 +1,7 @@
-# Pull requests for the actions' pinned commits and the crates of the lock files. The kernel has kernel-bump.yml; the
-# other pins move by hand: build/versions, uefi/u-boot.rev, the spec's OpenSSL, libnl, musl and std_rusts,
-# .github/rust.sh's rustup-init, rust-toolchain.toml, and the npm packages of web/ and web/registry-proxy/.
+# Pull requests for the actions' pinned commits, the crates of the lock files and web/'s npm packages. The kernel has
+# kernel-bump.yml; the other pins move by hand: build/versions, uefi/u-boot.rev, the spec's OpenSSL, libnl, musl and
+# std_rusts, .github/rust.sh's rustup-init, rust-toolchain.toml, and unkernel (web/package.json) together with
+# web/build.sh's DISTROS_SHA256.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -20,4 +21,13 @@ updates:
         versions: [">=0.18"]
     groups:
       crates:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directories: [/web, /web/registry-proxy]
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: unkernel
+    groups:
+      npm:
         patterns: ["*"]
