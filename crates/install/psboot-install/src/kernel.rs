@@ -18,7 +18,7 @@ use std::ffi::CString;
 use std::fs::{self, File, Permissions};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// What every SELinux policy of Fedora's calls /var/lib and what it has no other name for in it.
@@ -46,7 +46,10 @@ pub fn command(root: Option<&str>, default: Option<String>, identity: Option<Str
         image(Some(&var), default.as_deref()).ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
     let named = default.zip(identity).map(|(image, identity)| Signer { image, identity }).filter(|s| s.image == image);
     let signer = named.or_else(|| Signer::read(&text(&Path::new(RUN).join(SIGNER))?));
-    put(&Source::of(&image, None, signer.as_ref()), &var, running.as_ref()).map(drop)
+    let had = releases(&var);
+    put(&Source::of(&image, None, signer.as_ref()), &var, running.as_ref())?;
+    module_dirs(Path::new(root.unwrap_or("/")), &had, &releases(&var));
+    Ok(())
 }
 
 /// `signed DIR IMAGE WORKFLOW`: the bundle's files in `dir` against its list and signature there.
@@ -160,6 +163,26 @@ struct Held {
     files: Vec<(String, String)>,
     digests: String,
     time: Option<i64>,
+}
+
+/// The kernels of the bundles in `var`.
+fn releases(var: &Path) -> Vec<String> {
+    let named = |r: &String| Path::new(r).file_name().is_some_and(|n| n == r.as_str());
+    [DIR, PREVIOUS].iter().filter_map(|d| text(&var.join(d).join(RELEASE))).filter(named).collect()
+}
+
+/// An empty /usr/lib/modules/<release> in `root` for each bundle's kernel, which the bundle's unit binds its modules to
+/// (os.sh), so that a package manager's own kernels stay seen beside it; those of the bundles gone removed. An image's
+/// /usr takes none (read-only, or the bundle's modules bound over all of it): there the unit binds over them all.
+fn module_dirs(root: &Path, had: &[String], has: &[String]) {
+    let modules = root.join("usr/lib/modules");
+    let dev = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
+    if dev(&modules).is_none() || dev(&modules) != dev(&root.join("usr")) {
+        return;
+    }
+    // Only empty ones go.
+    had.iter().filter(|r| !has.contains(r)).for_each(|r| drop(fs::remove_dir(modules.join(r))));
+    has.iter().for_each(|r| drop(fs::create_dir(modules.join(r))));
 }
 
 /// The bundle this system runs on: its digests as psboot left them in [`RUN`]; a psboot that leaves none, or a bundle
@@ -751,6 +774,32 @@ pub(crate) mod tests {
         fs::write(var.join(DIR).join(KERNEL), "9").unwrap();
         update("9", Some(&on(DIR)));
         assert_eq!(both(), are("9", "7"));
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn a_directory_for_the_modules_of_each_bundle() {
+        let t = std::env::temp_dir().join(format!("psboot-install-modules-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let modules = t.join("usr/lib/modules");
+        module_dirs(&t, &[], &["7.1-ps5".into()]);
+        assert!(!modules.exists(), "not a root of packages");
+        fs::create_dir_all(modules.join("6.12-distro")).unwrap();
+        for (dir, r) in [(DIR, "7.2-ps5\n"), (PREVIOUS, "7.1-ps5\n")] {
+            fs::create_dir_all(t.join("var").join(dir)).unwrap();
+            fs::write(t.join("var").join(dir).join("release"), r).unwrap();
+        }
+        let first = releases(&t.join("var"));
+        module_dirs(&t, &[], &first);
+        let there = || {
+            let mut v: Vec<_> = fs::read_dir(&modules).unwrap().map(|e| e.unwrap().file_name()).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(there(), ["6.12-distro", "7.1-ps5", "7.2-ps5"]);
+        fs::write(t.join("var").join(PREVIOUS).join("release"), "../x\n").unwrap();
+        module_dirs(&t, &first, &releases(&t.join("var")));
+        assert_eq!(there(), ["6.12-distro", "7.2-ps5"]);
         fs::remove_dir_all(&t).unwrap();
     }
 

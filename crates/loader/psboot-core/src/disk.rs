@@ -11,8 +11,8 @@ mod system;
 pub use entries::{Choice, Root, dir_root, spec};
 pub(crate) use mount::peek_as;
 pub use mount::{
-    fs_root, hibernated, loop_device, mount, mount_at, mount_ro, peek, peek_at, remount_ro_at, remount_rw_at,
-    subvolume, umount, unwritable, whole,
+    fs_root, hibernated, loop_device, mount, mount_at, mount_ro, mount_top_at, peek, peek_at, remount_ro_at,
+    remount_rw_at, subvolume, umount, unwritable, whole,
 };
 pub use psboot_rt::mapped;
 pub(crate) use psboot_rt::sys_mount;

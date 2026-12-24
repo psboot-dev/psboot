@@ -77,6 +77,7 @@ mod tests {
         symlink(outside.join("secret"), root.join("boot/abs")).unwrap();
         symlink("../../outside/secret", root.join("boot/up")).unwrap();
         symlink(&outside, root.join("boot/dir")).unwrap();
+        assert_eq!(real(&root, ".").unwrap(), root);
         // An absolute link is the root's own path.
         symlink("/boot/vmlinuz-1", root.join("vmlinuz")).unwrap();
         for out in ["boot/abs", "boot/up", "boot/dir/secret", "boot/../../outside/secret"] {

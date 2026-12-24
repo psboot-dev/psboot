@@ -1,5 +1,5 @@
 # The bundle's next version into /var/lib/psboot/kernel, which psboot boots from the next start. The updater writes
-# below /var/lib/psboot only.
+# below /var/lib/psboot, and a directory for the modules.
 [Unit]
 Description=Update the kernel bundle
 ConditionFileIsExecutable=/run/psboot-kernel/update
@@ -11,5 +11,6 @@ Type=oneshot
 ExecStart=/run/psboot-kernel/update kernel
 StateDirectory=psboot
 ProtectSystem=strict
+ReadWritePaths=-/usr/lib/modules
 ProtectHome=yes
 PrivateTmp=yes

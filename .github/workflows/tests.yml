@@ -37,6 +37,15 @@ jobs:
     with:
       paths: "web/*|crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/*"
 
+  # What the classic job tests.
+  bundle:
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      paths: "crates/loader/psboot/src/kernel*|crates/loader/psboot-core/src/disk/mount.rs|crates/loader/psboot-core/src/kernel_bundle.rs|crates/tools/psboot-build/bundle/*|crates/tools/psboot-build/src/bundle.rs|tests/classic.sh"
+
   # What the runtime job builds and installs with.
   installer:
     uses: ./.github/workflows/changes.yml
@@ -317,6 +326,50 @@ jobs:
           name: psboot-menu-${{ matrix.group }}
           path: work/shots
 
+  # Distributions as their projects ship them, installed from packages, on a kernel bundle of Fedora's kernel. Their
+  # images are the latest: for a pull request that changes what a bundle does, not for main.
+  classic:
+    needs: [build, bundle]
+    if: github.event_name != 'push' && needs.bundle.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [fedora, debian, ubuntu, ubuntu-24.04, arch, opensuse, almalinux]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # As the build job's, whose files it tests.
+        with:
+          ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
+      - name: QEMU, and the Fedora before's kernel
+        run: |
+          sh .github/apt.sh install qemu-system-x86 qemu-utils ovmf kmod zstd btrfs-progs xfsprogs
+          [ -w /dev/kvm ] || sudo chmod 666 /dev/kvm
+          image="quay.io/fedora/fedora-bootc:$((FEDORA - 1))"
+          sudo bash tests/pull.sh "$image"
+          mkdir -p work/bundle-kernel
+          sudo cp -r "$(sudo podman image mount "$image")/usr/lib/modules/." work/bundle-kernel/
+          sudo chmod -R a+rX work/bundle-kernel
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: psboot-x86_64
+          path: work/psboot
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: platform-x86_64
+          path: work/platform
+      - name: tests/classic.sh
+        run: |
+          chmod +x work/platform/psboot-build-x86_64
+          PSBOOT_BUILD=$PWD/work/platform/psboot-build-x86_64 OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd \
+            bash tests/classic.sh ${{ matrix.name }} work/psboot work/bundle-kernel work/log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: classic-${{ matrix.name }}
+          path: work/log
+
   # The same on arm64, the entries on Fedora's kernel (an EFI zboot image); a board is QEMU's virt with its device tree.
   qemu-arm:
     needs: changes
@@ -558,7 +611,7 @@ jobs:
   # The required check: green when every test passed or was skipped (a PR of only docs/*.md files).
   tests-ok:
     if: always()
-    needs: [changes, web, installer, runtime, crates, build, qemu, qemu-arm, unkernel]
+    needs: [changes, web, bundle, installer, runtime, crates, build, qemu, classic, qemu-arm, unkernel]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
