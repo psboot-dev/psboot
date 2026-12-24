@@ -43,10 +43,6 @@ const NOT_PASSED: [&str; 2] = ["quiet", "loglevel"];
 const ROOT_AND_INIT: [&str; 9] =
     ["root", "rootflags", "rootfstype", "rootwait", "rootdelay", "init", "rdinit", "initrd", "BOOT_IMAGE"];
 
-/// What psboot-stub adds for psboot's kernel on an arm64 spin-table machine. A stub that does not name it in
-/// StubOptionsAdded (psboot-stub 0.1.0) adds it at the end of the line, so psboot drops each such word there.
-const ONE_CPU: &str = "nr_cpus=1";
-
 /// An entry asked for: by the id systemd-boot gives it, which may be a glob, or by psboot's.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Want {
@@ -93,7 +89,6 @@ pub(crate) fn opts() -> Opts {
         false => 0,
     };
     let added = stub_added(&kernel, stub_added_var().as_deref());
-    let one_cpu = unnamed_one_cpu(&kernel, added);
     let stub = unsigned..unsigned + added;
     let mut dashes = false;
     for (n, arg) in all.split_whitespace().enumerate() {
@@ -109,7 +104,7 @@ pub(crate) fn opts() -> Opts {
             (Some(_), _) => {}
             // "--" would hand the rest to systemd.
             (None, None) if ["--", "rw", "ro", "rootwait"].contains(&k) => {}
-            (None, Some(_)) if ROOT_AND_INIT.contains(&k) || (one_cpu && arg == ONE_CPU) => {}
+            (None, Some(_)) if ROOT_AND_INIT.contains(&k) => {}
             // After "--" the system's, whatever a plugin says.
             (None, _)
                 if !dashes && (NOT_PASSED.contains(&k) || plugins().iter().any(|p| p.not_passed().contains(&k))) => {}
@@ -121,19 +116,13 @@ pub(crate) fn opts() -> Opts {
 }
 
 /// How many words at the start of psboot's kernel command line psboot-stub added (`lockdown=integrity` under Secure
-/// Boot, [`ONE_CPU`] on an arm64 spin-table machine): those `added` names, when the line starts with them.
+/// Boot, `nr_cpus=1` on an arm64 spin-table machine): those `added` names, when the line starts with them.
 fn stub_added(kernel: &str, added: Option<&str>) -> usize {
     let added: Vec<&str> = added.unwrap_or_default().split_whitespace().collect();
     match kernel.split_whitespace().take(added.len()).eq(added.iter().copied()) {
         true => added.len(),
         false => 0,
     }
-}
-
-/// Whether [`ONE_CPU`] is dropped wherever it is: on arm64, when the `added` first words of the kernel command line
-/// do not have it.
-fn unnamed_one_cpu(kernel: &str, added: usize) -> bool {
-    cfg!(target_arch = "aarch64") && !kernel.split_whitespace().take(added).any(|w| w == ONE_CPU)
 }
 
 /// psboot-stub's StubOptionsAdded, set this boot: volatile, for boot and runtime services.
@@ -217,16 +206,6 @@ mod tests {
         let both = Some("lockdown=integrity nr_cpus=1");
         assert_eq!(stub_added("lockdown=integrity nr_cpus=1 quiet nr_cpus=1", both), 2);
         assert_eq!(stub_added("nr_cpus=1 quiet", Some("nr_cpus=1")), 1);
-    }
-
-    #[test]
-    fn a_users_nr_cpus_is_passed_on_when_the_stub_names_its_own() {
-        let arm = cfg!(target_arch = "aarch64");
-        assert!(!unnamed_one_cpu("lockdown=integrity nr_cpus=1 quiet nr_cpus=1", 2));
-        assert!(!unnamed_one_cpu("nr_cpus=1 quiet", 1));
-        // A stub that does not name it: on arm64 each nr_cpus=1 is dropped.
-        assert_eq!(unnamed_one_cpu("quiet nr_cpus=1", 0), arm);
-        assert_eq!(unnamed_one_cpu("lockdown=integrity quiet nr_cpus=1", 1), arm);
     }
 
     #[test]
