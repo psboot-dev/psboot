@@ -89,31 +89,24 @@ fn text(
     let above = if bar.is_some() { BAR_ROWS } else { 0 };
     let room = rows.saturating_sub(10 + notes.len() + above).max(1);
     let top = sel.saturating_sub(room - 1).min(items.len().saturating_sub(room));
-    let fit = |s: &str, n: usize| safe(s).chars().filter(|&c| c != '\n').take(n).collect::<String>();
-    let mut s = format!("\x1b[H\x1b[?25l\n  {}\x1b[K\n\x1b[K\n", fit(title, cols));
+    let fit = |s: &str, w: usize| fit(&safe(s).replace('\n', ""), w);
+    let mut s = format!("\x1b[H\x1b[?25l\n  {}\x1b[K\n\x1b[K\n", fit(title, cols.saturating_sub(2)));
     if let Some(b) = bar {
         s += &format!("  {}\x1b[K\n", fit(&b.bar.step, w));
         s += &format!("  {}\x1b[K\n\x1b[K\n", fit(&text_bar(b, w), w));
     }
     // A list's rows end with the value and the lock; what else there is to say of the picked one is under them.
     let list = keys & bind::LIST != 0;
-    let ends: Vec<String> = items
-        .iter()
-        .map(|i| match i.marks.contains(&"locked") {
-            _ if !list => i.said().to_string(),
-            true if i.value.is_empty() => "locked".into(),
-            true => format!("{}, locked", i.value),
-            false => i.value.clone(),
-        })
-        .collect();
-    let rw = ends.iter().map(|e| e.chars().count()).max().unwrap_or(0).min(w / 3);
+    let ends: Vec<String> = items.iter().map(|i| if list { i.end() } else { i.said().to_string() }).collect();
+    let rw = ends.iter().map(|e| wide(e)).max().unwrap_or(0).min(w / 3);
     for (i, it) in items.iter().enumerate().skip(top).take(room) {
         let title = match (it.warn, list && it.on) {
             (true, _) => format!("! {}", it.title),
             (false, true) => format!("* {}", it.title),
             (false, false) => it.title.clone(),
         };
-        let line = format!(" {:<tw$}  {:>rw$} ", fit(&title, w - rw - 4), fit(&ends[i], rw), tw = w - rw - 4);
+        let (title, end) = (fit(&title, w - rw - 4), fit(&ends[i], rw));
+        let line = format!(" {title}{}{end} ", " ".repeat(w - 2 - wide(&title) - wide(&end)));
         let mark = if i == sel { "\x1b[7m" } else { "" };
         s += &format!("  {mark}{line}\x1b[0m\x1b[K\n");
     }
@@ -133,7 +126,7 @@ fn text(
     if keys & bind::COMMANDS != 0 {
         hints += &format!("   {}: commands", or("c", Key::Shell));
     }
-    s += &fit(&format!("  {hints}"), cols);
+    s += &format!("  {}", fit(&hints, cols.saturating_sub(2)));
     s += "\x1b[K\n\x1b[K\n";
     if let Some(l) = left {
         s += &format!("  {}", countdown_text(l));
@@ -168,10 +161,19 @@ pub(super) fn text_width(cols: usize) -> usize {
     cols.saturating_sub(4).max(20)
 }
 
-/// `l` in rows of `w` characters; an empty line is one empty row.
+/// `l` in rows of `w` columns; an empty line is one empty row.
 pub(super) fn cut(l: &str, w: usize) -> Vec<String> {
-    let cs: Vec<char> = l.chars().collect();
-    if cs.is_empty() { vec![String::new()] } else { cs.chunks(w).map(|c| c.iter().collect()).collect() }
+    let (mut rows, mut used) = (vec![String::new()], 0);
+    for c in l.chars() {
+        let n = line::cols(c);
+        if used + n > w && used > 0 {
+            rows.push(String::new());
+            used = 0;
+        }
+        rows.last_mut().unwrap().push(c);
+        used += n;
+    }
+    rows
 }
 
 /// The read page on a terminal of `size` (rows, columns), from row `first`: what to write, the first row shown and
@@ -207,8 +209,13 @@ pub(super) fn text_prompt(
     format!("\x1b[H\x1b[J\n  {}\n\n{}\n  {typed}{caps}\n\n{}", safe(title), indented(label), indented(note))
 }
 
+/// The columns `s` takes.
+fn wide(s: &str) -> usize {
+    s.chars().map(line::cols).sum()
+}
+
 /// As much of `s` as `w` columns hold.
-fn fit(s: &str, w: usize) -> String {
+pub(super) fn fit(s: &str, w: usize) -> String {
     let mut used = 0;
     s.chars()
         .take_while(|&c| {
@@ -296,6 +303,24 @@ mod tests {
 
     fn at(step: &str, part: Option<f32>, detail: &str, at: f32) -> BarAt {
         BarAt { bar: crate::Bar { step: step.into(), part, detail: detail.into() }, at }
+    }
+
+    /// A row of wide characters is as many columns as one of ASCII, and none is wider than the terminal.
+    #[test]
+    fn wide_characters_stay_in_their_columns() {
+        let item = |title: &str, value: &str| Item { title: title.into(), value: value.into(), ..Item::default() };
+        let items =
+            [item("우리집 와이파이 다섯 번째 방", "연결됨"), item("Cafe", "Connected"), item(&"가".repeat(60), "")];
+        let title = "제목".repeat(30);
+        let s = text((25, 50), None, &title, &items, 9, None, &[], None, bind::BACK | bind::COMMANDS | bind::LIST);
+        let rows: Vec<String> = s
+            .lines()
+            .map(|l| ["\x1b[K", "\x1b[7m", "\x1b[0m"].iter().fold(l.to_string(), |l, e| l.replace(e, "")))
+            .collect();
+        assert!(rows.iter().skip(1).all(|l| wide(l) <= 50), "{rows:?}");
+        assert!(rows[3..6].iter().all(|l| wide(l) == 48), "{rows:?}");
+        assert_eq!(cut("가나다ab라", 5), ["가나", "다ab", "라"]);
+        assert_eq!(cut("", 5), [""]);
     }
 
     #[test]

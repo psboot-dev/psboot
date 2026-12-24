@@ -27,10 +27,12 @@ pub(crate) enum Key {
     Other,
 }
 
-/// What an input event is in the menu: [`bind::MENU`]'s, else Other for any other key pressed.
-pub(crate) fn key(kind: u16, code: u16, value: i32) -> Option<Key> {
+/// What an input event is in the menu: [`bind::MENU`]'s, else Other for any other key pressed. With Ctrl or
+/// Alt down (`chord`) a letter is none of the menu's.
+pub(crate) fn key(kind: u16, code: u16, value: i32, chord: bool) -> Option<Key> {
     let pressed = kind == EV_KEY && matches!(value, 1 | 2) && !BTN_MOUSE.contains(&code);
-    bind::MENU.event(kind, code, value).or(pressed.then_some(Key::Other))
+    let k = if chord { bind::MENU.keyed(kind, code, value) } else { bind::MENU.event(kind, code, value) };
+    k.or(pressed.then_some(Key::Other))
 }
 
 /// The keys of a device that were down when a screen opened it. One of them held on repeats, which is no key of this
@@ -234,8 +236,12 @@ fn inputs() -> Vec<File> {
         .collect()
 }
 
-/// The character the keys `codes` held type: the first that is no Shift, with Shift if that is held too.
+/// The character the keys `codes` held type: the first that is no Shift, with Shift if that is held too; none with
+/// Ctrl or Alt.
 fn typed_held(codes: &[u16]) -> Option<char> {
+    if codes.iter().any(|c| matches!(*c, KEY_LEFTCTRL | KEY_RIGHTCTRL | KEY_LEFTALT | KEY_RIGHTALT)) {
+        return None;
+    }
     let shift = |c: &u16| matches!(*c, KEY_LEFTSHIFT | KEY_RIGHTSHIFT);
     keymap::typed(*codes.iter().find(|c| !shift(c))?, codes.iter().any(shift), false, false)
 }
@@ -399,18 +405,18 @@ mod tests {
 
     #[test]
     fn keys() {
-        assert_eq!(key(1, 108, 1), Some(Key::Down));
-        assert_eq!(key(1, 108, 2), Some(Key::Down));
-        assert_eq!(key(1, 108, 0), None);
-        assert_eq!(key(3, 0x11, -1), Some(Key::Up));
-        assert_eq!(key(3, 0x11, 0), None);
-        assert_eq!(key(3, 0x01, 200), None);
-        assert_eq!(key(1, 0x130, 1), Some(Key::Boot));
-        assert_eq!((key(1, 0x133, 1), key(1, 18, 1)), (Some(Key::Edit), Some(Key::Edit)));
-        assert_eq!((key(1, 1, 1), key(1, 0x131, 1)), (Some(Key::Back), Some(Key::Back)));
-        assert_eq!(key(3, 0x10, 1), Some(Key::Right));
-        assert_eq!((key(1, 46, 1), key(1, 0x134, 1)), (Some(Key::Shell), Some(Key::Shell)));
-        assert_eq!(key(1, 0x110, 1), None);
+        assert_eq!(key(1, 108, 1, false), Some(Key::Down));
+        assert_eq!(key(1, 108, 2, false), Some(Key::Down));
+        assert_eq!(key(1, 108, 0, false), None);
+        assert_eq!(key(3, 0x11, -1, false), Some(Key::Up));
+        assert_eq!(key(3, 0x11, 0, false), None);
+        assert_eq!(key(3, 0x01, 200, false), None);
+        assert_eq!(key(1, 0x130, 1, false), Some(Key::Boot));
+        assert_eq!((key(1, 0x133, 1, false), key(1, 18, 1, false)), (Some(Key::Edit), Some(Key::Edit)));
+        assert_eq!((key(1, 1, 1, false), key(1, 0x131, 1, false)), (Some(Key::Back), Some(Key::Back)));
+        assert_eq!(key(3, 0x10, 1, false), Some(Key::Right));
+        assert_eq!((key(1, 46, 1, false), key(1, 0x134, 1, false)), (Some(Key::Shell), Some(Key::Shell)));
+        assert_eq!(key(1, 0x110, 1, false), None);
         let mut d = line::Decoder::default();
         let term = |b: &[u8], d: &mut line::Decoder| d.feed(b).into_iter().map(term_key).collect::<Vec<_>>();
         assert_eq!(
@@ -422,7 +428,7 @@ mod tests {
         // come first.
         use bind::Hot;
         assert_eq!(
-            (key(1, 32, 1), hot(1, 32, 1, false, false), hot(1, 32, 1, true, false)),
+            (key(1, 32, 1, false), hot(1, 32, 1, false, false), hot(1, 32, 1, true, false)),
             (Some(Key::Other), Some(Hot::Preferred), Some(Hot::Default))
         );
         assert_eq!(
@@ -471,6 +477,8 @@ mod tests {
             (typed_held(&[38]), typed_held(&[KEY_RIGHTSHIFT, 38]), typed_held(&[KEY_LEFTSHIFT])),
             (Some('l'), Some('L'), None)
         );
+        assert_eq!((key(1, 46, 1, true), key(1, 108, 1, true)), (Some(Key::Other), Some(Key::Down)));
+        assert_eq!((typed_held(&[KEY_LEFTCTRL, 32]), typed_held(&[32, KEY_RIGHTALT])), (None, None));
         assert_eq!((typed_held(&[3]), typed_held(&[1]), typed_held(&[0x130])), (Some('2'), None, None));
     }
 }

@@ -32,6 +32,8 @@ pub(crate) struct Layout {
     pub(crate) tree_bar: Option<crate::tree::screen::BarDrawn>,
     /// A native tree's arrows on the entries with more to pick from, to turn alone.
     pub(crate) arrows: Vec<crate::tree::screen::Arrow>,
+    /// The marks a BURG theme's picture has on such entries.
+    pub(crate) marks: Vec<(usize, Rect)>,
 }
 
 /// A bar's place: its top, and the picture under it.

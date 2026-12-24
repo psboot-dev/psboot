@@ -60,6 +60,35 @@ fn draw(c: &mut Canvas, cache: &mut Cache, t: &Theme, sel: usize, left: Option<f
     screens::frame(c, &mut f, cache, t, "psboot", &items(), sel, left, &notes, None, bind::COMMANDS)
 }
 
+/// What a BURG theme has no place for: an entry with versions is marked and says the key, a list's rows their values,
+/// the picked one all of it.
+#[test]
+fn a_burg_theme_shows_versions_and_values() {
+    let t = theme();
+    let (mut c, mut f, mut cache) = (Canvas::new(1920, 1080), Fonts::new(), Cache::default());
+    let mut show = |items: &[Item], sel, keys, name: &str| {
+        let l = screens::frame(&mut c, &mut f, &mut cache, &t, "Fedora Linux", items, sel, None, &[], None, keys);
+        keep(&c, name);
+        (l, c.px.clone())
+    };
+    let mut menu = items();
+    let plain = show(&menu, 1, 0, ".burg-one-version").1;
+    menu[0].more = true;
+    let (l, px) = show(&menu, 1, 0, ".burg-versions");
+    let (item, mark) = (l.cells[0].unwrap(), l.marks[0].1);
+    assert_eq!((l.marks.len(), l.marks[0].0), (1, 0));
+    assert!(item.contains(mark.x, mark.y) && item.contains(mark.x + mark.w - 1.0, mark.y + mark.h - 1.0));
+    // Only the mark is new until the entry is picked.
+    let new = (0..px.len()).filter(|&i| px[i] != plain[i]);
+    let all: Vec<usize> = new.filter(|i| !mark.contains((i % 1920) as f32, (i / 1920) as f32)).collect();
+    assert!(all.is_empty() && px != plain);
+    show(&menu, 0, 0, ".burg-versions-picked");
+    let row = |value: &str| Item { title: "Fedora Linux 43".into(), value: value.into(), ..Default::default() };
+    let keys = bind::BACK | bind::LIST;
+    let old = show(&[row("6.17.8"), row("6.17.7")], 0, keys, ".burg-list").1;
+    assert!(show(&[row("6.17.8"), row("6.16.1")], 0, keys, ".burg-list-other").1 != old);
+}
+
 fn inside(r: &Rect, c: &Canvas) -> bool {
     r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= c.w as f32 && r.y + r.h <= c.h as f32 && r.w > 0.0 && r.h > 0.0
 }

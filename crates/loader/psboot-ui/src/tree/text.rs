@@ -6,7 +6,7 @@ use super::keys::Action;
 use super::layout::{Env, Rect};
 use super::menu::{Entry, Menu};
 use super::node::Node;
-use super::screen::Loaded;
+use super::screen::{Loaded, foot, one_text};
 use super::shape::{self, Painter, Ticks};
 use super::value::{Bitmap, Kind, Mode, Sheet, pick};
 use crate::bind;
@@ -189,7 +189,7 @@ pub(crate) fn screen(
     let entries: Vec<Entry> = items
         .iter()
         .map(|it| Entry {
-            title: if it.warn { format!("! {}", it.title) } else { it.title.clone() },
+            title: [if it.warn { "! " } else { "" }, &one_text(it, keys), if it.more { " >" } else { "" }].concat(),
             classes: it.look.ids.clone(),
             command: Action::Choose,
         })
@@ -259,6 +259,12 @@ pub(crate) fn screen(
     {
         let s = crate::out::countdown_text(s);
         c.text(w.saturating_sub(1 + s.len()) as i32, y as i32, &s, ink, all);
+    }
+    let foot = foot(items.get(sel), keys, "m");
+    if !foot.is_empty()
+        && let Some(y) = rows.take(h - 1)
+    {
+        centred(&mut c, y, &foot, ink);
     }
     Some((c, titled))
 }
@@ -503,6 +509,25 @@ pub(crate) mod tests {
         assert!(!plain.contains("Fedora"));
         // No countdown after a key: no ticks, no bar, no seconds.
         assert!(!plain.contains('*') && !plain.contains('#') && !plain.contains("Booting"));
+    }
+
+    #[test]
+    fn versions_and_values_show() {
+        let b = Loaded::get(&themes(), "plain").expect("the test theme");
+        let shown = |items: &[Item], keys| {
+            screen(&b, (25, 80), "Fedora", items, 0, None, &[], None, keys, &mut (0, 0)).unwrap().0.plain()
+        };
+        let row = |value: &str| Item { title: "Fedora".into(), value: value.into(), ..Default::default() };
+        let mut two = [Item { on: true, root: "On the SSD".into(), ..row("6.17.8") }, row("6.17.7")];
+        let list = shown(&two, bind::BACK | bind::LIST);
+        assert!(
+            ["* Fedora  6.17.", " Fedora  6.17.7 ", " 6.17.8 · On the SSD"].iter().all(|w| list.contains(w)),
+            "{list}"
+        );
+        assert!(!shown(&two, 0).contains("6.17"));
+        two[0].more = true;
+        let menu = shown(&two, 0);
+        assert!(menu.contains("Fedora >") && menu.contains("On the SSD · m: versions"), "{menu}");
     }
 
     #[test]

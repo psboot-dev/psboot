@@ -64,6 +64,18 @@ pub(crate) struct Shown<'a> {
     what: &'a str,
 }
 
+/// The key or button of an event that presses or repeats one, the d-pad's as buttons.
+fn pressed(kind: u16, code: u16, value: i32) -> Option<u16> {
+    match (kind, code, value) {
+        (EV_ABS, ABS_HAT0Y, -1) => Some(BTN_DPAD_UP),
+        (EV_ABS, ABS_HAT0Y, 1) => Some(BTN_DPAD_DOWN),
+        (EV_ABS, ABS_HAT0X, -1) => Some(BTN_DPAD_LEFT),
+        (EV_ABS, ABS_HAT0X, 1) => Some(BTN_DPAD_RIGHT),
+        (EV_KEY, c, 1 | 2) if !BTN_MOUSE.contains(&c) => Some(c),
+        _ => None,
+    }
+}
+
 impl<A: Copy + PartialEq> Screen<A> {
     fn all(&self) -> impl Iterator<Item = &'static Bind<A>> {
         self.binds.iter().flat_map(|b| b.iter())
@@ -79,15 +91,13 @@ impl<A: Copy + PartialEq> Screen<A> {
 
     /// What an event does: a key or button pressed or repeated (a pad's as its profile has it), the d-pad.
     pub(crate) fn event(&self, kind: u16, code: u16, value: i32) -> Option<A> {
-        let code = match (kind, code, value) {
-            (EV_ABS, ABS_HAT0Y, -1) => BTN_DPAD_UP,
-            (EV_ABS, ABS_HAT0Y, 1) => BTN_DPAD_DOWN,
-            (EV_ABS, ABS_HAT0X, -1) => BTN_DPAD_LEFT,
-            (EV_ABS, ABS_HAT0X, 1) => BTN_DPAD_RIGHT,
-            (EV_KEY, c, 1 | 2) if !BTN_MOUSE.contains(&c) => c,
-            _ => return None,
-        };
-        self.code(code).or_else(|| self.char(keymap::typed(code, false, false, false)?))
+        let typed = || self.char(keymap::typed(pressed(kind, code, value)?, false, false, false)?);
+        self.keyed(kind, code, value).or_else(typed)
+    }
+
+    /// The same without the characters its keys type.
+    pub(crate) fn keyed(&self, kind: u16, code: u16, value: i32) -> Option<A> {
+        self.code(pressed(kind, code, value)?)
     }
 
     /// What a key typed on a terminal does.
@@ -213,7 +223,7 @@ const HOT: &[(&str, Hot, &str)] = &[
     ("D", Hot::Default, "boot the entry by default even if it failed (again: no longer)"),
     ("t+", Hot::Longer, "a longer countdown"),
     ("T-", Hot::Shorter, "a shorter countdown; after 1 s no menu unless a key is held, then one that waits"),
-    ("v", Hot::Version, "versions"),
+    ("v", Hot::Version, "psboot's and the firmware's version"),
     ("pP", Hot::Status, "status"),
     ("hH?", Hot::Help, "this page (F1 too)"),
     ("fF", Hot::Firmware, "restart into the firmware's setup"),
@@ -235,7 +245,7 @@ pub fn keys(edit: bool, commands: bool) -> String {
     let fixed = [
         ("↑ ↓ ← → k j", "choose (Home, End: the first, the last)", true),
         ("Enter", "boot the entry", true),
-        ("m", "the entry's other versions: earlier images, other kernels (↓ too)", true),
+        ("m", "the entry's other versions: earlier images, other kernels", true),
         ("e", "edit the entry for this boot", edit),
         ("c", "the command line", commands),
         ("1 … 9", "the entry of that place", true),
