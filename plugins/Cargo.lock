@@ -132,7 +132,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "psboot-apple"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "psboot-efiboot",
  "psboot-plugin",
@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "psboot-bootc"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "psboot-formats",
  "psboot-images",
@@ -154,22 +154,22 @@ dependencies = [
 
 [[package]]
 name = "psboot-bootcfg"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "psboot-chain"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "psboot-clock"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rustls",
 ]
 
 [[package]]
 name = "psboot-efiboot"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "psboot-chain",
  "psboot-plugin",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "psboot-files"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "psboot-bootcfg",
  "psboot-efiboot",
@@ -189,11 +189,11 @@ dependencies = [
 
 [[package]]
 name = "psboot-formats"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "psboot-https"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "getrandom",
  "psboot-clock",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "psboot-images"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "psboot-json",
  "sha2",
@@ -214,15 +214,15 @@ dependencies = [
 
 [[package]]
 name = "psboot-json"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "psboot-net"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "psboot-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "psboot-json",
  "rustix",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "psboot-qemu"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "psboot-formats",
  "psboot-plugin",
@@ -239,11 +239,11 @@ dependencies = [
 
 [[package]]
 name = "psboot-selinux"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "psboot-squashfs"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "miniz_oxide",
  "ruzstd",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "psboot-windows"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "psboot-efiboot",
  "psboot-plugin",
