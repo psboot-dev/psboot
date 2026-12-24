@@ -1,0 +1,26 @@
+# For an image that makes no first user itself, as Bazzite's and Fedora's bootc ones: the others' programs are named
+# below. systemd.firstboot=no turns it off, as systemd's own questions.
+[Unit]
+Description=Make the first user
+ConditionPathExists=!/etc/initrd-release
+ConditionPathExists=!/usr/libexec/gnome-initial-setup
+ConditionPathExists=!/usr/lib/systemd/system/plasma-setup.service
+ConditionPathExists=!/usr/lib/systemd/system/initial-setup.service
+ConditionKernelCommandLine=!systemd.firstboot=no
+ConditionKernelCommandLine=!systemd.firstboot=0
+# Bazzite's hardware setup may restart the machine; its autologin needs the user.
+After=systemd-homed-firstboot.service bazzite-hardware-setup.service
+Before=getty@tty1.service display-manager.service bazzite-autologin.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /run/psboot-kernel/first-user.sh
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+
+[Install]
+WantedBy=multi-user.target

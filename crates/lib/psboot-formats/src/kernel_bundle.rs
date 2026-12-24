@@ -15,6 +15,12 @@ pub const FILES: [&str; 5] = ["vmlinuz", "bundle.img", "cmdline", "release", "na
 /// Beside them, when the machine has any: files on the ESP psboot was started from to unpack after the archive,
 /// one path a line (firmware the machine's vendor put there).
 pub const ESP: &str = "esp";
+/// And psboot itself, which the OS puts on the ESP when it is newer, with U-Boot's shim where the machine starts it so.
+pub const EFI: [&str; 2] = ["psboot.efi", "uboot-shim"];
+/// And the names of the systemd units the archive brings the OS, one a line.
+pub const UNITS: &str = "units";
+/// The files a bundle need not have.
+pub const OPTIONAL: [&str; 4] = [ESP, EFI[0], EFI[1], UNITS];
 /// Written beside them by psboot-install: the digests of the layers they came from, which tell one bundle from another.
 pub const DIGESTS: &str = "digests";
 /// Beside them once psboot counted a boot on the bundle: the tries left, or [`GOOD`] once a system came up on it.

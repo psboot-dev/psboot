@@ -115,6 +115,8 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 | `release` | `psboot-build bundle` | psboot, psboot-install | The kernel's release. |
 | `native` | `psboot-build bundle` (`NATIVE=`) | psboot, psboot-install | Configuration symbols of a kernel the machine runs (`CONFIG_X86_PS5`), one a line. |
 | `esp` | `psboot-build bundle` (`ESP=`), optional | psboot | Files of the ESP psboot was started from to unpack after the archive, one path a line. |
+| `units` | `psboot-build bundle` | psboot-bootc-layout | The systemd units the archive brings the OS, one a line; a bundle without the file brings none that are counted on. |
+| `psboot.efi`, `uboot-shim` | `psboot-build bundle` (`EFI=`), optional | psboot-install, `psboot-update.service` | psboot for the ESP: an install takes it before the image's own, the unit puts it there when newer. |
 | `digests` | psboot-install | psboot, psboot-install | The digests of the artifact's layers the files came from. |
 | `image` | psboot-install | psboot-install | The artifact's reference. |
 | `tries` | psboot, the OS | psboot, psboot-install | How often psboot may still try the bundle, or `good` once a system came up on it. None: a new one. |
@@ -142,6 +144,10 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   it; an install reads it before the registry.
 - In the OS: `psboot-kernel-update.timer` runs `/run/psboot-kernel/update kernel` daily. `update` is `UPDATER=`:
   psboot-install or ps5-install.
+- Programs in the archive's `usr/lib/psboot-kernel/run/psboot-kernel/bin/` (`RUN=`'s, and psbootctl with `PSBOOTCTL=`)
+  are in `/run/psboot-kernel/bin/` in the OS, with SELinux's label of `/usr/bin/true`.
+- Boot counting: a deployment without its own `psboot-bless.service` is counted when it boots the bundle and `units`
+  names one, in `kernel.previous` too where that is.
 
 ## Installer protocol, 1
 

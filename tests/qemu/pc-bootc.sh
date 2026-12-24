@@ -181,9 +181,10 @@ fi
 # Another kernel: the install's /var has a bundle (psboot-build bundle) of BUNDLE_MODULES' kernel, whose symbol
 # the image's own kernel does not set. psboot boots it with the image's initramfs, the bundle's archive and a file of
 # the ESP it was started from (as a Mac's vendorfw); the OS comes up on it with the bundle's modules on
-# /usr/lib/modules, its firmware, its run files and its update timer, SELinux enforcing without denials. Then on the
-# one kept before it, by "Previous kernel" among the entry's versions, and by itself when the new one fails twice.
-if have bundle BUNDLE_MODULES OVMF; then
+# /usr/lib/modules, its firmware, its run files and its update timer, SELinux enforcing without denials. Its psbootctl
+# takes the entry's boot counter off, bootupd is skipped, and its first user is made. Then on the one kept before it, by
+# "Previous kernel" among the entry's versions, and by itself when the new one fails twice.
+if have bundle BUNDLE_MODULES OVMF PSBOOT_OUT; then
     b="$W/bundle"
     rm -rf "$b" && mkdir -p "$b/run/systemd/system/multi-user.target.wants" "$b/esp/vendorfw"
     cat > "$b/run/psboot-test.sh" <<'CHECKS'
@@ -207,6 +208,13 @@ systemctl list-timers --all --no-legend | grep -q psboot-kernel-update && echo "
 # Without network-online.target: QEMU's NetworkManager starts hostnamed, whose socket Fedora's policy denies.
 systemctl start --job-mode=ignore-dependencies psboot-kernel-update.service
 echo "PSBOOT-TEST update $(cat /var/lib/psboot-test-update 2>/dev/null)"
+systemctl start psboot-bless.service
+echo "PSBOOT-TEST bless $(/run/psboot-kernel/bin/psbootctl bless status) health $(systemctl is-active psboot-health.service)"
+echo "PSBOOT-TEST bootupd $(systemctl show -P ConditionResult bootloader-update.service)"
+# What the console asks for, here by hand: the unit is off (CMDLINE=).
+printf '%s\n' 'no name' x x tester 'psboot 42' other tester 'psboot 42' 'psboot 42' | sh /run/psboot-kernel/first-user.sh
+echo "PSBOOT-TEST user $(id -Gn tester) $(ls -Zd /home/tester/) $(grep -c '^tester:\$' /etc/shadow)"
+sh /run/psboot-kernel/first-user.sh </dev/null && echo "PSBOOT-TEST user not asked again"
 # Denials that stood: Fedora's permissive domains (bootupd_t) only log theirs.
 journalctl -b -o cat | grep 'avc:  denied' | grep -v 'permissive=1' | sed 's/^/PSBOOT-TEST avc /'
 systemctl list-units --failed --no-legend --plain | sed 's/^/PSBOOT-TEST failed /'
@@ -219,27 +227,32 @@ CHECKS
     printf '#!/bin/sh\necho "$*" > /var/lib/psboot-test-update\n' > "$b/update"
     echo firmware > "$b/esp/vendorfw/psboot-test.fw"
     (cd "$b/esp" && find vendorfw | cpio -o -H newc -R 0:0 --quiet) > "$W/psboot-test.cpio"
-    NATIVE=CONFIG_PSBOOT_TEST_NATIVE RUN="$b/run" UPDATER="$b/update" ESP=psboot-test.cpio \
+    echo systemd.firstboot=no > "$b/cmdline"
+    NATIVE=CONFIG_PSBOOT_TEST_NATIVE RUN="$b/run" UPDATER="$b/update" ESP=psboot-test.cpio CMDLINE="$b/cmdline" \
+        PSBOOTCTL="$PSBOOT_OUT/psbootctl-$ARCH" \
         b bundle "$BUNDLE_MODULES" "$b/out"
     cp --sparse=always "$BOOTC_DISK" "$W/bundle.img"
-    in_var() { # <shell commands, in the install's /var/lib/psboot>
+    on_each() { # <shell commands, in each file system of the install>
         local loop p
         loop="$(sudo losetup -P --show -f "$W/bundle.img")"
         mkdir -p "$b/m"
         for p in "$loop"p*; do
             sudo mount "$p" "$b/m" 2>/dev/null || continue
-            if [ -d "$b/m/composefs" ]; then
-                sudo mkdir -p "$b/m/state/os/default/var/lib/psboot"
-                sudo sh -ec "cd '$b/m/state/os/default/var/lib/psboot'; $1"
-            fi
+            (cd "$b/m" && sudo sh -ec "$1")
             sudo umount "$b/m"
         done
         sudo losetup -d "$loop"
     }
+    in_var() { # <shell commands, in the install's /var/lib/psboot>
+        on_each "[ -d composefs ] || exit 0; mkdir -p state/os/default/var/lib/psboot; cd state/os/default/var/lib/psboot; $1"
+    }
     in_var "for k in kernel kernel.previous; do mkdir \$k; cp '$b/out'/* \$k/; echo sha256:\$k > \$k/digests; done"
+    # The entry with a counter, which the bundle's psbootctl takes off.
+    # shellcheck disable=SC2016
+    on_each 'for f in loader/entries/*.conf; do [ ! -f "$f" ] || mv "$f" "${f%.conf}+3.conf"; done'
     want="$(cat "$b/out/release")"
     BOOTC_DISK="$W/bundle.img" SNAPSHOT=off ESP_FILE="$W/psboot-test.cpio" FW=uefi \
-        run bundle "PSBOOT-TEST done" "psboot.root=LABEL=EFI-SYSTEM"
+        run bundle "PSBOOT-TEST done" "psboot.root=LABEL=EFI-SYSTEM psboot.count=always"
     log="$(said bundle)"
     grep -a "PSBOOT-TEST\|psboot: .*kernel" <<<"$log"
     check() { grep -aq "$1" <<<"$log" || { echo "bundle: $2"; exit 1; }; }
@@ -254,6 +267,10 @@ CHECKS
     check "PSBOOT-TEST esp file" "the ESP's file is not in the bundle's firmware"
     check "PSBOOT-TEST timer" "the update timer is not loaded"
     check "PSBOOT-TEST update kernel" "the update service did not run the updater"
+    check "PSBOOT-TEST bless good health active" "the counted boot was not marked good"
+    check "PSBOOT-TEST bootupd no" "bootupd's update was not skipped"
+    check "PSBOOT-TEST user tester wheel .*:user_home_dir_t:.* 1[[:space:]]*$" "no first user"
+    check "PSBOOT-TEST user not asked again" "a first user asked for again"
     if grep -aq "PSBOOT-TEST selinux Enforcing" <<<"$log"; then
         check "PSBOOT-TEST label .*modules_object_t" "the modules are not labeled as modules"
         ! grep -aq "PSBOOT-TEST avc " <<<"$log" || { echo "bundle: SELinux denials"; exit 1; }

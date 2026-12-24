@@ -267,12 +267,20 @@ The bind hides the image's own kernel folders while the OS runs: a tool that loo
 does; the kernel is the bundle's whatever deployment boots. ostree, composefs and plain BLS roots (a kernel named
 `vmlinuz-<release>` or `<release>/linux`) are known; the image's initramfs must start systemd.
 
+The bundle also brings what an image not made for psboot lacks: conditions that skip bootupd's and greenboot's GRUB
+units where there is no `/boot/grub2/grubenv`; a first user, asked for on the console, where nobody can log in and the
+image has no setup of its own (`systemd.firstboot=no` turns that off); with `PSBOOTCTL=`, psbootctl in
+`/run/psboot-kernel/bin` and its units, so that boot counting (`psboot.counted=`) works; and with `EFI=`, psboot itself,
+for installs and updates of the ESP. `RUN=` puts a platform's own units, udev rules and, in `psboot-kernel/bin`, programs
+beside them.
+
 `psboot-build bundle <modules> <out>` makes one (`psboot-build` says what it takes): `vmlinuz`, `bundle.img`,
 `cmdline` (arguments the entry gets where it names no such key), `release`, `native`, and `esp`, files of the ESP
-psboot was started from to unpack after the archive (a Mac's `vendorfw/firmware.cpio`). A platform pushes them as an
-OCI artifact, a layer a file by its `org.opencontainers.image.title`; `psboot-install kernel [ROOT]` puts that in a
-root's /var, and an install puts it in the new root's when the image needs it and the installer's config names it
-with `kernel=` (a platform's own installer: `Platform::kernel_bundle`). With its `native` symbols beside it
+psboot was started from to unpack after the archive (a Mac's `vendorfw/firmware.cpio`), `units`, and with `EFI=`
+`psboot.efi` and `uboot-shim`. A platform pushes them as an OCI artifact, a layer a file by its
+`org.opencontainers.image.title`; `psboot-install kernel [ROOT]` puts that in a root's /var, and an install puts it in
+the new root's when the image needs it and the installer's config names it with `kernel=` (a platform's own installer:
+`Platform::kernel_bundle`). With its `native` symbols beside it
 (`native=`), an install without the network knows an image's kernel the machine runs; without them, such an install
 stops before it writes anything. `psboot-install store` keeps the bundle beside an image that needs it, in the image
 store's `psboot/images/kernel-<12 hex digits of its digest>`, where an install takes it from first.

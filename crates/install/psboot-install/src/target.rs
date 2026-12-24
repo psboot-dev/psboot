@@ -55,7 +55,7 @@ pub fn install(t: &mut dyn Target, image: &str, yes: bool, root: &Root) -> Res {
     };
     let kept = Kept::new(&t.keep())?;
     write_root(image, (&part, p), root, esp.as_ref(), &t.method_args(), yes, |d| {
-        t.boot_files(d, root).and_then(|()| crate::kernel::for_install_with(d, root.stored.kernel.as_ref()))
+        crate::kernel::for_install_with(d, root.stored.kernel.as_ref()).and_then(|()| t.boot_files(d, root))
     })?;
     kept.unwritten()?;
     drop(kept);

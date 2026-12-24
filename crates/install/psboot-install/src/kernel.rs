@@ -7,7 +7,7 @@ use crate::store::Layout;
 use crate::{Res, log};
 use psboot_bootc_layout::root_var;
 use psboot_core::kernel_bundle::configs;
-use psboot_formats::kernel_bundle::{DIGESTS, DIR, ESP, FILES, GOOD, PREVIOUS, RUN, TRIES, native_in, words};
+use psboot_formats::kernel_bundle::{DIGESTS, DIR, EFI, FILES, GOOD, OPTIONAL, PREVIOUS, RUN, TRIES, native_in, words};
 use psboot_images::oci::Image;
 use psboot_registry::store as st;
 use std::ffi::CString;
@@ -69,10 +69,10 @@ fn text(p: &Path) -> Option<String> {
     fs::read_to_string(p).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
 }
 
-/// After an install, `tree` the method's installed tree, its root on the runtime's [`runtime::TARGET`]: the
-/// platform's bundle in the root's /var when the image's kernel is not one the machine runs; from `stored` when
-/// given, an image store's layout of it, checked (`kernel` of [`crate::store::Found`]), and nothing of it read from
-/// the registry.
+/// After an install and before its boot files, `tree` the method's installed tree, its root on the runtime's
+/// [`runtime::TARGET`]: the platform's bundle in the root's /var when the image's kernel is not one the machine runs;
+/// from `stored` when given, an image store's layout of it, checked (`kernel` of [`crate::store::Found`]), and nothing
+/// of it read from the registry.
 pub fn for_install_with(tree: &Path, stored: Option<&Layout>) -> Res {
     let read = |image: &str| match stored {
         Some(l) => native_of(st::files(&l.dir, &l.digest, &["native"])?),
@@ -83,6 +83,12 @@ pub fn for_install_with(tree: &Path, stored: Option<&Layout>) -> Res {
     log(&format!("the image's kernel is not one this machine runs: the kernel bundle {image}"));
     let var = root_var(&target)?;
     put(&image, &var, stored, None).map(drop).map_err(|e| format!("the kernel bundle, which the image needs: {e}"))
+}
+
+/// The psboot.efi of the bundle an install put in the new root's /var, when it has one.
+pub(crate) fn installed_efi() -> Option<PathBuf> {
+    let target = Path::new(runtime::DIR).join(runtime::TARGET.trim_start_matches('/'));
+    Some(root_var(&target).ok()?.join(DIR).join(EFI[0])).filter(|p| p.is_file())
 }
 
 /// The bundle the image in `tree` needs, if any ([`needs`]).
@@ -167,7 +173,7 @@ fn put(image: &str, var: &Path, stored: Option<&Layout>, running: Option<&Runnin
         log(&format!("{}: the kernel bundle from {from} is current", dir.display()));
         return Ok(false);
     }
-    let names: Vec<&str> = FILES.iter().copied().chain([ESP]).collect();
+    let names: Vec<&str> = FILES.iter().copied().chain(OPTIONAL).collect();
     let files = match stored {
         Some(l) => st::files(&l.dir, &l.digest, &names)?,
         None => psboot_registry::files(image, &names)?,
@@ -333,7 +339,7 @@ pub(crate) mod tests {
         for (name, data) in &files[..5] {
             assert_eq!(fs::read(kept.join(name)).unwrap(), *data, "{name}");
         }
-        assert!(!kept.join("other").exists() && !kept.join(ESP).exists());
+        assert!(!kept.join("other").exists() && !kept.join(OPTIONAL[0]).exists());
         let layers: Vec<String> = l.image.layers.iter().map(|d| d.digest.clone()).collect();
         assert_eq!(fs::read_to_string(kept.join(DIGESTS)).unwrap(), format!("{}\n", layers.join(" ")));
         assert_eq!(fs::read_to_string(kept.join(IMAGE)).unwrap(), format!("{B}\n"));
