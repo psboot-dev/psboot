@@ -139,19 +139,31 @@ fn add_args(options: &mut Vec<String>, extra: &mut Vec<String>, more: &[String])
     }
 }
 
-/// The root's file system for `options`: /mnt when `has` finds it there, else the one `root=` names, mounted on
-/// [`ROOT`].
+/// The root's file system for `options`: /mnt when `has` finds it there, else the one `root=` names, on [`ROOT`].
 fn root(options: &[String], has: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     if has(Path::new(MNT)) {
         return Some(MNT.into());
     }
     let dev = options.iter().find_map(|a| a.strip_prefix("root=")).and_then(disk::node)?;
-    fs::create_dir_all(ROOT).ok()?;
-    disk::mount_at(&dev, ROOT, libc::MS_RDONLY).map_err(|e| log!("{}: {e}", dev.display())).ok()?;
-    Some(PathBuf::from(ROOT)).filter(|r| has(r)).or_else(|| {
-        disk::umount(ROOT_C);
-        None
-    })
+    on_root(&dev, has).then(|| ROOT.into())
+}
+
+/// `dev` on [`ROOT`] when `has` finds it there. A root without it is only looked at; the journal of one with it is
+/// replayed, as [`crate::mount`] does for the root that boots.
+fn on_root(dev: &Path, has: impl Fn(&Path) -> bool) -> bool {
+    let peek = || disk::peek_at(dev, ROOT, false);
+    let there = |mounted: std::io::Result<()>| {
+        let found = mounted.inspect_err(|e| log!("{}: {e}", dev.display())).is_ok() && has(Path::new(ROOT));
+        if !found {
+            disk::umount(ROOT_C);
+        }
+        found
+    };
+    if !there(fs::create_dir_all(ROOT).and_then(|()| peek())) {
+        return false;
+    }
+    disk::umount(ROOT_C);
+    there(disk::mount_at(dev, ROOT, libc::MS_RDONLY).or_else(|_| peek()))
 }
 
 /// The release of a kernel named as distributions install them: `vmlinuz-<release>`, or `<release>/linux` (BLS
@@ -551,6 +563,37 @@ mod tests {
         fs::write(dir.join(bundle::TRIES), "1\n").unwrap();
         assert_eq!(run().as_deref(), Some("good\n"));
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    /// A journal to replay stays on a root without a bundle; one with a bundle can then be written.
+    #[test]
+    #[ignore = "needs root and losetup"]
+    fn a_root_looked_at_first() {
+        let sh = |c: &str| {
+            let o = std::process::Command::new("sh").arg("-ec").arg(c).output().unwrap();
+            assert!(o.status.success(), "{c}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        let d = std::env::temp_dir().join(format!("psboot-kernel-root-{}", std::process::id()));
+        fs::create_dir_all(d.join("at")).unwrap();
+        let at = d.display();
+        // Copied while mounted: its journal is not empty.
+        sh(&format!(
+            "cd {at}; truncate -s 16M a; mkfs.ext4 -q a; mount -o loop a at; mkdir at/var; sync -f at; cp a b"
+        ));
+        sh(&format!("umount {at}/at"));
+        let dev = PathBuf::from(sh(&format!("losetup -f --show {at}/b")));
+        let dirty = || sh(&format!("dumpe2fs -h {} 2>/dev/null", dev.display())).contains("needs_recovery");
+        assert!(dirty());
+        assert!(!on_root(&dev, |r| r.join("none").is_dir()));
+        assert!(dirty(), "written to for a look");
+        assert!(on_root(&dev, |r| r.join("var").is_dir()));
+        assert!(disk::remount_rw_at(ROOT_C));
+        fs::write(Path::new(ROOT).join("var/tries"), "1").unwrap();
+        disk::umount(ROOT_C);
+        assert!(!dirty());
+        sh(&format!("losetup -d {}", dev.display()));
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
