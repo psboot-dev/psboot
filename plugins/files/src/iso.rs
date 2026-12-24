@@ -144,8 +144,8 @@ pub fn boot(d: &Disk, top: &str, iso: &str) -> Option<String> {
             })
             .collect();
         let extras = [
-            (setup, "Install Windows", "Windows Setup, after a restart", "windows"),
-            (fw, "Start with the firmware", "Its own boot loader, after a restart", "disk"),
+            (setup, "Install Windows", "Windows Setup", "windows"),
+            (fw, "Start with the firmware", "Its own boot loader", "disk"),
             (list.is_empty(), "Browse files", "", "folder"),
         ];
         let extras: Vec<_> = extras.into_iter().filter(|e| e.0).collect();

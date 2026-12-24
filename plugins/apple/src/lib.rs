@@ -64,7 +64,7 @@ impl host::Plugin for Apple {
         let item = |(n, f): (usize, &Found)| Item {
             id: efi::auto_id(ID, n),
             title: f.group.name.clone(),
-            sub: format!("{}, after a restart", f.dev.trim_start_matches("/dev/")),
+            sub: f.dev.trim_start_matches("/dev/").into(),
             icon: "macos".into(),
             ..Default::default()
         };
