@@ -92,7 +92,8 @@ deleted, so a digest stays good.
   from the image's root, with one `*` for any characters of a name; `initramfs:PATH` is a file in the initramfs beside
   the image's kernel (`usr/lib/modules/*/initramfs.img`). WHAT is the file's name for the user. `--shared-esp` as in
   `install`. The installer asks before it writes to a drive, and refuses a backend that is not there, or for an image in
-  an image store that lacks one of the files. What a registry's image has is not known then, and not checked.
+  an image store that lacks one of the files. A registry's image it looks in once the method has installed it, before it
+  sets the root's label.
 - `install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP] [--home HOME]
   --filesystem ext4|btrfs|xfs --backend ostree|composefs --label LABEL [-- ARGS]` makes the root's file system
   on PART, installs IMAGE there with ARGS, leaves the root mounted writable on `/target`, and writes the path of the

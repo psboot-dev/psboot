@@ -8,11 +8,14 @@ use psboot_images::oci;
 use psboot_squashfs::blob::{Blob, Io, Tar};
 use psboot_squashfs::layer::{self, Read};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 /// Before a need's path: in the image's initramfs.
 const INITRAMFS: &str = "initramfs:";
+/// The initramfs beside the image's kernel.
+const INITRAMFS_FILE: &str = "usr/lib/modules/*/initramfs.img";
 /// The largest initramfs read, as it is in the image.
 const INITRAMFS_MAX: u64 = 512 << 20;
 
@@ -41,7 +44,7 @@ fn parse(text: &str) -> Vec<(&str, Vec<Need<'_>>)> {
 }
 
 /// Refuses `image` on r's backend when the method has no such backend, or the image lacks what it needs. A method of
-/// contract 3 does not say, and what a registry's image has is not known before it is written.
+/// contract 3 does not say, and a registry's image is looked in once it is written ([`check_tree`]).
 pub fn check(runtime: &Runtime, image: &str, shared_esp: Option<&str>, r: &Root) -> Res {
     let Some(text) = runtime.backends(shared_esp)? else { return Ok(()) };
     let (all, name) = (parse(&text), r.backend.name());
@@ -54,22 +57,75 @@ pub fn check(runtime: &Runtime, image: &str, shared_esp: Option<&str>, r: &Root)
     }
     let Some(l) = &r.stored.image else {
         let what: Vec<_> = needs.iter().map(|n| n.what).collect();
-        log(&format!("{name} needs {} in the image: not known before it is written", what.join(" and ")));
+        log(&format!("{name} needs {} in the image: looked for once it is written", what.join(" and ")));
         return Ok(());
     };
     log(&format!("looking in {image} for what {name} needs"));
     match lacks(&l.dir, &l.image, needs) {
         Ok(None) => Ok(()),
-        Ok(Some(n)) => {
-            let other = all.iter().find(|b| b.1.is_empty());
-            let other = other.map_or(String::new(), |b| format!("; install it on {}", b.0));
-            Err(format!("{image} cannot be installed on {name}: it has no {} ({}){other}", n.what, n.path))
-        }
+        Ok(Some(n)) => Err(refusal(&all, image, name, n)),
         Err(e) => {
             log(&format!("{e}: whether {image} has what {name} needs is not known"));
             Ok(())
         }
     }
+}
+
+fn refusal(all: &[(&str, Vec<Need>)], image: &str, name: &str, n: &Need) -> String {
+    let other = all.iter().find(|b| b.1.is_empty());
+    let other = other.map_or(String::new(), |b| format!("; install it on {}", b.0));
+    format!("{image} cannot be installed on {name}: it has no {} ({}){other}", n.what, n.path)
+}
+
+/// [`check`] for a registry's image, in the tree the method installed from it, before the root counts as installed.
+pub fn check_tree(runtime: &Runtime, image: &str, tree: &Path, shared_esp: Option<&str>, r: &Root) -> Res {
+    if r.stored.image.is_some() {
+        return Ok(());
+    }
+    let Some(text) = runtime.backends(shared_esp)? else { return Ok(()) };
+    let (all, name) = (parse(&text), r.backend.name());
+    let needs = all.iter().find(|b| b.0 == name).map_or(&[][..], |b| &b.1);
+    match tree_lacks(tree, needs) {
+        Ok(None) => Ok(()),
+        Ok(Some(n)) => Err(refusal(&all, image, name, n)),
+        Err(e) => {
+            log(&format!("{e}: whether {image} has what {name} needs is not known"));
+            Ok(())
+        }
+    }
+}
+
+/// The first of `needs` that an installed `tree` does not have.
+fn tree_lacks<'a>(tree: &Path, needs: &'a [Need<'a>]) -> Res<Option<&'a Need<'a>>> {
+    for n in needs {
+        let has = match n.path.strip_prefix(INITRAMFS) {
+            None => find(tree, n.path).is_some(),
+            Some(path) => {
+                let f = find(tree, INITRAMFS_FILE).ok_or("no initramfs beside the kernel")?;
+                let b = fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+                initramfs_has(&b, path).map_err(|e| format!("the initramfs: {e}"))?
+            }
+        };
+        if !has {
+            return Ok(Some(n));
+        }
+    }
+    Ok(None)
+}
+
+/// A file of `tree` that `pattern` stands for ([`matches`]).
+fn find(tree: &Path, pattern: &str) -> Option<PathBuf> {
+    let (start, end) = pattern.split_once('*').unwrap_or((pattern, ""));
+    if start == pattern {
+        return Some(tree.join(pattern)).filter(|p| p.exists());
+    }
+    let dir = start.rsplit_once('/').map_or("", |d| d.0);
+    let below = end.split_once('/').map_or("", |e| e.1);
+    let names = fs::read_dir(tree.join(dir)).into_iter().flatten().flatten();
+    names
+        .map(|e| Path::new(dir).join(e.file_name()).join(below).components().collect::<PathBuf>())
+        .find(|p| p.to_str().is_some_and(|p| matches(pattern, p)) && tree.join(p).exists())
+        .map(|p| tree.join(p))
 }
 
 /// The first of `needs` that `image`, the layout `dir`'s, does not have.
@@ -176,7 +232,6 @@ fn initramfs_has(mut b: &[u8], path: &str) -> Res<bool> {
 pub(crate) mod tests {
     use super::*;
     use crate::store::Layout;
-    use std::fs;
 
     /// What psboot-method says for an ESP of its own.
     pub(crate) const NEEDS: &str = "ostree\n\
@@ -253,11 +308,14 @@ pub(crate) mod tests {
         let all = parse(NEEDS);
         let lacking = |files: &[(&str, &[u8])]| {
             let l = stored(&dir, files);
-            lacks(&l.dir, &l.image, &all[1].1).map(|n| n.map(|n| n.path))
+            let path = |r: Res<Option<&Need>>| r.map(|n| n.map(|n| n.path.to_string()));
+            let r = path(lacks(&l.dir, &l.image, &all[1].1));
+            assert_eq!(path(tree_lacks(&dir.join("1"), &all[1].1)), r);
+            r
         };
         assert_eq!(lacking(&[boot, (IMG, &with)]), Ok(None));
-        assert_eq!(lacking(&[(IMG, &with)]), Ok(Some("usr/lib/systemd/boot/efi/systemd-boot*.efi")));
-        assert_eq!(lacking(&[boot, (IMG, &without)]), Ok(Some("initramfs:usr/lib/bootc/initramfs-setup")));
+        assert_eq!(lacking(&[(IMG, &with)]), Ok(Some("usr/lib/systemd/boot/efi/systemd-boot*.efi".into())));
+        assert_eq!(lacking(&[boot, (IMG, &without)]), Ok(Some("initramfs:usr/lib/bootc/initramfs-setup".into())));
         assert_eq!(lacking(&[boot]), Err("no initramfs beside the kernel".into()));
         assert!(lacking(&[boot, (IMG, b"\x02!L\x18")]).is_err_and(|e| e.contains("neither gzip nor zstd")));
         fs::remove_dir_all(&dir).unwrap();
