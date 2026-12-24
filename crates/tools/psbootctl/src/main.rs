@@ -2,6 +2,7 @@
 //! `sh psboot.efi <command>` puts it in /usr/local/bin and runs it.
 mod bootvar;
 mod count;
+mod setup;
 
 use psboot_core::{config, uki};
 use psboot_rt::efivar;
@@ -39,6 +40,9 @@ fn usage() -> &'static str {
        psbootctl bless [good | bad | status]
                                          as systemd-bless-boot, for the entry psboot.counted= names
        psbootctl health                  the checks in /usr/lib/psboot/health.d and /etc/psboot/health.d
+       psbootctl setup [<root>]          the kernel bundle of the platform psboot.efi is for (a PS5, a Mac) in this
+                                         system, or the one mounted on <root>, and its daily update; --force: in
+                                         one whose initramfs would not take its modules along too
   --esp <dir>        the ESP, else $SYSTEMD_ESP_PATH, else /efi, /boot or /boot/efi, the first that is FAT with
                      EFI/ on it; for a boot entry, FAT on a partition of the ESP type
   --no-variables     no boot entry (bootctl's --variables=no too)
@@ -108,6 +112,8 @@ fn main() -> ExitCode {
         ["bless"] => count::bless("status"),
         ["bless", v @ ("good" | "bad" | "status")] => count::bless(v),
         ["health"] => count::health(),
+        ["setup"] => setup::setup(&o, None),
+        ["setup", root] => setup::setup(&o, Some(root)),
         _ => Err(usage().into()),
     };
     match r {

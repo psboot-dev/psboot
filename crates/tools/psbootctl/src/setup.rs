@@ -1,0 +1,237 @@
+//! `psbootctl setup [ROOT]`: a root installed from a distribution's packages made one that boots on this machine's
+//! kernel bundle (psboot's README, "Another kernel"), by the installer in the platform's psboot.efi.
+use crate::{Opts, Result, copies, esp, read, source};
+use psboot_core::{cpio, uki};
+use std::ffi::CStr;
+use std::fs;
+use std::io::{Cursor, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The installer and its config in psboot's initramfs (docs/contracts.md, the `install` set).
+const INSTALLER: &str = "usr/lib/psboot/psboot-install";
+const CONF: &str = "etc/psboot/install.conf";
+/// The updater of the bundle this system runs on.
+const UPDATE: &str = "/run/psboot-kernel/update";
+/// The platform's own program for a system on its bundle (docs/contracts.md).
+const HOOK: &str = "/var/lib/psboot/kernel/hook";
+/// More than any initramfs of psboot's.
+const MAX: u64 = 512 << 20;
+
+pub fn setup(o: &Opts, root: Option<&str>) -> Result {
+    let at = Path::new(root.unwrap_or("/"));
+    if let Some(why) = initramfs(at)
+        && !o.force
+    {
+        return Err(format!("{}: {why} (--force: all the same)", at.display()));
+    }
+    bundle(o, root)?;
+    // In a root not booted yet it runs once that system is up.
+    if root.is_some() { Ok(()) } else { hook(Path::new(HOOK)) }
+}
+
+fn hook(at: &Path) -> Result {
+    if !at.is_file() {
+        return Ok(());
+    }
+    run(Command::new(at).args(["setup", "/"]), "the bundle is in place, what the platform adds is not")
+}
+
+fn bundle(o: &Opts, root: Option<&str>) -> Result {
+    const FAILED: &str = "the kernel bundle is not in place";
+    if Path::new(UPDATE).is_file() {
+        return run(Command::new(UPDATE).arg("kernel").args(root), FAILED);
+    }
+    let (from, files) = installer(o)?;
+    println!("the installer in {}", from.display());
+    let program = in_memory(c"psboot-install", &files.program)?;
+    let conf = files.conf.as_deref().map(|b| in_memory(c"install.conf", b)).transpose()?;
+    // The installer opens them by the numbers it inherits.
+    let path = |f: &fs::File| format!("/proc/self/fd/{}", f.as_raw_fd());
+    let mut c = Command::new(path(&program));
+    if let Some(f) = &conf {
+        c.args(["--config", &path(f)]);
+    }
+    run(c.arg("kernel").args(root), FAILED)
+}
+
+/// `data` as a file of no file system's: /run and /tmp may be mounted noexec.
+fn in_memory(name: &CStr, data: &[u8]) -> Result<fs::File> {
+    let fd = unsafe { libc::memfd_create(name.as_ptr(), 0) };
+    let e = |e: std::io::Error| format!("memfd {}: {e}", name.to_string_lossy());
+    if fd < 0 {
+        return Err(e(std::io::Error::last_os_error()));
+    }
+    let mut f = unsafe { fs::File::from_raw_fd(fd) };
+    f.write_all(data).map_err(e)?;
+    Ok(f)
+}
+
+fn run(c: &mut Command, failed: &str) -> Result {
+    let name = c.get_program().to_string_lossy().into_owned();
+    match c.status() {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("{failed}: {s}")),
+        Err(e) => Err(format!("{name}: {e}")),
+    }
+}
+
+struct Installer {
+    program: Vec<u8>,
+    conf: Option<Vec<u8>>,
+}
+
+/// The installer of the first psboot.efi with one: the one psbootctl came from, the ESP's, the system's.
+fn installer(o: &Opts) -> Result<(PathBuf, Installer)> {
+    let mut seen = vec![];
+    let given = std::env::var_os("PSBOOT_EFI").map(PathBuf::from);
+    let on_esp = esp(o).map(|e| copies(&e)).unwrap_or_default();
+    for p in given.into_iter().chain(on_esp) {
+        if let Some(i) = installer_in(&read(&p)?).map_err(|e| format!("{}: {e}", p.display()))? {
+            return Ok((p, i));
+        }
+        seen.push(p.display().to_string());
+    }
+    if let Ok((p, b)) = source(None) {
+        if let Some(i) = installer_in(&b).map_err(|e| format!("{}: {e}", p.display()))? {
+            return Ok((p, i));
+        }
+        seen.push(p.display().to_string());
+    }
+    Err(match seen.is_empty() {
+        true => "no psboot.efi of a platform: sh psboot.efi setup, with the platform's".into(),
+        false => format!("{}: no platform's, whose kernel bundle this would take", seen.join(", ")),
+    })
+}
+
+fn installer_in(efi: &[u8]) -> std::io::Result<Option<Installer>> {
+    match uki::section(&mut Cursor::new(efi), 0, ".initrd", MAX)? {
+        Some(b) if b.starts_with(b"0707") => installer_of(&b),
+        Some(b) => installer_of(&psboot_core::unzstd(&b, MAX)?),
+        None => Ok(None),
+    }
+}
+
+fn installer_of(initrd: &[u8]) -> std::io::Result<Option<Installer>> {
+    let entries = cpio::read(initrd)?;
+    let find = |name: &str| entries.iter().rfind(|e| e.name.trim_start_matches("./") == name);
+    let Some(mut program) = find(INSTALLER) else { return Ok(None) };
+    // A platform's own installer, by a link to it from the root.
+    if program.mode & 0o170000 == cpio::LINK {
+        let to = linked(INSTALLER, &String::from_utf8_lossy(program.data));
+        program = find(&to).ok_or_else(|| std::io::Error::other(format!("no {to}, which {INSTALLER} links to")))?;
+    }
+    Ok(Some(Installer { program: program.data.to_vec(), conf: find(CONF).map(|e| e.data.to_vec()) }))
+}
+
+/// What the link `at` to `to` names, both from the root: `..` as the root has it.
+fn linked(at: &str, to: &str) -> String {
+    let dir = at.rsplit_once('/').map_or("", |(d, _)| d);
+    let mut parts: Vec<&str> = if to.starts_with('/') { vec![] } else { dir.split('/').collect() };
+    for p in to.split('/').filter(|p| !p.is_empty() && *p != ".") {
+        match p {
+            ".." => parts.truncate(parts.len().saturating_sub(1)),
+            _ => parts.push(p),
+        }
+    }
+    parts.join("/")
+}
+
+/// Why a system's initramfs would not take the bundle's modules along, as far as `root` tells.
+fn initramfs(root: &Path) -> Option<String> {
+    let text = |p: &Path| fs::read_to_string(p).unwrap_or_default();
+    // An assignment's last value in a shell configuration and the files of its .conf.d, read in the order of their names.
+    let value = |file: &str, key: &str| {
+        let file = root.join(file);
+        let mut more = PathBuf::from(&file).into_os_string();
+        more.push(".d");
+        let mut parts: Vec<PathBuf> = fs::read_dir(more).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        parts.sort();
+        let all: String = std::iter::once(file).chain(parts).map(|p| text(&p) + "\n").collect();
+        all.lines().filter_map(|l| l.trim().strip_prefix(key)?.strip_prefix('=')).next_back().map(String::from)
+    };
+    let word = |s: &str, w: &str| s.split(|c: char| !c.is_alphanumeric() && c != '-').any(|x| x == w);
+    if root.join("usr/bin/mkinitcpio").exists() {
+        let hooks = value("etc/mkinitcpio.conf", "HOOKS").unwrap_or_default();
+        if !hooks.is_empty() && !word(&hooks, "systemd") {
+            return Some(
+                "its initramfs does not start systemd, by which a kernel bundle's modules reach the system: HOOKS in \
+                 /etc/mkinitcpio.conf with systemd in place of udev, then mkinitcpio -P"
+                    .into(),
+            );
+        }
+    }
+    if root.join("usr/share/initramfs-tools/init").exists() {
+        let off = value("etc/initramfs-tools/initramfs.conf", "BUSYBOX").is_some_and(|v| word(&v, "n"));
+        if off || !["usr/bin/busybox", "bin/busybox"].iter().any(|b| root.join(b).exists()) {
+            return Some(
+                "its initramfs has no busybox, which copies a kernel bundle's modules: the package busybox, BUSYBOX in \
+                 /etc/initramfs-tools/initramfs.conf not n, then update-initramfs -u"
+                    .into(),
+            );
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_initramfs_that_takes_no_bundle() {
+        let t = std::env::temp_dir().join(format!("psbootctl-setup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let put = |p: &str, d: &str| {
+            fs::create_dir_all(t.join(p).parent().unwrap()).unwrap();
+            fs::write(t.join(p), d).unwrap();
+        };
+        put("usr/lib/os-release", "ID=fedora\n");
+        assert_eq!(initramfs(&t), None);
+        put("usr/bin/mkinitcpio", "");
+        put("etc/mkinitcpio.conf", "#HOOKS=(base systemd)\nHOOKS=(base udev autodetect block filesystems fsck)\n");
+        assert!(initramfs(&t).unwrap().contains("mkinitcpio -P"));
+        put("etc/mkinitcpio.conf.d/arch.conf", "HOOKS=(base systemd autodetect sd-vconsole block filesystems)");
+        assert_eq!(initramfs(&t), None);
+        put("usr/share/initramfs-tools/init", "");
+        put("etc/initramfs-tools/initramfs.conf", "MODULES=most\nBUSYBOX=auto\n");
+        assert!(initramfs(&t).unwrap().contains("busybox"));
+        put("usr/bin/busybox", "");
+        assert_eq!(initramfs(&t), None);
+        put("etc/initramfs-tools/initramfs.conf", "BUSYBOX=n\n");
+        assert!(initramfs(&t).is_some());
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn the_platforms_hook() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = std::env::temp_dir().join(format!("psbootctl-hook-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        fs::create_dir_all(&t).unwrap();
+        let at = t.join("hook");
+        assert_eq!(hook(&at), Ok(()), "a bundle without one");
+        fs::write(&at, "#!/bin/sh\necho \"$*\" > \"${0%/*}/said\"\nexit 3\n").unwrap();
+        fs::set_permissions(&at, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(hook(&at).unwrap_err().ends_with("exit status: 3"));
+        assert_eq!(fs::read_to_string(t.join("said")).unwrap(), "setup /\n");
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn the_platforms_installer() {
+        let of = |entries: &[(&str, u32, &str)]| {
+            let e = entries.iter().map(|(n, m, d)| cpio::Entry::new(n, *m, d.as_bytes()));
+            installer_of(&cpio::write(e).unwrap()).unwrap()
+        };
+        assert!(of(&[("init", cpio::FILE | 0o755, "x")]).is_none());
+        let i = of(&[(INSTALLER, cpio::FILE | 0o755, "elf"), (CONF, cpio::FILE | 0o644, "list=a\n")]).unwrap();
+        assert_eq!((&i.program[..], i.conf.as_deref()), (&b"elf"[..], Some(&b"list=a\n"[..])));
+        for to in ["/usr/bin/own", "../../bin/own"] {
+            let own = [("usr/bin/own", cpio::FILE | 0o755, "own"), (INSTALLER, cpio::LINK | 0o777, to)];
+            let i = of(&own).unwrap();
+            assert_eq!((&i.program[..], i.conf), (&b"own"[..], None));
+        }
+    }
+}

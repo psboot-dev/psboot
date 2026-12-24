@@ -149,10 +149,10 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   booted, once the bundle is in it; run by psboot-install in the installer's runtime (a shell and the usual tools are
   there, the machine's /dev, /proc and /sys, a /tmp and the install's /etc/resolv.conf), without a terminal. Nothing is
   mounted in `<root>`: a hook that chroots into it mounts what it needs there, and unmounts it. The network is the
-  install's, and an install from a drive may have none. `setup`: the system that runs, its root `/`; run by whoever sets
-  a bundle up there, as root. It may be run again, and does nothing and exits 0 for an event it does not know. Its
-  output goes to the log. Any exit status but 0 is a failure, which is logged and stops nothing: what a boot
-  needs is not for the hook.
+  install's, and an install from a drive may have none. `setup`: the system that runs, its root `/`; run by
+  `psbootctl setup` there, or whoever sets a bundle up, as root. It may be run again, and does nothing and exits 0 for an
+  event it does not know. Its output goes to the log. Any exit status but 0 is a failure, which is logged and stops
+  nothing: what a boot needs is not for the hook.
 - The artifact: an OCI artifact, a layer a file, named by its `org.opencontainers.image.title`. `vmlinuz`,
   `bundle.img`, `cmdline`, `release` and `native` must be there, and no file may be over 256 MiB: psboot-install
   takes none, and `psboot-build bundle` fails. psboot-install puts every other file it has beside them too, also one it
@@ -179,13 +179,22 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 - In an image store: `psboot/images/kernel-<12 hex>/`, an OCI image layout of the artifact, the 12 hex digits the
   first of its manifest digest, its `index.json` naming it by the artifact's reference. `psboot-install store` writes
   it; an install reads it before the registry.
+- `/var` is a layout's (bootc's), else the root's own: in the subvolume `rootflags=subvol=` names, or where the root's
+  `/etc/fstab` mounts it from.
+- `/usr/lib/modules/<release>/`, empty, in a root installed from packages: `psboot-install kernel` makes one for each
+  bundle, and the bundle's unit binds its modules to it. Without it, as in an image, the unit binds the modules over all
+  of `/usr/lib/modules`.
 - In the OS: `psboot-kernel-update.timer` runs `/run/psboot-kernel/update kernel` a few minutes after each boot and
-  daily. `update` is `UPDATER=`: psboot-install or ps5-install. Its service lets it write below `/var/lib/psboot` and
-  in a `/tmp` of its own, nowhere else.
+  daily. `update` is `UPDATER=`: psboot-install or ps5-install. Its service lets it write below `/var/lib/psboot`,
+  in `/usr/lib/modules` and in a `/tmp` of its own, nowhere else.
 - Programs in the archive's `usr/lib/psboot-kernel/run/psboot-kernel/bin/` (`RUN=`'s, and psbootctl with `PSBOOTCTL=`)
   are in `/run/psboot-kernel/bin/` in the OS, with SELinux's label of `/usr/bin/true`.
 - Boot counting: a deployment without its own `psboot-bless.service` is counted when it boots the bundle and `units`
   names one, in `kernel.previous` too where that is.
+- `psbootctl setup [ROOT]` runs `update kernel [ROOT]` in a system on a bundle, else `kernel [ROOT]` of
+  `usr/lib/psboot/psboot-install` in psboot.efi's initramfs, with `--config` and `etc/psboot/install.conf` when that is
+  there. A platform with an installer of its own has a link to it at that path. Without ROOT it then runs the
+  bundle's `hook setup /`, when there is one.
 
 ## Installer protocol, 1
 

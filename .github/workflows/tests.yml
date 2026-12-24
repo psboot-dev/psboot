@@ -344,7 +344,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
       - name: QEMU, and the Fedora before's kernel
         run: |
-          sh .github/apt.sh install qemu-system-x86 qemu-utils ovmf kmod zstd btrfs-progs xfsprogs
+          sh .github/apt.sh install qemu-system-x86 qemu-utils ovmf kmod zstd cpio btrfs-progs xfsprogs
           [ -w /dev/kvm ] || sudo chmod 666 /dev/kvm
           image="quay.io/fedora/fedora-bootc:$((FEDORA - 1))"
           sudo bash tests/pull.sh "$image"
@@ -361,8 +361,9 @@ jobs:
           path: work/platform
       - name: tests/classic.sh
         run: |
-          chmod +x work/platform/psboot-build-x86_64
-          PSBOOT_BUILD=$PWD/work/platform/psboot-build-x86_64 OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd \
+          chmod +x work/platform/psboot-build-x86_64 work/psboot/psbootctl-x86_64
+          PSBOOT_BUILD=$PWD/work/platform/psboot-build-x86_64 PSBOOTCTL=$PWD/work/psboot/psbootctl-x86_64 \
+            STUB=$PWD/work/platform/psboot-stub-x86_64.efi OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd \
             bash tests/classic.sh ${{ matrix.name }} work/psboot work/bundle-kernel work/log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
