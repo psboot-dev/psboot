@@ -132,6 +132,10 @@ type Data<'a> = &'a mut dyn FnMut(&mut fs::File) -> io::Result<()>;
 /// `p` as another name of the file `old`; `size` bytes of data that come with this name become the file's.
 fn link(old: &Path, p: &Path, size: u64, write: Data) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
+    // A link in its place would be one under a name that `place` does not know.
+    if !fs::symlink_metadata(old)?.is_file() {
+        return Err(bad(&format!("{} is another name of what is no file", p.display())));
+    }
     let _ = fs::remove_file(p);
     fs::hard_link(old, p)?;
     if size > 0 {
@@ -351,6 +355,23 @@ mod tests {
             assert!(unpack(&read(&evil).unwrap(), &root).is_err());
         }
         assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A link in the place of a file with more names gets none of them.
+    #[test]
+    fn no_other_name_for_its_own_link() {
+        let dir = std::env::temp_dir().join(format!("psboot-cpio-names-{}", std::process::id()));
+        let (root, out, file) = (dir.join("root"), dir.join("out"), dir.join("initrd"));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        let link = write([Entry::new("a", LINK | 0o777, out.to_str().unwrap().as_bytes())]).unwrap();
+        let link = &link[..link.len() - EMPTY.len()];
+        let c = [&newc(7, 2, "a", b"")[..], link, &newc(7, 2, "b", b""), &newc(8, 1, "b/f", b"1"), EMPTY].concat();
+        fs::write(&file, c).unwrap();
+        assert!(unpack_file(&file, &root).is_err());
+        assert!(fs::symlink_metadata(root.join("a")).unwrap().is_symlink());
+        assert!(!root.join("b").exists() && fs::read_dir(&out).unwrap().count() == 0);
         fs::remove_dir_all(dir).unwrap();
     }
 
