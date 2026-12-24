@@ -1,6 +1,6 @@
 //! The passphrases that opened volumes, handed on to an entry's initrd.
 use super::crypto::Secret;
-use super::word;
+use super::{NAME, word};
 use psboot_formats::cpio::{self, Entry};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -21,9 +21,12 @@ pub(super) static KEYS: Mutex<Vec<Key>> = Mutex::new(vec![]);
 /// The initrd [`with_keys`] makes when it adds passphrases.
 pub const KEYED: &str = "/tmp/psboot-initrd";
 
-/// Whether a passphrase opened a volume and is kept.
+/// Whether something of a volume psboot opened is still there: its passphrase, the volume itself, whose key the kernel
+/// has, or the initrd [`KEYED`]. The last two may be of a psboot that ran before this one, whose boot failed.
 pub fn kept() -> bool {
     !KEYS.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+        || fs::symlink_metadata(KEYED).is_ok()
+        || crate::dm::made().iter().any(|m| m.name.starts_with(NAME))
 }
 
 /// The passphrases go, wiped, and the initrd that had them ([`KEYED`]).
