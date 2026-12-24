@@ -6,7 +6,7 @@ use serde_json::json;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{DirBuilderExt, FileExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -349,9 +349,10 @@ pub struct Work(pub PathBuf);
 
 impl Work {
     pub fn new(name: &str) -> Work {
-        let d = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
+        let id = u64::from_ne_bytes(random(8).try_into().unwrap());
+        let d = std::env::temp_dir().join(format!("{name}-{id:016x}"));
+        // Tests run as root: a directory someone else made is not taken.
+        fs::DirBuilder::new().mode(0o700).create(&d).unwrap();
         Work(d)
     }
     pub fn p(&self, rel: &str) -> PathBuf {
