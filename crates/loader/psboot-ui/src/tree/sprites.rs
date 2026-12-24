@@ -14,6 +14,7 @@ use crate::theme::Theme;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The most pixels of kept pictures, and how many are kept.
 const KEPT_MAX: usize = 24 << 20;
@@ -31,33 +32,51 @@ const LETTER_BASELINE: f32 = 0.36;
 /// Pictures made for paint, by what they are, kept between frames.
 #[derive(Default)]
 pub struct Kept {
-    pub(super) made: HashMap<u64, Option<Rc<Sprite>>>,
+    pub(super) made: HashMap<u64, Made>,
     px: usize,
+    /// How often a picture was asked for.
+    asked: u64,
+}
+
+/// A picture kept, `None` when it could not be made, and when it was asked for last.
+pub(super) struct Made {
+    sprite: Option<Rc<Sprite>>,
+    asked: u64,
+    /// The file it is of, whose address is in its key: held so that no other file gets that address.
+    _file: Option<Arc<[u8]>>,
 }
 
 impl Kept {
     pub fn get(&mut self, key: u64, make: impl FnOnce() -> Option<Sprite>) -> Option<Rc<Sprite>> {
         match self.kept(key) {
             Some(s) => s,
-            None => self.keep(key, make()),
+            None => self.keep(key, make(), None),
         }
     }
 
     /// What is kept for `key`: `None` when nothing is, `Some(None)` when nothing could be made.
-    pub fn kept(&self, key: u64) -> Option<Option<Rc<Sprite>>> {
-        self.made.get(&key).cloned()
+    pub fn kept(&mut self, key: u64) -> Option<Option<Rc<Sprite>>> {
+        self.asked += 1;
+        let m = self.made.get_mut(&key)?;
+        m.asked = self.asked;
+        Some(m.sprite.clone())
     }
 
-    pub fn keep(&mut self, key: u64, s: Option<Sprite>) -> Option<Rc<Sprite>> {
-        let s = s.map(Rc::new);
-        let n = s.as_ref().map_or(0, |s| s.px.len());
-        if self.made.len() >= KEPT_COUNT || self.px.saturating_add(n) > KEPT_MAX {
-            self.made.clear();
-            self.px = 0;
+    /// Keeps `s`, made of `file` where `key` has that file's address; the ones asked for longest ago make room.
+    pub fn keep(&mut self, key: u64, s: Option<Sprite>, file: Option<Arc<[u8]>>) -> Option<Rc<Sprite>> {
+        let sprite = s.map(Rc::new);
+        let size = |s: &Option<Rc<Sprite>>| s.as_ref().map_or(0, |s| s.px.len());
+        let n = size(&sprite);
+        while self.made.len() >= KEPT_COUNT || self.px.saturating_add(n) > KEPT_MAX {
+            let Some(old) = self.made.iter().min_by_key(|m| m.1.asked).map(|m| *m.0) else { break };
+            self.px -= self.made.remove(&old).map_or(0, |m| size(&m.sprite));
         }
         self.px += n;
-        self.made.insert(key, s.clone());
-        s
+        let made = Made { sprite: sprite.clone(), asked: self.asked, _file: file };
+        if let Some(was) = self.made.insert(key, made) {
+            self.px -= size(&was.sprite);
+        }
+        sprite
     }
 }
 
@@ -157,19 +176,26 @@ pub(crate) fn resolve(
         }
         let Some(src) = of(&sheet, n).filter(|_| n.laid.kind == Some(Kind::Image)) else { continue };
         let b = px(n.laid.outer, s);
-        if b.empty() || b.w() > SPRITE_SIDE_MAX || b.h() > SPRITE_SIDE_MAX {
+        if n.laid.outer.intersect(n.laid.clip).is_empty()
+            || b.empty()
+            || b.w() > SPRITE_SIDE_MAX
+            || b.h() > SPRITE_SIDE_MAX
+        {
             continue;
         }
-        let item = items.iter().enumerate().find(|(_, (p, _))| path.starts_with(p));
+        // Only an entry's own picture depends on the item it is in.
+        let own = matches!(src, Source::Entry | Source::Glyph | Source::Letter);
+        let item = items.iter().find(|(p, _)| own && path.starts_with(p)).map(|i| i.1);
         let tint = sheet.get_state(n, "tint").and_then(|v| sheet.color(v)).unwrap_or(t.text);
         let grey = sheet.get_state(n, "filter") == Some("grey");
         let side = b.w().min(b.h()) as usize;
-        let who = item.map(|(i, (_, it))| (i, &it.look.name, &it.title));
-        let k = key((format!("{src:?}"), who, b.w(), b.h(), tint, grey));
+        let file = item.and_then(|it| it.look.icon.clone());
+        let who = item.map(|it| (&it.look.ids, it.look.own, widgets::letter_of(it)));
+        let k = key((src, who, file.as_ref().map(|f| f.as_ptr()), b.w(), b.h(), tint, grey));
         let made = match cache.images.pictures.kept(k) {
             Some(m) => m,
             None => {
-                let mut sp = match (src, item.map(|i| i.1.1)) {
+                let mut sp = match (src, item) {
                     (Source::Entry, Some(it)) => {
                         let icon = t.entry_icon(&it.look, tint).and_then(|b| icons::decode(&b, side));
                         Some(icon.unwrap_or_else(|| letter(f, it, side)))
@@ -188,7 +214,7 @@ pub(crate) fn resolve(
                 if let Some(sp) = sp.as_mut().filter(|_| grey) {
                     icons::grey(sp);
                 }
-                cache.images.pictures.keep(k, sp)
+                cache.images.pictures.keep(k, sp, file)
             }
         };
         if let Some(sp) = made {
@@ -201,6 +227,62 @@ pub(crate) fn resolve(
 mod tests {
     use super::*;
     use psboot_core::icon::Look;
+
+    #[test]
+    fn the_pictures_asked_for_longest_ago_make_room() {
+        let dot = || Some(Sprite { w: 1, h: 1, px: vec![0] });
+        let mut k = Kept::default();
+        for i in 0..KEPT_COUNT as u64 {
+            k.get(i, dot);
+        }
+        k.get(0, || panic!("kept"));
+        k.get(1000, dot);
+        assert_eq!((k.made.len(), k.px), (KEPT_COUNT, KEPT_COUNT));
+        assert!(k.kept(0).is_some() && k.kept(1).is_none() && k.kept(2).is_some());
+        // One that takes all the room there is.
+        k.get(1001, || Some(Sprite { w: KEPT_MAX, h: 1, px: vec![0; KEPT_MAX] }));
+        assert_eq!((k.made.len(), k.px), (1, KEPT_MAX));
+    }
+
+    /// Entries that look alike share a picture and those that differ do not, wherever they are; a mark is the same
+    /// picture in every row; a row out of sight gets none.
+    #[test]
+    fn a_picture_goes_by_the_look() {
+        let sheet_root = Node::named("root");
+        let sheet = Sheet::of(&sheet_root, Dialect::Native);
+        let all = crate::tree::layout::Rect { x: 0, y: 0, w: 100, h: 100 };
+        let pictured = |src: &str, y: i32| {
+            let mut n = Node::named("image");
+            n.set("image", src);
+            (n.laid.kind, n.laid.visible, n.laid.clip) = (Some(Kind::Image), true, all);
+            n.laid.outer = crate::tree::layout::Rect { x: 0, y, w: 20, h: 20 };
+            n
+        };
+        let mut screen = Node::named("screen");
+        screen.laid.visible = true;
+        for y in [0, 20, 200] {
+            let mut row = Node::named("panel");
+            row.laid.visible = true;
+            row.children = vec![pictured("@entry", y), pictured("@pad/Menu", y)];
+            screen.children.push(row);
+        }
+        let look = |color| Look { name: "Arch Linux".into(), color: Some(color), ..Default::default() };
+        let item = |color| Item { title: "Arch Linux".into(), look: look(color), ..Default::default() };
+        let (mut f, mut cache, t) = (Fonts::new(), Cache::default(), Theme::default());
+        let mut shown = |colors: [u32; 3]| {
+            let items = colors.map(item);
+            let paths = [[0], [1], [2]];
+            let at: Vec<(&[usize], &Item)> = paths.iter().map(|p| &p[..]).zip(&items).collect();
+            let mut out = vec![];
+            resolve(&mut f, &mut cache, &t, &screen, sheet, 1.0, &at, &mut out);
+            out
+        };
+        let one = shown([0xff0000, 0xff0000, 0xff0000]);
+        assert_eq!(one.iter().map(|o| o.0.clone()).collect::<Vec<_>>(), [[0, 0], [0, 1], [1, 0], [1, 1]]);
+        assert!(Rc::ptr_eq(&one[0].1, &one[2].1) && Rc::ptr_eq(&one[1].1, &one[3].1));
+        let two = shown([0x00ff00, 0xff0000, 0xff0000]);
+        assert!(two[0].1.px != one[0].1.px && Rc::ptr_eq(&two[2].1, &one[2].1));
+    }
 
     #[test]
     fn a_letter_tile_and_a_button() {
