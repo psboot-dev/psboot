@@ -13,4 +13,5 @@ crate-type = ["cdylib"]
 [dependencies]
 psboot-plugin.workspace = true
 psboot-efiboot.workspace = true
+psboot-wim = { path = "../../crates/lib/psboot-wim" }
 rustix = { version = "1.1", default-features = false, features = ["fs", "alloc"] }

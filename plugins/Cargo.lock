@@ -250,11 +250,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "psboot-wim"
+version = "0.1.2"
+
+[[package]]
 name = "psboot-windows"
 version = "0.1.2"
 dependencies = [
  "psboot-efiboot",
  "psboot-plugin",
+ "psboot-wim",
  "rustix",
 ]
 

@@ -3,6 +3,7 @@
 #![no_std]
 pub mod lzx;
 mod sha1;
+pub mod trailer;
 pub use sha1::{Sha1, sha1};
 
 pub const HEADER: usize = 208;

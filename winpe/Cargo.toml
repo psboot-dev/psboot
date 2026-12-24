@@ -5,6 +5,9 @@ edition = "2024"
 license = "Apache-2.0"
 publish = false
 
+[dependencies]
+psboot-wim = { path = "../crates/lib/psboot-wim" }
+
 [profile.release]
 opt-level = "s"
 lto = true

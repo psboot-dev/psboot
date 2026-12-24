@@ -4,6 +4,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::chid::{self, Machine};
+use psboot_chain::uki::MEASURED;
 use psboot_formats::pe::Headers;
 
 struct Section {
@@ -168,14 +169,6 @@ pub fn osrel<'a>(osrel: &'a str, key: &str) -> Option<&'a str> {
     let v = osrel.lines().filter_map(|l| l.strip_prefix(key)?.strip_prefix('=')).next_back()?;
     Some(v.trim().trim_matches(['"', '\'']))
 }
-
-/// The sections systemd-stub measures into PCR 11, in its order: its unified sections but .pcrsig; of the
-/// .dtbauto, the one it picks; no .efifw, which it measures only once one is for the machine's hardware ID, as none
-/// is up to its v261.
-const MEASURED: [&str; 13] = [
-    ".linux", ".osrel", ".cmdline", ".initrd", ".ucode", ".splash", ".dtb", ".uname", ".sbat", ".pcrpkey", ".profile",
-    ".dtbauto", ".hwids",
-];
 
 /// What systemd-stub measures of profile `n` on `machine`, to `each`: each section's name and its data as it
 /// has it in memory.

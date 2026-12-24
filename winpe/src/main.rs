@@ -4,6 +4,7 @@
 #![no_main]
 use core::ffi::c_void;
 use core::ptr::null_mut;
+use psboot_wim::trailer::{self, Trailer};
 
 type Handle = *mut c_void;
 const INVALID: Handle = -1isize as Handle;
@@ -62,7 +63,6 @@ unsafe extern "C" {
     pub fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32;
 }
 
-const MAGIC: &[u8; 8] = b"PSBOOTPE";
 const MAX: usize = 1024;
 /// After this program's path: where it is moved aside, and where the real winpeshl.exe goes when it cannot be.
 const ASIDE: &str = ".psboot";
@@ -229,19 +229,6 @@ unsafe fn write_all(name: &Wide, d: &[u8]) -> bool {
     }
 }
 
-/// What psboot-stub appended: the ISO's size and path on its partition (UTF-16), and the real winpeshl.exe.
-fn parts(me: &[u8]) -> Option<(u64, &[u8], &[u8])> {
-    let u32_at = |i: usize| Some(u32::from_le_bytes(me.get(i..i + 4)?.try_into().ok()?) as usize);
-    let end = me.len().checked_sub(8)?;
-    (&me[end..] == MAGIC).then_some(())?;
-    let orig_len = u32_at(end - 4)?;
-    let orig_at = (end - 4).checked_sub(orig_len)?;
-    let params_len = u32_at(orig_at.checked_sub(4)?)?;
-    let params = me.get((orig_at - 4).checked_sub(params_len)?..orig_at - 4)?;
-    let size = u64::from_le_bytes(params.get(..8)?.try_into().ok()?);
-    Some((size, &params[8..], &me[orig_at..end - 4]))
-}
-
 /// The drive the ISO is on, as `L:\path`: the one with a file of its size there.
 unsafe fn find(path: &[u16], size: u64, log: &Log) -> Option<Wide> {
     for _ in 0..30 {
@@ -318,7 +305,7 @@ unsafe extern "system" fn start() -> ! {
             log.say("psboot: the program's path is too long");
             ExitProcess(1)
         }
-        let Some((size, path, orig)) = read_all(&me).and_then(parts) else {
+        let Some(Trailer { size, path, winpeshl }) = read_all(&me).and_then(trailer::split) else {
             log.say("psboot: no ISO or winpeshl.exe after the program");
             ExitProcess(1)
         };
@@ -331,12 +318,12 @@ unsafe extern "system" fn start() -> ! {
         let mut aside = Wide::new();
         aside.push(me.s()).ascii(ASIDE);
         let mut run = Wide::new();
-        if MoveFileExW(me.b.as_ptr(), aside.b.as_ptr(), MOVEFILE_REPLACE_EXISTING) != 0 && write_all(&me, orig) {
+        if MoveFileExW(me.b.as_ptr(), aside.b.as_ptr(), MOVEFILE_REPLACE_EXISTING) != 0 && write_all(&me, winpeshl) {
             run.push(me.s());
         } else {
             log.error("psboot: cannot put winpeshl.exe back", GetLastError());
             run.push(me.s()).ascii(REAL);
-            if !write_all(&run, orig) {
+            if !write_all(&run, winpeshl) {
                 log.error("psboot: cannot write it", GetLastError());
                 ExitProcess(1)
             }
