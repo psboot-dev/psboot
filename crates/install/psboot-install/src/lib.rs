@@ -168,14 +168,14 @@ pub fn sysfs(dev: &str, file: &str) -> Option<String> {
 }
 
 /// What was made just now labelled for an image with SELinux; what has a label keeps it. Not where it cannot
-/// be: a file system without labels, or an updater that may not (its system labels).
-pub(crate) fn label(path: &Path, label: &str) -> Res {
+/// be: a file system without labels, or an updater that may not (its system labels). Whether it got the label now.
+pub(crate) fn label(path: &Path, label: &str) -> Res<bool> {
     let p = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let (name, v) = (c"security.selinux".as_ptr(), format!("{label}\0"));
     let set = unsafe { libc::setxattr(p.as_ptr(), name, v.as_ptr().cast(), v.len(), libc::XATTR_CREATE) };
     match std::io::Error::last_os_error() {
-        _ if set == 0 => Ok(()),
-        e if matches!(e.raw_os_error(), Some(libc::EEXIST | libc::ENOTSUP | libc::EPERM)) => Ok(()),
+        _ if set == 0 => Ok(true),
+        e if matches!(e.raw_os_error(), Some(libc::EEXIST | libc::ENOTSUP | libc::EPERM)) => Ok(false),
         e => Err(format!("the label of {}: {e}", path.display())),
     }
 }

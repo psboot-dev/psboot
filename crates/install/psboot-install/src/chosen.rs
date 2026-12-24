@@ -7,13 +7,13 @@ use crate::free::{clean_after, open_rw, sector_of, shared_with_psboot};
 use crate::partition::Divided;
 use crate::root::Root;
 use crate::target::{Target, named_disk, none_writable};
-use crate::{Dev, Res, blkpg, label, log, mounts, open, part_path, with_mounted_as};
+use crate::{Dev, Res, blkpg, label, log, mounts, open, part_path, warn, with_mounted_as};
 use psboot_blk::gpt::{self, Entry};
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Sysfs, members};
 use psboot_blk::view;
 use psboot_images::settings::{self, Filesystem};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Seek, SeekFrom};
 use std::path::Path;
 
@@ -37,6 +37,8 @@ struct At {
     was: Vec<Entry>,
     /// The root's, as it is to be.
     entry: Entry,
+    /// The UUID of the file system there before.
+    had: Option<String>,
     /// /home's partition.
     home: Option<String>,
     /// psboot's ESP, where the backend keeps its boot files on it.
@@ -50,6 +52,22 @@ fn chosen<'a>(table: &'a [Entry], uuid: &str) -> Res<&'a Entry> {
         true => Ok(e),
         false => Err(format!("partition {} ({}) is not a Linux partition", e.n, e.name)),
     }
+}
+
+/// The top of /home labelled ([`label`]). What is below it is left as it is: a warning when the top had no label.
+fn label_home(top: &Path) -> Res {
+    if label(top, HOME_LABEL)? && has_files(top) {
+        warn(
+            "the files on /home have no SELinux labels: if logging in fails, run restorecon -R /var/home in the \
+             installed system",
+        );
+    }
+    Ok(())
+}
+
+/// Whether the file system at `top` has more than mkfs put there.
+fn has_files(top: &Path) -> bool {
+    fs::read_dir(top).into_iter().flatten().flatten().any(|e| e.file_name() != "lost+found")
 }
 
 impl Chosen {
@@ -78,7 +96,10 @@ impl Chosen {
             None => Ok(()),
         };
         unmounted(&part)?;
-        if probe(Path::new(&part)).is_some_and(|fs| fs.devices > 1) {
+        // In use as swap or by device-mapper, say.
+        open(&part, "was the drive unplugged?", false)?;
+        let there = probe(Path::new(&part));
+        if there.as_ref().is_some_and(|fs| fs.devices > 1) {
             return Err(format!("the file system of {part} is on other partitions too, and would be lost"));
         }
         let home = match &self.home {
@@ -97,7 +118,7 @@ impl Chosen {
             Entry { kind: kind.into(), name: self.on.name(&root.label)?, attrs: e.attrs | gpt::NO_AUTO, ..e.clone() };
         let esp = self.on.esp(&disk, &was, self.esp.as_deref());
         let esp = shared_with_psboot(root, esp.as_deref(), &disk, &was)?.map(|n| part_path(&disk, n));
-        Ok(At { disk, sector, was, entry, home, esp })
+        Ok(At { disk, sector, was, entry, had: there.map(|fs| fs.uuid).filter(|u| !u.is_empty()), home, esp })
     }
 }
 
@@ -127,13 +148,16 @@ impl Target for Chosen {
         if f.seek(SeekFrom::End(0)).map_err(|e| format!("{disk}: {e}"))? != self.bytes {
             return Err(format!("{disk} is another drive now; not changing it"));
         }
-        let now: Vec<Entry> = a.was.iter().map(|e| if e.n == a.entry.n { &a.entry } else { e }).cloned().collect();
-        self.on.write(&f, a.sector, &a.was, &now).map_err(|e| format!("{disk}: {e}"))?;
+        if self.on.read(&f, a.sector).map_err(|e| format!("{disk}: {e}; not changing it"))?.1 != a.was {
+            return Err(format!("{disk}: its partitions changed since they were read; not changing it"));
+        }
         if let Some(home) = &a.home {
             let opts = members(&Sysfs, Path::new(home)).join(",");
             let opts: &[&str] = if opts.is_empty() { &[] } else { &["-o", &opts] };
-            with_mounted_as(home, opts, |top| label(top, HOME_LABEL))?;
+            with_mounted_as(home, opts, label_home)?;
         }
+        let now: Vec<Entry> = a.was.iter().map(|e| if e.n == a.entry.n { &a.entry } else { e }).cloned().collect();
+        self.on.write(&f, a.sector, &a.was, &now).map_err(|e| format!("{disk}: {e}"))?;
         log(&format!("installing to {}", part_path(disk, a.entry.n)));
         Ok(())
     }
@@ -142,6 +166,9 @@ impl Target for Chosen {
     fn undo(&mut self, _root: &Root) -> Res<Option<String>> {
         let a = self.at()?;
         let part = part_path(&a.disk, a.entry.n);
+        if a.had.as_ref().is_some_and(|u| probe(Path::new(&part)).is_some_and(|fs| fs.uuid == *u)) {
+            return Ok(Some(format!("{part}, named {} now, keeps what was on it", a.entry.name)));
+        }
         if let Some(esp) = &a.esp {
             clean_after(esp, &part)?;
         }
@@ -173,7 +200,9 @@ impl Target for Chosen {
         others.filter(|p| p != esp).collect()
     }
 
+    /// /home too, which is mounted writable for its label: the kernel refuses that beside a store's read-only mount.
     fn parts(&self) -> Vec<String> {
-        self.at().map(|a| part_path(&a.disk, a.entry.n)).into_iter().collect()
+        let Ok(a) = self.at() else { return vec![] };
+        [part_path(&a.disk, a.entry.n)].into_iter().chain(a.home.clone()).collect()
     }
 }
