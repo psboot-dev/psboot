@@ -2,6 +2,7 @@
 //! the kernel's own words, so they win. When psboot is locked down, the kernel's words come last and win instead.
 //! The menu's `set` and `unset` change them for this boot, `save` writes them.
 use crate::disk::{mount_at, umount};
+use psboot_blk::probe::probe;
 use psboot_rt::{key_value, text};
 use std::ffi::{CStr, OsStr};
 use std::fs;
@@ -13,6 +14,8 @@ struct Config {
     /// The file system's device, and the file on it.
     dev: PathBuf,
     file: PathBuf,
+    /// The file system's UUID: another disk may get the node's name. None for a directory.
+    uuid: Option<String>,
     words: Vec<String>,
     /// Why the file there was not read: `save` does not write over it.
     unread: Option<String>,
@@ -81,8 +84,20 @@ pub fn found(dev: &Path, root: &Path, dir: Option<&Path>) {
         if let Some(why) = &unread {
             psboot_rt::log!("{}: not read: {why}", file.display());
         }
-        *c = Some(Config { dev: dev.into(), file, words, unread });
+        *c = Some(Config { dev: dev.into(), file, uuid: uuid(dev), words, unread });
     }
+}
+
+fn uuid(dev: &Path) -> Option<String> {
+    probe(dev).map(|f| f.uuid)
+}
+
+/// An error when the file system on `dev` is not the one with the UUID `was`.
+fn same(dev: &Path, was: &Option<String>) -> io::Result<()> {
+    if uuid(dev) == *was {
+        return Ok(());
+    }
+    Err(io::Error::other(format!("{} is not the file system with psboot's directory any more", dev.display())))
 }
 
 /// The file's words, none when there is no file; and why not when it is there but was not read.
@@ -129,10 +144,11 @@ pub fn unset(k: &str) -> bool {
 /// Writes the file; returns it and its device.
 pub fn save() -> io::Result<(PathBuf, PathBuf)> {
     let c = CONFIG.lock().unwrap();
-    let Config { dev, file, words, unread } = c.as_ref().ok_or_else(|| io::Error::other(NONE))?;
+    let Config { dev, file, uuid, words, unread } = c.as_ref().ok_or_else(|| io::Error::other(NONE))?;
     if let Some(why) = unread {
         return Err(io::Error::other(format!("{} was not read ({why}): not written over", file.display())));
     }
+    same(dev, uuid)?;
     fs::create_dir_all(text(AT))?;
     mount_at(dev, text(AT), 0)?;
     let (top, data) = (Path::new(text(AT)), words.join(" ") + "\n");
@@ -150,10 +166,11 @@ pub fn save_word(k: &str, word: Option<&str>) -> io::Result<Option<(PathBuf, Pat
         return Err(io::Error::other(format!("not one {k} word")));
     }
     let mut c = CONFIG.lock().unwrap();
-    let Config { dev, file, words, unread } = c.as_mut().ok_or_else(|| io::Error::other(NONE))?;
+    let Config { dev, file, uuid, words, unread } = c.as_mut().ok_or_else(|| io::Error::other(NONE))?;
     if let Some(why) = unread {
         return Err(io::Error::other(format!("{} was not read ({why}): not written over", file.display())));
     }
+    same(dev, uuid)?;
     fs::create_dir_all(text(AT))?;
     mount_at(dev, text(AT), 0)?;
     let r = change(Path::new(text(AT)), file, k, word);
@@ -256,6 +273,27 @@ mod tests {
         assert_eq!(set("quiet").unwrap(), "quiet");
         assert_eq!(set("psboot.quiet=1").unwrap_err(), "psboot.quiet: only on the kernel command line");
         assert_eq!(set("psboot.dir=LABEL=x").unwrap_err(), "psboot.dir: only on the kernel command line");
+    }
+
+    #[test]
+    fn another_disk_by_the_same_node_is_refused() {
+        let f = std::env::temp_dir().join(format!("psboot-config-uuid-{}", std::process::id()));
+        // What probe() reads of an ext4: inodes, the magic and the UUID.
+        let ext4 = |id: u8| {
+            let mut b = vec![0; 128 << 10];
+            b[0x400] = 1;
+            b[0x438..0x43a].copy_from_slice(&[0x53, 0xef]);
+            b[0x468..0x478].fill(id);
+            fs::write(&f, b).unwrap();
+        };
+        ext4(1);
+        let was = uuid(&f);
+        assert!(was.is_some() && same(&f, &was).is_ok());
+        ext4(2);
+        assert!(same(&f, &was).is_err());
+        fs::remove_file(&f).unwrap();
+        assert!(same(&f, &was).is_err());
+        assert!(same(&std::env::temp_dir(), &uuid(&std::env::temp_dir())).is_ok(), "a directory");
     }
 
     #[test]

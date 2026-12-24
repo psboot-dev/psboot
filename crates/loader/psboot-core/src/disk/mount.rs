@@ -189,7 +189,7 @@ pub(super) fn peek_subvolid(dev: &Path, at: &CStr, id: &str, kind: Option<&'stat
 /// writes to the disk.
 fn peek_raw(dev: &Path, at: &CStr, fs: FsKind, data: Option<&str>) -> io::Result<()> {
     if Kind::of(dev) == Kind::Dir {
-        return bind_ro(dev, at);
+        return mount_raw(dev, at, libc::MS_RDONLY, BIND, None);
     }
     let Some(keep) = fs.no_replay else { return mount_raw(dev, at, libc::MS_RDONLY, fs, data) };
     let with = data.map_or_else(|| keep.to_string(), |d| format!("{keep},{d}"));
@@ -197,23 +197,18 @@ fn peek_raw(dev: &Path, at: &CStr, fs: FsKind, data: Option<&str>) -> io::Result
         .inspect_err(|e| log!("{}: does not mount with {keep} ({e}); left out", dev.display()))
 }
 
-/// mount(2) of the device `dev`, or a bind mount of the directory.
+/// mount(2) of the device `dev`, or a bind mount of the directory, which takes its flags only when it is remounted.
 fn mount_raw(dev: &Path, at: &CStr, flags: libc::c_ulong, fs: FsKind, data: Option<&str>) -> io::Result<()> {
     let node = c(dev.to_str().ok_or_else(|| io::Error::other("a name that is not text"))?)?;
     if Kind::of(dev) == Kind::Dir {
-        return sys_mount(Some(&node), at, None, libc::MS_BIND, None);
+        sys_mount(Some(&node), at, None, libc::MS_BIND, None)?;
+        let flags = libc::MS_BIND | libc::MS_REMOUNT | flags | KEPT;
+        return sys_mount(None, at, None, flags, None).inspect_err(|_| umount(at));
     }
     let members = if fs.subvolumes { members(&Sysfs, dev) } else { vec![] };
     let data: Vec<&str> = data.into_iter().chain(members.iter().map(String::as_str)).collect();
     let (kind, data) = (c(fs.name)?, (!data.is_empty()).then(|| c(&data.join(","))).transpose()?);
     sys_mount(Some(&node), at, Some(&kind), flags | KEPT, data.as_deref())
-}
-
-/// A read-only bind mount of the directory `dir`: a bind takes MS_RDONLY only when it is remounted.
-fn bind_ro(dir: &Path, at: &CStr) -> io::Result<()> {
-    mount_raw(dir, at, 0, BIND, None)?;
-    let ro = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | KEPT;
-    sys_mount(None, at, None, ro, None).inspect_err(|_| umount(at))
 }
 
 /// Mounts the file system `kind` from `src` on `at` read-only, with nothing on it run ([`KEPT`]). A [`bls::Layout`]
@@ -452,7 +447,13 @@ mod tests {
             umount(&at_c);
         }
         for dir in [&dev, &tree] {
+            mount_at(dir, at.to_str().unwrap(), libc::MS_RDONLY).unwrap();
+            assert_eq!(fs::write(at.join("x"), "").unwrap_err().raw_os_error(), Some(libc::EROFS));
+            umount(&at_c);
             mount_at(dir, at.to_str().unwrap(), 0).unwrap();
+            let info = fs::read_to_string("/proc/self/mountinfo").unwrap();
+            let line = info.lines().rfind(|l| l.split(' ').nth(4) == at.to_str()).unwrap();
+            assert!(line.contains("nosuid,nodev,noexec"), "{line}");
             fs::write(at.join("x"), "").unwrap();
             umount(&at_c);
         }
