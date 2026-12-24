@@ -263,6 +263,9 @@ mod tests {
         assert!(get("usr/lib/psboot-kernel/run/systemd/system/psboot-kernel-update.timer").is_some());
         let wants = get("usr/lib/psboot-kernel/run/systemd/system/sysinit.target.wants/psboot-kernel.service");
         assert_eq!(wants.unwrap(), (cpio::LINK | 0o777, &b"../psboot-kernel.service"[..]));
+        // Where psboot adds the digests of the bundle it boots.
+        let run = format!("{}/psboot-kernel", psboot_formats::kernel_bundle::TO_RUN);
+        assert_eq!(get(&run).unwrap().0 & 0o170000, cpio::DIR);
         assert_eq!(get("usr/lib/psboot-kernel/run/psboot-kernel/update").unwrap().0, cpio::FILE | 0o755);
         assert_eq!(get("usr/lib/psboot-kernel/initrd.sh").unwrap().0, cpio::FILE | 0o755);
         assert_eq!(get("etc/systemd/system/psboot-kernel-initrd.service").unwrap().0, cpio::FILE | 0o644);

@@ -418,6 +418,10 @@ pub trait Layout: Sync {
     fn var(&self, _args: &[&str]) -> Option<String> {
         None
     }
+    /// Every /var of the systems on the root `top`, besides the root's own.
+    fn vars(&self, _top: &Path) -> Vec<PathBuf> {
+        vec![]
+    }
 }
 
 static LAYOUTS: Mutex<Vec<&'static dyn Layout>> = Mutex::new(Vec::new());
@@ -451,6 +455,12 @@ pub fn image_of(args: &[String]) -> Option<(String, String)> {
 pub fn var_of(args: &[String]) -> Option<String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     layout(|l| l.var(&args))
+}
+
+/// Every /var on the root `top`: its own, then those each [`Layout`] knows.
+pub fn vars(top: &Path) -> Vec<PathBuf> {
+    let layouts = LAYOUTS.lock().unwrap().clone();
+    std::iter::once(top.join("var")).chain(layouts.iter().flat_map(|l| l.vars(top))).collect()
 }
 
 /// [`Layout::read_tree`] of the first layout that mounts the entry's tree.
