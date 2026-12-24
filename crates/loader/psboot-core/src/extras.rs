@@ -2,9 +2,10 @@
 //! extensions beside it as initrds under /.extra, and the SMBIOS OEM strings' kernel arguments.
 use crate::chid::Machine;
 use crate::tpm::{KERNEL_CONFIG, SYSEXTS};
-use psboot_formats::cpio::{self, DIR, FILE};
+use psboot_formats::cpio::{self, DIR, FILE, header_of};
 use psboot_rt::log;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 /// The SMBIOS table, as the kernel gives it.
@@ -41,22 +42,63 @@ pub fn initrd(uki: &Path) -> Vec<(u32, Vec<u8>)> {
         (Some(own), ".confext.raw", None, &CONFEXT),
         (global("extensions"), ".confext.raw", None, &GLOBAL_CONFEXT),
     ];
+    // For all of them: the archives, and the initrd they are copied to, are in memory.
+    let mut room = psboot_rt::room();
     let mut v = vec![];
     for (dir, suffix, not, t) in sets {
-        let found = dir.map(|d| picked(&d, suffix, not)).unwrap_or_default();
-        if found.is_empty() {
-            continue;
-        }
-        let head = [cpio::Entry::new(".extra", DIR | 0o555, &[]), cpio::Entry::new(t.dir, DIR | t.dir_mode, &[])];
-        let names: Vec<_> = found.iter().map(|(name, _)| format!("{}/{name}", t.dir)).collect();
-        let files = found.iter().zip(&names).map(|((_, d), n)| cpio::Entry::new(n, FILE | t.mode, d));
-        let all = head.into_iter().chain(files);
-        match cpio::write(all) {
-            Ok(b) => v.push((t.pcr, b)),
+        let files = dir.map(|d| named(&d, suffix, not)).unwrap_or_default();
+        match archive(t, &files, &mut room) {
+            Ok(b) => v.extend(b.map(|b| (t.pcr, b))),
             Err(e) => log!("{}: not passed on: {e}", t.dir),
         }
     }
     v
+}
+
+/// The archive of `files` in `t`'s directory, as [`cpio::write`] has it, each file read into its place; None when it
+/// has none. A file with more than `room` bytes, or that does not read, is left out; `room` is what is left after it.
+fn archive(t: &Target, files: &[(String, PathBuf)], room: &mut u64) -> io::Result<Option<Vec<u8>>> {
+    let head = |ino: u32, name: &str, mode, len| {
+        let mut h = header_of(name, mode, len)?;
+        // The field after the magic.
+        h[6..14].copy_from_slice(format!("{ino:08x}").as_bytes());
+        io::Result::Ok(h)
+    };
+    let mut b = [head(1, ".extra", DIR | 0o555, 0)?, head(2, t.dir, DIR | t.dir_mode, 0)?].concat();
+    let mut ino = 3;
+    for (name, path) in files {
+        let at = b.len();
+        let mut add = || {
+            let f = psboot_rt::open_file(path, libc::O_NOFOLLOW)?;
+            let len = f.metadata()?.len();
+            if len > *room {
+                return Err(io::Error::other(format!("{} MiB, more than the memory free for it", len >> 20)));
+            }
+            let h = head(ino, &format!("{}/{name}", t.dir), FILE | t.mode, len)?;
+            b.reserve_exact(h.len() + len as usize + 3);
+            b.extend(h);
+            if f.take(len).read_to_end(&mut b)? as u64 != len {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            Ok(len)
+        };
+        match add() {
+            Ok(len) => {
+                b.resize(b.len().next_multiple_of(4), 0);
+                *room -= len;
+                ino += 1;
+            }
+            Err(e) => {
+                log!("{}: left out: {e}", path.display());
+                b.truncate(at);
+            }
+        }
+    }
+    if ino == 3 {
+        return Ok(None);
+    }
+    b.extend(cpio::EMPTY);
+    Ok(Some(b))
 }
 
 /// A UKI's own sections systemd-stub hands the system as files in /.extra, in its order.
@@ -162,10 +204,9 @@ fn extra_dir(uki: &Path) -> PathBuf {
     uki.with_file_name(format!("{name}.extra.d"))
 }
 
-/// The files of `dir` named `*<suffix>` but not `*<not>`, by name, with their bytes. Not through a link: the
-/// UKI's path has none ([`crate::rooted::real`]), so one in `dir`'s may lead out of its root. One too big
-/// for memory, or of 4 GiB or more (newc cannot hold it), is left out.
-fn picked(dir: &Path, suffix: &str, not: Option<&str>) -> Vec<(String, Vec<u8>)> {
+/// The files of `dir` named `*<suffix>` but not `*<not>`, by name. Not through a link: the UKI's path has none
+/// ([`crate::rooted::real`]), so one in `dir`'s may lead out of its root.
+fn named(dir: &Path, suffix: &str, not: Option<&str>) -> Vec<(String, PathBuf)> {
     if dir.canonicalize().ok().as_deref() != Some(dir) {
         return vec![];
     }
@@ -177,10 +218,16 @@ fn picked(dir: &Path, suffix: &str, not: Option<&str>) -> Vec<(String, Vec<u8>)>
             let lower = n.to_ascii_lowercase();
             lower.ends_with(suffix) && not.is_none_or(|x| !lower.ends_with(x)) && p.is_file()
         })
-        .filter_map(|(n, p)| Some((n, psboot_rt::read_file(&p, psboot_rt::room().min(u32::MAX.into())).ok()?)))
         .collect();
     v.sort();
     v
+}
+
+/// [`named`] with their bytes; one too big for memory is left out.
+fn picked(dir: &Path, suffix: &str, not: Option<&str>) -> Vec<(String, Vec<u8>)> {
+    let read =
+        |(n, p): (String, PathBuf)| Some((n, psboot_rt::read_file(&p, psboot_rt::room().min(u32::MAX.into())).ok()?));
+    named(dir, suffix, not).into_iter().filter_map(read).collect()
 }
 
 /// The machine's SMBIOS OEM string io.systemd.stub.kernel-cmdline-extra=, for the end of a UKI's command line.
@@ -306,6 +353,28 @@ mod tests {
         assert!(initrd(&d.join("EFI/Linux/other.efi")).is_empty());
         fs::remove_file(d.join("loader")).unwrap();
         assert!(initrd(&d.join("EFI/Linux/other.efi")).is_empty());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn an_archive_as_cpio_writes_it() {
+        let d = std::env::temp_dir().join(format!("psboot-extras-archive-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let files = [("a", "12345"), ("b", ""), ("c", "123")].map(|(n, data)| {
+            fs::write(d.join(n), data).unwrap();
+            (n.to_string(), d.join(n))
+        });
+        let want = |files: &[(&str, &[u8])]| {
+            let dirs = [(".extra", 0o555), (CREDENTIALS.dir, CREDENTIALS.dir_mode)];
+            let dirs = dirs.map(|(n, m)| cpio::Entry::new(n, DIR | m, &[]));
+            let files = files.iter().map(|(n, data)| cpio::Entry::new(n, FILE | CREDENTIALS.mode, data));
+            Some(cpio::write(dirs.into_iter().chain(files)).unwrap())
+        };
+        let of = |mut room| archive(&CREDENTIALS, &files, &mut room).unwrap();
+        let (a, b, c) = (".extra/credentials/a", ".extra/credentials/b", ".extra/credentials/c");
+        assert_eq!(of(8), want(&[(a, b"12345"), (b, b""), (c, b"123")]));
+        assert_eq!(of(7), want(&[(a, b"12345"), (b, b"")]), "the room is for all of them");
+        assert_eq!(archive(&CREDENTIALS, &[], &mut 8).unwrap(), None);
         fs::remove_dir_all(d).unwrap();
     }
 
