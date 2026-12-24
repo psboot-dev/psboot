@@ -59,16 +59,24 @@ fn value<'a>(options: &'a [String], key: &str) -> Option<&'a str> {
 
 /// Whether root= names a file system of a disk's, not a live image, an initramfs or a server.
 fn on_disk(root: &str) -> bool {
-    let tag = ["UUID=", "PARTUUID=", "LABEL=", "PARTLABEL=", "ZFS="].iter().any(|t| root.starts_with(t));
-    tag || root.starts_with("/dev/") && root != "/dev/nfs" && !root.starts_with("/dev/ram")
+    const TAGS: [&str; 6] = ["UUID=", "PARTUUID=", "LABEL=", "PARTLABEL=", "ZFS=", "zfs:"];
+    // In memory, or a server's.
+    const NOT: [&str; 4] = ["nfs", "ram", "zram", "nbd"];
+    let of =
+        |name: &str| !NOT.iter().any(|n| name.strip_prefix(n).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())));
+    TAGS.iter().any(|t| root.starts_with(t)) || root.strip_prefix("/dev/").is_some_and(of)
 }
 
+/// The subvolume of rootflags=, by its name, else `id:` and its number.
 fn subvol(options: &[String]) -> String {
-    let of = |o: &str| o.strip_prefix("subvol=").or_else(|| o.strip_prefix("subvolid=")).map(String::from);
-    let name = value(options, "rootflags=").and_then(|f| f.split(',').find_map(of)).unwrap_or_default();
-    let name = name.trim_matches('/');
+    let flags = value(options, "rootflags=").unwrap_or_default();
+    let flag = |k: &str| flags.split(',').find_map(|o| o.strip_prefix(k));
+    let Some(name) = flag("subvol=") else {
+        return flag("subvolid=").map(|id| format!("id:{id}")).unwrap_or_default();
+    };
     // Snapper's snapshots of a subvolume are in its .snapshots.
-    name.split_once(".snapshots/").map_or(name, |(of, _)| of).trim_end_matches('/').into()
+    let of = name.split('/').filter(|d| !d.is_empty()).take_while(|d| *d != ".snapshots");
+    of.collect::<Vec<_>>().join("/")
 }
 
 #[cfg(test)]
@@ -91,8 +99,31 @@ mod tests {
         assert_ne!(sub, Some(a));
         assert_eq!(of("root=UUID=psboot-none rootflags=subvol=/root"), sub);
         assert_ne!(of("root=UUID=psboot-none rootflags=subvol=home2"), sub);
-        for none in ["", "root=live:CDLABEL=x", "root=/dev/ram0", "root=/dev/nfs"] {
-            assert_eq!(of(none), None, "{none}");
+        // A number alone is no name.
+        assert_eq!(of("root=UUID=psboot-none rootflags=subvolid=256,subvol=root"), sub);
+        let id = of("root=UUID=psboot-none rootflags=subvolid=256");
+        assert_eq!(id.as_ref().unwrap().subvol, "id:256");
+        assert_ne!(id, of("root=UUID=psboot-none rootflags=subvol=256"));
+        assert_eq!(of(""), None);
+    }
+
+    #[test]
+    fn roots_on_a_disk() {
+        for root in [
+            "UUID=x",
+            "PARTUUID=x",
+            "LABEL=x",
+            "PARTLABEL=x",
+            "ZFS=pool/root",
+            "zfs:pool/root",
+            "/dev/sda1",
+            "/dev/mapper/ram",
+            "/dev/mapper/nbd-root",
+        ] {
+            assert!(on_disk(root), "{root}");
+        }
+        for root in ["", "live:CDLABEL=x", "nfs:server:/x", "/dev/nfs", "/dev/ram0", "/dev/zram0", "/dev/nbd0"] {
+            assert!(!on_disk(root), "{root}");
         }
     }
 
@@ -101,5 +132,6 @@ mod tests {
         let of = |s: &str| subvol(&[format!("rootflags=subvol={s}")]);
         assert_eq!((of("@/.snapshots/12/snapshot"), of("/@/.snapshots/3/snapshot")), ("@".into(), "@".into()));
         assert_eq!((of("@"), of("/"), of(".snapshots/1/snapshot")), ("@".into(), "".into(), "".into()));
+        assert_eq!(of("data.snapshots/x"), "data.snapshots/x");
     }
 }
