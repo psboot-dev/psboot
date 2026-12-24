@@ -78,7 +78,8 @@ pub(super) fn typed(url: &str) -> Result<(bool, Pins), String> {
         let mut pins = Pins::new();
         if !whole {
             let neither = || format!("{url}: neither a unified kernel image nor a list of entries");
-            let list = std::fs::read(&to).ok().filter(|t| t.len() <= LIST_MAX).and_then(|t| String::from_utf8(t).ok());
+            let short = std::fs::metadata(&to).is_ok_and(|m| m.len() <= LIST_MAX as u64);
+            let list = short.then(|| std::fs::read_to_string(&to).ok()).flatten();
             let _ = std::fs::remove_dir_all(new);
             pins = listed(url, &list.ok_or_else(neither)?, new)?;
             if !crate::bls::Mounted(new).found() {
