@@ -1,9 +1,4 @@
-//! The PS5 installer's values. The method uses them on every platform because the method contract has no way yet
-//! for METHOD_PLATFORM to give them.
-
-/// The environment the method's tools need on the PS5. bootctl checks the ESP's partition type with libblkid, and
-/// libblkid cannot read the M.2 SSD's partition table.
-pub const ENV: [(&str, &str); 1] = [("SYSTEMD_RELAX_ESP_CHECKS", "1")];
+//! The names convert gives the old install's directories.
 
 /// The directories at the top of the root where convert keeps the old ostree or composefs install until `--finish`.
 /// Roots that are half way through a conversion have them, so the names stay as they are.

@@ -5,8 +5,8 @@ name: runtime
 # (build/partitioner), and psboot-install through that runtime. tests.yml runs it; on its own each week, for a base
 # image that moved.
 # An installer names them by digest, so a build stays: it is tagged by its key (build/runtime.sh key) and pushed once, by
-# the pull request that changes it or by main, and none is deleted. main also tags its build contract-<n>, the newest
-# that speaks that method contract, and latest.
+# the pull request that changes it or by main, and none is deleted. main also tags its build latest, and contract-<n> for
+# each method contract n that its method speaks.
 
 on:
   workflow_call:
@@ -107,8 +107,10 @@ jobs:
         run: |
           tags=()
           if [ "$GITHUB_REF" = refs/heads/main ]; then
-            contract="$(sed -n 's/^const CONTRACT: &str = "\([0-9]*\)";$/\1/p' crates/install/psboot-method/src/main.rs)"
-            tags=("contract-${contract:?}" latest)
+            contracts="$(sed -n 's/^const CONTRACTS: .* = \[\(.*\)\];$/\1/p' crates/install/psboot-method/src/main.rs |
+              tr -d '",')"
+            for n in ${contracts:?}; do tags+=("contract-$n"); done
+            tags+=(latest)
           fi
           bash .github/index.sh psboot-install-runtime "${KEY#* }" "${tags[@]}"
       - id: partitioner

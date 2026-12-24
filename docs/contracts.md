@@ -73,9 +73,9 @@ into it. The method knows how the images install; the installer knows the platfo
 
 The runtime is `ghcr.io/<owner>/psboot-install-runtime`, an OCI index for amd64 and arm64 of an artifact with one
 layer, a `tar.zst` of its file system. `build/runtime.sh` builds it from `build/runtime` and the method,
-`crates/install/psboot-method`; tests.yml pushes it (`.github/workflows/runtime.yml`). Its tag `contract-3` is the
-newest build whose method speaks contract 3, and `latest` the newest of all. A build is never deleted, so a digest
-stays good.
+`crates/install/psboot-method`; tests.yml pushes it (`.github/workflows/runtime.yml`). Its tag
+`contract-<n>` is the newest build whose method speaks contract n, and `latest` the newest of all. A build is never
+deleted, so a digest stays good.
 
 - The method is `/usr/libexec/psboot-install/method` in the runtime.
 - `method contract` prints `3` and exits with 0. The installer refuses a runtime whose method prints another value
