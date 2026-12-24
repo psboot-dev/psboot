@@ -185,6 +185,7 @@ EFI=<psboot.efi>        psboot itself, with uboot-shim beside it when there: PSB
 ESP=<paths>             files of the ESP psboot was started from, unpacked after the archive
                         (vendorfw/firmware.cpio)
 IMAGE=<reference>       the artifact it is pushed as: SHA256SUMS, for its signature (docs/contracts.md)
+FILES=<files>           a platform's own beside the others, signed with them: psboot-install puts them in /var too
 SIGNER=<workflow>       the GitHub workflow that signs it there, which an update from this bundle on asks for
 A set's programs (each given, or the set makes no plugin):",
     );

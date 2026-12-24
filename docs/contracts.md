@@ -140,7 +140,8 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   `bundle.img`, `cmdline`, `release` and `native` must be there, and no file may be over 256 MiB: psboot-install
   takes none, and `psboot-build bundle` fails. psboot-install puts every other file it has beside them too, also one it
   does not know, but names with a `/` or a dot in front and those it writes itself. The updater of the bundle that runs
-  fetches the next one: a reader treats a new file as one that may be missing. psboot-ps5 pushes `ghcr.io/<owner>/psboot-ps5-platform:latest`,
+  fetches the next one: a reader treats a new file as one that may be missing. `FILES=` of `psboot-build
+  bundle` adds a platform's own. psboot-ps5 pushes `ghcr.io/<owner>/psboot-ps5-platform:latest`,
   psboot-asahi `ghcr.io/<owner>/psboot-asahi-platform:latest`.
 - Signed, it has two more files: `SHA256SUMS` (`psboot-build bundle` with `IMAGE=`), `# psboot kernel bundle <reference>`
   and then sha256sum's line for each file, and `SHA256SUMS.sigstore.json`, a Sigstore bundle of it by a GitHub
