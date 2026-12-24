@@ -7,12 +7,18 @@ setenv args 'setexpr.q cl *@CMDLINE@
         setexpr basz ${cln} + 9
         env import -t ${ba} ${basz} bootargs
     fi'
+setenv oneshot 'setexpr.q os *@ONESHOT@
+    setexpr.q osn *@ONESHOT+8@
+    if test ${osn} != 0; then
+        setenv -e -bs -rt -guid 4a67b082-0a4c-41cf-b6c7-440b29bb8c4f -i ${os}:${osn} LoaderEntryOneShot
+    fi'
 setexpr.q xa *@MORE@
 setexpr.q xn *@MORE+8@
 setexpr.q ea *@EFI@
 setexpr.q en *@EFI+8@
 if test ${en} != 0; then
     run args
+    run oneshot
     if test ${hook} != 0; then go ${hook} 7; fi
     if test ${xn} != 0; then bootefi ${ea}:${en} ${xa}:${xn}; fi
     bootefi ${ea}:${en}
@@ -30,9 +36,7 @@ if test ${rdsz} != 0; then
     run args
     if test ${hook} != 0; then go ${hook} 6; fi
     if load blkmap 0 ${kernel_addr_r} EFI/BOOT/BOOTX64.EFI; then
-        setexpr.q os *@ONESHOT@
-        setexpr.q osn *@ONESHOT+8@
-        if test ${osn} != 0; then setenv -e -bs -rt -guid 4a67b082-0a4c-41cf-b6c7-440b29bb8c4f -i ${os}:${osn} LoaderEntryOneShot; fi
+        run oneshot
         if test ${hook} != 0; then go ${hook} 7; fi
         bootefi ${kernel_addr_r}
     fi
@@ -58,4 +62,5 @@ if test ${rdsz} != 0; then
 fi
 if test ${hook} != 0; then go ${hook} 0; fi
 run args
+run oneshot
 bootflow scan -lb
