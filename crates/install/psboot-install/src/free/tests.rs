@@ -680,6 +680,16 @@ fn the_kernel_keeps_the_table_on_a_loop_device() {
         l.kernel_has_the_table(4096);
         l.umount();
     }
+    // In use as swap: what `remove` asks before it cleans an ESP.
+    let table = gpt::both(&File::open(&l.dev).unwrap(), 4096).unwrap().1;
+    tool("mkswap", &["-q"], Path::new(&l.part(7)), "");
+    tool("swapon", &[], Path::new(&l.part(7)), "");
+    let e = not_in_use(&l.dev, 4096, &table[4..]).unwrap_err();
+    tool("swapoff", &[], Path::new(&l.part(7)), "");
+    assert!(e.contains(&format!("{} is in use", l.part(7))), "{e}");
+    l.kernel_has_the_table(4096);
+    not_in_use(&l.dev, 4096, &table[4..]).unwrap();
+    l.kernel_has_the_table(4096);
     remove(&l.dev, 5, Some("psboot:fedora"), None, true).unwrap();
     l.kernel_has_the_table(4096);
     l.verified();
@@ -923,6 +933,7 @@ fn composefs_beside_psboot_on_a_loop_device() {
         ],
         &[],
     );
+    tool("mkswap", &["-q"], Path::new(&l.part(5)), "");
     let before = l.bytes();
     let name = loop_name(&l);
     let find = |r: &Root| {
@@ -971,7 +982,14 @@ fn composefs_beside_psboot_on_a_loop_device() {
 
     // Installed, then removed with its entries.
     t.prepare("img", &r).unwrap();
-    method(&mut l);
+    let installed = method(&mut l);
+    // The recovery, which would move, is in use as swap: refused before anything on the ESP goes.
+    tool("swapon", &[], Path::new(&l.part(6)), "");
+    let e = remove(&l.dev, 5, Some("psboot:fedora"), Some(&esp), true).unwrap_err();
+    tool("swapoff", &[], Path::new(&l.part(6)), "");
+    assert!(e.contains(&format!("{} is in use", l.part(6))), "{e}");
+    assert_eq!(on_esp(&mut l, &[], &[]), installed);
+    l.kernel_has_the_table(4096);
     remove(&l.dev, 5, Some("psboot:fedora"), Some(&esp), true).unwrap();
     l.kernel_has_the_table(4096);
     l.verified();

@@ -281,11 +281,24 @@ pub fn remove(drive: &str, n: u32, name: Option<&str>, esp: Option<&str>, yes: b
     let what = format!("This deletes {part} and all on it{on_esp}.{then} Nothing else on {disk} changes.");
     ask(yes, &what, "DELETE")?;
     if let Some((esp, (uuid, _))) = &owned {
+        let out: Vec<Entry> = was.iter().filter(|x| x.n == n || moved.contains(x)).cloned().collect();
+        not_in_use(&disk, sector, &out)?;
         esp::clean_on(esp, uuid)?;
     }
     take_out(&disk, sector, &was, n)?;
     log(&format!("{part} ({}) deleted{}", e.name, then.trim_end_matches('.').replace(" Then", ";")));
     Ok(())
+}
+
+/// Refused while one of `parts` of `disk` is in use, by swap or device-mapper too: the kernel lets go of them and is
+/// given them again. The ESP may be one, so this ends before anything is mounted.
+fn not_in_use(disk: &str, sector: u64, parts: &[Entry]) -> Res {
+    if !is_block(disk) {
+        return Ok(());
+    }
+    let _lock = blkpg::lock(disk)?;
+    blkpg::kernel_take(disk, sector, &lbas(parts))?;
+    blkpg::kernel_parts(disk, sector, &lbas(parts)).map_err(|e| format!("{disk}: {e}; a restart reads its table"))
 }
 
 /// `e` added to `disk` of `bytes`, whose GPT still has `was` (as [`plan`] found them), the kernel's partitions kept
