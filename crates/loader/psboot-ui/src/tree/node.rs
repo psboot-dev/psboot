@@ -2,8 +2,7 @@
 //! files confined below the themes root.
 use super::layout::Laid;
 use super::state::Run;
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 /// The largest theme text file read.
@@ -374,19 +373,7 @@ impl Loader {
             Err(_) if fs::symlink_metadata(self.root.join(rel)).is_err() => return Err(None),
             Err(e) => return Err(Some(e)),
         };
-        let mut f = File::open(&path).map_err(|e| Some(format!("{}: {e}", rel.display())))?;
-        let m = f.metadata().map_err(|e| Some(format!("{}: {e}", rel.display())))?;
-        if !m.is_file() {
-            return Err(Some(format!("{}: not a file", rel.display())));
-        }
-        if m.len() > FILE_MAX {
-            return Err(Some(format!("{}: larger than 1 MB", rel.display())));
-        }
-        let mut b = vec![];
-        (&mut f).take(FILE_MAX + 1).read_to_end(&mut b).map_err(|e| Some(format!("{}: {e}", rel.display())))?;
-        if b.len() as u64 > FILE_MAX {
-            return Err(Some(format!("{}: larger than 1 MB", rel.display())));
-        }
+        let b = psboot_rt::read_file(&path, FILE_MAX).map_err(|e| Some(format!("{}: {e}", rel.display())))?;
         self.files += 1;
         self.bytes += b.len() as u64;
         Ok(String::from_utf8_lossy(&b).into_owned())
@@ -788,6 +775,17 @@ pub(crate) mod tests {
         assert_eq!(t.children.len(), 1);
         let (t, _) = load(&r, &["d/part".into()]);
         assert!(t.children.is_empty());
+    }
+
+    #[test]
+    fn a_fifo_is_refused_and_not_waited_for() {
+        let r = scratch("fifo");
+        put(&r, "t/theme", "include \"pipe\"\nok { }");
+        let pipe = std::ffi::CString::new(r.join("t/pipe").into_os_string().into_encoded_bytes()).unwrap();
+        // SAFETY: a path that ends in a NUL.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        let (t, w) = load(&r, &["t/theme".into()]);
+        assert_eq!((t.children.len(), w.len()), (1, 1), "{w:?}");
     }
 
     #[test]

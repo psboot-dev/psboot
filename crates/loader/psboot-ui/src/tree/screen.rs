@@ -782,9 +782,7 @@ pub(crate) fn frame(
     let (mut menu, base) = match popup {
         Some(p) => (p, Some(bare_screen(f, cache, b, c)?)),
         None => (
-            places::build(&b.root, list.unwrap_or(&b.root), &entries, tools)
-                .map_err(|e| places::tell(&cut(&b.name), e))
-                .ok()?,
+            places::build(&b.root, list.unwrap_or(&b.root), &entries, tools).map_err(|e| said(&b.name, &e)).ok()?,
             None,
         ),
     };
