@@ -71,7 +71,7 @@ impl Root {
 impl Found {
     /// The platform's kernel bundle ([`Found::look_up_bundle`]) in its registry: (what, the lookup's error).
     pub fn look_up_the_bundle(&self) -> Option<(String, String)> {
-        let find = |b: &str| find_layer(b).map(drop);
+        let find = |b: &str| crate::kernel::look_up(b, None);
         self.look_up_bundle(platform().kernel_bundle(), find, crate::kernel::registry_native, names().words.command)
     }
 

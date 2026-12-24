@@ -123,12 +123,14 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 | `esp` | `psboot-build bundle` (`ESP=`), optional | psboot | Files of the ESP psboot was started from to unpack after the archive, one path a line. |
 | `units` | `psboot-build bundle` | psboot-bootc-layout | The systemd units the archive brings the OS, one a line; a bundle without the file brings none that are counted on. |
 | `psboot.efi`, `uboot-shim` | `psboot-build bundle` (`EFI=`), optional | psboot-install, `psboot-update.service` | psboot for the ESP: an install takes it before the image's own, the unit puts it there when newer. |
+| `format` | `psboot-build bundle`, optional | psboot, psboot-install | The number of this contract; none is 1. |
 | `digests` | psboot-install | psboot, psboot-install | The digests of the artifact's layers the files came from. |
 | `image` | psboot-install | psboot-install | The artifact's reference. |
 | `signed` | psboot-install | psboot-install | When the bundle was signed, in unix seconds, if its signature was checked. |
 | `tries` | psboot, the OS | psboot, psboot-install | How often psboot may still try the bundle, or `good` once a system came up on it. None: a new one. |
 
-- psboot boots a bundle only where `vmlinuz` and `bundle.img` are files.
+- psboot boots a bundle only where `vmlinuz` and `bundle.img` are files. One whose `format` is higher than it knows it
+  leaves alone: `kernel.previous` boots, else the entry's own kernel. psboot-install does not take such a one.
 - psboot-install writes a new bundle in `kernel.new` beside it, then swaps the two directories in one step: psboot
   finds the old bundle or the new one, whole.
 - `/var/lib/psboot/kernel.previous/`: the bundle before it that a system came up on, whole, with the same files.
@@ -142,7 +144,9 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   `default.target`; a bundle needs nothing for it. A root psboot cannot write to (hibernated, say) is not counted.
 - The artifact: an OCI artifact, a layer a file, named by its `org.opencontainers.image.title`. `vmlinuz`,
   `bundle.img`, `cmdline`, `release` and `native` must be there, and no file may be over 256 MiB: psboot-install
-  takes none, and `psboot-build bundle` fails. psboot-ps5 pushes `ghcr.io/<owner>/psboot-ps5-platform:latest`,
+  takes none, and `psboot-build bundle` fails. psboot-install puts every other file it has beside them too, also one it
+  does not know, but names with a `/` or a dot in front and those it writes itself. The updater of the bundle that runs
+  fetches the next one: a reader treats a new file as one that may be missing. psboot-ps5 pushes `ghcr.io/<owner>/psboot-ps5-platform:latest`,
   psboot-asahi `ghcr.io/<owner>/psboot-asahi-platform:latest`.
 - Signed, it has two more files: `SHA256SUMS` (`psboot-build bundle` with `IMAGE=`), `# psboot kernel bundle <reference>`
   and then sha256sum's line for each file, and `SHA256SUMS.sigstore.json`, a Sigstore bundle of it by a GitHub
@@ -151,7 +155,8 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   installer; in the OS, `/run/psboot-kernel/signer` from the running bundle (`SIGNER=`: the reference, a space, the
   workflow). The workflow is as its certificate names it:
   `https://github.com/<owner>/<repo>/.github/workflows/<file>@refs/heads/main`. psboot-install refuses a bundle of
-  exactly that reference that the workflow did not sign, or signed before the one there. It reads another reference
+  exactly that reference that the workflow did not sign, or signed before the one there, or that has a file the list does
+  not have or lacks one it has. An install checks this before it writes the disk. It reads another reference
   (`PSBOOT_KERNEL_BUNDLE=`, `:pr-N`), and any without a signer, unchecked.
 - Sigstore's roots are the ones built into psboot-install, so a check needs no network; an installer older than a
   change of those roots refuses what is signed after it.

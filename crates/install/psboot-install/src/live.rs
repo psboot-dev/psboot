@@ -91,7 +91,8 @@ impl layer::Keep for Kept {
 /// The most of an image's kernel configurations read: each is a few hundred KiB.
 const CONFIGS_MAX: u64 = 16 << 20;
 
-/// The kernel configurations (`usr/lib/modules/<release>/config`) of an image, read from its layers.
+/// The kernel configurations (`usr/lib/modules/<release>/config`, `boot/config-<release>`) of an image, read from its
+/// layers.
 #[derive(Default)]
 struct Configs {
     files: BTreeMap<String, Vec<u8>>,
@@ -100,7 +101,8 @@ struct Configs {
 
 impl layer::Keep for Configs {
     fn wants(&mut self, p: &str) -> bool {
-        let release = p.strip_prefix("usr/lib/modules/").and_then(|r| r.strip_suffix("/config"));
+        let modules = || p.strip_prefix("usr/lib/modules/").and_then(|r| r.strip_suffix("/config"));
+        let release = p.strip_prefix("boot/config-").or_else(modules);
         // An upper layer's copy is the image's.
         release.is_some_and(|r| !r.is_empty() && !r.contains('/')) && !self.files.contains_key(p)
     }

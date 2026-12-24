@@ -103,16 +103,29 @@ impl Bundle {
             .then(|| tries.trim().parse().map_or(TRIES, |t: u32| t.min(TRIES)))
     }
 
-    /// The one kept in `var`, when it is another than the latest.
+    /// The one kept in `var`, when it is another than the latest, or that is of a format this psboot does not know.
     fn kept(var: &Path) -> Option<Bundle> {
-        let latest = Bundle::at(var, bundle::DIR)?;
-        Bundle::at(var, bundle::PREVIOUS).filter(|b| b.digests.is_empty() || b.digests != latest.digests)
+        let kept = Bundle::at(var, bundle::PREVIOUS)?;
+        match Bundle::at(var, bundle::DIR) {
+            Some(latest) => (kept.digests.is_empty() || kept.digests != latest.digests).then_some(kept),
+            None => (!Bundle::known(&var.join(bundle::DIR))).then_some(kept),
+        }
+    }
+
+    /// Whether the bundle in `dir` is of a format this psboot reads.
+    fn known(dir: &Path) -> bool {
+        let format = fs::read_to_string(dir.join(bundle::FORMAT));
+        bundle::readable(format.ok().as_deref())
     }
 
     fn at(var: &Path, name: &'static str) -> Option<Bundle> {
         let dir = var.join(name);
-        let (kernel, archive) = (dir.join("vmlinuz"), dir.join("bundle.img"));
+        let (kernel, archive) = (dir.join(bundle::KERNEL), dir.join(bundle::ARCHIVE));
         if !kernel.is_file() || !archive.is_file() {
+            return None;
+        }
+        if !Bundle::known(&dir) {
+            log!("{}: a kernel bundle for a newer psboot, not booted", dir.display());
             return None;
         }
         let text = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
@@ -122,10 +135,10 @@ impl Bundle {
             at: dir.clone(),
             kernel,
             archive,
-            args: read("cmdline"),
-            native: read("native"),
+            args: read(bundle::CMDLINE),
+            native: read(bundle::NATIVE),
             esp: read(bundle::ESP),
-            release: text("release").trim().into(),
+            release: text(bundle::RELEASE).trim().into(),
             digests: text(bundle::DIGESTS).trim().into(),
             tries: None,
         })
@@ -414,8 +427,8 @@ fn run_files(digests: &str) -> std::io::Result<Vec<u8>> {
     let units = format!("{}/systemd/system", bundle::TO_RUN);
     let wants = format!("{units}/multi-user.target.wants");
     let files = [
-        (format!("{}/psboot-kernel/{}", bundle::TO_RUN, bundle::DIGESTS), cpio::FILE | 0o644, digests),
-        (format!("{}/psboot-kernel/good.sh", bundle::TO_RUN), cpio::FILE | 0o755, include_str!("kernel/good.sh")),
+        (format!("{}/{}", bundle::TO_RUN_OWN, bundle::DIGESTS), cpio::FILE | 0o644, digests),
+        (format!("{}/good.sh", bundle::TO_RUN_OWN), cpio::FILE | 0o755, include_str!("kernel/good.sh")),
         (format!("{units}/{unit}"), cpio::FILE | 0o644, include_str!("kernel/psboot-kernel-good.service")),
         (wants.clone(), cpio::DIR | 0o755, ""),
         (format!("{wants}/{unit}"), cpio::LINK | 0o777, "../psboot-kernel-good.service"),
@@ -587,6 +600,11 @@ mod tests {
         assert_eq!(of(Which::Previous), is("7.3", None));
         bundle(bundle::PREVIOUS, "7.4\n", "sha256:b\n");
         assert_eq!((of(Which::Auto), of(Which::Other)), (is("7.4", None), None), "the latest itself");
+        bundle(bundle::PREVIOUS, "7.3\n", "sha256:a\n");
+        fs::write(var.join(bundle::DIR).join(bundle::FORMAT), "2\n").unwrap();
+        assert_eq!((of(Which::Auto), of(Which::Other)), (is("7.3", None), None), "for a newer psboot");
+        fs::remove_dir_all(var.join(bundle::PREVIOUS)).unwrap();
+        assert_eq!(of(Which::Auto), None);
         fs::remove_dir_all(&var).unwrap();
     }
 

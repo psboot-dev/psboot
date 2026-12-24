@@ -69,7 +69,7 @@ fn bundle_blesses(root: &Path, var: &Path) -> bool {
     let brings = |dir: &str| read(dir, bundle::UNITS).is_ok_and(|u| u.iter().any(|u| u == BLESS_UNIT));
     brings(bundle::DIR)
         && (!var.join(bundle::PREVIOUS).is_dir() || brings(bundle::PREVIOUS))
-        && read(bundle::DIR, "native").is_ok_and(|n| native(&configs(root, None), &n) == Some(false))
+        && read(bundle::DIR, bundle::NATIVE).is_ok_and(|n| native(&configs(root, None), &n) == Some(false))
 }
 
 impl Counter {

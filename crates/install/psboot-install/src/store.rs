@@ -266,7 +266,9 @@ pub fn find(image: &str, runtime: Option<&str>, skip: &[String]) -> Res<Found> {
         let has = |(i, (_, s)): (usize, &(Arc<Mount>, Store))| s.bundle(b).map(|(dir, digest)| (i, dir, digest));
         stores.iter().enumerate().filter_map(has)
     });
-    let (kernel, bad_kernel) = first_good(copies.map(checked))?;
+    let signed = |b: &str, l: Layout| crate::kernel::look_up(b, Some(&l)).map_err(|e| format!("{l}: {e}")).map(|()| l);
+    let good = copies.map(checked).map(|l| l.and_then(|l| signed(bundle.as_deref().unwrap_or_default(), l)));
+    let (kernel, bad_kernel) = first_good(good)?;
     let found = Found {
         image: p.image.map(checked).transpose()?,
         runtime: p.runtime,

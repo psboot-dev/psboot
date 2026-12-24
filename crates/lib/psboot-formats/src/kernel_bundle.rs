@@ -8,10 +8,22 @@ use alloc::vec::Vec;
 pub const DIR: &str = "lib/psboot/kernel";
 /// The bundle before it that a system came up on, kept by an update for when the new one does not start.
 pub const PREVIOUS: &str = "lib/psboot/kernel.previous";
-/// Its files: the kernel, the archive the kernel unpacks after the entry's initramfs (the kernel's modules and
-/// firmware, the units that put them in place), the kernel arguments it adds, the kernel's release, and the
-/// kernel configuration symbols of a kernel the machine runs, by which an image's own counts as one.
-pub const FILES: [&str; 5] = ["vmlinuz", "bundle.img", "cmdline", "release", "native"];
+/// Either while it is written.
+pub const NEW: &str = "lib/psboot/kernel.new";
+pub const KERNEL: &str = "vmlinuz";
+/// What the kernel unpacks after the entry's initramfs: its modules and firmware, the units that put them in place.
+pub const ARCHIVE: &str = "bundle.img";
+/// The kernel arguments it adds.
+pub const CMDLINE: &str = "cmdline";
+/// The kernel's release.
+pub const RELEASE: &str = "release";
+/// The kernel configuration symbols of a kernel the machine runs, by which an image's own counts as one.
+pub const NATIVE: &str = "native";
+/// The files every bundle has.
+pub const FILES: [&str; 5] = [KERNEL, ARCHIVE, CMDLINE, RELEASE, NATIVE];
+/// The number of the bundle's format, which a reader that knows only lower ones leaves alone; none is 1.
+pub const FORMAT: &str = "format";
+pub const VERSION: u32 = 1;
 /// Beside them, when the machine has any: files on the ESP psboot was started from to unpack after the archive,
 /// one path a line (firmware the machine's vendor put there).
 pub const ESP: &str = "esp";
@@ -20,9 +32,11 @@ pub const EFI: [&str; 2] = ["psboot.efi", "uboot-shim"];
 /// And the names of the systemd units the archive brings the OS, one a line.
 pub const UNITS: &str = "units";
 /// The files a bundle need not have.
-pub const OPTIONAL: [&str; 4] = [ESP, EFI[0], EFI[1], UNITS];
+pub const OPTIONAL: [&str; 5] = [ESP, EFI[0], EFI[1], UNITS, FORMAT];
 /// Written beside them by psboot-install: the digests of the layers they came from, which tell one bundle from another.
 pub const DIGESTS: &str = "digests";
+/// And the artifact they came from.
+pub const IMAGE: &str = "image";
 /// Beside them once psboot counted a boot on the bundle: the tries left, or [`GOOD`] once a system came up on it.
 pub const TRIES: &str = "tries";
 pub const GOOD: &str = "good";
@@ -36,10 +50,23 @@ pub const SIGNED: &str = "signed";
 pub const SIGNER: &str = "signer";
 /// Where the running system has the bundle's files, among them the [`DIGESTS`] of the one psboot booted.
 pub const RUN: &str = "/run/psboot-kernel";
-/// What the bundle's archive has that is copied to /run.
+/// What the bundle's archive has that is copied to /run, and in it, [`RUN`].
 pub const TO_RUN: &str = "usr/lib/psboot-kernel/run";
+pub const TO_RUN_OWN: &str = "usr/lib/psboot-kernel/run/psboot-kernel";
 /// The most a file of a bundle may have: psboot-registry reads none that is larger.
 pub const FILE_MAX: u64 = 256 << 20;
+
+/// Whether an artifact's file `name` goes beside the bundle's others in /var: any, known here or not, but what is
+/// written there itself and the signature.
+pub fn kept(name: &str) -> bool {
+    let own = [DIGESTS, IMAGE, SIGNED, TRIES, SUMS, SIGNATURE];
+    !name.is_empty() && !name.starts_with('.') && !name.contains('/') && !own.contains(&name)
+}
+
+/// Whether a bundle whose [`FORMAT`] file, if it has one, says `text` is one this reads.
+pub fn readable(text: Option<&str>) -> bool {
+    text.is_none_or(|t| t.trim().parse().is_ok_and(|n: u32| n <= VERSION))
+}
 
 /// The words of a file of kernel arguments or symbols, without its comments.
 pub fn words(text: &str) -> Vec<String> {
@@ -58,6 +85,20 @@ pub fn native_in(configs: &[String], symbols: &[String]) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_to_keep() {
+        assert!(FILES.iter().chain(&OPTIONAL).all(|f| kept(f)) && kept("a file of tomorrow"));
+        assert!(
+            ["", ".", "..", ".hidden", "../x", "/etc/x", "a/b", DIGESTS, TRIES, SIGNATURE].iter().all(|f| !kept(f))
+        );
+    }
+
+    #[test]
+    fn formats() {
+        assert!(readable(None) && readable(Some("1\n")));
+        assert!(!readable(Some("2\n")) && !readable(Some("")));
+    }
 
     #[test]
     fn words_without_comments() {

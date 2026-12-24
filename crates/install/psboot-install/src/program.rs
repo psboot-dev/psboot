@@ -1,7 +1,7 @@
 //! A platform's installer program ([`main_with`]): its command line, the commands every installer has, the words the
 //! installer runs its own program with, and the copy in the runtime that does the platform's steps for the method.
 use crate::config::{self, Config};
-use crate::platform::{Platform, set};
+use crate::platform::{Platform, platform, set};
 use crate::runtime::PLATFORM;
 use crate::{Res, auto, kernel, log, me, method, store};
 use std::path::Path;
@@ -33,11 +33,15 @@ pub trait Program: Sync {
         eprintln!("{}: {e}", self.command());
     }
     /// The kernel bundle `kernel` fetches when the environment names none ([`crate::kernel`]).
-    fn kernel_bundle(&self, a: &Args) -> Option<String>;
-    /// Who signs it, as [`Platform::kernel_signer`]. None by default: whoever the running bundle names, if any.
+    /// The platform's by default.
+    fn kernel_bundle(&self, a: &Args) -> Option<String> {
+        let _ = a;
+        platform().kernel_bundle().map(|b| b.image)
+    }
+    /// Who signs it. The platform's by default; None: whoever the running bundle names, if any.
     fn kernel_signer(&self, a: &Args) -> Option<String> {
         let _ = a;
-        None
+        platform().kernel_signer()
     }
     /// Before every command but `kernel`: the platform's own config read. A failure ends the program.
     fn setup(&self, a: &Args) -> Res {
