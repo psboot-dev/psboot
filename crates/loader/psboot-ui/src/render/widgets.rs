@@ -8,8 +8,8 @@ use crate::menu::BarAt;
 use crate::osk::{self, Osk};
 use crate::render::common::CAPS;
 use crate::theme::Theme;
-use crate::tree::metrics::{FOOT, PILL_FONT, PILL_PAD, TEXT, shape};
-use crate::tree::value::{NativeFont, Rgba};
+use crate::tree::metrics::{FOOT, PILL_FACE, PILL_FONT, PILL_PAD, TEXT, shape};
+use crate::tree::value::{NativeFont, Rgba, native_font};
 
 /// The letter of an entry without an icon, and the colour it is on: its OS's.
 pub(crate) fn letter_of(it: &Item) -> (char, u32) {
@@ -43,11 +43,11 @@ pub(crate) fn button_glyph(
         return size;
     }
     // Any other name, on a pill.
-    let fs = size * PILL_FONT;
-    let w = f.width(true, fs, name) + size * PILL_PAD;
+    let (bold, fs) = (native_font(PILL_FACE).bold, size * PILL_FONT);
+    let w = f.width(bold, fs, name) + size * PILL_PAD;
     if let Some(c) = c {
         c.outline(x, y - size * 0.4, w, size * 0.8, size * 0.4, (size * 0.06).max(1.5), color, 0.9);
-        f.text(c, true, fs, x + size * 0.3, y + fs * MIDDLE, color, name);
+        f.text(c, bold, fs, x + size * 0.3, y + fs * MIDDLE, color, name);
     }
     w
 }

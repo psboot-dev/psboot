@@ -36,7 +36,8 @@ pub struct Node {
     pub selected: bool,
     /// BURG's HIDDEN flag: the node and its subtree are not drawn.
     pub hidden: bool,
-    /// How far the flowing children are shifted along the main axis, in theme pixels (`grub_widget_scroll`).
+    /// How far the flowing children are shifted along the main axis, in theme pixels (`grub_widget_scroll`); in a
+    /// native `grid`, the first row shown.
     pub scroll: i32,
     pub laid: Laid,
     /// psboot's states, `when` and bound part on a native tree's node.
