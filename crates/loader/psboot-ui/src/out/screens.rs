@@ -46,7 +46,8 @@ pub(crate) fn page(
     first: usize,
     keys: &[Shown],
 ) -> (usize, usize) {
-    styled::page(c, f, cache, t, &Style::own(t), title, head, text, first, keys)
+    let st = Style::own(cache, t);
+    styled::page(c, f, cache, t, &st, title, head, text, first, keys)
 }
 
 /// [`styled::console`] in the theme's style.
@@ -62,7 +63,8 @@ pub(crate) fn console(
     osk: Option<&Osk>,
     keys: &[Shown],
 ) -> (usize, Vec<Rect>) {
-    styled::console(c, f, cache, t, &Style::own(t), title, rows, back, typed, osk, keys)
+    let st = Style::own(cache, t);
+    styled::console(c, f, cache, t, &st, title, rows, back, typed, osk, keys)
 }
 
 /// [`styled::entry`] in the theme's style.
@@ -79,7 +81,8 @@ pub(crate) fn entry(
     osk: Option<&Osk>,
     keys: &[Shown],
 ) -> Vec<Rect> {
-    styled::entry(c, f, cache, t, &Style::own(t), title, head, lines, at, note, osk, keys)
+    let st = Style::own(cache, t);
+    styled::entry(c, f, cache, t, &st, title, head, lines, at, note, osk, keys)
 }
 
 /// [`styled::prompt`] in psboot's own look, in every theme: a message, a question, a typed line where the theme draws
@@ -100,8 +103,8 @@ pub(crate) fn prompt(
 }
 
 /// `text` in rows as wide as the console's, in the theme's text.
-pub(crate) fn rows(c: &Canvas, f: &mut Fonts, t: &Theme, text: &str) -> Vec<String> {
-    styled::rows(c, f, &Style::own(t), text)
+pub(crate) fn rows(c: &Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, text: &str) -> Vec<String> {
+    styled::rows(c, f, &Style::own(cache, t), text)
 }
 
 #[cfg(test)]
@@ -132,10 +135,17 @@ mod tests {
         let mut said = screens::rows(
             &c,
             &mut f,
+            &mut cache,
             &t,
             "psboot> ls\n/dev/vda1: ext4 LABEL=kroot UUID=11111111-2222-3333-4444-555555555555\n",
         );
-        said.extend(screens::rows(&c, &mut f, &t, &"a long line of what a command wrote, to wrap; ".repeat(8)));
+        said.extend(screens::rows(
+            &c,
+            &mut f,
+            &mut cache,
+            &t,
+            &"a long line of what a command wrote, to wrap; ".repeat(8),
+        ));
         let width = (crate::tree::metrics::READING_WIDTH * c.scale()).min(c.w as f32 * 0.9);
         assert!(said.len() > 3 && said.iter().all(|r| f.width(false, 24.0, r) <= width));
         said.extend((0..40).map(|i| format!("row {i}")));

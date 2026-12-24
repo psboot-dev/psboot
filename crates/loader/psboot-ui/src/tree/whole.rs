@@ -1083,7 +1083,7 @@ fn no_native_input_panics_or_breaks_a_cap() {
         }
         let (a, b, c, d) = (word(&mut g), word(&mut g), word(&mut g), word(&mut g));
         text += &format!(
-            "}} template_hint {{ panel {{ space = {a} image {{ id = b height = {b} tint = {c} }} text {{ id = k font = {d} \
+            "}} template_hint {{ panel {{ parameters = \"button=b.image:key=k.text:what=w.text\" space = {a} image {{ id = b height = {b} tint = {c} }} text {{ id = k font = {d} \
                  color = {a} }} text {{ id = w font = {b} color = {c} }} }} }} screen {{ panel {{ id = __hints__ space = {d} \
                  attach_bottom = {a} }} }}"
         );
