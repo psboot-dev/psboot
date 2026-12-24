@@ -7,7 +7,7 @@ use super::value::{Dialect, Sheet};
 pub const SOURCE_NAME_MAX: usize = 64;
 
 /// What an `@` picture source names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source<'a> {
     /// The entry's icon as psboot's menu finds it, else its letter tile.
     Entry,
