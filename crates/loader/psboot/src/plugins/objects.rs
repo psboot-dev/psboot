@@ -79,7 +79,7 @@ fn stack_guard() -> &'static usize {
     })
 }
 
-/// What psboot exports to plugins, besides [`Host`]: what core and alloc call for.
+/// What psboot exports to plugins, besides [`Host`]: [`abi::IMPORTS`], what core and alloc call for.
 fn export(name: &str) -> Option<usize> {
     unsafe extern "C" fn never() -> ! {
         std::process::abort()
@@ -226,6 +226,13 @@ mod tests {
         fs::write(&file, built(&[("f", at(0))], &[], &[0])).unwrap();
         assert_eq!(super::add(&file, "none"), Err("not a psboot plugin".into()));
         fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn what_a_plugin_may_need_is_exported() {
+        assert!(abi::IMPORTS.iter().all(|n| export(n).is_some()) && export("malloc").is_none());
+        let page = include_str!("../../../../../docs/plugin-abi.md");
+        assert!(abi::IMPORTS.iter().all(|n| page.contains(&format!("`{n}`"))));
     }
 
     #[test]

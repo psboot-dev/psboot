@@ -207,10 +207,10 @@ picked, and every key, node and binding: [docs/themes.md](docs/themes.md).
 
 ## Plugins
 
-`*.psb` files in its directory or one below it (`psboot/plugins/`) bring drivers, firmware, themes, programs or
-code (`crates/loader/psboot-plugin`); under Secure Boot an unsigned one brings only modules, features, themes, icons,
-fonts and pads, the rest only when signed (`psboot-build sign`, RSA with SHA-256). With a TPM each one is measured
-into PCR 12, also one that is then refused.
+`*.psb` files in its directory or one below it (`psboot/plugins/`) bring drivers, firmware, themes, programs or code
+([docs/plugin-abi.md](docs/plugin-abi.md)); under Secure Boot an unsigned one brings only modules, features, themes,
+icons, fonts and pads, the rest only when signed (`psboot-build sign`, RSA with SHA-256). With a TPM each one is
+measured into PCR 12, also one that is then refused.
 
 - `bt`: Bluetooth game pads
 - `pad`: game pads' drivers and button profiles (`pads/<name>` in its directory adds one); a pad no profile fits goes

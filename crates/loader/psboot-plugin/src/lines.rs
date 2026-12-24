@@ -550,7 +550,17 @@ mod tests {
             FromPlugin::Open("/run/a/b.wim".into()),
             FromPlugin::MayBoot,
         ];
+        // docs/plugin-abi.md has each line's key.
+        let page = include_str!("../../../../docs/plugin-abi.md");
+        let told = |line: &str| {
+            let (k, _) = message(line).unwrap();
+            assert!(
+                [format!("`{k}`"), format!("`{{\"{k}\":")].iter().any(|k| page.contains(k)),
+                "docs/plugin-abi.md does not say what `{k}` is"
+            );
+        };
         for m in from {
+            told(&m.line());
             assert_eq!(FromPlugin::parse(&m.line()), Some(m));
         }
         let to = [
@@ -610,6 +620,7 @@ mod tests {
             ToPlugin::Unknown,
         ];
         for m in to {
+            told(&m.line());
             assert_eq!(ToPlugin::parse(&m.line()), Some(m));
         }
         assert_eq!(FromPlugin::parse("{\"what\":1}"), None);
@@ -645,6 +656,7 @@ mod tests {
             Hook::Open("/run/a/b.vhdx".into()),
         ];
         for h in hooks {
+            told(&h.line());
             assert_eq!(Hook::parse(&h.line()), Some(h));
         }
         let answers = [
@@ -660,6 +672,7 @@ mod tests {
             Answer::Status(Status { code: 401, authenticate: Some("Bearer realm=\"https://r/t\"".into()) }),
         ];
         for a in answers {
+            told(&a.line());
             assert_eq!(Answer::parse(&a.line()), Some(a));
         }
         for (role, os) in ROLES.map(|r| (r.0, Os::None)).into_iter().chain(SYSTEMS.map(|o| (Role::None, o.0))) {
