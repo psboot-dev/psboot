@@ -986,11 +986,10 @@ fn fill_of(p: &mut Pics, sheet: &Sheet, n: &Node, b: Px, clip: Px, r: f32) -> bo
 
 /// `t` cut with `…` to fit `max`.
 fn fit(t: &str, max: f32, width: &dyn Fn(&str) -> f32) -> String {
-    let mut out = t.to_string();
-    while !out.is_empty() && width(&format!("{}…", out.trim_end())) > max {
-        out.pop();
-    }
-    format!("{}…", out.trim_end())
+    let cut = |at: usize| format!("{}…", t[..at].trim_end());
+    let ends: Vec<usize> = t.char_indices().map(|(i, c)| i + c.len_utf8()).collect();
+    let fits = ends.partition_point(|&e| width(&cut(e)) <= max);
+    cut(if fits == 0 { 0 } else { ends[fits - 1] })
 }
 
 /// A line of native text in a PF2 face or psboot's Inter, its letters `tracking` theme pixels apart, at scale `s`.
@@ -1274,6 +1273,23 @@ mod tests {
                 assert_eq!(h & 0xff, h >> 24);
             }
         }
+    }
+
+    #[test]
+    fn a_text_is_cut_at_the_last_character_that_fits() {
+        let width = |t: &str| t.chars().count() as f32 * 10.0;
+        assert_eq!(fit("one two three", 90.0, &width), "one two…");
+        assert_eq!(fit("one two three", 80.0, &width), "one two…");
+        assert_eq!(fit("one two three", 50.0, &width), "one…");
+        assert_eq!(fit("ééé", 30.0, &width), "éé…");
+        assert_eq!(fit("one", 5.0, &width), "…");
+        // A long text is measured a few times, not once a character.
+        let asked = std::cell::Cell::new(0);
+        fit(&"x".repeat(512), 100.0, &|t| {
+            asked.set(asked.get() + 1);
+            width(t)
+        });
+        assert!(asked.get() <= 10, "{}", asked.get());
     }
 
     #[test]

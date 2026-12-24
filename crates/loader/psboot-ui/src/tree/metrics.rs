@@ -121,7 +121,8 @@ pub(crate) fn shape(name: &str) -> Option<&'static str> {
     })
 }
 
-/// A pill's font size, and how much wider than its name it is, as parts of its height.
+/// A pill's font, its size, and how much wider than its name it is; both as parts of its height.
+pub(crate) const PILL_FACE: &str = "Inter 600";
 pub(crate) const PILL_FONT: f32 = 0.5;
 pub(crate) const PILL_PAD: f32 = 0.6;
 

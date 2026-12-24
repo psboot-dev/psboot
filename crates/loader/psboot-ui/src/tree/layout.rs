@@ -227,7 +227,8 @@ fn source_size(env: &Env, node: &Node, src: Source) -> (i32, i32) {
     let side = side.unwrap_or(SOURCE_SIDE);
     match src {
         Source::Pad(name) if metrics::shape(name).is_none() => {
-            let text = (env.text_size)(name, &format!("Inter 600 {}", side as f32 * metrics::PILL_FONT)).0 as f32;
+            let text =
+                (env.text_size)(name, &format!("{} {}", metrics::PILL_FACE, side as f32 * metrics::PILL_FONT)).0 as f32;
             ((text + side as f32 * metrics::PILL_PAD).ceil() as i32, side)
         }
         _ => (side, side),
