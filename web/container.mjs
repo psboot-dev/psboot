@@ -25,6 +25,24 @@ async function verify(digest, data) {
   if ((await sha256(data)) !== digest) throw new Wrong(`${digest}: the registry sent something else`);
 }
 
+// A 429 or 503 that names a time to wait (the proxy's does) is asked again after it, at most WAITS times.
+const WAITS = 3;
+const MAX_WAIT_S = 90;
+async function patient(url, options, log) {
+  for (let waits = 0; ; waits++) {
+    const res = await fetch(url, options);
+    const asked = Number(res.headers.get("retry-after"));
+    if (![429, 503].includes(res.status) || !(asked > 0) || waits === WAITS) return res;
+    await res.body?.cancel();
+    const s = Math.min(asked, MAX_WAIT_S);
+    log(`the registry proxy asks to wait ${s} s`);
+    await new Promise((ok) => {
+      const t = setTimeout(ok, s * 1000);
+      options.signal?.addEventListener("abort", () => (clearTimeout(t), ok()), { once: true });
+    });
+  }
+}
+
 /** registry/name[:tag][@digest], Docker Hub's way: alpine is docker.io/library/alpine:latest. */
 export function parseRef(ref) {
   const [name, digest] = ref.trim().split("@");
@@ -44,12 +62,12 @@ export function normalRef(ref) {
   return `${r.registry}/${r.repo}${r.ref.includes(":") ? "@" : ":"}${r.ref}`;
 }
 
-/** The linux/arm64 image of `ref`: its digest and layers, and where its blobs are. */
-export async function manifest(proxy, ref) {
+/** The linux/arm64 image of `ref`: its digest and layers, and where its blobs are. `log` hears of a wait. */
+export async function manifest(proxy, ref, log = () => {}) {
   const r = parseRef(ref);
   const base = `${proxy.replace(/\/$/, "")}/${r.registry}/v2/${r.repo}`;
   const get = async (what) => {
-    const res = await fetch(`${base}/manifests/${what}`, { headers: { accept: ACCEPT } });
+    const res = await patient(`${base}/manifests/${what}`, { headers: { accept: ACCEPT } }, log);
     if (!res.ok) {
       const body = (await res.text()).slice(0, 300);
       // The proxy's own answer, for a registry it does not reach.
@@ -69,10 +87,11 @@ export async function manifest(proxy, ref) {
   }
   if (!m.json.layers || !m.json.config?.digest) throw new Error(`${ref}: not an image manifest`);
   // Without an index, only its config says what an image is for.
-  const res = await fetch(`${base}/blobs/${m.json.config.digest}`);
-  const config = res.ok && (await res.arrayBuffer());
-  if (config) await verify(m.json.config.digest, config);
-  const arch = config && (await new Response(config).json().catch(() => null))?.architecture;
+  const res = await patient(`${base}/blobs/${m.json.config.digest}`, {}, log);
+  if (!res.ok) throw new Error(`${ref}: the registry answered ${res.status} for the image's config`);
+  const config = await res.arrayBuffer();
+  await verify(m.json.config.digest, config);
+  const arch = JSON.parse(new TextDecoder().decode(config))?.architecture;
   if (arch && arch !== "arm64") throw new Error(`${ref} is for ${arch} only, not arm64`);
   return { base, digest: m.digest, layers: m.json.layers };
 }
@@ -81,9 +100,10 @@ export async function manifest(proxy, ref) {
  * Downloads `layer` from `url` from now on, whether or not the returned
  * stream is read. The stream has it once it is all here and is what its
  * digest names: nothing else is unpacked. `got(n)` sees each chunk come in,
- * `taken(n)` the stream hand the layer on, and `end()` the download finish.
+ * `taken(n)` the stream hand the layer on, `end()` the download finish, and
+ * `log` hears of a wait.
  */
-function early(url, layer, { signal, got, taken, end }) {
+function early(url, layer, { signal, got, taken, end, log }) {
   const whole = (async () => {
     let data;
     try {
@@ -94,7 +114,7 @@ function early(url, layer, { signal, got, taken, end }) {
     // A connection cut halfway is picked up where it stopped, a few times.
     for (let have = 0, tries = 0; ; tries++) {
       try {
-        const res = await fetch(url, { signal, headers: have ? { range: `bytes=${have}-` } : {} });
+        const res = await patient(url, { signal, headers: have ? { range: `bytes=${have}-` } : {} }, log);
         if (!res.ok) {
           const again = res.status >= 500 || res.status === 408 || res.status === 429;
           throw new (again ? Error : Wrong)(`the registry answered ${res.status}`);
@@ -151,14 +171,25 @@ function unpacked(layer, body) {
 
 const number = (b, at, n) =>
   b[at] & 0x80 ? b.subarray(at + 1, at + n).reduce((v, x) => v * 256 + x, b[at] & 0x7f) : parseInt(cstr(b, at, n).trim() || "0", 8);
+// `h` with its checksum made again.
+const summed = (h) => {
+  h.fill(0x20, 148, 156);
+  h.set(new TextEncoder().encode(`${h.subarray(0, 512).reduce((a, x) => a + x, 0).toString(8).padStart(6, "0")}\0`), 148);
+  return h;
+};
 // busybox tar takes a header with no name (as ostree's pax headers have)
 // for the end of the archive: name it.
 const named = (h) => {
   if (h[0]) return h;
   h.set(new TextEncoder().encode("PaxHeader"));
-  h.fill(0x20, 148, 156);
-  h.set(new TextEncoder().encode(`${h.subarray(0, 512).reduce((a, x) => a + x, 0).toString(8).padStart(6, "0")}\0`), 148);
-  return h;
+  return summed(h);
+};
+// A header whose size field did not fit the size, which busybox tar does not read from the pax header: in base 256.
+const sized = (h, size) => {
+  h.fill(0, 124, 136);
+  h[124] = 0x80;
+  for (let i = 135, n = size; n > 0; i--, n = Math.floor(n / 256)) h[i] = n % 256;
+  return summed(h);
 };
 const norm = (p) => p.replace(/^(\.?\/)+/, "").replace(/\/+$/, "");
 
@@ -166,10 +197,11 @@ const norm = (p) => p.replace(/^(\.?\/)+/, "").replace(/\/+$/, "");
  * Layers are read top first, so an entry is kept only if no upper layer
  * had its path, whited it out (.wh.<name>, or .wh..wh..opq for the rest
  * of a directory) or had a file or symlink where it has a directory.
- * `state` carries that from layer to layer.
+ * `state` carries that from layer to layer. Of two entries with one path in
+ * one layer the first is kept, where tar would keep the last.
  */
 export function newState() {
-  return { seen: new Set(), gone: new Set(), opaque: new Set(), files: new Set() };
+  return { seen: new Set(), gone: new Set(), opaque: new Set(), files: new Set(), dirs: new Set() };
 }
 
 export function filter(state) {
@@ -198,7 +230,10 @@ export function filter(state) {
       return false;
     }
     if (type === "1" && dropped.has(link)) throw new Error(`${p}: a hard link to ${link}, which an upper layer replaces, is not supported`);
+    // The guest has a directory there, made for an upper layer's entry; a runtime would have put that entry through a symlink.
+    if (!dir && state.dirs.has(p)) throw new Error(`${p}: not a directory, and an upper layer has files under it: not supported`);
     state.seen.add(p);
+    for (let at = p.lastIndexOf("/"); at > 0; at = p.lastIndexOf("/", at - 1)) state.dirs.add(p.slice(0, at));
     return true;
   };
   let buf = new Uint8Array(0);
@@ -207,6 +242,7 @@ export function filter(state) {
   let pending = [];
   let name = null;
   let link = null;
+  let paxSize = null;
   return new TransformStream({
     transform(chunk, out) {
       const b = new Uint8Array(buf.length + chunk.length);
@@ -227,10 +263,11 @@ export function filter(state) {
           o += 512;
           continue;
         }
-        const size = number(h, 124, 12);
-        const padded = Math.ceil(size / 512) * 512;
         const type = String.fromCharCode(h[156] || 0x30);
-        if ("xLKg".includes(type)) {
+        const extension = "xLKg".includes(type);
+        const size = (extension ? null : paxSize) ?? number(h, 124, 12);
+        const padded = Math.ceil(size / 512) * 512;
+        if (extension) {
           // A pax or GNU long-name header: kept with the entry it is for.
           if (b.length - o < 512 + padded) break;
           const data = b.subarray(o + 512, o + 512 + size);
@@ -242,6 +279,8 @@ export function filter(state) {
             if (path) name = path[1];
             const target = /(?:^|\n)\d+ linkpath=([^\n]*)\n/.exec(text);
             if (target) link = target[1];
+            const bytes = /(?:^|\n)\d+ size=(\d+)\n/.exec(text);
+            if (bytes) paxSize = Number(bytes[1]);
           }
           if (type !== "g") pending.push(named(b.slice(o, o + 512 + padded)));
           o += 512 + padded;
@@ -250,8 +289,9 @@ export function filter(state) {
         const prefix = cstr(h, 257, 6) === "ustar" ? cstr(h, 345, 155) : "";
         const raw = name ?? (prefix ? `${prefix}/` : "") + cstr(h, 0, 100);
         pass = keep(norm(raw), type, type === "5" || raw.endsWith("/"), norm(link ?? cstr(h, 157, 100)));
-        if (pass) for (const x of [...pending, b.slice(o, o + 512)]) out.enqueue(x);
-        (pending = []), (name = null), (link = null);
+        const header = b.slice(o, o + 512);
+        if (pass) for (const x of [...pending, paxSize === null ? header : sized(header, size)]) out.enqueue(x);
+        (pending = []), (name = null), (link = null), (paxSize = null);
         (o += 512), (left = padded);
       }
       buf = b.slice(o);
@@ -302,7 +342,7 @@ export const DISK_BYTES = 32 * 2 ** 30;
  * is written, or rejects with why not.
  */
 export async function pull({ kernel, stage, disk, ref, proxy, label, title = ref, setup = SETUP, attach = () => {}, log = () => {} }) {
-  const img = await manifest(proxy, ref);
+  const img = await manifest(proxy, ref, log);
   const layers = [...img.layers].reverse();
   const state = newState();
   const total = Math.round(layers.reduce((a, l) => a + l.size, 0) / 2 ** 20);
@@ -322,6 +362,7 @@ export async function pull({ kernel, stage, disk, ref, proxy, label, title = ref
       },
       taken: (n) => ((held -= n), more()),
       end: () => (running--, more()),
+      log,
     });
   };
   const more = () => {
