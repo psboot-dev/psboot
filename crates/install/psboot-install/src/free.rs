@@ -38,7 +38,7 @@ pub fn guid() -> Res<String> {
     Ok(gpt::guid(&g))
 }
 
-/// The GPT name of a root labelled `label` that this installer made.
+/// The GPT name of a root labelled `label` that this installer installs.
 pub fn part_name(label: &str) -> Res<String> {
     let name = format!("{MARK}{label}");
     match name.encode_utf16().count() {
@@ -250,8 +250,8 @@ pub fn repair(drive: &str, yes: bool) -> Res {
 }
 
 /// `remove DRIVE N`: partition N of the whole disk DRIVE taken out of its table once agreed to, when psboot's
-/// installer made it, those after it moved one slot down on an Apple Silicon disk; with `name`, only while it is
-/// named so; with `esp`, the root's entries and kernels on it deleted first ([`esp::clean`]). Refused, nothing
+/// installer installed to it, those after it moved one slot down on an Apple Silicon disk; with `name`, only while it
+/// is named so; with `esp`, the root's entries and kernels on it deleted first ([`esp::clean`]). Refused, nothing
 /// written, while it or one that moves is in use, or `esp` is mounted.
 pub fn remove(drive: &str, n: u32, name: Option<&str>, esp: Option<&str>, yes: bool) -> Res {
     let disk = whole_disk(drive)?;
