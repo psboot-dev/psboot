@@ -57,6 +57,11 @@ fn method() {
     assert!(out.contains("psboot-install: unknown step: frobnicate"));
     assert!(!Path::new("/run/psboot-install-runtime").exists());
 
+    eprintln!("=== any command's --image is looked for in the image stores ===");
+    let (_, out) = run(&["frob", "--image", "ghcr.io/test/x:1", "-y"]);
+    assert!(out.contains("psboot-install: image ghcr.io/test/x:1 from ghcr.io\n"), "{out}");
+    assert!(out.contains("\nargs: frob --image ghcr.io/test/x:1 -y\n"), "{out}");
+
     eprintln!("=== a runtime of 0.1: its method knows contract 3 only ===");
     speaking("rt3", "*) echo 3");
     let (_, out) = run(&["convert", "-y"]);

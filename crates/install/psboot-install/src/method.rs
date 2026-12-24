@@ -8,14 +8,23 @@ use crate::runtime::{METHOD, TREE, bind_source, with_runtime};
 use crate::store::{self, Found};
 use std::fs;
 
-/// The IMAGE `convert` installs: its last word, when that reads as an image reference (not an option or a path, with
-/// a `/`, one that parses) and no word is `--source`.
-fn convert_image(args: &[String]) -> Option<String> {
+/// The image the method's command installs, for the image stores: `--image`'s, when no word is `--source`.
+fn image_of(args: &[String]) -> Option<String> {
+    let args = args.split(|a| a == "--").next()?;
     let source = |a: &String| a == "--source" || a.starts_with("--source=");
-    if args.first().is_none_or(|a| a != "convert") || args.iter().any(source) {
+    if args.iter().any(source) {
         return None;
     }
-    let last = args.last().filter(|l| !l.starts_with(['-', '/']) && l.contains('/'))?;
+    let named = args.iter().enumerate().find_map(|(i, a)| match a.strip_prefix("--image")? {
+        "" => args.get(i + 1).cloned(),
+        v => v.strip_prefix('=').map(String::from),
+    });
+    named.or_else(|| last_word(args))
+}
+
+/// `convert`'s IMAGE as 0.1 took it, its last word, when that reads as an image reference: for this release only.
+fn last_word(args: &[String]) -> Option<String> {
+    let last = args.last().filter(|l| args[0] == "convert" && !l.starts_with(['-', '/']) && l.contains('/'))?;
     psboot_registry::Reference::parse(last).is_ok().then(|| last.clone())
 }
 
@@ -31,7 +40,7 @@ pub fn run(args: &[&str]) -> Res {
         args.splice(1..1, d.args.iter().cloned());
     }
     let (mut found, mut runtime) = (Found::default(), config().runtime.clone());
-    if let Some(image) = convert_image(&args) {
+    if let Some(image) = image_of(&args) {
         found = store::find(&image, runtime.as_deref(), d.as_ref().map_or(&[][..], |d| &d.parts))?;
         runtime = found.runtime.clone();
         // Before the method writes: whether the bundle can still be had.
@@ -99,8 +108,15 @@ mod tests {
         assert_eq!(t(&["convert", "--target=usb", "img"]), Ok((s(&["convert", "img"]), Some("usb".into()))));
         assert_eq!(t(&["x", "--", "--target", "m2"]), Ok((s(&["x", "--", "--target", "m2"]), None)));
         assert_eq!(t(&["convert", "--target"]).err().as_deref(), Some("--target needs a value"));
-        let image = |v: &[&str]| convert_image(&s(v));
+        let image = |v: &[&str]| image_of(&s(v));
         let i = Some("ghcr.io/o/x:1".to_string());
+        assert_eq!(image(&["convert", "--image", "ghcr.io/o/x:1", "--backend", "composefs", "-y"]), i);
+        assert_eq!(image(&["convert", "--image=ghcr.io/o/x:1", "--label", "o/l"]), i);
+        assert_eq!(image(&["install", "--part", "p", "--image", "ghcr.io/o/x:1", "--", "--karg", "a"]), i);
+        assert_eq!(image(&["x", "--", "--image", "ghcr.io/o/x:1"]), None);
+        assert_eq!(image(&["convert", "--image", "ghcr.io/o/x:1", "--source", "oci:/s"]), None);
+        assert_eq!(image(&["convert", "--images=o/x", "-y"]), None);
+        assert_eq!(image(&["convert", "--image"]), None);
         assert_eq!(image(&["convert", "--root", "r", "--backend", "composefs", "-y", "ghcr.io/o/x:1"]), i);
         assert_eq!(image(&["convert", "--backend=composefs", "--label", "l", "ghcr.io/o/x:1"]), i);
         assert_eq!(image(&["convert", "--root", "r", "--filesystem", "btrfs", "ghcr.io/o/x:1"]), i);

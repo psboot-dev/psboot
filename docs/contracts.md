@@ -107,10 +107,16 @@ deleted, so a digest stays good.
 
   A step the installer does not know fails.
 - An installer may run the method with other arguments at a terminal (`ps5-install method ARGS`, `psboot-install
-  method ARGS`), with `METHOD_COMMAND` naming that command for the method's hints. psboot-ps5's README describes
-  `convert` and `--target`.
+  method ARGS`), with `METHOD_COMMAND` naming that command for the method's hints. A command that installs an image
+  takes it as `--image IMAGE`, as `install` does: the installer then looks for IMAGE in the image stores and adds
+  `--source` where it finds it. `--target T` is the installer's: it stands for a drive, which the method gets as
+  `--root DEV --esp DEV --label LABEL`, `--format-esp` when nothing on that ESP is to be kept, and `--shrink-for-esp
+  SECTORS` when there is no ESP yet: the root's size, in 512-byte sectors, once it has made room for one. After a
+  command that wrote `/run/psboot-install/tree` the installer writes the platform's boot files from that tree.
+  psboot-method's `convert` is such a command; a method may have none.
 - Exit status 0 is done, 64 is a usage error, and anything else failed, with the reason in the output.
-- Contract 3, of 0.1's installers and runtimes: no `env` (the method sets what the PS5's drives need by itself).
+- Contract 3, of 0.1's installers and runtimes: no `env` (the method sets what the PS5's drives need by itself), and
+  `convert` takes IMAGE as its last word.
 
 ## Kernel bundle, 1
 
