@@ -185,11 +185,30 @@ for (const { label } of saved().filter((i) => i.pending)) {
     shown();
   });
 }
+// The images this tab pulls or boots are held, shared, until its boot ends: Forget in another tab leaves them.
+const useLock = (label) => `psboot.use ${label}`;
+const inUse = new Map();
+const hold = (label) =>
+  new Promise((ok, no) => {
+    if (!navigator.locks || inUse.has(label)) return ok();
+    navigator.locks.request(useLock(label), { mode: "shared" }, () => new Promise((end) => (inUse.set(label, end), ok()))).catch(no);
+  });
+const release = () => {
+  for (const end of inUse.values()) end();
+  inUse.clear();
+};
 $("forget").addEventListener("click", async () => {
-  for (const i of saved()) await resetDataDisk({ name: i.label }).catch(() => {});
-  save([]);
+  let kept = 0;
+  const forget = async (label) => {
+    await resetDataDisk({ name: label }).catch(() => {});
+    save(without(label));
+  };
+  for (const { label } of saved()) {
+    if (navigator.locks) await navigator.locks.request(useLock(label), { ifAvailable: true }, (held) => (held ? forget(label) : void kept++));
+    else await forget(label);
+  }
   shown();
-  status("Pulled images forgotten.");
+  status(kept ? `Pulled images forgotten, but for ${kept} in use in another tab.` : "Pulled images forgotten.");
 });
 
 // The disks of the pulled images, and the label of the one typed in, which is pulled first if it was not before.
@@ -203,6 +222,7 @@ async function images(kernel) {
   if (ref && !chosen) {
     const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ref)));
     const label = `psb-${hex(sum.slice(0, 6))}`;
+    await hold(label);
     const stage = new Uint8Array(await (await get("pull.cpio")).arrayBuffer());
     const pullNew = async () => {
       await resetDataDisk({ name: label }).catch(() => {});
@@ -238,7 +258,9 @@ async function images(kernel) {
     open.set(label, disk);
     chosen = label;
   }
-  const attached = await Promise.all(finished().map((i) => open.get(i.label) ?? openDataDisk({ name: i.label, template })));
+  for (const i of finished()) await hold(i.label);
+  // Read again: another tab may have forgotten one before it was held.
+  const attached = await Promise.all(finished().filter((i) => !navigator.locks || inUse.has(i.label)).map((i) => open.get(i.label) ?? openDataDisk({ name: i.label, template })));
   return { attached, chosen };
 }
 
@@ -295,6 +317,7 @@ $("form").addEventListener("submit", async (e) => {
     status(String(err.message ?? err));
   } finally {
     vm = null;
+    release();
     $("boot").disabled = $("forget").disabled = false;
   }
 });
