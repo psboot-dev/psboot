@@ -98,6 +98,13 @@ if [ "$ARCH" != aarch64 ] && group uefi && have tpm OVMF STUB; then
     told tpm-counted -F 'counting this boot of counted+3.efi' && grep -aqi "PSBOOT-QEMU-PCR 11=$want" "$OUT/tpm-counted.log" ||
         { echo "tpm-counted: not counted, or PCR 11 is not $want"; grep -a "PSBOOT-QEMU-PCR\|count\|measure" "$OUT/tpm-counted.log"; exit 1; }
     mdel -i "$W/esp.img" "::/EFI/Linux/counted+2-1.efi"
+    # Started by another boot loader, psboot-stub measures and passes on what systemd-stub does; with its .sbat.
+    want=$(stub_pcrs stub-systemd "/usr/lib/systemd/boot/efi/linux$EFI.efi.stub")
+    pcr11 "$W/stub-systemd.efi" > /dev/null
+    got=$(stub_pcrs stub-psboot "$STUB" --sbat "@$W/sections/sbat")
+    [ "$got" = "$want" ] && [ "$(wc -l <<<"$got")" = 3 ] ||
+        { echo "stub-psboot: not as with systemd-stub:"; diff <(echo "$want") <(echo "$got") || :; exit 1; }
+    echo "stub-psboot: $got"
 fi
 if [ "$ARCH" = aarch64 ] && group misc && have uboot-board UBOOT_SHIM; then
     # A board that boots a Linux kernel: the shim's U-Boot boots its initrd, psboot's UKI, and the entry keeps UEFI.
