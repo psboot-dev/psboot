@@ -218,7 +218,7 @@ pub fn entries(mnt: &str, iso: &str, uuid: &str) -> Vec<Entry> {
     for c in SYSLINUX {
         let dir = parent(c);
         let Some(t) = read(c) else { continue };
-        let l = syslinux::entries(&t, &mut |f| read(&at(dir, f)));
+        let l = syslinux::disk_entries(&t, &mut |f| read(&at(dir, f)));
         if !l.is_empty() {
             let entry = |e: syslinux::Entry| Entry {
                 title: e.title,
