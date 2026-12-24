@@ -267,7 +267,7 @@ fn signed(p7: &[u8], image: &[u8; 32], t: &Trust) -> By {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Lists;
+    use crate::{Lists, tests::or_skipped};
 
     /// A PE32+ of three sections with two of sbsign's signatures: one by a self-signed certificate, one by a
     /// certificate from an intermediate, which comes with it and is from ROOT.
@@ -314,11 +314,8 @@ mod tests {
     /// Whether the kernel checks signatures here: it has keyrings, and for root, as a user's quota is 200 keys and
     /// the ones let go are counted for a while.
     fn kernel() -> bool {
-        let ok = unsafe { libc::geteuid() } == 0 && sig::add_key(ROOT, &sig::keyring(None)).is_some();
-        if !ok {
-            eprintln!("skipped: the kernel's keyrings, as root");
-        }
-        ok
+        let root = unsafe { libc::geteuid() } == 0;
+        root && sig::add_key(ROOT, &sig::keyring(None)).is_some()
     }
 
     #[test]
@@ -336,7 +333,7 @@ mod tests {
     #[test]
     #[ignore = "needs root, for the kernel's keyrings"]
     fn signed_by_a_trusted_key() {
-        if !kernel() {
+        if !or_skipped(kernel()) {
             return;
         }
         let (db, chain) = (certs(0), certs(1));
@@ -401,7 +398,7 @@ mod tests {
     #[test]
     #[ignore = "needs root, for the kernel's keyrings"]
     fn forged() {
-        if !kernel() {
+        if !or_skipped(kernel()) {
             return;
         }
         let t = trust(&[&certs(0)[0], ROOT], &[]);
@@ -430,7 +427,7 @@ mod tests {
     #[test]
     #[ignore = "needs root, for the kernel's keyrings"]
     fn revoked() {
-        if !kernel() {
+        if !or_skipped(kernel()) {
             return;
         }
         let (db, chain) = (certs(0), certs(1));

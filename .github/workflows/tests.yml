@@ -119,7 +119,7 @@ jobs:
       - name: The crates' ignored tests, as root, on files, loop devices and dm
         run: cargo test --workspace --locked --features psboot/handoff,psboot/install --exclude psboot-ui -- --ignored
         env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo --preserve-env=CI
       - name: The oldest Rust, rust-version (EL9 and EL10 build with it)
         run: |
           v=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)

@@ -3,15 +3,16 @@
 //!
 //! Signed plugins: a `.psb` may end ([`psboot_formats::psb`]) with an RSA (PKCS#1 v1.5, SHA-256) signature, made with a Secure Boot key
 //! (`psboot-build sign`), of the 49 bytes `"psboot plugin v1\0"` followed by the SHA-256 of the bytes before it, so
-//! that no signature the key made for anything else is one. Under lockdown psboot trusts the certificates in db and
-//! the MOK list, minus those in dbx and MokListX, which also revoke a plugin by that SHA-256 of the bytes before the
-//! signature (not the whole file's), or by its SHA-384 or SHA-512; nothing when either does not read to its end. An
-//! unsigned plugin is not looked up: it brings only data and modules the kernel checks. The kernel checks the
-//! signature: psboot puts the certificates in a keyring of its own, as the kernel's .platform one is not for
-//! userspace. No other kind of signature is checked, an ECDSA one neither.
+//! that no signature the key made for anything else is one. Under lockdown psboot trusts the certificates in db
+//! (none of them when shim passes on MokIgnoreDB) and the MOK list, minus those in dbx and MokListX, which also revoke
+//! a plugin by that SHA-256 of the bytes before the signature (not the whole file's), or by its SHA-1, SHA-384 or
+//! SHA-512; nothing when either does not read to its end. An unsigned plugin is not looked up: it brings only data and
+//! modules the kernel checks. The kernel checks the signature: psboot puts the certificates in a keyring of its own, as
+//! the kernel's .platform one is not for userspace. No other kind of signature is checked, an ECDSA one neither.
 pub mod pe;
 pub mod sbat;
 
+use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use std::ffi::CString;
 use std::fs;
@@ -23,9 +24,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 const CONTEXT: &[u8] = b"psboot plugin v1\0";
 const IMAGE_SECURITY_DATABASE: &str = "d719b2cb-3d3a-4596-a3bc-dad00e67656f";
 const SHIM: &str = "605dab50-e046-4300-abb6-3dd810dd8b23";
+/// `mokutil --ignore-db`, as shim passes it on.
+const IGNORE_DB: &str = "MokIgnoreDB";
 const X509: [u8; 16] = *b"\xa1\x59\xc0\xa5\xe4\x94\xa7\x4a\x87\xb5\xab\x15\x5c\x2b\xf0\x72";
-/// An image by its SHA-256, -384 or -512, with the length of each.
-const IMAGE_HASH: [([u8; 16], usize); 3] = [
+/// An image by its SHA-1, -256, -384 or -512, with the length of each.
+const IMAGE_HASH: [([u8; 16], usize); 4] = [
+    (*b"\x12\xa5\x6c\x82\x10\xcf\xc9\x4a\xb1\x87\xbe\x01\x49\x66\x31\xbd", 20),
     (*b"\x26\x16\xc4\xc1\x4c\x50\x92\x40\xac\xa9\x41\xf9\x36\x93\x43\x28", 32),
     (*b"\x07\x53\x3e\xff\xd0\x9f\xc9\x48\x85\xf1\x8a\xd5\x6c\x70\x1e\x01", 48),
     (*b"\xae\x0f\x3e\x09\xc4\xa6\x50\x4f\x9f\x1b\xd4\x1e\x2b\x89\xc1\x9a", 64),
@@ -101,6 +105,12 @@ fn firmware() -> Trust {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     };
+    let (ok, no, sbat_level) = lists(file);
+    Trust { sbat_level, ..Trust::new(ok, no) }
+}
+
+/// What the firmware and shim trust and revoke, and shim's SbatLevelRT, by what `file` reads of efivarfs and sysfs.
+fn lists(file: impl Fn(&Path) -> io::Result<Option<Vec<u8>>>) -> (Lists, Lists, Option<Vec<u8>>) {
     let var = |name: &str, guid: &str| -> io::Result<Option<(u32, Vec<u8>)>> {
         let Some(b) = file(&psboot_rt::efivar::path(&format!("{name}-{guid}")))? else { return Ok(None) };
         let attr = b.first_chunk().map(|a| u32::from_le_bytes(*a)).ok_or_else(|| io::Error::other("no attributes"))?;
@@ -122,16 +132,23 @@ fn firmware() -> Trust {
             known = false;
         }
     }
+    if no.unread > 0 {
+        psboot_rt::log!("dbx and MokListXRT: {} entries of kinds psboot does not check", no.unread);
+    }
+    // The kernel goes by its being there, whatever it holds.
+    let ignored = |v: io::Result<Option<_>>| !matches!(v, Ok(None));
+    let ignore_db = ignored(file(&table.join(IGNORE_DB))) || ignored(var(IGNORE_DB, SHIM).map(|v| v.map(|v| v.1)));
+    if ignore_db {
+        psboot_rt::log!("{IGNORE_DB}: no certificate in db is trusted");
+    }
+    let db = if ignore_db { Ok(None) } else { db("db") };
     let mut ok = Lists::default();
-    for b in [db("db"), mok("MokListRT")].into_iter().filter_map(|l| l.ok().flatten()).filter(|_| known) {
+    for b in [db, mok("MokListRT")].into_iter().filter_map(|l| l.ok().flatten()).filter(|_| known) {
         // What reads of it is trusted.
         let _ = ok.read(&b);
     }
-    let sbat_level = fs::read(table.join("SbatLevelRT")).ok();
-    Trust {
-        sbat_level: sbat_level.or_else(|| var("SbatLevelRT", SHIM).ok()?.and_then(shim_made)),
-        ..Trust::new(ok, no)
-    }
+    let sbat_level = file(&table.join("SbatLevelRT")).ok().flatten();
+    (ok, no, sbat_level.or_else(|| var("SbatLevelRT", SHIM).ok()?.and_then(shim_made)))
 }
 
 /// A MOK list variable's data when shim made it: volatile. A non-volatile one came from elsewhere, such as a
@@ -167,10 +184,12 @@ impl Trust {
 #[derive(Default)]
 pub(crate) struct Lists {
     pub certs: Vec<Vec<u8>>,
-    /// Images by their SHA-256, -384 or -512.
+    /// Images by their SHA-1, -256, -384 or -512.
     pub hashes: Vec<Vec<u8>>,
     /// Certificates by a hash of their TBSCertificate.
     pub tbs: Vec<Vec<u8>>,
+    /// Entries of other kinds.
+    pub unread: usize,
 }
 
 impl Lists {
@@ -184,7 +203,7 @@ impl Lists {
         self.certs.iter().any(|c| c == cert) || self.tbs.iter().any(named)
     }
 
-    /// Whether an image hash revokes what hashes to `sha256` in its `parts`, taken in order for SHA-384 and -512.
+    /// Whether an image hash revokes what hashes to `sha256` in its `parts`, taken in order for the others.
     pub fn revokes_image(&self, sha256: &[u8; 32], parts: &[&[u8]]) -> bool {
         fn of<D: Digest>(parts: &[&[u8]]) -> Vec<u8> {
             let mut h = D::new();
@@ -193,11 +212,12 @@ impl Lists {
         }
         let listed = |n: usize| self.hashes.iter().any(|h| h.len() == n);
         self.hashes.iter().any(|h| h[..] == sha256[..])
+            || (listed(20) && self.hashes.contains(&of::<Sha1>(parts)))
             || (listed(48) && self.hashes.contains(&of::<Sha384>(parts)))
             || (listed(64) && self.hashes.contains(&of::<Sha512>(parts)))
     }
 
-    /// EFI_SIGNATURE_LISTs: X.509 certificates, image hashes and certificates by hash; other kinds are passed over.
+    /// EFI_SIGNATURE_LISTs: X.509 certificates, image hashes and certificates by hash; other kinds are counted.
     /// An error when `b` does not read to its end, what was read before it kept.
     fn read(&mut self, mut b: &[u8]) -> io::Result<()> {
         let bad = || io::Error::new(io::ErrorKind::InvalidData, "not EFI_SIGNATURE_LISTs");
@@ -221,6 +241,8 @@ impl Lists {
                     self.hashes.push(s.to_vec());
                 } else if by_tbs {
                     self.tbs.push(s[..s.len() - 16].to_vec());
+                } else {
+                    self.unread += 1;
                 }
             }
             b = &b[size..];
@@ -340,6 +362,29 @@ mod tests {
         o.stdout
     }
 
+    /// An EFI_SIGNATURE_LIST.
+    fn list(kind: [u8; 16], each: &[&[u8]]) -> Vec<u8> {
+        let size = 16 + each[0].len();
+        let mut b = kind.to_vec();
+        b.extend(((28 + size * each.len()) as u32).to_le_bytes());
+        b.extend(0u32.to_le_bytes());
+        b.extend((size as u32).to_le_bytes());
+        for s in each {
+            b.extend([7; 16]);
+            b.extend(*s);
+        }
+        b
+    }
+
+    /// `there`, whether the kernel checks signatures here; in CI, where the root tests run, it must.
+    pub fn or_skipped(there: bool) -> bool {
+        if !there {
+            assert!(std::env::var_os("CI").is_none(), "no keyrings of the kernel's, as root");
+            eprintln!("skipped: the kernel's keyrings, as root");
+        }
+        there
+    }
+
     #[test]
     #[ignore = "needs root, for the kernel's keyrings, and openssl"]
     fn only_a_plugin_signature() {
@@ -359,8 +404,7 @@ mod tests {
         let ec_cert = fs::read(dir.join("ec.der")).unwrap();
         let ec_plugin = openssl(&dir, &["dgst", "-sha256", "-sign", "ec.pem"], &message(data));
         fs::remove_dir_all(&dir).unwrap();
-        if t.keys.is_empty() {
-            eprintln!("skipped: the kernel's keyrings, as root");
+        if !or_skipped(!t.keys.is_empty()) {
             return;
         }
         assert!(verify_by(data, &plugin, &t).is_ok());
@@ -384,27 +428,43 @@ mod tests {
     }
 
     #[test]
-    fn signature_lists() {
-        let list = |kind: [u8; 16], each: &[&[u8]]| {
-            let size = 16 + each[0].len();
-            let mut b = kind.to_vec();
-            b.extend(((28 + size * each.len()) as u32).to_le_bytes());
-            b.extend(0u32.to_le_bytes());
-            b.extend((size as u32).to_le_bytes());
-            for s in each {
-                b.extend([7; 16]);
-                b.extend(*s);
-            }
-            b
+    fn db_unless_told_to_ignore_it() {
+        let cert = |c: &[u8]| list(X509, &[c]);
+        let var = |name: &str, guid: &str, data: &[u8]| {
+            (psboot_rt::efivar::path(&format!("{name}-{guid}")), [&[6, 0, 0, 0], data].concat())
         };
+        let db = var("db", IMAGE_SECURITY_DATABASE, &cert(b"db"));
+        let mok = var("MokListRT", SHIM, &cert(b"mok"));
+        let certs = |more: Option<(std::path::PathBuf, Vec<u8>)>| {
+            let files: Vec<_> = [db.clone(), mok.clone()].into_iter().chain(more).collect();
+            lists(|p| Ok(files.iter().find(|f| f.0 == p).map(|f| f.1.clone()))).0.certs
+        };
+        assert_eq!(certs(None), [&b"db"[..], b"mok"]);
+        assert_eq!(certs(Some(var(IGNORE_DB, SHIM, &[1]))), [b"mok"]);
+        assert_eq!(certs(Some(var(IGNORE_DB, SHIM, &[0]))), [b"mok"]);
+        let table = Path::new("/sys/firmware/efi/mok-variables").join(IGNORE_DB);
+        assert_eq!(certs(Some((table, vec![1]))), [b"mok"]);
+    }
+
+    #[test]
+    fn signature_lists() {
         let mut l = Lists::default();
         let named = list(X509_HASH[0], &[&[&[3; 32][..], &[0; 16]].concat()]);
-        let (sha256, sha512) = (IMAGE_HASH[0].0, IMAGE_HASH[2].0);
-        let all = [list(X509, &[b"cert"]), list(sha256, &[&[1; 32], &[2; 32]]), named, list(sha512, &[&[4; 64]])];
+        let [(sha1, _), (sha256, _), _, (sha512, _)] = IMAGE_HASH;
+        let all = [
+            list(X509, &[b"cert"]),
+            list(sha256, &[&[1; 32], &[2; 32]]),
+            named,
+            list(sha512, &[&[4; 64]]),
+            list(sha1, &[&[5; 20]]),
+        ];
         l.read(&all.concat()).unwrap();
         assert_eq!(l.certs, [b"cert"]);
-        assert_eq!(l.hashes, [vec![1; 32], vec![2; 32], vec![4; 64]]);
+        assert_eq!(l.hashes, [vec![1; 32], vec![2; 32], vec![4; 64], vec![5; 20]]);
         assert_eq!(l.tbs, [[3; 32]]);
+        assert_eq!(l.unread, 0);
+        l.read(&list([9; 16], &[&[1; 28], &[2; 28]])).unwrap();
+        assert_eq!(l.unread, 2);
         // What does not read to its end, past what reads.
         let short = |cut: usize| [&all[0][..], &all[1][..all[1].len() - cut]].concat();
         for b in [short(1), short(31), [&all[0][..], &[0; 5]].concat(), list(sha256, &[&[1; 31]])] {
@@ -423,6 +483,7 @@ mod tests {
         let by =
             |h: Vec<u8>| Lists { hashes: vec![vec![9; 48], h], ..Default::default() }.revokes_image(&sha256, &parts);
         assert!(by(sha256.to_vec()));
+        assert!(by(Sha1::digest(b"MZrest").to_vec()));
         assert!(by(Sha384::digest(b"MZrest").to_vec()));
         assert!(by(Sha512::digest(b"MZrest").to_vec()));
         assert!(!by(Sha512::digest(b"MZ").to_vec()));
