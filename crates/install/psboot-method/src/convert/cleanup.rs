@@ -1,7 +1,9 @@
 //! `--rollback` and `--finish`: the new install or the old one deleted, and the composefs boot files with it.
-use super::moving::{Aside, At, ROLLBACK_STOPPED, deployment, put_back, remove, resume_says, unlock_ostree, waiting};
+use super::moving::{
+    Aside, At, FINISH_STOPPED, ROLLBACK_STOPPED, deployment, drop_old, put_back, remove, resume_says, waiting,
+};
 use super::old::old_install;
-use super::{Drive, SAVED, err, other};
+use super::{Drive, SAVED, other};
 use crate::bootc::Backend;
 use crate::sys::{Res, ask, log, run, unused, with_mounted};
 use std::fs;
@@ -34,6 +36,7 @@ pub fn rollback(d: &Drive, yes: bool) -> Res {
                 old_install(&m.join(aside.dir), from, &[])?;
                 what
             }
+            At::Gone => return Err(FINISH_STOPPED.into()),
             At::Back => {
                 format!("finishes putting the old {} install back, which an earlier --rollback stopped in", from.name())
             }
@@ -47,10 +50,8 @@ pub fn rollback(d: &Drive, yes: bool) -> Res {
 }
 
 pub fn finish(d: &Drive, yes: bool) -> Res {
-    let mut from = None;
     with_root(&d.root, |m, half| {
-        from = half.map(|(a, _)| a.backend);
-        if let Some((Aside { backend: from, dir, .. }, at)) = half {
+        if let Some((Aside { backend: from, dir, .. }, at)) = half.filter(|h| h.1 != At::Gone) {
             let old_root = m.join(dir);
             // The old install is moved before the new one is installed.
             if at == At::Back {
@@ -65,21 +66,16 @@ pub fn finish(d: &Drive, yes: bool) -> Res {
             }
         }
         ask(yes, "This deletes the old install and ext4's copy, where there are, for good.", "DELETE")?;
-        if let Some((aside, _)) = half {
-            let old_root = m.join(aside.dir);
-            unlock_ostree(&old_root)?;
-            fs::remove_dir_all(&old_root).map_err(err(&old_root))?;
+        if let Some(old) = half {
+            let composefs = old.0.backend == Backend::Composefs;
+            drop_old(m, old, || if composefs { drop_composefs_boot(&d.esp) } else { Ok(()) })?;
         }
         if m.join(SAVED).is_dir() {
             run("btrfs", &["subvolume", "delete", &m.join(SAVED).to_string_lossy()])?;
         }
         log("the old install and ext4's copy are gone");
         Ok(())
-    })?;
-    if from == Some(Backend::Composefs) {
-        drop_composefs_boot(&d.esp)?;
-    }
-    Ok(())
+    })
 }
 
 /// An entry's linux or initrd file, if it stays inside the ESP at m.

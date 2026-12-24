@@ -16,8 +16,8 @@ use crate::bootc::{self, Backend, EFI_MOUNT, EXT4, Filesystem, Install, TARGET};
 use crate::sys::{Res, ask, live, log, ok, platform_program, probe, run, unused, with_mounted, with_mounted_as};
 use etc::{ETC_CARRIED, carry_etc_once};
 use moving::{
-    Aside, At, ROLLBACK_STOPPED, deployment, keep, move_old, mutable, new_entries, remove, resume_move, resume_says,
-    unlock_ostree, var_of, waiting,
+    Aside, At, FINISH_STOPPED, ROLLBACK_STOPPED, deployment, keep, move_old, mutable, new_entries, remove, resume_move,
+    resume_says, unlock_ostree, var_of, waiting,
 };
 use old::{Entry, esp_entries, old_install};
 use plan::{FsStep, Now, plan};
@@ -86,6 +86,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     with_mounted_as(root, &["-o", "ro"], |m| {
         match waiting(m)? {
             Some((_, At::Back)) => return Err(ROLLBACK_STOPPED.into()),
+            Some((_, At::Gone)) => return Err(FINISH_STOPPED.into()),
             Some((aside, At::Moving)) => pending = Some(aside),
             _ => {}
         }
