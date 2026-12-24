@@ -67,7 +67,7 @@ if group pc && have "pc, psbootctl, bios-pc, board, board-locked, net, net-menu,
     NET=http://10.0.2.2:8088/entries.txt FW=board run net "PSBOOT-QEMU-FINAL.*psboot-test=net-2.* psboot-test.config=1" \
         "psboot.root=net psboot.entry=net-2 psboot.dir=LABEL=pcroot:psboot"
     # In the menu: an http:// entry asks first; Esc, Advanced, Network, Other takes another list's address.
-    SERIAL_KEYS="\\x1b[B\\r|Boot Network entry 1?|\\x1b|Arrows:|\\r|psboot: Advanced|\\x1b[F\\x1b[A\\r|Network: 2 entries|"
+    SERIAL_KEYS="\\x1b[B\\r|Boot Network entry 1?|\\x1b|Arrows:|\\r|psboot: Advanced|\\x1b[F\\x1b[A\\x1b[A\\r|Network: 2 entries|"
     SERIAL_KEYS+="\\x1b[F\\r|Address:|"
     SERIAL_KEYS+="http://10.0.2.2:8088/other.txt\\n|Network: 3 entries|\\x1b[B\\x1b[B\\r|Boot Network entry 3?|\\r"
     NET=http://10.0.2.2:8088/entries.txt FW=board run net-menu "PSBOOT-QEMU-FINAL.*psboot-test=net-3" \
@@ -104,7 +104,7 @@ if group pc && have "pc, psbootctl, bios-pc, board, board-locked, net, net-menu,
         registry "$W/registry"
         "$BUSYBOX" httpd -f -p 127.0.0.1:8089 -h "$W/registry" &
         BG+=("$!")
-        SERIAL_KEYS="\x1b[H|cable in|\x1b[H\x1b[B\x1b[B\r|psboot: Advanced|\x1b[F\x1b[A\r|Network: 0 entries|"
+        SERIAL_KEYS="\x1b[H|cable in|\x1b[H\x1b[B\x1b[B\r|psboot: Advanced|\x1b[F\x1b[A\x1b[A\r|Network: 0 entries|"
         SERIAL_KEYS+="\x1b[H\r|Container image?|"
         SERIAL_KEYS+="http://10.0.2.2:8089/test:latest\r|psboot: Log in|\x1b[B\r|User name?|psboot\r|"
         SERIAL_KEYS+="Password for psboot?|psboot 42\r|again?|psboot 42\r|psboot: SELinux|\r|Kernel arguments for|\r"
@@ -120,7 +120,7 @@ if group pc && have "pc, psbootctl, bios-pc, board, board-locked, net, net-menu,
             told bootc-own "$w" || { echo "bootc-own: no '$w'"; grep -aE "PSBOOT-QEMU|psboot-live|psboot: (booting|Cannot)" "$OUT/bootc-own.log"; exit 1; }
         done
         unset SERIAL_KEYS
-        # The same image stored on a drive with live files, tried: Advanced, "Try Linux…", the image. Its root is
+        # The same image stored on a drive with live files, tried: Advanced, "Try Linux", the image. Its root is
         # the overlay over the squashfs files on the drive's FAT, through loop devices; the kernel read through them
         # is the one stored. Then split, the root in every part, each file in one: overlayfs stacks them.
         md5="$(md5sum "$VMLINUZ" | cut -c1-32)"
@@ -182,7 +182,7 @@ fi
 # the image's own kernel does not set. psboot boots it with the image's initramfs, the bundle's archive and a file of
 # the ESP it was started from (as a Mac's vendorfw); the OS comes up on it with the bundle's modules on
 # /usr/lib/modules, its firmware, its run files and its update timer, SELinux enforcing without denials. Then on the
-# one kept before it, by Advanced's "Previous kernel".
+# one kept before it, by "Previous kernel" among the entry's versions.
 if have bundle BUNDLE_MODULES OVMF; then
     b="$W/bundle"
     rm -rf "$b" && mkdir -p "$b/run/systemd/system/multi-user.target.wants" "$b/esp/vendorfw"
@@ -250,7 +250,7 @@ CHECKS
         check "PSBOOT-TEST label .*modules_object_t" "the modules are not labeled as modules"
         ! grep -aq "PSBOOT-TEST avc " <<<"$log" || { echo "bundle: SELinux denials"; exit 1; }
     fi
-    BOOTC_DISK="$W/bundle.img" ESP_FILE="$W/psboot-test.cpio" FW=uefi KEYS=end,left,ret STEPS="psboot: Advanced:ret" \
+    BOOTC_DISK="$W/bundle.img" ESP_FILE="$W/psboot-test.cpio" FW=uefi KEYS=down STEPS=" versions:end,ret" \
         run bundle-previous "PSBOOT-TEST digests sha256:kernel.previous" "psboot.root=LABEL=EFI-SYSTEM"
     told bundle-previous "booting the kernel in its /var/lib/psboot/kernel.previous" ||
         { echo "bundle-previous: psboot did not boot the bundle kept"; exit 1; }

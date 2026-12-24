@@ -101,7 +101,9 @@ impl Plugin for Bluetooth {
             ("Waiting for a pad", true)
         };
         let look = ui::Look::system("bluetooth", "Bluetooth", ui::accent::DEVICE);
-        vec![ui::Item { title: "Bluetooth".into(), root: root.into(), look, tool: true, off, ..Default::default() }]
+        let section = crate::menu::section::SETTINGS.into();
+        let (title, root) = ("Bluetooth".into(), root.into());
+        vec![ui::Item { title, root, section, look, tool: true, off, ..Default::default() }]
     }
 
     /// The paired devices, until Esc; what it is doing, and where pairings come from, under Details.

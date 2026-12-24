@@ -85,6 +85,10 @@ name beside it.
 `bootctl status` shows it under "Boot Loaders Listed in EFI Variables"; under "Available Boot Loaders on ESP", with
 its version, only from `EFI/BOOT`.
 
+Entries that boot one system, its root the same, are one in the menu: its images to go back to and its other kernels.
+It boots the one that is the default, else the first; `m`, R1 on a pad or down opens the others. Systems in
+subvolumes or ostree stateroots of their own on one partition stay apart.
+
 In the menu `e` edits an entry for one boot and `c` opens a command line (`help`); under Secure Boot there is no
 editor, command line or shell. systemd-boot's keys work too (`h` lists them): `d`/`D` keep the entry as the default and `t`/`T` the
 countdown in EFI variables.
@@ -201,7 +205,7 @@ into PCR 12 before it is unpacked.
 - `net`: network boot from `psboot.url=`, the DHCP boot file, or PXE; the network comes up only when asked for:
   `psboot.url=`, `psboot.root=net`, psboot itself started from the network, a PXE entry (`pxe-…`) to boot, Wi-Fi
   networks handed to psboot, the Network menu or the wired icon opened (before that the icon shows only the cable),
-  or a download (an entry's `uki-url`, "Install Linux…", a container image); psboot does not renew a DHCP lease
+  or a download (an entry's `uki-url`, "Install Linux", a container image); psboot does not renew a DHCP lease
 - `wifi`: the same over Wi-Fi
 - `remote`: dropbear for `psboot.remote=1`; files come and go through it as `ssh root@<address> cat <file> > <file>`
 - `https`: `https://` URLs, checked against Mozilla's roots and `/etc/psboot/certs/*.pem`
@@ -250,8 +254,8 @@ bundle's archive after it. The archive has the kernel's modules, its firmware an
 them and the bundle's run files to `/run`; in the OS the modules are bound over `/usr/lib/modules`, firmware is
 looked up there first (`firmware_class.path=`), and a timer runs `<updater> kernel` daily, which fetches the bundle
 again when its artifact changed. The bundle the system runs on then stays as `kernel.previous`, whatever number of
-updates come before the next start: when a new kernel does not start, "Previous kernel" in the menu's Advanced boots
-on that one, once, and `psboot.kernel=previous` always. The bind hides the image's own kernel folders while the OS
+updates come before the next start: when a new kernel does not start, "Previous kernel" among an entry's versions
+in the menu boots on that one, once, and `psboot.kernel=previous` always. The bind hides the image's own kernel folders while the OS
 runs: a tool that looks at the image's kernel there (kdump, `dracut`, `rpm -V`) sees the bundle's. Nothing in the
 image changes, so the image updates and rolls back as it always does; the kernel is the bundle's whatever deployment
 boots. ostree, composefs and plain BLS roots (a kernel named `vmlinuz-<release>` or `<release>/linux`) are known;
@@ -300,17 +304,17 @@ and Ubuntu's `musl-tools`).
 replaces psboot's), and `<name>/set` lists its modules and programs (`Set::parse` in psboot-build).
 
 `crates/loader/psboot`'s cargo features `bootc`, `bt`, `commands`, `handoff`, `install`, `live`, `luks`, `lvm`, `net`,
-`plugins`, `remote`, `svg`, `uefi` and `wifi` are its built-in plugins. `install` is "Install Linux…" in the
+`plugins`, `remote`, `svg`, `uefi` and `wifi` are its built-in plugins. `install` is "Install Linux" in the
 Advanced menu, for a platform whose psboot build hands over an installer (`psboot::install::Installer`, psboot-ps5's
-ps5-install). `live` is "Try Linux…" there: an image in an image store with the live files `store --live` made beside
+ps5-install). `live` is "Try Linux" there: an image in an image store with the live files `store --live` made beside
 it, its root read from the drive by the live /init (the bootc set's, or the live set's alone); when the live /init
 fails, it says why and restarts the machine after 30 seconds, or stays on the message with `psboot.debug` on its
 kernel's command line. With an installer that
 has a store command, both save images in `psboot/images/` on a USB drive's FAT or exFAT partition picked in the menu,
-after a screen that says so: "Install Linux…" an image from the network, "Try Linux…" a stored image's live files
+after a screen that says so: "Install Linux" an image from the network, "Try Linux" a stored image's live files
 or an image from the network with them, then boots it. psboot-install's config (`etc/psboot/install.conf`: `list=`,
 the catalog's list) may name `update=`, an https:// directory with psboot's ESP files and their `SHA256SUMS`: then
-"Update psboot…" there downloads and checks the files that differ and, after a screen that lists them, puts them
+"Update psboot" there downloads and checks the files that differ and, after a screen that lists them, puts them
 on the partition psboot was started from, nothing else on it changed. That is all psboot's menu has written besides
 `psboot/config`.
 

@@ -6,6 +6,7 @@ mod entries;
 mod look;
 mod mount;
 mod scan;
+mod system;
 
 pub use entries::{Choice, Root, dir_root, spec};
 pub(crate) use mount::peek_as;
@@ -16,6 +17,7 @@ pub use mount::{
 pub use psboot_rt::mapped;
 pub(crate) use psboot_rt::sys_mount;
 pub use scan::{boot_partition, bootable, by_type, by_type_unlisted, find, for_root, gpt_auto_root, node, scan};
+pub use system::System;
 
 /// What a root's `dev` names.
 #[derive(Clone, Copy, PartialEq, Debug)]

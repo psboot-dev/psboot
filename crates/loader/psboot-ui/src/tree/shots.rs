@@ -1032,7 +1032,7 @@ fn networks() -> Vec<Item> {
         one("Home", &["locked", "signal-3"]),
         one("Cafe", &["signal-2"]),
         one(&long, &["locked", "signal-1"]),
-        Item { root: "One that does not show its name".into(), ..one("Other network…", &[]) },
+        Item { root: "One that does not show its name".into(), ..one("Other network", &[]) },
     ]
 }
 
@@ -1089,7 +1089,10 @@ fn the_shipped_themes_in_every_scene() {
     let mut sums = String::new();
     type Scene<'a> = (&'a str, Vec<Item>, &'a str, usize, Option<f32>, &'a [String], Option<&'a BarAt>, u8, bool);
     // Name, items, title, picked, countdown, notes, bar, keys, pad.
+    let mut versions = named_items(6);
+    (versions[0].more, versions[1].more, versions[4].more) = (true, true, true);
     let scenes: Vec<(Scene, &[(usize, usize)])> = vec![
+        (("versions", versions, "", 1, Some(0.4), &notes, None, bind::COMMANDS, false), &two),
         (("main", named_items(6), "", 1, Some(0.4), &notes, None, bind::COMMANDS, false), &all),
         (("two", named_items(2), "", 0, Some(0.7), &notes, None, bind::COMMANDS, false), &all),
         (("many", named_items(14), "", 9, Some(0.4), &notes, None, bind::COMMANDS, false), &all),
@@ -1290,6 +1293,8 @@ fn sum(c: &Canvas) -> u64 {
 
 /// The sums of [`the_shipped_themes_in_every_scene`]'s pictures of the boot menu: theme, scene, size, sum.
 const SHIPPED: &str = "\
+default versions 1920x1080 3f6fb13b90dfc83f
+default versions 1280x720 4743e3eb75aa275b
 default main 1920x1080 70c914412d594243
 default main 1280x720 ed160a8d8c5cfc4d
 default main 3840x2160 33bdbee2a7dae4f5
@@ -1321,13 +1326,15 @@ default hover 1920x1080 79ee62b1ab791909
 default hover 1280x720 b30d70726644dd9e
 default question 1920x1080 272d64f1d2a963eb
 default question 1280x720 260544cd651bd92d
-default networks 1920x1080 d289c7e55a88a45e
-default networks 1280x720 9e4a1b28602b121d
-default networks 3840x2160 a0e5bf997e3a05b3
-default networks 3024x1964 b202c43fcf09541e
+default networks 1920x1080 b2ca1815080bfdb8
+default networks 1280x720 f9dfef3862ef1168
+default networks 3840x2160 b516930b15213a88
+default networks 3024x1964 4b06ac7f073a175e
 default counted 1920x1080 6394865a3c707f36
 default long 1920x1080 592af6603ee87674
 default long 1280x720 cf6f40343ba63586
+light versions 1920x1080 f8b830ac7049f63c
+light versions 1280x720 9f4e1227a0c76157
 light main 1920x1080 7935fbf5f172c9c1
 light main 1280x720 faf87a3d164cefae
 light main 3840x2160 6e092cacf2d5f8bc
@@ -1359,13 +1366,15 @@ light hover 1920x1080 b4e61896d1fc9dbe
 light hover 1280x720 c5c6fb98721cd916
 light question 1920x1080 e44e4f9aa41fa295
 light question 1280x720 b3654c89b778aed6
-light networks 1920x1080 5e637768c2b8de75
-light networks 1280x720 7e1adfede4b01d99
-light networks 3840x2160 50f7d041b540e3eb
-light networks 3024x1964 523b28ab2aba2814
+light networks 1920x1080 05b68323d5bf94b0
+light networks 1280x720 32a7ec2fa30e892b
+light networks 3840x2160 fc059b000950f6cd
+light networks 3024x1964 3e633d7d2b21cb34
 light counted 1920x1080 fa7952409c75fad0
 light long 1920x1080 438c48075d481db5
 light long 1280x720 9f7de0b2e4e0852d
+classic versions 1920x1080 d198a27f70b1adab
+classic versions 1280x720 2c3d7a1e75bcd887
 classic main 1920x1080 4ddf2adda4ba93f7
 classic main 1280x720 8f07e8ee7724d547
 classic main 3840x2160 2a0ebc202280e8f8
@@ -1397,10 +1406,10 @@ classic hover 1920x1080 1841673a5dc28539
 classic hover 1280x720 7eb28fc112b345e6
 classic question 1920x1080 a9d8e5e7a1ba6aef
 classic question 1280x720 0c5d9f7efd5433ee
-classic networks 1920x1080 b6ad95b668d66e76
-classic networks 1280x720 339f0c4b47f8ec58
-classic networks 3840x2160 ec35ea7da4331278
-classic networks 3024x1964 8895e4fe493410bd
+classic networks 1920x1080 2d6007d58c5e4e45
+classic networks 1280x720 820bf7ed1a4b4a34
+classic networks 3840x2160 3ba566bef1e0acef
+classic networks 3024x1964 32fbffc81e264899
 classic counted 1920x1080 3b115633c8041f49
 classic long 1920x1080 c5b2754801af8359
 classic long 1280x720 7097fa241d025c7f
@@ -1408,6 +1417,8 @@ classic long 1280x720 7097fa241d025c7f
 
 /// The same without the `svg` feature, where icons that are SVG are not drawn.
 const SHIPPED_PLAIN: &str = "\
+default versions 1920x1080 f8a65a05fa157348
+default versions 1280x720 8e299438894c03e7
 default main 1920x1080 6f636b78c326fed8
 default main 1280x720 8149230fe1281319
 default main 3840x2160 0d05784bcbd3a65d
@@ -1439,13 +1450,15 @@ default hover 1920x1080 776e0d193ce8c570
 default hover 1280x720 cc26cbcd4d9b639e
 default question 1920x1080 bdf79c795cecfc67
 default question 1280x720 a1cf410056867e6b
-default networks 1920x1080 80d791e2973b8447
-default networks 1280x720 863d2fdf5a880520
-default networks 3840x2160 ca831380b0c8e7ad
-default networks 3024x1964 98e512765aa8a38b
+default networks 1920x1080 a70dc017fe529451
+default networks 1280x720 968dc5867f3e8985
+default networks 3840x2160 67f917d70c684ade
+default networks 3024x1964 53ae07e9b3658c4b
 default counted 1920x1080 db6b8c58701fc5cf
 default long 1920x1080 4d834e35bcf7c0f2
 default long 1280x720 c8c2dfcd04ed3a82
+light versions 1920x1080 1574223e47fbc76f
+light versions 1280x720 ffdeb2627947b801
 light main 1920x1080 5607e56e312ff44e
 light main 1280x720 45d6c961c11f3954
 light main 3840x2160 c025e098b20e5ecf
@@ -1477,13 +1490,15 @@ light hover 1920x1080 82d11a12788793c0
 light hover 1280x720 b57b69149d000f9c
 light question 1920x1080 43e05fcf02d6b668
 light question 1280x720 493382f6afd9f532
-light networks 1920x1080 31dede0e636dd807
-light networks 1280x720 a2b5d716395b70ec
-light networks 3840x2160 cc15481bb6c64066
-light networks 3024x1964 ba2393229d477466
+light networks 1920x1080 46eaa94c639696f2
+light networks 1280x720 fabfccf3fa6e7caa
+light networks 3840x2160 b2363479811de6f0
+light networks 3024x1964 c61e33f2408a2eca
 light counted 1920x1080 54ae25b07839bfb5
 light long 1920x1080 b18e170b071e7e03
 light long 1280x720 2364a1101e074056
+classic versions 1920x1080 e2adf7ea18ca5838
+classic versions 1280x720 f83dac9baac04f8a
 classic main 1920x1080 e0e0591362443fe8
 classic main 1280x720 9d19f13791b2f21e
 classic main 3840x2160 859dde4ed9ce6516
@@ -1515,11 +1530,39 @@ classic hover 1920x1080 2ae7a9aa9fd1c7ca
 classic hover 1280x720 d4fe44f2e7c215bf
 classic question 1920x1080 ababec8ea03b90aa
 classic question 1280x720 0649b1b4f0cdc8a3
-classic networks 1920x1080 2444cec081b160b7
-classic networks 1280x720 db90d6e4b7178df8
-classic networks 3840x2160 bd4b1eb51e709a60
-classic networks 3024x1964 83ef3949cc3667f5
+classic networks 1920x1080 5aedb9f4c6de7580
+classic networks 1280x720 6c144b370eb979d4
+classic networks 3840x2160 6b626b375daf7f97
+classic networks 3024x1964 56527f84352ada31
 classic counted 1920x1080 c53e6ead474f9bae
 classic long 1920x1080 f7026d47dfbc6ead
 classic long 1280x720 61f5d16220a2d847
 ";
+
+/// The arrow of an entry with versions points down and, once it is picked, turns until it points right, and the one
+/// picked before turns back: in steps drawn alone, which end as the picture drawn at once.
+#[test]
+fn the_arrow_turns_right_in_the_picked_entry() {
+    for theme in [None, Some("light"), Some("classic")] {
+        let t = shipped(theme);
+        let mut f = Fonts::new();
+        let mut items = named_items(6);
+        (items[0].more, items[1].more) = (true, true);
+        let mut frame = |c: &mut Canvas, cache: &mut Cache, sel: usize| {
+            screens::frame(c, &mut f, cache, &t, "", &items, sel, None, &[], None, bind::COMMANDS)
+        };
+        let (mut once, mut c, mut cache) = (Canvas::new(1280, 720), Canvas::new(1280, 720), Cache::default());
+        frame(&mut once, &mut Cache::default(), 1);
+        frame(&mut c, &mut cache, 0);
+        assert_eq!(cache.turns[..3], [1.0, 0.0, 0.0]);
+        let l = frame(&mut c, &mut cache, 1);
+        assert_eq!(l.arrows.iter().map(|a| a.item).collect::<Vec<_>>(), [0, 1]);
+        assert!(c.px != once.px);
+        let mut f = Fonts::new();
+        let mut turn = |c: &mut Canvas, a| super::screen::arrow_tick(c, &mut f, &mut cache, &t, a, 0.05);
+        for a in &l.arrows {
+            assert_eq!((0..9).filter(|_| turn(&mut c, a).is_some()).count(), 4);
+        }
+        assert!(c.px == once.px);
+    }
+}

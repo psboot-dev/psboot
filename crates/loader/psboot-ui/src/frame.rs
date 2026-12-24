@@ -30,6 +30,8 @@ pub(crate) struct Layout {
     pub(crate) hovered: Option<usize>,
     /// A native tree's installer bar, to draw again alone.
     pub(crate) tree_bar: Option<crate::tree::screen::BarDrawn>,
+    /// A native tree's arrows on the entries with more to pick from, to turn alone.
+    pub(crate) arrows: Vec<crate::tree::screen::Arrow>,
 }
 
 /// A bar's place: its top, and the picture under it.
@@ -57,6 +59,12 @@ impl Layout {
 
     pub(crate) fn hit(&self, x: f32, y: f32) -> Option<usize> {
         self.cells.iter().position(|c| c.is_some_and(|c| c.contains(x, y)))
+    }
+
+    /// Whether `sel` is in the lowest row, one of several in it.
+    pub(crate) fn lowest(&self, sel: usize) -> bool {
+        let Some(at) = self.cells.get(sel).copied().flatten() else { return false };
+        !self.list && !self.cells.iter().flatten().any(|c| c.y > at.y)
     }
 
     /// The entry above or below `sel`, by the boxes' places.
@@ -109,6 +117,8 @@ pub(crate) struct Cache {
     /// The countdown's whole seconds left, and where the pointer is, for a native tree.
     pub(crate) seconds: Option<u64>,
     pub(crate) pointer: Option<(f32, f32)>,
+    /// How far each item's arrow is turned right, of 1.
+    pub(crate) turns: Vec<f32>,
 }
 
 /// An item's icon, and what it was made for.
@@ -214,6 +224,15 @@ mod tests {
     use super::*;
 
     /// Two systems of one name, each with its own icon, in the same place one after the other.
+    #[test]
+    fn the_lowest_row_of_tiles() {
+        let at = |x: f32, y: f32| Some(Rect { x, y, w: 10.0, h: 10.0 });
+        let mut l = Layout { cells: vec![at(0.0, 50.0), at(20.0, 50.0), at(0.0, 80.0), None], ..Default::default() };
+        assert_eq!((0..4).map(|i| l.lowest(i)).collect::<Vec<_>>(), [false, false, true, false]);
+        l.list = true;
+        assert!(!l.lowest(2));
+    }
+
     #[test]
     fn an_icon_is_kept_for_its_look() {
         let item = |rgb| {

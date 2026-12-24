@@ -106,6 +106,28 @@ fn pad(f: &mut Fonts, cache: &mut Cache, name: &str, h: usize, tint: u32) -> Opt
     Some(Sprite { w: w as usize, h, px })
 }
 
+/// The mark of an entry with versions in `tint`, `side` across: a chevron, down, or `part` of 1 turned right.
+pub(super) fn arrow(side: usize, tint: u32, part: f32) -> Sprite {
+    let mix = |a: f32, b: f32| a + (b - a) * part;
+    // As it points right, from the middle of the box, which is 1 across.
+    let (tip, back, half, thick) = (mix(0.11, 0.1), mix(-0.11, -0.08), mix(0.26, 0.18), mix(0.042, 0.036));
+    let lines = [(back, -half), (back, half)];
+    let (sin, cos) = ((1.0 - part) * std::f32::consts::FRAC_PI_2).sin_cos();
+    let k = side as f32;
+    let away = |x: f32, y: f32, (ax, ay): (f32, f32)| {
+        let (dx, dy) = (ax - tip, ay);
+        let at = (((x - tip) * dx + y * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+        (x - tip - at * dx).hypot(y - at * dy)
+    };
+    let pixel = |i: usize| {
+        let (x, y) = (((i % side) as f32 + 0.5) / k - 0.5, ((i / side) as f32 + 0.5) / k - 0.5);
+        let (x, y) = (x * cos + y * sin, y * cos - x * sin);
+        let near = lines.iter().map(|&l| away(x, y, l)).fold(f32::MAX, f32::min);
+        premul(tint, (((thick - near) * k + 0.5).clamp(0.0, 1.0) * 255.0) as u32)
+    };
+    Sprite { w: side, h: side, px: (0..side * side).map(pixel).collect() }
+}
+
 /// Pictures for the native image nodes of `screen` (laid out, its paths from it) that name a source, by where they
 /// are; inside an item's subtree `items` gives the entry (its path, its item). `s` is the scale; pictures are kept
 /// in the cache between frames.

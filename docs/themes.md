@@ -103,6 +103,7 @@ shown takes no room. A name psboot does not know is false, and logged.
 | Term | Holds |
 |---|---|
 | `item.selected`, `item.warn` | in the picked entry; in an entry not to be trusted |
+| `item.more` | in an entry with other versions to pick from |
 | `countdown` | the countdown runs |
 | `bar`, `bar.moving` | the installer bar shows; it has no part to show |
 | `menu.back` | a menu to go back from, without a bar |
@@ -127,6 +128,7 @@ psboot's places, by `id` in `screen`:
 | `__timeout__` | the countdown, drawn again alone each second and left out when none runs; inside `template_menuitem` on the picked entry only |
 | `__bar__` | the installer bar, drawn again alone as it moves |
 | `__warn__` | inside `template_menuitem`: the mark on an entry not to be trusted; an image without an `image` shows `@warning` |
+| `__more__` | inside `template_menuitem`: an image psboot draws in its `tint`: a chevron down, which turns right in the picked entry; a click on it opens the versions |
 | `__detail__` | nothing of psboot's: the built-in tree's name for the picked entry in full |
 
 `__title__`, `__notes__`, `__hints__`, `__timeout__` or `__bar__` that a `screen` lacks, and `__warn__` that

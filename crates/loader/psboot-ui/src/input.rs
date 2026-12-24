@@ -23,6 +23,7 @@ pub(crate) enum Key {
     Shell,
     Back,
     Edit,
+    More,
     Other,
 }
 

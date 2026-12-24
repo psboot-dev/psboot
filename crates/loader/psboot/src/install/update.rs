@@ -1,4 +1,4 @@
-//! "Update psboot…": psboot's new boot files, from where its installer's config says, on the partition it was started
+//! "Update psboot": psboot's new boot files, from where its installer's config says, on the partition it was started
 //! from. The installer (psboot-install update) looks first and says what would change; once that is agreed to, it
 //! downloads and checks the files, then writes them. The psboot that runs is in memory: nothing of it stops.
 use super::{Doing, Installer, Outcome, Screens, line, size, watched};

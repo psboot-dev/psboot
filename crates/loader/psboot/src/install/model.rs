@@ -22,7 +22,7 @@ pub(crate) struct Found {
     pub layouts: Vec<Layout>,
     /// The catalog: None without a network, else what came.
     pub catalog: Option<Result<Vec<u8>, String>>,
-    /// The partition psboot was started from, as "Update psboot…" knows it.
+    /// The partition psboot was started from, as "Update psboot" knows it.
     pub esp: Option<String>,
     /// The partitioning tool ran: the drives' partitions may not be the ones the menu read.
     pub changed: bool,

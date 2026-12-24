@@ -300,6 +300,57 @@ pub struct BarDrawn {
     moving: bool,
 }
 
+/// The seconds an arrow takes to turn.
+const TURN: f32 = 0.18;
+
+/// The arrow (`__more__`) of an item with more to pick from as drawn: down, and right once the item is picked.
+pub struct Arrow {
+    pub(crate) item: usize,
+    /// Whether it is to point right.
+    right: bool,
+    tint: u32,
+    patch: Patch,
+}
+
+impl Arrow {
+    /// Its box, for a click.
+    pub(crate) fn has(&self, x: f32, y: f32) -> bool {
+        let a = self.patch.area;
+        x >= a.x as f32 && y >= a.y as f32 && x < (a.x + a.w) as f32 && y < (a.y + a.h) as f32
+    }
+}
+
+/// The arrow at `path`, `area` on the screen, `part` of 1 turned right.
+fn arrow(d: &mut Draw, n: &Node, path: &[usize], area: Area, tint: u32, part: f32) {
+    let slow = part * part * (3.0 - 2.0 * part);
+    let sp = sprites::arrow(area.w.min(area.h).max(1), tint, slow);
+    let was = std::mem::replace(&mut d.p.images.own, vec![(path.to_vec(), Rc::new(sp))]);
+    d.tree(n, &mut path.to_vec(), &[], true);
+    d.p.images.own = was;
+}
+
+/// Arrow `a` alone again, `dt` seconds on; where it is, `None` once it points where it should.
+pub(crate) fn arrow_tick(
+    c: &mut Canvas,
+    f: &mut Fonts,
+    cache: &mut Cache,
+    t: &Theme,
+    a: &Arrow,
+    dt: f32,
+) -> Option<Area> {
+    let b = t.menu_tree()?;
+    let to = if a.right { 1.0 } else { 0.0 };
+    let part = cache.turns.get_mut(a.item).filter(|p| **p != to)?;
+    let step = dt / TURN;
+    *part = if a.right { (*part + step).min(1.0) } else { (*part - step).max(0.0) };
+    let part = *part;
+    let n = a.patch.menu.screen.at(&a.patch.path)?;
+    c.restore(a.patch.area, &a.patch.under);
+    let mut d = b.draw(c, f, &mut cache.images, a.patch.s, 0.0);
+    arrow(&mut d, n, &a.patch.path, a.patch.area, a.tint, part);
+    Some(a.patch.area)
+}
+
 /// The tree a menu was drawn from, for the focus to move in.
 pub struct Drawn {
     pub(crate) menu: Rc<Menu>,
@@ -549,8 +600,7 @@ pub(crate) fn frame(
     cache.images.vector = native;
     let hints = match native {
         true => {
-            let edit = items.get(sel).is_some_and(|i| i.edit);
-            let asked = bind::MENU.hints(keys | if edit { bind::EDIT } else { 0 });
+            let asked = bind::MENU.hints(bind::on_item(keys, items.get(sel)));
             let pad = cache.pad.as_ref();
             let said: Vec<usize> = items.iter().map(|it| widgets::said(f, c.scale(), c.w as f32, it).len()).collect();
             let rows = said.get(sel).is_some_and(|&n| n > 0);
@@ -697,8 +747,16 @@ pub(crate) fn frame(
             icons.push((path.clone(), at, clip, sp.clone()));
         }
     }
-    let skip: Vec<Vec<usize>> =
-        timeout.iter().chain(&bar_at).cloned().chain(icons.iter().map(|i| i.0.clone())).collect();
+    let more = |i: usize| {
+        let at = &menu.items.get(i)?.path;
+        let mut path = at.clone();
+        path.extend(menu.screen.at(at)?.find_id("__more__")?);
+        let n = menu.screen.at(&path)?;
+        (native && n.laid.visible).then_some((i, path))
+    };
+    let arrows: Vec<(usize, Vec<usize>)> = (0..items.len()).filter_map(more).collect();
+    let skip = timeout.iter().chain(&bar_at).chain(icons.iter().map(|i| &i.0)).chain(arrows.iter().map(|a| &a.1));
+    let skip: Vec<Vec<usize>> = skip.cloned().collect();
     let entries: Vec<(&[usize], &Item)> = menu.items.iter().zip(items).map(|(m, it)| (&m.path[..], it)).collect();
     resolve_own(f, cache, t, b, &menu.screen, s, &entries);
     let done = 1.0 - left.unwrap_or(0.0);
@@ -707,6 +765,21 @@ pub(crate) fn frame(
     for (_, at, clip, sp) in &icons {
         d.p.sprite(sp, at.0, at.1, *clip);
     }
+    let right = |i: usize| i == sel && focus.is_none();
+    if cache.turns.len() != items.len() {
+        cache.turns = (0..items.len()).map(|i| if right(i) { 1.0 } else { 0.0 }).collect();
+    }
+    let arrows: Vec<_> = arrows
+        .into_iter()
+        .filter_map(|(i, path)| {
+            let n = menu.screen.at(&path)?;
+            let area = d.area(n).area(d.p.c.w, d.p.c.h);
+            let under = d.p.c.grab(area);
+            let tint = sheet.get_state(n, "tint").and_then(|v| sheet.color(v)).unwrap_or(t.text);
+            arrow(&mut d, n, &path, area, tint, cache.turns[i]);
+            Some((i, tint, (path, area, under, vec![])))
+        })
+        .collect();
 
     // psboot's own: a warning on an item's corner, the title of a menu to go back from, the notes, a bar.
     let rects = menu.item_rects();
@@ -854,6 +927,8 @@ pub(crate) fn frame(
     let patch = |(path, area, under, own)| Patch { menu: menu.clone(), path, area, under, s, own };
     let countdown = countdown.map(patch);
     let bar_drawn = bar_drawn.map(|p| BarDrawn { patch: patch(p), size: (w, h), moving });
+    let arrows =
+        arrows.into_iter().map(|(i, tint, p)| Arrow { item: i, right: right(i), tint, patch: patch(p) }).collect();
     let buttons = buttons.into_iter().map(|(r, a)| (Rect::from(px(r, s)), a)).collect();
     let mut l = Layout::listed(cells, bar, countdown, buttons);
     if menu.screen.at(&menu.menu).is_some_and(|m| layout::is_grid(&sheet, m)) {
@@ -863,6 +938,7 @@ pub(crate) fn frame(
     l.hover = spots.iter().map(|(_, r)| Rect::from(px(*r, s))).collect();
     l.hovered = hovered;
     l.tree_bar = bar_drawn;
+    l.arrows = arrows;
     Some(l)
 }
 

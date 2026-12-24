@@ -29,6 +29,8 @@ pub(crate) struct Pic {
     px: Pixels,
     /// The picture is upright; the screen has it turned.
     turn: Turn,
+    /// When the arrows were drawn last.
+    turned: std::time::Instant,
     c: gfx::Canvas,
     /// Where the cursor is drawn, and the picture under it.
     under: Option<(gfx::Area, Vec<u32>)>,
@@ -65,6 +67,7 @@ impl Pic {
         Pic {
             px,
             turn,
+            turned: std::time::Instant::now(),
             c: gfx::Canvas::new(w, h),
             under: None,
             f: gfx::Fonts::with(theme.fonts.as_ref()),
@@ -218,6 +221,7 @@ impl Out {
                 let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut p.cache, &p.theme);
                 (cache.seconds, cache.pointer) = (left.map(|l| l.0), cur.shown.then_some((cur.x, cur.y)));
                 p.layout = screens::frame(c, f, cache, t, title, items, sel, left.map(|l| l.1), notes, bar, keys);
+                p.turned = std::time::Instant::now();
                 self.fresh(cur);
             }
             None => {
@@ -252,6 +256,25 @@ impl Out {
             (None, Some(bd)) => crate::tree::screen::bar_tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, bd, b),
             (None, None) => None,
         })
+    }
+
+    /// The arrows of the entries with more to pick from, turning alone; false: they are where they should be.
+    pub(crate) fn arrows(&mut self, cur: &Cursor) -> bool {
+        let Some(p) = &mut self.pic else { return false };
+        let dt = std::mem::replace(&mut p.turned, std::time::Instant::now()).elapsed().as_secs_f32();
+        let n = p.layout.arrows.len();
+        let mut turning = false;
+        for i in 0..n {
+            turning |= self.part(cur, |p| {
+                crate::tree::screen::arrow_tick(&mut p.c, &mut p.f, &mut p.cache, &p.theme, &p.layout.arrows[i], dt)
+            });
+        }
+        turning
+    }
+
+    /// The entry whose arrow is under the cursor.
+    pub(crate) fn arrow(&self, cur: &Cursor) -> Option<usize> {
+        self.pic.as_ref()?.layout.arrows.iter().find(|a| a.has(cur.x, cur.y)).map(|a| a.item)
     }
 
     /// A part of the picture drawn again by `draw`, which says where, to the screen, the cursor over it; false: `draw`
@@ -353,6 +376,11 @@ impl Out {
     /// The next of `items` after `from` whose BURG class is `class`, or that of `from`.
     pub(crate) fn next_class(&self, items: &[Item], from: usize, class: Option<&str>) -> Option<usize> {
         crate::tree::screen::next_class(self.own_tree()?, items, from, class)
+    }
+
+    /// Whether nothing is below `sel` in the picture's rows of tiles; never in a column or in text, where Down moves.
+    pub(crate) fn lowest(&self, sel: usize) -> bool {
+        self.pic.as_ref().is_some_and(|p| p.layout.lowest(sel))
     }
 
     /// The entry above or below in the picture; the one before or after in the list.

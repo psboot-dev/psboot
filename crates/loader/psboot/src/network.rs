@@ -301,7 +301,7 @@ impl Plugin for Network {
             drop(s);
             let look = Look::system("edit", "Other", ui::accent::NETWORK);
             return vec![ui::Item {
-                title: "Other…".into(),
+                title: "Other".into(),
                 root: "Type an address".into(),
                 look,
                 ..Default::default()

@@ -120,10 +120,13 @@ fn text(
     let more = items.get(sel).filter(|_| list).map(|i| fit(&i.root.replace('\n', " "), w)).unwrap_or_default();
     s += &if more.is_empty() { "\x1b[K\n".to_string() } else { format!("  {more}\x1b[K\n") };
     let or = |key: &str, act| or(pad, key, bind::MENU.on(act));
-    let edit = items.get(sel).is_some_and(|i| i.edit).then(|| format!("   {}: edit", or("e", Key::Edit)));
-    let (enter, edit) = (or("Enter", Key::Boot), edit.unwrap_or_default());
+    let picked = bind::on_item(0, items.get(sel));
+    let on =
+        |bit, key, act, what| if picked & bit != 0 { format!("   {}: {what}", or(key, act)) } else { String::new() };
+    let (more, edit) = (on(bind::MORE, "m", Key::More, "versions"), on(bind::EDIT, "e", Key::Edit, "edit"));
+    let enter = or("Enter", Key::Boot);
     let does = if keys & bind::BACK != 0 { "pick" } else { "boot" };
-    let mut hints = format!("Arrows: choose   {enter}: {does}{edit}");
+    let mut hints = format!("Arrows: choose   {enter}: {does}{more}{edit}");
     if keys & bind::BACK != 0 {
         hints += &format!("   {}: back", or("Esc", Key::Back));
     }

@@ -1,5 +1,5 @@
 //! Roots and their entries as the menu shows them.
-use super::Kind;
+use super::{Kind, System};
 use crate::{MNT, bls, icon};
 use psboot_blk::probe::Fs;
 use psboot_blk::root::Part;
@@ -26,6 +26,9 @@ pub struct Choice {
     /// systemd-boot's name for it ([`bls::loader_id`]).
     pub name: String,
     pub title: String,
+    pub version: String,
+    /// What it is a version of; None: only itself.
+    pub system: Option<System>,
     pub look: icon::Look,
     /// Its `uki-url`: what it boots is fetched from there.
     pub uki_url: Option<String>,
@@ -55,6 +58,8 @@ pub fn dir_root(dir: &Path, name: &str, look: &icon::Look) -> Option<Root> {
             id: bls::Mounted(dir).entry_id(c, e),
             name: bls::loader_id(c, e),
             title: bls::title(&file(c), e),
+            version: e.version.clone().unwrap_or_default(),
+            system: None,
             look: look.clone(),
             uki_url: e.uki_url.clone(),
             bad: e.tries.is_some_and(|t| t.0 == 0),

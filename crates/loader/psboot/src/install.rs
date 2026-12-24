@@ -1,10 +1,10 @@
-//! "Install Linux…" in the Advanced menu, when the platform's psboot has an installer ([`Installer`], which a
+//! "Install Linux" in the Advanced menu, when the platform's psboot has an installer ([`Installer`], which a
 //! plugin hands over by [`crate::Plugin::installer`], or psboot-install where its build put it and its config in the
 //! initramfs, [`free`]): the image, the drive, the file system and bootc's backend are chosen here, then the
 //! installer installs it in the psboot that is running, erasing the drive, or in a new partition of the size chosen
 //! in its free space. With the installer's store command, an image from the network may be saved instead, in the
-//! image store on a USB drive's partition picked here, as "Try Linux…" saves the images it boots. "Remove Linux…"
-//! deletes a partition psboot-install made, and "Update psboot…" has it put psboot's new boot files on the partition
+//! image store on a USB drive's partition picked here, as "Try Linux" saves the images it boots. "Remove Linux"
+//! deletes a partition psboot-install made, and "Update psboot" has it put psboot's new boot files on the partition
 //! psboot was started from ([`update`]). psboot reads image stores read-only and the catalog into memory; what
 //! writes is the installer, started once the drive's erasing, the new partition, what is saved where or what is
 //! deleted is agreed to.
@@ -15,9 +15,9 @@ use crate::{Picked, Place, Plugin, log, policy, title, ui};
 pub use psboot_blk::drives::Drive;
 pub use psboot_blk::free::Room;
 
-const ITEM: &str = "Install Linux…";
-const REMOVE_ITEM: &str = "Remove Linux…";
-const UPDATE_ITEM: &str = "Update psboot…";
+const ITEM: &str = "Install Linux";
+const REMOVE_ITEM: &str = "Remove Linux";
+const UPDATE_ITEM: &str = "Update psboot";
 
 pub struct Install;
 
@@ -76,11 +76,11 @@ impl Plugin for Install {
         let item = |kind: Item| {
             let (icon, root, value) = match kind {
                 Item::Install => ("install", "On a drive of this machine".into(), String::new()),
-                Item::Remove => ("remove", "A system Install Linux… put in free space".into(), String::new()),
+                Item::Remove => ("remove", "A system Install Linux put in free space".into(), String::new()),
                 Item::Update => ("update", update_note(i), short(&crate::version()).into()),
             };
             let look = ui::Look::system(icon, kind.title(), ui::accent::SYSTEM);
-            let section = crate::menu::HERE.into();
+            let section = crate::menu::section::INSTALL.into();
             ui::Item { title: kind.title().into(), root, value, section, look, ..Default::default() }
         };
         shown(i).into_iter().map(item).collect()
@@ -109,7 +109,7 @@ impl Plugin for Install {
     }
 }
 
-/// What "Update psboot…" says of itself: where from.
+/// What "Update psboot" says of itself: where from.
 fn update_note(i: &dyn Installer) -> String {
     format!("Its new files from {}", i.updates_from().unwrap_or_default())
 }
@@ -119,7 +119,7 @@ fn short(v: &str) -> &str {
     v.split('+').next().unwrap_or(v)
 }
 
-/// Whether "Install Linux…", and with it the downloads, is in `place`: the Advanced menu, not when locked down.
+/// Whether "Install Linux", and with it the downloads, is in `place`: the Advanced menu, not when locked down.
 fn offered(place: Place, typed_boot: bool) -> bool {
     place == Place::Advanced && typed_boot
 }

@@ -10,13 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 /// An entry in the menu: its root, its file as [`bls::loader_id`] names it, and why to ask before it boots.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct At {
     dev: PathBuf,
     name: String,
     /// psboot's id: two entries may have one systemd-boot name.
     id: String,
     title: String,
+    version: String,
+    system: Option<disk::System>,
     pub(crate) why: Option<String>,
     /// Why it cannot start: it is grey.
     off: Option<&'static str>,
@@ -29,6 +31,8 @@ enum Pick {
     Entry(At),
     /// The same, to change first.
     Edit(At),
+    /// The same, started the way of the plugin's [`Plugin::variants`] of this number.
+    Variant(At, &'static dyn Plugin, usize),
     Item(&'static dyn Plugin, Place, usize),
     /// Roots that came while the menu was up.
     More(Vec<Root>, Resume),
@@ -102,10 +106,8 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
     let menus = submenus();
     let behind = |x: &Root| menus.iter().find(|(p, _)| p.behind(x));
     let own = || roots.iter().filter(|x| behind(x).is_none());
-    let (mut shown, at) = listed(own());
-    let entries = shown.len();
+    let (rows, all) = listed(own());
     let more = items(Place::Entries);
-    shown.extend(more.iter().map(|m| m.item.clone()));
     // The root to boot is behind a plugin's own menu: the countdown is there.
     let there = roots.iter().filter(|x| Some(x.dev.as_path()) == dev).find_map(behind);
     let up = menus.iter().find(|(_, m)| r.menu == Some(m.id));
@@ -113,13 +115,19 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
         return (opened(*p, m, roots, r.secs), None);
     }
     let advanced = !menus.is_empty() || !items(Place::Advanced).is_empty() || themes::offered();
-    let default = match (there.is_some(), dev) {
+    let start = dev.filter(|_| there.is_none()).map(|dev| {
+        let before: usize = own().take_while(|x| x.dev != dev).map(|x| x.entries.len()).sum();
+        start_on(roots, dev, wants, before, rows.len())
+    });
+    let groups = grouped(&all, start.unwrap_or(0));
+    let at: Vec<At> = groups.iter().map(|g| all[g.head].clone()).collect();
+    let entries = groups.len();
+    let mut shown: Vec<ui::Item> = groups.iter().map(|g| g.item(&rows, &all)).collect();
+    shown.extend(more.iter().map(|m| m.item.clone()));
+    let default = match (there.is_some(), start) {
         (true, _) => shown.len(),
         (false, None) => 0,
-        (false, Some(dev)) => {
-            let before: usize = own().take_while(|x| x.dev != dev).map(|x| x.entries.len()).sum();
-            start_on(roots, dev, wants, before, entries)
-        }
+        (false, Some(i)) => groups.iter().position(|g| g.all.contains(&i)).unwrap_or(entries + i - rows.len()),
     };
     if advanced {
         shown.push(advanced_item());
@@ -162,12 +170,19 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
         ui::Choice::Boot(i)
         | ui::Choice::Waited(i)
         | ui::Choice::Edit(i)
+        | ui::Choice::More(i)
         | ui::Choice::Hot(_, i)
         | ui::Choice::Shell(i) => Some(i),
         ui::Choice::Tool(k) => Some(shown.len() + k),
         ui::Choice::News(..) | ui::Choice::Back => None,
     };
-    (in_menu(choice, roots, &at, &more, &corner.into_inner(), late.into_inner()), last)
+    let pick = match choice {
+        ui::Choice::More(i) => groups.get(i).map_or(Pick::Again, |g| g.pick(i, &shown[i].title, &rows, &all)),
+        // The status page is of every entry.
+        ui::Choice::Hot(h, i) => ended(h, Resume { picked: Some(i), secs: None, menu: None, touched: true }, &all),
+        _ => in_menu(choice, roots, &at, &more, &corner.into_inner(), late.into_inner()),
+    };
+    (pick, last)
 }
 
 /// The item the menu starts on for root `dev`, whose entries come after `before` others: the first of `wants`
@@ -185,7 +200,6 @@ fn start_on(roots: &[Root], dev: &Path, wants: &[Want], before: usize, entries: 
 fn in_menu(choice: ui::Choice, roots: &[Root], at: &[At], more: &[Found], corner: &[Found], late: Vec<Root>) -> Pick {
     let entries = at.len();
     match choice {
-        ui::Choice::Hot(h, i) => ended(h, Resume { picked: Some(i), secs: None, menu: None, touched: true }, at),
         ui::Choice::News(i, left, touched) => {
             Pick::More(late, Resume { picked: (i < entries).then_some(i), secs: left, menu: None, touched })
         }
@@ -204,7 +218,7 @@ fn in_menu(choice: ui::Choice, roots: &[Root], at: &[At], more: &[Found], corner
         },
         ui::Choice::Edit(i) => at.get(i).map_or(Pick::Again, |a| Pick::Edit(a.clone())),
         ui::Choice::Shell(_) => shell(),
-        ui::Choice::Back => Pick::Again,
+        ui::Choice::Back | ui::Choice::More(_) | ui::Choice::Hot(..) => Pick::Again,
     }
 }
 
@@ -279,6 +293,21 @@ pub(crate) fn choose(
                     return Ended::Chosen(c);
                 }
             }
+            Pick::Variant(a, p, v) => {
+                if sure(&a)
+                    && let Some(c) = found(&a, None)
+                {
+                    let (conf, e) = &c.list[c.at];
+                    match p.variant(v, &c.dev, conf, e) {
+                        Ok(()) => return Ended::Chosen(c),
+                        Err(e) => {
+                            disk::umount(psboot_core::MNT_C);
+                            log!("{}: {e}", a.title);
+                            ui::tell(title(), &format!("Cannot boot {}", a.title), &e);
+                        }
+                    }
+                }
+            }
             Pick::Item(p, place, n) => {
                 if place == Place::Entries
                     && let Some(f) = items(place).iter().find(|f| f.plugin.name() == p.name() && f.n == n)
@@ -287,15 +316,7 @@ pub(crate) fn choose(
                 }
                 // Back in a plugin's own menu after an item of it.
                 resume.menu = if let Place::Menu(id) = place { Some(id) } else { None };
-                let what = p.picked(place, n);
-                if let Picked::Entry(dev, n) = &what
-                    && let Some(a) = entry(roots, dev, *n)
-                    && sure(&a)
-                    && let Some(c) = found(&a, None)
-                {
-                    return Ended::Chosen(c);
-                }
-                item_picked(roots, what);
+                item_picked(roots, p.picked(place, n));
             }
             Pick::Again => {}
         }
@@ -338,14 +359,8 @@ fn item_picked(roots: &mut Vec<Root>, what: Picked) {
             *roots = crate::scan();
             roots.extend(others);
         }
-        Picked::Nothing | Picked::Entry(..) => {}
+        Picked::Nothing => {}
     }
-}
-
-/// Entry `n` of the root on `dev`, as the menu has it.
-fn entry(roots: &[Root], dev: &Path, n: usize) -> Option<At> {
-    let (_, mut at) = listed(roots.iter().filter(|r| r.dev == dev).take(1));
-    (n < at.len()).then(|| at.swap_remove(n))
 }
 
 /// The entry `a` names, on its root now on /mnt; None, and a note, when it is no longer there.
@@ -364,6 +379,7 @@ mod editor;
 mod hot;
 mod items;
 mod submenu;
+mod versions;
 use editor::edit;
 use hot::{ended, kinds, shortcut, typed_key};
 use items::{Found, Spot, advanced_item, restart_look, spot, tools};
@@ -372,7 +388,8 @@ pub(crate) use items::{items, listed};
 #[cfg(test)]
 pub(crate) use submenu::looked;
 use submenu::{CAME, advanced, opened, submenu};
-pub(crate) use submenu::{HERE, behind, came, looking, submenus, take_behind};
+pub(crate) use submenu::{behind, came, looking, section, submenus, take_behind};
+pub(crate) use versions::grouped;
 
 #[cfg(test)]
 mod tests {
@@ -408,6 +425,8 @@ mod tests {
             id: format!("id-{name}"),
             name: name.into(),
             title: name.into(),
+            version: String::new(),
+            system: None,
             look: Default::default(),
             uki_url: None,
             bad,

@@ -27,6 +27,9 @@ if [ "$ARCH" != aarch64 ] && group misc; then
     mkfs.ext4 -q -L kdeb -U "$U" -d "$D" "$W/deb.img"
     WRITTEN="$W/deb.img" run unlisted "PSBOOT-QEMU-FINAL.* root=UUID=$U ro .*psboot-test=unlisted-2 single" \
         "psboot.root=LABEL=kdeb psboot.entry=auto-linux-vmlinuz-$K@2"
+    # Both are one item in the menu, of the first; the other is among its versions.
+    WRITTEN="$W/deb.img" KEYS=m STEPS="psboot: Debian GNU/Linux: 2 versions:down,ret" \
+        run versions "PSBOOT-QEMU-FINAL.* root=UUID=$U ro .*psboot-test=unlisted-2 single" "psboot.root=LABEL=kdeb"
 fi
 # The boot's times as systemd-analyze reads them where there is no ACPI FPDT: psboot-stub's start, then the entry's
 # kernel's, which psboot sets.

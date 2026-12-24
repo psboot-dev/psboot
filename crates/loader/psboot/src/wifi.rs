@@ -459,7 +459,7 @@ fn rows(found: &[Seen], on: Option<&[u8]>) -> Vec<ui::Item> {
         }
     };
     let root = "One that does not show its name".into();
-    let other = ui::Item { title: "Other network…".into(), root, ..Default::default() };
+    let other = ui::Item { title: "Other network".into(), root, ..Default::default() };
     found.iter().map(row).chain([other]).collect()
 }
 
@@ -503,6 +503,7 @@ impl Plugin for Wifi {
         vec![ui::Item {
             title: "Wi-Fi".into(),
             root: on.as_deref().map_or_else(|| "Not connected".into(), name),
+            section: crate::menu::section::SETTINGS.into(),
             look: ui::Look::system("wifi", "Wi-Fi", ui::accent::DEVICE),
             tool: true,
             off: on.is_none(),
@@ -642,7 +643,7 @@ mod tests {
                 row("Cafe", true, "signal-3"),
                 row("Old", false, "locked signal-2"),
                 row("Both", false, "locked signal-1"),
-                row("Other network…", false, ""),
+                row("Other network", false, ""),
             ]
         );
         // Looked at again: the rows stay where they are, one that is gone too; before anything was picked they do not.

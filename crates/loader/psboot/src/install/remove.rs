@@ -1,4 +1,4 @@
-//! "Remove Linux…": a system psboot-install put in free space, deleted with its boot entries on psboot's ESP.
+//! "Remove Linux": a system psboot-install put in free space, deleted with its boot entries on psboot's ESP.
 use super::free::renumbered;
 use super::{Doing, Drive, Found, Installer, Line, Outcome, Screens, line, model, run_child, size};
 use crate::log;
@@ -8,7 +8,7 @@ use psboot_blk::free::MARK;
 use psboot_core::bls;
 use std::path::Path;
 
-/// A partition "Remove Linux…" offers: its drive, it, the system on it, where its root or psboot's ESP says, and
+/// A partition "Remove Linux" offers: its drive, it, the system on it, where its root or psboot's ESP says, and
 /// the titles of its entries on psboot's ESP (composefs's).
 pub(crate) struct Ours<'a> {
     pub drive: &'a Drive,
@@ -76,7 +76,7 @@ fn our_about(o: &Ours) -> String {
     format!("Partition {} of {}, {}{system}", o.part.n, o.drive.name, size(o.part.size))
 }
 
-/// "Remove Linux…": a partition an installer made in free space picked, deleted once agreed to twice.
+/// "Remove Linux": a partition an installer made in free space picked, deleted once agreed to twice.
 pub(crate) fn remove_flow(
     s: &mut dyn Screens,
     i: &dyn Installer,
@@ -88,7 +88,7 @@ pub(crate) fn remove_flow(
     let found = look(false);
     let all = ours(&found, (system, on_esp));
     if all.is_empty() {
-        s.tell("Nothing to remove", "No partition here was made by Install Linux… in free space.");
+        s.tell("Nothing to remove", "No partition here was made by Install Linux in free space.");
         return Outcome::Nothing;
     }
     loop {

@@ -159,12 +159,17 @@ template_menuitem {
       align = center color = "${dim}" font = "${font} 400 ${icon_size}*0.14"
     }
     panel {
-      when = item.selected attach_hcenter = 0 attach_top = "${icon_size}*1.84"
+      when = "item.selected|item.more" attach_hcenter = 0 attach_top = "${icon_size}*1.84"
       width = "${icon_size}*0.32" height = "${icon_size}*0.32" radius = full
-      fill = "alpha(${selection}, ${selection_alpha}*1.6)"
+      fill = "none" fill@selected = "alpha(${selection}, ${selection_alpha}*1.6)"
+      # It has other versions: psboot turns it right in the picked one.
+      image {
+        id = __more__ when = item.more attach_left = "${icon_size}*-0.08" attach_top = "${icon_size}*-0.08"
+        width = "${icon_size}*0.48" height = "${icon_size}*0.48" tint = "${text}"
+      }
       text {
-        attach_left = 0 attach_right = 0 attach_top = "${icon_size}*0.033" text = "→" align = center
-        color = "${text}" font = "${font} 600 ${icon_size}*0.208"
+        when = "!item.more" attach_left = 0 attach_right = 0 attach_top = "${icon_size}*0.033" text = "→"
+        align = center color = "${text}" font = "${font} 600 ${icon_size}*0.208"
       }
     }
     panel {

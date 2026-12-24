@@ -56,6 +56,7 @@ pub fn add(node: &mut Node, bits: u8) {
 /// The flags a `when` may name. Outside an item, `item.*` is false.
 pub const FLAGS: &[&str] = &[
     "item.warn",
+    "item.more",
     "item.selected",
     "item.on",
     "item.section",

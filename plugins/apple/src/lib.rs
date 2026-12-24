@@ -64,7 +64,7 @@ impl host::Plugin for Apple {
         let item = |(n, f): (usize, &Found)| Item {
             id: efi::auto_id(ID, n),
             title: f.group.name.clone(),
-            sub: format!("{}, after a restart", f.dev.trim_start_matches("/dev/")),
+            sub: f.dev.trim_start_matches("/dev/").into(),
             icon: "macos".into(),
             ..Default::default()
         };
@@ -187,8 +187,8 @@ fn look() -> Result<Vec<Found>, String> {
 }
 
 /// The disk whose GPT has the partition `partuuid` ("/dev/nvme0n1"), and its logical block size. From the tables
-/// themselves: the kernel has no PARTUUID= for a partition it was told of by BLKPG, as Install Linux… and Remove
-/// Linux… tell it of those they move.
+/// themselves: the kernel has no PARTUUID= for a partition it was told of by BLKPG, as Install Linux and Remove
+/// Linux tell it of those they move.
 fn disk_of(partuuid: &str) -> Option<(String, u64)> {
     disk_in("/sys/class/block", "/dev", partuuid)
 }
@@ -414,7 +414,7 @@ mod tests {
             fs::create_dir_all(&dev).unwrap();
             fs::write(dev.join(disk), gpt_disk(ids)).unwrap();
         }
-        // Partition 3 as BLKPG adds one, after Install Linux… or Remove Linux… moved it: no PARTUUID.
+        // Partition 3 as BLKPG adds one, after Install Linux or Remove Linux moved it: no PARTUUID.
         fs::create_dir_all(sys.join("nvme0n1p3")).unwrap();
         fs::write(sys.join("nvme0n1p3/partition"), "1\n").unwrap();
         fs::write(sys.join("nvme0n1p3/uevent"), "MAJOR=259\nMINOR=3\nDEVNAME=nvme0n1p3\nDEVTYPE=partition\nPARTN=3\n")

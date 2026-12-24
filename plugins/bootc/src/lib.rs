@@ -62,7 +62,7 @@ impl host::Plugin for Bootc {
         let sub = "A container image from its registry, run in memory".into();
         vec![Item {
             id: "bootc".into(),
-            title: "Container image…".into(),
+            title: "Container image".into(),
             sub,
             icon: "disc".into(),
             ..Default::default()

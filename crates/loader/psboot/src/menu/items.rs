@@ -79,8 +79,18 @@ pub(crate) fn listed<'a>(roots: impl Iterator<Item = &'a Root>) -> (Vec<ui::Item
                 off: off.is_some(),
                 ..Default::default()
             });
-            let (dev, name, id, title) = (r.dev.clone(), e.name.clone(), e.id.clone(), e.title.clone());
-            at.push(At { dev, name, id, title, why, off, program: e.program, look: e.look.clone() });
+            at.push(At {
+                dev: r.dev.clone(),
+                name: e.name.clone(),
+                id: e.id.clone(),
+                title: e.title.clone(),
+                version: e.version.clone(),
+                system: e.system.clone(),
+                why,
+                off,
+                program: e.program,
+                look: e.look.clone(),
+            });
         }
     }
     (shown, at)
@@ -116,7 +126,7 @@ pub(crate) fn look_of(roots: &[Root], dev: &Path, list: &[(PathBuf, bls::Entry)]
 
 pub(super) fn advanced_item() -> ui::Item {
     let look = ui::Look::system("advanced", "Advanced", ui::accent::SYSTEM);
-    ui::Item { title: "Advanced".into(), root: "Other ways to boot, and setup".into(), look, ..Default::default() }
+    ui::Item { title: "Advanced".into(), look, ..Default::default() }
 }
 
 /// The menu's corner: the plugins' icons `corner`, then power's.
