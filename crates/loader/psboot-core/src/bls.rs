@@ -435,6 +435,25 @@ pub fn trees(top: &Path) -> Vec<PathBuf> {
     LAYOUTS.lock().unwrap().iter().flat_map(|l| l.trees(top)).collect()
 }
 
+/// The root= the kernel takes: the last.
+pub fn root_of(options: &[String]) -> Option<&str> {
+    options.iter().rev().find_map(|a| a.strip_prefix("root="))
+}
+
+/// A btrfs subvolume, as rootflags= names it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Subvolume<'a> {
+    Name(&'a str),
+    Id(&'a str),
+}
+
+/// The subvolume the last rootflags= names, by its name when it has both.
+pub fn subvolume_of(options: &[String]) -> Option<Subvolume<'_>> {
+    let flags = options.iter().rev().find_map(|a| a.strip_prefix("rootflags="))?;
+    let last = |key| flags.rsplit(',').find_map(|o| o.strip_prefix(key));
+    last("subvol=").map(Subvolume::Name).or_else(|| last("subvolid=").map(Subvolume::Id))
+}
+
 /// The entry's tree relative to its root, as a [`Layout`] knows it.
 pub fn tree_of(args: &[String]) -> Option<String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -474,6 +493,22 @@ pub fn title(conf: &Path, e: &Entry) -> String {
 mod tests {
     use super::*;
     use psboot_formats::bls::{entry_files, options};
+
+    #[test]
+    fn the_last_root_and_its_subvolume() {
+        let o = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert_eq!(root_of(&o("root=UUID=a ro root=UUID=b")), Some("UUID=b"));
+        assert_eq!(root_of(&o("ro noroot=x")), None);
+        for (options, want) in [
+            ("rootflags=subvol=@,compress=zstd:1", Some(Subvolume::Name("@"))),
+            ("rootflags=subvol=@ rootflags=subvol=@b", Some(Subvolume::Name("@b"))),
+            ("rootflags=subvolid=256", Some(Subvolume::Id("256"))),
+            ("rootflags=subvolid=256,subvol=@", Some(Subvolume::Name("@"))),
+            ("rootflags=subvol=@ rootflags=noatime", None),
+        ] {
+            assert_eq!(subvolume_of(&o(options)), want, "{options}");
+        }
+    }
 
     #[test]
     fn entry_file_names() {

@@ -179,6 +179,12 @@ pub(crate) fn peek_as(dev: &Path, at: &CStr, top: bool, kind: Option<&'static st
     peek_raw(dev, at, fs, fs.subvolume(dev, top).as_deref())
 }
 
+/// [`peek_as`] of the btrfs subvolume with the id `id`.
+pub(super) fn peek_subvolid(dev: &Path, at: &CStr, id: &str, kind: Option<&'static str>) -> io::Result<()> {
+    let fs = FsKind::of(dev, kind)?;
+    peek_raw(dev, at, fs, fs.subvolumes.then(|| format!("subvolid={id}")).as_deref())
+}
+
 /// Read-only without replaying a journal or log. A file system that does not mount so is not mounted: a replay
 /// writes to the disk.
 fn peek_raw(dev: &Path, at: &CStr, fs: FsKind, data: Option<&str>) -> io::Result<()> {

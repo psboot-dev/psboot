@@ -32,7 +32,7 @@ impl Systems {
             return None;
         }
         let options = options(e);
-        let named = value(&options, "root=").map(String::from);
+        let named = bls::root_of(&options).map(String::from);
         let root = match &named {
             Some(r) => r.clone(),
             None => self.auto(dev)?,

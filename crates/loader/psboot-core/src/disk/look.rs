@@ -1,5 +1,5 @@
 //! How a root's entries look: read from the trees they boot.
-use super::mount::{kind, peek_as, umount};
+use super::mount::{kind, peek_as, peek_subvolid, umount};
 use super::scan::node;
 use crate::{bls, icon};
 use psboot_formats::bls::{Entry, options};
@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 /// Where another root is mounted to look at it.
 const OTHER: &CStr = c"/tmp/psboot-root";
 
-/// The looks read from other roots in one scan: by device, subvolume, tree and the UKI's os-release.
-pub(super) type Looks = HashMap<(PathBuf, Option<String>, Option<String>, Option<String>), icon::Look>;
+/// The looks read from other roots in one scan: by device, subvolume, its id, tree and the UKI's os-release.
+pub(super) type Looks = HashMap<(PathBuf, [Option<String>; 4]), icon::Look>;
 
 /// How the entry looks: from its own tree when that has an os-release, else from the root= it names (a root apart from
 /// /boot, in a subvolume, on LVM, in an opened LUKS volume), mounted read-only for it.
@@ -21,20 +21,27 @@ pub(super) fn look(e: &Entry, dev: &Path, seen: &mut Looks) -> icon::Look {
     let opts = options(e);
     let rel = bls::tree_of(&opts);
     let (tree, uki) = (tree_on(Path::new(MNT), rel.as_deref()), e.osrel.as_deref());
-    let arg = |k: &str| opts.iter().find_map(|a| a.strip_prefix(k));
     let released = tree.as_deref().is_some_and(icon::has_release);
-    let other = (!released).then(|| arg("root=").and_then(node)).flatten().filter(|d| d != dev);
+    let other = (!released).then(|| bls::root_of(&opts).and_then(node)).flatten().filter(|d| d != dev);
     let tree = tree.unwrap_or_else(|| MNT.into());
     let Some(d) = other else { return look_on(Path::new(MNT), rel.as_deref(), &opts, uki) };
-    let subvol = arg("rootflags=").and_then(|f| f.split(',').find_map(|o| o.strip_prefix("subvol=")));
+    let (subvol, id) = match bls::subvolume_of(&opts) {
+        Some(bls::Subvolume::Name(n)) => (Some(n), None),
+        Some(bls::Subvolume::Id(n)) => (None, Some(n)),
+        None => (None, None),
+    };
     // A root's entries mostly name the one tree: it is mounted and read once.
     let named = rel.clone().or_else(|| bls::mounted_tree_of(&opts));
-    let key = (d.clone(), subvol.map(String::from), named, uki.map(String::from));
+    let key = (d.clone(), [subvol.map(String::from), id.map(String::from), named, uki.map(String::from)]);
     if let Some(l) = seen.get(&key) {
         return l.clone();
     }
     fs::create_dir_all(text(OTHER)).ok();
-    if let Err(e) = peek_as(&d, OTHER, subvol.is_some(), kind(&d)) {
+    let mounted = match id {
+        Some(id) => peek_subvolid(&d, OTHER, id, kind(&d)),
+        None => peek_as(&d, OTHER, subvol.is_some(), kind(&d)),
+    };
+    if let Err(e) = mounted {
         psboot_rt::debug!("{}: not mounted to read how its entries look ({e})", d.display());
         return icon::look(Path::new(MNT), &tree, uki);
     }

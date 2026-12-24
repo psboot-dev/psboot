@@ -7,7 +7,7 @@ use crate::bls;
 use psboot_blk::gpt;
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
-use psboot_formats::bls::{loader_id, options};
+use psboot_formats::bls::{loader_id, options, vercmp};
 use psboot_rt::{MNT, MNT_C, mapped};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -72,7 +72,7 @@ fn roots_named(dev: &Path) -> Vec<Option<String>> {
         .entries()
         .iter()
         .filter(|(_, e)| !e.missing)
-        .map(|(_, e)| options(e).iter().find_map(|a| a.strip_prefix("root=").map(String::from)))
+        .map(|(_, e)| bls::root_of(&options(e)).map(String::from))
         .collect();
     umount(MNT_C);
     roots
@@ -95,23 +95,34 @@ pub fn by_type_unlisted() -> Option<PathBuf> {
     })
 }
 
-/// The root systemd-gpt-auto-generator would mount: the first root partition of this architecture on the disk `dev` is
-/// on. It goes by the loader's EFI variable naming that disk, which a kexec cannot pass, so entries from an ESP need it
-/// as root=.
+/// The root systemd-gpt-auto-generator would mount from the disk `dev` is on. It goes by the loader's EFI variable
+/// naming that disk, which a kexec cannot pass, so entries from an ESP need it as root=.
 pub fn gpt_auto_root(dev: &Path) -> Option<String> {
     Sysfs.disks().into_iter().find_map(|(disk, sector)| {
         let table = gpt::table(&disk, sector);
         table
             .iter()
             .any(|e| Sysfs.partition(&disk, e.n).as_deref() == Some(dev))
-            .then(|| table.iter().find(|e| e.kind == gpt::ROOT).map(|e| format!("root=PARTUUID={}", e.uuid)))?
+            .then(|| newest_root(&table).map(|e| format!("root=PARTUUID={}", e.uuid)))?
     })
 }
 
+/// Of the root partitions of this architecture, as systemd's dissect-image.c picks: none marked no-auto, none that
+/// systemd-sysupdate labelled empty, and the one with the newest version in its label, the first of equals.
+fn newest_root(table: &[gpt::Entry]) -> Option<&gpt::Entry> {
+    let usable = |e: &&gpt::Entry| e.kind == gpt::ROOT && e.attrs & gpt::NO_AUTO == 0 && e.name != "_empty";
+    table.iter().filter(usable).reduce(|a, b| if vercmp(&b.name, &a.name).is_gt() { b } else { a })
+}
+
 /// A root= value's node: LABEL=, UUID=, PARTUUID=, /dev/disk/by-*, /dev/mapper/<name>, /dev/<vg>/<lv>.
+/// Without udev, by-id and by-path name nothing.
 pub fn node(spec: &str) -> Option<PathBuf> {
-    let by =
-        [("/dev/disk/by-label/", "LABEL="), ("/dev/disk/by-uuid/", "UUID="), ("/dev/disk/by-partuuid/", "PARTUUID=")];
+    let by = [
+        ("/dev/disk/by-label/", "LABEL="),
+        ("/dev/disk/by-uuid/", "UUID="),
+        ("/dev/disk/by-partuuid/", "PARTUUID="),
+        ("/dev/disk/by-partlabel/", "PARTLABEL="),
+    ];
     if let Some(s) = by.iter().find_map(|(dir, key)| spec.strip_prefix(dir).map(|v| format!("{key}{v}"))) {
         return Sysfs.find(&s, &|_| true);
     }
@@ -156,7 +167,7 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
                 unlisted.push(dev.clone());
             } else {
                 for (_, e) in &list {
-                    let root = options(e).iter().find_map(|a| a.strip_prefix("root=").map(String::from));
+                    let root = bls::root_of(&options(e)).map(String::from);
                     if !named.iter().any(|(d, r)| *d == dev && *r == root) {
                         named.push((dev.clone(), root));
                     }
@@ -217,6 +228,26 @@ mod tests {
         fn devices(&self) -> Vec<PathBuf> {
             vec![]
         }
+    }
+
+    #[test]
+    fn the_root_systemd_would_mount() {
+        let part = |n, kind: &str, name: &str, attrs| gpt::Entry {
+            n,
+            kind: kind.into(),
+            uuid: n.to_string(),
+            name: name.into(),
+            first_lba: 0,
+            last_lba: 0,
+            attrs,
+        };
+        let picked = |t: &[gpt::Entry]| newest_root(t).map(|e| e.n);
+        let (esp, a, b) = (part(1, gpt::ESP, "z", 0), part(2, gpt::ROOT, "os_9", 0), part(3, gpt::ROOT, "os_10", 0));
+        assert_eq!(picked(&[esp.clone(), a.clone(), b.clone()]), Some(3));
+        assert_eq!(picked(&[b.clone(), a.clone()]), Some(3));
+        assert_eq!(picked(&[a.clone(), part(4, gpt::ROOT, "os_9", 0)]), Some(2), "the first of equals");
+        assert_eq!(picked(&[a, part(5, gpt::ROOT, "os_11", gpt::NO_AUTO), part(6, gpt::ROOT, "_empty", 0)]), Some(2));
+        assert_eq!(picked(&[esp, part(7, gpt::ROOT, "os", gpt::NO_AUTO)]), None);
     }
 
     /// A Mac's disk with psboot's ESP and two systems, each a root with an ESP of its own: each root's entries are
