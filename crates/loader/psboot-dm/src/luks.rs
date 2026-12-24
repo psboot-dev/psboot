@@ -512,6 +512,9 @@ mod tests {
             let failed = crate::dm::remove_made();
             assert_eq!(failed.len(), held as usize * 2, "{failed:?}");
             assert_eq!(psboot_rt::mapped(&v.name()).is_none(), !held);
+            if held {
+                assert!(sh(&format!("dmsetup table {}", v.name())).ends_with(" error"), "its key is gone");
+            }
             forget().unwrap();
             assert!(kept() == held && !Path::new(KEYED).exists());
             drop(file);

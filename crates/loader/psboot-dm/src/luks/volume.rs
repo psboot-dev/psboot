@@ -1,12 +1,11 @@
 //! A LUKS volume's header, read from its device, and opening the volume.
 use super::crypto::{Hash, Secret, material};
-use super::keys::{KEYS, Key};
+use super::keys::{self, Key};
 use super::keyslots::unlock2;
 use super::{CSUM, JSON_MAX, KEY, MAGIC, MAGIC2, NAME, ROUNDS, SECONDARY_AT, bad, crypt, stopped, within, word};
 use crate::dm;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_json::Json;
-use psboot_rt::wipe;
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
@@ -141,16 +140,11 @@ impl Volume {
         let Some(mut t) = self.unlock(pass, stop)? else { return Ok(false) };
         let made = dm::create(&self.name(), std::slice::from_ref(&t));
         // Its key in hex.
-        wipe(&mut std::mem::take(&mut t.params).into_bytes());
+        psboot_rt::wipe_text(std::mem::take(&mut t.params));
         let dev = made?;
         psboot_rt::log!("{} is open as {}", self.dev.display(), dev.display());
         let mapped = dev.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        KEYS.lock().unwrap().push(Key {
-            name: self.name(),
-            uuid: self.uuid.clone(),
-            mapped,
-            pass: Secret(pass.to_vec()),
-        });
+        keys::keep(Key { name: self.name(), uuid: self.uuid.clone(), mapped, pass: Secret(pass.to_vec()) });
         Ok(true)
     }
 }
