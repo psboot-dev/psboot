@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 
 /// The bundle, in a root's /var.
 pub const DIR: &str = "lib/psboot/kernel";
+/// The bundle before it that a system came up on, kept by an update for when the new one does not start.
+pub const PREVIOUS: &str = "lib/psboot/kernel.previous";
 /// Its files: the kernel, the archive the kernel unpacks after the entry's initramfs (the kernel's modules and
 /// firmware, the units that put them in place), the kernel arguments it adds, the kernel's release, and the
 /// kernel configuration symbols of a kernel the machine runs, by which an image's own counts as one.
@@ -13,6 +15,12 @@ pub const FILES: [&str; 5] = ["vmlinuz", "bundle.img", "cmdline", "release", "na
 /// Beside them, when the machine has any: files on the ESP psboot was started from to unpack after the archive,
 /// one path a line (firmware the machine's vendor put there).
 pub const ESP: &str = "esp";
+/// Written beside them by psboot-install: the digests of the layers they came from, which tell one bundle from another.
+pub const DIGESTS: &str = "digests";
+/// Where the running system has the bundle's files, among them the [`DIGESTS`] of the one psboot booted.
+pub const RUN: &str = "/run/psboot-kernel";
+/// What the bundle's archive has that is copied to /run.
+pub const TO_RUN: &str = "usr/lib/psboot-kernel/run";
 
 /// The words of a file of kernel arguments or symbols, without its comments.
 pub fn words(text: &str) -> Vec<String> {

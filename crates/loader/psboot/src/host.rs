@@ -34,6 +34,8 @@ pub enum Picked {
     Roots(Vec<Root>),
     /// The disks changed: scan them again.
     Rescan,
+    /// The entry of this number of the root on this device: it boots, as picked in the menu.
+    Entry(PathBuf, usize),
 }
 
 /// A part of psboot: what a feature or a machine adds. Every hook has a default that does nothing; they run
@@ -264,7 +266,7 @@ pub fn stop() {
 pub fn builtin() -> Vec<&'static dyn Plugin> {
     vec![
         // First: the others' prepare sees the kernel that boots.
-        &crate::kernel::Kernel,
+        &crate::kernel::KERNEL,
         #[cfg(feature = "plugins")]
         &crate::plugins::FILES,
         #[cfg(any(feature = "luks", feature = "lvm"))]

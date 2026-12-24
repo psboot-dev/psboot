@@ -152,7 +152,7 @@ Windows, macOS, the firmware's setup, Restart and Shut down have systemd-boot's 
 | `psboot.screen_top_offset=` | rows of the panel above the screen psboot is given, in decimal or `0x` hexadecimal, where the firmware left them out of it but drew its logo in the middle of the whole panel: the platform's logo and an entry's icon go where the firmware's logo was. Without it, 0. psboot-asahi's U-Boot passes it for a Mac's notch; kernel command line only |
 | `psboot.count=always` | count boots (`+3`, systemd-boot's boot counting) without EFI variables too |
 | `psboot.kexec_device_timeout=` | seconds the kexec waits at most for devices that are still coming (3), as a device half set up then (a USB-C port and the adapter behind it, a Mac's built-in keyboard) may not come up in the next kernel; 0 for no wait |
-| `psboot.kernel=` | `auto` (default): an entry whose image's kernel the machine does not run boots the kernel bundle in its /var ([Another kernel](#another-kernel)); `bundle`: any entry with one; `entry`: never |
+| `psboot.kernel=` | `auto` (default): an entry whose image's kernel the machine does not run boots the kernel bundle in its /var ([Another kernel](#another-kernel)); `previous`: the same with the bundle before it, where one is kept; `bundle`: any entry with one; `entry`: never |
 
 With `psboot.count=always`, an entry whose boot psboot counts gets `psboot.counted=<file system UUID>:<path>`: the
 entry file as renamed, its path from the top of the file system (a btrfs one's top level), for the system to rename
@@ -243,17 +243,19 @@ is in `crates/tools/psboot-build/sets/keymap/set`.
 
 ## Another kernel
 
-A machine that needs its own kernel (a PS5, a Mac) can still boot an image as it comes, Fedora's or a plain bootc one:
-the root's `/var/lib/psboot/kernel` has a kernel bundle, which psboot boots in place of the entry's kernel when that
-kernel sets none of the bundle's `native` configuration symbols, with the entry's own initramfs and the bundle's
-archive after it. The archive has the kernel's modules, its firmware and a unit that, before udev, copies them and
-the bundle's run files to `/run`; in the OS the modules are bound over `/usr/lib/modules`, firmware is looked up
-there first (`firmware_class.path=`), and a timer runs `<updater> kernel` daily, which fetches the bundle again when
-its artifact changed. The bind hides the image's own kernel folders while the OS runs: a tool that looks at the
-image's kernel there (kdump, `dracut`, `rpm -V`) sees the bundle's. Nothing in the image changes, so the image
-updates and rolls back as it always does; the kernel is the bundle's whatever deployment boots. ostree, composefs
-and plain BLS roots (a kernel named `vmlinuz-<release>` or `<release>/linux`) are known; the image's initramfs must
-start systemd.
+A machine that needs its own kernel (a PS5, a Mac) can still boot an image as it comes, Fedora's or a plain bootc
+one: the root's `/var/lib/psboot/kernel` has a kernel bundle, which psboot boots in place of the entry's kernel when
+that kernel sets none of the bundle's `native` configuration symbols, with the entry's own initramfs and the
+bundle's archive after it. The archive has the kernel's modules, its firmware and a unit that, before udev, copies
+them and the bundle's run files to `/run`; in the OS the modules are bound over `/usr/lib/modules`, firmware is
+looked up there first (`firmware_class.path=`), and a timer runs `<updater> kernel` daily, which fetches the bundle
+again when its artifact changed. The bundle the system runs on then stays as `kernel.previous`, whatever number of
+updates come before the next start: when a new kernel does not start, "Previous kernel" in the menu's Advanced boots
+on that one, once, and `psboot.kernel=previous` always. The bind hides the image's own kernel folders while the OS
+runs: a tool that looks at the image's kernel there (kdump, `dracut`, `rpm -V`) sees the bundle's. Nothing in the
+image changes, so the image updates and rolls back as it always does; the kernel is the bundle's whatever deployment
+boots. ostree, composefs and plain BLS roots (a kernel named `vmlinuz-<release>` or `<release>/linux`) are known;
+the image's initramfs must start systemd.
 
 `psboot-build bundle <modules> <out>` makes one (`psboot-build` says what it takes): `vmlinuz`, `bundle.img`,
 `cmdline` (arguments the entry gets where it names no such key), `release`, `native`, and `esp`, files of the ESP

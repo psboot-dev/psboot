@@ -112,15 +112,20 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 | `vmlinuz` | `psboot-build bundle` | psboot | The kernel. |
 | `bundle.img` | `psboot-build bundle` | psboot | A zstd cpio archive the kernel unpacks after the entry's initramfs: the kernel's modules, firmware, `RUN=`'s files and the unit that copies them to `/run`. |
 | `cmdline` | `psboot-build bundle` (`CMDLINE=` after its own `firmware_class.path=`) | psboot | Kernel arguments the entry gets where it names no such key. `#` starts a comment. |
-| `release` | `psboot-build bundle` | psboot-install | The kernel's release. |
+| `release` | `psboot-build bundle` | psboot, psboot-install | The kernel's release. |
 | `native` | `psboot-build bundle` (`NATIVE=`) | psboot, psboot-install | Configuration symbols of a kernel the machine runs (`CONFIG_X86_PS5`), one a line. |
 | `esp` | `psboot-build bundle` (`ESP=`), optional | psboot | Files of the ESP psboot was started from to unpack after the archive, one path a line. |
-| `digests` | psboot-install | psboot-install | The digests of the artifact's layers the files came from. |
+| `digests` | psboot-install | psboot, psboot-install | The digests of the artifact's layers the files came from. |
 | `image` | psboot-install | psboot-install | The artifact's reference. |
 
 - psboot boots a bundle only where `vmlinuz` and `bundle.img` are files.
 - psboot-install writes a new bundle in `kernel.new` beside it, then swaps the two directories in one step: psboot
   finds the old bundle or the new one, whole.
+- `/var/lib/psboot/kernel.previous/`: the bundle before it that a system came up on, whole, with the same files.
+  `psboot-install kernel` in the OS keeps the one the system runs on there before it swaps; one never booted is not
+  kept. psboot boots it when asked to (`psboot.kernel=previous`, "Previous kernel" in Advanced).
+- `/run/psboot-kernel/digests` in the OS: the `digests` of the bundle psboot booted, which psboot adds to the archive's
+  `usr/lib/psboot-kernel/run/`. Without it (an earlier psboot), `release` tells the bundle the system runs on.
 - The artifact: an OCI artifact, a layer a file, named by its `org.opencontainers.image.title`. `vmlinuz`,
   `bundle.img`, `cmdline`, `release` and `native` must be there. psboot-ps5 pushes
   `ghcr.io/<owner>/psboot-ps5-platform:latest`, psboot-asahi `ghcr.io/<owner>/psboot-asahi-platform:latest`.

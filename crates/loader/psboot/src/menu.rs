@@ -287,7 +287,15 @@ pub(crate) fn choose(
                 }
                 // Back in a plugin's own menu after an item of it.
                 resume.menu = if let Place::Menu(id) = place { Some(id) } else { None };
-                item_picked(roots, p.picked(place, n));
+                let what = p.picked(place, n);
+                if let Picked::Entry(dev, n) = &what
+                    && let Some(a) = entry(roots, dev, *n)
+                    && sure(&a)
+                    && let Some(c) = found(&a, None)
+                {
+                    return Ended::Chosen(c);
+                }
+                item_picked(roots, what);
             }
             Pick::Again => {}
         }
@@ -330,8 +338,14 @@ fn item_picked(roots: &mut Vec<Root>, what: Picked) {
             *roots = crate::scan();
             roots.extend(others);
         }
-        Picked::Nothing => {}
+        Picked::Nothing | Picked::Entry(..) => {}
     }
+}
+
+/// Entry `n` of the root on `dev`, as the menu has it.
+fn entry(roots: &[Root], dev: &Path, n: usize) -> Option<At> {
+    let (_, mut at) = listed(roots.iter().filter(|r| r.dev == dev).take(1));
+    (n < at.len()).then(|| at.swap_remove(n))
 }
 
 /// The entry `a` names, on its root now on /mnt; None, and a note, when it is no longer there.

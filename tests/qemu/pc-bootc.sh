@@ -181,7 +181,8 @@ fi
 # Another kernel: the install's /var has a bundle (psboot-build bundle) of BUNDLE_MODULES' kernel, whose symbol
 # the image's own kernel does not set. psboot boots it with the image's initramfs, the bundle's archive and a file of
 # the ESP it was started from (as a Mac's vendorfw); the OS comes up on it with the bundle's modules on
-# /usr/lib/modules, its firmware, its run files and its update timer, SELinux enforcing without denials.
+# /usr/lib/modules, its firmware, its run files and its update timer, SELinux enforcing without denials. Then on the
+# one kept before it, by Advanced's "Previous kernel".
 if have bundle BUNDLE_MODULES OVMF; then
     b="$W/bundle"
     rm -rf "$b" && mkdir -p "$b/run/systemd/system/multi-user.target.wants" "$b/esp/vendorfw"
@@ -197,6 +198,7 @@ for m in dummy tun veth; do
 done
 echo "PSBOOT-TEST selinux $(getenforce 2>/dev/null)"
 echo "PSBOOT-TEST label $(stat -c %C "/usr/lib/modules/$k/modules.dep" 2>/dev/null)"
+echo "PSBOOT-TEST digests $(cat /run/psboot-kernel/digests)"
 [ -s /run/psboot-kernel/firmware/psboot-test.fw ] && echo "PSBOOT-TEST esp file"
 systemctl list-timers --all --no-legend | grep -q psboot-kernel-update && echo "PSBOOT-TEST timer"
 # Without network-online.target: QEMU's NetworkManager starts hostnamed, whose socket Fedora's policy denies.
@@ -222,8 +224,11 @@ CHECKS
     for p in "$loop"p*; do
         sudo mount "$p" "$b/m" 2>/dev/null || continue
         if [ -d "$b/m/composefs" ]; then
-            sudo mkdir -p "$b/m/state/os/default/var/lib/psboot/kernel"
-            sudo cp "$b/out"/* "$b/m/state/os/default/var/lib/psboot/kernel/"
+            for k in kernel kernel.previous; do
+                sudo mkdir -p "$b/m/state/os/default/var/lib/psboot/$k"
+                sudo cp "$b/out"/* "$b/m/state/os/default/var/lib/psboot/$k/"
+                echo "sha256:$k" | sudo tee "$b/m/state/os/default/var/lib/psboot/$k/digests" >/dev/null
+            done
         fi
         sudo umount "$b/m"
     done
@@ -233,7 +238,8 @@ CHECKS
     log="$(said bundle)"
     grep -a "PSBOOT-TEST\|psboot: .*kernel" <<<"$log"
     check() { grep -aq "$1" <<<"$log" || { echo "bundle: $2"; exit 1; }; }
-    check "psboot: .*: booting the kernel in its /var/lib/psboot/kernel" "psboot did not boot the bundle"
+    check "psboot: .*: booting the kernel in its /var/lib/psboot/kernel[[:space:]]*$" "psboot did not boot the bundle"
+    check "PSBOOT-TEST digests sha256:kernel[[:space:]]*$" "the system does not know its bundle"
     check "PSBOOT-TEST uname $want" "not booted on $want"
     check "PSBOOT-TEST modules .*psboot-kernel/modules" "/usr/lib/modules is not the bundle's"
     check "PSBOOT-TEST modprobe " "no module loaded from the bundle"
@@ -244,5 +250,9 @@ CHECKS
         check "PSBOOT-TEST label .*modules_object_t" "the modules are not labeled as modules"
         ! grep -aq "PSBOOT-TEST avc " <<<"$log" || { echo "bundle: SELinux denials"; exit 1; }
     fi
+    BOOTC_DISK="$W/bundle.img" ESP_FILE="$W/psboot-test.cpio" FW=uefi KEYS=end,left,ret STEPS="psboot: Advanced:ret" \
+        run bundle-previous "PSBOOT-TEST digests sha256:kernel.previous" "psboot.root=LABEL=EFI-SYSTEM"
+    told bundle-previous "booting the kernel in its /var/lib/psboot/kernel.previous" ||
+        { echo "bundle-previous: psboot did not boot the bundle kept"; exit 1; }
     rm -rf "$W/bundle.img" "$b"
 fi
