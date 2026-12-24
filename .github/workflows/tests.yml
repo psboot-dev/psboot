@@ -111,6 +111,7 @@ jobs:
           cargo test --locked -p psboot-ui --no-default-features
           cargo test --locked --manifest-path plugins/Cargo.toml
           cargo test --locked --manifest-path stub/Cargo.toml
+          cargo test --locked --manifest-path uefi/Cargo.toml
           # Each built-in plugin builds without the others.
           features="$(cargo metadata -q --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "psboot") | .features | keys[] | select(. != "default")')"
           for f in "" $features; do

@@ -55,11 +55,48 @@ index 00000000..b6969100
 +
 +/ {
 +};
+diff --git a/arch/x86/include/asm/e820.h b/arch/x86/include/asm/e820.h
+index a535818b..a94c27b3 100644
+--- a/arch/x86/include/asm/e820.h
++++ b/arch/x86/include/asm/e820.h
+@@ -27,6 +27,14 @@ enum e820_type {
+ 	E820_COUNT,
+ };
+ 
++/*
++ * psboot's shim's own, an E820 type in the low half: RAM its page tables do not
++ * map, which is the OS's alone, and a platform's ACPI tables, which stay in the
++ * memory map Linux hands on across kexec (the BGRT's logo is there).
++ */
++#define E820_UNMAPPED	(0x70730000 | E820_RAM)
++#define E820_ACPI_KEPT	(0x70730000 | E820_ACPI)
++
+ struct e820_entry {
+ 	__u64 addr;	/* start of memory segment */
+ 	__u64 size;	/* size of memory segment */
 diff --git a/arch/x86/lib/e820.c b/arch/x86/lib/e820.c
-index bcc5f6f3..29946284 100644
+index bcc5f6f3..56ef1ef8 100644
 --- a/arch/x86/lib/e820.c
 +++ b/arch/x86/lib/e820.c
-@@ -166,11 +166,13 @@ void lmb_arch_add_memory(void)
+@@ -130,6 +130,17 @@ void efi_add_known_memory(void)
+ 		case E820_ACPI:
+ 			type = EFI_ACPI_RECLAIM_MEMORY;
+ 			break;
++		case E820_ACPI_KEPT:
++			type = EFI_ACPI_RECLAIM_MEMORY | EFI_MEMORY_KEPT;
++			break;
++		case E820_UNMAPPED:
++			/*
++			 * The OS's once boot services end. lmb, which allocates,
++			 * has it not, and what is free there Linux's EFI stub
++			 * asks for by address.
++			 */
++			type = EFI_LOADER_DATA;
++			break;
+ 		case E820_NVS:
+ 			type = EFI_ACPI_MEMORY_NVS;
+ 			break;
+@@ -166,11 +177,13 @@ void lmb_arch_add_memory(void)
  			size = e820[i].size;
  			rgn_top = start + size;
  
@@ -78,6 +115,20 @@ index bcc5f6f3..29946284 100644
  
  			lmb_add(start, size);
  		}
+diff --git a/arch/x86/lib/zimage.c b/arch/x86/lib/zimage.c
+index a5f2231a..9779a8fa 100644
+--- a/arch/x86/lib/zimage.c
++++ b/arch/x86/lib/zimage.c
+@@ -289,6 +289,9 @@ int setup_zimage(struct boot_params *setup_base, char *cmd_line, int auto_boot,
+ 		setup_base->e820_entries = install_e820_map(
+ 			ARRAY_SIZE(setup_base->e820_map), setup_base->e820_map);
+ 	}
++	/* E820_UNMAPPED and E820_ACPI_KEPT as Linux knows them */
++	for (int i = 0; i < setup_base->e820_entries; i++)
++		setup_base->e820_map[i].type &= 0xffff;
+ 
+ 	if (bootproto == 0x0100) {
+ 		setup_base->screen_info.cl_magic = COMMAND_LINE_MAGIC;
 diff --git a/board/psboot/arm64/Kconfig b/board/psboot/arm64/Kconfig
 new file mode 100644
 index 00000000..70065e6c
@@ -114,7 +165,7 @@ index 00000000..dcfc2937
 +obj-y += board.o
 diff --git a/board/psboot/arm64/board.c b/board/psboot/arm64/board.c
 new file mode 100644
-index 00000000..e2a0ec91
+index 00000000..456d5349
 --- /dev/null
 +++ b/board/psboot/arm64/board.c
 @@ -0,0 +1,141 @@
@@ -259,6 +310,28 @@ index 00000000..e2a0ec91
 +{
 +	return 0;
 +}
+diff --git a/cmd/bootefi.c b/cmd/bootefi.c
+index 37165f1a..3dade071 100644
+--- a/cmd/bootefi.c
++++ b/cmd/bootefi.c
+@@ -158,6 +158,8 @@ static int do_bootefi(struct cmd_tbl *cmdtp, int flag, int argc,
+ 
+ 			rd_len = hextoul(++end, NULL);
+ 			initrd = map_sysmem(rd_addr, rd_len);
++			/* The OS gets it back. */
++			efi_add_memory_map(rd_addr, rd_len, EFI_BOOT_SERVICES_DATA);
+ 			++fdt_arg;
+ 		}
+ 	}
+@@ -212,6 +214,8 @@ static int do_bootefi(struct cmd_tbl *cmdtp, int flag, int argc,
+ 			size = strtoul(++p, NULL, 16);
+ 			if (!size)
+ 				return CMD_RET_USAGE;
++			/* Kept from EFI allocations until it is loaded; the OS gets it back. */
++			efi_add_memory_map(addr, size, EFI_BOOT_SERVICES_DATA);
+ 			efi_clear_bootdev();
+ 		} else {
+ 			/* Image should be already loaded */
 diff --git a/drivers/block/blkmap.c b/drivers/block/blkmap.c
 index 473c65b5..88e0c379 100644
 --- a/drivers/block/blkmap.c
@@ -292,9 +365,10 @@ index 473c65b5..88e0c379 100644
  
  static ulong blkmap_blk_read_slice(struct blkmap *bm, struct blkmap_slice *bms,
 diff --git a/drivers/video/coreboot.c b/drivers/video/coreboot.c
+index 9aede262..63a273e9 100644
 --- a/drivers/video/coreboot.c
 +++ b/drivers/video/coreboot.c
-@@ -56,7 +56,7 @@
+@@ -56,7 +56,7 @@ static int coreboot_video_probe(struct udevice *dev)
  		goto err;
  	}
  
@@ -303,37 +377,6 @@ diff --git a/drivers/video/coreboot.c b/drivers/video/coreboot.c
  	if (ret) {
  		ret = log_msg_ret("setup", ret);
  		goto err;
-diff --git a/lib/efi_loader/efi_gop.c b/lib/efi_loader/efi_gop.c
---- a/lib/efi_loader/efi_gop.c
-+++ b/lib/efi_loader/efi_gop.c
-@@ -527,7 +527,8 @@
- 	gopobj->mode.info = &gopobj->info;
- 	gopobj->mode.info_size = sizeof(gopobj->info);
- 
--	gopobj->mode.fb_base = (uintptr_t)priv->fb;
-+	/* With VIDEO_COPY, priv->fb is U-Boot's copy: the OS needs the screen's own */
-+	gopobj->mode.fb_base = plat->copy_base ? plat->copy_base : (uintptr_t)priv->fb;
- 	gopobj->mode.fb_size = fb_size;
- 
- 	gopobj->info.version = 0;
-diff --git a/lib/efi_loader/efi_memory.c b/lib/efi_loader/efi_memory.c
-index c3da7c20..7263410d 100644
---- a/lib/efi_loader/efi_memory.c
-+++ b/lib/efi_loader/efi_memory.c
-@@ -290,6 +290,13 @@ efi_status_t efi_update_memory_map(u64 start, u64 pages, int memory_type,
- 	case EFI_MMAP_IO:
- 		newlist->desc.attribute = EFI_MEMORY_RUNTIME;
- 		break;
-+	case EFI_ACPI_RECLAIM_MEMORY:
-+		/*
-+		 * Runtime too, so it stays in the memory map Linux hands on
-+		 * across kexec: the BGRT's logo is there.
-+		 */
-+		newlist->desc.attribute = EFI_MEMORY_WB | EFI_MEMORY_RUNTIME;
-+		break;
- 	default:
- 		newlist->desc.attribute = EFI_MEMORY_WB;
- 		break;
 diff --git a/include/configs/psboot-arm64.h b/include/configs/psboot-arm64.h
 new file mode 100644
 index 00000000..aa4b5b42
@@ -344,10 +387,64 @@ index 00000000..aa4b5b42
 +#ifndef __PSBOOT_ARM64_H
 +#define __PSBOOT_ARM64_H
 +#endif
+diff --git a/include/efi_loader.h b/include/efi_loader.h
+index 7b865fe9..5939c32e 100644
+--- a/include/efi_loader.h
++++ b/include/efi_loader.h
+@@ -919,6 +919,11 @@ efi_status_t efi_get_memory_map(efi_uintn_t *memory_map_size,
+ 				efi_uintn_t *map_key,
+ 				efi_uintn_t *descriptor_size,
+ 				uint32_t *descriptor_version);
++/*
++ * With a memory type: runtime memory too, so the range stays in the memory map
++ * Linux hands on across kexec.
++ */
++#define EFI_MEMORY_KEPT 0x10000
+ /* Adds a range into the EFI memory map */
+ efi_status_t efi_add_memory_map(u64 start, u64 size, int memory_type);
+ 
+diff --git a/lib/efi_loader/efi_gop.c b/lib/efi_loader/efi_gop.c
+index ae44d140..a4bf941d 100644
+--- a/lib/efi_loader/efi_gop.c
++++ b/lib/efi_loader/efi_gop.c
+@@ -527,7 +527,8 @@ efi_status_t efi_gop_register(void)
+ 	gopobj->mode.info = &gopobj->info;
+ 	gopobj->mode.info_size = sizeof(gopobj->info);
+ 
+-	gopobj->mode.fb_base = (uintptr_t)priv->fb;
++	/* With VIDEO_COPY, priv->fb is U-Boot's copy: the OS needs the screen's own */
++	gopobj->mode.fb_base = plat->copy_base ? plat->copy_base : (uintptr_t)priv->fb;
+ 	gopobj->mode.fb_size = fb_size;
+ 
+ 	gopobj->info.version = 0;
+diff --git a/lib/efi_loader/efi_memory.c b/lib/efi_loader/efi_memory.c
+index c3da7c20..1d866421 100644
+--- a/lib/efi_loader/efi_memory.c
++++ b/lib/efi_loader/efi_memory.c
+@@ -262,7 +262,9 @@ efi_status_t efi_update_memory_map(u64 start, u64 pages, int memory_type,
+ 	bool carve_again;
+ 	uint64_t carved_pages = 0;
+ 	struct efi_event *evt;
++	bool kept = memory_type & EFI_MEMORY_KEPT;
+ 
++	memory_type &= ~EFI_MEMORY_KEPT;
+ 	EFI_PRINT("%s: 0x%llx 0x%llx %d %s %s\n", __func__,
+ 		  start, pages, memory_type, overlap_conventional ?
+ 		  "yes" : "no", remove ? "remove" : "add");
+@@ -294,6 +296,8 @@ efi_status_t efi_update_memory_map(u64 start, u64 pages, int memory_type,
+ 		newlist->desc.attribute = EFI_MEMORY_WB;
+ 		break;
+ 	}
++	if (kept)
++		newlist->desc.attribute |= EFI_MEMORY_RUNTIME;
+ 
+ 	/* Add our new map */
+ 	do {
 diff --git a/lib/efi_loader/efi_setup.c b/lib/efi_loader/efi_setup.c
+index f302bb62..1b9e98f3 100644
 --- a/lib/efi_loader/efi_setup.c
 +++ b/lib/efi_loader/efi_setup.c
-@@ -154,7 +154,8 @@
+@@ -154,7 +154,8 @@ static efi_status_t efi_init_capsule(void)
   */
  static efi_status_t efi_init_os_indications(void)
  {
@@ -357,19 +454,6 @@ diff --git a/lib/efi_loader/efi_setup.c b/lib/efi_loader/efi_setup.c
  
  	if (IS_ENABLED(CONFIG_EFI_HAVE_CAPSULE_SUPPORT))
  		os_indications_supported |=
-diff --git a/cmd/bootefi.c b/cmd/bootefi.c
-index 37165f1a..f0af4aa0 100644
---- a/cmd/bootefi.c
-+++ b/cmd/bootefi.c
-@@ -212,6 +212,8 @@ static int do_bootefi(struct cmd_tbl *cmdtp, int flag, int argc,
- 			size = strtoul(++p, NULL, 16);
- 			if (!size)
- 				return CMD_RET_USAGE;
-+			/* Kept from EFI allocations until it is loaded; the OS gets it back. */
-+			efi_add_memory_map(addr, size, EFI_BOOT_SERVICES_DATA);
- 			efi_clear_bootdev();
- 		} else {
- 			/* Image should be already loaded */
 diff --git a/lib/efi_loader/efi_smbios.c b/lib/efi_loader/efi_smbios.c
 index 8d2ef6de..0b7a82ce 100644
 --- a/lib/efi_loader/efi_smbios.c
