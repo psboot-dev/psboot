@@ -209,14 +209,18 @@ fn mount(dev: &str) -> Result<String, String> {
     if let Some((at, _)) = mounted.iter().find(|(_, i)| image.is_some() && *i == image) {
         return Ok(at.clone());
     }
+    let node = Path::new(dev);
+    if image.is_none() && !Sysfs.devices().iter().any(|d| d == node) {
+        return Err(format!("{dev}: no block device"));
+    }
     // Open until mounted.
     let looped = image.as_ref().map(|i| disk::loop_device(i).map_err(|e| format!("{dev}: {e}"))).transpose()?;
-    let dev = looped.as_ref().map_or(Path::new(dev), |(d, _)| d.as_path());
-    if looped.is_none() && !disks().iter().any(|d| Path::new(&d.dev) == dev) {
-        return Err(format!("{}: no file system", dev.display()));
-    }
+    let dev = looped.as_ref().map_or(node, |(d, _)| d.as_path());
     let at = format!("{}/{}", scratch::PLUGIN_MOUNTS, dev.file_name().unwrap_or_default().to_string_lossy());
     if !mounted.iter().any(|(m, _)| *m == at) {
+        if looped.is_none() && probe(dev).is_none() {
+            return Err(format!("{}: no file system", dev.display()));
+        }
         fs::create_dir_all(&at).map_err(|e| e.to_string())?;
         disk::peek_at(dev, &at, true).map_err(|e| e.to_string())?;
         mounted.push((at.clone(), image));
