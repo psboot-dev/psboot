@@ -1,6 +1,6 @@
 //! psboot's own directory, as GRUB's prefix: `psboot` at the top of the partition its image was started from, as
 //! the Boot Loader Interface's variables name it, or what `psboot.dir=<spec>[:<dir>]` on the kernel command line
-//! names (no `<dir>`: `psboot` at the top of `<spec>`).
+//! names (no `<dir>`: `psboot` at the top of `<spec>`, which has no `:`).
 use crate::disk;
 use psboot_rt::{efivar, log};
 use std::cell::Cell;
@@ -225,6 +225,7 @@ mod tests {
         assert_eq!(place_in("psboot.dir=LABEL=BOOT:../own", &d), None);
         assert_eq!(place_in("psboot.dir=LABEL=BOOT:/", &d), at("LABEL=BOOT", ""));
         assert_eq!(place_in("psboot.dir=UUID=1 psboot.dir=/dev/sda1", &d), at("/dev/sda1", "psboot"));
+        assert_eq!(place_in("psboot.dir=LABEL=a:b", &d), at("LABEL=a", "b"));
         assert_eq!(place_in("psboot.dir=", &d), None);
         fs::remove_dir_all(d).unwrap();
     }
