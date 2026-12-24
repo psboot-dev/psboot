@@ -9,6 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 
+/// The place of the plugins' items in Settings, after the corner's icons.
+pub(crate) const SETTINGS: Place = Place::Menu("settings");
+
 /// An entry in the menu: its root, its file as [`bls::loader_id`] names it, and why to ask before it boots.
 #[derive(Clone, Default)]
 pub(crate) struct At {
@@ -391,7 +394,7 @@ pub(crate) use items::{items, listed};
 #[cfg(test)]
 pub(crate) use submenu::looked;
 use submenu::{CAME, advanced, has_advanced, opened, submenu};
-pub(crate) use submenu::{SETTINGS, behind, came, looking, submenus, take_behind};
+pub(crate) use submenu::{behind, came, looking, submenus, take_behind};
 pub(crate) use versions::grouped;
 
 #[cfg(test)]

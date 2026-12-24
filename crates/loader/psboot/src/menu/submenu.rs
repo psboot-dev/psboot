@@ -1,7 +1,7 @@
 //! Advanced, Settings, the plugins' own menus, and the root looked for behind the menu.
 use super::hot::{ended, kinds, typed_key};
 use super::items::{Found, items, listed};
-use super::{Pick, Resume, console, notes, shell, waited};
+use super::{Pick, Resume, SETTINGS, console, notes, shell, waited};
 use crate::{Behind, Picked, Place, Plugin, Root, Step, Submenu, log, plugins, themes, ui};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -26,9 +26,6 @@ pub(super) fn submenu(place: Place, title: &str) -> Pick {
 pub(crate) fn submenus() -> Vec<(&'static dyn Plugin, Submenu)> {
     plugins().iter().filter_map(|p| p.submenu().map(|m| (*p, m))).collect()
 }
-
-/// The place of the plugins' items in Settings, after the corner's icons.
-pub(crate) const SETTINGS: Place = Place::Menu("settings");
 
 /// What an item of Advanced is.
 enum Of {
