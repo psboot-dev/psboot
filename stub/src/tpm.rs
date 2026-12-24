@@ -1,4 +1,5 @@
 //! The firmware's TPM, through EFI_TCG2_PROTOCOL, when it has one.
+use crate::efi::{free_pages, pages};
 use core::ffi::c_void;
 use uefi_raw::table::boot::BootServices;
 use uefi_raw::{Guid, Status, guid};
@@ -70,32 +71,44 @@ struct EventHeader {
     kind: u32,
 }
 
-/// EFI_TCG2_EVENT, with up to 64 bytes logged.
-#[repr(C, packed)]
-struct Event {
-    size: u32,
-    header: EventHeader,
-    what: [u8; 64],
-}
+/// EFI_TCG2_EVENT: its size, header and data.
+const EVENT_HEAD: usize = 4 + size_of::<EventHeader>();
 
+const EV_EVENT_TAG: u32 = 6;
 const EV_IPL: u32 = 0xd;
 
-/// Extends PCR `pcr` with `data` in every active bank and logs it as an EV_IPL event described by `what`, as
-/// systemd's tpm_log_ipl_event; whether it did.
-pub unsafe fn measure(bs: &BootServices, pcr: u32, data: &[u8], what: &[u8]) -> bool {
-    unsafe { log(bs, pcr, EV_IPL, data, what) }
+/// The bytes of `w`.
+pub fn bytes(w: &[u16]) -> &[u8] {
+    unsafe { core::slice::from_raw_parts(w.as_ptr().cast(), size_of_val(w)) }
 }
 
-/// Extends PCR `pcr` with `data` and logs it as a `kind` event whose data is `what` (up to 64 bytes).
-pub unsafe fn log(bs: &BootServices, pcr: u32, kind: u32, data: &[u8], what: &[u8]) -> bool {
+/// Extends PCR `pcr` with `data` in every active bank and logs it as an EV_IPL event described by `what` (with its
+/// NUL), as systemd's tpm_log_ipl_event; whether it did.
+pub unsafe fn measure(bs: &BootServices, pcr: u32, data: &[u8], what: &[u16]) -> bool {
+    unsafe { log(bs, pcr, EV_IPL, data, &[bytes(what)]) }
+}
+
+/// The same as an EV_EVENT_TAG event `tag`, as systemd's tpm_log_tagged_event and Linux's EFI stub log it.
+pub unsafe fn tagged(bs: &BootServices, pcr: u32, tag: u32, data: &[u8], what: &[u8]) -> bool {
+    unsafe { log(bs, pcr, EV_EVENT_TAG, data, &[&tag.to_le_bytes(), &(what.len() as u32).to_le_bytes(), what]) }
+}
+
+/// Extends PCR `pcr` with `data` and logs it as a `kind` event whose data is `what`, joined.
+unsafe fn log(bs: &BootServices, pcr: u32, kind: u32, data: &[u8], what: &[&[u8]]) -> bool {
     unsafe {
         let Some((t, _)) = find(bs) else { return false };
-        let n = what.len().min(64);
+        let size = EVENT_HEAD + what.iter().map(|w| w.len()).sum::<usize>();
+        let Ok(p) = pages(bs, size) else { return false };
         let header = EventHeader { size: size_of::<EventHeader>() as u32, version: 1, pcr, kind };
-        let size = (size_of::<Event>() - 64 + n) as u32;
-        let mut e = Event { size, header, what: [0; 64] };
-        e.what[..n].copy_from_slice(&what[..n]);
-        let data_at = data.as_ptr() as u64;
-        ((*t).hash_log_extend)(t, 0, data_at, data.len() as u64, (&raw const e).cast()) == Status::SUCCESS
+        p.cast::<u32>().write_unaligned(size as u32);
+        p.add(4).cast::<EventHeader>().write_unaligned(header);
+        let mut at = p.add(EVENT_HEAD);
+        for w in what {
+            at.copy_from_nonoverlapping(w.as_ptr(), w.len());
+            at = at.add(w.len());
+        }
+        let ok = ((*t).hash_log_extend)(t, 0, data.as_ptr() as u64, data.len() as u64, p.cast()) == Status::SUCCESS;
+        free_pages(bs, p, size);
+        ok
     }
 }

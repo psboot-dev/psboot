@@ -17,18 +17,33 @@ pub const MAX: usize = 32;
 /// Where EFI_FILE_INFO's name starts.
 const NAME: usize = core::mem::offset_of!(FileInfo, file_name);
 
-/// The addons' images as loaded, in order.
+#[derive(Clone, Copy)]
+pub struct Addon {
+    /// Its file's name, with its NUL.
+    pub name: &'static [u16],
+    /// As loaded.
+    pub image: &'static [u8],
+    /// Its DeviceTree, once it was installed.
+    pub tree: Option<&'static [u8]>,
+}
+
+/// The addons, in order.
 pub struct Addons {
-    image: [&'static [u8]; MAX],
+    a: [Addon; MAX],
     n: usize,
 }
 
-#[cfg(test)]
-pub const NONE: Addons = Addons { image: [&[]; MAX], n: 0 };
+impl core::ops::Deref for Addons {
+    type Target = [Addon];
 
-impl Addons {
-    pub fn iter(&self) -> impl Iterator<Item = &'static [u8]> + '_ {
-        self.image[..self.n].iter().copied()
+    fn deref(&self) -> &[Addon] {
+        &self.a[..self.n]
+    }
+}
+
+impl core::ops::DerefMut for Addons {
+    fn deref_mut(&mut self) -> &mut [Addon] {
+        &mut self.a[..self.n]
     }
 }
 
@@ -76,7 +91,7 @@ pub unsafe fn load(
     sb: bool,
     uname: Option<&[u8]>,
 ) -> Addons {
-    let mut a = Addons { image: [&[]; MAX], n: 0 };
+    let mut a = Addons { a: [Addon { name: &[], image: &[], tree: None }; MAX], n: 0 };
     unsafe {
         let Some(root) = root(bs, li) else { return a };
         let mut dir = Path::new();
@@ -186,7 +201,7 @@ unsafe fn from(
                 && section(b, b".linux").is_none()
                 && (uname.is_none() || section(b, b".uname").is_none_or(|u| Some(u) == uname))
             {
-                a.image[a.n] = b;
+                a.a[a.n] = Addon { name: &p.get()[dir.chars().len() + 1..], image: b, tree: None };
                 a.n += 1;
             }
         }

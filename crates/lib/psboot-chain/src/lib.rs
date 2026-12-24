@@ -1,5 +1,6 @@
 //! PsbootChain, the EFI variable by which psboot's plugins have psboot-stub start an image after a restart: a CD
-//! image in a file (version 1), or a FAT disk made of files (version 2).
+//! image in a file (version 1), or a FAT disk made of files (version 2). And what psboot and psboot-stub both read as
+//! systemd-stub does ([`ucs2`]).
 #![no_std]
 #[cfg(any(test, feature = "alloc"))]
 extern crate alloc;
@@ -191,6 +192,7 @@ pub use encode::{Content, cd, files, runs};
 
 #[cfg(any(test, feature = "alloc"))]
 pub mod load;
+pub mod ucs2;
 
 #[cfg(any(test, feature = "alloc"))]
 mod encode {
