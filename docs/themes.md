@@ -182,7 +182,7 @@ In it:
 | `picked.root` | what more there is to say of the picked row: the rows do not have to |
 | `image =` | `@glyph`, the entry's icon without its disc, in `tint` where it has one colour; `@mark/<id>`, that of an icon by id |
 | `when =` | `item.value`, `item.mark`; `item.section`, it begins a section; `item.on`, it is the one in use; `list.icons`, `list.on`, any row has an icon, is in use |
-| `__scroll__` | a panel beside `__menu__`, whose one child is as high of it as the part of the list that shows |
+| `__scroll__` | a panel beside `__menu__` (one that is a column), whose one child is as high of it as the part of the list that shows |
 
 psboot's other screens are drawn from the tree too; a `theme.ui` without these nodes gets the built-in ones with its
 own variables (`ask_*`, `prompt_*`, `key`, `key_held`, `key_focus`, `key_focus_text`, `sheet_*`):
@@ -212,6 +212,10 @@ page, the dialogs in text mode and whatever the theme has no part for are psboot
 text colour. Its PF2 fonts are read from `fonts/` beside `themes/` in its directory (as in BURG's own directory),
 from `themes/fonts/` and from the theme's own directory; a font it names that is not there is psboot's Inter. Its commands and keys map to psboot's own actions by
 a fixed table; nothing in a theme is run.
+
+Such a theme has one text an item, so psboot adds what else there is to say: a list's rows get their value after the
+name and `*` before the one in use, an entry with other versions a chevron on its corner (`>` after its name in text
+mode), and a line low on the screen says all there is of the picked one and the key for its versions.
 
 With a theme installed, Settings in the Advanced menu has Theme: Default (psboot's own look) and each theme by its
 directory name. The one picked is used at once and saved as `psboot.theme=` in `config`, the only word written, where

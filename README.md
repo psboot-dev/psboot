@@ -330,7 +330,14 @@ exFAT partition picked in the menu, after a screen that says so: "Download to a 
 psboot-install's config (`etc/psboot/install.conf`: `list=`, the catalog's list) may name `update=`, an https://
 directory with psboot's ESP files and their `SHA256SUMS`: then "Update psboot" in Settings, in the Advanced menu,
 downloads and checks the files that differ and, after a screen that lists them, puts them on the partition psboot was
-started from, nothing else on it changed. That is all psboot's menu has written besides `psboot/config`.
+started from, nothing else on it changed. What else the installer may write to a drive, each after a screen that says
+what changes:
+
+- "Install": a new partition in free space with nothing erased, or the whole drive or the partition picked erased;
+  with some layouts the boot entries on psboot's ESP too.
+- "Partition": the partitions changed in the partitioning tool, or a system psboot installed removed with its
+  partition and boot entries.
+- Before either, a partition table whose second copy is damaged written again from the whole one.
 
 What psboot shares with the images repository, psboot-ps5 and psboot-asahi is in
 [docs/contracts.md](docs/contracts.md): the image catalog, the method contract, the kernel bundle, the installer
