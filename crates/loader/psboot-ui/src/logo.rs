@@ -473,8 +473,8 @@ fn run<S: Screen>(out: S, parked: bool) {
 /// Starts it, unless psboot.logo_log=0 is on the kernel's command line: the screen is the log's from now on, the
 /// logo alone while psboot is quiet.
 pub fn start() {
-    let asked = psboot_rt::kernel_option("logo_log").as_deref().map(psboot_rt::boolean);
-    if asked == Some(Some(false)) {
+    let on = psboot_rt::kernel_switch("logo_log");
+    if on == Some(false) {
         return;
     }
     let logo = match Logo::read() {
@@ -485,7 +485,7 @@ pub fn start() {
             Some(l)
         }
         Err(e) => {
-            if asked.is_some() {
+            if on.is_some() || psboot_rt::kernel_option("logo_log").is_some() {
                 log!("psboot.logo_log: no boot logo from the firmware: {e}");
             }
             let b = psboot_rt::read_file(PICTURE, IMAGE_MAX).ok();

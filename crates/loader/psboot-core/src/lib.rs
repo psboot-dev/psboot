@@ -20,13 +20,18 @@ pub mod tpm;
 pub mod uki;
 pub mod version;
 
-use psboot_rt::{kernel_cmdline, option_in, read_all};
+use psboot_rt::{kernel_cmdline, option_in, read_all, switch_in};
 
 use std::io;
 
 /// The last `psboot.<key>=` on [`cmdline`].
 pub fn option(key: &str) -> Option<String> {
     option_in(&cmdline(), key)
+}
+
+/// What the last on/off `psboot.<key>` on [`cmdline`] says ([`psboot_rt::switch`]).
+pub fn switch(key: &str) -> Option<bool> {
+    switch_in(&cmdline(), key)
 }
 
 /// The kernel command line (PSBOOT_CMDLINE stands in for it in tests), then the words of psboot's config,

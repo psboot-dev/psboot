@@ -21,13 +21,13 @@ impl Plugin for Uefi {
     }
 
     fn found(&self, dev: &Path) {
-        if psboot_core::option("uefi").as_deref() != Some("0") {
+        if psboot_core::switch("uefi") != Some(false) {
             psboot_uboot::restore_from(dev)
         }
     }
 
     fn boot(&self, b: &Boot) {
-        if psboot_core::option("uefi").as_deref() == Some("0") {
+        if psboot_core::switch("uefi") == Some(false) {
             return;
         }
         match wrap(Path::new(MNT), &b.dev, &b.kernel, &b.initrd, &b.options.join(" "), Path::new(scratch::EFI)) {

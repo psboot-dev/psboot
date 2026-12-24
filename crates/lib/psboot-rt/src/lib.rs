@@ -50,6 +50,11 @@ pub fn boolean(v: &str) -> Option<bool> {
     }
 }
 
+/// What an on/off option says: alone it is on, else its value's [`boolean`].
+pub fn switch(value: Option<&str>) -> Option<bool> {
+    value.map_or(Some(true), boolean)
+}
+
 /// Zeroes `b`, in writes the compiler keeps: a passphrase is not left in memory that the next system can read.
 pub fn wipe<T: Copy + Default>(b: &mut [T]) {
     for x in b.iter_mut() {
@@ -164,7 +169,7 @@ pub fn say(line: &str) {
 
 /// psboot.quiet on the kernel's command line, else [`hush_by_default`]'s, and no [`loud`] yet.
 pub fn hushed() -> bool {
-    !LOUD.load(Ordering::Relaxed) && quiet(kernel_option("quiet").as_deref(), HUSH.load(Ordering::Relaxed))
+    !LOUD.load(Ordering::Relaxed) && kernel_switch("quiet").unwrap_or(HUSH.load(Ordering::Relaxed))
 }
 
 static HUSH: AtomicBool = AtomicBool::new(false);
@@ -172,11 +177,6 @@ static HUSH: AtomicBool = AtomicBool::new(false);
 /// [`hushed`] unless psboot.quiet=0: psboot's own default, not that of a program in the OS that logs.
 pub fn hush_by_default() {
     HUSH.store(true, Ordering::Relaxed);
-}
-
-/// psboot.quiet's value, if any, else `default`: one that is no boolean is none.
-fn quiet(value: Option<&str>, default: bool) -> bool {
-    value.and_then(boolean).unwrap_or(default)
 }
 
 /// [`log!`] on the console from now on: a shell has it, or something failed.
@@ -200,6 +200,19 @@ pub fn option_in(s: &str, key: &str) -> Option<String> {
         let (k, Some(v)) = key_value(a) else { return None };
         (k.strip_prefix("psboot.")? == key).then(|| v.to_string())
     })
+}
+
+/// What the last `psboot.<key>` of the command line `s` that is a [`switch`] says; None without one.
+pub fn switch_in(s: &str, key: &str) -> Option<bool> {
+    s.split_whitespace().rev().find_map(|a| {
+        let (k, v) = key_value(a);
+        (k.strip_prefix("psboot.")? == key).then(|| switch(v))?
+    })
+}
+
+/// [`switch_in`] of [`kernel_cmdline`] alone.
+pub fn kernel_switch(key: &str) -> Option<bool> {
+    switch_in(&kernel_cmdline(), key)
 }
 
 /// A command line word's key, and its value when it has one.
@@ -314,9 +327,19 @@ mod tests {
     }
 
     #[test]
-    fn quiet_by_default_unless_psboot_quiet_0() {
-        assert!(quiet(None, true) && quiet(Some("1"), true) && quiet(Some("yes"), false) && quiet(Some("x"), true));
-        assert!(!quiet(Some("0"), true) && !quiet(Some("off"), true) && !quiet(None, false));
+    fn an_on_off_option_takes_the_same_words_everywhere() {
+        let x = |s| switch_in(s, "x");
+        for on in
+            ["psboot.x", "psboot.x=1", "psboot.x=yes", "psboot.x=On", "psboot.x=0 psboot.x=true", "psboot.x=1 x=0"]
+        {
+            assert_eq!(x(on), Some(true), "{on}");
+        }
+        for off in ["psboot.x=0", "psboot.x=off", "psboot.x psboot.x=no", "psboot.x=0 psboot.x=maybe psboot.xy"] {
+            assert_eq!(x(off), Some(false), "{off}");
+        }
+        for none in ["", "x", "x=1", "psboot.x=", "psboot.x=2", "psboot.xy=1"] {
+            assert_eq!(x(none), None, "{none}");
+        }
     }
 
     #[test]
