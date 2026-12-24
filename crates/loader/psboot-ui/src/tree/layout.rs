@@ -6,7 +6,6 @@ use super::node::{Node, TREE_DEPTH};
 use super::pf2;
 use super::source::{self, Source};
 use super::value::{Axis, Bitmap, Dialect, Kind, Mode, Sheet, int, pick};
-use std::path::Path;
 
 /// Nodes below this depth are not laid out. A menu puts a template's subtree inside the screen's, so a laid
 /// tree may be twice as deep as a parsed one.
@@ -125,20 +124,19 @@ impl Laid {
     }
 }
 
-/// What layout needs from outside: the style sheet, where files are, and the sizes of images and text.
+/// What layout needs from outside: the style sheet, and the sizes of images and text.
 pub struct Env<'a> {
     pub sheet: Sheet<'a>,
-    pub themes_root: &'a Path,
-    /// The natural size of an image file, `None` when it does not load.
-    pub image_size: &'a dyn Fn(&Path) -> Option<(u32, u32)>,
+    /// The natural size of the image a bitmap names, `None` when it does not load.
+    pub image_size: &'a dyn Fn(&str) -> Option<(u32, u32)>,
     /// Width and line height of `text` in the font a `font` value names ([`pf2::DEFAULT`] where none does).
     pub text_size: &'a dyn Fn(&str, &str) -> (u32, u32),
 }
 
 impl Env<'_> {
-    /// An image's size; none in text mode, where bitmaps never load.
-    fn image(&self, p: &Path) -> Option<(u32, u32)> {
-        if self.sheet.mode == Mode::Text { None } else { (self.image_size)(p) }
+    /// The size of a bitmap's image; none in text mode, where bitmaps never load.
+    fn image(&self, b: &Bitmap) -> Option<(u32, u32)> {
+        b.file.as_deref().filter(|_| self.sheet.mode != Mode::Text).and_then(self.image_size)
     }
 }
 
@@ -196,8 +194,8 @@ fn sides(env: &Env, node: &Node, prefix: &str) -> Sides {
 /// The natural size of a frame piece: its normal image, else its selected one, else one cell for a fill.
 fn piece(env: &Env, node: &Node, key: &str) -> Option<(i32, i32)> {
     let v = env.sheet.get(node, key)?;
-    let halves = [false, true].map(|sel| Bitmap::parse(pick(v, sel), None, env.themes_root));
-    let loaded = halves.iter().find_map(|b| b.path().and_then(|p| env.image(p)));
+    let halves = [false, true].map(|sel| Bitmap::parse(pick(v, sel), None));
+    let loaded = halves.iter().find_map(|b| env.image(b));
     loaded.map(wh).or_else(|| halves.iter().any(|b| b.fill.is_some()).then_some(env.sheet.cell()))
 }
 
@@ -271,8 +269,8 @@ fn own_size(env: &Env, node: &Node, kind: Kind) -> (i32, i32) {
     let count = |key: &str, default: i64| s.get(node, key).map_or(default, int).clamp(0, 1000) as i32;
     // A bitmap's natural size, as `grub_menu_parse_bitmap` makes it: its picture's, else one cell for a fill.
     let bitmap = |v: &str| {
-        let b = Bitmap::parse(v, None, env.themes_root);
-        b.path().and_then(|p| env.image(p)).map(wh).or_else(|| b.fill.is_some().then_some(s.cell()))
+        let b = Bitmap::parse(v, None);
+        env.image(&b).map(wh).or_else(|| b.fill.is_some().then_some(s.cell()))
     };
     match kind {
         Kind::Image => s.get_state(node, "image").and_then(bitmap).unwrap_or((0, 0)),
@@ -846,12 +844,12 @@ pub fn scroll_to(screen: &mut Node, env: &Env, path: &[usize]) -> bool {
 pub(crate) mod tests {
     use super::*;
     use crate::tree::node::parse_str;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     /// Images are 10 x 20 unless their file name starts with `wxh-`, as in `$$/24x8-left.png`; text is 8 px per
     /// character (bold 9) and `px` high.
-    pub(crate) fn fake_image(p: &Path) -> Option<(u32, u32)> {
-        let name = p.file_name()?.to_str()?;
+    pub(crate) fn fake_image(name: &str) -> Option<(u32, u32)> {
+        let name = Path::new(name).file_name()?.to_str()?;
         if name.starts_with("missing") {
             return None;
         }
@@ -867,19 +865,15 @@ pub(crate) mod tests {
         (t.chars().count() as u32 * if f.bold { 9 } else { 8 }, f.px)
     }
 
-    /// `text` parsed in a new themes root that holds an empty file for each `$$/name` it names.
+    /// `text` parsed in a new themes root.
     pub(crate) fn setup(text: &str) -> (PathBuf, Node) {
         let dir = crate::tree::node::tests::scratch("layout");
-        for part in text.split("$$/").skip(1) {
-            let name: String = part.chars().take_while(|c| !matches!(c, '"' | ':' | ',')).collect();
-            crate::tree::node::tests::put(&dir, &name, "");
-        }
         let root = parse_str(&dir, text).0;
         (dir, root)
     }
 
-    pub(crate) fn env<'a>(root: &'a Node, dir: &'a Path) -> Env<'a> {
-        Env { sheet: Sheet::new(root), themes_root: dir, image_size: &fake_image, text_size: &fake_text }
+    pub(crate) fn env<'a>(root: &'a Node, _dir: &Path) -> Env<'a> {
+        Env { sheet: Sheet::new(root), image_size: &fake_image, text_size: &fake_text }
     }
 
     /// Lays out the `screen` of `text` at `w` x `h`.

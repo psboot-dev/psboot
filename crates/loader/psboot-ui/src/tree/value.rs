@@ -1,7 +1,6 @@
 //! Property values (menu/ext/widget.c, menu/ext/data_type.c): lookup through `class`, `normal:selected`, sizes,
 //! colours, bitmap specs, font names and the `parameters` of a template.
-use super::node::{Node, confine};
-use std::path::{Path, PathBuf};
+use super::node::Node;
 
 /// BURG's character cell in theme pixels (Unifont 16).
 pub const CELL_W: i32 = 8;
@@ -99,21 +98,19 @@ impl<'a> Sheet<'a> {
     /// One half of a colour value with its alpha; BURG's are opaque.
     pub fn rgba(&self, part: &str) -> Option<Rgba> {
         match self.dialect {
-            Dialect::Burg => color(part).map(|rgb| Rgba { rgb, a: 255 }),
+            Dialect::Burg => color(part).map(Rgba::opaque),
             Dialect::Native => native_color(part),
         }
     }
 
     /// One half of a bitmap value, as [`Bitmap::parse`]; a native one's colour field is a native colour, commas in
-    /// its parentheses included, a translucent one with 255 less its alpha in the top byte.
-    pub fn bitmap(&self, part: &str, default_fill: Option<u32>, themes_root: &Path) -> Bitmap {
+    /// its parentheses included.
+    pub fn bitmap(&self, part: &str, default_fill: Option<u32>) -> Bitmap {
         if self.dialect == Dialect::Burg {
-            return Bitmap::parse(part, default_fill, themes_root);
+            return Bitmap::parse(part, default_fill);
         }
-        let (mut b, c) = Bitmap::parse_with(part, default_fill, themes_root, true);
-        let c = c.and_then(|c| self.rgba(c)).filter(|c| c.a > 0);
-        b.color = c.map(|c| u32::from(255 - c.a) << 24 | c.rgb);
-        b
+        let (b, c) = Bitmap::parse_with(part, default_fill, true);
+        Bitmap { color: c.and_then(|c| self.rgba(c)).filter(|c| c.a > 0), ..b }
     }
 
     /// How many screen pixels a theme pixel is on a screen `h` pixels high: BURG's `max(1, h/1080)`, or for native
@@ -308,6 +305,12 @@ pub struct Rgba {
     pub a: u8,
 }
 
+impl Rgba {
+    pub fn opaque(rgb: u32) -> Rgba {
+        Rgba { rgb, a: 255 }
+    }
+}
+
 /// Colour functions inside colour functions at most.
 const COLOR_DEPTH: usize = 4;
 
@@ -412,16 +415,6 @@ pub enum Scale {
     MaxFit,
 }
 
-/// The file of a bitmap spec.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum File {
-    None,
-    /// A path that may be opened: below the themes root and through no link.
-    Found(PathBuf),
-    /// Why the named file may not be read.
-    Refused(String),
-}
-
 /// A bitmap value's file and the fields after it. A leading `(device)` keeps its commas.
 fn split_file(part: &str) -> (&str, &str) {
     let from = if part.starts_with('(') { part.find(')').unwrap_or(0) } else { 0 };
@@ -434,28 +427,23 @@ fn split_file(part: &str) -> (&str, &str) {
 /// `file[,scale[,color[,#fill]]]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bitmap {
-    pub file: File,
+    /// The name as written; `None` when there is none.
+    pub file: Option<String>,
     pub scale: Scale,
-    pub color: Option<u32>,
+    pub color: Option<Rgba>,
     /// `None` is BURG's -1: nothing is drawn when the file does not load. `Some(0)` is a solid fill in `color`,
     /// anything else a code point whose glyph is tiled.
     pub fill: Option<u32>,
 }
 
 impl Bitmap {
-    /// One half of a bitmap value. `default_fill` is `Some(0)` for the screen's background, else `None`. The file
-    /// is resolved relative to `themes_root` (`$$` gives absolute names below it).
-    pub fn parse(part: &str, default_fill: Option<u32>, themes_root: &Path) -> Bitmap {
-        Bitmap::parse_with(part, default_fill, themes_root, false).0
+    /// One half of a bitmap value. `default_fill` is `Some(0)` for the screen's background, else `None`.
+    pub fn parse(part: &str, default_fill: Option<u32>) -> Bitmap {
+        Bitmap::parse_with(part, default_fill, false).0
     }
 
     /// [`Bitmap::parse`], and the colour field as written. `nested`: a comma inside parentheses splits no field.
-    fn parse_with<'a>(
-        part: &'a str,
-        default_fill: Option<u32>,
-        themes_root: &Path,
-        nested: bool,
-    ) -> (Bitmap, Option<&'a str>) {
+    fn parse_with(part: &str, default_fill: Option<u32>, nested: bool) -> (Bitmap, Option<&str>) {
         let (file, rest) = split_file(part);
         let mut depth = 0u32;
         let mut f = rest.split(move |c| match c {
@@ -478,32 +466,19 @@ impl Bitmap {
             _ => Scale::Stretch,
         };
         let written = f.next();
-        let color = written.and_then(color);
+        let color = written.and_then(color).map(Rgba::opaque);
         let fill = match f.next() {
             Some(x) if x.starts_with('#') => Some(strtoul(&x[1..], 0).min(u64::from(u32::MAX)) as u32),
             _ => default_fill,
         };
-        let file = match file {
-            "" | "none" => File::None,
-            name => match confine(themes_root, Path::new(""), name) {
-                Ok(p) => File::Found(p),
-                Err(e) => File::Refused(e),
-            },
-        };
+        let file = Some(file).filter(|f| !matches!(*f, "" | "none")).map(String::from);
         (Bitmap { file, scale, color, fill }, written)
-    }
-
-    pub fn path(&self) -> Option<&Path> {
-        match &self.file {
-            File::Found(p) => Some(p),
-            _ => None,
-        }
     }
 }
 
 /// A bitmap property of `node` for its selection state.
-pub fn bitmap_of(sheet: &Sheet, node: &Node, key: &str, default_fill: Option<u32>, root: &Path) -> Option<Bitmap> {
-    sheet.get_state(node, key).map(|v| sheet.bitmap(v, default_fill, root))
+pub fn bitmap_of(sheet: &Sheet, node: &Node, key: &str, default_fill: Option<u32>) -> Option<Bitmap> {
+    sheet.get_state(node, key).map(|v| sheet.bitmap(v, default_fill))
 }
 
 /// A font name mapped to psboot's built-in Inter.
@@ -613,6 +588,7 @@ pub fn set_parm(node: &mut Node, name: &str, value: &str) {
 mod tests {
     use super::*;
     use crate::tree::node::parse_str;
+    use std::path::Path;
 
     fn tree(text: &str) -> Node {
         parse_str(Path::new("/themes"), text).0
@@ -768,14 +744,13 @@ mod tests {
         assert_eq!(n.rgba("#00000080"), c(0, 0x80));
         let b = Sheet::new(&t);
         assert_eq!((b.color("#fff"), b.color("gray"), b.rgba("#fff")), (Some(0xfff), Some(0xaaaaaa), c(0xfff, 255)));
-        let root = Path::new("/t");
-        assert_eq!(n.bitmap(",,#fff,#0", Some(0), root).color, Some(0xffffff));
-        assert_eq!(n.bitmap(",,none", None, root).color, None);
-        assert_eq!(b.bitmap(",,#fff,#0", Some(0), root), Bitmap::parse(",,#fff,#0", Some(0), root));
-        assert_eq!(b.bitmap(",,#fff,#0", Some(0), root).color, Some(0xfff));
-        let a = n.bitmap("x.png,center,alpha(#fff, 0.5),#0", None, root);
-        assert_eq!((a.scale, a.color, a.fill), (Scale::Center, Some(0x7f_ffffff), Some(0)));
-        assert_eq!(b.bitmap("x.png,,alpha(#fff,0.5),#0", None, root).fill, None);
+        assert_eq!(n.bitmap(",,#fff,#0", Some(0)).color, c(0xffffff, 255));
+        assert_eq!(n.bitmap(",,none", None).color, None);
+        assert_eq!(b.bitmap(",,#fff,#0", Some(0)), Bitmap::parse(",,#fff,#0", Some(0)));
+        assert_eq!(b.bitmap(",,#fff,#0", Some(0)).color, c(0xfff, 255));
+        let a = n.bitmap("x.png,center,alpha(#fff, 0.5),#0", None);
+        assert_eq!((a.scale, a.color, a.fill), (Scale::Center, c(0xffffff, 128), Some(0)));
+        assert_eq!(b.bitmap("x.png,,alpha(#fff,0.5),#0", None).fill, None);
     }
 
     #[test]
@@ -842,47 +817,34 @@ mod tests {
 
     #[test]
     fn bitmap_fields() {
-        let r = crate::tree::node::tests::scratch("bitmap");
-        crate::tree::node::tests::put(&r, "t/a.png", "");
-        let root = std::path::absolute(&r).unwrap();
-        let b = Bitmap::parse(&format!("{}/t/a.png,maxfit,blue,#0", root.display()), None, &r);
-        assert_eq!(b.file, File::Found(root.join("t/a.png")));
-        assert_eq!((b.scale, b.color, b.fill), (Scale::MaxFit, Some(0x0000aa), Some(0)));
-        let b = Bitmap::parse(",,blue", Some(0), &r);
-        assert_eq!((b.file, b.scale, b.color, b.fill), (File::None, Scale::Stretch, Some(0x0000aa), Some(0)));
-        let b = Bitmap::parse(",tiling,white/black,#0x2554", None, &r);
+        let blue = Some(Rgba::opaque(0x0000aa));
+        let b = Bitmap::parse("/themes/t/a.png,maxfit,blue,#0", None);
+        assert_eq!(b.file.as_deref(), Some("/themes/t/a.png"));
+        assert_eq!((b.scale, b.color, b.fill), (Scale::MaxFit, blue, Some(0)));
+        let b = Bitmap::parse(",,blue", Some(0));
+        assert_eq!((b.file, b.scale, b.color, b.fill), (None, Scale::Stretch, blue, Some(0)));
+        let b = Bitmap::parse(",tiling,white/black,#0x2554", None);
         assert_eq!((b.scale, b.fill), (Scale::Tiling, Some(0x2554)));
-        assert_eq!(Bitmap::parse("none", None, &r).file, File::None);
-        assert_eq!(Bitmap::parse("t/a.png,center", None, &r).scale, Scale::Center);
-        assert_eq!(Bitmap::parse("t/a.png,bogus", None, &r).file, File::Found(root.join("t/a.png")));
+        assert_eq!(Bitmap::parse("none", None).file, None);
+        assert_eq!(Bitmap::parse("t/a.png,center", None).scale, Scale::Center);
+        assert_eq!(Bitmap::parse("t/a.png,bogus", None).scale, Scale::Stretch);
+        // Metro's `background = "#250040"` names a file.
+        let b = Bitmap::parse("#250040", Some(0));
+        assert_eq!((b.file.as_deref(), b.color, b.fill), (Some("#250040"), None, Some(0)));
     }
 
     #[test]
     fn a_bitmap_fill_defaults_per_widget() {
-        assert_eq!(Bitmap::parse("x.png", None, Path::new("/t")).fill, None);
-        assert_eq!(Bitmap::parse("x.png", Some(0), Path::new("/t")).fill, Some(0));
-        assert_eq!(Bitmap::parse("x.png,,,0", None, Path::new("/t")).fill, None);
-    }
-
-    #[test]
-    fn a_bitmap_file_is_confined() {
-        let r = crate::tree::node::tests::scratch("bitmapout");
-        for bad in ["/etc/passwd", "../x.png", "(hd0,1)/boot/x.png,center", "t/../../x.png"] {
-            assert!(matches!(Bitmap::parse(bad, None, &r).file, File::Refused(_)), "{bad}");
-        }
-        crate::tree::node::tests::put(&r, "real.png", "");
-        std::os::unix::fs::symlink(r.join("real.png"), r.join("link.png")).unwrap();
-        assert!(matches!(Bitmap::parse("link.png", None, &r).file, File::Refused(_)));
-        // Metro's `background = "#250040"` names a file, which is not there.
-        let b = Bitmap::parse("#250040", Some(0), &r);
-        assert!(matches!(b.file, File::Refused(_)));
-        assert_eq!((b.color, b.fill), (None, Some(0)));
+        assert_eq!(Bitmap::parse("x.png", None).fill, None);
+        assert_eq!(Bitmap::parse("x.png", Some(0)).fill, Some(0));
+        assert_eq!(Bitmap::parse("x.png,,,0", None).fill, None);
     }
 
     #[test]
     fn a_device_name_keeps_its_commas() {
-        let b = Bitmap::parse("(hd0,1)/x.png,center,red", None, Path::new("/t"));
-        assert_eq!((b.scale, b.color), (Scale::Center, Some(0xaa0000)));
+        let b = Bitmap::parse("(hd0,1)/x.png,center,red", None);
+        assert_eq!(b.file.as_deref(), Some("(hd0,1)/x.png"));
+        assert_eq!((b.scale, b.color), (Scale::Center, Some(Rgba::opaque(0xaa0000))));
     }
 
     #[test]

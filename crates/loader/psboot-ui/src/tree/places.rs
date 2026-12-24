@@ -780,7 +780,7 @@ mod tests {
         let (mut c, mut images, mut f, faces) =
             (Canvas::new(100, 20), Images::default(), Fonts::new(), Faces::default());
         let p = Pics { c: &mut c, images: &mut images, s: 1.0, faces: None };
-        let mut d = Draw { p, f: &mut f, faces: &faces, sheet, themes_root: &dir, done: 0.1 };
+        let mut d = Draw { p, f: &mut f, faces: &faces, sheet, done: 0.1 };
         d.tree(&m.screen, &mut vec![], &[], false);
         assert_eq!((c.px[5 * 100 + 74], c.px[5 * 100 + 76]), (0xffffff, 0x808080));
     }
@@ -807,7 +807,7 @@ mod tests {
             let (mut c, mut images, mut f, faces) =
                 (Canvas::new(20, 10), Images::default(), Fonts::new(), Faces::default());
             let p = Pics { c: &mut c, images: &mut images, s: 1.0, faces: None };
-            let mut d = Draw { p, f: &mut f, faces: &faces, sheet, themes_root: &dir, done: 0.0 };
+            let mut d = Draw { p, f: &mut f, faces: &faces, sheet, done: 0.0 };
             d.tree(&m.screen, &mut vec![], &[], false);
             (c.px[5 * 20 + 10], c.px[0])
         };

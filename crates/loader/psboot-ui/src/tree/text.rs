@@ -11,14 +11,13 @@ use super::shape::{self, Painter, Ticks};
 use super::value::{Bitmap, Kind, Mode, Sheet, pick};
 use crate::bind;
 use crate::menu::{BarAt, Item};
-use std::path::Path;
 use std::sync::Arc;
 
 /// A bitmap half in text mode, whose file is never read: its fill, and its colour's text.
 fn bitmap(part: &str, default_fill: Option<u32>) -> (Option<u32>, &str) {
     let from = if part.starts_with('(') { part.find(')').unwrap_or(0) } else { 0 };
     let rest = part[from..].find(',').map_or("", |i| &part[from + i + 1..]);
-    let fill = Bitmap::parse(&format!(",{rest}"), default_fill, Path::new("")).fill;
+    let fill = Bitmap::parse(&format!(",{rest}"), default_fill).fill;
     (fill, rest.split(',').nth(1).unwrap_or(""))
 }
 
@@ -205,7 +204,7 @@ pub(crate) fn screen(
         menu.hide_timeout();
     }
     menu.select(sel);
-    let env = Env { sheet, themes_root: &b.themes_root, image_size: &|_| None, text_size: &|_, _| (0, 0) };
+    let env = Env { sheet, image_size: &|_| None, text_size: &|_, _| (0, 0) };
     menu.layout(&env, w as i32, h as i32);
     *scroll = (items.len(), menu.screen.at(&menu.menu).map_or(0, |m| m.scroll));
 
@@ -330,7 +329,7 @@ pub(crate) mod tests {
     use crate::tree::layout::layout;
     use crate::tree::layout::tests::{env as gfx_env, setup};
     use psboot_core::icon::Look;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     pub(crate) fn themes() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes")
@@ -666,10 +665,10 @@ pub(crate) mod tests {
 
     /// Drawn in cells on a terminal 20 by 6.
     fn painted(text: &str, done: f32) -> Cells {
-        let (dir, root) = setup(text);
+        let (_, root) = setup(text);
         let mut screen = root.child("screen").cloned().unwrap_or_default();
         let sheet = Sheet::new(&root).in_mode(Mode::Text);
-        let env = Env { sheet, themes_root: &dir, image_size: &|_| None, text_size: &|_, _| (0, 0) };
+        let env = Env { sheet, image_size: &|_| None, text_size: &|_, _| (0, 0) };
         layout(&mut screen, &env, 20, 6);
         let mut c = Cells::new(20, 6);
         Paint { c: &mut c, sheet, done, items: &[], titled: false }.tree(&screen, &mut vec![], &[]);
