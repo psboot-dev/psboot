@@ -32,9 +32,21 @@ fn uuid(b: &[u8]) -> String {
     format!("{}-{}-{}-{}-{}", h(&b[0..4]), h(&b[4..6]), h(&b[6..8]), h(&b[8..10]), h(&b[10..16]))
 }
 
-/// The volume's modification time, digits as blkid splits them; none when it is not all letters and digits, as
-/// it goes into UUID= on command lines and in unit files.
-fn iso_uuid(d: &[u8]) -> String {
+/// An ISO 9660 date of digits alone: one not given is all zeros.
+const ISO_DATE: usize = 16;
+/// Where the volume's dates are: when it was made and when it was modified.
+const ISO_CREATED: usize = 0x832d;
+const ISO_MODIFIED: usize = 0x833e;
+
+/// The UUID blkid makes of the volume's dates: the modification's, or the creation's where that is not given.
+fn iso_uuid(created: &[u8], modified: &[u8]) -> String {
+    let given = |d: &&[u8]| d.iter().any(|&c| c != b'0');
+    [modified, created].into_iter().find(given).map(iso_date).unwrap_or_default()
+}
+
+/// A date's digits as blkid splits them; none when it is not all letters and digits, as it goes into UUID= on
+/// command lines and in unit files.
+fn iso_date(d: &[u8]) -> String {
     if !d.iter().all(u8::is_ascii_alphanumeric) {
         return String::new();
     }
@@ -80,7 +92,7 @@ pub fn fs_in(b: &[u8]) -> Option<Fs> {
         return Some(Fs {
             kind: "iso9660",
             label: text(&b[0x8028..0x8048]),
-            uuid: iso_uuid(&b[0x832d..0x833d]),
+            uuid: iso_uuid(&b[ISO_CREATED..][..ISO_DATE], &b[ISO_MODIFIED..][..ISO_DATE]),
             devices: 1,
         });
     }
@@ -256,7 +268,7 @@ mod tests {
             ("ntfs", &["mkntfs", "-q", "-F", "-f", "-L", "Windows"][..], "", "Windows", ""),
             (
                 "iso9660",
-                &["xorriso", "-volid", "LIVE", "-volume_date", "c", "2024042312345600", "-outdev"][..],
+                &["xorriso", "-volid", "LIVE", "-volume_date", "m", "2024042312345600", "-outdev"][..],
                 "",
                 "LIVE",
                 "2024-04-23-12-34-56-00",
@@ -388,10 +400,25 @@ mod tests {
 
     #[test]
     fn iso_uuid_is_letters_and_digits() {
-        assert_eq!(iso_uuid(b"2024042312345600"), "2024-04-23-12-34-56-00");
-        assert_eq!(iso_uuid(b"2024042312345\n00"), "");
-        assert_eq!(iso_uuid(b"20240423 ExecSt"), "");
-        assert_eq!(iso_uuid(&[0; 16]), "");
+        assert_eq!(iso_date(b"2024042312345600"), "2024-04-23-12-34-56-00");
+        assert_eq!(iso_date(b"2024042312345\n00"), "");
+        assert_eq!(iso_date(b"20240423 ExecSt"), "");
+        assert_eq!(iso_date(&[0; 16]), "");
+    }
+
+    /// As blkid has it for images with these dates.
+    #[test]
+    fn iso_uuid_of_the_dates_given() {
+        let (made, changed, none) = (b"2001010101010101", b"2002020202020202", &[b'0'; ISO_DATE]);
+        assert_eq!(iso_uuid(made, changed), "2002-02-02-02-02-02-02");
+        assert_eq!(iso_uuid(made, none), "2001-01-01-01-01-01-01");
+        assert_eq!(iso_uuid(made, &[0; ISO_DATE]), "");
+        assert_eq!(iso_uuid(none, none), "");
+        let mut b = vec![0; PROBE];
+        b[0x8000..0x8006].copy_from_slice(b"\x01CD001");
+        b[ISO_CREATED..][..ISO_DATE].copy_from_slice(made);
+        b[ISO_MODIFIED..][..ISO_DATE].copy_from_slice(changed);
+        assert_eq!(fs_in(&b).unwrap().uuid, "2002-02-02-02-02-02-02");
     }
 
     /// A swap area's last ten bytes of its first page: SWAPSPACE2 as mkswap writes it, S1SUSPEND as Linux

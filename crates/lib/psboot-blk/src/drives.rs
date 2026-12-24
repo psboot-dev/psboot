@@ -150,7 +150,7 @@ fn slots(b: &[u8]) -> Option<[(u8, u8, u64, u64); 4]> {
 }
 
 /// Whether the MBR of `f` is a GPT's protective one: a partition of type ee.
-fn protective(f: &File, sector: u64) -> bool {
+pub(crate) fn protective(f: &File, sector: u64) -> bool {
     let mut b = vec![0; sector as usize];
     f.read_exact_at(&mut b, 0).is_ok() && slots(&b).is_some_and(|s| s.iter().any(|e| e.1 == 0xee))
 }

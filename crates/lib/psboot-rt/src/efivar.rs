@@ -113,9 +113,12 @@ pub fn set(path: &Path, value: &[u8]) -> io::Result<()> {
     }
 }
 
+/// Removes a variable; one that is not there is as asked.
 pub fn unset(path: &Path) -> io::Result<()> {
-    mutable(path)?;
-    fs::remove_file(path)
+    match mutable(path).and_then(|()| fs::remove_file(path)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    }
 }
 
 /// Clears what efivarfs sets on variables not to delete by accident. A file system without such flags has none
@@ -146,6 +149,14 @@ mod tests {
     fn words_as_utf16() {
         assert_eq!(super::utf16(["a", "b"]), b"a\0\0\0b\0\0\0");
         assert_eq!(super::loader("X"), "X-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f");
+    }
+
+    #[test]
+    fn unset_twice() {
+        let var = std::env::temp_dir().join(format!("psboot-efivar-unset-{}", std::process::id()));
+        std::fs::write(&var, "x").unwrap();
+        assert!(super::unset(&var).is_ok() && !var.exists() && super::unset(&var).is_ok());
+        assert!(super::unset(&var.join("\0")).is_err());
     }
 
     #[test]
