@@ -11,7 +11,7 @@ pub struct Item {
     pub title: String,
     /// What more there is to say of it, shown for the one picked.
     pub sub: String,
-    /// Short, at the end of its row: a size, a state. An older psboot does not show it.
+    /// Short, at the end of its row: a size, a state.
     pub value: String,
     /// A theme's icon id ("folder", "disk", "wifi"...).
     pub icon: String,
@@ -19,37 +19,42 @@ pub struct Item {
     pub off: bool,
 }
 
-/// Where in the menu items go.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Where in the menu items go. A plugin has none for a place it does not know.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Place {
     /// After the entries.
     Entries,
     Advanced,
-    /// Small icons in the corner; asked again each second.
+    /// Small icons in the corner, and rows of Settings with [`Item::sub`] at their end; asked again each second.
     Corner,
     /// Behind the power icon.
     Power,
-    /// In the Network menu, after its entries.
-    Network,
+    /// In the menu of this id, after its own: [`Place::NETWORK`], [`Place::SETTINGS`]. Others may come and go.
+    Menu(String),
 }
 
-const PLACES: [(Place, &str); 5] = [
-    (Place::Entries, "entries"),
-    (Place::Advanced, "advanced"),
-    (Place::Corner, "corner"),
-    (Place::Power, "power"),
-    (Place::Network, "network"),
-];
+const PLACES: [(Place, &str); 4] =
+    [(Place::Entries, "entries"), (Place::Advanced, "advanced"), (Place::Corner, "corner"), (Place::Power, "power")];
 
 impl Place {
-    /// As the hooks name it: "entries", "network"...
-    pub fn name(self) -> &'static str {
-        PLACES.iter().find(|p| p.0 == self).map_or("", |p| p.1)
-    }
+    /// The Network menu's id.
+    pub const NETWORK: &str = "network";
+    /// That of Advanced's Settings.
+    pub const SETTINGS: &str = "settings";
 
-    /// The place `s` names.
-    pub fn from(s: &str) -> Option<Place> {
-        PLACES.iter().find(|p| p.1 == s).map(|p| p.0)
+    /// As the hooks name it: "entries", or a menu's id.
+    pub fn name(&self) -> &str {
+        match self {
+            Place::Menu(id) => id,
+            _ => PLACES.iter().find(|p| p.0 == *self).map_or("", |p| p.1),
+        }
+    }
+}
+
+impl From<&str> for Place {
+    fn from(s: &str) -> Place {
+        PLACES.iter().find(|p| p.1 == s).map_or_else(|| Place::Menu(s.into()), |p| p.0.clone())
     }
 }
 
@@ -64,7 +69,8 @@ pub struct Root {
     pub icon: String,
 }
 
-/// The entry about to boot.
+/// The entry about to boot. psboot takes `kernel`, `initrd`, `options` and `extra` back as [`Plugin::prepare`] leaves
+/// them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Boot {
     pub dev: String,
@@ -77,6 +83,38 @@ pub struct Boot {
     pub options: Vec<String>,
     /// From psboot's command line and the plugins.
     pub extra: Vec<String>,
+}
+
+/// What [`crate::boot`] starts.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kernel {
+    /// A kernel or a UKI.
+    File(String),
+    /// The UKI the running psboot was started from.
+    Own,
+    /// The one that runs, without a kexec: the one archive of [`Launch::initrd`] is put over psboot's initramfs, and
+    /// its /init takes psboot's place.
+    Running,
+}
+
+/// What a plugin has psboot boot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Launch {
+    pub title: String,
+    pub kernel: Kernel,
+    /// Put one after another; a UKI's after its own and what psboot adds to it.
+    pub initrd: Vec<String>,
+    /// The kernel arguments; None: a UKI's own, none for a kernel. Not for [`Kernel::Running`].
+    pub options: Option<Vec<String>>,
+    /// The device its system is on, where there is one.
+    pub root: String,
+}
+
+impl Launch {
+    /// `kernel` with nothing else.
+    pub fn new(title: &str, kernel: Kernel) -> Launch {
+        Launch { title: title.into(), kernel, initrd: Vec::new(), options: None, root: String::new() }
+    }
 }
 
 /// What picking an item brought.
@@ -107,8 +145,10 @@ pub enum Hook {
     Open(String),
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
+    /// Not the plugin's, or a hook it does not know.
+    None,
     Done,
     Roots(Vec<Root>),
     Words(Vec<String>),
@@ -168,12 +208,11 @@ pub struct Disk {
     pub dev: String,
     pub label: String,
     /// "ext4", "vfat"...
-    pub kind: String,
+    pub fs: String,
     pub uuid: String,
 }
 
-/// A whole disk the kernel has, blank or not: no loop, RAM, device mapper, MD or optical one. Its sizes and offsets
-/// cross as JSON numbers, exact below 2^53 bytes (8 PiB).
+/// A whole disk the kernel has, blank or not: no loop, RAM, device mapper, MD or optical one.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Drive {
     /// The kernel's name: "sda", "nvme0n1"; its node is /dev/<name>.
@@ -219,6 +258,8 @@ pub struct Part {
 /// psboot's answers.
 #[derive(Debug, PartialEq)]
 pub enum ToPlugin {
+    /// A call this psboot does not have.
+    Unknown,
     /// Item n of the list shown.
     Chose(usize),
     Typed(String),
@@ -230,8 +271,10 @@ pub enum ToPlugin {
     Status(Status),
     Disks(Vec<Disk>),
     Drives(Vec<Drive>),
-    /// Where a disk was mounted, a UKI's cmdline.
+    /// Where a disk was mounted, a UKI's cmdline, an address.
     Text(String),
+    /// A download's bytes.
+    Size(u64),
 }
 
 /// What a plugin says.
@@ -264,11 +307,6 @@ pub enum FromPlugin {
         label: String,
         note: String,
     },
-    /// Text to read; answered by Ok.
-    Show {
-        head: String,
-        text: String,
-    },
     /// The disks with a file system.
     Disks,
     /// Every whole disk, blank ones too; answered by Drives.
@@ -276,21 +314,12 @@ pub enum FromPlugin {
     /// Mounts a disk read-only (unmounted as psboot ends), or an image file on a disk it mounted (an ISO);
     /// answered by Text or Error.
     Mount(String),
-    /// A UKI's cmdline, empty: the running psboot's; answered by Text or Error.
-    Uki(String),
+    /// The cmdline of a UKI, None: of the one the running psboot was started from; answered by Text or Error.
+    Uki(Option<String>),
     /// Boot this; answered by Error when it cannot.
-    Boot {
-        title: String,
-        /// A kernel or a UKI; empty: the running psboot's UKI, the file it was started from.
-        kernel: String,
-        /// One a line, put one after another; a UKI's after its own and what psboot adds to it.
-        initrd: String,
-        /// A UKI's in place of its own; empty: its own.
-        cmdline: String,
-        root: String,
-    },
+    Boot(Launch),
     /// [`Plugin::get`] by psboot or the plugin that takes the URL: http://, tftp://, https:// with that plugin.
-    /// Answered by Text (the size), Status or Error.
+    /// Answered by Size, Status or Error.
     Get {
         url: String,
         to: String,

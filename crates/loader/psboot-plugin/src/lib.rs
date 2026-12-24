@@ -14,28 +14,31 @@ mod lock;
 mod types;
 
 pub use entry::{Alloc, hook, panicked};
-pub use files::{consoles, read_file};
+pub use files::{arguments, consoles, read_file};
 pub use host::{
-    RUNNING, ask, boot, busy, call, choose, disks, drives, get, log, may_boot, mount, open, resolve, restart, secret,
+    ask, boot, busy, call, choose, disks, drives, get, log, may_boot, minor, mount, open, resolve, restart, secret,
     set_host, spawn, tell, uki,
 };
 pub use lock::Lock;
 pub use types::{
-    Answer, Boot, Disk, Drive, FromPlugin, GetError, Hook, Item, Part, Picked, Place, Root, Status, ToPlugin,
+    Answer, Boot, Disk, Drive, FromPlugin, GetError, Hook, Item, Kernel, Launch, Part, Picked, Place, Root, Status,
+    ToPlugin,
 };
 
 /// Where plugins are, under the initramfs' root.
 pub const DIR: &str = "usr/lib/psboot/plugins";
 
-/// Raised when [`Host`] or what the lines say changes: [`MAJOR`] in the low 16 bits, [`MINOR`] in the high ones, so
-/// the plain 5 of older plugins is 5.0.
+/// Raised when [`Host`] or what the lines say changes: [`MAJOR`] in the low 16 bits, [`MINOR`] in the high ones. A
+/// plugin has it as `psboot_plugin_version`, a u32 psboot reads before anything of the plugin runs.
 pub const VERSION: u32 = version(MAJOR, MINOR);
 
 /// Raised when a plugin made before could no longer work: [`Host`] or a line changes or goes away.
-pub const MAJOR: u32 = 5;
+pub const MAJOR: u32 = 6;
 
-/// Raised when psboot learns new lines or hooks; a plugin made for an older minor never sends or needs them.
-pub const MINOR: u32 = 1;
+/// Raised when psboot learns a call, a hook, a key or a word, or [`Host`] gets a field at its end. A plugin answers a hook
+/// it does not know with [`Answer::None`], psboot a call with [`ToPlugin::Unknown`]; a key or a word that is not known is
+/// passed over.
+pub const MINOR: u32 = 0;
 
 /// The version that `major` and `minor` make.
 pub const fn version(major: u32, minor: u32) -> u32 {
@@ -58,6 +61,8 @@ pub const fn fits(host: u32, plugin: u32) -> bool {
 #[repr(C)]
 pub struct Host {
     pub version: u32,
+    /// Its bytes: what a later minor added is there when they reach that far.
+    pub size: u32,
     pub alloc: unsafe extern "C" fn(usize, usize) -> *mut u8,
     pub free: unsafe extern "C" fn(*mut u8, usize, usize),
     /// A [`FromPlugin`] line; its [`ToPlugin`] answer, allocated by `alloc` with align 1, its length in the last
@@ -123,13 +128,12 @@ mod tests {
 
     #[test]
     fn versions() {
-        assert_eq!(VERSION, version(5, 1));
-        assert_eq!(split(5), (5, 0));
+        assert_eq!(VERSION, version(6, 0));
         assert_eq!(split(version(5, 2)), (5, 2));
         assert!(fits(version(5, 2), 5));
         assert!(fits(version(5, 2), version(5, 2)));
         assert!(!fits(5, version(5, 1)));
-        assert!(!fits(version(6, 0), 5));
+        assert!(!fits(version(6, 0), 5) && !fits(version(6, 0), version(5, 1)));
         assert!(!fits(5, 4));
     }
 }

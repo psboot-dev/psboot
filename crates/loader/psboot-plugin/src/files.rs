@@ -28,6 +28,16 @@ pub fn consoles() -> Vec<String> {
     console_arguments(&own.unwrap_or_default())
 }
 
+/// A kernel command line as the arguments the kernel has it be: split at spaces, but those in double quotes.
+pub fn arguments(cmdline: &str) -> Vec<String> {
+    let mut quoted = false;
+    let split = |c: char| {
+        quoted ^= c == '"';
+        !quoted && c.is_whitespace()
+    };
+    cmdline.split(split).filter(|a| !a.is_empty()).map(String::from).collect()
+}
+
 fn console_arguments(cmdline: &str) -> Vec<String> {
     cmdline.split_whitespace().filter(|a| a.starts_with("console=")).map(String::from).collect()
 }
@@ -49,5 +59,6 @@ mod tests {
         assert!(read_file(p, 1).is_err());
         let args = console_arguments("root=x console=tty0 quiet console=ttyS0,115200 xconsole=y");
         assert_eq!(args, ["console=tty0", "console=ttyS0,115200"]);
+        assert_eq!(arguments(" a=\"b  c\"  quiet\n\"d e\"=f x\"y"), ["a=\"b  c\"", "quiet", "\"d e\"=f", "x\"y"]);
     }
 }

@@ -1,8 +1,8 @@
 //! The lines as JSON: each message written and parsed, and a hook line run on a plugin.
 use crate::{
-    Answer, Boot, Disk, Drive, FromPlugin, GetError, Hook, Item, Part, Picked, Place, Plugin, Root, Status, ToPlugin,
+    Answer, Boot, Disk, Drive, FromPlugin, GetError, Hook, Item, Kernel, Launch, Part, Picked, Place, Plugin, Root,
+    Status, ToPlugin,
 };
-use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -117,6 +117,35 @@ impl Boot {
     }
 }
 
+impl Launch {
+    fn json(&self) -> String {
+        let words = |v: &[String]| list(v, |w| quote(w));
+        let kernel = match &self.kernel {
+            Kernel::File(f) => fields(&[("file", quote(f))]),
+            Kernel::Own => quote("own"),
+            Kernel::Running => quote("running"),
+        };
+        let mut f = vec![("title", quote(&self.title)), ("kernel", kernel), ("initrd", words(&self.initrd))];
+        if let Some(o) = &self.options {
+            f.push(("options", words(o)));
+        }
+        f.push(("root", quote(&self.root)));
+        fields(&f)
+    }
+
+    /// None for a kernel this version does not know: another is not booted in its place.
+    fn from(j: &Json) -> Option<Launch> {
+        let kernel = match j.str("kernel") {
+            Some("own") => Kernel::Own,
+            Some("running") => Kernel::Running,
+            Some(_) => return None,
+            None => Kernel::File(j.get("kernel")?.str("file")?.into()),
+        };
+        let options = j.get("options").map(|_| words(j, "options"));
+        Some(Launch { title: str_of(j, "title"), kernel, initrd: words(j, "initrd"), options, root: str_of(j, "root") })
+    }
+}
+
 impl Hook {
     pub fn line(&self) -> String {
         let roots = |r: &[Root]| list(r, Root::json);
@@ -156,8 +185,8 @@ impl Hook {
             "roots" => Hook::Roots,
             "arguments" => Hook::Arguments(roots()),
             "start" => Hook::Start,
-            "items" => Hook::Items(Place::from(&text())?),
-            "picked" => Hook::Picked(Place::from(&str_of(v, "place"))?, str_of(v, "id")),
+            "items" => Hook::Items(Place::from(text().as_str())),
+            "picked" => Hook::Picked(Place::from(str_of(v, "place").as_str()), str_of(v, "id")),
             "prepare" => Hook::Prepare(Boot::from(v)),
             "stop" => Hook::Stop,
             "kexec" => Hook::Kexec,
@@ -182,11 +211,7 @@ impl Hook {
             Hook::Start => p.start(),
             Hook::Items(place) => return Answer::Items(p.items(place)),
             Hook::Picked(place, id) => {
-                return match p.picked(place, &id) {
-                    Picked::Nothing => Answer::Done,
-                    Picked::Roots(r) => Answer::Roots(r),
-                    Picked::Rescan => Answer::Rescan,
-                };
+                return brought(p.picked(place, &id));
             }
             Hook::Prepare(mut b) => {
                 p.prepare(&mut b);
@@ -197,33 +222,32 @@ impl Hook {
             Hook::Thread(id) => p.thread(&id),
             Hook::Get { url, to, max, headers } => {
                 return match p.get(&url, &to, max, &headers) {
-                    None => Answer::Done,
+                    None => Answer::None,
                     Some(Ok(n)) => Answer::Size(n),
                     Some(Err(GetError::Status(s))) => Answer::Status(s),
                     Some(Err(GetError::Other(e))) => Answer::Error(e),
                 };
             }
-            Hook::Address(t) => return taken(p.address(&t)),
-            Hook::Open(f) => return taken(p.open(&f)),
+            Hook::Address(t) => return p.address(&t).map_or(Answer::None, brought),
+            Hook::Open(f) => return p.open(&f).map_or(Answer::None, brought),
         }
         Answer::Done
     }
 }
 
-/// What [`Plugin::address`] or [`Plugin::open`] said.
-fn taken(p: Option<Picked>) -> Answer {
+fn brought(p: Picked) -> Answer {
     match p {
-        None => Answer::Done,
-        Some(Picked::Nothing) => Answer::Roots(vec![]),
-        Some(Picked::Roots(r)) => Answer::Roots(r),
-        Some(Picked::Rescan) => Answer::Rescan,
+        Picked::Nothing => Answer::Done,
+        Picked::Roots(r) => Answer::Roots(r),
+        Picked::Rescan => Answer::Rescan,
     }
 }
 
 impl Answer {
     pub fn line(&self) -> String {
         match self {
-            Answer::Done => "{}".into(),
+            Answer::None => fields(&[("none", "true".into())]),
+            Answer::Done => fields(&[("done", "true".into())]),
             Answer::Roots(r) => fields(&[("roots", list(r, Root::json))]),
             Answer::Words(w) => fields(&[("words", list(w, |w| quote(w)))]),
             Answer::Items(i) => fields(&[("items", list(i, Item::json))]),
@@ -236,11 +260,10 @@ impl Answer {
     }
 
     pub fn parse(line: &str) -> Option<Answer> {
-        if Json::parse(line)? == Json::Obj(BTreeMap::new()) {
-            return Some(Answer::Done);
-        }
         let (k, j) = message(line)?;
         Some(match k.as_str() {
+            "none" => Answer::None,
+            "done" => Answer::Done,
             "roots" => Answer::Roots(j.list("roots").iter().map(Root::from).collect()),
             "words" => Answer::Words(words(&j, "words")),
             "items" => Answer::Items(j.list("items").iter().map(Item::from).collect()),
@@ -273,13 +296,13 @@ impl Disk {
         fields(&[
             ("dev", quote(&self.dev)),
             ("label", quote(&self.label)),
-            ("kind", quote(&self.kind)),
+            ("fs", quote(&self.fs)),
             ("uuid", quote(&self.uuid)),
         ])
     }
 
     fn from(j: &Json) -> Disk {
-        Disk { dev: str_of(j, "dev"), label: str_of(j, "label"), kind: str_of(j, "kind"), uuid: str_of(j, "uuid") }
+        Disk { dev: str_of(j, "dev"), label: str_of(j, "label"), fs: str_of(j, "fs"), uuid: str_of(j, "uuid") }
     }
 }
 
@@ -367,6 +390,8 @@ impl ToPlugin {
             ToPlugin::Disks(d) => fields(&[("disks", list(d, Disk::json))]),
             ToPlugin::Drives(d) => fields(&[("drives", list(d, Drive::json))]),
             ToPlugin::Text(t) => fields(&[("text", quote(t))]),
+            ToPlugin::Size(n) => fields(&[("size", n.to_string())]),
+            ToPlugin::Unknown => fields(&[("unknown", "true".into())]),
         }
     }
 
@@ -378,6 +403,8 @@ impl ToPlugin {
             "error" => ToPlugin::Error(j.str("error")?.into()),
             "status" => ToPlugin::Status(Status::from(j.get("status")?)?),
             "text" => ToPlugin::Text(j.str("text")?.into()),
+            "size" => ToPlugin::Size(j.num("size")? as u64),
+            "unknown" => ToPlugin::Unknown,
             "disks" => ToPlugin::Disks(j.list("disks").iter().map(Disk::from).collect()),
             "drives" => ToPlugin::Drives(j.list("drives").iter().map(Drive::from).collect()),
             "back" => ToPlugin::Back,
@@ -395,7 +422,7 @@ impl FromPlugin {
             FromPlugin::Disks => fields(&[("disks", "true".into())]),
             FromPlugin::Drives => fields(&[("drives", "true".into())]),
             FromPlugin::Mount(d) => fields(&[("mount", quote(d))]),
-            FromPlugin::Uki(p) => fields(&[("uki", quote(p))]),
+            FromPlugin::Uki(p) => fields(&[("uki", p.as_ref().map_or("true".into(), |p| quote(p)))]),
             FromPlugin::Panic(t) => fields(&[("panic", quote(t))]),
             FromPlugin::Choose { head, items, default } => {
                 let c = fields(&[
@@ -420,19 +447,7 @@ impl FromPlugin {
             FromPlugin::Tell { label, note } => {
                 fields(&[("tell", fields(&[("label", quote(label)), ("note", quote(note))]))])
             }
-            FromPlugin::Show { head, text } => {
-                fields(&[("show", fields(&[("head", quote(head)), ("text", quote(text))]))])
-            }
-            FromPlugin::Boot { title, kernel, initrd, cmdline, root } => {
-                let b = fields(&[
-                    ("title", quote(title)),
-                    ("kernel", quote(kernel)),
-                    ("initrd", quote(initrd)),
-                    ("cmdline", quote(cmdline)),
-                    ("root", quote(root)),
-                ]);
-                fields(&[("boot", b)])
-            }
+            FromPlugin::Boot(l) => fields(&[("boot", l.json())]),
             FromPlugin::Get { url, to, max, headers } => fields(&[("get", get_json(url, to, *max, headers))]),
             FromPlugin::Log(t) => fields(&[("log", quote(t))]),
             FromPlugin::Restart => fields(&[("restart", "true".into())]),
@@ -455,7 +470,7 @@ impl FromPlugin {
             "disks" => FromPlugin::Disks,
             "drives" => FromPlugin::Drives,
             "mount" => FromPlugin::Mount(text()),
-            "uki" => FromPlugin::Uki(text()),
+            "uki" => FromPlugin::Uki((*v != Json::Bool(true)).then(text)),
             "panic" => FromPlugin::Panic(text()),
             "choose" => FromPlugin::Choose {
                 head: s("head"),
@@ -470,14 +485,7 @@ impl FromPlugin {
             },
             "busy" => FromPlugin::Busy { text: s("text"), note: s("note") },
             "tell" => FromPlugin::Tell { label: s("label"), note: s("note") },
-            "show" => FromPlugin::Show { head: s("head"), text: s("text") },
-            "boot" => FromPlugin::Boot {
-                title: s("title"),
-                kernel: s("kernel"),
-                initrd: s("initrd"),
-                cmdline: s("cmdline"),
-                root: s("root"),
-            },
+            "boot" => FromPlugin::Boot(Launch::from(v)?),
             "get" => {
                 let (url, to, max, headers) = get_from(v);
                 FromPlugin::Get { url, to, max, headers }
@@ -505,28 +513,24 @@ mod tests {
             FromPlugin::Disks,
             FromPlugin::Drives,
             FromPlugin::Mount("/dev/vda1".into()),
-            FromPlugin::Uki("/a b.efi".into()),
-            FromPlugin::Uki(String::new()),
+            FromPlugin::Uki(Some("/a b.efi".into())),
+            FromPlugin::Uki(None),
             FromPlugin::Panic("at x".into()),
             FromPlugin::Choose { head: "kroot: /".into(), items: vec![item.clone(), Item::default()], default: 1 },
             FromPlugin::Ask { label: "Arguments".into(), note: String::new(), text: "quiet".into(), secret: true },
             FromPlugin::Busy { text: "x".into(), note: "y".into() },
             FromPlugin::Tell { label: "x".into(), note: String::new() },
-            FromPlugin::Show { head: "h".into(), text: "a\nb".into() },
-            FromPlugin::Boot {
-                title: "t".into(),
-                kernel: "/k".into(),
-                initrd: String::new(),
-                cmdline: "c=1".into(),
+            FromPlugin::Boot(Launch {
+                options: Some(vec!["c=1".into(), "a=\"b c\"".into()]),
                 root: "/dev/vda".into(),
-            },
-            FromPlugin::Boot {
-                title: "Install".into(),
-                kernel: String::new(),
-                initrd: "/usr/lib/a.img\n/tmp/b c.cpio".into(),
-                cmdline: String::new(),
-                root: String::new(),
-            },
+                ..Launch::new("t", Kernel::File("own".into()))
+            }),
+            FromPlugin::Boot(Launch {
+                initrd: vec!["/usr/lib/a.img".into(), "/tmp/b\nc.cpio".into()],
+                options: Some(vec![]),
+                ..Launch::new("Install", Kernel::Own)
+            }),
+            FromPlugin::Boot(Launch::new("r", Kernel::Running)),
             FromPlugin::Get { url: "http://r/v2/".into(), to: "/x".into(), max: 9, headers: vec!["A: b".into()] },
             FromPlugin::Log("hi".into()),
             FromPlugin::Restart,
@@ -546,7 +550,7 @@ mod tests {
             ToPlugin::Disks(vec![Disk {
                 dev: "/dev/vda".into(),
                 label: "a".into(),
-                kind: "ext4".into(),
+                fs: "ext4".into(),
                 uuid: "u".into(),
             }]),
             ToPlugin::Drives(vec![]),
@@ -588,6 +592,8 @@ mod tests {
                 },
             ]),
             ToPlugin::Text("/run/x".into()),
+            ToPlugin::Size((1 << 53) - 1),
+            ToPlugin::Unknown,
         ];
         for m in to {
             assert_eq!(ToPlugin::parse(&m.line()), Some(m));
@@ -597,7 +603,7 @@ mod tests {
         assert_eq!(FromPlugin::parse(r#"{"log":"a","restart":true}"#), None);
         assert_eq!(Hook::parse(r#"{"early":true,"stop":true}"#), None);
         assert_eq!(ToPlugin::parse(r#"{"back":true,"ok":true}"#), None);
-        assert_eq!((Answer::parse("{ }"), Answer::parse(r#"{"what":1}"#)), (Some(Answer::Done), None));
+        assert_eq!((Answer::parse("{}"), Answer::parse(r#"{"what":1}"#)), (None, None));
         let root = Root { dev: "/run/net".into(), spec: "net".into(), name: "a \"b\"".into(), icon: "net".into() };
         let boot = Boot {
             kernel: "/k".into(),
@@ -619,7 +625,7 @@ mod tests {
             Hook::Thread("t".into()),
             Hook::Get { url: "https://a/b".into(), to: "/run/x".into(), max: 1 << 40, headers: vec![] },
             Hook::Get { url: "https://a".into(), to: "/x".into(), max: 1, headers: vec!["Accept: a/b".into()] },
-            Hook::Items(Place::Network),
+            Hook::Items(Place::Menu(Place::NETWORK.into())),
             Hook::Address("quay.io/fedora/fedora-bootc:43".into()),
             Hook::Open("/run/a/b.vhdx".into()),
         ];
@@ -627,6 +633,7 @@ mod tests {
             assert_eq!(Hook::parse(&h.line()), Some(h));
         }
         let answers = [
+            Answer::None,
             Answer::Done,
             Answer::Roots(vec![root]),
             Answer::Words(vec!["ip=dhcp".into()]),

@@ -10,7 +10,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use psboot_formats::cpio as newc;
 use psboot_images::bootc;
-use psboot_plugin::{self as host, Item, Picked, Place};
+use psboot_plugin::{self as host, Item, Kernel, Launch, Picked, Place};
 use psboot_selinux as selinux;
 use psboot_squashfs::{blob, layer, squashfs};
 
@@ -56,7 +56,7 @@ fn remember(r: &str) {
 
 impl host::Plugin for Bootc {
     fn items(&self, place: Place) -> Vec<Item> {
-        if place != Place::Network || host::may_boot().is_err() {
+        if place.name() != Place::NETWORK || host::may_boot().is_err() {
             return vec![];
         }
         let sub = "A container image from its registry, run in memory".into();
@@ -217,7 +217,7 @@ fn boot(r: &str, login: &str) -> Option<String> {
         Ok(r) => registry::Client::new(r),
         Err(e) => return Some(e),
     };
-    host::busy(&format!("Reading {r}"));
+    host::busy(&format!("Reading {r}"), "");
     let layers = match c.layers(&ARCH.0) {
         Ok(l) => l,
         Err(e) => return Some(e),
@@ -235,7 +235,9 @@ fn boot(r: &str, login: &str) -> Option<String> {
         return Some(format!("{} of layers needs about {} of memory; {} is free", mib(total), mib(need), mib(free)));
     }
     match build(&mut c, &layers, r, login) {
-        Ok(Some((kernel, initrd, options))) => Some(host::boot(r, &kernel, &initrd, &options, "")),
+        Ok(Some((kernel, initrd, options))) => {
+            Some(host::boot(Launch { initrd: vec![initrd], options, ..Launch::new(r, kernel) }))
+        }
         Ok(None) => None,
         Err(e) => Some(e),
     }
@@ -279,7 +281,7 @@ fn build(
     layers: &[registry::Layer],
     r: &str,
     login: &str,
-) -> Result<Option<(String, String, String)>, String> {
+) -> Result<Option<(Kernel, String, Option<Vec<String>>)>, String> {
     let initrd = files::tmp("initrd");
     let head = cpio("root.squashfs", 0o100600, 0)?;
     let mut out = files::File(files::create(&initrd)?);
@@ -290,10 +292,10 @@ fn build(
     let n = layers.len();
     for (i, l) in layers.iter().enumerate().rev() {
         let what = format!("Layer {} of {n}, {}", n - i, mib(l.size));
-        host::busy(&format!("{r}: {what}, downloading"));
+        host::busy(&format!("{r}: {what}, downloading"), "");
         let at = files::tmp("layer");
         c.get(&c.r.blob_url(&l.digest), &at, l.size, None)?;
-        host::busy(&format!("{r}: {what}, unpacking ({} so far)", mib(w.size())));
+        host::busy(&format!("{r}: {what}, unpacking"), &format!("{} so far", mib(w.size())));
         unpack(&at, l, &mut w, &mut gone, &mut kept)?;
         files::remove(&at);
         if w.size() > CPIO_MAX {
@@ -306,7 +308,7 @@ fn build(
     }
     let kver = kept.kver();
     if kept.files.contains_key("etc/selinux/config") {
-        host::busy(&format!("{r}: labelling its files for SELinux"));
+        host::busy(&format!("{r}: labelling its files for SELinux"), "");
     }
     let policy = label(&mut w, &kept);
     let (mut out, size) = w.finish(0)?.remove(0);
@@ -346,11 +348,12 @@ fn build(
     }
     add(&mut out, "TRAILER!!!", 0, &[])?;
     // No kernel of its own: psboot's, whose modules the live /init gives it. Its arguments are psboot's.
-    let Some(kver) = kver else { return Ok(Some((host::RUNNING.into(), initrd, String::new()))) };
+    let Some(kver) = kver else { return Ok(Some((Kernel::Running, initrd, None))) };
     let kernel = files::tmp("vmlinuz");
     files::write(&kernel, &kept.files[&format!("usr/lib/modules/{kver}/vmlinuz")])?;
     let given: Vec<String> = kept.kargs().into_iter().chain(host::consoles()).collect();
-    Ok(arguments(r, &policy, &given).map(|options| (kernel, initrd, options)))
+    let options = arguments(r, &policy, &given);
+    Ok(options.map(|o| (Kernel::File(kernel), initrd, Some(host::arguments(&o)))))
 }
 
 /// SELinux's mode, then the kernel arguments for `r`, which start as `given` and the mode's; None when the image is
@@ -439,8 +442,13 @@ mod tests {
         }
     }
 
-    static HOST: host::Host =
-        host::Host { version: host::VERSION, alloc: host_alloc, free: host_free, call: host_call };
+    static HOST: host::Host = host::Host {
+        version: host::VERSION,
+        size: size_of::<host::Host>() as u32,
+        alloc: host_alloc,
+        free: host_free,
+        call: host_call,
+    };
 
     /// Esc where the image is ready to boot does not drop it: it goes back a screen, or asks.
     #[test]

@@ -9,7 +9,7 @@ use psboot_blk::root::{Disks, Sysfs};
 use psboot_core::{disk, home, uki};
 #[cfg(feature = "net")]
 use psboot_net::http;
-use psboot_plugin::{self as abi, Answer, Disk, FromPlugin, Hook, Item, ToPlugin};
+use psboot_plugin::{self as abi, Answer, Disk, FromPlugin, Hook, Item, Kernel, Launch, ToPlugin};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -37,20 +37,17 @@ pub(super) fn answer(m: FromPlugin) -> ToPlugin {
         FromPlugin::Ask { label, note, text, secret } => ask(&label, &note, &text, secret),
         FromPlugin::Busy { text, note } => busy(&text, &note),
         FromPlugin::Tell { label, note } => tell(&label, &note),
-        FromPlugin::Show { head, text } => {
-            ui::show(title(), &head, &text);
-            ToPlugin::Ok
-        }
         FromPlugin::Disks => ToPlugin::Disks(disks()),
         FromPlugin::Drives => ToPlugin::Drives(drives()),
         FromPlugin::Mount(dev) => mount(&dev).map_or_else(ToPlugin::Error, ToPlugin::Text),
-        FromPlugin::Uki(path) => match own_or(&path).and_then(|p| uki::info(&p).map_err(|e| e.to_string())) {
-            Ok(i) => ToPlugin::Text(i.cmdline),
-            Err(e) => ToPlugin::Error(e),
-        },
-        FromPlugin::Boot { title: what, kernel, initrd, cmdline, root } => {
-            ToPlugin::Error(boot(what, &kernel, &initrd, &cmdline, &root))
+        FromPlugin::Uki(path) => {
+            let file = path.map_or_else(own, |p| Ok(p.into()));
+            match file.and_then(|p: PathBuf| uki::info(&p).map_err(|e| e.to_string())) {
+                Ok(i) => ToPlugin::Text(i.cmdline),
+                Err(e) => ToPlugin::Error(e),
+            }
         }
+        FromPlugin::Boot(l) => ToPlugin::Error(boot(l)),
         FromPlugin::Restart => ToPlugin::Error(crate::power(crate::Power::Restart)),
         FromPlugin::Open(file) => open(k, file),
         FromPlugin::MayBoot => may_boot().map_or_else(|e| ToPlugin::Error(e.into()), |()| ToPlugin::Ok),
@@ -78,8 +75,7 @@ fn on_screen(m: &FromPlugin) -> bool {
             | FromPlugin::Ask { .. }
             | FromPlugin::Busy { .. }
             | FromPlugin::Tell { .. }
-            | FromPlugin::Show { .. }
-            | FromPlugin::Boot { .. }
+            | FromPlugin::Boot(_)
             | FromPlugin::Restart
             | FromPlugin::Open(_)
     )
@@ -128,13 +124,17 @@ fn tell(label: &str, note: &str) -> ToPlugin {
     ToPlugin::Ok
 }
 
-/// `file` to the other plugins, until one opens it.
+/// `file` to the plugins but `k`, until one opens it; what that brought is what the item of `k` did.
 fn open(k: usize, file: String) -> ToPlugin {
     let n = FILES.objects.lock().unwrap().len();
-    let took = (0..n)
-        .filter(|&o| o != k)
-        .any(|o| matches!(call(o, true, Hook::Open(file.clone())), Answer::Roots(_) | Answer::Rescan));
-    if took { ToPlugin::Ok } else { ToPlugin::Error("no plugin opens it".into()) }
+    let mut others = (0..n).filter(|&o| o != k).map(|o| call(o, true, Hook::Open(file.clone())));
+    let Some(a) = others.find(|a| matches!(a, Answer::Done | Answer::Roots(_) | Answer::Rescan)) else {
+        return ToPlugin::Error("no plugin opens it".into());
+    };
+    if a != Answer::Done {
+        IN.with(|i| i.borrow_mut().iter_mut().for_each(|i| i.brought = Some(a.clone())));
+    }
+    ToPlugin::Ok
 }
 
 #[cfg(feature = "net")]
@@ -153,7 +153,7 @@ fn resolve(_: &str) -> ToPlugin {
 #[cfg(feature = "net")]
 pub(super) fn download(url: &str, to: &str, max: u64, headers: &[String]) -> ToPlugin {
     match crate::network::get(url, Path::new(to), max, headers) {
-        Ok(n) => ToPlugin::Text(n.to_string()),
+        Ok(n) => ToPlugin::Size(n),
         Err(e) => match http::status(&e) {
             Some(s) => ToPlugin::Status(abi::Status { code: s.code, authenticate: s.authenticate.clone() }),
             None => ToPlugin::Error(e.to_string()),
@@ -168,9 +168,7 @@ pub(super) fn download(_: &str, _: &str, _: u64, _: &[String]) -> ToPlugin {
 
 fn disks() -> Vec<Disk> {
     let found = Sysfs.devices().into_iter().filter_map(|d| probe(&d).map(|f| (d, f)));
-    found
-        .map(|(d, f)| Disk { dev: d.display().to_string(), label: f.label, kind: f.kind.into(), uuid: f.uuid })
-        .collect()
+    found.map(|(d, f)| Disk { dev: d.display().to_string(), label: f.label, fs: f.kind.into(), uuid: f.uuid }).collect()
 }
 
 /// Every whole disk, blank ones too ([`psboot_blk::drives`]).
@@ -229,7 +227,7 @@ fn mount(dev: &str) -> Result<String, String> {
 }
 
 /// Several initrds one after another, each from a 4-byte boundary, as GRUB puts them.
-fn initrds<'a>(files: impl Iterator<Item = &'a str>) -> Result<PathBuf, String> {
+fn initrds(files: &[String]) -> Result<PathBuf, String> {
     use std::io::Write;
     let to = PathBuf::from(scratch::PLUGIN_INITRD);
     to.parent().map_or(Ok(()), fs::create_dir_all).map_err(|e| e.to_string())?;
@@ -245,12 +243,9 @@ fn initrds<'a>(files: impl Iterator<Item = &'a str>) -> Result<PathBuf, String> 
     Ok(to)
 }
 
-/// `path`, or for "" the file the running psboot was started from ([`home::image`]), on its partition mounted
-/// read-only: a UKI of the running kernel's release.
-fn own_or(path: &str) -> Result<PathBuf, String> {
-    if !path.is_empty() {
-        return Ok(path.into());
-    }
+/// The file the running psboot was started from ([`home::image`]), on its partition mounted read-only: a UKI of the
+/// running kernel's release.
+fn own() -> Result<PathBuf, String> {
     let none = "psboot does not know the file it was started from: no stub named it (StubImageIdentifier), as \
                 psboot-stub does not over the network or on a disk without partitions";
     let (spec, file) = home::image().ok_or(none)?;
@@ -272,47 +267,50 @@ fn may_boot() -> Result<(), &'static str> {
 }
 
 /// Kexecs what a plugin handed over; returns why not.
-fn boot(title: String, kernel: &str, initrd: &str, cmdline: &str, root: &str) -> String {
+fn boot(l: Launch) -> String {
     if let Err(e) = may_boot() {
         return e.into();
     }
-    if kernel == abi::RUNNING {
-        return crate::boot::switch(&title, Path::new(initrd));
-    }
-    let given = match own_or(kernel) {
+    let given = match &l.kernel {
+        Kernel::Running => {
+            let [archive] = &l.initrd[..] else { return format!("{}: not one archive to start", l.title) };
+            return crate::boot::switch(&l.title, Path::new(archive));
+        }
+        Kernel::Own => own(),
+        Kernel::File(f) => Ok(f.into()),
+    };
+    let given: PathBuf = match given {
         Ok(g) => g,
         Err(e) => return e,
     };
-    if !given.is_file() {
-        return format!("{}: no such file", given.display());
+    if let Some(f) = l.initrd.iter().map(Path::new).chain([given.as_path()]).find(|f| !f.is_file()) {
+        return format!("{}: no such file", f.display());
     }
     if uki::info(&given).is_ok() {
-        return boot_uki(title, &given, initrd, cmdline, root);
+        return boot_uki(l, &given);
     }
-    if kernel.is_empty() {
+    if l.kernel == Kernel::Own {
         return format!("{}: no UKI", given.display());
     }
-    let files = if initrd.is_empty() {
-        crate::typed::no_initrd().map(|none| (given.clone(), none))
-    } else if initrd.contains('\n') {
-        initrds(initrd.lines()).map(|i| (given.clone(), i))
-    } else {
-        Ok((given.clone(), PathBuf::from(initrd)))
+    let initrd = match &l.initrd[..] {
+        [] => crate::typed::no_initrd(),
+        [one] => Ok(one.into()),
+        more => initrds(more),
     };
-    let (kernel, initrd) = match files {
-        Ok(f) => f,
+    let initrd = match initrd {
+        Ok(i) => i,
         Err(e) => return e,
     };
-    let options = cmdline.split_whitespace().map(String::from).collect();
-    let (dev, spec) = (root.into(), root.into());
+    let (title, kernel, options) = (l.title, given.clone(), l.options.unwrap_or_default());
+    let (dev, spec) = (l.root.clone().into(), l.root);
     let (id, extra, trusted) = (String::new(), vec![], false);
     let stub = crate::stub::Stub::other();
     launch(Boot { dev, spec, id, title, kernel, initrd, options, extra, file: given, trusted, stub })
 }
 
-/// Kexecs the UKI `given` as psboot boots a disk's, but for counting it, with `initrd`'s files (one a line) after
-/// its own initrd and what is beside it; `cmdline` in place of its own, which an empty one keeps.
-fn boot_uki(title: String, given: &Path, initrd: &str, cmdline: &str, root: &str) -> String {
+/// Kexecs the UKI `given` as psboot boots a disk's, but for counting it, with `l`'s initrds after its own and what is
+/// beside it; `l`'s options in place of its own.
+fn boot_uki(l: Launch, given: &Path) -> String {
     let at = |e: std::io::Error| format!("{}: {e}", given.display());
     // What is split, read and measured is one copy.
     let image = match crate::measure::staged(given, "plugin.efi") {
@@ -324,22 +322,20 @@ fn boot_uki(title: String, given: &Path, initrd: &str, cmdline: &str, root: &str
         Ok(s) => s,
         Err(e) => return at(e),
     };
-    let (files, mut more): (Vec<&str>, _) = (initrd.lines().filter(|l| !l.is_empty()).collect(), vec![]);
-    for (n, &f) in files.iter().enumerate() {
-        if !Path::new(f).is_file() {
-            return format!("{f}: no such file");
-        }
+    let mut more = vec![];
+    for (n, f) in l.initrd.iter().enumerate() {
         match crate::measure::staged(Path::new(f), &format!("plugin-initrd-{n}")) {
             Ok(m) => more.push(m),
             Err(e) => return format!("{f}: {e}"),
         }
     }
-    if !files.is_empty() {
-        log!("with {}", files.join(", "));
+    if !l.initrd.is_empty() {
+        log!("with {}", l.initrd.join(", "));
     }
-    let words = if cmdline.trim().is_empty() { own } else { cmdline.into() };
+    let options = l.options.unwrap_or_else(|| own.split_whitespace().map(String::from).collect());
     let mut stub = crate::stub::Stub::plugin(given.into(), image, more);
-    let (initrd, options) = stub.files(own_initrd, words.split_whitespace().map(String::from).collect());
-    let (dev, spec, id, extra, trusted) = (root.into(), root.into(), String::new(), vec![], false);
+    let (initrd, options) = stub.files(own_initrd, options);
+    let (title, dev, spec) = (l.title, l.root.clone().into(), l.root);
+    let (id, extra, trusted) = (String::new(), vec![], false);
     launch(Boot { dev, spec, id, title, kernel, initrd, options, extra, file: given.into(), trusted, stub })
 }

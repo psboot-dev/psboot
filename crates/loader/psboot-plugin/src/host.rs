@@ -1,5 +1,5 @@
 //! A plugin's calls to psboot through [`Host::call`].
-use crate::{Disk, Drive, FromPlugin, GetError, Host, Item, ToPlugin};
+use crate::{Disk, Drive, FromPlugin, GetError, Host, Item, Launch, ToPlugin};
 #[cfg(doc)]
 use crate::{Plugin, plugin};
 use alloc::string::String;
@@ -21,6 +21,11 @@ pub(crate) fn host() -> &'static Host {
     let h = HOST.load(Ordering::Acquire);
     assert!(!h.is_null(), "psboot_plugin_start was not called");
     unsafe { &*h }
+}
+
+/// The [`MINOR`](crate::MINOR) of the psboot it runs in.
+pub fn minor() -> u32 {
+    crate::split(host().version).1
 }
 
 /// Asks psboot; its answer, None when it makes no sense.
@@ -71,9 +76,9 @@ pub fn tell(label: &str, note: &str) {
     call(&FromPlugin::Tell { label: label.into(), note: note.into() });
 }
 
-/// Shown until the next call.
-pub fn busy(text: &str) {
-    call(&FromPlugin::Busy { text: text.into(), note: String::new() });
+/// Shown until the next call but [`log`] and [`get`]; `note` below it.
+pub fn busy(text: &str, note: &str) {
+    call(&FromPlugin::Busy { text: text.into(), note: note.into() });
 }
 
 pub fn log(text: &str) {
@@ -111,7 +116,7 @@ pub fn mount(dev: &str) -> Result<String, String> {
 /// `url` into the file `to`, `max` bytes at most, asked with `headers`; its size. See [`Plugin::get`].
 pub fn get(url: &str, to: &str, max: u64, headers: &[String]) -> Result<u64, GetError> {
     match call(&FromPlugin::Get { url: url.into(), to: to.into(), max, headers: headers.to_vec() }) {
-        Some(ToPlugin::Text(t)) => t.parse().map_err(|_| "psboot did not say the size".into()),
+        Some(ToPlugin::Size(n)) => Ok(n),
         Some(ToPlugin::Status(s)) => Err(GetError::Status(s)),
         Some(ToPlugin::Error(e)) => Err(e.into()),
         _ => Err("psboot did not answer".into()),
@@ -123,26 +128,14 @@ pub fn resolve(host: &str) -> Result<String, String> {
     text(FromPlugin::Resolve(host.into()))
 }
 
-/// The cmdline of the UKI `path`, of the running psboot's for ""; an error when it is none.
-pub fn uki(path: &str) -> Result<String, String> {
-    text(FromPlugin::Uki(path.into()))
+/// The cmdline of the UKI `path`, None: of the one the running psboot was started from; an error when it is none.
+pub fn uki(path: Option<&str>) -> Result<String, String> {
+    text(FromPlugin::Uki(path.map(Into::into)))
 }
 
-/// `kernel` for [`boot`]: no kexec; `initrd` (one archive) over the running psboot's initramfs, its /init in
-/// psboot's place on the kernel that runs.
-pub const RUNNING: &str = "-";
-
-/// Asks psboot to boot ([`FromPlugin::Boot`]: `kernel` "" for the running psboot, [`RUNNING`] for its kernel
-/// alone); returns why it did not.
-pub fn boot(title: &str, kernel: &str, initrd: &str, cmdline: &str, root: &str) -> String {
-    let b = FromPlugin::Boot {
-        title: title.into(),
-        kernel: kernel.into(),
-        initrd: initrd.into(),
-        cmdline: cmdline.into(),
-        root: root.into(),
-    };
-    match call(&b) {
+/// Has psboot boot `l`; returns why it did not.
+pub fn boot(l: Launch) -> String {
+    match call(&FromPlugin::Boot(l)) {
         Some(ToPlugin::Error(e)) => e,
         _ => "psboot did not boot it".into(),
     }
