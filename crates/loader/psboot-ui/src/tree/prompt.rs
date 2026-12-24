@@ -343,6 +343,10 @@ fn drawn(
     if osk.is_some() && template.is_none_or(|t| nodes(t) > KEY_NODES) {
         return Err(format!("no template_key of at most {KEY_NODES} nodes"));
     }
+    let hint = b.root.child("template_hint").map_or(&[][..], |t| &t.children[..]);
+    if super::ask::too_many(dialog.count(), &[(hint, super::places::HINTS_MAX)]) {
+        return Err("its template_hint is too large".into());
+    }
     let sheet = b.sheet();
     let s = sheet.scale(c.h);
     let size = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);

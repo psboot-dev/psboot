@@ -4,7 +4,7 @@
 use super::draw::{Images, px};
 use super::layout::{self, Direction, Rect as At};
 use super::metrics::{TextStyle, wrap};
-use super::node::Node;
+use super::node::{BUILT_MAX, Node};
 use super::screen::{Loaded, said, show, with_env};
 use super::state::{self, HOVER, WARN};
 use super::value::{Dialect, Kind, Sheet, set_parm};
@@ -144,6 +144,12 @@ pub(super) fn clones(
     at
 }
 
+/// Whether a screen of `held` nodes would pass [`BUILT_MAX`] with so many clones of each of `templates` in it.
+pub(super) fn too_many(held: usize, templates: &[(&[Node], usize)]) -> bool {
+    let nodes = |(t, n): &(&[Node], usize)| t.iter().map(Node::count).sum::<usize>().saturating_mul(*n);
+    templates.iter().map(nodes).fold(held, usize::saturating_add) > BUILT_MAX
+}
+
 /// The paths below `n` (at `path`) of the texts bound to [`BINDS`], deepest and last first.
 fn bound(n: &Node, sheet: Sheet, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
     if n.run.dropped {
@@ -161,9 +167,10 @@ fn bound(n: &Node, sheet: Sheet, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>
 }
 
 /// Each bound text that wraps in a column puts each of its rows in a copy of itself, one under the other, as wide as
-/// it was laid out: a row is one line, so its length is no matter. One with nothing to say takes no room.
-fn rows(screen: &mut Node, sheet: Sheet, measure: &dyn Fn(&str, &str) -> u32) {
-    let mut texts = vec![];
+/// it was laid out: a row is one line, so its length is no matter. One with nothing to say takes no room. Returns
+/// where rows were added and how many, for [`moved`].
+fn rows(screen: &mut Node, sheet: Sheet, measure: &dyn Fn(&str, &str) -> u32) -> Vec<(Vec<usize>, usize)> {
+    let (mut texts, mut added) = (vec![], vec![]);
     bound(screen, sheet, &mut vec![], &mut texts);
     texts.sort();
     for path in texts.into_iter().rev() {
@@ -200,7 +207,22 @@ fn rows(screen: &mut Node, sheet: Sheet, measure: &dyn Fn(&str, &str) -> u32) {
             })
             .collect();
         let up = if Direction::of(&sheet, parent).reverse() { copies.into_iter().rev().collect() } else { copies };
+        added.push((path, up.len() - 1));
         parent.children.splice(at..=at, up);
+    }
+    added
+}
+
+/// Moves `path` to where its node is once [`rows`] `added` rows before it.
+fn moved(path: &mut [usize], added: &[(Vec<usize>, usize)]) {
+    for (text, n) in added {
+        let Some((at, up)) = text.split_last() else { continue };
+        if path.starts_with(up)
+            && let Some(i) = path.get_mut(up.len())
+            && *i > *at
+        {
+            *i += n;
+        }
     }
 }
 
@@ -261,7 +283,7 @@ fn split(screen: &mut Node, path: &[usize]) -> Vec<Vec<usize>> {
 
 /// psboot's question or message `a` drawn by theme `b`'s `ask` node over the theme's background: `None`, with
 /// nothing drawn, when its tree is no native one or has no `ask` (or one with its own `dialog_message`, which
-/// psboot shows as a BURG theme's). Sets the hints' and the choices' boxes for a click.
+/// psboot shows as a BURG theme's), or its templates are too large. Sets the hints' and the choices' boxes for a click.
 pub(crate) fn draw(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -286,6 +308,11 @@ pub(crate) fn draw(
     let mut placed: Vec<usize> = vec![];
     // Each answer is a clone of the first node of `template_choice`.
     let choice = b.root.child("template_choice").map_or(&[][..], |t| &t.children[..t.children.len().min(1)]);
+    let hint = b.root.child("template_hint").map_or(&[][..], |t| &t.children[..]);
+    if too_many(screen.count(), &[(choice, CHOICES_MAX), (hint, HINTS_MAX)]) {
+        said(&b.name, "its question's templates are too large; psboot's own screen instead");
+        return None;
+    }
     if let Some(at) = screen.find_id("__choices__")
         && let Some(target) = screen.at_mut(&at)
     {
@@ -304,8 +331,7 @@ pub(crate) fn draw(
         && let Some(target) = screen.at_mut(&at)
     {
         let shown: Vec<_> = a.hints.iter().take(HINTS_MAX).cloned().collect();
-        let template = b.root.child("template_hint").map_or(&[][..], |t| &t.children[..]);
-        hints = clones(target, template, &shown, None, false)
+        hints = clones(target, hint, &shown, None, false)
             .into_iter()
             .map(|(place, k)| (place, [&at[..], &[k]].concat()))
             .collect();
@@ -324,9 +350,12 @@ pub(crate) fn draw(
         with_env(f, images, b, |env| layout::layout(screen, env, w, h))
     };
     lay(&mut screen, f, &mut cache.images);
-    with_env(f, &mut cache.images, b, |env| {
+    let added = with_env(f, &mut cache.images, b, |env| {
         rows(&mut screen, sheet, &|t: &str, font: &str| (env.text_size)(t, font).0)
     });
+    for path in choices_at.iter_mut().chain(hints.iter_mut().map(|h| &mut h.1)) {
+        moved(path, &added);
+    }
     lay(&mut screen, f, &mut cache.images);
     let mut choice_at: Vec<(usize, Vec<usize>)> = vec![];
     if let Some(at) = &choices_at {
@@ -547,6 +576,57 @@ mod tests {
         let mut screen = empty.children[0].clone();
         rows(&mut screen, Sheet::of(&empty, Dialect::Native), &|t: &str, _: &str| t.chars().count() as u32 * 10);
         assert!(screen.children[0].children[0].run.dropped);
+    }
+
+    /// A question whose title and text are in one column with its buttons and hints: however many rows they take, the
+    /// pointer finds each answer and each hint.
+    #[test]
+    fn texts_that_wrap_leave_the_buttons_where_they_are() {
+        let root = native(
+            "screen { panel { id = __menu__ } } template_menuitem { panel { width = 9 height = 9 } }
+             ask { panel { width = 400 attach_hcenter = 0 attach_top = 0
+               text { bind = ask.title wrap = 4 width = 400 } text { bind = ask.text wrap = 4 width = 400 }
+               panel { id = __choices__ } panel { id = __hints__ direction = left_to_right } } }
+             template_choice { panel { width = 90 height = 40 } }
+             template_hint { panel { width = 50 height = 20 } }",
+        );
+        let b = Loaded {
+            name: "t".into(),
+            themes_root: "/themes".into(),
+            root,
+            keys: vec![],
+            text: None,
+            back: 0,
+            faces: Default::default(),
+            dialect: Dialect::Native,
+        };
+        let line = |i, what| Line { place: i, button: String::new(), key: "Enter", what };
+        let (mut f, t) = (Fonts::new(), Theme::default());
+        for text in ["Delete it?".to_string(), "Delete it for good? ".repeat(6)] {
+            let a = Asked {
+                title: &text,
+                text: &text,
+                warn: false,
+                choices: vec![line(0, "delete it"), line(1, "back")],
+                default: Some(0),
+                hints: vec![line(0, "delete it"), line(1, "back")],
+                pad: false,
+                pointer: None,
+            };
+            let (mut c, mut cache) = (Canvas::new(1920, 1080), Cache::default());
+            draw(&mut c, &mut f, &mut cache, &t, &b, &a).unwrap();
+            let boxes: Vec<_> = cache.hints.iter().map(|(i, r)| (*i, r.w, r.h)).collect();
+            assert_eq!(boxes, [(1, 90.0, 40.0), (0, 90.0, 40.0), (0, 50.0, 20.0), (1, 50.0, 20.0)]);
+        }
+    }
+
+    /// Templates whose clones would pass [`BUILT_MAX`] are not cloned.
+    #[test]
+    fn templates_too_large_are_counted() {
+        let each = [Node { children: vec![Node::named("text"); 9], ..Node::named("panel") }];
+        assert!(!too_many(BUILT_MAX - 80, &[(&each, 5), (&each, 3)]));
+        assert!(too_many(BUILT_MAX - 79, &[(&each, 5), (&each, 3)]));
+        assert!(!too_many(BUILT_MAX, &[(&[], 8)]));
     }
 
     /// Choices that do not fit in a row go in more rows, the default's at the bottom; each keeps its order.
