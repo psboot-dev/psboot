@@ -5,8 +5,6 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-pub mod bios;
-
 use psboot_blk::gpt;
 use psboot_core::cpio::{self, Entry};
 use psboot_core::disk::Kind;

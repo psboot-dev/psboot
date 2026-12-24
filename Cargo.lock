@@ -1406,8 +1406,9 @@ name = "psboot-build"
 version = "0.1.2"
 dependencies = [
  "flate2",
+ "libc",
+ "psboot-blk",
  "psboot-core",
- "psboot-efi",
  "psboot-formats",
  "psboot-images",
  "psboot-sig",
