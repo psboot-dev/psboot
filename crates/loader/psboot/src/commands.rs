@@ -159,8 +159,9 @@ fn exec(t: &mut Typed, cmd: &str, allowed: &Policy) -> Done {
         },
         ("set", _) => Done::Said(set(rest, allowed.extra_args)),
         ("unset", _) => {
-            let gone: Vec<&str> =
-                rest.split_whitespace().filter(|k| config::unset(&word_of(k)) || config::unset(k)).collect();
+            let options = crate::opts::options();
+            let unset = |k: &&str| config::unset(&config::word_of(k, &options)) || config::unset(k);
+            let gone: Vec<&str> = rest.split_whitespace().filter(unset).collect();
             Done::Said(format!("{} taken out", if gone.is_empty() { "nothing".into() } else { gone.join(" ") }))
         }
         ("save", "") => Done::Said(match config::save() {
@@ -283,19 +284,15 @@ fn insmod(rest: &str, shell: bool) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).trim_end().to_string())
 }
 
-/// `w` with `psboot.` when it is one of psboot's options.
-fn word_of(w: &str) -> String {
-    let k = config::key(w);
-    if crate::opts::options().contains(&k) { format!("psboot.{w}") } else { w.into() }
-}
-
 fn set(words: &str, extra_args: bool) -> String {
-    for w in words.split_whitespace().map(word_of) {
+    let options = crate::opts::options();
+    for w in words.split_whitespace() {
+        let w = match config::word_to_set(w, &options) {
+            Ok(w) => w,
+            Err(e) => return e,
+        };
         if !extra_args && !w.starts_with("psboot.") {
             return format!("{w}: Secure Boot: no kernel arguments");
-        }
-        if config::key(&w).strip_prefix("psboot.").is_some_and(|k| crate::opts::KERNEL_ONLY.contains(&k)) {
-            return format!("{}: only on the kernel command line", config::key(&w));
         }
         if let Err(e) = config::set(&w) {
             return e;
@@ -471,26 +468,21 @@ mod tests {
         assert_eq!(complete(&t, "linux /proc/cmdline /pro"), Vec::<String>::new());
     }
 
-    #[test]
-    fn its_own_options_get_their_prefix() {
-        assert_eq!(word_of("count=always"), "psboot.count=always");
-        assert_eq!(word_of("shell"), "psboot.shell");
-        assert_eq!(word_of("quiet"), "quiet");
-        assert_eq!(set("psboot.quiet=1", true), "psboot.quiet: only on the kernel command line");
-        assert_eq!(set("psboot.dir=LABEL=x", true), "psboot.dir: only on the kernel command line");
-    }
-
     /// The README's table has every option and no other; psboot.uefi.entry= is uboot-shim's.
     #[cfg(all(feature = "net", feature = "handoff", feature = "uefi"))]
     #[test]
     fn the_readme_lists_the_options() {
         let row = |l: &'static str| l.strip_prefix("| `psboot.")?.split(['=', '`']).next();
         let mut listed: Vec<&str> = include_str!("../../../../README.md").lines().filter_map(row).collect();
-        let mut all =
-            [crate::opts::options_of(&crate::builtin()), crate::opts::KERNEL_ONLY.to_vec(), vec!["uefi.entry"]]
-                .concat();
+        let mut options = crate::opts::options_of(&crate::builtin());
+        let mut all = [&config::OPTIONS[..], &config::KERNEL_ONLY, &["uefi.entry"]].concat();
         listed.sort();
         all.sort();
         assert_eq!(listed, all);
+        // And psbootctl knows the ones the menu does.
+        options.sort();
+        let mut known = config::OPTIONS;
+        known.sort();
+        assert_eq!(options, known);
     }
 }

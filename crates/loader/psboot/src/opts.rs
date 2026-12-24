@@ -100,7 +100,7 @@ pub(crate) fn opts() -> Opts {
             (Some("entry"), Some(v)) => o.entry = Some(v.into()),
             (Some("menu"), Some(v)) => o.menu = v.parse().ok().or(o.menu),
             (Some("wait"), Some(v)) => o.wait = v.parse().ok(),
-            (Some("shell"), None | Some("1")) => o.shell = allowed.shell,
+            (Some("shell"), v) => o.shell = psboot_rt::switch(v).map_or(o.shell, |on| on && allowed.shell),
             (Some(_), _) => {}
             // "--" would hand the rest to systemd.
             (None, None) if ["--", "rw", "ro", "rootwait"].contains(&k) => {}
@@ -147,10 +147,6 @@ fn own(key: &str) -> Option<&str> {
 #[cfg_attr(not(feature = "commands"), allow(dead_code))]
 pub(crate) const OWN: [&str; 11] =
     ["root", "entry", "menu", "wait", "shell", "count", "theme", "ui", "rotate", "keymap", "kexec_device_timeout"];
-
-/// The ones psboot/config comes too late for: only the kernel's command line sets them.
-#[cfg_attr(not(feature = "commands"), allow(dead_code))]
-pub(crate) const KERNEL_ONLY: [&str; 4] = ["dir", "quiet", "logo_log", "screen_top_offset"];
 
 /// Every `psboot.<key>` option psboot/config takes: [`OWN`], then `plugins`'.
 #[cfg_attr(not(feature = "commands"), allow(dead_code))]

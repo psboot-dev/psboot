@@ -59,9 +59,11 @@ pub(crate) use opts::{Want, one_shot, opts, policy};
 pub(crate) use power::reboot;
 pub use power::{Power, power};
 use power::{PowerMenu, power_button};
-pub use psboot_core::{cmdline, config, disk, kexec, modules, option};
+pub use psboot_core::{cmdline, config, disk, kexec, modules, option, switch};
 pub use psboot_formats::cpio;
-pub use psboot_rt::{MNT, MNT_C, boolean, kernel_cmdline, kernel_option, log, name, set_kernel_cmdline, set_name};
+pub use psboot_rt::{
+    MNT, MNT_C, boolean, kernel_cmdline, kernel_option, kernel_switch, log, name, set_kernel_cmdline, set_name,
+};
 pub use psboot_ui as ui;
 pub use search::find_root;
 pub(crate) use search::{Behind, Step};

@@ -34,6 +34,43 @@ pub fn key(w: &str) -> &str {
     key_value(w).0
 }
 
+/// Every `psboot.<key>` option the config takes: psboot's, and those of the plugins it has built in.
+pub const OPTIONS: [&str; 16] = [
+    "root",
+    "entry",
+    "menu",
+    "wait",
+    "shell",
+    "count",
+    "theme",
+    "ui",
+    "rotate",
+    "keymap",
+    "kexec_device_timeout",
+    "url",
+    "handoff",
+    "remote",
+    "uefi",
+    "kernel",
+];
+
+/// The ones the config comes too late for: only the kernel's command line sets them.
+pub const KERNEL_ONLY: [&str; 4] = ["dir", "quiet", "logo_log", "screen_top_offset"];
+
+/// `w` with `psboot.` when its key is one of `options`.
+pub fn word_of(w: &str, options: &[&str]) -> String {
+    if options.contains(&key(w)) { format!("psboot.{w}") } else { w.into() }
+}
+
+/// [`word_of`] for a word to set: an error for a [`KERNEL_ONLY`] one.
+pub fn word_to_set(w: &str, options: &[&str]) -> Result<String, String> {
+    let w = word_of(w, options);
+    match key(&w).strip_prefix("psboot.").is_some_and(|k| KERNEL_ONLY.contains(&k)) {
+        true => Err(format!("{}: only on the kernel command line", key(&w))),
+        false => Ok(w),
+    }
+}
+
 /// psboot's directory is `dir` on `dev`, which is mounted on `root`: the config there, or one to write there,
 /// the first time.
 pub fn found(dev: &Path, root: &Path, dir: Option<&Path>) {
@@ -208,6 +245,17 @@ mod tests {
         set("amdgpu.dc=1").unwrap();
         assert!(unset("quiet") && !unset("quiet"));
         assert_eq!(super::words(), ["psboot.menu=5", "amdgpu.dc=1"]);
+    }
+
+    #[test]
+    fn its_own_options_get_their_prefix() {
+        let set = |w| word_to_set(w, &OPTIONS);
+        assert_eq!(set("count=always").unwrap(), "psboot.count=always");
+        assert_eq!(set("shell").unwrap(), "psboot.shell");
+        assert_eq!(set("psboot.wait=5").unwrap(), "psboot.wait=5");
+        assert_eq!(set("quiet").unwrap(), "quiet");
+        assert_eq!(set("psboot.quiet=1").unwrap_err(), "psboot.quiet: only on the kernel command line");
+        assert_eq!(set("psboot.dir=LABEL=x").unwrap_err(), "psboot.dir: only on the kernel command line");
     }
 
     #[test]

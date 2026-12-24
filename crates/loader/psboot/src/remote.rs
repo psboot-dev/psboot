@@ -62,7 +62,7 @@ pub static REMOTE: Remote = Remote(Mutex::new(State {
 static SAID: Mutex<String> = Mutex::new(String::new());
 
 fn wanted() -> bool {
-    psboot_core::option("remote").as_deref() == Some("1")
+    psboot_core::switch("remote") == Some(true)
 }
 
 /// The keys in an authorized_keys.

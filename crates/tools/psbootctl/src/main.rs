@@ -33,7 +33,8 @@ fn usage() -> &'static str {
                                          --graceful: no error without an ESP or psboot on it
        psbootctl remove                  EFI/psboot and its boot entries; psboot/ and EFI/BOOT stay
        psbootctl config [set <word>... | unset <key>...]
-                                         psboot/config on the ESP: kernel command line words, psboot.* options
+                                         psboot/config on the ESP: psboot's options (menu=, entry=...; psboot. is
+                                         added) and kernel arguments
        psbootctl once <word>...          options for psboot's next boot only (none: no more)
        psbootctl set-default <id> | set-oneshot <id> | set-timeout <seconds>
                                          as bootctl's, for systems without it; \"\" removes
@@ -425,10 +426,23 @@ fn config_show(o: &Opts) -> Result {
 fn config_change(o: &Opts, set: &[&str], unset: &[&str]) -> Result {
     let f = config_file(&esp(o)?);
     let mut w = words(&f)?;
-    set.iter().for_each(|s| config::put(&mut w, s));
-    w.retain(|x| !unset.contains(&config::key(x)));
+    changed(&mut w, set, unset)?;
     put(&f, (w.join(" ") + "\n").as_bytes())?;
     println!("{}: {}", f.display(), w.join(" "));
+    Ok(())
+}
+
+/// `w` with the words `set` and without the keys `unset`, psboot's options with or without `psboot.`, as the menu's
+/// command line takes them.
+fn changed(w: &mut Vec<String>, set: &[&str], unset: &[&str]) -> Result {
+    for s in set.iter().flat_map(|s| s.split_whitespace()) {
+        config::put(w, &config::word_to_set(s, &config::OPTIONS)?);
+    }
+    for k in unset {
+        let own = config::word_of(k, &config::OPTIONS);
+        let k = if w.iter().any(|x| config::key(x) == own) { &own } else { *k };
+        w.retain(|x| config::key(x) != k);
+    }
     Ok(())
 }
 
@@ -651,6 +665,18 @@ mod tests {
             assert_eq!(read(&shim).unwrap() == b"new", *updated, "{i}");
         }
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn config_words_as_the_menu_takes_them() {
+        let mut w: Vec<String> = ["psboot.menu=3", "quiet", "root=x"].map(String::from).into();
+        changed(&mut w, &["menu=5", "wait=5 loglevel=3", "psboot.shell"], &[]).unwrap();
+        assert_eq!(w, ["psboot.menu=5", "quiet", "root=x", "psboot.wait=5", "loglevel=3", "psboot.shell"]);
+        // A kernel argument of an option's name goes once the option is not there.
+        changed(&mut w, &[], &["quiet", "wait", "psboot.shell", "root", "none"]).unwrap();
+        assert_eq!(w, ["psboot.menu=5", "loglevel=3"]);
+        let e = changed(&mut w, &["psboot.quiet=0"], &[]).unwrap_err();
+        assert_eq!(e, "psboot.quiet: only on the kernel command line");
     }
 
     #[test]

@@ -147,7 +147,7 @@ Windows, macOS, the firmware's setup, Restart and Shut down have systemd-boot's 
 | `psboot.entry=` | the entry to boot, by its file name, not its place in the menu; or `auto-windows` |
 | `psboot.menu=` | seconds the menu waits; 0 for no menu, whatever is held |
 | `psboot.wait=` | seconds to wait for the root (30); with a menu to show, it comes once the devices settled (no device came or went and no driver loaded for a second, 3 s at most) and the root is looked for behind it: one that comes before anything is pressed there is the one to boot, as if found in time. A root without entries does once the devices settled, else after 5 s |
-| `psboot.shell` | a shell on the console (`psboot.shell=1` too); not under Secure Boot |
+| `psboot.shell` | a shell on the console; not under Secure Boot |
 | `psboot.theme=` | the theme `themes/<name>/` in its directory: psboot's own (`theme.toml`) or a BURG theme (`theme`), see Themes below; this repository's `themes/` has `classic` and `light`, the release has none |
 | `psboot.ui=` | `text`, `kms` or `fb` (KMS comes first where fb0 is simpledrm's or another firmware framebuffer's) |
 | `psboot.rotate=` | `0`, `90`, `180` or `270`: the menu turned clockwise |
@@ -163,6 +163,10 @@ Windows, macOS, the firmware's setup, Restart and Shut down have systemd-boot's 
 | `psboot.count=always` | count boots (`+3`, systemd-boot's boot counting) without EFI variables too |
 | `psboot.kexec_device_timeout=` | seconds the kexec waits at most for devices that are still coming (3), as a device half set up then (a USB-C port and the adapter behind it, a Mac's built-in keyboard) may not come up in the next kernel; 0 for no wait |
 | `psboot.kernel=` | `auto` (default): an entry whose image's kernel the machine does not run boots the kernel bundle in its /var ([Another kernel](#another-kernel)); `previous`: the same with the bundle before it, where one is kept; `bundle`: any entry with one; `entry`: never |
+
+`shell`, `remote`, `uefi`, `quiet` and `logo_log` are on alone or with `1`, `yes`, `true` or `on`, and off with `0`,
+`no`, `false` or `off`. `psbootctl config set` and `unset` take the options without `psboot.` too, as the menu's
+command line does (`wait=5`), and refuse the kernel command line's own.
 
 With `psboot.count=always`, an entry whose boot psboot counts gets `psboot.counted=<file system UUID>:<path>`: the
 entry file as renamed, its path from the top of the file system (a btrfs one's top level), for the system to rename

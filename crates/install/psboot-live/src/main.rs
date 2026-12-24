@@ -18,13 +18,9 @@ use std::time::{Duration, Instant};
 
 const SHADOW: &str = "/etc/shadow";
 
-/// Whether its lines go to the kernel's log only, as psboot's do: psboot.quiet's value, else the kernel's own `quiet`.
+/// Whether its lines go to the kernel's log only, as psboot's do: as psboot.quiet says, else the kernel's own `quiet`.
 fn quiet(cmdline: &str) -> bool {
-    let words = || cmdline.split_whitespace().rev();
-    match words().find_map(|w| w.strip_prefix("psboot.quiet=")) {
-        Some(v) => psboot_rt::boolean(v).unwrap_or(true),
-        None => words().any(|w| w == "quiet"),
-    }
+    psboot_rt::switch_in(cmdline, "quiet").unwrap_or_else(|| cmdline.split_whitespace().any(|w| w == "quiet"))
 }
 
 /// A line of its own: on the console, or [`quiet`] only in the kernel's log. What ends in a shell or stops it is on
@@ -455,10 +451,9 @@ fn run() -> io::Result<std::convert::Infallible> {
 /// How long a failure stays on the console before the machine restarts.
 const FAILED_RESTART: Duration = Duration::from_secs(30);
 
-/// Whether a failure stays on the console: `psboot.debug`, or `psboot.debug=` a value that is not false.
+/// Whether a failure stays on the console: psboot.debug.
 fn debug(cmdline: &str) -> bool {
-    let word = cmdline.split_whitespace().rev().find(|w| *w == "psboot.debug" || w.starts_with("psboot.debug="));
-    word.is_some_and(|w| w.strip_prefix("psboot.debug=").is_none_or(|v| psboot_rt::boolean(v).unwrap_or(true)))
+    psboot_rt::switch_in(cmdline, "debug") == Some(true)
 }
 
 fn main() {
