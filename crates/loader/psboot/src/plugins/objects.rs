@@ -96,48 +96,48 @@ fn export(name: &str) -> Option<usize> {
     })
 }
 
-/// Loads the shared objects in DIR that are not loaded yet.
+/// Loads the shared objects in DIR, each once: one left out is not looked at again.
 pub(super) fn load() {
-    let mut files: Vec<PathBuf> =
-        fs::read_dir(Path::new("/").join(DIR)).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let dir = fs::read_dir(Path::new("/").join(DIR)).into_iter().flatten().flatten().map(|e| e.path());
+    let mut files: Vec<PathBuf> = dir.filter(|p| p.extension().is_some_and(|e| e == "so")).collect();
     files.sort();
     for f in files {
         let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        if FILES.objects.lock().unwrap().iter().any(|p| p.name == name) || FILES.refused.lock().unwrap().contains(&name)
-        {
+        let loaded = FILES.objects.lock().unwrap().iter().any(|p| p.name == name);
+        if loaded || FILES.refused.lock().unwrap().contains(&name) {
             continue;
         }
-        let loaded = fs::read(&f).and_then(|b| so::load(&b, &export));
-        let found = loaded.map(|o| (o.symbol("psboot_plugin_start"), o.symbol("psboot_plugin_hook")));
-        let (start, hook) = match found {
-            Ok((Some(s), Some(h))) => unsafe {
-                (std::mem::transmute::<usize, Start>(s), std::mem::transmute::<usize, HookFn>(h))
-            },
-            Ok(_) => {
-                log!("plugin {name}.so: not a psboot plugin");
-                FILES.refused.lock().unwrap().push(name);
-                continue;
-            }
-            Err(e) => {
-                log!("plugin {name}.so: {e}");
-                continue;
-            }
-        };
-        let k = FILES.objects.lock().unwrap().len();
-        *FILES.starting.lock().unwrap() = Some(name.clone());
-        let v = inside(k, false, || unsafe { start(&HOST) });
-        *FILES.starting.lock().unwrap() = None;
-        if !abi::fits(VERSION, v) {
-            let ((m, n), (hm, hn)) = (abi::split(v), abi::split(VERSION));
-            let why = if m == hm { "a newer psboot" } else { "another psboot" };
-            log!("plugin {name}.so: made for plugin version {m}.{n}, needs {why} (this one has {hm}.{hn})");
+        if let Err(e) = add(&f, &name) {
+            log!("plugin {name}.so: {e}");
             FILES.refused.lock().unwrap().push(name);
             continue;
         }
-        FILES.objects.lock().unwrap().push(Object { name: name.clone(), hook });
         log!("plugin {name}.so");
+        let k = FILES.objects.lock().unwrap().len() - 1;
         call(k, false, Hook::Early);
     }
+}
+
+/// Starts the plugin in the file `f` and puts it among [`FILES`]' as `name`; why it is none for this psboot.
+fn add(f: &Path, name: &str) -> Result<(), String> {
+    let o = fs::read(f).and_then(|b| so::map(&b)).map_err(|e| e.to_string())?;
+    let found = (o.symbol("psboot_plugin_start"), o.symbol("psboot_plugin_hook"));
+    let (Some(start), Some(hook)) = found else { return Err("not a psboot plugin".into()) };
+    o.link(&export).map_err(|e| e.to_string())?;
+    let (start, hook) =
+        unsafe { (std::mem::transmute::<usize, Start>(start), std::mem::transmute::<usize, HookFn>(hook)) };
+    let k = FILES.objects.lock().unwrap().len();
+    *FILES.starting.lock().unwrap() = Some(name.into());
+    let v = inside(k, false, || unsafe { start(&HOST) });
+    *FILES.starting.lock().unwrap() = None;
+    if !abi::fits(VERSION, v) {
+        let ((m, n), (hm, hn)) = (abi::split(v), abi::split(VERSION));
+        let why = if m == hm { "a newer psboot" } else { "another psboot" };
+        return Err(format!("made for plugin version {m}.{n}, needs {why} (this one has {hm}.{hn})"));
+    }
+    o.keep();
+    FILES.objects.lock().unwrap().push(Object { name: name.into(), hook });
+    Ok(())
 }
 
 /// The name of plugin `k`, for a message.
