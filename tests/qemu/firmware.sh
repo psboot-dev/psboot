@@ -73,6 +73,9 @@ if [ "$ARCH" != aarch64 ] && group misc && have "uboot, wrap, wrap-uki, wrap-mor
     [ -z "${STUB:-}" ] || told wrap-uki "PSBOOT-QEMU-VAR StubProfile=1" && ! grep -aq "Command line: @1" "$OUT/wrap-uki.log" ||
         { echo "wrap-uki: not its second profile"; grep -a "PSBOOT-QEMU-VAR\|Command line:" "$OUT/wrap-uki.log"; exit 1; }
     [ -z "${STUB:-}" ] || loader_times wrap-uki
+    if [ -n "${STUB:-}" ] && told wrap-uki -E "efi: .*INITRD="; then
+        echo "wrap-uki: psboot-stub did not start the kernel by its handover entry" && exit 1
+    fi
     if have wrap-more STUB; then
         # An archive, the UKI, then a compressed archive with zeros to a multiple of 4: the shim moves the first
         # behind the rest, and the UKI's kernel unpacks both after its own initrd.

@@ -95,7 +95,7 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     step(2);
     // Not the PE entry: Linux's EFI stub would leave an INITRD table that kernels kexec'd later wipe (handover.rs).
     #[cfg(target_arch = "x86_64")]
-    let handover = handover::entry(linux);
+    let handover = psboot_chain::uki::handover(linux);
     #[cfg(not(target_arch = "x86_64"))]
     let handover: Option<usize> = None;
     unsafe { assemble_initrd(bs, this, &addons, sb, handover.is_none()) }?;
