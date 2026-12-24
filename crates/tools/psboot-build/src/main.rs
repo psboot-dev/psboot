@@ -8,6 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
+mod bios;
 mod bundle;
 mod bzimage;
 
@@ -819,7 +820,7 @@ done
 fn bios(disk: &str, shim: &str, cmdline: &str) -> Result {
     let s = fs::read(shim).map_err(|e| format!("{shim}: {e}"))?;
     let d = fs::OpenOptions::new().read(true).write(true).open(disk).map_err(|e| format!("{disk}: {e}"))?;
-    let lba = psboot_efi::bios::install(&d, &s, cmdline).map_err(|e| format!("{disk}: {e}"))?;
+    let lba = bios::install(&d, &s, cmdline).map_err(|e| format!("{disk}: {e}"))?;
     println!("{disk}: the shim at LBA {lba}, the MBR starts it");
     Ok(())
 }

@@ -35,7 +35,7 @@ fn block_size(disk: &File) -> io::Result<u64> {
 /// Where the shim goes: the BIOS boot partition of a GPT disk (one partition of
 /// the MBR is GPT's, a hybrid MBR's too), else the gap between an MBR and its
 /// first partition. Its first LBA and sectors.
-pub fn place(disk: &File) -> io::Result<(u64, u64)> {
+fn place(disk: &File) -> io::Result<(u64, u64)> {
     let size = block_size(disk)?;
     if size != SECTOR {
         return Err(bad(format!("sectors of {size} bytes: the shim reads 512-byte ones")));
