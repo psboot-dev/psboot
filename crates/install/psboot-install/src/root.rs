@@ -75,10 +75,11 @@ impl Found {
         self.look_up_bundle(platform().kernel_bundle(), find, crate::kernel::registry_native, names().words.command)
     }
 
-    /// The kernel bundle `platform` names, when no store has a good copy: from a store, the image's layers say whether
-    /// it needs the bundle, which `find` then looks up; else, as nothing says so before the image is written, it is
-    /// looked up anyway. `read` gives the artifact's symbols where the platform gives none; `command` is the one
-    /// that stores an image.
+    /// The kernel bundle `platform` names, when no store has a good copy: the lookup by `find` that failed.
+    /// - An image from a store: looked up when its layers say that it needs the bundle.
+    /// - An image from a registry: looked up anyway, as nothing says so before it is written.
+    ///
+    /// `read` gives the artifact's symbols where the platform gives none; `command` is the one that stores an image.
     fn look_up_bundle(
         &self,
         platform: Option<Bundle>,
@@ -102,8 +103,8 @@ impl Found {
                     let again = match self.bad_kernel {
                         Some(_) => why(e),
                         None => format!(
-                            "{e}; not in an image store: store the image again with {command} store while the network \
-                             is up, which keeps the bundle beside it"
+                            "{e}; store the image again with {command} store while the network is up, which keeps the \
+                             bundle beside it"
                         ),
                     };
                     (format!("the kernel bundle {b}, which the image needs"), again)
@@ -227,7 +228,7 @@ mod tests {
         assert_eq!(what, format!("the kernel bundle {B}, which the image needs"));
         assert_eq!(
             e,
-            "failed to lookup address information; not in an image store: store the image again with psboot-install \
+            "failed to lookup address information; store the image again with psboot-install \
              store while the network is up, which keeps the bundle beside it"
         );
         assert_eq!(r.stored.look_up_bundle(given(), |_| Ok(()), unread, "psboot-install"), None);

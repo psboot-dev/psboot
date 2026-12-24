@@ -137,7 +137,8 @@ impl Platform for Generic {
 
 const USAGE: &str = "\
 Installs a Linux image from an image list in a new partition in a drive's free space, nothing on the drive's
-other partitions changed but, on a Mac's disk, the number of those after it: psboot's Install from bootc runs it.
+other partitions changed but, on a Mac's disk, the number of those after it, or in a partition chosen on the drive
+(target=part): psboot's Install from bootc runs it.
 
 Usage:
   psboot-install auto ROOT --settings FILE [--net IFACE]
@@ -146,8 +147,8 @@ Usage:
                                  LABEL=<the root's label>
   psboot-install remove DRIVE N [--esp PARTITION]
                                  delete partition N of DRIVE (sda, /dev/nvme0n1) and all on it, when this
-                                 installer made it (its GPT name starts with psboot:); the partitions after
-                                 it get a number one lower
+                                 installer installed to it (its GPT name starts with psboot:); on a Mac's
+                                 disk the partitions after it get a number one lower
   psboot-install repair DRIVE    write the copy of DRIVE's partition table that a write cut short left damaged
                                  again from its other copy; the partitions stay as they are
   psboot-install partitioner REF download the partitioning tool that the catalog names, into RAM
