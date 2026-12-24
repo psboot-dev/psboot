@@ -8,7 +8,7 @@ set -eu
 arch=$1
 h() { sha256sum -- "$@" | sha256sum | cut -c1-64; }
 case "$arch" in
-x86_64) uboot="uefi/psboot_defconfig uefi/bootcmd.cmd uefi/preboot.cmd uefi/src/bda.rs" driver=tests/driver/target ;;
+x86_64) uboot="uefi/psboot_defconfig uefi/bootcmd.cmd uefi/preboot.cmd uefi/src/slots.rs" driver=tests/driver/target ;;
 aarch64) uboot=uefi/psboot_arm64_defconfig driver= ;;
 *) exit 2 ;;
 esac

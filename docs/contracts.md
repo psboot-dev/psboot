@@ -340,6 +340,10 @@ psboot-asahi and the images repository build psboot's programs and use none of i
   `psboot-install`; both re-export what a platform needs of psboot's other crates.
 - A platform's installer program is `psboot_install::main_with(platform, program)`: the command line, the commands
   every installer has, the words it runs its own program with and the copy in the runtime are psboot-install's.
+- What uboot-shim leaves in memory has its addresses in `uefi/src/layout.rs` and `uefi/src/slots.rs`. A platform's
+  shim crate and a U-Boot script (`UBOOT_BOOTCMD`, `@NAME@`) name a slot, never its address; `slots::PLATFORM` is the
+  platform's own. psboot-stub works under a shim of another release: under 0.1's it finds the hook at `OLD_HOOK`, where
+  uboot-shim leaves it for 0.1's stubs too.
 - psboot-ps5 pins one psboot commit in its three `Cargo.lock` files; its `bump` workflow moves the pin to psboot's
   main.
 - Any `pub` item may change at a pin bump. A psboot pull request that moves, renames or removes a `pub` path
