@@ -5,6 +5,7 @@
 //! ([`GENERIC`]), whose one target adds a partition in a drive's free space. A platform names what it uses at this
 //! root; the modules are the crate's own.
 mod auto;
+mod backends;
 mod blkpg;
 mod chosen;
 mod clock;

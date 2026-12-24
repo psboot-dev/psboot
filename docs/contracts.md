@@ -87,6 +87,12 @@ deleted, so a digest stays good.
 - Mounted in the runtime: the host's `/dev`, a tmpfs on `/dev/shm`, `/proc`, `/sys`, cgroup2 on `/sys/fs/cgroup` and
   a tmpfs on `/tmp`. The runtime has a copy of the host's `/etc/resolv.conf`. The host has `/var/lib/containers`,
   `/var/tmp` and `/run/udev`. The installer takes these mounts away when the method is done.
+- `backends [--shared-esp ESP]` prints the backends the method installs on, the one to offer first at the top: a line
+  `NAME` for one that takes any image, else a line `NAME PATH WHAT` for each file an image must have for it. PATH is
+  from the image's root, with one `*` for any characters of a name; `initramfs:PATH` is a file in the initramfs beside
+  the image's kernel (`usr/lib/modules/*/initramfs.img`). WHAT is the file's name for the user. `--shared-esp` as in
+  `install`. The installer asks before it writes to a drive, and refuses a backend that is not there, or for an image in
+  an image store that lacks one of the files. What a registry's image has is not known then, and not checked.
 - `install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP] [--home HOME]
   --filesystem ext4|btrfs|xfs --backend ostree|composefs --label LABEL [-- ARGS]` makes the root's file system
   on PART, installs IMAGE there with ARGS, leaves the root mounted writable on `/target`, and writes the path of the
@@ -101,8 +107,9 @@ deleted, so a digest stays good.
   catalog names. The method installs from it and fetches nothing for the image. The installed root follows IMAGE on
   its registry all the same.
 - `METHOD_PLATFORM` is a program that does the platform's steps. The method asks for these only:
-  - `env`, before anything else but `contract`: it prints `KEY=value` lines, the environment the platform's drives need,
-    which the method sets for itself and the tools it runs. None for psboot-install.
+  - `env`, before anything else in every command but `contract` and `backends`: it prints `KEY=value` lines, the
+    environment the platform's drives need, which the method sets for itself and the tools it runs. None for
+    psboot-install.
   - `devices DEV`, before anything reads udev's database (`bootc install`, lsblk): the database for DEV's disk where
     udev cannot write it.
   - `devices DEV ESP`, with `--shared-esp`: a database in which ESP is the only ESP of DEV's disk.
@@ -119,8 +126,8 @@ deleted, so a digest stays good.
   psboot-method's `convert` is such a command; a method may have none.
 - Exit status 0 is done, 64 is a usage error, and anything else failed, with the reason in the output.
 - Contract 3, of 0.1's installers and runtimes: no `env` (the method sets what the PS5's drives need by itself), no
-  `--home` (ARGS after `--` have the kernel argument that mounts it, `--karg systemd.mount-extra=...`), and `convert`
-  takes IMAGE as its last word.
+  `backends`, no `--home` (ARGS after `--` have the kernel argument that mounts it, `--karg systemd.mount-extra=...`),
+  and `convert` takes IMAGE as its last word.
 
 ## Kernel bundle, 1
 

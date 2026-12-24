@@ -38,6 +38,8 @@ sudo ps5-install method convert --target m2|usb ...):
 Run by the installer:
   install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP] [--home HOME]
           --filesystem FS --backend BACKEND --label LABEL [-- BOOTC ARGS]
+  backends [--shared-esp ESP]
+                        what each backend needs of an image, the one to offer first at the top
   contract              the method contract it speaks: METHOD_CONTRACT's when it does, else its newest
 
 --esp ESP is formatted for the root's boot files. --shared-esp ESP (composefs only) keeps the platform's loader,
@@ -129,6 +131,10 @@ fn main() {
         }
     };
     let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["backends"] => {
+            only(&["shared-esp"]);
+            contract().map(|_| print!("{}", bootc::backends(a.opt("shared-esp").is_some())))
+        }
         ["contract"] => {
             println!("{}", contract().unwrap_or(CONTRACTS[0]));
             exit(0)

@@ -1,7 +1,7 @@
 //! Where an install goes: a platform's drive, as its settings' `target=` names it.
 use crate::config::config;
-use crate::root::{Root, write_root};
-use crate::runtime::Esp;
+use crate::root::{self, Root};
+use crate::runtime::{Esp, Runtime, with_runtime};
 use crate::{Dev, Res};
 use psboot_blk::probe::probe;
 use psboot_images::settings::{self, Filesystem};
@@ -32,11 +32,11 @@ pub trait Target {
     /// store is not looked for on.
     fn parts(&self) -> Vec<String>;
     /// An ESP that keeps the platform's loader, for a backend that keeps its boot files on one: given to the method
-    /// to put them beside it, never formatted. Known from [`Target::prepare`]; none by default.
+    /// to put them beside it, never formatted. Known from [`Target::find`]; none by default.
     fn shared_esp(&self) -> Option<String> {
         None
     }
-    /// The partition whose file system the installed system has for /home, known from [`Target::find`]: none by default.
+    /// The partition whose file system the installed system has for /home. Known from [`Target::find`]; none by default.
     fn home(&self) -> Option<String> {
         None
     }
@@ -47,20 +47,56 @@ pub trait Target {
     }
 }
 
+/// image's root on t's partition as root says, refused before anything is written where the method cannot install it.
 pub fn install(t: &mut dyn Target, image: &str, yes: bool, root: &Root) -> Res {
+    // A partition that cannot take it is said before the runtime is fetched.
+    t.open_root(root)?;
+    install_with(t, image, yes, root, None)
+}
+
+/// [`install`]; with `prepared`, on a drive that is made ready once image is not refused: it is set when that is done.
+pub(crate) fn install_with(
+    t: &mut dyn Target,
+    image: &str,
+    yes: bool,
+    root: &Root,
+    prepared: Option<&mut bool>,
+) -> Res {
+    let mut kept = None;
+    with_runtime(root.runtime.as_deref(), root.stored.runtime_layout.as_ref(), |runtime| {
+        kept = Some(install_by(runtime, t, image, yes, root, prepared)?);
+        Ok(())
+    })?;
+    kept.map_or(Ok(()), |k| k.unwritten())?;
+    t.done(root);
+    Ok(())
+}
+
+pub(crate) fn install_by(
+    runtime: &Runtime,
+    t: &mut dyn Target,
+    image: &str,
+    yes: bool,
+    root: &Root,
+    prepared: Option<&mut bool>,
+) -> Res<Kept> {
+    crate::backends::check(runtime, image, t.shared_esp().as_deref(), root)?;
+    if let Some(prepared) = prepared {
+        crate::step("Preparing the drive");
+        t.prepare(image, root)?;
+        *prepared = true;
+    }
     let (part, p, esp) = t.open_root(root)?;
     let esp = match t.shared_esp() {
         Some(s) => Some(Esp::Shared(s)),
         None => esp.map(Esp::Format),
     };
     let kept = Kept::new(&t.keep())?;
-    write_root(image, (&part, p), root, esp.as_ref(), t.home().as_deref(), yes, |d| {
+    let _step = root::begin(image, (&part, p), root, esp.as_ref(), yes)?;
+    runtime.install(image, &part, esp.as_ref(), t.home().as_deref(), root, |d| {
         crate::kernel::for_install_with(d, root.stored.kernel.as_ref()).and_then(|()| t.boot_files(d, root))
     })?;
-    kept.unwritten()?;
-    drop(kept);
-    t.done(root);
-    Ok(())
+    Ok(kept)
 }
 
 /// linux/fs.h: a block device's read-only flag.
