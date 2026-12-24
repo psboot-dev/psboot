@@ -34,4 +34,6 @@ cd "$W/src"
 make -s -j"${PSBOOT_JOBS:-$(nproc)}" PROGRAMS="dropbear dropbearkey" MULTI=1 > "$W/make.log" 2>&1 ||
     { tail -30 "$W/make.log"; exit 1; }
 strip -o "$OUT/dropbear" dropbearmulti
+# For build/licenses.sh.
+cp LICENSE "$OUT/"
 ls -l "$OUT"
