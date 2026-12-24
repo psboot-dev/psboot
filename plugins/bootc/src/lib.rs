@@ -80,7 +80,7 @@ impl host::Plugin for Bootc {
         }
     }
 
-    /// An image's name typed in the Network menu's Other: docker:// in front, or its registry's host.
+    /// An image's name typed in the Network menu's Address: docker:// in front, or its registry's host.
     fn address(&self, text: &str) -> Option<Picked> {
         let r = image(text)?;
         remember(r);

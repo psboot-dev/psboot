@@ -25,6 +25,8 @@ enum Kind {
     Other,
 }
 
+const TITLE: &str = "Boot from file";
+
 struct Files;
 
 psboot_plugin::plugin!(Files);
@@ -34,31 +36,17 @@ impl host::Plugin for Files {
         if place != Place::Advanced {
             return vec![];
         }
-        let sub = "A kernel or an entry on any disk".into();
-        let browse = Item {
-            id: "browse".into(),
-            title: "Browse files".into(),
-            sub,
-            icon: "folder".into(),
-            ..Default::default()
-        };
-        let sub = "Every .iso on the disks".into();
-        vec![
-            browse,
-            Item { id: "iso".into(), title: "ISO images".into(), sub, icon: "disc".into(), ..Default::default() },
-        ]
+        let (title, sub) = (TITLE.into(), "A kernel, a boot entry or an ISO image on any disk".into());
+        vec![Item { id: "browse".into(), title, sub, icon: "folder".into(), ..Default::default() }]
     }
 
-    fn picked(&self, _place: Place, id: &str) -> Picked {
-        if id == "iso" {
-            iso::images()
-        } else {
-            file_systems()
-        }
+    fn picked(&self, _place: Place, _id: &str) -> Picked {
+        file_systems();
         Picked::Nothing
     }
 }
 
+/// The file systems to go into, then the search for ISO images on all of them, until Esc.
 fn file_systems() {
     let mut last = 0;
     loop {
@@ -67,7 +55,7 @@ fn file_systems() {
             host::tell("No file systems found", "");
             return;
         }
-        let items = found
+        let mut items: Vec<Item> = found
             .iter()
             .map(|d| Item {
                 title: if d.label.is_empty() { name(&d.dev).into() } else { d.label.clone() },
@@ -77,9 +65,14 @@ fn file_systems() {
                 ..Default::default()
             })
             .collect();
-        let Some(n) = host::choose("File systems", items, last) else { return };
+        let sub = "Every .iso on the disks".into();
+        items.push(Item { title: "Find ISO images".into(), sub, icon: "disc".into(), ..Default::default() });
+        let Some(n) = host::choose(TITLE, items, last) else { return };
         last = n;
-        let d = &found[n];
+        let Some(d) = found.get(n) else {
+            iso::images();
+            continue;
+        };
         let title = if d.label.is_empty() { name(&d.dev) } else { &d.label };
         match host::mount(&d.dev) {
             Ok(top) => folder(title, d, &top, &top),

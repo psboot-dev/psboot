@@ -49,16 +49,16 @@ if [ "$ARCH" != aarch64 ] && group menu; then
         { echo "uki-type2: no credential or random seed"; grep -a "CRED\|seed" "$OUT/uki-type2.log"; exit 1; }
     told uki-type2 "PSBOOT-QEMU-STUB os-release" && told uki-type2 "PSBOOT-QEMU-STUB tpm2-pcr-signature.json" ||
         { echo "uki-type2: not its os-release and PCR signature in /.extra"; grep -a "PSBOOT-QEMU-STUB\|passed on" "$OUT/uki-type2.log"; exit 1; }
-    # Advanced, File systems, the root, /boot, its kernel, its initrd, more kernel arguments.
+    # Advanced, Boot from file, the root, /boot, its kernel, its initrd, more kernel arguments.
     if have "files, iso, written" PSBOOT_FILES; then
-        KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: File systems:ret;psboot: kroot: /:ret;psboot: kroot: /boot:down,down,ret;psboot: Initrd for vmlinuz:ret;psboot: Kernel arguments for vmlinuz?:= psboot-test=files,ret" \
+        KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:ret;psboot: kroot: /:ret;psboot: kroot: /boot:down,down,ret;psboot: Initrd for vmlinuz:ret;psboot: Kernel arguments for vmlinuz?:= psboot-test=files,ret" \
             run files "PSBOOT-QEMU-FINAL console=$CON psboot-test=files" "psboot.root=LABEL=kroot"
-        # Advanced, ISO images, the image, its entry, its arguments.
-        KEYS=end,left,ret STEPS="psboot: Advanced:down,ret;psboot: ISO images:ret;psboot: test.iso:ret;psboot: Kernel arguments for Try psboot test?:ret" \
+        # Advanced, Boot from file, Find ISO images, the image, its entry, its arguments.
+        KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:end,ret;psboot: ISO images:ret;psboot: test.iso:ret;psboot: Kernel arguments for Try psboot test?:ret" \
             run iso "PSBOOT-QEMU-FINAL console=$CON psboot-test=iso iso-scan/filename=/isos/test.iso --- quiet" "psboot.root=LABEL=kroot"
         told iso PSBOOT-QEMU-EXTRA || { echo "iso: not both initrds"; exit 1; }
         # The disk an image was written to, after the image file.
-        WRITTEN="$W/written.iso" KEYS=end,left,ret STEPS="psboot: Advanced:down,ret;psboot: ISO images:down,ret;psboot: PSBOOT_DD:ret;psboot: Kernel arguments for Live from disk?:ret" \
+        WRITTEN="$W/written.iso" KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:end,ret;psboot: ISO images:down,ret;psboot: PSBOOT_DD:ret;psboot: Kernel arguments for Live from disk?:ret" \
             run written "PSBOOT-QEMU-FINAL console=$CON psboot-test=written boot=casper" "psboot.root=LABEL=kroot"
     fi
     # psboot.quiet=1: its lines only in the kernel's log, each one record there (ignore_loglevel has them here).
@@ -93,10 +93,10 @@ if [ "$ARCH" != aarch64 ] && group misc && have "wifi, wifi-menu" HOSTAP; then
     # Wi-Fi: the entries, kernel and initrd from the access point's HTTP server, named by its DHCP's boot file.
     run wifi "PSBOOT-QEMU-FINAL.*psboot-test=wifi-2" "psboot.root=net psboot.entry=wifi-2 psboot-test.wifi"
     said wifi | grep -aE "psboot: (Wi-Fi|network)"
-    # A hidden network with a passphrase typed in the menu (Wi-Fi icon, Other network), then Network's first entry.
+    # A hidden network with a passphrase typed in the menu (Wi-Fi icon, Other network), then Boot from network's first entry.
     wifi="psboot: menu through:end;psboot: Wi-Fi: wlan0, 1 networks known:end,left,ret;psboot: Wi-Fi networks:end,ret"
-    wifi+=";psboot: Network name?:=psboot-test,ret;psboot: network: entries from:end,left,left,ret;psboot: Advanced:end,up,up,ret"
-    TYPE="psboot menu 42" STEPS="$wifi;psboot: Network: 2 entries:ret;psboot: Boot Wi-Fi entry:ret" \
+    wifi+=";psboot: Network name?:=psboot-test,ret;psboot: network: entries from:end,left,left,ret;psboot: Advanced:${PSBOOT_FILES:+down,}ret"
+    TYPE="psboot menu 42" STEPS="$wifi;psboot: Boot from network: 2 entries:ret;psboot: Boot Wi-Fi entry:ret" \
         run wifi-menu "PSBOOT-QEMU-FINAL.*psboot-test=wifi-[12]" "psboot.root=LABEL=kroot psboot-test.wifi=menu"
     said wifi-menu | grep -aE "psboot: (Wi-Fi|network|Passphrase)"
 fi
@@ -202,7 +202,7 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "uefi, uefi-kms, efi, windows, w
             head -c 3170304 /dev/zero > "$W/boot.sdi"
             head -c 1048576 /dev/urandom > "$W/boot.wim"
             mcopy -i "$W/win.img@@1M" "$W/boot.sdi" "$W/boot.wim" ::/
-            WIN="$W/win.img" KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: File systems:end,ret;psboot: WIN: /:end,ret" \
+            WIN="$W/win.img" KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:end,up,ret;psboot: WIN: /:end,ret" \
                 FW=uefi run wim "PSBOOT-QEMU-FINAL console=$CON psboot-test=windows" "psboot.root=LABEL=WIN"
             told wim "psboot: booting .*/boot.wim through Windows' boot manager" ||
                 { echo "wim: not by psboot"; grep -a "psboot: \(windows\|booting\|Cannot\)" "$OUT/wim.log"; exit 1; }
@@ -211,13 +211,13 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "uefi, uefi-kms, efi, windows, w
     # An ISO psboot cannot boot: after a restart psboot-stub starts its EFI/BOOT loader from a CD made of the file.
     if have "chain, setup" PSBOOT_FILES STUB; then
         efi_iso_disk
-        EXTRA="$W/isodisk.img" KEYS=end,left,ret STEPS="psboot: Advanced:down,ret;psboot: ISO images:down,ret;psboot: win.iso:ret" \
+        EXTRA="$W/isodisk.img" KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:end,ret;psboot: ISO images:down,ret;psboot: win.iso:ret" \
             FW=uefi run chain "PSBOOT-QEMU-FINAL console=$CON psboot-test=chain" "psboot.root=LABEL=kroot"
         told chain "psboot: booting win.iso through the firmware" || { echo "chain: not by psboot"; exit 1; }
         # Install Windows: psboot-stub serves boot.wim with the helper as its winpeshl.exe.
         if have setup PSBOOT_WINDOWS PSBOOT_WINPE; then
             setup_iso_disk
-            EXTRA="$W/setupdisk.img" KEYS=end,left,ret STEPS="psboot: Advanced:down,ret;psboot: ISO images:down,ret;psboot: setup.iso:ret" \
+            EXTRA="$W/setupdisk.img" KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:end,ret;psboot: ISO images:down,ret;psboot: setup.iso:ret" \
                 FW=uefi run setup "PSBOOT-QEMU-FINAL console=$CON psboot-test=setup" "psboot.root=LABEL=kroot"
             told setup "psboot: booting .*/setup.iso through its Windows Setup" ||
                 { echo "setup: not by psboot"; grep -a "psboot: \(windows\|booting\|Cannot\)" "$OUT/setup.log"; exit 1; }

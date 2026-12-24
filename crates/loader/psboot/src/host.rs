@@ -19,7 +19,7 @@ pub enum Place {
     Menu(&'static str),
 }
 
-/// A menu of a plugin's own, opened by its item last in Advanced: the entries of the roots it has
+/// A menu of a plugin's own, opened by its item in Advanced, after the plugin's others there: the entries of the roots it has
 /// [`Plugin::behind`] it, then the plugins' items for [`Place::Menu`] of its `id`. When the root to boot is
 /// behind it, the countdown is there.
 pub struct Submenu {
@@ -184,7 +184,7 @@ pub trait Plugin: Sync {
         None
     }
 
-    /// The platform's installer, which "Install Linux" runs (the install feature).
+    /// The platform's installer, which "Install from bootc" runs (the install feature).
     #[cfg(feature = "install")]
     fn installer(&self) -> Option<&'static dyn install::Installer> {
         None

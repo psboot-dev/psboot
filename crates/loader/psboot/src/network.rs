@@ -1,4 +1,4 @@
-//! Network boot, when asked for ([`asked_for`], or the Network menu opened): a wired link up by DHCP, then BLS
+//! Network boot, when asked for ([`asked_for`], or "Boot from network" opened): a wired link up by DHCP, then BLS
 //! entries listed at psboot.url= (or a DHCP boot file that is a URL), else PXELINUX's configuration by TFTP, its
 //! Linux entries made BLS entries.
 use crate::{Opts, Picked, Place, Plugin, Root, Submenu, has_modules, load_modules, log, scratch, title, ui};
@@ -24,8 +24,9 @@ const HTTP: &str = "http://";
 const TFTP: &str = "tftp://";
 /// How PXELINUX's entries are named.
 const PXE: &str = "pxe-";
-/// The Network menu, for its Other; the plugin files' items for their place `network` are in it too.
+/// The Network menu, for its Address; the plugin files' items for their place `network` are in it too.
 const MENU_ID: &str = "network";
+const TITLE: &str = "Boot from network";
 const MENU: Place = Place::Menu(MENU_ID);
 /// The URLs the Network menu takes.
 const SCHEMES: [&str; 3] = [HTTPS, HTTP, TFTP];
@@ -242,7 +243,7 @@ impl Plugin for Network {
         self.fetched(Duration::ZERO)
     }
 
-    /// The Network menu, last in Advanced: with an address, or entries from before there was one; else where there
+    /// "Boot from network" in Advanced: with an address, or entries from before there was one; else where there
     /// are drivers for it, which opening it starts.
     fn submenu(&self) -> Option<Submenu> {
         let (from, started) = {
@@ -256,9 +257,9 @@ impl Plugin for Network {
             (None, None) if has_modules("net") || net::wired().is_some() => "Not connected".into(),
             (None, None) => return None,
         };
-        let look = Look::system("network", "Network", ui::accent::NETWORK);
-        let root = "Boot from the network or an address".into();
-        let item = ui::Item { title: "Network".into(), root, value, look, ..Default::default() };
+        let look = Look::system("network", TITLE, ui::accent::NETWORK);
+        let root = "A server's entries, or an address".into();
+        let item = ui::Item { title: TITLE.into(), root, value, look, ..Default::default() };
         Some(Submenu { id: MENU_ID, item })
     }
 
@@ -299,10 +300,10 @@ impl Plugin for Network {
                 start(&mut s);
             }
             drop(s);
-            let look = Look::system("edit", "Other", ui::accent::NETWORK);
+            let look = Look::system("edit", "Address", ui::accent::NETWORK);
             return vec![ui::Item {
-                title: "Other".into(),
-                root: "Type an address".into(),
+                title: "Address".into(),
+                root: "Type one to boot from".into(),
                 look,
                 ..Default::default()
             }];

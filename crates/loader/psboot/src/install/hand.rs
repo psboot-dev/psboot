@@ -93,6 +93,28 @@ fn row(p: &Partition, note: &str, out: Option<String>) -> Line {
     Line { off: out.is_some(), ..line(name, sub, "disk").value(size(p.size)) }
 }
 
+/// The catalog's partitioning tool, or why there is none.
+pub(crate) fn tool<'a>(list: Option<&'a List>, found: &Found) -> Result<&'a str, &'static str> {
+    match (list, &found.catalog) {
+        (Some(l), _) => l.partitioner().ok_or("the catalog has no partitioning tool"),
+        (None, None) => Err("the tool for it is downloaded, and there is no network"),
+        (None, Some(_)) => Err("the tool for it is downloaded, and the catalog that names it did not come"),
+    }
+}
+
+/// The line that runs it.
+pub(crate) fn change_row(tool: Result<&str, &str>) -> Line {
+    match tool {
+        Ok(_) => line(
+            "Change the partitions",
+            "In a partitioning tool, downloaded for this. It has the drive's free space and Linux partitions, and no \
+             other. Quit in its menu ends it",
+            "edit",
+        ),
+        Err(why) => Line { off: true, ..line("Change the partitions", why, "edit") },
+    }
+}
+
 /// The partitions for the image `name` on `drive` (the kernel's name), changed first with the catalog's
 /// partitioning tool when asked to, the drives then read again; None: back.
 pub(crate) fn pick(
@@ -104,31 +126,23 @@ pub(crate) fn pick(
     name: &str,
     drive: &str,
 ) -> Option<Hand> {
-    let tool = match (list, &found.catalog) {
-        (Some(l), _) => l.partitioner().ok_or("the catalog has no partitioning tool"),
-        (None, None) => Err("the tool for it is downloaded, and there is no network"),
-        (None, Some(_)) => Err("the tool for it is downloaded, and the catalog that names it did not come"),
-    };
+    let tool = tool(list, found);
     loop {
         let d = found.drives.iter().find(|d| d.name == drive)?.clone();
         let hand = i.by_hand(&d, found.esp.as_deref())?;
         let out: Vec<Option<String>> = hand.parts.iter().map(|p| no_root(found, &d, p)).collect();
         let rows = hand.parts.iter().zip(&out).map(|(p, o)| row(p, "All on it is erased", o.clone()));
-        let change = match tool {
-            Ok(_) => line(
-                "Change the partitions",
-                "In a partitioning tool, downloaded for this. It has the drive's free space and Linux partitions, \
-                 and no other. Quit in its menu ends it",
-                "edit",
-            ),
-            Err(why) => Line { off: true, ..line("Change the partitions", why, "edit") },
-        };
-        let lines: Vec<Line> = rows.chain([change]).collect();
+        let lines: Vec<Line> = rows.chain([change_row(tool)]).collect();
         let first = out.iter().position(Option::is_none).unwrap_or(out.len());
         let n = s.choose(&format!("Partition for {name}"), &lines, first)?;
         let Some(root) = hand.parts.get(n) else {
             match tool {
-                Ok(t) => change_them(s, i, found, look, t, &d, hand.erases.as_deref()),
+                Ok(t) => {
+                    if change_them(s, i, t, &d, hand.erases.as_deref()) {
+                        s.busy("Looking at the drives");
+                        *found = Found { changed: true, ..again(look, std::mem::take(found)) };
+                    }
+                }
                 Err(why) => s.tell("The partitions cannot be changed here", why),
             }
             continue;
@@ -192,34 +206,34 @@ fn pick_home(
     }
 }
 
-/// The partitioning tool `reference` downloaded and run on `d`, then the drives read again.
-fn change_them(
+/// The partitioning tool `reference` downloaded and run on `d`: whether it ran, and the drives are to be read again.
+pub(crate) fn change_them(
     s: &mut dyn Screens,
     i: &dyn Installer,
-    found: &mut Found,
-    look: &dyn Fn(bool) -> Found,
     reference: &str,
     d: &Drive,
     erases: Option<&str>,
-) {
+) -> bool {
     if let Some(what) = erases {
         let agree = line(format!("Erase {}", model(d)), what, "warning");
         if s.choose(&format!("Erase {}?", model(d)), &[line("Back", "", "back"), agree], 0) != Some(1) {
-            return;
+            return false;
         }
     }
     let child = match i.partitioner(reference) {
         Ok(child) => match run_child(s, i, child, "Getting the partitioning tool", Doing::Store) {
             true => i.partition(&d.name, erases.is_some()),
-            false => return,
+            false => return false,
         },
         Err(e) => Err(e),
     };
     log!("install: the partitions of {} by hand", d.name);
     match child {
         Ok(child) => on_screen(s, child, Doing::Partition),
-        Err(e) => return s.tell("The partitioning tool did not start", &e),
+        Err(e) => {
+            s.tell("The partitioning tool did not start", &e);
+            return false;
+        }
     };
-    s.busy("Looking at the drives");
-    *found = Found { changed: true, ..again(look, std::mem::take(found)) };
+    true
 }

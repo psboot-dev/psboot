@@ -66,10 +66,10 @@ if group pc && have "pc, psbootctl, bios-pc, board, board-locked, net, net-menu,
     BG+=("$!")
     NET=http://10.0.2.2:8088/entries.txt FW=board run net "PSBOOT-QEMU-FINAL.*psboot-test=net-2.* psboot-test.config=1" \
         "psboot.root=net psboot.entry=net-2 psboot.dir=LABEL=pcroot:psboot"
-    # In the menu: an http:// entry asks first; Esc, Advanced, Network, Other takes another list's address.
-    SERIAL_KEYS="\\x1b[B\\r|Boot Network entry 1?|\\x1b|Arrows:|\\r|psboot: Advanced|\\x1b[F\\x1b[A\\x1b[A\\r|Network: 2 entries|"
+    # In the menu: an http:// entry asks first; Esc, Advanced, Boot from network, Address takes another list's address.
+    SERIAL_KEYS="\\x1b[B\\r|Boot Network entry 1?|\\x1b|Arrows:|\\r|psboot: Advanced|\\x1b[H\\r|Boot from network: 2 entries|"
     SERIAL_KEYS+="\\x1b[F\\r|Address:|"
-    SERIAL_KEYS+="http://10.0.2.2:8088/other.txt\\n|Network: 3 entries|\\x1b[B\\x1b[B\\r|Boot Network entry 3?|\\r"
+    SERIAL_KEYS+="http://10.0.2.2:8088/other.txt\\n|Boot from network: 3 entries|\\x1b[B\\x1b[B\\r|Boot Network entry 3?|\\r"
     NET=http://10.0.2.2:8088/entries.txt FW=board run net-menu "PSBOOT-QEMU-FINAL.*psboot-test=net-3" \
         "psboot.root=net psboot.dir=LABEL=pcroot:psboot"
     unset SERIAL_KEYS
@@ -99,12 +99,12 @@ if group pc && have "pc, psbootctl, bios-pc, board, board-locked, net, net-menu,
     fi
     # A bootc image from a registry, run in memory: Advanced, Container image, its name, its kernel arguments.
     if [ -e "$PSBOOT_OUT/psboot-$ARCH-bootc.psb" ] || skipped "bootc, bootc-own, live, live-split" "no psboot-$ARCH-bootc.psb in PSBOOT_OUT"; then
-        # Advanced, Network (opening it brings the network up; no entries), Container image, then a user with a
+        # Advanced, Boot from network (opening it brings the network up; no entries), Container image, then a user with a
         # password and SELinux as the image has it.
         registry "$W/registry"
         "$BUSYBOX" httpd -f -p 127.0.0.1:8089 -h "$W/registry" &
         BG+=("$!")
-        SERIAL_KEYS="\x1b[H|cable in|\x1b[H\x1b[B\x1b[B\r|psboot: Advanced|\x1b[F\x1b[A\x1b[A\r|Network: 0 entries|"
+        SERIAL_KEYS="\x1b[H|cable in|\x1b[H\x1b[B\x1b[B\r|psboot: Advanced|\x1b[H\r|Boot from network: 0 entries|"
         SERIAL_KEYS+="\x1b[H\r|Container image?|"
         SERIAL_KEYS+="http://10.0.2.2:8089/test:latest\r|psboot: Log in|\x1b[B\r|User name?|psboot\r|"
         SERIAL_KEYS+="Password for psboot?|psboot 42\r|again?|psboot 42\r|psboot: SELinux|\r|Kernel arguments for|\r"
@@ -124,7 +124,7 @@ if group pc && have "pc, psbootctl, bios-pc, board, board-locked, net, net-menu,
         # the overlay over the squashfs files on the drive's FAT, through loop devices; the kernel read through them
         # is the one stored. Then split, the root in every part, each file in one: overlayfs stacks them.
         md5="$(md5sum "$VMLINUZ" | cut -c1-32)"
-        SERIAL_KEYS="\x1b[H\x1b[B\x1b[B\r|psboot: Advanced|\x1b[H\r|1 with live files|\r"
+        SERIAL_KEYS="\x1b[H\x1b[B\x1b[B\r|psboot: Advanced|\x1b[H\x1b[B\r|1 with live files|\r"
         live_disk "$W/live.img" http://127.0.0.1:8089
         DRIVE="$W/live.img" FW=board run live \
             "PSBOOT-QEMU-LIVE lowerdir=/lower/0 $md5 [^ ]*psboot/images/test-[^ ]*/live/root\.0\.squashfs" \

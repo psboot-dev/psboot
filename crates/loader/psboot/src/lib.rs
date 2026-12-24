@@ -15,7 +15,7 @@ mod host;
 pub mod install;
 mod kernel;
 mod keys;
-#[cfg(feature = "live")]
+#[cfg(any(feature = "install", feature = "live"))]
 mod live;
 mod measure;
 mod menu;

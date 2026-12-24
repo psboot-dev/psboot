@@ -204,12 +204,12 @@ into PCR 12 before it is unpacked.
 - `keymap`: keyboard layouts for `psboot.keymap=`
 - `net`: network boot from `psboot.url=`, the DHCP boot file, or PXE; the network comes up only when asked for:
   `psboot.url=`, `psboot.root=net`, psboot itself started from the network, a PXE entry (`pxe-…`) to boot, Wi-Fi
-  networks handed to psboot, the Network menu or the wired icon opened (before that the icon shows only the cable),
-  or a download (an entry's `uki-url`, "Install Linux", a container image); psboot does not renew a DHCP lease
+  networks handed to psboot, "Boot from network" or the wired icon opened (before that the icon shows only the cable),
+  or a download (an entry's `uki-url`, "Install from bootc", a container image); psboot does not renew a DHCP lease
 - `wifi`: the same over Wi-Fi
 - `remote`: dropbear for `psboot.remote=1`; files come and go through it as `ssh root@<address> cat <file> > <file>`
 - `https`: `https://` URLs, checked against Mozilla's roots and `/etc/psboot/certs/*.pem`
-- `files`: a file browser that boots a kernel, UKI, BLS entry file or ISO image
+- `files`: "Boot from file" in the Advanced menu, a file browser that boots a kernel, UKI, BLS entry file or ISO image
 - `bootc`: a bootc container image from its registry, run in memory, its files labelled from its own SELinux policy
   (permissive by default; enforcing when picked); any other container image (no kernel of its own) runs on psboot's
   kernel, without kexec, with psboot's modules and firmware, its init or else its shell
@@ -304,19 +304,19 @@ and Ubuntu's `musl-tools`).
 replaces psboot's), and `<name>/set` lists its modules and programs (`Set::parse` in psboot-build).
 
 `crates/loader/psboot`'s cargo features `bootc`, `bt`, `commands`, `handoff`, `install`, `live`, `luks`, `lvm`, `net`,
-`plugins`, `remote`, `svg`, `uefi` and `wifi` are its built-in plugins. `install` is "Install Linux" in the
-Advanced menu, for a platform whose psboot build hands over an installer (`psboot::install::Installer`, psboot-ps5's
-ps5-install). `live` is "Try Linux" there: an image in an image store with the live files `store --live` made beside
-it, its root read from the drive by the live /init (the bootc set's, or the live set's alone); when the live /init
-fails, it says why and restarts the machine after 30 seconds, or stays on the message with `psboot.debug` on its
-kernel's command line. With an installer that
-has a store command, both save images in `psboot/images/` on a USB drive's FAT or exFAT partition picked in the menu,
-after a screen that says so: "Install Linux" an image from the network, "Try Linux" a stored image's live files
-or an image from the network with them, then boots it. psboot-install's config (`etc/psboot/install.conf`: `list=`,
-the catalog's list) may name `update=`, an https:// directory with psboot's ESP files and their `SHA256SUMS`: then
-"Update psboot" there downloads and checks the files that differ and, after a screen that lists them, puts them
-on the partition psboot was started from, nothing else on it changed. That is all psboot's menu has written besides
-`psboot/config`.
+`plugins`, `remote`, `svg`, `uefi` and `wifi` are its built-in plugins. `install` is "Install from bootc" and
+"Partition" in the Advanced menu, for a platform whose psboot build hands over an installer
+(`psboot::install::Installer`, psboot-ps5's ps5-install). `live` is its "Try without installing", or "Try Linux" in
+the Advanced menu without an installer: an image in an image store with the live files `store --live` made beside it,
+its root read from the drive by the live /init (the bootc set's, or the live set's alone); when the live /init fails,
+it says why and restarts the machine after 30 seconds, or stays on the message with `psboot.debug` on its kernel's
+command line. With an installer that has a store command, both save images in `psboot/images/` on a USB drive's FAT or
+exFAT partition picked in the menu, after a screen that says so: "Download to a USB drive" an image from the network,
+"Try without installing" a stored image's live files or an image from the network with them, then boots it.
+psboot-install's config (`etc/psboot/install.conf`: `list=`, the catalog's list) may name `update=`, an https://
+directory with psboot's ESP files and their `SHA256SUMS`: then "Update psboot" in Settings, in the Advanced menu,
+downloads and checks the files that differ and, after a screen that lists them, puts them on the partition psboot was
+started from, nothing else on it changed. That is all psboot's menu has written besides `psboot/config`.
 
 What psboot shares with the images repository, psboot-ps5 and psboot-asahi is in
 [docs/contracts.md](docs/contracts.md): the image catalog, the method contract, the kernel bundle, the installer

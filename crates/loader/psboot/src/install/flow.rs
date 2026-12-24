@@ -8,6 +8,7 @@ use super::model::{
     settings_text, size, store_parts, targets,
 };
 use super::screens::{Line, Screens, line};
+use crate::live::{self, Offer, Try};
 use crate::log;
 use psboot_blk::drives::Drive;
 use psboot_blk::free::Room;
@@ -54,14 +55,30 @@ pub(crate) fn again(look: &dyn Fn(bool) -> Found, old: Found) -> Found {
 }
 
 /// The screens, from the image to the install's end; `look` reads the drives, the stores and, when asked to, the
-/// catalog.
-pub(crate) fn flow(s: &mut dyn Screens, i: &dyn Installer, look: &dyn Fn(bool) -> Found, net: Option<&str>) -> Outcome {
+/// catalog. `live` boots an image to try it, and says why not; None: none is offered to try.
+pub(crate) fn flow(
+    s: &mut dyn Screens,
+    i: &dyn Installer,
+    look: &dyn Fn(bool) -> Found,
+    net: Option<&str>,
+    live: Option<Boots>,
+) -> Outcome {
     s.busy("Looking for images");
     let mut found = look(true);
-    match images_flow(s, i, look, &mut found, net) {
+    match images_flow(s, i, look, &mut found, net, live) {
         Outcome::Nothing if found.changed => Outcome::Failed,
         o => o,
     }
+}
+
+/// Boots an image to try it, and says why not.
+pub(crate) type Boots<'a> = &'a mut dyn FnMut(&Try) -> String;
+
+/// What to do with the image picked.
+enum What<'a> {
+    Install,
+    Try(&'a Offer),
+    Download,
 }
 
 fn images_flow(
@@ -70,18 +87,31 @@ fn images_flow(
     look: &dyn Fn(bool) -> Found,
     found: &mut Found,
     net: Option<&str>,
+    mut live: Option<Boots>,
 ) -> Outcome {
     let list = list(found, i.list());
-    let mut images = images(&found.layouts, list.as_ref(), i.list());
-    if images.is_empty() {
-        let net = match &found.catalog {
-            None => "No network, and no image stored on a drive here.",
-            Some(_) => "None from the catalog, and no image stored on a drive here.",
-        };
-        s.tell("No image to install", &format!("{net} Connect to a network, or {}.", i.words().store_how_in_menu()));
-        return Outcome::Nothing;
-    }
+    let some = |found: &Found, live: bool| {
+        let images = images(&found.layouts, list.as_ref(), i.list());
+        let offers = if live { live::offers(found, Some(i).filter(|i| i.stores())) } else { vec![] };
+        // Those a store has with no catalog of the installer's are only tried.
+        let (offers, only): (Vec<Offer>, Vec<Offer>) =
+            offers.into_iter().partition(|o| images.iter().any(|m| m.image == o.image()));
+        (images, offers, only)
+    };
     loop {
+        let (images, offers, only) = some(found, live.is_some());
+        if images.is_empty() && only.is_empty() {
+            let net = match &found.catalog {
+                None => "No network, and no image stored on a drive here.",
+                Some(_) => "None from the catalog, and no image stored on a drive here.",
+            };
+            s.tell(
+                "No image to install",
+                &format!("{net} Connect to a network, or {}.", i.words().store_how_in_menu()),
+            );
+            return Outcome::Nothing;
+        }
+        let try_only = only.iter().filter_map(|o| if let Offer::Ready(t) = o { Some(live::row(t)) } else { None });
         let lines: Vec<Line> = images
             .iter()
             .map(|m| match (m.stored.is_empty(), m.offline) {
@@ -93,34 +123,49 @@ fn images_flow(
                     "disk",
                 ),
             })
+            .chain(try_only.map(|l| l.value("Try only")))
             .collect();
         let Some(n) = s.choose("Image", &lines, 0) else { return Outcome::Nothing };
-        let image = images[n].clone();
-        if image.stored.is_empty() && i.stores() {
-            let how = [
-                line("Install", install_note(&targets(found, i)), "disk"),
-                line(
-                    "Download to a USB drive",
-                    format!("Saved in {}/ on it, for later without the network", DIR),
-                    "network",
-                ),
-            ];
-            match s.choose(&image.name, &how, 0) {
-                Some(1) => {
-                    if download(s, i, found, &image.image, &image.name, false).is_some() {
-                        s.busy("Looking for images");
-                        *found = again(look, std::mem::take(found));
-                        images = self::images(&found.layouts, list.as_ref(), i.list());
-                    }
-                    continue;
-                }
-                Some(_) => {}
-                None => continue,
-            }
+        if let (Some(o), Some(boot)) = (n.checked_sub(images.len()).and_then(|n| only.get(n)), &mut live) {
+            live::try_it(s, i, look, found, o, *boot);
+            continue;
         }
-        match after_image(s, i, look, found, &image, list.as_ref(), net) {
-            Some(o) => return o,
-            None => continue,
+        let image = images[n].clone();
+        let mut how = vec![(What::Install, line("Install", install_note(&targets(found, i)), "install"))];
+        if let Some(o) = offers.iter().find(|o| o.image() == image.image) {
+            how.push((What::Try(o), line("Try without installing", o.note(), "play")));
+        }
+        if image.stored.is_empty() && i.stores() {
+            let note = format!("Saved in {DIR}/ on it, for later without the network");
+            how.push((What::Download, line("Download to a USB drive", note, "network")));
+        }
+        // With one there is nothing to ask.
+        let picked = match how.len() {
+            1 => Some(0),
+            _ => {
+                let lines: Vec<Line> = how.iter().map(|h| h.1.clone()).collect();
+                s.choose(&image.name, &lines, 0)
+            }
+        };
+        match picked.map(|n| &how[n].0) {
+            Some(What::Install) => {
+                if let Some(o) = after_image(s, i, look, found, &image, list.as_ref(), net) {
+                    return o;
+                }
+            }
+            Some(What::Try(o)) => {
+                if let Some(boot) = &mut live {
+                    live::try_it(s, i, look, found, o, *boot);
+                }
+            }
+            Some(What::Download) => {
+                let saved = download(s, i, found, &image.image, &image.name, false);
+                if saved.is_some() {
+                    s.busy("Looking for images");
+                    *found = again(look, std::mem::take(found));
+                }
+            }
+            None => {}
         }
     }
 }

@@ -1,7 +1,7 @@
 //! psboot's own installer, psboot-install, where a platform's build put it in psboot's initramfs with its config
 //! (psboot_images::installer): the image in a new partition in a drive's free space, sized here, nothing on another
 //! partition changed but, on a Mac's disk, the number of those after it, composefs's boot files on psboot's ESP
-//! beside psboot's. "Remove Linux", which deletes such a partition again, is [`super::remove`].
+//! beside psboot's. What deletes such a partition again is [`super::remove`].
 use super::{ByHand, Drive, Installer, Line, Room, Screens, Target, line, size};
 use crate::log;
 use crate::stores::{part_node, with_store};
@@ -132,7 +132,7 @@ pub(crate) fn renumbered(d: &Drive, n: u32, up: bool) -> String {
 /// Why `d` is no target: it has no GPT, which psboot-install adds a partition to and does not make, or its GPT has
 /// no room for a partition of [`MIN`].
 pub(crate) fn not_target(d: &Drive) -> Option<String> {
-    let adds = "Install Linux adds a partition to a GPT and makes none";
+    let adds = "the installer adds a partition to a GPT and makes none";
     match (d.table, room_on(d)) {
         (Table::Gpt, Ok(r)) if r.bytes(d.sector) >= MIN => None,
         (Table::Gpt, Ok(r)) => Some(format!(

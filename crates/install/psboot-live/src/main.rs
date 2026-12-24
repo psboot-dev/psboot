@@ -1,4 +1,4 @@
-//! /init of a live initrd, the bootc plugin's or psboot's "Try Linux": loads its modules, mounts the image under an
+//! /init of a live initrd, the bootc plugin's or psboot's "Try without installing": loads its modules, mounts the image under an
 //! overlay in memory, loads the image's SELinux policy, sets up the logins psboot was asked for (labelled), and starts
 //! the image's init. The image is /root.squashfs in the initrd (the plugin's, in memory), or squashfs files on a
 //! drive that /drive names (psboot_images::live::Drive): its file system mounted read-only, the files stacked. On

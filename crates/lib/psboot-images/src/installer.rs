@@ -39,7 +39,7 @@ pub struct Words {
 }
 
 /// psboot's menu's way to store an image on a USB drive.
-pub const MENU_DOWNLOAD: &str = "psboot's \"Download to a USB drive\" in Install Linux";
+pub const MENU_DOWNLOAD: &str = "psboot's \"Download to a USB drive\" in Install from bootc";
 
 impl Words {
     /// psboot-install's own, for the catalog list `list`.
@@ -232,7 +232,7 @@ mod tests {
         let own = Words::own("asahi");
         assert_eq!(
             own.store_how(),
-            "store them on a USB drive beforehand (psboot's \"Download to a USB drive\" in Install Linux, or \
+            "store them on a USB drive beforehand (psboot's \"Download to a USB drive\" in Install from bootc, or \
              psboot-install store IMAGE --to DRIVE in Linux)"
         );
         assert_eq!(

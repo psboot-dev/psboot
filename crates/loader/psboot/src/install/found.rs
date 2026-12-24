@@ -15,18 +15,19 @@ const JSON_MAX: u64 = 4 << 20;
 
 /// The drives, their image stores and, with a network and `catalog`, the catalog.
 pub(crate) fn found(catalog: bool) -> Found {
-    let f = drives();
+    let f = drives(catalog);
     let layouts = f.drives.iter().flat_map(stores_on).collect();
-    Found { catalog: if catalog { catalog_now() } else { None }, layouts, ..f }
+    Found { layouts, ..f }
 }
 
-/// The drives alone, with no image store read.
-pub(super) fn drives() -> Found {
+/// The same with no image store read.
+pub(super) fn drives(catalog: bool) -> Found {
+    let catalog = if catalog { catalog_now() } else { None };
     let drives = psboot_blk::drives::list();
     let esp = update::esp();
     let running = running(&drives, home::holds_own_dir, esp.as_deref());
     let home = drives.iter().flat_map(nodes).filter(|n| home::is(std::path::Path::new(n))).collect();
-    Found { drives, running, home, esp, ..Found::default() }
+    Found { drives, running, home, esp, catalog, ..Found::default() }
 }
 
 /// The nodes of drive `d` and of its partitions.
