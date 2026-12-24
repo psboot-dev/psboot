@@ -6,7 +6,7 @@ use crate::efi::{self, Handles, PSBOOT, ok, pages, print};
 use crate::text::{Text, Ucs2};
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
-use psboot_chain::{Part, Request};
+use psboot_chain::{Part, Request, Source};
 use uefi_raw::protocol::block::{BlockIoMedia, BlockIoProtocol, Lba};
 use uefi_raw::protocol::console::InputKey;
 use uefi_raw::protocol::device_path::{DevicePathProtocol, DeviceSubType, DeviceType};
@@ -214,11 +214,8 @@ fn say(st: &SystemTable, e: &str, s: Status) {
 
 /// Whether the person at the console lets `r` start: Enter or y within 10 s.
 unsafe fn allowed(st: &SystemTable, bs: &BootServices, r: &Request) -> bool {
-    let mut t = Ucs2::<240>::new();
-    t.ascii(b"psboot-stub: start ");
-    describe(r, &mut t);
-    t.ascii(b"?\r\nEnter or y starts it; another key, or none for 10 s, boots as usual.\r\n");
-    print(st, t.get());
+    let mut t = question(r);
+    print(st, t.ascii(b"\r\n").get());
     let input = st.stdin;
     if input.is_null() {
         return false;
@@ -235,8 +232,18 @@ unsafe fn allowed(st: &SystemTable, bs: &BootServices, r: &Request) -> bool {
     false
 }
 
-/// What `r` starts, in one line: of printable ASCII only, as root wrote the paths.
-fn describe<const N: usize>(r: &Request, t: &mut Ucs2<N>) {
+/// The most characters shown of a path.
+const SHOWN: usize = 80;
+
+/// Asks for `r`, and says of what no signature covers which file it goes into. The paths are root's: only their
+/// printable ASCII, and what they push out of the text is never the question.
+fn question(r: &Request) -> Ucs2<512> {
+    let mut t = Ucs2::new();
+    t.ascii(b"psboot-stub: Enter or y starts this; another key, or none for 10 s, boots as usual:\r\n");
+    let path = |t: &mut Ucs2<512>, p: &[u8]| {
+        t.extend(p.iter().take(SHOWN).map(|&c| if (0x20..0x7f).contains(&c) { c as u16 } else { b'?' as u16 }));
+        t.ascii(if p.len() > SHOWN { b"..." } else { b"" });
+    };
     match r {
         Request::Cd { part, size, file, .. } => {
             t.ascii(if file.1 > 0 { b"the EFI program" } else { b"the El Torito image" });
@@ -244,13 +251,21 @@ fn describe<const N: usize>(r: &Request, t: &mut Ucs2<N>) {
             t.num(part.n as u64, 1);
         }
         Request::Files(files) => {
-            for (i, f) in files.clone().enumerate() {
-                let Ok(f) = f else { break };
-                t.ascii([&b""[..], b" from a disk with ", b", "][i.min(2)])
-                    .extend(f.path.iter().map(|&c| if (0x20..0x7f).contains(&c) { c as u16 } else { b'?' as u16 }));
+            let files = || files.clone().map_while(Result::ok);
+            let mut with_program = files().filter(|f| matches!(f.source, Source::Wim(..)));
+            files().take(1).for_each(|f| path(&mut t, f.path));
+            t.ascii(b" from a disk of ").num(files().count() as u64, 1).ascii(b" files");
+            if let Some(f) = with_program.next() {
+                t.ascii(b", with a program added to ");
+                path(&mut t, f.path);
+                match with_program.count() {
+                    0 => {}
+                    n => _ = t.ascii(b" and ").num(n as u64, 1).ascii(b" more"),
+                }
             }
         }
     }
+    t
 }
 
 /// The partition `part` names, connecting every handle first when it is not found, as a firmware's fast boot may
@@ -376,5 +391,30 @@ mod tests {
         assert_eq!(check(&m, 0, 98, 1024, buf), Ok(98 * 512));
         assert_eq!(check(&m, 0, 99, 1024, buf), Err(Status::INVALID_PARAMETER));
         assert_eq!(check(&m, 0, u64::MAX / 512, 1024, buf), Err(Status::INVALID_PARAMETER));
+    }
+
+    #[test]
+    fn the_question_names_the_first_file_and_what_gets_a_program() {
+        use psboot_chain::Content::{Bytes, On, Wim};
+        let ask = |v: &[u8]| String::from_utf16(question(&psboot_chain::decode(v).unwrap()).chars()).unwrap();
+        let what = |v: &[u8]| ask(v).split_once(":\r\n").unwrap().1.to_string();
+        let part = Part { n: 3, sig: [0; 16], gpt: true };
+        let cd = |file| what(&psboot_chain::cd(&part, 5 << 20, file, &[(0, 5 << 20)]));
+        assert_eq!(cd((0, 0)), "the El Torito image of a CD image of 5 MiB on partition 3");
+        assert_eq!(cd((2048, 9)), "the EFI program of a CD image of 5 MiB on partition 3");
+        let on = [(0, 9)];
+        let windows = [
+            ("EFI/BOOT/BOOTX64.EFI", On(part, &on)),
+            ("EFI/BCD", Bytes(b"b")),
+            ("sources/boot.wim", Wim(part, &on, b"MZ")),
+        ];
+        assert_eq!(
+            what(&psboot_chain::files(&windows)),
+            "EFI/BOOT/BOOTX64.EFI from a disk of 3 files, with a program added to sources/boot.wim"
+        );
+        let long = "a\u{1b}".repeat(1000);
+        let all: Vec<_> = (0..24).map(|_| (&long[..], Wim(part, &on, b"MZ"))).collect();
+        let (v, shown) = (psboot_chain::files(&all), "a?".repeat(40) + "...");
+        assert_eq!(what(&v), format!("{shown} from a disk of 24 files, with a program added to {shown} and 23 more"));
     }
 }
