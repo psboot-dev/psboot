@@ -1,10 +1,11 @@
+# Soon after each boot too: a machine used for half an hour at a time is not on at midnight.
 [Unit]
 Description=Update the kernel bundle daily
 
 [Timer]
-OnBootSec=10min
-OnUnitActiveSec=1d
-RandomizedDelaySec=1h
+OnBootSec=5min
+OnCalendar=daily
+RandomizedDelaySec=5min
 
 [Install]
 WantedBy=timers.target

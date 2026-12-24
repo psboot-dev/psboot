@@ -155,8 +155,9 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 - In an image store: `psboot/images/kernel-<12 hex>/`, an OCI image layout of the artifact, the 12 hex digits the
   first of its manifest digest, its `index.json` naming it by the artifact's reference. `psboot-install store` writes
   it; an install reads it before the registry.
-- In the OS: `psboot-kernel-update.timer` runs `/run/psboot-kernel/update kernel` daily. `update` is `UPDATER=`:
-  psboot-install or ps5-install.
+- In the OS: `psboot-kernel-update.timer` runs `/run/psboot-kernel/update kernel` a few minutes after each boot and
+  daily. `update` is `UPDATER=`: psboot-install or ps5-install. Its service lets it write below `/var/lib/psboot` and
+  in a `/tmp` of its own, nowhere else.
 - Programs in the archive's `usr/lib/psboot-kernel/run/psboot-kernel/bin/` (`RUN=`'s, and psbootctl with `PSBOOTCTL=`)
   are in `/run/psboot-kernel/bin/` in the OS, with SELinux's label of `/usr/bin/true`.
 - Boot counting: a deployment without its own `psboot-bless.service` is counted when it boots the bundle and `units`
