@@ -49,3 +49,6 @@ pub const SWITCH: &str = "/psboot-switch";
 /// The remote shell's host key and the keys it lets in.
 #[cfg(feature = "remote")]
 pub const REMOTE: &str = "/run/psboot-remote";
+/// The control groups, mounted for the remote shell's own.
+#[cfg(feature = "remote")]
+pub const REMOTE_GROUPS: &str = "/run/psboot-remote-groups";
