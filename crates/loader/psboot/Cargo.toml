@@ -35,9 +35,8 @@ handoff = []
 plugins = ["dep:psboot-psb", "dep:psboot-plugin"]
 # "Install from bootc" and "Partition" in the Advanced menu, for a platform whose psboot has an installer
 # (psboot::install::Installer), or psboot-install and its config in the initramfs (psboot-build's install set), which
-# installs in free space: images from image stores and the catalog. Its catalog comes over https:// with the https
-# plugin. With the installer's store command, it saves images on a USB drive. With update= in psboot-install's config,
-# "Update psboot" in Settings: psboot-install update puts psboot's new files on the partition psboot was started from.
+# installs in free space: images from image stores and registries. With the installer's store command, it saves images
+# on a USB drive. With update= in psboot-install's config, "Update psboot" in Settings: psboot-install update puts psboot's new files on the partition psboot was started from.
 install = ["dep:psboot-images"]
 # An image tried without installing it, from "Install from bootc" or, without an installer, "Try Linux" in the Advanced
 # menu: stored on a drive with live files (psboot-install's store --live), booted with psboot's live /init (the bootc

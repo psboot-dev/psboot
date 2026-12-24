@@ -236,7 +236,7 @@ INIT
 live_disk() { # <disk> <registry> [<bytes>]
     local d="$W/livefs"
     rm -rf "$d" && mkdir "$d"
-    PSBOOT_REGISTRY="$2" tl live-store "$d" registry.test/test:latest "sha256:$(sha256sum "$W/manifest" | cut -d" " -f1)" \
+    PSBOOT_REGISTRY="$2" tl live-store "$d" registry.test/test:latest \
         "sha256:$(sha256sum "$W/index" | cut -d" " -f1)" ${3:+"$3"} > "$W/live-store.log" ||
         { echo "live: not stored"; tail -20 "$W/live-store.log"; exit 1; }
     grep -a "modules for the live /init\|squashfs: [0-9]* MiB" "$W/live-store.log"

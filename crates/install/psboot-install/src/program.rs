@@ -18,7 +18,7 @@ pub trait Program: Sync {
     /// What `--help` prints, and a usage error after its message.
     fn usage(&self) -> &'static str;
     /// Its own options: each name, and whether it takes a value. Every installer has `-y`/`--yes`, `-h`/`--help`,
-    /// `--to`, `--catalog`, `--live`, `--settings` and `--net` ([`Args`]).
+    /// `--to`, `--live`, `--settings` and `--net` ([`Args`]).
     fn options(&self) -> &'static [(&'static str, bool)] {
         &[]
     }
@@ -64,7 +64,6 @@ pub struct Args {
     pub help: bool,
     pub live: bool,
     pub to: Option<String>,
-    pub catalog: Option<String>,
     pub settings: Option<String>,
     pub net: Option<String>,
     /// What is not an option; after `method`, everything.
@@ -95,7 +94,8 @@ impl Args {
                 "--live" => a.live = switch()?,
                 "-h" | "--help" => a.help = switch()?,
                 "--to" => a.to = Some(value()?),
-                "--catalog" => a.catalog = Some(value()?),
+                // psboot 0.1's.
+                "--catalog" => eprintln!("--catalog {} is not read any more: IMAGE is a reference", value()?),
                 "--settings" => a.settings = Some(value()?),
                 "--net" => a.net = Some(value()?),
                 "--" => {
@@ -193,7 +193,7 @@ pub fn main_with(platform: &'static dyn Platform, program: &'static dyn Program)
     let r = crate::dispatch(&words).or_else(|| program.run(&a, &words)).unwrap_or_else(|| match words[..] {
         // Root only for a partition, which it mounts.
         ["store", image] => match &a.to {
-            Some(to) => store::command(image, to, a.catalog.as_deref(), a.live),
+            Some(to) => store::command(image, to, a.live),
             None => usage_error("store needs --to DRIVE"),
         },
         _ if as_root().is_err() => as_root(),

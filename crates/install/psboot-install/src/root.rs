@@ -1,4 +1,4 @@
-//! The root file system, which the image list's runtime makes with its method.
+//! The root file system, which the runtime makes with its method.
 use crate::auto::Step;
 use crate::config::config;
 use crate::platform::{Bundle, names, platform};
@@ -21,14 +21,14 @@ pub struct Root {
     pub fs: &'static Filesystem,
     pub label: String,
     pub backend: Backend,
-    pub runtime: Option<String>,
+    pub runtime: String,
     pub stored: Found,
 }
 
 impl Root {
     pub fn new(fs: &'static Filesystem, label: &str, backend: Backend, runtime: Option<String>) -> Res<Root> {
         fs.check_label(label)?;
-        let runtime = runtime.or_else(|| config().runtime.clone());
+        let runtime = runtime.unwrap_or_else(|| config().runtime.clone());
         Ok(Root { fs, label: label.into(), backend, runtime, stored: Found::default() })
     }
 
@@ -41,11 +41,9 @@ impl Root {
 }
 
 impl Root {
-    /// image and the runtime in the image stores on drives but `skip`'s ([`store::find`]); with the image in one,
-    /// the runtime its catalog names.
+    /// image and the runtime in the image stores on drives but `skip`'s ([`store::find`]).
     pub fn look_in_stores(&mut self, image: &str, skip: &[String]) -> Res {
-        self.stored = store::find(image, self.runtime.as_deref(), skip)?;
-        self.runtime = self.stored.runtime.clone();
+        self.stored = store::find(image, &self.runtime, skip)?;
         Ok(())
     }
 
@@ -58,10 +56,10 @@ impl Root {
         {
             failed.push((format!("the image {image}"), e));
         }
-        if self.stored.runtime_layout.is_none()
+        if self.stored.runtime.is_none()
             && let Err(e) = find_runtime(self)
         {
-            failed.push((format!("the installer runtime {}", self.runtime.as_deref().unwrap_or("")), e));
+            failed.push((format!("the installer runtime {}", self.runtime), e));
         }
         failed.extend(self.stored.look_up_the_bundle());
         failed
@@ -73,6 +71,12 @@ impl Found {
     pub fn look_up_the_bundle(&self) -> Option<(String, String)> {
         let find = |b: &str| crate::kernel::look_up(b, None);
         self.look_up_bundle(platform().kernel_bundle(), find, crate::kernel::registry_native, names().words.command)
+    }
+
+    /// Without the network, the kernel bundle the image from a store needs and no store has: (what, what to do).
+    pub fn bundle_offline(&self) -> Option<(String, String)> {
+        let no = || "no network".to_string();
+        self.look_up_bundle(platform().kernel_bundle(), |_| Err(no()), |_| Err(no()), names().words.command)
     }
 
     /// The kernel bundle `platform` names, when no store has a good copy: the lookup by `find` that failed.
@@ -126,8 +130,8 @@ impl Found {
 
 /// The runtime, where the registry has it, or in a store.
 pub fn find_runtime(r: &Root) -> Res {
-    let runtime = r.runtime.as_deref().ok_or("no runtime named (runtime= in the settings)")?;
-    if r.stored.runtime_layout.is_none() {
+    let runtime = &r.runtime;
+    if r.stored.runtime.is_none() {
         crate::runtime::by_digest(runtime)?;
         find_layer(runtime)?;
     }

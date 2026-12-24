@@ -479,8 +479,8 @@ impl Target for Free {
         let a = self.at()?;
         let (disk, e) = (&a.disk, &a.entry);
         let canon = |p: &str| fs::canonicalize(p).unwrap_or_else(|_| p.into());
-        let stores = [&root.stored.image, &root.stored.runtime_layout, &root.stored.kernel]
-            .map(|l| l.as_ref().map(|l| canon(l.dev())));
+        let stores =
+            [&root.stored.image, &root.stored.runtime, &root.stored.kernel].map(|l| l.as_ref().map(|l| canon(l.dev())));
         if let Some(p) = free::moved(&a.was, e.n, true, free::Slots::of(&a.was))
             .iter()
             .map(|x| part_path(disk, x.n))

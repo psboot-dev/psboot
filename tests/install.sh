@@ -37,7 +37,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir "$W/m"
 CONF="$W/install.conf"
-echo list=test >"$CONF"
+: >"$CONF"
 
 # A Mac's disk as the Asahi installer leaves it with psboot's ESP: the partitions back to back from LBA 6, the ESP
 # ending off a MiB, the recovery's container in the last 64 MiB, the free space between them.

@@ -63,7 +63,7 @@ pub(crate) fn install_with(
     prepared: Option<&mut bool>,
 ) -> Res {
     let mut kept = None;
-    with_runtime(root.runtime.as_deref(), root.stored.runtime_layout.as_ref(), |runtime| {
+    with_runtime(&root.runtime, root.stored.runtime.as_ref(), |runtime| {
         kept = Some(install_by(runtime, t, image, yes, root, prepared)?);
         Ok(())
     })?;

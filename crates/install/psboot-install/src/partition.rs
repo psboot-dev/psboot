@@ -1,4 +1,4 @@
-//! `partition DRIVE`: a partitioning tool, the catalog's or another, run on the parts of a drive a person may change,
+//! `partition DRIVE`: a partitioning tool, psboot's or another, run on the parts of a drive a person may change,
 //! each a disk of its own ([`crate::nbd`]): no other partition is on them. What it formats is written at once, as on
 //! any disk; the partitions it made are put in the drive's table once it ends, those of a type that is not Linux's
 //! left out.
@@ -52,7 +52,7 @@ pub struct Ordinary;
 
 impl Divided for Ordinary {}
 
-/// `partition DRIVE [-- PROGRAM ARGS...]`: `program`, or the catalog's partitioner where it is empty, run on the
+/// `partition DRIVE [-- PROGRAM ARGS...]`: `program`, or psboot's partitioner where it is empty, run on the
 /// views of `drive`, then the table they leave written. The kernel has none of the partitions shown meanwhile:
 /// refused, nothing written, while one is in use, and nothing it had cached of one is read once the tool wrote there.
 pub fn command(d: &dyn Divided, drive: &str, program: &[&str]) -> Res {

@@ -1,0 +1,117 @@
+name: installer-bump
+
+# What the installers name of images made elsewhere (crates/lib/psboot-images/src): the runtime and the partitioning
+# tool, by digest, as runtime.yml last built them on main (pins), and Fedora's release in the images psboot's menu names
+# (known). A change becomes the installer-bump pull request, which tests then checks. Every image the menu names is
+# looked up first (there for its architecture, and a bootc image) and installed on composefs beside psboot, where bootc
+# refuses some that it installs on ostree (tests/known.sh).
+
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/installer-bump.yml, tests/known.sh, "crates/lib/psboot-images/src/known/*", "crates/lib/psboot-images/src/pins/*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-bump-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bump:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    outputs:
+      known: ${{ steps.known.outputs.known }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: command -v skopeo > /dev/null || sh .github/apt.sh install skopeo
+      - name: The newest builds, and Fedora's release
+        run: |
+          pin() { # <file> <package>:<tag>
+            local digest
+            digest="$(skopeo inspect --raw --retry-times 3 "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$2" | sha256sum | cut -d' ' -f1)"
+            echo "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${2%:*}@sha256:$digest" > "crates/lib/psboot-images/src/pins/$1"
+          }
+          pin runtime.pin psboot-install-runtime:latest
+          pin partitioner.pin psboot-partitioner:latest
+          v="$(skopeo inspect --no-tags --retry-times 3 docker://quay.io/fedora/fedora-bootc:latest |
+            jq -r '.Labels["org.opencontainers.image.version"]')"
+          [[ $v =~ ^[0-9]{2}([.-]|$) ]] || { echo "::error::not a Fedora release: $v"; exit 1; }
+          sed -i -E "s,^(image=quay\.io/fedora[^ ]*):[0-9]+ ,\1:${v:0:2} ," crates/lib/psboot-images/src/known/*.conf
+          git diff
+      - name: The images psboot's menu names
+        id: known
+        run: |
+          jq -cnR '[inputs | {arch: (input_filename | sub(".*/"; "") | sub("\\.conf$"; "")), image: (sub("^image="; "") | sub(" .*"; ""))}]
+            | "known=\(.)"' -r crates/lib/psboot-images/src/known/*.conf >> "$GITHUB_OUTPUT"
+          bad=0
+          for f in crates/lib/psboot-images/src/known/*.conf; do
+            arch="$(basename "$f" .conf)"
+            while read -r image name; do
+              image="${image#image=}"
+              got="$(skopeo inspect --no-tags --retry-times 3 --override-os linux --override-arch "$arch" "docker://$image" |
+                jq -r '[.Architecture, .Labels["containers.bootc"] // "none"] | join(" ")')" || got="not found"
+              [ "$got" = "$arch 1" ] || { echo "::error::$name, $image on $arch: $got"; bad=1; }
+              echo "$arch $image: $got"
+            done < "$f"
+          done
+          exit "$bad"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pins
+          path: |
+            crates/lib/psboot-images/src/pins
+            crates/lib/psboot-images/src/known
+
+  install:
+    needs: bump
+    name: ${{ matrix.image }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include: ${{ fromJSON(needs.bump.outputs.known) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pins
+          path: crates/lib/psboot-images/src
+      - name: psboot-install
+        run: |
+          sh .github/apt.sh install musl-tools dosfstools
+          sh .github/rust.sh
+          sh build/install.sh "$(uname -m)"
+      - run: sudo bash tests/known.sh "target/$(uname -m)-unknown-linux-musl/release/psboot-install" "${{ matrix.image }}"
+
+  pr:
+    needs: bump
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pins
+          path: crates/lib/psboot-images/src
+      - run: |
+          bash .github/bump-pr.sh pr --hand-commits fail installer-bump "The installer's runtime, partitioning tool and image list" \
+            "The newest builds of build/runtime and build/partitioner on main, and Fedora's release." \
+            crates/lib/psboot-images/src/pins crates/lib/psboot-images/src/known -- tests.yml

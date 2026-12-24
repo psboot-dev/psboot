@@ -1,21 +1,22 @@
 //! "Partition": a drive's partitions changed with the installer's partitioning tool, or a system it put in free
 //! space removed.
-use super::flow::{again, repaired};
-use super::hand::{change_row, change_them, tool};
-use super::model::{contents, list, model, size};
+use super::flow::repaired;
+use super::hand::{NO_TOOL, change_row, change_them};
+use super::model::{contents, model, size};
 use super::remove::{Reads, ours, remove, row};
 use super::{Found, Installer, Line, Outcome, Screens, line};
 
-/// The drives, then what can be done with the one picked, until Esc or a system was removed; `look` reads the drives
-/// and, when asked to, the catalog, which names the tool.
+/// The drives, then what can be done with the one picked, until Esc or a system was removed; `look` reads the drives,
+/// and `net`: there is a network, for the tool.
 pub(crate) fn partition_flow(
     s: &mut dyn Screens,
     i: &dyn Installer,
-    look: &dyn Fn(bool) -> Found,
+    look: &dyn Fn() -> Found,
+    net: bool,
     reads: Reads,
 ) -> Outcome {
     s.busy("Looking at the drives");
-    let mut found = look(true);
+    let mut found = look();
     let ended = |found: &Found| if found.changed { Outcome::Failed } else { Outcome::Nothing };
     // The drive whose screen is up.
     let mut on: Option<String> = None;
@@ -40,9 +41,7 @@ pub(crate) fn partition_flow(
         };
         let (drive, hand) = &drives[n];
         on = Some(drive.name.clone());
-        let list = list(&found, i.list());
-        let tool = tool(list.as_ref(), &found);
-        let change = hand.as_ref().map(|h| (h, change_row(tool)));
+        let change = hand.as_ref().map(|h| (h, change_row(net)));
         let here: Vec<_> = systems.iter().filter(|o| o.drive.name == drive.name).collect();
         let lines: Vec<Line> = change.iter().map(|c| c.1.clone()).chain(here.iter().map(|o| row(o))).collect();
         let Some(n) = s.choose(&model(drive), &lines, 0) else {
@@ -50,17 +49,17 @@ pub(crate) fn partition_flow(
             continue;
         };
         let changes = change.as_ref().filter(|_| n == 0);
-        if let (Some(_), Err(why)) = (changes, tool) {
-            s.tell("The partitions cannot be changed here", why);
+        if changes.is_some() && !net {
+            s.tell("The partitions cannot be changed here", NO_TOOL);
             continue;
         }
         if !repaired(s, i, drive) {
             continue;
         }
-        if let (Some((h, _)), Ok(t)) = (changes, tool) {
-            if change_them(s, i, t, drive, h.erases.as_deref()) {
+        if let Some((h, _)) = changes {
+            if change_them(s, i, drive, h.erases.as_deref()) {
                 s.busy("Looking at the drives");
-                found = Found { changed: true, ..again(look, std::mem::take(&mut found)) };
+                found = Found { changed: true, ..look() };
             }
         } else if let Some(o) = here.get(n - usize::from(change.is_some()))
             && let Some(o) = remove(s, i, o, found.esp.as_deref())

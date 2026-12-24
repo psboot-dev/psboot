@@ -2,17 +2,17 @@
 use psboot_blk::drives::{Drive, Partition};
 use psboot_blk::free::Room;
 use psboot_images::installer::Words;
+use psboot_images::known::{self, Known};
 use psboot_images::settings::{Backend, FILESYSTEMS, Filesystem};
 use std::process::Child;
 
 /// A platform's installer, in its psboot.
 pub trait Installer: Sync {
-    /// The catalog's list of the images it installs, its command and how to have an image without the network, as the
-    /// installer itself has them.
+    /// Its command and how to have an image without the network, as the installer itself has them.
     fn words(&self) -> Words;
-    /// The catalog's list of the images it installs: "ps5".
-    fn list(&self) -> &'static str {
-        self.words().list
+    /// The images its menu names, in order; any other is typed. By default psboot's own list.
+    fn images(&self) -> Vec<Known> {
+        known::builtin()
     }
     /// Of `drives`, the ones it installs to.
     fn targets(&self, drives: &[Drive]) -> Vec<Target>;
@@ -45,9 +45,9 @@ pub trait Installer: Sync {
     fn store_drives(&self, drives: &[Drive]) -> Vec<String> {
         drives.iter().filter(|d| d.usb).map(|d| d.name.clone()).collect()
     }
-    /// Starts storing `image`, as the catalog names it, with the runtime the catalog names, in the image store
-    /// (psboot/images/) on the partition `dev`, and the image's live files beside it when `live`, on psboot's network:
-    /// its log as [`Installer::start`]'s, and it writes nothing else on that drive.
+    /// Starts storing `image`, a reference, with the runtime that installs it, in the image store (psboot/images/) on
+    /// the partition `dev`, and the image's live files beside it when `live`, on psboot's network: its log as
+    /// [`Installer::start`]'s, and it writes nothing else on that drive.
     fn store(&self, image: &str, dev: &str, live: bool) -> Result<Child, String> {
         let _ = (image, dev, live);
         Err("the installer has no store command".into())
@@ -65,10 +65,8 @@ pub trait Installer: Sync {
         let _ = (drive, esp);
         None
     }
-    /// Starts downloading the partitioning tool, `reference` as the catalog names it, on psboot's network: its log
-    /// as [`Installer::start`]'s.
-    fn partitioner(&self, reference: &str) -> Result<Child, String> {
-        let _ = reference;
+    /// Starts downloading its partitioning tool on psboot's network: its log as [`Installer::start`]'s.
+    fn partitioner(&self) -> Result<Child, String> {
         Err("the installer has no partitioning tool".into())
     }
     /// Starts that tool on `drive` (the kernel's name), psboot's screen and input released: it has a screen of its

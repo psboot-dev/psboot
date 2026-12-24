@@ -4,8 +4,6 @@ use alloc::format;
 use alloc::string::{String, ToString};
 pub const COMMAND: &str = "usr/lib/psboot/psboot-install";
 pub const CONF: &str = "etc/psboot/install.conf";
-/// The config's catalog list of the platform's images (`asahi`), which it must have.
-pub const LIST: &str = "list";
 /// Its target (the settings' `target=`): a new partition in a drive's free space, the partitions
 /// after it one number higher, nothing on them changed.
 pub const FREE: &str = "free";
@@ -34,8 +32,6 @@ pub const SIGNER: &str = "signer";
 /// installer itself (psboot-install's `Names`): one definition for the two programs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Words {
-    /// The catalog's list of its images: `ps5`.
-    pub list: &'static str,
     /// The installer's command: `ps5-install`.
     pub command: &'static str,
     /// The way to store an image on a USB drive besides the command, outside psboot's menu: psboot-ps5's payload's
@@ -47,10 +43,8 @@ pub struct Words {
 pub const MENU_DOWNLOAD: &str = "psboot's \"Download to a USB drive\" in Install from bootc";
 
 impl Words {
-    /// psboot-install's own, for the catalog list `list`.
-    pub const fn own(list: &'static str) -> Words {
-        Words { list, command: "psboot-install", download: None }
-    }
+    /// psboot-install's own.
+    pub const OWN: Words = Words { command: "psboot-install", download: None };
 
     /// How to have an image and the runtime without the network, as the installer says it.
     pub fn store_how(&self) -> String {
@@ -137,7 +131,7 @@ pub fn progress(done: u64, total: Option<u64>, per_s: u64) -> String {
     }
 }
 
-/// The config's update source, without a `/` at the end: none, or an https:// URL, as the catalog is read.
+/// The config's update source, without a `/` at the end: none, or an https:// URL.
 pub fn update(conf: &str) -> Result<Option<&str>, String> {
     let Some(url) = crate::settings::get(conf, UPDATE) else { return Ok(None) };
     let host = url.strip_prefix("https://").unwrap_or_default();
@@ -234,7 +228,7 @@ mod tests {
 
     #[test]
     fn how_to_store_in_both_programs() {
-        let own = Words::own("asahi");
+        let own = Words::OWN;
         assert_eq!(
             own.store_how(),
             "store them on a USB drive beforehand (psboot's \"Download to a USB drive\" in Install from bootc, or \
@@ -244,7 +238,7 @@ mod tests {
             own.store_how_in_menu(),
             "store one on a USB drive (psboot-install store IMAGE --to DRIVE in Linux)"
         );
-        let payload = Words { list: "x", command: "x-install", download: Some("the payload's \"Download\"") };
+        let payload = Words { command: "x-install", download: Some("the payload's \"Download\"") };
         assert_eq!(
             payload.store_how(),
             "store them on a USB drive beforehand (the payload's \"Download\", or x-install store IMAGE --to DRIVE in Linux)"
@@ -257,7 +251,7 @@ mod tests {
 
     #[test]
     fn update_over_https_only() {
-        assert_eq!(update("list=asahi\n"), Ok(None));
+        assert_eq!(update("kernel=o/x:1\n"), Ok(None));
         assert_eq!(update("update=https://asahi.psboot.dev/esp/\n"), Ok(Some("https://asahi.psboot.dev/esp")));
         assert_eq!(update("update=https://h\r\n"), Ok(Some("https://h")));
         for bad in

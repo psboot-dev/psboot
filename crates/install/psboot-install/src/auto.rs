@@ -105,6 +105,9 @@ pub fn run(root: &str) -> Res {
         let check =
             format!("check the Wi-Fi{} or plug in the ethernet cable", ssid.map_or(String::new(), |s| format!(" {s}")));
         if missing.is_empty() {
+            if let Some((what, e)) = r.stored.bundle_offline() {
+                offline(&format!("no network: {check}. {what}: {e}"));
+            }
             let page = if page { format!(" ({check} for the progress page)") } else { String::new() };
             log(&format!("no network{page}: none needed, the image and the runtime are in image stores"));
             return match dry {
@@ -124,10 +127,8 @@ pub fn run(root: &str) -> Res {
         None => format!("network on {up}"),
     });
     // What no store has, or only a bad copy of, comes from a registry, over https: the image's, else the runtime's.
-    let first = if r.stored.image.is_none() { Some(image) } else { r.runtime.as_deref() };
-    if (!missing.is_empty() || r.stored.bad_kernel.is_some())
-        && let Some(first) = first
-    {
+    let first = if r.stored.image.is_none() { image } else { &r.runtime };
+    if !missing.is_empty() || r.stored.bad_kernel.is_some() {
         crate::clock::set_if_unset(first);
     }
     // Its own process: the log stays there when the install fails.
@@ -150,9 +151,9 @@ pub fn run(root: &str) -> Res {
     }
     if dry {
         let via = wifi.filter(|w| *w == up).and(ssid).map_or(String::new(), |s| format!("the Wi-Fi {s} and "));
-        let works = match first.filter(|_| !missing.is_empty()) {
-            Some(f) => format!("{via}{}", store::registry_of(f)),
-            None => "image stores".to_string(),
+        let works = match missing.is_empty() {
+            true => "image stores".to_string(),
+            false => format!("{via}{}", store::registry_of(first)),
         };
         return dry_run(image, &r, &format!("{works} work"));
     }

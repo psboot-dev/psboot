@@ -1,10 +1,10 @@
-//! Image stores (psboot_images::store) on the drives here, read-only: the layouts in them, each with the catalog it
-//! was stored by and its live files' description, if it has whole ones (psboot_images::live). What "Install from
+//! Image stores (psboot_images::store) on the drives here, read-only: the layouts in them, each with its live files' description, if it has whole ones (psboot_images::live). What "Install from
 //! bootc" installs from and tries.
 use crate::{log, scratch};
 use psboot_blk::drives::Drive;
 use psboot_core::disk;
 use psboot_images::live::{self, Description};
+use psboot_images::oci::Platform;
 use psboot_images::store::{self as layout, CATALOG, DIR, INDEX_JSON, OCI_LAYOUT};
 use std::ffi::CString;
 use std::fs;
@@ -14,7 +14,7 @@ use std::path::Path;
 const JSON_MAX: u64 = 4 << 20;
 
 /// A layout in an image store: the drive it is on, the file system's device, its directory's name, its index.json,
-/// the catalog it was stored by, and what its live files are.
+/// the catalog psboot 0.1 stored it by, and what its live files are.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Layout {
     pub drive: String,
@@ -23,6 +23,13 @@ pub(crate) struct Layout {
     pub index: String,
     pub catalog: Option<Vec<u8>>,
     pub live: Option<Description>,
+}
+
+impl Layout {
+    /// Its images for this machine by reference, each with its manifest's digest ([`layout::images`]).
+    pub fn images(&self) -> Vec<(String, String)> {
+        layout::images(&self.name, &self.index, self.catalog.as_deref(), &Platform::NATIVE)
+    }
 }
 
 /// The device of partition `n` of the disk `disk`.

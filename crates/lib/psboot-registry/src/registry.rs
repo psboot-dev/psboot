@@ -295,20 +295,12 @@ fn manifest(r: &Reference) -> Result<(Repo, Value), String> {
     Ok((repo, v))
 }
 
-/// The manifest `digest` names in image's repository, byte for byte as the registry has it.
-pub fn manifest_bytes(image: &str, digest: &str) -> Result<Vec<u8>, String> {
-    oci::sha256(digest)?;
-    let r = Reference::parse(image)?;
-    fetch_raw(&Repo::of(&r), digest).map(|(b, _)| b)
-}
-
-/// What [`manifest_bytes`] gives for `digest`, and when that is an index, also the manifest it names for `p`
-/// (checked against the digest and size the index gives it): (index, manifest).
-pub(crate) fn manifest_through(image: &str, digest: &str, p: &Platform) -> Result<(Option<Vec<u8>>, Vec<u8>), String> {
-    oci::sha256(digest)?;
+/// What image names now, byte for byte as the registry has it; when that is an index, also the manifest it names for
+/// `p` (checked against the digest and size the index gives it): (index, manifest).
+pub(crate) fn manifest_of(image: &str, p: &Platform) -> Result<(Option<Vec<u8>>, Vec<u8>), String> {
     let r = Reference::parse(image)?;
     let repo = Repo::of(&r);
-    let (body, header) = fetch_raw(&repo, digest)?;
+    let (body, header) = fetch_raw(&repo, r.reference())?;
     let v: Value = serde_json::from_slice(&body).map_err(|e| format!("{r}: {e}"))?;
     if !is_index(&v, &header) {
         return Ok((None, body));
@@ -320,21 +312,6 @@ pub(crate) fn manifest_through(image: &str, digest: &str, p: &Platform) -> Resul
         return Err(format!("{r}: {d} is {} bytes, the index says {size}", m.len()));
     }
     Ok((Some(body), m))
-}
-
-/// The manifest image names now, through an index this machine's, as the registry has it: (its digest, its bytes).
-pub(crate) fn manifest_now(image: &str) -> Result<(String, Vec<u8>), String> {
-    let r = Reference::parse(image)?;
-    let repo = Repo::of(&r);
-    let (body, header) = fetch_raw(&repo, r.reference())?;
-    let v: Value = serde_json::from_slice(&body).map_err(|e| format!("{r}: {e}"))?;
-    if !is_index(&v, &header) {
-        return Ok((oci::digest(&body), body));
-    }
-    let d =
-        select(&v, &Platform::NATIVE).map_err(|e| format!("{r}: {e}"))?["digest"].as_str().unwrap_or("").to_string();
-    let (m, _) = fetch_raw(&repo, &d)?;
-    Ok((d, m))
 }
 
 /// The blob `digest` of `size` bytes in image's repository.
@@ -424,12 +401,12 @@ mod tests {
 
     #[test]
     fn https_only() {
-        for url in ["http://127.0.0.1:1/catalog.json", "HTTP://x/c", "ftp://x/c", "catalog.json"] {
+        for url in ["http://127.0.0.1:1/x.json", "HTTP://x/c", "ftp://x/c", "x.json"] {
             assert!(get_https(url).unwrap_err().contains("not https"), "{url}");
         }
         // ureq checks each redirect's URL the same way, before it connects.
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/catalog.json", server.local_addr().unwrap());
+        let url = format!("http://{}/x.json", server.local_addr().unwrap());
         assert!(read_url(&url, true, BODY_MAX).unwrap_err().contains("https only"));
         server.set_nonblocking(true).unwrap();
         assert!(server.accept().is_err(), "connected over http");
@@ -440,7 +417,7 @@ mod tests {
         assert!(server.accept().is_err(), "connected over http");
         // An http:// URL is read as it is named.
         let e = answering_with("HTTP/1.1 200 OK\r\n", b"{}");
-        assert_eq!(get_bytes(&format!("{e}/catalog.json")).unwrap(), b"{}");
+        assert_eq!(get_bytes(&format!("{e}/x.json")).unwrap(), b"{}");
     }
 
     /// A stand-in registry that answers each connection with `head` and no body.
@@ -522,7 +499,7 @@ mod tests {
         assert!(select(&json!({"manifests": [{"digest": "sha256:../x"}]}), &amd64).is_err());
     }
 
-    /// A runtime named by its index's digest, as the catalog names it: this machine's manifest, and its layer; one
+    /// A runtime named by its index's digest, as an installer names its own: this machine's manifest, and its layer; one
     /// named by its manifest's digest as before. What does not match its digest is refused.
     #[test]
     fn through_an_index() {
@@ -548,13 +525,14 @@ mod tests {
         }
         let (amd64, arm64) = (Platform { arch: "amd64", variant: None }, Platform { arch: "arm64", variant: None });
         let image = "reg.test/o/rt";
-        assert_eq!(manifest_through(image, &index, &amd64).unwrap().1, a);
-        let (i, m) = manifest_through(image, &index, &arm64).unwrap();
+        let at = |d: &str, p: &Platform| manifest_of(&format!("{image}@{d}"), p);
+        assert_eq!(at(&index, &amd64).unwrap().1, a);
+        let (i, m) = at(&index, &arm64).unwrap();
         assert_eq!((oci::digest(&i.unwrap()), m), (index.clone(), b));
-        assert_eq!(manifest_through(image, &ad, &arm64).unwrap(), (None, a));
-        let named = format!("{image}@{index}");
-        let e = manifest_through(&named, &index, &Platform { arch: "riscv64", variant: None }).unwrap_err();
-        assert_eq!(e, format!("{named}: the index has no linux/riscv64 manifest"));
-        assert!(manifest_through(image, &bad, &amd64).unwrap_err().contains("the manifest's digest is"));
+        assert_eq!(manifest_of(&format!("{image}:latest"), &amd64).unwrap().1, a);
+        assert_eq!(at(&ad, &arm64).unwrap(), (None, a));
+        let e = at(&index, &Platform { arch: "riscv64", variant: None }).unwrap_err();
+        assert_eq!(e, format!("{image}@{index}: the index has no linux/riscv64 manifest"));
+        assert!(at(&bad, &amd64).unwrap_err().contains("the manifest's digest is"));
     }
 }

@@ -17,7 +17,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$W/m"
-echo list=test >"$W/install.conf"
+: >"$W/install.conf"
 
 truncate -s 40G "$W/disk.img"
 sfdisk --quiet "$W/disk.img" <<<$'label: gpt\nsize=1GiB, type=uefi\ntype=linux'

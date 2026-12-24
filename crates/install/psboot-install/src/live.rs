@@ -415,7 +415,7 @@ pub(crate) mod tests {
             l2.len()
         );
         let digest = d(manifest.as_bytes());
-        let plan = psboot_images::store::Plan::new(manifest.as_bytes(), &digest, None).unwrap();
+        let plan = psboot_images::store::Plan::new(manifest.as_bytes(), &digest).unwrap();
         let l = dir.join("layout");
         fs::create_dir_all(l.join("blobs/sha256")).unwrap();
         for b in [&config, &l1, &l2, &manifest.into_bytes()] {

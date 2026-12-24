@@ -591,7 +591,7 @@ pub(crate) mod tests {
             layers.join(",")
         );
         let digest = oci::digest(manifest.as_bytes());
-        let plan = psboot_images::store::Plan::new(manifest.as_bytes(), &digest, Some(reference)).unwrap();
+        let plan = psboot_images::store::Plan::new(manifest.as_bytes(), &digest).unwrap().named(reference, None);
         let dir = top.join(psboot_images::store::DIR).join(format!("kernel-{}", &digest[7..19]));
         fs::create_dir_all(dir.join("blobs/sha256")).unwrap();
         for b in files.iter().map(|(_, d)| *d).chain([&b"{}"[..], manifest.as_bytes()]) {

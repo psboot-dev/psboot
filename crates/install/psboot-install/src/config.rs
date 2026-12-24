@@ -1,6 +1,7 @@
 //! Overrides from the environment (PSBOOT_INSTALL_<name>), read once: the tests point the installer at files with
 //! them (the test-hooks feature); the installer's copy in the runtime, for the method, gets the disk.
 use crate::platform::names;
+use psboot_images::pins;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -15,8 +16,10 @@ pub struct Config {
     pub disk: Option<String>,
     /// The partition `install` writes, instead of the disk's.
     pub part: Option<String>,
-    /// The image list's runtime, which makes the root.
-    pub runtime: Option<String>,
+    /// The runtime, which makes the root: by its digest, as this build pins it.
+    pub runtime: String,
+    /// The partitioning tool, as well.
+    pub partitioner: String,
     /// More arguments for the runtime's method, after `--`.
     pub method_args: Vec<String>,
     /// Disks that count as USB drives besides those on a USB bus (a test's loop disks).
@@ -44,12 +47,8 @@ impl Config {
             net: v("NET"),
             disk: v("DISK"),
             part: v("PART"),
-            runtime: v("RUNTIME")
-                .or_else(|| {
-                    let named = std::fs::read_to_string(Path::new("/").join(names().runtime)).ok()?;
-                    Some(named.trim().to_string()).filter(|r| !r.is_empty())
-                })
-                .or(option_env!("PSBOOT_INSTALL_RUNTIME").filter(|r| !r.is_empty()).map(String::from)),
+            runtime: v("RUNTIME").unwrap_or_else(|| pins::runtime().into()),
+            partitioner: v("PARTITIONER").unwrap_or_else(|| pins::partitioner().into()),
             method_args: v("METHOD_ARGS").map(|a| a.split_whitespace().map(String::from).collect()).unwrap_or_default(),
             usb: v("USB").map(|u| u.split(',').map(String::from).collect()).unwrap_or_default(),
         }

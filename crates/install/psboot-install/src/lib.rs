@@ -1,5 +1,4 @@
-//! Installs a Linux image from an image list (psboot-images' catalog) on a platform's drive: the runtime that makes
-//! the root with the list's method, image stores, the network, and `auto`, the install a loader starts with
+//! Installs a bootc image on a platform's drive: the runtime that makes the root with its method, image stores, the network, and `auto`, the install a loader starts with
 //! settings. A platform ([`Platform`]) brings its targets, its boot files and its names; its installer program
 //! (psboot-ps5's ps5-install) is [`main_with`] it. psboot-install, this crate's own, has the generic platform
 //! ([`GENERIC`]), whose one target adds a partition in a drive's free space. A platform names what it uses at this

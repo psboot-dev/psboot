@@ -140,10 +140,18 @@ jobs:
       RUNTIME: ${{ needs.index.outputs.runtime }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: psboot-install, with this runtime for its own
-        run: |
+      - run: |
           sh .github/apt.sh install musl-tools podman skopeo dosfstools mtools gdisk btrfs-progs ${{ matrix.test == 'own-esp' && 'qemu-system-x86' || '' }}
           sh .github/rust.sh
+      - name: What psboot-install pins is there, and its runtime speaks its contract
+        if: matrix.test == 'install'
+        run: |
+          sh build/install.sh "$(uname -m)"
+          bin="target/$(uname -m)-unknown-linux-musl/release/psboot-install"
+          sudo "$bin" method contract
+          sudo "$bin" partitioner
+      - name: psboot-install, with this runtime for its own
+        run: |
           PSBOOT_INSTALL_RUNTIME="$RUNTIME" sh build/install.sh "$(uname -m)"
       - name: In the free space of a Mac's disk, beside psboot, and removed again
         if: matrix.test == 'install'
