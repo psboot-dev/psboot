@@ -37,6 +37,27 @@ jobs:
     with:
       paths: "web/*|crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/*"
 
+  # What the runtime job builds and installs with.
+  installer:
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      paths: "build/runtime*|build/partitioner/*|build/install.sh|crates/install/*|crates/lib/*|Cargo.lock|rust-toolchain.toml|tests/install.sh|tests/convert.sh|tests/partitioner.sh|.github/index.sh|.github/workflows/runtime.yml"
+
+  # The installers' runtime and partitioning tool, and installs through them. Not for a fork's pull request, which has no
+  # token to push them with.
+  runtime:
+    needs: installer
+    if: >-
+      needs.installer.outputs.run == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    uses: ./.github/workflows/runtime.yml
+    permissions:
+      contents: read
+      packages: write
+
   crates:
     needs: changes
     if: needs.changes.outputs.run == 'true'
@@ -58,7 +79,7 @@ jobs:
         run: |
           command -v shellcheck > /dev/null || sh .github/apt.sh install shellcheck
           shellcheck --version | sed -n 2p
-          shellcheck -x build/*.sh tests/*.sh tests/qemu/*.sh .github/*.sh
+          shellcheck -x build/*.sh build/partitioner/psboot-partitioner tests/*.sh tests/qemu/*.sh .github/*.sh
       - name: The crates, as a user
         run: |
           sh .github/apt.sh install e2fsprogs fdisk gdisk parted dosfstools cryptsetup-bin lvm2 exfatprogs ntfs-3g xorriso squashfs-tools wimtools
@@ -537,7 +558,7 @@ jobs:
   # The required check: green when every test passed or was skipped (a PR of only docs/*.md files).
   tests-ok:
     if: always()
-    needs: [changes, web, crates, build, qemu, qemu-arm, unkernel]
+    needs: [changes, web, installer, runtime, crates, build, qemu, qemu-arm, unkernel]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

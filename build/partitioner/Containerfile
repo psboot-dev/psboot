@@ -1,0 +1,17 @@
+# blivet-gui on a bare screen (cage), for partitioning by hand in psboot's Install from bootc: psboot-install unpacks it
+# into RAM and runs psboot-partitioner in it, by `psboot-install partition` (docs/contracts.md). build/runtime.sh builds
+# it.
+FROM quay.io/fedora/fedora-minimal:45
+# The blivet-gui package asks for a polkit agent, which is gnome-shell to dnf: ./pkexec stands in for polkit. No GPU
+# driver: cage draws with pixman.
+RUN dnf -y install --setopt=install_weak_deps=False \
+        blivet-gui-runtime libblockdev-plugins-all /usr/lib64/girepository-1.0/xlib-2.0.typelib \
+        systemd-udev device-mapper util-linux kmod btrfs-progs xfsprogs e2fsprogs dosfstools cryptsetup lvm2 \
+        cage seatd adwaita-icon-theme google-noto-sans-cjk-vf-fonts dejavu-sans-fonts && \
+    mkdir /tmp/rpm && dnf -y download --destdir /tmp/rpm blivet-gui && rpm -i --nodeps /tmp/rpm/*.rpm && \
+    rpm -e --nodeps llvm-libs mesa-dri-drivers && \
+    dnf clean all && rm -rf /tmp/rpm /var/cache/* /var/log/* /usr/share/doc /usr/share/man
+# psboot's network interfaces keep their names.
+RUN ln -s /dev/null /etc/udev/rules.d/80-net-setup-link.rules
+COPY --chmod=755 pkexec /usr/bin/pkexec
+COPY --chmod=755 psboot-partitioner /usr/libexec/psboot-partitioner

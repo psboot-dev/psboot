@@ -1,0 +1,17 @@
+#!/usr/bin/python3
+# blivet-gui starts its half that writes with pkexec. Here all is root, and that half sees the disks PSBOOT_DISKS
+# names, and what is made on them, only.
+import os
+import re
+import runpy
+import shutil
+import sys
+
+import blivet.udev
+
+disks = "|".join(re.escape(os.path.basename(d)) for d in os.environ["PSBOOT_DISKS"].split())
+others = os.environ.get("PSBOOT_NOT", "").split()
+blivet.udev.ignored_device_names[:] = [rf"^(?!({disks})(p\d+)?$|dm-)", *(f"^{re.escape(d)}$" for d in others)]
+os.environ["PKEXEC_UID"] = "0"
+sys.argv = sys.argv[1:]
+runpy.run_path(shutil.which(sys.argv[0]), run_name="__main__")

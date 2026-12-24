@@ -925,6 +925,13 @@ name = "psboot-logo"
 version = "0.1.2"
 
 [[package]]
+name = "psboot-method"
+version = "0.1.2"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "psboot-net"
 version = "0.1.2"
 dependencies = [
