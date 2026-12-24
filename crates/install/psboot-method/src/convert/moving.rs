@@ -20,6 +20,8 @@ pub(super) struct Aside {
     moving: &'static str,
     /// `dir`'s name once the new install is deleted, while the old one is moved back.
     back: &'static str,
+    /// `dir`'s name while `--finish` deletes it.
+    gone: &'static str,
 }
 
 /// How far the old install is.
@@ -31,31 +33,44 @@ pub(super) enum At {
     Aside,
     /// A rollback stopped while it moved it back: what is at the top is the old install's again.
     Back,
+    /// A `--finish` stopped while it deleted it.
+    Gone,
 }
 
 /// What convert and `--finish` say to [`At::Back`].
 pub(super) const ROLLBACK_STOPPED: &str = "an earlier --rollback stopped half way: run --rollback again";
+/// What convert and `--rollback` say to [`At::Gone`].
+pub(super) const FINISH_STOPPED: &str =
+    "an earlier --finish stopped while it deleted the old install: run --finish again";
 
 const OSTREE: Aside = Aside {
     backend: Backend::Ostree,
     dir: ".convert-old-ostree",
     moving: ".convert-moving-ostree",
     back: ".convert-back-ostree",
+    gone: ".convert-gone-ostree",
 };
 const COMPOSEFS: Aside = Aside {
     backend: Backend::Composefs,
     dir: ".convert-old-composefs",
     moving: ".convert-moving-composefs",
     back: ".convert-back-composefs",
+    gone: ".convert-gone-composefs",
 };
 /// 0.1's method's names, on a root that it left half way through a conversion.
-const OSTREE_3: Aside =
-    Aside { backend: Backend::Ostree, dir: "ps5-ostree", moving: "ps5-ostree.tmp", back: "ps5-ostree.back" };
+const OSTREE_3: Aside = Aside {
+    backend: Backend::Ostree,
+    dir: "ps5-ostree",
+    moving: "ps5-ostree.tmp",
+    back: "ps5-ostree.back",
+    gone: "ps5-ostree.gone",
+};
 const COMPOSEFS_3: Aside = Aside {
     backend: Backend::Composefs,
     dir: "ps5-composefs",
     moving: "ps5-composefs.tmp",
     back: "ps5-composefs.back",
+    gone: "ps5-composefs.gone",
 };
 const ALL: [Aside; 4] = [OSTREE, COMPOSEFS, OSTREE_3, COMPOSEFS_3];
 
@@ -73,6 +88,7 @@ impl Aside {
             At::Moving => self.moving,
             At::Aside => self.dir,
             At::Back => self.back,
+            At::Gone => self.gone,
         }
     }
 }
@@ -88,7 +104,7 @@ fn holds(m: &Path, b: Backend) -> bool {
 /// The old install that waits on `m`, and how far it is. Two are refused: which one the root's other files belong to
 /// cannot be told.
 pub(super) fn waiting(m: &Path) -> Res<Option<(Aside, At)>> {
-    let dirs = ALL.into_iter().flat_map(|a| [At::Moving, At::Aside, At::Back].map(|at| (a, at)));
+    let dirs = ALL.into_iter().flat_map(|a| [At::Moving, At::Aside, At::Back, At::Gone].map(|at| (a, at)));
     let name = |(a, at): &(Aside, At)| a.name(*at);
     let found: Vec<_> = dirs.filter(|w| m.join(name(w)).is_dir()).collect();
     match found[..] {
@@ -105,7 +121,7 @@ pub(super) fn waiting(m: &Path) -> Res<Option<(Aside, At)>> {
 
 /// Top-level entries that are not the new install's.
 pub(super) fn keep() -> impl Iterator<Item = &'static str> {
-    ALL.into_iter().flat_map(|a| [a.dir, a.moving, a.back]).chain([SAVED, "lost+found"])
+    ALL.into_iter().flat_map(|a| [a.dir, a.moving, a.back, a.gone]).chain([SAVED, "lost+found"])
 }
 
 const FS_IOC_GETFLAGS: libc::Ioctl = 0x8008_6601u32 as _;
@@ -189,6 +205,17 @@ pub(super) fn put_back(m: &Path, (aside, at): (Aside, At), boot: impl FnOnce() -
     }
     boot()?;
     remove(&back)
+}
+
+/// Deletes the old install, from where an earlier run stopped, its boot files with `boot`.
+pub(super) fn drop_old(m: &Path, (aside, at): (Aside, At), boot: impl FnOnce() -> Res) -> Res {
+    let gone = m.join(aside.gone);
+    if at != At::Gone {
+        rename(&m.join(aside.dir), &gone)?;
+    }
+    boot()?;
+    unlock_ostree(&gone)?;
+    remove(&gone)
 }
 
 fn rename(from: &Path, to: &Path) -> Res {
@@ -398,6 +425,29 @@ mod tests {
             }
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_finish_cut_short_at_each_step() {
+        let m = std::env::temp_dir().join(format!("psboot-method-finish-{}", std::process::id()));
+        for aside in ALL {
+            let want = [Ok(None), Ok(Some((aside, At::Aside))), Ok(Some((aside, At::Gone)))];
+            for (steps, left) in [(0, &want[1]), (1, &want[2]), (2, &want[2]), (3, &want[0])] {
+                let _ = fs::remove_dir_all(&m);
+                an_install(&m, other(aside.backend), true);
+                let new = tree(&m);
+                an_install(&m.join(aside.dir), aside.backend, false);
+                STEPS.set(steps);
+                let r = drop_old(&m, (aside, At::Aside), cut);
+                STEPS.set(usize::MAX);
+                assert_eq!((r.is_ok(), &waiting(&m)), (steps == 3, left), "{aside:?}, cut after {steps} steps");
+                if let Some(old) = waiting(&m).unwrap() {
+                    drop_old(&m, old, || Ok(())).unwrap();
+                }
+                assert_eq!(tree(&m), new);
+            }
+        }
+        fs::remove_dir_all(&m).unwrap();
     }
 
     #[test]
