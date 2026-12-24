@@ -1,6 +1,7 @@
 //! Which entries are versions of one system: a rollback image, another kernel.
 use super::scan::{gpt_auto_root, node};
 use crate::bls;
+use psboot_formats::bls::{Entry, options};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -26,11 +27,11 @@ pub(super) struct Systems {
 
 impl Systems {
     /// Entry `e`'s, titled `title`, on the file system `dev`; None for one on no disk of its own.
-    pub fn of(&mut self, dev: &Path, title: &str, e: &bls::Entry) -> Option<System> {
+    pub fn of(&mut self, dev: &Path, title: &str, e: &Entry) -> Option<System> {
         if e.program || e.uki_url.is_some() {
             return None;
         }
-        let options = bls::options(e);
+        let options = options(e);
         let named = value(&options, "root=").map(String::from);
         let root = match &named {
             Some(r) => r.clone(),
@@ -83,8 +84,8 @@ fn subvol(options: &[String]) -> String {
 mod tests {
     use super::*;
 
-    fn entry(options: &str) -> bls::Entry {
-        bls::Entry { options: vec![options.into()], ..Default::default() }
+    fn entry(options: &str) -> Entry {
+        Entry { options: vec![options.into()], ..Default::default() }
     }
 
     #[test]

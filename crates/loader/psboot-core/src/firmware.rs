@@ -1,9 +1,9 @@
 //! Firmware from an OS on a disk: the kernel looks in its firmware directory for what the initramfs lacks, so plugins
 //! need not carry it. Not locked down (Secure Boot): nothing unsigned on a disk is loaded then.
 use crate::disk::{peek_as, umount};
-use crate::{log, text};
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
+use psboot_rt::{log, text};
 use std::ffi::CStr;
 use std::fs;
 use std::path::{Path, PathBuf};

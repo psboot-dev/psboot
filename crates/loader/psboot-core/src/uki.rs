@@ -4,8 +4,6 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::chid::{self, Machine};
-// psboot-install and psbootctl read the version section by these names.
-pub use crate::home::{VERSION, newer, version};
 use psboot_formats::pe::Headers;
 
 struct Section {
@@ -128,12 +126,12 @@ pub struct Info {
 
 /// [`info_at`] profile 0, as a firmware boots it.
 pub fn info(path: &Path) -> io::Result<Info> {
-    info_at(&mut crate::open_file(path, 0)?, 0)
+    info_at(&mut psboot_rt::open_file(path, 0)?, 0)
 }
 
 /// Whether `path` is an EFI program that is not Linux: a PE image without a `.linux`.
 pub fn program(path: &Path) -> bool {
-    let s = crate::open_file(path, 0).and_then(|mut f| sections(&mut f));
+    let s = psboot_rt::open_file(path, 0).and_then(|mut f| sections(&mut f));
     s.is_ok_and(|s| s.iter().all(|x| x.name != ".linux"))
 }
 
@@ -223,7 +221,7 @@ pub fn section(f: &mut (impl Read + Seek), n: u32, name: &str, max: u64) -> io::
 
 /// Profile `n`'s DeviceTree as systemd-stub installs it, if it has one: its .dtbauto for `machine`, else its .dtb.
 pub fn dtb(path: &Path, n: u32, machine: &Machine) -> io::Result<Option<Vec<u8>>> {
-    let f = &mut crate::open_file(path, 0)?;
+    let f = &mut psboot_rt::open_file(path, 0)?;
     let all = sections(f)?;
     match dtbauto(f, &groups(&all, n), machine) {
         Some(x) => data(f, x, DTB_MAX).map(Some),
@@ -265,7 +263,7 @@ pub fn addon(b: &[u8], machine: &Machine) -> io::Result<Addon> {
 /// The kernel and initrd as files in `dir`: its microcode (.ucode) first in the initrd, as systemd-stub puts
 /// it. A UKI with neither gets an empty cpio archive: kexec_file_load wants one.
 pub fn split(path: &Path, dir: &Path) -> io::Result<(PathBuf, PathBuf)> {
-    split_at(&mut crate::open_file(path, 0)?, dir, 0)
+    split_at(&mut psboot_rt::open_file(path, 0)?, dir, 0)
 }
 
 /// [`split`] of profile `n` of a UKI that is read already.
@@ -288,7 +286,7 @@ pub fn split_at(f: &mut (impl Read + Seek), dir: &Path, n: u32) -> io::Result<(P
     let at = out.stream_position()?;
     out.write_all(&[0; 3][..(at.next_multiple_of(4) - at) as usize])?;
     if !copy(".initrd", out)? && !ucode {
-        out.write_all(crate::cpio::EMPTY)?;
+        out.write_all(psboot_formats::cpio::EMPTY)?;
     }
     Ok((kernel, initrd))
 }
@@ -365,8 +363,8 @@ pub(crate) mod tests {
         assert_eq!(osrel(&i.osrel, "NAME"), Some("Fedora"));
         let (k, r) = split(&p, &dir.join("out")).unwrap();
         assert_eq!(fs::read(k).unwrap(), b"KERNEL");
-        assert_eq!(fs::read(r).unwrap(), crate::cpio::EMPTY);
-        assert_eq!(crate::cpio::EMPTY.len() % 4, 0);
+        assert_eq!(fs::read(r).unwrap(), psboot_formats::cpio::EMPTY);
+        assert_eq!(psboot_formats::cpio::EMPTY.len() % 4, 0);
         assert!(info(&dir.join("out/linux")).is_err());
         // A command line of 4 GiB in a file with holes.
         let mut pe = fs::read(&p).unwrap();

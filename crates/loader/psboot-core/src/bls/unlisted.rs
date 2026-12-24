@@ -1,8 +1,8 @@
 //! What a root without Boot Loader Specification entries boots: the Linux entries of its GRUB configuration,
 //! else the kernels in its /boot that have an initrd beside them.
-use super::{Entry, Mounted, NAME, file_id, first};
+use super::{Mounted, NAME, file_id, first};
 use psboot_bootcfg::grub;
-use psboot_formats::bls::vercmp;
+use psboot_formats::bls::{Entry, vercmp};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -36,7 +36,7 @@ pub(super) fn entries(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec
 fn from_grub(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
     let there = |p: &String| root.resolve_in(p, subvolume).is_some();
     for cfg in GRUB.iter().filter_map(|c| root.real(c)).filter(|c| c.is_file()) {
-        let Ok(text) = crate::read_text(&cfg, GRUB_MAX) else { continue };
+        let Ok(text) = psboot_rt::read_text(&cfg, GRUB_MAX) else { continue };
         let mut v: Vec<(PathBuf, Entry)> = vec![];
         for g in grub::entries(&text, &[], uuid) {
             let here = g.device.as_deref().is_none_or(|d| uuid.is_empty() || d.eq_ignore_ascii_case(uuid));
@@ -113,7 +113,7 @@ fn kernels(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, 
 fn os_name(root: Mounted) -> String {
     let rel = ["etc/os-release", "usr/lib/os-release"]
         .iter()
-        .find_map(|f| crate::read_text(root.real(f)?, RELEASE_MAX).ok())
+        .find_map(|f| psboot_rt::read_text(root.real(f)?, RELEASE_MAX).ok())
         .unwrap_or_default();
     first(&rel, &NAME).unwrap_or("Linux").to_string()
 }
@@ -133,7 +133,7 @@ fn name(v: &mut [(PathBuf, Entry)]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bls::{loader_id, options};
+    use psboot_formats::bls::{loader_id, options};
 
     fn tree(name: &str, files: &[(&str, &str)]) -> PathBuf {
         let d = std::env::temp_dir().join(format!("psboot-unlisted-{name}-{}", std::process::id()));

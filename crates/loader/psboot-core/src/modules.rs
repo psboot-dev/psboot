@@ -1,6 +1,6 @@
 //! Drivers as udev would load them: modprobe for each device's MODALIAS, now and as devices show up. The kernel
 //! asks /sbin/modprobe for file systems and the like itself.
-use crate::log;
+use psboot_rt::log;
 use std::fs;
 use std::io;
 use std::path::Path;

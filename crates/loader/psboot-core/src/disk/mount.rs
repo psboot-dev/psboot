@@ -1,9 +1,9 @@
 //! Mounting a root's file system, and how it is mounted.
 use super::Kind;
-use crate::{MNT_C, bls, log, text};
+use crate::bls;
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs, members};
-use psboot_rt::sys_mount;
+use psboot_rt::{MNT_C, log, sys_mount, text};
 use std::ffi::{CStr, CString};
 use std::fs;
 use std::io;
@@ -118,7 +118,7 @@ impl FsKind {
             return Ok(BIND);
         }
         let Some(name) = probed else {
-            crate::debug!("{}: no file system psboot knows; not mounted", dev.display());
+            psboot_rt::debug!("{}: no file system psboot knows; not mounted", dev.display());
             return Err(io::Error::new(io::ErrorKind::Unsupported, "no file system psboot knows"));
         };
         let plain = FsKind { name, no_replay: None, subvolumes: false };
@@ -162,8 +162,8 @@ const HIBERNATE_LOCATION: &str = "HibernateLocation-8cf2644b-4b0b-428f-9387-6d87
 pub fn hibernated() -> bool {
     static TO: OnceLock<Option<PathBuf>> = OnceLock::new();
     let to = TO.get_or_init(|| {
-        let var = crate::efivar::path(HIBERNATE_LOCATION);
-        let var = crate::efivar::there().then_some(var).filter(|v| v.exists());
+        let var = psboot_rt::efivar::path(HIBERNATE_LOCATION);
+        let var = psboot_rt::efivar::there().then_some(var).filter(|v| v.exists());
         let to = var.or_else(|| Sysfs.devices().into_iter().find(|d| psboot_blk::probe::hibernated(d)));
         if let Some(to) = &to {
             log!("the system hibernated ({}): its file systems are left as they are, but for FAT", to.display());
@@ -321,7 +321,7 @@ pub fn loop_device(file: &Path) -> io::Result<(PathBuf, fs::File)> {
 /// Left there, it would refuse the next mount of the same file system on `at` (EBUSY).
 pub fn umount(at: &CStr) {
     if unsafe { libc::umount(at.as_ptr()) } != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EBUSY) {
-        crate::debug!("{}: busy; detached", at.to_string_lossy());
+        psboot_rt::debug!("{}: busy; detached", at.to_string_lossy());
         unsafe { libc::umount2(at.as_ptr(), libc::MNT_DETACH) };
     }
 }
@@ -365,6 +365,7 @@ pub fn remount_ro_at(at: &CStr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use psboot_formats::bls::{loader_id, options};
 
     #[test]
     fn the_subvolume_mounted() {
@@ -514,8 +515,8 @@ mod tests {
             peek_at(from, at.to_str().unwrap(), false).unwrap();
             let list = bls::Mounted(&at).entries();
             assert!(!bls::Mounted(&at).found());
-            assert_eq!(list.iter().flat_map(|(_, e)| bls::options(e)).collect::<Vec<_>>(), want);
-            assert!(list.iter().all(|(c, e)| bls::loader_id(c, e) == "auto-linux-vmlinuz-6.1"));
+            assert_eq!(list.iter().flat_map(|(_, e)| options(e)).collect::<Vec<_>>(), want);
+            assert!(list.iter().all(|(c, e)| loader_id(c, e) == "auto-linux-vmlinuz-6.1"));
             umount(&at_c);
         }
         sh(&format!("losetup -d {}", dev.display()));

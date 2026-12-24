@@ -3,9 +3,9 @@
 //! ([`unlisted`]).
 mod unlisted;
 
-use crate::{MNT, log, rooted, uki};
-pub use psboot_formats::bls::{ARCH, Entry, counter, entry_files, loader_id, named, options};
-use psboot_formats::bls::{entry_file, next, parse_with, profile, sort, words};
+use crate::{rooted, uki};
+use psboot_formats::bls::{Entry, counter, entry_file, loader_id, named, next, parse_with, profile, sort, words};
+use psboot_rt::{MNT, log};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -50,7 +50,7 @@ pub fn top(root: &Path) -> PathBuf {
 
 /// Type 1 ([`parse_with`]), `uki-url :<name>` beside this boot's LoaderDeviceURL.
 fn parse(text: &str) -> Result<Option<Entry>, String> {
-    parse_with(text, || crate::efivar::text("LoaderDeviceURL"), |w| log!("{w}"))
+    parse_with(text, || psboot_rt::efivar::text("LoaderDeviceURL"), |w| log!("{w}"))
 }
 
 /// The first of `keys` an os-release has: systemd-boot's name, version and sort-key of a UKI.
@@ -120,7 +120,7 @@ fn expand(s: &str, env: &[(String, String)]) -> String {
 fn confs(dir: &Path) -> impl Iterator<Item = (PathBuf, Entry)> {
     files(dir, "conf").into_iter().filter_map(|p| {
         let skip = |why: String| log!("skipping {}: {why}", p.display());
-        let text = crate::read_text(&p, ENTRY_MAX).map_err(|e| skip(e.to_string())).ok()?;
+        let text = psboot_rt::read_text(&p, ENTRY_MAX).map_err(|e| skip(e.to_string())).ok()?;
         let e = parse(&text).map_err(|e| skip(e.to_string())).ok()??;
         Some((p, e))
     })
@@ -136,7 +136,7 @@ fn shown(profile: &str) -> bool {
     };
     ["CONDITION_TPM", "CONDITION_SECUREBOOT", "CONDITION_NETBOOT"]
         .into_iter()
-        .all(|k| uki::osrel(profile, k).and_then(crate::boolean).is_none_or(|want| want == state(k)))
+        .all(|k| uki::osrel(profile, k).and_then(psboot_rt::boolean).is_none_or(|want| want == state(k)))
 }
 
 /// The entry files of `dir` as systemd-boot takes them ([`entry_file`]), the case aside.
@@ -159,9 +159,6 @@ const ENTRY_MAX: u64 = 64 << 10;
 /// A root mounted on a directory, and its entries.
 #[derive(Clone, Copy)]
 pub struct Mounted<'a>(pub &'a Path);
-
-/// [`Mounted`], by the name psboot-ps5 imports.
-pub use Mounted as Root;
 
 /// The root psboot boots from, mounted on [`MNT`].
 pub fn mounted() -> Mounted<'static> {
@@ -243,7 +240,7 @@ impl Mounted<'_> {
     fn grubenv(self) -> Option<Vec<(String, String)>> {
         const AT: [&str; 4] = ["boot/grub2/grubenv", "grub2/grubenv", "boot/grub/grubenv", "grub/grubenv"];
         let f = AT.iter().filter_map(|p| self.real(p)).find(|f| f.is_file())?;
-        let text = crate::read_text(&f, 64 << 10).ok()?;
+        let text = psboot_rt::read_text(&f, 64 << 10).ok()?;
         let vars = text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('='));
         Some(vars.map(|(k, v)| (k.to_string(), v.to_string())).collect())
     }
@@ -296,7 +293,7 @@ impl Mounted<'_> {
             return Ok((kernel, initrd));
         }
         let efi = self.uki_file(e).ok_or_else(|| missing("UKI"))?;
-        crate::open_file(&efi, 0)
+        psboot_rt::open_file(&efi, 0)
             .and_then(|mut f| uki::split_at(&mut f, scratch, e.profile))
             .map_err(|err| format!("{}: {err}", efi.display()))
     }
@@ -370,7 +367,7 @@ impl Mounted<'_> {
 
 /// The headers of profile `n` of the UKI `file`.
 fn info_of(file: &Path, n: u32) -> Option<uki::Info> {
-    uki::info_at(&mut crate::open_file(file, 0).ok()?, n).ok()
+    uki::info_at(&mut psboot_rt::open_file(file, 0).ok()?, n).ok()
 }
 
 /// A file's device and inode: the same file by two names has the one.
@@ -385,10 +382,10 @@ pub fn joined(files: &[PathBuf], to: &Path) -> io::Result<PathBuf> {
     fs::create_dir_all(to.parent().unwrap_or(to))?;
     let mut out = fs::File::create(to)?;
     if files.is_empty() {
-        out.write_all(crate::cpio::EMPTY)?;
+        out.write_all(psboot_formats::cpio::EMPTY)?;
     }
     for f in files {
-        let n = io::copy(&mut crate::open_file(f, 0)?, &mut out)?;
+        let n = io::copy(&mut psboot_rt::open_file(f, 0)?, &mut out)?;
         out.write_all(&[0; 3][..(n.next_multiple_of(4) - n) as usize])?;
     }
     Ok(to.to_path_buf())
@@ -477,6 +474,7 @@ pub fn title(conf: &Path, e: &Entry) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use psboot_formats::bls::{entry_files, options};
 
     #[test]
     fn entry_file_names() {
@@ -585,7 +583,7 @@ mod tests {
         let (_, joined) = files(&d, a, &two).unwrap();
         assert_eq!(fs::read(joined).unwrap(), b"initrd\0\0UC\0\0");
         let (k, none) = files(&d, b, eb).unwrap();
-        assert_eq!((k, fs::read(none).unwrap()), (d.join("vmlinuz-6.10"), crate::cpio::EMPTY.to_vec()));
+        assert_eq!((k, fs::read(none).unwrap()), (d.join("vmlinuz-6.10"), psboot_formats::cpio::EMPTY.to_vec()));
         let gone = Entry { initrd: vec!["/initrd-6.2".into(), "/gone".into()], ..two };
         assert_eq!(files(&d, a, &gone), Err(format!("initrd /gone of {} not found", a.display())));
         assert_eq!(files(&d, c, ec), Err(format!("kernel of {} not found", c.display())));
@@ -866,7 +864,7 @@ mod tests {
         let (k, i) = files(&d, &uki, &list[1].1).unwrap();
         assert_eq!((fs::read(k).unwrap(), fs::read(i).unwrap()), (b"KERNEL".to_vec(), b"CPIO".to_vec()));
         let (_, i) = files(&d, &uki, &list[0].1).unwrap();
-        assert_eq!(fs::read(i).unwrap(), crate::cpio::EMPTY);
+        assert_eq!(fs::read(i).unwrap(), psboot_formats::cpio::EMPTY);
         fs::remove_dir_all(d).unwrap();
     }
 }

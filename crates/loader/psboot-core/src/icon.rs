@@ -34,7 +34,7 @@ pub fn look(volume: &Path, tree: &Path, uki: Option<&str>) -> Look {
     let rel = ["etc/os-release", "usr/lib/os-release"].iter().find_map(|f| read(tree, f));
     let rel = rel.map(|b| String::from_utf8_lossy(&b).into_owned()).or(uki.map(String::from));
     let rel = rel.unwrap_or_else(|| {
-        crate::debug!("{}: no os-release", tree.display());
+        psboot_rt::debug!("{}: no os-release", tree.display());
         String::new()
     });
     let own = [".VolumeIcon.png", ".VolumeIcon.svg", ".VolumeIcon.icns"].iter().find_map(|f| read(volume, f));
@@ -76,7 +76,7 @@ fn logo(tree: &Path, name: &str) -> Option<Vec<u8>> {
         .chain(["png", "svg"].iter().map(|e| format!("usr/share/pixmaps/{name}.{e}")))
         .find_map(|f| read(tree, &f));
     if found.is_none() {
-        crate::debug!("{}: no picture of its logo {name}", tree.display());
+        psboot_rt::debug!("{}: no picture of its logo {name}", tree.display());
     }
     found
 }
@@ -92,8 +92,8 @@ fn contexts(tree: &Path, dir: &str) -> Vec<String> {
 
 /// `rel` in `tree`, links followed as if `tree` were / ([`rooted::real`]).
 fn read(tree: &Path, rel: &str) -> Option<Vec<u8>> {
-    let f = crate::open_file(&rooted::real(tree, rel).ok()?, 0).ok()?;
-    crate::read_all(f, MAX).ok()
+    let f = psboot_rt::open_file(&rooted::real(tree, rel).ok()?, 0).ok()?;
+    psboot_rt::read_all(f, MAX).ok()
 }
 
 /// "0;38;2;R;G;B" or a plain ANSI colour such as "1;34".

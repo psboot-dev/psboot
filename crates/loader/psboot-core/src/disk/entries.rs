@@ -1,8 +1,10 @@
 //! Roots and their entries as the menu shows them.
 use super::{Kind, System};
-use crate::{MNT, bls, icon};
+use crate::{bls, icon};
 use psboot_blk::probe::Fs;
 use psboot_blk::root::Part;
+use psboot_formats::bls::loader_id;
+use psboot_rt::MNT;
 use std::path::{Path, PathBuf};
 
 pub struct Root {
@@ -23,7 +25,7 @@ impl Root {
 /// One of a root's entries as the menu offers it.
 pub struct Choice {
     pub id: String,
-    /// systemd-boot's name for it ([`bls::loader_id`]).
+    /// systemd-boot's name for it ([`loader_id`]).
     pub name: String,
     pub title: String,
     pub version: String,
@@ -34,7 +36,7 @@ pub struct Choice {
     pub uki_url: Option<String>,
     /// Out of tries: LoaderEntryPreferred passes it over.
     pub bad: bool,
-    /// An EFI program that is not Linux ([`bls::Entry::program`]).
+    /// An EFI program that is not Linux ([`psboot_formats::bls::Entry::program`]).
     pub program: bool,
 }
 
@@ -56,7 +58,7 @@ pub fn dir_root(dir: &Path, name: &str, look: &icon::Look) -> Option<Root> {
         .iter()
         .map(|(c, e)| Choice {
             id: bls::Mounted(dir).entry_id(c, e),
-            name: bls::loader_id(c, e),
+            name: loader_id(c, e),
             title: bls::title(&file(c), e),
             version: e.version.clone().unwrap_or_default(),
             system: None,

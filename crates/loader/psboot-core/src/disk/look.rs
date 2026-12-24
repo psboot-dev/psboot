@@ -1,7 +1,9 @@
 //! How a root's entries look: read from the trees they boot.
 use super::mount::{kind, peek_as, umount};
 use super::scan::node;
-use crate::{MNT, bls, icon, log, text};
+use crate::{bls, icon};
+use psboot_formats::bls::{Entry, options};
+use psboot_rt::{MNT, log, text};
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs;
@@ -16,8 +18,8 @@ pub(super) type Looks = HashMap<(PathBuf, Option<String>, Option<String>, Option
 /// How the entry looks: from its own tree when that has an os-release, else
 /// from the root= it names (a root apart from /boot, in a subvolume, on LVM,
 /// in an opened LUKS volume), mounted read-only for it.
-pub(super) fn look(e: &bls::Entry, dev: &Path, seen: &mut Looks) -> icon::Look {
-    let opts = bls::options(e);
+pub(super) fn look(e: &Entry, dev: &Path, seen: &mut Looks) -> icon::Look {
+    let opts = options(e);
     let (rel, image) = (bls::tree_of(&opts), bls::image_of(&opts));
     let (tree, uki) = (tree_on(Path::new(MNT), rel.as_deref()), e.osrel.as_deref());
     let arg = |k: &str| opts.iter().find_map(|a| a.strip_prefix(k));
@@ -34,7 +36,7 @@ pub(super) fn look(e: &bls::Entry, dev: &Path, seen: &mut Looks) -> icon::Look {
     }
     fs::create_dir_all(text(OTHER)).ok();
     if let Err(e) = peek_as(&d, OTHER, subvol.is_some(), kind(&d)) {
-        crate::debug!("{}: not mounted to read how its entries look ({e})", d.display());
+        psboot_rt::debug!("{}: not mounted to read how its entries look ({e})", d.display());
         return icon::look(Path::new(MNT), &tree, uki);
     }
     let Some(top) = tree_on(Path::new(text(OTHER)), subvol) else {
@@ -51,7 +53,7 @@ pub(super) fn look(e: &bls::Entry, dev: &Path, seen: &mut Looks) -> icon::Look {
 /// out of it; the root itself without one. None when it is not there.
 fn tree_on(top: &Path, rel: Option<&str>) -> Option<PathBuf> {
     let Some(rel) = rel else { return Some(top.into()) };
-    crate::rooted::real(top, rel).inspect_err(|e| crate::debug!("{}: {rel}: {e}", top.display())).ok()
+    crate::rooted::real(top, rel).inspect_err(|e| psboot_rt::debug!("{}: {rel}: {e}", top.display())).ok()
 }
 
 /// How the entry's tree on the root at `top` looks: `rel` ([`bls::tree_of`]), else the tree a layout mounts

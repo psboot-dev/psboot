@@ -110,7 +110,7 @@ stays good.
 
 ## Kernel bundle, 1
 
-`/var/lib/psboot/kernel/` in an installed root (`psboot_core::kernel_bundle`): the kernel psboot boots in place of
+`/var/lib/psboot/kernel/` in an installed root (`psboot_formats::kernel_bundle`): the kernel psboot boots in place of
 the entry's when the entry's kernel sets none of `native`'s symbols (README, "Another kernel").
 
 | File | Written by | Read by | Holds |
@@ -337,7 +337,7 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
 psboot-asahi and the images repository build psboot's programs and use none of its crates.
 
 - A platform's loader takes psboot's items from the root of `psboot`, its installer from the root of
-  `psboot-install`; both re-export what a platform needs of psboot-core.
+  `psboot-install`; both re-export what a platform needs of psboot's other crates.
 - A platform's installer program is `psboot_install::main_with(platform, program)`: the command line, the commands
   every installer has, the words it runs its own program with and the copy in the runtime are psboot-install's.
 - psboot-ps5 pins one psboot commit in its three `Cargo.lock` files; its `bump` workflow moves the pin to psboot's

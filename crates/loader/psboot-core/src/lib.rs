@@ -19,14 +19,7 @@ pub mod seed;
 pub mod tpm;
 pub mod uki;
 
-pub use psboot_formats::fdt;
-pub use psboot_rt::{
-    CONNECTIONS, KEYS, MNT, MNT_C, SCRATCH, SHARE, THEME, boolean, debug, efivar, efivarfs, hush_by_default, hushed,
-    is_loud, kernel_cmdline, kernel_option, level, listen, log, loud, meminfo, name, open_file, read_all, read_file,
-    read_text, room, say, say_debug, set_kernel_cmdline, set_level, set_name, wipe, wipe_text,
-};
-
-use psboot_rt::{EFIVARS, option_in, text};
+use psboot_rt::{kernel_cmdline, option_in, read_all};
 
 use std::io;
 

@@ -1,6 +1,6 @@
 //! systemd-boot's random seed: `loader/random-seed` mixed into the kernel's pool with LoaderSystemToken and
 //! replaced before the next kernel starts. A seed file marked read-only is neither used nor replaced.
-use crate::efivar;
+use psboot_rt::efivar;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -30,7 +30,7 @@ pub fn refresh(top: &Path) -> io::Result<Option<bool>> {
         Ok(m) if !m.is_file() || m.permissions().readonly() => return Ok(None),
         Ok(m) if m.len() > MAX => return Err(io::Error::other(format!("a seed of more than {MAX} bytes"))),
         // A short one is from a boot that stopped while it was written: as if there were none.
-        Ok(_) => Some(crate::read_file(&file, MAX)?).filter(|s| s.len() >= SIZE),
+        Ok(_) => Some(psboot_rt::read_file(&file, MAX)?).filter(|s| s.len() >= SIZE),
         Err(e) if e.kind() == io::ErrorKind::NotFound && top.join("loader").is_dir() => None,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
@@ -54,7 +54,7 @@ pub fn refresh(top: &Path) -> io::Result<Option<bool>> {
     f.write_all(&new)?;
     f.sync_all()?;
     if let Some(old) = &old {
-        add(&random, old, trusted(&crate::kernel_cmdline()))?;
+        add(&random, old, trusted(&psboot_rt::kernel_cmdline()))?;
     }
     Ok(Some(old.is_some()))
 }

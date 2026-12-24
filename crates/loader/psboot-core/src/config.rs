@@ -2,7 +2,7 @@
 //! the kernel's own words, so they win. When psboot is locked down, the kernel's words come last and win instead.
 //! The menu's `set` and `unset` change them for this boot, `save` writes them.
 use crate::disk::{mount_at, umount};
-use crate::text;
+use psboot_rt::{key_value, text};
 use std::ffi::{CStr, OsStr};
 use std::fs;
 use std::io::{self, Write};
@@ -29,8 +29,6 @@ const FILE_MAX: u64 = 64 << 10;
 /// Where its file system is mounted to write the file.
 const AT: &CStr = c"/run/psboot-config";
 
-pub use psboot_rt::key_value;
-
 /// A command line word's key.
 pub fn key(w: &str) -> &str {
     key_value(w).0
@@ -44,7 +42,7 @@ pub fn found(dev: &Path, root: &Path, dir: Option<&Path>) {
         let file = dir.join("config");
         let (words, unread) = read(&root.join(&file));
         if let Some(why) = &unread {
-            crate::log!("{}: not read: {why}", file.display());
+            psboot_rt::log!("{}: not read: {why}", file.display());
         }
         *c = Some(Config { dev: dev.into(), file, words, unread });
     }
@@ -52,7 +50,7 @@ pub fn found(dev: &Path, root: &Path, dir: Option<&Path>) {
 
 /// The file's words, none when there is no file; and why not when it is there but was not read.
 fn read(file: &Path) -> (Vec<String>, Option<String>) {
-    match crate::read_text(file, FILE_MAX) {
+    match psboot_rt::read_text(file, FILE_MAX) {
         Ok(t) => (t.split_whitespace().map(String::from).collect(), None),
         Err(e) if e.kind() == io::ErrorKind::NotFound => (vec![], None),
         Err(e) => (vec![], Some(e.to_string())),
@@ -241,9 +239,9 @@ mod tests {
             [("a", Some("b=c")), ("quiet", None), ("a", Some(""))]
         );
         // An option is the last word with its key that has a value.
-        assert_eq!(crate::option_in("psboot.menu=3 menu=4 psboot.menu", "menu").as_deref(), Some("3"));
-        assert_eq!(crate::option_in("psboot.menu=3 psboot.menu=", "menu").as_deref(), Some(""));
-        assert_eq!(crate::option_in("psboot.menus=3 psboot.shell", "shell"), None);
+        assert_eq!(psboot_rt::option_in("psboot.menu=3 menu=4 psboot.menu", "menu").as_deref(), Some("3"));
+        assert_eq!(psboot_rt::option_in("psboot.menu=3 psboot.menu=", "menu").as_deref(), Some(""));
+        assert_eq!(psboot_rt::option_in("psboot.menus=3 psboot.shell", "shell"), None);
     }
 
     #[test]

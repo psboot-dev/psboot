@@ -1,6 +1,6 @@
 //! A kernel bundle's files read from a tree; the format itself is [`psboot_formats::kernel_bundle`].
 use crate::rooted::real;
-pub use psboot_formats::kernel_bundle::*;
+use psboot_formats::kernel_bundle::native_in;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,7 +39,7 @@ pub fn kernel_configs(tree: &Path, release: &str, kernel: &Path) -> Vec<PathBuf>
 /// Whether one of `configs` sets one of `symbols` (`CONFIG_<name>`), built in or as a module: the kernel is one the
 /// machine runs. None when none can be read.
 pub fn native(configs: &[PathBuf], symbols: &[String]) -> Option<bool> {
-    let read: Vec<String> = configs.iter().filter_map(|c| crate::read_text(c, CONFIG_MAX).ok()).collect();
+    let read: Vec<String> = configs.iter().filter_map(|c| psboot_rt::read_text(c, CONFIG_MAX).ok()).collect();
     native_in(&read, symbols)
 }
 
