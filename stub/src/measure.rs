@@ -9,27 +9,10 @@ use crate::pe::{Pe, section};
 use crate::text::Text;
 use crate::tpm::{self, PCR_KERNEL_IMAGE, PCR_KERNEL_PARAMETERS, bytes};
 use crate::{Args, ONE_CPU, dt};
+use psboot_chain::uki::MEASURED;
 #[cfg(target_arch = "x86_64")]
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
-
-/// The sections systemd-stub measures, in its order; psboot-core's uki.rs has them too, for what psboot measures
-/// itself.
-const MEASURED: [&[u8]; 13] = [
-    b".linux",
-    b".osrel",
-    b".cmdline",
-    b".initrd",
-    b".ucode",
-    b".splash",
-    b".dtb",
-    b".uname",
-    b".sbat",
-    b".pcrpkey",
-    b".profile",
-    b".dtbauto",
-    b".hwids",
-];
 
 /// systemd's event tags (tpm2-pcr.h).
 const DEVICETREE_ADDON: u32 = 0x6c46_f751;
@@ -56,7 +39,7 @@ pub unsafe fn measure(
         add(unsafe { tpm::tagged(bs, PCR_KERNEL_PARAMETERS, UKI_PROFILE, bytes(n.get()), bytes(n.get())) });
     }
     let mut image = None;
-    for name in MEASURED {
+    for name in MEASURED.map(str::as_bytes) {
         let fits = |d: &[u8]| name != b".dtbauto" || machine.is_some() && dt::compatible(d) == machine;
         let Some(data) = this.find(name, fits).filter(|d| !d.is_empty()) else { continue };
         let mut z = [0u8; 9];

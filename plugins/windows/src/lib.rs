@@ -261,11 +261,8 @@ fn setup(file: &str) -> Result<Disk, String> {
     if path.encode_utf16().count() > HELPER_PATH {
         return Err("the ISO's path is too long for Windows Setup's helper".into());
     }
-    let mut params = file_size(file).to_le_bytes().to_vec();
-    params.extend(path.encode_utf16().flat_map(u16::to_le_bytes));
     let mut program = helper;
-    program.extend(&params);
-    program.extend((params.len() as u32).to_le_bytes());
+    program.extend(psboot_wim::trailer::params(file_size(file), &path));
     Ok(vec![
         (BOOTMGR, Source::On(part.clone(), loader)),
         (BCD, Source::Bytes(bcd::store("Windows Setup", &RAMDISK)?)),

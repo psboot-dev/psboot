@@ -2,11 +2,9 @@
 //! brings (psboot's installer helper), which gets the real one after it ([`psboot_wim`]).
 use crate::chain::{Extents, Fail};
 use crate::efi::pages;
-use psboot_wim::{self as wim, Error, HEADER, Header};
+use psboot_wim::{self as wim, Error, HEADER, Header, trailer};
 use uefi_raw::Status;
 use uefi_raw::table::boot::BootServices;
-
-const MAGIC: &[u8; 8] = b"PSBOOTPE";
 
 #[derive(Clone, Copy)]
 pub struct Wim {
@@ -63,13 +61,12 @@ impl Wim {
         let orig = wim::entry(&first[lookup_at..lookup_at + lookup_len], &hash).ok_or(why(Error::Corrupt))?;
         let orig_len = len32(orig.raw)?;
         let orig_at = program_at + program.len();
-        let len = orig_at + orig_len as usize + 12;
+        let len = orig_at + orig_len as usize + trailer::END;
         let tail = alloc(bs, len)?;
         tail[..program_at].copy_from_slice(first);
         tail[program_at..orig_at].copy_from_slice(program);
-        h.resource(r, &orig, &mut tail[orig_at..len - 12], chunk).map_err(why)?;
-        tail[len - 12..len - 8].copy_from_slice(&orig_len.to_le_bytes());
-        tail[len - 8..].copy_from_slice(MAGIC);
+        h.resource(r, &orig, &mut tail[orig_at..len - trailer::END], chunk).map_err(why)?;
+        tail[len - trailer::END..].copy_from_slice(&trailer::end(orig_len));
         let p = wim::patch(&h, size, tail, at).map_err(why)?;
         let header = alloc(bs, HEADER)?;
         header.copy_from_slice(&p.header);
