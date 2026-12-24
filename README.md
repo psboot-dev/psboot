@@ -33,6 +33,17 @@ says so of these:
   filled in from the `grub2/grubenv` of its file system, as GRUB does: one it does not set is empty
 - `loader/random-seed` is made on a boot partition with a `loader` directory and no seed, which systemd-boot leaves
   to `bootctl`, so that every boot after the first has a seed
+- psboot-stub does not know confidential VMs (SEV, TDX), where systemd-stub takes no command line from the host for a UKI
+  that has none: use systemd-stub there
+- under psboot's U-Boot only the ACPI block of the platform is runtime memory
+
+To a disk, apart from its installer, psboot writes only these, and nothing to a hibernated system's but its FAT ones:
+
+- `psboot/config`, on `save`
+- boot counters: an entry's, in its file name, and a kernel bundle's `tries`
+- `loader/random-seed`
+- `psboot/ubootefi.var` of the root it boots by default, where U-Boot's UEFI runs the machine (`psboot.uefi=0`: not):
+  the one-shot values it took from it are taken out, so that a boot that dies does not repeat them
 
 ## Files
 
