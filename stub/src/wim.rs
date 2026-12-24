@@ -66,6 +66,9 @@ impl Wim {
         tail[..program_at].copy_from_slice(first);
         tail[program_at..orig_at].copy_from_slice(program);
         h.resource(r, &orig, &mut tail[orig_at..len - trailer::END], chunk).map_err(why)?;
+        if wim::sha1(&tail[orig_at..len - trailer::END]) != hash {
+            return Err(why(Error::Corrupt));
+        }
         tail[len - trailer::END..].copy_from_slice(&trailer::end(orig_len));
         let p = wim::patch(&h, size, tail, at).map_err(why)?;
         let header = alloc(bs, HEADER)?;
