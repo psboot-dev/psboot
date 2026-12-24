@@ -3,6 +3,7 @@ use std::fs;
 
 /// What may change what boots. Locked down (Secure Boot) kexec takes only signed kernels, which boot as they
 /// are, and there is no editor or command line; loader.conf's `editor no` takes those two away, as in systemd-boot.
+/// What the two run refuses on its own too when locked down: a second lock, which nothing reaches.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Policy {
     pub locked: bool,
@@ -81,7 +82,7 @@ impl Opts {
 }
 
 pub(crate) fn opts() -> Opts {
-    let (mut o, allowed) = (Opts::default(), policy());
+    let allowed = policy();
     let (all, kernel) = (cmdline(), psboot_rt::kernel_cmdline());
     // Locked down, the disk's words come first ([`cmdline`]) and add no kernel arguments: only psboot's options.
     let unsigned = match allowed.locked {
@@ -89,18 +90,24 @@ pub(crate) fn opts() -> Opts {
         false => 0,
     };
     let added = stub_added(&kernel, stub_added_var().as_deref());
+    parsed(&all, unsigned, added, allowed.shell)
+}
+
+/// The options and the entry's arguments in the words of `all`: the first `unsigned` ones are the disk's when locked
+/// down, the `added` ones after them psboot-stub's.
+fn parsed(all: &str, unsigned: usize, added: usize, shell: bool) -> Opts {
     let stub = unsigned..unsigned + added;
-    let mut dashes = false;
+    let (mut o, mut dashes) = (Opts::default(), false);
     for (n, arg) in all.split_whitespace().enumerate() {
         let (k, v) = psboot_rt::key_value(arg);
-        dashes |= arg == "--";
+        dashes |= n >= unsigned && arg == "--";
         match (own(k), v) {
             _ if stub.contains(&n) => {}
             (Some("root"), Some(v)) => o.root = Some(v.into()),
             (Some("entry"), Some(v)) => o.entry = Some(v.into()),
             (Some("menu"), Some(v)) => o.menu = v.parse().ok().or(o.menu),
             (Some("wait"), Some(v)) => o.wait = v.parse().ok(),
-            (Some("shell"), v) => o.shell = psboot_rt::switch(v).map_or(o.shell, |on| on && allowed.shell),
+            (Some("shell"), v) => o.shell = psboot_rt::switch(v).map_or(o.shell, |on| on && shell),
             (Some(_), _) => {}
             // "--" would hand the rest to systemd.
             (None, None) if ["--", "rw", "ro", "rootwait"].contains(&k) => {}
@@ -188,6 +195,14 @@ mod tests {
         assert_eq!(p(false, false), (false, false, true, true, true));
         assert_eq!(p(true, true), (false, false, false, false, false), "locked down: no command line");
         assert_eq!(p(true, false), (false, false, false, false, false));
+    }
+
+    #[test]
+    fn the_disks_words_do_not_steer_the_signed_ones() {
+        let pass = |all: &str, unsigned| parsed(all, unsigned, 0, false).pass.join(" ");
+        assert_eq!(pass("disk=1 -- quiet a=1", 2), "a=1");
+        assert_eq!(pass("disk=1 -- a=1 -- quiet", 2), "a=1 quiet");
+        assert_eq!(pass("a=1 -- quiet", 0), "a=1 quiet");
     }
 
     #[test]
