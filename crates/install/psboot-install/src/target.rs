@@ -202,24 +202,54 @@ pub fn fs_on(part: &str) -> (&'static str, String) {
 }
 
 /// Data the probe does not know as a file system but that is someone's: (offset, magic, blkid's name).
-const OTHER_SIGNATURES: [(usize, &[u8], &str); 6] = [
+const OTHER_SIGNATURES: [(usize, &[u8], &str); 19] = [
     (0, b"LUKS\xba\xbe", "crypto_LUKS"),
     (0, b"SKUL\xba\xbe", "crypto_LUKS"),
     (0, b"LABELONE", "LVM2_member"),
     (512, b"LABELONE", "LVM2_member"),
+    (1024, b"LABELONE", "LVM2_member"),
+    (1536, b"LABELONE", "LVM2_member"),
+    (0, b"\xfc\x4e\x2b\xa9", "linux_raid_member"),
+    (4096, b"\xfc\x4e\x2b\xa9", "linux_raid_member"),
+    (1024, b"\x10\x20\xf5\xf2", "f2fs"),
+    (1024, b"\xe2\xe1\xf5\xe0", "erofs"),
+    (0, b"hsqs", "squashfs"),
+    (4120, b"\xc6\x85\x73\xf6\x66\xce\x90\xa9", "bcachefs"),
+    (4120, b"\xc6\x85\x73\xf6\x4e\x1a\x45\xca", "bcache"),
+    // At the end of the first page: of 4, 8, 16 or 64 KiB.
     (4086, b"SWAPSPACE2", "swap"),
     (4086, b"SWAP-SPACE", "swap"),
+    (8182, b"SWAPSPACE2", "swap"),
+    (16374, b"SWAPSPACE2", "swap"),
+    (65526, b"SWAPSPACE2", "swap"),
+    (65526, b"SWAP-SPACE", "swap"),
 ];
 
 fn other_signature(part: &str) -> Option<&'static str> {
-    let mut b = vec![0; 4096];
-    File::open(part).ok()?.read_exact(&mut b).ok()?;
-    OTHER_SIGNATURES.iter().find(|(at, magic, _)| b[*at..].starts_with(magic)).map(|s| s.2)
+    let mut b = vec![];
+    File::open(part).ok()?.take(64 << 10).read_to_end(&mut b).ok()?;
+    OTHER_SIGNATURES.iter().find(|(at, magic, _)| b.get(*at..).is_some_and(|b| b.starts_with(magic))).map(|s| s.2)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_someones_is_not_unfinished() {
+        let p = std::env::temp_dir().join(format!("psboot-install-signature-{}", std::process::id()));
+        let part = p.to_str().unwrap();
+        for (at, magic, name) in OTHER_SIGNATURES {
+            let mut b = vec![0; 1 << 20];
+            b[at..at + magic.len()].copy_from_slice(magic);
+            fs::write(&p, &b).unwrap();
+            assert_eq!(fs_on(part), (name, String::new()));
+            assert!(!unfinished(name, ""), "{name}");
+        }
+        fs::write(&p, vec![0; 1 << 20]).unwrap();
+        assert_eq!(fs_on(part), ("?", String::new()));
+        fs::remove_file(&p).unwrap();
+    }
 
     #[test]
     fn a_drive_by_name_and_size() {
