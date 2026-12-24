@@ -43,7 +43,7 @@ pub fn boot(d: &Disk, iso: &str, mnt: &str) -> String {
 /// Whether the boot loader starts at `file` in `iso`, and there on `dev` through `extents`.
 fn check(dev: &str, iso: &str, extents: &[(u64, u64)], file: u64) -> Result<(), String> {
     let mz = || {
-        let fd = fs::open(iso, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty()).ok()?;
+        let (fd, _) = efi::open(iso).ok()?;
         let mut b = [0; 2];
         (rustix::io::pread(&fd, &mut b, file).ok()? == 2 && b == *b"MZ").then_some(())
     };

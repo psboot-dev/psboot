@@ -3,22 +3,32 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
-use rustix::fs::{self as fs, Mode, OFlags};
+use rustix::fd::{AsRawFd, OwnedFd};
+use rustix::fs::{self as fs, FileType, Mode, OFlags};
 use rustix::ioctl::{Getter, Updater, ioctl};
 
-fn size_of(p: &str) -> u64 {
-    fs::stat(p).map_or(0, |s| s.st_size as u64)
+/// A regular file opened to read, and its size. What it is is looked at before it is opened: it may be a FIFO, which
+/// waits, or a device, which opening starts (a watchdog).
+pub fn open(p: &str) -> Result<(OwnedFd, u64), String> {
+    let err = |e| format!("{p}: {e}");
+    let at = fs::open(p, OFlags::PATH | OFlags::CLOEXEC, Mode::empty()).map_err(err)?;
+    let st = fs::fstat(&at).map_err(err)?;
+    if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
+        return Err(format!("{p}: not a regular file"));
+    }
+    let flags = OFlags::RDONLY | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let fd = fs::open(format!("/proc/self/fd/{}", at.as_raw_fd()), flags, Mode::empty()).map_err(err)?;
+    Ok((fd, st.st_size as u64))
 }
 
 /// Where the file is on its file system's device: (offset, length) in bytes, in its order.
 pub fn extents(p: &str) -> Result<Vec<(u64, u64)>, String> {
-    let fd = fs::open(p, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty()).map_err(|e| format!("{p}: {e}"))?;
+    let (fd, size) = open(p)?;
     let st = fs::fstatfs(&fd).map_err(|e| e.to_string())?;
     // btrfs' addresses are its own, not the device's.
     if st.f_type as u64 == magic::BTRFS {
         return Err("on btrfs: copy it to another file system".into());
     }
-    let size = size_of(p);
     let mut out: Vec<(u64, u64)> = vec![];
     let mut at = 0;
     while at < size {
@@ -59,6 +69,9 @@ struct Fiemap {
     extents: [[u64; 7]; 64],
 }
 
+/// linux/fiemap.h: a head of 32 bytes, then 56 an extent.
+const _: () = assert!(size_of::<Fiemap>() == 32 + 64 * 56);
+
 fn push(out: &mut Vec<(u64, u64)>, at: u64, len: u64) {
     match out.last_mut() {
         Some(l) if l.0 + l.1 == at => l.1 += len,
@@ -67,7 +80,7 @@ fn push(out: &mut Vec<(u64, u64)>, at: u64, len: u64) {
 }
 
 /// [`extents`] by FIBMAP where there is no FIEMAP (FAT, exFAT), a cluster (statfs' block size) at a time.
-fn bmap(fd: &rustix::fd::OwnedFd, len: u64, cluster: u64) -> Result<Vec<(u64, u64)>, String> {
+fn bmap(fd: &OwnedFd, len: u64, cluster: u64) -> Result<Vec<(u64, u64)>, String> {
     let size = block_size(fd)?;
     let step = if cluster > size && cluster.is_multiple_of(size) { cluster } else { size };
     let mut out = vec![];
@@ -86,7 +99,7 @@ fn bmap(fd: &rustix::fd::OwnedFd, len: u64, cluster: u64) -> Result<Vec<(u64, u6
 }
 
 /// The unit of FIBMAP's block numbers (FIGETBSZ): FAT's sector, not the cluster size statfs gives.
-fn block_size(fd: &rustix::fd::OwnedFd) -> Result<u64, String> {
+fn block_size(fd: &OwnedFd) -> Result<u64, String> {
     match unsafe { ioctl(fd, Getter::<2, i32>::new()) } {
         Ok(n) if n > 0 => Ok(n as u64),
         _ => Err("FIGETBSZ failed".into()),
@@ -96,14 +109,13 @@ fn block_size(fd: &rustix::fd::OwnedFd) -> Result<u64, String> {
 /// Where a file of a mounted image is in it: offset and length. An error unless its first and last blocks say it is
 /// in one piece (ISO 9660 keeps a file so; UDF does most of the time).
 pub fn block(p: &str) -> Result<(u64, u64), String> {
-    let fd = fs::open(p, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty()).map_err(|e| format!("{p}: {e}"))?;
+    let (fd, len) = open(p)?;
     let size = block_size(&fd)?;
     let on_image = |i: u64| -> Result<u64, String> {
         let mut b = i32::try_from(i).map_err(|_| format!("{p}: too large"))?;
         unsafe { ioctl(&fd, Updater::<1, i32>::new(&mut b)) }.map_err(|e| format!("FIBMAP: {e}"))?;
         u64::try_from(b).ok().filter(|b| *b > 0).ok_or_else(|| format!("{p}: a block not on the image"))
     };
-    let len = size_of(p);
     let (first, last) = (on_image(0)?, len.saturating_sub(1) / size);
     if last > 0 && on_image(last)? != first + last {
         return Err(format!("{p}: not in one piece on the image"));
@@ -186,7 +198,7 @@ fn pieces() {
     assert_eq!(within(&iso, 8000, 200), None);
 }
 
-/// Where windows' and files' copies differed: no extents is past the end, and the message names an image.
+/// Found in the second of two pieces, not at the first's start, and not in a file with none.
 #[cfg(test)]
 #[test]
 fn magic_in_place() {
@@ -206,6 +218,32 @@ fn magic_in_place() {
     assert!(check_magic(d, &extents, 12, b"MZ").unwrap_err().starts_with(&format!("{d}: ")));
 }
 
+/// A FIFO is refused, not waited for; a file's pieces are all of it, each once, and a hole is none.
+#[cfg(test)]
+#[test]
+fn pieces_on_the_disk() {
+    let dir = std::env::temp_dir().join(format!("psboot-efiboot-extents-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let (fifo, file, hole) = (path("fifo"), path("file"), path("hole"));
+    fs::mknodat(fs::CWD, fifo.as_str(), FileType::Fifo, Mode::RUSR, 0).unwrap();
+    assert_eq!(extents(&fifo), Err(format!("{fifo}: not a regular file")));
+    assert_eq!(block(&fifo), Err(format!("{fifo}: not a regular file")));
+    const LEN: u64 = (3 << 20) + 5;
+    std::fs::write(&file, vec![1; LEN as usize]).unwrap();
+    std::fs::File::create(&hole).unwrap().set_len(1 << 20).unwrap();
+    // tmpfs is on no disk, btrfs' addresses are not the disk's.
+    const TMPFS: u64 = 0x0102_1994;
+    if ![TMPFS, magic::BTRFS].contains(&fs_type(&file)) {
+        let mut found = extents(&file).unwrap();
+        assert_eq!(found.iter().map(|e| e.1).sum::<u64>(), LEN);
+        found.sort();
+        assert!(found[0].0 > 0 && found.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0), "{found:?}");
+        assert!(extents(&hole).is_err());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// FIBMAP needs root and a file system that has it (not tmpfs).
 #[cfg(test)]
 #[test]
@@ -220,6 +258,7 @@ fn one_piece() {
     f.sync_all().unwrap();
     let (at, len) = block(name).unwrap();
     assert!(at > 0 && len == 12288);
+    assert_eq!(extents(name), Ok(vec![(at, len)]));
     // A hole where it starts, then an empty file.
     f.set_len(0).unwrap();
     f.seek(SeekFrom::Start(8192)).unwrap();

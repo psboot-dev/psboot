@@ -6,7 +6,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
-use psboot_efiboot::list;
+use psboot_efiboot::{list, open};
 use psboot_formats::bls;
 use psboot_plugin::{self as host, Disk, Item, Picked, Place};
 use rustix::fd::{AsRawFd, OwnedFd};
@@ -143,20 +143,9 @@ fn fd_path(fd: &OwnedFd) -> Option<String> {
     fs::readlinkat(fs::CWD, format!("/proc/self/fd/{}", fd.as_raw_fd()), Vec::new()).ok()?.into_string().ok()
 }
 
-/// A regular file opened to read. What it is is looked at before it is opened: a link may lead to a FIFO, which
-/// waits, or to a device, which opening starts (a watchdog).
-fn open(p: &str) -> Option<OwnedFd> {
-    let at = fs::open(p, OFlags::PATH | OFlags::CLOEXEC, Mode::empty()).ok()?;
-    if FileType::from_raw_mode(fs::fstat(&at).ok()?.st_mode) != FileType::RegularFile {
-        return None;
-    }
-    let flags = OFlags::RDONLY | OFlags::NOCTTY | OFlags::CLOEXEC;
-    fs::open(format!("/proc/self/fd/{}", at.as_raw_fd()), flags, Mode::empty()).ok()
-}
-
 /// Up to `max` bytes from its start.
 fn head(p: &str, max: usize) -> Vec<u8> {
-    let Some(fd) = open(p) else { return vec![] };
+    let Ok((fd, _)) = open(p) else { return vec![] };
     let mut b = vec![0; max];
     let mut n = 0;
     while n < max {

@@ -199,10 +199,15 @@ fn on_partition(file: &str) -> Result<(Part, Vec<(u64, u64)>), String> {
 fn partition(dev: &str) -> Result<bcd::Dev<'static>, String> {
     let (part, _) = efi::partition(dev).ok_or(format!("{dev}: not a partition the firmware knows"))?;
     let (disk, sector, _) = efi::disk(dev).ok_or(format!("{dev}: no disk"))?;
+    named(&part, &disk, sector)
+}
+
+/// [`partition`] of `part`, on `disk` with blocks of `sector` bytes.
+fn named(part: &Part, disk: &str, sector: u64) -> Result<bcd::Dev<'static>, String> {
     let mut id = [0; 16];
     if part.gpt {
         // The GPT header's disk GUID, at 56 in LBA 1.
-        let fd = rustix::fs::open(&disk, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::CLOEXEC, Mode::empty())
+        let fd = rustix::fs::open(disk, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::CLOEXEC, Mode::empty())
             .map_err(|e| format!("{disk}: {e}"))?;
         if rustix::io::pread(&fd, &mut id, sector + 56).ok() != Some(16) {
             return Err(format!("{disk}: cannot read its GPT"));
@@ -276,6 +281,29 @@ fn file_size(p: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partitions() {
+        let disk = std::env::temp_dir().join(format!("psboot-windows-disk-{}", std::process::id()));
+        let d = disk.to_str().unwrap();
+        for sector in [512, 4096] {
+            let mut b = vec![0; 2 * sector];
+            b[sector + 56..sector + 72].copy_from_slice(b"the disk's GUID.");
+            std::fs::write(&disk, &b).unwrap();
+            let part = Part::new("0b7e2c7a-5d2f-4b9e-8c1a-6f3e2d1c0b9a", 1, 2048, 204800).unwrap();
+            let Ok(bcd::Dev::Part { gpt: true, part, disk: id }) = named(&part, d, sector as u64) else { panic!() };
+            assert_eq!((&part[..4], &id), (&[0x7a, 0x2c, 0x7e, 0x0b][..], b"the disk's GUID."));
+        }
+        std::fs::write(&disk, [0; 100]).unwrap();
+        let part = Part::new("0b7e2c7a-5d2f-4b9e-8c1a-6f3e2d1c0b9a", 1, 2048, 204800).unwrap();
+        assert!(named(&part, d, 512).is_err());
+        std::fs::remove_file(&disk).unwrap();
+        // MBR: the byte offset, above 4 GiB here, and the disk's signature.
+        let part = Part::new("a1b2c3d4-01", 1, 0x0100_0800, 204800).unwrap();
+        let Ok(bcd::Dev::Part { gpt: false, part, disk }) = named(&part, d, 512) else { panic!() };
+        assert_eq!(u128::from_le_bytes(part), 0x2_0010_0000);
+        assert_eq!(u128::from_le_bytes(disk), 0xa1b2_c3d4);
+    }
 
     #[test]
     fn boot_next_undone() {
