@@ -272,6 +272,15 @@ pub fn addon(b: &[u8], machine: &Machine) -> io::Result<Addon> {
     Ok(Addon { cmdline, uname, dtb, ucode, initrd })
 }
 
+/// An error when what [`split_at`] copies into memory is more than `room`.
+fn fits(s: &[&Section], room: u64) -> io::Result<()> {
+    let size: u64 = [".linux", ".ucode", ".initrd"].iter().filter_map(|n| find(s, n)).map(|x| x.len).sum();
+    if size > room {
+        return Err(io::Error::other(format!("{} MiB, more than the memory free for it", size >> 20)));
+    }
+    Ok(())
+}
+
 /// The kernel and initrd as files in `dir`: its microcode (.ucode) first in the initrd, as systemd-stub puts
 /// it. A UKI with neither gets an empty cpio archive: kexec_file_load wants one.
 pub fn split(path: &Path, dir: &Path) -> io::Result<(PathBuf, PathBuf)> {
@@ -282,6 +291,7 @@ pub fn split(path: &Path, dir: &Path) -> io::Result<(PathBuf, PathBuf)> {
 pub fn split_at(f: &mut (impl Read + Seek), dir: &Path, n: u32) -> io::Result<(PathBuf, PathBuf)> {
     let all = sections(f)?;
     let s = profile(&all, n)?;
+    fits(&s, psboot_rt::room())?;
     fs::create_dir_all(dir)?;
     let (kernel, initrd) = (dir.join("linux"), dir.join("initrd"));
     let mut copy = |name: &str, to: &mut File| -> io::Result<bool> {
@@ -434,6 +444,9 @@ pub(crate) mod tests {
         assert!(section(f, 0, ".pcrpkey", 2).unwrap().is_none() && section(f, 0, ".pcrsig", 1).is_err());
         let p = fake(&dir, &[(".ucode", b"UCODE"), (".linux", b"KERNEL")]);
         assert_eq!(fs::read(split(&p, &dir.join("out")).unwrap().1).unwrap(), b"UCODE\0\0\0");
+        let all = sections(&mut File::open(&p).unwrap()).unwrap();
+        let s: Vec<_> = all.iter().collect();
+        assert!(fits(&s, 11).is_ok() && fits(&s, 10).is_err());
         // An addon has some of the sections, and no kernel.
         let none = &Machine::Ids(vec![]);
         assert!(addon(&fs::read(p).unwrap(), none).is_err() && addon(b"MZ", none).is_err());
