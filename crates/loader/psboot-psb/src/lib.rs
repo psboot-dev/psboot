@@ -7,6 +7,7 @@ use psboot_rt::{CONNECTIONS, KEYS, SHARE, THEME, log};
 use psboot_sig as sig;
 use std::borrow::Cow;
 use std::fs;
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -26,12 +27,14 @@ const FONT_MAX: u64 = 8 << 20;
 
 /// The archives unpacked so far, by file name.
 static DONE: Mutex<Vec<String>> = Mutex::new(vec![]);
+/// The hashes of those left out: a disk looked at again is not to have them measured again.
+static LEFT_OUT: Mutex<Vec<u64>> = Mutex::new(vec![]);
 
 /// Unpacks the plugins in `dirs`, psboot's own, into `/`, but those with modules for another kernel; returns
 /// the ones that were new. Themes, icon packs, PF2 fonts, pad profiles, the theme's name, connection.json and
 /// authorized_keys there are copied to where psboot looks for them, the first directory's winning.
 pub fn load(dirs: &[PathBuf]) -> Vec<String> {
-    load_into(dirs, Path::new("/"), &kernel())
+    load_into(dirs, Path::new("/"), &kernel(), measure)
 }
 
 fn kernel() -> String {
@@ -55,7 +58,12 @@ fn list(dir: &Path, dirs: bool) -> Vec<PathBuf> {
     v
 }
 
-fn load_into(dirs: &[PathBuf], root: &Path, kver: &str) -> Vec<String> {
+fn load_into(
+    dirs: &[PathBuf],
+    root: &Path,
+    kver: &str,
+    mut measure: impl FnMut(&[u8]) -> io::Result<()>,
+) -> Vec<String> {
     // A directory's own, then those of the directories in it, no deeper.
     let below = |d: &PathBuf| [d.clone()].into_iter().chain(list(d, true));
     let files: Vec<PathBuf> = dirs.iter().flat_map(below).flat_map(|d| list(&d, false)).collect();
@@ -69,13 +77,27 @@ fn load_into(dirs: &[PathBuf], root: &Path, kver: &str) -> Vec<String> {
         if DONE.lock().unwrap().contains(&name) {
             continue;
         }
-        match unpack(&f, root, kver) {
+        let file = match psboot_rt::read_file(&f, psboot_rt::room()) {
+            Ok(b) => b,
+            Err(e) => {
+                log!("plugin {name} left out: {e}");
+                continue;
+            }
+        };
+        let hash = BuildHasherDefault::<DefaultHasher>::default().hash_one(&file);
+        if LEFT_OUT.lock().unwrap().contains(&hash) {
+            continue;
+        }
+        match measure(&file).and_then(|()| unpack(&file, root, kver, kexec::locked_down(), sig::verify)) {
             Ok(()) => {
                 log!("plugin {name}");
                 DONE.lock().unwrap().push(name.clone());
                 new.push(name);
             }
-            Err(e) => log!("plugin {name} left out: {e}"),
+            Err(e) => {
+                log!("plugin {name} left out: {e}");
+                LEFT_OUT.lock().unwrap().push(hash);
+            }
         }
     }
     new
@@ -133,13 +155,8 @@ fn copy_small(from: &Path, to: &Path, cap: u64, mode: u32) -> bool {
         && new(to).and_then(|mut f| io::Write::write_all(&mut f, &b)).is_ok()
 }
 
-fn unpack(f: &Path, root: &Path, kver: &str) -> io::Result<()> {
-    let file = psboot_rt::read_file(f, psboot_rt::room())?;
-    unpack_as(&file, root, kver, kexec::locked_down(), sig::verify)
-}
-
-/// [`unpack`] of a plugin's bytes, `locked` saying whether Secure Boot holds and `verify` checking a signature.
-fn unpack_as(
+/// Unpacks a plugin, `locked` saying whether Secure Boot holds and `verify` checking a signature.
+fn unpack(
     file: &[u8],
     root: &Path,
     kver: &str,
@@ -159,7 +176,6 @@ fn unpack_as(
     if let Some(k) = other_kernel(&entries, kver) {
         return Err(io::Error::other(format!("its modules are for {k}, this kernel is {kver}")));
     }
-    measure(file)?;
     // Under Secure Boot, only what a Secure Boot key signed or the kernel checks.
     if locked && s.is_none() {
         if !entries.iter().all(data) {
@@ -173,8 +189,8 @@ fn unpack_as(
     psboot_core::cpio::unpack(&entries, root).map(|_| ())
 }
 
-/// The whole file into PCR 12 when there is a TPM, before anything of it is used; one that cannot be is left out.
-/// PCR 12, not systemd's 13 for extensions: a move would break every secret sealed to today's values.
+/// The whole file into PCR 12 when there is a TPM, before anything reads it; one that cannot be is left out.
+/// Not into systemd's 13 for extensions: a plugin is code, which a secret sealed to PCRs 11 and 12 is to notice.
 fn measure(file: &[u8]) -> io::Result<()> {
     if !tpm::there() {
         return Ok(());
@@ -285,7 +301,14 @@ mod tests {
         fs::write(second.join("theme"), "light\n").unwrap();
         fs::write(second.join("connection.json"), "{}").unwrap();
         fs::write(second.join("authorized_keys"), "ssh-ed25519 AAAA me\n").unwrap();
-        assert_eq!(load_into(&dirs, &root, "6.1.0"), ["10-net.psb", "40-below.psb", "60-second.psb"]);
+        // Whatever is read is measured, once and before it is looked at; what cannot be is left out.
+        let mut measured = vec![];
+        let mut measure = |b: &[u8]| {
+            measured.push(b.to_vec());
+            if b == b"unmeasured" { Err(io::Error::other("TPM error")) } else { Ok(()) }
+        };
+        fs::write(top.join("35-tpm.psb"), "unmeasured").unwrap();
+        assert_eq!(load_into(&dirs, &root, "6.1.0", &mut measure), ["10-net.psb", "40-below.psb", "60-second.psb"]);
         assert_eq!(fs::read(root.join("lib/modules/6.1.0/kernel/r8169.ko")).unwrap(), ko);
         assert!(!root.join("lib/modules/5.0.0").exists());
         assert!(root.join(SHARE).join("themes/dark/icons/fedora.svg").exists());
@@ -307,7 +330,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mode = |f: &str| fs::metadata(root.join("etc/psboot").join(f)).unwrap().permissions().mode() & 0o777;
         assert_eq!((mode("connection.json"), mode("authorized_keys")), (0o600, 0o600));
-        assert!(load_into(&dirs, &root, "6.1.0").is_empty());
+        assert!(load_into(&dirs, &root, "6.1.0", &mut measure).is_empty());
+        let file = |f: &str| fs::read(top.join(f)).unwrap();
+        let read = ["10-net.psb", "20-old.psb", "30-junk.psb", "35-tpm.psb", "plugins/40-below.psb"].map(file);
+        assert_eq!(measured, [&read[..], &[file("10-net.psb")]].concat());
         assert!(!root.join(SHARE).join("themes/all").exists());
         fs::remove_dir_all(dir).unwrap();
     }
@@ -355,7 +381,7 @@ mod tests {
         let bad = |_: &[u8], _: &[u8]| Err(io::Error::other("no trusted key signed it"));
         let run = |name: &str, file: &[u8], locked, verify: &dyn Fn(&[u8], &[u8]) -> io::Result<()>| {
             let root = dir.join(name);
-            (unpack_as(file, &root, "6.1.0", locked, verify), root)
+            (unpack(file, &root, "6.1.0", locked, verify), root)
         };
         let (so, toml) = ("usr/lib/psboot/plugins/x.so", "usr/share/psboot/themes/dark/theme.toml");
 
@@ -377,7 +403,7 @@ mod tests {
         fs::create_dir_all(root.join("usr/share")).unwrap();
         fs::create_dir_all(&elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, root.join("usr/share/psboot")).unwrap();
-        assert!(unpack_as(&data, &root, "6.1.0", true, bad).is_err());
+        assert!(unpack(&data, &root, "6.1.0", true, bad).is_err());
         assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
         fs::remove_dir_all(dir).unwrap();
     }

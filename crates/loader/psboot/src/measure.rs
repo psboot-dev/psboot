@@ -11,7 +11,7 @@
 //! - PCR 12: a UKI's profile when not 0; the command line, unless it is the UKI's own with only its addons' and
 //!   the SMBIOS one after it; each of those two; the addons' DeviceTrees; the credentials and configuration
 //!   extensions beside it; the addons' microcode and initrds; the initrds a plugin added. Before those, each
-//!   `.psb` as psboot unpacks it ([`psboot_psb`]).
+//!   `.psb` as psboot reads it ([`psboot_psb`]).
 //! - PCR 13: the system extensions beside it.
 //!
 //! Not in the firmware's event log: Linux cannot add to it. When a measurement fails, each of these PCRs gets the
