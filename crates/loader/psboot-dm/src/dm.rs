@@ -1,5 +1,5 @@
 //! Device mapper: read-only devices from a table, as dmsetup makes them.
-use psboot_rt::mapped;
+use psboot_rt::{mapped, wipe};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -33,14 +33,6 @@ pub struct Target {
     pub len: u64,
     pub kind: &'static str,
     pub params: String,
-}
-
-/// Zeroes `b`, in writes the compiler keeps.
-pub fn wipe(b: &mut [u8]) {
-    for x in b.iter_mut() {
-        unsafe { std::ptr::write_volatile(x, 0) };
-    }
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 /// The ioctl `nr` on the device `name`; what the kernel answers in struct dm_ioctl. The buffer, which holds the

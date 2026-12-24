@@ -1,11 +1,12 @@
 //! A LUKS volume's header, read from its device, and opening the volume.
-use super::crypto::{Hash, Secret, material, wipe};
+use super::crypto::{Hash, Secret, material};
 use super::keys::{KEYS, Key};
 use super::keyslots::unlock2;
 use super::{CSUM, JSON_MAX, KEY, MAGIC, MAGIC2, ROUNDS, SECONDARY_AT, bad, crypt, stopped, within, word};
 use crate::dm;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_json::Json;
+use psboot_rt::wipe;
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;

@@ -6,6 +6,7 @@ use crate::platform::{names, platform};
 use crate::root::Root;
 use crate::target::{self, Target};
 use crate::{Res, log, me, store};
+use psboot_images::installer::{CANCEL, LOG};
 use psboot_images::settings::{self, get, on};
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -17,7 +18,6 @@ use std::process::{Command, Stdio, exit};
 use std::thread::sleep;
 use std::time::Duration;
 
-pub use psboot_images::installer::LOG;
 /// The progress page's.
 const PORT: u16 = 8085;
 /// Lines of the installer's and the kernel's log on the progress page.
@@ -27,10 +27,9 @@ const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
 /// syslog(2)'s actions.
 const SYSLOG_ACTION_READ_ALL: libc::c_int = 3;
 const SYSLOG_ACTION_SIZE_BUFFER: libc::c_int = 10;
-/// For serve-log, its own process: the token every request needs, the page's cancel request (a loader's menu makes it
-/// too) and the step the install is in when that step writes to the disk.
+/// For serve-log, its own process: the token every request needs, and the step the install is in when that
+/// step writes to the disk.
 const TOKEN: &str = "/run/psboot-install.token";
-pub use psboot_images::installer::CANCEL;
 const STEP: &str = "/run/psboot-install.step";
 /// The page's query after a Restart inside a step that writes to the disk, and the second press's.
 const RESTART_ASKED: &str = "restart=ask";

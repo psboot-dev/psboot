@@ -2,7 +2,6 @@
 //! A server is not trusted with psboot's memory or time: lines, headers, bodies and the whole answer have bounds.
 
 use crate::http1::{self, Error};
-pub use crate::url::join;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -138,6 +137,7 @@ pub fn file(url: &str, to: &Path, max: u64, headers: &[String]) -> io::Result<u6
 mod tests {
     use super::*;
     use crate::http1::{HEADERS, LINE};
+    use crate::url::join;
     use std::net::TcpListener;
 
     #[test]

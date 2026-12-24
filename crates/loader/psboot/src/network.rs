@@ -3,8 +3,8 @@
 //! Linux entries made BLS entries.
 use crate::{Opts, Picked, Place, Plugin, Root, Submenu, has_modules, load_modules, log, scratch, title, ui};
 use psboot_core::disk;
-use psboot_core::icon::Look;
 use psboot_net as net;
+use psboot_ui::Look;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

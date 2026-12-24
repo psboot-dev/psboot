@@ -112,7 +112,7 @@ pub fn with_keys(initrd: &Path, dev: &Path, args: &[String]) -> io::Result<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::luks::wipe;
+    use psboot_rt::wipe;
 
     #[test]
     fn named_by_the_kernel_arguments() {
