@@ -287,6 +287,19 @@ fn esp_mount(esp_uuid: &str, at: &str) -> String {
     )
 }
 
+/// The kernel argument that mounts the file system on the partition `home` on /var/home, which /home is in every bootc
+/// image: read from the command line, it is carried into every later deployment.
+pub fn home_mount(home: &str) -> Res<String> {
+    let (kind, uuid) = probe(home)?;
+    let fs = Filesystem::named(&kind).map_err(|e| format!("{home}, for /home: {e}"))?;
+    Ok(home_karg(fs, &uuid))
+}
+
+/// systemd splits the argument at its colons and then reads escapes.
+fn home_karg(fs: &Filesystem, uuid: &str) -> String {
+    format!("systemd.mount-extra=UUID={uuid}:/var/home:{}:{}", fs.name, fs.mount_options.replace(':', "\\x3a"))
+}
+
 /// Whether the arguments for bootc already mount something on `at`: convert's from the old install, say.
 fn mounts(args: &[String], at: &str) -> bool {
     args.iter()
@@ -453,6 +466,17 @@ mod tests {
         assert!(!mounts(&args(&["--karg", "systemd.mount-extra=UUID=x:/boot/efi:vfat"]), BOOT));
         assert!(mounts(&args(&["--karg", "systemd.mount-extra=UUID=x:/boot/efi:vfat"]), BOOT_EFI));
         assert!(!mounts(&args(&["--karg", "systemd.mount-extra=PARTLABEL=home:/var/home:ext4", "quiet"]), BOOT));
+    }
+
+    #[test]
+    fn homes_argument() {
+        let karg = |fs| home_karg(Filesystem::named(fs).unwrap(), "ab");
+        assert_eq!(karg("ext4"), "systemd.mount-extra=UUID=ab:/var/home:ext4:defaults");
+        assert_eq!(karg("btrfs"), r"systemd.mount-extra=UUID=ab:/var/home:btrfs:compress=zstd\x3a1");
+        for fs in ["ext4", "btrfs", "xfs"] {
+            assert_eq!(karg(fs).matches(':').count(), 3, "{fs}");
+            assert!(!mounts(&["--karg".into(), karg(fs)], BOOT));
+        }
     }
 
     #[test]

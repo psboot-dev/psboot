@@ -1208,9 +1208,7 @@ fn the_partitions_chosen_on_a_loop_device() {
     let mut t = chosen(uuid(5), Some(uuid(6))).unwrap();
     t.prepare("img", &r).unwrap();
     assert_eq!(t.parts(), [l.part(5)]);
-    let home = probe(Path::new(&l.part(6))).unwrap();
-    let karg = format!("systemd.mount-extra=UUID={}:/var/home:ext4:defaults", home.uuid);
-    assert_eq!(t.method_args(), ["--karg".to_string(), karg]);
+    assert_eq!(t.home(), Some(l.part(6)));
     let mut want = was.clone();
     want[4].name = "psboot:fedora".into();
     assert_eq!(gpt::both(&File::open(&l.dev).unwrap(), 4096).unwrap().1, want);
