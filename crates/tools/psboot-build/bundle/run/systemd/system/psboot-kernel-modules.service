@@ -1,0 +1,22 @@
+# In the OS: the modules of the system extensions, again whenever those change.
+[Unit]
+Description=Kernel bundle modules of system extensions
+DefaultDependencies=no
+ConditionPathExists=!/etc/initrd-release
+ConditionPathIsDirectory=/run/psboot-kernel/modules
+# As systemd-sysext.service has it: when that starts for the first extension, this has not run yet.
+ConditionDirectoryNotEmpty=|/etc/extensions
+ConditionDirectoryNotEmpty=|/run/extensions
+ConditionDirectoryNotEmpty=|/var/lib/extensions
+After=psboot-kernel.service systemd-sysext.service
+Before=sysinit.target
+Conflicts=shutdown.target
+Before=shutdown.target
+PartOf=systemd-sysext.service
+ReloadPropagatedFrom=systemd-sysext.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /run/psboot-kernel/below.sh
+ExecReload=/bin/sh /run/psboot-kernel/below.sh

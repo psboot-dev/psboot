@@ -268,9 +268,10 @@ kernel does not run on the machine or another was picked, and counts as a boot t
 its own kernel.
 
 The bind hides the image's own kernel folders while the OS runs: a tool that looks at the image's kernel there (kdump,
-`dracut`, `rpm -V`) sees the bundle's. Nothing in the image changes, so the image updates and rolls back as it always
-does; the kernel is the bundle's whatever deployment boots. With a TPM the bundle's kernel and the initramfs as it boots
-are measured into PCR 11, for a UKI too: what is sealed to that UKI does not open.
+`dracut`, `rpm -V`) sees the bundle's. Modules a system extension has for the bundle's kernel (DKMS's, a kmod package's)
+are used too. Nothing in the image changes, so the image updates and rolls back as it always does; the kernel is the
+bundle's whatever deployment boots. With a TPM the bundle's kernel and the initramfs as it boots are measured into PCR
+11, for a UKI too: what is sealed to that UKI does not open.
 
 A distribution installed from its packages boots on a bundle too: `tests/classic.sh` boots Fedora 45, Debian 13, Ubuntu
 24.04 and 26.04, Arch, openSUSE Tumbleweed and AlmaLinux 10 so. `psbootctl setup [ROOT]`, from the platform's

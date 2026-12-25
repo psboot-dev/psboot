@@ -188,7 +188,8 @@ if have bundle BUNDLE_MODULES OVMF PSBOOT_OUT; then
     b="$W/bundle"
     rm -rf "$b" && mkdir -p "$b/run/systemd/system/multi-user.target.wants" "$b/esp/vendorfw"
     cat > "$b/run/psboot-test.sh" <<'CHECKS'
-exec >/dev/ttyS0 2>&1
+# Opened for each line: a getty that starts hangs the console up.
+exec > >(while IFS= read -r l; do echo "$l" >/dev/ttyS0; done) 2>&1
 k="$(uname -r)"
 to=/var/lib/psboot/test-switch
 if [ -e "$to" ]; then
@@ -211,8 +212,26 @@ for m in dummy tun veth; do
     modprobe "$m" && grep -q "^$m " /proc/modules && echo "PSBOOT-TEST modprobe $m"
     break
 done
+# A system extension with that module, merged and taken off again.
+found() { # <name> <pattern>: said once the module's file is one like that
+    for _ in $(seq 20); do
+        case "$(modinfo -n "$m")" in $2) echo "PSBOOT-TEST extension $1 $(stat -c %C "$(modinfo -n "$m")")"; return ;; esac
+        sleep 1
+    done
+    journalctl -b -o cat -u systemd-sysext -u psboot-kernel-modules | tail -20
+}
+x=/run/extensions/psboot-test
+mkdir -p "$x/usr/lib/extension-release.d" "$x/usr/lib/modules/$k/extra"
+echo ID=_any > "$x/usr/lib/extension-release.d/extension-release.psboot-test"
+cp "$(modinfo -n "$m")" "$x/usr/lib/modules/$k/extra/"
+chcon -R --reference=/usr "$x/usr"
+systemctl reload-or-restart systemd-sysext.service
+found module '*/updates/below/extra/*'
+rm -r "$x"
+systemctl reload-or-restart systemd-sysext.service
+found gone '*/kernel/*'
 echo "PSBOOT-TEST selinux $(getenforce 2>/dev/null)"
-echo "PSBOOT-TEST label $(stat -c %C "/usr/lib/modules/$k/modules.dep" 2>/dev/null)"
+echo "PSBOOT-TEST label $(stat -c %C "$(modinfo -n "$m")" 2>/dev/null)"
 echo "PSBOOT-TEST digests $(cat /run/psboot-kernel/digests)"
 echo "PSBOOT-TEST tries $(cat /var/lib/psboot/kernel/tries)"
 [ -s /run/psboot-kernel/firmware/psboot-test.fw ] && echo "PSBOOT-TEST esp file"
@@ -231,6 +250,7 @@ sh /run/psboot-kernel/first-user.sh </dev/null && echo "PSBOOT-TEST user not ask
 journalctl -b -o cat | grep 'avc:  denied' | grep -v 'permissive=1' | sed 's/^/PSBOOT-TEST avc /'
 systemctl list-units --failed --no-legend --plain | sed 's/^/PSBOOT-TEST failed /'
 echo "PSBOOT-TEST done"
+sleep 1
 systemctl --no-block poweroff
 CHECKS
     printf '%s\n' '[Unit]' 'After=multi-user.target psboot-kernel-good.service' '[Service]' Type=oneshot 'ExecStart=/bin/bash /run/psboot-test.sh' \
@@ -275,6 +295,8 @@ CHECKS
     check "PSBOOT-TEST uname $want" "not booted on $want"
     check "PSBOOT-TEST modules .*psboot-kernel/modules" "/usr/lib/modules is not the bundle's"
     check "PSBOOT-TEST binds 1[[:space:]]*$" "the modules are bound again when psboot-kernel.service runs again"
+    check "PSBOOT-TEST extension module .*modules_object_t" "a system extension's module is not among the bundle's"
+    check "PSBOOT-TEST extension gone" "a system extension's module stays when the extension goes"
     check "PSBOOT-TEST modprobe " "no module loaded from the bundle"
     check "PSBOOT-TEST esp file" "the ESP's file is not in the bundle's firmware"
     check "PSBOOT-TEST timer" "the update timer is not loaded"
