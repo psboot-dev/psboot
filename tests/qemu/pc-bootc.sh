@@ -188,8 +188,7 @@ if have bundle BUNDLE_MODULES OVMF PSBOOT_OUT; then
     b="$W/bundle"
     rm -rf "$b" && mkdir -p "$b/run/systemd/system/multi-user.target.wants" "$b/esp/vendorfw"
     cat > "$b/run/psboot-test.sh" <<'CHECKS'
-# Opened for each line: a getty that starts hangs the console up.
-exec > >(while IFS= read -r l; do echo "$l" >/dev/ttyS0; done) 2>&1
+exec >/dev/ttyS0 2>&1
 k="$(uname -r)"
 to=/var/lib/psboot/test-switch
 if [ -e "$to" ]; then
@@ -256,6 +255,8 @@ CHECKS
     printf '%s\n' '[Unit]' 'After=multi-user.target psboot-kernel-good.service' '[Service]' Type=oneshot 'ExecStart=/bin/bash /run/psboot-test.sh' \
         > "$b/run/systemd/system/psboot-test.service"
     ln -s ../psboot-test.service "$b/run/systemd/system/multi-user.target.wants/"
+    # Empty, so masked: a getty that starts hangs the console up under the checks' lines.
+    : > "$b/run/systemd/system/serial-getty@ttyS0.service"
     printf '#!/bin/sh\necho "$*" > /var/lib/psboot/test-update\n' > "$b/update"
     echo firmware > "$b/esp/vendorfw/psboot-test.fw"
     (cd "$b/esp" && find vendorfw | cpio -o -H newc -R 0:0 --quiet) > "$W/psboot-test.cpio"
