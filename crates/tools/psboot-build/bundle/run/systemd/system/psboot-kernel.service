@@ -5,6 +5,8 @@ Description=Kernel bundle modules
 DefaultDependencies=no
 ConditionPathExists=!/etc/initrd-release
 ConditionPathIsDirectory=/run/psboot-kernel/modules
+# / writable, where it is.
+After=systemd-remount-fs.service
 Before=sysinit.target kmod-static-nodes.service systemd-udevd.service systemd-udev-trigger.service
 Before=systemd-modules-load.service
 Before=rpm-sysext-select.service dpkg-sysext-select.service pacman-sysext-select.service systemd-sysext.service

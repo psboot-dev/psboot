@@ -1,7 +1,8 @@
 //! Another kernel (README): an entry whose image's kernel is not one the machine runs boots the kernel bundle in
 //! its root's /var ([`psboot_core::kernel_bundle`]) instead, with the entry's own initramfs and the bundle's
 //! archive after it. An update keeps the bundle before it that started: "Previous kernel" beside an entry's versions
-//! boots it on that one, and so does psboot itself once the new one failed to start [`TRIES`] times.
+//! boots it on that one, and so does psboot itself once the new one failed to start [`TRIES`] times. A system that has
+//! none (a live image, one just installed from it) boots the one in psboot's own directory ([`OWN_BUNDLE`]).
 use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, failed_boot, log, policy, ui};
 use psboot_core::kernel_bundle::{self as bundle, configs, native, words};
 use psboot_core::rooted;
@@ -21,6 +22,11 @@ const VAR_C: &CStr = c"/run/psboot-kernel-var";
 /// Where the ESP psboot was started from is mounted for the bundle's [`bundle::ESP`] files.
 const ESP: &str = "/run/psboot-kernel-esp";
 const ESP_C: &CStr = c"/run/psboot-kernel-esp";
+
+/// Where psboot's own directory is mounted, and the bundle in it, which psboot-install puts there.
+const HOME: &str = "/run/psboot-kernel-home";
+const HOME_C: &CStr = c"/run/psboot-kernel-home";
+const OWN_BUNDLE: &str = "kernel";
 
 /// psboot.kernel=: `auto` (the default) boots the bundle for an image whose kernel is not one the machine runs,
 /// `previous` the same with the bundle kept before it where there is one, `bundle` for any entry with one, `entry`
@@ -123,6 +129,21 @@ impl Bundle {
         bundle::readable(format.ok().as_deref())
     }
 
+    /// The one in psboot's own directory, mounted on [`HOME`].
+    fn own() -> Option<Bundle> {
+        let dev = psboot_core::home::device()?;
+        if !read_only(&dev, HOME, false, false) {
+            return None;
+        }
+        let home = Path::new(HOME);
+        psboot_core::home::on(&dev, home).and_then(|dir| Bundle::at(&home.join(dir), OWN_BUNDLE))
+    }
+
+    /// Where it is, as a message says it.
+    fn place(&self) -> String {
+        if self.dir == OWN_BUNDLE { "psboot's own directory".into() } else { format!("its /var/{}", self.dir) }
+    }
+
     fn at(var: &Path, name: &'static str) -> Option<Bundle> {
         let dir = var.join(name);
         let (kernel, archive) = (dir.join(bundle::KERNEL), dir.join(bundle::ARCHIVE));
@@ -206,12 +227,37 @@ impl Found {
         mode == Mode::Bundle || self.native == Some(false)
     }
 
-    /// A system whose layout knows the entry's /var (bootc's) has its image in the entry's tree; else the root is
-    /// the image. `kernel` is the entry's kernel, or its UKI.
+    /// The entry's own bundle. `kernel` is the entry's kernel, or its UKI.
     fn of(title: &str, options: &[String], kernel: &Path, which: Which) -> Option<Found> {
+        Found::with(title, options, kernel, &|var| var.join(bundle::DIR).is_dir(), |var| Bundle::of(var, which))
+    }
+
+    /// psboot's own bundle for a system that has none. An entry that names no root on a disk is a live image's when it
+    /// names one all the same or has an `initrd`, else another program (memtest).
+    fn own(title: &str, options: &[String], kernel: &Path, initrd: &Path) -> Option<Found> {
+        let mut own = Some(Bundle::own()?);
+        let root = packages::value(options, "root=");
+        if root.and_then(disk::node).is_some()
+            && let Some(found) = Found::with(title, options, kernel, &Path::is_dir, |_| own.take())
+        {
+            return Some(found);
+        }
+        let system = root.is_some() || fs::metadata(initrd).is_ok_and(|m| m.len() > cpio::EMPTY.len() as u64);
+        Some(Found { bundle: own?, native: system.then_some(false) })
+    }
+
+    /// The bundle `pick` gives for the entry's /var, where `has` finds what it looks for. A system whose layout knows
+    /// that /var (bootc's) has its image in the entry's tree; else the root is the image.
+    fn with(
+        title: &str,
+        options: &[String],
+        kernel: &Path,
+        has: &dyn Fn(&Path) -> bool,
+        pick: impl FnOnce(&Path) -> Option<Bundle>,
+    ) -> Option<Found> {
         if let Some(var) = bls::var_of(options) {
-            let root = root(options, |r| r.join(&var).join(bundle::DIR).is_dir())?;
-            let bundle = Bundle::of(&root.join(&var), which)?;
+            let root = root(options, |r| has(&r.join(&var)))?;
+            let bundle = pick(&root.join(&var))?;
             let mut known = None;
             match bls::tree_of(options) {
                 Some(t) => {
@@ -228,8 +274,8 @@ impl Found {
             }
             return Some(Found { bundle, native: known });
         }
-        let (root, var) = packages::root_and_var(options)?;
-        let bundle = Bundle::of(&var, which)?;
+        let (root, var) = packages::root_and_var(options, has)?;
+        let bundle = pick(&var)?;
         let known = native(&packages::configs(&root, kernel), &bundle.native);
         // Arch's kernels have no configuration beside them: a bundle put in their root is there to boot. An entry
         // without a root= is another program (memtest).
@@ -347,7 +393,13 @@ impl Plugin for Kernel {
             _ => Which::Auto,
         };
         let kernel = |b: &Boot| if b.stub.is_uki() { b.file.clone() } else { b.kernel.clone() };
-        let find = |b: &Boot| Found::of(&b.title, &b.options, &kernel(b), which);
+        let own = !picked && !policy().locked;
+        let find = |b: &Boot| {
+            Found::of(&b.title, &b.options, &kernel(b), which).or_else(|| {
+                unmount();
+                own.then(|| Found::own(&b.title, &b.options, &kernel(b), &b.initrd)).flatten()
+            })
+        };
         let (how, scratch) = (How { mode, picked, locked: policy().locked }, Path::new(psboot_core::SCRATCH));
         swap(b, how, scratch, find).unwrap_or_else(|e| failed_boot(e));
     }
@@ -364,6 +416,7 @@ struct How {
 fn unmount() {
     disk::umount(VAR_C);
     disk::umount(ROOT_C);
+    disk::umount(HOME_C);
 }
 
 /// `b`'s kernel, initrd and arguments as the bundle has them when it is to boot. Locked down, a UKI was checked
@@ -384,13 +437,13 @@ fn swap(b: &mut Boot, how: How, scratch: &Path, find: impl Fn(&Boot) -> Option<F
         let (counted, to) = (count(f), scratch.join("bundle"));
         // The menu's next boot needs the memory.
         let files = stage(&f.bundle, &b.initrd, &to).inspect_err(|_| drop(fs::remove_dir_all(&to)));
-        (counted, files, f.bundle.args.clone(), f.bundle.dir)
+        (counted, files, f.bundle.args.clone(), f.bundle.place())
     });
     unmount();
     match staged {
         None => own(OWN),
-        Some((counted, Ok((kernel, initrd)), mut args, dir)) => {
-            log!("{}: booting the kernel in its /var/{dir}", b.title);
+        Some((counted, Ok((kernel, initrd)), mut args, place)) => {
+            log!("{}: booting the kernel in {place}", b.title);
             (b.kernel, b.initrd) = (kernel, initrd);
             b.stub.other_kernel();
             args.extend(TRIED.iter().filter(|_| counted).map(|a| a.to_string()));
@@ -399,11 +452,11 @@ fn swap(b: &mut Boot, how: How, scratch: &Path, find: impl Fn(&Boot) -> Option<F
             }
             Ok(())
         }
-        Some((_, Err(e), _, dir)) => {
+        Some((_, Err(e), _, place)) => {
             if how.picked || found.is_some_and(|f| f.native == Some(false)) {
-                return Err(format!("cannot boot the kernel in its /var/{dir}: {e}"));
+                return Err(format!("cannot boot the kernel in {place}: {e}"));
             }
-            log!("the kernel in its /var/{dir} not staged ({e}): booting the entry's");
+            log!("the kernel in {place} not staged ({e}): booting the entry's");
             Ok(())
         }
     }

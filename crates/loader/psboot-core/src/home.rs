@@ -57,6 +57,12 @@ pub fn holds_own_dir(name: &str) -> bool {
     !FINDING.get() && known().is_some_and(|disk| *disk == psboot_blk::root::disk_of(name))
 }
 
+/// Its device, when that is there.
+pub fn device() -> Option<PathBuf> {
+    find();
+    HOME.lock().unwrap().at.as_ref().map(|a| a.0.clone())
+}
+
 /// Whether `dev` is its device.
 pub fn is(dev: &Path) -> bool {
     HOME.lock().unwrap().at.as_ref().is_some_and(|a| a.0 == dev)

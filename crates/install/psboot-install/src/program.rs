@@ -143,7 +143,7 @@ pub fn as_root() -> Res {
 
 /// A platform's installer program, `platform` with `program`: as the copy in the runtime, the step the method asks
 /// for; else the command its command line names, the program's own ([`Program::run`]) or one every installer has:
-/// `store IMAGE --to DRIVE`, `kernel [ROOT]`, `method ARGS...`, `auto ROOT`, and the words the installer runs its own
+/// `store IMAGE --to DRIVE`, `kernel [ROOT]`, `kernel --to DIR`, `method ARGS...`, `auto ROOT`, and the words the installer runs its own
 /// program with ([`crate::dispatch`]). An error is a line of the log and exit status 1.
 pub fn main_with(platform: &'static dyn Platform, program: &'static dyn Program) -> ! {
     let _ = PROGRAM.set(program);
@@ -168,7 +168,12 @@ pub fn main_with(platform: &'static dyn Platform, program: &'static dyn Program)
         && root.len() < 2
     {
         psboot_registry::set_hooks(psboot_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
-        end(kernel::command(root.first().copied(), program.kernel_bundle(&a), program.kernel_signer(&a)));
+        let (bundle, signer) = (program.kernel_bundle(&a), program.kernel_signer(&a));
+        end(match &a.to {
+            Some(_) if !root.is_empty() => Err("kernel: a root or --to, not both".into()),
+            Some(dir) => kernel::for_psboot(Path::new(dir), bundle, signer),
+            None => kernel::command(root.first().copied(), bundle, signer),
+        });
     }
     if let ["signed", dir, image, identity] = words[..] {
         end(kernel::signed(Path::new(dir), image, identity));

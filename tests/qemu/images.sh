@@ -54,7 +54,13 @@ if [ -n "${PSBOOT_FILES:-}" ]; then
         '    initrd /casper/initrd' '}' > "$W/iso/boot/grub/grub.cfg"
     xorriso -as mkisofs -quiet -R -V PSBOOT_DD -o "$W/written.iso" "$W/iso"
 fi
-truncate -s 128M "$W/root.img"
+# A kernel bundle in a directory that runs name psboot's own: the same kernel, an argument, a file after the initrd.
+mkdir -p "$W/root/own/kernel"
+cp "$VMLINUZ" "$W/root/own/kernel/vmlinuz"
+echo "file /psboot-test-extra $W/final 644" | t cpio > "$W/root/own/kernel/bundle.img"
+echo psboot-test.own=1 > "$W/root/own/kernel/cmdline"
+echo CONFIG_PSBOOT_TEST_NONE > "$W/root/own/kernel/native"
+truncate -s 160M "$W/root.img"
 mkfs.ext4 -q -L kroot -d "$W/root" "$W/root.img"
 
 test_uki() { # <out> <psboot-test value> [<ukify arguments>]: the entries' kernel and initrd as a UKI
