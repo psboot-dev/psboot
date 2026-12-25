@@ -167,8 +167,34 @@ impl Repo {
     }
 }
 
+/// Why a request failed, and the status of the answer that refused it.
+#[derive(Debug)]
+pub(crate) struct Failed {
+    pub why: String,
+    status: Option<u16>,
+}
+
+impl Failed {
+    /// Whether asking again would bring the same: a client error but for a timeout and too many requests.
+    pub fn for_good(&self) -> bool {
+        self.status.is_some_and(|s| (400..500).contains(&s) && s != 408 && s != 429)
+    }
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Failed {
+        Failed { why, status: None }
+    }
+}
+
+impl From<Failed> for String {
+    fn from(f: Failed) -> String {
+        f.why
+    }
+}
+
 /// An anonymous token from the realm of a challenge's parameters.
-fn token(params: &[(String, String)], repo: &Repo) -> Result<String, String> {
+fn token(params: &[(String, String)], repo: &Repo) -> Result<String, Failed> {
     let url = api::token_url(params, &repo.endpoint, &repo.name)?;
     let body = agent()
         .get(&url)
@@ -177,15 +203,18 @@ fn token(params: &[(String, String)], repo: &Repo) -> Result<String, String> {
         .build()
         .call()
         .and_then(|mut r| r.body_mut().with_config().limit(TOKEN_MAX).read_to_string())
-        .map_err(|e| format!("{url}: {e}"))?;
-    api::token(&body).map(|t| format!("Bearer {t}")).map_err(|e| format!("{url}: {e}"))
+        .map_err(|e| Failed {
+            why: format!("{url}: {e}"),
+            status: if let ureq::Error::StatusCode(s) = e { Some(s) } else { None },
+        })?;
+    Ok(api::token(&body).map(|t| format!("Bearer {t}")).map_err(|e| format!("{url}: {e}"))?)
 }
 
 /// Bearer tokens by endpoint and repository.
 static TOKENS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
 
 /// GETs url in repo, with a token from the registry's challenge after a 401.
-pub(crate) fn get(repo: &Repo, url: &str, headers: &[(&str, &str)]) -> Result<Response<ureq::Body>, String> {
+pub(crate) fn get(repo: &Repo, url: &str, headers: &[(&str, &str)]) -> Result<Response<ureq::Body>, Failed> {
     let key = format!("{}/{}", repo.endpoint, repo.name);
     let cached = || TOKENS.lock().unwrap().get(&key).cloned();
     let https_only = repo.endpoint.starts_with("https://");
@@ -205,18 +234,20 @@ pub(crate) fn get(repo: &Repo, url: &str, headers: &[(&str, &str)]) -> Result<Re
             .build()
             .call()
             .map_err(|e| format!("{url}: {e}"))?;
-        match r.status().as_u16() {
+        let status = r.status().as_u16();
+        let refused = |why: String| Failed { why: format!("{url}: {why}"), status: Some(status) };
+        match status {
             200..=299 => return Ok(r),
             401 if !fresh => {
                 let values = r.headers().get_all("www-authenticate");
                 let params = (values.iter().filter_map(|v| v.to_str().ok()).find_map(api::bearer))
-                    .ok_or_else(|| format!("{url}: HTTP 401 without a Bearer challenge"))?;
-                let t = token(&params, repo).map_err(|e| format!("{url}: token: {e}"))?;
+                    .ok_or_else(|| refused("HTTP 401 without a Bearer challenge".into()))?;
+                let t = token(&params, repo).map_err(|e| Failed { why: format!("{url}: token: {}", e.why), ..e })?;
                 TOKENS.lock().unwrap().insert(key.clone(), t);
                 fresh = true;
             }
-            401 => return Err(format!("{url}: HTTP 401 with a new token")),
-            s => return Err(format!("{url}: HTTP {s}")),
+            401 => return Err(refused("HTTP 401 with a new token".into())),
+            s => return Err(refused(format!("HTTP {s}"))),
         }
     }
 }
@@ -274,7 +305,7 @@ pub(crate) fn select<'a>(index: &'a Value, p: &Platform) -> Result<&'a Value, St
 }
 
 /// Whether a manifest the registry sent, with its Content-Type, is an index.
-fn is_index(v: &Value, header: &str) -> bool {
+pub(crate) fn is_index(v: &Value, header: &str) -> bool {
     let kind = v["mediaType"].as_str().unwrap_or(header);
     kind == INDEX || kind == DOCKER_LIST || (v["manifests"].is_array() && v["layers"].is_null())
 }
@@ -413,7 +444,7 @@ mod tests {
         // A registry asked over https: nothing of it over http.
         let repo = Repo { endpoint: "https://reg.test".into(), name: "o/x".into() };
         let e = get(&repo, &url, &[]).err().unwrap();
-        assert!(e.contains("https only"), "{e}");
+        assert!(e.why.contains("https only"), "{}", e.why);
         assert!(server.accept().is_err(), "connected over http");
         // An http:// URL is read as it is named.
         let e = answering_with("HTTP/1.1 200 OK\r\n", b"{}");

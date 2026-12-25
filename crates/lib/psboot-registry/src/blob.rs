@@ -1,14 +1,17 @@
 //! One blob's download.
 use crate::log;
-use crate::registry::{Blob, STALL, get};
+use crate::registry::{Blob, Failed, STALL, get};
 use psboot_images::oci::Sha256;
 use std::io::{self, Read};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 /// Failures in a row after which a download gives up; a failure after [`PROGRESS`] bytes or more starts the count
 /// again, so a server that sends a little at a time and stalls does not keep it going.
 const RETRIES: u32 = 5;
 const PROGRESS: u64 = 1 << 20;
+/// Between a request that failed and the next.
+const PAUSE: Duration = Duration::from_secs(5);
 
 /// Resumes with Range; gets a new token when the old one expires.
 pub struct BlobReader<'a> {
@@ -18,6 +21,8 @@ pub struct BlobReader<'a> {
     fails: u32,
     /// Where the last failure was.
     failed_at: u64,
+    /// Why.
+    last: String,
     started: Instant,
     reported: Instant,
     shown: Instant,
@@ -39,6 +44,7 @@ impl<'a> BlobReader<'a> {
             sha: Sha256::new(),
             fails: 0,
             failed_at: 0,
+            last: String::new(),
             started: now,
             reported: now,
             shown: now,
@@ -64,23 +70,29 @@ impl<'a> BlobReader<'a> {
         self.pos as f64 / 1048576.0 / self.started.elapsed().as_secs_f64().max(0.001)
     }
 
-    fn open(&mut self) -> Result<Box<dyn Read + Send>, String> {
+    fn open(&mut self) -> Result<Box<dyn Read + Send>, Failed> {
         let range = format!("bytes={}-", self.pos);
         let headers: &[(&str, &str)] = if self.pos > 0 { &[("Range", &range)] } else { &[] };
         let r = get(&self.blob.repo, &self.blob.url, headers)?;
         if self.pos > 0 {
             if r.status() != 206 {
-                return Err(format!("HTTP {} to a Range request", r.status()));
+                return Err(format!("HTTP {} to a Range request", r.status()).into());
             }
             let range = r.headers().get("content-range").and_then(|v| v.to_str().ok()).unwrap_or_default();
             if !resumes(range, self.pos, self.blob.size) {
-                return Err(format!("Content-Range {range:?} to a request for bytes from {}", self.pos));
+                return Err(format!("Content-Range {range:?} to a request for bytes from {}", self.pos).into());
             }
         }
         Ok(Box::new(r.into_body().into_reader()))
     }
 
-    fn fail(&mut self) {
+    fn stop(&mut self, why: String) -> io::Error {
+        self.failed = Some(why.clone());
+        io::Error::other(why)
+    }
+
+    fn fail(&mut self, why: String) {
+        self.last = why;
         if self.pos >= self.failed_at + PROGRESS {
             self.fails = 0;
         }
@@ -101,6 +113,10 @@ impl<'a> BlobReader<'a> {
     }
 }
 
+fn cancelled() -> bool {
+    crate::CANCEL.load(Ordering::Relaxed)
+}
+
 /// Whether a Content-Range (`bytes 5-9/10`, its length maybe `*`) is of a blob of `size` bytes from byte `pos` on.
 fn resumes(range: &str, pos: u64, size: u64) -> bool {
     let Some((span, total)) = range.trim().strip_prefix("bytes ").and_then(|r| r.split_once('/')) else {
@@ -116,24 +132,22 @@ impl Read for BlobReader<'_> {
             if self.pos >= self.blob.size || buf.is_empty() {
                 return Ok(0);
             }
-            let stop = if crate::CANCEL.load(std::sync::atomic::Ordering::Relaxed) {
-                Some("cancelled".into())
+            if cancelled() {
+                return Err(self.stop("cancelled".into()));
             } else if self.fails >= RETRIES {
-                Some(format!("the download failed {RETRIES} times in a row"))
-            } else {
-                None
-            };
-            if let Some(stop) = stop {
-                self.failed = Some(stop.clone());
-                return Err(io::Error::other(stop));
+                return Err(self.stop(format!("the download failed {RETRIES} times in a row: {}", self.last)));
             }
             if self.body.is_none() {
                 match self.open() {
                     Ok(b) => self.body = Some(b),
+                    Err(e) if e.for_good() => return Err(self.stop(e.why)),
                     Err(e) => {
-                        self.fail();
-                        log(&format!("{e}; retrying"));
-                        std::thread::sleep(Duration::from_secs(5));
+                        log(&format!("{}; retrying", e.why));
+                        self.fail(e.why);
+                        let end = Instant::now() + PAUSE;
+                        while Instant::now() < end && !cancelled() {
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
                         continue;
                     }
                 }
@@ -142,7 +156,6 @@ impl Read for BlobReader<'_> {
             match self.body.as_mut().unwrap().read(&mut buf[..n]) {
                 r @ (Ok(0) | Err(_)) => {
                     self.body = None;
-                    self.fail();
                     let stalled = r.is_err_and(|e| {
                         matches!(e.get_ref().and_then(|e| e.downcast_ref()), Some(ureq::Error::Timeout(_)))
                     });
@@ -151,6 +164,7 @@ impl Read for BlobReader<'_> {
                         false => "the connection ended".into(),
                     };
                     log(&format!("{why} at {} MiB; resuming", self.pos >> 20));
+                    self.fail(why);
                 }
                 Ok(n) => {
                     self.pos += n as u64;
@@ -250,8 +264,21 @@ mod tests {
         let b = crate::blob("reg.test/o/x", &psboot_images::oci::digest(body), body.len() as u64).unwrap();
         let mut r = BlobReader::new(&b);
         assert!(r.read_to_end(&mut vec![]).is_err());
-        assert_eq!(r.failed, Some(format!("the download failed {RETRIES} times in a row")));
+        assert_eq!(r.failed, Some(format!("the download failed {RETRIES} times in a row: the connection ended")));
         assert_eq!(r.pos, RETRIES as u64);
+    }
+
+    /// A blob the registry does not have is asked for once, and the error says why.
+    #[test]
+    fn a_refused_blob_is_not_retried() {
+        crate::standin::serve(crate::standin::Files::new());
+        let b = crate::blob("reg.test/o/x", &psboot_images::oci::digest(b"gone"), 4).unwrap();
+        let mut r = BlobReader::new(&b);
+        let start = Instant::now();
+        assert!(r.read_to_end(&mut vec![]).is_err());
+        let why = r.failed.unwrap();
+        assert!(why.ends_with(": HTTP 404"), "{why}");
+        assert!(start.elapsed() < PAUSE);
     }
 
     /// Resumed, a range that is not the one asked for is not taken for the rest of the blob.
@@ -265,6 +292,6 @@ mod tests {
         let mut r = BlobReader::new(&b);
         r.pos = 5;
         let e = r.open().err().unwrap();
-        assert_eq!(e, "Content-Range \"bytes 0-5/10\" to a request for bytes from 5");
+        assert_eq!(e.why, "Content-Range \"bytes 0-5/10\" to a request for bytes from 5");
     }
 }
