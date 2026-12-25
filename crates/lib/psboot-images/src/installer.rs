@@ -24,6 +24,9 @@ pub const KERNEL: &str = "kernel";
 /// With it, the symbols of the bundle's `native` file: an install then knows an image's kernel as one the machine
 /// runs without the network.
 pub const NATIVE: &str = "native";
+/// With it, other bundles for images whose own kernel's configuration sets a symbol: pairs of the symbol and the
+/// artifact's reference. The same workflow signs them.
+pub const VARIANTS: &str = "variants";
 /// With it, the GitHub workflow that signs the bundle, as its certificate names it: one it did not sign is refused.
 pub const SIGNER: &str = "signer";
 

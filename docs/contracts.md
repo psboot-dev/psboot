@@ -174,8 +174,9 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   change of those roots refuses what is signed after it.
 - Which artifact: `PSBOOT_KERNEL_BUNDLE=`, else the bundle's own `image`, else the platform's: `kernel=` in
   psboot-install's config, `Platform::kernel_bundle` in a platform's installer. `native=` there gives the symbols
-  without the registry. `Platform::kernel_variants` names others for images whose own kernel sets a symbol (OGC's on a
-  PS5); one that an install cannot have, or that a store lacks, is the first update's.
+  without the registry. `variants=` and `Platform::kernel_variants` name others for images whose own kernel sets a
+  symbol (OGC's on a PS5, an EL's on a Mac), `variants=` as pairs `CONFIG_X IMAGE`; one that an install cannot have, or
+  that a store lacks, is the first update's.
 - In an image store: `psboot/images/kernel-<12 hex>/`, an OCI image layout of the artifact, the 12 hex digits the
   first of its manifest digest, its `index.json` naming it by the artifact's reference. `psboot-install store` writes
   it; an install reads it before the registry.
@@ -236,8 +237,8 @@ The settings' keys (`psboot_images::settings`). The first line of a key counts; 
 
 psboot-install's own config, `/etc/psboot/install.conf` in psboot's initramfs (the install set's
 `PSBOOT_INSTALLER_CONF`), has the same form: `list=` (the catalog list, required), `update=` (an https:// directory
-with psboot's ESP files and their `SHA256SUMS`), `kernel=`, `native=` and `signer=` (the kernel
-bundle).
+with psboot's ESP files and their `SHA256SUMS`), `kernel=`, `native=`, `variants=` and `signer=`
+(the kernel bundle).
 
 ## connection.json, 1
 
