@@ -55,7 +55,7 @@ crates() {
     row "Simple Icons" "" CC0-1.0 "https://simpleicons.org, the Apple and Windows logos' paths (crates/loader/psboot-ui/icons)"
     [ -z "${PSBOOT_LICENSES:-}" ] || cat "$PSBOOT_LICENSES"
     {
-        crates -p psboot -p psboot-live -p psbootctl -p psboot-build --all-features \
+        crates -p psboot -p psboot-live -p psbootctl -p psboot-build -p psboot-install --all-features \
             --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
         crates --manifest-path plugins/Cargo.toml --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu
         crates --manifest-path stub/Cargo.toml --target x86_64-unknown-uefi --target aarch64-unknown-uefi
