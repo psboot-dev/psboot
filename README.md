@@ -191,7 +191,9 @@ within 90 s); one that fails keeps `boot-complete.target`, and so the bless, fro
 [`crates/tools/psbootctl/rootfs/`](crates/tools/psbootctl/rootfs/) to its `/`: `psboot-health.service` before
 `boot-complete.target`, `psboot-bless.service` after it, and `psboot-update.service`, which runs
 `psbootctl --graceful update` with `/usr/lib/psboot/psboot.efi` (and `uboot-shim` beside it) at every boot; they
-run `/usr/bin/psbootctl`.
+run `/usr/bin/psbootctl`. Two drop-ins take the default dependencies from Ubuntu's `grub2-common.service` and
+`grub-initrd-fallback.service`, which wait for `boot-complete.target` as part of `multi-user.target` and would be dropped
+from every boot as a cycle with `psboot-health.service`.
 
 A UKI it boots gets what systemd-stub would give it: its microcode first in the initrd; on arm64 its `.dtbauto` for
 the machine (by the compatible of the DeviceTree psboot's kernel has, else by hardware ID through its `.hwids`), else
