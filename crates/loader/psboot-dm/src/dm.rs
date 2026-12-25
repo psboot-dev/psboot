@@ -3,11 +3,13 @@ use psboot_rt::mapped;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::Duration;
 
+const CONTROL: &str = "/dev/mapper/control";
 /// struct dm_ioctl and struct dm_target_spec.
 const HEAD: usize = 312;
 const SPEC: usize = 40;
@@ -85,7 +87,11 @@ pub fn create(name: &str, targets: &[Target]) -> io::Result<PathBuf> {
     if name.len() >= 128 {
         return Err(io::Error::other(format!("{name}: name too long")));
     }
-    let ctl = OpenOptions::new().read(true).write(true).open("/dev/mapper/control")?;
+    if !Path::new(CONTROL).exists() {
+        // Its node is devtmpfs's, there once the module is.
+        Command::new("modprobe").args(["-q", "dm-mod"]).stderr(Stdio::null()).status().ok();
+    }
+    let ctl = OpenOptions::new().read(true).write(true).open(CONTROL)?;
     ioctl(&ctl, CREATE, name, READONLY, &[])?;
     let made = ioctl(&ctl, LOAD, name, READONLY | SECURE_DATA, targets).and_then(|_| ioctl(&ctl, RESUME, name, 0, &[]));
     let b = made.inspect_err(|_| {
@@ -100,7 +106,7 @@ pub fn create(name: &str, targets: &[Target]) -> io::Result<PathBuf> {
 
 /// Removes the device `name`. A dm-crypt device's key goes with it.
 pub fn remove(name: &str) -> io::Result<()> {
-    let ctl = OpenOptions::new().read(true).write(true).open("/dev/mapper/control")?;
+    let ctl = OpenOptions::new().read(true).write(true).open(CONTROL)?;
     let mut tries = REMOVE_TRIES;
     loop {
         match ioctl(&ctl, REMOVE, name, 0, &[]) {
