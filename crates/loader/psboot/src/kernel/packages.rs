@@ -4,8 +4,8 @@ use psboot_core::{rooted, uki};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The root the entry's `options` name and its /var, when `has` finds what it looks for there: on /mnt, else mounted on [`ROOT`] and,
-/// a /var that is a subvolume or a file system of its own, on [`VAR`].
+/// The root the entry's `options` name and its /var, when `has` finds what it looks for there: on /mnt, else mounted on
+/// [`super::ROOT`] and, a /var that is a subvolume or a file system of its own, on [`VAR`].
 pub fn root_and_var(options: &[String], has: &dyn Fn(&Path) -> bool) -> Option<(PathBuf, PathBuf)> {
     let var_of = |tree: &Path| Some(tree.join("var")).filter(|v| has(v));
     let subvol = value(options, "rootflags=").and_then(subvol);
@@ -44,6 +44,11 @@ fn own_var(tree: &Path, replay: bool, has: &dyn Fn(&Path) -> bool) -> Option<Pat
 pub fn configs(tree: &Path, kernel: &Path) -> Vec<PathBuf> {
     let Some(release) = release(kernel) else { return bundle::configs(tree, None) };
     bundle::kernel_configs(tree, &release, kernel)
+}
+
+/// The configuration beside `kernel`, where that says its release: without its root.
+pub fn beside(kernel: &Path) -> Vec<PathBuf> {
+    release(kernel).map(|r| kernel.with_file_name(format!("config-{r}"))).into_iter().collect()
 }
 
 /// The release of a UKI, or of a kernel named as distributions install them: `vmlinuz-<release>`, `<release>/linux`

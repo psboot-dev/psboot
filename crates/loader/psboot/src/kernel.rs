@@ -139,6 +139,18 @@ impl Bundle {
         psboot_core::home::on(&dev, home).and_then(|dir| Bundle::at(&home.join(dir), OWN_BUNDLE))
     }
 
+    /// This one, its tries counted when psboot's `own` is another: a /var's first bundle has none kept, and that one
+    /// boots in its place once it failed.
+    fn or_own(self, own: impl FnOnce() -> Option<Bundle>) -> Bundle {
+        let left = if self.dir == bundle::DIR && self.tries.is_none() { self.left() } else { None };
+        let Some(left) = left else { return self };
+        match own().filter(|o| o.digests != self.digests) {
+            Some(own) if left == 0 => own,
+            Some(_) => Bundle { tries: Some(left), ..self },
+            None => self,
+        }
+    }
+
     /// Where it is, as a message says it.
     fn place(&self) -> String {
         if self.dir == OWN_BUNDLE { "psboot's own directory".into() } else { format!("its /var/{}", self.dir) }
@@ -198,7 +210,7 @@ fn on_root<T>(dev: &Path, top: bool, find: impl Fn(&Path, bool) -> Option<T>) ->
     let pass = |replay| {
         let found = read_only(dev, ROOT, top, replay).then(|| find(Path::new(ROOT), replay)).flatten();
         if found.is_none() || !replay {
-            unmount();
+            unmount_root();
         }
         found
     };
@@ -232,8 +244,8 @@ impl Found {
         Found::with(title, options, kernel, &|var| var.join(bundle::DIR).is_dir(), |var| Bundle::of(var, which))
     }
 
-    /// psboot's own bundle for a system that has none. An entry that names no root on a disk is a live image's when it
-    /// names one all the same or has an `initrd`, else another program (memtest).
+    /// psboot's own bundle for a system that has none. An entry whose root is not there is a live image's, or a system's
+    /// whose root psboot does not open; with no root= and no `initrd` it is another program (memtest).
     fn own(title: &str, options: &[String], kernel: &Path, initrd: &Path) -> Option<Found> {
         let mut own = Some(Bundle::own()?);
         let root = packages::value(options, "root=");
@@ -242,8 +254,14 @@ impl Found {
         {
             return Some(found);
         }
-        let system = root.is_some() || fs::metadata(initrd).is_ok_and(|m| m.len() > cpio::EMPTY.len() as u64);
-        Some(Found { bundle: own?, native: system.then_some(false) })
+        if root.is_none() && fs::metadata(initrd).map_or(0, |m| m.len()) <= cpio::EMPTY.len() as u64 {
+            return None;
+        }
+        let bundle = own?;
+        // An image system's install gave it a bundle when it needs one.
+        let known = native(&packages::beside(kernel), &bundle.native);
+        let known = known.or_else(|| bls::var_of(options).is_none().then_some(false));
+        Some(Found { bundle, native: known })
     }
 
     /// The bundle `pick` gives for the entry's /var, where `has` finds what it looks for. A system whose layout knows
@@ -395,10 +413,17 @@ impl Plugin for Kernel {
         let kernel = |b: &Boot| if b.stub.is_uki() { b.file.clone() } else { b.kernel.clone() };
         let own = !picked && !policy().locked;
         let find = |b: &Boot| {
-            Found::of(&b.title, &b.options, &kernel(b), which).or_else(|| {
-                unmount();
-                own.then(|| Found::own(&b.title, &b.options, &kernel(b), &b.initrd)).flatten()
-            })
+            let found = Found::of(&b.title, &b.options, &kernel(b), which);
+            if !own {
+                return found;
+            }
+            match found {
+                Some(f) => Some(Found { bundle: f.bundle.or_own(Bundle::own), ..f }),
+                None => {
+                    unmount();
+                    Found::own(&b.title, &b.options, &kernel(b), &b.initrd)
+                }
+            }
         };
         let (how, scratch) = (How { mode, picked, locked: policy().locked }, Path::new(psboot_core::SCRATCH));
         swap(b, how, scratch, find).unwrap_or_else(|e| failed_boot(e));
@@ -414,9 +439,13 @@ struct How {
 
 /// What finding an entry's bundle mounted, if anything.
 fn unmount() {
+    unmount_root();
+    disk::umount(HOME_C);
+}
+
+fn unmount_root() {
     disk::umount(VAR_C);
     disk::umount(ROOT_C);
-    disk::umount(HOME_C);
 }
 
 /// `b`'s kernel, initrd and arguments as the bundle has them when it is to boot. Locked down, a UKI was checked
@@ -657,6 +686,20 @@ mod tests {
         assert_eq!((of(Which::Auto), of(Which::Other)), (is("7.3", None), None), "for a newer psboot");
         fs::remove_dir_all(var.join(bundle::PREVIOUS)).unwrap();
         assert_eq!(of(Which::Auto), None);
+        // None kept, and psboot's own another, or the same.
+        fs::remove_file(var.join(bundle::DIR).join(bundle::FORMAT)).unwrap();
+        bundle(OWN_BUNDLE, "7.2\n", "sha256:c\n");
+        let or_own = || {
+            let b = Bundle::of(&var, Which::Auto)?.or_own(|| Bundle::at(&var, OWN_BUNDLE));
+            Some((b.release, b.tries))
+        };
+        for (t, boots) in [("", is("7.4", Some(TRIES))), ("0\n", is("7.2", None)), ("good\n", is("7.4", None))] {
+            tries(t);
+            assert_eq!(or_own(), boots, "{t}");
+        }
+        tries("0\n");
+        bundle(OWN_BUNDLE, "7.4\n", "sha256:b\n");
+        assert_eq!(or_own(), is("7.4", None), "the same");
         fs::remove_dir_all(&var).unwrap();
     }
 
