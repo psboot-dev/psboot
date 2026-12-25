@@ -53,6 +53,7 @@ use mounts::mount_points;
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -164,6 +165,19 @@ pub fn ask(yes: bool, what: &str, word: &str) -> Res {
 pub fn sysfs(dev: &str, file: &str) -> Option<String> {
     let name = dev_name(dev)?;
     fs::read_to_string(format!("/sys/class/block/{name}/{file}")).ok().map(|s| s.trim().to_string())
+}
+
+/// What was made just now labelled for an image with SELinux; what has a label keeps it. Not where it cannot
+/// be: a file system without labels, or an updater that may not (its system labels).
+pub(crate) fn label(path: &Path, label: &str) -> Res {
+    let p = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let (name, v) = (c"security.selinux".as_ptr(), format!("{label}\0"));
+    let set = unsafe { libc::setxattr(p.as_ptr(), name, v.as_ptr().cast(), v.len(), libc::XATTR_CREATE) };
+    match std::io::Error::last_os_error() {
+        _ if set == 0 => Ok(()),
+        e if matches!(e.raw_os_error(), Some(libc::EEXIST | libc::ENOTSUP | libc::EPERM)) => Ok(()),
+        e => Err(format!("the label of {}: {e}", path.display())),
+    }
 }
 
 /// The counters of a block device's sysfs `stat`, in its order.

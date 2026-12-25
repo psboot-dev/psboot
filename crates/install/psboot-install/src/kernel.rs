@@ -5,7 +5,7 @@ use crate::root::image_root;
 use crate::runtime;
 use crate::signature::{Signed, Signer};
 use crate::store::Layout;
-use crate::{Res, log, step};
+use crate::{Res, label, log, step};
 use psboot_bootc_layout::root_var;
 use psboot_core::kernel_bundle::configs;
 use psboot_formats::kernel_bundle::{
@@ -20,6 +20,9 @@ use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+
+/// What every SELinux policy of Fedora's calls /var/lib and what it has no other name for in it.
+const VAR_LIB_LABEL: &str = "system_u:object_r:var_lib_t:s0";
 
 /// The artifact, in place of any other.
 pub const ENV: &str = "PSBOOT_KERNEL_BUNDLE";
@@ -370,7 +373,13 @@ fn put_held(source: &Source, held: Held, var: &Path, running: Option<&Running>) 
         keep(&dir, &var.join(PREVIOUS), &new, r, kernel)?;
     }
     let _ = fs::remove_dir_all(&new);
-    fs::create_dir_all(&new).map_err(|e| at(&new, e))?;
+    // An image can come without a /var/lib: made here, where SELinux labels nothing, its services could not write in it.
+    for d in [new.parent().and_then(Path::parent), new.parent(), Some(&new)].into_iter().flatten() {
+        if !d.is_dir() {
+            fs::create_dir_all(d).map_err(|e| at(d, e))?;
+            label(d, VAR_LIB_LABEL)?;
+        }
+    }
     let (digests, named) = (format!("{}\n", held.digests), format!("{image}\n"));
     let time = held.time.map(|t| format!("{t}\n"));
     let own = [(DIGESTS, digests.as_bytes()), (IMAGE, named.as_bytes())];
@@ -378,6 +387,7 @@ fn put_held(source: &Source, held: Held, var: &Path, running: Option<&Running>) 
     for (name, data) in files.iter().map(|(n, d)| (n.as_str(), d.as_slice())).chain(own) {
         let p = new.join(name);
         File::create(&p).and_then(|mut f| f.write_all(data).and_then(|()| f.sync_all())).map_err(|e| at(&p, e))?;
+        label(&p, VAR_LIB_LABEL)?;
         if name == HOOK {
             fs::set_permissions(&p, Permissions::from_mode(0o755)).map_err(|e| at(&p, e))?;
         }
@@ -550,6 +560,16 @@ pub(crate) mod tests {
             assert_eq!(fs::read(kept.join(name)).unwrap(), *data, "{name}");
         }
         assert_eq!(fs::metadata(kept.join(HOOK)).unwrap().permissions().mode() & 0o777, 0o755);
+        let labelled = |p: &Path| {
+            let p = CString::new(p.as_os_str().as_bytes()).unwrap();
+            let mut v = [0u8; 64];
+            let n = unsafe { libc::getxattr(p.as_ptr(), c"security.selinux".as_ptr(), v.as_mut_ptr().cast(), v.len()) };
+            usize::try_from(n).ok().map(|n| String::from_utf8_lossy(&v[..n]).trim_end_matches('\0').to_string())
+        };
+        // Where root, on a file system that keeps labels, is who runs this.
+        for p in [var.join("lib"), kept.clone(), kept.join(DIGESTS)] {
+            assert!(labelled(&p).is_none_or(|l| l == VAR_LIB_LABEL), "{}", p.display());
+        }
         assert!(!kept.join(TRIES).exists() && !kept.join("esp").exists());
         let layers: Vec<String> = l.image.layers.iter().map(|d| d.digest.clone()).collect();
         assert_eq!(fs::read_to_string(kept.join(DIGESTS)).unwrap(), format!("{}\n", layers.join(" ")));
