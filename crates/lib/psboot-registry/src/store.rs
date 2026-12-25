@@ -2,7 +2,7 @@
 //! image's; a layout's blobs checked before use; and an image with the runtime that installs it, and a kernel bundle,
 //! each by its reference, stored for an install without the network.
 use crate::blob::BlobReader;
-use crate::registry::{self, BODY_MAX, MANIFEST_MAX};
+use crate::registry::{self, MANIFEST_MAX};
 use crate::{CANCEL, Reference, log, tick};
 use psboot_images::catalog::Catalog;
 use psboot_images::oci::{self, Check, Image, ImagePlatform, Manifest, Platform, REF_NAME};
@@ -197,7 +197,12 @@ pub fn layouts(images: &Path) -> Vec<Held> {
             let d = e.path();
             layout::layout(&small_text(&d.join(OCI_LAYOUT)).ok()?).ok()?;
             let index = small_text(&d.join(INDEX_JSON)).ok()?;
-            let catalog = small(&d.join(CATALOG), BODY_MAX).ok();
+            let catalog = match small(&d.join(CATALOG), MANIFEST_MAX) {
+                Ok(b) => Some(b),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                // One that cannot be read, which is not one that is not there.
+                Err(_) => Some(vec![]),
+            };
             Some(Held { name: e.file_name().into_string().ok()?, index, catalog })
         })
         .collect();
@@ -238,7 +243,7 @@ fn read_blob(dir: &Path, digest: &str) -> Result<Vec<u8>, String> {
 fn read_manifest(dir: &Path, digest: &str, p: &Platform) -> Result<(Vec<u8>, Plan), String> {
     let b = read_blob(dir, digest)?;
     let v: Option<serde_json::Value> = serde_json::from_slice(&b).ok();
-    let (b, digest) = match v.filter(|v| v["manifests"].is_array() && v["layers"].is_null()) {
+    let (b, digest) = match v.filter(|v| registry::is_index(v, "")) {
         None => (b, digest.to_string()),
         Some(v) => {
             let e = registry::select(&v, p).map_err(|e| format!("{}: {digest}: {e}", dir.display()))?;
@@ -884,6 +889,24 @@ mod tests {
         assert_eq!(store(&layouts).runtime(), at("runtime-ffffffffffff", 'f'));
         assert_eq!(store(&layouts[..3]).runtime(), at(e, 'e'));
         assert_eq!(store(&layouts[..2]).runtime(), None);
+    }
+
+    /// A catalog too big to read is not one that is not there.
+    #[test]
+    fn a_catalog_over_the_limit() {
+        let top = fresh("limit");
+        for name in ["big", "none"] {
+            fs::create_dir_all(top.join(name)).unwrap();
+            fs::write(top.join(name).join(OCI_LAYOUT), LAYOUT_VERSION).unwrap();
+            fs::write(top.join(name).join(INDEX_JSON), held("", &d('1'), None).index).unwrap();
+        }
+        let mut big = catalog(&d('1'), &d('e'));
+        big.resize(MANIFEST_MAX as usize + 1, b' ');
+        fs::write(top.join("big").join(CATALOG), big).unwrap();
+        let all = layouts(&top);
+        assert_eq!((all[0].catalog.as_deref(), all[1].catalog.as_deref()), (Some(&[][..]), None));
+        assert!(unused_runtimes(&all, &d('f')).is_err() && unused_runtimes(&all[1..], &d('f')).is_ok());
+        fs::remove_dir_all(&top).unwrap();
     }
 
     /// A stand-in's store at a fresh directory.
