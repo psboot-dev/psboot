@@ -818,7 +818,7 @@ fn composefs(label: &str) -> Root {
     Root::new(&psboot_images::settings::EXT4, label, Backend::Composefs, Some("runtime".into())).unwrap()
 }
 
-/// A Mac's disk, 4096-byte sectors, 1 GiB: psboot's ESP of 300 MiB, the free space after it.
+/// A Mac's disk, 4096-byte sectors, 1 GiB: psboot's ESP of 400 MiB, the free space after it.
 fn mac_big(name: &str) -> (PathBuf, File) {
     let (img, f) = image(name, 1024 * MIB);
     let end = 1024 * MIB / 4096;
@@ -828,7 +828,7 @@ fn mac_big(name: &str) -> (PathBuf, File) {
             (256, 1535, APPLE_ISC, "iBootSystemContainer"),
             (1536, 15359, APFS, "Container"),
             (15360, 20479, APFS, "Container"),
-            (20480, 20480 + 300 * MIB / 4096 - 1, ESP, "EFI - PSBOOT"),
+            (20480, 20480 + 400 * MIB / 4096 - 1, ESP, "EFI - PSBOOT"),
             (end - 6 - 2560, end - 6, APPLE_RECOVERY, "RecoveryOSContainer"),
         ],
     );
