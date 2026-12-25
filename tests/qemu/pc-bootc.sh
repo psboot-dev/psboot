@@ -183,13 +183,25 @@ fi
 # the ESP it was started from (as a Mac's vendorfw); the OS comes up on it with the bundle's modules on
 # /usr/lib/modules, its firmware, its run files and its update timer, SELinux enforcing without denials. Its psbootctl
 # takes the entry's boot counter off, bootupd is skipped, and its first user is made. Then on the one kept before it, by
-# "Previous kernel" among the entry's versions, and by itself when the new one fails twice.
+# "Previous kernel" among the entry's versions, and by itself when the new one fails twice. Last, bootc switch.
 if have bundle BUNDLE_MODULES OVMF PSBOOT_OUT; then
     b="$W/bundle"
     rm -rf "$b" && mkdir -p "$b/run/systemd/system/multi-user.target.wants" "$b/esp/vendorfw"
     cat > "$b/run/psboot-test.sh" <<'CHECKS'
 exec >/dev/ttyS0 2>&1
 k="$(uname -r)"
+to=/var/lib/psboot/test-switch
+if [ -e "$to" ]; then
+    image="$(cat "$to")"
+    if [ "$(bootc status --format json | jq -r .status.booted.image.image.image)" = "$image" ]; then
+        echo "PSBOOT-TEST switched to $image on $k"
+        systemctl --no-block poweroff
+    else
+        nm-online -q -t 60
+        bootc switch --quiet "$image" && systemctl --no-block reboot || systemctl --no-block poweroff
+    fi
+    exit
+fi
 echo "PSBOOT-TEST uname $k"
 echo "PSBOOT-TEST modules $(findmnt -n -o SOURCE /usr/lib/modules)"
 systemctl restart psboot-kernel.service
@@ -285,5 +297,10 @@ CHECKS
         run bundle-fallback "PSBOOT-TEST digests sha256:kernel.previous" "psboot.root=LABEL=EFI-SYSTEM"
     told bundle-fallback "the kernel $want is new: try 2 of 2" ||
         { echo "bundle-fallback: the new kernel was not tried twice"; exit 1; }
+    # The installed system's own bootc switches to another stock image, which comes up on the bundle still in /var.
+    image=quay.io/centos-bootc/centos-bootc:stream10
+    in_var "rm -r kernel; mv kernel.previous kernel; echo $image > test-switch"
+    BOOTC_DISK="$W/bundle.img" SNAPSHOT=off RESTART=1 FWD=8022 ESP_FILE="$W/psboot-test.cpio" FW=uefi \
+        run bundle-switch "PSBOOT-TEST switched to $image on $want" "psboot.root=LABEL=EFI-SYSTEM"
     rm -rf "$W/bundle.img" "$b"
 fi
