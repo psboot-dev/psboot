@@ -143,7 +143,7 @@ pub fn as_root() -> Res {
 
 /// A platform's installer program, `platform` with `program`: as the copy in the runtime, the step the method asks
 /// for; else the command its command line names, the program's own ([`Program::run`]) or one every installer has:
-/// `store IMAGE --to DRIVE`, `kernel [ROOT]`, `kernel --to DIR`, `method ARGS...`, `auto ROOT`, and the words the
+/// `store IMAGE --to DRIVE`, `kernel [ROOT]`, `kernel --to DIR`, `method ARGS...`, `auto ROOT`, `clock`, and the words the
 /// installer runs its own program with ([`crate::dispatch`]). An error is a line of the log and exit status 1.
 pub fn main_with(platform: &'static dyn Platform, program: &'static dyn Program) -> ! {
     let _ = PROGRAM.set(program);
@@ -199,6 +199,7 @@ pub fn main_with(platform: &'static dyn Platform, program: &'static dyn Program)
         _ if as_root().is_err() => as_root(),
         ["method", ref args @ ..] if !args.is_empty() => method::run(args),
         ["auto", root] => auto::run(root),
+        ["clock"] => crate::clock::command(),
         [] => usage_error("no command"),
         _ => usage_error(&format!("unknown command: {}", a.words.join(" "))),
     });

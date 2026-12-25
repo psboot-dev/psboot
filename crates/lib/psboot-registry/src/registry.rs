@@ -118,18 +118,19 @@ pub fn head(url: &str) -> Result<Head, String> {
 
 /// The Date header of the answer image's registry gives to GET /v2/, whatever its status: its time, for a machine
 /// whose clock is not set. Over https its certificates may be ones that are not valid yet by that clock
-/// (psboot_clock::NotYetValid), on a connection nothing else is read from.
-pub fn date(image: &str) -> Result<String, String> {
-    date_at(&Repo::of(&Reference::parse(image)?).endpoint)
+/// (psboot_clock::NotYetValid), checked as of `floor` (seconds since 1970) when the clock reads earlier, on a
+/// connection nothing else is read from.
+pub fn date(image: &str, floor: u64) -> Result<String, String> {
+    date_at(&Repo::of(&Reference::parse(image)?).endpoint, floor)
 }
 
-fn date_at(endpoint: &str) -> Result<String, String> {
-    crate::date::asked("GET", &format!("{endpoint}/v2/"))
+fn date_at(endpoint: &str, floor: u64) -> Result<String, String> {
+    crate::date::asked("GET", &format!("{endpoint}/v2/"), floor)
 }
 
 /// As [`date`], of the answer `url`'s server gives to HEAD for it.
-pub fn date_of(url: &str) -> Result<String, String> {
-    crate::date::asked("HEAD", url)
+pub fn date_of(url: &str, floor: u64) -> Result<String, String> {
+    crate::date::asked("HEAD", url, floor)
 }
 
 #[cfg(test)]
@@ -476,10 +477,10 @@ mod tests {
     #[test]
     fn date_header() {
         let e = answering("HTTP/1.1 401 Unauthorized\r\nDate: Sun, 13 Dec 2026 23:30:00 GMT \r\n");
-        assert_eq!(date_at(&e).unwrap(), "Sun, 13 Dec 2026 23:30:00 GMT");
-        assert_eq!(date_of(&format!("{e}/SHA256SUMS")).unwrap(), "Sun, 13 Dec 2026 23:30:00 GMT");
+        assert_eq!(date_at(&e, 0).unwrap(), "Sun, 13 Dec 2026 23:30:00 GMT");
+        assert_eq!(date_of(&format!("{e}/SHA256SUMS"), 0).unwrap(), "Sun, 13 Dec 2026 23:30:00 GMT");
         let e = answering("HTTP/1.1 200 OK\r\n");
-        assert!(date_at(&e).unwrap_err().ends_with("/v2/: no Date"));
+        assert!(date_at(&e, 0).unwrap_err().ends_with("/v2/: no Date"));
     }
 
     #[test]

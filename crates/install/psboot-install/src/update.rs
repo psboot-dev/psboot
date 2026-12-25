@@ -397,7 +397,7 @@ pub fn command(url: &str, esp: &str, check: bool) -> Res {
         None => format!("network on {up}"),
     });
     let sums = format!("{url}/{SUMS}");
-    crate::clock::set_by(host_of(url), || psboot_registry::date_of(&sums));
+    crate::clock::set_by(host_of(url), |built| psboot_registry::date_of(&sums, built));
     online(url, esp, check)
 }
 

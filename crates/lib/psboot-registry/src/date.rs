@@ -1,13 +1,15 @@
 //! A server's time, for a machine whose clock is not set: the Date header of one answer. Over https it is asked on a
-//! connection of its own that nothing else is read from, its server checked by psboot_clock::NotYetValid: the
-//! clock of such a machine is its build's time, when a certificate issued since is not valid yet.
+//! connection of its own that nothing else is read from, its server checked by psboot_clock::NotYetValid: by the
+//! time such a machine has, its build's, a certificate issued since is not valid yet.
 use crate::registry::{ANSWER, CONNECT, agent, test_roots};
 use psboot_clock::{HEAD_MAX, NotYetValid, answer_date, head_ended};
-use rustls::pki_types::ServerName;
+use rustls::pki_types::{ServerName, UnixTime};
+use rustls::time_provider::TimeProvider;
 use rustls::{ClientConfig, ClientConnection, RootCertStore};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
+use std::time::Duration;
 use ureq::http::Uri;
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -15,13 +17,13 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 /// The Date header of what `url`'s server answers to `method` (GET or HEAD), whatever its status; no redirect is
-/// followed over https.
-pub(crate) fn asked(method: &str, url: &str) -> Result<String, String> {
+/// followed over https. Certificates are checked at the clock's time, but not before `floor`.
+pub(crate) fn asked(method: &str, url: &str, floor: u64) -> Result<String, String> {
     let uri: Uri = url.parse().map_err(|e| format!("{url}: {e}"))?;
     let date = match uri.scheme_str() {
         Some("https") => {
             let roots = test_roots().unwrap_or_else(|| webpki_roots::TLS_SERVER_ROOTS.to_vec());
-            over_tls(method, &uri, RootCertStore { roots })
+            over_tls(method, &uri, RootCertStore { roots }, floor)
         }
         _ => plain(method, url),
     };
@@ -50,13 +52,23 @@ fn connect(host: &str, port: u16) -> Result<TcpStream, String> {
     Err(last)
 }
 
-fn over_tls(method: &str, uri: &Uri, roots: RootCertStore) -> Result<String, String> {
+/// The clock's time, but not before this one.
+#[derive(Debug)]
+struct NotBefore(u64);
+
+impl TimeProvider for NotBefore {
+    fn current_time(&self) -> Option<UnixTime> {
+        Some(UnixTime::now().max(UnixTime::since_unix_epoch(Duration::from_secs(self.0))))
+    }
+}
+
+fn over_tls(method: &str, uri: &Uri, roots: RootCertStore, floor: u64) -> Result<String, String> {
     let authority = uri.authority().ok_or("no host")?;
     let (host, port) = (authority.host(), authority.port_u16().unwrap_or(443));
     let target = uri.path_and_query().map_or("/", |p| p.as_str());
     let provider = crate::registry::provider();
     let verifier = NotYetValid::new(roots, provider.clone())?;
-    let config = ClientConfig::builder_with_provider(provider)
+    let config = ClientConfig::builder_with_details(provider, Arc::new(NotBefore(floor)))
         .with_safe_default_protocol_versions()
         .map_err(err)?
         .dangerous()
@@ -157,9 +169,12 @@ mod tests {
             r.add(cert(n)).unwrap();
             r
         };
-        assert_eq!(over_tls("GET", &uri, roots("ca.pem")).as_deref(), Ok("Sun, 13 Dec 2026 23:30:00 GMT"));
-        let e = over_tls("HEAD", &uri, roots("other.pem")).unwrap_err();
+        assert_eq!(over_tls("GET", &uri, roots("ca.pem"), 0).as_deref(), Ok("Sun, 13 Dec 2026 23:30:00 GMT"));
+        let e = over_tls("HEAD", &uri, roots("other.pem"), 0).unwrap_err();
         assert!(e.contains("UnknownIssuer"), "{e}");
+        // One that expired before the floor stays refused: 2101.
+        let e = over_tls("GET", &uri, roots("ca.pem"), 4_133_980_800).unwrap_err();
+        assert!(e.contains("expired"), "{e}");
         // As every other connection checks it: not valid yet.
         let ca = ureq::tls::Certificate::from_der(&cert("ca.pem")).to_owned();
         let usual = ureq::tls::TlsConfig::builder()

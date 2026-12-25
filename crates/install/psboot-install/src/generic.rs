@@ -189,6 +189,8 @@ Usage:
   psboot-install signed DIR IMAGE WORKFLOW
                                  whether the kernel bundle's files in DIR, to be pushed as IMAGE, are signed by the
                                  GitHub workflow WORKFLOW, as an install that names it as the signer checks them
+  psboot-install clock           a clock that is not set (it reads earlier than this build) set to the time the
+                                 registry of the installer's runtime says
   psboot-install method ARGS...  the commands of the runtime's install method (build/runtime in psboot's repository)
 
 Options:

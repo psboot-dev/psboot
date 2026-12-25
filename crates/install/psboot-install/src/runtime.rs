@@ -121,6 +121,7 @@ pub(crate) fn by_digest(runtime: &str) -> Res {
 /// checked.
 fn fetch(runtime: &str, what: &str, dir: &Path) -> Res {
     by_digest(runtime)?;
+    crate::clock::set_if_unset(runtime);
     step(&format!("Downloading the {what}"));
     log(&format!("getting the {what} {runtime} from {}", registry_of(runtime)));
     let blob = find_layer(runtime)?;

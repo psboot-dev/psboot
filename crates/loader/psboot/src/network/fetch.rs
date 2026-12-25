@@ -93,6 +93,9 @@ pub(super) fn typed(url: &str) -> Result<(bool, Pins), String> {
 /// Brings the network up and fetches the entries into DIR.
 pub(super) fn entries(url: Option<String>) -> Fetched {
     let (i, lease) = net::lease().or_else(|| net::up(ASKED)).ok_or("no network")?;
+    // Beside what follows, which does not wait for it.
+    #[cfg(feature = "install")]
+    std::thread::spawn(crate::install::set_clock);
     fresh(Path::new(FETCHING), Path::new(DIR), |dir| {
         let Some(url) = url.or(lease.bootfile.clone().filter(|b| b.contains("://"))) else {
             return pxe(&i, &lease, dir);
