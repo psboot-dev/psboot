@@ -189,8 +189,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   daily. `update` is `UPDATER=`: psboot-install or ps5-install. Its service lets it write below `/var/lib/psboot`,
   in `/usr/lib/modules` and in a `/tmp` of its own, nowhere else.
 - Modules of a system extension for the bundle's kernel, in `/usr/lib/modules/<release>/extra` and `updates`, are copied
-  to `updates/below` of the bundle's (`psboot-kernel-modules.service`), again whenever `systemd-sysext.service` starts
-  or reloads.
+  to `updates/below` of the bundle's whenever `systemd-sysext.service` starts or reloads, by a drop-in of that.
 - Programs in the archive's `usr/lib/psboot-kernel/run/psboot-kernel/bin/` (`RUN=`'s, and psbootctl with `PSBOOTCTL=`)
   are in `/run/psboot-kernel/bin/` in the OS, with SELinux's label of `/usr/bin/true`.
 - Boot counting: a deployment without its own `psboot-bless.service` is counted when it boots the bundle and `units`

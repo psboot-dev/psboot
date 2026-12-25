@@ -212,23 +212,16 @@ for m in dummy tun veth; do
     break
 done
 # A system extension with that module, merged and taken off again.
-found() { # <name> <pattern>: said once the module's file is one like that
-    for _ in $(seq 20); do
-        case "$(modinfo -n "$m")" in $2) echo "PSBOOT-TEST extension $1 $(stat -c %C "$(modinfo -n "$m")")"; return ;; esac
-        sleep 1
-    done
-    journalctl -b -o cat -u systemd-sysext -u psboot-kernel-modules | tail -20
-}
 x=/run/extensions/psboot-test
 mkdir -p "$x/usr/lib/extension-release.d" "$x/usr/lib/modules/$k/extra"
 echo ID=_any > "$x/usr/lib/extension-release.d/extension-release.psboot-test"
 cp "$(modinfo -n "$m")" "$x/usr/lib/modules/$k/extra/"
 chcon -R --reference=/usr "$x/usr"
 systemctl reload-or-restart systemd-sysext.service
-found module '*/updates/below/extra/*'
+echo "PSBOOT-TEST extension on $(stat -c '%n %C' "$(modinfo -n "$m")")"
 rm -r "$x"
 systemctl reload-or-restart systemd-sysext.service
-found gone '*/kernel/*'
+echo "PSBOOT-TEST extension off $(modinfo -n "$m")"
 echo "PSBOOT-TEST selinux $(getenforce 2>/dev/null)"
 echo "PSBOOT-TEST label $(stat -c %C "$(modinfo -n "$m")" 2>/dev/null)"
 echo "PSBOOT-TEST digests $(cat /run/psboot-kernel/digests)"
@@ -296,8 +289,8 @@ CHECKS
     check "PSBOOT-TEST uname $want" "not booted on $want"
     check "PSBOOT-TEST modules .*psboot-kernel/modules" "/usr/lib/modules is not the bundle's"
     check "PSBOOT-TEST binds 1[[:space:]]*$" "the modules are bound again when psboot-kernel.service runs again"
-    check "PSBOOT-TEST extension module .*modules_object_t" "a system extension's module is not among the bundle's"
-    check "PSBOOT-TEST extension gone" "a system extension's module stays when the extension goes"
+    check "PSBOOT-TEST extension on .*/updates/below/extra/.*modules_object_t" "a system extension's module is not among the bundle's"
+    check "PSBOOT-TEST extension off .*/kernel/" "a system extension's module stays when the extension goes"
     check "PSBOOT-TEST modprobe " "no module loaded from the bundle"
     check "PSBOOT-TEST esp file" "the ESP's file is not in the bundle's firmware"
     check "PSBOOT-TEST timer" "the update timer is not loaded"
