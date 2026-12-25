@@ -288,7 +288,8 @@ A live image, and what its own installer puts on a disk, has no bundle yet: psbo
 its own directory (`psboot/` on its ESP), when there is one. `psboot-install kernel --to <that directory>` puts the
 platform's there, its signature checked as for a root; psboot itself checks none, as for any bundle, and under Secure
 Boot takes nothing from there. The bundle's timer then gives the installed system its own in its /var, and psboot boots
-that from the next start; `psbootctl setup` in that system does it at once. A live image's kernel is taken as one the
+that from the next start, or its own directory's again once that one failed twice; `psbootctl setup` in that system does
+it at once. A live image's kernel is taken as one the
 machine does not run (`psboot.kernel=entry` boots it all the same).
 
 The bundle also brings what an image not made for psboot lacks: conditions that skip bootupd's and greenboot's GRUB

@@ -63,6 +63,11 @@ if [ "$ARCH" != aarch64 ] && group menu; then
         told iso-own "booting the kernel in psboot's own directory" || { echo "iso-own: not on psboot's own bundle"; exit 1; }
         run entry-own "PSBOOT-QEMU-FINAL.*psboot-test=final.* psboot-test.own=1" "psboot.root=LABEL=kroot psboot.entry=test psboot.dir=LABEL=kroot:own"
         told entry-own PSBOOT-QEMU-EXTRA || { echo "entry-own: not the bundle's archive"; exit 1; }
+        WRITTEN="$W/boot.img" run split-own "PSBOOT-QEMU-FINAL.*psboot-test=split.* psboot-test.own=1" \
+            "psboot.root=LABEL=kboot psboot.entry=split psboot.dir=LABEL=kroot:own"
+        WRITTEN="$W/boot.img" run locked-own "PSBOOT-QEMU-FINAL.*psboot-test=locked" \
+            "psboot.root=LABEL=kboot psboot.entry=locked psboot.dir=LABEL=kroot:own"
+        ! told locked-own "booting the kernel in" || { echo "locked-own: not its own kernel"; exit 1; }
         # The disk an image was written to, after the image file.
         WRITTEN="$W/written.iso" KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:end,ret;psboot: ISO images:down,ret;psboot: PSBOOT_DD:ret;psboot: Kernel arguments for Live from disk?:ret" \
             run written "PSBOOT-QEMU-FINAL console=$CON psboot-test=written boot=casper" "psboot.root=LABEL=kroot"

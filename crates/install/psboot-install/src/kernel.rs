@@ -42,18 +42,20 @@ pub fn command(root: Option<&str>, default: Option<String>, identity: Option<Str
         Some(r) => (root_var(Path::new(r))?, None),
         None => (PathBuf::from("/var"), Running::here()),
     };
-    let image =
-        image(Some(&var), default.as_deref()).ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
+    // A /var that has none yet, of a system that runs on psboot's own: from where that is.
+    let runs = text(&Path::new(RUN).join(SIGNER)).and_then(|s| Signer::read(&s));
+    let from = default.as_deref().or(runs.as_ref().map(|s| s.image.as_str()));
+    let image = image(Some(&var), from).ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
     let named = default.zip(identity).map(|(image, identity)| Signer { image, identity }).filter(|s| s.image == image);
-    let signer = named.or_else(|| Signer::read(&text(&Path::new(RUN).join(SIGNER))?));
+    let signer = named.or(runs);
     let had = releases(&var);
     put(&Source::of(&image, None, signer.as_ref()), &var, running.as_ref())?;
     module_dirs(Path::new(root.unwrap_or("/")), &had, &releases(&var));
     Ok(())
 }
 
-/// `kernel --to DIR`: the platform's bundle in psboot's own directory, `dir`, mounted: what psboot boots a live image on,
-/// and a system installed from one until that has its own. `default` and `identity` as [`command`] has them.
+/// `kernel --to DIR`: the platform's bundle in psboot's own directory, `dir`, mounted: what psboot boots a live image
+/// on, and a system installed from one until that has its own. `default` and `identity` as [`command`] has them.
 pub fn for_psboot(dir: &Path, default: Option<String>, identity: Option<String>) -> Res {
     let image = image(None, default.as_deref()).ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
     let signer = default.zip(identity).map(|(image, identity)| Signer { image, identity });
@@ -429,6 +431,21 @@ fn put_held(source: &Source, held: Held, to: &To, running: Option<&Running>) -> 
         let kernel = files.iter().find(|(n, _)| n == KERNEL).map(|(_, d)| d.as_slice()).unwrap_or_default();
         keep(dir, previous, new, r, kernel)?;
     }
+    write(source, &held, &files, to).map_err(|e| {
+        // An ESP is small.
+        let _ = fs::remove_dir_all(new);
+        let size: usize = files.iter().map(|(_, d)| d.len()).sum();
+        format!("{e}; the bundle takes {} MiB, beside the one there until it is whole", size.div_ceil(1 << 20))
+    })?;
+    let release = files.iter().find(|(n, _)| n == RELEASE).map(|(_, d)| String::from_utf8_lossy(d).trim().to_string());
+    let by = source.signer.map_or_else(|| "its signature not checked".into(), |s| format!("signed by {}", s.identity));
+    log(&format!("{}: the kernel {} from {from}, {by}", dir.display(), release.unwrap_or_default()));
+    Ok(true)
+}
+
+/// The `files` of `held` and what an update asks of them, in place of the bundle there in one step.
+fn write(source: &Source, held: &Held, files: &[(String, Vec<u8>)], to: &To) -> Res {
+    let To { dir, new, .. } = to;
     let _ = fs::remove_dir_all(new);
     // An image can come without a /var/lib: made here, where SELinux labels nothing, its services could not write in it.
     for d in [new.parent().and_then(Path::parent), new.parent(), Some(new)].into_iter().flatten() {
@@ -437,7 +454,7 @@ fn put_held(source: &Source, held: Held, to: &To, running: Option<&Running>) -> 
             label(d, VAR_LIB_LABEL)?;
         }
     }
-    let (digests, named) = (format!("{}\n", held.digests), format!("{image}\n"));
+    let (digests, named) = (format!("{}\n", held.digests), format!("{}\n", source.image));
     let time = held.time.map(|t| format!("{t}\n"));
     let own = [(DIGESTS, digests.as_bytes()), (IMAGE, named.as_bytes())];
     let own = own.into_iter().chain(time.as_ref().map(|t| (SIGNED, t.as_bytes())));
@@ -449,11 +466,7 @@ fn put_held(source: &Source, held: Held, to: &To, running: Option<&Running>) -> 
             fs::set_permissions(&p, Permissions::from_mode(0o755)).map_err(|e| at(&p, e))?;
         }
     }
-    place(new, dir)?;
-    let release = files.iter().find(|(n, _)| n == RELEASE).map(|(_, d)| String::from_utf8_lossy(d).trim().to_string());
-    let by = source.signer.map_or_else(|| "its signature not checked".into(), |s| format!("signed by {}", s.identity));
-    log(&format!("{}: the kernel {} from {from}, {by}", dir.display(), release.unwrap_or_default()));
-    Ok(true)
+    place(new, dir)
 }
 
 /// The bundle in `dir` as the one in `previous` too, by hard links made in `new`, when the system runs on it: an update

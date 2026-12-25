@@ -60,8 +60,22 @@ cp "$VMLINUZ" "$W/root/own/kernel/vmlinuz"
 echo "file /psboot-test-extra $W/final 644" | t cpio > "$W/root/own/kernel/bundle.img"
 echo psboot-test.own=1 > "$W/root/own/kernel/cmdline"
 echo CONFIG_PSBOOT_TEST_NONE > "$W/root/own/kernel/native"
+mkdir "$W/root/var"
 truncate -s 160M "$W/root.img"
 mkfs.ext4 -q -L kroot -d "$W/root" "$W/root.img"
+# A /boot apart: an entry of that root, and one of a root that is not there, whose kernel's configuration is native.
+mkdir -p "$W/boot/loader/entries"
+cp "$W/root/boot/vmlinuz" "$W/boot/vmlinuz-1-test"
+cp "$W/final.img" "$W/boot/final.img"
+echo CONFIG_PSBOOT_TEST_NONE=y > "$W/boot/config-1-test"
+for k in split:vmlinuz:LABEL=kroot locked:vmlinuz-1-test:UUID=6b6f6f74-0000-4000-8000-00000000dead; do
+    IFS=: read -r name linux root <<< "$k"
+    printf '%s\n' "title $name" "linux /$linux" "initrd /final.img" "options console=$CON root=$root psboot-test=$name" \
+        > "$W/boot/loader/entries/$name.conf"
+done
+ln "$W/boot/vmlinuz-1-test" "$W/boot/vmlinuz"
+truncate -s 96M "$W/boot.img"
+mkfs.ext4 -q -L kboot -d "$W/boot" "$W/boot.img"
 
 test_uki() { # <out> <psboot-test value> [<ukify arguments>]: the entries' kernel and initrd as a UKI
     ukify build --efi-arch "$EFI" --linux "$PE" --uname "$KVER" --initrd "$W/final.img" --cmdline "console=$CON psboot-test=$2" "${@:3}" \

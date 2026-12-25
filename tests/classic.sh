@@ -55,6 +55,7 @@ systemctl list-timers --all --no-legend | grep -q psboot-kernel-update && say ti
 systemctl start --job-mode=ignore-dependencies psboot-kernel-update.service
 say update "$(cat /var/lib/psboot/test-update 2>/dev/null)"
 journalctl -b -o cat | grep 'avc:  denied' | grep -v 'permissive=1' | sed 's/^/PSBOOT-TEST avc /'
+journalctl -b -o cat | grep 'ordering cycle.*psboot-kernel' | sed 's/^/PSBOOT-TEST cycle /'
 systemctl list-units --failed --no-legend --plain | sed 's/^/PSBOOT-TEST failed /'
 say done
 systemctl --no-block poweroff
@@ -133,6 +134,7 @@ check "PSBOOT-TEST modprobe " "no module loaded from the bundle"
 check "PSBOOT-TEST timer" "the update timer is not loaded"
 check "PSBOOT-TEST update kernel" "the update service did not run the updater"
 check "PSBOOT-TEST done" "not up"
+! grep -a "PSBOOT-TEST cycle " <<<"$log" || { echo "$NAME: the bundle's units in a cycle"; bad=1; }
 ! grep -a "PSBOOT-TEST avc " <<<"$log" || { echo "$NAME: SELinux denials"; bad=1; }
 [ $bad = 0 ] || { echo "--- the log's end"; tail -c 6000 <<<"$log"; }
 exit $bad
