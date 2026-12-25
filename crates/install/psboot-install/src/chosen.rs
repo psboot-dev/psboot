@@ -7,15 +7,14 @@ use crate::free::{clean_after, open_rw, sector_of, shared_with_psboot};
 use crate::partition::Divided;
 use crate::root::Root;
 use crate::target::{Target, named_disk, none_writable};
-use crate::{Dev, Res, blkpg, log, mounts, open, part_path, with_mounted_as};
+use crate::{Dev, Res, blkpg, label, log, mounts, open, part_path, with_mounted_as};
 use psboot_blk::gpt::{self, Entry};
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Sysfs, members};
 use psboot_blk::view;
 use psboot_images::settings::{self, Filesystem};
 use std::fs::File;
-use std::io::{self, Seek, SeekFrom};
-use std::os::unix::ffi::OsStrExt;
+use std::io::{Seek, SeekFrom};
 use std::path::Path;
 
 /// What every SELinux policy of Fedora's calls the directory that has the homes.
@@ -58,19 +57,6 @@ fn chosen<'a>(table: &'a [Entry], uuid: &str) -> Res<&'a Entry> {
 fn home_karg(kind: &str, uuid: &str) -> Res<String> {
     let fs = Filesystem::named(kind)?;
     Ok(format!("systemd.mount-extra=UUID={uuid}:/var/home:{}:{}", fs.name, fs.mount_options))
-}
-
-/// The top of a file system made just now labelled as /home is, for an image with SELinux; one that has a label
-/// keeps it.
-fn label_home(top: &Path) -> Res {
-    let path = std::ffi::CString::new(top.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-    let (name, v) = (c"security.selinux".as_ptr(), format!("{HOME_LABEL}\0"));
-    let set = unsafe { libc::setxattr(path.as_ptr(), name, v.as_ptr().cast(), v.len(), libc::XATTR_CREATE) };
-    match io::Error::last_os_error() {
-        _ if set == 0 => Ok(()),
-        e if matches!(e.raw_os_error(), Some(libc::EEXIST | libc::ENOTSUP)) => Ok(()),
-        e => Err(format!("the label of {}: {e}", top.display())),
-    }
 }
 
 impl Chosen {
@@ -152,7 +138,7 @@ impl Target for Chosen {
         if let Some((_, home)) = &a.home {
             let opts = members(&Sysfs, Path::new(home)).join(",");
             let opts: &[&str] = if opts.is_empty() { &[] } else { &["-o", &opts] };
-            with_mounted_as(home, opts, label_home)?;
+            with_mounted_as(home, opts, |top| label(top, HOME_LABEL))?;
         }
         log(&format!("installing to {}", part_path(disk, a.entry.n)));
         Ok(())
