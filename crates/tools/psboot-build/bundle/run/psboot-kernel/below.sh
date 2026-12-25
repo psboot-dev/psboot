@@ -3,7 +3,7 @@
 # the bundle's updates/below, and the link to the kernel's headers where a package has those.
 r=/run/psboot-kernel v="$(uname -r)"
 m="$r/modules/$v" new=
-[ -d "$m" ] || exit 0
+[ -d "$m" ] && [ ! -e /etc/initrd-release ] || exit 0
 [ -e "$m/build" ] || [ ! -d "/usr/src/kernels/$v" ] || ln -sfn "/usr/src/kernels/$v" "$m/build"
 # Bound alone, /usr is without what is mounted on it.
 mkdir -p "$r/usr" && mount --bind /usr "$r/usr" || exit
