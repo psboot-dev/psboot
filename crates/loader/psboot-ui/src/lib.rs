@@ -12,6 +12,7 @@ use std::time::Duration;
 mod beep;
 mod bind;
 mod dialogs;
+mod disk_svg;
 mod evdev;
 mod fb;
 mod frame;

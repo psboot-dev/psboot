@@ -321,8 +321,8 @@ impl Theme {
     }
 
     /// An entry's icon as the menu draws it: its file system's own, else this theme's for one of its ids, else
-    /// its system's; psboot's own marks in `ink`. Of the entry's disk a PNG or ICNS only: an SVG can take
-    /// minutes to draw.
+    /// its system's; psboot's own marks in `ink`. An SVG of the entry's disk comes as the PNG a child drew of it
+    /// ([`crate::disk_svg`]): one can take minutes to draw.
     pub fn entry_icon<'a>(&self, look: &'a Look, ink: u32) -> Option<Cow<'a, [u8]>> {
         self.entry_with(look, |ids| self.icon_in(ids, ink))
     }
@@ -333,10 +333,19 @@ impl Theme {
     }
 
     fn entry_with<'a>(&self, look: &'a Look, of: impl Fn(&[String]) -> Option<Vec<u8>>) -> Option<Cow<'a, [u8]>> {
-        let disk = look.icon.as_deref().filter(|b| crate::icons::raster(b));
-        let own = disk.filter(|_| look.own);
-        let themed = if own.is_none() { of(&look.ids) } else { None };
-        own.map(Cow::Borrowed).or(themed.map(Cow::Owned)).or(disk.map(Cow::Borrowed))
+        let disk = || {
+            let b = look.icon.as_deref()?;
+            if crate::icons::raster(b) {
+                return Some(Cow::Borrowed(b));
+            }
+            crate::disk_svg::png(b).map(|p| Cow::Owned(p.to_vec()))
+        };
+        if look.own
+            && let Some(d) = disk()
+        {
+            return Some(d);
+        }
+        of(&look.ids).map(Cow::Owned).or_else(|| if look.own { None } else { disk() })
     }
 
     /// The icons of the theme [`Theme::load`] would take, and nothing else of it.
@@ -392,9 +401,15 @@ mod tests {
         // Not a picture too big for an icon.
         let big = crate::icons::tests::png_file(2048, 8, [1, 2, 3]);
         assert_eq!(&*t.entry_icon(&look(true, &big, "fedora"), 0).unwrap(), b"png");
-        // Not an SVG of the disk's.
-        assert_eq!(&*t.entry_icon(&look(true, b"<svg/>", "fedora"), 0).unwrap(), b"png");
-        assert!(t.entry_icon(&look(false, b"<svg/>", "arch"), 0).is_none());
+        // An SVG of the disk's as the PNG drawn of it; none where it cannot be drawn.
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4"/></svg>"##;
+        #[cfg(feature = "svg")]
+        assert!(crate::icons::raster(&t.entry_icon(&look(true, svg, "fedora"), 0).unwrap()));
+        #[cfg(feature = "svg")]
+        assert!(crate::icons::raster(&t.entry_icon(&look(false, svg, "arch"), 0).unwrap()));
+        assert_eq!(&*t.entry_icon(&look(false, svg, "fedora"), 0).unwrap(), b"png");
+        assert_eq!(&*t.entry_icon(&look(true, b"<svg", "fedora"), 0).unwrap(), b"png");
+        assert!(t.entry_icon(&look(false, b"<svg", "arch"), 0).is_none());
         assert!(t.entry_icon(&Look { ids: ids(&["arch"]), ..Default::default() }, 0).is_none());
         fs::remove_dir_all(dir).unwrap();
     }
