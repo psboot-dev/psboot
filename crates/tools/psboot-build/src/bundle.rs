@@ -458,10 +458,13 @@ mod tests {
         for (p, mode, _) in PSBOOTCTL_UNITS.iter().filter(|(_, m, _)| m & 0o170000 == cpio::FILE) {
             let (got, b) = get(&format!("{system}/{p}")).unwrap();
             let b = String::from_utf8_lossy(b);
-            assert!(
-                got == *mode && b.contains("ExecStart=/run/psboot-kernel/bin/psbootctl ") && !b.contains("=/usr/"),
-                "{b}"
-            );
+            let runs = !p.ends_with(".service") || b.contains("ExecStart=/run/psboot-kernel/bin/psbootctl ");
+            assert!(got == *mode && runs && !b.contains("=/usr/"), "{b}");
+        }
+        // Ubuntu's two units after boot-complete.target, out of the cycle with psboot-health.service.
+        for u in ["grub2-common", "grub-initrd-fallback"] {
+            let conf = get(&format!("{system}/{u}.service.d/psboot.conf")).unwrap();
+            assert!(String::from_utf8_lossy(conf.1).contains("\nDefaultDependencies=no\n"));
         }
         let update = String::from_utf8_lossy(get(&format!("{system}/psboot-update.service")).unwrap().1).into_owned();
         assert!(update.contains("\nConditionPathExists=/var/lib/psboot/kernel/psboot.efi\n"), "{update}");
