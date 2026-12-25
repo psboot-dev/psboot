@@ -98,6 +98,11 @@ pub trait Installer: Sync {
         let _ = drive;
         Err("the installer repairs nothing".into())
     }
+    /// Starts setting the clock of a machine that keeps none, on psboot's network, which is up: its log as
+    /// [`Installer::start`]'s. None, the default, for one that does not.
+    fn clock(&self) -> Option<Result<Child, String>> {
+        None
+    }
     /// The host it updates psboot's own boot files from ([`Installer::update`]); None, the default, for one that
     /// does not.
     fn updates_from(&self) -> Option<&str> {

@@ -1,11 +1,11 @@
 //! The clock of a machine that keeps none (an Apple Silicon Mac under psboot reads 1970), before a registry or an
-//! update's host is used: set to when the installer was built, then to the time the host's answer says when that is
-//! later. A certificate issued since the build is not valid yet by that first time, so the host is asked its time on
-//! a connection of its own, which takes such a certificate and is checked like any other in everything else
-//! (psboot_clock, as psboot's https plugin does it); what is downloaded comes on connections checked as usual, once
-//! the clock is set. A clock that is set is left alone.
-use crate::log;
+//! update's host is used, and once psboot's network is up ([`command`]): set to the time the host's answer says, or
+//! to when the installer was built when that is later or the host says none. A certificate issued since the build is
+//! not valid yet by the build's time, so the host is asked its time on a connection of its own, which takes such a
+//! certificate and is checked like any other in everything else (psboot_clock, as psboot's https plugin does it);
+//! what is downloaded comes on connections checked as usual, once the clock is set. A clock that is set is left alone.
 use crate::store::registry_of;
+use crate::{Res, log};
 use psboot_clock::{decide, http_date};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,32 +20,49 @@ fn now() -> u64 {
 
 /// Sets the clock before image's registry is looked at, when it reads earlier than the build.
 pub fn set_if_unset(image: &str) {
-    set_by(&registry_of(image), || psboot_registry::date(image))
+    set_by(&registry_of(image), |built| psboot_registry::date(image, built))
 }
 
 /// Sets the clock before `host` is used, when it reads earlier than the build: `date` has host's time, an HTTP date,
-/// asked once the clock reads the build's (psboot_registry::date_of asks so that a certificate issued since the
-/// build does not stand in the way).
-pub fn set_by(host: &str, date: impl FnOnce() -> Result<String, String>) {
+/// its certificates checked as of the build's time it is given at least. The clock is set once, to what it stays:
+/// another run that finds it set does not ask.
+pub fn set_by(host: &str, date: impl FnOnce(u64) -> Result<String, String>) {
     let (was, built) = (now(), built());
     if was >= built {
         return;
     }
     let unset = format!("the clock was not set ({})", day(was));
-    if let Err(e) = set(built) {
-        return log(&format!("{unset} and cannot be set: {e}"));
+    let (to, why) = match served(was, built, date) {
+        Ok(to) if to > built => (to, format!("as {host} says")),
+        Ok(_) => (built, format!("when this installer was built; {host}'s time is earlier")),
+        Err(e) => (built, format!("when this installer was built; {host}'s time: {e}")),
+    };
+    log(&match set(to) {
+        Ok(()) => format!("{unset}: now {}, {why}", minute(to)),
+        Err(e) => format!("{unset} and cannot be set to {}, {why}: {e}", minute(to)),
+    });
+}
+
+/// `clock`: psboot runs it once its network is up. Sets a clock that is not set by the registry of the installer's
+/// runtime; without its answer the clock stays as it is, for the download that needs it to ask again.
+pub fn command() -> Res {
+    let (was, built, runtime) = (now(), built(), &crate::config::config().runtime);
+    if was >= built {
+        return Ok(());
     }
-    let at_build = format!("{unset}: now {}, when this installer was built", minute(built));
-    let served = date().and_then(|d| http_date(&d).ok_or_else(|| format!("{d:?}: not a date")));
-    let to = decide(was, built, served.as_ref().ok().copied()).unwrap_or(built);
-    match served {
-        Err(e) => log(&format!("{at_build}; {host}'s time: {e}")),
-        Ok(_) if to == built => log(&format!("{at_build}; {host}'s time is earlier")),
-        Ok(_) => match if to > now() { set(to) } else { Ok(()) } {
-            Ok(()) => log(&format!("{unset}: now {}, as {host} says", minute(to))),
-            Err(e) => log(&format!("{at_build}; to {host}'s time: {e}")),
-        },
-    }
+    let host = registry_of(runtime);
+    let to = served(was, built, |built| psboot_registry::date(runtime, built))
+        .map_err(|e| format!("the clock is not set ({}); {host}'s time: {e}", day(was)))?;
+    set(to).map_err(|e| format!("the clock is not set ({}) and cannot be: {e}", day(was)))?;
+    log(&format!("the clock was not set ({}): now {}, as {host} says", day(was), minute(to)));
+    Ok(())
+}
+
+/// What a clock that reads `was` becomes by the answer of `date`: never earlier than `built`.
+fn served(was: u64, built: u64, date: impl FnOnce(u64) -> Result<String, String>) -> Result<u64, String> {
+    let d = date(built)?;
+    let served = http_date(&d).ok_or_else(|| format!("{d:?}: not a date"))?;
+    Ok(decide(was, built, Some(served)).unwrap_or(was))
 }
 
 /// Sets the clock to `t`, a time a loader handed over.
@@ -96,6 +113,21 @@ mod tests {
     #[test]
     fn built_is_a_time() {
         assert!(built() > 1_700_000_000, "BUILT is {}", env!("BUILT"));
+    }
+
+    #[test]
+    fn a_servers_time() {
+        const DATE: &str = "Sun, 13 Dec 2026 23:30:00 GMT";
+        let at = |built, date: &str| {
+            served(76, built, |floor| {
+                assert_eq!(floor, built);
+                Ok(date.into())
+            })
+        };
+        assert_eq!(at(1797000000, DATE), Ok(1797204600));
+        assert_eq!(at(1798000000, DATE), Ok(1798000000));
+        assert_eq!(at(1797000000, "now"), Err("\"now\": not a date".into()));
+        assert_eq!(served(76, 1797000000, |_| Err("no Date".into())), Err("no Date".into()));
     }
 
     #[test]

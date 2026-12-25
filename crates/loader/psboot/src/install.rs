@@ -137,6 +137,17 @@ pub(crate) fn net() -> Option<String> {
     None
 }
 
+/// The clock of a machine that keeps none, set by the installer once the network is up: certificates are checked by
+/// it. What downloads before it is done asks for the time itself.
+#[cfg(feature = "net")]
+pub(crate) fn set_clock() {
+    match installer().and_then(|i| i.clock()) {
+        Some(Ok(child)) => child::logged(child, "clock"),
+        Some(Err(e)) => log!("clock: {e}"),
+        None => {}
+    }
+}
+
 mod api;
 mod child;
 mod flow;

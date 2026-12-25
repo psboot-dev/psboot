@@ -332,6 +332,10 @@ impl Installer for Free {
         spawn(&["partitioner"])
     }
 
+    fn clock(&self) -> Option<Result<Child, String>> {
+        Some(spawn(&["clock"]))
+    }
+
     fn partition(&self, drive: &str, _erase: bool) -> Result<Child, String> {
         spawn(&["partition", drive])
     }

@@ -189,6 +189,19 @@ pub(super) fn failed(doing: Doing, last: &[String], console: bool) -> String {
     format!("{}\n\nThe whole log: {whole}", last.join("\n"))
 }
 
+/// Waits for `child`, which no screen shows, its output in psboot's log.
+#[cfg(feature = "net")]
+pub(crate) fn logged(child: Child, noun: &str) {
+    match child.wait_with_output() {
+        Ok(o) => {
+            for l in [o.stdout, o.stderr].iter().flat_map(|b| b.split(|&c| c == b'\n')).filter(|l| !l.is_empty()) {
+                log!("{noun}: {}", String::from_utf8_lossy(l).trim_end());
+            }
+        }
+        Err(e) => log!("{noun}: {e}"),
+    }
+}
+
 /// The child's output into `log`, a line at a time, and once it ends whether it succeeded.
 fn follow(mut child: Child, log: Arc<Log>, noun: &'static str) -> Arc<Mutex<Option<bool>>> {
     let ok = Arc::new(Mutex::new(None));
