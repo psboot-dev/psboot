@@ -4,34 +4,35 @@ use psboot_core::{rooted, uki};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The root the entry's `options` name and its /var, when that has a bundle: on /mnt, else mounted on [`ROOT`] and,
+/// The root the entry's `options` name and its /var, when `has` finds what it looks for there: on /mnt, else mounted on [`ROOT`] and,
 /// a /var that is a subvolume or a file system of its own, on [`VAR`].
-pub fn root_and_var(options: &[String]) -> Option<(PathBuf, PathBuf)> {
+pub fn root_and_var(options: &[String], has: &dyn Fn(&Path) -> bool) -> Option<(PathBuf, PathBuf)> {
+    let var_of = |tree: &Path| Some(tree.join("var")).filter(|v| has(v));
     let subvol = value(options, "rootflags=").and_then(subvol);
     let mnt = Path::new(MNT);
     let inside = disk::subvolume(mnt).unwrap_or_default();
     if (subvol.is_none() || subvol == Some(inside.trim_matches('/')))
-        && let Some(var) = with_bundle(mnt.join("var"))
+        && let Some(var) = var_of(mnt)
     {
         return Some((mnt.into(), var));
     }
     let dev = value(options, "root=").and_then(disk::node)?;
     on_root(&dev, subvol.is_some(), |root, replay| {
         let tree = rooted::real(root, subvol.unwrap_or(".")).ok()?;
-        let var = with_bundle(tree.join("var")).or_else(|| own_var(&tree, replay))?;
+        let var = var_of(&tree).or_else(|| own_var(&tree, replay, has))?;
         Some((tree, var))
     })
 }
 
-/// The /var of the root `tree` that its fstab mounts, when that has a bundle.
-fn own_var(tree: &Path, replay: bool) -> Option<PathBuf> {
+/// The /var of the root `tree` that its fstab mounts, when `has` finds what it looks for there.
+fn own_var(tree: &Path, replay: bool, has: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
     let fstab = fs::read_to_string(rooted::real(tree, "etc/fstab").ok()?).ok()?;
     let (spec, subvol) = var_in(&fstab)?;
     let dev = disk::node(spec)?;
     if !read_only(&dev, VAR, subvol.is_some(), replay) {
         return None;
     }
-    let var = rooted::real(Path::new(VAR), subvol.unwrap_or(".")).ok().and_then(with_bundle);
+    let var = rooted::real(Path::new(VAR), subvol.unwrap_or(".")).ok().filter(|v| has(v));
     if var.is_none() {
         disk::umount(VAR_C);
     }
@@ -59,10 +60,6 @@ fn release(kernel: &Path) -> Option<String> {
     let dir = kernel.parent()?;
     let modules = || dir.parent().and_then(Path::file_name).is_some_and(|d| d == "modules");
     (name == "linux" || name == "vmlinuz" && modules()).then(|| dir.file_name()?.to_str().map(String::from))?
-}
-
-fn with_bundle(var: PathBuf) -> Option<PathBuf> {
-    var.join(bundle::DIR).is_dir().then_some(var)
 }
 
 /// What /var is mounted from in `fstab`, and the subvolume.

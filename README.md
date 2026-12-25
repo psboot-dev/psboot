@@ -284,6 +284,13 @@ refuses others it knows. `/var` may be a btrfs subvolume or a file system of its
 in LUKS when `/boot` is not: psboot then opens nothing, and boots the entry's kernel. "Previous kernel" is in the menu
 only where `/var` is with the root psboot lists; the return after two failed starts works everywhere.
 
+A live image, and what its own installer puts on a disk, has no bundle yet: psboot boots both on the one in `kernel/` in
+its own directory (`psboot/` on its ESP), when there is one. `psboot-install kernel --to <that directory>` puts the
+platform's there, its signature checked as for a root; psboot itself checks none, as for any bundle, and under Secure
+Boot takes nothing from there. The bundle's timer then gives the installed system its own in its /var, and psboot boots
+that from the next start; `psbootctl setup` in that system does it at once. A live image's kernel is taken as one the
+machine does not run (`psboot.kernel=entry` boots it all the same).
+
 The bundle also brings what an image not made for psboot lacks: conditions that skip bootupd's and greenboot's GRUB
 units where there is no `/boot/grub2/grubenv`; a first user, asked for on the console, where nobody can log in and the
 image has no setup of its own (`systemd.firstboot=no` turns that off); with `PSBOOTCTL=`, psbootctl in

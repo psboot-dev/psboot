@@ -57,6 +57,12 @@ if [ "$ARCH" != aarch64 ] && group menu; then
         KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:end,ret;psboot: ISO images:ret;psboot: test.iso:ret;psboot: Kernel arguments for Try psboot test?:ret" \
             run iso "PSBOOT-QEMU-FINAL console=$CON psboot-test=iso iso-scan/filename=/isos/test.iso --- quiet" "psboot.root=LABEL=kroot"
         told iso PSBOOT-QEMU-EXTRA || { echo "iso: not both initrds"; exit 1; }
+        # On the kernel bundle in psboot's own directory: the image, and an entry of a system without one.
+        KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:end,ret;psboot: ISO images:ret;psboot: test.iso:ret;psboot: Kernel arguments for Try psboot test?:ret" \
+            run iso-own "PSBOOT-QEMU-FINAL.*psboot-test=iso.* psboot-test.own=1" "psboot.root=LABEL=kroot psboot.dir=LABEL=kroot:own"
+        told iso-own "booting the kernel in psboot's own directory" || { echo "iso-own: not on psboot's own bundle"; exit 1; }
+        run entry-own "PSBOOT-QEMU-FINAL.*psboot-test=final.* psboot-test.own=1" "psboot.root=LABEL=kroot psboot.entry=test psboot.dir=LABEL=kroot:own"
+        told entry-own PSBOOT-QEMU-EXTRA || { echo "entry-own: not the bundle's archive"; exit 1; }
         # The disk an image was written to, after the image file.
         WRITTEN="$W/written.iso" KEYS=end,left,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:end,ret;psboot: ISO images:down,ret;psboot: PSBOOT_DD:ret;psboot: Kernel arguments for Live from disk?:ret" \
             run written "PSBOOT-QEMU-FINAL console=$CON psboot-test=written boot=casper" "psboot.root=LABEL=kroot"

@@ -180,13 +180,18 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 - In an image store: `psboot/images/kernel-<12 hex>/`, an OCI image layout of the artifact, the 12 hex digits the
   first of its manifest digest, its `index.json` naming it by the artifact's reference. `psboot-install store` writes
   it; an install reads it before the registry.
+- `kernel/` in psboot's own directory: a bundle for an entry whose /var has none, when its kernel is not one the machine
+  runs, and for a live image, an entry that names no root on a disk but has an initramfs, whatever its kernel. Of the
+  files above it has `vmlinuz`, `bundle.img`, `cmdline`, `release`, `native`, `esp`, `format`, `digests`, `image` and
+  `signed`. `psboot-install kernel --to DIR` writes it, by the way of `kernel.new`, and always the platform's usual one,
+  not a variant. It has no tries and no previous one. Not read under Secure Boot.
 - `/var` is a layout's (bootc's), else the root's own: in the subvolume `rootflags=subvol=` names, or where the root's
   `/etc/fstab` mounts it from.
 - `/usr/lib/modules/<release>/`, empty, in a root installed from packages: `psboot-install kernel` makes one for each
-  bundle, and the bundle's unit binds its modules to it. Without it, as in an image, the unit binds the modules over all
+  bundle, the bundle's unit where it can, and that binds its modules to it. Without it, as in an image, the unit binds the modules over all
   of `/usr/lib/modules`.
 - In the OS: `psboot-kernel-update.timer` runs `/run/psboot-kernel/update kernel` a few minutes after each boot and
-  daily. `update` is `UPDATER=`: psboot-install or ps5-install. Its service lets it write below `/var/lib/psboot`,
+  daily, not where `/var/lib` is in memory (a live image). `update` is `UPDATER=`: psboot-install or ps5-install. Its service lets it write below `/var/lib/psboot`,
   in `/usr/lib/modules` and in a `/tmp` of its own, nowhere else.
 - Modules of a system extension for the bundle's kernel, in `/usr/lib/modules/<release>/extra` and `updates`, are copied
   to `updates/below` of the bundle's whenever `systemd-sysext.service` starts or reloads, by a drop-in of that.

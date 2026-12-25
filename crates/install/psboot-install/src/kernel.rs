@@ -9,7 +9,7 @@ use crate::{Res, label, log, step};
 use psboot_bootc_layout::root_var;
 use psboot_core::kernel_bundle::configs;
 use psboot_formats::kernel_bundle::{
-    DIGESTS, DIR, EFI, FILES, FORMAT, GOOD, HOOK, IMAGE, KERNEL, NATIVE, NEW, PREVIOUS, RELEASE, RUN, SIGNATURE,
+    DIGESTS, DIR, EFI, ESP, FILES, FORMAT, GOOD, HOOK, IMAGE, KERNEL, NATIVE, NEW, PREVIOUS, RELEASE, RUN, SIGNATURE,
     SIGNED, SIGNER, SUMS, TRIES, kept, native_in, readable, words,
 };
 use psboot_images::oci::{self, Image};
@@ -50,6 +50,18 @@ pub fn command(root: Option<&str>, default: Option<String>, identity: Option<Str
     put(&Source::of(&image, None, signer.as_ref()), &var, running.as_ref())?;
     module_dirs(Path::new(root.unwrap_or("/")), &had, &releases(&var));
     Ok(())
+}
+
+/// `kernel --to DIR`: the platform's bundle in psboot's own directory, `dir`, mounted: what psboot boots a live image on,
+/// and a system installed from one until that has its own. `default` and `identity` as [`command`] has them.
+pub fn for_psboot(dir: &Path, default: Option<String>, identity: Option<String>) -> Res {
+    let image = image(None, default.as_deref()).ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
+    let signer = default.zip(identity).map(|(image, identity)| Signer { image, identity });
+    if !dir.is_dir() {
+        return Err(format!("{}: no such directory", dir.display()));
+    }
+    let source = Source::of(&image, None, signer.as_ref());
+    put_held(&source, source.held()?, &To::psboot(dir), None).map(drop)
 }
 
 /// `signed DIR IMAGE WORKFLOW`: the bundle's files in `dir` against its list and signature there.
@@ -356,17 +368,40 @@ fn at(p: &Path, e: std::io::Error) -> String {
     format!("{}: {e}", p.display())
 }
 
+/// Where a bundle goes: a /var's, or psboot's own directory, which has the files psboot reads alone.
+struct To {
+    dir: PathBuf,
+    new: PathBuf,
+    previous: PathBuf,
+    psboot: bool,
+}
+
+impl To {
+    fn var(var: &Path) -> To {
+        To { dir: var.join(DIR), new: var.join(NEW), previous: var.join(PREVIOUS), psboot: false }
+    }
+
+    fn psboot(dir: &Path) -> To {
+        let named = |n: &str| dir.join(Path::new(n).file_name().unwrap_or_default());
+        To { dir: named(DIR), new: named(NEW), previous: named(PREVIOUS), psboot: true }
+    }
+
+    fn takes(&self, name: &str) -> bool {
+        !self.psboot || FILES.contains(&name) || [ESP, FORMAT].contains(&name)
+    }
+}
+
 /// source's files into var's bundle, unless it has them already: written beside it, then swapped in whole. The bundle
 /// there is kept as the previous one when it is the `running` one. Whether the files were new.
 fn put(source: &Source, var: &Path, running: Option<&Running>) -> Res<bool> {
-    put_held(source, source.held()?, var, running)
+    put_held(source, source.held()?, &To::var(var), running)
 }
 
-fn put_held(source: &Source, held: Held, var: &Path, running: Option<&Running>) -> Res<bool> {
+fn put_held(source: &Source, held: Held, to: &To, running: Option<&Running>) -> Res<bool> {
     let image = source.image;
-    let dir = var.join(DIR);
+    let To { dir, new, previous, .. } = to;
     let from = source.stored.map_or_else(|| image.to_string(), |l| l.to_string());
-    let names: Vec<&str> = held.files.iter().map(|(n, _)| n.as_str()).collect();
+    let names: Vec<&str> = held.files.iter().map(|(n, _)| n.as_str()).filter(|n| to.takes(n)).collect();
     // Every file: one an updater before this one did not know, it left out.
     if fs::read_to_string(dir.join(DIGESTS)).is_ok_and(|d| d.trim() == held.digests)
         && names.iter().all(|f| dir.join(f).is_file())
@@ -390,14 +425,13 @@ fn put_held(source: &Source, held: Held, var: &Path, running: Option<&Running>) 
         return Err(format!("{image} is a bundle of format {}, newer than this program: not taken", format.trim()));
     }
     let files = source.files(&held, &names)?;
-    let new = var.join(NEW);
     if let Some(r) = running {
         let kernel = files.iter().find(|(n, _)| n == KERNEL).map(|(_, d)| d.as_slice()).unwrap_or_default();
-        keep(&dir, &var.join(PREVIOUS), &new, r, kernel)?;
+        keep(dir, previous, new, r, kernel)?;
     }
-    let _ = fs::remove_dir_all(&new);
+    let _ = fs::remove_dir_all(new);
     // An image can come without a /var/lib: made here, where SELinux labels nothing, its services could not write in it.
-    for d in [new.parent().and_then(Path::parent), new.parent(), Some(&new)].into_iter().flatten() {
+    for d in [new.parent().and_then(Path::parent), new.parent(), Some(new)].into_iter().flatten() {
         if !d.is_dir() {
             fs::create_dir_all(d).map_err(|e| at(d, e))?;
             label(d, VAR_LIB_LABEL)?;
@@ -415,7 +449,7 @@ fn put_held(source: &Source, held: Held, var: &Path, running: Option<&Running>) 
             fs::set_permissions(&p, Permissions::from_mode(0o755)).map_err(|e| at(&p, e))?;
         }
     }
-    place(&new, &dir)?;
+    place(new, dir)?;
     let release = files.iter().find(|(n, _)| n == RELEASE).map(|(_, d)| String::from_utf8_lossy(d).trim().to_string());
     let by = source.signer.map_or_else(|| "its signature not checked".into(), |s| format!("signed by {}", s.identity));
     log(&format!("{}: the kernel {} from {from}, {by}", dir.display(), release.unwrap_or_default()));
@@ -599,6 +633,14 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(kept.join(IMAGE)).unwrap(), format!("{B}\n"));
         assert_eq!(image(Some(&var), None).as_deref(), Some(B));
         assert_eq!(put(&source, &var, None), Ok(false));
+        // In psboot's own directory, what psboot reads alone.
+        let own = t.join("psboot");
+        for new in [true, false] {
+            assert_eq!(put_held(&source, source.held().unwrap(), &To::psboot(&own), None), Ok(new));
+        }
+        let mut there: Vec<_> = fs::read_dir(own.join("kernel")).unwrap().map(|f| f.unwrap().file_name()).collect();
+        there.sort();
+        assert_eq!(there, ["bundle.img", "cmdline", DIGESTS, "format", IMAGE, "native", "release", "vmlinuz"]);
         fs::remove_file(kept.join("other")).unwrap();
         assert_eq!(put(&source, &var, None), Ok(true), "left out by an updater that did not know it");
         // Not one of a later format, two files of one name, or one of them missing; what is there stays.
@@ -691,7 +733,7 @@ pub(crate) mod tests {
                     Some(_) => signer.listed(sums.as_bytes(), time).map(Some),
                 })
             });
-            put_held(&source, held?, &var, None)
+            put_held(&source, held?, &To::var(&var), None)
         };
         let e = take("k1", "k1", None, 0).unwrap_err();
         assert_eq!(e, format!("{B} is not signed: it has no {SIGNATURE}"));
