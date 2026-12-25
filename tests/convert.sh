@@ -3,7 +3,7 @@
 # composefs, back, to ext4 again, to btrfs on composefs for good, then to ostree there, back, and for good. What the
 # old install has of its own comes along each time: a home, a user, a file added to /etc and one deleted. It also goes
 # back and finishes from the directory where 0.1's method kept the old install.
-# Usage: sudo tests/convert.sh <psboot-install, whose own runtime is the one to test> <image with systemd-boot>
+# Usage: sudo tests/convert.sh <psboot-install, whose own runtime is the one to test> <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
 IMAGE="$2"

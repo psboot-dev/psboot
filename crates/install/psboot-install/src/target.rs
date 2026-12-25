@@ -80,7 +80,7 @@ pub(crate) fn install_by(
     root: &Root,
     prepared: Option<&mut bool>,
 ) -> Res<Kept> {
-    crate::backends::check(runtime, image, t.shared_esp().as_deref(), root)?;
+    crate::backends::check(runtime, image, root)?;
     if let Some(prepared) = prepared {
         crate::step("Preparing the drive");
         t.prepare(image, root)?;

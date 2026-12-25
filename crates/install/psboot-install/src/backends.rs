@@ -45,8 +45,8 @@ fn parse(text: &str) -> Vec<(&str, Vec<Need<'_>>)> {
 
 /// Refuses `image` on r's backend when the method has no such backend, or the image lacks what it needs. A method of
 /// contract 3 does not say, and a registry's image is looked in once it is written ([`check_tree`]).
-pub fn check(runtime: &Runtime, image: &str, shared_esp: Option<&str>, r: &Root) -> Res {
-    let Some(text) = runtime.backends(shared_esp)? else { return Ok(()) };
+pub fn check(runtime: &Runtime, image: &str, r: &Root) -> Res {
+    let Some(text) = runtime.backends()? else { return Ok(()) };
     let (all, name) = (parse(&text), r.backend.name());
     let Some((_, needs)) = all.iter().find(|b| b.0 == name) else {
         let has: Vec<_> = all.iter().map(|b| b.0).collect();
@@ -78,11 +78,11 @@ fn refusal(all: &[(&str, Vec<Need>)], image: &str, name: &str, n: &Need) -> Stri
 }
 
 /// [`check`] for a registry's image, in the tree the method installed from it, before the root counts as installed.
-pub fn check_tree(runtime: &Runtime, image: &str, tree: &Path, shared_esp: Option<&str>, r: &Root) -> Res {
+pub fn check_tree(runtime: &Runtime, image: &str, tree: &Path, r: &Root) -> Res {
     if r.stored.image.is_some() {
         return Ok(());
     }
-    let Some(text) = runtime.backends(shared_esp)? else { return Ok(()) };
+    let Some(text) = runtime.backends()? else { return Ok(()) };
     let (all, name) = (parse(&text), r.backend.name());
     let needs = all.iter().find(|b| b.0 == name).map_or(&[][..], |b| &b.1);
     match tree_lacks(tree, needs) {
@@ -233,7 +233,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::store::Layout;
 
-    /// What psboot-method says for an ESP of its own.
+    /// What a method may say.
     pub(crate) const NEEDS: &str = "ostree\n\
         composefs usr/lib/systemd/boot/efi/systemd-boot*.efi systemd-boot\n\
         composefs initramfs:usr/lib/bootc/initramfs-setup bootc's initramfs-setup, which mounts the root\n";

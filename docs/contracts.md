@@ -87,17 +87,18 @@ deleted, so a digest stays good.
 - Mounted in the runtime: the host's `/dev`, a tmpfs on `/dev/shm`, `/proc`, `/sys`, cgroup2 on `/sys/fs/cgroup` and
   a tmpfs on `/tmp`. The runtime has a copy of the host's `/etc/resolv.conf`. The host has `/var/lib/containers`,
   `/var/tmp` and `/run/udev`. The installer takes these mounts away when the method is done.
-- `backends [--shared-esp ESP]` prints the backends the method installs on, the one to offer first at the top: a line
-  `NAME` for one that takes any image, else a line `NAME PATH WHAT` for each file an image must have for it. PATH is
+- `backends` prints the backends the method installs on, the one to offer first at the top: a line `NAME` for one that
+  takes any image, else a line `NAME PATH WHAT` for each file an image must have for it. PATH is
   from the image's root, with one `*` for any characters of a name; `initramfs:PATH` is a file in the initramfs beside
-  the image's kernel (`usr/lib/modules/*/initramfs.img`). WHAT is the file's name for the user. `--shared-esp` as in
-  `install`. The installer asks before it writes to a drive, and refuses a backend that is not there, or for an image in
-  an image store that lacks one of the files. A registry's image it looks in once the method has installed it, before it
-  sets the root's label.
+  the image's kernel (`usr/lib/modules/*/initramfs.img`). WHAT is the file's name for the user. The
+  installer asks before it writes to a drive, and refuses a backend that is not there, or for an image in an image
+  store that lacks one of the files. A registry's image it looks in once the method has installed it, before it sets
+  the root's label.
 - `install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP] [--home HOME]
   --filesystem ext4|btrfs|xfs --backend ostree|composefs --label LABEL [-- ARGS]` makes the root's file system
   on PART, installs IMAGE there with ARGS, leaves the root mounted writable on `/target`, and writes the path of the
-  installed tree, in the runtime, to `/run/psboot-install/tree`. `--esp` is formatted (FAT) for the root's boot files.
+  installed tree, in the runtime, to `/run/psboot-install/tree`. `--esp` is formatted (FAT) for the
+  root's boot files; the method puts no loader there, which is the installer's to write, and needs none in the image.
   `--shared-esp` (composefs only) keeps the platform's loader: it is not formatted, every file on it before is there
   after, the same, and the root's boot entry and kernel go beside them. The installer sets the root's label last, then
   writes the platform's boot files: a root without its label is an unfinished install.
