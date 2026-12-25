@@ -148,14 +148,12 @@ impl Runtime<'_> {
         inside_code(self.root, METHOD, args, terminal, &[&[("METHOD_CONTRACT", self.contract)], env].concat())
     }
 
-    /// What `METHOD backends` says ([`crate::backends`]) for a root whose boot files go to `shared_esp`, if there is
-    /// one; None from a method of contract 3, which has no such command.
-    pub fn backends(&self, shared_esp: Option<&str>) -> Res<Option<String>> {
+    /// What `METHOD backends` says ([`crate::backends`]); None from a method of contract 3, which has no such command.
+    pub fn backends(&self) -> Res<Option<String>> {
         if self.contract == "3" {
             return Ok(None);
         }
-        let args = [&["backends"][..], &shared_esp.map_or(vec![], |e| vec!["--shared-esp", e])].concat();
-        let o = chrooted(self.root, METHOD, &args, false, &[("METHOD_CONTRACT", self.contract)])?.output();
+        let o = chrooted(self.root, METHOD, &["backends"], false, &[("METHOD_CONTRACT", self.contract)])?.output();
         let o = o.map_err(|e| format!("{METHOD}: {e}"))?;
         if !o.status.success() {
             return Err(format!(
@@ -206,8 +204,7 @@ impl Runtime<'_> {
         let tree = root.join(TREE.trim_start_matches('/'));
         let tree = fs::read_to_string(&tree).map_err(|e| format!("{}: {e}", tree.display()))?;
         let tree = root.join(tree.trim().trim_start_matches('/'));
-        let shared = esp.and_then(|e| if let Esp::Shared(e) = e { Some(e.as_str()) } else { None });
-        crate::backends::check_tree(self, image, &tree, shared, r)?;
+        crate::backends::check_tree(self, image, &tree, r)?;
         step("Writing the boot files");
         set_label(&root.join(TARGET.trim_start_matches('/')), &r.label)?;
         then(&tree)?;

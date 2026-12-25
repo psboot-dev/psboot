@@ -72,15 +72,10 @@ impl Filesystem {
     }
 }
 
-/// What each backend needs of an image, as the contract's `backends` prints it. bootc's bootctl takes systemd-boot from
-/// the image, but with a shared ESP it installs none ([`shared`]).
-pub fn backends(shared_esp: bool) -> String {
-    let systemd_boot = "composefs usr/lib/systemd/boot/efi/systemd-boot*.efi systemd-boot\n";
-    format!(
-        "ostree\n{}composefs initramfs:usr/lib/bootc/initramfs-setup bootc's initramfs-setup, which mounts the root\n",
-        if shared_esp { "" } else { systemd_boot }
-    )
-}
+/// What each backend needs of an image, as the contract's `backends` prints it. Not systemd-boot ([`Bootctl`]).
+pub const BACKENDS: &str = "ostree
+composefs initramfs:usr/lib/bootc/initramfs-setup bootc's initramfs-setup, which mounts the root
+";
 
 pub struct Install<'a> {
     /// What the installed system follows: a registry's image.
@@ -189,7 +184,7 @@ pub fn deploy(i: &Install) -> Res {
         }
         None => platform(&["devices", i.part])?,
     }
-    let bootctl = i.shared_esp.map(|_| Bootctl::new()).transpose()?;
+    let bootctl = (i.backend == Backend::Composefs).then(Bootctl::new).transpose()?;
     let path = bootctl.as_ref().map(Bootctl::path);
     let how = match i.source {
         Some(dir) => format!("of {} from {dir}, fetching nothing,", i.image),
@@ -355,8 +350,8 @@ pub fn has_layout(dir: &str) -> Res {
     }
 }
 
-/// composefs puts kernels and entries on the ESP on the root's disk, for systemd-boot, which the platform's loader may
-/// stand in for. ostree puts its entries in the root's /boot.
+/// composefs puts kernels and entries on the ESP on the root's disk, as for systemd-boot, whose place the platform's
+/// loader takes. ostree puts its entries in the root's /boot.
 fn backend_args(backend: Backend) -> &'static [&'static str] {
     match backend {
         Backend::Composefs => &["--composefs-backend", "--bootloader=systemd", "--generic-image"],

@@ -9,7 +9,7 @@
 # which keeps its boot files on psboot's ESP, is refused with nothing written while the settings name no ESP; with
 # esp= it makes the one partition, its entry and kernel go on that ESP beside psboot's files, which stay byte for
 # byte, a second one is refused there, and `remove --esp` leaves the ESP's files and the table as they were.
-# Usage: sudo tests/install.sh <psboot-install> <runtime, by digest> <image with systemd-boot>
+# Usage: sudo tests/install.sh <psboot-install> <runtime, by digest> <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
 RUNTIME="$2"

@@ -53,7 +53,7 @@ jobs:
       contents: read
       pull-requests: read
     with:
-      paths: "build/runtime*|build/partitioner/*|build/install.sh|crates/install/*|crates/lib/*|Cargo.lock|rust-toolchain.toml|tests/install.sh|tests/convert.sh|tests/partitioner.sh|.github/index.sh|.github/workflows/runtime.yml"
+      paths: "build/runtime*|build/partitioner/*|build/install.sh|crates/install/*|crates/lib/*|Cargo.lock|rust-toolchain.toml|tests/install.sh|tests/convert.sh|tests/own-esp.sh|tests/partitioner.sh|.github/index.sh|.github/workflows/runtime.yml"
 
   # The installers' runtime and partitioning tool, and installs through them. Not for a fork's pull request, which has no
   # token to push them with.

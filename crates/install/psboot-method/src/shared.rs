@@ -210,7 +210,8 @@ impl Kept {
 }
 
 /// A directory with a `bootctl` that bootc finds first in PATH. Its `install` and `update` (of systemd-boot itself)
-/// write nothing and succeed because the ESP keeps the platform's loader. `status`, `is-installed`, `list` and
+/// succeed and only make the directory of the loader.conf that bootc may copy there: the ESP's loader is the
+/// platform's, and most images have no systemd-boot. `status`, `is-installed`, `list` and
 /// options alone (`--version`) run the real bootctl, which only reads. Anything else is refused because it could
 /// write there. The directory is removed when this is dropped.
 pub struct Bootctl(PathBuf);
@@ -255,11 +256,12 @@ fn script(real: &str) -> String {
         r => format!("exec '{r}' \"$@\""),
     };
     format!(
-        "#!/bin/sh\n# bootc's bootctl on a shared ESP, which keeps the platform's loader (psboot-method).\n\
-         for a; do case $a in install|update) echo \"bootctl $a: not run: the ESP keeps the platform's loader\" >&2; \
-         exit 0;; esac; done\n\
-         for a; do case $a in -*|status|is-installed|list) ;; *) echo \"bootctl $*: not run on an ESP that keeps the \
-         platform's loader\" >&2; exit 1;; esac; done\n{run}\n"
+        "#!/bin/sh\n# bootc's bootctl: the ESP's loader is the platform's (psboot-method).\n\
+         for a; do case $a in install|update) echo \"bootctl $a: not run: the ESP's loader is the platform's\" >&2\n\
+         root= esp=; while [ $# -gt 0 ]; do case $1 in --root) root=$2;; --esp-path) esp=$2;; esac; shift; done\n\
+         [ -z \"$esp\" ] || mkdir -p \"$root$esp/loader\"; exit;; esac; done\n\
+         for a; do case $a in -*|status|is-installed|list) ;; *) echo \"bootctl $*: not run: the ESP's loader is \
+         the platform's\" >&2; exit 1;; esac; done\n{run}\n"
     )
 }
 
@@ -349,7 +351,9 @@ mod tests {
             let o = Command::new("sh").arg(&file).args(args).output().unwrap();
             (o.status.code(), String::from_utf8_lossy(&o.stdout).trim().to_string())
         };
-        assert_eq!(run(&["install", "--root", "/r", "--esp-path", "/boot", "--no-variables"]), (Some(0), "".into()));
+        let root = t.join("a root").to_string_lossy().into_owned();
+        assert_eq!(run(&["install", "--root", &root, "--esp-path", "/boot", "--no-variables"]), (Some(0), "".into()));
+        assert!(t.join("a root/boot/loader").is_dir());
         assert_eq!(run(&["--root=/r", "update"]), (Some(0), "".into()));
         assert_eq!(run(&["--version"]), (Some(0), "--version".into()));
         assert_eq!(run(&["status", "--esp-path=/boot"]), (Some(0), "status --esp-path=/boot".into()));

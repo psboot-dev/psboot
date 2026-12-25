@@ -38,11 +38,10 @@ sudo ps5-install method convert --target m2|usb ...):
 Run by the installer:
   install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP] [--home HOME]
           --filesystem FS --backend BACKEND --label LABEL [-- BOOTC ARGS]
-  backends [--shared-esp ESP]
-                        what each backend needs of an image, the one to offer first at the top
+  backends              what each backend needs of an image, the one to offer first at the top
   contract              the method contract it speaks: METHOD_CONTRACT's when it does, else its newest
 
---esp ESP is formatted for the root's boot files. --shared-esp ESP (composefs only) keeps the platform's loader,
+--esp ESP is formatted for the root's boot files; the installer puts the platform's loader there. --shared-esp ESP (composefs only) keeps the platform's loader,
 which stays: it is not formatted, bootctl installs nothing there, every file on it before is there after, the
 same, or the install fails; it must be its disk's only ESP that bootc sees, hold no other system's boot entries
 and have 256 MiB free.
@@ -132,8 +131,8 @@ fn main() {
     };
     let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["backends"] => {
-            only(&["shared-esp"]);
-            contract().map(|_| print!("{}", bootc::backends(a.opt("shared-esp").is_some())))
+            only(&[]);
+            contract().map(|_| print!("{}", bootc::BACKENDS))
         }
         ["contract"] => {
             println!("{}", contract().unwrap_or(CONTRACTS[0]));

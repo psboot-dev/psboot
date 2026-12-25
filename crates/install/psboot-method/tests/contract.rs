@@ -37,13 +37,9 @@ fn contract() {
     }
 
     // Before anything is written, so without the platform's environment.
-    let boot = "composefs usr/lib/systemd/boot/efi/systemd-boot*.efi systemd-boot\n";
-    for (args, needs_boot) in [(&["backends"][..], true), (&["backends", "--shared-esp", "/dev/sda1"], false)] {
-        let (code, out) = method(&d, Some("4"), None, args);
-        assert!(code == Some(0) && out.starts_with("ostree\ncomposefs "), "{out}");
-        assert!(out.contains(boot) == needs_boot, "{out}");
-        assert!(out.contains("\ncomposefs initramfs:usr/lib/bootc/initramfs-setup bootc's initramfs-setup"), "{out}");
-    }
+    let (code, out) = method(&d, Some("4"), None, &["backends"]);
+    let needs = "ostree\ncomposefs initramfs:usr/lib/bootc/initramfs-setup bootc's initramfs-setup";
+    assert!(code == Some(0) && out.starts_with(needs), "{out}");
     assert_eq!(method(&d, Some("4"), None, &["backends", "--part", "p"]).0, Some(64));
 
     // A root that is a file: convert probes it first and stops there.

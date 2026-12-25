@@ -219,8 +219,8 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     let args: Vec<String> = added.into_iter().flat_map(|a| ["--karg".into(), a]).collect();
     let b = Beside { image: &image, source, root, esp: &d.esp, fs, aside, to, entries: &entries, args: &args };
     beside(&b, d.format_esp)?;
-    // The new install's tree tells the installer to put the platform's loader from that tree on the ESP: bootctl wrote
-    // systemd-boot onto it (composefs), or it is the root's own (`--format-esp`), which the system mounts and boots from.
+    // The new install's tree tells the installer to put the platform's loader from that tree on the ESP, when the system
+    // mounts it and boots from it: composefs's always, ostree's when it is the root's own (`--format-esp`).
     match to {
         Backend::Composefs => {
             bootc::mount_deployment("/deployment")?;
