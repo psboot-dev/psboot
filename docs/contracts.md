@@ -157,14 +157,15 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   installer; in the OS, `/run/psboot-kernel/signer` from the running bundle (`SIGNER=`: the reference, a space, the
   workflow). The workflow is as its certificate names it:
   `https://github.com/<owner>/<repo>/.github/workflows/<file>@refs/heads/main`. psboot-install refuses a bundle of
-  exactly that reference that the workflow did not sign, or signed before the one there, or that has a file the list does
-  not have or lacks one it has. An install checks this before it writes the disk. It reads another reference
-  (`PSBOOT_KERNEL_BUNDLE=`, `:pr-N`), and any without a signer, unchecked.
+  exactly that reference that the workflow did not sign, or signed before the one there of that reference, or that has a
+  file the list does not have or lacks one it has. An install checks this before it writes the disk. It reads another
+  reference (`PSBOOT_KERNEL_BUNDLE=`, `:pr-N`), and any without a signer, unchecked.
 - Sigstore's roots are the ones built into psboot-install, so a check needs no network; an installer older than a
   change of those roots refuses what is signed after it.
 - Which artifact: `PSBOOT_KERNEL_BUNDLE=`, else the bundle's own `image`, else the platform's: `kernel=` in
   psboot-install's config, `Platform::kernel_bundle` in a platform's installer. `native=` there gives the symbols
-  without the registry.
+  without the registry. `Platform::kernel_variants` names others for images whose own kernel sets a symbol (OGC's on a
+  PS5); one that an install cannot have, or that a store lacks, is the first update's.
 - In an image store: `psboot/images/kernel-<12 hex>/`, an OCI image layout of the artifact, the 12 hex digits the
   first of its manifest digest, its `index.json` naming it by the artifact's reference. `psboot-install store` writes
   it; an install reads it before the registry.

@@ -40,7 +40,7 @@ pub fn command(root: Option<&str>, default: Option<String>, identity: Option<Str
     };
     let image =
         image(Some(&var), default.as_deref()).ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
-    let named = default.zip(identity).map(|(image, identity)| Signer { image, identity });
+    let named = default.zip(identity).map(|(image, identity)| Signer { image, identity }).filter(|s| s.image == image);
     let signer = named.or_else(|| Signer::read(&text(&Path::new(RUN).join(SIGNER))?));
     put(&Source::of(&image, None, signer.as_ref()), &var, running.as_ref()).map(drop)
 }
@@ -56,6 +56,12 @@ pub fn signed(dir: &Path, image: &str, identity: &str) -> Res {
 fn platform_signer() -> Option<Signer> {
     let p = platform();
     Some(Signer { image: p.kernel_bundle()?.image, identity: p.kernel_signer()? })
+}
+
+/// The one of the platform's `variants` for an image with these kernel configurations, when [`ENV`] names no bundle.
+fn variant(configs: &[String], variants: Vec<(String, String)>) -> Option<String> {
+    let fits = |s: &str| native_in(configs, &[s.to_string()]) == Some(true);
+    variants.into_iter().find(|(s, _)| fits(s)).map(|(_, i)| i).filter(|_| image(None, None).is_none())
 }
 
 /// The artifact `image`: from the registry, or from `stored`, an image store's layout of it, checked. `signer`: who
@@ -184,16 +190,42 @@ fn text(p: &Path) -> Option<String> {
 /// After an install and before its boot files, `tree` the method's installed tree, its root on the runtime's
 /// [`runtime::TARGET`]: the platform's bundle in the root's /var when the image's kernel is not one the machine runs;
 /// from `stored` when given, an image store's layout of it, checked (`kernel` of [`crate::store::Found`]), and nothing
-/// of it read from the registry.
+/// of it read from the registry. A variant ([`Platform::kernel_variants`]) that cannot be had, and any with a store,
+/// which has the platform's, follows with the first update.
 pub fn for_install_with(tree: &Path, stored: Option<&Layout>) -> Res {
     let signer = platform_signer();
     let read = |image: &str| Source::of(image, stored, signer.as_ref()).native();
     let Some(image) = needed(tree, platform().kernel_bundle(), read)? else { return Ok(()) };
     let target = Path::new(runtime::DIR).join(runtime::TARGET.trim_start_matches('/'));
-    log(&format!("the image's kernel is not one this machine runs: the kernel bundle {image}"));
+    let variant = variant(&tree_configs(tree)?, platform().kernel_variants());
     let var = root_var(&target)?;
-    let source = Source::of(&image, stored, signer.as_ref());
-    put(&source, &var, None).map(drop).map_err(|e| format!("the kernel bundle, which the image needs: {e}"))
+    let why = "the image's kernel is not one this machine runs: the kernel bundle";
+    if let Some(v) = variant.as_ref().filter(|_| stored.is_none()) {
+        log(&format!("{why} {v}"));
+        let signer = signer.as_ref().map(|s| Signer { image: v.clone(), identity: s.identity.clone() });
+        match put(&Source::of(v, None, signer.as_ref()), &var, None) {
+            Ok(_) => return Ok(()),
+            Err(e) => log(&format!("not taken: {e}")),
+        }
+    }
+    log(&format!("{why} {image}"));
+    put(&Source::of(&image, stored, signer.as_ref()), &var, None)
+        .map_err(|e| format!("the kernel bundle, which the image needs: {e}"))?;
+    variant.map_or(Ok(()), |v| {
+        log(&format!("{v} follows with the first update"));
+        follow(&var.join(DIR), &v)
+    })
+}
+
+/// The next update of the bundle in `dir` is from the artifact `image`, whose signing time says nothing against this
+/// one's.
+fn follow(dir: &Path, image: &str) -> Res {
+    let named = dir.join(IMAGE);
+    fs::write(&named, format!("{image}\n")).map_err(|e| at(&named, e))?;
+    match fs::remove_file(dir.join(SIGNED)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(at(&dir.join(SIGNED), e)),
+        _ => Ok(()),
+    }
 }
 
 /// The psboot.efi of the bundle an install put in the new root's /var, when it has one.
@@ -202,10 +234,14 @@ pub(crate) fn installed_efi() -> Option<PathBuf> {
     Some(root_var(&target).ok()?.join(DIR).join(EFI[0])).filter(|p| p.is_file())
 }
 
+/// The kernel configurations of the image in `tree`.
+fn tree_configs(tree: &Path) -> Res<Vec<String>> {
+    Ok(configs(&image_root(tree)?, None).iter().filter_map(|c| fs::read_to_string(c).ok()).collect())
+}
+
 /// The bundle the image in `tree` needs, if any ([`needs`]).
 fn needed(tree: &Path, platform: Option<Bundle>, read: impl FnOnce(&str) -> Res<String>) -> Res<Option<String>> {
-    let configs = || Ok(configs(&image_root(tree)?, None).iter().filter_map(|c| fs::read_to_string(c).ok()).collect());
-    needs(configs, platform, read)
+    needs(|| tree_configs(tree), platform, read)
 }
 
 /// The bundle the image a store's layout `dir` holds needs, if any, by the kernel configurations in its layers
@@ -290,7 +326,9 @@ fn put_held(source: &Source, held: Held, var: &Path, running: Option<&Running>) 
         log(&format!("{}: the kernel bundle from {from} is current", dir.display()));
         return Ok(false);
     }
-    let before = text(&dir.join(SIGNED)).and_then(|t| t.parse::<i64>().ok());
+    // Two artifacts of one run are signed one after the other: the time counts for the same one alone.
+    let same = text(&dir.join(IMAGE)).as_deref() == Some(image);
+    let before = text(&dir.join(SIGNED)).filter(|_| same).and_then(|t| t.parse::<i64>().ok());
     if let Some((new, _)) = held.time.zip(before).filter(|(new, old)| new < old) {
         return Err(format!(
             "{image} was signed before the bundle in {} was ({new} is older): not taken",
@@ -397,6 +435,15 @@ pub(crate) mod tests {
         fs::write(t.join(DIR).join(IMAGE), "ghcr.io/a/kept:latest\n").unwrap();
         assert_eq!(image(Some(&t), Some("ghcr.io/a/b:latest")).as_deref(), Some("ghcr.io/a/kept:latest"));
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn the_bundle_for_an_images_own_kernel() {
+        let variants = || vec![("CONFIG_OGC".to_string(), "ghcr.io/a/platform:latest-ogc".to_string())];
+        let of = |config: &str| variant(&[config.into()], variants());
+        assert_eq!(of("CONFIG_X=y\nCONFIG_OGC=y\n").as_deref(), Some("ghcr.io/a/platform:latest-ogc"));
+        assert_eq!(of("# CONFIG_OGC is not set\n"), None);
+        assert_eq!((variant(&[], variants()), variant(&["CONFIG_OGC=y".into()], vec![])), (None, None));
     }
 
     #[test]
@@ -589,6 +636,13 @@ pub(crate) mod tests {
         assert_eq!(kernel().as_deref(), Some("k1"));
         assert_eq!(take("k2", "k2", Some("s"), 7), Ok(true));
         assert_eq!(kernel().as_deref(), Some("k2"));
+        // From another artifact, one signed earlier too.
+        fs::write(var.join(DIR).join(IMAGE), "registry.invalid/o/platform:pr-1\n").unwrap();
+        assert_eq!(take("k3", "k3", Some("s"), 6), Ok(true));
+        assert!(take("k0", "k0", Some("s"), 4).unwrap_err().contains("was signed before"));
+        follow(&var.join(DIR), "registry.invalid/o/platform:latest-ogc").unwrap();
+        assert_eq!(image(Some(&var), None).as_deref(), Some("registry.invalid/o/platform:latest-ogc"));
+        assert!(!var.join(DIR).join(SIGNED).exists());
         for other in ["registry.invalid/o/platform:pr-1", "registry.invalid/o/x:latest"] {
             assert!(Source::of(other, None, Some(&signer)).signer.is_none());
         }

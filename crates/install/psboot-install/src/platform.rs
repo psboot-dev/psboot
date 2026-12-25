@@ -76,6 +76,12 @@ pub trait Platform: Sync {
     fn kernel_bundle(&self) -> Option<Bundle> {
         None
     }
+    /// The bundles in place of [`Platform::kernel_bundle`]'s for an image whose own kernel's configuration sets a symbol
+    /// (`CONFIG_<name>`): (symbol, artifact), the first that fits. They run the same machine and have the same signer.
+    /// None by default.
+    fn kernel_variants(&self) -> Vec<(String, String)> {
+        vec![]
+    }
     /// The GitHub workflow that signs it (`https://github.com/OWNER/REPO/.github/workflows/FILE@refs/heads/main`): a
     /// bundle under that reference which it did not sign is refused. None by default: nothing is checked.
     fn kernel_signer(&self) -> Option<String> {
