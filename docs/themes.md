@@ -32,9 +32,10 @@ your own starts. A tree without a `screen`, a `__menu__` in it or a `template_me
 | `[theme]` `tree` | the tree file, in place of `theme.ui` | `theme.ui` | |
 | `format` | 1; with another the tree is not read | 1 | |
 
-An entry's icon is its file system's own (a PNG or ICNS, at most 1024 px a side), else, for the first of its ids
-(`fedora`, `windows`, `network`, `power` …) that has one, the theme's `icons/<id>.svg` or `.png`, a pack's or
-psboot's own, else the one its system gives. The
+An entry's icon is its file system's own, else, for the first of its ids (`fedora`, `windows`, `network`, `power`
+…) that has one, the theme's `icons/<id>.svg` or `.png`, a pack's or psboot's own, else the one its system gives.
+Of the entry's disk a PNG or ICNS is taken at most 1024 px a side, and an SVG as the PNG a child process draws of it
+in 2 s and 256 MiB at most. The
 built-in tree's other variables, for `[vars]`: `accent` (`#5aa0ff`) and `ring`, the countdown's ring and the
 installer bar; `ring_track`, their track; `tile_top`, `tile_bottom`, `tile_stroke`, `tile_shadow`, the picked entry's
 tile and the bar's card; `hover`, what is under the pointer; `button`, the start button; `tool_pick`, the picked
