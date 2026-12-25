@@ -44,7 +44,7 @@ Run by the installer:
 --esp ESP is formatted for the root's boot files; the installer puts the platform's loader there. --shared-esp ESP (composefs only) keeps the platform's loader,
 which stays: it is not formatted, bootctl installs nothing there, every file on it before is there after, the
 same, or the install fails; it must be its disk's only ESP that bootc sees, hold no other system's boot entries
-and have 256 MiB free.
+and have 320 MiB free.
 
 --home HOME: the installed system mounts the file system on the partition HOME, which is not written, on /home.
 

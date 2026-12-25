@@ -9,9 +9,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// The least room free on the shared ESP: a kernel and its initrd are about 80 MB, and an upgrade keeps up to three
-/// sets. The installer checks the same (psboot-images' `settings::ESP_ROOM`).
-pub const ROOM: u64 = 256 << 20;
+/// The least room free on the shared ESP: a kernel and its initrd, which are 110 MB (CentOS Stream) to 290 MB (Bazzite).
+/// An update needs as much again, which [`Kept::after`] looks at once their size is known. The installer checks the same
+/// (psboot-images' `settings::ESP_ROOM`).
+pub const ROOM: u64 = 320 << 20;
 /// bootc's entries, which a composefs system owns, its upgrades' staged entries, and the loader's config. bootc writes
 /// the config over with the image's when the image ships one.
 const ENTRIES: &str = "loader/entries";
@@ -30,6 +31,8 @@ pub struct Kept {
     esp: String,
     files: Files,
     copy: PathBuf,
+    /// Bytes free on it.
+    free: u64,
 }
 
 impl Drop for Kept {
@@ -46,9 +49,10 @@ pub fn before(esp: &str) -> Res<Kept> {
         k => return Err(format!("{esp} has {k}, not FAT: not an ESP; not installing")),
     }
     let copy = Path::new("/tmp").join(format!("method.esp.{}", std::process::id()));
-    let mut kept = Kept { esp: esp.into(), files: vec![], copy };
+    let mut kept = Kept { esp: esp.into(), files: vec![], copy, free: 0 };
     with_mounted_as(esp, RO, |top| {
-        refused(top, free(top)?).map_err(|e| format!("{esp}: {e}; not installing"))?;
+        kept.free = free(top)?;
+        refused(top, kept.free).map_err(|e| format!("{esp}: {e}; not installing"))?;
         kept.files =
             copied(top, &kept.copy).map_err(|e| format!("{esp}: no copy of its files: {e}; not installing"))?;
         Ok(())
@@ -165,11 +169,12 @@ impl Kept {
 
     fn as_it_was(&self, done: bool) -> Res {
         let esp = self.esp.as_str();
-        let (mut changed, mut conf, mut entries) = (vec![], false, false);
+        let (mut changed, mut conf, mut entries, mut left_free) = (vec![], false, false, 0);
         let mut look = |top: &Path| {
             changed = self::changed(top, &self.files);
             conf = top.join(LOADER_CONF).exists();
             entries = has_conf(&top.join(ENTRIES));
+            left_free = free(top)?;
             Ok(())
         };
         // A bootc that failed may have left the ESP mounted writable, and a read-only mount is refused then.
@@ -202,11 +207,31 @@ impl Kept {
                 changed.join(", ")
             )),
         }
-        match done && !entries {
-            true => Err(format!("bootc wrote no boot entry in {ENTRIES} on {esp}")),
-            false => Ok(()),
+        if !done {
+            return Ok(());
         }
+        if !entries {
+            return Err(format!("bootc wrote no boot entry in {ENTRIES} on {esp}"));
+        }
+        if let Some(w) = no_update(self.free, left_free) {
+            log(&format!("warning: {esp}: {w}"));
+        }
+        Ok(())
     }
+}
+
+/// What to say of an ESP that had `before` bytes free and has `after` with the system's boot files on it, when an
+/// update's do not fit beside them.
+fn no_update(before: u64, after: u64) -> Option<String> {
+    let used = before.saturating_sub(after);
+    (after < used).then(|| {
+        format!(
+            "the system's kernel and initrd take {} MiB there and {} MiB are left: an update, which puts its own beside \
+             them, will not fit",
+            used.div_ceil(1 << 20),
+            after >> 20
+        )
+    })
 }
 
 /// A directory with a `bootctl` that bootc finds first in PATH. Its `install` and `update` (of systemd-boot itself)
@@ -276,7 +301,7 @@ mod tests {
         fs::create_dir_all(t.join(ENTRIES)).unwrap();
         fs::write(t.join(ENTRIES).join("README"), "").unwrap();
         assert_eq!(refused(&t, ROOM), Ok(()));
-        assert_eq!(refused(&t, ROOM - 1), Err("255 MiB free, and a composefs system needs 256 MiB there".into()));
+        assert_eq!(refused(&t, ROOM - 1), Err("319 MiB free, and a composefs system needs 320 MiB there".into()));
         fs::write(t.join(LOADER_CONF), "timeout 3\n").unwrap();
         assert!(refused(&t, ROOM).unwrap_err().starts_with("it has loader/loader.conf"));
         fs::remove_file(t.join(LOADER_CONF)).unwrap();
@@ -286,6 +311,15 @@ mod tests {
         fs::write(t.join(ENTRIES).join("other.conf"), "").unwrap();
         assert!(refused(&t, ROOM).unwrap_err().ends_with("one composefs system per ESP"));
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn room_for_an_update() {
+        let mib = |n: u64| n << 20;
+        assert_eq!(no_update(mib(1000), mib(720)), None);
+        assert_eq!(no_update(mib(560), mib(280)), None);
+        let said = no_update(mib(320), mib(45)).unwrap();
+        assert!(said.contains("take 275 MiB there and 45 MiB are left"), "{said}");
     }
 
     #[test]
@@ -317,7 +351,7 @@ mod tests {
         fs::write(esp.join("EFI/BOOT/BOOTAA64.EFI"), "psboot").unwrap();
         fs::write(esp.join("m1n1/boot.bin"), "m1n1").unwrap();
         fs::write(esp.join("same"), "same").unwrap();
-        let kept = Kept { esp: "esp".into(), files: copied(&esp, &copy).unwrap(), copy: copy.clone() };
+        let kept = Kept { esp: "esp".into(), files: copied(&esp, &copy).unwrap(), copy: copy.clone(), free: 0 };
         assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o700);
         // What a bootc that failed half way leaves: a file changed, a directory gone, files of its own.
         fs::write(esp.join("m1n1/boot.bin"), "other").unwrap();

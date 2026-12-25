@@ -218,9 +218,9 @@ impl Backend {
     }
 }
 
-/// The least room free on the ESP a composefs system shares with psboot: a kernel and its initrd are about 80 MB, and
-/// an upgrade keeps up to three sets. psboot-method checks the same (its `shared::ROOM`).
-pub const ESP_ROOM: u64 = 256 << 20;
+/// The least room free on the ESP a composefs system shares with psboot, for its kernel and initrd. psboot-method checks
+/// the same (its `shared::ROOM`).
+pub const ESP_ROOM: u64 = 320 << 20;
 
 /// What an installer, or psboot's menu, found of the ESP psboot was started from, which a composefs system in free
 /// space shares with psboot: bootc puts its kernels in `EFI/Linux` there and owns `loader/entries`, which an upgrade
@@ -386,7 +386,7 @@ mod tests {
         );
         assert_eq!(
             e(SharedEsp { free: ESP_ROOM - 1, ..ok.clone() }),
-            "psboot's ESP has 255 MiB free, and composefs needs 256 MiB there"
+            "psboot's ESP has 319 MiB free, and composefs needs 320 MiB there"
         );
     }
 
