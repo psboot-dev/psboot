@@ -4,15 +4,21 @@
 //! boots it on that one, and so does psboot itself once the new one failed to start [`TRIES`] times. A system that has
 //! none (a live image, one just installed from it) boots the one in psboot's own directory ([`OWN_BUNDLE`]).
 use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, failed_boot, log, policy, ui};
+use psboot_blk::root::{Sysfs, members};
+use psboot_core::bls::Subvolume;
 use psboot_core::kernel_bundle::{configs, native};
 use psboot_core::rooted;
 use psboot_formats::kernel_bundle::{self as bundle, words};
 use std::ffi::CStr;
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 mod packages;
+
+/// More than a bundle's text files or an fstab have.
+const TEXT_MAX: u64 = 64 << 10;
 
 /// Where the root is mounted when the entries came from another file system (a /boot partition, an ESP).
 const ROOT: &str = "/run/psboot-kernel-root";
@@ -67,6 +73,46 @@ const TRIED: [&str; 3] = ["panic=30", "rd.shell=0", "rd.emergency=reboot"];
 const OWN: &str = "It boots its own kernel, not a kernel bundle.";
 const SEALED: &str = "Under Secure Boot it boots its own kernel only.";
 
+/// The text of `rel` on the root `root`, as the root itself sees it. A disk's file is not trusted: a link out of the
+/// root, what is no regular file and more than [`TEXT_MAX`] are errors.
+fn text(root: &Path, rel: impl AsRef<Path>) -> io::Result<String> {
+    psboot_rt::read_text(rooted::real(root, rel)?, TEXT_MAX)
+}
+
+/// A /var: `at` on the root `root`, which no link in it leads out of.
+struct Var {
+    root: PathBuf,
+    at: PathBuf,
+}
+
+impl Var {
+    fn new(root: impl Into<PathBuf>, at: impl Into<PathBuf>) -> Var {
+        Var { root: root.into(), at: at.into() }
+    }
+
+    fn real(&self, rel: impl AsRef<Path>) -> io::Result<PathBuf> {
+        rooted::real(&self.root, self.at.join(rel))
+    }
+
+    fn has_dir(&self, rel: &str) -> bool {
+        self.real(rel).is_ok_and(|d| d.is_dir())
+    }
+
+    /// The regular file `rel`.
+    fn file(&self, rel: impl AsRef<Path>) -> Option<PathBuf> {
+        self.real(rel).ok().filter(|f| f.is_file())
+    }
+
+    /// [`text`] of `rel`; None without one.
+    fn text(&self, rel: impl AsRef<Path>) -> io::Result<Option<String>> {
+        match text(&self.root, self.at.join(rel)) {
+            Ok(t) => Ok(Some(t)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
 /// Which of a /var's bundles.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Which {
@@ -89,12 +135,14 @@ struct Bundle {
     esp: Vec<String>,
     release: String,
     digests: String,
+    /// What its [`bundle::TRIES`] says.
+    tried: String,
     /// The tries it has left, where there is one kept to boot after them; None: none are counted.
     tries: Option<u32>,
 }
 
 impl Bundle {
-    fn of(var: &Path, which: Which) -> Option<Bundle> {
+    fn of(var: &Var, which: Which) -> Option<Bundle> {
         let (latest, kept) = (Bundle::at(var, bundle::DIR), Bundle::kept(var));
         let Some(kept) = kept else {
             return match which {
@@ -110,34 +158,32 @@ impl Bundle {
 
     /// The tries left of [`TRIES`]; None once a system came up on it, and without digests, by which one knows it.
     fn left(&self) -> Option<u32> {
-        let tries = fs::read_to_string(self.at.join(bundle::TRIES)).unwrap_or_default();
-        (!self.digests.is_empty() && tries.trim() != bundle::GOOD)
-            .then(|| tries.trim().parse().map_or(TRIES, |t: u32| t.min(TRIES)))
+        (!self.digests.is_empty() && self.tried != bundle::GOOD)
+            .then(|| self.tried.parse().map_or(TRIES, |t: u32| t.min(TRIES)))
     }
 
     /// The one kept in `var`, when it is another than the latest, or that is of a format this psboot does not know.
-    fn kept(var: &Path) -> Option<Bundle> {
+    fn kept(var: &Var) -> Option<Bundle> {
         let kept = Bundle::at(var, bundle::PREVIOUS)?;
         match Bundle::at(var, bundle::DIR) {
             Some(latest) => (kept.digests.is_empty() || kept.digests != latest.digests).then_some(kept),
-            None => (!Bundle::known(&var.join(bundle::DIR))).then_some(kept),
+            None => (!Bundle::known(var, bundle::DIR)).then_some(kept),
         }
     }
 
     /// Whether the bundle in `dir` is of a format this psboot reads.
-    fn known(dir: &Path) -> bool {
-        let format = fs::read_to_string(dir.join(bundle::FORMAT));
-        bundle::readable(format.ok().as_deref())
+    fn known(var: &Var, dir: &str) -> bool {
+        var.text(Path::new(dir).join(bundle::FORMAT)).is_ok_and(|f| bundle::readable(f.as_deref()))
     }
 
     /// The one in psboot's own directory, mounted on [`HOME`].
     fn own() -> Option<Bundle> {
         let dev = psboot_core::home::device()?;
-        if !read_only(&dev, HOME, false, false) {
+        if !read_only(&dev, HOME_C, None, false) {
             return None;
         }
         let home = Path::new(HOME);
-        psboot_core::home::on(&dev, home).and_then(|dir| Bundle::at(&home.join(dir), OWN_BUNDLE))
+        psboot_core::home::on(&dev, home).and_then(|dir| Bundle::at(&Var::new(home, dir), OWN_BUNDLE))
     }
 
     /// This one, its tries counted when psboot's `own` is another: a /var's first bundle has none kept, and that one
@@ -157,29 +203,30 @@ impl Bundle {
         if self.dir == OWN_BUNDLE { "psboot's own directory".into() } else { format!("its /var/{}", self.dir) }
     }
 
-    fn at(var: &Path, name: &'static str) -> Option<Bundle> {
-        let dir = var.join(name);
-        let (kernel, archive) = (dir.join(bundle::KERNEL), dir.join(bundle::ARCHIVE));
-        if !kernel.is_file() || !archive.is_file() {
+    fn at(var: &Var, name: &'static str) -> Option<Bundle> {
+        let file = |f: &str| Path::new(name).join(f);
+        let (kernel, archive) = (var.file(file(bundle::KERNEL))?, var.file(file(bundle::ARCHIVE))?);
+        let at = var.real(name).ok()?;
+        if !Bundle::known(var, name) {
+            log!("{}: a kernel bundle for a newer psboot, not booted", at.display());
             return None;
         }
-        if !Bundle::known(&dir) {
-            log!("{}: a kernel bundle for a newer psboot, not booted", dir.display());
-            return None;
-        }
-        let text = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
-        let read = |name: &str| words(&text(name));
+        let text = |f: &str| {
+            let text = var.text(file(f)).inspect_err(|e| log!("{}: {f}: {e}; not booted", at.display()));
+            Some(text.ok()?.unwrap_or_default().trim().to_string())
+        };
         Some(Bundle {
             dir: name,
-            at: dir.clone(),
             kernel,
             archive,
-            args: read(bundle::CMDLINE),
-            native: read(bundle::NATIVE),
-            esp: read(bundle::ESP),
-            release: text(bundle::RELEASE).trim().into(),
-            digests: text(bundle::DIGESTS).trim().into(),
+            args: words(&text(bundle::CMDLINE)?),
+            native: words(&text(bundle::NATIVE)?),
+            esp: words(&text(bundle::ESP)?),
+            release: text(bundle::RELEASE)?,
+            digests: text(bundle::DIGESTS)?,
+            tried: text(bundle::TRIES)?,
             tries: None,
+            at,
         })
     }
 }
@@ -201,15 +248,16 @@ fn root(options: &[String], has: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     if has(Path::new(MNT)) {
         return Some(MNT.into());
     }
-    let dev = options.iter().rev().find_map(|a| a.strip_prefix("root=")).and_then(disk::node)?;
-    on_root(&dev, false, |r, _| has(r).then(|| r.into()))
+    let dev = bls::root_of(options).and_then(disk::node)?;
+    on_root(&dev, None, |r, _| has(r).then(|| r.into()))
 }
 
-/// What `find` finds of `dev` on [`ROOT`], on btrfs' top level when `top`. A root without it is only looked at; the
-/// journal of one with it is replayed, as [`crate::mount`] does for the root that boots, and `find` told so.
-fn on_root<T>(dev: &Path, top: bool, find: impl Fn(&Path, bool) -> Option<T>) -> Option<T> {
+/// What `find` finds of `dev` on [`ROOT`], mounted for `subvol` as [`read_only`] does. A root without it is only
+/// looked at; the journal of one with it is replayed, as [`crate::mount`] does for the root that boots, and `find`
+/// told so.
+fn on_root<T>(dev: &Path, subvol: Option<Subvolume>, find: impl Fn(&Path, bool) -> Option<T>) -> Option<T> {
     let pass = |replay| {
-        let found = read_only(dev, ROOT, top, replay).then(|| find(Path::new(ROOT), replay)).flatten();
+        let found = read_only(dev, ROOT_C, subvol, replay).then(|| find(Path::new(ROOT), replay)).flatten();
         if found.is_none() || !replay {
             unmount_root();
         }
@@ -218,15 +266,30 @@ fn on_root<T>(dev: &Path, top: bool, find: impl Fn(&Path, bool) -> Option<T>) ->
     pass(false).and_then(|_| pass(true))
 }
 
-/// `dev` on `at`, its journal replayed or not.
-fn read_only(dev: &Path, at: &str, top: bool, replay: bool) -> bool {
-    let peek = || disk::peek_at(dev, at, top);
-    let mounted = fs::create_dir_all(at).and_then(|()| match (replay, top) {
+/// `dev` on `at`, its journal replayed or not: btrfs' top level for a `subvol` by name, the subvolume itself by id.
+fn read_only(dev: &Path, at: &CStr, subvol: Option<Subvolume>, replay: bool) -> bool {
+    let dir = psboot_rt::text(at);
+    let peek = || match subvol {
+        Some(Subvolume::Id(id)) => mount_id(dev, at, id, false),
+        _ => disk::peek_at(dev, dir, subvol.is_some()),
+    };
+    let mounted = fs::create_dir_all(dir).and_then(|()| match (replay, subvol) {
         (false, _) => peek(),
-        (true, true) => disk::mount_top_at(dev, at).or_else(|_| peek()),
-        (true, false) => disk::mount_at(dev, at, libc::MS_RDONLY).or_else(|_| peek()),
+        (true, Some(Subvolume::Id(id))) => mount_id(dev, at, id, true).or_else(|_| peek()),
+        (true, Some(Subvolume::Name(_))) => disk::mount_top_at(dev, dir).or_else(|_| peek()),
+        (true, None) => disk::mount_at(dev, dir, libc::MS_RDONLY).or_else(|_| peek()),
     });
     mounted.inspect_err(|e| log!("{}: {e}", dev.display())).is_ok()
+}
+
+/// The btrfs subvolume with the id `id`, read-only, its log replayed or not: not when the system hibernated.
+fn mount_id(dev: &Path, at: &CStr, id: &str, replay: bool) -> io::Result<()> {
+    let mut data = members(&Sysfs, dev);
+    data.push(format!("subvolid={id}"));
+    if !replay || disk::hibernated() {
+        data.push("rescue=nologreplay".into());
+    }
+    disk::mount_ro(&dev.to_string_lossy(), at, c"btrfs", Some(&data.join(",")))
 }
 
 /// An entry's bundle, and whether its image's kernel is one the machine runs (None: not known).
@@ -242,16 +305,16 @@ impl Found {
 
     /// The entry's own bundle. `kernel` is the entry's kernel, or its UKI.
     fn of(title: &str, options: &[String], kernel: &Path, which: Which) -> Option<Found> {
-        Found::with(title, options, kernel, &|var| var.join(bundle::DIR).is_dir(), |var| Bundle::of(var, which))
+        Found::with(title, options, kernel, &|var| var.has_dir(bundle::DIR), |var| Bundle::of(var, which))
     }
 
     /// psboot's own bundle for a system that has none. An entry whose root is not there is a live image's, or a system's
     /// whose root psboot does not open; with no root= and no `initrd` it is another program (memtest).
     fn own(title: &str, options: &[String], kernel: &Path, initrd: &Path) -> Option<Found> {
         let mut own = Some(Bundle::own()?);
-        let root = packages::value(options, "root=");
+        let root = bls::root_of(options);
         if root.and_then(disk::node).is_some()
-            && let Some(found) = Found::with(title, options, kernel, &Path::is_dir, |_| own.take())
+            && let Some(found) = Found::with(title, options, kernel, &|var| var.has_dir("."), |_| own.take())
         {
             return Some(found);
         }
@@ -271,12 +334,12 @@ impl Found {
         title: &str,
         options: &[String],
         kernel: &Path,
-        has: &dyn Fn(&Path) -> bool,
-        pick: impl FnOnce(&Path) -> Option<Bundle>,
+        has: &dyn Fn(&Var) -> bool,
+        pick: impl FnOnce(&Var) -> Option<Bundle>,
     ) -> Option<Found> {
         if let Some(var) = bls::var_of(options) {
-            let root = root(options, |r| has(&r.join(&var)))?;
-            let bundle = pick(&root.join(&var))?;
+            let root = root(options, |r| has(&Var::new(r, &var)))?;
+            let bundle = pick(&Var::new(&root, &var))?;
             let mut known = None;
             match bls::tree_of(options) {
                 Some(t) => {
@@ -298,7 +361,7 @@ impl Found {
         let known = native(&packages::configs(&root, kernel), &bundle.native);
         // Arch's kernels have no configuration beside them: a bundle put in their root is there to boot. An entry
         // without a root= is another program (memtest).
-        let known = known.or_else(|| packages::value(options, "root=").map(|_| false));
+        let known = known.or_else(|| bls::root_of(options).map(|_| false));
         Some(Found { bundle, native: known })
     }
 }
@@ -350,8 +413,9 @@ impl Plugin for Kernel {
 
     fn scanning(&self, dev: &Path, root: &Path) {
         let kept = |v: PathBuf| {
-            let Bundle { release, dir, .. } = Bundle::of(&v, Which::Other)?;
-            Some(Kept { dev: dev.into(), var: v.strip_prefix(root).ok()?.into(), release, latest: dir == bundle::DIR })
+            let var = v.strip_prefix(root).ok()?;
+            let Bundle { release, dir, .. } = Bundle::of(&Var::new(root, var), Which::Other)?;
+            Some(Kept { dev: dev.into(), var: var.into(), release, latest: dir == bundle::DIR })
         };
         self.0.lock().unwrap().scanning.extend(bls::vars(root).into_iter().filter_map(kept));
     }
@@ -512,7 +576,7 @@ fn count(f: &Found) -> bool {
 
 /// What the archive has for the system's /run besides the bundle's own files: its digests, and the unit that marks it as
 /// good.
-fn run_files(digests: &str) -> std::io::Result<Vec<u8>> {
+fn run_files(digests: &str) -> io::Result<Vec<u8>> {
     let unit = "psboot-kernel-good.service";
     let units = format!("{}/systemd/system", bundle::TO_RUN);
     let wants = format!("{units}/multi-user.target.wants");
@@ -583,7 +647,17 @@ fn copied(esp: &Path, names: &[String], scratch: &Path, room: u64) -> Result<Vec
             log!("{name}: not a file on the ESP; left out");
             continue;
         };
-        let from = esp.join(rel);
+        let from = match rooted::real(esp, rel) {
+            Ok(f) if f.is_file() => f,
+            Ok(_) => {
+                log!("{name} on the ESP: not a file; left out");
+                continue;
+            }
+            Err(e) => {
+                log!("{name} on the ESP: {e}; left out");
+                continue;
+            }
+        };
         total += 2 * fs::metadata(&from).map_or(0, |m| m.len());
         if total > room {
             return Err(format!("with {name} {}", too_big(total)));
@@ -603,7 +677,7 @@ fn on_esp(name: &str) -> Option<&Path> {
     (p.components().next().is_some() && p.components().all(|c| matches!(c, Component::Normal(_)))).then_some(p)
 }
 
-fn at(p: &Path, e: std::io::Error) -> String {
+fn at(p: &Path, e: io::Error) -> String {
     format!("{}: {e}", p.display())
 }
 
@@ -632,21 +706,95 @@ mod tests {
         assert_eq!(extra, o("quiet idle=halt systemd.gpt_auto=no"));
     }
 
+    /// No file of a bundle is read or booted that is not a small regular file of its own root.
+    #[test]
+    fn only_a_roots_own_files() {
+        use std::os::unix::fs::symlink;
+        let t = std::env::temp_dir().join(format!("psboot-kernel-bundle-links-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let (root, secret) = (t.join("root"), t.join("secret"));
+        let dir = root.join("var").join(bundle::DIR);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&secret, "psk=secret").unwrap();
+        let of = || Bundle::of(&Var::new(&root, "var"), Which::Auto);
+        let texts = [
+            bundle::FORMAT,
+            bundle::CMDLINE,
+            bundle::NATIVE,
+            bundle::ESP,
+            bundle::RELEASE,
+            bundle::DIGESTS,
+            bundle::TRIES,
+        ];
+        let all = || [bundle::KERNEL, bundle::ARCHIVE].into_iter().chain(texts);
+        let whole = || {
+            for f in all() {
+                let _ = fs::remove_file(dir.join(f));
+                fs::write(dir.join(f), "1").unwrap();
+            }
+        };
+        let fifo = |p: &Path| {
+            let p = std::ffi::CString::new(p.to_str().unwrap()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(p.as_ptr(), 0o600) }, 0);
+        };
+        for f in all() {
+            let at = dir.join(f);
+            for out in [secret.as_path(), Path::new("../../../../../../secret"), Path::new("/dev/zero")] {
+                whole();
+                fs::remove_file(&at).unwrap();
+                symlink(out, &at).unwrap();
+                // As if it were not there, which a bundle's texts need not be.
+                let b = of();
+                assert_eq!(b.is_some(), texts.contains(&f), "{f} -> {}", out.display());
+                if let Some(b) = b {
+                    let read =
+                        [&b.args.concat(), &b.native.concat(), &b.esp.concat(), &b.release, &b.digests, &b.tried];
+                    assert!(read.iter().all(|t| ["", "1"].contains(&t.as_str())), "{f}: {read:?}");
+                }
+            }
+            whole();
+            fs::remove_file(&at).unwrap();
+            fifo(&at);
+            assert!(of().is_none(), "{f}, a FIFO");
+        }
+        for f in texts {
+            whole();
+            fs::File::create(dir.join(f)).unwrap().set_len(TEXT_MAX + 1).unwrap();
+            assert!(of().is_none(), "{f}, too long");
+        }
+        whole();
+        fs::write(root.join("args"), "a=1").unwrap();
+        fs::remove_file(dir.join(bundle::CMDLINE)).unwrap();
+        symlink("/args", dir.join(bundle::CMDLINE)).unwrap();
+        assert_eq!(of().unwrap().args, o("a=1"), "a link as the root has it");
+        // The /var itself, and the fstab that names one.
+        fs::rename(root.join("var"), t.join("var")).unwrap();
+        symlink(t.join("var"), root.join("var")).unwrap();
+        assert!(of().is_none());
+        fs::create_dir(root.join("etc")).unwrap();
+        fifo(&root.join("etc/fstab"));
+        assert!(text(&root, "etc/fstab").is_err());
+        fs::remove_file(root.join("etc/fstab")).unwrap();
+        symlink(&secret, root.join("etc/fstab")).unwrap();
+        assert!(text(&root, "etc/fstab").is_err());
+        fs::remove_dir_all(&t).unwrap();
+    }
+
     #[test]
     fn a_bundle_needs_its_kernel_and_archive() {
         let var = std::env::temp_dir().join(format!("psboot-kernel-bundle-at-{}", std::process::id()));
         let _ = fs::remove_dir_all(&var);
         let t = var.join(bundle::DIR);
         fs::create_dir_all(&t).unwrap();
-        assert!(Bundle::of(&var, Which::Auto).is_none());
+        assert!(Bundle::of(&Var::new(&var, "."), Which::Auto).is_none());
         fs::write(t.join("vmlinuz"), "k").unwrap();
-        assert!(Bundle::of(&var, Which::Auto).is_none());
+        assert!(Bundle::of(&Var::new(&var, "."), Which::Auto).is_none());
         fs::write(t.join("bundle.img"), "a").unwrap();
-        assert!(Bundle::of(&var, Which::Auto).unwrap().args.is_empty());
+        assert!(Bundle::of(&Var::new(&var, "."), Which::Auto).unwrap().args.is_empty());
         fs::write(t.join("cmdline"), "x=1 # y\n").unwrap();
         fs::write(t.join("native"), "CONFIG_DRM_ASAHI\n").unwrap();
         fs::write(t.join("esp"), "vendorfw/firmware.cpio\n").unwrap();
-        let b = Bundle::of(&var, Which::Auto).unwrap();
+        let b = Bundle::of(&Var::new(&var, "."), Which::Auto).unwrap();
         assert_eq!((b.args, b.native, b.esp), (o("x=1"), o("CONFIG_DRM_ASAHI"), o("vendorfw/firmware.cpio")));
         fs::remove_dir_all(&var).unwrap();
     }
@@ -662,7 +810,7 @@ mod tests {
                 fs::write(d.join(name), data).unwrap();
             }
         };
-        let of = |which| Bundle::of(&var, which).map(|b| (b.release, b.tries));
+        let of = |which| Bundle::of(&Var::new(&var, "."), which).map(|b| (b.release, b.tries));
         let is = |release: &str, tries| Some((release.to_string(), tries));
         let tries = |t: &str| fs::write(var.join(bundle::DIR).join(bundle::TRIES), t).unwrap();
         bundle(bundle::DIR, "7.4\n", "sha256:b\n");
@@ -691,7 +839,8 @@ mod tests {
         fs::remove_file(var.join(bundle::DIR).join(bundle::FORMAT)).unwrap();
         bundle(OWN_BUNDLE, "7.2\n", "sha256:c\n");
         let or_own = || {
-            let b = Bundle::of(&var, Which::Auto)?.or_own(|| Bundle::at(&var, OWN_BUNDLE));
+            let b =
+                Bundle::of(&Var::new(&var, "."), Which::Auto)?.or_own(|| Bundle::at(&Var::new(&var, "."), OWN_BUNDLE));
             Some((b.release, b.tries))
         };
         for (t, boots) in [("", is("7.4", Some(TRIES))), ("0\n", is("7.2", None)), ("good\n", is("7.4", None))] {
@@ -759,9 +908,9 @@ mod tests {
         let dev = PathBuf::from(sh(&format!("losetup -f --show {at}/b")));
         let dirty = || sh(&format!("dumpe2fs -h {} 2>/dev/null", dev.display())).contains("needs_recovery");
         assert!(dirty());
-        assert!(on_root(&dev, false, |r, _| r.join("none").is_dir().then_some(())).is_none());
+        assert!(on_root(&dev, None, |r, _| r.join("none").is_dir().then_some(())).is_none());
         assert!(dirty(), "written to for a look");
-        assert!(on_root(&dev, false, |r, _| r.join("var").is_dir().then_some(())).is_some());
+        assert!(on_root(&dev, None, |r, _| r.join("var").is_dir().then_some(())).is_some());
         assert!(disk::remount_rw_at(ROOT_C));
         fs::write(Path::new(ROOT).join("var/tries"), "1").unwrap();
         disk::umount(ROOT_C);
@@ -817,7 +966,7 @@ mod tests {
         }
         fs::write(&initrd, "INIT").unwrap();
         let root = d.to_path_buf();
-        let find = move |_: &Boot| Some(Found { bundle: Bundle::of(&root.join("var"), Which::Auto)?, native });
+        let find = move |_: &Boot| Some(Found { bundle: Bundle::of(&Var::new(&root, "var"), Which::Auto)?, native });
         (Boot { initrd, ..uki_boot() }, find)
     }
 
@@ -903,6 +1052,9 @@ mod tests {
         let of = |room| copied(&d, &o("/a none ../x b"), &d.join("scratch"), room);
         assert_eq!(of(240).unwrap(), [d.join("scratch/esp-0"), d.join("scratch/esp-3")]);
         assert!(of(239).unwrap_err().starts_with("with b "));
+        fs::remove_file(d.join("a")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", d.join("a")).unwrap();
+        assert_eq!(of(240).unwrap(), [d.join("scratch/esp-3")], "no link out of the ESP");
         fs::remove_dir_all(&d).unwrap();
     }
 }

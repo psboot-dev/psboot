@@ -449,7 +449,11 @@ pub enum Subvolume<'a> {
 
 /// The subvolume the last rootflags= names, by its name when it has both.
 pub fn subvolume_of(options: &[String]) -> Option<Subvolume<'_>> {
-    let flags = options.iter().rev().find_map(|a| a.strip_prefix("rootflags="))?;
+    subvolume_in(options.iter().rev().find_map(|a| a.strip_prefix("rootflags="))?)
+}
+
+/// The subvolume the mount options `flags` name, as [`subvolume_of`].
+pub fn subvolume_in(flags: &str) -> Option<Subvolume<'_>> {
     let last = |key| flags.rsplit(',').find_map(|o| o.strip_prefix(key));
     last("subvol=").map(Subvolume::Name).or_else(|| last("subvolid=").map(Subvolume::Id))
 }
