@@ -5,7 +5,7 @@ use crate::root::image_root;
 use crate::runtime;
 use crate::signature::{Signed, Signer};
 use crate::store::Layout;
-use crate::{Res, label, log, step};
+use crate::{Res, label, log, step, warn};
 use psboot_bootc_layout::root_var;
 use psboot_core::kernel_bundle::configs;
 use psboot_formats::kernel_bundle::{
@@ -14,6 +14,7 @@ use psboot_formats::kernel_bundle::{
 };
 use psboot_images::oci::{self, Image};
 use psboot_registry::store as st;
+use std::collections::BTreeSet;
 use std::ffi::CString;
 use std::fs::{self, File, Permissions};
 use std::io::Write;
@@ -36,18 +37,25 @@ pub fn image(var: Option<&Path>, default: Option<&str>) -> Option<String> {
 }
 
 /// `kernel [ROOT]`: the bundle in the /var of ROOT (an install's root, mounted), else of this system, from the
-/// artifact [`image`] names. `identity` signs `default`; without it, whom the running bundle names.
-pub fn command(root: Option<&str>, default: Option<String>, identity: Option<String>) -> Res {
+/// artifact [`image`] names. `identity` signs `default` and the `variants`; without it, whom the running bundle or the
+/// one in that /var names ([`signer_of`]).
+pub fn command(
+    root: Option<&str>,
+    default: Option<String>,
+    variants: &[(String, String)],
+    identity: Option<String>,
+) -> Res {
     let (var, running) = match root {
         Some(r) => (root_var(Path::new(r))?, None),
         None => (PathBuf::from("/var"), Running::here()),
     };
     // A /var that has none yet, of a system that runs on psboot's own: from where that is.
-    let runs = text(&Path::new(RUN).join(SIGNER)).and_then(|s| Signer::read(&s));
+    let named = |dir: &Path| text(&dir.join(SIGNER)).and_then(|s| Signer::read(&s));
+    let runs = named(Path::new(RUN));
     let from = default.as_deref().or(runs.as_ref().map(|s| s.image.as_str()));
     let image = image(Some(&var), from).ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
-    let named = default.zip(identity).map(|(image, identity)| Signer { image, identity }).filter(|s| s.image == image);
-    let signer = named.or(runs);
+    let others: Vec<Signer> = runs.into_iter().chain(named(&var.join(DIR))).collect();
+    let signer = signer_of(&image, default.as_deref(), variants, identity, &others);
     let had = releases(&var);
     put(&Source::of(&image, None, signer.as_ref()), &var, running.as_ref())?;
     module_dirs(Path::new(root.unwrap_or("/")), &had, &releases(&var));
@@ -55,10 +63,11 @@ pub fn command(root: Option<&str>, default: Option<String>, identity: Option<Str
 }
 
 /// `kernel --to DIR`: the platform's bundle in psboot's own directory, `dir`, mounted: what psboot boots a live image
-/// on, and a system installed from one until that has its own. `default` and `identity` as [`command`] has them.
-pub fn for_psboot(dir: &Path, default: Option<String>, identity: Option<String>) -> Res {
+/// on, and a system installed from one until that has its own. `default`, `variants` and `identity` as [`command`] has
+/// them.
+pub fn for_psboot(dir: &Path, default: Option<String>, variants: &[(String, String)], identity: Option<String>) -> Res {
     let image = image(None, default.as_deref()).ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
-    let signer = default.zip(identity).map(|(image, identity)| Signer { image, identity });
+    let signer = signer_of(&image, default.as_deref(), variants, identity, &[]);
     if !dir.is_dir() {
         return Err(format!("{}: no such directory", dir.display()));
     }
@@ -66,17 +75,46 @@ pub fn for_psboot(dir: &Path, default: Option<String>, identity: Option<String>)
     put_held(&source, source.held()?, &To::psboot(dir), None).map(drop)
 }
 
-/// `signed DIR IMAGE WORKFLOW`: the bundle's files in `dir` against its list and signature there.
+/// `signed DIR IMAGE WORKFLOW`: the bundle's files in `dir` against its list and signature there, and none beside them
+/// that the list does not have.
 pub fn signed(dir: &Path, image: &str, identity: &str) -> Res {
     let read = |n: &str| fs::read(dir.join(n)).map_err(|e| at(&dir.join(n), e));
     let s = Signer { image: image.into(), identity: identity.into() }.signed(&read(SUMS)?, &read(SIGNATURE)?)?;
-    FILES.into_iter().chain(s.names()).try_for_each(|f| s.check(f, &oci::digest(&read(f)?)))
+    all_signed(dir, &s)
 }
 
-/// Who signs the platform's bundle, if anyone.
-fn platform_signer() -> Option<Signer> {
+fn all_signed(dir: &Path, s: &Signed) -> Res {
+    let there = fs::read_dir(dir).and_then(|d| d.map(|f| Ok(f?.file_name())).collect::<std::io::Result<Vec<_>>>());
+    let there: Vec<String> =
+        there.map_err(|e| at(dir, e))?.iter().map(|n| n.to_string_lossy().into_owned()).filter(|n| kept(n)).collect();
+    let names = FILES.into_iter().chain(s.names()).chain(there.iter().map(String::as_str));
+    names.collect::<BTreeSet<_>>().into_iter().try_for_each(|f| {
+        let p = dir.join(f);
+        s.check(f, &oci::digest(&fs::read(&p).map_err(|e| at(&p, e))?))
+    })
+}
+
+/// Who signs the artifact `image`. The platform's `default` and its `variants` have one signer: `identity`, else the one
+/// that `others` name for `image` or for `default`. Any other artifact has the one that `others` name for it, if any.
+fn signer_of(
+    image: &str,
+    default: Option<&str>,
+    variants: &[(String, String)],
+    identity: Option<String>,
+    others: &[Signer],
+) -> Option<Signer> {
+    let platforms = default == Some(image) || variants.iter().any(|(_, i)| i == image);
+    let by = |i: &str| others.iter().find(|s| s.image == i).map(|s| s.identity.clone());
+    let identity = identity.filter(|_| platforms);
+    let identity = identity.or_else(|| by(image)).or_else(|| default.filter(|_| platforms).and_then(by))?;
+    Some(Signer { image: image.into(), identity })
+}
+
+/// Who signs the artifact `image` of an install, by the platform.
+fn platform_signer(image: &str) -> Option<Signer> {
     let p = platform();
-    Some(Signer { image: p.kernel_bundle()?.image, identity: p.kernel_signer()? })
+    let default = p.kernel_bundle().map(|b| b.image);
+    signer_of(image, default.as_deref(), &p.kernel_variants(), p.kernel_signer(), &[])
 }
 
 /// The one of the platform's `variants` for an image with these kernel configurations, when [`ENV`] names no bundle.
@@ -115,22 +153,24 @@ impl<'a> Source<'a> {
     }
 
     /// The signer's list, the signature checked before anything else is downloaded. None without a signer.
-    fn signed(&self) -> Res<Option<Signed>> {
+    fn signed(&self) -> Result<Option<Signed>, Refused> {
         let Some(s) = self.signer else { return Ok(None) };
         let files = self.read(&[SUMS, SIGNATURE])?;
         let file = |n: &str| {
             let f = files.iter().find(|(t, _)| t == n);
-            f.map(|(_, d)| d.as_slice()).ok_or_else(|| format!("{} is not signed: it has no {n}", self.image))
+            f.map(|(_, d)| d.as_slice())
+                .ok_or_else(|| Refused::Signature(format!("{} is not signed: it has no {n}", self.image)))
         };
-        s.signed(file(SUMS)?, file(SIGNATURE)?).map(Some).map_err(|e| format!("{}: {e}", self.image))
+        let signed = s.signed(file(SUMS)?, file(SIGNATURE)?);
+        signed.map(Some).map_err(|e| Refused::Signature(format!("{}: {e}", self.image)))
     }
 
     /// What it holds now, its signature checked: nothing of the bundle itself is read.
-    fn held(&self) -> Res<Held> {
+    fn held(&self) -> Result<Held, Refused> {
         self.held_with(|| self.signed())
     }
 
-    fn held_with(&self, signed: impl FnOnce() -> Res<Option<Signed>>) -> Res<Held> {
+    fn held_with(&self, signed: impl FnOnce() -> Result<Option<Signed>, Refused>) -> Result<Held, Refused> {
         let bad = |e: String| format!("{}: {e}", self.image);
         // Not the signature's digest: the same files signed again are the same bundle.
         let mut all = self.titles()?;
@@ -140,16 +180,16 @@ impl<'a> Source<'a> {
         let mut names: Vec<&str> = all.iter().map(|(t, _)| t.as_str()).collect();
         names.sort();
         if let Some(w) = names.windows(2).find(|w| w[0] == w[1]) {
-            return Err(bad(format!("two files named {}", w[0])));
+            return Err(bad(format!("two files named {}", w[0])).into());
         }
         if let Some(f) = FILES.iter().find(|f| !names.contains(f)) {
-            return Err(format!("{} has no {f}", self.image));
+            return Err(format!("{} has no {f}", self.image).into());
         }
         let signed = signed()?;
         if let Some(s) = &signed {
-            all.iter().try_for_each(|(n, d)| s.check(n, d)).map_err(bad)?;
+            all.iter().try_for_each(|(n, d)| s.check(n, d)).map_err(|e| Refused::Signature(bad(e)))?;
             if let Some(f) = s.names().find(|f| !names.contains(f)) {
-                return Err(bad(format!("{f} is signed and not there")));
+                return Err(Refused::Signature(bad(format!("{f} is signed and not there"))));
             }
         }
         Ok(Held { files: all, digests, time: signed.map(|s| s.time) })
@@ -169,6 +209,27 @@ impl<'a> Source<'a> {
     fn native(&self) -> Res<String> {
         let files = self.files(&self.held()?, &[NATIVE])?;
         Ok(files.first().map(|(_, d)| String::from_utf8_lossy(d).into_owned()).unwrap_or_default())
+    }
+}
+
+/// Why an artifact is not taken: it is not its signer's, or anything else.
+#[derive(Debug, PartialEq)]
+enum Refused {
+    Signature(String),
+    Other(String),
+}
+
+impl From<String> for Refused {
+    fn from(e: String) -> Refused {
+        Refused::Other(e)
+    }
+}
+
+impl From<Refused> for String {
+    fn from(r: Refused) -> String {
+        match r {
+            Refused::Signature(e) | Refused::Other(e) => e,
+        }
     }
 }
 
@@ -234,28 +295,30 @@ fn text(p: &Path) -> Option<String> {
 /// of it read from the registry. A variant ([`Platform::kernel_variants`]) that cannot be had, and any with a store,
 /// which has the platform's, follows with the first update.
 pub fn for_install_with(tree: &Path, stored: Option<&Layout>) -> Res {
-    let signer = platform_signer();
-    let read = |image: &str| Source::of(image, stored, signer.as_ref()).native();
+    let read = |image: &str| Source::of(image, stored, platform_signer(image).as_ref()).native();
     let Some(image) = needed(tree, platform().kernel_bundle(), read)? else { return Ok(()) };
     let target = Path::new(runtime::DIR).join(runtime::TARGET.trim_start_matches('/'));
     let variant = variant(&tree_configs(tree)?, platform().kernel_variants());
     let var = root_var(&target)?;
-    put_new(&image, variant, stored, signer.as_ref(), &var)?;
+    put_new(&image, variant, stored, platform_signer(&image).as_ref(), &var)?;
     if let Err(e) = hook(&var) {
         log(&format!("what the machine wants beside the kernel: {e}; the install goes on without"));
     }
     Ok(())
 }
 
-/// The bundle `image`, or its `variant` for the image's kernel, in the /var `var` of a new root.
+/// The bundle `image`, or its `variant` for the image's kernel, which `signer` signs too, in the /var `var` of a new root.
 fn put_new(image: &str, variant: Option<String>, stored: Option<&Layout>, signer: Option<&Signer>, var: &Path) -> Res {
     let why = "the image's kernel is not one this machine runs: the kernel bundle";
+    let of = |v: &String| signer.map(|s| Signer { image: v.clone(), identity: s.identity.clone() });
     if let Some(v) = variant.as_ref().filter(|_| stored.is_none()) {
         log(&format!("{why} {v}"));
-        let signer = signer.map(|s| Signer { image: v.clone(), identity: s.identity.clone() });
-        match put(&Source::of(v, None, signer.as_ref()), var, None) {
+        let signer = of(v);
+        let source = Source::of(v, None, signer.as_ref());
+        match source.held().and_then(|h| Ok(put_held(&source, h, &To::var(var), None)?)) {
             Ok(_) => return Ok(()),
-            Err(e) => log(&format!("not taken: {e}")),
+            Err(Refused::Signature(e)) => warn(&format!("the kernel bundle's signature is refused: {e}")),
+            Err(Refused::Other(e)) => log(&format!("not taken: {e}")),
         }
     }
     log(&format!("{why} {image}"));
@@ -263,15 +326,19 @@ fn put_new(image: &str, variant: Option<String>, stored: Option<&Layout>, signer
         .map_err(|e| format!("the kernel bundle, which the image needs: {e}"))?;
     variant.map_or(Ok(()), |v| {
         log(&format!("{v} follows with the first update"));
-        follow(&var.join(DIR), &v)
+        follow(&var.join(DIR), &v, of(&v).as_ref())
     })
 }
 
-/// The next update of the bundle in `dir` is from the artifact `image`, whose signing time says nothing against this
-/// one's.
-fn follow(dir: &Path, image: &str) -> Res {
-    let named = dir.join(IMAGE);
-    fs::write(&named, format!("{image}\n")).map_err(|e| at(&named, e))?;
+/// The next update of the bundle in `dir` is from the artifact `image`, which `signer` signs, and whose signing time
+/// says nothing against this one's.
+fn follow(dir: &Path, image: &str, signer: Option<&Signer>) -> Res {
+    let write = |name: &str, line: String| fs::write(dir.join(name), line).map_err(|e| at(&dir.join(name), e));
+    if let Some(s) = signer {
+        write(SIGNER, format!("{s}\n"))?;
+        label(&dir.join(SIGNER), VAR_LIB_LABEL)?;
+    }
+    write(IMAGE, format!("{image}\n"))?;
     match fs::remove_file(dir.join(SIGNED)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(at(&dir.join(SIGNED), e)),
         _ => Ok(()),
@@ -358,12 +425,12 @@ pub(crate) fn given(platform: Option<Bundle>, image: &str) -> Option<Vec<String>
 
 /// The artifact's `native` file.
 pub(crate) fn registry_native(image: &str) -> Res<String> {
-    Source::of(image, None, platform_signer().as_ref()).native()
+    Source::of(image, None, platform_signer(image).as_ref()).native()
 }
 
 /// Whether an install could take the artifact `image`, before it writes anything: it is there, whole, and its signer's.
 pub(crate) fn look_up(image: &str, stored: Option<&Layout>) -> Res {
-    Source::of(image, stored, platform_signer().as_ref()).held().map(drop)
+    Ok(Source::of(image, stored, platform_signer(image).as_ref()).held().map(drop)?)
 }
 
 fn at(p: &Path, e: std::io::Error) -> String {
@@ -456,8 +523,10 @@ fn write(source: &Source, held: &Held, files: &[(String, Vec<u8>)], to: &To) -> 
     }
     let (digests, named) = (format!("{}\n", held.digests), format!("{}\n", source.image));
     let time = held.time.map(|t| format!("{t}\n"));
-    let own = [(DIGESTS, digests.as_bytes()), (IMAGE, named.as_bytes())];
-    let own = own.into_iter().chain(time.as_ref().map(|t| (SIGNED, t.as_bytes())));
+    let signer = source.signer.filter(|_| !to.psboot).map(|s| format!("{s}\n"));
+    let own = [(DIGESTS, digests.as_bytes()), (IMAGE, named.as_bytes())].into_iter();
+    let own = own.chain(time.as_ref().map(|t| (SIGNED, t.as_bytes())));
+    let own = own.chain(signer.as_ref().map(|s| (SIGNER, s.as_bytes())));
     for (name, data) in files.iter().map(|(n, d)| (n.as_str(), d.as_slice())).chain(own) {
         let p = new.join(name);
         File::create(&p).and_then(|mut f| f.write_all(data).and_then(|()| f.sync_all())).map_err(|e| at(&p, e))?;
@@ -743,11 +812,12 @@ pub(crate) mod tests {
             let held = source.held_with(|| {
                 source.signed().or_else(|e| match signature {
                     Some("bad") | None => Err(e),
-                    Some(_) => signer.listed(sums.as_bytes(), time).map(Some),
+                    Some(_) => Ok(Some(signer.listed(sums.as_bytes(), time)?)),
                 })
             });
             put_held(&source, held?, &To::var(&var), None)
         };
+        let of_var = || text(&var.join(DIR).join(SIGNER)).and_then(|s| Signer::read(&s));
         let e = take("k1", "k1", None, 0).unwrap_err();
         assert_eq!(e, format!("{B} is not signed: it has no {SIGNATURE}"));
         let e = take("k1", "k1", Some("bad"), 0).unwrap_err();
@@ -756,6 +826,7 @@ pub(crate) mod tests {
         assert_eq!(kernel(), None);
         assert_eq!(take("k1", "k1", Some("s"), 5), Ok(true));
         assert_eq!(fs::read_to_string(var.join(DIR).join(SIGNED)).unwrap(), "5\n");
+        assert_eq!(of_var().as_ref(), Some(&signer));
         assert_eq!(take("k1", "k1", Some("s2"), 6), Ok(false), "signed again");
         assert!(take("k0", "k0", Some("s"), 4).unwrap_err().contains("was signed before"));
         assert_eq!(kernel().as_deref(), Some("k1"));
@@ -765,12 +836,81 @@ pub(crate) mod tests {
         fs::write(var.join(DIR).join(IMAGE), "registry.invalid/o/platform:pr-1\n").unwrap();
         assert_eq!(take("k3", "k3", Some("s"), 6), Ok(true));
         assert!(take("k0", "k0", Some("s"), 4).unwrap_err().contains("was signed before"));
-        follow(&var.join(DIR), "registry.invalid/o/platform:latest-ogc").unwrap();
+        let ogc = Signer { image: "registry.invalid/o/platform:latest-ogc".into(), ..signer.clone() };
+        follow(&var.join(DIR), &ogc.image, Some(&ogc)).unwrap();
+        assert_eq!(of_var(), Some(ogc));
         assert_eq!(image(Some(&var), None).as_deref(), Some("registry.invalid/o/platform:latest-ogc"));
         assert!(!var.join(DIR).join(SIGNED).exists());
         for other in ["registry.invalid/o/platform:pr-1", "registry.invalid/o/x:latest"] {
             assert!(Source::of(other, None, Some(&signer)).signer.is_none());
         }
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    /// /var follows a variant, and the only signer at hand is the default's: one that is not signed, or by another, is
+    /// refused, and one that is the signer's is taken.
+    #[test]
+    fn a_variant_has_the_defaults_signer() {
+        let t = std::env::temp_dir().join(format!("psboot-install-kernel-variant-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        const B: &str = "registry.invalid/o/platform:latest";
+        const V: &str = "registry.invalid/o/platform:latest-ogc";
+        let (var, w) = (t.join("var"), "a workflow".to_string());
+        fs::create_dir_all(var.join(DIR)).unwrap();
+        fs::write(var.join(DIR).join(IMAGE), format!("{V}\n")).unwrap();
+        let named = image(Some(&var), Some(B)).unwrap();
+        let variants = [("CONFIG_OGC".to_string(), V.to_string())];
+        let runs = [Signer { image: B.into(), identity: w.clone() }];
+        let of = |identity: Option<&str>, others: &[Signer]| {
+            signer_of(&named, Some(B), &variants, identity.map(String::from), others)
+        };
+        let signer = Signer { image: V.into(), identity: w.clone() };
+        assert_eq!(of(Some(&w), &[]).as_ref(), Some(&signer), "the platform's");
+        assert_eq!(of(None, &runs).as_ref(), Some(&signer), "the running bundle's");
+
+        let files: [(&str, &[u8]); 5] =
+            [("vmlinuz", b"k"), ("bundle.img", b"m"), ("cmdline", b""), ("release", b"6"), ("native", b"X")];
+        let line = |(f, d): &(&str, &[u8])| format!("{}  {f}\n", &oci::digest(d)[7..]);
+        let sums = format!("{}{V}\n{}", crate::signature::HEADER, files.iter().map(line).collect::<String>());
+        let layout = |n: &str, more: &[(&str, &[u8])]| {
+            let (dir, digest) = bundle_layout(&t.join(n), V, &[&files[..], more].concat());
+            Layout::standin(&t.join(n), &dir, &digest)
+        };
+        let (plain, bad) = (layout("plain", &[]), [(SUMS, sums.as_bytes()), (SIGNATURE, b"{}")]);
+        let e = Source::of(&named, Some(&plain), Some(&signer)).held().map(drop).unwrap_err();
+        assert_eq!(e, Refused::Signature(format!("{V} is not signed: it has no {SUMS}")));
+        let l = layout("signed", &bad);
+        let source = Source::of(&named, Some(&l), Some(&signer));
+        assert!(matches!(source.held().map(drop), Err(Refused::Signature(_))));
+        // The signature itself: signature.rs's tests.
+        let held = source.held_with(|| Ok(Some(signer.listed(sums.as_bytes(), 5)?))).unwrap();
+        assert_eq!(put_held(&source, held, &To::var(&var), None), Ok(true));
+        assert_eq!(text(&var.join(DIR).join(KERNEL)).as_deref(), Some("k"));
+
+        // One that root named has only a signer of its own; without the platform's list, the one kept beside it.
+        let other = "registry.invalid/o/platform:pr-1";
+        assert_eq!(signer_of(other, Some(B), &variants, Some(w.clone()), &runs), None);
+        assert_eq!(signer_of(V, None, &[], None, &runs), None);
+        assert_eq!(signer_of(V, None, &[], None, &[runs[0].clone(), signer.clone()]), Some(signer));
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn a_file_the_list_does_not_have() {
+        let t = std::env::temp_dir().join(format!("psboot-install-kernel-listed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        fs::create_dir_all(&t).unwrap();
+        let signer = Signer { image: "r.invalid/o/b:x".into(), identity: "a workflow".into() };
+        let mut sums = format!("{}{}\n", crate::signature::HEADER, signer.image);
+        for f in FILES {
+            fs::write(t.join(f), f).unwrap();
+            sums += &format!("{}  {f}\n", &oci::digest(f.as_bytes())[7..]);
+        }
+        fs::write(t.join(SUMS), &sums).unwrap();
+        let signed = signer.listed(sums.as_bytes(), 1).unwrap();
+        assert_eq!(all_signed(&t, &signed), Ok(()));
+        fs::write(t.join("late"), "x").unwrap();
+        assert_eq!(all_signed(&t, &signed), Err("late is not signed".into()));
         fs::remove_dir_all(&t).unwrap();
     }
 

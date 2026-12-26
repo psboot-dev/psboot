@@ -43,6 +43,11 @@ pub trait Program: Sync {
         let _ = a;
         platform().kernel_signer()
     }
+    /// The bundles in place of it, which its signer signs too ([`Platform::kernel_variants`]). The platform's by default.
+    fn kernel_variants(&self, a: &Args) -> Res<Vec<(String, String)>> {
+        let _ = a;
+        Ok(platform().kernel_variants())
+    }
     /// Before every command but `kernel`: the platform's own config read. A failure ends the program.
     fn setup(&self, a: &Args) -> Res {
         let _ = a;
@@ -171,11 +176,11 @@ pub fn main_with(platform: &'static dyn Platform, program: &'static dyn Program)
     {
         psboot_registry::set_hooks(psboot_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
         let (bundle, signer) = (program.kernel_bundle(&a), program.kernel_signer(&a));
-        end(match &a.to {
+        end(program.kernel_variants(&a).and_then(|variants| match &a.to {
             Some(_) if !root.is_empty() => Err("kernel: a root or --to, not both".into()),
-            Some(dir) => kernel::for_psboot(Path::new(dir), bundle, signer),
-            None => kernel::command(root.first().copied(), bundle, signer),
-        });
+            Some(dir) => kernel::for_psboot(Path::new(dir), bundle, &variants, signer),
+            None => kernel::command(root.first().copied(), bundle, &variants, signer),
+        }));
     }
     if let ["signed", dir, image, identity] = words[..] {
         end(kernel::signed(Path::new(dir), image, identity));

@@ -123,6 +123,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 | `digests` | psboot-install | psboot, psboot-install | The digests of the artifact's layers the files came from. |
 | `image` | psboot-install | psboot-install | The artifact's reference. |
 | `signed` | psboot-install | psboot-install | When the bundle was signed, in unix seconds, if its signature was checked. |
+| `signer` | psboot-install | psboot-install | `<reference> <workflow>`: who signs the artifact `image` names, if that is known. |
 | `tries` | psboot, the OS | psboot, psboot-install | How often psboot may still try the bundle, or `good` once a system came up on it. None: a new one. |
 
 - psboot boots a bundle only where `vmlinuz` and `bundle.img` are files. One whose `format` is higher than it knows it
@@ -160,9 +161,10 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   workflow: `cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS`.
 - Who signs it: `signer=` beside `kernel=` in psboot-install's config, `Platform::kernel_signer` in a platform's
   installer; in the OS, `/run/psboot-kernel/signer` from the running bundle (`PSBOOT_BUNDLE_SIGNER=`: the reference,
-  a space, the workflow). The workflow is as its certificate names it:
+  a space, the workflow), else the bundle's own `signer`. The platform's variants (below) have its signer. The workflow
+  is as its certificate names it:
   `https://github.com/<owner>/<repo>/.github/workflows/<file>@refs/heads/main`. psboot-install refuses a bundle of
-  exactly that reference that the workflow did not sign, or signed before the one there of that reference, or that has a
+  exactly such a reference that the workflow did not sign, or signed before the one there of that reference, or that has a
   file the list does not have or lacks one it has. An install checks this before it writes the disk. It reads another
   reference (`PSBOOT_KERNEL_BUNDLE=`, `:pr-N`), and any without a signer, unchecked.
 - Sigstore's roots are the ones built into psboot-install, so a check needs no network; an installer older than a
@@ -171,7 +173,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
   psboot-install's config, `Platform::kernel_bundle` in a platform's installer. `native=` there gives the symbols
   without the registry. `variants=` and `Platform::kernel_variants` name others for images whose own kernel sets a
   symbol (OGC's on a PS5, an EL's on a Mac), `variants=` as pairs `CONFIG_X IMAGE`; one that an install cannot have, or
-  that a store lacks, is the first update's.
+  that a store lacks, is the first update's, its signature checked as the platform's.
 - In an image store: `psboot/images/kernel-<12 hex>/`, an OCI image layout of the artifact, the 12 hex digits the
   first of its manifest digest, its `index.json` naming it by the artifact's reference. `psboot-install store` writes
   it; an install reads it before the registry.
