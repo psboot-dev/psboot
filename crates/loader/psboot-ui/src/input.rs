@@ -73,6 +73,7 @@ struct Dev {
     /// Its profile, with the buttons it has, when it is a game pad.
     pad: Option<pad::Profile>,
     stick: Option<pad::Stick>,
+    repeat: pad::Repeat,
 }
 
 /// What a key of a terminal on the serial console is in the menu.
@@ -331,7 +332,8 @@ impl Inputs {
                 let kind = pointer::kind(&f);
                 let stick = pad.as_ref().and_then(|_| pad::Stick::of(&f));
                 pads |= pad.is_some();
-                self.devs.push(Dev { path: p, kind, file: f, held, track: Default::default(), pad, stick });
+                let (track, repeat) = Default::default();
+                self.devs.push(Dev { path: p, kind, file: f, held, track, pad, stick, repeat });
             }
         }
         pads
@@ -342,7 +344,7 @@ impl Inputs {
         self.term.as_mut().map(Term::read).unwrap_or_default()
     }
 
-    /// Type, code, value, a pad's keys as its profile has them; and what they did to the cursor.
+    /// Type, code, value, a pad's keys as its profile has them and held ones repeated; and what they did to the cursor.
     pub(crate) fn events(&mut self, wait: Duration, cur: &mut Cursor) -> (Vec<(u16, u16, i32)>, Vec<Act>) {
         let mut fds: Vec<_> = self
             .devs
@@ -351,7 +353,10 @@ impl Inputs {
             .chain(self.term.as_ref().map(|t| &t.file))
             .map(|f| libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLIN, revents: 0 })
             .collect();
+        let now = Instant::now();
+        let wait = self.devs.iter().filter_map(|d| d.repeat.wait(now)).fold(wait, Duration::min);
         unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, wait.as_millis() as _) };
+        let now = Instant::now();
         let (mut out, mut acts, stale) = (vec![], vec![], &mut self.stale);
         self.devs.retain_mut(|d| {
             let mut b = [0u8; evdev::EVENT_SIZE * 64];
@@ -376,20 +381,25 @@ impl Inputs {
                         f();
                     }
                     acts.extend(cur.event(d.kind, &mut d.track, ev));
-                    out.extend(match (&d.pad, ev) {
+                    let ev = match (&d.pad, ev) {
                         (Some(p), (EV_KEY, code, v)) => p.key(code).map(|c| (EV_KEY, c, v)),
                         (Some(_), (EV_ABS, code @ (ABS_X | ABS_Y), v)) => {
                             d.stick.as_mut().and_then(|s| s.event(code, v))
                         }
                         (None, (kind, code, _)) if pad::stray(kind, code) => None,
                         _ => Some(ev),
-                    });
+                    };
+                    if let Some(ev) = ev.filter(|_| d.pad.is_some()) {
+                        d.repeat.saw(ev, now);
+                    }
+                    out.extend(ev);
                 }
                 if n < b.len() {
                     return true;
                 }
             }
         });
+        out.extend(self.devs.iter_mut().filter_map(|d| d.repeat.due(now)));
         (out, acts)
     }
 }

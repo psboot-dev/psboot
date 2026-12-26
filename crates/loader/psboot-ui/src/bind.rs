@@ -65,7 +65,7 @@ pub(crate) struct Shown<'a> {
 }
 
 /// The key or button of an event that presses or repeats one, the d-pad's as buttons.
-fn pressed(kind: u16, code: u16, value: i32) -> Option<u16> {
+pub(crate) fn pressed(kind: u16, code: u16, value: i32) -> Option<u16> {
     match (kind, code, value) {
         (EV_ABS, ABS_HAT0Y, -1) => Some(BTN_DPAD_UP),
         (EV_ABS, ABS_HAT0Y, 1) => Some(BTN_DPAD_DOWN),

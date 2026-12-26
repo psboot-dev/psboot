@@ -1,10 +1,12 @@
 //! Game pad profiles: which pads each fits and what their buttons are called (and coded, where a driver differs).
 //! A pad no file fits goes by where Linux's gamepad spec puts its buttons, with an Xbox pad's names.
+use crate::bind::pressed;
 use crate::evdev::{self, *};
 use psboot_rt::SHARE;
 use std::fs::{self, File};
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// The buttons by their place on the pad.
 pub(crate) const SOUTH: u16 = BTN_SOUTH;
@@ -182,6 +184,43 @@ impl Stick {
     }
 }
 
+/// A pad's button held, repeated as the kernel repeats a keyboard's keys: the one pressed last, if it is one that
+/// moves or deletes, and when it is next.
+#[derive(Default)]
+pub(crate) struct Repeat(Option<(u16, Instant)>);
+
+impl Repeat {
+    const AFTER: Duration = Duration::from_millis(400);
+    const EACH: Duration = Duration::from_millis(70);
+
+    pub(crate) fn saw(&mut self, ev: Event, now: Instant) {
+        if let Some(c) = pressed(ev.0, ev.1, ev.2) {
+            let repeats = BTN_DPAD.contains(&c) || [L1, R1, WEST].contains(&c);
+            self.0 = repeats.then_some((c, now + Self::AFTER));
+        } else if self.0.is_some_and(|(c, _)| match ev {
+            (EV_KEY, code, 0) => code == c,
+            (EV_ABS, ABS_HAT0X, 0) => matches!(c, BTN_DPAD_LEFT | BTN_DPAD_RIGHT),
+            (EV_ABS, ABS_HAT0Y, 0) => matches!(c, BTN_DPAD_UP | BTN_DPAD_DOWN),
+            (EV_SYN, SYN_DROPPED, _) => true,
+            _ => false,
+        }) {
+            self.0 = None;
+        }
+    }
+
+    /// How long until it is next.
+    pub(crate) fn wait(&self, now: Instant) -> Option<Duration> {
+        self.0.map(|(_, at)| at.saturating_duration_since(now))
+    }
+
+    /// Its event, as a keyboard's key that repeats, when it is time.
+    pub(crate) fn due(&mut self, now: Instant) -> Option<Event> {
+        let (code, at) = self.0.as_mut().filter(|r| r.1 <= now)?;
+        *at = now + Self::EACH;
+        Some((EV_KEY, *code, 2))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +260,32 @@ mod tests {
         let few = any.having(&keys);
         assert_eq!((few.button(R2), few.button(START), few.key(R2), few.key(SOUTH)), ("", "Start", None, Some(SOUTH)));
         assert_eq!(crate::bind::name(Some(&few), &[R2, START]), "Start");
+    }
+
+    #[test]
+    fn repeats_until_let_go() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        let mut r = Repeat::default();
+        r.saw((EV_ABS, ABS_HAT0X, -1), t);
+        assert_eq!((r.wait(ms(100)), r.due(ms(399))), (Some(Duration::from_millis(300)), None));
+        assert_eq!(r.due(ms(400)), Some((EV_KEY, BTN_DPAD_LEFT, 2)));
+        // Once a turn, however late; a sensor and the other axis let go change nothing.
+        r.saw((EV_ABS, ABS_HAT0Y, 0), ms(401));
+        r.saw((EV_ABS, 5, 0), ms(401));
+        assert_eq!((r.due(ms(469)), r.due(ms(900)).is_some(), r.due(ms(901))), (None, true, None));
+        // The other way without a middle, then let go.
+        r.saw((EV_ABS, ABS_HAT0X, 1), ms(1000));
+        assert_eq!((r.due(ms(1399)), r.due(ms(1400))), (None, Some((EV_KEY, BTN_DPAD_RIGHT, 2))));
+        r.saw((EV_ABS, ABS_HAT0X, 0), ms(1401));
+        assert_eq!((r.wait(ms(1401)), r.due(ms(9000))), (None, None));
+        // Another button in its place: one that repeats, one that does not.
+        r.saw((EV_KEY, L1, 1), t);
+        r.saw((EV_KEY, WEST, 1), t);
+        r.saw((EV_KEY, L1, 0), t);
+        assert_eq!(r.due(ms(400)), Some((EV_KEY, WEST, 2)));
+        r.saw((EV_KEY, SOUTH, 1), ms(500));
+        assert_eq!(r.due(ms(9000)), None);
     }
 
     #[test]
