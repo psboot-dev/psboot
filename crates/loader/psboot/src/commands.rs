@@ -468,12 +468,12 @@ mod tests {
         assert_eq!(complete(&t, "linux /proc/cmdline /pro"), Vec::<String>::new());
     }
 
-    /// The README's table has every option and no other; psboot.uefi.entry= is uboot-shim's.
+    /// docs/options.md's table has every option and no other; psboot.uefi.entry= is uboot-shim's.
     #[cfg(all(feature = "net", feature = "handoff", feature = "uefi"))]
     #[test]
-    fn the_readme_lists_the_options() {
+    fn the_table_lists_the_options() {
         let row = |l: &'static str| l.strip_prefix("| `psboot.")?.split(['=', '`']).next();
-        let mut listed: Vec<&str> = include_str!("../../../../README.md").lines().filter_map(row).collect();
+        let mut listed: Vec<&str> = include_str!("../../../../docs/options.md").lines().filter_map(row).collect();
         let mut options = crate::opts::options_of(&crate::builtin());
         let mut all = [&config::OPTIONS[..], &config::KERNEL_ONLY, &["uefi.entry"]].concat();
         listed.sort();

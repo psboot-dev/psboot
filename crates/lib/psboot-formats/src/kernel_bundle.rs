@@ -1,4 +1,4 @@
-//! A kernel bundle (README, "Another kernel"): a kernel and what an OS needs to start on it, in the OS's /var,
+//! A kernel bundle (docs/kernel-bundle.md): a kernel and what an OS needs to start on it, in the OS's /var,
 //! which psboot boots in place of the entry's kernel when the entry's own is not one the machine runs. psboot's
 //! `psboot-build bundle` makes one; psboot-install puts it in /var.
 use alloc::string::{String, ToString};

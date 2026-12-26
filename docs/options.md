@@ -1,0 +1,90 @@
+# Options
+
+Options are read from its kernel command line, then `config` in its directory (the command line's `set`, `unset`
+and `save` write it, and `psbootctl config`), then the EFI variable `PsbootOptionsOneShot`, removed once read (without EFI variables
+there is none); later ones win. Other words are kernel arguments for every entry it boots, by design: its own
+command line's too (a loader's `cmdline.txt`, say), and under Secure Boot only those; a signed UKI with a command
+line of its own takes none then, as with systemd-stub. Under Secure Boot psboot-stub puts `lockdown=integrity` first on
+psboot's own kernel command line, and on an arm64 machine whose CPUs wait on
+a spin table it adds `nr_cpus=1`; those words are not passed on, but the same words of your own are (when the firmware
+cannot store which words it added, they are passed on too). Its directory is one, as GRUB's prefix: `psboot/` at the
+top of the partition `psboot.efi` was started from, wherever on it the `.efi` is (`psboot.dir=` names another);
+psboot reads its config, plugins, themes, `connection.json` and `authorized_keys` only there. Options for the next
+boot only, from Linux:
+
+```sh
+sudo psbootctl once psboot.entry=fedora.conf quiet
+```
+
+The menu waits as long as `psboot.menu=`, then `bootctl set-timeout`, then loader.conf's `timeout` says. When
+none does, or the last two say 0 (`menu-hidden`), there is no menu, as in systemd-boot, unless:
+
+- a key is held as psboot starts (on a serial console, one typed before) or as psboot-stub starts it from the
+  firmware, which has the keyboard sooner than Linux on some machines
+- no root is found, or an entry did not start
+
+loader.conf as systemd-boot reads it, with the keys in `loader/keys/` beside it, from the ESP psboot was started from;
+where that has neither, from the root the menu starts on:
+
+- `preferred`, `default`, `editor`, `auto-entries`, `auto-firmware`, `auto-reboot`, `auto-poweroff`
+- `beep`: a PC's speaker; not under Secure Boot
+- `log-level`: below `info`, psboot's lines are in the kernel's log only; `debug` shows what it passed over
+- `reboot-on-error`: without it `auto`, as in systemd-boot (a restart while a counted entry had tries left); `no`
+  goes back to the menu
+- `console-mode` (and `LoaderConfigConsoleMode` before it): set by psboot's stub, when the firmware started it,
+  before the kernel takes the screen over; the menu shows it where the firmware's text modes differ in resolution
+  and no graphics driver takes the screen
+
+Windows, macOS, the firmware's setup, Restart and Shut down have systemd-boot's ids (`auto-windows`, `auto-osx`,
+`auto-reboot-to-firmware-setup`, `auto-reboot`, `auto-poweroff`) for `bootctl` and
+`systemctl reboot --boot-loader-entry=`; the last three only for one boot.
+
+| Option | |
+|---|---|
+| `psboot.root=` | the root to boot: `LABEL=`, `UUID=`, `PARTUUID=`, a node, or `net`; not found, nothing boots by itself. Without it: the first root by its partition type, on the disk psboot was started from, then removable and USB disks, then the rest |
+| `psboot.dir=` | its directory: `<file system>` for `psboot/` at its top, `<file system>:<directory>` for that directory (`UUID=` for one whose label has a `:`); else the EFI variables name the partition; psboot-stub, as the boot loader, adds `psboot.dir=PARTUUID=<its partition>` for a Linux that cannot read those; kernel command line only |
+| `psboot.entry=` | the entry to boot, by its file name, not its place in the menu; or `auto-windows` |
+| `psboot.menu=` | seconds the menu waits; 0 for no menu, whatever is held |
+| `psboot.wait=` | seconds to wait for the root (30); with a menu to show, it comes once the devices settled (no device came or went and no driver loaded for a second, 3 s at most) and the root is looked for behind it: one that comes before anything is pressed there is the one to boot, as if found in time. A root without entries does once the devices settled, else after 5 s |
+| `psboot.shell` | a shell on the console; not under Secure Boot |
+| `psboot.theme=` | the theme `themes/<name>/` in its directory: psboot's own (`theme.toml`) or a BURG theme (`theme`), see [themes.md](themes.md); this repository's `themes/` has `classic` and `light`, the release has none |
+| `psboot.ui=` | `text`, `kms` or `fb` (KMS comes first where fb0 is simpledrm's or another firmware framebuffer's) |
+| `psboot.rotate=` | `0`, `90`, `180` or `270`: the menu turned clockwise |
+| `psboot.keymap=` | keyboard layout: `us` (default); `de`, `fr`, `gb`, `es`, `it`, `dvorak` from the `keymap` plugin |
+| `psboot.url=` | a list of BLS entry files for network boot (without it, PXE) |
+| `psboot.handoff=vsock:<port>` | a host boots the entry (psboot in a browser) |
+| `psboot.remote=1` | an SSH server on the network into the command line's shell (the `remote` plugin): `ssh root@<address>` with a key in `authorized_keys` in its directory, no password; its host key is made in memory at each start, its fingerprint under Settings' Remote shell; not under Secure Boot or with `editor no` |
+| `psboot.uefi=0` | boot without U-Boot's UEFI |
+| `psboot.uefi.entry=` | the entry for this boot, as `psboot.entry=`, on `uboot-shim`'s command line: it sets LoaderEntryOneShot |
+| `psboot.quiet=0` | its messages on the console and drivers' as the kernel's `loglevel` has them, and over the boot logo (`psboot.logo_log`) all of both. By default they are only in the kernel's log, so the boot logo stays alone until the menu and after it to the kexec; on the console again for a shell or a failure; kernel command line only |
+| `psboot.logo_log=0` | no log over the boot logo, and the console as the kernel left it: by default, from psboot's start, the firmware's logo (psboot's, where uboot-shim drew it, when the BGRT is uboot-shim's word psboot for the next OS) stays as the background, scaled to the screen (without one the platform's, psboot-build's `logo` set, else black), the log (`psboot.quiet`; `psboot.logo_log=errors`: the kernel's errors even when quiet) drawn over it from the top left, until the menu, a shell or a failure has the screen; once the menu or a dialog is done, the log has the screen again, so a picture stays to the kexec, the icon of an entry picked in the menu in the logo's place on black when it has one; kernel command line only |
+| `psboot.screen_top_offset=` | rows of the panel above the screen psboot is given, in decimal or `0x` hexadecimal, where the firmware left them out of it but drew its logo in the middle of the whole panel: the platform's logo and an entry's icon go where the firmware's logo was. (a notch). Without it, 0; kernel command line only |
+| `psboot.count=always` | count boots (`+3`, systemd-boot's boot counting) without EFI variables too |
+| `psboot.kexec_device_timeout=` | seconds the kexec waits at most for devices that are still coming (3), as a device half set up then (a USB-C port and the adapter behind it, a Mac's built-in keyboard) may not come up in the next kernel; 0 for no wait |
+| `psboot.kernel=` | `auto` (default): an entry whose image's kernel the machine does not run boots the kernel bundle in its /var ([Another kernel](kernel-bundle.md)); `previous`: the same with the bundle before it, where one is kept; `bundle`: any entry with one; `entry`: never |
+
+`shell`, `remote`, `uefi`, `quiet` and `logo_log` are on alone or with `1`, `yes`, `true` or `on`, and off with `0`,
+`no`, `false` or `off`. `psbootctl config set` and `unset` take the options without `psboot.` too, as the menu's
+command line does (`wait=5`), and refuse the kernel command line's own.
+
+With `psboot.count=always`, an entry whose boot psboot counts gets `psboot.counted=<file system UUID>:<path>`: the
+entry file as renamed, its path from the top of the file system (a btrfs one's top level), for the system to rename
+it once it is up, as systemd-bless-boot does with LoaderBootCountPath. Without EFI variables nothing else tells it, so psboot counts
+only with `psboot.count=always`, and not a signed UKI whose own command line takes no argument. An entry out of
+tries is shown "(failed)" and sorted last.
+
+`psbootctl bless good|bad|status` does for `psboot.counted=` what systemd-bless-boot does, and `psbootctl health` runs
+the programs in `/usr/lib/psboot/health.d` and `/etc/psboot/health.d` (`/etc`'s in place of one of the same name, each
+within 90 s); one that fails keeps `boot-complete.target`, and so the bless, from happening. An OS image copies
+[`crates/tools/psbootctl/rootfs/`](../crates/tools/psbootctl/rootfs/) to its `/`: `psboot-health.service` before
+`boot-complete.target`, `psboot-bless.service` after it, and `psboot-update.service`, which runs
+`psbootctl --graceful update` with `/usr/lib/psboot/psboot.efi` (and `uboot-shim` beside it) at every boot; they
+run `/usr/bin/psbootctl`. Two drop-ins take the default dependencies from Ubuntu's `grub2-common.service` and
+`grub-initrd-fallback.service`, which wait for `boot-complete.target` as part of `multi-user.target` and would be dropped
+from every boot as a cycle with `psboot-health.service`.
+
+A UKI it boots gets what systemd-stub would give it: its microcode first in the initrd; on arm64 its `.dtbauto` for
+the machine (by the compatible of the DeviceTree psboot's kernel has, else by hardware ID through its `.hwids`), else
+its `.dtb`; the credentials, extensions and addons (`*.addon.efi`, under Secure Boot only signed ones) beside it and
+in its partition's `loader/`; the SMBIOS command line; and its PCR signature and public key, os-release and profile in
+`/.extra`.

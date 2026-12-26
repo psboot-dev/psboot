@@ -1,5 +1,5 @@
 //! `psbootctl setup [ROOT]`: a root installed from a distribution's packages made one that boots on this machine's
-//! kernel bundle (psboot's README, "Another kernel"), by the installer in the platform's psboot.efi.
+//! kernel bundle (psboot's docs/kernel-bundle.md), by the installer in the platform's psboot.efi.
 use crate::{Opts, Result, copies, esp, read, source};
 use psboot_core::uki;
 use psboot_formats::cpio;

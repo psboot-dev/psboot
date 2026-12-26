@@ -182,8 +182,8 @@ Usage:
                                  differ downloaded and checked first, then each replaced; nothing else written
   psboot-install kernel [ROOT]   the kernel bundle in the /var of ROOT (a root mounted there), else of this
                                  system, from the artifact PSBOOT_KERNEL_BUNDLE, the bundle's own or the
-                                 config's kernel= names, when it changed; the OS's timer runs it (psboot's README,
-                                 \"Another kernel\")
+                                 config's kernel= names, when it changed; the OS's timer runs it (psboot's
+                                 docs/kernel-bundle.md)
   psboot-install kernel --to DIR  the platform's into psboot's own directory DIR (psboot/ on the mounted ESP), for a
                                  live image and a system just installed from one
   psboot-install signed DIR IMAGE WORKFLOW

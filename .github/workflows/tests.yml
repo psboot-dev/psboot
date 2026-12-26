@@ -614,7 +614,7 @@ jobs:
           cat > notes.md <<EOF
           psboot from main at ${GITHUB_SHA::7}, on its own kernel: Linux $kver, kernel.org's source unmodified, with \`psboot-<arch>.config\`; replaced on each push to main.
 
-          The files: [README]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/README.md#files); their sha256s in \`SHA256SUMS\`.
+          The files: [docs/files.md]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/docs/files.md); their sha256s in \`SHA256SUMS\`.
           EOF
           if gh release view nightly > /dev/null 2>&1; then
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true > /dev/null

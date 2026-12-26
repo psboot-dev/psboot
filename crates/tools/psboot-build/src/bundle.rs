@@ -1,4 +1,4 @@
-//! `psboot-build bundle`: a kernel bundle (README, "Another kernel"), which psboot boots for an image whose kernel the
+//! `psboot-build bundle`: a kernel bundle (docs/kernel-bundle.md), which psboot boots for an image whose kernel the
 //! machine does not run. bundle.img is an archive the kernel unpacks after the image's initramfs: the kernel's modules,
 //! the firmware, bundle/initrd's unit, and bundle/run with PSBOOT_BUNDLE_RUN over it, which the unit puts in /run. The
 //! image's initramfs must start systemd (dracut's do) or be initramfs-tools'.

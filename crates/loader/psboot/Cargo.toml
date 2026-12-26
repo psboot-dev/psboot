@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# Its built-in plugins (README); a feature with drivers also needs them in the initramfs or a .psb.
+# Its built-in plugins (README, Build); a feature with drivers also needs them in the initramfs or a .psb.
 [features]
 default = ["bootc", "bt", "commands", "live", "luks", "lvm", "net", "plugins", "remote", "svg", "uefi", "wifi"]
 # bootc's systems: their entries' ids and trees (ostree deployments, composefs images).
