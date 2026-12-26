@@ -158,19 +158,26 @@ const HIBERNATE_LOCATION: &str = "HibernateLocation-8cf2644b-4b0b-428f-9387-6d87
 
 /// Whether the system hibernated: as systemd's HibernateLocation says, or to a swap partition psboot sees. A swap
 /// file without that variable, and swap in LUKS or LVM that is not open, are not seen. Its file systems, which it
-/// resumes to as it left them, are then mounted without replaying a journal and not written but for FAT ones.
+/// resumes to as it left them, are then mounted without replaying a journal and not written but for FAT ones. A no is
+/// asked again each time: the disk with the swap may come late.
 pub fn hibernated() -> bool {
-    static TO: OnceLock<Option<PathBuf>> = OnceLock::new();
-    let to = TO.get_or_init(|| {
+    static TO: OnceLock<PathBuf> = OnceLock::new();
+    hibernated_to(&TO, || {
         let var = psboot_rt::efivar::path(HIBERNATE_LOCATION);
         let var = psboot_rt::efivar::there().then_some(var).filter(|v| v.exists());
-        let to = var.or_else(|| Sysfs.devices().into_iter().find(|d| psboot_blk::probe::hibernated(d)));
-        if let Some(to) = &to {
-            log!("the system hibernated ({}): its file systems are left as they are, but for FAT", to.display());
-        }
-        to
-    });
-    to.is_some()
+        var.or_else(|| Sysfs.devices().into_iter().find(|d| psboot_blk::probe::hibernated(d)))
+    })
+}
+
+/// Whether `to` is known, or `look` finds it now.
+fn hibernated_to(to: &OnceLock<PathBuf>, look: impl FnOnce() -> Option<PathBuf>) -> bool {
+    if to.get().is_some() {
+        return true;
+    }
+    let Some(found) = look() else { return false };
+    log!("the system hibernated ({}): its file systems are left as they are, but for FAT", found.display());
+    let _ = to.set(found);
+    true
 }
 
 /// [`peek_at`] of a device that is probed already: `kind` is its file system.
@@ -384,6 +391,14 @@ mod tests {
         let dev = |at, info| device_in(info, Path::new(at));
         assert_eq!([dev("/mnt", info), dev("/mnt", other)], [Some("/dev/vda2".into()), Some("/dev/vda2".into())]);
         assert_eq!([dev("/srv", other), dev("/run", info)], [None, None]);
+    }
+
+    #[test]
+    fn hibernated_to_a_swap_that_comes_late() {
+        let to = OnceLock::new();
+        assert!(!hibernated_to(&to, || None));
+        assert!(hibernated_to(&to, || Some("/dev/sdb2".into())));
+        assert!(hibernated_to(&to, || None), "a yes stays");
     }
 
     /// Mountinfo as Linux shows the options: ext4's noload as norecovery, btrfs' as rescue=.
