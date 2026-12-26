@@ -19,14 +19,18 @@ pub struct Entry {
     pub device: Option<String>,
 }
 
+/// The most bytes that variables' values add to one configuration: lines of `set a=$a$a` double a value each.
+const VALUES_MAX: usize = 1 << 20;
+
 /// Its words as GRUB splits them: quotes, `\`, `$name` and `${name}` (a value is not split again, and an empty
-/// one outside quotes is no word); a `#` starting a word starts a comment.
-fn words(line: &str, vars: &BTreeMap<String, String>) -> Vec<String> {
+/// one outside quotes is no word); a `#` starting a word starts a comment. `room` is what values may still add; None
+/// when they add more.
+fn words(line: &str, vars: &BTreeMap<String, String>, room: &mut usize) -> Option<Vec<String>> {
     let mut out = vec![];
     let mut w = String::new();
     let mut started = false;
     let mut c = line.chars().peekable();
-    let var = |c: &mut core::iter::Peekable<core::str::Chars>, w: &mut String| {
+    let mut var = |c: &mut core::iter::Peekable<core::str::Chars>, w: &mut String| -> Option<()> {
         let mut name = String::new();
         if c.peek() == Some(&'{') {
             c.next();
@@ -42,7 +46,10 @@ fn words(line: &str, vars: &BTreeMap<String, String>) -> Vec<String> {
                 c.next();
             }
         }
-        w.push_str(vars.get(&name).map_or("", String::as_str));
+        let value = vars.get(&name).map_or("", String::as_str);
+        *room = room.checked_sub(value.len())?;
+        w.push_str(value);
+        Some(())
     };
     while let Some(x) = c.next() {
         match x {
@@ -68,13 +75,13 @@ fn words(line: &str, vars: &BTreeMap<String, String>) -> Vec<String> {
                     match x {
                         '"' => break,
                         '\\' if matches!(c.peek(), Some('"' | '\\' | '$')) => w.extend(c.next()),
-                        '$' => var(&mut c, &mut w),
+                        '$' => var(&mut c, &mut w)?,
                         x => w.push(x),
                     }
                 }
             }
             '$' => {
-                var(&mut c, &mut w);
+                var(&mut c, &mut w)?;
                 if !started && w.is_empty() {
                     continue;
                 }
@@ -86,7 +93,7 @@ fn words(line: &str, vars: &BTreeMap<String, String>) -> Vec<String> {
     if started {
         out.push(w);
     }
-    out
+    Some(out)
 }
 
 /// The kernel's command line of `words`: a word with a space in double quotes, after the `=` of `key=value`, so that
@@ -129,9 +136,11 @@ fn assigned(cmd: &str) -> Option<(&str, &str)> {
     cmd.split_once('=').filter(|(k, _)| name(k))
 }
 
-/// The entries in order; `vars` are set beforehand (iso_path), `uuid` is what `probe --fs-uuid` finds.
+/// The entries in order; `vars` are set beforehand (iso_path), `uuid` is what `probe --fs-uuid` finds. Reading
+/// ends where the variables' values come to more than [`VALUES_MAX`].
 pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
     let mut vars: BTreeMap<String, String> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let mut room = VALUES_MAX;
     let mut list = vec![];
     let mut entry: Option<Entry> = None;
     // The menuentry's depth of braces, and how deep they are now.
@@ -139,7 +148,7 @@ pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
     // The open ifs, inner last: whether a branch after the first is being read.
     let mut ifs: Vec<bool> = vec![];
     for line in cfg.lines() {
-        let w = words(line.trim(), &vars);
+        let Some(w) = words(line.trim(), &vars, &mut room) else { break };
         let Some(cmd) = w.first() else { continue };
         match cmd.as_str() {
             // One on a single line, `if ...; then insmod xzio; fi`, is skipped whole.
@@ -223,6 +232,10 @@ pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn words(line: &str, vars: &BTreeMap<String, String>) -> Vec<String> {
+        super::words(line, vars, &mut VALUES_MAX.clone()).unwrap()
+    }
 
     #[test]
     fn quoting() {
@@ -320,6 +333,23 @@ menuentry 'Windows' {\n\tsearch --fs-uuid --set=root cccc\n\tchainloader /EFI/Mi
         // A search for another variable, or for a file, names no file system of the entry.
         let other = "menuentry a {\n search --fs-uuid --set=dev dddd\n search --file --set=root /x\n linux /k\n}\n";
         assert_eq!(entries(other, &[], "")[0].device, None);
+    }
+
+    #[test]
+    fn values_without_end() {
+        let entry = |t: &str| format!("menuentry {t} {{\n linux /k\n}}\n");
+        let titles = |cfg: &str| entries(cfg, &[], "").into_iter().map(|e| e.title).collect::<Vec<_>>();
+        for double in ["set a=$a$a\n", "a=\"${a}$a\"\n"] {
+            for lines in [24, 64] {
+                let cfg = entry("b") + "set a=xxxxxxxxxxxxxxxx\n" + &double.repeat(lines) + &entry("c");
+                assert_eq!(titles(&cfg), ["b"], "{lines} of {double}");
+            }
+        }
+        // One long line, and a value of some length that many lines name.
+        let set = format!("set a={}\n", "x".repeat(64 << 10));
+        assert_eq!(titles(&(entry("b") + &set + &"$a".repeat(1000) + "\n" + &entry("c"))), ["b"]);
+        assert_eq!(titles(&(entry("b") + &set + &"echo $a\n".repeat(1000) + &entry("c"))), ["b"]);
+        assert_eq!(titles(&(entry("b") + &set + &"echo $a\n".repeat(10) + &entry("c"))), ["b", "c"]);
     }
 
     #[test]
