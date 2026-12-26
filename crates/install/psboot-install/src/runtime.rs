@@ -232,12 +232,18 @@ fn inside_code(root: &Path, cmd: &str, args: &[&str], terminal: bool, env: &[(&s
     let mut child = c.spawn().map_err(|e| format!("{cmd}: {e}"))?;
     if !terminal {
         let err = child.stderr.take().unwrap();
-        let t = thread::spawn(move || BufReader::new(err).lines().map_while(Result::ok).for_each(|l| out(&l)));
-        BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok).for_each(|l| out(&l));
+        let t = thread::spawn(move || lines(err).for_each(|l| out(&l)));
+        lines(child.stdout.take().unwrap()).for_each(|l| out(&l));
         let _ = t.join();
     }
     let s = child.wait().map_err(|e| format!("{cmd}: {e}"))?;
     s.code().ok_or_else(|| format!("{cmd} {} failed ({s})", args.join(" ")))
+}
+
+/// The lines `r` reads, what is not UTF-8 in them replaced: read to the end, as a program whose pipe closes stops.
+fn lines(r: impl Read) -> impl Iterator<Item = String> {
+    let text = |l: Vec<u8>| String::from_utf8_lossy(l.strip_suffix(b"\r").unwrap_or(&l)).into_owned();
+    BufReader::new(r).split(b'\n').map_while(Result::ok).map(text)
 }
 
 /// cmd chrooted into the runtime, with the method contract's environment and env. The disk, when one is named,
@@ -596,6 +602,11 @@ fn home_karg(fs: &Filesystem, uuid: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn output_that_is_not_utf8() {
+        let l: Vec<_> = super::lines(&b"a\r\nb\xff\n\nlast"[..]).collect();
+        assert_eq!(l, ["a", "b\u{fffd}", "", "last"]);
+    }
     #[test]
     fn default_routes() {
         let routes = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
