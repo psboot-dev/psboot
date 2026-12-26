@@ -5,6 +5,7 @@
 //! install stays in a directory at the top of the root ([`moving::Aside`]), and ext4's copy in ext2_saved, until
 //! `--finish`. The method runs in the runtime, which has the tools.
 mod cleanup;
+mod esp;
 mod etc;
 mod moving;
 mod old;
@@ -13,7 +14,9 @@ mod plan;
 pub use cleanup::{finish, rollback};
 
 use crate::bootc::{self, Backend, EFI_MOUNT, EXT4, Filesystem, Install, TARGET};
+use crate::shared;
 use crate::sys::{Res, ask, live, log, ok, platform_program, probe, run, unused, with_mounted, with_mounted_as};
+use esp::{drop_composefs_boot, owned};
 use etc::{ETC_CARRIED, carry_etc_once};
 use moving::{
     Aside, At, FINISH_STOPPED, ROLLBACK_STOPPED, deployments, install_once, installed, keep, move_old, mutable,
@@ -80,7 +83,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     let root = d.root.as_str();
     // The root must not be the running system's, so nothing on it may be mounted.
     unused(root)?;
-    let (kind, _) = probe(root)?;
+    let (kind, uuid) = probe(root)?;
     let fs_now = Filesystem::named(&kind)?;
     let mut pending = None;
     with_mounted_as(root, &["-o", "ro"], |m| {
@@ -163,6 +166,9 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         }
         None => (None, vec![]),
     };
+    if p.backend == Some(Backend::Composefs) && shrink.is_none() && !d.format_esp && there.is_none() {
+        shared::takes_one(&d.esp, half.is_some(), |top| owned(top, &uuid).map(|o| (o.entries, o.files)))?;
+    }
     let mut what = vec![];
     if let Some(s) = shrink {
         what.push(format!("shrinks {root} to {} MiB for an ESP on {}", s >> 11, d.esp));
@@ -234,7 +240,8 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     }
     let source = w.source.as_deref();
     let args: Vec<String> = added.into_iter().flat_map(|a| ["--karg".into(), a]).collect();
-    let b = Beside { image: &image, source, root, esp: &d.esp, fs, aside, to, entries: &entries, args: &args };
+    let b =
+        Beside { image: &image, source, root, esp: &d.esp, fs, aside, to, entries: &entries, args: &args, uuid: &uuid };
     beside(&b, d.format_esp)?;
     // The new install's tree tells the installer to put the platform's loader from that tree on the ESP, when the system
     // mounts it and boots from it: composefs's always, ostree's when it is the root's own (`--format-esp`).
@@ -264,6 +271,8 @@ struct Beside<'a> {
     entries: &'a [Entry],
     /// More arguments for bootc install: the kernel arguments that come along.
     args: &'a [String],
+    /// The root's file system's.
+    uuid: &'a str,
 }
 
 /// The images that the deployments of `b` on `m` follow.
@@ -301,8 +310,10 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
     let old = old_install(&old_root, from, b.entries)?;
 
     let dep = install_once(t, &old_root, &old.var, b.to, || {
-        if fresh_esp && b.to == Backend::Composefs {
-            bootc::mkfs_esp(b.root, b.esp, b.to)?;
+        match b.to {
+            Backend::Composefs if fresh_esp => bootc::mkfs_esp(b.root, b.esp, b.to)?,
+            Backend::Composefs => drop_composefs_boot(b.esp, b.uuid)?,
+            Backend::Ostree => {}
         }
         // bootc wants an empty root, and it accepts directories that are mount points.
         let hide: Vec<PathBuf> = keep().map(|n| t.join(n)).filter(|p| p.is_dir()).collect();
