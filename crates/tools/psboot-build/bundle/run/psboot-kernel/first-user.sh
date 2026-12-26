@@ -1,8 +1,8 @@
 #!/bin/sh
 # A first user, asked for on the console, unless someone can log in already: a user, or root by a password or an SSH
-# key.
+# key. From 60001 to 60513 are systemd-homed's; services' dynamic users come after them.
 for u in $(getent passwd | cut -d: -f3); do
-	[ "$u" -lt 1000 ] || [ "$u" -ge 65000 ] || exit 0
+	[ "$u" -lt 1000 ] || [ "$u" -gt 60513 ] || exit 0
 done
 if [ -s /root/.ssh/authorized_keys ] || grep -q '^root:\$' /etc/shadow; then exit 0; fi
 
