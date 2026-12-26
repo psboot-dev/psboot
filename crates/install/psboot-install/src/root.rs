@@ -51,15 +51,19 @@ impl Root {
     /// written: (what, the lookup's error).
     pub fn look_up_the_rest(&self, image: &str) -> Vec<(String, String)> {
         let mut failed = vec![];
+        let why = |e: String, bad: &Option<String>| match bad {
+            Some(bad) => format!("{e}; {bad}"),
+            None => e,
+        };
         if self.stored.image.is_none()
             && let Err(e) = find_layer(image)
         {
-            failed.push((format!("the image {image}"), e));
+            failed.push((format!("the image {image}"), why(e, &self.stored.bad_image)));
         }
         if self.stored.runtime.is_none()
             && let Err(e) = find_runtime(self)
         {
-            failed.push((format!("the installer runtime {}", self.runtime), e));
+            failed.push((format!("the installer runtime {}", self.runtime), why(e, &self.stored.bad_runtime)));
         }
         failed.extend(self.stored.look_up_the_bundle());
         failed

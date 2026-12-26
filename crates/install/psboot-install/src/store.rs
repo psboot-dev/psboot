@@ -4,8 +4,8 @@
 //! their partitions and a store's layouts by name, that is its (by the reference it was stored by, or the digest it
 //! names); the runtime from the first layout holding its digest for this machine (an index's manifest for its
 //! architecture), else, with an image from a store, the one stored with it; the platform's kernel bundle from the
-//! first layout `store` made for its reference (crate::kernel). Each is checked blob by blob before use, which shows
-//! only that the store agrees with itself: whoever can write a store chooses the system installed, the runtime,
+//! first layout `store` made for its reference (crate::kernel). Each is checked blob by blob before use, a bad copy
+//! passed over for the next, which shows only that the store agrees with itself: whoever can write a store chooses the system installed, the runtime,
 //! which runs as root, and the kernel. What no store has comes from its registry.
 use crate::config::{config, hook};
 use crate::mounts;
@@ -189,12 +189,14 @@ impl fmt::Display for Layout {
 }
 
 /// What an install takes from stores: the layouts of the image, of a runtime, and of the platform's kernel bundle
-/// (crate::kernel), or why each copy of that was refused.
+/// (crate::kernel), or why each copy of one was refused.
 #[derive(Clone, Default)]
 pub struct Found {
     pub image: Option<Layout>,
     pub runtime: Option<Layout>,
     pub kernel: Option<Layout>,
+    pub bad_image: Option<String>,
+    pub bad_runtime: Option<String>,
     pub bad_kernel: Option<String>,
 }
 
@@ -238,17 +240,49 @@ pub fn pick(stores: &[(&str, &Store)], image: &str, runtime: &str) -> Picked {
     p
 }
 
+/// The image and `runtime` as [`pick`] has them, from the first good copy of each: a bad one is passed over as if the
+/// store did not have it, and why it is bad kept when there is no good one.
+fn good_copies(mut stores: Vec<(Arc<Mount>, Store)>, image: &str, runtime: &str) -> Res<Found> {
+    let mut found = Found::default();
+    let (mut bad_image, mut bad_runtime) = (vec![], vec![]);
+    loop {
+        let named: Vec<(&str, &Store)> = stores.iter().map(|(m, s)| (m.dev.as_str(), s)).collect();
+        let p = pick(&named, image, runtime);
+        let look = |found: &mut Option<Layout>, at: Option<(usize, PathBuf, String)>| -> Res<Option<_>> {
+            let Some((i, dir, digest)) = at.filter(|_| found.is_none()) else { return Ok(None) };
+            match checked(&stores[i].0, dir.clone(), digest) {
+                Ok(l) => *found = Some(l),
+                Err(e) if psboot_registry::CANCEL.load(Ordering::Relaxed) => return Err(e),
+                Err(e) => return Ok(Some((i, dir, e))),
+            }
+            Ok(None)
+        };
+        let mut what = ("image", &mut bad_image);
+        let mut bad = look(&mut found.image, p.image)?;
+        if bad.is_none() {
+            what = ("installer runtime", &mut bad_runtime);
+            bad = look(&mut found.runtime, p.runtime)?;
+        }
+        let Some((i, dir, e)) = bad else {
+            p.runtime_note.iter().for_each(|n| log(n));
+            if found.image.is_none() {
+                p.notes.iter().for_each(|n| log(n));
+            }
+            break;
+        };
+        log(&format!("{}: {e}", what.0));
+        what.1.push(e);
+        stores[i].1.layouts.retain(|l| dir.file_name().is_none_or(|n| n != l.name.as_str()));
+    }
+    let why = |found: &Option<Layout>, bad: Vec<String>| (found.is_none() && !bad.is_empty()).then(|| bad.join("; "));
+    (found.bad_image, found.bad_runtime) = (why(&found.image, bad_image), why(&found.runtime, bad_runtime));
+    Ok(found)
+}
+
 /// The stores on attached drives but `skip`'s, for `image` and `runtime` (see [`pick`]); what is taken from one is
-/// checked blob by blob, a bad copy refused; one of the kernel bundle, which the image may not need, passed over. Logs
-/// where each comes from.
+/// checked blob by blob, a bad copy passed over. Logs where each comes from.
 pub fn find(image: &str, runtime: &str, skip: &[String]) -> Res<Found> {
     let stores = open_all(skip);
-    let named: Vec<(&str, &Store)> = stores.iter().map(|(m, s)| (m.dev.as_str(), s)).collect();
-    let p = pick(&named, image, runtime);
-    p.runtime_note.iter().for_each(|n| log(n));
-    if p.image.is_none() {
-        p.notes.iter().for_each(|n| log(n));
-    }
     let checked = |(i, dir, digest): (usize, PathBuf, String)| checked(&stores[i].0, dir, digest);
     // The bundle an install would fetch (crate::kernel::image): from the first store with a good copy, whether or
     // not the image turns out to need it.
@@ -260,12 +294,7 @@ pub fn find(image: &str, runtime: &str, skip: &[String]) -> Res<Found> {
     let signed = |b: &str, l: Layout| crate::kernel::look_up(b, Some(&l)).map_err(|e| format!("{l}: {e}")).map(|()| l);
     let good = copies.map(checked).map(|l| l.and_then(|l| signed(bundle.as_deref().unwrap_or_default(), l)));
     let (kernel, bad_kernel) = first_good(good)?;
-    let found = Found {
-        image: p.image.map(checked).transpose()?,
-        runtime: p.runtime.map(checked).transpose()?,
-        kernel,
-        bad_kernel,
-    };
+    let found = Found { kernel, bad_kernel, ..good_copies(stores, image, runtime)? };
     log(&format!("image {}", found.image_from(image)));
     log(&match &found.runtime {
         Some(l) => format!("installer runtime from {l}"),
@@ -312,14 +341,15 @@ pub fn registry_of(image: &str) -> String {
 }
 
 impl Found {
-    /// What is not in a store, for the network: ("the image X", ...).
+    /// What no store has a good copy of, for the network: ("the image X", ...), why each copy is bad after it.
     pub fn missing(&self, image: &str) -> Vec<String> {
+        let why = |bad: &Option<String>| bad.as_ref().map_or(String::new(), |e| format!(" ({e})"));
         let mut m = vec![];
         if self.image.is_none() {
-            m.push(format!("the image {image}"));
+            m.push(format!("the image {image}{}", why(&self.bad_image)));
         }
         if self.runtime.is_none() {
-            m.push("the installer runtime".into());
+            m.push(format!("the installer runtime{}", why(&self.bad_runtime)));
         }
         m
     }
@@ -404,13 +434,14 @@ fn destination(to: &str) -> Res<(Mount, FileSystem)> {
 pub fn command(image: &str, to: &str, live: bool) -> Res {
     let image = &Reference::parse(image)?.to_string();
     let (m, fs) = destination(to)?;
+    let m = Arc::new(m);
     log(&format!("storing {image} in the image store on {} ({fs:?}, {})", m.dev, m.dir.display()));
     watch_cancel();
     crate::clock::set_if_unset(image);
     crate::step("Downloading the image");
     let runtime = &config().runtime;
     let (layout, digest) = psboot_registry::store::store(&m.dir, fs, free(&m.dir), image, runtime)?;
-    keep_bundle(&m.dir, (&layout, &digest), image, fs)?;
+    keep_bundle(&m, (&layout, &digest), image, fs)?;
     if live {
         crate::step("Making the live files");
         let r = crate::live::make(&layout, image, &digest, fs, free(&m.dir));
@@ -437,8 +468,9 @@ pub(crate) fn watch_cancel() {
 }
 
 /// The kernel bundle the image `layout` holds as `digest` needs, by its layers (crate::kernel), into the store at
-/// `top` beside it, for an install without the network.
-fn keep_bundle(top: &Path, (layout, digest): (&Path, &str), image: &str, fs: FileSystem) -> Res {
+/// `mount` beside it, for an install without the network; refused when it is not its signer's.
+fn keep_bundle(mount: &Arc<Mount>, (layout, digest): (&Path, &str), image: &str, fs: FileSystem) -> Res {
+    let top = &mount.dir;
     let manifest = st::read_image(layout, digest)?;
     let needed =
         crate::kernel::needed_by_layers(layout, &manifest, platform().kernel_bundle(), kernel::registry_native);
@@ -453,7 +485,10 @@ fn keep_bundle(top: &Path, (layout, digest): (&Path, &str), image: &str, fs: Fil
             rel.display()
         ));
     }
-    Ok(())
+    // An install from the store checks its signature, where nothing can be done about a bad one.
+    let (dir, digest) = Store::open(top).and_then(|s| s.bundle(&bundle)).ok_or_else(|| at("not stored".into()))?;
+    let image = Arc::new(st::read_image(&dir, &digest).map_err(at)?);
+    kernel::look_up(&bundle, Some(&Layout { dir, digest, image, mount: mount.clone() })).map_err(at)
 }
 
 #[cfg(test)]
@@ -621,6 +656,48 @@ mod tests {
         );
         fs::remove_file(&bad).unwrap();
         assert!(st::check(&dir, &digest).unwrap_err().starts_with(&bad.display().to_string()));
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    /// A bad copy of the image is passed over for the next, in its store and in others; with none good, said why. The
+    /// runtime the same.
+    #[test]
+    fn a_bad_image_is_passed_over() {
+        let t = std::env::temp_dir().join(format!("psboot-install-store-copies-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let copy = |dev: &str, name: &str, reference: &str, bad: bool| {
+            let top = t.join(dev);
+            let (made, digest) = crate::kernel::tests::bundle_layout(&top, reference, &[("x", name.as_bytes())]);
+            let dir = made.with_file_name(name);
+            fs::rename(&made, &dir).unwrap();
+            if bad {
+                fs::write(dir.join(oci::blob_path(&oci::digest(name.as_bytes())).unwrap()), b"x").unwrap();
+            }
+            (dir, digest)
+        };
+        let stores = || {
+            let open = |dev: &&str| {
+                let dir = t.join(dev);
+                Some((Arc::new(Mount { dev: dev.to_string(), dir: dir.clone(), ours: false }), Store::open(&dir)?))
+            };
+            ["sda1", "sdb1"].iter().filter_map(open).collect::<Vec<_>>()
+        };
+        copy("sda1", "a", BAZZITE, true);
+        let (_, runtime) = copy("sda1", RT_E, "r.invalid/o/rt:x", true);
+        let runtime = format!("r.invalid/o/rt@{runtime}");
+        let f = good_copies(stores(), BAZZITE, &runtime).unwrap();
+        assert!(f.image.is_none() && f.runtime.is_none());
+        let missing = f.missing(BAZZITE);
+        assert!(missing[0].contains("the copy in the image store on sda1 is bad; store it again"), "{missing:?}");
+        assert!(missing[1].starts_with("the installer runtime (") && f.bad_runtime.is_some(), "{missing:?}");
+
+        let (other, _) = copy("sdb1", "c", BAZZITE, false);
+        let (rt, _) = copy("sdb1", RT_E, "r.invalid/o/rt:x", false);
+        let f = good_copies(stores(), BAZZITE, &runtime).unwrap();
+        assert_eq!((f.image.unwrap().dir, f.runtime.unwrap().dir), (other, rt));
+        assert_eq!((f.bad_image, f.bad_runtime), (None, None));
+        let (beside, _) = copy("sda1", "b", BAZZITE, false);
+        assert_eq!(good_copies(stores(), BAZZITE, &runtime).unwrap().image.unwrap().dir, beside);
         fs::remove_dir_all(&t).unwrap();
     }
 

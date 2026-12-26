@@ -191,6 +191,36 @@ fn store_into_a_directory() {
     assert!(!ok && out.contains("PSBOOT_INSTALL_STORE_FS=ntfs"), "{out}");
 }
 
+/// The kernel bundle an image needs is stored beside it, and refused then when it is not its signer's.
+#[test]
+fn an_unsigned_bundle() {
+    let w = Work::new("psboot-install-store-unsigned");
+    let reg = Registry::start(vec![], None);
+    fs::create_dir_all(w.p("usr/lib/modules/6.1")).unwrap();
+    fs::write(w.p("usr/lib/modules/6.1/config"), "CONFIG_A=y\n").unwrap();
+    let image = Oci::new("test/test", "latest", &[pipe(&w.0, "tar", &["-c", "--zstd", "usr"], b"")]);
+    let rt = Oci::artifact(RUNTIME_REPO, layer(1000));
+    let files = ["vmlinuz", "bundle.img", "cmdline", "release", "native"].map(|f| (f, f.as_bytes().to_vec()));
+    serve(&reg, &[&image, &rt, &Oci::files("test/kernel", "latest", &files)]);
+    fs::create_dir(w.p("usb")).unwrap();
+    let conf = w.p("install.conf");
+    let store = |signer: &str| {
+        fs::write(&conf, format!("kernel=ghcr.io/test/kernel:latest\nnative=CONFIG_B\n{signer}")).unwrap();
+        let env = [
+            ("PSBOOT_REGISTRY", reg.url.as_str()),
+            ("PSBOOT_INSTALL_RUNTIME", &named(&rt)),
+            ("PSBOOT_INSTALL_STORE_FS", "vfat"),
+        ];
+        output(BIN, &w, &env, &["store", IMAGE, "--to", "usb", "--config", conf.to_str().unwrap()])
+    };
+    for _ in 0..2 {
+        let (ok, out) = store("signer=https://github.com/a/b/w@main\n");
+        assert!(!ok && out.contains("latest is not signed: it has no SHA256SUMS") && !out.contains("done:"), "{out}");
+    }
+    let (ok, out) = store("");
+    assert!(ok && out.contains("done:"), "{out}");
+}
+
 /// The runtime named by its index's digest, as psboot pins it: the index, its amd64 manifest and that one's blobs
 /// stored, nothing of arm64's; found and checked by the index's digest; a tampered index refused.
 #[test]

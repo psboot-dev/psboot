@@ -463,6 +463,34 @@ fn download(image: &str, digest: &str, size: u64, path: &Path, (done, total): (&
     Ok(())
 }
 
+/// Whether the layout `dir` holds `digest` for `p`, every blob whole ([`check_for`]). One that does not is said, to be
+/// stored again. Cancelled, it is not known.
+fn whole(dir: &Path, digest: &str, p: &Platform) -> Result<bool, String> {
+    match check_for(dir, digest, p) {
+        Ok(_) => Ok(true),
+        Err(e) if CANCEL.load(Ordering::Relaxed) => Err(e),
+        Err(e) => {
+            log(&format!("{e}: a bad copy, stored again"));
+            Ok(false)
+        }
+    }
+}
+
+/// The job `j` for a layout there already, whose index.json `index` stays: its bad blobs go, to be downloaded again.
+fn again(mut j: Job, index: &str) -> Result<Job, String> {
+    j.plan.index_json = index.into();
+    for b in &j.plan.blobs {
+        let path = j.dir.join(&b.path);
+        if path.exists() && !there(&path, &b.digest, b.size) {
+            if CANCEL.load(Ordering::Relaxed) {
+                return Err("cancelled".into());
+            }
+            fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    Ok(j)
+}
+
 /// Whether the manifest's blob, or the index's it is reached through: written from memory, not downloaded.
 fn in_memory(plan: &Plan, digest: &str) -> bool {
     digest == plan.digest || plan.index.as_deref() == Some(digest)
@@ -547,7 +575,7 @@ fn remove(dir: &Path) -> Result<(), String> {
 
 /// `image` as it is now, for this machine, and the installer runtime `runtime` (named by its digest) into the store at
 /// `top`, a file system `fs` with `free` bytes free. A layout that holds the image already is left as it is (one
-/// without a name gets the reference); earlier copies of it give their files once all else is downloaded, then go,
+/// without a name gets the reference), but for its bad files, which are downloaded again; earlier copies of it give their files once all else is downloaded, then go,
 /// with all that is in their directories (their live files); so do other runtimes, but those psboot 0.1's images
 /// need. When the registry does not answer, an image stored already is left as it is. Returns the image's layout and its
 /// manifest's digest.
@@ -589,15 +617,27 @@ fn store_for(
     let mut jobs = vec![];
     let layout = match held(&have, &image, &digest, p) {
         Some((dir, false)) => {
-            log(&format!("image {image}: in {DIR}/{dir} already; left as it is"));
-            images.join(dir)
+            let (name, dir) = (dir, images.join(dir));
+            if whole(&dir, &digest, p)? {
+                log(&format!("image {image}: in {DIR}/{name} already; left as it is"));
+            } else {
+                let plan = Plan::new(&got.manifest, &digest).map_err(at)?;
+                let index = have.iter().find(|l| l.name == name).map_or("", |l| l.index.as_str());
+                jobs.push(again(job("image", &image, dir.clone(), (got, plan), &from, fs)?, index)?);
+            }
+            dir
         }
         Some((dir, true)) => {
             let platform = got.platform(&image, p).map_err(at)?;
             let plan = Plan::new(&got.manifest, &digest).map_err(at)?.named(&image, platform.as_ref());
             write_file(&images.join(dir).join(INDEX_JSON), plan.index_json.as_bytes())?;
             log(&format!("image {image}: in {DIR}/{dir} already, without its name, which it now has"));
-            images.join(dir)
+            let dir = images.join(dir);
+            if !whole(&dir, &digest, p)? {
+                let index = plan.index_json.clone();
+                jobs.push(again(job("image", &image, dir.clone(), (got, plan), &from, fs)?, &index)?);
+            }
+            dir
         }
         None => {
             log(&format!("image {image}: {digest} from {}", r.registry));
@@ -611,7 +651,13 @@ fn store_for(
         }
     };
     match have.iter().find(|l| l.holds_for(&wanted, p)) {
-        Some(l) => log(&format!("runtime {runtime}: in {DIR}/{} already; left as it is", l.name)),
+        Some(l) if whole(&images.join(&l.name), &wanted, p)? => {
+            log(&format!("runtime {runtime}: in {DIR}/{} already; left as it is", l.name))
+        }
+        Some(l) => {
+            let j = runtime_job(runtime, &wanted, &images, &have, fs, p)?;
+            jobs.push(again(Job { dir: images.join(&l.name), ..j }, &l.index)?);
+        }
         None => jobs.push(runtime_job(runtime, &wanted, &images, &have, fs, p)?),
     }
     let total = room(top, &images, &jobs, fs, free)?;
@@ -653,7 +699,8 @@ fn runtime_job(
 
 /// The kernel bundle `image` (an artifact, this machine's manifest of what it names now) into the store at `top`, a
 /// file system `fs` with `free` bytes free, as kernel-<12 hex digits of its digest>, index.json naming it by `image`.
-/// A layout of it that holds that digest, or any when the registry does not answer, is left as it is; one stored by
+/// A layout of it that holds that digest, or any when the registry does not answer, is left as it is, but for its bad
+/// files, which are downloaded again; one stored by
 /// another reference is named by both. Earlier copies of it give their files, then go; one that another reference names
 /// too stays, for that one alone. Other
 /// layouts stay. Returns its layout, and whether it was stored now.
@@ -669,8 +716,16 @@ pub fn store_bundle(top: &Path, fs: FileSystem, free: Option<u64>, image: &str) 
     };
     let digest = got.digest();
     if let Some(l) = have.iter().find(|l| bundles(l, image) && l.holds(&digest)) {
-        log(&format!("kernel bundle {image}: in {DIR}/{} already; left as it is", l.name));
-        return Ok((images.join(&l.name), false));
+        let dir = images.join(&l.name);
+        if whole(&dir, &digest, &Platform::NATIVE)? {
+            log(&format!("kernel bundle {image}: in {DIR}/{} already; left as it is", l.name));
+            return Ok((dir, false));
+        }
+        let plan = Plan::new(&got.manifest, &digest).map_err(|e| format!("{image}: {e}"))?;
+        let j = again(job("kernel bundle", image, dir, (got, plan), &[], fs)?, &l.index)?;
+        let total = room(top, &images, std::slice::from_ref(&j), fs, free)?;
+        fill(&j, (&mut 0, total)).and_then(|()| finish(&j)).map_err(|e| format!("{image}: {e}"))?;
+        return Ok((j.dir, true));
     }
     let name = format!("{KERNEL}-{}", &digest[7..19]);
     let earlier = have.iter().filter(|l| bundles(l, image) && l.name != name);
@@ -952,6 +1007,43 @@ mod tests {
         assert_eq!(Store::open(&top).unwrap().image("reg.test/o/img:stable"), Some((new, two)));
         let e = super::store(&top, FileSystem::Ext4, None, "reg.test/o/img:stable", "reg.test/o/rt:latest");
         assert!(e.unwrap_err().contains("not named by its digest"));
+        fs::remove_dir_all(&top).unwrap();
+    }
+
+    /// Stored again over a bad copy: its bad files are downloaded, and those alone; its other names stay.
+    #[test]
+    fn a_bad_copy_is_stored_again() {
+        use crate::standin;
+        let mut files = standin::Files::new();
+        let (_, rt) = standin::artifact(&mut files, "o/rt", b"runtime");
+        let (m, digest) = standin::artifact(&mut files, "o/img", b"image");
+        files.insert("o/img/manifests/stable".into(), m.clone());
+        files.insert("o/img/manifests/other".into(), m);
+        standin::serve(files.clone());
+        let top = fresh("again");
+        let rt_named = format!("reg.test/o/rt@{rt}");
+        let store = || store(&top, FileSystem::Ext4, None, "reg.test/o/img:stable", &rt_named);
+        let bundle = |tag: &str| store_bundle(&top, FileSystem::Ext4, None, &format!("reg.test/o/img:{tag}"));
+        let (image, _) = store().unwrap();
+        let runtime = Store::open(&top).unwrap().holding(&rt).unwrap();
+        let (kernel, _) = bundle("stable").unwrap();
+        assert_eq!(bundle("other"), Ok((kernel.clone(), true)));
+        let index = fs::read_to_string(kernel.join(INDEX_JSON)).unwrap();
+        let blob = |dir: &Path, data: &[u8]| dir.join(oci::blob_path(&oci::digest(data)).unwrap());
+
+        // The good files are not asked for.
+        files.remove(&format!("o/img/blobs/{}", oci::digest(b"{}")));
+        files.remove(&format!("o/rt/blobs/{}", oci::digest(b"{}")));
+        standin::serve(files);
+        fs::write(blob(&image, b"image"), b"imagE").unwrap();
+        fs::write(blob(&runtime, b"runtime"), b"run").unwrap();
+        fs::remove_file(blob(&kernel, b"image")).unwrap();
+        assert_eq!(store(), Ok((image.clone(), digest.clone())));
+        assert!(check(&image, &digest).is_ok() && check(&runtime, &rt).is_ok());
+        assert_eq!(bundle("stable"), Ok((kernel.clone(), true)));
+        assert!(check(&kernel, &digest).is_ok());
+        assert_eq!(fs::read_to_string(kernel.join(INDEX_JSON)).unwrap(), index);
+        assert_eq!(bundle("stable"), Ok((kernel, false)));
         fs::remove_dir_all(&top).unwrap();
     }
 
