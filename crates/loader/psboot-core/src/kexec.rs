@@ -128,7 +128,15 @@ pub fn load(kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()> {
 /// says. Only kernels signed by a key trusted then boot.
 pub fn locked_down() -> bool {
     static LOCKED: OnceLock<bool> = OnceLock::new();
-    *LOCKED.get_or_init(|| locked(read_lockdown(), psboot_rt::efivar::secure_boot()))
+    *LOCKED.get_or_init(|| only_given(locked(read_lockdown(), psboot_rt::efivar::secure_boot())))
+}
+
+/// When `locked`, has PSBOOT_CMDLINE not stand in for the kernel's command line from now on. Returns `locked`.
+fn only_given(locked: bool) -> bool {
+    if locked {
+        psboot_rt::set_kernel_cmdline(&psboot_rt::given_cmdline());
+    }
+    locked
 }
 
 fn locked(kernel: bool, secure_boot: bool) -> bool {
@@ -177,7 +185,7 @@ fn read_lockdown() -> bool {
     match std::fs::read_to_string(lockdown_file()) {
         Ok(s) => !s.contains("[none]"),
         // A kernel without securityfs does not say; its command line locked it down, or nothing did.
-        Err(_) => locks(&psboot_rt::kernel_cmdline()),
+        Err(_) => locks(&psboot_rt::given_cmdline()),
     }
 }
 
@@ -223,6 +231,26 @@ pub fn exec(
 
 #[cfg(test)]
 mod tests {
+    /// Run again on its own, with the variable set.
+    #[test]
+    fn locked_down_no_variable_is_the_command_line() {
+        const NAME: &str = "kexec::tests::locked_down_no_variable_is_the_command_line";
+        let given = || psboot_rt::kernel_option("lockdown-test");
+        if std::env::var_os("PSBOOT_CMDLINE").is_some_and(|v| v == "psboot.lockdown-test=1") {
+            assert!(!super::only_given(false) && given().as_deref() == Some("1"));
+            assert!(super::only_given(true) && given().is_none());
+            assert_eq!(psboot_rt::kernel_cmdline(), psboot_rt::given_cmdline());
+            return;
+        }
+        let again = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME])
+            .env("PSBOOT_CMDLINE", "psboot.lockdown-test=1")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&again.stdout);
+        assert!(again.status.success() && out.contains("1 passed"), "{out}");
+    }
+
     #[test]
     fn secure_boot_locks_whatever_the_kernel_says() {
         assert!(super::locked(false, true) && super::locked(true, false) && !super::locked(false, false));
