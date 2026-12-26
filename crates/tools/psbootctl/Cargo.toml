@@ -8,6 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 libc.workspace = true
 psboot-blk.workspace = true
 # The names a counted entry gets; not the core feature, which mounts and counts in psboot.
