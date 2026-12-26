@@ -23,9 +23,10 @@ with `_`: the crate's structs and enums grow with a minor.
 ## The shared object
 
 ELF64, `ET_DYN`, x86_64 or aarch64, its segments aligned to the kernel's pages (link with `-z max-page-size=65536` on
-aarch64), none both writable and executable. psboot applies the relocations RELATIVE, 64/ABS64, GLOB_DAT and
-JUMP_SLOT, also packed ones (RELR), and PT_GNU_RELRO. It runs no constructors and refuses a file that has some, has no
-thread-local storage for it, and loads no other library.
+aarch64), none both writable and executable. Link it with `-nostdlib` (from a Rust crate's build.rs,
+`cargo:rustc-cdylib-link-arg=-nostdlib`): the C start files a linker adds by default have constructors. psboot applies
+the relocations RELATIVE, 64/ABS64, GLOB_DAT and JUMP_SLOT, also packed ones (RELR), and PT_GNU_RELRO. It runs no
+constructors and refuses a file that has some, has no thread-local storage for it, and loads no other library.
 
 It defines
 
@@ -59,11 +60,11 @@ and `open` may a plugin show something, boot or restart.
 | hook | when | answer |
 |---|---|---|
 | `early`: true | before the disks are looked for; for one from a plugin file, as it is loaded | `done` |
-| `scanning`: {`dev`, `root`} | each file system, mounted on `root` | `done` |
+| `scanning`: {`dev`, `root`} | each file system, mounted on `root`; one from a plugin file is loaded after the scan that finds it and has missed that: use `scanned` and `disks` | `done` |
 | `scanned`: [root] | the disks are scanned, each time | `done` |
 | `roots`: true | roots besides the disks' | `roots` |
 | `arguments`: [root] | kernel arguments for every entry | `words`: [text] |
-| `start`: true | the menu is up | `done` |
+| `start`: true | the menu is up, the first time; not for one loaded later | `done` |
 | `items`: place | what it has in a part of the menu; often, so answer from what is known | `items`: [item] |
 | `picked`: {`place`, `id`} | its item was picked | `done`, `roots`, `rescan` |
 | `prepare`: boot | an entry is about to boot | `boot`: boot with its `kernel`, `initrd`, `options` and `extra` changed, or `none` |
@@ -89,12 +90,12 @@ WWW-Authenticate.
 | `mount`: device | mounts it read-only until psboot ends; also an image file on a disk mounted so | `text`: where |
 | `uki`: path or true | the arguments a UKI has; true: the one psboot was started from | `text` |
 | `resolve`: host | its IPv4 address, once the network is up | `text` |
-| `get`: as the hook | a download by psboot or the plugin that takes the URL | `size`, `status` |
+| `get`: as the hook | a download by psboot or the plugin that takes the URL; one for a plugin waits until the first scan's `scanned` hooks are done, 60 s at most, so ask for none before on the main thread | `size`, `status` |
 | `may_boot`: true | whether `boot` is allowed (Secure Boot) | `ok` |
 | `panic`: text | ends psboot with a message | |
 | `choose`: {`head`, `items`, `default`} | a list to pick from | `chose`: its number, `back`: Esc |
 | `ask`: {`label`, `note`, `text`, `secret`} | a line to type, starting as `text` | `typed`: text, `back` |
-| `busy`: {`text`, `note`} | shown until the next thing is, but through `get` and `log` | `ok` |
+| `busy`: {`text`, `note`} | shown until the hook returns or calls `choose`, `ask`, `tell`, `boot`, `restart` or `open` | `ok` |
 | `tell`: {`label`, `note`} | shown until a key | `ok` |
 | `boot`: {`title`, `kernel`, `initrd`, `options`?, `root`} | boots it; it comes back only when that failed | `error` |
 | `restart`: true | restarts the machine | `error` |
@@ -112,8 +113,8 @@ device the system is on, or "".
 ## Objects
 
 - place: `"entries"`, `"advanced"`, `"corner"` (small icons that show a state, asked for each second; picked from
-  their rows in Settings), `"power"`, or a menu's id: `"network"` and `"settings"` stay for the major, others come
-  and go.
+  their rows in Settings), `"power"` (Advanced's Power menu), or a menu's id: `"network"` and `"settings"`
+  stay for the major, others come and go.
 - item: `id`, `title`, `sub`?, `value`?, `icon`? (a theme's icon id), `off`? (grey), `role`? (`restart`, `firmware`,
   `poweroff`, `shell`), `os`? (`linux`, `windows`, `macos`). The menu's keys go by `role` and `os`. An `id` that
   starts `auto-` is systemd-boot's for such an entry, by which bootctl and `psboot.entry=` name it and loader.conf's

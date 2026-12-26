@@ -62,7 +62,7 @@ pub enum Place {
     Advanced,
     /// Small icons in the corner, and rows of Settings with [`Item::sub`] at their end; asked again each second.
     Corner,
-    /// Behind the power icon.
+    /// In Advanced's Power menu.
     Power,
     /// In the menu of this id, after its own: [`Place::NETWORK`], [`Place::SETTINGS`]. Others may come and go.
     Menu(String),
