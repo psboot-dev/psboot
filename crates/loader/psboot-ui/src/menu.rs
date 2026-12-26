@@ -387,8 +387,8 @@ pub fn choose(menu: Menu) -> Choice {
     let mut inputs = Inputs::resumed(serial().then(Term::open).flatten());
     inputs.scan();
     out.pad(inputs.pad());
-    // Input stops the countdown.
-    let (start, mut touched) = (Instant::now(), false);
+    // Input stops the countdown, which starts once the menu is seen: a drive's icons may take a while.
+    let (mut start, mut seen, mut touched) = (Instant::now(), false, false);
     let mut at = At { sel: default, ..At::default() };
     let (mut shown, mut beeped) = (None, None);
     // What the picture has: drawn again only when that changes, a big screen taking a while.
@@ -424,6 +424,9 @@ pub fn choose(menu: Menu) -> Choice {
                 out.draw(title, &items, at.sel, left.zip(part), &notes, eased.as_ref(), state, &cur);
                 debug!("menu drawn in {} ms", t.elapsed().as_millis());
                 drawn = has;
+                if !std::mem::replace(&mut seen, true) {
+                    start = Instant::now();
+                }
             }
             shown = Some(now);
         }
