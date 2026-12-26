@@ -73,6 +73,12 @@ pub fn run(root: &str) -> Res {
         return Err(format!("psboot.root is {root}, not LABEL={label}; not installing"));
     }
     let image = get(conf, settings::IMAGE).ok_or("no image= in the installer settings")?;
+    // Before the stores: a bundle's signature is checked by the clock. The file's time was read when the loader started
+    // Linux: newer than time= from when its page wrote the settings.
+    let time = fs::read_to_string(Path::new("/").join(names().time)).ok();
+    if let Some(t) = handed_time(time.as_deref(), get(conf, settings::TIME), now()) {
+        crate::clock::set_to(t);
+    }
     load_modules();
     // Nothing is written before the image and the runtime are known to be there: the drive found now, made ready in
     // finish. A dry run looks at no drive.
@@ -86,13 +92,6 @@ pub fn run(root: &str) -> Res {
     let page = platform().progress_page();
     if page {
         let _ = fs::write(FROM, r.stored.image_from(image));
-    }
-    // Read when the loader started Linux: newer than time= from when its page wrote the settings.
-    let time = fs::read_to_string(Path::new("/").join(names().time)).ok().map(|t| t.trim().to_string());
-    let later = |t: &u64| now() < *t;
-    let parsed = |t: Option<&str>| t.and_then(|t| t.parse().ok()).filter(later);
-    if let Some(t) = parsed(time.as_deref()).or_else(|| parsed(get(conf, settings::TIME))) {
-        crate::clock::set_to(t);
     }
     let handed = platform().handed_wifi();
     let (ssid, psk) = match get(conf, settings::WIFI_SSID) {
@@ -242,6 +241,11 @@ impl Drop for Step {
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The time to set a clock that reads `now` to: the loader's `file`, else the `setting`, the first that is later.
+fn handed_time(file: Option<&str>, setting: Option<&str>, now: u64) -> Option<u64> {
+    [file, setting].into_iter().flatten().filter_map(|t| t.trim().parse().ok()).find(|t| now < *t)
 }
 
 fn load_modules() {
@@ -574,6 +578,13 @@ mod tests {
             run(None, Err("p not removed: busy; remove it with x".into())),
             (Err(format!("{failed}; p not removed: busy; remove it with x")), 1)
         );
+    }
+
+    #[test]
+    fn the_time_handed_over() {
+        assert_eq!(handed_time(Some("200\n"), Some("100"), 76), Some(200));
+        assert_eq!(handed_time(Some("x"), Some("100"), 76), Some(100));
+        assert_eq!(handed_time(None, Some("100"), 100), None);
     }
 
     #[test]
