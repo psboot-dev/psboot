@@ -71,8 +71,8 @@ fn subvolume_in(info: &str, at: &Path) -> Option<String> {
     let at = at.to_str()?;
     let line = info.lines().rfind(|l| l.split(' ').nth(4) == Some(at))?;
     let btrfs = line.split_once(" - ").is_some_and(|(_, fs)| fs.split(' ').next() == Some(BTRFS.name));
-    let root = line.split(' ').nth(3).filter(|r| btrfs && *r != "/" && !r.contains('\\'))?;
-    Some(root.to_string())
+    let root = line.split(' ').nth(3).filter(|r| btrfs && *r != "/")?;
+    unescaped(root)
 }
 
 fn fs_root_in(info: &str, at: &Path) -> Option<String> {
@@ -396,6 +396,8 @@ mod tests {
         assert_eq!(named("/a\\040b\\134\\011é").as_deref(), Some("/a b\\\té"));
         assert_eq!([named("/a\\04"), named("/a\\999")], [None, None]);
         assert_eq!(subvolume_in(info, Path::new("/mnt")).as_deref(), Some("/@"));
+        let spaced = "41 1 0:33 /my\\040root /mnt ro - btrfs x ro\n";
+        assert_eq!(subvolume_in(spaced, Path::new("/mnt")).as_deref(), Some("/my root"));
         // The top level, another file system's directory (a bind mount), nothing mounted.
         let other = "40 1 0:33 / /mnt ro - btrfs /dev/vda2 ro\n41 1 8:1 /dir /srv ro - ext4 /dev/sda1 ro\n";
         let none = [("/mnt", other), ("/srv", other), ("/run", info), ("/sys", info)];
