@@ -1,4 +1,4 @@
-//! A kernel bundle (psboot's README, "Another kernel") in a root's /var: `psboot-install kernel`, which the OS's
+//! A kernel bundle (psboot's docs/kernel-bundle.md) in a root's /var: `psboot-install kernel`, which the OS's
 //! timer runs on the bundle's kernel, and an install of an image whose kernel is not one the machine runs.
 use crate::platform::{Bundle, platform};
 use crate::root::image_root;

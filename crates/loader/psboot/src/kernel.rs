@@ -1,4 +1,4 @@
-//! Another kernel (README): an entry whose image's kernel is not one the machine runs boots the kernel bundle in
+//! Another kernel (docs/kernel-bundle.md): an entry whose image's kernel is not one the machine runs boots the kernel bundle in
 //! its root's /var ([`psboot_formats::kernel_bundle`]) instead, with the entry's own initramfs and the bundle's
 //! archive after it. An update keeps the bundle before it that started: "Previous kernel" beside an entry's versions
 //! boots it on that one, and so does psboot itself once the new one failed to start [`TRIES`] times. A system that has

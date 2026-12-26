@@ -106,7 +106,7 @@ deleted, so a digest stays good. psboot-install, and with it every platform's in
 ## Kernel bundle, 1
 
 `/var/lib/psboot/kernel/` in an installed root (`psboot_formats::kernel_bundle`): the kernel psboot boots in place of
-the entry's when the entry's kernel sets none of `native`'s symbols (README, "Another kernel").
+the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bundle.md](kernel-bundle.md)).
 
 | File | Written by | Read by | Holds |
 |---|---|---|---|

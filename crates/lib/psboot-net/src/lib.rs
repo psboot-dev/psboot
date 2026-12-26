@@ -1,4 +1,4 @@
-//! Networking for a boot loader: links up, DHCP, and files by HTTP or TFTP. What is trusted: the README's
+//! Networking for a boot loader: links up, DHCP, and files by HTTP or TFTP. What is trusted: docs/plugins.md,
 //! "Network boot, what is trusted". Without the std feature, only [`http1`] and [`url`].
 #![cfg_attr(not(feature = "std"), no_std)]
 extern crate alloc;

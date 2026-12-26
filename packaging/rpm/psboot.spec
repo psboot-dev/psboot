@@ -178,7 +178,7 @@ cp crates/loader/psboot-ui/fonts/terminus/OFL.txt $l/terminus/
 
 %files
 %license LICENSE work/release/LICENSES licenses/musl
-%doc README.md
+%doc README.md docs
 %{_bindir}/psbootctl
 %{_bindir}/psboot-build
 %{_unitdir}/psboot-*.service

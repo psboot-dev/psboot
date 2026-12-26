@@ -161,7 +161,7 @@ fn usage() -> String {
        psboot-build uki <stub> <out> <section>:<text>|<section>:@<file>...
                                                       a UKI of the stub and the sections, in that order, as
                                                       ukify's --section
-       psboot-build bundle <modules> <out>            a kernel bundle (README, \"Another kernel\") of <modules>'
+       psboot-build bundle <modules> <out>            a kernel bundle (docs/kernel-bundle.md) of <modules>'
                                                       <version>/ in <out>, with PSBOOT_BUNDLE_NATIVE= and the
                                                       others below
 PSBOOT_ARCH=x86_64|aarch64    default: this machine's

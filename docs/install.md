@@ -1,0 +1,78 @@
+# Install
+
+To try it, unpack `psboot-x86_64.zip` of the newest release onto a FAT USB drive, or copy `psboot-x86_64.efi` there
+as `EFI/BOOT/BOOTX64.EFI` (arm64: `BOOTAA64.EFI`). Next to another boot loader, from Linux, the `.efi` installs itself:
+
+```sh
+curl -LO https://github.com/psboot-dev/psboot/releases/latest/download/psboot-x86_64.efi
+curl -LO https://github.com/psboot-dev/psboot/releases/latest/download/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+sudo sh psboot-x86_64.efi install
+```
+
+As a shell script it puts `psbootctl` in `/usr/local/bin` (a user's: `~/.local/bin`; `PSBOOTCTL_DIR=` elsewhere; it
+takes `gzip`) and runs it, which puts psboot on the ESP as `EFI/psboot/psboot.efi`, first in the firmware's boot
+order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI`. `psbootctl --help` lists the rest.
+`psbootctl-<arch>` in the release is the same program.
+
+## From a package
+
+Fedora and EL 9 and 10, x86_64 and arm64, from [COPR](https://copr.fedorainfracloud.org/coprs/eseiker/psboot/):
+
+```sh
+sudo dnf copr enable eseiker/psboot
+sudo dnf install psboot
+sudo psbootctl install
+sudo systemctl enable psboot-update.service
+```
+
+`psboot` is `psbootctl`, `psboot-build` and the units of [`crates/tools/psbootctl/rootfs/`](../crates/tools/psbootctl/rootfs/),
+disabled; it brings `psboot-images`, the release's files in `/usr/lib/psboot`, unsigned. Nothing is on the ESP until
+`psbootctl install`, which takes `/usr/lib/psboot/psboot.efi`; psboot-update.service, once enabled, copies a newer
+package's files to the ESP psboot is installed on at the next start. [`packaging/rpm/`](../packaging/rpm/) makes the
+RPMs, by COPR too ([`.copr/Makefile`](../.copr/Makefile)). Other distributions have no package yet: the `.efi` above
+installs itself there.
+
+## Updates
+
+`psbootctl --graceful update <psboot.efi>` works as `bootctl --graceful update` does in systemd-boot-update.service:
+an OS image that ships psboot.efi runs it every boot, and it replaces the copies on the ESP only with a newer one (by
+the UKI's `.psbver` section, else psboot-stub's version), never an older one after a rollback, and one with a
+`.psbmach` section (the machine it is for) only with one for the same machine, and one signed for Secure Boot only
+with a signed one; `psboot/uboot-shim` comes along from beside it, and so does each plugin (`*.psb`) that is on the ESP
+already, from the file of the same name beside it, and on an Apple Silicon Mac `m1n1/boot.bin`
+([psboot-asahi](https://github.com/psboot-dev/psboot-asahi)). The ESP is the one psboot was started from
+(`LoaderDevicePartUUID`), unless that is on a USB drive or has no psboot, else the one that is mounted. Nothing is
+written without room for all of it.
+
+The way back: the psboot.efi before stays beside the new one as `psboot.efi.old` where the ESP has room.
+Copy it over the new one, from another system where psboot does not start, and `systemctl mask psboot-update` before
+the system puts the newer one there again. A kernel bundle's psboot goes on the ESP only once a system came up on that bundle.
+
+`bootctl status` shows it under "Boot Loaders Listed in EFI Variables"; under "Available Boot Loaders on ESP", with
+its version, only from `EFI/BOOT`.
+
+## The menu
+
+Under Secure Boot psboot boots only signed kernels, and with a TPM it measures what it boots as systemd-boot and
+systemd-stub do; when a measurement fails, nothing sealed to those PCRs opens. A file system without BLS entries or
+unified kernel images is offered too: the Linux entries of its `grub.cfg`, else the kernels in its `/boot` beside their
+initrds (`auto-linux-<kernel file>`, the same kernel again `…@2`).
+
+Entries that boot one system, its root the same, are one in the menu: its images to go back to and its other kernels.
+It boots the one that is the default, else the first; `m`, R1 on a pad or, where the entries are one row, down opens
+the others. Systems in subvolumes or ostree stateroots of their own on one partition stay apart.
+
+In the menu `e` edits an entry for one boot and `c` opens a command line (`help`); under Secure Boot there is no
+editor, command line or shell. systemd-boot's keys work too (`h` lists them): `d`/`D` keep the entry as the default and `t`/`T` the
+countdown in EFI variables.
+
+## What psboot writes
+
+To a disk, apart from its installer, psboot writes only these, and nothing to a hibernated system's but its FAT ones:
+
+- `psboot/config`, on `save` and when a theme is picked
+- boot counters: an entry's, in its file name, and a kernel bundle's `tries`
+- `loader/random-seed`
+- `psboot/ubootefi.var` of the root it boots by default, where U-Boot's UEFI runs the machine (`psboot.uefi=0`: not):
+  the one-shot values it took from it are taken out, so that a boot that dies does not repeat them
