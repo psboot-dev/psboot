@@ -5,26 +5,53 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The PNG's longest side.
 #[cfg(feature = "svg")]
 const SIDE: usize = 512;
-/// How long the child may draw.
+/// How long the child may draw one, and all of them together: a drive may have many.
 const TIME: Duration = Duration::from_secs(2);
+const ALL_TIME: Duration = Duration::from_secs(3);
 /// How much more data memory the child may have than psboot had.
 const MEMORY: u64 = 256 << 20;
 /// The most read back: a PNG [`SIDE`] px square, uncompressed.
 #[cfg(feature = "svg")]
 const PNG_MAX: usize = SIDE * SIDE * 4 + (64 << 10);
 
-/// What was drawn of an SVG, by its bytes' hash: none when it could not be.
-type Drawn = HashMap<u64, Option<Arc<[u8]>>>;
+/// What was drawn of the SVGs, by their bytes' hash, none when one could not be; and the time it took.
+#[derive(Default)]
+struct Drawn {
+    made: HashMap<u64, Option<Arc<[u8]>>>,
+    spent: Duration,
+}
 
 static DRAWN: Mutex<Option<Drawn>> = Mutex::new(None);
 
-/// `b`, an SVG, as a PNG 512 px across at most; none when it is no SVG, or not drawn in [`TIME`] or
-/// [`MEMORY`]. Each is drawn once.
+impl Drawn {
+    /// What `draw` makes for `key` in the time it is given, once; none once [`ALL_TIME`] is spent.
+    fn get(&mut self, key: u64, draw: impl FnOnce(Duration) -> Option<Vec<u8>>) -> Option<Arc<[u8]>> {
+        if let Some(p) = self.made.get(&key) {
+            return p.clone();
+        }
+        let time = TIME.min(ALL_TIME.saturating_sub(self.spent));
+        let start = Instant::now();
+        let p = if time.is_zero() { None } else { draw(time).map(Arc::from) };
+        self.spent += start.elapsed();
+        if p.is_none() {
+            psboot_rt::debug!(
+                "an SVG icon from a disk was not drawn in {} ms and {} MiB",
+                time.as_millis(),
+                MEMORY >> 20
+            );
+        }
+        self.made.insert(key, p.clone());
+        p
+    }
+}
+
+/// `b`, an SVG, as a PNG 512 px across at most; none when it is no SVG, or not drawn in [`TIME`],
+/// what is left of [`ALL_TIME`] or [`MEMORY`]. Each is drawn once.
 pub(crate) fn png(b: &[u8]) -> Option<Arc<[u8]>> {
     if b.starts_with(b"\x89PNG") || b.starts_with(b"icns") || std::str::from_utf8(b).is_err() {
         return None;
@@ -33,16 +60,7 @@ pub(crate) fn png(b: &[u8]) -> Option<Arc<[u8]>> {
     b.hash(&mut h);
     let key = h.finish();
     let mut drawn = DRAWN.lock().unwrap_or_else(|e| e.into_inner());
-    let drawn = drawn.get_or_insert_with(HashMap::new);
-    if let Some(p) = drawn.get(&key) {
-        return p.clone();
-    }
-    let p = draw(b, TIME, MEMORY).map(Arc::from);
-    if p.is_none() {
-        psboot_rt::debug!("an SVG icon from a disk was not drawn in {} s and {} MiB", TIME.as_secs(), MEMORY >> 20);
-    }
-    drawn.insert(key, p.clone());
-    p
+    drawn.get_or_insert_default().get(key, |time| draw(b, time, MEMORY))
 }
 
 #[cfg(not(feature = "svg"))]
@@ -190,6 +208,18 @@ mod tests {
         assert_eq!(s.px[12 * 64 + 12] >> 24, 0xff);
         assert!(png(b"not an icon").is_none());
         assert!(png(&crate::icons::tests::png_file(4, 4, [1, 2, 3])).is_none());
+    }
+
+    /// Icons that take for ever: the budget of all of them ends, what was drawn before stays.
+    #[test]
+    fn all_svgs_have_one_budget() {
+        let mut d = Drawn::default();
+        assert!(d.get(1, |time| (time == TIME).then(|| vec![1])).is_some());
+        d.spent = ALL_TIME - Duration::from_millis(500);
+        assert!(d.get(2, |time| (time > Duration::from_millis(500)).then(Vec::new)).is_none());
+        d.spent = ALL_TIME;
+        assert!(d.get(3, |_| panic!("no time left")).is_none());
+        assert!(d.get(1, |_| panic!("drawn already")).is_some());
     }
 
     #[test]
