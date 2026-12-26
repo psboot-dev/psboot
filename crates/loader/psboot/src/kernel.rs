@@ -3,6 +3,7 @@
 //! archive after it. An update keeps the bundle before it that started: "Previous kernel" beside an entry's versions
 //! boots it on that one, and so does psboot itself once the new one failed to start [`TRIES`] times. A system that has
 //! none (a live image, one just installed from it) boots the one in psboot's own directory ([`OWN_BUNDLE`]).
+use crate::boot::add;
 use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, failed_boot, log, policy, ui};
 use psboot_blk::root::{Sysfs, members};
 use psboot_core::bls::Subvolume;
@@ -231,15 +232,14 @@ impl Bundle {
     }
 }
 
-/// `more` added to the entry's arguments, each whose key the entry does not name already; as extra arguments too,
+/// `more` added to the entry's kernel arguments, each whose key those do not name already; as extra arguments too,
 /// which a platform's trampoline adds to the entry's own.
 fn add_args(options: &mut Vec<String>, extra: &mut Vec<String>, more: &[String]) {
     let key = |a: &str| a.split_once('=').map_or(a, |(k, _)| k).to_string();
-    let named: Vec<String> = options.iter().map(|a| key(a)).collect();
-    for a in more.iter().filter(|a| !named.contains(&key(a))) {
-        options.push(a.clone());
-        extra.push(a.clone());
-    }
+    let named: Vec<String> = options.iter().take_while(|a| *a != "--").map(|a| key(a)).collect();
+    let more: Vec<String> = more.iter().filter(|a| !named.contains(&key(a))).cloned().collect();
+    extra.extend(more.iter().cloned());
+    add(options, more);
 }
 
 /// The root's file system for `options`: /mnt when `has` finds it there, else the one the last `root=` names, as the
@@ -475,7 +475,7 @@ impl Plugin for Kernel {
             Mode::Previous => Which::Previous,
             _ => Which::Auto,
         };
-        let kernel = |b: &Boot| if b.stub.is_uki() { b.file.clone() } else { b.kernel.clone() };
+        let kernel = |b: &Boot| b.stub.uki_file().unwrap_or(&b.kernel).to_path_buf();
         let own = !picked && !policy().locked;
         let find = |b: &Boot| {
             let found = Found::of(&b.title, &b.options, &kernel(b), which);
@@ -704,6 +704,9 @@ mod tests {
         add_args(&mut options, &mut extra, &o("amdgpu.dpm=0 idle=halt quiet systemd.gpt_auto=no"));
         assert_eq!(options, o("root=x amdgpu.dpm=1 quiet idle=halt systemd.gpt_auto=no"));
         assert_eq!(extra, o("quiet idle=halt systemd.gpt_auto=no"));
+        let mut options = o("root=x -- idle=poll");
+        add_args(&mut options, &mut vec![], &o("idle=halt"));
+        assert_eq!(options, o("root=x idle=halt -- idle=poll"), "the kernel's, not init's");
     }
 
     /// No file of a bundle is read or booted that is not a small regular file of its own root.
@@ -975,11 +978,13 @@ mod tests {
     fn a_uki_on_a_bundle_is_no_uki() {
         let d = std::env::temp_dir().join(format!("psboot-kernel-swap-{}", std::process::id()));
         let (mut b, find) = with_bundle(&d, Some(false));
+        b.stub.tree = Some(vec![1]);
         swap(&mut b, How { mode: Mode::Auto, picked: false, locked: false }, &d.join("scratch"), find).unwrap();
         assert_eq!(fs::read_to_string(&b.kernel).unwrap(), "KERNEL");
         assert_eq!(fs::read_to_string(&b.initrd).unwrap(), "INITARCHIVE_");
         assert_eq!(b.extra, o("idle=halt"));
-        assert!(!b.stub.is_uki());
+        assert!(!b.stub.is_uki() && b.stub.bundle);
+        assert_eq!(b.stub.tree, None, "the image's kernel's DeviceTree");
         fs::remove_dir_all(&d).unwrap();
     }
 
