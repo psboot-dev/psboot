@@ -3,6 +3,7 @@ use super::{draw, items};
 use crate::bind;
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts};
+use crate::input::Key;
 use crate::menu::Item;
 use crate::out::screens;
 use crate::render::widgets::tests::keep;
@@ -154,7 +155,8 @@ fn the_native_places_theme_holds_psboots_parts() {
         keep(&c, &format!(".n4-focus-{name}"));
         let m = &l.drawn.as_ref().unwrap().menu;
         assert!(m.screen.at(&at).unwrap().run.states & FOCUS != 0);
-        assert!(m.screen.at(&m.items[7].path).unwrap().run.states & HOVER != 0);
+        // A tool shows its state only.
+        assert!(l.hovered.is_none() && m.screen.at(&m.items[7].path).unwrap().run.states & HOVER == 0);
         assert_eq!(l.buttons.len(), 1);
     }
     // At 720 lines everything is two thirds as large and as far.
@@ -185,6 +187,8 @@ fn a_grid_and_its_countdown_drawn_again_alone() {
         keep(&c, &format!(".n5-grid-{name}"));
         let shown: Vec<usize> = (0..14).filter(|&i| l.cells[i].is_some()).collect();
         assert!(shown.contains(&12) && !shown.contains(&0), "{shown:?}");
+        // Round the ends too, to a row that is scrolled away.
+        assert_eq!((l.step(12, 14, Key::Down, true), l.step(5, 14, Key::Up, true)), (5, 12));
         let cd = l.countdown.as_ref().expect("a countdown in the picked item");
         let n = cd.menu.screen.at(&cd.path).unwrap();
         let s = h as f32 / 1080.0;

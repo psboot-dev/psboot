@@ -35,6 +35,8 @@ pub struct Item {
     /// The class the item got, if the style sheet has one for it.
     pub class: Option<String>,
     pub command: Action,
+    /// A tool of the corner, which neither the focus nor the pointer picks.
+    pub tool: bool,
 }
 
 /// The menu's tree and where its parts are in it.
@@ -152,7 +154,7 @@ impl Menu {
             if target.children.len() > first {
                 let mut path = menu.clone();
                 path.push(first);
-                items.push(Item { path, class, command: e.command.clone() });
+                items.push(Item { path, class, command: e.command.clone(), tool: false });
             }
         }
         Ok(Menu { screen, menu, timeout, items, picked: 0 })
@@ -185,7 +187,7 @@ impl Menu {
             let mut path = menu.clone();
             path.push(target.children.len());
             target.children.push(n);
-            items.push(Item { path, class, command: e.command.clone() });
+            items.push(Item { path, class, command: e.command.clone(), tool: false });
         }
         Ok(Menu { screen, menu, timeout: None, items, picked: 0 })
     }
@@ -221,7 +223,8 @@ impl Menu {
         while let Some((n, path)) = stack.pop() {
             let item = self.items.iter().any(|it| it.path == path);
             let inside = !self.menu.is_empty() && path.len() > self.menu.len() && path.starts_with(&self.menu);
-            let node = item || (!inside && n.laid.focusable && n.laid.visible);
+            let tool = self.items.iter().any(|it| it.tool && path.starts_with(&it.path));
+            let node = !tool && (item || !inside && n.laid.focusable && n.laid.visible);
             out.push((path.clone(), node, n.laid.anchor || path.is_empty()));
             for (i, c) in n.children.iter().enumerate().rev() {
                 let mut p = path.clone();

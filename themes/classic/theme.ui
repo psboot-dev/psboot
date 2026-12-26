@@ -185,7 +185,7 @@ template_menuitem {
 
 template_toolitem {
   panel {
-    width = 51 height = 48 radius = 8.5 fill = "none" fill@selected = "alpha(${selection}, ${selection_alpha})"
+    width = 51 height = 48
     image { attach_hcenter = 0 attach_vcenter = 0 width = 34 height = 34 image = "@entry" filter@off = grey }
   }
 }

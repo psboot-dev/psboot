@@ -707,7 +707,7 @@ fn place_grid(node: &mut Node, env: &Env, depth: usize) {
             at += 1;
             at - 1
         });
-        let Some(j) = cell.filter(|&j| j / cols >= first && j / cols < first + many) else {
+        let Some(j) = cell else {
             place(c, env, inner.x, inner.y, false, clip, depth + 1);
             continue;
         };
@@ -715,7 +715,13 @@ fn place_grid(node: &mut Node, env: &Env, depth: usize) {
         let in_row = (n - r * cols).min(cols);
         let x0 = inner.x as f32 + (rw - in_row as f32 * pitch) * g.across;
         let x = (x0 + col as f32 * pitch + (pitch - cw) / 2.0).round() as i32;
-        let y = (y0 + (r - first) as f32 * ch).round() as i32;
+        let y = (y0 + (r as f32 - first as f32) * ch).round() as i32;
+        if !(first..first + many).contains(&r) {
+            place(c, env, x, y, false, clip, depth + 1);
+            // Where it would be, for the arrows.
+            c.laid.outer = Rect { x, y, w: cw.round() as i32, h: ch.round() as i32 };
+            continue;
+        }
         (c.laid.w, c.laid.h, c.laid.fixed_w, c.laid.fixed_h) = (g.cell.0, g.cell.1, true, true);
         place(c, env, x, y, shown, UNCLIPPED, depth + 1);
         if k < 1.0 {
@@ -1440,11 +1446,13 @@ pub(crate) mod tests {
 
     #[test]
     fn up_and_down_go_to_the_nearest_cell_of_the_next_row() {
-        let mut placed = crate::frame::Layout::listed(cells(&grid(8, 900, 0)), None, None, vec![]);
+        use crate::input::Key;
+        let boxes = cells(&grid(8, 900, 0)).into_iter().flatten().collect();
+        let mut placed = crate::frame::Layout::listed(vec![], boxes, None, None, vec![]);
         placed.by_place();
-        assert_eq!([0, 2, 3, 5].map(|i| placed.step(i, true)), [6, 6, 7, 7]);
-        assert_eq!([6, 7].map(|i| placed.step(i, false)), [2, 3]);
-        assert_eq!((placed.step(0, false), placed.step(7, true)), (0, 7));
+        assert_eq!([0, 2, 3, 5].map(|i| placed.step(i, 8, Key::Down, true)), [6, 6, 7, 7]);
+        assert_eq!([6, 7].map(|i| placed.step(i, 8, Key::Up, true)), [2, 3]);
+        assert_eq!((placed.step(0, 8, Key::Up, true), placed.step(7, 8, Key::Down, true)), (6, 3));
     }
 
     #[test]

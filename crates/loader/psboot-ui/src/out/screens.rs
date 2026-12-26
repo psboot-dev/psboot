@@ -119,13 +119,13 @@ mod tests {
 
     #[test]
     fn rows() {
-        assert_eq!((Layout::default().step(0, true), Layout::default().step(0, false)), (0, 0));
+        assert_eq!([Key::Down, Key::Left].map(|k| Layout::default().step(0, 0, k, true)), [0, 0]);
         // Nothing to show.
         let mut t = Theme::default();
         t.builtin = crate::tree::screen::Loaded::builtin(std::path::Path::new("/"), "", &[]);
         let (mut c, mut f, mut cache) = (Canvas::new(640, 480), Fonts::new(), Cache::default());
         let none = frame(&mut c, &mut f, &mut cache, &t, "psboot", &[], 0, None, &[], None, bind::BACK);
-        assert_eq!((none.cells.len(), none.hit(320.0, 240.0), none.step(0, true)), (0, None, 0));
+        assert_eq!((none.cells.len(), none.hit(320.0, 240.0), none.step(0, 0, Key::Down, true)), (0, None, 0));
     }
 
     #[test]

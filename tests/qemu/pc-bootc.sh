@@ -304,7 +304,7 @@ CHECKS
         check "PSBOOT-TEST label .*modules_object_t" "the modules are not labeled as modules"
         ! grep -aq "PSBOOT-TEST avc " <<<"$log" || { echo "bundle: SELinux denials"; exit 1; }
     fi
-    BOOTC_DISK="$W/bundle.img" ESP_FILE="$W/psboot-test.cpio" FW=uefi KEYS=down STEPS=" versions:end,ret" \
+    BOOTC_DISK="$W/bundle.img" ESP_FILE="$W/psboot-test.cpio" FW=uefi KEYS=m STEPS=" versions:end,ret" \
         run bundle-previous "PSBOOT-TEST digests sha256:kernel.previous" "psboot.root=LABEL=EFI-SYSTEM"
     told bundle-previous "booting the kernel in its /var/lib/psboot/kernel.previous" ||
         { echo "bundle-previous: psboot did not boot the bundle kept"; exit 1; }

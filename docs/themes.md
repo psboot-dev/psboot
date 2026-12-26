@@ -38,8 +38,7 @@ Of the entry's disk a PNG or ICNS is taken at most 1024 px a side, and an SVG as
 in 2 s and 256 MiB at most. The
 built-in tree's other variables, for `[vars]`: `accent` (`#5aa0ff`) and `ring`, the countdown's ring and the
 installer bar; `ring_track`, their track; `tile_top`, `tile_bottom`, `tile_stroke`, `tile_shadow`, the picked entry's
-tile and the bar's card; `hover`, what is under the pointer; `button`, the start button; `tool_pick`, the picked
-corner tool.
+tile and the bar's card; `hover`, what is under the pointer; `button`, the start button.
 
 `theme.ui` is read after the built-in tree, in BURG's syntax: nodes `name { key = value … }`, a comment from `#` to
 the end of the line, so a value with `#`, spaces, commas, brackets or `${…}` is quoted. At the top of the file:
@@ -127,7 +126,7 @@ psboot's places, by `id` in `screen`:
 | Id | |
 |---|---|
 | `__menu__` | the entries, `template_menuitem` for each; required |
-| `__tools__` | the corner tools (Wi-Fi, power …), `template_toolitem` for each; without either they are entries |
+| `__tools__` | the corner tools (Wi-Fi, Bluetooth …), which only show their states, `template_toolitem` for each; without either they are notes |
 | `__notes__` | the notes, `template_note` for each; up to 4 places |
 | `__hints__` | the key hints, `template_hint` for each |
 | `__title__` | the menu's title: a text with `bind = menu.title` |
@@ -213,7 +212,7 @@ ever gets its length, as dots in `field.before` and `field.after`. Text mode and
 
 A BURG `themes/` tree copied as it is into `themes/` in psboot's directory works with no conversion: a theme directory
 with a `theme` file and no `theme.toml` is read as BURG's own format, includes and pictures (PNG, JPEG, TGA) from anywhere
-below `themes/`, and draws the boot menu, its entries and the corner's tools as the theme's items, at 1080 lines
+below `themes/`, and draws the boot menu, its entries as the theme's items and the corner's tools as notes, at 1080 lines
 and scaled up beyond, and in text mode in character cells. psboot's messages, questions, typed lines, passphrases
 (as `*`) and entry editor show in its `dialog_*` boxes and a submenu in its `template_submenu` popup; Tab moves the
 focus between its anchors to its buttons. psboot's keys, hints and on-screen keyboard stay psboot's, and the help

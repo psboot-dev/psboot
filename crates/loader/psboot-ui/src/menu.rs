@@ -28,13 +28,13 @@ pub struct Item {
     /// In a list, a check before it: the one in use.
     pub on: bool,
     pub look: Look,
-    /// One of [`choose`]'s small icons in the corner.
+    /// One of [`Menu::tools`].
     pub tool: bool,
     /// Grey: not connected.
     pub off: bool,
     /// Triangle or E returns [`Choice::Edit`] for it.
     pub edit: bool,
-    /// It has more to pick from, which M, R1 or, in the lowest row of tiles, Down opens: [`Choice::More`].
+    /// It has more to pick from, which M, R1 or, where the tiles are one row, Down opens: [`Choice::More`].
     pub more: bool,
     /// A warning in the corner of its icon: not to be trusted.
     pub warn: bool,
@@ -71,8 +71,6 @@ pub enum Choice {
     Boot(usize),
     /// The menu's seconds went by: the entry picked then.
     Waited(usize),
-    /// One of the small icons in the corner.
-    Tool(usize),
     /// The command line, with what was picked then.
     Shell(usize),
     /// Esc, or a pad's button for it, when [`choose`] was asked to go back.
@@ -149,7 +147,7 @@ pub struct Menu<'a> {
     pub entries: &'a [Item],
     /// A row of tiles, the boot menu's; else a list.
     pub row: bool,
-    /// Small icons for the corner (Wi-Fi, Bluetooth), asked again each second.
+    /// Small icons in the corner (Wi-Fi, Bluetooth) that show a state and are never picked, asked again each second.
     pub tools: &'a dyn Fn() -> Vec<Item>,
     /// The entry picked at first.
     pub default: usize,
@@ -214,10 +212,11 @@ fn hinted(back: bool, shell: bool) -> u8 {
 
 /// What there is around the picked item in the menu as drawn last.
 pub(crate) trait Places {
-    /// The entry above or below in the picture; the one before or after in the list.
-    fn step(&self, sel: usize, n: usize, down: bool) -> usize;
-    /// Whether nothing is below `sel` in the picture's rows of tiles; never in a column or in text, where Down moves.
-    fn lowest(&self, sel: usize) -> bool;
+    /// The one of the `n` entries beside `sel` that an arrow goes to, in the picture; the one before or after in a list
+    /// or in text. Past the last one there, with `round`, the first from the other side.
+    fn step(&self, sel: usize, n: usize, arrow: Key, round: bool) -> usize;
+    /// Whether the picture's tiles are one row, which Up and Down have nothing to move in; never in a list or in text.
+    fn one_row(&self, n: usize) -> bool;
     /// Where a BURG theme's anchors (with `anchors`, else its nodes one by one) take the focus from `focus`, else
     /// from the item `sel`; `None` in text, where nothing but an item has it.
     fn anchor(&self, focus: Option<&[usize]>, sel: usize, forward: bool, anchors: bool) -> Option<Stop>;
@@ -225,6 +224,17 @@ pub(crate) trait Places {
     fn focused(&self, at: &[usize]) -> Option<Action>;
     /// The next of `items` after `from` whose BURG class is `class`, or that of `from`.
     fn next_class(&self, items: &[Item], from: usize, class: Option<&str>) -> Option<usize>;
+}
+
+/// The one of `n` after or before `sel`; past the end, with `round`, the one at the other end.
+pub(crate) fn along(sel: usize, n: usize, forward: bool, round: bool) -> usize {
+    let last = n.saturating_sub(1);
+    match (forward, sel) {
+        (true, s) if s < last => s + 1,
+        (false, s) if s > 0 => s - 1,
+        _ if forward == round => 0,
+        _ => last,
+    }
 }
 
 /// Where a menu is.
@@ -249,10 +259,9 @@ struct Press {
     theme: Option<Action>,
 }
 
-/// What a menu's keys go by: its items, the first `n` its entries and the rest its tools, and [`Menu`]'s own.
+/// What a menu's keys go by: its entries, and [`Menu`]'s own.
 struct Keys<'a> {
     items: &'a [Item],
-    n: usize,
     row: bool,
     /// [`hinted`]'s.
     state: u8,
@@ -260,15 +269,9 @@ struct Keys<'a> {
 }
 
 impl Keys<'_> {
-    /// Item `i` taken.
-    fn pick(&self, i: usize) -> Choice {
-        if i < self.n { Choice::Boot(i) } else { Choice::Tool(i - self.n) }
-    }
-
     /// Does what `p` does to `at`; what it ends the menu with.
     fn act(&self, at: &mut At, p: Press, out: &impl Places) -> Option<Choice> {
         let Press { mut key, hot, held, mut theme } = p;
-        let across = if self.row { 1 } else { PAGE };
         // Enter does what the node with the focus does, nothing when that is none of psboot's actions.
         if let Some(node) = at.focus.as_ref().filter(|_| key == Key::Boot) {
             (key, theme) = (Key::Other, out.focused(node));
@@ -296,18 +299,19 @@ impl Keys<'_> {
             return None;
         }
         let (sel, last) = (at.sel, self.items.len().saturating_sub(1));
-        let entry = self.items.get(sel).filter(|_| sel < self.n);
+        let entry = self.items.get(sel);
         let more = entry.is_some_and(|e| e.more);
         match key {
-            Key::Down if self.row && more && out.lowest(sel) => return Some(Choice::More(sel)),
+            Key::Down if self.row && more && out.one_row(self.items.len()) => return Some(Choice::More(sel)),
             Key::More if more => return Some(Choice::More(sel)),
             Key::Edit if entry.is_some_and(|e| e.edit) => return Some(Choice::Edit(sel)),
-            Key::Boot if sel <= last && !self.items.is_empty() => return Some(self.pick(sel)),
+            Key::Boot if entry.is_some() => return Some(Choice::Boot(sel)),
             Key::Shell if self.state & bind::COMMANDS != 0 => return Some(Choice::Shell(sel)),
             Key::Back if self.state & bind::BACK != 0 => return Some(Choice::Back),
-            Key::Up | Key::Down => at.sel = out.step(sel, self.items.len(), key == Key::Down),
-            Key::Left => at.sel = sel.saturating_sub(across),
-            Key::Right => at.sel = (sel + across).min(last),
+            Key::Left if !self.row => at.sel = sel.saturating_sub(PAGE),
+            Key::Right if !self.row => at.sel = (sel + PAGE).min(last),
+            // Held, it stops at the end.
+            Key::Up | Key::Down | Key::Left | Key::Right => at.sel = out.step(sel, self.items.len(), key, !held),
             Key::First => at.sel = 0,
             Key::Last => at.sel = last,
             Key::Other => match hot.map_or(Typed::Nothing, |h| (self.hot)(h, sel)) {
@@ -319,6 +323,15 @@ impl Keys<'_> {
             Key::More | Key::Edit | Key::Boot | Key::Shell | Key::Back => {}
         }
         None
+    }
+
+    /// To the next or previous entry, round the end; with the focus on a theme's button, the arrow that goes on from it.
+    fn along(&self, at: &mut At, forward: bool) -> Key {
+        if at.focus.is_some() {
+            return if forward { Key::Right } else { Key::Left };
+        }
+        at.sel = along(at.sel, self.items.len(), forward, true);
+        Key::Other
     }
 
     /// What a BURG theme's action on `key` is of psboot's own; one that moves the focus is done.
@@ -338,13 +351,11 @@ impl Keys<'_> {
                         Key::Other
                     }
                     // In text, and with no tree to move in, the next or previous item.
-                    None if forward => Key::Right,
-                    None => Key::Left,
+                    None => self.along(at, forward),
                 };
                 (k, None)
             }
-            Action::Next => (Key::Right, None),
-            Action::Prev => (Key::Left, None),
+            Action::Next | Action::Prev => (self.along(at, theme == Action::Next), None),
             Action::Back => (Key::Back, None),
             Action::Choose => (Key::Boot, None),
             Action::Edit => (Key::Edit, None),
@@ -389,7 +400,7 @@ pub fn choose(menu: Menu) -> Choice {
         let counting = secs.is_some() && !touched;
         let left = counting.then(|| secs.unwrap_or(0).saturating_sub(start.elapsed().as_secs()));
         if left == Some(0) {
-            break if at.sel < n { Choice::Waited(at.sel) } else { Choice::Tool(at.sel - n) };
+            break Choice::Waited(at.sel);
         }
         // How much of the countdown is left, for its ring.
         let part = secs.filter(|_| counting).map(|s| 1.0 - start.elapsed().as_secs_f32() / (s as f32).max(1.0));
@@ -401,7 +412,7 @@ pub fn choose(menu: Menu) -> Choice {
             }
             items.truncate(n);
             items.extend(tools().into_iter().map(|t| Item { tool: true, ..t }));
-            at.sel = at.sel.min(items.len().saturating_sub(1));
+            at.sel = at.sel.min(n.saturating_sub(1));
             let notes: Vec<String> = notes().into_iter().chain(at.note.clone()).collect();
             let said = bar();
             let has = Some((at.sel, left, items.clone(), notes.clone(), said.clone(), at.focus.clone()));
@@ -443,7 +454,7 @@ pub fn choose(menu: Menu) -> Choice {
             shown = None;
         }
         let mut picked = None;
-        let menu = Keys { items: &items, n, row, state, hot: typed };
+        let menu = Keys { items: &items[..n], row, state, hot: typed };
         let (events, acts) = inputs.events(
             Duration::from_millis(if turning {
                 16
@@ -460,7 +471,7 @@ pub fn choose(menu: Menu) -> Choice {
         let (mut button, mut hint) = (None, None);
         if !acts.is_empty() {
             let click = acts.iter().any(|a| matches!(a, Act::Click));
-            let hit = out.hit(&cur);
+            let hit = out.hit(&cur).filter(|&i| i < n);
             // A click, or the pointer on an entry, stops the countdown; a mouse that shakes or a palm on a touchpad
             // does not.
             touched |= click || hit.is_some();
@@ -469,7 +480,7 @@ pub fn choose(menu: Menu) -> Choice {
             // Pointing picks the entry under the cursor, clicking boots it.
             match hit {
                 Some(_) if arrow.is_some() => picked = arrow.map(Choice::More),
-                Some(i) if click => picked = Some(menu.pick(i)),
+                Some(i) if click => picked = Some(Choice::Boot(i)),
                 Some(i) if i != at.sel || at.focus.is_some() => (at.sel, at.focus) = (i, None),
                 // Onto or off a native theme's part that has a look for the pointer: drawn again.
                 _ if out.hover_moved(&cur) => {
@@ -566,15 +577,15 @@ pub fn leave() {
 mod tests {
     use super::*;
 
-    /// Two rows of two tiles; a BURG button at [9] after them.
+    /// Entries in a row, or a list; a BURG button at [9] after them.
     struct Tiles;
 
     impl Places for Tiles {
-        fn step(&self, sel: usize, n: usize, down: bool) -> usize {
-            if down { (sel + 2).min(n - 1) } else { sel.saturating_sub(2) }
+        fn step(&self, sel: usize, n: usize, arrow: Key, round: bool) -> usize {
+            along(sel, n, matches!(arrow, Key::Down | Key::Right), round)
         }
-        fn lowest(&self, sel: usize) -> bool {
-            sel > 1
+        fn one_row(&self, n: usize) -> bool {
+            n < 4
         }
         fn anchor(&self, focus: Option<&[usize]>, _: usize, _: bool, _: bool) -> Option<Stop> {
             Some(if focus.is_some() { Stop::Item(0) } else { Stop::Node(vec![9]) })
@@ -594,29 +605,35 @@ mod tests {
     #[test]
     fn a_key_moves_or_ends_the_menu() {
         let of = |more, edit| Item { more, edit, ..Item::default() };
-        // Three entries and a tool.
-        let items = [of(true, false), of(false, true), of(true, false), of(true, true)];
+        let items = [of(true, false), of(false, true), of(true, false)];
         let hot = |h, _| match h {
             Hot::Help => Typed::End,
             Hot::Entry(i) => Typed::Go(i),
             _ => Typed::Note("said".into()),
         };
-        let menu = Keys { items: &items, n: 3, row: true, state: bind::COMMANDS, hot: &hot };
+        let menu = Keys { items: &items, row: true, state: bind::COMMANDS, hot: &hot };
         let ends = |sel, p| menu.act(&mut At { sel, ..At::default() }, p, &Tiles);
         let goes = |sel, p| {
             let mut at = At { sel, ..At::default() };
             assert!(menu.act(&mut at, p, &Tiles).is_none());
             at.sel
         };
-        // Down opens the versions from the lowest row only, M from any; a tool has none.
-        assert_eq!(goes(0, press(Key::Down)), 2);
+        // Down opens the versions where the tiles are one row, M anywhere.
         assert!(matches!(ends(2, press(Key::Down)), Some(Choice::More(2))));
         assert!(matches!(ends(0, press(Key::More)), Some(Choice::More(0))));
-        assert_eq!((goes(1, press(Key::More)), goes(3, press(Key::More)), goes(3, press(Key::Down))), (1, 3, 3));
+        assert_eq!((goes(1, press(Key::More)), goes(1, press(Key::Down))), (1, 2));
+        let four = [items.as_slice(), &[of(true, false)]].concat();
+        let rows = Keys { items: &four, ..menu };
+        let mut at = At { sel: 3, ..At::default() };
+        assert!(rows.act(&mut at, press(Key::Down), &Tiles).is_none());
+        assert_eq!(at.sel, 0);
+        // Round the ends, but not while held.
+        let held = |key| Press { held: true, ..press(key) };
+        assert_eq!((goes(2, press(Key::Right)), goes(0, press(Key::Left))), (0, 2));
+        assert_eq!((goes(2, held(Key::Right)), goes(0, held(Key::Left)), goes(0, held(Key::Right))), (2, 0, 1));
         assert!(matches!(ends(1, press(Key::Edit)), Some(Choice::Edit(1))));
-        assert_eq!((goes(0, press(Key::Edit)), goes(3, press(Key::Edit))), (0, 3));
+        assert_eq!(goes(0, press(Key::Edit)), 0);
         assert!(matches!(ends(2, press(Key::Boot)), Some(Choice::Boot(2))));
-        assert!(matches!(ends(3, press(Key::Boot)), Some(Choice::Tool(0))));
         // Back only from a menu that has it.
         assert!(matches!(ends(1, press(Key::Shell)), Some(Choice::Shell(1))));
         assert_eq!(goes(1, press(Key::Back)), 1);
@@ -626,7 +643,11 @@ mod tests {
         // A list goes a page across and Down moves.
         let mut at = At { sel: 2, ..At::default() };
         assert!(list.act(&mut at, press(Key::Down), &Tiles).is_none());
-        assert_eq!(at.sel, 3);
+        assert_eq!(at.sel, 0);
+        assert!(list.act(&mut at, press(Key::Up), &Tiles).is_none());
+        assert_eq!(at.sel, 2);
+        assert!(list.act(&mut at, press(Key::Right), &Tiles).is_none());
+        assert_eq!(at.sel, 2);
         assert!(list.act(&mut at, press(Key::Left), &Tiles).is_none());
         assert_eq!(at.sel, 0);
     }
@@ -635,7 +656,7 @@ mod tests {
     fn a_line_stays_until_the_next_key_and_a_button_takes_the_focus() {
         let items = [Item::default(), Item::default()];
         let hot = |h, _| if h == Hot::Help { Typed::End } else { Typed::Note("said".into()) };
-        let menu = Keys { items: &items, n: 2, row: true, state: 0, hot: &hot };
+        let menu = Keys { items: &items, row: true, state: 0, hot: &hot };
         let mut at = At::default();
         let key = |at: &mut At, p| (menu.act(at, p, &Tiles), std::mem::take(&mut at.changed));
         let v = || Press { hot: Some(Hot::Version), ..press(Key::Other) };

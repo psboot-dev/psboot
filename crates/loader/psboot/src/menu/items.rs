@@ -19,7 +19,7 @@ pub(crate) fn items(place: Place) -> Vec<Found> {
     plugins().iter().flat_map(of).filter(|f| bli::shown(&f.item)).collect()
 }
 
-/// The places whose items systemd-boot has entries for; behind the power icon, those that restart or shut down.
+/// The places whose items systemd-boot has entries for; in Advanced's Power, those that restart or shut down.
 const NAMED: [Place; 2] = [Place::Entries, Place::Power];
 
 /// The ids of the items systemd-boot has too, for LoaderEntries.
@@ -126,12 +126,4 @@ pub(crate) fn look_of(roots: &[Root], dev: &Path, list: &[(PathBuf, bls::Entry)]
 pub(super) fn advanced_item() -> ui::Item {
     let look = ui::Look::system("advanced", "Advanced", ui::accent::SYSTEM);
     ui::Item { title: "Advanced".into(), look, ..Default::default() }
-}
-
-/// The menu's corner: the plugins' icons `corner`, then power's.
-pub(super) fn tools(corner: &[Found]) -> Vec<ui::Item> {
-    let look = ui::Look::system("power", "Power", ui::accent::SYSTEM);
-    let power = ui::Item { title: "Restart or shut down".into(), look, ..Default::default() };
-    let off = (!items(Place::Power).is_empty()).then_some(power);
-    corner.iter().map(|c| c.item.clone()).chain(off).collect()
 }

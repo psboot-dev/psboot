@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 /// A menu of the plugins' items for `place`, headed `title`.
-pub(super) fn submenu(place: Place, title: &str) -> Pick {
+fn submenu(place: Place, title: &str) -> Pick {
     let found = items(place);
     if found.is_empty() {
         return Pick::Again;
@@ -28,19 +28,15 @@ pub(crate) fn submenus() -> Vec<(&'static dyn Plugin, Submenu)> {
 }
 
 /// What an item of Advanced is.
-enum Of {
+pub(super) enum Of {
     Found(Found),
     Own(&'static dyn Plugin, Submenu),
     Settings,
+    Power,
 }
 
-/// Whether there is an Advanced menu. The corner's icons alone make none.
-pub(super) fn has_advanced() -> bool {
-    !items(Place::Advanced).is_empty() || !submenus().is_empty() || themes::offered() || !items(SETTINGS).is_empty()
-}
-
-/// Advanced's items: each plugin's, then its own menu, in the plugins' order; Settings last.
-fn advanced_items() -> (Vec<ui::Item>, Vec<Of>) {
+/// Advanced's items: each plugin's, then its own menu, in the plugins' order; Settings and Power last.
+pub(super) fn advanced_items() -> (Vec<ui::Item>, Vec<Of>) {
     let (mut found, mut own) = (items(Place::Advanced), submenus());
     let mut all = vec![];
     for p in plugins() {
@@ -49,14 +45,21 @@ fn advanced_items() -> (Vec<ui::Item>, Vec<Of>) {
         let its = own.extract_if(.., |(o, _)| o.name() == p.name());
         all.extend(its.map(|(p, m)| (m.item.clone(), Of::Own(p, m))));
     }
+    let own = |icon, title: &str| ui::Item {
+        title: title.into(),
+        look: ui::Look::system(icon, title, ui::accent::SYSTEM),
+        ..Default::default()
+    };
     if !settings_items().is_empty() {
-        let look = ui::Look::system("advanced", "Settings", ui::accent::SYSTEM);
-        all.push((ui::Item { title: "Settings".into(), look, ..Default::default() }, Of::Settings));
+        all.push((own("advanced", "Settings"), Of::Settings));
+    }
+    if !items(Place::Power).is_empty() {
+        all.push((own("power", "Power"), Of::Power));
     }
     all.into_iter().unzip()
 }
 
-/// Advanced, until something in it is picked or Esc; back in it from Settings.
+/// Advanced, until something in it is picked or Esc; back in it from Settings and Power.
 pub(super) fn advanced(roots: &[Root]) -> Pick {
     let mut default = 0;
     loop {
@@ -80,6 +83,10 @@ pub(super) fn advanced(roots: &[Root]) -> Pick {
             Of::Settings => match settings() {
                 Picked::Nothing => default = i,
                 done => return Pick::Done(done),
+            },
+            Of::Power => match submenu(Place::Power, "Power") {
+                Pick::Again => default = i,
+                picked => return picked,
             },
         }
     }

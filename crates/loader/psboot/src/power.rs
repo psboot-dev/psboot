@@ -2,7 +2,7 @@ use crate::{Picked, Place, Plugin, fail, log, plugins, stop, ui};
 use std::io;
 use std::sync::{Arc, Mutex};
 
-/// Restart and Shut down behind the power icon.
+/// Restart and Shut down in Advanced's Power.
 pub(crate) struct PowerMenu;
 
 impl Plugin for PowerMenu {

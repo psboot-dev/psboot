@@ -123,6 +123,7 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
     if let Some((p, m)) = up.or(there.filter(|_| r.secs.is_some() && r.picked.is_none())) {
         return (opened(*p, m, roots, r.secs), None);
     }
+    let has_advanced = || !advanced_items().0.is_empty();
     let advanced = has_advanced();
     let start = dev.filter(|_| there.is_none()).map(|dev| {
         let before: usize = own().take_while(|x| x.dev != dev).map(|x| x.entries.len()).sum();
@@ -142,15 +143,9 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
         shown.push(advanced_item());
     }
     let late = RefCell::new(vec![]);
-    let corner = RefCell::new(vec![]);
-    let tools = || {
-        let found = items(Place::Corner);
-        let shown = tools(&found);
-        *corner.borrow_mut() = found;
-        shown
-    };
-    // A plugin's own menu that brings Advanced changes the menu too; one under Advanced already does not.
-    let news = || came(&late) || (!advanced && plugins().iter().any(|p| p.submenu().is_some()));
+    let tools = || items(Place::Corner).into_iter().map(|f| f.item).collect();
+    // What brings Advanced changes the menu too; what comes in one there already does not.
+    let news = || came(&late) || (!advanced && has_advanced());
     let kinds = kinds(&shown, &at);
     let hot = |h, sel| typed_key(h, sel, &at, &kinds);
     // As in systemd-boot, the one an entry's own key held for the hidden menu stands for boots; else the menu shows.
@@ -182,14 +177,13 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
         | ui::Choice::More(i)
         | ui::Choice::Hot(_, i)
         | ui::Choice::Shell(i) => Some(i),
-        ui::Choice::Tool(k) => Some(shown.len() + k),
         ui::Choice::News(..) | ui::Choice::Back => None,
     };
     let pick = match choice {
         ui::Choice::More(i) => groups.get(i).map_or(Pick::Again, |g| g.pick(i, &shown[i].title, &rows, &all)),
         // The status page is of every entry.
         ui::Choice::Hot(h, i) => ended(h, Resume { picked: Some(i), secs: None, menu: None, touched: true }, &all),
-        _ => in_menu(choice, roots, &at, &more, &corner.into_inner(), late.into_inner()),
+        _ => in_menu(choice, roots, &at, &more, late.into_inner()),
     };
     (pick, last)
 }
@@ -205,17 +199,13 @@ fn start_on(roots: &[Root], dev: &Path, wants: &[Want], before: usize, entries: 
 }
 
 /// What `choice` in the boot menu picks: its entries at `at`, then the plugins' items `more`, then Advanced;
-/// the corner's icons `corner` as last shown; `late` the roots that came while it was up.
-fn in_menu(choice: ui::Choice, roots: &[Root], at: &[At], more: &[Found], corner: &[Found], late: Vec<Root>) -> Pick {
+/// `late` the roots that came while it was up.
+fn in_menu(choice: ui::Choice, roots: &[Root], at: &[At], more: &[Found], late: Vec<Root>) -> Pick {
     let entries = at.len();
     match choice {
         ui::Choice::News(i, left, touched) => {
             Pick::More(late, Resume { picked: (i < entries).then_some(i), secs: left, menu: None, touched })
         }
-        ui::Choice::Tool(k) => match corner.get(k) {
-            Some(c) => Pick::Item(c.plugin, Place::Corner, c.n),
-            None => submenu(Place::Power, "Power"),
-        },
         ui::Choice::Boot(i) if i < entries => picked(at.get(i)),
         ui::Choice::Waited(i) if i < entries => waited(at.get(i)),
         ui::Choice::Boot(i) | ui::Choice::Waited(i) => match more.get(i - entries) {
@@ -392,12 +382,12 @@ mod submenu;
 mod versions;
 use editor::edit;
 use hot::{ended, kinds, shortcut, typed_key};
-use items::{Found, Spot, advanced_item, restart_look, spot, tools};
+use items::{Found, Spot, advanced_item, restart_look, spot};
 pub(crate) use items::{item_ids, look_of, pick_item};
 pub(crate) use items::{items, listed};
 #[cfg(test)]
 pub(crate) use submenu::looked;
-use submenu::{CAME, advanced, has_advanced, opened, submenu};
+use submenu::{CAME, advanced, advanced_items, opened};
 pub(crate) use submenu::{behind, came, looking, submenus, take_behind};
 pub(crate) use versions::grouped;
 

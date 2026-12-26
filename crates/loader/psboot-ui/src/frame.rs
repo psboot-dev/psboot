@@ -3,6 +3,8 @@
 use crate::Item;
 use crate::gfx::{Area, Canvas, Rect};
 use crate::icons::{self, Sprite};
+use crate::input::Key;
+use crate::menu::along;
 use crate::pad::Profile;
 use crate::styled::Style;
 use crate::theme::Theme;
@@ -17,6 +19,8 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 pub(crate) struct Layout {
     pub(crate) cells: Vec<Option<Rect>>,
+    /// The same boxes whole, of those scrolled away too: what the arrows go by.
+    pub(crate) boxes: Vec<Rect>,
     /// The bar, to draw again alone ([`crate::render::widgets::bar_again`]).
     pub(crate) bar: Option<BarPlace>,
     /// The entries are a list: Up and Down pick the one before or after.
@@ -49,11 +53,12 @@ impl Layout {
     /// Entries in a list, in these boxes.
     pub(crate) fn listed(
         cells: Vec<Option<Rect>>,
+        boxes: Vec<Rect>,
         bar: Option<BarPlace>,
         countdown: Option<crate::tree::screen::Countdown>,
         buttons: Vec<(Rect, crate::tree::keys::Action)>,
     ) -> Layout {
-        Layout { cells, list: true, bar, countdown, buttons, ..Default::default() }
+        Layout { cells, boxes, list: true, bar, countdown, buttons, ..Default::default() }
     }
 
     /// Up and Down go by the boxes' places, as in psboot's own rows.
@@ -65,35 +70,41 @@ impl Layout {
         self.cells.iter().position(|c| c.is_some_and(|c| c.contains(x, y)))
     }
 
-    /// Whether `sel` is in the lowest row, one of several in it.
-    pub(crate) fn lowest(&self, sel: usize) -> bool {
-        let Some(at) = self.cells.get(sel).copied().flatten() else { return false };
-        !self.list && !self.cells.iter().flatten().any(|c| c.y > at.y)
+    /// Whether the first `n` entries are tiles in one row.
+    pub(crate) fn one_row(&self, n: usize) -> bool {
+        let tiles = &self.boxes[..n.min(self.boxes.len())];
+        !self.list && tiles.first().is_some_and(|a| tiles.iter().all(|b| level(a, b)))
     }
 
-    /// The entry above or below `sel`, by the boxes' places.
-    pub(crate) fn step(&self, sel: usize, down: bool) -> usize {
-        if self.list {
-            return if down { (sel + 1).min(self.cells.len().saturating_sub(1)) } else { sel.saturating_sub(1) };
+    /// The one of the first `n` entries beside `sel` that `arrow` goes to, by the boxes' places: along its row, or the
+    /// nearest of the row above or below; past the last one there, with `round`, from the other side.
+    pub(crate) fn step(&self, sel: usize, n: usize, arrow: Key, round: bool) -> usize {
+        let forward = matches!(arrow, Key::Down | Key::Right);
+        let tiles = &self.boxes[..n.min(self.boxes.len())];
+        let Some(at) = tiles.get(sel).filter(|_| !self.list) else { return along(sel, n, forward, round) };
+        let row = |of: &Rect| (0..tiles.len()).filter(|&i| level(&tiles[i], of)).collect::<Vec<_>>();
+        if matches!(arrow, Key::Left | Key::Right) {
+            let row = row(at);
+            let i = row.iter().position(|&i| i == sel).unwrap_or(0);
+            return row[along(i, row.len(), forward, round)];
         }
-        let Some(Rect { x, y, .. }) = self.cells.get(sel).copied().flatten() else { return sel };
-        let row = |c: &Option<Rect>| c.map(|c| c.y);
-        let next = self.cells.iter().filter_map(row).filter(|&cy| if down { cy > y } else { cy < y });
-        let Some(ny) = (if down { next.reduce(f32::min) } else { next.reduce(f32::max) }) else {
-            return if down { (sel + 1).min(self.cells.len().saturating_sub(1)) } else { sel.saturating_sub(1) };
-        };
-        (0..self.cells.len())
-            .filter(|&i| row(&self.cells[i]) == Some(ny))
-            .min_by(|&a, &b| {
-                let d = |i: usize| (self.cells[i].unwrap().x - x).abs();
-                // Within a pixel is as near: a tree's boxes are rounded to whole pixels.
-                match (d(a) - d(b)).abs() <= 1.0 {
-                    true => std::cmp::Ordering::Equal,
-                    false => d(a).total_cmp(&d(b)),
-                }
-            })
-            .unwrap_or(sel)
+        let down = |r: &Rect| if forward { r.y - at.y } else { at.y - r.y };
+        let others = || tiles.iter().filter(|r| !level(r, at));
+        let by = |a: &&Rect, b: &&Rect| down(a).total_cmp(&down(b));
+        // Every other row is on the other side: the farthest of them.
+        let next = others().filter(|r| down(r) > 0.0).min_by(by).or_else(|| others().filter(|_| round).min_by(by));
+        let Some(next) = next else { return sel };
+        // Within a pixel is as near: a tree's boxes are rounded to whole pixels.
+        let far = |i: usize| (tiles[i].x - at.x).abs();
+        let row = row(next);
+        let least = row.iter().map(|&i| far(i)).fold(f32::MAX, f32::min);
+        row.into_iter().find(|&i| far(i) <= least + 1.0).unwrap_or(sel)
     }
+}
+
+/// Whether two tiles are in one row.
+fn level(a: &Rect, b: &Rect) -> bool {
+    ((a.y + a.h / 2.0) - (b.y + b.h / 2.0)).abs() < a.h.min(b.h) / 2.0
 }
 
 /// The background and icon pictures made for one size, kept between frames.
@@ -235,13 +246,25 @@ fn button_svg(name: &str, color: u32) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// Two rows of three tiles and one of two in the middle; the last of nine is a tool of the corner.
     #[test]
-    fn the_lowest_row_of_tiles() {
-        let at = |x: f32, y: f32| Some(Rect { x, y, w: 10.0, h: 10.0 });
-        let mut l = Layout { cells: vec![at(0.0, 50.0), at(20.0, 50.0), at(0.0, 80.0), None], ..Default::default() };
-        assert_eq!((0..4).map(|i| l.lowest(i)).collect::<Vec<_>>(), [false, false, true, false]);
+    fn arrows_go_round() {
+        let at = |x: f32, y: f32| Rect { x, y, w: 10.0, h: 10.0 };
+        let mut boxes: Vec<Rect> = [50.0, 80.0].iter().flat_map(|&y| [0.0, 20.0, 40.0].map(|x| at(x, y))).collect();
+        boxes.extend([at(10.0, 110.0), at(30.0, 110.0), at(90.0, 0.0)]);
+        let mut l = Layout { boxes, ..Default::default() };
+        let go = |l: &Layout, k, round| (0..8).map(|i| l.step(i, 8, k, round)).collect::<Vec<_>>();
+        assert_eq!(go(&l, Key::Right, true), [1, 2, 0, 4, 5, 3, 7, 6]);
+        assert_eq!(go(&l, Key::Left, true), [2, 0, 1, 5, 3, 4, 7, 6]);
+        assert_eq!(go(&l, Key::Down, true), [3, 4, 5, 6, 6, 7, 0, 1]);
+        assert_eq!(go(&l, Key::Up, true), [6, 6, 7, 0, 1, 2, 3, 4]);
+        assert_eq!((go(&l, Key::Right, false)[2], go(&l, Key::Down, false)[6]), (2, 6));
+        assert_eq!((go(&l, Key::Left, false)[3], go(&l, Key::Up, false)[1]), (3, 1));
+        assert_eq!((l.one_row(8), l.one_row(3), l.one_row(0)), (false, true, false));
+        assert_eq!([Key::Up, Key::Down].map(|k| l.step(1, 3, k, true)), [1, 1]);
         l.list = true;
-        assert!(!l.lowest(2));
+        assert_eq!((go(&l, Key::Down, true)[7], go(&l, Key::Up, true)[0], go(&l, Key::Down, false)[7]), (0, 7, 7));
+        assert!(!l.one_row(3));
     }
 
     /// Two systems of one name, each with its own icon, in the same place one after the other.

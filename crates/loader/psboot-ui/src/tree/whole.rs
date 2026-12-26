@@ -931,7 +931,7 @@ fn built_in_frame(themes: &Path, over: &[(String, String)], g: &mut Rng) {
 }
 
 /// theme.toml's variables that the built-in boot menu uses.
-const VARS: [&str; 21] = [
+const VARS: [&str; 20] = [
     "bg_top",
     "bg_bottom",
     "bg_vignette",
@@ -952,7 +952,6 @@ const VARS: [&str; 21] = [
     "button",
     "ring",
     "ring_track",
-    "tool_pick",
 ];
 
 #[test]

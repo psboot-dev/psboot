@@ -111,8 +111,9 @@ device the system is on, or "".
 
 ## Objects
 
-- place: `"entries"`, `"advanced"`, `"corner"` (small icons, asked for each second, and rows of Settings), `"power"`,
-  or a menu's id: `"network"` and `"settings"` stay for the major, others come and go.
+- place: `"entries"`, `"advanced"`, `"corner"` (small icons that show a state, asked for each second; picked from
+  their rows in Settings), `"power"`, or a menu's id: `"network"` and `"settings"` stay for the major, others come
+  and go.
 - item: `id`, `title`, `sub`?, `value`?, `icon`? (a theme's icon id), `off`? (grey), `role`? (`restart`, `firmware`,
   `poweroff`, `shell`), `os`? (`linux`, `windows`, `macos`). The menu's keys go by `role` and `os`. An `id` that
   starts `auto-` is systemd-boot's for such an entry, by which bootctl and `psboot.entry=` name it and loader.conf's
