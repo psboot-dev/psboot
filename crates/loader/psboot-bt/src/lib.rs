@@ -13,6 +13,7 @@ pub use kmsg::Kmsg;
 pub use trace::trace;
 
 use hid::add;
+use psboot_rt::{debug, log};
 use sdp::sdp_server;
 use sock::{BT_SECURITY_MEDIUM, Mgmt, PAUSE, accept, listen, mgmt, recv};
 use std::collections::BTreeSet;
@@ -149,11 +150,17 @@ fn usb_reset(adapters: &BTreeSet<(u32, u32)>) {
 }
 
 /// Powers the adapters off before a kexec: the chip's shutdown leaves it
-/// clean for the next kernel, and a connected pad lets go.
+/// clean for the next kernel, and a connected pad lets go. The log says how it went.
 pub fn stop() {
-    let Ok((m, l)) = controllers() else { return };
+    let (m, l) = match controllers() {
+        Ok(a) => a,
+        Err(e) => return debug!("Bluetooth: nothing to power off: {e}"),
+    };
     for i in l {
-        let _ = m.cmd(mgmt::SET_POWERED, i, &[0]);
+        match m.cmd(mgmt::SET_POWERED, i, &[0]) {
+            Ok(_) => log!("Bluetooth: hci{i} is off"),
+            Err(e) => log!("Bluetooth: hci{i} is not powered off: {e}"),
+        }
     }
 }
 
