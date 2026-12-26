@@ -99,7 +99,9 @@ an OS image that ships psboot.efi runs it every boot, and it replaces the copies
 the UKI's `.psbver` section, else psboot-stub's version), never an older one after a rollback, and one with a
 `.psbmach` section (the machine it is for) only with one for the same machine; `psboot/uboot-shim`
 comes along from beside it, and so does each plugin (`*.psb`) that is on the ESP already, from the file of the same
-name beside it.
+name beside it. With a newer psboot a Mac's `m1n1/boot.bin` does too, from `boot.bin` beside it; the one before stays as
+`m1n1/boot.bin.old`. Where no mounted ESP has psboot, it is the one psboot was started from
+(`LoaderDevicePartUUID`), unless that is on a USB drive.
 
 `bootctl status` shows it under "Boot Loaders Listed in EFI Variables"; under "Available Boot Loaders on ESP", with
 its version, only from `EFI/BOOT`.

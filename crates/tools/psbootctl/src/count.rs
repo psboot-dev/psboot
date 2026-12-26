@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use crate::Result;
 
-/// Where `bless` mounts the file system psboot.counted= names.
-const MNT: &str = "/run/psbootctl-bless";
+/// Where `bless` mounts the file system psboot.counted= names, and `update` the ESP psboot was started from.
+const MNT: &str = "/run/psbootctl";
 /// How long a health check may take: systemd's default for a unit's start.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
 /// The checks, /etc's in place of /usr/lib's of the same name.
@@ -68,7 +68,7 @@ fn on_fs<T>(uuid: &str, rw: bool, f: impl FnOnce(&Path) -> std::io::Result<T>) -
 /// [`on_fs`] for the device `dev`. Mounted already, a file system other than btrfs is mounted again as it is, since
 /// the kernel refuses a second mount of it read-write beside a read-only one; one only read is then made read-only
 /// on [`MNT`] alone.
-fn on_dev<T>(dev: &Path, rw: bool, f: impl FnOnce(&Path) -> std::io::Result<T>) -> Result<T> {
+pub(crate) fn on_dev<T>(dev: &Path, rw: bool, f: impl FnOnce(&Path) -> std::io::Result<T>) -> Result<T> {
     let fs = psboot_blk::probe::probe(dev).ok_or_else(|| format!("{}: no file system", dev.display()))?;
     let now = match fs.kind {
         "btrfs" => None,
