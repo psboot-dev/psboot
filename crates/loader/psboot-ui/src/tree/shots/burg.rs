@@ -4,6 +4,7 @@ use super::{draw, inside, items};
 use crate::bind;
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
+use crate::input::Key;
 use crate::menu::Item;
 use crate::out::screens;
 use crate::render::widgets::tests::keep;
@@ -77,7 +78,7 @@ fn the_test_theme_draws_the_boot_menu() {
         assert!(first.cells[..4].iter().all(Option::is_some) && first.cells[8].is_none());
         assert!(shown.iter().all(|r| inside(r, &c)));
         assert_eq!(first.hit(shown[1].x + 5.0, shown[1].y + 5.0), Some(1));
-        assert_eq!((first.step(0, true), first.step(3, false)), (1, 2));
+        assert_eq!((first.step(0, 9, Key::Down, true), first.step(3, 9, Key::Up, true)), (1, 2));
         assert_eq!(first.buttons.len(), 3);
         // The second picked: its item looks otherwise, the first's too.
         let one = cells_px(&c, first.cells[1].unwrap());

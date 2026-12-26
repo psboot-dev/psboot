@@ -1,7 +1,8 @@
 //! Where the menu goes: a picture on the framebuffer or through KMS, else text on a terminal.
 use crate::bind::{self, Act, Shown};
 use crate::frame::Cache;
-use crate::menu::{BarAt, Item, Places};
+use crate::input::Key;
+use crate::menu::{BarAt, Item, Places, along};
 use crate::osk::Osk;
 use crate::pointer::Cursor;
 use crate::render::widgets;
@@ -201,6 +202,12 @@ impl Out {
         keys: u8,
         cur: &Cursor,
     ) {
+        // The tools with no place in the theme, and in text, are notes.
+        let n = items.iter().position(|i| i.tool).unwrap_or(items.len());
+        let placed = self.pic.as_ref().and_then(|p| p.theme.menu_tree()).is_some_and(|b| b.holds(items.len() - n));
+        let (items, tools) = if placed { (items, &[][..]) } else { items.split_at(n) };
+        let notes: Vec<String> = notes.iter().cloned().chain(tools.iter().map(noted)).collect();
+        let notes = &notes[..];
         match &mut self.pic {
             Some(p) => {
                 let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut self.cache, &p.theme);
@@ -630,6 +637,11 @@ impl Out {
     }
 }
 
+/// A tool of the corner as a note.
+fn noted(t: &Item) -> String {
+    [&t.title, t.said()].map(str::to_string).into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(": ")
+}
+
 impl Places for Out {
     fn anchor(&self, focus: Option<&[usize]>, sel: usize, forward: bool, anchors: bool) -> Option<Stop> {
         self.pic.as_ref()?.layout.drawn.as_ref()?.step(focus, sel, forward, anchors)
@@ -644,15 +656,14 @@ impl Places for Out {
         crate::tree::screen::next_class(self.own_tree()?, items, from, class)
     }
 
-    fn lowest(&self, sel: usize) -> bool {
-        self.pic.as_ref().is_some_and(|p| p.layout.lowest(sel))
+    fn one_row(&self, n: usize) -> bool {
+        self.pic.as_ref().is_some_and(|p| p.layout.one_row(n))
     }
 
-    fn step(&self, sel: usize, n: usize, down: bool) -> usize {
+    fn step(&self, sel: usize, n: usize, arrow: Key, round: bool) -> usize {
         match &self.pic {
-            Some(p) => p.layout.step(sel, down),
-            None if down => (sel + 1).min(n.saturating_sub(1)),
-            None => sel.saturating_sub(1),
+            Some(p) => p.layout.step(sel, n, arrow, round),
+            None => along(sel, n, matches!(arrow, Key::Down | Key::Right), round),
         }
     }
 }

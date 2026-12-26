@@ -239,6 +239,12 @@ fn graft_in(root: &mut Node, base: &Node, all: &Node) -> Vec<String> {
     said
 }
 
+/// Whether the native tree `root` has a place in its screen for the corner's `n` tools, and a template for each.
+pub fn holds(root: &Node, n: usize) -> bool {
+    let template = root.child("template_toolitem").is_some_and(|t| !t.children.is_empty());
+    n <= TOOLS_MAX && template && root.child("screen").is_some_and(|s| s.find_id("__tools__").is_some())
+}
+
 /// The boot menu as [`Menu::build`] makes it; in a native tree with `__tools__` and `template_toolitem`, the
 /// entries from `tools` on (the corner tools, at most [`TOOLS_MAX`]) go there instead of into `__menu__`. `part` is
 /// the node of `root` with the screen: `root` itself, or its `list`.
@@ -274,7 +280,7 @@ pub fn build(root: &Node, part: &Node, entries: &[Entry], tools: Option<usize>) 
         }
         let mut path = at.clone();
         path.push(first);
-        m.items.push(Placed { path, class, command: e.command.clone() });
+        m.items.push(Placed { path, class, command: e.command.clone(), tool: true });
     }
     Ok(m)
 }
@@ -451,7 +457,7 @@ pub fn spots(menu: &Menu, sheet: &Sheet, hints: &[(usize, Vec<usize>)]) -> Vec<(
         (l.visible && !r.is_empty()).then_some(r)
     };
     let mut out: Vec<(Vec<usize>, Rect)> =
-        menu.items.iter().filter_map(|it| Some((it.path.clone(), shown(&it.path)?))).collect();
+        menu.items.iter().filter(|it| !it.tool).filter_map(|it| Some((it.path.clone(), shown(&it.path)?))).collect();
     let mut stack: Vec<(&Node, Vec<usize>)> = vec![(&menu.screen, vec![])];
     while let Some((n, path)) = stack.pop() {
         if path == menu.menu || menu.items.iter().any(|it| it.path == path) {

@@ -1,4 +1,4 @@
-//! The menu's keys: an entry's own key, the power icon's, and what the others say.
+//! The menu's keys: an entry's own key, Power's, and what the others say.
 use super::items::{Found, items};
 use super::{At, Pick, Resume, console};
 use crate::{Place, bli, keys, log, policy, themes, title, ui};
@@ -29,7 +29,7 @@ pub(super) fn shortcut(h: ui::Hot, default: usize, at: &[At], kinds: &[char]) ->
     }
 }
 
-/// The power icon's item a key stands for, when the menu has it: the firmware's setup, restart, shut down.
+/// Power's item a key stands for, when the menu has it: the firmware's setup, restart, shut down.
 fn power_item(h: ui::Hot) -> Option<Found> {
     items(Place::Power).into_iter().find(|f| f.item.role == power_role(h))
 }
@@ -69,7 +69,7 @@ pub(super) fn typed_key(h: ui::Hot, sel: usize, at: &[At], kinds: &[char]) -> ui
     }
 }
 
-/// A typed key that ended the menu: its page, then the menu as it was (`r`); or the power icon's item, the
+/// A typed key that ended the menu: its page, then the menu as it was (`r`); or Power's item, the
 /// firmware's setup after a question as in systemd-boot.
 pub(super) fn ended(h: ui::Hot, r: Resume, at: &[At]) -> Pick {
     match (h, power_item(h)) {

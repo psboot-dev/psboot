@@ -133,6 +133,11 @@ fn kept<K: PartialEq>(
 }
 
 impl Loaded {
+    /// Whether the corner's `n` tools have their own place.
+    pub fn holds(&self, n: usize) -> bool {
+        self.dialect == Dialect::Native && places::holds(&self.root, n)
+    }
+
     /// Theme `name` of the tree at `themes_root`, read once a process; `None`, logged once, when it has no boot
     /// menu.
     pub fn get(themes_root: &Path, name: &str) -> Option<Arc<Loaded>> {
@@ -1050,7 +1055,8 @@ pub(crate) fn frame(
     let arrows =
         arrows.into_iter().map(|(i, tint, p)| Arrow { item: i, right: right(i), tint, patch: patch(p) }).collect();
     let buttons = buttons.into_iter().map(|(r, a)| (Rect::from(px(r, s)), a)).collect();
-    let mut l = Layout::listed(cells, bar, countdown, buttons);
+    let boxes = rects.iter().map(|(outer, _)| Rect::from(px(*outer, s))).collect();
+    let mut l = Layout::listed(cells, boxes, bar, countdown, buttons);
     if menu.screen.at(&menu.menu).is_some_and(|m| layout::is_grid(&sheet, m)) {
         l.by_place();
     }

@@ -24,7 +24,6 @@ vars {
   button = "alpha(${text}, 0.15)"
   ring = "${accent}"
   ring_track = "alpha(${text}, 0.15)"
-  tool_pick = "alpha(${selection}, ${selection_alpha}*1.08)"
 }
 
 screen {
@@ -211,7 +210,7 @@ template_menuitem {
 
 template_toolitem {
   panel {
-    width = 52 height = 48 radius = 14 fill = "none" fill@hover = "${hover}" fill@selected = "${tool_pick}"
+    width = 52 height = 48
     image { attach_hcenter = 0 attach_vcenter = 0 width = 32 height = 32 image = "@entry" filter@off = grey }
   }
 }

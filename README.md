@@ -103,8 +103,8 @@ name beside it.
 its version, only from `EFI/BOOT`.
 
 Entries that boot one system, its root the same, are one in the menu: its images to go back to and its other kernels.
-It boots the one that is the default, else the first; `m`, R1 on a pad or down opens the others. Systems in
-subvolumes or ostree stateroots of their own on one partition stay apart.
+It boots the one that is the default, else the first; `m`, R1 on a pad or, where the entries are one row, down opens
+the others. Systems in subvolumes or ostree stateroots of their own on one partition stay apart.
 
 In the menu `e` edits an entry for one boot and `c` opens a command line (`help`); under Secure Boot there is no
 editor, command line or shell. systemd-boot's keys work too (`h` lists them): `d`/`D` keep the entry as the default and `t`/`T` the
@@ -165,7 +165,7 @@ Windows, macOS, the firmware's setup, Restart and Shut down have systemd-boot's 
 | `psboot.keymap=` | keyboard layout: `us` (default); `de`, `fr`, `gb`, `es`, `it`, `dvorak` from the `keymap` plugin |
 | `psboot.url=` | a list of BLS entry files for network boot (without it, PXE) |
 | `psboot.handoff=vsock:<port>` | a host boots the entry (psboot in a browser) |
-| `psboot.remote=1` | an SSH server on the network into the command line's shell (the `remote` plugin): `ssh root@<address>` with a key in `authorized_keys` in its directory, no password; its host key is made in memory at each start, its fingerprint behind the corner's Remote shell icon; not under Secure Boot or with `editor no` |
+| `psboot.remote=1` | an SSH server on the network into the command line's shell (the `remote` plugin): `ssh root@<address>` with a key in `authorized_keys` in its directory, no password; its host key is made in memory at each start, its fingerprint under Settings' Remote shell; not under Secure Boot or with `editor no` |
 | `psboot.uefi=0` | boot without U-Boot's UEFI |
 | `psboot.uefi.entry=` | the entry for this boot, as `psboot.entry=`, on `uboot-shim`'s command line: it sets LoaderEntryOneShot |
 | `psboot.quiet=0` | its messages on the console and drivers' as the kernel's `loglevel` has them, and over the boot logo (`psboot.logo_log`) all of both. By default they are only in the kernel's log, so the boot logo stays alone until the menu and after it to the kexec; on the console again for a shell or a failure; kernel command line only |
@@ -220,8 +220,8 @@ measured into PCR 12, also one that is then refused.
 - `keymap`: keyboard layouts for `psboot.keymap=`
 - `net`: network boot from `psboot.url=`, the DHCP boot file, or PXE; the network comes up only when asked for:
   `psboot.url=`, `psboot.root=net`, psboot itself started from the network, a PXE entry (`pxe-…`) to boot, Wi-Fi
-  networks handed to psboot, "Boot from network" or the wired icon opened (before that the icon shows only the cable),
-  or a download (an entry's `uki-url`, "Install from bootc", a container image); IPv4 only, and psboot does not renew
+  networks handed to psboot, "Boot from network" or Settings' wired network opened (before that its icon shows only
+  the cable), or a download (an entry's `uki-url`, "Install from bootc", a container image); IPv4 only, and psboot does not renew
   a DHCP lease
 - `wifi`: the same over Wi-Fi
 - `remote`: dropbear for `psboot.remote=1`; files come and go through it as `ssh root@<address> cat <file> > <file>`

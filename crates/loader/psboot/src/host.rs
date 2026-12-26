@@ -13,7 +13,7 @@ pub enum Place {
     Entries,
     /// In the Advanced menu.
     Advanced,
-    /// Small icons in the corner; asked again each second.
+    /// Small icons in the corner that show a state, asked again each second; picked from their rows in Settings.
     Corner,
     /// Behind the power icon.
     Power,
