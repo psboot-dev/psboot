@@ -39,7 +39,7 @@ says so of these:
 
 To a disk, apart from its installer, psboot writes only these, and nothing to a hibernated system's but its FAT ones:
 
-- `psboot/config`, on `save`
+- `psboot/config`, on `save` and when a theme is picked
 - boot counters: an entry's, in its file name, and a kernel bundle's `tries`
 - `loader/random-seed`
 - `psboot/ubootefi.var` of the root it boots by default, where U-Boot's UEFI runs the machine (`psboot.uefi=0`: not):
