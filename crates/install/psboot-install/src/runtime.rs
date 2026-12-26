@@ -448,6 +448,7 @@ fn lock(path: &Path, what: &str) -> Res<File> {
 /// `stored` is one, else from its registry.
 pub fn with_runtime(runtime: &str, stored: Option<&Layout>, f: impl FnOnce(&Runtime) -> Res) -> Res {
     let _lock = lock(Path::new(LOCK), "another install is running")?;
+    drop_partitioner();
     let root = Path::new(DIR);
     clean(root)?;
     fs::create_dir_all(root).map_err(|e| format!("{DIR}: {e}"))?;
@@ -501,7 +502,13 @@ fn lock_partitioner(dir: &Path) -> Res<File> {
     lock(&dir.with_extension("lock"), "the partitioning tool is in use")
 }
 
-/// `partitioner`: the one this build pins downloaded and unpacked into RAM, for [`partitioner`].
+/// Beside `dir`, once it is whole: the artifact it was unpacked from.
+fn partitioners_name(dir: &Path) -> PathBuf {
+    dir.with_extension("from")
+}
+
+/// `partitioner`: the one this build pins downloaded and unpacked into RAM, for [`partitioner`]. It stays there
+/// until an install needs the room ([`drop_partitioner`]).
 pub fn get_partitioner() -> Res {
     crate::store::watch_cancel();
     get_partitioner_at(Path::new(PARTITIONER), &config().partitioner)
@@ -509,17 +516,38 @@ pub fn get_partitioner() -> Res {
 
 fn get_partitioner_at(dir: &Path, reference: &str) -> Res {
     let _lock = lock_partitioner(dir)?;
-    clean(dir)?;
+    let name = partitioners_name(dir);
+    if fs::read_to_string(&name).is_ok_and(|n| n == reference) {
+        log("the partitioning tool is here already");
+        return Ok(());
+    }
+    remove_partitioner(dir)?;
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let r = fetch(reference, "partitioning tool", dir);
+    let r = fetch(reference, "partitioning tool", dir)
+        .and_then(|()| fs::write(&name, reference).map_err(|e| format!("{}: {e}", name.display())));
     if r.is_err() {
-        let _ = clean(dir);
+        let _ = remove_partitioner(dir);
     }
     r
 }
 
-/// The partitioner [`get_partitioner`] unpacked, ready to run on the disks `env` names, and removed once `f` is
-/// done with it.
+/// Its name first: what is left of it is not whole.
+fn remove_partitioner(dir: &Path) -> Res {
+    let _ = fs::remove_file(partitioners_name(dir));
+    clean(dir)
+}
+
+/// The partitioner's memory given back, if it is not in use.
+fn drop_partitioner() {
+    let dir = Path::new(PARTITIONER);
+    if dir.exists()
+        && let Err(e) = lock_partitioner(dir).and_then(|_lock| remove_partitioner(dir))
+    {
+        log(&e);
+    }
+}
+
+/// The partitioner [`get_partitioner`] unpacked, ready to run on the disks `env` names.
 pub fn partitioner<T>(env: &[(&str, &str)], f: impl FnOnce(&mut Command) -> Res<T>) -> Res<T> {
     partitioner_at(Path::new(PARTITIONER), env, f)
 }
@@ -535,8 +563,12 @@ fn partitioner_at<T>(dir: &Path, env: &[(&str, &str)], f: impl FnOnce(&mut Comma
             false => Ok(()),
         })
         .and_then(|()| f(&mut chrooted(dir, PARTITIONER_RUN, &[], false, env)?));
-    let c = clean(dir);
-    r.and_then(|t| c.map(|()| t))
+    let u = unmount(dir);
+    if u.is_err() {
+        // Got again before its next run, which tries once more.
+        let _ = fs::remove_file(partitioners_name(dir));
+    }
+    r.and_then(|t| u.map(|()| t))
 }
 
 /// The ESP the method is given with a root: one it formats for the root's boot files (`--esp`), or one that keeps
@@ -603,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn a_partitioner_in_use_is_left_alone() {
+    fn a_partitioner_stays_until_another_is_asked_for() {
         let dir = std::env::temp_dir().join(format!("psboot-partitioner-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let tool = dir.join("tool");
@@ -615,7 +647,12 @@ mod tests {
         assert_eq!(super::partitioner_at(&dir, &[], |_| Ok(())), refused);
         assert!(tool.exists());
         drop(first);
-        std::fs::remove_dir_all(&dir).unwrap();
+        // Whole, it is not got again; another one is, here from no registry.
+        std::fs::write(super::partitioners_name(&dir), "x@sha256:").unwrap();
+        assert_eq!(super::get_partitioner_at(&dir, "x@sha256:"), Ok(()));
+        assert!(tool.exists());
+        assert!(super::get_partitioner_at(&dir, "y").is_err());
+        assert!(!dir.exists() && !super::partitioners_name(&dir).exists());
         std::fs::remove_file(&lock).unwrap();
     }
 
