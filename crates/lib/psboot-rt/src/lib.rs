@@ -70,6 +70,20 @@ pub fn wipe_text(s: String) {
     wipe(&mut b);
 }
 
+/// Removes `file`, if it is there, zeros written over it first: in memory, its pages are freed as they are.
+pub fn remove_wiped(file: impl AsRef<Path>) -> io::Result<()> {
+    let file = file.as_ref();
+    let open = File::options().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(file);
+    let wiped = match open.and_then(|f| Ok((f.metadata()?, f))) {
+        Ok((m, mut f)) if m.is_file() => io::copy(&mut io::repeat(0).take(m.len()), &mut f).map(drop),
+        _ => Ok(()),
+    };
+    match fs::remove_file(file) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => wiped,
+    }
+}
+
 /// The name in front of every line it prints.
 pub fn set_name(name: &'static str) {
     let _ = NAME.set(name);
@@ -329,6 +343,25 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_file_removed_is_zeroed() {
+        let file = std::env::temp_dir().join(format!("psboot-rt-wiped-{}", std::process::id()));
+        fs::write(&file, b"initrd, passphrase").unwrap();
+        let mut held = File::open(&file).unwrap();
+        remove_wiped(&file).unwrap();
+        let mut left = vec![];
+        held.read_to_end(&mut left).unwrap();
+        assert_eq!(left, [0; 18]);
+        assert!(!file.exists() && remove_wiped(&file).is_ok());
+        // A link goes, what it leads to stays.
+        let other = file.with_extension("other");
+        fs::write(&other, "x").unwrap();
+        std::os::unix::fs::symlink(&other, &file).unwrap();
+        remove_wiped(&file).unwrap();
+        assert!(fs::symlink_metadata(&file).is_err() && fs::read(&other).unwrap() == b"x");
+        fs::remove_file(other).unwrap();
     }
 
     #[test]

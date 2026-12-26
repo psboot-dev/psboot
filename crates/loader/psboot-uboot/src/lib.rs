@@ -2,6 +2,7 @@
 //! U-Boot's own, the entry's kernel, with the root's saved variables (ubootefi.var) put back.
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -15,6 +16,9 @@ use psboot_rt::efivar::{self, LOADER, NV_BS_RT};
 pub const BUILTIN: &str = "/usr/lib/psboot/uboot-shim";
 /// The uefi plugin's script that saves the variables (psboot-build's sets/uefi).
 pub const EFIVARS: &str = "/usr/lib/psboot/efivars";
+/// In the directory [`wrap`] writes to, the two that hold the entry's initrd.
+const INITRD: &str = "initrd";
+const ESP: &str = "esp.img";
 /// First sector of the ESP in the image.
 const START: u64 = 2048;
 /// The most of U-Boot's variable file read.
@@ -39,6 +43,7 @@ pub fn wrap(
     let Some(via) = via(&dir) else { return Ok(None) };
     let (cmdline, more) = with_saver(root, dev, &rel, initrd, cmdline);
     fs::create_dir_all(tmp)?;
+    forget_in(tmp)?;
     let boot = match via {
         Via::UBoot => Boot { kernel: kernel.into(), initrd: initrd_and(initrd, &more, tmp)?, cmdline, shim: false },
         Via::Shim(shim) => {
@@ -46,6 +51,11 @@ pub fn wrap(
         }
     };
     Ok(Some(boot))
+}
+
+/// Removes, wiped, the initrds [`wrap`] left in `tmp`, which may have LUKS passphrases in them.
+pub fn forget_in(tmp: &Path) -> io::Result<()> {
+    [INITRD, ESP].map(|f| psboot_rt::remove_wiped(tmp.join(f))).into_iter().collect()
 }
 
 /// Below a root's boot partition: what a booted system leaves for psboot (ubootefi.var).
@@ -121,7 +131,7 @@ fn initrd_and(initrd: &Path, more: &[u8], tmp: &Path) -> io::Result<PathBuf> {
     if more.is_empty() {
         return Ok(initrd.to_path_buf());
     }
-    let out = tmp.join("initrd");
+    let out = tmp.join(INITRD);
     append_to(initrd, more, &out)?;
     Ok(out)
 }
@@ -136,7 +146,7 @@ fn esp_with(dir: &Path, kernel: &Path, initrd: &Path, more: Vec<u8>, tmp: &Path)
     let part = loader_part(psboot_core::home::started_on().as_deref());
     fs::write(&vars, with_var(&saved, LOADER_PART, LOADER, NV_BS_RT, part.as_deref()))?;
     files.push(("ubootefi.var", vars, vec![]));
-    let out = tmp.join("esp.img");
+    let out = tmp.join(ESP);
     esp(&files, &out)?;
     Ok(out)
 }
@@ -493,7 +503,7 @@ pub fn esp(files: &[(&str, PathBuf, Vec<u8>)], out: &Path) -> io::Result<()> {
     if let Some(d) = out.parent() {
         fs::create_dir_all(d)?;
     }
-    let mut f = File::options().read(true).write(true).create(true).truncate(true).open(out)?;
+    let mut f = File::options().read(true).write(true).create(true).truncate(true).mode(0o600).open(out)?;
     f.set_len((START + sectors) * 512)?;
     let mut mbr = [0u8; 512];
     let e = &mut mbr[446..462];
@@ -588,6 +598,28 @@ mod tests {
         fat.root_dir().open_file("initrd.img").unwrap().read_to_end(&mut got).unwrap();
         assert_eq!(got, b"initrd+more");
         assert_eq!(fat.root_dir().open_file("vmlinuz").unwrap().seek(SeekFrom::End(0)).unwrap(), 3 << 20);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_initrds_made_for_a_boot_go_wiped() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("psboot-uboot-forget-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let from = d.join("from");
+        fs::write(&from, b"passphrase").unwrap();
+        let initrd = initrd_and(&from, b"+more", &d).unwrap();
+        let img = esp_with(&d, &from, &from, vec![], &d).unwrap();
+        assert_eq!(fs::metadata(&img).unwrap().permissions().mode() & 0o777, 0o600);
+        let mut held = [&initrd, &img].map(|f| File::open(f).unwrap());
+        forget_in(&d).unwrap();
+        assert!(!initrd.exists() && !img.exists() && from.exists());
+        for f in &mut held {
+            let mut left = vec![];
+            f.read_to_end(&mut left).unwrap();
+            assert!(!left.is_empty() && left.iter().all(|&b| b == 0));
+        }
+        forget_in(&d).unwrap();
         fs::remove_dir_all(&d).unwrap();
     }
 

@@ -3,8 +3,9 @@ use super::crypto::Secret;
 use super::{NAME, word};
 use crate::dm;
 use psboot_formats::cpio::{self, Entry};
+use psboot_rt::remove_wiped;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once};
@@ -49,19 +50,6 @@ pub(super) fn keep(k: Key) {
 pub fn forget() -> io::Result<()> {
     KEYS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     remove_wiped(Path::new(KEYED))
-}
-
-/// Removes `file`, if it is there, zeros written over it first: in memory, its pages are freed as they are.
-fn remove_wiped(file: &Path) -> io::Result<()> {
-    let open = File::options().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(file);
-    let wiped = match open.and_then(|f| Ok((f.metadata()?, f))) {
-        Ok((m, mut f)) if m.is_file() => io::copy(&mut io::repeat(0).take(m.len()), &mut f).map(drop),
-        _ => Ok(()),
-    };
-    match fs::remove_file(file) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => wiped,
-    }
 }
 
 /// The block device `name` and those it is on, through mapped devices' "slaves" in `sys`, down to the disks.
@@ -167,25 +155,6 @@ mod tests {
             "rd.luks.name=1b4e28ba-2fa1-11d2-883f-0016d3cca427=../x",
         ]);
         assert_eq!(named(&a, uuid, name), name);
-    }
-
-    #[test]
-    fn a_file_removed_is_zeroed() {
-        let file = std::env::temp_dir().join(format!("psboot-luks-wiped-{}", std::process::id()));
-        fs::write(&file, b"initrd, passphrase").unwrap();
-        let mut held = File::open(&file).unwrap();
-        remove_wiped(&file).unwrap();
-        let mut left = vec![];
-        held.read_to_end(&mut left).unwrap();
-        assert_eq!(left, [0; 18]);
-        assert!(!file.exists() && remove_wiped(&file).is_ok());
-        // A link goes, what it leads to stays.
-        let other = file.with_extension("other");
-        fs::write(&other, "x").unwrap();
-        std::os::unix::fs::symlink(&other, &file).unwrap();
-        remove_wiped(&file).unwrap();
-        assert!(fs::symlink_metadata(&file).is_err() && fs::read(&other).unwrap() == b"x");
-        fs::remove_file(other).unwrap();
     }
 
     /// LVM in LUKS on sda2, /boot on sda1: the passphrase goes to the roots in the volume only.

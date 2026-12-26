@@ -73,6 +73,8 @@ pub(crate) fn switch(title: &str, initrd: &Path) -> String {
     if let Err(e) = psboot_dm::luks::forget() {
         log!("{}: {e}", psboot_dm::luks::KEYED);
     }
+    #[cfg(feature = "luks")]
+    super::forget_wrapped();
     let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     let mut points: Vec<&str> = mounts.lines().filter_map(|l| l.split(' ').nth(4)).collect();
     let kept =
