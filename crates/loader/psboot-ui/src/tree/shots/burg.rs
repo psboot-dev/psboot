@@ -5,7 +5,7 @@ use crate::bind;
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
 use crate::input::Key;
-use crate::menu::Item;
+use crate::menu::{Bar, BarAt, Item};
 use crate::out::screens;
 use crate::render::widgets::tests::keep;
 use crate::theme::Theme;
@@ -490,26 +490,29 @@ fn a_dialog_comes_up_over_no_countdown() {
     assert!(part(&counting) == part(&still));
 }
 
-/// A dialog over a menu to go back from has its own title in place of the menu's.
+/// A dialog over a menu to go back from, or over one with a bar, has its own title in place of the menu's.
 #[test]
 fn a_dialog_over_a_submenu_has_one_title() {
     use crate::tree::screen::{Shown, dialog};
     let t = theme();
     let b = t.own.as_ref().unwrap();
     let mut f = Fonts::new();
-    let mut over = |title: &str| {
+    let mut over = |title: &str, bar: Option<&BarAt>, keys: u8| {
         let (mut c, mut cache) = (Canvas::new(1920, 1080), Cache::default());
         draw(&mut c, &mut cache, &t, 1, None);
         let items = items();
-        screens::frame(&mut c, &mut f, &mut cache, &t, title, &items[..4], 2, None, &[], None, bind::BACK);
+        screens::frame(&mut c, &mut f, &mut cache, &t, title, &items[..4], 2, None, &[], bar, keys);
         let menu = c.px.clone();
         let ask = Shown::Message { answer: true };
         dialog(&mut c, &mut f, &mut cache, &t, b, "psboot", "Boot?", "", ask, None, &bind::confirm("boot")).unwrap();
         (menu, c.px)
     };
-    let (wifi, advanced) = (over("Wi-Fi"), over("Advanced"));
-    assert!(wifi.0 != advanced.0, "the menu's title is drawn");
-    assert!(wifi.1 == advanced.1, "and not under the dialog");
+    let bar = BarAt { bar: Bar { step: "Downloading".into(), part: Some(0.5), detail: String::new() }, at: 0.5 };
+    for (bar, keys) in [(None, bind::BACK), (Some(&bar), 0)] {
+        let (wifi, advanced) = (over("Wi-Fi", bar, keys), over("Advanced", bar, keys));
+        assert!(wifi.0 != advanced.0, "the menu's title is drawn");
+        assert!(wifi.1 == advanced.1, "and not under the dialog");
+    }
 }
 
 /// A submenu pops up by the picked item; Tab's anchors take the focus to the theme's buttons, whose actions Enter
