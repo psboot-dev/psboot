@@ -82,7 +82,11 @@ fn kernels(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, 
     let os = os_name(root);
     let mut options = format!("root=UUID={uuid} ro");
     if let Some(s) = subvolume {
-        options += &format!(" rootflags=subvol={}", s.trim_matches('/'));
+        let s = s.trim_matches('/');
+        options += &match s.contains(' ') {
+            true => format!(" rootflags=\"subvol={s}\""),
+            false => format!(" rootflags=subvol={s}"),
+        };
     }
     let mut seen = vec![];
     found
@@ -268,6 +272,8 @@ menuentry 'Out' {
         assert_eq!(options(&v[0].1), ["root=UUID=1234-ABCD", "ro", "rootflags=subvol=@"]);
         assert_eq!((v[0].0.as_path(), v[0].1.version.as_deref()), (d.join("boot").as_path(), Some("6.8.0-31-generic")));
         assert!(root.boot_files(&v[0].0, &v[0].1, &d.join("scratch")).is_ok());
+        let spaced = entries(root, "1234-ABCD", Some("/my root"));
+        assert_eq!(spaced[0].1.options, ["root=UUID=1234-ABCD ro rootflags=\"subvol=my root\""]);
         // The root cannot be named: nothing.
         assert!(entries(root, "", None).is_empty());
         // The link alone, and a root without an os-release.
