@@ -1,9 +1,8 @@
 //! The old install's changes to /etc, laid over the new deployment's /etc.
 use super::err;
-use crate::sys::{Res, log, out};
+use crate::sys::{Res, log, out, syncfs};
 use std::fs::{self, File};
 use std::io;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -133,10 +132,7 @@ pub(super) fn carry_etc_once(done: &Path, old: &Path, base: &Path, new: &Path) -
     }
     carry_etc(old, base, new)?;
     // The copied files reach the disk before the file that says they were copied.
-    let dir = File::open(new).map_err(err(new))?;
-    if unsafe { libc::syncfs(dir.as_raw_fd()) } != 0 {
-        return Err(format!("{}: {}", new.display(), io::Error::last_os_error()));
-    }
+    syncfs(new)?;
     File::create(done).map(drop).map_err(err(done))
 }
 

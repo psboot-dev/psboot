@@ -164,7 +164,7 @@ fn root(i: &Install) -> Res {
 }
 
 /// Checks that bootc wrote a boot entry in the ostree root's /boot. The loader boots the root by that entry.
-fn has_entry(root: &Path) -> Res {
+pub fn has_entry(root: &Path) -> Res {
     let dir = root.join("boot/loader/entries");
     let entries = fs::read_dir(&dir).into_iter().flatten().flatten();
     match entries.filter(|e| e.path().extension().is_some_and(|x| x == "conf")).count() {

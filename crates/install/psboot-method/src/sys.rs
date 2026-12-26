@@ -1,6 +1,7 @@
 //! Commands, mounts and the installer's platform steps.
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -75,6 +76,15 @@ pub fn unused(dev: &str) -> Res {
         Some(libc::EBUSY) => format!("{dev} is in use: something on it is mounted"),
         _ => format!("{dev}: {e}"),
     })
+}
+
+/// Puts all that was written to the file system `dir` is on onto the disk.
+pub fn syncfs(dir: &Path) -> Res {
+    let f = fs::File::open(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    match unsafe { libc::syncfs(f.as_raw_fd()) } {
+        0 => Ok(()),
+        _ => Err(format!("{}: {}", dir.display(), std::io::Error::last_os_error())),
+    }
 }
 
 /// dev's file system and its UUID, as blkid finds them on the device itself.

@@ -16,8 +16,8 @@ use crate::bootc::{self, Backend, EFI_MOUNT, EXT4, Filesystem, Install, TARGET};
 use crate::sys::{Res, ask, live, log, ok, platform_program, probe, run, unused, with_mounted, with_mounted_as};
 use etc::{ETC_CARRIED, carry_etc_once};
 use moving::{
-    Aside, At, FINISH_STOPPED, ROLLBACK_STOPPED, deployment, keep, move_old, mutable, new_entries, remove, resume_move,
-    resume_says, unlock_ostree, var_of, waiting,
+    Aside, At, FINISH_STOPPED, ROLLBACK_STOPPED, deployments, install_once, installed, keep, move_old, mutable,
+    resume_move, resume_says, var_of, waiting,
 };
 use old::{Entry, esp_entries, old_install};
 use plan::{FsStep, Now, plan};
@@ -124,16 +124,27 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     } else if let Some(to) = p.backend {
         bootc::check_esp(root, &d.esp, to)?;
     }
+    // An earlier run installed the image: only what comes after is left to do.
+    let mut there = None;
     let (image, added) = match p.backend {
-        Some(_) => {
+        Some(to) => {
             let mut old = None;
             with_mounted_as(root, &["-o", "ro"], |m| {
                 let at = if half.is_some() { m.join(aside.dir) } else { m.to_path_buf() };
-                old = Some(old_install(&at, backend_now, &entries)?);
+                let o = old_install(&at, backend_now, &entries)?;
+                there = (half.is_some() && installed(&at, &o.var)).then(|| images(m, to));
+                old = Some(o);
                 Ok(())
             })?;
             let old = old.unwrap();
-            let image = w.image.clone().or(old.image.clone()).ok_or("name the image to install")?;
+            if let (Some(asked), Some(there)) = (&w.image, &there) {
+                same_image(asked, there)?;
+            }
+            let image = w.image.clone().or(old.image.clone());
+            let image = match there {
+                Some(_) => image.unwrap_or_default(),
+                None => image.ok_or("name the image to install")?,
+            };
             log(&format!("old install: /{} of {image}", old.deploy.display()));
             if !old.options.is_empty() {
                 log(&format!("its arguments: {}", old.options));
@@ -163,7 +174,13 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         }
         None => {}
     }
-    if let (Some(i), Some(b)) = (&image, p.backend) {
+    if let (Some(b), Some(_)) = (p.backend, &there) {
+        what.push(format!(
+            "finishes the conversion to {}, whose install is there already; the old one stays in /{} until --finish",
+            b.name(),
+            aside.dir
+        ));
+    } else if let (Some(i), Some(b)) = (&image, p.backend) {
         let old = aside.dir;
         let from = w.source.as_ref().map_or(String::new(), |s| format!(" from {s}"));
         what.push(format!(
@@ -249,6 +266,28 @@ struct Beside<'a> {
     args: &'a [String],
 }
 
+/// The images that the deployments of `b` on `m` follow.
+fn images(m: &Path, b: Backend) -> Vec<String> {
+    let origin = |d: &PathBuf| {
+        let beside = d.with_file_name(format!("{}.origin", d.file_name()?.to_string_lossy()));
+        let file = if b == Backend::Ostree { beside } else { d.join(beside.file_name()?) };
+        bootc::image_ref(&fs::read_to_string(file).ok()?)
+    };
+    deployments(m, b).iter().filter_map(origin).collect()
+}
+
+/// Refuses to convert to `asked` where bootc's install is done, of `there`.
+fn same_image(asked: &str, there: &[String]) -> Res {
+    if there.iter().any(|i| i == asked) {
+        return Ok(());
+    }
+    let of = if there.is_empty() { "an image that it does not name".into() } else { there.join(", ") };
+    Err(format!(
+        "the new install is there already, of {of}, not of {asked}: convert without an image goes on with it, \
+         --rollback goes back"
+    ))
+}
+
 /// Installs the image beside the old install and brings along the old /etc changes and /var. A step that an earlier
 /// run finished is skipped.
 fn beside(b: &Beside, fresh_esp: bool) -> Res {
@@ -261,13 +300,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
     }
     let old = old_install(&old_root, from, b.entries)?;
 
-    if deployment(t, b.to).is_none_or(|d| !d.join("etc").is_dir()) {
-        // There is no new deployment with an /etc, so an earlier run stopped in bootc install: start that over.
-        let _ = fs::remove_file(old_root.join(ETC_CARRIED));
-        unlock_ostree(t)?;
-        for e in new_entries(t)? {
-            remove(&e)?;
-        }
+    let dep = install_once(t, &old_root, &old.var, b.to, || {
         if fresh_esp && b.to == Backend::Composefs {
             bootc::mkfs_esp(b.root, b.esp, b.to)?;
         }
@@ -297,8 +330,8 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
             // boot-efi.mount's mount point: /boot is read-only once booted.
             fs::create_dir_all(t.join(EFI_MOUNT)).map_err(|e| format!("{EFI_MOUNT}: {e}"))?;
         }
-    }
-    let dep = deployment(t, b.to).ok_or("bootc made no deployment")?;
+        Ok(())
+    })?;
 
     let od = old_root.join(&old.deploy);
     // What /etc changed against: ostree keeps it in /usr/etc; composefs's is in its image, which is the new
@@ -343,6 +376,28 @@ fn move_var(old_var: &Path, new_var: &Path) -> Res {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_image_is_refused() {
+        let d = std::env::temp_dir().join(format!("psboot-method-image-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (ostree, composefs) = (d.join("ostree/deploy/default/deploy"), d.join("state/deploy"));
+        for dep in [ostree.join("1.0"), composefs.join("ab")] {
+            fs::create_dir_all(dep).unwrap();
+        }
+        let origin = "[origin]\ncontainer-image-reference = ostree-unverified-image:docker://ghcr.io/a/b:1\n";
+        assert!(images(&d, Backend::Ostree).is_empty());
+        fs::write(ostree.join("1.0.origin"), origin).unwrap();
+        fs::write(composefs.join("ab/ab.origin"), origin).unwrap();
+        for b in Backend::ALL {
+            assert_eq!(images(&d, b), ["ghcr.io/a/b:1"]);
+        }
+        let there = images(&d, Backend::Ostree);
+        assert_eq!(same_image("ghcr.io/a/b:1", &there), Ok(()));
+        assert!(same_image("ghcr.io/a/c:1", &there).unwrap_err().contains("of ghcr.io/a/b:1, not of ghcr.io/a/c:1"));
+        assert!(same_image("ghcr.io/a/c:1", &[]).is_err());
+        fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn var_moved() {
