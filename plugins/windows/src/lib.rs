@@ -336,6 +336,17 @@ mod tests {
         assert!(target("/a/b.VHDX") == Some(Target::Vhd) && target("/a/b.txt").is_none());
     }
 
+    /// Windows' boot manager finds what the BCD names on psboot-stub's disk only by these paths.
+    #[test]
+    fn the_ramdisk_s_files_are_where_the_bcd_says() {
+        let bcd = bcd::store("Windows Setup", &RAMDISK).unwrap();
+        for file in [SDI, BOOT_WIM] {
+            let path: Vec<u8> =
+                format!("\\{}\0", file.replace('/', "\\")).encode_utf16().flat_map(u16::to_le_bytes).collect();
+            assert!(bcd.windows(path.len()).any(|w| w == path), "{file}");
+        }
+    }
+
     #[test]
     fn boot_next_undone() {
         let dir = std::env::temp_dir().join(format!("psboot-windows-next-{}", std::process::id()));
