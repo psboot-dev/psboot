@@ -95,7 +95,7 @@ jobs:
       - run: sudo bash tests/known.sh "target/$(uname -m)-unknown-linux-musl/release/psboot-install" "${{ matrix.image }}"
 
   pr:
-    needs: bump
+    needs: [bump, install]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
