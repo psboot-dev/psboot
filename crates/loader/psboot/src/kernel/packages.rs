@@ -1,38 +1,49 @@
 //! A root that is the image itself, not a tree of a layout's: a distribution installed from its packages.
-use super::{MNT, VAR, VAR_C, disk, on_root, read_only};
+use super::{MNT, VAR, VAR_C, Var, bls, disk, on_root, read_only, text};
+use psboot_core::bls::Subvolume;
 use psboot_core::{kernel_bundle, rooted, uki};
-use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// The root the entry's `options` name and its /var, when `has` finds what it looks for there: on /mnt, else mounted on
 /// [`super::ROOT`] and, a /var that is a subvolume or a file system of its own, on [`VAR`].
-pub fn root_and_var(options: &[String], has: &dyn Fn(&Path) -> bool) -> Option<(PathBuf, PathBuf)> {
-    let var_of = |tree: &Path| Some(tree.join("var")).filter(|v| has(v));
-    let subvol = value(options, "rootflags=").and_then(subvol);
+pub fn root_and_var(options: &[String], has: &dyn Fn(&Var) -> bool) -> Option<(PathBuf, Var)> {
+    let var_of = |tree: &Path| Some(Var::new(tree, "var")).filter(|v| has(v));
+    let subvol = bls::subvolume_of(options);
     let mnt = Path::new(MNT);
-    let inside = disk::subvolume(mnt).unwrap_or_default();
-    if (subvol.is_none() || subvol == Some(inside.trim_matches('/')))
-        && let Some(var) = var_of(mnt)
-    {
+    let on_mnt = match subvol {
+        None => true,
+        Some(Subvolume::Name(n)) => n.trim_matches('/') == disk::subvolume(mnt).unwrap_or_default().trim_matches('/'),
+        Some(Subvolume::Id(_)) => false,
+    };
+    if on_mnt && let Some(var) = var_of(mnt) {
         return Some((mnt.into(), var));
     }
-    let dev = value(options, "root=").and_then(disk::node)?;
-    on_root(&dev, subvol.is_some(), |root, replay| {
-        let tree = rooted::real(root, subvol.unwrap_or(".")).ok()?;
+    let dev = bls::root_of(options).and_then(disk::node)?;
+    on_root(&dev, subvol, |root, replay| {
+        let tree = tree_on(root, subvol).ok()?;
         let var = var_of(&tree).or_else(|| own_var(&tree, replay, has))?;
         Some((tree, var))
     })
 }
 
+/// The tree of `subvol` where [`read_only`] mounted it.
+fn tree_on(at: &Path, subvol: Option<Subvolume>) -> io::Result<PathBuf> {
+    match subvol {
+        Some(Subvolume::Name(n)) => rooted::real(at, Path::new(".").join(n.trim_matches('/'))),
+        _ => Ok(at.into()),
+    }
+}
+
 /// The /var of the root `tree` that its fstab mounts, when `has` finds what it looks for there.
-fn own_var(tree: &Path, replay: bool, has: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
-    let fstab = fs::read_to_string(rooted::real(tree, "etc/fstab").ok()?).ok()?;
+fn own_var(tree: &Path, replay: bool, has: &dyn Fn(&Var) -> bool) -> Option<Var> {
+    let fstab = text(tree, "etc/fstab").ok()?;
     let (spec, subvol) = var_in(&fstab)?;
     let dev = disk::node(spec)?;
-    if !read_only(&dev, VAR, subvol.is_some(), replay) {
+    if !read_only(&dev, VAR_C, subvol, replay) {
         return None;
     }
-    let var = rooted::real(Path::new(VAR), subvol.unwrap_or(".")).ok().filter(|v| has(v));
+    let var = tree_on(Path::new(VAR), subvol).ok().map(|v| Var::new(v, ".")).filter(|v| has(v));
     if var.is_none() {
         disk::umount(VAR_C);
     }
@@ -68,19 +79,11 @@ fn release(kernel: &Path) -> Option<String> {
 }
 
 /// What /var is mounted from in `fstab`, and the subvolume.
-fn var_in(fstab: &str) -> Option<(&str, Option<&str>)> {
+fn var_in(fstab: &str) -> Option<(&str, Option<Subvolume<'_>>)> {
     fstab.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).find_map(|f| match f[..] {
-        [spec, "/var", _, options, ..] if !spec.starts_with('#') => Some((spec, subvol(options))),
+        [spec, "/var", _, options, ..] if !spec.starts_with('#') => Some((spec, bls::subvolume_in(options))),
         _ => None,
     })
-}
-
-fn subvol(options: &str) -> Option<&str> {
-    options.split(',').find_map(|o| o.strip_prefix("subvol=")).map(|s| s.trim_matches('/'))
-}
-
-pub fn value<'a>(options: &'a [String], key: &str) -> Option<&'a str> {
-    options.iter().rev().find_map(|a| a.strip_prefix(key))
 }
 
 #[cfg(test)]
@@ -102,8 +105,10 @@ mod tests {
     fn a_var_of_its_own() {
         let fedora = "# /etc/fstab\nUUID=a / btrfs subvol=root,compress=zstd:1 0 0\n\
             #UUID=x /var ext4 defaults 0 0\nUUID=a\t/var btrfs compress=zstd:1,subvol=/var 0 0\n";
-        assert_eq!(var_in(fedora), Some(("UUID=a", Some("var"))));
+        assert_eq!(var_in(fedora), Some(("UUID=a", Some(Subvolume::Name("/var")))));
         assert_eq!(var_in("/dev/vg/var /var xfs defaults 0 0\n"), Some(("/dev/vg/var", None)));
+        let by_id = "UUID=a /var btrfs subvolid=257 0 0\n";
+        assert_eq!(var_in(by_id), Some(("UUID=a", Some(Subvolume::Id("257")))));
         assert_eq!(var_in("UUID=a / ext4 defaults\nUUID=b /var/log ext4 defaults 0 0\n/var\n"), None);
     }
 }
