@@ -22,6 +22,8 @@ const BUNDLE: &[(&str, u32, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundle
 const PSBOOTCTL_UNITS: &[(&str, u32, &[u8])] = include!(concat!(env!("OUT_DIR"), "/units.rs"));
 /// What those of them that put psboot on the ESP are named by.
 const UPDATE_UNIT: &str = "psboot-update.service";
+/// And when, in a bundle: a drop-in of bundle/ for it.
+const UPDATE_CONF: &str = "update.conf";
 
 /// Where the archive has the bundle's own files.
 const LIB: &str = "usr/lib/psboot-kernel";
@@ -183,6 +185,11 @@ fn add_psbootctl(from: &Path, has_efi: bool, tree: &mut Tree) -> Result {
         };
         tree.insert(format!("{TO_RUN}/systemd/system/{p}"), (*mode, b));
     }
+    for (_, mode, b) in BUNDLE.iter().filter(|(p, ..)| has_efi && *p == UPDATE_CONF) {
+        let dir = format!("{TO_RUN}/systemd/system/{UPDATE_UNIT}.d");
+        tree.insert(dir.clone(), (cpio::DIR | 0o755, vec![]));
+        tree.insert(format!("{dir}/10-bundle.conf"), (*mode, b.to_vec()));
+    }
     Ok(())
 }
 
@@ -251,7 +258,7 @@ pub fn make(modules: &Path, out: &Path, i: &Inputs) -> Result {
 
     for (p, mode, b) in BUNDLE {
         let to = match *p {
-            "initrd" => continue,
+            "initrd" | UPDATE_CONF => continue,
             "initrd/initrd.sh" => (format!("{LIB}/initrd.sh"), cpio::FILE | 0o755),
             "initrd/psboot-kernel-initrd.service" => (format!("etc/systemd/system/{UNIT}"), cpio::FILE | 0o644),
             "initrd/initramfs-tools.conf" => ("conf/conf.d/psboot-kernel".into(), cpio::FILE | 0o644),
@@ -468,6 +475,8 @@ mod tests {
         }
         let update = String::from_utf8_lossy(get(&format!("{system}/psboot-update.service")).unwrap().1).into_owned();
         assert!(update.contains("\nConditionPathExists=/var/lib/psboot/kernel/psboot.efi\n"), "{update}");
+        let when = get(&format!("{system}/psboot-update.service.d/10-bundle.conf")).unwrap().1;
+        assert!(String::from_utf8_lossy(when).contains("\nExecCondition=/bin/sh /run/psboot-kernel/came-up.sh\n"));
         let requires = get(&format!("{system}/boot-complete.target.requires/psboot-health.service")).unwrap();
         assert_eq!(requires, (cpio::LINK | 0o777, &b"../psboot-health.service"[..]));
         // Where psboot adds the digests of the bundle it boots.
@@ -491,6 +500,36 @@ mod tests {
         i.psbootctl = None;
         make(&m, &out, &i).unwrap();
         assert!(!read("units").contains("psboot-bless.service"));
+    }
+
+    /// psboot goes on the ESP only from the bundle that runs, once it is good.
+    #[test]
+    fn the_bundle_a_system_came_up_on() {
+        let dir = scratch().unwrap();
+        let (r, d) = (dir.join("run"), dir.join("kernel"));
+        for p in [&r, &d] {
+            fs::create_dir_all(p).unwrap();
+        }
+        let sh = Path::new(env!("CARGO_MANIFEST_DIR")).join("bundle/run/psboot-kernel/came-up.sh");
+        let up = || Command::new("sh").arg(&sh).args([&r, &d]).stderr(std::process::Stdio::null()).status().unwrap();
+        let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+        // The digests of the bundle that runs, of the one in /var, its tries and its release.
+        for (runs, there, tries, kernel, want) in [
+            (Some("a"), Some("a"), Some("good"), "", true),
+            (Some("a"), Some("a"), Some("1"), "", false),
+            (Some("a"), Some("a"), None, "", false),
+            (Some("a"), Some("b"), Some("good"), "", false),
+            (Some("a"), None, None, &*release, false),
+            (None, Some("a"), None, &*release, true),
+            (None, Some("a"), None, "none", false),
+        ] {
+            for (p, text) in [(r.join("digests"), runs), (d.join("digests"), there), (d.join("tries"), tries)] {
+                let _ = fs::remove_file(&p);
+                text.map(|t| fs::write(&p, format!("{t}\n")).unwrap());
+            }
+            fs::write(d.join("release"), kernel).unwrap();
+            assert_eq!(up().success(), want, "{runs:?} {there:?} {tries:?} {kernel}");
+        }
     }
 
     /// A module that modules.dep does not name needs depmod; a link and what is not a module do not.
