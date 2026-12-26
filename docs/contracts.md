@@ -117,6 +117,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols (README, "An
 | `esp` | `psboot-build bundle` (`PSBOOT_BUNDLE_ESP=`), optional | psboot | Files of the ESP psboot was started from to unpack after the archive, one path a line. |
 | `units` | `psboot-build bundle` | psboot-bootc-layout | The systemd units the archive brings the OS, one a line; a bundle without the file brings none that are counted on. |
 | `psboot.efi`, `uboot-shim` | `psboot-build bundle` (`PSBOOT_BUNDLE_EFI=`), optional | psboot-install, `psboot-update.service` | psboot for the ESP: an install takes it before the image's own, the unit puts it there when newer. |
+| `*.psb`, `boot.bin` | the platform (`PSBOOT_BUNDLE_FILES=`), optional | `psboot-update.service` | What comes with that psboot where the ESP has it already: psboot's plugins, a Mac's `m1n1/boot.bin`. |
 | `hook` | the platform (`PSBOOT_BUNDLE_FILES=`), optional | psboot-install | The platform's own program for what its machine wants of a system beside the kernel, below. psboot-install makes it executable. |
 | `format` | `psboot-build bundle`, optional | psboot, psboot-install | The number of this contract; none is 1. |
 | `digests` | psboot-install | psboot, psboot-install | The digests of the artifact's layers the files came from. |

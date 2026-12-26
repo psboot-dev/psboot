@@ -275,7 +275,10 @@ psbootctl_runs() {
     PSBOOTCTL_DIR="$d/bin" sh "$PSBOOT_OUT/psboot-$ARCH.efi" --help > /dev/null
     cmp "$d/bin/psbootctl" "$PSBOOT_OUT/psbootctl-$ARCH" || { echo "psbootctl: not the UKI's"; exit 1; }
     truncate -s 64M "$d/disk.img" && truncate -s 32M "$d/esp.img"
-    printf 'label: gpt\nstart=2048, size=65536, type=uefi\n' | sfdisk -q "$d/disk.img"
+    local part=6b6f6f74-0000-4000-8000-000000000001
+    printf 'label: gpt\nstart=2048, size=65536, type=uefi, uuid=%s\n' "$part" | sfdisk -q "$d/disk.img"
+    # Non-volatile: the firmware takes no other new variable from a running system.
+    { printf '\7\0\0\0' && printf %s "${part^^}" | iconv -t UTF-16LE && printf '\0\0'; } > "$d/part"
     mkfs.vfat "$d/esp.img" > /dev/null && mmd -i "$d/esp.img" ::/EFI
     dd if="$d/esp.img" of="$d/disk.img" bs=512 seek=2048 conv=notrunc status=none
     cat > "$d/init" <<'EOF'
@@ -286,9 +289,13 @@ for m in virtio_pci virtio_blk vfat nls_cp437 nls_iso8859_1 efivarfs; do modprob
 mount -t efivarfs efivarfs /sys/firmware/efi/efivars
 mkdir /efi && mount -t vfat /dev/vda1 /efi && sh /psboot.efi install && /usr/local/bin/psbootctl status && echo PSBOOTCTL-INSTALLED
 umount /efi
+# No ESP mounted: the one psboot was started from, by its variable.
+mkdir -p /dev/disk/by-partuuid && ln -s /dev/vda1 /dev/disk/by-partuuid/6b6f6f74-0000-4000-8000-000000000001
+cat /part > /sys/firmware/efi/efivars/LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+/usr/local/bin/psbootctl update /psboot.efi | sed 's/^/PSBOOTCTL-UPDATE /'
 poweroff -f
 EOF
-    printf '%s\n' "file init $d/init 755" "file psboot.efi $PSBOOT_OUT/psboot-$ARCH.efi 644" | t cpio > "$d/ctl.cpio"
+    printf '%s\n' "file init $d/init 755" "file part $d/part 644" "file psboot.efi $PSBOOT_OUT/psboot-$ARCH.efi 644" | t cpio > "$d/ctl.cpio"
     # The kernel takes a cpio after a compressed one only at a multiple of 4.
     cp "$PSBOOT_OUT/$MINIMAL.initrd" "$d/initrd" && truncate -s %4 "$d/initrd" && cat "$d/ctl.cpio" >> "$d/initrd"
     vars
@@ -296,7 +303,9 @@ EOF
     timeout 300 "${QEMU[@]}" -m 2048 -smp 2 -no-reboot -display none -drive "file=$d/disk.img,format=raw,if=virtio" "${fw[@]}" \
         -kernel "$PSBOOT_OUT/psboot-$ARCH.linux" -initrd "$d/initrd" -append "console=$CON" -serial "file:$OUT/psbootctl.log" || :
     grep -aq PSBOOTCTL-INSTALLED "$OUT/psbootctl.log" || { echo "psbootctl: not installed"; tail -30 "$OUT/psbootctl.log"; exit 1; }
-    grep -aE "^(Boot[0-9A-F]{4}|  /efi)" "$OUT/psbootctl.log" | tr -d '\r'
+    grep -aE "^(Boot[0-9A-F]{4}|  /efi|PSBOOTCTL-UPDATE)" "$OUT/psbootctl.log" | tr -d '\r'
+    grep -aq "PSBOOTCTL-UPDATE .*/EFI/psboot/psboot.efi: the same" "$OUT/psbootctl.log" ||
+        { echo "psbootctl: the ESP psboot was started from not found"; tail -30 "$OUT/psbootctl.log"; exit 1; }
     "${QEMU[@]}" -m 2048 -smp 2 -display none -drive "file=$d/disk.img,format=raw,if=virtio" "${fw[@]}" \
         -serial "file:$OUT/psbootctl-boot.log" -pidfile "$d/pid" -daemonize
     until grep -aq 'starting Boot[0-9A-F]* "psboot" from HD(1,GPT,' "$OUT/psbootctl-boot.log"; do

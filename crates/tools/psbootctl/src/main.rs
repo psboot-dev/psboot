@@ -133,8 +133,12 @@ fn is_fat(p: &Path) -> bool {
     unsafe { libc::statfs(c.as_ptr(), &mut s) == 0 && s.f_type as i64 == 0x4d44 }
 }
 
+fn given_esp(o: &Opts) -> Option<PathBuf> {
+    o.esp.clone().or_else(|| std::env::var_os("SYSTEMD_ESP_PATH").map(PathBuf::from))
+}
+
 fn esp(o: &Opts) -> Result<PathBuf> {
-    if let Some(e) = o.esp.clone().or_else(|| std::env::var_os("SYSTEMD_ESP_PATH").map(PathBuf::from)) {
+    if let Some(e) = given_esp(o) {
         return Ok(e);
     }
     let is_esp = |d: &Path| d.join("EFI").is_dir() && is_fat(d);
@@ -286,45 +290,81 @@ fn copies(esp: &Path) -> Vec<PathBuf> {
 
 /// U-Boot's shim, where psboot starts from it (psboot.efi beside it on the PS5, BIOS PCs, kernel-only boards).
 const SHIM: &str = "psboot/uboot-shim";
+/// m1n1's second stage with U-Boot in it, which starts psboot on a Mac: beside psboot.efi, and on the ESP.
+const M1N1: [&str; 2] = ["boot.bin", "m1n1/boot.bin"];
 
 fn update(o: &Opts, given: Option<&str>) -> Result {
     let (src, data) = source(given)?;
-    let esp = match esp(o) {
-        Err(e) if o.graceful => {
-            println!("{e}: nothing to update");
-            return Ok(());
-        }
-        r => r?,
-    };
-    let there = copies(&esp);
-    if there.is_empty() {
-        if o.graceful {
-            println!("psboot is not on {}: nothing to update", esp.display());
-            return Ok(());
-        }
-        return Err(format!("psboot is not on {}: psbootctl install", esp.display()));
+    let found = esp(o);
+    if let Ok(e) = &found
+        && !copies(e).is_empty()
+    {
+        return update_on(e, &src, &data);
     }
-    let new = version_of(&data);
-    let (mut left, mut wrote) = (false, false);
-    for p in there {
+    if given_esp(o).is_none()
+        && let Some(dev) = started_from()
+    {
+        let there = |top: &Path| {
+            let there = !copies(top).is_empty();
+            if there { update_on(top, &src, &data).map(|()| there) } else { Ok(there) }.map_err(std::io::Error::other)
+        };
+        if count::on_dev(&dev, true, there)? {
+            return Ok(());
+        }
+    }
+    let why = match found {
+        Ok(e) if o.graceful => format!("psboot is not on {}", e.display()),
+        Ok(e) => format!("psboot is not on {}: psbootctl install", e.display()),
+        Err(e) => e,
+    };
+    if !o.graceful {
+        return Err(why);
+    }
+    println!("{why}: nothing to update");
+    Ok(())
+}
+
+/// The partition psboot was started from, by its LoaderDevicePartUUID, where that is a FAT not on a USB drive: on a
+/// disk with several ESPs, as a Mac's, the system may have none mounted, or another system's.
+fn started_from() -> Option<PathBuf> {
+    let uuid = efivar::text("LoaderDevicePartUUID")?.to_lowercase();
+    psboot_blk::gpt::parse_guid(&uuid)?;
+    let dev = fs::canonicalize(format!("/dev/disk/by-partuuid/{uuid}")).ok()?;
+    let sys = fs::canonicalize(Path::new("/sys/class/block").join(dev.file_name()?)).ok()?;
+    let usb = sys.components().any(|c| c.as_os_str().to_string_lossy().starts_with("usb"));
+    (!usb && psboot_blk::probe::probe(&dev).is_some_and(|f| f.kind == "vfat")).then_some(dev)
+}
+
+/// psboot's copies on `esp`, and what starts them, from `src`, whose bytes are `data`, and the files beside it.
+fn update_on(esp: &Path, src: &Path, data: &[u8]) -> Result {
+    let new = version_of(data);
+    let (mut left, mut older) = (false, vec![]);
+    for p in copies(esp) {
         let have = read(&p)?;
         let had = version_of(&have);
         if have == data {
             println!("{}: the same", p.display());
-        } else if let Some(m) = other_machine(&have, &data) {
+        } else if let Some(m) = other_machine(&have, data) {
             left = true;
             println!("{}: psboot for {m}, which {} is not: left", p.display(), src.display());
         } else if version::newer(&new, &had) {
-            put(&p, &data)?;
-            wrote = true;
-            println!("{}: psboot {new} from {} (was {had})", p.display(), src.display());
+            older.push((p, had));
         } else {
             left = true;
             println!("{}: {had} there, not older than {new}: left", p.display());
         }
     }
+    let wrote = !older.is_empty();
+    // First, so that a psboot of this version has it: only with one, since update-m1n1 may make its own.
+    if !left && wrote {
+        refresh_m1n1(esp, src)?;
+    }
+    for (p, had) in older {
+        put(&p, data)?;
+        println!("{}: psboot {new} from {} (was {had})", p.display(), src.display());
+    }
     if !left {
-        refresh_plugins(&esp, &src, wrote)?;
+        refresh_plugins(esp, src, wrote)?;
     }
     let shim = src.with_file_name("uboot-shim");
     let to = esp.join(SHIM);
@@ -336,7 +376,23 @@ fn update(o: &Opts, given: Option<&str>) -> Result {
         }
     }
     if wrote {
-        refresh_self(&data);
+        refresh_self(data);
+    }
+    Ok(())
+}
+
+/// boot.bin on the ESP made the one beside `src`, when both are there; the one it was is kept as boot.bin.old, as
+/// Asahi's update-m1n1 does.
+fn refresh_m1n1(esp: &Path, src: &Path) -> Result {
+    let (from, to) = (src.with_file_name(M1N1[0]), esp.join(M1N1[1]));
+    if !from.is_file() || !to.is_file() {
+        return Ok(());
+    }
+    let (b, was) = (read(&from)?, read(&to)?);
+    if b != was {
+        put(&to.with_file_name("boot.bin.old"), &was)?;
+        put(&to, &b)?;
+        println!("{}: from {} (the one before it: boot.bin.old)", to.display(), from.display());
     }
     Ok(())
 }
@@ -667,6 +723,36 @@ mod tests {
             assert_eq!(read(&own).unwrap() == *from, *updated, "{i}");
             assert_eq!(read(&shim).unwrap() == b"new", *updated, "{i}");
         }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn boot_bin_comes_with_a_newer_psboot() {
+        let d = std::env::temp_dir().join(format!("psbootctl-m1n1-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (esp, src) = (d.join("esp"), d.join("lib/psboot.efi"));
+        let (own, bin) = (esp.join(REMOVABLE), esp.join(M1N1[1]));
+        let v = |v: &str| efi(&[(version::VERSION, v), (version::MACHINE, "asahi")]);
+        let o = Opts { esp: Some(esp.clone()), ..Default::default() };
+        let run = |from: &str| {
+            put(&src, &v(from)).unwrap();
+            update(&o, src.to_str()).unwrap();
+        };
+        put(&d.join("lib/boot.bin"), b"new").unwrap();
+        put(&own, &v("0.2.1")).unwrap();
+        // None there: none is added.
+        run("0.2.2");
+        assert!(!bin.exists() && read(&own).unwrap() == v("0.2.2"));
+        // Someone's own, left by the same psboot and an older one.
+        put(&bin, b"own").unwrap();
+        run("0.2.2");
+        run("0.2.1");
+        assert_eq!(read(&bin).unwrap(), b"own");
+        run("0.2.3");
+        assert_eq!(
+            (read(&bin).unwrap(), read(&esp.join("m1n1/boot.bin.old")).unwrap()),
+            (b"new".into(), b"own".into())
+        );
         fs::remove_dir_all(&d).unwrap();
     }
 
