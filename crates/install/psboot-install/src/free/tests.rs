@@ -1118,8 +1118,10 @@ fn the_disk_is_locked_from_udev_while_its_table_changes() {
     let _ = fs::remove_file(&img);
 }
 
-/// A partitioning tool on a loop device with a Mac's table: it sees one disk with the Linux partition on it, deletes
-/// that and makes two, one formatted; Apple's partitions and the ESP as they were, but for the recovery's number.
+/// A partitioning tool on a loop device with a Mac's table: it sees one disk with all but iBoot and the recovery on
+/// it, deletes the Linux partition and makes two, one formatted; Apple's partitions and the ESP as they were, but for
+/// the recovery's number. Then macOS: not written before it is deleted, a file system over it after; the ESP in use has
+/// to stay.
 #[test]
 #[ignore = "needs root, losetup, nbd and parted"]
 fn a_tool_partitions_a_macs_free_space_on_a_loop_device() {
@@ -1128,27 +1130,28 @@ fn a_tool_partitions_a_macs_free_space_on_a_loop_device() {
     add(&f, 4096, &was, &e).unwrap();
     let Some(mut l) = Loop::new(&img, 4096) else { return };
     let before = l.bytes();
-    let sh = |script: &str| crate::partition::command(&crate::partition::Ordinary, &l.dev, &["sh", "-ec", script]);
+    let dev = l.dev.clone();
+    let sh = |script: &str| crate::partition::command(&crate::partition::Ordinary, &dev, &["sh", "-ec", script]);
     // Nothing changed: the disk byte for byte as it was.
-    sh("test $(parted -ms $PSBOOT_DISKS unit s print | tee /dev/stderr | grep -c '^[0-9]:') = 1").unwrap();
-    assert_eq!(l.bytes(), before);
+    sh("test $(parted -ms $PSBOOT_DISKS unit s print | tee /dev/stderr | grep -c '^[0-9]:') = 4").unwrap();
+    assert_eq!(changed(&before, &l.bytes(), 4096), [0; 0]);
     l.kernel_has_the_table(4096);
     // An ESP beside it: a write in it fails for a tool that waits for it, one that waited in the kernel is not
     // written either, and it is left out.
-    let esp = "d=$PSBOOT_DISKS; parted -s $d mkpart x fat32 40MiB 60MiB set 2 esp on
-        w='bs=4096 seek=10240 count=1 conv=notrunc,nocreat'
+    let esp = "d=$PSBOOT_DISKS; parted -s $d mkpart x fat32 140MiB 160MiB set 5 esp on
+        w='bs=4096 seek=38400 count=1 conv=notrunc,nocreat'
         dd if=/dev/urandom of=$d $w,fsync && exit 9
         dd if=/dev/urandom of=$d $w";
     let e = sh(esp).unwrap_err();
     assert!(e.contains("left out: its type was to be EFI system") && !e.contains("failed"), "{e}");
-    assert_eq!(l.bytes(), before);
+    assert_eq!(changed(&before, &l.bytes(), 4096), [0; 0]);
     l.kernel_has_the_table(4096);
     let e = sh("exit 3").unwrap_err();
     assert!(e.contains("the partitioning tool failed (exit status: 3)"), "{e}");
-    assert_eq!(l.bytes(), before);
+    assert_eq!(changed(&before, &l.bytes(), 4096), [0; 0]);
     l.kernel_has_the_table(4096);
-    sh("d=$PSBOOT_DISKS; parted -s $d rm 1 mkpart home ext4 60MiB 100MiB mkpart root ext4 1MiB 60MiB
-        udevadm settle; mkfs.ext4 -q -F -L made ${d}p1")
+    sh("d=$PSBOOT_DISKS; parted -s $d rm 4 mkpart home ext4 155MiB 195MiB mkpart root ext4 95MiB 155MiB
+        udevadm settle; mkfs.ext4 -q -F -L made ${d}p4")
     .unwrap();
     l.kernel_has_the_table(4096);
     l.verified();
@@ -1165,6 +1168,29 @@ fn a_tool_partitions_a_macs_free_space_on_a_loop_device() {
     let e = crate::partition::command(&crate::partition::Ordinary, &l.dev, &["true"]).unwrap_err();
     assert!(e.contains("is in use"), "{e}");
     l.kernel_has_the_table(4096);
+    l.umount();
+    assert!(crate::ok("mkfs.ext4", &["-q", "-F", "-L", "esp", &l.part(4)]));
+    let written = l.bytes();
+    l.mount(4);
+    let e = sh("test $(echo \"$PSBOOT_OTHERS\" | grep -c ' This') = 2; parted -s $PSBOOT_DISKS rm 3").unwrap_err();
+    assert!(e.contains("partition 4 is in use and cannot be deleted"), "{e}");
+    let elsewhere = changed(&written, &l.bytes(), 4096);
+    assert!(elsewhere.iter().all(|i| (now[3].first_lba..=now[3].last_lba).contains(i)), "{elsewhere:?}");
+    l.umount();
+    let written = l.bytes();
+    l.kernel_has_the_table(4096);
+    sh("d=$PSBOOT_DISKS
+        dd if=/dev/urandom of=${d}p1 bs=1M count=1 conv=notrunc,nocreat,fsync && exit 9
+        parted -s $d rm 1 mkpart over ext4 1MiB 40MiB; udevadm settle; mkfs.ext4 -q -F -L over ${d}p1")
+    .unwrap();
+    l.kernel_has_the_table(4096);
+    l.verified();
+    let after = gpt::both(&File::open(&l.dev).unwrap(), 4096).unwrap().1;
+    assert_eq!((after[1].name.as_str(), after[1].first_lba), ("over", now[1].first_lba));
+    assert_eq!((&after[0], &after[2..]), (&now[0], &now[2..]));
+    assert!(probe(Path::new(&l.part(2))).is_some_and(|p| p.label == "over"));
+    let elsewhere = outside(&written, &l.bytes(), 4096, &[]);
+    assert!(elsewhere.iter().all(|i| (now[1].first_lba..=now[1].last_lba).contains(i)), "{elsewhere:?}");
     drop(l);
     let _ = fs::remove_file(&img);
 }

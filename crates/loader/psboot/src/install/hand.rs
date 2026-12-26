@@ -99,8 +99,8 @@ pub(crate) fn change_row(net: bool) -> Line {
     match net {
         true => line(
             "Change the partitions",
-            "In a partitioning tool, downloaded for this. It has the drive's free space and Linux partitions, and no \
-             other. Quit in its menu ends it",
+            "In a partitioning tool, downloaded for this. It warns before it deletes what is not Linux's: macOS, Windows, \
+             the EFI system partition",
             "edit",
         ),
         false => Line { off: true, ..line("Change the partitions", NO_TOOL, "edit") },

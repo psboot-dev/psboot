@@ -1,0 +1,58 @@
+#!/usr/bin/python3
+# blivet-gui, in which the partitions PSBOOT_OTHERS names (macOS, an ESP) can be deleted and nothing else, once a
+# person has read what is lost and said so; one it has nothing to say of has to stay. A line each: a GUID, a space,
+# what to say.
+import os
+import runpy
+import shutil
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+
+from blivetgui.dialogs import message_dialogs
+from blivetgui.list_partitions import ListPartitions
+
+lines = os.environ.get("PSBOOT_OTHERS", "").splitlines()
+others = {uuid.lower(): text for uuid, _, text in (line.partition(" ") for line in lines)}
+
+
+def other(device):
+    """What to say of `device`; None for one that is Linux's."""
+    return others.get(str(getattr(device, "uuid", "")).lower())
+
+
+def only(name, allowed):
+    was = getattr(ListPartitions, name)
+    setattr(ListPartitions, name, lambda self, d, *a, **k: allowed(other(d)) and was(self, d, *a, **k))
+
+
+# What each button of the list asks.
+for name in [n for n in dir(ListPartitions) if n.startswith("_allow_")]:
+    only(name, (lambda text: text != "") if "_delete_" in name else (lambda text: text is None))
+
+
+class ConfirmDelete(message_dialogs.ConfirmDeleteDialog):
+    def __init__(self, parent_window, device, parents=None, children=None):
+        super().__init__(parent_window, device, parents, children)
+        text = other(device)
+        if not text:
+            return
+        d = self.dialog
+        d.set_property("message-type", Gtk.MessageType.WARNING)
+        d.set_markup(f"<big><b>Delete {device.name}, {device.size}?</b></big>")
+        d.format_secondary_text(text)
+        delete = d.get_widget_for_response(Gtk.ResponseType.OK)
+        delete.set_label("Delete")
+        delete.get_style_context().add_class("destructive-action")
+        delete.set_sensitive(False)
+        d.set_default_response(Gtk.ResponseType.CANCEL)
+        sure = Gtk.CheckButton(label="I have read this. Delete it.")
+        sure.connect("toggled", lambda b: delete.set_sensitive(b.get_active()))
+        d.get_message_area().pack_start(sure, False, False, 12)
+        sure.show()
+
+
+message_dialogs.ConfirmDeleteDialog = ConfirmDelete
+runpy.run_path(shutil.which("blivet-gui"), run_name="__main__")
