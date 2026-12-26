@@ -159,8 +159,10 @@ pub fn addons(uki: &Path, n: u32, machine: &Machine, trusted: &dyn Fn(&Path, &[u
     let uname = psboot_rt::open_file(uki, 0).and_then(|mut f| crate::uki::section(&mut f, n, ".uname", 1 << 16));
     let uname = uname.ok().flatten().map(|u| String::from_utf8_lossy(&u).trim_end_matches('\0').trim().to_string());
     let mut cmdline = vec![];
+    // For both directories: what they bring is in memory together.
+    let mut room = psboot_rt::room();
     for dir in partition(uki).map(|p| p.join("loader/addons")).into_iter().chain([extra_dir(uki)]) {
-        for (name, b) in picked(&dir, ".addon.efi", None) {
+        for (name, b) in picked(&dir, ".addon.efi", &mut room) {
             let path = dir.join(&name);
             if name.starts_with('.') || !name.is_ascii() || !trusted(&path, &b) {
                 continue;
@@ -223,11 +225,17 @@ fn named(dir: &Path, suffix: &str, not: Option<&str>) -> Vec<(String, PathBuf)> 
     v
 }
 
-/// [`named`] with their bytes; one too big for memory is left out.
-fn picked(dir: &Path, suffix: &str, not: Option<&str>) -> Vec<(String, Vec<u8>)> {
-    let read =
-        |(n, p): (String, PathBuf)| Some((n, psboot_rt::read_file(&p, psboot_rt::room().min(u32::MAX.into())).ok()?));
-    named(dir, suffix, not).into_iter().filter_map(read).collect()
+/// [`named`] with their bytes. One with more than `room`, or that does not read, is left out; `room` is what is left
+/// after them.
+fn picked(dir: &Path, suffix: &str, room: &mut u64) -> Vec<(String, Vec<u8>)> {
+    let mut read = |(n, p): (String, PathBuf)| {
+        let b = psboot_rt::read_file(&p, (*room).min(u32::MAX.into()))
+            .inspect_err(|e| log!("{}: left out: {e}", p.display()))
+            .ok()?;
+        *room -= b.len() as u64;
+        Some((n, b))
+    };
+    named(dir, suffix, None).into_iter().filter_map(&mut read).collect()
 }
 
 /// The machine's SMBIOS OEM string io.systemd.stub.kernel-cmdline-extra=, for the end of a UKI's command line.
@@ -298,6 +306,20 @@ fn smbios_virtual(t: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn addons_share_the_room() {
+        let d = std::env::temp_dir().join(format!("psboot-addons-room-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let d = d.canonicalize().unwrap();
+        for (n, len) in [("a", 6), ("b", 5), ("c", 4)] {
+            fs::write(d.join(format!("{n}.addon.efi")), vec![0; len]).unwrap();
+        }
+        let mut room = 10;
+        let names: Vec<_> = picked(&d, ".addon.efi", &mut room).into_iter().map(|(n, _)| n).collect();
+        assert_eq!((names, room), (vec!["a.addon.efi".to_string(), "c.addon.efi".into()], 0));
+        fs::remove_dir_all(d).unwrap();
+    }
 
     #[test]
     fn beside_a_uki() {
