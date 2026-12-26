@@ -106,8 +106,7 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     let kli = unsafe { efi::protocol::<LoadedImageProtocol>(bs, kernel, &LoadedImageProtocol::GUID) };
     let kli = unsafe { &mut *kli.ok_or(Status::LOAD_ERROR)? };
     let args = unsafe { build_cmdline(bs, this, given, sb, &addons, tree.spin, menu, dir) }?;
-    let lockdown = sb && !locks_down(args.chars(None));
-    let lead = lead(lockdown, args.spin);
+    let lead = lead(sb, args.spin);
     // Not named, they reach the next kernel too.
     if !unsafe { vars::added(table, lead) }
         && let Some(words) = lead
@@ -257,14 +256,15 @@ pub struct Args {
     dir: Option<&'static [u8]>,
 }
 
-/// Goes first under Secure Boot, where nothing locks the kernel down.
+/// Goes first under Secure Boot, also when the arguments have it: the kernel may not see theirs, cut off or after a
+/// `--` as it splits them. A second one never loosens the first.
 const LOCKDOWN: &[u8] = b"lockdown=integrity";
 pub const ONE_CPU: &[u8] = b"nr_cpus=1";
 
 /// The words that go first on the line, as StubOptionsAdded names them for psboot not to pass on. A `--` in the
 /// arguments cannot make them init's there.
-fn lead(lockdown: bool, spin: bool) -> Option<&'static [u8]> {
-    match (lockdown, spin) {
+fn lead(sb: bool, spin: bool) -> Option<&'static [u8]> {
+    match (sb, spin) {
         (true, true) => Some(b"lockdown=integrity nr_cpus=1"),
         (true, false) => Some(LOCKDOWN),
         (false, true) => Some(ONE_CPU),
@@ -339,31 +339,6 @@ unsafe fn line<P: IntoIterator<Item = u16>>(
     Ok(&w[..n])
 }
 
-/// Whether a kernel argument before any "--" locks the kernel down: such a word of its own, unquoted.
-fn locks_down(line: impl Iterator<Item = u16>) -> bool {
-    const LOCKS: [&[u8]; 2] = [b"lockdown=integrity", b"lockdown=confidentiality"];
-    let (mut word, mut n, mut quoted) = ([0u16; 24], 0, false);
-    for c in line.chain(once(b' ' as u16)) {
-        quoted ^= c == b'"' as u16;
-        if quoted || !(c < 0x80 && (c as u8 == 0x0b || (c as u8).is_ascii_whitespace())) {
-            if let Some(w) = word.get_mut(n) {
-                *w = c;
-            }
-            n += 1;
-            continue;
-        }
-        let is = |t: &[u8]| n == t.len() && word.iter().zip(t).all(|(&a, &b)| a == b as u16);
-        if is(b"--") {
-            return false;
-        }
-        if LOCKS.iter().any(|&t| is(t)) {
-            return true;
-        }
-        n = 0;
-    }
-    false
-}
-
 /// The profile an "@<n>" before the arguments chooses (else 0), and the arguments after it and one space.
 fn chosen(given: &[u16]) -> (usize, &[u16]) {
     let digits = given.iter().skip(1).take_while(|c| (b'0' as u16..=b'9' as u16).contains(c)).count();
@@ -416,29 +391,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lockdown_is_added_unless_an_argument_locks_down() {
-        let locks = |s: &str| locks_down(s.encode_utf16());
-        assert!(locks("quiet lockdown=integrity") && locks("lockdown=confidentiality\tquiet"));
-        assert!(!locks("") && !locks("quiet loglevel=3"));
-        // The kernel takes none of these as lockdown.
-        assert!(!locks("lockdown=none") && !locks("lockdown=integrityx") && !locks("xlockdown=integrity"));
-        assert!(!locks("a=\"b lockdown=integrity\"") && !locks("\"lockdown=integrity\""));
-        assert!(!locks("quiet -- lockdown=integrity"), "init's");
-        assert!(locks("lockdown=integrity -- x"));
-    }
-
-    #[test]
     fn added_words_go_first_as_the_variable_names_them() {
         assert_eq!(lead(true, true), Some(&[LOCKDOWN, b" ", ONE_CPU].concat()[..]));
         assert_eq!((lead(true, false), lead(false, true), lead(false, false)), (Some(LOCKDOWN), Some(ONE_CPU), None));
         let utf16 = |s: &str| -> &'static [u16] { Vec::leak(s.encode_utf16().collect()) };
-        let line = |given: &str, own: &str, addons: &str, lockdown, spin, menu: bool| {
+        let line = |given: &str, own: &str, addons: &str, sb, spin, menu: bool| {
             let menu = menu.then_some(&b"psboot.menu=9"[..]);
             let args = Args { given: utf16(given), own: utf16(own), addons: utf16(addons), spin, menu, dir: None };
-            String::from_utf16_lossy(&args.chars(lead(lockdown, spin)).collect::<Vec<_>>())
+            String::from_utf16_lossy(&args.chars(lead(sb, spin)).collect::<Vec<_>>())
         };
         let l = line("quiet -- x", "", "é=1", true, true, true);
         assert_eq!(l, "lockdown=integrity nr_cpus=1 quiet -- x é=1 psboot.menu=9");
+        for given in ["lockdown=integrity", "xà-- lockdown=integrity", "a=1 lockdown=none"] {
+            assert_eq!(line(given, "", "", true, false, false), format!("lockdown=integrity {given}"));
+        }
         assert_eq!(line("quiet", "", "", false, true, false), "nr_cpus=1 quiet");
         assert_eq!(line("", "root=한", "", false, false, false), "root=한");
         assert_eq!(line("", "", "a=1", false, false, false), "a=1");
