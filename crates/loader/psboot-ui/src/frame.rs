@@ -102,9 +102,9 @@ impl Layout {
     }
 }
 
-/// Whether two tiles are in one row.
+/// Whether two tiles are in one row: a tile always is with itself, also one of no height.
 fn level(a: &Rect, b: &Rect) -> bool {
-    ((a.y + a.h / 2.0) - (b.y + b.h / 2.0)).abs() < a.h.min(b.h) / 2.0
+    ((a.y + a.h / 2.0) - (b.y + b.h / 2.0)).abs() < (a.h.min(b.h) / 2.0).max(1.0)
 }
 
 /// The background and icon pictures made for one size, kept between frames.
@@ -262,6 +262,12 @@ mod tests {
         assert_eq!((go(&l, Key::Left, false)[3], go(&l, Key::Up, false)[1]), (3, 1));
         assert_eq!((l.one_row(8), l.one_row(3), l.one_row(0)), (false, true, false));
         assert_eq!([Key::Up, Key::Down].map(|k| l.step(1, 3, k, true)), [1, 1]);
+        // A theme's row whose boxes have no height.
+        let flat = Layout {
+            boxes: (0..3).map(|i| Rect { h: 0.0, ..at(20.0 * i as f32, 5.0) }).collect(),
+            ..Default::default()
+        };
+        assert_eq!((flat.step(0, 3, Key::Right, true), flat.step(0, 3, Key::Left, true)), (1, 2));
         l.list = true;
         assert_eq!((go(&l, Key::Down, true)[7], go(&l, Key::Up, true)[0], go(&l, Key::Down, false)[7]), (0, 7, 7));
         assert!(!l.one_row(3));

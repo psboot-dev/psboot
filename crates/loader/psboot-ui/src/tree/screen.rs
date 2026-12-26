@@ -1009,8 +1009,6 @@ pub(crate) fn frame(
         let title = back.then(|| (title, heading(base.as_ref().map_or(&menu.screen, |m| &m.screen), s, c.scale())));
         titled = beside(c, f, t, title, notes, &mut busy);
     }
-    let bar: Option<BarPlace> =
-        bar.filter(|_| !native).map(|b| widgets::bar(c, f, t, Some(title), b, BAR_TOP * c.scale()));
     let bar_drawn = bar_at.and_then(|path| {
         let n = menu.screen.at(&path)?;
         let mut d = b.draw(c, f, &mut cache.images, s, done);
@@ -1029,6 +1027,9 @@ pub(crate) fn frame(
         .collect();
     // Before the countdown is drawn, which stops when what comes up over it does.
     keep_under(c, t, b, &menu, sel, keys, drawn_by_theme, titled);
+    // After that too: a dialog has its title where psboot's bar has the menu's.
+    let bar: Option<BarPlace> =
+        bar.filter(|_| !native).map(|b| widgets::bar(c, f, t, Some(title), b, BAR_TOP * c.scale()));
 
     // What the picked item says goes with it: no part of the picture kept.
     if !native {
