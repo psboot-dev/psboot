@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "psboot-wim"
-version = "0.1.2"
+version = "0.2.0-pre.0"
 
 [[package]]
 name = "psboot-winpe"
-version = "0.1.2"
+version = "0.2.0-pre.0"
 dependencies = [
  "psboot-wim",
 ]

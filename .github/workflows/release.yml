@@ -2,11 +2,16 @@ name: release
 
 # A release at its tag v<version>: the files of tests.yml's nightly release, for x86_64 and arm64, with no build id,
 # on a GitHub release of that tag (a prerelease for a version with a -, v0.2.0-pre.0). Run by hand, it builds the same
-# files as this run's artifacts and makes no release.
+# files as this run's artifacts, and with `release` it makes the release too, and its tag if there is none.
 on:
   push:
     tags: ["v[0-9]*"]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Make the release, and its tag v<version> if there is none
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -30,11 +35,19 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ github.event_name == 'push' || inputs.release }}
         run: |
           v=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            if [ "$GITHUB_REF_NAME" != "v$v" ]; then
-              echo "::error::the tag is $GITHUB_REF_NAME, but the version is $v: the tag must be v$v"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but the version is $v: the tag must be v$v"
+            exit 1
+          fi
+          if [ "$RELEASE" = true ]; then
+            # An annotated tag's commit is on the last line, as v<version>^{}.
+            tag="$(git ls-remote origin "refs/tags/v$v" "refs/tags/v$v^{}")"
+            tag="$(echo "$tag" | tail -n 1 | cut -f 1)"
+            if [ -n "$tag" ] && [ "$tag" != "$GITHUB_SHA" ]; then
+              echo "::error::v$v is ${tag::7} already, not ${GITHUB_SHA::7}: raise the version"
               exit 1
             fi
             on="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)"
@@ -133,7 +146,8 @@ jobs:
           path: work/psboot
           compression-level: 0
 
-  # tests.yml's nightly files and SHA256SUMS, as one artifact; at a tag, the release.
+  # tests.yml's nightly files and SHA256SUMS, as one artifact; then the release, with .github/release-notes.md
+  # above the pull requests since the last one.
   release:
     needs: [version, build]
     runs-on: ubuntu-26.04
@@ -141,6 +155,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          path: repo
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: psboot-*64
@@ -155,20 +173,22 @@ jobs:
           path: psboot
           compression-level: 0
       - name: The release
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           case $VERSION in *-*) pre=--prerelease ;; *) pre='' ;; esac
-          gh release create "$GITHUB_REF_NAME" psboot/* --verify-tag --title "psboot $VERSION" --generate-notes $pre
+          # GitHub makes a missing tag on --target. It may refuse once main has moved on: then run this on main again.
+          gh release create "v$VERSION" psboot/* --target "$GITHUB_SHA" --title "psboot $VERSION" \
+            --notes-file repo/.github/release-notes.md --generate-notes $pre
 
   # COPR builds a release from here: GitHub's own webhook cannot tell v0.2.0-pre.0 from a release, and a prerelease
   # in the releases' project reaches every installed RPM by `dnf upgrade`. A custom webhook builds main's last commit.
   copr:
     needs: [version, release]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.release
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -189,7 +209,7 @@ jobs:
           fi
           on="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)"
           if [ "$on" != identical ]; then
-            echo "::error::main has moved on from $GITHUB_REF_NAME: build it in COPR by hand, with the tag as the committish"
+            echo "::error::main has moved on from v$VERSION: build it in COPR by hand, with the tag as the committish"
             exit 1
           fi
           curl -sSf --retry 3 -X POST "$url"
