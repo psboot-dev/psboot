@@ -1,18 +1,21 @@
 //! `install --shared-esp ESP` puts composefs's kernels and entries on an ESP that holds the platform's loader
 //! (psboot's, on a Mac) and keeps that loader. The ESP is never formatted, and bootc's `bootctl install` writes nothing
 //! there ([`Bootctl`]). Every file that was on it before bootc ran is there after it, the same, or the install fails;
-//! a file that bootc changed is put back from a copy.
+//! a file that bootc changed is put back from a copy, where there is one ([`COPIES`]).
 use crate::sys::{Res, log, output, probe, with_mounted_as};
 use std::ffi::CString;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// The least room free on the shared ESP: a kernel and its initrd, which are 110 MB (CentOS Stream) to 290 MB (Bazzite).
 /// An update needs as much again, which [`Kept::after`] looks at once their size is known. The installer checks the same
 /// (psboot-images' `settings::ESP_ROOM`).
 pub const ROOM: u64 = 320 << 20;
+/// The most the copies of the ESP's files take, which are in RAM. The smallest files are copied. The others are compared
+/// by size and time.
+const COPIES: u64 = 512 << 20;
 /// bootc's entries, which a composefs system owns, its upgrades' staged entries, and the loader's config. bootc writes
 /// the config over with the image's when the image ships one.
 const ENTRIES: &str = "loader/entries";
@@ -22,10 +25,10 @@ const LOADER_CONF: &str = "loader/loader.conf";
 const RO: &[&str] = &["-o", "ro,nodev,nosuid,noexec"];
 const RW: &[&str] = &["-o", "nodev,nosuid,noexec"];
 
-/// Each file on the ESP, from its top, and its SHA-256.
+/// Each file on the ESP, from its top, and its SHA-256, or [`stamp`] when it has no copy.
 pub type Files = Vec<(String, String)>;
 
-/// The ESP's files as they were before bootc, and a copy of each in a directory in /tmp, which is removed when this is
+/// The ESP's files as they were before bootc, and copies in a directory in /tmp, which is removed when this is
 /// dropped.
 pub struct Kept {
     esp: String,
@@ -52,26 +55,48 @@ pub fn before(esp: &str) -> Res<Kept> {
     let mut kept = Kept { esp: esp.into(), files: vec![], copy, free: 0 };
     with_mounted_as(esp, RO, |top| {
         kept.free = free(top)?;
-        refused(top, kept.free).map_err(|e| format!("{esp}: {e}; not installing"))?;
+        refused(top, kept.free, &[], false).map_err(|e| format!("{esp}: {e}; not installing"))?;
         kept.files =
-            copied(top, &kept.copy).map_err(|e| format!("{esp}: no copy of its files: {e}; not installing"))?;
+            copied(top, &kept.copy, COPIES).map_err(|e| format!("{esp}: no copy of its files: {e}; not installing"))?;
         Ok(())
     })?;
+    let big: Vec<&str> = kept.files.iter().filter(|f| f.1.contains(' ')).map(|f| f.0.as_str()).collect();
     log(&format!(
-        "{esp}: {} files, each to be there as it is after bootc; a copy of each is kept until then",
-        kept.files.len()
+        "{esp}: {} files, each to be there as it is after bootc; copies of {} are kept until then",
+        kept.files.len(),
+        kept.files.len() - big.len()
     ));
+    if !big.is_empty() {
+        log(&format!("{esp}: too large for a copy, compared by size and time: {}", big.join(", ")));
+    }
     Ok(kept)
 }
 
-/// Why an ESP mounted at `top` with `free` bytes free takes no composefs system.
-fn refused(top: &Path, free: u64) -> Res {
-    if has_conf(&top.join(ENTRIES)) || top.join(STAGED).exists() {
+/// Checks, before anything is written, that `esp`, which is not formatted, takes the composefs system of a conversion.
+/// `ours` finds the entries and files that an earlier run left there, which are deleted before bootc runs. `again`:
+/// there was such a run, and a loader.conf is its bootc's.
+pub fn takes_one(esp: &str, again: bool, ours: impl Fn(&Path) -> Res<(Vec<PathBuf>, Vec<PathBuf>)>) -> Res {
+    match probe(esp)?.0.as_str() {
+        "vfat" => {}
+        k => return Err(format!("{esp} has {k}, not FAT: not an ESP; nothing written")),
+    }
+    with_mounted_as(esp, RO, |top| {
+        let (entries, files) = ours(top)?;
+        let theirs: u64 = files.iter().filter_map(|f| fs::metadata(f).ok()).map(|m| m.len()).sum();
+        refused(top, free(top)? + theirs, &entries, again).map_err(|e| format!("{esp}: {e}; nothing written"))
+    })
+}
+
+/// Why an ESP mounted at `top` with `free` bytes free takes no composefs system. The entries `ours` are no other
+/// system's, and with `again` a loader.conf is none's.
+fn refused(top: &Path, free: u64, ours: &[PathBuf], again: bool) -> Res {
+    let others = |dir: &str| confs(&top.join(dir)).any(|p| !ours.contains(&p));
+    if others(ENTRIES) || others(STAGED) || (ours.is_empty() && top.join(STAGED).exists()) {
         return Err(format!(
             "another system's boot entries are in {ENTRIES}, which a composefs system owns: one composefs system per ESP"
         ));
     }
-    if top.join(LOADER_CONF).exists() {
+    if !again && top.join(LOADER_CONF).exists() {
         return Err(format!("it has {LOADER_CONF}, which bootc writes over with the image's when the image ships one"));
     }
     if free < ROOM {
@@ -80,9 +105,10 @@ fn refused(top: &Path, free: u64) -> Res {
     Ok(())
 }
 
-/// A `.conf` in dir.
-fn has_conf(dir: &Path) -> bool {
-    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x == "conf"))
+/// The `.conf` files in dir.
+fn confs(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    let files = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    files.filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("conf")))
 }
 
 fn free(top: &Path) -> Res<u64> {
@@ -118,27 +144,51 @@ fn sha256(file: &Path) -> Res<String> {
     out.split_whitespace().next().map(String::from).ok_or_else(|| format!("sha256sum {path}: no sum"))
 }
 
+/// A file's size and time, which stand for its SHA-256 where there is no copy of it.
+fn stamp(file: &Path) -> Res<String> {
+    let m = fs::metadata(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(format!("{} {}", m.len(), m.mtime()))
+}
+
+#[cfg(test)]
 fn hashed(top: &Path) -> Res<Files> {
     files(top)?.into_iter().map(|f| sha256(&top.join(&f)).map(|h| (f, h))).collect()
 }
 
-/// Copies every file under `top` to `to`, a new directory only root can read (the ESP may hold the loader's Wi-Fi
-/// passwords). Returns the copies' hashes, so that what is put back is what is compared.
-fn copied(top: &Path, to: &Path) -> Res<Files> {
+/// Copies the smallest files under `top`, `most` bytes of them, to `to`, a new directory only root can read (the ESP may hold the loader's Wi-Fi
+/// passwords). Returns the copies' hashes, so that what is put back is what is compared, and the other
+/// files' [`stamp`]s.
+fn copied(top: &Path, to: &Path, most: u64) -> Res<Files> {
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     fs::DirBuilder::new().mode(0o700).create(to).map_err(|e| io(to, e))?;
-    for f in files(top)? {
+    let size = |f: &String| fs::metadata(top.join(f)).map_or(0, |m| m.len());
+    let mut list: Vec<(u64, String)> = files(top)?.into_iter().map(|f| (size(&f), f)).collect();
+    list.sort();
+    let (mut kept, mut room) = (vec![], most);
+    for (size, f) in list {
+        if size > room {
+            let s = stamp(&top.join(&f))?;
+            kept.push((f, s));
+            continue;
+        }
+        room -= size;
         let dst = to.join(&f);
         let dir = dst.parent().unwrap_or(to);
         fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
         fs::copy(top.join(&f), &dst).map_err(|e| io(&dst, e))?;
+        let sum = sha256(&dst)?;
+        kept.push((f, sum));
     }
-    hashed(to)
+    kept.sort();
+    Ok(kept)
 }
 
 /// The files of `was` that are not on the ESP at `top` as they were.
 fn changed(top: &Path, was: &Files) -> Vec<String> {
-    let differs = |(f, h): &&(String, String)| sha256(&top.join(f)).ok().as_ref() != Some(h);
+    let differs = |(f, h): &&(String, String)| {
+        let now = if h.contains(' ') { stamp(&top.join(f)) } else { sha256(&top.join(f)) };
+        now.ok().as_ref() != Some(h)
+    };
     was.iter().filter(differs).map(|(f, _)| f.clone()).collect()
 }
 
@@ -173,7 +223,7 @@ impl Kept {
         let mut look = |top: &Path| {
             changed = self::changed(top, &self.files);
             conf = top.join(LOADER_CONF).exists();
-            entries = has_conf(&top.join(ENTRIES));
+            entries = confs(&top.join(ENTRIES)).next().is_some();
             left_free = free(top)?;
             Ok(())
         };
@@ -300,16 +350,26 @@ mod tests {
         let t = std::env::temp_dir().join(format!("psboot-method-shared-{}", std::process::id()));
         fs::create_dir_all(t.join(ENTRIES)).unwrap();
         fs::write(t.join(ENTRIES).join("README"), "").unwrap();
-        assert_eq!(refused(&t, ROOM), Ok(()));
-        assert_eq!(refused(&t, ROOM - 1), Err("319 MiB free, and a composefs system needs 320 MiB there".into()));
+        assert_eq!(refused(&t, ROOM, &[], false), Ok(()));
+        assert_eq!(
+            refused(&t, ROOM - 1, &[], false),
+            Err("319 MiB free, and a composefs system needs 320 MiB there".into())
+        );
         fs::write(t.join(LOADER_CONF), "timeout 3\n").unwrap();
-        assert!(refused(&t, ROOM).unwrap_err().starts_with("it has loader/loader.conf"));
+        assert!(refused(&t, ROOM, &[], false).unwrap_err().starts_with("it has loader/loader.conf"));
+        assert_eq!(refused(&t, ROOM, &[], true), Ok(()));
         fs::remove_file(t.join(LOADER_CONF)).unwrap();
         fs::create_dir_all(t.join(STAGED)).unwrap();
-        assert!(refused(&t, ROOM).unwrap_err().ends_with("one composefs system per ESP"));
+        assert!(refused(&t, ROOM, &[], false).unwrap_err().ends_with("one composefs system per ESP"));
         fs::remove_dir(t.join(STAGED)).unwrap();
         fs::write(t.join(ENTRIES).join("other.conf"), "").unwrap();
-        assert!(refused(&t, ROOM).unwrap_err().ends_with("one composefs system per ESP"));
+        assert!(refused(&t, ROOM, &[], false).unwrap_err().ends_with("one composefs system per ESP"));
+        // What an earlier run of the same conversion left is no other system's.
+        let ours = [t.join(ENTRIES).join("other.conf")];
+        assert_eq!(refused(&t, ROOM, &ours, true), Ok(()));
+        fs::create_dir_all(t.join(STAGED)).unwrap();
+        fs::write(t.join(STAGED).join("third.conf"), "").unwrap();
+        assert!(refused(&t, ROOM, &ours, true).is_err());
         fs::remove_dir_all(&t).unwrap();
     }
 
@@ -351,7 +411,7 @@ mod tests {
         fs::write(esp.join("EFI/BOOT/BOOTAA64.EFI"), "psboot").unwrap();
         fs::write(esp.join("m1n1/boot.bin"), "m1n1").unwrap();
         fs::write(esp.join("same"), "same").unwrap();
-        let kept = Kept { esp: "esp".into(), files: copied(&esp, &copy).unwrap(), copy: copy.clone(), free: 0 };
+        let kept = Kept { esp: "esp".into(), files: copied(&esp, &copy, COPIES).unwrap(), copy: copy.clone(), free: 0 };
         assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o700);
         // What a bootc that failed half way leaves: a file changed, a directory gone, files of its own.
         fs::write(esp.join("m1n1/boot.bin"), "other").unwrap();
@@ -370,6 +430,28 @@ mod tests {
         assert_eq!(kept.put_back(&esp, &["same".into()]), ["same"]);
         drop(kept);
         assert!(!copy.exists());
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn files_too_large_for_a_copy() {
+        let t = std::env::temp_dir().join(format!("psboot-method-large-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let (esp, copy) = (t.join("esp"), t.join("copy"));
+        fs::create_dir_all(&esp).unwrap();
+        fs::write(esp.join("a.iso"), "0123456789").unwrap();
+        fs::write(esp.join("psboot.efi"), "psboot").unwrap();
+        fs::write(esp.join("small"), "x").unwrap();
+        let kept = Kept { esp: "esp".into(), files: copied(&esp, &copy, 8).unwrap(), copy: copy.clone(), free: 0 };
+        assert!(copy.join("psboot.efi").is_file() && copy.join("small").is_file() && !copy.join("a.iso").exists());
+        assert!(changed(&esp, &kept.files).is_empty());
+        fs::write(esp.join("a.iso"), "0123").unwrap();
+        fs::write(esp.join("psboot.efi"), "other").unwrap();
+        let changed = changed(&esp, &kept.files);
+        assert_eq!(changed, ["a.iso", "psboot.efi"]);
+        assert_eq!(kept.put_back(&esp, &changed), ["a.iso"]);
+        assert_eq!(fs::read_to_string(esp.join("a.iso")).unwrap(), "0123");
+        drop(kept);
         fs::remove_dir_all(&t).unwrap();
     }
 

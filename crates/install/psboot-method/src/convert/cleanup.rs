@@ -1,13 +1,13 @@
 //! `--rollback` and `--finish`: the new install or the old one deleted, and the composefs boot files with it.
+use super::esp::{drop_composefs_boot, no_loader};
 use super::moving::{
-    Aside, At, FINISH_STOPPED, ROLLBACK_STOPPED, deployment, drop_old, put_back, remove, resume_says, waiting,
+    Aside, At, FINISH_STOPPED, ROLLBACK_STOPPED, deployment, drop_old, put_back, resume_says, waiting,
 };
 use super::old::old_install;
 use super::{Drive, SAVED, other};
 use crate::bootc::Backend;
-use crate::sys::{Res, ask, log, run, unused, with_mounted};
-use std::fs;
-use std::path::{Component, Path, PathBuf};
+use crate::sys::{Res, ask, log, probe, run, unused, with_mounted};
+use std::path::Path;
 
 /// Runs f with the root mounted and the old install that waits there, if one does.
 fn with_root(root: &str, f: impl FnOnce(&Path, Option<(Aside, At)>) -> Res) -> Res {
@@ -23,6 +23,7 @@ fn with_root(root: &str, f: impl FnOnce(&Path, Option<(Aside, At)>) -> Res) -> R
 
 /// Back to the old install; the file system stays (btrfs -> ext4 is a convert of its own).
 pub fn rollback(d: &Drive, yes: bool) -> Res {
+    let uuid = probe(&d.root)?.1;
     with_root(&d.root, |m, half| {
         let Some((aside, at)) = half else {
             return Err("no old install waits there: --filesystem ext4 brings back ext4".into());
@@ -42,14 +43,26 @@ pub fn rollback(d: &Drive, yes: bool) -> Res {
             }
         };
         ask(yes, &format!("This {what}."), "ROLLBACK")?;
-        put_back(m, (aside, at), || if to == Backend::Composefs { drop_composefs_boot(&d.esp) } else { Ok(()) })?;
+        put_back(
+            m,
+            (aside, at),
+            || if to == Backend::Composefs { drop_composefs_boot(&d.esp, &uuid) } else { Ok(()) },
+        )?;
         unsafe { libc::sync() };
         log(&format!("the old {} install is back", from.name()));
+        if to == Backend::Composefs && d.format_esp && no_loader(&d.esp) {
+            log(&format!(
+                "warning: {} has no boot loader: the conversion formatted it. Put the platform's boot files there \
+                 before you start from it",
+                d.esp
+            ));
+        }
         Ok(())
     })
 }
 
 pub fn finish(d: &Drive, yes: bool) -> Res {
+    let uuid = probe(&d.root)?.1;
     with_root(&d.root, |m, half| {
         if let Some((Aside { backend: from, dir, .. }, at)) = half.filter(|h| h.1 != At::Gone) {
             let old_root = m.join(dir);
@@ -68,7 +81,7 @@ pub fn finish(d: &Drive, yes: bool) -> Res {
         ask(yes, "This deletes the old install and ext4's copy, where there are, for good.", "DELETE")?;
         if let Some(old) = half {
             let composefs = old.0.backend == Backend::Composefs;
-            drop_old(m, old, || if composefs { drop_composefs_boot(&d.esp) } else { Ok(()) })?;
+            drop_old(m, old, || if composefs { drop_composefs_boot(&d.esp, &uuid) } else { Ok(()) })?;
         }
         if m.join(SAVED).is_dir() {
             run("btrfs", &["subvolume", "delete", &m.join(SAVED).to_string_lossy()])?;
@@ -76,56 +89,4 @@ pub fn finish(d: &Drive, yes: bool) -> Res {
         log("the old install and ext4's copy are gone");
         Ok(())
     })
-}
-
-/// An entry's linux or initrd file, if it stays inside the ESP at m.
-fn esp_file(m: &Path, f: &str) -> Option<PathBuf> {
-    let rel = Path::new(f.trim().trim_start_matches('/'));
-    rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)).then(|| m.join(rel))
-}
-
-/// Deletes the composefs install's entries on the ESP and the kernels they name. The root's own entries are the ones
-/// that boot it now.
-fn drop_composefs_boot(esp: &str) -> Res {
-    with_mounted(esp, |m| {
-        for e in fs::read_dir(m.join("loader/entries")).into_iter().flatten().flatten() {
-            let text = fs::read_to_string(e.path()).unwrap_or_default();
-            let composefs = |w: &str| w.starts_with("composefs=") || w.starts_with("composefs.digest=");
-            if !text.lines().any(|l| l.strip_prefix("options ").is_some_and(|o| o.split_whitespace().any(composefs))) {
-                continue;
-            }
-            for l in text.lines() {
-                let Some(("linux" | "initrd", f)) = l.split_once(char::is_whitespace) else { continue };
-                if let Some(f) = esp_file(m, f).filter(|f| f.is_file()) {
-                    remove(&f)?;
-                    // The kernel's directory goes too when it held only that kernel.
-                    if let Some(d) = f.parent().filter(|d| *d != m) {
-                        let _ = fs::remove_dir(d);
-                    }
-                }
-            }
-            remove(&e.path())?;
-        }
-        for e in fs::read_dir(m.join("EFI/Linux")).into_iter().flatten().flatten() {
-            if e.file_name().to_string_lossy().starts_with("bootc_composefs-") {
-                remove(&e.path())?;
-            }
-        }
-        log(&format!("{esp}: the composefs install's kernels and entries are gone"));
-        Ok(())
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn esp_files() {
-        let m = Path::new("/mnt");
-        assert_eq!(esp_file(m, " /EFI/Linux/a/vmlinuz "), Some(m.join("EFI/Linux/a/vmlinuz")));
-        assert_eq!(esp_file(m, "./initrd"), Some(m.join("initrd")));
-        assert_eq!(esp_file(m, "/../etc/shadow"), None);
-        assert_eq!(esp_file(m, "EFI/../../etc/shadow"), None);
-    }
 }
