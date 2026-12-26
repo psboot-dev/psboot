@@ -418,7 +418,7 @@ mod tests {
         assert_eq!(list.iter().map(|i| restarts_into(i) as u8).collect::<Vec<_>>(), [0, 1, 1, 0, 0, 0]);
     }
 
-    /// B and O find the power icon's items by their roles.
+    /// B and O find the items of Power by their roles.
     #[test]
     fn restart_and_shut_down_keys_find_their_items() {
         let roles: Vec<Role> = crate::PowerMenu.items(Place::Power).into_iter().map(|i| i.role).collect();

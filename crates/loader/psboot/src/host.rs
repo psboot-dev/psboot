@@ -15,7 +15,7 @@ pub enum Place {
     Advanced,
     /// Small icons in the corner that show a state, asked again each second; picked from their rows in Settings.
     Corner,
-    /// Behind the power icon.
+    /// In Advanced, Power.
     Power,
     /// In a plugin's own menu ([`Submenu`]) of this id, after its entries.
     Menu(&'static str),

@@ -1,4 +1,4 @@
-//! The firmware's own, as systemd-boot offers them: its setup behind the power icon (psboot's menu where psboot
+//! The firmware's own, as systemd-boot offers them: its setup in Advanced, Power (psboot's menu where psboot
 //! stands in for it, [`Plugin::uefi_stand_in`]), and Secure Boot keys from loader/keys/ enrolled while it is in
 //! setup mode (loader.conf's secure-boot-enroll).
 use crate::bli::{self, Mode};

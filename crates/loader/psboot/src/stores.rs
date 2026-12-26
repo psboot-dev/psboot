@@ -1,5 +1,5 @@
-//! Image stores (psboot_images::store) on the drives here, read-only: the layouts in them, each with its live files' description, if it has whole ones (psboot_images::live). What "Install from
-//! bootc" installs from and tries.
+//! Image stores (psboot_images::store) on the drives here, read-only: the layouts in them, each with its live files'
+//! description, if it has whole ones (psboot_images::live). What "Install from bootc" installs from and tries.
 use crate::{log, scratch};
 use psboot_blk::drives::Drive;
 use psboot_core::disk;
