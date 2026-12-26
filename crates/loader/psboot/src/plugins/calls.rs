@@ -61,16 +61,28 @@ pub(super) fn answer(m: FromPlugin) -> ToPlugin {
 
 /// The plugin this thread runs as, and whether one of its items was picked.
 fn asker(m: &FromPlugin) -> Option<(usize, bool)> {
-    // What is shown stays through a log line or a download.
-    let keep = matches!(m, FromPlugin::Busy { .. } | FromPlugin::Get { .. } | FromPlugin::Log(_));
     IN.with(|i| {
         let mut i = i.borrow_mut();
         let i = i.as_mut()?;
-        if !keep {
+        if ends_busy(m) {
             i.busy = None;
         }
         Some((i.k, i.picked))
     })
+}
+
+/// Whether it shows something of its own, or leaves the menu, in place of the plugin's [`busy`].
+fn ends_busy(m: &FromPlugin) -> bool {
+    matches!(
+        m,
+        FromPlugin::Choose { .. }
+            | FromPlugin::Ask { .. }
+            | FromPlugin::Tell { .. }
+            | FromPlugin::Boot(_)
+            | FromPlugin::Restart
+            | FromPlugin::Open(_)
+            | FromPlugin::Panic(_)
+    )
 }
 
 fn on_screen(m: &FromPlugin) -> bool {
@@ -353,4 +365,18 @@ fn boot_uki(l: Launch, given: &Path) -> String {
     let (title, dev, spec) = (l.title, l.root.clone().into(), l.root);
     let (id, extra, trusted) = (String::new(), vec![], false);
     launch(Boot { dev, spec, id, title, kernel, initrd, options, extra, file: given.into(), trusted, stub })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_screen_stays_through_a_search() {
+        let file = || "/a".to_string();
+        let search = [FromPlugin::Disks, FromPlugin::Drives, FromPlugin::Mount(file()), FromPlugin::Uki(Some(file()))];
+        assert!(!search.iter().any(ends_busy));
+        assert!(!ends_busy(&FromPlugin::MayBoot) && !ends_busy(&FromPlugin::Offers(file())));
+        assert!(ends_busy(&FromPlugin::Tell { label: file(), note: String::new() }) && ends_busy(&FromPlugin::Restart));
+    }
 }

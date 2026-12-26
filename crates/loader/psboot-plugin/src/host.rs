@@ -76,7 +76,8 @@ pub fn tell(label: &str, note: &str) {
     call(&FromPlugin::Tell { label: label.into(), note: note.into() });
 }
 
-/// Shown until the next call but [`log`] and [`get`]; `note` below it.
+/// Shown until the hook returns or calls [`choose`], [`ask`], [`tell`], [`boot`], [`restart`] or [`open`]; `note`
+/// below it.
 pub fn busy(text: &str, note: &str) {
     call(&FromPlugin::Busy { text: text.into(), note: note.into() });
 }
