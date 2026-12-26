@@ -171,7 +171,8 @@ fn dry_run(image: &str, r: &Root, found: &str) -> Res {
 /// The install, once what no store has is looked up: the drive made ready, then the root.
 fn finish(dest: &mut dyn Target, image: &str, r: &Root) -> Res {
     if let Some((what, e)) = r.look_up_the_rest(image).first() {
-        let bad_copy = r.stored.bad_kernel.as_ref().is_some_and(|b| e.ends_with(b.as_str()));
+        let bad = [&r.stored.bad_image, &r.stored.bad_runtime, &r.stored.bad_kernel];
+        let bad_copy = bad.into_iter().flatten().any(|b| e.ends_with(b.as_str()));
         let place = if bad_copy { "" } else { ", in no image store" };
         return Err(format!("{what}{place}: {e}"));
     }
