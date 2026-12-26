@@ -20,7 +20,7 @@ unsafe fn sum(a: u64, n: u64) -> u8 {
 
 /// SIZE bytes of RAM below 4 GiB, as high as it goes, clear of boot_params, the command line and the initrd,
 /// and not in the RAM that ends highest below 4 GiB: U-Boot moves itself, its heap and its stack to the top
-/// of that and makes all of it boot services memory.
+/// of that when they fit there, and makes all of it boot services memory.
 unsafe fn take(bp: u64) -> u64 {
     let hi = |lo: u64, hi: u64| rd::<u32>(bp + lo) as u64 | (rd::<u32>(bp + hi) as u64) << 32;
     let rda = hi(bp::RAMDISK_IMAGE, bp::EXT_RAMDISK_IMAGE);
