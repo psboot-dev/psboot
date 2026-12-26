@@ -117,6 +117,11 @@ convert --filesystem btrfs --backend composefs --image "$IMAGE"
 is btrfs
 on_composefs
 aside ostree
+echo "=== again: the install there stays, and no other image is taken"
+if convert --backend composefs --image "$IMAGE-other"; then exit 1; fi
+convert --backend composefs --image "$IMAGE"
+on_composefs
+aside ostree
 echo "=== back to ostree, then to ext4"
 convert --rollback
 on_ostree

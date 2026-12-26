@@ -2,8 +2,8 @@
 use super::etc::ETC_CARRIED;
 use super::old::old_install;
 use super::{SAVED, err, other};
-use crate::bootc::Backend;
-use crate::sys::{Res, log};
+use crate::bootc::{Backend, has_entry};
+use crate::sys::{Res, log, syncfs};
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -110,7 +110,7 @@ pub(super) fn waiting(m: &Path) -> Res<Option<(Aside, At)>> {
     match found[..] {
         [] => Ok(None),
         // 0.1's rollback moves the old install back out of `dir` itself.
-        [(a, At::Aside)] if holds(m, a.backend) => Ok(Some((a, At::Back))),
+        [(a, At::Aside)] if [OSTREE_3, COMPOSEFS_3].contains(&a) && holds(m, a.backend) => Ok(Some((a, At::Back))),
         [one] => Ok(Some(one)),
         _ => Err(format!(
             "more than one old install at the top of the root: {}; nothing written",
@@ -122,6 +122,46 @@ pub(super) fn waiting(m: &Path) -> Res<Option<(Aside, At)>> {
 /// Top-level entries that are not the new install's.
 pub(super) fn keep() -> impl Iterator<Item = &'static str> {
     ALL.into_iter().flat_map(|a| [a.dir, a.moving, a.back, a.gone]).chain([SAVED, "lost+found"])
+}
+
+/// A file in [`Aside`]'s directory, beside [`ETC_CARRIED`]: bootc's install beside the old one is whole.
+const INSTALLED: &str = ".convert-installed";
+
+/// Whether the new install is whole, with the old one in `old_root` and its /var at `old_var` there. Once /var has
+/// moved into the new install it is, with or without the file.
+pub(super) fn installed(old_root: &Path, old_var: &Path) -> bool {
+    old_root.join(INSTALLED).exists() || !old_root.join(old_var).is_dir()
+}
+
+/// Runs `install`, which installs `to` at the top of `t`, unless an earlier run did ([`installed`]). What a run that
+/// stopped in it left is deleted first. Returns the new deployment.
+pub(super) fn install_once(
+    t: &Path,
+    old_root: &Path,
+    old_var: &Path,
+    to: Backend,
+    install: impl FnOnce() -> Res,
+) -> Res<PathBuf> {
+    if installed(old_root, old_var) {
+        return deployment(t, to).ok_or_else(|| {
+            format!("the {} install has no deployment with an /etc: --rollback goes back to the old one", to.name())
+        });
+    }
+    let _ = fs::remove_file(old_root.join(ETC_CARRIED));
+    unlock_ostree(t)?;
+    for e in new_entries(t)? {
+        remove(&e)?;
+    }
+    install()?;
+    let dep = deployment(t, to).ok_or("bootc made no deployment")?;
+    if to == Backend::Ostree {
+        has_entry(t)?;
+    }
+    // The install reaches the disk before the file that says it is whole.
+    syncfs(t)?;
+    let done = old_root.join(INSTALLED);
+    File::create(&done).map_err(err(&done))?;
+    Ok(dep)
 }
 
 const FS_IOC_GETFLAGS: libc::Ioctl = 0x8008_6601u32 as _;
@@ -185,17 +225,18 @@ pub(super) fn put_back(m: &Path, (aside, at): (Aside, At), boot: impl FnOnce() -
     if at != At::Back {
         let (old, to) = (old_install(&old_root, aside.backend, &[])?, other(aside.backend));
         let old_var = old_root.join(&old.var);
-        if let Some(dep) = deployment(m, to) {
-            let new_var = var_of(m, &dep, to);
-            if !old_var.exists() && new_var.is_dir() {
-                rename(&new_var, &old_var)?;
-            }
+        if let Some(new_var) = new_var(m, to).filter(|_| !old_var.exists()) {
+            rename(&new_var, &old_var)?;
         }
+        // From here on the new install is not whole: a convert after a cut installs it again.
+        for f in [ETC_CARRIED, INSTALLED] {
+            let _ = fs::remove_file(old_root.join(f));
+        }
+        syncfs(m)?;
         unlock_ostree(m)?;
         for e in new_entries(m)? {
             remove(&e)?;
         }
-        let _ = fs::remove_file(old_root.join(ETC_CARRIED));
     }
     if !back.is_dir() {
         rename(&old_root, &back)?;
@@ -213,6 +254,8 @@ pub(super) fn drop_old(m: &Path, (aside, at): (Aside, At), boot: impl FnOnce() -
     if at != At::Gone {
         rename(&m.join(aside.dir), &gone)?;
     }
+    // The old install is on the disk as gone before its boot files are.
+    syncfs(m)?;
     boot()?;
     unlock_ostree(&gone)?;
     remove(&gone)
@@ -246,11 +289,24 @@ pub(super) fn unlock_ostree(root: &Path) -> Res {
     ostree_deployments(root).try_for_each(|d| mutable(&d))
 }
 
-/// The new install's deployment, if bootc got that far: in state/deploy, or ostree/deploy/<stateroot>/deploy.
-pub(super) fn deployment(root: &Path, b: Backend) -> Option<PathBuf> {
+/// The new install's deployments: in state/deploy, or ostree/deploy/<stateroot>/deploy.
+pub(super) fn deployments(root: &Path, b: Backend) -> Vec<PathBuf> {
     match b {
-        Backend::Composefs => subdirs(root.join("state/deploy")).next(),
-        Backend::Ostree => ostree_deployments(root).next(),
+        Backend::Composefs => subdirs(root.join("state/deploy")).collect(),
+        Backend::Ostree => ostree_deployments(root).collect(),
+    }
+}
+
+/// A deployment of the new install with an /etc: an update that was cut short leaves one without.
+pub(super) fn deployment(root: &Path, b: Backend) -> Option<PathBuf> {
+    deployments(root, b).into_iter().find(|d| d.join("etc").is_dir())
+}
+
+/// The new install's /var, whatever its deployments are like.
+fn new_var(root: &Path, b: Backend) -> Option<PathBuf> {
+    match b {
+        Backend::Composefs => Some(root.join("state/os/default/var")).filter(|v| v.is_dir()),
+        Backend::Ostree => subdirs(root.join("ostree/deploy")).map(|s| s.join("var")).find(|v| v.is_dir()),
     }
 }
 
@@ -407,6 +463,7 @@ mod tests {
                         At::Moving => fs::rename(old.join("ostree"), m.join("ostree")).unwrap(),
                         _ => {
                             fs::write(old.join(ETC_CARRIED), "").unwrap();
+                            fs::write(old.join(INSTALLED), "").unwrap();
                             an_install(&m, other(aside.backend), true);
                         }
                     }
@@ -447,6 +504,144 @@ mod tests {
                 assert_eq!(tree(&m), new);
             }
         }
+        fs::remove_dir_all(&m).unwrap();
+    }
+
+    /// The new install as bootc leaves it.
+    fn bootc(m: &Path, b: Backend) -> Res {
+        cut()?;
+        let at = if b == Backend::Ostree { "ostree/deploy/default/deploy/1.0/etc" } else { "state/deploy/ab/etc" };
+        fs::create_dir_all(m.join(at)).unwrap();
+        cut()?;
+        an_install(m, b, false);
+        let var = new_var_dir(m, b);
+        fs::create_dir_all(&var).unwrap();
+        fs::write(var.join("image"), "").unwrap();
+        Ok(())
+    }
+
+    fn new_var_dir(m: &Path, b: Backend) -> PathBuf {
+        m.join(if b == Backend::Ostree { "ostree/deploy/default/var" } else { "state/os/default/var" })
+    }
+
+    fn old_var(b: Backend) -> &'static Path {
+        Path::new(if b == Backend::Ostree { "ostree/deploy/default/var" } else { "state/os/default/var" })
+    }
+
+    #[test]
+    fn an_install_cut_short_at_each_step() {
+        let dir = std::env::temp_dir().join(format!("psboot-method-install-{}", std::process::id()));
+        let (m, want) = (dir.join("root"), dir.join("want"));
+        for aside in ALL {
+            let (to, old) = (other(aside.backend), m.join(aside.dir));
+            let once = |steps| {
+                STEPS.set(steps);
+                let r = install_once(&m, &old, old_var(aside.backend), to, || bootc(&m, to));
+                STEPS.set(usize::MAX);
+                r
+            };
+            let mut cuts = 0;
+            loop {
+                let _ = fs::remove_dir_all(&dir);
+                bootc(&want, to).unwrap();
+                an_install(&old, aside.backend, true);
+                // What an earlier run left: an /etc with nothing in it.
+                let _ = once(1);
+                assert!(!installed(&old, old_var(aside.backend)));
+                let first = once(cuts);
+                if first.is_ok() {
+                    break;
+                }
+                assert_eq!(first, Err("cut".into()));
+                assert!(!installed(&old, old_var(aside.backend)), "{aside:?}, cut after {cuts} steps");
+                once(usize::MAX).unwrap();
+                let whole = tree(&m).into_iter().filter(|(p, _)| !p.starts_with(aside.dir)).collect::<Vec<_>>();
+                assert_eq!(whole, tree(&want), "{aside:?}, cut after {cuts} steps");
+                cuts += 1;
+            }
+            assert!(cuts > 2, "{cuts}");
+            // Whole: not installed again.
+            install_once(&m, &old, old_var(aside.backend), to, || Err("installed again".into())).unwrap();
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_ostree_install_without_an_entry_is_not_whole() {
+        let m = std::env::temp_dir().join(format!("psboot-method-no-entry-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&m);
+        let old = m.join(COMPOSEFS.dir);
+        an_install(&old, Backend::Composefs, true);
+        let r = install_once(&m, &old, old_var(Backend::Composefs), Backend::Ostree, || {
+            an_install(&m, Backend::Ostree, true);
+            fs::remove_file(m.join("boot/loader/entries/a.conf")).unwrap();
+            Ok(())
+        });
+        assert!(r.unwrap_err().starts_with("bootc wrote no boot entry"));
+        assert!(!installed(&old, old_var(Backend::Composefs)));
+        fs::remove_dir_all(&m).unwrap();
+    }
+
+    /// The user's /var is in the new install, and an update that was cut short left a deployment without an /etc.
+    #[test]
+    fn a_var_that_moved_is_never_deleted() {
+        let m = std::env::temp_dir().join(format!("psboot-method-var-moved-{}", std::process::id()));
+        for aside in ALL {
+            let (to, old) = (other(aside.backend), m.join(aside.dir));
+            let deploys = m.join(if to == Backend::Ostree { "ostree/deploy/default/deploy" } else { "state/deploy" });
+            for marked in [true, false] {
+                let _ = fs::remove_dir_all(&m);
+                an_install(&old, aside.backend, false);
+                an_install(&m, to, true);
+                for n in ["0.0", "zz"] {
+                    fs::create_dir_all(deploys.join(n).join("usr")).unwrap();
+                }
+                if marked {
+                    fs::write(old.join(INSTALLED), "").unwrap();
+                }
+                let before = tree(&m);
+                let again = || install_once(&m, &old, old_var(aside.backend), to, || Err("installed again".into()));
+                assert!(again().unwrap().join("etc/of").is_file());
+                // No deployment has an /etc: refused, and a rollback still brings /var back.
+                let whole = deployment(&m, to).unwrap();
+                fs::rename(whole.join("etc"), m.join("lost")).unwrap();
+                assert!(again().unwrap_err().contains("--rollback"));
+                fs::rename(m.join("lost"), whole.join("etc")).unwrap();
+                assert_eq!(tree(&m), before);
+                fs::remove_dir_all(whole.join("etc")).unwrap();
+                put_back(&m, (aside, At::Aside), || Ok(())).unwrap();
+                assert!(m.join(old_var(aside.backend)).join("kept").is_file(), "{aside:?}");
+            }
+        }
+        fs::remove_dir_all(&m).unwrap();
+    }
+
+    /// A rollback cut short after it brought /var back leaves an install that convert makes again.
+    #[test]
+    fn a_convert_after_a_rollback_cut_short() {
+        let m = std::env::temp_dir().join(format!("psboot-method-back-convert-{}", std::process::id()));
+        for aside in [OSTREE, COMPOSEFS] {
+            let (to, old) = (other(aside.backend), m.join(aside.dir));
+            let _ = fs::remove_dir_all(&m);
+            an_install(&old, aside.backend, false);
+            fs::write(old.join(INSTALLED), "").unwrap();
+            an_install(&m, to, true);
+            assert_eq!(put_back_for(&m, 2), Err("cut".into()));
+            assert!(!installed(&old, old_var(aside.backend)));
+            install_once(&m, &old, old_var(aside.backend), to, || bootc(&m, to)).unwrap();
+            assert!(old.join(old_var(aside.backend)).join("kept").is_file());
+        }
+        fs::remove_dir_all(&m).unwrap();
+    }
+
+    #[test]
+    fn a_new_ostree_install_with_a_composefs_directory() {
+        let m = std::env::temp_dir().join(format!("psboot-method-unified-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&m);
+        an_install(&m.join(COMPOSEFS.dir), Backend::Composefs, false);
+        an_install(&m, Backend::Ostree, true);
+        fs::create_dir(m.join("composefs")).unwrap();
+        assert_eq!(waiting(&m), Ok(Some((COMPOSEFS, At::Aside))));
         fs::remove_dir_all(&m).unwrap();
     }
 
