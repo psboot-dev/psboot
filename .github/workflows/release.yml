@@ -1,7 +1,8 @@
 name: release
 
 # A release at its tag v<version>: the files of tests.yml's nightly release, for x86_64 and arm64, with no build id,
-# on a GitHub release of that tag. Run by hand, it builds the same files as this run's artifacts and makes no release.
+# on a GitHub release of that tag (a prerelease for a version with a -, v0.2.0-pre.0). Run by hand, it builds the same
+# files as this run's artifacts and makes no release.
 on:
   push:
     tags: ["v[0-9]*"]
@@ -123,7 +124,8 @@ jobs:
           cp "work/psboot/psbootctl-$ARCH" "$RUNNER_TEMP/psbootctl"
           out=$("$RUNNER_TEMP/psbootctl" --esp "$esp" --no-variables update "work/psboot/psboot-$ARCH.efi")
           echo "$out"
-          echo "$out" | grep -qF ": psboot $VERSION from " ||
+          # A - of Cargo's version is ~ in psboot's, which sorts before the release.
+          echo "$out" | grep -qF ": psboot ${VERSION/-/\~} from " ||
             { echo "::error::psboot-$ARCH.efi is not psboot $VERSION"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -158,4 +160,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: gh release create "$GITHUB_REF_NAME" psboot/* --verify-tag --title "psboot $VERSION" --generate-notes
+        run: |
+          case $VERSION in *-*) pre=--prerelease ;; *) pre='' ;; esac
+          gh release create "$GITHUB_REF_NAME" psboot/* --verify-tag --title "psboot $VERSION" --generate-notes $pre
