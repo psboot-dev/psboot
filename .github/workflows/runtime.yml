@@ -63,7 +63,13 @@ jobs:
           command -v skopeo > /dev/null || sh .github/apt.sh install skopeo
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE:${KEY#* }-${{ matrix.arch }}"
           { echo "base=${KEY% *}"; echo "image=$image"; } >> "$GITHUB_OUTPUT"
-          ! skopeo inspect --raw "docker://$image" > /dev/null || echo "there=true" >> "$GITHUB_OUTPUT"
+          # ghcr.io says denied of a package it does not have yet; any other failure stops the job.
+          if said="$(skopeo inspect --raw "docker://$image" 2>&1 > /dev/null)"; then
+            echo "there=true" >> "$GITHUB_OUTPUT"
+          elif ! grep -qE 'manifest unknown|name unknown|denied' <<<"$said"; then
+            echo "::error::$image: $said"
+            exit 1
+          fi
       - name: Build
         if: steps.have.outputs.there != 'true'
         env:
