@@ -2,6 +2,26 @@
 # blivet-gui on the disks PSBOOT_DISKS names, until it is closed. In a chroot with the machine's /dev, /proc, /sys and
 # /lib/modules, and its own /run and /tmp; psboot has let go of the screen and the input devices.
 set -u
+
+# In labwc: each screen's scale, then blivet-gui. A laptop's panel is near, a TV is not. One with fewer lines than a
+# window needs is a Mac's touch bar.
+if [ "${1:-}" = session ]; then
+    wlr-randr | awk '
+        /^[^ ]/ { name = $1 }
+        /current\)/ {
+            split($1, size, "x"); w = size[1]; h = size[2]
+            if (w < 480 || h < 480) { print name, "--off"; next }
+            s = name ~ /^(eDP|LVDS|DSI)/ ? int(h / 1000 + 0.5) : int(h / 864 * 2 + 0.5) / 2
+            print name, "--scale", s < 1 ? 1 : s
+        }' | while read -r name set; do
+        # shellcheck disable=SC2086 # an option and its value
+        wlr-randr --output "$name" $set
+    done
+    blivet-gui
+    echo $? > /run/status
+    exit
+fi
+
 export PATH=/usr/sbin:/usr/bin HOME=/root LANG="${LANG:-C.UTF-8}"
 # udevadm does nothing in a chroot otherwise.
 export SYSTEMD_IGNORE_CHROOT=1
@@ -22,18 +42,15 @@ dm() { find /sys/block -maxdepth 1 -name 'dm-*' -printf '%f\n' | sort; }
 PSBOOT_NOT="$(dm | tr '\n' ' ')"
 export PSBOOT_NOT
 
-# Text as large on a TV as psboot's own.
-lines="$(cat /sys/class/drm/*/modes 2>/dev/null | head -n 1 | sed 's/.*x\([0-9]*\).*/\1/')"
-GDK_DPI_SCALE="$(awk -v l="${lines:-1080}" 'BEGIN { s = l / 675; print s < 1 ? 1 : s }')"
-export GDK_DPI_SCALE GDK_BACKEND=wayland GTK_A11Y=none NO_AT_BRIDGE=1
+export GDK_BACKEND=wayland GTK_A11Y=none NO_AT_BRIDGE=1
 # GTK's icons, which are this image's own: bwrap cannot leave an initramfs, and GTK would have none.
 export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 export XDG_RUNTIME_DIR=/run/user/0 WLR_RENDERER=pixman LIBSEAT_BACKEND=seatd
 seatd &
 seat=$!
 for _ in $(seq 50); do [ -S /run/seatd.sock ] && break; sleep 0.1; done
-cage -d -- blivet-gui
-status=$?
+labwc -C /etc/psboot-partitioner -S "$0 session"
+status="$(cat /run/status 2>/dev/null || echo 1)"
 
 # What it opened on the disks, closed again: nothing of it in use, all of it written. One a program that ends or udev
 # still reads takes another try.

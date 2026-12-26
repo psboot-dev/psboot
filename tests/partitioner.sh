@@ -49,7 +49,7 @@ PSBOOT_DISKS=/dev/nbd0 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 \
   chroot "$R" /usr/libexec/psboot-partitioner >"$W/log" 2>&1 9<&- &
 pid=$!
 daemon() { pgrep -f 'pkexec .*blivet-gui-daemon' >/dev/null; }
-failed() { cat "$W/log"; pgrep -af 'blivet|cage|seatd|udevd' || :; echo "::error::$1"; exit 1; }
+failed() { cat "$W/log"; pgrep -af 'blivet|labwc|seatd|udevd' || :; echo "::error::$1"; exit 1; }
 for _ in $(seq 60); do daemon && break; kill -0 "$pid" 2>/dev/null || break; sleep 1; done
 daemon || failed "blivet-gui did not start"
 sleep 10
