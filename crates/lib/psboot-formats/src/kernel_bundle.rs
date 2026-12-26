@@ -48,7 +48,8 @@ pub const SUMS: &str = "SHA256SUMS";
 pub const SIGNATURE: &str = "SHA256SUMS.sigstore.json";
 /// Beside a bundle whose signature was checked: when it was signed, in unix seconds. An older one does not follow it.
 pub const SIGNED: &str = "signed";
-/// In [`RUN`], from the running bundle: the artifact, a space, and the workflow that signs it.
+/// In [`RUN`], from the running bundle, and beside one psboot-install wrote: the artifact, a space, and the workflow that
+/// signs it.
 pub const SIGNER: &str = "signer";
 /// Where the running system has the bundle's files, among them the [`DIGESTS`] of the one psboot booted.
 pub const RUN: &str = "/run/psboot-kernel";
@@ -61,7 +62,7 @@ pub const FILE_MAX: u64 = 256 << 20;
 /// Whether an artifact's file `name` goes beside the bundle's others in /var: any, known here or not, but what is
 /// written there itself and the signature.
 pub fn kept(name: &str) -> bool {
-    let own = [DIGESTS, IMAGE, SIGNED, TRIES, SUMS, SIGNATURE];
+    let own = [DIGESTS, IMAGE, SIGNED, SIGNER, TRIES, SUMS, SIGNATURE];
     !name.is_empty() && !name.starts_with('.') && !name.contains('/') && !own.contains(&name)
 }
 
@@ -92,7 +93,9 @@ mod tests {
     fn files_to_keep() {
         assert!(FILES.iter().chain(&OPTIONAL).all(|f| kept(f)) && kept("a file of tomorrow"));
         assert!(
-            ["", ".", "..", ".hidden", "../x", "/etc/x", "a/b", DIGESTS, TRIES, SIGNATURE].iter().all(|f| !kept(f))
+            ["", ".", "..", ".hidden", "../x", "/etc/x", "a/b", DIGESTS, SIGNER, TRIES, SIGNATURE]
+                .iter()
+                .all(|f| !kept(f))
         );
     }
 

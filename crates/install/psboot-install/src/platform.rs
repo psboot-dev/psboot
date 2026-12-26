@@ -83,7 +83,8 @@ pub trait Platform: Sync {
         vec![]
     }
     /// The GitHub workflow that signs it (`https://github.com/OWNER/REPO/.github/workflows/FILE@refs/heads/main`): a
-    /// bundle under that reference which it did not sign is refused. None by default: nothing is checked.
+    /// bundle under that reference, or one of [`Platform::kernel_variants`], which it did not sign is refused. None by
+    /// default: nothing is checked.
     fn kernel_signer(&self) -> Option<String> {
         None
     }

@@ -19,6 +19,37 @@ fn bundle(release: &str) -> Oci {
     Oci::files(REPO, "latest", &files)
 }
 
+/// /var's `image` is a variant of the platform's, whose signer the config names for the default: not taken unsigned.
+/// Without a config, the signer kept beside `image` counts.
+#[test]
+fn an_unsigned_variant() {
+    let w = Work::new("psboot-install-kernel-variant");
+    let dir = w.p("root/var/lib/psboot/kernel");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("image"), format!("ghcr.io/{REPO}:latest\n")).unwrap();
+    let reg = Registry::start(vec![], None);
+    reg.with(|s| s.oci = vec![bundle("7.3.3")]);
+    let conf = w.p("install.conf");
+    let run = |text: &str| {
+        fs::write(&conf, text).unwrap();
+        let args = ["kernel", "root", "--config", conf.to_str().unwrap()];
+        output(BIN, &w, &[("PSBOOT_REGISTRY", reg.url.as_str())], &args)
+    };
+    let unsigned = |(ok, out): (bool, String)| {
+        assert!(!ok && out.contains("latest is not signed: it has no SHA256SUMS"), "{out}");
+        assert!(!dir.join("vmlinuz").exists());
+    };
+    const SIGNER: &str = "https://github.com/test/test/.github/workflows/x.yml@refs/heads/main";
+    let platform = format!("kernel=ghcr.io/test/platform:latest\nsigner={SIGNER}\n");
+    unsigned(run(&format!("{platform}variants=CONFIG_X ghcr.io/{REPO}:latest\n")));
+    fs::write(dir.join("signer"), format!("ghcr.io/{REPO}:latest {SIGNER}\n")).unwrap();
+    unsigned(run(""));
+    // Another reference's says nothing of this one.
+    fs::write(dir.join("signer"), format!("ghcr.io/test/platform:latest {SIGNER}\n")).unwrap();
+    let (ok, out) = run(&platform);
+    assert!(ok && out.contains("its signature not checked"), "{out}");
+}
+
 #[test]
 fn kernel() {
     let w = Work::new("psboot-install-kernel");

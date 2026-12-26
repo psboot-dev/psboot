@@ -8,6 +8,7 @@ use psboot_images::oci;
 use sigstore_trust_root::{SigstoreInstance, TrustedRoot};
 use sigstore_types::{Bundle, Sha256Hash};
 use sigstore_verify::{VerificationPolicy, Verifier};
+use std::fmt;
 
 /// Who gives a GitHub workflow its identity.
 const ISSUER: &str = "https://token.actions.githubusercontent.com";
@@ -29,8 +30,14 @@ pub struct Signed {
     files: Vec<update::Listed>,
 }
 
+impl fmt::Display for Signer {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{} {}", self.image, self.identity)
+    }
+}
+
 impl Signer {
-    /// `<image> <identity>`, as a bundle's own signer file and the messages have it.
+    /// `<image> <identity>`, as a bundle's own signer file and [`fmt::Display`] have it.
     pub fn read(line: &str) -> Option<Signer> {
         let (image, identity) = line.trim().split_once(' ')?;
         Some(Signer { image: image.into(), identity: identity.trim().into() })
