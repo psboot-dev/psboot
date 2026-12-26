@@ -17,7 +17,7 @@ if [ "${1:-}" = session ]; then
         # shellcheck disable=SC2086 # an option and its value
         wlr-randr --output "$name" $set
     done
-    blivet-gui
+    /usr/libexec/psboot-blivet-gui
     echo $? > /run/status
     exit
 fi

@@ -15,4 +15,4 @@ RUN dnf -y install --setopt=install_weak_deps=False \
 RUN ln -s /dev/null /etc/udev/rules.d/80-net-setup-link.rules
 COPY rc.xml /etc/psboot-partitioner/rc.xml
 COPY --chmod=755 pkexec /usr/bin/pkexec
-COPY --chmod=755 psboot-partitioner /usr/libexec/psboot-partitioner
+COPY --chmod=755 psboot-partitioner psboot-blivet-gui /usr/libexec/

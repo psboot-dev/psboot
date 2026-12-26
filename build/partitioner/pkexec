@@ -8,10 +8,51 @@ import shutil
 import sys
 
 import blivet.udev
+import parted
+from blivet import partitioning
+from blivet.deviceaction import ActionDestroyFormat
 
 disks = "|".join(re.escape(os.path.basename(d)) for d in os.environ["PSBOOT_DISKS"].split())
 others = os.environ.get("PSBOOT_NOT", "").split()
 blivet.udev.ignored_device_names[:] = [rf"^(?!({disks})(p\d+)?$|dm-)", *(f"^{re.escape(d)}$" for d in others)]
+# In a chroot blivet sleeps for a second in place of each `udevadm settle`. psboot-partitioner's udevd is in this one.
+blivet.udev.running_in_chroot = lambda: False
+
+
+def usable(disks, align=False, regions=partitioning.get_free_regions):
+    """blivet's `get_free_regions` without what is before the first LBA the GPT lets partitions use: parted calls that
+    free, then refuses a partition there. It is not on a MiB where macOS does not start on one."""
+    found = []
+    for disk in disks:
+        with open(disk.path, "rb") as f:
+            f.seek(int(disk.format.sector_size) + 40)
+            first = int.from_bytes(f.read(8), "little") if disk.format.label_type == "gpt" else 0
+        grain = disk.format.alignment.grainSize
+        for r in regions([disk], align):
+            start = -(-first // grain) * grain
+            if r.start >= first:
+                found.append(r)
+            elif r.end - start + 1 >= grain:
+                end = r.end - (r.end - start + 1) % grain if align else r.end
+                found.append(parted.Geometry(device=r.device, start=start, end=end))
+    return found
+
+
+partitioning.get_free_regions = usable
+
+# Before blivet deletes a partition it wipes what is on it, and psboot-install refuses writes to one of PSBOOT_OTHERS as
+# long as it is in the table.
+kept = {line.partition(" ")[0].lower() for line in os.environ.get("PSBOOT_OTHERS", "").splitlines()}
+
+
+def destroy(self, callbacks=None, execute=ActionDestroyFormat.execute):
+    if str(getattr(self.device, "uuid", "")).lower() in kept:
+        self.format._destroy = lambda **_: None
+    execute(self, callbacks)
+
+
+ActionDestroyFormat.execute = destroy
+
 os.environ["PKEXEC_UID"] = "0"
 sys.argv = sys.argv[1:]
 runpy.run_path(shutil.which(sys.argv[0]), run_name="__main__")

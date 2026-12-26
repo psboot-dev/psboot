@@ -250,8 +250,10 @@ the images psboot's menu names in place of its own (`crates/lib/psboot-images/sr
 
 The partitioning tool, `ghcr.io/<owner>/psboot-partitioner` (`build/partitioner`, `partitioner.pin` beside
 `runtime.pin`), is an artifact as the runtime is. psboot-install runs its `/usr/libexec/psboot-partitioner` chrooted,
-with the machine's `/dev`, `/proc`, `/sys` and `/usr/lib/modules`, on the disks `PSBOOT_DISKS` names (`/dev/nbd0
-/dev/nbd1`), until it exits, and keeps it unpacked in RAM until an install starts.
+with the machine's `/dev`, `/proc`, `/sys` and `/usr/lib/modules`, on the disk `PSBOOT_DISKS` names (`/dev/nbd0`),
+until it exits, and keeps it unpacked in RAM until an install starts. `PSBOOT_OTHERS` has a line for each partition on
+it that is not Linux's: its GUID, a space, and what to say before it is deleted; nothing for one that has to stay.
+Until it is deleted, writes to it fail.
 
 ## connection.json, 1
 
