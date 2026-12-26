@@ -387,7 +387,8 @@ mod tests {
         assert_eq!(&r[..3], &[0x07, 0, 7]);
         let (d, _) = de(&r[7..]).unwrap();
         assert_eq!(uint(attr(&d, 0x0201)), 0x1d6b);
-        let v: Vec<u16> = env!("CARGO_PKG_VERSION").split('.').map(|n| n.parse().unwrap()).collect();
+        let release = env!("CARGO_PKG_VERSION").split('-').next().unwrap();
+        let v: Vec<u16> = release.split('.').map(|n| n.parse().unwrap()).collect();
         assert_eq!(uint(attr(&d, 0x0203)), (v[0] << 8 | v[1].min(15) << 4 | v[2].min(15)) as u64, "psboot's version");
         assert_eq!(uint(attr(&d, 0x0000)), 0x0001_0000);
         assert_eq!(*r.last().unwrap(), 0);

@@ -68,7 +68,9 @@ request's from this repository: its head commit's, and `pr-<n>`), hold, for x86_
 
 A release is tagged `v<version>`, and its [release page](https://github.com/psboot-dev/psboot/releases) has the
 nightly release's files. A build between releases has the version `<release>+<time>g<hash>` (its commit's),
-which `psbootctl update` takes as newer than that release and older than the next.
+which `psbootctl update` takes as newer than that release and older than the next. Before a release come
+`v<version>-pre.<n>` and `v<version>-rc.<n>`, prereleases there; psboot writes them with a `~` for the `-`
+(`0.2.0~pre.0`), which is older than the release.
 
 [`packaging/rpm/`](packaging/rpm/) makes RPMs, by COPR too ([`.copr/Makefile`](.copr/Makefile)): `psboot` is
 `psbootctl`, `psboot-build` and the units of `crates/tools/psbootctl/rootfs/`, disabled; `psboot-images` is the

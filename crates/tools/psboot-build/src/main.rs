@@ -655,9 +655,9 @@ fn sbat() -> String {
     )
 }
 
-/// The UKI's version of a build: `<commit's UTC time, YYYYMMDDhhmm>g<commit>` (build/psboot.sh).
-fn version(build: &str) -> Option<String> {
-    Some(build).filter(|b| !b.is_empty()).map(|b| psboot_core::version::version(env!("CARGO_PKG_VERSION"), b))
+/// The UKI's version: of a build, `<commit's UTC time, YYYYMMDDhhmm>g<commit>` (build/psboot.sh), or the release's.
+fn version(build: &str) -> String {
+    psboot_core::version::version(env!("CARGO_PKG_VERSION"), build)
 }
 
 /// PSBOOT_MACHINE=, the UKI's [`psboot_core::version::MACHINE`].
@@ -709,8 +709,10 @@ fn uki(
     let osrel = format!("ID=psboot\nNAME=psboot\nPRETTY_NAME=\"psboot ({kver})\"\n");
     let (stub, ukify_args) = (env("STUB"), env("UKIFY_ARGS"));
     let (version, machine_word) = (version(&env("BUILD")), env("PSBOOT_MACHINE"));
-    let own =
-        [(psboot_core::version::VERSION, version.as_deref()), (psboot_core::version::MACHINE, machine(&machine_word)?)];
+    let own = [
+        (psboot_core::version::VERSION, Some(version.as_str())),
+        (psboot_core::version::MACHINE, machine(&machine_word)?),
+    ];
     let own: Vec<(&str, &str)> = own.into_iter().filter_map(|(n, v)| Some((n, v?))).collect();
     let ctl = psbootctl()?;
     let sbat = sbat();
@@ -1107,10 +1109,9 @@ mod tests {
 
     #[test]
     fn build_version() {
-        assert_eq!(version(""), None);
-        let v = version("20261209000000gabc1234").unwrap();
-        assert_eq!(v, format!("{}+20261209000000gabc1234", env!("CARGO_PKG_VERSION")));
-        assert!(psboot_core::version::newer(&v, env!("CARGO_PKG_VERSION")));
+        let (release, v) = (version(""), version("20261209000000gabc1234"));
+        assert_eq!(v, format!("{release}+20261209000000gabc1234"));
+        assert!(psboot_core::version::newer(&v, &release));
     }
 
     /// Here and in the scripts: 0.1's name is said and taken where the long one is not set.

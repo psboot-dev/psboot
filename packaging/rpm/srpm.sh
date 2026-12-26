@@ -65,7 +65,7 @@ crates -p psbootctl -p psboot-build $targets > "$t/crates-main"
 } | LC_ALL=C sort -u > "$t/crates-images"
 ver() { awk -v n="$1" '$1 == n { print $2 }' build/versions; }
 sed -e "s/^%global commit .*/%global commit $commit/" -e "s/^%global snapshot .*/%global snapshot $build/" \
-    -e "s/^%global base .*/%global base $release/" -e "s/^%global tagged .*/%global tagged $tagged/" \
+    -e "s/^%global base .*/%global base $(echo "$release" | tr - '~')/" -e "s/^%global tagged .*/%global tagged $tagged/" \
     -e "s/^%global kernel .*/%global kernel $(cat kernel/version)/" \
     -e "s/^%global wpa_supplicant .*/%global wpa_supplicant $(ver wpa_supplicant)/" \
     -e "s/^%global dropbear .*/%global dropbear $(ver dropbear)/" -e "s/^%global uboot .*/%global uboot $(cat uefi/u-boot.rev)/" \

@@ -17,10 +17,12 @@ pub fn word(f: &mut (impl Read + Seek), name: &str) -> Option<String> {
 }
 
 /// A psboot's version: `release`, the last release's (the crate's); for a build between releases, `build` after the
-/// release and a `+`, which sorts it after that release and before the next one.
+/// release and a `+`, which sorts it after that release and before the next one. Cargo's `0.2.0-pre.0` is
+/// `0.2.0~pre.0` here: after a `-` it would sort above 0.2.0.
 pub fn version(release: &str, build: &str) -> String {
+    let release = release.replacen('-', "~", 1);
     if build.is_empty() {
-        return release.into();
+        return release;
     }
     format!("{release}+{build}")
 }
@@ -38,6 +40,8 @@ mod tests {
     fn versions() {
         assert_eq!(version("0.1.0", ""), "0.1.0");
         assert_eq!(version("0.1.1", "202612160500gabcdef0"), "0.1.1+202612160500gabcdef0");
+        assert_eq!(version("0.2.0-pre.0", ""), "0.2.0~pre.0");
+        assert_eq!(version("0.2.0-rc.1", "202612160500gabcdef0"), "0.2.0~rc.1+202612160500gabcdef0");
         // Oldest first: each is newer than all before it.
         let order = [
             "",
@@ -47,6 +51,13 @@ mod tests {
             "0.1.1+202612160500gabcdef0",
             "0.1.1+202612190000g0000000",
             "0.1.2",
+            "0.2.0~pre.0",
+            "0.2.0~pre.0+202612260600gabcdef0",
+            "0.2.0~pre.1",
+            "0.2.0~pre.10",
+            "0.2.0~rc.0",
+            "0.2.0",
+            "0.2.0+202612270600g0000000",
             "0.9.3",
             "0.10.0",
         ];
