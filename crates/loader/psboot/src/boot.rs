@@ -312,7 +312,11 @@ fn forget_volumes(_b: &Boot) {
     #[cfg(feature = "luks")]
     {
         use psboot_dm::{dm, luks};
-        if !luks::kept() || _b.initrd == Path::new(luks::KEYED) {
+        if !luks::kept() {
+            return;
+        }
+        forget_wrapped();
+        if _b.initrd == Path::new(luks::KEYED) {
             return;
         }
         log!("closing the volumes psboot opened: {} gets no passphrase", _b.title);
@@ -322,6 +326,16 @@ fn forget_volumes(_b: &Boot) {
         if let Err(e) = luks::forget() {
             log!("{}: {e}", luks::KEYED);
         }
+    }
+}
+
+/// The copies of an initrd made for a boot through UEFI, of this boot or of one that failed, go too: they have the
+/// passphrases it had.
+#[cfg(feature = "luks")]
+fn forget_wrapped() {
+    #[cfg(feature = "uefi")]
+    if let Err(e) = psboot_uboot::forget_in(Path::new(scratch::EFI)) {
+        log!("{}: {e}", scratch::EFI);
     }
 }
 
