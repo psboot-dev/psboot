@@ -292,11 +292,17 @@ pub(crate) fn exec_boot(b: &Boot, kernel: &Path, initrd: &Path, cmdline: &str) -
     if unsigned && policy().locked {
         failed_boot(format!(
             "kexec refused {} ({err}): the kernel is locked down (Secure Boot) and loads only kernels signed by \
-             a key it trusts: built in, in the firmware's db, or in shim's MOK list",
-            kernel.display()
+             a key it trusts: built in, in the firmware's db, or in shim's MOK list{}",
+            kernel.display(),
+            way_out(b)
         ));
     }
     failed_boot(format!("kexec failed for {}: {err}", b.file.display()))
+}
+
+/// How to boot an entry whose kernel bundle was refused.
+fn way_out(b: &Boot) -> &'static str {
+    if b.stub.bundle { ". It is a kernel bundle's: psboot.kernel=entry boots the entry's own kernel" } else { "" }
 }
 
 /// Before the kexec of an entry that gets no passphrase, its kernel and initrd loaded: the volumes psboot opened
@@ -326,7 +332,8 @@ fn checked(b: &Boot, given: &Path, kernel: PathBuf) -> PathBuf {
     if !policy().locked || b.stub.signed.as_deref() == Some(given) {
         return kernel;
     }
-    let refused = |e: String| -> ! { failed_boot(format!("Secure Boot refused {}: {e}", kernel.display())) };
+    let refused =
+        |e: String| -> ! { failed_boot(format!("Secure Boot refused {}: {e}{}", kernel.display(), way_out(b))) };
     let read = psboot_rt::open_file(&kernel, 0).and_then(|f| psboot_rt::read_all(f, psboot_rt::room()));
     let image = read.unwrap_or_else(|e| refused(e.to_string()));
     if !kexec::kernel_locked_down()
@@ -384,7 +391,7 @@ pub(crate) fn mount(dev: &Path) -> io::Result<()> {
 }
 
 /// `more` at the end of the kernel's arguments in `options`: before a `--`, after which they are init's.
-fn add(options: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
+pub(crate) fn add(options: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
     let at = options.iter().position(|a| a == "--").unwrap_or(options.len());
     options.splice(at..at, more);
 }
