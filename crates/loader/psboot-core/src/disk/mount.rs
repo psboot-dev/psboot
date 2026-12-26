@@ -37,7 +37,7 @@ pub fn peek_at(dev: &Path, at: &str, top: bool) -> io::Result<()> {
 }
 
 /// The directory of its file system mounted on `at`: `/`, or a btrfs subvolume's path from the top level. None
-/// when mountinfo has it escaped (a space, say).
+/// when nothing is mounted there.
 pub fn fs_root(at: &Path) -> Option<String> {
     fs_root_in(&fs::read_to_string("/proc/self/mountinfo").ok()?, at)
 }
@@ -78,7 +78,18 @@ fn subvolume_in(info: &str, at: &Path) -> Option<String> {
 fn fs_root_in(info: &str, at: &Path) -> Option<String> {
     let at = at.to_str()?;
     let root = info.lines().filter_map(|l| l.split(' ').nth(3).zip(l.split(' ').nth(4))).rfind(|(_, m)| *m == at)?.0;
-    (!root.contains('\\')).then(|| root.to_string())
+    unescaped(root)
+}
+
+/// A field of mountinfo, whose white space and backslashes are octal: `\040`.
+fn unescaped(field: &str) -> Option<String> {
+    let mut parts = field.split('\\');
+    let mut b = parts.next()?.as_bytes().to_vec();
+    for p in parts {
+        b.push(u8::from_str_radix(p.get(..3)?, 8).ok()?);
+        b.extend(&p.as_bytes()[3..]);
+    }
+    String::from_utf8(b).ok()
 }
 
 /// The file system on `dev`, as [`probe`] names it.
@@ -381,7 +392,9 @@ mod tests {
         assert_eq!(fs_root_in(info, Path::new("/mnt")).as_deref(), Some("/@"));
         assert_eq!(fs_root_in(info, Path::new("/sys")).as_deref(), Some("/"));
         assert_eq!(fs_root_in(info, Path::new("/run")), None);
-        assert_eq!(fs_root_in("41 1 0:33 /a\\040b /mnt ro - btrfs x ro\n", Path::new("/mnt")), None);
+        let named = |r: &str| fs_root_in(&format!("41 1 0:33 {r} /mnt ro - btrfs x ro\n"), Path::new("/mnt"));
+        assert_eq!(named("/a\\040b\\134\\011é").as_deref(), Some("/a b\\\té"));
+        assert_eq!([named("/a\\04"), named("/a\\999")], [None, None]);
         assert_eq!(subvolume_in(info, Path::new("/mnt")).as_deref(), Some("/@"));
         // The top level, another file system's directory (a bind mount), nothing mounted.
         let other = "40 1 0:33 / /mnt ro - btrfs /dev/vda2 ro\n41 1 8:1 /dir /srv ro - ext4 /dev/sda1 ro\n";
