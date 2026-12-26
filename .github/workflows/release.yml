@@ -163,3 +163,33 @@ jobs:
         run: |
           case $VERSION in *-*) pre=--prerelease ;; *) pre='' ;; esac
           gh release create "$GITHUB_REF_NAME" psboot/* --verify-tag --title "psboot $VERSION" --generate-notes $pre
+
+  # COPR builds a release from here: GitHub's own webhook cannot tell v0.2.0-pre.0 from a release, and a prerelease
+  # in the releases' project reaches every installed RPM by `dnf upgrade`. A custom webhook builds main's last commit.
+  copr:
+    needs: [version, release]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: The project for releases, or the one for prereleases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          RELEASES: ${{ secrets.COPR_WEBHOOK }}
+          PRERELEASES: ${{ secrets.COPR_WEBHOOK_PRERELEASE }}
+        run: |
+          case $VERSION in
+          *-*) url=$PRERELEASES secret=COPR_WEBHOOK_PRERELEASE ;;
+          *) url=$RELEASES secret=COPR_WEBHOOK ;;
+          esac
+          if [ -z "$url" ]; then
+            echo "::warning::no secret $secret: COPR builds nothing for $VERSION"
+            exit 0
+          fi
+          on="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)"
+          if [ "$on" != identical ]; then
+            echo "::error::main has moved on from $GITHUB_REF_NAME: build it in COPR by hand, with the tag as the committish"
+            exit 1
+          fi
+          curl -sSf --retry 3 -X POST "$url"
