@@ -161,10 +161,25 @@ impl Stick {
     pub(crate) fn of(f: &File) -> Option<Stick> {
         let abs = evdev::bits(f, EV_ABS);
         let axis = |code| {
-            let [_, min, max, ..] = evdev::abs_info(f, code).map(i64::from);
-            (has(&abs, code) && max - min >= 2).then_some(((min + max) / 2, (max - min) / 2))
+            let [at, min, max, ..] = evdev::abs_info(f, code);
+            let (min, max) = (i64::from(min), i64::from(max));
+            (has(&abs, code) && max - min >= 2).then_some((((min + max) / 2, (max - min) / 2), at))
         };
-        Some(Stick { axes: [axis(ABS_X)?, axis(ABS_Y)?], at: [0; 2] })
+        let ((x, at_x), (y, at_y)) = (axis(ABS_X)?, axis(ABS_Y)?);
+        Some(Stick::at([x, y], [at_x, at_y]))
+    }
+
+    /// One that is at `now` as it is opened: tilted already, it is let go before it presses.
+    fn at(axes: [(i64, i64); 2], now: [i32; 2]) -> Stick {
+        let mut s = Stick { axes, at: [0; 2] };
+        s.event(ABS_X, now[0]);
+        s.event(ABS_Y, now[1]);
+        s
+    }
+
+    /// The d-pad's buttons it holds.
+    pub(crate) fn holds(&self) -> impl Iterator<Item = u16> {
+        [(ABS_HAT0X, self.at[0]), (ABS_HAT0Y, self.at[1])].into_iter().filter_map(|(c, v)| pressed(EV_ABS, c, v))
     }
 
     /// The d-pad's event for a move of the stick, when it presses or lets go.
@@ -186,7 +201,7 @@ impl Stick {
 
 /// A pad's button held, repeated as the kernel repeats a keyboard's keys: the one pressed last, if it is one that
 /// moves or deletes, and when it is next.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Repeat(Option<(u16, Instant)>);
 
 impl Repeat {
@@ -206,6 +221,11 @@ impl Repeat {
         }) {
             self.0 = None;
         }
+    }
+
+    /// It, for a menu that goes on from another, while its button is among those `down`.
+    pub(crate) fn still(self, down: &[u16]) -> Repeat {
+        Repeat(self.0.filter(|(c, _)| down.contains(c)))
     }
 
     /// How long until it is next.
@@ -284,6 +304,9 @@ mod tests {
         r.saw((EV_KEY, WEST, 1), t);
         r.saw((EV_KEY, L1, 0), t);
         assert_eq!(r.due(ms(400)), Some((EV_KEY, WEST, 2)));
+        // A menu that goes on from this one: while the button is down.
+        assert_eq!(r.still(&[SOUTH, WEST]).due(ms(9000)), Some((EV_KEY, WEST, 2)));
+        assert_eq!(r.still(&[SOUTH]).due(ms(9000)), None);
         r.saw((EV_KEY, SOUTH, 1), ms(500));
         assert_eq!(r.due(ms(9000)), None);
     }
@@ -296,5 +319,10 @@ mod tests {
         let evs: Vec<_> = moves.iter().filter_map(|&(c, v)| s.event(c, v)).collect();
         assert_eq!(evs, [(3, 0x10, 1), (3, 0x10, 0), (3, 0x10, -1), (3, 0x11, -1), (3, 0x11, 0)]);
         assert_eq!(s.event(2, 0), None);
+        // Tilted down as it is opened: no press until it was let go.
+        let mut s = Stick::at([(127, 127); 2], [128, 253]);
+        assert_eq!(s.holds().collect::<Vec<_>>(), [BTN_DPAD_DOWN]);
+        let evs: Vec<_> = [240, 200, 150, 128, 250].iter().filter_map(|&v| s.event(1, v)).collect();
+        assert_eq!(evs, [(3, 0x11, 0), (3, 0x11, 1)]);
     }
 }

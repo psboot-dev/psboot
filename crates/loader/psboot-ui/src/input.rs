@@ -261,16 +261,30 @@ fn typed_held(codes: &[u16]) -> Option<char> {
     keymap::typed(*codes.iter().find(|c| !shift(c))?, codes.iter().any(shift), false, false)
 }
 
-/// What a menu that ended for news had of its devices' keys held ([`Inputs::carry`]), for the menu that goes on.
-static CARRIED: Mutex<Vec<(PathBuf, Vec<u8>)>> = Mutex::new(vec![]);
+/// The buttons of a pad that are down, by their places: its keys `down`, its d-pad and its stick.
+fn buttons_down(f: &File, down: &[u8], p: &pad::Profile, stick: Option<&pad::Stick>) -> Vec<u16> {
+    let keys = (0..=KEY_MAX as u16).filter(|&c| evdev::has(down, c)).filter_map(|c| p.key(c));
+    let hats = [ABS_HAT0X, ABS_HAT0Y].into_iter().filter_map(|c| bind::pressed(EV_ABS, c, evdev::abs_info(f, c)[0]));
+    keys.chain(hats).chain(stick.into_iter().flat_map(|s| s.holds())).collect()
+}
+
+/// What a menu that ended for news had of a device ([`Inputs::carry`]), for the menu that goes on: the keys held
+/// since before it, and the button that repeats.
+struct Carried {
+    path: PathBuf,
+    held: Vec<u8>,
+    repeat: pad::Repeat,
+}
+
+static CARRIED: Mutex<Vec<Carried>> = Mutex::new(vec![]);
 
 /// Event devices, the serial console's keys for the menu, and the pads' profiles.
 pub(crate) struct Inputs {
     devs: Vec<Dev>,
     term: Option<Term>,
     profiles: Vec<pad::Profile>,
-    /// For the first scan: the keys a menu before this one had as held, by device.
-    carried: Vec<(PathBuf, Vec<u8>)>,
+    /// For the first scan: what a menu before this one had.
+    carried: Vec<Carried>,
     /// A key held since before the screen repeated ([`Inputs::held`]).
     stale: bool,
 }
@@ -296,8 +310,8 @@ impl Inputs {
 
     /// The menu ends for news: the next one's [`Inputs::resumed`] go on from these.
     pub(crate) fn carry(&self) {
-        let held = self.devs.iter().map(|d| (d.path.clone(), d.held.0.clone())).collect();
-        *CARRIED.lock().unwrap_or_else(|e| e.into_inner()) = held;
+        let of = |d: &Dev| Carried { path: d.path.clone(), held: d.held.0.clone(), repeat: d.repeat };
+        *CARRIED.lock().unwrap_or_else(|e| e.into_inner()) = self.devs.iter().map(of).collect();
     }
 
     /// Whether a key held since before the screen repeated since this was last asked: no key, but someone is there.
@@ -324,16 +338,18 @@ impl Inputs {
             if let Ok(f) = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&p) {
                 evdev::grab(&f);
                 let down = evdev::down(&f);
-                let held = match carried.iter().find(|c| c.0 == p) {
-                    Some(c) => Held(c.1.clone()).still(&down),
-                    None => Held::of(down),
-                };
                 let pad = pad::find(&self.profiles, &f).map(|i| self.profiles[i].having(&evdev::bits(&f, EV_KEY)));
                 let kind = pointer::kind(&f);
                 let stick = pad.as_ref().and_then(|_| pad::Stick::of(&f));
                 pads |= pad.is_some();
-                let (track, repeat) = Default::default();
-                self.devs.push(Dev { path: p, kind, file: f, held, track, pad, stick, repeat });
+                let (held, repeat) = match carried.iter().find(|c| c.path == p) {
+                    Some(c) => {
+                        let buttons = pad.as_ref().map(|p| buttons_down(&f, &down, p, stick.as_ref()));
+                        (Held(c.held.clone()).still(&down), c.repeat.still(&buttons.unwrap_or_default()))
+                    }
+                    None => (Held::of(down), Default::default()),
+                };
+                self.devs.push(Dev { path: p, kind, file: f, held, track: Default::default(), pad, stick, repeat });
             }
         }
         pads
