@@ -1,6 +1,7 @@
 //! A [`View`] of a disk as a block device of its own, `/dev/nbdN`, this process answering for it: the table in memory
 //! ([`Shown::table`]), the stretch on the disk. Nothing outside the stretch is ever written, whatever writes to the
-//! device. A partitioning tool takes it for a disk: blivet does not take a loop or device-mapper device for one.
+//! device, nor in a partition there that is not Linux's before the tool deleted it. A partitioning tool takes it for a
+//! disk: blivet does not take a loop or device-mapper device for one.
 use crate::{Res, ok, wait_for};
 use psboot_blk::gpt::{self, Entry};
 use psboot_blk::view::{View, linux};
@@ -36,6 +37,8 @@ const PARTS: &str = "max_part=31";
 /// What answers for the device.
 pub struct Shown {
     view: View,
+    /// Its partitions that are not Linux's, by its LBAs, and whether each has to stay.
+    others: Vec<(Entry, bool)>,
     /// The view's size, holding only its table: what is before and after the stretch.
     table: File,
     disk: File,
@@ -46,8 +49,12 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// `view` of `disk`, its table with those of the disk's `entries` that are in it.
-    pub fn new(disk: File, view: View, entries: &[Entry], guid: &str) -> Res<Shown> {
+    /// `view` of `disk`, its table with those of the disk's `entries` that are in it; `stay` are those (their numbers
+    /// on the disk) that are never written, whatever becomes of them in the view's table.
+    pub fn new(disk: File, view: View, entries: &[Entry], stay: &[u32], guid: &str) -> Res<Shown> {
+        let stays = |e: &Entry| entries.iter().any(|x| x.uuid == e.uuid && stay.contains(&x.n));
+        let shown = view.entries(entries);
+        let others = shown.iter().filter(|e| !linux(&e.kind)).map(|e| (e.clone(), stays(e))).collect();
         let name = CString::new("psboot-view").expect("no NUL");
         let fd = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
         if fd < 0 {
@@ -56,9 +63,9 @@ impl Shown {
         let table = unsafe { File::from_raw_fd(fd) };
         table
             .set_len(view.sectors() * view.sector)
-            .and_then(|()| gpt::write(&table, &view.layout(guid), &view.entries(entries)))
+            .and_then(|()| gpt::write(&table, &view.layout(guid), &shown))
             .map_err(|e| format!("the view's table: {e}"))?;
-        Ok(Shown { view, table, disk, refused: false.into(), failed: false.into() })
+        Ok(Shown { view, others, table, disk, refused: false.into(), failed: false.into() })
     }
 
     /// The used entries of the view's table now.
@@ -66,14 +73,18 @@ impl Shown {
         gpt::both(&self.table, self.view.sector).map(|(_, t)| t)
     }
 
-    /// The bytes of the stretch that the view's table gives partitions of a type that is not Linux's, which the disk's
-    /// table does not take; None while a tool is half way through writing the table.
+    /// The bytes of the stretch not to write: the partitions there that are not Linux's, each until the view's table
+    /// has it no more, and what that table gives a new one of such a type, which the disk's does not take. None while
+    /// a tool is half way through writing the table.
     fn closed(&self) -> Option<Vec<Range<u64>>> {
         let bytes = |e: &Entry| {
             let (first, end) = (e.first_lba.max(self.view.head()), e.last_lba.saturating_add(1).min(self.view.tail()));
             first * self.view.sector..end * self.view.sector
         };
-        Some(self.table().ok()?.iter().filter(|e| !linux(&e.kind)).map(bytes).collect())
+        let now = self.table().ok()?;
+        let there = |x: &Entry| now.iter().any(|e| e.uuid.eq_ignore_ascii_case(&x.uuid));
+        let others = self.others.iter().filter(|(x, stays)| *stays || there(x)).map(|(x, _)| x);
+        Some(others.chain(now.iter().filter(|e| !linux(&e.kind))).map(bytes).collect())
     }
 
     /// An error of the disk's own, which the error of a refused write does not stand for.
@@ -112,7 +123,7 @@ impl Shown {
     /// cannot format a partition that the disk will not have.
     fn serve(&self, mut s: impl Read + Write) -> io::Result<()> {
         let stretch = self.view.head() * self.view.sector..self.view.tail() * self.view.sector;
-        let mut closed = vec![];
+        let mut closed = self.closed().ok_or(io::ErrorKind::InvalidData)?;
         let mut buf = vec![];
         loop {
             let mut r = [0; 28];
@@ -251,6 +262,7 @@ impl Drop for Nbd {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use psboot_blk::free::APFS;
     use psboot_blk::gpt::{ESP, LINUX_DATA};
 
     const DISK: &str = "01234567-89ab-cdef-0123-456789abcdef";
@@ -268,6 +280,30 @@ mod tests {
         f
     }
 
+    /// Closed: a partition that is not Linux's while the table has it, whatever its type there; one that stays, always.
+    #[test]
+    fn others_are_closed_until_deleted() {
+        let mib = 256;
+        let was =
+            [e(1, ESP, mib, 2 * mib - 1), e(2, APFS, 2 * mib, 9 * mib - 1), e(3, LINUX_DATA, 9 * mib, 10 * mib - 1)];
+        let view = View { sector: 4096, first: mib, last: 12 * mib - 1 };
+        let shown = Shown::new(in_memory(16 * MIB), view, &was, &[1], DISK).unwrap();
+        let (esp, macos) = (MIB..2 * MIB, 2 * MIB..9 * MIB);
+        let left = |now: &[Entry]| {
+            gpt::write(&shown.table, &view.layout(DISK), now).unwrap();
+            shown.closed().unwrap().into_iter().map(|r| r.start / MIB..r.end / MIB).collect::<Vec<_>>()
+        };
+        let mibs = |r: &Range<u64>| r.start / MIB..r.end / MIB;
+        let all = view.entries(&was);
+        let closed = shown.closed().unwrap();
+        assert!(closed.contains(&esp) && closed.contains(&macos) && !closed.iter().any(|r| r.end > macos.end));
+        // Smaller, and Linux's.
+        let small = Entry { kind: LINUX_DATA.into(), last_lba: 3 * mib - 1, ..all[1].clone() };
+        assert!(left(&[all[0].clone(), small]).contains(&mibs(&macos)));
+        assert_eq!(left(&[]), [mibs(&esp)]);
+        assert_eq!(left(&[e(9, LINUX_DATA, 2 * mib, 9 * mib - 1)]), [mibs(&esp)]);
+    }
+
     #[test]
     fn only_the_stretch_is_written() {
         for sector in [512u64, 4096] {
@@ -278,7 +314,7 @@ mod tests {
             let mib = MIB / sector;
             let was = [e(1, ESP, mib, 4 * mib - 1), e(2, LINUX_DATA, 5 * mib, 8 * mib - 1)];
             let view = View { sector, first: 4 * mib, last: 12 * mib - 1 };
-            let shown = Shown::new(disk.try_clone().unwrap(), view, &was, DISK).unwrap();
+            let shown = Shown::new(disk.try_clone().unwrap(), view, &was, &[], DISK).unwrap();
             assert_eq!(shown.table().unwrap(), view.entries(&was));
             let (mut k, ours) = UnixStream::pair().unwrap();
             let size = view.sectors() * sector;
