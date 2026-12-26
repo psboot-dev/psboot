@@ -11,6 +11,7 @@ use psboot_blk::gpt::{self, Damaged, Entry};
 use psboot_blk::view;
 use psboot_images::installer::{self, CANCEL, COMMAND, CONF, FREE, PART, Words};
 use psboot_images::known::{self, Known};
+use psboot_images::registry::Reference;
 use psboot_images::settings::{self, Backend, Filesystem, SharedEsp, get};
 use std::fs;
 use std::io::Write;
@@ -49,10 +50,19 @@ pub(crate) fn installer() -> Option<&'static dyn Installer> {
     let found = FOUND.get_or_init(|| {
         let conf = fs::read_to_string(Path::new("/").join(CONF)).ok().filter(|_| command().exists())?;
         let update = installer::update(&conf).map_err(|e| log!("install: {CONF}: {e}")).ok().flatten();
+        for why in unread(&conf) {
+            log!("install: {CONF}: {why}");
+        }
         let leak = |s: &str| -> &'static str { Box::leak(s.into()) };
         Some(Free { images: known::read(&conf), update: update.map(leak) })
     });
     found.as_ref().map(|f| f as &dyn Installer)
+}
+
+/// The image= lines of `conf` that [`known::read`] leaves out, each with why.
+pub(crate) fn unread(conf: &str) -> Vec<String> {
+    let why = |v: &str| Reference::parse(v.split(' ').next()?).err();
+    settings::all(conf, settings::IMAGE).filter_map(why).map(|e| format!("{}={e}", settings::IMAGE)).collect()
 }
 
 /// The partitions of `d` as its GPT has them.
@@ -196,10 +206,12 @@ fn fit(s: &str, max: usize) -> &str {
     words.filter(|w| !w.is_empty()).unwrap_or(&s[..max])
 }
 
-/// The root's label for the image `name`: its letters, digits, - and _, 12 at most (as XFS takes) in whole words
-/// where it has them, "linux" for none;
-/// with -2, -3... while a partition on a drive here has it.
-pub(crate) fn label(name: &str, drives: &[Drive]) -> String {
+/// The root's label for `image`, a reference: its repository's last part, its letters, digits, - and _, 12 at most
+/// (as XFS takes) in whole words where it has them, "linux" for none; with -2, -3... while a partition on a drive here
+/// has it.
+pub(crate) fn label(image: &str, drives: &[Drive]) -> String {
+    let repository = Reference::parse(image).map(|r| r.repository).unwrap_or_default();
+    let name = repository.rsplit('/').next().unwrap_or_default();
     let ok = |c: &char| c.is_ascii_alphanumeric() || "-_".contains(*c);
     let all: String = name.chars().map(|c| c.to_ascii_lowercase()).filter(ok).collect();
     let base = fit(&all, 12).to_string();

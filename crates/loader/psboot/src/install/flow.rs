@@ -95,7 +95,8 @@ fn images_flow(
     let known = i.images();
     let some = |found: &Found, live: bool| {
         let images = images(&found.layouts, &known);
-        let offers = if live { live::offers(found, Some(i).filter(|i| i.stores()), &known) } else { vec![] };
+        let mut offers = if live { live::offers(found, Some(i).filter(|i| i.stores()), &known) } else { vec![] };
+        offers.retain(|o| net.is_some() || !matches!(o, Offer::Download(_)));
         // Those stored under no reference are only tried.
         let (offers, only): (Vec<Offer>, Vec<Offer>) =
             offers.into_iter().partition(|o| images.iter().any(|m| m.image == o.image()));
@@ -198,7 +199,7 @@ fn another(s: &mut dyn Screens, last: &str, images: &[Image], known: &[Known]) -
     let mut note = "A bootc image for this machine, as quay.io/fedora/fedora-bootc:45".to_string();
     loop {
         text = s.ask("Image", &note, &text)?;
-        match Reference::parse(text.trim()) {
+        match typed_reference(&text) {
             Ok(r) => {
                 let image = r.to_string();
                 let listed = images.iter().find(|m| m.image == image).cloned();
@@ -208,6 +209,15 @@ fn another(s: &mut dyn Screens, last: &str, images: &[Image], known: &[Known]) -
             Err(e) => note = e,
         }
     }
+}
+
+/// The reference typed, also as it is pasted: from a browser with https://, as skopeo writes it with docker://.
+pub(crate) fn typed_reference(text: &str) -> Result<Reference, String> {
+    let text = text.trim();
+    if text.starts_with("http://") {
+        return Err(format!("{text}: only a registry with https"));
+    }
+    Reference::parse(["https://", "docker://"].iter().find_map(|s| text.strip_prefix(s)).unwrap_or(text))
 }
 
 /// Where the system goes: a drive, and what of it.
@@ -292,8 +302,8 @@ fn after_image(
         }
         let text = settings_text(image, &target, fs, backend).and_then(|text| match &place {
             Place::Erased => Ok(text),
-            Place::Free(_, gib) => free::settings(text, &free::label(&image.name, &found.drives), *gib, esp),
-            Place::Hand(h) => free::settings(text + &h.parts()?, &h.label(&image.name, &found.drives), None, esp),
+            Place::Free(_, gib) => free::settings(text, &free::label(&image.image, &found.drives), *gib, esp),
+            Place::Hand(h) => free::settings(text + &h.parts()?, &h.label(&image.image, &found.drives), None, esp),
         });
         let text = match text {
             Ok(t) => t,

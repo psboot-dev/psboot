@@ -538,6 +538,24 @@ fn without_a_network() {
     ]);
 }
 
+/// A reference as it is pasted.
+#[test]
+fn a_reference_with_its_scheme() {
+    let read = |s: &str| super::flow::typed_reference(s).map(|r| r.to_string());
+    for s in ["quay.io/o/b:45", " https://quay.io/o/b:45\n", "docker://quay.io/o/b:45"] {
+        assert_eq!(read(s), Ok("quay.io/o/b:45".into()), "{s}");
+    }
+    assert_eq!(read("http://quay.io/o/b:45"), Err("http://quay.io/o/b:45: only a registry with https".into()));
+}
+
+#[test]
+fn image_lines_that_cannot_be_read() {
+    let conf = "image=quay.io/o/b B\nimage=https://ghcr.io/me/os:1 My OS\nupdate=https://o/\nimage=ghcr.io/Me/os\n";
+    let why = "bad repository name (lowercase letters, digits and ._- between them)";
+    let want = ["https://ghcr.io/me/os:1", "ghcr.io/Me/os"].map(|i| format!("image={i}: {why}"));
+    assert_eq!(free::unread(conf), want);
+}
+
 /// An image that is not listed: its reference typed, asked again while it is none; one that is listed is that one.
 #[test]
 fn another_image() {
@@ -786,6 +804,21 @@ mod try_linux {
         ]);
     }
 
+    /// An image stored on a drive the installer does not store on: tried once it is downloaded, with a network.
+    #[test]
+    fn no_download_without_a_network() {
+        let i = StandIn { stores: true, ..Default::default() };
+        let screens = |net| {
+            let mut k = Keys::new(&[Some(0), None, None]);
+            let mut boot = |_: &Try| -> String { panic!("nothing to boot") };
+            let look = || Found { layouts: vec![stored("sdx", &d('a'), "bazzite")], ..found() };
+            crate::install::flow(&mut k, &i, &look, net, Some(&mut boot));
+            k.seen.join("\n")
+        };
+        assert!(screens(Some("eth0")).contains("Try without installing | In memory, once it is downloaded"));
+        assert!(!screens(None).contains("Try without installing"));
+    }
+
     #[test]
     fn a_store_that_fails_boots_nothing() {
         let i =
@@ -892,17 +925,17 @@ fn free_space_where_it_can_be_used() {
         ]
     );
     assert_eq!(free::sizes(20 << 30).len(), 1);
-    // Labels: the image's name, another where a partition has it.
+    // Labels: the repository's last part, another where a partition has it.
     let mut d = free_drives();
-    assert_eq!(free::label("Bluefin DX", &d), "bluefindx");
-    assert_eq!(free::label("…", &d), "linux");
+    assert_eq!(free::label("ghcr.io/ublue-os/bluefin.dx:stable", &d), "bluefindx");
+    assert_eq!(free::label("quay.io/fedora/fedora-bootc:45", &d), "fedora-bootc");
+    assert_eq!(free::label("Not a reference", &d), "linux");
     d[1].parts[1].name = "psboot:bluefindx".into();
     d[1].parts[0].label = "bluefindx-2".into();
-    assert_eq!(free::label("Bluefin DX", &d), "bluefindx-3");
+    assert_eq!(free::label("ghcr.io/ublue-os/bluefin.dx:stable", &d), "bluefindx-3");
     assert_eq!(free::label("a-very-long-name", &d), "a-very-long");
     assert_eq!(free::label("almalinux-base", &d), "almalinux");
     assert_eq!(free::label("averyverylongname", &d), "averyverylon");
-    assert_eq!(free::label("-_-_-_-_-_-_-_", &d), "-_-_-_-_-_-_");
     d[1].parts[1].name = "psboot:a-very-long".into();
     assert_eq!(free::label("a-very-long-name", &d), "a-very-2");
     assert_eq!(free::settings("image=x\n".into(), "a", Some(64), None), Ok("image=x\nlabel=a\nsize_gib=64\n".into()));
@@ -958,7 +991,7 @@ fn an_install_in_free_space() {
         [(
             format!(
                 "image={O}bluefin:stable\nfilesystem=xfs\nbackend=ostree\ntarget=free\ndrive=sda\n\
-                 drive_size=274877906944\nlabel=bluefin\n"
+                 drive_size=274877906944\nlabel=ps5-bluefin\n"
             ),
             Some("eth0".into())
         )]
@@ -1062,7 +1095,7 @@ fn a_drive_divided_by_hand() {
     assert_eq!(*i.divided.lock().unwrap(), ["the tool", "sda"]);
     let started = i.started.lock().unwrap();
     let want = format!(
-        "target=part\ndrive=sda\ndrive_size={}\nroot_part={}\nhome_part={}\nlabel=bluefin\nesp=/dev/sda1\n",
+        "target=part\ndrive=sda\ndrive_size={}\nroot_part={}\nhome_part={}\nlabel=ps5-bluefin\nesp=/dev/sda1\n",
         256u64 << 30,
         guid(4),
         guid(2)
@@ -1138,7 +1171,7 @@ fn composefs_beside_psboot() {
     ]);
     let started = i.started.lock().unwrap();
     assert!(started[0].0.contains("backend=composefs\n"), "{}", started[0].0);
-    assert!(started[0].0.ends_with("label=bluefin\nesp=/dev/nvme0n1p4\n"), "{}", started[0].0);
+    assert!(started[0].0.ends_with("label=ps5-bluefin\nesp=/dev/nvme0n1p4\n"), "{}", started[0].0);
 }
 
 /// psboot-install itself, as a Mac's psboot has it: the backend is asked for whatever the file system, composefs
