@@ -55,6 +55,68 @@ index 00000000..b6969100
 +
 +/ {
 +};
+diff --git a/arch/x86/cpu/coreboot/sdram.c b/arch/x86/cpu/coreboot/sdram.c
+index 81604ee1..84519f19 100644
+--- a/arch/x86/cpu/coreboot/sdram.c
++++ b/arch/x86/cpu/coreboot/sdram.c
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include <init.h>
++#include <linux/sizes.h>
+ #include <asm/e820.h>
+ #include <asm/cb_sysinfo.h>
+ #include <asm/global_data.h>
+@@ -28,7 +29,12 @@ unsigned int install_e820_map(unsigned int max_entries,
+  */
+ phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
+ {
+-	uintptr_t dest_addr = 0;
++	/*
++	 * psboot: below U-Boot board_f puts the frame buffer, the heap, the
++	 * tables and the stack. A region with room for those first.
++	 */
++	phys_size_t all = total_size + CONFIG_SYS_MALLOC_LEN + SZ_64M;
++	uintptr_t dest_addr = 0, small = 0;
+ 	int i;
+ 
+ 	for (i = 0; i < lib_sysinfo.n_memranges; i++) {
+@@ -47,13 +53,20 @@ phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
+ 		if (end > 0xffffffffULL)
+ 			end = 0x100000000ULL;
+ 		/* Skip this region if it's too small. */
+-		if (end - start < total_size)
++		if (end <= start || end - start < total_size)
+ 			continue;
++		if (end - start < all) {
++			if (end > small)
++				small = end;
++			continue;
++		}
+ 
+ 		/* Use this address if it's the largest so far. */
+ 		if (end > dest_addr)
+ 			dest_addr = end;
+ 	}
++	if (!dest_addr)
++		dest_addr = small;
+ 
+ 	/* If no suitable area was found, return an error. */
+ 	if (!dest_addr)
+diff --git a/arch/x86/include/asm/cb_sysinfo.h b/arch/x86/include/asm/cb_sysinfo.h
+index 5864b270..937e7c12 100644
+--- a/arch/x86/include/asm/cb_sysinfo.h
++++ b/arch/x86/include/asm/cb_sysinfo.h
+@@ -12,7 +12,8 @@
+ #include <linux/types.h>
+ 
+ /* Maximum number of memory range definitions */
+-#define SYSINFO_MAX_MEM_RANGES	32
++/* psboot: its shim hands on up to 128 E820 entries, and RAM cut at its holes */
++#define SYSINFO_MAX_MEM_RANGES	160
+ /* Allow a maximum of 8 GPIOs */
+ #define SYSINFO_MAX_GPIOS	8
+ /* Up to 10 MAC addresses */
 diff --git a/arch/x86/include/asm/e820.h b/arch/x86/include/asm/e820.h
 index a535818b..a94c27b3 100644
 --- a/arch/x86/include/asm/e820.h
