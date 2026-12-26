@@ -1,8 +1,8 @@
 //! What systemd-stub measures of a UKI it starts: the profile's number unless 0 (PCR 12), the profile's sections,
 //! each its name with a NUL and then its data (PCR 11), the arguments it was given and then the addons' (PCR 12),
 //! as UCS-2 with a NUL, the addons' DeviceTrees, microcode, the last first, and initrds (PCR 12). And psboot-stub's
-//! own `nr_cpus=1` (PCR 12); its `lockdown=integrity` follows from Secure Boot, which PCR 7 holds, and from the
-//! arguments measured. On x86, from the handover, what the kernel's EFI stub measures from its PE entry (PCR 9).
+//! own `nr_cpus=1` (PCR 12); its `lockdown=integrity` follows from Secure Boot, which PCR 7 holds. On x86, from the
+//! handover, what the kernel's EFI stub measures from its PE entry (PCR 9).
 use crate::addon::{Addon, Addons};
 use crate::efi::{self, pages};
 use crate::pe::{Pe, section};
