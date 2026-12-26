@@ -167,10 +167,10 @@ Usage:
                                  again from its other copy; the partitions stay as they are
   psboot-install partitioner     download the partitioning tool into RAM
   psboot-install partition DRIVE [-- PROGRAM ARGS...]
-                                 run it, or PROGRAM, on DRIVE's free space and Linux partitions, each stretch of
-                                 them a disk of its own (PSBOOT_DISKS: their nodes): no other partition of DRIVE
-                                 is on it. What the tool formats is written at once, DRIVE's partition table when
-                                 it ends
+                                 run it, or PROGRAM, on DRIVE as a disk of its own (PSBOOT_DISKS: its node), a
+                                 Mac's without its iBoot and recovery. What the tool formats is written at once,
+                                 DRIVE's partition table when it ends. Partitions that are not Linux's can only be
+                                 deleted (PSBOOT_OTHERS: them, and what is lost)
   psboot-install store IMAGE --to DRIVE [--live]
                                  store IMAGE, the installer runtime and the kernel bundle IMAGE needs, if any, in
                                  the image store (psboot/images/) on DRIVE, a FAT, exFAT or ext4 partition or the
