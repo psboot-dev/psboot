@@ -20,7 +20,10 @@ pub unsafe fn find(st: &SystemTable) {
     }
     let started = unsafe { marked(STARTED, STARTED_MAGIC) };
     unsafe { SHIM = Some(started) };
-    let f = unsafe { ptr::read_volatile(hook_at(started, marked(slots::STAMP, slots::MAGIC)) as *const u64) };
+    if !this_boots(started, unsafe { marked(slots::STAMP, slots::MAGIC) }) {
+        return;
+    }
+    let f = unsafe { ptr::read_volatile(slots::HOOK as *const u64) };
     if !crate::efi::enforced(st) && (RESV..RESV + RESV_SIZE).contains(&f) {
         unsafe { HOOK = f as usize };
     }
@@ -34,10 +37,10 @@ unsafe fn marked(a: u64, magic: [u8; 8]) -> u64 {
     }
 }
 
-/// Where this boot's shim left its hook. After a warm reboot into a 0.1 shim RAM still has another boot's slots,
-/// stamped with that boot's TSC.
-fn hook_at(started: u64, stamped: u64) -> u64 {
-    if started != 0 && stamped == started { slots::HOOK } else { slots::OLD_HOOK }
+/// Whether the slots are of the shim that started at `started`: RAM may still have another boot's, stamped with that
+/// boot's TSC.
+fn this_boots(started: u64, stamped: u64) -> bool {
+    started != 0 && stamped == started
 }
 
 /// Under the shim: the TSC when it started, 0 when it did not say.
@@ -63,15 +66,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_hook_is_this_boots() {
+    fn the_slots_are_this_boots() {
         let at = |started: u64, magic: [u8; 8], tsc: u64| {
             let page = [magic, tsc.to_le_bytes()];
-            hook_at(started, unsafe { marked(&raw const page as u64, slots::MAGIC) })
+            this_boots(started, unsafe { marked(&raw const page as u64, slots::MAGIC) })
         };
-        assert_eq!(at(7, slots::MAGIC, 7), slots::HOOK);
-        // A 0.1 shim, over nothing and over what another shim left; one that did not say when it started.
-        assert_eq!(at(7, [0; 8], 7), slots::OLD_HOOK);
-        assert_eq!(at(7, slots::MAGIC, 6), slots::OLD_HOOK);
-        assert_eq!(at(0, slots::MAGIC, 0), slots::OLD_HOOK);
+        assert!(at(7, slots::MAGIC, 7));
+        // Nothing there, what another boot left, and a shim that did not say when it started.
+        assert!(!at(7, [0; 8], 7) && !at(7, slots::MAGIC, 6) && !at(0, slots::MAGIC, 0));
     }
 }

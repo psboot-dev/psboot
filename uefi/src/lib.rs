@@ -428,7 +428,6 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     wr(slots::MORE + 8, if more { rdsz - end } else { 0 });
     let p = platform(bp);
     wr(slots::HOOK, p.hook);
-    wr(slots::OLD_HOOK, p.hook);
     wr(slots::STAMP, slots::MAGIC);
     wr(slots::STAMP + 8, rd::<u64>(STARTED + 8));
     let n = p.env.len().min(0xfff);
