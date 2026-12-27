@@ -4,7 +4,7 @@ use crate::dm;
 use psboot_blk::gpt::le;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_rt::log;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
@@ -156,6 +156,8 @@ const LABEL: &[u8] = b"LABELONE";
 const MDA_MAGIC: &[u8] = b" LVM2 x[5A%r0N*>";
 /// The most metadata text read: LVM's own areas are a MiB.
 const METADATA_MAX: u64 = 8 << 20;
+/// The most logical volumes of a group that is made: each costs every scan a look at the mapped devices.
+const VOLUMES_MAX: usize = 4096;
 const CRC_INITIAL: u32 = 0xf597_a6cf;
 
 /// LVM's CRC-32: zlib's polynomial, from [`CRC_INITIAL`], not inverted.
@@ -264,24 +266,19 @@ fn table(vg: &V, lv: &V, pvs: &BTreeMap<&str, (PathBuf, u64)>) -> Result<Vec<dm:
 }
 
 /// What was logged of volumes that could not be made: each is tried again at every scan, and said once.
-static FAILED: Mutex<Vec<String>> = Mutex::new(vec![]);
+static FAILED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Whether `text` was not logged before; it counts as logged from now on.
 fn unsaid(text: &str) -> bool {
-    let mut said = FAILED.lock().unwrap();
-    let new = !said.iter().any(|s| s == text);
-    if new {
-        said.push(text.into());
-    }
-    new
+    FAILED.lock().unwrap().insert(text.into())
 }
 
-/// The newest metadata of each volume group in `texts`, by its id: (id, name, group).
+/// The newest metadata of each volume group in `texts`, by its id: (id, name, group). A text is one group's.
 fn groups<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<(String, String, V)> {
     let mut vgs: BTreeMap<String, (u64, String, V)> = BTreeMap::new();
     for top in texts.filter_map(parse) {
         let V::Sec(top) = top else { continue };
-        for (name, vg) in top.into_iter().filter(|(_, v)| matches!(v, V::Sec(_))) {
+        if let Some((name, vg)) = top.into_iter().find(|(_, v)| matches!(v, V::Sec(_))) {
             let (id, seq) = (vg.s("id").unwrap_or_default().to_string(), vg.n("seqno").unwrap_or(0));
             if vgs.get(&id).is_none_or(|(s, ..)| seq > *s) {
                 vgs.insert(id, (seq, name, vg));
@@ -344,6 +341,13 @@ fn pvs<'a>(vg: &'a V, found: &[(PathBuf, String, String)]) -> BTreeMap<&'a str, 
     pvs
 }
 
+/// The visible logical volumes of `vg`, by name.
+fn volumes(vg: &V) -> Vec<(&String, &V)> {
+    let visible = |lv: &V| matches!(lv.get("status"), Some(V::A(s)) if s.contains(&V::S("VISIBLE".into())));
+    let all = vg.get("logical_volumes").into_iter().flat_map(V::sections);
+    all.filter(|(_, lv)| visible(lv)).collect()
+}
+
 /// Makes every visible logical volume it can; returns the new ones.
 pub fn activate() -> Vec<PathBuf> {
     let found: Vec<(PathBuf, String, String)> =
@@ -369,11 +373,17 @@ pub fn activate() -> Vec<PathBuf> {
             }
             continue;
         }
+        let volumes = volumes(vg);
+        if volumes.len() > VOLUMES_MAX {
+            if unsaid(&format!("{name} {id} volumes")) {
+                log!("{name}: more than {VOLUMES_MAX} volumes; they are left alone");
+            }
+            continue;
+        }
         let pvs = pvs(vg, &found);
-        for (lv_name, lv) in vg.get("logical_volumes").map(|v| v.sections().collect::<Vec<_>>()).unwrap_or_default() {
-            let visible = matches!(lv.get("status"), Some(V::A(s)) if s.contains(&V::S("VISIBLE".into())));
+        for (lv_name, lv) in volumes {
             let dm = dm_name(name, lv_name);
-            if !visible || psboot_rt::mapped(&dm).is_some() {
+            if psboot_rt::mapped(&dm).is_some() {
                 continue;
             }
             match table(vg, lv, &pvs).and_then(|t| dm::create(&dm, &t).map_err(|e| e.to_string())) {
@@ -460,6 +470,9 @@ version = 1
         let t: Vec<_> = t.iter().map(|t| (t.start, t.len, t.kind, t.params.as_str())).collect();
         assert_eq!(t, [(0, 16384, "linear", "/dev/dm-0 2048"), (16384, 8192, "linear", "/dev/dm-0 34816")]);
         assert!(table(vg, lvs.get("pool").unwrap(), &pvs).is_err());
+        assert_eq!(volumes(vg).iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["root", "pool"]);
+        let hidden = parse(&META.replace(", \"VISIBLE\"", "")).unwrap();
+        assert!(volumes(hidden.sections().next().unwrap().1).is_empty());
         assert!(table(vg, lvs.get("root").unwrap(), &BTreeMap::new()).is_err());
         let found =
             [(PathBuf::from("/dev/dm-0"), "Zx3Kp1-1111-2222-3333-4444-5555-666666".replace('-', ""), META.into())];
@@ -489,6 +502,7 @@ version = 1
         let texts = [vg("a", "id1", 2), vg("a", "id1", 5), vg("a", "id2", 9), vg("b", "id0", 1)];
         let found = groups(texts.iter().map(String::as_str));
         let found: Vec<_> = found.iter().map(|(i, n, v)| (i.as_str(), n.as_str(), v.n("seqno").unwrap())).collect();
+        assert_eq!(groups([vg("a", "id1", 2) + &vg("b", "id2", 1)].iter().map(String::as_str)).len(), 1);
         assert_eq!(found, [("id0", "b", 1), ("id1", "a", 5), ("id2", "a", 9)]);
         let mut names = BTreeMap::new();
         let owners: Vec<bool> = found.iter().map(|(id, name, _)| owns(&mut names, name, id)).collect();
