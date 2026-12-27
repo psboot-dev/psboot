@@ -103,6 +103,12 @@ pub(crate) fn version() -> String {
     psboot_core::version::version(env!("CARGO_PKG_VERSION"), option_env!("PSBOOT_BUILD_ID").unwrap_or_default())
 }
 
+/// Whether the psboot.efi `uki` is for `machine` and not older than this psboot, in `psbootctl update`'s order: one
+/// a platform's psboot gives way to.
+pub fn not_older(uki: &std::path::Path, machine: &str) -> bool {
+    std::fs::File::open(uki).is_ok_and(|mut f| psboot_core::version::not_older(&mut f, machine, &version()))
+}
+
 /// The screen psboot keeps from its start: the kernel's lines and its own off the console unless psboot.quiet=0,
 /// the log over the boot logo unless psboot.logo_log=0. Before what takes a while, as loading the drivers does.
 /// Before that, psboot started by its /init to ask [`kexec::ASK_LOCKED`] answers and ends.
