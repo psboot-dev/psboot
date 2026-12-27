@@ -41,9 +41,17 @@ pub fn conf(text: &[u8]) -> Mode {
     })
 }
 
-/// Whether a timeout, loader.conf's or a variable's, shows the menu.
+/// Whether a timeout, loader.conf's, a variable's or `psboot.menu=`'s, shows the menu.
 fn shows(timeout: impl Iterator<Item = u16> + Clone) -> bool {
-    timeout.clone().eq(ascii("menu-force")) || number(timeout).is_some_and(|n| n > 0)
+    let zero = b'0' as u16;
+    let seconds = timeout.clone().all(|c| (zero..=b'9' as u16).contains(&c)) && timeout.clone().any(|c| c != zero);
+    seconds || timeout.eq(ascii("menu-force"))
+}
+
+/// The last `psboot.menu=` in psboot's config.
+fn own_menu(config: &[u8]) -> Option<bool> {
+    let words = config.split(u8::is_ascii_whitespace);
+    words.filter_map(|w| w.strip_prefix(b"psboot.menu=")).last().map(|v| shows(v.iter().map(|&b| b as u16)))
 }
 
 /// Decimal digits, as a mode's number can be.
@@ -101,12 +109,14 @@ unsafe fn var<const N: usize>(st: &SystemTable, name: &[u8; N]) -> Option<impl I
     (s == Status::SUCCESS).then(|| v.into_iter().take(len / 2).take_while(|&c| c != 0))
 }
 
-/// `f` of loader.conf.
-unsafe fn loader_conf<T>(bs: &BootServices, li: &LoadedImageProtocol, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
+const LOADER_CONF: &str = "\\loader\\loader.conf";
+
+/// `f` of the text file at `path` beside the image `li`.
+unsafe fn file<T>(bs: &BootServices, li: &LoadedImageProtocol, path: &str, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
     unsafe {
         let root = addon::root(bs, li)?;
         let mut p = Path::new();
-        p.extend(ascii("\\loader\\loader.conf"));
+        p.extend(ascii(path));
         let text = addon::read(bs, root, &p);
         let _ = ((*root).close)(root);
         text.map(|t| {
@@ -117,16 +127,18 @@ unsafe fn loader_conf<T>(bs: &BootServices, li: &LoadedImageProtocol, f: impl Fn
     }
 }
 
-/// Whether the menu is to show by the timeouts psboot takes: `bootctl set-timeout-oneshot`'s, `set-timeout`'s, else
-/// loader.conf's. psboot looks again, and at its own options.
+/// Whether the menu is to show, in psboot's order: by `bootctl set-timeout-oneshot`, `psboot.menu=` in its config,
+/// `bootctl set-timeout`, else loader.conf. psboot looks again, at all its options.
 pub unsafe fn menu(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> bool {
     let conf = |t: &[u8]| values(t, b"timeout").last().is_some_and(|v| shows(v.iter().map(|&b| b as u16)));
     unsafe {
-        var(st, b"LoaderConfigTimeoutOneShot\0").is_some()
-            || match var(st, b"LoaderConfigTimeout\0") {
-                Some(t) => shows(t),
-                None => loader_conf(bs, li, conf) == Some(true),
-            }
+        if var(st, b"LoaderConfigTimeoutOneShot\0").is_some() {
+            return true;
+        }
+        let own = file(bs, li, "\\psboot\\config", own_menu).flatten();
+        own.or_else(|| var(st, b"LoaderConfigTimeout\0").map(shows))
+            .or_else(|| file(bs, li, LOADER_CONF, conf))
+            .unwrap_or(false)
     }
 }
 
@@ -136,7 +148,7 @@ unsafe fn wanted(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) 
         if let Some(n) = var(st, b"LoaderConfigConsoleMode\0").and_then(number) {
             return Mode::Number(n);
         }
-        loader_conf(bs, li, conf).unwrap_or(Mode::Keep)
+        file(bs, li, LOADER_CONF, conf).unwrap_or(Mode::Keep)
     }
 }
 
@@ -230,6 +242,12 @@ mod tests {
         let s = |t: &str| shows(t.encode_utf16());
         assert!(s("3") && s("menu-force"));
         assert!(!s("0") && !s("menu-hidden") && !s("menu-disabled") && !s("") && !s("soon"));
+        assert!(s("18446744073709551615") && !s("00"));
+        assert_eq!(
+            [own_menu(b"psboot.wait=5\nquiet"), own_menu(b"psboot.menu=0 a psboot.menu=5\n")],
+            [None, Some(true)]
+        );
+        assert_eq!(own_menu(b"psboot.menu=5 psboot.menu=0"), Some(false));
         let last = |t: &'static [u8]| values(t, b"timeout").last();
         assert_eq!(last(b"timeout 3\n#timeout 4\n timeout\t\"0\"\r\ntimeouts 5\n"), Some(&b"0"[..]));
         assert_eq!([last(b"default a\n"), last(b"timeout")], [None, Some(&b""[..])]);
