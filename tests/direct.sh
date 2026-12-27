@@ -1,5 +1,5 @@
 #!/bin/bash
-# psboot-stub booting an OS from the ESP or XBOOTLDR itself (psboot.direct=1) beside systemd-boot: each boots the same
+# psboot-stub booting an OS from the ESP or XBOOTLDR itself beside systemd-boot: each boots the same
 # disk in QEMU, and what the OS finds must be the same: the entry, its arguments and initrds, the Boot Loader
 # Interface's variables, and the files' names after it. And what the stub leaves to psboot's Linux, here a stand-in that
 # says why.
@@ -68,7 +68,7 @@ initrd() { # <file> <a file in it to tell it by>
 initrd "$W/psboot.img" psboot
 initrd "$W/initrd-1" initrd-1
 printf '%s\n' "file /initrd-2 $W/init 644" | t cpio > "$W/initrd-2"
-ukify build --stub "$STUB" --linux "$LINUX" --initrd "$W/psboot.img" --cmdline "quiet loglevel=3 psboot.direct=1" \
+ukify build --stub "$STUB" --linux "$LINUX" --initrd "$W/psboot.img" --cmdline "quiet loglevel=3" \
     --output "$W/psboot.efi" > /dev/null
 
 openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=psboot-test -days 3650 -keyout "$W/db.key" -out "$W/db.crt" 2> /dev/null
@@ -253,7 +253,7 @@ case_menu() { # not its to try
     entry "$E/loader/loader.conf" "timeout 1"
     WANT="psboot "
 }
-case_config() { # psboot's config takes it back
+case_config() { # psboot's config turns it off
     case_order
     entry "$E/psboot/config" "psboot.direct=0"
     WANT="psboot "

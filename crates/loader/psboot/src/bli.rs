@@ -80,7 +80,7 @@ pub fn read(dev: Option<&Path>) {
     }
     asked();
     if let Some(why) = efivar::text_of(&efivar::name("StubNotDirect", efivar::PSBOOT)) {
-        log!("psboot.direct: not without psboot's Linux: {why}");
+        log!("psboot-stub did not start the entry itself: {why}");
     }
 }
 
