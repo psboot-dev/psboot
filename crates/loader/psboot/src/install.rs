@@ -4,12 +4,10 @@
 //! installer installs it in the psboot that is running, erasing the drive, or in a new partition of the size chosen
 //! in its free space. The image may be tried first ([`crate::live`]) and, with the installer's store command, one
 //! from the network saved in the image store on a USB drive's partition picked here. "Partition" changes a drive's
-//! partitions or deletes one psboot-install made ([`partition`]), and "Update psboot" in Settings has it put psboot's
-//! new boot files on the partition psboot was started from ([`update`]). psboot reads image stores read-only; what
-//! writes is the installer, started once the drive's erasing, the new partition, what is saved where or what is
-//! deleted is agreed to.
+//! partitions or deletes one psboot-install made ([`partition`]). psboot reads image stores read-only; what writes is
+//! the installer, started once the drive's erasing, the new partition, what is saved where or what is deleted is agreed
+//! to.
 #![cfg_attr(not(feature = "install"), allow(dead_code, unused_imports))]
-use crate::menu::SETTINGS;
 pub(crate) use crate::stores::Layout;
 use crate::{Picked, Place, Plugin, live, log, policy, title, ui};
 
@@ -37,7 +35,6 @@ pub(crate) fn installer() -> Option<&'static dyn Installer> {
 enum Item {
     Install,
     Partition,
-    Update,
 }
 
 impl Item {
@@ -45,17 +42,15 @@ impl Item {
         match self {
             Item::Install => "Install from bootc",
             Item::Partition => "Partition",
-            Item::Update => "Update psboot",
         }
     }
 }
 
-/// The items `i` has in `place`, in order.
-fn shown(i: &dyn Installer, place: Place) -> Vec<Item> {
+/// The items in `place`, in order.
+fn shown(place: Place) -> &'static [Item] {
     match place {
-        Place::Advanced => vec![Item::Install, Item::Partition],
-        SETTINGS if i.updates_from().is_some() => vec![Item::Update],
-        _ => vec![],
+        Place::Advanced => &[Item::Install, Item::Partition],
+        _ => &[],
     }
 }
 
@@ -64,26 +59,26 @@ impl Plugin for Install {
         "install"
     }
 
-    /// Not when locked down: what it boots is not signed, and an update is not either.
+    /// Not when locked down: what it boots is not signed.
     fn items(&self, place: Place) -> Vec<ui::Item> {
-        let Some(i) = installer().filter(|_| policy().typed_boot) else { return vec![] };
-        let version = crate::version();
-        let item = |kind: Item| {
-            let (icon, root, value) = match kind {
-                Item::Install if live::init() => ("install", "An image to install, or only to try".into(), ""),
-                Item::Install => ("install", "An image, on a drive of this machine".into(), ""),
-                Item::Partition => ("disk", "Change a drive's partitions, or remove a system".into(), ""),
-                Item::Update => ("update", update_note(i), short(&version)),
+        if installer().is_none() || !policy().typed_boot {
+            return vec![];
+        }
+        let item = |kind: &Item| {
+            let (icon, root) = match kind {
+                Item::Install if live::init() => ("install", "An image to install, or only to try"),
+                Item::Install => ("install", "An image, on a drive of this machine"),
+                Item::Partition => ("disk", "Change a drive's partitions, or remove a system"),
             };
             let look = ui::Look::system(icon, kind.title(), ui::accent::SYSTEM);
-            ui::Item { title: kind.title().into(), root, value: value.into(), look, ..Default::default() }
+            ui::Item { title: kind.title().into(), root: root.into(), look, ..Default::default() }
         };
-        shown(i, place).into_iter().map(item).collect()
+        shown(place).iter().map(item).collect()
     }
 
     fn picked(&self, place: Place, n: usize) -> Picked {
         let Some(i) = installer() else { return Picked::Nothing };
-        let Some(&kind) = shown(i, place).get(n) else { return Picked::Nothing };
+        let Some(&kind) = shown(place).get(n) else { return Picked::Nothing };
         log!("{} (psboot {})", kind.title(), crate::version());
         let outcome = match kind {
             Item::Install => {
@@ -96,9 +91,6 @@ impl Plugin for Install {
                 let net = net().is_some();
                 partition::partition_flow(&mut Ui(None), i, &found::drives, net, (&remove::system, &remove::on_esp))
             }
-            Item::Update => {
-                update::flow(&mut Ui(None), i, update::esp().as_deref(), net().as_deref(), &crate::version())
-            }
         };
         match outcome {
             Outcome::Nothing => Picked::Nothing,
@@ -110,16 +102,6 @@ impl Plugin for Install {
             }
         }
     }
-}
-
-/// What "Update psboot" says of itself: where from.
-fn update_note(i: &dyn Installer) -> String {
-    format!("Its new files from {}", i.updates_from().unwrap_or_default())
-}
-
-/// Version `v` without what follows a `+`, the build it is.
-fn short(v: &str) -> &str {
-    v.split('+').next().unwrap_or(v)
 }
 
 /// psboot's network, brought up when it is not ([`crate::network::ready_soon`]): the interface it has an address on.
@@ -158,9 +140,8 @@ mod model;
 mod partition;
 mod remove;
 mod screens;
-mod update;
 pub use api::{ByHand, Installer, Target};
-pub(crate) use child::{Doing, run_child, watched};
+pub(crate) use child::{Doing, run_child};
 pub(crate) use flow::{Outcome, flow};
 pub(crate) use flow::{Saved, again, download, save};
 pub(crate) use found::found;

@@ -88,9 +88,6 @@ pub(crate) enum Doing {
     Partition,
     Remove,
     Repair,
-    /// Looking for an update, and the update.
-    Check,
-    Update,
 }
 
 impl Doing {
@@ -101,8 +98,6 @@ impl Doing {
             Doing::Partition => "Partitioning",
             Doing::Remove => "Removing",
             Doing::Repair => "Repairing",
-            Doing::Check => "Looking for an update",
-            Doing::Update => "Updating",
         }
     }
 
@@ -113,8 +108,6 @@ impl Doing {
             Doing::Partition => "partitioning",
             Doing::Remove => "removal",
             Doing::Repair => "repair",
-            Doing::Check => "check",
-            Doing::Update => "update",
         }
     }
 }
@@ -122,17 +115,6 @@ impl Doing {
 /// Shows how far `child` is under `head` until it ends, Cancel stopping it once agreed to, its log when asked for;
 /// whether it succeeded. A failure shows the log's last lines and where the rest is.
 pub(crate) fn run_child(s: &mut dyn Screens, i: &dyn Installer, child: Child, head: &str, doing: Doing) -> bool {
-    watched(s, i, child, head, doing).is_some()
-}
-
-/// [`run_child`], with the child's whole log once it succeeded.
-pub(crate) fn watched(
-    s: &mut dyn Screens,
-    i: &dyn Installer,
-    child: Child,
-    head: &str,
-    doing: Doing,
-) -> Option<Vec<String>> {
     let noun = doing.noun();
     let log = Arc::new(Log::default());
     log.now.lock().unwrap().step = doing.first().into();
@@ -142,8 +124,7 @@ pub(crate) fn watched(
         Doing::Store => Some("It stops before it reads on; what it saved so far is not offered."),
         Doing::Remove | Doing::Partition => None,
         Doing::Repair => Some("It writes at once: it is done before it can be stopped."),
-        Doing::Check | Doing::Tool => Some("It stops before it reads on."),
-        Doing::Update => Some("It stops before it writes; once it writes, it writes every file."),
+        Doing::Tool => Some("It stops before it reads on."),
     };
     let mut stopping = false;
     loop {
@@ -165,29 +146,27 @@ pub(crate) fn watched(
     ended(s, &log, &ok, doing)
 }
 
-/// The child's whole log once it succeeded, its warnings told; else that it was stopped, where it says so, or its
-/// failure shown.
-fn ended(s: &mut dyn Screens, log: &Log, ok: &Mutex<Option<bool>>, doing: Doing) -> Option<Vec<String>> {
+/// Whether the child succeeded: its warnings told; else that it was stopped, where it says so, or its failure shown.
+fn ended(s: &mut dyn Screens, log: &Log, ok: &Mutex<Option<bool>>, doing: Doing) -> bool {
     let noun = doing.noun();
     if ok.lock().unwrap().unwrap_or(false) {
         let warnings = log.warnings.lock().unwrap().join("\n");
         if !warnings.is_empty() {
             s.tell(&format!("The {noun} is done, with a warning"), &warnings);
         }
-        return Some(log.lines.lock().unwrap().clone());
+        return true;
     }
     if let Some(left) = log.stopped.lock().unwrap().as_deref() {
         let left = match doing {
             Doing::Install => left,
             Doing::Store => "What it saved so far is not offered.",
-            Doing::Check | Doing::Update => "psboot's files are as they were.",
             Doing::Tool | Doing::Repair | Doing::Partition | Doing::Remove => "",
         };
         s.tell(&format!("The {noun} was stopped"), format!("{left}\n{}", whole(doing, policy().console)).trim_start());
-        return None;
+        return false;
     }
     s.show(&format!("The {noun} failed"), &failed(doing, &log.last(FAILED_LINES), policy().console));
-    None
+    false
 }
 
 /// Waits for `child`, which has a screen of its own, with psboot's released; whether it succeeded. A failure shows
@@ -199,7 +178,7 @@ pub(crate) fn on_screen(s: &mut dyn Screens, child: Child, doing: Doing) -> bool
     while !log.ended() {
         std::thread::sleep(Duration::from_millis(100));
     }
-    ended(s, &log, &ok, doing).is_some()
+    ended(s, &log, &ok, doing)
 }
 
 /// A failure's page: the log's last lines, then where the whole log is, and how to read it with the `console`.

@@ -26,9 +26,9 @@ mod root;
 mod runtime;
 mod signature;
 mod store;
+mod sums;
 mod target;
 mod udev;
-mod update;
 mod variant;
 
 // What a platform's installer uses, by these names.

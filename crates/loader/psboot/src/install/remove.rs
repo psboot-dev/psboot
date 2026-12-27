@@ -35,7 +35,7 @@ pub(crate) fn ours<'a>(found: &'a Found, (system, on_esp): Reads) -> Vec<Ours<'a
 
 /// The titles of the entries on psboot's ESP whose root= names the file system on `p` by its UUID.
 pub(crate) fn on_esp(d: &Drive, p: &Partition) -> Vec<String> {
-    let Some(esp) = super::update::esp() else { return vec![] };
+    let Some(esp) = super::found::esp() else { return vec![] };
     let Some(uuid) = psboot_blk::probe::probe(Path::new(&part_node(&d.name, p.n))).map(|f| f.uuid) else {
         return vec![];
     };

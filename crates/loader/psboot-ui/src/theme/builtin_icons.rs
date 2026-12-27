@@ -37,7 +37,6 @@ const BUILTIN: &[(&[&str], Under, &str)] = &[
     (&["signal-2"], Under::Disc(GREY), include_str!("../../icons/signal-2.svg")),
     (&["signal-3"], Under::Disc(GREY), include_str!("../../icons/signal-3.svg")),
     (&["theme"], Under::Disc(GREY), include_str!("../../icons/theme.svg")),
-    (&["update"], Under::Disc(GREY), include_str!("../../icons/update.svg")),
     (&["remove"], Under::Disc(GREY), include_str!("../../icons/remove.svg")),
     (&["disc"], Under::Disc(GREY), include_str!("../../icons/disc.svg")),
     (&["play"], Under::Disc(GREY), include_str!("../../icons/play.svg")),

@@ -1,5 +1,5 @@
-//! The clock of a machine that keeps none (an Apple Silicon Mac under psboot reads 1970), before a registry or an
-//! update's host is used, and once psboot's network is up ([`command`]): set to the time the host's answer says, or
+//! The clock of a machine that keeps none (an Apple Silicon Mac under psboot reads 1970), before a registry
+//! is used, and once psboot's network is up ([`command`]): set to the time the registry's answer says, or
 //! to when the installer was built when that is later or the host says none. A certificate issued since the build is
 //! not valid yet by the build's time, so the host is asked its time on a connection of its own, which takes such a
 //! certificate and is checked like any other in everything else (psboot_clock, as psboot's https plugin does it);
@@ -18,21 +18,17 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// Sets the clock before image's registry is looked at, when it reads earlier than the build.
+/// Sets the clock before image's registry is used, when it reads earlier than the build: to the registry's time, its
+/// certificates checked as of the build's time. The clock is set once, to what it stays: another run that finds it set
+/// does not ask.
 pub fn set_if_unset(image: &str) {
-    set_by(&registry_of(image), |built| psboot_registry::date(image, built))
-}
-
-/// Sets the clock before `host` is used, when it reads earlier than the build: `date` has host's time, an HTTP date,
-/// its certificates checked as of the build's time it is given at least. The clock is set once, to what it stays:
-/// another run that finds it set does not ask.
-pub fn set_by(host: &str, date: impl FnOnce(u64) -> Result<String, String>) {
     let (was, built) = (now(), built());
     if was >= built {
         return;
     }
+    let host = registry_of(image);
     let unset = format!("the clock was not set ({})", day(was));
-    let (to, why) = match served(was, built, date) {
+    let (to, why) = match served(was, built, |built| psboot_registry::date(image, built)) {
         Ok(to) if to > built => (to, format!("as {host} says")),
         Ok(_) => (built, format!("when this installer was built; {host}'s time is earlier")),
         Err(e) => (built, format!("when this installer was built; {host}'s time: {e}")),

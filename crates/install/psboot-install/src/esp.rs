@@ -5,16 +5,19 @@
 //! entries, which name its root by `root=UUID=` (in `loader/entries` and an upgrade's `loader/entries.staged`), then
 //! the directories that left empty under `EFI/Linux`, `loader/entries.staged` and `loader/entries`. After a failed
 //! install also bootc's directories of kernels that were not there before it. Nothing else.
-use crate::update::{esp_ok, free, mounted};
 use crate::{Res, dev_name, log, mounts, sysfs};
 use psboot_blk::gpt::{self, Entry};
 use psboot_blk::probe::probe;
 use psboot_formats::bls;
 use psboot_images::settings::{Filesystem, SharedEsp};
+use std::ffi::CString;
 use std::fs;
 use std::io;
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileTypeExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 pub const ENTRIES: &str = "loader/entries";
 pub const STAGED: &str = "loader/entries.staged";
@@ -47,9 +50,8 @@ pub fn found(esp: &str, disk: &str, table: &[Entry]) -> Res<(SharedEsp, Vec<Stri
     };
     let mut there = vec![];
     if s.esp && s.fat && s.mounted.is_none() {
-        (s.entries, s.loader_conf, s.free, there) = mounted(esp, true, |top| {
-            Ok((has_entries(top), top.join(LOADER_CONF).exists(), free(top)?.0, kernels(top)))
-        })?;
+        (s.entries, s.loader_conf, s.free, there) =
+            mounted(esp, true, |top| Ok((has_entries(top), top.join(LOADER_CONF).exists(), free(top)?, kernels(top))))?;
     }
     Ok((s, there))
 }
@@ -205,9 +207,74 @@ pub fn clean_on(esp: &str, uuid: &str, before: Option<&[String]>) -> Res {
     Ok(())
 }
 
+/// Free bytes on the file system at `top`.
+pub(crate) fn free(top: &Path) -> Res<u64> {
+    let c = CString::new(top.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+        return Err(format!("{}: {}", top.display(), io::Error::last_os_error()));
+    }
+    Ok(s.f_bavail as u64 * s.f_frsize as u64)
+}
+
+/// The ESP `dev` mounted on a directory of psboot-install's own, read-only or not, for f.
+pub(crate) fn mounted<T>(dev: &str, ro: bool, f: impl FnOnce(&Path) -> Res<T>) -> Res<T> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let at = Path::new("/run").join(format!("psboot-install.esp.{}.{n}", std::process::id()));
+    fs::create_dir_all("/run").and_then(|_| fs::create_dir(&at)).map_err(|e| format!("{}: {e}", at.display()))?;
+    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string());
+    let (cdev, cat) = (c(Path::new(dev))?, c(&at)?);
+    let flags = libc::MS_NODEV | libc::MS_NOSUID | libc::MS_NOEXEC | if ro { libc::MS_RDONLY } else { 0 };
+    let r = unsafe { libc::mount(cdev.as_ptr(), cat.as_ptr(), c"vfat".as_ptr(), flags, std::ptr::null()) };
+    if r != 0 {
+        let e = io::Error::last_os_error();
+        let _ = fs::remove_dir(&at);
+        return Err(match e.raw_os_error() {
+            Some(libc::EBUSY) => format!("{dev} is in use: it is mounted"),
+            _ => format!("mounting {dev}: {e}"),
+        });
+    }
+    let r = match at.join("EFI").is_dir() {
+        true => f(&at),
+        false => Err(format!("{dev} has no EFI/ directory: not an ESP")),
+    };
+    // EBUSY: a child another thread forked holds a file of it until it execs; what f wrote is synced.
+    let u = match unsafe { libc::umount(cat.as_ptr()) } {
+        0 => Ok(()),
+        _ if io::Error::last_os_error().raw_os_error() == Some(libc::EBUSY)
+            && unsafe { libc::umount2(cat.as_ptr(), libc::MNT_DETACH) } == 0 =>
+        {
+            Ok(())
+        }
+        _ => Err(format!("unmounting {dev}: {}", io::Error::last_os_error())),
+    };
+    let _ = fs::remove_dir(&at);
+    let v = r?;
+    u.map(|_| v)
+}
+
+/// The partition `dev` when it is a FAT one mounted nowhere: a second mount of it would share the mounted one's
+/// state, and the kernel refuses one read-write beside one read-only. `doing` it is refused otherwise.
+fn esp_ok(dev: &str, doing: &str) -> Res {
+    let m = fs::metadata(dev).map_err(|e| format!("{dev}: {e}"))?;
+    if !m.file_type().is_block_device() {
+        return Err(format!("{dev}: not a partition"));
+    }
+    match probe(Path::new(dev)).map(|f| f.kind) {
+        Some("vfat") => {}
+        k => return Err(format!("{dev} is not FAT ({}): not an ESP", k.unwrap_or("no file system"))),
+    }
+    match mounts::of(dev).first() {
+        Some(m) => Err(format!("{dev} is mounted on {}; not {doing} it while it is", m.display())),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn tree(top: &Path, files: &[(&str, &str)]) {
         for (p, text) in files {
@@ -394,5 +461,92 @@ mod tests {
         for bad in ["/", "/EFI/../x", "//"] {
             assert_eq!(named(bad), None, "{bad}");
         }
+    }
+
+    fn have(cmd: &str) -> bool {
+        Command::new("sh").args(["-c", &format!("command -v {cmd}")]).output().is_ok_and(|o| o.status.success())
+    }
+
+    /// A file system on a loop device.
+    struct Fat {
+        dev: String,
+        dir: PathBuf,
+    }
+
+    impl Fat {
+        fn new(name: &str, mkfs: &[&str]) -> Option<Fat> {
+            let dir = std::env::temp_dir().join(format!("psboot-install-esp-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let img = dir.join("esp.img");
+            fs::File::create(&img).unwrap().set_len(64 << 20).unwrap();
+            assert!(Command::new(mkfs[0]).args(&mkfs[1..]).arg(&img).output().unwrap().status.success());
+            let o = Command::new("losetup").args(["-f", "--show"]).arg(&img).output().ok()?;
+            let dev = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if !o.status.success() || dev.is_empty() {
+                return None;
+            }
+            Some(Fat { dev, dir })
+        }
+
+        fn mount(&self) -> PathBuf {
+            let at = self.dir.join("mnt");
+            fs::create_dir_all(&at).unwrap();
+            assert!(Command::new("mount").arg(&self.dev).arg(&at).status().unwrap().success());
+            at
+        }
+
+        fn umount(&self) {
+            let _ = Command::new("umount").arg(self.dir.join("mnt")).status();
+        }
+    }
+
+    impl Drop for Fat {
+        fn drop(&mut self) {
+            self.umount();
+            let _ = Command::new("losetup").args(["-d", &self.dev]).status();
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// Refused: mounted, without EFI/, not FAT, not a partition. Unmounted while a child forked by another thread still
+    /// holds one of its files, as one spawned beside it can.
+    #[test]
+    #[ignore = "needs root, losetup, mkfs.vfat and vfat"]
+    fn an_esp_on_a_loop_device() {
+        let fat = fs::read_to_string("/proc/filesystems").unwrap_or_default().contains("vfat");
+        if unsafe { libc::geteuid() } != 0 || !fat || !have("mkfs.vfat") || !have("mkfs.ext4") {
+            return;
+        }
+        let Some(esp) = Fat::new("busy", &["mkfs.vfat", "-n", "ESP"]) else { return };
+        let at = esp.mount();
+        assert_eq!(
+            esp_ok(&esp.dev, "reading").unwrap_err(),
+            format!("{} is mounted on {}; not reading it while it is", esp.dev, at.display())
+        );
+        esp.umount();
+        esp_ok(&esp.dev, "reading").unwrap();
+        assert_eq!(
+            mounted(&esp.dev, true, |_| Ok(())).unwrap_err(),
+            format!("{} has no EFI/ directory: not an ESP", esp.dev)
+        );
+        let Some(ext4) = Fat::new("ext4", &["mkfs.ext4", "-q", "-F"]) else { return };
+        let e = esp_ok(&ext4.dev, "reading").unwrap_err();
+        assert_eq!(e, format!("{} is not FAT (ext4): not an ESP", ext4.dev));
+        assert_eq!(esp_ok("/dev/null", "reading").unwrap_err(), "/dev/null: not a partition");
+        tree(&esp.mount(), &[("EFI/BOOT/BOOTX64.EFI", "psboot")]);
+        esp.umount();
+        let mut child = mounted(&esp.dev, true, |top| {
+            let p = CString::new(top.join("EFI/BOOT/BOOTX64.EFI").as_os_str().as_bytes()).unwrap();
+            let fd = unsafe { libc::open(p.as_ptr(), libc::O_RDONLY) };
+            assert!(fd >= 0);
+            let child = Command::new("sleep").arg("10").spawn().unwrap();
+            unsafe { libc::close(fd) };
+            Ok(child)
+        })
+        .unwrap();
+        assert!(mounts::of(&esp.dev).is_empty());
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }

@@ -47,17 +47,9 @@ fn interfaces() -> Vec<String> {
     v
 }
 
-/// The interface DHCP gave an address on, and the Wi-Fi device; None: no network.
+/// The interface DHCP gave an address on, and the Wi-Fi device; None: no network. An install may outlast the lease:
+/// udhcpc stays to renew it.
 pub fn network(ssid: Option<&str>, psk: Option<&str>) -> Option<(String, Option<String>)> {
-    join(ssid, psk, false)
-}
-
-/// [`network`] for an install, which may outlast the lease: udhcpc stays to renew it.
-pub(crate) fn network_renewed(ssid: Option<&str>, psk: Option<&str>) -> Option<(String, Option<String>)> {
-    join(ssid, psk, true)
-}
-
-fn join(ssid: Option<&str>, psk: Option<&str>, renew: bool) -> Option<(String, Option<String>)> {
     if let Some(up) = &config().net {
         return Some((up.clone(), None));
     }
@@ -120,11 +112,8 @@ fn join(ssid: Option<&str>, psk: Option<&str>, renew: bool) -> Option<(String, O
             }
             log(&format!("DHCP on {n}, try {round} of {DHCP_ROUNDS}"));
             let script = me.to_string_lossy();
-            let mut args = vec!["-i", n, "-n", "-t", DHCP_TRIES, "-T", DHCP_TIMEOUT, "-s", &script];
             // Without -q it goes to the background once it has a lease.
-            if !renew {
-                args.push("-q");
-            }
+            let args = ["-i", n, "-n", "-t", DHCP_TRIES, "-T", DHCP_TIMEOUT, "-s", &script];
             if ok("udhcpc", &args) {
                 return Some((n.clone(), wifi));
             }

@@ -10,11 +10,9 @@ command line. With an installer that has a store command, both save images in `p
 exFAT partition picked in the menu, after a screen that says so: "Download to a USB drive" an image from the network,
 "Try without installing" a stored image's live files or an image from the network with them, then boots it.
 The images it offers by name are those of `crates/lib/psboot-images/src/known`, or `image=REFERENCE NAME` lines in
-psboot-install's config (`etc/psboot/install.conf`); any other bootc image's reference can be typed. The config may
-name `update=`, an https:// directory with psboot's ESP files and their `SHA256SUMS`: then "Update psboot" in Settings,
-in the Advanced menu, downloads and checks the files that differ and, after a screen that lists them, puts them on the
-partition psboot was started from, nothing else on it changed. What else the installer may write to a drive, each after
-a screen that says what changes:
+psboot-install's config (`etc/psboot/install.conf`); any other bootc image's reference can be typed.
+
+What the installer may write to a drive, each after a screen that says what changes:
 
 - "Install": a new partition in free space with nothing erased, or the whole drive or the partition picked erased;
   with some layouts the boot entries on psboot's ESP too.

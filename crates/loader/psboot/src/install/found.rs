@@ -1,6 +1,5 @@
 //! The drives of this machine, as the screens are made of them.
 use super::model::Found;
-use super::update;
 use crate::stores::{part_node, stores_on};
 use psboot_blk::drives::Drive;
 use psboot_core::home;
@@ -15,10 +14,16 @@ pub(crate) fn found() -> Found {
 /// The same with no image store read.
 pub(super) fn drives() -> Found {
     let drives = psboot_blk::drives::list();
-    let esp = update::esp();
+    let esp = esp();
     let running = running(&drives, home::holds_own_dir, esp.as_deref());
     let home = drives.iter().flat_map(nodes).filter(|n| home::is(std::path::Path::new(n))).collect();
     Found { drives, running, home, esp, ..Found::default() }
+}
+
+/// The partition psboot was started from, as a device.
+pub(super) fn esp() -> Option<String> {
+    let spec = psboot_core::home::started_on()?;
+    Some(psboot_core::disk::node(&spec)?.display().to_string())
 }
 
 /// The nodes of drive `d` and of its partitions.
