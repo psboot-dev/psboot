@@ -172,9 +172,14 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   change of those roots refuses what is signed after it.
 - Which artifact: `PSBOOT_KERNEL_BUNDLE=`, else the bundle's own `image`, else the platform's: `kernel=` in
   psboot-install's config, `Platform::kernel_bundle` in a platform's installer. `native=` there gives the symbols
-  without the registry. `variants=` and `Platform::kernel_variants` name others for images whose own kernel sets a
-  symbol (OGC's on a PS5, an EL's on a Mac), `variants=` as pairs `CONFIG_X IMAGE`; one that an install cannot have, or
-  that a store lacks, is the first update's, its signature checked as the platform's.
+  without the registry. `variants=` and `Platform::kernel_variants` name others for some images, as pairs of a
+  condition and an artifact, the first that fits: `CONFIG_X`, an image whose own kernel sets the symbol (OGC's on a PS5,
+  an EL's on a Mac); `arch` or `fedora:45`, one with that `ID` or `ID_LIKE` in its os-release, and that `VERSION_ID` or a
+  minor version of it; or several with commas between them, which all fit. One that an install cannot have, or that a
+  store lacks, is the first update's, its signature checked as the platform's.
+- `psboot-install kernel` keeps to the bundle's own `image`, with one exception: a variant for a distribution's version
+  that the system no longer is, after its upgrade, gives way to the one with the same symbols for the version it is, if
+  there is one.
 - In an image store: `psboot/images/kernel-<12 hex>/`, an OCI image layout of the artifact, the 12 hex digits the
   first of its manifest digest, its `index.json` naming it by the artifact's reference. `psboot-install store` writes
   it; an install reads it before the registry.

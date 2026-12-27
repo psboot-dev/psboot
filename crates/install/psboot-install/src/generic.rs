@@ -63,14 +63,14 @@ pub fn bundle_from(conf: &str) -> Option<Bundle> {
     Some(Bundle { image: get(conf, KERNEL)?.into(), native: get(conf, NATIVE).map(String::from) })
 }
 
-/// The other bundles the config `conf` names: (symbol, artifact).
+/// The other bundles the config `conf` names: (condition, artifact).
 fn variants_from(conf: &str) -> Res<Vec<(String, String)>> {
     let words: Vec<&str> = get(conf, VARIANTS).unwrap_or_default().split_whitespace().collect();
     words
         .chunks(2)
         .map(|c| match c {
-            [symbol, image] if symbol.starts_with("CONFIG_") => Ok((symbol.to_string(), image.to_string())),
-            _ => Err(format!("{VARIANTS}={}: not pairs of CONFIG_<name> and an artifact", words.join(" "))),
+            [condition, image] if crate::variant::valid(condition) => Ok((condition.to_string(), image.to_string())),
+            _ => Err(format!("{VARIANTS}={}: not pairs of a condition and an artifact", words.join(" "))),
         })
         .collect()
 }
@@ -206,8 +206,8 @@ Options:
   --config FILE        the platform's config (default /etc/psboot/install.conf, where there is one): update=, the
                        https:// URL of psboot's boot files for update; kernel=, the kernel bundle an image whose
                        kernel the machine does not run gets; native=, its symbols; variants=, other bundles for
-                       images whose kernel sets a symbol, as pairs \"CONFIG_X IMAGE\"; signer=, the GitHub workflow
-                       that signs them
+                       images whose kernel sets a symbol or that are a distribution's, as pairs \"CONFIG_X IMAGE\"
+                       or \"fedora:45 IMAGE\"; signer=, the GitHub workflow that signs them
   -h, --help           show this";
 
 /// psboot-install's program: the generic platform's config, and the commands that change a drive's free space.
@@ -292,8 +292,8 @@ mod tests {
         assert_eq!(variants_from("kernel=ghcr.io/a/b:latest\n"), Ok(vec![]));
         let pair = |s: &str, i: &str| (s.to_string(), i.to_string());
         assert_eq!(
-            variants_from("variants=CONFIG_A ghcr.io/a/b-a:latest CONFIG_B ghcr.io/a/b-b:latest\n"),
-            Ok(vec![pair("CONFIG_A", "ghcr.io/a/b-a:latest"), pair("CONFIG_B", "ghcr.io/a/b-b:latest")])
+            variants_from("variants=CONFIG_A ghcr.io/a/b-a:latest CONFIG_B,arch ghcr.io/a/b-b:latest\n"),
+            Ok(vec![pair("CONFIG_A", "ghcr.io/a/b-a:latest"), pair("CONFIG_B,arch", "ghcr.io/a/b-b:latest")])
         );
         assert!(variants_from("variants=ghcr.io/a/b:latest\n").is_err());
         let conf = std::env::temp_dir().join(format!("psboot-install-conf-{}", std::process::id()));

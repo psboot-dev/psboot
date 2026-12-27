@@ -9,6 +9,10 @@ const BIN: &str = env!("CARGO_BIN_EXE_psboot-install");
 const REPO: &str = "test/platform-kernel";
 
 fn bundle(release: &str) -> Oci {
+    tagged("latest", release)
+}
+
+fn tagged(tag: &str, release: &str) -> Oci {
     let files = [
         ("vmlinuz", format!("kernel {release}").into_bytes()),
         ("bundle.img", random(MIB)),
@@ -16,7 +20,7 @@ fn bundle(release: &str) -> Oci {
         ("cmdline", b"idle=halt\n".to_vec()),
         ("release", format!("{release}\n").into_bytes()),
     ];
-    Oci::files(REPO, "latest", &files)
+    Oci::files(REPO, tag, &files)
 }
 
 /// /var's `image` is a variant of the platform's, whose signer the config names for the default: not taken unsigned.
@@ -48,6 +52,31 @@ fn an_unsigned_variant() {
     fs::write(dir.join("signer"), format!("ghcr.io/test/platform:latest {SIGNER}\n")).unwrap();
     let (ok, out) = run(&platform);
     assert!(ok && out.contains("its signature not checked"), "{out}");
+}
+
+/// The distribution's variant, and after its upgrade the new version's.
+#[test]
+fn a_distributions_variant() {
+    let w = Work::new("psboot-install-kernel-distribution");
+    fs::create_dir_all(w.p("root/etc")).unwrap();
+    fs::create_dir_all(w.p("root/var")).unwrap();
+    let image = |v: &str| format!("ghcr.io/{REPO}:latest-debian-{v}");
+    let variants = format!("debian:13 {} debian:14 {}", image("13"), image("14"));
+    fs::write(w.p("install.conf"), format!("kernel=ghcr.io/{REPO}:latest\nvariants={variants}\n")).unwrap();
+    let reg = Registry::start(vec![], None);
+    reg.with(|s| {
+        s.oci = vec![bundle("7.3.3"), tagged("latest-debian-13", "13-ps5"), tagged("latest-debian-14", "14-ps5")]
+    });
+    for v in ["13", "14"] {
+        fs::write(w.p("root/etc/os-release"), format!("ID=debian\nVERSION_ID=\"{v}\"\n")).unwrap();
+        for current in [false, true] {
+            let args = ["kernel", "root", "--config", "install.conf"];
+            let (ok, out) = output(BIN, &w, &[("PSBOOT_REGISTRY", reg.url.as_str())], &args);
+            assert!(ok && out.contains("is current") == current, "{out}");
+        }
+        let has = |f: &str| fs::read_to_string(w.p("root/var/lib/psboot/kernel").join(f)).unwrap();
+        assert_eq!((has("release"), has("image")), (format!("{v}-ps5\n"), format!("{}\n", image(v))));
+    }
 }
 
 #[test]

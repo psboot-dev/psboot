@@ -5,9 +5,9 @@ use crate::root::image_root;
 use crate::runtime;
 use crate::signature::{Signed, Signer};
 use crate::store::Layout;
+use crate::variant::{self, Os};
 use crate::{Res, label, log, step, warn};
 use psboot_bootc_layout::root_var;
-use psboot_core::kernel_bundle::configs;
 use psboot_formats::kernel_bundle::{
     DIGESTS, DIR, EFI, ESP, FILES, FORMAT, GOOD, HOOK, IMAGE, KERNEL, NATIVE, NEW, PREVIOUS, RELEASE, RUN, SIGNATURE,
     SIGNED, SIGNER, SUMS, TRIES, kept, native_in, readable, words,
@@ -37,8 +37,8 @@ pub fn image(var: Option<&Path>, default: Option<&str>) -> Option<String> {
 }
 
 /// `kernel [ROOT]`: the bundle in the /var of ROOT (an install's root, mounted), else of this system, from the
-/// artifact [`image`] names. `identity` signs `default` and the `variants`; without it, whom the running bundle or the
-/// one in that /var names ([`signer_of`]).
+/// artifact [`image`] names, or the one of the `variants` for that system ([`fitting`]). `identity` signs `default` and
+/// the `variants`; without it, whom the running bundle or the one in that /var names ([`signer_of`]).
 pub fn command(
     root: Option<&str>,
     default: Option<String>,
@@ -53,7 +53,10 @@ pub fn command(
     let named = |dir: &Path| text(&dir.join(SIGNER)).and_then(|s| Signer::read(&s));
     let runs = named(Path::new(RUN));
     let from = default.as_deref().or(runs.as_ref().map(|s| s.image.as_str()));
-    let image = image(Some(&var), from).ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
+    let tree = root.map(|r| image_root(Path::new(r)).unwrap_or_else(|_| r.into())).unwrap_or_else(|| "/".into());
+    let image = fitting(&tree, &var, variants)
+        .or_else(|| image(Some(&var), from))
+        .ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
     let others: Vec<Signer> = runs.into_iter().chain(named(&var.join(DIR))).collect();
     let signer = signer_of(&image, default.as_deref(), variants, identity, &others);
     let had = releases(&var);
@@ -117,10 +120,17 @@ fn platform_signer(image: &str) -> Option<Signer> {
     signer_of(image, default.as_deref(), &p.kernel_variants(), p.kernel_signer(), &[])
 }
 
-/// The one of the platform's `variants` for an image with these kernel configurations, when [`ENV`] names no bundle.
-fn variant(configs: &[String], variants: Vec<(String, String)>) -> Option<String> {
-    let fits = |s: &str| native_in(configs, &[s.to_string()]) == Some(true);
-    variants.into_iter().find(|(s, _)| fits(s)).map(|(_, i)| i).filter(|_| image(None, None).is_none())
+/// The one of `variants` for the system in `tree`, when [`ENV`] names no bundle: the first that fits where `var` has no
+/// bundle yet, else the one in place of that bundle's artifact after an upgrade of the distribution.
+fn fitting(tree: &Path, var: &Path, variants: &[(String, String)]) -> Option<String> {
+    if variants.is_empty() || image(None, None).is_some() {
+        return None;
+    }
+    let os = Os::of(tree);
+    let Some(kept) = image(Some(var), None) else { return variant::first(&os, variants) };
+    let next = variant::next(&os, &kept, variants)?;
+    log(&format!("{next} in place of {kept}, for the distribution as it is now"));
+    Some(next)
 }
 
 /// The artifact `image`: from the registry, or from `stored`, an image store's layout of it, checked. `signer`: who
@@ -298,7 +308,8 @@ pub fn for_install_with(tree: &Path, stored: Option<&Layout>) -> Res {
     let read = |image: &str| Source::of(image, stored, platform_signer(image).as_ref()).native();
     let Some(image) = needed(tree, platform().kernel_bundle(), read)? else { return Ok(()) };
     let target = Path::new(runtime::DIR).join(runtime::TARGET.trim_start_matches('/'));
-    let variant = variant(&tree_configs(tree)?, platform().kernel_variants());
+    let os = Os::of(&image_root(tree)?);
+    let variant = variant::first(&os, &platform().kernel_variants()).filter(|_| self::image(None, None).is_none());
     let var = root_var(&target)?;
     put_new(&image, variant, stored, platform_signer(&image).as_ref(), &var)?;
     if let Err(e) = hook(&var) {
@@ -307,7 +318,7 @@ pub fn for_install_with(tree: &Path, stored: Option<&Layout>) -> Res {
     Ok(())
 }
 
-/// The bundle `image`, or its `variant` for the image's kernel, which `signer` signs too, in the /var `var` of a new root.
+/// The bundle `image`, or its `variant` for the installed image, which `signer` signs too, in the /var `var` of a new root.
 fn put_new(image: &str, variant: Option<String>, stored: Option<&Layout>, signer: Option<&Signer>, var: &Path) -> Res {
     let why = "the image's kernel is not one this machine runs: the kernel bundle";
     let of = |v: &String| signer.map(|s| Signer { image: v.clone(), identity: s.identity.clone() });
@@ -365,7 +376,7 @@ pub(crate) fn installed_efi() -> Option<PathBuf> {
 
 /// The kernel configurations of the image in `tree`.
 fn tree_configs(tree: &Path) -> Res<Vec<String>> {
-    Ok(configs(&image_root(tree)?, None).iter().filter_map(|c| fs::read_to_string(c).ok()).collect())
+    Ok(Os::of(&image_root(tree)?).configs)
 }
 
 /// The bundle the image in `tree` needs, if any ([`needs`]).
@@ -612,12 +623,25 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_bundle_for_an_images_own_kernel() {
-        let variants = || vec![("CONFIG_OGC".to_string(), "ghcr.io/a/platform:latest-ogc".to_string())];
-        let of = |config: &str| variant(&[config.into()], variants());
-        assert_eq!(of("CONFIG_X=y\nCONFIG_OGC=y\n").as_deref(), Some("ghcr.io/a/platform:latest-ogc"));
-        assert_eq!(of("# CONFIG_OGC is not set\n"), None);
-        assert_eq!((variant(&[], variants()), variant(&["CONFIG_OGC=y".into()], vec![])), (None, None));
+    fn the_variant_for_a_system() {
+        let t = std::env::temp_dir().join(format!("psboot-install-kernel-fitting-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let (tree, var) = (t.join("tree"), t.join("var"));
+        let release = |v: &str| fs::write(tree.join("etc/os-release"), format!("ID=debian\nVERSION_ID=\"{v}\"\n"));
+        let variants = ["13", "14"].map(|v| (format!("debian:{v}"), format!("ghcr.io/a/b:latest-debian-{v}")));
+        fs::create_dir_all(tree.join("etc")).unwrap();
+        fs::create_dir_all(var.join(DIR)).unwrap();
+        release("13").unwrap();
+        let of = || fitting(&tree, &var, &variants);
+        assert_eq!(of().as_deref(), Some("ghcr.io/a/b:latest-debian-13"));
+        assert_eq!(fitting(&tree, &var, &[]), None);
+        fs::write(var.join(DIR).join(IMAGE), "ghcr.io/a/b:latest-debian-13\n").unwrap();
+        assert_eq!(of(), None);
+        release("14").unwrap();
+        assert_eq!(of().as_deref(), Some("ghcr.io/a/b:latest-debian-14"));
+        fs::write(var.join(DIR).join(IMAGE), "ghcr.io/a/b:latest\n").unwrap();
+        assert_eq!(of(), None, "one that is no distribution's stays");
+        fs::remove_dir_all(&t).unwrap();
     }
 
     #[test]

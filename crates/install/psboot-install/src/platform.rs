@@ -76,9 +76,9 @@ pub trait Platform: Sync {
     fn kernel_bundle(&self) -> Option<Bundle> {
         None
     }
-    /// The bundles in place of [`Platform::kernel_bundle`]'s for an image whose own kernel's configuration sets a symbol
-    /// (`CONFIG_<name>`): (symbol, artifact), the first that fits. They run the same machine and have the same signer.
-    /// None by default.
+    /// The bundles in place of [`Platform::kernel_bundle`]'s for some images: (condition, artifact), the first that fits
+    /// ([`crate::variant`]: `CONFIG_<name>`, `fedora:45`, both with a comma between them). They run the same machine and
+    /// have the same signer. None by default.
     fn kernel_variants(&self) -> Vec<(String, String)> {
         vec![]
     }
