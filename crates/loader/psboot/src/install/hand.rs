@@ -199,11 +199,10 @@ fn pick_home(
 
 /// The partitioning tool downloaded and run on `d`: whether it ran, and the drives are to be read again.
 pub(crate) fn change_them(s: &mut dyn Screens, i: &dyn Installer, d: &Drive, erases: Option<&str>) -> bool {
-    if let Some(what) = erases {
-        let agree = line(format!("Erase {}", model(d)), what, "warning");
-        if s.choose(&format!("Erase {}?", model(d)), &[line("Back", "", "back"), agree], 0) != Some(1) {
-            return false;
-        }
+    if let Some(what) = erases
+        && !s.agree(&format!("Erase {}?", model(d)), what, line(format!("Erase {}", model(d)), "", "warning"))
+    {
+        return false;
     }
     let child = match i.partitioner() {
         Ok(child) => match run_child(s, i, child, "Getting the partitioning tool", Doing::Store) {

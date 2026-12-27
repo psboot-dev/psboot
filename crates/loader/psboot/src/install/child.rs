@@ -1,6 +1,6 @@
 //! The installer's process: its log, its progress and how it ended.
 use super::api::Installer;
-use super::screens::Screens;
+use super::screens::{Line, Screens, line};
 use crate::{log, policy};
 use psboot_images::installer::{self, Said};
 use std::io::{BufRead, BufReader, Read};
@@ -140,20 +140,29 @@ pub(crate) fn watched(
         Doing::Check => Some("It stops before it reads on."),
         Doing::Update => Some("It stops before it writes; once it writes, it writes every file."),
     };
-    let stop = note.map(|_| format!("Stop the {noun}"));
+    let mut stopping = false;
     loop {
-        match s.watch(head, stop.as_deref(), &log) {
+        let cancel = match note {
+            Some(n) if stopping => Line { off: true, ..line("Stopping", n, "warning") },
+            Some(_) => line("Cancel", format!("Stop the {noun}"), "warning"),
+            None => Line { off: true, ..line("Cancel", "It cannot be stopped", "warning") },
+        };
+        match s.watch(head, &cancel, &log) {
             Watch::Ended => break,
-            Watch::Cancel if note.is_some_and(|n| s.confirm(&format!("Stop the {noun}?"), n)) => i.cancel(),
+            Watch::Cancel if note.is_some_and(|n| s.confirm(&format!("Stop the {noun}?"), n)) => {
+                i.cancel();
+                stopping = true;
+            }
             Watch::Cancel => {}
             Watch::Log => s.show(&format!("{head}: the log so far"), &log.lines.lock().unwrap().join("\n")),
         }
     }
-    ended(s, &log, &ok, doing)
+    ended(s, &log, &ok, doing, stopping)
 }
 
-/// The child's whole log once it succeeded, its warnings told; else its failure shown.
-fn ended(s: &mut dyn Screens, log: &Log, ok: &Mutex<Option<bool>>, doing: Doing) -> Option<Vec<String>> {
+/// The child's whole log once it succeeded, its warnings told; else that it was stopped, where that was asked and is
+/// why it ended, or its failure shown.
+fn ended(s: &mut dyn Screens, log: &Log, ok: &Mutex<Option<bool>>, doing: Doing, asked: bool) -> Option<Vec<String>> {
     let noun = doing.noun();
     if ok.lock().unwrap().unwrap_or(false) {
         let warnings = log.warnings.lock().unwrap().join("\n");
@@ -161,6 +170,16 @@ fn ended(s: &mut dyn Screens, log: &Log, ok: &Mutex<Option<bool>>, doing: Doing)
             s.tell(&format!("The {noun} is done, with a warning"), &warnings);
         }
         return Some(log.lines.lock().unwrap().clone());
+    }
+    if asked && log.last(FAILED_LINES).iter().any(|l| l.ends_with("cancelled")) {
+        let left = match doing {
+            Doing::Install => "The drive may hold a part of the new system. Install again to replace it.",
+            Doing::Store => "What it saved so far is not offered.",
+            Doing::Check | Doing::Update => "psboot's files are as they were.",
+            Doing::Repair | Doing::Partition | Doing::Remove => "",
+        };
+        s.tell(&format!("The {noun} was stopped"), format!("{left}\n{}", whole(doing, policy().console)).trim_start());
+        return None;
     }
     s.show(&format!("The {noun} failed"), &failed(doing, &log.last(FAILED_LINES), policy().console));
     None
@@ -175,18 +194,23 @@ pub(crate) fn on_screen(s: &mut dyn Screens, child: Child, doing: Doing) -> bool
     while !log.ended() {
         std::thread::sleep(Duration::from_millis(100));
     }
-    ended(s, &log, &ok, doing).is_some()
+    ended(s, &log, &ok, doing, false).is_some()
 }
 
 /// A failure's page: the log's last lines, then where the whole log is, and how to read it with the `console`.
 pub(super) fn failed(doing: Doing, last: &[String], console: bool) -> String {
+    format!("{}\n\n{}", last.join("\n"), whole(doing, console))
+}
+
+/// Where the whole log is, and how to read it with the `console`.
+fn whole(doing: Doing, console: bool) -> String {
     let whole = match (doing, console) {
         (Doing::Install, true) => format!("{INSTALL_LOG} (c, then cat {INSTALL_LOG})"),
         (Doing::Install, false) => INSTALL_LOG.to_string(),
         (d, true) => format!("the kernel's, its lines that start \"{}: \" (c, then dmesg)", d.noun()),
         (d, false) => format!("the kernel's, its lines that start \"{}: \"", d.noun()),
     };
-    format!("{}\n\nThe whole log: {whole}", last.join("\n"))
+    format!("The whole log: {whole}")
 }
 
 /// Waits for `child`, which no screen shows, its output in psboot's log.

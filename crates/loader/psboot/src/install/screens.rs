@@ -28,8 +28,18 @@ impl Line {
 
 /// The screens the chooser shows.
 pub(crate) trait Screens {
-    /// The line picked, None for Esc.
-    fn choose(&mut self, head: &str, items: &[Line], default: usize) -> Option<usize>;
+    /// The line picked, None for Esc; `about` in full under the head.
+    fn choose_about(&mut self, head: &str, about: &str, items: &[Line], default: usize) -> Option<usize>;
+
+    fn choose(&mut self, head: &str, items: &[Line], default: usize) -> Option<usize> {
+        self.choose_about(head, "", items, default)
+    }
+
+    /// Whether `yes` is picked, which does what `about` says, over Back.
+    fn agree(&mut self, head: &str, about: &str, yes: Line) -> bool {
+        self.choose_about(head, about, &[line("Back", "", "back"), yes], 0) == Some(1)
+    }
+
     /// What is typed, `text` at first; None for Esc.
     fn ask(&mut self, label: &str, note: &str, text: &str) -> Option<String>;
     fn tell(&mut self, label: &str, note: &str);
@@ -38,9 +48,9 @@ pub(crate) trait Screens {
     fn busy(&mut self, text: &str);
     /// Takes psboot's screen away and lets go of the input, for a program that has its own.
     fn leave(&mut self);
-    /// What it does and how far ([`Log::now`]) until it ends, Cancel in its place whatever the log; `stop` is what
-    /// Cancel does, None where it cannot be stopped.
-    fn watch(&mut self, head: &str, stop: Option<&str>, log: &Log) -> Watch;
+    /// What it does and how far ([`Log::now`]) until it ends, `cancel` in its place whatever the log; grey where it
+    /// cannot be stopped, or is being stopped.
+    fn watch(&mut self, head: &str, cancel: &Line, log: &Log) -> Watch;
     /// Whether to stop the install or the store.
     fn confirm(&mut self, label: &str, note: &str) -> bool;
 }
@@ -61,11 +71,11 @@ fn ui_items(items: &[Line]) -> Vec<ui::Item> {
 }
 
 impl Screens for Ui {
-    fn choose(&mut self, head: &str, items: &[Line], default: usize) -> Option<usize> {
+    fn choose_about(&mut self, head: &str, about: &str, items: &[Line], default: usize) -> Option<usize> {
         self.0 = None;
         log!("{head}");
         let shown = ui_items(items);
-        match ui::choose(ui::Menu { title: head, entries: &shown, default, back: true, ..Default::default() }) {
+        match ui::choose(ui::Menu { title: head, about, entries: &shown, default, back: true, ..Default::default() }) {
             ui::Choice::Boot(n) => Some(n),
             _ => None,
         }
@@ -100,13 +110,9 @@ impl Screens for Ui {
     }
 
     /// The step and its bar under the head, Cancel and Log below them in their places, until the child ends.
-    fn watch(&mut self, head: &str, stop: Option<&str>, log: &Log) -> Watch {
+    fn watch(&mut self, head: &str, cancel: &Line, log: &Log) -> Watch {
         self.0 = None;
-        let cancel = match stop {
-            Some(s) => line("Cancel", s, "warning"),
-            None => Line { off: true, ..line("Cancel", "It cannot be stopped", "warning") },
-        };
-        let entries = ui_items(&[cancel, line("Log", "What it said so far", "file")]);
+        let entries = ui_items(&[cancel.clone(), line("Log", "What it said so far", "file")]);
         let bar = || {
             let now = log.now();
             Some(ui::Bar { step: now.step, part: now.percent.map(|p| p / 100.0), detail: now.detail })
@@ -116,12 +122,18 @@ impl Screens for Ui {
             if log.ended() {
                 return Watch::Ended;
             }
-            let menu =
-                ui::Menu { title: head, entries: &entries, back: true, bar: &bar, news: &ended, ..Default::default() };
+            let menu = ui::Menu {
+                title: head,
+                entries: &entries,
+                back: !cancel.off,
+                bar: &bar,
+                news: &ended,
+                ..Default::default()
+            };
             match ui::choose(menu) {
                 ui::Choice::News(..) => return Watch::Ended,
                 ui::Choice::Boot(1) => return Watch::Log,
-                ui::Choice::Boot(_) | ui::Choice::Back if stop.is_some() => return Watch::Cancel,
+                ui::Choice::Boot(_) | ui::Choice::Back if !cancel.off => return Watch::Cancel,
                 _ => std::thread::sleep(Duration::from_millis(100)),
             }
         }
