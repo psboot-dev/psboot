@@ -441,6 +441,8 @@ pub(crate) use items::{entry_at, first_of, item_ids, look_of, pick_item, root_wi
 pub(crate) use items::{items, listed};
 #[cfg(test)]
 pub(crate) use submenu::looked;
+#[cfg(test)]
+pub(crate) use submenu::notes_in;
 use submenu::{CAME, advanced, advanced_items, opened};
 pub(crate) use submenu::{behind, came, looking, submenus, take_behind};
 pub(crate) use versions::grouped;

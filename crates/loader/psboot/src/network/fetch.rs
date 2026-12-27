@@ -92,7 +92,10 @@ pub(super) fn typed(url: &str) -> Result<(bool, Pins), String> {
 
 /// Brings the network up and fetches the entries into DIR.
 pub(super) fn entries(url: Option<String>) -> Fetched {
-    let (i, lease) = net::lease().or_else(|| net::up(ASKED)).ok_or("no network")?;
+    let (i, lease) = net::lease().or_else(|| net::up(ASKED)).ok_or_else(|| match net::status() {
+        s if s.is_empty() => "no network".into(),
+        s => format!("no address ({s})"),
+    })?;
     // Beside what follows, which does not wait for it.
     #[cfg(feature = "install")]
     std::thread::spawn(crate::install::set_clock);
@@ -204,9 +207,25 @@ pub fn get(url: &str, to: &Path, max: u64, headers: &[String]) -> std::io::Resul
         return r;
     }
     Err(std::io::Error::other(match url.starts_with(super::HTTPS) {
-        true => format!("https needs {} in psboot/plugins", super::psb("https")),
+        true => https_needs(&super::psb("https"), &left_out()),
         false => "no plugin takes it".into(),
     }))
+}
+
+/// The .psb files left out, and why.
+fn left_out() -> Vec<(String, String)> {
+    #[cfg(feature = "plugins")]
+    return psboot_psb::left_out();
+    #[cfg(not(feature = "plugins"))]
+    vec![]
+}
+
+/// Why https:// is not to be had without the plugin file `psb`: it is missing, or was `left` out.
+pub(super) fn https_needs(psb: &str, left: &[(String, String)]) -> String {
+    match left.iter().rfind(|(name, _)| name == psb) {
+        Some((_, why)) => format!("https needs {psb}, which was left out: {why}"),
+        None => format!("https needs {psb} in psboot/plugins"),
+    }
 }
 
 /// A list of entries.

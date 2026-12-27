@@ -1,10 +1,10 @@
 //! When the network comes up, and the wait for it.
 use super::fetch::entries;
 use super::{ASKED, CABLE, NET, PXE, State};
-use crate::load_modules;
+use crate::{load_modules, log};
 use psboot_net as net;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,13 +16,34 @@ pub(super) fn lost(s: &mut State) {
     }
 }
 
+/// It brought nothing, `e` says why: [`start`] may run again.
+pub(super) fn gave_up(s: &mut State, e: String) {
+    log!("network: {e}");
+    (s.started, s.failed) = (false, Some(e));
+}
+
+/// [`gave_up`] when it has and no menu took that yet; the entries it brought stay to be taken.
+pub(super) fn look_if_failed(s: &mut State) {
+    let Some(rx) = s.done.take() else { return };
+    match rx.try_recv() {
+        Ok(Err(e)) => gave_up(s, e),
+        Ok(got) => {
+            let (tx, rx) = channel();
+            let _ = tx.send(got);
+            s.done = Some(rx);
+        }
+        Err(TryRecvError::Empty) => s.done = Some(rx),
+        Err(TryRecvError::Disconnected) => gave_up(s, "it stopped".into()),
+    }
+}
+
 pub(super) fn start(s: &mut State) {
     if s.started {
         return;
     }
     let (tx, rx) = channel();
     let url = s.url.clone();
-    (s.started, s.tried, s.done) = (true, true, Some(rx));
+    (s.started, s.tried, s.failed, s.done) = (true, true, None, Some(rx));
     NET.1.store(true, Ordering::Relaxed);
     thread::spawn(move || {
         load_modules("net");
@@ -36,6 +57,17 @@ pub(super) fn start(s: &mut State) {
 /// until there is an address, [`ASKED`] at most; [`CABLE`] when nothing else started it, there is no cable and no
 /// Wi-Fi network to join.
 pub(crate) fn ready() {
+    wait(false);
+}
+
+/// [`ready`] for a menu that opens, where a person waits: [`CABLE`] also when something else started it, or when no
+/// Wi-Fi network handed over is near.
+#[cfg(any(feature = "install", feature = "live"))]
+pub(crate) fn ready_soon() {
+    wait(true);
+}
+
+fn wait(soon: bool) {
     if net::lease().is_some() || host_boots() || net::configured() {
         return;
     }
@@ -48,12 +80,12 @@ pub(crate) fn ready() {
         was
     };
     #[cfg(feature = "wifi")]
-    let wifi = || crate::wifi::WIFI.coming();
+    let wifi = |waited| if soon { crate::wifi::WIFI.near(waited) } else { crate::wifi::WIFI.coming() };
     #[cfg(not(feature = "wifi"))]
-    let wifi = || false;
+    let wifi = |_| false;
     let at = Instant::now();
     while net::lease().is_none() && NET.1.load(Ordering::Relaxed) && at.elapsed() < ASKED {
-        if !was && at.elapsed() > CABLE && net::wired().is_none() && !wifi() {
+        if (soon || !was) && at.elapsed() > CABLE && net::wired().is_none() && !wifi(at.elapsed()) {
             return;
         }
         thread::sleep(Duration::from_millis(100));
