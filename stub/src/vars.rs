@@ -276,7 +276,7 @@ pub unsafe fn save_last(st: &SystemTable, id: &str) {
     let _ = unsafe { set(name.as_ptr(), &LOADER, attr, size_of_val(&id[..]), id.as_ptr().cast()) };
 }
 
-/// Why this stub left the boot to psboot's Linux where `psboot.direct=1` allows more: StubNotDirect under psboot's
+/// Why this stub left the boot to psboot's Linux but for `psboot.direct=0`: StubNotDirect under psboot's
 /// vendor GUID, for psboot's log.
 pub unsafe fn not_direct(st: &SystemTable, why: &str) {
     unsafe { set_in(&*st.runtime_services, &efi::PSBOOT, &ucs2("StubNotDirect"), &ucs2(why), true) };

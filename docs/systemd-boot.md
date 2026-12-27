@@ -30,7 +30,7 @@ says so of these:
 
 ## Without psboot's Linux
 
-With `psboot.direct=1`, psboot-stub starts a plain entry itself (`direct` in [Options](options.md)), and does what
+Where no menu shows, psboot-stub starts a plain entry itself (`direct` in [Options](options.md)), and does what
 systemd-boot does: the same entry, command line, initrds, counted boot, random seed and variables. `tests/direct.sh`
 boots one ESP with both and compares them. What differs then:
 

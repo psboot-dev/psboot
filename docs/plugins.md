@@ -7,7 +7,8 @@ measured into PCR 12, also one that is then refused.
 
 A boot without a menu does not unpack those that say it needs nothing of them (`unmenued` in a set,
 [contracts](contracts.md#psboot-builds-sets-1)), until a menu, the network or a shell is wanted after all, and
-`psboot.direct=1` goes past them. All in the release say so; one that does not is taken to be needed.
+psboot-stub, when it starts the OS itself (`psboot.direct`), goes past them. All in the release say so; one that does
+not is taken to be needed.
 
 - `bt`: Bluetooth game pads
 - `pad`: game pads' drivers and button profiles (`pads/<name>` in its directory adds one); a pad no profile fits goes

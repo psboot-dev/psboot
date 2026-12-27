@@ -1,5 +1,5 @@
-//! `psboot.direct=1`: the OS started from here, as systemd-boot starts it, for a boot that shows no menu and whose
-//! entry is a plain one on the ESP or the XBOOTLDR of psboot's own disk. What the files and variables mean is
+//! The OS started from here, as systemd-boot starts it, for a boot that shows no menu and whose entry is a plain one on
+//! the ESP or the XBOOTLDR of psboot's own disk, but with `psboot.direct=0`. What the files and variables mean is
 //! psboot-formats', as in psboot's Linux; whatever only that can do, or a doubt, leaves the boot to it.
 use crate::console::{Asks, Key};
 use crate::efi::{self, free_pages, pages, pages_of, tables};
@@ -29,7 +29,7 @@ use uefi_raw::table::runtime::ResetType;
 use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Guid, Handle, Status, guid};
 
-/// Why psboot's Linux boots; empty where `psboot.direct` does not ask for more.
+/// Why psboot's Linux boots; empty where `psboot.direct=0` asks for it.
 type Why = &'static str;
 
 /// psboot's options that say nothing of a boot without a menu.
@@ -50,7 +50,7 @@ const IDLE: [&str; 12] = [
 
 /// Whether the options in `words` allow it, the last `psboot.direct` counting, and their psboot.entry=.
 fn allowed<'a>(words: impl Iterator<Item = &'a str>) -> Result<Option<String>, Why> {
-    let (mut on, mut other, mut entry) = (false, false, None);
+    let (mut on, mut other, mut entry) = (true, false, None);
     for w in words {
         let (k, v) = w.split_once('=').map_or((w, None), |(k, v)| (k, Some(v)));
         match k.strip_prefix("psboot.") {
@@ -540,15 +540,13 @@ mod tests {
     #[test]
     fn options_that_allow_it() {
         let a = |s: &str| allowed(s.split_whitespace());
-        assert_eq!(a("quiet loglevel=3 psboot.direct=1 psboot.menu=0 psboot.theme=x"), Ok(None));
-        assert_eq!(a("psboot.direct psboot.entry=a psboot.entry=b"), Ok(Some("b".into())));
-        // Not asked for, or taken back: nothing to say.
-        assert_eq!([a(""), a("psboot.direct=1 psboot.direct=0 x")], [Err(""), Err("")]);
+        assert_eq!([a(""), a("quiet loglevel=3 psboot.menu=0 psboot.theme=x")], [Ok(None), Ok(None)]);
+        assert_eq!(a("psboot.direct=0 psboot.direct psboot.entry=a psboot.entry=b"), Ok(Some("b".into())));
+        // Taken back: nothing to say.
+        assert_eq!(a("psboot.direct=1 psboot.direct=0 x"), Err(""));
         // Another option of psboot's, or an argument every entry gets.
         assert!(
-            ["psboot.root=a", "psboot.plugin=1", "nomodeset", "--"]
-                .iter()
-                .all(|w| { a(&format!("psboot.direct=1 {w}")).is_err_and(|e| !e.is_empty()) })
+            ["psboot.root=a", "psboot.plugin=1", "nomodeset", "--"].iter().all(|w| a(w).is_err_and(|e| !e.is_empty()))
         );
     }
 
