@@ -166,8 +166,10 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   is as its certificate names it:
   `https://github.com/<owner>/<repo>/.github/workflows/<file>@refs/heads/main`. psboot-install refuses a bundle of
   exactly such a reference that the workflow did not sign, or signed before the one there of that reference, or that has a
-  file the list does not have or lacks one it has. An install checks this before it writes the disk. It reads another
-  reference (`PSBOOT_KERNEL_BUNDLE=`, `:pr-N`), and any without a signer, unchecked.
+  file the list does not have or lacks one it has. An install checks this before it writes the disk. An artifact's
+  channels, the tags `latest`, `beta` and `pre` and those with `-<variant>` after them, have one signer, and each its own
+  list, which names it. psboot-install reads another reference (`PSBOOT_KERNEL_BUNDLE=`, `:pr-N`), and any without a
+  signer, unchecked.
 - Sigstore's roots are the ones built into psboot-install, so a check needs no network; an installer older than a
   change of those roots refuses what is signed after it.
 - Which artifact: `PSBOOT_KERNEL_BUNDLE=`, else the bundle's own `image`, else the platform's: `kernel=` in

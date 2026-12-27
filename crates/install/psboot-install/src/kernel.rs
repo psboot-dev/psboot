@@ -28,6 +28,31 @@ const VAR_LIB_LABEL: &str = "system_u:object_r:var_lib_t:s0";
 /// The artifact, in place of any other.
 pub const ENV: &str = "PSBOOT_KERNEL_BUNDLE";
 
+/// What a platform's bundle goes out as: a tag is a channel's name (`latest`), or that with `-<variant>` after it. The
+/// workflow that signs one of an artifact's channels signs them all.
+const CHANNELS: [&str; 3] = ["latest", "beta", "pre"];
+
+/// The artifact of `image` without its tag, its channel, and what the tag has after that; None when it is no channel's.
+fn channel_of(image: &str) -> Option<(&str, &str, &str)> {
+    let (artifact, tag) = image.rsplit_once(':')?;
+    let (channel, variant) = CHANNELS.iter().find_map(|c| Some((*c, tag.strip_prefix(c)?)))?;
+    (variant.is_empty() || variant.starts_with('-')).then_some((artifact, channel, variant))
+}
+
+/// `image` in `channel`, the variant as it is.
+fn in_channel(image: &str, channel: &str) -> Res<String> {
+    if !CHANNELS.contains(&channel) {
+        return Err(format!("no channel {channel}: {}", CHANNELS.join(", ")));
+    }
+    let (artifact, _, variant) = channel_of(image).ok_or_else(|| format!("{image} is in no channel"))?;
+    Ok(format!("{artifact}:{channel}{variant}"))
+}
+
+/// Whether one workflow signs both.
+fn same_signer(a: &str, b: &str) -> bool {
+    a == b || channel_of(a).zip(channel_of(b)).is_some_and(|(a, b)| a.0 == b.0)
+}
+
 /// The artifact: [`ENV`], else the one the bundle in `var` came from, else `default` (the platform's).
 pub fn image(var: Option<&Path>, default: Option<&str>) -> Option<String> {
     let env = std::env::var(ENV).ok();
@@ -37,10 +62,12 @@ pub fn image(var: Option<&Path>, default: Option<&str>) -> Option<String> {
 }
 
 /// `kernel [ROOT]`: the bundle in the /var of ROOT (an install's root, mounted), else of this system, from the
-/// artifact [`image`] names, or the one of the `variants` for that system ([`fitting`]). `identity` signs `default` and
-/// the `variants`; without it, whom the running bundle or the one in that /var names ([`signer_of`]).
+/// artifact [`image`] names, or the one of the `variants` for that system ([`fitting`]); in `channel` when one is given,
+/// from where later updates come then too. `identity` signs `default` and the `variants`; without it, whom the running
+/// bundle or the one in that /var names ([`signer_of`]).
 pub fn command(
     root: Option<&str>,
+    channel: Option<&str>,
     default: Option<String>,
     variants: &[(String, String)],
     identity: Option<String>,
@@ -57,6 +84,7 @@ pub fn command(
     let image = fitting(&tree, &var, variants)
         .or_else(|| image(Some(&var), from))
         .ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
+    let image = channel.map_or(Ok(image.clone()), |c| in_channel(&image, c))?;
     let others: Vec<Signer> = runs.into_iter().chain(named(&var.join(DIR))).collect();
     let signer = signer_of(&image, default.as_deref(), variants, identity, &others);
     let had = releases(&var);
@@ -97,8 +125,9 @@ fn all_signed(dir: &Path, s: &Signed) -> Res {
     })
 }
 
-/// Who signs the artifact `image`. The platform's `default` and its `variants` have one signer: `identity`, else the one
-/// that `others` name for `image` or for `default`. Any other artifact has the one that `others` name for it, if any.
+/// Who signs the artifact `image`. The platform's `default` and its `variants`, in any channel, have one signer:
+/// `identity`, else the one that `others` name for `image` or for `default`. Any other artifact has the one that `others`
+/// name for it or another of its channels, if any.
 fn signer_of(
     image: &str,
     default: Option<&str>,
@@ -106,8 +135,8 @@ fn signer_of(
     identity: Option<String>,
     others: &[Signer],
 ) -> Option<Signer> {
-    let platforms = default == Some(image) || variants.iter().any(|(_, i)| i == image);
-    let by = |i: &str| others.iter().find(|s| s.image == i).map(|s| s.identity.clone());
+    let platforms = default.into_iter().chain(variants.iter().map(|(_, i)| i.as_str())).any(|i| same_signer(i, image));
+    let by = |i: &str| others.iter().find(|s| same_signer(&s.image, i)).map(|s| s.identity.clone());
     let identity = identity.filter(|_| platforms);
     let identity = identity.or_else(|| by(image)).or_else(|| default.filter(|_| platforms).and_then(by))?;
     Some(Signer { image: image.into(), identity })
@@ -121,14 +150,16 @@ fn platform_signer(image: &str) -> Option<Signer> {
 }
 
 /// The one of `variants` for the system in `tree`, when [`ENV`] names no bundle: the first that fits where `var` has no
-/// bundle yet, else the one in place of that bundle's artifact after an upgrade of the distribution.
+/// bundle yet, else the one in place of that bundle's artifact after an upgrade of the distribution, in its channel.
 fn fitting(tree: &Path, var: &Path, variants: &[(String, String)]) -> Option<String> {
     if variants.is_empty() || image(None, None).is_some() {
         return None;
     }
     let os = Os::of(tree);
     let Some(kept) = image(Some(var), None) else { return variant::first(&os, variants) };
-    let next = variant::next(&os, &kept, variants)?;
+    let of = |i: &str| channel_of(&kept).and_then(|(_, c, _)| in_channel(i, c).ok()).unwrap_or_else(|| i.into());
+    let variants: Vec<_> = variants.iter().map(|(c, i)| (c.clone(), of(i))).collect();
+    let next = variant::next(&os, &kept, &variants)?;
     log(&format!("{next} in place of {kept}, for the distribution as it is now"));
     Some(next)
 }
@@ -639,6 +670,8 @@ pub(crate) mod tests {
         assert_eq!(of(), None);
         release("14").unwrap();
         assert_eq!(of().as_deref(), Some("ghcr.io/a/b:latest-debian-14"));
+        fs::write(var.join(DIR).join(IMAGE), "ghcr.io/a/b:beta-debian-13\n").unwrap();
+        assert_eq!(of().as_deref(), Some("ghcr.io/a/b:beta-debian-14"));
         fs::write(var.join(DIR).join(IMAGE), "ghcr.io/a/b:latest\n").unwrap();
         assert_eq!(of(), None, "one that is no distribution's stays");
         fs::remove_dir_all(&t).unwrap();
@@ -914,9 +947,30 @@ pub(crate) mod tests {
         // One that root named has only a signer of its own; without the platform's list, the one kept beside it.
         let other = "registry.invalid/o/platform:pr-1";
         assert_eq!(signer_of(other, Some(B), &variants, Some(w.clone()), &runs), None);
-        assert_eq!(signer_of(V, None, &[], None, &runs), None);
-        assert_eq!(signer_of(V, None, &[], None, &[runs[0].clone(), signer.clone()]), Some(signer));
+        assert_eq!(signer_of("registry.invalid/o/x:latest", None, &[], None, &runs), None);
+        assert_eq!(signer_of(V, None, &[], None, &runs), Some(signer));
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn a_channel_has_the_signer_of_the_others() {
+        const L: &str = "r.invalid:5000/o/platform:latest";
+        const E: &str = "r.invalid:5000/o/platform-el10:latest";
+        assert_eq!(in_channel(L, "beta").as_deref(), Ok("r.invalid:5000/o/platform:beta"));
+        assert_eq!(in_channel(&format!("{L}-ogc"), "pre").as_deref(), Ok("r.invalid:5000/o/platform:pre-ogc"));
+        assert_eq!(in_channel(L, "rc"), Err("no channel rc: latest, beta, pre".into()));
+        for none in ["r.invalid:5000/o/platform", "r/p:pr-1", "r/p:prerelease", "r/p@sha256:0a"] {
+            assert_eq!(in_channel(none, "beta"), Err(format!("{none} is in no channel")));
+        }
+        let w = "a workflow".to_string();
+        let signs = |image: &str| Some(Signer { image: image.into(), identity: w.clone() });
+        let variants = [("CONFIG_EL".to_string(), E.to_string())];
+        for to in ["r.invalid:5000/o/platform:beta", "r.invalid:5000/o/platform-el10:pre"] {
+            assert_eq!(signer_of(to, Some(L), &variants, Some(w.clone()), &[]), signs(to), "an install");
+        }
+        let beta = in_channel(E, "beta").unwrap();
+        assert_eq!(signer_of(&beta, None, &[], None, &[signs(E).unwrap()]), signs(&beta), "a system on the EL's");
+        assert_eq!(signer_of(&beta, None, &[], None, &[signs(L).unwrap()]), None);
     }
 
     #[test]

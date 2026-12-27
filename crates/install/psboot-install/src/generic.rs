@@ -184,6 +184,9 @@ Usage:
                                  system, from the artifact PSBOOT_KERNEL_BUNDLE, the bundle's own or the
                                  config's kernel= names, when it changed; the OS's timer runs it (psboot's
                                  docs/kernel-bundle.md)
+  psboot-install kernel --channel NAME [ROOT]
+                                 the same from the channel latest, beta or pre of that artifact, now and by later
+                                 updates
   psboot-install kernel --to DIR  the platform's into psboot's own directory DIR (psboot/ on the mounted ESP), for a
                                  live image and a system just installed from one
   psboot-install signed DIR IMAGE WORKFLOW
