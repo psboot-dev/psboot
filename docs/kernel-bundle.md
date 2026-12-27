@@ -16,6 +16,9 @@ in the bundle's `tries`, on the root's disk, and such a boot restarts on a panic
 emergency shell. That one is then "Newest kernel" among the versions, and an update that brings another is tried
 again.
 
+On a UEFI machine psboot-stub starts a plain entry on the ESP or XBOOTLDR itself and sees no bundle in `/var`:
+`psbootctl config set direct=0` ([options](options.md)) has psboot look for one.
+
 A bundle that cannot be read, or has no room in memory, brings the menu back with the reason when the entry's own
 kernel does not run on the machine or another was picked, and counts as a boot that failed; any other entry then boots
 its own kernel.
@@ -46,19 +49,27 @@ run:
 |---|---|---|---|
 | `initrd.sh`, in the archive | in the initramfs, before udev | `psboot-kernel-initrd.service` | psboot's `rdinit=` |
 | `os.sh` | in the OS, before anything loads a module | `psboot-kernel.service` | `psboot-kernel`, in `sysinit` |
-| `up.sh`: marks the bundle as good, and updates it 5 minutes later and daily | in the background, once the system is up | `psboot-kernel-good.service`, `psboot-kernel-update.timer` | `psboot-kernel-up`, in `default` |
+| `good.sh`: marks the bundle as good | once the system is up | `psboot-kernel-good.service` | `psboot-kernel-good`, in `default` |
+| `up.sh`: `good.sh`, and an update 5 minutes later and daily | in the background, once the system is up | `psboot-kernel-update.timer` | `psboot-kernel-up`, in `default` |
 
 psboot looks at the root's `/sbin/init`, or what `init=` names. Where that is neither systemd nor a script
 that starts it, and the entry has an initramfs, it adds a first program for that, which puts the bundle's files in `/run`
 but the units, then runs the initramfs' own `/init`. OpenRC takes no services from
-`/run`: `psbootctl setup` writes the two to `/etc/init.d`, where they do nothing on the system's own kernel
-(`rc-update del psboot-kernel-up default` turns off updates, and the mark with them). `tests/classic.sh` boots Alpine so.
+`/run`: `psbootctl setup` writes the three to `/etc/init.d`, where they do nothing on the system's own kernel
+(`rc-update del psboot-kernel-up default` turns off updates). An entry without an initramfs gets none of the bundle's
+modules. `tests/classic.sh` boots Alpine so.
 Busybox' mdev, Alpine's default, sees what is plugged in later only on a kernel with `CONFIG_UEVENT_HELPER`: on another,
 use udev (`setup-devd udev`).
 With another init `psbootctl setup --force` puts the bundle there, and two services of your own run `os.sh` and `up.sh`.
 
 Only with systemd: boot counting (`psboot.counted=`), psboot's own updates on the ESP (`psbootctl update` by hand does
 one), the first user, a system extension's modules, and the units a platform adds.
+
+## Off again
+
+`rm -r /var/lib/psboot/kernel*`, then a restart: psboot boots the entries' own kernels. Under OpenRC also
+`rc-update del psboot-kernel sysinit`, `rc-update del psboot-kernel-good default`,
+`rc-update del psboot-kernel-up default` and `rm /etc/init.d/psboot-kernel*`.
 
 ## Live images
 
@@ -73,8 +84,8 @@ machine does not run (`psboot.kernel=entry` boots it all the same).
 ## What else it brings
 
 The bundle also brings what an image not made for psboot lacks: conditions that skip bootupd's and greenboot's GRUB
-units where there is no `/boot/grub2/grubenv`; a first user, asked for on the console, where nobody can log in and the
-image has no setup of its own (`systemd.firstboot=no` turns that off), in the `sudo` or `wheel` group, or root's password
+units where there is no `/boot/grub2/grubenv`; a first user, asked for on tty1 (not on a serial console),
+where nobody can log in and the image has no setup of its own (`systemd.firstboot=no` turns that off), in the `sudo` or `wheel` group, or root's password
 where neither sudo nor polkit makes such a group administrators; with `PSBOOT_BUNDLE_PSBOOTCTL=`, psbootctl in
 `/run/psboot-kernel/bin` and its units, so that boot counting (`psboot.counted=`) works; and with `PSBOOT_BUNDLE_EFI=`,
 psboot itself, for installs and updates of the ESP. `PSBOOT_BUNDLE_RUN=` puts a platform's own units, udev rules and, in
@@ -103,7 +114,7 @@ A platform's workflow can sign its bundle with cosign, without a key (`PSBOOT_BU
 the files): psboot-install then takes nothing else under that name, and nothing signed before the bundle there. `psboot-install signed` checks one
 before it is pushed.
 
-A platform can push its bundle in three channels, the tags `latest` (releases), `beta` (a prerelease for testers) and
-`pre` (every prerelease), each with `-<variant>` after it for a variant. `sudo /run/psboot-kernel/update kernel
---channel beta` moves a system there, and its later updates follow; `--channel latest` goes back, to an older kernel
+A platform can push its bundle in three channels, the tags `latest` (releases; each commit of main until 0.2.0 is out),
+`beta` (a prerelease for testers) and `pre` (every prerelease; a platform may push each commit there), each with
+`-<variant>` after it for a variant. `sudo /run/psboot-kernel/update kernel --channel beta` moves a system there, and its later updates follow; `--channel latest` goes back, to an older kernel
 too, while psboot on the ESP stays until a newer one comes.
