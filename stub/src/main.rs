@@ -3,6 +3,8 @@
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(not(test), no_main)]
 
+extern crate alloc;
+
 mod addon;
 #[cfg(feature = "chain")]
 mod chain;
@@ -13,6 +15,8 @@ mod dt;
 mod efi;
 #[cfg(target_arch = "x86_64")]
 mod handover;
+#[cfg(not(test))]
+mod heap;
 mod initrd;
 mod measure;
 mod pe;
@@ -373,7 +377,7 @@ const MAGIC: &str = concat!("#### LoaderInfo: psboot-stub ", env!("CARGO_PKG_VER
 #[unsafe(link_section = ".sdmagic")]
 static SDMAGIC: [u8; MAGIC.len()] = *MAGIC.as_bytes().first_chunk().unwrap();
 
-/// For the panic handler.
+/// For the panic handler and the heap.
 static mut SYSTEM: *const SystemTable = null();
 
 /// Says so on the console, and restarts after a while.

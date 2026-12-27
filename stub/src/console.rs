@@ -4,6 +4,8 @@ use crate::addon::{self, ascii};
 use crate::efi;
 use crate::text::Path;
 use crate::vars::LOADER;
+use alloc::string::String;
+use psboot_formats::loader::{self, Asked, Conf};
 use uefi_raw::protocol::console::{GraphicsOutputProtocol, InputKey, SimpleTextInputProtocol};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
@@ -20,38 +22,21 @@ pub enum Mode {
     Number(i32),
 }
 
-/// The values of `key` in loader.conf's `text`.
-fn values<'a>(text: &'a [u8], key: &'a [u8]) -> impl Iterator<Item = &'a [u8]> {
-    text.split(|&b| b == b'\n').map(|l| l.trim_ascii()).filter_map(move |line| {
-        let value = line.strip_prefix(key).filter(|v| v.first().is_none_or(|b| matches!(b, b' ' | b'\t')))?;
-        Some(match value.trim_ascii() {
-            [b'"', v @ .., b'"'] | [b'\'', v @ .., b'\''] => v,
-            v => v,
-        })
-    })
-}
-
 /// The last valid console-mode of loader.conf's `text`.
-pub fn conf(text: &[u8]) -> Mode {
-    values(text, b"console-mode").fold(Mode::Keep, |mode, v| match v {
-        b"auto" => Mode::Auto,
-        b"max" => Mode::Max,
-        b"keep" => Mode::Keep,
-        v => number(v.iter().map(|&b| b as u16)).map_or(mode, Mode::Number),
-    })
-}
-
-/// Whether a timeout, loader.conf's, a variable's or `psboot.menu=`'s, shows the menu.
-fn shows(timeout: impl Iterator<Item = u16> + Clone) -> bool {
-    let zero = b'0' as u16;
-    let seconds = timeout.clone().all(|c| (zero..=b'9' as u16).contains(&c)) && timeout.clone().any(|c| c != zero);
-    seconds || timeout.eq(ascii("menu-force"))
+pub fn conf(text: &str) -> Mode {
+    let mode = |v: &str| match v {
+        "auto" => Some(Mode::Auto),
+        "max" => Some(Mode::Max),
+        "keep" => Some(Mode::Keep),
+        v => number(v.encode_utf16()).map(Mode::Number),
+    };
+    loader::last(text, "console-mode", mode).unwrap_or(Mode::Keep)
 }
 
 /// The last `psboot.menu=` in psboot's config.
-fn own_menu(config: &[u8]) -> Option<bool> {
-    let words = config.split(u8::is_ascii_whitespace);
-    words.filter_map(|w| w.strip_prefix(b"psboot.menu=")).last().map(|v| shows(v.iter().map(|&b| b as u16)))
+fn own_menu(config: &str) -> Option<u64> {
+    let words = config.split_whitespace();
+    words.filter_map(|w| w.strip_prefix("psboot.menu=")?.parse().ok()).next_back()
 }
 
 /// Decimal digits, as a mode's number can be.
@@ -100,55 +85,55 @@ fn first(want: Mode, now: i32, max: i32, auto: impl FnOnce() -> i32) -> Option<(
 }
 
 /// A short text variable of the loader's, `name` with its NUL.
-unsafe fn var<const N: usize>(st: &SystemTable, name: &[u8; N]) -> Option<impl Iterator<Item = u16> + Clone> {
+unsafe fn var<const N: usize>(st: &SystemTable, name: &[u8; N]) -> Option<String> {
     let name = name.map(u16::from);
-    let (mut v, mut attr) = ([0u16; 12], Default::default());
-    let mut len = size_of_val(&v) - 2;
+    let (mut v, mut attr) = ([0u16; 24], Default::default());
+    let mut len = size_of_val(&v);
     let rt = unsafe { &*st.runtime_services };
     let s = unsafe { (rt.get_variable)(name.as_ptr(), &LOADER, &mut attr, &mut len, v.as_mut_ptr().cast()) };
-    (s == Status::SUCCESS).then(|| v.into_iter().take(len / 2).take_while(|&c| c != 0))
+    let text = v[..len.min(size_of_val(&v)) / 2].split(|&c| c == 0).next()?;
+    (s == Status::SUCCESS).then(|| String::from_utf16(text).ok()).flatten()
 }
 
 const LOADER_CONF: &str = "\\loader\\loader.conf";
 
-/// `f` of the text file at `path` beside the image `li`.
-unsafe fn file<T>(bs: &BootServices, li: &LoadedImageProtocol, path: &str, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
+/// The text file at `path` beside the image `li`.
+unsafe fn file(bs: &BootServices, li: &LoadedImageProtocol, path: &str) -> Option<String> {
     unsafe {
         let root = addon::root(bs, li)?;
         let mut p = Path::new();
         p.extend(ascii(path));
         let text = addon::read(bs, root, &p);
         let _ = ((*root).close)(root);
-        text.map(|t| {
-            let v = f(t);
+        text.and_then(|t| {
+            let s = core::str::from_utf8(t).ok().map(String::from);
             efi::free_pages(bs, t.as_ptr() as *mut u8, t.len());
-            v
+            s
         })
     }
 }
 
-/// Whether the menu is to show, in psboot's order: by `bootctl set-timeout-oneshot`, `psboot.menu=` in its config,
-/// `bootctl set-timeout`, else loader.conf. psboot looks again, at all its options.
+/// Whether the menu is to show ([`loader::choose`]). psboot looks again, at all its options.
 pub unsafe fn menu(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> bool {
-    let conf = |t: &[u8]| values(t, b"timeout").last().is_some_and(|v| shows(v.iter().map(|&b| b as u16)));
     unsafe {
-        if var(st, b"LoaderConfigTimeoutOneShot\0").is_some() {
-            return true;
-        }
-        let own = file(bs, li, "\\psboot\\config", own_menu).flatten();
-        own.or_else(|| var(st, b"LoaderConfigTimeout\0").map(shows))
-            .or_else(|| file(bs, li, LOADER_CONF, conf))
-            .unwrap_or(false)
+        let own = file(bs, li, "\\psboot\\config").and_then(|t| own_menu(&t));
+        let conf = file(bs, li, LOADER_CONF).map(|t| Conf::parse(&t)).unwrap_or_default();
+        let asked = Asked {
+            menu_once: var(st, b"LoaderConfigTimeoutOneShot\0").and_then(|t| Asked::once(&t)),
+            menu: var(st, b"LoaderConfigTimeout\0").and_then(|t| loader::timeout(&t)),
+            ..Default::default()
+        };
+        loader::choose(None, own, &asked, &conf).menu != 0
     }
 }
 
 unsafe fn wanted(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Mode {
     unsafe {
         // LoaderConfigConsoleMode: the mode the menu's keys kept.
-        if let Some(n) = var(st, b"LoaderConfigConsoleMode\0").and_then(number) {
+        if let Some(n) = var(st, b"LoaderConfigConsoleMode\0").and_then(|t| number(t.encode_utf16())) {
             return Mode::Number(n);
         }
-        file(bs, li, LOADER_CONF, conf).unwrap_or(Mode::Keep)
+        file(bs, li, LOADER_CONF).map_or(Mode::Keep, |t| conf(&t))
     }
 }
 
@@ -223,34 +208,25 @@ mod tests {
 
     #[test]
     fn loader_conf() {
-        assert_eq!(conf(b""), Mode::Keep);
-        assert_eq!(conf(b"timeout 3\nconsole-mode max\n"), Mode::Max);
-        assert_eq!(conf(b"console-mode\tauto\r\n"), Mode::Auto);
-        assert_eq!(conf(b"  console-mode   2  \n"), Mode::Number(2));
-        assert_eq!(conf(b"console-mode \"1\"\n"), Mode::Number(1));
+        assert_eq!(conf(""), Mode::Keep);
+        assert_eq!(conf("timeout 3\nconsole-mode max\n"), Mode::Max);
+        assert_eq!(conf("console-mode\tauto\r\n"), Mode::Auto);
+        assert_eq!(conf("  console-mode   2  \n"), Mode::Number(2));
+        assert_eq!(conf("console-mode \"1\"\n"), Mode::Number(1));
         // The last one counts; one that is no mode, or a comment, changes nothing.
-        assert_eq!(conf(b"console-mode max\nconsole-mode keep"), Mode::Keep);
+        assert_eq!(conf("console-mode max\nconsole-mode keep"), Mode::Keep);
         assert_eq!(
-            conf(b"console-mode 0\nconsole-mode big\nconsole-mode 2147483648\n#console-mode max\n"),
+            conf("console-mode 0\nconsole-mode big\nconsole-mode 2147483648\n#console-mode max\n"),
             Mode::Number(0)
         );
-        assert_eq!(conf(b"console-mode-x max\nconsole-modemax\n"), Mode::Keep);
+        assert_eq!(conf("console-mode-x max\nconsole-modemax\n"), Mode::Keep);
     }
 
     #[test]
-    fn a_timeout_that_shows_the_menu() {
-        let s = |t: &str| shows(t.encode_utf16());
-        assert!(s("3") && s("menu-force"));
-        assert!(!s("0") && !s("menu-hidden") && !s("menu-disabled") && !s("") && !s("soon"));
-        assert!(s("18446744073709551615") && !s("00"));
-        assert_eq!(
-            [own_menu(b"psboot.wait=5\nquiet"), own_menu(b"psboot.menu=0 a psboot.menu=5\n")],
-            [None, Some(true)]
-        );
-        assert_eq!(own_menu(b"psboot.menu=5 psboot.menu=0"), Some(false));
-        let last = |t: &'static [u8]| values(t, b"timeout").last();
-        assert_eq!(last(b"timeout 3\n#timeout 4\n timeout\t\"0\"\r\ntimeouts 5\n"), Some(&b"0"[..]));
-        assert_eq!([last(b"default a\n"), last(b"timeout")], [None, Some(&b""[..])]);
+    fn psboots_own_menu() {
+        let m =
+            ["psboot.wait=5\nquiet", "psboot.menu=0 a psboot.menu=5\n", "psboot.menu=5 psboot.menu=0", "psboot.menu=x"];
+        assert_eq!(m.map(own_menu), [None, Some(5), Some(0), None]);
     }
 
     #[test]
