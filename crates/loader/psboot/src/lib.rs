@@ -88,7 +88,7 @@ pub fn fail(msg: impl std::fmt::Display) -> ! {
     // For the shell, whose keyboard's driver nothing would load any more.
     if modules::disks_only() {
         modules::all();
-        boot::settle(search::SETTLED);
+        modules::settle(search::SETTLED);
     }
     log!("{msg}");
     host::stop_once();
@@ -234,7 +234,7 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
             && !menu::first_of(&roots, dev, &menu::wanted(&o))
             && modules::first()
         {
-            boot::settle(boot::QUIET);
+            modules::settle(modules::QUIET);
             roots = scan();
         }
         let key = held(&mut o, dev.is_err(), keys);
