@@ -6,7 +6,7 @@ use psboot_formats::loader::{self, SAVED, timeout};
 pub use psboot_formats::loader::{FOREVER, Mode};
 use psboot_rt::efivar;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, Once, OnceLock};
 
 /// What the variables ask ([`loader::Asked`]), and what only psboot takes of them.
 #[derive(Clone, Default)]
@@ -79,9 +79,12 @@ pub fn read(dev: Option<&Path>) {
         psboot_rt::set_level(l);
     }
     asked();
-    if let Some(why) = efivar::text_of(&efivar::name("StubNotDirect", efivar::PSBOOT)) {
-        log!("psboot-stub did not start the entry itself: {why}");
-    }
+    static SAID: Once = Once::new();
+    SAID.call_once(|| {
+        if let Some(why) = efivar::text_of(&efivar::name("StubNotDirect", efivar::PSBOOT)) {
+            log!("psboot-stub did not start the entry itself: {why}");
+        }
+    });
 }
 
 /// PsbootOptionsOneShot's kernel arguments, for the entry booted.
