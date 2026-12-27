@@ -85,7 +85,7 @@ jobs:
         run: |
           command -v shellcheck > /dev/null || sh .github/apt.sh install shellcheck
           shellcheck --version | sed -n 2p
-          git ls-files "*.sh" build/partitioner/psboot-partitioner crates/tools/psboot-build/sets/uefi/files/usr/lib/psboot/efivars ":!web" |
+          git ls-files "*.sh" build/partitioner/psboot-partitioner crates/tools/psboot-build/sets/uefi/files/usr/lib/psboot/efivars |
             xargs shellcheck -x
       - name: The crates, as a user
         run: |
@@ -120,8 +120,18 @@ jobs:
         run: cargo test --workspace --locked --features psboot/handoff,psboot/install --exclude psboot-ui -- --ignored
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo --preserve-env=CI
-      - name: The oldest Rust, rust-version (EL9 and EL10 build with it)
+
+  # The oldest Rust, rust-version: EL9 and EL10 build with it.
+  msrv:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The crates, psboot-stub and the plugins check with it
         run: |
+          sh .github/rust.sh
           v=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
           rustup toolchain install --profile minimal -c rust-src "$v"
           cargo +"$v" check -q --locked --workspace --all-targets
@@ -129,8 +139,6 @@ jobs:
             -Z build-std=core,alloc
           RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path plugins/Cargo.toml --target x86_64-unknown-linux-gnu \
             -Z build-std=core,alloc
-        env:
-          CARGO_TARGET_DIR: target/msrv
 
   # The PS5's crates on platforms' main checked with the psboot crates of the pull request in place of their pin
   # (docs/contracts.md, "The platform API"): a warning, never a failure, and not in tests-ok, since a planned break is
@@ -254,7 +262,7 @@ jobs:
           path: ${{ steps.tools.outputs.cargo-paths }}
           key: ${{ steps.cargo.outputs.cache-primary-key }}
 
-  # tests/qemu.sh's groups of runs side by side.
+  # tests/qemu.sh's groups of runs side by side, and tests/direct.sh.
   qemu:
     needs: build
     runs-on: ubuntu-26.04
@@ -262,7 +270,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [menu, uefi, misc, pc, bootc]
+        group: [menu, uefi, misc, pc, bootc, direct]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # As the build job's, whose files it tests.
@@ -316,9 +324,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-x86_64
+      - run: tar -xf build.tar
       - name: tests/qemu.sh, the group's runs
+        if: matrix.group != 'direct'
         run: |
-          tar -xf build.tar
           GROUP=${{ matrix.group }} ${{ matrix.group == 'bootc' && 'BOOTC_DISK=work/bootc.img BUNDLE_MODULES=work/bundle-kernel' || '' }} \
           KVM=1 HOSTAP=work/hostap UBOOT_SHIM=work/uboot-shim STUB=stub/target/x86_64-unknown-uefi/release/psboot-stub.efi DRIVER=tests/driver/target/x86_64-unknown-uefi/release/psboot-test-driver.efi OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd SYSLINUX=/usr/lib/syslinux CRYPT=1 \
             OVMF_SB=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd SHIM=/usr/lib/shim/shimx64.efi.signed.latest \
@@ -326,7 +335,7 @@ jobs:
             PSBOOT_WINPE=winpe/target/x86_64-pc-windows-msvc/release/psboot-winpe.exe \
             bash tests/qemu.sh target/x86_64-unknown-linux-musl/release/psboot work/kernel work/shots
       - name: tests/direct.sh, psboot-stub beside systemd-boot
-        if: matrix.group == 'uefi'
+        if: matrix.group == 'direct'
         run: |
           # rEFInd's ext4 driver, without the package's own set up of a boot loader.
           (cd work && sh ../.github/apt.sh download refind && dpkg-deb -x refind_*.deb refind)
@@ -485,7 +494,7 @@ jobs:
   # repositories, which pin a commit, psboot-build-<arch> (static) and psboot-stub-<arch>.efi. Not the release's
   # archives: a pull brings every file.
   push:
-    needs: [crates, qemu, qemu-arm]
+    needs: [crates, msrv, qemu, qemu-arm]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -540,7 +549,7 @@ jobs:
 
   # The nightly release, its files and tag updated on each push to main (a new release each time would fill feeds).
   nightly:
-    needs: [crates, qemu, qemu-arm]
+    needs: [crates, msrv, qemu, qemu-arm]
     if: github.event_name == 'push'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -588,7 +597,7 @@ jobs:
   # The required check: green when every test passed or was skipped (a PR of only docs/*.md files).
   tests-ok:
     if: always()
-    needs: [changes, bundle, installer, runtime, crates, build, qemu, classic, qemu-arm]
+    needs: [changes, bundle, installer, runtime, crates, msrv, build, qemu, classic, qemu-arm]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
