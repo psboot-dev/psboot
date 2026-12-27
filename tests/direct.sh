@@ -242,6 +242,10 @@ case_own_menu() { # psboot.menu= on psboot's own command line
     case_order
     PSBOOT_EFI="$W/psboot-menu.efi" WANT="psboot  with its menu"
 }
+case_shift() { # Shift held alone, as GRUB's hidden menu has it
+    case_default
+    HOLD=shift WANT="psboot  with its menu"
+}
 case_unlocked_uki() { # one that cannot be given the lockdown
     mkdir -p "$E/EFI/Linux"
     signed "$W/uki-1.efi" "$E/EFI/Linux/test.efi"
@@ -346,10 +350,12 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         fi
         n=0
         rm -f "$d/serial"
+        # $HOLD is pressed anew every half second, as a keyboard repeats it: the firmware's driver starts without it.
         timeout "${LIMIT:-120}" qemu-system-x86_64 "${machine[@]}" "${tpm[@]}" -m 1024 -cpu max \
             -nodefaults -vga std -display none -no-reboot -serial "file:$d/serial" -device virtio-rng-pci \
             -drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$d/vars" \
-            -drive "if=none,id=d,format=raw,file=$d/disk" -device nvme,drive=d,serial=1 &
+            -drive "if=none,id=d,format=raw,file=$d/disk" -device nvme,drive=d,serial=1 \
+            ${HOLD:+-monitor stdio} < <([ -z "$HOLD" ] || yes "sendkey $HOLD 500" | head -n 180) > /dev/null &
         started $! "$d/serial" || { kill $! || :; wait $! || :; continue; }
         wait $! || n=$?
         break
@@ -376,7 +382,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" json=() v
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" json=() v
     mkdir -p "$E" "$X"
     "case_$1"
     for v in "${VARS[@]}"; do
