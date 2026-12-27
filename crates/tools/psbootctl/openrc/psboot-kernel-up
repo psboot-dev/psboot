@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# Written by psbootctl setup. On the system's own kernel it does nothing.
+description="Marks the kernel bundle as good once the system is up, and updates it daily"
+command=/bin/sh
+command_args=/run/psboot-kernel/up.sh
+command_background=yes
+pidfile=/run/psboot-kernel-up.pid
+
+depend() {
+	after *
+}
+
+start() {
+	[ ! -e /run/psboot-kernel/up.sh ] || default_start
+}
+
+stop() {
+	[ ! -e "$pidfile" ] || default_stop
+}

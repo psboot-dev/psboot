@@ -1,12 +1,14 @@
 //! `psbootctl setup [ROOT]`: a root installed from a distribution's packages made one that boots on this machine's
 //! kernel bundle (psboot's docs/kernel-bundle.md), by the installer in the platform's psboot.efi.
 use crate::{Opts, Result, copies, esp, read, source};
+use psboot_core::kernel_bundle::other_init;
 use psboot_core::uki;
 use psboot_formats::cpio;
 use std::ffi::CStr;
 use std::fs;
 use std::io::{Cursor, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -17,19 +19,50 @@ const CONF: &str = "etc/psboot/install.conf";
 const UPDATE: &str = "/run/psboot-kernel/update";
 /// The platform's own program for a system on its bundle (docs/contracts.md).
 const HOOK: &str = "/var/lib/psboot/kernel/hook";
+/// What starts the bundle's scripts under OpenRC, which takes no units from /run: each service's runlevel and script.
+const OPENRC: [(&str, &str, &str); 2] = [
+    ("psboot-kernel", "sysinit", include_str!("../openrc/psboot-kernel")),
+    ("psboot-kernel-up", "default", include_str!("../openrc/psboot-kernel-up")),
+];
 /// More than any initramfs of psboot's.
 const MAX: u64 = 512 << 20;
 
 pub fn setup(o: &Opts, root: Option<&str>) -> Result {
     let at = Path::new(root.unwrap_or("/"));
-    if let Some(why) = initramfs(at)
+    let (other, openrc) = (other_init(at, &[""; 0]), at.join("sbin/openrc-run").exists());
+    let init = || {
+        (other && !openrc).then(|| {
+            "its init is neither systemd nor OpenRC, and would not take the bundle's modules: a service of yours that \
+             runs /run/psboot-kernel/os.sh before udev, and one that runs /run/psboot-kernel/up.sh at the end"
+                .into()
+        })
+    };
+    if let Some(why) = initramfs(at).or_else(init)
         && !o.force
     {
         return Err(format!("{}: {why} (--force: all the same)", at.display()));
     }
     bundle(o, root)?;
+    if other && openrc {
+        services(at).map_err(|e| format!("the bundle is in place, its OpenRC services are not: {e}"))?;
+    }
     // In a root not booted yet it runs once that system is up.
     if root.is_some() { Ok(()) } else { hook(Path::new(HOOK)) }
+}
+
+/// [`OPENRC`]'s in `root`; one that is there is not put in its runlevel again.
+fn services(root: &Path) -> std::io::Result<()> {
+    for (name, level, script) in OPENRC {
+        let (at, level) = (root.join("etc/init.d").join(name), root.join("etc/runlevels").join(level));
+        let new = !at.exists();
+        fs::write(&at, script)?;
+        fs::set_permissions(&at, fs::Permissions::from_mode(0o755))?;
+        if new {
+            fs::create_dir_all(&level)?;
+            symlink(Path::new("/etc/init.d").join(name), level.join(name))?;
+        }
+    }
+    Ok(())
 }
 
 fn hook(at: &Path) -> Result {
@@ -206,8 +239,22 @@ mod tests {
     }
 
     #[test]
+    fn openrc_services() {
+        let t = std::env::temp_dir().join(format!("psbootctl-openrc-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        fs::create_dir_all(t.join("etc/init.d")).unwrap();
+        services(&t).unwrap();
+        let link = t.join("etc/runlevels/sysinit/psboot-kernel");
+        assert_eq!(fs::read_link(&link).unwrap(), Path::new("/etc/init.d/psboot-kernel"));
+        assert_eq!(fs::metadata(t.join("etc/init.d/psboot-kernel-up")).unwrap().permissions().mode() & 0o777, 0o755);
+        fs::remove_file(&link).unwrap();
+        services(&t).unwrap();
+        assert!(fs::symlink_metadata(&link).is_err(), "taken out of its runlevel by hand");
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
     fn the_platforms_hook() {
-        use std::os::unix::fs::PermissionsExt;
         let t = std::env::temp_dir().join(format!("psbootctl-hook-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         fs::create_dir_all(&t).unwrap();

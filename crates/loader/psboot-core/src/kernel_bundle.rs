@@ -43,9 +43,38 @@ pub fn native(configs: &[PathBuf], symbols: &[String]) -> Option<bool> {
     native_in(&read, symbols)
 }
 
+/// Whether the system in `tree`, booted with `options`, has another init than systemd. Not when there is none to be
+/// seen: its /usr may be a file system of its own.
+pub fn other_init<S: AsRef<str>>(tree: &Path, options: &[S]) -> bool {
+    let named = options.iter().rev().find_map(|o| o.as_ref().strip_prefix("init="));
+    let init = real(tree, named.unwrap_or("sbin/init"));
+    init.is_ok_and(|p| p.is_file() && p.file_name().is_some_and(|n| n != "systemd"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_init_of_a_tree() {
+        use std::os::unix::fs::symlink;
+        let t = std::env::temp_dir().join(format!("psboot-kernel-bundle-init-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        for d in ["sbin", "bin", "usr/lib/systemd"] {
+            fs::create_dir_all(t.join(d)).unwrap();
+        }
+        let none: [&str; 0] = [];
+        assert!(!other_init(&t, &none));
+        symlink("/usr/lib/systemd/systemd", t.join("sbin/init")).unwrap();
+        assert!(!other_init(&t, &none), "/usr not there");
+        fs::write(t.join("usr/lib/systemd/systemd"), "").unwrap();
+        fs::write(t.join("bin/busybox"), "").unwrap();
+        assert!(!other_init(&t, &none) && other_init(&t, &["root=x", "init=/bin/busybox"]));
+        fs::remove_file(t.join("sbin/init")).unwrap();
+        symlink("/bin/busybox", t.join("sbin/init")).unwrap();
+        assert!(other_init(&t, &none) && !other_init(&t, &["init=/usr/lib/systemd/systemd"]));
+        fs::remove_dir_all(&t).unwrap();
+    }
 
     #[test]
     fn a_trees_kernel() {
