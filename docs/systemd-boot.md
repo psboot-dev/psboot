@@ -37,6 +37,8 @@ boots one ESP with both and compares them. What differs then:
 - PCR 4, 9 and, of a `linux` entry, 12, as psboot.efi is measured in systemd-boot's place and psboot-stub hands the
   initrds over, which systemd-boot names in the arguments too; and PCR 11, into which the stub measures such an entry's
   kernel and initrds
+- under Secure Boot the OS gets a signed psboot.efi's `lockdown=integrity`. psboot's Linux boots a UKI without that word
+  in its own command line, and with Secure Boot off everything that such a psboot.efi boots
 - a kernel bundle in the /var of the entry's root is not seen, as the stub reads no other file system
 - an entry that does not start gets psboot's menu, where systemd-boot shows its own
 - the firmware's logo stays, where psboot's Linux shows the entry's icon
