@@ -20,27 +20,30 @@ pub enum Mode {
     Number(i32),
 }
 
-/// The last valid console-mode of loader.conf's `text`.
-pub fn conf(text: &[u8]) -> Mode {
-    let blank = |b: &u8| matches!(b, b' ' | b'\t');
-    let mut mode = Mode::Keep;
-    for line in text.split(|&b| b == b'\n').map(|l| l.trim_ascii()) {
-        let key = line.split(blank).next().unwrap_or_default();
-        let value = line[key.len()..].trim_ascii();
-        let value = match value {
+/// The values of `key` in loader.conf's `text`.
+fn values<'a>(text: &'a [u8], key: &'a [u8]) -> impl Iterator<Item = &'a [u8]> {
+    text.split(|&b| b == b'\n').map(|l| l.trim_ascii()).filter_map(move |line| {
+        let value = line.strip_prefix(key).filter(|v| v.first().is_none_or(|b| matches!(b, b' ' | b'\t')))?;
+        Some(match value.trim_ascii() {
             [b'"', v @ .., b'"'] | [b'\'', v @ .., b'\''] => v,
             v => v,
-        };
-        if key == b"console-mode" {
-            mode = match value {
-                b"auto" => Mode::Auto,
-                b"max" => Mode::Max,
-                b"keep" => Mode::Keep,
-                v => number(v.iter().map(|&b| b as u16)).map_or(mode, Mode::Number),
-            };
-        }
-    }
-    mode
+        })
+    })
+}
+
+/// The last valid console-mode of loader.conf's `text`.
+pub fn conf(text: &[u8]) -> Mode {
+    values(text, b"console-mode").fold(Mode::Keep, |mode, v| match v {
+        b"auto" => Mode::Auto,
+        b"max" => Mode::Max,
+        b"keep" => Mode::Keep,
+        v => number(v.iter().map(|&b| b as u16)).map_or(mode, Mode::Number),
+    })
+}
+
+/// Whether a timeout, loader.conf's or a variable's, shows the menu.
+fn shows(timeout: impl Iterator<Item = u16> + Clone) -> bool {
+    timeout.clone().eq(ascii("menu-force")) || number(timeout).is_some_and(|n| n > 0)
 }
 
 /// Decimal digits, as a mode's number can be.
@@ -88,31 +91,52 @@ fn first(want: Mode, now: i32, max: i32, auto: impl FnOnce() -> i32) -> Option<(
     (first.0 != now).then_some(first)
 }
 
-/// LoaderConfigConsoleMode: the mode the menu's keys kept.
-unsafe fn kept(st: &SystemTable) -> Option<i32> {
-    let name = b"LoaderConfigConsoleMode\0".map(u16::from);
+/// A short text variable of the loader's, `name` with its NUL.
+unsafe fn var<const N: usize>(st: &SystemTable, name: &[u8; N]) -> Option<impl Iterator<Item = u16> + Clone> {
+    let name = name.map(u16::from);
     let (mut v, mut attr) = ([0u16; 12], Default::default());
     let mut len = size_of_val(&v) - 2;
     let rt = unsafe { &*st.runtime_services };
     let s = unsafe { (rt.get_variable)(name.as_ptr(), &LOADER, &mut attr, &mut len, v.as_mut_ptr().cast()) };
-    (s == Status::SUCCESS).then(|| number(v[..len / 2].iter().copied().take_while(|&c| c != 0)))?
+    (s == Status::SUCCESS).then(|| v.into_iter().take(len / 2).take_while(|&c| c != 0))
 }
 
-unsafe fn wanted(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Mode {
+/// `f` of loader.conf.
+unsafe fn loader_conf<T>(bs: &BootServices, li: &LoadedImageProtocol, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
     unsafe {
-        if let Some(n) = kept(st) {
-            return Mode::Number(n);
-        }
-        let Some(root) = addon::root(bs, li) else { return Mode::Keep };
+        let root = addon::root(bs, li)?;
         let mut p = Path::new();
         p.extend(ascii("\\loader\\loader.conf"));
         let text = addon::read(bs, root, &p);
         let _ = ((*root).close)(root);
-        text.map_or(Mode::Keep, |t| {
-            let mode = conf(t);
+        text.map(|t| {
+            let v = f(t);
             efi::free_pages(bs, t.as_ptr() as *mut u8, t.len());
-            mode
+            v
         })
+    }
+}
+
+/// Whether the menu is to show by the timeouts psboot takes: `bootctl set-timeout-oneshot`'s, `set-timeout`'s, else
+/// loader.conf's. psboot looks again, and at its own options.
+pub unsafe fn menu(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> bool {
+    let conf = |t: &[u8]| values(t, b"timeout").last().is_some_and(|v| shows(v.iter().map(|&b| b as u16)));
+    unsafe {
+        var(st, b"LoaderConfigTimeoutOneShot\0").is_some()
+            || match var(st, b"LoaderConfigTimeout\0") {
+                Some(t) => shows(t),
+                None => loader_conf(bs, li, conf) == Some(true),
+            }
+    }
+}
+
+unsafe fn wanted(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Mode {
+    unsafe {
+        // LoaderConfigConsoleMode: the mode the menu's keys kept.
+        if let Some(n) = var(st, b"LoaderConfigConsoleMode\0").and_then(number) {
+            return Mode::Number(n);
+        }
+        loader_conf(bs, li, conf).unwrap_or(Mode::Keep)
     }
 }
 
@@ -199,6 +223,16 @@ mod tests {
             Mode::Number(0)
         );
         assert_eq!(conf(b"console-mode-x max\nconsole-modemax\n"), Mode::Keep);
+    }
+
+    #[test]
+    fn a_timeout_that_shows_the_menu() {
+        let s = |t: &str| shows(t.encode_utf16());
+        assert!(s("3") && s("menu-force"));
+        assert!(!s("0") && !s("menu-hidden") && !s("menu-disabled") && !s("") && !s("soon"));
+        let last = |t: &'static [u8]| values(t, b"timeout").last();
+        assert_eq!(last(b"timeout 3\n#timeout 4\n timeout\t\"0\"\r\ntimeouts 5\n"), Some(&b"0"[..]));
+        assert_eq!([last(b"default a\n"), last(b"timeout")], [None, Some(&b""[..])]);
     }
 
     #[test]
