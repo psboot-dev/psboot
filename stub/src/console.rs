@@ -88,6 +88,9 @@ fn first(want: Mode, now: i32, max: i32, auto: impl FnOnce() -> i32) -> Option<(
 
 /// What says how this boot goes, beside psboot and in the firmware's variables.
 pub struct Asks {
+    /// The words of the stub's own command line, and whether Secure Boot is on.
+    pub given: String,
+    pub sb: bool,
     /// psboot's config.
     pub config: String,
     /// loader.conf, as it is and as it reads.
@@ -104,7 +107,7 @@ const MAX: u64 = 64 << 10;
 const NO_CONFIG: &str = "psboot's config does not read";
 
 impl Asks {
-    pub unsafe fn read(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Asks {
+    pub unsafe fn read(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, given: String, sb: bool) -> Asks {
         let root = unsafe { File::root(bs, li.device_handle) };
         let mut unread = None;
         let mut file = |p: &str, why| {
@@ -119,6 +122,8 @@ impl Asks {
         let config = String::from_utf8(config).map_err(|_| unread = Some(NO_CONFIG)).unwrap_or_default();
         let var = |name: &str| unsafe { vars::text(st, name) };
         Asks {
+            given,
+            sb,
             config,
             conf: text.as_deref().map(|t| Conf::parse(&String::from_utf8_lossy(t))).unwrap_or_default(),
             text,
@@ -134,23 +139,27 @@ impl Asks {
         }
     }
 
-    /// psboot's command line as its Linux reads it, the last word counting: `given`, the stub's own, and the config's
-    /// after it. Under Secure Boot the config's come first, and only psboot's options.
-    pub fn words<'a>(&'a self, given: &'a str, sb: bool) -> impl Iterator<Item = &'a str> + Clone {
-        words(&self.config, given, sb)
+    /// psboot's command line as its Linux reads it, the last word counting: the stub's own, and the config's after it. Under
+    /// Secure Boot the config's come first, and only psboot's options.
+    pub fn words(&self) -> impl Iterator<Item = &str> + Clone {
+        words(&self.config, &self.given, self.sb)
     }
 
     /// Of these, psboot's command line `words` and psboot.entry= in `entry`.
     pub fn choice<'a>(&self, words: impl Iterator<Item = &'a str>, entry: Option<String>) -> Choice {
-        loader::choose(entry, own(words, "psboot.menu", |v| v.parse().ok()), &self.asked, &self.conf)
+        choice(words, entry, &self.asked, &self.conf)
     }
 
-    /// [`First`] of the stub's own command line `given`.
-    fn first(mut self, given: &str, sb: bool) -> First {
-        let first = look(self.words(given, sb), |words| self.choice(words, None));
-        let once = self.asked.menu_once.take().is_some();
-        First { once: once && look(self.words(given, sb), |words| self.choice(words, None)).no_menu, ..first }
+    /// What is known before anything else of the stub's runs.
+    pub fn first(&self) -> First {
+        let of = |asked: &Asked| look(self.words(), |words| choice(words, None, asked, &self.conf));
+        let later = Asked { menu_once: None, ..self.asked.clone() };
+        First { once: self.asked.menu_once.is_some() && of(&later).no_menu, ..of(&self.asked) }
     }
+}
+
+fn choice<'a>(words: impl Iterator<Item = &'a str>, entry: Option<String>, asked: &Asked, conf: &Conf) -> Choice {
+    loader::choose(entry, own(words, "psboot.menu", |v| v.parse().ok()), asked, conf)
 }
 
 fn words<'a>(config: &'a str, given: &'a str, sb: bool) -> impl Iterator<Item = &'a str> + Clone {
@@ -159,7 +168,7 @@ fn words<'a>(config: &'a str, given: &'a str, sb: bool) -> impl Iterator<Item = 
     given(!sb).chain(config).chain(given(sb))
 }
 
-/// What is known before anything else of the stub's runs.
+/// [`Asks::first`]'s.
 pub struct First {
     /// No menu is to show ([`loader::choose`]).
     pub no_menu: bool,
@@ -169,17 +178,6 @@ pub struct First {
     pub keys: bool,
     /// No psboot.disk_first=0.
     pub disk_first: bool,
-}
-
-/// Of the stub's own command line `given`.
-pub unsafe fn first_look(
-    st: &SystemTable,
-    bs: &BootServices,
-    li: &LoadedImageProtocol,
-    given: &str,
-    sb: bool,
-) -> First {
-    unsafe { Asks::read(st, bs, li) }.first(given, sb)
 }
 
 /// Why no entry starts from here, whichever it is; `keyboard`: [`has_keyboard`].
@@ -199,12 +197,12 @@ fn look<'a, I: Iterator<Item = &'a str> + Clone>(words: I, choice: impl Fn(I) ->
     First { no_menu: c.menu == 0, once: false, keys: c.menu != 0 || c.hidden, disk_first }
 }
 
-unsafe fn wanted(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Mode {
+unsafe fn wanted(st: &SystemTable, asks: &Asks) -> Mode {
     // LoaderConfigConsoleMode: the mode the menu's keys kept.
     if let Some(n) = unsafe { vars::text(st, "LoaderConfigConsoleMode") }.and_then(|t| number(t.encode_utf16())) {
         return Mode::Number(n);
     }
-    unsafe { Asks::read(st, bs, li) }.text.map_or(Mode::Keep, |t| conf(&String::from_utf8_lossy(&t)))
+    asks.text.as_ref().map_or(Mode::Keep, |t| conf(&String::from_utf8_lossy(t)))
 }
 
 /// The screen's size, when there is one to draw on.
@@ -217,7 +215,7 @@ unsafe fn screen(bs: &BootServices) -> Option<(u32, u32)> {
 }
 
 /// Sets the mode asked for, when one is; a mode the firmware refuses gives way to the next.
-pub unsafe fn set(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) {
+pub unsafe fn set(st: &SystemTable, bs: &BootServices, asks: &Asks) {
     unsafe {
         let out = st.stdout;
         let Some(state) = out.as_ref().and_then(|o| o.mode.as_ref()) else { return };
@@ -229,7 +227,7 @@ pub unsafe fn set(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol)
                 _ => (80, if now == 1 { 50 } else { 25 }),
             }
         };
-        let Some((mut target, direction)) = first(wanted(st, bs, li), now, max, || auto(screen(bs), text(), now, max))
+        let Some((mut target, direction)) = first(wanted(st, asks), now, max, || auto(screen(bs), text(), now, max))
         else {
             return;
         };
@@ -413,8 +411,17 @@ mod tests {
     fn a_menu_for_one_boot() {
         let once = |menu_once, given: &str, conf: &str| {
             let asked = Asked { menu_once, ..Default::default() };
-            let asks = Asks { config: String::new(), text: None, unread: None, conf: Conf::parse(conf), asked };
-            let f = asks.first(given, false);
+            let given = given.into();
+            let asks = Asks {
+                given,
+                sb: false,
+                config: String::new(),
+                text: None,
+                unread: None,
+                conf: Conf::parse(conf),
+                asked,
+            };
+            let f = asks.first();
             (f.no_menu, f.once)
         };
         assert_eq!(once(Some(10), "quiet", ""), (false, true));
