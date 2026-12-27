@@ -100,18 +100,20 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
         false => given.to_vec(),
     };
     let own = String::from_utf16_lossy(&own);
-    let mut opening = key.as_mut().and_then(|k| unsafe { start_option(table, bs, li, k, &own, sb) });
+    let asks = (role == Role::Loader).then(|| unsafe { console::Asks::read(table, bs, li, own, sb) });
+    let first = asks.as_ref().map(console::Asks::first);
+    let mut opening = key.as_mut().zip(first).and_then(|(k, first)| unsafe { start_option(table, bs, li, k, &first) });
     let dir = if role == Role::Loader { unsafe { vars::dir_option(bs, li) } } else { None };
-    if role == Role::Loader {
+    if let Some(asks) = &asks {
         unsafe { drivers::load(table, bs, image, li, sb) };
-        unsafe { console::set(table, bs, li) };
+        unsafe { console::set(table, bs, asks) };
     }
     let mut addons = unsafe { addon::load(table, bs, image, li, sb, this.section(b".uname")) };
-    if let Some(key) = key.as_mut() {
+    if let Some((key, asks)) = key.as_mut().zip(asks) {
         // An addon is for psboot's Linux.
         match key.not_direct.or((!addons.is_empty()).then_some("an addon of psboot.efi's")) {
             Some(why) => unsafe { vars::not_direct(table, why) },
-            None if unsafe { direct::boot(table, bs, image, li, sb, &own, key) } => opening = Some(MENU),
+            None if unsafe { direct::boot(table, bs, image, li, &asks, key) } => opening = Some(MENU),
             None => {}
         }
     }
@@ -332,21 +334,18 @@ const MENU: &[u8] = b"psboot.menu=18446744073709551615";
 
 /// For a key pressed at the firmware's console by now, psboot's menu without a countdown. For none, where the firmware
 /// would have seen one, no menu is to show and psboot's disk is a plain one, `psboot.disk_first`: psboot needs no
-/// other device then. `key` is told whether an entry may start from here ([`console::not_direct`]). `own`: the words
-/// of the stub's own command line.
+/// other device then. `key` is told whether an entry may start from here ([`console::not_direct`]).
 unsafe fn start_option(
     st: &SystemTable,
     bs: &BootServices,
     li: &LoadedImageProtocol,
     key: &mut console::Key,
-    own: &str,
-    sb: bool,
+    first: &console::First,
 ) -> Option<&'static [u8]> {
     unsafe {
-        let first = console::first_look(st, bs, li, own, sb);
         key.off = !first.keys;
         let (pressed, keyboard) = (key.now(st), console::has_keyboard(st, bs));
-        key.not_direct = console::not_direct(&first, efi::uboot(st), keyboard);
+        key.not_direct = console::not_direct(first, efi::uboot(st), keyboard);
         key.asked = key.not_direct.is_none() && (pressed || first.once);
         let alone = || vars::disk_first(bs, li).filter(|_| first.no_menu && first.disk_first && keyboard);
         if pressed { Some(MENU) } else { alone() }

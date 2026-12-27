@@ -634,17 +634,16 @@ fn extended(bs: &BootServices, root: &File) -> bool {
 
 /// Starts the OS, if it may from here. When this returns psboot's Linux is to start: with its menu (true) after an OS
 /// that came back or a `key`; with [`Key::asked`] none starts, and [`MENU_ASKED`] is the reason unless psboot's own
-/// partition has another. `own`: the words of the stub's own command line.
+/// partition has another.
 pub unsafe fn boot(
     st: &SystemTable,
     bs: &BootServices,
     image: Handle,
     li: &LoadedImageProtocol,
-    sb: bool,
-    own: &str,
+    asks: &Asks,
     key: &mut Key,
 ) -> bool {
-    match unsafe { try_boot(st, bs, image, li, sb, own, key) } {
+    match unsafe { try_boot(st, bs, image, li, asks, key) } {
         Ok(()) => true,
         Err(why) => {
             if !why.is_empty() {
@@ -660,12 +659,10 @@ unsafe fn try_boot(
     bs: &BootServices,
     image: Handle,
     li: &LoadedImageProtocol,
-    sb: bool,
-    own: &str,
+    asks: &Asks,
     key: &mut Key,
 ) -> Result<(), Why> {
-    let asks = unsafe { Asks::read(st, bs, li) };
-    let words = asks.words(own, sb);
+    let (words, sb) = (asks.words(), asks.sb);
     let mut options = allowed(words.clone(), sb)?;
     if let Some(why) = asks.unread {
         return Err(why);
