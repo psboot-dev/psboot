@@ -41,14 +41,7 @@ pub const KEYS: &str = "/etc/psboot/authorized_keys";
 
 static NAME: OnceLock<&'static str> = OnceLock::new();
 
-/// A boolean as systemd writes one.
-pub fn boolean(v: &str) -> Option<bool> {
-    match v.to_ascii_lowercase().as_str() {
-        "1" | "yes" | "y" | "true" | "t" | "on" => Some(true),
-        "0" | "no" | "n" | "false" | "f" | "off" => Some(false),
-        _ => None,
-    }
-}
+pub use psboot_formats::loader::{boolean, level};
 
 /// What an on/off option says: alone it is on, else its value's [`boolean`].
 pub fn switch(value: Option<&str>) -> Option<bool> {
@@ -137,25 +130,20 @@ fn records(k: &mut impl io::Write, level: u8, line: &str) -> io::Result<()> {
 
 static LOUD: AtomicBool = AtomicBool::new(false);
 
+/// Of systemd-boot's levels ([`level`]), [`log!`]'s lines and [`debug!`]'s.
 const INFO: u8 = 6;
 const DEBUG: u8 = 7;
 
 /// loader.conf's log-level, as syslog numbers it.
 static LEVEL: AtomicU8 = AtomicU8::new(INFO);
 
-/// A log level by systemd-boot's name for it: of psboot's lines, [`log!`]'s are `info` and [`debug!`]'s `debug`.
-pub fn level(name: &str) -> Option<u8> {
-    let names = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"];
-    names.iter().position(|n| *n == name).map(|l| l as u8)
-}
-
 /// Whether a line of level `line` shows when `most` is the level set: systemd-boot's rule.
 fn shows(most: u8, line: u8) -> bool {
     line <= most
 }
 
-/// The most that shows from now on ([`level`]): below `info`, [`log!`]'s lines are in the kernel's log only, as
-/// with psboot.quiet=1, until [`loud`]; with `debug`, [`debug!`]'s go where [`log!`]'s do.
+/// The most that shows from now on, as [`level`] numbers it: below `info`, [`log!`]'s lines are in the kernel's log
+/// only, as with psboot.quiet=1, until [`loud`]; with `debug`, [`debug!`]'s go where [`log!`]'s do.
 pub fn set_level(level: u8) {
     LEVEL.store(level, Ordering::Relaxed);
 }

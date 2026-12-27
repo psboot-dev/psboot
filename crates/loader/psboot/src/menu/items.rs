@@ -95,10 +95,9 @@ pub(crate) fn listed<'a>(roots: impl Iterator<Item = &'a Root>) -> (Vec<ui::Item
     (shown, at)
 }
 
-/// Where `w` (psboot.entry=, LoaderEntryDefault) is in a root's entries: the first [`bls::named`], with tries
-/// left when it is to be good.
+/// Where `w` (psboot.entry=, LoaderEntryDefault) is in a root's entries: the first [`Want::is`] takes.
 pub(super) fn entry_at(entries: &[disk::Choice], w: &Want) -> Option<usize> {
-    entries.iter().position(|e| bls::named(&e.id, &e.name, &w.name) && !(w.good && e.bad))
+    entries.iter().position(|e| w.is(&e.id, &e.name, e.bad))
 }
 
 /// Windows' and macOS' items: picking one writes the firmware's variables, a Mac's NVRAM, and restarts into that

@@ -55,12 +55,13 @@ pub(crate) use host::{load_modules, plugins, title, uefi_stand_in};
 pub use opts::Opts;
 #[cfg(any(feature = "net", feature = "handoff"))]
 pub(crate) use opts::signed_option;
-pub(crate) use opts::{Want, one_shot, opts, policy};
+pub(crate) use opts::{one_shot, opts, policy};
 pub(crate) use power::reboot;
 pub use power::{Power, power};
 use power::{PowerMenu, power_button};
 pub use psboot_core::{cmdline, config, disk, kexec, modules, option, switch};
 pub use psboot_formats::cpio;
+pub(crate) use psboot_formats::loader::Want;
 pub use psboot_rt::{
     MNT, MNT_C, boolean, kernel_cmdline, kernel_option, kernel_switch, log, name, set_kernel_cmdline, set_name,
 };

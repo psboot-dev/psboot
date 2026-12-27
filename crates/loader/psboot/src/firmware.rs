@@ -38,9 +38,9 @@ fn set_indications(value: u64) -> std::io::Result<()> {
 
 /// The keys to offer: in setup mode (or audit mode), not to a firmware psboot stands in for.
 fn offered() -> &'static [bli::Keys] {
-    let e = bli::enroll();
+    let keys = bli::keys();
     let open = efivar::there() && (number("SetupMode") == 1 || number("AuditMode") == 1);
-    if e.mode == Mode::Off || e.keys.is_empty() || !open || crate::uefi_stand_in() { &[] } else { &e.keys }
+    if keys.is_empty() || !open || crate::uefi_stand_in() { &[] } else { keys }
 }
 
 /// Writes `k`'s variables, db first and PK last, which ends setup mode; then restarts or shuts down as

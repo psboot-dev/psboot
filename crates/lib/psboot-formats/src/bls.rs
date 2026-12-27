@@ -7,7 +7,6 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
-#[cfg(feature = "std")]
 use core::cmp::Ordering;
 use pattern::glob;
 #[cfg(feature = "std")]
@@ -158,9 +157,9 @@ pub fn parse_with(
     }
 }
 
-/// An entry file's keys and values as systemd-boot's line_get_key_value reads them: lines end at a CR or LF;
-/// the key ends at a space or tab; a value is what follows those, without the quotes around it.
-fn key_values(text: &str) -> impl Iterator<Item = (&str, &str)> {
+/// An entry file's or loader.conf's keys and values as systemd-boot's line_get_key_value reads them: lines end at a
+/// CR or LF; the key ends at a space or tab; a value is what follows those, without the quotes around it.
+pub(crate) fn key_values(text: &str) -> impl Iterator<Item = (&str, &str)> {
     let blank = |c: char| c == ' ' || c == '\t';
     text.split(['\n', '\r']).map(move |l| l.trim_matches(blank)).filter(|l| !l.starts_with('#')).filter_map(move |l| {
         let (k, v) = l.split_once(blank)?;
@@ -200,7 +199,6 @@ pub fn entry_file(name: &str, ext: &str) -> bool {
 }
 
 /// What systemd-boot orders an entry by (boot_entry_compare), worked out once.
-#[cfg(feature = "std")]
 struct Rank<'a> {
     missing: bool,
     dead: bool,
@@ -215,9 +213,8 @@ struct Rank<'a> {
     tries: Option<(u32, u32)>,
 }
 
-#[cfg(feature = "std")]
 impl<'a> Rank<'a> {
-    fn of(file: &Path, e: &'a Entry) -> Self {
+    fn of(name: &str, e: &'a Entry) -> Self {
         Rank {
             missing: e.missing,
             dead: e.tries.is_some_and(|(left, _)| left == 0),
@@ -225,8 +222,8 @@ impl<'a> Rank<'a> {
             machine_id: e.machine_id.as_deref(),
             version: e.version.as_deref().unwrap_or_default(),
             profile: e.profile,
-            id: counter(&file.file_name().unwrap_or_default().to_string_lossy()).0.to_lowercase(),
-            profiled: !profile(file, e).is_empty(),
+            id: counter(name).0.to_lowercase(),
+            profiled: !profile_by(name, e).is_empty(),
             tries: e.tries,
         }
     }
@@ -260,13 +257,18 @@ impl<'a> Rank<'a> {
 /// Entries, each with its file, in boot order: the first boots unless another is picked.
 #[cfg(feature = "std")]
 pub fn sort(v: &mut Vec<(PathBuf, Entry)>) {
+    sort_by(v, |p| file_name(p));
+}
+
+/// [`sort`] for files `F`, `name` giving a file's name.
+pub fn sort_by<F: Default>(v: &mut Vec<(F, Entry)>, name: impl Fn(&F) -> String) {
     let order = {
-        let ranks: Vec<Rank> = v.iter().map(|(p, e)| Rank::of(p, e)).collect();
+        let ranks: Vec<Rank> = v.iter().map(|(f, e)| Rank::of(&name(f), e)).collect();
         let mut order: Vec<usize> = (0..v.len()).collect();
         order.sort_by(|&a, &b| ranks[a].cmp(&ranks[b]));
         order
     };
-    *v = order.into_iter().map(|i| std::mem::take(&mut v[i])).collect();
+    *v = order.into_iter().map(|i| core::mem::take(&mut v[i])).collect();
 }
 
 /// The entries of a directory's files, by name and text, in boot order, as psboot takes them when it has no more
@@ -307,20 +309,35 @@ pub fn options(e: &Entry) -> Vec<String> {
     words(e).map(String::from).collect()
 }
 
+#[cfg(feature = "std")]
+fn file_name(file: &Path) -> String {
+    file.file_name().unwrap_or_default().to_string_lossy().into()
+}
+
 /// The entry's id as systemd-boot gives it, in LoaderEntries: its file's name, lowercase, and a UKI's profile
 /// after the first, as `@<ID=>` or `@<number>`.
 #[cfg(feature = "std")]
 pub fn loader_id(file: &Path, e: &Entry) -> String {
+    loader_id_by(&file_name(file), e)
+}
+
+/// [`loader_id`] by the file's name.
+pub fn loader_id_by(name: &str, e: &Entry) -> String {
     if let Some(id) = &e.id {
         return id.clone();
     }
-    (counter(&file.file_name().unwrap_or_default().to_string_lossy()).0 + &profile(file, e)).to_lowercase()
+    (counter(name).0 + &profile_by(name, e)).to_lowercase()
 }
 
 /// A UKI's profile after the first, as its id has it: `@<ID=>` or `@<number>`; empty for any other.
 #[cfg(feature = "std")]
 pub fn profile(file: &Path, e: &Entry) -> String {
-    if e.profile == 0 || file.extension().is_none_or(|x| !x.eq_ignore_ascii_case("efi")) {
+    profile_by(&file_name(file), e)
+}
+
+/// [`profile`] by the file's name.
+fn profile_by(name: &str, e: &Entry) -> String {
+    if e.profile == 0 || name.rsplit_once('.').is_none_or(|(_, x)| !x.eq_ignore_ascii_case("efi")) {
         return String::new();
     }
     format!("@{}", e.profile_id.clone().unwrap_or_else(|| e.profile.to_string()))

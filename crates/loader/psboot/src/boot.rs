@@ -61,7 +61,7 @@ pub(crate) fn entry_on(dev: &Path, name: &str, id: &str) -> Result<(Vec<(PathBuf
 }
 
 /// Root `dev` mounted on /mnt, its entries, and the first one that one of `wants` names as psboot.entry= does
-/// ([`bls::named`]), with tries left where it is to be good; else the first.
+/// ([`Want::is`]); else the first.
 pub(crate) fn picked_on(dev: &Path, wants: &[Want]) -> (Vec<(PathBuf, bls::Entry)>, usize) {
     mount(dev).unwrap_or_else(|e| failed_boot(format!("cannot mount {}: {e}", dev.display())));
     let list = bls::mounted().entries();
@@ -71,9 +71,8 @@ pub(crate) fn picked_on(dev: &Path, wants: &[Want]) -> (Vec<(PathBuf, bls::Entry
     let local = disk::Kind::of(dev) == disk::Kind::Disk;
     let at = |w: &Want| {
         let named = |(p, e): &(PathBuf, bls::Entry)| {
-            bls::named(&bls::mounted().entry_id(p, e), &bls::loader_id(p, e), &w.name)
-                && !(w.good && e.tries.is_some_and(|t| t.0 == 0))
-                && !(local && e.missing)
+            let dead = e.tries.is_some_and(|t| t.0 == 0);
+            w.is(&bls::mounted().entry_id(p, e), &bls::loader_id(p, e), dead) && !(local && e.missing)
         };
         list.iter().position(named)
     };

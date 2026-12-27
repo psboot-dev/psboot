@@ -1,78 +1,39 @@
 //! loader.conf and the keys beside it, as systemd-boot reads them.
-use super::{DISABLED, FOREVER};
 use crate::{log, scratch, ui};
 use psboot_core::disk;
+use psboot_formats::loader::{Conf, Enroll, Mode};
 use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const CONF_MAX: u64 = 64 << 10;
-/// loader.conf's keys for the items it may take away, in the order of `Conf::auto`.
-const AUTO: [&str; 4] = ["auto-entries", "auto-firmware", "auto-reboot", "auto-poweroff"];
 /// An authenticated variable: a key list, signed.
 const AUTH_MAX: u64 = 1 << 20;
 
-/// loader.conf's, and the Secure Boot keys beside it.
-pub(super) struct Conf {
-    pub(super) preferred: Option<String>,
-    pub(super) default: Option<String>,
-    pub(super) menu: Option<u64>,
-    /// `editor`: false takes the editor and the command line away.
-    pub(super) editor: bool,
-    pub(super) enroll: Enroll,
-    /// [`AUTO`]'s, where it says: psboot shows them all.
-    pub(super) auto: [Option<bool>; 4],
-    pub(super) on_error: OnError,
-    pub(super) beep: bool,
-    /// `log-level`, as [`psboot_rt::level`] numbers it.
-    pub(super) level: Option<u8>,
+/// loader.conf and what is beside it.
+#[derive(Default)]
+pub(super) struct Read {
+    pub(super) conf: Conf,
     /// As read, which systemd-boot measures.
     pub(super) text: Option<String>,
-}
-
-impl Default for Conf {
-    fn default() -> Self {
-        Conf {
-            preferred: None,
-            default: None,
-            menu: None,
-            editor: true,
-            enroll: Enroll::default(),
-            auto: [None; 4],
-            on_error: OnError::Auto,
-            beep: false,
-            level: None,
-            text: None,
-        }
-    }
+    keys: Vec<Keys>,
 }
 
 /// loader.conf's `editor`, once it is read.
 pub fn editor() -> bool {
-    CONF.get().is_none_or(|c| c.editor)
+    CONF.get().is_none_or(|c| c.conf.editor)
 }
 
 /// loader.conf's `beep`.
 pub fn beep() -> bool {
-    CONF.get().is_some_and(|c| c.beep)
-}
-
-/// loader.conf's `reboot-on-error`: what follows an entry that did not start.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum OnError {
-    /// Restart.
-    Yes,
-    /// Back to psboot's menu.
-    No,
-    /// Restart when the entry's boot was counted and it had tries left before it; the default, as systemd-boot's.
-    Auto,
+    CONF.get().is_some_and(|c| c.conf.beep)
 }
 
 /// Whether `item` is in the menu: loader.conf's auto-firmware, auto-reboot and auto-poweroff take theirs away,
 /// auto-entries the others with an id of systemd-boot's, `auto-` and more (Windows).
 pub fn shown(item: &ui::Item) -> bool {
-    CONF.get().is_none_or(|c| hides(&c.auto, item) != Some(true))
+    CONF.get().is_none_or(|c| hides(&c.conf.auto, item) != Some(true))
 }
 
 pub(super) fn hides(auto: &[Option<bool>; 4], item: &ui::Item) -> Option<bool> {
@@ -87,29 +48,6 @@ pub(super) fn hides(auto: &[Option<bool>; 4], item: &ui::Item) -> Option<bool> {
     on.map(|on| !on)
 }
 
-/// loader.conf's secure-boot-enroll, -action and -timeout-sec, and loader/keys/: as systemd-boot reads them.
-pub struct Enroll {
-    pub mode: Mode,
-    pub shut_down: bool,
-    /// Seconds to change one's mind where it is not safe; none: not asked.
-    pub wait: Option<u64>,
-    pub keys: Vec<Keys>,
-}
-
-impl Default for Enroll {
-    fn default() -> Self {
-        Enroll { mode: Mode::IfSafe, shut_down: false, wait: Some(15), keys: vec![] }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Mode {
-    Off,
-    Manual,
-    IfSafe,
-    Force,
-}
-
 /// A directory of loader/keys/: its name and the authenticated variables in it (db.auth and so on), read.
 pub struct Keys {
     pub name: String,
@@ -117,7 +55,7 @@ pub struct Keys {
 }
 
 /// The keys of loader/keys/ under `at`, each directory's with its db, KEK and PK at least, in name order.
-fn keys(at: &Path) -> Vec<Keys> {
+fn keys_in(at: &Path) -> Vec<Keys> {
     let Ok(dirs) = fs::read_dir(at) else { return vec![] };
     let mut v: Vec<Keys> = dirs
         .flatten()
@@ -136,21 +74,27 @@ fn keys(at: &Path) -> Vec<Keys> {
     v
 }
 
-/// What loader.conf and loader/keys/ say of enrolling Secure Boot keys.
+/// What loader.conf says of enrolling Secure Boot keys.
 pub fn enroll() -> &'static Enroll {
-    &conf_read().enroll
+    &conf_read().conf.enroll
+}
+
+/// loader/keys/, unless loader.conf turns enrolling off.
+pub fn keys() -> &'static [Keys] {
+    &conf_read().keys
 }
 
 /// loader.conf as read.
 pub fn loader_conf() -> Option<&'static str> {
     conf_read().text.as_deref()
 }
-pub(super) static CONF: OnceLock<Conf> = OnceLock::new();
+
+pub(super) static CONF: OnceLock<Read> = OnceLock::new();
 
 /// loader.conf as read, else none so far: a root that comes behind the menu has its own read then.
-pub(super) fn conf_read() -> &'static Conf {
-    static NONE: OnceLock<Conf> = OnceLock::new();
-    CONF.get().unwrap_or_else(|| NONE.get_or_init(Conf::default))
+pub(super) fn conf_read() -> &'static Read {
+    static NONE: OnceLock<Read> = OnceLock::new();
+    CONF.get().unwrap_or_else(|| NONE.get_or_init(Read::default))
 }
 
 /// loader.conf and the keys beside it, read once, as systemd-boot reads them: on the ESP psboot was started
@@ -176,7 +120,7 @@ pub(super) fn read_conf(root: Option<&Path>) {
 }
 
 /// [`conf_in`] of `dev`.
-fn conf_on(dev: &Path) -> Option<Conf> {
+fn conf_on(dev: &Path) -> Option<Read> {
     if disk::Kind::of(dev) != disk::Kind::Disk
         || std::fs::create_dir_all(scratch::LOADER).is_err()
         || disk::peek_at(dev, scratch::LOADER, false).is_err()
@@ -191,73 +135,13 @@ fn conf_on(dev: &Path) -> Option<Conf> {
 }
 
 /// loader.conf and the keys in the loader directory of the file system on `top`; none when it has neither.
-pub(super) fn conf_in(top: &Path) -> Option<Conf> {
+pub(super) fn conf_in(top: &Path) -> Option<Read> {
     let at = ["loader", "boot/loader"].iter().map(|d| top.join(d)).find(|d| d.is_dir())?;
     let text = psboot_rt::read_text(at.join("loader.conf"), CONF_MAX).ok();
     if text.is_none() && !at.join("keys").is_dir() {
         return None;
     }
-    let mut c = text.as_deref().map(conf).unwrap_or_default();
-    c.text = text;
-    if c.enroll.mode != Mode::Off {
-        c.enroll.keys = keys(&at.join("keys"));
-    }
-    Some(c)
-}
-
-pub(super) fn conf(text: &str) -> Conf {
-    let mut c = Conf::default();
-    for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
-        match line.split_once(char::is_whitespace).map(|(k, v)| (k, v.trim())) {
-            Some(("preferred", v)) => c.preferred = Some(v.into()),
-            Some(("default", v)) => c.default = Some(v.into()),
-            Some(("timeout", v)) => c.menu = timeout(v),
-            Some(("editor", v)) => c.editor = psboot_rt::boolean(v).unwrap_or(c.editor),
-            Some(("beep", v)) => c.beep = psboot_rt::boolean(v).unwrap_or(c.beep),
-            Some(("log-level", v)) => c.level = psboot_rt::level(v).or(c.level),
-            Some((k, v)) if AUTO.contains(&k) => {
-                let n = AUTO.iter().position(|a| *a == k).unwrap_or_default();
-                c.auto[n] = psboot_rt::boolean(v).or(c.auto[n]);
-            }
-            Some(("reboot-on-error", v)) => {
-                c.on_error = match (v, psboot_rt::boolean(v)) {
-                    ("auto", _) => OnError::Auto,
-                    (_, Some(true)) => OnError::Yes,
-                    (_, Some(false)) => OnError::No,
-                    _ => c.on_error,
-                }
-            }
-            Some(("secure-boot-enroll", v)) => {
-                c.enroll.mode = match v {
-                    "off" => Mode::Off,
-                    "manual" => Mode::Manual,
-                    "if-safe" => Mode::IfSafe,
-                    "force" => Mode::Force,
-                    _ => c.enroll.mode,
-                }
-            }
-            Some(("secure-boot-enroll-action", v)) => c.enroll.shut_down = v == "shutdown",
-            Some(("secure-boot-enroll-timeout-sec", v)) => match v {
-                "hidden" => c.enroll.wait = None,
-                n => match n.parse() {
-                    Ok(0) => c.enroll.wait = None,
-                    Ok(s) => c.enroll.wait = Some(s),
-                    Err(_) => {}
-                },
-            },
-            _ => {}
-        }
-    }
-    c
-}
-
-/// systemd-boot's timeout: seconds, or menu-force (the menu waits), menu-hidden (0: none, unless a key is held)
-/// and menu-disabled ([`DISABLED`]).
-pub(super) fn timeout(t: &str) -> Option<u64> {
-    match t {
-        "menu-force" => Some(FOREVER),
-        "menu-hidden" => Some(0),
-        "menu-disabled" => Some(DISABLED),
-        n => n.parse().ok(),
-    }
+    let conf = text.as_deref().map(Conf::parse).unwrap_or_default();
+    let keys = if conf.enroll.mode == Mode::Off { vec![] } else { keys_in(&at.join("keys")) };
+    Some(Read { conf, text, keys })
 }

@@ -1,4 +1,4 @@
-use crate::{Plugin, bli, cmdline, kexec, log, plugins};
+use crate::{Plugin, Want, bli, cmdline, kexec, log, plugins};
 use std::fs;
 
 /// What may change what boots. Locked down (Secure Boot) kexec takes only signed kernels, which boot as they
@@ -43,16 +43,6 @@ const NOT_PASSED: [&str; 2] = ["quiet", "loglevel"];
 /// The kernel's words with a value about psboot's own start (its root, init, initrd, image): no entry takes them.
 const ROOT_AND_INIT: [&str; 9] =
     ["root", "rootflags", "rootfstype", "rootwait", "rootdelay", "init", "rdinit", "initrd", "BOOT_IMAGE"];
-
-/// An entry asked for: by the id systemd-boot gives it, which may be a glob, or by psboot's.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Want {
-    pub name: String,
-    /// Not one out of tries (LoaderEntryPreferred).
-    pub good: bool,
-    /// For this boot only: it may also be to restart or shut down.
-    pub once: bool,
-}
 
 /// What the command line asks of the boot loader ([`OWN`] names every option); a plugin reads its own with
 /// [`psboot_core::option`]. `pass` is for the entry's kernel.
