@@ -275,7 +275,9 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
                 mount(&dev).unwrap_or_else(|e| fail(format!("cannot mount {}: {e}", dev.display())));
                 shell_on_root();
             }
-            let (list, at) = picked_on(&dev, &menu::wanted(&o));
+            let wants = menu::wanted(&o);
+            let dev = menu::root_with(&roots, &dev, &wants);
+            let (list, at) = picked_on(&dev, &wants);
             let look = menu::look_of(&roots, &dev, &list, at);
             menu::Chosen { dev, list, at, edited: None, look }
         }

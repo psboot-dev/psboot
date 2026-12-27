@@ -36,29 +36,49 @@ fn item_at(w: &Want) -> Option<(Place, usize)> {
     places.into_iter().find_map(|p| Some((p, items(p).iter().position(named)?)))
 }
 
-/// What the first of `wants` that names something names: an entry of the root to boot, or a plugin's item.
-pub(super) enum Spot {
-    Entry(usize),
+/// What the first of `wants` that names something names: an entry of one of the roots, or a plugin's item.
+pub(super) enum Spot<'a> {
+    Entry(&'a Root, usize),
     Item(Place, usize),
 }
 
-pub(super) fn spot(entries: &[disk::Choice], wants: &[Want]) -> Option<Spot> {
-    wants
-        .iter()
-        .find_map(|w| entry_at(entries, w).map(Spot::Entry).or_else(|| item_at(w).map(|(p, k)| Spot::Item(p, k))))
+pub(super) fn spot<'a>(roots: &[&'a Root], wants: &[Want]) -> Option<Spot<'a>> {
+    let entry = |w: &Want| roots.iter().find_map(|r| Some(Spot::Entry(r, entry_at(&r.entries, w)?)));
+    wants.iter().find_map(|w| entry(w).or_else(|| item_at(w).map(|(p, k)| Spot::Item(p, k))))
 }
 
-/// Whether the first of `wants`, if any, is an entry of root `dev`.
+/// The roots an entry asked for by name is looked for on: `dev`, the one to boot, then the other disks' in the
+/// scan's order, those of psboot's own disk first. Only `dev` when psboot.root= names it or it is no disk's.
+pub(super) fn looked_in<'a>(roots: &'a [Root], dev: &Path) -> Vec<&'a Root> {
+    let own = roots.iter().find(|r| r.dev == dev);
+    let alone = psboot_core::option("root").is_some() || own.is_none_or(|r| r.kind() != disk::Kind::Disk);
+    let others = roots.iter().filter(|r| !alone && r.dev != dev && r.kind() == disk::Kind::Disk);
+    own.into_iter().chain(others).collect()
+}
+
+/// The root to boot without a menu: the one with the entry the first of `wants` names, else `dev`.
+pub(crate) fn root_with(roots: &[Root], dev: &Path, wants: &[Want]) -> PathBuf {
+    match spot(&looked_in(roots, dev), wants) {
+        Some(Spot::Entry(r, n)) if r.dev != dev => {
+            log!("{} is not on {} but on {}", r.entries[n].name, dev.display(), r.dev.display());
+            r.dev.clone()
+        }
+        _ => dev.into(),
+    }
+}
+
+/// Whether the first of `wants`, if any, is an entry of root `dev` or of another on psboot's own disk, before
+/// which no disk that comes later is looked at.
 pub(crate) fn first_of(roots: &[Root], dev: &Path, wants: &[Want]) -> bool {
-    let entries = roots.iter().filter(|r| r.dev == dev).flat_map(|r| &r.entries);
-    wants.first().is_none_or(|w| entries.clone().any(|e| w.is(&e.id, &e.name, e.bad)))
+    let own = |r: &Root| r.dev.file_name().and_then(|n| n.to_str()).is_some_and(psboot_core::home::holds_own_dir);
+    let near = looked_in(roots, dev).into_iter().filter(|r| r.dev == dev || own(r));
+    wants.first().is_none_or(|w| near.clone().any(|r| entry_at(&r.entries, w).is_some()))
 }
 
 /// Without a menu: when what is asked for is a plugin's item (`auto-windows`, or once `auto-reboot`) and not
-/// an entry of root `dev`, it is picked as in the menu; back from it, it did not start.
+/// an entry ([`looked_in`]), it is picked as in the menu; back from it, it did not start.
 pub(crate) fn pick_item(roots: &[Root], dev: &Path, wants: &[Want]) {
-    let entries = roots.iter().find(|r| r.dev == dev).map_or(&[][..], |r| &r.entries);
-    if let Some(Spot::Item(place, k)) = spot(entries, wants) {
+    if let Some(Spot::Item(place, k)) = spot(&looked_in(roots, dev), wants) {
         let f = items(place).swap_remove(k);
         log!("{}, as asked for ({})", f.item.title, f.item.id);
         restart_look(&f);
