@@ -71,6 +71,8 @@ pub(crate) struct Chosen {
     pub list: Vec<(PathBuf, bls::Entry)>,
     pub at: usize,
     pub edited: Option<Edited>,
+    /// To start a plugin's way ([`Plugin::variant`]).
+    pub varied: bool,
     /// How it looks in the menu, with one or not: its icon is the picture to the kexec.
     pub look: Option<ui::Look>,
 }
@@ -324,7 +326,7 @@ pub(crate) fn choose(
                 {
                     let (conf, e) = &c.list[c.at];
                     match p.variant(v, &c.dev, conf, e, args) {
-                        Ok(()) => return Ended::Chosen(c),
+                        Ok(()) => return Ended::Chosen(Chosen { varied: true, ..c }),
                         Err(e) => {
                             disk::umount(psboot_rt::MNT_C);
                             log!("{}: {e}", a.title);
@@ -416,7 +418,9 @@ fn item_picked(roots: &mut Vec<Root>, what: Picked) {
 /// The entry `a` names, on its root now on /mnt; None, and a note, when it is no longer there.
 fn found(a: &At, edited: Option<Edited>) -> Option<Chosen> {
     match crate::entry_on(&a.dev, &a.name, &a.id) {
-        Ok((list, at)) => Some(Chosen { dev: a.dev.clone(), list, at, edited, look: Some(a.look.clone()) }),
+        Ok((list, at)) => {
+            Some(Chosen { dev: a.dev.clone(), list, at, edited, varied: false, look: Some(a.look.clone()) })
+        }
         Err(e) => {
             log!("{e}");
             ui::tell(title(), &format!("Cannot boot {}", a.title), &e);

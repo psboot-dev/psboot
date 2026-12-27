@@ -22,10 +22,8 @@ pub(crate) fn loader_info() -> bool {
 /// psboot-stub removes it only when another loader starts it, which then sets its own.
 pub fn report(list: &[(PathBuf, Entry)], items: &[String], booted: &(PathBuf, Entry)) {
     let id = bls::loader_id(&booted.0, &booted.1);
+    save_last(&id);
     let mut vars = vec![];
-    if saving() && efivar::there() {
-        vars.push(("LoaderEntryLastBooted", efivar::utf16([id.as_str()])));
-    }
     if the_loader() {
         let mut names: Vec<String> = list.iter().map(|(p, e)| bls::loader_id(p, e)).collect();
         names.extend(items.iter().cloned());
@@ -33,9 +31,20 @@ pub fn report(list: &[(PathBuf, Entry)], items: &[String], booted: &(PathBuf, En
         vars.push(("LoaderEntrySelected", efivar::utf16([id.as_str()])));
     }
     for (var, data) in vars {
-        if let Err(e) = efivar::set_loader(var, &data) {
-            log!("cannot set {var}: {e}");
-        }
+        set(var, &data);
+    }
+}
+
+fn set(var: &str, data: &[u8]) {
+    if let Err(e) = efivar::set_loader(var, data) {
+        log!("cannot set {var}: {e}");
+    }
+}
+
+/// The entry `id` in LoaderEntryLastBooted, when the default is `@saved`.
+pub(crate) fn save_last(id: &str) {
+    if saving() && efivar::there() {
+        set("LoaderEntryLastBooted", &efivar::utf16([id]));
     }
 }
 

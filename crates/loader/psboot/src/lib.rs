@@ -7,6 +7,7 @@ mod boot;
 #[cfg(feature = "commands")]
 mod commands;
 mod connection;
+mod direct;
 mod firmware;
 #[cfg(feature = "handoff")]
 mod handoff;
@@ -219,6 +220,8 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
     };
     // The root came behind the menu: on as if it had been found in time, with the roots the plugins brought then.
     let mut brought: Option<Vec<Root>> = None;
+    // The options before anything in the menu changed them.
+    let mut words;
     let (o, roots, args, chosen) = loop {
         match &dev {
             Ok(d) => each(|p| p.found(d)),
@@ -245,6 +248,7 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
             modules::settle(modules::QUIET);
             roots = scan();
         }
+        words = cmdline();
         let key = held(&mut o, dev.is_err(), keys);
         ui::beeps(bli::beep());
         screen = if no_menu(&o) { None } else { screen.or_else(|| Some(ui::start(|| load_modules("menu")))) };
@@ -287,12 +291,15 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
             let dev = menu::root_with(&roots, &dev, &wants);
             let (list, at) = picked_on(&dev, &wants);
             let look = menu::look_of(&roots, &dev, &list, at);
-            menu::Chosen { dev, list, at, edited: None, look }
+            menu::Chosen { dev, list, at, edited: None, varied: false, look }
         }
     };
     // psboot.shell set in the menu, its root mounted.
     if o.shell {
         shell_on_root();
+    }
+    if o.pass.iter().all(|w| w == direct::LOCKDOWN) && args.is_empty() && cmdline() == words {
+        direct::restart(&o, &chosen);
     }
     boot_entry(&o, &roots, &args, chosen)
 }

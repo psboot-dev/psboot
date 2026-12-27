@@ -82,6 +82,11 @@ impl Volume {
         format!("{NAME}{}", self.uuid)
     }
 
+    pub(super) fn has_tpm_token(&self) -> bool {
+        let tokens = self.json.as_ref().and_then(|j| j.obj("tokens"));
+        tokens.is_some_and(|t| t.values().any(|t| t.str("type") == Some("systemd-tpm2")))
+    }
+
     pub fn is_open(&self) -> bool {
         psboot_rt::mapped(&self.name()).is_some()
     }
@@ -147,6 +152,11 @@ impl Volume {
         keys::keep(Key { name: self.name(), uuid: self.uuid.clone(), mapped, pass: Secret(pass.to_vec()) });
         Ok(true)
     }
+}
+
+/// Whether the TPM opens one of the machine's volumes, as systemd-cryptenroll sets it up.
+pub fn by_tpm() -> bool {
+    Sysfs.devices().iter().filter_map(|d| Volume::read(d)).any(|v| v.has_tpm_token())
 }
 
 /// Every LUKS volume not open yet.
