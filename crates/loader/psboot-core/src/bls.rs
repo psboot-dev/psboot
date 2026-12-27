@@ -6,8 +6,8 @@ mod unlisted;
 use crate::{rooted, uki};
 use psboot_bootcfg::grub;
 use psboot_formats::bls::{
-    ENTRY_DIRS, ENTRY_MAX, Entry, UKI_DIRS, VARS_MAX, counter, entry_file, grub_named, grub_vars, has_grub_vars, id_by,
-    loader_id, named, next, parse_with, sort, type2, with_uki, words,
+    ENTRY_DIRS, ENTRY_MAX, Entry, TEXTS_MAX, UKI_DIRS, VARS_MAX, counter, entry_file, grub_named, grub_vars,
+    has_grub_vars, id_by, loader_id, named, next, parse_with, sort, type2, with_uki, words,
 };
 use psboot_rt::{MNT, log};
 use std::collections::BTreeSet;
@@ -88,8 +88,6 @@ fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
 
 /// The most of a grubenv that is read: grub-editenv makes one of 1 KiB.
 const ENV_MAX: u64 = 64 << 10;
-/// The most bytes of text that the entries of one root take from UKIs.
-const TEXTS_MAX: usize = 16 << 20;
 
 /// A root mounted on a directory, and its entries.
 #[derive(Clone, Copy)]
@@ -331,14 +329,13 @@ impl Mounted<'_> {
     }
 }
 
-/// Whether the texts of `info`, of the entry in `file`, are within `room`, which they are taken from.
+/// Whether the texts of `info`, of the entry in `file`, are within `room` ([`psboot_formats::bls::fits`]).
 fn fits(file: &Path, info: Option<&uki::Info>, room: &mut usize) -> bool {
-    let left = room.checked_sub(info.map_or(0, |i| i.cmdline.len() + i.osrel.len()));
-    match left {
-        Some(left) => *room = left,
-        None => log!("skipping {}: the UKIs' texts are too much", file.display()),
+    let fits = info.is_none_or(|i| psboot_formats::bls::fits(i, room));
+    if !fits {
+        log!("skipping {}: the UKIs' texts are too much", file.display());
     }
-    left.is_some()
+    fits
 }
 
 /// The headers of profile `n` of the UKI `file`.
@@ -647,14 +644,6 @@ mod tests {
         );
         assert_eq!(Mounted(&d).entries().iter().map(|(p, e)| loader_id(p, e)).collect::<Vec<_>>(), ["a.conf"]);
         fs::remove_dir_all(d).unwrap();
-    }
-
-    #[test]
-    fn texts_of_ukis_come_to_only_so_much() {
-        let info = uki::Info { cmdline: "x".repeat(6), osrel: "x".repeat(4), profiles: 1, profile: String::new() };
-        let (p, mut room) = (Path::new("a.efi"), 25);
-        assert_eq!([(); 3].map(|_| fits(p, Some(&info), &mut room)), [true, true, false]);
-        assert!(fits(p, None, &mut room) && room == 5);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use core::cmp::Ordering;
 use pattern::glob;
 #[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
-pub use uki::{VARS_MAX, grub_vars, has_grub_vars, os_name, type2, with_uki};
+pub use uki::{TEXTS_MAX, VARS_MAX, fits, grub_vars, has_grub_vars, os_name, type2, with_uki};
 pub use version::vercmp;
 
 /// An entry: the keys psboot uses, as its file has them, and what its unified kernel image says of itself.
