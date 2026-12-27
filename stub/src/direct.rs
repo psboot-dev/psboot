@@ -1,7 +1,7 @@
 //! `psboot.direct=1`: the OS started from here, as systemd-boot starts it, for a boot that shows no menu and whose
 //! entry is a plain one on the ESP or the XBOOTLDR of psboot's own disk. What the files and variables mean is
 //! psboot-formats', as in psboot's Linux; whatever only that can do, or a doubt, leaves the boot to it.
-use crate::console::Asks;
+use crate::console::{Asks, Key};
 use crate::efi::{self, free_pages, pages, pages_of, tables};
 use crate::file::{self, File, names};
 use crate::text::Text;
@@ -415,7 +415,7 @@ fn extended(bs: &BootServices, root: &File) -> bool {
 }
 
 /// Starts the OS, if it may from here. When this returns psboot's Linux is to start: with its menu (true) after an OS
-/// that came back. `own`: the words of the stub's own command line.
+/// that came back or a `key`. `own`: the words of the stub's own command line.
 pub unsafe fn boot(
     st: &SystemTable,
     bs: &BootServices,
@@ -423,8 +423,9 @@ pub unsafe fn boot(
     li: &LoadedImageProtocol,
     sb: bool,
     own: &str,
+    key: &mut Key,
 ) -> bool {
-    match unsafe { try_boot(st, bs, image, li, sb, own) } {
+    match unsafe { try_boot(st, bs, image, li, sb, own, key) } {
         Ok(()) => true,
         Err(why) => {
             if !why.is_empty() {
@@ -442,6 +443,7 @@ unsafe fn try_boot(
     li: &LoadedImageProtocol,
     sb: bool,
     own: &str,
+    key: &mut Key,
 ) -> Result<(), Why> {
     let asks = unsafe { Asks::read(st, bs, li) };
     // The last word counts; under Secure Boot the signed ones do.
@@ -475,16 +477,21 @@ unsafe fn try_boot(
     let picked = &list[pick(&list, choice.entry.as_deref(), &choice.default)?];
     plain(&picked.1)?;
     let ready = unsafe { load(bs, image, sb, (dev, &root), picked) }?;
+    let forget = || unsafe {
+        initrd::withdraw(bs);
+        let _ = (bs.unload_image)(ready.kernel);
+    };
+    if unsafe { key.waited(st, bs) } {
+        forget();
+        return Ok(());
+    }
 
     // From here on the disk and the variables change.
     let Source { dir, name, .. } = ready.source;
     if let Some(to) = &ready.counts {
         let f = file::path(&format!("{dir}\\{name}")).and_then(|p| root.open_to_write(&p));
         if !f.is_some_and(|mut f| f.rename(to)) {
-            unsafe {
-                initrd::withdraw(bs);
-                let _ = (bs.unload_image)(ready.kernel);
-            }
+            forget();
             return Err("the boot could not be counted");
         }
     }

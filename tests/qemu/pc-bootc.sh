@@ -46,7 +46,7 @@ if group pc && have "pc, disk-first, psbootctl, bios-pc, board, board-locked, ne
                 -serial "file:$OUT/first-$v.log" || :
             sed '/Starting new kernel/,$d' "$OUT/first-$v.log" > "$W/first-own.log"
             stub=no late=no usb=no files=no
-            ! grep -aq "ommand line: .*psboot.disk_first=1" "$W/first-own.log" || stub=yes
+            ! grep -aq "ommand line: .*psboot.disk_first=nvme" "$W/first-own.log" || stub=yes
             ! told "first-$v" "psboot: the drivers of all devices" || late=yes
             ! grep -aq "input: .*USB Keyboard" "$W/first-own.log" || usb=yes
             ! told "first-$v" "psboot: plugin files.so" || files=yes
@@ -61,7 +61,7 @@ if group pc && have "pc, disk-first, psbootctl, bios-pc, board, board-locked, ne
         FW=bios-pc run bios-pc "PSBOOT-QEMU-FINAL.*psboot-test=pc-1" "psboot.entry=pc-1"
         grep -aq "Booting /\\\\EFI\\\\BOOT\\\\$BOOTEFI" "$OUT/bios-pc.log" &&
             [ "$(grep -acE "efi: EFI v.* by Das U-Boot" "$OUT/bios-pc.log")" -ge 2 ] || { echo "bios-pc: not booted through U-Boot from the ESP"; exit 1; }
-        ! grep -aq "ommand line: .*psboot.disk_first=1" "$OUT/bios-pc.log" || { echo "bios-pc: disks first under U-Boot"; exit 1; }
+        ! grep -aq "ommand line: .*psboot.disk_first=" "$OUT/bios-pc.log" || { echo "bios-pc: disks first under U-Boot"; exit 1; }
         # The archive's plugins are its own: in psboot/plugins of the partition it was started from.
         [ ! -e "$W/zip" ] || told bios-pc "psboot: plugin psboot-$ARCH-files.psb" ||
             { echo "bios-pc: not the archive's plugins"; grep -aE "psboot: (plugin|its directory|no )" "$OUT/bios-pc.log"; exit 1; }

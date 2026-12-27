@@ -188,12 +188,14 @@ fn holds(code: u16) -> bool {
 }
 
 /// systemd-boot's look for a key as it starts, which shows a hidden menu: a key or a pad's button that is down,
-/// or one pressed within the 100 ms it waits too; on a serial console, a byte that came. With what the character
+/// or one pressed since `from`, 100 ms at least; on a serial console, a byte that came. With what the character
 /// the key types does in the menu ([`bind::hot`]), where it types one: an entry's own key boots that entry.
-pub fn held() -> Option<Option<bind::Hot>> {
+pub fn held(from: Listening) -> Option<Option<bind::Hot>> {
     keymap::load();
     let term = serial().then(Term::open).flatten();
-    let devs = inputs();
+    // Those that came since are asked too.
+    let mut devs = from.devs;
+    devs.extend(inputs());
     let of = |codes: Vec<u16>| (!codes.is_empty()).then(|| typed_held(&codes).and_then(bind::hot));
     let down = |f: &File| {
         let keys = evdev::down(f);
@@ -207,7 +209,8 @@ pub fn held() -> Option<Option<bind::Hot>> {
         .chain(term.as_ref().map(|t| &t.file))
         .map(|f| libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLIN, revents: 0 })
         .collect();
-    unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, 100) };
+    let rest = Duration::from_millis(100).saturating_sub(from.at.elapsed());
+    unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, rest.as_millis() as _) };
     let mut b = [0u8; evdev::EVENT_SIZE * 32];
     let pressed = |mut f: &File| {
         let n = f.read(&mut b).unwrap_or(0);
@@ -233,7 +236,7 @@ pub fn held() -> Option<Option<bind::Hot>> {
 
 /// Whether [`held`] finds a key.
 pub fn key_held() -> bool {
-    held().is_some()
+    held(listen()).is_some()
 }
 
 /// Whether a key or a pad's button is down now, without waiting: a keyboard that came after [`held`] looked.
@@ -242,6 +245,16 @@ pub fn key_down() -> bool {
         let keys = evdev::down(f);
         (0..=KEY_MAX as u16).any(|c| holds(c) && evdev::has(&keys, c))
     })
+}
+
+/// The keyboards and pads there are, their keys kept for [`held`] from then on: the 100 ms pass beside other work.
+pub struct Listening {
+    at: Instant,
+    devs: Vec<File>,
+}
+
+pub fn listen() -> Listening {
+    Listening { at: Instant::now(), devs: inputs() }
 }
 
 fn inputs() -> Vec<File> {

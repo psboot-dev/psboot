@@ -383,7 +383,7 @@ mod versions;
 use editor::edit;
 use hot::{ended, kinds, shortcut, typed_key};
 use items::{Found, Spot, advanced_item, restart_look, spot};
-pub(crate) use items::{item_ids, look_of, pick_item};
+pub(crate) use items::{first_of, item_ids, look_of, pick_item};
 pub(crate) use items::{items, listed};
 #[cfg(test)]
 pub(crate) use submenu::looked;

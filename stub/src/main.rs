@@ -93,7 +93,8 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     // Under Secure Boot only what was verified: this image's sections, the drivers' and the addons'.
     let sb = efi::enforced(table);
     // Before the drivers and the console mode, which take their time.
-    let mut opening = if role == Role::Loader { unsafe { start_option(table, bs, li) } } else { None };
+    let mut key = (role == Role::Loader).then(|| unsafe { console::Key::new(bs) });
+    let mut opening = key.as_ref().and_then(|k| unsafe { start_option(table, bs, li, k) });
     let dir = if role == Role::Loader { unsafe { vars::dir_option(bs, li) } } else { None };
     if role == Role::Loader {
         unsafe { drivers::load(table, bs, image, li, sb) };
@@ -101,13 +102,13 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     }
     let mut addons = unsafe { addon::load(table, bs, image, li, sb, this.section(b".uname")) };
     // An addon is for psboot's Linux.
-    if opening == Some(DISK_FIRST) && addons.is_empty() {
+    if let Some(key) = key.as_mut().filter(|_| opening.is_some_and(|o| o != MENU) && addons.is_empty()) {
         let cmdline = this.section(b".cmdline");
         let own = match given.is_empty() || sb && cmdline.is_some() {
             true => decode(cmdline.unwrap_or_default()).collect::<Vec<u16>>(),
             false => given.to_vec(),
         };
-        if unsafe { direct::boot(table, bs, image, li, sb, &String::from_utf16_lossy(&own)) } {
+        if unsafe { direct::boot(table, bs, image, li, sb, &String::from_utf16_lossy(&own), key) } {
             opening = Some(MENU);
         }
     }
@@ -124,6 +125,9 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     step(4);
     let kli = unsafe { efi::protocol::<LoadedImageProtocol>(bs, kernel, &LoadedImageProtocol::GUID) };
     let kli = unsafe { &mut *kli.ok_or(Status::LOAD_ERROR)? };
+    if opening != Some(MENU) && key.is_some_and(|mut k| unsafe { k.waited(table, bs) }) {
+        opening = Some(MENU);
+    }
     let args = unsafe { build_cmdline(bs, this, given, sb, &addons, tree.spin, opening, dir) }?;
     let lead = lead(sb, args.spin);
     // Not named, they reach the next kernel too.
@@ -322,18 +326,21 @@ impl Args {
 }
 
 const MENU: &[u8] = b"psboot.menu=18446744073709551615";
-const DISK_FIRST: &[u8] = b"psboot.disk_first=1";
 
-/// For a key pressed at the firmware's console, psboot's menu without a countdown. For none, where the firmware would
-/// have seen one, no menu is to show and psboot's disk is a plain one, `psboot.disk_first`: psboot needs no other
-/// device then.
-unsafe fn start_option(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Option<&'static [u8]> {
+/// For a key pressed at the firmware's console by now, psboot's menu without a countdown. For none, where the firmware
+/// would have seen one, no menu is to show and psboot's disk is a plain one, `psboot.disk_first`: psboot needs no
+/// other device then.
+unsafe fn start_option(
+    st: &SystemTable,
+    bs: &BootServices,
+    li: &LoadedImageProtocol,
+    key: &console::Key,
+) -> Option<&'static [u8]> {
     unsafe {
-        match console::key(st, bs) {
-            true => Some(MENU),
-            false => (console::has_keyboard(st, bs) && vars::on_disk(bs, li) && !console::menu(st, bs, li))
-                .then_some(DISK_FIRST),
+        if key.now(st) {
+            return Some(MENU);
         }
+        vars::disk_first(bs, li).filter(|_| console::has_keyboard(st, bs) && !console::menu(st, bs, li))
     }
 }
 
