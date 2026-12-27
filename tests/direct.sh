@@ -314,6 +314,21 @@ case_shell() { # the EFI shell beside the entries
     case_default
     cp "$STUB" "$E/shellx64.efi"
 }
+case_shell_once() { # started, here a UKI's stub, and gone for the next boot
+    case_default
+    cp "$W/uki-1.efi" "$E/shellx64.efi"
+    setvar LoaderEntryOneShot auto-efi-shell
+}
+case_program() { # an EFI program that is no UKI, here a kernel, with its options and not those for every entry
+    kernel "$E"
+    entry "$E/psboot/config" "mitigations=off"
+    entry "$E/loader/entries/a.conf" "efi /vmlinuz" 'options console=ttyS0 entry=a.conf  initrd=\initrd-1'
+}
+case_devicetree() { # not for an x86-64 kernel
+    kernel "$E"
+    os "$E" a.conf "devicetree /x.dtb"
+    THEIRS="sed -i /devicetree/d loader/entries/a.conf"
+}
 case_secure() { # Secure Boot: a kernel signed with a key of the firmware's, and the lockdown of a signed psboot.efi
     case_order
     signed "$LINUX" "$E/vmlinuz"
@@ -360,10 +375,17 @@ case_unsigned() {
     SECURE=1
     WANT="psboot the firmware does not take the kernel"
 }
-case_devicetree() {
+case_next_boot() {
     kernel "$E"
-    os "$E" a.conf "devicetree /x.dtb"
-    WANT="psboot the entry has a DeviceTree"
+    entry "$E/loader/entries/a.conf" "efi-next-boot /vmlinuz"
+    WANT="psboot the entry asks for a restart"
+}
+case_windows() { # an entry file for it
+    kernel "$E"
+    mkdir -p "$E/EFI/Microsoft/Boot"
+    mv "$E/vmlinuz" "$E/EFI/Microsoft/Boot/bootmgfw.efi"
+    entry "$E/loader/entries/a.conf" "efi /EFI/Microsoft/Boot/bootmgfw.efi"
+    WANT="psboot the entry starts Windows"
 }
 case_plugin() { # one that does not say a boot without a menu does without it
     case_plugins

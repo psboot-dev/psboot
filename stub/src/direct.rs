@@ -1,5 +1,5 @@
 //! The OS started from here, as systemd-boot starts it, for a boot that shows no menu and whose entry is a plain one on
-//! the ESP or the XBOOTLDR of psboot's own disk, but with `psboot.direct=0`. What the files and variables mean is
+//! a partition of psboot's own disk that the firmware reads, but with `psboot.direct=0`. What the files and variables mean is
 //! psboot-formats', as in psboot's Linux; whatever only that can do, or a doubt, leaves the boot to it.
 use crate::console::{Asks, Key};
 use crate::efi::{self, free_pages, pages, pages_of, tables};
@@ -7,13 +7,13 @@ use crate::file::{self, File, names};
 use crate::text::Path;
 use crate::tpm::{self, PCR_KERNEL_IMAGE, PCR_KERNEL_PARAMETERS, PCR_LOADER_CONF, PCR_SMBIOS, bytes};
 use crate::vars::{self, LOADER, ucs2};
-use crate::{addon, devpath, initrd, measure, security};
+use crate::{addon, devpath, dt, initrd, measure, security};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ffi::c_void;
-use core::ptr::null_mut;
+use core::ptr::{null, null_mut};
 use psboot_bootcfg::grub;
 use psboot_formats::bls::{
     ARCH, Entry, counter, entry_file, grub_named, grub_vars, has_grub_vars, id_by, loader_id_by, next, parse_with,
@@ -137,9 +137,9 @@ type List = Vec<(Source, Entry)>;
 const ELSEWHERE: Why = "the entry asked for is not on psboot's disk";
 
 /// The entry that boots, by its list's place in `lists` and its own there: the first `named`, else the first that one of
-/// `wants` is; None: the default one of the first list ([`default`]). An error for a name psboot's Linux may know
-/// (another disk's entry, Windows).
-fn pick(lists: &[&List], named: Option<&str>, wants: &[Want]) -> Result<Option<(usize, usize)>, Why> {
+/// `wants` is; of those in `programs`, a list after these, only by its full name. None: the default one of the first list
+/// ([`default`]). An error for a name psboot's Linux may know (another disk's entry, Windows).
+fn pick(lists: &[&List], programs: &List, named: Option<&str>, wants: &[Want]) -> Result<Option<(usize, usize)>, Why> {
     let once = named.map(|n| Want { name: n.into(), good: false, once: false });
     for w in once.iter().chain(wants) {
         let is = |w: &Want, (s, e): &(Source, Entry)| {
@@ -149,6 +149,9 @@ fn pick(lists: &[&List], named: Option<&str>, wants: &[Want]) -> Result<Option<(
         let at = |w: &Want| lists.iter().enumerate().find_map(|(n, l)| Some((n, l.iter().position(|x| is(w, x))?)));
         if let Some(at) = at(w) {
             return Ok(Some(at));
+        }
+        if let Some(n) = programs.iter().position(|(s, _)| s.name == w.name) {
+            return Ok(Some((lists.len(), n)));
         }
         // One out of tries is passed over; else the name is not one of these.
         at(&Want { good: false, ..w.clone() }).ok_or(ELSEWHERE)?;
@@ -384,6 +387,8 @@ struct Ready<'a> {
     kernel: Handle,
     /// A `linux` entry's kernel and initrd: a UKI's stub measures its own.
     parts: Option<[&'static [u8]; 2]>,
+    /// Its DeviceTree.
+    tree: Option<&'static [u8]>,
     /// Its arguments with a NUL, or empty.
     options: Vec<u16>,
     source: &'a Source,
@@ -423,10 +428,14 @@ unsafe fn load<'a>(
             }
             None
         }
+        false if e.program => None,
         false => Some(info(&mut f, e.profile)?.ok_or("the UKI does not read")?.cmdline),
     };
     drop(f);
-    let mut options = arguments(e, source.implied, &options.pass, uki_line.as_deref(), sb)?;
+    let mut options = match e.program {
+        true => e.options.join(" "),
+        false => arguments(e, source.implied, &options.pass, uki_line.as_deref(), sb)?,
+    };
     let data = read(boots).ok_or("the kernel does not read")?;
     let version = pe::Headers::read(data).and_then(|h| efi::le16(data, h.opt + 44)).unwrap_or(0);
     if is_linux && !e.initrd.is_empty() && version < TAKES_INITRD {
@@ -442,6 +451,11 @@ unsafe fn load<'a>(
     for p in e.initrd.iter().filter(|_| is_linux) {
         initrds.push(resolve(root, p)?.and_then(|(at, _)| read(&at)).ok_or("an initrd does not read")?);
     }
+    // As psboot's Linux: only arm64 kernels take one, and under Secure Boot none, as nothing signs it.
+    let tree = match e.devicetree.as_ref().filter(|_| cfg!(target_arch = "aarch64") && !sb) {
+        Some(p) => Some(resolve(root, p)?.and_then(|(at, _)| read(&at)).ok_or("the entry's DeviceTree does not read")?),
+        None => None,
+    };
     let kernel = unsafe { security::load(bs, image, path, data, sb, false) };
     let kernel = kernel.map_err(|_| "the firmware does not take the kernel")?;
     if unsafe { initrd::install(bs, &initrds, true) }.is_err() {
@@ -452,7 +466,7 @@ unsafe fn load<'a>(
         options = format!("@{} {options}", e.profile).trim_end().to_string();
     }
     let options = if options.is_empty() { vec![] } else { ucs2(&options) };
-    Ok(Ready { kernel, parts: is_linux.then(|| [data, initrd::get()]), options, source, counts })
+    Ok(Ready { kernel, parts: is_linux.then(|| [data, initrd::get()]), tree, options, source, counts })
 }
 
 const SEED_TABLE: Guid = guid!("1ce1e5bc-7ceb-42f2-81e5-8aadf180f57b");
@@ -545,6 +559,20 @@ fn other_default(root: &File, li: &LoadedImageProtocol) -> bool {
     root.has(&default) && !started && !is_psboot(&default) && !is_psboot(&format!("\\EFI\\BOOT\\grub{ARCH}.efi"))
 }
 
+const SHELL: &str = "auto-efi-shell";
+const REMOVABLE: &str = "auto-efi-default";
+
+/// systemd-boot's own entry `id` for an EFI program on the ESP, which starts from here; none for its others.
+fn program(id: &str) -> Option<(Source, Entry)> {
+    let boots = match id {
+        SHELL => format!("\\shell{ARCH}.efi"),
+        REMOVABLE => format!("\\EFI\\BOOT\\BOOT{ARCH}.efi"),
+        _ => return None,
+    };
+    let e = Entry { efi: Some(boots.clone()), id: Some(id.into()), program: true, ..Default::default() };
+    Some((Source { name: id.into(), boots, ..Default::default() }, e))
+}
+
 /// The ids of systemd-boot's own entries that psboot boots too, asked for once.
 fn auto(st: &SystemTable, root: &File, li: &LoadedImageProtocol, conf: &loader::Conf) -> Vec<String> {
     const TO_FIRMWARE: u8 = 1;
@@ -554,8 +582,8 @@ fn auto(st: &SystemTable, root: &File, li: &LoadedImageProtocol, conf: &loader::
     let [entries, to_firmware, restart, off] = conf.auto.map(|a| a != Some(false));
     let all = [
         ("auto-windows", entries && root.has("\\EFI\\Microsoft\\Boot\\bootmgfw.efi")),
-        ("auto-efi-shell", entries && root.has(&format!("\\shell{ARCH}.efi"))),
-        ("auto-efi-default", entries && other_default(root, li)),
+        (SHELL, entries && root.has(&format!("\\shell{ARCH}.efi"))),
+        (REMOVABLE, entries && other_default(root, li)),
         ("auto-reboot-to-firmware-setup", to_firmware && firmware),
         ("auto-poweroff", off),
         ("auto-reboot", restart),
@@ -657,8 +685,11 @@ unsafe fn try_boot(
     if key.asked {
         return Err(MENU_ASKED);
     }
+    let auto = auto(st, &esp, li, &asks.conf);
+    let programs: List = auto.iter().filter_map(|id| program(id)).collect();
     let pick = |parts: &[Part]| {
-        pick(&parts.iter().map(|p| &p.list).collect::<Vec<_>>(), choice.entry.as_deref(), &choice.default)
+        let lists: Vec<&List> = parts.iter().map(|p| &p.list).collect();
+        pick(&lists, &programs, choice.entry.as_deref(), &choice.default)
     };
     let mut at = pick(&parts);
     if at == Err(ELSEWHERE) {
@@ -671,18 +702,37 @@ unsafe fn try_boot(
         Some(at) => at,
         None => (0, default(&parts[0].root, &parts[0].list)?),
     };
+    let ids = |list: &List| list.iter().map(|(s, e)| loader_id_by(&s.name, e)).collect::<Vec<_>>();
+    let mut ids = parts.get(n).or(parts.first()).map(|p| ids(&p.list)).unwrap_or_default();
+    ids.extend(auto);
+    if n == parts.len() {
+        let root = unsafe { File::root(bs, li.device_handle) }.ok_or("psboot's partition does not read")?;
+        parts.push(Part { dev: li.device_handle, root, list: programs });
+    }
     let Part { dev, root, list } = parts.swap_remove(n);
     let picked = &list[at];
     plain(&picked.1)?;
     let ready = unsafe { load(bs, image, sb, &options, (dev, &root), picked) }?;
-    let forget = || unsafe {
+    let firmware = dt::firmware(st).map_or(null(), <[u8]>::as_ptr);
+    let withdraw = || unsafe {
         initrd::withdraw(bs);
+        if ready.tree.is_some() {
+            dt::restore(bs, firmware);
+        }
+    };
+    let forget = || unsafe {
+        withdraw();
         let _ = (bs.unload_image)(ready.kernel);
     };
     if unsafe { key.waited(st, bs) } {
         forget();
         unsafe { vars::not_direct(st, MENU_ASKED) };
         return Ok(());
+    }
+
+    if ready.tree.is_some_and(|d| unsafe { dt::install(bs, d) }.is_err()) {
+        forget();
+        return Err("the firmware does not take the entry's DeviceTree");
     }
 
     // From here on the disk and the variables change.
@@ -705,8 +755,6 @@ unsafe fn try_boot(
     } else if loader::saving(&asks.asked, &asks.conf) && asks.asked.last.as_ref() != Some(&id) {
         unsafe { vars::save_last(st, &id) };
     }
-    let mut ids: Vec<String> = list.iter().map(|(s, e)| loader_id_by(&s.name, e)).collect();
-    ids.extend(auto(st, &esp, li, &asks.conf));
     // From the top of the boot partition, which a root's /boot is.
     let top = dir.strip_prefix(TOPS[0]).filter(|_| !["\\EFI", "\\loader"].iter().any(|d| root.has(d))).unwrap_or(dir);
     let counted = ready.counts.as_ref().map(|to| format!("{top}\\{to}"));
@@ -722,15 +770,19 @@ unsafe fn try_boot(
         vars::direct(st, bs, &ids, &id, counted.as_deref());
         (bs.start_image)(ready.kernel, null_mut(), null_mut())
     };
-    let why = format!("{id} did not start ({:#x})", s.0);
-    efi::print(st, &ucs2(&format!("psboot-stub: {why}\r\n")));
+    // An EFI shell left, say: psboot's menu, as systemd-boot's.
+    let ended = s == Status::SUCCESS;
+    let why = if ended { format!("{id} ended") } else { format!("{id} did not start ({:#x})", s.0) };
     let left = ready.counts.as_ref().and(picked.1.tries).map(|(left, _)| left);
     unsafe {
-        if asks.conf.on_error.restarts(left) {
-            let _ = (bs.stall)(5_000_000);
-            ((*st.runtime_services).reset_system)(ResetType::COLD, Status::SUCCESS, 0, core::ptr::null());
+        if !ended {
+            efi::print(st, &ucs2(&format!("psboot-stub: {why}\r\n")));
+            if asks.conf.on_error.restarts(left) {
+                let _ = (bs.stall)(5_000_000);
+                ((*st.runtime_services).reset_system)(ResetType::COLD, Status::SUCCESS, 0, null());
+            }
         }
-        initrd::withdraw(bs);
+        withdraw();
         vars::undo_direct(st);
         vars::not_direct(st, &why);
     }
@@ -826,7 +878,8 @@ mod tests {
             (Source { name: name.into(), ..Default::default() }, e)
         };
         let list = vec![e("b.conf"), e("a+1.conf"), e("dead+0-3.conf")];
-        let pick = |named, wants: &[Want]| pick(&[&list, &vec![e("a.conf"), e("c.conf")]], named, wants);
+        let programs = vec![program(SHELL).unwrap()];
+        let pick = |named, wants: &[Want]| pick(&[&list, &vec![e("a.conf"), e("c.conf")]], &programs, named, wants);
         let want = |name: &str, good| Want { name: name.into(), good, once: false };
         assert_eq!(pick(None, &[]), Ok(None));
         assert_eq!(pick(None, &[want("a.conf", false)]), Ok(Some((0, 1))));
@@ -836,7 +889,12 @@ mod tests {
         // The preferred one is out of tries: the default.
         assert_eq!(pick(None, &[want("dead.conf", true), want("a*", false)]), Ok(Some((0, 1))));
         assert_eq!(pick(None, &[want("auto-windows", false), want("a*", false)]), Err(ELSEWHERE));
-        assert!(pick(Some("x"), &[]) == Err(ELSEWHERE) && super::pick(&[], None, &[]).is_err_and(|e| e != ELSEWHERE));
+        // A program of systemd-boot's own list, by its full name only.
+        assert_eq!([pick(Some(SHELL), &[]), pick(Some("auto-*"), &[])], [Ok(Some((2, 0))), Err(ELSEWHERE)]);
+        assert!(
+            pick(Some("x"), &[]) == Err(ELSEWHERE)
+                && super::pick(&[], &vec![], None, &[]).is_err_and(|e| e != ELSEWHERE)
+        );
     }
 
     #[test]
