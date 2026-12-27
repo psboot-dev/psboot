@@ -3,6 +3,7 @@
 mod pattern;
 mod uki;
 mod version;
+pub mod walk;
 
 use crate::mkdir;
 use alloc::format;

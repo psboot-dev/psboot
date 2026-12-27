@@ -75,6 +75,16 @@ pub fn env(text: &str) -> Vec<(String, String)> {
     vars.map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
+/// The variables of a root's grubenv, the first of [`DIRS`]; None without one. `read` as for [`bls_default`].
+pub fn grubenv<E>(read: impl Fn(&str) -> Result<Option<String>, E>) -> Result<Option<Vec<(String, String)>>, E> {
+    for d in DIRS {
+        if let Some(text) = read(&format!("{d}/grubenv"))? {
+            return Ok(Some(env(&text)));
+        }
+    }
+    Ok(None)
+}
+
 /// What `cfg` sets `default` to with the grubenv's variables `env`; None where it does not. One set under a condition
 /// is none, as no condition is tested, but for the one grub-mkconfig sets where there is no entry for one boot
 /// (`next_entry`), which GRUB takes out of the grubenv as it boots it.

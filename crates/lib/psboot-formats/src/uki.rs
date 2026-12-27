@@ -140,6 +140,11 @@ pub fn info_at(f: &mut impl Source, n: u32) -> io::Result<Info> {
     Ok(Info { cmdline, osrel, profiles: profiles(&all), profile })
 }
 
+/// Whether it is an EFI program that is not Linux: a PE image without a `.linux`.
+pub fn program(f: &mut impl Source) -> io::Result<bool> {
+    Ok(sections(f)?.iter().all(|s| s.name != ".linux"))
+}
+
 /// An os-release value, unquoted; the last, when a key is given twice.
 pub fn osrel<'a>(osrel: &'a str, key: &str) -> Option<&'a str> {
     let v = osrel.lines().filter_map(|l| l.strip_prefix(key)?.strip_prefix('=')).next_back()?;

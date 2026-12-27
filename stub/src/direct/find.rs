@@ -6,14 +6,11 @@ use crate::text::Path;
 use crate::{addon, devpath, vars};
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 use psboot_bootcfg::grub;
-use psboot_formats::bls::{
-    ENTRY_DIRS, ENTRY_MAX, Entry, TEXTS_MAX, UKI_DIRS, VARS_MAX, counter, entry_file, fits, grub_named, grub_vars,
-    has_grub_vars, id_by, loader_id_by, parse_with, sort_by, type2, with_uki,
-};
-use psboot_formats::io::ErrorKind;
+use psboot_formats::bls::walk::{self, Left};
+use psboot_formats::bls::{ENTRY_DIRS, Entry, TEXTS_MAX, UKI_DIRS, entry_file, grub_named, id_by, loader_id_by};
+use psboot_formats::io::{self, ErrorKind};
 use psboot_formats::loader::{self, Want};
 use psboot_formats::programs::{self, REMOVABLE, SHELL};
 use psboot_formats::{gpt, uki};
@@ -71,17 +68,20 @@ pub(super) fn pick(
 /// The entry of `list`, those of the partition `root`, that boots when none is asked for, as psboot's Linux has it: the
 /// one GRUB there would start, else the first.
 pub(super) fn default(root: &File, list: &[(Source, Entry)]) -> Result<usize, Why> {
-    let read = |p: &str| match file::path(p).map(|p| root.find(&p)) {
-        Some(Ok(None)) => Ok(None),
-        Some(Ok(Some(mut f))) => f.text(grub::MAX).map(Some).ok_or("GRUB's configuration does not read"),
-        _ => Err("GRUB's configuration does not read"),
-    };
-    let at = grub::bls_default(read)?.and_then(|want| grub_named(list, |s| s.name.clone(), &want));
+    let at = grub::bls_default(|p| grub_text(root, p).ok_or("GRUB's configuration does not read"))?
+        .and_then(|want| grub_named(list, |s| s.name.clone(), &want));
     Ok(at.filter(|&i| list[i].1.tries.is_none_or(|(left, _)| left > 0)).unwrap_or(0))
 }
 
+/// GRUB's file `p` on the partition `root`: Some(None) where it is not there, None when it does not read.
+fn grub_text(root: &File, p: &str) -> Option<Option<String>> {
+    match root.find(&file::path(p)?).ok()? {
+        Some(mut f) => f.text(grub::MAX).map(Some),
+        None => Some(None),
+    }
+}
+
 const UNREAD: Why = "an unread entry";
-const TEXTS: Why = "UKIs with too much text";
 
 /// Profile `n` of the UKI in `f`; none where it is no UKI or has no such profile.
 pub(super) fn info(f: &mut impl uki::Source, n: u32) -> Result<Option<uki::Info>, Why> {
@@ -89,20 +89,6 @@ pub(super) fn info(f: &mut impl uki::Source, n: u32) -> Result<Option<uki::Info>
         Err(e) if e.kind() == ErrorKind::Other => Err(UNREAD),
         r => Ok(r.ok()),
     }
-}
-
-/// The variables of GRUB's environment block on the partition `root`: none without one, as GRUB has them unset.
-fn grubenv(root: &File) -> Result<Vec<(String, String)>, Why> {
-    for d in grub::DIRS {
-        match file::path(&format!("{d}/grubenv")).map(|p| root.find(&p)) {
-            Some(Ok(None)) => {}
-            Some(Ok(Some(mut f))) => {
-                return f.text(grub::MAX).map(|t| grub::env(&t)).ok_or("GRUB's variables do not read");
-            }
-            _ => return Err("GRUB's variables do not read"),
-        }
-    }
-    Ok(vec![])
 }
 
 /// `p`, a path from a partition's top, as the firmware writes it.
@@ -126,73 +112,95 @@ pub(super) fn resolve(root: &File, p: &str) -> Result<Option<(String, File)>, Wh
     Ok(None)
 }
 
-/// The entries of the partition `root`, not in order. `state`: a UKI's CONDITION_s ([`type2`]). `boot`: it is a boot
-/// partition, where systemd-boot leaves out an entry whose kernel is not there; psboot's Linux may find a root's in a
-/// subvolume. `texts`: what is left of [`TEXTS_MAX`].
-fn entries(
-    bs: &BootServices,
-    root: &File,
-    state: &dyn Fn(&str) -> bool,
+/// A partition as [`walk`] reads its entries: what is not to be had is an error, for psboot's Linux to look at.
+struct Walked<'a> {
+    root: &'a File,
+    /// A UKI's CONDITION_s ([`walk::Tree::state`]).
+    state: &'a dyn Fn(&str) -> bool,
+    /// It is a boot partition, where systemd-boot leaves out an entry whose kernel is not there; psboot's Linux may find
+    /// a root's in a subvolume.
     boot: bool,
-    texts: &mut usize,
-) -> Result<List, Why> {
-    let mut v = vec![];
-    let in_dir = |dir: &str, ext: &str| {
-        names(bs, root, dir, |n, is_dir| !is_dir && entry_file(&n.to_lowercase(), ext))
-            .ok_or("too many entries, or a directory of them that does not read")
-    };
-    let of = |dirs: [&str; 2], ext| -> Result<Vec<_>, Why> {
-        dirs.iter().map(|d| from_top(d)).map(|d| in_dir(&d, ext).map(|names| (d, names))).collect()
-    };
-    let (mut confs, mut ukis) = (of(ENTRY_DIRS, "conf")?, of(UKI_DIRS, "efi")?);
-    // The same at the top: `boot` is a link to it, as ostree makes one.
-    if confs[0].1 == confs[1].1 && ukis[0].1 == ukis[1].1 {
-        confs.remove(0);
-        ukis.remove(0);
-    }
-    let open = |p: &str| root.open(&file::path(p)?);
-    let mut room = VARS_MAX;
-    let first = confs.iter().find(|(d, _)| root.has(d));
-    for (dir, name) in first.iter().flat_map(|(d, names)| names.iter().map(move |n| (d.clone(), n))) {
-        let text = open(&format!("{dir}\\{name}")).and_then(|mut f| f.text(ENTRY_MAX)).ok_or(UNREAD)?;
-        let Ok(Some(mut e)) = parse_with(&text, || None, |_| {}) else { continue };
-        if has_grub_vars(&e) {
-            grub_vars(&mut e, &grubenv(root)?, &mut room).map_err(|_| UNREAD)?;
+    /// The names in each of [`ENTRY_DIRS`] and [`UKI_DIRS`].
+    dirs: Vec<(&'static str, Vec<String>)>,
+}
+
+impl<'a> Walked<'a> {
+    fn new(bs: &BootServices, root: &'a File, state: &'a dyn Fn(&str) -> bool, boot: bool) -> Result<Self, Why> {
+        let of = |dirs: [&'static str; 2], ext: &str| -> Result<Vec<_>, Why> {
+            let entry = |n: &str, is_dir: bool| !is_dir && entry_file(&n.to_lowercase(), ext);
+            let list = |d| Some((d, names(bs, root, &from_top(d), entry)?));
+            let all = dirs.into_iter().map(list).collect::<Option<_>>();
+            all.ok_or("too many entries, or a directory of them that does not read")
+        };
+        let (mut confs, mut ukis) = (of(ENTRY_DIRS, "conf")?, of(UKI_DIRS, "efi")?);
+        // The same at the top: `boot` is a link to it, as ostree makes one.
+        if confs[0].1 == confs[1].1 && ukis[0].1 == ukis[1].1 {
+            confs.remove(0);
+            ukis.remove(0);
         }
-        e.tries = counter(name).1;
-        let mut source = Source { dir, name: name.clone(), implied: e.options.is_empty(), ..Default::default() };
-        if e.uki_url.is_none() {
-            let Some((at, mut f)) = resolve(root, e.efi.as_ref().filter(|_| e.linux.is_empty()).unwrap_or(&e.linux))?
-            else {
-                if boot { continue } else { return Err("an entry's kernel that the firmware does not find") }
-            };
-            source.boots = at;
-            if e.linux.is_empty() && !e.program {
-                let info = info(&mut f, e.profile)?;
-                if info.as_ref().is_some_and(|i| !fits(i, texts)) {
-                    return Err(TEXTS);
-                }
-                e.program = info.is_none();
-                e = with_uki(e, info);
-            }
-        }
-        v.push((source, e));
+        confs.append(&mut ukis);
+        Ok(Walked { root, state, boot, dirs: confs })
     }
-    for (dir, name) in ukis.iter().flat_map(|(d, names)| names.iter().map(move |n| (d.clone(), n))) {
-        let boots = format!("{dir}\\{name}");
-        let mut f = open(&boots).ok_or(UNREAD)?;
-        let Some(first) = info(&mut f, 0)? else { continue };
-        for n in 0..first.profiles {
-            let Some(info) = info(&mut f, n)? else { continue };
-            if !fits(&info, texts) {
-                return Err(TEXTS);
-            }
-            let Some(e) = type2(info, n, state) else { continue };
-            let source = Source { dir: dir.clone(), name: name.clone(), boots: boots.clone(), implied: true };
-            v.push((source, Entry { efi: Some(boots.clone()), tries: counter(name).1, ..e }));
+}
+
+impl walk::Tree for Walked<'_> {
+    /// Its path on the partition.
+    type At = String;
+    type Open = File;
+    type Error = Why;
+
+    fn list(&self, dir: &str, _: &str) -> Result<Option<Vec<(String, String)>>, Why> {
+        let at = from_top(dir);
+        let names = self.dirs.iter().find(|(d, _)| *d == dir).filter(|_| self.root.has(&at));
+        Ok(names.map(|(_, names)| names.iter().map(|n| (n.clone(), format!("{at}\\{n}"))).collect()))
+    }
+
+    fn text(&self, at: &String, max: u64) -> Result<String, String> {
+        self.root.open_at(at).and_then(|mut f| f.text(max)).ok_or_else(String::new)
+    }
+
+    fn find(&self, path: &str) -> Result<Option<String>, Why> {
+        Ok(resolve(self.root, path)?.map(|(at, _)| at))
+    }
+
+    fn uki(&self, at: &String) -> Option<(String, String)> {
+        Some((at.clone(), at.clone()))
+    }
+
+    fn open(&self, at: &String) -> io::Result<File> {
+        self.root.open_at(at).ok_or_else(|| io::Error::new(ErrorKind::Other, String::new()))
+    }
+
+    fn grubenv(&self) -> Result<Vec<(String, String)>, Why> {
+        let read = |p: &str| grub_text(self.root, p).ok_or("GRUB's variables do not read");
+        grub::grubenv(read).map(Option::unwrap_or_default)
+    }
+
+    fn state(&self, key: &str) -> bool {
+        (self.state)(key)
+    }
+
+    fn left_out(&self, _: &String, left: Left, _: &str) -> Result<(), Why> {
+        match left {
+            Left::Bad => Ok(()),
+            Left::Unread => Err(UNREAD),
+            Left::Texts => Err("UKIs with too much text"),
         }
     }
-    Ok(v)
+
+    fn no_uki(&self, why: io::Error) -> Result<(), Why> {
+        if why.kind() == ErrorKind::Other { Err(UNREAD) } else { Ok(()) }
+    }
+
+    fn keeps_missing(&self) -> Result<bool, Why> {
+        if self.boot { Ok(false) } else { Err("an entry's kernel that the firmware does not find") }
+    }
+}
+
+/// The entry `e` as the stub starts it.
+fn started((f, e): (walk::Found<String>, Entry)) -> (Source, Entry) {
+    let dir = f.at.rsplit_once('\\').map(|(dir, _)| dir.into()).unwrap_or_default();
+    (Source { dir, name: f.name, boots: f.boots.unwrap_or_default(), implied: f.implied }, e)
 }
 
 /// The disk a partition's device path is on, and the partition's GUID on a GPT.
@@ -293,7 +301,7 @@ impl<'a> Disk<'a> {
             return Err("an ext4 that was not unmounted, whose journal the firmware does not read");
         }
         let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
-        let mut list = entries(self.bs, &root, state, boot, texts)?;
+        let list = walk::entries(&Walked::new(self.bs, &root, state, boot)?, texts)?;
         if list.is_empty() {
             return if !boot && starts(BTRFS.0, BTRFS.1) {
                 Err("a btrfs whose subvolumes may have entries")
@@ -301,8 +309,7 @@ impl<'a> Disk<'a> {
                 Ok(None)
             };
         }
-        sort_by(&mut list, |s| s.name.clone());
-        Ok(Some(Part { dev, root, list }))
+        Ok(Some(Part { dev, root, list: list.into_iter().map(started).collect() }))
     }
 }
 /// Whether the ESP `root` has a loader for removable media that is not psboot, nor shim before it.
@@ -359,6 +366,8 @@ pub(super) fn auto(st: &SystemTable, root: &File, li: &LoadedImageProtocol, conf
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
+    use psboot_formats::bls::counter;
 
     #[test]
     fn a_uki_that_does_not_read() {
