@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2015 # A && B || C: the run fails when either check does
 # A PC, a board and the network by psboot-build's files, a bootc image from a registry and from a drive; bootc's
 # composefs disk.
-if group pc && have "pc, psbootctl, bios-pc, board, board-locked, net, net-menu, pxe, https, bootc, bootc-own, live, live-split" PSBOOT_OUT; then
+if group pc && have "pc, disk-first, psbootctl, bios-pc, board, board-locked, net, net-menu, pxe, https, bootc, bootc-own, live, live-split" PSBOOT_OUT; then
     MINIMAL=psboot-$ARCH-minimal
     [ -e "$PSBOOT_OUT/$MINIMAL.initrd" ] || MINIMAL=psboot-$ARCH
     pc_disk
@@ -13,12 +13,41 @@ if group pc && have "pc, psbootctl, bios-pc, board, board-locked, net, net-menu,
         if [ -e "$PSBOOT_OUT/psbootctl-$ARCH" ] || skipped psbootctl "no psbootctl-$ARCH in PSBOOT_OUT"; then
             psbootctl_runs
         fi
+        # Started by the firmware from an NVMe disk, no key and no menu: the disks' drivers alone, no USB keyboard's. With
+        # a menu in loader.conf, all of them.
+        fat_disk "$W/first.img" 200 ESP
+        mmd -i "$W/first.img@@1M" ::/EFI ::/EFI/BOOT "::/EFI/BOOT/$BOOTEFI.extra.d" ::/loader ::/loader/entries
+        addon "$W/first.addon.efi" "1 console=$CON ignore_loglevel printk.time=1 psboot.quiet=0"
+        mcopy -i "$W/first.img@@1M" "$W/first.addon.efi" "::/EFI/BOOT/$BOOTEFI.extra.d/"
+        mcopy -i "$W/first.img@@1M" "$PSBOOT_OUT/psboot-$ARCH.efi" "::/EFI/BOOT/$BOOTEFI"
+        mcopy -i "$W/first.img@@1M" "$VMLINUZ" ::/vmlinuz
+        mcopy -i "$W/first.img@@1M" "$W/final.img" ::/final.img
+        printf '%s\n' "title Disk first" "linux /vmlinuz" "initrd /final.img" "options console=$CON psboot-test=first" \
+            > "$W/first.conf"
+        mcopy -i "$W/first.img@@1M" "$W/first.conf" ::/loader/entries/
+        for v in 0 1; do
+            echo "timeout $v" > "$W/loader.conf"
+            mcopy -o -i "$W/first.img@@1M" "$W/loader.conf" ::/loader/loader.conf
+            vars
+            timeout 300 "${QEMU[@]}" -m 2048 -smp 2 -no-reboot -display none -device qemu-xhci -device usb-kbd \
+                -drive "file=$W/first.img,format=raw,if=none,id=first" -device "nvme,drive=first,serial=psboot" \
+                -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF" -drive "if=pflash,format=raw,unit=1,file=$W/vars.fd" \
+                -serial "file:$OUT/first-$v.log" || :
+            sed '/Starting new kernel/,$d' "$OUT/first-$v.log" > "$W/first-own.log"
+            all=0 && ! told "first-$v" "psboot: the drivers of all devices" || all=1
+            grep -aq "ommand line: .*psboot.disk_first=1" "$W/first-own.log" || { echo "first-$v: no psboot.disk_first"; exit 1; }
+            usb=0 && ! grep -aq "input: .*USB Keyboard" "$W/first-own.log" || usb=1
+            told "first-$v" "PSBOOT-QEMU-FINAL.*psboot-test=first" && [ "$all $usb" = "$v $v" ] ||
+                { echo "first-$v: not booted, or all drivers $all, USB $usb"; tail -c 4000 "$OUT/first-$v.log"; exit 1; }
+            echo "first-$v: all drivers $all, USB keyboard $usb"
+        done
     fi
     if [ "$ARCH" != aarch64 ] && have bios-pc UBOOT_SHIM; then
         # A BIOS PC: the MBR starts the shim, whose U-Boot boots the ESP's psboot.efi, which keeps its UEFI.
         FW=bios-pc run bios-pc "PSBOOT-QEMU-FINAL.*psboot-test=pc-1" "psboot.entry=pc-1"
         grep -aq "Booting /\\\\EFI\\\\BOOT\\\\$BOOTEFI" "$OUT/bios-pc.log" &&
             [ "$(grep -acE "efi: EFI v.* by Das U-Boot" "$OUT/bios-pc.log")" -ge 2 ] || { echo "bios-pc: not booted through U-Boot from the ESP"; exit 1; }
+        ! grep -aq "ommand line: .*psboot.disk_first=1" "$OUT/bios-pc.log" || { echo "bios-pc: disks first under U-Boot"; exit 1; }
         # The archive's plugins are its own: in psboot/plugins of the partition it was started from.
         [ ! -e "$W/zip" ] || told bios-pc "psboot: plugin psboot-$ARCH-files.psb" ||
             { echo "bios-pc: not the archive's plugins"; grep -aE "psboot: (plugin|its directory|no )" "$OUT/bios-pc.log"; exit 1; }

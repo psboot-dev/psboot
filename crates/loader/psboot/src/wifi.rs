@@ -500,6 +500,7 @@ impl Plugin for Wifi {
             return;
         }
         thread::spawn(|| {
+            psboot_core::modules::wait_all();
             WIFI.start();
             WIFI.starting.store(false, Ordering::Relaxed);
         });

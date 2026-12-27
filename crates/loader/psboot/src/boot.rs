@@ -116,7 +116,7 @@ fn device_wait() {
     // Each time: the driver may come during the wait.
     let still = || {
         let type_c = Path::new("/sys/module/typec").exists();
-        !modules::settled(quiet(asked.is_some(), own_uefi, type_c))
+        !modules::settled(quiet(modules::disks_only(), asked.is_some(), own_uefi, type_c))
     };
     let end = Instant::now() + most;
     if !most.is_zero() && still() {
@@ -127,10 +127,23 @@ fn device_wait() {
     }
 }
 
+/// Waits until the devices have been still for `quiet`, [`KEXEC_DEVICE_TIMEOUT`] at most.
+pub(crate) fn settle(quiet: Duration) {
+    let end = Instant::now() + KEXEC_DEVICE_TIMEOUT;
+    while Instant::now() < end && !modules::settled(quiet) {
+        sleep(Duration::from_millis(50));
+    }
+}
+
 /// How long no device may have come or gone and no driver loaded before the kexec. [`SETTLED`] where one may be
 /// left half set up: where psboot drives the USB-C ports itself (`type_c`), on a machine without a UEFI of its own
 /// (a Mac, a PS5, a board), and when the option is `asked` for. Else [`QUIET`].
-fn quiet(asked: bool, own_uefi: bool, type_c: bool) -> Duration {
+///
+/// With the disks' drivers alone, no other device was touched: none, whatever the machine.
+fn quiet(disks_only: bool, asked: bool, own_uefi: bool, type_c: bool) -> Duration {
+    if disks_only {
+        return Duration::ZERO;
+    }
     if asked || !own_uefi || type_c { SETTLED } else { QUIET }
 }
 
@@ -464,9 +477,10 @@ mod tests {
 
     #[test]
     fn a_short_quiet_only_where_no_device_stays_half_set_up() {
-        assert_eq!(quiet(false, true, false), QUIET);
+        assert_eq!(quiet(false, false, true, false), QUIET);
+        assert_eq!(quiet(true, true, false, true), Duration::ZERO);
         for (asked, own_uefi, type_c) in [(true, true, false), (false, false, false), (false, true, true)] {
-            assert_eq!(quiet(asked, own_uefi, type_c), SETTLED);
+            assert_eq!(quiet(false, asked, own_uefi, type_c), SETTLED);
         }
     }
 

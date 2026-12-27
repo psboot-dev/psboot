@@ -325,6 +325,19 @@ pub unsafe fn dir_option(bs: &BootServices, li: &LoadedImageProtocol) -> Option<
     Some(b)
 }
 
+/// Whether the image `li` came from a disk whose drivers psboot knows by their kind alone (`psboot.disk_first`): NVMe,
+/// SATA, SCSI or ATA, and not over USB.
+pub unsafe fn on_disk(bs: &BootServices, li: &LoadedImageProtocol) -> bool {
+    !li.device_handle.is_null() && unsafe { efi::device_path(bs, li.device_handle) }.is_some_and(plain_disk)
+}
+
+fn plain_disk(path: &[u8]) -> bool {
+    use DeviceSubType as S;
+    let has = |subs: &[S]| devpath::nodes(path).any(|n| subs.iter().any(|&s| n.is(DeviceType::MESSAGING, s)));
+    has(&[S::MESSAGING_NVME_NAMESPACE, S::MESSAGING_SATA, S::MESSAGING_SCSI, S::MESSAGING_ATAPI])
+        && !has(&[S::MESSAGING_USB, S::MESSAGING_USB_CLASS, S::MESSAGING_USB_WWID])
+}
+
 /// Sets them; whether this stub is the boot loader. `start`: the counter at its start.
 pub unsafe fn export(
     st: &SystemTable,
@@ -434,5 +447,21 @@ mod tests {
         assert!(role(Ok(volatile | VariableAttributes::NON_VOLATILE)) == (Role::Loader, true), "left over");
         assert!(role(Ok(volatile)) == (Role::Stub, false), "a loader's");
         assert!(role(Err(Status::DEVICE_ERROR)) == (Role::Stub, false));
+    }
+
+    #[test]
+    fn a_plain_disk_is_no_usb_one() {
+        // Each node: type, subtype, no data; the end.
+        let path = |nodes: &[(u8, u8)]| -> Vec<u8> {
+            nodes.iter().chain(&[(0x7f, 0xff)]).flat_map(|&(t, s)| [t, s, 4, 0]).collect()
+        };
+        let (pci, hd) = ((1, 1), (4, 1));
+        for disk in [23, 18, 2, 1] {
+            assert!(plain_disk(&path(&[pci, (3, disk), hd])), "{disk}");
+        }
+        assert!(!plain_disk(&path(&[pci, (3, 5), hd])), "USB");
+        assert!(!plain_disk(&path(&[pci, (3, 5), (3, 2), hd])), "SCSI over USB");
+        assert!(!plain_disk(&path(&[pci, (3, 29), hd])), "eMMC");
+        assert!(!plain_disk(&path(&[pci, (3, 11), (3, 24)])), "a network's");
     }
 }

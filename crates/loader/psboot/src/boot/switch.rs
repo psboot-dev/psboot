@@ -1,6 +1,6 @@
 //! The switch to an entry's root without a kexec: its initrd unpacked over psboot's, then its init.
 use super::{failed_boot, late_key_menu};
-use crate::{log, measure, scratch, stop};
+use crate::{log, measure, modules, scratch, stop};
 use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -53,6 +53,7 @@ pub(crate) fn switch(title: &str, initrd: &Path) -> String {
         return "psboot's kernel runs only what psboot is the first process of, or its /init's PSBOOT_SWITCH".into();
     }
     log!("booting {title} on psboot's kernel");
+    modules::all();
     late_key_menu();
     let measured = match measure::switched(initrd) {
         Ok(m) => m,

@@ -212,6 +212,7 @@ impl Plugin for Network {
         } else if !host_boots() {
             // The drivers and the links only, for the icon to show a cable.
             thread::spawn(|| {
+                psboot_core::modules::wait_all();
                 load_modules("net");
                 net::cables(CABLES_WAIT);
             });

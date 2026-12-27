@@ -85,7 +85,7 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     // Under Secure Boot only what was verified: this image's sections, the drivers' and the addons'.
     let sb = efi::enforced(table);
     // Before the drivers and the console mode, which take their time.
-    let menu = role == Role::Loader && unsafe { console::key(table, bs) };
+    let opening = if role == Role::Loader { unsafe { start_option(table, bs, li) } } else { None };
     let dir = if role == Role::Loader { unsafe { vars::dir_option(bs, li) } } else { None };
     if role == Role::Loader {
         unsafe { drivers::load(table, bs, image, li, sb) };
@@ -105,7 +105,7 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     step(4);
     let kli = unsafe { efi::protocol::<LoadedImageProtocol>(bs, kernel, &LoadedImageProtocol::GUID) };
     let kli = unsafe { &mut *kli.ok_or(Status::LOAD_ERROR)? };
-    let args = unsafe { build_cmdline(bs, this, given, sb, &addons, tree.spin, menu, dir) }?;
+    let args = unsafe { build_cmdline(bs, this, given, sb, &addons, tree.spin, opening, dir) }?;
     let lead = lead(sb, args.spin);
     // Not named, they reach the next kernel too.
     if !unsafe { vars::added(table, lead) }
@@ -250,8 +250,8 @@ pub struct Args {
     pub addons: &'static [u16],
     /// CPUs on a spin table: [`ONE_CPU`] goes first (psboot keeps to one CPU, and the next kernel starts them).
     pub spin: bool,
-    /// For a key pressed at the firmware's console, psboot's menu without a countdown.
-    menu: Option<&'static [u8]>,
+    /// [`start_option`]'s.
+    start: Option<&'static [u8]>,
     /// As the boot loader, the partition it was started from (`psboot.dir=`).
     dir: Option<&'static [u8]>,
 }
@@ -281,7 +281,7 @@ impl Args {
         let ascii = |t: Option<&'static [u8]>| t.into_iter().flat_map(|t| b" ".iter().chain(t)).map(|&b| b as u16);
         let text = [self.given, self.own, self.addons].into_iter().filter(|t| !t.is_empty());
         let text = text.flat_map(|t| once(b' ' as u16).chain(t.iter().copied()));
-        ascii(lead).chain(text).chain(ascii(self.menu)).chain(ascii(self.dir)).skip(1)
+        ascii(lead).chain(text).chain(ascii(self.start)).chain(ascii(self.dir)).skip(1)
     }
 
     /// As the kernel's load options.
@@ -302,6 +302,17 @@ impl Args {
     }
 }
 
+/// For a key pressed at the firmware's console, psboot's menu without a countdown. For none, where the firmware would
+/// have seen one and psboot's disk is a plain one, `psboot.disk_first`: psboot needs no other device then.
+unsafe fn start_option(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Option<&'static [u8]> {
+    unsafe {
+        match console::key(st, bs) {
+            true => Some(b"psboot.menu=18446744073709551615"),
+            false => (console::has_keyboard(st, bs) && vars::on_disk(bs, li)).then_some(b"psboot.disk_first=1"),
+        }
+    }
+}
+
 /// Under Secure Boot a .cmdline is not overridden.
 #[allow(clippy::too_many_arguments)]
 unsafe fn build_cmdline(
@@ -311,7 +322,7 @@ unsafe fn build_cmdline(
     sb: bool,
     addons: &Addons,
     spin: bool,
-    menu: bool,
+    start: Option<&'static [u8]>,
     dir: Option<&'static [u8]>,
 ) -> Result<Args, Status> {
     let cmdline = this.section(b".cmdline");
@@ -323,8 +334,7 @@ unsafe fn build_cmdline(
     let addons = unsafe { line(bs, texts().map(|t| t.len() + 1).sum(), texts().map(decode)) }?;
     let named = |t: &[u16]| t.windows(DIR.len()).any(|w| w.iter().zip(DIR).all(|(&a, &b)| a == b as u16));
     let dir = dir.filter(|_| ![given, own, addons].into_iter().any(named));
-    let menu = menu.then_some(&b"psboot.menu=18446744073709551615"[..]);
-    Ok(Args { given, own, addons, spin, menu, dir })
+    Ok(Args { given, own, addons, spin, start, dir })
 }
 
 /// [`text::join`]'s in memory of its own, `max` the most it can be, and a NUL after them.
@@ -396,8 +406,8 @@ mod tests {
         assert_eq!((lead(true, false), lead(false, true), lead(false, false)), (Some(LOCKDOWN), Some(ONE_CPU), None));
         let utf16 = |s: &str| -> &'static [u16] { Vec::leak(s.encode_utf16().collect()) };
         let line = |given: &str, own: &str, addons: &str, sb, spin, menu: bool| {
-            let menu = menu.then_some(&b"psboot.menu=9"[..]);
-            let args = Args { given: utf16(given), own: utf16(own), addons: utf16(addons), spin, menu, dir: None };
+            let start = menu.then_some(&b"psboot.menu=9"[..]);
+            let args = Args { given: utf16(given), own: utf16(own), addons: utf16(addons), spin, start, dir: None };
             String::from_utf16_lossy(&args.chars(lead(sb, spin)).collect::<Vec<_>>())
         };
         let l = line("quiet -- x", "", "é=1", true, true, true);

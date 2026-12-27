@@ -1,5 +1,5 @@
 fn main() {
     psboot::screen();
-    psboot::modules::autoload();
+    psboot::autoload();
     psboot::run("psboot", psboot::builtin())
 }

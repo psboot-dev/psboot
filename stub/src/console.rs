@@ -4,7 +4,7 @@ use crate::addon::{self, ascii};
 use crate::efi;
 use crate::text::Path;
 use crate::vars::LOADER;
-use uefi_raw::protocol::console::{GraphicsOutputProtocol, InputKey};
+use uefi_raw::protocol::console::{GraphicsOutputProtocol, InputKey, SimpleTextInputProtocol};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
 use uefi_raw::table::system::SystemTable;
@@ -173,6 +173,12 @@ pub unsafe fn key(st: &SystemTable, bs: &BootServices) -> bool {
         }
         got && (k.scan_code != 0 || (0x08..0x7f).contains(&k.unicode_char))
     })
+}
+
+/// Whether the firmware has a console input of a device beside the one that joins them all: a fast boot may leave the
+/// USB keyboards alone, and then no key says nothing. Never under U-Boot, which misses keyboards (a Mac's, a PS5's).
+pub fn has_keyboard(st: &SystemTable, bs: &BootServices) -> bool {
+    !efi::uboot(st) && efi::Handles::new(bs, Some(&SimpleTextInputProtocol::GUID)).iter().count() > 1
 }
 
 #[cfg(test)]

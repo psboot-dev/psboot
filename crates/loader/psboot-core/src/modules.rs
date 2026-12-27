@@ -5,14 +5,56 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 /// When a device last came or went or a driver was last loaded, and the modprobes that run.
 static STIRRED: Mutex<Option<Instant>> = Mutex::new(None);
 static LOADING: AtomicUsize = AtomicUsize::new(0);
+
+/// Only the disks' drivers load ([`autoload_disks`]), until [`all`].
+static DISKS_ONLY: AtomicBool = AtomicBool::new(false);
+/// Held while [`all`] loads them; [`wait_all`] waits on it.
+static ALL: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+
+pub fn disks_only() -> bool {
+    DISKS_ONLY.load(Ordering::Acquire)
+}
+
+/// [`autoload`] for the disks' controllers and disks alone: the other devices stay as the firmware left them.
+pub fn autoload_disks() {
+    DISKS_ONLY.store(true, Ordering::Release);
+    autoload();
+}
+
+/// After [`autoload_disks`] the other devices' drivers too, from now on; else nothing. They are loaded once it returns.
+pub fn all() {
+    let _loading = ALL.0.lock().unwrap_or_else(|e| e.into_inner());
+    if DISKS_ONLY.swap(false, Ordering::AcqRel) {
+        log!("the drivers of all devices");
+        coldplug();
+        ALL.1.notify_all();
+    }
+}
+
+/// Waits until something else asks for [`all`], which may be never: for what only a menu shows.
+pub fn wait_all() {
+    let loading = ALL.0.lock().unwrap_or_else(|e| e.into_inner());
+    drop(ALL.1.wait_while(loading, |()| disks_only()));
+}
+
+/// Whether the device is a disk or a controller of some, or leads to one: PCI's class 01 (NVMe, AHCI, RAID, VMD),
+/// virtio's PCI devices, its block devices and SCSI hosts, and what is on SCSI.
+fn disk(alias: &str) -> bool {
+    match alias.split_once(':') {
+        Some(("pci", a)) => a.contains("bc01") || a.starts_with("v00001AF4"),
+        Some(("virtio", a)) => ["d00000002", "d00000008"].iter().any(|d| a.starts_with(d)),
+        Some((bus, _)) => bus == "scsi",
+        None => false,
+    }
+}
 
 fn stir() {
     *STIRRED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
@@ -56,9 +98,7 @@ pub fn autoload() {
                 }
                 flags = libc::MSG_DONTWAIT;
             }
-            aliases.sort();
-            aliases.dedup();
-            modprobe(&aliases);
+            load(aliases);
         }
     });
 }
@@ -67,6 +107,13 @@ pub fn autoload() {
 pub fn coldplug() {
     let mut aliases = vec![];
     walk(Path::new("/sys/devices"), &mut aliases);
+    load(aliases);
+}
+
+fn load(mut aliases: Vec<String>) {
+    if disks_only() {
+        aliases.retain(|a| disk(a));
+    }
     aliases.sort();
     aliases.dedup();
     modprobe(&aliases);
@@ -124,6 +171,29 @@ mod tests {
         LOADING.fetch_add(1, Ordering::Relaxed);
         assert!(!settled(Duration::ZERO));
         LOADING.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_disks_aliases() {
+        for a in [
+            "pci:v0000144Dd0000A80Asv0000144Dsd0000A801bc01sc08i02",
+            "pci:v00008086d00009A0Bsv00000000sd00000000bc01sc04i00",
+            "pci:v00001AF4d00001042sv00001AF4sd00001100bc01sc00i00",
+            "virtio:d00000002v00001AF4",
+            "scsi:t-0x00",
+        ] {
+            assert!(disk(a), "{a}");
+        }
+        for a in [
+            "pci:v00008086d0000A0EDsv00000000sd00000000bc0Csc03i30",
+            "pci:v0000BC01d0000BC01sv00000000sd00000000bc02sc00i00",
+            "virtio:d00000001v00001AF4",
+            "usb:v0627p0001d0000dc00dsc00dp00ic03isc01ip01in00",
+            "acpi:PNP0303:",
+            "platform:pcspkr",
+        ] {
+            assert!(!disk(a), "{a}");
+        }
     }
 
     #[test]
