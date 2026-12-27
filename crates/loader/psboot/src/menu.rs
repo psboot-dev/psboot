@@ -56,7 +56,14 @@ struct Resume {
     menu: Option<&'static str>,
     /// Something was pressed in it.
     touched: bool,
+    /// Advanced was up, on this row of it.
+    advanced: Option<Row>,
+    /// The first entry that a new look at the drives brought, by its root and its id: to start on.
+    fresh: Option<(PathBuf, String)>,
 }
+
+/// What a row of Advanced is known by: the plugin's name and its item's number, or a plugin's own menu's id.
+type Row = (&'static str, Option<usize>);
 
 /// The entry to boot, picked in the menu and found again on its root, now on /mnt.
 pub(crate) struct Chosen {
@@ -116,7 +123,13 @@ fn sure(a: &At) -> bool {
 /// The boot menu, starting on the first of `wants` there is, an entry ([`looked_in`]) or an item after the
 /// entries, else on that root's first. With what it picks, the place in it of what was picked, to start on when it
 /// shows again.
-fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Option<ui::Hot>) -> (Pick, Option<usize>) {
+fn menu(
+    roots: &[Root],
+    dev: Option<&Path>,
+    wants: &[Want],
+    mut r: Resume,
+    held: Option<ui::Hot>,
+) -> (Pick, Option<usize>) {
     let menus = submenus();
     let behind = |x: &Root| menus.iter().find(|(p, _)| p.behind(x));
     let own = || roots.iter().filter(|x| behind(x).is_none());
@@ -126,29 +139,37 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
     let there = roots.iter().filter(|x| Some(x.dev.as_path()) == dev).find_map(behind);
     let up = menus.iter().find(|(_, m)| r.menu == Some(m.id));
     if let Some((p, m)) = up.or(there.filter(|_| r.secs.is_some() && r.picked.is_none())) {
-        return (opened(*p, m, roots, r.secs), None);
+        match opened(*p, m, roots, r.secs) {
+            Pick::Again if up.is_some() => r.advanced = Some((m.id, None)),
+            pick => return (pick, None),
+        }
     }
     let has_advanced = || !advanced_items().0.is_empty();
-    let advanced = has_advanced();
+    let offered = has_advanced();
+    let new = r.fresh.and_then(|(dev, id)| all.iter().position(|a| a.dev == dev && a.id == id));
     let start =
         dev.filter(|_| there.is_none()).map(|dev| start_on(&own().collect::<Vec<_>>(), roots, dev, wants, rows.len()));
+    let start = new.or(start);
     let groups = grouped(&all, start.unwrap_or(0));
     let at: Vec<At> = groups.iter().map(|g| all[g.head].clone()).collect();
     let entries = groups.len();
     let mut shown: Vec<ui::Item> = groups.iter().map(|g| g.item(&rows, &all)).collect();
     shown.extend(more.iter().map(|m| m.item.clone()));
-    let default = match (there.is_some(), start) {
+    let default = match (there.is_some() && new.is_none(), start) {
         (true, _) => shown.len(),
         (false, None) => 0,
         (false, Some(i)) => groups.iter().position(|g| g.all.contains(&i)).unwrap_or(entries + i - rows.len()),
     };
-    if advanced {
+    if offered {
         shown.push(advanced_item());
+        if r.advanced.is_some() {
+            return (advanced(roots, r.advanced), Some(shown.len() - 1));
+        }
     }
     let late = RefCell::new(vec![]);
     let tools = || items(Place::Corner).into_iter().map(|f| f.item).collect();
     // What brings Advanced changes the menu too; what comes in one there already does not.
-    let news = || came(&late) || (!advanced && has_advanced());
+    let news = || came(&late) || (!offered && has_advanced());
     let kinds = kinds(&shown, &at);
     let hot = |h, sel| typed_key(h, sel, &at, &kinds);
     // As in systemd-boot, the one an entry's own key held for the hidden menu stands for boots; else the menu shows.
@@ -164,7 +185,7 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
         entries: &shown,
         row: true,
         tools: &tools,
-        default: r.picked.unwrap_or(default),
+        default: r.picked.filter(|_| new.is_none()).unwrap_or(default),
         secs: r.secs.filter(|_| entries > 0),
         notes: &notes,
         back: false,
@@ -185,7 +206,7 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
     let pick = match choice {
         ui::Choice::More(i) => groups.get(i).map_or(Pick::Again, |g| g.pick(i, &shown[i].title, &rows, &all)),
         // The status page is of every entry.
-        ui::Choice::Hot(h, i) => ended(h, Resume { picked: Some(i), secs: None, menu: None, touched: true }, &all),
+        ui::Choice::Hot(h, i) => ended(h, Resume { picked: Some(i), touched: true, ..Default::default() }, &all),
         _ => in_menu(choice, roots, &at, &more, late.into_inner()),
     };
     (pick, last)
@@ -209,7 +230,7 @@ fn in_menu(choice: ui::Choice, roots: &[Root], at: &[At], more: &[Found], late: 
     let entries = at.len();
     match choice {
         ui::Choice::News(i, left, touched) => {
-            Pick::More(late, Resume { picked: (i < entries).then_some(i), secs: left, menu: None, touched })
+            Pick::More(late, Resume { picked: (i < entries).then_some(i), secs: left, touched, ..Default::default() })
         }
         ui::Choice::Boot(i) if i < entries => picked(at.get(i)),
         ui::Choice::Waited(i) if i < entries => waited(at.get(i)),
@@ -217,7 +238,7 @@ fn in_menu(choice: ui::Choice, roots: &[Root], at: &[At], more: &[Found], late: 
             Some(m) => Pick::Item(m.plugin, Place::Entries, m.n),
             None => {
                 log!("Advanced");
-                advanced(roots)
+                advanced(roots, None)
             }
         },
         ui::Choice::Edit(i) => at.get(i).map_or(Pick::Again, |a| Pick::Edit(a.clone())),
@@ -320,7 +341,16 @@ pub(crate) fn choose(
                 }
                 // Back in a plugin's own menu after an item of it.
                 resume.menu = if let Place::Menu(id) = place { Some(id) } else { None };
-                item_picked(roots, p.picked(place, n));
+                let before = seen(roots);
+                let what = p.picked(place, n);
+                if place == Place::Advanced && matches!(what, Picked::Nothing) {
+                    resume.advanced = Some((p.name(), Some(n)));
+                }
+                let looked = matches!(what, Picked::Rescan);
+                item_picked(roots, what);
+                if looked {
+                    resume.fresh = fresh(&before, roots);
+                }
             }
             Pick::Done(what) => item_picked(roots, what),
             Pick::Again => {}
@@ -349,6 +379,21 @@ fn start(o: &Opts, roots: &[Root], dev: Option<&Path>) -> Option<u64> {
     // A hidden menu a key brought: its timeout is still systemd-boot's 0, for t and T.
     keys::start(if o.hidden { 0 } else { o.menu_secs() });
     (!again && dev.is_some()).then(|| o.menu_secs()).filter(|&s| s != bli::FOREVER)
+}
+
+/// What tells each entry of `roots` from one that an install put in its place: its root's name and device, its id,
+/// title and version.
+fn seen(roots: &[Root]) -> Vec<[String; 5]> {
+    let of = |r: &Root, e: &disk::Choice| {
+        [r.spec.clone(), r.dev.display().to_string(), e.id.clone(), e.title.clone(), e.version.clone()]
+    };
+    roots.iter().flat_map(|r| r.entries.iter().map(move |e| of(r, e))).collect()
+}
+
+/// The first entry of `roots` that was not there `before`: its root and its id.
+fn fresh(before: &[[String; 5]], roots: &[Root]) -> Option<(PathBuf, String)> {
+    let new = seen(roots).into_iter().find(|e| !before.contains(e));
+    new.map(|[_, dev, id, ..]| (dev.into(), id))
 }
 
 /// `roots` after a plugin's item gave `what`.
@@ -423,14 +468,23 @@ mod tests {
         assert_eq!(list.iter().map(|i| restarts_into(i) as u8).collect::<Vec<_>>(), [0, 1, 1, 0, 0, 0]);
     }
 
-    /// B and O find the items of Power by their roles.
+    /// An install over the same partition leaves the device and often the entry's id as they were.
     #[test]
-    fn restart_and_shut_down_keys_find_their_items() {
-        let roles: Vec<Role> = crate::PowerMenu.items(Place::Power).into_iter().map(|i| i.role).collect();
-        assert_eq!([ui::Hot::Restart, ui::Hot::Off].map(power_role)[..], roles);
+    fn an_entry_that_an_install_brought() {
+        let root = |spec: &str, ids: &[&str]| Root {
+            dev: "/dev/sda3".into(),
+            spec: spec.into(),
+            name: String::new(),
+            entries: ids.iter().map(|id| disk::Choice { id: id.to_string(), ..choice("Fedora", false) }).collect(),
+        };
+        let new = |after: &[Root]| fresh(&seen(&[root("UUID=1", &["a", "b"])]), after).map(|f| f.1);
+        assert_eq!(new(&[root("UUID=1", &["a", "b"])]), None);
+        assert_eq!(new(&[root("UUID=1", &["b"])]), None);
+        assert_eq!(new(&[root("UUID=1", &["b", "c", "d"])]), Some("c".into()));
+        assert_eq!(new(&[root("UUID=2", &["a"])]), Some("a".into()));
     }
 
-    fn e(name: &str, bad: bool) -> disk::Choice {
+    fn choice(name: &str, bad: bool) -> disk::Choice {
         disk::Choice {
             id: format!("id-{name}"),
             name: name.into(),
@@ -445,7 +499,7 @@ mod tests {
     }
 
     fn root(dev: &str, entries: &[&str]) -> Root {
-        let entries = entries.iter().map(|n| e(n, false)).collect();
+        let entries = entries.iter().map(|n| choice(n, false)).collect();
         Root { dev: dev.into(), spec: String::new(), name: String::new(), entries }
     }
 
@@ -481,8 +535,16 @@ mod tests {
         assert_eq!(at(net, &["a.conf"]), on(net, 7));
     }
 
+    /// B and O find the items of Power by their roles.
+    #[test]
+    fn restart_and_shut_down_keys_find_their_items() {
+        let roles: Vec<Role> = crate::PowerMenu.items(Place::Power).into_iter().map(|i| i.role).collect();
+        assert_eq!([ui::Hot::Restart, ui::Hot::Off].map(power_role)[..], roles);
+    }
+
     #[test]
     fn the_entry_wanted_and_the_preferred_one_with_tries_left() {
+        let e = choice;
         let r = Root { entries: vec![e("a.conf", false), e("b-2.conf", true), e("b-1.conf", false)], ..root("", &[]) };
         let entries = &r.entries;
         let w = |name: &str, good| Want { name: name.into(), good, once: false };
