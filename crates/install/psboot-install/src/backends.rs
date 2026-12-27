@@ -43,10 +43,10 @@ fn parse(text: &str) -> Vec<(&str, Vec<Need<'_>>)> {
     all
 }
 
-/// Refuses `image` on r's backend when the method has no such backend, or the image lacks what it needs. A method of
-/// contract 3 does not say, and a registry's image is looked in once it is written ([`check_tree`]).
+/// Refuses `image` on r's backend when the method has no such backend, or the image lacks what it needs. A
+/// registry's image is looked in once it is written ([`check_tree`]).
 pub fn check(runtime: &Runtime, image: &str, r: &Root) -> Res {
-    let Some(text) = runtime.backends()? else { return Ok(()) };
+    let text = runtime.backends()?;
     let (all, name) = (parse(&text), r.backend.name());
     let Some((_, needs)) = all.iter().find(|b| b.0 == name) else {
         let has: Vec<_> = all.iter().map(|b| b.0).collect();
@@ -82,7 +82,7 @@ pub fn check_tree(runtime: &Runtime, image: &str, tree: &Path, r: &Root) -> Res 
     if r.stored.image.is_some() {
         return Ok(());
     }
-    let Some(text) = runtime.backends()? else { return Ok(()) };
+    let text = runtime.backends()?;
     let (all, name) = (parse(&text), r.backend.name());
     let needs = all.iter().find(|b| b.0 == name).map_or(&[][..], |b| &b.1);
     match tree_lacks(tree, needs) {
