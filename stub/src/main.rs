@@ -303,12 +303,14 @@ impl Args {
 }
 
 /// For a key pressed at the firmware's console, psboot's menu without a countdown. For none, where the firmware would
-/// have seen one and psboot's disk is a plain one, `psboot.disk_first`: psboot needs no other device then.
+/// have seen one, no menu is to show and psboot's disk is a plain one, `psboot.disk_first`: psboot needs no other
+/// device then.
 unsafe fn start_option(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Option<&'static [u8]> {
     unsafe {
         match console::key(st, bs) {
             true => Some(b"psboot.menu=18446744073709551615"),
-            false => (console::has_keyboard(st, bs) && vars::on_disk(bs, li)).then_some(b"psboot.disk_first=1"),
+            false => (console::has_keyboard(st, bs) && vars::on_disk(bs, li) && !console::menu(st, bs, li))
+                .then_some(b"psboot.disk_first=1"),
         }
     }
 }

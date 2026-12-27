@@ -14,9 +14,9 @@ if group pc && have "pc, disk-first, psbootctl, bios-pc, board, board-locked, ne
             psbootctl_runs
         fi
         # Started by the firmware from an NVMe disk, no key and no menu: the disks' drivers alone, no USB keyboard's. With
-        # a menu in loader.conf, all of them.
+        # a menu in loader.conf, which psboot-stub sees, all of them from the start; with one in psboot's config, then.
         fat_disk "$W/first.img" 200 ESP
-        mmd -i "$W/first.img@@1M" ::/EFI ::/EFI/BOOT "::/EFI/BOOT/$BOOTEFI.extra.d" ::/loader ::/loader/entries
+        mmd -i "$W/first.img@@1M" ::/EFI ::/EFI/BOOT "::/EFI/BOOT/$BOOTEFI.extra.d" ::/loader ::/loader/entries ::/psboot
         addon "$W/first.addon.efi" "1 console=$CON ignore_loglevel printk.time=1 psboot.quiet=0"
         mcopy -i "$W/first.img@@1M" "$W/first.addon.efi" "::/EFI/BOOT/$BOOTEFI.extra.d/"
         mcopy -i "$W/first.img@@1M" "$PSBOOT_OUT/psboot-$ARCH.efi" "::/EFI/BOOT/$BOOTEFI"
@@ -25,8 +25,9 @@ if group pc && have "pc, disk-first, psbootctl, bios-pc, board, board-locked, ne
         printf '%s\n' "title Disk first" "linux /vmlinuz" "initrd /final.img" "options console=$CON psboot-test=first" \
             > "$W/first.conf"
         mcopy -i "$W/first.img@@1M" "$W/first.conf" ::/loader/entries/
-        for v in 0 1; do
-            echo "timeout $v" > "$W/loader.conf"
+        for v in none conf config; do
+            [ $v = conf ] && echo "timeout 1" > "$W/loader.conf" || echo "timeout 0" > "$W/loader.conf"
+            [ $v != config ] || { echo psboot.menu=1 > "$W/config" && mcopy -i "$W/first.img@@1M" "$W/config" ::/psboot/config; }
             mcopy -o -i "$W/first.img@@1M" "$W/loader.conf" ::/loader/loader.conf
             vars
             timeout 300 "${QEMU[@]}" -m 2048 -smp 2 -no-reboot -display none -device qemu-xhci -device usb-kbd \
@@ -34,12 +35,13 @@ if group pc && have "pc, disk-first, psbootctl, bios-pc, board, board-locked, ne
                 -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF" -drive "if=pflash,format=raw,unit=1,file=$W/vars.fd" \
                 -serial "file:$OUT/first-$v.log" || :
             sed '/Starting new kernel/,$d' "$OUT/first-$v.log" > "$W/first-own.log"
-            all=0 && ! told "first-$v" "psboot: the drivers of all devices" || all=1
-            grep -aq "ommand line: .*psboot.disk_first=1" "$W/first-own.log" || { echo "first-$v: no psboot.disk_first"; exit 1; }
-            usb=0 && ! grep -aq "input: .*USB Keyboard" "$W/first-own.log" || usb=1
-            told "first-$v" "PSBOOT-QEMU-FINAL.*psboot-test=first" && [ "$all $usb" = "$v $v" ] ||
-                { echo "first-$v: not booted, or all drivers $all, USB $usb"; tail -c 4000 "$OUT/first-$v.log"; exit 1; }
-            echo "first-$v: all drivers $all, USB keyboard $usb"
+            stub=no late=no usb=no
+            ! grep -aq "ommand line: .*psboot.disk_first=1" "$W/first-own.log" || stub=yes
+            ! told "first-$v" "psboot: the drivers of all devices" || late=yes
+            ! grep -aq "input: .*USB Keyboard" "$W/first-own.log" || usb=yes
+            case $v in none) want="yes no no" ;; conf) want="no no yes" ;; config) want="yes yes yes" ;; esac
+            told "first-$v" "PSBOOT-QEMU-FINAL.*psboot-test=first" && [ "$stub $late $usb" = "$want" ] ||
+                { echo "first-$v: not booted, or disks first, all later, USB: $stub $late $usb, not $want"; tail -c 4000 "$OUT/first-$v.log"; exit 1; }
         done
     fi
     if [ "$ARCH" != aarch64 ] && have bios-pc UBOOT_SHIM; then
