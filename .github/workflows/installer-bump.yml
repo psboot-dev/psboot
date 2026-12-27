@@ -40,8 +40,11 @@ jobs:
             digest="$(skopeo inspect --raw --retry-times 3 "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$2" | sha256sum | cut -d' ' -f1)"
             echo "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${2%:*}@sha256:$digest" > "crates/lib/psboot-images/src/pins/$1"
           }
-          pin runtime.pin psboot-install-runtime:latest
-          pin partitioner.pin psboot-partitioner:latest
+          # A pull request's own pins are the ones to try: main's builds may speak another contract than its installer.
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            pin runtime.pin psboot-install-runtime:latest
+            pin partitioner.pin psboot-partitioner:latest
+          fi
           v="$(skopeo inspect --no-tags --retry-times 3 docker://quay.io/fedora/fedora-bootc:latest |
             jq -r '.Labels["org.opencontainers.image.version"]')"
           [[ $v =~ ^[0-9]{2}([.-]|$) ]] || { echo "::error::not a Fedora release: $v"; exit 1; }
