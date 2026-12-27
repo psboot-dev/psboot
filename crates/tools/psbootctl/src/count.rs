@@ -74,7 +74,7 @@ pub(crate) fn on_dev<T>(dev: &Path, rw: bool, f: impl FnOnce(&Path) -> std::io::
         "btrfs" => None,
         _ => {
             let rdev = fs::metadata(dev).map_err(|e| format!("{}: {e}", dev.display()))?.rdev();
-            let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+            let mountinfo = fs::read_to_string("/proc/thread-self/mountinfo").unwrap_or_default();
             mounted_read_only(&mountinfo, (libc::major(rdev), libc::minor(rdev)))
         }
     };
@@ -84,6 +84,7 @@ pub(crate) fn on_dev<T>(dev: &Path, rw: bool, f: impl FnOnce(&Path) -> std::io::
     let ro = now.unwrap_or(!rw);
     let _ = fs::create_dir_all(MNT);
     let _ = fs::set_permissions(MNT, fs::Permissions::from_mode(0o700));
+    own_mounts()?;
     let c = |s: &[u8]| CString::new(s).map_err(|e| e.to_string());
     let (node, at, kind) = (c(dev.as_os_str().as_bytes())?, c(MNT.as_bytes())?, c(fs.kind.as_bytes())?);
     let data = c(b"subvolid=5")?;
@@ -109,6 +110,17 @@ pub(crate) fn on_dev<T>(dev: &Path, rw: bool, f: impl FnOnce(&Path) -> std::io::
         std::thread::sleep(Duration::from_millis(10));
     }
     r.map_err(|e| e.to_string())
+}
+
+/// A mount namespace of this process, so that `bless` and `update`, which run in one second of a boot, do not see each
+/// other's [`MNT`]. What the system mounts still comes in: its automounts work.
+fn own_mounts() -> Result {
+    let null = std::ptr::null();
+    let flags = libc::MS_REC | libc::MS_SLAVE;
+    let done = unsafe {
+        libc::unshare(libc::CLONE_NEWNS) == 0 && libc::mount(null, c"/".as_ptr(), null, flags, null.cast()) == 0
+    };
+    done.then_some(()).ok_or_else(|| format!("no mounts of its own: {}", std::io::Error::last_os_error()))
 }
 
 /// Whether the file system on the device `dev` (major, minor) is mounted read-only, as mountinfo's super options
@@ -319,6 +331,8 @@ mod tests {
     #[test]
     #[ignore = "needs root, losetup and ext4"]
     fn a_file_system_mounted_already() {
+        // What on_dev copies would keep the mounts below.
+        own_mounts().unwrap();
         let t = tmp("mounted");
         let img = t.join("fs.img");
         File::create(&img).unwrap().set_len(32 << 20).unwrap();
@@ -349,6 +363,27 @@ mod tests {
         assert_eq!(blessed, Ok(Some(Path::new(MNT).join("loader/entries/a.conf"))));
         assert_eq!(refused, Err(format!("{dev}: mounted read-only elsewhere; not changing it")));
     }
+
+    #[test]
+    #[ignore = "needs root"]
+    fn mounts_of_its_own() {
+        let t = tmp("mounts");
+        fs::create_dir_all(&t).unwrap();
+        let at = CString::new(t.as_os_str().as_bytes()).unwrap();
+        let inside = std::thread::spawn({
+            let t = t.clone();
+            move || {
+                own_mounts().unwrap();
+                let tmpfs = c"tmpfs".as_ptr();
+                assert_eq!(unsafe { libc::mount(tmpfs, at.as_ptr(), tmpfs, 0, std::ptr::null()) }, 0);
+                fs::write(t.join("x"), "").unwrap();
+            }
+        });
+        inside.join().unwrap();
+        assert!(!t.join("x").exists());
+        fs::remove_dir_all(&t).unwrap();
+    }
+
     #[test]
     fn a_check_that_is_not_there_or_killed() {
         let t = tmp("check");
