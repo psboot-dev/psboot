@@ -68,8 +68,15 @@ initrd() { # <file> <a file in it to tell it by>
 initrd "$W/psboot.img" psboot
 initrd "$W/initrd-1" initrd-1
 printf '%s\n' "file /initrd-2 $W/init 644" | t cpio > "$W/initrd-2"
-ukify build --stub "$STUB" --linux "$LINUX" --initrd "$W/psboot.img" --cmdline "quiet loglevel=3" \
-    --output "$W/psboot.efi" > /dev/null
+CMDLINE="$(b cmdline)"
+psboot() { # <out> [<more of its command line>]
+    ukify build --stub "$STUB" --linux "$LINUX" --initrd "$W/psboot.img" --cmdline "$CMDLINE${2:+ $2}" \
+        --output "$1" > /dev/null
+}
+psboot "$W/psboot.efi"
+# As psboot-build signs one, and one with a menu of its own.
+psboot "$W/psboot-locked.efi" lockdown=integrity
+psboot "$W/psboot-menu.efi" psboot.menu=5
 
 openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=psboot-test -days 3650 -keyout "$W/db.key" -out "$W/db.crt" 2> /dev/null
 uki() { # <out> <os-release's VERSION_ID> [<ukify's arguments>]
@@ -78,6 +85,7 @@ uki() { # <out> <os-release's VERSION_ID> [<ukify's arguments>]
 }
 uki "$W/uki-1.efi" 1
 uki "$W/uki-2.efi" 2
+uki "$W/uki-locked.efi" 3 --cmdline "console=ttyS0 uki=3 lockdown=integrity"
 # A plugin, as psboot-build ends one that only a menu needs.
 {
     printf '%s\n' "dir /etc 755" | t cpio | zstd -q
@@ -98,6 +106,7 @@ os() { # <partition> <file> [<lines>]: an entry of the kernel there
     entry "$1/loader/entries/$2" "linux /vmlinuz" "initrd /initrd-1" "options console=ttyS0 entry=$2" "${@:3}"
 }
 setvar() { VARS+=("$1=$2"); }
+signed() { sbsign --key "$W/db.key" --cert "$W/db.crt" --output "$2" "$1" 2> /dev/null; } # <file> <out>
 
 case_order() { # systemd-boot's order, and an entry without its kernel, a hidden one, one for another machine
     kernel "$E"
@@ -197,10 +206,23 @@ case_tpm() { # loader.conf, a UKI and the arguments its entry gives
     case_uki_entry
     TPM=1
 }
-case_secure() { # Secure Boot: a kernel signed with a key of the firmware's
+case_tpm_linux() { # a kernel and its initrd
+    case_default
+    TPM=1
+}
+case_shell() { # the EFI shell beside the entries
+    case_default
+    cp "$STUB" "$E/shellx64.efi"
+}
+case_secure() { # Secure Boot: a kernel signed with a key of the firmware's, and the lockdown of a signed psboot.efi
     case_order
-    sbsign --key "$W/db.key" --cert "$W/db.crt" --output "$E/vmlinuz" "$LINUX" 2> /dev/null
-    SECURE=1
+    signed "$LINUX" "$E/vmlinuz"
+    SECURE=1 PSBOOT_EFI="$W/psboot-locked.efi" ADDED=lockdown=integrity
+}
+case_secure_uki() { # the UKI's own command line has the lockdown
+    mkdir -p "$E/EFI/Linux"
+    signed "$W/uki-locked.efi" "$E/EFI/Linux/test.efi"
+    SECURE=1 PSBOOT_EFI="$W/psboot-locked.efi"
 }
 case_restart() { # an entry with tries left that comes back: the machine restarts
     returns "$E" a+3.conf
@@ -214,7 +236,21 @@ returns() { # <partition> <file>: an entry whose program ends at once: psboot's 
 }
 case_returns() { # without a counter
     returns "$E" a.conf
-    WANT="psboot  with its menu"
+    WANT="psboot a.conf did not start (0x8000000000000001) with its menu"
+}
+case_own_menu() { # psboot.menu= on psboot's own command line
+    case_order
+    PSBOOT_EFI="$W/psboot-menu.efi" WANT="psboot  with its menu"
+}
+case_unlocked_uki() { # one that cannot be given the lockdown
+    mkdir -p "$E/EFI/Linux"
+    signed "$W/uki-1.efi" "$E/EFI/Linux/test.efi"
+    SECURE=1 PSBOOT_EFI="$W/psboot-locked.efi"
+    WANT="psboot a UKI whose command line has no lockdown=integrity"
+}
+case_locked() { # a signed psboot.efi without Secure Boot
+    case_order
+    PSBOOT_EFI="$W/psboot-locked.efi" WANT="psboot a lockdown without Secure Boot"
 }
 case_unsigned() {
     case_order
@@ -323,6 +359,9 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     # What systemd-boot adds for kernels before LoadFile2, and the entries it shows only when asked to.
     sed -i -E '/^cmdline=/{s/initrd=[^ ]* ?//g; s/= +/=/}; /^LoaderEntries=/{s/ auto-poweroff\>//; s/ auto-reboot( |$)/ /}; s/ +$//' "$d/found"
     [ -n "$SMBIOS" ] || sed -i '/^PCR 1=/d' "$d/found"
+    # Of a kernel's entry systemd-boot measures initrd= with the arguments (12, and the kernel into 9), and no kernel or
+    # initrd (11).
+    ! grep -q '^cmdline=.*entry=' "$d/found" || [ ! -e "$d/../esp/vmlinuz" ] || sed -i -E '/^PCR (9|11|12)=/d' "$d/found"
     # Before 257 an entry's id had its boot counter.
     sed -i -E '/^LoaderEntr/s/\+[0-9]+(-[0-9]+)?(\.(conf|efi))/\2/g' "$d/found"
     # 259 keeps the case of a counted UKI's name in its id, where those before and after it do not.
@@ -337,19 +376,21 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" WANT=direct json=() v
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" json=() v
     mkdir -p "$E" "$X"
     "case_$1"
     for v in "${VARS[@]}"; do
         json+=("{\"name\":\"${v%%=*}\",\"guid\":\"$LOADER\",\"attr\":7,\"data\":\"$(printf '%s\0' "${v#*=}" | iconv -t UTF-16LE | od -An -v -tx1 | tr -d ' \n')\"}")
     done
     (IFS=, && echo "{\"version\":2,\"variables\":[${json[*]}]}") > "$W/$1/vars.json"
-    machine "$W/$1/stub" "$W/psboot.efi" &
+    machine "$W/$1/stub" "$PSBOOT_EFI" &
     [ "$WANT" != direct ] || machine "$W/$1/sdboot" "$SD/systemd-bootx64.efi"
     wait
     for v in stub sdboot; do [ ! -e "$W/$1/$v" ] || for f in found serial; do cp "$W/$1/$v/$f" "$OUT/$1.$v.$f"; done; done
     rm -rf "${W:?}/$1"
     if [ "$WANT" = direct ]; then
+        # What psboot gives beside the entry's arguments, last.
+        [ -z "$ADDED" ] || sed -i -E "/^cmdline=/{s/ $ADDED\$//; t; s/\$/ (without $ADDED)/}" "$OUT/$1.stub.found"
         ! grep -qF "QEMU: 124" "$OUT/$1.stub.found" &&
             diff -u --label systemd-boot --label psboot-stub "$OUT/$1.sdboot.found" "$OUT/$1.stub.found" > "$OUT/$1.diff" &&
             grep -qE "^cmdline=|^no end" "$OUT/$1.stub.found" && echo "$1: as systemd-boot" && return
