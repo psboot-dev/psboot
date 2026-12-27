@@ -47,7 +47,8 @@ machine does not run (`psboot.kernel=entry` boots it all the same).
 
 The bundle also brings what an image not made for psboot lacks: conditions that skip bootupd's and greenboot's GRUB
 units where there is no `/boot/grub2/grubenv`; a first user, asked for on the console, where nobody can log in and the
-image has no setup of its own (`systemd.firstboot=no` turns that off); with `PSBOOT_BUNDLE_PSBOOTCTL=`, psbootctl in
+image has no setup of its own (`systemd.firstboot=no` turns that off), in the `sudo` or `wheel` group, or root's password
+where neither sudo nor polkit makes such a group administrators; with `PSBOOT_BUNDLE_PSBOOTCTL=`, psbootctl in
 `/run/psboot-kernel/bin` and its units, so that boot counting (`psboot.counted=`) works; and with `PSBOOT_BUNDLE_EFI=`,
 psboot itself, for installs and updates of the ESP. `PSBOOT_BUNDLE_RUN=` puts a platform's own units, udev rules and, in
 `psboot-kernel/bin`, programs beside them.

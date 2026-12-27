@@ -13,19 +13,31 @@ ask() { # <prompt> [hidden]: the answer in $a
 	[ -z "$2" ] || { stty echo 2>/dev/null; echo; }
 }
 plymouth quit 2>/dev/null
-# useradd reads /etc/group only, and an image may have wheel in /usr/lib/group.
-grep -q '^wheel:' /etc/group || grep -s '^wheel:' /usr/lib/group >> /etc/group
-printf '\nThis system has no user yet. Its first one, an administrator:\n'
+# The groups that sudo or polkit makes administrators of: Debian's sudo, the others' wheel. useradd reads /etc/group
+# only, and an image may have them in /usr/lib/group.
+groups=''
+for g in sudo wheel; do
+	grep -rqsE "^%${g}[[:space:]]|unix-group:$g\"" /etc/sudoers /etc/sudoers.d /usr/etc/sudoers /usr/etc/sudoers.d \
+		/etc/polkit-1/rules.d /usr/share/polkit-1/rules.d || continue
+	grep -q "^$g:" /etc/group || grep -s "^$g:" /usr/lib/group >> /etc/group || continue
+	groups="$groups,$g"
+done
+if [ -n "$groups" ]; then
+	printf '\nThis system has no user yet. Its first one, an administrator:\n'
+else
+	# As Arch without sudo: a user could not become root.
+	printf '\nNobody can log in to this system yet. A password for root:\n'
+fi
 while :; do
-	ask 'User name: '
-	name="$a"
+	name=root
+	[ -z "$groups" ] || { ask 'User name: '; name="$a"; }
 	ask 'Password: ' hidden
 	password="$a"
 	ask 'Password again: ' hidden
 	if [ -z "$a" ] || [ "$a" != "$password" ]; then
 		echo 'Not the same password twice.'
-	elif useradd -m -G wheel -- "$name"; then
+	elif [ -z "$groups" ] || useradd -m -G "${groups#,}" -- "$name"; then
 		printf '%s:%s\n' "$name" "$password" | chpasswd && break
-		userdel -r -- "$name"
+		[ -z "$groups" ] || userdel -r -- "$name"
 	fi
 done
