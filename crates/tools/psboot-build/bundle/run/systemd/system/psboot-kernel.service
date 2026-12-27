@@ -15,3 +15,5 @@ Before=rpm-sysext-select.service dpkg-sysext-select.service pacman-sysext-select
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/sh /run/psboot-kernel/os.sh
+# zram-generator looked for its module before this ran, and boot waits for the device.
+ExecStartPost=/bin/sh -c 'set -- /run/systemd/generator/*zram*; [ ! -e "$$1" ] || modprobe zram'
