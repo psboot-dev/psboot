@@ -41,8 +41,8 @@ struct At {
     had: Option<String>,
     /// /home's partition.
     home: Option<String>,
-    /// psboot's ESP, where the backend keeps its boot files on it.
-    esp: Option<String>,
+    /// psboot's ESP, where the backend keeps its boot files on it, and bootc's directories of kernels there before.
+    esp: Option<(String, Vec<String>)>,
 }
 
 /// The partition with the GUID `uuid`, when a system may go on it.
@@ -117,7 +117,7 @@ impl Chosen {
         let entry =
             Entry { kind: kind.into(), name: self.on.name(&root.label)?, attrs: e.attrs | gpt::NO_AUTO, ..e.clone() };
         let esp = self.on.esp(&disk, &was, self.esp.as_deref());
-        let esp = shared_with_psboot(root, esp.as_deref(), &disk, &was)?.map(|n| part_path(&disk, n));
+        let esp = shared_with_psboot(root, esp.as_deref(), &disk, &was)?.map(|(n, k)| (part_path(&disk, n), k));
         Ok(At { disk, sector, was, entry, had: there.map(|fs| fs.uuid).filter(|u| !u.is_empty()), home, esp })
     }
 }
@@ -169,8 +169,8 @@ impl Target for Chosen {
         if a.had.as_ref().is_some_and(|u| probe(Path::new(&part)).is_some_and(|fs| fs.uuid == *u)) {
             return Ok(Some(format!("{part}, named {} now, keeps what was on it", a.entry.name)));
         }
-        if let Some(esp) = &a.esp {
-            clean_after(esp, &part)?;
+        if let Some((esp, kernels)) = &a.esp {
+            clean_after(esp, &part, kernels)?;
         }
         Ok(Some(format!("{part} has no system now")))
     }
@@ -186,7 +186,7 @@ impl Target for Chosen {
     }
 
     fn shared_esp(&self) -> Option<String> {
-        self.at().ok()?.esp.clone()
+        self.at().ok()?.esp.as_ref().map(|(esp, _)| esp.clone())
     }
 
     fn home(&self) -> Option<String> {
@@ -195,7 +195,7 @@ impl Target for Chosen {
 
     fn keep(&self) -> Vec<String> {
         let Ok(a) = self.at() else { return vec![] };
-        let Some(esp) = &a.esp else { return vec![] };
+        let Some((esp, _)) = &a.esp else { return vec![] };
         let others = a.was.iter().filter(|e| e.n != a.entry.n).map(|e| part_path(&a.disk, e.n));
         others.filter(|p| p != esp).collect()
     }
