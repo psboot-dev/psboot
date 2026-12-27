@@ -134,7 +134,8 @@ pub fn bls_default<E>(read: impl Fn(&str) -> Result<Option<String>, E>) -> Resul
     Ok(alone.filter(named))
 }
 
-/// The most bytes that variables' values add to one configuration: lines of `set a=$a$a` double a value each.
+/// The most bytes that variables' values, and the names of the submenus entries are in, add to one configuration: lines
+/// of `set a=$a$a` double a value each.
 const VALUES_MAX: usize = 1 << 20;
 
 /// Its words as GRUB splits them: quotes, `\`, `$name` and `${name}` (a value is not split again, and an empty
@@ -252,7 +253,7 @@ fn assigned(cmd: &str) -> Option<(&str, &str)> {
 }
 
 /// The entries in order; `vars` are set beforehand (iso_path), `uuid` is what `probe --fs-uuid` finds. Reading
-/// ends where the variables' values come to more than [`VALUES_MAX`].
+/// ends where what is copied comes to more than [`VALUES_MAX`].
 pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
     let mut vars: BTreeMap<String, String> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let mut room = VALUES_MAX;
@@ -294,6 +295,10 @@ pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
             "menuentry" if entry.is_none() => {
                 let name = Name::of(&w, items);
                 items += 1;
+                // Every entry has a copy of the names of the submenus around it.
+                let size = |n: &Name| size_of::<Name>() + n.title.len() + n.id.as_ref().map_or(0, String::len);
+                let Some(left) = room.checked_sub(subs.iter().map(|s| size(&s.1)).sum()) else { break };
+                room = left;
                 let place: Vec<Name> = subs.iter().map(|s| &s.1).chain([&name]).cloned().collect();
                 entry = Some(Entry { title: name.title, place, ..Default::default() });
                 at = depth;
@@ -619,6 +624,17 @@ set timeout=1
         assert_eq!(of(15).map(|d| d.len()), Some(64 << 10));
         // The time is that of the values it takes, not of the lines.
         assert!(of(1 << 16).is_some());
+    }
+
+    #[test]
+    fn submenus_without_end() {
+        let size = |e: &Entry| e.place.iter().map(|n| size_of::<Name>() + n.title.len()).sum::<usize>();
+        let deep = "submenu s {\nmenuentry a {\nlinux /k\n}\n".repeat(8000);
+        let long = format!("submenu {} {{\n", "s".repeat(64 << 10)) + &"menuentry a {\nlinux /k\n}\n".repeat(1000);
+        for cfg in [deep, long] {
+            let e = entries(&cfg, &[], "");
+            assert!(e.len() > 10 && e.iter().map(size).sum::<usize>() < 2 * VALUES_MAX, "{}", e.len());
+        }
     }
 
     #[test]

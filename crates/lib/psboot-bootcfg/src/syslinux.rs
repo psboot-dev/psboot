@@ -13,6 +13,8 @@ const PXE: &str = ".0";
 
 /// The most bytes that the APPEND before the first LABEL takes in all the entries it goes to.
 const COPIES_MAX: usize = 1 << 20;
+/// The most bytes of all the files INCLUDE names.
+const INCLUDED_MAX: usize = 1 << 20;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Entry {
@@ -50,16 +52,23 @@ pub fn disk_entries(cfg: &str, include: &mut dyn FnMut(&str) -> Option<String>) 
 fn read(cfg: &str, pxe: bool, include: &mut dyn FnMut(&str) -> Option<String>) -> Vec<Entry> {
     let mut list: Vec<Entry> = vec![];
     let mut default = String::new();
-    let mut lines: Vec<String> = cfg.lines().rev().map(String::from).collect();
-    let (mut text, mut included) = (false, 0);
+    // The files being read, an included one after what includes it, and how far each is.
+    let mut files = vec![(String::from(cfg), 0)];
+    let (mut text, mut included, mut room) = (false, 0, INCLUDED_MAX);
     // APPEND and IPAPPEND before the first LABEL are for every entry that has none of its own.
     let (mut all, mut all_bootif) = ((String::new(), None), false);
     // The entries with an APPEND of their own.
     let mut own: Vec<bool> = vec![];
     // The entries whose kernel LINUX names, which SYSLINUX boots as Linux whatever its name.
     let mut forced: Vec<bool> = vec![];
-    while let Some(line) = lines.pop() {
-        let line = line.trim();
+    while let Some((file, at)) = files.last_mut() {
+        let Some(line) = file[*at..].split_inclusive('\n').next() else {
+            files.pop();
+            continue;
+        };
+        *at += line.len();
+        let line = line.trim().to_string();
+        let line = line.as_str();
         let (k, v) = line.split_once(char::is_whitespace).map_or((line, ""), |(k, v)| (k, v.trim()));
         let k = k.to_ascii_lowercase();
         if text || k == "text" {
@@ -70,8 +79,10 @@ fn read(cfg: &str, pxe: bool, include: &mut dyn FnMut(&str) -> Option<String>) -
             included += 1;
             if included <= 32
                 && let Some(t) = include(f)
+                && let Some(left) = room.checked_sub(t.len())
             {
-                lines.extend(t.lines().rev().map(String::from));
+                room = left;
+                files.push((t, 0));
             }
         };
         let e = list.last_mut();
@@ -235,6 +246,21 @@ mod tests {
         assert_eq!(count(&cfg), 1);
         let initrds = format!("append initrd={}\n", "a,".repeat(32 << 10));
         assert_eq!(count(&(initrds + &"label a\nkernel k\n".repeat(1000))), 1);
+    }
+
+    #[test]
+    fn included_files_come_to_only_so_much() {
+        let label = "label a\nkernel k\n";
+        let count = |cfg: &str, file: &str| entries(cfg, &mut |_| Some(file.to_string())).len();
+        // Read where they are named, one that names itself too, to the 32nd.
+        let mut include = |f: &str| Some(format!("label {f}\nkernel {f}\n{}", if f == "b" { "include c" } else { "" }));
+        let e = entries("label a\nkernel a\ninclude b\nlabel d\nkernel d", &mut include);
+        assert_eq!(e.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "d"]);
+        assert_eq!(count("include x\n", &format!("{label}include x\n{label}")), 64);
+        // Files past the limit are left out, what names them is read on.
+        let big = label.repeat((INCLUDED_MAX / 2) / label.len());
+        let each = big.len() / label.len();
+        assert_eq!(count(&("include x\n".repeat(5) + label), &big), 2 * each + 1);
     }
 
     #[test]
