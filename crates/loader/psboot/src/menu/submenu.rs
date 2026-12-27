@@ -1,7 +1,7 @@
 //! Advanced, Settings, the plugins' own menus, and the root looked for behind the menu.
 use super::hot::{ended, kinds, typed_key};
 use super::items::{Found, items, listed};
-use super::{Pick, Resume, SETTINGS, console, notes, shell, waited};
+use super::{Pick, Resume, Row, SETTINGS, console, notes, shell, waited};
 use crate::{Behind, Picked, Place, Plugin, Root, Step, Submenu, log, plugins, themes, ui};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -59,11 +59,24 @@ pub(super) fn advanced_items() -> (Vec<ui::Item>, Vec<Of>) {
     all.into_iter().unzip()
 }
 
-/// Advanced, until something in it is picked or Esc; back in it from Settings and Power.
-pub(super) fn advanced(roots: &[Root]) -> Pick {
+impl Of {
+    fn row(&self) -> Option<Row> {
+        match self {
+            Of::Found(f) => Some((f.plugin.name(), Some(f.n))),
+            Of::Own(_, m) => Some((m.id, None)),
+            Of::Settings | Of::Power => None,
+        }
+    }
+}
+
+/// Advanced on row `at`, else its first, until something in it is picked or Esc; back in it from the menus it opens.
+pub(super) fn advanced(roots: &[Root], mut at: Option<Row>) -> Pick {
     let mut default = 0;
     loop {
         let (shown, mut of) = advanced_items();
+        if let Some(at) = at.take() {
+            default = of.iter().position(|o| o.row() == Some(at)).unwrap_or(0);
+        }
         let menu = ui::Menu {
             title: "Advanced",
             entries: &shown,
@@ -79,7 +92,10 @@ pub(super) fn advanced(roots: &[Root]) -> Pick {
         };
         match of.swap_remove(i) {
             Of::Found(f) => return Pick::Item(f.plugin, Place::Advanced, f.n),
-            Of::Own(p, m) => return opened(p, &m, roots, None),
+            Of::Own(p, m) => match opened(p, &m, roots, None) {
+                Pick::Again => default = i,
+                picked => return picked,
+            },
             Of::Settings => match settings() {
                 Picked::Nothing => default = i,
                 done => return Pick::Done(done),
@@ -218,9 +234,11 @@ pub(super) fn opened(p: &dyn Plugin, m: &Submenu, roots: &[Root], secs: Option<u
         hot: &hot,
         ..Default::default()
     }) {
-        ui::Choice::Hot(h, i) => ended(h, Resume { picked: Some(i), secs: None, menu: Some(m.id), touched: true }, &at),
+        ui::Choice::Hot(h, i) => {
+            ended(h, Resume { picked: Some(i), menu: Some(m.id), touched: true, ..Default::default() }, &at)
+        }
         ui::Choice::News(_, left, touched) => {
-            Pick::More(late.into_inner(), Resume { picked: None, secs: left, menu: Some(m.id), touched })
+            Pick::More(late.into_inner(), Resume { secs: left, menu: Some(m.id), touched, ..Default::default() })
         }
         ui::Choice::Waited(i) if i < at.len() => waited(at.get(i)),
         ui::Choice::Boot(i) | ui::Choice::Waited(i) => match (at.get(i), more.get(i.saturating_sub(at.len()))) {
