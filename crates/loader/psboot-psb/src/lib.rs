@@ -327,6 +327,9 @@ mod tests {
     use super::*;
     use psboot_formats::cpio::{DIR as D, Entry, FILE};
 
+    /// Held by a test that leaves plugins waiting for a menu: the next one takes them all.
+    static WAITS: Mutex<()> = Mutex::new(());
+
     #[test]
     fn loads_once_and_for_its_kernel() {
         let dir = std::env::temp_dir().join(format!("psboot-psb-{}", std::process::id()));
@@ -419,6 +422,7 @@ mod tests {
 
     #[test]
     fn waits_for_a_menu() {
+        let _waits = WAITS.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("psboot-psb-waits-{}", std::process::id()));
         let (dirs, root) = ([dir.join("psboot")], dir.join("root"));
         fs::create_dir_all(&dirs[0]).unwrap();
@@ -451,6 +455,7 @@ mod tests {
     /// The first of a name is for another kernel: the second is loaded, and as much is measured, with a menu or not.
     #[test]
     fn the_next_of_a_name() {
+        let _waits = WAITS.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("psboot-psb-next-{}", std::process::id()));
         let mut measured = vec![];
         for menuless in [false, true] {
