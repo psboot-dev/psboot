@@ -8,8 +8,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-# Not into the memory a live image has for a disk.
-ExecCondition=/bin/sh -c 'case "$(stat -f -c %%T /var/lib)" in overlayfs|tmpfs|ramfs) exit 1 ;; esac'
+ExecCondition=/bin/sh /run/psboot-kernel/on-disk.sh
 ExecStart=/run/psboot-kernel/update kernel
 StateDirectory=psboot
 ProtectSystem=strict

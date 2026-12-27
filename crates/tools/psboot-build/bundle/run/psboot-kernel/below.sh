@@ -1,4 +1,5 @@
 #!/bin/sh
+# For systemd-sysext alone (its drop-in).
 # Modules a system extension has for this kernel (DKMS's, a kmod package's) are below the bundle's: a copy of them in
 # the bundle's updates/below, and the link to the kernel's headers where a package has those.
 r=/run/psboot-kernel v="$(uname -r)"

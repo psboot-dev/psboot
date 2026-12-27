@@ -486,6 +486,14 @@ mod tests {
         let signer = get("usr/lib/psboot-kernel/run/psboot-kernel/signer").unwrap().1;
         assert_eq!(signer, b"ghcr.io/a/platform:latest https://github.com/a/b/w@main\n");
         assert_eq!(get("usr/lib/psboot-kernel/initrd.sh").unwrap().0, cpio::FILE | 0o755);
+        // What a unit runs of the bundle's scripts is there.
+        let run = |n: &str| get(&format!("usr/lib/psboot-kernel/run/{n}"));
+        for (_, mode, b) in BUNDLE.iter().filter(|(p, ..)| p.starts_with("run/systemd/")) {
+            let text = if mode & 0o170000 == cpio::FILE { String::from_utf8_lossy(b) } else { "".into() };
+            for s in text.lines().filter_map(|l| l.split_once("=/bin/sh /run/").or(l.split_once("=-/bin/sh /run/"))) {
+                assert!(run(s.1).is_some(), "{}", s.1);
+            }
+        }
         assert_eq!(get("etc/systemd/system/psboot-kernel-initrd.service").unwrap().0, cpio::FILE | 0o644);
         let link = get("etc/systemd/system/sysinit.target.wants/psboot-kernel-initrd.service").unwrap();
         assert_eq!(link.1, b"../psboot-kernel-initrd.service");
