@@ -43,12 +43,11 @@ deleted, so a digest stays good. psboot-install, and with it every platform's in
 (`crates/lib/psboot-images/src/pins/runtime.pin`): a pull request that raises the contract moves that pin too.
 
 - The method is `/usr/libexec/psboot-install/method` in the runtime.
-- `method contract` prints a number and exits with 0: the one in `METHOD_CONTRACT` when the method speaks it, else the
-  newest it speaks. The installer runs it first, with its own newest number, and refuses a runtime whose method prints
-  a number it does not speak, or fails. The number printed is the contract of the run. This installer speaks 4 and 3.
+- `method contract` prints the number of the contract the method speaks and exits with 0. The installer runs it first
+  and refuses a runtime whose method prints another than its own, or fails.
 - The method runs as root with an empty environment but `PATH=/usr/sbin:/usr/bin`, `HOME=/root`, `TERM` (`dumb`, or
-  `linux` at a terminal), `LANG=C.UTF-8`, `METHOD_CONTRACT` with the contract of the run, `METHOD_PLATFORM` and the
-  installer's own variables for `METHOD_PLATFORM`. It refuses to run by a contract it does not speak.
+  `linux` at a terminal), `LANG=C.UTF-8`, `METHOD_CONTRACT` with the installer's contract, `METHOD_PLATFORM` and the
+  installer's own variables for `METHOD_PLATFORM`. It refuses to run by another contract than its own.
 - Mounted in the runtime: the host's `/dev`, a tmpfs on `/dev/shm`, `/proc`, `/sys`, cgroup2 on `/sys/fs/cgroup` and
   a tmpfs on `/tmp`. The runtime has a copy of the host's `/etc/resolv.conf`. The host has `/var/lib/containers`,
   `/var/tmp` and `/run/udev`. The installer takes these mounts away when the method is done.
@@ -93,9 +92,6 @@ deleted, so a digest stays good. psboot-install, and with it every platform's in
   command that wrote `/run/psboot-install/tree` the installer writes the platform's boot files from that tree.
   psboot-method's `convert` is such a command; a method may have none.
 - Exit status 0 is done, 64 is a usage error, and anything else failed, with the reason in the output.
-- Contract 3, of 0.1's installers and runtimes: no `env` (the method sets what the PS5's drives need by itself), no
-  `backends`, no `--home` (ARGS after `--` have the kernel argument that mounts it, `--karg systemd.mount-extra=...`),
-  and `convert` takes IMAGE as its last word.
 
 ## Kernel bundle, 1
 

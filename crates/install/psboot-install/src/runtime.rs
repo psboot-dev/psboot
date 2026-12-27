@@ -1,13 +1,11 @@
 //! Every root: the installer's runtime, unpacked into RAM, makes it with its [`METHOD`], by the method contract
-//! ([`CONTRACTS`], in docs/contracts.md).
+//! ([`CONTRACT`], in docs/contracts.md).
 use crate::config::{METHOD_DISK, config};
 use crate::mounts::mount_points_read;
 use crate::platform::names;
 use crate::root::Root;
 use crate::store::{Layout, SOURCE, registry_of};
 use crate::{Res, log, me, out, progress, run, step};
-use psboot_blk::probe::probe;
-use psboot_images::settings::Filesystem;
 use psboot_registry::{checked, find_layer};
 use std::ffi::CString;
 use std::fs::{self, File};
@@ -25,9 +23,11 @@ use std::time::{Duration, Instant};
 pub const DIR: &str = "/run/psboot-install-runtime";
 /// Held while a run has the runtime at [`DIR`]: a second run is refused rather than removing the first one's.
 const LOCK: &str = "/run/psboot-install-runtime.lock";
-/// The method contracts the installer speaks, the one it asks for first. A runtime named in the settings, or one in an
-/// image store, may speak the other.
-const CONTRACTS: [&str; 2] = ["4", "3"];
+/// The method contract the installer speaks. A runtime named in the settings, or one in an image store, may speak
+/// another.
+const CONTRACT: &str = "4";
+/// What the method is told of it.
+const SPOKEN: (&str, &str) = ("METHOD_CONTRACT", CONTRACT);
 /// In the runtime: `METHOD install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP]
 /// [--home HOME] --filesystem FS --backend BACKEND --label LABEL [-- ARGS]` makes the root's file system on PART (and
 /// a FAT on ESP; a shared ESP keeps the platform's loader and is not formatted, composefs's boot files go beside it),
@@ -131,30 +131,26 @@ fn fetch(runtime: &str, what: &str, dir: &Path) -> Res {
     r.map_err(|e| format!("{runtime}: {e}"))
 }
 
-/// The runtime unpacked at `root`, and the contract its method and the installer both speak.
+/// The runtime unpacked at `root`, whose method speaks [`CONTRACT`].
 pub struct Runtime<'a> {
     pub root: &'a Path,
-    pub(crate) contract: &'static str,
 }
 
 impl Runtime<'_> {
     /// Runs [`METHOD`] with args, logging its output as it comes.
     fn method(&self, args: &[&str]) -> Res {
-        inside(self.root, METHOD, args, &[("METHOD_CONTRACT", self.contract)])
+        inside(self.root, METHOD, args, &[SPOKEN])
     }
 
     /// Like [`Runtime::method`], but returns the exit status instead of failing on one that is not 0. At the
     /// terminal: with its stdin, output not logged.
     pub fn method_code(&self, args: &[&str], terminal: bool, env: &[(&str, &str)]) -> Res<i32> {
-        inside_code(self.root, METHOD, args, terminal, &[&[("METHOD_CONTRACT", self.contract)], env].concat())
+        inside_code(self.root, METHOD, args, terminal, &[&[SPOKEN], env].concat())
     }
 
-    /// What `METHOD backends` says ([`crate::backends`]); None from a method of contract 3, which has no such command.
-    pub fn backends(&self) -> Res<Option<String>> {
-        if self.contract == "3" {
-            return Ok(None);
-        }
-        let o = chrooted(self.root, METHOD, &["backends"], false, &[("METHOD_CONTRACT", self.contract)])?.output();
+    /// What `METHOD backends` says ([`crate::backends`]).
+    pub fn backends(&self) -> Res<String> {
+        let o = chrooted(self.root, METHOD, &["backends"], false, &[SPOKEN])?.output();
         let o = o.map_err(|e| format!("{METHOD}: {e}"))?;
         if !o.status.success() {
             return Err(format!(
@@ -163,7 +159,7 @@ impl Runtime<'_> {
                 String::from_utf8_lossy(&o.stderr).trim()
             ));
         }
-        Ok(Some(String::from_utf8_lossy(&o.stdout).into_owned()))
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
     }
 
     /// Makes root on part (and esp) with the runtime's [`METHOD`], labels it, then runs then on the installed tree,
@@ -191,13 +187,13 @@ impl Runtime<'_> {
             Some(Esp::Shared(e)) => args.extend(["--shared-esp", e]),
             None => {}
         }
-        let home = home.map(|h| home_args(self.contract, h)).transpose()?;
-        let (home, home_3) = home.unwrap_or_default();
-        args.extend(home.iter().map(String::as_str));
-        let more: Vec<&str> = config().method_args.iter().chain(&home_3).map(String::as_str).collect();
+        if let Some(h) = home {
+            args.extend(["--home", h]);
+        }
+        let more = &config().method_args;
         if !more.is_empty() {
             args.push("--");
-            args.extend(more);
+            args.extend(more.iter().map(String::as_str));
         }
         watch(image, s.image.as_ref(), part, || self.method(&args))?;
         // Without its label the root is an unfinished install, which the next one overwrites.
@@ -271,23 +267,21 @@ fn chrooted(root: &Path, cmd: &str, args: &[&str], terminal: bool, env: &[(&str,
     Ok(c)
 }
 
-/// The one of [`CONTRACTS`] that the runtime's method answers `contract` with, asked for the first.
-fn agreed_contract(root: &Path, runtime: &str, stored: Option<&Layout>) -> Res<&'static str> {
-    let o = chrooted(root, METHOD, &["contract"], false, &[("METHOD_CONTRACT", CONTRACTS[0])])?
-        .output()
-        .map_err(|e| format!("{METHOD}: {e}"))?;
+/// Refuses a runtime whose method answers `contract` with another than [`CONTRACT`].
+fn check_contract(root: &Path, runtime: &str, stored: Option<&Layout>) -> Res {
+    let o = chrooted(root, METHOD, &["contract"], false, &[SPOKEN])?.output().map_err(|e| format!("{METHOD}: {e}"))?;
     let theirs = String::from_utf8_lossy(&o.stdout).trim().to_string();
     let theirs = if o.status.success() && !theirs.is_empty() { theirs.as_str() } else { "none" };
-    CONTRACTS.into_iter().find(|c| *c == theirs).ok_or_else(|| {
-        let (cmd, again) = (names().words.command, names().store_again);
-        let store = stored.map_or(String::new(), |l| {
-            format!("; it is from {l}, which another version of {cmd} stored: store the image again ({again})")
-        });
-        format!(
-            "{runtime}'s method speaks method contract {theirs}, this {cmd} {}: the runtime and {cmd} do not match{store}",
-            CONTRACTS.join(" and ")
-        )
-    })
+    if theirs == CONTRACT {
+        return Ok(());
+    }
+    let (cmd, again) = (names().words.command, names().store_again);
+    let store = stored.map_or(String::new(), |l| {
+        format!("; it is from {l}, which another version of {cmd} stored: store the image again ({again})")
+    });
+    Err(format!(
+        "{runtime}'s method speaks method contract {theirs}, this {cmd} {CONTRACT}: the runtime and {cmd} do not match{store}"
+    ))
 }
 
 /// The installer, copied into the runtime as [`PLATFORM`].
@@ -472,9 +466,9 @@ pub fn with_runtime(runtime: &str, stored: Option<&Layout>, f: impl FnOnce(&Runt
         let resolv = root.join("etc/resolv.conf");
         let _ = fs::remove_file(&resolv);
         let _ = fs::copy("/etc/resolv.conf", &resolv);
-        let contract = agreed_contract(root, runtime, stored)?;
+        check_contract(root, runtime, stored)?;
         put_platform(root)?;
-        f(&Runtime { root, contract })
+        f(&Runtime { root })
     })();
     let c = clean(root);
     r.and(c)
@@ -585,21 +579,6 @@ pub enum Esp {
     Shared(String),
 }
 
-/// The method's arguments by `contract` for a /home on the partition `home`, and those after `--`: contract 3 knows no
-/// `--home`, and its method, bootc's, gets the kernel argument that mounts it.
-fn home_args(contract: &str, home: &str) -> Res<(Vec<String>, Vec<String>)> {
-    if contract != "3" {
-        return Ok((vec!["--home".into(), home.into()], vec![]));
-    }
-    let on = probe(Path::new(home)).ok_or_else(|| format!("{home}, for /home, has no file system"))?;
-    Ok((vec![], vec!["--karg".into(), home_karg(Filesystem::named(on.kind)?, &on.uuid)]))
-}
-
-/// As psboot-method's of the same name.
-fn home_karg(fs: &Filesystem, uuid: &str) -> String {
-    format!("systemd.mount-extra=UUID={uuid}:/var/home:{}:{}", fs.name, fs.mount_options.replace(':', "\\x3a"))
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -616,16 +595,6 @@ mod tests {
                       wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n";
         assert_eq!(super::default_routes(routes), ["eth0", "wlan0"]);
         assert!(super::default_routes("Iface\tDestination\n").is_empty());
-    }
-
-    #[test]
-    fn homes_arguments() {
-        let s = |a: &[&str]| a.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-        assert_eq!(super::home_args("4", "/dev/sda3"), Ok((s(&["--home", "/dev/sda3"]), vec![])));
-        assert!(super::home_args("3", "/dev/null").is_err());
-        let karg = |fs| super::home_karg(psboot_images::settings::Filesystem::named(fs).unwrap(), "ab");
-        assert_eq!(karg("ext4"), "systemd.mount-extra=UUID=ab:/var/home:ext4:defaults");
-        assert_eq!(karg("btrfs"), r"systemd.mount-extra=UUID=ab:/var/home:btrfs:compress=zstd\x3a1");
     }
 
     #[test]

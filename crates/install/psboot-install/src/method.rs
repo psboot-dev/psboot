@@ -14,17 +14,10 @@ fn image_of(args: &[String]) -> Option<String> {
     if args.iter().any(source) {
         return None;
     }
-    let named = args.iter().enumerate().find_map(|(i, a)| match a.strip_prefix("--image")? {
+    args.iter().enumerate().find_map(|(i, a)| match a.strip_prefix("--image")? {
         "" => args.get(i + 1).cloned(),
         v => v.strip_prefix('=').map(String::from),
-    });
-    named.or_else(|| last_word(args))
-}
-
-/// `convert`'s IMAGE as 0.1 took it, its last word, when that reads as an image reference: for this release only.
-fn last_word(args: &[String]) -> Option<String> {
-    let last = args.last().filter(|l| args[0] == "convert" && !l.starts_with(['-', '/']) && l.contains('/'))?;
-    psboot_registry::Reference::parse(last).is_ok().then(|| last.clone())
+    })
 }
 
 pub fn run(args: &[&str]) -> Res {
@@ -115,18 +108,6 @@ mod tests {
         assert_eq!(image(&["convert", "--image", "ghcr.io/o/x:1", "--source", "oci:/s"]), None);
         assert_eq!(image(&["convert", "--images=o/x", "-y"]), None);
         assert_eq!(image(&["convert", "--image"]), None);
-        assert_eq!(image(&["convert", "--root", "r", "--backend", "composefs", "-y", "ghcr.io/o/x:1"]), i);
-        assert_eq!(image(&["convert", "--backend=composefs", "--label", "l", "ghcr.io/o/x:1"]), i);
-        assert_eq!(image(&["convert", "--root", "r", "--filesystem", "btrfs", "ghcr.io/o/x:1"]), i);
-        assert_eq!(image(&["convert", "o/x"]), Some("o/x".into()));
-        assert_eq!(image(&["convert", "--backend", "composefs", "--source", "oci:/s", "ghcr.io/o/x:1"]), None);
-        assert_eq!(image(&["convert", "--source=oci:/s", "ghcr.io/o/x:1"]), None);
-        assert_eq!(image(&["convert", "--backend", "composefs"]), None);
-        assert_eq!(image(&["convert", "--root", "/dev/sda1"]), None);
-        assert_eq!(image(&["convert", "--label", "x"]), None);
-        assert_eq!(image(&["convert", "-y", "--esp=a/b"]), None);
-        assert_eq!(image(&["convert", "Ghcr.io/O/X:1"]), None);
-        assert_eq!(image(&["convert"]), None);
-        assert_eq!(image(&["install", "--backend", "composefs", "ghcr.io/o/x:1"]), None);
+        assert_eq!(image(&["convert", "--backend", "composefs", "ghcr.io/o/x:1"]), None);
     }
 }

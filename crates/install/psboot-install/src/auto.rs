@@ -513,7 +513,13 @@ mod tests {
         }
     }
 
-    /// A failed install after prepare: undone, its error and the undo's said; not after a failed prepare.
+    /// In `w`, the root of a runtime whose `method backends` says what its file `needs` has.
+    fn runtime_root(w: &psboot_test::standin::Work) -> std::path::PathBuf {
+        let method = "#!/bin/sh\necho \"$METHOD_CONTRACT $*\" >>/asked\ncat /needs && [ -s /needs ]\n";
+        psboot_test::standin::runtime(w, "rt", method, &["cat"], &[], None);
+        w.p("rt")
+    }
+
     #[test]
     #[ignore = "needs root"]
     fn an_image_the_backend_cannot_take_leaves_the_drive_alone() {
@@ -522,47 +528,46 @@ mod tests {
         crate::free::tests::generic();
         let w = psboot_test::standin::Work::new("psboot-install-backends-auto");
         let layout = stored(&w.p("image"), &[(IMG, b"070701 not an archive")]);
-        let method = "#!/bin/sh\necho \"$METHOD_CONTRACT $*\" >>/asked\ncat /needs && [ -s /needs ]\n";
-        psboot_test::standin::runtime(&w, "rt", method, &["cat"], &[], None);
-        let rt = w.p("rt");
-        let run = |needs: &str, contract, backend: Backend, is_stored: bool| {
+        let rt = runtime_root(&w);
+        let run = |needs: &str, backend: Backend, is_stored: bool| {
             fs::write(rt.join("needs"), needs).unwrap();
             let mut r = Root::new(&psboot_images::settings::EXT4, "x", backend, None).unwrap();
             r.stored.image = is_stored.then(|| layout.clone());
             // As far as prepare, which is where the drive is first written.
             let mut t = StandIn { prepare: Some("prepared"), undo: Ok(None), undone: 0 };
-            let runtime = Runtime { root: &rt, contract };
+            let runtime = Runtime { root: &rt };
             target::install_by(&runtime, &mut t, "img", true, &r, Some(&mut false)).map(drop).unwrap_err()
         };
         assert_eq!(
-            run(NEEDS, "4", Composefs, true),
+            run(NEEDS, Composefs, true),
             "img cannot be installed on composefs: it has no systemd-boot \
              (usr/lib/systemd/boot/efi/systemd-boot*.efi); install it on ostree"
         );
         assert_eq!(
-            run("ostree\n", "4", Composefs, false),
+            run("ostree\n", Composefs, false),
             "the installer runtime installs no image on composefs, only on ostree"
         );
-        let failed = run("", "4", Ostree, false);
+        let failed = run("", Ostree, false);
         assert!(failed.contains("method backends failed (exit status: 1)"), "{failed}");
         // Nothing needed, a registry's image, which is not looked in, and an initramfs that cannot be read.
-        assert_eq!(run(NEEDS, "4", Ostree, true), "prepared");
-        assert_eq!(run(NEEDS, "4", Composefs, false), "prepared");
-        assert_eq!(run("composefs initramfs:a a\n", "4", Composefs, true), "prepared");
+        assert_eq!(run(NEEDS, Ostree, true), "prepared");
+        assert_eq!(run(NEEDS, Composefs, false), "prepared");
+        assert_eq!(run("composefs initramfs:a a\n", Composefs, true), "prepared");
         assert_eq!(fs::read_to_string(rt.join("asked")).unwrap(), "4 backends\n".repeat(6));
-        // A method of contract 3 is not asked.
-        assert_eq!(run("", "3", Composefs, true), "prepared");
-        assert_eq!(fs::read_to_string(rt.join("asked")).unwrap().lines().count(), 6);
     }
 
+    /// After prepare: undone, its error and the undo's said; not after a failed prepare.
     #[test]
+    #[ignore = "needs root"]
     fn a_failed_install_is_undone() {
-        crate::platform::set(&crate::generic::GENERIC);
+        crate::free::tests::generic();
+        let w = psboot_test::standin::Work::new("psboot-install-undone");
+        let rt = runtime_root(&w);
+        fs::write(rt.join("needs"), "ostree\n").unwrap();
         let r = Root::new(&psboot_images::settings::EXT4, "x", settings::Backend::Ostree, Some("rt".into())).unwrap();
         let run = |prepare, undo| {
             let mut t = StandIn { prepare, undo, undone: 0 };
-            // A method of contract 3, which is not asked about backends.
-            let runtime = Runtime { root: Path::new("/nonexistent"), contract: "3" };
+            let runtime = Runtime { root: &rt };
             let install = |t: &mut dyn Target, prepared: &mut bool| {
                 target::install_by(&runtime, t, "img", true, &r, Some(prepared)).map(drop)
             };
