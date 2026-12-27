@@ -111,50 +111,69 @@ pub fn ends(name: &[u16], end: &[u8]) -> bool {
         && name[name.len() - end.len()..].iter().zip(end).all(|(&c, &e)| c < 128 && (c as u8).to_ascii_lowercase() == e)
 }
 
+/// Whether [`list`] has all there are.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum All {
+    Taken,
+    /// More than MAX.
+    LeftOut,
+    /// The directory is there and does not read whole, or a path is too long.
+    Unread,
+}
+
 /// The paths of the files in `dir` that `keep` takes (the name, and whether it is a directory), the first MAX of them
-/// in name order; whether others were left out.
+/// in name order; none where there is no `dir`.
 pub unsafe fn list(
     bs: &BootServices,
     root: *mut FileProtocolV1,
     dir: &Path,
     keep: impl Fn(&[u16], bool) -> bool,
-) -> (&'static mut [Path], bool) {
+) -> (&'static mut [Path], All) {
     unsafe {
         let mut d = null_mut();
-        if ((*root).open)(root, &mut d, dir.get().as_ptr(), FileMode::READ, FileAttribute::empty()) != Status::SUCCESS {
-            return (&mut [], false);
+        match ((*root).open)(root, &mut d, dir.get().as_ptr(), FileMode::READ, FileAttribute::empty()) {
+            Status::SUCCESS => {}
+            Status::NOT_FOUND => return (&mut [], All::Taken),
+            _ => return (&mut [], All::Unread),
         }
         let (Ok(names), Ok(info)) = (pages(bs, MAX * size_of::<Path>()), pages(bs, PAGE)) else {
             let _ = ((*d).close)(d);
-            return (&mut [], false);
+            return (&mut [], All::Unread);
         };
         let names = names as *mut Path;
-        let (mut n, mut left) = (0, false);
+        let (mut n, mut all) = (0, All::Taken);
         loop {
             let mut size = PAGE;
-            if ((*d).read)(d, &mut size, info as *mut c_void) != Status::SUCCESS || size <= NAME {
+            let read = ((*d).read)(d, &mut size, info as *mut c_void) == Status::SUCCESS;
+            if !read || size <= NAME {
+                if !read || size != 0 {
+                    all = All::Unread;
+                }
                 break;
             }
             let name = core::slice::from_raw_parts(info.add(NAME) as *const u16, (size - NAME) / 2);
             let name = &name[..name.iter().position(|&c| c == 0).unwrap_or(name.len())];
             let is_dir = (*(info as *const FileInfo)).attribute.contains(FileAttribute::DIRECTORY);
             let mut p = Path::new();
-            if keep(name, is_dir)
-                && p.extend(dir.chars().iter().copied().chain(ascii("\\")).chain(name.iter().copied())).whole()
-            {
-                if n < MAX {
-                    names.add(n).write(p);
-                    n += 1;
-                } else {
-                    smallest(core::slice::from_raw_parts_mut(names, n), p);
-                    left = true;
+            if !keep(name, is_dir) {
+                continue;
+            }
+            if !p.extend(dir.chars().iter().copied().chain(ascii("\\")).chain(name.iter().copied())).whole() {
+                all = All::Unread;
+            } else if n < MAX {
+                names.add(n).write(p);
+                n += 1;
+            } else {
+                smallest(core::slice::from_raw_parts_mut(names, n), p);
+                if all == All::Taken {
+                    all = All::LeftOut;
                 }
             }
         }
         let _ = ((*d).close)(d);
         let names = core::slice::from_raw_parts_mut(names, n);
         names.sort_unstable_by(|x, y| x.chars().cmp(y.chars()));
-        (names, left)
+        (names, all)
     }
 }
 
@@ -188,7 +207,8 @@ unsafe fn from(
     a: &mut Addons,
 ) {
     unsafe {
-        let (names, mut left) = list(bs, root, dir, |n, dir| !dir && ends(n, b".addon.efi"));
+        let (names, all) = list(bs, root, dir, |n, dir| !dir && ends(n, b".addon.efi"));
+        let mut left = all == All::LeftOut;
         for p in names.iter() {
             if a.n == MAX {
                 left = true;

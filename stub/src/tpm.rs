@@ -75,6 +75,7 @@ struct EventHeader {
 /// EFI_TCG2_EVENT: its size, header and data.
 const EVENT_HEAD: usize = 4 + size_of::<EventHeader>();
 
+const EV_SEPARATOR: u32 = 4;
 const EV_EVENT_TAG: u32 = 6;
 const EV_IPL: u32 = 0xd;
 
@@ -92,6 +93,12 @@ pub unsafe fn measure(bs: &BootServices, pcr: u32, data: &[u8], what: &[u16]) ->
 /// The same as an EV_EVENT_TAG event `tag`, as systemd's tpm_log_tagged_event and Linux's EFI stub log it.
 pub unsafe fn tagged(bs: &BootServices, pcr: u32, tag: u32, data: &[u8], what: &[u8]) -> bool {
     unsafe { log(bs, pcr, EV_EVENT_TAG, data, &[&tag.to_le_bytes(), &(what.len() as u32).to_le_bytes(), what]) }
+}
+
+/// Marks PCR `pcr` with the TCG's EV_SEPARATOR for an error, so that nothing sealed to it opens; whether it did.
+pub unsafe fn failed(bs: &BootServices, pcr: u32) -> bool {
+    const ERROR: [u8; 4] = 1u32.to_le_bytes();
+    unsafe { log(bs, pcr, EV_SEPARATOR, &ERROR, &[&ERROR]) }
 }
 
 /// Extends PCR `pcr` with `data` and logs it as a `kind` event whose data is `what`, joined.

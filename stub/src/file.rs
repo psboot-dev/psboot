@@ -1,5 +1,5 @@
 //! Files of a partition the firmware can read, closed when dropped.
-use crate::addon::{self, ascii};
+use crate::addon::{self, All, ascii};
 use crate::text::Path;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -51,6 +51,14 @@ impl File {
     /// The file or directory at `path` below this directory.
     pub fn open(&self, path: &Path) -> Option<File> {
         self.open_as(path, FileMode::READ).ok()
+    }
+
+    /// The same: None when it is not there, an error when it does not open.
+    pub fn find(&self, path: &Path) -> Result<Option<File>, Status> {
+        match self.open_as(path, FileMode::READ) {
+            Err(Status::NOT_FOUND) => Ok(None),
+            r => r.map(Some),
+        }
     }
 
     pub fn open_to_write(&self, path: &Path) -> Option<File> {
@@ -118,14 +126,18 @@ impl File {
 impl Source for File {
     fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<()> {
         let short = || io::Error::new(io::ErrorKind::InvalidData, format!("the file ends before {at}"));
+        let unread = |s: Status| io::Error::new(io::ErrorKind::Other, format!("does not read at {at}: {s:?}"));
         let mut got = 0;
-        if unsafe { ((*self.0).set_position)(self.0, at) } != Status::SUCCESS {
+        // A read from past the end is a device error too (UEFI 2.10, 13.5).
+        if self.info().is_some_and(|(len, _)| at > len) {
             return Err(short());
         }
+        crate::efi::ok(unsafe { ((*self.0).set_position)(self.0, at) }).map_err(unread)?;
         while got < buf.len() {
             let mut n = buf.len() - got;
             let s = unsafe { ((*self.0).read)(self.0, &mut n, buf[got..].as_mut_ptr().cast()) };
-            if s != Status::SUCCESS || n == 0 {
+            crate::efi::ok(s).map_err(unread)?;
+            if n == 0 {
                 return Err(short());
             }
             got += n;
@@ -135,15 +147,15 @@ impl Source for File {
 }
 
 /// The names of the files in `dir` of `root` that `keep` takes (its name, and whether it is a directory), in name
-/// order. None: more than are taken, or a name that is no text.
+/// order; none where there is no `dir`. None: not all of them, or a name that is no text.
 pub fn names(bs: &BootServices, root: &File, dir: &str, keep: impl Fn(&str, bool) -> bool) -> Option<Vec<String>> {
     let mut p = Path::new();
     p.extend(ascii(dir));
     let text = |n: &[u16]| String::from_utf16(n);
     let keep = |n: &[u16], is_dir: bool| text(n).map_or(true, |n| keep(&n, is_dir));
-    let (paths, left) = unsafe { addon::list(bs, root.raw(), &p, keep) };
+    let (paths, all) = unsafe { addon::list(bs, root.raw(), &p, keep) };
     let names = paths.iter().map(|f| text(&f.chars()[dir.len() + 1..]).ok()).collect::<Option<Vec<_>>>()?;
-    (!left).then_some(names)
+    (all == All::Taken).then_some(names)
 }
 
 #[cfg(test)]
