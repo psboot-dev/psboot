@@ -84,6 +84,11 @@ pub mod bls {
 /// Ends psboot for `msg`, what its plugins started first: the init may start it again.
 pub fn fail(msg: impl std::fmt::Display) -> ! {
     ui::quiet(false);
+    // For the shell, whose keyboard's driver nothing would load any more.
+    if modules::disks_only() {
+        modules::all();
+        boot::settle(search::SETTLED);
+    }
     log!("{msg}");
     host::stop_once();
     // When it is init, its end panics the kernel, which does not wait for the console.
@@ -110,6 +115,15 @@ pub fn screen() {
         ui::hush();
         ui::logo_log();
     });
+}
+
+/// The drivers, as devices come: the disks' alone where psboot-stub found that a boot without a menu needs no others
+/// (`psboot.disk_first`), until something else does ([`modules::all`]). Not when an entry did not start: the menu.
+pub fn autoload() {
+    match psboot_rt::kernel_switch("disk_first") == Some(true) && !Path::new(scratch::AGAIN).exists() {
+        true => modules::autoload_disks(),
+        false => modules::autoload(),
+    }
 }
 
 /// First, before the options are read: the plugins are known, and the root of a boot that failed, when the init
@@ -145,7 +159,8 @@ fn held(o: &mut Opts, lost: bool) -> Option<ui::Hot> {
     if !o.hidden || never_menu(o) {
         return None;
     }
-    let key = if again || lost { None } else { ui::held() };
+    // With the disks' drivers alone the firmware was asked, and there is no keyboard yet.
+    let key = if again || lost || modules::disks_only() { None } else { ui::held() };
     let entry = key.flatten().filter(|h| matches!(h, ui::Hot::Entry(_) | ui::Hot::Next(_)));
     let why = match (again, lost, key) {
         (true, ..) => "back from an entry or a shell: the boot menu",
@@ -181,8 +196,17 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
     let mut screen = (o.menu.is_some() && !no_menu(&o)).then(|| ui::start(|| load_modules("menu")));
     each(|p| p.early(&o));
     let mut dev = match self::plugins().iter().find_map(|p| p.find_root(&o)) {
-        Some(d) => Ok(d),
-        None => default_root(&o),
+        Some(d) => {
+            modules::all();
+            Ok(d)
+        }
+        None => search::disk_first().map_or_else(
+            || {
+                modules::all();
+                default_root(&o)
+            },
+            Ok,
+        ),
     };
     // The root came behind the menu: on as if it had been found in time, with the roots the plugins brought then.
     let mut brought: Option<Vec<Root>> = None;
@@ -196,6 +220,11 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
         fs::create_dir_all(MNT).ok();
         let mut roots = scan();
         let mut o = reread(dev.as_deref().ok());
+        // The root's own loader.conf asks for a menu, as one on psboot's partition would have before.
+        if modules::disks_only() && (!no_menu(&o) || o.shell) {
+            modules::all();
+            roots = scan();
+        }
         let key = held(&mut o, dev.is_err());
         ui::beeps(bli::beep());
         screen = if no_menu(&o) { None } else { screen.or_else(|| Some(ui::start(|| load_modules("menu")))) };

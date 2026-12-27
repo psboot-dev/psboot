@@ -265,6 +265,7 @@ pub(crate) fn has_modules(group: &str) -> bool {
 }
 
 pub(crate) fn load_modules(group: &str) -> Vec<String> {
+    psboot_core::modules::all();
     plugins().iter().flat_map(|p| p.load_modules(group)).collect()
 }
 

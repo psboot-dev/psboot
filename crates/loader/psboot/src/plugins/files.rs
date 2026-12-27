@@ -76,7 +76,10 @@ impl crate::Plugin for Files {
         if self.new.swap(false, Ordering::Relaxed) {
             // Drivers from a .psb (Wi-Fi's) ask for their firmware as they load.
             firmware::from(&roots.iter().map(|r| r.dev.clone()).collect::<Vec<_>>());
-            modules::coldplug();
+            // Else with the others', once those load.
+            if !modules::disks_only() {
+                modules::coldplug();
+            }
             load();
         }
         all(|| Hook::Scanned(roots.iter().map(info).collect()));

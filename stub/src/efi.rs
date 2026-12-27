@@ -59,6 +59,12 @@ pub unsafe fn device_path<'a>(bs: &BootServices, h: Handle) -> Option<&'a [u8]> 
     unsafe { crate::devpath::of(protocol::<DevicePathProtocol>(bs, h, &DevicePathProtocol::GUID)?) }
 }
 
+/// Whether U-Boot stands in for the firmware.
+pub fn uboot(st: &SystemTable) -> bool {
+    let v = st.firmware_vendor;
+    !v.is_null() && (0..10).all(|i| unsafe { *v.add(i) } == b"Das U-Boot"[i] as u16)
+}
+
 /// Whether the firmware enforces Secure Boot: SecureBoot is 1, or there but does not read, and SetupMode is not 1.
 pub fn enforced(st: &SystemTable) -> bool {
     enforcing(byte(st, &b"SecureBoot\0".map(u16::from)), byte(st, &b"SetupMode\0".map(u16::from)))

@@ -152,8 +152,20 @@ fn own(key: &str) -> Option<&str> {
 
 /// psboot's own `psboot.<key>` options and the menu's.
 #[cfg_attr(not(feature = "commands"), allow(dead_code))]
-pub(crate) const OWN: [&str; 11] =
-    ["root", "entry", "menu", "wait", "shell", "count", "theme", "ui", "rotate", "keymap", "kexec_device_timeout"];
+pub(crate) const OWN: [&str; 12] = [
+    "root",
+    "entry",
+    "menu",
+    "wait",
+    "shell",
+    "count",
+    "theme",
+    "ui",
+    "rotate",
+    "keymap",
+    "kexec_device_timeout",
+    "disk_first",
+];
 
 /// Every `psboot.<key>` option psboot/config takes: [`OWN`], then `plugins`'.
 #[cfg_attr(not(feature = "commands"), allow(dead_code))]

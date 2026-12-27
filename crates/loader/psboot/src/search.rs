@@ -1,4 +1,4 @@
-use crate::{Opts, Root, disk, each, log, menu, modules, no_menu, plugins};
+use crate::{Opts, Root, bli, disk, each, log, menu, modules, no_menu, opts, plugins};
 use std::fs;
 use std::path::PathBuf;
 use std::thread::sleep;
@@ -224,6 +224,42 @@ pub(crate) fn default_root(o: &Opts) -> Result<PathBuf, String> {
     let note = b.note();
     menu::behind(b);
     Err(note)
+}
+
+/// How long [`disk_first`] waits for psboot's own partition: a SATA disk's link takes most of it.
+const OWN_DISK: Duration = Duration::from_secs(1);
+
+/// The root of a boot without a menu when the disk psboot was started from has it, or psboot.root= names one that is
+/// there: with the disks' drivers alone ([`modules::disks_only`]). None when anything else is asked for or needed.
+pub(crate) fn disk_first() -> Option<PathBuf> {
+    use psboot_core::{home, switch};
+    if !modules::disks_only() {
+        return None;
+    }
+    let end = Instant::now() + OWN_DISK;
+    let own = loop {
+        match home::started_node() {
+            Some(d) => break d,
+            None if Instant::now() < end => sleep(Duration::from_millis(10)),
+            None => return None,
+        }
+    };
+    // What its partition says of this boot, before anything else is looked at.
+    home::find();
+    if disk::peek(&own).is_ok() {
+        let mnt = std::path::Path::new(crate::MNT);
+        psboot_core::config::found(&own, mnt, home::on(&own, mnt).as_deref());
+        disk::umount(psboot_rt::MNT_C);
+    }
+    bli::read(None);
+    let mut o = opts();
+    bli::apply(&mut o);
+    if !no_menu(&o) || o.shell || switch("disk_first") != Some(true) {
+        return None;
+    }
+    let specs: Vec<&str> = o.root.as_deref().into_iter().collect();
+    let on_own = |d: &PathBuf| d.file_name().and_then(|n| n.to_str()).is_some_and(home::holds_own_dir);
+    look(&specs, false).filter(|d| !specs.is_empty() || on_own(d))
 }
 
 /// Every root on the disks, the plugins looking on.
