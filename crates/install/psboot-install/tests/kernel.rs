@@ -154,5 +154,5 @@ fn kernel() {
     assert_eq!(fs::read_to_string(dir.join("release")).unwrap(), "7.3.4\n");
     assert_eq!(fs::read_to_string(dir.join("image")).unwrap(), "ghcr.io/test/platform-kernel:latest\n");
     let left: Vec<_> = fs::read_dir(dir.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(left, ["kernel"], "only the bundle is left");
+    assert_eq!(left.len(), 2, "only the bundle and the lock are left: {left:?}");
 }

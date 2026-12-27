@@ -120,7 +120,8 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
 - psboot boots a bundle only where `vmlinuz` and `bundle.img` are files. One whose `format` is higher than it knows it
   leaves alone: `kernel.previous` boots, else the entry's own kernel. psboot-install does not take such a one.
 - psboot-install writes a new bundle in `kernel.new` beside it, then swaps the two directories in one step: psboot
-  finds the old bundle or the new one, whole. A second run meanwhile waits: `/var/lib/psboot` is locked (flock).
+  finds the old bundle or the new one, whole. A second run waits up to 15 minutes, then fails:
+  `/var/lib/psboot/kernel.lock` is locked (flock).
 - `/var/lib/psboot/kernel.previous/`: the bundle before it that a system came up on, whole, with the same files.
   `psboot-install kernel` in the OS keeps the one the system runs on there before it swaps; one never booted is not
   kept, and one with the kernel of the new bundle only where there is none with another. psboot boots it when asked to
