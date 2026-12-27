@@ -29,7 +29,7 @@ sudo ps5-install method convert --target m2|usb ...):
   convert DRIVE --rollback   go back to the old install (the file system stays)
   convert DRIVE --finish     delete the old install and ext4's copy
   -y, --yes             do not ask
-  DRIVE: --root DEV --esp DEV --label LABEL [--format-esp] [--shrink-for-esp SECTORS]
+  DRIVE: --root DEV --esp DEV --label LABEL [--format-esp]
 
 Run by the installer:
   install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP] [--home HOME]
@@ -67,7 +67,7 @@ struct Args {
 const SWITCHES: [&str; 6] = ["-y", "--yes", "--rollback", "--finish", "--format-esp", "-h"];
 const INSTALL_OPTS: [&str; 9] =
     ["image", "source", "part", "esp", "shared-esp", "home", "filesystem", "backend", "label"];
-const CONVERT_OPTS: [&str; 8] = ["root", "esp", "label", "shrink-for-esp", "filesystem", "backend", "image", "source"];
+const CONVERT_OPTS: [&str; 7] = ["root", "esp", "label", "filesystem", "backend", "image", "source"];
 
 impl Args {
     fn parse(argv: impl IntoIterator<Item = String>) -> Res<Args> {
@@ -174,13 +174,10 @@ fn begin() -> Res {
 }
 
 fn convert(a: &Args, yes: bool) -> Res {
-    let shrink_for_esp =
-        a.opt("shrink-for-esp").map(|s| s.parse().map_err(|_| format!("--shrink-for-esp {s}: sectors")));
     let d = Drive {
         root: a.need("root")?.into(),
         esp: a.need("esp")?.into(),
         format_esp: a.has("--format-esp"),
-        shrink_for_esp: shrink_for_esp.transpose()?,
         again: std::env::var("METHOD_COMMAND").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| "convert".into()),
     };
     // The contract requires --label. The method does not use it because bootc names the root by its UUID.
