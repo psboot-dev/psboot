@@ -3,8 +3,8 @@
 # there. Screenshots and serial logs land in <out>.
 # Usage: tests/qemu.sh <psboot, static> <dir with boot/vmlinuz-* or (usr/)lib/modules/*/vmlinuz, and the modules> <out>
 # More runs, by what is set:
-#   ARCH=aarch64                          default: this machine's; arm64 runs only uki, dt, uboot-board and the pc
-#                                         group but bios-pc and live-split
+#   ARCH=aarch64                          default: this machine's; arm64 runs only uki, dt, dt-direct, uboot-board
+#                                         and the pc group but bios-pc and live-split
 #   KVM=1                                 /dev/kvm
 #   OVMF=<OVMF_CODE.fd>                   the firmware starts psboot as a UKI from an ESP
 #   OVMF_SB=<OVMF_CODE secboot.fd>        Secure Boot with the test's key: signed and unsigned kernels, UKIs, plugins
