@@ -388,8 +388,6 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
   | 7 | The EFI program starts | |
   | 0 | Nothing in the initrd started: the disks are searched | |
 
-- psboot-stub works under a shim of another release: under 0.1's it finds the hook at `OLD_HOOK`, where uboot-shim leaves
-  it for 0.1's stubs too.
 - The ACPI tables of `Platform.acpi` are in the memory map as runtime memory, so that Linux hands them on across kexec.
 - platforms pins one psboot commit for both platforms, in `psboot.rev` and `ps5/`'s three `Cargo.lock` files; its
   `bump` workflow moves the pin to psboot's main.

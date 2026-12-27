@@ -6,8 +6,6 @@ pub const STAMP: u64 = 0x84c000;
 pub const MAGIC: [u8; 8] = *b"SHIMSLT1";
 /// The platform's hook, which "go ${hook} <n>" and psboot-stub call, or 0.
 pub const HOOK: u64 = 0x84c010;
-/// 0.1's stubs and shims have HOOK here.
-pub const OLD_HOOK: u64 = 0x4e0;
 /// The platform's environment text, NUL-terminated, or 0.
 pub const ENV: u64 = 0x84c020;
 /// Its length.
