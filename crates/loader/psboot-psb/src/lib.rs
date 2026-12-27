@@ -12,6 +12,7 @@ use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::SystemTime;
 
 /// A file here names a feature a plugin turns on and lists modules to load that no device asks for.
 const FEATURES: &str = "etc/psboot/features";
@@ -28,10 +29,19 @@ const FONT_MAX: u64 = 8 << 20;
 
 /// The archives unpacked so far, by file name.
 static DONE: Mutex<Vec<String>> = Mutex::new(vec![]);
-/// The hashes of those left out: a disk looked at again is not to have them measured again.
-static LEFT_OUT: Mutex<Vec<u64>> = Mutex::new(vec![]);
-/// Those read and measured, for [`rest`] to unpack.
+/// Those read: a disk looked at again is not to have them measured again.
+static SEEN: Mutex<Vec<Seen>> = Mutex::new(vec![]);
+/// Those left out, by file name, and why.
+static LEFT_OUT: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
+/// Those read and measured, for [`rest`] to unpack; of one name the first that can be. Locked while `rest` does.
 static WAITING: Mutex<Vec<(String, Vec<u8>)>> = Mutex::new(vec![]);
+
+/// A file read: its name, its length and time, by which it is known without reading it, and its bytes' hash.
+struct Seen {
+    name: String,
+    stat: (u64, Option<SystemTime>),
+    hash: u64,
+}
 
 /// Unpacks the plugins in `dirs`, psboot's own, into `/`, but those with modules for another kernel; returns
 /// the ones that were new. Themes, icon packs, PF2 fonts, pad profiles, the theme's name, connection.json and
@@ -48,18 +58,36 @@ pub fn rest() -> Vec<String> {
 }
 
 fn rest_into(root: &Path, kver: &str) -> Vec<String> {
-    let waiting = std::mem::take(&mut *WAITING.lock().unwrap());
-    let unpacked = waiting.into_iter().filter(|(name, file)| match unpack_checked(file, root, kver) {
+    let mut waiting = WAITING.lock().unwrap();
+    let done = |name: &String| DONE.lock().unwrap().contains(name);
+    let new = waiting.drain(..).filter(|(name, file)| !done(name) && take(name, file, root, kver));
+    new.map(|(name, _)| name).collect()
+}
+
+/// Unpacks the plugin `name`; whether it could be.
+fn take(name: &str, file: &[u8], root: &Path, kver: &str) -> bool {
+    match unpack_checked(file, root, kver) {
         Ok(()) => {
             log!("plugin {name}");
+            DONE.lock().unwrap().push(name.into());
             true
         }
         Err(e) => {
-            log!("plugin {name} left out: {e}");
+            leave(name, &e);
             false
         }
-    });
-    unpacked.map(|(name, _)| name).collect()
+    }
+}
+
+fn leave(name: &str, why: &io::Error) {
+    log!("plugin {name} left out: {why}");
+    LEFT_OUT.lock().unwrap().push((name.into(), why.to_string()));
+}
+
+/// The plugins left out, by file name, and why; not one that another file of its name took the place of.
+pub fn left_out() -> Vec<(String, String)> {
+    let done = DONE.lock().unwrap();
+    LEFT_OUT.lock().unwrap().iter().filter(|(name, _)| !done.contains(name)).cloned().collect()
 }
 
 fn kernel() -> String {
@@ -100,7 +128,9 @@ fn load_into(
     let mut new = vec![];
     for f in files {
         let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if DONE.lock().unwrap().contains(&name) {
+        let Ok(m) = fs::symlink_metadata(&f) else { continue };
+        let stat = (m.len(), m.modified().ok());
+        if SEEN.lock().unwrap().iter().any(|s| s.name == name && s.stat == stat) {
             continue;
         }
         let file = match psboot_rt::read_file(&f, psboot_rt::room()) {
@@ -111,24 +141,33 @@ fn load_into(
             }
         };
         let hash = BuildHasherDefault::<DefaultHasher>::default().hash_one(&file);
-        if LEFT_OUT.lock().unwrap().contains(&hash) {
+        let had = {
+            let mut seen = SEEN.lock().unwrap();
+            let had = seen.iter().any(|s| s.name == name && s.hash == hash);
+            seen.push(Seen { name: name.clone(), stat, hash });
+            had
+        };
+        if had {
+            continue;
+        }
+        // Also one whose name another has: whether that one can be unpacked is not known while it waits, and what is
+        // measured is not to depend on it.
+        if let Err(e) = measure(&file) {
+            leave(&name, &e);
+            continue;
+        }
+        let mut waiting = WAITING.lock().unwrap();
+        if DONE.lock().unwrap().contains(&name) {
             continue;
         }
         let waits = menuless && unmenued(&file) == Some(Unmenued::Nothing);
-        match measure(&file).and_then(|()| if waits { Ok(()) } else { unpack_checked(&file, root, kver) }) {
-            Ok(()) if waits => {
-                DONE.lock().unwrap().push(name.clone());
-                WAITING.lock().unwrap().push((name, file));
-            }
-            Ok(()) => {
-                log!("plugin {name}");
-                DONE.lock().unwrap().push(name.clone());
-                new.push(name);
-            }
-            Err(e) => {
-                log!("plugin {name} left out: {e}");
-                LEFT_OUT.lock().unwrap().push(hash);
-            }
+        if waits || waiting.iter().any(|(n, _)| *n == name) {
+            waiting.push((name, file));
+            continue;
+        }
+        drop(waiting);
+        if take(&name, &file, root, kver) {
+            new.push(name);
         }
     }
     new
@@ -406,6 +445,41 @@ mod tests {
         assert_eq!(rest_into(&root, "6.1.0"), ["waits-nothing.psb"]);
         assert!(there("waits-nothing") && rest_into(&root, "6.1.0").is_empty());
         assert_eq!(measured, files);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The first of a name is for another kernel: the second is loaded, and as much is measured, with a menu or not.
+    #[test]
+    fn the_next_of_a_name() {
+        let dir = std::env::temp_dir().join(format!("psboot-psb-next-{}", std::process::id()));
+        let mut measured = vec![];
+        for menuless in [false, true] {
+            let (name, d) = (format!("next-{menuless}.psb"), dir.join(menuless.to_string()));
+            let (dirs, root) = ([d.join("psboot")], d.join("root"));
+            fs::create_dir_all(dirs[0].join("plugins")).unwrap();
+            for (to, kver) in [("", "5.0.0"), ("plugins", "6.1.0"), ("plugins/later", "6.1.0")] {
+                let ko = format!("lib/modules/{kver}/x.ko");
+                let b = cpio::write([Entry::new(&ko, FILE | 0o644, to.as_bytes())]).unwrap();
+                let z = ruzstd::encoding::compress_to_vec(&b[..], ruzstd::encoding::CompressionLevel::Fastest);
+                let at = if to == "plugins/later" { d.join("psboot/z") } else { dirs[0].join(to) };
+                fs::create_dir_all(&at).unwrap();
+                fs::write(at.join(&name), [z, Unmenued::Nothing.frame()].concat()).unwrap();
+            }
+            let mut all = vec![];
+            let measure = |b: &[u8]| {
+                all.push(b.to_vec());
+                Ok(())
+            };
+            let mut new = load_into(&dirs, &root, "6.1.0", menuless, measure);
+            assert_eq!(new.is_empty(), menuless);
+            new.extend(rest_into(&root, "6.1.0"));
+            assert_eq!(new, [name.clone()]);
+            assert_eq!(fs::read_to_string(root.join("lib/modules/6.1.0/x.ko")).unwrap(), "plugins");
+            assert!(left_out().iter().all(|(n, _)| *n != name));
+            measured.push(all);
+        }
+        assert_eq!(measured[0].len(), 3);
+        assert_eq!(measured[0], measured[1]);
         fs::remove_dir_all(dir).unwrap();
     }
 
