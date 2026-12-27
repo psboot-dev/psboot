@@ -20,6 +20,7 @@ mod keys;
 mod live;
 mod measure;
 mod menu;
+mod mkdir;
 #[cfg(feature = "net")]
 mod network;
 mod opts;

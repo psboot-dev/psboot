@@ -1,0 +1,12 @@
+# In the entry's own initramfs, before the real root's fstab is read: a mount there may be on one of them.
+[Unit]
+Description=Directories at the top of the root (psboot.mkdir=)
+DefaultDependencies=no
+ConditionPathExists=/etc/initrd-release
+After=initrd-root-fs.target
+Before=initrd-parse-etc.service initrd-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /usr/lib/psboot-mkdir/mkdir.sh

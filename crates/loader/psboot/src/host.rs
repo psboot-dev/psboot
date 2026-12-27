@@ -292,6 +292,8 @@ pub fn builtin() -> Vec<&'static dyn Plugin> {
         &crate::kernel::KERNEL,
         #[cfg(feature = "plugins")]
         &crate::plugins::FILES,
+        // Before the passphrases go in the initrd: it is copied.
+        &crate::mkdir::Mkdir,
         #[cfg(any(feature = "luks", feature = "lvm"))]
         &crate::volumes::VOLUMES,
         #[cfg(feature = "bt")]

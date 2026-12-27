@@ -14,6 +14,7 @@ pub mod gpt;
 pub mod io;
 pub mod kernel_bundle;
 pub mod loader;
+pub mod mkdir;
 pub mod pe;
 pub mod psb;
 #[cfg(feature = "seed")]
