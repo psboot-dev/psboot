@@ -1,8 +1,18 @@
-**A disk that a TPM opens, bound to PCR 4, 9, 11, 12 or 13 (from 0.1 or 0.2.0-pre.0).** The values change and the disk does not open by itself after the update: 0.2 measures what it boots as systemd-stub does, and on a UEFI PC without a menu at boot psboot-stub starts the system itself, which gives other values than a boot through the menu. PCR 7 changes only under Secure Boot, where another key signed the system's kernel than psboot.efi. For one set of values at every boot, `sudo psbootctl config set psboot.direct=0` before the update. The new values are there only after a start with the new psboot:
+**A disk that a TPM opens, bound to PCR 4, 9, 11, 12 or 13 (from 0.1 or a prerelease of 0.2.0).** The values change and the disk does not open by itself after the update: 0.2 measures what it boots as systemd-stub does, and on a UEFI PC without a menu at boot psboot-stub starts the system itself, which gives other values than a boot through the menu. PCR 7 changes only under Secure Boot, where another key signed the system's kernel than psboot.efi. For one set of values at every boot, `sudo psbootctl config set psboot.direct=0` before the update. The new values are there only after a start with the new psboot:
 
 1. Before the update, have another way in: a passphrase you know, or `systemd-cryptenroll --recovery-key /dev/<partition>`.
 2. Update, restart, and unlock with that.
 3. `systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=<as before> /dev/<partition>`, with `--tpm2-with-pin=yes` if it had a PIN.
+
+From 0.2.0-pre.1:
+
+- **With a TPM**, the steps above count for you too: PCR 4 changes with every new psboot.efi, and 9 and 12 where psboot-stub now starts a system that psboot's menu system started before (psboot on a USB drive, eMMC or SD, kernel arguments in `psboot/config`).
+- **A kernel bundle is not updated daily any more**, but together with the OS, when bootc or rpm-ostree stages an image. A system installed from packages stages none: `sudo systemctl enable --now psboot-kernel-update.timer`. An image that nothing updates by itself: `sudo systemctl enable --now bootc-fetch-updates.timer`, after the restart into the new bundle. Now, by hand: `sudo systemctl start psboot-kernel-update.service`.
+- **You turned the bundle's updates off** (`systemctl mask psboot-kernel-update.timer`): that no longer does it. `sudo systemctl unmask psboot-kernel-update.timer && sudo systemctl mask --now psboot-kernel-staged.path psboot-kernel-due.timer`.
+- **A UEFI PC on a kernel bundle in `/var`**: psboot-stub starts more systems itself, without the bundle's kernel. `sudo psbootctl config set psboot.direct=0` before the update. A bundle that 0.2.0-pre.2 sets up needs nothing.
+- **A Mac installed with "Install from bootc" by 0.2.0-pre.1 or older** lacks its extra packages (speakers, Touch Bar). With a network: `sudo /var/lib/psboot/kernel/hook setup /`, then restart.
+- **A PS5 system that is still one of the retired `ps5-*` images**: `ps5-install switch` is gone. Before its next update: `sudo ps5-install kernel` (made from Bazzite: with `PSBOOT_KERNEL_BUNDLE=ghcr.io/psboot-dev/psboot-ps5-platform:latest-ogc` before `ps5-install`), `sudo psbootctl --graceful update /var/lib/psboot/kernel/psboot.efi`, `sudo bootc switch <the image it is made from>`, then restart.
+- **A PS5**: nothing reads the files an older psboot kept, with link keys or Wi-Fi passphrases in them: `sudo rm -f /var/lib/psboot-ps5/{ps5-bt-sync.json,connection.json,stage1-keeps}`. Boot files in `/data` from payload 0.2.63 or older: on the payload's page once, Advanced, Boot files, "Update boot files". An M.2 SSD without an ESP is refused: back up, `sudo ps5-install init` (erases the SSD), install again.
 
 From 0.2.0-pre.0:
 
