@@ -242,8 +242,10 @@ if [ -e "$to" ]; then
         systemctl start psboot-kernel-update.service
         [ -e /var/lib/psboot/kernel.due ] || echo "PSBOOT-TEST due no more"
         systemctl start bootc-fetch-updates.service
-        echo "PSBOOT-TEST fetch $(systemctl show -P ConditionResult bootc-fetch-updates.service)" \
-            "$(systemctl show -P Result bootc-fetch-updates.service)"
+        # systemd forgets a unit that is done and gives defaults for it: the journal has how it ended.
+        journalctl --sync
+        journalctl -b -o cat -u bootc-fetch-updates.service | tail -n 3 | sed "s/^/PSBOOT-TEST fetch-log /"
+        echo "PSBOOT-TEST fetch $(journalctl -b -o cat -u bootc-fetch-updates.service | grep -c "^Finished ")"
         echo "PSBOOT-TEST switched to $image on $k"
         systemctl --no-block poweroff
     else
@@ -382,7 +384,7 @@ CHECKS
     in_var "rm -r kernel; mv kernel.previous kernel; echo $image > test-switch"
     BOOTC_DISK="$W/bundle.img" SNAPSHOT=off RESTART=1 FWD=8022 ESP_FILE="$W/psboot-test.cpio" FW=uefi \
         run bundle-switch "PSBOOT-TEST switched to $image on $want" "psboot.root=LABEL=EFI-SYSTEM"
-    for w in "staged update kernel due /var" "due active" "due no more" "fetch yes success"; do
+    for w in "staged update kernel due /var" "due active" "due no more" "fetch 1"; do
         told bundle-switch "PSBOOT-TEST $w" ||
             { echo "bundle-switch: no '$w'"; grep -a "PSBOOT-TEST" "$OUT/bundle-switch.log"; exit 1; }
     done
