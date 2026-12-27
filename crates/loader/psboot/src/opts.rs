@@ -1,5 +1,5 @@
 use crate::{Plugin, Want, bli, cmdline, kexec, log, plugins};
-use psboot_formats::loader::NOT_PASSED;
+use psboot_formats::loader::passed;
 use std::fs;
 
 /// What may change what boots. Locked down (Secure Boot) kexec takes only signed kernels, which boot as they
@@ -37,10 +37,6 @@ impl Policy {
 pub(crate) fn policy() -> Policy {
     Policy::new(kexec::locked_down(), bli::editor())
 }
-
-/// The kernel's words with a value about psboot's own start (its root, init, initrd, image): no entry takes them.
-const ROOT_AND_INIT: [&str; 9] =
-    ["root", "rootflags", "rootfstype", "rootwait", "rootdelay", "init", "rdinit", "initrd", "BOOT_IMAGE"];
 
 /// What the command line asks of the boot loader ([`OWN`] names every option); a plugin reads its own with
 /// [`psboot_core::option`]. `pass` is for the entry's kernel.
@@ -97,12 +93,9 @@ fn parsed(all: &str, unsigned: usize, added: usize, shell: bool) -> Opts {
             (Some("wait"), Some(v)) => o.wait = v.parse().ok(),
             (Some("shell"), v) => o.shell = psboot_rt::switch(v).map_or(o.shell, |on| on && shell),
             (Some(_), _) => {}
-            // "--" would hand the rest to systemd.
-            (None, None) if ["--", "rw", "ro", "rootwait"].contains(&k) => {}
-            (None, Some(_)) if ROOT_AND_INIT.contains(&k) => {}
+            (None, v) if !passed(k, v.is_some(), dashes) => {}
             // After "--" the system's, whatever a plugin says.
-            (None, _)
-                if !dashes && (NOT_PASSED.contains(&k) || plugins().iter().any(|p| p.not_passed().contains(&k))) => {}
+            (None, _) if !dashes && plugins().iter().any(|p| p.not_passed().contains(&k)) => {}
             (None, _) if n >= unsigned => o.pass.push(arg.into()),
             (None, _) => {}
         }

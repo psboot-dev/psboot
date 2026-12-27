@@ -16,11 +16,11 @@ use core::ffi::c_void;
 use core::ptr::null_mut;
 use psboot_bootcfg::grub;
 use psboot_formats::bls::{
-    ARCH, Entry, counter, entry_file, grub_named, id_by, loader_id_by, next, parse_with, plain, sort_by, type2,
-    with_uki, words,
+    ARCH, Entry, counter, entry_file, grub_named, grub_vars, has_grub_vars, id_by, loader_id_by, next, parse_with,
+    plain, sort_by, type2, with_uki, words,
 };
 use psboot_formats::io::ErrorKind;
-use psboot_formats::loader::{self, MENU_ASKED, Mode, NOT_PASSED, Want, boolean};
+use psboot_formats::loader::{self, MENU_ASKED, Mode, Want, boolean, passed};
 use psboot_formats::psb::{TAIL, unmenued};
 use psboot_formats::{gpt, pe, seed, smbios, uki};
 use uefi_raw::protocol::block::BlockIoProtocol;
@@ -35,8 +35,8 @@ use uefi_raw::{Guid, Handle, Status, guid};
 /// Why psboot's Linux boots; empty where `psboot.direct=0` asks for it.
 type Why = &'static str;
 
-/// psboot's options that say nothing of a boot without a menu.
-const IDLE: [&str; 12] = [
+/// psboot's options that say nothing of a boot without a menu, or of one on UEFI.
+const IDLE: [&str; 13] = [
     "menu",
     "wait",
     "quiet",
@@ -48,52 +48,76 @@ const IDLE: [&str; 12] = [
     "keymap",
     "kexec_device_timeout",
     "disk_first",
+    "uefi",
     "direct",
 ];
 
 /// The word a signed psboot.efi's command line has (psboot-build): under Secure Boot the OS gets it too.
 const LOCKDOWN: &str = "lockdown=integrity";
 
-/// Whether the options in `words` allow it, the last `psboot.direct` counting; their psboot.entry=, and whether they
-/// have [`LOCKDOWN`]. `sb`: under Secure Boot.
-fn allowed<'a>(words: impl Iterator<Item = &'a str>, sb: bool) -> Result<(Option<String>, bool), Why> {
-    let (mut on, mut other, mut entry, mut lockdown) = (true, false, None, false);
+/// What psboot's options say of an entry started from here.
+#[derive(Debug, Default, PartialEq)]
+struct Options {
+    /// psboot.entry=.
+    entry: Option<String>,
+    /// The arguments for every entry; [`LOCKDOWN`] is one.
+    pass: Vec<String>,
+    /// psboot.count=always: psboot's Linux names the file it counted in the arguments.
+    counted: bool,
+}
+
+/// The options in `words`, if they allow it, the last `psboot.direct` counting. `sb`: under Secure Boot.
+fn allowed<'a>(words: impl Iterator<Item = &'a str>, sb: bool) -> Result<Options, Why> {
+    let (mut on, mut other, mut bundle, mut dashes, mut o) = (true, false, false, false, Options::default());
     for w in words {
         let (k, v) = w.split_once('=').map_or((w, None), |(k, v)| (k, Some(v)));
+        dashes |= w == "--";
         match k.strip_prefix("psboot.") {
-            Some("entry") => entry = v.map(String::from).or(entry),
+            Some("entry") => o.entry = v.map(String::from).or(o.entry),
             Some("direct") => on = v.map_or(Some(true), boolean).unwrap_or(on),
+            Some("count") => o.counted = v == Some("always"),
+            Some("kernel") => bundle = matches!(v, Some("previous" | "bundle")),
             Some(k) => other |= !IDLE.contains(&k),
-            None if w == LOCKDOWN => lockdown = true,
-            None => other |= !NOT_PASSED.contains(&k),
+            None if passed(k, v.is_some(), dashes) => o.pass.push(w.into()),
+            None => {}
         }
     }
-    match (on, other) {
+    match (on, other || bundle) {
         (false, _) => Err(""),
-        (_, true) => Err("an option for psboot or for every entry"),
+        (_, true) => Err("an option for psboot"),
         // The firmware would start any kernel; psboot's Linux, locked down, only a signed one.
-        _ if lockdown && !sb => Err("a lockdown without Secure Boot"),
-        _ => Ok((entry, lockdown)),
+        _ if !sb && o.pass.iter().any(|w| w == LOCKDOWN) => Err("a lockdown without Secure Boot"),
+        _ => Ok(o),
     }
 }
 
-/// `e`'s arguments as psboot's Linux gives them, with [`LOCKDOWN`] if `lockdown`. `own`: its UKI's command line, which
-/// alone counts under Secure Boot: nothing is given with it, the word neither, as psboot's Linux adds nothing to it.
-fn arguments(e: &Entry, implied: bool, lockdown: bool, own: Option<&str>) -> Result<String, Why> {
+/// `e`'s arguments as psboot's Linux gives them, with those for every entry (`pass`). `own`: its UKI's command line,
+/// which alone counts under Secure Boot (`sb`): nothing is added to it, as psboot's Linux adds nothing.
+fn arguments(e: &Entry, implied: bool, pass: &[String], own: Option<&str>, sb: bool) -> Result<String, Why> {
     let given = if implied { String::new() } else { e.options.join(" ") };
+    let lockdown = pass.iter().any(|w| w == LOCKDOWN);
     match own {
-        _ if !lockdown => Ok(given),
-        Some(own) if !own.trim().is_empty() => Ok(String::new()),
+        Some(own) if sb && !own.trim().is_empty() => return Ok(if lockdown { String::new() } else { given }),
         // psboot's Linux gives it the entry's and the word, which its stub may not take.
-        Some(_) => Err("a UKI without a command line of its own"),
-        None if words(e).any(|w| w == LOCKDOWN) => Ok(given),
-        None => {
-            let mut v: Vec<&str> = words(e).collect();
-            // After a "--" they are init's.
-            v.insert(v.iter().position(|w| *w == "--").unwrap_or(v.len()), LOCKDOWN);
-            Ok(v.join(" "))
-        }
+        Some(_) if lockdown => return Err("a UKI without a command line of its own"),
+        _ => {}
     }
+    let mut v: Vec<&str> = words(e).collect();
+    let mut more: Vec<&str> = pass.iter().map(|w| &w[..]).filter(|w| !v.contains(w)).collect();
+    if more.is_empty() {
+        return Ok(given);
+    }
+    let mut seen = vec![];
+    more.retain(|w| {
+        !seen.contains(w) && {
+            seen.push(*w);
+            true
+        }
+    });
+    // After a "--" they are init's.
+    let at = v.iter().position(|w| *w == "--").unwrap_or(v.len());
+    v.splice(at..at, more);
+    Ok(v.join(" "))
 }
 
 /// An entry's file.
@@ -156,6 +180,20 @@ fn info(f: &mut impl uki::Source, n: u32) -> Result<Option<uki::Info>, Why> {
     }
 }
 
+/// The variables of GRUB's environment block on the partition `root`: none without one, as GRUB has them unset.
+fn grubenv(root: &File) -> Result<Vec<(String, String)>, Why> {
+    for d in grub::DIRS {
+        match file::path(&format!("{d}/grubenv")).map(|p| root.find(&p)) {
+            Some(Ok(None)) => {}
+            Some(Ok(Some(mut f))) => {
+                return f.text(GRUB_MAX).map(|t| grub::env(&t)).ok_or("GRUB's variables do not read");
+            }
+            _ => return Err("GRUB's variables do not read"),
+        }
+    }
+    Ok(vec![])
+}
+
 /// The entries of the partition `root`, not in order. `state`: a UKI's CONDITION_s ([`type2`]).
 fn entries(bs: &BootServices, root: &File, state: impl Fn(&str) -> bool) -> Result<Vec<(Source, Entry)>, Why> {
     let mut v = vec![];
@@ -167,6 +205,9 @@ fn entries(bs: &BootServices, root: &File, state: impl Fn(&str) -> bool) -> Resu
     for name in in_dir(TYPE1, "conf")? {
         let text = open(&format!("{TYPE1}\\{name}")).and_then(|mut f| f.text(ENTRY_MAX)).ok_or(UNREAD)?;
         let Ok(Some(mut e)) = parse_with(&text, || None, |_| {}) else { continue };
+        if has_grub_vars(&e) {
+            grub_vars(&mut e, &grubenv(root)?);
+        }
         e.tries = counter(&name).1;
         let source = Source { dir: TYPE1, name, implied: e.options.is_empty() };
         if e.uki_url.is_none() {
@@ -298,7 +339,7 @@ unsafe fn load<'a>(
     bs: &BootServices,
     image: Handle,
     sb: bool,
-    lockdown: bool,
+    options: &Options,
     (dev, root): (Handle, &File),
     (source, e): &'a (Source, Entry),
 ) -> Result<Ready<'a>, Why> {
@@ -308,6 +349,9 @@ unsafe fn load<'a>(
         let info = file::path(&own).and_then(|p| root.open(&p)).and_then(|f| f.info());
         info.is_some_and(|(_, a)| !a.contains(FileAttribute::READ_ONLY))
     });
+    if options.counted && counts.is_some() {
+        return Err("psboot.count=always, which names the entry counted in its arguments");
+    }
     let is_linux = !e.linux.is_empty();
     let boots = if is_linux { &e.linux } else { e.efi.as_ref().ok_or("no kernel")? };
     let mut at = file::path(boots).ok_or("a path the firmware cannot take")?;
@@ -323,7 +367,7 @@ unsafe fn load<'a>(
         false => Some(info(&mut f, e.profile)?.ok_or("the UKI does not read")?.cmdline),
     };
     drop(f);
-    let mut options = arguments(e, source.implied, lockdown, uki_line.as_deref())?;
+    let mut options = arguments(e, source.implied, &options.pass, uki_line.as_deref(), sb)?;
     let data = read(boots).ok_or("the kernel does not read")?;
     let version = pe::Headers::read(data).and_then(|h| efi::le16(data, h.opt + 44)).unwrap_or(0);
     if is_linux && !e.initrd.is_empty() && version < TAKES_INITRD {
@@ -516,8 +560,8 @@ unsafe fn try_boot(
 ) -> Result<(), Why> {
     let asks = unsafe { Asks::read(st, bs, li) };
     let words = asks.words(own, sb);
-    let (entry, lockdown) = allowed(words.clone(), sb)?;
-    let choice = asks.choice(words, entry);
+    let mut options = allowed(words.clone(), sb)?;
+    let choice = asks.choice(words, options.entry.take());
     if unsafe { vars::read(st, &efi::PSBOOT, "PsbootOptionsOneShot") }.is_some() {
         return Err("PsbootOptionsOneShot");
     }
@@ -551,7 +595,7 @@ unsafe fn try_boot(
     };
     let picked = &list[at];
     plain(&picked.1)?;
-    let ready = unsafe { load(bs, image, sb, lockdown, (dev, &root), picked) }?;
+    let ready = unsafe { load(bs, image, sb, &options, (dev, &root), picked) }?;
     let forget = || unsafe {
         initrd::withdraw(bs);
         let _ = (bs.unload_image)(ready.kernel);
@@ -616,29 +660,57 @@ unsafe fn try_boot(
 mod tests {
     use super::*;
 
+    /// The entry and the arguments for every one.
+    fn of(words: &str, sb: bool) -> Result<(String, String), Why> {
+        allowed(words.split_whitespace(), sb).map(|o| (o.entry.unwrap_or_default(), o.pass.join(" ")))
+    }
+
     #[test]
     fn options_that_allow_it() {
-        let a = |s: &str| allowed(s.split_whitespace(), false);
-        assert_eq!([a(""), a("quiet loglevel=3 psboot.menu=0 psboot.theme=x")], [Ok((None, false)), Ok((None, false))]);
-        assert_eq!(a("psboot.direct=0 psboot.direct psboot.entry=a psboot.entry=b"), Ok((Some("b".into()), false)));
+        let a = |s: &str| of(s, false);
+        let ok = |entry: &str, pass: &str| Ok((entry.into(), pass.into()));
+        assert_eq!([a(""), a("quiet loglevel=3 psboot.menu=0 psboot.theme=x")], [ok("", ""), ok("", "")]);
+        assert_eq!(a("psboot.direct=0 psboot.direct psboot.entry=a psboot.entry=b"), ok("b", ""));
+        assert_eq!(a("psboot.kernel=bundle psboot.kernel=entry psboot.uefi=0 psboot.count=always"), ok("", ""));
+        // Arguments for every entry, but what is psboot's own start's.
+        assert_eq!(a("root=/dev/x rw nomodeset quiet a=1 psboot.wait=3 -- x"), ok("", "nomodeset a=1 x"));
         // Taken back: nothing to say.
         assert_eq!(a("psboot.direct=1 psboot.direct=0 x"), Err(""));
-        // Another option of psboot's, or an argument every entry gets.
-        assert!(
-            ["psboot.root=a", "psboot.plugin=1", "nomodeset", "--"].iter().all(|w| a(w).is_err_and(|e| !e.is_empty()))
-        );
+        // Another option of psboot's.
+        let not = ["psboot.root=a", "psboot.plugin=1", "psboot.kernel=bundle", "psboot.uefi.entry=a"];
+        assert!(not.iter().all(|w| a(w).is_err_and(|e| !e.is_empty())));
+        assert!(allowed(["psboot.count=always"].into_iter(), false).is_ok_and(|o| o.counted));
+    }
+
+    fn pass(words: &str) -> Vec<String> {
+        words.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn arguments_for_every_entry() {
+        let e =
+            |options: &[&str]| Entry { options: options.iter().map(|o| o.to_string()).collect(), ..Default::default() };
+        let of =
+            |options: &[&str], own| arguments(&e(options), options.is_empty(), &pass("x y x a"), own, false).unwrap();
+        // As psboot's Linux: each once, and the kernel's, not init's.
+        assert_eq!(of(&["a  b", "c"], None), "a b c x y");
+        assert_eq!(of(&["a -- b"], None), "a x y -- b");
+        assert_eq!(of(&[], None), "x y a");
+        // A UKI gets them after its own, which given ones replace; under Secure Boot its own are all it takes.
+        let uki = |pass: &[String], sb| arguments(&e(&["own line"]), true, pass, Some("own line"), sb).unwrap();
+        assert_eq!([uki(&pass("x"), false), uki(&[], false), uki(&pass("x"), true)], ["own line x", "", ""]);
     }
 
     #[test]
     fn a_signed_psboots_lockdown() {
-        let a = |s: &str, sb| allowed(s.split_whitespace(), sb);
-        assert_eq!(a("quiet loglevel=3 lockdown=integrity", true), Ok((None, true)));
-        assert!(a("lockdown=integrity", false).is_err() && a("lockdown=confidentiality", true).is_err());
+        assert_eq!(of("quiet loglevel=3 lockdown=integrity", true), Ok((String::new(), LOCKDOWN.into())));
+        assert!(of("lockdown=integrity", false).is_err());
 
+        let lockdown = |on| if on { pass(LOCKDOWN) } else { vec![] };
         // As psboot's Linux: once, and the kernel's, not init's.
-        let linux = |options: &str, lockdown| {
+        let linux = |options: &str, on| {
             let e = parse_with(&format!("linux /k\n{options}"), || None, |_| {}).unwrap().unwrap();
-            arguments(&e, e.options.is_empty(), lockdown, None).unwrap()
+            arguments(&e, e.options.is_empty(), &lockdown(on), None, true).unwrap()
         };
         assert_eq!(linux("options a  b\noptions c", true), "a b c lockdown=integrity");
         assert_eq!(linux("options a -- b", true), "a lockdown=integrity -- b");
@@ -648,7 +720,7 @@ mod tests {
 
         // A UKI's own line is all it gets, with the word or not; one without a line is for psboot's Linux.
         let e = Entry { options: vec!["a".into()], ..Default::default() };
-        let uki = |own, lockdown| arguments(&e, false, lockdown, Some(own));
+        let uki = |own, on| arguments(&e, false, &lockdown(on), Some(own), true);
         assert!(["x lockdown=integrity", "x", "x -- y"].iter().all(|own| uki(own, true).as_deref() == Ok("")));
         assert!(uki("", true).is_err() && uki(" ", true).is_err());
         assert_eq!(uki("x", false).as_deref(), Ok("a"));

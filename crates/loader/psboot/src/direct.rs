@@ -8,15 +8,12 @@ use crate::{Opts, Power, Want, bli, bls, log, measure, menu, power, title, ui};
 use psboot_blk::gpt::XBOOTLDR;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_core::home;
-use psboot_formats::bls::{Entry, has_grub_vars, parse, plain};
+use psboot_formats::bls::{Entry, plain};
 use psboot_formats::loader::MENU_ASKED;
 use psboot_rt::{MNT, efivar};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::Duration;
-
-/// A signed psboot.efi's word, which psboot-stub gives the OS too.
-pub(crate) const LOCKDOWN: &str = "lockdown=integrity";
 
 /// How long the screen says why, before the restart.
 const SHOWN: Duration = Duration::from_secs(3);
@@ -63,20 +60,10 @@ fn due(why: Option<&str>, once: bool) -> bool {
 fn startable(list: &[(PathBuf, Entry)], at: usize, root: &Path) -> bool {
     let (file, e) = &list[at];
     let dir = file.parent().and_then(|d| d.strip_prefix(root).ok()).unwrap_or(Path::new("")).to_string_lossy();
-    let type1 = dir.eq_ignore_ascii_case("loader/entries");
-    let own = type1 || dir.eq_ignore_ascii_case("EFI/Linux");
-    // In the list GRUB's variables are filled in.
-    let filled_in = || {
-        let text = psboot_rt::read_text(file, 64 << 10).unwrap_or_default();
-        !matches!(parse(&text), Ok(Some(e)) if !has_grub_vars(&e))
-    };
+    let own = ["loader/entries", "EFI/Linux"].iter().any(|d| dir.eq_ignore_ascii_case(d));
     let want = Want { name: bls::loader_id(file, e), good: false, once: true };
     let named = |(p, e): &(PathBuf, Entry)| want.is("", &bls::loader_id(p, e), false);
-    own && e.id.is_none()
-        && !e.missing
-        && plain(e).is_ok()
-        && list.iter().position(named) == Some(at)
-        && !(type1 && filled_in())
+    own && e.id.is_none() && !e.missing && plain(e).is_ok() && list.iter().position(named) == Some(at)
 }
 
 /// Whether psboot-stub reads the partition `dev`: the one psboot was started from, or its disk's XBOOTLDR.
@@ -118,7 +105,7 @@ mod tests {
                 let file = d.join(name);
                 fs::create_dir_all(file.parent().unwrap()).unwrap();
                 fs::write(&file, text).unwrap();
-                let mut e = parse(text).unwrap().unwrap();
+                let mut e = psboot_formats::bls::parse(text).unwrap().unwrap();
                 psboot_formats::bls::grub_vars(&mut e, &[]);
                 (file, e)
             };
@@ -127,7 +114,7 @@ mod tests {
         let one = |name: &str, text: &str| startable(&list(&[(name, text)]), 0, &d);
         assert!(one("loader/entries/a.conf", "linux /k\ninitrd /i\noptions root=UUID=1"));
         assert!(one("loader/entries/a+2-1.conf", "efi /EFI/os/a.efi"));
-        assert!(!one("loader/entries/a.conf", "linux /k\noptions x $tuned_params"));
+        assert!(one("loader/entries/a.conf", "linux /k\noptions x $tuned_params"));
         assert!(!one("loader/entries/a.conf", "linux /k\ndevicetree /d"));
         assert!(!one("boot/loader/entries/a.conf", "linux /k"), "a root's /boot");
         let uki = |name: &str, change: &dyn Fn(&mut Entry)| {

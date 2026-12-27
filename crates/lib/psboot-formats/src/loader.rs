@@ -256,12 +256,38 @@ pub const MENU_ASKED: &str = "the menu was asked for, for this boot only";
 
 /// Words of psboot's own command line that are its kernel's, quiet for its logo (psboot-build's UKI has them): an
 /// entry's say how quiet its boot is.
-pub const NOT_PASSED: [&str; 2] = ["quiet", "loglevel"];
+const NOT_PASSED: [&str; 2] = ["quiet", "loglevel"];
+
+/// The kernel's words with a value about psboot's own start (its root, init, initrd, image): no entry takes them.
+const ROOT_AND_INIT: [&str; 9] =
+    ["root", "rootflags", "rootfstype", "rootwait", "rootdelay", "init", "rdinit", "initrd", "BOOT_IMAGE"];
+
+/// Whether a word of psboot's own command line that is no option of psboot's, `key` with a value or without, is for
+/// every entry's kernel. `dashes`: after a `--`.
+pub fn passed(key: &str, value: bool, dashes: bool) -> bool {
+    match value {
+        // "--" would hand the rest to systemd.
+        false if ["--", "rw", "ro", "rootwait"].contains(&key) => false,
+        true if ROOT_AND_INIT.contains(&key) => false,
+        // After "--" the system's.
+        _ => dashes || !NOT_PASSED.contains(&key),
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn words_for_every_entry() {
+        assert!(
+            passed("mitigations", true, false) && passed("nomodeset", false, false) && passed("root", false, false)
+        );
+        assert!(["--", "rw", "ro", "rootwait", "quiet"].iter().all(|k| !passed(k, false, false)));
+        assert!(["root", "init", "BOOT_IMAGE", "loglevel"].iter().all(|k| !passed(k, true, false)));
+        assert!(passed("quiet", false, true) && !passed("root", true, true));
+    }
 
     #[test]
     fn a_restart_after_an_entry_that_did_not_start() {

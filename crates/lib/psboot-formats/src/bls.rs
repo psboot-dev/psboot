@@ -310,9 +310,6 @@ pub fn words(e: &Entry) -> impl Iterator<Item = &str> {
 /// That `e` is a kernel or UKI of its partition with its arguments and nothing more, which psboot-stub starts itself;
 /// else what it is not.
 pub fn plain(e: &Entry) -> Result<(), &'static str> {
-    if has_grub_vars(e) {
-        return Err("GRUB's variables in the entry");
-    }
     if e.uki_url.is_some() || e.program {
         return Err("the entry boots no kernel of its partition");
     }
@@ -407,7 +404,6 @@ mod tests {
         let p = |t: &str| plain(&parse_with(t, || None, |_| {}).unwrap().unwrap());
         assert_eq!(p("linux /k\ninitrd /i\noptions root=UUID=1 quiet"), Ok(()));
         for t in [
-            "linux /k\noptions $tuned_params",
             "linux /k\ndevicetree /d",
             "uki-url http://h/u",
             "efi-next-boot /p.efi",
