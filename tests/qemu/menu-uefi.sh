@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2015 # A && B || C: the run fails when either check does
 # The menu's runs, Wi-Fi and UEFI.
 
-# arm64 (emulated, slow) runs only what differs by architecture: uki, dt, and the pc and board runs.
+# arm64 (emulated, slow) runs only what differs by architecture: uki, dt, dt-direct, and the pc and board runs.
 if group menu; then
     run uki "PSBOOT-QEMU-FINAL.*psboot-test=uki-entry" "psboot.root=LABEL=KESP psboot.dir=LABEL=KESP"
     told uki "psboot: plugin test.psb" && told uki "psboot: plugin other.psb left out: its modules are for 0.0-other" ||
@@ -13,6 +13,46 @@ if [ "$ARCH" = aarch64 ]; then
     run dt "PSBOOT-QEMU-FINAL.*psboot-test=dt" "psboot.root=LABEL=kroot psboot.entry=dt"
     told dt "PSBOOT-QEMU-DT psboot,entry-dt!" ||
         { echo "dt: not the entry's DeviceTree"; grep -a "PSBOOT-QEMU-DT\|DeviceTree\|kexec" "$OUT/dt.log"; exit 1; }
+fi
+if [ "$ARCH" = aarch64 ] && group uefi && have dt-direct OVMF STUB; then
+    # The same by psboot-stub itself, through the firmware. In place of psboot's Linux, what says why it got the boot.
+    D="$W/direct" esp="$W/direct.img@@1M"
+    mkdir "$D"
+    cat > "$D/init" <<INIT
+#!/bin/sh
+b=/bin/busybox
+\$b mount -t devtmpfs dev /dev
+\$b mount -t sysfs sys /sys
+\$b mount -t efivarfs efivarfs /sys/firmware/efi/efivars
+exec > /dev/$CON
+echo "PSBOOT-QEMU-NOT-DIRECT \$(\$b tail -c +5 /sys/firmware/efi/efivars/StubNotDirect-* | \$b tr -d '\\0')"
+\$b sleep 1
+\$b poweroff -f
+INIT
+    {
+        base
+        echo "file /init $D/init 755"
+    } | t cpio > "$D/psboot.img"
+    ukify build --efi-arch "$EFI" --stub "$STUB" --linux "$PE" --uname "$KVER" --initrd "$D/psboot.img" --cmdline "$(b cmdline)" \
+        --output "$D/psboot.efi" > /dev/null
+    printf '%s\n' "title DeviceTree entry" "linux /vmlinuz" "initrd /final.img" "devicetree /test.dtb" \
+        "options console=$CON psboot-test=dt-direct" > "$D/dt.conf"
+    fat_disk "$W/direct.img" 254 ESP
+    mmd -i "$esp" ::/EFI ::/EFI/BOOT ::/loader ::/loader/entries
+    mcopy -i "$esp" "$D/psboot.efi" "::/EFI/BOOT/$BOOTEFI"
+    mcopy -i "$esp" "$PE" ::/vmlinuz
+    mcopy -i "$esp" "$W/final.img" "$W/root/boot/test.dtb" ::/
+    mcopy -i "$esp" "$D/dt.conf" ::/loader/entries/
+    vars
+    # With a keyboard, without which the stub starts nothing. acpi=off: the machine test.dtb is of (with ACPI and a
+    # firmware, QEMU leaves out a device it names), and the firmware has a DeviceTree of its own.
+    timeout 300 "${QEMU[@]}" -machine acpi=off -m 2048 -smp 2 -no-reboot -display none -device qemu-xhci -device usb-kbd \
+        -drive "file=$W/direct.img,format=raw,if=none,id=boot" -device "virtio-blk-pci,drive=boot,bootindex=0" \
+        -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF" -drive "if=pflash,format=raw,unit=1,file=$W/vars.fd" \
+        -serial "file:$OUT/dt-direct.log" || :
+    told dt-direct "PSBOOT-QEMU-FINAL.*psboot-test=dt-direct" && told dt-direct "PSBOOT-QEMU-DT psboot,entry-dt!" ||
+        { echo "dt-direct: not started by psboot-stub with the entry's DeviceTree"; tail -40 "$OUT/dt-direct.log"; exit 1; }
+    echo "dt-direct: $(said dt-direct | grep -aoE "PSBOOT-QEMU-DT .*")"
 fi
 if [ "$ARCH" != aarch64 ] && group menu; then
     # No EFI variables: counted for psboot.count=always, and the system told which file it is now.
