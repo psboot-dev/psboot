@@ -608,7 +608,7 @@ impl Out {
             title: label,
             text: note,
             warn,
-            choices: crate::tree::ask::lines(answers, pad),
+            choices: crate::tree::ask::answers(answers, pad),
             picked,
             hints,
             pad: pad.is_some(),

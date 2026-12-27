@@ -66,6 +66,15 @@ pub(crate) fn lines<'a>(keys: &[crate::bind::Shown<'a>], pad: Option<&crate::pad
     keys.iter().enumerate().filter_map(one).collect()
 }
 
+/// A question's answers as drawn with `pad`, by their places: one that no key gives has only what it says.
+pub(crate) fn answers<'a>(said: &[crate::bind::Shown<'a>], pad: Option<&crate::pad::Profile>) -> Vec<Line<'a>> {
+    let one = |(place, a): (usize, &crate::bind::Shown<'a>)| {
+        let (button, key, what) = a.line(pad);
+        Line { place, button, key, what }
+    };
+    said.iter().enumerate().map(one).collect()
+}
+
 /// `t` cut to [`CHARS_MAX`] characters.
 fn cut(t: &str) -> &str {
     t.char_indices().nth(CHARS_MAX).map_or(t, |(i, _)| &t[..i])
@@ -410,7 +419,7 @@ mod tests {
         said.iter().enumerate().map(line).collect()
     }
 
-    const CONFIRM: &[(&str, &str, &str)] = &[("dpad", "→", "boot"), ("cross", "Enter", "back")];
+    const CONFIRM: &[(&str, &str, &str)] = &[("", "", "boot"), ("cross", "Enter", "back")];
     const RESTART: &[(&str, &str, &str)] = &[("cross", "Enter", "restart"), ("circle", "Esc", "back")];
     const DELETE: &[(&str, &str, &str)] = &[("cross", "Enter", "delete it"), ("circle", "Esc", "back")];
     const FIVE: &[(&str, &str, &str)] = &[
