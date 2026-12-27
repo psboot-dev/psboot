@@ -69,11 +69,16 @@ pub(super) fn typed_key(h: ui::Hot, sel: usize, at: &[At], kinds: &[char]) -> ui
     }
 }
 
+/// The page of the menu's keys.
+pub(super) fn keys_page() {
+    ui::read(title(), "Keys", &ui::keys(policy().edit, console().is_some()))
+}
+
 /// A typed key that ended the menu: its page, then the menu as it was (`r`); or Power's item, the
 /// firmware's setup after a question as in systemd-boot.
 pub(super) fn ended(h: ui::Hot, r: Resume, at: &[At]) -> Pick {
     match (h, power_item(h)) {
-        (ui::Hot::Help, _) => ui::read(title(), "Keys", &ui::keys(policy().edit, console().is_some())),
+        (ui::Hot::Help, _) => keys_page(),
         (ui::Hot::Themes, _) => themes::picker(console().is_some()),
         (ui::Hot::Status, _) => {
             let entries: Vec<(&str, &str)> = at.iter().map(|a| (a.name.as_str(), a.title.as_str())).collect();
