@@ -8,6 +8,8 @@
 #   PSBOOT_WITH=<set>,...    the sets in psboot-<arch>.efi's initramfs, default bt,keymap,net,pad
 #   PSBOOT_HOSTAP=<dir>      build/hostap.sh's wpa_supplicant and hostapd, built there unless both are; default: a scratch one
 #   DROPBEAR_DIR=<dir>       build/dropbear.sh's dropbear, built there unless it is; default: a scratch one
+#   BUSYBOX_DIR=<dir>        build/busybox.sh's busybox, built there unless it is or PSBOOT_BUSYBOX= names one; default: a
+#                            scratch one
 #   UBOOT_SHIM=<file>        uefi/build.sh's (KEPT= as it takes it), made there: on the ESP, and on x86_64 the uefi plugin's
 #   PSBOOT_BUILD_ID=<build>  the UKIs' version, as psboot-build takes it, and psboot's own (its menu's v); default: the
 #                            checkout's commit by its time, 202612140505g78a93b3, and none at the release's tag
@@ -30,6 +32,8 @@ out=$(realpath "$3")
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 hostap=$(realpath -m "${PSBOOT_HOSTAP:-$t/hostap}") dropbear=$(realpath -m "${DROPBEAR_DIR:-$t/dropbear}")
+busybox=$(realpath -m "${BUSYBOX_DIR:-$t/busybox}")
+[ -z "${PSBOOT_BUSYBOX:-}" ] || PSBOOT_BUSYBOX=$(realpath "$PSBOOT_BUSYBOX")
 shim=${UBOOT_SHIM:+$(realpath -m "$UBOOT_SHIM")}
 [ -z "${KEPT:-}" ] || KEPT=$(realpath -m "$KEPT")
 cd "$(dirname "$0")/.."
@@ -48,6 +52,10 @@ if [ ! -e "$hostap/wpa_supplicant" ] || [ ! -e "$hostap/hostapd" ]; then
     bash build/hostap.sh "$hostap"
 fi
 [ -e "$dropbear/dropbear" ] || bash build/dropbear.sh "$dropbear"
+if [ -z "${PSBOOT_BUSYBOX:-}" ]; then
+    [ -e "$busybox/busybox" ] || bash build/busybox.sh "$busybox"
+    PSBOOT_BUSYBOX=$busybox/busybox
+fi
 # A target's std: rustup's, else (a distribution's Rust without it) core and alloc built from rust-src.
 std() {
     ! command -v rustup > /dev/null || rustup target add "$1" >&2
@@ -70,7 +78,7 @@ if [ -n "$shim" ]; then
     [ "$arch" != x86_64 ] || export UBOOT_SHIM="$shim"
 fi
 
-export PSBOOT_ARCH="$arch" PSBOOT_WITH="${PSBOOT_WITH-bt,keymap,net,pad}"
+export PSBOOT_ARCH="$arch" PSBOOT_BUSYBOX PSBOOT_WITH="${PSBOOT_WITH-bt,keymap,net,pad}"
 export PSBOOT_FILES="$g/libpsboot_files.so" PSBOOT_BOOTC="$g/libpsboot_bootc.so" PSBOOT_HTTPS="$g/libpsboot_https.so" \
     PSBOOT_WINDOWS="$g/libpsboot_windows.so" PSBOOT_LIVE="$r/psboot-live" PSBOOTCTL="$r/psbootctl" \
     PSBOOT_WINPE="${d:-winpe/target}/$arch-pc-windows-msvc/release/psboot-winpe.exe" \

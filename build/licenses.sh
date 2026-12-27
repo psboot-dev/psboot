@@ -16,6 +16,7 @@ kernel=$(cat kernel/version) uboot=$(cat uefi/u-boot.rev) dropbear=$(ver dropbea
 rust=$(rustc -V | cut -d' ' -f2)
 bb=${PSBOOT_BUSYBOX:-$(command -v busybox || true)}
 busybox=$([ -z "$bb" ] || "$bb" 2>&1 | sed -n '1s/^BusyBox \(.*\) multi-call binary.*/\1/p')
+# A build of build/busybox.sh's says where it is from.
 distro="its version's source package of the build machine's distribution"
 # The version build/hostap.sh linked wpa_supplicant with.
 linked() { [ ! -f "$hostap/linked" ] || awk -v n="$1" '$1 == n { print $2 }' "$hostap/linked"; }
@@ -35,7 +36,11 @@ crates() {
         row Linux "$kernel" GPL-2.0-only \
             "https://cdn.kernel.org/pub/linux/kernel/v${kernel%%.*}.x/linux-$kernel.tar.xz, unmodified, configured by psboot-<arch>.config"
     fi
-    row BusyBox "${busybox:-?}" GPL-2.0-only "$distro"
+    if [ -f "$bb.source" ]; then
+        row BusyBox "$(ver busybox)" GPL-2.0-only "$(cat "$bb.source")"
+    else
+        row BusyBox "${busybox:-?}" GPL-2.0-only "$distro"
+    fi
     row wpa_supplicant "$wpa" BSD-3-Clause "https://w1.fi/releases/wpa_supplicant-$wpa.tar.gz (the wifi set)"
     row OpenSSL "$(linked OpenSSL)" Apache-2.0 "in wpa_supplicant: $distro"
     row libnl "$(linked libnl)" LGPL-2.1-only "in wpa_supplicant: $distro"
@@ -46,7 +51,7 @@ crates() {
         "https://github.com/mkj/dropbear/tree/$dropbear (the remote plugin)"
     [ -z "$shim" ] || row U-Boot "$uboot" GPL-2.0-or-later \
         "https://github.com/u-boot/u-boot/tree/$uboot with psboot's uefi/u-boot.patch (uboot-shim)"
-    row musl "" MIT "https://musl.libc.org: the static programs' (rustc $rust's musl targets, or the build machine's musl-gcc) and Dropbear's"
+    row musl "" MIT "https://musl.libc.org: the static programs' (rustc $rust's musl targets, or the build machine's musl-gcc), Dropbear's and BusyBox's"
     row libunwind "" "Apache-2.0 WITH LLVM-exception" \
         "https://github.com/llvm/llvm-project: rustc $rust's musl targets, or its release $(ver libunwind)"
     row "Rust's core, alloc and std" "$rust" "MIT OR Apache-2.0" "https://github.com/rust-lang/rust/tree/$rust"

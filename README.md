@@ -93,7 +93,7 @@ licence and source. The menu's font is [Inter](https://rsms.me/inter/) (`crates/
 log's over the boot logo [Terminus Font](https://terminus-font.sourceforge.net/) (`crates/loader/psboot-ui/fonts/terminus`,
 OFL-1.1). The keymap plugin's layouts type what [xkeyboard-config](https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config)'s
 symbols of the same name do; its notices are `crates/tools/psboot-build/keymaps.COPYING`. The release's files and the images on ghcr.io also carry Linux (GPL-2.0-only: kernel.org's release in
-`kernel/version`, unmodified, with `kernel/<arch>.config`) and BusyBox (GPL-2.0, Ubuntu's source package); the
+`kernel/version`, unmodified, with `kernel/<arch>.config`) and BusyBox (GPL-2.0-only: `build/versions`' commit, configured by `build/busybox.sh`); the
 remote plugin Dropbear (MIT, parts BSD-2-Clause and public domain: its `LICENSE` at `build/versions`' commit).
 unkernel's SDK is MIT and its kernel GPL-2.0. The logo's Tux is Larry Ewing's, drawn in vector by Garrett LeSage
 ([garrett/Tux](https://github.com/garrett/Tux), CC0) and flattened. The word psboot of uboot-shim's BGRT

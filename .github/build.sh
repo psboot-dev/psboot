@@ -4,7 +4,7 @@
 #   busybox, what the kernel, hostap and U-Boot build with, the packages the job adds, and Rust; the caches' keys
 #   (.github/key.sh) to $GITHUB_OUTPUT
 # Usage: .github/build.sh psboot <arch>
-#   build/psboot.sh into work/psboot, on work/psboot-kernel, with the caches' hostap, dropbear and U-Boot
+#   build/psboot.sh into work/psboot, on work/psboot-kernel, with the caches' hostap, busybox, dropbear and U-Boot
 # Usage: .github/build.sh platform <arch>
 #   psboot-install, and in work/platform what platform repositories take besides the release's files
 set -eu
@@ -18,8 +18,8 @@ tools)
     sh .github/key.sh "$arch" >> "${GITHUB_OUTPUT:-/dev/stdout}"
     ;;
 psboot)
-    PSBOOT_HOSTAP=work/hostap DROPBEAR_DIR=work/dropbear UBOOT_SHIM=work/uboot-shim KEPT=work/u-boot \
-        sh build/psboot.sh "$arch" work/psboot-kernel work/psboot
+    PSBOOT_HOSTAP=work/hostap BUSYBOX_DIR=work/busybox DROPBEAR_DIR=work/dropbear UBOOT_SHIM=work/uboot-shim \
+        KEPT=work/u-boot sh build/psboot.sh "$arch" work/psboot-kernel work/psboot
     ;;
 platform)
     sh build/install.sh "$arch"

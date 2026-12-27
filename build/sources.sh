@@ -1,8 +1,8 @@
 #!/bin/sh
 # What the build downloads, into <dir>, for builds without network (PSBOOT_SOURCES=<dir>): the kernel and its signed
-# checksums; at build/versions' versions, hostap's wpa_supplicant and hostapd, dropbear, and the libunwind build/musl.sh
-# builds when rust-src has none; U-Boot at uefi/u-boot.rev. The kernel, hostap and libunwind are checked where they
-# are used; the dropbear and U-Boot archives are what the fetch by commit gave.
+# checksums; at build/versions' versions, hostap's wpa_supplicant and hostapd, dropbear, busybox, and the libunwind
+# build/musl.sh builds when rust-src has none; U-Boot at uefi/u-boot.rev. The kernel, hostap and libunwind are checked where they
+# are used; the dropbear, busybox and U-Boot archives are what the fetch by commit gave.
 # Usage: build/sources.sh <dir>
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,3 +29,6 @@ git -C "$t" archive --prefix="u-boot-$rev/" -o "$out/u-boot-$rev.tar.gz" "$rev"
 d=$(ver dropbear)
 git -C "$t" fetch -q --depth 1 https://github.com/mkj/dropbear "$d"
 git -C "$t" archive --prefix="dropbear-$d/" -o "$out/dropbear-$d.tar.gz" "$d"
+b=$(ver busybox)
+git -C "$t" fetch -q --depth 1 https://github.com/vda-linux/busybox_mirror "$b"
+git -C "$t" archive --prefix="busybox-$b/" -o "$out/busybox-$b.tar.gz" "$b"
