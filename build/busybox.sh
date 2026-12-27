@@ -46,14 +46,20 @@ done
 # No build time in it.
 export KCONFIG_NOTIMESTAMP=1
 cd "$W/src"
+said() { tail -30 "$W/make.log"; exit 1; }
 {
     make defconfig
     for c in $OFF; do sed -i "s/^CONFIG_$c=y$/# CONFIG_$c is not set/" .config; done
     for c in STATIC $ON; do sed -i "s/^# CONFIG_$c is not set$/CONFIG_$c=y/" .config; done
     # The options of those that are on.
     make oldconfig < <(yes '')
-    make -j"${PSBOOT_JOBS:-$(nproc)}" CC="musl-gcc -idirafter $W/include"
-} > "$W/make.log" 2>&1 || { tail -30 "$W/make.log"; exit 1; }
+} > "$W/make.log" 2>&1 || said
+# An update that drops or renames an option, or turns one back, fails here.
+lost=
+for c in $OFF; do grep -qx "# CONFIG_$c is not set" .config || lost+=" $c"; done
+for c in STATIC $ON; do grep -qx "CONFIG_$c=y" .config || lost+=" $c=y"; done
+[ -z "$lost" ] || { echo "build/busybox.sh's options that are not so in busybox's .config:$lost" >&2; exit 1; }
+make -j"${PSBOOT_JOBS:-$(nproc)}" CC="musl-gcc -idirafter $W/include" > "$W/make.log" 2>&1 || said
 cp busybox "$OUT/"
 # For build/licenses.sh.
 echo "https://github.com/vda-linux/busybox_mirror/tree/$REV, configured by build/busybox.sh" > "$OUT/busybox.source"
