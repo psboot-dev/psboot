@@ -45,8 +45,8 @@ mod volumes;
 mod wifi;
 
 pub use boot::Boot;
-pub(crate) use boot::{Files, arguments, entry_on, failed_boot, mount};
 use boot::{LATE, boot_entry, picked_on};
+pub(crate) use boot::{arguments, entry_on, failed_boot, mount};
 #[cfg(any(feature = "bt", feature = "net"))]
 pub(crate) use host::has_modules;
 pub use host::{Picked, Place, Plugin, Submenu, Systems, builtin, stop};

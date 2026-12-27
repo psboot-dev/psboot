@@ -1,5 +1,6 @@
 //! What is typed to boot, at the command line or in an entry's editor: GRUB's `linux` and `initrd`, and `uki`
 //! for a unified kernel image, their files on the root mounted on /mnt. Under Secure Boot none of it is taken.
+use crate::boot::Edited;
 use crate::scratch;
 use psboot_core::{bls, uki};
 use psboot_formats::cpio;
@@ -18,6 +19,8 @@ pub(crate) struct Typed {
     pub root: Option<PathBuf>,
     linux: Option<(PathBuf, Vec<String>)>,
     initrd: Vec<PathBuf>,
+    /// The file the last `linux` or `uki` names.
+    named: PathBuf,
 }
 
 impl Typed {
@@ -49,6 +52,7 @@ impl Typed {
         }
         let mut args = rest.split_whitespace();
         let file = self.file(args.next().ok_or_else(|| format!("{word} <file> [<argument>...]"))?)?;
+        self.named = file.clone();
         let kernel = match word {
             "uki" => {
                 let (kernel, initrd) =
@@ -85,17 +89,13 @@ pub(crate) fn no_initrd() -> Result<PathBuf, String> {
 }
 
 /// What an entry's lines boot, as its editor has them, each one of the commands here, their files on `root`.
-pub(crate) fn lines(
-    root: Option<PathBuf>,
-    lines: &[String],
-    locked: bool,
-) -> Result<(PathBuf, PathBuf, Vec<String>), String> {
+pub(crate) fn lines(root: Option<PathBuf>, lines: &[String], locked: bool) -> Result<Edited, String> {
     let mut t = Typed { root, ..Default::default() };
     for l in lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
         let (word, rest) = l.split_once(char::is_whitespace).map_or((l, ""), |(w, r)| (w, r.trim()));
         t.command(word, rest, locked).ok_or_else(|| format!("{word}: only linux, initrd and uki here"))??;
     }
-    t.files(locked)
+    Ok(Edited { files: t.files(locked)?, named: t.named })
 }
 
 /// The files an entry's lines name, as a plugin's `fetch` takes them: every one of an initrd line, the first of
@@ -194,7 +194,8 @@ mod tests {
         let (k, i) = (d.join("boot/vmlinuz-2"), d.join("boot/initrd.img"));
         let entry = [format!(" linux {}  quiet rw", k.display()), String::new(), format!("initrd {}", i.display())];
         assert_eq!(named(&entry), [k.display().to_string(), i.display().to_string()]);
-        assert_eq!(lines(None, &entry, false), Ok((k, i, vec!["quiet".to_string(), "rw".into()])));
+        let files = (k.clone(), i, vec!["quiet".to_string(), "rw".into()]);
+        assert_eq!(lines(None, &entry, false), Ok(Edited { files, named: k }));
         let two = ["uki /a.efi quiet".to_string(), "initrd /one.img  /two.img".into()];
         assert_eq!(named(&two), ["/a.efi", "/one.img", "/two.img"]);
         for (bad, why) in [
