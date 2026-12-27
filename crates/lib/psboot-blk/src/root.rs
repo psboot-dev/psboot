@@ -3,6 +3,7 @@
 //! then by partition type, on the disks a [`Disks`] names.
 use crate::gpt::{self, ESP, Entry, TYPES, XBOOTLDR};
 use crate::probe::{Fs, probe};
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,10 @@ pub trait Disks {
     fn disks(&self) -> Vec<(PathBuf, u64)>;
     /// The device node of partition n.
     fn partition(&self, disk: &Path, n: u32) -> Option<PathBuf>;
+    /// [`Disks::partition`] of `disk`, for many of its partitions.
+    fn nodes<'a>(&'a self, disk: &'a Path) -> Box<dyn Fn(u32) -> Option<PathBuf> + 'a> {
+        Box::new(move |n| self.partition(disk, n))
+    }
     /// Every node that may hold a file system, in the order to look at them.
     fn devices(&self) -> Vec<PathBuf>;
 
@@ -28,7 +33,8 @@ pub trait Disks {
 
     /// Those of the whole disk `disk`.
     fn partitions_of(&self, disk: &Path, sector: u64) -> Vec<Part> {
-        let part = |entry: Entry| Some(Part { dev: self.partition(disk, entry.n)?, entry });
+        let node = self.nodes(disk);
+        let part = |entry: Entry| Some(Part { dev: node(entry.n)?, entry });
         gpt::table(disk, sector).into_iter().filter_map(part).collect()
     }
 
@@ -75,14 +81,13 @@ pub trait Disks {
     /// where the Boot Loader Specification puts the entries of the root on dev.
     fn colocated(&self, dev: &Path, boots: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
         self.disks().into_iter().find_map(|(disk, sector)| {
-            let parts: Vec<(PathBuf, Entry)> =
-                gpt::table(&disk, sector).into_iter().filter_map(|e| Some((self.partition(&disk, e.n)?, e))).collect();
-            if !parts.iter().any(|(d, _)| d == dev) {
+            let parts = self.partitions_of(&disk, sector);
+            if !parts.iter().any(|p| p.dev == dev) {
                 return None;
             }
             [XBOOTLDR, ESP]
                 .iter()
-                .find_map(|t| parts.iter().filter(|(_, e)| e.kind == *t).map(|(d, _)| d.clone()).find(|d| boots(d)))
+                .find_map(|t| parts.iter().filter(|p| p.entry.kind == *t).map(|p| p.dev.clone()).find(|d| boots(d)))
         })
     }
 
@@ -198,6 +203,13 @@ pub fn whole_disks(sys: &Path) -> Vec<String> {
 /// The SCSI peripheral type of a CD or DVD drive, which every optical drive Linux names sr has.
 const SCSI_ROM: &str = "5";
 
+/// The names of a disk's partitions by their numbers, `dir` being its sysfs directory.
+fn numbered(dir: &Path) -> BTreeMap<u32, String> {
+    let number = |c: &fs::DirEntry| fs::read_to_string(c.path().join("partition")).ok()?.trim().parse().ok();
+    let children = fs::read_dir(dir).into_iter().flatten().flatten();
+    children.filter_map(|c| Some((number(&c)?, c.file_name().into_string().ok()?))).collect()
+}
+
 impl Disks for Sysfs {
     fn disks(&self) -> Vec<(PathBuf, u64)> {
         let names = ordered(whole_disks(&sys()));
@@ -214,12 +226,12 @@ impl Disks for Sysfs {
     }
 
     fn partition(&self, disk: &Path, n: u32) -> Option<PathBuf> {
-        let (dir, n) = (sys().join(disk.file_name()?), n.to_string());
-        fs::read_dir(dir)
-            .ok()?
-            .flatten()
-            .find(|c| fs::read_to_string(c.path().join("partition")).is_ok_and(|p| p.trim() == n))
-            .map(|c| Path::new("/dev").join(c.file_name()))
+        self.nodes(disk)(n)
+    }
+
+    fn nodes<'a>(&'a self, disk: &'a Path) -> Box<dyn Fn(u32) -> Option<PathBuf> + 'a> {
+        let names = disk.file_name().map(|d| numbered(&sys().join(d))).unwrap_or_default();
+        Box::new(move |n| names.get(&n).map(|c| Path::new("/dev").join(c)))
     }
 
     fn devices(&self) -> Vec<PathBuf> {
@@ -290,6 +302,9 @@ mod tests {
             (disk_in(&sys, "sdb1"), disk_in(&sys, "nvme0n1p1"), disk_in(&sys, "sda")),
             ("sdb".into(), "nvme0n1".into(), "sda".into())
         );
+        let numbers = |d: &str| numbered(&sys.join(d));
+        assert_eq!(numbers("nvme0n1"), BTreeMap::from([(1, "nvme0n1p1".to_string())]));
+        assert!(numbers("mmcblk0").is_empty() && numbers("gone").is_empty());
         let names = || ["nvme0n1", "sda", "sda1", "sdb", "sdb1", "nvme0n1p1", "mmcblk0"].map(String::from).to_vec();
         let own = |n: &str| if removable(&sys, n) { REMOVABLE } else { FIXED };
         assert_eq!(ordered_by(names(), &own), ["mmcblk0", "sdb", "sdb1", "nvme0n1", "nvme0n1p1", "sda", "sda1"]);
