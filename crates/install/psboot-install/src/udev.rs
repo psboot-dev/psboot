@@ -102,6 +102,7 @@ fn props_in(sys: &Path, dev: &Path, name: &str, table: Read) -> Vec<(String, Str
 /// on and its partitions, by `table`, for lsblk where no udev runs; false when that
 /// disk's table is an ordinary one.
 pub fn write_db(root: &Path, name: &str, table: Table) -> std::io::Result<bool> {
+    settle();
     write_db_in(Path::new(SYS), Path::new("/dev"), root, name, &table)
 }
 
@@ -115,7 +116,14 @@ pub fn write_db_one_esp(
     name: &str,
     show: impl Fn(&[Entry], u32) -> Option<u32>,
 ) -> std::io::Result<Option<u32>> {
+    settle();
     write_db_one_esp_in(Path::new(SYS), Path::new("/dev"), root, name, show)
+}
+
+/// Waits until a udev that runs has handled the events so far: of partitions just added, say, whose entries it would
+/// otherwise write over ours, without a type where it cannot read the table.
+fn settle() {
+    crate::ok("udevadm", &["settle", "--timeout=10"]);
 }
 
 fn write_db_one_esp_in(
