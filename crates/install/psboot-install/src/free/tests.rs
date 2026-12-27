@@ -808,7 +808,7 @@ fn the_shared_esp_once_the_root_is_in() {
         sector: 4096,
         was: was.clone(),
         entry: e(n, 30, 39, gpt::ROOT),
-        esp,
+        esp: esp.map(|n| (n, vec![])),
     };
     let free = |a: At| Free { at: Some(a), ..Free::new("nvme0n1", 1, None, None) };
     let t = free(at(3, Some(2)));

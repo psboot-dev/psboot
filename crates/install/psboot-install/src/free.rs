@@ -283,7 +283,7 @@ pub fn remove(drive: &str, n: u32, name: Option<&str>, esp: Option<&str>, yes: b
     if let Some((esp, (uuid, _))) = &owned {
         let out: Vec<Entry> = was.iter().filter(|x| x.n == n || moved.contains(x)).cloned().collect();
         not_in_use(&disk, sector, &out)?;
-        esp::clean_on(esp, uuid)?;
+        esp::clean_on(esp, uuid, None)?;
     }
     take_out(&disk, sector, &was, n)?;
     log(&format!("{part} ({}) deleted{}", e.name, then.trim_end_matches('.').replace(" Then", ";")));
@@ -374,20 +374,25 @@ pub fn devices(dev: &str, esp: &str) -> Res {
 }
 
 /// What the method put on `esp` for the root on `part` deleted ([`esp::clean`]), after a failed install: nothing
-/// where `part` has no root's file system yet.
-pub fn clean_after(esp: &str, part: &str) -> Res {
+/// where `part` has no root's file system yet. `before`: bootc's directories of kernels that were there.
+pub fn clean_after(esp: &str, part: &str, before: &[String]) -> Res {
     if mounts::of(esp).iter().any(|m| m.starts_with(runtime::DIR)) {
         runtime::unmount(Path::new(runtime::DIR))?;
     }
     match esp::root_uuid(part) {
-        Some(uuid) => esp::clean_on(esp, &uuid),
+        Some(uuid) => esp::clean_on(esp, &uuid, Some(before)),
         None => Ok(()),
     }
 }
 
 /// For a backend that keeps its boot files on an ESP: the number on `disk`, whose GPT has `was`, of `esp`, the one
-/// psboot was started from, when it can take them beside psboot's.
-pub fn shared_with_psboot(root: &Root, esp: Option<&str>, disk: &str, was: &[Entry]) -> Res<Option<u32>> {
+/// psboot was started from, when it can take them beside psboot's; and bootc's directories of kernels there now.
+pub fn shared_with_psboot(
+    root: &Root,
+    esp: Option<&str>,
+    disk: &str,
+    was: &[Entry],
+) -> Res<Option<(u32, Vec<String>)>> {
     match (root.backend.uses_esp(), esp) {
         (false, _) => Ok(None),
         (true, None) => Err(format!(
@@ -396,25 +401,26 @@ pub fn shared_with_psboot(root: &Root, esp: Option<&str>, disk: &str, was: &[Ent
             root.backend.name()
         )),
         (true, Some(esp)) => {
-            let s = esp::found(esp, disk, was).map_err(|e| format!("{e}; not changing {disk}"))?;
+            let (s, kernels) = esp::found(esp, disk, was).map_err(|e| format!("{e}; not changing {disk}"))?;
             s.refused().map_err(|e| format!("{esp}: {e}; not changing {disk}"))?;
             log(&format!(
                 "{esp}: {} on its ESP beside psboot's files, which stay as they are; {} MiB free there",
                 root.backend.name(),
                 s.free >> 20
             ));
-            Ok(esp::number_on(esp, disk))
+            Ok(esp::number_on(esp, disk).map(|n| (n, kernels)))
         }
     }
 }
 
-/// Where [`Free::find`] puts the root, and the ESP it shares with psboot: its number now, and once the root is in.
+/// Where [`Free::find`] puts the root, and the ESP it shares with psboot ([`shared_with_psboot`]): its number now, and
+/// once the root is in.
 struct At {
     disk: String,
     sector: u64,
     was: Vec<Entry>,
     entry: Entry,
-    esp: Option<u32>,
+    esp: Option<(u32, Vec<String>)>,
 }
 
 impl At {
@@ -422,7 +428,7 @@ impl At {
     fn esp(&self) -> Option<String> {
         let moves =
             |n: u32| free::moved(&self.was, self.entry.n, true, free::Slots::of(&self.was)).iter().any(|x| x.n == n);
-        self.esp.map(|n| part_path(&self.disk, if moves(n) { n + 1 } else { n }))
+        self.esp.as_ref().map(|&(n, _)| part_path(&self.disk, if moves(n) { n + 1 } else { n }))
     }
 }
 
@@ -467,7 +473,7 @@ impl Target for Free {
             entry.name,
             ((entry.last_lba + 1 - entry.first_lba) * sector) >> 20
         ));
-        if let Some(n) = esp {
+        if let Some((n, _)) = esp {
             let others: Vec<String> = was.iter().filter(|x| x.n != n).map(|x| part_path(&disk, x.n)).collect();
             crate::target::none_writable(&others).map_err(|e| format!("{e}; not changing {disk}"))?;
         }
@@ -508,7 +514,7 @@ impl Target for Free {
         let (disk, e) = (&a.disk, &a.entry);
         let part = format!("{} ({})", part_path(disk, e.n), e.name);
         if let Some(esp) = a.esp()
-            && let Err(x) = clean_after(&esp, &part_path(disk, e.n))
+            && let Err(x) = clean_after(&esp, &part_path(disk, e.n), a.esp.as_ref().map_or(&[], |(_, k)| k))
         {
             return Err(format!(
                 "{part}, made for it, not removed: {x}; remove it with {} remove {disk} {} --name {} --esp {esp}",

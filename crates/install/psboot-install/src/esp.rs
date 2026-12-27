@@ -1,9 +1,10 @@
 //! The ESP that a composefs system in free space shares with psboot, which was started from it: bootc puts the
 //! system's kernels under `EFI/Linux` there and its entries in `loader/entries`, which the system owns; psboot's files
 //! stay as they are. What is on it is read here before an install. What is the system's is deleted here after a
-//! failed install and on `remove`: its entries, which name its root by `root=UUID=` (in `loader/entries` and an
-//! upgrade's `loader/entries.staged`), the files under `EFI/Linux` they name that no other entry names, then the
-//! directories that left empty under `EFI/Linux`, `loader/entries.staged` and `loader/entries`. Nothing else.
+//! failed install and on `remove`: the files under `EFI/Linux` that its entries name and no other does, then those
+//! entries, which name its root by `root=UUID=` (in `loader/entries` and an upgrade's `loader/entries.staged`), then
+//! the directories that left empty under `EFI/Linux`, `loader/entries.staged` and `loader/entries`. After a failed
+//! install also bootc's directories of kernels that were not there before it. Nothing else.
 use crate::update::{esp_ok, free, mounted};
 use crate::{Res, dev_name, log, mounts, sysfs};
 use psboot_blk::gpt::{self, Entry};
@@ -20,6 +21,8 @@ pub const STAGED: &str = "loader/entries.staged";
 const LOADER_CONF: &str = "loader/loader.conf";
 /// Where bootc puts the kernels: only files under it are deleted.
 const KERNELS: &str = "EFI/Linux";
+/// What bootc's directories there start with.
+const BOOTC: &str = "bootc_composefs-";
 /// The most an entry may be.
 const ENTRY_MAX: u64 = 64 << 10;
 
@@ -31,8 +34,8 @@ pub fn number_on(esp: &str, disk: &str) -> Option<u32> {
 }
 
 /// What `esp` is to a composefs system in the free space of `disk`, whose GPT has `table`: read with it mounted
-/// read-only, where it is FAT and mounted nowhere. Writes nothing.
-pub fn found(esp: &str, disk: &str, table: &[Entry]) -> Res<SharedEsp> {
+/// read-only, where it is FAT and mounted nowhere; and bootc's [`kernels`] on it. Writes nothing.
+pub fn found(esp: &str, disk: &str, table: &[Entry]) -> Res<(SharedEsp, Vec<String>)> {
     let n = number_on(esp, disk);
     let kind = |e: &&Entry| Some(e.n) == n && e.kind.eq_ignore_ascii_case(gpt::ESP);
     let mut s = SharedEsp {
@@ -42,11 +45,22 @@ pub fn found(esp: &str, disk: &str, table: &[Entry]) -> Res<SharedEsp> {
         mounted: mounts::of(esp).first().map(|m| m.display().to_string()),
         ..SharedEsp::default()
     };
+    let mut there = vec![];
     if s.esp && s.fat && s.mounted.is_none() {
-        (s.entries, s.loader_conf, s.free) =
-            mounted(esp, true, |top| Ok((has_entries(top), top.join(LOADER_CONF).exists(), free(top)?.0)))?;
+        (s.entries, s.loader_conf, s.free, there) = mounted(esp, true, |top| {
+            Ok((has_entries(top), top.join(LOADER_CONF).exists(), free(top)?.0, kernels(top)))
+        })?;
     }
-    Ok(s)
+    Ok((s, there))
+}
+
+/// bootc's directories of kernels on the ESP at `top`, by paths from there.
+fn kernels(top: &Path) -> Vec<String> {
+    let dirs = fs::read_dir(top.join(KERNELS)).into_iter().flatten().flatten();
+    let dirs = dirs.filter(|d| d.file_type().is_ok_and(|t| t.is_dir()));
+    let names = dirs.map(|d| d.file_name().to_string_lossy().into_owned());
+    let bootcs = names.filter(|n| n.get(..BOOTC.len()).is_some_and(|start| same(start, BOOTC)));
+    bootcs.map(|n| format!("{KERNELS}/{n}")).collect()
 }
 
 /// `loader/entries` has a `.conf`, or `loader/entries.staged` is there.
@@ -62,7 +76,7 @@ pub fn root_uuid(part: &str) -> Option<String> {
 }
 
 /// What of the ESP at `top` is the root's whose file system has `uuid`, by paths from `top`: its entries, and the
-/// files under [`KERNELS`] they name that no other entry names.
+/// files under [`KERNELS`] that they name, or that are in a directory of `left`, and no other entry names.
 #[derive(Debug, Default, PartialEq)]
 pub struct Owned {
     pub entries: Vec<String>,
@@ -103,7 +117,7 @@ fn names_root(e: &bls::Entry, uuid: &str) -> bool {
     bls::words(e).any(|w| w.strip_prefix("root=UUID=").is_some_and(|u| u.eq_ignore_ascii_case(uuid)))
 }
 
-pub fn owned(top: &Path, uuid: &str) -> Owned {
+pub fn owned(top: &Path, uuid: &str, left: &[String]) -> Owned {
     let all: Vec<(String, Option<bls::Entry>)> = [ENTRIES, STAGED].iter().flat_map(|d| entries_in(top, d)).collect();
     let (mine, others): (Vec<_>, Vec<_>) =
         all.into_iter().partition(|(_, e)| e.as_ref().is_some_and(|e| names_root(e, uuid)));
@@ -111,7 +125,12 @@ pub fn owned(top: &Path, uuid: &str) -> Owned {
         others.iter().flat_map(|(_, e)| e.iter().flat_map(bls::entry_files)).filter_map(|p| named(&p)).collect();
     let kernels = format!("{KERNELS}/");
     let mut files: Vec<String> = vec![];
-    for p in mine.iter().flat_map(|(_, e)| e.iter().flat_map(bls::entry_files)).filter_map(|p| named(&p)) {
+    let within = |d: &String| {
+        let names = fs::read_dir(top.join(d)).into_iter().flatten().flatten().map(|f| f.file_name());
+        names.map(|n| format!("{d}/{}", n.to_string_lossy())).collect::<Vec<_>>()
+    };
+    let by_entry = mine.iter().flat_map(|(_, e)| e.iter().flat_map(bls::entry_files)).filter_map(|p| named(&p));
+    for p in by_entry.chain(left.iter().flat_map(within)) {
         let under = p.len() > kernels.len() && p.get(..kernels.len()).is_some_and(|start| same(start, &kernels));
         if under && !theirs.iter().any(|t| same(t, &p)) && !files.iter().any(|f| same(f, &p)) {
             files.push(p);
@@ -122,15 +141,20 @@ pub fn owned(top: &Path, uuid: &str) -> Owned {
 }
 
 /// [`owned`] deleted from the ESP at `top`, then the directories that left empty: those of the files under
-/// [`KERNELS`], `loader/entries.staged` and `loader/entries`. What was deleted, by paths from `top`.
-pub fn clean(top: &Path, uuid: &str) -> Res<Vec<String>> {
-    let o = owned(top, uuid);
+/// [`KERNELS`], `loader/entries.staged` and `loader/entries`. After a failed install, `before` it the [`kernels`]
+/// there: those made since go too, which bootc writes before the entry that names them. What was deleted, by paths from
+/// `top`.
+pub fn clean(top: &Path, uuid: &str, before: Option<&[String]>) -> Res<Vec<String>> {
+    let new = |before: &[String]| kernels(top).into_iter().filter(|d| !before.iter().any(|b| same(b, d))).collect();
+    let left: Vec<String> = before.map(new).unwrap_or_default();
+    let o = owned(top, uuid, &left);
     let mut gone = vec![];
-    for p in o.entries.iter().chain(&o.files) {
+    // The entries last: a run that is cut short finds the rest by them.
+    for p in o.files.iter().chain(&o.entries) {
         fs::remove_file(top.join(p)).map_err(|e| format!("{p}: {e}; deleted: {}", list(&gone)))?;
         gone.push(p.clone());
     }
-    let mut dirs: Vec<PathBuf> = vec![];
+    let mut dirs: Vec<PathBuf> = left.iter().map(PathBuf::from).collect();
     for f in &o.files {
         let mut d = Path::new(f).parent();
         while let Some(p) = d.filter(|p| p.components().count() > Path::new(KERNELS).components().count()) {
@@ -166,14 +190,14 @@ fn list(v: &[String]) -> String {
 pub fn owned_on(esp: &str, part: &str) -> Res<Option<(String, Owned)>> {
     let Some(uuid) = root_uuid(part) else { return Ok(None) };
     esp_ok(esp, "reading")?;
-    let o = mounted(esp, true, |top| Ok(owned(top, &uuid)))?;
+    let o = mounted(esp, true, |top| Ok(owned(top, &uuid, &[])))?;
     Ok(Some((uuid, o)))
 }
 
 /// [`clean`] on `esp` for the root of file system `uuid`, mounted on a directory of psboot-install's own; logged.
-pub fn clean_on(esp: &str, uuid: &str) -> Res {
+pub fn clean_on(esp: &str, uuid: &str, before: Option<&[String]>) -> Res {
     esp_ok(esp, "cleaning")?;
-    let gone = mounted(esp, false, |top| clean(top, uuid)).map_err(|e| format!("{esp}: {e}"))?;
+    let gone = mounted(esp, false, |top| clean(top, uuid, before)).map_err(|e| format!("{esp}: {e}"))?;
     match gone.is_empty() {
         true => log(&format!("{esp}: nothing of the root's (root=UUID={uuid})")),
         false => log(&format!("{esp}: deleted the root's {}", gone.join(", "))),
@@ -255,7 +279,7 @@ mod tests {
                 ("EFI/Linux/bootc_composefs-a3/initrd", "i3"),
             ],
         );
-        let o = owned(&t, A);
+        let o = owned(&t, A, &[]);
         assert_eq!(
             o.entries,
             [
@@ -273,8 +297,8 @@ mod tests {
                 "EFI/Linux/bootc_composefs-a3/initrd"
             ]
         );
-        assert_eq!(owned(&t, B), Owned::default());
-        clean(&t, A).unwrap();
+        assert_eq!(owned(&t, B, &[]), Owned::default());
+        clean(&t, A, None).unwrap();
         assert_eq!(all(&t), before);
         fs::remove_dir_all(&t).unwrap();
     }
@@ -298,17 +322,17 @@ mod tests {
                 ("EFI/Linux/k/initrd", "i"),
             ],
         );
-        let o = owned(&t, A);
+        let o = owned(&t, A, &[]);
         assert_eq!(o.entries, ["loader/entries/a.conf", "loader/entries/odd.conf"]);
         assert!(o.files.is_empty());
-        let gone = clean(&t, A).unwrap();
+        let gone = clean(&t, A, None).unwrap();
         assert_eq!(gone, ["loader/entries/a.conf", "loader/entries/odd.conf"]);
         let left = all(&t);
         for f in ["EFI/BOOT/BOOTAA64.EFI", "EFI/Linux/k/vmlinuz", "loader/entries/b.conf", "loader/entries/junk.conf"] {
             assert!(left.contains(&f.to_string()), "{f}: {left:?}");
         }
         // Then b's: its kernel goes, and the directories it leaves empty; junk.conf keeps loader/entries.
-        clean(&t, B).unwrap();
+        clean(&t, B, None).unwrap();
         assert_eq!(
             all(&t),
             [
@@ -324,6 +348,31 @@ mod tests {
         fs::remove_dir_all(&t).unwrap();
     }
 
+    /// bootc stopped before its entry: what it made goes, what was there before it, or another entry names, stays.
+    #[test]
+    fn an_install_that_stopped() {
+        let t = std::env::temp_dir().join(format!("psboot-install-esp-stopped-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        tree(
+            &t,
+            &[
+                ("EFI/Linux/other.efi", "a UKI"),
+                ("EFI/Linux/bootc_composefs-old/vmlinuz", "k"),
+                ("loader/entries/b.conf", &entry("bootc_composefs-b", B)),
+            ],
+        );
+        let before = kernels(&t);
+        assert_eq!(before, ["EFI/Linux/bootc_composefs-old"]);
+        tree(&t, &[("EFI/Linux/bootc_composefs-b/vmlinuz", "k")]);
+        let there = all(&t);
+        tree(&t, &[("EFI/Linux/bootc_composefs-a/vmlinuz", "k"), ("EFI/Linux/bootc_composefs-a/.tmp1", "i")]);
+        fs::create_dir(t.join("EFI/Linux/bootc_composefs-empty")).unwrap();
+        assert!(clean(&t, A, None).unwrap().is_empty(), "remove's");
+        clean(&t, A, Some(&before)).unwrap();
+        assert_eq!(all(&t), there);
+        fs::remove_dir_all(&t).unwrap();
+    }
+
     /// A path whose tenth byte is inside a character is not under EFI/Linux/: only the entry goes.
     #[test]
     fn a_name_that_is_not_ascii() {
@@ -331,7 +380,7 @@ mod tests {
         let _ = fs::remove_dir_all(&t);
         let entry = format!("linux /EFI/Linuxé/vmlinuz\ninitrd /EFI/Linux/ü/initrd\noptions root=UUID={A}\n");
         tree(&t, &[("loader/entries/a.conf", &entry), ("EFI/Linuxé/vmlinuz", "k"), ("EFI/Linux/ü/initrd", "i")]);
-        let o = owned(&t, A);
+        let o = owned(&t, A, &[]);
         assert_eq!(
             (o.entries, o.files),
             (vec!["loader/entries/a.conf".to_string()], vec!["EFI/Linux/ü/initrd".into()])
