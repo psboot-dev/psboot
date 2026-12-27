@@ -425,6 +425,14 @@ fn bind_ro(from: &Path, to: &Path) -> Res {
     make_private(to)
 }
 
+/// `dir` a mount of its own, to chroot into: a program there cannot make / private in its own namespace where / is
+/// no mount (rpm-sysext, which a kernel bundle's hook runs).
+fn mount_of_its_own(dir: &Path) -> Res {
+    let at = dir.to_string_lossy();
+    run("mount", &["-o", "bind", &at, &at], 0)?;
+    make_private(dir)
+}
+
 /// The image's layout read-only at [`SOURCE`] in the runtime at root: the method's `--source`.
 pub fn bind_source(root: &Path, l: &Layout) -> Res<String> {
     bind_ro(&l.dir, &root.join(SOURCE.trim_start_matches('/')))?;
@@ -457,6 +465,7 @@ pub fn with_runtime(runtime: &str, stored: Option<&Layout>, f: impl FnOnce(&Runt
             Some(l) => unpack_stored(runtime, l, root)?,
             None => fetch(runtime, "installer", root)?,
         }
+        mount_of_its_own(root)?;
         // bootc's podman wants cgroup v2 and /dev/shm.
         mount_in(root, &["dev", "dev/shm", "proc", "sys", "sys/fs/cgroup", "tmp"])?;
         // bootc bind-mounts these from PID 1's root, which in stage-1 does not have them.
@@ -612,6 +621,37 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs root"]
+    fn a_program_in_the_runtime_makes_its_root_private() {
+        use std::os::unix::process::CommandExt;
+        let dir = std::env::temp_dir().join(format!("psboot-install-root-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::free::tests::generic();
+        // The error of the calls, or of the program, which is not there.
+        let private = || {
+            let mut c = super::chrooted(&dir, "/none", &[], false, &[]).unwrap();
+            unsafe {
+                c.pre_exec(move || {
+                    let flags = libc::MS_REC | libc::MS_PRIVATE;
+                    match libc::unshare(libc::CLONE_NEWNS) == 0
+                        && libc::mount(c"none".as_ptr(), c"/".as_ptr(), std::ptr::null(), flags, std::ptr::null()) == 0
+                    {
+                        true => Ok(()),
+                        false => Err(std::io::Error::last_os_error()),
+                    }
+                });
+            }
+            c.status().unwrap_err().raw_os_error()
+        };
+        assert_eq!(private(), Some(libc::EINVAL));
+        super::mount_of_its_own(&dir).unwrap();
+        let own = private();
+        super::clean(&dir).unwrap();
+        assert_eq!(own, Some(libc::ENOENT));
+        assert!(!dir.exists());
     }
 
     #[test]
