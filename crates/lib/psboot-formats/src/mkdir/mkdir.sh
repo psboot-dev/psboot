@@ -18,14 +18,19 @@ while read -r s t f o _; do
     esac
 done < /proc/mounts
 
-make() { for d in $new; do mkdir "$1/$d" || return; done; }
+make() {
+    made=0
+    for d in $new; do mkdir -p "$1/$d" || made=1; done
+    return $made
+}
 case $type,$opts, in
     overlay,ro,* | erofs,* | squashfs,*) ;;
-    *,ro,*) # mounted so until the system's fstab is read
-        mount -o remount,rw "$root" && make "$root"
-        made=$?
-        mount -o remount,ro "$root"
-        exit $made
+    *,ro,*) # mounted so until the system's fstab is read, else on a device that is read-only itself
+        if mount -o remount,rw "$root"; then
+            make "$root"
+            mount -o remount,ro "$root"
+            exit $made
+        fi
         ;;
     *) make "$root"; exit ;;
 esac
