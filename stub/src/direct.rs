@@ -22,7 +22,7 @@ use psboot_formats::bls::{
 use psboot_formats::io::ErrorKind;
 use psboot_formats::loader::{self, MENU_ASKED, Mode, Want, boolean, passed};
 use psboot_formats::psb::{TAIL, unmenued};
-use psboot_formats::{gpt, mkdir, pe, seed, smbios, uki};
+use psboot_formats::{cpio, gpt, mkdir, pe, seed, smbios, uki};
 use uefi_raw::protocol::block::BlockIoProtocol;
 use uefi_raw::protocol::file_system::{FileAttribute, SimpleFileSystemProtocol};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
@@ -305,6 +305,17 @@ const LUKS: &[u8] = b"LUKS\xba\xbe";
 /// Where a btrfs has its mark: its entries may be in a subvolume, which only psboot's Linux looks into.
 const BTRFS: (usize, &[u8]) = (0x10040, b"_BHRfS_M");
 
+/// Up to here an ext4's superblock says that its journal is still to be replayed.
+const EXT4: usize = 1024 + 0x64;
+
+/// Whether `b`, the [`EXT4`] first bytes of a file system or more, are of one written to when the machine stopped: a
+/// firmware driver shows it without what its journal holds, which psboot's Linux replays.
+fn needs_recovery(b: &[u8]) -> bool {
+    const RECOVER: u32 = 4;
+    let at = |n: usize| 1024 + n;
+    efi::le16(b, at(0x38)) == Some(0xef53) && efi::le32(b, at(0x60)).is_some_and(|f| f & RECOVER != 0)
+}
+
 /// psboot's disk.
 struct Disk<'a> {
     bs: &'a BootServices,
@@ -340,10 +351,8 @@ impl<'a> Disk<'a> {
     /// Partition `e`, if it has entries: where psboot's Linux may find some and the firmware none, an error.
     unsafe fn part(&self, e: &gpt::Entry, state: &dyn Fn(&str) -> bool) -> Result<Option<Part>, Why> {
         let is = |path: &[u8]| on_gpt(path).is_some_and(|(disk, uuid)| disk == self.path && uuid == e.uuid);
-        let starts = |at: usize, with: &[u8]| {
-            let start = unsafe { start(self.bs, at + with.len(), is) };
-            start.is_some_and(|(b, _)| b[at..].starts_with(with))
-        };
+        let first = |len| unsafe { start(self.bs, len, is) }.map(|(b, _)| b);
+        let starts = |at: usize, with: &[u8]| first(at + with.len()).is_some_and(|b| b[at..].starts_with(with));
         let dev = self.files.iter().find(|&h| unsafe { efi::device_path(self.bs, h) }.is_some_and(is));
         let Some((dev, root)) = dev.and_then(|h| Some((h, unsafe { File::root(self.bs, h) }?))) else {
             return if starts(0, LUKS) {
@@ -352,6 +361,9 @@ impl<'a> Disk<'a> {
                 Err("a partition that may have entries, which the firmware does not read")
             };
         };
+        if first(EXT4).is_some_and(|b| needs_recovery(&b)) {
+            return Err("an ext4 that was not unmounted, whose journal the firmware does not read");
+        }
         let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
         let mut list = entries(self.bs, &root, state, boot)?;
         if list.is_empty() {
@@ -458,7 +470,11 @@ unsafe fn load<'a>(
     }
     // As psboot's Linux: only arm64 kernels take one, and under Secure Boot none, as nothing signs it.
     let tree = match e.devicetree.as_ref().filter(|_| cfg!(target_arch = "aarch64") && !sb) {
-        Some(p) => Some(resolve(root, p)?.and_then(|(at, _)| read(&at)).ok_or("the entry's DeviceTree does not read")?),
+        Some(p) => {
+            let file = resolve(root, p)?.filter(|(_, f)| f.info().is_some_and(|(len, _)| len <= dt::MAX));
+            let tree = file.and_then(|(at, _)| read(&at)).filter(|d| dt::whole(d));
+            Some(tree.ok_or("the entry's DeviceTree does not read")?)
+        }
         None => None,
     };
     let kernel = unsafe { security::load(bs, image, path, data, sb, false) };
@@ -471,7 +487,9 @@ unsafe fn load<'a>(
         options = format!("@{} {options}", e.profile).trim_end().to_string();
     }
     let options = if options.is_empty() { vec![] } else { ucs2(&options) };
-    Ok(Ready { kernel, parts: is_linux.then(|| [data, initrd::get()]), tree, options, source, counts })
+    // For none psboot's Linux has an empty archive.
+    let joined = if initrds.is_empty() { cpio::EMPTY } else { initrd::get() };
+    Ok(Ready { kernel, parts: is_linux.then_some([data, joined]), tree, options, source, counts })
 }
 
 const SEED_TABLE: Guid = guid!("1ce1e5bc-7ceb-42f2-81e5-8aadf180f57b");
@@ -578,6 +596,15 @@ fn program(id: &str) -> Option<(Source, Entry)> {
     Some((Source { name: id.into(), boots, ..Default::default() }, e))
 }
 
+const WINDOWS: &str = "\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
+
+/// Whether the program `boots` is Windows' loader by another name, as its setup makes it the one for removable media: it
+/// has the size of the one that is there.
+fn windows(root: &File, boots: &str) -> bool {
+    let size = |p: &str| Some(root.open(&file::path(p)?)?.info()?.0);
+    size(WINDOWS).is_some_and(|n| size(boots) == Some(n))
+}
+
 /// The ids of systemd-boot's own entries that psboot boots too, asked for once.
 fn auto(st: &SystemTable, root: &File, li: &LoadedImageProtocol, conf: &loader::Conf) -> Vec<String> {
     const TO_FIRMWARE: u8 = 1;
@@ -586,7 +613,7 @@ fn auto(st: &SystemTable, root: &File, li: &LoadedImageProtocol, conf: &loader::
     let firmware = indications.is_some_and(|v| v.first().is_some_and(|b| b & TO_FIRMWARE != 0));
     let [entries, to_firmware, restart, off] = conf.auto.map(|a| a != Some(false));
     let all = [
-        ("auto-windows", entries && root.has("\\EFI\\Microsoft\\Boot\\bootmgfw.efi")),
+        ("auto-windows", entries && root.has(WINDOWS)),
         (SHELL, entries && root.has(&format!("\\shell{ARCH}.efi"))),
         (REMOVABLE, entries && other_default(root, li)),
         ("auto-reboot-to-firmware-setup", to_firmware && firmware),
@@ -621,8 +648,8 @@ fn extended(bs: &BootServices, root: &File) -> bool {
 }
 
 /// Starts the OS, if it may from here. When this returns psboot's Linux is to start: with its menu (true) after an OS
-/// that came back or a `key`; with [`Key::asked`] none starts, and [`MENU_ASKED`] is the reason unless psboot's own partition has another.
-/// `own`: the words of the stub's own command line.
+/// that came back or a `key`; with [`Key::asked`] none starts, and [`MENU_ASKED`] is the reason unless psboot's own
+/// partition has another. `own`: the words of the stub's own command line.
 pub unsafe fn boot(
     st: &SystemTable,
     bs: &BootServices,
@@ -721,6 +748,9 @@ unsafe fn try_boot(
     let Part { dev, root, list } = parts.swap_remove(n);
     let picked = &list[at];
     plain(&picked.1)?;
+    if picked.1.program && windows(&root, &picked.0.boots) {
+        return Err("the entry starts Windows");
+    }
     let ready = unsafe { load(bs, image, sb, &options, (dev, &root), picked) }?;
     let firmware = dt::firmware(st).map_or(null(), <[u8]>::as_ptr);
     let withdraw = || unsafe {
@@ -746,15 +776,21 @@ unsafe fn try_boot(
 
     // From here on the disk and the variables change.
     let Source { dir, name, .. } = ready.source;
+    let mut counted = None;
     if let Some(to) = &ready.counts {
         let f = file::path(&format!("{dir}\\{name}")).and_then(|p| root.open_to_write(&p));
-        if !f.is_some_and(|mut f| f.rename(to)) {
+        counted = f.and_then(|mut f| f.rename(to).then_some(f));
+        if counted.is_none() {
             forget();
             return Err("the boot could not be counted");
         }
     }
     let _ = unsafe { random(st, bs, &esp, sb) };
     if !unsafe { measured(bs, &machine, asks.text.as_deref(), &ready) } {
+        // psboot's Linux counts it.
+        if let Some(f) = &mut counted {
+            f.rename(name);
+        }
         forget();
         return Err("the TPM neither measures what boots nor marks that as failed");
     }
@@ -766,6 +802,7 @@ unsafe fn try_boot(
     }
     // From the top of the boot partition, which a root's /boot is.
     let top = dir.strip_prefix(TOPS[0]).filter(|_| !["\\EFI", "\\loader"].iter().any(|d| root.has(d))).unwrap_or(dir);
+    drop(counted);
     let counted = ready.counts.as_ref().map(|to| format!("{top}\\{to}"));
     drop((root, esp, parts));
     let kli = unsafe { efi::protocol::<LoadedImageProtocol>(bs, ready.kernel, &LoadedImageProtocol::GUID) };
@@ -904,6 +941,17 @@ mod tests {
             pick(Some("x"), &[]) == Err(ELSEWHERE)
                 && super::pick(&[], &vec![], None, &[]).is_err_and(|e| e != ELSEWHERE)
         );
+    }
+
+    #[test]
+    fn an_ext4_with_a_journal_to_replay() {
+        let mut b = [0; EXT4];
+        b[1024 + 0x60] = 0xc6;
+        assert!(!needs_recovery(&b));
+        b[1024 + 0x38..][..2].copy_from_slice(&[0x53, 0xef]);
+        assert!(needs_recovery(&b) && !needs_recovery(&b[..1024]));
+        b[1024 + 0x60] = 0xc2;
+        assert!(!needs_recovery(&b));
     }
 
     #[test]

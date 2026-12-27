@@ -2,6 +2,7 @@
 use crate::efi::{self, pages_of};
 use core::ffi::c_void;
 use core::ptr;
+use psboot_formats::fdt::Fdt;
 use uefi_raw::table::boot::{BootServices, MemoryType};
 use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Guid, Status, guid};
@@ -20,6 +21,14 @@ struct Fixup {
 
 fn be32(d: &[u8], i: usize) -> Option<usize> {
     Some(u32::from_be_bytes(d.get(i..i + 4)?.try_into().ok()?) as usize)
+}
+
+/// The largest DeviceTree file read, as psboot's Linux.
+pub const MAX: u64 = 8 << 20;
+
+/// Whether `d` is a tree that reads, and all of it.
+pub fn whole(d: &[u8]) -> bool {
+    be32(d, 4).is_some_and(|size| size <= d.len()) && Fdt::read(d).is_ok()
 }
 
 /// The firmware's DeviceTree.
@@ -110,6 +119,13 @@ pub unsafe fn restore(bs: &BootServices, old: *const u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tree_cut_off() {
+        let d = Fdt { reserved: vec![], boot_cpu: 0, root: Default::default() }.write();
+        assert!(whole(&d) && whole(&[&d[..], &[0; 8]].concat()));
+        assert!(!whole(&d[..d.len() - 1]) && !whole(&[]) && !whole(&[0; 64]));
+    }
 
     #[test]
     fn end_of_a_node_never_opened() {

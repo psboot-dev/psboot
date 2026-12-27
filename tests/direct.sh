@@ -229,6 +229,10 @@ case_ext4_root() { # in a root's /boot
     ext4 "$X/boot"
     boots a.conf "$ROOT"
 }
+case_ext4_journal() { # one that is still to be replayed
+    case_ext4
+    JOURNAL=1 WANT="psboot an ext4 that was not unmounted, whose journal the firmware does not read"
+}
 boots() { # <entry> [<the type of $X's partition>]
     WANT=boots KIND="${2:-$KIND}"
     FOUND=("cmdline=console=ttyS0 entry=$1" "LoaderEntrySelected=${1/+3}")
@@ -403,6 +407,11 @@ case_windows() { # an entry file for it
     entry "$E/loader/entries/a.conf" "efi /EFI/Microsoft/Boot/bootmgfw.efi"
     WANT="psboot the entry starts Windows"
 }
+case_windows_copy() { # by another name, as its setup makes it EFI/BOOT/BOOTX64.EFI
+    case_windows
+    cp "$E/EFI/Microsoft/Boot/bootmgfw.efi" "$E/tool.efi"
+    entry "$E/loader/entries/a.conf" "efi /tool.efi"
+}
 case_plugin() { # one that does not say a boot without a menu does without it
     case_plugins
     echo > "$E/psboot/plugins/x.psb"
@@ -496,6 +505,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     [ ! -e "$d/../before" ] || dd if="$d/../before" of="$d/disk" bs=1M seek=302 conv=notrunc status=none
     if [ "$FS" = ext4 ]; then
         mke2fs -q -t ext4 -E offset=$((201 << 20)) -d "$d/../xbootldr" "$d/disk" 100M
+        [ -z "$JOURNAL" ] || debugfs -w -R "feature needs_recovery" "$d/disk?offset=$((201 << 20))" > /dev/null 2>&1
     elif [ -n "$(ls -A "$d/../xbootldr")" ]; then
         part "$d/disk" 201 100 "$d/../xbootldr"
     fi
@@ -560,7 +570,7 @@ held() { # QMP's commands that keep $HOLD down
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS=""
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL=""
     local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() json=() v
     mkdir -p "$E" "$X"
     "case_$1" "$1"
