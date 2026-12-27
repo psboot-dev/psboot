@@ -17,6 +17,8 @@ mod own {
         InvalidInput,
         /// Bytes that are not what the format says.
         InvalidData,
+        /// A source that does not read.
+        Other,
     }
 
     #[derive(Debug)]

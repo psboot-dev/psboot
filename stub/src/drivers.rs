@@ -23,8 +23,8 @@ pub unsafe fn load(st: &SystemTable, bs: &BootServices, image: Handle, li: &Load
         let mut dir = Path::new();
         dir.extend(ascii("\\EFI\\systemd\\drivers"));
         let mut started = 0;
-        let (names, left) = addon::list(bs, root, &dir, |n, dir| !dir && ends(n, END));
-        if left {
+        let (names, all) = addon::list(bs, root, &dir, |n, dir| !dir && ends(n, END));
+        if all == addon::All::LeftOut {
             addon::left_out(st, &dir);
         }
         for p in names.iter() {

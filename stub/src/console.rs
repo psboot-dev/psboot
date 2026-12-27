@@ -33,10 +33,9 @@ pub fn conf(text: &str) -> Mode {
     loader::last(text, "console-mode", mode).unwrap_or(Mode::Keep)
 }
 
-/// The last `psboot.menu=` in psboot's config.
-fn own_menu(config: &str) -> Option<u64> {
-    let words = config.split_whitespace();
-    words.filter_map(|w| w.strip_prefix("psboot.menu=")?.parse().ok()).next_back()
+/// The last `<key>=` in `words` that `f` takes.
+fn own<'a, T>(words: impl Iterator<Item = &'a str>, key: &str, f: impl Fn(&str) -> Option<T>) -> Option<T> {
+    words.filter_map(|w| f(w.strip_prefix(key)?.strip_prefix('=')?)).last()
 }
 
 /// Decimal digits, as a mode's number can be.
@@ -118,15 +117,50 @@ impl Asks {
         }
     }
 
-    /// Of these, and psboot.entry= in `entry`.
-    pub fn choice(&self, entry: Option<String>) -> Choice {
-        loader::choose(entry, own_menu(&self.config), &self.asked, &self.conf)
+    /// psboot's command line as its Linux reads it, the last word counting: `given`, the stub's own, and the config's
+    /// after it. Under Secure Boot the config's come first, and only psboot's options.
+    pub fn words<'a>(&'a self, given: &'a str, sb: bool) -> impl Iterator<Item = &'a str> + Clone {
+        words(&self.config, given, sb)
+    }
+
+    /// Of these, psboot's command line `words` and psboot.entry= in `entry`.
+    pub fn choice<'a>(&self, words: impl Iterator<Item = &'a str>, entry: Option<String>) -> Choice {
+        loader::choose(entry, own(words, "psboot.menu", |v| v.parse().ok()), &self.asked, &self.conf)
     }
 }
 
-/// Whether the menu is to show ([`loader::choose`]). psboot looks again, at all its options.
-pub unsafe fn menu(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> bool {
-    unsafe { Asks::read(st, bs, li) }.choice(None).menu != 0
+fn words<'a>(config: &'a str, given: &'a str, sb: bool) -> impl Iterator<Item = &'a str> + Clone {
+    let given = |here: bool| given.split_whitespace().filter(move |_| here);
+    let config = loader::config_words(config).filter(move |w| !sb || w.starts_with("psboot."));
+    given(!sb).chain(config).chain(given(sb))
+}
+
+/// What is known before anything else of the stub's runs.
+pub struct First {
+    /// No menu is to show ([`loader::choose`]).
+    pub no_menu: bool,
+    /// A key shows it: not where `menu-disabled` or psboot.menu=0 says no menu.
+    pub keys: bool,
+    /// No psboot.disk_first=0.
+    pub disk_first: bool,
+}
+
+/// Of the stub's own command line `given`.
+pub unsafe fn first_look(
+    st: &SystemTable,
+    bs: &BootServices,
+    li: &LoadedImageProtocol,
+    given: &str,
+    sb: bool,
+) -> First {
+    let asks = unsafe { Asks::read(st, bs, li) };
+    look(asks.words(given, sb), |words| asks.choice(words, None))
+}
+
+fn look<'a, I: Iterator<Item = &'a str> + Clone>(words: I, choice: impl Fn(I) -> Choice) -> First {
+    let c = choice(words.clone());
+    let disk_first = own(words, "psboot.disk_first", loader::boolean) != Some(false);
+    First { no_menu: c.menu == 0, keys: c.menu != 0 || c.hidden, disk_first }
 }
 
 unsafe fn wanted(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Mode {
@@ -179,16 +213,17 @@ pub unsafe fn set(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol)
 }
 
 /// Whether a key is pressed or held at the firmware's console in the stub's first [`KEY_WAIT`], for systemd-boot's
-/// hidden menu, other work going on meanwhile: psboot looks again once Linux has its keyboards, which on some machines
-/// come seconds late.
+/// hidden menu, other work going on meanwhile. psboot's Linux, where it boots, looks again.
 pub struct Key {
     /// Signaled once the time is over; none where the firmware gave none.
     timer: Option<Event>,
     over: bool,
+    /// Keys say nothing ([`First::keys`]).
+    pub off: bool,
 }
 
-/// 50 ms, in the firmware's 100 ns.
-const KEY_WAIT: u64 = 500_000;
+/// systemd-boot's 100 ms, in the firmware's 100 ns: a PS/2 keyboard repeats a held key every 92 ms.
+const KEY_WAIT: u64 = 1_000_000;
 
 impl Key {
     pub unsafe fn new(bs: &BootServices) -> Key {
@@ -197,22 +232,26 @@ impl Key {
             (bs.create_event)(EventType::TIMER, Tpl::APPLICATION, None, null_mut(), &mut timer) == Status::SUCCESS
                 && (bs.set_timer)(timer, TimerDelay::RELATIVE, KEY_WAIT) == Status::SUCCESS
         };
-        Key { timer: set.then_some(timer), over: false }
+        Key { timer: set.then_some(timer), over: false, off: false }
     }
 
     /// One until now. Only a key a person types counts: a serial line without a terminal reads as 0xff.
     pub unsafe fn now(&self, st: &SystemTable) -> bool {
         let input = st.stdin;
         let mut k = InputKey::default();
-        !input.is_null()
+        !self.off
+            && !input.is_null()
             && unsafe { ((*input).read_key_stroke)(input, &mut k) } == Status::SUCCESS
             && (k.scan_code != 0 || (0x08..0x7f).contains(&k.unicode_char))
     }
 
     /// One until the time is over, waiting for what is left of it.
     pub unsafe fn waited(&mut self, st: &SystemTable, bs: &BootServices) -> bool {
+        if self.off {
+            return false;
+        }
         // As many looks as fill the time where there is no timer.
-        for _ in 0..5 {
+        for _ in 0..10 {
             if unsafe { self.now(st) } {
                 return true;
             }
@@ -254,10 +293,45 @@ mod tests {
     }
 
     #[test]
-    fn psboots_own_menu() {
-        let m =
-            ["psboot.wait=5\nquiet", "psboot.menu=0 a psboot.menu=5\n", "psboot.menu=5 psboot.menu=0", "psboot.menu=x"];
-        assert_eq!(m.map(own_menu), [None, Some(5), Some(0), None]);
+    fn psboots_own_command_line() {
+        let w = |c, g, sb| words(c, g, sb).collect::<Vec<_>>().join(" ");
+        assert_eq!(w("a=1 # b\npsboot.x", "quiet c", false), "quiet c a=1 psboot.x");
+        // Under Secure Boot the disk's words neither come last nor are kernel arguments.
+        assert_eq!(w("a=1 -- psboot.x", "quiet c", true), "psboot.x quiet c");
+    }
+
+    /// Whether no menu shows, a key shows it, and the disks' drivers may come first.
+    fn at_first(config: &str, given: &str, sb: bool, loader_conf: &str) -> (bool, bool, bool) {
+        let conf = Conf::parse(loader_conf);
+        let menu = |w| own(w, "psboot.menu", |v| v.parse().ok());
+        let f = look(words(config, given, sb), |w| loader::choose(None, menu(w), &Asked::default(), &conf));
+        (f.no_menu, f.keys, f.disk_first)
+    }
+
+    #[test]
+    fn the_menu_and_its_key() {
+        let menu = |c, g, sb, l| {
+            let (no_menu, keys, _) = at_first(c, g, sb, l);
+            (!no_menu, keys)
+        };
+        // Of the stub's own command line too; the config after it, but under Secure Boot.
+        assert_eq!(menu("", "quiet psboot.menu=5", false, ""), (true, true));
+        assert_eq!(menu("psboot.menu=0", "psboot.menu=5", false, ""), (false, false));
+        assert_eq!(menu("psboot.menu=0", "psboot.menu=5", true, ""), (true, true));
+        assert_eq!(menu("psboot.menu=x", "psboot.menu=5 psboot.menu=0", false, "timeout 3"), (false, false));
+        // A hidden menu has a key, a disabled one none.
+        assert_eq!(menu("", "quiet", false, ""), (false, true));
+        assert_eq!(menu("", "", false, "timeout menu-hidden"), (false, true));
+        assert_eq!(menu("", "", false, "timeout menu-disabled"), (false, false));
+    }
+
+    #[test]
+    fn all_the_drivers_at_once() {
+        let disk_first = |c, g, sb| at_first(c, g, sb, "").2;
+        assert!(disk_first("", "", false) && disk_first("", "psboot.disk_first=nvme", false));
+        assert!(!disk_first("psboot.disk_first=0", "", false) && !disk_first("", "psboot.disk_first=no", true));
+        assert!(disk_first("psboot.disk_first=1", "psboot.disk_first=0", false));
+        assert!(!disk_first("psboot.disk_first=1", "psboot.disk_first=0", true));
     }
 
     #[test]

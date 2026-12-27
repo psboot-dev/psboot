@@ -94,7 +94,13 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     let sb = efi::enforced(table);
     // Before the drivers and the console mode, which take their time.
     let mut key = (role == Role::Loader).then(|| unsafe { console::Key::new(bs) });
-    let mut opening = key.as_ref().and_then(|k| unsafe { start_option(table, bs, li, k) });
+    let cmdline = this.section(b".cmdline");
+    let own = match given.is_empty() || sb && cmdline.is_some() {
+        true => decode(cmdline.unwrap_or_default()).collect::<Vec<u16>>(),
+        false => given.to_vec(),
+    };
+    let own = String::from_utf16_lossy(&own);
+    let mut opening = key.as_mut().and_then(|k| unsafe { start_option(table, bs, li, k, &own, sb) });
     let dir = if role == Role::Loader { unsafe { vars::dir_option(bs, li) } } else { None };
     if role == Role::Loader {
         unsafe { drivers::load(table, bs, image, li, sb) };
@@ -103,12 +109,7 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     let mut addons = unsafe { addon::load(table, bs, image, li, sb, this.section(b".uname")) };
     // An addon is for psboot's Linux.
     if let Some(key) = key.as_mut().filter(|_| opening.is_some_and(|o| o != MENU) && addons.is_empty()) {
-        let cmdline = this.section(b".cmdline");
-        let own = match given.is_empty() || sb && cmdline.is_some() {
-            true => decode(cmdline.unwrap_or_default()).collect::<Vec<u16>>(),
-            false => given.to_vec(),
-        };
-        if unsafe { direct::boot(table, bs, image, li, sb, &String::from_utf16_lossy(&own), key) } {
+        if unsafe { direct::boot(table, bs, image, li, sb, &own, key) } {
             opening = Some(MENU);
         }
     }
@@ -329,18 +330,22 @@ const MENU: &[u8] = b"psboot.menu=18446744073709551615";
 
 /// For a key pressed at the firmware's console by now, psboot's menu without a countdown. For none, where the firmware
 /// would have seen one, no menu is to show and psboot's disk is a plain one, `psboot.disk_first`: psboot needs no
-/// other device then.
+/// other device then. `own`: the words of the stub's own command line.
 unsafe fn start_option(
     st: &SystemTable,
     bs: &BootServices,
     li: &LoadedImageProtocol,
-    key: &console::Key,
+    key: &mut console::Key,
+    own: &str,
+    sb: bool,
 ) -> Option<&'static [u8]> {
     unsafe {
+        let first = console::first_look(st, bs, li, own, sb);
+        key.off = !first.keys;
         if key.now(st) {
             return Some(MENU);
         }
-        vars::disk_first(bs, li).filter(|_| console::has_keyboard(st, bs) && !console::menu(st, bs, li))
+        vars::disk_first(bs, li).filter(|_| first.no_menu && first.disk_first && console::has_keyboard(st, bs))
     }
 }
 
