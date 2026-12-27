@@ -57,6 +57,7 @@ if [ -e /psboot ]; then
 else
     echo "FOUND cmdline=\$(\$b cat /proc/cmdline)"
     echo "FOUND initrds=\$(cd / && echo initrd-*)"
+    [ ! -e /usr/lib/psboot-mkdir/names ] || echo "FOUND mkdir=\$(\$b cat /usr/lib/psboot-mkdir/names)"
     for v in LoaderEntries LoaderEntrySelected LoaderBootCountPath LoaderEntryOneShot LoaderEntryLastBooted; do
         echo "FOUND \$v=\$(var \$v-$LOADER)"
     done
@@ -68,7 +69,7 @@ echo END
 \$b poweroff -f
 INIT
 initrd() { # <file> <a file in it to tell it by>
-    printf '%s\n' "dir /bin 755" "dir /dev 755" "dir /proc 755" "dir /sys 755" "nod /dev/console 600 c 5 1" \
+    printf '%s\n' "dir /bin 755" "dir /dev 755" "dir /proc 755" "dir /sys 755" "dir /usr 755" "dir /usr/lib 755" "nod /dev/console 600 c 5 1" \
         "file /bin/busybox $(command -v busybox) 755" "file /init $W/init 755" "file /$2 $W/init 644" | t cpio > "$1"
 }
 initrd "$W/psboot.img" psboot
@@ -344,6 +345,12 @@ case_secure_own_line() { # the UKI's own command line without the lockdown: all 
     signed "$W/uki-1.efi" "$E/EFI/Linux/test.efi"
     SECURE=1 PSBOOT_EFI="$W/psboot-locked.efi"
 }
+case_mkdir() { # psboot.mkdir='s archive after the initrds
+    kernel "$E"
+    entry "$E/loader/entries/a.conf" "linux /vmlinuz" "initrd /initrd-1" "initrd /initrd-2" \
+        "options console=ttyS0 entry=a psboot.mkdir=/nix,/snap"
+    MADE="nix snap"
+}
 case_restart() { # an entry with tries left that comes back: the machine restarts
     returns "$E" a+3.conf
     [ -n "$RESTARTS" ] || WANT="restart"
@@ -539,7 +546,7 @@ held() { # QMP's commands that keep $HOLD down
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" THEIRS=""
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS=""
     local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() json=() v
     mkdir -p "$E" "$X"
     "case_$1" "$1"
@@ -555,6 +562,8 @@ try() { # <case>
     if [ "$WANT" = direct ]; then
         # What psboot gives beside the entry's arguments, last.
         [ -z "$ADDED" ] || sed -i -E "/^cmdline=/{s/ $ADDED\$//; t; s/\$/ (without $ADDED)/}" "$OUT/$1.stub.found"
+        [ -z "$MADE" ] || ! grep -qxF "mkdir=$MADE" "$OUT/$1.stub.found" || sed -i "/^mkdir=/d; \$ a made" "$OUT/$1.stub.found"
+        [ -z "$MADE" ] || echo made >> "$OUT/$1.sdboot.found"
         ! grep -qF "QEMU: 124" "$OUT/$1.stub.found" &&
             diff -u --label systemd-boot --label psboot-stub "$OUT/$1.sdboot.found" "$OUT/$1.stub.found" > "$OUT/$1.diff" &&
             grep -qE "^cmdline=|^no end" "$OUT/$1.stub.found" && echo "$1: as systemd-boot" && return

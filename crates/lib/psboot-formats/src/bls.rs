@@ -4,6 +4,7 @@ mod pattern;
 mod uki;
 mod version;
 
+use crate::mkdir;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -324,7 +325,13 @@ pub fn plain(e: &Entry) -> Result<(), &'static str> {
     if e.program && e.efi.as_ref().is_some_and(|f| f.to_lowercase().ends_with(WINDOWS)) {
         return Err("the entry starts Windows");
     }
-    if words(e).any(|w| w.starts_with("psboot.")) {
+    // Only a kernel's initrds take the archive for it: a UKI's stub has its own.
+    let given = |w: &str| {
+        !e.linux.is_empty()
+            && !e.initrd.is_empty()
+            && w.strip_prefix(mkdir::KEY).is_some_and(|v| mkdir::names(v).is_ok())
+    };
+    if words(e).any(|w| w.starts_with("psboot.") && !given(w)) {
         return Err("the entry has an option for psboot");
     }
     Ok(())
@@ -412,7 +419,15 @@ mod tests {
         let p = |t: &str| plain(&parse_with(t, || None, |_| {}).unwrap().unwrap());
         assert_eq!(p("linux /k\ninitrd /i\noptions root=UUID=1 quiet"), Ok(()));
         assert_eq!(p("linux /k\ndevicetree /d\noptions $tuned_params"), Ok(()));
-        for t in ["uki-url http://h/u", "efi-next-boot /p.efi", "linux /k\noptions psboot.kernel=x"] {
+        assert_eq!(p("linux /k\ninitrd /i\noptions psboot.mkdir=/nix"), Ok(()));
+        for t in [
+            "uki-url http://h/u",
+            "efi-next-boot /p.efi",
+            "linux /k\noptions psboot.kernel=x",
+            "linux /k\noptions psboot.mkdir=/nix",
+            "linux /k\ninitrd /i\noptions psboot.mkdir=/a/b",
+            "efi /u.efi\noptions psboot.mkdir=/nix",
+        ] {
             assert!(p(t).is_err(), "{t}");
         }
         // Another program than a UKI, but Windows.

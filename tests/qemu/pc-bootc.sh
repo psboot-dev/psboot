@@ -280,6 +280,8 @@ echo "PSBOOT-TEST label $(stat -c %C "$(modinfo -n "$m")" 2>/dev/null)"
 echo "PSBOOT-TEST digests $(cat /run/psboot-kernel/digests)"
 echo "PSBOOT-TEST tries $(cat /var/lib/psboot/kernel/tries)"
 [ -s /run/psboot-kernel/firmware/psboot-test.fw ] && echo "PSBOOT-TEST esp file"
+mkdir -p /var/nix && mount --bind /var/nix /nix && touch /nix/x
+echo "PSBOOT-TEST mkdir $(ls /var/nix) $(ls -d /psboot-test) $(touch /psboot-test/x 2>/dev/null || echo read-only)"
 echo "PSBOOT-TEST units $(systemctl is-active psboot-kernel-staged.path) $(systemctl is-active psboot-kernel-due.timer)" \
     "$(systemctl is-enabled psboot-kernel-update.timer bootc-fetch-updates.timer | xargs)"
 # Without network-online.target: QEMU's NetworkManager starts hostnamed, whose socket Fedora's policy denies.
@@ -294,6 +296,8 @@ echo "PSBOOT-TEST user $(id -Gn tester) $(ls -Zd /home/tester/) $(grep -c '^test
 sh /run/psboot-kernel/first-user.sh </dev/null && echo "PSBOOT-TEST user not asked again"
 # Denials that stood: Fedora's permissive domains (bootupd_t) only log theirs.
 journalctl -b -o cat | grep 'avc:  denied' | grep -v 'permissive=1' | sed 's/^/PSBOOT-TEST avc /'
+# After the denials: bootc tries a label that is none with chcon, which logs one.
+echo "PSBOOT-TEST bootc $(bootc status --format json | jq -r '.status.booted != null')"
 systemctl list-units --failed --no-legend --plain | sed 's/^/PSBOOT-TEST failed /'
 echo "PSBOOT-TEST done"
 sleep 1
@@ -329,8 +333,10 @@ CHECKS
     }
     in_var "for k in kernel kernel.previous; do mkdir \$k; cp '$b/out'/* \$k/; echo sha256:\$k > \$k/digests; done"
     # The entry with a counter, which the bundle's psbootctl takes off.
+    # Its composefs root gets directories.
     # shellcheck disable=SC2016
-    on_each 'for f in loader/entries/*.conf; do [ ! -f "$f" ] || mv "$f" "${f%.conf}+3.conf"; done'
+    on_each 'for f in loader/entries/*.conf; do [ ! -f "$f" ] ||
+        { sed -i "/^options /s|$| psboot.mkdir=/nix,/usr,/psboot-test|" "$f"; mv "$f" "${f%.conf}+3.conf"; }; done'
     want="$(cat "$b/out/release")"
     BOOTC_DISK="$W/bundle.img" SNAPSHOT=off ESP_FILE="$W/psboot-test.cpio" FW=uefi \
         run bundle "PSBOOT-TEST done" "psboot.root=LABEL=EFI-SYSTEM psboot.count=always"
@@ -349,6 +355,8 @@ CHECKS
     check "PSBOOT-TEST modprobe " "no module loaded from the bundle"
     check "PSBOOT-TEST esp file" "the ESP's file is not in the bundle's firmware"
     check "PSBOOT-TEST units active inactive disabled disabled" "no look for a staged image, or a timer that is not off"
+    check "PSBOOT-TEST mkdir x /psboot-test read-only" "no directories of psboot.mkdir= on the read-only root"
+    check "PSBOOT-TEST bootc true" "bootc does not know the image it runs under them"
     check "PSBOOT-TEST update kernel" "the update service did not run the updater"
     check "PSBOOT-TEST bless good health active" "the counted boot was not marked good"
     check "PSBOOT-TEST bootupd no" "bootupd's update was not skipped"

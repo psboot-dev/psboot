@@ -7,6 +7,8 @@ pub const UKI_URL: &str = "uki-url.efi";
 /// There too: the kernel and the initrd kexec loads, and the kernel's copy Secure Boot's checks passed.
 pub const KERNEL: &str = "staged-kernel";
 pub const INITRD: &str = "staged-initrd";
+/// The entry's initrd with what makes `psboot.mkdir=`'s directories.
+pub const MKDIR: &str = "mkdir-initrd";
 pub const CHECKED: &str = "checked-kernel";
 /// The directory there for a UKI's parts once it is checked whole. Nothing else may write to it: its kernel is not
 /// checked again.

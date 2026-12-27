@@ -22,7 +22,7 @@ use psboot_formats::bls::{
 use psboot_formats::io::ErrorKind;
 use psboot_formats::loader::{self, MENU_ASKED, Mode, Want, boolean, passed};
 use psboot_formats::psb::{TAIL, unmenued};
-use psboot_formats::{gpt, pe, seed, smbios, uki};
+use psboot_formats::{gpt, mkdir, pe, seed, smbios, uki};
 use uefi_raw::protocol::block::BlockIoProtocol;
 use uefi_raw::protocol::file_system::{FileAttribute, SimpleFileSystemProtocol};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
@@ -450,6 +450,11 @@ unsafe fn load<'a>(
     let mut initrds = vec![];
     for p in e.initrd.iter().filter(|_| is_linux) {
         initrds.push(resolve(root, p)?.and_then(|(at, _)| read(&at)).ok_or("an initrd does not read")?);
+    }
+    // As psboot's Linux does; [`plain`] left no other option of psboot's.
+    if let Some(v) = words(e).filter_map(|w| w.strip_prefix(mkdir::KEY)).last() {
+        let more = mkdir::names(v).ok().and_then(|n| mkdir::archive(&n).ok()).ok_or("directories it cannot name")?;
+        initrds.push(more.leak());
     }
     // As psboot's Linux: only arm64 kernels take one, and under Secure Boot none, as nothing signs it.
     let tree = match e.devicetree.as_ref().filter(|_| cfg!(target_arch = "aarch64") && !sb) {
