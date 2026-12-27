@@ -1,6 +1,7 @@
 //! An entry's editor: its lines as GRUB's editor shows them, booted as changed for this boot.
 use super::{At, console};
-use crate::{Files, Opts, bls, disk, log, plugins, policy, title, typed, ui};
+use crate::boot::Edited;
+use crate::{Opts, bls, disk, log, plugins, policy, title, typed, ui};
 use psboot_rt::MNT;
 use std::path::Path;
 
@@ -19,7 +20,7 @@ fn entry_lines(word: &str, kernel: Option<&String>, initrds: &[String], now: &st
 }
 
 /// Entry `a` as changed in its editor, for this boot; None to go back to the menu.
-pub(super) fn edit(o: &Opts, args: &[String], a: &At) -> Option<Files> {
+pub(super) fn edit(o: &Opts, args: &[String], a: &At) -> Option<Edited> {
     let allowed = policy();
     if !allowed.edit {
         log!("{}", if allowed.locked { typed::REFUSED } else { "loader.conf: editor no" });
@@ -30,14 +31,14 @@ pub(super) fn edit(o: &Opts, args: &[String], a: &At) -> Option<Files> {
     log!("editing {title}");
     let console = console();
     let mut note = "For this boot only".to_string();
-    let files = loop {
+    let edited = loop {
         let complete = |before: &str| typed::complete(before, Path::new(MNT));
         match ui::edit_entry(self::title(), &title, &note, &lines, console.is_some(), &complete) {
             ui::Edited::Boot(l) => {
                 lines = l;
                 let fetched = plugins().iter().try_for_each(|p| p.fetch(dev, &typed::named(&lines)));
                 match fetched.and_then(|()| typed::lines(Some(dev.into()), &lines, !allowed.typed_boot)) {
-                    Ok(files) => break Some(files),
+                    Ok(edited) => break Some(edited),
                     Err(e) => note = e,
                 }
             }
@@ -52,10 +53,10 @@ pub(super) fn edit(o: &Opts, args: &[String], a: &At) -> Option<Files> {
         }
     };
     disk::umount(psboot_rt::MNT_C);
-    if files.is_some() {
+    if edited.is_some() {
         log!("{title} as edited: {}", lines.join("; "));
     }
-    files
+    edited
 }
 
 /// Entry `a`'s title and its lines in the editor, its root on /mnt; None, and a note, when it is not there.

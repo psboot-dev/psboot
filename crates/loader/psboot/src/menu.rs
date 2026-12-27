@@ -1,8 +1,9 @@
 //! The boot menu: the roots' entries, the plugins' items, Advanced and the plugins' own menus, and an entry's
 //! editor.
+use crate::boot::Edited;
 use crate::{
-    Files, Opts, Picked, Place, Plugin, Root, Want, bli, bls, disk, each, keys, log, plugins, policy, scratch, themes,
-    title, ui,
+    Opts, Picked, Place, Plugin, Root, Want, bli, bls, disk, each, keys, log, plugins, policy, scratch, themes, title,
+    ui,
 };
 use std::cell::RefCell;
 use std::fs;
@@ -62,7 +63,7 @@ pub(crate) struct Chosen {
     pub dev: PathBuf,
     pub list: Vec<(PathBuf, bls::Entry)>,
     pub at: usize,
-    pub edited: Option<Files>,
+    pub edited: Option<Edited>,
     /// How it looks in the menu, with one or not: its icon is the picture to the kexec.
     pub look: Option<ui::Look>,
 }
@@ -286,8 +287,8 @@ pub(crate) fn choose(
                 }
             }
             Pick::Edit(a) => {
-                if let Some(files) = edit(o, args, &a).filter(|_| sure(&a))
-                    && let Some(c) = found(&a, Some(files))
+                if let Some(edited) = edit(o, args, &a).filter(|_| sure(&a))
+                    && let Some(c) = found(&a, Some(edited))
                 {
                     return Ended::Chosen(c);
                 }
@@ -364,7 +365,7 @@ fn item_picked(roots: &mut Vec<Root>, what: Picked) {
 }
 
 /// The entry `a` names, on its root now on /mnt; None, and a note, when it is no longer there.
-fn found(a: &At, edited: Option<Files>) -> Option<Chosen> {
+fn found(a: &At, edited: Option<Edited>) -> Option<Chosen> {
     match crate::entry_on(&a.dev, &a.name, &a.id) {
         Ok((list, at)) => Some(Chosen { dev: a.dev.clone(), list, at, edited, look: Some(a.look.clone()) }),
         Err(e) => {

@@ -44,6 +44,13 @@ pub(crate) const QUIET: Duration = Duration::from_millis(300);
 /// A kernel, its initramfs and its arguments.
 pub(crate) type Files = (PathBuf, PathBuf, Vec<String>);
 
+/// An entry as changed in its editor: what its lines boot, and the file its `linux` or `uki` names.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Edited {
+    pub files: Files,
+    pub named: PathBuf,
+}
+
 /// Root `dev` mounted on /mnt, its entries, and the one whose file [`bls::loader_id`] names `name`: no other.
 /// Of two by that name, the one with psboot's `id`.
 pub(crate) fn entry_on(dev: &Path, name: &str, id: &str) -> Result<(Vec<(PathBuf, bls::Entry)>, usize), String> {
@@ -176,9 +183,13 @@ fn chosen(o: &Opts, roots: &[Root], args: &[String], c: menu::Chosen) -> Result<
     let from_disk = disk::Kind::of(&dev) == disk::Kind::Disk && e.uki_url.is_none();
     let trusted = c.edited.is_none() && from_disk && (!policy().locked || bls::mounted().uki_file(e).is_some());
     let e = &uki_url(e.clone())?;
+    let own = c.edited.as_ref().is_none_or(|n| boots_own(bls::mounted(), e, &n.named));
     let (kernel, initrd, options, extra, stub) = match c.edited {
-        Some((kernel, initrd, options)) => (kernel, initrd, options, vec![], Stub::entry(None)),
-        None => {
+        Some(Edited { files: (kernel, initrd, options), named }) if !own => {
+            log!("{} is not the entry's: without its DeviceTree and what goes with its UKI", named.display());
+            (kernel, initrd, options, vec![], Stub::entry(None))
+        }
+        edited => {
             for p in plugins() {
                 p.fetch(&dev, &bls::entry_files(e))?;
             }
@@ -190,22 +201,35 @@ fn chosen(o: &Opts, roots: &[Root], args: &[String], c: menu::Chosen) -> Result<
             let read = &bls::Entry { file: image.clone().or_else(|| e.file.clone()), ..e.clone() };
             let checks = uki.as_deref().zip(image.as_deref()).filter(|_| policy().locked);
             let whole = checks.is_some();
-            let (kernel, initrd, own) = match checks {
-                Some((u, i)) => signed(u, i, e.profile),
-                None => bls::mounted().boot_files(conf, read, Path::new(psboot_rt::SCRATCH)).map(|(k, i)| (k, i, None)),
+            let (kernel, initrd, own) = match (checks, &edited) {
+                (Some((u, i)), _) => signed(u, i, e.profile),
+                (None, Some(Edited { files: (k, i, _), .. })) if uki.is_none() => Ok((k.clone(), i.clone(), None)),
+                _ => bls::mounted().boot_files(conf, read, Path::new(psboot_rt::SCRATCH)).map(|(k, i)| (k, i, None)),
             }?;
+            // The editor split the UKI into the same files, of its first profile: its initrd is that one, or the lines'.
+            let (initrd, edited) = edited.map_or((initrd, None), |n| (n.files.1, Some(n.files.2)));
             let mut stub = Stub::entry(uki.zip(image).map(|(u, i)| (u, i, e.profile)));
             stub.sealed = own.is_some();
             stub.signed = whole.then(|| kernel.clone());
             stub.tree = devicetree(read)?;
-            let (initrd, own) = stub.files(initrd, own.unwrap_or_else(|| bls::options(e)));
-            let (options, extra) = if stub.sealed { (own, vec![]) } else { arguments(o, args, &dev, own) };
+            // The lines have the extra arguments already.
+            let complete = stub.sealed || edited.is_some();
+            let (initrd, own) = stub.files(initrd, edited.or(own).unwrap_or_else(|| bls::options(e)));
+            let (options, extra) = if complete { (own, vec![]) } else { arguments(o, args, &dev, own) };
             (kernel, initrd, options, extra, stub)
         }
     };
     let spec = roots.iter().find(|r| r.dev == dev).map_or_else(|| dev.display().to_string(), |r| r.spec.clone());
     let (id, title) = (bls::mounted().entry_id(conf, e), bls::title(conf, e));
     Ok(Boot { spec, id, title, dev, kernel, initrd, options, extra, file: conf.clone(), trusted, stub })
+}
+
+/// Whether `named`, the file an edited entry's `linux` or `uki` names, is the one that `e` on `root` boots.
+fn boots_own(root: bls::Mounted, e: &bls::Entry, named: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p: &Path| fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+    let own = root.uki_file(e).or_else(|| root.resolve(&e.linux));
+    own.and_then(|f| id(&f)).is_some_and(|f| id(named) == Some(f))
 }
 
 /// The entry's own DeviceTree for the next kernel, as systemd-boot installs one: its `devicetree`, which must
@@ -499,6 +523,24 @@ mod tests {
         assert_eq!(found(gzip).unwrap().as_deref(), Some(&b"MZkernel"[..]));
         assert!(found(&gzip[..12]).is_err());
         assert_eq!(found(b"\x7fELF").unwrap(), None);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn an_edited_entry_with_its_own_kernel() {
+        let d = std::env::temp_dir().join(format!("psboot-edited-{}", std::process::id()));
+        fs::create_dir_all(d.join("EFI/Linux")).unwrap();
+        for f in ["vmlinuz", "other", "EFI/Linux/a.efi"] {
+            fs::write(d.join(f), f).unwrap();
+        }
+        let linux = bls::Entry { linux: "/vmlinuz".into(), ..Default::default() };
+        let uki = bls::Entry { efi: Some("/EFI/Linux/a.efi".into()), ..Default::default() };
+        let own = |e, named: &str| boots_own(bls::Mounted(&d), e, &d.join(named));
+        assert_eq!(
+            ["vmlinuz", "other", "EFI/Linux/a.efi", "none"].map(|f| own(&linux, f)),
+            [true, false, false, false]
+        );
+        assert_eq!(["vmlinuz", "EFI/Linux/a.efi"].map(|f| own(&uki, f)), [false, true]);
         fs::remove_dir_all(d).unwrap();
     }
 
