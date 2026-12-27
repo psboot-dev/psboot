@@ -230,11 +230,16 @@ mod tests {
             let mut h = vec![0u8; 1 << 20];
             put_luks2(&mut h, 0, MAGIC, 1, json);
             fs::write(&img, h).unwrap();
-            Volume::read(&img).unwrap().has_tpm_token()
+            Volume::read(&img).unwrap().tpm_token(&|pcr| pcr == 4)
         };
         assert!(tpm(
             r#"{"tokens": {"0": {"type": "systemd-recovery"}, "3": {"type": "systemd-tpm2", "keyslots": ["1"]}}}"#
         ));
+        let bound = |more: &str| tpm(&format!(r#"{{"tokens": {{"0": {{"type": "systemd-tpm2"{more}}}}}}}"#));
+        assert!(bound(r#", "tpm2-pcrs": [4, 7]"#) && bound(r#", "tpm2-pcrs": ["4"]"#));
+        assert!(!bound(r#", "tpm2-pcrs": []"#) && !bound(r#", "tpm2-pcrs": [7], "tpm2-pin": true"#));
+        assert!(bound(r#", "tpm2-pcrs": [7], "tpm2_pubkey_pcrs": [11]"#));
+        assert!(bound(r#", "tpm2-pcrs": [], "tpm2_pcrlock": true"#));
         for json in ["{}", r#"{"tokens": {}}"#, r#"{"tokens": {"0": {"type": "systemd-fido2"}, "1": 1}}"#] {
             assert!(!tpm(json), "{json}");
         }

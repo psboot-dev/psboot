@@ -410,6 +410,32 @@ struct Kept {
     latest: bool,
 }
 
+/// Whether the entry `e` in `conf`, on the root of `dev` on /mnt, boots a bundle of its /var; else why not.
+fn boots(dev: &Path, conf: &Path, e: &bls::Entry, args: &[String], which: Which) -> Result<(), &'static str> {
+    // As it boots: an entry on an ESP may name no root=.
+    let (title, options) = (bls::title(conf, e), crate::arguments(&crate::opts(), args, dev, bls::options(e)).0);
+    let mode = Mode::of(&options);
+    let uki = bls::mounted().uki_file(e);
+    if policy().locked && uki.is_some() {
+        return Err(SEALED);
+    }
+    if mode == Mode::Entry {
+        return Err(OWN);
+    }
+    let file = uki.or_else(|| bls::mounted().resolve(&e.linux)).unwrap_or_default();
+    let found = Found::of(&title, &options, &file, which);
+    unmount();
+    found.filter(|f| f.wanted(mode)).map(drop).ok_or(OWN)
+}
+
+impl Kernel {
+    /// Whether the entry `e` in `conf`, on the root of `dev` on /mnt, boots the bundle in its /var, which psboot-stub does
+    /// not see.
+    pub(crate) fn boots_bundle(&self, dev: &Path, conf: &Path, e: &bls::Entry) -> bool {
+        boots(dev, conf, e, &[], Which::Auto).is_ok()
+    }
+}
+
 /// The systems of `roots` whose entries are all UKIs, by the entries' names.
 fn ukis(roots: &[Root]) -> Vec<disk::System> {
     let entries = || roots.iter().flat_map(|r| &r.entries).filter_map(|e| Some((e.system.as_ref()?, &e.name)));
@@ -470,22 +496,9 @@ impl Plugin for Kernel {
     }
 
     fn variant(&self, _v: usize, dev: &Path, conf: &Path, e: &bls::Entry, args: &[String]) -> Result<(), String> {
-        // As it boots: an entry on an ESP may name no root=.
-        let (title, options) = (bls::title(conf, e), crate::arguments(&crate::opts(), args, dev, bls::options(e)).0);
-        let mode = Mode::of(&options);
-        if policy().locked && bls::mounted().uki_file(e).is_some() {
-            return Err(SEALED.into());
-        }
-        let file = bls::mounted().uki_file(e).or_else(|| bls::mounted().resolve(&e.linux));
-        let found = Found::of(&title, &options, &file.unwrap_or_default(), Which::Other);
-        unmount();
-        match found {
-            Some(f) if mode != Mode::Entry && f.wanted(mode) => {
-                self.0.lock().unwrap().picked = Some((dev.into(), bls::mounted().entry_id(conf, e)));
-                Ok(())
-            }
-            _ => Err(OWN.into()),
-        }
+        boots(dev, conf, e, args, Which::Other)?;
+        self.0.lock().unwrap().picked = Some((dev.into(), bls::mounted().entry_id(conf, e)));
+        Ok(())
     }
 
     fn prepare(&self, b: &mut Boot) {

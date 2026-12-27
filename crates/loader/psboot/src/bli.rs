@@ -128,7 +128,7 @@ mod count;
 mod vars;
 use conf::{CONF, conf_read, read_conf};
 pub use conf::{Keys, beep, editor, enroll, keys, loader_conf, shown};
-pub use count::{before_boot, forget_counted, restart_on_error};
+pub use count::{always, before_boot, forget_counted, restart_on_error};
 pub use vars::{exec_time, report};
 pub(crate) use vars::{keep_timeout, loader_info, prefer, save_last};
 

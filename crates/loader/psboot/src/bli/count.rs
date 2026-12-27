@@ -35,7 +35,7 @@ pub(super) struct Tell {
 const COUNT_PATH: &str = "LoaderBootCountPath";
 
 /// Whether whoever started psboot marks entries good by psboot.counted=.
-fn always() -> bool {
+pub fn always() -> bool {
     psboot_core::option("count").as_deref() == Some("always")
 }
 

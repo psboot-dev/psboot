@@ -82,9 +82,18 @@ impl Volume {
         format!("{NAME}{}", self.uuid)
     }
 
-    pub(super) fn has_tpm_token(&self) -> bool {
+    /// Whether the TPM opens it, as systemd-cryptenroll sets it up, by a PCR that `changes`, or by a policy (signed,
+    /// pcrlock's) that does not say here which values it takes.
+    pub(super) fn tpm_token(&self, changes: &dyn Fn(u32) -> bool) -> bool {
+        let bound = |t: &Json| {
+            let policy = ["tpm2_pubkey_pcrs", "tpm2_pubkey", "tpm2_pcrlock", "tpm2_pcrlock_nv"];
+            let pcr = |p: &Json| if let Json::Num(n) = p { changes(*n as u32) } else { true };
+            t.get("tpm2-pcrs").is_none()
+                || t.list("tpm2-pcrs").iter().any(pcr)
+                || policy.iter().any(|k| t.get(k).is_some())
+        };
         let tokens = self.json.as_ref().and_then(|j| j.obj("tokens"));
-        tokens.is_some_and(|t| t.values().any(|t| t.str("type") == Some("systemd-tpm2")))
+        tokens.is_some_and(|t| t.values().any(|t| t.str("type") == Some("systemd-tpm2") && bound(t)))
     }
 
     pub fn is_open(&self) -> bool {
@@ -154,9 +163,9 @@ impl Volume {
     }
 }
 
-/// Whether the TPM opens one of the machine's volumes, as systemd-cryptenroll sets it up.
-pub fn by_tpm() -> bool {
-    Sysfs.devices().iter().filter_map(|d| Volume::read(d)).any(|v| v.has_tpm_token())
+/// Whether the TPM opens one of the machine's volumes by what `changes`, as [`Volume::tpm_token`] has it.
+pub fn by_tpm(changes: &dyn Fn(u32) -> bool) -> bool {
+    Sysfs.devices().iter().filter_map(|d| Volume::read(d)).any(|v| v.tpm_token(changes))
 }
 
 /// Every LUKS volume not open yet.
