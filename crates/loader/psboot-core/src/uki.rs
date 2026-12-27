@@ -9,7 +9,7 @@ pub use psboot_formats::uki::{Info, decoded, info_at, osrel};
 use psboot_formats::uki::{Section, bad, cmdline, find, profile, sections, text};
 
 /// The largest .dtb read.
-pub const DTB_MAX: u64 = 8 << 20;
+pub const DTB_MAX: u64 = psboot_formats::fdt::MAX;
 
 /// The base sections (those before the first `.profile`) and profile `n`'s own, apart.
 fn groups(s: &[Section], n: u32) -> [&[Section]; 2] {

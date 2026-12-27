@@ -6,8 +6,8 @@ mod unlisted;
 use crate::{rooted, uki};
 use psboot_bootcfg::grub;
 use psboot_formats::bls::{
-    Entry, counter, entry_file, grub_named, grub_vars, has_grub_vars, id_by, loader_id, named, next, parse_with, sort,
-    type2, with_uki, words,
+    ENTRY_DIRS, ENTRY_MAX, Entry, UKI_DIRS, counter, entry_file, grub_named, grub_vars, has_grub_vars, id_by,
+    loader_id, named, next, parse_with, sort, type2, with_uki, words,
 };
 use psboot_rt::{MNT, log};
 use std::fs;
@@ -84,14 +84,6 @@ fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
         .map(|d| d.flatten().map(|e| e.path()).filter(|p| named(p) && p.is_file()).collect())
         .unwrap_or_default()
 }
-
-/// Where type 1 entries are: the first of these on a root that is there, its /boot or an ESP or XBOOTLDR.
-const ENTRY_DIRS: [&str; 2] = ["boot/loader/entries", "loader/entries"];
-/// Where type 2 entries (UKIs found on their own) are: every one of these that is there, each file once, where
-/// type 1 entries come from the first of [`ENTRY_DIRS`] only.
-const UKI_DIRS: [&str; 2] = ["boot/EFI/Linux", "EFI/Linux"];
-/// The most of an entry file that is read.
-const ENTRY_MAX: u64 = 64 << 10;
 
 /// A root mounted on a directory, and its entries.
 #[derive(Clone, Copy)]
@@ -181,7 +173,7 @@ impl Mounted<'_> {
     /// The text of GRUB's file `rel` on the root; None when it is not there or does not read.
     fn text(self, rel: &str) -> Option<String> {
         let f = self.real(rel).filter(|f| f.is_file())?;
-        psboot_rt::read_text(&f, unlisted::GRUB_MAX).map_err(|e| log!("{}: {e}", f.display())).ok()
+        psboot_rt::read_text(&f, grub::MAX).map_err(|e| log!("{}: {e}", f.display())).ok()
     }
 
     /// The entry of `list`, the root's, that boots when none is asked for: the one GRUB would start, else the first. One

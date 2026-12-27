@@ -16,13 +16,14 @@ use core::ffi::c_void;
 use core::ptr::{null, null_mut};
 use psboot_bootcfg::grub;
 use psboot_formats::bls::{
-    ARCH, Entry, counter, entry_file, grub_named, grub_vars, has_grub_vars, id_by, loader_id_by, next, parse_with,
-    plain, sort_by, type2, with_uki, words,
+    self, ENTRY_DIRS, ENTRY_MAX, Entry, UKI_DIRS, counter, entry_file, grub_named, grub_vars, has_grub_vars, id_by,
+    loader_id_by, next, parse_with, plain, sort_by, type2, with_uki, words,
 };
 use psboot_formats::io::ErrorKind;
 use psboot_formats::loader::{self, MENU_ASKED, Mode, Want, boolean, passed};
+use psboot_formats::programs::{self, REMOVABLE, SHELL};
 use psboot_formats::psb::{TAIL, unmenued};
-use psboot_formats::{cpio, gpt, mkdir, pe, seed, smbios, uki};
+use psboot_formats::{cpio, fdt, gpt, mkdir, pe, seed, smbios, uki};
 use uefi_raw::protocol::block::BlockIoProtocol;
 use uefi_raw::protocol::file_system::{FileAttribute, SimpleFileSystemProtocol};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
@@ -53,7 +54,7 @@ const IDLE: [&str; 13] = [
 ];
 
 /// The word a signed psboot.efi's command line has (psboot-build): under Secure Boot the OS gets it too.
-const LOCKDOWN: &str = "lockdown=integrity";
+pub const LOCKDOWN: &str = "lockdown=integrity";
 
 /// What psboot's options say of an entry started from here.
 #[derive(Debug, Default, PartialEq)]
@@ -102,21 +103,12 @@ fn arguments(e: &Entry, implied: bool, pass: &[String], own: Option<&str>, sb: b
         Some(_) if lockdown => return Err("a UKI without a command line of its own"),
         _ => {}
     }
-    let mut v: Vec<&str> = words(e).collect();
-    let mut more: Vec<&str> = pass.iter().map(|w| &w[..]).filter(|w| !v.contains(w)).collect();
+    let mut v = bls::options(e);
+    let more = loader::lacking(&v, pass);
     if more.is_empty() {
         return Ok(given);
     }
-    let mut seen = vec![];
-    more.retain(|w| {
-        !seen.contains(w) && {
-            seen.push(*w);
-            true
-        }
-    });
-    // After a "--" they are init's.
-    let at = v.iter().position(|w| *w == "--").unwrap_or(v.len());
-    v.splice(at..at, more);
+    loader::add(&mut v, more);
     Ok(v.join(" "))
 }
 
@@ -159,25 +151,17 @@ fn pick(lists: &[&List], programs: &List, named: Option<&str>, wants: &[Want]) -
     if lists.is_empty() { Err("no entries on psboot's disk") } else { Ok(None) }
 }
 
-/// The largest of GRUB's files read, as psboot's Linux.
-const GRUB_MAX: u64 = 1 << 20;
-
 /// The entry of `list`, those of the partition `root`, that boots when none is asked for, as psboot's Linux has it: the
 /// one GRUB there would start, else the first.
 fn default(root: &File, list: &[(Source, Entry)]) -> Result<usize, Why> {
     let read = |p: &str| match file::path(p).map(|p| root.find(&p)) {
         Some(Ok(None)) => Ok(None),
-        Some(Ok(Some(mut f))) => f.text(GRUB_MAX).map(Some).ok_or("GRUB's configuration does not read"),
+        Some(Ok(Some(mut f))) => f.text(grub::MAX).map(Some).ok_or("GRUB's configuration does not read"),
         _ => Err("GRUB's configuration does not read"),
     };
     let at = grub::bls_default(read)?.and_then(|want| grub_named(list, |s| s.name.clone(), &want));
     Ok(at.filter(|&i| list[i].1.tries.is_none_or(|(left, _)| left > 0)).unwrap_or(0))
 }
-
-/// The largest entry file read, as psboot's Linux.
-const ENTRY_MAX: u64 = 64 << 10;
-const TYPE1: &str = "\\loader\\entries";
-const TYPE2: &str = "\\EFI\\Linux";
 
 const UNREAD: Why = "an unread entry";
 
@@ -195,7 +179,7 @@ fn grubenv(root: &File) -> Result<Vec<(String, String)>, Why> {
         match file::path(&format!("{d}/grubenv")).map(|p| root.find(&p)) {
             Some(Ok(None)) => {}
             Some(Ok(Some(mut f))) => {
-                return f.text(GRUB_MAX).map(|t| grub::env(&t)).ok_or("GRUB's variables do not read");
+                return f.text(grub::MAX).map(|t| grub::env(&t)).ok_or("GRUB's variables do not read");
             }
             _ => return Err("GRUB's variables do not read"),
         }
@@ -203,7 +187,12 @@ fn grubenv(root: &File) -> Result<Vec<(String, String)>, Why> {
     Ok(vec![])
 }
 
-/// Where a partition has loader/entries and EFI/Linux: in the /boot of a root, or at its top.
+/// `p`, a path from a partition's top, as the firmware writes it.
+fn from_top(p: &str) -> String {
+    format!("\\{}", p.replace('/', "\\"))
+}
+
+/// Where a partition has what a boot partition has, `loader` for one: in the /boot of a root, or at its top.
 const TOPS: [&str; 2] = ["\\boot", ""];
 
 /// The file an entry names `p`, from /boot, which may be a directory of the partition `root`, and its path there.
@@ -228,17 +217,18 @@ fn entries(bs: &BootServices, root: &File, state: &dyn Fn(&str) -> bool, boot: b
         names(bs, root, dir, |n, is_dir| !is_dir && entry_file(&n.to_lowercase(), ext))
             .ok_or("too many entries, or a directory of them that does not read")
     };
-    let of = |top: &str| Ok((in_dir(&format!("{top}{TYPE1}"), "conf")?, in_dir(&format!("{top}{TYPE2}"), "efi")?));
-    let mut all = vec![(TOPS[0], of(TOPS[0])?), (TOPS[1], of(TOPS[1])?)];
+    let of = |dirs: [&str; 2], ext| -> Result<Vec<_>, Why> {
+        dirs.iter().map(|d| from_top(d)).map(|d| in_dir(&d, ext).map(|names| (d, names))).collect()
+    };
+    let (mut confs, mut ukis) = (of(ENTRY_DIRS, "conf")?, of(UKI_DIRS, "efi")?);
     // The same at the top: `boot` is a link to it, as ostree makes one.
-    if all[0].1 == all[1].1 {
-        all.remove(0);
+    if confs[0].1 == confs[1].1 && ukis[0].1 == ukis[1].1 {
+        confs.remove(0);
+        ukis.remove(0);
     }
     let open = |p: &str| root.open(&file::path(p)?);
-    let first = all.iter().find(|(top, _)| root.has(&format!("{top}{TYPE1}")));
-    for (dir, name) in
-        first.iter().flat_map(|(top, (confs, _))| confs.iter().map(move |n| (format!("{top}{TYPE1}"), n)))
-    {
+    let first = confs.iter().find(|(d, _)| root.has(d));
+    for (dir, name) in first.iter().flat_map(|(d, names)| names.iter().map(move |n| (d.clone(), n))) {
         let text = open(&format!("{dir}\\{name}")).and_then(|mut f| f.text(ENTRY_MAX)).ok_or(UNREAD)?;
         let Ok(Some(mut e)) = parse_with(&text, || None, |_| {}) else { continue };
         if has_grub_vars(&e) {
@@ -260,7 +250,7 @@ fn entries(bs: &BootServices, root: &File, state: &dyn Fn(&str) -> bool, boot: b
         }
         v.push((source, e));
     }
-    for (dir, name) in all.iter().flat_map(|(top, (_, ukis))| ukis.iter().map(move |n| (format!("{top}{TYPE2}"), n))) {
+    for (dir, name) in ukis.iter().flat_map(|(d, names)| names.iter().map(move |n| (d.clone(), n))) {
         let boots = format!("{dir}\\{name}");
         let mut f = open(&boots).ok_or(UNREAD)?;
         let Some(first) = info(&mut f, 0)? else { continue };
@@ -471,7 +461,7 @@ unsafe fn load<'a>(
     // As psboot's Linux: only arm64 kernels take one, and under Secure Boot none, as nothing signs it.
     let tree = match e.devicetree.as_ref().filter(|_| cfg!(target_arch = "aarch64") && !sb) {
         Some(p) => {
-            let file = resolve(root, p)?.filter(|(_, f)| f.info().is_some_and(|(len, _)| len <= dt::MAX));
+            let file = resolve(root, p)?.filter(|(_, f)| f.info().is_some_and(|(len, _)| len <= fdt::MAX));
             let tree = file.and_then(|(at, _)| read(&at)).filter(|d| dt::whole(d));
             Some(tree.ok_or("the entry's DeviceTree does not read")?)
         }
@@ -568,28 +558,23 @@ unsafe fn measured(bs: &BootServices, machine: &[Vec<u8>], conf: Option<&[u8]>, 
 
 /// Whether the ESP `root` has a loader for removable media that is not psboot, nor shim before it.
 fn other_default(root: &File, li: &LoadedImageProtocol) -> bool {
-    let default = format!("\\EFI\\BOOT\\BOOT{ARCH}.efi");
     let mut this = Path::new();
-    let started = unsafe { addon::file_path(li.file_path, &mut this) }
-        && String::from_utf16_lossy(this.chars()).eq_ignore_ascii_case(&default);
+    let started = unsafe { addon::file_path(li.file_path, &mut this) }.then(|| String::from_utf16_lossy(this.chars()));
     let psboot = |p: &str| {
         let mut f = root.open(&file::path(p)?)?;
         let all = uki::sections(&mut f).ok()?;
         let magic = uki::text(&mut f, all.iter().find(|s| s.name == ".sdmagic")?).ok()?;
         Some(magic.as_bytes().starts_with(crate::magic_of_psboot()))
     };
-    let is_psboot = |p: &str| psboot(p) == Some(true);
-    root.has(&default) && !started && !is_psboot(&default) && !is_psboot(&format!("\\EFI\\BOOT\\grub{ARCH}.efi"))
+    root.has(&from_top(&programs::removable()))
+        && programs::another(started.as_deref(), |p| psboot(&from_top(p)) == Some(true))
 }
-
-const SHELL: &str = "auto-efi-shell";
-const REMOVABLE: &str = "auto-efi-default";
 
 /// systemd-boot's own entry `id` for an EFI program on the ESP, which starts from here; none for its others.
 fn program(id: &str) -> Option<(Source, Entry)> {
     let boots = match id {
-        SHELL => format!("\\shell{ARCH}.efi"),
-        REMOVABLE => format!("\\EFI\\BOOT\\BOOT{ARCH}.efi"),
+        SHELL => from_top(&programs::shell()),
+        REMOVABLE => from_top(&programs::removable()),
         _ => return None,
     };
     let e = Entry { efi: Some(boots.clone()), id: Some(id.into()), program: true, ..Default::default() };
@@ -614,7 +599,7 @@ fn auto(st: &SystemTable, root: &File, li: &LoadedImageProtocol, conf: &loader::
     let [entries, to_firmware, restart, off] = conf.auto.map(|a| a != Some(false));
     let all = [
         ("auto-windows", entries && root.has(WINDOWS)),
-        (SHELL, entries && root.has(&format!("\\shell{ARCH}.efi"))),
+        (SHELL, entries && root.has(&from_top(&programs::shell()))),
         (REMOVABLE, entries && other_default(root, li)),
         ("auto-reboot-to-firmware-setup", to_firmware && firmware),
         ("auto-poweroff", off),

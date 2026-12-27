@@ -5,6 +5,8 @@ use crate::stub::Stub;
 use crate::{MNT, Opts, Root, Want, bli, bls, disk, each, fail, kexec, log, measure, menu, modules};
 use crate::{Power, plugins, policy, power, program, scratch, stop, ui};
 use modules::QUIET;
+pub(crate) use psboot_formats::loader::add;
+use psboot_formats::loader::lacking;
 use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -448,23 +450,12 @@ pub(crate) fn mount(dev: &Path) -> io::Result<()> {
     disk::mount(dev, libc::MS_RDONLY).or_else(|_| disk::peek(dev))
 }
 
-/// `more` at the end of the kernel's arguments in `options`: before a `--`, after which they are init's.
-pub(crate) fn add(options: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
-    let at = options.iter().position(|a| a == "--").unwrap_or(options.len());
-    options.splice(at..at, more);
-}
-
 /// The entry's kernel arguments, and after them the extra ones: from the boot
 /// loader's command line, the plugins' `args`, and root= if none.
 pub(crate) fn arguments(o: &Opts, args: &[String], dev: &Path, mut options: Vec<String>) -> (Vec<String>, Vec<String>) {
     let key = psboot_core::config::key;
     let given = |a: &String| o.pass.iter().any(|x| key(x) == key(a));
-    let mut extra = vec![];
-    for a in o.pass.iter().chain(args.iter().filter(|a| !given(a))) {
-        if !options.contains(a) && !extra.contains(a) {
-            extra.push(a.clone());
-        }
-    }
+    let mut extra = lacking(&options, o.pass.iter().chain(args.iter().filter(|a| !given(a))));
     if !options.iter().chain(&extra).any(|a| a.starts_with("root=")) {
         extra.extend(disk::gpt_auto_root(dev));
     }

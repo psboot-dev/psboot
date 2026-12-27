@@ -8,7 +8,7 @@ use crate::{Opts, Power, Root, Want, bli, bls, log, measure, menu, power, title,
 use psboot_blk::gpt::TYPES;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_core::home;
-use psboot_formats::bls::{Entry, plain};
+use psboot_formats::bls::{ENTRY_DIRS, Entry, UKI_DIRS, plain};
 use psboot_formats::loader::MENU_ASKED;
 use psboot_rt::{MNT, efivar};
 use std::path::{Path, PathBuf};
@@ -67,9 +67,7 @@ fn by_id(id: &str) -> Want {
 fn startable(list: &[(PathBuf, Entry)], at: usize, root: &Path) -> bool {
     let (file, e) = &list[at];
     let dir = file.parent().and_then(|d| d.strip_prefix(root).ok()).unwrap_or(Path::new("")).to_string_lossy();
-    let own = ["loader/entries", "EFI/Linux", "boot/loader/entries", "boot/EFI/Linux"]
-        .iter()
-        .any(|d| dir.eq_ignore_ascii_case(d));
+    let own = ENTRY_DIRS.iter().chain(&UKI_DIRS).any(|d| dir.eq_ignore_ascii_case(d));
     let want = by_id(&bls::loader_id(file, e));
     let named = |(p, e): &(PathBuf, Entry)| want.is("", &bls::loader_id(p, e), false);
     own && e.id.is_none() && !e.missing && plain(e).is_ok() && list.iter().position(named) == Some(at)

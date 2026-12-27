@@ -274,6 +274,23 @@ pub fn passed(key: &str, value: bool, dashes: bool) -> bool {
     }
 }
 
+/// Those of `more`, arguments for every entry, that an entry's `options` lack, each once.
+pub fn lacking<'a>(options: &[String], more: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for w in more {
+        if !options.contains(w) && !v.contains(w) {
+            v.push(w.clone());
+        }
+    }
+    v
+}
+
+/// `more` at the end of the kernel's arguments in `options`: before a `--`, after which they are init's.
+pub fn add(options: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
+    let at = options.iter().position(|a| a == "--").unwrap_or(options.len());
+    options.splice(at..at, more);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -284,7 +284,7 @@ pub struct Args {
 
 /// Goes first under Secure Boot, also when the arguments have it: the kernel may not see theirs, cut off or after a
 /// `--` as it splits them. A second one never loosens the first.
-const LOCKDOWN: &[u8] = b"lockdown=integrity";
+const LOCKDOWN: &[u8] = direct::LOCKDOWN.as_bytes();
 pub const ONE_CPU: &[u8] = b"nr_cpus=1";
 
 /// The words that go first on the line, as StubOptionsAdded names them for psboot not to pass on. A `--` in the
