@@ -81,8 +81,7 @@ platform API (psboot's crates as platforms uses them, changed at a pin bump).
 
 ## Test
 
-`tests/qemu.sh` boots psboot in QEMU and `web/test.mjs` in unkernel; CI runs the first on every pull request and the
-second on those that change `web/`, `crates/`, `Cargo.toml`, `Cargo.lock` or CI itself.
+`tests/qemu.sh` boots psboot in QEMU, in CI on every pull request.
 
 ## License
 
@@ -93,7 +92,7 @@ OFL-1.1). The keymap plugin's layouts type what [xkeyboard-config](https://gitla
 symbols of the same name do; its notices are `crates/tools/psboot-build/keymaps.COPYING`. The release's files and the images on ghcr.io also carry Linux (GPL-2.0-only: kernel.org's release in
 `kernel/version`, unmodified, with `kernel/<arch>.config`) and BusyBox (GPL-2.0-only: `build/versions`' commit, configured by `build/busybox.sh`); the
 remote plugin Dropbear (MIT, parts BSD-2-Clause and public domain: its `LICENSE` at `build/versions`' commit).
-unkernel's SDK is MIT and its kernel GPL-2.0. The logo's Tux is Larry Ewing's, drawn in vector by Garrett LeSage
+The logo's Tux is Larry Ewing's, drawn in vector by Garrett LeSage
 ([garrett/Tux](https://github.com/garrett/Tux), CC0) and flattened. The word psboot of uboot-shim's BGRT
 (`crates/lib/psboot-logo/bgrt.svg`) is in Terminus Font Bold (OFL-1.1), psboot-ui's 10x18, its pixels as squares, "ps"
 in the logo's amber. The Apple and Windows logos on macOS' and

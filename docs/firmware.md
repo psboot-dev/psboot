@@ -9,5 +9,5 @@ The release's archives have it as `psboot/uboot-shim`; a root's own `psboot/uboo
 UEFI firmware: under a PC's UEFI the entry boots as it is.
 
 In a browser psboot runs in [unkernel](https://github.com/pithings/unkernel) and hands the entry to the page
-(`web/`, on this repository's GitHub Pages: [psboot.dev/try](https://psboot.dev/try/); [psboot.dev](https://psboot.dev) itself is `web/home.html`) with `psboot.handoff=`. Only that build has
-the cargo feature `handoff`.
+([psboot.dev/try](https://psboot.dev/try), [platforms' `web/`](https://github.com/psboot-dev/platforms/tree/HEAD/web))
+with `psboot.handoff=`. Only that build has the cargo feature `handoff`.
