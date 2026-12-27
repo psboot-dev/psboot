@@ -49,7 +49,9 @@ for m in dummy tun veth; do
     modprobe "$m" && grep -q "^$m " /proc/modules && say modprobe "$m"
     break
 done
-# What the console asks for, here by hand: the unit is off (systemd.firstboot=no).
+# What the console asks for, here by hand: the unit is off (systemd.firstboot=no). On Ubuntu beside
+# the locked user of its container image.
+[ "$(. /etc/os-release && echo "$ID")" != ubuntu ] || useradd -m ubuntu
 # Four answers: a user's name and password, or root's password, after a first try with the name for one.
 printf '%s\n' tester 'psboot 42' 'psboot 42' 'psboot 42' | sh /run/psboot-kernel/first-user.sh
 [ "$(echo 'psboot 42' | runuser -u tester -- sudo -S whoami)" != root ] || say administrator tester
