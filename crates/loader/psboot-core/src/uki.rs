@@ -37,12 +37,6 @@ pub fn info(path: &Path) -> io::Result<Info> {
     info_at(&mut psboot_rt::open_file(path, 0)?, 0)
 }
 
-/// Whether `path` is an EFI program that is not Linux: a PE image without a `.linux`.
-pub fn program(path: &Path) -> bool {
-    let s = psboot_rt::open_file(path, 0).and_then(|mut f| sections(&mut f));
-    s.is_ok_and(|s| s.iter().all(|x| x.name != ".linux"))
-}
-
 /// What systemd-stub measures of profile `n` on `machine`, to `each`: each section's name and its data as it
 /// has it in memory.
 pub fn measured(

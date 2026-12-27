@@ -6,11 +6,12 @@ mod unlisted;
 use crate::{rooted, uki};
 use psboot_bootcfg::grub;
 use psboot_formats::bls::{
-    ENTRY_DIRS, ENTRY_MAX, Entry, TEXTS_MAX, UKI_DIRS, VARS_MAX, counter, entry_file, grub_named, grub_vars,
-    has_grub_vars, id_by, loader_id, named, next, parse_with, sort, type2, with_uki, words,
+    Entry, TEXTS_MAX, UKI_DIRS, counter, entry_file, grub_named, id_by, loader_id, named, next, walk, words,
 };
 use psboot_rt::{MNT, log};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -53,21 +54,6 @@ pub fn top(root: &Path) -> PathBuf {
     root.join(crate::fslayout::boot_top(root))
 }
 
-/// Type 1 ([`parse_with`]), `uki-url :<name>` beside this boot's LoaderDeviceURL.
-fn parse(text: &str) -> Result<Option<Entry>, String> {
-    parse_with(text, || psboot_rt::efivar::text("LoaderDeviceURL"), |w| log!("{w}"))
-}
-
-/// The type 1 files of `dir` that are entries, as they are written.
-fn confs(dir: &Path) -> impl Iterator<Item = (PathBuf, Entry)> {
-    files(dir, "conf").into_iter().filter_map(|p| {
-        let skip = |why: String| log!("skipping {}: {why}", p.display());
-        let text = psboot_rt::read_text(&p, ENTRY_MAX).map_err(|e| skip(e.to_string())).ok()?;
-        let e = parse(&text).map_err(|e| skip(e.to_string())).ok()??;
-        Some((p, e))
-    })
-}
-
 /// What a profile's CONDITION_ `key` is told ([`type2`]); psboot reads a disk's UKIs: no network boot.
 fn state(key: &str) -> bool {
     match key {
@@ -98,7 +84,7 @@ pub fn mounted() -> Mounted<'static> {
     Mounted(Path::new(MNT))
 }
 
-impl Mounted<'_> {
+impl<'a> Mounted<'a> {
     /// Every entry, in boot order; of a file system without any, what it boots without ([`Mounted::unlisted`]).
     pub fn entries(self) -> Vec<(PathBuf, Entry)> {
         self.entries_listed().0
@@ -106,13 +92,15 @@ impl Mounted<'_> {
 
     /// [`Mounted::entries`], and whether they are its Boot Loader Specification entries, not [`Mounted::unlisted`]'s.
     pub(crate) fn entries_listed(self) -> (Vec<(PathBuf, Entry)>, bool) {
-        let mut room = TEXTS_MAX;
-        let mut v = self.entries_dir().map(|d| self.type1(&d, &mut room)).unwrap_or_default();
-        let mut seen = vec![];
-        for d in UKI_DIRS.iter().filter_map(|d| self.real(d)) {
-            v.extend(self.type2(&d, &mut seen, &mut room));
+        let tree = self.walked();
+        let Ok(found) = walk::entries(&tree, &mut TEXTS_MAX.clone());
+        let (dir, unset) = tree.unset.into_inner();
+        if !unset.is_empty() {
+            let names = unset.iter().take(8).map(|n| format!("${n}")).collect::<Vec<_>>().join(" ");
+            log!("{}: {names} of its entries is in no grubenv there, so empty", dir.display());
         }
-        sort(&mut v);
+        let own = |(f, e): (walk::Found<PathBuf>, Entry)| (f.at, Entry { file: f.boots.filter(|_| f.alone), ..e });
+        let v: Vec<_> = found.into_iter().map(own).collect();
         if v.is_empty()
             && let Some((uuid, subvolume)) = crate::disk::whole(self.0)
         {
@@ -130,12 +118,14 @@ impl Mounted<'_> {
     /// Whether it has entries: the first one says so, and no more of them is read.
     pub fn found(self) -> bool {
         let ukis = |d: PathBuf| files(&d, "efi").iter().filter_map(|p| self.uki(p)).any(|p| uki::info(&p).is_ok());
-        self.entries_dir().is_some_and(|d| confs(&d).next().is_some())
+        let tree = self.walked();
+        let Ok(confs) = walk::confs(&tree);
+        confs.iter().any(|(_, at)| matches!(walk::read(&tree, at), Ok(Some(_))))
             || UKI_DIRS.iter().filter_map(|d| self.real(d)).any(ukis)
     }
 
-    fn entries_dir(self) -> Option<PathBuf> {
-        ENTRY_DIRS.iter().filter_map(|d| self.real(d)).find(|d| d.is_dir())
+    fn walked(self) -> Walked<'a> {
+        Walked { root: self, seen: RefCell::default(), unset: RefCell::default() }
     }
 
     /// `rel` on the root, through no link that leads out of it ([`rooted::real`]).
@@ -146,47 +136,6 @@ impl Mounted<'_> {
     /// The file a UKI `listed` in its directory is, a link followed as the root has it.
     fn uki(self, listed: &Path) -> Option<PathBuf> {
         self.real(listed.strip_prefix(self.0).ok()?).filter(|f| f.is_file())
-    }
-
-    /// GRUB's variables in its entries come from the root's [`Mounted::grubenv`]; without one each is empty, as GRUB
-    /// has them unset. `room`: what is left of [`TEXTS_MAX`].
-    fn type1(self, dir: &Path, room: &mut usize) -> Vec<(PathBuf, Entry)> {
-        let env = std::cell::OnceCell::new();
-        let (mut vars, mut unset) = (VARS_MAX, BTreeSet::new());
-        let name = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-        let list = confs(dir)
-            .filter_map(|(p, mut e)| {
-                if has_grub_vars(&e) {
-                    let env = env.get_or_init(|| self.grubenv().unwrap_or_default());
-                    match grub_vars(&mut e, env, &mut vars) {
-                        Ok(names) => unset.extend(names.into_iter().filter(|n| n.len() <= 64 && n.bytes().all(name))),
-                        Err(why) => {
-                            log!("skipping {}: {why}", p.display());
-                            return None;
-                        }
-                    }
-                }
-                e.tries = counter(&p.file_name().unwrap_or_default().to_string_lossy()).1;
-                let file = e.efi.as_deref().filter(|_| e.linux.is_empty()).and_then(|f| self.resolve(f));
-                e.missing = match (&e.efi, e.linux.is_empty()) {
-                    (_, false) => self.resolve(&e.linux).is_none(),
-                    (efi, true) => efi.is_some() && file.is_none(),
-                };
-                e.program |= file.as_deref().is_some_and(uki::program);
-                let info = file.filter(|_| !e.program).and_then(|f| info_of(&f, e.profile));
-                fits(&p, info.as_ref(), room).then(|| (p, with_uki(e, info)))
-            })
-            .collect();
-        if !unset.is_empty() {
-            let names = unset.iter().take(8).map(|n| format!("${n}")).collect::<Vec<_>>().join(" ");
-            log!("{}: {names} of its entries is in no grubenv there, so empty", dir.display());
-        }
-        list
-    }
-
-    /// GRUB's environment block on the root (grub2-editenv's), its variables; None without one.
-    fn grubenv(self) -> Option<Vec<(String, String)>> {
-        grub::DIRS.iter().find_map(|d| self.text(&format!("{d}/grubenv"))).map(|t| grub::env(&t))
     }
 
     /// The text of GRUB's file `rel` on the root; None when it is not there or does not read.
@@ -215,30 +164,6 @@ impl Mounted<'_> {
             log!("GRUB's default, {want}, is no entry that boots here; booting the first");
             0
         })
-    }
-
-    /// UKIs found on their own, as systemd-boot finds them: an entry for each profile whose conditions hold and
-    /// whose os-release names it. Each boots its own file; one `seen` in another directory already (boot/ is a
-    /// link to the root, as on a /boot of its own) is left out. `room`: what is left of [`TEXTS_MAX`].
-    fn type2(self, dir: &Path, seen: &mut Vec<(u64, u64)>, room: &mut usize) -> Vec<(PathBuf, Entry)> {
-        let mut v = vec![];
-        for p in files(dir, "efi") {
-            let Some(efi) = p.strip_prefix(self.0).ok().map(|r| format!("/{}", r.to_string_lossy())) else { continue };
-            let Some(file) = self.uki(&p) else { continue };
-            let Some(id) = file_id(&file).filter(|f| !seen.contains(f)) else { continue };
-            seen.push(id);
-            let Ok(own) = uki::info(&file) else { continue };
-            let tries = counter(&p.file_name().unwrap_or_default().to_string_lossy()).1;
-            for n in 0..own.profiles {
-                let Some(info) = info_of(&file, n) else { continue };
-                if !fits(&p, Some(&info), room) {
-                    break;
-                }
-                let Some(e) = type2(info, n, state) else { continue };
-                v.push((p.clone(), Entry { efi: Some(efi.clone()), file: Some(file.clone()), tries, ..e }));
-            }
-        }
-        v
     }
 
     /// The kernel and initrd to kexec: the entry's, its initrds joined in order, or split out of its UKI, the
@@ -329,18 +254,82 @@ impl Mounted<'_> {
     }
 }
 
-/// Whether the texts of `info`, of the entry in `file`, are within `room` ([`psboot_formats::bls::fits`]).
-fn fits(file: &Path, info: Option<&uki::Info>, room: &mut usize) -> bool {
-    let fits = info.is_none_or(|i| psboot_formats::bls::fits(i, room));
-    if !fits {
-        log!("skipping {}: the UKIs' texts are too much", file.display());
-    }
-    fits
+/// A root as [`walk`] reads it: what is not to be had is left out, with a line in the log.
+struct Walked<'a> {
+    root: Mounted<'a>,
+    /// The UKIs read: one in another directory too (boot/ is a link to the root, as on a /boot of its own) is one.
+    seen: RefCell<Vec<(u64, u64)>>,
+    /// The directory of the entries with names that no grubenv sets, and these.
+    unset: RefCell<(PathBuf, BTreeSet<String>)>,
 }
 
-/// The headers of profile `n` of the UKI `file`.
-fn info_of(file: &Path, n: u32) -> Option<uki::Info> {
-    uki::info_at(&mut psboot_rt::open_file(file, 0).ok()?, n).ok()
+impl walk::Tree for Walked<'_> {
+    type At = PathBuf;
+    type Open = fs::File;
+    type Error = Infallible;
+
+    fn list(&self, dir: &str, ext: &str) -> Result<Option<Vec<(String, PathBuf)>>, Infallible> {
+        let name = |p: PathBuf| (p.file_name().unwrap_or_default().to_string_lossy().into_owned(), p);
+        let dir = self.root.real(dir).filter(|d| d.is_dir());
+        Ok(dir.map(|d| files(&d, ext).into_iter().map(name).collect()))
+    }
+
+    fn text(&self, at: &PathBuf, max: u64) -> Result<String, String> {
+        psboot_rt::read_text(at, max).map_err(|e| e.to_string())
+    }
+
+    fn find(&self, path: &str) -> Result<Option<PathBuf>, Infallible> {
+        Ok(self.root.resolve(path))
+    }
+
+    fn uki(&self, at: &PathBuf) -> Option<(PathBuf, String)> {
+        let efi = format!("/{}", at.strip_prefix(self.root.0).ok()?.to_string_lossy());
+        let file = self.root.uki(at)?;
+        let id = file_id(&file).filter(|f| !self.seen.borrow().contains(f))?;
+        self.seen.borrow_mut().push(id);
+        Some((file, efi))
+    }
+
+    fn open(&self, at: &PathBuf) -> io::Result<fs::File> {
+        psboot_rt::open_file(at, 0)
+    }
+
+    fn grubenv(&self) -> Result<Vec<(String, String)>, Infallible> {
+        grub::grubenv(|p| Ok(self.root.text(p))).map(Option::unwrap_or_default)
+    }
+
+    fn state(&self, key: &str) -> bool {
+        state(key)
+    }
+
+    fn left_out(&self, at: &PathBuf, _: walk::Left, why: &str) -> Result<(), Infallible> {
+        log!("skipping {}: {why}", at.display());
+        Ok(())
+    }
+
+    fn no_uki(&self, _: io::Error) -> Result<(), Infallible> {
+        Ok(())
+    }
+
+    fn keeps_missing(&self) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
+    fn unset(&self, at: &PathBuf, names: Vec<String>) {
+        let name = |n: &String| n.len() <= 64 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let mut unset = self.unset.borrow_mut();
+        unset.0 = at.parent().unwrap_or(at).into();
+        unset.1.extend(names.into_iter().filter(name));
+    }
+
+    /// Of this boot.
+    fn device_url(&self) -> Option<String> {
+        psboot_rt::efivar::text("LoaderDeviceURL")
+    }
+
+    fn ignored(&self, what: &str) {
+        log!("{what}");
+    }
 }
 
 /// A file's device and inode: the same file by two names has the one.
@@ -469,7 +458,7 @@ pub fn title(conf: &Path, e: &Entry) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psboot_formats::bls::{entry_files, options};
+    use psboot_formats::bls::{entry_files, options, with_uki};
 
     #[test]
     fn the_last_root_and_its_subvolume() {
@@ -694,7 +683,7 @@ mod tests {
         );
         fs::rename(uki::tests::fake(&d.join("tools"), &[(".text", b"code")]), d.join("tools/shell.efi")).unwrap();
         uki::tests::fake(&d.join("EFI/Linux"), &[(".osrel", b"NAME=Fedora"), (".linux", b"KERNEL")]);
-        let list = Mounted(&d).type1(&d.join("loader/entries"), &mut TEXTS_MAX.clone());
+        let list = Mounted(&d).entries();
         let of = |name: &str| &list.iter().find(|(p, _)| p.ends_with(name)).unwrap().1;
         // A PE without a .linux, and what efi-next-boot names; a UKI, a file that is no PE and none are not.
         let programs = ["shell.conf", "next.conf", "uki.conf", "gone.conf", "text.conf"].map(|n| of(n).program);

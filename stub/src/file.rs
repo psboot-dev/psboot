@@ -53,7 +53,12 @@ impl File {
         self.open_as(path, FileMode::READ).ok()
     }
 
-    /// The same: None when it is not there, an error when it does not open.
+    /// [`File::open`] of a path as text.
+    pub fn open_at(&self, path: &str) -> Option<File> {
+        self.open(&self::path(path)?)
+    }
+
+    /// [`File::open`]: None when it is not there, an error when it does not open.
     pub fn find(&self, path: &Path) -> Result<Option<File>, Status> {
         match self.open_as(path, FileMode::READ) {
             Err(Status::NOT_FOUND) => Ok(None),
@@ -67,7 +72,7 @@ impl File {
 
     /// Whether `path` is there.
     pub fn has(&self, path: &str) -> bool {
-        self::path(path).is_some_and(|p| self.open(&p).is_some())
+        self.open_at(path).is_some()
     }
 
     /// Its size and attributes.
