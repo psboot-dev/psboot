@@ -1,5 +1,5 @@
 //! A root that is the image itself, not a tree of a layout's: a distribution installed from its packages.
-use super::{MNT, VAR, VAR_C, Var, bls, disk, on_root, read_only, text};
+use super::{MNT, VAR, VAR_C, Var, bls, disk, node, on_root, read_only, text};
 use psboot_core::bls::Subvolume;
 use psboot_core::{kernel_bundle, rooted, uki};
 use std::io;
@@ -19,7 +19,7 @@ pub fn root_and_var(options: &[String], has: &dyn Fn(&Var) -> bool) -> Option<(P
     if on_mnt && let Some(var) = var_of(mnt) {
         return Some((mnt.into(), var));
     }
-    let dev = bls::root_of(options).and_then(disk::node)?;
+    let dev = bls::root_of(options).and_then(node)?;
     on_root(&dev, subvol, |root, replay| {
         let tree = tree_on(root, subvol).ok()?;
         let var = var_of(&tree).or_else(|| own_var(&tree, replay, has))?;
@@ -39,7 +39,7 @@ fn tree_on(at: &Path, subvol: Option<Subvolume>) -> io::Result<PathBuf> {
 fn own_var(tree: &Path, replay: bool, has: &dyn Fn(&Var) -> bool) -> Option<Var> {
     let fstab = text(tree, "etc/fstab").ok()?;
     let (spec, subvol) = var_in(&fstab)?;
-    let dev = disk::node(spec)?;
+    let dev = node(spec)?;
     if !read_only(&dev, VAR_C, subvol, replay) {
         return None;
     }

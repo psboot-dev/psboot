@@ -11,7 +11,7 @@ mod system;
 pub use entries::{Choice, Root, dir_root, spec};
 pub(crate) use mount::peek_as;
 pub use mount::{
-    fs_root, hibernated, loop_device, mount, mount_at, mount_ro, mount_top_at, peek, peek_at, remount_ro_at,
+    fs_root, hibernated_for, loop_device, mount, mount_at, mount_ro, mount_top_at, peek, peek_at, remount_ro_at,
     remount_rw_at, subvolume, umount, unwritable, whole,
 };
 pub use scan::{boot_partition, bootable, by_type, by_type_unlisted, find, for_root, gpt_auto_root, node, scan};

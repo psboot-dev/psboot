@@ -1,12 +1,13 @@
 //! Mounting a root's file system, and how it is mounted.
 use super::Kind;
-use crate::bls;
-use psboot_blk::probe::probe;
+use crate::{bls, modules};
+use psboot_blk::probe::{PROBE, fs_in, probe};
 use psboot_blk::root::{Disks, Sysfs, members};
 use psboot_rt::{MNT_C, log, sys_mount, text};
 use std::ffi::{CStr, CString};
 use std::fs;
 use std::io;
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -148,7 +149,8 @@ impl FsKind {
 fn mount_as(dev: &Path, at: &CStr, flags: libc::c_ulong, top: bool) -> io::Result<()> {
     let fs = FsKind::of(dev, kind(dev))?;
     let subvolume = fs.subvolume(dev, top);
-    if Kind::of(dev) != Kind::Dir && held(fs.name, hibernated) {
+    let writes = || flags & libc::MS_RDONLY == 0 || fs.no_replay.is_some() && replays(dev);
+    if Kind::of(dev) != Kind::Dir && held(fs.name, || hibernated_before(writes)) {
         if flags & libc::MS_RDONLY == 0 {
             return Err(io::Error::new(io::ErrorKind::ReadOnlyFilesystem, HIBERNATED));
         }
@@ -178,6 +180,39 @@ pub fn hibernated() -> bool {
         let var = psboot_rt::efivar::there().then_some(var).filter(|v| v.exists());
         var.or_else(|| Sysfs.devices().into_iter().find(|d| psboot_blk::probe::hibernated(d)))
     })
+}
+
+/// [`hibernated`], with every disk's swap seen when what is to come `writes`.
+fn hibernated_before(writes: impl FnOnce() -> bool) -> bool {
+    hibernated() || writes() && modules::every_disk() && hibernated()
+}
+
+/// [`hibernated`] as [`mount`] asks it for the file system on `dev`.
+pub fn hibernated_for(dev: &Path) -> bool {
+    hibernated_before(|| replays(dev))
+}
+
+/// Whether mounting the file system on `dev` read-only may write to it: it was not unmounted, as a hibernated
+/// system's were not.
+fn replays(dev: &Path) -> bool {
+    let mut b = vec![0; PROBE];
+    let read = fs::File::open(dev).and_then(|f| f.read_exact_at(&mut b, 0));
+    read.is_err() || replays_in(&b)
+}
+
+/// [`replays`] for the start of a device: ext4's journal and orphans, btrfs' log tree. Other file systems do not say.
+fn replays_in(b: &[u8]) -> bool {
+    const NEEDS_RECOVERY: u32 = 0x4;
+    const ORPHAN_PRESENT: u32 = 0x10000;
+    let le = |at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    match fs_in(b).map(|f| f.kind) {
+        Some("ext4") => {
+            let (incompat, ro_compat, last_orphan) = (le(0x460), le(0x464), le(0x4e8));
+            incompat & NEEDS_RECOVERY != 0 || ro_compat & ORPHAN_PRESENT != 0 || last_orphan != 0
+        }
+        Some("btrfs") => (le(0x10060), le(0x10064)) != (0, 0),
+        _ => true,
+    }
 }
 
 /// Whether `to` is known, or `look` finds it now.
@@ -381,7 +416,7 @@ pub fn remount_rw_at(at: &CStr) -> bool {
 /// Why the file system on `at` is not to be made writable.
 pub fn unwritable(at: &CStr) -> Option<&'static str> {
     let info = fs::read_to_string("/proc/self/mountinfo").ok()?;
-    unwritable_in(&info, at.to_str().ok()?, hibernated)
+    unwritable_in(&info, at.to_str().ok()?, || hibernated_before(|| true))
 }
 
 const FAT: [&str; 2] = ["vfat", "msdos"];
@@ -449,6 +484,24 @@ mod tests {
         // Another file system on that node; that none has entries is an answer too.
         assert_eq!(seen_or(&seen, dev, "b", || Some(None)), None);
         assert_eq!(seen_or(&seen, dev, "b", || panic!("looked again")), None);
+    }
+
+    #[test]
+    fn a_mount_that_writes() {
+        let with = |set: &[(usize, &[u8])]| {
+            let mut b = vec![0; PROBE];
+            set.iter().for_each(|(at, v)| b[*at..][..v.len()].copy_from_slice(v));
+            replays_in(&b)
+        };
+        // Magic, inodes; then has_journal and extents, metadata_csum, as every ext4 has them.
+        let ext4: [(usize, &[u8]); 4] = [(0x438, &[0x53, 0xef]), (0x400, &[1]), (0x460, &[0x40]), (0x464, &[0, 4])];
+        assert!(!with(&ext4));
+        for dirty in [(0x460, &[0x44][..]), (0x464, &[0, 4, 1]), (0x4e8, &[12])] {
+            assert!(with(&[&ext4[..], &[dirty]].concat()), "{dirty:x?}");
+        }
+        let btrfs = (0x10040, &b"_BHRfS_M"[..]);
+        assert!(!with(&[btrfs]) && with(&[btrfs, (0x10062, &[1])]));
+        assert!(with(&[(0, b"XFSB")]) && with(&[]));
     }
 
     /// Mountinfo as Linux shows the options: ext4's noload as norecovery, btrfs' as rescue=.

@@ -4,6 +4,7 @@ use crate::search::SETTLED;
 use crate::stub::Stub;
 use crate::{MNT, Opts, Root, Want, bli, bls, disk, each, fail, kexec, log, measure, menu, modules};
 use crate::{Power, plugins, policy, power, program, scratch, stop, ui};
+use modules::QUIET;
 use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -37,9 +38,6 @@ pub struct Boot {
 
 /// How long a kexec waits at most for the devices to be [`quiet`] when `psboot.kexec_device_timeout=` does not say.
 const KEXEC_DEVICE_TIMEOUT: Duration = Duration::from_secs(3);
-/// [`quiet`] where the next kernel sets every device up anew: enough for a USB keyboard that is being found, which
-/// [`late_key_menu`] then asks.
-pub(crate) const QUIET: Duration = Duration::from_millis(300);
 
 /// A kernel, its initramfs and its arguments.
 pub(crate) type Files = (PathBuf, PathBuf, Vec<String>);
@@ -133,17 +131,10 @@ fn device_wait() {
     }
 }
 
-/// Waits until the devices have been still for `quiet`, [`KEXEC_DEVICE_TIMEOUT`] at most.
-pub(crate) fn settle(quiet: Duration) {
-    let end = Instant::now() + KEXEC_DEVICE_TIMEOUT;
-    while Instant::now() < end && !modules::settled(quiet) {
-        sleep(Duration::from_millis(50));
-    }
-}
-
 /// How long no device may have come or gone and no driver loaded before the kexec. [`SETTLED`] where one may be
 /// left half set up: where psboot drives the USB-C ports itself (`type_c`), on a machine without a UEFI of its own
-/// (a Mac, a PS5, a board), and when the option is `asked` for. Else [`QUIET`].
+/// (a Mac, a PS5, a board), and when the option is `asked` for. Else [`QUIET`]:
+/// the next kernel sets every device up anew, and [`late_key_menu`] asks a keyboard that was being found.
 ///
 /// With the disks' drivers alone, no other device was touched: none, whatever the machine.
 fn quiet(disks_only: bool, asked: bool, own_uefi: bool, type_c: bool) -> Duration {
@@ -452,7 +443,7 @@ fn restart(why: String, because: &str) -> ! {
 }
 
 /// Read-only, its journal replayed; without that on a read-only device (LVM, LUKS), which cannot, and when the
-/// system hibernated ([`disk::hibernated`]).
+/// system hibernated ([`disk::hibernated_for`]).
 pub(crate) fn mount(dev: &Path) -> io::Result<()> {
     disk::mount(dev, libc::MS_RDONLY).or_else(|_| disk::peek(dev))
 }

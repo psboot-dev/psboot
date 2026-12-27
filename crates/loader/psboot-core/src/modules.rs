@@ -60,6 +60,29 @@ pub fn first() -> bool {
     true
 }
 
+/// No device came or went for this long: those there are now were found, a USB keyboard too.
+pub const QUIET: Duration = Duration::from_millis(300);
+/// How long [`settle`] waits at most.
+const SETTLE: Duration = Duration::from_secs(3);
+
+/// Waits until the devices [`settled`] for `quiet`, 3 s at most.
+pub fn settle(quiet: Duration) {
+    let end = Instant::now() + SETTLE;
+    while Instant::now() < end && !settled(quiet) {
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// With the disks' drivers alone, waits for every disk there is; false when all drivers load anyway.
+pub fn every_disk() -> bool {
+    if !disks_only() {
+        return false;
+    }
+    first();
+    settle(QUIET);
+    true
+}
+
 /// After [`autoload_disks`] the other devices' drivers too, from now on; else nothing. They are loaded once it returns.
 pub fn all() {
     let _loading = ALL.0.lock().unwrap_or_else(|e| e.into_inner());

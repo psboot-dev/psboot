@@ -4,8 +4,8 @@
 //! boots it on that one, and so does psboot itself once the new one failed to start [`TRIES`] times. A system that has
 //! none (a live image, one just installed from it) boots the one in psboot's own directory ([`OWN_BUNDLE`]).
 use crate::boot::add;
-use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, failed_boot, log, policy, ui};
-use psboot_blk::root::{Sysfs, members};
+use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, failed_boot, log, modules, policy, ui};
+use psboot_blk::root::{Disks, Sysfs, members};
 use psboot_core::bls::Subvolume;
 use psboot_core::kernel_bundle::{configs, native, other_init};
 use psboot_core::rooted;
@@ -246,13 +246,28 @@ fn add_args(options: &mut Vec<String>, extra: &mut Vec<String>, more: &[String])
     add(options, more);
 }
 
+/// [`disk::node`] of a root or a /var, which may be on a disk whose driver a boot without a menu did not load. One not
+/// there is not waited for where a volume of LUKS or LVM, which psboot did not open, may have it.
+fn node(spec: &str) -> Option<PathBuf> {
+    let by_id = ["UUID=", "PARTUUID=", "LABEL=", "PARTLABEL=", "/dev/disk/by-"].iter().any(|k| spec.starts_with(k));
+    let wait = || by_id && !Sysfs.devices().iter().any(|d| volume(d)) && modules::every_disk();
+    disk::node(spec).or_else(|| wait().then(|| disk::node(spec))?)
+}
+
+/// Whether `dev` is LUKS' or a physical volume of LVM's.
+fn volume(dev: &Path) -> bool {
+    let mut b = [0; 1024];
+    let read = fs::File::open(dev).and_then(|mut f| io::Read::read_exact(&mut f, &mut b));
+    read.is_ok() && (b.starts_with(b"LUKS\xba\xbe") || b[512..].starts_with(b"LABELONE"))
+}
+
 /// The root's file system for `options`: /mnt when `has` finds it there, else the one the last `root=` names, as the
 /// kernel takes it, on [`ROOT`].
 fn root(options: &[String], has: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     if has(Path::new(MNT)) {
         return Some(MNT.into());
     }
-    let dev = bls::root_of(options).and_then(disk::node)?;
+    let dev = bls::root_of(options).and_then(node)?;
     on_root(&dev, None, |r, _| has(r).then(|| r.into()))
 }
 
@@ -290,7 +305,7 @@ fn read_only(dev: &Path, at: &CStr, subvol: Option<Subvolume>, replay: bool) -> 
 fn mount_id(dev: &Path, at: &CStr, id: &str, replay: bool) -> io::Result<()> {
     let mut data = members(&Sysfs, dev);
     data.push(format!("subvolid={id}"));
-    if !replay || disk::hibernated() {
+    if !replay || disk::hibernated_for(dev) {
         data.push("rescue=nologreplay".into());
     }
     disk::mount_ro(&dev.to_string_lossy(), at, c"btrfs", Some(&data.join(",")))
@@ -319,7 +334,7 @@ impl Found {
     fn own(title: &str, options: &[String], kernel: &Path, initrd: &Path) -> Option<Found> {
         let mut own = Some(Bundle::own()?);
         let root = bls::root_of(options);
-        if root.and_then(disk::node).is_some()
+        if root.and_then(node).is_some()
             && let Some(found) = Found::with(title, options, kernel, &|var| var.has_dir("."), |_| own.take())
         {
             return Some(found);
