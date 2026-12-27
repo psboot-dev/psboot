@@ -437,7 +437,7 @@ mod versions;
 use editor::edit;
 use hot::{ended, kinds, shortcut, typed_key};
 use items::{Found, Spot, advanced_item, looked_in, restart_look, spot};
-pub(crate) use items::{first_of, item_ids, look_of, pick_item, root_with};
+pub(crate) use items::{entry_at, first_of, item_ids, look_of, pick_item, root_with};
 pub(crate) use items::{items, listed};
 #[cfg(test)]
 pub(crate) use submenu::looked;
@@ -448,7 +448,7 @@ pub(crate) use versions::grouped;
 #[cfg(test)]
 mod tests {
     use super::hot::{kind, power_role};
-    use super::items::{entry_at, restarts_into};
+    use super::items::restarts_into;
     use super::*;
     use ui::{Os, Role};
 

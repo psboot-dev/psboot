@@ -122,7 +122,7 @@ pub(crate) fn listed<'a>(roots: impl Iterator<Item = &'a Root>) -> (Vec<ui::Item
 }
 
 /// Where `w` (psboot.entry=, LoaderEntryDefault) is in a root's entries: the first [`Want::is`] takes.
-pub(super) fn entry_at(entries: &[disk::Choice], w: &Want) -> Option<usize> {
+pub(crate) fn entry_at(entries: &[disk::Choice], w: &Want) -> Option<usize> {
     entries.iter().position(|e| w.is(&e.id, &e.name, e.bad))
 }
 

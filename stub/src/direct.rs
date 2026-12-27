@@ -123,31 +123,37 @@ fn arguments(e: &Entry, implied: bool, pass: &[String], own: Option<&str>, sb: b
 /// An entry's file.
 #[derive(Clone, Default, Debug, PartialEq)]
 struct Source {
-    dir: &'static str,
+    dir: String,
     name: String,
+    /// The kernel or EFI program it boots, by its path on the partition.
+    boots: String,
     /// It gives no kernel arguments: those it has are its UKI's own.
     implied: bool,
 }
 
-/// The entry that boots, by its place in `list`, which is in boot order: the first `named`, else the first that one of
-/// `wants` is; None: the default one ([`default`]). An error for a name psboot's Linux may know (another disk's entry,
-/// Windows).
-fn pick(list: &[(Source, Entry)], named: Option<&str>, wants: &[Want]) -> Result<Option<usize>, Why> {
+/// The entries of one partition, in boot order.
+type List = Vec<(Source, Entry)>;
+
+const ELSEWHERE: Why = "the entry asked for is not on psboot's disk";
+
+/// The entry that boots, by its list's place in `lists` and its own there: the first `named`, else the first that one of
+/// `wants` is; None: the default one of the first list ([`default`]). An error for a name psboot's Linux may know
+/// (another disk's entry, Windows).
+fn pick(lists: &[&List], named: Option<&str>, wants: &[Want]) -> Result<Option<(usize, usize)>, Why> {
     let once = named.map(|n| Want { name: n.into(), good: false, once: false });
     for w in once.iter().chain(wants) {
         let is = |w: &Want, (s, e): &(Source, Entry)| {
             let dead = e.tries.is_some_and(|(left, _)| left == 0);
             w.is(&id_by(&s.name, e), &loader_id_by(&s.name, e), dead)
         };
-        if let Some(i) = list.iter().position(|x| is(w, x)) {
-            return Ok(Some(i));
+        let at = |w: &Want| lists.iter().enumerate().find_map(|(n, l)| Some((n, l.iter().position(|x| is(w, x))?)));
+        if let Some(at) = at(w) {
+            return Ok(Some(at));
         }
         // One out of tries is passed over; else the name is not one of these.
-        if !list.iter().any(|x| is(&Want { good: false, ..w.clone() }, x)) {
-            return Err("the entry asked for is not on the ESP or XBOOTLDR");
-        }
+        at(&Want { good: false, ..w.clone() }).ok_or(ELSEWHERE)?;
     }
-    if list.is_empty() { Err("no entries on the ESP or XBOOTLDR") } else { Ok(None) }
+    if lists.is_empty() { Err("no entries on psboot's disk") } else { Ok(None) }
 }
 
 /// The largest of GRUB's files read, as psboot's Linux.
@@ -194,27 +200,55 @@ fn grubenv(root: &File) -> Result<Vec<(String, String)>, Why> {
     Ok(vec![])
 }
 
-/// The entries of the partition `root`, not in order. `state`: a UKI's CONDITION_s ([`type2`]).
-fn entries(bs: &BootServices, root: &File, state: impl Fn(&str) -> bool) -> Result<Vec<(Source, Entry)>, Why> {
+/// Where a partition has loader/entries and EFI/Linux: in the /boot of a root, or at its top.
+const TOPS: [&str; 2] = ["\\boot", ""];
+
+/// The file an entry names `p`, from /boot, which may be a directory of the partition `root`, and its path there.
+fn resolve(root: &File, p: &str) -> Result<Option<(String, File)>, Why> {
+    for top in TOPS {
+        let at = format!("{top}\\{}", p.trim_start_matches(['/', '\\'])).replace('/', "\\");
+        match file::path(&at).map(|p| root.find(&p)) {
+            Some(Ok(None)) => {}
+            Some(Ok(Some(f))) => return Ok(Some((at, f))),
+            _ => return Err(UNREAD),
+        }
+    }
+    Ok(None)
+}
+
+/// The entries of the partition `root`, not in order. `state`: a UKI's CONDITION_s ([`type2`]). `boot`: it is a boot
+/// partition, where systemd-boot leaves out an entry whose kernel is not there; psboot's Linux may find a root's in a
+/// subvolume.
+fn entries(bs: &BootServices, root: &File, state: &dyn Fn(&str) -> bool, boot: bool) -> Result<List, Why> {
     let mut v = vec![];
-    let in_dir = |dir, ext: &str| {
+    let in_dir = |dir: &str, ext: &str| {
         names(bs, root, dir, |n, is_dir| !is_dir && entry_file(&n.to_lowercase(), ext))
             .ok_or("too many entries, or a directory of them that does not read")
     };
+    let of = |top: &str| Ok((in_dir(&format!("{top}{TYPE1}"), "conf")?, in_dir(&format!("{top}{TYPE2}"), "efi")?));
+    let mut all = vec![(TOPS[0], of(TOPS[0])?), (TOPS[1], of(TOPS[1])?)];
+    // The same at the top: `boot` is a link to it, as ostree makes one.
+    if all[0].1 == all[1].1 {
+        all.remove(0);
+    }
     let open = |p: &str| root.open(&file::path(p)?);
-    for name in in_dir(TYPE1, "conf")? {
-        let text = open(&format!("{TYPE1}\\{name}")).and_then(|mut f| f.text(ENTRY_MAX)).ok_or(UNREAD)?;
+    let first = all.iter().find(|(top, _)| root.has(&format!("{top}{TYPE1}")));
+    for (dir, name) in
+        first.iter().flat_map(|(top, (confs, _))| confs.iter().map(move |n| (format!("{top}{TYPE1}"), n)))
+    {
+        let text = open(&format!("{dir}\\{name}")).and_then(|mut f| f.text(ENTRY_MAX)).ok_or(UNREAD)?;
         let Ok(Some(mut e)) = parse_with(&text, || None, |_| {}) else { continue };
         if has_grub_vars(&e) {
             grub_vars(&mut e, &grubenv(root)?);
         }
-        e.tries = counter(&name).1;
-        let source = Source { dir: TYPE1, name, implied: e.options.is_empty() };
+        e.tries = counter(name).1;
+        let mut source = Source { dir, name: name.clone(), implied: e.options.is_empty(), ..Default::default() };
         if e.uki_url.is_none() {
-            let boots = e.efi.as_ref().filter(|_| e.linux.is_empty()).unwrap_or(&e.linux);
-            // systemd-boot leaves out an entry whose kernel is not there.
-            let there = file::path(boots).map(|p| root.find(&p));
-            let Some(mut f) = there.and_then(Result::ok).ok_or(UNREAD)? else { continue };
+            let Some((at, mut f)) = resolve(root, e.efi.as_ref().filter(|_| e.linux.is_empty()).unwrap_or(&e.linux))?
+            else {
+                if boot { continue } else { return Err("an entry's kernel that the firmware does not find") }
+            };
+            source.boots = at;
             if e.linux.is_empty() && !e.program {
                 let info = info(&mut f, e.profile)?;
                 e.program = info.is_none();
@@ -223,15 +257,14 @@ fn entries(bs: &BootServices, root: &File, state: impl Fn(&str) -> bool) -> Resu
         }
         v.push((source, e));
     }
-    for name in in_dir(TYPE2, "efi")? {
-        let path = format!("{TYPE2}\\{name}");
-        let mut f = open(&path).ok_or(UNREAD)?;
+    for (dir, name) in all.iter().flat_map(|(top, (_, ukis))| ukis.iter().map(move |n| (format!("{top}{TYPE2}"), n))) {
+        let boots = format!("{dir}\\{name}");
+        let mut f = open(&boots).ok_or(UNREAD)?;
         let Some(first) = info(&mut f, 0)? else { continue };
         for n in 0..first.profiles {
-            let Some(e) = info(&mut f, n)?.and_then(|i| type2(i, n, &state)) else { continue };
-            let tries = counter(&name).1;
-            let source = Source { dir: TYPE2, name: name.clone(), implied: true };
-            v.push((source, Entry { efi: Some(path.clone()), tries, ..e }));
+            let Some(e) = info(&mut f, n)?.and_then(|i| type2(i, n, state)) else { continue };
+            let source = Source { dir: dir.clone(), name: name.clone(), boots: boots.clone(), implied: true };
+            v.push((source, Entry { efi: Some(boots.clone()), tries: counter(name).1, ..e }));
         }
     }
     Ok(v)
@@ -244,64 +277,90 @@ fn on_gpt(path: &[u8]) -> Option<(&[u8], String)> {
     Some((&path[..path.len() - last.bytes.len()], gpt::guid(&hd.partition_signature)))
 }
 
-/// The most of a disk's start that a GPT of 128 entries takes: two blocks of 4096 bytes and the entries.
-const GPT_START: usize = 2 * 4096 + 128 * 128;
-
-/// The partitions of the disk whose device path is `disk`.
-unsafe fn table(bs: &BootServices, disk: &[u8]) -> Option<Vec<gpt::Entry>> {
+/// The start of the device whose path `is` takes, `len` bytes or a few more, and the size of its blocks.
+unsafe fn start(bs: &BootServices, len: usize, is: impl Fn(&[u8]) -> bool) -> Option<(Vec<u8>, u64)> {
     let all = efi::Handles::new(bs, Some(&BlockIoProtocol::GUID));
-    let h = all.iter().find(|&h| unsafe { efi::device_path(bs, h) } == Some(disk))?;
+    let h = all.iter().find(|&h| unsafe { efi::device_path(bs, h) }.is_some_and(&is))?;
     unsafe {
         let io = efi::protocol::<BlockIoProtocol>(bs, h, &BlockIoProtocol::GUID)?;
         let media = &*(*io).media;
-        let len = GPT_START.next_multiple_of(media.block_size as usize);
+        let len = len.next_multiple_of(media.block_size as usize);
         // Pages, for the alignment the device may want.
         let p = pages(bs, len).ok()?;
         let read = ((*io).read_blocks)(io, media.media_id, 0, len, p.cast()) == Status::SUCCESS;
-        let start = core::slice::from_raw_parts(p, len);
-        let table = read.then(|| gpt::at_start(start, media.block_size.into())).flatten();
+        let start = read.then(|| core::slice::from_raw_parts(p, len).to_vec());
         free_pages(bs, p, len);
-        table
+        Some((start?, media.block_size.into()))
     }
 }
 
-/// The partition with the entries, and those in boot order: XBOOTLDR's, else those of psboot's own ESP.
-unsafe fn found(
-    bs: &BootServices,
-    own: Handle,
-    state: impl Fn(&str) -> bool,
-) -> Result<(Handle, File, Vec<(Source, Entry)>), Why> {
-    let path = unsafe { efi::device_path(bs, own) }.unwrap_or_default();
-    let (disk, uuid) = on_gpt(path).ok_or("psboot is on no GPT partition")?;
-    let table = unsafe { table(bs, disk) }.ok_or("the disk's GPT does not read")?;
-    let of = |kind: &str| table.iter().filter(|e| e.kind == kind).map(|e| &e.uuid[..]).collect::<Vec<_>>();
-    if of(gpt::ESP) != [&uuid[..]] {
-        return Err("psboot's partition is not the disk's only ESP");
+/// The most of a disk's start that a GPT of 128 entries takes: two blocks of 4096 bytes and the entries.
+const GPT_START: usize = 2 * 4096 + 128 * 128;
+
+/// How a locked LUKS volume starts, which psboot's Linux goes past too.
+const LUKS: &[u8] = b"LUKS\xba\xbe";
+/// Where a btrfs has its mark: its entries may be in a subvolume, which only psboot's Linux looks into.
+const BTRFS: (usize, &[u8]) = (0x10040, b"_BHRfS_M");
+
+/// psboot's disk.
+struct Disk<'a> {
+    bs: &'a BootServices,
+    path: &'a [u8],
+    /// The partitions that may have entries, in the order psboot's Linux looks at them.
+    parts: Vec<gpt::Entry>,
+    /// The file systems the firmware reads.
+    files: efi::Handles<'a>,
+}
+
+/// A partition with entries.
+struct Part {
+    dev: Handle,
+    root: File,
+    list: List,
+}
+
+impl<'a> Disk<'a> {
+    /// The one with the partition `own`.
+    unsafe fn of(bs: &'a BootServices, own: Handle) -> Result<Disk<'a>, Why> {
+        let (path, _) = unsafe { efi::device_path(bs, own) }.and_then(on_gpt).ok_or("psboot is on no GPT partition")?;
+        let start = unsafe { start(bs, GPT_START, |p| p == path) };
+        let table = start.and_then(|(b, sector)| gpt::at_start(&b, sector)).ok_or("the disk's GPT does not read")?;
+        let parts = gpt::TYPES.iter().flat_map(|t| table.iter().filter(move |e| e.kind == *t)).cloned().collect();
+        Ok(Disk { bs, path, parts, files: efi::Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID)) })
     }
-    let open = |h: Handle| unsafe { File::root(bs, h) }.ok_or("a boot partition the firmware does not read");
-    let root = open(own)?;
-    let mut esp = entries(bs, &root, &state)?;
-    let (at, root, mut list) = match of(gpt::XBOOTLDR)[..] {
-        [] => (own, root, esp),
-        [uuid] => {
-            let all = efi::Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID));
-            let is = |&h: &Handle| {
-                let path = unsafe { efi::device_path(bs, h) }.unwrap_or_default();
-                on_gpt(path).is_some_and(|(d, u)| d == disk && u == uuid)
+
+    /// Those with entries, read one by one.
+    fn read(&self, state: &dyn Fn(&str) -> bool) -> impl Iterator<Item = Result<Part, Why>> {
+        self.parts.iter().filter_map(move |e| unsafe { self.part(e, state) }.transpose())
+    }
+
+    /// Partition `e`, if it has entries: where psboot's Linux may find some and the firmware none, an error.
+    unsafe fn part(&self, e: &gpt::Entry, state: &dyn Fn(&str) -> bool) -> Result<Option<Part>, Why> {
+        let is = |path: &[u8]| on_gpt(path).is_some_and(|(disk, uuid)| disk == self.path && uuid == e.uuid);
+        let starts = |at: usize, with: &[u8]| {
+            let start = unsafe { start(self.bs, at + with.len(), is) };
+            start.is_some_and(|(b, _)| b[at..].starts_with(with))
+        };
+        let dev = self.files.iter().find(|&h| unsafe { efi::device_path(self.bs, h) }.is_some_and(is));
+        let Some((dev, root)) = dev.and_then(|h| Some((h, unsafe { File::root(self.bs, h) }?))) else {
+            return if starts(0, LUKS) {
+                Ok(None)
+            } else {
+                Err("a partition that may have entries, which the firmware does not read")
             };
-            let h = all.iter().find(is).ok_or("a boot partition the firmware does not read")?;
-            let x = open(h)?;
-            let list = entries(bs, &x, &state)?;
-            match (list.is_empty(), esp.is_empty()) {
-                (false, true) => (h, x, list),
-                (true, _) => (own, root, core::mem::take(&mut esp)),
-                _ => return Err("entries on both the ESP and XBOOTLDR"),
-            }
+        };
+        let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
+        let mut list = entries(self.bs, &root, state, boot)?;
+        if list.is_empty() {
+            return if !boot && starts(BTRFS.0, BTRFS.1) {
+                Err("a btrfs whose subvolumes may have entries")
+            } else {
+                Ok(None)
+            };
         }
-        _ => return Err("more than one XBOOTLDR"),
-    };
-    sort_by(&mut list, |s| s.name.clone());
-    Ok((at, root, list))
+        sort_by(&mut list, |s| s.name.clone());
+        Ok(Some(Part { dev, root, list }))
+    }
 }
 
 const SMBIOS: Guid = guid!("eb9d2d31-2d88-11d3-9a16-0090273fc14d");
@@ -345,6 +404,7 @@ unsafe fn load<'a>(
 ) -> Result<Ready<'a>, Why> {
     let read = |p: &str| unsafe { addon::read(bs, root.raw(), &file::path(p)?) };
     let own = format!("{}\\{}", source.dir, source.name);
+    let boots = &source.boots;
     let counts = next(&source.name).filter(|_| {
         let info = file::path(&own).and_then(|p| root.open(&p)).and_then(|f| f.info());
         info.is_some_and(|(_, a)| !a.contains(FileAttribute::READ_ONLY))
@@ -353,7 +413,6 @@ unsafe fn load<'a>(
         return Err("psboot.count=always, which names the entry counted in its arguments");
     }
     let is_linux = !e.linux.is_empty();
-    let boots = if is_linux { &e.linux } else { e.efi.as_ref().ok_or("no kernel")? };
     let mut at = file::path(boots).ok_or("a path the firmware cannot take")?;
     let mut f = root.open(&at).ok_or("the kernel does not read")?;
     let uki_line = match is_linux {
@@ -374,13 +433,15 @@ unsafe fn load<'a>(
         return Err("a kernel too old to take an initrd from here");
     }
     // The image is named as its file is once the boot is counted.
-    if let Some(to) = counts.as_ref().filter(|_| !is_linux && boots.replace('/', "\\") == own) {
+    if let Some(to) = counts.as_ref().filter(|_| *boots == own) {
         at = file::path(&format!("{}\\{to}", source.dir)).ok_or("a path the firmware cannot take")?;
     }
     let device = unsafe { efi::device_path(bs, dev) }.unwrap_or_default();
     let path = unsafe { devpath::with_file(bs, device, at.chars().iter().copied()) }.map_err(|_| "no memory")?;
-    let initrds = e.initrd.iter().filter(|_| is_linux).map(|p| read(p)).collect::<Option<Vec<_>>>();
-    let initrds = initrds.ok_or("an initrd does not read")?;
+    let mut initrds = vec![];
+    for p in e.initrd.iter().filter(|_| is_linux) {
+        initrds.push(resolve(root, p)?.and_then(|(at, _)| read(&at)).ok_or("an initrd does not read")?);
+    }
     let kernel = unsafe { security::load(bs, image, path, data, sb, false) };
     let kernel = kernel.map_err(|_| "the firmware does not take the kernel")?;
     if unsafe { initrd::install(bs, &initrds, true) }.is_err() {
@@ -585,14 +646,32 @@ unsafe fn try_boot(
         "CONDITION_SECUREBOOT" => sb,
         _ => false,
     };
-    let (dev, root, list) = unsafe { found(bs, li.device_handle, state) }?;
+    let disk = unsafe { Disk::of(bs, li.device_handle) }?;
+    let mut more = disk.read(&state);
+    let mut parts: Vec<Part> = more.next().transpose()?.into_iter().collect();
+    // psboot's Linux goes by the loader.conf there where psboot's partition has none.
+    let own_conf = |root: &File| TOPS.iter().any(|top| root.has(&format!("{top}\\loader\\loader.conf")));
+    if asks.text.is_none() && parts.first().is_some_and(|p| p.dev != li.device_handle && own_conf(&p.root)) {
+        return Err("a loader.conf beside the entries and none beside psboot");
+    }
     if key.asked {
         return Err(MENU_ASKED);
     }
-    let at = match pick(&list, choice.entry.as_deref(), &choice.default)? {
-        Some(i) => i,
-        None => default(&root, &list)?,
+    let pick = |parts: &[Part]| {
+        pick(&parts.iter().map(|p| &p.list).collect::<Vec<_>>(), choice.entry.as_deref(), &choice.default)
     };
+    let mut at = pick(&parts);
+    if at == Err(ELSEWHERE) {
+        for p in more {
+            parts.push(p?);
+        }
+        at = pick(&parts);
+    }
+    let (n, at) = match at? {
+        Some(at) => at,
+        None => (0, default(&parts[0].root, &parts[0].list)?),
+    };
+    let Part { dev, root, list } = parts.swap_remove(n);
     let picked = &list[at];
     plain(&picked.1)?;
     let ready = unsafe { load(bs, image, sb, &options, (dev, &root), picked) }?;
@@ -628,8 +707,10 @@ unsafe fn try_boot(
     }
     let mut ids: Vec<String> = list.iter().map(|(s, e)| loader_id_by(&s.name, e)).collect();
     ids.extend(auto(st, &esp, li, &asks.conf));
-    let counted = ready.counts.as_ref().map(|to| format!("{dir}\\{to}"));
-    drop((root, esp));
+    // From the top of the boot partition, which a root's /boot is.
+    let top = dir.strip_prefix(TOPS[0]).filter(|_| !["\\EFI", "\\loader"].iter().any(|d| root.has(d))).unwrap_or(dir);
+    let counted = ready.counts.as_ref().map(|to| format!("{top}\\{to}"));
+    drop((root, esp, parts));
     let kli = unsafe { efi::protocol::<LoadedImageProtocol>(bs, ready.kernel, &LoadedImageProtocol::GUID) };
     if let Some(kli) = kli.filter(|_| !ready.options.is_empty()) {
         unsafe {
@@ -744,15 +825,18 @@ mod tests {
             let e = Entry { tries: counter(name).1, ..Default::default() };
             (Source { name: name.into(), ..Default::default() }, e)
         };
-        let list = [e("b.conf"), e("a+1.conf"), e("dead+0-3.conf")];
+        let list = vec![e("b.conf"), e("a+1.conf"), e("dead+0-3.conf")];
+        let pick = |named, wants: &[Want]| pick(&[&list, &vec![e("a.conf"), e("c.conf")]], named, wants);
         let want = |name: &str, good| Want { name: name.into(), good, once: false };
-        assert_eq!(pick(&list, None, &[]), Ok(None));
-        assert_eq!(pick(&list, None, &[want("a.conf", false)]), Ok(Some(1)));
-        assert_eq!(pick(&list, Some("dead"), &[want("a.conf", false)]), Ok(Some(2)));
+        assert_eq!(pick(None, &[]), Ok(None));
+        assert_eq!(pick(None, &[want("a.conf", false)]), Ok(Some((0, 1))));
+        assert_eq!(pick(Some("dead"), &[want("a.conf", false)]), Ok(Some((0, 2))));
+        // On the disk's next partition.
+        assert_eq!(pick(None, &[want("c*", false), want("a.conf", false)]), Ok(Some((1, 1))));
         // The preferred one is out of tries: the default.
-        assert_eq!(pick(&list, None, &[want("dead.conf", true), want("a*", false)]), Ok(Some(1)));
-        assert!(pick(&list, None, &[want("auto-windows", false), want("a*", false)]).is_err());
-        assert!(pick(&list, Some("x"), &[]).is_err() && pick(&[], None, &[]).is_err());
+        assert_eq!(pick(None, &[want("dead.conf", true), want("a*", false)]), Ok(Some((0, 1))));
+        assert_eq!(pick(None, &[want("auto-windows", false), want("a*", false)]), Err(ELSEWHERE));
+        assert!(pick(Some("x"), &[]) == Err(ELSEWHERE) && super::pick(&[], None, &[]).is_err_and(|e| e != ELSEWHERE));
     }
 
     #[test]

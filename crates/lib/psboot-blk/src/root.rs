@@ -1,15 +1,12 @@
 //! Finding a root: file systems by LABEL= and UUID=, GPT partitions by
 //! PARTLABEL= and PARTUUID=, MBR ones by PARTUUID= as Linux makes theirs up,
 //! then by partition type, on the disks a [`Disks`] names.
-use crate::gpt::{self, ESP, Entry, LINUX_DATA, ROOT, XBOOTLDR};
+use crate::gpt::{self, ESP, Entry, TYPES, XBOOTLDR};
 use crate::probe::{Fs, probe};
 use std::fs;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-
-/// Where BLS entries may be: /boot on its own first, then a root.
-pub const TYPES: [&str; 4] = [XBOOTLDR, ESP, ROOT, LINUX_DATA];
 
 pub struct Part {
     pub dev: PathBuf,
@@ -243,6 +240,7 @@ pub fn members(disks: &dyn Disks, dev: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpt::ROOT;
     use std::io::Write;
     use std::process::{Command, Stdio};
 

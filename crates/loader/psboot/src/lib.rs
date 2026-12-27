@@ -299,7 +299,7 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
         shell_on_root();
     }
     if args.is_empty() && cmdline() == words {
-        direct::restart(&o, &chosen);
+        direct::restart(&o, &roots, &chosen);
     }
     boot_entry(&o, &roots, &args, chosen)
 }

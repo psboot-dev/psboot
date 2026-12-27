@@ -4,8 +4,8 @@
 //!
 //! What psboot-stub then leaves to psboot's Linux after all is kexec'd: LoaderEntryOneShot was there, so there is no
 //! second restart.
-use crate::{Opts, Power, Want, bli, bls, log, measure, menu, power, title, ui};
-use psboot_blk::gpt::XBOOTLDR;
+use crate::{Opts, Power, Root, Want, bli, bls, log, measure, menu, power, title, ui};
+use psboot_blk::gpt::TYPES;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_core::home;
 use psboot_formats::bls::{Entry, plain};
@@ -20,23 +20,26 @@ const SHOWN: Duration = Duration::from_secs(3);
 
 /// Restarts the machine for psboot-stub to start the entry chosen, on its root on /mnt, where that is due; returns where
 /// it is not, or when it failed.
-pub(crate) fn restart(o: &Opts, c: &menu::Chosen) {
+pub(crate) fn restart(o: &Opts, roots: &[Root], c: &menu::Chosen) {
     const VAR: &str = "LoaderEntryOneShot";
     let as_it_is = c.edited.is_none() && !c.varied;
     // Still there where psboot could not remove it.
     let once = o.once || efivar::text(VAR).is_some();
     let (file, e) = &c.list[c.at];
+    let id = bls::loader_id(file, e);
+    // psboot-stub may come to another partition's entry of that name first.
+    let elsewhere = |r: &Root| r.dev != c.dev && menu::entry_at(&r.entries, &by_id(&id)).is_some();
     if !as_it_is
         || !due(bli::not_direct().as_deref(), once)
         || !crate::program::startable()
         || !startable(&c.list, c.at, Path::new(MNT))
         || !read(&c.dev)
+        || roots.iter().any(elsewhere)
         || !measure::has_tpm()
         || !opened_by_tpm()
     {
         return;
     }
-    let id = bls::loader_id(file, e);
     if let Err(e) = efivar::set_loader(VAR, &efivar::utf16([id.as_str()])) {
         return log!("cannot set {VAR}: {e}; a disk that the TPM opens may ask for its passphrase");
     }
@@ -55,25 +58,31 @@ fn due(why: Option<&str>, once: bool) -> bool {
     why == Some(MENU_ASKED) && !once
 }
 
+fn by_id(id: &str) -> Want {
+    Want { name: id.into(), good: false, once: true }
+}
+
 /// Whether psboot-stub can start entry `at` of `list`, on the partition on `root`, and by its name starts no other. What
 /// it finds only as it loads the entry (a signature, a UKI without the lockdown) is not looked at.
 fn startable(list: &[(PathBuf, Entry)], at: usize, root: &Path) -> bool {
     let (file, e) = &list[at];
     let dir = file.parent().and_then(|d| d.strip_prefix(root).ok()).unwrap_or(Path::new("")).to_string_lossy();
-    let own = ["loader/entries", "EFI/Linux"].iter().any(|d| dir.eq_ignore_ascii_case(d));
-    let want = Want { name: bls::loader_id(file, e), good: false, once: true };
+    let own = ["loader/entries", "EFI/Linux", "boot/loader/entries", "boot/EFI/Linux"]
+        .iter()
+        .any(|d| dir.eq_ignore_ascii_case(d));
+    let want = by_id(&bls::loader_id(file, e));
     let named = |(p, e): &(PathBuf, Entry)| want.is("", &bls::loader_id(p, e), false);
     own && e.id.is_none() && !e.missing && plain(e).is_ok() && list.iter().position(named) == Some(at)
 }
 
-/// Whether psboot-stub reads the partition `dev`: the one psboot was started from, or its disk's XBOOTLDR.
+/// Whether psboot-stub looks at the partition `dev` for entries: one of psboot's disk, by its type.
 fn read(dev: &Path) -> bool {
     let Some(own) = home::device() else { return false };
     let beside = |(disk, sector): (PathBuf, u64)| {
         let parts = Sysfs.partitions_of(&disk, sector);
-        parts.iter().any(|p| p.dev == own) && parts.iter().any(|p| p.dev == dev && p.entry.kind == XBOOTLDR)
+        parts.iter().any(|p| p.dev == own) && parts.iter().any(|p| p.dev == dev && TYPES.contains(&&p.entry.kind[..]))
     };
-    dev == own || Sysfs.disks().into_iter().any(beside)
+    Sysfs.disks().into_iter().any(beside)
 }
 
 fn opened_by_tpm() -> bool {
@@ -116,7 +125,7 @@ mod tests {
         assert!(one("loader/entries/a+2-1.conf", "efi /EFI/os/a.efi"));
         assert!(one("loader/entries/a.conf", "linux /k\noptions x $tuned_params"));
         assert!(!one("loader/entries/a.conf", "linux /k\ndevicetree /d"));
-        assert!(!one("boot/loader/entries/a.conf", "linux /k"), "a root's /boot");
+        assert!(one("boot/loader/entries/a.conf", "linux /k") && !one("etc/a.conf", "linux /k"));
         let uki = |name: &str, change: &dyn Fn(&mut Entry)| {
             let mut e = Entry { efi: Some(format!("/{name}")), ..Default::default() };
             change(&mut e);
