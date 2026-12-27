@@ -1,4 +1,4 @@
-//! For the installers' tests (psboot-install's, psboot-ps5's ps5-install and payload): a stand-in ghcr.io, a
+//! For the installers' tests (psboot-install's, the PS5's ps5-install and payload): a stand-in ghcr.io, a
 //! stand-in installer runtime and helpers. The registry's first blob download stops
 //! a third of the way, as ghcr.io's blob host does.
 

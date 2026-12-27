@@ -1,4 +1,4 @@
-//! What psboot's installer, and psboot-ps5's payload, download and keep: images and runtimes from OCI registries
+//! What psboot's installer, and the PS5's payload, download and keep: images and runtimes from OCI registries
 //! (anonymous tokens, manifests and indexes, blobs checked against their digests, zstd layers), and the image store
 //! on a drive. Built for the payload's system too: std, no Linux calls.
 mod blob;

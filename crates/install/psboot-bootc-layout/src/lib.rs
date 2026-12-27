@@ -3,7 +3,7 @@
 //! itself, its files' data in the repository's objects.
 //!
 //! Without the `core` feature the crate has no mounting and no `next`, `count` or `reboot`, and does not need
-//! psboot-core, for a program that has none (psboot-ps5's payload).
+//! psboot-core, for a program that has none (the PS5's payload).
 #[cfg(feature = "core")]
 use psboot_core::bls::Layout;
 #[cfg(feature = "core")]

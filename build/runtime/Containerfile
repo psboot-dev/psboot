@@ -1,4 +1,4 @@
-# What psboot-install and psboot-ps5's ps5-install unpack into RAM to make a root: the install method
+# What psboot-install and platforms' ps5-install unpack into RAM to make a root: the install method
 # (crates/install/psboot-method) and what it runs, mkfs and bootc install for every root (ext4, btrfs, xfs; ostree or
 # composefs) and converting a root in place. build/runtime.sh builds it, with the method beside this file.
 FROM quay.io/fedora/fedora-minimal:45

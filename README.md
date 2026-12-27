@@ -11,9 +11,8 @@ unified kernel images on every disk (LUKS and LVM included, all read-only), show
 - It is inspired by BURG, and aims to take BURG's themes as they are:
   [docs/themes.md](docs/themes.md).
 
-A machine that needs a kernel and firmware of its own has its repository:
-[psboot-ps5](https://github.com/psboot-dev/psboot-ps5) for the PlayStation 5,
-[psboot-asahi](https://github.com/psboot-dev/psboot-asahi) for Apple Silicon Macs.
+The machines that need a kernel and firmware of their own, the PlayStation 5 and Apple Silicon Macs, are in
+[platforms](https://github.com/psboot-dev/platforms).
 
 ## Install
 
@@ -76,10 +75,9 @@ replaces psboot's), and `<name>/set` lists its modules and programs (`Set::parse
 `plugins`, `remote`, `svg`, `uefi` and `wifi` are its built-in plugins; `install` and `live` are in
 [docs/installer.md](docs/installer.md).
 
-What psboot shares with psboot-ps5 and psboot-asahi is in
-[docs/contracts.md](docs/contracts.md): the image store, the method contract, the kernel bundle, the installer
-protocol, `connection.json`, the sets, the build scripts' command lines, and the platform API (psboot's crates as
-psboot-ps5 uses them, changed at a pin bump).
+What psboot shares with platforms is in [docs/contracts.md](docs/contracts.md): the image store, the method contract,
+the kernel bundle, the installer protocol, `connection.json`, the sets, the build scripts' command lines, and the
+platform API (psboot's crates as platforms uses them, changed at a pin bump).
 
 ## Test
 

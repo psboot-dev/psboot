@@ -30,7 +30,7 @@ not is taken to be needed.
 - `windows`: Windows, WIMs, VHDs and installer ISOs, started by the firmware after a restart (real UEFI only);
   Windows by the boot option it made for itself where there is one (systemd-boot's `reboot-for-bitlocker`)
 - `apple` (arm64): macOS and the other systems in an Apple Silicon Mac's boot picker, started by iBoot after a
-  restart ([psboot-asahi](https://github.com/psboot-dev/psboot-asahi#macos-in-the-menu))
+  restart ([platforms](https://github.com/psboot-dev/platforms/blob/main/asahi/README.md#macos-in-the-menu))
 - `uefi` (x86_64): U-Boot's UEFI for the entry when psboot was started without UEFI
 
 Network boot, what is trusted: an entry whose files come from an `https://` server that `psboot.url=`, an address

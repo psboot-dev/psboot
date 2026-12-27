@@ -1,4 +1,4 @@
-//! Image stores (psboot-ps5's README, "Offline installs"): `psboot/images/` at the top of a FAT, exFAT or ext4
+//! Image stores (platforms' ps5/README.md, "Offline installs"): `psboot/images/` at the top of a FAT, exFAT or ext4
 //! partition of any drive but the one the platform installs to, mounted read-only; with the generic platform, any
 //! drive, the target's other partitions too. The image comes from the first layout, stores in the kernel's order of
 //! their partitions and a store's layouts by name, that is its (by the reference it was stored by, or the digest it

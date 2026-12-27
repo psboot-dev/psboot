@@ -34,7 +34,7 @@ pub const SIGNER: &str = "signer";
 pub struct Words {
     /// The installer's command: `ps5-install`.
     pub command: &'static str,
-    /// The way to store an image on a USB drive besides the command, outside psboot's menu: psboot-ps5's payload's
+    /// The way to store an image on a USB drive besides the command, outside psboot's menu: the PS5's payload's
     /// download. None where it is psboot's own menu's ([`MENU_DOWNLOAD`]).
     pub download: Option<&'static str>,
 }

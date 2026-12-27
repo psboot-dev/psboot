@@ -42,7 +42,7 @@ the UKI's `.psbver` section, else psboot-stub's version), never an older one aft
 `.psbmach` section (the machine it is for) only with one for the same machine, and one signed for Secure Boot only
 with a signed one; `psboot/uboot-shim` comes along from beside it, and so does each plugin (`*.psb`) that is on the ESP
 already, from the file of the same name beside it, and on an Apple Silicon Mac `m1n1/boot.bin`
-([psboot-asahi](https://github.com/psboot-dev/psboot-asahi)). The ESP is the one psboot was started from
+([platforms](https://github.com/psboot-dev/platforms/tree/main/asahi)). The ESP is the one psboot was started from
 (`LoaderDevicePartUUID`), unless that is on a USB drive or has no psboot, else the one that is mounted. Nothing is
 written without room for all of it.
 

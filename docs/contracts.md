@@ -1,8 +1,8 @@
 # Contracts between psboot and the other repositories
 
-What psboot shares with psboot-ps5 and psboot-asahi: the image store, the install method,
-the kernel bundle, the installer protocol, `connection.json`, psboot-build's sets, the build scripts' command lines
-and the platform API. This file is the one place that states them.
+What psboot shares with [platforms](https://github.com/psboot-dev/platforms) (`ps5/` and `asahi/`): the image store,
+the install method, the kernel bundle, the installer protocol, `connection.json`, psboot-build's sets, the build
+scripts' command lines and the platform API. This file is the one place that states them.
 
 ## Versioning
 
@@ -15,7 +15,7 @@ and the platform API. This file is the one place that states them.
 ## Image store, 2
 
 `psboot/images/` at the top of a FAT, exFAT or ext4 partition of a USB drive: OCI image layouts, one a directory. An
-installer's `store` and psboot-ps5's payload write it (`psboot_registry::store`); psboot's menu and the installers read
+installer's `store` and the PS5's payload write it (`psboot_registry::store`); psboot's menu and the installers read
 it (`psboot_images::store`).
 
 | Directory | Holds |
@@ -32,7 +32,7 @@ it (`psboot_images::store`).
 
 ## Install method contract, 4
 
-The installer (psboot-install, psboot-ps5's ps5-install) unpacks its runtime and runs the runtime's method
+The installer (psboot-install, the PS5's ps5-install) unpacks its runtime and runs the runtime's method
 chrooted into it. The method knows how the images install; the installer knows the platform and its drives.
 
 The runtime is `ghcr.io/<owner>/psboot-install-runtime`, an OCI index for amd64 and arm64 of an artifact with one
@@ -81,7 +81,7 @@ deleted, so a digest stays good. psboot-install, and with it every platform's in
   - `devices DEV`, before anything reads udev's database (`bootc install`, lsblk): the database for DEV's disk where
     udev cannot write it.
   - `devices DEV ESP`, with `--shared-esp`: a database in which ESP is the only ESP of DEV's disk.
-  - `esp`, for psboot-ps5's `convert`: the ESP made after the root's shrunk file system.
+  - `esp`, for ps5-install's `convert`: the ESP made after the root's shrunk file system.
 
   A step the installer does not know fails.
 - An installer may run the method with other arguments at a terminal (`ps5-install method ARGS`, `psboot-install
@@ -149,8 +149,8 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   takes none, and `psboot-build bundle` fails. psboot-install puts every other file it has beside them too, also one it
   does not know, but names with a `/` or a dot in front and those it writes itself. The updater of the bundle that runs
   fetches the next one: a reader treats a new file as one that may be missing. `PSBOOT_BUNDLE_FILES=` of
-  `psboot-build bundle` adds a platform's own. psboot-ps5 pushes `ghcr.io/<owner>/psboot-ps5-platform:latest`,
-  psboot-asahi `ghcr.io/<owner>/psboot-asahi-platform:latest`.
+  `psboot-build bundle` adds a platform's own. platforms pushes `ghcr.io/<owner>/psboot-ps5-platform:latest`
+  and `ghcr.io/<owner>/psboot-asahi-platform:latest`.
 - Signed, it has two more files: `SHA256SUMS` (`psboot-build bundle` with `PSBOOT_BUNDLE_IMAGE=`), `# psboot kernel bundle
   <reference>` and then sha256sum's line for each file, and `SHA256SUMS.sigstore.json`, a Sigstore bundle of it by a GitHub
   workflow: `cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS`.
@@ -215,12 +215,12 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
 ## Installer protocol, 2
 
 Between psboot's menu ("Install from bootc", "Partition", "Update psboot") and an installer (psboot-install,
-psboot-ps5's ps5-install), and between `auto` and its progress page. The words are in `psboot_images::installer` and
+the PS5's ps5-install), and between `auto` and its progress page. The words are in `psboot_images::installer` and
 `psboot_images::settings`.
 
 | What | Form | From | To |
 |---|---|---|---|
-| Settings | A file of `key=value` lines (below), mode 0600: `/run/psboot-install.conf` (psboot), `/run/psboot-ps5-install.conf` (psboot-ps5) | The menu, psboot-ps5's payload | The installer, by `--settings` |
+| Settings | A file of `key=value` lines (below), mode 0600: `/run/psboot-install.conf` (psboot), `/run/psboot-ps5-install.conf` (the PS5) | The menu, the PS5's payload | The installer, by `--settings` |
 | Command | `auto LABEL=<label> --settings FILE [--net IFACE]`; `store --to DEV [--live] -- IMAGE`; psboot-install only: `remove DRIVE N --name NAME -y [--esp PART]`, `repair DRIVE -y`, `partitioner`, then `partition DRIVE`, `update --esp PART [--check] [--net IFACE]` | The menu | The installer |
 | Log | Lines on stdout and stderr, each `<program>: <text>` | The installer | The menu's screen |
 | Step | `<program>: step: TEXT` | The installer | The menu's screen |
@@ -230,7 +230,7 @@ psboot-ps5's ps5-install), and between `auto` and its progress page. The words a
 | Exit status | 0 done; 2 `auto` found no network; 64 a usage error; any other failed | The installer | The menu |
 | Cancel | The file `/run/psboot-install.cancel`: `auto`, `store` and `update` stop at their next safe point | The menu, the progress page | The installer |
 | Whole log | `/tmp/psboot-install.log`, written by `auto` | psboot-install | The menu's failure page names it; the progress page |
-| Progress page | `serve-log`: HTTP on port 8085, each request with `?token=` (`/run/psboot-install.token`); `/log.txt`, `/kernel.txt`, `/cancel`, `/reboot` | psboot-install, where the platform asks for it (psboot-ps5) | A browser |
+| Progress page | `serve-log`: HTTP on port 8085, each request with `?token=` (`/run/psboot-install.token`); `/log.txt`, `/kernel.txt`, `/cancel`, `/reboot` | psboot-install, where the platform asks for it (the PS5) | A browser |
 
 The settings' keys (`psboot_images::settings`). The first line of a key counts; an empty value is none.
 
@@ -268,7 +268,7 @@ Bluetooth pairings and Wi-Fi networks handed to psboot (`crates/loader/psboot/sr
 
 | Where | Put there by | Read by |
 |---|---|---|
-| `/psboot/connection.json` in psboot's initramfs | A loader: psboot-ps5's payload (pairings and networks), psboot-ps5's warm reboot (pairings only) | psboot; ps5-install (`auto` joins its first network) |
+| `/psboot/connection.json` in psboot's initramfs | A loader: the PS5's payload (pairings and networks), its warm reboot (pairings only) | psboot; ps5-install (`auto` joins its first network) |
 | `psboot/connection.json` in psboot's directory | The user | psboot, from its copy `/etc/psboot/connection.json` (at most 1 MiB, mode 0600) |
 
 | Key | Type | Meaning |
@@ -298,7 +298,7 @@ What psboot's initramfs and each plugin hold: `crates/tools/psboot-build/sets/<n
 - `base` and `base-<arch>` are always in the initramfs; `PSBOOT_WITH=` names the other sets in it. Each other set is a
   plugin, `psboot-<arch>-<set>.psb` (`PSBOOT_PLUGINS=` names the only ones to make). A set whose programs are not all
   given makes no plugin.
-- `PSBOOT_SETS_DIR=<dir>`: each set there replaces the built-in one of its name, or is added (psboot-ps5's stage-1
+- `PSBOOT_SETS_DIR=<dir>`: each set there replaces the built-in one of its name, or is added (the PS5's stage-1
   replaces `base`).
 
 | Set | Programs and files it takes (`VARIABLE`: path) |
@@ -329,14 +329,14 @@ What the other repositories run of psboot's checkout, and the inputs they set. E
 
 | Command | Inputs set by other repositories | Gives | Run by |
 |---|---|---|---|
-| `build/psboot.sh x86_64\|aarch64 <kernel-out> <out>` | `PSBOOT_WITH`, `PSBOOT_HOSTAP`, `PSBOOT_FEATURES`, psboot-build's (`PSBOOT_INSTALLER`, `PSBOOT_INSTALLER_CONF`, `PSBOOT_LOGO`) | `<out>/psboot-<arch>.zip` and the release's files | psboot-asahi build.sh |
-| `build/kernel.sh <out>` | `KERNEL_TREE`, `KERNEL_CONFIG` | `<out>/lib/modules/<kver>/` | psboot-asahi build.sh |
-| `build/hostap.sh <out>` | | `<out>/wpa_supplicant`, `<out>/hostapd` | psboot-asahi build.sh |
-| `build/install.sh x86_64\|aarch64` | `PSBOOT_FEATURES` | `target/<arch>-unknown-linux-musl/release/psboot-install` | psboot-asahi build.sh |
-| `uefi/build.sh <out> [x86_64\|aarch64]` | `SHIM`; `KEPT`, `UBOOT_REPO`, `UBOOT_REV`, `UBOOT_PATCH`, `UBOOT_DEFCONFIG`, `UBOOT_CONFIG`, `UBOOT_BOOTCMD`, `UBOOT_TARGET` | `<out>`: uboot-shim, or (aarch64) U-Boot | psboot-ps5 stage1/build.sh, psboot-asahi build.sh |
-| `sh .github/rust.sh`, in the checkout | | Rust as rust-toolchain.toml names it | psboot-asahi pages.yml |
-| `psboot-build <psboot> <tree> <out>` | `PSBOOT_SETS_DIR`, `PSBOOT_INITRD_ONLY`, `PSBOOT_WITH`, `PSBOOT_PLUGINS`, `PSBOOT_NAME`, `PSBOOT_BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd` | psboot-ps5 stage1/mkinitramfs.sh |
-| `psboot-build bundle <modules> <out>` | `PSBOOT_BUNDLE_` and `NATIVE`, `CMDLINE`, `FIRMWARE`, `RUN`, `UPDATER`, `PSBOOTCTL`, `EFI`, `ESP` | The kernel bundle in `<out>` | psboot-ps5 kernel/bundle.sh, psboot-asahi bundle.sh |
+| `build/psboot.sh x86_64\|aarch64 <kernel-out> <out>` | `PSBOOT_WITH`, `PSBOOT_HOSTAP`, `PSBOOT_FEATURES`, psboot-build's (`PSBOOT_INSTALLER`, `PSBOOT_INSTALLER_CONF`, `PSBOOT_LOGO`) | `<out>/psboot-<arch>.zip` and the release's files | platforms asahi/build.sh |
+| `build/kernel.sh <out>` | `KERNEL_TREE`, `KERNEL_CONFIG` | `<out>/lib/modules/<kver>/` | platforms asahi/build.sh |
+| `build/hostap.sh <out>` | | `<out>/wpa_supplicant`, `<out>/hostapd` | platforms asahi/build.sh |
+| `build/install.sh x86_64\|aarch64` | `PSBOOT_FEATURES` | `target/<arch>-unknown-linux-musl/release/psboot-install` | platforms asahi/build.sh |
+| `uefi/build.sh <out> [x86_64\|aarch64]` | `SHIM`; `KEPT`, `UBOOT_REPO`, `UBOOT_REV`, `UBOOT_PATCH`, `UBOOT_DEFCONFIG`, `UBOOT_CONFIG`, `UBOOT_BOOTCMD`, `UBOOT_TARGET` | `<out>`: uboot-shim, or (aarch64) U-Boot | platforms ps5/stage1/build.sh, platforms asahi/build.sh |
+| `sh .github/rust.sh`, in the checkout | | Rust as rust-toolchain.toml names it | platforms asahi.yml |
+| `psboot-build <psboot> <tree> <out>` | `PSBOOT_SETS_DIR`, `PSBOOT_INITRD_ONLY`, `PSBOOT_WITH`, `PSBOOT_PLUGINS`, `PSBOOT_NAME`, `PSBOOT_BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd` | platforms ps5/stage1/mkinitramfs.sh |
+| `psboot-build bundle <modules> <out>` | `PSBOOT_BUNDLE_` and `NATIVE`, `CMDLINE`, `FIRMWARE`, `RUN`, `UPDATER`, `PSBOOTCTL`, `EFI`, `ESP` | The kernel bundle in `<out>` | platforms ps5/kernel/bundle.sh, platforms asahi/bundle.sh |
 | `psboot-build cmdline` | | The kernel arguments psboot-build puts in a UKI | a build that adds to them |
 
 Until 0.3 the scripts and psboot-build take 0.1's names too, those without `PSBOOT_` or `PSBOOT_BUNDLE_` (`BUILD` for
@@ -347,7 +347,7 @@ Until 0.3 the scripts and psboot-build take 0.1's names too, those without `PSBO
 a platform's psboot.efi is for, such as `ps5`: `psbootctl update` replaces it only with one of the same word. One
 without a word takes any newer one.
 
-psboot-asahi's build.sh reads the line `const CMDLINE: &str = "...";` of `crates/tools/psboot-build/src/main.rs` for
+platforms' asahi/build.sh reads the line `const CMDLINE: &str = "...";` of `crates/tools/psboot-build/src/main.rs` for
 what `psboot-build cmdline` writes, and keys its kernel cache on `kernel/aarch64.config` and `build/kernel.sh`.
 
 ## The platform API
@@ -356,11 +356,11 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
 
 | Repository | Manifest | psboot's crates it uses |
 |---|---|---|
-| psboot-ps5 | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-install`, `psboot-registry`; for its tests `psboot-test` |
-| psboot-ps5 | `payload/Cargo.toml` | `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-logo`, `psboot-registry`; for its tests `psboot-test` |
-| psboot-ps5 | `shim/Cargo.toml` | `uboot-shim` (`uefi/`) |
+| platforms | `ps5/Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-install`, `psboot-registry`; for its tests `psboot-test` |
+| platforms | `ps5/payload/Cargo.toml` | `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-logo`, `psboot-registry`; for its tests `psboot-test` |
+| platforms | `ps5/shim/Cargo.toml` | `uboot-shim` (`uefi/`) |
 
-psboot-asahi builds psboot's programs and uses none of its crates.
+`asahi/` builds psboot's programs and uses none of its crates.
 
 - A platform's loader takes psboot's items from the root of `psboot`, its installer from the root of
   `psboot-install`; both re-export what a platform needs of psboot's other crates.
@@ -371,7 +371,7 @@ psboot-asahi builds psboot's programs and uses none of its crates.
   other image is called by its reference (`known::name`).
 - The runtime and the partitioning tool are `psboot_images::pins`', in the program by digest. A platform that builds
   with others sets `PSBOOT_INSTALL_RUNTIME` and `PSBOOT_INSTALL_PARTITIONER`; one that pins artifacts of its own
-  (psboot-ps5's boot files) does it in its own build.
+  (the PS5's boot files) does it in its own build.
 - What uboot-shim leaves in memory is in 1 MiB at 8 MiB that no OS gets (`uefi/src/layout.rs`). From the bottom: the page
   tables and the GDT U-Boot keeps, the firmware's memory map, the page of slots (`uefi/src/slots.rs`), the platform's
   hook (`FREE`, 64 KiB), `SCRATCH` (64 KiB, the platform's, for the OS to read) and U-Boot's first stack. A platform's
@@ -395,11 +395,11 @@ psboot-asahi builds psboot's programs and uses none of its crates.
 - psboot-stub works under a shim of another release: under 0.1's it finds the hook at `OLD_HOOK`, where uboot-shim leaves
   it for 0.1's stubs too.
 - The ACPI tables of `Platform.acpi` are in the memory map as runtime memory, so that Linux hands them on across kexec.
-- psboot-ps5 pins one psboot commit in its three `Cargo.lock` files; its `bump` workflow moves the pin to psboot's
-  main.
+- platforms pins one psboot commit for both platforms, in `psboot.rev` and `ps5/`'s three `Cargo.lock` files; its
+  `bump` workflow moves the pin to psboot's main.
 - Any `pub` item may change at a pin bump. A psboot pull request that moves, renames or removes a `pub` path
-  psboot-ps5 uses lists, under "pin bump", each psboot-ps5 file to change with the old and the new path.
-- tests.yml's `psboot-ps5` job checks psboot-ps5's main workspace with a pull request's crates. A failure is a
+  platforms uses lists, under "pin bump", each platforms file to change with the old and the new path.
+- tests.yml's `platforms` job checks `ps5/`'s workspace on platforms' main with a pull request's crates. A failure is a
   warning on the pull request, not a failed check.
 - The plugin ABI is not part of it: third-party plugins depend on it, and [plugin-abi.md](plugin-abi.md) says what they
   can count on.

@@ -1,4 +1,4 @@
-//! The installer's settings: `key=value` lines that a platform's pages write (psboot-ps5's payload) and its
+//! The installer's settings: `key=value` lines that a platform's pages write (the PS5's payload) and its
 //! installer follows, the first of a key counting, an empty value as none. A root's file system and bootc backend
 //! are named here too. No I/O.
 use alloc::format;
