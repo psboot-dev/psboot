@@ -1,7 +1,7 @@
 //! systemd-stub's *.addon.efi from \loader\addons\, then <this UKI>.extra.d\, in name order; LoadImage checks
 //! them. One with a .linux, or a .uname other than the chosen profile's, is left out.
 use crate::devpath;
-use crate::efi::{self, PAGE, pages};
+use crate::efi::{self, PAGE, Pages, pages};
 use crate::file::NAME;
 use crate::pe::{loaded, section};
 use crate::text::{Path, Ucs2};
@@ -240,8 +240,8 @@ pub unsafe fn loaded_of(bs: &BootServices, h: Handle) -> Option<&'static [u8]> {
     }
 }
 
-/// The file at `p`, whole, in [`pages`].
-pub unsafe fn read(bs: &BootServices, root: *mut FileProtocolV1, p: &Path) -> Option<&'static [u8]> {
+/// The file at `p`, whole.
+pub unsafe fn read<'a>(bs: &'a BootServices, root: *mut FileProtocolV1, p: &Path) -> Option<Pages<'a>> {
     unsafe {
         let mut f = null_mut();
         if ((*root).open)(root, &mut f, p.get().as_ptr(), FileMode::READ, FileAttribute::empty()) != Status::SUCCESS {
@@ -254,17 +254,17 @@ pub unsafe fn read(bs: &BootServices, root: *mut FileProtocolV1, p: &Path) -> Op
             {
                 return None;
             }
-            let buf = pages(bs, len as usize).ok()?;
+            let mut buf = Pages::new(bs, len as usize).ok()?;
             let mut got = 0;
             let _ = ((*f).set_position)(f, 0);
             while got < len as usize {
                 let mut n = len as usize - got;
-                if ((*f).read)(f, &mut n, buf.add(got) as *mut c_void) != Status::SUCCESS || n == 0 {
+                if ((*f).read)(f, &mut n, buf[got..].as_mut_ptr().cast()) != Status::SUCCESS || n == 0 {
                     return None;
                 }
                 got += n;
             }
-            Some(core::slice::from_raw_parts(buf, got))
+            Some(buf)
         })();
         let _ = ((*f).close)(f);
         data
@@ -285,7 +285,7 @@ pub unsafe fn one(
         // Its device path: the device's, then the file's.
         let device = efi::device_path(bs, dev).unwrap_or_default();
         let path = devpath::with_file(bs, device, p.chars().iter().copied()).ok()?;
-        crate::security::load(bs, image, path, data, sb, false).ok()
+        crate::security::load(bs, image, path, &data, sb, false).ok()
     }
 }
 
