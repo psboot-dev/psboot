@@ -25,7 +25,7 @@ pub const DIR: &str = "/run/psboot-install-runtime";
 const LOCK: &str = "/run/psboot-install-runtime.lock";
 /// The method contract the installer speaks. A runtime named in the settings, or one in an image store, may speak
 /// another.
-const CONTRACT: &str = "4";
+const CONTRACT: &str = "5";
 /// What the method is told of it.
 const SPOKEN: (&str, &str) = ("METHOD_CONTRACT", CONTRACT);
 /// In the runtime: `METHOD install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP]

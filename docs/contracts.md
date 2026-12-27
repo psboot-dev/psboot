@@ -30,7 +30,7 @@ it (`psboot_images::store`).
 - An image is found by its reference, or by its digest when it is named by one. It is installed by the runtime its
   installer pins when a store has it, else by one stored for this machine: no network is needed.
 
-## Install method contract, 4
+## Install method contract, 5
 
 The installer (psboot-install, the PS5's ps5-install) unpacks its runtime and runs the runtime's method
 chrooted into it. The method knows how the images install; the installer knows the platform and its drives.

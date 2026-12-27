@@ -27,7 +27,7 @@ fn method() {
              \"$METHOD_PLATFORM\" frobnicate || echo 'frobnicate: refused'\nexit 3\n"
         )
     };
-    let reg = Registry::start(runtime(&w, "rt", &script("echo 4")), None);
+    let reg = Registry::start(runtime(&w, "rt", &script("echo 5")), None);
     fs::write(w.p("install.conf"), "").unwrap();
     let conf = w.p("install.conf").to_string_lossy().into_owned();
     // The runtime by its digest, as an installer names it.
@@ -51,7 +51,7 @@ fn method() {
     let (ok, out) = run(&["convert", "-y"]);
     assert!(!ok && out.contains("failed (exit status: 3)"), "the method's exit status is psboot-install's failure");
     assert!(out.contains("\nargs: convert -y\n"), "{out}");
-    assert!(out.contains("\ncontract: 4\n") && out.contains("\nenv: []\n"), "{out}");
+    assert!(out.contains("\ncontract: 5\n") && out.contains("\nenv: []\n"), "{out}");
     assert!(out.contains("\ncommand: sudo psboot-install method convert\n"));
     assert!(out.contains("\ndevices: done\n") && out.contains("\nfrobnicate: refused\n"));
     assert!(out.contains("psboot-install: unknown step: frobnicate"));
@@ -62,11 +62,11 @@ fn method() {
     assert!(out.contains("psboot-install: image ghcr.io/test/x:1 from ghcr.io\n"), "{out}");
     assert!(out.contains("\nargs: frob --image ghcr.io/test/x:1 -y\n"), "{out}");
 
-    for (name, speaks, theirs) in [("rt3", "echo 3", "3"), ("rt5", "echo 5", "5"), ("rtnone", "exit 64", "none")] {
+    for (name, speaks, theirs) in [("rt4", "echo 4", "4"), ("rt6", "echo 6", "6"), ("rtnone", "exit 64", "none")] {
         eprintln!("=== a runtime whose method speaks {theirs} ===");
         speaking(name, speaks);
         let (ok, out) = run(&["convert", "-y"]);
-        let why = format!("method speaks method contract {theirs}, this psboot-install 4: the runtime");
+        let why = format!("method speaks method contract {theirs}, this psboot-install 5: the runtime");
         assert!(!ok && out.contains(&why), "{out}");
         assert!(!out.contains("args:"), "the method is not run");
     }

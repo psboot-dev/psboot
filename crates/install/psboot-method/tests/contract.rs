@@ -30,40 +30,40 @@ fn contract() {
     let platform = program(&d, "platform", "[ \"$*\" = env ] && echo MINE=yes");
     let ran = || fs::read_to_string(d.join("ran")).unwrap_or_default();
 
-    for installer in [Some("4"), Some("5"), None] {
-        assert_eq!(method(&d, installer, None, &["contract"]), (Some(0), "4\n".into()), "{installer:?}");
+    for installer in [Some("5"), Some("6"), None] {
+        assert_eq!(method(&d, installer, None, &["contract"]), (Some(0), "5\n".into()), "{installer:?}");
     }
 
     // Before anything is written, so without the platform's environment.
-    let (code, out) = method(&d, Some("4"), None, &["backends"]);
+    let (code, out) = method(&d, Some("5"), None, &["backends"]);
     let needs = "ostree\ncomposefs initramfs:usr/lib/bootc/initramfs-setup bootc's initramfs-setup";
     assert!(code == Some(0) && out.starts_with(needs), "{out}");
-    assert_eq!(method(&d, Some("4"), None, &["backends", "--part", "p"]).0, Some(64));
+    assert_eq!(method(&d, Some("5"), None, &["backends", "--part", "p"]).0, Some(64));
 
     // A root that is a file: convert probes it first and stops there.
     let root = d.join("root");
     fs::write(&root, "").unwrap();
     let root = root.to_string_lossy();
     let convert = ["convert", "--root", &root, "--esp", "/dev/null", "--label", "l", "--backend", "composefs", "-y"];
-    for (installer, theirs) in [(Some("3"), "3"), (Some("5"), "5"), (Some(""), "none"), (None, "none")] {
+    for (installer, theirs) in [(Some("4"), "4"), (Some("6"), "6"), (Some(""), "none"), (None, "none")] {
         let (code, out) = method(&d, installer, Some(&platform), &convert);
-        let why = format!("the installer speaks method contract {theirs}, this method 4: the runtime");
+        let why = format!("the installer speaks method contract {theirs}, this method 5: the runtime");
         assert!(code == Some(1) && out.contains(&why), "{out}");
     }
     assert_eq!(ran(), "");
 
-    let (code, out) = method(&d, Some("4"), Some(&platform), &[&convert[..], &["--image", "ghcr.io/o/x:1"]].concat());
+    let (code, out) = method(&d, Some("5"), Some(&platform), &[&convert[..], &["--image", "ghcr.io/o/x:1"]].concat());
     assert!(code == Some(1) && out.ends_with(": no file system\n"), "{out}");
     assert_eq!(ran(), "TYPE=-p mine=yes\n");
     fs::remove_file(d.join("ran")).unwrap();
 
-    let (code, out) = method(&d, Some("4"), Some(&platform), &[&convert[..], &["o/y"]].concat());
+    let (code, out) = method(&d, Some("5"), Some(&platform), &[&convert[..], &["o/y"]].concat());
     assert!(code == Some(64) && out.starts_with("method: unknown command: convert o/y"), "{out}");
     // Without the platform's environment nothing runs.
     let refuses = program(&d, "refuses", "echo \"unknown step: $*\"; exit 1");
-    let (code, out) = method(&d, Some("4"), Some(&refuses), &convert);
+    let (code, out) = method(&d, Some("5"), Some(&refuses), &convert);
     assert!(code == Some(1) && out.contains("env failed"), "{out}");
-    let (code, out) = method(&d, Some("4"), None, &convert);
+    let (code, out) = method(&d, Some("5"), None, &convert);
     assert!(code == Some(1) && out.contains("METHOD_PLATFORM is not set"), "{out}");
     assert_eq!(ran(), "");
     fs::remove_dir_all(&d).unwrap();
