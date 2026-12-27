@@ -1,11 +1,9 @@
 //! `psbootctl setup [ROOT]`: a root installed from a distribution's packages made one that boots on this machine's
 //! kernel bundle (psboot's docs/kernel-bundle.md), by the installer in the platform's psboot.efi.
-use crate::{Opts, Result, config_file, copies, esp, read, source, uboot, words};
+use crate::{Opts, Result, copies, esp, read, source};
 use psboot_core::kernel_bundle::other_init;
 use psboot_core::uki;
 use psboot_formats::cpio;
-use psboot_formats::loader::boolean;
-use psboot_rt::efivar;
 use std::ffi::CStr;
 use std::fs;
 use std::io::{Cursor, Write};
@@ -37,7 +35,8 @@ pub fn setup(o: &Opts, root: Option<&str>) -> Result {
     let init = || {
         (other && !openrc).then(|| {
             "its init is neither systemd nor OpenRC, and would not take the bundle's modules: a service of yours that \
-             runs /run/psboot-kernel/os.sh before udev, and one that runs /run/psboot-kernel/up.sh at the end"
+             runs /run/psboot-kernel/os.sh before udev, and one that runs /run/psboot-kernel/good.sh at the end, or \
+             up.sh for updates too"
                 .into()
         })
     };
@@ -53,24 +52,29 @@ pub fn setup(o: &Opts, root: Option<&str>) -> Result {
     if other {
         println!("an entry without an initramfs gets none of the bundle's modules");
     }
-    let ours = efivar::text("LoaderInfo").is_some_and(|l| l.contains("psboot"));
-    if ours && !uboot() && direct(&esp(o).and_then(|e| words(&config_file(&e))).unwrap_or_default()) {
-        println!(
-            "psboot-stub starts an entry on the ESP or XBOOTLDR on the entry's own kernel, not the bundle's: psbootctl \
-             config set direct=0 has psboot's Linux boot it"
-        );
+    if let Some(how) = updates(at, other, openrc) {
+        println!("nothing updates the bundle by itself here: {how}, once the system runs on it");
     }
     // In a root not booted yet it runs once that system is up.
     if root.is_some() { Ok(()) } else { hook(Path::new(HOOK)) }
 }
 
-/// Whether psboot-stub may start an entry itself by the words of psboot/config.
-fn direct(config: &[String]) -> bool {
-    let given = |w: &String| {
-        let v = w.strip_prefix("psboot.direct")?;
-        if v.is_empty() { Some(true) } else { boolean(v.strip_prefix('=')?) }
+/// What turns the bundle's daily update on in the system in `root`, where that is off and nothing else starts one: an
+/// image's follows the image's own. `other`: its init is not systemd.
+fn updates(root: &Path, other: bool, openrc: bool) -> Option<&'static str> {
+    let there = |p: &str| fs::symlink_metadata(root.join(p)).is_ok();
+    if ["sysroot/ostree", "sysroot/composefs", "ostree", "composefs"].into_iter().any(there) {
+        return None;
+    }
+    let (on, how) = match (other, openrc) {
+        (false, _) => (
+            "etc/systemd/system/timers.target.wants/psboot-kernel-update.timer",
+            "sudo systemctl enable --now psboot-kernel-update.timer",
+        ),
+        (true, true) => ("etc/runlevels/default/psboot-kernel-up", "rc-update add psboot-kernel-up default"),
+        (true, false) => return None,
     };
-    config.iter().rev().find_map(given).unwrap_or(true)
+    (!there(on)).then_some(how)
 }
 
 /// [`OPENRC`]'s in `root`; one that is there is not put in its runlevel again. The runlevel's link is first: a script
@@ -311,10 +315,25 @@ mod tests {
     }
 
     #[test]
-    fn a_start_by_the_stub() {
-        let of = |s: &str| direct(&s.split(' ').map(String::from).collect::<Vec<_>>());
-        assert!(of("") && of("quiet psboot.direct=0 psboot.direct") && of("psboot.directory=0"));
-        assert!(!of("psboot.direct=1 psboot.direct=no psboot.direct=what"));
+    fn who_is_told_of_updates() {
+        let t = std::env::temp_dir().join(format!("psbootctl-updates-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        fs::create_dir_all(&t).unwrap();
+        assert!(updates(&t, false, false).unwrap().contains("systemctl enable"));
+        assert!(updates(&t, true, true).unwrap().contains("rc-update add"));
+        assert_eq!(updates(&t, true, false), None);
+        for on in [
+            "etc/systemd/system/timers.target.wants/psboot-kernel-update.timer",
+            "etc/runlevels/default/psboot-kernel-up",
+        ] {
+            fs::create_dir_all(t.join(on).parent().unwrap()).unwrap();
+            symlink("/nonexistent", t.join(on)).unwrap();
+        }
+        assert_eq!((updates(&t, false, false), updates(&t, true, true)), (None, None), "on already");
+        fs::remove_dir_all(t.join("etc")).unwrap();
+        fs::create_dir_all(t.join("sysroot/ostree")).unwrap();
+        assert_eq!(updates(&t, false, false), None, "an image's");
+        fs::remove_dir_all(&t).unwrap();
     }
 
     #[test]
