@@ -254,7 +254,7 @@ case_own_menu() { # psboot.menu= on psboot's own command line
 }
 case_shift() { # Shift held alone, as GRUB's hidden menu has it
     case_default
-    HOLD=shift WANT="psboot  with its menu"
+    HOLD=shift WANT="psboot the menu was asked for, for this boot only with its menu"
 }
 case_unlocked_uki() { # one that cannot be given the lockdown
     mkdir -p "$E/EFI/Linux"
@@ -366,12 +366,12 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         fi
         n=0
         rm -f "$d/serial"
-        # $HOLD is pressed anew every half second, as a keyboard repeats it: the firmware's driver starts without it.
+        # $HOLD goes down again and again and never up, as a keyboard repeats it: the firmware's driver starts without it.
         timeout "${LIMIT:-120}" qemu-system-x86_64 "${machine[@]}" "${tpm[@]}" -m 1024 -cpu max \
             -nodefaults -vga std -display none -no-reboot -serial "file:$d/serial" -device virtio-rng-pci \
             -drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$d/vars" \
             -drive "if=none,id=d,format=raw,file=$d/disk" -device nvme,drive=d,serial=1 \
-            ${HOLD:+-monitor stdio} < <([ -z "$HOLD" ] || yes "sendkey $HOLD 500" | head -n 180) > /dev/null &
+            ${HOLD:+-qmp stdio} < <([ -z "$HOLD" ] || held) > /dev/null &
         started $! "$d/serial" || { kill $! || :; wait $! || :; continue; }
         wait $! || n=$?
         break
@@ -395,6 +395,14 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     fi >> "$d/found"
     rm -f "$d/disk" "$d/vars" "$d/signed"
     rm -rf "$d/esp"
+}
+
+held() { # QMP's commands that keep $HOLD down
+    echo '{"execute":"qmp_capabilities"}'
+    for _ in $(seq 400); do
+        echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"$HOLD\"}}}]}}"
+        sleep 0.3
+    done
 }
 
 try() { # <case>
