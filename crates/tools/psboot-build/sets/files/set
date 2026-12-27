@@ -3,3 +3,4 @@ bin PSBOOT_FILES usr/lib/psboot/plugins/files.so
 dir fs/exfat
 dir fs/isofs
 dir fs/ntfs3
+unmenued nothing

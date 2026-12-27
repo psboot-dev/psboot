@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 type Start = unsafe extern "C" fn(*const Host);
 type HookFn = unsafe extern "C" fn(*const u8, usize, *mut usize) -> *mut u8;
@@ -104,6 +104,8 @@ fn export(name: &str) -> Option<usize> {
 
 /// Loads the shared objects in DIR, each once: one left out is not looked at again.
 pub(super) fn load() {
+    static LOADING: Mutex<()> = Mutex::new(());
+    let _loading = LOADING.lock().unwrap_or_else(|e| e.into_inner());
     let dir = fs::read_dir(Path::new("/").join(DIR)).into_iter().flatten().flatten().map(|e| e.path());
     let mut files: Vec<PathBuf> = dir.filter(|p| p.extension().is_some_and(|e| e == "so")).collect();
     files.sort();

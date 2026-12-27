@@ -19,6 +19,7 @@ ID=6b6f6f74-0000-4000-8000-00000000000 # and a digit
 LOADER=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 PSBOOT="$(sed -n 's/^pub const GUID: &str = "\(.*\)";/\1/p' "$HERE/../crates/lib/psboot-chain/src/lib.rs")"
 t() { cargo run -q --locked --manifest-path "$HERE/../Cargo.toml" -p psboot-test -- "$@"; }
+b() { cargo run -q --locked --manifest-path "$HERE/../Cargo.toml" -p psboot-build -- "$@"; }
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 rm -rf "$OUT" && mkdir -p "$OUT"
@@ -77,6 +78,11 @@ uki() { # <out> <os-release's VERSION_ID> [<ukify's arguments>]
 }
 uki "$W/uki-1.efi" 1
 uki "$W/uki-2.efi" 2
+# A plugin, as psboot-build ends one that only a menu needs.
+{
+    printf '%s\n' "dir /etc 755" | t cpio | zstd -q
+    printf 'P*M\030\027\0\0\0psboot unmenued nothing'
+} > "$W/plugin.psb"
 
 # A case fills the ESP in $E and maybe an XBOOTLDR in $X, sets variables, and says what the stub is to do: "direct", or
 # "psboot" and why.
@@ -113,6 +119,13 @@ case_default() { # loader.conf's glob, and its boot counted
     entry "$E/loader/loader.conf" "default b*" "timeout 0"
     os "$E" a.conf "sort-key a"
     os "$E" b+3.conf "sort-key b"
+}
+case_plugins() { # psboot's own, one signed, which only its menu needs
+    case_default
+    mkdir -p "$E/psboot/plugins"
+    cp "$W/plugin.psb" "$E/psboot/plugins/a.psb"
+    cp "$W/plugin.psb" "$E/psboot/b.psb"
+    b sign "$W/db.key" "$E/psboot/b.psb" > /dev/null
 }
 case_tries() { # one out of tries goes last; the next has tried once
     kernel "$E"
@@ -213,11 +226,15 @@ case_devicetree() {
     os "$E" a.conf "devicetree /x.dtb"
     WANT="psboot the entry has a DeviceTree"
 }
-case_plugin() {
-    case_default
-    mkdir -p "$E/psboot/plugins"
+case_plugin() { # one that does not say a boot without a menu does without it
+    case_plugins
     echo > "$E/psboot/plugins/x.psb"
-    WANT="psboot plugins or a kernel in psboot's directory"
+    WANT="psboot a plugin it may need, or a kernel, in psboot's directory"
+}
+case_bundle() {
+    case_default
+    mkdir -p "$E/psboot/kernel"
+    WANT="psboot a plugin it may need, or a kernel, in psboot's directory"
 }
 case_two() {
     case_xbootldr

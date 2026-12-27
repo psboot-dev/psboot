@@ -290,6 +290,10 @@ What psboot's initramfs and each plugin hold: `crates/tools/psboot-build/sets/<n
 - `<name>/set`: lines `dir <path>` (modules under `kernel/<path>` and below), `files <path>` (the modules right in
   it), `module <name>`, `always <module>` (loaded whatever the devices), `bin <VARIABLE> <path>` (a program, mode
   0755) and `conf <VARIABLE> <path>` (a file, 0644). `#` starts a comment.
+- `unmenued nothing` in it: a boot without a menu needs nothing of the plugin; `unmenued linux`: only psboot's Linux
+  does something with it then, which psboot-stub does without. psboot-build ends the plugin, before its signature, with
+  that as a skippable zstd frame: `0x184d2a50`, the length (4 bytes each, little-endian) and `psboot unmenued <word>`.
+  Without the line a boot may need it.
 - `<name>/files/`: copied as they are, with their modes. `files/init` in the initramfs replaces psboot's `/init`.
 - `base` and `base-<arch>` are always in the initramfs; `PSBOOT_WITH=` names the other sets in it. Each other set is a
   plugin, `psboot-<arch>-<set>.psb` (`PSBOOT_PLUGINS=` names the only ones to make). A set whose programs are not all

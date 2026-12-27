@@ -15,7 +15,12 @@ use std::sync::{Condvar, Mutex};
 const SCAN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub struct Files {
+    /// A .psb came: its drivers and shared objects are to load; one that waited for [`modules::all`]: its shared
+    /// objects.
     new: AtomicBool,
+    late: AtomicBool,
+    /// The devices of the roots of the last scan.
+    devices: Mutex<Vec<PathBuf>>,
     /// The shared objects loaded, in the order they started.
     pub(super) objects: Mutex<Vec<Object>>,
     /// The one whose start runs: it is among `objects` only after.
@@ -34,6 +39,8 @@ pub struct Files {
 
 pub static FILES: Files = Files {
     new: AtomicBool::new(false),
+    late: AtomicBool::new(false),
+    devices: Mutex::new(vec![]),
     objects: Mutex::new(vec![]),
     starting: Mutex::new(None),
     refused: Mutex::new(vec![]),
@@ -43,6 +50,15 @@ pub static FILES: Files = Files {
     shown: Mutex::new(vec![]),
     mounted: Mutex::new(vec![]),
 };
+
+/// The .psb files a boot without a menu needs nothing of, now that something else is wanted: their drivers are there
+/// for [`modules::all`], and ask for their firmware as they load.
+fn rest() {
+    if !psboot_psb::rest().is_empty() {
+        firmware::from(&FILES.devices.lock().unwrap());
+        FILES.late.store(true, Ordering::Relaxed);
+    }
+}
 
 impl crate::Plugin for Files {
     fn name(&self) -> &'static str {
@@ -60,12 +76,13 @@ impl crate::Plugin for Files {
     }
 
     fn early(&self, _o: &crate::Opts) {
+        modules::before_all(rest);
         load();
     }
 
     fn scanning(&self, dev: &Path, root: &Path) {
         let dirs: Vec<PathBuf> = home::on(dev, root).map(|d| root.join(d)).into_iter().collect();
-        if !psboot_psb::load(&dirs).is_empty() {
+        if !psboot_psb::load(&dirs, modules::disks_only()).is_empty() {
             self.new.store(true, Ordering::Relaxed);
         }
         let (dev, root) = (dev.display().to_string(), root.display().to_string());
@@ -73,13 +90,21 @@ impl crate::Plugin for Files {
     }
 
     fn scanned(&self, roots: &[Root]) {
-        if self.new.swap(false, Ordering::Relaxed) {
+        let devices: Vec<PathBuf> = roots.iter().map(|r| r.dev.clone()).collect();
+        self.devices.lock().unwrap().clone_from(&devices);
+        let disks_only = modules::disks_only();
+        // Those left to wait while another thread had all drivers loaded.
+        let missed = !disks_only && !psboot_psb::rest().is_empty();
+        let new = self.new.swap(false, Ordering::Relaxed) || missed;
+        if new {
             // Drivers from a .psb (Wi-Fi's) ask for their firmware as they load.
-            firmware::from(&roots.iter().map(|r| r.dev.clone()).collect::<Vec<_>>());
+            firmware::from(&devices);
             // Else with the others', once those load.
-            if !modules::disks_only() {
+            if !disks_only {
                 modules::coldplug();
             }
+        }
+        if self.late.swap(false, Ordering::Relaxed) || new {
             load();
         }
         all(|| Hook::Scanned(roots.iter().map(info).collect()));
@@ -163,6 +188,9 @@ impl crate::Plugin for Files {
 pub fn get(url: &str, to: &Path, max: u64, headers: &[String]) -> Option<std::io::Result<u64>> {
     use std::io::Error;
     drop(FILES.scan_ended.wait_timeout_while(FILES.scanned.lock().unwrap(), SCAN_WAIT, |scanned| !*scanned));
+    if FILES.late.swap(false, Ordering::Relaxed) {
+        load();
+    }
     let n = FILES.objects.lock().unwrap().len();
     (0..n).find_map(|k| {
         let to = to.display().to_string();

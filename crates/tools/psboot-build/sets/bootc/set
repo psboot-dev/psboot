@@ -6,3 +6,4 @@ bin PSBOOT_LIVE usr/lib/psboot/live
 # autofs.
 dir fs/squashfs
 dir fs/autofs
+unmenued nothing

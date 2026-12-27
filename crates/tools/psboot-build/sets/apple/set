@@ -2,3 +2,4 @@
 dir drivers/mtd
 module spi-apple
 bin PSBOOT_APPLE usr/lib/psboot/plugins/apple.so
+unmenued linux
