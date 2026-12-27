@@ -100,6 +100,31 @@ pub fn unpack_file(from: &Path, root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether the initrd `from` has an /init, as far as its archives that are not compressed tell: a compressed one
+/// counts as an initramfs. Microcode alone has none.
+pub fn has_init(from: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::FileExt;
+    let f = fs::File::open(from)?;
+    let (len, mut at) = (f.metadata()?.len(), 0);
+    while at < len {
+        let mut h = [0u8; HEADER];
+        f.read_exact_at(&mut h[..1], at)?;
+        if h[0] == 0 {
+            at += 1;
+            continue;
+        }
+        let Some(h) = f.read_exact_at(&mut h, at).ok().and_then(|()| header(&h).ok()) else { return Ok(true) };
+        let mut name = vec![0; h.namesize.min(NAME_MAX) as usize];
+        f.read_exact_at(&mut name, at + HEADER as u64)?;
+        if [&b"init\0"[..], b"./init\0", b"/init\0"].contains(&&name[..]) {
+            return Ok(true);
+        }
+        let data = (at + HEADER as u64 + u64::from(h.namesize)).next_multiple_of(4);
+        at = (data + u64::from(h.size)).next_multiple_of(4);
+    }
+    Ok(false)
+}
+
 /// Where `name` goes under `root`, its directory made; an error when that is outside or through one of `links`
 /// ([`real_name`]), also where a link of the root's own leads to one.
 fn place(root: &Path, name: &str, links: &[PathBuf]) -> io::Result<PathBuf> {
@@ -291,6 +316,23 @@ mod tests {
         fs::write(&file, write([Entry::new("../evil", FILE | 0o644, b"1")]).unwrap()).unwrap();
         assert!(unpack_file(&file, &root).is_err() && !dir.join("evil").exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_initramfs_or_none() {
+        let file = std::env::temp_dir().join(format!("psboot-cpio-init-{}", std::process::id()));
+        let ucode = write([Entry::new("kernel/x86/microcode/GenuineIntel.bin", FILE | 0o644, b"abc")]).unwrap();
+        let init = write([Entry::new("bin/sh", FILE | 0o755, b"sh"), Entry::new("init", FILE | 0o755, b"i")]).unwrap();
+        for (b, has) in [
+            (EMPTY.to_vec(), false),
+            ([&ucode[..], &[0; 8]].concat(), false),
+            ([&ucode[..], &init].concat(), true),
+            ([&ucode[..], b"\x28\xb5\x2f\xfd and more"].concat(), true),
+        ] {
+            fs::write(&file, &b).unwrap();
+            assert_eq!(has_init(&file).unwrap(), has, "{} bytes", b.len());
+        }
+        fs::remove_file(file).unwrap();
     }
 
     /// A file with `nlink` names as cpio writes one of them.

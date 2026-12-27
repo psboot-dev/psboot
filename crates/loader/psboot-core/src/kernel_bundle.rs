@@ -43,12 +43,19 @@ pub fn native(configs: &[PathBuf], symbols: &[String]) -> Option<bool> {
     native_in(&read, symbols)
 }
 
+/// More than a script that ends in systemd has.
+const SCRIPT_MAX: u64 = 64 << 10;
+
 /// Whether the system in `tree`, booted with `options`, has another init than systemd. Not when there is none to be
-/// seen: its /usr may be a file system of its own.
+/// seen: its /usr may be a file system of its own; nor when it is a script that starts systemd (NixOS' `init=`).
 pub fn other_init<S: AsRef<str>>(tree: &Path, options: &[S]) -> bool {
     let named = options.iter().rev().find_map(|o| o.as_ref().strip_prefix("init="));
     let init = real(tree, named.unwrap_or("sbin/init"));
-    init.is_ok_and(|p| p.is_file() && p.file_name().is_some_and(|n| n != "systemd"))
+    let script = |p: &Path| {
+        let text = psboot_rt::read_text(p, SCRIPT_MAX);
+        text.is_ok_and(|t| t.starts_with("#!") && t.contains("/systemd/systemd"))
+    };
+    init.is_ok_and(|p| p.is_file() && p.file_name().is_some_and(|n| n != "systemd") && !script(&p))
 }
 
 #[cfg(test)]
@@ -70,6 +77,11 @@ mod tests {
         fs::write(t.join("usr/lib/systemd/systemd"), "").unwrap();
         fs::write(t.join("bin/busybox"), "").unwrap();
         assert!(!other_init(&t, &none) && other_init(&t, &["root=x", "init=/bin/busybox"]));
+        let script = |ends: &str| fs::write(t.join("bin/start"), format!("#!/bin/sh\nexec {ends} \"$@\"\n")).unwrap();
+        script("/run/current-system/systemd/lib/systemd/systemd");
+        assert!(!other_init(&t, &["init=/bin/start"]));
+        script("/bin/busybox init");
+        assert!(other_init(&t, &["init=/bin/start"]));
         fs::remove_file(t.join("sbin/init")).unwrap();
         symlink("/bin/busybox", t.join("sbin/init")).unwrap();
         assert!(other_init(&t, &none) && !other_init(&t, &["init=/usr/lib/systemd/systemd"]));

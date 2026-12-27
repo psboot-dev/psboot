@@ -48,9 +48,10 @@ run:
 | `os.sh` | in the OS, before anything loads a module | `psboot-kernel.service` | `psboot-kernel`, in `sysinit` |
 | `up.sh`: marks the bundle as good, and updates it 5 minutes later and daily | in the background, once the system is up | `psboot-kernel-good.service`, `psboot-kernel-update.timer` | `psboot-kernel-up`, in `default` |
 
-psboot looks at the root's `/sbin/init`, or what `init=` names. Where that is not systemd, it adds a first program for the
-initramfs, which puts the bundle's files in `/run` but the units, then runs the initramfs' own `/init`. OpenRC takes no
-services from `/run`: `psbootctl setup` writes the two to `/etc/init.d`, where they do nothing on the system's own kernel
+psboot looks at the root's `/sbin/init`, or what `init=` names. Where that is neither systemd nor a script
+that starts it, and the entry has an initramfs, it adds a first program for that, which puts the bundle's files in `/run`
+but the units, then runs the initramfs' own `/init`. OpenRC takes no services from
+`/run`: `psbootctl setup` writes the two to `/etc/init.d`, where they do nothing on the system's own kernel
 (`rc-update del psboot-kernel-up default` turns off updates, and the mark with them). `tests/classic.sh` boots Alpine so.
 Busybox' mdev, Alpine's default, sees what is plugged in later only on a kernel with `CONFIG_UEVENT_HELPER`: on another,
 use udev (`setup-devd udev`).
