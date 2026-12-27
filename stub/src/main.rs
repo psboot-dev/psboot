@@ -108,7 +108,8 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     }
     let mut addons = unsafe { addon::load(table, bs, image, li, sb, this.section(b".uname")) };
     // An addon is for psboot's Linux.
-    if let Some(key) = key.as_mut().filter(|_| opening.is_some_and(|o| o != MENU) && addons.is_empty()) {
+    let direct = |k: &&mut console::Key| k.asked || opening.is_some_and(|o| o != MENU);
+    if let Some(key) = key.as_mut().filter(direct).filter(|_| addons.is_empty()) {
         if unsafe { direct::boot(table, bs, image, li, sb, &own, key) } {
             opening = Some(MENU);
         }
@@ -342,10 +343,11 @@ unsafe fn start_option(
     unsafe {
         let first = console::first_look(st, bs, li, own, sb);
         key.off = !first.keys;
-        if key.now(st) {
-            return Some(MENU);
-        }
-        vars::disk_first(bs, li).filter(|_| first.no_menu && first.disk_first && console::has_keyboard(st, bs))
+        let pressed = key.now(st);
+        let alone = vars::disk_first(bs, li)
+            .filter(|_| (first.no_menu || first.once) && first.disk_first && console::has_keyboard(st, bs));
+        key.asked = alone.is_some() && (pressed || first.once);
+        if pressed { Some(MENU) } else { alone.filter(|_| first.no_menu) }
     }
 }
 

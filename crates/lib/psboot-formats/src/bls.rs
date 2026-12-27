@@ -307,6 +307,24 @@ pub fn words(e: &Entry) -> impl Iterator<Item = &str> {
     e.options.iter().flat_map(|v| v.split_whitespace())
 }
 
+/// That `e` is a kernel or UKI of its partition with its arguments and nothing more, which psboot-stub starts itself;
+/// else what it is not.
+pub fn plain(e: &Entry) -> Result<(), &'static str> {
+    if has_grub_vars(e) {
+        return Err("GRUB's variables in the entry");
+    }
+    if e.uki_url.is_some() || e.program {
+        return Err("the entry boots no kernel of its partition");
+    }
+    if e.devicetree.is_some() || !e.overlays.is_empty() {
+        return Err("the entry has a DeviceTree");
+    }
+    if words(e).any(|w| w.starts_with("psboot.")) {
+        return Err("the entry has an option for psboot");
+    }
+    Ok(())
+}
+
 pub fn options(e: &Entry) -> Vec<String> {
     words(e).map(String::from).collect()
 }
@@ -383,6 +401,21 @@ pub fn named(id: &str, loader_id: &str, want: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_entries() {
+        let p = |t: &str| plain(&parse_with(t, || None, |_| {}).unwrap().unwrap());
+        assert_eq!(p("linux /k\ninitrd /i\noptions root=UUID=1 quiet"), Ok(()));
+        for t in [
+            "linux /k\noptions $tuned_params",
+            "linux /k\ndevicetree /d",
+            "uki-url http://h/u",
+            "efi-next-boot /p.efi",
+            "linux /k\noptions psboot.kernel=x",
+        ] {
+            assert!(p(t).is_err(), "{t}");
+        }
+    }
 
     #[test]
     fn uki_url_and_devicetree() {

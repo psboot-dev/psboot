@@ -250,6 +250,10 @@ pub fn saving(a: &Asked, c: &Conf) -> bool {
     a.default.as_deref().or(c.default.as_deref()) == Some(SAVED)
 }
 
+/// StubNotDirect where psboot-stub starts plain entries itself, but a person asked for the menu this once: by a key, or
+/// by LoaderConfigTimeoutOneShot.
+pub const MENU_ASKED: &str = "the menu was asked for, for this boot only";
+
 /// Words of psboot's own command line that are its kernel's, quiet for its logo (psboot-build's UKI has them): an
 /// entry's say how quiet its boot is.
 pub const NOT_PASSED: [&str; 2] = ["quiet", "loglevel"];

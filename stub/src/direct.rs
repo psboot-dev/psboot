@@ -16,11 +16,11 @@ use core::ffi::c_void;
 use core::ptr::null_mut;
 use psboot_bootcfg::grub;
 use psboot_formats::bls::{
-    ARCH, Entry, counter, entry_file, grub_named, has_grub_vars, id_by, loader_id_by, next, parse_with, sort_by, type2,
+    ARCH, Entry, counter, entry_file, grub_named, id_by, loader_id_by, next, parse_with, plain, sort_by, type2,
     with_uki, words,
 };
 use psboot_formats::io::ErrorKind;
-use psboot_formats::loader::{self, Mode, NOT_PASSED, Want, boolean};
+use psboot_formats::loader::{self, MENU_ASKED, Mode, NOT_PASSED, Want, boolean};
 use psboot_formats::psb::{TAIL, unmenued};
 use psboot_formats::{gpt, pe, seed, smbios, uki};
 use uefi_raw::protocol::block::BlockIoProtocol;
@@ -139,23 +139,6 @@ fn default(root: &File, list: &[(Source, Entry)]) -> Result<usize, Why> {
     };
     let at = grub::bls_default(read)?.and_then(|want| grub_named(list, |s| s.name.clone(), &want));
     Ok(at.filter(|&i| list[i].1.tries.is_none_or(|(left, _)| left > 0)).unwrap_or(0))
-}
-
-/// Whether `e` is more than a kernel or UKI with its arguments.
-fn plain(e: &Entry) -> Result<(), Why> {
-    if has_grub_vars(e) {
-        return Err("GRUB's variables in the entry");
-    }
-    if e.uki_url.is_some() || e.program {
-        return Err("the entry boots no kernel of its partition");
-    }
-    if e.devicetree.is_some() || !e.overlays.is_empty() {
-        return Err("the entry has a DeviceTree");
-    }
-    if words(e).any(|w| w.starts_with("psboot.")) {
-        return Err("the entry has an option for psboot");
-    }
-    Ok(())
 }
 
 /// The largest entry file read, as psboot's Linux.
@@ -500,7 +483,8 @@ fn extended(bs: &BootServices, root: &File) -> bool {
 }
 
 /// Starts the OS, if it may from here. When this returns psboot's Linux is to start: with its menu (true) after an OS
-/// that came back or a `key`. `own`: the words of the stub's own command line.
+/// that came back or a `key`; with [`Key::asked`] none starts, and [`MENU_ASKED`] is the reason where nothing else is.
+/// `own`: the words of the stub's own command line.
 pub unsafe fn boot(
     st: &SystemTable,
     bs: &BootServices,
@@ -558,6 +542,9 @@ unsafe fn try_boot(
         _ => false,
     };
     let (dev, root, list) = unsafe { found(bs, li.device_handle, state) }?;
+    if key.asked {
+        return Err(MENU_ASKED);
+    }
     let at = match pick(&list, choice.entry.as_deref(), &choice.default)? {
         Some(i) => i,
         None => default(&root, &list)?,
@@ -571,6 +558,7 @@ unsafe fn try_boot(
     };
     if unsafe { key.waited(st, bs) } {
         forget();
+        unsafe { vars::not_direct(st, MENU_ASKED) };
         return Ok(());
     }
 
@@ -693,21 +681,6 @@ mod tests {
         assert_eq!(pick(&list, None, &[want("dead.conf", true), want("a*", false)]), Ok(Some(1)));
         assert!(pick(&list, None, &[want("auto-windows", false), want("a*", false)]).is_err());
         assert!(pick(&list, Some("x"), &[]).is_err() && pick(&[], None, &[]).is_err());
-    }
-
-    #[test]
-    fn plain_entries() {
-        let p = |t: &str| plain(&parse_with(t, || None, |_| {}).unwrap().unwrap());
-        assert_eq!(p("linux /k\ninitrd /i\noptions root=UUID=1 quiet"), Ok(()));
-        for t in [
-            "linux /k\noptions $tuned_params",
-            "linux /k\ndevicetree /d",
-            "uki-url http://h/u",
-            "efi-next-boot /p.efi",
-            "linux /k\noptions psboot.kernel=x",
-        ] {
-            assert!(p(t).is_err(), "{t}");
-        }
     }
 
     #[test]

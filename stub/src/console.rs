@@ -129,6 +129,13 @@ impl Asks {
     pub fn choice<'a>(&self, words: impl Iterator<Item = &'a str>, entry: Option<String>) -> Choice {
         loader::choose(entry, own(words, "psboot.menu", |v| v.parse().ok()), &self.asked, &self.conf)
     }
+
+    /// [`First`] of the stub's own command line `given`.
+    fn first(mut self, given: &str, sb: bool) -> First {
+        let first = look(self.words(given, sb), |words| self.choice(words, None));
+        let once = self.asked.menu_once.take().is_some();
+        First { once: once && look(self.words(given, sb), |words| self.choice(words, None)).no_menu, ..first }
+    }
 }
 
 fn words<'a>(config: &'a str, given: &'a str, sb: bool) -> impl Iterator<Item = &'a str> + Clone {
@@ -141,6 +148,8 @@ fn words<'a>(config: &'a str, given: &'a str, sb: bool) -> impl Iterator<Item = 
 pub struct First {
     /// No menu is to show ([`loader::choose`]).
     pub no_menu: bool,
+    /// Without LoaderConfigTimeoutOneShot none would show.
+    pub once: bool,
     /// A key shows it: not where `menu-disabled` or psboot.menu=0 says no menu.
     pub keys: bool,
     /// No psboot.disk_first=0.
@@ -155,14 +164,13 @@ pub unsafe fn first_look(
     given: &str,
     sb: bool,
 ) -> First {
-    let asks = unsafe { Asks::read(st, bs, li) };
-    look(asks.words(given, sb), |words| asks.choice(words, None))
+    unsafe { Asks::read(st, bs, li) }.first(given, sb)
 }
 
 fn look<'a, I: Iterator<Item = &'a str> + Clone>(words: I, choice: impl Fn(I) -> Choice) -> First {
     let c = choice(words.clone());
     let disk_first = own(words, "psboot.disk_first", loader::boolean) != Some(false);
-    First { no_menu: c.menu == 0, keys: c.menu != 0 || c.hidden, disk_first }
+    First { no_menu: c.menu == 0, once: false, keys: c.menu != 0 || c.hidden, disk_first }
 }
 
 unsafe fn wanted(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Mode {
@@ -224,6 +232,8 @@ pub struct Key {
     pub off: bool,
     /// The console's, which tells a held Shift; none under U-Boot, or where the firmware has none.
     ex: Option<*mut SimpleTextInputExProtocol>,
+    /// The menu was asked for already, by a key or LoaderConfigTimeoutOneShot, where else none would show.
+    pub asked: bool,
 }
 
 /// systemd-boot's 100 ms, in the firmware's 100 ns: a PS/2 keyboard repeats a held key every 92 ms.
@@ -256,7 +266,7 @@ impl Key {
         };
         let ex = (!efi::uboot(st) && !st.stdin_handle.is_null())
             .then(|| unsafe { efi::protocol(bs, st.stdin_handle, &SimpleTextInputExProtocol::GUID) });
-        Key { timer: set.then_some(timer), over: false, off: false, ex: ex.flatten() }
+        Key { timer: set.then_some(timer), over: false, off: false, ex: ex.flatten(), asked: false }
     }
 
     /// One until now, or Shift, Ctrl or Alt held alone. SetState could have those come as keystrokes, but it sets the
@@ -355,6 +365,20 @@ mod tests {
         assert_eq!(menu("", "quiet", false, ""), (false, true));
         assert_eq!(menu("", "", false, "timeout menu-hidden"), (false, true));
         assert_eq!(menu("", "", false, "timeout menu-disabled"), (false, false));
+    }
+
+    #[test]
+    fn a_menu_for_one_boot() {
+        let once = |menu_once, given: &str, conf: &str| {
+            let asked = Asked { menu_once, ..Default::default() };
+            let asks = Asks { config: String::new(), text: None, conf: Conf::parse(conf), asked };
+            let f = asks.first(given, false);
+            (f.no_menu, f.once)
+        };
+        assert_eq!(once(Some(10), "quiet", ""), (false, true));
+        assert_eq!(once(Some(10), "quiet", "timeout 5"), (false, false));
+        assert_eq!(once(Some(10), "psboot.menu=5", ""), (false, false));
+        assert_eq!(once(None, "quiet", ""), (true, false));
     }
 
     #[test]
