@@ -198,7 +198,7 @@ case_grub() { # GRUB's saved default, which systemd-boot is told of
     local f
     kernel "$E"
     entry "$E/loader/loader.conf" "timeout 0"
-    for f in a b c; do os "$E" $f.conf "sort-key $f"; done
+    for f in a b c; do os "$E" "$f.conf" "sort-key $f"; done
     # shellcheck disable=SC2016 # GRUB's variable
     entry "$E/grub2/grub.cfg" "load_env" 'set default="${saved_entry}"' "blscfg"
     entry "$E/grub2/grubenv" "# GRUB Environment Block" "saved_entry=b" "################"
