@@ -81,7 +81,8 @@ platform API (psboot's crates as platforms uses them, changed at a pin bump).
 
 ## Test
 
-`tests/qemu.sh` boots psboot in QEMU, in CI on every pull request.
+`tests/qemu.sh` boots psboot in QEMU, `tests/direct.sh` psboot-stub beside systemd-boot, both in CI on every pull
+request; `tests/classic.sh` boots installed distributions on a kernel bundle, for one that changes what a bundle does.
 
 ## License
 
