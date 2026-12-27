@@ -1,7 +1,8 @@
 //! A platform whose targets are `target=free` ([`crate::free`]) and `part` ([`crate::chosen`]), for psboot-install:
-//! what it updates from and its kernel bundle in the config a platform's build puts in psboot's initramfs
-//! ([`psboot_images::installer::CONF`]), if any. No boot files, no Wi-Fi handed over, no drives for the method, no progress page. Its program ([`COMMANDS`]) is
-//! psboot-install's, whose command line removes and repairs what an install in free space wrote.
+//! its kernel bundle in the config a platform's build puts in psboot's initramfs
+//! ([`psboot_images::installer::CONF`]), if any. No boot files, no Wi-Fi handed over, no drives for the method, no
+//! progress page. Its program ([`COMMANDS`]) is psboot-install's, whose command line removes and repairs what an
+//! install in free space wrote.
 use crate::Res;
 use crate::chosen::Chosen;
 use crate::free::Free;
@@ -9,7 +10,7 @@ use crate::partition::Ordinary;
 use crate::platform::{Bundle, Drive, Names, Platform};
 use crate::program::{Args, Program, as_root, usage_error};
 use crate::target::Target;
-use psboot_images::installer::{COMMAND, CONF, FREE, KERNEL, NATIVE, PART, SIGNER, UPDATE, VARIANTS, Words};
+use psboot_images::installer::{COMMAND, CONF, FREE, KERNEL, NATIVE, PART, SIGNER, VARIANTS, Words};
 use psboot_images::settings::{self, get};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -30,8 +31,6 @@ static NAMES: Names = Names {
     store_again: "psboot-install store, or psboot's \"Download to a USB drive\"",
     store_users: "psboot-install and psboot's Install from bootc",
 };
-/// The config's update source ([`psboot_images::installer::update`]), or why it has none.
-static SOURCE: OnceLock<Res<String>> = OnceLock::new();
 /// The config's kernel bundle ([`KERNEL`], [`NATIVE`]).
 static BUNDLE: OnceLock<Option<Bundle>> = OnceLock::new();
 /// The others ([`VARIANTS`]).
@@ -45,17 +44,10 @@ pub fn load(path: &Path) -> Res {
         Err(e) if e.kind() == ErrorKind::NotFound && path == Path::new("/").join(CONF) => String::new(),
         r => r.map_err(|e| format!("{}: {e}", path.display()))?,
     };
-    let _ = SOURCE.set(update_from(&conf).map_err(|e| format!("{}: {e}", path.display())));
     let _ = BUNDLE.set(bundle_from(&conf));
     let _ = OTHERS.set(variants_from(&conf).map_err(|e| format!("{}: {e}", path.display()))?);
     let _ = SIGNED_BY.set(get(&conf, SIGNER).map(String::from));
     Ok(())
-}
-
-/// The update source the config `conf` names.
-pub fn update_from(conf: &str) -> Res<String> {
-    let url = psboot_images::installer::update(conf)?;
-    url.map(String::from).ok_or_else(|| format!("no {UPDATE}= in the installer's config: this platform has no update"))
 }
 
 /// The kernel bundle the config `conf` names.
@@ -66,11 +58,6 @@ pub fn bundle_from(conf: &str) -> Option<Bundle> {
 /// The other bundles the config `conf` names: (condition, artifact).
 fn variants_from(conf: &str) -> Res<Vec<(String, String)>> {
     crate::variant::pairs(get(conf, VARIANTS).unwrap_or_default()).map_err(|e| format!("{VARIANTS}={e}"))
-}
-
-/// The loaded config's update source.
-pub fn update() -> Res<&'static str> {
-    SOURCE.get().expect("the installer's config is loaded first").as_deref().map_err(Clone::clone)
 }
 
 impl Platform for Generic {
@@ -169,10 +156,6 @@ Usage:
                                  the image store (psboot/images/) on DRIVE, a FAT, exFAT or ext4 partition or the
                                  directory one is mounted on, for an install without the network; with IMAGE's
                                  live files, to try it in psboot's menu
-  psboot-install update --esp PARTITION [--check] [--net IFACE]
-                                 psboot's boot files on PARTITION, the ESP psboot was started from, as the
-                                 directory the config's update= names has them (its SHA256SUMS): the files that
-                                 differ downloaded and checked first, then each replaced; nothing else written
   psboot-install kernel [ROOT]   the kernel bundle in the /var of ROOT (a root mounted there), else of this
                                  system, from the artifact PSBOOT_KERNEL_BUNDLE, the bundle's own or the
                                  config's kernel= names, when it changed; the OS runs it when an image is
@@ -195,14 +178,13 @@ Options:
   --to DRIVE           store: where the image store is
   --live               store: and IMAGE's live files
   --settings FILE      auto: the settings to follow
-  --net IFACE          auto, update: the network is up on IFACE already (psboot's): no Wi-Fi or DHCP
-  --esp PARTITION      update: the ESP to update; remove: psboot's ESP, where the root's boot entries
-                       (composefs's) and the kernels under EFI/Linux that only they name are deleted too
-  --check              update: say what would change, and write nothing
-  --config FILE        the platform's config (default /etc/psboot/install.conf, where there is one): update=, the
-                       https:// URL of psboot's boot files for update; kernel=, the kernel bundle an image whose
-                       kernel the machine does not run gets; native=, its symbols; variants=, other bundles for
-                       images whose kernel sets a symbol or that are a distribution's, as pairs \"CONFIG_X IMAGE\"
+  --net IFACE          auto: the network is up on IFACE already (psboot's): no Wi-Fi or DHCP
+  --esp PARTITION      remove: psboot's ESP, where the root's boot entries (composefs's) and the kernels under
+                       EFI/Linux that only they name are deleted too
+  --config FILE        the platform's config (default /etc/psboot/install.conf, where there is one): kernel=, the
+                       kernel bundle an image whose kernel the machine does not run gets; native=, its symbols;
+                       variants=, other bundles for images whose kernel sets a symbol or that are a
+                       distribution's, as pairs \"CONFIG_X IMAGE\"
                        or \"fedora:45 IMAGE\"; signer=, the GitHub workflow that signs them
   -h, --help           show this";
 
@@ -229,7 +211,7 @@ impl Program for Commands {
     }
 
     fn options(&self) -> &'static [(&'static str, bool)] {
-        &[("--name", true), ("--check", false), ("--config", true), ("--esp", true)]
+        &[("--name", true), ("--config", true), ("--esp", true)]
     }
 
     /// The config's, where there is one: the bundle names its artifact.
@@ -261,10 +243,6 @@ impl Program for Commands {
             ["partition", drive, program @ ..] => {
                 as_root().and_then(|()| crate::partition::command(&Ordinary, drive, program))
             }
-            ["update"] => as_root().and_then(|()| match esp {
-                Some(esp) => update().and_then(|url| crate::update::command(url, esp, a.switch("--check"))),
-                None => usage_error("update needs --esp PARTITION"),
-            }),
             _ => return None,
         };
         Some(r)
@@ -277,9 +255,6 @@ mod tests {
 
     #[test]
     fn what_its_config_names() {
-        assert_eq!(update_from("update=https://asahi.psboot.dev/esp/\n"), Ok("https://asahi.psboot.dev/esp".into()));
-        assert_eq!(update_from(""), Err("no update= in the installer's config: this platform has no update".into()));
-        assert_eq!(update_from("update=http://h/esp\n"), Err("update=http://h/esp: not an https:// URL".into()));
         assert_eq!(bundle_from("native=CONFIG_A\n"), None);
         assert_eq!(
             bundle_from("kernel=ghcr.io/a/b:latest\nnative=CONFIG_A CONFIG_B\n"),

@@ -386,7 +386,7 @@ fn refused(dev: &str) -> Option<String> {
 
 /// Bytes free for an unprivileged writer under dir.
 fn free(dir: &Path) -> Option<u64> {
-    crate::update::free(dir).ok().map(|(bytes, _)| bytes)
+    crate::esp::free(dir).ok()
 }
 
 /// Where `--to` names: a partition, mounted here when it is not yet, or the directory a partition is mounted on.

@@ -9,7 +9,7 @@ use psboot_blk::drives::{Partition, Table};
 use psboot_blk::free::{self as room, MARK};
 use psboot_blk::gpt::{self, Damaged, Entry};
 use psboot_blk::view;
-use psboot_images::installer::{self, CANCEL, COMMAND, CONF, FREE, PART, Words};
+use psboot_images::installer::{CANCEL, COMMAND, CONF, FREE, PART, Words};
 use psboot_images::known::{self, Known};
 use psboot_images::registry::Reference;
 use psboot_images::settings::{self, Backend, Filesystem, SharedEsp, get};
@@ -36,8 +36,6 @@ pub(crate) enum How {
 pub(crate) struct Free {
     /// Its config's images; none: psboot's own list.
     pub images: Vec<Known>,
-    /// Its config's update= ([`psboot_images::installer::update`]): where psboot-install update reads psboot's files.
-    pub update: Option<&'static str>,
 }
 
 fn command() -> PathBuf {
@@ -49,12 +47,10 @@ pub(crate) fn installer() -> Option<&'static dyn Installer> {
     static FOUND: OnceLock<Option<Free>> = OnceLock::new();
     let found = FOUND.get_or_init(|| {
         let conf = fs::read_to_string(Path::new("/").join(CONF)).ok().filter(|_| command().exists())?;
-        let update = installer::update(&conf).map_err(|e| log!("install: {CONF}: {e}")).ok().flatten();
         for why in unread(&conf) {
             log!("install: {CONF}: {why}");
         }
-        let leak = |s: &str| -> &'static str { Box::leak(s.into()) };
-        Some(Free { images: known::read(&conf), update: update.map(leak) })
+        Some(Free { images: known::read(&conf) })
     });
     found.as_ref().map(|f| f as &dyn Installer)
 }
@@ -369,7 +365,7 @@ impl Installer for Free {
         spawn(&args)
     }
 
-    /// `auto`, `store` and `update` stop at their next safe point.
+    /// `auto` and `store` stop at their next safe point.
     fn cancel(&self) {
         let _ = fs::write(CANCEL, "");
     }
@@ -405,22 +401,5 @@ impl Installer for Free {
 
     fn repair(&self, drive: &str) -> Result<Child, String> {
         spawn(&["repair", drive, "-y"])
-    }
-
-    /// update='s host.
-    fn updates_from(&self) -> Option<&str> {
-        let rest = self.update?.strip_prefix("https://")?;
-        rest.split('/').next()
-    }
-
-    fn update(&self, esp: &str, check: bool, net: Option<&str>) -> Result<Child, String> {
-        let mut args = vec!["update", "--esp", esp];
-        if check {
-            args.push("--check");
-        }
-        if let Some(n) = net {
-            args.extend(["--net", n]);
-        }
-        spawn(&args)
     }
 }

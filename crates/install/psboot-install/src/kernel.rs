@@ -6,7 +6,7 @@ use crate::runtime;
 use crate::signature::{Signed, Signer};
 use crate::store::Layout;
 use crate::variant::{self, Os};
-use crate::{Res, label, log, step, update, wait_for, warn};
+use crate::{Res, esp, label, log, step, wait_for, warn};
 use psboot_bootc_layout::root_var;
 use psboot_core::home;
 use psboot_formats::kernel_bundle::{
@@ -129,8 +129,7 @@ fn mark() {
         return;
     }
     let marked = home::started_from().ok_or_else(|| "the partition psboot was started from: not found".into());
-    let marked =
-        marked.and_then(|dev| own_run().and_then(|()| update::mounted(&dev.to_string_lossy(), false, mark_in)));
+    let marked = marked.and_then(|dev| own_run().and_then(|()| esp::mounted(&dev.to_string_lossy(), false, mark_in)));
     match marked {
         Ok(true) => {
             log("boots of this psboot go through its menu system from now on, which finds the bundle: PCR 4, 9 and 12 \
@@ -158,7 +157,7 @@ fn mark_in(top: &Path) -> Res<bool> {
     }
 }
 
-/// A mount namespace of this process with an empty /run, where [`update::mounted`] makes its directory: the system's is
+/// A mount namespace of this process with an empty /run, where [`esp::mounted`] makes its directory: the system's is
 /// read-only to psboot-kernel-update.service.
 fn own_run() -> Res {
     let null = std::ptr::null();

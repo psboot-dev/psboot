@@ -19,7 +19,7 @@ pub(crate) struct Found {
     /// The device psboot's directory is on.
     pub home: Vec<String>,
     pub layouts: Vec<Layout>,
-    /// The partition psboot was started from, as "Update psboot" knows it.
+    /// The partition psboot was started from.
     pub esp: Option<String>,
     /// The partitioning tool ran: the drives' partitions may not be the ones the menu read.
     pub changed: bool,

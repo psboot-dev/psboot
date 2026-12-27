@@ -3,7 +3,7 @@
 //! roots are the ones built in. What an artifact holds is its signer's when `SHA256SUMS`, which names the artifact and
 //! every file, is.
 use crate::Res;
-use crate::update;
+use crate::sums;
 use psboot_images::oci;
 use sigstore_trust_root::{SigstoreInstance, TrustedRoot};
 use sigstore_types::{Bundle, Sha256Hash};
@@ -27,7 +27,7 @@ pub struct Signer {
 #[derive(Debug, PartialEq)]
 pub struct Signed {
     pub time: i64,
-    files: Vec<update::Listed>,
+    files: Vec<sums::Listed>,
 }
 
 impl fmt::Display for Signer {
@@ -50,11 +50,11 @@ impl Signer {
 
     /// `sums`, signed at `time`, when it is of this signer's artifact.
     pub(crate) fn listed(&self, sums: &[u8], time: i64) -> Res<Signed> {
-        let text = std::str::from_utf8(sums).map_err(|e| format!("{}: {e}", update::SUMS))?;
+        let text = std::str::from_utf8(sums).map_err(|e| format!("{}: {e}", sums::SUMS))?;
         let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
         match first.strip_prefix(HEADER) {
-            Some(i) if i.trim() == self.image => Ok(Signed { time, files: update::parse(rest)? }),
-            _ => Err(format!("{} is not of {}: {first}", update::SUMS, self.image)),
+            Some(i) if i.trim() == self.image => Ok(Signed { time, files: sums::parse(rest)? }),
+            _ => Err(format!("{} is not of {}: {first}", sums::SUMS, self.image)),
         }
     }
 }

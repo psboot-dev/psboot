@@ -16,24 +16,23 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// The Date header of what `url`'s server answers to `method` (GET or HEAD), whatever its status; no redirect is
+/// The Date header of what `url`'s server answers to GET, whatever its status; no redirect is
 /// followed over https. Certificates are checked at the clock's time, but not before `floor`.
-pub(crate) fn asked(method: &str, url: &str, floor: u64) -> Result<String, String> {
+pub(crate) fn asked(url: &str, floor: u64) -> Result<String, String> {
     let uri: Uri = url.parse().map_err(|e| format!("{url}: {e}"))?;
     let date = match uri.scheme_str() {
         Some("https") => {
             let roots = test_roots().unwrap_or_else(|| webpki_roots::TLS_SERVER_ROOTS.to_vec());
-            over_tls(method, &uri, RootCertStore { roots }, floor)
+            over_tls(&uri, RootCertStore { roots }, floor)
         }
-        _ => plain(method, url),
+        _ => plain(url),
     };
     date.map_err(|e| format!("{url}: {e}"))
 }
 
 /// Without TLS there is no certificate to check: the agent's answer.
-fn plain(method: &str, url: &str) -> Result<String, String> {
-    let ask = if method == "HEAD" { agent().head(url) } else { agent().get(url) };
-    let r = ask.config().http_status_as_error(false).build().call().map_err(err)?;
+fn plain(url: &str) -> Result<String, String> {
+    let r = agent().get(url).config().http_status_as_error(false).build().call().map_err(err)?;
     let d = r.headers().get("date").and_then(|v| v.to_str().ok()).ok_or("no Date")?;
     Ok(d.trim().to_string())
 }
@@ -62,7 +61,7 @@ impl TimeProvider for NotBefore {
     }
 }
 
-fn over_tls(method: &str, uri: &Uri, roots: RootCertStore, floor: u64) -> Result<String, String> {
+fn over_tls(uri: &Uri, roots: RootCertStore, floor: u64) -> Result<String, String> {
     let authority = uri.authority().ok_or("no host")?;
     let (host, port) = (authority.host(), authority.port_u16().unwrap_or(443));
     let target = uri.path_and_query().map_or("/", |p| p.as_str());
@@ -79,7 +78,7 @@ fn over_tls(method: &str, uri: &Uri, roots: RootCertStore, floor: u64) -> Result
     let mut tcp = connect(host, port)?;
     let mut tls = rustls::Stream::new(&mut conn, &mut tcp);
     let ask = format!(
-        "{method} {target} HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: psboot\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+        "GET {target} HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: psboot\r\nAccept: */*\r\nConnection: close\r\n\r\n"
     );
     tls.write_all(ask.as_bytes()).map_err(err)?;
     let mut head = vec![];
@@ -169,11 +168,11 @@ mod tests {
             r.add(cert(n)).unwrap();
             r
         };
-        assert_eq!(over_tls("GET", &uri, roots("ca.pem"), 0).as_deref(), Ok("Sun, 13 Dec 2026 23:30:00 GMT"));
-        let e = over_tls("HEAD", &uri, roots("other.pem"), 0).unwrap_err();
+        assert_eq!(over_tls(&uri, roots("ca.pem"), 0).as_deref(), Ok("Sun, 13 Dec 2026 23:30:00 GMT"));
+        let e = over_tls(&uri, roots("other.pem"), 0).unwrap_err();
         assert!(e.contains("UnknownIssuer"), "{e}");
         // One that expired before the floor stays refused: 2101.
-        let e = over_tls("GET", &uri, roots("ca.pem"), 4_133_980_800).unwrap_err();
+        let e = over_tls(&uri, roots("ca.pem"), 4_133_980_800).unwrap_err();
         assert!(e.contains("expired"), "{e}");
         // As every other connection checks it: not valid yet.
         let ca = ureq::tls::Certificate::from_der(&cert("ca.pem")).to_owned();

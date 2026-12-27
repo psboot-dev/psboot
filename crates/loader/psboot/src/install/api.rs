@@ -103,18 +103,6 @@ pub trait Installer: Sync {
     fn clock(&self) -> Option<Result<Child, String>> {
         None
     }
-    /// The host it updates psboot's own boot files from ([`Installer::update`]); None, the default, for one that
-    /// does not.
-    fn updates_from(&self) -> Option<&str> {
-        None
-    }
-    /// Starts updating psboot's boot files on `esp`, the partition psboot was started from, on psboot's network; with
-    /// `check`, only saying what would change: its log as [`Installer::start`]'s, its lines as psboot-install update
-    /// prints them.
-    fn update(&self, esp: &str, check: bool, net: Option<&str>) -> Result<Child, String> {
-        let _ = (esp, check, net);
-        Err("the installer updates nothing".into())
-    }
 }
 
 /// A drive a person divides ([`Installer::by_hand`]).

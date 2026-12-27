@@ -222,22 +222,21 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
 
 ## Installer protocol, 2
 
-Between psboot's menu ("Install from bootc", "Partition", "Update psboot") and an installer (psboot-install,
-the PS5's ps5-install), and between `auto` and its progress page. The words are in `psboot_images::installer` and
+Between psboot's menu ("Install from bootc", "Partition") and an installer (psboot-install, the PS5's
+ps5-install), and between `auto` and its progress page. The words are in `psboot_images::installer` and
 `psboot_images::settings`.
 
 | What | Form | From | To |
 |---|---|---|---|
 | Settings | A file of `key=value` lines (below), mode 0600: `/run/psboot-install.conf` (psboot), `/run/psboot-ps5-install.conf` (the PS5) | The menu, the PS5's payload | The installer, by `--settings` |
-| Command | `auto LABEL=<label> --settings FILE [--net IFACE]`; `store --to DEV [--live] -- IMAGE`; psboot-install only: `remove DRIVE N --name NAME -y [--esp PART]`, `repair DRIVE -y`, `partitioner`, then `partition DRIVE`, `update --esp PART [--check] [--net IFACE]` | The menu | The installer |
+| Command | `auto LABEL=<label> --settings FILE [--net IFACE]`; `store --to DEV [--live] -- IMAGE`; psboot-install only: `remove DRIVE N --name NAME -y [--esp PART]`, `repair DRIVE -y`, `partitioner`, then `partition DRIVE` | The menu | The installer |
 | Log | Lines on stdout and stderr, each `<program>: <text>` | The installer | The menu's screen |
 | Step | `<program>: step: TEXT` | The installer | The menu's screen |
 | Progress | `<program>: progress: N% DETAIL` (N of 100, a tenth at most), or `<program>: progress: DETAIL` | The installer | The menu's screen |
 | Warning | `<program>: warning: TEXT`: what went wrong without stopping it, shown once it ended; a reader that does not know it keeps it as a line of the log | The installer | The menu's screen |
 | Stopped | `<program>: stopped: TEXT`: it ended because Cancel asked it to; for `auto`, TEXT says what is on the drive now | The installer | The menu's screen |
-| Update | `<program>: update: now VERSION PATH`, `update: new BYTES PATH`, `update: changed BYTES PATH` (BYTES `?` when not known), `update: download BYTES`, `update: version OLD NEW PATH` (OLD `-` when not known) | psboot-install update | "Update psboot" |
 | Exit status | 0 done; 2 `auto` found no network; 64 a usage error; any other failed | The installer | The menu |
-| Cancel | The file `/run/psboot-install.cancel`: `auto`, `store` and `update` stop at their next safe point | The menu, the progress page | The installer |
+| Cancel | The file `/run/psboot-install.cancel`: `auto` and `store` stop at their next safe point | The menu, the progress page | The installer |
 | Whole log | `/tmp/psboot-install.log`, written by `auto` | psboot-install | The menu's failure page names it; the progress page |
 | Progress page | `serve-log`: HTTP on port 8085, each request with `?token=` (`/run/psboot-install.token`); `/log.txt`, `/kernel.txt`, `/cancel`, `/reboot` | psboot-install, where the platform asks for it (the PS5) | A browser |
 
@@ -260,9 +259,10 @@ The settings' keys (`psboot_images::settings`). The first line of a key counts; 
 | `wifi_ssid`, `wifi_psk` | The Wi-Fi to join. |
 
 psboot-install's own config, `/etc/psboot/install.conf` in psboot's initramfs (the install set's
-`PSBOOT_INSTALLER_CONF`), has the same form: `update=` (an https:// directory with psboot's ESP files and their
-`SHA256SUMS`), `kernel=`, `native=`, `variants=` and `signer=` (the kernel bundle), and `image=REFERENCE NAME` lines,
-the images psboot's menu names in place of its own (`crates/lib/psboot-images/src/known`). Every line is optional.
+`PSBOOT_INSTALLER_CONF`), has the same form: `kernel=`, `native=`, `variants=` and `signer=` (the kernel bundle), and
+`image=REFERENCE NAME` lines, the images psboot's menu names in place of its own
+(`crates/lib/psboot-images/src/known`). Every line is optional; one with another key, such as 0.1's `update=`, is not
+read.
 
 The partitioning tool, `ghcr.io/<owner>/psboot-partitioner` (`build/partitioner`, `partitioner.pin` beside
 `runtime.pin`), is an artifact as the runtime is. psboot-install runs its `/usr/libexec/psboot-partitioner` chrooted,

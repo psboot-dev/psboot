@@ -246,10 +246,10 @@ mod tests {
         let a = p(&["store", "--to", "/dev/sda2", "--live", "--", "img"]).unwrap();
         assert_eq!((a.words, a.to.as_deref(), a.live), (vec!["store".into(), "img".into()], Some("/dev/sda2"), true));
         assert_eq!(p(&["-y", "method", "x", "--yes"]).unwrap().words, ["method", "x", "--yes"]);
-        let a = p(&["update", "--check"]).unwrap();
+        let a = p(&["plain", "--check"]).unwrap();
         assert!(a.switch("--check") && !a.switch("--name") && a.value("--check").is_none());
-        assert_eq!(p(&["update", "--check=1"]).err().as_deref(), Some("--check takes no value"));
-        assert_eq!(p(&["update", "--yes=1"]).err().as_deref(), Some("--yes takes no value"));
+        assert_eq!(p(&["plain", "--check=1"]).err().as_deref(), Some("--check takes no value"));
+        assert_eq!(p(&["plain", "--yes=1"]).err().as_deref(), Some("--yes takes no value"));
         assert_eq!(p(&["auto", "--frob"]).err().as_deref(), Some("unknown option --frob"));
         assert_eq!(p(&["remove", "--name"]).err().as_deref(), Some("--name needs a value"));
         assert_eq!(p(&["--", "-x"]).unwrap().words, ["-x"]);
