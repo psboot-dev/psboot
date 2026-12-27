@@ -91,7 +91,7 @@ impl Conf {
             match k {
                 "preferred" => c.preferred = Some(v.into()),
                 "default" => c.default = Some(v.into()),
-                "timeout" => c.menu = timeout(v),
+                "timeout" => c.menu = timeout(v).or(c.menu),
                 "editor" => c.editor = boolean(v).unwrap_or(c.editor),
                 "beep" => c.beep = boolean(v).unwrap_or(c.beep),
                 "log-level" => c.level = level(v).or(c.level),
@@ -132,6 +132,11 @@ impl Conf {
 /// The value of `key` in loader.conf's `text`, the last that `f` takes.
 pub fn last<'a, T>(text: &'a str, key: &str, f: impl Fn(&'a str) -> Option<T>) -> Option<T> {
     key_values(text).filter(|(k, _)| *k == key).filter_map(|(_, v)| f(v)).last()
+}
+
+/// The words of psboot's config `text`: a word that starts with a `#` makes the rest of its line a comment.
+pub fn config_words(text: &str) -> impl Iterator<Item = &str> + Clone {
+    text.lines().flat_map(|l| l.split_whitespace().take_while(|w| !w.starts_with('#')))
 }
 
 /// systemd-boot's timeout: seconds, or menu-force (the menu waits), menu-hidden (0: none, unless a key is held)
@@ -285,7 +290,15 @@ mod tests {
         // Lines as an entry's: quotes go, a comment and a key without a value say nothing.
         let q = c(" default\t\"a b\"\r\n#timeout 4\ntimeout '7'\ntimeout\ntimeouts 5\n");
         assert_eq!((q.default.as_deref(), q.menu), (Some("a b"), Some(7)));
+        assert_eq!(c("timeout 5\ntimeout 5s\n").menu, Some(5));
         assert_eq!(last("k 1\nk x\nj 2\n", "k", |v| v.parse::<u32>().ok()), Some(1));
+    }
+
+    #[test]
+    fn a_configs_words_and_comments() {
+        let w = |t| config_words(t).collect::<Vec<_>>();
+        assert_eq!(w("a=1 b\r\n# psboot.menu=5\n\tc #d e\n#f\ng#h"), ["a=1", "b", "c", "g#h"]);
+        assert!(w("").is_empty() && w("#").is_empty());
     }
 
     #[test]

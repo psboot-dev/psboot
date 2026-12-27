@@ -3,6 +3,7 @@
 //! The menu's `set` and `unset` change them for this boot, `save` writes them.
 use crate::disk::{mount_at, umount};
 use psboot_blk::probe::probe;
+use psboot_formats::loader::config_words;
 use psboot_rt::{key_value, text};
 use std::ffi::{CStr, OsStr};
 use std::fs;
@@ -105,7 +106,7 @@ fn same(dev: &Path, was: &Option<String>) -> io::Result<()> {
 /// The file's words, none when there is no file; and why not when it is there but was not read.
 fn read(file: &Path) -> (Vec<String>, Option<String>) {
     match psboot_rt::read_text(file, FILE_MAX) {
-        Ok(t) => (t.split_whitespace().map(String::from).collect(), None),
+        Ok(t) => (config_words(&t).map(String::from).collect(), None),
         Err(e) if e.kind() == io::ErrorKind::NotFound => (vec![], None),
         Err(e) => (vec![], Some(e.to_string())),
     }
@@ -314,6 +315,8 @@ mod tests {
         assert_eq!(read(&d.join("config")), (vec![], None));
         fs::write(d.join("config"), "psboot.menu=3 quiet\n").unwrap();
         assert_eq!(read(&d.join("config")), (vec!["psboot.menu=3".into(), "quiet".into()], None));
+        fs::write(d.join("config"), "#psboot.menu=3\nquiet # x\n").unwrap();
+        assert_eq!(read(&d.join("config")).0, ["quiet"]);
         fs::write(d.join("config"), [b'a', 0xff]).unwrap();
         assert!(read(&d.join("config")).1.is_some());
         fs::remove_dir_all(d).unwrap();
