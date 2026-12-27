@@ -6,7 +6,7 @@ use crate::runtime;
 use crate::signature::{Signed, Signer};
 use crate::store::Layout;
 use crate::variant::{self, Os};
-use crate::{Res, label, log, step, warn};
+use crate::{Res, label, log, step, wait_for, warn};
 use psboot_bootc_layout::root_var;
 use psboot_formats::kernel_bundle::{
     DIGESTS, DIR, DUE, EFI, ESP, FILES, FORMAT, GOOD, HOOK, IMAGE, KERNEL, NATIVE, NEW, PREVIOUS, RELEASE, RUN,
@@ -19,11 +19,16 @@ use std::ffi::CString;
 use std::fs::{self, File, Permissions, TryLockError};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// What every SELinux policy of Fedora's calls /var/lib and what it has no other name for in it.
 const VAR_LIB_LABEL: &str = "system_u:object_r:var_lib_t:s0";
+
+/// Beside the bundles, locked while one is changed.
+const LOCK: &str = "kernel.lock";
+/// How long another run may take, in seconds: a whole download.
+const LOCK_WAIT: u32 = 900;
 
 /// The artifact, in place of any other.
 pub const ENV: &str = "PSBOOT_KERNEL_BUNDLE";
@@ -77,7 +82,7 @@ pub fn command(
         None => (PathBuf::from("/var"), Running::here()),
     };
     // Before anything there is read: what another run changes counts for this one.
-    let _lock = locked(var.join(DIR).parent().unwrap_or(&var))?;
+    let _lock = locked(var.join(DIR).parent().unwrap_or(&var), LOCK_WAIT)?;
     // A /var that has none yet, of a system that runs on psboot's own: from where that is.
     let named = |dir: &Path| text(&dir.join(SIGNER)).and_then(|s| Signer::read(&s));
     let run = crate::config::hook("RUN").map_or_else(|| RUN.into(), PathBuf::from);
@@ -119,7 +124,7 @@ pub fn for_psboot(dir: &Path, default: Option<String>, variants: &[(String, Stri
     let signer = signer_of(&image, default.as_deref(), variants, identity, &[]);
     // Whole: a relative one can have an empty parent, which takes no label.
     let dir = &dir.canonicalize().map_err(|e| at(dir, e))?;
-    let _lock = locked(dir)?;
+    let _lock = locked(dir, LOCK_WAIT)?;
     let source = Source::of(&image, None, signer.as_ref());
     put_held(&source, source.held()?, &To::psboot(dir), None).map(drop)
 }
@@ -581,17 +586,24 @@ fn made(dir: &Path) -> Res {
     Ok(())
 }
 
-/// The directory `dir` of the bundles locked (flock) until the returned file is dropped, once no other run has it.
-fn locked(dir: &Path) -> Res<File> {
+/// [`LOCK`] in the directory `dir` of the bundles locked (flock) until the returned file is dropped, once no other run
+/// has it, for up to `secs` seconds. Root's alone: whoever can open a file can lock it.
+fn locked(dir: &Path, secs: u32) -> Res<File> {
     made(dir)?;
-    let f = File::open(dir).map_err(|e| at(dir, e))?;
+    let lock = dir.join(LOCK);
+    let mut open = File::options();
+    open.read(true).write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    let f = open.open(&lock).map_err(|e| at(&lock, e))?;
+    label(&lock, VAR_LIB_LABEL)?;
     match f.try_lock() {
         Ok(()) => return Ok(f),
         Err(TryLockError::WouldBlock) => log("another update of the kernel bundle is running: waiting for it"),
-        Err(TryLockError::Error(e)) => return Err(at(dir, e)),
+        Err(TryLockError::Error(e)) => return Err(at(&lock, e)),
     }
-    f.lock().map_err(|e| at(dir, e))?;
-    Ok(f)
+    match wait_for(secs, || f.try_lock().is_ok()) {
+        true => Ok(f),
+        false => Err(format!("another update of the kernel bundle still runs after {secs} s: not changing it")),
+    }
 }
 
 /// The `files` of `held` and what an update asks of them, in place of the bundle there in one step.
@@ -1119,14 +1131,19 @@ pub(crate) mod tests {
     fn one_run_at_a_time() {
         let t = std::env::temp_dir().join(format!("psboot-install-kernel-lock-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
-        let first = locked(&t).unwrap();
+        let first = locked(&t, 0).unwrap();
+        assert_eq!(fs::metadata(t.join(LOCK)).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(locked(&t, 0).unwrap_err().contains("still runs"));
         let (tx, rx) = std::sync::mpsc::channel();
         let dir = t.clone();
-        let second = std::thread::spawn(move || tx.send(locked(&dir).map(drop)).unwrap());
+        let second = std::thread::spawn(move || tx.send(locked(&dir, 60).map(drop)).unwrap());
         assert!(rx.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "it waits");
         drop(first);
         assert_eq!(rx.recv(), Ok(Ok(())));
         second.join().unwrap();
+        fs::remove_file(t.join(LOCK)).unwrap();
+        std::os::unix::fs::symlink("elsewhere", t.join(LOCK)).unwrap();
+        assert!(locked(&t, 0).is_err() && !t.join("elsewhere").exists());
         fs::remove_dir_all(&t).unwrap();
     }
 
