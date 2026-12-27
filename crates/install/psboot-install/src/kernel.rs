@@ -6,18 +6,21 @@ use crate::runtime;
 use crate::signature::{Signed, Signer};
 use crate::store::Layout;
 use crate::variant::{self, Os};
-use crate::{Res, label, log, step, wait_for, warn};
+use crate::{Res, label, log, step, update, wait_for, warn};
 use psboot_bootc_layout::root_var;
+use psboot_core::home;
 use psboot_formats::kernel_bundle::{
     DIGESTS, DIR, DUE, EFI, ESP, FILES, FORMAT, GOOD, HOOK, IMAGE, KERNEL, NATIVE, NEW, PREVIOUS, RELEASE, RUN,
     SIGNATURE, SIGNED, SIGNER, SUMS, TRIES, VARIANTS, kept, native_in, readable, words,
 };
 use psboot_images::oci::{self, Image};
 use psboot_registry::store as st;
+use psboot_rt::efivar;
 use std::collections::BTreeSet;
 use std::ffi::CString;
 use std::fs::{self, File, Permissions, TryLockError};
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -29,6 +32,10 @@ const VAR_LIB_LABEL: &str = "system_u:object_r:var_lib_t:s0";
 const LOCK: &str = "kernel.lock";
 /// How long another run may take, in seconds: a whole download.
 const LOCK_WAIT: u32 = 900;
+
+/// The directory on psboot's partition at which psboot-stub, which sees no bundle in a /var, leaves every boot to
+/// psboot's Linux. That takes an empty one for no bundle.
+const MARKER: &str = "psboot/kernel";
 
 /// The artifact, in place of any other.
 pub const ENV: &str = "PSBOOT_KERNEL_BUNDLE";
@@ -103,7 +110,64 @@ pub fn command(
     let had = releases(&var);
     put(&Source::of(&image, None, signer.as_ref()), &var, running.as_ref())?;
     module_dirs(Path::new(root.unwrap_or("/")), &had, &releases(&var));
+    if root.is_none() {
+        mark();
+    }
     Ok(())
+}
+
+/// Whether psboot started this system on a firmware where psboot-stub starts entries itself: any but U-Boot.
+fn by_the_stub(loader: Option<&str>, firmware: Option<&str>) -> bool {
+    loader.is_some_and(|l| l.contains("psboot")) && !firmware.is_some_and(|f| f.contains("U-Boot"))
+}
+
+/// [`MARKER`] on the partition psboot was started from, where psboot-stub would start this system past the bundle. The
+/// last thing a run does: it leaves this process a /run of its own.
+fn mark() {
+    let var = |name| efivar::text(name);
+    if !by_the_stub(var("LoaderInfo").as_deref(), var("LoaderFirmwareInfo").as_deref()) {
+        return;
+    }
+    let marked = home::started_from().ok_or_else(|| "the partition psboot was started from: not found".into());
+    let marked =
+        marked.and_then(|dev| own_run().and_then(|()| update::mounted(&dev.to_string_lossy(), false, mark_in)));
+    match marked {
+        Ok(true) => {
+            log("boots of this psboot go through its menu system from now on, which finds the bundle: PCR 4, 9 and 12 \
+             change once")
+        }
+        Ok(false) => {}
+        Err(e) => warn(&format!(
+            "{e}; psboot may start this system without the bundle's kernel: psbootctl config set direct=0 has it look \
+             for one"
+        )),
+    }
+}
+
+/// [`MARKER`] made at `top`; false when it is there.
+fn mark_in(top: &Path) -> Res<bool> {
+    let dir = top.join(MARKER);
+    if dir.is_dir() {
+        return Ok(false);
+    }
+    fs::create_dir_all(&dir).map_err(|e| at(&dir, e))?;
+    let top = File::open(top).map_err(|e| at(top, e))?;
+    match unsafe { libc::syncfs(top.as_raw_fd()) } {
+        0 => Ok(true),
+        _ => Err(at(&dir, std::io::Error::last_os_error())),
+    }
+}
+
+/// A mount namespace of this process with an empty /run, where [`update::mounted`] makes its directory: the system's is
+/// read-only to psboot-kernel-update.service.
+fn own_run() -> Res {
+    let null = std::ptr::null();
+    let done = unsafe {
+        libc::unshare(libc::CLONE_NEWNS) == 0
+            && libc::mount(null, c"/".as_ptr(), null, libc::MS_REC | libc::MS_SLAVE, null.cast()) == 0
+            && libc::mount(c"tmpfs".as_ptr(), c"/run".as_ptr(), c"tmpfs".as_ptr(), 0, null.cast()) == 0
+    };
+    done.then_some(()).ok_or_else(|| format!("no mounts of its own: {}", std::io::Error::last_os_error()))
 }
 
 /// The platform's variants, as the running bundle has them in `run` ([`VARIANTS`]).
@@ -1158,6 +1222,23 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink("elsewhere", t.join(LOCK)).unwrap();
         assert!(locked(&t, 0).is_err() && !t.join("elsewhere").exists());
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn a_mark_for_the_stub() {
+        let t = std::env::temp_dir().join(format!("psboot-install-kernel-mark-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        fs::create_dir_all(&t).unwrap();
+        assert_eq!((mark_in(&t), mark_in(&t)), (Ok(true), Ok(false)));
+        assert_eq!(fs::read_dir(t.join(MARKER)).unwrap().count(), 0);
+        fs::remove_dir_all(&t).unwrap();
+        fs::write(&t, "").unwrap();
+        assert!(mark_in(&t).is_err());
+        fs::remove_file(&t).unwrap();
+        let stub = Some("psboot-stub 0.2.0");
+        assert!(by_the_stub(stub, Some("EDK II 1.00")) && by_the_stub(stub, None));
+        assert!(!by_the_stub(stub, Some("Das U-Boot 8233.1")) && !by_the_stub(None, None));
+        assert!(!by_the_stub(Some("systemd-boot 259"), None));
     }
 
     #[test]

@@ -1,8 +1,7 @@
 //! `psbootctl update`: the psboot on an ESP, and what comes with it, made a newer one.
 use crate::{Opts, REMOVABLE, Result, esp, given_esp, loader_of, m1n1, put, read, refresh_self, source};
-use psboot_core::version;
+use psboot_core::{home, version};
 use psboot_formats::pe;
-use psboot_rt::efivar;
 use std::fs;
 use std::io::Cursor;
 use std::os::unix::ffi::OsStrExt;
@@ -31,7 +30,7 @@ type On<'a> = dyn Fn(&Path) -> Result<bool> + 'a;
 pub fn update(o: &Opts, given: Option<&str>) -> Result {
     let (src, data) = source(given)?;
     let found = esp(o);
-    let started = if given_esp(o).is_none() { started_from() } else { None };
+    let started = if given_esp(o).is_none() { home::started_from() } else { None };
     // An error of the outer Result: the ESP is not to be had.
     let on_started = |dev: &Path, on: &On| match found.as_ref().ok().filter(|e| is_on(e, dev)) {
         Some(e) => Ok(on(e)),
@@ -81,17 +80,6 @@ fn not_now(graceful: bool, why: String) -> Result {
 /// Whether `dir` is on the file system of the device `dev`.
 pub fn is_on(dir: &Path, dev: &Path) -> bool {
     fs::metadata(dir).is_ok_and(|d| fs::metadata(dev).is_ok_and(|m| m.rdev() == d.dev()))
-}
-
-/// The partition psboot was started from, by its LoaderDevicePartUUID, where that is a FAT not on a USB drive: on a
-/// disk with several ESPs, as a Mac's, the system may have none mounted, or another system's.
-pub fn started_from() -> Option<PathBuf> {
-    let uuid = efivar::text("LoaderDevicePartUUID")?.to_lowercase();
-    psboot_blk::gpt::parse_guid(&uuid)?;
-    let dev = fs::canonicalize(format!("/dev/disk/by-partuuid/{uuid}")).ok()?;
-    let sys = fs::canonicalize(Path::new("/sys/class/block").join(dev.file_name()?)).ok()?;
-    let usb = sys.components().any(|c| c.as_os_str().to_string_lossy().starts_with("usb"));
-    (!usb && psboot_blk::probe::probe(&dev).is_some_and(|f| f.kind == "vfat")).then_some(dev)
 }
 
 /// What a file system has free, in bytes, and its block's size.

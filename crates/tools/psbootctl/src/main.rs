@@ -381,7 +381,7 @@ fn status(o: &Opts) -> Result {
     match esp(o) {
         Ok(esp) => {
             println!("ESP: {}", esp.display());
-            if let Some(dev) = update::started_from().filter(|d| !update::is_on(&esp, d)) {
+            if let Some(dev) = psboot_core::home::started_from().filter(|d| !update::is_on(&esp, d)) {
                 println!("  psboot was started from another: {}", dev.display());
             }
             for p in [OWN, REMOVABLE].iter().map(|r| esp.join(r)) {

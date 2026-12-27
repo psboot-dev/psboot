@@ -15,8 +15,9 @@ in the bundle's `tries`, on the root's disk, and such a boot restarts on a panic
 emergency shell. That one is then "Newest kernel" among the versions, and an update that brings another is tried
 again.
 
-On a UEFI machine psboot-stub starts an entry on psboot's disk itself where it can and sees no bundle in `/var`:
-`psbootctl config set direct=0` ([options](options.md)) has psboot look for one.
+On a UEFI machine psboot-stub starts an entry on psboot's disk itself where it can and sees no bundle in `/var`: in a
+system that psboot started, `psbootctl setup` and `psboot-install kernel` make an empty `psboot/kernel/` on its ESP,
+which has psboot's Linux boot every entry (PCR 4, 9 and 12 change once).
 
 A bundle that cannot be read, or has no room in memory, brings the menu back with the reason when the entry's own
 kernel does not run on the machine or another was picked, and counts as a boot that failed; any other entry then boots
@@ -92,7 +93,8 @@ one), the first user, a system extension's modules, and the units a platform add
 
 ## Off again
 
-`rm -r /var/lib/psboot/kernel*`, then a restart: psboot boots the entries' own kernels. Under OpenRC also
+`rm -r /var/lib/psboot/kernel*`, and `rmdir` of the empty `psboot/kernel` on psboot's ESP (`/boot/efi/psboot/kernel`),
+then a restart: psboot boots the entries' own kernels. Under OpenRC also
 `rc-update del psboot-kernel sysinit`, `rc-update del psboot-kernel-good default`,
 `rc-update del psboot-kernel-up default` and `rm /etc/init.d/psboot-kernel*`.
 

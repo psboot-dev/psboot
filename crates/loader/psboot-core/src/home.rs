@@ -161,6 +161,18 @@ pub fn started_node() -> Option<PathBuf> {
     started_on().and_then(|s| disk::node(&s))
 }
 
+/// The partition psboot was started from, by its LoaderDevicePartUUID, where that is a FAT not on a USB drive: on a
+/// disk with several ESPs, as a Mac's, the system may have none mounted, or another system's. For the OS, which has
+/// udev's links.
+pub fn started_from() -> Option<PathBuf> {
+    let uuid = efivar::text("LoaderDevicePartUUID")?.to_lowercase();
+    psboot_blk::gpt::parse_guid(&uuid)?;
+    let dev = fs::canonicalize(format!("/dev/disk/by-partuuid/{uuid}")).ok()?;
+    let sys = fs::canonicalize(Path::new("/sys/class/block").join(dev.file_name()?)).ok()?;
+    let usb = sys.components().any(|c| c.as_os_str().to_string_lossy().starts_with("usb"));
+    (!usb && psboot_blk::probe::probe(&dev).is_some_and(|f| f.kind == "vfat")).then_some(dev)
+}
+
 fn started_on_in(vars: &Path) -> Option<String> {
     let loader = || text(vars, &format!("LoaderDevicePartUUID-{}", efivar::LOADER)).map(|p| format!("PARTUUID={p}"));
     image_in(vars).map(|(spec, _)| spec).or_else(loader)
