@@ -30,7 +30,7 @@ setup) shift; setup "$@" ;;
 save)
   { IFS= read -r d; IFS= read -r fs; IFS= read -r sub; } < "$0.args"
   [ -e "$v" ] || exit 0
-  m= o= u=
+  m='' o='' u=''
   if [ -n "$fs" ]; then
     t=$(findmnt -rno TARGET,FSROOT -S "$fs" | awk -v r="${sub:-/}" '$2 == r { print $1; exit }')
     if [ -z "$t" ]; then

@@ -85,7 +85,8 @@ jobs:
         run: |
           command -v shellcheck > /dev/null || sh .github/apt.sh install shellcheck
           shellcheck --version | sed -n 2p
-          shellcheck -x build/*.sh build/partitioner/psboot-partitioner tests/*.sh tests/qemu/*.sh .github/*.sh
+          git ls-files "*.sh" build/partitioner/psboot-partitioner crates/tools/psboot-build/sets/uefi/files/usr/lib/psboot/efivars ":!web" |
+            xargs shellcheck -x
       - name: The crates, as a user
         run: |
           sh .github/apt.sh install e2fsprogs fdisk gdisk parted dosfstools cryptsetup-bin lvm2 exfatprogs ntfs-3g xorriso squashfs-tools wimtools
