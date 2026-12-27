@@ -194,7 +194,11 @@ pub fn confirm_to(title: &str, label: &str, note: &str, verb: &str, warn: bool) 
         // A click on an answer gives it.
         let hint = match t.clicked {
             Some(i) if card && i < 2 => break i == 0,
-            Some(i) => bind::CONFIRM.hint(0, if card { i - 2 } else { i }),
+            // A click on "choose" picks the other one.
+            Some(i) => match bind::CONFIRM.hint(0, if card { i - 2 } else { i }) {
+                Some(Key::Left) if !at.yes => Some(Key::Right),
+                k => k,
+            },
             None => None,
         };
         // A key held since the menu repeats: only one pressed now counts.

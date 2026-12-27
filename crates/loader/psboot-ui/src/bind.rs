@@ -64,6 +64,15 @@ pub(crate) struct Shown<'a> {
     what: &'a str,
 }
 
+impl<'a> Shown<'a> {
+    /// As drawn with `pad`: its buttons' names, the keys, what they do.
+    pub(crate) fn line(&self, pad: Option<&Profile>) -> (String, &'static str, &'a str) {
+        let mut names: Vec<&str> = self.pad.iter().map(|on| name(pad, on)).filter(|n| !n.is_empty()).collect();
+        names.dedup();
+        (names.join(" "), self.key, self.what)
+    }
+}
+
 /// The key or button of an event that presses or repeats one, the d-pad's as buttons.
 pub(crate) fn pressed(kind: u16, code: u16, value: i32) -> Option<u16> {
     match (kind, code, value) {
@@ -144,12 +153,7 @@ pub(crate) fn name<'a>(pad: Option<&'a Profile>, on: &[u16]) -> &'a str {
 /// Hints as drawn with `pad`: its buttons' names, the keys, what they do. One with neither buttons nor keys is
 /// for a pad that is not there.
 pub(crate) fn lines<'a>(hints: &[Shown<'a>], pad: Option<&Profile>) -> Vec<(String, &'static str, &'a str)> {
-    let line = |h: &Shown<'a>| {
-        let mut names: Vec<&str> = h.pad.iter().map(|on| name(pad, on)).filter(|n| !n.is_empty()).collect();
-        names.dedup();
-        (names.join(" "), h.key, h.what)
-    };
-    hints.iter().map(line).filter(|h| !(h.0.is_empty() && h.1.is_empty())).collect()
+    hints.iter().map(|h| h.line(pad)).filter(|h| !(h.0.is_empty() && h.1.is_empty())).collect()
 }
 
 /// The boot menu's states: Esc goes back; the entry picked has options to change; `c` is the command line's.
@@ -287,13 +291,13 @@ pub(crate) const CONFIRM: Screen<Key> = Screen {
     ],
 };
 
-/// A question's answers, `verb` and Back, each with what gives it now that `yes` or Back is picked.
+/// A question's answers, `verb` and Back, the picked one (`verb` with `yes`) with what gives it.
 pub(crate) fn answers(verb: &str, yes: bool) -> [Shown<'_>; 2] {
-    let by = |act, key, what| Shown { pad: vec![CONFIRM.on(act)], key, what };
-    match yes {
-        true => [by(Key::Boot, "Enter", verb), by(Key::Back, "Esc", "back")],
-        false => [by(Key::Right, "→", verb), by(Key::Boot, "Enter", "back")],
-    }
+    let by = |what, picked| match picked {
+        true => Shown { pad: vec![CONFIRM.on(Key::Boot)], key: "Enter", what },
+        false => Shown { pad: vec![], key: "", what },
+    };
+    [by(verb, yes), by("back", !yes)]
 }
 
 /// What is done with text to read.
@@ -483,9 +487,9 @@ mod tests {
         assert_eq!(shown(&MENU, BACK | COMMANDS, ds)[0], "← → choose | Enter pick | Esc back | C commands");
         assert_eq!(shown(&MENU, BACK | LIST | CANCEL, ds)[0], "↑ ↓ choose | Enter pick | Esc cancel");
         assert_eq!(shown(&MENU, LIST | CANCEL, ds)[0], "↑ ↓ choose | Enter pick");
-        let stop = |yes| lines(&answers("stop", yes), None).into_iter().map(|l| (l.1, l.2)).collect::<Vec<_>>();
-        assert_eq!(stop(true), [("Enter", "stop"), ("Esc", "back")]);
-        assert_eq!(stop(false), [("→", "stop"), ("Enter", "back")]);
+        let stop = |yes| answers("stop", yes).map(|a| (a.key, a.what, a.pad.len()));
+        assert_eq!(stop(true), [("Enter", "stop", 1), ("", "back", 0)]);
+        assert_eq!(stop(false), [("", "stop", 0), ("Enter", "back", 1)]);
         assert_eq!(shown(&READ, 0, ds), ["↑ ↓ scroll | Enter OK", "dpad: ↑ ↓ scroll | L1 R1: page | cross: Enter OK"]);
         assert_eq!(
             shown(&LINE.screen, SKIP, ds),
