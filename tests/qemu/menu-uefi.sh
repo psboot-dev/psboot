@@ -107,10 +107,10 @@ if [ "$ARCH" != aarch64 ] && group misc && have "wifi, wifi-menu, wifi-psb" HOST
     run wifi "PSBOOT-QEMU-FINAL.*psboot-test=wifi-2" "psboot.root=net psboot.entry=wifi-2 psboot-test.wifi"
     said wifi | grep -aE "psboot: (Wi-Fi|network)"
     # A hidden network with a passphrase typed in the menu (Advanced, Settings, Wi-Fi, Other network), then Boot from
-    # network's first entry.
+    # network's first entry, whose question starts on Back.
     wifi="psboot: menu through:end;psboot: Wi-Fi: wlan0, 1 networks known:end,ret;psboot: Advanced:end,up,ret;psboot: Settings:ret;psboot: Wi-Fi networks:end,ret"
     wifi+=";psboot: Network name?:=psboot-test,ret;psboot: network: entries from:end,ret;psboot: Advanced:${PSBOOT_FILES:+down,}ret"
-    TYPE="psboot menu 42" STEPS="$wifi;psboot: Boot from network: 2 entries:ret;psboot: Boot Wi-Fi entry:ret" \
+    TYPE="psboot menu 42" STEPS="$wifi;psboot: Boot from network: 2 entries:ret;psboot: Boot Wi-Fi entry:right,ret" \
         run wifi-menu "PSBOOT-QEMU-FINAL.*psboot-test=wifi-[12]" "psboot.root=LABEL=kroot psboot-test.wifi=menu"
     said wifi-menu | grep -aE "psboot: (Wi-Fi|network|Passphrase)"
     # As a psboot without Wi-Fi inside: its plugin, by psboot-build, on the ESP. The access point's drivers stay in the
