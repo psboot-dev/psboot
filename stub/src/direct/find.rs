@@ -10,8 +10,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use psboot_bootcfg::grub;
 use psboot_formats::bls::{
-    ENTRY_DIRS, ENTRY_MAX, Entry, UKI_DIRS, VARS_MAX, counter, entry_file, grub_named, grub_vars, has_grub_vars, id_by,
-    loader_id_by, parse_with, sort_by, type2, with_uki,
+    ENTRY_DIRS, ENTRY_MAX, Entry, TEXTS_MAX, UKI_DIRS, VARS_MAX, counter, entry_file, fits, grub_named, grub_vars,
+    has_grub_vars, id_by, loader_id_by, parse_with, sort_by, type2, with_uki,
 };
 use psboot_formats::io::ErrorKind;
 use psboot_formats::loader::{self, Want};
@@ -81,6 +81,7 @@ pub(super) fn default(root: &File, list: &[(Source, Entry)]) -> Result<usize, Wh
 }
 
 const UNREAD: Why = "an unread entry";
+const TEXTS: Why = "UKIs with too much text";
 
 /// Profile `n` of the UKI in `f`; none where it is no UKI or has no such profile.
 pub(super) fn info(f: &mut impl uki::Source, n: u32) -> Result<Option<uki::Info>, Why> {
@@ -127,8 +128,14 @@ pub(super) fn resolve(root: &File, p: &str) -> Result<Option<(String, File)>, Wh
 
 /// The entries of the partition `root`, not in order. `state`: a UKI's CONDITION_s ([`type2`]). `boot`: it is a boot
 /// partition, where systemd-boot leaves out an entry whose kernel is not there; psboot's Linux may find a root's in a
-/// subvolume.
-fn entries(bs: &BootServices, root: &File, state: &dyn Fn(&str) -> bool, boot: bool) -> Result<List, Why> {
+/// subvolume. `texts`: what is left of [`TEXTS_MAX`].
+fn entries(
+    bs: &BootServices,
+    root: &File,
+    state: &dyn Fn(&str) -> bool,
+    boot: bool,
+    texts: &mut usize,
+) -> Result<List, Why> {
     let mut v = vec![];
     let in_dir = |dir: &str, ext: &str| {
         names(bs, root, dir, |n, is_dir| !is_dir && entry_file(&n.to_lowercase(), ext))
@@ -162,6 +169,9 @@ fn entries(bs: &BootServices, root: &File, state: &dyn Fn(&str) -> bool, boot: b
             source.boots = at;
             if e.linux.is_empty() && !e.program {
                 let info = info(&mut f, e.profile)?;
+                if info.as_ref().is_some_and(|i| !fits(i, texts)) {
+                    return Err(TEXTS);
+                }
                 e.program = info.is_none();
                 e = with_uki(e, info);
             }
@@ -173,7 +183,11 @@ fn entries(bs: &BootServices, root: &File, state: &dyn Fn(&str) -> bool, boot: b
         let mut f = open(&boots).ok_or(UNREAD)?;
         let Some(first) = info(&mut f, 0)? else { continue };
         for n in 0..first.profiles {
-            let Some(e) = info(&mut f, n)?.and_then(|i| type2(i, n, state)) else { continue };
+            let Some(info) = info(&mut f, n)? else { continue };
+            if !fits(&info, texts) {
+                return Err(TEXTS);
+            }
+            let Some(e) = type2(info, n, state) else { continue };
             let source = Source { dir: dir.clone(), name: name.clone(), boots: boots.clone(), implied: true };
             v.push((source, Entry { efi: Some(boots.clone()), tries: counter(name).1, ..e }));
         }
@@ -253,11 +267,17 @@ impl<'a> Disk<'a> {
 
     /// Those with entries, read one by one.
     pub(super) fn read(&self, state: &dyn Fn(&str) -> bool) -> impl Iterator<Item = Result<Part, Why>> {
-        self.parts.iter().filter_map(move |e| unsafe { self.part(e, state) }.transpose())
+        let mut texts = TEXTS_MAX;
+        self.parts.iter().filter_map(move |e| unsafe { self.part(e, state, &mut texts) }.transpose())
     }
 
     /// Partition `e`, if it has entries: where psboot's Linux may find some and the firmware none, an error.
-    unsafe fn part(&self, e: &gpt::Entry, state: &dyn Fn(&str) -> bool) -> Result<Option<Part>, Why> {
+    unsafe fn part(
+        &self,
+        e: &gpt::Entry,
+        state: &dyn Fn(&str) -> bool,
+        texts: &mut usize,
+    ) -> Result<Option<Part>, Why> {
         let is = |path: &[u8]| on_gpt(path).is_some_and(|(disk, uuid)| disk == self.path && uuid == e.uuid);
         let first = |len| unsafe { start(self.bs, len, is) }.map(|(b, _)| b);
         let starts = |at: usize, with: &[u8]| first(at + with.len()).is_some_and(|b| b[at..].starts_with(with));
@@ -273,7 +293,7 @@ impl<'a> Disk<'a> {
             return Err("an ext4 that was not unmounted, whose journal the firmware does not read");
         }
         let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
-        let mut list = entries(self.bs, &root, state, boot)?;
+        let mut list = entries(self.bs, &root, state, boot, texts)?;
         if list.is_empty() {
             return if !boot && starts(BTRFS.0, BTRFS.1) {
                 Err("a btrfs whose subvolumes may have entries")
