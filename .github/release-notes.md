@@ -13,6 +13,8 @@ From 0.2.0-pre.1:
 - **A Mac installed with "Install from bootc" by 0.2.0-pre.1 or older** lacks its extra packages (speakers, Touch Bar). With a network: `sudo /var/lib/psboot/kernel/hook setup /`, then restart.
 - **A PS5 system that is still one of the retired `ps5-*` images**: `ps5-install switch` is gone. Before its next update: `sudo ps5-install kernel` (made from Bazzite: with `PSBOOT_KERNEL_BUNDLE=ghcr.io/psboot-dev/psboot-ps5-platform:latest-ogc` before `ps5-install`), `sudo psbootctl --graceful update /var/lib/psboot/kernel/psboot.efi`, `sudo bootc switch <the image it is made from>`, then restart.
 - **A PS5**: nothing reads the files an older psboot kept, with link keys or Wi-Fi passphrases in them: `sudo rm -f /var/lib/psboot-ps5/{ps5-bt-sync.json,connection.json,stage1-keeps}`. Boot files in `/data` from payload 0.2.63 or older: on the payload's page once, Advanced, Boot files, "Update boot files". An M.2 SSD without an ESP is refused: back up, `sudo ps5-install init` (erases the SSD), install again.
+- **An image store** (`psboot-install store`, `ps5-install store`) made by an older installer: make it again. The new installer takes another install runtime than the store has, and needs a network without it.
+- **A joystick or throttle with a switch that stays on**, on a UEFI PC with a hidden menu: psboot-stub now looks at USB pads too, and takes it for a held button, so the menu comes at every start. Take it off for the start, or `sudo psbootctl config set psboot.menu=0`.
 
 From 0.2.0-pre.0:
 
