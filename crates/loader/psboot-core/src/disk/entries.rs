@@ -14,6 +14,8 @@ pub struct Root {
     pub name: String,
     /// In psboot.entry= order.
     pub entries: Vec<Choice>,
+    /// The one of them that boots when none is asked for ([`bls::Mounted::default`]).
+    pub default: usize,
 }
 
 impl Root {
@@ -69,7 +71,7 @@ pub fn dir_root(dir: &Path, name: &str, look: &icon::Look) -> Option<Root> {
         })
         .collect();
     let spec = dir.display().to_string();
-    (!entries.is_empty()).then(|| Root { dev: dir.into(), spec, name: name.into(), entries })
+    (!entries.is_empty()).then(|| Root { dev: dir.into(), spec, name: name.into(), entries, default: 0 })
 }
 
 #[cfg(test)]

@@ -55,7 +55,7 @@ fn root() -> Root {
         bad: false,
         program: false,
     };
-    Root { dev: "/run/hooks".into(), spec: "hooks".into(), name: "hooks".into(), entries: vec![e] }
+    Root { dev: "/run/hooks".into(), spec: "hooks".into(), name: "hooks".into(), entries: vec![e], default: 0 }
 }
 
 struct Trees;

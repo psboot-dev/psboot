@@ -6,10 +6,8 @@ use psboot_formats::bls::{Entry, vercmp};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Where GRUB's configuration is: in a root's /boot, or at the top of a /boot of its own.
-const GRUB: [&str; 4] = ["boot/grub/grub.cfg", "boot/grub2/grub.cfg", "grub/grub.cfg", "grub2/grub.cfg"];
-/// The most of one, and of an os-release, that is read.
-const GRUB_MAX: u64 = 1 << 20;
+/// The most of a grub.cfg, and of an os-release, that is read.
+pub(super) const GRUB_MAX: u64 = 1 << 20;
 const RELEASE_MAX: u64 = 64 << 10;
 
 /// A kernel's file name starts with this; what follows, `-<version>` or nothing, is in its initrd's name
@@ -35,7 +33,7 @@ pub(super) fn entries(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec
 /// that boots what an earlier one does is left out: the first entry is mostly one of the submenu's again.
 fn from_grub(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
     let there = |p: &String| root.resolve_in(p, subvolume).is_some();
-    for cfg in GRUB.iter().filter_map(|c| root.real(c)).filter(|c| c.is_file()) {
+    for cfg in grub::DIRS.iter().filter_map(|d| root.real(format!("{d}/grub.cfg"))).filter(|c| c.is_file()) {
         let Ok(text) = psboot_rt::read_text(&cfg, GRUB_MAX) else { continue };
         let mut v: Vec<(PathBuf, Entry)> = vec![];
         for g in grub::entries(&text, &[], uuid) {
@@ -59,6 +57,26 @@ fn from_grub(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf
         }
     }
     vec![]
+}
+
+/// What GRUB's configuration `cfg`, which has the entries of `list` ([`from_grub`]), names as its default, and where that
+/// is in `list`. None where it names none.
+pub(super) fn default(
+    root: Mounted,
+    cfg: &Path,
+    uuid: &str,
+    list: &[(PathBuf, Entry)],
+) -> Option<(String, Option<usize>)> {
+    let dir = grub::DIRS.iter().find(|d| root.real(format!("{d}/grub.cfg")).as_deref() == Some(cfg))?;
+    let text = root.text(&format!("{dir}/grub.cfg"))?;
+    let env = root.text(&format!("{dir}/grubenv")).map(|t| grub::env(&t)).unwrap_or_default();
+    let want = grub::default(&text, &env).filter(|w| !w.is_empty())?;
+    let g = grub::entries(&text, &[], uuid).into_iter().find(|g| g.is(&want));
+    let at = g.and_then(|g| {
+        let same = |e: &Entry| e.linux == g.kernel && e.initrd == g.initrd && e.options[..] == [&g.options[..]];
+        list.iter().position(|(_, e)| same(e))
+    });
+    Some((want, at))
 }
 
 /// The kernels in /boot with their initrds, the newest version first, to boot this file system as their root:
@@ -223,6 +241,37 @@ menuentry 'Out' {
         // Not in that subvolume, they name no file of the root: its kernels, then.
         let titles: Vec<_> = entries(root, "aaaa", None).into_iter().filter_map(|(_, e)| e.title).collect();
         assert_eq!(titles, ["Linux (6.1.0-18-amd64)"]);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn grubs_default() {
+        let header = "if [ \"${next_entry}\" ] ; then\n set default=\"${next_entry}\"\nelse\n \
+                      set default=\"${saved_entry}\"\nfi\n";
+        let d = tree(
+            "grub-default",
+            &[
+                ("boot/grub/grub.cfg", &(header.to_string() + CFG)),
+                ("boot/vmlinuz-6.1.0-18-amd64", "K18"),
+                ("boot/initrd.img-6.1.0-18-amd64", "I18"),
+                ("boot/vmlinuz-6.1.0-17-amd64", "K17"),
+                ("boot/initrd.img-6.1.0-17-amd64", "I17"),
+            ],
+        );
+        let root = Mounted(&d);
+        let list = entries(root, "aaaa", None);
+        assert_eq!(list.len(), 3);
+        let at = |saved: &str| {
+            fs::write(d.join("boot/grub/grubenv"), format!("next_entry=0\nsaved_entry={saved}\n####")).unwrap();
+            root.default(&list)
+        };
+        assert_eq!(at("Advanced options>Debian GNU/Linux, with Linux 6.1.0-17-amd64"), 2);
+        assert_eq!(at("1>1"), 1);
+        assert_eq!(at("1>0"), 0, "the first entry again");
+        // Another system's, one that is gone, and none.
+        assert_eq!([at("Ubuntu (on /dev/sda5)"), at("1>7"), at("")], [0; 3]);
+        fs::write(d.join("boot/grub/grub.cfg"), format!("set default='1>2'\n{CFG}")).unwrap();
+        assert_eq!(root.default(&list), 2);
         fs::remove_dir_all(d).unwrap();
     }
 

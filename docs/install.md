@@ -65,8 +65,9 @@ beside their initrds (`auto-linux-<kernel file>`, the same kernel again `…@2`)
 
 Entries that boot one system, its root the same, are one in the menu: its images to go back to and its other kernels.
 It boots the one that is the default, else the first; `m`, R1 on a pad or, where the entries are one row, down opens
-the others. GRUB's saved default and next entry (`grubby --set-default`, `grub2-set-default`, `grub-reboot`) do not count:
-`bootctl set-default`, `systemctl reboot --boot-loader-entry=` or `psbootctl once psboot.entry=` do. Systems in
+the others. Where `bootctl set-default`, loader.conf and `psboot.entry=` name none, the default is GRUB's: what
+`grubby --set-default` or `grub2-set-default` saved, or its `grub.cfg` sets. For one boot use
+`systemctl reboot --boot-loader-entry=` or `psbootctl once psboot.entry=`: `grub-reboot` does not count. Systems in
 subvolumes or ostree stateroots of their own on one partition stay apart.
 
 In the menu `e` edits an entry for one boot and `c` opens a command line (`help`); under Secure Boot there is no

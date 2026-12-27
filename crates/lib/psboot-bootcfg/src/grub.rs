@@ -17,6 +17,119 @@ pub struct Entry {
     pub options: String,
     /// The file system its files are on, when a `search --fs-uuid` in it sets GRUB's root to one: its UUID.
     pub device: Option<String>,
+    /// How GRUB's `default` names it: the submenus it is in, then itself.
+    place: Vec<Name>,
+}
+
+/// What GRUB knows an item of a menu by: its number there, from 0, its title and its `--id`.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Name {
+    n: usize,
+    title: String,
+    id: Option<String>,
+}
+
+impl Name {
+    /// Of the menuentry or submenu `w`.
+    fn of(w: &[String], n: usize) -> Name {
+        let id = w.iter().position(|a| a == "--id").and_then(|i| w.get(i + 1));
+        let id = id.map(String::as_str).or_else(|| w.iter().find_map(|a| a.strip_prefix("--id=")));
+        Name { n, title: w.get(1).filter(|t| *t != "{").cloned().unwrap_or_default(), id: id.map(String::from) }
+    }
+
+    fn is(&self, want: &str) -> bool {
+        match want.parse::<usize>() {
+            Ok(n) => self.n == n,
+            Err(_) => self.title == want || self.id.as_deref() == Some(want),
+        }
+    }
+}
+
+impl Entry {
+    /// Whether GRUB's `default` of `want` is this entry, `a>b` being b in the submenu a, or in a submenu that is.
+    pub fn is(&self, want: &str) -> bool {
+        // In a title a `>` is `>>`.
+        let mut parts = vec![String::new()];
+        let mut c = want.chars().peekable();
+        while let Some(x) = c.next() {
+            if x == '>' && c.next_if_eq(&'>').is_none() {
+                parts.push(String::new());
+            } else if let Some(p) = parts.last_mut() {
+                p.push(x);
+            }
+        }
+        parts.len() <= self.place.len() && self.place.iter().zip(&parts).all(|(n, p)| n.is(p))
+    }
+}
+
+/// Where a root has GRUB's directory, with its `grub.cfg` and `grubenv`: in its /boot, or at the top of a /boot of its
+/// own.
+pub const DIRS: [&str; 4] = ["boot/grub2", "grub2", "boot/grub", "grub"];
+
+/// The variables of a grubenv's `text`.
+pub fn env(text: &str) -> Vec<(String, String)> {
+    let vars = text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('='));
+    vars.map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+/// What `cfg` sets `default` to with the grubenv's variables `env`; None where it does not. Not the entry for one boot
+/// (`next_entry`), which GRUB takes out of the grubenv as it boots it. One set under another condition counts only
+/// where no other is.
+pub fn default(cfg: &str, env: &[(String, String)]) -> Option<String> {
+    let vars: BTreeMap<String, String> = env.iter().cloned().collect();
+    let (mut set, mut perhaps) = (None, None);
+    // The open ifs: whether one asks for next_entry, and whether what is read of it is run.
+    let mut ifs: Vec<(bool, bool)> = vec![];
+    let mut depth = 0usize;
+    for line in cfg.lines().map(str::trim) {
+        let (cmd, rest) = line.split_once([' ', '\t', ';']).unwrap_or((line, ""));
+        match cmd {
+            "if" if !line.ends_with("fi") => ifs.push((rest.contains("next_entry"), false)),
+            "elif" | "else" => {
+                if let Some((next, run)) = ifs.last_mut() {
+                    *run = *next && cmd == "else";
+                    *next = false;
+                }
+            }
+            "fi" => {
+                ifs.pop();
+            }
+            "}" => depth = depth.saturating_sub(1),
+            _ if line.ends_with('{') => depth += 1,
+            _ => {}
+        }
+        let a = if cmd == "set" { rest.trim_start() } else { line };
+        if depth > 0 || !a.starts_with("default=") || a.contains("next_entry") {
+            continue;
+        }
+        let value = words(a, &vars, &mut VALUES_MAX.clone()).and_then(|w| Some(w.first()?.split_once('=')?.1.into()));
+        match ifs.iter().all(|(_, run)| *run) {
+            true => set = value,
+            false => perhaps = perhaps.or(value),
+        }
+    }
+    set.or(perhaps)
+}
+
+/// The entry GRUB boots of a root's Boot Loader Specification entries, by its id, its title or its number, where its
+/// configuration shows them (`blscfg`), or a grubenv has no grub.cfg beside it. None where GRUB names none, or its
+/// first. `read` gives the text of a file of the root, None where it is not there.
+pub fn bls_default<E>(read: impl Fn(&str) -> Result<Option<String>, E>) -> Result<Option<String>, E> {
+    let named = |v: &String| !v.is_empty() && v != "0";
+    let mut alone = None;
+    for d in DIRS {
+        let cfg = read(&format!("{d}/grub.cfg"))?;
+        let env = read(&format!("{d}/grubenv"))?.map(|t| env(&t)).unwrap_or_default();
+        let saved = || env.iter().find(|(k, _)| k == "saved_entry").map(|(_, v)| v.clone());
+        match cfg {
+            Some(c) if c.lines().any(|l| l.split_whitespace().next() == Some("blscfg")) => {
+                return Ok(default(&c, &env).or_else(saved).filter(named));
+            }
+            Some(_) => {}
+            None => alone = alone.or_else(saved),
+        }
+    }
+    Ok(alone.filter(named))
 }
 
 /// The most bytes that variables' values add to one configuration: lines of `set a=$a$a` double a value each.
@@ -143,8 +256,13 @@ pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
     let mut room = VALUES_MAX;
     let mut list = vec![];
     let mut entry: Option<Entry> = None;
+    vars.entry("menuentry_id_option".into()).or_insert_with(|| "--id".into());
+    // How many items the menu has so far; and the open submenus, inner last: the depth of each, its name, and how
+    // many the menu it is in has.
+    let mut items = 0;
+    let mut subs: Vec<(i32, Name, usize)> = vec![];
     // The menuentry's depth of braces, and how deep they are now.
-    let (mut at, mut depth) = (0, 0);
+    let (mut at, mut depth) = (0, 0i32);
     // The open ifs, inner last: whether a branch after the first is being read; and how many of them are in one.
     let (mut ifs, mut skipping): (Vec<bool>, usize) = (vec![], 0);
     for line in cfg.lines() {
@@ -167,13 +285,20 @@ pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
         let opens = w.last().is_some_and(|l| l == "{");
         // One on a single line, `menuentry "Shell" { chainloader ... }`, has no Linux.
         if w.len() > 1 && w.last().is_some_and(|l| l == "}") {
+            items += usize::from(entry.is_none() && matches!(cmd.as_str(), "menuentry" | "submenu"));
             continue;
         }
         match cmd.as_str() {
             "menuentry" if entry.is_none() => {
-                let title = w.get(1).filter(|t| *t != "{").cloned().unwrap_or_default();
-                entry = Some(Entry { title, ..Default::default() });
+                let name = Name::of(&w, items);
+                items += 1;
+                let place: Vec<Name> = subs.iter().map(|s| &s.1).chain([&name]).cloned().collect();
+                entry = Some(Entry { title: name.title, place, ..Default::default() });
                 at = depth;
+            }
+            "submenu" if entry.is_none() => {
+                subs.push((depth, Name::of(&w, items), items + 1));
+                items = 0;
             }
             "}" => {
                 depth -= 1;
@@ -181,6 +306,9 @@ pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
                     && let Some(e) = entry.take().filter(|e| !e.kernel.is_empty())
                 {
                     list.push(e);
+                }
+                if let Some((.., n)) = subs.pop_if(|s| s.0 == depth) {
+                    items = n;
                 }
                 continue;
             }
@@ -331,6 +459,77 @@ menuentry 'Windows' {\n\tsearch --fs-uuid --set=root cccc\n\tchainloader /EFI/Mi
         // A search for another variable, or for a file, names no file system of the entry.
         let other = "menuentry a {\n search --fs-uuid --set=dev dddd\n search --file --set=root /x\n linux /k\n}\n";
         assert_eq!(entries(other, &[], "")[0].device, None);
+    }
+
+    #[test]
+    fn the_names_of_an_entry() {
+        let cfg = "menuentry 'Shell' { chainloader /shell.efi }
+menuentry 'Debian' --class debian $menuentry_id_option 'simple' {\n\tlinux /a\n}
+submenu 'Advanced > all' $menuentry_id_option 'advanced' {
+\tmenuentry 'Debian, 6.1' --class debian --id=k61 {\n\t\tlinux /b\n\t}
+\tsubmenu 'Old' {\n\t\tmenuentry '5.10' {\n\t\t\tlinux /c\n\t\t}\n\t}
+}
+menuentry 'Windows' --id win {\n\tchainloader /w.efi\n}
+menuentry 'Last' {\n\tlinux /d\n}
+";
+        let all = entries(cfg, &[], "");
+        let at = |want: &str| all.iter().find(|e| e.is(want)).map(|e| e.kernel.as_str());
+        for (want, kernel) in [
+            ("simple", "/a"),
+            ("Debian", "/a"),
+            ("1", "/a"),
+            ("advanced>k61", "/b"),
+            ("Advanced >> all>Debian, 6.1", "/b"),
+            ("2>0", "/b"),
+            ("advanced", "/b"),
+            ("2>1>0", "/c"),
+            ("advanced>Old>5.10", "/c"),
+            ("4", "/d"),
+        ] {
+            assert_eq!(at(want), Some(kernel), "{want}");
+        }
+        // One without Linux, one that needs its submenu named, none.
+        assert_eq!(["win", "0", "3", "k61", "advanced>k62", "4>0", ""].map(at), [None; 7]);
+    }
+
+    #[test]
+    fn the_default_set() {
+        let env = env("# GRUB Environment Block\nsaved_entry=old\nnext_entry=once\n####");
+        let of = |cfg: &str| default(cfg, &env);
+        // grub-mkconfig's, with GRUB_DEFAULT=saved and with 0; and what greenboot sets once it gave up.
+        let header = |value: &str| {
+            "if [ -s $prefix/grubenv ]; then\n  load_env\nfi\nif [ \"${next_entry}\" ] ; then\n   \
+                 set default=\"${next_entry}\"\n   set next_entry=\nelse\n   set default=\"VALUE\"\nfi\n\
+                 if [ -n \"${boot_counter}\" ]; then\n  if [ \"${boot_counter}\" = \"0\" ]; then\n    \
+                 set default=1\n  fi\nfi\nmenuentry a {\n  set default=5\n}\n"
+                .replace("VALUE", value)
+        };
+        assert_eq!(of(&header("${saved_entry}")).as_deref(), Some("old"));
+        assert_eq!(of(&header("0")).as_deref(), Some("0"));
+        assert_eq!(default(&header("${saved_entry}"), &[]).as_deref(), Some(""));
+        // By hand: the last, and one under a condition only where there is no other.
+        assert_eq!(of("set default=0\ndefault='a b'\n").as_deref(), Some("a b"));
+        assert_eq!(of("if x; then\n set default=$saved_entry\nelse\n set default=2\nfi\n").as_deref(), Some("old"));
+        assert_eq!([of("set timeout=5\n"), of("if a; then set default=1; fi\n")], [None, None]);
+    }
+
+    #[test]
+    fn the_default_of_bls_entries() {
+        let of = |files: &[(&str, &str)]| {
+            let read = |p: &str| Ok::<_, ()>(files.iter().find(|f| f.0 == p).map(|f| f.1.to_string()));
+            bls_default(read).unwrap()
+        };
+        let env = ("grub2/grubenv", "saved_entry=f-1\n");
+        let saved = Some("f-1".to_string());
+        assert_eq!(of(&[("grub2/grub.cfg", "set default=\"${saved_entry}\"\nblscfg\n"), env]), saved);
+        assert_eq!(of(&[("grub2/grub.cfg", "insmod blscfg\nblscfg\n"), env]), saved);
+        assert_eq!(of(&[env]), saved);
+        assert_eq!(of(&[("grub2/grub.cfg", "set default=2\nblscfg\n"), env]), Some("2".into()));
+        // Its first; a menu of its own, not these entries; nothing.
+        assert_eq!(of(&[("grub2/grub.cfg", "set default=0\nblscfg\n"), env]), None);
+        assert_eq!(of(&[("grub2/grub.cfg", "set default=\"${saved_entry}\"\n"), env]), None);
+        assert_eq!(of(&[]), None);
+        assert_eq!(bls_default(|_| Err::<Option<String>, _>(())), Err(()));
     }
 
     #[test]

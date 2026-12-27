@@ -197,7 +197,7 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
                     program: e.program,
                 })
                 .collect();
-            roots.push(Root { dev: dev.clone(), spec, name, entries });
+            roots.push(Root { dev: dev.clone(), spec, name, entries, default: bls::mounted().default(&list) });
         }
         umount(MNT_C);
     }

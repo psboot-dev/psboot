@@ -66,7 +66,7 @@ pub(crate) fn entry_on(dev: &Path, name: &str, id: &str) -> Result<(Vec<(PathBuf
 }
 
 /// Root `dev` mounted on /mnt, its entries, and the first one that one of `wants` names as psboot.entry= does
-/// ([`Want::is`]); else the first.
+/// ([`Want::is`]); else the root's default ([`bls::Mounted::default`]).
 pub(crate) fn picked_on(dev: &Path, wants: &[Want]) -> (Vec<(PathBuf, bls::Entry)>, usize) {
     mount(dev).unwrap_or_else(|e| failed_boot(format!("cannot mount {}: {e}", dev.display())));
     let list = bls::mounted().entries();
@@ -85,7 +85,7 @@ pub(crate) fn picked_on(dev: &Path, wants: &[Want]) -> (Vec<(PathBuf, bls::Entry
         if let Some(w) = wants.first() {
             log!("no BLS entry {}; booting the default one", w.name);
         }
-        0
+        bls::mounted().default(&list)
     });
     (list, at)
 }
