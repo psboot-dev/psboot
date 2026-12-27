@@ -14,7 +14,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use update::{BEFORE, copies, machine_of, other_machine, plugins, update, version_of};
+use update::{BEFORE, copies, machine_of, other_machine, plugins, signed, update, version_of};
 
 type Result<T = ()> = std::result::Result<T, String>;
 
@@ -266,6 +266,9 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
     }
     put(&to, &data)?;
     println!("{}: psboot from {}", to.display(), src.display());
+    if efivar::secure_boot() && !signed(&data) {
+        println!("warning: Secure Boot is on and {} is not signed: the firmware does not start it", src.display());
+    }
     if let Some(p) = &o.plugins {
         let files = match p.is_file() {
             true => vec![p.clone()],
