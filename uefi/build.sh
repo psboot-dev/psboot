@@ -10,7 +10,7 @@
 #   PSBOOT_BUILD=<psboot-build, else cargo runs this checkout's>
 set -eu
 out=$(realpath "$1")
-cfg=psboot cross= bin=${UBOOT_TARGET:-u-boot.bin}
+cfg=psboot cross='' bin=${UBOOT_TARGET:-u-boot.bin}
 case "${2:-x86_64}" in
 aarch64) cfg=psboot_arm64 ;;
 esac
@@ -75,9 +75,9 @@ if [ "$cfg" != psboot ]; then
 fi
 # A Rust without this target's core (a distribution's) builds it from rust-src.
 std=
-ls "$(rustc --print target-libdir --target x86_64-unknown-none)"/libcore-*.rlib > /dev/null 2>&1 || std="-Z build-std=core"
+ls "$(rustc --print target-libdir --target x86_64-unknown-none)"/libcore-*.rlib > /dev/null 2>&1 || std=1
 UBOOT_BIN=$(realpath "$UBOOT/$bin") env ${std:+RUSTC_BOOTSTRAP=1} cargo build -q --release --locked --target x86_64-unknown-none \
-    --manifest-path "${SHIM:-$here/pc}/Cargo.toml" --target-dir "$work/target" $std
+    --manifest-path "${SHIM:-$here/pc}/Cargo.toml" --target-dir "$work/target" ${std:+-Z build-std=core}
 cd "$work"
 ld -T "$here/shim.ld" -static -z noexecstack --no-warn-rwx-segments --gc-sections -u _start \
     target/x86_64-unknown-none/release/*.a -o shim.elf
