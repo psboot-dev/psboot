@@ -7,9 +7,6 @@
 #           plugins/target/<arch>-unknown-linux-gnu/release/*.so
 #   PSBOOT_FEATURES=<feature>,...  psboot's cargo features besides its default ones (install: a platform's that ships psboot-install)
 set -eu
-# shellcheck source-path=SCRIPTDIR source=names.sh
-. "$(dirname "$0")/names.sh"
-long FEATURES BUILD
 m=$1-unknown-linux-musl g=$1-unknown-linux-gnu
 if command -v rustup > /dev/null; then
     rustup component add rust-src

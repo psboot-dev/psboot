@@ -6,9 +6,6 @@
 #   PSBOOT_LICENSE_KERNEL=<line>  a platform's own kernel's line, in place of kernel.org's Linux
 #   PSBOOT_LICENSES=<file>        a platform's lines (its boot chain's), after psboot's own components
 set -eu
-# shellcheck source-path=SCRIPTDIR source=names.sh
-. "$(dirname "$0")/names.sh"
-long BUILD BUSYBOX
 out=$1 hostap=$2 shim=${3:-} dropbear_out=${4:-}
 ver() { awk -v n="$1" '$1 == n { print $2 }' build/versions; }
 release=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)

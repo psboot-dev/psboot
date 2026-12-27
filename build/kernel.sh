@@ -7,9 +7,6 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-# shellcheck source-path=SCRIPTDIR source=names.sh
-. "$HERE/build/names.sh"
-long ARCH
 ARCH="${PSBOOT_ARCH:-$(uname -m)}"
 case "$ARCH" in
 x86_64) KARCH=x86_64 IMAGE=arch/x86/boot/bzImage TARGET=bzImage ;;

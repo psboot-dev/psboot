@@ -4,9 +4,6 @@
 # machines without UEFI psboot/uboot-shim; psboot/LICENSES, build/licenses.sh's, when <out> has it.
 # Usage: [PSBOOT_WITH=<set>,...] build/esp.sh <out> x86_64|aarch64 [<uboot-shim>]
 set -eu
-# shellcheck source-path=SCRIPTDIR source=names.sh
-. "$(dirname "$0")/names.sh"
-long WITH
 out=$(realpath "$1") arch=$2 shim=${3:-}
 case "$arch" in
 x86_64) efi=BOOTX64.EFI ;;

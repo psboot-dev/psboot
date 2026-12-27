@@ -16,11 +16,8 @@
 #                            (v<version>) or outside git
 #   PSBOOT_FEATURES=<feature>,...  as build/rust.sh takes them
 #   PSBOOT_LICENSE_KERNEL=, PSBOOT_LICENSES=  a platform's own kernel and boot chain in LICENSES (build/licenses.sh)
-# psboot-build's other inputs pass through; each short name without PSBOOT_ (build/names.sh) works until 0.3.
+# psboot-build's other inputs pass through.
 set -eu
-# shellcheck source-path=SCRIPTDIR source=names.sh
-. "$(dirname "$0")/names.sh"
-long WITH HOSTAP BUILD FEATURES KVER BUSYBOX FIRMWARE INITRD_ONLY PLUGINS SETS SIGN_KEY SIGN_CERT UKIFY_ARGS
 arch=$1
 case "$arch" in
 x86_64 | aarch64) ;;
