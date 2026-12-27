@@ -1,9 +1,11 @@
 //! `psbootctl setup [ROOT]`: a root installed from a distribution's packages made one that boots on this machine's
 //! kernel bundle (psboot's docs/kernel-bundle.md), by the installer in the platform's psboot.efi.
-use crate::{Opts, Result, copies, esp, read, source};
+use crate::{Opts, Result, config_file, copies, esp, read, source, uboot, words};
 use psboot_core::kernel_bundle::other_init;
 use psboot_core::uki;
 use psboot_formats::cpio;
+use psboot_formats::loader::boolean;
+use psboot_rt::efivar;
 use std::ffi::CStr;
 use std::fs;
 use std::io::{Cursor, Write};
@@ -20,8 +22,9 @@ const UPDATE: &str = "/run/psboot-kernel/update";
 /// The platform's own program for a system on its bundle (docs/contracts.md).
 const HOOK: &str = "/var/lib/psboot/kernel/hook";
 /// What starts the bundle's scripts under OpenRC, which takes no units from /run: each service's runlevel and script.
-const OPENRC: [(&str, &str, &str); 2] = [
+const OPENRC: [(&str, &str, &str); 3] = [
     ("psboot-kernel", "sysinit", include_str!("../openrc/psboot-kernel")),
+    ("psboot-kernel-good", "default", include_str!("../openrc/psboot-kernel-good")),
     ("psboot-kernel-up", "default", include_str!("../openrc/psboot-kernel-up")),
 ];
 /// More than any initramfs of psboot's.
@@ -37,7 +40,7 @@ pub fn setup(o: &Opts, root: Option<&str>) -> Result {
                 .into()
         })
     };
-    if let Some(why) = initramfs(at).or_else(init)
+    if let Some(why) = initramfs(at, other).or_else(init)
         && !o.force
     {
         return Err(format!("{}: {why} (--force: all the same)", at.display()));
@@ -46,21 +49,43 @@ pub fn setup(o: &Opts, root: Option<&str>) -> Result {
     if other && openrc {
         services(at).map_err(|e| format!("the bundle is in place, its OpenRC services are not: {e}"))?;
     }
+    if other {
+        println!("an entry without an initramfs gets none of the bundle's modules");
+    }
+    let ours = efivar::text("LoaderInfo").is_some_and(|l| l.contains("psboot"));
+    if ours && !uboot() && direct(&esp(o).and_then(|e| words(&config_file(&e))).unwrap_or_default()) {
+        println!(
+            "psboot-stub starts an entry on the ESP or XBOOTLDR on the entry's own kernel, not the bundle's: psbootctl \
+             config set direct=0 has psboot's Linux boot it"
+        );
+    }
     // In a root not booted yet it runs once that system is up.
     if root.is_some() { Ok(()) } else { hook(Path::new(HOOK)) }
 }
 
-/// [`OPENRC`]'s in `root`; one that is there is not put in its runlevel again.
+/// Whether psboot-stub may start an entry itself by the words of psboot/config.
+fn direct(config: &[String]) -> bool {
+    let given = |w: &String| {
+        let v = w.strip_prefix("psboot.direct")?;
+        if v.is_empty() { Some(true) } else { boolean(v.strip_prefix('=')?) }
+    };
+    config.iter().rev().find_map(given).unwrap_or(true)
+}
+
+/// [`OPENRC`]'s in `root`; one that is there is not put in its runlevel again. The runlevel's link is first: a script
+/// there without one is one that somebody turned off.
 fn services(root: &Path) -> std::io::Result<()> {
     for (name, level, script) in OPENRC {
         let (at, level) = (root.join("etc/init.d").join(name), root.join("etc/runlevels").join(level));
-        let new = !at.exists();
+        if !at.exists() {
+            fs::create_dir_all(&level)?;
+            match symlink(Path::new("/etc/init.d").join(name), level.join(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+                _ => {}
+            }
+        }
         fs::write(&at, script)?;
         fs::set_permissions(&at, fs::Permissions::from_mode(0o755))?;
-        if new {
-            fs::create_dir_all(&level)?;
-            symlink(Path::new("/etc/init.d").join(name), level.join(name))?;
-        }
     }
     Ok(())
 }
@@ -172,8 +197,9 @@ fn linked(at: &str, to: &str) -> String {
     parts.join("/")
 }
 
-/// Why a system's initramfs would not take the bundle's modules along, as far as `root` tells.
-fn initramfs(root: &Path) -> Option<String> {
+/// Why a system's initramfs would not take the bundle's modules along, as far as `root` tells; `other`: its init is not
+/// systemd.
+fn initramfs(root: &Path, other: bool) -> Option<String> {
     let text = |p: &Path| fs::read_to_string(p).unwrap_or_default();
     // An assignment's last value in a shell configuration and the files of its .conf.d, read in the order of their names.
     let value = |file: &str, key: &str| {
@@ -189,12 +215,25 @@ fn initramfs(root: &Path) -> Option<String> {
     if root.join("usr/bin/mkinitcpio").exists() {
         let hooks = value("etc/mkinitcpio.conf", "HOOKS").unwrap_or_default();
         if !hooks.is_empty() && !word(&hooks, "systemd") {
+            if other {
+                return Some(
+                    "mkinitcpio's initramfs without systemd does not keep the /run by which a kernel bundle's modules \
+                     reach the system: one made by dracut does"
+                        .into(),
+                );
+            }
             return Some(
                 "its initramfs does not start systemd, by which a kernel bundle's modules reach the system: HOOKS in \
                  /etc/mkinitcpio.conf with systemd in place of udev, then mkinitcpio -P"
                     .into(),
             );
         }
+    }
+    let has = |p: &str| root.join(p).exists();
+    if has("usr/bin/booster") && !["usr/bin/mkinitcpio", "usr/bin/dracut"].into_iter().any(has) {
+        return Some(
+            "booster's initramfs has no shell, which copies a kernel bundle's modules: one made by dracut has".into(),
+        );
     }
     if root.join("usr/share/initramfs-tools/init").exists() {
         let off = value("etc/initramfs-tools/initramfs.conf", "BUSYBOX").is_some_and(|v| word(&v, "n"));
@@ -222,19 +261,22 @@ mod tests {
             fs::write(t.join(p), d).unwrap();
         };
         put("usr/lib/os-release", "ID=fedora\n");
-        assert_eq!(initramfs(&t), None);
+        assert_eq!(initramfs(&t, false), None);
+        put("usr/bin/booster", "");
+        assert!(initramfs(&t, true).unwrap().contains("booster"));
         put("usr/bin/mkinitcpio", "");
         put("etc/mkinitcpio.conf", "#HOOKS=(base systemd)\nHOOKS=(base udev autodetect block filesystems fsck)\n");
-        assert!(initramfs(&t).unwrap().contains("mkinitcpio -P"));
+        assert!(initramfs(&t, false).unwrap().contains("mkinitcpio -P"));
+        assert!(initramfs(&t, true).unwrap().contains("dracut"));
         put("etc/mkinitcpio.conf.d/arch.conf", "HOOKS=(base systemd autodetect sd-vconsole block filesystems)");
-        assert_eq!(initramfs(&t), None);
+        assert_eq!(initramfs(&t, false), None);
         put("usr/share/initramfs-tools/init", "");
         put("etc/initramfs-tools/initramfs.conf", "MODULES=most\nBUSYBOX=auto\n");
-        assert!(initramfs(&t).unwrap().contains("busybox"));
+        assert!(initramfs(&t, false).unwrap().contains("busybox"));
         put("usr/bin/busybox", "");
-        assert_eq!(initramfs(&t), None);
+        assert_eq!(initramfs(&t, false), None);
         put("etc/initramfs-tools/initramfs.conf", "BUSYBOX=n\n");
-        assert!(initramfs(&t).is_some());
+        assert!(initramfs(&t, false).is_some());
         fs::remove_dir_all(&t).unwrap();
     }
 
@@ -250,7 +292,26 @@ mod tests {
         fs::remove_file(&link).unwrap();
         services(&t).unwrap();
         assert!(fs::symlink_metadata(&link).is_err(), "taken out of its runlevel by hand");
+        // A link that could not be made, and one left over.
+        let (up, level) = (t.join("etc/init.d/psboot-kernel-up"), t.join("etc/runlevels/default"));
+        fs::remove_dir_all(&level).unwrap();
+        fs::remove_file(&up).unwrap();
+        fs::write(&level, "").unwrap();
+        assert!(services(&t).is_err() && !up.exists());
+        fs::remove_file(&level).unwrap();
+        for _ in 0..2 {
+            services(&t).unwrap();
+            assert!(up.exists() && fs::symlink_metadata(level.join("psboot-kernel-up")).is_ok());
+            fs::remove_file(&up).unwrap();
+        }
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn a_start_by_the_stub() {
+        let of = |s: &str| direct(&s.split(' ').map(String::from).collect::<Vec<_>>());
+        assert!(of("") && of("quiet psboot.direct=0 psboot.direct") && of("psboot.directory=0"));
+        assert!(!of("psboot.direct=1 psboot.direct=no psboot.direct=what"));
     }
 
     #[test]
