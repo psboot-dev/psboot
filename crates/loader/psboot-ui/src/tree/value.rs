@@ -1,6 +1,7 @@
 //! Property values (menu/ext/widget.c, menu/ext/data_type.c): lookup through `class`, `normal:selected`, sizes,
 //! colours, bitmap specs, font names and the `parameters` of a template.
 use super::node::Node;
+use crate::gfx;
 
 /// BURG's character cell in theme pixels (Unifont 16).
 pub const CELL_W: i32 = 8;
@@ -113,12 +114,12 @@ impl<'a> Sheet<'a> {
         Bitmap { color: c.and_then(|c| self.rgba(c)).filter(|c| c.a > 0), ..b }
     }
 
-    /// How many screen pixels a theme pixel is on a screen `h` pixels high: BURG's `max(1, h/1080)`, or for native
-    /// `h/1080` (`scale = auto`, at least 0.1) or the root's number.
-    pub fn scale(&self, h: usize) -> f32 {
+    /// How many screen pixels a theme pixel is on a screen `w` by `h` pixels: [`gfx::scale`], for BURG at least 1, for
+    /// native (`scale = auto`) at least 0.1, or the root's number.
+    pub fn scale(&self, w: usize, h: usize) -> f32 {
         match self.dialect {
-            Dialect::Burg => super::metrics::scale(h),
-            Dialect::Native => self.zoom.unwrap_or((h as f32 / 1080.0).max(0.1)),
+            Dialect::Burg => super::metrics::scale(w, h),
+            Dialect::Native => self.zoom.unwrap_or(gfx::scale(w as f32, h as f32).max(0.1)),
         }
     }
 
@@ -781,12 +782,15 @@ mod tests {
     fn the_native_scale_is_psboots() {
         let t = tree("s { }");
         let n = Sheet::of(&t, Dialect::Native);
-        assert_eq!((n.scale(720), n.scale(1080), n.scale(2160), n.scale(0)), (720.0 / 1080.0, 1.0, 2.0, 0.1));
-        assert_eq!(Sheet::new(&t).scale(720), 1.0);
+        assert_eq!((n.scale(1280, 720), n.scale(1920, 1080), n.scale(3840, 2160)), (720.0 / 1080.0, 1.0, 2.0));
+        // As high as it is wide or wider: by the height alone. A portrait one: by its width.
+        assert_eq!((n.scale(1080, 1080), n.scale(640, 480), n.scale(1080, 1920)), (1.0, 480.0 / 1080.0, 1.125));
+        assert_eq!(n.scale(0, 0), 0.1);
+        assert_eq!(Sheet::new(&t).scale(1280, 720), 1.0);
         for (v, want) in [("auto", 720.0 / 1080.0), ("1.5", 1.5), ("0", 0.1), ("1e9", 720.0 / 1080.0), ("99", 16.0)] {
             let t = tree(&format!("scale = \"{v}\""));
-            assert_eq!(Sheet::of(&t, Dialect::Native).scale(720), want, "{v}");
-            assert_eq!(Sheet::of(&t, Dialect::Burg).scale(720), 1.0);
+            assert_eq!(Sheet::of(&t, Dialect::Native).scale(1280, 720), want, "{v}");
+            assert_eq!(Sheet::of(&t, Dialect::Burg).scale(1280, 720), 1.0);
         }
     }
 

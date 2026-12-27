@@ -2,7 +2,7 @@
 //! a pad's button; and the places on psboot's own screens that styled.rs and render/widgets.rs share.
 use super::node::Node;
 use super::value::{Sheet, int, number};
-use crate::gfx::Canvas;
+use crate::gfx::{self, Canvas};
 use crate::osk;
 
 /// The most characters of one text drawn or measured.
@@ -11,9 +11,9 @@ pub const TEXT_MAX: usize = 512;
 pub const WRAP_MAX: usize = 8;
 pub const TRACKING_MAX: f32 = 100.0;
 
-/// A theme's scale on a screen `h` pixels high: a 1080-line screen's theme pixels are this many pixels.
-pub fn scale(h: usize) -> f32 {
-    (h as f32 / 1080.0).max(1.0)
+/// A BURG theme's scale on a screen `w` by `h` pixels: psboot's own, at least 1.
+pub fn scale(w: usize, h: usize) -> f32 {
+    gfx::scale(w as f32, h as f32).max(1.0)
 }
 
 /// The first [`TEXT_MAX`] characters of `t`.
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn scales() {
-        assert_eq!((scale(720), scale(1080), scale(2160)), (1.0, 1.0, 2.0));
+        assert_eq!((scale(1280, 720), scale(1920, 1080), scale(3840, 2160), scale(1440, 2560)), (1.0, 1.0, 2.0, 1.5));
         assert_eq!(shown(&"é".repeat(600)).chars().count(), TEXT_MAX);
     }
 

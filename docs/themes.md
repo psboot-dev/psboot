@@ -49,9 +49,10 @@ the end of the line, so a value with `#`, spaces, commas, brackets or `${…}` i
 | `+name { … }` | adds to it: a key given again gets the new value; inside, `+name { … }` goes into the first child of that name, `-name { … }` empties it first, and a plain `name { … }` is a new child |
 | `vars { … }` | adds to the variables, which `"${name}"` in any value is replaced by; theme.toml's win over theme.ui's, theme.ui's over the built-in's, and a value sees the variables before it |
 | `include "x.ui"` | that file, from the including file's directory; `-include` when it may be missing |
-| `scale = 2` | screen pixels for a theme pixel, 0.1 to 16; without it the screen's height / 1080 |
+| `scale = 2` | screen pixels for a theme pixel, 0.1 to 16; without it the screen's height / 1080, or its width / 960 when that is less |
 
-Sizes are theme pixels: the screen is 1080 high and as wide as its shape (1920 at 16:9), scaled to its own pixels.
+Sizes are theme pixels: the screen is 1080 high and as wide as its shape (1920 at 16:9), scaled to its own pixels;
+a portrait one is 960 wide and as high as its shape.
 `24.5` is rounded, `50%` is of the parent's room, `3c` is character cells of 8×16, and `"${icon_size}*1.5"` a size
 times a number. Colours: `#rgb`, `#rrggbb`, `#rrggbbaa`, BURG's 16 names (`black` … `white`), `none`, and
 `"alpha(${text}, 0.5)"` (its alpha times the number, which may be `a*b`).

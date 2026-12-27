@@ -960,7 +960,7 @@ pub fn background(
     let mut c = Canvas::new(w, h);
     let mut images = Images::default();
     images.theme(themes_root, sheet.dialect == Dialect::Native);
-    let mut p = Pics { c: &mut c, images: &mut images, s: sheet.scale(h), faces };
+    let mut p = Pics { c: &mut c, images: &mut images, s: sheet.scale(w, h), faces };
     let all = Px::new(0, 0, w as i64, h as i64);
     let fill = if fill_of(&mut p, &sheet, screen, all, all, 0.0) { None } else { Some(0) };
     if let Some(b) = bitmap_of(&sheet, screen, "background", fill) {
