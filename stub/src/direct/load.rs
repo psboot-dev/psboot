@@ -2,7 +2,7 @@
 use super::Why;
 use super::find::{Source, info, resolve};
 use super::options::{Options, arguments};
-use crate::efi::{self, pages_of, tables};
+use crate::efi::{self, Pages, pages_of, tables};
 use crate::file::{self, File};
 use crate::tpm::{self, PCR_KERNEL_IMAGE, PCR_KERNEL_PARAMETERS, PCR_LOADER_CONF, PCR_SMBIOS, bytes};
 use crate::vars::{self, LOADER, ucs2};
@@ -14,6 +14,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ptr::null;
 use psboot_formats::bls::{Entry, next, words};
+use psboot_formats::uki::Source as _;
 use psboot_formats::{cpio, fdt, gpt, mkdir, pe, seed, smbios, uki};
 use uefi_raw::protocol::file_system::FileAttribute;
 use uefi_raw::protocol::rng::RngProtocol;
@@ -38,12 +39,14 @@ pub(super) fn machine(st: &SystemTable) -> Vec<Vec<u8>> {
 }
 
 /// An entry read into memory and taken by the firmware, nothing on the disk or in the variables changed yet.
-pub(super) struct Ready {
+pub(super) struct Ready<'a> {
     pub(super) kernel: Handle,
-    /// A `linux` entry's kernel and initrd: a UKI's stub measures its own.
-    parts: Option<[&'static [u8]; 2]>,
+    /// A `linux` entry's kernel, to measure: a UKI's stub measures its own.
+    linux: Option<Pages<'a>>,
+    /// What [`initrd::register`] has.
+    initrd: Option<Pages<'a>>,
     /// Its DeviceTree.
-    pub(super) tree: Option<&'static [u8]>,
+    pub(super) tree: Option<Pages<'a>>,
     /// Its arguments with a NUL, or empty.
     pub(super) options: Vec<u16>,
     /// The firmware's own DeviceTree.
@@ -55,7 +58,7 @@ pub(super) struct Ready {
 /// Linux's EFI stub asks LoadFile2 for its initrd from this image version on (LINUX_EFISTUB_MAJOR_VERSION).
 const TAKES_INITRD: u16 = 1;
 
-impl Ready {
+impl Ready<'_> {
     /// Takes back what the firmware was given for it.
     pub(super) unsafe fn withdraw(&self, bs: &BootServices) {
         unsafe {
@@ -75,15 +78,43 @@ impl Ready {
     }
 }
 
-pub(super) unsafe fn load(
+/// The entry's initrds, then the archive psboot.mkdir= asks for, if there is any of them.
+fn initrd<'a>(bs: &'a BootServices, root: &File, e: &Entry) -> Result<Option<Pages<'a>>, Why> {
+    const UNREAD: Why = "an initrd does not read";
+    let mut files = vec![];
+    for p in e.initrd.iter().filter(|_| !e.linux.is_empty()) {
+        let (_, mut f) = resolve(root, p)?.ok_or(UNREAD)?;
+        let (len, _) = f.info().filter(|(_, a)| !a.contains(FileAttribute::DIRECTORY)).ok_or(UNREAD)?;
+        files.push((len as usize, move |b: &mut [u8]| f.read_at(0, b).is_ok()));
+    }
+    // As psboot's Linux does; [`plain`] left no other option of psboot's.
+    let made = words(e).filter_map(|w| w.strip_prefix(mkdir::KEY)).last();
+    let made = made.map(|v| mkdir::names(v).ok().and_then(|n| mkdir::archive(&n).ok()));
+    let made = made.map(|a| a.ok_or("directories it cannot name")).transpose()?;
+    let mut archive = made.as_ref().map(|a| {
+        let copy = move |b: &mut [u8]| {
+            b.copy_from_slice(a);
+            true
+        };
+        (a.len(), copy)
+    });
+    let mut parts: Vec<(usize, initrd::Fill)> = files.iter_mut().map(|(len, f)| (*len, f as initrd::Fill)).collect();
+    parts.extend(archive.iter_mut().map(|(len, f)| (*len, f as initrd::Fill)));
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    initrd::read(bs, &mut parts).map_err(|_| "no memory for the initrd")?.ok_or(UNREAD).map(Some)
+}
+
+pub(super) unsafe fn load<'a>(
     st: &SystemTable,
-    bs: &BootServices,
+    bs: &'a BootServices,
     image: Handle,
     sb: bool,
     options: &Options,
     (dev, root): (Handle, &File),
     (source, e): &(Source, Entry),
-) -> Result<Ready, Why> {
+) -> Result<Ready<'a>, Why> {
     let read = |p: &str| unsafe { addon::read(bs, root.raw(), &file::path(p)?) };
     let own = format!("{}\\{}", source.dir, source.name);
     let boots = &source.boots;
@@ -114,7 +145,7 @@ pub(super) unsafe fn load(
         false => arguments(e, source.implied, &options.pass, uki_line.as_deref(), sb)?,
     };
     let data = read(boots).ok_or("the kernel does not read")?;
-    let version = pe::Headers::read(data).and_then(|h| efi::le16(data, h.opt + 44)).unwrap_or(0);
+    let version = pe::Headers::read(&data).and_then(|h| efi::le16(&data, h.opt + 44)).unwrap_or(0);
     if is_linux && !e.initrd.is_empty() && version < TAKES_INITRD {
         return Err("a kernel too old to take an initrd from here");
     }
@@ -124,15 +155,7 @@ pub(super) unsafe fn load(
     }
     let device = unsafe { efi::device_path(bs, dev) }.unwrap_or_default();
     let path = unsafe { devpath::with_file(bs, device, at.chars().iter().copied()) }.map_err(|_| "no memory")?;
-    let mut initrds = vec![];
-    for p in e.initrd.iter().filter(|_| is_linux) {
-        initrds.push(resolve(root, p)?.and_then(|(at, _)| read(&at)).ok_or("an initrd does not read")?);
-    }
-    // As psboot's Linux does; [`plain`] left no other option of psboot's.
-    if let Some(v) = words(e).filter_map(|w| w.strip_prefix(mkdir::KEY)).last() {
-        let more = mkdir::names(v).ok().and_then(|n| mkdir::archive(&n).ok()).ok_or("directories it cannot name")?;
-        initrds.push(more.leak());
-    }
+    let initrd = initrd(bs, root, e)?;
     // As psboot's Linux: only arm64 kernels take one, and under Secure Boot none, as nothing signs it.
     let tree = match e.devicetree.as_ref().filter(|_| cfg!(target_arch = "aarch64") && !sb) {
         Some(p) => {
@@ -142,9 +165,10 @@ pub(super) unsafe fn load(
         }
         None => None,
     };
-    let kernel = unsafe { security::load(bs, image, path, data, sb, false) };
+    let kernel = unsafe { security::load(bs, image, path, &data, sb, false) };
     let kernel = kernel.map_err(|_| "the firmware does not take the kernel")?;
-    if unsafe { initrd::install(bs, &initrds, true) }.is_err() {
+    if initrd.as_ref().is_some_and(|i| unsafe { initrd::register(bs, i, true) }.is_err()) {
+        unsafe { initrd::withdraw(bs) };
         let _ = unsafe { (bs.unload_image)(kernel) };
         return Err("no memory for the initrd");
     }
@@ -152,10 +176,8 @@ pub(super) unsafe fn load(
         options = format!("@{} {options}", e.profile).trim_end().to_string();
     }
     let options = if options.is_empty() { vec![] } else { ucs2(&options) };
-    // For none psboot's Linux has an empty archive.
-    let joined = if initrds.is_empty() { cpio::EMPTY } else { initrd::get() };
     let firmware = dt::firmware(st).map_or(null(), <[u8]>::as_ptr);
-    Ok(Ready { kernel, parts: is_linux.then_some([data, joined]), tree, options, firmware, counts })
+    Ok(Ready { kernel, linux: is_linux.then_some(data), initrd, tree, options, firmware, counts })
 }
 
 const SEED_TABLE: Guid = guid!("1ce1e5bc-7ceb-42f2-81e5-8aadf180f57b");
@@ -205,7 +227,7 @@ const SMBIOS_TYPES: [(u8, u32); 3] = [(1, 0xd5cb_7cbc), (2, 0xe0d4_7bc8), (11, 0
 
 /// What systemd-boot measures, and of a `linux` entry the kernel and initrd as psboot's Linux does. When one fails, each
 /// of these PCRs is marked as failed; false when even that fails.
-pub(super) unsafe fn measured(bs: &BootServices, machine: &[Vec<u8>], conf: Option<&[u8]>, r: &Ready) -> bool {
+pub(super) unsafe fn measured(bs: &BootServices, machine: &[Vec<u8>], conf: Option<&[u8]>, r: &Ready<'_>) -> bool {
     unsafe {
         if tpm::find(bs).is_none() {
             return true;
@@ -219,7 +241,9 @@ pub(super) unsafe fn measured(bs: &BootServices, machine: &[Vec<u8>], conf: Opti
         if let Some(c) = conf {
             all &= tpm::tagged(bs, PCR_LOADER_CONF, LOADER_CONF, c, bytes(&ucs2("loader.conf")));
         }
-        for (name, data) in ["linux", "initrd"].into_iter().zip(r.parts.into_iter().flatten()) {
+        // For no initrd psboot's Linux has an empty archive.
+        let parts = r.linux.as_deref().map(|l| [("linux", l), ("initrd", r.initrd.as_deref().unwrap_or(cpio::EMPTY))]);
+        for (name, data) in parts.into_iter().flatten() {
             let what = ucs2(&format!(".{name}"));
             all &= tpm::measure(bs, PCR_KERNEL_IMAGE, format!(".{name}\0").as_bytes(), &what);
             all &= tpm::measure(bs, PCR_KERNEL_IMAGE, data, &what);

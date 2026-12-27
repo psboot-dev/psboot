@@ -192,8 +192,8 @@ unsafe fn chosen(
 }
 
 /// Starts it: the disk and the variables change. An error comes before the start, not from what started and came back.
-unsafe fn start(st: &SystemTable, bs: &BootServices, asks: &Asks, c: Chosen, ready: &Ready) -> Result<(), Why> {
-    if ready.tree.is_some_and(|d| unsafe { dt::install(bs, d) }.is_err()) {
+unsafe fn start(st: &SystemTable, bs: &BootServices, asks: &Asks, c: Chosen, ready: &Ready<'_>) -> Result<(), Why> {
+    if ready.tree.as_ref().is_some_and(|d| unsafe { dt::install(bs, d) }.is_err()) {
         return Err("the firmware does not take the entry's DeviceTree");
     }
     let (find::Source { dir, name, .. }, e) = &c.on.list[c.at];

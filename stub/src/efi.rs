@@ -40,6 +40,45 @@ pub unsafe fn free_pages(bs: &BootServices, p: *mut u8, len: usize) {
     let _ = unsafe { (bs.free_pages)(p as u64, len.div_ceil(PAGE).max(1)) };
 }
 
+/// [`pages`], freed on drop.
+pub struct Pages<'a> {
+    bs: &'a BootServices,
+    p: *mut u8,
+    room: usize,
+    len: usize,
+}
+
+impl<'a> Pages<'a> {
+    pub fn new(bs: &'a BootServices, len: usize) -> Result<Self, Status> {
+        Ok(Pages { bs, p: unsafe { pages(bs, len) }?, room: len, len })
+    }
+
+    /// Only its first `len` bytes count.
+    pub fn truncate(&mut self, len: usize) {
+        self.len = self.len.min(len);
+    }
+}
+
+impl core::ops::Deref for Pages<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        unsafe { core::slice::from_raw_parts(self.p, self.len) }
+    }
+}
+
+impl core::ops::DerefMut for Pages<'_> {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        unsafe { core::slice::from_raw_parts_mut(self.p, self.len) }
+    }
+}
+
+impl Drop for Pages<'_> {
+    fn drop(&mut self) {
+        unsafe { free_pages(self.bs, self.p, self.room) };
+    }
+}
+
 /// The protocol `guid`'s first instance.
 pub unsafe fn locate<T>(bs: &BootServices, guid: &Guid) -> Option<*mut T> {
     let mut p: *mut c_void = null_mut();
