@@ -127,7 +127,7 @@ pub fn edit(title: &str, label: &str, note: &str, text: &str) -> Option<String> 
 fn ask_as(title: &str, label: &str, note: &str, shown: bool, text: &str, state: u8) -> Option<String> {
     match OnScreen::open() {
         Some(out) => ask_screen(out, title, label, note, shown, text, state),
-        None => ask_console(label, note, shown, text),
+        None => ask_console(label, note, shown, text, state),
     }
 }
 
@@ -306,12 +306,13 @@ fn piped(prompt: &str) -> Option<String> {
     read.is_ok_and(|n| n > 0).then_some(line)
 }
 
-fn ask_console(label: &str, note: &str, shown: bool, text: &str) -> Option<String> {
+fn ask_console(label: &str, note: &str, shown: bool, text: &str, state: u8) -> Option<String> {
     if !note.is_empty() {
         println!("{}", safe(note));
     }
     let prompt = format!("{label}: ");
     if unsafe { libc::isatty(0) } == 1 {
+        println!("Esc: {}", if state & bind::SKIP != 0 { "skip" } else { "back" });
         return Stdin::default().line(&prompt, text, shown, &mut History::new(), &|_| vec![]);
     }
     if !text.is_empty() {

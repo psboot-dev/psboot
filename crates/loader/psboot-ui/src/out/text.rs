@@ -117,6 +117,15 @@ fn text(
         more.push(String::new());
     }
     room = (room + 1).saturating_sub(more.len()).max(1);
+    // A note wraps in the rows the list can spare.
+    let mut spare = room.saturating_sub(least);
+    let mut said = vec![];
+    for n in notes {
+        let rows = words(n, w, 1 + spare);
+        spare = (1 + spare).saturating_sub(rows.len().max(1));
+        said.extend(rows);
+    }
+    room = room.saturating_sub(said.len().saturating_sub(notes.len())).max(1);
     let top = sel.saturating_sub(room - 1).min(items.len().saturating_sub(room));
     let fit = |s: &str, w: usize| fit(&safe(s).replace('\n', ""), w);
     let mut s = format!("\x1b[H\x1b[?25l\n  {}\x1b[K\n\x1b[K\n", fit(title, cols.saturating_sub(2)));
@@ -165,8 +174,8 @@ fn text(
         s += &format!("  {}", countdown_text(l));
     }
     s += "\x1b[K\n\x1b[K\n";
-    for n in notes {
-        s += &format!("  {}\x1b[K\n", fit(n, cols.saturating_sub(4)));
+    for n in &said {
+        s += &format!("  {n}\x1b[K\n");
     }
     s += "\x1b[J";
     s
@@ -515,6 +524,27 @@ mod tests {
         let small = rows((14, 40), &gone.repeat(3), &items);
         assert!(small.iter().any(|l| l.ends_with('…')) && small.contains(&"Row 0".into()), "{small:?}");
         assert!(small.len() <= 14 + 2, "{small:?}");
+    }
+
+    /// A note is there to its end, and what is picked with it; one with no room for it says so.
+    #[test]
+    fn long_notes_wrap() {
+        let long = "Plugins for another version of psboot are left out: wifi, remote, theme-tools. Replace their .psb files \
+                    with the ones of this version.";
+        let notes = [long.to_string(), "Wi-Fi: off".to_string()];
+        let items: Vec<Item> = (0..30).map(|i| Item { title: format!("Row {i}"), ..Item::default() }).collect();
+        let rows = |size| -> Vec<String> {
+            let s = text(size, None, "psboot", "", &items, 20, Some(5), &notes, None, bind::COMMANDS);
+            let plain = ["\x1b[K", "\x1b[7m", "\x1b[0m", "\x1b[J"].iter().fold(s, |s, e| s.replace(e, ""));
+            plain.lines().map(|l| l.trim().to_string()).collect()
+        };
+        for size in [(25, 80), (24, 80), (30, 100)] {
+            let all = rows(size);
+            assert!(all.join(" ").contains(long) && all.contains(&"Row 20".into()), "{all:?}");
+            assert!(all.len() <= size.0 && all.last().unwrap() == "Wi-Fi: off", "{all:?}");
+        }
+        let small = rows((15, 40));
+        assert!(small.iter().any(|l| l.ends_with('…')) && small.contains(&"Row 20".into()), "{small:?}");
     }
 
     /// psboot's own text menu, byte for byte: the serial console's tests read it.
