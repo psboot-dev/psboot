@@ -12,7 +12,7 @@ use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
@@ -65,20 +65,37 @@ impl Run {
 
 pub struct Wifi {
     running: Mutex<Vec<Run>>,
-    /// Its thread is looking for the interfaces.
-    starting: AtomicBool,
+    /// Held while a thread looks for the interfaces and starts it.
+    starting: Mutex<()>,
+    /// The threads that wait for the drivers or for `starting`, or start it.
+    threads: AtomicUsize,
     /// [`Plugin::stop`] ran: what starts after it is stopped too.
     stopped: AtomicBool,
 }
 
-pub static WIFI: Wifi =
-    Wifi { running: Mutex::new(vec![]), starting: AtomicBool::new(false), stopped: AtomicBool::new(false) };
+pub static WIFI: Wifi = Wifi {
+    running: Mutex::new(vec![]),
+    starting: Mutex::new(()),
+    threads: AtomicUsize::new(0),
+    stopped: AtomicBool::new(false),
+};
 
 /// The networks in a connection.json: `{"networks": [{"ssid": .., "psk": ..}]}` (no psk: open).
 fn known(text: &str) -> Vec<Known> {
     let Some(j) = Json::parse(text) else { return vec![] };
     let net = |n: &Json| Some(Known { ssid: n.str("ssid")?.as_bytes().to_vec(), psk: n.str("psk").map(String::from) });
     j.list("networks").iter().filter_map(net).collect()
+}
+
+/// The networks handed over, each once.
+fn handed() -> Vec<Known> {
+    let mut v: Vec<Known> = vec![];
+    for k in texts().iter().flat_map(|t| known(t)) {
+        if !v.iter().any(|x| x.ssid == k.ssid) {
+            v.push(k);
+        }
+    }
+    v
 }
 
 /// wpa_supplicant's configuration for them; one it cannot take is left out.
@@ -283,18 +300,19 @@ impl Wifi {
         self.running.lock().unwrap().iter().find(|r| r.ctrl.is_some()).map(|r| r.link.clone())
     }
 
+    /// Whether it may still join a network handed over.
+    pub fn coming(&self) -> bool {
+        let up = self.threads.load(Ordering::Relaxed) > 0 || !self.running.lock().unwrap().is_empty();
+        up && !handed().is_empty()
+    }
+
     /// Starts wpa_supplicant on each wireless interface, with the networks handed over.
     fn start(&self) {
         if !Path::new(SUPPLICANT).exists() {
             log!("Wi-Fi: no wpa_supplicant");
             return;
         }
-        let mut known: Vec<Known> = vec![];
-        for k in texts().iter().flat_map(|t| self::known(t)) {
-            if !known.iter().any(|x| x.ssid == k.ssid) {
-                known.push(k);
-            }
-        }
+        let known = handed();
         // Drivers load as the disks are scanned, and take a moment for their firmware.
         let end = Instant::now() + LINK_WAIT;
         let mut links = psboot_net::wireless();
@@ -493,16 +511,18 @@ impl Plugin for Wifi {
         "wifi"
     }
 
-    /// In a thread: the menu does not wait for an interface the machine may not have.
+    /// In a thread: the menu does not wait for an interface the machine may not have. A boot without a menu has the
+    /// plugin unpacked only as all drivers load.
     fn scanned(&self, _roots: &[Root]) {
-        let started = !self.running.lock().unwrap().is_empty();
-        if started || !has_modules("wifi") || self.starting.swap(true, Ordering::Relaxed) {
-            return;
-        }
+        self.threads.fetch_add(1, Ordering::Relaxed);
         thread::spawn(|| {
             psboot_core::modules::wait_all();
-            WIFI.start();
-            WIFI.starting.store(false, Ordering::Relaxed);
+            let one = WIFI.starting.lock().unwrap();
+            if has_modules("wifi") && WIFI.running.lock().unwrap().is_empty() {
+                WIFI.start();
+            }
+            drop(one);
+            WIFI.threads.fetch_sub(1, Ordering::Relaxed);
         });
     }
 

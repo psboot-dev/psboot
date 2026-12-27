@@ -222,10 +222,12 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
         }
         fs::create_dir_all(MNT).ok();
         let keys = ui::listen();
+        let disks_only = modules::disks_only();
         let mut roots = scan();
         let mut o = reread(dev.as_deref().ok());
-        // The root's own loader.conf asks for a menu, as one on psboot's partition would have before.
-        if modules::disks_only() && (!no_menu(&o) || o.shell) {
+        // The root's own loader.conf asks for a menu, as one on psboot's partition would have before. Again also when
+        // another thread had all drivers loaded meanwhile: what they bring was not there for all of the scan.
+        if disks_only && (!no_menu(&o) || o.shell) {
             modules::all();
             roots = scan();
         }
