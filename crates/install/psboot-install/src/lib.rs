@@ -29,6 +29,7 @@ mod store;
 mod target;
 mod udev;
 mod update;
+mod variant;
 
 // What a platform's installer uses, by these names.
 pub use auto::{EXIT_NO_NETWORK, cancel_point};
