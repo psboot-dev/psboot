@@ -2,6 +2,7 @@
 //! for its menu: here before the kernel starts, which takes the screen over as the firmware left it.
 use crate::efi;
 use crate::file::{self, File};
+use crate::pad;
 use crate::vars;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -311,6 +312,11 @@ impl Key {
             }
             _ => false,
         }
+    }
+
+    /// Whether a pad's button is held: a look of its own, inside the time where a pad answers.
+    pub unsafe fn pad(&self, bs: &BootServices) -> bool {
+        !self.off && unsafe { pad::held(bs) }
     }
 
     /// One until the time is over, waiting for what is left of it.
