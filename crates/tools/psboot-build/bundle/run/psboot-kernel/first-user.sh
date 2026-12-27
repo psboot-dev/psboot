@@ -15,13 +15,15 @@ ask() { # <prompt> [hidden]: the answer in $a
 	IFS= read -r a || exit 1
 	[ -z "$2" ] || { stty echo 2>/dev/null; echo; }
 }
+# This kernel came up: a machine switched off at the question has not failed to start.
+[ ! -e /run/psboot-kernel/good.sh ] || /bin/sh /run/psboot-kernel/good.sh
 plymouth quit 2>/dev/null
 # The groups that sudo or polkit makes administrators of: Debian's sudo, the others' wheel. useradd reads /etc/group
-# only, and an image may have them in /usr/lib/group.
+# only, and an image may have them in /usr/lib/group. A sudo rule for single commands makes none.
 groups=''
 for g in sudo wheel; do
-	grep -rqsE "^%${g}[[:space:]]|unix-group:$g\"" /etc/sudoers /etc/sudoers.d /usr/etc/sudoers /usr/etc/sudoers.d \
-		/etc/polkit-1/rules.d /usr/share/polkit-1/rules.d || continue
+	grep -rqsE "^%${g}[[:space:]].*[[:space:]:)=]ALL[[:space:]]*(#.*)?\$|unix-group:$g\"" \
+		/etc/sudoers /etc/sudoers.d /usr/etc/sudoers /usr/etc/sudoers.d /etc/polkit-1/rules.d /usr/share/polkit-1/rules.d || continue
 	grep -q "^$g:" /etc/group || grep -s "^$g:" /usr/lib/group >> /etc/group || continue
 	groups="$groups,$g"
 done
