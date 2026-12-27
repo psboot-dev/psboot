@@ -49,6 +49,11 @@ for m in dummy tun veth; do
     modprobe "$m" && grep -q "^$m " /proc/modules && say modprobe "$m"
     break
 done
+# What the console asks for, here by hand: the unit is off (systemd.firstboot=no).
+# Four answers: a user's name and password, or root's password, after a first try with the name for one.
+printf '%s\n' tester 'psboot 42' 'psboot 42' 'psboot 42' | sh /run/psboot-kernel/first-user.sh
+[ "$(echo 'psboot 42' | runuser -u tester -- sudo -S whoami)" != root ] || say administrator tester
+[ "$(echo 'psboot 42' | runuser -u nobody -- su -c whoami)" != root ] || say administrator root
 [ ! -e /run/systemd/generator/dev-zram0.swap ] || say zram "$(swapon --noheadings --show=NAME | grep -c zram)"
 say selinux "$(getenforce 2>/dev/null)"
 systemctl list-timers --all --no-legend | grep -q psboot-kernel-update && say timer
@@ -131,6 +136,8 @@ check "PSBOOT-TEST modules .*psboot-kernel\[*/modules" "/usr/lib/modules is not 
 check "PSBOOT-TEST kernels .*$own" "the distribution's own kernel $own is hidden"
 check "PSBOOT-TEST modprobe " "no module loaded from the bundle"
 ! grep -aq "PSBOOT-TEST zram 0" <<<"$log" || { echo "$NAME: no swap on zram"; bad=1; }
+case "$NAME" in arch | opensuse) admin=root ;; *) admin=tester ;; esac
+check "PSBOOT-TEST administrator $admin" "$admin cannot be root by the password given on the console"
 check "PSBOOT-TEST timer" "the update timer is not loaded"
 check "PSBOOT-TEST update kernel" "the update service did not run the updater"
 check "PSBOOT-TEST done" "not up"
