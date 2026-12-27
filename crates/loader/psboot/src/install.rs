@@ -122,12 +122,12 @@ fn short(v: &str) -> &str {
     v.split('+').next().unwrap_or(v)
 }
 
-/// psboot's network, brought up when it is not ([`crate::network::ready`]): the interface it has an address on.
+/// psboot's network, brought up when it is not ([`crate::network::ready_soon`]): the interface it has an address on.
 #[cfg(feature = "net")]
 pub(crate) fn net() -> Option<String> {
     if psboot_net::lease().is_none() {
         let _busy = ui::busy(title(), "Connecting to the network", "");
-        crate::network::ready();
+        crate::network::ready_soon();
     }
     psboot_net::lease().map(|(i, _)| i)
 }

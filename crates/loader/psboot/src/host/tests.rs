@@ -175,6 +175,11 @@ impl Plugin for Hooks {
         Some(Submenu { id: "hooks", item: ui::Item { title: "Hooks".into(), ..Default::default() } })
     }
 
+    fn note(&self) -> Option<String> {
+        called("note");
+        Some("hooks".into())
+    }
+
     fn behind(&self, r: &Root) -> bool {
         called("behind");
         r.name == "hooks"
@@ -283,6 +288,7 @@ fn every_hook() {
     assert!(item_ids().contains(&"hooks-entry".to_string()));
     let menus = submenus();
     assert_eq!(menus.iter().map(|(p, m)| (p.name(), m.id)).collect::<Vec<_>>(), [("hooks", "hooks")]);
+    assert_eq!(crate::menu::notes_in(menus[0].0).last().map(String::as_str), Some("hooks"));
     let (shown, at) = listed([root()].iter());
     assert!(shown[0].warn && at[0].why.as_deref() == Some("entry 0 is the test's"));
     let one = crate::menu::grouped(&at, 0);

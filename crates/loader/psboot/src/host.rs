@@ -141,6 +141,11 @@ pub trait Plugin: Sync {
         None
     }
 
+    /// What its own menu says beside its items, asked again each second.
+    fn note(&self) -> Option<String> {
+        None
+    }
+
     /// Whether `root`'s entries are in its [`Plugin::submenu`], not among the menu's own, while it has one.
     fn behind(&self, _root: &Root) -> bool {
         false

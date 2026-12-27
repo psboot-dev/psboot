@@ -212,6 +212,11 @@ pub(crate) fn came(late: &RefCell<Vec<Root>>) -> bool {
     looked() || !late.borrow().is_empty()
 }
 
+/// The notes in plugin `p`'s own menu.
+pub(crate) fn notes_in(p: &dyn Plugin) -> Vec<String> {
+    notes().into_iter().chain(p.note()).collect()
+}
+
 /// Plugin `p`'s own menu `m`: the entries of the roots behind it, then the plugins' items for it.
 pub(super) fn opened(p: &dyn Plugin, m: &Submenu, roots: &[Root], secs: Option<u64>) -> Pick {
     let (mut shown, at) = listed(roots.iter().filter(|r| p.behind(r)));
@@ -221,6 +226,7 @@ pub(super) fn opened(p: &dyn Plugin, m: &Submenu, roots: &[Root], secs: Option<u
     log!("{}: {} entries", m.item.title, at.len());
     let late = RefCell::new(vec![]);
     let news = || came(&late);
+    let notes = || notes_in(p);
     let kinds = kinds(&shown, &at);
     let hot = |h, sel| typed_key(h, sel, &at, &kinds);
     match ui::choose(ui::Menu {

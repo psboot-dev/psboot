@@ -24,6 +24,8 @@ const EVENT_MAX: usize = 4096;
 const ASK_WAIT: Duration = Duration::from_secs(3);
 const CONNECT_WAIT: Duration = Duration::from_secs(20);
 const SCAN_WAIT: Duration = Duration::from_secs(10);
+/// For what a scan found, asked again and again while the network is waited for.
+const SCANNED_WAIT: Duration = Duration::from_millis(500);
 /// How often the menu of networks looks again, and the most it shows.
 const SCAN_EACH: Duration = Duration::from_secs(10);
 const SHOWN: usize = 30;
@@ -216,6 +218,21 @@ fn connected(status: &str) -> Option<Vec<u8>> {
     (get("wpa_state") == Some("COMPLETED")).then(|| unescape(get("ssid").unwrap_or_default()))
 }
 
+/// Whether a STATUS says it found a network and is joining it, or has.
+fn joining(status: &str) -> bool {
+    let state = status.lines().find_map(|l| l.strip_prefix("wpa_state=")).unwrap_or_default();
+    ["AUTHENTICATING", "ASSOCIATING", "ASSOCIATED", "4WAY_HANDSHAKE", "GROUP_HANDSHAKE", "COMPLETED"].contains(&state)
+}
+
+/// Whether SCAN_RESULTS has one of `known`, or nothing yet: a scan may take [`SCAN_WAIT`].
+fn in_range(results: &str, known: &[Known], waited: Duration) -> bool {
+    let found = seen(results);
+    match found.is_empty() {
+        true => !known.is_empty() && waited < SCAN_WAIT,
+        false => found.iter().any(|s| known.iter().any(|k| k.ssid == s.ssid)),
+    }
+}
+
 /// An SSID as wpa_supplicant prints it: \\, \", \e, \n, \r, \t and \xNN escaped.
 fn unescape(s: &str) -> Vec<u8> {
     let (b, mut out, mut i) = (s.as_bytes(), vec![], 0);
@@ -323,6 +340,19 @@ impl Wifi {
         up && !handed().is_empty()
     }
 
+    /// Whether it is joining a network, or may soon join one handed over, `waited` for so long.
+    pub fn near(&self, waited: Duration) -> bool {
+        if self.threads.load(Ordering::Relaxed) > 0 {
+            return self.coming();
+        }
+        let known = handed();
+        self.running.lock().unwrap().iter_mut().any(|r| {
+            r.on();
+            let found = |c: &Ctrl| c.reply("SCAN_RESULTS", REPLY_MAX, SCANNED_WAIT).unwrap_or_default();
+            joining(&r.status) || in_range(&r.ctrl.as_ref().map(found).unwrap_or_default(), &known, waited)
+        })
+    }
+
     /// Starts wpa_supplicant on each wireless interface, with the networks handed over.
     fn start(&self) {
         if !Path::new(SUPPLICANT).exists() {
@@ -412,7 +442,10 @@ impl Wifi {
                     Kind::Wpa | Kind::Wpa2 | Kind::Wpa3 => {
                         let label = format!("Passphrase for {n}");
                         log!("{label}?");
-                        let Some(p) = ui::secret(TITLE, &label, &note) else { break };
+                        let Some(p) = ui::secret(TITLE, &label, &note) else {
+                            note.clear();
+                            break;
+                        };
                         let key = wpa::key(Some(&p));
                         psboot_rt::wipe_text(p);
                         match key {
@@ -440,6 +473,7 @@ impl Wifi {
                 id = Some(i);
                 if !ok {
                     ui::tell(TITLE, &format!("Cannot connect to {n}"), "wpa_supplicant did not take the network");
+                    note.clear();
                     break;
                 }
             }
@@ -470,6 +504,10 @@ impl Wifi {
             c.ask(&format!("REMOVE_NETWORK {i}"));
         }
         c.ask("ENABLE_NETWORK all");
+        // Esc, or a refusal told already, leaves none.
+        if !note.is_empty() {
+            ui::tell(TITLE, &format!("Not connected to {n}"), &note);
+        }
         false
     }
 }
@@ -722,6 +760,18 @@ mod tests {
             [n("Home", -40), n("Cafe", -50), n("Old", -50), n("Both", -80), n("New", -20)]
         );
         assert_eq!(names(merged(want.to_vec(), again, false)), [n("New", -20), n("Old", -50)]);
+    }
+
+    #[test]
+    fn a_network_near() {
+        let known = [Known { ssid: b"Home".to_vec(), psk: None }];
+        let results = |ssid: &str| format!("bssid / ...\n02:00:00:00:01:00\t2412\t-60\t[WPA2-PSK-CCMP][ESS]\t{ssid}\n");
+        let (soon, late) = (Duration::from_secs(3), SCAN_WAIT);
+        assert!(in_range(&results("Home"), &known, late));
+        assert!(!in_range(&results("Cafe"), &known, soon));
+        assert!(in_range("bssid / ...\n", &known, soon) && !in_range("bssid / ...\n", &known, late));
+        assert!(!in_range("", &[], soon));
+        assert!(joining("wpa_state=ASSOCIATING\n") && !joining("wpa_state=SCANNING\n") && !joining(""));
     }
 
     #[test]

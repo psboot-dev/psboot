@@ -52,11 +52,13 @@ struct State {
     url: Option<String>,
     /// [`asked_for`], or a Wi-Fi network was picked: the roots wait for it.
     asked: bool,
-    /// It was started once, which opening the Network menu does only then.
+    /// It was started once.
     tried: bool,
     /// The entries, once fetched.
     done: Option<Receiver<Fetched>>,
     started: bool,
+    /// Why it brought nothing the last time.
+    failed: Option<String>,
     base: Option<String>,
     pins: Pins,
     /// The address typed in the menu, whether all of what it boots is fetched (a unified kernel image), its pins.
@@ -92,6 +94,7 @@ const NET_STATE: State = State {
     tried: false,
     done: None,
     started: false,
+    failed: None,
     base: None,
     pins: BTreeMap::new(),
     typed: None,
@@ -185,8 +188,7 @@ impl Network {
                     .collect()
             }
             Ok(Err(e)) => {
-                log!("network: {e}");
-                self.0.lock().unwrap().started = false;
+                gave_up(&mut self.0.lock().unwrap(), e);
                 vec![]
             }
             Err(_) => {
@@ -274,6 +276,19 @@ impl Plugin for Network {
         Some(Submenu { id: MENU_ID, item })
     }
 
+    fn note(&self) -> Option<String> {
+        if host_boots() || net::configured() {
+            return None;
+        }
+        let s = self.0.lock().unwrap();
+        match (&s.done, &s.failed) {
+            (Some(_), _) if net::lease().is_some() => Some("Looking for entries…".into()),
+            (Some(_), _) => Some("Asking for an address…".into()),
+            (None, Some(e)) => Some(format!("Nothing from the network: {e}")),
+            (None, None) => None,
+        }
+    }
+
     fn behind(&self, root: &Root) -> bool {
         [DIR, TYPED].iter().any(|d| root.dev == Path::new(d))
     }
@@ -304,9 +319,10 @@ impl Plugin for Network {
     /// also when it was started without drivers of its own (built in, as in a browser).
     fn items(&self, place: Place) -> Vec<ui::Item> {
         if place == MENU {
-            // The menu is open: the network is asked for.
+            // The menu opens: the network is asked for, again when it brought nothing.
             let mut s = self.0.lock().unwrap();
-            if !s.tried {
+            look_if_failed(&mut s);
+            if !s.started {
                 s.asked = true;
                 start(&mut s);
             }
@@ -378,12 +394,12 @@ pub use fetch::get;
 use fetch::{below, local, typed};
 use trust::{entry_doubt, file_url, is_uki, origin, pinned};
 #[cfg(any(feature = "install", feature = "live"))]
-pub(crate) use up::ready;
-use up::{asked_for, host_boots, lost, start, started_from_network};
+pub(crate) use up::ready_soon;
+use up::{asked_for, gave_up, host_boots, look_if_failed, lost, start, started_from_network};
 
 #[cfg(test)]
 mod tests {
-    use super::fetch::{fresh, parse, pxe_id, uki_name};
+    use super::fetch::{fresh, https_needs, parse, pxe_id, uki_name};
     use super::trust::doubt;
     use super::*;
     use std::sync::mpsc::channel;
@@ -488,6 +504,13 @@ mod tests {
     }
 
     #[test]
+    fn https_without_its_plugin() {
+        let left = [("wifi.psb".to_string(), "x".to_string()), ("https.psb".into(), "not signed".into())];
+        assert_eq!(https_needs("https.psb", &left), "https needs https.psb, which was left out: not signed");
+        assert_eq!(https_needs("https.psb", &left[..1]), "https needs https.psb in psboot/plugins");
+    }
+
+    #[test]
     fn pxe_labels_that_meet_get_a_number() {
         let taken = ["pxe-a-b", "pxe-a-b-2"];
         assert_eq!(pxe_id("Fedora 43", 0, |_| false), "pxe-Fedora-43");
@@ -524,5 +547,24 @@ mod tests {
         assert!(n.late().is_empty());
         let s = n.0.lock().unwrap();
         assert!(!s.started && s.done.is_none(), "it gave up");
+        assert_eq!(s.failed.as_deref(), Some("no network"));
+    }
+
+    #[test]
+    fn a_failure_no_menu_took_is_seen_and_entries_are_kept() {
+        let sent = |got: Option<Fetched>| {
+            let (tx, rx) = channel();
+            got.into_iter().for_each(|g| tx.send(g).unwrap());
+            let mut s = State { done: Some(rx), started: true, ..NET_STATE };
+            look_if_failed(&mut s);
+            // The sender lives until here, as start's thread does.
+            drop(tx);
+            s
+        };
+        assert!(!sent(Some(Err("no network".into()))).started);
+        let s = sent(None);
+        assert!(s.started && s.done.is_some());
+        let s = sent(Some(Ok(("a".into(), "b".into(), Pins::new()))));
+        assert!(s.started && s.done.unwrap().try_recv().unwrap().is_ok());
     }
 }
