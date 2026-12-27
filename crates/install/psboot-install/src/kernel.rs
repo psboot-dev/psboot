@@ -289,11 +289,13 @@ fn releases(var: &Path) -> Vec<String> {
 
 /// An empty /usr/lib/modules/<release> in `root` for each bundle's kernel, which the bundle's unit binds its modules to
 /// (os.sh), so that a package manager's own kernels stay seen beside it; those of the bundles gone removed. An image's
-/// /usr takes none (read-only, or the bundle's modules bound over all of it): there the unit binds over them all.
+/// /usr takes none (read-only, or the bundle's modules bound over all of it): there the unit binds over them all. In
+/// /lib/modules where /lib is a directory of its own, as Alpine's.
 fn module_dirs(root: &Path, had: &[String], has: &[String]) {
-    let modules = root.join("usr/lib/modules");
     let dev = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
-    if dev(&modules).is_none() || dev(&modules) != dev(&root.join("usr")) {
+    let dirs = [("usr", "usr/lib/modules"), ("lib", "lib/modules")].map(|(top, m)| (root.join(top), root.join(m)));
+    let Some((top, modules)) = dirs.into_iter().find(|(_, m)| m.is_dir()) else { return };
+    if dev(&modules) != dev(&top) {
         return;
     }
     // Only empty ones go.
@@ -1073,6 +1075,10 @@ pub(crate) mod tests {
         fs::write(t.join("var").join(PREVIOUS).join("release"), "../x\n").unwrap();
         module_dirs(&t, &first, &releases(&t.join("var")));
         assert_eq!(there(), ["6.12-distro", "7.2-ps5"]);
+        // Alpine's.
+        fs::rename(t.join("usr/lib"), t.join("lib")).unwrap();
+        module_dirs(&t, &[], &["7.3-ps5".into()]);
+        assert!(t.join("lib/modules/7.3-ps5").is_dir() && !modules.exists());
         fs::remove_dir_all(&t).unwrap();
     }
 

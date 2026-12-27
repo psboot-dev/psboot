@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# Written by psbootctl setup. On the system's own kernel it does nothing.
+description="The kernel bundle's modules"
+
+depend() {
+	before mdev udev udev-trigger hwdrivers kmod-static-nodes modules
+}
+
+start() {
+	[ -d /run/psboot-kernel/modules ] || return 0
+	ebegin "Binding the kernel bundle's modules"
+	/bin/sh /run/psboot-kernel/os.sh
+	eend $?
+}

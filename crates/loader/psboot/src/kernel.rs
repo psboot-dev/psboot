@@ -7,7 +7,7 @@ use crate::boot::add;
 use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, failed_boot, log, policy, ui};
 use psboot_blk::root::{Sysfs, members};
 use psboot_core::bls::Subvolume;
-use psboot_core::kernel_bundle::{configs, native};
+use psboot_core::kernel_bundle::{configs, native, other_init};
 use psboot_core::rooted;
 use psboot_formats::kernel_bundle::{self as bundle, words};
 use std::ffi::CStr;
@@ -69,6 +69,10 @@ impl Mode {
 const TRIES: u32 = 2;
 /// The arguments of a boot that counts: a kernel that panics, or finds no root in dracut's initramfs, restarts.
 const TRIED: [&str; 3] = ["panic=30", "rd.shell=0", "rd.emergency=reboot"];
+
+/// What runs before the initramfs' own /init on a system whose init is not systemd, which starts none of the archive's
+/// units.
+const INIT: &str = "usr/lib/psboot-kernel/init";
 
 /// Why an entry boots no bundle.
 const OWN: &str = "It boots its own kernel, not a kernel bundle.";
@@ -296,6 +300,8 @@ fn mount_id(dev: &Path, at: &CStr, id: &str, replay: bool) -> io::Result<()> {
 struct Found {
     bundle: Bundle,
     native: Option<bool>,
+    /// Whether the system's init is another than systemd.
+    other_init: bool,
 }
 
 impl Found {
@@ -325,7 +331,7 @@ impl Found {
         // An image system's install gave it a bundle when it needs one.
         let known = native(&packages::beside(kernel), &bundle.native);
         let known = known.or_else(|| bls::var_of(options).is_none().then_some(false));
-        Some(Found { bundle, native: known })
+        Some(Found { bundle, native: known, other_init: false })
     }
 
     /// The bundle `pick` gives for the entry's /var, where `has` finds what it looks for. A system whose layout knows
@@ -354,7 +360,7 @@ impl Found {
                     }
                 }
             }
-            return Some(Found { bundle, native: known });
+            return Some(Found { bundle, native: known, other_init: false });
         }
         let (root, var) = packages::root_and_var(options, has)?;
         let bundle = pick(&var)?;
@@ -362,7 +368,7 @@ impl Found {
         // Arch's kernels have no configuration beside them: a bundle put in their root is there to boot. An entry
         // without a root= is another program (memtest).
         let known = known.or_else(|| bls::root_of(options).map(|_| false));
-        Some(Found { bundle, native: known })
+        Some(Found { bundle, native: known, other_init: other_init(&root, options) })
     }
 }
 
@@ -530,8 +536,10 @@ fn swap(b: &mut Boot, how: How, scratch: &Path, find: impl Fn(&Boot) -> Option<F
     let staged = found.as_ref().filter(|f| f.wanted(how.mode)).map(|f| {
         let (counted, to) = (count(f), scratch.join("bundle"));
         // The menu's next boot needs the memory.
-        let files = stage(&f.bundle, &b.initrd, &to).inspect_err(|_| drop(fs::remove_dir_all(&to)));
-        (counted, files, f.bundle.args.clone(), f.bundle.place())
+        let files = stage(f, &b.initrd, &to).inspect_err(|_| drop(fs::remove_dir_all(&to)));
+        let mut args = f.bundle.args.clone();
+        args.extend(f.other_init.then(|| format!("rdinit=/{INIT}")));
+        (counted, files, args, f.bundle.place())
     });
     unmount();
     match staged {
@@ -574,25 +582,32 @@ fn count(f: &Found) -> bool {
     written.is_ok()
 }
 
-/// What the archive has for the system's /run besides the bundle's own files: its digests, and the unit that marks it as
-/// good.
-fn run_files(digests: &str) -> io::Result<Vec<u8>> {
+/// What the archive has besides the bundle's own files: for the system's /run its digests, and the unit that marks it as
+/// good; and [`INIT`] for an `other_init`.
+fn run_files(digests: &str, other_init: bool) -> io::Result<Vec<u8>> {
     let unit = "psboot-kernel-good.service";
     let units = format!("{}/systemd/system", bundle::TO_RUN);
     let wants = format!("{units}/multi-user.target.wants");
-    let files = [
+    let mut files = vec![
         (format!("{}/{}", bundle::TO_RUN_OWN, bundle::DIGESTS), cpio::FILE | 0o644, digests),
         (format!("{}/good.sh", bundle::TO_RUN_OWN), cpio::FILE | 0o755, include_str!("kernel/good.sh")),
         (format!("{units}/{unit}"), cpio::FILE | 0o644, include_str!("kernel/psboot-kernel-good.service")),
         (wants.clone(), cpio::DIR | 0o755, ""),
         (format!("{wants}/{unit}"), cpio::LINK | 0o777, "../psboot-kernel-good.service"),
     ];
+    if digests.is_empty() {
+        files.clear();
+    }
+    if other_init {
+        files.push((INIT.into(), cpio::FILE | 0o755, include_str!("kernel/init.sh")));
+    }
     cpio::write(files.iter().map(|(name, mode, data)| cpio::Entry::new(name, *mode, data.as_bytes())))
 }
 
 /// The bundle's kernel and the entry's `initrd` with the archive, its digests for the system's /run and the ESP's files
 /// after it, in `scratch`, in memory: the root they are on is unmounted before the kexec.
-fn stage(bundle: &Bundle, initrd: &Path, scratch: &Path) -> Result<(PathBuf, PathBuf), String> {
+fn stage(found: &Found, initrd: &Path, scratch: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let Found { bundle, other_init, .. } = found;
     let size = |p: &Path| fs::metadata(p).map_or(0, |m| m.len());
     let room = psboot_rt::room();
     let total = size(&bundle.kernel) + size(&bundle.archive) + size(initrd);
@@ -603,9 +618,9 @@ fn stage(bundle: &Bundle, initrd: &Path, scratch: &Path) -> Result<(PathBuf, Pat
     fs::create_dir_all(scratch).map_err(|e| at(scratch, e))?;
     fs::copy(&bundle.kernel, &kernel).map_err(|e| at(&bundle.kernel, e))?;
     let mut files = vec![initrd.to_path_buf(), bundle.archive.clone()];
-    if !bundle.digests.is_empty() {
+    if !bundle.digests.is_empty() || *other_init {
         let to = scratch.join("run.cpio");
-        run_files(&bundle.digests).and_then(|a| fs::write(&to, a)).map_err(|e| at(&to, e))?;
+        run_files(&bundle.digests, *other_init).and_then(|a| fs::write(&to, a)).map_err(|e| at(&to, e))?;
         files.push(to);
     }
     let esp = esp_files(&bundle.esp, scratch, room - total)?;
@@ -863,7 +878,7 @@ mod tests {
         let _ = fs::remove_dir_all(&t);
         let dir = t.join("var").join(bundle::DIR);
         fs::create_dir_all(&dir).unwrap();
-        let archive = run_files("sha256:a").unwrap();
+        let archive = run_files("sha256:a", false).unwrap();
         for e in cpio::read(&archive).unwrap() {
             let to = t.join(e.name.strip_prefix(bundle::TO_RUN).unwrap().trim_start_matches('/'));
             fs::create_dir_all(to.parent().unwrap()).unwrap();
@@ -969,7 +984,9 @@ mod tests {
         }
         fs::write(&initrd, "INIT").unwrap();
         let root = d.to_path_buf();
-        let find = move |_: &Boot| Some(Found { bundle: Bundle::of(&Var::new(&root, "var"), Which::Auto)?, native });
+        let find = move |_: &Boot| {
+            Some(Found { bundle: Bundle::of(&Var::new(&root, "var"), Which::Auto)?, native, other_init: false })
+        };
         (Boot { initrd, ..uki_boot() }, find)
     }
 
@@ -985,6 +1002,21 @@ mod tests {
         assert_eq!(b.extra, o("idle=halt"));
         assert!(!b.stub.is_uki() && b.stub.bundle);
         assert_eq!(b.stub.tree, None, "the image's kernel's DeviceTree");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Without systemd the initramfs' /init runs after psboot's own.
+    #[test]
+    fn another_init() {
+        let d = std::env::temp_dir().join(format!("psboot-kernel-init-{}", std::process::id()));
+        let (mut b, find) = with_bundle(&d, Some(false));
+        let find = |b: &Boot| find(b).map(|f| Found { other_init: true, ..f });
+        swap(&mut b, How { mode: Mode::Auto, picked: false, locked: false }, &d.join("scratch"), find).unwrap();
+        assert_eq!(b.extra, o("idle=halt rdinit=/usr/lib/psboot-kernel/init"));
+        let initrd = fs::read(&b.initrd).unwrap();
+        assert_eq!(&initrd[..12], b"INITARCHIVE_");
+        let added = cpio::read(&initrd[12..]).unwrap();
+        assert_eq!(added.iter().map(|e| (e.name, e.mode)).collect::<Vec<_>>(), [(INIT, cpio::FILE | 0o755)]);
         fs::remove_dir_all(&d).unwrap();
     }
 
