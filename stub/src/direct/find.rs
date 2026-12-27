@@ -6,6 +6,7 @@ use crate::text::Path;
 use crate::{addon, devpath, vars};
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use psboot_bootcfg::grub;
 use psboot_formats::bls::walk::{self, Left};
@@ -65,22 +66,6 @@ pub(super) fn pick(
     if lists.is_empty() { Err("no entries on psboot's disk") } else { Ok(None) }
 }
 
-/// The entry of `list`, those of the partition `root`, that boots when none is asked for, as psboot's Linux has it: the
-/// one GRUB there would start, else the first.
-pub(super) fn default(root: &File, list: &[(Source, Entry)]) -> Result<usize, Why> {
-    let at = grub::bls_default(|p| grub_text(root, p).ok_or("GRUB's configuration does not read"))?
-        .and_then(|want| grub_named(list, |s| s.name.clone(), &want));
-    Ok(at.filter(|&i| list[i].1.tries.is_none_or(|(left, _)| left > 0)).unwrap_or(0))
-}
-
-/// GRUB's file `p` on the partition `root`: Some(None) where it is not there, None when it does not read.
-fn grub_text(root: &File, p: &str) -> Option<Option<String>> {
-    match root.find(&file::path(p)?).ok()? {
-        Some(mut f) => f.text(grub::MAX).map(Some),
-        None => Some(None),
-    }
-}
-
 const UNREAD: Why = "an unread entry";
 
 /// Profile `n` of the UKI in `f`; none where it is no UKI or has no such profile.
@@ -114,6 +99,7 @@ pub(super) fn resolve(root: &File, p: &str) -> Result<Option<(String, File)>, Wh
 
 /// A partition as [`walk`] reads its entries: what is not to be had is an error, for psboot's Linux to look at.
 struct Walked<'a> {
+    disk: &'a Disk<'a>,
     root: &'a File,
     /// A UKI's CONDITION_s ([`walk::Tree::state`]).
     state: &'a dyn Fn(&str) -> bool,
@@ -125,10 +111,10 @@ struct Walked<'a> {
 }
 
 impl<'a> Walked<'a> {
-    fn new(bs: &BootServices, root: &'a File, state: &'a dyn Fn(&str) -> bool, boot: bool) -> Result<Self, Why> {
+    fn new(disk: &'a Disk, root: &'a File, state: &'a dyn Fn(&str) -> bool, boot: bool) -> Result<Self, Why> {
         let of = |dirs: [&'static str; 2], ext: &str| -> Result<Vec<_>, Why> {
             let entry = |n: &str, is_dir: bool| !is_dir && entry_file(&n.to_lowercase(), ext);
-            let list = |d| Some((d, names(bs, root, &from_top(d), entry)?));
+            let list = |d| Some((d, names(disk.bs, root, &from_top(d), entry)?));
             let all = dirs.into_iter().map(list).collect::<Option<_>>();
             all.ok_or("too many entries, or a directory of them that does not read")
         };
@@ -139,7 +125,7 @@ impl<'a> Walked<'a> {
             ukis.remove(0);
         }
         confs.append(&mut ukis);
-        Ok(Walked { root, state, boot, dirs: confs })
+        Ok(Walked { disk, root, state, boot, dirs: confs })
     }
 }
 
@@ -172,8 +158,7 @@ impl walk::Tree for Walked<'_> {
     }
 
     fn grubenv(&self) -> Result<Vec<(String, String)>, Why> {
-        let read = |p: &str| grub_text(self.root, p).ok_or("GRUB's variables do not read");
-        grub::grubenv(read).map(Option::unwrap_or_default)
+        grub::grubenv(|p| self.disk.grub_text(self.root, p)).map(Option::unwrap_or_default)
     }
 
     fn state(&self, key: &str) -> bool {
@@ -279,6 +264,59 @@ impl<'a> Disk<'a> {
         self.parts.iter().filter_map(move |e| unsafe { self.part(e, state, &mut texts) }.transpose())
     }
 
+    /// The entry of `part` that boots when none is asked for, as psboot's Linux has it: the one GRUB there would start,
+    /// else the first.
+    pub(super) fn default(&self, part: &Part) -> Result<usize, Why> {
+        let list = &part.list;
+        let want = grub::bls_default(|p| self.grub_text(&part.root, p))?;
+        let at = want.and_then(|want| grub_named(list, |s| s.name.clone(), &want));
+        Ok(at.filter(|&i| list[i].1.tries.is_none_or(|(left, _)| left > 0)).unwrap_or(0))
+    }
+
+    /// GRUB's file `p` on the partition `root`; None where it is not there. A grubenv that is a link to the ESP, as EL 8
+    /// has it with UEFI, is one that is listed and not found.
+    fn grub_text(&self, root: &File, p: &str) -> Result<Option<String>, Why> {
+        const WHY: Why = "GRUB's configuration does not read";
+        let at = from_top(p);
+        if let Some(mut f) = file::path(&at).and_then(|p| root.find(&p).ok()).ok_or(WHY)? {
+            return f.text(grub::MAX).map(Some).ok_or(WHY);
+        }
+        let Some(dir) = at.strip_suffix("\\grubenv") else { return Ok(None) };
+        match names(self.bs, root, dir, |n, _| n == "grubenv").ok_or(WHY)?.is_empty() {
+            true => Ok(None),
+            false => self.env_on_esp().map(Some),
+        }
+    }
+
+    /// The one grubenv in a directory of `\EFI` on the disk's ESPs: which of several a link names the firmware does not
+    /// say.
+    fn env_on_esp(&self) -> Result<String, Why> {
+        const WHY: Why = "GRUB's variables are on an ESP, where is not clear";
+        let mut found = vec![];
+        for e in self.parts.iter().filter(|e| e.kind == gpt::ESP) {
+            let (_, root) = self.root(e).ok_or(WHY)?;
+            for d in names(self.bs, &root, "\\EFI", |n, is_dir| is_dir && !n.starts_with('.')).ok_or(WHY)? {
+                found.extend(root.open_at(&format!("\\EFI\\{d}\\grubenv")));
+            }
+        }
+        match &mut found[..] {
+            [f] => f.text(grub::MAX).ok_or(WHY),
+            _ => Err(WHY),
+        }
+    }
+
+    /// Whether the device path `path` is that of its partition `e`.
+    fn has(&self, path: &[u8], e: &gpt::Entry) -> bool {
+        on_gpt(path).is_some_and(|(disk, uuid)| disk == self.path && uuid == e.uuid)
+    }
+
+    /// The file system on partition `e`, where the firmware reads it.
+    fn root(&self, e: &gpt::Entry) -> Option<(Handle, File)> {
+        let is = |&h: &Handle| unsafe { efi::device_path(self.bs, h) }.is_some_and(|p| self.has(p, e));
+        let dev = self.files.iter().find(is)?;
+        Some((dev, unsafe { File::root(self.bs, dev) }?))
+    }
+
     /// Partition `e`, if it has entries: where psboot's Linux may find some and the firmware none, an error.
     unsafe fn part(
         &self,
@@ -286,11 +324,10 @@ impl<'a> Disk<'a> {
         state: &dyn Fn(&str) -> bool,
         texts: &mut usize,
     ) -> Result<Option<Part>, Why> {
-        let is = |path: &[u8]| on_gpt(path).is_some_and(|(disk, uuid)| disk == self.path && uuid == e.uuid);
+        let is = |path: &[u8]| self.has(path, e);
         let first = |len| unsafe { start(self.bs, len, is) }.map(|(b, _)| b);
         let starts = |at: usize, with: &[u8]| first(at + with.len()).is_some_and(|b| b[at..].starts_with(with));
-        let dev = self.files.iter().find(|&h| unsafe { efi::device_path(self.bs, h) }.is_some_and(is));
-        let Some((dev, root)) = dev.and_then(|h| Some((h, unsafe { File::root(self.bs, h) }?))) else {
+        let Some((dev, root)) = self.root(e) else {
             return if starts(0, LUKS) {
                 Ok(None)
             } else {
@@ -301,7 +338,7 @@ impl<'a> Disk<'a> {
             return Err("an ext4 that was not unmounted, whose journal the firmware does not read");
         }
         let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
-        let list = walk::entries(&Walked::new(self.bs, &root, state, boot)?, texts)?;
+        let list = walk::entries(&Walked::new(self, &root, state, boot)?, texts)?;
         if list.is_empty() {
             return if !boot && starts(BTRFS.0, BTRFS.1) {
                 Err("a btrfs whose subvolumes may have entries")
@@ -366,7 +403,6 @@ pub(super) fn auto(st: &SystemTable, root: &File, li: &LoadedImageProtocol, conf
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec;
     use psboot_formats::bls::counter;
 
     #[test]

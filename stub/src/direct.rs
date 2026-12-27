@@ -16,7 +16,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
-use find::{Disk, ELSEWHERE, List, Part, TOPS, auto, default, pick, program, windows};
+use find::{Disk, ELSEWHERE, List, Part, TOPS, auto, pick, program, windows};
 use load::{Ready, load, machine, measured, random};
 pub use options::LOCKDOWN;
 use options::{Options, allowed};
@@ -173,7 +173,7 @@ unsafe fn chosen(
     }
     let (n, at) = match at? {
         Some(at) => at,
-        None => (0, default(&parts[0].root, &parts[0].list)?),
+        None => (0, disk.default(&parts[0])?),
     };
     let ids = |list: &List| list.iter().map(|(s, e)| loader_id_by(&s.name, e)).collect::<Vec<_>>();
     let mut ids = parts.get(n).or(parts.first()).map(|p| ids(&p.list)).unwrap_or_default();

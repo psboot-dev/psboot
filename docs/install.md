@@ -80,8 +80,6 @@ For who comes from GRUB:
 - greenboot's countdown, which GRUB counts in `grubenv`, never ends, so a system that fails its checks restarts for ever:
   `sudo systemctl mask greenboot-healthcheck.service`, and count boots by the entry's name (`+3`) with
   [`psbootctl health`](options.md).
-- EL 8 with UEFI keeps `grubenv` on the ESP, where psboot does not look: its entries' `$kernelopts`, with `root=` in it, is
-  empty, which psboot logs. Write the arguments into the entries.
 
 In the menu `e` edits an entry for one boot and `c` opens a command line (`help`); under Secure Boot there is no
 editor, command line or shell. systemd-boot's keys work too (`h` lists them): `d`/`D` keep the entry as the default and `t`/`T` the
