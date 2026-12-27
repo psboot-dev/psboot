@@ -1,6 +1,6 @@
 //! The OS started from here, as systemd-boot starts it, for a boot that shows no menu and whose entry is a plain one on
-//! a partition of psboot's own disk that the firmware reads, but with `psboot.direct=0`. What the files and variables mean is
-//! psboot-formats', as in psboot's Linux; whatever only that can do, or a doubt, leaves the boot to it.
+//! a partition of psboot's own disk that the firmware reads, but with `psboot.direct=0`. What the files and variables
+//! mean is psboot-formats', as in psboot's Linux; whatever only that can do, or a doubt, leaves the boot to it.
 use crate::console::{Asks, Key};
 use crate::efi::{self, free_pages, pages, pages_of, tables};
 use crate::file::{self, File, names};
@@ -136,9 +136,9 @@ type List = Vec<(Source, Entry)>;
 
 const ELSEWHERE: Why = "the entry asked for is not on psboot's disk";
 
-/// The entry that boots, by its list's place in `lists` and its own there: the first `named`, else the first that one of
-/// `wants` is; of those in `programs`, a list after these, only by its full name. None: the default one of the first list
-/// ([`default`]). An error for a name psboot's Linux may know (another disk's entry, Windows).
+/// The entry that boots, by its list's place in `lists` and its own there: the first `named`, else the first that one
+/// of `wants` is; of those in `programs`, a list after these, only by its full name. None: the default one of the
+/// first list ([`default`]). An error for a name psboot's Linux may know (another disk's entry, Windows).
 fn pick(lists: &[&List], programs: &List, named: Option<&str>, wants: &[Want]) -> Result<Option<(usize, usize)>, Why> {
     let once = named.map(|n| Want { name: n.into(), good: false, once: false });
     for w in once.iter().chain(wants) {

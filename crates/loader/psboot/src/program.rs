@@ -1,7 +1,7 @@
 //! EFI programs that are not Linux, as systemd-boot offers them: a Type #1 entry's `efi` that names no UKI or its
 //! `efi-next-boot`, and the ones found on their own (auto-osx, auto-efi-shell, auto-efi-default). psboot is
-//! Linux and cannot start one as psboot-stub does without a menu: the firmware does after a restart, through a boot option of psboot's that
-//! BootNext names, and verifies it as its Secure Boot has it.
+//! Linux and cannot start one, as psboot-stub does without a menu: the firmware does after a restart, through a boot
+//! option of psboot's that BootNext names, and verifies it as its Secure Boot has it.
 use crate::{Picked, Place, Plugin, Power, Root, log, policy, reboot, title, ui};
 use psboot_chain::load;
 use psboot_core::{disk, home, uki};

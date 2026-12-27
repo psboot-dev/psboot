@@ -98,9 +98,9 @@ uki "$W/uki-locked.efi" 3 --cmdline "console=ttyS0 uki=3 lockdown=integrity"
     printf 'P*M\030\027\0\0\0psboot unmenued nothing'
 } > "$W/plugin.psb"
 
-# A case fills the ESP in $E and maybe an XBOOTLDR in $X, or a partition of the type $KIND, sets variables, and says what
-# the stub is to do: "direct", as systemd-boot; "boots" where that has nothing like it, and what the OS is to find; or
-# "psboot" and why.
+# A case fills the ESP in $E and maybe an XBOOTLDR in $X, or a partition of the type $KIND, sets variables, and says
+# what the stub is to do: "direct", as systemd-boot; "boots" where that has nothing like it, and what the OS is to find;
+# or "psboot" and why.
 entry() { # <file> <lines>
     mkdir -p "$(dirname "$1")"
     printf '%s\n' "${@:2}" > "$1"
@@ -225,7 +225,7 @@ case_ext4_root() { # in a root's /boot
 }
 boots() { # <entry> [<the type of $X's partition>]
     WANT=boots KIND="${2:-$KIND}"
-    FOUND=("cmdline=console=ttyS0 entry=$1" "LoaderEntrySelected=$(sed 's/+[0-9-]*//' <<< "$1")")
+    FOUND=("cmdline=console=ttyS0 entry=$1" "LoaderEntrySelected=${1/+3}")
 }
 case_root() { # a root's /boot, on a partition of its own without a type for it as bootc makes one, after a locked one
     mkdir "$X/boot"
@@ -539,7 +539,8 @@ held() { # QMP's commands that keep $HOLD down
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" THEIRS="" DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() json=() v
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" THEIRS=""
+    local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() json=() v
     mkdir -p "$E" "$X"
     "case_$1" "$1"
     for v in "${VARS[@]}"; do
