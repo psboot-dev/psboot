@@ -608,7 +608,7 @@ const SIGNED: &str = "lockdown=integrity";
 
 /// psboot-stub's SBAT generation: raised by hand with a fix of a Secure Boot bug, so that shim can revoke the stubs
 /// before it.
-const SBAT_GENERATION: u32 = 1;
+const SBAT_GENERATION: u32 = 2;
 
 /// The UKI's .sbat, which shim checks: ukify's two rows and psboot's own.
 fn sbat() -> String {
@@ -1078,7 +1078,7 @@ mod tests {
         let s = sbat();
         assert!(s.starts_with("sbat,1,") && s.ends_with('\n'));
         assert!(s.lines().all(|l| l.split(',').count() == 6));
-        let own = format!("psboot,1,psboot,psboot-stub,{},https://", env!("CARGO_PKG_VERSION"));
+        let own = format!("psboot,2,psboot,psboot-stub,{},https://", env!("CARGO_PKG_VERSION"));
         assert!(s.lines().nth(2).is_some_and(|l| l.starts_with(&own)), "{s}");
     }
 
