@@ -232,6 +232,22 @@ case_ext4_root() { # in a root's /boot
     ext4 "$X/boot"
     boots a.conf "$ROOT"
 }
+# shellcheck disable=SC2016 # GRUB's variable
+case_ext4_grubenv() { # a grubenv that is a link to the ESP, as EL 8 makes it: its variables and the saved default
+    kernel "$X"
+    entry "$X/loader/entries/a.conf" "linux /vmlinuz" "initrd /initrd-1" 'options $kernelopts entry=a'
+    os "$X" b.conf
+    mkdir -p "$X/grub2" "$X/efi"
+    ln -s ../efi/EFI/redhat/grubenv "$X/grub2/grubenv"
+    entry "$E/EFI/redhat/grubenv" "# GRUB Environment Block" "saved_entry=a" "kernelopts=console=ttyS0 ro" "################"
+    ext4 "$X"
+    WANT=boots FOUND=("cmdline=console=ttyS0 ro entry=a" "LoaderEntrySelected=a.conf")
+}
+case_ext4_grubenvs() { # of two the stub cannot tell which
+    case_ext4_grubenv
+    entry "$E/EFI/centos/grubenv" "# GRUB Environment Block"
+    WANT="psboot GRUB's variables are on an ESP, where is not clear"
+}
 case_ext4_unsigned() { # a driver that Secure Boot refuses
     case_ext4
     SECURE=1 WANT="psboot a partition that may have entries, which the firmware does not read"

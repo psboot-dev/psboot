@@ -66,6 +66,13 @@ impl Entry {
 /// own.
 pub const DIRS: [&str; 4] = ["boot/grub2", "grub2", "boot/grub", "grub"];
 
+/// The path on the ESP of a file of [`DIRS`] that is a link to it by where the ESP is mounted, as EL 8's grubenv with
+/// UEFI: `../efi/EFI/redhat/grubenv`.
+pub fn on_esp(link: &str) -> Option<&str> {
+    let path = ["../efi/", "/boot/efi/"].iter().find_map(|efi| link.strip_prefix(efi))?;
+    (!path.split('/').any(|part| part == "..")).then_some(path)
+}
+
 /// The most of a `grub.cfg` or `grubenv` that is read.
 pub const MAX: u64 = 1 << 20;
 
@@ -375,6 +382,13 @@ pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_to_the_esp() {
+        assert_eq!(on_esp("../efi/EFI/redhat/grubenv"), Some("EFI/redhat/grubenv"));
+        assert_eq!(on_esp("/boot/efi/EFI/rocky/grubenv"), Some("EFI/rocky/grubenv"));
+        assert_eq!([on_esp("../efi/../grubenv"), on_esp("../grub/grubenv"), on_esp("/efi/x")], [None; 3]);
+    }
 
     fn words(line: &str, vars: &BTreeMap<String, String>) -> Vec<String> {
         super::words(line, vars, &mut VALUES_MAX.clone()).unwrap()

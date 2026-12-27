@@ -22,7 +22,8 @@ says so of these:
 - a UKI's `.dtbauto` is chosen by the DeviceTree psboot's kernel has, and a panel in its hardware IDs is the one
   Linux finds connected, not the firmware's EDID; psboot's own UKI's `.dtbauto` is chosen by the DeviceTree alone
 - an entry's `$name`s, which GRUB fills in and systemd-boot keeps as they are (Fedora's `$tuned_initrd`), are
-  filled in from the `grub2/grubenv` of its file system, as GRUB does: one it does not set is empty
+  filled in from the `grub2/grubenv` of its file system, or of the disk's ESP where that is a link to it (EL 8), as GRUB
+  does: one it does not set is empty
 - where nothing of systemd-boot's names a default entry, it is the one the GRUB of the same file system would start
   ([The menu](install.md#the-menu)), not the first
 - without one asked for by name, the entry that boots is of the first partition that has any, an XBOOTLDR before the ESP,

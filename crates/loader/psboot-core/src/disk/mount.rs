@@ -60,6 +60,24 @@ pub fn whole(at: &Path) -> Option<(String, Option<String>)> {
     Some((fs.uuid, subvolume_in(&info, at)))
 }
 
+/// What `read` finds on an ESP, mounted for it, of the disk that the file system mounted on `at` is on: the first that has
+/// it.
+pub fn on_esp<T>(at: &Path, read: &dyn Fn(&Path) -> Option<T>) -> Option<T> {
+    const ESP: &CStr = c"/tmp/psboot-esp";
+    let dev = device_in(&fs::read_to_string("/proc/self/mountinfo").ok()?, at)?;
+    fs::create_dir_all(text(ESP)).ok()?;
+    let found = std::cell::RefCell::new(None);
+    Sysfs.colocated(&dev, &|d| {
+        if d == dev || peek_as(d, ESP, false, kind(d)).is_err() {
+            return false;
+        }
+        *found.borrow_mut() = read(Path::new(text(ESP)));
+        umount(ESP);
+        found.borrow().is_some()
+    });
+    found.into_inner()
+}
+
 fn device_in(info: &str, at: &Path) -> Option<PathBuf> {
     let at = at.to_str()?;
     let line = info.lines().rfind(|l| l.split(' ').nth(4) == Some(at))?;

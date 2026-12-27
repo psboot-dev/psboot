@@ -138,11 +138,22 @@ impl<'a> Mounted<'a> {
         self.real(listed.strip_prefix(self.0).ok()?).filter(|f| f.is_file())
     }
 
-    /// The text of GRUB's file `rel` on the root; None when it is not there or does not read.
+    /// The text of GRUB's file `rel` on the root, or on the ESP of its disk where it is a link to that; None when it is
+    /// not there or does not read.
     fn text(self, rel: &str) -> Option<String> {
-        let f = self.real(rel).filter(|f| f.is_file())?;
+        let Some(f) = self.real(rel).filter(|f| f.is_file()) else {
+            // Only psboot mounts one for it: in the OS the ESP is mounted.
+            let on_esp = self.on_esp(rel).filter(|_| self.0 == Path::new(MNT))?;
+            return crate::disk::on_esp(self.0, &|esp| Mounted(esp).text(&on_esp));
+        };
         let max = if rel.ends_with("grubenv") { ENV_MAX } else { grub::MAX };
         psboot_rt::read_text(&f, max).map_err(|e| log!("{}: {e}", f.display())).ok()
+    }
+
+    /// The path on the ESP that GRUB's file `rel` is a link to ([`grub::on_esp`]).
+    fn on_esp(self, rel: &str) -> Option<String> {
+        let (dir, name) = rel.rsplit_once('/')?;
+        grub::on_esp(fs::read_link(self.real(dir)?.join(name)).ok()?.to_str()?).map(String::from)
     }
 
     /// The entry of `list`, the root's, that boots when none is asked for: the one GRUB would start, else the first. One
@@ -617,6 +628,20 @@ mod tests {
         let [(_, e)] = &Mounted(&d).entries()[..] else { panic!() };
         assert_eq!(e.initrd, ["/i.img"]);
         assert_eq!(options(e), ["ro", "x"]);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// EL 8 with UEFI: the grubenv is a link to the ESP, by where that is mounted.
+    #[test]
+    fn a_grubenv_on_the_esp() {
+        let link = "-> ../efi/EFI/redhat/grubenv";
+        let d =
+            root("grubenv-esp", &[("grub2/grubenv", link), ("esp/EFI/redhat/grubenv", "kernelopts=root=UUID=a ro\n")]);
+        fs::create_dir(d.join("efi")).unwrap();
+        assert_eq!(Mounted(&d).text("grub2/grubenv"), None);
+        let on_esp = Mounted(&d).on_esp("grub2/grubenv").unwrap();
+        assert_eq!(Mounted(&d.join("esp")).text(&on_esp).unwrap(), "kernelopts=root=UUID=a ro\n");
+        assert_eq!([Mounted(&d).on_esp("esp/EFI/redhat/grubenv"), Mounted(&d).on_esp("grub/grubenv")], [None, None]);
         fs::remove_dir_all(d).unwrap();
     }
 
