@@ -236,9 +236,9 @@ impl<'a> Source<'a> {
 
     fn held_with(&self, signed: impl FnOnce() -> Result<Option<Signed>, Refused>) -> Result<Held, Refused> {
         let bad = |e: String| format!("{}: {e}", self.image);
-        // Not the signature's digest: the same files signed again are the same bundle.
+        // Not the signature's digest, nor its list's, which names the tag: the same files are the same bundle.
         let mut all = self.titles()?;
-        all.retain(|(t, _)| t != SIGNATURE);
+        all.retain(|(t, _)| t != SIGNATURE && t != SUMS);
         let digests = all.iter().map(|(_, d)| d.as_str()).collect::<Vec<_>>().join(" ");
         all.retain(|(t, _)| kept(t));
         let mut names: Vec<&str> = all.iter().map(|(t, _)| t.as_str()).collect();
@@ -297,7 +297,8 @@ impl From<Refused> for String {
     }
 }
 
-/// What an artifact holds: the bundle's files and the digest of each, those of all its layers, and when it was signed.
+/// What an artifact holds: the bundle's files and the digest of each, those of all its layers but the signature's, and
+/// when it was signed.
 struct Held {
     files: Vec<(String, String)>,
     digests: String,
@@ -383,26 +384,32 @@ fn put_new(image: &str, variant: Option<String>, stored: Option<&Layout>, signer
         .map_err(|e| format!("the kernel bundle, which the image needs: {e}"))?;
     variant.map_or(Ok(()), |v| {
         log(&format!("{v} follows once the system has started"));
-        follow(&var.join(DIR), &v, of(&v).as_ref())?;
+        follow(&var.join(DIR), &v, of(&v).as_ref(), None)?;
         let due = var.join(DUE);
         File::create(&due).map_err(|e| at(&due, e))?;
         label(&due, VAR_LIB_LABEL).map(drop)
     })
 }
 
-/// The next update of the bundle in `dir` is from the artifact `image`, which `signer` signs, and whose signing time
-/// says nothing against this one's.
-fn follow(dir: &Path, image: &str, signer: Option<&Signer>) -> Res {
+/// The next update of the bundle in `dir` is from the artifact `image`, which `signer` signs. `time`: when it signed
+/// these files there; without one, any time of that artifact's is new enough.
+fn follow(dir: &Path, image: &str, signer: Option<&Signer>, time: Option<i64>) -> Res {
     let write = |name: &str, line: String| fs::write(dir.join(name), line).map_err(|e| at(&dir.join(name), e));
+    // First: the time is the artifact's before.
+    match fs::remove_file(dir.join(SIGNED)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(at(&dir.join(SIGNED), e)),
+        _ => {}
+    }
     if let Some(s) = signer {
         write(SIGNER, format!("{s}\n"))?;
         label(&dir.join(SIGNER), VAR_LIB_LABEL)?;
     }
     write(IMAGE, format!("{image}\n"))?;
-    match fs::remove_file(dir.join(SIGNED)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(at(&dir.join(SIGNED), e)),
-        _ => Ok(()),
+    if let Some(t) = time {
+        write(SIGNED, format!("{t}\n"))?;
+        label(&dir.join(SIGNED), VAR_LIB_LABEL)?;
     }
+    Ok(())
 }
 
 /// The [`HOOK`] of the bundle in `var`, of the root an install made on [`runtime::TARGET`], when it has one.
@@ -538,9 +545,9 @@ fn put_held(source: &Source, held: Held, to: &To, running: Option<&Running>) -> 
         && names.iter().all(|f| dir.join(f).is_file())
     {
         log(&format!("{}: the kernel bundle from {from} is current", dir.display()));
-        // The same files under another tag: updates come from that one now.
-        if !same {
-            follow(dir, image, source.signer.filter(|_| !to.psboot))?;
+        // The same files under another tag, or signed since: updates come from that one now.
+        if !same || (held.time.is_some() && !dir.join(SIGNED).is_file()) {
+            follow(dir, image, source.signer.filter(|_| !to.psboot), held.time)?;
         }
         return Ok(false);
     }
@@ -933,6 +940,12 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(var.join(DIR).join(SIGNED)).unwrap(), "5\n");
         assert_eq!(of_var().as_ref(), Some(&signer));
         assert_eq!(take("k1", "k1", Some("s2"), 6), Ok(false), "signed again");
+        // The same files under another tag, whose list differs by its name alone.
+        assert_eq!(text(&var.join(DIR).join(DIGESTS)).unwrap().split(' ').count(), 5);
+        fs::write(var.join(DIR).join(IMAGE), "registry.invalid/o/platform:pr-1\n").unwrap();
+        assert_eq!(take("k1", "k1", Some("s"), 5), Ok(false));
+        assert_eq!(image(Some(&var), None).as_deref(), Some(B));
+        assert_eq!(text(&var.join(DIR).join(SIGNED)).as_deref(), Some("5"));
         assert!(take("k0", "k0", Some("s"), 4).unwrap_err().contains("was signed before"));
         assert_eq!(kernel().as_deref(), Some("k1"));
         assert_eq!(take("k2", "k2", Some("s"), 7), Ok(true));
@@ -942,7 +955,7 @@ pub(crate) mod tests {
         assert_eq!(take("k3", "k3", Some("s"), 6), Ok(true));
         assert!(take("k0", "k0", Some("s"), 4).unwrap_err().contains("was signed before"));
         let ogc = Signer { image: "registry.invalid/o/platform:latest-ogc".into(), ..signer.clone() };
-        follow(&var.join(DIR), &ogc.image, Some(&ogc)).unwrap();
+        follow(&var.join(DIR), &ogc.image, Some(&ogc), None).unwrap();
         assert_eq!(of_var(), Some(ogc));
         assert_eq!(image(Some(&var), None).as_deref(), Some("registry.invalid/o/platform:latest-ogc"));
         assert!(!var.join(DIR).join(SIGNED).exists());
