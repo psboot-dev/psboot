@@ -8,13 +8,19 @@
 #   OVMF=<OVMF_CODE.fd>        default: Ubuntu's; its variables beside it
 #   JOBS=<n>                   machines at once, default 4
 #   SYSTEMD_BOOT=<directory>   systemd-boot, its stub: default the distribution's
+#   DRIVERS=<directory>        rEFInd's file system drivers, for the cases with ext4; without them those are left out
 # shellcheck disable=SC2317,SC2329 # the cases are called by name
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 STUB="$(realpath "$1")" LINUX="$(realpath "$2")" OUT="$(realpath -m "$3")"
 shift 3
 OVMF="${OVMF:-/usr/share/OVMF/OVMF_CODE_4M.fd}" SD="${SYSTEMD_BOOT:-/usr/lib/systemd/boot/efi}" JOBS="${JOBS:-4}"
+DRIVERS="${DRIVERS:-/usr/share/refind/refind/drivers_x64}"
 export SOURCE_DATE_EPOCH=0
+ESP=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
+XBOOTLDR=BC13C2FF-59E6-4262-A352-B275FD6F7172
+ROOT=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709 # x86-64's
+DATA=0FC63DAF-8483-4772-8E79-3D69D8477DE4
 ID=6b6f6f74-0000-4000-8000-00000000000 # and a digit
 LOADER=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 PSBOOT="$(sed -n 's/^pub const GUID: &str = "\(.*\)";/\1/p' "$HERE/../crates/lib/psboot-chain/src/lib.rs")"
@@ -92,7 +98,8 @@ uki "$W/uki-locked.efi" 3 --cmdline "console=ttyS0 uki=3 lockdown=integrity"
     printf 'P*M\030\027\0\0\0psboot unmenued nothing'
 } > "$W/plugin.psb"
 
-# A case fills the ESP in $E and maybe an XBOOTLDR in $X, sets variables, and says what the stub is to do: "direct", or
+# A case fills the ESP in $E and maybe an XBOOTLDR in $X, or a partition of the type $KIND, sets variables, and says what
+# the stub is to do: "direct", as systemd-boot; "boots" where that has nothing like it, and what the OS is to find; or
 # "psboot" and why.
 entry() { # <file> <lines>
     mkdir -p "$(dirname "$1")"
@@ -192,6 +199,61 @@ case_xbootldr() { # the entries on their own boot partition, loader.conf on the 
     os "$X" a.conf "sort-key a"
     os "$X" b+1.conf "sort-key b"
     entry "$E/loader/loader.conf" "default b*"
+}
+ext4() { # <the directory of $X that is /boot>: `loader` and `boot` links, as ostree makes them
+    mv "$1/loader" "$1/loader.1"
+    ln -s loader.1 "$1/loader"
+    ln -s . "$1/boot"
+    mkdir -p "$E/EFI/systemd/drivers"
+    cp "$DRIVERS/ext4_x64.efi" "$E/EFI/systemd/drivers/"
+    FS=ext4
+}
+case_ext4() { # a boot partition that a driver reads, its UKI there once
+    entry "$E/loader/loader.conf" "default a.conf"
+    kernel "$X"
+    os "$X" a.conf
+    mkdir -p "$X/EFI/Linux"
+    cp "$W/uki-1.efi" "$X/EFI/Linux/test.efi"
+    ext4 "$X"
+}
+case_ext4_root() { # in a root's /boot
+    mkdir "$X/boot"
+    kernel "$X/boot"
+    os "$X/boot" a.conf
+    ext4 "$X/boot"
+    boots a.conf "$ROOT"
+}
+boots() { # <entry> [<the type of $X's partition>]
+    WANT=boots KIND="${2:-$KIND}"
+    FOUND=("cmdline=console=ttyS0 entry=$1" "LoaderEntrySelected=$(sed 's/+[0-9-]*//' <<< "$1")")
+}
+case_root() { # a root's /boot, on a partition of its own without a type for it as bootc makes one, after a locked one
+    mkdir "$X/boot"
+    kernel "$X/boot"
+    os "$X/boot" a.conf "linux /boot/vmlinuz"
+    os "$X/boot" b+3.conf
+    entry "$E/loader/loader.conf" "default b.conf"
+    printf 'LUKS\272\276' > "$W/$1/before"
+    boots b+3.conf "$DATA"
+    FOUND+=("LoaderBootCountPath=\\loader\\entries\\b+2-1.conf")
+}
+case_two() { # the XBOOTLDR's go before the ESP's
+    kernel "$E"
+    os "$E" a.conf
+    kernel "$X"
+    os "$X" z.conf
+    boots z.conf
+}
+case_two_named() { # one asked for on the ESP
+    case_two
+    entry "$E/loader/loader.conf" "default a.conf"
+    boots a.conf
+}
+case_two_esps() { # none on the one psboot is on
+    kernel "$X"
+    os "$X" a.conf
+    entry "$E/loader/loader.conf" "timeout 0"
+    boots a.conf "$ESP"
 }
 case_oneshot() { # LoaderEntryOneShot goes before the default, and is gone after
     kernel "$E"
@@ -313,18 +375,22 @@ case_bundle() {
     mkdir -p "$E/psboot/kernel"
     WANT="psboot a plugin it may need, or a kernel, in psboot's directory"
 }
-case_two() {
+case_unread() { # a root before the entries, of which the firmware cannot tell whether it has some
+    case_two_esps
+    echo > "$W/$1/before"
+    KIND=$DATA WANT="psboot a partition that may have entries, which the firmware does not read"
+}
+case_loader_conf() { # where the entries are, none on the ESP
     case_xbootldr
-    kernel "$E"
-    os "$E" c.conf
-    WANT="psboot entries on both the ESP and XBOOTLDR"
+    mv "$E/loader/loader.conf" "$X/loader/"
+    WANT="psboot a loader.conf beside the entries and none beside psboot"
 }
 case_elsewhere() {
     case_order
     entry "$E/loader/loader.conf" "default auto-windows"
-    WANT="psboot the entry asked for is not on the ESP or XBOOTLDR"
+    WANT="psboot the entry asked for is not on psboot's disk"
 }
-case_none() { WANT="psboot no entries on the ESP or XBOOTLDR"; }
+case_none() { WANT="psboot no entries on psboot's disk"; }
 case_menu() {
     case_order
     entry "$E/loader/loader.conf" "timeout 1"
@@ -379,12 +445,17 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     truncate -s 322M "$d/disk"
     # Its GUIDs always the same: the firmware measures them.
     {
-        printf '%s\n' "label: gpt" "label-id: ${ID}0" "start=2048, size=200M, type=uefi, uuid=${ID}1"
-        [ -z "$(ls -A "$d/../xbootldr")" ] ||
-            echo "size=100M, type=BC13C2FF-59E6-4262-A352-B275FD6F7172, uuid=${ID}2"
+        printf '%s\n' "label: gpt" "label-id: ${ID}0" "start=1MiB, size=200M, type=$ESP, uuid=${ID}1"
+        [ ! -e "$d/../before" ] || echo "start=302MiB, size=4M, type=$ROOT, uuid=${ID}3"
+        [ -z "$(ls -A "$d/../xbootldr")" ] || echo "start=201MiB, size=100M, type=$KIND, uuid=${ID}2"
     } | sfdisk -q "$d/disk"
     part "$d/disk" 1 200 "$d/esp"
-    [ -z "$(ls -A "$d/../xbootldr")" ] || part "$d/disk" 201 100 "$d/../xbootldr"
+    [ ! -e "$d/../before" ] || dd if="$d/../before" of="$d/disk" bs=1M seek=302 conv=notrunc status=none
+    if [ "$FS" = ext4 ]; then
+        mke2fs -q -t ext4 -E offset=$((201 << 20)) -d "$d/../xbootldr" "$d/disk" 100M
+    elif [ -n "$(ls -A "$d/../xbootldr")" ]; then
+        part "$d/disk" 201 100 "$d/../xbootldr"
+    fi
     [ -z "$READONLY" ] || mattrib -i "$d/disk@@1M" +r "::$READONLY"
     if [ -n "$SECURE" ]; then
         firmware="${OVMF%.fd}.secboot.fd"
@@ -428,7 +499,8 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     # 259 keeps the case of a counted UKI's name in its id, where those before and after it do not.
     [ "${d##*/}" = stub ] || sed -i '/^LoaderEntr/s/=.*/\L&/' "$d/found"
     { mdir -/ -b -i "$d/disk@@1M" ::/loader ::/EFI/Linux 2> /dev/null || :; } | sort | sed 's/^/file /' >> "$d/found"
-    [ -z "$(ls -A "$d/../xbootldr")" ] || mdir -/ -b -i "$d/disk@@201M" ::/loader | sort | sed 's/^/XBOOTLDR file /' >> "$d/found"
+    [ ! -e "$d/../xbootldr/loader" ] || [ -n "$FS" ] ||
+        mdir -/ -b -i "$d/disk@@201M" ::/loader | sort | sed 's/^/XBOOTLDR file /' >> "$d/found"
     if [ -e "$d/esp/loader/random-seed" ]; then
         mtype -i "$d/disk@@1M" ::/loader/random-seed | cmp -s - "$d/esp/loader/random-seed" && echo "seed kept" || echo "seed replaced"
     fi >> "$d/found"
@@ -445,9 +517,9 @@ held() { # QMP's commands that keep $HOLD down
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" THEIRS="" DISK=nvme,serial=1 json=() v
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" THEIRS="" DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() json=() v
     mkdir -p "$E" "$X"
-    "case_$1"
+    "case_$1" "$1"
     for v in "${VARS[@]}"; do
         json+=("{\"name\":\"${v%%=*}\",\"guid\":\"$LOADER\",\"attr\":7,\"data\":\"$(printf '%s\0' "${v#*=}" | iconv -t UTF-16LE | od -An -v -tx1 | tr -d ' \n')\"}")
     done
@@ -463,6 +535,8 @@ try() { # <case>
         ! grep -qF "QEMU: 124" "$OUT/$1.stub.found" &&
             diff -u --label systemd-boot --label psboot-stub "$OUT/$1.sdboot.found" "$OUT/$1.stub.found" > "$OUT/$1.diff" &&
             grep -qE "^cmdline=|^no end" "$OUT/$1.stub.found" && echo "$1: as systemd-boot" && return
+    elif [ "$WANT" = boots ]; then
+        printf '%s\n' "${FOUND[@]}" | grep -vxFf "$OUT/$1.stub.found" > "$OUT/$1.diff" || { echo "$1: boots, ${FOUND[0]}" && return; }
     elif [ "$WANT" = restart ]; then
         grep -qF "no end (QEMU: 0)" "$OUT/$1.stub.found" && grep -q "a+2-1.conf" "$OUT/$1.stub.found" && echo "$1: restarted" && return
     else
@@ -474,6 +548,7 @@ try() { # <case>
     return 1
 }
 
+[ -d "$DRIVERS" ] || { echo "no $DRIVERS: without the cases with ext4" && unset -f case_ext4 case_ext4_root; }
 # shellcheck disable=SC2046 # names, a word each
 [ $# -gt 0 ] || set -- $(declare -F | sed -n 's/^declare -f case_//p')
 bad=0
