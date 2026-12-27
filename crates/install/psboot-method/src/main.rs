@@ -14,10 +14,10 @@ use sys::Res;
 
 /// The method contract this method speaks. The installer names its own in METHOD_CONTRACT.
 /// .github/workflows/runtime.yml tags the runtime with it.
-const CONTRACT: &str = "4";
+const CONTRACT: &str = "5";
 
 const USAGE: &str = "\
-The bootc install method, which an installer runs in its runtime (method contract 4).
+The bootc install method, which an installer runs in its runtime (method contract 5).
 
 Usage (an installer's `method` command runs it, and its --target, where it has one, stands for DRIVE; on the PS5:
 sudo ps5-install method convert --target m2|usb ...):

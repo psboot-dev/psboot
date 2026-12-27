@@ -564,7 +564,7 @@ mod tests {
         assert_eq!(run(NEEDS, Ostree, true), "prepared");
         assert_eq!(run(NEEDS, Composefs, false), "prepared");
         assert_eq!(run("composefs initramfs:a a\n", Composefs, true), "prepared");
-        assert_eq!(fs::read_to_string(rt.join("asked")).unwrap(), "4 backends\n".repeat(6));
+        assert_eq!(fs::read_to_string(rt.join("asked")).unwrap(), "5 backends\n".repeat(6));
     }
 
     /// After prepare: undone, its error and the undo's said; not after a failed prepare.
