@@ -411,6 +411,15 @@ case_returns() { # without a counter
     returns "$E" a.conf
     WANT="psboot a.conf did not start (0x8000000000000001) with its menu"
 }
+case_returns_initrds() { # with initrds, which the stub had read
+    kernel "$E"
+    returns "$E" a.conf
+    # MajorImageVersion: a program that takes initrds
+    pe=$(od -An -tu4 -j60 -N4 "$E/none.efi" | tr -d ' ')
+    printf '\001\000' | dd of="$E/none.efi" bs=1 seek=$((pe + 24 + 44)) conv=notrunc status=none
+    printf '%s\n' "initrd /initrd-1" "initrd /initrd-2" >> "$E/loader/entries/a.conf"
+    WANT="psboot a.conf did not start (0x8000000000000001) with its menu"
+}
 case_own_menu() { # psboot.menu= on psboot's own command line
     case_order
     PSBOOT_EFI="$W/psboot-menu.efi" WANT="psboot the menu always shows with its menu"
