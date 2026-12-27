@@ -134,12 +134,12 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
 - `hook <event> <root>`: `<root>` is where the system is that it is for, writable, with its /var in place; the bundle's
   other files are beside the program (`${0%/*}`). psboot knows nothing of what it does. `install`: a new root, never
   booted, once the bundle is in it; run by psboot-install in the installer's runtime (a shell and the usual tools are
-  there, the machine's /dev, /proc and /sys, a /tmp and the install's /etc/resolv.conf), without a terminal. Nothing is
-  mounted in `<root>`: a hook that chroots into it mounts what it needs there, and unmounts it. The network is the
-  install's, and an install from a drive may have none. `setup`: the system that runs, its root `/`; run by
-  `psbootctl setup` there, or whoever sets a bundle up, as root. It may be run again, and does nothing and exits 0 for an
-  event it does not know. Its output goes to the log. Any exit status but 0 is a failure, which is logged and stops
-  nothing: what a boot needs is not for the hook.
+  there, / is a mount, the machine's /dev, /proc and /sys, a /tmp and the install's /etc/resolv.conf), without a
+  terminal. Nothing is mounted in `<root>`: a hook that chroots into it mounts what it needs there, and unmounts it. The
+  network is the install's, and an install from a drive may have none. `setup`: the system that runs, its root `/`; run
+  by `psbootctl setup` there, or whoever sets a bundle up, as root. It may be run again, and does nothing and exits 0
+  for an event it does not know. Its output goes to the log. Any exit status but 0 is a failure, which is logged and
+  stops nothing: what a boot needs is not for the hook.
 - The artifact: an OCI artifact, a layer a file, named by its `org.opencontainers.image.title`. `vmlinuz`,
   `bundle.img`, `cmdline`, `release` and `native` must be there, and no file may be over 256 MiB: psboot-install
   takes none, and `psboot-build bundle` fails. psboot-install puts every other file it has beside them too, also one it
