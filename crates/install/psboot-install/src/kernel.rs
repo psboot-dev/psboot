@@ -99,9 +99,8 @@ pub fn command(
 pub fn for_psboot(dir: &Path, default: Option<String>, variants: &[(String, String)], identity: Option<String>) -> Res {
     let image = image(None, default.as_deref()).ok_or_else(|| format!("no kernel bundle named: {ENV}= names one"))?;
     let signer = signer_of(&image, default.as_deref(), variants, identity, &[]);
-    if !dir.is_dir() {
-        return Err(format!("{}: no such directory", dir.display()));
-    }
+    // Whole: a relative one can have an empty parent, which takes no label.
+    let dir = &dir.canonicalize().map_err(|e| at(dir, e))?;
     let source = Source::of(&image, None, signer.as_ref());
     put_held(&source, source.held()?, &To::psboot(dir), None).map(drop)
 }
