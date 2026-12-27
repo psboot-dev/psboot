@@ -24,14 +24,21 @@ ubuntu-24.04) url=https://cloud-images.ubuntu.com/releases/noble/release/ubuntu-
 arch) url=https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2 ;;
 opensuse) url=https://download.opensuse.org/tumbleweed/appliances/openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2 ;;
 almalinux) url=https://repo.almalinux.org/almalinux/10/cloud/x86_64/images/AlmaLinux-10-GenericCloud-latest.x86_64.qcow2 ;;
+# 3.24 and later start by Limine, whose entries psboot does not read.
+alpine) url="$(newest https://dl-cdn.alpinelinux.org/alpine/v3.23/releases/cloud 'nocloud_alpine-[0-9.]*-x86_64-uefi-tiny-r[0-9]*\.qcow2')" ;;
 *) echo "$NAME: not a distribution known here" >&2; exit 2 ;;
 esac
 echo "$NAME: $url"
 curl -fsSL --retry 3 -o "$W/disk.qcow2" "$url"
 qemu-img convert -O raw "$W/disk.qcow2" "$W/disk.img"
 rm "$W/disk.qcow2"
+if [ "$NAME" = alpine ]; then
+    # 142 MiB, too small for a bundle.
+    truncate -s 2G "$W/disk.img"
+    echo ', +' | sfdisk -q -N 2 "$W/disk.img"
+fi
 
-# What the system says of itself once it is up, then its end.
+# What the system says of itself once it is up, then its end; alpine's below, by OpenRC.
 mkdir -p "$W/run/systemd/system/multi-user.target.wants"
 cat > "$W/run/psboot-test.sh" <<'CHECKS'
 exec >/dev/ttyS1 2>&1
@@ -70,6 +77,39 @@ CHECKS
 printf '%s\n' '[Unit]' After=basic.target '[Service]' Type=exec 'ExecStart=/bin/bash /run/psboot-test.sh' \
     > "$W/run/systemd/system/psboot-test.service"
 ln -s ../psboot-test.service "$W/run/systemd/system/multi-user.target.wants/"
+cat > "$W/openrc.sh" <<'CHECKS'
+#!/bin/sh
+# In the background: the services after this one start only once it ends.
+[ "${1:-}" = go ] || { setsid sh "$0" go < /dev/null > /dev/null 2>&1 & exit 0; }
+exec >/dev/ttyS1 2>&1
+for _ in $(seq 30); do
+    ! rc-service psboot-kernel-up status || break
+    sleep 1
+done
+k="$(uname -r)" r=/run/psboot-kernel
+say() { echo "PSBOOT-TEST $*"; }
+say uname "$k"
+say modules "$(grep "/lib/modules/$k " /proc/self/mountinfo)"
+say kernels "$(cd /lib/modules && echo *)"
+for m in dummy tun veth; do
+    [ -n "$(find "/lib/modules/$k/" -name "$m.ko*")" ] || continue
+    modprobe "$m" && grep -q "^$m " /proc/modules && say modprobe "$m"
+    break
+done
+# Its driver is a module the initramfs does not load.
+say network "$(cd /sys/class/net && echo *)"
+[ -e /run/systemd ] || say no systemd
+rc-service psboot-kernel status && rc-service psboot-kernel-up status && say services
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ ! -e /var/lib/psboot/kernel/tries ] || break
+    sleep 1
+done
+say tries "$(cat /var/lib/psboot/kernel/tries)"
+timeout 5 sh "$r/up.sh" 0
+say update "$(cat /var/lib/psboot/test-update)"
+say done
+poweroff
+CHECKS
 # As psboot-install does: below /var/lib/psboot, and a directory for the next kernel's modules.
 printf '#!/bin/sh\nmkdir -p /usr/lib/modules/psboot-test && echo "$*" > /var/lib/psboot/test-update\n' > "$W/update"
 PSBOOT_BUNDLE_NATIVE=CONFIG_PSBOOT_TEST_NATIVE PSBOOT_BUNDLE_RUN="$W/run" PSBOOT_BUNDLE_UPDATER="$W/update" "$PSBOOT_BUILD" bundle "$MODULES" "$W/bundle"
@@ -81,7 +121,9 @@ cat > "$W/platform/usr/lib/psboot/psboot-install" <<INSTALLER
 set -eu
 grep -q '^kernel=' "\$2"
 [ "\$1 \$3" = "--config kernel" ]
-mkdir -p "\$4/var/lib/psboot/kernel" "\$4/usr/lib/modules/$(cat "$W/bundle/release")"
+m="\$4/usr/lib/modules"
+[ -d "\$m" ] || m="\$4/lib/modules"
+mkdir -p "\$4/var/lib/psboot/kernel" "\$m/$(cat "$W/bundle/release")"
 cp "$W/bundle"/* "\$4/var/lib/psboot/kernel/"
 echo sha256:kernel > "\$4/var/lib/psboot/kernel/digests"
 INSTALLER
@@ -105,6 +147,7 @@ mountpoint -q "$W/m" || { echo "$NAME: no root found on its disk"; exit 1; }
 cat "$W/m/etc/fstab"
 subvol="$(awk '$2 == "/var" && $4 ~ /subvol=/ { sub(/.*subvol=/, "", $4); sub(/,.*/, "", $4); print $4 }' "$W/m/etc/fstab")"
 [ -z "$subvol" ] || sudo mount -o "subvol=$subvol" "$p" "$W/m/var"
+[ "$NAME" != alpine ] || sudo resize2fs "$p"
 setup() { sudo PSBOOT_EFI="$W/platform.efi" "$PSBOOTCTL" setup "$W/m"; }
 if [ "$NAME" = debian ]; then
     # Its cloud image leaves out busybox, which Debian's installer puts in.
@@ -114,7 +157,15 @@ if [ "$NAME" = debian ]; then
     sudo chroot "$W/m" sh -c 'apt-get -q update && DEBIAN_FRONTEND=noninteractive apt-get -qy install busybox && update-initramfs -u'
 fi
 setup
-own="$(sudo ls "$W/m/usr/lib/modules" | grep -vxF "$(cat "$W/bundle/release")" | head -1)"
+if [ "$NAME" = alpine ]; then
+    # Looks for a cloud's metadata.
+    sudo rm -f "$W/m/etc/runlevels"/*/tiny-cloud*
+    sudo install -D -m 0755 "$W/openrc.sh" "$W/m/etc/local.d/psboot-test.start"
+    sudo ln -sf /etc/init.d/local "$W/m/etc/runlevels/default/local"
+fi
+modules="$W/m/usr/lib/modules"
+[ -d "$modules" ] || modules="$W/m/lib/modules"
+own="$(sudo ls "$modules" | grep -vxF "$(cat "$W/bundle/release")" | head -1)"
 # A service the runner started meanwhile may hold the mount in a namespace of its own; psboot replays no journal.
 sudo fsfreeze -f "$W/m"
 sudo fsfreeze -u "$W/m"
@@ -138,9 +189,16 @@ check "PSBOOT-TEST modules .*psboot-kernel\[*/modules" "/usr/lib/modules is not 
 check "PSBOOT-TEST kernels .*$own" "the distribution's own kernel $own is hidden"
 check "PSBOOT-TEST modprobe " "no module loaded from the bundle"
 ! grep -aq "PSBOOT-TEST zram 0" <<<"$log" || { echo "$NAME: no swap on zram"; bad=1; }
-case "$NAME" in arch | opensuse) admin=root ;; *) admin=tester ;; esac
-check "PSBOOT-TEST administrator $admin" "$admin cannot be root by the password given on the console"
-check "PSBOOT-TEST timer" "the update timer is not loaded"
+if [ "$NAME" = alpine ]; then
+    check "PSBOOT-TEST network .*eth0" "no driver loaded for the network's device"
+    check "PSBOOT-TEST no systemd" "/run/systemd is there without systemd"
+    check "PSBOOT-TEST services" "the OpenRC services do not run"
+    check "PSBOOT-TEST tries good" "the bundle was not marked good"
+else
+    case "$NAME" in arch | opensuse) admin=root ;; *) admin=tester ;; esac
+    check "PSBOOT-TEST administrator $admin" "$admin cannot be root by the password given on the console"
+    check "PSBOOT-TEST timer" "the update timer is not loaded"
+fi
 check "PSBOOT-TEST update kernel" "the update service did not run the updater"
 check "PSBOOT-TEST done" "not up"
 ! grep -a "PSBOOT-TEST cycle " <<<"$log" || { echo "$NAME: the bundle's units in a cycle"; bad=1; }

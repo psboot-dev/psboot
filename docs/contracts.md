@@ -194,7 +194,8 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   not a variant. It has no tries of its own. Not read under Secure Boot.
 - `/var` is a layout's (bootc's), else the root's own: in the subvolume `rootflags=subvol=` names, or where the root's
   `/etc/fstab` mounts it from.
-- `/usr/lib/modules/<release>/`, empty, in a root installed from packages: `psboot-install kernel` makes one for each
+- `/usr/lib/modules/<release>/` (`/lib/modules/<release>/` where only that is there), empty, in a root installed from
+  packages: `psboot-install kernel` makes one for each
   bundle, the bundle's unit where it can, and that binds its modules to it. Without it, as in an image, the unit binds
   the modules over all of `/usr/lib/modules`.
 - In the OS: `psboot-kernel-update.timer` runs `/run/psboot-kernel/update kernel` a few minutes after each boot and
@@ -203,6 +204,11 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   nowhere else.
 - Modules of a system extension for the bundle's kernel, in `/usr/lib/modules/<release>/extra` and `updates`, are copied
   to `updates/below` of the bundle's whenever `systemd-sysext.service` starts or reloads, by a drop-in of that.
+- systemd's files are in the archive's `usr/lib/psboot-kernel/run/systemd/` and nowhere else below `run/`: where the root's
+  init is not systemd (`/sbin/init`, or the entry's `init=`), psboot adds `usr/lib/psboot-kernel/init` to the archive and
+  `rdinit=` with it to the arguments, which takes that directory away, runs `usr/lib/psboot-kernel/initrd.sh` with an
+  empty `/run` mounted, then the initramfs' `/init`. Such a system runs `/run/psboot-kernel/os.sh` before it loads modules
+  and `/run/psboot-kernel/up.sh` in the background once it is up; `psbootctl setup` writes OpenRC's services for both.
 - Programs in the archive's `usr/lib/psboot-kernel/run/psboot-kernel/bin/` (`PSBOOT_BUNDLE_RUN=`'s, and psbootctl with
   `PSBOOT_BUNDLE_PSBOOTCTL=`) are in `/run/psboot-kernel/bin/` in the OS, with SELinux's label of `/usr/bin/true`.
 - Boot counting: a deployment without its own `psboot-bless.service` is counted when it boots the bundle and `units`

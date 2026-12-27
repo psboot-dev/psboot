@@ -44,7 +44,7 @@ jobs:
       contents: read
       pull-requests: read
     with:
-      paths: "crates/loader/psboot/src/kernel*|crates/loader/psboot-core/src/disk/mount.rs|crates/loader/psboot-core/src/kernel_bundle.rs|crates/tools/psboot-build/bundle/*|crates/tools/psboot-build/src/bundle.rs|tests/classic.sh"
+      paths: "crates/loader/psboot/src/kernel*|crates/loader/psboot-core/src/disk/mount.rs|crates/loader/psboot-core/src/kernel_bundle.rs|crates/tools/psboot-build/bundle/*|crates/tools/psboot-build/src/bundle.rs|crates/tools/psbootctl/openrc/*|crates/tools/psbootctl/src/setup.rs|tests/classic.sh"
 
   # What the runtime job builds and installs with.
   installer:
@@ -350,7 +350,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [fedora, debian, ubuntu, ubuntu-24.04, arch, opensuse, almalinux]
+        name: [fedora, debian, ubuntu, ubuntu-24.04, arch, opensuse, almalinux, alpine]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # As the build job's, whose files it tests.
