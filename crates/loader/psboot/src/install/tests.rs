@@ -70,25 +70,6 @@ fn stored_images_first_then_the_known_ones() {
     assert_eq!(net.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["bazzite", "bluefin"]);
 }
 
-/// A store of psboot 0.1: its images by the catalog beside each.
-#[test]
-fn an_older_store() {
-    let catalog = format!(
-        r#"{{"version":3,"platforms":{{"ps5":{{"method":"bootc","images":[
-  {{"name":"bazzite","image":"{O}bazzite:stable","tag":"stable","digest":"{}"}},
-  {{"name":"bluefin","image":"{O}bluefin:stable","tag":"stable","digest":"{}"}}]}}}}}}"#,
-        d('a'),
-        d('b')
-    );
-    let l = Layout { catalog: Some(catalog.into_bytes()), ..stored("sdb", &d('a'), "") };
-    let got = images(&[l, runtime("sdb", ARCH)], &[]);
-    assert_eq!(got.len(), 1);
-    assert_eq!(
-        (got[0].name.as_str(), &got[0].image, got[0].offline),
-        ("ps5-bazzite stable", &format!("{O}bazzite:stable"), true)
-    );
-}
-
 fn drive(name: &str, size: u64, usb: bool, model: &str, parts: &[(&str, &str, &str)]) -> Drive {
     let parts = parts
         .iter()

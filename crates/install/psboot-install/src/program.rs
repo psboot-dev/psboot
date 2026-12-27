@@ -101,8 +101,6 @@ impl Args {
                 "-h" | "--help" => a.help = switch()?,
                 "--to" => a.to = Some(value()?),
                 "--channel" => a.channel = Some(value()?),
-                // psboot 0.1's.
-                "--catalog" => eprintln!("--catalog {} is not read any more: IMAGE is a reference", value()?),
                 "--settings" => a.settings = Some(value()?),
                 "--net" => a.net = Some(value()?),
                 "--" => {

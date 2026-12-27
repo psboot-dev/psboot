@@ -5,30 +5,29 @@ use psboot_blk::drives::Drive;
 use psboot_core::disk;
 use psboot_images::live::{self, Description};
 use psboot_images::oci::Platform;
-use psboot_images::store::{self as layout, CATALOG, DIR, INDEX_JSON, OCI_LAYOUT};
+use psboot_images::store::{self as layout, DIR, INDEX_JSON, OCI_LAYOUT};
 use std::ffi::CString;
 use std::fs;
 use std::path::Path;
 
-/// The most a layout's index.json or catalog.json may have.
+/// The most a layout's index.json may have.
 const JSON_MAX: u64 = 4 << 20;
 
-/// A layout in an image store: the drive it is on, the file system's device, its directory's name, its index.json,
-/// the catalog psboot 0.1 stored it by, and what its live files are.
+/// A layout in an image store: the drive it is on, the file system's device, its directory's name, its index.json
+/// and what its live files are.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Layout {
     pub drive: String,
     pub dev: String,
     pub name: String,
     pub index: String,
-    pub catalog: Option<Vec<u8>>,
     pub live: Option<Description>,
 }
 
 impl Layout {
     /// Its images for this machine by reference, each with its manifest's digest ([`layout::images`]).
     pub fn images(&self) -> Vec<(String, String)> {
-        layout::images(&self.name, &self.index, self.catalog.as_deref(), &Platform::NATIVE)
+        layout::images(&self.name, &self.index, &Platform::NATIVE)
     }
 }
 
@@ -94,14 +93,7 @@ pub(crate) fn read_store(images: &Path, drive: &str, dev: &str) -> Vec<Layout> {
                 .map(|t| Description::parse(&t))
                 .and_then(|r| r.map_err(|e| log!("{}: live files: {e}", d.display())).ok())
                 .filter(|l| layout::holds(&index, &l.digest) == Ok(true));
-            Some(Layout {
-                drive: drive.into(),
-                dev: dev.into(),
-                name,
-                index,
-                catalog: read(&d.join(CATALOG), JSON_MAX),
-                live,
-            })
+            Some(Layout { drive: drive.into(), dev: dev.into(), name, index, live })
         })
         .collect()
 }
@@ -121,13 +113,12 @@ mod tests {
         }
         fs::write(d.join("whole").join(INDEX_JSON), "{}").unwrap();
         // /dev/zero never ends, and a pipe nobody writes to waits for ever.
-        symlink("/dev/zero", d.join("whole").join(CATALOG)).unwrap();
         symlink("/dev/zero", d.join("linked").join(INDEX_JSON)).unwrap();
         let pipe = CString::new(d.join("pipe").join(INDEX_JSON).as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
         let found = read_store(&d, "sda", "/dev/sda1");
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].name.as_str(), found[0].index.as_str(), &found[0].catalog), ("whole", "{}", &None));
+        assert_eq!((found[0].name.as_str(), found[0].index.as_str()), ("whole", "{}"));
         fs::remove_dir_all(d).unwrap();
     }
 }

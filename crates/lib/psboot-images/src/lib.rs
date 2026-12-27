@@ -6,7 +6,6 @@
 extern crate alloc;
 
 pub mod bootc;
-pub mod catalog;
 pub mod installer;
 pub mod known;
 pub mod live;

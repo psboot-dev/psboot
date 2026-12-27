@@ -1,6 +1,6 @@
 # Contracts between psboot and the other repositories
 
-What psboot shares with the images repository, psboot-ps5 and psboot-asahi: the image store, the install method,
+What psboot shares with psboot-ps5 and psboot-asahi: the image store, the install method,
 the kernel bundle, the installer protocol, `connection.json`, psboot-build's sets, the build scripts' command lines
 and the platform API. This file is the one place that states them.
 
@@ -29,12 +29,6 @@ it (`psboot_images::store`).
 - `live/` in an image's directory: its live files (`psboot_images::live`).
 - An image is found by its reference, or by its digest when it is named by one. It is installed by the runtime its
   installer pins when a store has it, else by one stored for this machine: no network is needed.
-- psboot 0.1 wrote the catalog it stored an image by beside `index.json` (`catalog.json`) and no reference: such a store
-  is still read.
-
-psboot 0.1's installers read https://images.psboot.dev/catalog.json (version 3; its keys are in this file at
-[v0.1.2](https://github.com/psboot-dev/psboot/blob/v0.1.2/docs/contracts.md)). Its last copy stays there for them, and
-nothing newer reads it.
 
 ## Install method contract, 4
 
@@ -366,7 +360,7 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
 | psboot-ps5 | `payload/Cargo.toml` | `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-logo`, `psboot-registry`; for its tests `psboot-test` |
 | psboot-ps5 | `shim/Cargo.toml` | `uboot-shim` (`uefi/`) |
 
-psboot-asahi and the images repository build psboot's programs and use none of its crates.
+psboot-asahi builds psboot's programs and uses none of its crates.
 
 - A platform's loader takes psboot's items from the root of `psboot`, its installer from the root of
   `psboot-install`; both re-export what a platform needs of psboot's other crates.
