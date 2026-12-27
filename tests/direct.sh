@@ -6,7 +6,7 @@
 # Without /dev/kvm: under a runner's nested KVM either loader hangs now and then, and it is no faster.
 # Usage: tests/direct.sh <psboot-stub.efi> <vmlinuz, an EFI program> <out> [<case>...]
 #   OVMF=<OVMF_CODE.fd>        default: Ubuntu's; its variables beside it
-#   JOBS=<n>                   machines at once, default 4
+#   JOBS=<n>                   cases at once, two machines each, default 4
 #   SYSTEMD_BOOT=<directory>   systemd-boot, its stub: default the distribution's
 #   DRIVERS=<directory>        rEFInd's file system drivers, for the cases with ext4; without them those are left out,
 #                              but where CI or this is set

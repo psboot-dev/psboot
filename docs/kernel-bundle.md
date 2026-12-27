@@ -17,7 +17,8 @@ again.
 
 On a UEFI machine psboot-stub starts an entry on psboot's disk itself where it can and sees no bundle in `/var`: in a
 system that psboot started, `psbootctl setup` and `psboot-install kernel` make an empty `psboot/kernel/` on its ESP,
-which has psboot's Linux boot every entry (PCR 4, 9 and 12 change once).
+which has psboot's Linux boot every entry (PCR 4, 9 and 12 change once). `psbootctl setup ROOT` for another system
+does not: that one starts without the bundle until `psbootctl setup` ran in it once.
 
 A bundle that cannot be read, or has no room in memory, brings the menu back with the reason when the entry's own
 kernel does not run on the machine or another was picked, and counts as a boot that failed; any other entry then boots
