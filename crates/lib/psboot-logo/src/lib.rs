@@ -4,7 +4,7 @@
 //! BGRT that uboot-shim makes where the firmware has none (its bgrt.rs), for the OS after psboot, its middle at 38.2%
 //! from the top ([`BGRT`]).
 //!
-//! logo.bmp is web/logo.svg: `rsvg-convert -h 739 -b black web/logo.svg | convert - -trim +repage -dither None
+//! logo.bmp is logo.svg: `rsvg-convert -h 739 -b black logo.svg | convert - -trim +repage -dither None
 //! -colors 128 -compress RLE BMP3:logo.bmp`. bgrt.svg is psboot as psboot.dev's title draws it, Terminus Bold
 //! 10x18's 'p' 's' 'b' 'o' 'o' 't' (psboot-ui's fonts/terminus/ter-u18b.bin) side by side, cropped, a pixel a unit
 //! square, "ps" in the logo's amber (psboot.dev's #fbbf24) and "boot" white. bgrt.bmp has 18 pixels to each, so they

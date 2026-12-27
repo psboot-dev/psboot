@@ -1,7 +1,7 @@
 #!/bin/bash
 # bootc installs <image> to a new ext4 disk. composefs: with systemd-boot, and a unit that powers off once up when
 # psboot-test.poweroff is on the kernel command line.
-# Usage: sudo tests/bootc-install.sh <image> <ostree|composefs> <out.img> [<karg>, default console=ttyS0]
+# Usage: sudo tests/bootc-install.sh <image> <ostree|composefs> <out.img> [<karg>, default console=ttyS0; platforms' web/ gives another]
 set -euo pipefail
 IMG=$1 OUT=$(realpath -m "$3")
 args=(--filesystem ext4 --karg "${4:-console=ttyS0}" --via-loopback --wipe)
