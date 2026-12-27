@@ -40,7 +40,7 @@ b=/bin/busybox
 echo 1 > /proc/sys/kernel/printk
 # A variable's UCS-2 text, of letters whose high byte is 0; a space between two strings.
 var() { [ ! -e "/sys/firmware/efi/efivars/\$1" ] ||
-    \$b tail -c +5 "/sys/firmware/efi/efivars/\$1" | \$b tr '\\000' '~' | \$b sed 's/~~~/ /g; s/~//g'; }
+    \$b tail -c +5 "/sys/firmware/efi/efivars/\$1" | \$b tr '\\000' '~' | \$b sed 's/~~~\$//; s/~~~/ /g; s/~//g'; }
 \$b mount -t devtmpfs dev /dev
 exec > /dev/ttyS0
 \$b sleep 1
