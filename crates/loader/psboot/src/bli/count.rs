@@ -1,7 +1,8 @@
 //! Boot counting: the tries left in an entry's file name, counted down before its boot.
-use super::conf::{CONF, OnError};
+use super::conf::CONF;
 use crate::{bls, log};
 use psboot_core::disk;
+use psboot_formats::loader::OnError;
 use psboot_rt::efivar;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ static TRIES_LEFT: AtomicU32 = AtomicU32::new(u32::MAX);
 /// Whether to restart after the entry did not start.
 pub fn restart_on_error() -> bool {
     let left = Some(TRIES_LEFT.load(Ordering::Relaxed)).filter(|l| *l != u32::MAX);
-    restarts(CONF.get().map_or(OnError::Auto, |c| c.on_error), left)
+    restarts(CONF.get().map_or(OnError::Auto, |c| c.conf.on_error), left)
 }
 
 pub(super) fn restarts(on_error: OnError, tries_left: Option<u32>) -> bool {
