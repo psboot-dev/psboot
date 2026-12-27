@@ -409,6 +409,12 @@ const MAGIC: &str = concat!("#### LoaderInfo: psboot-stub ", env!("CARGO_PKG_VER
 #[unsafe(link_section = ".sdmagic")]
 static SDMAGIC: [u8; MAGIC.len()] = *MAGIC.as_bytes().first_chunk().unwrap();
 
+/// What every psboot's [`SDMAGIC`] starts with, read from this one's: bootctl before it read the section, and the
+/// PS5's tools, take the first "#### LoaderInfo: " in the file for the version, so the file has it once.
+fn magic_of_psboot() -> &'static [u8] {
+    &SDMAGIC[.."#### LoaderInfo: psboot".len()]
+}
+
 /// For the panic handler and the heap.
 static mut SYSTEM: *const SystemTable = null();
 

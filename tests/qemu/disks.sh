@@ -6,7 +6,9 @@ uefi_disk() { # <kernel arguments>
     local sign=() esp="$W/boot.img@@1M"
     [ -z "${SB:-}" ] || [ "$SB" = setup ] || sign=(--secureboot-private-key "$W/db.key" --secureboot-certificate "$W/db.crt")
     ukify build --efi-arch "$EFI" ${STUB:+--stub "$STUB"} --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --cmdline "$1" "${sign[@]}" --output "$W/psboot.efi" > /dev/null
-    [ -z "${STUB:-}" ] || grep -qa "#### LoaderInfo: psboot-stub [0-9][^ ]* ####" "$W/psboot.efi" ||
+    # The first in the file: an older bootctl reads that one.
+    [ -z "${STUB:-}" ] || grep -a -m1 -o "#### LoaderInfo: [ -~]*" "$W/psboot.efi" | sed -n 1p |
+        grep -q "^#### LoaderInfo: psboot-stub [0-9][^ ]* ####" ||
         { echo "uefi: no version for bootctl in psboot.efi"; exit 1; }
     fat_disk "$W/boot.img" 160 PSBOOT
     mmd -i "$esp" ::/EFI ::/EFI/BOOT ::/psboot ::/psboot/plugins

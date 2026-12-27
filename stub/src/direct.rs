@@ -434,7 +434,7 @@ fn other_default(root: &File, li: &LoadedImageProtocol) -> bool {
         let mut f = root.open(&file::path(p)?)?;
         let all = uki::sections(&mut f).ok()?;
         let magic = uki::text(&mut f, all.iter().find(|s| s.name == ".sdmagic")?).ok()?;
-        Some(magic.starts_with("#### LoaderInfo: psboot"))
+        Some(magic.as_bytes().starts_with(crate::magic_of_psboot()))
     };
     let is_psboot = |p: &str| psboot(p) == Some(true);
     root.has(&default) && !started && !is_psboot(&default) && !is_psboot(&format!("\\EFI\\BOOT\\grub{ARCH}.efi"))
