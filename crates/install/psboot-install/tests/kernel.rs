@@ -108,8 +108,11 @@ fn kernel() {
     assert_eq!(fs::read_to_string(dir.join("cmdline")).unwrap(), "idle=halt\n");
 
     reg.with(|s| s.blobs_asked.clear());
+    // From another tag, with the same files.
+    fs::write(dir.join("image"), "ghcr.io/test/platform-kernel:0123456789ab\n").unwrap();
     assert!(run().contains("is current"));
     assert!(reg.with(|s| s.blobs_asked.is_empty()), "nothing downloaded");
+    assert_eq!(fs::read_to_string(dir.join("image")).unwrap(), "ghcr.io/test/platform-kernel:latest\n");
 
     reg.with(|s| s.oci = vec![bundle("7.3.4")]);
     assert!(run().contains("the kernel 7.3.4 from"));

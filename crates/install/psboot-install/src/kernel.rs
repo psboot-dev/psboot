@@ -514,15 +514,19 @@ fn put_held(source: &Source, held: Held, to: &To, running: Option<&Running>) -> 
     let To { dir, new, previous, .. } = to;
     let from = source.stored.map_or_else(|| image.to_string(), |l| l.to_string());
     let names: Vec<&str> = held.files.iter().map(|(n, _)| n.as_str()).filter(|n| to.takes(n)).collect();
+    // Two artifacts of one run are signed one after the other: the time counts for the same one alone.
+    let same = text(&dir.join(IMAGE)).as_deref() == Some(image);
     // Every file: one an updater before this one did not know, it left out.
     if fs::read_to_string(dir.join(DIGESTS)).is_ok_and(|d| d.trim() == held.digests)
         && names.iter().all(|f| dir.join(f).is_file())
     {
         log(&format!("{}: the kernel bundle from {from} is current", dir.display()));
+        // The same files under another tag: updates come from that one now.
+        if !same {
+            follow(dir, image, source.signer.filter(|_| !to.psboot))?;
+        }
         return Ok(false);
     }
-    // Two artifacts of one run are signed one after the other: the time counts for the same one alone.
-    let same = text(&dir.join(IMAGE)).as_deref() == Some(image);
     let before = text(&dir.join(SIGNED)).filter(|_| same).and_then(|t| t.parse::<i64>().ok());
     if let Some((new, _)) = held.time.zip(before).filter(|(new, old)| new < old) {
         return Err(format!(
