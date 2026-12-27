@@ -217,7 +217,7 @@ pub fn main_with(platform: &'static dyn Platform, program: &'static dyn Program)
 
 fn end(r: Res) -> ! {
     if let Err(e) = r {
-        log(&e);
+        log(&if crate::auto::cancelled(&e) { psboot_images::installer::stopped(&e) } else { e });
         exit(1);
     }
     exit(0)
