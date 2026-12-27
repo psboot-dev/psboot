@@ -35,8 +35,11 @@ pub struct Boot {
     pub(crate) stub: Stub,
 }
 
-/// How long a kexec waits at most for the devices to have [`SETTLED`] when `psboot.kexec_device_timeout=` does not say.
+/// How long a kexec waits at most for the devices to be [`quiet`] when `psboot.kexec_device_timeout=` does not say.
 const KEXEC_DEVICE_TIMEOUT: Duration = Duration::from_secs(3);
+/// [`quiet`] where the next kernel sets every device up anew: enough for a USB keyboard that is being found, which
+/// [`late_key_menu`] then asks.
+const QUIET: Duration = Duration::from_millis(300);
 
 /// A kernel, its initramfs and its arguments.
 pub(crate) type Files = (PathBuf, PathBuf, Vec<String>);
@@ -103,18 +106,32 @@ fn late_key_menu() {
     fail(format!("cannot start psboot again: {e}"))
 }
 
-/// Waits until the devices have [`SETTLED`], [`kexec_device_timeout`] at most: a kexec in the middle of a device's
+/// Waits until the devices are [`quiet`], [`kexec_device_timeout`] at most: a kexec in the middle of a device's
 /// start (a USB-C port's and the adapter behind it, the built-in keyboard's) leaves it half set up to the next
 /// kernel, which may not bring it up then.
 fn device_wait() {
-    let most = kexec_device_timeout(psboot_core::option("kexec_device_timeout").as_deref());
+    let asked = psboot_core::option("kexec_device_timeout");
+    let most = kexec_device_timeout(asked.as_deref());
+    let own_uefi = program::startable();
+    // Each time: the driver may come during the wait.
+    let still = || {
+        let type_c = Path::new("/sys/module/typec").exists();
+        !modules::settled(quiet(asked.is_some(), own_uefi, type_c))
+    };
     let end = Instant::now() + most;
-    if !modules::settled(SETTLED) && !most.is_zero() {
+    if !most.is_zero() && still() {
         log!("devices are still coming: the kexec waits for them, {} s at most", most.as_secs());
     }
-    while !modules::settled(SETTLED) && Instant::now() < end {
+    while Instant::now() < end && still() {
         sleep(Duration::from_millis(50));
     }
+}
+
+/// How long no device may have come or gone and no driver loaded before the kexec. [`SETTLED`] where one may be
+/// left half set up: where psboot drives the USB-C ports itself (`type_c`), on a machine without a UEFI of its own
+/// (a Mac, a PS5, a board), and when the option is `asked` for. Else [`QUIET`].
+fn quiet(asked: bool, own_uefi: bool, type_c: bool) -> Duration {
+    if asked || !own_uefi || type_c { SETTLED } else { QUIET }
 }
 
 /// `psboot.kexec_device_timeout=` in seconds, else [`KEXEC_DEVICE_TIMEOUT`].
@@ -443,6 +460,14 @@ mod tests {
         assert_eq!(kexec_device_timeout(Some("10")), Duration::from_secs(10));
         assert_eq!(kexec_device_timeout(Some("0")), Duration::ZERO);
         assert_eq!(kexec_device_timeout(Some("x")), Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_short_quiet_only_where_no_device_stays_half_set_up() {
+        assert_eq!(quiet(false, true, false), QUIET);
+        for (asked, own_uefi, type_c) in [(true, true, false), (false, false, false), (false, true, true)] {
+            assert_eq!(quiet(asked, own_uefi, type_c), SETTLED);
+        }
     }
 
     #[test]
