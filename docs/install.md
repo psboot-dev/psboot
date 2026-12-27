@@ -65,10 +65,23 @@ beside their initrds (`auto-linux-<kernel file>`, the same kernel again `…@2`)
 
 Entries that boot one system, its root the same, are one in the menu: its images to go back to and its other kernels.
 It boots the one that is the default, else the first; `m`, R1 on a pad or, where the entries are one row, down opens
-the others. Where `bootctl set-default`, loader.conf and `psboot.entry=` name none, the default is GRUB's: what
-`grubby --set-default` or `grub2-set-default` saved, or its `grub.cfg` sets. For one boot use
-`systemctl reboot --boot-loader-entry=` or `psbootctl once psboot.entry=`: `grub-reboot` does not count. Systems in
-subvolumes or ostree stateroots of their own on one partition stay apart.
+the others. Where `bootctl set-default`, loader.conf and `psboot.entry=` name none, the default is GRUB's: what its
+`grub.cfg` sets, mostly what `grubby --set-default` or `grub2-set-default` saved; one it sets under a condition
+(greenboot's rollback) does not count. For one boot use `systemctl reboot --boot-loader-entry=` or
+`psbootctl once psboot.entry=`: `grub-reboot` does not count. Systems in subvolumes or ostree
+stateroots of their own on one partition stay apart.
+
+For who comes from GRUB:
+
+- Fedora's GRUB shows its menu after a start of the system that failed. psboot does not: hold Space for an older kernel.
+- psboot reads `grubenv` and never writes it. With `GRUB_SAVEDEFAULT=true` the default stays the entry GRUB booted last:
+  `default @saved` in loader.conf is psboot's form of it, and `sudo grub2-editenv - unset saved_entry` (Debian:
+  `grub-editenv`) takes the old one away.
+- greenboot's countdown, which GRUB counts in `grubenv`, never ends, so a system that fails its checks restarts for ever:
+  `sudo systemctl mask greenboot-healthcheck.service`, and count boots by the entry's name (`+3`) with
+  [`psbootctl health`](options.md).
+- EL 8 with UEFI keeps `grubenv` on the ESP, where psboot does not look: its entries' `$kernelopts`, with `root=` in it, is
+  empty, which psboot logs. Write the arguments into the entries.
 
 In the menu `e` edits an entry for one boot and `c` opens a command line (`help`); under Secure Boot there is no
 editor, command line or shell. systemd-boot's keys work too (`h` lists them): `d`/`D` keep the entry as the default and `t`/`T` the
