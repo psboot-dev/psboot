@@ -102,7 +102,7 @@ if [ "$ARCH" != aarch64 ] && group menu; then
     told initrd-only "PSBOOT-QEMU-INIT own 755" ||
         { echo "initrd-only: not the set's own /init"; grep -a "PSBOOT-QEMU-INIT" "$OUT/initrd-only.log"; exit 1; }
 fi
-if [ "$ARCH" != aarch64 ] && group misc && have "wifi, wifi-menu" HOSTAP; then
+if [ "$ARCH" != aarch64 ] && group misc && have "wifi, wifi-menu, wifi-psb" HOSTAP; then
     # Wi-Fi: the entries, kernel and initrd from the access point's HTTP server, named by its DHCP's boot file.
     run wifi "PSBOOT-QEMU-FINAL.*psboot-test=wifi-2" "psboot.root=net psboot.entry=wifi-2 psboot-test.wifi"
     said wifi | grep -aE "psboot: (Wi-Fi|network)"
@@ -113,6 +113,21 @@ if [ "$ARCH" != aarch64 ] && group misc && have "wifi, wifi-menu" HOSTAP; then
     TYPE="psboot menu 42" STEPS="$wifi;psboot: Boot from network: 2 entries:ret;psboot: Boot Wi-Fi entry:ret" \
         run wifi-menu "PSBOOT-QEMU-FINAL.*psboot-test=wifi-[12]" "psboot.root=LABEL=kroot psboot-test.wifi=menu"
     said wifi-menu | grep -aE "psboot: (Wi-Fi|network|Passphrase)"
+    # As a psboot without Wi-Fi inside: its plugin, by psboot-build, on the ESP. The access point's drivers stay in the
+    # initramfs, as it is up before psboot.
+    mkdir -p "$W/wifi-sets/wifi/files/etc/psboot/features" "$W/no-modules"
+    printf '%s\n' "bin WPA_SUPPLICANT usr/sbin/wpa_supplicant" "unmenued nothing" > "$W/wifi-sets/wifi/set"
+    : > "$W/wifi-sets/wifi/files/etc/psboot/features/wifi"
+    (
+        unset KVER PSBOOT_KVER PSBOOT_WITH
+        PSBOOT_SETS_DIR="$W/wifi-sets" PSBOOT_PLUGINS=wifi PSBOOT_INITRD_ONLY=1 PSBOOT_ARCH="$ARCH" PSBOOT_BUSYBOX="$BUSYBOX" \
+            WPA_SUPPLICANT="$HOSTAP/wpa_supplicant" b "$PSBOOT" "$W/no-modules" "$W/wifi-out" > /dev/null
+    )
+    mcopy -i "$W/esp.img" "$W/wifi-out/psboot-$ARCH-wifi.psb" ::/psboot/plugins/
+    run wifi-psb "PSBOOT-QEMU-FINAL.*psboot-test=wifi-2" "psboot.root=net psboot.entry=wifi-2 psboot.dir=LABEL=KESP psboot-test.wifi=psb"
+    mdel -i "$W/esp.img" "::/psboot/plugins/psboot-$ARCH-wifi.psb"
+    told wifi-psb "psboot: plugin psboot-$ARCH-wifi.psb" && told wifi-psb "psboot: Wi-Fi: wlan0, 1 networks known" ||
+        { echo "wifi-psb: no Wi-Fi from the plugin"; grep -aE "psboot: (plugin|Wi-Fi|network)" "$OUT/wifi-psb.log"; exit 1; }
 fi
 if [ "$ARCH" != aarch64 ] && group misc && have remote PSBOOT_OUT; then
     # psboot.remote=1: the remote plugin from the ESP; ssh in with the key in its authorized_keys, not with another,

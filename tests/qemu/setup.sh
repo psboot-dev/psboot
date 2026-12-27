@@ -115,7 +115,12 @@ if grep -q psboot-test.wifi /proc/cmdline; then
     hostapd -B /etc/hostapd.conf > /dev/null
     udhcpd /etc/udhcpd.conf
     httpd -p 10.9.0.1:80 -h /srv
-    : > /etc/psboot/features/wifi
+    # psb: as a psboot without Wi-Fi inside, whose plugin on the ESP has it.
+    if grep -q psboot-test.wifi=psb /proc/cmdline; then
+        rm /usr/sbin/wpa_supplicant
+    else
+        : > /etc/psboot/features/wifi
+    fi
 fi
 for f in /psboot-test-more-*; do [ -e "$f" ] && echo "PSBOOT-QEMU-MORE ${f##*-}"; done
 exec /bin/psboot
