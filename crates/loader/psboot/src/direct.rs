@@ -124,7 +124,7 @@ mod tests {
         assert!(one("loader/entries/a.conf", "linux /k\ninitrd /i\noptions root=UUID=1"));
         assert!(one("loader/entries/a+2-1.conf", "efi /EFI/os/a.efi"));
         assert!(one("loader/entries/a.conf", "linux /k\noptions x $tuned_params"));
-        assert!(!one("loader/entries/a.conf", "linux /k\ndevicetree /d"));
+        assert!(!one("loader/entries/a.conf", "efi-next-boot /EFI/os/a.efi"));
         assert!(one("boot/loader/entries/a.conf", "linux /k") && !one("etc/a.conf", "linux /k"));
         let uki = |name: &str, change: &dyn Fn(&mut Entry)| {
             let mut e = Entry { efi: Some(format!("/{name}")), ..Default::default() };
@@ -132,7 +132,7 @@ mod tests {
             startable(&[(d.join(name), e)], 0, &d)
         };
         assert!(uki("EFI/Linux/a.efi", &|_| {}));
-        assert!(!uki("EFI/Linux/a.efi", &|e| e.program = true) && !uki("EFI/Linux/a.efi", &|e| e.missing = true));
+        assert!(!uki("EFI/Linux/a.efi", &|e| e.missing = true));
         assert!(!uki("boot/vmlinuz", &|e| e.id = Some("auto-linux-vmlinuz".into())), "found without an entry file");
         // By one name the stub takes the first.
         let two = list(&[("loader/entries/a+1.conf", "linux /k"), ("loader/entries/a.conf", "linux /k")]);

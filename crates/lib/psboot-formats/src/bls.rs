@@ -47,6 +47,8 @@ pub struct Entry {
     pub id: Option<String>,
     /// An EFI program that is not Linux (`efi` that names no UKI, `efi-next-boot`): the firmware starts it.
     pub program: bool,
+    /// `efi-next-boot`: it starts after a restart.
+    pub next_boot: bool,
     /// Its kernel or EFI program is not on its root: systemd-boot leaves such an entry out; psboot sorts it last
     /// and leaves it out of a disk's menu.
     pub missing: bool,
@@ -135,7 +137,8 @@ pub fn parse_with(
             "linux" => e.linux = v,
             "initrd" => e.initrd.push(v),
             "efi" | "uki" | "efi-next-boot" => {
-                e.program = k == "efi-next-boot";
+                e.next_boot = k == "efi-next-boot";
+                e.program = e.next_boot;
                 e.efi = Some(v);
             }
             "options" => e.options.push(v),
@@ -307,14 +310,19 @@ pub fn words(e: &Entry) -> impl Iterator<Item = &str> {
     e.options.iter().flat_map(|v| v.split_whitespace())
 }
 
-/// That `e` is a kernel or UKI of its partition with its arguments and nothing more, which psboot-stub starts itself;
-/// else what it is not.
+/// Windows' loader: BitLocker may open its disk only where the firmware starts it.
+const WINDOWS: &str = "bootmgfw.efi";
+
+/// That psboot-stub starts `e` itself, a kernel, UKI or EFI program of the disk; else why not.
 pub fn plain(e: &Entry) -> Result<(), &'static str> {
-    if e.uki_url.is_some() || e.program {
-        return Err("the entry boots no kernel of its partition");
+    if e.uki_url.is_some() {
+        return Err("the entry's UKI is on the network");
     }
-    if e.devicetree.is_some() || !e.overlays.is_empty() {
-        return Err("the entry has a DeviceTree");
+    if e.next_boot {
+        return Err("the entry asks for a restart");
+    }
+    if e.program && e.efi.as_ref().is_some_and(|f| f.to_lowercase().ends_with(WINDOWS)) {
+        return Err("the entry starts Windows");
     }
     if words(e).any(|w| w.starts_with("psboot.")) {
         return Err("the entry has an option for psboot");
@@ -403,14 +411,13 @@ mod tests {
     fn plain_entries() {
         let p = |t: &str| plain(&parse_with(t, || None, |_| {}).unwrap().unwrap());
         assert_eq!(p("linux /k\ninitrd /i\noptions root=UUID=1 quiet"), Ok(()));
-        for t in [
-            "linux /k\ndevicetree /d",
-            "uki-url http://h/u",
-            "efi-next-boot /p.efi",
-            "linux /k\noptions psboot.kernel=x",
-        ] {
+        assert_eq!(p("linux /k\ndevicetree /d\noptions $tuned_params"), Ok(()));
+        for t in ["uki-url http://h/u", "efi-next-boot /p.efi", "linux /k\noptions psboot.kernel=x"] {
             assert!(p(t).is_err(), "{t}");
         }
+        // Another program than a UKI, but Windows.
+        let program = |f: &str| plain(&Entry { efi: Some(f.into()), program: true, ..Default::default() });
+        assert!(program("/shell.efi").is_ok() && program("/EFI/Microsoft/Boot/BOOTMGFW.EFI").is_err());
     }
 
     #[test]
