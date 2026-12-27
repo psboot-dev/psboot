@@ -1,0 +1,16 @@
+# The platform's own program (docs/contracts.md), from the bundle this system came up on. By a shell: SELinux does not
+# let systemd itself start one from /var.
+[Unit]
+Description=Tell the platform that its kernel bundle came up
+DefaultDependencies=no
+ConditionPathExists=/var/lib/psboot/kernel/hook
+RequiresMountsFor=/var/lib/psboot
+After=default.target psboot-kernel-good.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecCondition=/bin/sh /run/psboot-kernel/came-up.sh
+ExecStart=/bin/sh -c 'exec /var/lib/psboot/kernel/hook good /'

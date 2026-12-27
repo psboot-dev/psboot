@@ -282,6 +282,8 @@ echo "PSBOOT-TEST selinux $(getenforce 2>/dev/null)"
 echo "PSBOOT-TEST label $(stat -c %C "$(modinfo -n "$m")" 2>/dev/null)"
 echo "PSBOOT-TEST digests $(cat /run/psboot-kernel/digests)"
 echo "PSBOOT-TEST tries $(cat /var/lib/psboot/kernel/tries)"
+systemctl start psboot-kernel-hook.service
+echo "PSBOOT-TEST hook $(systemctl is-active psboot-kernel-hook.service) $(cat /var/lib/psboot/test-hook)"
 [ -s /run/psboot-kernel/firmware/psboot-test.fw ] && echo "PSBOOT-TEST esp file"
 mkdir -p /var/nix && mount --bind /var/nix /nix && touch /nix/x
 echo "PSBOOT-TEST mkdir $(ls /var/nix) $(ls -d /psboot-test) $(touch /psboot-test/x 2>/dev/null || echo read-only)"
@@ -312,11 +314,12 @@ CHECKS
     # Empty, so masked: a getty that starts hangs the console up under the checks' lines.
     : > "$b/run/systemd/system/serial-getty@ttyS0.service"
     printf '#!/bin/sh\necho "$*" > /var/lib/psboot/test-update\n' > "$b/update"
+    printf '#!/bin/sh\necho "$*" >> /var/lib/psboot/test-hook\n' > "$b/hook"
     echo firmware > "$b/esp/vendorfw/psboot-test.fw"
     (cd "$b/esp" && find vendorfw | cpio -o -H newc -R 0:0 --quiet) > "$W/psboot-test.cpio"
     echo systemd.firstboot=no > "$b/cmdline"
     PSBOOT_BUNDLE_NATIVE=CONFIG_PSBOOT_TEST_NATIVE PSBOOT_BUNDLE_RUN="$b/run" PSBOOT_BUNDLE_UPDATER="$b/update" \
-        PSBOOT_BUNDLE_ESP=psboot-test.cpio PSBOOT_BUNDLE_CMDLINE="$b/cmdline" \
+        PSBOOT_BUNDLE_ESP=psboot-test.cpio PSBOOT_BUNDLE_CMDLINE="$b/cmdline" PSBOOT_BUNDLE_FILES="$b/hook" \
         PSBOOT_BUNDLE_PSBOOTCTL="$PSBOOT_OUT/psbootctl-$ARCH" \
         b bundle "$BUNDLE_MODULES" "$b/out"
     cp --sparse=always "$BOOTC_DISK" "$W/bundle.img"
@@ -334,7 +337,7 @@ CHECKS
     in_var() { # <shell commands, in the install's /var/lib/psboot>
         on_each "[ -d composefs ] || exit 0; mkdir -p state/os/default/var/lib/psboot; cd state/os/default/var/lib/psboot; $1"
     }
-    in_var "for k in kernel kernel.previous; do mkdir \$k; cp '$b/out'/* \$k/; echo sha256:\$k > \$k/digests; done"
+    in_var "for k in kernel kernel.previous; do mkdir \$k; cp '$b/out'/* \$k/; chmod +x \$k/hook; echo sha256:\$k > \$k/digests; done"
     # The entry with a counter, which the bundle's psbootctl takes off.
     # Its composefs root gets directories.
     # shellcheck disable=SC2016
@@ -350,6 +353,7 @@ CHECKS
     check "PSBOOT-TEST digests sha256:kernel[[:space:]]*$" "the system does not know its bundle"
     check "psboot: the kernel $want is new: try 1 of 2" "the new bundle's boot was not counted"
     check "PSBOOT-TEST tries good" "the bundle was not marked good"
+    check "PSBOOT-TEST hook active good /[[:space:]]*$" "the platform's hook was not told once"
     check "PSBOOT-TEST uname $want" "not booted on $want"
     check "PSBOOT-TEST modules .*psboot-kernel/modules" "/usr/lib/modules is not the bundle's"
     check "PSBOOT-TEST binds 1[[:space:]]*$" "the modules are bound again when psboot-kernel.service runs again"
