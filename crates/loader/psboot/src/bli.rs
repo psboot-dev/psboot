@@ -126,10 +126,10 @@ pub(crate) use vars::{keep_timeout, loader_info, prefer};
 #[cfg(test)]
 mod tests {
     use super::conf::{conf_in, hides};
-    use super::count::{Tell, restarts, tell};
+    use super::count::{Tell, tell};
     use super::vars::exec_usec;
     use crate::ui::{self, Role};
-    use psboot_formats::loader::{Conf, OnError};
+    use psboot_formats::loader::Conf;
     use std::fs;
 
     #[test]
@@ -168,13 +168,6 @@ mod tests {
         assert!(hidden(does(Role::Restart)) && hidden(named("auto-windows")) && hidden(does(Role::Shell)));
         assert!(!hidden(does(Role::PowerOff)) && !hidden(does(Role::Firmware)) && !hidden(named("a.conf")));
         assert_eq!(hides(&Conf::parse("auto-firmware no").auto, &does(Role::Firmware)), Some(true));
-    }
-
-    #[test]
-    fn a_restart_after_an_entry_that_did_not_start() {
-        // When asked for, or its boot was counted and tries are left.
-        assert!(restarts(OnError::Yes, None) && restarts(OnError::Auto, Some(2)));
-        assert!(!restarts(OnError::Auto, Some(0)) && !restarts(OnError::Auto, None) && !restarts(OnError::No, Some(2)));
     }
 
     #[test]

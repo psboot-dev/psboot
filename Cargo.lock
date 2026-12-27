@@ -1378,6 +1378,9 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.2.0-pre.0"
+dependencies = [
+ "psboot-formats",
+]
 
 [[package]]
 name = "psboot-bootc-layout"
@@ -1466,6 +1469,8 @@ name = "psboot-formats"
 version = "0.2.0-pre.0"
 dependencies = [
  "flate2",
+ "psboot-chain",
+ "sha2",
 ]
 
 [[package]]

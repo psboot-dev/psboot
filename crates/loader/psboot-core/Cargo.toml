@@ -13,7 +13,7 @@ libc.workspace = true
 psboot-blk.workspace = true
 psboot-bootcfg.workspace = true
 psboot-chain.workspace = true
-psboot-formats.workspace = true
+psboot-formats = { workspace = true, features = ["seed"] }
 psboot-rt.workspace = true
 sha1 = "0.11"
 sha2 = "0.11"

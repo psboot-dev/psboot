@@ -59,7 +59,7 @@ impl Fields {
         let mut f = Fields::default();
         // The first structure of a type, if it is as long as systemd-stub needs.
         let first = |kind: u8, min: usize| {
-            crate::extras::structures(table).find(|(h, _)| h[0] == kind).filter(|(h, _)| h.len() >= min)
+            psboot_formats::smbios::structures(table).find(|(h, _)| h[0] == kind).filter(|(h, _)| h.len() >= min)
         };
         let string = |(h, s): (&[u8], &[u8]), at: usize| {
             let n = *h.get(at)? as usize;

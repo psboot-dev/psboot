@@ -1,17 +1,13 @@
 //! systemd-boot's random seed: `loader/random-seed` mixed into the kernel's pool with LoaderSystemToken and
 //! replaced before the next kernel starts. A seed file marked read-only is neither used nor replaced.
+use psboot_formats::seed::{self, MAX, SIZE};
 use psboot_rt::efivar;
-use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-/// The size of the seed written, and the least one used: systemd-boot's.
-const SIZE: usize = 32;
-/// The largest seed file systemd-boot reads.
-const MAX: u64 = 32 << 10;
 /// RNDADDENTROPY: bytes with the bits of entropy they hold.
 const ADD_ENTROPY: libc::c_ulong = 0x4008_5203;
 /// The most bits a seed is credited with.
@@ -59,8 +55,8 @@ pub fn refresh(top: &Path) -> io::Result<Option<bool>> {
     Ok(Some(old.is_some()))
 }
 
-/// The seed that replaces `old`, which is not in the pool yet: SHA-256 of `old`, the system `token` and what the
-/// pool gives without waiting. Without `old`, the pool's own, once it is ready.
+/// The seed that replaces `old`, which is not in the pool yet ([`seed::next`], with what the pool gives without
+/// waiting). Without `old`, the pool's own, once it is ready.
 fn next(old: Option<&[u8]>, token: &[u8]) -> io::Result<[u8; SIZE]> {
     let mut pool = [0u8; SIZE];
     let Some(old) = old else {
@@ -72,12 +68,7 @@ fn next(old: Option<&[u8]>, token: &[u8]) -> io::Result<[u8; SIZE]> {
     if n != SIZE as isize {
         unsafe { libc::getrandom(pool.as_mut_ptr().cast(), SIZE, libc::GRND_NONBLOCK) };
     }
-    let mut h = Sha256::new();
-    for part in [b"psboot random seed".as_slice(), old, token, &pool] {
-        h.update((part.len() as u64).to_le_bytes());
-        h.update(part);
-    }
-    Ok(h.finalize().into())
+    Ok(seed::next(old, token, &pool))
 }
 
 /// Whether the kernel's pool is initialized: getrandom() would not block.
