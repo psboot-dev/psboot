@@ -42,19 +42,29 @@ root psboot lists; the return after two failed starts works everywhere.
 ## Updates
 
 The bundle is updated with the OS: once bootc or rpm-ostree has staged a new image, whoever asked for it (a person,
-`uupd`, a timer), `psboot-kernel-staged.path` starts `psboot-kernel-update.service`, and one restart brings both. Five
-minutes after that restart it looks once more, for an update the restart came before, or the bundle for the
-distribution's new version. Nothing else fetches one; `systemctl mask psboot-kernel-update.service` turns this off too.
+`uupd`, a timer), `psboot-kernel-staged.path` starts `psboot-kernel-update.service`, and one restart brings both.
+`bootc-fetch-apply-updates.service`, which restarts by itself, waits up to half an hour for the bundle; `bootc upgrade
+--apply` by hand does not, and the bundle comes one restart later. Five minutes after a restart it looks once more, for
+an update the restart came before, or the bundle for the distribution's new version. One that fails is tried again every
+15 minutes, six times in all. Nothing else fetches one; `sudo systemctl mask --now psboot-kernel-staged.path
+psboot-kernel-due.timer` turns this off too.
 
-- `sudo systemctl enable --now bootc-fetch-updates.timer` stages the image's next version daily, without the restart of
-  `bootc-fetch-apply-updates.timer`; not on battery, nor on a network NetworkManager has as metered. An image that
-  updates itself (Bazzite, Bluefin and Aurora by `uupd`) needs none, and one with packages layered by rpm-ostree has
-  `rpm-ostreed-automatic.timer` instead.
+They do not go back together: after `bootc rollback`, or on a pinned deployment, the old image runs on the new bundle.
+The kernel before it is "Previous kernel" in the menu, or `sudo psbootctl config set kernel=previous` until a bundle that
+works is out (`config unset kernel`).
+
+- `sudo systemctl enable --now bootc-fetch-updates.timer` looks for the image's next version every four hours and stages
+  it, without the restart of `bootc-fetch-apply-updates.timer`; not on battery, nor on a network NetworkManager has as
+  metered. An image that updates itself (Bazzite, Bluefin and Aurora by `uupd`) needs none, and one with packages layered
+  by rpm-ostree has `rpm-ostreed-automatic.timer` instead, with `AutomaticUpdatePolicy=stage` in
+  `/etc/rpm-ostreed.conf`.
 - A system installed from packages stages nothing: `sudo systemctl enable --now psboot-kernel-update.timer` updates its
   bundle a few minutes after each boot and daily.
-- `sudo systemctl start psboot-kernel-update.service` updates it now.
+- `sudo systemctl restart psboot-kernel-update.service` updates it now.
 
-Both timers are off until enabled, and stay enabled over updates and restarts.
+The bundle enables neither timer; one that is enabled stays so over updates and restarts. Their units are the bundle's:
+on the entry's own kernel neither runs, and the image needs `bootc-fetch-apply-updates.timer` or another way to update.
+Disable them before "Off again".
 
 ## Without systemd
 
@@ -66,7 +76,7 @@ run:
 | `initrd.sh`, in the archive | in the initramfs, before udev | `psboot-kernel-initrd.service` | psboot's `rdinit=` |
 | `os.sh` | in the OS, before anything loads a module | `psboot-kernel.service` | `psboot-kernel`, in `sysinit` |
 | `good.sh`: marks the bundle as good | once the system is up | `psboot-kernel-good.service` | `psboot-kernel-good`, in `default` |
-| `up.sh`: `good.sh`, and an update 5 minutes later and daily | in the background, once the system is up, if enabled | `psboot-kernel-update.timer` | `psboot-kernel-up`, in no runlevel |
+| `up.sh`: `good.sh`, and an update 5 minutes later and daily | in the background, once the system is up, if enabled | `psboot-kernel-update.timer` | `psboot-kernel-up`, once added to `default` |
 
 psboot looks at the root's `/sbin/init`, or what `init=` names. Where that is neither systemd nor a script that starts
 it, and the entry has an initramfs, it adds a first program for that, which puts the bundle's files in `/run` but the

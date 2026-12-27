@@ -194,8 +194,9 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   (a live image). `psboot-kernel-staged.path` starts it when `/run/ostree/staged-deployment` or
   `/run/composefs/staged-deployment` changes, `psboot-kernel-due.timer` five minutes after a start with
   `/var/lib/psboot/kernel.due`, an empty file: made for each staged image, and by an install whose variant is still to
-  come, and removed by an update that ends well with no image staged. `psboot-kernel-update.timer`, daily, and
-  `bootc-fetch-updates.timer` are off until enabled. `update` is `PSBOOT_BUNDLE_UPDATER=`: psboot-install or
+  come, and removed by an update that ends well with no image staged. A drop-in of `bootc-fetch-apply-updates.service`
+  stages the image and waits for that update before the unit's own command restarts. `psboot-kernel-update.timer`, daily,
+  and `bootc-fetch-updates.timer` are off until enabled. `update` is `PSBOOT_BUNDLE_UPDATER=`: psboot-install or
   ps5-install. Its service lets it write below `/var/lib/psboot`, in `/usr/lib/modules` and in a `/tmp` of its own,
   nowhere else.
 - Modules of a system extension for the bundle's kernel, in `/usr/lib/modules/<release>/extra` and `updates`, are copied
@@ -204,7 +205,10 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   init is not systemd (`/sbin/init`, or the entry's `init=`), psboot adds `usr/lib/psboot-kernel/init` to the archive and
   `rdinit=` with it to the arguments, which takes that directory away, runs `usr/lib/psboot-kernel/initrd.sh` with an
   empty `/run` mounted, then the initramfs' `/init`. Such a system runs `/run/psboot-kernel/os.sh` before it loads modules
-  and `/run/psboot-kernel/up.sh` in the background once it is up; `psbootctl setup` writes OpenRC's services for them.
+  and in the background, once it is up, `/run/psboot-kernel/good.sh`, or `up.sh` there for updates too; `psbootctl setup`
+  writes OpenRC's services for the three, `up.sh`'s in no runlevel.
+- A platform's own unit that waits for a bundle that came up good is ordered after `psboot-kernel-good.service` and has
+  `ExecCondition=/bin/sh /run/psboot-kernel/came-up.sh`, as platforms' psboot-asahi-sysext.service.
 - Programs in the archive's `usr/lib/psboot-kernel/run/psboot-kernel/bin/` (`PSBOOT_BUNDLE_RUN=`'s, and psbootctl with
   `PSBOOT_BUNDLE_PSBOOTCTL=`) are in `/run/psboot-kernel/bin/` in the OS, with SELinux's label of `/usr/bin/true`.
 - Boot counting: a deployment without its own `psboot-bless.service` is counted when it boots the bundle and `units`
@@ -338,15 +342,14 @@ What the other repositories run of psboot's checkout, and the inputs they set. E
 | `uefi/build.sh <out> [x86_64\|aarch64]` | `SHIM`; `KEPT`, `UBOOT_REPO`, `UBOOT_REV`, `UBOOT_PATCH`, `UBOOT_DEFCONFIG`, `UBOOT_CONFIG`, `UBOOT_BOOTCMD`, `UBOOT_TARGET` | `<out>`: uboot-shim, or (aarch64) U-Boot | platforms ps5/stage1/build.sh, platforms asahi/build.sh |
 | `sh .github/rust.sh`, in the checkout | | Rust as rust-toolchain.toml names it | platforms asahi.yml |
 | `psboot-build <psboot> <tree> <out>` | `PSBOOT_SETS_DIR`, `PSBOOT_INITRD_ONLY`, `PSBOOT_WITH`, `PSBOOT_PLUGINS`, `PSBOOT_NAME`, `PSBOOT_BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd` | platforms ps5/stage1/mkinitramfs.sh |
-| `psboot-build bundle <modules> <out>` | `PSBOOT_BUNDLE_` and `NATIVE`, `CMDLINE`, `FIRMWARE`, `RUN`, `UPDATER`, `PSBOOTCTL`, `EFI`, `ESP` | The kernel bundle in `<out>` | platforms ps5/kernel/bundle.sh, platforms asahi/bundle.sh |
-| `psboot-build cmdline` | | The kernel arguments psboot-build puts in a UKI | a build that adds to them |
+| `psboot-build bundle <modules> <out>` | `PSBOOT_BUNDLE_` and `NATIVE`, `CMDLINE`, `FIRMWARE`, `RUN`, `UPDATER`, `PSBOOTCTL`, `EFI`, `ESP`, `FILES`, `IMAGE`, `SIGNER` | The kernel bundle in `<out>` | platforms ps5/kernel/bundle.sh, platforms asahi/bundle.sh |
+| `psboot-build cmdline` | | The kernel arguments psboot-build puts in a UKI | platforms asahi/build.sh |
 
 `PSBOOT_MACHINE=<word>` (for psboot-build and what runs it; `.psbmach:<word>` for `psboot-build uki`) names the machine
 a platform's psboot.efi is for, such as `ps5`: `psbootctl update` replaces it only with one of the same word. One
 without a word takes any newer one.
 
-platforms' asahi/build.sh reads the line `const CMDLINE: &str = "...";` of `crates/tools/psboot-build/src/main.rs` for
-what `psboot-build cmdline` writes, and keys its kernel cache on `kernel/aarch64.config` and `build/kernel.sh`.
+platforms' asahi/build.sh keys its kernel cache on `kernel/aarch64.config` and `build/kernel.sh`.
 
 ## The platform API
 
