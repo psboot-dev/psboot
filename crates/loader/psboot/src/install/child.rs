@@ -31,6 +31,8 @@ pub(crate) struct Log {
     pub ended: Mutex<bool>,
     /// What went wrong without stopping it ([`Said::Warning`]), for the screen once it ended.
     pub warnings: Mutex<Vec<String>>,
+    /// It ended because it was asked to, and what it left ([`Said::Stopped`]).
+    pub stopped: Mutex<Option<String>>,
 }
 
 impl Log {
@@ -44,6 +46,7 @@ impl Log {
             }
             Said::Step(step) => *now = Now { step: step.to_string(), ..Now::default() },
             Said::Warning(w) => self.warnings.lock().unwrap().push(w.to_string()),
+            Said::Stopped(left) => *self.stopped.lock().unwrap() = Some(left.to_string()),
             Said::Log => {}
         }
         self.lines.lock().unwrap().push(line.to_string());
@@ -79,6 +82,8 @@ pub(crate) enum Watch {
 pub(crate) enum Doing {
     Install,
     Store,
+    /// The partitioning tool's download.
+    Tool,
     /// The partitioning tool, which has a screen of its own ([`on_screen`]).
     Partition,
     Remove,
@@ -92,7 +97,7 @@ impl Doing {
     /// What it does before it says ([`Now::step`]).
     pub(super) fn first(self) -> &'static str {
         match self {
-            Doing::Install | Doing::Store => "Getting ready",
+            Doing::Install | Doing::Store | Doing::Tool => "Getting ready",
             Doing::Partition => "Partitioning",
             Doing::Remove => "Removing",
             Doing::Repair => "Repairing",
@@ -104,7 +109,7 @@ impl Doing {
     fn noun(self) -> &'static str {
         match self {
             Doing::Install => "install",
-            Doing::Store => "download",
+            Doing::Store | Doing::Tool => "download",
             Doing::Partition => "partitioning",
             Doing::Remove => "removal",
             Doing::Repair => "repair",
@@ -137,7 +142,7 @@ pub(crate) fn watched(
         Doing::Store => Some("It stops before it reads on; what it saved so far is not offered."),
         Doing::Remove | Doing::Partition => None,
         Doing::Repair => Some("It writes at once: it is done before it can be stopped."),
-        Doing::Check => Some("It stops before it reads on."),
+        Doing::Check | Doing::Tool => Some("It stops before it reads on."),
         Doing::Update => Some("It stops before it writes; once it writes, it writes every file."),
     };
     let mut stopping = false;
@@ -157,12 +162,12 @@ pub(crate) fn watched(
             Watch::Log => s.show(&format!("{head}: the log so far"), &log.lines.lock().unwrap().join("\n")),
         }
     }
-    ended(s, &log, &ok, doing, stopping)
+    ended(s, &log, &ok, doing)
 }
 
-/// The child's whole log once it succeeded, its warnings told; else that it was stopped, where that was asked and is
-/// why it ended, or its failure shown.
-fn ended(s: &mut dyn Screens, log: &Log, ok: &Mutex<Option<bool>>, doing: Doing, asked: bool) -> Option<Vec<String>> {
+/// The child's whole log once it succeeded, its warnings told; else that it was stopped, where it says so, or its
+/// failure shown.
+fn ended(s: &mut dyn Screens, log: &Log, ok: &Mutex<Option<bool>>, doing: Doing) -> Option<Vec<String>> {
     let noun = doing.noun();
     if ok.lock().unwrap().unwrap_or(false) {
         let warnings = log.warnings.lock().unwrap().join("\n");
@@ -171,12 +176,12 @@ fn ended(s: &mut dyn Screens, log: &Log, ok: &Mutex<Option<bool>>, doing: Doing,
         }
         return Some(log.lines.lock().unwrap().clone());
     }
-    if asked && log.last(FAILED_LINES).iter().any(|l| l.ends_with("cancelled")) {
+    if let Some(left) = log.stopped.lock().unwrap().as_deref() {
         let left = match doing {
-            Doing::Install => "The drive may hold a part of the new system. Install again to replace it.",
+            Doing::Install => left,
             Doing::Store => "What it saved so far is not offered.",
             Doing::Check | Doing::Update => "psboot's files are as they were.",
-            Doing::Repair | Doing::Partition | Doing::Remove => "",
+            Doing::Tool | Doing::Repair | Doing::Partition | Doing::Remove => "",
         };
         s.tell(&format!("The {noun} was stopped"), format!("{left}\n{}", whole(doing, policy().console)).trim_start());
         return None;
@@ -194,7 +199,7 @@ pub(crate) fn on_screen(s: &mut dyn Screens, child: Child, doing: Doing) -> bool
     while !log.ended() {
         std::thread::sleep(Duration::from_millis(100));
     }
-    ended(s, &log, &ok, doing, false).is_some()
+    ended(s, &log, &ok, doing).is_some()
 }
 
 /// A failure's page: the log's last lines, then where the whole log is, and how to read it with the `console`.

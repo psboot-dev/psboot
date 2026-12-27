@@ -205,7 +205,7 @@ pub(crate) fn change_them(s: &mut dyn Screens, i: &dyn Installer, d: &Drive, era
         return false;
     }
     let child = match i.partitioner() {
-        Ok(child) => match run_child(s, i, child, "Getting the partitioning tool", Doing::Store) {
+        Ok(child) => match run_child(s, i, child, "Getting the partitioning tool", Doing::Tool) {
             true => i.partition(&d.name, erases.is_some()),
             false => return false,
         },

@@ -6,7 +6,7 @@ use crate::platform::{names, platform};
 use crate::root::Root;
 use crate::target::{self, Target};
 use crate::{Res, log, me, store};
-use psboot_images::installer::{CANCEL, LOG};
+use psboot_images::installer::{CANCEL, LOG, stopped};
 use psboot_images::settings::{self, get, on};
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -179,15 +179,19 @@ fn finish(dest: &mut dyn Target, image: &str, r: &Root) -> Res {
     installed(dest, r, |dest, prepared| target::install_with(dest, image, true, r, Some(prepared)))
 }
 
-/// `install`, which says when it has made the drive ready; when it fails after that, what it made is taken back.
+/// `install`, which says when it has made the drive ready; when it fails after that, what it made is taken back. One
+/// that was cancelled says so, and what is on the drive ([`stopped`]).
 fn installed(dest: &mut dyn Target, r: &Root, install: impl FnOnce(&mut dyn Target, &mut bool) -> Res) -> Res {
     let mut prepared = false;
     let Err(e) = install(dest, &mut prepared) else { return Ok(()) };
+    let asked = cancelled(&e);
     if !prepared {
-        return Err(e);
+        return Err(if asked { stopped("Nothing of the new system was written") } else { e });
     }
     let retry = platform().retry();
     Err(match dest.undo(r) {
+        Ok(None) if asked => stopped(&format!("The drive may hold a part of the new system; {retry}")),
+        Ok(Some(left)) | Err(left) if asked => stopped(&left),
         Ok(None) => format!("{e}; install failed, {retry}"),
         Ok(Some(undone)) => format!("{e}; install failed; {undone}; {retry}"),
         Err(u) => format!("{e}; install failed; {u}"),
@@ -215,10 +219,17 @@ fn token_from(random: &mut impl Iterator<Item = u8>) -> Option<String> {
     (0..TOKEN_LEN).map(|_| fair_bytes.next().map(|b| TOKEN_CHARS[b as usize % n] as char)).collect()
 }
 
+/// The error of what stopped because it was asked to, whatever it was doing (`<what>: cancelled`).
+const CANCELLED: &str = "cancelled";
+
+pub(crate) fn cancelled(e: &str) -> bool {
+    e.strip_suffix(CANCELLED).is_some_and(|what| what.is_empty() || what.ends_with(": "))
+}
+
 /// A safe point between steps: stops the install when the page or the menu asked to.
 pub fn cancel_point() -> Res {
     match Path::new(CANCEL).exists() {
-        true => Err("cancelled".into()),
+        true => Err(CANCELLED.into()),
         false => Ok(()),
     }
 }
@@ -584,6 +595,36 @@ mod tests {
             run(None, Err("p not removed: busy; remove it with x".into())),
             (Err(format!("{failed}; p not removed: busy; remove it with x")), 1)
         );
+    }
+
+    /// What psboot's menu reads of an install that was cancelled, before and after prepare.
+    #[test]
+    fn a_cancelled_install_says_so_and_what_is_left() {
+        use psboot_images::installer::{Said, said};
+        crate::free::tests::generic();
+        let r = Root::new(&psboot_images::settings::EXT4, "x", settings::Backend::Ostree, Some("rt".into())).unwrap();
+        let run = |ready: bool, undo, e: &str| {
+            let mut t = StandIn { prepare: None, undo, undone: 0 };
+            let install = |_: &mut dyn Target, prepared: &mut bool| {
+                *prepared = ready;
+                Err(e.to_string())
+            };
+            format!("psboot-install: {}", installed(&mut t, &r, install).unwrap_err())
+        };
+        let left = |l: &str| match said(l) {
+            Said::Stopped(left) => left.to_string(),
+            other => panic!("{l}: {other:?}"),
+        };
+        assert_eq!(left(&run(false, Ok(None), "cancelled")), "Nothing of the new system was written");
+        assert_eq!(left(&run(true, Ok(Some("p removed again".into())), "img: cancelled")), "p removed again");
+        assert_eq!(left(&run(true, Err("p not removed: busy".into()), "cancelled")), "p not removed: busy");
+        assert_eq!(
+            left(&run(true, Ok(None), "cancelled")),
+            "The drive may hold a part of the new system; install again to retry"
+        );
+        for failed in ["no space left", "the job was cancelled"] {
+            assert_eq!(said(&run(true, Ok(None), failed)), Said::Log, "{failed}");
+        }
     }
 
     #[test]

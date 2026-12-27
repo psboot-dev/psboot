@@ -486,7 +486,8 @@ fn an_install_from_the_screens() {
 #[test]
 fn a_stored_image_cancelled_and_failed() {
     let i = StandIn {
-        script: "echo ps5-install: partitioning; sleep 0.2; echo ps5-install: cancelled >&2; exit 1".into(),
+        script: "echo ps5-install: partitioning; sleep 0.2; echo 'ps5-install: stopped: p removed again' >&2; exit 1"
+            .into(),
         ..Default::default()
     };
     // No network: bazzite from the store, its runtime there too; the SSD; xfs; Erase. Cancel, which is agreed to.
@@ -503,8 +504,7 @@ fn a_stored_image_cancelled_and_failed() {
     assert!(seen.contains("Image [0]: bazzite | ghcr.io/o/ps5-bazzite:stable, stored on sdb; bluefin | "), "{seen}");
     assert!(seen.contains("confirm Stop the install?"), "{seen}");
     assert!(seen.contains("\nStopping: It stops after the step it is in.\n"), "{seen}");
-    let stopped = "tell The install was stopped: The drive may hold a part of the new system. Install again to replace \
-                   it.\nThe whole log: /tmp/psboot-install.log";
+    let stopped = "tell The install was stopped: p removed again\nThe whole log: /tmp/psboot-install.log";
     assert!(seen.contains(stopped), "{seen}");
 
     // What goes wrong is said, also after Cancel.
@@ -661,7 +661,7 @@ fn a_download_cancelled_or_failing() {
     for (cancel, script, last) in [
         (
             true,
-            "echo ps5-install: layer 1; sleep 0.2; echo ps5-install: cancelled >&2; exit 1",
+            "echo ps5-install: layer 1; sleep 0.2; echo ps5-install: stopped: cancelled >&2; exit 1",
             "tell The download was stopped: What it saved so far is not offered.\nThe whole log: ",
         ),
         (

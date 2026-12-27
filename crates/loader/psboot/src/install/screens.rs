@@ -141,6 +141,6 @@ impl Screens for Ui {
 
     fn confirm(&mut self, label: &str, note: &str) -> bool {
         self.0 = None;
-        ui::confirm_to(title(), label, note, "stop", false)
+        ui::confirm_to(title(), label, note, "stop", true)
     }
 }
