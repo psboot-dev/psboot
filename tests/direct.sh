@@ -303,6 +303,11 @@ case_menu() { # not its to try
     entry "$E/loader/loader.conf" "timeout 1"
     WANT="psboot "
 }
+case_menu_once() { # psboot's Linux knows who asked: it may restart for the stub to start the entry picked
+    case_order
+    setvar LoaderConfigTimeoutOneShot 5
+    WANT="psboot the menu was asked for, for this boot only"
+}
 case_config() { # psboot's config turns it off
     case_order
     entry "$E/psboot/config" "psboot.direct=0"
