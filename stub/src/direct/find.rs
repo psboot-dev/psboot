@@ -10,7 +10,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use psboot_bootcfg::grub;
 use psboot_formats::bls::{
-    ENTRY_DIRS, ENTRY_MAX, Entry, UKI_DIRS, counter, entry_file, grub_named, grub_vars, has_grub_vars, id_by,
+    ENTRY_DIRS, ENTRY_MAX, Entry, UKI_DIRS, VARS_MAX, counter, entry_file, grub_named, grub_vars, has_grub_vars, id_by,
     loader_id_by, parse_with, sort_by, type2, with_uki,
 };
 use psboot_formats::io::ErrorKind;
@@ -144,12 +144,13 @@ fn entries(bs: &BootServices, root: &File, state: &dyn Fn(&str) -> bool, boot: b
         ukis.remove(0);
     }
     let open = |p: &str| root.open(&file::path(p)?);
+    let mut room = VARS_MAX;
     let first = confs.iter().find(|(d, _)| root.has(d));
     for (dir, name) in first.iter().flat_map(|(d, names)| names.iter().map(move |n| (d.clone(), n))) {
         let text = open(&format!("{dir}\\{name}")).and_then(|mut f| f.text(ENTRY_MAX)).ok_or(UNREAD)?;
         let Ok(Some(mut e)) = parse_with(&text, || None, |_| {}) else { continue };
         if has_grub_vars(&e) {
-            grub_vars(&mut e, &grubenv(root)?);
+            grub_vars(&mut e, &grubenv(root)?, &mut room).map_err(|_| UNREAD)?;
         }
         e.tries = counter(name).1;
         let mut source = Source { dir, name: name.clone(), implied: e.options.is_empty(), ..Default::default() };

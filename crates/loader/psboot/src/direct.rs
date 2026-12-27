@@ -144,7 +144,7 @@ mod tests {
                 fs::create_dir_all(file.parent().unwrap()).unwrap();
                 fs::write(&file, text).unwrap();
                 let mut e = psboot_formats::bls::parse(text).unwrap().unwrap();
-                psboot_formats::bls::grub_vars(&mut e, &[]);
+                psboot_formats::bls::grub_vars(&mut e, &[], &mut 0).unwrap();
                 (file, e)
             };
             files.iter().map(entry).collect()
