@@ -3,12 +3,13 @@
 //! nodes and EFI variables.
 pub mod efivar;
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::CStr;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Where a root is mounted while it is looked at.
@@ -61,6 +62,66 @@ pub fn wipe_text(s: String) {
     let mut b = s.into_bytes();
     b.resize(b.capacity(), 0);
     wipe(&mut b);
+}
+
+static WIPING: AtomicUsize = AtomicUsize::new(0);
+
+/// Until it is dropped, [`Heap`] zeroes what is freed: for work that copies a passphrase in places of its own.
+pub struct Wiping(());
+
+impl Wiping {
+    pub fn on() -> Wiping {
+        WIPING.fetch_add(1, Ordering::SeqCst);
+        Wiping(())
+    }
+}
+
+impl Drop for Wiping {
+    fn drop(&mut self) {
+        WIPING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// What [`Heap`] does with a block before it is freed.
+unsafe fn leave(p: *mut u8, l: Layout) {
+    if WIPING.load(Ordering::Relaxed) != 0 {
+        (0..l.size()).for_each(|i| unsafe { p.add(i).write_volatile(0) });
+    }
+}
+
+/// The system's allocator, as [`Wiping`] has it.
+pub struct Heap;
+
+unsafe impl GlobalAlloc for Heap {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        unsafe { System.alloc(l) }
+    }
+
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        unsafe { System.alloc_zeroed(l) }
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe {
+            leave(p, l);
+            System.dealloc(p, l)
+        }
+    }
+
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
+        if WIPING.load(Ordering::Relaxed) == 0 {
+            return unsafe { System.realloc(p, l, size) };
+        }
+        // The system's may move it and free what it was in.
+        unsafe {
+            let new = self.alloc(Layout::from_size_align_unchecked(size, l.align()));
+            if !new.is_null() {
+                std::ptr::copy_nonoverlapping(p, new, l.size().min(size));
+                self.dealloc(p, l);
+            }
+            new
+        }
+    }
 }
 
 /// Removes `file`, if it is there, zeros written over it first: in memory, its pages are freed as they are.
@@ -331,6 +392,25 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn what_is_freed_while_wiping_is_zeroed() {
+        let mut b = *b"password";
+        let l = Layout::for_value(&b);
+        unsafe { leave(b.as_mut_ptr(), l) };
+        assert_eq!(&b, b"password");
+        let on = Wiping::on();
+        unsafe {
+            let p = Heap.alloc(l);
+            p.copy_from_nonoverlapping(b.as_ptr(), 8);
+            let p = Heap.realloc(p, l, 4096);
+            assert_eq!(std::slice::from_raw_parts(p, 8), b"password");
+            Heap.dealloc(p, Layout::from_size_align(4096, 1).unwrap());
+            leave(b.as_mut_ptr(), l);
+        }
+        drop(on);
+        assert_eq!(b, [0; 8]);
     }
 
     #[test]
