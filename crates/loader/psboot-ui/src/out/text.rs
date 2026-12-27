@@ -5,6 +5,7 @@ use crate::line;
 use crate::menu::{BarAt, Item};
 use crate::pad;
 use crate::render::common::CAPS;
+use crate::tree::metrics::wrap;
 use crate::tree::text::Kept;
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -75,11 +76,20 @@ pub(crate) fn countdown_text(seconds: u64) -> String {
     format!("Booting the highlighted entry in {seconds} s.")
 }
 
+/// `s` in rows of `w` columns, broken between words, at most `most`, the last ending in `…` when there is more.
+fn words(s: &str, w: usize, most: usize) -> Vec<String> {
+    wrap(&safe(s), w as u32, most.max(1), &|r| wide(r) as u32)
+}
+
+/// The rows of a list kept beside what is said of it.
+const LIST_ROWS: usize = 3;
+
 /// The menu in text for a terminal `rows` by `cols`: with a bar, the entries' rows are the same whatever it says.
 fn text(
     (rows, cols): (usize, usize),
     pad: Option<&pad::Profile>,
     title: &str,
+    about: &str,
     items: &[Item],
     sel: usize,
     left: Option<u64>,
@@ -89,16 +99,35 @@ fn text(
 ) -> String {
     let w = cols.saturating_sub(4).max(20);
     let above = if bar.is_some() { BAR_ROWS } else { 0 };
-    let room = rows.saturating_sub(10 + notes.len() + above).max(1);
+    let list = keys & bind::LIST != 0;
+    // What the list is about, then what there is to say of the picked one, leave the list its rows.
+    let mut room = rows.saturating_sub(10 + notes.len() + above).max(1);
+    let least = items.len().min(LIST_ROWS);
+    let mut asked = vec![];
+    if !about.is_empty() {
+        asked = words(about, w, room.saturating_sub(least + 1));
+        asked.push(String::new());
+        room = room.saturating_sub(asked.len()).max(1);
+    }
+    let mut more = items
+        .get(sel)
+        .filter(|_| list)
+        .map_or(vec![], |i| words(&i.root.replace('\n', " "), w, (room + 1).saturating_sub(least)));
+    if more.is_empty() {
+        more.push(String::new());
+    }
+    room = (room + 1).saturating_sub(more.len()).max(1);
     let top = sel.saturating_sub(room - 1).min(items.len().saturating_sub(room));
     let fit = |s: &str, w: usize| fit(&safe(s).replace('\n', ""), w);
     let mut s = format!("\x1b[H\x1b[?25l\n  {}\x1b[K\n\x1b[K\n", fit(title, cols.saturating_sub(2)));
+    for l in &asked {
+        s += &format!("  {l}\x1b[K\n");
+    }
     if let Some(b) = bar {
         s += &format!("  {}\x1b[K\n", fit(&b.bar.step, w));
         s += &format!("  {}\x1b[K\n\x1b[K\n", fit(&text_bar(b, w), w));
     }
     // A list's rows end with the value and the lock; what else there is to say of the picked one is under them.
-    let list = keys & bind::LIST != 0;
     let ends: Vec<String> = items.iter().map(|i| if list { i.end() } else { i.said().to_string() }).collect();
     let rw = ends.iter().map(|e| wide(e)).max().unwrap_or(0).min(w / 3);
     for (i, it) in items.iter().enumerate().skip(top).take(room) {
@@ -112,18 +141,20 @@ fn text(
         let mark = if i == sel { "\x1b[7m" } else { "" };
         s += &format!("  {mark}{line}\x1b[0m\x1b[K\n");
     }
-    let more = items.get(sel).filter(|_| list).map(|i| fit(&i.root.replace('\n', " "), w)).unwrap_or_default();
-    s += &if more.is_empty() { "\x1b[K\n".to_string() } else { format!("  {more}\x1b[K\n") };
+    for l in &more {
+        s += &if l.is_empty() { "\x1b[K\n".to_string() } else { format!("  {l}\x1b[K\n") };
+    }
     let or = |key: &str, act| or(pad, key, bind::MENU.on(act));
     let picked = bind::on_item(0, items.get(sel));
     let on =
         |bit, key, act, what| if picked & bit != 0 { format!("   {}: {what}", or(key, act)) } else { String::new() };
     let (more, edit) = (on(bind::MORE, "m", Key::More, "versions"), on(bind::EDIT, "e", Key::Edit, "edit"));
     let enter = or("Enter", Key::Boot);
-    let does = if keys & bind::BACK != 0 { "pick" } else { "boot" };
+    let does = if keys & (bind::BACK | bind::LIST) != 0 { "pick" } else { "boot" };
     let mut hints = format!("Arrows: choose   {enter}: {does}{more}{edit}");
     if keys & bind::BACK != 0 {
-        hints += &format!("   {}: back", or("Esc", Key::Back));
+        let back = if keys & bind::CANCEL != 0 { "cancel" } else { "back" };
+        hints += &format!("   {}: {back}", or("Esc", Key::Back));
     }
     if keys & bind::COMMANDS != 0 {
         hints += &format!("   {}: commands", or("c", Key::Shell));
@@ -147,6 +178,7 @@ pub(super) fn text_menu(
     size: (usize, usize),
     pad: Option<&pad::Profile>,
     title: &str,
+    about: &str,
     items: &[Item],
     sel: usize,
     left: Option<(u64, f32)>,
@@ -154,8 +186,11 @@ pub(super) fn text_menu(
     bar: Option<&BarAt>,
     keys: u8,
 ) -> String {
-    kept.frame(size, title, items, sel, left, notes, bar, keys)
-        .unwrap_or_else(|| text(size, pad, title, items, sel, left.map(|l| l.0), notes, bar, keys))
+    // In a theme it is among the notes, which are cut there.
+    let apart = if about.is_empty() { vec![] } else { words(about, size.1 * 2 / 5, size.0 / 3) };
+    let all: Vec<String> = notes.iter().cloned().chain(apart).collect();
+    kept.frame(size, title, items, sel, left, &all, bar, keys)
+        .unwrap_or_else(|| text(size, pad, title, about, items, sel, left.map(|l| l.0), notes, bar, keys))
 }
 
 /// The characters a row of text holds on a terminal `cols` wide, inside its margins.
@@ -194,7 +229,7 @@ pub(super) fn text_page(
     (format!("\x1b[H\x1b[J\n  {}: {}\n\n{shown}", safe(title), safe(head)), first, per)
 }
 
-/// A prompt on a terminal `cols` wide: `label` and `note` each line indented and cut to the width, a passphrase's
+/// A prompt on a terminal `cols` wide: `label` and `note` indented, in as many rows as they take, a passphrase's
 /// dots as stars, which every console font has. A message or question (`typed` None) has `keys` under its note, with
 /// the buttons of `pad`, in place of the field.
 pub(super) fn text_prompt(
@@ -208,7 +243,7 @@ pub(super) fn text_prompt(
     pad: Option<&pad::Profile>,
 ) -> String {
     let w = text_width(cols);
-    let indented = |s: &str| -> String { safe(s).split('\n').map(|l| format!("  {}\n", fit(l, w))).collect() };
+    let indented = |s: &str| -> String { words(s, w, usize::MAX - 1).iter().map(|l| format!("  {l}\n")).collect() };
     let s = format!("\x1b[H\x1b[J\n  {}\n\n{}\n", safe(title), indented(label));
     if let Some((text, at)) = typed {
         let caps = if caps { format!("   [{}]", CAPS) } else { String::new() };
@@ -220,8 +255,8 @@ pub(super) fn text_prompt(
         (b, k) => format!("{k} or {b}: {what}"),
     };
     let keys: Vec<String> = bind::lines(keys, pad).into_iter().map(key).collect();
-    let parts = [note, &keys.join("   ")].map(|p| if p.is_empty() { String::new() } else { indented(p) });
-    s + &parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n")
+    let keys = if keys.is_empty() { String::new() } else { format!("  {}\n", fit(&keys.join("   "), w)) };
+    s + &[indented(note), keys].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
 /// The columns `s` takes.
@@ -278,7 +313,7 @@ mod tests {
         assert_eq!(caret("가나다라마바사", 6, 12), "< 라마바\x1b[7m사\x1b[0m");
     }
 
-    /// Only the passphrase's dots become stars; a note's lines are each indented and cut to the terminal.
+    /// Only the passphrase's dots become stars; a note's lines are each indented and wrapped.
     #[test]
     fn text_prompts() {
         let s = text_prompt(
@@ -294,12 +329,13 @@ mod tests {
         assert_eq!(
             s,
             format!(
-                "\x1b[H\x1b[J\n  • Disk •\n\n  Passphrase for\n  sda2\n\n  ***\x1b[7m \x1b[0m\n\n  • {}\n  next\n",
-                "n".repeat(24)
+                "\x1b[H\x1b[J\n  • Disk •\n\n  Passphrase for\n  sda2\n\n  ***\x1b[7m \x1b[0m\n\n  •\n  {}\n  {}\n  next\n",
+                "n".repeat(26),
+                "n".repeat(14)
             )
         );
         let s = text_prompt(30, "T", "", Some(("", 0)), true, "한국어 노트가 아주 깁니다 정말로 깁니다", &[], None);
-        assert!(s.ends_with("[Caps Lock]\n\n  한국어 노트가 아주 깁니다 \n"), "{s:?}");
+        assert!(s.ends_with("[Caps Lock]\n\n  한국어 노트가 아주 깁니다\n  정말로 깁니다\n"), "{s:?}");
     }
 
     /// A message has no field; it and a question name their keys, and a pad's buttons with one.
@@ -341,7 +377,7 @@ mod tests {
         let items =
             [item("우리집 와이파이 다섯 번째 방", "연결됨"), item("Cafe", "Connected"), item(&"가".repeat(60), "")];
         let title = "제목".repeat(30);
-        let s = text((25, 50), None, &title, &items, 9, None, &[], None, bind::BACK | bind::COMMANDS | bind::LIST);
+        let s = text((25, 50), None, &title, "", &items, 9, None, &[], None, bind::BACK | bind::COMMANDS | bind::LIST);
         let rows: Vec<String> = s
             .lines()
             .map(|l| ["\x1b[K", "\x1b[7m", "\x1b[0m"].iter().fold(l.to_string(), |l, e| l.replace(e, "")))
@@ -372,7 +408,7 @@ mod tests {
     #[test]
     fn the_menus_keys_in_text() {
         let keys = |state| {
-            let s = text((25, 80), None, "psboot", &[Item::default()], 0, None, &[], None, state);
+            let s = text((25, 80), None, "psboot", "", &[Item::default()], 0, None, &[], None, state);
             s.lines().find(|l| l.contains("Arrows")).unwrap().trim().trim_end_matches("\x1b[K").to_string()
         };
         assert_eq!(keys(bind::COMMANDS), "Arrows: choose   Enter: boot   c: commands");
@@ -388,7 +424,7 @@ mod tests {
             Item { title: "Log".into(), ..Default::default() },
         ];
         let row = |b: &BarAt| {
-            let s = text((25, 80), None, "Installing Fedora on SSD", &items, 0, None, &[], Some(b), bind::BACK);
+            let s = text((25, 80), None, "Installing Fedora on SSD", "", &items, 0, None, &[], Some(b), bind::BACK);
             s.split('\n').position(|l| l.contains("Cancel")).unwrap()
         };
         let long = "a step that says a lot more than the screen has room for, ".repeat(4);
@@ -448,7 +484,7 @@ mod tests {
             Item { title: "Other".into(), root: "Type\nits name".into(), ..Item::default() },
         ];
         let rows = |sel, keys| -> Vec<String> {
-            let s = text((25, 60), None, "Wi-Fi", &items, sel, None, &[], None, keys);
+            let s = text((25, 60), None, "Wi-Fi", "", &items, sel, None, &[], None, keys);
             let plain = s.replace("\x1b[K", "").replace("\x1b[7m", "").replace("\x1b[0m", "");
             plain.lines().skip(3).take(4).map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect()
         };
@@ -457,15 +493,36 @@ mod tests {
         assert_eq!(rows(2, bind::BACK), ["Home Connected", "Cafe", "Other Typeits name", ""]);
     }
 
+    /// What an erase destroys is there in full, the list's last rows giving way to it, and `…` where it cannot be.
+    #[test]
+    fn what_a_list_says_wraps() {
+        let gone = "All of it goes: EFI system partition, Microsoft reserved partition, Windows, Windows RE, Data.";
+        let items: Vec<Item> =
+            (0..20).map(|i| Item { title: format!("Row {i}"), root: gone.into(), ..Item::default() }).collect();
+        let rows = |size, about: &str, items: &[Item]| -> Vec<String> {
+            let s = text(size, None, "Erase?", about, items, 0, None, &[], None, bind::BACK | bind::LIST);
+            let plain = s.replace("\x1b[K", "").replace("\x1b[7m", "").replace("\x1b[0m", "").replace("\x1b[J", "");
+            plain.lines().map(|l| l.trim().to_string()).collect()
+        };
+        let all = rows((25, 80), "", &items);
+        assert!(all.join(" ").contains(gone) && all.contains(&"Row 13".into()) && !all.contains(&"Row 14".into()));
+        assert!(all.len() <= 25, "{all:?}");
+        let asked = rows((25, 80), gone, &[Item::default(), Item::default()]);
+        assert!(asked[3..].join(" ").starts_with(gone), "{asked:?}");
+        let small = rows((14, 40), &gone.repeat(3), &items);
+        assert!(small.iter().any(|l| l.ends_with('…')) && small.contains(&"Row 0".into()), "{small:?}");
+        assert!(small.len() <= 14 + 2, "{small:?}");
+    }
+
     /// psboot's own text menu, byte for byte: the serial console's tests read it.
     #[test]
     fn the_text_menu_as_the_tests_read_it() {
-        let s = text((25, 80), None, "psboot", &sample(), 1, Some(5), &notes(), None, bind::COMMANDS);
+        let s = text((25, 80), None, "psboot", "", &sample(), 1, Some(5), &notes(), None, bind::COMMANDS);
         assert_eq!(
             s,
             "\u{1b}[H\u{1b}[?25l\n  psboot\u{1b}[K\n\u{1b}[K\n   Fedora Linux 43                                                        SSD \u{1b}[0m\u{1b}[K\n  \u{1b}[7m Ubuntu 24.04                                                           SSD \u{1b}[0m\u{1b}[K\n   Debian 13                                                              SSD \u{1b}[0m\u{1b}[K\n   Arch Linux                                                             SSD \u{1b}[0m\u{1b}[K\n   ! Network boot                                                         SSD \u{1b}[0m\u{1b}[K\n   Wi-Fi                                                                      \u{1b}[0m\u{1b}[K\n   Power                                                                      \u{1b}[0m\u{1b}[K\n\u{1b}[K\n  Arrows: choose   Enter: boot   e: edit   c: commands\u{1b}[K\n\u{1b}[K\n  Booting the highlighted entry in 5 s.\u{1b}[K\n\u{1b}[K\n  Network: eth0: 192.168.7.20\u{1b}[K\n  Wi-Fi: off\u{1b}[K\n\u{1b}[J"
         );
-        let s = text((24, 60), None, "Installing Fedora", &sample()[..2], 0, None, &[], Some(&bar()), bind::BACK);
+        let s = text((24, 60), None, "Installing Fedora", "", &sample()[..2], 0, None, &[], Some(&bar()), bind::BACK);
         assert_eq!(
             s,
             "\u{1b}[H\u{1b}[?25l\n  Installing Fedora\u{1b}[K\n\u{1b}[K\n  Downloading the image\u{1b}[K\n  [################........................]  41% · 1.2 of\u{1b}[K\n\u{1b}[K\n  \u{1b}[7m Fedora Linux 43                                    SSD \u{1b}[0m\u{1b}[K\n   Ubuntu 24.04                                       SSD \u{1b}[0m\u{1b}[K\n\u{1b}[K\n  Arrows: choose   Enter: pick   e: edit   Esc: back\u{1b}[K\n\u{1b}[K\n\u{1b}[K\n\u{1b}[K\n\u{1b}[J"
@@ -477,10 +534,11 @@ mod tests {
     fn the_text_menu_without_a_burg_theme() {
         let mut none = Kept::default();
         none.load(|| None);
-        let s = text_menu(&mut none, (25, 80), None, "psboot", &sample(), 1, Some((5, 0.5)), &notes(), None, 0);
-        assert_eq!(s, text((25, 80), None, "psboot", &sample(), 1, Some(5), &notes(), None, 0));
-        let s = text_menu(&mut none, (24, 60), None, "Installing", &sample(), 0, None, &[], Some(&bar()), bind::BACK);
-        assert_eq!(s, text((24, 60), None, "Installing", &sample(), 0, None, &[], Some(&bar()), bind::BACK));
+        let s = text_menu(&mut none, (25, 80), None, "psboot", "", &sample(), 1, Some((5, 0.5)), &notes(), None, 0);
+        assert_eq!(s, text((25, 80), None, "psboot", "", &sample(), 1, Some(5), &notes(), None, 0));
+        let s =
+            text_menu(&mut none, (24, 60), None, "Installing", "", &sample(), 0, None, &[], Some(&bar()), bind::BACK);
+        assert_eq!(s, text((24, 60), None, "Installing", "", &sample(), 0, None, &[], Some(&bar()), bind::BACK));
     }
 
     /// A BURG theme draws it from its tree, in cells.
@@ -489,7 +547,7 @@ mod tests {
         let themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes");
         let mut kept = Kept::default();
         kept.load(|| crate::tree::screen::Loaded::get(&themes, "plain"));
-        let s = text_menu(&mut kept, (25, 80), None, "psboot", &sample(), 1, Some((5, 0.5)), &notes(), None, 0);
+        let s = text_menu(&mut kept, (25, 80), None, "psboot", "", &sample(), 1, Some((5, 0.5)), &notes(), None, 0);
         assert!(s.starts_with("\x1b[H\x1b[?25l") && s.ends_with("\x1b[J"));
         assert!(s.contains("CHOOSE A SYSTEM") && s.contains("╔") && !s.contains("Arrows: choose"));
     }

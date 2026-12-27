@@ -488,6 +488,7 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
     let bar = BarAt { bar: Bar { step: "s".into(), part, detail: "d".into() }, at };
     let now = Now {
         title: "t",
+        about: "all on it is erased",
         items: &items,
         sel: g.below(10),
         seconds: Some(g.next()),

@@ -105,27 +105,41 @@ impl Keys {
 /// A passphrase typed on a keyboard: on the screen when there is one,
 /// else on the console; None for Esc.
 pub fn secret(title: &str, label: &str, note: &str) -> Option<String> {
-    ask_as(title, label, note, false, "")
+    ask_as(title, label, note, false, "", 0)
+}
+
+/// [`secret`] for one that psboot goes on without, as the hints say.
+pub fn secret_or_skip(title: &str, label: &str, note: &str) -> Option<String> {
+    ask_as(title, label, note, false, "", bind::SKIP)
 }
 
 /// The same for text that is shown as it is typed, such as a network's name.
 pub fn ask(title: &str, label: &str, note: &str) -> Option<String> {
-    ask_as(title, label, note, true, "")
+    ask_as(title, label, note, true, "", 0)
 }
 
 /// Shown text to change, starting as `text`.
 pub fn edit(title: &str, label: &str, note: &str, text: &str) -> Option<String> {
-    ask_as(title, label, note, true, text)
+    ask_as(title, label, note, true, text, if text.is_empty() { 0 } else { bind::CHANGE })
 }
 
-fn ask_as(title: &str, label: &str, note: &str, shown: bool, text: &str) -> Option<String> {
+/// `state`: [`bind::LINE`]'s.
+fn ask_as(title: &str, label: &str, note: &str, shown: bool, text: &str, state: u8) -> Option<String> {
     match OnScreen::open() {
-        Some(out) => ask_screen(out, title, label, note, shown, text),
+        Some(out) => ask_screen(out, title, label, note, shown, text, state),
         None => ask_console(label, note, shown, text),
     }
 }
 
-fn ask_screen(mut out: OnScreen, title: &str, label: &str, note: &str, shown: bool, text: &str) -> Option<String> {
+fn ask_screen(
+    mut out: OnScreen,
+    title: &str,
+    label: &str,
+    note: &str,
+    shown: bool,
+    text: &str,
+    state: u8,
+) -> Option<String> {
     let mut keys = Keys::new(&out, serial().then(Term::open).flatten());
     let (mut line, mut dirty) = (Line::new(text), true);
     'ask: loop {
@@ -133,7 +147,7 @@ fn ask_screen(mut out: OnScreen, title: &str, label: &str, note: &str, shown: bo
             // A passphrase is not copied for its dots.
             let typed = if shown { line.text() } else { String::new() };
             let field = if shown { Field::of(&typed, line.at(), true) } else { Field::Secret(line.len(), line.at()) };
-            let hints = bind::LINE.screen.hints(if text.is_empty() { 0 } else { bind::CHANGE });
+            let hints = bind::LINE.screen.hints(state);
             out.line(title, label, note, field, Some(&keys.osk), &keys.cur, &hints);
         }
         let (typed, moved) = keys.read(&mut out, &bind::LINE);

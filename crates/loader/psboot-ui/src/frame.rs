@@ -36,9 +36,7 @@ pub(crate) struct Layout {
     pub(crate) hovered: Option<usize>,
     /// A native tree's installer bar, to draw again alone.
     pub(crate) tree_bar: Option<crate::tree::screen::BarDrawn>,
-    /// A native tree's arrows on the entries with more to pick from, to turn alone.
-    pub(crate) arrows: Vec<crate::tree::screen::Arrow>,
-    /// The marks a BURG theme's picture has on such entries.
+    /// The marks on the entries with more to pick from, for a click.
     pub(crate) marks: Vec<(usize, Rect)>,
 }
 
@@ -72,8 +70,7 @@ impl Layout {
 
     /// Whether the first `n` entries are tiles in one row.
     pub(crate) fn one_row(&self, n: usize) -> bool {
-        let tiles = &self.boxes[..n.min(self.boxes.len())];
-        !self.list && tiles.first().is_some_and(|a| tiles.iter().all(|b| level(a, b)))
+        !self.list && one_row(&self.boxes[..n.min(self.boxes.len())])
     }
 
     /// The one of the first `n` entries beside `sel` that `arrow` goes to, by the boxes' places: along its row, or the
@@ -100,6 +97,10 @@ impl Layout {
         let least = row.iter().map(|&i| far(i)).fold(f32::MAX, f32::min);
         row.into_iter().find(|&i| far(i) <= least + 1.0).unwrap_or(sel)
     }
+}
+
+pub(crate) fn one_row(tiles: &[Rect]) -> bool {
+    tiles.first().is_some_and(|a| tiles.iter().all(|b| level(a, b)))
 }
 
 /// Whether two tiles are in one row: a tile always is with itself, also one of no height.
@@ -135,8 +136,8 @@ pub(crate) struct Cache {
     /// The countdown's whole seconds left, and where the pointer is, for a native tree.
     pub(crate) seconds: Option<u64>,
     pub(crate) pointer: Option<(f32, f32)>,
-    /// How far each item's arrow is turned right, of 1.
-    pub(crate) turns: Vec<f32>,
+    /// What the menu has under its title ([`crate::Menu::about`]).
+    pub(crate) about: String,
 }
 
 /// An item's icon, and what it was made for.

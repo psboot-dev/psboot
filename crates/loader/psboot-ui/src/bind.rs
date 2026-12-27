@@ -160,6 +160,8 @@ pub(crate) const COMMANDS: u8 = 4;
 pub(crate) const LIST: u8 = 8;
 /// The entry picked has other versions.
 pub(crate) const MORE: u8 = 16;
+/// Its bar is up: Esc cancels what is being done.
+pub(crate) const CANCEL: u8 = 32;
 
 /// A menu's `state` with what the item `picked` adds to it.
 pub(crate) fn on_item(state: u8, picked: Option<&Item>) -> u8 {
@@ -187,11 +189,13 @@ pub(crate) const MENU: Screen<Key> = Screen {
     hints: &[
         hint(&[Key::Up, Key::Down, Key::Left, Key::Right], "← →", "choose").unless(LIST),
         hint(&[Key::Up, Key::Down], "↑ ↓", "choose").when(LIST),
-        hint(&[Key::Boot], "Enter", "boot").unless(BACK),
+        hint(&[Key::Boot], "Enter", "boot").unless(BACK | LIST),
         hint(&[Key::Boot], "Enter", "pick").when(BACK),
+        hint(&[Key::Boot], "Enter", "pick").when(LIST).unless(BACK),
         hint(&[Key::More], "M", "versions").when(MORE),
         hint(&[Key::Edit], "E", "edit").when(EDIT),
-        hint(&[Key::Back], "Esc", "back").when(BACK),
+        hint(&[Key::Back], "Esc", "back").when(BACK).unless(CANCEL),
+        hint(&[Key::Back], "Esc", "cancel").when(BACK | CANCEL),
         hint(&[Key::Shell], "C", "commands").when(COMMANDS),
     ],
 };
@@ -240,7 +244,7 @@ pub(crate) fn hot(c: char) -> Option<Hot> {
     }
 }
 
-/// The boot menu's keys, a line each, for its help; `e` with `edit`, `c` with `commands`.
+/// The boot menu's keys, a line each, a tab before what they do, for its help; `e` with `edit`, `c` with `commands`.
 pub fn keys(edit: bool, commands: bool) -> String {
     let fixed = [
         ("↑ ↓ ← → k j", "choose (Home, End: the first, the last)", true),
@@ -253,7 +257,7 @@ pub fn keys(edit: bool, commands: bool) -> String {
     ];
     let hot = HOT.iter().map(|(keys, _, what)| (keys.chars().map(String::from).collect::<Vec<_>>().join(" "), *what));
     let all = fixed.iter().filter(|f| f.2).map(|(k, w, _)| (k.to_string(), *w)).chain(hot);
-    all.map(|(k, w)| format!("{k:<12} {w}\n")).collect()
+    all.map(|(k, w)| format!("{k:<12}\t{w}\n")).collect()
 }
 
 /// A message's and a question's answers: Boot is yes, Back no.
@@ -352,8 +356,9 @@ pub(crate) struct Typing {
     pub done: T,
 }
 
-/// A line to type; its state: text to change, with a caret to move.
+/// A line to type; its states: text to change, with a caret to move; without an answer, psboot goes on.
 pub(crate) const CHANGE: u8 = 1;
+pub(crate) const SKIP: u8 = 2;
 
 pub(crate) const LINE: Typing = Typing {
     screen: Screen {
@@ -362,8 +367,8 @@ pub(crate) const LINE: Typing = Typing {
             hint(&[Act::Press], "", "type"),
             hint(&[Act::Line(T::Left), Act::Line(T::Right)], "← →", "move").when(CHANGE),
             hint(&[Act::Done], "Enter", "OK"),
-            hint(&[Act::Line(T::Esc)], "Esc", "skip").unless(CHANGE),
-            hint(&[Act::Line(T::Esc)], "Esc", "back").when(CHANGE),
+            hint(&[Act::Line(T::Esc)], "Esc", "skip").when(SKIP),
+            hint(&[Act::Line(T::Esc)], "Esc", "back").unless(SKIP),
         ],
     },
     done: T::Enter,
@@ -459,11 +464,13 @@ mod tests {
         assert_eq!(shown(&TELL, 0, ds), ["Enter OK | Esc back", "cross: Enter OK | circle: Esc back"]);
         assert_eq!(shown(&CONFIRM, 0, ds), ["Enter boot | Esc back", "cross: Enter boot | circle: Esc back"]);
         assert_eq!(shown(&MENU, BACK | COMMANDS, ds)[0], "← → choose | Enter pick | Esc back | C commands");
+        assert_eq!(shown(&MENU, BACK | LIST | CANCEL, ds)[0], "↑ ↓ choose | Enter pick | Esc cancel");
+        assert_eq!(shown(&MENU, LIST | CANCEL, ds)[0], "↑ ↓ choose | Enter pick");
         let stop: Vec<_> = lines(&confirm("stop"), None).into_iter().map(|l| (l.1, l.2)).collect();
         assert_eq!(stop, [("Enter", "stop"), ("Esc", "back")]);
         assert_eq!(shown(&READ, 0, ds), ["↑ ↓ scroll | Enter OK", "dpad: ↑ ↓ scroll | L1 R1: page | cross: Enter OK"]);
         assert_eq!(
-            shown(&LINE.screen, 0, ds),
+            shown(&LINE.screen, SKIP, ds),
             ["Enter OK | Esc skip", "cross: type | R2: Enter OK | circle: Esc skip"]
         );
         assert_eq!(
@@ -487,7 +494,7 @@ mod tests {
         );
         // A pad without r2 shows start; one without l2 shows no Shift on the keyboard on the screen.
         let xbox = &pad("xbox");
-        assert_eq!(shown(&LINE.screen, 0, xbox)[1], "A: type | Menu: Enter OK | B: Esc skip");
+        assert_eq!(shown(&LINE.screen, 0, xbox)[1], "A: type | Menu: Enter OK | B: Esc back");
         let wides = [Press::Shift, Press::Char(' '), Press::Delete, Press::Done, Press::Char('a')];
         assert_eq!(wides.map(|p| name(Some(ds), wide(p))), ["L2", "triangle", "square", "R2", ""]);
         assert_eq!(wides.map(|p| name(Some(xbox), wide(p))), ["", "Y", "X", "Menu", ""]);
@@ -539,7 +546,7 @@ mod tests {
         // No character is a bind's and a typed key's.
         assert!(MENU.all().filter_map(|b| b.typed).all(|c| hot(c).is_none()));
         assert_eq!([T::Char('k'), T::Char('j')].map(|k| MENU.term(k)), [Some(Key::Up), Some(Key::Down)]);
-        assert!(keys(true, true).contains("\nO            shut down\n") && keys(true, true).lines().count() == 17);
+        assert!(keys(true, true).contains("\nO           \tshut down\n") && keys(true, true).lines().count() == 17);
         let locked = keys(false, false);
         assert!(locked.lines().count() == 15 && !locked.contains("\ne ") && !locked.contains("\nc "));
     }

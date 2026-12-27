@@ -52,6 +52,8 @@ const NOTE_STEP: f32 = 32.0;
 const NOTE_SHARE: f32 = 0.45;
 const NOTE_RIGHT: f32 = 48.0;
 const NOTE_BASE: f32 = 52.0;
+/// The most rows of what a menu is about, with the notes.
+const ABOUT_ROWS: usize = 12;
 /// The room kept round what the theme draws, and the step a title or the notes move by to find room.
 const ROOM: f32 = 8.0;
 /// The bar's top.
@@ -305,57 +307,6 @@ pub struct BarDrawn {
     patch: Patch,
     size: (i32, i32),
     moving: bool,
-}
-
-/// The seconds an arrow takes to turn.
-const TURN: f32 = 0.18;
-
-/// The arrow (`__more__`) of an item with more to pick from as drawn: down, and right once the item is picked.
-pub struct Arrow {
-    pub(crate) item: usize,
-    /// Whether it is to point right.
-    right: bool,
-    tint: u32,
-    patch: Patch,
-}
-
-impl Arrow {
-    /// Its box, for a click.
-    pub(crate) fn has(&self, x: f32, y: f32) -> bool {
-        let a = self.patch.area;
-        x >= a.x as f32 && y >= a.y as f32 && x < (a.x + a.w) as f32 && y < (a.y + a.h) as f32
-    }
-}
-
-/// The arrow at `path`, `area` on the screen, `part` of 1 turned right.
-fn arrow(d: &mut Draw, n: &Node, path: &[usize], area: Area, tint: u32, part: f32) {
-    let slow = part * part * (3.0 - 2.0 * part);
-    let sp = sprites::arrow(area.w.min(area.h).max(1), tint, slow);
-    let was = std::mem::replace(&mut d.p.images.own, vec![(path.to_vec(), Rc::new(sp))]);
-    d.tree(n, &mut path.to_vec(), &[], true);
-    d.p.images.own = was;
-}
-
-/// Arrow `a` alone again, `dt` seconds on; where it is, `None` once it points where it should.
-pub(crate) fn arrow_tick(
-    c: &mut Canvas,
-    f: &mut Fonts,
-    cache: &mut Cache,
-    t: &Theme,
-    a: &Arrow,
-    dt: f32,
-) -> Option<Area> {
-    let b = t.menu_tree()?;
-    let to = if a.right { 1.0 } else { 0.0 };
-    let part = cache.turns.get_mut(a.item).filter(|p| **p != to)?;
-    let step = dt / TURN;
-    *part = if a.right { (*part + step).min(1.0) } else { (*part - step).max(0.0) };
-    let part = *part;
-    let n = a.patch.menu.screen.at(&a.patch.path)?;
-    c.restore(a.patch.area, &a.patch.under);
-    let mut d = b.draw(c, f, &mut cache.images, a.patch.s, 0.0);
-    arrow(&mut d, n, &a.patch.path, a.patch.area, a.tint, part);
-    Some(a.patch.area)
 }
 
 /// The tree a menu was drawn from, for the focus to move in.
@@ -648,7 +599,7 @@ fn keep_under(
 }
 
 /// psboot's marks on the corners of a BURG theme's `items`, in the boxes `rects`: of a warning, and of more to pick
-/// from, as `right` says of an item. Where the latter are.
+/// from, a chevron down with `down`. Where the latter are.
 fn corners(
     c: &mut Canvas,
     cache: &mut Cache,
@@ -656,7 +607,7 @@ fn corners(
     items: &[Item],
     rects: &[(layout::Rect, layout::Rect)],
     s: f32,
-    right: impl Fn(usize) -> bool,
+    down: bool,
 ) -> Vec<(usize, Rect)> {
     let mut more = vec![];
     for (i, (it, (outer, shown))) in items.iter().zip(rects).enumerate() {
@@ -668,9 +619,8 @@ fn corners(
         let inset = (MARK_INSET * s) as i64;
         let mut x = o.x1 - inset;
         let warning = cache.warning(t, mark).filter(|_| it.warn).cloned();
-        let arrow = it.more.then(|| sprites::arrow(mark, t.text, if right(i) { 1.0 } else { 0.0 }));
-        let at_more = arrow.is_some();
-        for (sp, is_more) in [(warning, false), (arrow, at_more)] {
+        let versions = it.more.then(|| sprites::versions(mark, t.text, down));
+        for (sp, is_more) in [(warning, false), (versions, true)] {
             let Some(sp) = sp else { continue };
             x -= sp.w as i64;
             let y = o.y0 + inset;
@@ -808,7 +758,8 @@ pub(crate) fn frame(
     let list = b.root.child("list").filter(|_| native && keys & bind::LIST != 0);
     let list = list.filter(|l| Menu::build_in(&b.root, l, &[]).is_ok());
     let back = keys & bind::BACK != 0 && bar.is_none();
-    let popup = if back { Menu::popup(&b.root, &entries).ok() } else { None };
+    // A native popup has no place for what the menu is about.
+    let popup = if back && !(native && !cache.about.is_empty()) { Menu::popup(&b.root, &entries).ok() } else { None };
     // In a native tree the corner tools, the last items, may have their own place.
     let tools = items.iter().position(|it| it.tool).filter(|&n| native && items[n..].iter().all(|it| it.tool));
     let (mut menu, base) = match popup {
@@ -820,6 +771,14 @@ pub(crate) fn frame(
     };
     let sheet = b.sheet();
     cache.images.theme(&b.themes_root, native);
+    // What the menu is about goes with the notes where the theme has no place for it.
+    let about = cache.about.clone();
+    let placed = native && places::binds(&menu.screen, sheet, "menu.about");
+    let apart = if placed { "" } else { &about };
+    let most = if native { places::NOTES_MAX.saturating_sub(notes.len()).max(1) } else { ABOUT_ROWS };
+    let apart = widgets::words(f, false, NOTE_SIZE * c.scale(), apart, c.w as f32 * NOTE_SHARE, most);
+    let notes: Vec<String> = notes.iter().cloned().chain(apart).collect();
+    let notes = &notes[..];
     let hints = match native {
         true => {
             let asked = bind::MENU.hints(bind::on_item(keys, items.get(sel)));
@@ -828,6 +787,7 @@ pub(crate) fn frame(
             let rows = said.get(sel).is_some_and(|&n| n > 0);
             let now = places::Now {
                 title,
+                about: &about,
                 items,
                 sel,
                 seconds: cache.seconds,
@@ -942,16 +902,24 @@ pub(crate) fn frame(
             icons.push((path.clone(), at, clip, sp.clone()));
         }
     }
-    let more = |i: usize| {
-        let at = &menu.items.get(i)?.path;
-        let mut path = at.clone();
-        path.extend(menu.screen.at(at)?.find_id("__more__")?);
-        let n = menu.screen.at(&path)?;
-        (native && n.laid.visible).then_some((i, path))
-    };
-    let arrows: Vec<(usize, Vec<usize>)> = (0..items.len()).filter_map(more).collect();
-    let skip = timeout.iter().chain(&bar_at).chain(icons.iter().map(|i| &i.0)).chain(arrows.iter().map(|a| &a.1));
-    let skip: Vec<Vec<usize>> = skip.cloned().collect();
+    // The mark of an entry with versions: Down opens them only where the entries are one row of tiles.
+    let rects = menu.item_rects();
+    let tiles: Vec<Rect> =
+        rects.iter().take(items.iter().take_while(|i| !i.tool).count()).map(|r| Rect::from(px(r.0, s))).collect();
+    let down = menu.screen.at(&menu.menu).is_some_and(|m| layout::is_grid(&sheet, m)) && crate::frame::one_row(&tiles);
+    let mut marks = vec![];
+    for (i, placed) in menu.items.iter().enumerate().filter(|_| native) {
+        let Some(item) = menu.screen.at(&placed.path) else { continue };
+        let Some(below) = item.find_id("__more__") else { continue };
+        let Some(n) = item.at(&below).filter(|n| n.laid.visible) else { continue };
+        let (outer, clip) = (px(n.laid.outer, s), px(n.laid.clip, s));
+        let side = outer.w().min(outer.h()).max(1);
+        let tint = sheet.get_state(n, "tint").and_then(|v| sheet.color(v)).unwrap_or(t.text);
+        let at = (outer.x0 + (outer.w() - side) / 2, outer.y0 + (outer.h() - side) / 2);
+        icons.push(([&placed.path[..], &below].concat(), at, clip, sprites::versions(side as usize, tint, down)));
+        marks.push((i, Rect::from(outer.and(clip))));
+    }
+    let skip: Vec<Vec<usize>> = timeout.iter().chain(&bar_at).chain(icons.iter().map(|i| &i.0)).cloned().collect();
     let entries: Vec<(&[usize], &Item)> = menu.items.iter().zip(items).map(|(m, it)| (&m.path[..], it)).collect();
     resolve_own(f, cache, t, b, &menu.screen, s, &entries);
     let done = 1.0 - left.unwrap_or(0.0);
@@ -960,28 +928,11 @@ pub(crate) fn frame(
     for (_, at, clip, sp) in &icons {
         d.p.sprite(sp, at.0, at.1, *clip);
     }
-    let right = |i: usize| i == sel && focus.is_none();
-    if cache.turns.len() != items.len() {
-        cache.turns = (0..items.len()).map(|i| if right(i) { 1.0 } else { 0.0 }).collect();
-    }
-    let arrows: Vec<_> = arrows
-        .into_iter()
-        .filter_map(|(i, path)| {
-            let n = menu.screen.at(&path)?;
-            let area = d.area(n).area(d.p.c.w, d.p.c.h);
-            let under = d.p.c.grab(area);
-            let tint = sheet.get_state(n, "tint").and_then(|v| sheet.color(v)).unwrap_or(t.text);
-            arrow(&mut d, n, &path, area, tint, cache.turns[i]);
-            Some((i, tint, (path, area, under, vec![])))
-        })
-        .collect();
 
     // psboot's own over a BURG theme's: marks on its items' corners, the title of a menu to go back from, the notes.
-    let rects = menu.item_rects();
-    let marks = match native {
-        true => vec![],
-        false => corners(c, cache, t, items, &rects, s, |i| right(i)),
-    };
+    if !native {
+        marks = corners(c, cache, t, items, &rects, s, down);
+    }
     // A native tree's hints' boxes, for a click.
     if native {
         let shown = |p: &Vec<usize>| {
@@ -1053,8 +1004,6 @@ pub(crate) fn frame(
     let patch = |(path, area, under, own)| Patch { menu: menu.clone(), path, area, under, s, own };
     let countdown = countdown.map(patch);
     let bar_drawn = bar_drawn.map(|p| BarDrawn { patch: patch(p), size: (w, h), moving });
-    let arrows =
-        arrows.into_iter().map(|(i, tint, p)| Arrow { item: i, right: right(i), tint, patch: patch(p) }).collect();
     let buttons = buttons.into_iter().map(|(r, a)| (Rect::from(px(r, s)), a)).collect();
     let boxes = rects.iter().map(|(outer, _)| Rect::from(px(*outer, s))).collect();
     let mut l = Layout::listed(cells, boxes, bar, countdown, buttons);
@@ -1065,7 +1014,6 @@ pub(crate) fn frame(
     l.hover = spots.iter().map(|(_, r)| Rect::from(px(*r, s))).collect();
     l.hovered = hovered;
     l.tree_bar = bar_drawn;
-    l.arrows = arrows;
     l.marks = marks;
     Some(l)
 }

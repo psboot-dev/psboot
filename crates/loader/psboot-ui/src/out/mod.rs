@@ -33,8 +33,6 @@ pub(crate) struct Pic {
     px: Pixels,
     /// The picture is upright; the screen has it turned.
     turn: Turn,
-    /// When the arrows were drawn last.
-    turned: std::time::Instant,
     c: gfx::Canvas,
     /// Where the cursor is drawn, and the picture under it.
     under: Option<(gfx::Area, Vec<u32>)>,
@@ -68,7 +66,6 @@ impl Pic {
         Pic {
             px,
             turn,
-            turned: std::time::Instant::now(),
             c: gfx::Canvas::new(w, h),
             under: None,
             f: gfx::Fonts::with(theme.fonts.as_ref()),
@@ -189,11 +186,12 @@ impl Out {
         self.pic.as_ref().map_or(Cursor::new(0, 0), |p| Cursor::new(p.c.w, p.c.h).turned(p.turn))
     }
 
-    /// `left`: the countdown's seconds, and how much of it, of 1; `keys`: [`bind::MENU`]'s state, but for the
+    /// `about`: [`crate::Menu::about`]; `left`: the countdown's seconds, and how much of it, of 1; `keys`: [`bind::MENU`]'s state, but for the
     /// picked entry's part of it.
     pub(crate) fn draw(
         &mut self,
         title: &str,
+        about: &str,
         items: &[Item],
         sel: usize,
         left: Option<(u64, f32)>,
@@ -212,14 +210,14 @@ impl Out {
             Some(p) => {
                 let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut self.cache, &p.theme);
                 (cache.seconds, cache.pointer) = (left.map(|l| l.0), cur.shown.then_some((cur.x, cur.y)));
+                cache.about = about.to_string();
                 p.layout = screens::frame(c, f, cache, t, title, items, sel, left.map(|l| l.1), notes, bar, keys);
-                p.turned = std::time::Instant::now();
                 self.fresh(cur);
             }
             None => {
                 self.cells.load(theme::burg_named);
                 let (size, pad) = (size(&self.tty), self.cache.pad.as_ref());
-                let s = text_menu(&mut self.cells, size, pad, title, items, sel, left, notes, bar, keys);
+                let s = text_menu(&mut self.cells, size, pad, title, about, items, sel, left, notes, bar, keys);
                 let _ = self.tty.write_all(s.as_bytes());
             }
         }
@@ -250,25 +248,10 @@ impl Out {
         })
     }
 
-    /// The arrows of the entries with more to pick from, turning alone; false: they are where they should be.
-    pub(crate) fn arrows(&mut self, cur: &Cursor) -> bool {
-        let Some(p) = &mut self.pic else { return false };
-        let dt = std::mem::replace(&mut p.turned, std::time::Instant::now()).elapsed().as_secs_f32();
-        let n = p.layout.arrows.len();
-        let mut turning = false;
-        for i in 0..n {
-            turning |= self.part(cur, |p, cache| {
-                crate::tree::screen::arrow_tick(&mut p.c, &mut p.f, cache, &p.theme, &p.layout.arrows[i], dt)
-            });
-        }
-        turning
-    }
-
-    /// The entry whose arrow is under the cursor.
-    pub(crate) fn arrow(&self, cur: &Cursor) -> Option<usize> {
-        let l = &self.pic.as_ref()?.layout;
-        let arrow = l.arrows.iter().find(|a| a.has(cur.x, cur.y)).map(|a| a.item);
-        arrow.or_else(|| l.marks.iter().find(|m| m.1.contains(cur.x, cur.y)).map(|m| m.0))
+    /// The entry whose mark of other versions is under the cursor.
+    pub(crate) fn mark(&self, cur: &Cursor) -> Option<usize> {
+        let marks = &self.pic.as_ref()?.layout.marks;
+        marks.iter().find(|m| m.1.contains(cur.x, cur.y)).map(|m| m.0)
     }
 
     /// A part of the picture drawn again by `draw`, which says where, to the screen, the cursor over it; false: `draw`
