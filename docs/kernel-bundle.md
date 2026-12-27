@@ -15,7 +15,7 @@ in the bundle's `tries`, on the root's disk, and such a boot restarts on a panic
 emergency shell. That one is then "Newest kernel" among the versions, and an update that brings another is tried
 again.
 
-On a UEFI machine psboot-stub starts a plain entry on the ESP or XBOOTLDR itself and sees no bundle in `/var`:
+On a UEFI machine psboot-stub starts an entry on psboot's disk itself where it can and sees no bundle in `/var`:
 `psbootctl config set direct=0` ([options](options.md)) has psboot look for one.
 
 A bundle that cannot be read, or has no room in memory, brings the menu back with the reason when the entry's own

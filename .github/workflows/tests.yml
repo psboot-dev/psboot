@@ -328,7 +328,10 @@ jobs:
       - name: tests/direct.sh, psboot-stub beside systemd-boot
         if: matrix.group == 'uefi'
         run: |
-          tests/direct.sh stub/target/x86_64-unknown-uefi/release/psboot-stub.efi work/kernel/boot/vmlinuz-* work/shots/direct
+          # rEFInd's ext4 driver, without the package's own set up of a boot loader.
+          (cd work && sh ../.github/apt.sh download refind && dpkg-deb -x refind_*.deb refind)
+          DRIVERS=work/refind/usr/share/refind/refind/drivers_x64 \
+            tests/direct.sh stub/target/x86_64-unknown-uefi/release/psboot-stub.efi work/kernel/boot/vmlinuz-* work/shots/direct
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

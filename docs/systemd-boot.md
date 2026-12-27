@@ -6,7 +6,8 @@ gives a UKI what systemd-stub would. Where it does otherwise without this file s
 says so of these:
 
 - an EFI program that is not Linux (an entry's `efi`, `auto-efi-shell`, `auto-efi-default`, `auto-osx`) starts
-  after a restart, which only real UEFI firmware can do
+  after a restart, which only real UEFI firmware can do, unless psboot-stub starts it
+  ([below](#without-psboots-linux))
 - Windows always starts after a restart, as if `reboot-for-bitlocker` were `yes`
 - `console-mode` is set at every boot, not only when the menu shows
 - `beep` is silent under Secure Boot
@@ -32,9 +33,17 @@ says so of these:
 
 ## Without psboot's Linux
 
-Where no menu shows, psboot-stub starts a plain entry itself (`direct` in [Options](options.md)), and does what
-systemd-boot does: the same entry, command line, initrds, counted boot, random seed and variables. `tests/direct.sh`
-boots one ESP with both and compares them. What differs then:
+Where no menu shows, psboot-stub starts the entry itself (`direct` in [Options](options.md)), and does what
+systemd-boot does: the same entry, command line, initrds, DeviceTree, counted boot, random seed and variables.
+`tests/direct.sh` boots one disk with both and compares them.
+
+It looks where psboot's Linux does on psboot's disk, of whatever kind: every XBOOTLDR, ESP, root and Linux data
+partition, in that order, at the top and in `/boot`. The firmware reads FAT; a driver in `EFI/systemd/drivers/` of
+psboot's ESP (rEFInd has some for ext4 and btrfs, to be signed under Secure Boot) adds its file system. Without the
+driver an entry on ext4 or btrfs goes through psboot's Linux, as does one after a partition that cannot be read, which
+may have entries: give a `/boot` of its own the XBOOTLDR type and it comes first. Encrypted partitions are passed over.
+
+What differs then:
 
 - PCR 4, 9 and, of a `linux` entry, 12, as psboot.efi is measured in systemd-boot's place and psboot-stub hands the
   initrds over, which systemd-boot names in the arguments too; and PCR 11, into which the stub measures such an entry's
@@ -43,7 +52,8 @@ boots one ESP with both and compares them. What differs then:
   own gets that line alone, as from psboot's Linux. With Secure Boot off psboot's Linux boots everything that such a
   psboot.efi boots: it takes only signed kernels then, the firmware any
 - a kernel bundle in the /var of the entry's root is not seen, as the stub reads no other file system
-- an entry that does not start gets psboot's menu, where systemd-boot shows its own
+- an entry that does not start, or an EFI program that ends, gets psboot's menu, where systemd-boot shows its own
+- Windows and an entry with `efi-next-boot` start after a restart, from psboot's Linux
 - the firmware's logo stays, where psboot's Linux shows the entry's icon
 - Windows is in `bootctl list` only when it is on the ESP psboot is on, as with systemd-boot; the `windows` plugin
   finds it on every disk; macOS (`auto-osx`) is not in it
