@@ -7,6 +7,7 @@ use crate::osk::Osk;
 use crate::pointer::Cursor;
 use crate::render::widgets;
 use crate::tree::keys::Action;
+use crate::tree::prompt::Field;
 use crate::tree::screen::Stop;
 use crate::tree::text::Kept;
 use crate::turn::Turn;
@@ -330,25 +331,27 @@ impl Out {
         self.cache.focus = at;
     }
 
-    /// `typed`: what to show of the text so far and where the caret is, with `secret` a passphrase as dots; None: no
-    /// field, a message only. A BURG theme's dialog shows it where the theme has one that holds it.
+    /// `field`: what is typed so far; None: no field, a message only. A BURG theme's dialog shows it where the theme
+    /// has one that holds it.
     pub(crate) fn prompt(
         &mut self,
         title: &str,
         label: &str,
-        typed: Option<(&str, usize)>,
-        secret: bool,
+        field: Option<Field>,
         note: &str,
         osk: Option<&Osk>,
         cur: &Cursor,
         keys: &[Shown],
     ) {
+        let typed = field.map(Field::shown);
+        let typed = typed.as_ref().map(|(text, at)| (text.as_str(), *at));
         match &mut self.pic {
             Some(p) => {
                 use crate::tree::screen::{Shown as In, dialog};
-                let shown = match typed {
-                    Some((text, at)) => In::Line { text, at, secret },
-                    None => In::Message { answer: !keys.is_empty() },
+                let shown = match (field, typed) {
+                    (Some(Field::Seen(text, at)), _) => In::Seen { text, at },
+                    (Some(f), Some((text, at))) => In::Line { text, at, secret: f.secret() },
+                    _ => In::Message { answer: !keys.is_empty() },
                 };
                 let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut self.cache, &p.theme);
                 let own = t.own.as_ref().and_then(|b| dialog(c, f, cache, t, b, title, label, note, shown, osk, keys));
@@ -373,7 +376,7 @@ impl Out {
         title: &str,
         label: &str,
         note: &str,
-        field: crate::tree::prompt::Field,
+        field: Field,
         osk: Option<&Osk>,
         cur: &Cursor,
         keys: &[Shown],
@@ -388,9 +391,7 @@ impl Out {
                 return self.fresh(cur);
             }
         }
-        let (typed, at) = field.shown();
-        let secret = matches!(field, crate::tree::prompt::Field::Secret(..));
-        self.prompt(title, label, Some((&typed, at)), secret, note, osk, cur, keys);
+        self.prompt(title, label, Some(field), note, osk, cur, keys);
     }
 
     /// An entry's `lines` to change, the caret in line `at.0` at char `at.1`; `shell`: the command line is

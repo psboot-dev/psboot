@@ -210,13 +210,14 @@ text's), `sheet_field`, `sheet_field_stroke`, `sheet_focus`, `sheet_caret`, `she
 Nothing in a theme is run: `when`, `bind` and BURG's commands map to fixed tables, and values are read only as
 sizes, colours and names. Its files are read only from below `themes/` (and `fonts/` beside it), through no link and
 up to fixed sizes; an icon pack's picture may be a link to another one below `icons/`. Of a passphrase a theme only
-ever gets its length, as dots in `field.before` and `field.after`. Text mode and the boot logo are psboot's own.
+gets its length, as dots in `field.before` and `field.after`, until who types it shows it (Tab, a pad's Select, Show
+on the on-screen keyboard). Text mode and the boot logo are psboot's own.
 
 A BURG `themes/` tree copied as it is into `themes/` in psboot's directory works with no conversion: a theme directory
 with a `theme` file and no `theme.toml` is read as BURG's own format, includes and pictures (PNG, JPEG, TGA) from anywhere
 below `themes/`, and draws the boot menu, its entries as the theme's items and the corner's tools as notes, at 1080 lines
 and scaled up beyond, and in text mode in character cells. psboot's messages, questions, typed lines, passphrases
-(as `*`) and entry editor show in its `dialog_*` boxes and a submenu in its `template_submenu` popup; Tab moves the
+(as `*` until shown) and entry editor show in its `dialog_*` boxes and a submenu in its `template_submenu` popup; Tab moves the
 focus between its anchors to its buttons. psboot's keys, hints and on-screen keyboard stay psboot's, and the help
 page, the dialogs in text mode and whatever the theme has no part for are psboot's own screens in its background and
 text colour. Its PF2 fonts are read from `fonts/` beside `themes/` in psboot's directory (as in BURG's own directory),

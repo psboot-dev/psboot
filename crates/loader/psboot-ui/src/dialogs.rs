@@ -29,7 +29,7 @@ impl Busy {
             Some(out) => {
                 let cur = Cursor::new(0, 0);
                 if !out.ask(text, note, false, &[], None, &[], &cur) {
-                    out.prompt(title, text, None, false, note, None, &cur, &[]);
+                    out.prompt(title, text, None, note, None, &cur, &[]);
                 }
             }
             // The log says it there unless psboot is quiet.
@@ -127,7 +127,7 @@ pub fn tell(title: &str, label: &str, note: &str) {
                 let keys = bind::TELL.hints(0);
                 card = out.ask(label, note, false, &keys, Some(0), &keys, cur);
                 if !card {
-                    out.prompt(title, label, None, false, note, None, cur, &keys);
+                    out.prompt(title, label, None, note, None, cur, &keys);
                 }
                 shown = true;
             }
@@ -186,7 +186,7 @@ pub fn confirm_to(title: &str, label: &str, note: &str, verb: &str, warn: bool) 
                 card = out.ask(label, note, warn, &answers, Some(usize::from(!at.yes)), &hints, cur);
                 if !card {
                     let note = format!("{note}\n\n{}", said(verb, at.yes));
-                    out.prompt(title, label, None, false, note.trim_start(), None, cur, &hints);
+                    out.prompt(title, label, None, note.trim_start(), None, cur, &hints);
                 }
                 shown = Some(at.yes);
             }

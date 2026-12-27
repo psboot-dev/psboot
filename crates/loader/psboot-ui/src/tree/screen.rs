@@ -1071,6 +1071,8 @@ pub(crate) enum Shown<'a> {
     Message { answer: bool },
     /// A line and its caret, or with `secret` only how many characters a passphrase has (the line is dots).
     Line { text: &'a str, at: usize, secret: bool },
+    /// A passphrase as it is, and its caret.
+    Seen { text: &'a str, at: usize },
     /// An entry's lines and its caret.
     Lines { lines: &'a [String], at: (usize, usize) },
 }
@@ -1094,7 +1096,7 @@ pub(crate) fn dialog(
 ) -> Option<Vec<Rect>> {
     let ask = match typed {
         Shown::Message { answer } => Ask::Message { answer },
-        Shown::Line { secret: true, .. } => Ask::Secret,
+        Shown::Line { secret: true, .. } | Shown::Seen { .. } => Ask::Secret,
         Shown::Line { .. } => Ask::Line,
         Shown::Lines { .. } => Ask::Lines,
     };
@@ -1170,7 +1172,7 @@ pub(crate) fn dialog(
         // The input's own background, then what is typed in it.
         dr.node(n);
         match typed {
-            Shown::Line { text, at, secret: false } => dr.typed(n, Typed::Line(text, at)),
+            Shown::Line { text, at, secret: false } | Shown::Seen { text, at } => dr.typed(n, Typed::Line(text, at)),
             Shown::Line { text, secret: true, .. } => dr.typed(n, Typed::Stars(text.chars().count())),
             Shown::Lines { lines, at } => dr.typed(n, Typed::Lines(lines, at)),
             Shown::Message { .. } => {}

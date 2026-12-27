@@ -9,13 +9,16 @@ pub(crate) const ROWS: [(&str, &str); 4] = [
     ("\\zxcvbnm,./", "|ZXCVBNM<>?"),
 ];
 
-/// The last row: what each key does, its name, where it starts and how wide it is.
+/// The last row: what each key does, its name, where it starts and how wide it is; a passphrase's has a key that
+/// shows it.
 const LAST: [(Press, &str, f32, f32); 4] = [
     (Press::Shift, "Shift", 0.0, 2.5),
     (Press::Char(' '), "Space", 2.5, 5.0),
     (Press::Delete, "Delete", 7.5, 2.5),
     (Press::Done, "Done", 10.0, 2.0),
 ];
+const LAST_SECRET: [(Press, &str, f32, f32); 5] =
+    [LAST[0], (Press::Char(' '), "Space", 2.5, 2.5), (Press::Show, "Show", 5.0, 2.5), LAST[2], LAST[3]];
 
 /// How many units wide the keyboard is.
 pub const WIDTH: f32 = 12.0;
@@ -27,6 +30,8 @@ pub enum Press {
     Shift,
     Delete,
     Done,
+    /// Shows a passphrase as it is, or hides it again.
+    Show,
 }
 
 #[derive(Default)]
@@ -34,6 +39,8 @@ pub struct Osk {
     pub row: usize,
     pub col: usize,
     pub shift: bool,
+    /// For a passphrase: whether it is shown.
+    pub seen: Option<bool>,
 }
 
 /// A key: its row, left edge and width in units, label, and what it does.
@@ -56,7 +63,9 @@ impl Osk {
                 v.push(Cap { row, x: x0 + i as f32, w: 1.0, label: c.to_string(), press: Press::Char(c) });
             }
         }
-        for (press, label, x, w) in LAST {
+        let last = if self.seen.is_some() { &LAST_SECRET[..] } else { &LAST[..] };
+        for &(press, label, x, w) in last {
+            let label = if press == Press::Show && self.seen == Some(true) { "Hide" } else { label };
             v.push(Cap { row: ROWS.len(), x, w, label: label.into(), press });
         }
         v
@@ -146,5 +155,12 @@ mod tests {
         o.row = HEIGHT + 3;
         o.step(&Key::Right);
         assert_eq!(o.at().row, HEIGHT - 1);
+        // A passphrase's last row is as wide, with a key between Space and Delete.
+        let mut o = Osk { row: HEIGHT - 1, col: 2, seen: Some(false), ..Default::default() };
+        assert_eq!((o.press(), o.at().label.as_str()), (Press::Show, "Show"));
+        o.seen = Some(true);
+        assert_eq!((o.press(), o.at().label.as_str()), (Press::Show, "Hide"));
+        let last = o.row(HEIGHT - 1);
+        assert!(last.windows(2).all(|k| k[0].x + k[0].w == k[1].x) && last[4].x + last[4].w == WIDTH);
     }
 }

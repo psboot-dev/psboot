@@ -445,6 +445,13 @@ fn dialogs_in_the_test_theme() {
     let (_, one) = show(&mut cache, "Passphrase for SSD", "", secret("••••••••"), Some(&osk), &hints).unwrap();
     let (_, two) = show(&mut cache, "Passphrase for SSD", "", secret("********"), Some(&osk), &hints).unwrap();
     assert!(one == two);
+    // Until who types it asks to see it.
+    let (eye, hints) =
+        (Osk { seen: Some(true), ..Default::default() }, bind::LINE.screen.hints(bind::SECRET | bind::SEEN));
+    let seen = Shown::Seen { text: "Zq7#xY!é", at: 8 };
+    let (keys, three) = show(&mut cache, "Passphrase for SSD", "", seen, Some(&eye), &hints).unwrap();
+    assert!(three != one && keys.len() == eye.caps().len());
+    keep(&Canvas { px: three, ..Canvas::new(1920, 1080) }, ".r2c-seen");
     keep(&Canvas { px: one, ..Canvas::new(1920, 1080) }, ".r2c-secret");
     cache.caps = false;
 

@@ -75,6 +75,8 @@ impl Keys {
                         self.osk.step(&k);
                         dirty = true;
                     }
+                    // Tab held would show and hide a passphrase in turn.
+                    None if (code, v) == (KEY_TAB, 2) => {}
                     None if kind == EV_KEY && v != 0 && !BTN_MOUSE.contains(&code) => {
                         if let Some(k) = line::keyboard(code, self.mods) {
                             self.shown = false;
@@ -94,6 +96,7 @@ impl Keys {
                 Press::Char(c) => keys.push(Key::Char(c)),
                 Press::Delete => keys.push(Key::Backspace),
                 Press::Done => keys.push(typing.done),
+                Press::Show => keys.push(Key::Tab),
                 Press::Shift => {}
             }
         }
@@ -102,8 +105,8 @@ impl Keys {
     }
 }
 
-/// A passphrase typed on a keyboard: on the screen when there is one,
-/// else on the console; None for Esc.
+/// A passphrase typed on a keyboard: on the screen when there is one, as dots until Tab shows it,
+/// else on the console, which shows nothing of it; None for Esc.
 pub fn secret(title: &str, label: &str, note: &str) -> Option<String> {
     ask_as(title, label, note, false, "", 0)
 }
@@ -142,13 +145,23 @@ fn ask_screen(
 ) -> Option<String> {
     let mut keys = Keys::new(&out, serial().then(Term::open).flatten());
     let (mut line, mut dirty) = (Line::new(text), true);
-    'ask: loop {
+    // While a passphrase is shown, what drawing it leaves in memory is wiped.
+    let mut seen: Option<psboot_rt::Wiping> = None;
+    let draw = |line: &Line, keys: &mut Keys, out: &mut Out, seen: bool| {
+        // A passphrase is not copied for its dots.
+        let typed = if shown || seen { line.text() } else { String::new() };
+        let (field, more) = match (shown, seen) {
+            (true, _) => (Field::Line(&typed, line.at()), 0),
+            (_, true) => (Field::Seen(&typed, line.at()), bind::SECRET | bind::SEEN),
+            _ => (Field::Secret(line.len(), line.at()), bind::SECRET),
+        };
+        keys.osk.seen = (!shown).then_some(seen);
+        let hints = bind::LINE.screen.hints(state | more);
+        out.line(title, label, note, field, Some(&keys.osk), &keys.cur, &hints);
+    };
+    let typed = 'ask: loop {
         if dirty {
-            // A passphrase is not copied for its dots.
-            let typed = if shown { line.text() } else { String::new() };
-            let field = if shown { Field::of(&typed, line.at(), true) } else { Field::Secret(line.len(), line.at()) };
-            let hints = bind::LINE.screen.hints(state);
-            out.line(title, label, note, field, Some(&keys.osk), &keys.cur, &hints);
+            draw(&line, &mut keys, &mut out, seen.is_some());
         }
         let (typed, moved) = keys.read(&mut out, &bind::LINE);
         dirty = moved || !typed.is_empty();
@@ -159,10 +172,16 @@ fn ask_screen(
                 // With one line, a keyboard's arrows move on the keyboard on the screen as a pad's do.
                 Key::Up => keys.osk.step(&input::Key::Up),
                 Key::Down => keys.osk.step(&input::Key::Down),
+                Key::Tab if !shown => seen = if seen.is_some() { None } else { Some(psboot_rt::Wiping::on()) },
                 k => drop(line.key(k)),
             }
         }
+    };
+    // The screen stays as it is while the answer is tried.
+    if seen.is_some() {
+        draw(&line, &mut keys, &mut out, false);
     }
+    typed
 }
 
 /// How an entry's editor was left.
