@@ -149,7 +149,8 @@ mod tests {
         assert!(conf_in(&d).is_none());
         fs::create_dir_all(d.join("loader/entries")).unwrap();
         assert!(conf_in(&d).is_none());
-        fs::write(d.join("loader/loader.conf"), "default fedora*\ntimeout 3\n").unwrap();
+        // In Latin-1, as systemd-boot takes it.
+        fs::write(d.join("loader/loader.conf"), b"# \xe9\ndefault fedora*\ntimeout 3\n").unwrap();
         let c = conf_in(&d).unwrap();
         assert_eq!((c.conf.default.as_deref(), c.conf.menu), (Some("fedora*"), Some(3)));
         fs::remove_file(d.join("loader/loader.conf")).unwrap();

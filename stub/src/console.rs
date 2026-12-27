@@ -4,6 +4,7 @@ use crate::efi;
 use crate::file::{self, File};
 use crate::vars;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::ptr::null_mut;
 use psboot_formats::loader::{self, Asked, Choice, Conf};
 use uefi_raw::protocol::console::{
@@ -90,24 +91,38 @@ pub struct Asks {
     /// psboot's config.
     pub config: String,
     /// loader.conf, as it is and as it reads.
-    pub text: Option<String>,
+    pub text: Option<Vec<u8>>,
     pub conf: Conf,
+    /// One of the two is there and does not read.
+    pub unread: Option<&'static str>,
     pub asked: Asked,
 }
 
 /// The most of a configuration file that is read.
 const MAX: u64 = 64 << 10;
 
+const NO_CONFIG: &str = "psboot's config does not read";
+
 impl Asks {
     pub unsafe fn read(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Asks {
         let root = unsafe { File::root(bs, li.device_handle) };
-        let file = |p: &str| root.as_ref()?.open(&file::path(p)?)?.text(MAX);
+        let mut unread = None;
+        let mut file = |p: &str, why| {
+            let f = root.as_ref()?.find(&file::path(p)?);
+            let read = f.map(|f| f.map(|mut f| f.read(MAX)));
+            unread = unread.or((!matches!(read, Ok(None | Some(Some(_))))).then_some(why));
+            read.ok()??
+        };
+        let text = file("\\loader\\loader.conf", "loader.conf does not read");
+        let config = file("\\psboot\\config", NO_CONFIG).unwrap_or_default();
+        // As psboot's Linux: the whole file or nothing of it.
+        let config = String::from_utf8(config).map_err(|_| unread = Some(NO_CONFIG)).unwrap_or_default();
         let var = |name: &str| unsafe { vars::text(st, name) };
-        let text = file("\\loader\\loader.conf");
         Asks {
-            config: file("\\psboot\\config").unwrap_or_default(),
-            conf: text.as_deref().map(Conf::parse).unwrap_or_default(),
+            config,
+            conf: text.as_deref().map(|t| Conf::parse(&String::from_utf8_lossy(t))).unwrap_or_default(),
             text,
+            unread,
             asked: Asked {
                 entry: var("LoaderEntryOneShot"),
                 menu_once: var("LoaderConfigTimeoutOneShot").and_then(|t| Asked::once(&t)),
@@ -189,7 +204,7 @@ unsafe fn wanted(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) 
     if let Some(n) = unsafe { vars::text(st, "LoaderConfigConsoleMode") }.and_then(|t| number(t.encode_utf16())) {
         return Mode::Number(n);
     }
-    unsafe { Asks::read(st, bs, li) }.text.map_or(Mode::Keep, |t| conf(&t))
+    unsafe { Asks::read(st, bs, li) }.text.map_or(Mode::Keep, |t| conf(&String::from_utf8_lossy(&t)))
 }
 
 /// The screen's size, when there is one to draw on.
@@ -398,7 +413,7 @@ mod tests {
     fn a_menu_for_one_boot() {
         let once = |menu_once, given: &str, conf: &str| {
             let asked = Asked { menu_once, ..Default::default() };
-            let asks = Asks { config: String::new(), text: None, conf: Conf::parse(conf), asked };
+            let asks = Asks { config: String::new(), text: None, unread: None, conf: Conf::parse(conf), asked };
             let f = asks.first(given, false);
             (f.no_menu, f.once)
         };

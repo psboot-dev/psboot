@@ -521,7 +521,7 @@ const SMBIOS_TYPES: [(u8, u32); 3] = [(1, 0xd5cb_7cbc), (2, 0xe0d4_7bc8), (11, 0
 
 /// What systemd-boot measures, and of a `linux` entry the kernel and initrd as psboot's Linux does. When one fails, each
 /// of these PCRs is marked as failed; false when even that fails.
-unsafe fn measured(bs: &BootServices, machine: &[Vec<u8>], conf: Option<&str>, r: &Ready) -> bool {
+unsafe fn measured(bs: &BootServices, machine: &[Vec<u8>], conf: Option<&[u8]>, r: &Ready) -> bool {
     unsafe {
         if tpm::find(bs).is_none() {
             return true;
@@ -533,7 +533,7 @@ unsafe fn measured(bs: &BootServices, machine: &[Vec<u8>], conf: Option<&str>, r
             }
         }
         if let Some(c) = conf {
-            all &= tpm::tagged(bs, PCR_LOADER_CONF, LOADER_CONF, c.as_bytes(), bytes(&ucs2("loader.conf")));
+            all &= tpm::tagged(bs, PCR_LOADER_CONF, LOADER_CONF, c, bytes(&ucs2("loader.conf")));
         }
         for (name, data) in ["linux", "initrd"].into_iter().zip(r.parts.into_iter().flatten()) {
             let what = ucs2(&format!(".{name}"));
@@ -655,6 +655,9 @@ unsafe fn try_boot(
     let asks = unsafe { Asks::read(st, bs, li) };
     let words = asks.words(own, sb);
     let mut options = allowed(words.clone(), sb)?;
+    if let Some(why) = asks.unread {
+        return Err(why);
+    }
     let choice = asks.choice(words, options.entry.take());
     if unsafe { vars::read(st, &efi::PSBOOT, "PsbootOptionsOneShot") }.is_some() {
         return Err("PsbootOptionsOneShot");

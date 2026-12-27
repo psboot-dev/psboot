@@ -145,6 +145,11 @@ case_default() { # loader.conf's glob, and its boot counted
     os "$E" a.conf "sort-key a"
     os "$E" b+3.conf "sort-key b"
 }
+case_default_latin1() { # a loader.conf that is no UTF-8, and its measurement
+    case_default
+    printf '# \351\n' >> "$E/loader/loader.conf"
+    TPM=1
+}
 case_plugins() { # psboot's own, one signed, which only its menu needs
     case_default
     mkdir -p "$E/psboot/plugins"
@@ -439,6 +444,11 @@ case_another_kernel() {
     case_order
     entry "$E/psboot/config" "psboot.kernel=bundle"
     WANT="psboot an option for psboot"
+}
+case_config_unread() { # one that is no UTF-8 may turn it off
+    case_order
+    entry "$E/psboot/config" $'# \351' "psboot.direct=0"
+    WANT="psboot psboot's config does not read"
 }
 case_config() { # psboot's config turns it off
     case_order
