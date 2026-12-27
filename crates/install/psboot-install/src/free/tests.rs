@@ -718,7 +718,14 @@ fn a_pcs_partitions_keep_their_numbers_on_a_loop_device() {
     assert_eq!(e.n, 3);
     super::put(&l.dev, 512, size, &was, &e).unwrap();
     l.kernel_has_the_table(512);
+    // Another program still looks at the new partition.
+    let looks = File::open(l.part(3)).unwrap();
+    let looks = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        drop(looks);
+    });
     remove(&l.dev, 3, Some("psboot:fedora"), None, true).unwrap();
+    looks.join().unwrap();
     l.kernel_has_the_table(512);
     l.umount();
     assert_eq!(gpt::both(&File::open(&l.dev).unwrap(), 512).unwrap().1, was);
