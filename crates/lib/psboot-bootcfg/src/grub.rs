@@ -66,6 +66,9 @@ impl Entry {
 /// own.
 pub const DIRS: [&str; 4] = ["boot/grub2", "grub2", "boot/grub", "grub"];
 
+/// The most of a `grub.cfg` or `grubenv` that is read.
+pub const MAX: u64 = 1 << 20;
+
 /// The variables of a grubenv's `text`.
 pub fn env(text: &str) -> Vec<(String, String)> {
     let vars = text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('='));

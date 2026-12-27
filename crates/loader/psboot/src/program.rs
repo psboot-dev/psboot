@@ -5,15 +5,13 @@
 use crate::{Picked, Place, Plugin, Power, Root, log, policy, reboot, title, ui};
 use psboot_chain::load;
 use psboot_core::{disk, home, uki};
-use psboot_formats::bls;
+use psboot_formats::programs::{self, OSX, REMOVABLE, SHELL};
 use psboot_rt::efivar::{self, GLOBAL, NV_BS_RT};
 use psboot_rt::{MNT, MNT_C};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-const OSX: &str = "auto-osx";
-const SHELL: &str = "auto-efi-shell";
 /// Its boot option's description: the one option, deleted when psboot starts again.
 const MINE: &str = "EFI program (psboot)";
 /// Why an entry for one is grey.
@@ -51,19 +49,15 @@ fn psboot(file: &Path) -> bool {
 /// EFI shell at the top and the loader for removable media, unless that is psboot or what started it (`images`,
 /// as the firmware names them).
 fn auto(dev: &Path, root: &Path, own: bool, images: &[String]) -> Vec<Auto> {
-    let arch = bls::ARCH;
     let found = |id, title, icon, file: String| {
         root.join(&file).is_file().then(|| Auto { id, title, icon, dev: dev.into(), file })
     };
     let mut v: Vec<Auto> =
         found(OSX, "macOS", "macos", "System/Library/CoreServices/boot.efi".into()).into_iter().collect();
     if own {
-        v.extend(found(SHELL, "EFI Shell", "efi-shell", format!("shell{arch}.efi")));
-        let default = format!("EFI/BOOT/BOOT{arch}.efi");
-        let plain = |p: &str| p.replace('\\', "/").trim_start_matches('/').to_lowercase();
-        let started = images.iter().any(|i| plain(i) == plain(&default));
-        if !started && !psboot(&root.join(&default)) && !psboot(&root.join(format!("EFI/BOOT/grub{arch}.efi"))) {
-            v.extend(found("auto-efi-default", "EFI Default Loader", "disk", default));
+        v.extend(found(SHELL, "EFI Shell", "efi-shell", programs::shell()));
+        if programs::another(images.iter().map(String::as_str), |p| psboot(&root.join(p))) {
+            v.extend(found(REMOVABLE, "EFI Default Loader", "disk", programs::removable()));
         }
     }
     v
@@ -161,7 +155,7 @@ impl Plugin for Programs {
     fn scanned(&self, _roots: &[Root]) {
         let mut a = self.auto.lock().unwrap();
         a.1 = std::mem::take(&mut a.0);
-        a.1.sort_by_key(|f| [OSX, SHELL, "auto-efi-default"].iter().position(|id| *id == f.id));
+        a.1.sort_by_key(|f| [OSX, SHELL, REMOVABLE].iter().position(|id| *id == f.id));
         if startable() {
             forget();
         }
@@ -201,7 +195,7 @@ mod tests {
     #[test]
     fn found_on_their_own() {
         let d = std::env::temp_dir().join(format!("psboot-programs-{}", std::process::id()));
-        let (arch, dev) = (bls::ARCH, Path::new("/dev/sda1"));
+        let (arch, dev) = (psboot_formats::bls::ARCH, Path::new("/dev/sda1"));
         let (shell, default) = (format!("shell{arch}.efi"), format!("EFI/BOOT/BOOT{arch}.efi"));
         let osx = "System/Library/CoreServices/boot.efi";
         for f in [&shell, &default, osx] {

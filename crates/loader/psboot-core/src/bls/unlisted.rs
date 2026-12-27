@@ -6,8 +6,7 @@ use psboot_formats::bls::{Entry, vercmp};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The most of a grub.cfg, and of an os-release, that is read.
-pub(super) const GRUB_MAX: u64 = 1 << 20;
+/// The most of an os-release that is read.
 const RELEASE_MAX: u64 = 64 << 10;
 
 /// A kernel's file name starts with this; what follows, `-<version>` or nothing, is in its initrd's name
@@ -34,7 +33,7 @@ pub(super) fn entries(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec
 fn from_grub(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
     let there = |p: &String| root.resolve_in(p, subvolume).is_some();
     for cfg in grub::DIRS.iter().filter_map(|d| root.real(format!("{d}/grub.cfg"))).filter(|c| c.is_file()) {
-        let Ok(text) = psboot_rt::read_text(&cfg, GRUB_MAX) else { continue };
+        let Ok(text) = psboot_rt::read_text(&cfg, grub::MAX) else { continue };
         let mut v: Vec<(PathBuf, Entry)> = vec![];
         for g in grub::entries(&text, &[], uuid) {
             let here = g.device.as_deref().is_none_or(|d| uuid.is_empty() || d.eq_ignore_ascii_case(uuid));

@@ -16,6 +16,7 @@ pub mod kernel_bundle;
 pub mod loader;
 pub mod mkdir;
 pub mod pe;
+pub mod programs;
 pub mod psb;
 #[cfg(feature = "seed")]
 pub mod seed;

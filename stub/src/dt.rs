@@ -23,9 +23,6 @@ fn be32(d: &[u8], i: usize) -> Option<usize> {
     Some(u32::from_be_bytes(d.get(i..i + 4)?.try_into().ok()?) as usize)
 }
 
-/// The largest DeviceTree file read, as psboot's Linux.
-pub const MAX: u64 = 8 << 20;
-
 /// Whether `d` is a tree that reads, and all of it.
 pub fn whole(d: &[u8]) -> bool {
     be32(d, 4).is_some_and(|size| size <= d.len()) && Fdt::read(d).is_ok()

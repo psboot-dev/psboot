@@ -6,6 +6,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 const MAGIC: u32 = 0xd00d_feed;
+/// The largest DeviceTree file that is read.
+pub const MAX: u64 = 8 << 20;
 const BEGIN_NODE: u32 = 1;
 const END_NODE: u32 = 2;
 const PROP: u32 = 3;

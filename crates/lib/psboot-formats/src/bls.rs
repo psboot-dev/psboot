@@ -82,6 +82,14 @@ pub fn next(name: &str) -> Option<String> {
     Some(format!("{base}+{}-{}.{ext}", left.saturating_sub(1), done.saturating_add(1)))
 }
 
+/// Where type 1 entries are: the first of these on a root that is there, its /boot or an ESP or XBOOTLDR.
+pub const ENTRY_DIRS: [&str; 2] = ["boot/loader/entries", "loader/entries"];
+/// Where type 2 entries (UKIs found on their own) are: every one of these that is there, each file once, where
+/// type 1 entries come from the first of [`ENTRY_DIRS`] only.
+pub const UKI_DIRS: [&str; 2] = ["boot/EFI/Linux", "EFI/Linux"];
+/// The most of an entry file that is read.
+pub const ENTRY_MAX: u64 = 64 << 10;
+
 /// This machine's architecture as UEFI names it, which an entry's `architecture` must be for it to be shown.
 pub const ARCH: &str = if cfg!(target_arch = "x86_64") {
     "x64"

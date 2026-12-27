@@ -1,0 +1,41 @@
+//! The EFI programs systemd-boot offers without an entry file: their ids, and their files by their paths from the top.
+use crate::bls::ARCH;
+use alloc::format;
+use alloc::string::String;
+
+/// macOS' loader.
+pub const OSX: &str = "auto-osx";
+/// The EFI shell beside the boot loader, [`shell`].
+pub const SHELL: &str = "auto-efi-shell";
+/// The loader for removable media beside it, [`removable`], when it is [`another`].
+pub const REMOVABLE: &str = "auto-efi-default";
+
+pub fn shell() -> String {
+    format!("shell{ARCH}.efi")
+}
+
+pub fn removable() -> String {
+    format!("EFI/BOOT/BOOT{ARCH}.efi")
+}
+
+/// Whether [`removable`] is neither what `started` psboot, by its paths as the firmware names them, nor psboot itself,
+/// nor shim before it.
+pub fn another<'a>(started: impl IntoIterator<Item = &'a str>, is_psboot: impl Fn(&str) -> bool) -> bool {
+    let plain = |p: &str| p.replace('\\', "/").trim_start_matches('/').to_lowercase();
+    let file = removable();
+    !started.into_iter().any(|s| plain(s) == plain(&file))
+        && !is_psboot(&file)
+        && !is_psboot(&format!("EFI/BOOT/grub{ARCH}.efi"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_loader_for_removable_media() {
+        let upper = format!("\\EFI\\BOOT\\BOOT{}.EFI", ARCH.to_uppercase());
+        assert!(another(["\\EFI\\Linux\\psboot.efi"], |_| false) && !another([&upper[..]], |_| false));
+        assert!(!another([], |p| p == removable()) && !another([], |p| p.contains("/grub")));
+    }
+}
