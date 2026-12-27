@@ -247,36 +247,60 @@ fn c(s: &str) -> io::Result<CString> {
 /// Where [`boot_subvol`] looks.
 const TOP: &CStr = c"/tmp/psboot-top";
 
+/// What [`boot_subvol`] found on each node, for the file system with that UUID.
+type Subvols = Vec<(PathBuf, String, Option<String>)>;
+
 /// The btrfs subvolume on `dev` that has the entries when its default one has none: the first below the
 /// top level that does, by name, found once for the file system on that node; when none has, and the default one
 /// boots nothing without them either ([`bls::Mounted::unlisted`]), the first that does. Its entries may name their
 /// files from the top level ([`crate::fslayout`]).
 fn boot_subvol(dev: &Path) -> Option<String> {
-    static SEEN: Mutex<Vec<(PathBuf, String, Option<String>)>> = Mutex::new(Vec::new());
+    static SEEN: Mutex<Subvols> = Mutex::new(Vec::new());
     let uuid = probe(dev).map(|f| f.uuid).unwrap_or_default();
-    if let Some((_, _, s)) = SEEN.lock().unwrap().iter().find(|(d, u, _)| d == dev && *u == uuid) {
+    seen_or(&SEEN, dev, &uuid, || look_for_subvol(dev, &uuid))
+}
+
+/// What `seen` has of `dev`, else what `look` finds, kept unless it could not look (None): a file system on several
+/// disks mounts only once all are there.
+fn seen_or(
+    seen: &Mutex<Subvols>,
+    dev: &Path,
+    uuid: &str,
+    look: impl FnOnce() -> Option<Option<String>>,
+) -> Option<String> {
+    if let Some((_, _, s)) = seen.lock().unwrap().iter().find(|(d, u, _)| d == dev && u == uuid) {
         return s.clone();
     }
+    let found = look()?;
+    seen.lock().unwrap().push((dev.into(), uuid.into(), found.clone()));
+    found
+}
+
+/// [`boot_subvol`] of the file system `uuid`; None when it does not mount.
+fn look_for_subvol(dev: &Path, uuid: &str) -> Option<Option<String>> {
     let at = Path::new(text(TOP));
     let peek = |data| fs::create_dir_all(at).is_ok() && peek_raw(dev, TOP, BTRFS, data).is_ok();
-    let mut found = None;
-    if peek(None) {
-        let (listed, any) = (bls::Mounted(at).found(), !bls::Mounted(at).entries().is_empty());
-        umount(TOP);
-        if !listed && peek(Some("subvolid=5")) {
-            let unlisted = |r: bls::Mounted, name: &str| !r.unlisted(&uuid, Some(name)).is_empty();
-            found = subvol_with(at, &|r, _| r.found());
-            if found.is_none() && !any {
-                found = subvol_with(at, &unlisted);
-            }
-            umount(TOP);
-        }
+    if !peek(None) {
+        return None;
     }
+    let (listed, any) = (bls::Mounted(at).found(), !bls::Mounted(at).entries().is_empty());
+    umount(TOP);
+    if listed {
+        return Some(None);
+    }
+    if !peek(Some("subvolid=5")) {
+        return None;
+    }
+    let unlisted = |r: bls::Mounted, name: &str| !r.unlisted(uuid, Some(name)).is_empty();
+    let mut found = subvol_with(at, &|r, _| r.found());
+    if found.is_none() && !any {
+        found = subvol_with(at, &unlisted);
+    }
+    umount(TOP);
     if let Some(s) = &found {
         log!("{}: entries in the btrfs subvolume {s}", dev.display());
     }
-    SEEN.lock().unwrap().push((dev.into(), uuid, found.clone()));
-    found
+    Some(found)
 }
 
 /// The first subvolume right below `top`, by name, that `boots`.
@@ -414,6 +438,17 @@ mod tests {
         assert!(!hibernated_to(&to, || None));
         assert!(hibernated_to(&to, || Some("/dev/sdb2".into())));
         assert!(hibernated_to(&to, || None), "a yes stays");
+    }
+
+    #[test]
+    fn a_subvolume_looked_for_until_its_disks_are_there() {
+        let (seen, dev) = (Mutex::new(vec![]), Path::new("/dev/sda2"));
+        assert_eq!(seen_or(&seen, dev, "a", || None), None);
+        assert_eq!(seen_or(&seen, dev, "a", || Some(Some("@".into()))).as_deref(), Some("@"));
+        assert_eq!(seen_or(&seen, dev, "a", || panic!("looked again")).as_deref(), Some("@"));
+        // Another file system on that node; that none has entries is an answer too.
+        assert_eq!(seen_or(&seen, dev, "b", || Some(None)), None);
+        assert_eq!(seen_or(&seen, dev, "b", || panic!("looked again")), None);
     }
 
     /// Mountinfo as Linux shows the options: ext4's noload as norecovery, btrfs' as rescue=.
