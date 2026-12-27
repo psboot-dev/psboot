@@ -83,7 +83,7 @@ cat > "$W/openrc.sh" <<'CHECKS'
 [ "${1:-}" = go ] || { setsid sh "$0" go < /dev/null > /dev/null 2>&1 & exit 0; }
 exec >/dev/ttyS1 2>&1
 for _ in $(seq 30); do
-    ! rc-service psboot-kernel-up status || break
+    ! rc-service psboot-kernel-good status || ! rc-service psboot-kernel-up status || break
     sleep 1
 done
 k="$(uname -r)" r=/run/psboot-kernel
@@ -99,7 +99,7 @@ done
 # Its driver is a module the initramfs does not load.
 say network "$(cd /sys/class/net && echo *)"
 [ -e /run/systemd ] || say no systemd
-rc-service psboot-kernel status && rc-service psboot-kernel-up status && say services
+rc-service psboot-kernel status && rc-service psboot-kernel-good status && rc-service psboot-kernel-up status && say services
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     [ ! -e /var/lib/psboot/kernel/tries ] || break
     sleep 1
