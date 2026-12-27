@@ -109,6 +109,67 @@ if [ "$ARCH" != aarch64 ] && group uefi && have tpm OVMF STUB; then
         { echo "stub-psboot: not as with systemd-stub:"; diff <(echo "$want") <(echo "$got") || :; exit 1; }
     echo "stub-psboot: $got"
 fi
+# A menu asked for once, and a disk the TPM opens: psboot restarts, and psboot-stub starts the entry picked with the PCRs
+# of a boot without a menu. The timeout for one boot stands for a held key, which QEMU cannot hold as the stub starts.
+if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-restart, tpm-kexec" OVMF STUB CRYPT; then
+    D="$W/restart" esp="$W/restart.img@@1M"
+    mkdir "$D"
+    mods "$D/mods" nvme
+    # console= on psboot's own command line would leave no boot to the stub.
+    sed 's|^exec /bin/psboot$|exec /bin/psboot > /dev/ttyS0 2>\&1|' "$W/init" > "$D/init"
+    {
+        echo "file /init $D/init 755"
+        for m in "$D"/mods/*.ko; do [ ! -e "$m" ] || echo "file /lib/nvme-${m##*/} $m 644"; done
+    } | t cpio > "$D/init.cpio"
+    ukify build --efi-arch "$EFI" --stub "$STUB" --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --initrd "$D/init.cpio" \
+        --cmdline "$(b cmdline) psboot.quiet=0" --output "$D/psboot.efi" > /dev/null
+    fat_disk "$W/restart.img" 254 ESP
+    mmd -i "$esp" ::/EFI ::/EFI/BOOT ::/loader ::/loader/entries
+    mcopy -i "$esp" "$D/psboot.efi" "::/EFI/BOOT/$BOOTEFI"
+    mcopy -i "$esp" "$PE" ::/vmlinuz
+    mcopy -i "$esp" "$W/final.img" ::/
+    for e in a b; do
+        printf '%s\n' "title Entry $e" "sort-key $e" "linux /vmlinuz" "initrd /final.img" "options console=$CON psboot-test=$e" > "$D/$e.conf"
+        mcopy -i "$esp" "$D/$e.conf" ::/loader/entries/
+    done
+    truncate -s 32M "$D/plain.img"
+    printf %s "$PASS" | cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --iter-time 100 --key-file - "$D/plain.img"
+    cp "$D/plain.img" "$D/token.img"
+    printf '{"type":"systemd-tpm2","keyslots":["0"],"tpm2-blob":"AAAA","tpm2-pcrs":[4],"tpm2-pcr-bank":"sha256","tpm2-primary-alg":"ecc","tpm2-policy-hash":"%064d"}' 0 |
+        cryptsetup token import --json-file - "$D/token.img"
+    restart_run() { # <name> <LUKS disk> <variable> <its text> [<the menu's keys>]
+        local n=0 ok=0
+        printf '{"version":2,"variables":[{"name":"%s","guid":"4a67b082-0a4c-41cf-b6c7-440b29bb8c4f","attr":7,"data":"%s"}]}\n' "$3" \
+            "$(printf '%s\0' "$4" | iconv -t UTF-16LE | od -An -v -tx1 | tr -d ' \n')" > "$D/vars.json"
+        BOOT_VARS="$D/vars.json" vars
+        tpm
+        rm -f "$W/serial" "$W/qmp"
+        cp "$W/restart.img" "$D/disk.img"
+        "${QEMU[@]}" -machine q35 -m 2048 -smp 2 -display none -device "$GPU" "${TPM_ARGS[@]}" \
+            -drive "file=$D/disk.img,format=raw,if=none,id=esp" -device "nvme,drive=esp,serial=psboot" \
+            -drive "file=$2,format=raw,if=virtio,readonly=on" \
+            -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF" -drive "if=pflash,format=raw,unit=1,file=$W/vars.fd" \
+            -serial "file:$W/serial" -qmp "unix:$W/qmp,server,nowait" -pidfile "$W/pid" -daemonize
+        [ -z "${5:-}" ] || STEPS="psboot: menu through:$5" t qemu-shots "$W/qmp" "$W/serial" "$OUT/$1" || ok=$?
+        while kill -0 "$(cat "$W/pid" 2> /dev/null)" 2> /dev/null; do
+            [ $((n += 1)) -lt 300 ] || { kill "$(cat "$W/pid")"; ok=timeout; }
+            sleep 1
+        done
+        cp "$W/serial" "$OUT/$1.log"
+        [ $ok = 0 ] && told "$1" "PSBOOT-QEMU-FINAL.*psboot-test=b" && [ "$(pcrs "$1" | wc -l)" = 3 ] ||
+            { echo "$1: $ok, or not entry b with its PCRs"; said "$1" | tail -40; exit 1; }
+    }
+    pcrs() { said "$1" | grep -aoE "PSBOOT-QEMU-PCR (4|9|12)=[0-9A-F]+"; }
+    restart_run tpm-direct "$D/token.img" LoaderEntryOneShot b.conf
+    ! told tpm-direct "psboot: " || { echo "tpm-direct: not started by psboot-stub"; said tpm-direct | tail -40; exit 1; }
+    restart_run tpm-restart "$D/token.img" LoaderConfigTimeoutOneShot 60 right,ret
+    [ "$(said tpm-restart | grep -ac "psboot: Restarting to boot Entry b")" = 1 ] && ! told tpm-restart "psboot: booting" &&
+        diff <(pcrs tpm-direct) <(pcrs tpm-restart) || { echo "tpm-restart: not as without the menu"; exit 1; }
+    restart_run tpm-kexec "$D/plain.img" LoaderConfigTimeoutOneShot 60 right,ret
+    told tpm-kexec "psboot: booting" && ! told tpm-kexec "psboot: Restarting" &&
+        [ "$(pcrs tpm-direct | head -1)" != "$(pcrs tpm-kexec | head -1)" ] || { echo "tpm-kexec: not by a kexec"; exit 1; }
+    echo "tpm-restart: $(pcrs tpm-restart | tr '\n' ' ')"
+fi
 if [ "$ARCH" = aarch64 ] && group misc && have uboot-board UBOOT_SHIM; then
     # A board that boots a Linux kernel: the shim's U-Boot boots its initrd, psboot's UKI, and the entry keeps UEFI.
     ukify build --efi-arch "$EFI" ${STUB:+--stub "$STUB"} --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --output "$W/board.efi" > /dev/null

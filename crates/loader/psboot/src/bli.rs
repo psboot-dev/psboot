@@ -81,10 +81,15 @@ pub fn read(dev: Option<&Path>) {
     asked();
     static SAID: Once = Once::new();
     SAID.call_once(|| {
-        if let Some(why) = efivar::text_of(&efivar::name("StubNotDirect", efivar::PSBOOT)) {
+        if let Some(why) = not_direct() {
             log!("psboot-stub did not start the entry itself: {why}");
         }
     });
+}
+
+/// Why psboot-stub, this boot, started psboot's Linux and not the entry itself.
+pub fn not_direct() -> Option<String> {
+    efivar::text_of(&efivar::name("StubNotDirect", efivar::PSBOOT))
 }
 
 /// PsbootOptionsOneShot's kernel arguments, for the entry booted.
@@ -125,7 +130,7 @@ use conf::{CONF, conf_read, read_conf};
 pub use conf::{Keys, beep, editor, enroll, keys, loader_conf, shown};
 pub use count::{before_boot, forget_counted, restart_on_error};
 pub use vars::{exec_time, report};
-pub(crate) use vars::{keep_timeout, loader_info, prefer};
+pub(crate) use vars::{keep_timeout, loader_info, prefer, save_last};
 
 #[cfg(test)]
 mod tests {

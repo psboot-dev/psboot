@@ -11,7 +11,7 @@ mod volume;
 
 pub use crypto::Secret;
 pub use keys::{KEYED, forget, kept, with_keys};
-pub use volume::{Volume, locked};
+pub use volume::{Volume, by_tpm, locked};
 
 /// What an open volume's name starts with, its UUID after it.
 const NAME: &str = "luks-";
@@ -220,6 +220,24 @@ mod tests {
             two(1, 1, "{}", &|h| [CSUM.start, (1 << 19) + CSUM.start].into_iter().for_each(|i| h[i] ^= 1)),
             None
         );
+        fs::remove_file(&img).unwrap();
+    }
+
+    #[test]
+    fn a_volume_the_tpm_opens() {
+        let img = std::env::temp_dir().join(format!("psboot-luks-tpm-{}", std::process::id()));
+        let tpm = |json: &str| {
+            let mut h = vec![0u8; 1 << 20];
+            put_luks2(&mut h, 0, MAGIC, 1, json);
+            fs::write(&img, h).unwrap();
+            Volume::read(&img).unwrap().has_tpm_token()
+        };
+        assert!(tpm(
+            r#"{"tokens": {"0": {"type": "systemd-recovery"}, "3": {"type": "systemd-tpm2", "keyslots": ["1"]}}}"#
+        ));
+        for json in ["{}", r#"{"tokens": {}}"#, r#"{"tokens": {"0": {"type": "systemd-fido2"}, "1": 1}}"#] {
+            assert!(!tpm(json), "{json}");
+        }
         fs::remove_file(&img).unwrap();
     }
 

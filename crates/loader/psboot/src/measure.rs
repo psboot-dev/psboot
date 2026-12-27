@@ -46,6 +46,11 @@ fn banks(text: &str) -> bool {
     u32::from_str_radix(text.trim_start_matches("0x"), 16).is_ok_and(|b| b != 0)
 }
 
+/// The machine has a TPM.
+pub fn has_tpm() -> bool {
+    tpm::there() || firmware_tpm()
+}
+
 /// The firmware has a TPM that psboot's kernel has no driver for: nothing is measured.
 pub fn no_driver() -> bool {
     !tpm::there() && firmware_tpm()
