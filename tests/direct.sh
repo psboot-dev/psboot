@@ -117,6 +117,14 @@ case_order() { # systemd-boot's order, and an entry without its kernel, a hidden
     os "$E" other.conf "sort-key a" "architecture mips"
     entry "$E/loader/entries/gone.conf" "linux /gone" "sort-key a"
 }
+case_usb() { # psboot on a USB drive
+    case_order
+    DISK="qemu-xhci -device usb-storage"
+}
+case_virtio() { # and in a virtual machine
+    case_order
+    DISK="virtio-blk-pci"
+}
 case_text() { # its lines as systemd-boot reads them: CR LF, quotes, several initrds and options, no newline at the end
     kernel "$E"
     mkdir -p "$E/loader/entries"
@@ -255,7 +263,7 @@ case_returns() { # without a counter
 }
 case_own_menu() { # psboot.menu= on psboot's own command line
     case_order
-    PSBOOT_EFI="$W/psboot-menu.efi" WANT="psboot  with its menu"
+    PSBOOT_EFI="$W/psboot-menu.efi" WANT="psboot the menu always shows with its menu"
 }
 case_shift() { # Shift held alone, as GRUB's hidden menu has it
     case_default
@@ -297,10 +305,10 @@ case_elsewhere() {
     WANT="psboot the entry asked for is not on the ESP or XBOOTLDR"
 }
 case_none() { WANT="psboot no entries on the ESP or XBOOTLDR"; }
-case_menu() { # not its to try
+case_menu() {
     case_order
     entry "$E/loader/loader.conf" "timeout 1"
-    WANT="psboot "
+    WANT="psboot the menu always shows"
 }
 case_menu_once() { # psboot's Linux knows who asked: it may restart for the stub to start the entry picked
     case_order
@@ -330,7 +338,8 @@ started() {
 }
 
 machine() { # <directory> <loader, an EFI program>: boots the disk of the case's directories, says what was found
-    local d="$1" n=0 firmware="$OVMF" machine=(-machine q35) keys=() tpm=()
+    local d="$1" n=0 firmware="$OVMF" machine=(-machine q35) keys=() tpm=() disk
+    read -ra disk <<< "-device $DISK,drive=d"
     mkdir -p "$d/esp"
     cp -r "$d/../esp" "$d/"
     [ -z "$THEIRS" ] || [ "${d##*/}" = stub ] || echo "$THEIRS" >> "$d/esp/loader/loader.conf"
@@ -369,7 +378,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         timeout "${LIMIT:-120}" qemu-system-x86_64 "${machine[@]}" "${tpm[@]}" -m 1024 -cpu max \
             -nodefaults -vga std -display none -no-reboot -serial "file:$d/serial" -device virtio-rng-pci \
             -drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$d/vars" \
-            -drive "if=none,id=d,format=raw,file=$d/disk" -device nvme,drive=d,serial=1 \
+            -drive "if=none,id=d,format=raw,file=$d/disk" "${disk[@]}" \
             ${HOLD:+-qmp stdio} < <([ -z "$HOLD" ] || held) > /dev/null &
         started $! "$d/serial" || { kill $! || :; wait $! || :; continue; }
         wait $! || n=$?
@@ -405,7 +414,7 @@ held() { # QMP's commands that keep $HOLD down
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" THEIRS="" json=() v
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" THEIRS="" DISK=nvme,serial=1 json=() v
     mkdir -p "$E" "$X"
     "case_$1"
     for v in "${VARS[@]}"; do

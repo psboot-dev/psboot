@@ -106,7 +106,7 @@ mod tests {
         assert!(due(Some(MENU_ASKED), false));
         // Come back from the restart, or `systemctl reboot --boot-loader-entry=`.
         assert!(!due(Some(MENU_ASKED), true));
-        // psboot.direct=0, a menu that always shows, U-Boot: no reason; a start that failed: its own.
+        // psboot.direct=0: no reason; a menu that always shows, U-Boot, a start that failed: their own.
         assert!(!due(None, false) && !due(Some("a.conf did not start (0x1)"), false));
     }
 
