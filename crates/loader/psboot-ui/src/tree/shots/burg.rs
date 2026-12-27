@@ -424,7 +424,7 @@ fn dialogs_in_the_test_theme() {
     assert!(cache.hints.iter().filter(|h| h.0 == 0).count() == 2);
     keep(&Canvas { px, ..Canvas::new(1920, 1080) }, ".r2c-message");
     let (_, px) =
-        show(&mut cache, "Boot Fedora Linux 43?", why, Shown::Message { answer: true }, None, &bind::confirm("boot"))
+        show(&mut cache, "Boot Fedora Linux 43?", why, Shown::Message { answer: true }, None, &bind::CONFIRM.hints(0))
             .unwrap();
     keep(&Canvas { px, ..Canvas::new(1920, 1080) }, ".r2c-question");
     // While something takes a while, no button.
@@ -480,7 +480,7 @@ fn a_dialog_comes_up_over_no_countdown() {
         let l = draw(&mut c, &mut cache, &t, 1, left);
         let area = l.countdown.as_ref().map(|cd| cd.area);
         let ask = Shown::Message { answer: true };
-        dialog(&mut c, &mut f, &mut cache, &t, b, "psboot", "Boot?", "", ask, None, &bind::confirm("boot")).unwrap();
+        dialog(&mut c, &mut f, &mut cache, &t, b, "psboot", "Boot?", "", ask, None, &bind::CONFIRM.hints(0)).unwrap();
         (c, area)
     };
     let (counting, area) = shown(Some(0.6));
@@ -504,7 +504,7 @@ fn a_dialog_over_a_submenu_has_one_title() {
         screens::frame(&mut c, &mut f, &mut cache, &t, title, &items[..4], 2, None, &[], bar, keys);
         let menu = c.px.clone();
         let ask = Shown::Message { answer: true };
-        dialog(&mut c, &mut f, &mut cache, &t, b, "psboot", "Boot?", "", ask, None, &bind::confirm("boot")).unwrap();
+        dialog(&mut c, &mut f, &mut cache, &t, b, "psboot", "Boot?", "", ask, None, &bind::CONFIRM.hints(0)).unwrap();
         (menu, c.px)
     };
     let bar = BarAt { bar: Bar { step: "Downloading".into(), part: Some(0.5), detail: String::new() }, at: 0.5 };

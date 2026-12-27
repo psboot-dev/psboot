@@ -1208,7 +1208,7 @@ fn no_tree_breaks_psboots_questions() {
             text: words[g.below(words.len())],
             warn: g.below(2) == 0,
             choices,
-            default: [None, Some(0), Some(1), Some(usize::MAX)][g.below(4)],
+            picked: [None, Some(0), Some(1), Some(usize::MAX)][g.below(4)],
             hints,
             pad: g.below(2) == 0,
             pointer: pointers[g.below(pointers.len())],

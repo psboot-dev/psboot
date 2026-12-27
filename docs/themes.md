@@ -195,7 +195,7 @@ own variables:
 
 | Screen | Nodes (template parameters) | Places | `bind` | `when` |
 |---|---|---|---|---|
-| question, message | `ask`; `template_choice` (`button`, `key`, `what`), the default answer `selected`, the one under the pointer `hover`, all `warn` when it warns | `__choices__`, `__hints__` | `ask.title`, `ask.text` | `ask.warn`, `ask.text`, `answer`, `pad` |
+| question, message | `ask`; `template_choice` (`button`, `key`, `what`), the picked answer `selected`, the one under the pointer `hover`, all `warn` when it warns | `__choices__`, `__hints__` | `ask.title`, `ask.text` | `ask.warn`, `ask.text`, `answer`, `pad` |
 | typed line, passphrase | `dialog_line`, or `dialog_password` for a passphrase; `template_key` (`label`, `button`), the picked key `focus`, Shift held `pressed` | `__field__`, `__caps__` (Caps Lock's mark), `__osk__` (the keys; `cell`, `space`), `__hints__` | `prompt.title`, `prompt.label`, `prompt.note`, `field.before`, `field.after` (before and after the caret) | `secret`, `caps`, `osk`, `pad` |
 | command line, text pages, entry editor | none: a sheet in `text`, `dim`, `accent` and the `sheet_*` variables, hints as `template_hint`, the prompt's keys and `__caps__` | | | |
 

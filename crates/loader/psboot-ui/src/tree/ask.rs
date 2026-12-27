@@ -36,14 +36,14 @@ pub(crate) struct Line<'a> {
 }
 
 /// What psboot asks: `title` (the question or the message) and `text` under it, a warning when `warn`; its answers,
-/// the default one by its place; the hints; whether a pad is there; where the pointer is, in screen
+/// the picked one by its place; the hints; whether a pad is there; where the pointer is, in screen
 /// pixels.
 pub(crate) struct Asked<'a> {
     pub title: &'a str,
     pub text: &'a str,
     pub warn: bool,
     pub choices: Vec<Line<'a>>,
-    pub default: Option<usize>,
+    pub picked: Option<usize>,
     pub hints: Vec<Line<'a>>,
     pub pad: bool,
     pub pointer: Option<(f32, f32)>,
@@ -227,8 +227,8 @@ fn moved(path: &mut [usize], added: &[(Vec<usize>, usize)]) {
 }
 
 /// The choices of the one row in `__choices__` (at `path`) split into rows no wider than the least room inside
-/// the nodes that hold `__choices__`, the last ones (the default among them) in the bottom row; each row a copy of the
-/// first. Returns where each choice is now, in the order they were in.
+/// the nodes that hold `__choices__`, the last ones (the first answer among them) in the bottom row; each row a copy
+/// of the first. Returns where each choice is now, in the order they were in.
 fn split(screen: &mut Node, path: &[usize]) -> Vec<Vec<usize>> {
     let row_path = [path, &[0]].concat();
     let in_row = |screen: &Node| -> Vec<Vec<usize>> {
@@ -301,9 +301,11 @@ pub(crate) fn draw(
     screen.children = ask.children.clone();
     let mut unknown = vec![];
     let choices: Vec<_> = a.choices.iter().take(CHOICES_MAX).cloned().collect();
-    // The default answer last, where a reader ends.
-    let mut order: Vec<_> = choices.iter().filter(|c| Some(c.place) != a.default).cloned().collect();
-    order.extend(choices.iter().filter(|c| Some(c.place) == a.default).cloned());
+    // The first answer last, where a reader ends, whichever is picked.
+    let mut order = choices;
+    if !order.is_empty() {
+        order.rotate_left(1);
+    }
     let mut choices_at = None;
     let mut placed: Vec<usize> = vec![];
     // Each answer is a clone of the first node of `template_choice`.
@@ -322,7 +324,7 @@ pub(crate) fn draw(
             r
         });
         row.children.clear();
-        placed = clones(&mut row, choice, &order, a.default, true).iter().map(|p| p.0).collect();
+        placed = clones(&mut row, choice, &order, a.picked, true).iter().map(|p| p.0).collect();
         target.children = vec![row];
         choices_at = Some(at);
     }
@@ -408,7 +410,7 @@ mod tests {
         said.iter().enumerate().map(line).collect()
     }
 
-    const CONFIRM: &[(&str, &str, &str)] = &[("cross", "Enter", "boot"), ("circle", "Esc", "back")];
+    const CONFIRM: &[(&str, &str, &str)] = &[("dpad", "→", "boot"), ("cross", "Enter", "back")];
     const RESTART: &[(&str, &str, &str)] = &[("cross", "Enter", "restart"), ("circle", "Esc", "back")];
     const DELETE: &[(&str, &str, &str)] = &[("cross", "Enter", "delete it"), ("circle", "Esc", "back")];
     const FIVE: &[(&str, &str, &str)] = &[
@@ -438,7 +440,7 @@ mod tests {
         ]
     }
 
-    /// The question drawn as psboot draws it: its answers, the first the default, and the same as hints.
+    /// The question drawn as psboot draws it: its answers, the second picked in a warning, and the same as hints.
     fn drawn(
         c: &mut Canvas,
         cache: &mut Cache,
@@ -456,7 +458,7 @@ mod tests {
             text,
             warn,
             choices: said.to_vec(),
-            default: (!said.is_empty()).then_some(0),
+            picked: (!said.is_empty()).then_some(usize::from(warn)),
             hints: said.to_vec(),
             pad,
             pointer,
@@ -478,7 +480,7 @@ mod tests {
             let t = shipped(theme);
             let name = theme.unwrap_or("default");
             for (scene, title, text, warn, said) in scenes() {
-                for (w, h) in [(1920, 1080), (1280, 720), (3840, 2160)] {
+                for (w, h) in [(1920, 1080), (1280, 720), (3840, 2160), (800, 600)] {
                     let with_pad = scene == "warn" || scene == "five";
                     let said = answers(said, with_pad);
                     let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
@@ -498,7 +500,7 @@ mod tests {
                         let first = cache.hints.iter().find(|h| h.1.contains(x, y)).map(|h| h.0);
                         assert_eq!(first, Some(*place), "{name} {scene} {w}x{h}");
                     }
-                    // Buttons do not overlap one another, and the default is the last one.
+                    // Buttons do not overlap one another, and the first answer is the last one.
                     let buttons = cache.hints[..said.len()].to_vec();
                     for (i, a) in buttons.iter().enumerate() {
                         for b in &buttons[i + 1..] {
@@ -508,12 +510,13 @@ mod tests {
                     }
                     if let Some(last) = buttons.last() {
                         assert_eq!(last.0, 0);
-                        // The pointer over the first button lights it, and only it.
-                        let (x, y) = centre(&buttons[0].1);
-                        let before = c.px[y as usize * w + (buttons[0].1.x as usize + 3)];
+                        // The pointer over a button that is not picked lights it, and only it.
+                        let i = usize::from(warn);
+                        let (x, y) = centre(&buttons[i].1);
+                        let before = c.px[y as usize * w + (buttons[i].1.x as usize + 3)];
                         let shown = drawn(&mut c, &mut cache, &t, &title, &text, warn, &said, with_pad, Some((x, y)));
-                        assert_eq!(shown.unwrap().hovered, Some(0), "{name} {scene} {w}x{h}");
-                        let after = c.px[y as usize * w + (buttons[0].1.x as usize + 3)];
+                        assert_eq!(shown.unwrap().hovered, Some(i), "{name} {scene} {w}x{h}");
+                        let after = c.px[y as usize * w + (buttons[i].1.x as usize + 3)];
                         if buttons.len() > 1 {
                             assert_ne!(before, after, "{name} {scene} {w}x{h}");
                         }
@@ -608,7 +611,7 @@ mod tests {
                 text: &text,
                 warn: false,
                 choices: vec![line(0, "delete it"), line(1, "back")],
-                default: Some(0),
+                picked: Some(0),
                 hints: vec![line(0, "delete it"), line(1, "back")],
                 pad: false,
                 pointer: None,

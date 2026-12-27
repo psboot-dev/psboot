@@ -271,15 +271,29 @@ const ANSWER: &[Bind<Key>] = &[
 pub(crate) const TELL: Screen<Key> =
     Screen { binds: &[ANSWER], hints: &[hint(&[Key::Boot], "Enter", "OK"), hint(&[Key::Back], "Esc", "back")] };
 
-/// A question before something boots.
-pub(crate) const CONFIRM: Screen<Key> =
-    Screen { binds: &[ANSWER], hints: &[hint(&[Key::Boot], "Enter", "boot"), hint(&[Key::Back], "Esc", "back")] };
+/// A question: Back on the left, what is asked about on the right; Boot takes the picked one.
+pub(crate) const CONFIRM: Screen<Key> = Screen {
+    binds: &[
+        ANSWER,
+        &[
+            bind(&[KEY_LEFT, KEY_UP, BTN_DPAD_LEFT, BTN_DPAD_UP], Key::Left),
+            bind(&[KEY_RIGHT, KEY_DOWN, BTN_DPAD_RIGHT, BTN_DPAD_DOWN], Key::Right),
+        ],
+    ],
+    hints: &[
+        hint(&[Key::Left, Key::Right], "← →", "choose"),
+        hint(&[Key::Boot], "Enter", "pick"),
+        hint(&[Key::Back], "Esc", "back"),
+    ],
+};
 
-/// A question's hints, with what Enter does there in place of "boot".
-pub(crate) fn confirm(verb: &str) -> Vec<Shown<'_>> {
-    let mut hints: Vec<Shown> = CONFIRM.hints(0);
-    hints[0].what = verb;
-    hints
+/// A question's answers, `verb` and Back, each with what gives it now that `yes` or Back is picked.
+pub(crate) fn answers(verb: &str, yes: bool) -> [Shown<'_>; 2] {
+    let by = |act, key, what| Shown { pad: vec![CONFIRM.on(act)], key, what };
+    match yes {
+        true => [by(Key::Boot, "Enter", verb), by(Key::Back, "Esc", "back")],
+        false => [by(Key::Right, "→", verb), by(Key::Boot, "Enter", "back")],
+    }
 }
 
 /// What is done with text to read.
@@ -462,12 +476,16 @@ mod tests {
             ]
         );
         assert_eq!(shown(&TELL, 0, ds), ["Enter OK | Esc back", "cross: Enter OK | circle: Esc back"]);
-        assert_eq!(shown(&CONFIRM, 0, ds), ["Enter boot | Esc back", "cross: Enter boot | circle: Esc back"]);
+        assert_eq!(
+            shown(&CONFIRM, 0, ds),
+            ["← → choose | Enter pick | Esc back", "dpad: ← → choose | cross: Enter pick | circle: Esc back"]
+        );
         assert_eq!(shown(&MENU, BACK | COMMANDS, ds)[0], "← → choose | Enter pick | Esc back | C commands");
         assert_eq!(shown(&MENU, BACK | LIST | CANCEL, ds)[0], "↑ ↓ choose | Enter pick | Esc cancel");
         assert_eq!(shown(&MENU, LIST | CANCEL, ds)[0], "↑ ↓ choose | Enter pick");
-        let stop: Vec<_> = lines(&confirm("stop"), None).into_iter().map(|l| (l.1, l.2)).collect();
-        assert_eq!(stop, [("Enter", "stop"), ("Esc", "back")]);
+        let stop = |yes| lines(&answers("stop", yes), None).into_iter().map(|l| (l.1, l.2)).collect::<Vec<_>>();
+        assert_eq!(stop(true), [("Enter", "stop"), ("Esc", "back")]);
+        assert_eq!(stop(false), [("→", "stop"), ("Enter", "back")]);
         assert_eq!(shown(&READ, 0, ds), ["↑ ↓ scroll | Enter OK", "dpad: ↑ ↓ scroll | L1 R1: page | cross: Enter OK"]);
         assert_eq!(
             shown(&LINE.screen, SKIP, ds),
@@ -523,8 +541,8 @@ mod tests {
             [Some(Read::Done), Some(Read::Done), Some(Read::First)]
         );
         assert_eq!(
-            [START, EAST, KEY_UP].map(|c| CONFIRM.event(EV_KEY, c, 1)),
-            [Some(Key::Boot), Some(Key::Back), None]
+            [START, EAST, KEY_UP, KEY_TAB].map(|c| CONFIRM.event(EV_KEY, c, 1)),
+            [Some(Key::Boot), Some(Key::Back), Some(Key::Left), None]
         );
         assert_eq!((CONFIRM.term(T::Enter), CONFIRM.term(T::Char('c'))), (Some(Key::Boot), None));
         assert_eq!((MENU.on(Key::Boot), MENU.on(Key::Other)), (&[KEY_ENTER, KEY_KPENTER, SOUTH][..], &[][..]));

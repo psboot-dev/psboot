@@ -342,12 +342,15 @@ mod tests {
     #[test]
     fn text_messages() {
         let pad = pad::parse("id *\nsouth cross\neast circle\n");
-        let say = |note: &str, keys: &[Shown], pad| text_prompt(60, "T", "Gone", None, true, note, keys, pad);
+        let say = |note: &str, keys: &[Shown], pad| text_prompt(76, "T", "Gone", None, true, note, keys, pad);
         assert_eq!(say("Why\nso", &[], None), "\x1b[H\x1b[J\n  T\n\n  Gone\n\n  Why\n  so\n");
         let tell = bind::TELL.hints(0);
         assert_eq!(say("", &tell, None), "\x1b[H\x1b[J\n  T\n\n  Gone\n\n  Enter: OK   Esc: back\n");
-        let s = say("Why", &bind::confirm("stop"), pad.as_ref());
-        assert!(s.ends_with("  Gone\n\n  Why\n\n  Enter or cross: stop   Esc or circle: back\n"), "{s:?}");
+        let s = say("Why", &bind::CONFIRM.hints(0), pad.as_ref());
+        assert!(
+            s.ends_with("  Gone\n\n  Why\n\n  ← → or dpad: choose   Enter or cross: pick   Esc or circle: back\n"),
+            "{s:?}"
+        );
     }
 
     /// A line wider than the terminal takes the rows under it, and the page counts them.

@@ -28,7 +28,7 @@ impl Busy {
         match &mut self.out {
             Some(out) => {
                 let cur = Cursor::new(0, 0);
-                if !out.ask(text, note, false, &[], None, &cur) {
+                if !out.ask(text, note, false, &[], None, &[], &cur) {
                     out.prompt(title, text, None, false, note, None, &cur, &[]);
                 }
             }
@@ -125,7 +125,7 @@ pub fn tell(title: &str, label: &str, note: &str) {
         let t = turn(&mut inputs, out, &mut cur, |out, cur, changed| {
             if changed || !shown || (card && out.hover_moved(cur)) {
                 let keys = bind::TELL.hints(0);
-                card = out.ask(label, note, false, &keys, Some(0), cur);
+                card = out.ask(label, note, false, &keys, Some(0), &keys, cur);
                 if !card {
                     out.prompt(title, label, None, false, note, None, cur, &keys);
                 }
@@ -139,41 +139,77 @@ pub fn tell(title: &str, label: &str, note: &str) {
     }
 }
 
-/// A question on the screen, or the console without one: true for Enter, a pad's button for it or a click on what
-/// says so, false for Esc.
+/// A question before something boots that is not to be trusted ([`confirm_to`]).
 pub fn confirm(title: &str, label: &str, note: &str) -> bool {
     confirm_to(title, label, note, "boot", true)
 }
 
-/// [`confirm`] for a question that is not about booting: `verb` is what the hints say Enter does ("stop", "enroll");
-/// `warn` draws the card as a warning.
+/// A question's answer as picked so far: yes, or Back.
+struct Answer {
+    yes: bool,
+}
+
+impl Answer {
+    /// A question that warns starts on Back: Enter pressed unread agrees to nothing.
+    fn first(warn: bool) -> Answer {
+        Answer { yes: !warn }
+    }
+
+    /// What `k` answers; none: it picked one, or did nothing.
+    fn key(&mut self, k: Key) -> Option<bool> {
+        match k {
+            Key::Boot => return Some(self.yes),
+            Key::Back => return Some(false),
+            Key::Left => self.yes = false,
+            Key::Right => self.yes = true,
+            _ => {}
+        }
+        None
+    }
+}
+
+/// A question on the screen, or the console without one, with Back and `verb` ("stop", "enroll") as its answers:
+/// true for `verb`, false for Back and Esc. `warn` draws the card as a warning and starts on Back.
 pub fn confirm_to(title: &str, label: &str, note: &str, verb: &str, warn: bool) -> bool {
     log!("{label}");
     let Some(mut to) = To::open() else { return false };
     let out = to.out();
     let mut inputs = Inputs::every();
     let mut cur = out.cursor();
-    let (mut shown, mut card) = (false, false);
+    let mut at = Answer::first(warn);
+    // The answer picked in the picture.
+    let (mut shown, mut card) = (None, false);
     loop {
         let t = turn(&mut inputs, out, &mut cur, |out, cur, changed| {
-            if changed || !shown || (card && out.hover_moved(cur)) {
-                let keys = bind::confirm(verb);
-                card = out.ask(label, note, warn, &keys, Some(0), cur);
+            if changed || shown != Some(at.yes) || (card && out.hover_moved(cur)) {
+                let (answers, hints) = (bind::answers(verb, at.yes), bind::CONFIRM.hints(0));
+                card = out.ask(label, note, warn, &answers, Some(usize::from(!at.yes)), &hints, cur);
                 if !card {
-                    out.prompt(title, label, None, false, note, None, cur, &keys);
+                    let note = format!("{note}\n\n{}", said(verb, at.yes));
+                    out.prompt(title, label, None, false, note.trim_start(), None, cur, &hints);
                 }
-                shown = true;
+                shown = Some(at.yes);
             }
         });
+        // A click on an answer gives it.
+        let hint = match t.clicked {
+            Some(i) if card && i < 2 => break i == 0,
+            Some(i) => bind::CONFIRM.hint(0, if card { i - 2 } else { i }),
+            None => None,
+        };
         // A key held since the menu repeats: only one pressed now counts.
         let pressed = t.events.into_iter().filter(|e| e.0 != EV_KEY || e.2 == 1);
         let pressed = pressed.filter_map(|(t, c, v)| bind::CONFIRM.event(t, c, v));
-        let pressed = pressed.chain(t.clicked.and_then(|i| bind::CONFIRM.hint(0, i)));
-        let keys: Vec<Key> = pressed.chain(t.term.into_iter().filter_map(|k| bind::CONFIRM.term(k))).collect();
-        if let Some(k) = keys.first() {
-            break *k == Key::Boot;
+        let mut keys = pressed.chain(hint).chain(t.term.into_iter().filter_map(|k| bind::CONFIRM.term(k)));
+        if let Some(yes) = keys.find_map(|k| at.key(k)) {
+            break yes;
         }
     }
+}
+
+/// The answers where there is no card for them, the picked one in brackets.
+fn said(verb: &str, yes: bool) -> String {
+    if yes { format!("back   [{verb}]") } else { format!("[back]   {verb}") }
 }
 
 /// Text to read on the screen, from its end, scrolled with the arrows or d-pad and a page at a time, until
@@ -239,6 +275,21 @@ fn scrolled(first: usize, per: usize, act: Read) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Enter on a warning is Back, however often; what it warns of is picked first. Another question starts on yes.
+    #[test]
+    fn what_warns_starts_on_back() {
+        let answer = |warn, keys: &[Key]| {
+            let mut a = Answer::first(warn);
+            keys.iter().find_map(|&k| a.key(k))
+        };
+        assert_eq!(answer(true, &[Key::Boot]), Some(false));
+        assert_eq!(answer(true, &[Key::Right]), None);
+        assert_eq!(answer(true, &[Key::Right, Key::Boot]), Some(true));
+        assert_eq!(answer(true, &[Key::Right, Key::Left, Key::Boot]), Some(false));
+        assert_eq!(answer(false, &[Key::Boot]), Some(true));
+        assert_eq!(answer(false, &[Key::Back]), Some(false));
+    }
 
     /// End, then Down or a page more in the same batch of keys, stays at the end.
     #[test]

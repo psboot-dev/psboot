@@ -584,28 +584,33 @@ impl Drop for OnScreen {
 }
 
 impl Out {
-    /// A question or message as a native tree's card: `label` and `note` in it, a warning when `warn`, `keys` as its
-    /// answers (the one in place `default` picked) and its hints; false, with nothing drawn, without such a tree.
+    /// A question or message as a native tree's card: `label` and `note` in it, a warning when `warn`, its `answers`,
+    /// the first at the end and the one in place `picked` lit, and its `hints`; a click finds the hints' places after
+    /// the answers'. False, with nothing drawn, without such a tree.
     pub(crate) fn ask(
         &mut self,
         label: &str,
         note: &str,
         warn: bool,
-        keys: &[Shown],
-        default: Option<usize>,
+        answers: &[Shown],
+        picked: Option<usize>,
+        hints: &[Shown],
         cur: &Cursor,
     ) -> bool {
         let Some(p) = &mut self.pic else { return false };
         let Some(b) = p.theme.menu_tree().cloned() else { return false };
         let pad = self.cache.pad.as_ref();
-        let lines = crate::tree::ask::lines(keys, pad);
+        let mut hints = crate::tree::ask::lines(hints, pad);
+        for h in &mut hints {
+            h.place += answers.len();
+        }
         let a = crate::tree::ask::Asked {
             title: label,
             text: note,
             warn,
-            choices: lines.clone(),
-            default,
-            hints: lines,
+            choices: crate::tree::ask::lines(answers, pad),
+            picked,
+            hints,
             pad: pad.is_some(),
             pointer: cur.shown.then_some((cur.x, cur.y)),
         };

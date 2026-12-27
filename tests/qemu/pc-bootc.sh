@@ -109,10 +109,11 @@ if group pc && have "pc, disk-first, psbootctl, bios-pc, board, board-locked, ne
     BG+=("$!")
     NET=http://10.0.2.2:8088/entries.txt FW=board run net "PSBOOT-QEMU-FINAL.*psboot-test=net-2.* psboot-test.config=1" \
         "psboot.root=net psboot.entry=net-2 psboot.dir=LABEL=pcroot:psboot"
-    # In the menu: an http:// entry asks first; Esc, Advanced, Boot from network, Address takes another list's address.
+    # In the menu: an http:// entry asks first (Back is picked); Esc, Advanced, Boot from network, Address takes
+    # another list's address.
     SERIAL_KEYS="\\x1b[B\\r|Boot Network entry 1?|\\x1b|Arrows:|\\r|psboot: Advanced|\\x1b[H\\r|Boot from network: 2 entries|"
     SERIAL_KEYS+="\\x1b[F\\r|Address:|"
-    SERIAL_KEYS+="http://10.0.2.2:8088/other.txt\\n|Boot from network: 3 entries|\\x1b[B\\x1b[B\\r|Boot Network entry 3?|\\r"
+    SERIAL_KEYS+="http://10.0.2.2:8088/other.txt\\n|Boot from network: 3 entries|\\x1b[B\\x1b[B\\r|Boot Network entry 3?|\\x1b[C\\r"
     NET=http://10.0.2.2:8088/entries.txt FW=board run net-menu "PSBOOT-QEMU-FINAL.*psboot-test=net-3" \
         "psboot.root=net psboot.dir=LABEL=pcroot:psboot"
     unset SERIAL_KEYS

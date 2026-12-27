@@ -302,7 +302,7 @@ places {
 }
 
 # psboot's questions and messages: a card in the middle of the screen's background with the warning mark when the
-# question warns, the question and the text under it, and its answers as buttons, the default one last and picked.
+# question warns, the question and the text under it, and its answers as buttons, Back first, the picked one lit.
 vars {
   ask_card = "alpha(${bg_bottom}, 0.6)"
   ask_stroke = "alpha(${text}, 0.14)"
