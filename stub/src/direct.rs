@@ -621,7 +621,7 @@ fn extended(bs: &BootServices, root: &File) -> bool {
 }
 
 /// Starts the OS, if it may from here. When this returns psboot's Linux is to start: with its menu (true) after an OS
-/// that came back or a `key`; with [`Key::asked`] none starts, and [`MENU_ASKED`] is the reason where nothing else is.
+/// that came back or a `key`; with [`Key::asked`] none starts, and [`MENU_ASKED`] is the reason unless psboot's own partition has another.
 /// `own`: the words of the stub's own command line.
 pub unsafe fn boot(
     st: &SystemTable,
@@ -676,6 +676,10 @@ unsafe fn try_boot(
     if asks.conf.enroll.mode != Mode::Off && efi::setup_mode(st) && esp.has("\\loader\\keys") {
         return Err("Secure Boot keys to enroll");
     }
+    // Before any other partition is read: a held key also helps where that hangs.
+    if key.asked {
+        return Err(MENU_ASKED);
+    }
     let has_tpm = unsafe { tpm::find(bs) }.is_some();
     let state = |k: &str| match k {
         "CONDITION_TPM" => has_tpm,
@@ -689,9 +693,6 @@ unsafe fn try_boot(
     let own_conf = |root: &File| TOPS.iter().any(|top| root.has(&format!("{top}\\loader\\loader.conf")));
     if asks.text.is_none() && parts.first().is_some_and(|p| p.dev != li.device_handle && own_conf(&p.root)) {
         return Err("a loader.conf beside the entries and none beside psboot");
-    }
-    if key.asked {
-        return Err(MENU_ASKED);
     }
     let auto = auto(st, &esp, li, &asks.conf);
     let programs: List = auto.iter().filter_map(|id| program(id)).collect();
