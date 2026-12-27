@@ -109,7 +109,7 @@ fn measure(kernel: &Path, initrd: &Path, cmdline: &str, uki: Option<&Uki>, loade
             tpm::extend(tpm::PLATFORM_CONFIG, &s)?;
         }
         if let Some(c) = crate::bli::loader_conf() {
-            tpm::extend(tpm::BOOT_LOADER_CONFIG, c.as_bytes())?;
+            tpm::extend(tpm::BOOT_LOADER_CONFIG, c)?;
         }
     }
     let options = efivar::utf16([cmdline]);

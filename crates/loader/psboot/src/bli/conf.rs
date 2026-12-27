@@ -2,10 +2,10 @@
 use crate::{log, scratch, ui};
 use psboot_core::disk;
 use psboot_formats::loader::{Conf, Enroll, Mode};
-use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::{fs, io};
 
 const CONF_MAX: u64 = 64 << 10;
 /// An authenticated variable: a key list, signed.
@@ -16,7 +16,7 @@ const AUTH_MAX: u64 = 1 << 20;
 pub(super) struct Read {
     pub(super) conf: Conf,
     /// As read, which systemd-boot measures.
-    pub(super) text: Option<String>,
+    pub(super) text: Option<Vec<u8>>,
     keys: Vec<Keys>,
 }
 
@@ -85,7 +85,7 @@ pub fn keys() -> &'static [Keys] {
 }
 
 /// loader.conf as read.
-pub fn loader_conf() -> Option<&'static str> {
+pub fn loader_conf() -> Option<&'static [u8]> {
     conf_read().text.as_deref()
 }
 
@@ -137,11 +137,17 @@ fn conf_on(dev: &Path) -> Option<Read> {
 /// loader.conf and the keys in the loader directory of the file system on `top`; none when it has neither.
 pub(super) fn conf_in(top: &Path) -> Option<Read> {
     let at = ["loader", "boot/loader"].iter().map(|d| top.join(d)).find(|d| d.is_dir())?;
-    let text = psboot_rt::read_text(at.join("loader.conf"), CONF_MAX).ok();
+    let file = at.join("loader.conf");
+    let text = psboot_rt::read_file(&file, CONF_MAX).map_err(|e| {
+        if e.kind() != io::ErrorKind::NotFound {
+            log!("{}: not read: {e}", file.display());
+        }
+    });
+    let text = text.ok();
     if text.is_none() && !at.join("keys").is_dir() {
         return None;
     }
-    let conf = text.as_deref().map(Conf::parse).unwrap_or_default();
+    let conf = text.as_deref().map(|t| Conf::parse(&String::from_utf8_lossy(t))).unwrap_or_default();
     let keys = if conf.enroll.mode == Mode::Off { vec![] } else { keys_in(&at.join("keys")) };
     Some(Read { conf, text, keys })
 }
