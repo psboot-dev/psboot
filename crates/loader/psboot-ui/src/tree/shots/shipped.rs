@@ -419,7 +419,9 @@ fn a_portrait_screen_holds_every_screen() {
         };
         let shown = ask::draw(&mut c, &mut f, &mut cache, &t, b, &a).unwrap();
         on("question", &c, shown.hover);
-        let (osk, hints) = (Some(crate::osk::Osk::default()), bind::LINE.screen.hints(bind::SKIP));
+        let osk = Some(crate::osk::Osk { seen: Some(false), ..Default::default() });
+        let hints = bind::LINE.screen.hints(bind::SKIP | bind::SECRET);
+        cache.pad = pad.clone();
         let (label, field) = ("Passphrase for Samsung 990 PRO", prompt::Field::Secret(9, 9));
         let note = "Fedora Linux 43 is encrypted.";
         let mut c = Canvas::new(w, h);

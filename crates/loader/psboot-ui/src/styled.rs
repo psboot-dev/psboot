@@ -787,7 +787,7 @@ pub(crate) mod tests {
         let mut f = Fonts::new();
         let near = |a: u32, b: u32| (0..3).all(|i| ((a >> (8 * i)) & 255).abs_diff((b >> (8 * i)) & 255) <= 3);
         let at = |c: &Canvas, x: f32, y: f32| c.px[y as usize * c.w + x as usize] & 0xff_ffff;
-        let o = Osk { row: 1, col: 3, shift: true };
+        let o = Osk { row: 1, col: 3, shift: true, ..Default::default() };
         let caps = o.caps();
         let picked = caps.iter().position(|k| k.row == 1 && k.x == o.at().x).unwrap();
         let shift = caps.iter().position(|k| k.press == osk::Press::Shift).unwrap();

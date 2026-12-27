@@ -1,8 +1,8 @@
 //! psboot's typed line and passphrase drawn by a native tree: the first node of its `dialog_line` (of its
 //! `dialog_password` for a passphrase, when it has one) over the screen's background, with psboot's title, label
 //! and note bound in it; what is typed in its `__field__`, before and after the caret, a passphrase only as so many
-//! dots; its `__caps__` while Caps Lock is on; the keyboard on the screen in its `__osk__`, one `template_key` a
-//! key, where psboot's own table puts it; and the hints in its `__hints__`.
+//! dots until who types it asks to see it; its `__caps__` while Caps Lock is on; the keyboard on the screen in its
+//! `__osk__`, one `template_key` a key, where psboot's own table puts it; and the hints in its `__hints__`.
 use super::dialog::parm_node;
 use super::draw::px;
 use super::layout::{Env, layout};
@@ -16,27 +16,27 @@ use crate::gfx::{Canvas, Fonts, Rect};
 use crate::osk::{self, Osk, Press};
 use crate::theme::Theme;
 
-/// What is typed, as a theme may have it: a line as it is, or of a passphrase only how many characters it has. Both
-/// with the caret, before char `.1`.
+/// What is typed, as a theme may have it: a line as it is, of a passphrase only how many characters it has, or one
+/// that who types it asked to see. All with the caret, before char `.1`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Field<'a> {
     Line(&'a str, usize),
     Secret(usize, usize),
+    Seen(&'a str, usize),
 }
 
-impl<'a> Field<'a> {
-    /// What a screen gets of `text` typed so far, the caret before char `at`: with `shown` the text, else only how
-    /// many characters it has.
-    pub(crate) fn of(text: &'a str, at: usize, shown: bool) -> Field<'a> {
-        if shown { Field::Line(text, at) } else { Field::Secret(text.chars().count(), at) }
-    }
-
+impl Field<'_> {
     /// The text psboot's own screens show for it, a passphrase as dots, and the caret in it.
     pub(crate) fn shown(self) -> (String, usize) {
         match self {
-            Field::Line(t, at) => (t.to_string(), at),
+            Field::Line(t, at) | Field::Seen(t, at) => (t.to_string(), at),
             Field::Secret(n, at) => (DOT.repeat(n.min(DOTS_MAX)), at.min(n).min(DOTS_MAX)),
         }
+    }
+
+    /// Whether it is a passphrase.
+    pub(crate) fn secret(self) -> bool {
+        !matches!(self, Field::Line(..))
     }
 }
 
@@ -332,7 +332,7 @@ fn drawn(
     if b.dialect != Dialect::Native {
         return Err("not a native tree".into());
     }
-    let secret = matches!(field, Field::Secret(..));
+    let secret = field.secret();
     let named = secret.then(|| b.root.child("dialog_password")).flatten().or_else(|| b.root.child("dialog_line"));
     let Some(dialog) = named.and_then(|d| d.children.first()) else { return Err("no dialog_line".into()) };
     if let Some(id) = PLACES.iter().find(|id| dialog.prop("id") != Some(id) && dialog.find_id(id).is_none()) {
@@ -561,13 +561,17 @@ pub(crate) mod tests {
         let mut cache = Cache::default();
         (cache.caps, cache.pad) = (scene.caps, if scene.pad { pad() } else { None });
         let b = t.menu_tree().expect("a tree");
-        let hints = bind::LINE.screen.hints(0);
+        let hints = bind::LINE.screen.hints(match scene.field {
+            Field::Line(..) => 0,
+            Field::Secret(..) => bind::SECRET,
+            Field::Seen(..) => bind::SECRET | bind::SEEN,
+        });
         let osk = scene.osk.as_ref();
         drawn(c, f, &mut cache, t, b, "psboot", scene.label, scene.note, scene.field, osk, &hints).expect("drawn")
     }
 
     fn focused(row: usize, col: usize, shift: bool) -> Option<Osk> {
-        Some(Osk { row, col, shift })
+        Some(Osk { row, col, shift, seen: Some(false) })
     }
 
     /// The scenes of the pictures: a passphrase with and without the keyboard, Caps Lock, Shift held, a long line
@@ -579,6 +583,17 @@ pub(crate) mod tests {
             (
                 "secret",
                 Scene { label, note, field: Field::Secret(9, 9), osk: focused(1, 3, false), caps: false, pad: false },
+            ),
+            (
+                "seen",
+                Scene {
+                    label,
+                    note,
+                    field: Field::Seen("correct horse Il1 O0", 20),
+                    osk: Some(Osk { row: 4, col: 2, seen: Some(true), ..Default::default() }),
+                    caps: false,
+                    pad: true,
+                },
             ),
             ("plain", Scene { label, note, field: Field::Secret(9, 9), osk: None, caps: false, pad: false }),
             (
@@ -599,7 +614,7 @@ pub(crate) mod tests {
                     label: "Address",
                     note: "Of the image to boot, such as http://192.168.7.1/fedora.iso",
                     field: Field::Line(long, 70),
-                    osk: focused(0, 5, false),
+                    osk: Some(Osk { col: 5, ..Default::default() }),
                     caps: true,
                     pad: false,
                 },
@@ -618,7 +633,7 @@ pub(crate) mod tests {
         ]
     }
 
-    const SIZES: [(usize, usize); 4] = [(1280, 720), (1920, 1080), (3840, 2160), (1080, 1920)];
+    const SIZES: [(usize, usize); 5] = [(800, 600), (1280, 720), (1920, 1080), (3840, 2160), (1080, 1920)];
 
     /// Each scene in the default theme, light and classic at each size, kept as `.n7k-<theme>-<scene>-<w>x<h>`:
     /// drawn by the tree with nothing it does not know, every key a box of its own on the screen.
@@ -659,7 +674,7 @@ pub(crate) mod tests {
             let t = shipped(theme);
             for (w, h) in SIZES {
                 for shift in [false, true] {
-                    let osk = Osk { row: 2, col: 5, shift };
+                    let osk = Osk { row: 2, col: 5, shift, ..Default::default() };
                     let scene = Scene {
                         label: "a",
                         note: "",
@@ -696,7 +711,7 @@ pub(crate) mod tests {
 
     /// A theme that binds every name there is, in every text, under every condition, upper-cased and in a huge
     /// font, still draws two passphrases of one length alike: it is never given more than how many characters
-    /// they have. Shown as it is typed, the same text does draw otherwise.
+    /// they have. Once who types it asks to see it, the same text does draw otherwise.
     #[test]
     fn no_theme_gets_a_passphrase() {
         let names: Vec<&str> = ["prompt.title", "prompt.label", "prompt.note", "field.before", "field.after"]
@@ -730,14 +745,14 @@ pub(crate) mod tests {
         assert!(spy.own.is_some(), "the spy theme loads");
         let mut f = Fonts::new();
         for t in [spy, shipped(None), shipped(Some("classic"))] {
-            for osk in [None, Some(Osk { row: 1, col: 2, shift: false })] {
+            for osk in [None, Some(Osk { row: 1, col: 2, shift: false, ..Default::default() })] {
                 let picture = |f: &mut Fonts, typed: &str, at: usize, shown: bool| {
                     let mut c = Canvas::new(1280, 720);
                     let scene = Scene {
                         label: "L",
                         note: "N",
-                        field: Field::of(typed, at, shown),
-                        osk: osk.as_ref().map(|o| Osk { row: o.row, col: o.col, shift: o.shift }),
+                        field: if shown { Field::Seen(typed, at) } else { Field::Secret(typed.chars().count(), at) },
+                        osk: osk.as_ref().map(|o| Osk { ..*o }),
                         caps: true,
                         pad: true,
                     };
@@ -748,7 +763,7 @@ pub(crate) mod tests {
                 assert_eq!(a, picture(&mut f, "aaaaaaaa", 5, false).0);
                 assert_eq!(a, picture(&mut f, "        ", 5, false).0);
                 assert_ne!(a, picture(&mut f, "aaaaaaaaa", 5, false).0, "the dots are drawn");
-                assert_ne!(a, picture(&mut f, "Zq7#xY!é", 5, true).0, "a line shown as it is typed is drawn");
+                assert_ne!(a, picture(&mut f, "Zq7#xY!é", 5, true).0, "one asked to be seen is drawn");
                 assert!(said.iter().all(|s| !s.contains('Z')));
             }
         }
@@ -769,12 +784,14 @@ pub(crate) mod tests {
         };
         let words = ["", "x", "é\n\t", &"a long line of many words ".repeat(60), "\u{202e}…"];
         let text = words[below(words.len())];
-        let field = match below(3) {
+        let field = match below(4) {
             0 => Field::Line(text, below(500)),
             1 => Field::Secret(below(5000), below(6000)),
+            2 => Field::Seen(text, below(500)),
             _ => Field::Secret(usize::MAX, usize::MAX),
         };
-        let osk = (below(3) > 0).then(|| Osk { row: below(9), col: below(20), shift: below(2) == 0 });
+        let seen = [None, Some(false), Some(true)][below(3)];
+        let osk = (below(3) > 0).then(|| Osk { row: below(9), col: below(20), shift: below(2) == 0, seen });
         let (w, h) = [(1, 1), (64, 48), (320, 240), (200, 900)][below(4)];
         let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
         (cache.caps, cache.pad) = (below(2) == 0, if below(2) == 0 { pad() } else { None });
@@ -794,7 +811,7 @@ pub(crate) mod tests {
             &hints,
         );
         // The same keyboard and Caps Lock's mark as the console and the entry editor draw them.
-        let o = Osk { row: below(9), col: below(20), shift: below(2) == 0 };
+        let o = Osk { row: below(9), col: below(20), shift: below(2) == 0, ..Default::default() };
         let unit = [0.0, 0.5, 9.0, 64.0, 1e6, f32::NAN, -3.0][below(7)];
         let y0 = [-1e9, 0.0, 100.0, f32::INFINITY][below(4)];
         if let Some(k) = keyboard(&mut c, f, &mut cache, &t, &b, &o, y0, unit) {

@@ -239,8 +239,8 @@ pub(super) fn text_page(
 }
 
 /// A prompt on a terminal `cols` wide: `label` and `note` indented, in as many rows as they take, a passphrase's
-/// dots as stars, which every console font has. A message or question (`typed` None) has `keys` under its note, with
-/// the buttons of `pad`, in place of the field.
+/// dots as stars, which every console font has. `keys` are under the note, with the buttons of `pad`: all of them for
+/// a message or question (`typed` None), those a keyboard has for a field.
 pub(super) fn text_prompt(
     cols: usize,
     title: &str,
@@ -254,18 +254,20 @@ pub(super) fn text_prompt(
     let w = text_width(cols);
     let indented = |s: &str| -> String { words(s, w, usize::MAX - 1).iter().map(|l| format!("  {l}\n")).collect() };
     let s = format!("\x1b[H\x1b[J\n  {}\n\n{}\n", safe(title), indented(label));
-    if let Some((text, at)) = typed {
-        let caps = if caps { format!("   [{}]", CAPS) } else { String::new() };
-        let typed = caret(&text.replace('•', "*"), at, cols.saturating_sub(4 + caps.len()));
-        return format!("{s}  {typed}{caps}\n\n{}", indented(note));
-    }
-    let key = |(button, key, what): (String, &str, &str)| match (button.as_str(), key) {
+    let line = |(button, key, what): (String, &str, &str)| match (button.as_str(), key) {
         ("", k) | (k, "") => format!("{k}: {what}"),
         (b, k) => format!("{k} or {b}: {what}"),
     };
-    let keys: Vec<String> = bind::lines(keys, pad).into_iter().map(key).collect();
+    let keys = bind::lines(keys, pad).into_iter().filter(|k| typed.is_none() || !k.1.is_empty());
+    let keys: Vec<String> = keys.map(line).collect();
     let keys = if keys.is_empty() { String::new() } else { format!("  {}\n", fit(&keys.join("   "), w)) };
-    s + &[indented(note), keys].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n")
+    let under = [indented(note), keys].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n");
+    if let Some((text, at)) = typed {
+        let caps = if caps { format!("   [{}]", CAPS) } else { String::new() };
+        let typed = caret(&text.replace('•', "*"), at, cols.saturating_sub(4 + caps.len()));
+        return format!("{s}  {typed}{caps}\n\n{under}");
+    }
+    s + &under
 }
 
 /// The columns `s` takes.
@@ -345,6 +347,19 @@ mod tests {
         );
         let s = text_prompt(30, "T", "", Some(("", 0)), true, "한국어 노트가 아주 깁니다 정말로 깁니다", &[], None);
         assert!(s.ends_with("[Caps Lock]\n\n  한국어 노트가 아주 깁니다\n  정말로 깁니다\n"), "{s:?}");
+    }
+
+    /// A field names the keys a keyboard has, the one that shows a passphrase too.
+    #[test]
+    fn text_prompts_name_their_keys() {
+        let pad = pad::parse("id *\nsouth cross\nselect Share\n");
+        let say = |state, note: &str, pad| {
+            text_prompt(76, "T", "Key", Some(("ab", 2)), false, note, &bind::LINE.screen.hints(state), pad)
+        };
+        let s = say(bind::SECRET, "", None);
+        assert!(s.ends_with("ab\x1b[7m \x1b[0m\n\n  Tab: show   Enter: OK   Esc: back\n"), "{s:?}");
+        let s = say(bind::SECRET | bind::SEEN | bind::SKIP, "Why", pad.as_ref());
+        assert!(s.ends_with("\n\n  Why\n\n  Tab or Share: hide   Enter: OK   Esc: skip\n"), "{s:?}");
     }
 
     /// A message has no field; it and a question name their keys, and a pad's buttons with one.

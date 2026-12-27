@@ -363,9 +363,10 @@ pub(crate) fn wide(p: Press) -> &'static [u16] {
         Press::Char(' ') => Act::Line(T::Char(' ')),
         Press::Delete => Act::Line(T::Backspace),
         Press::Done => Act::Done,
+        Press::Show => Act::Line(T::Tab),
         Press::Char(_) => return &[],
     };
-    Screen { binds: &[OSK], hints: &[] }.on(act)
+    LINE.screen.on(act)
 }
 
 /// A screen that types, and what Done is there.
@@ -374,16 +375,24 @@ pub(crate) struct Typing {
     pub done: T,
 }
 
-/// A line to type; its states: text to change, with a caret to move; without an answer, psboot goes on.
+/// A line to type; its states: text to change, with a caret to move; without an answer, psboot goes on; a
+/// passphrase, which Tab shows, and one that is shown.
 pub(crate) const CHANGE: u8 = 1;
 pub(crate) const SKIP: u8 = 2;
+pub(crate) const SECRET: u8 = 4;
+pub(crate) const SEEN: u8 = 8;
 
 pub(crate) const LINE: Typing = Typing {
     screen: Screen {
-        binds: &[&[bind(&[L1], Act::Line(T::Left)), bind(&[R1], Act::Line(T::Right))], OSK],
+        binds: &[
+            &[bind(&[L1], Act::Line(T::Left)), bind(&[R1], Act::Line(T::Right)), bind(&[SELECT], Act::Line(T::Tab))],
+            OSK,
+        ],
         hints: &[
             hint(&[Act::Press], "", "type"),
             hint(&[Act::Line(T::Left), Act::Line(T::Right)], "← →", "move").when(CHANGE),
+            hint(&[Act::Line(T::Tab)], "Tab", "show").when(SECRET).unless(SEEN),
+            hint(&[Act::Line(T::Tab)], "Tab", "hide").when(SECRET | SEEN),
             hint(&[Act::Done], "Enter", "OK"),
             hint(&[Act::Line(T::Esc)], "Esc", "skip").when(SKIP),
             hint(&[Act::Line(T::Esc)], "Esc", "back").unless(SKIP),
@@ -496,6 +505,11 @@ mod tests {
             ["Enter OK | Esc skip", "cross: type | R2: Enter OK | circle: Esc skip"]
         );
         assert_eq!(
+            shown(&LINE.screen, SECRET, ds),
+            ["Tab show | Enter OK | Esc back", "cross: type | Share: Tab show | R2: Enter OK | circle: Esc back"]
+        );
+        assert_eq!(shown(&LINE.screen, SECRET | SEEN | SKIP, ds)[0], "Tab hide | Enter OK | Esc skip");
+        assert_eq!(
             shown(&LINE.screen, CHANGE, ds),
             ["← → move | Enter OK | Esc back", "cross: type | L1 R1: ← → move | R2: Enter OK | circle: Esc back"]
         );
@@ -517,9 +531,9 @@ mod tests {
         // A pad without r2 shows start; one without l2 shows no Shift on the keyboard on the screen.
         let xbox = &pad("xbox");
         assert_eq!(shown(&LINE.screen, 0, xbox)[1], "A: type | Menu: Enter OK | B: Esc back");
-        let wides = [Press::Shift, Press::Char(' '), Press::Delete, Press::Done, Press::Char('a')];
-        assert_eq!(wides.map(|p| name(Some(ds), wide(p))), ["L2", "triangle", "square", "R2", ""]);
-        assert_eq!(wides.map(|p| name(Some(xbox), wide(p))), ["", "Y", "X", "Menu", ""]);
+        let wides = [Press::Shift, Press::Char(' '), Press::Delete, Press::Done, Press::Show, Press::Char('a')];
+        assert_eq!(wides.map(|p| name(Some(ds), wide(p))), ["L2", "triangle", "square", "R2", "Share", ""]);
+        assert_eq!(wides.map(|p| name(Some(xbox), wide(p))), ["", "Y", "X", "Menu", "View", ""]);
     }
 
     #[test]
@@ -527,7 +541,7 @@ mod tests {
         let line = |s: &Typing, code| s.screen.event(EV_KEY, code, 1);
         assert_eq!(
             [L1, R1, SELECT].map(|c| line(&LINE, c)),
-            [Some(Act::Line(T::Left)), Some(Act::Line(T::Right)), None]
+            [Some(Act::Line(T::Left)), Some(Act::Line(T::Right)), Some(Act::Line(T::Tab))]
         );
         assert_eq!(line(&ENTRY, SELECT), Some(Act::Line(T::PageDown)));
         assert_eq!([L1, SELECT].map(|c| line(&CONSOLE, c)), [Some(Act::Line(T::PageUp)), Some(Act::Line(T::Tab))]);
