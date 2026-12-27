@@ -888,8 +888,10 @@ mod tests {
         assert_eq!((of(Which::Auto), of(Which::Other)), (is("7.3", None), None), "for a newer psboot");
         fs::remove_dir_all(var.join(bundle::PREVIOUS)).unwrap();
         assert_eq!(of(Which::Auto), None);
-        // None kept, and psboot's own another, or the same.
+        // None kept, and psboot's own an empty directory (psboot-install's sign for psboot-stub), another, or the same.
         fs::remove_file(var.join(bundle::DIR).join(bundle::FORMAT)).unwrap();
+        fs::create_dir(var.join(OWN_BUNDLE)).unwrap();
+        assert!(Bundle::at(&Var::new(&var, "."), OWN_BUNDLE).is_none());
         bundle(OWN_BUNDLE, "7.2\n", "sha256:c\n");
         let or_own = || {
             let b =
