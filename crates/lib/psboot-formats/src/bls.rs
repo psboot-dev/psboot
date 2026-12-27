@@ -356,6 +356,24 @@ pub fn id_by(name: &str, e: &Entry) -> String {
     stem.to_string() + &profile_by(name, e)
 }
 
+/// Where the entry that GRUB's `default` of `want` names is in `v`, `name` giving a file's name: by its file's name
+/// without the extension, its title, or its number, in the order GRUB lists such entries, one without its kernel aside. GRUB knows no
+/// UKIs.
+pub fn grub_named<F>(v: &[(F, Entry)], name: impl Fn(&F) -> String, want: &str) -> Option<usize> {
+    let stem = |n: &str| n.rsplit_once('.').filter(|(_, x)| x.eq_ignore_ascii_case("conf")).map(|(s, _)| s.to_string());
+    let there = v.iter().enumerate().filter(|(_, (_, e))| !e.missing);
+    let names = there.filter_map(|(i, (f, _))| Some((i, stem(&name(f))?, stem(&counter(&name(f)).0)?)));
+    let mut names: Vec<(usize, String, String)> = names.collect();
+    if let Ok(n) = want.parse::<usize>() {
+        names.sort_by(|a, b| vercmp(&b.2, &a.2));
+        return names.get(n).map(|(i, ..)| *i);
+    }
+    let is = |(i, file, plain): &&(usize, String, String)| {
+        file == want || plain == want || v[*i].1.title.as_deref() == Some(want)
+    };
+    names.iter().find(is).map(|(i, ..)| *i)
+}
+
 /// Whether the entry with psboot's `id` and systemd-boot's [`loader_id`] is `want`: the one, or the other
 /// case aside, which may be a glob.
 pub fn named(id: &str, loader_id: &str, want: &str) -> bool {

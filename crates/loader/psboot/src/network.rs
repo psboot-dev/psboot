@@ -441,7 +441,8 @@ mod tests {
         assert_eq!(file_url("http://10.0.2.2/list", "tftp://10.0.2.2/k", false).unwrap(), "tftp://10.0.2.2/k");
         let state = State { started: true, ..NET_STATE };
         let n = Network(Mutex::new(state), AtomicBool::new(false));
-        let root = |dev: &str| Root { dev: dev.into(), spec: String::new(), name: String::new(), entries: vec![] };
+        let root =
+            |dev: &str| Root { dev: dev.into(), spec: String::new(), name: String::new(), entries: vec![], default: 0 };
         assert!(!n.behind(&root("/dev/vda1")) && n.untrusted(&root("/dev/vda1"), 0).is_none());
         n.0.lock().unwrap().base = Some("tftp://10.0.2.2/".into());
         assert!(n.behind(&root(DIR)) && n.untrusted(&root(DIR), 0).is_some());

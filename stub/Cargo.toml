@@ -14,6 +14,7 @@ uboot = []
 
 [dependencies]
 uefi-raw = "0.17"
+psboot-bootcfg = { path = "../crates/lib/psboot-bootcfg" }
 psboot-chain = { path = "../crates/lib/psboot-chain" }
 psboot-formats = { path = "../crates/lib/psboot-formats", default-features = false, features = ["seed"] }
 psboot-wim = { path = "../crates/lib/psboot-wim", optional = true }

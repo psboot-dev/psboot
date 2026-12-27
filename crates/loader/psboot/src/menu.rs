@@ -213,13 +213,13 @@ fn menu(
 }
 
 /// The item the menu starts on for root `dev`, the `entries` of `shown` before the plugins' items: the first of
-/// `wants` there is, else its first.
+/// `wants` there is, else its default.
 fn start_on(shown: &[&Root], roots: &[Root], dev: &Path, wants: &[Want], entries: usize) -> usize {
     let before = |d: &Path| shown.iter().take_while(|x| x.dev != d).map(|x| x.entries.len()).sum::<usize>();
     let at = match spot(&looked_in(roots, dev), wants) {
         Some(Spot::Item(Place::Entries, k)) => return entries + k,
         Some(Spot::Entry(r, n)) => before(&r.dev) + n,
-        _ => before(dev),
+        _ => before(dev) + shown.iter().find(|x| x.dev == dev).map_or(0, |x| x.default),
     };
     at.min(entries.saturating_sub(1))
 }
@@ -476,6 +476,7 @@ mod tests {
             spec: spec.into(),
             name: String::new(),
             entries: ids.iter().map(|id| disk::Choice { id: id.to_string(), ..choice("Fedora", false) }).collect(),
+            default: 0,
         };
         let new = |after: &[Root]| fresh(&seen(&[root("UUID=1", &["a", "b"])]), after).map(|f| f.1);
         assert_eq!(new(&[root("UUID=1", &["a", "b"])]), None);
@@ -500,7 +501,7 @@ mod tests {
 
     fn root(dev: &str, entries: &[&str]) -> Root {
         let entries = entries.iter().map(|n| choice(n, false)).collect();
-        Root { dev: dev.into(), spec: String::new(), name: String::new(), entries }
+        Root { dev: dev.into(), spec: String::new(), name: String::new(), entries, default: 0 }
     }
 
     /// An XBOOTLDR and the ESP of psboot's disk, another disk and a network's, as the scan has them; the nodes are
@@ -531,6 +532,10 @@ mod tests {
         // Nowhere, or only on what is no disk: the default root's first.
         assert_eq!(at(boot, &["gone.conf"]), on(boot, 2));
         assert_eq!(at(boot, &["net.conf"]), on(boot, 2));
+        // The one GRUB would start there.
+        let saved = [Root { default: 2, ..root(boot, &["a.conf", "b.conf", "c.conf"]) }];
+        let on_it = |names: &[&str]| start_on(&[&saved[0]], &saved, Path::new(boot), &w(names), 3);
+        assert_eq!([on_it(&[]), on_it(&["gone.conf"]), on_it(&["b.conf"])], [2, 2, 1]);
         // A root that is no disk is left for no disk's entry.
         assert_eq!(at(net, &["a.conf"]), on(net, 7));
     }

@@ -194,6 +194,16 @@ case_saved() { # @saved: the one booted last
     entry "$E/loader/loader.conf" "default @saved"
     setvar LoaderEntryLastBooted a.conf
 }
+case_grub() { # GRUB's saved default, which systemd-boot is told of
+    local f
+    kernel "$E"
+    entry "$E/loader/loader.conf" "timeout 0"
+    for f in a b c; do os "$E" $f.conf "sort-key $f"; done
+    # shellcheck disable=SC2016 # GRUB's variable
+    entry "$E/grub2/grub.cfg" "load_env" 'set default="${saved_entry}"' "blscfg"
+    entry "$E/grub2/grubenv" "# GRUB Environment Block" "saved_entry=b" "################"
+    THEIRS="default b.conf"
+}
 case_saved_first() { # @saved with none yet: it is written
     case_saved
     VARS=()
@@ -319,6 +329,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     local d="$1" n=0 firmware="$OVMF" machine=(-machine q35) keys=() tpm=()
     mkdir -p "$d/esp"
     cp -r "$d/../esp" "$d/"
+    [ -z "$THEIRS" ] || [ "${d##*/}" = stub ] || echo "$THEIRS" >> "$d/esp/loader/loader.conf"
     mkdir -p "$d/esp/EFI/BOOT"
     cp "$2" "$d/esp/EFI/BOOT/BOOTX64.EFI"
     truncate -s 322M "$d/disk"
@@ -382,7 +393,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" json=() v
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" THEIRS="" json=() v
     mkdir -p "$E" "$X"
     "case_$1"
     for v in "${VARS[@]}"; do

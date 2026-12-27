@@ -14,9 +14,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::null_mut;
+use psboot_bootcfg::grub;
 use psboot_formats::bls::{
-    ARCH, Entry, counter, entry_file, has_grub_vars, id_by, loader_id_by, next, parse_with, sort_by, type2, with_uki,
-    words,
+    ARCH, Entry, counter, entry_file, grub_named, has_grub_vars, id_by, loader_id_by, next, parse_with, sort_by, type2,
+    with_uki, words,
 };
 use psboot_formats::io::ErrorKind;
 use psboot_formats::loader::{self, Mode, NOT_PASSED, Want, boolean};
@@ -105,8 +106,9 @@ struct Source {
 }
 
 /// The entry that boots, by its place in `list`, which is in boot order: the first `named`, else the first that one of
-/// `wants` is, else the first. An error for a name psboot's Linux may know (another disk's entry, Windows).
-fn pick(list: &[(Source, Entry)], named: Option<&str>, wants: &[Want]) -> Result<usize, Why> {
+/// `wants` is; None: the default one ([`default`]). An error for a name psboot's Linux may know (another disk's entry,
+/// Windows).
+fn pick(list: &[(Source, Entry)], named: Option<&str>, wants: &[Want]) -> Result<Option<usize>, Why> {
     let once = named.map(|n| Want { name: n.into(), good: false, once: false });
     for w in once.iter().chain(wants) {
         let is = |w: &Want, (s, e): &(Source, Entry)| {
@@ -114,14 +116,29 @@ fn pick(list: &[(Source, Entry)], named: Option<&str>, wants: &[Want]) -> Result
             w.is(&id_by(&s.name, e), &loader_id_by(&s.name, e), dead)
         };
         if let Some(i) = list.iter().position(|x| is(w, x)) {
-            return Ok(i);
+            return Ok(Some(i));
         }
         // One out of tries is passed over; else the name is not one of these.
         if !list.iter().any(|x| is(&Want { good: false, ..w.clone() }, x)) {
             return Err("the entry asked for is not on the ESP or XBOOTLDR");
         }
     }
-    if list.is_empty() { Err("no entries on the ESP or XBOOTLDR") } else { Ok(0) }
+    if list.is_empty() { Err("no entries on the ESP or XBOOTLDR") } else { Ok(None) }
+}
+
+/// The largest of GRUB's files read, as psboot's Linux.
+const GRUB_MAX: u64 = 1 << 20;
+
+/// The entry of `list`, those of the partition `root`, that boots when none is asked for, as psboot's Linux has it: the
+/// one GRUB there would start, else the first.
+fn default(root: &File, list: &[(Source, Entry)]) -> Result<usize, Why> {
+    let read = |p: &str| match file::path(p).map(|p| root.find(&p)) {
+        Some(Ok(None)) => Ok(None),
+        Some(Ok(Some(mut f))) => f.text(GRUB_MAX).map(Some).ok_or("GRUB's configuration does not read"),
+        _ => Err("GRUB's configuration does not read"),
+    };
+    let at = grub::bls_default(read)?.and_then(|want| grub_named(list, |s| s.name.clone(), &want));
+    Ok(at.filter(|&i| list[i].1.tries.is_none_or(|(left, _)| left > 0)).unwrap_or(0))
 }
 
 /// Whether `e` is more than a kernel or UKI with its arguments.
@@ -541,7 +558,11 @@ unsafe fn try_boot(
         _ => false,
     };
     let (dev, root, list) = unsafe { found(bs, li.device_handle, state) }?;
-    let picked = &list[pick(&list, choice.entry.as_deref(), &choice.default)?];
+    let at = match pick(&list, choice.entry.as_deref(), &choice.default)? {
+        Some(i) => i,
+        None => default(&root, &list)?,
+    };
+    let picked = &list[at];
     plain(&picked.1)?;
     let ready = unsafe { load(bs, image, sb, lockdown, (dev, &root), picked) }?;
     let forget = || unsafe {
@@ -665,11 +686,11 @@ mod tests {
         };
         let list = [e("b.conf"), e("a+1.conf"), e("dead+0-3.conf")];
         let want = |name: &str, good| Want { name: name.into(), good, once: false };
-        assert_eq!(pick(&list, None, &[]), Ok(0));
-        assert_eq!(pick(&list, None, &[want("a.conf", false)]), Ok(1));
-        assert_eq!(pick(&list, Some("dead"), &[want("a.conf", false)]), Ok(2));
+        assert_eq!(pick(&list, None, &[]), Ok(None));
+        assert_eq!(pick(&list, None, &[want("a.conf", false)]), Ok(Some(1)));
+        assert_eq!(pick(&list, Some("dead"), &[want("a.conf", false)]), Ok(Some(2)));
         // The preferred one is out of tries: the default.
-        assert_eq!(pick(&list, None, &[want("dead.conf", true), want("a*", false)]), Ok(1));
+        assert_eq!(pick(&list, None, &[want("dead.conf", true), want("a*", false)]), Ok(Some(1)));
         assert!(pick(&list, None, &[want("auto-windows", false), want("a*", false)]).is_err());
         assert!(pick(&list, Some("x"), &[]).is_err() && pick(&[], None, &[]).is_err());
     }

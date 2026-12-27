@@ -4,9 +4,10 @@
 mod unlisted;
 
 use crate::{rooted, uki};
+use psboot_bootcfg::grub;
 use psboot_formats::bls::{
-    Entry, counter, entry_file, grub_vars, has_grub_vars, id_by, loader_id, named, next, parse_with, sort, type2,
-    with_uki, words,
+    Entry, counter, entry_file, grub_named, grub_vars, has_grub_vars, id_by, loader_id, named, next, parse_with, sort,
+    type2, with_uki, words,
 };
 use psboot_rt::{MNT, log};
 use std::fs;
@@ -174,11 +175,34 @@ impl Mounted<'_> {
 
     /// GRUB's environment block on the root (grub2-editenv's), its variables; None without one.
     fn grubenv(self) -> Option<Vec<(String, String)>> {
-        const AT: [&str; 4] = ["boot/grub2/grubenv", "grub2/grubenv", "boot/grub/grubenv", "grub/grubenv"];
-        let f = AT.iter().filter_map(|p| self.real(p)).find(|f| f.is_file())?;
-        let text = psboot_rt::read_text(&f, 64 << 10).ok()?;
-        let vars = text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('='));
-        Some(vars.map(|(k, v)| (k.to_string(), v.to_string())).collect())
+        grub::DIRS.iter().find_map(|d| self.text(&format!("{d}/grubenv"))).map(|t| grub::env(&t))
+    }
+
+    /// The text of GRUB's file `rel` on the root; None when it is not there or does not read.
+    fn text(self, rel: &str) -> Option<String> {
+        let f = self.real(rel).filter(|f| f.is_file())?;
+        psboot_rt::read_text(&f, unlisted::GRUB_MAX).map_err(|e| log!("{}: {e}", f.display())).ok()
+    }
+
+    /// The entry of `list`, the root's, that boots when none is asked for: the one GRUB would start, else the first. One
+    /// out of tries or without its kernel is passed over.
+    pub fn default(self, list: &[(PathBuf, Entry)]) -> usize {
+        let named = match list.first() {
+            Some((cfg, _)) if cfg.file_name().is_some_and(|n| n == "grub.cfg") => {
+                let uuid = crate::disk::whole(self.0).map(|w| w.0).unwrap_or_default();
+                unlisted::default(self, cfg, &uuid, list)
+            }
+            _ => {
+                let want = grub::bls_default(|p| Ok::<_, std::convert::Infallible>(self.text(p))).unwrap_or_default();
+                let name = |p: &PathBuf| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                want.map(|w| (grub_named(list, name, &w), w)).map(|(at, w)| (w, at))
+            }
+        };
+        let Some((want, at)) = named else { return 0 };
+        at.filter(|&i| list[i].1.tries.is_none_or(|t| t.0 > 0)).unwrap_or_else(|| {
+            log!("GRUB's default, {want}, is no entry that boots here; booting the first");
+            0
+        })
     }
 
     /// UKIs found on their own, as systemd-boot finds them: an entry for each profile whose conditions hold and
@@ -254,14 +278,15 @@ impl Mounted<'_> {
             && files(&boot.unwrap_or_default(), "efi").iter().any(|o| plain(o) == plain(file) && id(o) != id(file))
     }
 
-    /// psboot.entry=: the entry of `list`, the root's, that `want` names ([`named`]); else the first.
+    /// psboot.entry=: the entry of `list`, the root's, that `want` names ([`named`]); else [`Mounted::default`].
     pub fn pick<'l>(self, list: &'l [(PathBuf, Entry)], want: Option<&str>) -> Result<&'l (PathBuf, Entry), String> {
-        let Some(want) = want else { return list.first().ok_or_else(|| "no BLS entries".to_string()) };
+        let first = || list.get(self.default(list)).ok_or_else(|| "no BLS entries".to_string());
+        let Some(want) = want else { return first() };
         match list.iter().find(|(p, e)| named(&self.entry_id(p, e), &loader_id(p, e), want)) {
             Some(x) => Ok(x),
             None => {
                 log!("no BLS entry {want}; booting the default one");
-                list.first().ok_or_else(|| "no BLS entries".to_string())
+                first()
             }
         }
     }
@@ -578,6 +603,38 @@ mod tests {
         let [(_, e)] = &Mounted(&d).entries()[..] else { panic!() };
         assert_eq!(e.initrd, ["/i.img"]);
         assert_eq!(options(e), ["ro", "x"]);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn grubs_default() {
+        let entry = |v: &str| format!("title Fedora ({v})\nversion {v}\nlinux /vmlinuz\n");
+        let d = root(
+            "grub-default",
+            &[
+                ("grub2/grub.cfg", "load_env\nset default=\"${saved_entry}\"\ninsmod blscfg\nblscfg\n"),
+                ("grub2/grubenv", ""),
+                ("loader/entries/ab-6.9.conf", &entry("6.9")),
+                ("loader/entries/ab-6.10.conf", &entry("6.10")),
+                ("loader/entries/ab-6.8+0-3.conf", &entry("6.8")),
+                ("vmlinuz", "K"),
+            ],
+        );
+        let r = Mounted(&d);
+        let list = r.entries();
+        let at = |saved: &str| {
+            fs::write(d.join("grub2/grubenv"), format!("# GRUB Environment Block\nsaved_entry={saved}\n####")).unwrap();
+            let at = r.default(&list);
+            assert_eq!(r.pick(&list, None).unwrap().0, list[at].0);
+            list[at].1.version.clone().unwrap()
+        };
+        assert_eq!([at("ab-6.9"), at("Fedora (6.9)"), at("1"), at("0"), at("")], ["6.9", "6.9", "6.9", "6.10", "6.10"]);
+        // Gone, and out of tries.
+        assert_eq!([at("ab-6.7"), at("ab-6.8")], ["6.10", "6.10"]);
+        // What is asked for by name goes first.
+        at("ab-6.9");
+        assert_eq!(r.pick(&list, Some("ab-6.10")).unwrap().1.version.as_deref(), Some("6.10"));
+        assert_eq!(r.default(&[]), 0);
         fs::remove_dir_all(d).unwrap();
     }
 

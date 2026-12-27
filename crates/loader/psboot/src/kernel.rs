@@ -1091,7 +1091,8 @@ mod tests {
             bad: false,
             program: false,
         };
-        let root = |entries| Root { dev: "/dev/x".into(), spec: String::new(), name: String::new(), entries };
+        let root =
+            |entries| Root { dev: "/dev/x".into(), spec: String::new(), name: String::new(), entries, default: 0 };
         let roots = [
             root(vec![entry("a.efi", Some("a")), entry("b.efi", Some("b")), entry("w.efi", None)]),
             root(vec![entry("a.efi@1", Some("a")), entry("b.conf", Some("b")), entry("c.conf", Some("c"))]),
