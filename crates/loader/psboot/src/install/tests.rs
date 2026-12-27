@@ -355,7 +355,7 @@ impl Screens for Keys {
         self.seen.push("leave".into());
     }
 
-    fn choose(&mut self, head: &str, items: &[Line], default: usize) -> Option<usize> {
+    fn choose_about(&mut self, head: &str, about: &str, items: &[Line], default: usize) -> Option<usize> {
         let lines: Vec<String> = items
             .iter()
             .map(|l| {
@@ -367,7 +367,8 @@ impl Screens for Keys {
                 )
             })
             .collect();
-        self.seen.push(format!("{head} [{default}]: {}", lines.join("; ")));
+        let about = if about.is_empty() { String::new() } else { format!(" ({about})") };
+        self.seen.push(format!("{head}{about} [{default}]: {}", lines.join("; ")));
         self.answers.pop_front().unwrap_or(None)
     }
 
@@ -388,7 +389,7 @@ impl Screens for Keys {
         self.seen.push(format!("busy {text}"));
     }
 
-    fn watch(&mut self, head: &str, stop: Option<&str>, log: &Log) -> Watch {
+    fn watch(&mut self, head: &str, cancel: &Line, log: &Log) -> Watch {
         if std::mem::take(&mut self.log) {
             while log.lines.lock().unwrap().len() < 2 {
                 std::thread::sleep(Duration::from_millis(10));
@@ -396,8 +397,11 @@ impl Screens for Keys {
             return Watch::Log;
         }
         if std::mem::take(&mut self.cancel) {
-            self.seen.push(format!("watch {head}: {}", stop.unwrap_or("cannot be stopped")));
+            self.seen.push(format!("watch {head}: {}", if cancel.off { "cannot be stopped" } else { &cancel.sub }));
             return Watch::Cancel;
+        }
+        if cancel.title == "Stopping" {
+            self.seen.push(format!("{}: {}", cancel.title, cancel.sub));
         }
         while !log.ended() {
             std::thread::sleep(Duration::from_millis(10));
@@ -434,6 +438,10 @@ fn walk_on(keys: &[Option<usize>], i: &StandIn, f: Vec<Found>) -> (Outcome, Keys
     (o, k)
 }
 
+const FILE_SYSTEM: &str = "File system (How the drive keeps its files. It stays until the next install.) [0]: ext4 | \
+                           Simple and widely used; btrfs | Has snapshots and compression; xfs | Good with large files; it \
+                           cannot be made smaller";
+
 #[test]
 fn an_install_from_the_screens() {
     let i = StandIn { script: "echo ps5-install: installing; echo ps5-install: done".into(), ..Default::default() };
@@ -459,12 +467,12 @@ fn an_install_from_the_screens() {
         "busy Looking for images",
         "Image [0]: bazzite | ghcr.io/o/ps5-bazzite:stable, stored on sdb; bluefin | ghcr.io/o/ps5-bluefin:stable, from the network",
         "Install bluefin on [0]: WD_BLACK SN850X (nvme0n1) | M.2 SSD, 2.0 TB: blank; SanDisk 3.2Gen1 (sda) | USB drive, 32 GB: ps5boot, ps5root",
-        "File system [0]: ext4 | Default; btrfs | ; xfs | ",
-        "Erase WD_BLACK SN850X (nvme0n1)? [0]: Back | ; Erase the M.2 SSD WD_BLACK SN850X (nvme0n1), 2.0 TB | It is blank. Then bluefin is installed.",
+        FILE_SYSTEM,
+        "Erase WD_BLACK SN850X (nvme0n1)? (It is blank. Then bluefin is installed.) [0]: Back | ; Erase the M.2 SSD WD_BLACK SN850X (nvme0n1), 2.0 TB | ",
         "Install bluefin on [0]",
-        "Erase SanDisk 3.2Gen1 (sda)? [0]: Back | ; Erase the USB drive SanDisk 3.2Gen1 (sda), 32 GB | All of it goes: ps5boot, ps5root. Then bluefin is installed.",
+        "Erase SanDisk 3.2Gen1 (sda)? (All of it goes: ps5boot, ps5root. Then bluefin is installed.) [0]: Back | ; Erase the USB drive SanDisk 3.2Gen1 (sda), 32 GB | ",
         "watch Installing bluefin on SanDisk 3.2Gen1 (sda): ps5-install: installing / ps5-install: done",
-        "Installed [0]: Boot it | From the menu's entries; Restart | ",
+        "Installed [0]: Back to the menu | The new system is picked there; Restart | ",
     ];
     let mut at = 0;
     for w in want {
@@ -494,13 +502,19 @@ fn a_stored_image_cancelled_and_failed() {
     let seen = k.seen.join("\n");
     assert!(seen.contains("Image [0]: bazzite | ghcr.io/o/ps5-bazzite:stable, stored on sdb; bluefin | "), "{seen}");
     assert!(seen.contains("confirm Stop the install?"), "{seen}");
-    assert!(
-        seen.contains(
-            "show The install failed: ps5-install: partitioning\nps5-install: cancelled\nthe installer ended: exit status: \
-             1\n\nThe whole log: /tmp/psboot-install.log"
-        ),
-        "{seen}"
-    );
+    assert!(seen.contains("\nStopping: It stops after the step it is in.\n"), "{seen}");
+    let stopped = "tell The install was stopped: The drive may hold a part of the new system. Install again to replace \
+                   it.\nThe whole log: /tmp/psboot-install.log";
+    assert!(seen.contains(stopped), "{seen}");
+
+    // What goes wrong is said, also after Cancel.
+    let i = StandIn { script: "sleep 0.2; echo ps5-install: no space left >&2; exit 1".into(), ..Default::default() };
+    let mut k = Keys { answers: keys.into_iter().collect(), cancel: true, stop: true, ..Default::default() };
+    assert_eq!(flow(&mut k, &i, &found, None), Outcome::Failed);
+    let seen = k.seen.join("\n");
+    let failed = "show The install failed: ps5-install: no space left\nthe installer ended: exit status: 1\n\nThe whole \
+                  log: /tmp/psboot-install.log";
+    assert!(seen.contains(failed), "{seen}");
 }
 
 #[test]
@@ -598,7 +612,7 @@ fn downloaded_to_a_usb_drive() {
         "bluefin [0]: Install | On a drive this erases; Download to a USB drive | Saved in psboot/images/ on it",
         // sda's ext4 is not offered, nor sdc's NTFS.
         "Save bluefin on [0]: ps5boot on SanDisk 3.2Gen1 (sda) | FAT, 0 MB; STORE on sdb | exFAT, 0 MB; it has an image store\n",
-        "Save on STORE on sdb? [0]: Back | ; Save bluefin | bluefin is saved in psboot/images/ on STORE on sdb; nothing else on it changes.",
+        "Save on STORE on sdb? (bluefin is saved in psboot/images/ on STORE on sdb; nothing else on it changes.) [0]: Back | ; Save bluefin | ",
         "Save bluefin on [0]",
         "watch Saving bluefin on STORE on sdb: ps5-install: stored",
         "busy Looking for images",
@@ -648,9 +662,14 @@ fn a_download_cancelled_or_failing() {
         (
             true,
             "echo ps5-install: layer 1; sleep 0.2; echo ps5-install: cancelled >&2; exit 1",
-            "ps5-install: cancelled",
+            "tell The download was stopped: What it saved so far is not offered.\nThe whole log: ",
         ),
-        (false, "echo 'ps5-install: STORE has 10 MiB free, 900 MiB are needed' >&2; exit 1", "900 MiB are needed"),
+        (
+            false,
+            "echo 'ps5-install: STORE has 10 MiB free, 900 MiB are needed' >&2; exit 1",
+            "900 MiB are needed\nthe installer ended: exit status: 1\n\n\
+         The whole log: ",
+        ),
     ] {
         let i = StandIn { script: script.into(), stores: true, ..Default::default() };
         let mut k = Keys { cancel, stop: true, ..Keys::new(&[Some(1), Some(1), Some(1), Some(1), None]) };
@@ -659,8 +678,8 @@ fn a_download_cancelled_or_failing() {
         assert_eq!(*i.cancelled.lock().unwrap(), cancel);
         let seen = k.seen.join("\n");
         assert_eq!(seen.contains("confirm Stop the download?"), cancel, "{seen}");
-        assert!(seen.contains("show The download failed: "), "{seen}");
-        assert!(seen.contains(&format!("{last}\nthe installer ended: exit status: 1\n\nThe whole log: ")), "{seen}");
+        assert_eq!(seen.contains("show The download failed: "), !cancel, "{seen}");
+        assert!(seen.contains(last), "{seen}");
     }
 }
 
@@ -755,8 +774,8 @@ mod try_linux {
         assert_eq!(booted, [format!("{O}bazzite:stable from /dev/sdb1")]);
         k.saw(&[
             "Try without installing | In memory, once its live files are made on sdb\n",
-            "Save on STORE on sdb? [0]: Back | ; Make bazzite ready to try | bazzite's live files are saved in \
-             psboot/images/ on STORE on sdb; nothing else on it changes.",
+            "Save on STORE on sdb? (bazzite's live files are saved in \
+             psboot/images/ on STORE on sdb; nothing else on it changes.) [0]: Back | ; Make bazzite ready to try | ",
             "Image [0]",
             "Save on STORE on sdb?",
             "watch Making bazzite ready to try on STORE on sdb: ps5-install: live files made",
@@ -957,13 +976,13 @@ fn an_install_in_free_space() {
         "Size of the new partition [0]: All of it | 168 GB; Half of it | 83 GB; 30 GB | ; 60 GB | ; 120 GB | ",
         "Install bluefin on [0]",
         "Size of the new partition",
-        "File system [0]",
-        "bootc backend [0]: ostree | Default; composefs | psboot does not know the partition it was started from \
+        "File system (",
+        "[0]: ostree | The usual one, for any bootc image; composefs | psboot does not know the partition it was started from \
          (grey)",
-        "Install on sda? [0]: Back | ; Install bluefin in free space | A new partition of 60 GB on sda, in the free \
-         space after partition 2 (Linux). Nothing on the drive is erased. Then bluefin is installed.",
+        "Install on sda? (A new partition of 60 GB on sda, in the free \
+         space after partition 2 (Linux). Nothing on the drive is erased. Then bluefin is installed.) [0]: Back | ; Install bluefin in free space | ",
         "tell No composefs here: psboot does not know the partition it was started from",
-        "Install on sda? [0]: Back | ; Install bluefin in free space | A new partition of 168 GB on sda",
+        "Install on sda? (A new partition of 168 GB on sda",
         "watch Installing bluefin on sda: psboot-install: done",
     ]);
     let started = i.started.lock().unwrap();
@@ -993,10 +1012,10 @@ fn a_damaged_partition_table_is_repaired_first() {
     assert_eq!(*i.repaired.lock().unwrap(), ["sda"]);
     k.saw(&[
         "sda | Drive, 275 GB: 168 GB free after partition 2 (Linux). Its partition table is repaired first",
-        "Repair sda first? [0]: Back | ; Repair the partition table | The copy at its end is damaged: a write of it \
-         was cut short. The damaged copy is written again from the whole one.",
+        "Repair sda first? (The copy at its end is damaged: a write of it \
+         was cut short. The damaged copy is written again from the whole one. ",
         "Install bluefin on [0]",
-        "Repair sda first? [0]",
+        "Repair sda first? (",
         "watch Repairing the partition table of sda: psboot-install: done",
         "Size of the new partition [0]",
         "watch Installing bluefin on sda: psboot-install: done",
@@ -1067,10 +1086,10 @@ fn a_drive_divided_by_hand() {
         "/home [0]: In the system's partition | Default; Partition 2 (home) | btrfs. It keeps what is on it; \
          Partition 3 | No file system psboot knows. Not this one: /home takes ext4, btrfs or xfs (grey)",
         "tell No /home on partition 3",
-        "Install on sda? [0]: Back | ; Erase partition 4 | All on partition 4 (psboot:bluefin) of sda, 149 GB, is \
+        "Install on sda? (All on partition 4 (psboot:bluefin) of sda, 149 GB, is \
          erased. Partition 2 (home), 64 GB, is mounted on /home and keeps what is on it. Nothing else on the drive \
          changes. Then bluefin is installed. Its boot entries and kernels go on psboot's ESP, /dev/sda1, beside \
-         psboot's files.",
+         psboot's files.) [0]: Back | ; Erase partition 4 | ",
     ]);
     assert_eq!(o, Outcome::Boot);
     assert_eq!(*i.divided.lock().unwrap(), ["the tool", "sda"]);
@@ -1117,9 +1136,9 @@ fn an_install_on_a_mac() {
     let (o, k) = walk(&[Some(1), Some(0), Some(3), Some(0), Some(0), Some(1), Some(0)], &i, f);
     assert_eq!(o, Outcome::Boot);
     k.saw(&[
-        "Install on nvme0n1? [0]: Back | ; Install bluefin in free space | A new partition of 60 GB on nvme0n1, in \
+        "Install on nvme0n1? (A new partition of 60 GB on nvme0n1, in \
          the free space between partition 4 (EFI system) and partition 5 (Apple recovery). Partition 5 (Apple \
-         recovery) becomes partition 6. Nothing on the drive is erased. Then bluefin is installed.",
+         recovery) becomes partition 6. Nothing on the drive is erased. Then bluefin is installed.) [0]: Back | ; Install bluefin in free space | ",
     ]);
 }
 
@@ -1146,7 +1165,8 @@ fn composefs_beside_psboot() {
     let (o, k) = walk(&[Some(1), Some(0), Some(0), Some(0), Some(1), Some(1), Some(0)], &i, f);
     assert_eq!(o, Outcome::Boot);
     k.saw(&[
-        "bootc backend [0]: ostree | Default; composefs | ",
+        "bootc backend (How bootc keeps the system and its updates on the drive. \
+         It stays until the next install.) [0]: ostree | The usual one, for any bootc image; composefs | Newer; not every image works with it",
         "Then bluefin is installed. Its boot entries and kernels go on psboot's ESP, /dev/nvme0n1p4, beside \
          psboot's files.",
     ]);
@@ -1173,8 +1193,8 @@ fn a_macs_installer_asks_for_the_backend() {
             let mut k = Keys::new(&[Some(1), Some(0), Some(0), Some(0), Some(n), None, None, None, None]);
             assert_eq!(flow(&mut k, &i, &looks(vec![f]), Some("eth0")), Outcome::Nothing);
             k.saw(&[
-                "File system [0]: ext4 | Default; btrfs | ; xfs | ",
-                &format!("bootc backend [0]: ostree | Default; composefs | {why} (grey)"),
+                FILE_SYSTEM,
+                &format!("[0]: ostree | The usual one, for any bootc image; composefs | {why} (grey)"),
             ]);
             assert!(k.seen.iter().any(|l| l.starts_with("bootc backend")), "{}: {:?}", fs.name, k.seen);
         }
@@ -1210,23 +1230,23 @@ fn removed_from_the_menu() {
         "Partition [0]: nvme0n1 | ",
         "nvme0n1 [0]: Remove fedora | Partition 5 of nvme0n1, 69 GB, Fedora Linux 42 (ostree:0); Remove blue | \
          Partition 6 of nvme0n1, 34 GB\n",
-        "Remove fedora on nvme0n1? [0]: Back | ; Delete partition 5 of nvme0n1 | Partition 5 of nvme0n1, 69 GB, \
+        "Remove fedora on nvme0n1? (Partition 5 of nvme0n1, 69 GB, \
          Fedora Linux 42 (ostree:0). All on it is deleted. Partitions 6 to 7 become partitions 5 to 6. Nothing else \
-         on the drive changes.",
+         on the drive changes.) [0]: Back | ; Delete partition 5 of nvme0n1 | ",
         "nvme0n1 [0]",
-        "Remove fedora on nvme0n1? [0]",
-        "Delete partition 5 of nvme0n1 for good? [0]: Back | ; Delete it | This cannot be undone.",
+        "Remove fedora on nvme0n1? (",
+        "Delete partition 5 of nvme0n1 for good? (This cannot be undone.) [0]: Back | ; Delete it | ",
         "nvme0n1 [0]",
-        "Remove fedora on nvme0n1? [0]",
-        "Delete partition 5 of nvme0n1 for good? [0]",
+        "Remove fedora on nvme0n1? (",
+        "Delete partition 5 of nvme0n1 for good? (",
         "watch Removing fedora on nvme0n1: psboot-install: deleted",
     ]);
     // A damaged copy of the drive's partition table: repaired first, once agreed to.
     *i.damaged.lock().unwrap() = Some("nvme0n1".into());
     let mut k = Keys::new(&[Some(0), Some(0), Some(0), Some(0), Some(1), Some(0), None, None]);
     assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), false, (&system, &none)), Outcome::Nothing);
-    k.saw(&["nvme0n1 [0]", "Repair nvme0n1 first? [0]", "nvme0n1 [0]", "Repair nvme0n1 first? [0]", "watch Repairing"]);
-    k.saw(&["watch Repairing", "Remove fedora on nvme0n1? [0]"]);
+    k.saw(&["nvme0n1 [0]", "Repair nvme0n1 first? (", "nvme0n1 [0]", "Repair nvme0n1 first? (", "watch Repairing"]);
+    k.saw(&["watch Repairing", "Remove fedora on nvme0n1? ("]);
     assert_eq!((i.repaired.lock().unwrap().len(), i.removed.lock().unwrap().len()), (1, 1));
     // One that fails: the drives are read again.
     let failing = StandIn { script: "exit 1".into(), free: true, ..Default::default() };
@@ -1249,7 +1269,7 @@ fn removed_from_the_menu() {
     assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), false, (&unread, &on_esp)), Outcome::Boot);
     k.saw(&[
         "nvme0n1 [0]: Remove fedora | Partition 5 of nvme0n1, 69 GB, Fedora Linux 43 (composefs); Remove blue",
-        "Delete partition 5 of nvme0n1 | Partition 5 of nvme0n1, 69 GB, Fedora Linux 43 (composefs). All on it is \
+        "Remove fedora on nvme0n1? (Partition 5 of nvme0n1, 69 GB, Fedora Linux 43 (composefs). All on it is \
          deleted. Its 2 boot entries on psboot's ESP go too, with the kernels only they name. Partitions 6 to 7",
     ]);
     let removed = i.removed.lock().unwrap();

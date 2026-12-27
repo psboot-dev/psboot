@@ -14,7 +14,7 @@ use psboot_blk::drives::Drive;
 use psboot_blk::free::Room;
 use psboot_images::known::{self, Known};
 use psboot_images::registry::Reference;
-use psboot_images::settings::Backend;
+use psboot_images::settings::{Backend, Filesystem};
 use psboot_images::store::DIR;
 
 /// The partition table of `drive` repaired once agreed to, where the installer finds a copy of it damaged: whether
@@ -26,8 +26,7 @@ pub(crate) fn repaired(s: &mut dyn Screens, i: &dyn Installer, drive: &Drive) ->
         "{why}: a write of it was cut short. The damaged copy is written again from the whole one. The partitions \
          stay as they are, and nothing else on the drive changes. Until then the drive is not changed."
     );
-    let confirm = [line("Back", "", "back"), line("Repair the partition table", what, "warning")];
-    if s.choose(&format!("Repair {name} first?"), &confirm, 0) != Some(1) {
+    if !s.agree(&format!("Repair {name} first?"), &what, line("Repair the partition table", "", "warning")) {
         return false;
     }
     log!("repair: the partition table of {}", drive.name);
@@ -288,7 +287,7 @@ fn after_image(
                 Place::Hand(Box::new(h))
             }
         };
-        let Some(fs) = pick(s, "File system", &i.filesystems(), |f| f.name) else { continue };
+        let Some(fs) = pick_filesystem(s, &i.filesystems()) else { continue };
         let esp = match &place {
             Place::Hand(h) => h.by.esp.as_deref(),
             _ => found.esp.as_deref(),
@@ -296,8 +295,8 @@ fn after_image(
         let Some(backend) = pick_backend(s, &i.backends(fs, &drive, esp)) else { continue };
         // On a drive that is not erased, a backend that keeps its boot files on an ESP puts them on psboot's.
         let esp = esp.filter(|_| !matches!(place, Place::Erased) && backend.uses_esp());
-        let (head, confirm) = confirmation(image, &drive, &target, &place, esp);
-        if s.choose(&head, &[line("Back", "", "back"), confirm], 0) != Some(1) {
+        let (head, what, yes) = confirmation(image, &drive, &target, &place, esp);
+        if !s.agree(&head, &what, yes) {
             continue;
         }
         let text = settings_text(image, &target, fs, backend).and_then(|text| match &place {
@@ -316,8 +315,14 @@ fn after_image(
     }
 }
 
-/// The last question before `image` is installed on `drive`: its head, and the line that agrees to it.
-fn confirmation(image: &Image, drive: &Drive, target: &Target, place: &Place, esp: Option<&str>) -> (String, Line) {
+/// The last question before `image` is installed on `drive`: its head, what is lost, and the line that agrees to it.
+fn confirmation(
+    image: &Image,
+    drive: &Drive,
+    target: &Target,
+    place: &Place,
+    esp: Option<&str>,
+) -> (String, String, Line) {
     let (name, on) = (&image.name, model(drive));
     let beside = esp.map_or(String::new(), |e| {
         format!(" Its boot entries and kernels go on psboot's ESP, {e}, beside psboot's files.")
@@ -330,7 +335,7 @@ fn confirmation(image: &Image, drive: &Drive, target: &Target, place: &Place, es
                 c => format!("All of it goes: {c}."),
             };
             let erase = format!("Erase the {what} {on}, {}", size(drive.size));
-            (format!("Erase {on}?"), line(erase, format!("{gone} Then {name} is installed."), "warning"))
+            (format!("Erase {on}?"), format!("{gone} Then {name} is installed."), line(erase, "", "warning"))
         }
         Place::Free(r, gib) => {
             let new = size(gib.map_or(r.bytes(drive.sector), |g| g << 30));
@@ -340,11 +345,11 @@ fn confirmation(image: &Image, drive: &Drive, target: &Target, place: &Place, es
                 free::place(drive, r),
                 free::renumbered(drive, r.slot, true),
             );
-            (format!("Install on {on}?"), line(format!("Install {name} in free space"), what, "disk"))
+            (format!("Install on {on}?"), what, line(format!("Install {name} in free space"), "", "disk"))
         }
         Place::Hand(h) => {
             let what = format!("{} Then {name} is installed.{beside}", h.what());
-            (format!("Install on {on}?"), line(format!("Erase partition {}", h.root.n), what, "warning"))
+            (format!("Install on {on}?"), what, line(format!("Erase partition {}", h.root.n), "", "warning"))
         }
     }
 }
@@ -412,11 +417,8 @@ pub(crate) fn save(
             format!("Making {name} ready to try"),
         ),
     };
-    let confirm = [
-        line("Back", "", "back"),
-        line(what, format!("{saved} in {DIR}/ on {on}; nothing else on it changes."), "disk"),
-    ];
-    if s.choose(&format!("Save on {on}?"), &confirm, 0) != Some(1) {
+    let about = format!("{saved} in {DIR}/ on {on}; nothing else on it changes.");
+    if !s.agree(&format!("Save on {on}?"), &about, line(what, "", "disk")) {
         return Saved::Back;
     }
     log!("store: {image} in the image store on {}{}", p.dev, if live { ", with its live files" } else { "" });
@@ -433,22 +435,33 @@ pub(crate) fn save(
     }
 }
 
-/// One of `choices`, the first by default; with one there is nothing to ask.
-fn pick<T: Copy>(s: &mut dyn Screens, head: &str, choices: &[T], name: impl Fn(&T) -> &str) -> Option<T> {
+/// One of the file systems `choices`, the first by default; with one there is nothing to ask.
+fn pick_filesystem(s: &mut dyn Screens, choices: &[&'static Filesystem]) -> Option<&'static Filesystem> {
+    let what = |f: &Filesystem| match f.name {
+        "ext4" => "Simple and widely used",
+        "btrfs" => "Has snapshots and compression",
+        "xfs" => "Good with large files; it cannot be made smaller",
+        _ => "",
+    };
     if choices.len() < 2 {
         return choices.first().copied();
     }
     let lines: Vec<Line> = choices
         .iter()
         .enumerate()
-        .map(|(n, c)| line(name(c), "", "disk").value(if n == 0 { "Default" } else { "" }))
+        .map(|(n, f)| line(f.name, what(f), "disk").value(if n == 0 { "Default" } else { "" }))
         .collect();
-    s.choose(head, &lines, 0).map(|n| choices[n])
+    let about = "How the drive keeps its files. It stays until the next install.";
+    s.choose_about("File system", about, &lines, 0).map(|n| choices[n])
 }
 
 /// One of the backends `choices` has, the first that is offered by default; one that is not is grey, with why, and
 /// picking it says so. With one, and none grey, there is nothing to ask.
 fn pick_backend(s: &mut dyn Screens, choices: &[(Backend, Option<String>)]) -> Option<Backend> {
+    let what = |b: Backend| match b {
+        Backend::Ostree => "The usual one, for any bootc image",
+        Backend::Composefs => "Newer; not every image works with it",
+    };
     let first = choices.iter().position(|c| c.1.is_none())?;
     if choices.len() < 2 {
         return Some(choices[first].0);
@@ -457,12 +470,13 @@ fn pick_backend(s: &mut dyn Screens, choices: &[(Backend, Option<String>)]) -> O
         .iter()
         .enumerate()
         .map(|(n, (b, why))| match why {
-            None => line(b.name(), "", "disk").value(if n == first { "Default" } else { "" }),
+            None => line(b.name(), what(*b), "disk").value(if n == first { "Default" } else { "" }),
             Some(w) => Line { off: true, ..line(b.name(), w, "disk") },
         })
         .collect();
+    let about = "How bootc keeps the system and its updates on the drive. It stays until the next install.";
     loop {
-        let n = s.choose("bootc backend", &lines, first)?;
+        let n = s.choose_about("bootc backend", about, &lines, first)?;
         match &choices[n] {
             (b, None) => return Some(*b),
             (b, Some(why)) => s.tell(&format!("No {} here", b.name()), why),
@@ -483,7 +497,7 @@ fn run(s: &mut dyn Screens, i: &dyn Installer, settings: &str, head: &str, net: 
     if !run_child(s, i, child, head, Doing::Install) {
         return Outcome::Failed;
     }
-    let lines = [line("Boot it", "From the menu's entries", "disk"), line("Restart", "", "power")];
+    let lines = [line("Back to the menu", "The new system is picked there", "back"), line("Restart", "", "power")];
     match s.choose("Installed", &lines, 0) {
         Some(1) => Outcome::Restart,
         _ => Outcome::Boot,

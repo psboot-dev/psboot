@@ -88,12 +88,12 @@ pub(crate) fn remove(s: &mut dyn Screens, i: &dyn Installer, o: &Ours, esp: Opti
     let then = renumbered(o.drive, p.n, false);
     let what =
         format!("{}. All on it is deleted.{} {then}Nothing else on the drive changes.", our_about(o), our_entries(o));
-    let confirm = [line("Back", "", "back"), line(format!("Delete partition {} of {drive}", p.n), what, "warning")];
-    if s.choose(&format!("Remove {}?", our_title(o)), &confirm, 0) != Some(1) {
+    let delete = line(format!("Delete partition {} of {drive}", p.n), "", "warning");
+    if !s.agree(&format!("Remove {}?", our_title(o)), &what, delete) {
         return None;
     }
-    let again = [line("Back", "", "back"), line("Delete it", "This cannot be undone.", "warning")];
-    if s.choose(&format!("Delete partition {} of {drive} for good?", p.n), &again, 0) != Some(1) {
+    let head = format!("Delete partition {} of {drive} for good?", p.n);
+    if !s.agree(&head, "This cannot be undone.", line("Delete it", "", "warning")) {
         return None;
     }
     log!("remove: partition {} ({}) of {}", p.n, p.name, o.drive.name);
