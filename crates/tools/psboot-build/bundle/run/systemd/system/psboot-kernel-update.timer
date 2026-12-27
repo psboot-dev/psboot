@@ -1,4 +1,5 @@
-# Soon after each boot too: a machine used for half an hour at a time is not on at midnight.
+# Off until enabled: for a system installed from packages, which stages no image. Soon after each boot too: a machine
+# used for half an hour at a time is not on at midnight.
 [Unit]
 Description=Update the kernel bundle daily
 

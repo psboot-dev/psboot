@@ -170,7 +170,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   minor version of it; or several with commas between them, which all fit. In an OS, where the updater has no config,
   they are in `/run/psboot-kernel/variants` from the running bundle, in the form of `variants=`: the platform puts the
   file in `PSBOOT_BUNDLE_RUN=`'s `psboot-kernel/`. One that an install
-  cannot have, or that a store lacks, is the first update's, its signature checked as the platform's.
+  cannot have, or that a store lacks, is fetched after the first start, its signature checked as the platform's.
 - `psboot-install kernel` keeps to the bundle's own `image`, with one exception: a variant for a distribution's version
   that the system no longer is, after its upgrade, gives way to the one with the same symbols for the version it is, if
   there is one.
@@ -190,8 +190,12 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   packages: `psboot-install kernel` makes one for each
   bundle, the bundle's unit where it can, and that binds its modules to it. Without it, as in an image, the unit binds
   the modules over all of `/usr/lib/modules`.
-- In the OS: `psboot-kernel-update.timer` runs `/run/psboot-kernel/update kernel` a few minutes after each boot and
-  daily, not where `/var/lib` is in memory (a live image). `update` is `PSBOOT_BUNDLE_UPDATER=`: psboot-install or
+- In the OS: `psboot-kernel-update.service` runs `/run/psboot-kernel/update kernel`, not where `/var/lib` is in memory
+  (a live image). `psboot-kernel-staged.path` starts it when `/run/ostree/staged-deployment` or
+  `/run/composefs/staged-deployment` changes, `psboot-kernel-due.timer` five minutes after a start with
+  `/var/lib/psboot/kernel.due`, an empty file: made for each staged image, and by an install whose variant is still to
+  come, and removed by an update that ends well with no image staged. `psboot-kernel-update.timer`, daily, and
+  `bootc-fetch-updates.timer` are off until enabled. `update` is `PSBOOT_BUNDLE_UPDATER=`: psboot-install or
   ps5-install. Its service lets it write below `/var/lib/psboot`, in `/usr/lib/modules` and in a `/tmp` of its own,
   nowhere else.
 - Modules of a system extension for the bundle's kernel, in `/usr/lib/modules/<release>/extra` and `updates`, are copied

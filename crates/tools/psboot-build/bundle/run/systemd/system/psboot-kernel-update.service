@@ -10,6 +10,8 @@ After=network-online.target
 Type=oneshot
 ExecCondition=/bin/sh /run/psboot-kernel/on-disk.sh
 ExecStart=/run/psboot-kernel/update kernel
+# Due until one is done on the image that was staged.
+ExecStartPost=/bin/sh -c '[ -e /run/ostree/staged-deployment ] || [ -e /run/composefs/staged-deployment ] || rm -f /var/lib/psboot/kernel.due'
 StateDirectory=psboot
 ProtectSystem=strict
 ReadWritePaths=-/usr/lib/modules

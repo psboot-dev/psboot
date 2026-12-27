@@ -175,8 +175,8 @@ Usage:
                                  differ downloaded and checked first, then each replaced; nothing else written
   psboot-install kernel [ROOT]   the kernel bundle in the /var of ROOT (a root mounted there), else of this
                                  system, from the artifact PSBOOT_KERNEL_BUNDLE, the bundle's own or the
-                                 config's kernel= names, when it changed; the OS's timer runs it (psboot's
-                                 docs/kernel-bundle.md)
+                                 config's kernel= names, when it changed; the OS runs it when an image is
+                                 staged (psboot's docs/kernel-bundle.md)
   psboot-install kernel --channel NAME [ROOT]
                                  the same from the channel latest, beta or pre of that artifact, now and by later
                                  updates

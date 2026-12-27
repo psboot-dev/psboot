@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-# Written by psbootctl setup. On the system's own kernel it does nothing.
+# Written by psbootctl setup, off until rc-update add psboot-kernel-up default. On the system's own kernel it does nothing.
 description="Updates the kernel bundle daily"
 command=/bin/sh
 command_args=/run/psboot-kernel/up.sh

@@ -10,6 +10,8 @@ pub const DIR: &str = "lib/psboot/kernel";
 pub const PREVIOUS: &str = "lib/psboot/kernel.previous";
 /// Either while it is written.
 pub const NEW: &str = "lib/psboot/kernel.new";
+/// There while the OS has an update to do at its next start (psboot-kernel-due.timer).
+pub const DUE: &str = "lib/psboot/kernel.due";
 pub const KERNEL: &str = "vmlinuz";
 /// What the kernel unpacks after the entry's initramfs: its modules and firmware, the units that put them in place.
 pub const ARCHIVE: &str = "bundle.img";

@@ -1,5 +1,5 @@
-//! A kernel bundle (psboot's docs/kernel-bundle.md) in a root's /var: `psboot-install kernel`, which the OS's
-//! timer runs on the bundle's kernel, and an install of an image whose kernel is not one the machine runs.
+//! A kernel bundle (psboot's docs/kernel-bundle.md) in a root's /var: `psboot-install kernel`, which the OS runs
+//! on the bundle's kernel when an image is staged, and an install of an image whose kernel is not one the machine runs.
 use crate::platform::{Bundle, platform};
 use crate::root::image_root;
 use crate::runtime;
@@ -9,8 +9,8 @@ use crate::variant::{self, Os};
 use crate::{Res, label, log, step, warn};
 use psboot_bootc_layout::root_var;
 use psboot_formats::kernel_bundle::{
-    DIGESTS, DIR, EFI, ESP, FILES, FORMAT, GOOD, HOOK, IMAGE, KERNEL, NATIVE, NEW, PREVIOUS, RELEASE, RUN, SIGNATURE,
-    SIGNED, SIGNER, SUMS, TRIES, VARIANTS, kept, native_in, readable, words,
+    DIGESTS, DIR, DUE, EFI, ESP, FILES, FORMAT, GOOD, HOOK, IMAGE, KERNEL, NATIVE, NEW, PREVIOUS, RELEASE, RUN,
+    SIGNATURE, SIGNED, SIGNER, SUMS, TRIES, VARIANTS, kept, native_in, readable, words,
 };
 use psboot_images::oci::{self, Image};
 use psboot_registry::store as st;
@@ -344,7 +344,7 @@ fn text(p: &Path) -> Option<String> {
 /// [`runtime::TARGET`]: the platform's bundle in the root's /var when the image's kernel is not one the machine runs;
 /// from `stored` when given, an image store's layout of it, checked (`kernel` of [`crate::store::Found`]), and nothing
 /// of it read from the registry. A variant ([`Platform::kernel_variants`]) that cannot be had, and any with a store,
-/// which has the platform's, follows with the first update.
+/// which has the platform's, follows once the system has started ([`DUE`]).
 pub fn for_install_with(tree: &Path, stored: Option<&Layout>) -> Res {
     let read = |image: &str| Source::of(image, stored, platform_signer(image).as_ref()).native();
     let Some(image) = needed(tree, platform().kernel_bundle(), read)? else { return Ok(()) };
@@ -377,8 +377,11 @@ fn put_new(image: &str, variant: Option<String>, stored: Option<&Layout>, signer
     put(&Source::of(image, stored, signer), var, None)
         .map_err(|e| format!("the kernel bundle, which the image needs: {e}"))?;
     variant.map_or(Ok(()), |v| {
-        log(&format!("{v} follows with the first update"));
-        follow(&var.join(DIR), &v, of(&v).as_ref())
+        log(&format!("{v} follows once the system has started"));
+        follow(&var.join(DIR), &v, of(&v).as_ref())?;
+        let due = var.join(DUE);
+        File::create(&due).map_err(|e| at(&due, e))?;
+        label(&due, VAR_LIB_LABEL).map(drop)
     })
 }
 

@@ -48,8 +48,8 @@ fn usage() -> &'static str {
                                          as systemd-bless-boot, for the entry psboot.counted= names
        psbootctl health                  the checks in /usr/lib/psboot/health.d and /etc/psboot/health.d
        psbootctl setup [<root>]          the kernel bundle of the platform psboot.efi is for (a PS5, a Mac) in this
-                                         system, or the one mounted on <root>, and its daily update; --force: in
-                                         one whose initramfs or init would not take its modules along too
+                                         system, or the one mounted on <root>; --force: in one whose
+                                         initramfs or init would not take its modules along too
   --esp <dir>        the ESP, else $SYSTEMD_ESP_PATH, else /efi, /boot or /boot/efi, the first that is FAT with
                      EFI/ on it; for a boot entry, FAT on a partition of the ESP type
   --no-variables     no boot entry (bootctl's --variables=no too)
