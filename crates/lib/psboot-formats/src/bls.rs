@@ -13,7 +13,7 @@ use core::cmp::Ordering;
 use pattern::glob;
 #[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
-pub use uki::{grub_vars, has_grub_vars, os_name, type2, with_uki};
+pub use uki::{VARS_MAX, grub_vars, has_grub_vars, os_name, type2, with_uki};
 pub use version::vercmp;
 
 /// An entry: the keys psboot uses, as its file has them, and what its unified kernel image says of itself.
@@ -223,7 +223,7 @@ struct Rank<'a> {
     /// Its id without a profile: the file name, lowercase, without a boot counter.
     id: String,
     /// A UKI's profile after the first, found on its own.
-    profiled: bool,
+    profiled: Option<u32>,
     tries: Option<(u32, u32)>,
 }
 
@@ -237,13 +237,14 @@ impl<'a> Rank<'a> {
             version: e.version.as_deref().unwrap_or_default(),
             profile: e.profile,
             id: counter(name).0.to_lowercase(),
-            profiled: !profile_by(name, e).is_empty(),
+            profiled: (!profile_by(name, e).is_empty()).then_some(e.profile),
             tries: e.tries,
         }
     }
 
     /// Entries whose kernel is not there last, then those without tries left; those with a sort-key first, by it, machine-id, newest version and
-    /// profile; then by id, newest first; a UKI's profiles in order; then the most tries left, the fewest done.
+    /// profile; then by id, newest first; a UKI's profiles in order; then one without a counter,
+    /// the most tries left, the fewest done. The order is total: sort_by panics on another.
     fn cmp(&self, o: &Self) -> Ordering {
         let keyed = || match (self.sort_key, o.sort_key) {
             (Some(a), Some(b)) => a
@@ -255,7 +256,7 @@ impl<'a> Rank<'a> {
         };
         let tries = || match (self.tries, o.tries) {
             (Some((la, da)), Some((lb, db))) => lb.cmp(&la).then(da.cmp(&db)),
-            _ => Ordering::Equal,
+            (a, b) => a.is_some().cmp(&b.is_some()),
         };
         self.missing
             .cmp(&o.missing)
@@ -263,7 +264,7 @@ impl<'a> Rank<'a> {
             .then(self.sort_key.is_none().cmp(&o.sort_key.is_none()))
             .then_with(keyed)
             .then_with(|| vercmp(&o.id, &self.id))
-            .then_with(|| if self.profiled && o.profiled { self.profile.cmp(&o.profile) } else { Ordering::Equal })
+            .then(self.profiled.cmp(&o.profiled))
             .then_with(tries)
     }
 }
@@ -571,6 +572,35 @@ mod tests {
                 "dead+0-3.conf"
             ]
         );
+    }
+
+    /// Forty files of one id, whatever order the directory has them in.
+    #[test]
+    fn one_id_with_and_without_a_counter() {
+        let file = |n: usize| match n % 4 {
+            0 => format!("{}.conf", ["x", "X"][n / 4 % 2]),
+            1 => format!("x+{n}.conf"),
+            2 => format!("X+3-{n}.conf"),
+            _ => format!("x+0-{n}.conf"),
+        };
+        let mut at = 7usize;
+        let mut first = None;
+        for _ in 0..200 {
+            let mut v: Vec<(PathBuf, Entry)> = (0..40)
+                .map(|n| {
+                    let tries = counter(&file(n)).1;
+                    (file(n).into(), Entry { linux: "/k".into(), tries, ..Default::default() })
+                })
+                .collect();
+            for i in (1..v.len()).rev() {
+                at = at.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                v.swap(i, (at >> 16) % (i + 1));
+            }
+            sort(&mut v);
+            let tries: Vec<_> = v.iter().map(|(_, e)| e.tries).collect();
+            assert_eq!((tries[0], tries[9], tries[10]), (None, None, Some((37, 0))));
+            assert_eq!(first.get_or_insert_with(|| tries.clone()), &tries);
+        }
     }
 
     #[test]

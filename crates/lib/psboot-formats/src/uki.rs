@@ -30,8 +30,9 @@ pub struct Section {
 
 /// The most entries of a section table, as Windows' loader allows: a UKI with profiles has a few dozen.
 pub const SECTIONS_MAX: usize = 96;
-/// The largest text section read (.cmdline, .osrel, .profile): one of a megabyte is no command line.
-const TEXT_MAX: u64 = 1 << 20;
+/// The largest text section read (.cmdline, .osrel, .profile): the kernel takes some 4 KiB of
+/// command line, and a scan keeps these of every UKI.
+const TEXT_MAX: u64 = 64 << 10;
 
 fn u32_at(b: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(b[i..i + 4].try_into().unwrap())

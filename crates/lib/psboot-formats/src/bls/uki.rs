@@ -2,9 +2,11 @@
 use super::Entry;
 use crate::loader::boolean;
 use crate::uki::{Info, osrel};
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
+use alloc::vec::Vec;
 
 /// The first of `keys` an os-release has: systemd-boot's name, version and sort-key of a UKI.
 fn first<'a>(text: &'a str, keys: &[&str]) -> Option<&'a str> {
@@ -59,34 +61,62 @@ pub fn has_grub_vars(e: &Entry) -> bool {
     [&e.linux].into_iter().chain(&e.initrd).chain(&e.options).any(|v| v.contains('$'))
 }
 
+/// The most bytes [`grub_vars`] adds to the entries of one file system.
+pub const VARS_MAX: usize = 1 << 20;
+
 /// GRUB's `$name` and `${name}` in an entry, as GRUB's blscfg reads it (Fedora's `$tuned_initrd` and
-/// `$tuned_params`): from `env`, empty when it has none; an `initrd` line with one is a list.
-pub fn grub_vars(e: &mut Entry, env: &[(String, String)]) {
-    e.linux = expand(&e.linux, env).trim().to_string();
-    let initrd = core::mem::take(&mut e.initrd).into_iter().flat_map(|i| match i.contains('$') {
-        true => expand(&i, env).split_whitespace().map(String::from).collect(),
-        false => vec![i],
-    });
-    e.initrd = initrd.collect();
-    e.options = e.options.iter().map(|o| expand(o, env)).collect();
+/// `$tuned_params`): from `env`, empty when it has none; an `initrd` line with one is a list. `room` is what the file
+/// system's entries may still grow by, from [`VARS_MAX`]. The names `env` does not have, or an error where the entry grows by
+/// more.
+pub fn grub_vars(e: &mut Entry, env: &[(String, String)], room: &mut usize) -> Result<Vec<String>, &'static str> {
+    let mut vars = Vars { env: env.iter().map(|(k, v)| (&k[..], &v[..])).collect(), room, unset: vec![] };
+    let mut expand = |s: &str| vars.expand(s).ok_or("GRUB's variables make it too long");
+    e.linux = expand(&e.linux)?.trim().to_string();
+    let mut initrd = vec![];
+    for i in core::mem::take(&mut e.initrd) {
+        match i.contains('$') {
+            true => initrd.extend(expand(&i)?.split_whitespace().map(String::from)),
+            false => initrd.push(i),
+        }
+    }
+    e.initrd = initrd;
+    for o in &mut e.options {
+        *o = expand(o)?;
+    }
+    Ok(vars.unset)
 }
 
-fn expand(s: &str, env: &[(String, String)]) -> String {
-    let (mut out, mut rest) = (String::new(), s);
-    while let Some(i) = rest.find('$') {
-        out.push_str(&rest[..i]);
-        let after = &rest[i + 1..];
-        let (name, tail) = match after.strip_prefix('{').and_then(|a| a.split_once('}')) {
-            Some(split) => split,
-            None => after.split_at(after.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(after.len())),
-        };
-        match name {
-            "" => out.push('$'),
-            n => out.push_str(env.iter().find(|(k, _)| k == n).map_or("", |(_, v)| v)),
+struct Vars<'a> {
+    env: BTreeMap<&'a str, &'a str>,
+    room: &'a mut usize,
+    unset: Vec<String>,
+}
+
+impl Vars<'_> {
+    /// None where the values come to more than there is room for.
+    fn expand(&mut self, s: &str) -> Option<String> {
+        let (mut out, mut rest) = (String::new(), s);
+        while let Some(i) = rest.find('$') {
+            out.push_str(&rest[..i]);
+            let after = &rest[i + 1..];
+            let (name, tail) = match after.strip_prefix('{').and_then(|a| a.split_once('}')) {
+                Some(split) => split,
+                None => {
+                    after.split_at(after.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(after.len()))
+                }
+            };
+            match (name, self.env.get(name)) {
+                ("", _) => out.push('$'),
+                (_, Some(v)) => {
+                    *self.room = self.room.checked_sub(v.len())?;
+                    out.push_str(v);
+                }
+                (n, None) => self.unset.push(n.to_string()),
+            }
+            rest = tail;
         }
-        rest = tail;
+        Some(out + rest)
     }
-    out + rest
 }
 
 #[cfg(test)]
@@ -95,12 +125,25 @@ mod tests {
 
     #[test]
     fn grub_names() {
-        let env = [("d".to_string(), "D".to_string())];
-        assert_eq!([expand("$", &[]), expand("a$b-c ${d}e", &env)], ["$", "a-c De"]);
         let e = |linux: &str, o: &str| Entry { linux: linux.into(), options: vec![o.into()], ..Default::default() };
+        let env = [("d".to_string(), "D".to_string())];
+        let mut one = e("/$", "a$b-c ${d}e");
+        assert_eq!(grub_vars(&mut one, &env, &mut VARS_MAX.clone()), Ok(vec!["b".to_string()]));
+        assert_eq!((one.linux.as_str(), one.options[0].as_str()), ("/$", "a-c De"));
         assert!(
             has_grub_vars(&e("/k", "$tuned_params")) && has_grub_vars(&e("/$k", "")) && !has_grub_vars(&e("/k", "ro"))
         );
+    }
+
+    /// Many names of one long value: no entry past what is left for the file system's.
+    #[test]
+    fn grub_values_without_end() {
+        let env = [("a".to_string(), "x".repeat(64 << 10))];
+        let entry = |n: usize| Entry { linux: "/k".into(), options: vec!["$a".repeat(n)], ..Default::default() };
+        let mut room = VARS_MAX;
+        assert!(grub_vars(&mut entry(32000), &env, &mut room.clone()).is_err());
+        assert!((0..16).all(|_| grub_vars(&mut entry(1), &env, &mut room).is_ok()));
+        assert!(grub_vars(&mut entry(1), &env, &mut room).is_err());
     }
 
     #[test]
