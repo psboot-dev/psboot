@@ -184,6 +184,7 @@ fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool)
     }
     if !left {
         files.extend(newer_plugins(esp, src, wrote)?);
+        no_wifi(esp, src).into_iter().for_each(|l| println!("{l}"));
     }
     if files.is_empty() {
         return Ok(());
@@ -285,6 +286,15 @@ fn newer_plugins(esp: &Path, src: &Path, said: bool) -> Result<Vec<File>> {
         }
     }
     Ok(files)
+}
+
+/// That psboot has no Wi-Fi on `esp`: its plugin is only beside `src`.
+fn no_wifi(esp: &Path, src: &Path) -> Option<String> {
+    let from = src.with_file_name(format!("psboot-{}-wifi.psb", std::env::consts::ARCH));
+    let there = plugins(esp).iter().any(|p| p.to_string_lossy().ends_with("wifi.psb"));
+    let how = "psbootctl install --plugins";
+    (from.is_file() && !there)
+        .then(|| format!("{}: no Wi-Fi plugin: {how} {} (signed, under Secure Boot)", esp.display(), from.display()))
 }
 
 /// A psboot.efi's version: its [`version::VERSION`] section, else its stub's LoaderInfo, which is Cargo's.
@@ -493,6 +503,13 @@ mod tests {
             files.iter().map(|f| (f.to.strip_prefix(&esp).unwrap().to_str().unwrap(), &f.data[..])).collect();
         assert_eq!(to, [("psboot/b.psb", &b"new"[..]), ("psboot/plugins/a.psb", b"new")]);
         assert_eq!(plugins(&esp).len(), 3);
+        // Wi-Fi's is named while it is only beside psboot.efi.
+        assert_eq!(no_wifi(&esp, &src), None);
+        let wifi = format!("psboot-{}-wifi.psb", std::env::consts::ARCH);
+        put(&d.join("lib").join(&wifi), b"new").unwrap();
+        assert!(no_wifi(&esp, &src).unwrap().contains(&wifi));
+        put(&esp.join("psboot").join(&wifi), b"old").unwrap();
+        assert_eq!(no_wifi(&esp, &src), None);
         fs::remove_dir_all(&d).unwrap();
     }
 }
