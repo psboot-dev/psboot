@@ -1,7 +1,10 @@
 #!/bin/sh
 # A first user, asked for on the console, unless someone can log in already: a user, or root by a password or an SSH
 # key. From 60001 to 60513 are systemd-homed's; services' dynamic users come after them.
-for u in $(getent passwd | cut -d: -f3); do
+# Ubuntu's container image comes with a user nobody can log in as.
+unused=''
+! grep -q '^ubuntu:!:' /etc/shadow || [ -s /home/ubuntu/.ssh/authorized_keys ] || unused=ubuntu
+for u in $(getent passwd | grep -v "^$unused:" | cut -d: -f3); do
 	[ "$u" -lt 1000 ] || [ "$u" -gt 60513 ] || exit 0
 done
 if [ -s /root/.ssh/authorized_keys ] || grep -q '^root:\$' /etc/shadow; then exit 0; fi
