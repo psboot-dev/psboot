@@ -12,6 +12,9 @@ const BLKPG_DEL_PARTITION: i32 = 2;
 const BLKPG_RESIZE_PARTITION: i32 = 3;
 /// How long [`lock`] waits, in seconds, for another's lock on the disk: udev's while it reads the disk, say.
 const LOCK_WAIT: u32 = 10;
+/// How long [`kernel_take`] waits, in seconds, for a partition that is in use: a program that looks at each new one has
+/// it open for a moment.
+const TAKE_WAIT: u32 = 2;
 
 #[repr(C)]
 struct BlkpgPart {
@@ -107,11 +110,15 @@ pub fn kernel_take(disk: &str, sector: u64, parts: &[(u32, u64, u64)]) -> Res {
         }
         let mut p = BlkpgPart { start: 0, length: 0, pno: n as i32, devname: [0; 64], volname: [0; 64] };
         let a = BlkpgArg { op: BLKPG_DEL_PARTITION, flags: 0, datalen: size_of::<BlkpgPart>() as i32, data: &mut p };
-        if unsafe { libc::ioctl(f.as_raw_fd(), BLKPG, &a) } == 0 {
+        let mut failed = None;
+        wait_for(TAKE_WAIT, || {
+            failed = (unsafe { libc::ioctl(f.as_raw_fd(), BLKPG, &a) } != 0).then(io::Error::last_os_error);
+            failed.as_ref().and_then(io::Error::raw_os_error) != Some(libc::EBUSY)
+        });
+        let Some(e) = failed else {
             taken.push((n, first, last));
             continue;
-        }
-        let e = io::Error::last_os_error();
+        };
         let back = kernel_parts(disk, sector, &taken).err().map_or(String::new(), |b| format!("; {b}"));
         return Err(match e.raw_os_error() {
             Some(libc::EBUSY) => format!("{} is in use (mounted?): not changing {disk}{back}", part_path(disk, n)),
