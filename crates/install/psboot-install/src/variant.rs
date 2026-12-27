@@ -2,6 +2,7 @@
 //! condition, words with commas between them that all fit. `CONFIG_<name>`: the image's own kernel sets it. An ID of
 //! os-release's (`arch`, `fedora:45`): the image is that distribution, or like it, with that VERSION_ID or one of its
 //! minor versions.
+use crate::Res;
 use psboot_core::kernel_bundle::configs;
 use psboot_core::rooted::real;
 use psboot_core::uki::osrel;
@@ -44,9 +45,21 @@ impl Os {
 }
 
 /// Whether `condition` is one.
-pub fn valid(condition: &str) -> bool {
+fn valid(condition: &str) -> bool {
     let name = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
     condition.split(',').all(|w| w.split_once(':').map_or_else(|| name(w), |(i, v)| name(i) && name(v)))
+}
+
+/// The variants `text` names: (condition, artifact).
+pub fn pairs(text: &str) -> Res<Vec<(String, String)>> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words
+        .chunks(2)
+        .map(|c| match c {
+            [condition, image] if valid(condition) => Ok((condition.to_string(), image.to_string())),
+            _ => Err(format!("{}: not pairs of a condition and an artifact", words.join(" "))),
+        })
+        .collect()
 }
 
 /// The first of `variants` that fits `os`.

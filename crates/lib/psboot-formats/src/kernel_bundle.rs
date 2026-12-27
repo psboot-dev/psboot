@@ -51,6 +51,8 @@ pub const SIGNED: &str = "signed";
 /// In [`RUN`], from the running bundle, and beside one psboot-install wrote: the artifact, a space, and the workflow that
 /// signs it.
 pub const SIGNER: &str = "signer";
+/// In [`RUN`], from the running bundle: the platform's bundles for some systems, as `variants=` of psboot-install's config.
+pub const VARIANTS: &str = "variants";
 /// Where the running system has the bundle's files, among them the [`DIGESTS`] of the one psboot booted.
 pub const RUN: &str = "/run/psboot-kernel";
 /// What the bundle's archive has that is copied to /run, and in it, [`RUN`].

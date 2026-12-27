@@ -18,7 +18,7 @@ pub trait Program: Sync {
     /// What `--help` prints, and a usage error after its message.
     fn usage(&self) -> &'static str;
     /// Its own options: each name, and whether it takes a value. Every installer has `-y`/`--yes`, `-h`/`--help`,
-    /// `--to`, `--live`, `--settings` and `--net` ([`Args`]).
+    /// `--to`, `--live`, `--settings`, `--net` and, for `kernel` alone, `--channel` ([`Args`]).
     fn options(&self) -> &'static [(&'static str, bool)] {
         &[]
     }
@@ -182,6 +182,9 @@ pub fn main_with(platform: &'static dyn Platform, program: &'static dyn Program)
             Some(dir) => kernel::for_psboot(Path::new(dir), bundle, &variants, signer),
             None => kernel::command(root.first().copied(), a.channel.as_deref(), bundle, &variants, signer),
         }));
+    }
+    if a.channel.is_some() {
+        usage_error("--channel is for kernel");
     }
     if let ["signed", dir, image, identity] = words[..] {
         end(kernel::signed(Path::new(dir), image, identity));

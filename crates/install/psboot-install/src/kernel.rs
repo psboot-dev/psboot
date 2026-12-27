@@ -10,13 +10,13 @@ use crate::{Res, label, log, step, warn};
 use psboot_bootc_layout::root_var;
 use psboot_formats::kernel_bundle::{
     DIGESTS, DIR, EFI, ESP, FILES, FORMAT, GOOD, HOOK, IMAGE, KERNEL, NATIVE, NEW, PREVIOUS, RELEASE, RUN, SIGNATURE,
-    SIGNED, SIGNER, SUMS, TRIES, kept, native_in, readable, words,
+    SIGNED, SIGNER, SUMS, TRIES, VARIANTS, kept, native_in, readable, words,
 };
 use psboot_images::oci::{self, Image};
 use psboot_registry::store as st;
 use std::collections::BTreeSet;
 use std::ffi::CString;
-use std::fs::{self, File, Permissions};
+use std::fs::{self, File, Permissions, TryLockError};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -62,9 +62,9 @@ pub fn image(var: Option<&Path>, default: Option<&str>) -> Option<String> {
 }
 
 /// `kernel [ROOT]`: the bundle in the /var of ROOT (an install's root, mounted), else of this system, from the
-/// artifact [`image`] names, or the one of the `variants` for that system ([`fitting`]); in `channel` when one is given,
-/// from where later updates come then too. `identity` signs `default` and the `variants`; without it, whom the running
-/// bundle or the one in that /var names ([`signer_of`]).
+/// artifact [`image`] names, or the one of the `variants` for that system ([`fitting`]), the running bundle's where the
+/// program has none; in `channel` when one is given, from where later updates come then too. `identity` signs `default`
+/// and the `variants`; without it, whom the running bundle or the one in that /var names ([`signer_of`]).
 pub fn command(
     root: Option<&str>,
     channel: Option<&str>,
@@ -76,9 +76,17 @@ pub fn command(
         Some(r) => (root_var(Path::new(r))?, None),
         None => (PathBuf::from("/var"), Running::here()),
     };
+    // Before anything there is read: what another run changes counts for this one.
+    let _lock = locked(var.join(DIR).parent().unwrap_or(&var))?;
     // A /var that has none yet, of a system that runs on psboot's own: from where that is.
     let named = |dir: &Path| text(&dir.join(SIGNER)).and_then(|s| Signer::read(&s));
-    let runs = named(Path::new(RUN));
+    let run = crate::config::hook("RUN").map_or_else(|| RUN.into(), PathBuf::from);
+    let runs = named(&run);
+    let brought = if variants.is_empty() { brought(&run) } else { vec![] };
+    let (variants, identity) = match brought.is_empty() {
+        true => (variants, identity),
+        false => (&brought[..], identity.or_else(|| runs.as_ref().map(|s| s.identity.clone()))),
+    };
     let from = default.as_deref().or(runs.as_ref().map(|s| s.image.as_str()));
     let tree = root.map(|r| image_root(Path::new(r)).unwrap_or_else(|_| r.into())).unwrap_or_else(|| "/".into());
     let image = fitting(&tree, &var, variants)
@@ -93,6 +101,16 @@ pub fn command(
     Ok(())
 }
 
+/// The platform's variants, as the running bundle has them in `run` ([`VARIANTS`]).
+fn brought(run: &Path) -> Vec<(String, String)> {
+    let file = run.join(VARIANTS);
+    let pairs = text(&file).map_or(Ok(vec![]), |t| variant::pairs(&t));
+    pairs.unwrap_or_else(|e| {
+        log(&format!("{}: {e}", file.display()));
+        vec![]
+    })
+}
+
 /// `kernel --to DIR`: the platform's bundle in psboot's own directory, `dir`, mounted: what psboot boots a live image
 /// on, and a system installed from one until that has its own. `default`, `variants` and `identity` as [`command`] has
 /// them.
@@ -101,6 +119,7 @@ pub fn for_psboot(dir: &Path, default: Option<String>, variants: &[(String, Stri
     let signer = signer_of(&image, default.as_deref(), variants, identity, &[]);
     // Whole: a relative one can have an empty parent, which takes no label.
     let dir = &dir.canonicalize().map_err(|e| at(dir, e))?;
+    let _lock = locked(dir)?;
     let source = Source::of(&image, None, signer.as_ref());
     put_held(&source, source.held()?, &To::psboot(dir), None).map(drop)
 }
@@ -557,17 +576,36 @@ fn put_held(source: &Source, held: Held, to: &To, running: Option<&Running>) -> 
     Ok(true)
 }
 
-/// The `files` of `held` and what an update asks of them, in place of the bundle there in one step.
-fn write(source: &Source, held: &Held, files: &[(String, Vec<u8>)], to: &To) -> Res {
-    let To { dir, new, .. } = to;
-    let _ = fs::remove_dir_all(new);
-    // An image can come without a /var/lib: made here, where SELinux labels nothing, its services could not write in it.
-    for d in [new.parent().and_then(Path::parent), new.parent(), Some(new)].into_iter().flatten() {
+/// `dir`, with the two directories above it. An image can come without a /var/lib: made here, where SELinux labels
+/// nothing, its services could not write in it.
+fn made(dir: &Path) -> Res {
+    for d in [dir.parent().and_then(Path::parent), dir.parent(), Some(dir)].into_iter().flatten() {
         if !d.is_dir() {
             fs::create_dir_all(d).map_err(|e| at(d, e))?;
             label(d, VAR_LIB_LABEL)?;
         }
     }
+    Ok(())
+}
+
+/// The directory `dir` of the bundles locked (flock) until the returned file is dropped, once no other run has it.
+fn locked(dir: &Path) -> Res<File> {
+    made(dir)?;
+    let f = File::open(dir).map_err(|e| at(dir, e))?;
+    match f.try_lock() {
+        Ok(()) => return Ok(f),
+        Err(TryLockError::WouldBlock) => log("another update of the kernel bundle is running: waiting for it"),
+        Err(TryLockError::Error(e)) => return Err(at(dir, e)),
+    }
+    f.lock().map_err(|e| at(dir, e))?;
+    Ok(f)
+}
+
+/// The `files` of `held` and what an update asks of them, in place of the bundle there in one step.
+fn write(source: &Source, held: &Held, files: &[(String, Vec<u8>)], to: &To) -> Res {
+    let To { dir, new, .. } = to;
+    let _ = fs::remove_dir_all(new);
+    made(new)?;
     let (digests, named) = (format!("{}\n", held.digests), format!("{}\n", source.image));
     let time = held.time.map(|t| format!("{t}\n"));
     let signer = source.signer.filter(|_| !to.psboot).map(|s| format!("{s}\n"));
@@ -1082,6 +1120,21 @@ pub(crate) mod tests {
         fs::rename(t.join("usr/lib"), t.join("lib")).unwrap();
         module_dirs(&t, &[], &["7.3-ps5".into()]);
         assert!(t.join("lib/modules/7.3-ps5").is_dir() && !modules.exists());
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn one_run_at_a_time() {
+        let t = std::env::temp_dir().join(format!("psboot-install-kernel-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let first = locked(&t).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = t.clone();
+        let second = std::thread::spawn(move || tx.send(locked(&dir).map(drop)).unwrap());
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "it waits");
+        drop(first);
+        assert_eq!(rx.recv(), Ok(Ok(())));
+        second.join().unwrap();
         fs::remove_dir_all(&t).unwrap();
     }
 

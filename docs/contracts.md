@@ -120,7 +120,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
 - psboot boots a bundle only where `vmlinuz` and `bundle.img` are files. One whose `format` is higher than it knows it
   leaves alone: `kernel.previous` boots, else the entry's own kernel. psboot-install does not take such a one.
 - psboot-install writes a new bundle in `kernel.new` beside it, then swaps the two directories in one step: psboot
-  finds the old bundle or the new one, whole.
+  finds the old bundle or the new one, whole. A second run meanwhile waits: `/var/lib/psboot` is locked (flock).
 - `/var/lib/psboot/kernel.previous/`: the bundle before it that a system came up on, whole, with the same files.
   `psboot-install kernel` in the OS keeps the one the system runs on there before it swaps; one never booted is not
   kept, and one with the kernel of the new bundle only where there is none with another. psboot boots it when asked to
@@ -167,8 +167,10 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   without the registry. `variants=` and `Platform::kernel_variants` name others for some images, as pairs of a
   condition and an artifact, the first that fits: `CONFIG_X`, an image whose own kernel sets the symbol (OGC's on a PS5,
   an EL's on a Mac); `arch` or `fedora:45`, one with that `ID` or `ID_LIKE` in its os-release, and that `VERSION_ID` or a
-  minor version of it; or several with commas between them, which all fit. One that an install cannot have, or that a
-  store lacks, is the first update's, its signature checked as the platform's.
+  minor version of it; or several with commas between them, which all fit. In an OS, where the updater has no config,
+  they are in `/run/psboot-kernel/variants` from the running bundle, in the form of `variants=`: the platform puts the
+  file in `PSBOOT_BUNDLE_RUN=`'s `psboot-kernel/`. One that an install
+  cannot have, or that a store lacks, is the first update's, its signature checked as the platform's.
 - `psboot-install kernel` keeps to the bundle's own `image`, with one exception: a variant for a distribution's version
   that the system no longer is, after its upgrade, gives way to the one with the same symbols for the version it is, if
   there is one.
@@ -198,7 +200,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   init is not systemd (`/sbin/init`, or the entry's `init=`), psboot adds `usr/lib/psboot-kernel/init` to the archive and
   `rdinit=` with it to the arguments, which takes that directory away, runs `usr/lib/psboot-kernel/initrd.sh` with an
   empty `/run` mounted, then the initramfs' `/init`. Such a system runs `/run/psboot-kernel/os.sh` before it loads modules
-  and `/run/psboot-kernel/up.sh` in the background once it is up; `psbootctl setup` writes OpenRC's services for both.
+  and `/run/psboot-kernel/up.sh` in the background once it is up; `psbootctl setup` writes OpenRC's services for them.
 - Programs in the archive's `usr/lib/psboot-kernel/run/psboot-kernel/bin/` (`PSBOOT_BUNDLE_RUN=`'s, and psbootctl with
   `PSBOOT_BUNDLE_PSBOOTCTL=`) are in `/run/psboot-kernel/bin/` in the OS, with SELinux's label of `/usr/bin/true`.
 - Boot counting: a deployment without its own `psboot-bless.service` is counted when it boots the bundle and `units`
