@@ -79,6 +79,40 @@ fn a_distributions_variant() {
     }
 }
 
+/// The same without a config, as in an OS: the running bundle has the variants, and its signer signs them.
+#[test]
+fn the_running_bundles_variants() {
+    let w = Work::new("psboot-install-kernel-brought");
+    for d in ["root/etc", "root/var", "run"] {
+        fs::create_dir_all(w.p(d)).unwrap();
+    }
+    let image = |v: &str| format!("ghcr.io/{REPO}:latest-debian-{v}");
+    fs::write(w.p("run/variants"), format!("debian:13 {}\ndebian:14 {}\n", image("13"), image("14"))).unwrap();
+    let reg = Registry::start(vec![], None);
+    reg.with(|s| s.oci = vec![tagged("latest-debian-13", "13-ps5"), tagged("latest-debian-14", "14-ps5")]);
+    let run = |v: &str| {
+        fs::write(w.p("root/etc/os-release"), format!("ID=debian\nVERSION_ID={v}\n")).unwrap();
+        let run = w.p("run");
+        let env = [("PSBOOT_REGISTRY", reg.url.as_str()), ("PSBOOT_INSTALL_RUN", run.to_str().unwrap())];
+        output(BIN, &w, &env, &["kernel", "root", "--config", "/nonexistent"])
+    };
+    for v in ["13", "14"] {
+        let (ok, out) = run(v);
+        assert!(ok, "{out}");
+        assert_eq!(fs::read_to_string(w.p("root/var/lib/psboot/kernel/image")).unwrap(), format!("{}\n", image(v)));
+    }
+    fs::write(w.p("run/signer"), format!("ghcr.io/{REPO}:latest a-workflow\n")).unwrap();
+    let (ok, out) = run("13");
+    assert!(!ok && out.contains("debian-13 is not signed"), "{out}");
+}
+
+#[test]
+fn a_channel_for_another_command() {
+    let w = Work::new("psboot-install-channel");
+    let (ok, out) = output(BIN, &w, &[], &["store", "image", "--to", "dir", "--channel", "beta"]);
+    assert!(!ok && out.contains("--channel is for kernel"), "{out}");
+}
+
 #[test]
 fn kernel() {
     let w = Work::new("psboot-install-kernel");

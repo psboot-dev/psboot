@@ -65,14 +65,7 @@ pub fn bundle_from(conf: &str) -> Option<Bundle> {
 
 /// The other bundles the config `conf` names: (condition, artifact).
 fn variants_from(conf: &str) -> Res<Vec<(String, String)>> {
-    let words: Vec<&str> = get(conf, VARIANTS).unwrap_or_default().split_whitespace().collect();
-    words
-        .chunks(2)
-        .map(|c| match c {
-            [condition, image] if crate::variant::valid(condition) => Ok((condition.to_string(), image.to_string())),
-            _ => Err(format!("{VARIANTS}={}: not pairs of a condition and an artifact", words.join(" "))),
-        })
-        .collect()
+    crate::variant::pairs(get(conf, VARIANTS).unwrap_or_default()).map_err(|e| format!("{VARIANTS}={e}"))
 }
 
 /// The loaded config's update source.
