@@ -21,8 +21,9 @@ none does, or the last two say 0 (`menu-hidden`), there is no menu, as in system
 
 - a key is held as psboot starts (on a serial console, one typed before) or as psboot-stub starts it from the
   firmware, which has the keyboard sooner than Linux on some machines. Hold Space: where psboot-stub starts the OS
-  itself (`psboot.direct`) it sees no Shift or Ctrl and no pad, which need `psboot.direct=0` or a timeout. Without a
-  key: `sudo bootctl set-timeout-oneshot 10` or `sudo psbootctl once psboot.menu=10`
+  itself (`psboot.direct`) it sees Shift, Ctrl or Alt alone only on firmware that tells their state, and no pad, which
+  needs `psboot.direct=0` or a timeout. Without a key: `sudo bootctl set-timeout-oneshot 10` or
+  `sudo psbootctl once psboot.menu=10`
 - no root is found, or an entry did not start
 
 loader.conf as systemd-boot reads it, with the keys in `loader/keys/` beside it, from the ESP psboot was started from;

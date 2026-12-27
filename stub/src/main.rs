@@ -93,7 +93,7 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     // Under Secure Boot only what was verified: this image's sections, the drivers' and the addons'.
     let sb = efi::enforced(table);
     // Before the drivers and the console mode, which take their time.
-    let mut key = (role == Role::Loader).then(|| unsafe { console::Key::new(bs) });
+    let mut key = (role == Role::Loader).then(|| unsafe { console::Key::new(table, bs) });
     let cmdline = this.section(b".cmdline");
     let own = match given.is_empty() || sb && cmdline.is_some() {
         true => decode(cmdline.unwrap_or_default()).collect::<Vec<u16>>(),
