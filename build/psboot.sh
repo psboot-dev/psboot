@@ -5,7 +5,7 @@
 # psboot-<arch>.config, the kernel's; psbootctl-<arch>; LICENSES (build/licenses.sh). psboot-build (static, musl)
 # and psboot-stub.efi stay where cargo put them.
 # Usage: build/psboot.sh x86_64|aarch64 <kernel-out> <out>
-#   PSBOOT_WITH=<set>,...    the sets in psboot-<arch>.efi's initramfs, default bt,keymap,net,pad,wifi
+#   PSBOOT_WITH=<set>,...    the sets in psboot-<arch>.efi's initramfs, default bt,keymap,net,pad
 #   PSBOOT_HOSTAP=<dir>      build/hostap.sh's wpa_supplicant and hostapd, built there unless both are; default: a scratch one
 #   DROPBEAR_DIR=<dir>       build/dropbear.sh's dropbear, built there unless it is; default: a scratch one
 #   UBOOT_SHIM=<file>        uefi/build.sh's (KEPT= as it takes it), made there: on the ESP, and on x86_64 the uefi plugin's
@@ -70,7 +70,7 @@ if [ -n "$shim" ]; then
     [ "$arch" != x86_64 ] || export UBOOT_SHIM="$shim"
 fi
 
-export PSBOOT_ARCH="$arch" PSBOOT_WITH="${PSBOOT_WITH-bt,keymap,net,pad,wifi}"
+export PSBOOT_ARCH="$arch" PSBOOT_WITH="${PSBOOT_WITH-bt,keymap,net,pad}"
 export PSBOOT_FILES="$g/libpsboot_files.so" PSBOOT_BOOTC="$g/libpsboot_bootc.so" PSBOOT_HTTPS="$g/libpsboot_https.so" \
     PSBOOT_WINDOWS="$g/libpsboot_windows.so" PSBOOT_LIVE="$r/psboot-live" PSBOOTCTL="$r/psbootctl" \
     PSBOOT_WINPE="${d:-winpe/target}/$arch-pc-windows-msvc/release/psboot-winpe.exe" \

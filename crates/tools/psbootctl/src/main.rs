@@ -53,7 +53,7 @@ fn usage() -> &'static str {
                      EFI/ on it; for a boot entry, FAT on a partition of the ESP type
   --no-variables     no boot entry (bootctl's --variables=no too)
   --graceful         (update) nothing to do without a writable ESP or psboot on it
-  --plugins <dir>    its *.psb in psboot/plugins too
+  --plugins <path>   (install) this .psb, or a directory's, in psboot/plugins too
   --esp-path <dir>   as --esp, bootctl's name; an option takes its value after = too
 <psboot.efi> left out: the file psbootctl came from (sh psboot.efi <command>), else /usr/lib/psboot/psboot.efi."
 }
@@ -265,13 +265,17 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
     }
     put(&to, &data)?;
     println!("{}: psboot from {}", to.display(), src.display());
-    if let Some(dir) = &o.plugins {
-        for e in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten() {
-            if e.path().extension().is_some_and(|x| x == "psb") {
-                let to = esp.join("psboot/plugins").join(e.file_name());
-                put(&to, &read(&e.path())?)?;
-                println!("{}", to.display());
+    if let Some(p) = &o.plugins {
+        let files = match p.is_file() {
+            true => vec![p.clone()],
+            false => {
+                fs::read_dir(p).map_err(|e| format!("{}: {e}", p.display()))?.flatten().map(|e| e.path()).collect()
             }
+        };
+        for f in files.iter().filter(|f| f.extension().is_some_and(|x| x == "psb")) {
+            let to = esp.join("psboot/plugins").join(f.file_name().unwrap());
+            put(&to, &read(f)?)?;
+            println!("{}", to.display());
         }
     }
     if let Some(at) = entry {

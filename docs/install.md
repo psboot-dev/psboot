@@ -12,7 +12,8 @@ sudo sh psboot-x86_64.efi install
 
 As a shell script it puts `psbootctl` in `/usr/local/bin` (a user's: `~/.local/bin`; `PSBOOTCTL_DIR=` elsewhere; it
 takes `gzip`) and runs it, which puts psboot on the ESP as `EFI/psboot/psboot.efi`, first in the firmware's boot
-order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI`. `psbootctl --help` lists the rest.
+order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI`. [Plugins](plugins.md), such as Wi-Fi's, come
+with `--plugins <file or directory>`. `psbootctl --help` lists the rest.
 `psbootctl-<arch>` in the release is the same program.
 
 ## From a package
@@ -22,7 +23,7 @@ Fedora and EL 9 and 10, x86_64 and arm64, from [COPR](https://copr.fedorainfracl
 ```sh
 sudo dnf copr enable eseiker/psboot
 sudo dnf install psboot
-sudo psbootctl install
+sudo psbootctl install --plugins /usr/lib/psboot/psboot-$(uname -m)-wifi.psb # without --plugins: no Wi-Fi in psboot
 sudo systemctl enable psboot-update.service
 ```
 

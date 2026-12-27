@@ -18,7 +18,8 @@ A boot without a menu does not unpack those that say it needs nothing of them (`
   networks handed to psboot, "Boot from network" or Settings' wired network opened (before that its icon shows only
   the cable), or a download (an entry's `uki-url`, "Install from bootc", a container image); IPv4 only, and psboot does not renew
   a DHCP lease
-- `wifi`: the same over Wi-Fi
+- `wifi`: the same over Wi-Fi; not in `psboot.efi` itself, and under Secure Boot it has to be signed, as it has a
+  program
 - `remote`: dropbear for `psboot.remote=1`; files come and go through it as `ssh root@<address> cat <file> > <file>`
 - `https`: `https://` URLs, checked against Mozilla's roots and `/etc/psboot/certs/*.pem`
 - `files`: "Boot from file" in the Advanced menu, a file browser that boots a kernel, UKI, BLS entry file or ISO image
