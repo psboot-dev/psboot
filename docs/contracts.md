@@ -199,7 +199,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   stages the image and waits for that update before the unit's own command restarts. `psboot-kernel-update.timer`, daily,
   and `bootc-fetch-updates.timer` are off until enabled. `update` is `PSBOOT_BUNDLE_UPDATER=`: psboot-install or
   ps5-install. Its service lets it write below `/var/lib/psboot`, in `/usr/lib/modules` and in a `/tmp` of its own,
-  nowhere else.
+  nowhere else; `psboot/kernel/` on psboot's partition it makes by a mount of its own.
 - Modules of a system extension for the bundle's kernel, in `/usr/lib/modules/<release>/extra` and `updates`, are copied
   to `updates/below` of the bundle's whenever `systemd-sysext.service` starts or reloads, by a drop-in of that.
 - systemd's files are in the archive's `usr/lib/psboot-kernel/run/systemd/` and nowhere else below `run/`: where the root's

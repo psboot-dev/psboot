@@ -4,6 +4,7 @@ use crate::{Opts, Result, copies, esp, read, source};
 use psboot_core::kernel_bundle::other_init;
 use psboot_core::uki;
 use psboot_formats::cpio;
+use psboot_rt::efivar;
 use std::ffi::CStr;
 use std::fs;
 use std::io::{Cursor, Write};
@@ -54,6 +55,9 @@ pub fn setup(o: &Opts, root: Option<&str>) -> Result {
     }
     if let Some(how) = updates(at, other, openrc) {
         println!("nothing updates the bundle by itself here: {how}, once the system runs on it");
+    }
+    if root.is_some() && efivar::there() && !crate::uboot() {
+        println!("psboot starts that system without the bundle's kernel until `sudo psbootctl setup` ran in it once");
     }
     // In a root not booted yet it runs once that system is up.
     if root.is_some() { Ok(()) } else { hook(Path::new(HOOK)) }

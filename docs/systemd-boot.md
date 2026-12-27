@@ -68,11 +68,11 @@ needed, and psboot-stub starts the entry either way):
 
 - PCR 1, 5 and 11 are the same both ways. PCR 4, 9 and 12 are not (the firmware measures the OS's kernel, psboot's Linux
   each plugin), nor under Secure Boot PCR 7 when another key signed the OS's kernel than psboot.efi. When a held key or a
-  timeout for one boot brought the menu and a LUKS2 volume is enrolled with the TPM (`systemd-cryptenroll`), psboot
-  restarts for psboot-stub to start the entry picked, with the PCRs of a boot without a menu. An entry that was edited or
-  that psboot-stub does not start, options for one boot, and the menu after a start that failed still go through
-  psboot's Linux: where that must not ask for the passphrase, a disk bound to one of these needs `psboot.direct=0`, so
-  that every boot goes one way
+  timeout for one boot brought the menu and the TPM opens a LUKS2 volume by one of these PCRs (`systemd-cryptenroll`; a
+  signed or pcrlock policy counts), psboot restarts for psboot-stub to start the entry picked, with the PCRs of a boot
+  without a menu. An entry that was edited or that psboot-stub does not start, options for one boot, and the menu after
+  a start that failed still go through psboot's Linux: where that must not ask for the passphrase, a disk bound to one
+  of these needs `psboot.direct=0`, so that every boot goes one way
 - what psboot's Linux measures is not in the firmware's event log, as Linux cannot add to it: a replay of the log
   (`systemd-pcrlock`, `tpm2_eventlog`) does not give the PCRs' values
 - an entry without `root=` gets one from psboot's Linux, by the partition's type, and none from psboot-stub: its
