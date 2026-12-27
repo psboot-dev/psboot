@@ -8,14 +8,15 @@
 #   OVMF=<OVMF_CODE.fd>        default: Ubuntu's; its variables beside it
 #   JOBS=<n>                   machines at once, default 4
 #   SYSTEMD_BOOT=<directory>   systemd-boot, its stub: default the distribution's
-#   DRIVERS=<directory>        rEFInd's file system drivers, for the cases with ext4; without them those are left out
+#   DRIVERS=<directory>        rEFInd's file system drivers, for the cases with ext4; without them those are left out,
+#                              but where CI or this is set
 # shellcheck disable=SC2317,SC2329 # the cases are called by name
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 STUB="$(realpath "$1")" LINUX="$(realpath "$2")" OUT="$(realpath -m "$3")"
 shift 3
 OVMF="${OVMF:-/usr/share/OVMF/OVMF_CODE_4M.fd}" SD="${SYSTEMD_BOOT:-/usr/lib/systemd/boot/efi}" JOBS="${JOBS:-4}"
-DRIVERS="${DRIVERS:-/usr/share/refind/refind/drivers_x64}"
+WITH_DRIVERS="${CI:-}${DRIVERS:-}" DRIVERS="${DRIVERS:-/usr/share/refind/refind/drivers_x64}"
 export SOURCE_DATE_EPOCH=0
 ESP=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 XBOOTLDR=BC13C2FF-59E6-4262-A352-B275FD6F7172
@@ -229,6 +230,16 @@ case_ext4_root() { # in a root's /boot
     ext4 "$X/boot"
     boots a.conf "$ROOT"
 }
+case_ext4_unsigned() { # a driver that Secure Boot refuses
+    case_ext4
+    SECURE=1 WANT="psboot a partition that may have entries, which the firmware does not read"
+}
+case_ext4_signed() {
+    case_ext4
+    signed "$DRIVERS/ext4_x64.efi" "$E/EFI/systemd/drivers/ext4_x64.efi"
+    signed "$LINUX" "$X/vmlinuz"
+    SECURE=1 PSBOOT_EFI="$W/psboot-locked.efi" ADDED=lockdown=integrity
+}
 case_ext4_journal() { # one that is still to be replayed
     case_ext4
     JOURNAL=1 WANT="psboot an ext4 that was not unmounted, whose journal the firmware does not read"
@@ -246,6 +257,14 @@ case_root() { # a root's /boot, on a partition of its own without a type for it 
     printf 'LUKS\272\276' > "$W/$1/before"
     boots b+3.conf "$DATA"
     FOUND+=("LoaderBootCountPath=\\loader\\entries\\b+2-1.conf")
+}
+case_clone() { # beside a disk with the same GUIDs, which the firmware finds first, and another entry
+    kernel "$X"
+    os "$X" b.conf
+    CLONE="$W/$1/clone"
+    mkdir "$CLONE"
+    kernel "$CLONE"
+    os "$CLONE" a.conf "sort-key a"
 }
 case_two() { # the XBOOTLDR's go before the ESP's
     kernel "$E"
@@ -509,6 +528,12 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     elif [ -n "$(ls -A "$d/../xbootldr")" ]; then
         part "$d/disk" 201 100 "$d/../xbootldr"
     fi
+    if [ -n "$CLONE" ]; then
+        cp "$d/disk" "$d/clone"
+        part "$d/clone" 1 200 "$(mktemp -d -p "$W")"
+        part "$d/clone" 201 100 "$CLONE"
+        disk=(-drive "if=none,id=clone,format=raw,file=$d/clone" -device "virtio-blk-pci,drive=clone" "${disk[@]}")
+    fi
     [ -z "$READONLY" ] || mattrib -i "$d/disk@@1M" +r "::$READONLY"
     if [ -n "$SECURE" ]; then
         firmware="${OVMF%.fd}.secboot.fd"
@@ -544,6 +569,11 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     # What systemd-boot adds for kernels before LoadFile2, and the entries it shows only when asked to.
     sed -i -E '/^cmdline=/{s/initrd=[^ ]* ?//g; s/= +/=/}; /^LoaderEntries=/{s/ auto-poweroff\>//; s/ auto-reboot( |$)/ /}; s/ +$//' "$d/found"
     [ -n "$SMBIOS" ] || sed -i '/^PCR 1=/d' "$d/found"
+    # A kernel and its first initrd, whose measurement systemd-boot has nothing to compare with.
+    if [ "${d##*/}" = stub ] && [ -n "$TPM" ] && [ -e "$d/../esp/vmlinuz" ]; then
+        grep -qxi "PCR 11=$(pcr "$(printf '.linux\0' | sum)" "$(sum < "$LINUX")" "$(printf '.initrd\0' | sum)" "$(sum < "$W/initrd-1")")" \
+            "$d/found" || echo "PCR 11 is not of the kernel and the initrd" >> "$d/found"
+    fi
     # Of a kernel's entry systemd-boot measures initrd= with the arguments (12, and the kernel into 9), and no kernel or
     # initrd (11).
     ! grep -q '^cmdline=.*entry=' "$d/found" || [ ! -e "$d/../esp/vmlinuz" ] || sed -i -E '/^PCR (9|11|12)=/d' "$d/found"
@@ -557,8 +587,16 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     if [ -e "$d/esp/loader/random-seed" ]; then
         mtype -i "$d/disk@@1M" ::/loader/random-seed | cmp -s - "$d/esp/loader/random-seed" && echo "seed kept" || echo "seed replaced"
     fi >> "$d/found"
-    rm -f "$d/disk" "$d/vars" "$d/signed"
+    rm -f "$d/disk" "$d/clone" "$d/vars" "$d/signed"
     rm -rf "$d/esp"
+}
+
+sum() { sha256sum | cut -d" " -f1; }
+pcr() { # <SHA-256>...: the value of a PCR extended with these
+    local v s
+    v="$(printf '%064d' 0)"
+    for s in "$@"; do v="$(printf '%s%s' "$v" "$s" | tr a-f A-F | basenc -d --base16 | sum)"; done
+    echo "$v"
 }
 
 held() { # QMP's commands that keep $HOLD down
@@ -570,7 +608,7 @@ held() { # QMP's commands that keep $HOLD down
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL=""
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE=""
     local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() json=() v
     mkdir -p "$E" "$X"
     "case_$1" "$1"
@@ -604,7 +642,12 @@ try() { # <case>
     return 1
 }
 
-[ -d "$DRIVERS" ] || { echo "no $DRIVERS: without the cases with ext4" && unset -f case_ext4 case_ext4_root; }
+if [ ! -d "$DRIVERS" ]; then
+    echo "no $DRIVERS: without the cases with ext4"
+    [ -z "$WITH_DRIVERS" ] || exit 1
+    # shellcheck disable=SC2046 # names, a word each
+    unset -f $(declare -F | sed -n 's/^declare -f \(case_ext4\)/\1/p')
+fi
 # shellcheck disable=SC2046 # names, a word each
 [ $# -gt 0 ] || set -- $(declare -F | sed -n 's/^declare -f case_//p')
 bad=0
