@@ -7,6 +7,7 @@ mod setup;
 mod update;
 
 use psboot_core::{config, uki};
+use psboot_formats::loader::config_words;
 use psboot_rt::efivar;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -312,7 +313,7 @@ fn config_file(esp: &Path) -> PathBuf {
 
 fn words(f: &Path) -> Result<Vec<String>> {
     match fs::read_to_string(f) {
-        Ok(t) => Ok(t.split_whitespace().map(String::from).collect()),
+        Ok(t) => Ok(config_words(&t).map(String::from).collect()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
         Err(e) => Err(format!("{}: {e}", f.display())),
     }
