@@ -1,4 +1,5 @@
 use crate::{Plugin, Want, bli, cmdline, kexec, log, plugins};
+use psboot_formats::loader::NOT_PASSED;
 use std::fs;
 
 /// What may change what boots. Locked down (Secure Boot) kexec takes only signed kernels, which boot as they
@@ -36,9 +37,6 @@ impl Policy {
 pub(crate) fn policy() -> Policy {
     Policy::new(kexec::locked_down(), bli::editor())
 }
-
-/// psboot's kernel's own, quiet for its logo (psboot-build's UKI has them): the entry's say how quiet its boot is.
-const NOT_PASSED: [&str; 2] = ["quiet", "loglevel"];
 
 /// The kernel's words with a value about psboot's own start (its root, init, initrd, image): no entry takes them.
 const ROOT_AND_INIT: [&str; 9] =
@@ -142,7 +140,7 @@ fn own(key: &str) -> Option<&str> {
 
 /// psboot's own `psboot.<key>` options and the menu's.
 #[cfg_attr(not(feature = "commands"), allow(dead_code))]
-pub(crate) const OWN: [&str; 12] = [
+pub(crate) const OWN: [&str; 13] = [
     "root",
     "entry",
     "menu",
@@ -155,6 +153,7 @@ pub(crate) const OWN: [&str; 12] = [
     "keymap",
     "kexec_device_timeout",
     "disk_first",
+    "direct",
 ];
 
 /// Every `psboot.<key>` option psboot/config takes: [`OWN`], then `plugins`'.

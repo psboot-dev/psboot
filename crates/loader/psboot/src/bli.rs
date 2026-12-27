@@ -79,6 +79,9 @@ pub fn read(dev: Option<&Path>) {
         psboot_rt::set_level(l);
     }
     asked();
+    if let Some(why) = efivar::text_of(&efivar::name("StubNotDirect", efivar::PSBOOT)) {
+        log!("psboot.direct: not without psboot's Linux: {why}");
+    }
 }
 
 /// PsbootOptionsOneShot's kernel arguments, for the entry booted.
@@ -107,11 +110,9 @@ pub fn sysfail() -> Option<Want> {
     asked().sysfail.clone().map(|name| Want { name, good: false, once: false })
 }
 
-/// Whether the default is the entry booted last, and LoaderEntryLastBooted is to be kept: systemd-boot writes
-/// it then only.
+/// Whether LoaderEntryLastBooted is to be kept ([`loader::saving`]).
 fn saving() -> bool {
-    let c = &conf_read().conf;
-    now().default.as_deref().or(c.default.as_deref()) == Some(SAVED)
+    loader::saving(&now(), &conf_read().conf)
 }
 
 mod conf;

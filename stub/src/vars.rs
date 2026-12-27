@@ -9,6 +9,9 @@ use crate::security::SHIM_LOCK;
 use crate::text::{Path, Text};
 use crate::time::Clock;
 use crate::{devpath, tpm};
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::null_mut;
 use uefi_raw::protocol::device_path::{DeviceSubType, DeviceType};
@@ -113,6 +116,38 @@ unsafe fn url<'a>(bs: &BootServices, li: &LoadedImageProtocol, out: &'a mut [u16
     Some(&out[..=uri.len()])
 }
 
+/// The value of `vendor`'s variable `name`.
+pub unsafe fn read(st: &SystemTable, vendor: &Guid, name: &str) -> Option<Vec<u8>> {
+    let name = ucs2(name);
+    let rt = unsafe { &*st.runtime_services };
+    let (mut v, mut attr) = (vec![], VariableAttributes::empty());
+    // Its size, then all of it.
+    for _ in 0..2 {
+        let mut len = v.len();
+        match unsafe { (rt.get_variable)(name.as_ptr(), vendor, &mut attr, &mut len, v.as_mut_ptr()) } {
+            Status::BUFFER_TOO_SMALL => v.resize(len, 0),
+            Status::SUCCESS => {
+                v.truncate(len);
+                return Some(v);
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// A text variable of the loader's, up to its NUL.
+pub unsafe fn text(st: &SystemTable, name: &str) -> Option<String> {
+    let v = unsafe { read(st, &LOADER, name) }?;
+    let v: Vec<u16> = v.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+    String::from_utf16(&v).ok()
+}
+
+/// `s` with its NUL.
+pub fn ucs2(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
 /// Sets `name` (with its NUL) to `value` for this boot; unless `always`, only when it is not set. Whether
 /// it did.
 unsafe fn set<T>(rt: &RuntimeServices, name: &[u16], value: &[T], always: bool) -> bool {
@@ -199,6 +234,52 @@ pub unsafe fn starting(st: &SystemTable) {
         let at = *Text::new().num(c.usec(None), 1);
         unsafe { set_in(&*st.runtime_services, &efi::PSBOOT, &b"StubTimeExecUSec\0".map(u16::from), at.get(), true) };
     }
+}
+
+/// What the OS that boots from here is told, as systemd-boot tells it: the `entries`, the one `selected`, the file
+/// `counted` whose name counts this boot, and when the OS starts. For this boot only.
+pub unsafe fn direct(st: &SystemTable, bs: &BootServices, entries: &[String], selected: &str, counted: Option<&str>) {
+    unsafe {
+        let rt = &*st.runtime_services;
+        forget_earlier(st, bs);
+        let list: Vec<u16> = entries.iter().flat_map(|e| ucs2(e)).collect();
+        set(rt, &ucs2("LoaderEntries"), &list, true);
+        set(rt, &ucs2("LoaderEntrySelected"), &ucs2(selected), true);
+        if let Some(path) = counted {
+            set(rt, &ucs2("LoaderBootCountPath"), &ucs2(path), true);
+        }
+        if let Some(c) = CLOCK {
+            set(rt, &ucs2("LoaderTimeExecUSec"), Text::new().num(c.usec(None), 1).get(), true);
+        }
+    }
+}
+
+/// Removes what [`direct`] set: the OS did not start, and psboot's Linux does.
+pub unsafe fn undo_direct(st: &SystemTable) {
+    for name in ["LoaderEntries", "LoaderEntrySelected", "LoaderBootCountPath", "LoaderTimeExecUSec"] {
+        unsafe { unset(&*st.runtime_services, &ucs2(name)) };
+    }
+}
+
+/// LoaderEntryOneShot was taken.
+pub unsafe fn forget_one_shot(st: &SystemTable) {
+    unsafe { unset(&*st.runtime_services, &ucs2("LoaderEntryOneShot")) };
+}
+
+/// LoaderEntryLastBooted, which outlives this boot.
+pub unsafe fn save_last(st: &SystemTable, id: &str) {
+    let id = ucs2(id);
+    let attr =
+        VariableAttributes::NON_VOLATILE | VariableAttributes::BOOTSERVICE_ACCESS | VariableAttributes::RUNTIME_ACCESS;
+    let set = unsafe { (*st.runtime_services).set_variable };
+    let name = ucs2("LoaderEntryLastBooted");
+    let _ = unsafe { set(name.as_ptr(), &LOADER, attr, size_of_val(&id[..]), id.as_ptr().cast()) };
+}
+
+/// Why this stub left the boot to psboot's Linux where `psboot.direct=1` allows more: StubNotDirect under psboot's
+/// vendor GUID, for psboot's log.
+pub unsafe fn not_direct(st: &SystemTable, why: &str) {
+    unsafe { set_in(&*st.runtime_services, &efi::PSBOOT, &ucs2("StubNotDirect"), &ucs2(why), true) };
 }
 
 /// The words this stub added to the kernel's arguments, for psboot not to pass on: StubOptionsAdded under psboot's

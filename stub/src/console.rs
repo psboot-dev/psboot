@@ -1,11 +1,10 @@
 //! loader.conf's console-mode, and LoaderConfigConsoleMode before it, as systemd-boot sets the text console's mode
 //! for its menu: here before the kernel starts, which takes the screen over as the firmware left it.
-use crate::addon::{self, ascii};
 use crate::efi;
-use crate::text::Path;
-use crate::vars::LOADER;
+use crate::file::{self, File};
+use crate::vars;
 use alloc::string::String;
-use psboot_formats::loader::{self, Asked, Conf};
+use psboot_formats::loader::{self, Asked, Choice, Conf};
 use uefi_raw::protocol::console::{GraphicsOutputProtocol, InputKey, SimpleTextInputProtocol};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
@@ -84,57 +83,57 @@ fn first(want: Mode, now: i32, max: i32, auto: impl FnOnce() -> i32) -> Option<(
     (first.0 != now).then_some(first)
 }
 
-/// A short text variable of the loader's, `name` with its NUL.
-unsafe fn var<const N: usize>(st: &SystemTable, name: &[u8; N]) -> Option<String> {
-    let name = name.map(u16::from);
-    let (mut v, mut attr) = ([0u16; 24], Default::default());
-    let mut len = size_of_val(&v);
-    let rt = unsafe { &*st.runtime_services };
-    let s = unsafe { (rt.get_variable)(name.as_ptr(), &LOADER, &mut attr, &mut len, v.as_mut_ptr().cast()) };
-    let text = v[..len.min(size_of_val(&v)) / 2].split(|&c| c == 0).next()?;
-    (s == Status::SUCCESS).then(|| String::from_utf16(text).ok()).flatten()
+/// What says how this boot goes, beside psboot and in the firmware's variables.
+pub struct Asks {
+    /// psboot's config.
+    pub config: String,
+    /// loader.conf, as it is and as it reads.
+    pub text: Option<String>,
+    pub conf: Conf,
+    pub asked: Asked,
 }
 
-const LOADER_CONF: &str = "\\loader\\loader.conf";
+/// The most of a configuration file that is read.
+const MAX: u64 = 64 << 10;
 
-/// The text file at `path` beside the image `li`.
-unsafe fn file(bs: &BootServices, li: &LoadedImageProtocol, path: &str) -> Option<String> {
-    unsafe {
-        let root = addon::root(bs, li)?;
-        let mut p = Path::new();
-        p.extend(ascii(path));
-        let text = addon::read(bs, root, &p);
-        let _ = ((*root).close)(root);
-        text.and_then(|t| {
-            let s = core::str::from_utf8(t).ok().map(String::from);
-            efi::free_pages(bs, t.as_ptr() as *mut u8, t.len());
-            s
-        })
+impl Asks {
+    pub unsafe fn read(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Asks {
+        let root = unsafe { File::root(bs, li.device_handle) };
+        let file = |p: &str| root.as_ref()?.open(&file::path(p)?)?.text(MAX);
+        let var = |name: &str| unsafe { vars::text(st, name) };
+        let text = file("\\loader\\loader.conf");
+        Asks {
+            config: file("\\psboot\\config").unwrap_or_default(),
+            conf: text.as_deref().map(Conf::parse).unwrap_or_default(),
+            text,
+            asked: Asked {
+                entry: var("LoaderEntryOneShot"),
+                menu_once: var("LoaderConfigTimeoutOneShot").and_then(|t| Asked::once(&t)),
+                preferred: var("LoaderEntryPreferred"),
+                default: var("LoaderEntryDefault"),
+                menu: var("LoaderConfigTimeout").and_then(|t| loader::timeout(&t)),
+                last: var("LoaderEntryLastBooted"),
+            },
+        }
+    }
+
+    /// Of these, and psboot.entry= in `entry`.
+    pub fn choice(&self, entry: Option<String>) -> Choice {
+        loader::choose(entry, own_menu(&self.config), &self.asked, &self.conf)
     }
 }
 
 /// Whether the menu is to show ([`loader::choose`]). psboot looks again, at all its options.
 pub unsafe fn menu(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> bool {
-    unsafe {
-        let own = file(bs, li, "\\psboot\\config").and_then(|t| own_menu(&t));
-        let conf = file(bs, li, LOADER_CONF).map(|t| Conf::parse(&t)).unwrap_or_default();
-        let asked = Asked {
-            menu_once: var(st, b"LoaderConfigTimeoutOneShot\0").and_then(|t| Asked::once(&t)),
-            menu: var(st, b"LoaderConfigTimeout\0").and_then(|t| loader::timeout(&t)),
-            ..Default::default()
-        };
-        loader::choose(None, own, &asked, &conf).menu != 0
-    }
+    unsafe { Asks::read(st, bs, li) }.choice(None).menu != 0
 }
 
 unsafe fn wanted(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Mode {
-    unsafe {
-        // LoaderConfigConsoleMode: the mode the menu's keys kept.
-        if let Some(n) = var(st, b"LoaderConfigConsoleMode\0").and_then(|t| number(t.encode_utf16())) {
-            return Mode::Number(n);
-        }
-        file(bs, li, LOADER_CONF).map_or(Mode::Keep, |t| conf(&t))
+    // LoaderConfigConsoleMode: the mode the menu's keys kept.
+    if let Some(n) = unsafe { vars::text(st, "LoaderConfigConsoleMode") }.and_then(|t| number(t.encode_utf16())) {
+        return Mode::Number(n);
     }
+    unsafe { Asks::read(st, bs, li) }.text.map_or(Mode::Keep, |t| conf(&t))
 }
 
 /// The screen's size, when there is one to draw on.

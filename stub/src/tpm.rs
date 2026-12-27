@@ -5,6 +5,7 @@ use uefi_raw::table::boot::BootServices;
 use uefi_raw::{Guid, Status, guid};
 
 pub const PCR_SMBIOS: u32 = 1;
+pub const PCR_LOADER_CONF: u32 = 5;
 pub const PCR_KERNEL_IMAGE: u32 = 11;
 pub const PCR_KERNEL_PARAMETERS: u32 = 12;
 

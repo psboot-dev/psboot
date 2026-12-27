@@ -38,7 +38,7 @@ pub fn key(w: &str) -> &str {
 }
 
 /// Every `psboot.<key>` option the config takes: psboot's, and those of the plugins it has built in.
-pub const OPTIONS: [&str; 17] = [
+pub const OPTIONS: [&str; 18] = [
     "root",
     "entry",
     "menu",
@@ -51,6 +51,7 @@ pub const OPTIONS: [&str; 17] = [
     "keymap",
     "kexec_device_timeout",
     "disk_first",
+    "direct",
     "url",
     "handoff",
     "remote",
