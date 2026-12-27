@@ -287,9 +287,9 @@ mod tests {
         keep(&c, ".confirm");
         // A click on a hint: each has its place, the ones not drawn without a pad keep theirs.
         let at = cache.hints.clone();
-        assert_eq!(at.iter().map(|h| h.0).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(at.iter().map(|h| h.0).collect::<Vec<_>>(), [0, 1, 2]);
         assert!(at[0].1.x + at[0].1.w <= at[1].1.x && at[0].1.contains(at[0].1.x + 30.0, foot(&c) - 8.0));
-        assert_eq!([0, 1, 2].map(|i| bind::CONFIRM.hint(0, i)), [Some(Key::Boot), Some(Key::Back), None]);
+        assert_eq!([1, 2, 3].map(|i| bind::CONFIRM.hint(0, i)), [Some(Key::Boot), Some(Key::Back), None]);
         crate::out::screens::page(&mut c, &mut f, &mut cache, &t, "psboot", "Log", "a line", 0, &bind::READ.hints(0));
         assert_eq!(cache.hints.iter().map(|h| h.0).collect::<Vec<_>>(), [0, 2]);
         assert_eq!(bind::READ.hint(0, 2), Some(bind::Read::Done));
