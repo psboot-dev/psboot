@@ -75,61 +75,60 @@ pub fn env(text: &str) -> Vec<(String, String)> {
     vars.map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
-/// What `cfg` sets `default` to with the grubenv's variables `env`; None where it does not. Not the entry for one boot
-/// (`next_entry`), which GRUB takes out of the grubenv as it boots it. One set under another condition counts only
-/// where no other is.
+/// What `cfg` sets `default` to with the grubenv's variables `env`; None where it does not. One set under a condition
+/// is none, as no condition is tested, but for the one grub-mkconfig sets where there is no entry for one boot
+/// (`next_entry`), which GRUB takes out of the grubenv as it boots it.
 pub fn default(cfg: &str, env: &[(String, String)]) -> Option<String> {
     let vars: BTreeMap<String, String> = env.iter().cloned().collect();
-    let (mut set, mut perhaps) = (None, None);
-    // The open ifs: whether one asks for next_entry, and whether what is read of it is run.
-    let mut ifs: Vec<(bool, bool)> = vec![];
+    let (mut set, mut room) = (None, VALUES_MAX);
+    // The open ifs: whether the branch read is for next_entry, and whether it is run; and how many of them are not.
+    let (mut ifs, mut skipping): (Vec<(bool, bool)>, usize) = (vec![], 0);
     let mut depth = 0usize;
     for line in cfg.lines().map(str::trim) {
         let (cmd, rest) = line.split_once([' ', '\t', ';']).unwrap_or((line, ""));
         match cmd {
-            "if" if !line.ends_with("fi") => ifs.push((rest.contains("next_entry"), false)),
+            "if" if !line.ends_with("fi") => {
+                ifs.push((rest.contains("next_entry"), false));
+                skipping += 1;
+            }
             "elif" | "else" => {
                 if let Some((next, run)) = ifs.last_mut() {
+                    skipping -= usize::from(!*run);
                     *run = *next && cmd == "else";
-                    *next = false;
+                    *next = cmd == "elif" && rest.contains("next_entry");
+                    skipping += usize::from(!*run);
                 }
             }
-            "fi" => {
-                ifs.pop();
-            }
+            "fi" => skipping -= usize::from(ifs.pop().is_some_and(|(_, run)| !run)),
             "}" => depth = depth.saturating_sub(1),
             _ if line.ends_with('{') => depth += 1,
             _ => {}
         }
         let a = if cmd == "set" { rest.trim_start() } else { line };
-        if depth > 0 || !a.starts_with("default=") || a.contains("next_entry") {
+        if skipping > 0 || depth > 0 || !a.starts_with("default=") || a.contains("next_entry") {
             continue;
         }
-        let value = words(a, &vars, &mut VALUES_MAX.clone()).and_then(|w| Some(w.first()?.split_once('=')?.1.into()));
-        match ifs.iter().all(|(_, run)| *run) {
-            true => set = value,
-            false => perhaps = perhaps.or(value),
-        }
+        let Some(w) = words(a, &vars, &mut room) else { break };
+        set = w.first().and_then(|w| w.split_once('=')).map(|(_, v)| v.into());
     }
-    set.or(perhaps)
+    set
 }
 
 /// The entry GRUB boots of a root's Boot Loader Specification entries, by its id, its title or its number, where its
-/// configuration shows them (`blscfg`), or a grubenv has no grub.cfg beside it. None where GRUB names none, or its
-/// first. `read` gives the text of a file of the root, None where it is not there.
+/// configuration shows them (`blscfg`), or as a grubenv without a grub.cfg beside it has it saved. None where GRUB names
+/// none, or its first. `read` gives the text of a file of the root, None where it is not there.
 pub fn bls_default<E>(read: impl Fn(&str) -> Result<Option<String>, E>) -> Result<Option<String>, E> {
     let named = |v: &String| !v.is_empty() && v != "0";
     let mut alone = None;
     for d in DIRS {
         let cfg = read(&format!("{d}/grub.cfg"))?;
         let env = read(&format!("{d}/grubenv"))?.map(|t| env(&t)).unwrap_or_default();
-        let saved = || env.iter().find(|(k, _)| k == "saved_entry").map(|(_, v)| v.clone());
         match cfg {
             Some(c) if c.lines().any(|l| l.split_whitespace().next() == Some("blscfg")) => {
-                return Ok(default(&c, &env).or_else(saved).filter(named));
+                return Ok(default(&c, &env).filter(named));
             }
             Some(_) => {}
-            None => alone = alone.or_else(saved),
+            None => alone = alone.or_else(|| env.into_iter().find(|(k, _)| k == "saved_entry").map(|(_, v)| v)),
         }
     }
     Ok(alone.filter(named))
@@ -510,10 +509,70 @@ menuentry 'Last' {\n\tlinux /d\n}
         assert_eq!(of(&header("${saved_entry}")).as_deref(), Some("old"));
         assert_eq!(of(&header("0")).as_deref(), Some("0"));
         assert_eq!(default(&header("${saved_entry}"), &[]).as_deref(), Some(""));
-        // By hand: the last, and one under a condition only where there is no other.
+        // With GRUB_BUTTON_CMOS_ADDRESS.
+        let button = "if cmostest 1:2 ; then\n set default=3\nelif [ \"${next_entry}\" ] ; then\n \
+            set default=\"${next_entry}\"\nelse\n set default=\"${saved_entry}\"\nfi\n";
+        assert_eq!(of(button).as_deref(), Some("old"));
+        // By hand: the last, and none under another condition.
         assert_eq!(of("set default=0\ndefault='a b'\n").as_deref(), Some("a b"));
-        assert_eq!(of("if x; then\n set default=$saved_entry\nelse\n set default=2\nfi\n").as_deref(), Some("old"));
+        assert_eq!(of("if x; then\n set default=$saved_entry\nelse\n set default=2\nfi\n"), None);
+        assert_eq!(of("fi\nif x; then\nelif y; then\nfi\nset default=2\n").as_deref(), Some("2"));
         assert_eq!([of("set timeout=5\n"), of("if a; then set default=1; fi\n")], [None, None]);
+    }
+
+    /// bootupd's static configuration with greenboot's part, cut down: the rollback is the default only once the tries
+    /// are used up, which psboot does not tell.
+    #[test]
+    fn greenboot_with_bootupds_configuration() {
+        let greenboot = r#"insmod increment
+if [ -n "${boot_counter}" -a "${boot_success}" = "0" ]; then
+  if  [ "${boot_counter}" = "0" -o "${boot_counter}" = "-1" ]; then
+    set default=1
+    set boot_counter=-1
+  else
+    decrement boot_counter
+  fi
+  save_env boot_counter
+fi
+set boot_success=0
+save_env boot_success
+"#;
+        let cfg = |greenboot: &str| {
+            let pre = r#"if [ -d (md/md-boot)/grub2 ]; then
+  set boot=md/md-boot
+else
+  if [ -n "${BOOT_UUID}" ]; then
+    search --fs-uuid "${BOOT_UUID}" --set boot --no-floppy
+  else
+    search --label boot --set boot --no-floppy
+  fi
+fi
+set root=$boot
+if [ -f ${config_directory}/grubenv ]; then
+  load_env -f ${config_directory}/grubenv
+elif [ -s $prefix/grubenv ]; then
+  load_env
+fi
+menuentry_id_option="--id"
+function load_video {
+  insmod all_video
+}
+set timeout=1
+"#;
+            format!("{pre}{greenboot}blscfg\n")
+        };
+        for env in ["", "boot_success=1\n", "saved_entry=ostree-2\n", "boot_counter=2\nboot_success=0\n"] {
+            for cfg in [cfg(""), cfg(greenboot)] {
+                let read = |p: &str| {
+                    Ok::<_, ()>(match p {
+                        "grub2/grub.cfg" => Some(cfg.clone()),
+                        "grub2/grubenv" => Some(env.to_string()),
+                        _ => None,
+                    })
+                };
+                assert_eq!(bls_default(read), Ok(None), "{env}");
+            }
+        }
     }
 
     #[test]
@@ -525,7 +584,8 @@ menuentry 'Last' {\n\tlinux /d\n}
         let env = ("grub2/grubenv", "saved_entry=f-1\n");
         let saved = Some("f-1".to_string());
         assert_eq!(of(&[("grub2/grub.cfg", "set default=\"${saved_entry}\"\nblscfg\n"), env]), saved);
-        assert_eq!(of(&[("grub2/grub.cfg", "insmod blscfg\nblscfg\n"), env]), saved);
+        // One that sets none, as GRUB has it: its first, whatever is saved.
+        assert_eq!(of(&[("grub2/grub.cfg", "insmod blscfg\nblscfg\n"), env]), None);
         assert_eq!(of(&[env]), saved);
         assert_eq!(of(&[("grub2/grub.cfg", "set default=2\nblscfg\n"), env]), Some("2".into()));
         // Its first; a menu of its own, not these entries; nothing.
@@ -550,6 +610,15 @@ menuentry 'Last' {\n\tlinux /d\n}
         assert_eq!(titles(&(entry("b") + &set + &"$a".repeat(1000) + "\n" + &entry("c"))), ["b"]);
         assert_eq!(titles(&(entry("b") + &set + &"echo $a\n".repeat(1000) + &entry("c"))), ["b"]);
         assert_eq!(titles(&(entry("b") + &set + &"echo $a\n".repeat(10) + &entry("c"))), ["b", "c"]);
+    }
+
+    #[test]
+    fn a_default_without_end() {
+        let env = [("a".to_string(), "x".repeat(64 << 10))];
+        let of = |lines: usize| default(&("set default=b\n".to_string() + &"set default=$a\n".repeat(lines)), &env);
+        assert_eq!(of(15).map(|d| d.len()), Some(64 << 10));
+        // The time is that of the values it takes, not of the lines.
+        assert!(of(1 << 16).is_some());
     }
 
     #[test]
