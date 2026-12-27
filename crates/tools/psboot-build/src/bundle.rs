@@ -2,7 +2,7 @@
 //! machine does not run. bundle.img is an archive the kernel unpacks after the image's initramfs: the kernel's modules,
 //! the firmware, bundle/initrd's unit, and bundle/run with PSBOOT_BUNDLE_RUN over it, which the unit puts in /run. The
 //! image's initramfs must start systemd (dracut's do) or be initramfs-tools'.
-use super::{Result, bzimage, depmod, input, pack, run, scratch};
+use super::{Result, bzimage, depmod, pack, run, scratch};
 use psboot_formats::cpio;
 use psboot_formats::kernel_bundle::{
     ARCHIVE, CMDLINE, DIR, EFI, ESP, FILE_MAX, FILES, FORMAT, KERNEL, NATIVE, OPTIONAL, RELEASE, SIGNER, SUMS, TO_RUN,
@@ -58,7 +58,7 @@ pub struct Inputs {
 
 impl Inputs {
     pub fn from_env() -> Inputs {
-        let var = |k: &str| input(&format!("PSBOOT_BUNDLE_{k}"), k).filter(|v| !v.is_empty());
+        let var = |k: &str| std::env::var_os(format!("PSBOOT_BUNDLE_{k}")).filter(|v| !v.is_empty());
         let path = |k: &str| var(k).map(PathBuf::from);
         let words = |k: &str| {
             let v = var(k).unwrap_or_default();

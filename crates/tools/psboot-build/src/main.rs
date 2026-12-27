@@ -3,13 +3,11 @@
 use psboot_formats::cpio::{self, Entry};
 use psboot_formats::psb::Unmenued;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::Mutex;
 
 mod bios;
 mod bundle;
@@ -79,7 +77,7 @@ impl Set {
 fn sets() -> Result<Vec<Set>> {
     let mut all: BTreeMap<String, (u32, Vec<u8>)> =
         SETS.iter().map(|(p, m, b)| (p.to_string(), (*m, b.to_vec()))).collect();
-    let dir = env("SETS");
+    let dir = env("PSBOOT_SETS_DIR");
     let entries = |p: &Path| -> Result<Vec<PathBuf>> {
         let at = |e: io::Error| format!("{}: {e}", p.display());
         fs::read_dir(p).map_err(at)?.map(|e| e.map(|e| e.path()).map_err(at)).collect()
@@ -199,7 +197,6 @@ PSBOOT_BUNDLE_ESP=<paths>        files of the ESP psboot was started from, unpac
 PSBOOT_BUNDLE_IMAGE=<reference>  the artifact it is pushed as: SHA256SUMS, for its signature (docs/contracts.md)
 PSBOOT_BUNDLE_FILES=<files>      a platform's own beside the others, signed with them: psboot-install puts them in /var
 PSBOOT_BUNDLE_SIGNER=<workflow>  the GitHub workflow that signs it there, which an update from this bundle on asks for
-The same names without PSBOOT_ or PSBOOT_BUNDLE_ (BUILD= for the build id, SETS= for the sets) work until 0.3.
 A set's programs (each given, or the set makes no plugin):",
     );
     for s in sets().unwrap_or_default().iter().filter(|s| !s.bins.is_empty()) {
@@ -262,53 +259,12 @@ fn plain(vmlinuz: &Path, to: &Path) -> Result {
         .and_then(|k| copy(&k, to))
 }
 
-/// The inputs named PSBOOT_<name>; BUILD is PSBOOT_BUILD_ID, since PSBOOT_BUILD names psboot-build itself in the
-/// scripts, and SETS PSBOOT_SETS_DIR: for cargo, PSBOOT_SETS is the built-in sets' directory.
-const LONG: [&str; 14] = [
-    "ARCH",
-    "KVER",
-    "NAME",
-    "WITH",
-    "BUSYBOX",
-    "FIRMWARE",
-    "INITRD_ONLY",
-    "PLUGINS",
-    "SETS",
-    "STUB",
-    "BUILD",
-    "SIGN_KEY",
-    "SIGN_CERT",
-    "UKIFY_ARGS",
-];
-
-fn long(k: &str) -> String {
-    match k {
-        "BUILD" => "PSBOOT_BUILD_ID".into(),
-        "SETS" => "PSBOOT_SETS_DIR".into(),
-        k if LONG.contains(&k) => format!("PSBOOT_{k}"),
-        k => k.into(),
-    }
-}
-
 fn env(k: &str) -> String {
-    input(&long(k), k).and_then(|v| v.into_string().ok()).unwrap_or_default()
-}
-
-/// The variable `long`, else 0.1's name for it, `short`, which works until 0.3 and is said once.
-fn input(long: &str, short: &str) -> Option<OsString> {
-    static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-    if let Some(v) = std::env::var_os(long) {
-        return Some(v);
-    }
-    let v = std::env::var_os(short).filter(|v| !v.is_empty())?;
-    if SAID.lock().unwrap().insert(long.into()) {
-        eprintln!("psboot-build: {short}= works until 0.3: use {long}=");
-    }
-    Some(v)
+    std::env::var(k).unwrap_or_default()
 }
 
 fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
-    let arch = Some(env("ARCH")).filter(|a| !a.is_empty()).unwrap_or_else(|| std::env::consts::ARCH.into());
+    let arch = Some(env("PSBOOT_ARCH")).filter(|a| !a.is_empty()).unwrap_or_else(|| std::env::consts::ARCH.into());
     let efi = match arch.as_str() {
         "x86_64" => "x64",
         "aarch64" => "aa64",
@@ -319,14 +275,14 @@ fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
     let base_sets: Vec<&Set> =
         base_sets.iter().filter(|s| s.name == "base" || s.name == format!("base-{arch}")).collect();
     let tree = Path::new(tree);
-    let initrd_only = env("INITRD_ONLY") == "1";
+    let initrd_only = env("PSBOOT_INITRD_ONLY") == "1";
     let mods_root = ["usr/lib/modules", "lib/modules"].iter().map(|d| tree.join(d)).find(|d| d.is_dir());
     // An initramfs alone may have no modules: the kernel it goes with has what it needs built in.
     let kernel = match mods_root {
         None if initrd_only => None,
         None => return Err("no (usr/)lib/modules in the tree".into()),
         Some(r) => {
-            let kver = match env("KVER") {
+            let kver = match env("PSBOOT_KVER") {
                 k if !k.is_empty() => k,
                 _ => only_kernel(&r)?,
             };
@@ -340,11 +296,11 @@ fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
             Some((kdir, kver))
         }
     };
-    let keys = signing(&env("SIGN_KEY"), &env("SIGN_CERT"))?;
+    let keys = signing(&env("PSBOOT_SIGN_KEY"), &env("PSBOOT_SIGN_CERT"))?;
     let out = Path::new(out);
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let names = |k: &str| -> Vec<String> { env(k).split(',').filter(|s| !s.is_empty()).map(String::from).collect() };
-    let (with, wanted) = (names("WITH"), names("PLUGINS"));
+    let (with, wanted) = (names("PSBOOT_WITH"), names("PSBOOT_PLUGINS"));
     if let Some(w) = with.iter().chain(&wanted).find(|w| !features.iter().any(|f| f.name == **w)) {
         return Err(format!("no feature {w}"));
     }
@@ -363,7 +319,7 @@ fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
     let (files, sizes) = stage(&w, tree, kernel.as_ref().map(|(d, v)| (d.as_path(), v.as_str())), &base_sets, &mods)?;
     let (entries, plugins) = lists(&w, &files, &with, psboot)?;
 
-    let name = Some(env("NAME")).filter(|n| !n.is_empty()).unwrap_or(format!("psboot-{arch}"));
+    let name = Some(env("PSBOOT_NAME")).filter(|n| !n.is_empty()).unwrap_or(format!("psboot-{arch}"));
     let initrd = out.join(format!("{name}.initrd"));
     pack(&entries, &initrd, LEVEL)?;
     // Signed with the UKI's key, Secure Boot lets them bring programs.
@@ -476,8 +432,9 @@ fn modules<'a>(dep: &'a str, base: &[&Set], features: &'a [Set]) -> Vec<(Option<
 /// Each file of the image: whether it is the base's (None) or a feature's, and its mode.
 type Staged<'a> = BTreeMap<PathBuf, (Option<&'a str>, u32)>;
 
-/// The image's files under `w`: each set's modules unpacked (with FIRMWARE=1 a feature's firmware from the tree),
-/// its programs and files (the base's are `base`'s), and the modules' indexes. With them, how many modules each set has.
+/// The image's files under `w`: each set's modules unpacked (with PSBOOT_FIRMWARE=1 a feature's firmware from the
+/// tree), its programs and files (the base's are `base`'s), and the modules' indexes. With them, how many modules each
+/// set has.
 fn stage<'a>(
     w: &Path,
     tree: &Path,
@@ -496,7 +453,7 @@ fn stage<'a>(
         files.insert(p, (what, mode));
         Ok(())
     };
-    let firmware = env("FIRMWARE") == "1";
+    let firmware = env("PSBOOT_FIRMWARE") == "1";
     let fw_dir = ["usr/lib/firmware", "lib/firmware"].iter().map(|d| tree.join(d)).find(|d| d.is_dir());
     let mut sizes = vec![];
     for (set, mods) in mods {
@@ -552,7 +509,7 @@ fn stage<'a>(
 /// module's index is the base's), and each other feature's, its plugin. A set's own `init` in the initramfs
 /// replaces psboot's.
 fn lists<'a>(w: &Path, files: &Staged<'a>, with: &[String], psboot: &str) -> Result<(Files, BTreeMap<&'a str, Files>)> {
-    let busybox = Some(env("BUSYBOX")).filter(|b| !b.is_empty()).or_else(|| {
+    let busybox = Some(env("PSBOOT_BUSYBOX")).filter(|b| !b.is_empty()).or_else(|| {
         std::env::split_paths(&env("PATH"))
             .map(|d| d.join("busybox"))
             .find(|p| p.exists())
@@ -715,8 +672,8 @@ fn uki(
     };
     let cmdline = cmdline.as_str();
     let osrel = format!("ID=psboot\nNAME=psboot\nPRETTY_NAME=\"psboot ({kver})\"\n");
-    let (stub, ukify_args) = (env("STUB"), env("UKIFY_ARGS"));
-    let (version, machine_word) = (version(&env("BUILD")), env("PSBOOT_MACHINE"));
+    let (stub, ukify_args) = (env("PSBOOT_STUB"), env("PSBOOT_UKIFY_ARGS"));
+    let (version, machine_word) = (version(&env("PSBOOT_BUILD_ID")), env("PSBOOT_MACHINE"));
     let own = [
         (psboot_core::version::VERSION, Some(version.as_str())),
         (psboot_core::version::MACHINE, machine(&machine_word)?),
@@ -1130,31 +1087,6 @@ mod tests {
         let (release, v) = (version(""), version("20261209000000gabc1234"));
         assert_eq!(v, format!("{release}+20261209000000gabc1234"));
         assert!(psboot_core::version::newer(&v, &release));
-    }
-
-    /// Here and in the scripts: 0.1's name is said and taken where the long one is not set.
-    #[test]
-    fn short_names_until_0_3() {
-        let names = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../build/names.sh");
-        for k in LONG {
-            let long = long(k);
-            let run = |vars: &[(&str, &str)]| {
-                let line = format!(". \"$0\"; long {k}; echo \"${{{long}-none}}\" \"${{{k}-none}}\"");
-                let mut c = Command::new("sh");
-                c.args(["-c", &line, names]).env_remove(&long).env_remove(k).envs(vars.iter().copied());
-                let o = c.output().unwrap();
-                (String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
-            };
-            let said = format!("{k}= works until 0.3: use {long}=\n");
-            assert_eq!(run(&[(k, "a b")]), ("a b none\n".into(), said));
-            assert_eq!(run(&[(k, "a"), (&long, "")]), (" none\n".into(), "".into()));
-            assert_eq!(run(&[]), ("none none\n".into(), "".into()));
-        }
-        // SAFETY: no other thread of the tests reads the environment but through std.
-        unsafe { std::env::set_var("SHORT_FOR_TEST", "x") };
-        assert_eq!(input("PSBOOT_LONG_FOR_TEST", "SHORT_FOR_TEST").as_deref(), Some("x".as_ref()));
-        unsafe { std::env::set_var("PSBOOT_LONG_FOR_TEST", "") };
-        assert_eq!(input("PSBOOT_LONG_FOR_TEST", "SHORT_FOR_TEST").as_deref(), Some("".as_ref()));
     }
 
     #[test]

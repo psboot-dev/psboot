@@ -6,9 +6,6 @@
 #   PSBOOT_FEATURES=<feature>,...  psboot's, as build/rust.sh takes them: checked with them
 #   PSBOOT_SOURCES=<dir>    build/sources.sh's downloads, no network (a Rust without musl's std: build/musl.sh)
 set -eu
-# shellcheck source-path=SCRIPTDIR source=names.sh
-. "$(dirname "$0")/names.sh"
-long FEATURES
 m=$1-unknown-linux-musl
 if command -v rustup > /dev/null; then
     rustup component add rust-src

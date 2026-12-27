@@ -130,7 +130,7 @@ jobs:
       - name: psboot for PCs and boards, on its kernel
         run: |
           git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null || git tag "v$VERSION"
-          unset BUILD PSBOOT_BUILD_ID
+          unset PSBOOT_BUILD_ID
           sh .github/build.sh psboot "$ARCH"
           ls -l work/psboot
       - name: psboot-${{ matrix.arch }}.efi is psboot ${{ needs.version.outputs.version }}, as psbootctl update reads it
