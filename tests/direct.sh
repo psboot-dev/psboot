@@ -10,6 +10,7 @@
 #   SYSTEMD_BOOT=<directory>   systemd-boot, its stub: default the distribution's
 #   DRIVERS=<directory>        rEFInd's file system drivers, for the cases with ext4; without them those are left out,
 #                              but where CI or this is set
+#   PAD=<EFI driver>           tests/driver's stand-in for a USB pad, for the cases with one; left out as those with ext4
 # shellcheck disable=SC2317,SC2329 # the cases are called by name
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -17,6 +18,7 @@ STUB="$(realpath "$1")" LINUX="$(realpath "$2")" OUT="$(realpath -m "$3")"
 shift 3
 OVMF="${OVMF:-/usr/share/OVMF/OVMF_CODE_4M.fd}" SD="${SYSTEMD_BOOT:-/usr/lib/systemd/boot/efi}" JOBS="${JOBS:-4}"
 WITH_DRIVERS="${CI:-}${DRIVERS:-}" DRIVERS="${DRIVERS:-/usr/share/refind/refind/drivers_x64}"
+WITH_PAD="${CI:-}${PAD:-}" PAD="${PAD:-$HERE/driver/target/x86_64-unknown-uefi/release/psboot-test-pad.efi}"
 export SOURCE_DATE_EPOCH=0
 ESP=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 XBOOTLDR=BC13C2FF-59E6-4262-A352-B275FD6F7172
@@ -405,6 +407,26 @@ case_shift_unread() { # before the disk is looked at
     case_unread "$1"
     HOLD=shift WANT="psboot the menu was asked for, for this boot only with its menu"
 }
+pad() { # <what the stand-in does>
+    case_default
+    mkdir -p "$E/EFI/systemd/drivers"
+    cp "$PAD" "$E/EFI/systemd/drivers/pad_x64.efi"
+    setvar PsbootTestPad "$1"
+}
+case_pad() { # a USB pad's button held
+    pad held
+    WANT="psboot the menu was asked for, for this boot only with its menu"
+}
+case_pad_quiet() { # one that says so only when asked
+    pad quiet
+    WANT="psboot the menu was asked for, for this boot only with its menu"
+}
+case_pad_xinput() { # an Xbox 360 pad's
+    pad xinput
+    WANT="psboot the menu was asked for, for this boot only with its menu"
+}
+case_pad_idle() { pad idle; } # none held
+case_pad_taken() { pad taken; } # one that a driver of the firmware's has is left to it
 case_locked() { # a signed psboot.efi without Secure Boot
     case_order
     PSBOOT_EFI="$W/psboot-locked.efi" WANT="psboot a lockdown without Secure Boot"
@@ -647,6 +669,12 @@ if [ ! -d "$DRIVERS" ]; then
     [ -z "$WITH_DRIVERS" ] || exit 1
     # shellcheck disable=SC2046 # names, a word each
     unset -f $(declare -F | sed -n 's/^declare -f \(case_ext4\)/\1/p')
+fi
+if [ ! -e "$PAD" ]; then
+    echo "no $PAD: without the cases with a pad"
+    [ -z "$WITH_PAD" ] || exit 1
+    # shellcheck disable=SC2046 # names, a word each
+    unset -f $(declare -F | sed -n 's/^declare -f \(case_pad\)/\1/p')
 fi
 # shellcheck disable=SC2046 # names, a word each
 [ $# -gt 0 ] || set -- $(declare -F | sed -n 's/^declare -f case_//p')
