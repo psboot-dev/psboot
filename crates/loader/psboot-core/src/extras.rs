@@ -3,6 +3,7 @@
 use crate::chid::Machine;
 use crate::tpm::{KERNEL_CONFIG, SYSEXTS};
 use psboot_formats::cpio::{self, DIR, FILE, header_of};
+use psboot_formats::smbios::{self, structures};
 use psboot_rt::log;
 use std::fs;
 use std::io::{self, Read};
@@ -249,38 +250,9 @@ pub fn smbios_loglevel() -> Option<String> {
     oem_string(&fs::read(DMI).ok()?, "io.systemd.boot.loglevel=")
 }
 
-/// The SMBIOS structures systemd-boot measures into PCR 1: types 1 (its wake-up type zeroed, which changes with
-/// how the machine started), 2 and 11, each whole, with its strings.
+/// The SMBIOS structures systemd-boot measures into PCR 1 ([`smbios::measured`]).
 pub fn smbios_measured() -> Vec<Vec<u8>> {
-    fs::read(DMI).map(|t| measured_structures(&t)).unwrap_or_default()
-}
-
-fn measured_structures(t: &[u8]) -> Vec<Vec<u8>> {
-    let kept = structures(t).filter(|(f, _)| matches!(f[0], 1 | 2 | 11));
-    kept.map(|(f, s)| {
-        let mut b = [f, s, &[0, 0]].concat();
-        if f[0] == 1 && f.len() > 0x18 {
-            b[0x18] = 0;
-        }
-        b
-    })
-    .collect()
-}
-
-/// The structures of an SMBIOS table: each one's formatted part and its strings.
-pub(crate) fn structures(mut t: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
-    std::iter::from_fn(move || {
-        let (kind, len) = (*t.first()?, *t.get(1)? as usize);
-        if kind == 127 || len < 4 || len > t.len() {
-            return None;
-        }
-        // The strings: NUL-terminated, after the formatted part, to a double NUL.
-        let rest = &t[len..];
-        let end = rest.windows(2).position(|w| w == [0, 0])?;
-        let s = (&t[..len], &rest[..end]);
-        t = &rest[end + 2..];
-        Some(s)
-    })
+    fs::read(DMI).map(|t| smbios::measured(&t)).unwrap_or_default()
 }
 
 /// The first string of the type 11 structures in an SMBIOS table that begins with `prefix`, after it.
@@ -455,7 +427,7 @@ mod tests {
         assert_eq!(oem_string(&t[..9], "x"), None);
         assert!(!smbios_virtual(&t));
         assert_eq!(
-            measured_structures(&t),
+            smbios::measured(&t),
             [
                 b"\x01\x04\0\0x\0\0".to_vec(),
                 b"\x0b\x05\x01\x00\x02other=1\0io.systemd.stub.kernel-cmdline-extra=quiet a=b\0\0".to_vec()
@@ -464,7 +436,7 @@ mod tests {
         let mut one = vec![1u8, 0x19];
         one.extend([7; 0x17]);
         one.extend([0, 0]);
-        assert_eq!(measured_structures(&one)[0][0x18], 0);
+        assert_eq!(smbios::measured(&one)[0][0x18], 0);
         let mut v = vec![0u8, 0x14];
         v.extend([0; 0x11]);
         v.push(1 << 4);

@@ -4,7 +4,10 @@
 mod unlisted;
 
 use crate::{rooted, uki};
-use psboot_formats::bls::{Entry, counter, entry_file, loader_id, named, next, parse_with, profile, sort, words};
+use psboot_formats::bls::{
+    Entry, counter, entry_file, grub_vars, has_grub_vars, loader_id, named, next, parse_with, profile, sort, type2,
+    with_uki, words,
+};
 use psboot_rt::{MNT, log};
 use std::fs;
 use std::io::{self, Write};
@@ -53,69 +56,6 @@ fn parse(text: &str) -> Result<Option<Entry>, String> {
     parse_with(text, || psboot_rt::efivar::text("LoaderDeviceURL"), |w| log!("{w}"))
 }
 
-/// The first of `keys` an os-release has: systemd-boot's name, version and sort-key of a UKI.
-fn first<'a>(osrel: &'a str, keys: &[&str]) -> Option<&'a str> {
-    keys.iter().find_map(|k| uki::osrel(osrel, k))
-}
-
-const NAME: [&str; 4] = ["PRETTY_NAME", "IMAGE_ID", "NAME", "ID"];
-const VERSION: [&str; 4] = ["IMAGE_VERSION", "VERSION", "VERSION_ID", "BUILD_ID"];
-const SORT_KEY: [&str; 2] = ["IMAGE_ID", "ID"];
-
-/// A UKI's own command line, when its entry gives none, its title and version, and its os-release; the title as
-/// systemd-boot gives a profile's.
-fn with_uki(mut e: Entry, info: Option<uki::Info>) -> Entry {
-    let Some(i) = info else { return e };
-    if e.options.is_empty() && !i.cmdline.is_empty() {
-        e.options.push(i.cmdline);
-    }
-    if e.title.is_none()
-        && let Some(n) = first(&i.osrel, &NAME)
-    {
-        let (title, id) = (uki::osrel(&i.profile, "TITLE"), uki::osrel(&i.profile, "ID"));
-        e.title = Some(match (title, id) {
-            (Some(t), _) => format!("{n} ({t})"),
-            _ if e.profile == 0 => n.to_string(),
-            (_, Some(id)) => format!("{n} ({id})"),
-            _ => format!("{n} (Profile #{})", e.profile + 1),
-        });
-    }
-    e.profile_id = uki::osrel(&i.profile, "ID").map(str::to_lowercase);
-    e.version = e.version.or_else(|| first(&i.osrel, &VERSION).map(String::from));
-    e.osrel = Some(i.osrel);
-    e
-}
-
-/// GRUB's `$name` and `${name}` in an entry, as GRUB's blscfg reads it (Fedora's `$tuned_initrd` and
-/// `$tuned_params`): from `env`, empty when it has none; an `initrd` line with one is a list.
-fn grub_vars(e: &mut Entry, env: &[(String, String)]) {
-    e.linux = expand(&e.linux, env).trim().to_string();
-    let initrd = std::mem::take(&mut e.initrd).into_iter().flat_map(|i| match i.contains('$') {
-        true => expand(&i, env).split_whitespace().map(String::from).collect(),
-        false => vec![i],
-    });
-    e.initrd = initrd.collect();
-    e.options = e.options.iter().map(|o| expand(o, env)).collect();
-}
-
-fn expand(s: &str, env: &[(String, String)]) -> String {
-    let (mut out, mut rest) = (String::new(), s);
-    while let Some(i) = rest.find('$') {
-        out.push_str(&rest[..i]);
-        let after = &rest[i + 1..];
-        let (name, tail) = match after.strip_prefix('{').and_then(|a| a.split_once('}')) {
-            Some(split) => split,
-            None => after.split_at(after.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(after.len())),
-        };
-        match name {
-            "" => out.push('$'),
-            n => out.push_str(env.iter().find(|(k, _)| k == n).map_or("", |(_, v)| v)),
-        }
-        rest = tail;
-    }
-    out + rest
-}
-
 /// The type 1 files of `dir` that are entries, as they are written.
 fn confs(dir: &Path) -> impl Iterator<Item = (PathBuf, Entry)> {
     files(dir, "conf").into_iter().filter_map(|p| {
@@ -126,17 +66,13 @@ fn confs(dir: &Path) -> impl Iterator<Item = (PathBuf, Entry)> {
     })
 }
 
-/// Whether a profile's CONDITION_TPM= and CONDITION_SECUREBOOT= hold, and CONDITION_NETBOOT= (psboot reads a
-/// disk's UKIs: no network boot).
-fn shown(profile: &str) -> bool {
-    let state = |key: &str| match key {
+/// What a profile's CONDITION_ `key` is told ([`type2`]); psboot reads a disk's UKIs: no network boot.
+fn state(key: &str) -> bool {
+    match key {
         "CONDITION_TPM" => crate::tpm::there(),
         "CONDITION_SECUREBOOT" => crate::kexec::locked_down(),
         _ => false,
-    };
-    ["CONDITION_TPM", "CONDITION_SECUREBOOT", "CONDITION_NETBOOT"]
-        .into_iter()
-        .all(|k| uki::osrel(profile, k).and_then(psboot_rt::boolean).is_none_or(|want| want == state(k)))
+    }
 }
 
 /// The entry files of `dir` as systemd-boot takes them ([`entry_file`]), the case aside.
@@ -220,7 +156,7 @@ impl Mounted<'_> {
         let env = std::cell::OnceCell::new();
         confs(dir)
             .map(|(p, mut e)| {
-                if [&e.linux].into_iter().chain(&e.initrd).chain(&e.options).any(|v| v.contains('$')) {
+                if has_grub_vars(&e) {
                     grub_vars(&mut e, env.get_or_init(|| self.grubenv().unwrap_or_default()));
                 }
                 e.tries = counter(&p.file_name().unwrap_or_default().to_string_lossy()).1;
@@ -258,18 +194,8 @@ impl Mounted<'_> {
             let Ok(own) = uki::info(&file) else { continue };
             let tries = counter(&p.file_name().unwrap_or_default().to_string_lossy()).1;
             for n in 0..own.profiles {
-                let shown = |i: &uki::Info| shown(&i.profile) && first(&i.osrel, &NAME).is_some();
-                let Some(i) = info_of(&file, n).filter(shown) else { continue };
-                let sort_key = first(&i.osrel, &SORT_KEY).map(String::from);
-                let e = Entry {
-                    efi: Some(efi.clone()),
-                    file: Some(file.clone()),
-                    sort_key,
-                    profile: n,
-                    tries,
-                    ..Default::default()
-                };
-                v.push((p.clone(), with_uki(e, Some(i))));
+                let Some(e) = info_of(&file, n).and_then(|i| type2(i, n, state)) else { continue };
+                v.push((p.clone(), Entry { efi: Some(efi.clone()), file: Some(file.clone()), tries, ..e }));
             }
         }
         v
@@ -655,10 +581,6 @@ mod tests {
         let [(_, e)] = &Mounted(&d).entries()[..] else { panic!() };
         assert_eq!(e.initrd, ["/i.img"]);
         assert_eq!(options(e), ["ro", "x"]);
-        assert_eq!(
-            (expand("$", &[]), expand("a$b-c ${d}e", &[("d".into(), "D".into())])),
-            ("$".into(), "a-c De".into())
-        );
         fs::remove_dir_all(d).unwrap();
     }
 

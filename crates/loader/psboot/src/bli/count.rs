@@ -14,11 +14,7 @@ static TRIES_LEFT: AtomicU32 = AtomicU32::new(u32::MAX);
 /// Whether to restart after the entry did not start.
 pub fn restart_on_error() -> bool {
     let left = Some(TRIES_LEFT.load(Ordering::Relaxed)).filter(|l| *l != u32::MAX);
-    restarts(CONF.get().map_or(OnError::Auto, |c| c.conf.on_error), left)
-}
-
-pub(super) fn restarts(on_error: OnError, tries_left: Option<u32>) -> bool {
-    on_error == OnError::Yes || (on_error == OnError::Auto && tries_left.is_some_and(|l| l > 0))
+    CONF.get().map_or(OnError::Auto, |c| c.conf.on_error).restarts(left)
 }
 
 /// The entry whose boot was counted: its file under its new name, and the kernel argument naming it.

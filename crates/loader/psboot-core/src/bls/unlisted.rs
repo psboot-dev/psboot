@@ -1,6 +1,6 @@
 //! What a root without Boot Loader Specification entries boots: the Linux entries of its GRUB configuration,
 //! else the kernels in its /boot that have an initrd beside them.
-use super::{Mounted, NAME, file_id, first};
+use super::{Mounted, file_id};
 use psboot_bootcfg::grub;
 use psboot_formats::bls::{Entry, vercmp};
 use std::fs;
@@ -119,7 +119,7 @@ fn os_name(root: Mounted) -> String {
         .iter()
         .find_map(|f| psboot_rt::read_text(root.real(f)?, RELEASE_MAX).ok())
         .unwrap_or_default();
-    first(&rel, &NAME).unwrap_or("Linux").to_string()
+    psboot_formats::bls::os_name(&rel).unwrap_or("Linux").to_string()
 }
 
 /// Their ids: [`ID`] and the kernel's file name, lowercase; from the second entry of a kernel on, `@<n>` after

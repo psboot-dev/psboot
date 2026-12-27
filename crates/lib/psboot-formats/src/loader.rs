@@ -28,6 +28,13 @@ pub enum OnError {
     Auto,
 }
 
+impl OnError {
+    /// Whether to restart after an entry that did not start, `tries_left` before its boot was counted, if it was.
+    pub fn restarts(self, tries_left: Option<u32>) -> bool {
+        self == OnError::Yes || (self == OnError::Auto && tries_left.is_some_and(|l| l > 0))
+    }
+}
+
 /// loader.conf's `secure-boot-enroll`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
@@ -236,6 +243,13 @@ pub fn choose(entry: Option<String>, menu: Option<u64>, a: &Asked, c: &Conf) -> 
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn a_restart_after_an_entry_that_did_not_start() {
+        // When asked for, or its boot was counted and tries are left.
+        assert!(OnError::Yes.restarts(None) && OnError::Auto.restarts(Some(2)));
+        assert!(!OnError::Auto.restarts(Some(0)) && !OnError::Auto.restarts(None) && !OnError::No.restarts(Some(2)));
+    }
 
     #[test]
     fn loader_conf() {
