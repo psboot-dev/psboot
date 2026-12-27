@@ -146,8 +146,6 @@ fn menu(
             pick => return (pick, None),
         }
     }
-    let has_advanced = || !advanced_items().0.is_empty();
-    let offered = has_advanced();
     let new = r.fresh.and_then(|(dev, id)| all.iter().position(|a| a.dev == dev && a.id == id));
     let start =
         dev.filter(|_| there.is_none()).map(|dev| start_on(&own().collect::<Vec<_>>(), roots, dev, wants, rows.len()));
@@ -162,16 +160,13 @@ fn menu(
         (false, None) => 0,
         (false, Some(i)) => groups.iter().position(|g| g.all.contains(&i)).unwrap_or(entries + i - rows.len()),
     };
-    if offered {
-        shown.push(advanced_item());
-        if r.advanced.is_some() {
-            return (advanced(roots, r.advanced), Some(shown.len() - 1));
-        }
+    shown.push(advanced_item());
+    if r.advanced.is_some() {
+        return (advanced(roots, r.advanced), Some(shown.len() - 1));
     }
     let late = RefCell::new(vec![]);
     let tools = || items(Place::Corner).into_iter().map(|f| f.item).collect();
-    // What brings Advanced changes the menu too; what comes in one there already does not.
-    let news = || came(&late) || (!offered && has_advanced());
+    let news = || came(&late);
     let kinds = kinds(&shown, &at);
     let hot = |h, sel| typed_key(h, sel, &at, &kinds);
     // As in systemd-boot, the one an entry's own key held for the hidden menu stands for boots; else the menu shows.
@@ -443,7 +438,7 @@ pub(crate) use items::{items, listed};
 pub(crate) use submenu::looked;
 #[cfg(test)]
 pub(crate) use submenu::notes_in;
-use submenu::{CAME, advanced, advanced_items, opened};
+use submenu::{CAME, advanced, opened};
 pub(crate) use submenu::{behind, came, looking, submenus, take_behind};
 pub(crate) use versions::grouped;
 

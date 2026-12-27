@@ -1,5 +1,5 @@
 //! Advanced, Settings, the plugins' own menus, and the root looked for behind the menu.
-use super::hot::{ended, kinds, typed_key};
+use super::hot::{ended, keys_page, kinds, typed_key};
 use super::items::{Found, items, listed};
 use super::{Pick, Resume, Row, SETTINGS, console, notes, shell, waited};
 use crate::{Behind, Picked, Place, Plugin, Root, Step, Submenu, log, plugins, themes, ui};
@@ -28,7 +28,7 @@ pub(crate) fn submenus() -> Vec<(&'static dyn Plugin, Submenu)> {
 }
 
 /// What an item of Advanced is.
-pub(super) enum Of {
+enum Of {
     Found(Found),
     Own(&'static dyn Plugin, Submenu),
     Settings,
@@ -36,7 +36,7 @@ pub(super) enum Of {
 }
 
 /// Advanced's items: each plugin's, then its own menu, in the plugins' order; Settings and Power last.
-pub(super) fn advanced_items() -> (Vec<ui::Item>, Vec<Of>) {
+fn advanced_items() -> (Vec<ui::Item>, Vec<Of>) {
     let (mut found, mut own) = (items(Place::Advanced), submenus());
     let mut all = vec![];
     for p in plugins() {
@@ -50,9 +50,7 @@ pub(super) fn advanced_items() -> (Vec<ui::Item>, Vec<Of>) {
         look: ui::Look::system(icon, title, ui::accent::SYSTEM),
         ..Default::default()
     };
-    if !settings_items().is_empty() {
-        all.push((own("advanced", "Settings"), Of::Settings));
-    }
+    all.push((own("advanced", "Settings"), Of::Settings));
     if !items(Place::Power).is_empty() {
         all.push((own("power", "Power"), Of::Power));
     }
@@ -108,14 +106,33 @@ pub(super) fn advanced(roots: &[Root], mut at: Option<Row>) -> Pick {
     }
 }
 
-/// An item of Settings: a plugin's in a place, or None for Theme.
-type Setting = (ui::Item, Option<(Found, Place)>);
+/// What an item of Settings is.
+enum Set {
+    Found(Found, Place),
+    Theme,
+    Keys,
+}
 
-/// The corner's icons, what the plugins put in [`SETTINGS`], and Theme when a theme is installed.
+type Setting = (ui::Item, Set);
+
+/// The corner's icons, Theme when a theme is installed, what the plugins put in [`SETTINGS`], and the menu's keys.
 fn settings_items() -> Vec<Setting> {
-    let corner = items(Place::Corner).into_iter().map(|f| (row(&f.item), Some((f, Place::Corner))));
-    let own = items(SETTINGS).into_iter().map(|f| (f.item.clone(), Some((f, SETTINGS))));
-    corner.chain(themes::offered().then(|| (themes::item(), None))).chain(own).collect()
+    let corner = items(Place::Corner).into_iter().map(|f| (row(&f.item), Set::Found(f, Place::Corner)));
+    let own = items(SETTINGS).into_iter().map(|f| (f.item.clone(), Set::Found(f, SETTINGS)));
+    corner
+        .chain(themes::offered().then(|| (themes::item(), Set::Theme)))
+        .chain(own)
+        .chain([(keys(), Set::Keys)])
+        .collect()
+}
+
+fn keys() -> ui::Item {
+    ui::Item {
+        title: "Keys".into(),
+        root: "What each key does in the boot menu".into(),
+        look: ui::Look::system("file", "Keys", ui::accent::SYSTEM),
+        ..Default::default()
+    }
 }
 
 /// A corner icon as a row: what it says of itself, at the end.
@@ -148,11 +165,12 @@ fn settings() -> Picked {
             ui::Choice::Boot(i) => {
                 default = i;
                 match all.get(i) {
-                    Some((_, Some((f, place)))) => match f.plugin.picked(*place, f.n) {
+                    Some((_, Set::Found(f, place))) => match f.plugin.picked(*place, f.n) {
                         Picked::Nothing => {}
                         done => return done,
                     },
-                    Some((_, None)) => themes::picker(console().is_some()),
+                    Some((_, Set::Theme)) => themes::picker(console().is_some()),
+                    Some((_, Set::Keys)) => keys_page(),
                     None => return Picked::Nothing,
                 }
             }
