@@ -109,7 +109,7 @@ fn sure(a: &At) -> bool {
     a.why.as_ref().is_none_or(|why| ui::confirm(title(), &format!("Boot {}?", a.title), why))
 }
 
-/// The boot menu, starting on the first of `wants` there is, an entry of root `dev` or an item after the
+/// The boot menu, starting on the first of `wants` there is, an entry ([`looked_in`]) or an item after the
 /// entries, else on that root's first. With what it picks, the place in it of what was picked, to start on when it
 /// shows again.
 fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Option<ui::Hot>) -> (Pick, Option<usize>) {
@@ -126,10 +126,8 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
     }
     let has_advanced = || !advanced_items().0.is_empty();
     let advanced = has_advanced();
-    let start = dev.filter(|_| there.is_none()).map(|dev| {
-        let before: usize = own().take_while(|x| x.dev != dev).map(|x| x.entries.len()).sum();
-        start_on(roots, dev, wants, before, rows.len())
-    });
+    let start =
+        dev.filter(|_| there.is_none()).map(|dev| start_on(&own().collect::<Vec<_>>(), roots, dev, wants, rows.len()));
     let groups = grouped(&all, start.unwrap_or(0));
     let at: Vec<At> = groups.iter().map(|g| all[g.head].clone()).collect();
     let entries = groups.len();
@@ -189,14 +187,16 @@ fn menu(roots: &[Root], dev: Option<&Path>, wants: &[Want], r: Resume, held: Opt
     (pick, last)
 }
 
-/// The item the menu starts on for root `dev`, whose entries come after `before` others: the first of `wants`
-/// there is, else its first.
-fn start_on(roots: &[Root], dev: &Path, wants: &[Want], before: usize, entries: usize) -> usize {
-    match roots.iter().find(|x| x.dev == dev).and_then(|x| spot(&x.entries, wants)) {
-        Some(Spot::Item(Place::Entries, k)) => entries + k,
-        Some(Spot::Entry(n)) => (before + n).min(entries.saturating_sub(1)),
-        _ => before.min(entries.saturating_sub(1)),
-    }
+/// The item the menu starts on for root `dev`, the `entries` of `shown` before the plugins' items: the first of
+/// `wants` there is, else its first.
+fn start_on(shown: &[&Root], roots: &[Root], dev: &Path, wants: &[Want], entries: usize) -> usize {
+    let before = |d: &Path| shown.iter().take_while(|x| x.dev != d).map(|x| x.entries.len()).sum::<usize>();
+    let at = match spot(&looked_in(roots, dev), wants) {
+        Some(Spot::Item(Place::Entries, k)) => return entries + k,
+        Some(Spot::Entry(r, n)) => before(&r.dev) + n,
+        _ => before(dev),
+    };
+    at.min(entries.saturating_sub(1))
 }
 
 /// What `choice` in the boot menu picks: its entries at `at`, then the plugins' items `more`, then Advanced;
@@ -383,8 +383,8 @@ mod submenu;
 mod versions;
 use editor::edit;
 use hot::{ended, kinds, shortcut, typed_key};
-use items::{Found, Spot, advanced_item, restart_look, spot};
-pub(crate) use items::{first_of, item_ids, look_of, pick_item};
+use items::{Found, Spot, advanced_item, looked_in, restart_look, spot};
+pub(crate) use items::{first_of, item_ids, look_of, pick_item, root_with};
 pub(crate) use items::{items, listed};
 #[cfg(test)]
 pub(crate) use submenu::looked;
@@ -426,9 +426,8 @@ mod tests {
         assert_eq!([ui::Hot::Restart, ui::Hot::Off].map(power_role)[..], roles);
     }
 
-    #[test]
-    fn the_entry_wanted_and_the_preferred_one_with_tries_left() {
-        let e = |name: &str, bad| disk::Choice {
+    fn e(name: &str, bad: bool) -> disk::Choice {
+        disk::Choice {
             id: format!("id-{name}"),
             name: name.into(),
             title: name.into(),
@@ -438,18 +437,60 @@ mod tests {
             uki_url: None,
             bad,
             program: false,
+        }
+    }
+
+    fn root(dev: &str, entries: &[&str]) -> Root {
+        let entries = entries.iter().map(|n| e(n, false)).collect();
+        Root { dev: dev.into(), spec: String::new(), name: String::new(), entries }
+    }
+
+    /// An XBOOTLDR and the ESP of psboot's disk, another disk and a network's, as the scan has them; the nodes are
+    /// any that are there.
+    #[test]
+    fn the_entry_wanted_on_another_root() {
+        let (esp, boot, other, net) = ("/dev/null", "/dev/zero", "/dev/full", "/tmp");
+        let roots = [
+            root(esp, &["uki.efi", "both.conf"]),
+            root(boot, &["a.conf", "both.conf"]),
+            root(other, &["uki.efi", "far.conf", "a.conf"]),
+            root(net, &["net.conf"]),
+        ];
+        let w = |names: &[&str]| -> Vec<Want> {
+            names.iter().map(|n| Want { name: n.to_string(), good: false, once: false }).collect()
         };
-        let entries = [e("a.conf", false), e("b-2.conf", true), e("b-1.conf", false)];
+        let at = |dev: &str, names: &[&str]| {
+            let shown: Vec<&Root> = roots.iter().collect();
+            let (dev, wants) = (Path::new(dev), w(names));
+            (root_with(&roots, dev, &wants), start_on(&shown, &roots, dev, &wants, 8))
+        };
+        let on = |dev: &str, n: usize| (PathBuf::from(dev), n);
+        assert_eq!(at(boot, &["both.conf"]), on(boot, 3), "the default root's own first");
+        assert_eq!(at(boot, &["uki.efi"]), on(esp, 0), "then psboot's own disk");
+        assert_eq!(at(boot, &["far.conf"]), on(other, 5), "then another");
+        assert_eq!(at(boot, &["uki.efi", "a.conf"]), on(esp, 0), "asked for once, before the default one");
+        assert_eq!(at(boot, &["gone.conf", "a*"]), on(boot, 2));
+        // Nowhere, or only on what is no disk: the default root's first.
+        assert_eq!(at(boot, &["gone.conf"]), on(boot, 2));
+        assert_eq!(at(boot, &["net.conf"]), on(boot, 2));
+        // A root that is no disk is left for no disk's entry.
+        assert_eq!(at(net, &["a.conf"]), on(net, 7));
+    }
+
+    #[test]
+    fn the_entry_wanted_and_the_preferred_one_with_tries_left() {
+        let r = Root { entries: vec![e("a.conf", false), e("b-2.conf", true), e("b-1.conf", false)], ..root("", &[]) };
+        let entries = &r.entries;
         let w = |name: &str, good| Want { name: name.into(), good, once: false };
-        assert_eq!(entry_at(&entries, &w("B-*", false)), Some(1), "LoaderEntryDefault takes one out of tries");
-        assert_eq!(entry_at(&entries, &w("b-*", true)), Some(2), "LoaderEntryPreferred passes it over");
+        assert_eq!(entry_at(entries, &w("B-*", false)), Some(1), "LoaderEntryDefault takes one out of tries");
+        assert_eq!(entry_at(entries, &w("b-*", true)), Some(2), "LoaderEntryPreferred passes it over");
         assert_eq!(
-            (entry_at(&entries, &w("id-a.conf", true)), entry_at(&entries, &w("b-2.conf", true))),
+            (entry_at(entries, &w("id-a.conf", true)), entry_at(entries, &w("b-2.conf", true))),
             (Some(0), None)
         );
         // The first that names something: the preferred one is out of tries, so the default.
-        let at = |wants: &[Want]| match spot(&entries, wants) {
-            Some(Spot::Entry(n)) => Some(n),
+        let at = |wants: &[Want]| match spot(&[&r], wants) {
+            Some(Spot::Entry(_, n)) => Some(n),
             _ => None,
         };
         assert_eq!(at(&[w("b-2.conf", true), w("gone.conf", false), w("a*", false)]), Some(0));
