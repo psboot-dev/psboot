@@ -48,6 +48,12 @@ pub(super) fn spot(entries: &[disk::Choice], wants: &[Want]) -> Option<Spot> {
         .find_map(|w| entry_at(entries, w).map(Spot::Entry).or_else(|| item_at(w).map(|(p, k)| Spot::Item(p, k))))
 }
 
+/// Whether the first of `wants`, if any, is an entry of root `dev`.
+pub(crate) fn first_of(roots: &[Root], dev: &Path, wants: &[Want]) -> bool {
+    let entries = roots.iter().filter(|r| r.dev == dev).flat_map(|r| &r.entries);
+    wants.first().is_none_or(|w| entries.clone().any(|e| w.is(&e.id, &e.name, e.bad)))
+}
+
 /// Without a menu: when what is asked for is a plugin's item (`auto-windows`, or once `auto-reboot`) and not
 /// an entry of root `dev`, it is picked as in the menu; back from it, it did not start.
 pub(crate) fn pick_item(roots: &[Root], dev: &Path, wants: &[Want]) {

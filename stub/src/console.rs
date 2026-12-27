@@ -4,12 +4,13 @@ use crate::efi;
 use crate::file::{self, File};
 use crate::vars;
 use alloc::string::String;
+use core::ptr::null_mut;
 use psboot_formats::loader::{self, Asked, Choice, Conf};
 use uefi_raw::protocol::console::{GraphicsOutputProtocol, InputKey, SimpleTextInputProtocol};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
-use uefi_raw::table::boot::BootServices;
+use uefi_raw::table::boot::{BootServices, EventType, TimerDelay, Tpl};
 use uefi_raw::table::system::SystemTable;
-use uefi_raw::{Boolean, Status};
+use uefi_raw::{Boolean, Event, Status};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
@@ -177,22 +178,53 @@ pub unsafe fn set(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol)
     }
 }
 
-/// Whether a key is pressed or held at the firmware's console as the stub starts, for systemd-boot's hidden menu:
-/// psboot looks again once Linux has its keyboards, which on some machines come seconds late. Only a key a person
-/// types counts: a serial line without a terminal reads as 0xff.
-pub unsafe fn key(st: &SystemTable, bs: &BootServices) -> bool {
-    let input = st.stdin;
-    if input.is_null() {
-        return false;
+/// Whether a key is pressed or held at the firmware's console in the stub's first [`KEY_WAIT`], for systemd-boot's
+/// hidden menu, other work going on meanwhile: psboot looks again once Linux has its keyboards, which on some machines
+/// come seconds late.
+pub struct Key {
+    /// Signaled once the time is over; none where the firmware gave none.
+    timer: Option<Event>,
+    over: bool,
+}
+
+/// 50 ms, in the firmware's 100 ns.
+const KEY_WAIT: u64 = 500_000;
+
+impl Key {
+    pub unsafe fn new(bs: &BootServices) -> Key {
+        let mut timer = null_mut();
+        let set = unsafe {
+            (bs.create_event)(EventType::TIMER, Tpl::APPLICATION, None, null_mut(), &mut timer) == Status::SUCCESS
+                && (bs.set_timer)(timer, TimerDelay::RELATIVE, KEY_WAIT) == Status::SUCCESS
+        };
+        Key { timer: set.then_some(timer), over: false }
     }
-    (0..5).any(|_| {
+
+    /// One until now. Only a key a person types counts: a serial line without a terminal reads as 0xff.
+    pub unsafe fn now(&self, st: &SystemTable) -> bool {
+        let input = st.stdin;
         let mut k = InputKey::default();
-        let got = unsafe { ((*input).read_key_stroke)(input, &mut k) } == Status::SUCCESS;
-        if !got {
+        !input.is_null()
+            && unsafe { ((*input).read_key_stroke)(input, &mut k) } == Status::SUCCESS
+            && (k.scan_code != 0 || (0x08..0x7f).contains(&k.unicode_char))
+    }
+
+    /// One until the time is over, waiting for what is left of it.
+    pub unsafe fn waited(&mut self, st: &SystemTable, bs: &BootServices) -> bool {
+        // As many looks as fill the time where there is no timer.
+        for _ in 0..5 {
+            if unsafe { self.now(st) } {
+                return true;
+            }
+            self.over |= self.timer.is_some_and(|t| unsafe { (bs.check_event)(t) } == Status::SUCCESS);
+            if self.over {
+                return false;
+            }
             let _ = unsafe { (bs.stall)(10_000) };
         }
-        got && (k.scan_code != 0 || (0x08..0x7f).contains(&k.unicode_char))
-    })
+        self.over = true;
+        unsafe { self.now(st) }
+    }
 }
 
 /// Whether the firmware has a console input of a device beside the one that joins them all: a fast boot may leave the

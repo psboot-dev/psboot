@@ -1,6 +1,6 @@
 use crate::{Opts, Root, bli, disk, each, log, menu, modules, no_menu, opts, plugins};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -236,30 +236,38 @@ pub(crate) fn disk_first() -> Option<PathBuf> {
     if !modules::disks_only() {
         return None;
     }
-    let end = Instant::now() + OWN_DISK;
+    let mut end = Instant::now() + OWN_DISK;
     let own = loop {
         match home::started_node() {
             Some(d) => break d,
-            None if Instant::now() < end => sleep(Duration::from_millis(10)),
+            // From the last driver on.
+            None if !modules::settled(Duration::ZERO) => end = Instant::now() + OWN_DISK,
+            None if Instant::now() < end => {}
             None => return None,
         }
+        sleep(Duration::from_millis(5));
     };
+    // A disk opens once all its partitions are there.
+    let disk = own.file_name().and_then(|n| n.to_str()).map(psboot_blk::root::disk_of);
+    let _ = disk.map(|d| fs::File::open(Path::new("/dev").join(d)));
     // What its partition says of this boot, before anything else is looked at.
     home::find();
     if disk::peek(&own).is_ok() {
-        let mnt = std::path::Path::new(crate::MNT);
+        let mnt = Path::new(crate::MNT);
         psboot_core::config::found(&own, mnt, home::on(&own, mnt).as_deref());
         disk::umount(psboot_rt::MNT_C);
     }
     bli::read(None);
     let mut o = opts();
     bli::apply(&mut o);
-    if !no_menu(&o) || o.shell || switch("disk_first") != Some(true) {
+    if !no_menu(&o) || o.shell || switch("disk_first") == Some(false) {
         return None;
     }
     let specs: Vec<&str> = o.root.as_deref().into_iter().collect();
     let on_own = |d: &PathBuf| d.file_name().and_then(|n| n.to_str()).is_some_and(home::holds_own_dir);
-    look(&specs, false).filter(|d| !specs.is_empty() || on_own(d))
+    let find = || look(&specs, false).filter(|d| !specs.is_empty() || on_own(d));
+    // Another disk, or another part of its file system, may come later.
+    find().or_else(|| modules::first().then(find)?)
 }
 
 /// Every root on the disks, the plugins looking on.

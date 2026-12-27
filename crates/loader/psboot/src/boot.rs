@@ -39,7 +39,7 @@ pub struct Boot {
 const KEXEC_DEVICE_TIMEOUT: Duration = Duration::from_secs(3);
 /// [`quiet`] where the next kernel sets every device up anew: enough for a USB keyboard that is being found, which
 /// [`late_key_menu`] then asks.
-const QUIET: Duration = Duration::from_millis(300);
+pub(crate) const QUIET: Duration = Duration::from_millis(300);
 
 /// A kernel, its initramfs and its arguments.
 pub(crate) type Files = (PathBuf, PathBuf, Vec<String>);

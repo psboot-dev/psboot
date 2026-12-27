@@ -406,17 +406,23 @@ pub unsafe fn dir_option(bs: &BootServices, li: &LoadedImageProtocol) -> Option<
     Some(b)
 }
 
-/// Whether the image `li` came from a disk whose drivers psboot knows by their kind alone (`psboot.disk_first`): NVMe,
-/// SATA, SCSI or ATA, and not over USB.
-pub unsafe fn on_disk(bs: &BootServices, li: &LoadedImageProtocol) -> bool {
-    !li.device_handle.is_null() && unsafe { efi::device_path(bs, li.device_handle) }.is_some_and(plain_disk)
+/// `psboot.disk_first` for an image `li` from a disk whose drivers psboot knows by their kind alone: NVMe, SATA, SCSI
+/// or ATA, and not over USB.
+pub unsafe fn disk_first(bs: &BootServices, li: &LoadedImageProtocol) -> Option<&'static [u8]> {
+    let handle = Some(li.device_handle).filter(|h| !h.is_null())?;
+    disk_first_on(unsafe { efi::device_path(bs, handle) }?)
 }
 
-fn plain_disk(path: &[u8]) -> bool {
+fn disk_first_on(path: &[u8]) -> Option<&'static [u8]> {
     use DeviceSubType as S;
     let has = |subs: &[S]| devpath::nodes(path).any(|n| subs.iter().any(|&s| n.is(DeviceType::MESSAGING, s)));
-    has(&[S::MESSAGING_NVME_NAMESPACE, S::MESSAGING_SATA, S::MESSAGING_SCSI, S::MESSAGING_ATAPI])
-        && !has(&[S::MESSAGING_USB, S::MESSAGING_USB_CLASS, S::MESSAGING_USB_WWID])
+    if has(&[S::MESSAGING_USB, S::MESSAGING_USB_CLASS, S::MESSAGING_USB_WWID]) {
+        None
+    } else if has(&[S::MESSAGING_NVME_NAMESPACE]) {
+        Some(b"psboot.disk_first=nvme")
+    } else {
+        has(&[S::MESSAGING_SATA, S::MESSAGING_SCSI, S::MESSAGING_ATAPI]).then_some(b"psboot.disk_first=1")
+    }
 }
 
 /// Sets them; whether this stub is the boot loader. `start`: the counter at its start.
@@ -537,12 +543,14 @@ mod tests {
             nodes.iter().chain(&[(0x7f, 0xff)]).flat_map(|&(t, s)| [t, s, 4, 0]).collect()
         };
         let (pci, hd) = ((1, 1), (4, 1));
-        for disk in [23, 18, 2, 1] {
-            assert!(plain_disk(&path(&[pci, (3, disk), hd])), "{disk}");
+        let first = |nodes: &[(u8, u8)]| disk_first_on(&path(nodes));
+        assert_eq!(first(&[pci, (3, 23), hd]), Some(&b"psboot.disk_first=nvme"[..]));
+        for disk in [18, 2, 1] {
+            assert_eq!(first(&[pci, (3, disk), hd]), Some(&b"psboot.disk_first=1"[..]), "{disk}");
         }
-        assert!(!plain_disk(&path(&[pci, (3, 5), hd])), "USB");
-        assert!(!plain_disk(&path(&[pci, (3, 5), (3, 2), hd])), "SCSI over USB");
-        assert!(!plain_disk(&path(&[pci, (3, 29), hd])), "eMMC");
-        assert!(!plain_disk(&path(&[pci, (3, 11), (3, 24)])), "a network's");
+        assert_eq!(first(&[pci, (3, 5), hd]), None, "USB");
+        assert_eq!(first(&[pci, (3, 5), (3, 2), hd]), None, "SCSI over USB");
+        assert_eq!(first(&[pci, (3, 29), hd]), None, "eMMC");
+        assert_eq!(first(&[pci, (3, 11), (3, 24)]), None, "a network's");
     }
 }

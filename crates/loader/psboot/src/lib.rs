@@ -121,9 +121,11 @@ pub fn screen() {
 /// The drivers, as devices come: the disks' alone where psboot-stub found that a boot without a menu needs no others
 /// (`psboot.disk_first`), until something else does ([`modules::all`]). Not when an entry did not start: the menu.
 pub fn autoload() {
-    match psboot_rt::kernel_switch("disk_first") == Some(true) && !Path::new(scratch::AGAIN).exists() {
-        true => modules::autoload_disks(),
-        false => modules::autoload(),
+    let disk = kernel_option("disk_first").filter(|_| !Path::new(scratch::AGAIN).exists());
+    match disk.as_deref() {
+        Some("nvme") => modules::autoload_disks(true),
+        Some(v) if boolean(v) == Some(true) => modules::autoload_disks(false),
+        _ => modules::autoload(),
     }
 }
 
@@ -155,13 +157,13 @@ fn no_menu(o: &Opts) -> bool {
 /// systemd-boot's hidden menu: a key held or pressed as psboot starts shows it, and it waits; an entry's own key
 /// (`1` to `9`, `l`, `w`, `a`, `s`) boots that entry instead, which the menu finds (this returns the key), and
 /// shows it where there is none. So do an entry that did not start ([`failed_boot`]) and no root to boot (`lost`).
-fn held(o: &mut Opts, lost: bool) -> Option<ui::Hot> {
+fn held(o: &mut Opts, lost: bool, keys: ui::Listening) -> Option<ui::Hot> {
     let again = Path::new(scratch::AGAIN).exists();
     if !o.hidden || never_menu(o) {
         return None;
     }
     // With the disks' drivers alone the firmware was asked, and there is no keyboard yet.
-    let key = if again || lost || modules::disks_only() { None } else { ui::held() };
+    let key = if again || lost || modules::disks_only() { None } else { ui::held(keys) };
     let entry = key.flatten().filter(|h| matches!(h, ui::Hot::Entry(_) | ui::Hot::Next(_)));
     let why = match (again, lost, key) {
         (true, ..) => "back from an entry or a shell: the boot menu",
@@ -219,6 +221,7 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
             Err(e) => log!("{e}: nothing boots by itself"),
         }
         fs::create_dir_all(MNT).ok();
+        let keys = ui::listen();
         let mut roots = scan();
         let mut o = reread(dev.as_deref().ok());
         // The root's own loader.conf asks for a menu, as one on psboot's partition would have before.
@@ -226,7 +229,15 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
             modules::all();
             roots = scan();
         }
-        let key = held(&mut o, dev.is_err());
+        // Another system asked for by name may be on a disk that comes later.
+        if let Ok(dev) = &dev
+            && !menu::first_of(&roots, dev, &menu::wanted(&o))
+            && modules::first()
+        {
+            boot::settle(boot::QUIET);
+            roots = scan();
+        }
+        let key = held(&mut o, dev.is_err(), keys);
         ui::beeps(bli::beep());
         screen = if no_menu(&o) { None } else { screen.or_else(|| Some(ui::start(|| load_modules("menu")))) };
         firmware::auto(screen.is_some());

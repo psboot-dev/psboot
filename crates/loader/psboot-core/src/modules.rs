@@ -7,15 +7,20 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// When a device last came or went or a driver was last loaded, and the modprobes that run.
 static STIRRED: Mutex<Option<Instant>> = Mutex::new(None);
 static LOADING: AtomicUsize = AtomicUsize::new(0);
 
+/// [`autoload_disks`]' look at the devices there are, until [`first`] waited for it.
+static FIRST: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
 /// Only the disks' drivers load ([`autoload_disks`]), until [`all`].
 static DISKS_ONLY: AtomicBool = AtomicBool::new(false);
+/// Of those NVMe's alone, until [`first`]: a module's start waits for every port of a SATA controller that starts too.
+static NVME_ONLY: AtomicBool = AtomicBool::new(false);
 /// Held while [`all`] loads them; [`wait_all`] waits on it.
 static ALL: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
 
@@ -31,16 +36,37 @@ pub fn disks_only() -> bool {
     DISKS_ONLY.load(Ordering::Acquire)
 }
 
-/// [`autoload`] for the disks' controllers and disks alone: the other devices stay as the firmware left them.
-pub fn autoload_disks() {
+/// [`autoload`] for the disks' controllers and disks alone (`nvme`: NVMe's, until [`first`]): the other devices stay as
+/// the firmware left them. It returns at once, as a disk is there before the last controller's driver: `first` waits,
+/// and [`settled`] says no until then.
+pub fn autoload_disks(nvme: bool) {
+    NVME_ONLY.store(nvme, Ordering::Release);
     DISKS_ONLY.store(true, Ordering::Release);
-    autoload();
+    LOADING.fetch_add(1, Ordering::Relaxed);
+    let first = thread::spawn(|| {
+        autoload();
+        LOADING.fetch_sub(1, Ordering::Relaxed);
+    });
+    *FIRST.lock().unwrap_or_else(|e| e.into_inner()) = Some(first);
+}
+
+/// Waits until the drivers of all disks there are loaded, after [`autoload_disks`]; false when something did before.
+pub fn first() -> bool {
+    let Some(first) = FIRST.lock().unwrap_or_else(|e| e.into_inner()).take() else { return false };
+    let _ = first.join();
+    if NVME_ONLY.swap(false, Ordering::AcqRel) {
+        coldplug();
+    }
+    true
 }
 
 /// After [`autoload_disks`] the other devices' drivers too, from now on; else nothing. They are loaded once it returns.
 pub fn all() {
     let _loading = ALL.0.lock().unwrap_or_else(|e| e.into_inner());
     if DISKS_ONLY.swap(false, Ordering::AcqRel) {
+        // modprobe does not wait for a module that another one is loading.
+        NVME_ONLY.store(false, Ordering::Release);
+        first();
         if let Some(f) = BEFORE_ALL.get() {
             f();
         }
@@ -65,6 +91,11 @@ fn disk(alias: &str) -> bool {
         Some((bus, _)) => bus == "scsi",
         None => false,
     }
+}
+
+/// Whether the device is an NVMe disk or a controller that may have some behind it: PCI's classes 0108 and 0104 (VMD).
+fn nvme(alias: &str) -> bool {
+    alias.starts_with("pci:") && ["bc01sc08", "bc01sc04"].iter().any(|c| alias.contains(c))
 }
 
 fn stir() {
@@ -123,7 +154,8 @@ pub fn coldplug() {
 
 fn load(mut aliases: Vec<String>) {
     if disks_only() {
-        aliases.retain(|a| disk(a));
+        let nvme_only = NVME_ONLY.load(Ordering::Acquire);
+        aliases.retain(|a| if nvme_only { nvme(a) } else { disk(a) });
     }
     aliases.sort();
     aliases.dedup();
@@ -194,6 +226,7 @@ mod tests {
             "scsi:t-0x00",
         ] {
             assert!(disk(a), "{a}");
+            assert_eq!(nvme(a), a.contains("sc08") || a.contains("sc04"), "{a}");
         }
         for a in [
             "pci:v00008086d0000A0EDsv00000000sd00000000bc0Csc03i30",
