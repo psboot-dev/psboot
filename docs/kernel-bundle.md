@@ -119,9 +119,9 @@ group, or root's password where neither sudo nor polkit makes such a group admin
 `PSBOOT_BUNDLE_RUN=` puts a platform's own units, udev rules and, in `psboot-kernel/bin`, programs beside them.
 
 What the machine wants and is not the kernel's (a Mac's speakers need a daemon) is the platform's own affair: a program
-`hook` among `PSBOOT_BUNDLE_FILES=`, which an install runs for the new root once the bundle is in it, and `psbootctl
-setup` for the system it runs in, as `sudo /var/lib/psboot/kernel/hook setup /` does ([contracts.md](contracts.md),
-"Kernel bundle").
+`hook` among `PSBOOT_BUNDLE_FILES=`, which an install runs for the new root once the bundle is in it, `psbootctl setup`
+for the system it runs in, as `sudo /var/lib/psboot/kernel/hook setup /` does, and with systemd the bundle itself, each
+time a system came up on it ([contracts.md](contracts.md), "Kernel bundle").
 
 ## Making one
 

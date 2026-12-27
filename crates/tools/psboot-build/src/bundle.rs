@@ -464,6 +464,11 @@ mod tests {
         }
         let wants = get("usr/lib/psboot-kernel/run/systemd/system/sysinit.target.wants/psboot-kernel.service");
         assert_eq!(wants.unwrap(), (cpio::LINK | 0o777, &b"../psboot-kernel.service"[..]));
+        let (hook, wants) = ("psboot-kernel-hook.service", format!("{systemd}/system/multi-user.target.wants"));
+        let unit = String::from_utf8_lossy(get(&format!("{systemd}/system/{hook}")).unwrap().1);
+        assert!(unit.contains("\nExecCondition=/bin/sh /run/psboot-kernel/came-up.sh\n"), "{unit}");
+        assert!(unit.contains(&format!("/var/{DIR}/{} good /'\n", psboot_formats::kernel_bundle::HOOK)), "{unit}");
+        assert_eq!(get(&format!("{wants}/{hook}")).unwrap().1, format!("../{hook}").as_bytes());
         // psbootctl's units run the bundle's, on the psboot.efi in /var.
         assert_eq!(
             get("usr/lib/psboot-kernel/run/psboot-kernel/bin/psbootctl").unwrap(),

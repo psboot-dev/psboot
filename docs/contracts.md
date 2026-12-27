@@ -136,9 +136,12 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   there, / is a mount, the machine's /dev, /proc and /sys, a /tmp and the install's /etc/resolv.conf), without a
   terminal. Nothing is mounted in `<root>`: a hook that chroots into it mounts what it needs there, and unmounts it. The
   network is the install's, and an install from a drive may have none. `setup`: the system that runs, its root `/`; run
-  by `psbootctl setup` there, or whoever sets a bundle up, as root. It may be run again, and does nothing and exits 0
-  for an event it does not know. Its output goes to the log. Any exit status but 0 is a failure, which is logged and
-  stops nothing: what a boot needs is not for the hook.
+  by `psbootctl setup` there, or whoever sets a bundle up, as root. `good`: the system that runs, its root `/`, once it
+  came up on this bundle and `tries` is `good` (where psboot counts none, once it is up on this kernel); run at each
+  such start, as root, by the bundle's `psboot-kernel-hook.service`, so only where the init is systemd. It may be run
+  again, and does nothing and exits 0 for an event it does not know: a new event does not raise this contract's number.
+  Its output goes to the log. Any exit status but 0 is a failure, which is logged and stops nothing: what a boot needs is
+  not for the hook.
 - The artifact: an OCI artifact, a layer a file, named by its `org.opencontainers.image.title`. `vmlinuz`,
   `bundle.img`, `cmdline`, `release` and `native` must be there, and no file may be over 256 MiB: psboot-install
   takes none, and `psboot-build bundle` fails. psboot-install puts every other file it has beside them too, also one it
@@ -206,8 +209,8 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   empty `/run` mounted, then the initramfs' `/init`. Such a system runs `/run/psboot-kernel/os.sh` before it loads modules
   and in the background, once it is up, `/run/psboot-kernel/good.sh`, or `up.sh` there for updates too; `psbootctl setup`
   writes OpenRC's services for the three, `up.sh`'s in no runlevel.
-- A platform's own unit that waits for a bundle that came up good is ordered after `psboot-kernel-good.service` and has
-  `ExecCondition=/bin/sh /run/psboot-kernel/came-up.sh`, as platforms' psboot-asahi-sysext.service.
+- What a platform does once a bundle came up good is its hook's, at `good`. What that has to wait for besides is an
+  `After=` in a drop-in of `psboot-kernel-hook.service`, among `PSBOOT_BUNDLE_RUN=`'s files.
 - Programs in the archive's `usr/lib/psboot-kernel/run/psboot-kernel/bin/` (`PSBOOT_BUNDLE_RUN=`'s, and psbootctl with
   `PSBOOT_BUNDLE_PSBOOTCTL=`) are in `/run/psboot-kernel/bin/` in the OS, with SELinux's label of `/usr/bin/true`.
 - Boot counting: a deployment without its own `psboot-bless.service` is counted when it boots the bundle and `units`
