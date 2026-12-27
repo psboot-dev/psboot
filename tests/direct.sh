@@ -3,8 +3,8 @@
 # disk in QEMU, and what the OS finds must be the same: the entry, its arguments and initrds, the Boot Loader
 # Interface's variables, and the files' names after it. And what the stub leaves to psboot's Linux, here a stand-in that
 # says why.
+# Without /dev/kvm: under a runner's nested KVM either loader hangs now and then, and it is no faster.
 # Usage: tests/direct.sh <psboot-stub.efi> <vmlinuz, an EFI program> <out> [<case>...]
-#   KVM=1                      /dev/kvm
 #   OVMF=<OVMF_CODE.fd>        default: Ubuntu's; its variables beside it
 #   JOBS=<n>                   machines at once, default 4
 #   SYSTEMD_BOOT=<directory>   systemd-boot, its stub: default the distribution's
@@ -264,12 +264,10 @@ part() { # <image> <offset in MiB> <MiB> <directory>
     [ -z "$(ls -A "$4")" ] || (cd "$4" && find . -mindepth 1 -maxdepth 1 -print0 | xargs -0 -I{} mcopy -s -i "$1@@$2M" {} ::)
 }
 
-# Whether QEMU <pid> comes to the boot loader, as <serial> says: in a runner's nested KVM, OVMF now and then hangs
-# before it.
+# Whether QEMU <pid> comes to the boot loader, as <serial> says: OVMF now and then hangs before it.
 started() {
     local _
-    # 10 seconds with KVM, 45 without.
-    for _ in $(seq "$([ -n "${KVM:-}" ] && echo 20 || echo 90)"); do
+    for _ in $(seq 90); do
         ! grep -qa "BdsDxe: loading" "$2" 2> /dev/null || return 0
         kill -0 "$1" 2> /dev/null || return 0
         sleep 0.5
@@ -278,8 +276,7 @@ started() {
 }
 
 machine() { # <directory> <loader, an EFI program>: boots the disk of the case's directories, says what was found
-    local d="$1" n=0 cpu=max firmware="$OVMF" machine=(-machine q35) keys=() tpm=()
-    [ -z "${KVM:-}" ] || cpu=host
+    local d="$1" n=0 firmware="$OVMF" machine=(-machine q35) keys=() tpm=()
     mkdir -p "$d/esp"
     cp -r "$d/../esp" "$d/"
     mkdir -p "$d/esp/EFI/BOOT"
@@ -313,7 +310,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         fi
         n=0
         rm -f "$d/serial"
-        timeout "${LIMIT:-60}" qemu-system-x86_64 "${machine[@]}" "${tpm[@]}" -m 1024 ${KVM:+-enable-kvm} -cpu "$cpu" \
+        timeout "${LIMIT:-120}" qemu-system-x86_64 "${machine[@]}" "${tpm[@]}" -m 1024 -cpu max \
             -nodefaults -vga std -display none -no-reboot -serial "file:$d/serial" -device virtio-rng-pci \
             -drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$d/vars" \
             -drive "if=none,id=d,format=raw,file=$d/disk" -device nvme,drive=d,serial=1 &
