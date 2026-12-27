@@ -69,6 +69,7 @@ pub struct Args {
     pub help: bool,
     pub live: bool,
     pub to: Option<String>,
+    pub channel: Option<String>,
     pub settings: Option<String>,
     pub net: Option<String>,
     /// What is not an option; after `method`, everything.
@@ -99,6 +100,7 @@ impl Args {
                 "--live" => a.live = switch()?,
                 "-h" | "--help" => a.help = switch()?,
                 "--to" => a.to = Some(value()?),
+                "--channel" => a.channel = Some(value()?),
                 // psboot 0.1's.
                 "--catalog" => eprintln!("--catalog {} is not read any more: IMAGE is a reference", value()?),
                 "--settings" => a.settings = Some(value()?),
@@ -148,8 +150,8 @@ pub fn as_root() -> Res {
 
 /// A platform's installer program, `platform` with `program`: as the copy in the runtime, the step the method asks
 /// for; else the command its command line names, the program's own ([`Program::run`]) or one every installer has:
-/// `store IMAGE --to DRIVE`, `kernel [ROOT]`, `kernel --to DIR`, `method ARGS...`, `auto ROOT`, `clock`, and the words the
-/// installer runs its own program with ([`crate::dispatch`]). An error is a line of the log and exit status 1.
+/// `store IMAGE --to DRIVE`, `kernel [ROOT] [--channel NAME]`, `kernel --to DIR`, `method ARGS...`, `auto ROOT`, `clock`,
+/// and the words the installer runs its own program with ([`crate::dispatch`]). An error is a line of the log and exit status 1.
 pub fn main_with(platform: &'static dyn Platform, program: &'static dyn Program) -> ! {
     let _ = PROGRAM.set(program);
     set(platform);
@@ -178,8 +180,9 @@ pub fn main_with(platform: &'static dyn Platform, program: &'static dyn Program)
         let (bundle, signer) = (program.kernel_bundle(&a), program.kernel_signer(&a));
         end(program.kernel_variants(&a).and_then(|variants| match &a.to {
             Some(_) if !root.is_empty() => Err("kernel: a root or --to, not both".into()),
+            Some(_) if a.channel.is_some() => Err("kernel: --channel or --to, not both".into()),
             Some(dir) => kernel::for_psboot(Path::new(dir), bundle, &variants, signer),
-            None => kernel::command(root.first().copied(), bundle, &variants, signer),
+            None => kernel::command(root.first().copied(), a.channel.as_deref(), bundle, &variants, signer),
         }));
     }
     if let ["signed", dir, image, identity] = words[..] {

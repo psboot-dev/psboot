@@ -70,4 +70,10 @@ store's `psboot/images/kernel-<12 hex digits of its digest>`, where an install t
 
 A platform's workflow can sign its bundle with cosign, without a key (`PSBOOT_BUNDLE_IMAGE=` and
 `PSBOOT_BUNDLE_SIGNER=` of `psboot-build bundle`, `signer=` of the config; [contracts.md](contracts.md) has
-the files): psboot-install then takes nothing else under that name, and nothing signed before the bundle there. `psboot-install signed` checks one before it is pushed.
+the files): psboot-install then takes nothing else under that name, and nothing signed before the bundle there. `psboot-install signed` checks one
+before it is pushed.
+
+A platform can push its bundle in three channels, the tags `latest` (releases), `beta` (a prerelease for testers) and
+`pre` (every prerelease), each with `-<variant>` after it for a variant. `sudo /run/psboot-kernel/update kernel
+--channel beta` moves a system there, and its later updates follow; `--channel latest` goes back, to an older kernel
+too, while psboot on the ESP stays until a newer one comes.
