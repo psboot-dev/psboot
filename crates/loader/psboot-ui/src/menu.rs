@@ -144,6 +144,8 @@ pub enum Typed {
 /// What [`choose`] shows.
 pub struct Menu<'a> {
     pub title: &'a str,
+    /// What a list asks or is about, in full under its title.
+    pub about: &'a str,
     pub entries: &'a [Item],
     /// A row of tiles, the boot menu's; else a list.
     pub row: bool,
@@ -190,6 +192,7 @@ impl Default for Menu<'_> {
     fn default() -> Self {
         Menu {
             title: "",
+            about: "",
             entries: &[],
             row: false,
             tools: &Vec::new,
@@ -376,8 +379,8 @@ impl Keys<'_> {
 
 /// Shows the entries until one is picked, or the menu's seconds go by without input.
 pub fn choose(menu: Menu) -> Choice {
-    let Menu { title, entries, row, tools, default, secs, notes, bar, back, shell, news, hot: typed } = menu;
-    let state = hinted(back, shell) | if row { 0 } else { bind::LIST };
+    let Menu { title, about, entries, row, tools, default, secs, notes, bar, back, shell, news, hot: typed } = menu;
+    let state = hinted(back, shell) | if row { 0 } else { bind::LIST } | if bar().is_some() { bind::CANCEL } else { 0 };
     let n = entries.len();
     let mut items = entries.to_vec();
     let Some((tty, screen)) = menu_tty() else { return Choice::Boot(default) };
@@ -421,7 +424,7 @@ pub fn choose(menu: Menu) -> Choice {
                 (eased, eased_at) = (said.map(|b| ease(eased.as_ref(), b, dt)), Instant::now());
                 let t = Instant::now();
                 out.focus(at.focus.clone());
-                out.draw(title, &items, at.sel, left.zip(part), &notes, eased.as_ref(), state, &cur);
+                out.draw(title, about, &items, at.sel, left.zip(part), &notes, eased.as_ref(), state, &cur);
                 debug!("menu drawn in {} ms", t.elapsed().as_millis());
                 drawn = has;
                 if !std::mem::replace(&mut seen, true) {
@@ -443,7 +446,6 @@ pub fn choose(menu: Menu) -> Choice {
             }
             (eased, eased_at) = (Some(b), Instant::now());
         }
-        let turning = out.arrows(&cur);
         // systemd-boot's beeps, as many as the picked entry's place: each second of the countdown, and at a key.
         if beeped != Some((at.sel, left)) {
             beep::beep(at.sel + 1);
@@ -458,16 +460,7 @@ pub fn choose(menu: Menu) -> Choice {
         }
         let mut picked = None;
         let menu = Keys { items: &items[..n], row, state, hot: typed };
-        let (events, acts) = inputs.events(
-            Duration::from_millis(if turning {
-                16
-            } else if even {
-                33
-            } else {
-                100
-            }),
-            &mut cur,
-        );
+        let (events, acts) = inputs.events(Duration::from_millis(if even { 33 } else { 100 }), &mut cur);
         // A key held since before the menu is none of its keys, but stops the countdown.
         touched |= inputs.held();
         // A click on a BURG theme's button does its action, one on a hint what its key does.
@@ -479,10 +472,10 @@ pub fn choose(menu: Menu) -> Choice {
             // does not.
             touched |= click || hit.is_some();
             hint = out.hint(&cur).filter(|_| click && hit.is_none());
-            let arrow = out.arrow(&cur).filter(|_| click);
+            let mark = out.mark(&cur).filter(|_| click);
             // Pointing picks the entry under the cursor, clicking boots it.
             match hit {
-                Some(_) if arrow.is_some() => picked = arrow.map(Choice::More),
+                Some(_) if mark.is_some() => picked = mark.map(Choice::More),
                 Some(i) if click => picked = Some(Choice::Boot(i)),
                 Some(i) if i != at.sel || at.focus.is_some() => (at.sel, at.focus) = (i, None),
                 // Onto or off a native theme's part that has a look for the pointer: drawn again.

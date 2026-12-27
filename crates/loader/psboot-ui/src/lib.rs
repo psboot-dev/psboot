@@ -41,7 +41,7 @@ pub use dialogs::{Busy, busy, confirm, confirm_to, read, show, tell};
 pub use input::{Listening, held, key_down, key_held, listen};
 pub use logo::{entry as logo_entry, now as logo_log_now, start as logo_log};
 pub use menu::{Bar, Choice, Item, Menu, Os, Role, Typed, choose, leave, let_go};
-pub use typing::{Console, Edited, ask, edit, edit_entry, secret};
+pub use typing::{Console, Edited, ask, edit, edit_entry, secret, secret_or_skip};
 
 /// The themes installed, and the one the menu uses.
 pub mod themes {

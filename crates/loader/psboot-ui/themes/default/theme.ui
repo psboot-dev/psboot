@@ -187,7 +187,7 @@ template_menuitem {
       when = "item.selected|item.more" attach_hcenter = 0 attach_top = "${icon_size}*1.872"
       width = "${icon_size}*0.282" height = "${icon_size}*0.282" radius = full
       fill = "none" fill@selected = "${button}"
-      # It has other versions: psboot turns it right in the picked one.
+      # It has other versions.
       image {
         id = __more__ when = item.more attach_left = 0 attach_top = 0 width = "${icon_size}*0.282"
         height = "${icon_size}*0.282" tint = "${text}"
@@ -499,6 +499,11 @@ list {
         font = "${font} 600 30" color = "${text}" tracking = 0.2
       }
       panel { width = 1 height = 8 }
+      panel { when = menu.about width = 1 height = 10 }
+      text {
+        when = menu.about bind = menu.about width = 84% halign = center align = center wrap = 12
+        font = "${font} 400 22" color = "${text}"
+      }
       panel { id = __notes__ when = notes halign = center direction = top_to_bottom }
       panel { width = 1 height = 22 }
       panel {

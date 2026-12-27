@@ -40,7 +40,7 @@ fn unlock(locked: &[luks::Volume]) -> bool {
             .collect();
         let label = format!("Passphrase for {}", names.join(", "));
         log!("{label}?");
-        let Some(pass) = ui::secret(title(), &label, &note) else { return false };
+        let Some(pass) = ui::secret_or_skip(title(), &label, &note) else { return false };
         let pass = luks::Secret::new(pass.into_bytes());
         let mut opened = false;
         for v in locked {

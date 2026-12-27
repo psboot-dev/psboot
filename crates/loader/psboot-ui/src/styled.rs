@@ -24,6 +24,8 @@ const TOP: f32 = 32.0;
 const BOTTOM: f32 = 92.0;
 /// Where the title, the line under it and the rule under that are.
 const TITLE_AT: f32 = 80.0;
+/// Between a page's columns.
+const COLUMN_GAP: f32 = 36.0;
 const HEAD_AT: f32 = 120.0;
 const RULE_AT: f32 = 146.0;
 /// The largest title, text and typed line, and the largest line under the title, that leave each other room; a row
@@ -351,6 +353,23 @@ fn keyboard(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, osk: &O
     }
 }
 
+/// `text` whose every line is a key, a tab and what it does, as rows of both and where the second starts; what does
+/// not fit beside the widest key goes on in the rows under it. None for other text.
+fn columns(f: &mut Fonts, st: &Style, s: f32, text: &str, bw: f32) -> Option<(f32, Vec<(String, String)>)> {
+    let lines: Vec<(&str, &str)> = text.lines().map(|l| l.split_once('\t')).collect::<Option<_>>()?;
+    let lines = lines.into_iter().map(|(k, w)| (k.trim_end(), w));
+    let col = lines.clone().map(|l| width(f, st.body, s, l.0)).fold(0.0, f32::max) + COLUMN_GAP * s;
+    if col > bw / 2.0 {
+        return None;
+    }
+    let mut rows = vec![];
+    for (k, what) in lines {
+        let what = widgets::words(f, st.body.bold, st.body.px * s, what, bw - col, usize::MAX);
+        rows.extend(what.into_iter().enumerate().map(|(i, r)| (if i == 0 { k.to_string() } else { String::new() }, r)));
+    }
+    Some((col, rows))
+}
+
 /// `text` under `title` and `head`, from row `first` (past the end: its last page). Returns the first row shown and
 /// the rows a page holds.
 pub(crate) fn page(
@@ -373,11 +392,16 @@ pub(crate) fn page(
     sh.rule(c, st);
     hints(c, f, cache, &st.hint, mid, keys);
     let (line, top) = (st.line * s, metrics::PAGE_TOP * s);
-    let rows = wrap(f, st.body.bold, st.body.px * s, text, bw);
+    let (col, rows) = columns(f, st, s, text, bw).unwrap_or_else(|| {
+        let rows = wrap(f, st.body.bold, st.body.px * s, text, bw);
+        (0.0, rows.into_iter().map(|r| (String::new(), r)).collect())
+    });
     let per = (((metrics::foot(c) - metrics::ABOVE_FOOT * s - top) / line) as usize).max(1);
     let first = first.min(rows.len().saturating_sub(per));
-    for (i, r) in rows.iter().skip(first).take(per).enumerate() {
-        put(c, f, st.body, s, sh.x, top + line * i as f32, st.text, r);
+    for (i, (key, r)) in rows.iter().skip(first).take(per).enumerate() {
+        let y = top + line * i as f32;
+        put(c, f, st.body, s, sh.x, y, st.text, key);
+        put(c, f, st.body, s, sh.x + col, y, st.text, r);
     }
     let size = st.body.px * s;
     let bottom = top + line * (per - 1) as f32 + size * 0.25;
@@ -539,6 +563,18 @@ pub(crate) mod tests {
         let mut t = shipped(name);
         (t.own, t.builtin) = (None, None);
         t
+    }
+
+    /// The help's two columns; a log with a tab in it is no such text.
+    #[test]
+    fn columns_of_keys() {
+        let (t, mut f) = (shipped(None), Fonts::new());
+        let st = style(&t).unwrap();
+        let (col, rows) = columns(&mut f, &st, 1.0, &bind::keys(true, true), 1400.0).unwrap();
+        assert!(rows.iter().all(|r| width(&mut f, st.body, 1.0, &r.0) < col));
+        assert_eq!((rows.len(), rows[1].clone()), (17, ("Enter".into(), "boot the entry".into())));
+        assert!(columns(&mut f, &st, 1.0, &bind::keys(true, true), 600.0).unwrap().1.iter().any(|r| r.0.is_empty()));
+        assert!(columns(&mut f, &st, 1.0, "a\tb\nno tab", 1400.0).is_none());
     }
 
     fn said() -> String {

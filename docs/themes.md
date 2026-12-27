@@ -133,7 +133,7 @@ psboot's places, by `id` in `screen`:
 | `__timeout__` | the countdown, drawn again alone each second and left out when none runs; inside `template_menuitem` on the picked entry only |
 | `__bar__` | the installer bar, drawn again alone as it moves |
 | `__warn__` | inside `template_menuitem`: the mark on an entry not to be trusted; an image without an `image` shows `@warning` |
-| `__more__` | inside `template_menuitem`: an image psboot draws in its `tint`: a chevron down, which turns right in the picked entry; a click on it opens the versions |
+| `__more__` | inside `template_menuitem`: an image psboot draws in its `tint`: a chevron down, or three dots where the entries take more than one row and Down goes to the next; a click on it opens the versions |
 | `__detail__` | nothing of psboot's: the built-in tree's name for the picked entry in full |
 
 `__title__`, `__notes__`, `__hints__`, `__timeout__` or `__bar__` that a `screen` lacks, and `__warn__` that
@@ -185,6 +185,7 @@ In it:
 |---|---|
 | parameters of `template_menuitem` | also `value`, short, for the end of the row; `section`, the heading the row is under; `mark1`, `mark2`, pictures for the end of the row (a lock, a signal), the last of them always `mark2` |
 | `picked.root` | what more there is to say of the picked row: the rows do not have to |
+| `menu.about` | what a question destroys, or what a choice is for: a text under the title, with `when = menu.about`; without one it is among the notes |
 | `image =` | `@glyph`, the entry's icon without its disc, in `tint` where it has one colour; `@mark/<id>`, that of an icon by id |
 | `when =` | `item.value`, `item.mark`; `item.section`, it begins a section; `item.on`, it is the one in use; `list.icons`, `list.on`, any row has an icon, is in use |
 | `__scroll__` | a panel beside `__menu__` (one that is a column), whose one child is as high of it as the part of the list that shows |
@@ -222,7 +223,7 @@ from `themes/fonts/` and from the theme's own directory; a font it names that is
 a fixed table; nothing in a theme is run.
 
 Such a theme has one text an item, so psboot adds what else there is to say: a list's rows get their value after the
-name and `*` before the one in use, an entry with other versions a chevron on its corner (`>` after its name in text
+name and `*` before the one in use, an entry with other versions the mark of `__more__` on its corner (`>` after its name in text
 mode), and a line low on the screen says all there is of the picked one and the key for its versions.
 
 With a theme installed, Settings in the Advanced menu has Theme: Default (psboot's own look) and each theme by its

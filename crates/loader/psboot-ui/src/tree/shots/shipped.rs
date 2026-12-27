@@ -244,6 +244,9 @@ fn scenes() -> String {
             ..Default::default()
         })
         .into();
+    let asked: Vec<Item> = question.iter().map(|i| Item { root: String::new(), ..i.clone() }).collect();
+    let destroys = "All of it goes: EFI system partition, Microsoft reserved partition, Windows, Windows RE, Data, \
+                    Fedora Linux 43 (Workstation Edition), Fedora Silverblue 43. Then bluefin is installed.";
     let all = [(1920, 1080), (1280, 720), (3840, 2160), (3024, 1964)];
     let two = [(1920, 1080), (1280, 720)];
     let one = [(1920, 1080)];
@@ -282,6 +285,20 @@ fn scenes() -> String {
             ),
             &two,
         ),
+        (
+            (
+                "asked",
+                asked,
+                "Erase Samsung SSD 990 PRO 2TB (nvme0n1)?",
+                0,
+                None,
+                &[],
+                None,
+                bind::BACK | bind::LIST,
+                false,
+            ),
+            &two,
+        ),
         (("networks", networks(), "Wi-Fi", 1, None, &[], None, bind::BACK | bind::LIST, false), &all),
         (("counted", advanced(), "Network", 0, Some(0.7), &notes, None, bind::BACK | bind::LIST, false), &one),
         (("long", files(), "ESP", 12, None, &[], None, bind::BACK | bind::LIST, false), &two),
@@ -294,6 +311,7 @@ fn scenes() -> String {
                 let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
                 cache.seconds = left.map(|_| 4);
                 cache.pad = if *pad_on { pad.clone() } else { None };
+                cache.about = if *scene == "asked" { destroys.into() } else { String::new() };
                 let s = h as f32 / 1080.0;
                 let mut frame = |c: &mut Canvas, cache: &mut Cache| {
                     screens::frame(c, &mut f, cache, &t, title, items, *sel, *left, notes, *bar, *keys)
@@ -471,30 +489,25 @@ fn sum(c: &Canvas) -> u64 {
         .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
 }
 
-/// The arrow of an entry with versions points down and, once it is picked, turns until it points right, and the one
-/// picked before turns back: in steps drawn alone, which end as the picture drawn at once.
+/// The mark of an entry with versions is a chevron down where Down opens them, picked or not, and three dots with more
+/// rows of tiles; a click finds it.
 #[test]
-fn the_arrow_turns_right_in_the_picked_entry() {
-    for theme in [None, Some("light"), Some("classic")] {
-        let t = shipped(theme);
-        let mut f = Fonts::new();
-        let mut items = named_items(6);
+fn the_mark_of_versions_says_what_down_does() {
+    let (t, mut f) = (shipped(None), Fonts::new());
+    // How high the bright part of each mark is, of the mark.
+    let mut marks = |n: usize, sel: usize| {
+        let mut items = named_items(n);
         (items[0].more, items[1].more) = (true, true);
-        let mut frame = |c: &mut Canvas, cache: &mut Cache, sel: usize| {
-            screens::frame(c, &mut f, cache, &t, "", &items, sel, None, &[], None, bind::COMMANDS)
-        };
-        let (mut once, mut c, mut cache) = (Canvas::new(1280, 720), Canvas::new(1280, 720), Cache::default());
-        frame(&mut once, &mut Cache::default(), 1);
-        frame(&mut c, &mut cache, 0);
-        assert_eq!(cache.turns[..3], [1.0, 0.0, 0.0]);
-        let l = frame(&mut c, &mut cache, 1);
-        assert_eq!(l.arrows.iter().map(|a| a.item).collect::<Vec<_>>(), [0, 1]);
-        assert!(c.px != once.px);
-        let mut f = Fonts::new();
-        let mut turn = |c: &mut Canvas, a| crate::tree::screen::arrow_tick(c, &mut f, &mut cache, &t, a, 0.05);
-        for a in &l.arrows {
-            assert_eq!((0..9).filter(|_| turn(&mut c, a).is_some()).count(), 4);
-        }
-        assert!(c.px == once.px);
-    }
+        let mut c = Canvas::new(1920, 1080);
+        let l = screens::frame(&mut c, &mut f, &mut Cache::default(), &t, "", &items, sel, None, &[], None, 0);
+        assert_eq!((l.marks.iter().map(|m| m.0).collect::<Vec<_>>(), l.one_row(n)), (vec![0, 1], n == 6));
+        [0, 1].map(|i| {
+            let r = &l.marks[i].1;
+            let (x, y, side) = (r.x as usize, r.y as usize, r.h as usize);
+            let bright = |y: usize| (x..x + side).any(|x| c.px[y * c.w + x] & 0xff > 0xe0);
+            (y..y + side).filter(|&y| bright(y)).count() as f32 / side as f32
+        })
+    };
+    assert!([marks(6, 0), marks(6, 1)].concat().iter().all(|h| *h > 0.2));
+    assert!(marks(14, 0).iter().all(|h| *h < 0.12));
 }

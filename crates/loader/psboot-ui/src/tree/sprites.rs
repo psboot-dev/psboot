@@ -125,23 +125,23 @@ fn pad(f: &mut Fonts, cache: &mut Cache, name: &str, h: usize, tint: u32) -> Opt
     Some(Sprite { w: w as usize, h, px })
 }
 
-/// The mark of an entry with versions in `tint`, `side` across: a chevron, down, or `part` of 1 turned right.
-pub(super) fn arrow(side: usize, tint: u32, part: f32) -> Sprite {
-    let mix = |a: f32, b: f32| a + (b - a) * part;
-    // As it points right, from the middle of the box, which is 1 across.
-    let (tip, back, half, thick) = (mix(0.11, 0.1), mix(-0.11, -0.08), mix(0.26, 0.18), mix(0.042, 0.036));
-    let lines = [(back, -half), (back, half)];
-    let (sin, cos) = ((1.0 - part) * std::f32::consts::FRAC_PI_2).sin_cos();
+/// The mark of an entry with versions in `tint`, `side` across: a chevron down where Down opens them (`down`), else
+/// three dots.
+pub(super) fn versions(side: usize, tint: u32, down: bool) -> Sprite {
     let k = side as f32;
-    let away = |x: f32, y: f32, (ax, ay): (f32, f32)| {
-        let (dx, dy) = (ax - tip, ay);
-        let at = (((x - tip) * dx + y * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
-        (x - tip - at * dx).hypot(y - at * dy)
+    // How far (x, y) is from the line from `a` to `b`, in a box 1 across, from its middle.
+    let away = |x: f32, y: f32, a: (f32, f32), b: (f32, f32)| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let at = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+        (x - a.0 - at * dx).hypot(y - a.1 - at * dy)
+    };
+    let (lines, thick) = match down {
+        true => (vec![((-0.26, -0.11), (0.0, 0.11)), ((0.0, 0.11), (0.26, -0.11))], 0.042),
+        false => ([-0.21, 0.0, 0.21].map(|x| ((x, 0.0), (x, 0.0))).to_vec(), 0.065),
     };
     let pixel = |i: usize| {
         let (x, y) = (((i % side) as f32 + 0.5) / k - 0.5, ((i / side) as f32 + 0.5) / k - 0.5);
-        let (x, y) = (x * cos + y * sin, y * cos - x * sin);
-        let near = lines.iter().map(|&l| away(x, y, l)).fold(f32::MAX, f32::min);
+        let near = lines.iter().map(|&(a, b)| away(x, y, a, b)).fold(f32::MAX, f32::min);
         premul(tint, (((thick - near) * k + 0.5).clamp(0.0, 1.0) * 255.0) as u32)
     };
     Sprite { w: side, h: side, px: (0..side * side).map(pixel).collect() }

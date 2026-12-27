@@ -22,6 +22,7 @@ pub const REQUIRED: [&str; 5] = ["__title__", "__notes__", "__hints__", "__timeo
 /// What a node may `bind`: on a text, the text psboot shows; on a progress widget, how much of it is done.
 pub const BINDS: &[(&str, Bound)] = &[
     ("menu.title", Bound::Text),
+    ("menu.about", Bound::Text),
     ("picked.title", Bound::Text),
     ("picked.root", Bound::Text),
     ("countdown.seconds", Bound::Text),
@@ -44,6 +45,8 @@ pub enum Bound {
 /// What psboot shows on the boot menu now, for a native tree's places, binds and conditions.
 pub(crate) struct Now<'a> {
     pub title: &'a str,
+    /// [`crate::Menu::about`].
+    pub about: &'a str,
     pub items: &'a [Item],
     pub sel: usize,
     /// The countdown's whole seconds left, and whether it runs.
@@ -84,6 +87,7 @@ impl Now<'_> {
             "list.icons" => self.items.iter().any(|it| !it.look.ids.is_empty() || it.look.icon.is_some()),
             "list.on" => self.items.iter().any(|it| it.on),
             "menu.back" => self.back,
+            "menu.about" => !self.about.is_empty(),
             "countdown" => self.counting,
             "bar" => self.bar.is_some(),
             "bar.moving" => self.bar.is_some_and(|b| b.bar.part.is_none()),
@@ -100,6 +104,7 @@ impl Now<'_> {
         let picked = self.items.get(self.sel);
         match name {
             "menu.title" => self.title.to_string(),
+            "menu.about" => self.about.to_string(),
             "picked.title" => picked.map(|it| it.title.clone()).unwrap_or_default(),
             "picked.root" => {
                 picked.map(|it| if self.list { it.root.clone() } else { it.said().to_string() }).unwrap_or_default()
@@ -112,6 +117,11 @@ impl Now<'_> {
             _ => bar_text(name, self.bar),
         }
     }
+}
+
+/// Whether a node of the subtree of `n` shows the bind `name`.
+pub(crate) fn binds(n: &Node, sheet: Sheet, name: &str) -> bool {
+    sheet.get(n, "bind").map(str::trim) == Some(name) || n.children.iter().any(|c| binds(c, sheet, name))
 }
 
 /// A bar's text bind for `bar`, none when it is not shown.
@@ -513,6 +523,7 @@ mod tests {
     fn now<'a>(items: &'a [Item], notes: &'a [String]) -> Now<'a> {
         Now {
             title: "Advanced",
+            about: "",
             items,
             sel: 1,
             seconds: Some(4),

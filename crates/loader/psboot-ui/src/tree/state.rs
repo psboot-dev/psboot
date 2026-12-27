@@ -65,6 +65,7 @@ pub const FLAGS: &[&str] = &[
     "list.icons",
     "list.on",
     "menu.back",
+    "menu.about",
     "countdown",
     "bar",
     "bar.moving",

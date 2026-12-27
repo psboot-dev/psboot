@@ -5,7 +5,7 @@ use crate::input::{Inputs, Key, Term};
 use crate::line;
 use crate::out::{OnScreen, Out, safe};
 use crate::pointer::{Act, Cursor};
-use crate::{CONSOLE, serial};
+use crate::{CONSOLE, connected, serial};
 use psboot_rt::log;
 use std::fs::OpenOptions;
 use std::time::Duration;
@@ -25,11 +25,20 @@ impl Busy {
     /// Another message, on the same screen: no console in between.
     pub fn say(&mut self, title: &str, text: &str, note: &str) {
         log!("{text}");
-        if let Some(out) = &mut self.out {
-            let cur = Cursor::new(0, 0);
-            if !out.ask(text, note, false, &[], None, &cur) {
-                out.prompt(title, text, None, false, note, None, &cur, &[]);
+        match &mut self.out {
+            Some(out) => {
+                let cur = Cursor::new(0, 0);
+                if !out.ask(text, note, false, &[], None, &cur) {
+                    out.prompt(title, text, None, false, note, None, &cur, &[]);
+                }
             }
+            // The log says it there unless psboot is quiet.
+            None if serial() && psboot_rt::hushed() => {
+                for l in [text, note].iter().filter(|l| !l.is_empty()) {
+                    println!("  {}", safe(l));
+                }
+            }
+            None => {}
         }
     }
 }
@@ -68,22 +77,57 @@ fn clicked(out: &mut Out, cur: &Cursor, acts: &[Act]) -> Option<usize> {
     hit
 }
 
-/// A message on the screen until Enter, Esc, a pad's button or a click on what says so; on the console, only
-/// logged.
+/// Where a message or question goes: the screen, else the console as text.
+enum To {
+    Screen(OnScreen),
+    Console(Out),
+}
+
+impl To {
+    fn open() -> Option<To> {
+        OnScreen::open().map(To::Screen).or_else(|| {
+            let console = OpenOptions::new().write(true).open(CONSOLE).ok()?;
+            Some(To::Console(Out::text(console)))
+        })
+    }
+
+    fn out(&mut self) -> &mut Out {
+        match self {
+            To::Screen(s) => s,
+            To::Console(o) => o,
+        }
+    }
+}
+
+impl Drop for To {
+    fn drop(&mut self) {
+        if let To::Console(o) = self {
+            o.done();
+        }
+    }
+}
+
+/// A message on the screen, or the serial console without one, until Enter, Esc, a pad's button or a click on what
+/// says so; with neither, only logged.
 pub fn tell(title: &str, label: &str, note: &str) {
     log!("{label}");
-    let Some(mut out) = OnScreen::open() else { return };
-    let mut inputs = Inputs::every();
+    let term = serial().then(Term::open).flatten();
+    if !connected() && term.is_none() {
+        return;
+    }
+    let Some(mut to) = To::open() else { return };
+    let out = to.out();
+    let mut inputs = Inputs::new(term);
     let mut cur = out.cursor();
     let ok = |&(kind, code, v): &(u16, u16, i32)| kind == EV_KEY && v == 1 && bind::TELL.event(kind, code, v).is_some();
     let (mut shown, mut card) = (false, false);
     loop {
-        let t = turn(&mut inputs, &mut out, &mut cur, |out, cur, changed| {
-            if changed || !shown || (card && out.hover_moved(&cur)) {
+        let t = turn(&mut inputs, out, &mut cur, |out, cur, changed| {
+            if changed || !shown || (card && out.hover_moved(cur)) {
                 let keys = bind::TELL.hints(0);
-                card = out.ask(label, note, false, &keys, Some(0), &cur);
+                card = out.ask(label, note, false, &keys, Some(0), cur);
                 if !card {
-                    out.prompt(title, label, None, false, note, None, &cur, &keys);
+                    out.prompt(title, label, None, false, note, None, cur, &keys);
                 }
                 shown = true;
             }
@@ -105,22 +149,18 @@ pub fn confirm(title: &str, label: &str, note: &str) -> bool {
 /// `warn` draws the card as a warning.
 pub fn confirm_to(title: &str, label: &str, note: &str, verb: &str, warn: bool) -> bool {
     log!("{label}");
-    let mut screen = OnScreen::open();
-    let mut console = match screen {
-        Some(_) => None,
-        None => OpenOptions::new().write(true).open(CONSOLE).ok().map(Out::text),
-    };
-    let Some(out) = screen.as_deref_mut().or(console.as_mut()) else { return false };
+    let Some(mut to) = To::open() else { return false };
+    let out = to.out();
     let mut inputs = Inputs::every();
     let mut cur = out.cursor();
     let (mut shown, mut card) = (false, false);
-    let yes = loop {
+    loop {
         let t = turn(&mut inputs, out, &mut cur, |out, cur, changed| {
-            if changed || !shown || (card && out.hover_moved(&cur)) {
+            if changed || !shown || (card && out.hover_moved(cur)) {
                 let keys = bind::confirm(verb);
-                card = out.ask(label, note, warn, &keys, Some(0), &cur);
+                card = out.ask(label, note, warn, &keys, Some(0), cur);
                 if !card {
-                    out.prompt(title, label, None, false, note, None, &cur, &keys);
+                    out.prompt(title, label, None, false, note, None, cur, &keys);
                 }
                 shown = true;
             }
@@ -133,28 +173,25 @@ pub fn confirm_to(title: &str, label: &str, note: &str, verb: &str, warn: bool) 
         if let Some(k) = keys.first() {
             break *k == Key::Boot;
         }
-    };
-    if let Some(c) = &mut console {
-        c.done();
     }
-    yes
 }
 
 /// Text to read on the screen, from its end, scrolled with the arrows or d-pad and a page at a time, until
-/// Enter, Esc, a pad's button or a click on what says so; on the console, only printed.
+/// Enter, Esc, a pad's button or a click on what says so; on the console printed, the serial one's menu waiting for a
+/// key before it draws over it.
 pub fn show(title: &str, head: &str, text: &str) {
     page(title, head, text, false)
 }
 
-/// [`show`] from the text's start; the serial console's menu waits for a key before it draws over it.
+/// [`show`] from the text's start.
 pub fn read(title: &str, head: &str, text: &str) {
     page(title, head, text, true)
 }
 
 fn page(title: &str, head: &str, text: &str, top: bool) {
     let Some(mut out) = OnScreen::open() else {
-        println!("{}", safe(&text.replace('\t', "    ")));
-        if let Some(term) = (top && serial()).then(Term::open).flatten() {
+        println!("\n  {}\n\n{}", safe(head), safe(&text.replace('\t', "    ")));
+        if let Some(term) = serial().then(Term::open).flatten() {
             println!("\n  Any key: back");
             let mut inputs = Inputs::new(Some(term));
             while inputs.term().is_empty() {
