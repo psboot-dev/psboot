@@ -111,6 +111,10 @@ jobs:
           key: ${{ steps.tools.outputs.dropbear }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          path: work/busybox
+          key: ${{ steps.tools.outputs.busybox }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
           path: work/u-boot
           key: ${{ steps.tools.outputs.u-boot }}
       # tests.yml's cargo caches, which main saves (with the paths each saves, which are part of a cache's key).

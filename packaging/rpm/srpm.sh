@@ -68,6 +68,7 @@ sed -e "s/^%global commit .*/%global commit $commit/" -e "s/^%global snapshot .*
     -e "s/^%global base .*/%global base $(echo "$release" | tr - '~')/" -e "s/^%global tagged .*/%global tagged $tagged/" \
     -e "s/^%global kernel .*/%global kernel $(cat kernel/version)/" \
     -e "s/^%global wpa_supplicant .*/%global wpa_supplicant $(ver wpa_supplicant)/" \
+    -e "s/^%global busybox .*/%global busybox $(ver busybox)/" \
     -e "s/^%global dropbear .*/%global dropbear $(ver dropbear)/" -e "s/^%global uboot .*/%global uboot $(cat uefi/u-boot.rev)/" \
     -e "/^# srpm.sh: the crates of psbootctl and psboot-build$/r $t/crates-main" \
     -e "/^# srpm.sh: the crates of psboot, its plugins, stub, winpe and uboot-shim$/r $t/crates-images" \

@@ -7,6 +7,7 @@
 # And these from the tree, for the bundled() Provides: kernel/version, build/versions, uefi/u-boot.rev.
 %global kernel 0
 %global wpa_supplicant 0
+%global busybox 0000000
 %global dropbear 0000000
 %global uboot 0000000
 %global openssl 3.5.10
@@ -17,6 +18,7 @@
 # <version>:<sha256 of rust-src-<version>.tar.xz>.
 %global std_rusts 1.97.1:e9a1e616d04c6845895c827a178b9227f7c7199f3f4a80af81ab3aff7b80156b
 %global shortcommit %(c=%{commit}; echo ${c:0:7})
+%global busybox_short %(c=%{busybox}; echo ${c:0:7})
 %global dropbear_short %(c=%{dropbear}; echo ${c:0:7})
 %global uboot_short %(c=%{uboot}; echo ${c:0:7})
 %global date %(b=%{snapshot}; echo ${b:0:12})
@@ -63,7 +65,7 @@ BuildRequires:  musl-gcc musl-libc-static
 BuildRequires:  gcc gcc-c++ make perl glibc-static
 BuildRequires:  bc bison flex elfutils-libelf-devel openssl openssl-devel gnutls-devel libuuid-devel
 BuildRequires:  python3
-BuildRequires:  gnupg2 git-core kmod cpio zstd xz zip busybox pkgconf-pkg-config systemd-rpm-macros
+BuildRequires:  gnupg2 git-core kmod cpio zstd xz zip pkgconf-pkg-config systemd-rpm-macros
 Requires:       kmod
 Recommends:     %{name}-images = %{version}-%{release}
 Recommends:     busybox
@@ -87,7 +89,7 @@ Summary:        psboot's unified kernel images, plugins and U-Boot shim
 # and the crates of psboot, its plugins, stub, winpe and uboot-shim: LICENSES in the package names each.
 License:        Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND CDLA-Permissive-2.0 AND GPL-2.0-only AND GPL-2.0-or-later AND ISC AND LGPL-2.1-only AND LGPL-2.1-or-later AND MIT AND OFL-1.1 AND Zlib AND HPND AND HPND-sell-variant AND X11 AND X11-distribute-modifications-variant AND MIT-open-group AND xkeyboard-config-Zinoviev AND LicenseRef-Fedora-Public-Domain AND (Apache-2.0 WITH LLVM-exception) AND (MIT OR Apache-2.0) AND (0BSD OR MIT OR Apache-2.0) AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (MIT OR Apache-2.0 OR Zlib) AND (Unlicense OR MIT)
 Provides:       bundled(kernel) = %{kernel}
-Provides:       bundled(busybox)
+Provides:       bundled(busybox) = 0^git%{busybox_short}
 Provides:       bundled(wpa_supplicant) = %{wpa_supplicant}
 Provides:       bundled(openssl) = %{openssl}
 Provides:       bundled(libnl3) = %{libnl}
@@ -151,7 +153,7 @@ rm %{buildroot}%{_prefix}/lib/psboot/psbootctl-%{_arch}
 ln -s psboot-%{_arch}.efi %{buildroot}%{_prefix}/lib/psboot/psboot.efi
 # The licence texts of what the images bundle, a directory each.
 l=licenses
-mkdir -p $l/linux $l/wpa_supplicant $l/u-boot $l/dropbear $l/openssl $l/libnl $l/musl $l/inter $l/terminus
+mkdir -p $l/linux $l/wpa_supplicant $l/u-boot $l/dropbear $l/busybox $l/openssl $l/libnl $l/musl $l/inter $l/terminus
 k=linux-$(cat kernel/version)
 tar -xJf sources/$k.tar.xz -C $l/linux --strip-components=1 \
     $k/COPYING $k/LICENSES/preferred/GPL-2.0 $k/LICENSES/exceptions/Linux-syscall-note
@@ -161,6 +163,8 @@ u=u-boot-$(cat uefi/u-boot.rev)
 tar -xzf sources/$u.tar.gz -C $l/u-boot --strip-components=1 $u/Licenses
 d=dropbear-$(awk '$1 == "dropbear" { print $2 }' build/versions)
 tar -xzf sources/$d.tar.gz -C $l/dropbear --strip-components=1 $d/LICENSE
+b=busybox-$(awk '$1 == "busybox" { print $2 }' build/versions)
+tar -xzf sources/$b.tar.gz -C $l/busybox --strip-components=1 $b/LICENSE
 cp openssl-%{openssl}/LICENSE.txt $l/openssl/
 cp libnl-%{libnl}/COPYING $l/libnl/
 cp musl-%{musl}/COPYRIGHT $l/musl/

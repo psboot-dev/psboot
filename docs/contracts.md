@@ -340,8 +340,8 @@ What the other repositories run of psboot's checkout, and the inputs they set. E
 | `psboot-build cmdline` | | The kernel arguments psboot-build puts in a UKI | a build that adds to them |
 
 Until 0.3 the scripts and psboot-build take 0.1's names too, those without `PSBOOT_` or `PSBOOT_BUNDLE_` (`BUILD` for
-`PSBOOT_BUILD_ID`, `SETS` for `PSBOOT_SETS_DIR`), and say so on stderr. `KERNEL_TREE`, `DROPBEAR_DIR`, `UBOOT_SHIM` and
-the others with one name keep it.
+`PSBOOT_BUILD_ID`, `SETS` for `PSBOOT_SETS_DIR`), and say so on stderr. `KERNEL_TREE`, `BUSYBOX_DIR`, `DROPBEAR_DIR`,
+`UBOOT_SHIM` and the others with one name keep it.
 
 `PSBOOT_MACHINE=<word>` (for psboot-build and what runs it; `.psbmach:<word>` for `psboot-build uki`) names the machine
 a platform's psboot.efi is for, such as `ps5`: `psbootctl update` replaces it only with one of the same word. One
