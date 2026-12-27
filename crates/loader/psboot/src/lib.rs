@@ -298,7 +298,7 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
     if o.shell {
         shell_on_root();
     }
-    if o.pass.iter().all(|w| w == direct::LOCKDOWN) && args.is_empty() && cmdline() == words {
+    if args.is_empty() && cmdline() == words {
         direct::restart(&o, &chosen);
     }
     boot_entry(&o, &roots, &args, chosen)

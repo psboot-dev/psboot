@@ -159,6 +159,19 @@ case_readonly() { # a file nobody may write is not renamed
     os "$E" a+3.conf
     READONLY=/loader/entries/a+3.conf
 }
+case_every() { # arguments for every entry, which systemd-boot is told as the entry's, and options that say nothing here
+    kernel "$E"
+    entry "$E/psboot/config" "mitigations=off console=ttyS0 rw # one" "psboot.kernel=entry psboot.uefi=0"
+    os "$E" a+3.conf "options x -- y"
+    THEIRS="sed -i 's/ -- y/ mitigations=off -- y/' loader/entries/a+3.conf"
+}
+case_every_uki() { # after a UKI's own
+    mkdir -p "$E/EFI/os"
+    cp "$W/uki-1.efi" "$E/EFI/os/1.efi"
+    entry "$E/psboot/config" "mitigations=off"
+    entry "$E/loader/entries/a.conf" "efi /EFI/os/1.efi"
+    THEIRS="echo options console=ttyS0 uki=1 mitigations=off >> loader/entries/a.conf"
+}
 case_uki() { # UKIs found on their own, the newest counted, beside an entry file
     mkdir -p "$E/EFI/Linux"
     cp "$W/uki-1.efi" "$E/EFI/Linux/test-1.efi"
@@ -210,7 +223,14 @@ case_grub() { # GRUB's saved default, which systemd-boot is told of
     # shellcheck disable=SC2016 # GRUB's variable
     entry "$E/grub2/grub.cfg" "load_env" 'set default="${saved_entry}"' "blscfg"
     entry "$E/grub2/grubenv" "# GRUB Environment Block" "saved_entry=b" "################"
-    THEIRS="default b.conf"
+    THEIRS="echo default b.conf >> loader/loader.conf"
+}
+# shellcheck disable=SC2016 # GRUB's variables
+case_grub_vars() { # those of its environment block in an entry
+    kernel "$E"
+    os "$E" a.conf 'options $tuned_params ro$none' 'initrd $tuned_initrd'
+    entry "$E/grub2/grubenv" "# GRUB Environment Block" "tuned_params=skew_tick=1" "tuned_initrd=/initrd-2" "################"
+    THEIRS="sed -i 's/\$tuned_params ro\$none/skew_tick=1 ro/; s/\$tuned_initrd/\/initrd-2/' loader/entries/a.conf"
 }
 case_saved_first() { # @saved with none yet: it is written
     case_saved
@@ -315,6 +335,16 @@ case_menu_once() { # psboot's Linux knows who asked: it may restart for the stub
     setvar LoaderConfigTimeoutOneShot 5
     WANT="psboot the menu was asked for, for this boot only"
 }
+case_count_always() { # psboot.counted= in the arguments
+    case_tries
+    entry "$E/psboot/config" "psboot.count=always"
+    WANT="psboot psboot.count=always, which names the entry counted in its arguments"
+}
+case_another_kernel() {
+    case_order
+    entry "$E/psboot/config" "psboot.kernel=bundle"
+    WANT="psboot an option for psboot"
+}
 case_config() { # psboot's config turns it off
     case_order
     entry "$E/psboot/config" "psboot.direct=0"
@@ -342,7 +372,8 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     read -ra disk <<< "-device $DISK,drive=d"
     mkdir -p "$d/esp"
     cp -r "$d/../esp" "$d/"
-    [ -z "$THEIRS" ] || [ "${d##*/}" = stub ] || echo "$THEIRS" >> "$d/esp/loader/loader.conf"
+    # What systemd-boot is told otherwise.
+    [ -z "$THEIRS" ] || [ "${d##*/}" = stub ] || (cd "$d/esp" && eval "$THEIRS")
     mkdir -p "$d/esp/EFI/BOOT"
     cp "$2" "$d/esp/EFI/BOOT/BOOTX64.EFI"
     truncate -s 322M "$d/disk"
