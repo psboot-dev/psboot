@@ -1,9 +1,8 @@
 //! `convert` converts a root in place, on the devices the installer names. It converts ext4 to btrfs
 //! (btrfs-convert), ostree to composefs or back, or both. For the other backend it installs the image beside the old
 //! install and brings along the old install's /var, its changes to /etc and the kernel arguments that were added to
-//! an ostree install. When composefs needs an ESP and there is none, the platform makes one after the root. The old
-//! install stays in a directory at the top of the root ([`moving::Aside`]), and ext4's copy in ext2_saved, until
-//! `--finish`. The method runs in the runtime, which has the tools.
+//! an ostree install. The old install stays in a directory at the top of the root ([`moving::Aside`]), and ext4's copy
+//! in ext2_saved, until `--finish`. The method runs in the runtime, which has the tools.
 mod cleanup;
 mod esp;
 mod etc;
@@ -15,7 +14,7 @@ pub use cleanup::{finish, rollback};
 
 use crate::bootc::{self, Backend, EFI_MOUNT, EXT4, Filesystem, Install, TARGET};
 use crate::shared;
-use crate::sys::{Res, ask, live, log, ok, platform_program, probe, run, unused, with_mounted, with_mounted_as};
+use crate::sys::{Res, ask, live, log, ok, probe, run, unused, with_mounted, with_mounted_as};
 use esp::{drop_composefs_boot, owned};
 use etc::{ETC_CARRIED, carry_etc_once};
 use moving::{
@@ -48,8 +47,6 @@ pub struct Drive {
     pub esp: String,
     /// The ESP holds nothing to keep: a composefs install makes its file system.
     pub format_esp: bool,
-    /// There is no ESP yet: the root shrinks to this many sectors for the one the platform makes after it.
-    pub shrink_for_esp: Option<u64>,
     /// The user's command for convert on this drive, for the hints.
     pub again: String,
 }
@@ -108,23 +105,18 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         saved = m.join(SAVED).is_dir();
         Ok(())
     })?;
-    let esp = d.shrink_for_esp.is_none();
-    let now = Now { fs: fs_now.name, backend: backend_now, half_way: half.is_some(), saved, esp };
+    let now = Now { fs: fs_now.name, backend: backend_now, half_way: half.is_some(), saved };
     let fs = w.fs.unwrap_or(fs_now);
     let backend = w.backend.unwrap_or(if half.is_some() { other(backend_now) } else { backend_now });
     let p = plan(&now, fs.name, backend).map_err(|e| format!("{root}: {e}"))?;
     if p.backend.is_none() && w.source.is_some() {
         return Err("--source: only another backend installs an image".into());
     }
-    let shrink = d.shrink_for_esp.filter(|_| p.shrink);
     let entries = match backend_now {
         Backend::Composefs if p.backend.is_some() => esp_entries(&d.esp),
         _ => vec![],
     };
-    if shrink.is_some() {
-        // The installer makes the ESP after the root, so its program must be there before anything shrinks.
-        platform_program().map_err(|e| format!("{e}: nothing would make the ESP"))?;
-    } else if let Some(to) = p.backend {
+    if let Some(to) = p.backend {
         bootc::check_esp(root, &d.esp, to)?;
     }
     // An earlier run installed the image: only what comes after is left to do.
@@ -166,13 +158,10 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         }
         None => (None, vec![]),
     };
-    if p.backend == Some(Backend::Composefs) && shrink.is_none() && !d.format_esp && there.is_none() {
+    if p.backend == Some(Backend::Composefs) && !d.format_esp && there.is_none() {
         shared::takes_one(&d.esp, half.is_some(), |top| owned(top, &uuid).map(|o| (o.entries, o.files)))?;
     }
     let mut what = vec![];
-    if let Some(s) = shrink {
-        what.push(format!("shrinks {root} to {} MiB for an ESP on {}", s >> 11, d.esp));
-    }
     match p.fs {
         Some(FsStep::ToBtrfs) => what.push(format!("makes {root} btrfs (ext4's copy stays in {SAVED} until --finish)")),
         Some(FsStep::BackToExt4) => {
@@ -199,23 +188,6 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     }
     ask(yes, &format!("This {}.", what.join(", ")), "CONVERT")?;
 
-    if let Some(sectors) = shrink {
-        if fs_now.name == EXT4.name {
-            // The first e2fsck may fix things, and the second must find nothing.
-            let _ = live("e2fsck", &["-f", "-y", root]);
-            live("e2fsck", &["-f", "-n", root])?;
-            log(&format!("shrinking {root}'s ext4 to {} MiB", sectors >> 11));
-            live("resize2fs", &[root, &format!("{}K", sectors / 2)])?;
-        } else {
-            log(&format!("shrinking {root}'s btrfs to {} MiB", sectors >> 11));
-            with_mounted(root, |m| {
-                live("btrfs", &["filesystem", "resize", &(sectors * 512).to_string(), &m.to_string_lossy()])
-            })?;
-        }
-        // The platform program adds the ESP to the partition table and tells the kernel.
-        live(&platform_program()?, &["esp"])?;
-        bootc::check_esp(root, &d.esp, Backend::Composefs)?;
-    }
     match p.fs {
         Some(FsStep::ToBtrfs) => {
             log(&format!("converting {root} to btrfs; ext4's copy stays in {SAVED} until --finish"));

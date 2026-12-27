@@ -18,7 +18,7 @@ fn the_copy_in_the_runtime_does_the_steps() {
     fs::create_dir_all(dir).unwrap();
     fs::copy(env!("CARGO_BIN_EXE_psboot-install"), PLATFORM).unwrap();
     let run = |step: &[&str]| Command::new(PLATFORM).args(step).env_clear().output().unwrap();
-    let (devices, esp) = (run(&["devices", "/dev/null"]), run(&["esp"]));
+    let (devices, unknown) = (run(&["devices", "/dev/null"]), run(&["frobnicate"]));
     let env = run(&["env"]);
     let shared = run(&["devices", "/dev/null", "/dev/null"]);
     fs::remove_file(PLATFORM).unwrap();
@@ -27,8 +27,8 @@ fn the_copy_in_the_runtime_does_the_steps() {
     }
     assert!(env.status.success() && env.stdout.is_empty(), "{}", String::from_utf8_lossy(&env.stderr));
     assert!(devices.status.success(), "{}", String::from_utf8_lossy(&devices.stderr));
-    assert_eq!(esp.status.code(), Some(1));
-    assert_eq!(String::from_utf8_lossy(&esp.stderr), "psboot-install: unknown step: esp\n");
+    assert_eq!(unknown.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&unknown.stderr), "psboot-install: unknown step: frobnicate\n");
     assert_eq!(shared.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&shared.stderr),

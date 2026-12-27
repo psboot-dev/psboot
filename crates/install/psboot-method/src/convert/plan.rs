@@ -12,8 +12,6 @@ pub(super) struct Now {
     pub(super) half_way: bool,
     /// btrfs-convert's copy of the ext4 it was.
     pub(super) saved: bool,
-    /// The drive has an ESP for composefs: on the PS5, the M.2 SSD's ESP or the USB drive's FAT.
-    pub(super) esp: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -29,8 +27,6 @@ pub(super) struct Plan {
     pub(super) fs: Option<FsStep>,
     /// The backend to install beside the old install.
     pub(super) backend: Option<Backend>,
-    /// The root shrinks to make room for an ESP after it.
-    pub(super) shrink: bool,
 }
 
 /// Whether convert can take the root from `now` to fs on backend in place, and with which steps.
@@ -61,15 +57,7 @@ pub(super) fn plan(now: &Now, fs: &str, backend: Backend) -> Res<Plan> {
     if fs.is_none() && to_backend.is_none() {
         return Err(format!("the root is {from} on {} already: nothing to convert", now.backend.name()));
     }
-    let shrink = to_backend == Some(Backend::Composefs) && !now.esp;
-    if shrink && from != "ext4" && from != "btrfs" {
-        return Err(format!("{from} cannot shrink for the ESP the composefs backend needs"));
-    }
-    if shrink && from == "btrfs" && now.saved {
-        // Shrinking moves btrfs's data, ext4's copy in it included.
-        return Err(format!("btrfs cannot shrink for the ESP while {SAVED} is kept: --finish the earlier conversion"));
-    }
-    Ok(Plan { fs, backend: to_backend, shrink })
+    Ok(Plan { fs, backend: to_backend })
 }
 
 #[cfg(test)]
@@ -79,32 +67,28 @@ mod tests {
     #[test]
     fn plans() {
         use Backend::{Composefs, Ostree};
-        let now = |fs, backend, half_way, saved, esp| Now { fs, backend, half_way, saved, esp };
-        let ok = |fs, backend, shrink| Ok(Plan { fs, backend, shrink });
-        let ext4_ostree = now("ext4", Ostree, false, false, false);
-        assert_eq!(plan(&ext4_ostree, "btrfs", Composefs), ok(Some(FsStep::ToBtrfs), Some(Composefs), true));
-        assert_eq!(plan(&ext4_ostree, "btrfs", Ostree), ok(Some(FsStep::ToBtrfs), None, false));
-        assert_eq!(plan(&ext4_ostree, "ext4", Composefs), ok(None, Some(Composefs), true));
+        let now = |fs, backend, half_way, saved| Now { fs, backend, half_way, saved };
+        let ok = |fs, backend| Ok(Plan { fs, backend });
+        let ext4_ostree = now("ext4", Ostree, false, false);
+        assert_eq!(plan(&ext4_ostree, "btrfs", Composefs), ok(Some(FsStep::ToBtrfs), Some(Composefs)));
+        assert_eq!(plan(&ext4_ostree, "btrfs", Ostree), ok(Some(FsStep::ToBtrfs), None));
+        assert_eq!(plan(&ext4_ostree, "ext4", Composefs), ok(None, Some(Composefs)));
         assert!(plan(&ext4_ostree, "ext4", Ostree).unwrap_err().contains("nothing to convert"));
         assert!(plan(&ext4_ostree, "xfs", Ostree).unwrap_err().contains("not in place"));
-        let xfs = now("xfs", Ostree, false, false, false);
-        assert!(plan(&xfs, "xfs", Composefs).unwrap_err().contains("cannot shrink"));
-        let converted = now("btrfs", Ostree, false, true, false);
-        assert!(plan(&converted, "btrfs", Composefs).unwrap_err().contains("--finish"));
-        assert_eq!(plan(&Now { saved: false, ..converted }, "btrfs", Composefs), ok(None, Some(Composefs), true));
-        assert_eq!(plan(&Now { esp: true, ..xfs }, "xfs", Composefs), ok(None, Some(Composefs), false));
-        let btrfs = now("btrfs", Ostree, false, true, true);
-        assert_eq!(plan(&btrfs, "ext4", Ostree), ok(Some(FsStep::BackToExt4), None, false));
+        assert_eq!(plan(&now("xfs", Ostree, false, false), "xfs", Composefs), ok(None, Some(Composefs)));
+        let btrfs = now("btrfs", Ostree, false, true);
+        assert_eq!(plan(&btrfs, "btrfs", Composefs), ok(None, Some(Composefs)));
+        assert_eq!(plan(&btrfs, "ext4", Ostree), ok(Some(FsStep::BackToExt4), None));
         assert!(plan(&btrfs, "ext4", Composefs).unwrap_err().contains("only on its own"));
         assert!(plan(&Now { saved: false, ..btrfs }, "ext4", Ostree).unwrap_err().contains("there is none"));
-        let half = now("btrfs", Ostree, true, true, true);
-        assert_eq!(plan(&half, "btrfs", Composefs), ok(None, Some(Composefs), false));
+        let half = now("btrfs", Ostree, true, true);
+        assert_eq!(plan(&half, "btrfs", Composefs), ok(None, Some(Composefs)));
         assert!(plan(&half, "btrfs", Ostree).unwrap_err().contains("half way"));
-        let cfs = now("btrfs", Composefs, false, false, true);
-        assert_eq!(plan(&cfs, "btrfs", Ostree), ok(None, Some(Ostree), false));
+        let cfs = now("btrfs", Composefs, false, false);
+        assert_eq!(plan(&cfs, "btrfs", Ostree), ok(None, Some(Ostree)));
         assert!(plan(&cfs, "ext4", Ostree).unwrap_err().contains("there is none"));
-        let cfs_saved = now("btrfs", Composefs, false, true, true);
+        let cfs_saved = now("btrfs", Composefs, false, true);
         assert!(plan(&cfs_saved, "ext4", Ostree).unwrap_err().contains("only on its own"));
-        assert_eq!(plan(&cfs_saved, "ext4", Composefs), ok(Some(FsStep::BackToExt4), None, false));
+        assert_eq!(plan(&cfs_saved, "ext4", Composefs), ok(Some(FsStep::BackToExt4), None));
     }
 }

@@ -324,7 +324,7 @@ mod tests {
         assert!(target(&format!("{part}root_part=01234567-89ab-cdef-0123-456789abcdef\n")).is_ok());
         let step = |s: &[&str]| GENERIC.step(&s.iter().map(|w| w.to_string()).collect::<Vec<_>>());
         assert_eq!(step(&["devices", "/dev/nvme0n1p5"]), Ok(()));
-        assert_eq!(step(&["esp"]), Err("unknown step: esp".into()));
+        assert_eq!(step(&["frobnicate"]), Err("unknown step: frobnicate".into()));
         assert!(!GENERIC.progress_page());
     }
 }
