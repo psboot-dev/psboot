@@ -546,7 +546,14 @@ fn swap(b: &mut Boot, how: How, scratch: &Path, find: impl Fn(&Boot) -> Option<F
         log!("{}: a UKI under Secure Boot boots its own kernel, not a kernel bundle", b.title);
         return own(SEALED);
     }
-    let found = find(b);
+    let mut found = find(b);
+    // rdinit= runs a script of the initramfs' shell, and then its /init; without one the kernel mounts root= itself.
+    if let Some(f) = found.as_mut().filter(|f| f.other_init && f.wanted(how.mode))
+        && !psboot_core::cpio::has_init(&b.initrd).unwrap_or(true)
+    {
+        log!("{}: no initramfs, so the system gets no modules of the kernel bundle", b.title);
+        f.other_init = false;
+    }
     // One that cannot be staged used a try too: twice, and the one kept boots.
     let staged = found.as_ref().filter(|f| f.wanted(how.mode)).map(|f| {
         let (counted, to) = (count(f), scratch.join("bundle"));
@@ -1026,12 +1033,20 @@ mod tests {
         let d = std::env::temp_dir().join(format!("psboot-kernel-init-{}", std::process::id()));
         let (mut b, find) = with_bundle(&d, Some(false));
         let find = |b: &Boot| find(b).map(|f| Found { other_init: true, ..f });
-        swap(&mut b, How { mode: Mode::Auto, picked: false, locked: false }, &d.join("scratch"), find).unwrap();
+        swap(&mut b, How { mode: Mode::Auto, picked: false, locked: false }, &d.join("scratch"), &find).unwrap();
         assert_eq!(b.extra, o("idle=halt rdinit=/usr/lib/psboot-kernel/init"));
+        let kept = b.initrd.clone();
         let initrd = fs::read(&b.initrd).unwrap();
         assert_eq!(&initrd[..12], b"INITARCHIVE_");
         let added = cpio::read(&initrd[12..]).unwrap();
         assert_eq!(added.iter().map(|e| (e.name, e.mode)).collect::<Vec<_>>(), [(INIT, cpio::FILE | 0o755)]);
+        // An entry without an initramfs.
+        (b.initrd, b.extra) = (d.join("none"), vec![]);
+        b.options = o("root=/dev/x");
+        fs::write(&b.initrd, cpio::EMPTY).unwrap();
+        swap(&mut b, How { mode: Mode::Auto, picked: false, locked: false }, &d.join("scratch"), &find).unwrap();
+        assert_eq!((b.extra, &b.initrd), (o("idle=halt"), &kept));
+        assert!(!fs::read(&kept).unwrap().windows(INIT.len()).any(|w| w == INIT.as_bytes()));
         fs::remove_dir_all(&d).unwrap();
     }
 
