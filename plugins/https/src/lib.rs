@@ -199,6 +199,8 @@ fn make_config(not_yet_valid: bool) -> Result<Arc<rustls::ClientConfig>, String>
             }
         }
     }
+    // No post-quantum key exchange; rustls' other provider, aws-lc-rs, needs std.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let c = rustls::ClientConfig::builder_with_details(provider.clone(), Arc::new(Clock))
         .with_safe_default_protocol_versions()
