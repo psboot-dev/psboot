@@ -31,7 +31,7 @@ screen {
   }
   # The entries between what is over them and the picked entry in full.
   panel {
-    attach_left = 0 attach_right = 0 attach_top = 0 attach_bottom = 162 direction = top_to_bottom
+    attach_left = 0 attach_right = 0 attach_top = 0 attach_bottom = 175 direction = top_to_bottom
     # Without a bar: under the title or under the corner tools and the notes, whichever reaches lower.
     panel {
       when = "!bar" direction = left_to_right
@@ -99,7 +99,7 @@ screen {
   }
   # The picked entry in full: its name and its root, or its root in rows under its name when it is long.
   panel {
-    id = __detail__ attach_left = 0 attach_right = 0 attach_bottom = 105 direction = top_to_bottom
+    id = __detail__ attach_left = 0 attach_right = 0 attach_bottom = 118 direction = top_to_bottom
     panel {
       halign = center direction = left_to_right
       text { bind = picked.title font = "${font} 600 28" color = "${text}" }
@@ -111,6 +111,10 @@ screen {
     panel { when = "detail.rows=1" width = 100% height = 34 text { class = rows } }
     panel { when = "detail.rows=2" width = 100% height = 68 text { class = rows } }
     panel { when = "detail.rows=3" width = 100% height = 102 text { class = rows } }
+  }
+  text {
+    when = countdown bind = countdown.text attach_left = 16% attach_right = 16% attach_bottom = 80 align = center
+    font = "${font} 400 24" color = "${dim}"
   }
   panel { id = __hints__ attach_bottom = 43 attach_hcenter = 0 direction = left_to_right space = 50 }
 }
