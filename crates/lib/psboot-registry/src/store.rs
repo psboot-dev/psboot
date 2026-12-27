@@ -4,10 +4,9 @@
 use crate::blob::BlobReader;
 use crate::registry::{self, MANIFEST_MAX};
 use crate::{CANCEL, Reference, log, tick};
-use psboot_images::catalog::Catalog;
 use psboot_images::oci::{self, Check, Image, ImagePlatform, Manifest, Platform, REF_NAME};
 use psboot_images::store::{
-    self as layout, CATALOG, DIR, FileSystem, INDEX_JSON, KERNEL, LAYOUT_VERSION, OCI_LAYOUT, Plan, RUNTIME, made_for,
+    self as layout, DIR, FileSystem, INDEX_JSON, KERNEL, LAYOUT_VERSION, OCI_LAYOUT, Plan, RUNTIME, made_for,
 };
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -20,12 +19,11 @@ const REPORT: Duration = Duration::from_secs(30);
 /// An index.json that names nothing.
 const NO_MANIFESTS: &str = r#"{"schemaVersion":2,"manifests":[]}"#;
 
-/// A layout as read: its directory's name, its index.json and the catalog psboot 0.1 stored its image by, if any.
+/// A layout as read: its directory's name and its index.json.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Held {
     pub name: String,
     pub index: String,
-    pub catalog: Option<Vec<u8>>,
 }
 
 impl Held {
@@ -41,7 +39,7 @@ impl Held {
 
     /// Its images for `p` by reference, each with its manifest's digest ([`layout::images`]).
     pub fn images(&self, p: &Platform) -> Vec<(String, String)> {
-        layout::images(&self.name, &self.index, self.catalog.as_deref(), p)
+        layout::images(&self.name, &self.index, p)
     }
 
     /// The digest of the manifest it holds as `image` for `p`: the one stored by that reference, or the one `image`
@@ -71,7 +69,7 @@ pub fn image_of<'a>(layouts: &'a [Held], image: &str, p: &Platform) -> Option<(&
 fn held<'a>(layouts: &'a [Held], image: &str, digest: &str, p: &Platform) -> Option<(&'a str, bool)> {
     let stored = |l: &&Held| l.stored_as(image, p).as_deref() == Some(digest);
     let bare = |l: &&Held| {
-        let named = layout::images(&l.name, &l.index, l.catalog.as_deref(), p);
+        let named = layout::images(&l.name, &l.index, p);
         l.only().as_deref() == Some(digest) && named.is_empty() && !made(&l.name)
     };
     let found = layouts.iter().find(stored).map(|l| (l, false));
@@ -89,26 +87,13 @@ fn made(name: &str) -> bool {
     made_for(RUNTIME, name) || made_for(KERNEL, name)
 }
 
-/// The digests of the runtimes the catalogs beside psboot 0.1's layouts name, whatever the platform; an error where
-/// one cannot be read: it may name any.
-fn named_runtimes(layouts: &[Held]) -> Result<Vec<String>, String> {
-    let mut named = vec![];
-    for (l, c) in layouts.iter().filter_map(|l| Some((l, l.catalog.as_deref()?))) {
-        named.extend(Catalog::parse(c).map_err(|e| format!("{DIR}/{}/{CATALOG}: {e}", l.name))?.runtimes);
-    }
-    Ok(named)
-}
-
-/// The runtime layouts [`store`] made that are neither `runtime`'s (a digest) nor named by the catalog of an image
-/// psboot 0.1 stored.
-fn unused_runtimes<'a>(layouts: &'a [Held], runtime: &str) -> Result<Vec<&'a str>, String> {
-    let named = named_runtimes(layouts)?;
-    let used = |d: &str| d == runtime || named.iter().any(|n| n == d);
+/// The runtime layouts [`store`] made that are not `runtime`'s (a digest).
+fn unused_runtimes<'a>(layouts: &'a [Held], runtime: &str) -> Vec<&'a str> {
     let unused = |l: &&Held| {
         made_for(RUNTIME, &l.name)
-            && layout::manifests(&l.index).is_ok_and(|m| !m.is_empty() && !m.iter().any(|m| used(&m.digest)))
+            && layout::manifests(&l.index).is_ok_and(|m| !m.is_empty() && !m.iter().any(|m| m.digest == runtime))
     };
-    Ok(layouts.iter().filter(unused).map(|l| l.name.as_str()).collect())
+    layouts.iter().filter(unused).map(|l| l.name.as_str()).collect()
 }
 
 /// Whether `l` is a layout [`store_bundle`] made for the artifact `image`: its index.json names it by that reference,
@@ -169,14 +154,11 @@ impl Store {
         image_of(&self.layouts, image, &Platform::NATIVE).map(|(l, d)| (self.dir(l), d))
     }
 
-    /// Any installer runtime for this machine: its directory and its digest, its index's where it has one. One
-    /// psboot 0.1 stored comes last.
+    /// Any installer runtime for this machine: its directory and its digest, its index's where it has one.
     pub fn runtime(&self) -> Option<(PathBuf, String)> {
-        let old = named_runtimes(&self.layouts).unwrap_or_default();
         let digest = |l: &Held| Some(layout::manifests(&l.index).ok()?.into_iter().next()?.digest);
-        let ours = self.layouts.iter().filter(|l| layout::runtime_for(&l.name, &l.index, &Platform::NATIVE));
-        let found = ours.filter_map(|l| Some((l, digest(l)?))).min_by_key(|(_, d)| old.contains(d));
-        found.map(|(l, d)| (self.dir(l), d))
+        let mut ours = self.layouts.iter().filter(|l| layout::runtime_for(&l.name, &l.index, &Platform::NATIVE));
+        ours.find_map(|l| Some((self.dir(l), digest(l)?)))
     }
 
     /// The layout of the kernel bundle `image` ([`bundle_of`]): its directory and the manifest digest it holds.
@@ -187,7 +169,7 @@ impl Store {
     }
 }
 
-/// Each directory of `images` with an oci-layout of version 1 and an index.json, by name, with its catalog.json.
+/// Each directory of `images` with an oci-layout of version 1 and an index.json, by name.
 pub fn layouts(images: &Path) -> Vec<Held> {
     let mut v: Vec<Held> = fs::read_dir(images)
         .into_iter()
@@ -197,13 +179,7 @@ pub fn layouts(images: &Path) -> Vec<Held> {
             let d = e.path();
             layout::layout(&small_text(&d.join(OCI_LAYOUT)).ok()?).ok()?;
             let index = small_text(&d.join(INDEX_JSON)).ok()?;
-            let catalog = match small(&d.join(CATALOG), MANIFEST_MAX) {
-                Ok(b) => Some(b),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-                // One that cannot be read, which is not one that is not there.
-                Err(_) => Some(vec![]),
-            };
-            Some(Held { name: e.file_name().into_string().ok()?, index, catalog })
+            Some(Held { name: e.file_name().into_string().ok()?, index })
         })
         .collect();
     v.sort_by(|a, b| a.name.cmp(&b.name));
@@ -576,8 +552,7 @@ fn remove(dir: &Path) -> Result<(), String> {
 /// `image` as it is now, for this machine, and the installer runtime `runtime` (named by its digest) into the store at
 /// `top`, a file system `fs` with `free` bytes free. A layout that holds the image already is left as it is (one
 /// without a name gets the reference), but for its bad files, which are downloaded again; earlier copies of it give their files once all else is downloaded, then go,
-/// with all that is in their directories (their live files); so do other runtimes, but those psboot 0.1's images
-/// need. When the registry does not answer, an image stored already is left as it is. Returns the image's layout and its
+/// with all that is in their directories (their live files); so do other runtimes. When the registry does not answer, an image stored already is left as it is. Returns the image's layout and its
 /// manifest's digest.
 pub fn store(
     top: &Path,
@@ -802,16 +777,11 @@ fn clean(images: &Path, from: &[PathBuf], image: &str, runtime: &str) {
         }
     }
     let now = layouts(images);
-    match unused_runtimes(&now, runtime) {
-        Ok(unused) => {
-            for d in unused {
-                match remove(&images.join(d)) {
-                    Ok(()) => log(&format!("{DIR}/{d}: an earlier installer runtime, removed")),
-                    Err(e) => log(&format!("the earlier installer runtime {DIR}/{d} stays: {e}")),
-                }
-            }
+    for d in unused_runtimes(&now, runtime) {
+        match remove(&images.join(d)) {
+            Ok(()) => log(&format!("{DIR}/{d}: an earlier installer runtime, removed")),
+            Err(e) => log(&format!("the earlier installer runtime {DIR}/{d} stays: {e}")),
         }
-        Err(e) => log(&format!("runtimes left as they are: {e}")),
     }
 }
 
@@ -826,28 +796,17 @@ mod tests {
     const O: &str = "ghcr.io/o/";
     const MINE: Platform = Platform { arch: "amd64", variant: None };
 
-    /// A layout as psboot 0.1 stored it: the catalog that gives bazzite:stable `image` and names the runtime.
-    fn catalog(image: &str, runtime: &str) -> Vec<u8> {
-        format!(
-            r#"{{"version":3,"platforms":{{"ps5":{{"method":"bootc","runtime":"ghcr.io/o/psboot-install-runtime@{runtime}",
-              "images":[{{"name":"bazzite","image":"{O}bazzite:stable","tag":"stable","digest":"{image}"}},
-                        {{"name":"bluefin","image":"{O}bluefin:lts","tag":"lts","digest":"{}"}}]}}}}}}"#,
-            d('b')
-        )
-        .into_bytes()
-    }
-
-    fn held(name: &str, digest: &str, catalog: Option<Vec<u8>>) -> Held {
+    fn held(name: &str, digest: &str) -> Held {
         let index = format!(
             r#"{{"schemaVersion":2,"manifests":[{{"mediaType":"{}","digest":"{digest}","size":1}}]}}"#,
             oci::MANIFEST
         );
-        Held { name: name.into(), index, catalog }
+        Held { name: name.into(), index }
     }
 
     /// One stored by the reference `image`, for `arch`.
     fn stored(name: &str, digest: &str, image: &str, arch: &str) -> Held {
-        let mut h = held(name, digest, None);
+        let mut h = held(name, digest);
         let named = format!(
             r#""size":1,"platform":{{"architecture":"{arch}","os":"linux"}},"annotations":{{"org.opencontainers.image.ref.name":"{image}"}}"#
         );
@@ -863,11 +822,11 @@ mod tests {
     fn which_layout_is_an_images() {
         let bazzite = format!("{O}bazzite:stable");
         let is = |n: &str, c| Some((n.to_string(), d(c)));
-        let old = held("bazzite-old", &d('1'), Some(catalog(&d('1'), &d('e'))));
+        let old = stored("bazzite-old", &d('1'), &bazzite, "amd64");
         let new = stored("bazzite-new", &d('2'), &bazzite, "amd64");
         let mac = stored("bazzite-mac", &d('3'), &bazzite, "arm64");
-        let bluefin = held("bluefin", &d('b'), Some(catalog(&d('1'), &d('e'))));
-        let rt = held("runtime-eeeeeeeeeeee", &d('e'), None);
+        let bluefin = stored("bluefin", &d('b'), &format!("{O}bluefin:lts"), "amd64");
+        let rt = held("runtime-eeeeeeeeeeee", &d('e'));
         let all = [mac.clone(), new.clone(), old.clone(), bluefin.clone(), rt.clone()];
         assert_eq!(found(&all, &bazzite), is("bazzite-new", '2'));
         assert_eq!(found(&all[2..], &bazzite), is("bazzite-old", '1'));
@@ -875,28 +834,26 @@ mod tests {
         assert_eq!(found(&all, &format!("{O}bazzite")), None);
         // By a digest: the layout that holds it, whatever its name.
         assert_eq!(found(&all, &format!("{O}bazzite@{}", d('1'))), is("bazzite-old", '1'));
-        assert_eq!(found(&[held("mine", &d('4'), None)], &format!("{O}any@{}", d('4'))), is("mine", '4'));
-        // Another machine's only; a catalog that gives the image a digest the layout does not hold, or is broken.
+        assert_eq!(found(&[held("mine", &d('4'))], &format!("{O}any@{}", d('4'))), is("mine", '4'));
+        // Another machine's only.
         assert_eq!(found(&[mac], &bazzite), None);
-        assert_eq!(found(&[held("x", &d('3'), Some(catalog(&d('1'), &d('e'))))], &bazzite), None);
-        assert_eq!(found(&[held("broken", &d('2'), Some(b"{".to_vec())), new], &bazzite), is("bazzite-new", '2'));
     }
 
     #[test]
     fn held_and_earlier_copies() {
         let bazzite = format!("{O}bazzite:stable");
-        let old = held("bazzite-old", &d('1'), Some(catalog(&d('1'), &d('e'))));
+        let old = stored("bazzite-old", &d('1'), &bazzite, "amd64");
         let older = stored("bazzite-older", &d('0'), &bazzite, "amd64");
         let new = stored("bazzite-new", &d('2'), &bazzite, "amd64");
         let mac = stored("bazzite-mac", &d('3'), &bazzite, "arm64");
-        let skopeo = held("mine", &d('2'), None);
+        let skopeo = held("mine", &d('2'));
         let bluefin = stored("bluefin", &d('2'), &format!("{O}bluefin:lts"), "amd64");
         let two = [skopeo.clone(), new.clone()];
         assert_eq!(super::held(&two, &bazzite, &d('2'), &MINE), Some(("bazzite-new", false)));
         let two = [bluefin.clone(), skopeo.clone(), old.clone()];
         assert_eq!(super::held(&two, &bazzite, &d('2'), &MINE), Some(("mine", true)));
         // One stored as another image, or a kernel bundle's, is not renamed.
-        let others = [bluefin.clone(), held("kernel-222222222222", &d('2'), None)];
+        let others = [bluefin.clone(), held("kernel-222222222222", &d('2'))];
         assert_eq!(super::held(&others, &bazzite, &d('2'), &MINE), None);
         let all = [new, old, older, mac, skopeo, bluefin];
         assert_eq!(earlier(&all, &bazzite, &d('2'), &MINE), ["bazzite-old", "bazzite-older"]);
@@ -927,41 +884,21 @@ mod tests {
     fn runtimes_not_used() {
         let e = "runtime-eeeeeeeeeeee";
         let layouts = [
-            held("bazzite", &d('1'), Some(catalog(&d('1'), &d('e')))),
-            held("my-runtime", &d('f'), None),
-            held(e, &d('e'), None),
-            held("runtime-f", &d('f'), None),
-            held("runtime-ffffffffffff", &d('f'), None),
+            held("bazzite", &d('1')),
+            held("my-runtime", &d('f')),
+            held(e, &d('e')),
+            held("runtime-f", &d('f')),
+            held("runtime-ffffffffffff", &d('f')),
         ];
-        assert_eq!(unused_runtimes(&layouts, &d('9')), Ok(vec!["runtime-ffffffffffff"]));
-        assert_eq!(unused_runtimes(&layouts, &d('f')), Ok(vec![]));
-        assert_eq!(unused_runtimes(&layouts[1..], &d('f')), Ok(vec![e]));
-        let broken = held("broken", &d('2'), Some(b"{".to_vec()));
-        assert!(unused_runtimes(&[broken, held(e, &d('e'), None)], &d('f')).is_err());
-        // Any of this machine's, one that psboot 0.1 stored last.
+        assert_eq!(unused_runtimes(&layouts, &d('9')), [e, "runtime-ffffffffffff"]);
+        assert_eq!(unused_runtimes(&layouts, &d('f')), [e]);
+        // The first of this machine's.
         let store = |layouts: &[Held]| Store { top: "/t".into(), layouts: layouts.to_vec() };
         let at = |n: &str, c| Some((Path::new("/t").join(DIR).join(n), d(c)));
-        assert_eq!(store(&layouts).runtime(), at("runtime-ffffffffffff", 'f'));
+        assert_eq!(store(&layouts).runtime(), at(e, 'e'));
+        assert_eq!(store(&layouts[3..]).runtime(), at("runtime-ffffffffffff", 'f'));
         assert_eq!(store(&layouts[..3]).runtime(), at(e, 'e'));
         assert_eq!(store(&layouts[..2]).runtime(), None);
-    }
-
-    /// A catalog too big to read is not one that is not there.
-    #[test]
-    fn a_catalog_over_the_limit() {
-        let top = fresh("limit");
-        for name in ["big", "none"] {
-            fs::create_dir_all(top.join(name)).unwrap();
-            fs::write(top.join(name).join(OCI_LAYOUT), LAYOUT_VERSION).unwrap();
-            fs::write(top.join(name).join(INDEX_JSON), held("", &d('1'), None).index).unwrap();
-        }
-        let mut big = catalog(&d('1'), &d('e'));
-        big.resize(MANIFEST_MAX as usize + 1, b' ');
-        fs::write(top.join("big").join(CATALOG), big).unwrap();
-        let all = layouts(&top);
-        assert_eq!((all[0].catalog.as_deref(), all[1].catalog.as_deref()), (Some(&[][..]), None));
-        assert!(unused_runtimes(&all, &d('f')).is_err() && unused_runtimes(&all[1..], &d('f')).is_ok());
-        fs::remove_dir_all(&top).unwrap();
     }
 
     /// A stand-in's store at a fresh directory.
@@ -1176,7 +1113,7 @@ mod tests {
         let images = top.join(DIR);
         fs::create_dir_all(images.join("runtime-eeeeeeeeeeee")).unwrap();
         fs::write(images.join("runtime-eeeeeeeeeeee/oci-layout"), LAYOUT_VERSION).unwrap();
-        fs::write(images.join("runtime-eeeeeeeeeeee/index.json"), held("", &d('e'), None).index).unwrap();
+        fs::write(images.join("runtime-eeeeeeeeeeee/index.json"), held("", &d('e')).index).unwrap();
 
         let (dir, new) = store_bundle(&top, FileSystem::Fat, None, B).unwrap();
         assert_eq!((dir.clone(), new), (images.join(format!("kernel-{}", &d1[7..19])), true));

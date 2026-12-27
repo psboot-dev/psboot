@@ -76,7 +76,7 @@ replaces psboot's), and `<name>/set` lists its modules and programs (`Set::parse
 `plugins`, `remote`, `svg`, `uefi` and `wifi` are its built-in plugins; `install` and `live` are in
 [docs/installer.md](docs/installer.md).
 
-What psboot shares with the images repository, psboot-ps5 and psboot-asahi is in
+What psboot shares with psboot-ps5 and psboot-asahi is in
 [docs/contracts.md](docs/contracts.md): the image store, the method contract, the kernel bundle, the installer
 protocol, `connection.json`, the sets, the build scripts' command lines, and the platform API (psboot's crates as
 psboot-ps5 uses them, changed at a pin bump).

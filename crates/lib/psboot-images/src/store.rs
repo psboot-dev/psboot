@@ -3,9 +3,7 @@
 //! by (`org.opencontainers.image.ref.name`), as `skopeo copy docker://<image> oci:<dir>:<image>` does. The installer's
 //! runtimes and a platform's kernel bundles are layouts too, in directories [`made_for`] tells. A runtime is named by
 //! its image index's digest and kept with its index: index.json names the index, then the index's manifest for each
-//! architecture stored there, with its platform ([`Plan::through`]). psboot 0.1 named no reference: the catalog beside
-//! index.json did, which [`images`] still reads.
-use crate::catalog::Catalog;
+//! architecture stored there, with its platform ([`Plan::through`]).
 use crate::oci::{self, CONFIG, Descriptor, INDEX, ImagePlatform, MANIFEST, Manifest, Platform, REF_NAME};
 use crate::registry::Reference;
 use alloc::format;
@@ -15,8 +13,6 @@ use alloc::vec::Vec;
 use psboot_json::{Json, quote};
 
 pub const DIR: &str = "psboot/images";
-/// In a layout's directory: the catalog psboot 0.1 stored its image by.
-pub const CATALOG: &str = "catalog.json";
 /// The kinds of [`made_for`].
 pub const RUNTIME: &str = "runtime";
 pub const KERNEL: &str = "kernel";
@@ -77,9 +73,9 @@ pub fn made_for(kind: &str, name: &str) -> bool {
     hex.len() == 12 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// The images for `p` the layout `name` holds, by the references they were stored by: those index.json names, and, in
-/// a layout of psboot 0.1, those the catalog beside it names. One that says no platform is for any.
-pub fn images(name: &str, index_json: &str, catalog: Option<&[u8]>, p: &Platform) -> Vec<(String, String)> {
+/// The images for `p` the layout `name` holds, by the references they were stored by, which index.json names. One
+/// that says no platform is for any.
+pub fn images(name: &str, index_json: &str, p: &Platform) -> Vec<(String, String)> {
     if [RUNTIME, KERNEL].iter().any(|k| made_for(k, name)) {
         return vec![];
     }
@@ -87,15 +83,7 @@ pub fn images(name: &str, index_json: &str, catalog: Option<&[u8]>, p: &Platform
     held.retain(|m| m.platform.as_ref().is_none_or(|i| p.fits(i)));
     // Skopeo's own ref name may be a tag alone.
     let reference = |n: &String| n.contains('/').then(|| Reference::parse(n).ok()).flatten().map(|r| r.to_string());
-    let mut out: Vec<(String, String)> =
-        held.iter().filter_map(|m| Some((reference(m.ref_name.as_ref()?)?, m.digest.clone()))).collect();
-    let old = catalog.and_then(|c| Catalog::parse(c).ok());
-    for (image, digest) in old.into_iter().flat_map(|c| c.images) {
-        if held.iter().any(|m| m.digest == digest) && !out.iter().any(|(i, _)| *i == image) {
-            out.push((image, digest));
-        }
-    }
-    out
+    held.iter().filter_map(|m| Some((reference(m.ref_name.as_ref()?)?, m.digest.clone()))).collect()
 }
 
 /// Whether the layout `name` is an installer runtime for `p`.
@@ -384,8 +372,8 @@ mod tests {
         assert!(holds("[]", &digest).is_err());
     }
 
-    /// The images a layout has: by index.json's names, one that is a tag alone (`oci:<dir>:stable`) none; by the catalog
-    /// beside it; of a runtime, none.
+    /// The images a layout has: by index.json's names, one that is a tag alone (`oci:<dir>:stable`) none; of a
+    /// runtime, none.
     #[test]
     fn the_images_of_a_layout() {
         let index = |c: char, more: &str| {
@@ -396,25 +384,18 @@ mod tests {
         };
         let named = |name: &str| format!(r#","annotations":{{"org.opencontainers.image.ref.name":"{name}"}}"#);
         let amd64 = Platform { arch: "amd64", variant: None };
-        let of = |index: &str, catalog: Option<&str>| images("x", index, catalog.map(str::as_bytes), &amd64);
+        let of = |index: &str| images("x", index, &amd64);
         let is = |i: &str, c| vec![(i.to_string(), d(c))];
-        assert_eq!(of(&index('a', &named("ghcr.io/o/a:1")), None), is("ghcr.io/o/a:1", 'a'));
-        assert_eq!(of(&index('a', &named("ghcr.io/o/a")), None), is("ghcr.io/o/a:latest", 'a'));
-        assert_eq!(of(&index('a', &named("stable")), None), []);
-        assert_eq!(of(&index('a', ""), None), []);
-        assert_eq!(of("{", None), []);
+        assert_eq!(of(&index('a', &named("ghcr.io/o/a:1"))), is("ghcr.io/o/a:1", 'a'));
+        assert_eq!(of(&index('a', &named("ghcr.io/o/a"))), is("ghcr.io/o/a:latest", 'a'));
+        assert_eq!(of(&index('a', &named("stable"))), []);
+        assert_eq!(of(&index('a', "")), []);
+        assert_eq!(of("{"), []);
         for (arch, there) in [("amd64", true), ("arm64", false)] {
             let platform = format!(r#","platform":{{"architecture":"{arch}","os":"linux"}}{}"#, named("ghcr.io/o/a:1"));
-            assert_eq!(of(&index('a', &platform), None).len(), usize::from(there), "{arch}");
+            assert_eq!(of(&index('a', &platform)).len(), usize::from(there), "{arch}");
         }
-        let catalog = format!(
-            r#"{{"version":3,"platforms":{{"ps5":{{"images":[{{"image":"ghcr.io/o/a:1","digest":"{}"}},{{"image":"ghcr.io/o/b:1","digest":"{}"}}]}}}}}}"#,
-            d('a'),
-            d('b')
-        );
-        assert_eq!(of(&index('b', ""), Some(&catalog)), is("ghcr.io/o/b:1", 'b'));
-        assert_eq!(of(&index('b', ""), Some("{")), []);
-        assert_eq!(images("runtime-0123456789ab", &index('a', &named("ghcr.io/o/a:1")), None, &amd64), []);
+        assert_eq!(images("runtime-0123456789ab", &index('a', &named("ghcr.io/o/a:1")), &amd64), []);
         assert!(made_for(RUNTIME, "runtime-0123456789ab") && !made_for(RUNTIME, "runtime-latest-0123456789ab"));
         assert!(!made_for(KERNEL, "runtime-0123456789ab") && !made_for(KERNEL, "kernel-0123456789AB"));
     }
