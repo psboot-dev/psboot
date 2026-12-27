@@ -107,11 +107,12 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
         unsafe { console::set(table, bs, li) };
     }
     let mut addons = unsafe { addon::load(table, bs, image, li, sb, this.section(b".uname")) };
-    // An addon is for psboot's Linux.
-    let direct = |k: &&mut console::Key| k.asked || opening.is_some_and(|o| o != MENU);
-    if let Some(key) = key.as_mut().filter(direct).filter(|_| addons.is_empty()) {
-        if unsafe { direct::boot(table, bs, image, li, sb, &own, key) } {
-            opening = Some(MENU);
+    if let Some(key) = key.as_mut() {
+        // An addon is for psboot's Linux.
+        match key.not_direct.or((!addons.is_empty()).then_some("an addon of psboot.efi's")) {
+            Some(why) => unsafe { vars::not_direct(table, why) },
+            None if unsafe { direct::boot(table, bs, image, li, sb, &own, key) } => opening = Some(MENU),
+            None => {}
         }
     }
     step(2);
@@ -331,7 +332,8 @@ const MENU: &[u8] = b"psboot.menu=18446744073709551615";
 
 /// For a key pressed at the firmware's console by now, psboot's menu without a countdown. For none, where the firmware
 /// would have seen one, no menu is to show and psboot's disk is a plain one, `psboot.disk_first`: psboot needs no
-/// other device then. `own`: the words of the stub's own command line.
+/// other device then. `key` is told whether an entry may start from here ([`console::not_direct`]). `own`: the words
+/// of the stub's own command line.
 unsafe fn start_option(
     st: &SystemTable,
     bs: &BootServices,
@@ -343,11 +345,11 @@ unsafe fn start_option(
     unsafe {
         let first = console::first_look(st, bs, li, own, sb);
         key.off = !first.keys;
-        let pressed = key.now(st);
-        let alone = vars::disk_first(bs, li)
-            .filter(|_| (first.no_menu || first.once) && first.disk_first && console::has_keyboard(st, bs));
-        key.asked = alone.is_some() && (pressed || first.once);
-        if pressed { Some(MENU) } else { alone.filter(|_| first.no_menu) }
+        let (pressed, keyboard) = (key.now(st), console::has_keyboard(st, bs));
+        key.not_direct = console::not_direct(&first, efi::uboot(st), keyboard);
+        key.asked = key.not_direct.is_none() && (pressed || first.once);
+        let alone = || vars::disk_first(bs, li).filter(|_| first.no_menu && first.disk_first && keyboard);
+        if pressed { Some(MENU) } else { alone() }
     }
 }
 

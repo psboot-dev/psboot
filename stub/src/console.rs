@@ -167,6 +167,17 @@ pub unsafe fn first_look(
     unsafe { Asks::read(st, bs, li) }.first(given, sb)
 }
 
+/// Why no entry starts from here, whichever it is; `keyboard`: [`has_keyboard`].
+pub fn not_direct(first: &First, uboot: bool, keyboard: bool) -> Option<&'static str> {
+    match first {
+        // Its keyboards are missed, and a kernel bundle that the machine may need is not seen.
+        _ if uboot => Some("U-Boot is the firmware"),
+        First { no_menu: false, once: false, .. } => Some("the menu always shows"),
+        First { keys: true, .. } if !keyboard => Some("the firmware has no keyboard to ask for the menu with"),
+        _ => None,
+    }
+}
+
 fn look<'a, I: Iterator<Item = &'a str> + Clone>(words: I, choice: impl Fn(I) -> Choice) -> First {
     let c = choice(words.clone());
     let disk_first = own(words, "psboot.disk_first", loader::boolean) != Some(false);
@@ -234,6 +245,8 @@ pub struct Key {
     ex: Option<*mut SimpleTextInputExProtocol>,
     /// The menu was asked for already, by a key or LoaderConfigTimeoutOneShot, where else none would show.
     pub asked: bool,
+    /// Why the stub starts no entry itself, whichever it is.
+    pub not_direct: Option<&'static str>,
 }
 
 /// systemd-boot's 100 ms, in the firmware's 100 ns: a PS/2 keyboard repeats a held key every 92 ms.
@@ -266,7 +279,7 @@ impl Key {
         };
         let ex = (!efi::uboot(st) && !st.stdin_handle.is_null())
             .then(|| unsafe { efi::protocol(bs, st.stdin_handle, &SimpleTextInputExProtocol::GUID) });
-        Key { timer: set.then_some(timer), over: false, off: false, ex: ex.flatten(), asked: false }
+        Key { timer: set.then_some(timer), over: false, off: false, ex: ex.flatten(), asked: false, not_direct: None }
     }
 
     /// One until now, or Shift, Ctrl or Alt held alone. SetState could have those come as keystrokes, but it sets the
@@ -365,6 +378,20 @@ mod tests {
         assert_eq!(menu("", "quiet", false, ""), (false, true));
         assert_eq!(menu("", "", false, "timeout menu-hidden"), (false, true));
         assert_eq!(menu("", "", false, "timeout menu-disabled"), (false, false));
+    }
+
+    #[test]
+    fn boots_that_no_entry_may_start_from_here_for() {
+        let why = |no_menu, once, keys, uboot, keyboard| {
+            not_direct(&First { no_menu, once, keys, disk_first: false }, uboot, keyboard).map(|w| &w[..8])
+        };
+        assert_eq!([why(true, false, true, false, true), why(false, true, true, false, true)], [None, None]);
+        assert_eq!(why(false, false, true, false, true), Some("the menu"));
+        // A key could say so only where the menu is hidden, not where there is none.
+        assert_eq!(why(true, false, true, false, false), Some("the firm"));
+        assert_eq!(why(true, false, false, false, false), None);
+        // Under U-Boot never, with no menu to ask for neither.
+        assert_eq!([why(true, false, false, true, false), why(true, false, true, true, true)], [Some("U-Boot i"); 2]);
     }
 
     #[test]
