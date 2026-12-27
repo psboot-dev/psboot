@@ -3,7 +3,7 @@
 `*.psb` files in its directory or one below it (`psboot/plugins/`) bring drivers, firmware, themes, programs or code
 ([docs/plugin-abi.md](plugin-abi.md)); under Secure Boot an unsigned one brings only modules, features, themes,
 icons, fonts and pads, the rest only when signed (`psboot-build sign`, RSA with SHA-256). With a TPM each one is
-measured into PCR 12, also one that is then refused.
+measured into PCR 12, also one that is then refused, but not when psboot-stub starts the OS itself.
 
 A boot without a menu does not unpack those that say it needs nothing of them (`unmenued` in a set,
 [contracts](contracts.md#psboot-builds-sets-1)), until a menu, the network or a shell is wanted after all, and

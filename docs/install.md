@@ -14,6 +14,8 @@ As a shell script it puts `psbootctl` in `/usr/local/bin` (a user's: `~/.local/b
 takes `gzip`) and runs it, which puts psboot on the ESP as `EFI/psboot/psboot.efi`, first in the firmware's boot
 order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI`. [Plugins](plugins.md), such as Wi-Fi's, come
 with `--plugins <file or directory>`. `psbootctl --help` lists the rest.
+It does not make `loader/entries` and `loader/entries.srel`, by which `kernel-install` knows to write BLS entries: on an
+ESP without them, `layout=bls` in `/etc/kernel/install.conf`.
 `psbootctl-<arch>` in the release is the same program.
 
 ## From a package
@@ -56,13 +58,16 @@ its version, only from `EFI/BOOT`.
 ## The menu
 
 Under Secure Boot psboot boots only signed kernels, and with a TPM it measures what it boots as systemd-boot and
-systemd-stub do; when a measurement fails, nothing sealed to those PCRs opens. A file system without BLS entries or
-unified kernel images is offered too: the Linux entries of its `grub.cfg`, else the kernels in its `/boot` beside their
-initrds (`auto-linux-<kernel file>`, the same kernel again `…@2`).
+systemd-stub do; when a measurement fails, nothing sealed to those PCRs opens. A kernel enrolled by its hash (in `db` or
+with MokManager) starts only without the menu, from psboot-stub: the menu needs a signature. A file system without BLS
+entries or unified kernel images is offered too: the Linux entries of its `grub.cfg`, else the kernels in its `/boot`
+beside their initrds (`auto-linux-<kernel file>`, the same kernel again `…@2`).
 
 Entries that boot one system, its root the same, are one in the menu: its images to go back to and its other kernels.
 It boots the one that is the default, else the first; `m`, R1 on a pad or, where the entries are one row, down opens
-the others. Systems in subvolumes or ostree stateroots of their own on one partition stay apart.
+the others. GRUB's saved default and next entry (`grubby --set-default`, `grub2-set-default`, `grub-reboot`) do not count:
+`bootctl set-default`, `systemctl reboot --boot-loader-entry=` or `psbootctl once psboot.entry=` do. Systems in
+subvolumes or ostree stateroots of their own on one partition stay apart.
 
 In the menu `e` edits an entry for one boot and `c` opens a command line (`help`); under Secure Boot there is no
 editor, command line or shell. systemd-boot's keys work too (`h` lists them): `d`/`D` keep the entry as the default and `t`/`T` the

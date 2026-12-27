@@ -23,7 +23,7 @@ says so of these:
 - an entry's `$name`s, which GRUB fills in and systemd-boot keeps as they are (Fedora's `$tuned_initrd`), are
   filled in from the `grub2/grubenv` of its file system, as GRUB does: one it does not set is empty
 - `loader/random-seed` is made on a boot partition with a `loader` directory and no seed, which systemd-boot leaves
-  to `bootctl`, so that every boot after the first has a seed
+  to `bootctl`, so that every boot after the first has a seed; psboot's Linux makes it, not psboot-stub
 - psboot-stub does not know confidential VMs (SEV, TDX), where systemd-stub takes no command line from the host for a UKI
   that has none: use systemd-stub there
 - under psboot's U-Boot only the ACPI block of the platform is runtime memory
@@ -34,10 +34,22 @@ Where no menu shows, psboot-stub starts a plain entry itself (`direct` in [Optio
 systemd-boot does: the same entry, command line, initrds, counted boot, random seed and variables. `tests/direct.sh`
 boots one ESP with both and compares them. What differs then:
 
-- PCR 4 and 9, as psboot.efi is measured in systemd-boot's place and psboot-stub hands the initrds over
+- PCR 4, 9 and, of a `linux` entry, 12, as psboot.efi is measured in systemd-boot's place and psboot-stub hands the
+  initrds over, which systemd-boot names in the arguments too; and PCR 11, into which the stub measures such an entry's
+  kernel and initrds
 - a kernel bundle in the /var of the entry's root is not seen, as the stub reads no other file system
 - an entry that does not start gets psboot's menu, where systemd-boot shows its own
 - the firmware's logo stays, where psboot's Linux shows the entry's icon
 - Windows is in `bootctl list` only when it is on the ESP psboot is on, as with systemd-boot; the `windows` plugin
-  finds it on every disk
+  finds it on every disk; macOS (`auto-osx`) is not in it
 - a plugin that does not say a boot without a menu does without it takes psboot's Linux; those in the release say so
+
+The same entry differs with the way it boots, which a held key, a timeout or an option for one boot changes:
+
+- PCR 1, 5 and 11 are the same both ways. PCR 4, 9 and 12 are not (the firmware measures the OS's kernel, psboot's Linux
+  each plugin), nor under Secure Boot PCR 7 when another key signed the OS's kernel than psboot.efi: a disk that
+  a TPM opens by one of these needs `psboot.direct=0`, so that every boot goes one way
+- what psboot's Linux measures is not in the firmware's event log, as Linux cannot add to it: a replay of the log
+  (`systemd-pcrlock`, `tpm2_eventlog`) does not give the PCRs' values
+- an entry without `root=` gets one from psboot's Linux, by the partition's type, and none from psboot-stub: its
+  initramfs has to find the root, as systemd's does

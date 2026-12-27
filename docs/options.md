@@ -1,16 +1,16 @@
 # Options
 
-Options are read from its kernel command line, then `config` in its directory (the command line's `set`, `unset`
-and `save` write it, and `psbootctl config`), then the EFI variable `PsbootOptionsOneShot`, removed once read (without EFI variables
-there is none); later ones win. Other words are kernel arguments for every entry it boots, by design: its own
-command line's too (a loader's `cmdline.txt`, say), and under Secure Boot only those; a signed UKI with a command
-line of its own takes none then, as with systemd-stub. Under Secure Boot psboot-stub puts `lockdown=integrity` first on
-psboot's own kernel command line, and on an arm64 machine whose CPUs wait on
-a spin table it adds `nr_cpus=1`; those words are not passed on, but the same words of your own are (when the firmware
-cannot store which words it added, they are passed on too). Its directory is one, as GRUB's prefix: `psboot/` at the
-top of the partition `psboot.efi` was started from, wherever on it the `.efi` is (`psboot.dir=` names another);
-psboot reads its config, plugins, themes, `connection.json` and `authorized_keys` only there. Options for the next
-boot only, from Linux:
+Options are read from its kernel command line, then `config` in its directory (the command line's `set`, `unset` and
+`save` write it, and `psbootctl config`; a `#` starts a comment, which they do not keep), then the EFI variable
+`PsbootOptionsOneShot`, removed once read (without EFI variables there is none); later ones win. Other words are
+kernel arguments for every entry it boots, by design: its own command line's too (a loader's `cmdline.txt`, say), and
+under Secure Boot only those; a signed UKI with a command line of its own takes none then, as with systemd-stub. Under
+Secure Boot psboot-stub puts `lockdown=integrity` first on psboot's own kernel command line, and on an arm64 machine
+whose CPUs wait on a spin table it adds `nr_cpus=1`; those words are not passed on, but the same words of your own are
+(when the firmware cannot store which words it added, they are passed on too). Its directory is one, as GRUB's prefix:
+`psboot/` at the top of the partition `psboot.efi` was started from, wherever on it the `.efi` is (`psboot.dir=` names
+another); psboot reads its config, plugins, themes, `connection.json` and `authorized_keys` only there. Options for
+the next boot only, from Linux:
 
 ```sh
 sudo psbootctl once psboot.entry=fedora.conf quiet
@@ -20,7 +20,9 @@ The menu waits as long as `psboot.menu=`, then `bootctl set-timeout`, then loade
 none does, or the last two say 0 (`menu-hidden`), there is no menu, as in systemd-boot, unless:
 
 - a key is held as psboot starts (on a serial console, one typed before) or as psboot-stub starts it from the
-  firmware, which has the keyboard sooner than Linux on some machines
+  firmware, which has the keyboard sooner than Linux on some machines. Hold Space: where psboot-stub starts the OS
+  itself (`psboot.direct`) it sees no Shift or Ctrl and no pad, which need `psboot.direct=0` or a timeout. Without a
+  key: `sudo bootctl set-timeout-oneshot 10` or `sudo psbootctl once psboot.menu=10`
 - no root is found, or an entry did not start
 
 loader.conf as systemd-boot reads it, with the keys in `loader/keys/` beside it, from the ESP psboot was started from;
@@ -62,7 +64,7 @@ Windows, macOS, the firmware's setup, Restart and Shut down have systemd-boot's 
 | `psboot.count=always` | count boots (`+3`, systemd-boot's boot counting) without EFI variables too |
 | `psboot.kexec_device_timeout=` | seconds the kexec waits at most for devices that are still coming (3), as a device half set up then (a USB-C port and the adapter behind it, a Mac's built-in keyboard) may not come up in the next kernel; 0 for no wait. The wait ends once no device came or went and no driver loaded for 0.3 s, or for 1 s where psboot drives the USB-C ports itself, on a machine without a UEFI of its own (a Mac, a PS5, a board) and when this option is set |
 | `psboot.disk_first=0` | every device's driver from psboot's start. By default (psboot-stub adds `psboot.disk_first=1`, or `=nvme` when psboot is on an NVMe disk, whose drivers then load before the other disks') a boot without a menu loads the disks' drivers alone and leaves every other device as the firmware had it, when the firmware (not U-Boot) has a keyboard and saw no key, no timeout asks for the menu, and psboot is on an NVMe, SATA or SCSI disk; the others' load when a menu, the network, a shell or a root that is not on that disk needs them |
-| `psboot.direct=0` | psboot's Linux for every boot. By default psboot-stub starts the OS itself, as systemd-boot does, without it, where `psboot.disk_first` applies and the entry is a plain one (a kernel and initrds, or a UKI) on the ESP or XBOOTLDR of psboot's disk. A menu, a plugin that does not say a boot without a menu does without it ([plugins](plugins.md)) or a kernel bundle in psboot's directory, options of psboot's that ask for more or kernel arguments for every entry, another disk's entry, a DeviceTree, `$name`s: psboot's Linux boots as ever, and its log says why. In `psboot/config` or on the kernel command line; [differences](systemd-boot.md#without-psboots-linux) |
+| `psboot.direct=0` | psboot's Linux for every boot. By default psboot-stub starts the OS itself, as systemd-boot does, without it, where `psboot.disk_first` applies and the entry is a plain one (a kernel and initrds, or a UKI) on the ESP or XBOOTLDR of psboot's disk. A menu, a plugin that does not say a boot without a menu does without it ([plugins](plugins.md)) or a kernel bundle in psboot's directory, options of psboot's that ask for more or kernel arguments for every entry, another disk's entry, a DeviceTree, `$name`s: psboot's Linux boots as ever, and its log says why. In `psboot/config` or on the kernel command line; [differences](systemd-boot.md#without-psboots-linux), also in what a TPM measures: a disk bound to PCR 4, 9 or 12 needs `psboot.direct=0`, under Secure Boot perhaps also one bound to PCR 7 |
 | `psboot.kernel=` | `auto` (default): an entry whose image's kernel the machine does not run boots the kernel bundle in its /var ([Another kernel](kernel-bundle.md)); `previous`: the same with the bundle before it, where one is kept; `bundle`: any entry with one; `entry`: never |
 
 `shell`, `remote`, `uefi`, `quiet` and `logo_log` are on alone or with `1`, `yes`, `true` or `on`, and off with `0`,
