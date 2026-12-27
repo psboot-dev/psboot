@@ -213,7 +213,7 @@ fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool)
 }
 
 /// Whether a PE32+ file has a certificate table, as a signed one does.
-fn signed(b: &[u8]) -> bool {
+pub fn signed(b: &[u8]) -> bool {
     let size = |h: pe::Headers| b.get(h.opt + 0x94..h.opt + 0x98).filter(|_| h.opt_size >= 0x98);
     pe::Headers::read(b).and_then(size).is_some_and(|s| s != [0; 4])
 }
