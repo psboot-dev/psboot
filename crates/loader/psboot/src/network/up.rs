@@ -33,7 +33,8 @@ pub(super) fn start(s: &mut State) {
 }
 
 /// The network up for what asks for it (a download, the installer): started now if it was not, and waited for
-/// until there is an address, [`ASKED`] at most; [`CABLE`] when nothing else started it and there is no cable.
+/// until there is an address, [`ASKED`] at most; [`CABLE`] when nothing else started it, there is no cable and no
+/// Wi-Fi network to join.
 pub(crate) fn ready() {
     if net::lease().is_some() || host_boots() || net::configured() {
         return;
@@ -46,9 +47,13 @@ pub(crate) fn ready() {
         start(&mut s);
         was
     };
+    #[cfg(feature = "wifi")]
+    let wifi = || crate::wifi::WIFI.coming();
+    #[cfg(not(feature = "wifi"))]
+    let wifi = || false;
     let at = Instant::now();
     while net::lease().is_none() && NET.1.load(Ordering::Relaxed) && at.elapsed() < ASKED {
-        if !was && at.elapsed() > CABLE && net::wired().is_none() {
+        if !was && at.elapsed() > CABLE && net::wired().is_none() && !wifi() {
             return;
         }
         thread::sleep(Duration::from_millis(100));

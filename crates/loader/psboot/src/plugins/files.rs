@@ -54,7 +54,12 @@ pub static FILES: Files = Files {
 /// The .psb files a boot without a menu needs nothing of, now that something else is wanted: their drivers are there
 /// for [`modules::all`], and ask for their firmware as they load.
 fn rest() {
+    // Who comes second is to find `late` set.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     if !psboot_psb::rest().is_empty() {
+        // Also for an entry whose files the network is to fetch, whose root is mounted: until [`Files::stop`].
+        firmware::again();
         firmware::from(&FILES.devices.lock().unwrap());
         FILES.late.store(true, Ordering::Relaxed);
     }
@@ -94,17 +99,17 @@ impl crate::Plugin for Files {
         self.devices.lock().unwrap().clone_from(&devices);
         let disks_only = modules::disks_only();
         // Those left to wait while another thread had all drivers loaded.
-        let missed = !disks_only && !psboot_psb::rest().is_empty();
-        let new = self.new.swap(false, Ordering::Relaxed) || missed;
-        if new {
+        if !disks_only {
+            rest();
+        }
+        let (new, late) = (self.new.swap(false, Ordering::Relaxed), self.late.swap(false, Ordering::Relaxed));
+        if new || late {
             // Drivers from a .psb (Wi-Fi's) ask for their firmware as they load.
             firmware::from(&devices);
             // Else with the others', once those load.
             if !disks_only {
                 modules::coldplug();
             }
-        }
-        if self.late.swap(false, Ordering::Relaxed) || new {
             load();
         }
         all(|| Hook::Scanned(roots.iter().map(info).collect()));
@@ -166,9 +171,10 @@ impl crate::Plugin for Files {
         }
     }
 
-    /// Unmounts what plugins mounted.
+    /// Unmounts what plugins mounted, and where their firmware is from.
     fn stop(&self) {
         all(|| Hook::Stop);
+        firmware::release();
         let Ok(mut mounted) = self.mounted.lock() else { return };
         for (at, _) in mounted.drain(..).rev() {
             if let Ok(c) = CString::new(at) {

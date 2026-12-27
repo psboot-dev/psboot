@@ -49,6 +49,11 @@ pub fn from(first: &[PathBuf]) -> bool {
     false
 }
 
+/// After [`release`], for drivers that load only as the entry is fetched: until it is released again.
+pub fn again() {
+    RELEASED.store(false, Ordering::Relaxed);
+}
+
 /// Before the root is mounted to boot it.
 pub fn release() {
     RELEASED.store(true, Ordering::Relaxed);
