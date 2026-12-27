@@ -1,7 +1,7 @@
 //! Wi-Fi for network boot: wpa_supplicant on each wireless interface, with the networks handed over
 //! ([`crate::connection`]) or one picked in the menu, which is not kept.
 use crate::connection::texts;
-use crate::{Picked, Place, Plugin, Root, has_modules, log, network, scratch, ui};
+use crate::{Picked, Place, Plugin, Root, has_modules, log, network, policy, scratch, ui};
 use psboot_json::Json;
 use psboot_net::wpa;
 use std::cell::{Cell, RefCell};
@@ -11,8 +11,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Mutex, Once, OnceLock};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
@@ -96,6 +96,23 @@ fn handed() -> Vec<Known> {
         }
     }
     v
+}
+
+/// Whether one of the PCI devices in `dir` is a Wi-Fi card, as its class says: there is no driver to ask.
+fn card(dir: &Path) -> bool {
+    let class = |d: fs::DirEntry| fs::read_to_string(d.path().join("class")).unwrap_or_default();
+    fs::read_dir(dir).into_iter().flatten().flatten().any(|d| class(d).starts_with("0x0280"))
+}
+
+/// For the menu and the log: that the plugin is missing, where there are networks to join or a Wi-Fi card.
+pub fn note() -> Option<String> {
+    static CARD: OnceLock<bool> = OnceLock::new();
+    let card = || *CARD.get_or_init(|| card(Path::new("/sys/bus/pci/devices")));
+    if has_modules("wifi") || !(card() || !psboot_net::wireless().is_empty() || !handed().is_empty()) {
+        return None;
+    }
+    let signed = if policy().locked { ", signed" } else { "" };
+    Some(format!("Wi-Fi needs {} in psboot/plugins{signed}", network::psb("wifi")))
 }
 
 /// wpa_supplicant's configuration for them; one it cannot take is left out.
@@ -518,7 +535,10 @@ impl Plugin for Wifi {
         thread::spawn(|| {
             psboot_core::modules::wait_all();
             let one = WIFI.starting.lock().unwrap();
-            if has_modules("wifi") && WIFI.running.lock().unwrap().is_empty() {
+            if !has_modules("wifi") {
+                static SAID: Once = Once::new();
+                SAID.call_once(|| note().into_iter().for_each(|n| log!("{n}")));
+            } else if WIFI.running.lock().unwrap().is_empty() {
                 WIFI.start();
             }
             drop(one);
@@ -645,6 +665,20 @@ mod tests {
         let c = conf(&[k("Home Net", Some("correct horse")), k("Hi", None), k("Bad", Some("short"))]);
         assert!(c.starts_with("ctrl_interface=/run/wpa_supplicant\nnetwork={\n\tssid=486f6d65204e6574\n"));
         assert!(c.contains("ssid=4869\n") && !c.contains("426164"));
+    }
+
+    #[test]
+    fn a_card_without_a_driver() {
+        let dir = std::env::temp_dir().join(format!("psboot-wifi-card-{}", std::process::id()));
+        let add = |name: &str, class: &str| {
+            fs::create_dir_all(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join("class"), class).unwrap();
+        };
+        add("0000:00:1f.6", "0x020000\n");
+        assert!(!card(&dir));
+        add("0000:00:14.3", "0x028000\n");
+        assert!(card(&dir));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

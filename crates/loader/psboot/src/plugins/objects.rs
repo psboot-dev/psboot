@@ -156,11 +156,14 @@ fn made_for(v: Option<u32>) -> Result<(), String> {
     }
 }
 
-/// For the menu: the plugins made for another psboot, if any.
-pub fn note() -> Option<String> {
+/// For the menu: the .psb files left out and why, and the plugins made for another psboot.
+pub fn notes() -> Vec<String> {
     let others = FILES.others.lock().unwrap();
     let left = "Plugins for another version of psboot, left out";
-    (!others.is_empty()).then(|| format!("{left}: {}. Replace their .psb files with this release's", others.join(", ")))
+    let others = (!others.is_empty())
+        .then(|| format!("{left}: {}. Replace their .psb files with this release's", others.join(", ")));
+    let files = psboot_psb::left_out().into_iter().map(|(name, why)| format!("{name} left out: {why}"));
+    files.chain(others).collect()
 }
 
 /// The name of plugin `k`, for a message.
@@ -234,7 +237,7 @@ mod tests {
         let newer = add("newer", Some(abi::version(m, n + 1)));
         assert_eq!(newer, format!("made for plugin version {m}.{}; this psboot has {m}.{n}", n + 1));
         assert!(add("next", Some(abi::version(m + 1, 0))).starts_with(&format!("made for plugin version {}.0", m + 1)));
-        assert!(note().is_some_and(|n| n.contains(": old, newer, next. ")));
+        assert!(notes().iter().any(|n| n.contains(": old, newer, next. ")));
         fs::write(&file, built(&[("f", at(0))], &[], &[0])).unwrap();
         assert_eq!(super::add(&file, "none"), Err("not a psboot plugin".into()));
         fs::remove_file(&file).unwrap();

@@ -74,6 +74,11 @@ struct Source {
     pins: Pins,
 }
 
+/// The release's .psb file of a set.
+pub(crate) fn psb(set: &str) -> String {
+    format!("psboot-{}-{set}.psb", std::env::consts::ARCH)
+}
+
 fn look(name: &str) -> Look {
     Look::system("network", name, ui::accent::NETWORK)
 }
