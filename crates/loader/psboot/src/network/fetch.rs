@@ -204,8 +204,8 @@ pub fn get(url: &str, to: &Path, max: u64, headers: &[String]) -> std::io::Resul
         return r;
     }
     Err(std::io::Error::other(match url.starts_with(super::HTTPS) {
-        true => "https needs https.psb, psboot's https plugins, in psboot's directory",
-        false => "no plugin takes it",
+        true => format!("https needs {} in psboot/plugins", super::psb("https")),
+        false => "no plugin takes it".into(),
     }))
 }
 

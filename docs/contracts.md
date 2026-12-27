@@ -273,8 +273,8 @@ Bluetooth pairings and Wi-Fi networks handed to psboot (`crates/loader/psboot/sr
 | `devices` | list | Pairings: `peer` (`AA:BB:CC:DD:EE:FF`), `key` (the link key, 32 hex digits), `type` (link key type, 0 to 8, default 4), `name` (optional). |
 | `networks` | list | `ssid`, and `psk` (the passphrase; absent: an open network). |
 
-- psboot reads both files; a peer or network in the initramfs's wins over the same one in the directory's. An entry it
-  cannot read is left out.
+- psboot reads both files, `networks` only where it has Wi-Fi: with its plugin (`psboot-<arch>-wifi.psb`), or built in.
+  A peer or network in the initramfs's wins over the same one in the directory's. An entry it cannot read is left out.
 - psboot never writes the file, makes no pairing, and never reads or writes the booted system's own Wi-Fi settings
   or Bluetooth pairings. Before it boots an OS on its own kernel it deletes `/psboot/connection.json`,
   `/etc/psboot/connection.json` and `/etc/psboot/authorized_keys`.

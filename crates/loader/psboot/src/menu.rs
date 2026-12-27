@@ -94,10 +94,14 @@ pub(crate) fn notes() -> Vec<String> {
     let tpm = crate::measure::no_driver().then(|| "TPM: no driver for it, nothing is measured".to_string());
     // That no root is there, or is still looked for behind the menu, is in the log alone.
     #[cfg(feature = "plugins")]
-    let plugins = crate::plugins::note();
+    let plugins = crate::plugins::notes();
     #[cfg(not(feature = "plugins"))]
-    let plugins = None;
-    locked.into_iter().chain(tpm).chain(plugins).chain(themes::note()).collect()
+    let plugins: Vec<String> = vec![];
+    #[cfg(all(feature = "plugins", feature = "wifi"))]
+    let wifi = crate::wifi::note().filter(|_| !plugins.iter().any(|n| n.starts_with(&crate::network::psb("wifi"))));
+    #[cfg(not(all(feature = "plugins", feature = "wifi")))]
+    let wifi = None;
+    locked.into_iter().chain(tpm).chain(wifi).chain(plugins).chain(themes::note()).collect()
 }
 
 /// Asks before an entry that is not to be trusted boots; says why one that cannot start does not.
