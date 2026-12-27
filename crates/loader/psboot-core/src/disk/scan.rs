@@ -78,7 +78,7 @@ fn roots_named(dev: &Path) -> Vec<Option<String>> {
     roots
 }
 
-/// The first root by its partition type: /boot on its own, ESP, root, Linux data.
+/// The first root, disk by disk, by its partition type: /boot on its own, ESP, root, Linux data.
 pub fn by_type() -> Option<PathBuf> {
     Sysfs.by_type(&bootable)
 }

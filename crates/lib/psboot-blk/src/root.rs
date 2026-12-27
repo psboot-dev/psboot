@@ -26,15 +26,13 @@ pub trait Disks {
     fn devices(&self) -> Vec<PathBuf>;
 
     fn partitions(&self) -> Vec<Part> {
-        let mut v = vec![];
-        for (disk, sector) in self.disks() {
-            for entry in gpt::table(&disk, sector) {
-                if let Some(dev) = self.partition(&disk, entry.n) {
-                    v.push(Part { dev, entry });
-                }
-            }
-        }
-        v
+        self.disks().into_iter().flat_map(|(disk, sector)| self.partitions_of(&disk, sector)).collect()
+    }
+
+    /// Those of the whole disk `disk`.
+    fn partitions_of(&self, disk: &Path, sector: u64) -> Vec<Part> {
+        let part = |entry: Entry| Some(Part { dev: self.partition(disk, entry.n)?, entry });
+        gpt::table(disk, sector).into_iter().filter_map(part).collect()
     }
 
     /// The partition of an MBR disk that Linux gives the PARTUUID `id`: the
@@ -91,15 +89,14 @@ pub trait Disks {
         })
     }
 
-    /// The first partition of [`TYPES`], in that order, that boots.
+    /// On the first disk with one that boots, the first partition of [`TYPES`], in that order, that does.
     fn by_type(&self, boots: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
-        let parts = self.partitions();
-        TYPES.iter().find_map(|t| {
-            parts
-                .iter()
-                .filter(|p| p.entry.kind == *t && probe(&p.dev).is_some())
-                .map(|p| p.dev.clone())
-                .find(|d| boots(d))
+        self.disks().into_iter().find_map(|(disk, sector)| {
+            let parts = self.partitions_of(&disk, sector);
+            TYPES.iter().find_map(|t| {
+                let mut of = parts.iter().filter(|p| p.entry.kind == *t && probe(&p.dev).is_some());
+                of.find(|p| boots(&p.dev)).map(|p| p.dev.clone())
+            })
         })
     }
 }
@@ -321,6 +318,50 @@ mod tests {
         assert_eq!(d.colocated(&p(1), &|_| false), None);
         assert_eq!(d.colocated(Path::new("/fake/other"), &|_| true), None);
         fs::remove_file(img).unwrap();
+    }
+
+    /// Two disks: the first one's ESP comes before the second one's XBOOTLDR, on each XBOOTLDR before the ESP.
+    #[test]
+    fn by_type_goes_disk_by_disk() {
+        struct Two(Vec<PathBuf>);
+        impl Disks for Two {
+            fn disks(&self) -> Vec<(PathBuf, u64)> {
+                self.0.iter().map(|d| (d.clone(), 512)).collect()
+            }
+            fn partition(&self, disk: &Path, n: u32) -> Option<PathBuf> {
+                Some(PathBuf::from(format!("{}-p{n}", disk.display())))
+            }
+            fn devices(&self) -> Vec<PathBuf> {
+                vec![]
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("psboot-by-type-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // What probe() takes for an exFAT.
+        let mut fs_on = vec![0; crate::probe::PROBE];
+        fs_on[3..11].copy_from_slice(b"EXFAT   ");
+        let disk = |name: &str, kinds: [&str; 2]| {
+            let img = dir.join(name);
+            fs::File::create(&img).unwrap().set_len(16 << 20).unwrap();
+            let mut c = Command::new("sfdisk").arg("--quiet").arg(&img).stdin(Stdio::piped()).spawn().unwrap();
+            let [a, b] = kinds;
+            let table = format!("label: gpt\nsize=4MiB, type={a}\nsize=4MiB, type={b}\n");
+            c.stdin.take().unwrap().write_all(table.as_bytes()).unwrap();
+            assert!(c.wait().unwrap().success());
+            [1, 2].iter().for_each(|n| fs::write(dir.join(format!("{name}-p{n}")), &fs_on).unwrap());
+            img
+        };
+        let d = Two(vec![disk("own", [ESP, ROOT]), disk("other", [ESP, XBOOTLDR])]);
+        let found = |boots: &[&str]| {
+            let at = d.by_type(&|p| boots.contains(&p.file_name().unwrap().to_str().unwrap()));
+            at.map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
+        };
+        assert_eq!(found(&["own-p1", "own-p2", "other-p1", "other-p2"]).as_deref(), Some("own-p1"));
+        assert_eq!(found(&["own-p2", "other-p1", "other-p2"]).as_deref(), Some("own-p2"));
+        assert_eq!(found(&["other-p1", "other-p2"]).as_deref(), Some("other-p2"));
+        assert_eq!(found(&["other-p1"]).as_deref(), Some("other-p1"));
+        assert_eq!(found(&[]), None);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
