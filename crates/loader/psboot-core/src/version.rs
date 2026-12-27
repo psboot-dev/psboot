@@ -32,6 +32,11 @@ pub fn newer(a: &str, b: &str) -> bool {
     psboot_formats::bls::vercmp(a, b).is_gt()
 }
 
+/// Whether the psboot.efi `f` is for `machine` and not older than the version `than`: one without a version is older.
+pub fn not_older(f: &mut (impl Read + Seek), machine: &str, than: &str) -> bool {
+    word(f, MACHINE).as_deref() == Some(machine) && !newer(than, &word(f, VERSION).unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +82,18 @@ mod tests {
         assert_eq!(word(&mut f, VERSION).as_deref(), Some("0.1.1"));
         assert_eq!((word(&mut f, ".empty"), word(&mut f, ".none")), (None, None));
         assert_eq!(word(&mut std::io::Cursor::new(b"text"), VERSION), None);
+        let of = |d: &std::path::Path, s: &[(&str, &[u8])]| {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::File::open(uki::tests::fake(d, s)).unwrap()
+        };
+        let mut ps5 = of(&d.join("ps5"), &[(VERSION, b"0.2.0~pre.1"), (MACHINE, b"ps5")]);
+        let ways = [("0.2.0~pre.0", "ps5", true), ("0.2.0~pre.1", "ps5", true), ("0.2.0", "ps5", false)];
+        for (than, machine, way) in ways.into_iter().chain([("0.1.0", "asahi", false)]) {
+            assert_eq!(not_older(&mut ps5, machine, than), way, "{than} {machine}");
+        }
+        let mut unversioned = of(&d.join("none"), &[(MACHINE, b"ps5")]);
+        assert!(not_older(&mut unversioned, "ps5", "") && !not_older(&mut unversioned, "ps5", "0.1.0"));
+        assert!(!not_older(&mut f, "ps5", "0.1.0"), "a general build");
         std::fs::remove_dir_all(d).unwrap();
     }
 }
