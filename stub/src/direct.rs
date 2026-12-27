@@ -1,0 +1,581 @@
+//! `psboot.direct=1`: the OS started from here, as systemd-boot starts it, for a boot that shows no menu and whose
+//! entry is a plain one on the ESP or the XBOOTLDR of psboot's own disk. What the files and variables mean is
+//! psboot-formats', as in psboot's Linux; whatever only that can do, or a doubt, leaves the boot to it.
+use crate::console::Asks;
+use crate::efi::{self, free_pages, pages, pages_of, tables};
+use crate::file::{self, File, names};
+use crate::text::Text;
+use crate::tpm::{self, PCR_KERNEL_IMAGE, PCR_LOADER_CONF, PCR_SMBIOS, bytes};
+use crate::vars::{self, LOADER, ucs2};
+use crate::{addon, devpath, initrd, measure, security};
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+use core::ffi::c_void;
+use core::ptr::null_mut;
+use psboot_formats::bls::{
+    Entry, counter, entry_file, has_grub_vars, id_by, loader_id_by, next, parse_with, sort_by, type2, with_uki, words,
+};
+use psboot_formats::loader::{self, Mode, NOT_PASSED, Want, boolean};
+use psboot_formats::{gpt, pe, seed, smbios, uki};
+use uefi_raw::protocol::block::BlockIoProtocol;
+use uefi_raw::protocol::file_system::{FileAttribute, SimpleFileSystemProtocol};
+use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
+use uefi_raw::protocol::rng::RngProtocol;
+use uefi_raw::table::boot::{BootServices, MemoryType};
+use uefi_raw::table::runtime::ResetType;
+use uefi_raw::table::system::SystemTable;
+use uefi_raw::{Guid, Handle, Status, guid};
+
+/// Why psboot's Linux boots; empty where `psboot.direct` does not ask for more.
+type Why = &'static str;
+
+/// psboot's options that say nothing of a boot without a menu.
+const IDLE: [&str; 12] = [
+    "menu",
+    "wait",
+    "quiet",
+    "logo_log",
+    "screen_top_offset",
+    "theme",
+    "ui",
+    "rotate",
+    "keymap",
+    "kexec_device_timeout",
+    "disk_first",
+    "direct",
+];
+
+/// Whether the options in `words` allow it, the last `psboot.direct` counting, and their psboot.entry=.
+fn allowed<'a>(words: impl Iterator<Item = &'a str>) -> Result<Option<String>, Why> {
+    let (mut on, mut other, mut entry) = (false, false, None);
+    for w in words {
+        let (k, v) = w.split_once('=').map_or((w, None), |(k, v)| (k, Some(v)));
+        match k.strip_prefix("psboot.") {
+            Some("entry") => entry = v.map(String::from).or(entry),
+            Some("direct") => on = v.map_or(Some(true), boolean).unwrap_or(on),
+            Some(k) => other |= !IDLE.contains(&k),
+            None => other |= !NOT_PASSED.contains(&k),
+        }
+    }
+    match (on, other) {
+        (false, _) => Err(""),
+        (_, true) => Err("an option for psboot or for every entry"),
+        _ => Ok(entry),
+    }
+}
+
+/// An entry's file.
+#[derive(Clone, Default, Debug, PartialEq)]
+struct Source {
+    dir: &'static str,
+    name: String,
+    /// It gives no kernel arguments: those it has are its UKI's own.
+    implied: bool,
+}
+
+/// The entry that boots, by its place in `list`, which is in boot order: the first `named`, else the first that one of
+/// `wants` is, else the first. An error for a name psboot's Linux may know (another disk's entry, Windows).
+fn pick(list: &[(Source, Entry)], named: Option<&str>, wants: &[Want]) -> Result<usize, Why> {
+    let once = named.map(|n| Want { name: n.into(), good: false, once: false });
+    for w in once.iter().chain(wants) {
+        let is = |w: &Want, (s, e): &(Source, Entry)| {
+            let dead = e.tries.is_some_and(|(left, _)| left == 0);
+            w.is(&id_by(&s.name, e), &loader_id_by(&s.name, e), dead)
+        };
+        if let Some(i) = list.iter().position(|x| is(w, x)) {
+            return Ok(i);
+        }
+        // One out of tries is passed over; else the name is not one of these.
+        if !list.iter().any(|x| is(&Want { good: false, ..w.clone() }, x)) {
+            return Err("the entry asked for is not on the ESP or XBOOTLDR");
+        }
+    }
+    if list.is_empty() { Err("no entries on the ESP or XBOOTLDR") } else { Ok(0) }
+}
+
+/// Whether `e` is more than a kernel or UKI with its arguments.
+fn plain(e: &Entry) -> Result<(), Why> {
+    if has_grub_vars(e) {
+        return Err("GRUB's variables in the entry");
+    }
+    if e.uki_url.is_some() || e.program {
+        return Err("the entry boots no kernel of its partition");
+    }
+    if e.devicetree.is_some() || !e.overlays.is_empty() {
+        return Err("the entry has a DeviceTree");
+    }
+    if words(e).any(|w| w.starts_with("psboot.")) {
+        return Err("the entry has an option for psboot");
+    }
+    Ok(())
+}
+
+/// The largest entry file read, as psboot's Linux.
+const ENTRY_MAX: u64 = 64 << 10;
+const TYPE1: &str = "\\loader\\entries";
+const TYPE2: &str = "\\EFI\\Linux";
+
+/// The entries of the partition `root`, not in order. `state`: a UKI's CONDITION_s ([`type2`]).
+fn entries(bs: &BootServices, root: &File, state: impl Fn(&str) -> bool) -> Result<Vec<(Source, Entry)>, Why> {
+    let mut v = vec![];
+    let in_dir = |dir, ext: &str| {
+        names(bs, root, dir, |n, is_dir| !is_dir && entry_file(&n.to_lowercase(), ext)).ok_or("too many entries")
+    };
+    let open = |p: &str| root.open(&file::path(p)?);
+    for name in in_dir(TYPE1, "conf")? {
+        let text = open(&format!("{TYPE1}\\{name}")).and_then(|mut f| f.text(ENTRY_MAX)).ok_or("an unread entry")?;
+        let Ok(Some(mut e)) = parse_with(&text, || None, |_| {}) else { continue };
+        e.tries = counter(&name).1;
+        let source = Source { dir: TYPE1, name, implied: e.options.is_empty() };
+        if e.uki_url.is_none() {
+            let boots = e.efi.as_ref().filter(|_| e.linux.is_empty()).unwrap_or(&e.linux);
+            // systemd-boot leaves out an entry whose kernel is not there.
+            let Some(mut f) = open(boots) else { continue };
+            if e.linux.is_empty() && !e.program {
+                let info = uki::info_at(&mut f, e.profile).ok();
+                e.program = info.is_none();
+                e = with_uki(e, info);
+            }
+        }
+        v.push((source, e));
+    }
+    for name in in_dir(TYPE2, "efi")? {
+        let path = format!("{TYPE2}\\{name}");
+        let mut f = open(&path).ok_or("an unread entry")?;
+        let Ok(first) = uki::info_at(&mut f, 0) else { continue };
+        for n in 0..first.profiles {
+            let Some(e) = uki::info_at(&mut f, n).ok().and_then(|i| type2(i, n, &state)) else { continue };
+            let tries = counter(&name).1;
+            let source = Source { dir: TYPE2, name: name.clone(), implied: true };
+            v.push((source, Entry { efi: Some(path.clone()), tries, ..e }));
+        }
+    }
+    Ok(v)
+}
+
+/// The disk a partition's device path is on, and the partition's GUID on a GPT.
+fn on_gpt(path: &[u8]) -> Option<(&[u8], String)> {
+    let last = devpath::nodes(path).last()?;
+    let hd = devpath::hard_drive(last).filter(|h| h.signature_type == devpath::SIGNATURE_GUID)?;
+    Some((&path[..path.len() - last.bytes.len()], gpt::guid(&hd.partition_signature)))
+}
+
+/// The most of a disk's start that a GPT of 128 entries takes: two blocks of 4096 bytes and the entries.
+const GPT_START: usize = 2 * 4096 + 128 * 128;
+
+/// The partitions of the disk whose device path is `disk`.
+unsafe fn table(bs: &BootServices, disk: &[u8]) -> Option<Vec<gpt::Entry>> {
+    let all = efi::Handles::new(bs, Some(&BlockIoProtocol::GUID));
+    let h = all.iter().find(|&h| unsafe { efi::device_path(bs, h) } == Some(disk))?;
+    unsafe {
+        let io = efi::protocol::<BlockIoProtocol>(bs, h, &BlockIoProtocol::GUID)?;
+        let media = &*(*io).media;
+        let len = GPT_START.next_multiple_of(media.block_size as usize);
+        // Pages, for the alignment the device may want.
+        let p = pages(bs, len).ok()?;
+        let read = ((*io).read_blocks)(io, media.media_id, 0, len, p.cast()) == Status::SUCCESS;
+        let start = core::slice::from_raw_parts(p, len);
+        let table = read.then(|| gpt::at_start(start, media.block_size.into())).flatten();
+        free_pages(bs, p, len);
+        table
+    }
+}
+
+/// The partition with the entries, and those in boot order: XBOOTLDR's, else those of psboot's own ESP.
+unsafe fn found(
+    bs: &BootServices,
+    own: Handle,
+    state: impl Fn(&str) -> bool,
+) -> Result<(Handle, File, Vec<(Source, Entry)>), Why> {
+    let path = unsafe { efi::device_path(bs, own) }.unwrap_or_default();
+    let (disk, uuid) = on_gpt(path).ok_or("psboot is on no GPT partition")?;
+    let table = unsafe { table(bs, disk) }.ok_or("the disk's GPT does not read")?;
+    let of = |kind: &str| table.iter().filter(|e| e.kind == kind).map(|e| &e.uuid[..]).collect::<Vec<_>>();
+    if of(gpt::ESP) != [&uuid[..]] {
+        return Err("psboot's partition is not the disk's only ESP");
+    }
+    let open = |h: Handle| unsafe { File::root(bs, h) }.ok_or("a boot partition the firmware does not read");
+    let root = open(own)?;
+    let mut esp = entries(bs, &root, &state)?;
+    let (at, root, mut list) = match of(gpt::XBOOTLDR)[..] {
+        [] => (own, root, esp),
+        [uuid] => {
+            let all = efi::Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID));
+            let is = |&h: &Handle| {
+                let path = unsafe { efi::device_path(bs, h) }.unwrap_or_default();
+                on_gpt(path).is_some_and(|(d, u)| d == disk && u == uuid)
+            };
+            let h = all.iter().find(is).ok_or("a boot partition the firmware does not read")?;
+            let x = open(h)?;
+            let list = entries(bs, &x, &state)?;
+            match (list.is_empty(), esp.is_empty()) {
+                (false, true) => (h, x, list),
+                (true, _) => (own, root, core::mem::take(&mut esp)),
+                _ => return Err("entries on both the ESP and XBOOTLDR"),
+            }
+        }
+        _ => return Err("more than one XBOOTLDR"),
+    };
+    sort_by(&mut list, |s| s.name.clone());
+    Ok((at, root, list))
+}
+
+const SMBIOS: Guid = guid!("eb9d2d31-2d88-11d3-9a16-0090273fc14d");
+const SMBIOS3: Guid = guid!("f2fd1544-9794-4a2c-992e-e5bbcf20e394");
+
+/// The SMBIOS structures systemd-boot measures.
+fn machine(st: &SystemTable) -> Vec<Vec<u8>> {
+    // The entry point's size, and in it the table's size and address, each with its own size.
+    let entry = |g, size, (len, len_n), (at, at_n)| {
+        let p = tables(st).iter().find(|t| t.vendor_guid == g)?.vendor_table as *const u8;
+        let e = unsafe { core::slice::from_raw_parts(p, size) };
+        Some((gpt::le(e, at, at_n) as *const u8, gpt::le(e, len, len_n) as usize))
+    };
+    let table = entry(SMBIOS3, 0x18, (0x0c, 4), (0x10, 8)).or_else(|| entry(SMBIOS, 0x1f, (0x16, 2), (0x18, 4)));
+    let table = table.filter(|(p, _)| !p.is_null()).map(|(p, len)| unsafe { core::slice::from_raw_parts(p, len) });
+    table.map(smbios::measured).unwrap_or_default()
+}
+
+/// An entry read into memory and taken by the firmware, nothing on the disk or in the variables changed yet.
+struct Ready<'a> {
+    kernel: Handle,
+    /// A `linux` entry's kernel and initrd: a UKI's stub measures its own.
+    parts: Option<[&'static [u8]; 2]>,
+    /// Its arguments with a NUL, or empty.
+    options: Vec<u16>,
+    source: &'a Source,
+    /// The name that counts this boot.
+    counts: Option<String>,
+}
+
+/// Linux's EFI stub asks LoadFile2 for its initrd from this image version on (LINUX_EFISTUB_MAJOR_VERSION).
+const TAKES_INITRD: u16 = 1;
+
+unsafe fn load<'a>(
+    bs: &BootServices,
+    image: Handle,
+    sb: bool,
+    (dev, root): (Handle, &File),
+    (source, e): &'a (Source, Entry),
+) -> Result<Ready<'a>, Why> {
+    let read = |p: &str| unsafe { addon::read(bs, root.raw(), &file::path(p)?) };
+    let own = format!("{}\\{}", source.dir, source.name);
+    let counts = next(&source.name).filter(|_| {
+        let info = file::path(&own).and_then(|p| root.open(&p)).and_then(|f| f.info());
+        info.is_some_and(|(_, a)| !a.contains(FileAttribute::READ_ONLY))
+    });
+    let is_linux = !e.linux.is_empty();
+    let boots = if is_linux { &e.linux } else { e.efi.as_ref().ok_or("no kernel")? };
+    let mut at = file::path(boots).ok_or("a path the firmware cannot take")?;
+    if is_linux {
+        let mut f = root.open(&at).ok_or("the kernel does not read")?;
+        let s = uki::sections(&mut f).map_err(|_| "the kernel is no EFI program")?;
+        if s.iter().any(|s| s.name == ".linux") {
+            return Err("a UKI where the entry says linux");
+        }
+    }
+    let data = read(boots).ok_or("the kernel does not read")?;
+    let version = pe::Headers::read(data).and_then(|h| efi::le16(data, h.opt + 44)).unwrap_or(0);
+    if is_linux && !e.initrd.is_empty() && version < TAKES_INITRD {
+        return Err("a kernel too old to take an initrd from here");
+    }
+    // The image is named as its file is once the boot is counted.
+    if let Some(to) = counts.as_ref().filter(|_| !is_linux && boots.replace('/', "\\") == own) {
+        at = file::path(&format!("{}\\{to}", source.dir)).ok_or("a path the firmware cannot take")?;
+    }
+    let device = unsafe { efi::device_path(bs, dev) }.unwrap_or_default();
+    let path = unsafe { devpath::with_file(bs, device, at.chars().iter().copied()) }.map_err(|_| "no memory")?;
+    let initrds = e.initrd.iter().filter(|_| is_linux).map(|p| read(p)).collect::<Option<Vec<_>>>();
+    let initrds = initrds.ok_or("an initrd does not read")?;
+    let kernel = unsafe { security::load(bs, image, path, data, sb, false) };
+    let kernel = kernel.map_err(|_| "the firmware does not take the kernel")?;
+    if unsafe { initrd::install(bs, &initrds, true) }.is_err() {
+        let _ = unsafe { (bs.unload_image)(kernel) };
+        return Err("no memory for the initrd");
+    }
+    let mut options = if source.implied { String::new() } else { e.options.join(" ") };
+    if e.profile > 0 {
+        options = format!("@{} {options}", e.profile).trim_end().to_string();
+    }
+    let options = if options.is_empty() { vec![] } else { ucs2(&options) };
+    Ok(Ready { kernel, parts: is_linux.then(|| [data, initrd::get()]), options, source, counts })
+}
+
+const SEED_TABLE: Guid = guid!("1ce1e5bc-7ceb-42f2-81e5-8aadf180f57b");
+
+/// The random seed of the ESP `root` replaced and, on the disk, given to the kernel, with the one a boot loader before
+/// gave it. As systemd-boot, only with random bytes of the firmware's, or without Secure Boot a system token.
+unsafe fn random(st: &SystemTable, bs: &BootServices, root: &File, sb: bool) -> Option<()> {
+    let mut f = root.open_to_write(&file::path("\\loader\\random-seed")?)?;
+    if f.info()?.1.contains(FileAttribute::READ_ONLY) {
+        return None;
+    }
+    let old = f.read(seed::MAX)?;
+    let mut more = [0u8; seed::SIZE];
+    let has_rng = unsafe { efi::locate::<RngProtocol>(bs, &RngProtocol::GUID) }.is_some_and(|r| {
+        let get = unsafe { (*r).get_rng };
+        unsafe { get(r, core::ptr::null(), more.len(), more.as_mut_ptr()) == Status::SUCCESS }
+    });
+    let token = unsafe { vars::read(st, &LOADER, "LoaderSystemToken") }.unwrap_or_default();
+    if !has_rng && (sb || old.len() < seed::SIZE || token.len() < seed::SIZE) {
+        return None;
+    }
+    let mut more = more.to_vec();
+    if let Some(t) = tables(st).iter().find(|t| t.vendor_guid == SEED_TABLE) {
+        let len = unsafe { t.vendor_table.cast::<u32>().read_unaligned() };
+        more.extend_from_slice(unsafe {
+            core::slice::from_raw_parts(t.vendor_table.cast::<u8>().add(4), (len as usize).min(seed::MAX as usize))
+        });
+    }
+    // Nothing of a longer one stays.
+    let mut new = vec![0; old.len().max(seed::SIZE)];
+    new[..seed::SIZE].copy_from_slice(&seed::next(&old, &token, &more));
+    if !f.write(&new) {
+        return None;
+    }
+    // LINUX_EFI_RANDOM_SEED_TABLE_GUID's: the size, then the seed.
+    let table = [&(seed::SIZE as u32).to_le_bytes()[..], &seed::kernel(&old, &token, &more)].concat();
+    unsafe {
+        let p = pages_of(bs, table.len(), MemoryType::ACPI_RECLAIM).ok()?;
+        p.copy_from_nonoverlapping(table.as_ptr(), table.len());
+        efi::ok((bs.install_configuration_table)(&SEED_TABLE, p.cast())).ok()
+    }
+}
+
+/// The event tags systemd-boot measures loader.conf and SMBIOS structures with (tpm2-pcr.h).
+const LOADER_CONF: u32 = 0xf5bc_582a;
+const SMBIOS_TYPES: [(u8, u32); 3] = [(1, 0xd5cb_7cbc), (2, 0xe0d4_7bc8), (11, 0xc0b3_bd23)];
+
+/// What systemd-boot measures, and of a `linux` entry the kernel and initrd as psboot's Linux does.
+unsafe fn measured(bs: &BootServices, machine: &[Vec<u8>], conf: Option<&str>, r: &Ready) {
+    unsafe {
+        if tpm::find(bs).is_none() {
+            return;
+        }
+        for s in machine {
+            if let Some((_, tag)) = SMBIOS_TYPES.iter().find(|(t, _)| *t == s[0]) {
+                tpm::tagged(bs, PCR_SMBIOS, *tag, s, bytes(&ucs2("SMBIOS")));
+            }
+        }
+        if let Some(c) = conf {
+            tpm::tagged(bs, PCR_LOADER_CONF, LOADER_CONF, c.as_bytes(), bytes(&ucs2("loader.conf")));
+        }
+        for (name, data) in ["linux", "initrd"].into_iter().zip(r.parts.into_iter().flatten()) {
+            let what = ucs2(&format!(".{name}"));
+            tpm::measure(bs, PCR_KERNEL_IMAGE, format!(".{name}\0").as_bytes(), &what);
+            tpm::measure(bs, PCR_KERNEL_IMAGE, data, &what);
+        }
+        if let [options @ .., 0] = &r.options[..] {
+            measure::options(bs, options);
+        }
+    }
+}
+
+/// The ids of systemd-boot's own entries that psboot boots too, asked for once.
+fn auto(st: &SystemTable, root: &File, conf: &loader::Conf) -> Vec<String> {
+    const TO_FIRMWARE: u8 = 1;
+    let global = uefi_raw::table::runtime::VariableVendor::GLOBAL_VARIABLE.0;
+    let indications = unsafe { vars::read(st, &global, "OsIndicationsSupported") };
+    let firmware = indications.is_some_and(|v| v.first().is_some_and(|b| b & TO_FIRMWARE != 0));
+    let [entries, to_firmware, restart, off] = conf.auto.map(|a| a != Some(false));
+    let all = [
+        ("auto-windows", entries && root.has("\\EFI\\Microsoft\\Boot\\bootmgfw.efi")),
+        ("auto-reboot-to-firmware-setup", to_firmware && firmware),
+        ("auto-poweroff", off),
+        ("auto-reboot", restart),
+    ];
+    all.into_iter().filter(|(_, there)| *there).map(|(id, _)| id.into()).collect()
+}
+
+/// psboot's directory holds a plugin or a kernel bundle, or may.
+fn extended(bs: &BootServices, root: &File) -> bool {
+    let more = |n: &str, is_dir: bool| !n.starts_with('.') && (is_dir || n.to_lowercase().ends_with(".psb"));
+    names(bs, root, "\\psboot", more).is_none_or(|v| {
+        // The release's directory of plugins may be empty.
+        let empty = |d: &String| {
+            d == "plugins"
+                && names(bs, root, "\\psboot\\plugins", |n, _| !n.starts_with('.')).is_some_and(|v| v.is_empty())
+        };
+        !v.iter().all(empty)
+    })
+}
+
+/// Starts the OS, if it may from here. When this returns psboot's Linux is to start: with its menu (true) after an OS
+/// that came back. `own`: the words of the stub's own command line.
+pub unsafe fn boot(
+    st: &SystemTable,
+    bs: &BootServices,
+    image: Handle,
+    li: &LoadedImageProtocol,
+    sb: bool,
+    own: &str,
+) -> bool {
+    match unsafe { try_boot(st, bs, image, li, sb, own) } {
+        Ok(()) => true,
+        Err(why) => {
+            if !why.is_empty() {
+                unsafe { vars::not_direct(st, why) };
+            }
+            false
+        }
+    }
+}
+
+unsafe fn try_boot(
+    st: &SystemTable,
+    bs: &BootServices,
+    image: Handle,
+    li: &LoadedImageProtocol,
+    sb: bool,
+    own: &str,
+) -> Result<(), Why> {
+    let asks = unsafe { Asks::read(st, bs, li) };
+    // The last word counts; under Secure Boot the signed ones do.
+    let words = if sb { [&asks.config[..], own] } else { [own, &asks.config] };
+    let entry = allowed(words.iter().flat_map(|w| w.split_whitespace()))?;
+    let choice = asks.choice(entry);
+    if unsafe { vars::read(st, &efi::PSBOOT, "PsbootOptionsOneShot") }.is_some() {
+        return Err("PsbootOptionsOneShot");
+    }
+    if unsafe { vars::text(st, "LoaderSysFailReason") }.is_some() {
+        return Err("the firmware's last update failed");
+    }
+    let machine = machine(st);
+    if machine.iter().any(|s| s.windows(15).any(|w| w == b"io.systemd.boot")) {
+        return Err("SMBIOS has settings for the boot loader");
+    }
+    let esp = unsafe { File::root(bs, li.device_handle) }.ok_or("psboot's partition does not read")?;
+    if extended(bs, &esp) {
+        return Err("plugins or a kernel in psboot's directory");
+    }
+    if asks.conf.enroll.mode != Mode::Off && efi::setup_mode(st) && esp.has("\\loader\\keys") {
+        return Err("Secure Boot keys to enroll");
+    }
+    let has_tpm = unsafe { tpm::find(bs) }.is_some();
+    let state = |k: &str| match k {
+        "CONDITION_TPM" => has_tpm,
+        "CONDITION_SECUREBOOT" => sb,
+        _ => false,
+    };
+    let (dev, root, list) = unsafe { found(bs, li.device_handle, state) }?;
+    let picked = &list[pick(&list, choice.entry.as_deref(), &choice.default)?];
+    plain(&picked.1)?;
+    let ready = unsafe { load(bs, image, sb, (dev, &root), picked) }?;
+
+    // From here on the disk and the variables change.
+    let Source { dir, name, .. } = ready.source;
+    if let Some(to) = &ready.counts {
+        let f = file::path(&format!("{dir}\\{name}")).and_then(|p| root.open_to_write(&p));
+        if !f.is_some_and(|mut f| f.rename(to)) {
+            unsafe {
+                initrd::withdraw(bs);
+                let _ = (bs.unload_image)(ready.kernel);
+            }
+            return Err("the boot could not be counted");
+        }
+    }
+    let _ = unsafe { random(st, bs, &esp, sb) };
+    let id = loader_id_by(name, &picked.1);
+    if asks.asked.entry.is_some() {
+        unsafe { vars::forget_one_shot(st) };
+    } else if loader::saving(&asks.asked, &asks.conf) && asks.asked.last.as_ref() != Some(&id) {
+        unsafe { vars::save_last(st, &id) };
+    }
+    unsafe { measured(bs, &machine, asks.text.as_deref(), &ready) };
+    let mut ids: Vec<String> = list.iter().map(|(s, e)| loader_id_by(&s.name, e)).collect();
+    ids.extend(auto(st, &esp, &asks.conf));
+    let counted = ready.counts.as_ref().map(|to| format!("{dir}\\{to}"));
+    drop((root, esp));
+    let kli = unsafe { efi::protocol::<LoadedImageProtocol>(bs, ready.kernel, &LoadedImageProtocol::GUID) };
+    if let Some(kli) = kli.filter(|_| !ready.options.is_empty()) {
+        unsafe {
+            (*kli).load_options = ready.options.as_ptr().cast::<c_void>();
+            (*kli).load_options_size = size_of_val(&ready.options[..]) as u32;
+        }
+    }
+    let s = unsafe {
+        vars::direct(st, bs, &ids, &id, counted.as_deref());
+        (bs.start_image)(ready.kernel, null_mut(), null_mut())
+    };
+    let mut t = Text::new();
+    t.ascii(b"psboot-stub: the entry did not start (").hex(s.0 as u64, 16).ascii(b")\r\n");
+    efi::print(st, t.get());
+    let left = ready.counts.as_ref().and(picked.1.tries).map(|(left, _)| left);
+    unsafe {
+        if asks.conf.on_error.restarts(left) {
+            let _ = (bs.stall)(5_000_000);
+            ((*st.runtime_services).reset_system)(ResetType::COLD, Status::SUCCESS, 0, core::ptr::null());
+        }
+        initrd::withdraw(bs);
+        vars::undo_direct(st);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_that_allow_it() {
+        let a = |s: &str| allowed(s.split_whitespace());
+        assert_eq!(a("quiet loglevel=3 psboot.direct=1 psboot.menu=0 psboot.theme=x"), Ok(None));
+        assert_eq!(a("psboot.direct psboot.entry=a psboot.entry=b"), Ok(Some("b".into())));
+        // Not asked for, or taken back: nothing to say.
+        assert_eq!([a(""), a("psboot.direct=1 psboot.direct=0 x")], [Err(""), Err("")]);
+        // Another option of psboot's, or an argument every entry gets.
+        assert!(
+            ["psboot.root=a", "psboot.plugin=1", "nomodeset", "--"]
+                .iter()
+                .all(|w| { a(&format!("psboot.direct=1 {w}")).is_err_and(|e| !e.is_empty()) })
+        );
+    }
+
+    #[test]
+    fn the_entry_asked_for() {
+        let e = |name: &str| {
+            let e = Entry { tries: counter(name).1, ..Default::default() };
+            (Source { name: name.into(), ..Default::default() }, e)
+        };
+        let list = [e("b.conf"), e("a+1.conf"), e("dead+0-3.conf")];
+        let want = |name: &str, good| Want { name: name.into(), good, once: false };
+        assert_eq!(pick(&list, None, &[]), Ok(0));
+        assert_eq!(pick(&list, None, &[want("a.conf", false)]), Ok(1));
+        assert_eq!(pick(&list, Some("dead"), &[want("a.conf", false)]), Ok(2));
+        // The preferred one is out of tries: the default.
+        assert_eq!(pick(&list, None, &[want("dead.conf", true), want("a*", false)]), Ok(1));
+        assert!(pick(&list, None, &[want("auto-windows", false), want("a*", false)]).is_err());
+        assert!(pick(&list, Some("x"), &[]).is_err() && pick(&[], None, &[]).is_err());
+    }
+
+    #[test]
+    fn plain_entries() {
+        let p = |t: &str| plain(&parse_with(t, || None, |_| {}).unwrap().unwrap());
+        assert_eq!(p("linux /k\ninitrd /i\noptions root=UUID=1 quiet"), Ok(()));
+        for t in [
+            "linux /k\noptions $tuned_params",
+            "linux /k\ndevicetree /d",
+            "uki-url http://h/u",
+            "efi-next-boot /p.efi",
+            "linux /k\noptions psboot.kernel=x",
+        ] {
+            assert!(p(t).is_err(), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_partition_and_its_disk() {
+        let disk = [1, 1, 6, 0, 0, 5, 3, 23, 4, 0];
+        let mut hd = vec![4, 1, 42, 0, 1, 0, 0, 0];
+        hd.extend([0; 16]);
+        hd.extend(gpt::guid_bytes(gpt::ESP));
+        hd.extend([2, 2]);
+        let path = [&disk[..], &hd].concat();
+        assert_eq!(on_gpt(&path), Some((&disk[..], gpt::ESP.to_string())));
+        assert_eq!(on_gpt(&disk), None);
+        *hd.last_mut().unwrap() = 1;
+        assert_eq!(on_gpt(&[&disk[..], &hd].concat()), None, "an MBR's");
+    }
+}

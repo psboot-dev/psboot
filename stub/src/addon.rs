@@ -2,6 +2,7 @@
 //! them. One with a .linux, or a .uname other than the chosen profile's, is left out.
 use crate::devpath;
 use crate::efi::{self, PAGE, pages};
+use crate::file::NAME;
 use crate::pe::{loaded, section};
 use crate::text::{Path, Ucs2};
 use core::ffi::c_void;
@@ -14,8 +15,6 @@ use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Handle, Status};
 
 pub const MAX: usize = 32;
-/// Where EFI_FILE_INFO's name starts.
-const NAME: usize = core::mem::offset_of!(FileInfo, file_name);
 
 #[derive(Clone, Copy)]
 pub struct Addon {
@@ -69,14 +68,13 @@ pub unsafe fn file_path(dp: *const DevicePathProtocol, p: &mut Path) -> bool {
 
 /// The root directory of the file system the image `li` came from.
 pub unsafe fn root(bs: &BootServices, li: &LoadedImageProtocol) -> Option<*mut FileProtocolV1> {
+    if li.device_handle.is_null() { None } else { unsafe { root_of(bs, li.device_handle) } }
+}
+
+/// The root directory of the file system on `device`.
+pub unsafe fn root_of(bs: &BootServices, device: Handle) -> Option<*mut FileProtocolV1> {
     unsafe {
-        let mut fs: *mut c_void = null_mut();
-        if li.device_handle.is_null()
-            || (bs.handle_protocol)(li.device_handle, &SimpleFileSystemProtocol::GUID, &mut fs) != Status::SUCCESS
-        {
-            return None;
-        }
-        let fs = fs as *mut SimpleFileSystemProtocol;
+        let fs = efi::protocol::<SimpleFileSystemProtocol>(bs, device, &SimpleFileSystemProtocol::GUID)?;
         let mut root = null_mut();
         (((*fs).open_volume)(fs, &mut root) == Status::SUCCESS).then_some(root)
     }
@@ -113,13 +111,13 @@ pub fn ends(name: &[u16], end: &[u8]) -> bool {
         && name[name.len() - end.len()..].iter().zip(end).all(|(&c, &e)| c < 128 && (c as u8).to_ascii_lowercase() == e)
 }
 
-/// The paths of the files in `dir` whose names `keep` takes, the first MAX of them in name order; whether others
-/// were left out.
+/// The paths of the files in `dir` that `keep` takes (the name, and whether it is a directory), the first MAX of them
+/// in name order; whether others were left out.
 pub unsafe fn list(
     bs: &BootServices,
     root: *mut FileProtocolV1,
     dir: &Path,
-    keep: impl Fn(&[u16]) -> bool,
+    keep: impl Fn(&[u16], bool) -> bool,
 ) -> (&'static mut [Path], bool) {
     unsafe {
         let mut d = null_mut();
@@ -141,8 +139,7 @@ pub unsafe fn list(
             let name = &name[..name.iter().position(|&c| c == 0).unwrap_or(name.len())];
             let is_dir = (*(info as *const FileInfo)).attribute.contains(FileAttribute::DIRECTORY);
             let mut p = Path::new();
-            if !is_dir
-                && keep(name)
+            if keep(name, is_dir)
                 && p.extend(dir.chars().iter().copied().chain(ascii("\\")).chain(name.iter().copied())).whole()
             {
                 if n < MAX {
@@ -191,7 +188,7 @@ unsafe fn from(
     a: &mut Addons,
 ) {
     unsafe {
-        let (names, mut left) = list(bs, root, dir, |n| ends(n, b".addon.efi"));
+        let (names, mut left) = list(bs, root, dir, |n, dir| !dir && ends(n, b".addon.efi"));
         for p in names.iter() {
             if a.n == MAX {
                 left = true;

@@ -1,0 +1,361 @@
+#!/bin/bash
+# psboot-stub booting an OS from the ESP or XBOOTLDR itself (psboot.direct=1) beside systemd-boot: each boots the same
+# disk in QEMU, and what the OS finds must be the same: the entry, its arguments and initrds, the Boot Loader
+# Interface's variables, and the files' names after it. And what the stub leaves to psboot's Linux, here a stand-in that
+# says why.
+# Usage: tests/direct.sh <psboot-stub.efi> <vmlinuz, an EFI program> <out> [<case>...]
+#   KVM=1                      /dev/kvm
+#   OVMF=<OVMF_CODE.fd>        default: Ubuntu's; its variables beside it
+#   JOBS=<n>                   machines at once, default 4
+#   SYSTEMD_BOOT=<directory>   systemd-boot, its stub: default the distribution's
+# shellcheck disable=SC2317,SC2329 # the cases are called by name
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+STUB="$(realpath "$1")" LINUX="$(realpath "$2")" OUT="$(realpath -m "$3")"
+shift 3
+OVMF="${OVMF:-/usr/share/OVMF/OVMF_CODE_4M.fd}" SD="${SYSTEMD_BOOT:-/usr/lib/systemd/boot/efi}" JOBS="${JOBS:-4}"
+export SOURCE_DATE_EPOCH=0
+ID=6b6f6f74-0000-4000-8000-00000000000 # and a digit
+LOADER=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+PSBOOT="$(sed -n 's/^pub const GUID: &str = "\(.*\)";/\1/p' "$HERE/../crates/lib/psboot-chain/src/lib.rs")"
+t() { cargo run -q --locked --manifest-path "$HERE/../Cargo.toml" -p psboot-test -- "$@"; }
+W="$(mktemp -d)"
+trap 'rm -rf "$W"' EXIT
+rm -rf "$OUT" && mkdir -p "$OUT"
+
+# What the distribution's systemd-boot has: older ones measure no SMBIOS, and do not restart for reboot-on-error.
+knows() { strings "$SD/systemd-bootx64.efi" "${@:2}" | grep "$1" > /dev/null; }
+SMBIOS="" RESTARTS=""
+! knows LoaderPcrSMBIOS -el || SMBIOS=1
+! knows reboot-on-error || RESTARTS=1
+
+# The OS of every entry, and psboot's Linux: an initrd that says what it finds.
+cat > "$W/init" <<INIT
+#!/bin/busybox sh
+b=/bin/busybox
+\$b mount -t proc proc /proc
+\$b mount -t sysfs sys /sys
+\$b mount -t efivarfs efivarfs /sys/firmware/efi/efivars
+echo 1 > /proc/sys/kernel/printk
+# A variable's UCS-2 text, of letters whose high byte is 0; a space between two strings.
+var() { [ ! -e "/sys/firmware/efi/efivars/\$1" ] ||
+    \$b tail -c +5 "/sys/firmware/efi/efivars/\$1" | \$b tr '\\000' '~' | \$b sed 's/~~~/ /g; s/~//g'; }
+\$b mount -t devtmpfs dev /dev
+exec > /dev/ttyS0
+\$b sleep 1
+echo
+if [ -e /psboot ]; then
+    \$b grep -q psboot.menu= /proc/cmdline && menu=" with its menu"
+    echo "FOUND psboot=\$(var StubNotDirect-$PSBOOT)\$menu"
+else
+    echo "FOUND cmdline=\$(\$b cat /proc/cmdline)"
+    echo "FOUND initrds=\$(cd / && echo initrd-*)"
+    for v in LoaderEntries LoaderEntrySelected LoaderBootCountPath LoaderEntryOneShot LoaderEntryLastBooted; do
+        echo "FOUND \$v=\$(var \$v-$LOADER)"
+    done
+    for v in LoaderTimeInitUSec LoaderTimeExecUSec; do echo "TIME \$v=\$(var \$v-$LOADER)"; done
+    [ ! -e /sys/class/tpm/tpm0 ] || for p in 1 5 9 11 12; do echo "FOUND PCR \$p=\$(\$b cat /sys/class/tpm/tpm0/pcr-sha256/\$p)"; done
+fi
+echo END
+\$b sleep 1
+\$b poweroff -f
+INIT
+initrd() { # <file> <a file in it to tell it by>
+    printf '%s\n' "dir /bin 755" "dir /dev 755" "dir /proc 755" "dir /sys 755" "nod /dev/console 600 c 5 1" \
+        "file /bin/busybox $(command -v busybox) 755" "file /init $W/init 755" "file /$2 $W/init 644" | t cpio > "$1"
+}
+initrd "$W/psboot.img" psboot
+initrd "$W/initrd-1" initrd-1
+printf '%s\n' "file /initrd-2 $W/init 644" | t cpio > "$W/initrd-2"
+ukify build --stub "$STUB" --linux "$LINUX" --initrd "$W/psboot.img" --cmdline "quiet loglevel=3 psboot.direct=1" \
+    --output "$W/psboot.efi" > /dev/null
+
+openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=psboot-test -days 3650 -keyout "$W/db.key" -out "$W/db.crt" 2> /dev/null
+uki() { # <out> <os-release's VERSION_ID> [<ukify's arguments>]
+    ukify build --linux "$LINUX" --initrd "$W/initrd-1" --cmdline "console=ttyS0 uki=$2" \
+        --os-release "$(printf '%s\n' ID=test 'PRETTY_NAME="Test OS"' "VERSION_ID=$2")" "${@:3}" --output "$1" > /dev/null
+}
+uki "$W/uki-1.efi" 1
+uki "$W/uki-2.efi" 2
+
+# A case fills the ESP in $E and maybe an XBOOTLDR in $X, sets variables, and says what the stub is to do: "direct", or
+# "psboot" and why.
+entry() { # <file> <lines>
+    mkdir -p "$(dirname "$1")"
+    printf '%s\n' "${@:2}" > "$1"
+}
+kernel() { # <partition>
+    cp "$LINUX" "$1/vmlinuz"
+    cp "$W/initrd-1" "$W/initrd-2" "$1/"
+}
+os() { # <partition> <file> [<lines>]: an entry of the kernel there
+    entry "$1/loader/entries/$2" "linux /vmlinuz" "initrd /initrd-1" "options console=ttyS0 entry=$2" "${@:3}"
+}
+setvar() { VARS+=("$1=$2"); }
+
+case_order() { # systemd-boot's order, and an entry without its kernel, a hidden one, one for another machine
+    kernel "$E"
+    os "$E" old.conf "sort-key os" "version 6.9"
+    os "$E" new.conf "sort-key os" "version 6.10"
+    os "$E" zz.conf "version 9"
+    os "$E" .hidden.conf "sort-key a"
+    os "$E" other.conf "sort-key a" "architecture mips"
+    entry "$E/loader/entries/gone.conf" "linux /gone" "sort-key a"
+}
+case_text() { # its lines as systemd-boot reads them: CR LF, quotes, several initrds and options, no newline at the end
+    kernel "$E"
+    mkdir -p "$E/loader/entries"
+    printf 'title "A title"\r\nlinux\t/vmlinuz\r\ninitrd /initrd-1\ninitrd  /initrd-2\n# options no=1\noptions console=ttyS0 "a b"\noptions  "c  d"' \
+        > "$E/loader/entries/Text.CONF"
+}
+case_default() { # loader.conf's glob, and its boot counted
+    kernel "$E"
+    entry "$E/loader/loader.conf" "default b*" "timeout 0"
+    os "$E" a.conf "sort-key a"
+    os "$E" b+3.conf "sort-key b"
+}
+case_tries() { # one out of tries goes last; the next has tried once
+    kernel "$E"
+    os "$E" a+0-3.conf "sort-key a"
+    os "$E" b+2-1.conf "sort-key b"
+    os "$E" c.conf "sort-key c"
+}
+case_dead() { # nothing but entries out of tries
+    kernel "$E"
+    os "$E" a+0-3.conf
+}
+case_readonly() { # a file nobody may write is not renamed
+    kernel "$E"
+    os "$E" a+3.conf
+    READONLY=/loader/entries/a+3.conf
+}
+case_uki() { # UKIs found on their own, the newest counted, beside an entry file
+    mkdir -p "$E/EFI/Linux"
+    cp "$W/uki-1.efi" "$E/EFI/Linux/test-1.efi"
+    cp "$W/uki-2.efi" "$E/EFI/Linux/Test-2+2-1.efi"
+    kernel "$E"
+    os "$E" z.conf
+}
+case_uki_entry() { # an entry file's UKI, with arguments of the entry's and without
+    mkdir -p "$E/EFI/os"
+    cp "$W/uki-1.efi" "$E/EFI/os/1.efi"
+    entry "$E/loader/entries/a.conf" "efi /EFI/os/1.efi" "options console=ttyS0 entry=a"
+    entry "$E/loader/entries/b.conf" "efi /EFI/os/1.efi" "sort-key b"
+    entry "$E/loader/loader.conf" "default a.conf"
+}
+case_uki_implied() { case_uki_entry; rm "$E/loader/loader.conf"; }
+case_xbootldr() { # the entries on their own boot partition, loader.conf on the ESP
+    kernel "$X"
+    os "$X" a.conf "sort-key a"
+    os "$X" b+1.conf "sort-key b"
+    entry "$E/loader/loader.conf" "default b*"
+}
+case_oneshot() { # LoaderEntryOneShot goes before the default, and is gone after
+    kernel "$E"
+    os "$E" a.conf
+    os "$E" b.conf
+    os "$E" c.conf
+    setvar LoaderEntryOneShot a.conf
+    setvar LoaderEntryDefault b.conf
+}
+case_variable() { # LoaderEntryDefault goes before loader.conf's
+    kernel "$E"
+    os "$E" a.conf
+    os "$E" b.conf
+    entry "$E/loader/loader.conf" "default a.conf"
+    setvar LoaderEntryDefault b.conf
+}
+case_saved() { # @saved: the one booted last
+    kernel "$E"
+    os "$E" a.conf
+    os "$E" b.conf
+    entry "$E/loader/loader.conf" "default @saved"
+    setvar LoaderEntryLastBooted a.conf
+}
+case_saved_first() { # @saved with none yet: it is written
+    case_saved
+    VARS=()
+}
+case_seed() { # the random seed is another one after
+    case_default
+    printf 'psboot-test-seed%016d' 0 > "$E/loader/random-seed"
+}
+case_tpm() { # loader.conf, a UKI and the arguments its entry gives
+    case_uki_entry
+    TPM=1
+}
+case_secure() { # Secure Boot: a kernel signed with a key of the firmware's
+    case_order
+    sbsign --key "$W/db.key" --cert "$W/db.crt" --output "$E/vmlinuz" "$LINUX" 2> /dev/null
+    SECURE=1
+}
+case_restart() { # an entry with tries left that comes back: the machine restarts
+    returns "$E" a+3.conf
+    [ -n "$RESTARTS" ] || WANT="restart"
+}
+
+# Left to psboot's Linux.
+returns() { # <partition> <file>: an entry whose program ends at once: psboot's stub without a kernel
+    cp "$STUB" "$1/none.efi"
+    entry "$1/loader/entries/$2" "linux /none.efi"
+}
+case_returns() { # without a counter
+    returns "$E" a.conf
+    WANT="psboot  with its menu"
+}
+case_unsigned() {
+    case_order
+    SECURE=1
+    WANT="psboot the firmware does not take the kernel"
+}
+case_devicetree() {
+    kernel "$E"
+    os "$E" a.conf "devicetree /x.dtb"
+    WANT="psboot the entry has a DeviceTree"
+}
+case_plugin() {
+    case_default
+    mkdir -p "$E/psboot/plugins"
+    echo > "$E/psboot/plugins/x.psb"
+    WANT="psboot plugins or a kernel in psboot's directory"
+}
+case_two() {
+    case_xbootldr
+    kernel "$E"
+    os "$E" c.conf
+    WANT="psboot entries on both the ESP and XBOOTLDR"
+}
+case_elsewhere() {
+    case_order
+    entry "$E/loader/loader.conf" "default auto-windows"
+    WANT="psboot the entry asked for is not on the ESP or XBOOTLDR"
+}
+case_none() { WANT="psboot no entries on the ESP or XBOOTLDR"; }
+case_menu() { # not its to try
+    case_order
+    entry "$E/loader/loader.conf" "timeout 1"
+    WANT="psboot "
+}
+case_config() { # psboot's config takes it back
+    case_order
+    entry "$E/psboot/config" "psboot.direct=0"
+    WANT="psboot "
+}
+
+part() { # <image> <offset in MiB> <MiB> <directory>
+    mformat -i "$1@@$2M" -T $(($3 * 2048)) ::
+    [ -z "$(ls -A "$4")" ] || (cd "$4" && find . -mindepth 1 -maxdepth 1 -print0 | xargs -0 -I{} mcopy -s -i "$1@@$2M" {} ::)
+}
+
+# Whether QEMU <pid> comes to the boot loader, as <serial> says: in a runner's nested KVM, OVMF now and then hangs
+# before it.
+started() {
+    local _
+    # 10 seconds with KVM, 45 without.
+    for _ in $(seq "$([ -n "${KVM:-}" ] && echo 20 || echo 90)"); do
+        ! grep -qa "BdsDxe: loading" "$2" 2> /dev/null || return 0
+        kill -0 "$1" 2> /dev/null || return 0
+        sleep 0.5
+    done
+    return 1
+}
+
+machine() { # <directory> <loader, an EFI program>: boots the disk of the case's directories, says what was found
+    local d="$1" n=0 cpu=max firmware="$OVMF" machine=(-machine q35) keys=() tpm=()
+    [ -z "${KVM:-}" ] || cpu=host
+    mkdir -p "$d/esp"
+    cp -r "$d/../esp" "$d/"
+    mkdir -p "$d/esp/EFI/BOOT"
+    cp "$2" "$d/esp/EFI/BOOT/BOOTX64.EFI"
+    truncate -s 322M "$d/disk"
+    # Its GUIDs always the same: the firmware measures them.
+    {
+        printf '%s\n' "label: gpt" "label-id: ${ID}0" "start=2048, size=200M, type=uefi, uuid=${ID}1"
+        [ -z "$(ls -A "$d/../xbootldr")" ] ||
+            echo "size=100M, type=BC13C2FF-59E6-4262-A352-B275FD6F7172, uuid=${ID}2"
+    } | sfdisk -q "$d/disk"
+    part "$d/disk" 1 200 "$d/esp"
+    [ -z "$(ls -A "$d/../xbootldr")" ] || part "$d/disk" 201 100 "$d/../xbootldr"
+    [ -z "$READONLY" ] || mattrib -i "$d/disk@@1M" +r "::$READONLY"
+    if [ -n "$SECURE" ]; then
+        firmware="${OVMF%.fd}.secboot.fd"
+        # shellcheck disable=SC2054 # QEMU's commas
+        machine=(-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on)
+        keys=(--set-pk "${ID}0" "$W/db.crt" --add-kek "${ID}0" "$W/db.crt" --add-db "${ID}0" "$W/db.crt" --sb)
+        sbsign --key "$W/db.key" --cert "$W/db.crt" --output "$d/signed" "$2" 2> /dev/null
+        mcopy -o -i "$d/disk@@1M" "$d/signed" ::/EFI/BOOT/BOOTX64.EFI
+    fi
+    virt-fw-vars -i "$(dirname "$OVMF")/OVMF_VARS_4M.fd" -o "$d/vars.new" --set-json "$d/../vars.json" "${keys[@]}" > /dev/null 2>&1
+    for _ in 1 2 3 4 5 6; do
+        cp "$d/vars.new" "$d/vars"
+        tpm=()
+        if [ -n "$TPM" ]; then
+            rm -rf "$d/tpm" && mkdir "$d/tpm"
+            swtpm socket --tpm2 --tpmstate "dir=$d/tpm" --ctrl "type=unixio,path=$d/tpm/sock" --terminate --daemon
+            tpm=(-chardev "socket,id=tpm,path=$d/tpm/sock" -tpmdev "emulator,id=tpm,chardev=tpm" -device "tpm-tis,tpmdev=tpm")
+        fi
+        n=0
+        rm -f "$d/serial"
+        timeout "${LIMIT:-60}" qemu-system-x86_64 "${machine[@]}" "${tpm[@]}" -m 1024 ${KVM:+-enable-kvm} -cpu "$cpu" \
+            -nodefaults -vga std -display none -no-reboot -serial "file:$d/serial" -device virtio-rng-pci \
+            -drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$d/vars" \
+            -drive "if=none,id=d,format=raw,file=$d/disk" -device nvme,drive=d,serial=1 &
+        started $! "$d/serial" || { kill $! || :; wait $! || :; continue; }
+        wait $! || n=$?
+        break
+    done
+    tr -d '\r' < "$d/serial" | sed -n 's/^FOUND //p' > "$d/found"
+    grep -q '^END' <(tr -d '\r' < "$d/serial") || echo "no end (QEMU: $n)" >> "$d/found"
+    # What systemd-boot adds for kernels before LoadFile2, and the entries it shows only when asked to.
+    sed -i -E '/^cmdline=/{s/initrd=[^ ]* ?//g; s/= +/=/}; /^LoaderEntries=/{s/ auto-poweroff\>//; s/ auto-reboot( |$)/ /}; s/ +$//' "$d/found"
+    [ -n "$SMBIOS" ] || sed -i '/^PCR 1=/d' "$d/found"
+    # Before 257 an entry's id had its boot counter.
+    sed -i -E '/^LoaderEntr/s/\+[0-9]+(-[0-9]+)?(\.(conf|efi))/\2/g' "$d/found"
+    # 259 keeps the case of a counted UKI's name in its id, where those before and after it do not.
+    [ "${d##*/}" = stub ] || sed -i '/^LoaderEntr/s/=.*/\L&/' "$d/found"
+    { mdir -/ -b -i "$d/disk@@1M" ::/loader ::/EFI/Linux 2> /dev/null || :; } | sort | sed 's/^/file /' >> "$d/found"
+    [ -z "$(ls -A "$d/../xbootldr")" ] || mdir -/ -b -i "$d/disk@@201M" ::/loader | sort | sed 's/^/XBOOTLDR file /' >> "$d/found"
+    if [ -e "$d/esp/loader/random-seed" ]; then
+        mtype -i "$d/disk@@1M" ::/loader/random-seed | cmp -s - "$d/esp/loader/random-seed" && echo "seed kept" || echo "seed replaced"
+    fi >> "$d/found"
+    rm -f "$d/disk" "$d/vars" "$d/signed"
+    rm -rf "$d/esp"
+}
+
+try() { # <case>
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" WANT=direct json=() v
+    mkdir -p "$E" "$X"
+    "case_$1"
+    for v in "${VARS[@]}"; do
+        json+=("{\"name\":\"${v%%=*}\",\"guid\":\"$LOADER\",\"attr\":7,\"data\":\"$(printf '%s\0' "${v#*=}" | iconv -t UTF-16LE | od -An -v -tx1 | tr -d ' \n')\"}")
+    done
+    (IFS=, && echo "{\"version\":2,\"variables\":[${json[*]}]}") > "$W/$1/vars.json"
+    machine "$W/$1/stub" "$W/psboot.efi" &
+    [ "$WANT" != direct ] || machine "$W/$1/sdboot" "$SD/systemd-bootx64.efi"
+    wait
+    for v in stub sdboot; do [ ! -e "$W/$1/$v" ] || for f in found serial; do cp "$W/$1/$v/$f" "$OUT/$1.$v.$f"; done; done
+    rm -rf "${W:?}/$1"
+    if [ "$WANT" = direct ]; then
+        ! grep -qF "QEMU: 124" "$OUT/$1.stub.found" &&
+            diff -u --label systemd-boot --label psboot-stub "$OUT/$1.sdboot.found" "$OUT/$1.stub.found" > "$OUT/$1.diff" &&
+            grep -qE "^cmdline=|^no end" "$OUT/$1.stub.found" && echo "$1: as systemd-boot" && return
+    elif [ "$WANT" = restart ]; then
+        grep -qF "no end (QEMU: 0)" "$OUT/$1.stub.found" && grep -q "a+2-1.conf" "$OUT/$1.stub.found" && echo "$1: restarted" && return
+    else
+        grep -qxF "psboot=${WANT#psboot }" "$OUT/$1.stub.found" && echo "$1: psboot's Linux, ${WANT#psboot }" && return
+    fi
+    echo "$1: FAILED, wanted $WANT"
+    cat "$OUT/$1.diff" "$OUT/$1.stub.found" 2> /dev/null || :
+    for v in "$OUT/$1".*.serial; do echo "$v:" && tr -cd '\11\12\40-\176' < "$v" | tail -n 5; done
+    return 1
+}
+
+# shellcheck disable=SC2046 # names, a word each
+[ $# -gt 0 ] || set -- $(declare -F | sed -n 's/^declare -f case_//p')
+bad=0
+for c in "$@"; do
+    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n || bad=1; done
+    try "$c" &
+done
+while [ -n "$(jobs -p)" ]; do wait -n || bad=1; done
+exit $bad

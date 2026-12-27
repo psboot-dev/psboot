@@ -27,3 +27,14 @@ says so of these:
 - psboot-stub does not know confidential VMs (SEV, TDX), where systemd-stub takes no command line from the host for a UKI
   that has none: use systemd-stub there
 - under psboot's U-Boot only the ACPI block of the platform is runtime memory
+
+## Without psboot's Linux
+
+With `psboot.direct=1`, psboot-stub starts a plain entry itself (`direct` in [Options](options.md)), and does what
+systemd-boot does: the same entry, command line, initrds, counted boot, random seed and variables. `tests/direct.sh`
+boots one ESP with both and compares them. What differs then:
+
+- PCR 4 and 9, as psboot.efi is measured in systemd-boot's place and psboot-stub hands the initrds over
+- a kernel bundle in the /var of the entry's root is not seen, as the stub reads no other file system
+- an entry that does not start gets psboot's menu, where systemd-boot shows its own
+- a plugin in psboot's directory (the release zip's too) always takes psboot's Linux

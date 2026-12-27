@@ -345,6 +345,17 @@ fn profile_by(name: &str, e: &Entry) -> String {
     format!("@{}", e.profile_id.clone().unwrap_or_else(|| e.profile.to_string()))
 }
 
+/// psboot's id of the entry in the file `name`, where nothing knows a better one: that name without its counter and
+/// extension, and a UKI's profile after the first.
+pub fn id_by(name: &str, e: &Entry) -> String {
+    if let Some(id) = &e.id {
+        return id.clone();
+    }
+    let plain = counter(name).0;
+    let stem = plain.rsplit_once('.').map_or(&plain[..], |(stem, _)| stem);
+    stem.to_string() + &profile_by(name, e)
+}
+
 /// Whether the entry with psboot's `id` and systemd-boot's [`loader_id`] is `want`: the one, or the other
 /// case aside, which may be a glob.
 pub fn named(id: &str, loader_id: &str, want: &str) -> bool {

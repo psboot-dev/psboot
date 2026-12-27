@@ -10,9 +10,11 @@ mod addon;
 mod chain;
 mod console;
 mod devpath;
+mod direct;
 mod drivers;
 mod dt;
 mod efi;
+mod file;
 #[cfg(target_arch = "x86_64")]
 mod handover;
 #[cfg(not(test))]
@@ -33,6 +35,8 @@ mod vfat;
 mod wim;
 
 use addon::Addons;
+use alloc::string::String;
+use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::iter::once;
 use core::ptr::{null, null_mut};
@@ -89,13 +93,24 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     // Under Secure Boot only what was verified: this image's sections, the drivers' and the addons'.
     let sb = efi::enforced(table);
     // Before the drivers and the console mode, which take their time.
-    let opening = if role == Role::Loader { unsafe { start_option(table, bs, li) } } else { None };
+    let mut opening = if role == Role::Loader { unsafe { start_option(table, bs, li) } } else { None };
     let dir = if role == Role::Loader { unsafe { vars::dir_option(bs, li) } } else { None };
     if role == Role::Loader {
         unsafe { drivers::load(table, bs, image, li, sb) };
         unsafe { console::set(table, bs, li) };
     }
     let mut addons = unsafe { addon::load(table, bs, image, li, sb, this.section(b".uname")) };
+    // An addon is for psboot's Linux.
+    if opening == Some(DISK_FIRST) && addons.is_empty() {
+        let cmdline = this.section(b".cmdline");
+        let own = match given.is_empty() || sb && cmdline.is_some() {
+            true => decode(cmdline.unwrap_or_default()).collect::<Vec<u16>>(),
+            false => given.to_vec(),
+        };
+        if unsafe { direct::boot(table, bs, image, li, sb, &String::from_utf16_lossy(&own)) } {
+            opening = Some(MENU);
+        }
+    }
     step(2);
     // Not the PE entry: Linux's EFI stub would leave an INITRD table that kernels kexec'd later wipe (handover.rs).
     #[cfg(target_arch = "x86_64")]
@@ -306,15 +321,18 @@ impl Args {
     }
 }
 
+const MENU: &[u8] = b"psboot.menu=18446744073709551615";
+const DISK_FIRST: &[u8] = b"psboot.disk_first=1";
+
 /// For a key pressed at the firmware's console, psboot's menu without a countdown. For none, where the firmware would
 /// have seen one, no menu is to show and psboot's disk is a plain one, `psboot.disk_first`: psboot needs no other
 /// device then.
 unsafe fn start_option(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol) -> Option<&'static [u8]> {
     unsafe {
         match console::key(st, bs) {
-            true => Some(b"psboot.menu=18446744073709551615"),
+            true => Some(MENU),
             false => (console::has_keyboard(st, bs) && vars::on_disk(bs, li) && !console::menu(st, bs, li))
-                .then_some(b"psboot.disk_first=1"),
+                .then_some(DISK_FIRST),
         }
     }
 }

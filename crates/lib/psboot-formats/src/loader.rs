@@ -239,6 +239,16 @@ pub fn choose(entry: Option<String>, menu: Option<u64>, a: &Asked, c: &Conf) -> 
     }
 }
 
+/// Whether the default is the entry booted last, and LoaderEntryLastBooted is to be kept: systemd-boot writes it then
+/// only.
+pub fn saving(a: &Asked, c: &Conf) -> bool {
+    a.default.as_deref().or(c.default.as_deref()) == Some(SAVED)
+}
+
+/// Words of psboot's own command line that are its kernel's, quiet for its logo (psboot-build's UKI has them): an
+/// entry's say how quiet its boot is.
+pub const NOT_PASSED: [&str; 2] = ["quiet", "loglevel"];
+
 #[cfg(test)]
 mod tests {
     use super::*;

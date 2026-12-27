@@ -5,7 +5,7 @@ mod unlisted;
 
 use crate::{rooted, uki};
 use psboot_formats::bls::{
-    Entry, counter, entry_file, grub_vars, has_grub_vars, loader_id, named, next, parse_with, profile, sort, type2,
+    Entry, counter, entry_file, grub_vars, has_grub_vars, id_by, loader_id, named, next, parse_with, sort, type2,
     with_uki, words,
 };
 use psboot_rt::{MNT, log};
@@ -236,13 +236,10 @@ impl Mounted<'_> {
     /// one in boot/EFI/Linux has too, as EFI/Linux/<name>.
     pub fn entry_id(self, conf: &Path, e: &Entry) -> String {
         let args: Vec<&str> = words(e).collect();
-        let name = counter(&conf.file_name().unwrap_or_default().to_string_lossy()).0;
+        let name = conf.file_name().unwrap_or_default().to_string_lossy();
         let stem = || {
-            if let Some(id) = &e.id {
-                return id.clone();
-            }
-            let dir = if self.namesake(conf) { format!("{}/", UKI_DIRS[1]) } else { String::new() };
-            dir + &Path::new(&name).file_stem().unwrap_or_default().to_string_lossy() + &profile(conf, e)
+            let dir = if e.id.is_none() && self.namesake(conf) { format!("{}/", UKI_DIRS[1]) } else { String::new() };
+            dir + &id_by(&name, e)
         };
         layout(|l| l.id(self.0, &args)).unwrap_or_else(stem)
     }

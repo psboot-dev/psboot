@@ -93,17 +93,28 @@ fn join(parts: &[&[u8]], buf: &mut [u8]) {
 }
 
 /// `parts` as the initrd, when there is any, which with `offer` the kernel's EFI stub finds on LoadFile2.
-pub unsafe fn install(bs: &BootServices, parts: &[&[u8]], offer: bool) -> Result<(), Status> {
+pub unsafe fn install(bs: &BootServices, parts: &[&'static [u8]], offer: bool) -> Result<(), Status> {
+    if let [one] = parts {
+        return unsafe { register(bs, one, offer) };
+    }
     let len: usize = parts.iter().map(|p| p.len().next_multiple_of(4)).sum();
     if len == 0 {
         return Ok(());
     }
     let buf = unsafe { core::slice::from_raw_parts_mut(pages(bs, len)?, len) };
     join(parts, buf);
+    unsafe { register(bs, buf, offer) }
+}
+
+/// `data` as the initrd, which stays where it is.
+unsafe fn register(bs: &BootServices, data: &'static [u8], offer: bool) -> Result<(), Status> {
+    if data.is_empty() {
+        return Ok(());
+    }
     let initrd = &raw mut INITRD;
     unsafe {
-        (*initrd).data = buf.as_ptr();
-        (*initrd).len = len;
+        (*initrd).data = data.as_ptr();
+        (*initrd).len = data.len();
     }
     if offer {
         let mut h: Handle = null_mut();
@@ -123,8 +134,16 @@ pub unsafe fn install(bs: &BootServices, parts: &[&[u8]], offer: bool) -> Result
     Ok(())
 }
 
-/// What [`install`] made, for the handover.
-#[cfg(target_arch = "x86_64")]
+/// Takes back what [`install`] offered: another kernel starts.
+pub unsafe fn withdraw(bs: &BootServices) {
+    let initrd = &raw mut INITRD;
+    unsafe {
+        (*initrd).len = 0;
+        let _ = previous(bs);
+    }
+}
+
+/// What [`install`] made.
 pub fn get() -> &'static [u8] {
     let i = &raw const INITRD;
     unsafe { if (*i).len == 0 { &[] } else { core::slice::from_raw_parts((*i).data, (*i).len) } }

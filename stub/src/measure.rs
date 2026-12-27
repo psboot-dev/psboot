@@ -69,7 +69,7 @@ pub unsafe fn measure(
 }
 
 /// Kernel arguments, with a NUL.
-unsafe fn options(bs: &BootServices, line: &[u16]) -> bool {
+pub unsafe fn options(bs: &BootServices, line: &[u16]) -> bool {
     let len = line.len() + 1;
     let Ok(p) = (unsafe { pages(bs, len * 2) }) else { return false };
     let w = unsafe { core::slice::from_raw_parts_mut(p.cast::<u16>(), len) };
