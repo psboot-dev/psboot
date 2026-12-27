@@ -78,14 +78,14 @@ fn allowed<'a>(words: impl Iterator<Item = &'a str>, sb: bool) -> Result<(Option
 }
 
 /// `e`'s arguments as psboot's Linux gives them, with [`LOCKDOWN`] if `lockdown`. `own`: its UKI's command line, which
-/// alone counts under Secure Boot: none are given with it, and an error where it lacks the word.
+/// alone counts under Secure Boot: nothing is given with it, the word neither, as psboot's Linux adds nothing to it.
 fn arguments(e: &Entry, implied: bool, lockdown: bool, own: Option<&str>) -> Result<String, Why> {
     let given = if implied { String::new() } else { e.options.join(" ") };
-    let has = |line: &str| line.split_whitespace().take_while(|w| *w != "--").any(|w| w == LOCKDOWN);
     match own {
         _ if !lockdown => Ok(given),
-        Some(own) if has(own) => Ok(String::new()),
-        Some(_) => Err("a UKI whose command line has no lockdown=integrity"),
+        Some(own) if !own.trim().is_empty() => Ok(String::new()),
+        // psboot's Linux gives it the entry's and the word, which its stub may not take.
+        Some(_) => Err("a UKI without a command line of its own"),
         None if words(e).any(|w| w == LOCKDOWN) => Ok(given),
         None => {
             let mut v: Vec<&str> = words(e).collect();
@@ -646,11 +646,11 @@ mod tests {
         assert_eq!([linux("", true), linux("", false)], ["lockdown=integrity", ""]);
         assert_eq!(linux("options a  b", false), "a  b");
 
-        // A UKI's stub drops what it is given: the word is the UKI's own, or psboot's Linux boots it.
+        // A UKI's own line is all it gets, with the word or not; one without a line is for psboot's Linux.
         let e = Entry { options: vec!["a".into()], ..Default::default() };
         let uki = |own, lockdown| arguments(&e, false, lockdown, Some(own));
-        assert_eq!(uki("x lockdown=integrity", true).as_deref(), Ok(""));
-        assert!(["x", "", "x -- lockdown=integrity"].iter().all(|own| uki(own, true).is_err()));
+        assert!(["x lockdown=integrity", "x", "x -- y"].iter().all(|own| uki(own, true).as_deref() == Ok("")));
+        assert!(uki("", true).is_err() && uki(" ", true).is_err());
         assert_eq!(uki("x", false).as_deref(), Ok("a"));
     }
 

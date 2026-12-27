@@ -234,6 +234,11 @@ case_secure_uki() { # the UKI's own command line has the lockdown
     signed "$W/uki-locked.efi" "$E/EFI/Linux/test.efi"
     SECURE=1 PSBOOT_EFI="$W/psboot-locked.efi"
 }
+case_secure_own_line() { # the UKI's own command line without the lockdown: all it gets, as from psboot's Linux
+    mkdir -p "$E/EFI/Linux"
+    signed "$W/uki-1.efi" "$E/EFI/Linux/test.efi"
+    SECURE=1 PSBOOT_EFI="$W/psboot-locked.efi"
+}
 case_restart() { # an entry with tries left that comes back: the machine restarts
     returns "$E" a+3.conf
     [ -n "$RESTARTS" ] || WANT="restart"
@@ -255,12 +260,6 @@ case_own_menu() { # psboot.menu= on psboot's own command line
 case_shift() { # Shift held alone, as GRUB's hidden menu has it
     case_default
     HOLD=shift WANT="psboot the menu was asked for, for this boot only with its menu"
-}
-case_unlocked_uki() { # one that cannot be given the lockdown
-    mkdir -p "$E/EFI/Linux"
-    signed "$W/uki-1.efi" "$E/EFI/Linux/test.efi"
-    SECURE=1 PSBOOT_EFI="$W/psboot-locked.efi"
-    WANT="psboot a UKI whose command line has no lockdown=integrity"
 }
 case_locked() { # a signed psboot.efi without Secure Boot
     case_order
