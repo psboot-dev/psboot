@@ -13,10 +13,15 @@ name = "psboot-chain"
 version = "0.2.0-pre.0"
 
 [[package]]
+name = "psboot-formats"
+version = "0.2.0-pre.0"
+
+[[package]]
 name = "psboot-stub"
 version = "0.2.0-pre.0"
 dependencies = [
  "psboot-chain",
+ "psboot-formats",
  "psboot-wim",
  "uefi-raw",
 ]
