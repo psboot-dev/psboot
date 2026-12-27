@@ -65,7 +65,7 @@ printf '%s\n' tester 'psboot 42' 'psboot 42' 'psboot 42' | sh /run/psboot-kernel
 [ "$(echo 'psboot 42' | runuser -u nobody -- su -c whoami)" != root ] || say administrator root
 [ ! -e /run/systemd/generator/dev-zram0.swap ] || say zram "$(swapon --noheadings --show=NAME | grep -c zram)"
 say selinux "$(getenforce 2>/dev/null)"
-systemctl list-timers --all --no-legend | grep -q psboot-kernel-update && say timer
+say units "$(systemctl is-active psboot-kernel-staged.path)" "$(systemctl is-enabled psboot-kernel-update.timer bootc-fetch-updates.timer | xargs)"
 systemctl start --job-mode=ignore-dependencies psboot-kernel-update.service
 say update "$(cat /var/lib/psboot/test-update 2>/dev/null)"
 journalctl -b -o cat | grep 'avc:  denied' | grep -v 'permissive=1' | sed 's/^/PSBOOT-TEST avc /'
@@ -83,7 +83,7 @@ cat > "$W/openrc.sh" <<'CHECKS'
 [ "${1:-}" = go ] || { setsid sh "$0" go < /dev/null > /dev/null 2>&1 & exit 0; }
 exec >/dev/ttyS1 2>&1
 for _ in $(seq 30); do
-    ! rc-service psboot-kernel-good status || ! rc-service psboot-kernel-up status || break
+    ! rc-service psboot-kernel-good status || break
     sleep 1
 done
 k="$(uname -r)" r=/run/psboot-kernel
@@ -99,7 +99,7 @@ done
 # Its driver is a module the initramfs does not load.
 say network "$(cd /sys/class/net && echo *)"
 [ -e /run/systemd ] || say no systemd
-rc-service psboot-kernel status && rc-service psboot-kernel-good status && rc-service psboot-kernel-up status && say services
+rc-service psboot-kernel status && rc-service psboot-kernel-good status && ! rc-service psboot-kernel-up status && say services
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     [ ! -e /var/lib/psboot/kernel/tries ] || break
     sleep 1
@@ -192,12 +192,12 @@ check "PSBOOT-TEST modprobe " "no module loaded from the bundle"
 if [ "$NAME" = alpine ]; then
     check "PSBOOT-TEST network .*eth0" "no driver loaded for the network's device"
     check "PSBOOT-TEST no systemd" "/run/systemd is there without systemd"
-    check "PSBOOT-TEST services" "the OpenRC services do not run"
+    check "PSBOOT-TEST services" "the OpenRC services do not run, or the updates do, which are off"
     check "PSBOOT-TEST tries good" "the bundle was not marked good"
 else
     case "$NAME" in arch | opensuse) admin=root ;; *) admin=tester ;; esac
     check "PSBOOT-TEST administrator $admin" "$admin cannot be root by the password given on the console"
-    check "PSBOOT-TEST timer" "the update timer is not loaded"
+    check "PSBOOT-TEST units active disabled disabled" "no look for a staged image, or a timer that is not off"
 fi
 check "PSBOOT-TEST update kernel" "the update service did not run the updater"
 check "PSBOOT-TEST done" "not up"

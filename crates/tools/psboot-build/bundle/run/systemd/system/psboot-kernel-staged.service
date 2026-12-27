@@ -1,0 +1,12 @@
+# Written down first, also while the system shuts down: the restart may come before the update is done, and an update
+# after it takes the bundle for the new image's version (psboot-kernel-due.timer).
+[Unit]
+Description=Update the kernel bundle with the staged OS image
+DefaultDependencies=no
+Wants=psboot-kernel-update.service
+Before=psboot-kernel-update.service
+
+[Service]
+Type=oneshot
+StateDirectory=psboot
+ExecStart=/usr/bin/touch /var/lib/psboot/kernel.due

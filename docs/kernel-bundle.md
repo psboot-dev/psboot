@@ -2,14 +2,13 @@
 
 A machine that needs its own kernel (a PS5, a Mac) can still boot an image as it comes, Fedora's or a plain bootc one:
 the root's `/var/lib/psboot/kernel` has a kernel bundle, which psboot boots in place of the entry's kernel when that
-kernel sets none of the bundle's `native` configuration symbols, with the entry's own initramfs and the bundle's
-archive after it. The archive has the kernel's modules, its firmware and a unit that, before udev, copies them and the
-bundle's run files to `/run`; in the OS the modules are bound over an image's `/usr/lib/modules`, firmware is looked up
-there first (`firmware_class.path=`), and a timer runs `<updater> kernel` a few minutes after each boot and daily, which
-fetches the bundle again when its artifact changed (`systemctl mask psboot-kernel-update.timer` turns it off). The
-bundle the system runs on then stays as `kernel.previous`, whatever number of updates come before the next start: when
-a new kernel does not start, "Previous kernel" among an entry's versions in the menu boots on that one, once, and
-`psboot.kernel=previous` always.
+kernel sets none of the bundle's `native` configuration symbols, with the entry's own initramfs and the bundle's archive
+after it. The archive has the kernel's modules, its firmware and a unit that, before udev, copies them and the bundle's
+run files to `/run`; in the OS the modules are bound over an image's `/usr/lib/modules`, firmware is looked up there
+first (`firmware_class.path=`), and `<updater> kernel` fetches the bundle again, when its artifact changed, as "Updates"
+below has it. The bundle the system runs on then stays as `kernel.previous`, whatever number of updates come before the
+next start: when a new kernel does not start, "Previous kernel" among an entry's versions in the menu boots on that one,
+once, and `psboot.kernel=previous` always.
 
 psboot does so by itself after two boots on a new kernel that did not get to the OS's `default.target`: it counts them
 in the bundle's `tries`, on the root's disk, and such a boot restarts on a panic (`panic=30`) and in place of dracut's
@@ -30,15 +29,32 @@ bundle's whatever deployment boots. With a TPM the bundle's kernel and the initr
 11, for a UKI too: what is sealed to that UKI does not open.
 
 A distribution installed from its packages boots on a bundle too: `tests/classic.sh` boots Fedora 45, Debian 13, Ubuntu
-24.04 and 26.04, Arch, openSUSE Tumbleweed and AlmaLinux 10 so. `psbootctl setup [ROOT]`, from the platform's
-psboot.efi (`sh psboot.efi setup /mnt`), puts the bundle there and turns its daily update on with it; run in
-the system itself, it also runs the platform's `hook` ([contracts.md](contracts.md)). The modules are
-bound beside the distribution's own there, whose package manager goes on updating its kernels: psboot boots the bundle
-in their place, with their initramfs. Its initramfs must start systemd (dracut's; mkinitcpio's with the `systemd` hook,
-Arch's default) or be initramfs-tools' with busybox (Debian's and Ubuntu's default); `psbootctl setup`
-refuses others it knows; the next section has the systems without systemd. `/var` may be a btrfs subvolume or a file system of its own that `/etc/fstab` names, but not
-in LUKS when `/boot` is not: psboot then opens nothing, and boots the entry's kernel. "Previous kernel" is in the menu
-only where `/var` is with the root psboot lists; the return after two failed starts works everywhere.
+24.04 and 26.04, Arch, openSUSE Tumbleweed and AlmaLinux 10 so. `psbootctl setup [ROOT]`, from the platform's psboot.efi
+(`sh psboot.efi setup /mnt`), puts the bundle there; run in the system itself, it also runs the platform's `hook`
+([contracts.md](contracts.md)). The modules are bound beside the distribution's own there, whose package manager goes on
+updating its kernels: psboot boots the bundle in their place, with their initramfs. Its initramfs must start systemd
+(dracut's; mkinitcpio's with the `systemd` hook, Arch's default) or be initramfs-tools' with busybox (Debian's and
+Ubuntu's default); `psbootctl setup` refuses others it knows; "Without systemd" has the rest. `/var`
+may be a btrfs subvolume or a file system of its own that `/etc/fstab` names, but not in LUKS when `/boot` is not:
+psboot then opens nothing, and boots the entry's kernel. "Previous kernel" is in the menu only where `/var` is with the
+root psboot lists; the return after two failed starts works everywhere.
+
+## Updates
+
+The bundle is updated with the OS: once bootc or rpm-ostree has staged a new image, whoever asked for it (a person,
+`uupd`, a timer), `psboot-kernel-staged.path` starts `psboot-kernel-update.service`, and one restart brings both. Five
+minutes after that restart it looks once more, for an update the restart came before, or the bundle for the
+distribution's new version. Nothing else fetches one; `systemctl mask psboot-kernel-update.service` turns this off too.
+
+- `sudo systemctl enable --now bootc-fetch-updates.timer` stages the image's next version daily, without the restart of
+  `bootc-fetch-apply-updates.timer`; not on battery, nor on a network NetworkManager has as metered. An image that
+  updates itself (Bazzite, Bluefin and Aurora by `uupd`) needs none, and one with packages layered by rpm-ostree has
+  `rpm-ostreed-automatic.timer` instead.
+- A system installed from packages stages nothing: `sudo systemctl enable --now psboot-kernel-update.timer` updates its
+  bundle a few minutes after each boot and daily.
+- `sudo systemctl start psboot-kernel-update.service` updates it now.
+
+Both timers are off until enabled, and stay enabled over updates and restarts.
 
 ## Without systemd
 
@@ -50,17 +66,16 @@ run:
 | `initrd.sh`, in the archive | in the initramfs, before udev | `psboot-kernel-initrd.service` | psboot's `rdinit=` |
 | `os.sh` | in the OS, before anything loads a module | `psboot-kernel.service` | `psboot-kernel`, in `sysinit` |
 | `good.sh`: marks the bundle as good | once the system is up | `psboot-kernel-good.service` | `psboot-kernel-good`, in `default` |
-| `up.sh`: `good.sh`, and an update 5 minutes later and daily | in the background, once the system is up | `psboot-kernel-update.timer` | `psboot-kernel-up`, in `default` |
+| `up.sh`: `good.sh`, and an update 5 minutes later and daily | in the background, once the system is up, if enabled | `psboot-kernel-update.timer` | `psboot-kernel-up`, in no runlevel |
 
-psboot looks at the root's `/sbin/init`, or what `init=` names. Where that is neither systemd nor a script
-that starts it, and the entry has an initramfs, it adds a first program for that, which puts the bundle's files in `/run`
-but the units, then runs the initramfs' own `/init`. OpenRC takes no services from
-`/run`: `psbootctl setup` writes the three to `/etc/init.d`, where they do nothing on the system's own kernel
-(`rc-update del psboot-kernel-up default` turns off updates). An entry without an initramfs gets none of the bundle's
-modules. `tests/classic.sh` boots Alpine so.
-Busybox' mdev, Alpine's default, sees what is plugged in later only on a kernel with `CONFIG_UEVENT_HELPER`: on another,
-use udev (`setup-devd udev`).
-With another init `psbootctl setup --force` puts the bundle there, and two services of your own run `os.sh` and `up.sh`.
+psboot looks at the root's `/sbin/init`, or what `init=` names. Where that is neither systemd nor a script that starts
+it, and the entry has an initramfs, it adds a first program for that, which puts the bundle's files in `/run` but the
+units, then runs the initramfs' own `/init`. OpenRC takes no services from `/run`: `psbootctl setup` writes the three to
+`/etc/init.d`, where they do nothing on the system's own kernel (`rc-update add psboot-kernel-up default` turns on daily
+updates). An entry without an initramfs gets none of the bundle's modules. `tests/classic.sh` boots Alpine so. Busybox'
+mdev, Alpine's default, sees what is plugged in later only on a kernel with `CONFIG_UEVENT_HELPER`: on another, use udev
+(`setup-devd udev`). With another init `psbootctl setup --force` puts the bundle there, and two services of your own run
+`os.sh` and `good.sh`, or `up.sh` for updates too.
 
 Only with systemd: boot counting (`psboot.counted=`), psboot's own updates on the ESP (`psbootctl update` by hand does
 one), the first user, a system extension's modules, and the units a platform adds.
@@ -76,24 +91,23 @@ one), the first user, a system extension's modules, and the units a platform add
 A live image, and what its own installer puts on a disk, has no bundle yet: psboot boots both on the one in `kernel/` in
 its own directory (`psboot/` on its ESP), when there is one. `psboot-install kernel --to <that directory>` puts the
 platform's there, its signature checked as for a root; psboot itself checks none, as for any bundle, and under Secure
-Boot takes nothing from there. The bundle's timer then gives the installed system its own in its /var, and psboot boots
-that from the next start, or its own directory's again once that one failed twice; `psbootctl setup` in that system does
-it at once. A live image's kernel is taken as one the
-machine does not run (`psboot.kernel=entry` boots it all the same).
+Boot takes nothing from there. `psbootctl setup` in the installed system, or its bundle's first update, gives it its own
+in its /var, and psboot boots that from the next start, or its own directory's again once that one failed twice. A live
+image's kernel is taken as one the machine does not run (`psboot.kernel=entry` boots it all the same).
 
 ## What else it brings
 
 The bundle also brings what an image not made for psboot lacks: conditions that skip bootupd's and greenboot's GRUB
-units where there is no `/boot/grub2/grubenv`; a first user, asked for on tty1 (not on a serial console),
-where nobody can log in and the image has no setup of its own (`systemd.firstboot=no` turns that off), in the `sudo` or `wheel` group, or root's password
-where neither sudo nor polkit makes such a group administrators; with `PSBOOT_BUNDLE_PSBOOTCTL=`, psbootctl in
-`/run/psboot-kernel/bin` and its units, so that boot counting (`psboot.counted=`) works; and with `PSBOOT_BUNDLE_EFI=`,
-psboot itself, for installs and updates of the ESP. `PSBOOT_BUNDLE_RUN=` puts a platform's own units, udev rules and, in
-`psboot-kernel/bin`, programs beside them.
+units where there is no `/boot/grub2/grubenv`; a first user, asked for on tty1 (not on a serial console), where nobody
+can log in and the image has no setup of its own (`systemd.firstboot=no` turns that off), in the `sudo` or `wheel`
+group, or root's password where neither sudo nor polkit makes such a group administrators; with
+`PSBOOT_BUNDLE_PSBOOTCTL=`, psbootctl in `/run/psboot-kernel/bin` and its units, so that boot counting
+(`psboot.counted=`) works; and with `PSBOOT_BUNDLE_EFI=`, psboot itself, for installs and updates of the ESP.
+`PSBOOT_BUNDLE_RUN=` puts a platform's own units, udev rules and, in `psboot-kernel/bin`, programs beside them.
 
 What the machine wants and is not the kernel's (a Mac's speakers need a daemon) is the platform's own affair: a program
-`hook` among `PSBOOT_BUNDLE_FILES=`, which an install runs for the new root once the bundle is in it, and
-`psbootctl setup` for the system it runs in, as `sudo /var/lib/psboot/kernel/hook setup /` does ([contracts.md](contracts.md),
+`hook` among `PSBOOT_BUNDLE_FILES=`, which an install runs for the new root once the bundle is in it, and `psbootctl
+setup` for the system it runs in, as `sudo /var/lib/psboot/kernel/hook setup /` does ([contracts.md](contracts.md),
 "Kernel bundle").
 
 ## Making one
@@ -109,12 +123,13 @@ image's kernel the machine runs; without them, such an install stops before it w
 keeps the bundle beside an image that needs it, in the image
 store's `psboot/images/kernel-<12 hex digits of its digest>`, where an install takes it from first.
 
-A platform's workflow can sign its bundle with cosign, without a key (`PSBOOT_BUNDLE_IMAGE=` and
-`PSBOOT_BUNDLE_SIGNER=` of `psboot-build bundle`, `signer=` of the config; [contracts.md](contracts.md) has
-the files): psboot-install then takes nothing else under that name, and nothing signed before the bundle there. `psboot-install signed` checks one
+A platform's workflow can sign its bundle with cosign, without a key (`PSBOOT_BUNDLE_IMAGE=` and `PSBOOT_BUNDLE_SIGNER=`
+of `psboot-build bundle`, `signer=` of the config; [contracts.md](contracts.md) has the files): psboot-install then
+takes nothing else under that name, and nothing signed before the bundle there. `psboot-install signed` checks one
 before it is pushed.
 
 A platform can push its bundle in three channels, the tags `latest` (releases; each commit of main until 0.2.0 is out),
 `beta` (a prerelease for testers) and `pre` (every prerelease; a platform may push each commit there), each with
-`-<variant>` after it for a variant. `sudo /run/psboot-kernel/update kernel --channel beta` moves a system there, and its later updates follow; `--channel latest` goes back, to an older kernel
-too, while psboot on the ESP stays until a newer one comes.
+`-<variant>` after it for a variant. `sudo /run/psboot-kernel/update kernel --channel beta` moves a system there, and
+its later updates follow; `--channel latest` goes back, to an older kernel too, while psboot on the ESP stays until a
+newer one comes.

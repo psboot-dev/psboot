@@ -21,11 +21,12 @@ const CONF: &str = "etc/psboot/install.conf";
 const UPDATE: &str = "/run/psboot-kernel/update";
 /// The platform's own program for a system on its bundle (docs/contracts.md).
 const HOOK: &str = "/var/lib/psboot/kernel/hook";
-/// What starts the bundle's scripts under OpenRC, which takes no units from /run: each service's runlevel and script.
-const OPENRC: [(&str, &str, &str); 3] = [
-    ("psboot-kernel", "sysinit", include_str!("../openrc/psboot-kernel")),
-    ("psboot-kernel-good", "default", include_str!("../openrc/psboot-kernel-good")),
-    ("psboot-kernel-up", "default", include_str!("../openrc/psboot-kernel-up")),
+/// What starts the bundle's scripts under OpenRC, which takes no units from /run: each service's runlevel, none for one
+/// that is off until somebody adds it, and script.
+const OPENRC: [(&str, Option<&str>, &str); 3] = [
+    ("psboot-kernel", Some("sysinit"), include_str!("../openrc/psboot-kernel")),
+    ("psboot-kernel-good", Some("default"), include_str!("../openrc/psboot-kernel-good")),
+    ("psboot-kernel-up", None, include_str!("../openrc/psboot-kernel-up")),
 ];
 /// More than any initramfs of psboot's.
 const MAX: u64 = 512 << 20;
@@ -76,8 +77,9 @@ fn direct(config: &[String]) -> bool {
 /// there without one is one that somebody turned off.
 fn services(root: &Path) -> std::io::Result<()> {
     for (name, level, script) in OPENRC {
-        let (at, level) = (root.join("etc/init.d").join(name), root.join("etc/runlevels").join(level));
-        if !at.exists() {
+        let at = root.join("etc/init.d").join(name);
+        if let Some(level) = level.filter(|_| !at.exists()) {
+            let level = root.join("etc/runlevels").join(level);
             fs::create_dir_all(&level)?;
             match symlink(Path::new("/etc/init.d").join(name), level.join(name)) {
                 Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
@@ -289,20 +291,21 @@ mod tests {
         let link = t.join("etc/runlevels/sysinit/psboot-kernel");
         assert_eq!(fs::read_link(&link).unwrap(), Path::new("/etc/init.d/psboot-kernel"));
         assert_eq!(fs::metadata(t.join("etc/init.d/psboot-kernel-up")).unwrap().permissions().mode() & 0o777, 0o755);
+        assert!(fs::symlink_metadata(t.join("etc/runlevels/default/psboot-kernel-up")).is_err(), "off");
         fs::remove_file(&link).unwrap();
         services(&t).unwrap();
         assert!(fs::symlink_metadata(&link).is_err(), "taken out of its runlevel by hand");
         // A link that could not be made, and one left over.
-        let (up, level) = (t.join("etc/init.d/psboot-kernel-up"), t.join("etc/runlevels/default"));
+        let (good, level) = (t.join("etc/init.d/psboot-kernel-good"), t.join("etc/runlevels/default"));
         fs::remove_dir_all(&level).unwrap();
-        fs::remove_file(&up).unwrap();
+        fs::remove_file(&good).unwrap();
         fs::write(&level, "").unwrap();
-        assert!(services(&t).is_err() && !up.exists());
+        assert!(services(&t).is_err() && !good.exists());
         fs::remove_file(&level).unwrap();
         for _ in 0..2 {
             services(&t).unwrap();
-            assert!(up.exists() && fs::symlink_metadata(level.join("psboot-kernel-up")).is_ok());
-            fs::remove_file(&up).unwrap();
+            assert!(good.exists() && fs::symlink_metadata(level.join("psboot-kernel-good")).is_ok());
+            fs::remove_file(&good).unwrap();
         }
         fs::remove_dir_all(&t).unwrap();
     }

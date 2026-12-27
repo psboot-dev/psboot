@@ -454,7 +454,14 @@ mod tests {
         assert!(fw("none").is_none());
         let unit = get("usr/lib/psboot-kernel/run/systemd/system/psboot-kernel.service").unwrap();
         assert_eq!(unit.1, b"[Unit]\n");
-        assert!(get("usr/lib/psboot-kernel/run/systemd/system/psboot-kernel-update.timer").is_some());
+        // What is off until somebody enables it is wanted by nothing, on a first boot either.
+        let systemd = "usr/lib/psboot-kernel/run/systemd";
+        let presets = get(&format!("{systemd}/system-preset/50-psboot.preset")).unwrap().1;
+        for off in ["psboot-kernel-update.timer", "bootc-fetch-updates.timer"] {
+            assert!(get(&format!("{systemd}/system/{off}")).is_some());
+            assert!(get(&format!("{systemd}/system/timers.target.wants/{off}")).is_none());
+            assert!(String::from_utf8_lossy(presets).contains(&format!("disable {off}\n")));
+        }
         let wants = get("usr/lib/psboot-kernel/run/systemd/system/sysinit.target.wants/psboot-kernel.service");
         assert_eq!(wants.unwrap(), (cpio::LINK | 0o777, &b"../psboot-kernel.service"[..]));
         // psbootctl's units run the bundle's, on the psboot.efi in /var.

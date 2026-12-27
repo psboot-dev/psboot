@@ -225,7 +225,7 @@ fi
 # Another kernel: the install's /var has a bundle (psboot-build bundle) of BUNDLE_MODULES' kernel, whose symbol
 # the image's own kernel does not set. psboot boots it with the image's initramfs, the bundle's archive and a file of
 # the ESP it was started from (as a Mac's vendorfw); the OS comes up on it with the bundle's modules on
-# /usr/lib/modules, its firmware, its run files and its update timer, SELinux enforcing without denials. Its psbootctl
+# /usr/lib/modules, its firmware, its run files and its units, SELinux enforcing without denials. Its psbootctl
 # takes the entry's boot counter off, bootupd is skipped, and its first user is made. Then on the one kept before it, by
 # "Previous kernel" among the entry's versions, and by itself when the new one fails twice. Last, bootc switch.
 if have bundle BUNDLE_MODULES OVMF PSBOOT_OUT; then
@@ -238,11 +238,20 @@ to=/var/lib/psboot/test-switch
 if [ -e "$to" ]; then
     image="$(cat "$to")"
     if [ "$(bootc status --format json | jq -r .status.booted.image.image.image)" = "$image" ]; then
+        echo "PSBOOT-TEST due $(systemctl is-active psboot-kernel-due.timer)"
+        systemctl start psboot-kernel-update.service
+        [ -e /var/lib/psboot/kernel.due ] || echo "PSBOOT-TEST due no more"
+        systemctl start bootc-fetch-updates.service
+        echo "PSBOOT-TEST fetch $(systemctl show -P ConditionResult -P Result bootc-fetch-updates.service | xargs)"
         echo "PSBOOT-TEST switched to $image on $k"
         systemctl --no-block poweroff
     else
         nm-online -q -t 60
-        bootc switch --quiet "$image" && systemctl --no-block reboot || systemctl --no-block poweroff
+        rm -f /var/lib/psboot/test-update
+        bootc switch --quiet "$image" || { systemctl --no-block poweroff; exit; }
+        for _ in $(seq 30); do [ ! -e /var/lib/psboot/test-update ] || break; sleep 1; done
+        echo "PSBOOT-TEST staged update $(cat /var/lib/psboot/test-update) due $(ls /var/lib/psboot/kernel.due)"
+        systemctl --no-block reboot
     fi
     exit
 fi
@@ -271,7 +280,8 @@ echo "PSBOOT-TEST label $(stat -c %C "$(modinfo -n "$m")" 2>/dev/null)"
 echo "PSBOOT-TEST digests $(cat /run/psboot-kernel/digests)"
 echo "PSBOOT-TEST tries $(cat /var/lib/psboot/kernel/tries)"
 [ -s /run/psboot-kernel/firmware/psboot-test.fw ] && echo "PSBOOT-TEST esp file"
-systemctl list-timers --all --no-legend | grep -q psboot-kernel-update && echo "PSBOOT-TEST timer"
+echo "PSBOOT-TEST units $(systemctl is-active psboot-kernel-staged.path) $(systemctl is-active psboot-kernel-due.timer)" \
+    "$(systemctl is-enabled psboot-kernel-update.timer bootc-fetch-updates.timer | xargs)"
 # Without network-online.target: QEMU's NetworkManager starts hostnamed, whose socket Fedora's policy denies.
 systemctl start --job-mode=ignore-dependencies psboot-kernel-update.service
 echo "PSBOOT-TEST update $(cat /var/lib/psboot/test-update 2>/dev/null)"
@@ -338,7 +348,7 @@ CHECKS
     check "PSBOOT-TEST extension off .*/kernel/" "a system extension's module stays when the extension goes"
     check "PSBOOT-TEST modprobe " "no module loaded from the bundle"
     check "PSBOOT-TEST esp file" "the ESP's file is not in the bundle's firmware"
-    check "PSBOOT-TEST timer" "the update timer is not loaded"
+    check "PSBOOT-TEST units active inactive disabled disabled" "no look for a staged image, or a timer that is not off"
     check "PSBOOT-TEST update kernel" "the update service did not run the updater"
     check "PSBOOT-TEST bless good health active" "the counted boot was not marked good"
     check "PSBOOT-TEST bootupd no" "bootupd's update was not skipped"
@@ -363,5 +373,9 @@ CHECKS
     in_var "rm -r kernel; mv kernel.previous kernel; echo $image > test-switch"
     BOOTC_DISK="$W/bundle.img" SNAPSHOT=off RESTART=1 FWD=8022 ESP_FILE="$W/psboot-test.cpio" FW=uefi \
         run bundle-switch "PSBOOT-TEST switched to $image on $want" "psboot.root=LABEL=EFI-SYSTEM"
+    for w in "staged update kernel due /var" "due active" "due no more" "fetch .*success"; do
+        told bundle-switch "PSBOOT-TEST $w" ||
+            { echo "bundle-switch: no '$w'"; grep -a "PSBOOT-TEST" "$OUT/bundle-switch.log"; exit 1; }
+    done
     rm -rf "$W/bundle.img" "$b"
 fi

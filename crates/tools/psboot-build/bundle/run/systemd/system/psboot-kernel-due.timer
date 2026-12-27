@@ -1,0 +1,7 @@
+[Unit]
+Description=Update the kernel bundle after an OS update
+ConditionPathExists=/var/lib/psboot/kernel.due
+
+[Timer]
+OnBootSec=5min
+Unit=psboot-kernel-update.service

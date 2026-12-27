@@ -188,7 +188,7 @@ PSBOOT_BUNDLE_KERNEL=<file>      the kernel, default <modules>/<version>/vmlinuz
 PSBOOT_BUNDLE_CMDLINE=<file>     kernel arguments the entry gets where it names no such key, # for comments
 PSBOOT_BUNDLE_FIRMWARE=<dir>     firmware as /usr/lib/firmware lays it out, looked up before the image's
 PSBOOT_BUNDLE_RUN=<dir>          more files for /run: units in systemd/system, udev/rules.d, modprobe.d...
-PSBOOT_BUNDLE_UPDATER=<program>  `<program> kernel` keeps the bundle current, daily (psboot-install, or a platform's)
+PSBOOT_BUNDLE_UPDATER=<program>  `<program> kernel` keeps the bundle current (psboot-install, or a platform's)
 PSBOOT_BUNDLE_PSBOOTCTL=<psbootctl>  for the OS, with its units: boot counting on an image without psbootctl
 PSBOOT_BUNDLE_EFI=<psboot.efi>   psboot itself, with uboot-shim beside it when there: PSBOOT_BUNDLE_PSBOOTCTL='s puts
                                  it on the ESP when newer, for an image without psboot
