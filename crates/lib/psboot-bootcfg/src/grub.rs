@@ -145,8 +145,8 @@ pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
     let mut entry: Option<Entry> = None;
     // The menuentry's depth of braces, and how deep they are now.
     let (mut at, mut depth) = (0, 0);
-    // The open ifs, inner last: whether a branch after the first is being read.
-    let mut ifs: Vec<bool> = vec![];
+    // The open ifs, inner last: whether a branch after the first is being read; and how many of them are in one.
+    let (mut ifs, mut skipping): (Vec<bool>, usize) = (vec![], 0);
     for line in cfg.lines() {
         let Some(w) = words(line.trim(), &vars, &mut room) else { break };
         let Some(cmd) = w.first() else { continue };
@@ -155,15 +155,13 @@ pub fn entries(cfg: &str, vars: &[(&str, &str)], uuid: &str) -> Vec<Entry> {
             "if" if w.last().is_none_or(|l| l != "fi") => ifs.push(false),
             "elif" | "else" => {
                 if let Some(later) = ifs.last_mut() {
-                    *later = true;
+                    skipping += usize::from(!core::mem::replace(later, true));
                 }
             }
-            "fi" => {
-                ifs.pop();
-            }
+            "fi" => skipping -= usize::from(ifs.pop() == Some(true)),
             _ => {}
         }
-        if ifs.contains(&true) {
+        if skipping > 0 {
             continue;
         }
         let opens = w.last().is_some_and(|l| l == "{");
@@ -369,5 +367,10 @@ menuentry a {\n if b; then\n  search --fs-uuid --set=root aaaa\n else\n  search 
         let e = entries(cfg, &[], "");
         let got: Vec<_> = e.iter().map(|e| (e.title.as_str(), e.options.as_str(), e.device.as_deref())).collect();
         assert_eq!(got, [("a", "console=efifb", Some("aaaa"))]);
+        // An if with several later branches, one inside a later branch, and more fi than if.
+        let entry = |t: &str| format!("menuentry {t} {{\n linux /k\n}}\n");
+        let nested = "if a\nelif b\nelse\nif c\nelse\nfi\n".to_string() + &entry("no") + "fi\n" + &entry("b") + "fi\n";
+        let e = entries(&(nested + &entry("c")), &[], "");
+        assert_eq!(e.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["b", "c"]);
     }
 }

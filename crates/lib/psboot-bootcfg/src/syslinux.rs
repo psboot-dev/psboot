@@ -11,6 +11,9 @@ const NOT_LINUX: [&str; 6] = [".c32", ".cbt", ".com", ".bin", ".bs", ".bss"];
 /// The end PXELINUX alone reads as a network boot program: elsewhere `vmlinuz-6.8.0` is a kernel.
 const PXE: &str = ".0";
 
+/// The most bytes that the APPEND before the first LABEL takes in all the entries it goes to.
+const COPIES_MAX: usize = 1 << 20;
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Entry {
     pub label: String,
@@ -112,30 +115,40 @@ fn read(cfg: &str, pxe: bool, include: &mut dyn FnMut(&str) -> Option<String>) -
             _ => {}
         }
     }
-    for (e, own) in list.iter_mut().zip(own) {
+    let linux = |kernel: &str, forced: bool| {
+        let file = kernel.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
+        let other = NOT_LINUX.iter().any(|x| file.ends_with(x)) || pxe && file.ends_with(PXE);
+        !file.is_empty() && file != "memdisk" && (forced || !other)
+    };
+    let (append, initrd) = (all.0, all.1.unwrap_or_default());
+    let copy = append.len() + initrd.iter().map(|i| size_of::<String>() + i.len()).sum::<usize>();
+    let mut room = COPIES_MAX;
+    let mut all: Vec<Entry> = vec![];
+    for ((mut e, own), forced) in list.into_iter().zip(own).zip(forced) {
+        let line = core::mem::take(&mut e.kernel);
+        let (kernel, args) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
+        if !linux(kernel, forced) {
+            continue;
+        }
         if !own {
-            e.append = all.0.clone();
-            if let (true, Some(i)) = (e.initrd.is_empty(), &all.1) {
-                e.initrd = i.clone();
+            let Some(left) = room.checked_sub(copy) else { break };
+            room = left;
+            e.append = append.clone();
+            if e.initrd.is_empty() {
+                e.initrd = initrd.clone();
             }
         }
         // What follows the kernel's name on its line goes to it, before what APPEND adds.
-        if let Some((kernel, args)) = e.kernel.clone().split_once(char::is_whitespace) {
+        if !args.is_empty() {
             e.append = format!("{} {}", args.trim(), e.append).trim().into();
-            e.kernel = kernel.into();
         }
-    }
-    let linux = |(e, forced): &(Entry, bool)| {
-        let file = e.kernel.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
-        let other = NOT_LINUX.iter().any(|x| file.ends_with(x)) || pxe && file.ends_with(PXE);
-        !file.is_empty() && file != "memdisk" && (*forced || !other)
-    };
-    let mut list: Vec<Entry> = list.into_iter().zip(forced).filter(linux).map(|(e, _)| e).collect();
-    for e in &mut list {
+        e.kernel = kernel.into();
         if e.title.is_empty() {
             e.title = e.label.clone();
         }
+        all.push(e);
     }
+    let mut list = all;
     if let Some(i) = list.iter().position(|e| e.label.eq_ignore_ascii_case(&default)) {
         let d = list.remove(i);
         list.insert(0, d);
@@ -206,6 +219,22 @@ mod tests {
         assert_eq!(entries(cfg, &mut |_| None), []);
         let e = disk_entries(cfg, &mut |_| None);
         assert_eq!(e.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["k"]);
+    }
+
+    #[test]
+    fn a_global_append_copied_only_so_often() {
+        let all = "x".repeat(64 << 10);
+        let labels =
+            |n: usize, kernel: &str| format!("append initrd=i {all}\n") + &format!("label a\n{kernel}").repeat(n);
+        let count = |cfg: &str| entries(cfg, &mut |_| None).len();
+        assert_eq!(count(&labels(10, "kernel k\n")), 10);
+        assert_eq!(count(&labels(1000, "kernel k\n")), COPIES_MAX / (64 << 10) - 1);
+        // One of its own takes none, nor does what is no Linux.
+        assert_eq!(count(&labels(1000, "kernel k\nappend ro\n")), 1000);
+        let cfg = labels(1000, "kernel menu.c32\n") + "label b\nkernel k\n";
+        assert_eq!(count(&cfg), 1);
+        let initrds = format!("append initrd={}\n", "a,".repeat(32 << 10));
+        assert_eq!(count(&(initrds + &"label a\nkernel k\n".repeat(1000))), 1);
     }
 
     #[test]
