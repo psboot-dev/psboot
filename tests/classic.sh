@@ -66,6 +66,8 @@ printf '%s\n' tester 'psboot 42' 'psboot 42' 'psboot 42' | sh /run/psboot-kernel
 [ ! -e /run/systemd/generator/dev-zram0.swap ] || say zram "$(swapon --noheadings --show=NAME | grep -c zram)"
 say selinux "$(getenforce 2>/dev/null)"
 say units "$(systemctl is-active psboot-kernel-staged.path)" "$(systemctl is-enabled psboot-kernel-update.timer bootc-fetch-updates.timer | xargs)"
+systemctl enable --now psboot-kernel-update.timer
+say timer "$(systemctl is-enabled psboot-kernel-update.timer)" "$(systemctl is-active psboot-kernel-update.timer)"
 systemctl start --job-mode=ignore-dependencies psboot-kernel-update.service
 say update "$(cat /var/lib/psboot/test-update 2>/dev/null)"
 journalctl -b -o cat | grep 'avc:  denied' | grep -v 'permissive=1' | sed 's/^/PSBOOT-TEST avc /'
@@ -198,6 +200,7 @@ else
     case "$NAME" in arch | opensuse) admin=root ;; *) admin=tester ;; esac
     check "PSBOOT-TEST administrator $admin" "$admin cannot be root by the password given on the console"
     check "PSBOOT-TEST units active disabled disabled" "no look for a staged image, or a timer that is not off"
+    check "PSBOOT-TEST timer enabled active" "the bundle's timer cannot be enabled"
 fi
 check "PSBOOT-TEST update kernel" "the update service did not run the updater"
 check "PSBOOT-TEST done" "not up"
