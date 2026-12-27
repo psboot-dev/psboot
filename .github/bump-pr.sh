@@ -10,8 +10,8 @@
 #   <branch> that is not github-actions[bot]'s is pushed over by other paths, unless --hand-commits says to leave the
 #   branch (and succeed) or to fail.
 #   BUMP_DRY_RUN=1 stops after the commit, before the push and the API calls.
-# psboot, psboot-ps5, psboot-asahi and images carry this file byte for byte (.github/shared.sha256): what differs
-# between them goes in the arguments.
+# psboot and platforms carry this file byte for byte (.github/shared.sha256): what differs between them goes in the
+# arguments.
 set -euo pipefail
 bot="41898282+github-actions[bot]@users.noreply.github.com"
 
