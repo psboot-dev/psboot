@@ -6,7 +6,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,14 @@ static LOADING: AtomicUsize = AtomicUsize::new(0);
 static DISKS_ONLY: AtomicBool = AtomicBool::new(false);
 /// Held while [`all`] loads them; [`wait_all`] waits on it.
 static ALL: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+
+/// What [`all`] does first.
+static BEFORE_ALL: OnceLock<fn()> = OnceLock::new();
+
+/// Has [`all`] call `f` before it loads the drivers, for more of them to be there. `f` may not call [`all`].
+pub fn before_all(f: fn()) {
+    let _ = BEFORE_ALL.set(f);
+}
 
 pub fn disks_only() -> bool {
     DISKS_ONLY.load(Ordering::Acquire)
@@ -33,6 +41,9 @@ pub fn autoload_disks() {
 pub fn all() {
     let _loading = ALL.0.lock().unwrap_or_else(|e| e.into_inner());
     if DISKS_ONLY.swap(false, Ordering::AcqRel) {
+        if let Some(f) = BEFORE_ALL.get() {
+            f();
+        }
         log!("the drivers of all devices");
         coldplug();
         ALL.1.notify_all();

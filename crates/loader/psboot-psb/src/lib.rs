@@ -3,6 +3,7 @@
 use psboot_core::cpio::{under, unpack_without_links};
 use psboot_core::{kexec, tpm};
 use psboot_formats::cpio;
+use psboot_formats::psb::{Unmenued, unmenued};
 use psboot_rt::{CONNECTIONS, KEYS, SHARE, THEME, log};
 use psboot_sig as sig;
 use std::borrow::Cow;
@@ -29,12 +30,36 @@ const FONT_MAX: u64 = 8 << 20;
 static DONE: Mutex<Vec<String>> = Mutex::new(vec![]);
 /// The hashes of those left out: a disk looked at again is not to have them measured again.
 static LEFT_OUT: Mutex<Vec<u64>> = Mutex::new(vec![]);
+/// Those read and measured, for [`rest`] to unpack.
+static WAITING: Mutex<Vec<(String, Vec<u8>)>> = Mutex::new(vec![]);
 
 /// Unpacks the plugins in `dirs`, psboot's own, into `/`, but those with modules for another kernel; returns
 /// the ones that were new. Themes, icon packs, PF2 fonts, pad profiles, the theme's name, connection.json and
 /// authorized_keys there are copied to where psboot looks for them, the first directory's winning.
-pub fn load(dirs: &[PathBuf]) -> Vec<String> {
-    load_into(dirs, Path::new("/"), &kernel(), measure)
+/// `unmenued`: those that say a boot without a menu needs nothing of them are only read and measured, as PCR 12 is
+/// to be the same with and without one, until [`rest`].
+pub fn load(dirs: &[PathBuf], unmenued: bool) -> Vec<String> {
+    load_into(dirs, Path::new("/"), &kernel(), unmenued, measure)
+}
+
+/// Unpacks the plugins that wait; returns them.
+pub fn rest() -> Vec<String> {
+    rest_into(Path::new("/"), &kernel())
+}
+
+fn rest_into(root: &Path, kver: &str) -> Vec<String> {
+    let waiting = std::mem::take(&mut *WAITING.lock().unwrap());
+    let unpacked = waiting.into_iter().filter(|(name, file)| match unpack_checked(file, root, kver) {
+        Ok(()) => {
+            log!("plugin {name}");
+            true
+        }
+        Err(e) => {
+            log!("plugin {name} left out: {e}");
+            false
+        }
+    });
+    unpacked.map(|(name, _)| name).collect()
 }
 
 fn kernel() -> String {
@@ -62,6 +87,7 @@ fn load_into(
     dirs: &[PathBuf],
     root: &Path,
     kver: &str,
+    menuless: bool,
     mut measure: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> Vec<String> {
     // A directory's own, then those of the directories in it, no deeper.
@@ -88,7 +114,12 @@ fn load_into(
         if LEFT_OUT.lock().unwrap().contains(&hash) {
             continue;
         }
-        match measure(&file).and_then(|()| unpack(&file, root, kver, kexec::locked_down(), sig::verify)) {
+        let waits = menuless && unmenued(&file) == Some(Unmenued::Nothing);
+        match measure(&file).and_then(|()| if waits { Ok(()) } else { unpack_checked(&file, root, kver) }) {
+            Ok(()) if waits => {
+                DONE.lock().unwrap().push(name.clone());
+                WAITING.lock().unwrap().push((name, file));
+            }
             Ok(()) => {
                 log!("plugin {name}");
                 DONE.lock().unwrap().push(name.clone());
@@ -153,6 +184,11 @@ fn copy_small(from: &Path, to: &Path, cap: u64, mode: u32) -> bool {
     let new = |to| fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(to);
     to.parent().is_some_and(|d| fs::create_dir_all(d).is_ok())
         && new(to).and_then(|mut f| io::Write::write_all(&mut f, &b)).is_ok()
+}
+
+/// [`unpack`] as this machine's Secure Boot has it.
+fn unpack_checked(file: &[u8], root: &Path, kver: &str) -> io::Result<()> {
+    unpack(file, root, kver, kexec::locked_down(), sig::verify)
 }
 
 /// Unpacks a plugin, `locked` saying whether Secure Boot holds and `verify` checking a signature.
@@ -309,7 +345,10 @@ mod tests {
             if b == b"unmeasured" { Err(io::Error::other("TPM error")) } else { Ok(()) }
         };
         fs::write(top.join("35-tpm.psb"), "unmeasured").unwrap();
-        assert_eq!(load_into(&dirs, &root, "6.1.0", &mut measure), ["10-net.psb", "40-below.psb", "60-second.psb"]);
+        assert_eq!(
+            load_into(&dirs, &root, "6.1.0", false, &mut measure),
+            ["10-net.psb", "40-below.psb", "60-second.psb"]
+        );
         assert_eq!(fs::read(root.join("lib/modules/6.1.0/kernel/r8169.ko")).unwrap(), ko);
         assert!(!root.join("lib/modules/5.0.0").exists());
         assert!(root.join(SHARE).join("themes/dark/icons/fedora.svg").exists());
@@ -331,11 +370,42 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mode = |f: &str| fs::metadata(root.join("etc/psboot").join(f)).unwrap().permissions().mode() & 0o777;
         assert_eq!((mode("connection.json"), mode("authorized_keys")), (0o600, 0o600));
-        assert!(load_into(&dirs, &root, "6.1.0", &mut measure).is_empty());
+        assert!(load_into(&dirs, &root, "6.1.0", false, &mut measure).is_empty());
         let file = |f: &str| fs::read(top.join(f)).unwrap();
         let read = ["10-net.psb", "20-old.psb", "30-junk.psb", "35-tpm.psb", "plugins/40-below.psb"].map(file);
         assert_eq!(measured, [&read[..], &[file("10-net.psb")]].concat());
         assert!(!root.join(SHARE).join("themes/all").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn waits_for_a_menu() {
+        let dir = std::env::temp_dir().join(format!("psboot-psb-waits-{}", std::process::id()));
+        let (dirs, root) = ([dir.join("psboot")], dir.join("root"));
+        fs::create_dir_all(&dirs[0]).unwrap();
+        let mut files = vec![];
+        for (name, says) in [("all", None), ("linux", Some(Unmenued::Linux)), ("nothing", Some(Unmenued::Nothing))] {
+            let file = format!("etc/psboot/features/waits-{name}");
+            let b = cpio::write([Entry::new(&file, FILE | 0o644, b"")]).unwrap();
+            let z = ruzstd::encoding::compress_to_vec(&b[..], ruzstd::encoding::CompressionLevel::Fastest);
+            files.push([z, says.map(Unmenued::frame).unwrap_or_default()].concat());
+            fs::write(dirs[0].join(format!("waits-{name}.psb")), files.last().unwrap()).unwrap();
+        }
+        let there = |name: &str| root.join(FEATURES).join(name).exists();
+        let mut measured = vec![];
+        let mut load = |menuless| {
+            load_into(&dirs, &root, "6.1.0", menuless, |b: &[u8]| {
+                measured.push(b.to_vec());
+                Ok(())
+            })
+        };
+        assert_eq!(load(true), ["waits-all.psb", "waits-linux.psb"]);
+        assert!(there("waits-linux") && !there("waits-nothing"));
+        // Not read again, and unpacked once.
+        assert!(load(true).is_empty() && load(false).is_empty());
+        assert_eq!(rest_into(&root, "6.1.0"), ["waits-nothing.psb"]);
+        assert!(there("waits-nothing") && rest_into(&root, "6.1.0").is_empty());
+        assert_eq!(measured, files);
         fs::remove_dir_all(dir).unwrap();
     }
 

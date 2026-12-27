@@ -1,2 +1,3 @@
 # UEFI for kernels started without it: U-Boot behind a bzImage header (uefi/build.sh).
 bin UBOOT_SHIM usr/lib/psboot/uboot-shim
+unmenued linux

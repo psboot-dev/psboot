@@ -1,3 +1,4 @@
 dir drivers/bluetooth
 dir net/bluetooth
 always hidp
+unmenued nothing

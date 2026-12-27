@@ -3,3 +3,4 @@ dir drivers/hid/hid-nintendo
 dir drivers/hid/hid-playstation
 dir drivers/hid/hid-sony
 dir drivers/input/joystick
+unmenued nothing

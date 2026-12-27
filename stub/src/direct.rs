@@ -18,6 +18,7 @@ use psboot_formats::bls::{
     Entry, counter, entry_file, has_grub_vars, id_by, loader_id_by, next, parse_with, sort_by, type2, with_uki, words,
 };
 use psboot_formats::loader::{self, Mode, NOT_PASSED, Want, boolean};
+use psboot_formats::psb::{TAIL, unmenued};
 use psboot_formats::{gpt, pe, seed, smbios, uki};
 use uefi_raw::protocol::block::BlockIoProtocol;
 use uefi_raw::protocol::file_system::{FileAttribute, SimpleFileSystemProtocol};
@@ -389,16 +390,27 @@ fn auto(st: &SystemTable, root: &File, conf: &loader::Conf) -> Vec<String> {
     all.into_iter().filter(|(_, there)| *there).map(|(id, _)| id.into()).collect()
 }
 
-/// psboot's directory holds a plugin or a kernel bundle, or may.
+/// Directories in psboot's own that say nothing of a boot without a menu, but for a plugin in one.
+const FOR_MENU: [&str; 5] = ["plugins", "themes", "icons", "fonts", "pads"];
+
+/// psboot's directory holds a plugin that a boot without a menu may need ([`unmenued`]) or a kernel bundle, or may.
 fn extended(bs: &BootServices, root: &File) -> bool {
-    let more = |n: &str, is_dir: bool| !n.starts_with('.') && (is_dir || n.to_lowercase().ends_with(".psb"));
-    names(bs, root, "\\psboot", more).is_none_or(|v| {
-        // The release's directory of plugins may be empty.
-        let empty = |d: &String| {
-            d == "plugins"
-                && names(bs, root, "\\psboot\\plugins", |n, _| !n.starts_with('.')).is_some_and(|v| v.is_empty())
-        };
-        !v.iter().all(empty)
+    let psb = |n: &str| n.to_lowercase().ends_with(".psb");
+    let needed = |path: String| {
+        let Some(mut f) = file::path(&path).and_then(|p| root.open(&p)) else { return true };
+        let Some((len, _)) = f.info() else { return true };
+        let mut end = vec![0; len.min(TAIL as u64) as usize];
+        uki::Source::read_at(&mut f, len - end.len() as u64, &mut end).is_err() || unmenued(&end).is_none()
+    };
+    let below = |d: &str| {
+        let plugins = names(bs, root, &format!("\\psboot\\{d}"), |n, is_dir| !n.starts_with('.') && !is_dir && psb(n));
+        plugins.is_none_or(|v| v.iter().any(|n| needed(format!("\\psboot\\{d}\\{n}"))))
+    };
+    names(bs, root, "\\psboot", |n, is_dir| !n.starts_with('.') && (is_dir || psb(n))).is_none_or(|v| {
+        v.iter().any(|n| match psb(n) {
+            true => needed(format!("\\psboot\\{n}")),
+            false => !FOR_MENU.iter().any(|d| n.eq_ignore_ascii_case(d)) || below(n),
+        })
     })
 }
 
@@ -448,7 +460,7 @@ unsafe fn try_boot(
     }
     let esp = unsafe { File::root(bs, li.device_handle) }.ok_or("psboot's partition does not read")?;
     if extended(bs, &esp) {
-        return Err("plugins or a kernel in psboot's directory");
+        return Err("a plugin it may need, or a kernel, in psboot's directory");
     }
     if asks.conf.enroll.mode != Mode::Off && efi::setup_mode(st) && esp.has("\\loader\\keys") {
         return Err("Secure Boot keys to enroll");

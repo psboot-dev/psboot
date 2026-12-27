@@ -1,6 +1,7 @@
 //! psboot's initramfs, plugins, kernel and UKI from a kernel tree (build/kernel.sh's or a distribution's), and
 //! the helpers around them; `usage()` lists the commands.
 use psboot_formats::cpio::{self, Entry};
+use psboot_formats::psb::Unmenued;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
@@ -37,11 +38,13 @@ struct Set {
     bins: Vec<(String, String, u32)>,
     /// Path, mode, bytes.
     files: Vec<(String, u32, Vec<u8>)>,
+    /// What a boot without a menu needs of its plugin; None: all of it.
+    unmenued: Option<Unmenued>,
 }
 
 impl Set {
     /// Lines of `dir <path>`, `files <path>`, `module <name>`, `always <module>`, `bin <VARIABLE> <path>` and
-    /// `conf <VARIABLE> <path>` (a text file, not run: 0644); `#` starts a comment.
+    /// `conf <VARIABLE> <path>` (a text file, not run: 0644), and `unmenued nothing|linux`; `#` starts a comment.
     fn parse(name: &str, text: &str) -> Result<Set> {
         let mut s = Set { name: name.into(), ..Default::default() };
         for l in text.lines() {
@@ -54,6 +57,7 @@ impl Set {
                 ["always", m] => s.always.push(m.into()),
                 ["bin", var, to] => s.bins.push((var.into(), to.into(), 0o755)),
                 ["conf", var, to] => s.bins.push((var.into(), to.into(), 0o644)),
+                ["unmenued", u] if Unmenued::named(u).is_some() => s.unmenued = Unmenued::named(u),
                 _ => return Err(format!("{name}/set: {l}")),
             }
         }
@@ -366,6 +370,10 @@ fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
     for (f, list) in &plugins {
         let to = out.join(format!("psboot-{arch}-{f}.psb"));
         pack(list, &to, LEVEL)?;
+        if let Some(u) = features.iter().find(|s| s.name == **f).and_then(|s| s.unmenued) {
+            let mut plugin = fs::File::options().append(true).open(&to).map_err(|e| e.to_string())?;
+            plugin.write_all(&u.frame()).map_err(|e| e.to_string())?;
+        }
         keys.as_ref().map_or(Ok(()), |(key, _)| sign(key, &to))?;
     }
     for (what, n) in sizes {
@@ -1032,6 +1040,16 @@ mod tests {
     }
 
     #[test]
+    fn what_a_boot_without_a_menu_needs() {
+        let all = sets().unwrap();
+        let of = |name: &str| all.iter().find(|s| s.name == name).unwrap().unmenued;
+        assert_eq!((of("wifi"), of("base"), of("logo")), (Some(Unmenued::Nothing), None, None));
+        // Windows' item is in LoaderEntries, and the shim boots the entry where there is no UEFI.
+        assert_eq!((of("windows"), of("uefi")), (Some(Unmenued::Linux), Some(Unmenued::Linux)));
+        assert!(Set::parse("x", "unmenued all").is_err());
+    }
+
+    #[test]
     fn the_live_init_alone_or_with_bootc() {
         let all: Vec<Set> = sets().unwrap().into_iter().filter(|s| !s.name.starts_with("base")).collect();
         let names = |v: &[&str]| -> Vec<String> { v.iter().map(|s| s.to_string()).collect() };
@@ -1044,7 +1062,7 @@ mod tests {
         };
         let every = |_: &str| true;
         // A release's: the live /init in the bootc plugin, no plugin of its own.
-        let r = made(&["bt", "keymap", "net", "pad", "wifi"], &[], &every);
+        let r = made(&["bt", "keymap", "net", "pad"], &[], &every);
         assert!(r.contains(&"bootc") && !r.contains(&"live"), "{r:?}");
         // A platform's initramfs with it, without the bootc plugin.
         let g = given(&["PSBOOT_LIVE", "UBOOT_SHIM", "PSBOOT_HTTPS"]);

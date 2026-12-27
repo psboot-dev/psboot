@@ -37,4 +37,7 @@ boots one ESP with both and compares them. What differs then:
 - PCR 4 and 9, as psboot.efi is measured in systemd-boot's place and psboot-stub hands the initrds over
 - a kernel bundle in the /var of the entry's root is not seen, as the stub reads no other file system
 - an entry that does not start gets psboot's menu, where systemd-boot shows its own
-- a plugin in psboot's directory (the release zip's too) always takes psboot's Linux
+- the firmware's logo stays, where psboot's Linux shows the entry's icon
+- Windows is in `bootctl list` only when it is on the ESP psboot is on, as with systemd-boot; the `windows` plugin
+  finds it on every disk
+- a plugin that does not say a boot without a menu does without it takes psboot's Linux; those in the release say so

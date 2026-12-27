@@ -8,14 +8,21 @@ use std::ffi::CStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const AT: &CStr = c"/run/psboot-firmware";
+
+/// The entry's root is about to be mounted: no file system is to stay mounted for this.
+static RELEASED: AtomicBool = AtomicBool::new(false);
 
 const PATH: &str = "/sys/module/firmware_class/parameters/path";
 
 /// Mounts the first file system with a firmware directory, of `first` then of the others, and points the kernel at it;
 /// true when one has, now or before. Locked down none does.
 pub fn from(first: &[PathBuf]) -> bool {
+    if RELEASED.load(Ordering::Relaxed) {
+        return false;
+    }
     if crate::kexec::locked_down() {
         static SAID: Once = Once::new();
         SAID.call_once(|| log!("Secure Boot: no firmware from the systems on the disks"));
@@ -44,6 +51,7 @@ pub fn from(first: &[PathBuf]) -> bool {
 
 /// Before the root is mounted to boot it.
 pub fn release() {
+    RELEASED.store(true, Ordering::Relaxed);
     let _ = fs::write(PATH, "\n");
     umount(AT);
 }

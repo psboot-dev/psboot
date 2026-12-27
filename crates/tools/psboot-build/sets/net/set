@@ -15,3 +15,4 @@ dir drivers/net/usb
 dir drivers/net/virtio_net
 dir net/packet
 always af_packet
+unmenued nothing

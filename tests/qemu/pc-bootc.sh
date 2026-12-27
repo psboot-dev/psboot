@@ -15,9 +15,11 @@ if group pc && have "pc, disk-first, psbootctl, bios-pc, board, board-locked, ne
         fi
         # Started by the firmware from an NVMe disk, no key and no menu: the disks' drivers alone, no USB keyboard's. With
         # a menu in loader.conf or psboot's config, which psboot-stub sees, all of them from the start; with one that
-        # only its command line asks for, once psboot sees it.
+        # only its command line asks for, once psboot sees it. The files plugin says that a boot without a menu needs
+        # nothing of it: it is unpacked only for a menu, the test's own always.
         fat_disk "$W/first.img" 200 ESP
-        mmd -i "$W/first.img@@1M" ::/EFI ::/EFI/BOOT "::/EFI/BOOT/$BOOTEFI.extra.d" ::/loader ::/loader/entries ::/psboot
+        mmd -i "$W/first.img@@1M" ::/EFI ::/EFI/BOOT "::/EFI/BOOT/$BOOTEFI.extra.d" ::/loader ::/loader/entries ::/psboot ::/psboot/plugins
+        mcopy -i "$W/first.img@@1M" "$W/test.psb" "$PSBOOT_OUT/psboot-$ARCH-files.psb" ::/psboot/plugins/
         addon "$W/first.addon.efi" "1 console=$CON ignore_loglevel printk.time=1 psboot.quiet=0"
         mcopy -i "$W/first.img@@1M" "$W/first.addon.efi" "::/EFI/BOOT/$BOOTEFI.extra.d/"
         mcopy -i "$W/first.img@@1M" "$PSBOOT_OUT/psboot-$ARCH.efi" "::/EFI/BOOT/$BOOTEFI"
@@ -43,13 +45,15 @@ if group pc && have "pc, disk-first, psbootctl, bios-pc, board, board-locked, ne
                 -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF" -drive "if=pflash,format=raw,unit=1,file=$W/vars.fd" \
                 -serial "file:$OUT/first-$v.log" || :
             sed '/Starting new kernel/,$d' "$OUT/first-$v.log" > "$W/first-own.log"
-            stub=no late=no usb=no
+            stub=no late=no usb=no files=no
             ! grep -aq "ommand line: .*psboot.disk_first=1" "$W/first-own.log" || stub=yes
             ! told "first-$v" "psboot: the drivers of all devices" || late=yes
             ! grep -aq "input: .*USB Keyboard" "$W/first-own.log" || usb=yes
-            case $v in none) want="yes no no" ;; conf | config) want="no no yes" ;; cmdline) want="yes yes yes" ;; esac
-            told "first-$v" "PSBOOT-QEMU-FINAL.*psboot-test=first" && [ "$stub $late $usb" = "$want" ] ||
-                { echo "first-$v: not booted, or disks first, all later, USB: $stub $late $usb, not $want"; tail -c 4000 "$OUT/first-$v.log"; exit 1; }
+            ! told "first-$v" "psboot: plugin files.so" || files=yes
+            case $v in none) want="yes no no no" ;; conf | config) want="no no yes yes" ;; cmdline) want="yes yes yes yes" ;; esac
+            told "first-$v" "PSBOOT-QEMU-FINAL.*psboot-test=first" && told "first-$v" "psboot: plugin test.psb" &&
+                [ "$stub $late $usb $files" = "$want" ] ||
+                { echo "first-$v: not booted, or disks first, all later, USB, files plugin: $stub $late $usb $files, not $want"; tail -c 4000 "$OUT/first-$v.log"; exit 1; }
         done
     fi
     if [ "$ARCH" != aarch64 ] && have bios-pc UBOOT_SHIM; then
