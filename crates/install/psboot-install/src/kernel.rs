@@ -321,27 +321,17 @@ fn module_dirs(root: &Path, had: &[String], has: &[String]) {
     has.iter().for_each(|r| drop(fs::create_dir(modules.join(r))));
 }
 
-/// The bundle this system runs on: its digests as psboot left them in [`RUN`]; a psboot that leaves none, or a bundle
-/// without them, is known by its kernel's release.
-struct Running {
-    digests: Option<String>,
-    release: String,
-}
+/// The bundle this system runs on: its digests as psboot left them in [`RUN`].
+struct Running(String);
 
 impl Running {
     fn here() -> Option<Running> {
-        let run = Path::new(RUN);
-        let digests = text(&run.join(DIGESTS));
-        run.is_dir()
-            .then(|| Running { digests, release: text(Path::new("/proc/sys/kernel/osrelease")).unwrap_or_default() })
+        text(&Path::new(RUN).join(DIGESTS)).map(Running)
     }
 
     /// Whether it is the bundle in `dir`.
     fn is(&self, dir: &Path) -> bool {
-        match &self.digests {
-            Some(d) => text(&dir.join(DIGESTS)).as_ref() == Some(d),
-            None => text(&dir.join(RELEASE)).as_ref() == Some(&self.release),
-        }
+        text(&dir.join(DIGESTS)).as_ref() == Some(&self.0)
     }
 }
 
@@ -1054,7 +1044,7 @@ pub(crate) mod tests {
         let kernel = |dir: &str| fs::read_to_string(var.join(dir).join("vmlinuz")).ok();
         let both = || (kernel(DIR), kernel(PREVIOUS));
         let are = |a: &str, b: &str| (Some(a.to_string()), Some(b.to_string()));
-        let on = |dir: &str| Running { digests: text(&var.join(dir).join(DIGESTS)), release: "none".into() };
+        let on = |dir: &str| Running(text(&var.join(dir).join(DIGESTS)).unwrap());
         update("1", None);
         update("2", None);
         assert_eq!(both(), (Some("2".into()), None), "neither is known to start");
@@ -1071,8 +1061,7 @@ pub(crate) mod tests {
         assert_eq!(both(), are("5", "4"));
         update("6", None);
         assert_eq!(both(), are("6", "4"), "an update from outside");
-        // By the release alone: 6 again, of the same release, is not the one kept.
-        let six = Running { digests: None, release: "6".into() };
+        let six = on(DIR);
         update("6a", Some(&six));
         assert_eq!(both(), are("6a", "6"));
         update("6b", Some(&six));

@@ -126,7 +126,7 @@ the entry's when the entry's kernel sets none of `native`'s symbols ([kernel-bun
   kept, and one with the kernel of the new bundle only where there is none with another. psboot boots it when asked to
   (`psboot.kernel=previous`, "Previous kernel" among the entry's versions).
 - `/run/psboot-kernel/digests` in the OS: the `digests` of the bundle psboot booted, which psboot adds to the archive's
-  `usr/lib/psboot-kernel/run/`. Without it (an earlier psboot), `release` tells the bundle the system runs on.
+  `usr/lib/psboot-kernel/run/`. Without it no bundle counts as the running one.
 - While there is a `kernel.previous` with other `digests`, psboot tries a bundle not marked `good` twice, each boot
   counted in `tries` before it, then boots `kernel.previous` in its place until an update brings another. psboot adds
   `psboot-kernel-good.service` to the archive's `usr/lib/psboot-kernel/run/`, which writes `good` after
