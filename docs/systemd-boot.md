@@ -25,6 +25,8 @@ says so of these:
   filled in from the `grub2/grubenv` of its file system, as GRUB does: one it does not set is empty
 - where nothing of systemd-boot's names a default entry, it is the one the GRUB of the same file system would start
   ([The menu](install.md#the-menu)), not the first
+- without one asked for by name, the entry that boots is of the first partition that has any, an XBOOTLDR before the ESP,
+  where systemd-boot sorts the entries of both as one list: `bootctl set-default` names one of the other
 - `loader/random-seed` is made on a boot partition with a `loader` directory and no seed, which systemd-boot leaves
   to `bootctl`, so that every boot after the first has a seed; psboot's Linux makes it, not psboot-stub
 - psboot-stub does not know confidential VMs (SEV, TDX), where systemd-stub takes no command line from the host for a UKI
@@ -40,8 +42,9 @@ systemd-boot does: the same entry, command line, initrds, DeviceTree, counted bo
 It looks where psboot's Linux does on psboot's disk, of whatever kind: every XBOOTLDR, ESP, root and Linux data
 partition, in that order, at the top and in `/boot`. The firmware reads FAT; a driver in `EFI/systemd/drivers/` of
 psboot's ESP (rEFInd has some for ext4 and btrfs, to be signed under Secure Boot) adds its file system. Without the
-driver an entry on ext4 or btrfs goes through psboot's Linux, as does one after a partition that cannot be read, which
-may have entries: give a `/boot` of its own the XBOOTLDR type and it comes first. Encrypted partitions are passed over.
+driver an entry on ext4 or btrfs goes through psboot's Linux, as does one on an ext4 that was not unmounted, and one
+after a partition that cannot be read, which may have entries: give a `/boot` of its own the XBOOTLDR type and it
+comes first. Encrypted partitions are passed over.
 
 What differs then:
 
@@ -59,7 +62,9 @@ What differs then:
   finds it on every disk; macOS (`auto-osx`) is not in it
 - a plugin that does not say a boot without a menu does without it takes psboot's Linux; those in the release say so
 
-The same entry differs with the way it boots, which a held key, a timeout or an option for one boot changes:
+The same entry differs with the way it boots, which a held key, a timeout or an option for one boot changes, and, where
+the menu is hidden, a keyboard that the firmware does not find (with `psboot.menu=0` or `timeout menu-disabled` none is
+needed, and psboot-stub starts the entry either way):
 
 - PCR 1, 5 and 11 are the same both ways. PCR 4, 9 and 12 are not (the firmware measures the OS's kernel, psboot's Linux
   each plugin), nor under Secure Boot PCR 7 when another key signed the OS's kernel than psboot.efi. When a held key or a
