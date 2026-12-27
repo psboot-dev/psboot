@@ -378,6 +378,10 @@ case_shift() { # Shift held alone, as GRUB's hidden menu has it
     case_default
     HOLD=shift WANT="psboot the menu was asked for, for this boot only with its menu"
 }
+case_shift_unread() { # before the disk is looked at
+    case_unread "$1"
+    HOLD=shift WANT="psboot the menu was asked for, for this boot only with its menu"
+}
 case_locked() { # a signed psboot.efi without Secure Boot
     case_order
     PSBOOT_EFI="$W/psboot-locked.efi" WANT="psboot a lockdown without Secure Boot"
