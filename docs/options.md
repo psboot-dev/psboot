@@ -21,9 +21,12 @@ none does, or the last two say 0 (`menu-hidden`), there is no menu, as in system
 
 - a key is held as psboot starts (on a serial console, one typed before) or as psboot-stub starts it from the
   firmware, which has the keyboard sooner than Linux on some machines. Hold Space: where psboot-stub starts the OS
-  itself (`psboot.direct`) it sees Shift, Ctrl or Alt alone only on firmware that tells their state, and no pad, which
-  needs `psboot.direct=0` or a timeout. Without a key: `sudo bootctl set-timeout-oneshot 10` or
-  `sudo psbootctl once psboot.menu=10`
+  itself (`psboot.direct`) it sees Shift, Ctrl or Alt alone only on firmware that tells their state. Without a key:
+  `sudo bootctl set-timeout-oneshot 10` or `sudo psbootctl once psboot.menu=10`
+- a game pad's button is held (not its d-pad or stick). Where psboot-stub starts the OS itself it sees one of the first
+  16 buttons of a USB pad or joystick (HID, or an Xbox 360 pad with its cable) that the firmware has set up; any other
+  pad, over Bluetooth or a receiver of Xbox pads or an Xbox One's or later, needs `psboot.direct=0` or a timeout. A
+  joystick's switch that stays on counts as held
 - no root is found, or an entry did not start
 
 loader.conf as systemd-boot reads it, with the keys in `loader/keys/` beside it, from the ESP psboot was started from;

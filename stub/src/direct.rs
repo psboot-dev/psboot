@@ -89,7 +89,7 @@ unsafe fn try_boot(
 ) -> Result<(), Why> {
     let c = unsafe { chosen(st, bs, li, asks, key.asked) }?;
     let ready = unsafe { load(st, bs, image, asks.sb, &c.options, (c.on.dev, &c.on.root), &c.on.list[c.at]) }?;
-    if unsafe { key.waited(st, bs) } {
+    if unsafe { key.pad(bs) || key.waited(st, bs) } {
         unsafe { ready.forget(bs) };
         unsafe { vars::not_direct(st, MENU_ASKED) };
         return Ok(());

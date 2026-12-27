@@ -21,6 +21,7 @@ mod handover;
 mod heap;
 mod initrd;
 mod measure;
+mod pad;
 mod pe;
 mod security;
 mod text;
@@ -332,9 +333,10 @@ impl Args {
 
 const MENU: &[u8] = b"psboot.menu=18446744073709551615";
 
-/// For a key pressed at the firmware's console by now, psboot's menu without a countdown. For none, where the firmware
-/// would have seen one, no menu is to show and psboot's disk is a plain one, `psboot.disk_first`: psboot needs no
-/// other device then. `key` is told whether an entry may start from here ([`console::not_direct`]).
+/// For a key pressed at the firmware's console by now, or a pad's button held, psboot's menu without a countdown. For
+/// none, where the firmware would have seen one, no menu is to show and psboot's disk is a plain one,
+/// `psboot.disk_first`: psboot needs no other device then. `key` is told whether an entry may start from here
+/// ([`console::not_direct`]).
 unsafe fn start_option(
     st: &SystemTable,
     bs: &BootServices,
@@ -344,8 +346,10 @@ unsafe fn start_option(
 ) -> Option<&'static [u8]> {
     unsafe {
         key.off = !first.keys;
-        let (pressed, keyboard) = (key.now(st), console::has_keyboard(st, bs));
+        let (mut pressed, keyboard) = (key.now(st), console::has_keyboard(st, bs));
         key.not_direct = console::not_direct(first, efi::uboot(st), keyboard);
+        // Else psboot's Linux looks at the pads.
+        pressed |= !pressed && key.not_direct.is_none() && key.pad(bs);
         key.asked = key.not_direct.is_none() && (pressed || first.once);
         let alone = || vars::disk_first(bs, li).filter(|_| first.no_menu && first.disk_first && keyboard);
         if pressed { Some(MENU) } else { alone() }
