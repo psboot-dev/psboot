@@ -450,7 +450,7 @@ pub(super) fn with_env<R>(f: &mut Fonts, images: &mut Images, b: &Loaded, go: im
 fn bare_screen(f: &mut Fonts, cache: &mut Cache, b: &Loaded, c: &Canvas) -> Option<Menu> {
     let mut m = Menu::build(&b.root, &[]).ok()?;
     m.hide_timeout();
-    let s = b.sheet().scale(c.h);
+    let s = b.sheet().scale(c.w, c.h);
     with_env(f, &mut cache.images, b, |env| m.layout(env, (c.w as f32 / s) as i32, (c.h as f32 / s) as i32));
     Some(m)
 }
@@ -463,7 +463,7 @@ fn draw_under(c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, b: &L
         return;
     }
     cache.background(c, t);
-    show(c, f, cache, t, b, &screen.screen, b.sheet().scale(c.h));
+    show(c, f, cache, t, b, &screen.screen, b.sheet().scale(c.w, c.h));
 }
 
 /// Adds to `out` the boxes, in screen pixels at scale `s`, where the laid tree from `n` draws something: its texts,
@@ -806,7 +806,7 @@ pub(crate) fn frame(
         false => vec![],
     };
     let own = own_icons(&mut menu, b, cache);
-    let s = b.sheet().scale(c.h);
+    let s = b.sheet().scale(c.w, c.h);
     let (w, h) = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
     let scroll = if base.is_some() { cache.popup_scroll } else { cache.scroll };
     if let Some(m) = menu.screen.at_mut(&menu.menu)
@@ -1160,7 +1160,7 @@ pub(crate) fn dialog(
     };
 
     draw_under(c, f, cache, t, b, Slot::Last, &screen);
-    let s = b.sheet().scale(c.h);
+    let s = b.sheet().scale(c.w, c.h);
     resolve_own(f, cache, t, b, &d.node, s, &[]);
     let mut dr = b.draw(c, f, &mut cache.images, s, 0.0);
     let skip: Vec<Vec<usize>> = d.input.iter().cloned().collect();

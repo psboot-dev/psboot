@@ -3,12 +3,13 @@ use super::native::native;
 use super::{inside, items};
 use crate::bind;
 use crate::frame::Cache;
-use crate::gfx::{Canvas, Fonts};
+use crate::gfx::{Canvas, Fonts, Rect};
 use crate::menu::Item;
 use crate::out::screens;
 use crate::render::widgets::tests::keep;
 use crate::theme::Theme;
 use crate::tree::prompt::tests::shipped;
+use crate::tree::{ask, prompt};
 use psboot_core::icon::Look;
 use std::path::Path;
 
@@ -375,6 +376,57 @@ fn scenes() -> String {
         }
     }
     sums
+}
+
+/// On a portrait screen every row, question, key and hint is on the screen, kept as `.n12-<scene>-<w>x<h>`.
+#[test]
+fn a_portrait_screen_holds_every_screen() {
+    let pad = crate::pad::parse("id *\nsouth cross\neast circle\nnorth triangle\nwest square\nselect Create\n");
+    let (t, mut f, mut off) = (shipped(None), Fonts::new(), vec![]);
+    let mut versions = named_items(6);
+    versions[1].more = true;
+    let remove = "Remove psboot:fedora-workstation on Samsung SSD 990 PRO 2TB (nvme0n1)?";
+    let list = bind::BACK | bind::LIST;
+    let menus: Vec<(&str, Vec<Item>, &str, u8)> = vec![
+        ("main", versions, "", bind::COMMANDS),
+        ("networks", networks(), "Wi-Fi", list),
+        ("long", files(), "ESP", list),
+        ("remove", advanced(), remove, list),
+    ];
+    // What is past an edge is cut to it.
+    let clear = |r: &Rect, c: &Canvas| inside(r, c) && r.x > 0.0 && r.x + r.w < c.w as f32;
+    for (w, h) in [(1080, 1920), (800, 1280), (768, 1024)] {
+        let mut on = |scene: &str, c: &Canvas, boxes: Vec<Rect>| {
+            keep(c, &format!(".n12-{scene}-{w}x{h}"));
+            off.extend(boxes.into_iter().filter(|r| !clear(r, c)).map(|r| format!("{scene} {w}x{h} {r:?}")));
+        };
+        for (scene, items, title, keys) in &menus {
+            let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
+            cache.pad = pad.clone();
+            let l = screens::frame(&mut c, &mut f, &mut cache, &t, title, items, 1, None, &[], None, *keys);
+            on(scene, &c, l.cells.into_iter().flatten().chain(cache.hints.iter().map(|h| h.1)).collect());
+        }
+        let (mut c, mut cache, b) = (Canvas::new(w, h), Cache::default(), t.menu_tree().unwrap());
+        let a = ask::Asked {
+            title: "Boot Network boot?",
+            text: "Nothing checks what comes from tftp://192.168.7.1:\nanyone on this network can have put it there.",
+            warn: true,
+            choices: ask::answers(&bind::answers("boot", false), None),
+            picked: Some(1),
+            hints: ask::lines(&bind::CONFIRM.hints(0), None),
+            pad: false,
+            pointer: None,
+        };
+        let shown = ask::draw(&mut c, &mut f, &mut cache, &t, b, &a).unwrap();
+        on("question", &c, shown.hover);
+        let (osk, hints) = (Some(crate::osk::Osk::default()), bind::LINE.screen.hints(bind::SKIP));
+        let (label, field) = ("Passphrase for Samsung 990 PRO", prompt::Field::Secret(9, 9));
+        let note = "Fedora Linux 43 is encrypted.";
+        let mut c = Canvas::new(w, h);
+        let keys = prompt::draw(&mut c, &mut f, &mut cache, &t, b, "psboot", label, note, field, osk.as_ref(), &hints);
+        on("passphrase", &c, keys.unwrap());
+    }
+    assert!(off.is_empty(), "{off:#?}");
 }
 
 /// The pinned sums of [`scenes`]; without the `svg` feature icons that are SVG are not drawn.

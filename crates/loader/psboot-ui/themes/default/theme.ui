@@ -499,7 +499,7 @@ list {
     panel {
       attach_left = 0 attach_right = 0 attach_top = 48 attach_bottom = 206 direction = top_to_bottom valign = center
       text {
-        id = __title__ bind = menu.title width = 1152 halign = center align = center
+        id = __title__ bind = menu.title width = 85% halign = center align = center wrap = 2
         font = "${font} 600 30" color = "${text}" tracking = 0.2
       }
       panel { width = 1 height = 8 }

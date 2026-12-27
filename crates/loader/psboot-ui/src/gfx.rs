@@ -59,10 +59,12 @@ pub fn cover(x: f32, y: f32, w: f32, h: f32, r: f32, line: Option<f32>, px: i64,
 
 /// The lines the menu is laid out for; it is scaled to the mode's.
 pub const LINES: f32 = 1080.0;
+/// The least width its cards have room in.
+const LEAST_WIDTH: f32 = 960.0;
 
-/// How much bigger than at [`LINES`] things are on a picture `h` high.
-pub fn scale(h: f32) -> f32 {
-    h / LINES
+/// How much bigger than at [`LINES`] things are on a picture `w` by `h`: smaller on a portrait one, for the cards.
+pub fn scale(w: f32, h: f32) -> f32 {
+    (h / LINES).min(w / LEAST_WIDTH)
 }
 
 impl Canvas {
@@ -71,7 +73,7 @@ impl Canvas {
     }
 
     pub fn scale(&self) -> f32 {
-        scale(self.h as f32)
+        scale(self.w as f32, self.h as f32)
     }
 
     pub fn all(&self) -> Area {

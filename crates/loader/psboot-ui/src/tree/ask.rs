@@ -355,7 +355,7 @@ pub(crate) fn draw(
         said(&b.name, &u);
     }
 
-    let s = sheet.scale(c.h);
+    let s = sheet.scale(c.w, c.h);
     let (w, h) = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
     let lay = |screen: &mut Node, f: &mut Fonts, images: &mut Images| {
         with_env(f, images, b, |env| layout::layout(screen, env, w, h))

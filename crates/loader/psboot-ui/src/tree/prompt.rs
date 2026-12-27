@@ -348,7 +348,7 @@ fn drawn(
         return Err("its template_hint is too large".into());
     }
     let sheet = b.sheet();
-    let s = sheet.scale(c.h);
+    let s = sheet.scale(c.w, c.h);
     let size = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
     let (text, at) = field.shown();
     let (before, after) = split(&text, at);
@@ -618,9 +618,9 @@ pub(crate) mod tests {
         ]
     }
 
-    const SIZES: [(usize, usize); 3] = [(1280, 720), (1920, 1080), (3840, 2160)];
+    const SIZES: [(usize, usize); 4] = [(1280, 720), (1920, 1080), (3840, 2160), (1080, 1920)];
 
-    /// Each scene in the default theme, light and classic at three sizes, kept as `.n7k-<theme>-<scene>-<w>x<h>`:
+    /// Each scene in the default theme, light and classic at each size, kept as `.n7k-<theme>-<scene>-<w>x<h>`:
     /// drawn by the tree with nothing it does not know, every key a box of its own on the screen.
     #[test]
     fn the_prompt_in_every_scene() {

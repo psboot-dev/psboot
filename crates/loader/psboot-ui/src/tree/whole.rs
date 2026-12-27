@@ -965,7 +965,7 @@ fn no_native_text_panics_or_breaks_a_cap() {
         super::native::resolve(&mut root, &overrides(&mut g), &mut w);
         check_vars(&root);
         let s = Sheet::of(&root, Dialect::Native);
-        assert!([0, 1, 720, 1080, usize::MAX].iter().all(|&h| s.scale(h).is_finite() && s.scale(h) > 0.0));
+        assert!([0, 1, 720, 1080, usize::MAX].iter().all(|&h| s.scale(h, h).is_finite() && s.scale(h, h) > 0.0));
         exercise_in(&root, Path::new("/nowhere"), &mut g, Dialect::Native);
     }
     let seen = SEEN.get();
