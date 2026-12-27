@@ -9,6 +9,7 @@ use psboot_formats::programs::{self, OSX, REMOVABLE, SHELL};
 use psboot_rt::efivar::{self, GLOBAL, NV_BS_RT};
 use psboot_rt::{MNT, MNT_C};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -103,6 +104,33 @@ fn forget() {
     }
 }
 
+/// Sets the firmware's variable `name`, non-volatile.
+fn set(name: &str, data: &[u8]) -> io::Result<()> {
+    efivar::set(&efivar::path(&efivar::name(name, GLOBAL)), &[&NV_BS_RT.to_le_bytes()[..], data].concat())
+}
+
+/// Has the firmware start its option Boot`n` next, whatever its BootOrder says.
+fn boot_next(n: u16) -> io::Result<()> {
+    set("BootNext", &n.to_le_bytes())
+}
+
+/// The number in BootCurrent's file.
+fn number(current: &[u8]) -> Option<u16> {
+    Some(u16::from_le_bytes(current.get(4..)?.try_into().ok()?))
+}
+
+/// Has the firmware start next what it started this time, psboot, also where another is first in its BootOrder.
+pub(crate) fn again() -> io::Result<()> {
+    let current = fs::read(efivar::path(&efivar::name("BootCurrent", GLOBAL)))?;
+    let n = number(&current).filter(|n| boots().iter().any(|b| b.0 == *n));
+    boot_next(n.ok_or_else(|| io::Error::other("BootCurrent names no boot option"))?)
+}
+
+/// Takes [`again`] back.
+pub(crate) fn not_again() -> io::Result<()> {
+    efivar::unset(&efivar::path(&efivar::name("BootNext", GLOBAL)))
+}
+
 /// Has the firmware start `file` of `dev`, which is mounted on `root`, with `options` next, and restarts.
 /// Returns why not: Secure Boot would refuse it, for one.
 pub fn start(title: &str, dev: &Path, root: &Path, file: &str, options: &str) -> String {
@@ -119,13 +147,12 @@ pub fn start(title: &str, dev: &Path, root: &Path, file: &str, options: &str) ->
     forget();
     let taken: Vec<u16> = boots().into_iter().map(|b| b.0).collect();
     let Some(n) = (0..=u16::MAX).find(|n| !taken.contains(n)) else { return format!("{title}: no Boot#### is free") };
-    let set = |name: &str, data: &[u8]| {
-        let value = [&NV_BS_RT.to_le_bytes()[..], data].concat();
-        efivar::set(&efivar::path(&efivar::name(name, GLOBAL)), &value).map_err(|e| format!("{title}: {name}: {e}"))
-    };
-    let next = set(&format!("Boot{n:04X}"), &option(&part, file, options));
-    if let Err(e) = next.and_then(|()| set("BootNext", &n.to_le_bytes())) {
-        return e;
+    let name = format!("Boot{n:04X}");
+    if let Err(e) = set(&name, &option(&part, file, options)) {
+        return format!("{title}: {name}: {e}");
+    }
+    if let Err(e) = boot_next(n) {
+        return format!("{title}: BootNext: {e}");
     }
     log!("booting {title} on {}: Boot{n:04X} next, after a restart", dev.display());
     reboot(Power::Restart)
@@ -214,6 +241,14 @@ mod tests {
         let mine = format!("\\EFI\\BOOT\\BOOT{}.EFI", arch.to_uppercase());
         assert_eq!(ids(true, &["\\EFI\\Linux\\psboot.efi", &mine]), ["auto-osx", "auto-efi-shell"]);
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn what_the_firmware_started() {
+        assert_eq!(number(&[6, 0, 0, 0, 0x01, 0x20]), Some(0x2001));
+        for bad in [&[][..], &[6, 0, 0, 0], &[6, 0, 0, 0, 1], &[6, 0, 0, 0, 1, 0, 0]] {
+            assert_eq!(number(bad), None);
+        }
     }
 
     #[test]

@@ -4,11 +4,13 @@
 //!
 //! What psboot-stub then leaves to psboot's Linux after all is kexec'd: LoaderEntryOneShot was there, so there is no
 //! second restart.
-use crate::{Opts, Power, Root, Want, bli, bls, log, measure, menu, power, title, ui};
+use crate::kernel::KERNEL;
+use crate::{Opts, Power, Root, Want, bli, bls, log, measure, menu, power, program, title, ui};
 use psboot_blk::gpt::TYPES;
+use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_core::home;
-use psboot_formats::bls::{ENTRY_DIRS, Entry, UKI_DIRS, plain};
+use psboot_formats::bls::{ENTRY_DIRS, Entry, UKI_DIRS, next, plain};
 use psboot_formats::loader::MENU_ASKED;
 use psboot_rt::{MNT, efivar};
 use std::path::{Path, PathBuf};
@@ -31,25 +33,38 @@ pub(crate) fn restart(o: &Opts, roots: &[Root], c: &menu::Chosen) {
     let elsewhere = |r: &Root| r.dev != c.dev && menu::entry_at(&r.entries, &by_id(&id)).is_some();
     if !as_it_is
         || !due(bli::not_direct().as_deref(), once)
-        || !crate::program::startable()
+        || !program::startable()
         || !startable(&c.list, c.at, Path::new(MNT))
         || !read(&c.dev)
         || roots.iter().any(elsewhere)
+        || !countable(file, bli::always(), || probe(&c.dev).is_some_and(|f| f.kind == "vfat"))
         || !measure::has_tpm()
         || !opened_by_tpm()
+        || KERNEL.boots_bundle(&c.dev, file, e)
     {
         return;
     }
+    let forget = || {
+        if let Err(e) = efivar::unset(&efivar::path(&efivar::loader(VAR))) {
+            log!("cannot remove {VAR}: {e}");
+        }
+    };
+    let may_ask = "a disk that the TPM opens may ask for its passphrase";
     if let Err(e) = efivar::set_loader(VAR, &efivar::utf16([id.as_str()])) {
-        return log!("cannot set {VAR}: {e}; a disk that the TPM opens may ask for its passphrase");
+        return log!("cannot set {VAR}: {e}; {may_ask}");
+    }
+    if let Err(e) = program::again() {
+        log!("cannot have the firmware start psboot next: {e}; {may_ask}");
+        return forget();
     }
     bli::save_last(&id);
-    let why = "the TPM opens a disk only as without the menu";
-    let _shown = ui::busy(title(), &format!("Restarting to boot {}: {why}", bls::title(file, e)), "");
+    let note = "The TPM unlocks the disk only when the menu was not used.";
+    let _shown = ui::busy(title(), &format!("Restarting to boot {}", bls::title(file, e)), note);
     sleep(SHOWN);
     log!("{}", power(Power::Restart));
-    if let Err(e) = efivar::unset(&efivar::path(&efivar::loader(VAR))) {
-        log!("cannot remove {VAR}: {e}");
+    forget();
+    if let Err(e) = program::not_again() {
+        log!("cannot remove BootNext: {e}");
     }
 }
 
@@ -73,6 +88,13 @@ fn startable(list: &[(PathBuf, Entry)], at: usize, root: &Path) -> bool {
     own && e.id.is_none() && !e.missing && plain(e).is_ok() && list.iter().position(named) == Some(at)
 }
 
+/// Whether psboot-stub can count the boot of the entry in `file`, if its name has a counter: it renames the file, which the
+/// firmware does on FAT alone, and leaves an entry counted for psboot.count=`always` to psboot's Linux.
+fn countable(file: &Path, always: bool, fat: impl Fn() -> bool) -> bool {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    next(&name).is_none() || !always && fat()
+}
+
 /// Whether psboot-stub looks at the partition `dev` for entries: one of psboot's disk, by its type.
 fn read(dev: &Path) -> bool {
     let Some(own) = home::device() else { return false };
@@ -83,9 +105,10 @@ fn read(dev: &Path) -> bool {
     Sysfs.disks().into_iter().any(beside)
 }
 
+/// Whether the TPM opens a disk only with the PCRs of a boot without the menu.
 fn opened_by_tpm() -> bool {
     #[cfg(feature = "luks")]
-    return psboot_dm::luks::by_tpm();
+    return psboot_dm::luks::by_tpm(&|pcr| matches!(pcr, 4 | 9 | 12) || pcr == 7 && efivar::secure_boot());
     #[cfg(not(feature = "luks"))]
     false
 }
@@ -102,6 +125,14 @@ mod tests {
         assert!(!due(Some(MENU_ASKED), true));
         // psboot.direct=0: no reason; a menu that always shows, U-Boot, a start that failed: their own.
         assert!(!due(None, false) && !due(Some("a.conf did not start (0x1)"), false));
+    }
+
+    #[test]
+    fn a_boot_the_stub_can_count() {
+        let of = |name: &str, always, fat| countable(&Path::new("/mnt/loader/entries").join(name), always, || fat);
+        assert!(of("a.conf", true, false), "nothing to count");
+        assert!(of("a+3.conf", false, true) && of("a+2-1.efi", false, true));
+        assert!(!of("a+3.conf", false, false) && !of("a+3.conf", true, true));
     }
 
     #[test]
