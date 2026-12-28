@@ -317,3 +317,119 @@ EOF
     kill "$(cat "$d/pid")"
     echo "psbootctl: $(grep -ao 'starting Boot[0-9A-F]* "psboot" from [^ ]*' "$OUT/psbootctl-boot.log" | head -1)"
 }
+
+# psbootctl on BIOS PCs: Linux without UEFI installs psboot on four disks, whose MBRs then start it and it an entry on
+# them, with its config, each on another controller:
+#   esp   GPT, an ESP; psboot.efi copied anew since, and the boot code updated
+#   xfs   GPT, /boot, on a controller U-Boot has no driver for; installed, removed, and installed again
+#   btrfs GPT, /boot in the subvolume root, which only U-Boot reads
+#   ext4  MBR, /boot a directory; psboot.efi copied anew, and what was in its blocks overwritten: U-Boot reads it
+bios_installs() {
+    local d="$W/installs" n by want at dev=() drives=() pids=()
+    mkdir -p "$d/tree/root/boot"
+    cat > "$d/init" <<'EOF'
+#!/bin/busybox sh
+/bin/busybox --install -s /bin
+mount -t proc proc /proc && mount -t sysfs sys /sys && mount -t devtmpfs dev /dev
+for m in virtio_pci virtio_blk vfat nls_cp437 nls_iso8859_1 xfs btrfs ext4; do modprobe $m 2> /dev/null; done
+mkdir -p /boot/efi /m
+failed() { echo "BIOS-INSTALLS failed: $*"; poweroff -f; }
+entry() { # <directory> <name> [<the directory on its file system>]
+    mkdir -p $1/loader/entries && cp /vmlinuz /final.img $1/
+    printf '%s\n' "title $2" "linux $3/vmlinuz" "initrd $3/final.img" "options console=ttyS0 psboot-test=$2" > $1/loader/entries/$2.conf
+}
+again() { # <directory>: psboot.efi in other blocks
+    mv $1/EFI/psboot $1/EFI/was && mkdir $1/EFI/psboot && cp $1/EFI/was/psboot.efi $1/EFI/psboot/ && sync
+}
+start() { dd if=$1 bs=1M count=2 2> /dev/null | md5sum; }
+installed() { # <disk> <how>
+    psbootctl status | tee /dev/console | grep -q "$1: its MBR starts .*/EFI/psboot/psboot.efi, $2" || failed "$1: not $2"
+}
+
+mount -t vfat /dev/vda2 /boot/efi && mkdir /boot/efi/EFI && entry /boot/efi esp || failed esp
+psbootctl install /psboot/psboot.efi && failed "esp: without a disk"
+psbootctl install /psboot/psboot.efi /dev/vda2 && failed "esp: on a partition"
+psbootctl install /psboot/psboot.efi /dev/vdb && failed "esp: on another disk"
+psbootctl install /psboot/psboot.efi /dev/vda || failed "esp: install"
+again /boot/efi
+installed /dev/vda "but not as it is there now"
+psbootctl update /psboot/psboot.efi || failed "esp: update"
+installed /dev/vda "by its blocks, else by U-Boot"
+psbootctl config set psboot-test.config=1
+umount /boot/efi && rmdir /boot/efi
+
+mount -t xfs /dev/vdb2 /boot && entry /boot xfs || failed xfs
+before=$(start /dev/vdb)
+psbootctl install /dev/vdb /psboot/psboot.efi || failed "xfs: install"
+[ "$before" != "$(start /dev/vdb)" ] && psbootctl remove && [ ! -e /boot/EFI/psboot ] || failed "xfs: remove"
+[ "$before" = "$(start /dev/vdb)" ] || failed "xfs: not the boot code from before"
+psbootctl install /psboot/psboot.efi /dev/vdb && psbootctl install /psboot/psboot.efi || failed "xfs: again"
+installed /dev/vdb "by its blocks only"
+psbootctl config set psboot-test.config=1
+umount /boot
+
+mount -t btrfs -o subvol=root /dev/vdc2 /m && mount --bind /m/boot /boot && entry /boot btrfs /boot || failed btrfs
+psbootctl install /psboot/psboot.efi /dev/vdc || failed "btrfs: install"
+installed /dev/vdc "by U-Boot only"
+psbootctl config set psboot-test.config=1
+umount /boot && umount /m
+
+mount -t ext4 /dev/vdd1 /m && mkdir /m/boot && mount --bind /m/boot /boot && entry /boot ext4 /boot || failed ext4
+psbootctl install /psboot/psboot.efi /dev/vdd || failed "ext4: install"
+installed /dev/vdd "by its blocks, else by U-Boot"
+psbootctl config set psboot-test.config=1
+again /boot
+umount /boot && umount /m
+echo BIOS-INSTALLS-DONE
+sleep 1
+poweroff -f
+EOF
+    printf '%s\n' "file init $d/init 755" "dir usr 755" "dir usr/bin 755" "file usr/bin/psbootctl $PSBOOT_OUT/psbootctl-$ARCH 755" "dir psboot 755" \
+        "file psboot/psboot.efi $PSBOOT_OUT/psboot-$ARCH.efi 644" "file psboot/uboot-shim $UBOOT_SHIM 644" \
+        "file vmlinuz $VMLINUZ 644" "file final.img $W/final.img 644" | t cpio > "$d/ctl.cpio"
+    cp "$PSBOOT_OUT/$MINIMAL.initrd" "$d/initrd" && truncate -s %4 "$d/initrd" && cat "$d/ctl.cpio" >> "$d/initrd"
+    for n in esp xfs btrfs ext4; do
+        truncate -s 324M "$d/$n.img" && truncate -s 320M "$d/$n.part"
+        case $n in
+            esp) mkfs.vfat -F 32 "$d/$n.part" ;;
+            xfs) mkfs.xfs -q "$d/$n.part" ;;
+            btrfs) mkfs.btrfs -q --rootdir "$d/tree" --subvol root "$d/$n.part" ;;
+            ext4) mkfs.ext4 -q "$d/$n.part" ;;
+        esac > /dev/null
+        if [ $n = ext4 ]; then
+            printf 'label: dos\nstart=4096, size=655360, type=83\n'
+        else
+            printf 'label: gpt\nstart=2048, size=2048, type=%s\nstart=4096, size=655360, type=%s\n' "$BIOS_BOOT_TYPE" \
+                "$([ $n = esp ] && echo "$ESP_TYPE" || echo "$LINUX_TYPE")"
+        fi | sfdisk -q "$d/$n.img"
+        dd if="$d/$n.part" of="$d/$n.img" bs=2M seek=1 conv=notrunc,sparse status=none
+        drives+=(-drive "file=$d/$n.img,format=raw,if=virtio")
+    done
+    timeout 300 "${QEMU[@]}" -m 2048 -smp 2 -no-reboot -display none "${drives[@]}" -kernel "$PSBOOT_OUT/psboot-$ARCH.linux" \
+        -initrd "$d/initrd" -append "console=$CON" -serial "file:$OUT/bios-installs.log" || :
+    grep -aq BIOS-INSTALLS-DONE "$OUT/bios-installs.log" ||
+        { echo "bios-installs:"; tail -40 "$OUT/bios-installs.log"; exit 1; }
+    # The first of psboot.efi's blocks in the boot code after the MBR (setup.S, extents); 1 MiB into them.
+    at=$(od -An -tu8 -j $((512 + 4 * 512)) -N8 "$d/ext4.img")
+    head -c 4096 /dev/urandom | dd of="$d/ext4.img" bs=512 seek=$((at + 2048)) conv=notrunc status=none
+    for n in esp xfs btrfs ext4; do
+        case $n in
+            esp) dev=(-M q35 -device "ide-hd,drive=d") ;;
+            xfs) dev=(-device virtio-scsi-pci -device "scsi-hd,drive=d") ;;
+            btrfs) dev=(-device "nvme,drive=d,serial=psboot") ;;
+            ext4) dev=(-device "ide-hd,drive=d") ;;
+        esac
+        timeout 300 "${QEMU[@]}" "${dev[@]}" -m 2048 -no-reboot -display none -serial "file:$OUT/bios-installs-$n.log" \
+            -drive "file=$d/$n.img,format=raw,if=none,id=d" &
+        pids+=($!)
+    done
+    wait "${pids[@]}" || :
+    for n in esp xfs btrfs ext4; do
+        by=blocks want=blocks
+        ! grep -aq "Booting: Label: psboot Device path" "$OUT/bios-installs-$n.log" || by=U-Boot
+        [ $n = esp ] || [ $n = xfs ] || want=U-Boot
+        grep -aqE "PSBOOT-QEMU-FINAL.*psboot-test=$n .*psboot-test.config=1" "$OUT/bios-installs-$n.log" && [ $by = $want ] ||
+            { echo "bios-installs-$n: by $by, not by $want, or not its entry with psboot's config"; tail -c 3000 "$OUT/bios-installs-$n.log"; exit 1; }
+        echo "bios-installs-$n: psboot.efi by $by, then the disk's entry"
+    done
+}

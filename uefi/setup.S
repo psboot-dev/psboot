@@ -1,6 +1,6 @@
 /* Real-mode setup (SYSLINUX, GRUB linux16, QEMU -kernel): build boot_params
  * with an int 15h e820 map, then enter the 32-bit entry at code32_start.
- * Started from a disk's MBR (psboot_blk::bios copies bytes 0 to 0x1b7 there,
+ * Started from a disk's MBR (psboot_bios copies bytes 0 to 0x1b7 there,
  * with the shim's first sector in lba), the shim loads itself: disk below. */
 	.code16
 	.text
@@ -349,7 +349,7 @@ mode:	push	%cx
 	ret
 
 	.org 4 * 512
-/* psboot.efi on the disk (psboot_blk::bios), up to 42: first LBA, sectors (4
+/* psboot.efi on the disk (psboot_bios), up to 42: first LBA, sectors (4
  * bytes; 0: no more). */
 extents:
 	.org 5 * 512

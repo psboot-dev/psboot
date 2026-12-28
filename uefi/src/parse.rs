@@ -59,7 +59,7 @@ pub fn one_shot(line: &[u8]) -> Option<&[u8]> {
 }
 
 /// The CRC-32 the EFI application in the initrd must have, `efi_crc=<hex>` on a line of its own after the kernel
-/// arguments: psboot_blk::bios says which blocks of the disk it is.
+/// arguments: psboot_bios says which blocks of the disk it is.
 pub fn efi_crc(line: &[u8]) -> Option<u32> {
     let v = line.split(|&c| c == b'\n').skip(1).find_map(|l| l.strip_prefix(b"efi_crc="))?;
     u32::from_str_radix(core::str::from_utf8(v).ok()?, 16).ok()

@@ -12,11 +12,34 @@ sudo sh psboot-x86_64.efi install
 
 As a shell script it puts `psbootctl` in `/usr/local/bin` (a user's: `~/.local/bin`; `PSBOOTCTL_DIR=` elsewhere; it
 takes `gzip`) and runs it, which puts psboot on the ESP as `EFI/psboot/psboot.efi`, first in the firmware's boot
-order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI`. [Plugins](plugins.md), such as Wi-Fi's, come
+order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI` ([a BIOS PC](#on-a-bios-pc) is named its disk). [Plugins](plugins.md), such as Wi-Fi's, come
 with `--plugins <file or directory>`. `psbootctl --help` lists the rest.
 It does not make `loader/entries` and `loader/entries.srel`, by which `kernel-install` knows to write BLS entries: on an
 ESP without them, `layout=bls` in `/etc/kernel/install.conf`.
 `psbootctl-<arch>` in the release is the same program.
+
+## On a BIOS PC
+
+As with `grub2-install`, the disk is named; `uboot-shim` comes from the release's zip (a package has it):
+
+```sh
+unzip psboot-x86_64.zip -d psboot
+sudo sh psboot-x86_64.efi install psboot/EFI/BOOT/BOOTX64.EFI /dev/sda # from a package: sudo psbootctl install /dev/sda
+```
+
+psboot.efi goes to `EFI/psboot/psboot.efi` on the disk's ESP, else in `/boot`, a partition or a directory. The MBR gets
+psboot's boot code and `uboot-shim` the BIOS boot partition of a GPT disk (1 MiB, type `ef02`), or the gap before the
+first partition of an MBR disk; what was there is kept in `psboot/boot-sector.old`, and `psbootctl remove` puts it back.
+At a start two ways to psboot.efi are tried:
+
+1. The boot code reads the file's blocks through the BIOS, from any controller: FAT, ext4, xfs. The file is immutable
+   (`chattr -i` to change it by hand), and one that is not the one installed is not started.
+2. U-Boot reads it by its path: FAT, ext4, btrfs (on one device), on NVMe, AHCI, IDE, virtio-blk, SD or USB.
+
+So xfs has the first way only and btrfs the second. `psbootctl install` says which there are, and writes no boot code
+when there is none: `/boot` on LVM or RAID, btrfs behind another controller, a disk with 4096-byte sectors.
+`psbootctl status` says whether the blocks are still the file's, and `psbootctl update` (psboot-update.service, at every
+start) writes them anew.
 
 ## From a package
 

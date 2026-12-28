@@ -1376,6 +1376,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "psboot-bios"
+version = "0.2.0-pre.2"
+dependencies = [
+ "psboot-blk",
+]
+
+[[package]]
 name = "psboot-blk"
 version = "0.2.0-pre.2"
 dependencies = [
@@ -1410,8 +1417,7 @@ name = "psboot-build"
 version = "0.2.0-pre.2"
 dependencies = [
  "flate2",
- "libc",
- "psboot-blk",
+ "psboot-bios",
  "psboot-chain",
  "psboot-core",
  "psboot-formats",
@@ -1652,6 +1658,7 @@ version = "0.2.0-pre.2"
 dependencies = [
  "flate2",
  "libc",
+ "psboot-bios",
  "psboot-blk",
  "psboot-bootc-layout",
  "psboot-chain",
