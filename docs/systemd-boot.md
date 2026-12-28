@@ -12,6 +12,8 @@ says so of these:
 - `console-mode` is set at every boot, not only when the menu shows
 - `beep` is silent under Secure Boot
 - `r` and `R` change no resolution, as the menu keeps the mode the kernel got
+- `LoaderInfo` is `psboot (systemd-boot compatible)`, and only `psboot` where GRUB is on psboot's ESP and the firmware
+  finds no entries for systemd-boot: bootc's composefs backend goes by it for whose entries it is to write
 - `LoaderTimeExecUSec`, set from Linux when the entry's kernel starts, is there only under uboot-shim, where the
   times count from the shim's start; on real UEFI it would be a write to NVRAM at every boot, and the loader time
   `systemd-analyze` shows there, from an ACPI FPDT, ends when psboot's kernel starts

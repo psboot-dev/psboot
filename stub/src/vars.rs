@@ -5,16 +5,20 @@ use crate::Role;
 use crate::addon::file_path;
 use crate::devpath::Node;
 use crate::efi::{self, le16, le32};
+use crate::file::{File, names};
 use crate::security::SHIM_LOCK;
 use crate::text::{Path, Text};
 use crate::time::Clock;
 use crate::{devpath, tpm};
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::null_mut;
+use psboot_formats::bls::entry_file;
 use uefi_raw::protocol::device_path::{DeviceSubType, DeviceType};
+use uefi_raw::protocol::file_system::SimpleFileSystemProtocol;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
 use uefi_raw::table::runtime::{RuntimeServices, VariableAttributes};
@@ -425,6 +429,23 @@ fn disk_first_on(path: &[u8]) -> Option<&'static [u8]> {
     }
 }
 
+/// Whether the entries are GRUB's: it has its configuration on psboot's partition, and no file system the firmware
+/// reads has any where systemd-boot looks. bootc's composefs backend goes by LoaderInfo for where it keeps its own: on
+/// the ESP with a name that has "systemd-boot" in it, else in the root's /boot.
+unsafe fn for_grub(bs: &BootServices, li: &LoadedImageProtocol) -> bool {
+    let grub = |esp: File| {
+        let dirs = names(bs, &esp, "\\EFI", |n, is_dir| is_dir && !n.starts_with('.')).unwrap_or_default();
+        dirs.iter().any(|d| esp.has(&format!("\\EFI\\{d}\\grub.cfg")))
+    };
+    let entries = |root: File| {
+        let conf = |n: &str, is_dir: bool| !is_dir && entry_file(&n.to_lowercase(), "conf");
+        names(bs, &root, "\\loader\\entries", conf).is_none_or(|v| !v.is_empty())
+    };
+    let root = |h| unsafe { File::root(bs, h) };
+    root(li.device_handle).is_some_and(grub)
+        && !efi::Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID)).iter().filter_map(root).any(entries)
+}
+
 /// Sets them; whether this stub is the boot loader. `start`: the counter at its start.
 pub unsafe fn export(
     st: &SystemTable,
@@ -435,8 +456,6 @@ pub unsafe fn export(
 ) -> Role {
     unsafe {
         let rt = &*st.runtime_services;
-        // bootc's composefs backend reads which boot loader it has here: psboot boots
-        // what systemd-boot would, and without this bootc takes it for GRUB.
         let info = b"LoaderInfo\0".map(u16::from);
         let (role, leftover) = role(attributes(rt, bs, &info));
         if leftover {
@@ -444,7 +463,7 @@ pub unsafe fn export(
         }
         let loader = role == Role::Loader;
         if loader {
-            set(rt, &info, &b"psboot (systemd-boot compatible)\0".map(u16::from), true);
+            set(rt, &info, &ucs2(if for_grub(bs, li) { "psboot" } else { "psboot (systemd-boot compatible)" }), true);
             set(rt, &b"LoaderFeatures\0".map(u16::from), &[LOADER_FEATURES], true);
             // systemd-boot's, at its start. LoaderTimeExecUSec is psboot's (crates/loader/psboot/src/bli.rs): one there
             // now is an earlier boot's, from U-Boot's file.

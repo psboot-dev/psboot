@@ -64,6 +64,7 @@ else
     for v in LoaderEntries LoaderEntrySelected LoaderBootCountPath LoaderEntryOneShot LoaderEntryLastBooted; do
         echo "FOUND \$v=\$(var \$v-$LOADER)"
     done
+    echo "FOUND systemd-boot=\$(var LoaderInfo-$LOADER | \$b grep -c systemd-boot)"
     for v in LoaderTimeInitUSec LoaderTimeExecUSec; do echo "TIME \$v=\$(var \$v-$LOADER)"; done
     [ ! -e /sys/class/tpm/tpm0 ] || for p in 1 5 9 11 12; do echo "FOUND PCR \$p=\$(\$b cat /sys/class/tpm/tpm0/pcr-sha256/\$p)"; done
 fi
@@ -275,6 +276,15 @@ case_root() { # a root's /boot, on a partition of its own without a type for it 
     printf 'LUKS\272\276' > "$W/$1/before"
     boots b+3.conf "$DATA"
     FOUND+=("LoaderBootCountPath=\\loader\\entries\\b+2-1.conf")
+}
+case_root_grub() { # GRUB's root, as bootc installs one, whose bootc then looks in /boot and not on the ESP
+    case_root "$1"
+    entry "$E/EFI/os/grub.cfg" "configfile /boot/grub2/grub.cfg"
+    FOUND+=("systemd-boot=0")
+}
+case_beside_grub() { # systemd-boot's entries where GRUB is too
+    case_xbootldr
+    entry "$E/EFI/os/grub.cfg" "configfile /boot/grub2/grub.cfg"
 }
 case_clone() { # beside a disk with the same GUIDs, which the firmware finds first, and another entry
     kernel "$X"
