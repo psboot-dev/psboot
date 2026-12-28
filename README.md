@@ -34,7 +34,7 @@ sudo dnf install psboot
 sudo psbootctl install
 ```
 
-Updates, the way back and the menu's keys: [docs/install.md](docs/install.md).
+A BIOS PC, updates, the way back and the menu's keys: [docs/install.md](docs/install.md).
 
 ## Documentation
 

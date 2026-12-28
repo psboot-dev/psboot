@@ -4,9 +4,9 @@ use psboot_chain::load::{self, Part, nodes, text_ended, with_path};
 use psboot_rt::efivar::{self, GLOBAL, NV_BS_RT};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-fn var(name: &str) -> std::path::PathBuf {
+fn var(name: &str) -> PathBuf {
     efivar::path(&efivar::name(name, GLOBAL))
 }
 
@@ -39,28 +39,42 @@ pub fn path(part: u32, start: u64, size: u64, guid: [u8; 16], file: &str) -> Vec
     load::path(&Part { n: part, start, size, sig: guid, gpt: true }, file)
 }
 
+/// A partition as sysfs has it, in its disk's sectors.
+pub struct OnDisk {
+    pub disk: PathBuf,
+    pub sector: u64,
+    pub n: u32,
+    pub start: u64,
+    pub size: u64,
+}
+
+/// The partition whose directory in sysfs is `sys`; None for what is none.
+pub fn on_disk(sys: &Path) -> Option<OnDisk> {
+    let num = |f: &Path| fs::read_to_string(f).ok()?.trim().parse::<u64>().ok();
+    let disk = sys.parent()?;
+    let sector = num(&disk.join("queue/logical_block_size")).unwrap_or(512);
+    // sysfs counts in 512 bytes.
+    let at = |f: &str| Some(num(&sys.join(f))? * 512 / sector);
+    let n = num(&sys.join("partition"))? as u32;
+    Some(OnDisk { disk: Path::new("/dev").join(disk.file_name()?), sector, n, start: at("start")?, size: at("size")? })
+}
+
 /// The device path to `file` on the partition `esp` is mounted from, as sysfs and its disk's GPT say; with `only_esp`,
 /// from a partition whose type is an ESP's.
 fn esp_path(esp: &Path, file: &str, only_esp: bool) -> Result<Vec<u8>, String> {
     let dev = fs::metadata(esp).map_err(|e| e.to_string())?.dev();
     let sys = format!("/sys/dev/block/{}:{}", libc::major(dev), libc::minor(dev));
     let sys = fs::canonicalize(&sys).map_err(|e| format!("{sys}: {e}"))?;
-    let num = |f: &str| fs::read_to_string(sys.join(f)).ok()?.trim().parse::<u64>().ok();
-    let (Some(part), Some(start), Some(size)) = (num("partition"), num("start"), num("size")) else {
-        return Err(format!("{} is not on a partition", esp.display()));
-    };
-    let disk = sys.parent().and_then(|d| d.file_name()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-    let lbs = fs::read_to_string(format!("/sys/class/block/{disk}/queue/logical_block_size"));
-    let lbs = lbs.ok().and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(512);
-    let table = gpt::table(&Path::new("/dev").join(&disk), lbs);
-    let e = entry(&table, part, only_esp).map_err(|e| format!("/dev/{disk}: {e}"))?;
+    let p = on_disk(&sys).ok_or_else(|| format!("{} is not on a partition", esp.display()))?;
+    let table = gpt::table(&p.disk, p.sector);
+    let e = entry(&table, p.n, only_esp).map_err(|e| format!("{}: {e}", p.disk.display()))?;
     let guid = gpt::parse_guid(&e.uuid).ok_or("a bad partition GUID")?;
-    Ok(path(part as u32, start * 512 / lbs, size * 512 / lbs, guid, file))
+    Ok(path(p.n, p.start, p.size, guid, file))
 }
 
 /// The GPT entry `part`; with `only_esp`, when its type is an ESP's.
-fn entry(table: &[Entry], part: u64, only_esp: bool) -> Result<&Entry, String> {
-    let e = table.iter().find(|e| e.n as u64 == part).ok_or_else(|| format!("no GPT entry {part}"))?;
+fn entry(table: &[Entry], part: u32, only_esp: bool) -> Result<&Entry, String> {
+    let e = table.iter().find(|e| e.n == part).ok_or_else(|| format!("no GPT entry {part}"))?;
     if only_esp && e.kind != gpt::ESP {
         return Err(format!("partition {part} is not an ESP by its type ({})", e.kind));
     }
@@ -82,7 +96,7 @@ fn number(name: &str) -> Option<u16> {
 }
 
 /// The load options' variables: number and path, those whose data does not parse too.
-fn variables() -> Vec<(u16, std::path::PathBuf)> {
+fn variables() -> Vec<(u16, PathBuf)> {
     let Ok(d) = fs::read_dir(efivar::path("")) else { return vec![] };
     d.flatten().filter_map(|e| Some((number(e.file_name().to_str()?)?, e.path()))).collect()
 }

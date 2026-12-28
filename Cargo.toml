@@ -11,6 +11,7 @@ repository = "https://github.com/psboot-dev/psboot"
 publish = false
 
 [workspace.dependencies]
+psboot-bios = { path = "crates/lib/psboot-bios" }
 psboot-blk = { path = "crates/lib/psboot-blk", default-features = false }
 psboot-chain = { path = "crates/lib/psboot-chain" }
 psboot-clock = { path = "crates/lib/psboot-clock" }

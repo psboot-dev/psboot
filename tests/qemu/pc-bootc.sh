@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2015 # A && B || C: the run fails when either check does
 # A PC, a board and the network by psboot-build's files, a bootc image from a registry and from a drive; bootc's
 # composefs disk.
-if group pc && have "pc, disk-first, psbootctl, bios-pc, board, board-locked, net, net-menu, pxe, https, bootc, bootc-own, live, live-split" PSBOOT_OUT; then
+if group pc && have "pc, disk-first, psbootctl, bios-pc, bios-installs, board, board-locked, net, net-menu, pxe, https, bootc, bootc-own, live, live-split" PSBOOT_OUT; then
     MINIMAL=psboot-$ARCH-minimal
     [ -e "$PSBOOT_OUT/$MINIMAL.initrd" ] || MINIMAL=psboot-$ARCH
     pc_disk
@@ -65,6 +65,9 @@ if group pc && have "pc, disk-first, psbootctl, bios-pc, board, board-locked, ne
         # The archive's plugins are its own: in psboot/plugins of the partition it was started from.
         [ ! -e "$W/zip" ] || told bios-pc "psboot: plugin psboot-$ARCH-files.psb" ||
             { echo "bios-pc: not the archive's plugins"; grep -aE "psboot: (plugin|its directory|no )" "$OUT/bios-pc.log"; exit 1; }
+        if [ -e "$PSBOOT_OUT/psbootctl-$ARCH" ] || skipped bios-installs "no psbootctl-$ARCH in PSBOOT_OUT"; then
+            bios_installs
+        fi
     fi
     # The serial console's editor and command line: sh, set and save (for the net run), then GRUB's commands boot.
     # SERIAL_KEYS: keys, then the text to wait for and the keys, and so on. First systemd-boot's d, with no EFI

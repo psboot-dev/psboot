@@ -1,5 +1,5 @@
 //! `psbootctl update`: the psboot on an ESP, and what comes with it, made a newer one.
-use crate::{Opts, REMOVABLE, Result, esp, given_esp, loader_of, m1n1, put, read, refresh_self, source};
+use crate::{Opts, REMOVABLE, Result, bios, esp, given_esp, loader_of, m1n1, put, read, refresh_self, source};
 use psboot_core::{home, version};
 use psboot_formats::pe;
 use std::fs;
@@ -39,7 +39,11 @@ pub fn update(o: &Opts, given: Option<&str>) -> Result {
     let on_started = started.as_ref().map(|dev| move |on: &On| on_started(dev, on));
     update_first(o, on_started, &found, &|top| match copies(top).is_empty() {
         true => Ok(false),
-        false => update_on(top, &src, &data, &space(top)?, o.graceful).map(|()| true),
+        false => {
+            update_on(top, &src, &data, &space(top)?, o.graceful)?;
+            let from = read(&top.join(crate::OWN)).is_ok_and(|b| b == data).then_some(&*src);
+            bios::refresh(top, from).map(|()| true)
+        }
     })
 }
 

@@ -1,7 +1,8 @@
 # Without UEFI, in a browser
 
 `uefi/build.sh` builds `uboot-shim`, U-Boot behind a Linux kernel's header, which starts its initrd `psboot.efi`
-through UEFI: on a BIOS PC (`psboot-build bios <disk> <uboot-shim>`), a board whose firmware boots a kernel (a
+through UEFI: on a BIOS PC ([`psbootctl install <disk>`](install.md#on-a-bios-pc); `psboot-build bios <disk> <uboot-shim>` for a disk
+image with `EFI/BOOT/BOOTX64.EFI` on its ESP), a board whose firmware boots a kernel (a
 Raspberry Pi, untested: `kernel=psboot/uboot-shim`, `initramfs psboot.efi followkernel`), or with a machine's own
 crate (`SHIM=`), which may draw psboot's logo (`crates/lib/psboot-logo`) and, where the firmware has no BGRT, add one
 with the word psboot (`uboot_shim::bgrt`, its OEM ID psboot), which the next OS's Plymouth shows.

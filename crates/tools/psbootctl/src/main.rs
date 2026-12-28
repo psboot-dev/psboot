@@ -1,5 +1,6 @@
 //! psbootctl: psboot on an ESP from Linux, and what it boots next; `usage()` says how. It comes in psboot.efi:
 //! `sh psboot.efi <command>` puts it in /usr/local/bin and runs it.
+mod bios;
 mod bootvar;
 mod count;
 mod m1n1;
@@ -32,12 +33,16 @@ fn usage() -> &'static str {
                                          EFI/BOOT/BOOT<ARCH>.EFI without EFI variables, under U-Boot, or with
                                          --removable (over another boot loader or another
                                          machine's psboot: --force)
+       psbootctl install [<psboot.efi>] <disk>
+                                         on a BIOS PC: as EFI/psboot/psboot.efi on the ESP, else in /boot, of <disk>,
+                                         whose MBR then starts it, by uboot-shim from beside <psboot.efi>
        psbootctl update [<psboot.efi>]   psboot where it is on the ESP when <psboot.efi> is newer (as bootctl
                                          update: never older) and for the same machine, with psboot/uboot-shim
                                          and the plugins that are on the ESP from beside it, and psbootctl; the one
                                          before stays as psboot.efi.old where there is room;
                                          --graceful: no error without an ESP or psboot on it
-       psbootctl remove                  EFI/psboot and its boot entries; psboot/ and EFI/BOOT stay
+       psbootctl remove                  EFI/psboot and its boot entries, or the MBR's boot code, for the one before
+                                         it; psboot/ and EFI/BOOT stay
        psbootctl config [set <word>... | unset <key>...]
                                          psboot/config on the ESP: psboot's options (menu=, entry=...; psboot. is
                                          added) and kernel arguments
@@ -104,8 +109,13 @@ fn main() -> ExitCode {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let r = match a[..] {
         [] | ["status"] => status(&o),
-        ["install"] => install(&o, None),
-        ["install", f] => install(&o, Some(f)),
+        ["install", ref w @ ..] if w.len() <= 2 => {
+            let (disk, file): (Vec<&str>, Vec<&str>) = w.iter().partition(|p| psboot_blk::root::is_block(Path::new(p)));
+            match (&file[..], &disk[..]) {
+                (_, [_, _]) | ([_, _], _) => Err(usage().into()),
+                (f, d) => install(&o, f.first().copied(), d.first().copied()),
+            }
+        }
         ["update"] => update(&o, None),
         ["update", f] => update(&o, Some(f)),
         ["remove"] => remove(&o),
@@ -149,6 +159,8 @@ fn esp(o: &Opts) -> Result<PathBuf> {
     let is_esp = |d: &Path| d.join("EFI").is_dir() && is_fat(d);
     let dev = |d: &Path| fs::metadata(d).map(|m| std::os::unix::fs::MetadataExt::dev(&m)).ok();
     let found = find_esp(is_esp, |d| dev(d).is_some() && dev(d) != d.parent().and_then(dev));
+    // A BIOS PC's, on any file system.
+    let found = found.or_else(|| Some(PathBuf::from("/boot")).filter(|d| d.join(OWN).is_file()));
     found.ok_or_else(|| "no ESP at /efi, /boot or /boot/efi: --esp <dir>".into())
 }
 
@@ -188,6 +200,7 @@ fn source(given: Option<&str>) -> Result<(PathBuf, Vec<u8>)> {
 fn put(p: &Path, data: &[u8]) -> Result {
     let at = |e: std::io::Error| format!("{}: {e}", p.display());
     fs::create_dir_all(p.parent().unwrap()).map_err(at)?;
+    bios::pin(p, false);
     config::replace(p, data).map_err(at)
 }
 
@@ -229,15 +242,19 @@ fn refresh_self(efi: &[u8]) {
     }
 }
 
-fn uboot() -> bool {
+pub fn uboot() -> bool {
     efivar::text("LoaderFirmwareInfo").is_some_and(|f| f.contains("U-Boot"))
 }
 
-fn install(o: &Opts, given: Option<&str>) -> Result {
+fn install(o: &Opts, given: Option<&str>, disk: Option<&str>) -> Result {
     let (src, data) = source(given)?;
-    let esp = esp(o)?;
+    let mbr = match bios::target(o, disk, &data)? {
+        Some(p) => Some((p.shim(&src)?, p)),
+        None => None,
+    };
+    let esp = mbr.as_ref().map_or_else(|| esp(o), |(_, p)| Ok(p.dir.clone()))?;
     let vars = efivar::there();
-    let removable = o.removable || !vars || uboot();
+    let removable = mbr.is_none() && (o.removable || !vars || uboot());
     if removable && !o.removable {
         let why = if vars { "under U-Boot" } else { "no EFI variables" };
         println!("{why}: psboot goes where the firmware starts it without a boot entry");
@@ -245,7 +262,7 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
     // A boot entry only for an ESP, as bootctl checks one: FAT, on a partition of the ESP type. Before anything is
     // written.
     let own = format!("\\{}", OWN.replace('/', "\\"));
-    let entry = match !removable && !o.no_variables {
+    let entry = match !removable && !o.no_variables && mbr.is_none() {
         true if !is_fat(&esp) => {
             return Err(format!("{}: not FAT, so not an ESP (--no-variables: no boot entry)", esp.display()));
         }
@@ -282,6 +299,9 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
             println!("{}", to.display());
         }
     }
+    if let Some((shim, p)) = mbr {
+        p.write(&shim)?;
+    }
     if let Some(at) = entry {
         let n = bootvar::add(&at, &own, LABEL)
             .map_err(|e| format!("{e}: no boot entry made (--removable or --no-variables)"))?;
@@ -294,6 +314,7 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
 fn remove(o: &Opts) -> Result {
     let esp = esp(o)?;
     let own = esp.join(OWN);
+    bios::undo(&esp, o.force)?;
     match fs::remove_file(&own) {
         Ok(()) => println!("{}: removed", own.display()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -407,6 +428,9 @@ fn status(o: &Opts) -> Result {
             }
             let f = config_file(&esp);
             println!("  config: {}", words(&f).unwrap_or_default().join(" "));
+            if let Some(s) = bios::status(&esp) {
+                println!("{s}");
+            }
         }
         Err(e) => println!("{e}"),
     }

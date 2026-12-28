@@ -1,5 +1,6 @@
 //! psboot's initramfs, plugins, kernel and UKI from a kernel tree (build/kernel.sh's or a distribution's), and
 //! the helpers around them; `usage()` lists the commands.
+use psboot_bios as bios;
 use psboot_formats::cpio::{self, Entry};
 use psboot_formats::psb::Unmenued;
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,7 +10,6 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-mod bios;
 mod bundle;
 mod bzimage;
 
@@ -833,7 +833,12 @@ done
 fn bios(disk: &str, shim: &str, cmdline: &str) -> Result {
     let s = fs::read(shim).map_err(|e| format!("{shim}: {e}"))?;
     let d = fs::OpenOptions::new().read(true).write(true).open(disk).map_err(|e| format!("{disk}: {e}"))?;
-    let lba = bios::install(&d, &s, cmdline).map_err(|e| format!("{disk}: {e}"))?;
+    let name = Path::new(disk).file_name().unwrap_or_default();
+    let sector = fs::read_to_string(Path::new("/sys/class/block").join(name).join("queue/logical_block_size"));
+    // An image file's is taken as 512.
+    let sector = sector.ok().and_then(|s| s.trim().parse().ok()).unwrap_or(bios::SECTOR);
+    let lba = bios::code(&s, cmdline, None).and_then(|c| bios::write(&d, sector, &c));
+    let lba = lba.map_err(|e| format!("{disk}: {e}"))?;
     println!("{disk}: the shim at LBA {lba}, the MBR starts it");
     Ok(())
 }

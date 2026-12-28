@@ -1,0 +1,12 @@
+# Not in psboot, which writes no boot code: psbootctl and psboot-build do.
+[package]
+name = "psboot-bios"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+psboot-blk.workspace = true
