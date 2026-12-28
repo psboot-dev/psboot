@@ -5,12 +5,14 @@
 # <root>, a directory with systemd, bash and coreutils: an ISO of namiOS' shape is made of it, with another kernel's
 # modules. Needs sudo, OVMF=<OVMF_CODE.fd>, PSBOOT_BUILD=<psboot-build>; ACCEL=tcg where there is no /dev/kvm.
 set -euo pipefail
-PSBOOT_OUT=$(realpath "$1") MODULES=$(realpath "$2") FROM=$(realpath "$3") OUT=$(realpath -m "$4")
+PSBOOT_OUT=$(realpath "$1") MODULES=$(realpath "$2") OUT=$(realpath -m "$4")
+# An image's root podman mounted is root's alone.
+FROM="$(sudo realpath "$3")"
 W="$(mktemp -d -p "${TMPDIR:-/var/tmp}")"
 trap 'sudo rm -rf "$W"' EXIT
 mkdir -p "$OUT"
 
-if [ -d "$FROM" ]; then
+if sudo test -d "$FROM"; then
     i="$W/initrd" r="$W/root" e="$W/esp"
     # Its layout: everything in the store, which links lead to.
     sudo cp -a "$FROM" "$r"
