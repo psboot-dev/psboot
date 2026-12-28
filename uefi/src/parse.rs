@@ -55,7 +55,34 @@ pub fn esp_end(b: &[u8]) -> Option<usize> {
 
 /// The last psboot.uefi.entry= on the kernel command line `line`.
 pub fn one_shot(line: &[u8]) -> Option<&[u8]> {
-    line.split(|&c| c == b' ').filter_map(|a| a.strip_prefix(b"psboot.uefi.entry=")).next_back()
+    line.split(u8::is_ascii_whitespace).filter_map(|a| a.strip_prefix(b"psboot.uefi.entry=")).next_back()
+}
+
+/// The CRC-32 the EFI application in the initrd must have, `efi_crc=<hex>` on a line of its own after the kernel
+/// arguments: psboot_blk::bios says which blocks of the disk it is.
+pub fn efi_crc(line: &[u8]) -> Option<u32> {
+    let v = line.split(|&c| c == b'\n').skip(1).find_map(|l| l.strip_prefix(b"efi_crc="))?;
+    u32::from_str_radix(core::str::from_utf8(v).ok()?, 16).ok()
+}
+
+const CRC: [u32; 256] = {
+    let mut t = [0; 256];
+    let mut i = 0;
+    while i < 256 {
+        let (mut c, mut k) = (i as u32, 0);
+        while k < 8 {
+            c = if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 };
+            k += 1;
+        }
+        t[i] = c;
+        i += 1;
+    }
+    t
+};
+
+/// As GPT's, zlib's.
+pub fn crc32(b: &[u8]) -> u32 {
+    !b.iter().fold(!0, |c, &x| c >> 8 ^ CRC[(c as u8 ^ x) as usize])
 }
 
 /// The SMBIOS entry point in the BIOS's `segment`, its checksum right: a 64-bit one (_SM3_), else a 32-bit one
@@ -162,6 +189,14 @@ mod tests {
         assert_eq!(one_shot(b"quiet psboot.uefi.entry=a.efi psboot.uefi.entry=b.efi rw"), Some(&b"b.efi"[..]));
         assert_eq!(one_shot(b"psboot.uefi.entry= x"), Some(&b""[..]));
         assert_eq!((one_shot(b""), one_shot(b"xpsboot.uefi.entry=a psboot.uefi=0")), (None, None));
+    }
+
+    #[test]
+    fn the_applications_crc_after_the_arguments() {
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+        assert_eq!(efi_crc(b"quiet a=b\nefi_crc=cbf43926\nbootopt=01"), Some(0xcbf4_3926));
+        assert_eq!((efi_crc(b"efi_crc=1"), efi_crc(b"quiet\nefi_crc=x"), efi_crc(b"")), (None, None, None));
+        assert_eq!(one_shot(b"psboot.uefi.entry=a.efi\nefi_crc=1"), Some(&b"a.efi"[..]));
     }
 
     #[test]

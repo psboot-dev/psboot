@@ -465,6 +465,19 @@ index 7b865fe9..5939c32e 100644
  /* Adds a range into the EFI memory map */
  efi_status_t efi_add_memory_map(u64 start, u64 size, int memory_type);
  
+diff --git a/lib/efi_loader/efi_bootmgr.c b/lib/efi_loader/efi_bootmgr.c
+--- a/lib/efi_loader/efi_bootmgr.c
++++ b/lib/efi_loader/efi_bootmgr.c
+@@ -1356,5 +1356,9 @@ out:
+ 		return ret;
+ 	}
+ 
++	/* The option of the boot sector has no arguments: bootargs has them. */
++	if (!load_options && env_get("bootopt"))
++		efi_env_set_load_options(handle, "bootargs", (u16 **)&load_options);
++
+ 	return do_bootefi_exec(handle, load_options);
+ }
 diff --git a/lib/efi_loader/efi_gop.c b/lib/efi_loader/efi_gop.c
 index ae44d140..a4bf941d 100644
 --- a/lib/efi_loader/efi_gop.c
