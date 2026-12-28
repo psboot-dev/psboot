@@ -11,8 +11,8 @@ for _ in 1 2 3 4; do podman pull -q "$image" && break; sleep 10; done
     echo "FROM $image"
     [[ $loader = grub ]] || echo "RUN dnf -y install systemd-boot-unsigned && dnf clean all"
 } | podman build -q -t localhost:5000/t:1 -
-printf 'FROM localhost:5000/t:1\nRUN echo two > /usr/share/two\n' | podman build -q -t localhost:5000/t:2 -
-for t in 1 2; do podman push -q --tls-verify=false localhost:5000/t:$t; done
+for t in 2 3; do printf 'FROM localhost:5000/t:1\nRUN echo %s > /usr/share/t\n' $t | podman build -q -t localhost:5000/t:$t -; done
+for t in 1 2 3; do podman push -q --tls-verify=false localhost:5000/t:$t; done
 args=(--generic-image --via-loopback --filesystem ext4 --wipe --target-imgref 10.0.2.2:5000/t:1 --karg console=ttyS0)
 [[ $backend = ostree ]] || args+=(--composefs-backend --bootloader "$loader")
 truncate -s 30G $W/disk.img

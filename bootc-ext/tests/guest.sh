@@ -1,7 +1,7 @@
 # In the VM, once a boot.
 exec > /dev/ttyS1 2>&1
 export HOME=/root PATH=/usr/local/bin:/usr/sbin:/usr/bin
-ext=/var/lib/bootc-ext/bin/bootc-ext
+ext=bootc-ext
 s=$(cat /var/t/stage 2>/dev/null || echo 1)
 end() { echo "##### all done: $1"; journalctl -b -o cat -u bootc-ext-staged.service | tail -20; sync; systemctl poweroff; exit; }
 next() { echo $((s + 1)) > /var/t/stage; sync; systemctl reboot; exit; }
@@ -45,13 +45,13 @@ case $s in
     next ;;
 4)
     is "the image" "$(image booted)" 2
-    yes "switched by bootc alone" bootc switch 10.0.2.2:5000/t:1
+    yes "switched by bootc alone" bootc switch 10.0.2.2:5000/t:3
     for _ in $(seq 60); do [ "$(told)" = 1 ] || break; sleep 3; done
     is "times the plugin was told" "$(told)" 2
-    systemctl is-active bootc-ext-staged.service; while systemctl is-active -q bootc-ext-staged.service || [ "$(systemctl is-active bootc-ext-staged.service)" = activating ]; do sleep 3; done
+    while [ "$(systemctl is-active bootc-ext-staged.service)" = activating ]; do sleep 3; done # rpm-sysext's layer
     next ;;
 5)
-    is "the image" "$(image booted)" 1
+    is "the image" "$(image booted)" 3
     $ext status | tail -8
     $ext status --json | jq -c .plugins | cut -c1-600
     yes "upgrade --check" $ext upgrade --check
@@ -65,6 +65,6 @@ case $s in
     echo "failed: $(systemctl list-units --failed --no-legend --plain | xargs)"
     echo "denials: $(journalctl -o cat | grep 'avc:  denied' | grep -v 'permissive=1' | grep -vc mac_admin)"
     yes "bootc-ext removed" $ext self-uninstall
-    no "anything left" ls -d /etc/bootc-ext /var/lib/bootc-ext /etc/systemd/system/bootc-ext-staged.path
+    no "anything left" ls -d /etc/bootc-ext /var/lib/bootc-ext /etc/systemd/system/bootc-ext-staged.path /usr/bin/bootc-ext
     end works ;;
 esac

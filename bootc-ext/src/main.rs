@@ -18,7 +18,9 @@ use std::process::{Command, exit};
 const ETC: &str = "/etc/bootc-ext";
 const RUN: &str = "/run/bootc-ext";
 const VAR: &str = "/var/lib/bootc-ext";
-const LINK: &str = "/usr/local/bin/bootc-ext";
+/// Puts the program on PATH: a system extension for any image, as /usr/local is often the image's too.
+const EXTENSION: &str = "/var/lib/extensions/bootc-ext-cli";
+const FILE_CONTEXTS: &str = "/etc/selinux/targeted/contexts/files/file_contexts";
 const UNITS: [(&str, &str); 2] = [
     ("bootc-ext-staged.path", include_str!("../units/bootc-ext-staged.path")),
     ("bootc-ext-staged.service", include_str!("../units/bootc-ext-staged.service")),
@@ -277,11 +279,26 @@ fn self_install() -> Result<()> {
     }
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", "--quiet", "--now", UNITS[0].0])?;
-    let _ = fs::remove_file(LINK);
-    match std::os::unix::fs::symlink(&to, LINK) {
-        Ok(()) => println!("Installed as {LINK}."),
-        Err(_) => println!("Installed as {}.", to.display()),
+    let release = Path::new(EXTENSION).join("usr/lib/extension-release.d");
+    fs::create_dir_all(&release)?;
+    fs::write(release.join("extension-release.bootc-ext-cli"), "ID=_any\n")?;
+    fs::create_dir_all(Path::new(EXTENSION).join("usr/bin"))?;
+    let link = Path::new(EXTENSION).join("usr/bin/bootc-ext");
+    if fs::symlink_metadata(&link).is_err() {
+        std::os::unix::fs::symlink(&to, link)?;
     }
+    if Path::new(FILE_CONTEXTS).exists() {
+        bootc::output(Command::new("setfiles").args([
+            "-F",
+            "-r",
+            EXTENSION,
+            FILE_CONTEXTS,
+            EXTENSION,
+        ]))?;
+    }
+    systemctl(&["enable", "--quiet", "systemd-sysext.service"])?;
+    systemctl(&["reload-or-restart", "systemd-sysext.service"])?;
+    println!("Installed: `bootc-ext` is now on PATH.");
     Ok(())
 }
 
@@ -290,18 +307,14 @@ fn self_uninstall() -> Result<()> {
         bootc::initramfs_hook(false)?;
     }
     systemctl(&["disable", "--quiet", "--now", UNITS[0].0])?;
-    for file in UNITS
-        .map(|(name, _)| format!("/etc/systemd/system/{name}"))
-        .iter()
-        .map(String::as_str)
-        .chain([LINK])
-    {
-        let _ = fs::remove_file(file);
+    for (name, _) in UNITS {
+        let _ = fs::remove_file(Path::new("/etc/systemd/system").join(name));
     }
-    for dir in [ETC, VAR, RUN] {
+    for dir in [ETC, VAR, RUN, EXTENSION] {
         let _ = fs::remove_dir_all(dir);
     }
-    systemctl(&["daemon-reload"])
+    systemctl(&["daemon-reload"])?;
+    systemctl(&["reload-or-restart", "systemd-sysext.service"])
 }
 
 #[cfg(test)]
