@@ -585,7 +585,9 @@ impl Loop {
         }
     }
 
+    /// What is on it now: the disk's page cache is not its partitions', and stays old while udev has the disk open.
     fn bytes(&self) -> Vec<u8> {
+        assert!(crate::ok("blockdev", &["--flushbufs", &self.dev]));
         fs::read(&self.dev).unwrap()
     }
 
