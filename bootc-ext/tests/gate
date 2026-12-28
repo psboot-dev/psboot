@@ -1,0 +1,9 @@
+#!/bin/sh
+# A plugin that is not ready while /var/t/closed is there.
+case $1 in
+info) echo '{"api": ["v0"], "events": ["staged"]}' ;;
+staged)
+    [ ! -e /var/t/closed ] || { echo "closed" >&2; exit 1; }
+    grep -o '"imageDigest":"[^"]*"' | tail -1 >> /var/t/gate.log
+    ;;
+esac

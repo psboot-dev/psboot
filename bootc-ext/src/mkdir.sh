@@ -1,7 +1,6 @@
-#!/bin/sh
-# In the initramfs: the directories named in the file beside this one, at the top of the root on $1, else /sysroot.
-root=${1:-/sysroot} work=/run/bootc-ext-mkdir
-read -r names < "${0%/*}/names"
+# In the initramfs: the directories in $names at the top of the root on $1, for a root that is read-only.
+# shellcheck shell=sh disable=SC2154
+root=$1 work=/run/bootc-ext-mkdir
 new=
 for d in $names; do [ -d "$root/$d" ] || new="$new $d"; done
 [ "$new" ] || exit 0
