@@ -92,6 +92,21 @@ mdev, Alpine's default, sees what is plugged in later only on a kernel with `CON
 Only with systemd: boot counting (`psboot.counted=`), psboot's own updates on the ESP (`psbootctl update` by hand does
 one), the first user, a system extension's modules, and the units a platform adds.
 
+## An initramfs of busybox and a script
+
+namiOS' initramfs loads its own kernel's modules by a list, without udev, and its system mounts a new `/run` before it
+starts systemd: neither the archive's units nor its files would get there. Where an entry names no `root=` and its
+initramfs' `/init` begins with `#!/bin/busybox sh`, psboot adds a first program here too:
+
+- in the initramfs it loads the bundle's modules in place of the list's, then those for the devices there are, until the
+  system starts
+- the bundle's `/run` goes along to the system below `/dev`. The system's init, a bash script, runs as it is, and right
+  before it starts systemd the files go into the new `/run`: from there on the units do what they do elsewhere
+
+`tests/namios.sh` boots an ISO of that shape made of a Fedora image, or namiOS' own. Installed, namiOS boots by its own
+entries on the bundle in psboot's directory, as a live image does; never let its installer have a Mac's internal disk,
+which it only takes whole.
+
 ## Off again
 
 `rm -r /var/lib/psboot/kernel*`, and `rmdir` of the empty `psboot/kernel` on psboot's ESP (`/boot/efi/psboot/kernel`),

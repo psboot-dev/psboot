@@ -70,9 +70,18 @@ const TRIES: u32 = 2;
 /// The arguments of a boot that counts: a kernel that panics, or finds no root in dracut's initramfs, restarts.
 const TRIED: [&str; 3] = ["panic=30", "rd.shell=0", "rd.emergency=reboot"];
 
-/// What runs before the initramfs' own /init on a system whose init is not systemd, which starts none of the archive's
-/// units.
+/// What runs before the initramfs' own /init where that starts none of the archive's units.
 const INIT: &str = "usr/lib/psboot-kernel/init";
+/// More of [`INIT`]'s directory, by name.
+type Files = [(&'static str, &'static str)];
+/// For a system whose init is not systemd.
+const OTHER_INIT: &Files = &[("init", include_str!("kernel/init.sh"))];
+/// For an initramfs of busybox and a script, whose system may run systemd (namiOS').
+const BUSYBOX: &Files = &[
+    ("init", include_str!("kernel/busybox/init.sh")),
+    ("switch_root.sh", include_str!("kernel/busybox/switch_root.sh")),
+    ("start.sh", include_str!("kernel/busybox/start.sh")),
+];
 
 /// Why an entry boots no bundle.
 const OWN: &str = "It boots its own kernel, not a kernel bundle.";
@@ -315,8 +324,8 @@ fn mount_id(dev: &Path, at: &CStr, id: &str, replay: bool) -> io::Result<()> {
 struct Found {
     bundle: Bundle,
     native: Option<bool>,
-    /// Whether the system's init is another than systemd.
-    other_init: bool,
+    /// [`INIT`] and its files, where the archive's units do not start by themselves.
+    init: &'static Files,
 }
 
 impl Found {
@@ -346,7 +355,9 @@ impl Found {
         // An image system's install gave it a bundle when it needs one.
         let known = native(&packages::beside(kernel), &bundle.native);
         let known = known.or_else(|| bls::var_of(options).is_none().then_some(false));
-        Some(Found { bundle, native: known, other_init: false })
+        // Read for the few systems that name no root.
+        let busybox = root.is_none() && psboot_core::cpio::busybox_init(initrd).unwrap_or(false);
+        Some(Found { bundle, native: known, init: if busybox { BUSYBOX } else { &[] } })
     }
 
     /// The bundle `pick` gives for the entry's /var, where `has` finds what it looks for. A system whose layout knows
@@ -375,7 +386,7 @@ impl Found {
                     }
                 }
             }
-            return Some(Found { bundle, native: known, other_init: false });
+            return Some(Found { bundle, native: known, init: &[] });
         }
         let (root, var) = packages::root_and_var(options, has)?;
         let bundle = pick(&var)?;
@@ -383,7 +394,7 @@ impl Found {
         // Arch's kernels have no configuration beside them: a bundle put in their root is there to boot. An entry
         // without a root= is another program (memtest).
         let known = known.or_else(|| bls::root_of(options).map(|_| false));
-        Some(Found { bundle, native: known, other_init: other_init(&root, options) })
+        Some(Found { bundle, native: known, init: if other_init(&root, options) { OTHER_INIT } else { &[] } })
     }
 }
 
@@ -561,11 +572,11 @@ fn swap(b: &mut Boot, how: How, scratch: &Path, find: impl Fn(&Boot) -> Option<F
     }
     let mut found = find(b);
     // rdinit= runs a script of the initramfs' shell, and then its /init; without one the kernel mounts root= itself.
-    if let Some(f) = found.as_mut().filter(|f| f.other_init && f.wanted(how.mode))
+    if let Some(f) = found.as_mut().filter(|f| !f.init.is_empty() && f.wanted(how.mode))
         && !psboot_core::cpio::has_init(&b.initrd).unwrap_or(true)
     {
         log!("{}: no initramfs, so the system gets no modules of the kernel bundle", b.title);
-        f.other_init = false;
+        f.init = &[];
     }
     // One that cannot be staged used a try too: twice, and the one kept boots.
     let staged = found.as_ref().filter(|f| f.wanted(how.mode)).map(|f| {
@@ -573,7 +584,7 @@ fn swap(b: &mut Boot, how: How, scratch: &Path, find: impl Fn(&Boot) -> Option<F
         // The menu's next boot needs the memory.
         let files = stage(f, &b.initrd, &to).inspect_err(|_| drop(fs::remove_dir_all(&to)));
         let mut args = f.bundle.args.clone();
-        args.extend(f.other_init.then(|| format!("rdinit=/{INIT}")));
+        args.extend((!f.init.is_empty()).then(|| format!("rdinit=/{INIT}")));
         (counted, files, args, f.bundle.place())
     });
     unmount();
@@ -618,8 +629,8 @@ fn count(f: &Found) -> bool {
 }
 
 /// What the archive has besides the bundle's own files: for the system's /run its digests, and the unit that marks it as
-/// good; and [`INIT`] for an `other_init`.
-fn run_files(digests: &str, other_init: bool) -> io::Result<Vec<u8>> {
+/// good; and `init`, beside [`INIT`].
+fn run_files(digests: &str, init: &Files) -> io::Result<Vec<u8>> {
     let unit = "psboot-kernel-good.service";
     let units = format!("{}/systemd/system", bundle::TO_RUN);
     let wants = format!("{units}/multi-user.target.wants");
@@ -633,16 +644,16 @@ fn run_files(digests: &str, other_init: bool) -> io::Result<Vec<u8>> {
     if digests.is_empty() {
         files.clear();
     }
-    if other_init {
-        files.push((INIT.into(), cpio::FILE | 0o755, include_str!("kernel/init.sh")));
-    }
+    files.extend(init.iter().map(|(name, text)| {
+        (Path::new(INIT).with_file_name(name).to_string_lossy().into_owned(), cpio::FILE | 0o755, *text)
+    }));
     cpio::write(files.iter().map(|(name, mode, data)| cpio::Entry::new(name, *mode, data.as_bytes())))
 }
 
 /// The bundle's kernel and the entry's `initrd` with the archive, its digests for the system's /run and the ESP's files
 /// after it, in `scratch`, in memory: the root they are on is unmounted before the kexec.
 fn stage(found: &Found, initrd: &Path, scratch: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let Found { bundle, other_init, .. } = found;
+    let Found { bundle, init, .. } = found;
     let size = |p: &Path| fs::metadata(p).map_or(0, |m| m.len());
     let room = psboot_rt::room();
     let total = size(&bundle.kernel) + size(&bundle.archive) + size(initrd);
@@ -653,9 +664,9 @@ fn stage(found: &Found, initrd: &Path, scratch: &Path) -> Result<(PathBuf, PathB
     fs::create_dir_all(scratch).map_err(|e| at(scratch, e))?;
     fs::copy(&bundle.kernel, &kernel).map_err(|e| at(&bundle.kernel, e))?;
     let mut files = vec![initrd.to_path_buf(), bundle.archive.clone()];
-    if !bundle.digests.is_empty() || *other_init {
+    if !bundle.digests.is_empty() || !init.is_empty() {
         let to = scratch.join("run.cpio");
-        run_files(&bundle.digests, *other_init).and_then(|a| fs::write(&to, a)).map_err(|e| at(&to, e))?;
+        run_files(&bundle.digests, init).and_then(|a| fs::write(&to, a)).map_err(|e| at(&to, e))?;
         files.push(to);
     }
     let esp = esp_files(&bundle.esp, scratch, room - total)?;
@@ -915,7 +926,7 @@ mod tests {
         let _ = fs::remove_dir_all(&t);
         let dir = t.join("var").join(bundle::DIR);
         fs::create_dir_all(&dir).unwrap();
-        let archive = run_files("sha256:a", false).unwrap();
+        let archive = run_files("sha256:a", &[]).unwrap();
         for e in cpio::read(&archive).unwrap() {
             let to = t.join(e.name.strip_prefix(bundle::TO_RUN).unwrap().trim_start_matches('/'));
             fs::create_dir_all(to.parent().unwrap()).unwrap();
@@ -1022,7 +1033,7 @@ mod tests {
         fs::write(&initrd, "INIT").unwrap();
         let root = d.to_path_buf();
         let find = move |_: &Boot| {
-            Some(Found { bundle: Bundle::of(&Var::new(&root, "var"), Which::Auto)?, native, other_init: false })
+            Some(Found { bundle: Bundle::of(&Var::new(&root, "var"), Which::Auto)?, native, init: &[] })
         };
         (Boot { initrd, ..uki_boot() }, find)
     }
@@ -1047,7 +1058,7 @@ mod tests {
     fn another_init() {
         let d = std::env::temp_dir().join(format!("psboot-kernel-init-{}", std::process::id()));
         let (mut b, find) = with_bundle(&d, Some(false));
-        let find = |b: &Boot| find(b).map(|f| Found { other_init: true, ..f });
+        let find = |b: &Boot| find(b).map(|f| Found { init: OTHER_INIT, ..f });
         swap(&mut b, How { mode: Mode::Auto, picked: false, locked: false }, &d.join("scratch"), &find).unwrap();
         assert_eq!(b.extra, o("idle=halt rdinit=/usr/lib/psboot-kernel/init"));
         let kept = b.initrd.clone();

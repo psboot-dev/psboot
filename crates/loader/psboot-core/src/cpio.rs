@@ -100,6 +100,11 @@ pub fn unpack_file(from: &Path, root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether `name`, with its NUL, is /init's.
+fn is_init(name: &[u8]) -> bool {
+    [&b"init\0"[..], b"./init\0", b"/init\0"].contains(&name)
+}
+
 /// Whether the initrd `from` has an /init, as far as its archives that are not compressed tell: a compressed one
 /// counts as an initramfs. Microcode alone has none.
 pub fn has_init(from: &Path) -> io::Result<bool> {
@@ -116,11 +121,49 @@ pub fn has_init(from: &Path) -> io::Result<bool> {
         let Some(h) = f.read_exact_at(&mut h, at).ok().and_then(|()| header(&h).ok()) else { return Ok(true) };
         let mut name = vec![0; h.namesize.min(NAME_MAX) as usize];
         f.read_exact_at(&mut name, at + HEADER as u64)?;
-        if [&b"init\0"[..], b"./init\0", b"/init\0"].contains(&&name[..]) {
+        if is_init(&name) {
             return Ok(true);
         }
         let data = (at + HEADER as u64 + u64::from(h.namesize)).next_multiple_of(4);
         at = (data + u64::from(h.size)).next_multiple_of(4);
+    }
+    Ok(false)
+}
+
+/// Whether the /init of the initrd `from` is a script of busybox' own shell, as namiOS' is; not when it is after an
+/// archive compressed by other than zstd.
+pub fn busybox_init(from: &Path) -> io::Result<bool> {
+    script_of(&mut io::BufReader::new(fs::File::open(from)?), b"#!/bin/busybox sh\n", false)
+}
+
+/// Whether the first /init in the archives `r` begins with `line`; one in zstd is the last looked at.
+fn script_of(r: &mut dyn io::BufRead, line: &[u8], unpacked: bool) -> io::Result<bool> {
+    use std::io::Read;
+    while let Some(&first) = r.fill_buf()?.first() {
+        // Zeros between archives.
+        if first == 0 {
+            r.consume(1);
+            continue;
+        }
+        if first == 0x28 && !unpacked {
+            let zstd = ruzstd::decoding::StreamingDecoder::new(r).map_err(io::Error::other)?;
+            return script_of(&mut io::BufReader::new(zstd), line, true);
+        }
+        let mut h = [0u8; HEADER];
+        r.read_exact(&mut h)?;
+        let h = header(&h)?;
+        if h.namesize > NAME_MAX {
+            return Err(bad("a name too long"));
+        }
+        let mut name = vec![0; (HEADER + h.namesize as usize).next_multiple_of(4) - HEADER];
+        r.read_exact(&mut name)?;
+        let mut data = r.take(u64::from(h.size).next_multiple_of(4));
+        if is_init(&name[..h.namesize as usize]) {
+            let mut start = vec![];
+            data.take(line.len() as u64).read_to_end(&mut start)?;
+            return Ok(start == line);
+        }
+        io::copy(&mut data, &mut io::sink())?;
     }
     Ok(false)
 }
@@ -331,6 +374,30 @@ mod tests {
         ] {
             fs::write(&file, &b).unwrap();
             assert_eq!(has_init(&file).unwrap(), has, "{} bytes", b.len());
+        }
+        fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_script_of_busybox() {
+        let file = std::env::temp_dir().join(format!("psboot-cpio-busybox-{}", std::process::id()));
+        let ucode = write([Entry::new("kernel/x86/microcode/GenuineIntel.bin", FILE | 0o644, b"abc")]).unwrap();
+        let with = |init: &[u8]| {
+            write([Entry::new("bin/busybox", FILE | 0o755, &[1; 70001]), Entry::new("init", FILE | 0o755, init)])
+                .unwrap()
+        };
+        let zstd = |b: &[u8]| ruzstd::encoding::compress_to_vec(b, ruzstd::encoding::CompressionLevel::Fastest);
+        let busybox = with(b"#!/bin/busybox sh\nexec switch_root /newroot /init\n");
+        for (b, is) in [
+            (ucode.clone(), Some(false)),
+            ([&ucode[..], &[0; 8], &busybox].concat(), Some(true)),
+            ([&ucode[..], &zstd(&busybox)].concat(), Some(true)),
+            (zstd(&with(b"#!/bin/sh\n")), Some(false)),
+            (with(b"\x7fELF"), Some(false)),
+            (b"\x1f\x8b gzip".to_vec(), None),
+        ] {
+            fs::write(&file, &b).unwrap();
+            assert_eq!(busybox_init(&file).ok(), is, "{} bytes", b.len());
         }
         fs::remove_file(file).unwrap();
     }

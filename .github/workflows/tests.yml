@@ -35,7 +35,7 @@ jobs:
       contents: read
       pull-requests: read
     with:
-      paths: "crates/loader/psboot/src/kernel*|crates/loader/psboot-core/src/disk/mount.rs|crates/loader/psboot-core/src/kernel_bundle.rs|crates/tools/psboot-build/bundle/*|crates/tools/psboot-build/src/bundle.rs|crates/tools/psbootctl/openrc/*|crates/tools/psbootctl/src/setup.rs|tests/classic.sh"
+      paths: "crates/loader/psboot/src/kernel*|crates/loader/psboot-core/src/disk/mount.rs|crates/loader/psboot-core/src/kernel_bundle.rs|crates/tools/psboot-build/bundle/*|crates/tools/psboot-build/src/bundle.rs|crates/tools/psbootctl/openrc/*|crates/tools/psbootctl/src/setup.rs|tests/classic.sh|tests/namios.sh"
 
   # What the runtime job builds and installs with.
   installer:
@@ -359,7 +359,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [fedora, debian, ubuntu, ubuntu-24.04, arch, opensuse, almalinux, alpine]
+        name: [fedora, debian, ubuntu, ubuntu-24.04, arch, opensuse, almalinux, alpine, namios]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # As the build job's, whose files it tests.
@@ -367,7 +367,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
       - name: QEMU, and the Fedora before's kernel
         run: |
-          sh .github/apt.sh install qemu-system-x86 qemu-utils ovmf kmod zstd cpio btrfs-progs xfsprogs
+          sh .github/apt.sh install qemu-system-x86 qemu-utils ovmf kmod zstd cpio btrfs-progs xfsprogs \
+            busybox-static squashfs-tools xorriso mtools
           [ -w /dev/kvm ] || sudo chmod 666 /dev/kvm
           image="quay.io/fedora/fedora-bootc:$((FEDORA - 1))"
           sudo bash tests/pull.sh "$image"
@@ -382,9 +383,14 @@ jobs:
         with:
           name: platform-x86_64
           path: work/platform
-      - name: tests/classic.sh
+      - name: tests/classic.sh, tests/namios.sh
         run: |
           chmod +x work/platform/psboot-build-x86_64 work/psboot/psbootctl-x86_64
+          if [ ${{ matrix.name }} = namios ]; then
+            PSBOOT_BUILD=$PWD/work/platform/psboot-build-x86_64 OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd bash tests/namios.sh \
+              work/psboot work/bundle-kernel "$(sudo podman image mount "quay.io/fedora/fedora-bootc:$((FEDORA - 1))")" work/log
+            exit
+          fi
           PSBOOT_BUILD=$PWD/work/platform/psboot-build-x86_64 PSBOOTCTL=$PWD/work/psboot/psbootctl-x86_64 \
             STUB=$PWD/work/platform/psboot-stub-x86_64.efi OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd \
             bash tests/classic.sh ${{ matrix.name }} work/psboot work/bundle-kernel work/log

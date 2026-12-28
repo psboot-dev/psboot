@@ -1,8 +1,8 @@
 //! `psboot-build bundle`: a kernel bundle (docs/kernel-bundle.md), which psboot boots for an image whose kernel the
 //! machine does not run. bundle.img is an archive the kernel unpacks after the image's initramfs: the kernel's modules,
 //! the firmware, bundle/initrd's unit, and bundle/run with PSBOOT_BUNDLE_RUN over it, which the unit puts in /run. The
-//! image's initramfs must start systemd (dracut's do), be initramfs-tools' or, for another init, have an /init that keeps
-//! the /run it finds.
+//! image's initramfs must start systemd (dracut's do), be initramfs-tools' or busybox and a script (namiOS') or, for
+//! another init, have an /init that keeps the /run it finds.
 use super::{Result, bzimage, depmod, pack, run, scratch};
 use psboot_formats::cpio;
 use psboot_formats::kernel_bundle::{
