@@ -98,7 +98,14 @@ pub fn find() {
 pub fn on(dev: &Path, root: &Path) -> Option<PathBuf> {
     let h = HOME.lock().unwrap();
     let (_, dir) = h.at.as_ref().filter(|a| a.0 == dev)?;
-    plain(root, dir).then(|| dir.clone())
+    let dir = within(root, dir, disk::subvolume(root).as_deref());
+    plain(root, &dir).then_some(dir)
+}
+
+/// `dir` on the btrfs subvolume mounted on `root`, when it is there by its path from the top level.
+fn within(root: &Path, dir: &Path, subvolume: Option<&str>) -> PathBuf {
+    let inside = subvolume.and_then(|s| dir.strip_prefix(s.trim_matches('/')).ok());
+    inside.filter(|d| root.join(d).is_dir()).unwrap_or(dir).into()
 }
 
 fn plain(root: &Path, dir: &Path) -> bool {
@@ -210,6 +217,19 @@ mod tests {
         let mut b = vec![6, 0, 0, 0];
         text.encode_utf16().chain([0]).for_each(|c| b.extend(c.to_le_bytes()));
         fs::write(vars.join(file), b).unwrap();
+    }
+
+    #[test]
+    fn its_directory_in_a_subvolume() {
+        let root = std::env::temp_dir().join(format!("psboot-home-subvolume-{}", std::process::id()));
+        fs::create_dir_all(root.join("boot/psboot")).unwrap();
+        let on = |dir: &str, s: Option<&str>| within(&root, Path::new(dir), s).display().to_string();
+        assert_eq!(on("root/boot/psboot", Some("/root")), "boot/psboot");
+        assert_eq!(on("boot/psboot", Some("/root")), "boot/psboot");
+        // Of the subvolume's own directory of that name.
+        assert_eq!(on("root/psboot", Some("/root")), "root/psboot");
+        assert_eq!(on("root/boot/psboot", None), "root/boot/psboot");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
