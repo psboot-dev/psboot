@@ -10,9 +10,6 @@ permissions:
   actions: read
   contents: read
 
-env:
-  RUN: 52404723016
-
 jobs:
   boot:
     runs-on: ubuntu-26.04
@@ -39,10 +36,18 @@ jobs:
           mkdir -p work/bundle-kernel
           sudo cp -r "$(sudo podman image mount quay.io/fedora/fedora-bootc:44)/usr/lib/modules/." work/bundle-kernel/
           sudo chmod -R a+rX work/bundle-kernel
+      - name: This commit's psboot
+        id: psboot
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          r="repos/$GITHUB_REPOSITORY/actions/runs"
+          run="$(gh api "$r?head_sha=$GITHUB_SHA" --jq '.workflow_runs[] | select(.name == "tests") | .id' | head -1)"
+          until [ "$(gh api "$r/$run/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "psboot-x86_64" or .name == "platform-x86_64")] | length')" = 2 ]; do sleep 15; done
+          echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: psboot-x86_64, path: work/psboot, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+        with: { name: psboot-x86_64, path: work/psboot, run-id: "${{ steps.psboot.outputs.run }}", github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: platform-x86_64, path: work/platform, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+        with: { name: platform-x86_64, path: work/platform, run-id: "${{ steps.psboot.outputs.run }}", github-token: "${{ github.token }}" }
       - name: tests/namios.sh
         run: |
           chmod +x work/platform/psboot-build-x86_64
