@@ -4,7 +4,6 @@ name: namios-iso
 on:
   push:
     branches: [claude/project-thread-8hxtrk]
-    paths: [.github/workflows/namios-iso.yml]
 
 permissions:
   actions: read
