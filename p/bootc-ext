@@ -1,0 +1,23 @@
+#!/bin/sh
+# Prototype. bootc-ext mkdir DIR...: directories at the top of a stock bootc image's read-only root, by any boot loader.
+# The script stays in /etc, which bootc merges into each new deployment; one kernel argument, which bootc also keeps, has
+# the image's own initramfs run it: a credential that systemd 256 and later turns into a drop-in.
+set -e
+etc=/etc/bootc-ext
+[ "$1" = mkdir ] || exec bootc "$@"
+shift
+mkdir -p $etc
+cp "${0%/*}/mkdir.sh" $etc/
+echo "$*" | tr -d / > $etc/names
+unit=$(printf '[Service]\nExecStartPre=-/bin/sh /sysroot%s/mkdir.sh\n' $etc | base64 -w0)
+arg="systemd.set_credential_binary=systemd.unit-dropin.initrd-parse-etc.service~bootc-ext:$unit"
+echo "argument, ${#arg} bytes: $arg"
+! grep -qF "$arg" /proc/cmdline || exit 0
+if [ -e /run/ostree-booted ]; then
+    bootc loader-entries set-options-for-source --source bootc-ext --options "$arg" && { echo by bootc loader-entries; exit; }
+    rpm-ostree kargs --append-if-missing="$arg" && echo by rpm-ostree kargs
+else
+    id=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^composefs[^=]*=//p' | grep -oE '[0-9a-f]{128}' | head -1)
+    unshare -m sh -ec 'mount -o remount,rw /sysroot
+        for f in $(grep -lF "$1" /sysroot/boot/loader/entries/*.conf); do sed -i "/^options /s|\$| $2|" "$f"; echo "by $f"; done' - "$id" "$arg"
+fi
