@@ -10,6 +10,8 @@ exec() {
 	# bash has start.sh open.
 	umount -l "$run"
 	rmdir "$run"
+	# Before any unit: this system's own load modules without waiting for psboot-kernel.service.
+	"$BASH" /run/psboot-kernel/os.sh || :
 	builtin exec "$@"
 }
 # shellcheck source=/dev/null

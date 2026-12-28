@@ -74,7 +74,7 @@ INIT
 fi
 
 # What the system says of itself once it is up, then its end.
-mkdir -p "$W/run/systemd/system/multi-user.target.wants"
+mkdir -p "$W/run/systemd/system/"{multi-user,sysinit}.target.wants
 cat > "$W/run/psboot-test.sh" <<'CHECKS'
 exec > /dev/ttyS1 2>&1
 timeout 90 systemctl is-system-running --wait
@@ -83,7 +83,7 @@ say() { echo "PSBOOT-TEST $*"; }
 say uname "$k"
 say modules "$(systemctl is-active psboot-kernel.service)" "$(grep -c "psboot-kernel/modules\|/modules.*lib/modules" /proc/self/mountinfo)"
 say own "$([ -e /run/booted-system ] && echo there)"
-modprobe dummy && grep -q '^dummy ' /proc/modules && say modprobe dummy
+say modprobe "$(systemctl is-active psboot-early.service)"
 say network "$(cd /sys/class/net && echo *)"
 say left "$([ -e /dev/psboot-run ] && echo /dev/psboot-run)"
 systemctl list-units --failed --no-legend --plain | sed 's/^/PSBOOT-TEST failed /'
@@ -94,6 +94,10 @@ CHECKS
 printf '%s\n' '[Unit]' After=basic.target '[Service]' Type=exec 'ExecStart=/bin/sh /run/psboot-test.sh' \
     > "$W/run/systemd/system/psboot-test.service"
 ln -s ../psboot-test.service "$W/run/systemd/system/multi-user.target.wants/"
+# As namiOS' zram: after nothing at all.
+printf '%s\n' '[Unit]' DefaultDependencies=no '[Service]' Type=oneshot RemainAfterExit=yes \
+    "ExecStart=/bin/sh -c 'modprobe dummy && grep -q \"^dummy \" /proc/modules'" > "$W/run/systemd/system/psboot-early.service"
+ln -s ../psboot-early.service "$W/run/systemd/system/sysinit.target.wants/"
 echo systemd.firstboot=no > "$W/cmdline"
 PSBOOT_BUNDLE_NATIVE=CONFIG_PSBOOT_TEST_NATIVE PSBOOT_BUNDLE_RUN="$W/run" PSBOOT_BUNDLE_CMDLINE="$W/cmdline" \
     "$PSBOOT_BUILD" bundle "$MODULES" "$W/bundle"
@@ -125,7 +129,7 @@ check() { grep -aq "$1" <<<"$log" || { echo "$2"; bad=1; }; }
 check "PSBOOT-TEST uname $want" "not booted on $want"
 check "PSBOOT-TEST modules active [1-9]" "the bundle's modules are not bound"
 check "PSBOOT-TEST own there" "the system's own /run is hidden"
-check "PSBOOT-TEST modprobe dummy" "no module loaded from the bundle"
+check "PSBOOT-TEST modprobe active" "no module loaded from the bundle before udev"
 check "PSBOOT-TEST network .*en" "no driver loaded for the network's device"
 check "PSBOOT-TEST left *$" "the bundle's /run is still below /dev"
 check "PSBOOT-TEST done" "not up"
