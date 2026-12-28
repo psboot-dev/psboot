@@ -1,6 +1,6 @@
 /* Real-mode setup (SYSLINUX, GRUB linux16, QEMU -kernel): build boot_params
  * with an int 15h e820 map, then enter the 32-bit entry at code32_start.
- * Started from a disk's MBR (psboot-build bios copies bytes 0 to 0x1b7 there,
+ * Started from a disk's MBR (psboot_blk::bios copies bytes 0 to 0x1b7 there,
  * with the shim's first sector in lba), the shim loads itself: disk below. */
 	.code16
 	.text
@@ -102,7 +102,10 @@ start16:
 	jz	3f
 	cmpb	$128, BP + 0x1e8
 	jb	2b
-3:	cli
+3:	cmpb	$0xff, 0x210
+	jne	4f
+	call	vesa
+4:	cli
 	in	$0x92, %al		/* fast A20 */
 	or	$2, %al
 	and	$0xfe, %al
@@ -144,7 +147,7 @@ gdt_desc:
 
 /* From the MBR, at 0x9000:0 with the boot sector and this setup: ebx:eax =
  * the shim's first LBA, dl = the drive. Reads the 32-bit part through a
- * buffer at 0x10000 to code32_start (int 15h 87h copies above 1 MiB). */
+ * buffer at 0x10000 to code32_start, then psboot.efi (int 15h 87h copies above 1 MiB). */
 	.code16
 #define BUF 0x1000			/* its segment */
 disk:
@@ -159,12 +162,41 @@ disk:
 	inc	%ecx
 	add	%ecx, %eax
 	adc	$0, %ebx
-	mov	%eax, dlba
-	mov	%ebx, dlba + 4
 	mov	0x1f4, %ebp		/* syssize: 16-byte units, to sectors */
 	add	$31, %ebp
 	shr	$5, %ebp
 	mov	0x214, %edi		/* code32_start */
+	call	load
+	jc	fail
+	mov	0x218, %edi		/* ramdisk_image: psboot.efi, by its extents */
+	mov	$extents, %si
+1:	mov	8(%si), %ebp
+	test	%ebp, %ebp
+	jz	2f
+	mov	(%si), %eax
+	mov	4(%si), %ebx
+	push	%si
+	call	load
+	pop	%si
+	jc	2f			/* what is there then is not it: efi_crc= */
+	add	$12, %si
+	cmp	$extents + 42 * 12, %si
+	jb	1b
+2:	movb	$0xff, 0x210		/* type_of_loader */
+	cmpb	$0, cmdline
+	je	start16
+	xor	%eax, %eax
+	mov	%ds, %ax
+	shl	$4, %eax
+	add	$cmdline, %eax
+	mov	%eax, 0x228		/* cmd_line_ptr */
+	jmp	start16
+
+/* %ebp sectors from ebx:eax on, of the drive dl, to %edi, which it leaves
+ * after them; carry: not read. */
+load:
+	mov	%eax, dlba
+	mov	%ebx, dlba + 4
 1:	mov	$64, %ecx
 	cmp	%ecx, %ebp
 	jae	2f
@@ -173,7 +205,7 @@ disk:
 	mov	$ddap, %si
 	mov	$0x42, %ah
 	int	$0x13
-	jc	fail
+	jc	3f
 	mov	%edi, %eax		/* the copy's destination */
 	mov	%ax, mgdt + 0x1a
 	shr	$16, %eax
@@ -186,7 +218,7 @@ disk:
 	mov	$0x87, %ah
 	int	$0x15
 	pop	%dx
-	jc	fail
+	jc	3f
 	movzwl	dcount, %eax
 	add	%eax, dlba
 	adcl	$0, dlba + 4
@@ -195,15 +227,7 @@ disk:
 	add	%eax, %edi
 	test	%ebp, %ebp
 	jnz	1b
-	movb	$0xff, 0x210		/* type_of_loader */
-	cmpb	$0, cmdline
-	je	start16
-	xor	%eax, %eax
-	mov	%ds, %ax
-	shl	$4, %eax
-	add	$cmdline, %eax
-	mov	%eax, 0x228		/* cmd_line_ptr */
-	jmp	start16
+3:	ret
 
 	.balign 4
 ddap:	.byte	16, 0
@@ -217,7 +241,119 @@ mgdt:	.quad	0, 0
 	.byte	0, 0, 0, 0x93, 0, 0
 	.quad	0, 0
 
+/* From the MBR nothing has set a mode, and psboot's menu needs a framebuffer: the
+ * largest one of 32 bits a pixel within the display's own (EDID; else 1024x768),
+ * into boot_params' screen_info. */
+#define VI 0x3000			/* VbeInfoBlock */
+#define MI 0x3200			/* ModeInfoBlock */
+#define EDID 0x3300
+#define WIDTH 0x3400
+#define HEIGHT 0x3402
+#define MODE 0x3404
+#define AREA 0x3408
+vesa:
+	movl	$0x32454256, VI		/* "VBE2" */
+	mov	$0x4f00, %ax
+	mov	$VI, %di
+	int	$0x10
+	cmp	$0x4f, %ax
+	jne	9f
+	movl	$768 << 16 | 1024, WIDTH
+	movl	$0, AREA
+	mov	$0x4f15, %ax
+	mov	$1, %bx
+	xor	%cx, %cx
+	xor	%dx, %dx
+	mov	$EDID, %di
+	int	$0x10
+	cmp	$0x4f, %ax
+	jne	1f
+	cmpw	$0, EDID + 54		/* the first detailed timing's clock */
+	je	1f
+	mov	EDID + 56, %al
+	mov	EDID + 58, %ah
+	shr	$4, %ah
+	mov	%ax, WIDTH
+	mov	EDID + 59, %al
+	mov	EDID + 61, %ah
+	shr	$4, %ah
+	mov	%ax, HEIGHT
+1:	lfs	VI + 14, %si
+2:	mov	%fs:(%si), %cx
+	add	$2, %si
+	cmp	$0xffff, %cx
+	je	3f
+	call	mode
+	jne	2b
+	mov	MI, %al			/* there, color, graphics, linear */
+	and	$0x99, %al
+	cmp	$0x99, %al
+	jne	2b
+	cmpb	$32, MI + 25
+	jne	2b
+	cmpb	$6, MI + 27		/* direct color */
+	jne	2b
+	movzwl	MI + 18, %eax
+	cmp	WIDTH, %ax
+	ja	2b
+	movzwl	MI + 20, %ebx
+	cmp	HEIGHT, %bx
+	ja	2b
+	imul	%ebx, %eax
+	cmp	AREA, %eax
+	jbe	2b
+	mov	%eax, AREA
+	mov	%cx, MODE
+	jmp	2b
+3:	cmpl	$0, AREA
+	je	9f
+	mov	MODE, %cx
+	call	mode
+	jne	9f
+	mov	%cx, %bx
+	or	$0x4000, %bx
+	mov	$0x4f02, %ax
+	int	$0x10
+	cmp	$0x4f, %ax
+	jne	9f
+	mov	MI + 18, %eax		/* width, height */
+	mov	%eax, BP + 0x12
+	movw	$32, BP + 0x16
+	mov	MI + 40, %eax
+	mov	%eax, BP + 0x18
+	movzwl	VI + 18, %eax		/* memory, in 64 KiB */
+	mov	%eax, BP + 0x1c
+	mov	MI + 16, %ax
+	cmpb	$3, VI + 5
+	jb	4f
+	mov	MI + 50, %ax
+4:	mov	%ax, BP + 0x24
+	mov	MI + 31, %eax		/* red, green, blue, reserved: size, position */
+	mov	%eax, BP + 0x26
+	mov	MI + 35, %eax
+	mov	%eax, BP + 0x2a
+	movb	$0x23, BP + 0x0f		/* VIDEO_TYPE_VLFB */
+9:	ret
+
+/* The mode cx's ModeInfoBlock; ne: none. */
+mode:	push	%cx
+	push	%si
+	push	%fs
+	mov	$0x4f01, %ax
+	mov	$MI, %di
+	int	$0x10
+	pop	%fs
+	pop	%si
+	pop	%cx
+	cmp	$0x4f, %ax
+	ret
+
+	.org 4 * 512
+/* psboot.efi on the disk (psboot_blk::bios), up to 42: first LBA, sectors (4
+ * bytes; 0: no more). */
+extents:
 	.org 5 * 512
-/* The kernel command line from the MBR (psboot-build bios), NUL-terminated. */
+/* The kernel command line from the MBR, NUL-terminated. Lines after it are for uboot-shim
+ * (efi_crc=) and U-Boot's environment (bootopt=). */
 cmdline:
 	.org 6 * 512

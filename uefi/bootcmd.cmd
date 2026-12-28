@@ -5,7 +5,7 @@ setenv args 'setexpr.q cl *@CMDLINE@
     if test ${cln} != 0; then
         setexpr ba ${cl} - 9
         setexpr basz ${cln} + 9
-        env import -t ${ba} ${basz} bootargs
+        env import -t ${ba} ${basz} bootargs bootopt
     fi'
 setenv oneshot 'setexpr.q os *@ONESHOT@
     setexpr.q osn *@ONESHOT+8@
@@ -63,4 +63,11 @@ fi
 if test ${hook} != 0; then go ${hook} 0; fi
 run args
 run oneshot
+# psboot.efi by its path: the MBR's code did not read it, or not as it was when that was written.
+if test -n "${bootopt}"; then
+    for i in virtio ide scsi nvme mmc; do bootdev hunt ${i}; done
+    setenv -e -bs -rt BootFFFE =H${bootopt}
+    setenv -e -bs -rt BootNext =Hfeff
+    bootefi bootmgr
+fi
 bootflow scan -lb

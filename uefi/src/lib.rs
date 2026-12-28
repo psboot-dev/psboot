@@ -345,8 +345,9 @@ unsafe fn pat1_write_combining() {
 }
 
 /// The loader's command line (cmdline.txt, then the payload's one-shot part) for U-Boot: kernel bootargs (as
-/// "bootargs=..." for env import); the last psboot.uefi.entry= also becomes LoaderEntryOneShot.
-unsafe fn cmdline(bp: u64) {
+/// "bootargs=..." for env import); the last psboot.uefi.entry= also becomes LoaderEntryOneShot. Returns the CRC-32
+/// the initrd must have, where the line says one.
+unsafe fn cmdline(bp: u64) -> Option<u32> {
     let cl =
         (rd::<u32>(bp + bp::CMD_LINE_PTR) as u64 | (rd::<u32>(bp + bp::EXT_CMD_LINE_PTR) as u64) << 32) as *const u8;
     ptr::copy_nonoverlapping(b"bootargs=".as_ptr(), CMDBUF as *mut u8, 9);
@@ -358,7 +359,8 @@ unsafe fn cmdline(bp: u64) {
     }
     *cb.add(cn) = 0;
     let os = ONESHOT as *mut u16;
-    let entry = parse::one_shot(core::slice::from_raw_parts(cb, cn)).unwrap_or_default();
+    let line = core::slice::from_raw_parts(cb, cn);
+    let entry = parse::one_shot(line).unwrap_or_default();
     let on = entry.len().min(255);
     for (i, &c) in entry[..on].iter().enumerate() {
         *os.add(i) = c as u16;
@@ -368,6 +370,7 @@ unsafe fn cmdline(bp: u64) {
     wr(slots::CMDLINE + 8, cn as u64);
     wr(slots::ONESHOT, ONESHOT);
     wr(slots::ONESHOT + 8, if on > 0 { (on as u64 + 1) * 2 } else { 0 });
+    parse::efi_crc(line)
 }
 
 /// shim!'s: boot_params and the platform function; returns the CR3 value for U-Boot.
@@ -375,7 +378,7 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     wr(STARTED, STARTED_MAGIC);
     wr(STARTED + 8, core::arch::x86_64::_rdtsc());
     ptr::write_bytes(SLOTS as *mut u8, 0, 0x1000);
-    cmdline(bp);
+    let crc = cmdline(bp);
     ptr::copy(UBOOT_BIN.as_ptr(), UBOOT as *mut u8, UBOOT_BIN.len());
 
     // The map to hand on. A warm reboot through an EFI-booted kernel brings
@@ -413,6 +416,11 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     // in front (its files for the OS) goes behind.
     let seen = rdsz != 0 && early(bp, 0).covers(rda, rdsz);
     let b = if seen { core::slice::from_raw_parts_mut(rda as *mut u8, rdsz as usize) } else { &mut [] };
+    // Blocks of a disk that are not the file any more: as without an initrd.
+    let (b, rda, rdsz) = match crc.is_some_and(|c| c != parse::crc32(b)) {
+        true => (&mut [][..], 0, 0),
+        false => (b, rda, rdsz),
+    };
     let pre = parse::cpio_len(b);
     if pre != 0 && (parse::pe_end(&b[pre..]).is_some() || parse::esp_end(&b[pre..]).is_some()) {
         b.rotate_left(pre);
