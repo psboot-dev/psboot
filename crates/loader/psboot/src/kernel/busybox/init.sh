@@ -15,8 +15,9 @@ mount -t devtmpfs devtmpfs /dev
 mount -t tmpfs -o nosuid,nodev,mode=0755 tmpfs /run
 sh "$d/initrd.sh"
 sed 's/\.ko$//' /modules.order | xargs -r modprobe -qa
-# /dev stays, below the one /init mounts: the shell takes /dev/null for what runs beside it.
-umount /proc
+umount /dev /proc
+# The shell needs one for what runs beside it, before /init mounts /dev.
+mknod /dev/null c 1 3
 cd "$d" || exit
 {
 	until [ -d /sys/devices ]; do sleep 0.1; done

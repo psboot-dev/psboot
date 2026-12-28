@@ -60,8 +60,9 @@ INIT
     (cd "$i" && find . -mindepth 1 | cpio -o -H newc --quiet | zstd -q > "$e/nami/1/initrd")
     # No kernel at all: the bundle's boots.
     echo none > "$e/nami/1/kernel"
+    # namiOS has no SELinux, and nothing here has a label.
     printf '%s\n' 'title namiOS (stand-in)' 'linux /nami/1/kernel' 'initrd /nami/1/initrd' \
-        'options tray.system=/nami/os/system-1 tray.live=LABEL=NAMIOS_TEST systemd.gpt_auto=0 console=ttyS0,115200 quiet splash' \
+        'options tray.system=/nami/os/system-1 tray.live=LABEL=NAMIOS_TEST systemd.gpt_auto=0 console=ttyS0,115200 quiet splash selinux=0' \
         > "$e/loader/entries/nami-1.conf"
     sudo mksquashfs "$r" "$W/iso/nami/root.squashfs" -quiet -no-progress -comp lz4
     truncate -s 64M "$W/esp.img"
