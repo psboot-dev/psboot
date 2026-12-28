@@ -1,5 +1,6 @@
 //! `psbootctl update`: the psboot on an ESP, and what comes with it, made a newer one.
 use crate::{Opts, REMOVABLE, Result, bios, esp, given_esp, loader_of, m1n1, put, read, refresh_self, source};
+use psboot_blk::{probe::probe, root::Disks, root::Sysfs};
 use psboot_core::{home, version};
 use psboot_formats::pe;
 use std::fs;
@@ -30,7 +31,10 @@ type On<'a> = dyn Fn(&Path) -> Result<bool> + 'a;
 pub fn update(o: &Opts, given: Option<&str>) -> Result {
     let (src, data) = source(given)?;
     let found = esp(o);
-    let started = if given_esp(o).is_none() { home::started_from() } else { None };
+    let started = match given_esp(o) {
+        Some(_) => None,
+        None => home::started_from().or_else(|| found.is_err().then(on_root_disk).flatten()),
+    };
     // An error of the outer Result: the ESP is not to be had.
     let on_started = |dev: &Path, on: &On| match found.as_ref().ok().filter(|e| is_on(e, dev)) {
         Some(e) => Ok(on(e)),
@@ -45,6 +49,16 @@ pub fn update(o: &Opts, given: Option<&str>) -> Result {
             bios::refresh(top, from).map(|()| true)
         }
     })
+}
+
+/// The ESP with psboot on the disk of the system's root (/sysroot, an image's), for one that mounts none, where psboot
+/// was started from elsewhere: a PS5's from /data.
+fn on_root_disk() -> Option<PathBuf> {
+    let mountinfo = fs::read_to_string("/proc/self/mountinfo").ok()?;
+    let root = fs::canonicalize(bios::mount_of(&mountinfo, "/sysroot")?.3).ok()?;
+    let has = |top: &Path| Ok(!copies(top).is_empty());
+    let fat = |d: &Path| probe(d).is_some_and(|f| f.kind == "vfat");
+    Sysfs.colocated(&root, &|d| fat(d) && crate::count::on_dev(d, false, has) == Ok(true))
 }
 
 /// The ESP psboot was started from, else the one that is mounted: another system's may be, and have a psboot too.

@@ -68,8 +68,8 @@ the UKI's `.psbver` section, else psboot-stub's version), never an older one aft
 with a signed one; `psboot/uboot-shim` comes along from beside it, and so does each plugin (`*.psb`) that is on the ESP
 already, from the file of the same name beside it, and on an Apple Silicon Mac `m1n1/boot.bin`
 ([platforms](https://github.com/psboot-dev/platforms/tree/main/asahi)). The ESP is the one psboot was started from
-(`LoaderDevicePartUUID`), unless that is on a USB drive or has no psboot, else the one that is mounted. Nothing is
-written without room for all of it.
+(`LoaderDevicePartUUID`), unless that is on a USB drive or has no psboot, else the one that is mounted, else the one on
+the disk of the system's root. Nothing is written without room for all of it.
 
 The way back: the psboot.efi before stays beside the new one as `psboot.efi.old` where the ESP has room.
 Copy it over the new one, from another system where psboot does not start, and `systemctl mask psboot-update` before

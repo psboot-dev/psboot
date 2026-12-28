@@ -35,7 +35,7 @@ pub struct Place {
 }
 
 /// A line of mountinfo: the mount's root, its point, the file system's kind and device.
-fn mount_of<'a>(mountinfo: &'a str, p: &str) -> Option<(String, String, &'a str, String)> {
+pub(crate) fn mount_of<'a>(mountinfo: &'a str, p: &str) -> Option<(String, String, &'a str, String)> {
     let plain = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\");
     let lines = mountinfo.lines().filter_map(|l| {
         let (l, fs) = l.split_once(" - ")?;
