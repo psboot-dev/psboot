@@ -14,6 +14,9 @@ pub struct Part {
     pub entry: Entry,
 }
 
+/// The most partitions of an MBR disk that are looked at: more than Linux's own SCSI disks had.
+const MBR_MAX: u32 = 32;
+
 /// Where the disks are.
 pub trait Disks {
     /// Whole disks with their logical sector size, in the order to look at them.
@@ -58,6 +61,37 @@ pub trait Disks {
         self.disks().iter().find(|d| has(d)).and_then(|(disk, _)| self.partition(disk, n))
     }
 
+    /// The partitions of an MBR disk by the types a GPT has for theirs: ef is an ESP, ea /boot on its own, and any
+    /// other Linux data, the logical ones too.
+    fn mbr_partitions(&self, disk: &Path, sector: u64) -> Vec<Part> {
+        let mut b = vec![0; sector as usize];
+        let read = gpt::sector_ok(sector) && fs::File::open(disk).is_ok_and(|f| f.read_exact_at(&mut b, 0).is_ok());
+        let kinds = [0, 1, 2, 3].map(|i| b.get(450 + 16 * i).copied().unwrap_or(0));
+        if !read || b[510..512] != [0x55, 0xaa] || kinds.contains(&0xee) {
+            return vec![];
+        }
+        let node = self.nodes(disk);
+        let part = |n: u32| {
+            let kind = match kinds.get(n as usize - 1) {
+                Some(0) => return None,
+                Some(0xef) => ESP,
+                Some(0xea) => XBOOTLDR,
+                _ => gpt::LINUX_DATA,
+            };
+            let entry = Entry {
+                n,
+                kind: kind.into(),
+                uuid: String::new(),
+                name: String::new(),
+                first_lba: 0,
+                last_lba: 0,
+                attrs: 0,
+            };
+            Some(Part { dev: node(n)?, entry })
+        };
+        (1..=MBR_MAX).filter_map(part).collect()
+    }
+
     /// LABEL= and UUID= name file systems, PARTLABEL= and PARTUUID= GPT
     /// partitions, PARTUUID= an MBR one too ([`Disks::mbr`]),
     /// anything else a block device node. LABEL= and PARTLABEL= stand in for each other
@@ -94,7 +128,10 @@ pub trait Disks {
     /// On the first disk with one that boots, the first partition of [`TYPES`], in that order, that does.
     fn by_type(&self, boots: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
         self.disks().into_iter().find_map(|(disk, sector)| {
-            let parts = self.partitions_of(&disk, sector);
+            let mut parts = self.partitions_of(&disk, sector);
+            if parts.is_empty() {
+                parts = self.mbr_partitions(&disk, sector);
+            }
             TYPES.iter().find_map(|t| {
                 let mut of = parts.iter().filter(|p| p.entry.kind == *t && probe(&p.dev).is_some());
                 of.find(|p| boots(&p.dev)).map(|p| p.dev.clone())
@@ -374,6 +411,46 @@ mod tests {
         assert_eq!(found(&["other-p1", "other-p2"]).as_deref(), Some("other-p2"));
         assert_eq!(found(&["other-p1"]).as_deref(), Some("other-p1"));
         assert_eq!(found(&[]), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An MBR disk's partitions go as a GPT disk's do: ea, ef, then the others, logical ones too.
+    #[test]
+    fn by_type_on_an_mbr_disk() {
+        struct Mbr(PathBuf);
+        impl Disks for Mbr {
+            fn disks(&self) -> Vec<(PathBuf, u64)> {
+                vec![(self.0.clone(), 512)]
+            }
+            fn partition(&self, _: &Path, n: u32) -> Option<PathBuf> {
+                Some(PathBuf::from(format!("{}-p{n}", self.0.display()))).filter(|p| p.exists())
+            }
+            fn devices(&self) -> Vec<PathBuf> {
+                vec![]
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("psboot-by-type-mbr-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut fs_on = vec![0; crate::probe::PROBE];
+        fs_on[3..11].copy_from_slice(b"EXFAT   ");
+        let img = dir.join("disk");
+        fs::File::create(&img).unwrap().set_len(32 << 20).unwrap();
+        let mut c = Command::new("sfdisk").arg("--quiet").arg(&img).stdin(Stdio::piped()).spawn().unwrap();
+        let table =
+            "label: dos\nsize=4MiB, type=83\nsize=4MiB, type=ef\nsize=4MiB, type=ea\ntype=5\nsize=4MiB, type=83\n";
+        c.stdin.take().unwrap().write_all(table.as_bytes()).unwrap();
+        assert!(c.wait().unwrap().success());
+        for n in [1, 2, 3, 5] {
+            fs::write(dir.join(format!("disk-p{n}")), &fs_on).unwrap();
+        }
+        let d = Mbr(img);
+        let found = |boots: &[u32]| {
+            let at = d.by_type(&|p| boots.iter().any(|n| p.ends_with(format!("disk-p{n}"))));
+            at.and_then(|p| p.to_str()?.rsplit_once('p')?.1.parse::<u32>().ok())
+        };
+        assert_eq!(found(&[1, 2, 3, 5]), Some(3));
+        assert_eq!(found(&[1, 2, 5]), Some(2));
+        assert_eq!((found(&[1, 5]), found(&[5]), found(&[])), (Some(1), Some(5), None));
         fs::remove_dir_all(dir).unwrap();
     }
 
