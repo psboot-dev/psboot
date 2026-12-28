@@ -28,6 +28,12 @@ ln -sfn /nix/store/system /run/booted-system
 exec /usr/lib/systemd/systemd
 INIT
     sudo chmod +x "$r/nix/store/system/init"
+    # As nami's, which then makes it read-only.
+    sudo mkdir -p "$r/etc/systemd/system/sysinit.target.wants"
+    printf '%s\n' '[Unit]' DefaultDependencies=no After=psboot-kernel.service '[Service]' Type=oneshot \
+        "ExecStart=/bin/sh -c 'mountpoint -q /nix/store || mount --bind /nix/store /nix/store'" \
+        | sudo tee "$r/etc/systemd/system/nami-store.service" > /dev/null
+    sudo ln -s ../nami-store.service "$r/etc/systemd/system/sysinit.target.wants/"
     mkdir -p "$i"/{bin,dev,proc,sys,run,lib/modules,newroot,nix/store} "$W/iso/nami" "$e/loader/entries" "$e/nami/1"
     cp "$(command -v busybox)" "$i/bin/busybox"
     # Not the USB drive's, as its list has not all of a Mac's: those come by the devices.
@@ -83,7 +89,7 @@ say() { echo "PSBOOT-TEST $*"; }
 say uname "$k"
 say modules "$(systemctl is-active psboot-kernel.service)" "$(grep -c "psboot-kernel/modules\|/modules.*lib/modules" /proc/self/mountinfo)"
 say own "$([ -e /run/booted-system ] && echo there)"
-say modprobe "$(systemctl is-active psboot-early.service)"
+say modprobe "$(systemctl is-active psboot-early.service)" "$(modprobe ifb && echo late)"
 say network "$(cd /sys/class/net && echo *)"
 say left "$([ -e /dev/psboot-run ] && echo /dev/psboot-run)"
 systemctl list-units --failed --no-legend --plain | sed 's/^/PSBOOT-TEST failed /'
@@ -129,7 +135,7 @@ check() { grep -aq "$1" <<<"$log" || { echo "$2"; bad=1; }; }
 check "PSBOOT-TEST uname $want" "not booted on $want"
 check "PSBOOT-TEST modules active [1-9]" "the bundle's modules are not bound"
 check "PSBOOT-TEST own there" "the system's own /run is hidden"
-check "PSBOOT-TEST modprobe active" "no module loaded from the bundle before udev"
+check "PSBOOT-TEST modprobe active late" "no module loaded from the bundle, before udev or after"
 check "PSBOOT-TEST network .*en" "no driver loaded for the network's device"
 check "PSBOOT-TEST left *$" "the bundle's /run is still below /dev"
 check "PSBOOT-TEST done" "not up"

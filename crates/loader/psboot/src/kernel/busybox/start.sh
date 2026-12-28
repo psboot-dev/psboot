@@ -10,7 +10,9 @@ exec() {
 	# bash has start.sh open.
 	umount -l "$run"
 	rmdir "$run"
-	# Before any unit: this system's own load modules without waiting for psboot-kernel.service.
+	# Before any unit: this system's own load modules without waiting for psboot-kernel.service. One of them mounts the
+	# store over itself, unless it is a mount already, and would hide the modules in it.
+	[ ! -d /nix/store ] || mountpoint -q /nix/store || mount --bind /nix/store /nix/store
 	"$BASH" /run/psboot-kernel/os.sh || :
 	builtin exec "$@"
 }
