@@ -22,7 +22,8 @@ none does, or the last two say 0 (`menu-hidden`), there is no menu, as in system
 - a key is held as psboot starts (on a serial console, one typed before) or as psboot-stub starts it from the
   firmware, which has the keyboard sooner than Linux on some machines. Hold Space: where psboot-stub starts the OS
   itself (`psboot.direct`) it sees Shift, Ctrl or Alt alone only on firmware that tells their state. Without a key:
-  `sudo bootctl set-timeout-oneshot 10` or `sudo psbootctl once psboot.menu=10`
+  `sudo bootctl set-timeout-oneshot 10` or `sudo psbootctl once psboot.menu=10`. A key that comes only while the
+  entry loads brings the menu of psboot's Linux where the machine has a TPM, as the entry is measured by then
 - a game pad's button is held (not its d-pad or stick). Where psboot-stub starts the OS itself it sees one of the first
   16 buttons of a USB pad or joystick (HID, or an Xbox 360 pad with its cable) that the firmware has set up; any other
   pad, over Bluetooth or a receiver of Xbox pads or an Xbox One's or later, needs `psboot.direct=0` or a timeout. A
@@ -44,7 +45,8 @@ where that has neither, from the root the menu starts on:
 
 Windows, macOS, the firmware's setup, Restart and Shut down have systemd-boot's ids (`auto-windows`, `auto-osx`,
 `auto-reboot-to-firmware-setup`, `auto-reboot`, `auto-poweroff`) for `bootctl` and
-`systemctl reboot --boot-loader-entry=`; the last three only for one boot.
+`systemctl reboot --boot-loader-entry=`; the last three only for one boot. `auto-windows` and `auto-osx` are there
+only with their plugins (`windows`, `apple`): without one the default is as if none was named.
 
 | Option | |
 |---|---|
