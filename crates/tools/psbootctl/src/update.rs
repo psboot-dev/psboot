@@ -46,9 +46,10 @@ pub fn update(o: &Opts, given: Option<&str>) -> Result {
     update_first(o, on_started, &found, &|top| match copies(top).is_empty() {
         true => Ok(false),
         false => {
-            update_on(top, &src, &data, &space(top)?, o.graceful)?;
-            let from = read(&top.join(crate::OWN)).is_ok_and(|b| b == data).then_some(&*src);
-            bios::refresh(top, from)?;
+            if !update_on(top, &src, &data, &space(top)?, o.graceful)? {
+                let from = read(&top.join(crate::OWN)).is_ok_and(|b| b == data).then_some(&*src);
+                bios::refresh(top, from)?;
+            }
             keep_logo(top);
             Ok(true)
         }
@@ -158,8 +159,8 @@ fn room<'a>(files: impl Iterator<Item = &'a File>, block: u64) -> u64 {
 }
 
 /// psboot's copies on `esp`, and what starts them, from `src`, whose bytes are `data`, and the files beside it. All is
-/// read before anything is written.
-fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool) -> Result {
+/// read before anything is written. Whether that was an MBR's boot code too.
+fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool) -> Result<bool> {
     let new = version_of(data);
     let (mut left, mut older) = (false, vec![]);
     for p in copies(esp) {
@@ -206,13 +207,19 @@ fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool)
         no_wifi(esp, src).into_iter().for_each(|l| println!("{l}"));
     }
     if files.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     if space.read_only {
-        return not_now(graceful, format!("{}: mounted read-only", esp.display()));
+        return not_now(graceful, format!("{}: mounted read-only", esp.display())).map(|()| false);
     }
-    if room(files.iter(), space.block) > space.free {
-        let without = room(files.iter().filter(|f| !f.spare), space.block);
+    // The one an MBR starts is written first, beside the one there, and takes its place last.
+    let own = esp.join(crate::OWN);
+    let mbr = bios::started(esp).filter(|_| files.iter().any(|f| f.to == own));
+    let by_mbr = mbr.is_some();
+    let last: Vec<File> = files.extract_if(.., |f| by_mbr && f.to.parent() == own.parent()).collect();
+    let beside = if by_mbr { room(last[1..].iter(), space.block) } else { 0 };
+    if beside + room(files.iter(), space.block) > space.free {
+        let without = beside + room(files.iter().filter(|f| !f.spare), space.block);
         if without > space.free {
             let kib = |b: u64| b.div_ceil(1024);
             let (need, free) = (kib(without), kib(space.free));
@@ -221,14 +228,19 @@ fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool)
         files.retain(|f| !f.spare);
         println!("{}: no room to keep the psboot.efi before as {BEFORE}", esp.display());
     }
+    let next = mbr.map(|p| bios::next(p, src, data)).transpose()?;
     for f in files {
         put(&f.to, &f.data)?;
         println!("{}", f.said);
     }
+    if let Some(n) = next {
+        n.put()?;
+        last.iter().for_each(|f| println!("{}", f.said));
+    }
     if wrote {
         refresh_self(data);
     }
-    Ok(())
+    Ok(by_mbr)
 }
 
 /// Whether a PE32+ file has a certificate table, as a signed one does.

@@ -35,15 +35,21 @@ pub struct Place {
 }
 
 /// A line of mountinfo: the mount's root, its point, the file system's kind and device.
-pub(crate) fn mount_of<'a>(mountinfo: &'a str, p: &str) -> Option<(String, String, &'a str, String)> {
+type Mount<'a> = (String, String, &'a str, String);
+
+fn mounts(mountinfo: &str) -> impl Iterator<Item = Mount<'_>> {
     let plain = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\");
-    let lines = mountinfo.lines().filter_map(|l| {
+    mountinfo.lines().filter_map(move |l| {
         let (l, fs) = l.split_once(" - ")?;
         let (mut l, mut fs) = (l.split(' ').skip(3), fs.split(' '));
         Some((plain(l.next()?), plain(l.next()?), fs.next()?, plain(fs.next()?)))
-    });
+    })
+}
+
+/// The mount `p` is on.
+pub(crate) fn mount_of<'a>(mountinfo: &'a str, p: &str) -> Option<Mount<'a>> {
     // The longest, and of the same ones the last, which covers the others.
-    lines.filter(|(_, at, ..)| Path::new(p).starts_with(at)).max_by_key(|(_, at, ..)| at.len())
+    mounts(mountinfo).filter(|(_, at, ..)| Path::new(p).starts_with(at)).max_by_key(|(_, at, ..)| at.len())
 }
 
 /// `dir`'s place, on a partition of a disk.
@@ -71,6 +77,11 @@ fn place(dir: &Path) -> Result<Place> {
     let part = Part::new(&partuuid, p.n, p.start, p.size).ok_or("a bad partition UUID")?;
     let on = on.trim_end_matches('/').to_string();
     Ok(Place { dir: dir.into(), disk: p.disk, sector: p.sector, part, partuuid, fs: fs.into(), on })
+}
+
+/// The place on `dir` that its disk's MBR starts psboot from.
+pub fn started(dir: &Path) -> Option<Place> {
+    place(dir).ok().filter(Place::is_installed)
 }
 
 /// Where `psbootctl install` puts psboot for the MBR of `disk`, or of the disk that has psboot's MBR when none is
@@ -150,10 +161,14 @@ impl Place {
         format!("psboot.dir=PARTUUID={}:{}/psboot", self.partuuid, self.on)
     }
 
+    /// The boot code on its disk, where that is psboot's.
+    fn on_disk(&self) -> Option<Vec<u8>> {
+        bios::installed(&self.open(false).ok()?).ok()?
+    }
+
     /// The boot code on its disk, where that is psboot's for this place.
     fn installed(&self) -> Option<Vec<u8>> {
-        let b = bios::installed(&self.open(false).ok()?).ok()??;
-        bios::line(&b).split_whitespace().any(|w| w == self.dir_option()).then_some(b)
+        self.on_disk().filter(|b| bios::line(b).split_whitespace().any(|w| w == self.dir_option()))
     }
 
     fn is_installed(&self) -> bool {
@@ -170,12 +185,24 @@ impl Place {
         Ok(s)
     }
 
-    /// psboot.efi's blocks for the MBR's code, as the disk has them.
-    fn blocks(&self, data: &[u8]) -> Result<App> {
+    /// The shim that comes with `src`; the one in the boot code `have` where that has no room.
+    fn newer_shim(&self, src: Option<&Path>, have: Vec<u8>) -> Result<Vec<u8>> {
+        let Some(new) = src.and_then(|s| shim(s).ok()) else { return Ok(have) };
+        match bios::fits(&self.open(false)?, self.sector, new.len()) {
+            Ok(()) => Ok(new),
+            Err(e) => {
+                println!("{}: the uboot-shim there stays", self.at(e));
+                Ok(have)
+            }
+        }
+    }
+
+    /// The blocks of `file`, whose bytes are `data`, for the MBR's code, as the disk has them.
+    fn blocks(&self, file: &Path, data: &[u8]) -> Result<App> {
         if self.fs == "btrfs" {
             return Err("btrfs moves its blocks".into());
         }
-        let f = File::open(self.file()).map_err(|e| e.to_string())?;
+        let f = File::open(file).map_err(|e| e.to_string())?;
         f.sync_all().map_err(|e| e.to_string())?;
         let (size, blocks) = fibmap(&f, data.len()).map_err(|e| format!("its blocks: {e}"))?;
         let app = App::new(data.len(), blocks, size / bios::SECTOR as u32, self.part.start);
@@ -212,13 +239,13 @@ impl Place {
         Ok(())
     }
 
-    /// `shim` made the boot code for the psboot.efi here, and how that is read.
-    fn code(&self, shim: &[u8]) -> Result<(Vec<u8>, String)> {
-        let data = read(&self.file())?;
+    /// `shim` made the boot code for the psboot.efi here, now in `at`, and how that is read.
+    fn code(&self, shim: &[u8], at: &Path) -> Result<(Vec<u8>, String)> {
+        let data = read(at)?;
         let file = format!("{}/{OWN}", self.on).replace('/', "\\");
         let option = load::option("psboot", &self.part, &file, &[]);
         let option = option.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        let (blocks, path) = (self.blocks(&data), self.by_path());
+        let (blocks, path) = (self.blocks(at, &data), self.by_path());
         let mut line = self.dir_option();
         if blocks.is_ok() {
             line.push_str(&format!("\nefi_crc={:x}", crc32(&data)));
@@ -236,34 +263,132 @@ impl Place {
         Ok((code, how))
     }
 
-    /// The boot code for the psboot.efi that is here now, on the disk; what was there before is kept for `remove`.
-    pub fn write(&self, shim: &[u8]) -> Result {
-        let _ = File::open(&self.dir).map(|f| unsafe { libc::syncfs(f.as_raw_fd()) });
-        let (code, how) = self.code(shim)?;
-        let disk = self.open(true)?;
-        if bios::installed(&disk).map_err(|e| self.at(e))?.is_none() {
-            let old = bios::saved(&disk, self.sector, code.len()).map_err(|e| self.at(e))?;
-            put(&self.dir.join(BEFORE), &old)?;
+    /// `data` as the next psboot.efi here, with `shim`: beside the one there, and its boot code made. An error leaves
+    /// both as they are.
+    pub fn next(self, data: &[u8], shim: &[u8]) -> Result<Next> {
+        let own = self.file();
+        let there = fs::read(&own).is_ok_and(|b| b == data) && self.blocks(&own, data).is_ok();
+        let new = if there { own } else { own.with_extension("efi.new") };
+        let mut next = Next { place: self, new, code: vec![], how: String::new() };
+        if !there {
+            put(&next.new, data)?;
         }
-        bios::write(&disk, self.sector, &code).map_err(|e| self.at(e))?;
+        (next.code, next.how) = next.place.code(shim, &next.new)?;
+        Ok(next)
+    }
+
+    /// The boot code `code` on the disk, for the psboot.efi that is here now; what was there before is kept for
+    /// `remove`.
+    fn write(&self, code: &[u8], how: &str) -> Result {
+        let _ = File::open(&self.dir).map(|f| unsafe { libc::syncfs(f.as_raw_fd()) });
+        let disk = self.open(true)?;
+        self.keep(&disk, code.len())?;
+        bios::write(&disk, self.sector, code).map_err(|e| self.at(e))?;
         pin(&self.file(), true);
-        println!("{}: its MBR starts {}, {how}", self.disk.display(), self.file().display());
+        println!("{}", self.says(how));
         Ok(())
+    }
+
+    /// The boot code from before psboot in [`BEFORE`], for `remove`.
+    fn keep(&self, disk: &File, len: usize) -> Result {
+        let old = self.dir.join(BEFORE);
+        let Some(b) = bios::installed(disk).map_err(|e| self.at(e))? else {
+            let now = bios::saved(disk, self.sector, len).map_err(|e| self.at(e))?;
+            if fs::read(&old).is_ok_and(|b| bios::cut_short(&now, &b)) {
+                return Ok(());
+            }
+            return put(&old, &now);
+        };
+        // Another place's, the first of which has it.
+        if let Some(dir) = named(&b).filter(|_| !old.is_file()) {
+            match mounted(&dir).and_then(|d| fs::read(d.join("boot-sector.old")).ok()) {
+                Some(b) => put(&old, &b)?,
+                None => println!(
+                    "warning: the boot code from before psboot is in {dir}/boot-sector.old, which psbootctl remove \
+                     needs as {}",
+                    old.display()
+                ),
+            }
+        }
+        Ok(())
+    }
+
+    /// What `install`, `update` and `status` say of the MBR.
+    fn says(&self, how: &str) -> String {
+        format!("{}: its MBR starts {}, {how}", self.disk.display(), self.file().display())
     }
 }
 
-/// After an update of the psboot on `dir`: the boot code of its disk, where psboot.efi's blocks or the shim changed.
-/// `src`: where the psboot.efi there comes from.
+/// A psboot.efi beside the one its disk's MBR starts, or that one, and the boot code for it.
+pub struct Next {
+    place: Place,
+    new: PathBuf,
+    code: Vec<u8>,
+    how: String,
+}
+
+impl Next {
+    /// In place of the one there, which stays as psboot.efi.old: the MBR names its blocks until the boot code is
+    /// written.
+    pub fn put(self) -> Result {
+        let own = self.place.file();
+        let at = |e: std::io::Error| format!("{}: {e}", own.display());
+        if self.new != own {
+            if own.is_file() {
+                let old = own.with_file_name(update::BEFORE);
+                pin(&own, false);
+                let _ = fs::remove_file(&old);
+                // FAT has no links.
+                fs::hard_link(&own, &old).or_else(|_| fs::rename(&own, &old)).map_err(at)?;
+            }
+            fs::rename(&self.new, &own).map_err(at)?;
+        }
+        self.place.write(&self.code, &self.how)
+    }
+}
+
+impl Drop for Next {
+    fn drop(&mut self) {
+        if self.new != self.place.file() {
+            let _ = fs::remove_file(&self.new);
+        }
+    }
+}
+
+/// psboot's directory, as boot code names it.
+fn named(code: &[u8]) -> Option<String> {
+    bios::line(code).split_whitespace().find_map(|w| w.strip_prefix("psboot.dir=").map(String::from))
+}
+
+/// The directory [`named`], where its file system is mounted.
+fn mounted(dir: &str) -> Option<PathBuf> {
+    let (uuid, path) = dir.strip_prefix("PARTUUID=")?.split_once(':')?;
+    let mountinfo = fs::read_to_string("/proc/self/mountinfo").ok()?;
+    mounts(&mountinfo).find_map(|(_, point, ..)| {
+        let p = place(Path::new(&point)).ok().filter(|p| p.partuuid == uuid)?;
+        Some(Path::new(&point).join(Path::new(path).strip_prefix(format!("{}/", p.on)).ok()?))
+    })
+}
+
+/// `data` from `src` as the next psboot.efi at `p`, which its disk's MBR starts.
+pub fn next(p: Place, src: &Path, data: &[u8]) -> Result<Next> {
+    let have = p.installed().ok_or("the MBR changed meanwhile")?;
+    let shim = p.newer_shim(Some(src), have)?;
+    p.next(data, &shim).map_err(|e| format!("{e}: psboot and the boot code stay as they are"))
+}
+
+/// The boot code of the disk `dir` is on, where the blocks of the psboot.efi there or the shim changed. `src`: where
+/// that psboot.efi comes from.
 pub fn refresh(dir: &Path, src: Option<&Path>) -> Result {
     let Ok(p) = place(dir) else { return Ok(()) };
     let Some(have) = p.installed().filter(|_| p.file().is_file()) else { return Ok(()) };
-    let shim = src.and_then(|s| shim(s).ok()).unwrap_or_else(|| have.clone());
-    let (code, _) = p.code(&shim)?;
+    let shim = p.newer_shim(src, have.clone())?;
+    let (code, how) = p.code(&shim, &p.file())?;
     if same(&have, &code) {
         pin(&p.file(), true);
         return Ok(());
     }
-    p.write(&shim)
+    p.write(&code, &how)
 }
 
 /// The boot code read from a disk and one to write: the first may end up to 15 bytes later.
@@ -299,12 +424,12 @@ pub fn undo(dir: &Path, force: bool) -> Result {
 pub fn status(dir: &Path) -> Option<String> {
     let p = place(dir).ok()?;
     let have = p.installed()?;
-    let how = match p.code(&have) {
+    let how = match p.code(&have, &p.file()) {
         Ok((code, how)) if same(&have, &code) => how,
         Ok(_) => "but not as it is there now: psbootctl update".into(),
         Err(e) => e,
     };
-    Some(format!("{}: its MBR starts {}, {how}", p.disk.display(), p.file().display()))
+    Some(p.says(&how))
 }
 
 /// The devices of the btrfs on the partition `n` of `disk`.
@@ -380,5 +505,113 @@ mod tests {
         assert!(same(&[&code[..], &[0; 12]].concat(), &code));
         assert!(!same(&[&code[..], &[0; 16]].concat(), &code));
         assert!(!same(&[&code[..99], &[2]].concat(), &code));
+    }
+
+    /// A loop disk with an MBR and ext4 on its one partition, mounted.
+    struct Loop {
+        img: PathBuf,
+        dev: String,
+        at: PathBuf,
+    }
+
+    fn run(cmd: &str, args: &[&str]) -> String {
+        let o = std::process::Command::new(cmd).args(args).output().unwrap();
+        assert!(o.status.success(), "{cmd} {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    impl Loop {
+        fn new() -> Loop {
+            let at = std::env::temp_dir().join(format!("psbootctl-loop-{}", std::process::id()));
+            fs::create_dir_all(&at).unwrap();
+            let img = at.with_extension("img");
+            let f = File::create(&img).unwrap();
+            f.set_len(64 << 20).unwrap();
+            f.write_all_at(&[b'G'; 0x1b8], 0).unwrap();
+            f.write_all_at(&[b'C'; 2047 * 512], 512).unwrap();
+            f.write_all_at(&[0x83, 0, 0, 0, 0, 8, 0, 0, 0, 0xf0, 1, 0], 0x1c2).unwrap();
+            f.write_all_at(&[0x55, 0xaa], 0x1fe).unwrap();
+            let dev = run("losetup", &["-f", "--show", img.to_str().unwrap()]);
+            let d = Loop { img, dev, at };
+            run("partx", &["-a", &d.dev]);
+            let part = format!("{}p1", d.dev);
+            run("mkfs.ext4", &["-q", &part]);
+            run("mount", &[&part, d.at.to_str().unwrap()]);
+            d
+        }
+
+        fn start(&self) -> Vec<u8> {
+            run("sync", &[]);
+            fs::read(&self.dev).unwrap()[..1 << 20].to_vec()
+        }
+
+        /// What the MBR's code would read as psboot.efi.
+        fn starts(&self) -> Vec<u8> {
+            let code = place(&self.at).unwrap().on_disk().unwrap();
+            let n = |at: usize, len: usize| code[at..at + len].iter().rev().fold(0, |n, b| n << 8 | *b as u64);
+            let extents = (0..42).map(|i| (n(2048 + 12 * i, 8), n(2056 + 12 * i, 4) as u32)).filter(|e| e.1 != 0);
+            App { size: n(0x21c, 4) as u32, extents: extents.collect() }.read(&File::open(&self.dev).unwrap()).unwrap()
+        }
+    }
+
+    impl Drop for Loop {
+        fn drop(&mut self) {
+            for (cmd, arg) in [("umount", self.at.to_str().unwrap()), ("partx", "-d"), ("losetup", "-d")] {
+                let dev = (cmd != "umount").then_some(&self.dev);
+                let _ = std::process::Command::new(cmd).arg(arg).args(dev).status();
+            }
+            let _ = (fs::remove_file(&self.img), fs::remove_dir(&self.at));
+        }
+    }
+
+    fn shim_of(len: usize, fill: u8) -> Vec<u8> {
+        let mut s = vec![fill; len];
+        s[0x100..0x11c].copy_from_slice(b"psboot: cannot read the shim");
+        s[0x1b0..0x1b8].fill(0);
+        s[0x1f1] = 5;
+        s[0x1f4..0x1f8].copy_from_slice(&((len as u32 - 3072) / 16).to_le_bytes());
+        s[0x1fe..0x200].copy_from_slice(&[0x55, 0xaa]);
+        s
+    }
+
+    #[test]
+    #[ignore = "needs root, losetup and ext4"]
+    fn the_mbr_starts_a_whole_psboot_efi_at_each_step() {
+        let d = Loop::new();
+        let before = d.start();
+        let (own, old) = (d.at.join(OWN), d.at.join(OWN).with_file_name(update::BEFORE));
+        let (v1, v2, v3) = (vec![1; 3 << 20], vec![2; 3 << 20], vec![3; 2 << 20]);
+        let shim = shim_of(800 << 10, 7);
+        place(&d.at).unwrap().next(&v1, &shim).unwrap().put().unwrap();
+        assert!(started(&d.at).is_some() && d.starts() == v1);
+
+        // Up to the boot code, the MBR has the blocks of the one before.
+        let beside = place(&d.at).unwrap().next(&v2, &shim).unwrap();
+        assert!(d.starts() == v1 && read(&own).unwrap() == v1);
+        drop(beside);
+        assert_eq!(fs::read_dir(own.parent().unwrap()).unwrap().count(), 1, "nothing left of it");
+        let was = place(&d.at).unwrap().on_disk().unwrap();
+        place(&d.at).unwrap().next(&v2, &shim).unwrap().put().unwrap();
+        assert!(d.starts() == v2 && read(&own).unwrap() == v2 && read(&old).unwrap() == v1);
+        bios::write(&File::options().read(true).write(true).open(&d.dev).unwrap(), 512, &was).unwrap();
+        assert!(d.starts() == v1, "its blocks are psboot.efi.old's");
+
+        // A shim with no room: the one there, for the new psboot.efi.
+        let src = d.at.join("new/psboot.efi");
+        put(&src, &v3).unwrap();
+        put(&src.with_file_name("uboot-shim"), &shim_of(2 << 20, 9)).unwrap();
+        next(started(&d.at).unwrap(), &src, &v3).unwrap().put().unwrap();
+        assert!(d.starts() == v3 && place(&d.at).unwrap().on_disk().unwrap()[4096..] == shim[4096..]);
+
+        // Installed again after an install that ended before the MBR.
+        File::options().write(true).open(&d.dev).unwrap().write_all_at(&[b'G'; 0x1b8], 0).unwrap();
+        place(&d.at).unwrap().next(&v3, &shim).unwrap().put().unwrap();
+        // Then in another directory, whose removal brings back what was there before both.
+        let sub = d.at.join("sub");
+        fs::create_dir(&sub).unwrap();
+        place(&sub).unwrap().next(&v1, &shim).unwrap().put().unwrap();
+        assert!(started(&d.at).is_none());
+        undo(&sub, false).unwrap();
+        assert!(d.start() == before);
     }
 }

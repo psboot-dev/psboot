@@ -291,8 +291,7 @@ fn install(o: &Opts, given: Option<&str>, disk: Option<&str>) -> Result {
     if let Some(l) = other.filter(|_| !o.force) {
         return Err(format!("{} is {l}: --force to put psboot over it", to.display()));
     }
-    put(&to, &data)?;
-    println!("{}: psboot from {}", to.display(), src.display());
+    let next = mbr.map(|(shim, p)| p.next(&data, &shim)).transpose()?;
     if efivar::secure_boot() && !signed(&data) {
         println!("warning: Secure Boot is on and {} is not signed: the firmware does not start it", src.display());
     }
@@ -307,9 +306,11 @@ fn install(o: &Opts, given: Option<&str>, disk: Option<&str>) -> Result {
             println!("{}", to.display());
         }
     }
-    if let Some((shim, p)) = mbr {
-        p.write(&shim)?;
+    match next {
+        Some(n) => n.put()?,
+        None => put(&to, &data)?,
     }
+    println!("{}: psboot from {}", to.display(), src.display());
     update::keep_logo(&esp);
     if let Some(at) = entry {
         let n = bootvar::add(&at, &own, LABEL)
@@ -329,7 +330,9 @@ fn remove(o: &Opts) -> Result {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("{}: {e}", own.display())),
     }
-    let _ = fs::remove_file(own.with_file_name(BEFORE));
+    for old in [BEFORE, "psboot.efi.new"] {
+        let _ = fs::remove_file(own.with_file_name(old));
+    }
     let _ = fs::remove_dir(own.parent().unwrap());
     let _ = fs::remove_dir_all(esp.join("psboot/cache"));
     if efivar::there() {
