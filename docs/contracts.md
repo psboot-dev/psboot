@@ -338,7 +338,7 @@ What the other repositories run of psboot's checkout, and the inputs they set. E
 
 | Command | Inputs set by other repositories | Gives | Run by |
 |---|---|---|---|
-| `build/psboot.sh x86_64\|aarch64 <kernel-out> <out>` | `PSBOOT_WITH`, `PSBOOT_HOSTAP`, `PSBOOT_FEATURES`, psboot-build's (`PSBOOT_INSTALLER`, `PSBOOT_INSTALLER_CONF`, `PSBOOT_LOGO`) | `<out>/psboot-<arch>.zip` and the release's files | platforms asahi/build.sh |
+| `build/psboot.sh x86_64\|aarch64 <kernel-out> <out>` | `PSBOOT_WITH`, `PSBOOT_HOSTAP`, `PSBOOT_FEATURES`, `PSBOOT_CRATE`, psboot-build's (`PSBOOT_INSTALLER`, `PSBOOT_INSTALLER_CONF`, `PSBOOT_LOGO`) | `<out>/psboot-<arch>.zip` and the release's files | platforms asahi/build.sh |
 | `build/kernel.sh <out>` | `KERNEL_TREE`, `KERNEL_CONFIG` | `<out>/lib/modules/<kver>/` | platforms asahi/build.sh |
 | `build/hostap.sh <out>` | | `<out>/wpa_supplicant`, `<out>/hostapd` | platforms asahi/build.sh |
 | `build/install.sh x86_64\|aarch64` | `PSBOOT_FEATURES` | `target/<arch>-unknown-linux-musl/release/psboot-install` | platforms asahi/build.sh |

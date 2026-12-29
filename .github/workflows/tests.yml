@@ -158,14 +158,16 @@ jobs:
           repository: ${{ github.repository_owner }}/platforms
           ref: main
           path: platforms
-      - name: Its ps5 workspace against this pull request's crates
+      - name: Its workspace against this pull request's crates
         working-directory: platforms/ps5
         run: |
           sh ../../psboot/.github/rust.sh
           # The psboot repository its Cargo.lock pins, and the crates it takes from there that this checkout has.
-          url="$(sh stage1/psboot-rev.sh Cargo.lock | cut -d' ' -f1)"
+          lock=Cargo.lock
+          [ -e "$lock" ] || lock=../Cargo.lock
+          url="$(sh stage1/psboot-rev.sh "$lock" | cut -d' ' -f1)"
           pinned="$(awk -v s="source = \"git+$url" '/^name = /{n=$3} index($0, s "?") == 1 || index($0, s "#") == 1 {
-            gsub(/"/, "", n); print n }' Cargo.lock | sort -u)"
+            gsub(/"/, "", n); print n }' "$lock" | sort -u)"
           patch=()
           while read -r name dir; do
             if grep -qx "$name" <<<"$pinned"; then patch+=(--config "patch.\"$url\".$name.path=\"$dir\""); fi
