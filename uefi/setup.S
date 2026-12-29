@@ -30,8 +30,9 @@ fail:	mov	$msg, %si
 	jmp	2b
 3:	hlt
 	jmp	3b
-/* cx sectors by the packet si, from the drive dl, in three tries: a BIOS may
- * change the packet's count and any register. Carry: not read. */
+/* cx sectors by the packet si, from the drive dl, in three tries, the drive
+ * reset after each: a BIOS may change the packet's count and any register.
+ * Carry: not read. */
 read:	mov	$3, %bx
 1:	mov	%cx, 2(%si)
 	pushal
@@ -39,8 +40,13 @@ read:	mov	$3, %bx
 	int	$0x13
 	popal
 	jnc	2f
+	pushal
+	xor	%ax, %ax
+	int	$0x13
+	popal
 	dec	%bx
 	jnz	1b
+	stc
 2:	ret
 msg:	.asciz	"psboot: cannot read the shim\r\n"
 	.org	0x1a8
@@ -221,27 +227,25 @@ load:
 	shr	$16, %eax
 	mov	%al, mgdt + 0x1c
 	mov	%ah, mgdt + 0x1f
-	movzwl	dcount, %ecx
-	shl	$8, %cx			/* words */
 	mov	$mgdt, %si
 	pushal
+	shl	$8, %cx			/* words */
 	mov	$0x87, %ah
 	int	$0x15
 	popal
 	jc	3f
-	movzwl	dcount, %eax
-	add	%eax, dlba
+	add	%ecx, dlba
 	adcl	$0, dlba + 4
-	sub	%eax, %ebp
-	shl	$9, %eax
-	add	%eax, %edi
+	sub	%ecx, %ebp
+	shl	$9, %ecx
+	add	%ecx, %edi
 	test	%ebp, %ebp
 	jnz	1b
 3:	ret
 
 	.balign 4
 ddap:	.byte	16, 0
-dcount:	.word	0
+	.word	0
 	.word	0, BUF
 dlba:	.quad	0
 mgdt:	.quad	0, 0
