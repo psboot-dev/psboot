@@ -12,7 +12,8 @@ use std::time::Duration;
 pub(crate) mod beep;
 mod device;
 mod devices;
-pub(crate) mod disk_svg;
+#[cfg(feature = "svg")]
+pub(crate) mod draw_svg;
 mod fb;
 pub(crate) mod files;
 mod kms;

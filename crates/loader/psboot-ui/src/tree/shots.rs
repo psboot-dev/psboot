@@ -32,6 +32,13 @@ mod firmware {
             (name, sum(&c.px))
         });
         assert!(themes == THEMES, "{themes:#x?}");
+        let t = crate::tree::prompt::tests::shipped(None);
+        let disks = [true, false].map(|drawn| {
+            let (mut c, mut f) = (gfx::Canvas::new(SIZE.0, SIZE.1), gfx::Fonts::new());
+            screens::frame(&mut c, &mut f, &mut Cache::default(), &t, "psboot", &disks(drawn), 0, None, &[], None, 0);
+            sum(&c.px)
+        });
+        assert!(disks == [DISKS.0, DISKS.1], "{disks:#x?}");
     }
 }
 

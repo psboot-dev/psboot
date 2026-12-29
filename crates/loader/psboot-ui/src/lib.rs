@@ -8,6 +8,7 @@ pub use psboot_formats::look::Look;
 
 mod bind;
 mod dialogs;
+mod disk_svg;
 mod entries;
 mod evdev;
 mod frame;
@@ -49,8 +50,8 @@ pub use uefi::{seed, typed_before};
 
 pub use sys::quiet;
 use sys::{
-    Inputs, Instant, Pixels, QUIET, Stdin, Term, Tty, beep, connected, console_tty, disk_svg, files, logo, menu_tty,
-    option, screen, screen_tty, serial, settle, size,
+    Inputs, Instant, Pixels, QUIET, Stdin, Term, Tty, beep, connected, console_tty, files, logo, menu_tty, option,
+    screen, screen_tty, serial, settle, size,
 };
 
 pub use menu::{Bar, Choice, Item, Menu, Os, Role, Typed, choose, leave, let_go};
