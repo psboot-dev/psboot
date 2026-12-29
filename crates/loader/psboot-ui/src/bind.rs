@@ -112,7 +112,8 @@ impl<A: Copy + PartialEq> Screen<A> {
     /// What a key typed on a terminal does.
     pub(crate) fn term(&self, k: T) -> Option<A> {
         let code = match k {
-            T::Char(c) => return self.char(c),
+            // Upper case too, unless that is another's: Caps Lock.
+            T::Char(c) => return self.char(c).or_else(|| self.char(c.to_ascii_lowercase())),
             T::Up => KEY_UP,
             T::Down => KEY_DOWN,
             T::Left => KEY_LEFT,
@@ -582,6 +583,10 @@ mod tests {
         // No character is a bind's and a typed key's.
         assert!(MENU.all().filter_map(|b| b.typed).all(|c| hot(c).is_none()));
         assert_eq!([T::Char('k'), T::Char('j')].map(|k| MENU.term(k)), [Some(Key::Up), Some(Key::Down)]);
+        assert_eq!(
+            ['K', 'J', 'E', 'D'].map(|c| MENU.term(T::Char(c))),
+            [Some(Key::Up), Some(Key::Down), Some(Key::Edit), None]
+        );
         assert!(keys(true, true).contains("\nO           \tshut down\n") && keys(true, true).lines().count() == 17);
         let locked = keys(false, false);
         assert!(locked.lines().count() == 15 && !locked.contains("\ne ") && !locked.contains("\nc "));

@@ -509,8 +509,16 @@ pub fn choose(menu: Menu) -> Choice {
             keys.extend(key(t, c, v, ctrl || alt).map(|key| (Press { key, hot, held: v == 2, theme: None }, name)));
         }
         let press = |key| Press { key, hot: None, held: false, theme: None };
-        for k in inputs.term() {
-            keys.push((Press { hot: term_hot(k), ..press(term_key(k)) }, burg_term_key(k)));
+        for (k, held) in inputs.term() {
+            // Held, it only moves on: it may have been pressed in the screen before.
+            let key = term_key(k);
+            keys.push(match held {
+                false => (Press { hot: term_hot(k), ..press(key) }, burg_term_key(k)),
+                true if matches!(key, Key::Up | Key::Down | Key::Left | Key::Right) => {
+                    (Press { held, ..press(key) }, None)
+                }
+                true => (Press { held, ..press(Key::Other) }, None),
+            });
         }
         // A key psboot leaves unbound does what a BURG theme binds to it.
         let mut presses: Vec<Press> = vec![];

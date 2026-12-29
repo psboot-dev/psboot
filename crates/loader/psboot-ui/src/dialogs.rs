@@ -48,6 +48,7 @@ const WAIT: Duration = Duration::from_millis(100);
 /// What came in during one turn of a dialog's loop.
 struct Turn {
     events: Vec<(u16, u16, i32)>,
+    /// Without what a held key repeats.
     term: Vec<line::Key>,
     /// The hint clicked, by its place.
     clicked: Option<usize>,
@@ -61,7 +62,8 @@ fn turn(inputs: &mut Inputs, out: &mut Out, cur: &mut Cursor, draw: impl FnOnce(
     draw(out, cur, changed);
     let (events, acts) = inputs.events(WAIT, cur);
     let clicked = clicked(out, cur, &acts);
-    Turn { events, term: inputs.term(), clicked }
+    let term = inputs.term().into_iter().filter(|k| !k.1).map(|k| k.0).collect();
+    Turn { events, term, clicked }
 }
 
 /// What the pointer did on a screen with hints: the one clicked, by its place; else the cursor is where it went.
@@ -248,7 +250,7 @@ fn page(title: &str, head: &str, text: &str, top: bool) {
         dirty |= out.pad(inputs.pad());
         let (events, acts) = inputs.events(WAIT, &mut cur);
         let done = clicked(&mut out, &cur, &acts).and_then(|i| bind::READ.hint(0, i)).filter(|a| *a == Read::Done);
-        let typed = inputs.term().into_iter().filter_map(|k| bind::READ.term(k));
+        let typed = inputs.term().into_iter().filter_map(|k| bind::READ.term(k.0));
         let keys = events.into_iter().filter_map(|(kind, code, v)| bind::READ.event(kind, code, v));
         for act in keys.chain(typed).chain(done) {
             let Some(to) = scrolled(first, per, act) else { break 'read };

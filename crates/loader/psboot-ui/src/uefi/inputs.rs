@@ -3,7 +3,7 @@ use super::{handles, protocol, services, table};
 use crate::Instant;
 use crate::bind::Hot;
 use crate::evdev::*;
-use crate::input::term_hot;
+use crate::input::{Strokes, term_hot};
 use crate::line::{self, Key};
 use crate::pad;
 use crate::pointer::{Act, Axis, Cursor, Kind, Track};
@@ -18,6 +18,9 @@ use uefi_raw::{Event as Signal, Handle, Status};
 
 /// The key that brought the menu, by its scan code and character, and when it last came: held, it repeats.
 static BEFORE: Mutex<Option<([u16; 2], Instant)>> = Mutex::new(None);
+
+/// The strokes since, and when the last came.
+static STROKES: Mutex<(Strokes, Option<Instant>)> = Mutex::new((Strokes::NONE, None));
 
 /// The longest a keyboard takes to repeat a key.
 const REPEAT: Duration = Duration::from_millis(700);
@@ -36,6 +39,14 @@ fn repeats(k: &InputKey) -> bool {
     let same = before.is_some_and(|(was, at)| was == [k.scan_code, k.unicode_char] && at.elapsed() < REPEAT);
     *before = before.filter(|_| same).map(|(was, _)| (was, Instant::now()));
     same
+}
+
+/// Does `f` while no pointer goes away: the firmware looks for that, and frees its protocol, from a timer.
+fn staying<T>(f: impl FnOnce() -> T) -> T {
+    let was = unsafe { (services().raise_tpl)(Tpl::CALLBACK) };
+    let done = f();
+    unsafe { (services().restore_tpl)(was) };
+    done
 }
 
 /// There is no serial console of the menu's own: the firmware's keyboard is its serial console's too.
@@ -67,7 +78,8 @@ pub(crate) struct Inputs {
     pointers: Vec<Pointer>,
     /// When pointers were looked for last.
     looked: Option<Instant>,
-    keys: Vec<Key>,
+    /// And whether each repeats.
+    keys: Vec<(Key, bool)>,
     /// The key that brought the menu came again.
     held: bool,
     timer: Signal,
@@ -100,6 +112,8 @@ fn key(k: InputKey) -> Option<Key> {
         0x08 => Key::Delete,
         0x09 => Key::PageUp,
         0x0a => Key::PageDown,
+        // F1.
+        0x0b => Key::Char('h'),
         // F2, F10.
         0x0c => Key::Shell,
         0x14 => Key::Boot,
@@ -153,26 +167,7 @@ impl Inputs {
             return false;
         }
         self.looked = Some(Instant::now());
-        let mut all = vec![];
-        for handle in handles(&AbsolutePointerProtocol::GUID) {
-            let Some(p) = protocol::<AbsolutePointerProtocol>(handle, &AbsolutePointerProtocol::GUID) else { continue };
-            let Some(m) = (unsafe { (*p).mode.as_ref() }) else { continue };
-            let axis = |min: u64, max: u64| Axis { at: 0, min: at(min), max: at(max), res: 0 };
-            let xy = [axis(m.absolute_min_x, m.absolute_max_x), axis(m.absolute_min_y, m.absolute_max_y)];
-            if xy.iter().all(|a| a.max > a.min) {
-                all.push((handle, Protocol::Tablet(p), Kind::Touch(xy)));
-            }
-        }
-        for handle in handles(&SimplePointerProtocol::GUID) {
-            if let Some(p) = protocol::<SimplePointerProtocol>(handle, &SimplePointerProtocol::GUID)
-                && !unsafe { (*p).mode }.is_null()
-            {
-                all.push((handle, Protocol::Mouse(p), Kind::Mouse));
-            }
-        }
-        // One that is gone took its protocol with it.
-        self.pointers.retain(|p| all.iter().any(|a| p.is(a.0, &a.1)));
-        for (handle, protocol, kind) in all {
+        for (handle, protocol, kind) in staying(there) {
             if !self.pointers.iter().any(|p| p.is(handle, &protocol)) {
                 self.pointers.push(Pointer {
                     handle,
@@ -187,8 +182,8 @@ impl Inputs {
         false
     }
 
-    /// The keys typed since the last call.
-    pub(crate) fn term(&mut self) -> Vec<Key> {
+    /// The keys typed since the last call, and whether each is a held one's again.
+    pub(crate) fn term(&mut self) -> Vec<(Key, bool)> {
         std::mem::take(&mut self.keys)
     }
 
@@ -196,17 +191,24 @@ impl Inputs {
         let input = table().stdin;
         let mut k = InputKey::default();
         while !input.is_null() && unsafe { ((*input).read_key_stroke)(input, &mut k) } == Status::SUCCESS {
-            match repeats(&k) {
-                true => self.held = true,
-                false => self.keys.extend(key(k)),
+            if repeats(&k) {
+                self.held = true;
+                continue;
             }
+            let (strokes, last) = &mut *STROKES.lock().unwrap();
+            let since = last.replace(Instant::now()).map_or(Duration::MAX, |l| l.elapsed());
+            let again = strokes.again([k.scan_code, k.unicode_char], since);
+            self.keys.extend(key(k).map(|k| (k, again)));
         }
     }
 
     /// Waits for input, `wait` at most; the keys come from [`Inputs::term`].
     pub(crate) fn events(&mut self, wait: Duration, cur: &mut Cursor) -> (Vec<Event>, Vec<Act>) {
         let input = table().stdin;
-        let mut on: Vec<Signal> = self.pointers.iter().map(Pointer::signal).collect();
+        let mut on: Vec<Signal> = staying(|| {
+            self.pointers.retain(Pointer::there);
+            self.pointers.iter().map(Pointer::signal).collect()
+        });
         if !input.is_null() {
             on.push(unsafe { (*input).wait_for_key });
         }
@@ -222,7 +224,11 @@ impl Inputs {
             let _ = unsafe { (services().stall)(10_000) };
         }
         self.strokes();
-        (vec![], self.pointers.iter_mut().flat_map(|p| p.acts(cur)).collect())
+        let acts = staying(|| {
+            self.pointers.retain(Pointer::there);
+            self.pointers.iter_mut().flat_map(|p| p.acts(cur)).collect()
+        });
+        (vec![], acts)
     }
 }
 
@@ -232,6 +238,28 @@ impl Drop for Inputs {
             let _ = unsafe { (services().close_event)(self.timer) };
         }
     }
+}
+
+/// The pointers the firmware has.
+fn there() -> Vec<(Handle, Protocol, Kind)> {
+    let mut all = vec![];
+    for handle in handles(&AbsolutePointerProtocol::GUID) {
+        let Some(p) = protocol::<AbsolutePointerProtocol>(handle, &AbsolutePointerProtocol::GUID) else { continue };
+        let Some(m) = (unsafe { (*p).mode.as_ref() }) else { continue };
+        let axis = |min: u64, max: u64| Axis { at: 0, min: at(min), max: at(max), res: 0 };
+        let xy = [axis(m.absolute_min_x, m.absolute_max_x), axis(m.absolute_min_y, m.absolute_max_y)];
+        if xy.iter().all(|a| a.max > a.min) {
+            all.push((handle, Protocol::Tablet(p), Kind::Touch(xy)));
+        }
+    }
+    for handle in handles(&SimplePointerProtocol::GUID) {
+        if let Some(p) = protocol::<SimplePointerProtocol>(handle, &SimplePointerProtocol::GUID)
+            && !unsafe { (*p).mode }.is_null()
+        {
+            all.push((handle, Protocol::Mouse(p), Kind::Mouse));
+        }
+    }
+    all
 }
 
 /// An absolute pointer's place, in what an event holds.
@@ -247,6 +275,14 @@ impl Pointer {
                 (Protocol::Tablet(a), Protocol::Tablet(b)) => a == b,
                 _ => false,
             }
+    }
+
+    /// Whether the firmware still has it: only then its protocol may be used, [`staying`].
+    fn there(&self) -> bool {
+        match self.protocol {
+            Protocol::Mouse(p) => protocol(self.handle, &SimplePointerProtocol::GUID) == Some(p),
+            Protocol::Tablet(p) => protocol(self.handle, &AbsolutePointerProtocol::GUID) == Some(p),
+        }
     }
 
     fn signal(&self) -> Signal {

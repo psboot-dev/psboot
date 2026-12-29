@@ -283,9 +283,9 @@ impl Inputs {
         pads
     }
 
-    /// Keys typed on the serial console.
-    pub(crate) fn term(&mut self) -> Vec<line::Key> {
-        self.term.as_mut().map(Term::read).unwrap_or_default()
+    /// Keys typed on the serial console, which does not say whether one repeats.
+    pub(crate) fn term(&mut self) -> Vec<(line::Key, bool)> {
+        self.term.as_mut().map(Term::read).unwrap_or_default().into_iter().map(|k| (k, false)).collect()
     }
 
     /// Type, code, value, a pad's keys as its profile has them and held ones repeated; and what they did to the cursor.

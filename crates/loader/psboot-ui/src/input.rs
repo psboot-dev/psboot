@@ -2,6 +2,8 @@
 use crate::evdev::*;
 use crate::tree::keys::KeyName;
 use crate::{bind, keymap, line};
+#[cfg(any(test, target_os = "uefi"))]
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Key {
@@ -79,9 +81,44 @@ pub(crate) fn term_hot(k: line::Key) -> Option<bind::Hot> {
     }
 }
 
+/// The strokes of a keyboard that says neither when a key is let go nor when it repeats, as the firmware's.
+#[cfg(any(test, target_os = "uefi"))]
+pub(crate) struct Strokes {
+    last: [u16; 2],
+    repeats: bool,
+}
+
+#[cfg(any(test, target_os = "uefi"))]
+impl Strokes {
+    pub(crate) const NONE: Strokes = Strokes { last: [0; 2], repeats: false };
+
+    /// Whether `key`, `since` the last one, is that one held: it comes again after half a second or so, then faster than
+    /// anyone types it. What is typed in between is another press.
+    pub(crate) fn again(&mut self, key: [u16; 2], since: Duration) -> bool {
+        let ms = since.as_millis();
+        let timed = if self.repeats { ms < 400 } else { ms < 100 || (400..700).contains(&ms) };
+        self.repeats = std::mem::replace(&mut self.last, key) == key && timed;
+        self.repeats
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_held_on_the_firmware() {
+        let (d, e) = ([0, 100], [0, 101]);
+        let of = |strokes: &[([u16; 2], u64)]| {
+            let mut s = Strokes::NONE;
+            strokes.iter().map(|&(k, ms)| s.again(k, Duration::from_millis(ms))).collect::<Vec<_>>()
+        };
+        // Held, a picture drawn meanwhile; let go and pressed again; another key.
+        assert_eq!(of(&[(d, 9000), (d, 500), (d, 92), (d, 300), (d, 0)]), [false, true, true, true, true]);
+        assert_eq!(of(&[(d, 9000), (d, 500), (d, 20), (d, 900), (e, 20)]), [false, true, true, false, false]);
+        // Pressed quickly, or once in a while.
+        assert_eq!(of(&[(d, 9000), (d, 150), (d, 200), (d, 350), (d, 800)]), [false; 5]);
+    }
 
     #[test]
     fn burg_keys() {
