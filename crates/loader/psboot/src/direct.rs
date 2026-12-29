@@ -57,7 +57,7 @@ pub(crate) fn restart(o: &Opts, roots: &[Root], c: &menu::Chosen) {
         return forget();
     }
     bli::save_last(&id);
-    let note = "The TPM unlocks the disk only when the menu was not used.";
+    let note = "The TPM unlocks the disk only when psboot's Linux did not start.";
     let _shown = ui::busy(title(), &format!("Restarting to boot {}", bls::title(file, e)), note);
     sleep(SHOWN);
     log!("{}", power(Power::Restart));

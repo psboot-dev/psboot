@@ -223,12 +223,16 @@ fn root(t: &mut Typed, spec: &str) -> Result<String, String> {
     }
     let dev = disk::node(spec).or_else(|| Some(PathBuf::from(spec)).filter(|p| p.exists()));
     let dev = dev.ok_or_else(|| format!("{spec}: not found"))?;
+    let mut gone = "";
     if t.root.take().is_some() {
         disk::umount(psboot_rt::MNT_C);
+        if t.forget() {
+            gone = "; linux and initrd are to be given again";
+        }
     }
-    mount(&dev).map_err(|e| format!("cannot mount {}: {e}", dev.display()))?;
+    mount(&dev).map_err(|e| format!("cannot mount {}: {e}{gone}", dev.display()))?;
     t.root = Some(dev.clone());
-    Ok(format!("{} on {MNT}, read-only", dev.display()))
+    Ok(format!("{} on {MNT}, read-only{gone}", dev.display()))
 }
 
 /// GRUB's search, as with its --set=root: the first file system with a file, a label or a UUID is the root.

@@ -32,6 +32,14 @@ impl Typed {
         if at.is_file() { Ok(at) } else { Err(format!("{f}: no such file")) }
     }
 
+    /// Drops what `linux`, `initrd` and `uki` named, which was on another root; whether there was any.
+    #[cfg_attr(not(feature = "commands"), allow(dead_code))]
+    pub fn forget(&mut self) -> bool {
+        let root = self.root.take();
+        let old = std::mem::replace(self, Typed { root, ..Default::default() });
+        old.linux.is_some() || !old.initrd.is_empty()
+    }
+
     /// `word`, when it is one of the commands here, with what follows it; None for another. `locked`: under
     /// Secure Boot, when it is refused.
     pub fn command(&mut self, word: &str, rest: &str, locked: bool) -> Option<Result<(), String>> {
@@ -169,6 +177,9 @@ mod tests {
         assert_eq!(t.initrd.len(), 2);
         assert_eq!(t.command("initrd", &i.display().to_string(), false), Some(Ok(())));
         assert_eq!(t.initrd, [i]);
+        t.root = Some("/dev/vda1".into());
+        assert_eq!([t.forget(), t.forget()], [true, false]);
+        assert_eq!((t.files(false), t.root), (Err("no linux yet".into()), Some("/dev/vda1".into())));
         fs::remove_dir_all(d).unwrap();
     }
 
