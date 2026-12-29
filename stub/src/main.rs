@@ -1,6 +1,6 @@
 //! psboot's UKI stub, systemd-stub compatible: starts .linux with its .initrd and any initrd a loader registered
 //! before it, the arguments given (else .cmdline), addons, .ucode and DeviceTrees; with `chain`, PsbootChain's image.
-#![cfg_attr(not(test), no_main)]
+#![cfg_attr(not(any(test, target_os = "uefi")), no_main)]
 #![cfg_attr(target_os = "uefi", feature(uefi_std))]
 
 extern crate alloc;
@@ -40,6 +40,8 @@ use console::{MENU, Shows};
 use core::ffi::c_void;
 use core::iter::once;
 use core::ptr::{null, null_mut};
+#[cfg(target_os = "uefi")]
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use efi::pages;
 use pe::{Pe, loaded, section};
 use psboot_chain::ucs2::decode;
@@ -49,21 +51,36 @@ use uefi_raw::table::boot::BootServices;
 use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Guid, Handle, Status, guid};
 
-#[unsafe(export_name = "efi_main")]
-unsafe extern "efiapi" fn main(image: Handle, st: *const SystemTable) -> Status {
-    let start = time::ticks();
-    #[cfg(target_os = "uefi")]
-    unsafe {
-        std_from(image, st)
-    };
+/// std's entry runs `main`, but its status would be a C int: this one's callers get the whole of it.
+#[cfg(target_os = "uefi")]
+#[unsafe(no_mangle)]
+unsafe extern "efiapi" fn psboot_stub(image: Handle, st: *const SystemTable) -> Status {
+    unsafe extern "efiapi" {
+        fn std_entry(image: Handle, st: *const SystemTable) -> usize;
+    }
+    START.store(time::ticks(), Relaxed);
+    unsafe { std_entry(image, st) };
+    Status(STATUS.load(Relaxed))
+}
+
+#[cfg(target_os = "uefi")]
+static START: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_os = "uefi")]
+static STATUS: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(target_os = "uefi")]
+fn main() {
+    let (image, st) = (std::os::uefi::env::image_handle(), std::os::uefi::env::system_table());
+    let (image, st) = (image.as_ptr(), st.as_ptr().cast::<SystemTable>().cast_const());
+    restart_on_panic();
     #[cfg(all(feature = "uboot", target_arch = "x86_64"))]
     unsafe {
         uboot::find(&*st)
     };
     step(1);
-    let s = unsafe { run(image, st, start) }.unwrap_or_else(|s| s);
+    let s = unsafe { run(image, st, START.load(Relaxed)) }.unwrap_or_else(|s| s);
     step(6);
-    s
+    STATUS.store(s.0, Relaxed);
 }
 
 fn step(n: u8) {
@@ -424,17 +441,11 @@ fn magic_of_psboot() -> &'static [u8] {
     &SDMAGIC[.."#### LoaderInfo: psboot".len()]
 }
 
-/// What std has from its own start where a program has a `main`: the heap needs it. A panic says so on the console, and
-/// restarts after a while.
+/// A panic says so on the console, and restarts after a while.
 #[cfg(target_os = "uefi")]
-unsafe fn std_from(image: Handle, st: *const SystemTable) {
-    use std::os::uefi::env::globals::{BOOT_SERVICES_FLAG, IMAGE_HANDLE, SYSTEM_TABLE};
-    use std::sync::atomic::Ordering::{Acquire, Release};
-    IMAGE_HANDLE.store(image, Release);
-    SYSTEM_TABLE.store(st.cast_mut().cast(), Release);
-    BOOT_SERVICES_FLAG.store(true, Release);
+fn restart_on_panic() {
     std::panic::set_hook(Box::new(|_| {
-        let Some(st) = (unsafe { SYSTEM_TABLE.load(Acquire).cast::<SystemTable>().as_ref() }) else { return };
+        let st = unsafe { std::os::uefi::env::system_table().cast::<SystemTable>().as_ref() };
         efi::print(st, Text::new().ascii(b"psboot-stub: internal error, restarting\r\n").get());
         unsafe {
             if let Some(bs) = st.boot_services.as_ref() {

@@ -394,7 +394,7 @@ jobs:
       - name: psboot boots entries (Fedora's zboot kernel) through its menu, UKIs from an ESP; started by UEFI; PC, board, board through U-Boot
         run: |
           OVMF=/usr/share/AAVMF/AAVMF_CODE.fd PSBOOT_OUT=work/psboot UBOOT_SHIM=work/uboot-shim \
-            STUB=stub/target/aarch64-unknown-uefi/release/psboot-stub.efi \
+            STUB=stub/target/aarch64-psboot-uefi/release/psboot-stub.efi \
             bash tests/qemu.sh target/aarch64-unknown-linux-musl/release/psboot work/fedora work/shots
       - name: tests/menu.sh, the menu on the firmware
         run: |
