@@ -66,12 +66,13 @@ const PICTURES_MAX: usize = 32 << 20;
 /// The looks of one menu's entries, each read once: by `K`, all that a look depends on.
 pub struct Looks<K> {
     seen: BTreeMap<K, Look>,
+    pictures: Vec<Arc<[u8]>>,
     room: usize,
 }
 
 impl<K> Default for Looks<K> {
     fn default() -> Self {
-        Looks { seen: BTreeMap::new(), room: PICTURES_MAX }
+        Looks { seen: BTreeMap::new(), pictures: vec![], room: PICTURES_MAX }
     }
 }
 
@@ -88,8 +89,9 @@ impl<K: Ord> Looks<K> {
         }
         let mut l = read();
         if let Some(new) = l.icon.take() {
-            l.icon = self.seen.values().filter_map(|l| l.icon.as_ref()).find(|i| **i == new).cloned().or_else(|| {
+            l.icon = self.pictures.iter().find(|i| **i == new).cloned().or_else(|| {
                 self.room = self.room.checked_sub(new.len())?;
+                self.pictures.push(new.clone());
                 Some(new)
             });
             l.own &= l.icon.is_some();
