@@ -72,9 +72,9 @@ pub(crate) fn index(files: &mut Files, name: &str, tag: &str, manifests: &[(&str
     d
 }
 
-/// A kernel bundle in `files` as a platform pushes it: an artifact manifest of a layer a file by its title, under its
+/// An artifact in `files` as a platform pushes it: a manifest of a layer a file by its title, under its
 /// digest and `tag` in repository `name`. Its digest.
-pub(crate) fn bundle(files: &mut Files, name: &str, tag: &str, layers: &[(&str, &[u8])]) -> String {
+pub(crate) fn titled(files: &mut Files, name: &str, tag: &str, layers: &[(&str, &[u8])]) -> String {
     let mut blob = |b: &[u8]| {
         let d = oci::digest(b);
         files.insert(format!("{name}/blobs/{d}"), b.to_vec());
@@ -92,7 +92,7 @@ pub(crate) fn bundle(files: &mut Files, name: &str, tag: &str, layers: &[(&str, 
         })
         .collect();
     let m = format!(
-        r#"{{"schemaVersion":2,"mediaType":"{MANIFEST}","artifactType":"application/vnd.psboot.kernel-bundle.v1",
+        r#"{{"schemaVersion":2,"mediaType":"{MANIFEST}","artifactType":"application/vnd.example.files.v1",
           "config":{{"mediaType":"application/vnd.oci.empty.v1+json","digest":"{config}","size":{cs}}},
           "layers":[{}]}}"#,
         layers.join(",")

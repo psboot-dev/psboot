@@ -6,8 +6,8 @@
 //! - PCR 5: loader.conf, when psboot is the boot loader.
 //! - PCR 9: the command line and the initrd, as the kernel's EFI stub, which kexec does not run; an initrd booted on
 //!   psboot's own kernel ([`switched`]).
-//! - PCR 11: a UKI's sections, as systemd-stub; the kernel and initrd of a Type #1 entry, or of any entry on a kernel
-//!   bundle, as .linux and .initrd.
+//! - PCR 11: a UKI's sections, as systemd-stub; the kernel and initrd of a Type #1 entry, or of any entry on
+//!   another kernel ([`Boot::other_kernel`]), as .linux and .initrd.
 //! - PCR 12: a UKI's profile when not 0; the command line, unless it is the UKI's own with only its addons' and
 //!   the SMBIOS one after it; each of those two; the addons' DeviceTrees; the credentials and configuration
 //!   extensions beside it; the addons' microcode and initrds; the initrds a plugin added. Before those, each

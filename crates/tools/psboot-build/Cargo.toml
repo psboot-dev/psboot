@@ -14,7 +14,6 @@ psboot-bios.workspace = true
 psboot-chain.workspace = true
 psboot-core.workspace = true
 psboot-formats.workspace = true
-psboot-images.workspace = true
 
 [dev-dependencies]
 psboot-ui.workspace = true

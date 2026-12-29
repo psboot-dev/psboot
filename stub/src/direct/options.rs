@@ -38,7 +38,7 @@ pub(super) struct Options {
 
 /// The options in `words`, if they allow it, the last `psboot.direct` counting. `sb`: under Secure Boot.
 pub(super) fn allowed<'a>(words: impl Iterator<Item = &'a str>, sb: bool) -> Result<Options, Why> {
-    let (mut on, mut other, mut bundle, mut dashes, mut o) = (true, false, false, false, Options::default());
+    let (mut on, mut other, mut dashes, mut o) = (true, false, false, Options::default());
     for w in words {
         let (k, v) = w.split_once('=').map_or((w, None), |(k, v)| (k, Some(v)));
         dashes |= w == "--";
@@ -46,13 +46,12 @@ pub(super) fn allowed<'a>(words: impl Iterator<Item = &'a str>, sb: bool) -> Res
             Some("entry") => o.entry = v.map(String::from).or(o.entry),
             Some("direct") => on = v.map_or(Some(true), boolean).unwrap_or(on),
             Some("count") => o.counted = v == Some("always"),
-            Some("kernel") => bundle = matches!(v, Some("previous" | "bundle")),
             Some(k) => other |= !IDLE.contains(&k),
             None if passed(k, v.is_some(), dashes) => o.pass.push(w.into()),
             None => {}
         }
     }
-    match (on, other || bundle) {
+    match (on, other) {
         (false, _) => Err(""),
         (_, true) => Err("an option for psboot"),
         // The firmware would start any kernel; psboot's Linux, locked down, only a signed one.
@@ -98,7 +97,7 @@ mod tests {
         let ok = |entry: &str, pass: &str| Ok((entry.into(), pass.into()));
         assert_eq!([a(""), a("quiet loglevel=3 psboot.menu=0 psboot.theme=x")], [ok("", ""), ok("", "")]);
         assert_eq!(a("psboot.direct=0 psboot.direct psboot.entry=a psboot.entry=b"), ok("b", ""));
-        assert_eq!(a("psboot.kernel=bundle psboot.kernel=entry psboot.uefi=0 psboot.count=always"), ok("", ""));
+        assert_eq!(a("psboot.uefi=0 psboot.count=always"), ok("", ""));
         // Arguments for every entry, but what is psboot's own start's.
         assert_eq!(a("root=/dev/x rw nomodeset quiet a=1 psboot.wait=3 -- x"), ok("", "nomodeset a=1 x"));
         // Taken back: nothing to say.

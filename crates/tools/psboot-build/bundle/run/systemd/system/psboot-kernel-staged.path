@@ -1,8 +1,0 @@
-# The file bootc and rpm-ostree leave once a new image is there for the next start, on ostree and on composefs.
-[Unit]
-Description=Watch for a staged OS image
-ConditionFileIsExecutable=/run/psboot-kernel/update
-
-[Path]
-PathChanged=/run/ostree/staged-deployment
-PathChanged=/run/composefs/staged-deployment

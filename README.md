@@ -47,8 +47,7 @@ A BIOS PC, updates, the way back and the menu's keys: [docs/install.md](docs/ins
 | [docs/themes.md](docs/themes.md) | themes, psboot's own and BURG's |
 | [docs/plugins.md](docs/plugins.md) | the plugins, network boot and what is trusted there, `connection.json` |
 | [docs/plugin-abi.md](docs/plugin-abi.md) | writing a plugin |
-| [docs/kernel-bundle.md](docs/kernel-bundle.md) | another kernel for an image as it comes, on a machine that needs its own |
-| [docs/installer.md](docs/installer.md) | the installer and live images of a platform's psboot |
+| [docs/installer.md](docs/installer.md) | the install menu and live images of a platform's psboot |
 | [docs/firmware.md](docs/firmware.md) | without UEFI (uboot-shim), and in a browser |
 | [docs/contracts.md](docs/contracts.md) | what psboot shares with the platform repositories |
 
@@ -61,11 +60,8 @@ cargo run -p psboot-build -- target/x86_64-unknown-linux-musl/release/psboot wor
 ```
 
 `build/psboot.sh x86_64 work/kernel out` builds what the release has, with the plugins' programs, as CI does
-(its inputs at its top). `build/install.sh x86_64` builds psboot-install; the C in its TLS needs musl-gcc (Debian's
-and Ubuntu's `musl-tools`). `build/runtime.sh` builds the runtime an installer makes a root in (`build/runtime`, with
-the install method, `crates/install/psboot-method`) and the partitioning tool "Partition" runs (`build/partitioner`).
-The installers name both by digest (`crates/lib/psboot-images/src/pins`), and `.github/workflows/installer-bump.yml`
-keeps them current; `PSBOOT_INSTALL_RUNTIME=` and `PSBOOT_INSTALL_PARTITIONER=` name others at build time.
+(its inputs at its top). The installer, the kernel bundle and the builds for the PS5 and Apple Silicon Macs are in
+[platforms](https://github.com/psboot-dev/platforms), which has psboot as a component.
 
 `psboot-build` without arguments prints its usage. What the initramfs and each plugin hold is a set in
 `crates/tools/psboot-build/sets`: `<name>/files/` goes in as it is, with its modes (a `files/init` in the initramfs
@@ -75,14 +71,14 @@ replaces psboot's), and `<name>/set` lists its modules and programs (`Set::parse
 `plugins`, `remote`, `svg`, `uefi` and `wifi` are its built-in plugins; `install` and `live` are in
 [docs/installer.md](docs/installer.md).
 
-What psboot shares with platforms is in [docs/contracts.md](docs/contracts.md): the image store, the method contract,
-the kernel bundle, the installer protocol, `connection.json`, the sets, the build scripts' command lines, and the
-platform API (psboot's crates as platforms uses them, changed at a pin bump).
+What psboot shares with platforms is in [docs/contracts.md](docs/contracts.md): the image store, the installer protocol,
+`connection.json`, the sets, the build scripts' command lines, and the platform API (psboot's crates as platforms uses
+them, changed at a pin bump).
 
 ## Test
 
 `tests/qemu.sh` boots psboot in QEMU, `tests/direct.sh` psboot-stub beside systemd-boot, both in CI on every pull
-request; `tests/classic.sh` boots installed distributions on a kernel bundle, for one that changes what a bundle does.
+request.
 
 ## License
 

@@ -73,7 +73,7 @@ the disk of the system's root. Nothing is written without room for all of it.
 
 The way back: the psboot.efi before stays beside the new one as `psboot.efi.old` where the ESP has room.
 Copy it over the new one, from another system where psboot does not start, and `systemctl mask psboot-update` before
-the system puts the newer one there again. A kernel bundle's psboot goes on the ESP only once a system came up on that bundle.
+the system puts the newer one there again.
 
 `bootctl status` shows it under "Boot Loaders Listed in EFI Variables"; under "Available Boot Loaders on ESP", with
 its version, only from `EFI/BOOT`.
@@ -113,7 +113,7 @@ countdown in EFI variables.
 To a disk, apart from its installer, psboot writes only these, and nothing to a hibernated system's but its FAT ones:
 
 - `psboot/config`, on `save` and when a theme is picked
-- boot counters: an entry's, in its file name, and a kernel bundle's `tries`
+- boot counters: an entry's, in its file name
 - `loader/random-seed`
 - `psboot/ubootefi.var` of the root it boots by default, where U-Boot's UEFI runs the machine (`psboot.uefi=0`: not):
   the one-shot values it took from it are taken out, so that a boot that dies does not repeat them

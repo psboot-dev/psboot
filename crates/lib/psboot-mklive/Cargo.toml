@@ -1,0 +1,16 @@
+[package]
+name = "psboot-mklive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc.workspace = true
+psboot-formats.workspace = true
+psboot-images.workspace = true
+psboot-registry.workspace = true
+psboot-selinux.workspace = true
+psboot-squashfs.workspace = true

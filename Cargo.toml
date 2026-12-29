@@ -25,6 +25,7 @@ psboot-dm = { path = "crates/loader/psboot-dm", default-features = false }
 psboot-uboot = { path = "crates/loader/psboot-uboot" }
 psboot-formats = { path = "crates/lib/psboot-formats" }
 psboot-images = { path = "crates/lib/psboot-images" }
+psboot-mklive = { path = "crates/lib/psboot-mklive" }
 psboot-net = { path = "crates/lib/psboot-net" }
 psboot-ui = { path = "crates/loader/psboot-ui", default-features = false }
 psboot-json = { path = "crates/lib/psboot-json" }

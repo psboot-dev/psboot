@@ -5,7 +5,7 @@
 # Usage: build/rust.sh x86_64|aarch64
 #        -> target/<arch>-unknown-linux-musl/release/{psboot,psboot-live,psbootctl,psboot-build},
 #           plugins/target/<arch>-unknown-linux-gnu/release/*.so
-#   PSBOOT_FEATURES=<feature>,...  psboot's cargo features besides its default ones (install: a platform's that ships psboot-install)
+#   PSBOOT_FEATURES=<feature>,...  psboot's cargo features besides its default ones (install: a platform's that ships an installer)
 #   PSBOOT_CRATE=<Cargo.toml>  a platform's own psboot, whose program is named psboot too, built in place of psboot's with the
 #                         features it names itself
 set -eu

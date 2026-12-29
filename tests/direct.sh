@@ -178,7 +178,7 @@ case_readonly() { # a file nobody may write is not renamed
 }
 case_every() { # arguments for every entry, which systemd-boot is told as the entry's, and options that say nothing here
     kernel "$E"
-    entry "$E/psboot/config" "mitigations=off console=ttyS0 rw # one" "psboot.kernel=entry psboot.uefi=0"
+    entry "$E/psboot/config" "mitigations=off console=ttyS0 rw # one" "psboot.theme=x psboot.uefi=0"
     os "$E" a+3.conf "options x -- y"
     THEIRS="sed -i 's/ -- y/ mitigations=off -- y/' loader/entries/a+3.conf"
 }
@@ -493,7 +493,7 @@ case_plugin() { # one that does not say a boot without a menu does without it
     echo > "$E/psboot/plugins/x.psb"
     WANT="psboot a plugin it may need, or a kernel, in psboot's directory"
 }
-case_bundle() {
+case_platform() { # a directory of a platform's in psboot's own
     case_default
     mkdir -p "$E/psboot/kernel"
     WANT="psboot a plugin it may need, or a kernel, in psboot's directory"
@@ -531,7 +531,7 @@ case_count_always() { # psboot.counted= in the arguments
 }
 case_another_kernel() {
     case_order
-    entry "$E/psboot/config" "psboot.kernel=bundle"
+    entry "$E/psboot/config" "psboot.kernel=previous"
     WANT="psboot an option for psboot"
 }
 case_config_unread() { # one that is no UTF-8 may turn it off

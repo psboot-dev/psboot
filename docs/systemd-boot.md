@@ -57,7 +57,6 @@ What differs then:
 - under Secure Boot a `linux` entry gets a signed psboot.efi's `lockdown=integrity`; a UKI with a command line of its
   own gets that line alone, as from psboot's Linux. With Secure Boot off psboot's Linux boots everything that such a
   psboot.efi boots: it takes only signed kernels then, the firmware any
-- a kernel bundle in the /var of the entry's root is not seen, as the stub reads no other file system
 - an entry that does not start, or an EFI program that ends, gets psboot's menu, where systemd-boot shows its own
 - Windows and an entry with `efi-next-boot` start after a restart, from psboot's Linux
 - the firmware's logo stays, where psboot's Linux shows the entry's icon

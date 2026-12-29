@@ -1,5 +1,5 @@
 # shellcheck shell=sh disable=SC2154,SC2034 # m is set by the script that sources this, which reads musl
-# Sourced by build/rust.sh and build/install.sh, with m=<arch>-unknown-linux-musl: leaves in $musl the rustc flags a
+# Sourced by build/rust.sh, with m=<arch>-unknown-linux-musl: leaves in $musl the rustc flags a
 # static program for $m links with. None with a Rust that has musl's std (rustup's).
 #   PSBOOT_SOURCES=<dir: build/sources.sh's downloads, no network>
 musl=

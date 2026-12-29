@@ -6,7 +6,7 @@
 # Usage: .github/build.sh psboot <arch>
 #   build/psboot.sh into work/psboot, on work/psboot-kernel, with the caches' hostap, busybox, dropbear and U-Boot
 # Usage: .github/build.sh platform <arch>
-#   psboot-install, and in work/platform what platform repositories take besides the release's files
+#   in work/platform what platform repositories take besides the release's files
 set -eu
 what=$1 arch=$2
 shift 2
@@ -22,13 +22,11 @@ psboot)
         KEPT=work/u-boot sh build/psboot.sh "$arch" work/psboot-kernel work/psboot
     ;;
 platform)
-    sh build/install.sh "$arch"
     mkdir -p work/platform
     cp "target/$arch-unknown-linux-musl/release/psboot-build" "work/platform/psboot-build-$arch"
     cp "stub/target/$arch-unknown-uefi/release/psboot-stub.efi" "work/platform/psboot-stub-$arch.efi"
     cp "plugins/target/$arch-unknown-linux-gnu/release/libpsboot_https.so" "work/platform/psboot-https-$arch.so"
     cp "target/$arch-unknown-linux-musl/release/psboot-live" "work/platform/psboot-live-$arch"
-    cp "target/$arch-unknown-linux-musl/release/psboot-install" "work/platform/psboot-install-$arch"
     ;;
 *) exit 2 ;;
 esac

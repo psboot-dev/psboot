@@ -16,7 +16,6 @@ request's from this repository: its head commit's, and `pr-<n>`), hold, for x86_
 | `psbootctl-<arch>` | installs and manages psboot from Linux ([Install](install.md)); each `.efi` has it too |
 | `LICENSES` | what the files carry, a line each with its version, licence and source, then the licence texts ([License](../README.md#license)) |
 | `psboot-build-<arch>`, `psboot-stub-<arch>.efi`, `psboot-https-<arch>.so`, `psboot-live-<arch>` | static psboot-build, the UKIs' stub, the https plugin's program (`PSBOOT_HTTPS`) and the live /init (`PSBOOT_LIVE`, the live set's), for platform repositories (ghcr.io only) |
-| `psboot-install-<arch>` | static psboot-install, psboot's own installer, which puts a system in a drive's free space (`PSBOOT_INSTALLER`, the install set's, beside the platform's config, `PSBOOT_INSTALLER_CONF`), for platform repositories (ghcr.io only) |
 | `psboot-rootfs.tar` | the units an OS image unpacks at its `/` ([`crates/tools/psbootctl/rootfs/`](../crates/tools/psbootctl/rootfs/); ghcr.io only) |
 
 A release is tagged `v<version>`, and its [release page](https://github.com/psboot-dev/psboot/releases) has the
