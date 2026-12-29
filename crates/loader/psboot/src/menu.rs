@@ -149,8 +149,9 @@ fn menu(
         }
     }
     let new = r.fresh.and_then(|(dev, id)| all.iter().position(|a| a.dev == dev && a.id == id));
-    let start =
-        dev.filter(|_| there.is_none()).map(|dev| start_on(&own().collect::<Vec<_>>(), roots, dev, wants, rows.len()));
+    let start = dev
+        .filter(|_| there.is_none())
+        .and_then(|dev| start_on(&own().collect::<Vec<_>>(), roots, dev, wants, rows.len()));
     let start = new.or(start);
     let groups = grouped(&all, start.unwrap_or(0));
     let at: Vec<At> = groups.iter().map(|g| all[g.head].clone()).collect();
@@ -185,7 +186,8 @@ fn menu(
         row: true,
         tools: &tools,
         default: r.picked.filter(|_| new.is_none()).unwrap_or(default),
-        secs: r.secs.filter(|_| entries > 0),
+        // None for a default that is not in the menu.
+        secs: r.secs.filter(|_| entries > 0 && (start.is_some() || there.is_some())),
         notes: &notes,
         back: false,
         shell: console().is_some(),
@@ -214,15 +216,15 @@ fn menu(
 }
 
 /// The item the menu starts on for root `dev`, the `entries` of `shown` before the plugins' items: the first of
-/// `wants` there is, else its default.
-fn start_on(shown: &[&Root], roots: &[Root], dev: &Path, wants: &[Want], entries: usize) -> usize {
+/// `wants` there is, else its default; None where it is not shown.
+fn start_on(shown: &[&Root], roots: &[Root], dev: &Path, wants: &[Want], entries: usize) -> Option<usize> {
     let before = |d: &Path| shown.iter().take_while(|x| x.dev != d).map(|x| x.entries.len()).sum::<usize>();
     let at = match spot(&looked_in(roots, dev), wants) {
-        Some(Spot::Item(Place::Entries, k)) => return entries + k,
+        Some(Spot::Item(Place::Entries, k)) => return Some(entries + k),
         Some(Spot::Entry(r, n)) => before(&r.dev) + n,
-        _ => before(dev) + shown.iter().find(|x| x.dev == dev).map_or(0, |x| x.default),
+        _ => before(dev) + shown.iter().find(|x| x.dev == dev)?.default,
     };
-    at.min(entries.saturating_sub(1))
+    Some(at.min(entries.saturating_sub(1)))
 }
 
 /// What `choice` in the boot menu picks: its entries at `at`, then the plugins' items `more`, then Advanced;
@@ -381,7 +383,7 @@ fn opening((open, on): (Open, Option<String>), roots: &mut Vec<Root>, r: &mut Re
     log!("the menu goes on from psboot-stub's: {open:?}");
     match open {
         Open::Edit(id) => {
-            let node = || on.as_deref().and_then(disk::find);
+            let node = || on.as_deref().and_then(disk::node);
             let dev = node().or_else(|| {
                 modules::settle(SETTLED);
                 node()
@@ -567,7 +569,7 @@ mod tests {
         let at = |dev: &str, names: &[&str]| {
             let shown: Vec<&Root> = roots.iter().collect();
             let (dev, wants) = (Path::new(dev), w(names));
-            (root_with(&roots, dev, &wants), start_on(&shown, &roots, dev, &wants, 8))
+            (root_with(&roots, dev, &wants), start_on(&shown, &roots, dev, &wants, 8).unwrap())
         };
         let on = |dev: &str, n: usize| (PathBuf::from(dev), n);
         assert_eq!(at(boot, &["both.conf"]), on(boot, 3), "the default root's own first");
@@ -584,8 +586,10 @@ mod tests {
         assert_eq!([is(boot, "far.conf", false), is(boot, "gone.conf", false)], [true, false]);
         // The one GRUB would start there.
         let saved = [Root { default: 2, ..root(boot, &["a.conf", "b.conf", "c.conf"]) }];
-        let on_it = |names: &[&str]| start_on(&[&saved[0]], &saved, Path::new(boot), &w(names), 3);
+        let on_it = |names: &[&str]| start_on(&[&saved[0]], &saved, Path::new(boot), &w(names), 3).unwrap();
         assert_eq!([on_it(&[]), on_it(&["gone.conf"]), on_it(&["b.conf"])], [2, 2, 1]);
+        let unseen = start_on(&[&saved[0]], &saved, Path::new(other), &[], 3);
+        assert_eq!(unseen, None, "the default root is not in the menu");
         // A root that is no disk is left for no disk's entry.
         assert_eq!(at(net, &["a.conf"]), on(net, 7));
     }

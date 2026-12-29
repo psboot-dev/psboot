@@ -302,6 +302,7 @@ fn every_hook() {
     let none = vec!["/dev/psboot-hooks-none".to_string()];
     crate::menu::behind(crate::Behind {
         specs: none,
+        find: crate::disk::find,
         search,
         what: "psboot.root=none not".into(),
         wait: Duration::ZERO,
