@@ -497,6 +497,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "psboot-test-menu"
+version = "0.2.0-pre.2"
+dependencies = [
+ "psboot-rt",
+ "psboot-ui",
+ "uefi-raw",
+]
+
+[[package]]
 name = "psboot-ticks"
 version = "0.2.0-pre.2"
 
