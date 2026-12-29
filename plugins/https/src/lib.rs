@@ -52,17 +52,13 @@ fn download(url: &str, to: &str, max: u64, headers: &[String]) -> Result<u64, Ge
 
 /// `https://host[:port]/path?query` as host, port and request target.
 fn parse(url: &str) -> Result<(String, u16, String), String> {
-    // They would end the request line.
-    if url.bytes().any(|c| c <= b' ' || c == 0x7f) {
-        return Err("a URL with spaces or control characters".into());
-    }
     let (host, port, rest) = url::split(url, "https", 443).map_err(|b| match b {
         Bad::Scheme => "not https://",
         Bad::Port => "a bad port",
         Bad::Host => "a bad host",
     })?;
-    let target = rest.split('#').next().unwrap_or_default();
-    Ok((host, port, if target.starts_with('/') { target.into() } else { format!("/{target}") }))
+    let target = url::target(rest.split('#').next().unwrap_or_default()).ok_or("a control character in the URL")?;
+    Ok((host, port, if target.starts_with('/') { target } else { format!("/{target}") }))
 }
 
 /// https:// until `end`, on the monotonic clock.
@@ -442,6 +438,7 @@ mod tests {
         assert_eq!(parse("https://boot.lan:8443/a/b").unwrap(), ("boot.lan".into(), 8443, "/a/b".into()));
         assert_eq!(parse("https://boot.lan").unwrap(), ("boot.lan".into(), 443, "/".into()));
         assert!(parse("https://a/b\r\nX: y").is_err());
+        assert_eq!(parse("https://a/b c?é").unwrap().2, "/b%20c?%C3%A9");
         assert_eq!(parse("https://boot.lan?q#f").unwrap(), ("boot.lan".into(), 443, "/?q".into()));
         assert_eq!(parse("https://h/a?b=c/d#f").unwrap().2, "/a?b=c/d");
         assert!(parse("https://u@h/").is_err() && parse("https:///x").is_err());

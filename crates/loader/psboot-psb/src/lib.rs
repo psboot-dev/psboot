@@ -79,9 +79,14 @@ fn take(name: &str, file: &[u8], root: &Path, kver: &str) -> bool {
     }
 }
 
+/// Once for each reason: a file that does not read is met again at each look.
 fn leave(name: &str, why: &io::Error) {
-    log!("plugin {name} left out: {why}");
-    LEFT_OUT.lock().unwrap().push((name.into(), why.to_string()));
+    let left = (name.to_string(), why.to_string());
+    let mut all = LEFT_OUT.lock().unwrap();
+    if !all.contains(&left) {
+        log!("plugin {name} left out: {why}");
+        all.push(left);
+    }
 }
 
 /// The plugins left out, by file name, and why; not one that another file of its name took the place of.
@@ -135,7 +140,7 @@ fn load_into(
         let file = match psboot_rt::read_file(&f, psboot_rt::room()) {
             Ok(b) => b,
             Err(e) => {
-                log!("plugin {name} left out: {e}");
+                leave(&name, &e);
                 continue;
             }
         };
