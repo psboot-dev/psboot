@@ -156,7 +156,7 @@ const LABEL: &[u8] = b"LABELONE";
 const MDA_MAGIC: &[u8] = b" LVM2 x[5A%r0N*>";
 /// The most metadata text read: LVM's own areas are a MiB.
 const METADATA_MAX: u64 = 8 << 20;
-/// The most logical volumes of a group that is made: each costs every scan a look at the mapped devices.
+/// The most logical volumes of a group that is made.
 const VOLUMES_MAX: usize = 4096;
 const CRC_INITIAL: u32 = 0xf597_a6cf;
 
@@ -357,6 +357,7 @@ pub fn activate() -> Vec<PathBuf> {
     let mut names = NAMES.lock().unwrap();
     forget(&mut names, &groups);
     let mut aside = vec![];
+    let mut mapped: BTreeSet<String> = psboot_rt::all_mapped().map(|(name, _)| name).collect();
     for (id, name, vg) in &groups {
         if !owns(&mut names, name, id) {
             if unsaid(&format!("{name} {id}")) {
@@ -383,10 +384,10 @@ pub fn activate() -> Vec<PathBuf> {
         let pvs = pvs(vg, &found);
         for (lv_name, lv) in volumes {
             let dm = dm_name(name, lv_name);
-            if psboot_rt::mapped(&dm).is_some() {
+            if !mapped.insert(dm.clone()) {
                 continue;
             }
-            match table(vg, lv, &pvs).and_then(|t| dm::create(&dm, &t).map_err(|e| e.to_string())) {
+            match table(vg, lv, &pvs).and_then(|t| dm::make(&dm, &t).map_err(|e| e.to_string())) {
                 Ok(dev) => {
                     log!("{name}/{lv_name} is {}", dev.display());
                     made.push(dev);
