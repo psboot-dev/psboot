@@ -8,6 +8,7 @@
 use psboot_core::bls::Layout;
 #[cfg(feature = "core")]
 use psboot_core::disk::{mount_ro, umount};
+use psboot_formats::bls::stateroot;
 #[cfg(feature = "core")]
 use std::ffi::{CStr, OsStr};
 #[cfg(feature = "core")]
@@ -71,7 +72,10 @@ pub fn composefs(args: &[impl AsRef<str>]) -> bool {
 /// The entry's /var, relative to the root: its stateroot's, which `ostree=/ostree/boot.<n>/<stateroot>/…` names,
 /// or composefs' state.
 pub fn var(args: &[impl AsRef<str>]) -> Option<PathBuf> {
-    psboot_formats::bls::var(args).map(PathBuf::from)
+    if args.iter().any(|a| a.as_ref().starts_with("ostree=")) {
+        return stateroot(args).map(|s| Path::new(DEPLOY).join(s).join("var"));
+    }
+    composefs(args).then(|| STATE_VAR.into())
 }
 
 /// The /var of a root mounted on `root`: an ostree install's (its one stateroot's), a composefs install's, else the

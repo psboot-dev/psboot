@@ -575,7 +575,7 @@ case_menu_logo() { # psbootctl's, of a root that the firmware does not read
     entry "$E/loader/entries/a.conf" "title a" "sort-key a" "linux /vmlinuz" "initrd /initrd-1" \
         "options console=ttyS0 root=UUID=1-a rootflags=ro,subvol=@/root"
     mkdir -p "$E/psboot/cache/icons"
-    base64 -d <<< "$LOGO" > "$E/psboot/cache/icons/uuid=1-a,@_root-b84c06b8.png"
+    base64 -d <<< "$LOGO" > "$E/psboot/cache/icons/uuid=1-a,@_root-c8cc1afa.png"
     WANT=boots FOUND=("a logo" "LoaderEntrySelected=a.conf")
 }
 case_menu_versions() { # the older version of a system
