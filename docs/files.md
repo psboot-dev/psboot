@@ -3,7 +3,8 @@
 The [newest release](https://github.com/psboot-dev/psboot/releases/latest) and the
 [nightly release](https://github.com/psboot-dev/psboot/releases/tag/nightly), built from each push to main, have one
 archive for x86_64 and one for arm64, `psboot-<arch>.zip`, unsigned, and their sha256s in `SHA256SUMS` (which the nightly
-release replaces after them: one that does not match it is newer). It is what an ESP needs, to unpack at its top:
+release replaces after them: one that does not match it is newer). It is what an ESP of psboot's own needs, to
+unpack at its top ([beside another loader](install.md)):
 
 | In `psboot-<arch>.zip` | |
 |---|---|

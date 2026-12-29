@@ -1,7 +1,8 @@
 # Install
 
 To try it, unpack `psboot-x86_64.zip` of the newest release onto a FAT USB drive (arm64: `psboot-aarch64.zip`, with
-`BOOTAA64.EFI`). Next to another boot loader, from Linux, the `.efi` in it installs itself:
+`BOOTAA64.EFI`), and hold Space at the start for its menu. Next to another boot loader, from Linux, the `.efi` in it
+installs itself:
 
 ```sh
 curl -LO https://github.com/psboot-dev/psboot/releases/latest/download/psboot-x86_64.zip
@@ -19,8 +20,12 @@ order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI` ([a BIOS 
 It does not make `loader/entries` and `loader/entries.srel`, by which `kernel-install` knows to write BLS entries: on an
 ESP without them, `layout=bls` in `/etc/kernel/install.conf`.
 
+Without Linux: copy the `.efi` to `EFI/psboot/psboot.efi` and the zip's `psboot/` to the top of the ESP, and add a boot
+option for the file in the firmware's setup; the zip's `EFI/BOOT` would replace another loader's.
+
 ## On a BIOS PC
 
+It takes psboot 0.2.0-pre.3 or newer (prereleases: the [releases page](https://github.com/psboot-dev/psboot/releases)).
 As with `grub2-install`, the disk is named; `uboot-shim` comes from the unpacked zip (a package has it):
 
 ```sh
@@ -37,9 +42,16 @@ At a start two ways to psboot.efi are tried:
 2. U-Boot reads it by its path: FAT, ext4, btrfs (on one device), on NVMe, AHCI, IDE, virtio-blk, SD or USB.
 
 So xfs has the first way only and btrfs the second. `psbootctl install` says which there are, and writes no boot code
-when there is none: `/boot` on LVM or RAID, btrfs behind another controller, a disk with 4096-byte sectors.
-`psbootctl status` says whether the blocks are still the file's, and `psbootctl update` (psboot-update.service, at every
-start) writes them anew.
+when there is none: `/boot` on LVM or RAID (but on a partitioned RAID 1 with its metadata at the end), btrfs behind
+another controller, a disk with 4096-byte sectors. `psbootctl status` says whether the blocks are still the file's, and
+`psbootctl update` (psboot-update.service, at every start) writes them anew.
+
+- psboot starts no Windows on a BIOS PC: `psbootctl remove` brings back what did.
+- `/boot` in a btrfs snapshot (openSUSE's root): after a rollback the MBR goes on starting that snapshot's psboot, and
+  nothing once it is deleted. `--esp <directory>` in a subvolume of its own, and `SYSTEMD_ESP_PATH=` that for
+  psboot-update.service.
+- Debian's and Ubuntu's `grub-pc` takes the MBR back when it is updated: remove it, or leave the disk unmarked in
+  `sudo dpkg-reconfigure grub-pc`.
 
 ## From a package
 
@@ -51,6 +63,8 @@ sudo dnf install psboot
 sudo psbootctl install --plugins /usr/lib/psboot/psboot-$(uname -m)-wifi.psb # without --plugins: no Wi-Fi in psboot
 sudo systemctl enable psboot-update.service
 ```
+
+With any plugin on the ESP the menu is psboot's Linux's, which comes later than psboot-stub's.
 
 `psboot` is `psbootctl`, `psboot-build` and the units of [`crates/tools/psbootctl/rootfs/`](../crates/tools/psbootctl/rootfs/),
 disabled; it brings `psboot-images`, the release's files in `/usr/lib/psboot`, unsigned. Nothing is on the ESP until

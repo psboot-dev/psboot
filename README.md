@@ -17,8 +17,8 @@ The machines that need a kernel and firmware of their own, the PlayStation 5 and
 ## Install
 
 To try it, unpack `psboot-x86_64.zip` of the [newest release](https://github.com/psboot-dev/psboot/releases/latest)
-onto a FAT USB drive (arm64: `psboot-aarch64.zip`, with `BOOTAA64.EFI`). Next to another boot loader, from Linux, the
-`.efi` in it installs itself:
+onto a FAT USB drive (arm64: `psboot-aarch64.zip`, with `BOOTAA64.EFI`). Hold Space at the start for
+its menu. Next to another boot loader, from Linux, the `.efi` in it installs itself:
 
 ```sh
 curl -LO https://github.com/psboot-dev/psboot/releases/latest/download/psboot-x86_64.zip
