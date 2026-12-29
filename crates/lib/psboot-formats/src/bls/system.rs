@@ -54,25 +54,20 @@ pub fn kept_as(options: &[String], auto: impl FnOnce() -> Option<String>) -> Opt
     (name.len() <= 200).then(|| format!("{name}-{hash:08x}"))
 }
 
-/// The stateroot that ostree=/ostree/boot.<n>/<stateroot>/... names.
-fn stateroot(options: &[String]) -> Option<&str> {
-    value(options, "ostree=")?.strip_prefix("/ostree/boot.")?.split('/').nth(1)
+/// The stateroot that `ostree=/ostree/boot.<n>/<stateroot>/…` names.
+fn stateroot<S: AsRef<str>>(options: &[S]) -> Option<&str> {
+    let tree = options.iter().find_map(|a| a.as_ref().strip_prefix("ostree="))?;
+    tree.strip_prefix("/ostree/boot.")?.split('/').nth(1).filter(|s| !s.is_empty() && !s.starts_with('.'))
 }
 
-/// The /var of an entry that boots an image, relative to its root: its stateroot's, which
-/// `ostree=/ostree/boot.<n>/<stateroot>/…` names, or composefs' state. None: the root's own.
+/// The /var of an entry that boots an image, relative to its root: its stateroot's, or composefs' state. None: the
+/// root's own.
 pub fn var(options: &[impl AsRef<str>]) -> Option<String> {
-    let mut options = options.iter().map(AsRef::as_ref);
-    match options.clone().find_map(|a| a.strip_prefix("ostree=")) {
-        Some(tree) => {
-            let plain = |s: &&str| !s.is_empty() && !s.starts_with('.');
-            let stateroot = tree.strip_prefix("/ostree/boot.")?.split('/').nth(1).filter(plain)?;
-            Some(format!("ostree/deploy/{stateroot}/var"))
-        }
-        None => options
-            .any(|a| a.starts_with("composefs=") || a.starts_with("composefs.digest="))
-            .then(|| "state/os/default/var".into()),
+    let has = |key: &str| options.iter().any(|a| a.as_ref().starts_with(key));
+    if has("ostree=") {
+        return stateroot(options).map(|s| format!("ostree/deploy/{s}/var"));
     }
+    (has("composefs=") || has("composefs.digest=")).then(|| "state/os/default/var".into())
 }
 
 /// The root= of an entry's `options`: the last counts.
