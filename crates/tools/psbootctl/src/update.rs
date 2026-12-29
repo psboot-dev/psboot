@@ -43,16 +43,17 @@ pub fn update(o: &Opts, given: Option<&str>) -> Result {
         None => crate::count::on_dev(dev, true, |top| Ok(on(top))),
     };
     let on_started = started.as_ref().map(|dev| move |on: &On| on_started(dev, on));
-    update_first(o, on_started, &found, &|top| match copies(top).is_empty() {
-        true => Ok(false),
-        false => {
-            if !update_on(top, &src, &data, &space(top)?, o.graceful)? {
-                let from = read(&top.join(crate::OWN)).is_ok_and(|b| b == data).then_some(&*src);
-                bios::refresh(top, from)?;
-            }
-            keep_logo(top);
-            Ok(true)
+    update_first(o, on_started, &found, &|top| {
+        bios::mend(top);
+        if copies(top).is_empty() {
+            return Ok(false);
         }
+        if !update_on(top, &src, &data, &space(top)?, o.graceful)? {
+            let from = read(&top.join(crate::OWN)).is_ok_and(|b| b == data).then_some(&*src);
+            bios::refresh(top, from)?;
+        }
+        keep_logo(top);
+        Ok(true)
     })
 }
 
@@ -218,11 +219,15 @@ fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool)
     let by_mbr = mbr.is_some();
     let last: Vec<File> = files.extract_if(.., |f| by_mbr && f.to.parent() == own.parent()).collect();
     let beside = if by_mbr { room(last[1..].iter(), space.block) } else { 0 };
-    if beside + room(files.iter(), space.block) > space.free {
-        let without = beside + room(files.iter().filter(|f| !f.spare), space.block);
-        if without > space.free {
+    let without = beside + room(files.iter().filter(|f| !f.spare), space.block);
+    let mut free = space.free;
+    if let Some(p) = mbr.as_ref().filter(|_| without > free) {
+        free += p.drop_old(without - free);
+    }
+    if beside + room(files.iter(), space.block) > free {
+        if without > free {
             let kib = |b: u64| b.div_ceil(1024);
-            let (need, free) = (kib(without), kib(space.free));
+            let (need, free) = (kib(without), kib(free));
             return Err(format!("{}: {need} KiB needed, {free} KiB free: nothing written", esp.display()));
         }
         files.retain(|f| !f.spare);
@@ -340,7 +345,7 @@ pub fn version_of(b: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::OWN;
     use crate::m1n1::tests::boot_bin as bin_of;
@@ -366,7 +371,7 @@ mod tests {
         pe::build(&stub, &parts).unwrap()
     }
 
-    fn efi(parts: &[(&str, &str)]) -> Vec<u8> {
+    pub fn efi(parts: &[(&str, &str)]) -> Vec<u8> {
         efi_on("0.1.0", parts)
     }
 
