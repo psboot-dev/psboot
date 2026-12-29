@@ -1,6 +1,5 @@
-//! sets/, the sets that come with psboot-build, as a table of their files' paths, modes and bytes; bundle/, what a
-//! kernel bundle's archive has of psboot's own, as one of paths, st_modes and bytes (a link's target); and so
-//! psbootctl's units, for a bundle with it.
+//! sets/, the sets that come with psboot-build, as a table of their files' paths, modes and bytes; and
+//! psbootctl's units, as one of paths, st_modes and bytes (a link's target).
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::{env, fs};
@@ -50,12 +49,9 @@ fn main() {
     walk(&Path::new(&dir).join("sets"), "", &mut rows);
     fs::write(Path::new(&out).join("sets.rs"), format!("&[\n{rows}]")).unwrap();
     let mut rows = String::new();
-    walk_all(&Path::new(&dir).join("bundle"), "", &mut rows);
-    fs::write(Path::new(&out).join("bundle.rs"), format!("&[\n{rows}]")).unwrap();
-    let mut rows = String::new();
     walk_all(&Path::new(&dir).join(UNITS), "", &mut rows);
     fs::write(Path::new(&out).join("units.rs"), format!("&[\n{rows}]")).unwrap();
-    for d in ["sets", "bundle", UNITS] {
+    for d in ["sets", UNITS] {
         println!("cargo:rerun-if-changed={d}");
     }
 }

@@ -1,4 +1,4 @@
-//! `live-store`: an image of the tests' registry (PSBOOT_REGISTRY) stored as psboot-install's `store --live` stores
+//! `live-store`: an image of the tests' registry (PSBOOT_REGISTRY) stored as an installer's `store --live` stores
 //! one, into a directory that then becomes a drive's FAT file system.
 use psboot_images::store::FileSystem;
 use std::path::Path;
@@ -14,10 +14,10 @@ pub fn store(top: &str, image: &str, runtime: &str, split: Option<&str>) -> crat
     let (fs, runtime) = (FileSystem::Fat, format!("{repo}@{runtime}"));
     let (layout, digest) = psboot_registry::store::store(Path::new(top), fs, None, image, &runtime)?;
     match split {
-        None => psboot_install::make_live(&layout, image, &digest, fs, None),
+        None => psboot_mklive::make(&layout, image, &digest, fs, None),
         Some(s) => {
             let most: u64 = s.parse().map_err(|_| format!("{s}: not a number of bytes"))?;
-            psboot_install::make_live_split(&layout, image, &digest, None, (most, RESERVE))
+            psboot_mklive::make_split(&layout, image, &digest, None, (most, RESERVE))
         }
     }
 }

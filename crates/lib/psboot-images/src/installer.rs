@@ -1,5 +1,5 @@
-//! psboot's own installer, psboot-install, where a platform's build puts it in psboot's initramfs (psboot-build's
-//! install set), with its config: `key=value` lines, as the settings have them.
+//! The installer psboot-install (platforms' install/), where a platform's build puts it in psboot's initramfs
+//! (psboot-build's install set), with its config: `key=value` lines, as the settings have them.
 use alloc::format;
 use alloc::string::String;
 pub const COMMAND: &str = "usr/lib/psboot/psboot-install";
@@ -13,18 +13,6 @@ pub const PART: &str = "part";
 pub const CANCEL: &str = "/run/psboot-install.cancel";
 /// Where psboot-install's `auto` keeps its whole log, which psboot's install page names.
 pub const LOG: &str = "/tmp/psboot-install.log";
-/// The kernel bundle the config may name, an artifact's reference: an image whose kernel is not one the machine runs gets it
-/// in its /var, for psboot to boot (psboot-install's kernel module).
-pub const KERNEL: &str = "kernel";
-/// With it, the symbols of the bundle's `native` file: an install then knows an image's kernel as one the machine
-/// runs without the network.
-pub const NATIVE: &str = "native";
-/// With it, other bundles for images whose own kernel's configuration sets a symbol: pairs of the symbol and the
-/// artifact's reference. The same workflow signs them.
-pub const VARIANTS: &str = "variants";
-/// With it, the GitHub workflow that signs the bundle, as its certificate names it: one it did not sign is refused.
-pub const SIGNER: &str = "signer";
-
 /// What a platform's installer is called by, both in its psboot's menu (psboot's `install::Installer`) and in the
 /// installer itself (psboot-install's `Names`): one definition for the two programs.
 #[derive(Clone, Copy, Debug, PartialEq)]

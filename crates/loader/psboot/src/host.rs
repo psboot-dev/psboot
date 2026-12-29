@@ -299,8 +299,6 @@ pub(crate) fn stop_once() {
 /// The plugins built in, by their cargo features. A feature's drivers are in the initramfs or come in a `.psb`.
 pub fn builtin() -> Vec<&'static dyn Plugin> {
     vec![
-        // First: the others' prepare sees the kernel that boots.
-        &crate::kernel::KERNEL,
         #[cfg(feature = "plugins")]
         &crate::plugins::FILES,
         // Before the passphrases go in the initrd: it is copied.

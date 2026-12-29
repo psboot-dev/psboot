@@ -36,7 +36,8 @@ type Why = &'static str;
 /// Directories in psboot's own that say nothing of a boot without a menu, but for a plugin in one.
 const FOR_MENU: [&str; 5] = ["plugins", "themes", "icons", "fonts", "pads"];
 
-/// psboot's directory holds a plugin that a boot without a menu may need ([`unmenued`]) or a kernel bundle, or may.
+/// psboot's directory holds a plugin that a boot without a menu may need ([`unmenued`]) or a directory of a platform's,
+/// such as its kernel, or may.
 fn extended(bs: &BootServices, root: &File) -> bool {
     let psb = |n: &str| n.to_lowercase().ends_with(".psb");
     let needed = |path: String| {

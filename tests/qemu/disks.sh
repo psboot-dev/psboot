@@ -27,7 +27,7 @@ uefi_disk() { # <kernel arguments>
     fi
     # EFI_SHELL=1: a file by the EFI shell's name at the top, which is all systemd-boot asks of one.
     [ -z "${EFI_SHELL:-}" ] || mcopy -i "$esp" "$W/test.psb" "::/shell$EFI.efi"
-    # ESP_FILE: a file at the top, which a kernel bundle names.
+    # ESP_FILE: a file at the top (platforms' bundle/tests).
     [ -z "${ESP_FILE:-}" ] || mcopy -i "$esp" "$ESP_FILE" ::/
     # A drop-in driver, which the stub starts as the boot loader.
     if [ -n "${DRIVER:-}" ]; then
@@ -159,7 +159,7 @@ pc_disk() {
 }
 
 # An OCI image as files at <dir>/v2/test/: a gzip layer with kernel and busybox, a zstd one with whiteouts and kargs.d.
-# Its modules: what the bootc plugin's live /init loads, and what psboot-install's live files take.
+# Its modules: what the bootc plugin's live /init loads, and what a stored image's live files take.
 registry() { # <dir>
     local r="$1/v2/test" i="$W/image" a=amd64 l=() d m
     [ "$ARCH" = aarch64 ] && a=arm64
@@ -232,7 +232,7 @@ INIT
     echo "{\"schemaVersion\": 2, \"mediaType\": \"$m\", \"config\": $d, \"layers\": [${l[0]}, ${l[1]}]}" > "$r/manifests/latest"
 }
 
-# The test image from registry's files served at <registry>, stored as psboot-install's store --live stores it, on
+# The test image from registry's files served at <registry>, stored as an installer's store --live stores it, on
 # a drive's FAT partition, with itself by its index's digest as the runtime; with <bytes>, its squashfs split into
 # files of at most that.
 live_disk() { # <disk> <registry> [<bytes>]

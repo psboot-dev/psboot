@@ -8,13 +8,13 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-# live-store: psboot-install's store --live against the tests' registry, with all it builds (TLS among it).
-live = ["dep:psboot-install", "dep:psboot-registry"]
+# live-store: an image of the tests' registry stored with live files, with all that builds (TLS among it).
+live = ["dep:psboot-mklive", "dep:psboot-registry"]
 
 [dependencies]
 png = "0.18"
 psboot-formats.workspace = true
 psboot-images.workspace = true
-psboot-install = { path = "../../install/psboot-install", optional = true, features = ["test-hooks"] }
-psboot-registry = { workspace = true, optional = true }
+psboot-mklive = { workspace = true, optional = true }
+psboot-registry = { workspace = true, optional = true, features = ["test-hooks"] }
 serde_json.workspace = true

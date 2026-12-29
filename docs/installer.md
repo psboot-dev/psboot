@@ -1,8 +1,9 @@
-# The installer and live images
+# The install menu and live images
 
 `install` and `live` are two of psboot's built-in plugins (cargo features of `crates/loader/psboot`). `install` is
 "Install from bootc" and "Partition" in the Advanced menu, for a platform whose psboot build hands over an installer
-(`psboot::install::Installer`, the PS5's ps5-install). `live` is its "Try without installing", or "Try Linux" in
+(`psboot::install::Installer`, the PS5's ps5-install) or has
+[psboot-install](https://github.com/psboot-dev/platforms/blob/main/docs/installer.md) in its initramfs. `live` is its "Try without installing", or "Try Linux" in
 the Advanced menu without an installer: an image in an image store with the live files `store --live` made beside it,
 its root read from the drive by the live /init (the bootc set's, or the live set's alone); when the live /init fails,
 it says why and restarts the machine after 30 seconds, or stays on the message with `psboot.debug` on its kernel's

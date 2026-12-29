@@ -11,7 +11,6 @@ pub mod fslayout;
 pub mod home;
 pub mod icon;
 pub mod image;
-pub mod kernel_bundle;
 pub mod kexec;
 pub mod modules;
 pub mod rooted;

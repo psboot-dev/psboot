@@ -14,7 +14,6 @@ mod handoff;
 mod host;
 #[cfg(any(feature = "install", feature = "live"))]
 pub mod install;
-mod kernel;
 mod keys;
 #[cfg(any(feature = "install", feature = "live"))]
 mod live;

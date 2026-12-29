@@ -1,5 +1,5 @@
 //! The image store (`psboot/images/`, psboot_images::store) on a mounted file system: its layouts and which is an
-//! image's; a layout's blobs checked before use; and an image with the runtime that installs it, and a kernel bundle,
+//! image's; a layout's blobs checked before use; and an image with the runtime that installs it, and a platform's artifact,
 //! each by its reference, stored for an install without the network.
 use crate::blob::BlobReader;
 use crate::registry::{self, MANIFEST_MAX};
@@ -96,18 +96,18 @@ fn unused_runtimes<'a>(layouts: &'a [Held], runtime: &str) -> Vec<&'a str> {
     layouts.iter().filter(unused).map(|l| l.name.as_str()).collect()
 }
 
-/// Whether `l` is a layout [`store_bundle`] made for the artifact `image`: its index.json names it by that reference,
+/// Whether `l` is a layout [`store_artifact`] made for the artifact `image`: its index.json names it by that reference,
 /// or holds the digest `image` names.
-fn bundles(l: &Held, image: &str) -> bool {
+fn names_artifact(l: &Held, image: &str) -> bool {
     let digest = image.split_once('@').map(|(_, d)| d);
     made_for(KERNEL, &l.name)
         && layout::manifests(&l.index)
             .is_ok_and(|m| m.iter().any(|m| m.ref_name.as_deref() == Some(image) || Some(m.digest.as_str()) == digest))
 }
 
-/// Of `layouts`, in their order, the first that is the kernel bundle `image`'s ([`store_bundle`]).
-pub fn bundle_of<'a>(layouts: &'a [Held], image: &str) -> Option<&'a Held> {
-    layouts.iter().find(|l| bundles(l, image))
+/// Of `layouts`, in their order, the first that is the artifact `image`'s ([`store_artifact`]).
+pub fn artifact_of<'a>(layouts: &'a [Held], image: &str) -> Option<&'a Held> {
+    layouts.iter().find(|l| names_artifact(l, image))
 }
 
 /// The manifests an index.json names by a reference other than `image`.
@@ -161,9 +161,9 @@ impl Store {
         ours.find_map(|l| Some((self.dir(l), digest(l)?)))
     }
 
-    /// The layout of the kernel bundle `image` ([`bundle_of`]): its directory and the manifest digest it holds.
-    pub fn bundle(&self, image: &str) -> Option<(PathBuf, String)> {
-        let l = bundle_of(&self.layouts, image)?;
+    /// The layout of the artifact `image` ([`artifact_of`]): its directory and the manifest digest it holds.
+    pub fn artifact(&self, image: &str) -> Option<(PathBuf, String)> {
+        let l = artifact_of(&self.layouts, image)?;
         let m = layout::manifests(&l.index).ok()?.into_iter().find(|m| m.media_type == oci::MANIFEST)?;
         Some((self.dir(l), m.digest))
     }
@@ -672,58 +672,58 @@ fn runtime_job(
     job("runtime", runtime, images.join(name), (got, plan), &[], fs)
 }
 
-/// The kernel bundle `image` (an artifact, this machine's manifest of what it names now) into the store at `top`, a
+/// The artifact `image` (this machine's manifest of what it names now) into the store at `top`, a
 /// file system `fs` with `free` bytes free, as kernel-<12 hex digits of its digest>, index.json naming it by `image`.
 /// A layout of it that holds that digest, or any when the registry does not answer, is left as it is, but for its bad
 /// files, which are downloaded again; one stored by
 /// another reference is named by both. Earlier copies of it give their files, then go; one that another reference names
 /// too stays, for that one alone. Other
 /// layouts stay. Returns its layout, and whether it was stored now.
-pub fn store_bundle(top: &Path, fs: FileSystem, free: Option<u64>, image: &str) -> Result<(PathBuf, bool), String> {
+pub fn store_artifact(top: &Path, fs: FileSystem, free: Option<u64>, image: &str) -> Result<(PathBuf, bool), String> {
     let images = top.join(DIR);
     let have = layouts(&images);
-    let got = match (Fetched::new(image, &Platform::NATIVE), bundle_of(&have, image)) {
+    let got = match (Fetched::new(image, &Platform::NATIVE), artifact_of(&have, image)) {
         (Err(e), Some(l)) => {
-            log(&format!("{e}; kernel bundle {image}: in {DIR}/{} already; left as it is", l.name));
+            log(&format!("{e}; artifact {image}: in {DIR}/{} already; left as it is", l.name));
             return Ok((images.join(&l.name), false));
         }
         (got, _) => got?,
     };
     let digest = got.digest();
-    if let Some(l) = have.iter().find(|l| bundles(l, image) && l.holds(&digest)) {
+    if let Some(l) = have.iter().find(|l| names_artifact(l, image) && l.holds(&digest)) {
         let dir = images.join(&l.name);
         if whole(&dir, &digest, &Platform::NATIVE)? {
-            log(&format!("kernel bundle {image}: in {DIR}/{} already; left as it is", l.name));
+            log(&format!("artifact {image}: in {DIR}/{} already; left as it is", l.name));
             return Ok((dir, false));
         }
         let plan = Plan::new(&got.manifest, &digest).map_err(|e| format!("{image}: {e}"))?;
-        let j = again(job("kernel bundle", image, dir, (got, plan), &[], fs)?, &l.index)?;
+        let j = again(job("artifact", image, dir, (got, plan), &[], fs)?, &l.index)?;
         let total = room(top, &images, std::slice::from_ref(&j), fs, free)?;
         fill(&j, (&mut 0, total)).and_then(|()| finish(&j)).map_err(|e| format!("{image}: {e}"))?;
         return Ok((j.dir, true));
     }
     let name = format!("{KERNEL}-{}", &digest[7..19]);
-    let earlier = have.iter().filter(|l| bundles(l, image) && l.name != name);
+    let earlier = have.iter().filter(|l| names_artifact(l, image) && l.name != name);
     let (from, shared): (Vec<_>, Vec<_>) =
         earlier.map(|l| (images.join(&l.name), others(&l.index, image))).partition(|(_, names)| names.is_empty());
     let from: Vec<PathBuf> = from.into_iter().map(|(d, _)| d).collect();
     let here = have.iter().find(|l| l.name == name && l.holds(&digest)).map(|l| others(&l.index, image));
     let mut plan = Plan::new(&got.manifest, &digest).map_err(|e| format!("{image}: {e}"))?.named(image, None);
     plan.index_json = with(&plan.index_json, here.unwrap_or_default());
-    let j = job("kernel bundle", image, images.join(name), (got, plan), &from, fs)?;
+    let j = job("artifact", image, images.join(name), (got, plan), &from, fs)?;
     let total = room(top, &images, std::slice::from_ref(&j), fs, free)?;
     log(&format!("{} {image}: into {}", j.what, j.dir.display()));
     fill(&j, (&mut 0, total)).and_then(|()| finish(&j)).map_err(|e| format!("{image}: {e}"))?;
     for d in &from {
         match remove(d) {
-            Ok(()) => log(&format!("{}: the earlier copy of the kernel bundle {image}, removed", d.display())),
-            Err(e) => log(&format!("the earlier copy of the kernel bundle {image} stays: {e}")),
+            Ok(()) => log(&format!("{}: the earlier copy of the artifact {image}, removed", d.display())),
+            Err(e) => log(&format!("the earlier copy of the artifact {image} stays: {e}")),
         }
     }
     for (d, names) in shared {
         match write_file(&d.join(INDEX_JSON), with(NO_MANIFESTS, names).as_bytes()) {
             Ok(()) => log(&format!("{}: no longer {image}'s; it stays for its other references", d.display())),
-            Err(e) => log(&format!("the earlier copy of the kernel bundle {image} keeps its name: {e}")),
+            Err(e) => log(&format!("the earlier copy of the artifact {image} keeps its name: {e}")),
         }
     }
     Ok((j.dir, true))
@@ -852,7 +852,7 @@ mod tests {
         assert_eq!(super::held(&two, &bazzite, &d('2'), &MINE), Some(("bazzite-new", false)));
         let two = [bluefin.clone(), skopeo.clone(), old.clone()];
         assert_eq!(super::held(&two, &bazzite, &d('2'), &MINE), Some(("mine", true)));
-        // One stored as another image, or a kernel bundle's, is not renamed.
+        // One stored as another image, or an artifact's, is not renamed.
         let others = [bluefin.clone(), held("kernel-222222222222", &d('2'))];
         assert_eq!(super::held(&others, &bazzite, &d('2'), &MINE), None);
         let all = [new, old, older, mac, skopeo, bluefin];
@@ -960,11 +960,11 @@ mod tests {
         let top = fresh("again");
         let rt_named = format!("reg.test/o/rt@{rt}");
         let store = || store(&top, FileSystem::Ext4, None, "reg.test/o/img:stable", &rt_named);
-        let bundle = |tag: &str| store_bundle(&top, FileSystem::Ext4, None, &format!("reg.test/o/img:{tag}"));
+        let artifact = |tag: &str| store_artifact(&top, FileSystem::Ext4, None, &format!("reg.test/o/img:{tag}"));
         let (image, _) = store().unwrap();
         let runtime = Store::open(&top).unwrap().holding(&rt).unwrap();
-        let (kernel, _) = bundle("stable").unwrap();
-        assert_eq!(bundle("other"), Ok((kernel.clone(), true)));
+        let (kernel, _) = artifact("stable").unwrap();
+        assert_eq!(artifact("other"), Ok((kernel.clone(), true)));
         let index = fs::read_to_string(kernel.join(INDEX_JSON)).unwrap();
         let blob = |dir: &Path, data: &[u8]| dir.join(oci::blob_path(&oci::digest(data)).unwrap());
 
@@ -977,10 +977,10 @@ mod tests {
         fs::remove_file(blob(&kernel, b"image")).unwrap();
         assert_eq!(store(), Ok((image.clone(), digest.clone())));
         assert!(check(&image, &digest).is_ok() && check(&runtime, &rt).is_ok());
-        assert_eq!(bundle("stable"), Ok((kernel.clone(), true)));
+        assert_eq!(artifact("stable"), Ok((kernel.clone(), true)));
         assert!(check(&kernel, &digest).is_ok());
         assert_eq!(fs::read_to_string(kernel.join(INDEX_JSON)).unwrap(), index);
-        assert_eq!(bundle("stable"), Ok((kernel, false)));
+        assert_eq!(artifact("stable"), Ok((kernel, false)));
         fs::remove_dir_all(&top).unwrap();
     }
 
@@ -1096,62 +1096,62 @@ mod tests {
         fs::remove_dir_all(&top).unwrap();
     }
 
-    /// A kernel bundle by its tag: a layout of its own named by its digest, which gives the files and digests the
+    /// An artifact by its tag: a layout of its own named by its digest, which gives the files and digests the
     /// registry gives; left as it is while the tag names it; a newer one takes what it shares from it, which goes,
     /// and the other layouts stay.
     #[test]
-    fn a_kernel_bundle() {
+    fn an_artifact() {
         use crate::standin;
         const B: &str = "reg.test/o/platform:latest";
         let old: [(&str, &[u8]); 4] =
-            [("vmlinuz", b"k1"), ("bundle.img", b"modules"), ("native", b"CONFIG_X"), ("x", b"x")];
+            [("vmlinuz", b"k1"), ("modules.img", b"modules"), ("native", b"CONFIG_X"), ("x", b"x")];
         let mut served = standin::Files::new();
-        let d1 = standin::bundle(&mut served, "o/platform", "latest", &old);
+        let d1 = standin::titled(&mut served, "o/platform", "latest", &old);
         standin::serve(served.clone());
-        let top = std::env::temp_dir().join(format!("psboot-registry-bundle-{}", std::process::id()));
+        let top = std::env::temp_dir().join(format!("psboot-registry-artifact-{}", std::process::id()));
         let _ = fs::remove_dir_all(&top);
         let images = top.join(DIR);
         fs::create_dir_all(images.join("runtime-eeeeeeeeeeee")).unwrap();
         fs::write(images.join("runtime-eeeeeeeeeeee/oci-layout"), LAYOUT_VERSION).unwrap();
         fs::write(images.join("runtime-eeeeeeeeeeee/index.json"), held("", &d('e')).index).unwrap();
 
-        let (dir, new) = store_bundle(&top, FileSystem::Fat, None, B).unwrap();
+        let (dir, new) = store_artifact(&top, FileSystem::Fat, None, B).unwrap();
         assert_eq!((dir.clone(), new), (images.join(format!("kernel-{}", &d1[7..19])), true));
         let s = Store::open(&top).unwrap();
-        assert_eq!(s.bundle(B), Some((dir.clone(), d1.clone())));
-        assert_eq!(s.bundle(&format!("reg.test/o/platform@{d1}")), Some((dir.clone(), d1.clone())));
-        assert_eq!(s.bundle("reg.test/o/other:latest"), None);
+        assert_eq!(s.artifact(B), Some((dir.clone(), d1.clone())));
+        assert_eq!(s.artifact(&format!("reg.test/o/platform@{d1}")), Some((dir.clone(), d1.clone())));
+        assert_eq!(s.artifact("reg.test/o/other:latest"), None);
         assert!(s.image(B).is_none() && s.holding(&d1).is_some());
         check(&dir, &d1).unwrap();
-        let names = ["vmlinuz", "bundle.img", "native"];
+        let names = ["vmlinuz", "modules.img", "native"];
         assert_eq!(files(&dir, &d1, &names).unwrap(), crate::files(B, &names).unwrap());
         assert_eq!(titles(&dir, &d1).unwrap(), crate::titles(B).unwrap());
-        assert_eq!(store_bundle(&top, FileSystem::Fat, None, B).unwrap(), (dir.clone(), false));
+        assert_eq!(store_artifact(&top, FileSystem::Fat, None, B).unwrap(), (dir.clone(), false));
 
-        // A newer bundle under the tag: its own layout, the kernel moved from the earlier one, which goes.
-        let newer: [(&str, &[u8]); 3] = [("vmlinuz", b"k1"), ("bundle.img", b"modules 2"), ("native", b"CONFIG_X")];
-        let d2 = standin::bundle(&mut served, "o/platform", "latest", &newer);
+        // A newer one under the tag: its own layout, the kernel moved from the earlier one, which goes.
+        let newer: [(&str, &[u8]); 3] = [("vmlinuz", b"k1"), ("modules.img", b"modules 2"), ("native", b"CONFIG_X")];
+        let d2 = standin::titled(&mut served, "o/platform", "latest", &newer);
         standin::serve(served.clone());
-        let (dir2, _) = store_bundle(&top, FileSystem::Fat, None, B).unwrap();
+        let (dir2, _) = store_artifact(&top, FileSystem::Fat, None, B).unwrap();
         assert!(dir2 != dir && !dir.exists());
         let names: Vec<String> = layouts(&images).into_iter().map(|l| l.name).collect();
         assert_eq!(names, [format!("kernel-{}", &d2[7..19]), "runtime-eeeeeeeeeeee".into()]);
-        assert_eq!(files(&dir2, &d2, &["bundle.img"]).unwrap(), [("bundle.img".to_string(), b"modules 2".to_vec())]);
+        assert_eq!(files(&dir2, &d2, &["modules.img"]).unwrap(), [("modules.img".to_string(), b"modules 2".to_vec())]);
 
         // By a second reference: named by both, nothing stored twice, and each leaves it for the other.
         const S: &str = "reg.test/o/platform:stable";
-        assert_eq!(standin::bundle(&mut served, "o/platform", "stable", &newer), d2);
+        assert_eq!(standin::titled(&mut served, "o/platform", "stable", &newer), d2);
         standin::serve(served.clone());
-        assert_eq!(store_bundle(&top, FileSystem::Fat, None, S).unwrap(), (dir2.clone(), true));
-        let bundle = |image: &str| Store::open(&top).unwrap().bundle(image);
+        assert_eq!(store_artifact(&top, FileSystem::Fat, None, S).unwrap(), (dir2.clone(), true));
+        let artifact = |image: &str| Store::open(&top).unwrap().artifact(image);
         for image in [B, S] {
-            assert_eq!(bundle(image), Some((dir2.clone(), d2.clone())), "{image}");
-            assert_eq!(store_bundle(&top, FileSystem::Fat, None, image).unwrap(), (dir2.clone(), false));
+            assert_eq!(artifact(image), Some((dir2.clone(), d2.clone())), "{image}");
+            assert_eq!(store_artifact(&top, FileSystem::Fat, None, image).unwrap(), (dir2.clone(), false));
         }
-        let d3 = standin::bundle(&mut served, "o/platform", "latest", &old);
+        let d3 = standin::titled(&mut served, "o/platform", "latest", &old);
         standin::serve(served);
-        let (dir3, _) = store_bundle(&top, FileSystem::Fat, None, B).unwrap();
-        assert_eq!((bundle(B), bundle(S)), (Some((dir3, d3)), Some((dir2.clone(), d2.clone()))));
+        let (dir3, _) = store_artifact(&top, FileSystem::Fat, None, B).unwrap();
+        assert_eq!((artifact(B), artifact(S)), (Some((dir3, d3)), Some((dir2.clone(), d2.clone()))));
         check(&dir2, &d2).unwrap();
 
         // A blob that is not what its digest says is refused.

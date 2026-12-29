@@ -184,7 +184,7 @@ pub struct First {
 /// Why no entry starts from here, whichever it is; `keyboard`: [`has_keyboard`].
 pub fn not_direct(first: &First, uboot: bool, keyboard: bool) -> Option<&'static str> {
     match first {
-        // Its keyboards are missed, and a kernel bundle that the machine may need is not seen.
+        // Its keyboards are missed, and another kernel that the machine may need is not seen.
         _ if uboot => Some("U-Boot is the firmware"),
         First { no_menu: false, once: false, .. } => Some("the menu always shows"),
         First { keys: true, .. } if !keyboard => Some("the firmware has no keyboard to ask for the menu with"),

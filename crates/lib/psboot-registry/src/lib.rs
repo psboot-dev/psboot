@@ -42,14 +42,14 @@ pub fn set_hooks(h: Hooks) {
     let _ = HOOKS.set(h);
 }
 
-pub(crate) fn log(msg: &str) {
+pub fn log(msg: &str) {
     match HOOKS.get() {
         Some(h) => (h.log)(msg),
         None => println!("{msg}"),
     }
 }
 
-pub(crate) fn progress(done: u64, total: u64, mib_s: f64) {
+pub fn progress(done: u64, total: u64, mib_s: f64) {
     if let Some(h) = HOOKS.get() {
         (h.progress)(done, total, mib_s)
     }

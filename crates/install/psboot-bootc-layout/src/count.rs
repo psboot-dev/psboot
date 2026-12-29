@@ -6,8 +6,6 @@
 use crate::counted::good;
 use crate::next::{self, Deployment, Next};
 use psboot_core::bls::Mounted;
-use psboot_core::kernel_bundle::{configs, native};
-use psboot_formats::kernel_bundle::{self as bundle, words};
 use psboot_rt::log;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -16,7 +14,7 @@ use std::process::Command;
 /// The tries without a number set.
 pub const TRIES: u32 = 3;
 /// psboot's unit that takes the counter off, and where an image has it.
-const BLESS_UNIT: &str = "psboot-bless.service";
+pub const BLESS_UNIT: &str = "psboot-bless.service";
 const UNITS: &str = "usr/lib/systemd/system";
 
 /// A platform's boot counting: where it keeps its lists and binds a read-only entries directory, and its option.
@@ -30,6 +28,9 @@ pub struct Counter {
     pub bind: &'static str,
     /// The psboot.* option, without `psboot.`, that sets the tries on the command line.
     pub option: &'static str,
+    /// Whether the platform itself brings the system in a root the unit that takes the counter off, for an image
+    /// without it.
+    pub brings: fn(&Path) -> bool,
 }
 
 /// The option on this boot's command line, else /etc/kernel/tries as kernel-install reads it; 0 turns counting
@@ -57,20 +58,9 @@ fn boots(options: &str, d: &Deployment, sysroot: &Path) -> bool {
 
 /// Whether a deployment's boots are counted: one that had no good boot as the default yet (not one rolled back
 /// to, or the default again after another was picked in the menu), with the unit that takes the counter off: its own,
-/// or the kernel bundle's in `var` when it boots on that.
-pub fn counts(id: Option<&str>, blessed: &[String], root: &Path, var: &Path) -> bool {
-    id.is_some_and(|id| !blessed.iter().any(|b| b == id))
-        && (root.join(UNITS).join(BLESS_UNIT).is_file() || bundle_blesses(root, var))
-}
-
-/// Whether the image in `root` boots on the kernel bundle in `var` and that brings [`BLESS_UNIT`]; the one kept before
-/// it too, where there is one, as either may boot.
-fn bundle_blesses(root: &Path, var: &Path) -> bool {
-    let read = |dir: &str, name: &str| fs::read_to_string(var.join(dir).join(name)).map(|t| words(&t));
-    let brings = |dir: &str| read(dir, bundle::UNITS).is_ok_and(|u| u.iter().any(|u| u == BLESS_UNIT));
-    brings(bundle::DIR)
-        && (!var.join(bundle::PREVIOUS).is_dir() || brings(bundle::PREVIOUS))
-        && read(bundle::DIR, bundle::NATIVE).is_ok_and(|n| native(&configs(root, None), &n) == Some(false))
+/// or one the platform brings ([`Counter::brings`]).
+pub fn counts(id: Option<&str>, blessed: &[String], root: &Path, brought: bool) -> bool {
+    id.is_some_and(|id| !blessed.iter().any(|b| b == id)) && (brought || root.join(UNITS).join(BLESS_UNIT).is_file())
 }
 
 impl Counter {
@@ -78,7 +68,7 @@ impl Counter {
     /// is off.
     pub fn add_tries(&self, next: &Next) {
         let id = next.deployment.id();
-        if !counts(id.as_deref(), &lines(self.blessed), &next.root, Path::new("/var")) {
+        if !counts(id.as_deref(), &lines(self.blessed), &next.root, (self.brings)(&next.root)) {
             return;
         }
         let bind = Path::new(self.bind);
@@ -321,37 +311,22 @@ mod tests {
     fn counted_deployments() {
         let t = tmp("counts");
         let blessed = ["default/ab.0".to_string()];
-        let var = t.join("var");
-        let counts = |id: Option<&str>, blessed: &[String], root: &Path| counts(id, blessed, root, &var);
-        assert!(!counts(Some("default/cd.0"), &blessed, &t), "an image without the unit");
+        assert!(!counts(Some("default/cd.0"), &blessed, &t, false), "an image without the unit");
         let old = t.join("usr/lib/systemd/system/psboot-ps5-bless.service");
         fs::create_dir_all(old.parent().unwrap()).unwrap();
         fs::write(&old, "").unwrap();
-        assert!(!counts(Some("default/cd.0"), &blessed, &t), "one with a platform's own unit from before psbootctl's");
+        assert!(
+            !counts(Some("default/cd.0"), &blessed, &t, false),
+            "one with a platform's own unit from before psbootctl's"
+        );
 
-        // An image without it, on a bundle that has it.
-        let write = |p: PathBuf, text: &str| {
-            fs::create_dir_all(p.parent().unwrap()).unwrap();
-            fs::write(p, text).unwrap();
-        };
-        let config = t.join("usr/lib/modules/7.3/config");
-        write(config.clone(), "CONFIG_X86_PS5=y\n");
-        write(var.join(bundle::DIR).join("native"), "CONFIG_X86_PS5\n");
-        write(var.join(bundle::DIR).join(bundle::UNITS), "psboot-kernel.service\n");
-        assert!(!counts(Some("default/cd.0"), &blessed, &t), "neither has it");
-        write(var.join(bundle::DIR).join(bundle::UNITS), "psboot-kernel.service\npsboot-bless.service\n");
-        assert!(!counts(Some("default/cd.0"), &blessed, &t), "booted on its own kernel");
-        write(config, "CONFIG_X86=y\n");
-        assert!(counts(Some("default/cd.0"), &blessed, &t));
-        assert!(!counts(Some("default/ab.0"), &blessed, &t), "a rollback");
-        write(var.join(bundle::PREVIOUS).join("native"), "CONFIG_X86_PS5\n");
-        assert!(!counts(Some("default/cd.0"), &blessed, &t), "the bundle before may boot, without it");
-        fs::remove_dir_all(&var).unwrap();
+        assert!(counts(Some("default/cd.0"), &blessed, &t, true), "the platform brings it");
+        assert!(!counts(Some("default/ab.0"), &blessed, &t, true), "a rollback");
 
-        write(t.join(UNITS).join(BLESS_UNIT), "");
-        assert!(counts(Some("default/cd.0"), &blessed, &t));
-        assert!(!counts(Some("default/ab.0"), &blessed, &t), "a rollback");
-        assert!(!counts(None, &blessed, &t));
+        fs::write(t.join(UNITS).join(BLESS_UNIT), "").unwrap();
+        assert!(counts(Some("default/cd.0"), &blessed, &t, false));
+        assert!(!counts(Some("default/ab.0"), &blessed, &t, false), "a rollback");
+        assert!(!counts(None, &blessed, &t, false));
         fs::remove_dir_all(&t).unwrap();
     }
 

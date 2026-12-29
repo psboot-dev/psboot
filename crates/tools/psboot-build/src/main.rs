@@ -11,8 +11,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-mod bundle;
-
 /// The sets that come with psboot-build: their files' paths under sets/, modes and bytes.
 const SETS: &[(&str, u32, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sets.rs"));
 
@@ -113,7 +111,6 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["kernel", vmlinuz, out] => plain(Path::new(vmlinuz), Path::new(out)),
-        ["bundle", modules, out] => bundle::make(Path::new(modules), Path::new(out), &bundle::Inputs::from_env()),
         ["bios", disk, shim] => bios(disk, shim, ""),
         ["bios", disk, shim, cmdline] => bios(disk, shim, cmdline),
         ["uboot-shim", setup, shim, end, out] => uboot_shim(setup, shim, end, out),
@@ -159,9 +156,6 @@ fn usage() -> String {
        psboot-build uki <stub> <out> <section>:<text>|<section>:@<file>...
                                                       a UKI of the stub and the sections, in that order, as
                                                       ukify's --section
-       psboot-build bundle <modules> <out>            a kernel bundle (docs/kernel-bundle.md) of <modules>'
-                                                      <version>/ in <out>, with PSBOOT_BUNDLE_NATIVE= and the
-                                                      others below
 PSBOOT_ARCH=x86_64|aarch64    default: this machine's
 PSBOOT_KVER=<kver>            the kernel, when the tree has several
 PSBOOT_NAME=<name>            the initrd's and UKI's, default psboot-<arch>
@@ -177,22 +171,6 @@ PSBOOT_BUILD_ID=<build>       the UKI's version, <release>+<build>, by which psb
 PSBOOT_MACHINE=<word>         the kind of machine the UKI is for (ps5): psbootctl update puts no other over it
 PSBOOT_SIGN_KEY=<key.pem>     with PSBOOT_SIGN_CERT=<cert.pem>: the UKI signed (by ukify) and the plugins
 PSBOOT_UKIFY_ARGS=<args>      more ukify arguments (the UKI is then made by ukify)
-bundle's:
-PSBOOT_BUNDLE_NATIVE=<symbols>   the configuration symbols by which an image's own kernel is one the machine runs
-                                 (CONFIG_X86_PS5); an image whose kernel sets none of them boots the bundle
-PSBOOT_BUNDLE_KERNEL=<file>      the kernel, default <modules>/<version>/vmlinuz; an x86 one must be <version>'s
-PSBOOT_BUNDLE_CMDLINE=<file>     kernel arguments the entry gets where it names no such key, # for comments
-PSBOOT_BUNDLE_FIRMWARE=<dir>     firmware as /usr/lib/firmware lays it out, looked up before the image's
-PSBOOT_BUNDLE_RUN=<dir>          more files for /run: units in systemd/system, udev/rules.d, modprobe.d...
-PSBOOT_BUNDLE_UPDATER=<program>  `<program> kernel` keeps the bundle current (psboot-install, or a platform's)
-PSBOOT_BUNDLE_PSBOOTCTL=<psbootctl>  for the OS, with its units: boot counting on an image without psbootctl
-PSBOOT_BUNDLE_EFI=<psboot.efi>   psboot itself, with uboot-shim beside it when there: PSBOOT_BUNDLE_PSBOOTCTL='s puts
-                                 it on the ESP when newer, for an image without psboot
-PSBOOT_BUNDLE_ESP=<paths>        files of the ESP psboot was started from, unpacked after the archive
-                                 (vendorfw/firmware.cpio)
-PSBOOT_BUNDLE_IMAGE=<reference>  the artifact it is pushed as: SHA256SUMS, for its signature (docs/contracts.md)
-PSBOOT_BUNDLE_FILES=<files>      a platform's own beside the others, signed with them: psboot-install puts them in /var
-PSBOOT_BUNDLE_SIGNER=<workflow>  the GitHub workflow that signs it there, which an update from this bundle on asks for
 A set's programs (each given, or the set makes no plugin):",
     );
     for s in sets().unwrap_or_default().iter().filter(|s| !s.bins.is_empty()) {

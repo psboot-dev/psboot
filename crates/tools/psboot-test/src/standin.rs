@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const MIB: usize = 1 << 20;
-/// The installer runtime's repository, as psboot publishes it.
-pub const RUNTIME_REPO: &str = "test/psboot-install-runtime";
+/// The installer runtime's repository, as platforms publishes it.
+pub const RUNTIME_REPO: &str = "test/install-runtime";
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const INDEX: &str = "application/vnd.oci.image.index.v1+json";
 
@@ -118,7 +118,7 @@ impl Oci {
         Oci::of(repo, tag, manifest, blobs.collect(), MANIFEST, vec![])
     }
 
-    /// The installer runtime as psboot publishes it, [`RUNTIME_REPO`]:`tag` named by its index's digest: the index
+    /// The installer runtime as platforms publishes it, [`RUNTIME_REPO`]:`tag` named by its index's digest: the index
     /// over an amd64 artifact of `layer` and an arm64 one of other bytes.
     pub fn runtime_index(tag: &str, layer: Vec<u8>) -> Oci {
         let arm64 = [b"arm64 ".as_slice(), &layer].concat();

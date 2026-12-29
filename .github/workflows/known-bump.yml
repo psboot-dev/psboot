@@ -1,0 +1,62 @@
+name: known-bump
+
+# Fedora's release in the images psboot's menu names (crates/lib/psboot-images/src/known). A change becomes the known-bump
+# pull request, which tests then checks. Every image the menu names is looked up first: there for its architecture, and
+# a bootc image. platforms' install-bump installs each beside psboot.
+
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/known-bump.yml, "crates/lib/psboot-images/src/known/*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: known-bump-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bump:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: command -v skopeo > /dev/null || sh .github/apt.sh install skopeo
+      - name: Fedora's release
+        run: |
+          v="$(skopeo inspect --no-tags --retry-times 3 docker://quay.io/fedora/fedora-bootc:latest |
+            jq -r '.Labels["org.opencontainers.image.version"]')"
+          [[ $v =~ ^[0-9]{2}([.-]|$) ]] || { echo "::error::not a Fedora release: $v"; exit 1; }
+          sed -i -E "s,^(image=quay\.io/fedora[^ ]*):[0-9]+ ,\1:${v:0:2} ," crates/lib/psboot-images/src/known/*.conf
+          git diff
+      - name: The images psboot's menu names
+        run: |
+          bad=0
+          for f in crates/lib/psboot-images/src/known/*.conf; do
+            arch="$(basename "$f" .conf)"
+            while read -r image name; do
+              image="${image#image=}"
+              got="$(skopeo inspect --no-tags --retry-times 3 --override-os linux --override-arch "$arch" "docker://$image" |
+                jq -r '[.Architecture, .Labels["containers.bootc"] // "none"] | join(" ")')" || got="not found"
+              [ "$got" = "$arch 1" ] || { echo "::error::$name, $image on $arch: $got"; bad=1; }
+              echo "$arch $image: $got"
+            done < "$f"
+          done
+          exit "$bad"
+      - if: github.event_name != 'pull_request'
+        run: |
+          bash .github/bump-pr.sh pr --hand-commits fail known-bump "The image list of the menu" \
+            "Fedora's release in the images psboot's menu names." crates/lib/psboot-images/src/known -- tests.yml
