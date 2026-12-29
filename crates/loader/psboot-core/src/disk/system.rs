@@ -1,6 +1,5 @@
 //! Which entries are versions of one system: a rollback image, another kernel.
 use super::scan::{gpt_auto_root, node};
-use crate::bls;
 use psboot_formats::bls::{Entry, System, kept_as, options};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -19,7 +18,7 @@ impl Systems {
         let auto = || auto_of(auto, dev);
         let known = |r: &String| node(r).map_or_else(|| r.clone(), |n| n.display().to_string());
         let node = |r: String| nodes.entry(r).or_insert_with_key(known).clone();
-        System::of(title, e, auto, node, bls::var_of)
+        System::of(title, e, auto, node)
     }
 
     /// What names the system of entry `e`, on the file system `dev`, in a file's name ([`kept_as`]); None for a program.

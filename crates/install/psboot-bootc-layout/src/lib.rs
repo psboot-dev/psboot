@@ -43,6 +43,7 @@ const IMAGES: &str = "composefs/images";
 const OBJECTS: &str = "composefs/objects";
 
 /// A stateroot's or a deployment's name: one that leads to no other directory.
+#[cfg(feature = "core")]
 fn plain(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && !name.contains('/')
 }
@@ -70,13 +71,7 @@ pub fn composefs(args: &[impl AsRef<str>]) -> bool {
 /// The entry's /var, relative to the root: its stateroot's, which `ostree=/ostree/boot.<n>/<stateroot>/…` names,
 /// or composefs' state.
 pub fn var(args: &[impl AsRef<str>]) -> Option<PathBuf> {
-    match args.iter().find_map(|a| a.as_ref().strip_prefix("ostree=")) {
-        Some(tree) => {
-            let stateroot = tree.strip_prefix("/ostree/boot.")?.split('/').nth(1).filter(|s| plain(s))?;
-            Some(Path::new(DEPLOY).join(stateroot).join("var"))
-        }
-        None => composefs(args).then(|| STATE_VAR.into()),
-    }
+    psboot_formats::bls::var(args).map(PathBuf::from)
 }
 
 /// The /var of a root mounted on `root`: an ostree install's (its one stateroot's), a composefs install's, else the

@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 pub struct System {
     /// Its root's node, where that is known, else as root= names it.
     pub root: String,
-    /// Its /var on that root, where a layout of images knows it: that of the images of one install.
+    /// Its /var on that root, that of the images of one install ([`var`]).
     pub var: Option<String>,
     /// The subvolume it is in, a snapshot's the one it is of.
     pub subvol: String,
@@ -20,13 +20,12 @@ pub struct System {
 
 impl System {
     /// Entry `e`'s, titled `title`; None for one on no disk of its own. `auto` gives the root= of one that names none,
-    /// `node` what a root= is, `var` [`System::var`].
+    /// `node` what a root= is.
     pub fn of(
         title: &str,
         e: &Entry,
         auto: impl FnOnce() -> Option<String>,
         node: impl FnOnce(String) -> String,
-        var: impl FnOnce(&[String]) -> Option<String>,
     ) -> Option<System> {
         if e.program || e.uki_url.is_some() {
             return None;
@@ -58,6 +57,22 @@ pub fn kept_as(options: &[String], auto: impl FnOnce() -> Option<String>) -> Opt
 /// The stateroot that ostree=/ostree/boot.<n>/<stateroot>/... names.
 fn stateroot(options: &[String]) -> Option<&str> {
     value(options, "ostree=")?.strip_prefix("/ostree/boot.")?.split('/').nth(1)
+}
+
+/// The /var of an entry that boots an image, relative to its root: its stateroot's, which
+/// `ostree=/ostree/boot.<n>/<stateroot>/…` names, or composefs' state. None: the root's own.
+pub fn var(options: &[impl AsRef<str>]) -> Option<String> {
+    let mut options = options.iter().map(AsRef::as_ref);
+    match options.clone().find_map(|a| a.strip_prefix("ostree=")) {
+        Some(tree) => {
+            let plain = |s: &&str| !s.is_empty() && !s.starts_with('.');
+            let stateroot = tree.strip_prefix("/ostree/boot.")?.split('/').nth(1).filter(plain)?;
+            Some(format!("ostree/deploy/{stateroot}/var"))
+        }
+        None => options
+            .any(|a| a.starts_with("composefs=") || a.starts_with("composefs.digest="))
+            .then(|| "state/os/default/var".into()),
+    }
 }
 
 /// The root= of an entry's `options`: the last counts.
@@ -94,6 +109,7 @@ fn subvol(options: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
 
     #[test]
     fn roots_on_a_disk() {
@@ -113,6 +129,19 @@ mod tests {
         for root in ["", "live:CDLABEL=x", "nfs:server:/x", "/dev/nfs", "/dev/ram0", "/dev/zram0", "/dev/nbd0"] {
             assert!(!on_disk(root), "{root}");
         }
+    }
+
+    #[test]
+    fn stateroots_on_one_root() {
+        let of = |o: &str| {
+            let e = Entry { options: vec![format!("root=UUID=1 {o}")], ..Default::default() };
+            System::of("Linux", &e, || None, |r| r)
+        };
+        let a = of("ostree=/ostree/boot.1/a/12/0");
+        assert_eq!(a.as_ref().unwrap().var.as_deref(), Some("ostree/deploy/a/var"));
+        assert_eq!(of("ostree=/ostree/boot.0/a/34/1"), a);
+        assert_ne!(of("ostree=/ostree/boot.1/b/12/0"), a);
+        assert_eq!(of("composefs=12"), of("composefs.digest=34"));
     }
 
     #[test]
