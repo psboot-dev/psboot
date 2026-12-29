@@ -192,7 +192,7 @@ fn started((f, e): (walk::Found<String>, Entry)) -> (Source, Entry) {
 pub(super) fn on_gpt(path: &[u8]) -> Option<(&[u8], String)> {
     let last = devpath::nodes(path).last()?;
     let hd = devpath::hard_drive(last).filter(|h| h.signature_type == devpath::SIGNATURE_GUID)?;
-    Some((&path[..path.len() - last.bytes.len()], gpt::guid(&hd.partition_signature)))
+    Some((devpath::disk(path), gpt::guid(&hd.partition_signature)))
 }
 
 /// The start of the device whose path `is` takes, `len` bytes or a few more, and the size of its blocks.

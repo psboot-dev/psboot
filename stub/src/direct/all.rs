@@ -83,6 +83,8 @@ pub(super) struct All {
     pub(super) default: usize,
     /// There is a LUKS volume.
     pub(super) locked: bool,
+    /// [`count`]'s file systems before the look: another number then is something it may have missed.
+    pub(super) files: usize,
 }
 
 impl All {
@@ -234,20 +236,24 @@ fn name_of<'a>(path: &[u8], others: impl Iterator<Item = &'a [u8]>) -> String {
 pub(super) unsafe fn all(bs: &BootServices, own: Handle, state: &dyn Fn(&str) -> bool) -> Result<All, Why> {
     efi::connect_all(bs);
     let disk = unsafe { Disk::of(bs, own) }?;
-    let none = All { on: vec![], volumes: vec![], order: vec![], default: 0, locked: false };
+    let none = All { on: vec![], volumes: vec![], order: vec![], default: 0, locked: false, files: count(bs)[0] };
     let mut l = Looked { bs, all: none, doubts: vec![], members: false };
     let mut texts = psboot_formats::bls::TEXTS_MAX;
     unsafe { l.disk(&disk, &name_of(disk.path, [].into_iter()), state, &mut texts) }?;
     let mut disks = vec![disk];
     let devices = Handles::new(bs, Some(&BlockIoProtocol::GUID));
+    // Asked for each time: the firmware frees both when a drive goes.
     let device = |h| unsafe {
         let io = efi::protocol::<BlockIoProtocol>(bs, h, &BlockIoProtocol::GUID)?;
-        Some((h, efi::device_path(bs, h)?, &*(*io).media))
+        Some((efi::device_path(bs, h)?, &*(*io).media))
     };
-    let mut devices: Vec<_> = devices.iter().filter_map(device).collect();
+    let mut devices: Vec<Handle> = devices.iter().collect();
     // As psboot's Linux: what was plugged in to boot from first.
-    devices.sort_by_key(|(_, path, media)| !(media.removable_media.is_true() || devpath::on_usb(path)));
-    for (h, path, media) in devices {
+    devices.sort_by_cached_key(|&h| {
+        !device(h).is_some_and(|(path, media)| media.removable_media.is_true() || devpath::on_usb(path))
+    });
+    for h in devices {
+        let Some((path, media)) = device(h) else { continue };
         if !media.media_present.is_true() || on_gpt(path).is_some() {
             continue;
         }

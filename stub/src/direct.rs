@@ -301,7 +301,7 @@ unsafe fn start(
     }
     let id = loader_id_by(name, e);
     if asks.asked.menu_once.is_some() {
-        let _ = unsafe { vars::keep(st, "LoaderConfigTimeoutOneShot", None) };
+        let _ = unsafe { vars::keep(st, vars::MENU_ONCE, None) };
     }
     if asks.asked.entry.is_some() {
         unsafe { vars::forget_one_shot(st) };
