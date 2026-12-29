@@ -47,8 +47,8 @@ pub use uefi::seed;
 
 pub use sys::quiet;
 use sys::{
-    Inputs, Instant, Pixels, QUIET, Stdin, Term, Tty, beep, connected, console_tty, disk_svg, logo, menu_tty, option,
-    screen, screen_tty, serial, settle, size,
+    Inputs, Instant, Pixels, QUIET, Stdin, Term, Tty, beep, connected, console_tty, disk_svg, files, logo, menu_tty,
+    option, screen, screen_tty, serial, settle, size,
 };
 
 pub use menu::{Bar, Choice, Item, Menu, Os, Role, Typed, choose, leave, let_go};

@@ -43,7 +43,7 @@ pub mod text;
 pub mod tga;
 pub mod value;
 
-use std::fs;
+use crate::files;
 use std::path::{Path, PathBuf};
 
 /// The files BURG's gui.cfg loads for theme `name`, in order: `conf.d/*` by name, `<name>/theme`,
@@ -52,14 +52,8 @@ pub fn theme_files(themes_root: &Path, name: &str) -> Vec<PathBuf> {
     if !crate::theme::name_ok(name) {
         return vec![];
     }
-    let mut conf: Vec<PathBuf> = fs::read_dir(themes_root.join("conf.d"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| Path::new("conf.d").join(e.file_name()))
-        .collect();
-    conf.sort();
+    let conf = files::list(&themes_root.join("conf.d")).into_iter().filter(|(_, kind)| *kind == files::Kind::File);
+    let mut conf: Vec<PathBuf> = conf.map(|(n, _)| Path::new("conf.d").join(n)).collect();
     conf.push(Path::new(name).join("theme"));
     conf.push(Path::new("custom").join(format!("theme_{name}")));
     conf
@@ -69,6 +63,7 @@ pub fn theme_files(themes_root: &Path, name: &str) -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use node::tests::{put, scratch};
+    use std::fs;
 
     #[test]
     fn theme_files_come_in_gui_cfg_order() {

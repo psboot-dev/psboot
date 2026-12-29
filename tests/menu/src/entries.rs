@@ -2,8 +2,9 @@
 
 pub const SIZE: (usize, usize) = (1280, 800);
 
-/// Its picture there, by [`sum`].
-pub const SUM: u64 = 0x1df112b4b15ea8d5;
+/// The themes it is shown in, psboot's own look first, and its picture there by [`sum`].
+pub const THEMES: [(Option<&str>, u64); 4] =
+    [(None, 0x1df112b4b15ea8d5), (Some("classic"), 0xbf259573ff59c13), (Some("paint"), 0x199924b9bcf48c3), (Some("plain"), 0x3e7b83b5aaaacfd0)];
 
 pub fn entries() -> Vec<Item> {
     let entry = |title: &str, id: &str, color| Item {

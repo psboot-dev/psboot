@@ -1,9 +1,7 @@
 //! The themes installed, the one picked, and where they are.
-use crate::option;
 use crate::tree::screen::Loaded;
-use psboot_rt::{SHARE, log};
-use std::fs;
-use std::io::Read;
+use crate::{files, option};
+use psboot_rt::log;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Once};
@@ -50,29 +48,18 @@ pub fn shown(name: &str) -> String {
 
 /// The themes in /usr/share/psboot/themes.
 pub fn installed() -> Vec<Installed> {
-    installed_in(&Path::new("/").join(SHARE).join("themes"))
+    installed_in(&themes())
 }
 
 /// The themes in `dir`, by name, [`MAX`] at most: a directory with theme.toml, or a BURG theme's with a file
 /// `theme`.
 pub fn installed_in(dir: &Path) -> Vec<Installed> {
-    let mut found: Vec<Installed> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().into_string().ok().filter(|n| name_ok(n))?;
-            let d = dir.join(&name);
-            if !fs::symlink_metadata(&d).is_ok_and(|m| m.is_dir()) {
-                return None;
-            }
-            let psboot = d.join("theme.toml").is_file();
-            (psboot || d.join("theme").is_file()).then_some(Installed { name, burg: !psboot })
-        })
-        .collect();
-    found.sort_by(|a, b| a.name.cmp(&b.name));
-    found.truncate(MAX);
-    found
+    let installed = |(name, kind): (String, files::Kind)| {
+        let d = Some(dir.join(&name)).filter(|_| kind == files::Kind::Dir && name_ok(&name))?;
+        let psboot = files::is_file(&d.join("theme.toml"));
+        (psboot || files::is_file(&d.join("theme"))).then_some(Installed { name, burg: !psboot })
+    };
+    files::list(dir).into_iter().filter_map(installed).take(MAX).collect()
 }
 
 /// Has the menu use theme `name` from now on, psboot's own look for `None`; a name that cannot be one is not taken.
@@ -108,13 +95,12 @@ pub(super) fn wanted() -> Option<String> {
 
 /// The name in [`FILE`], which is a word.
 fn named_in_file() -> Option<String> {
-    let mut s = String::new();
-    fs::File::open(FILE).ok()?.take(4096).read_to_string(&mut s).ok()?;
-    Some(s.trim().to_string())
+    let file = files::real(Path::new(FILE), Path::new("/"))?;
+    Some(String::from_utf8(files::head(&file, 4096).ok()?.0).ok()?.trim().to_string())
 }
 
 pub(super) fn themes() -> PathBuf {
-    Path::new("/").join(SHARE).join("themes")
+    files::share("themes")
 }
 
 /// What the theme in a directory is.
@@ -129,9 +115,10 @@ pub(super) enum Kind {
 
 pub(super) fn kind(dir: &Path) -> Kind {
     let file = super::in_theme(dir, "theme.toml").map_err(std::io::Error::other);
-    match file.and_then(|p| psboot_rt::read_text(p, super::TOML_MAX)) {
+    let text = |b| String::from_utf8(b).map_err(std::io::Error::other);
+    match file.and_then(|p| files::read(&p, super::TOML_MAX)).and_then(text) {
         Ok(t) => Kind::Toml(t),
-        Err(_) if dir.join("theme").is_file() => Kind::Burg,
+        Err(_) if files::is_file(&dir.join("theme")) => Kind::Burg,
         Err(e) => Kind::Neither(e),
     }
 }
@@ -149,6 +136,7 @@ pub(crate) fn burg_named() -> Option<Arc<Loaded>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn names() {

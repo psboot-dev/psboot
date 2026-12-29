@@ -1,10 +1,10 @@
 //! Keyboard layouts: what a key types. US's, or `psboot.keymap=<name>`'s from `/usr/share/psboot/keymaps/<name>`
 //! (psboot's initramfs or a plugin, never a disk's other files).
 use crate::evdev::*;
+use crate::files;
 use crate::option;
 use crate::osk;
-use psboot_rt::{SHARE, log};
-use std::path::Path;
+use psboot_rt::log;
 use std::sync::{LazyLock, Mutex};
 
 /// Plain, with Shift, with AltGr, with both.
@@ -92,8 +92,9 @@ pub(crate) fn load() {
     }
     let file = || {
         let plain = !name.is_empty() && !name.starts_with('.') && !name.contains('/');
-        let f = Path::new("/").join(SHARE).join("keymaps").join(&name);
-        plain.then(|| psboot_rt::read_text(&f, 16 << 10).ok()).flatten().and_then(|t| parse(&t))
+        let f = files::share("keymaps").join(&name);
+        let read = || String::from_utf8(files::read(&f, 16 << 10).ok()?).ok();
+        plain.then(read).flatten().and_then(|t| parse(&t))
     };
     let m = if name.is_empty() || name == "us" { None } else { file() };
     if m.is_none() && !name.is_empty() && name != "us" && now.0 != name {
@@ -140,7 +141,7 @@ mod tests {
     use super::*;
 
     fn file(name: &str) -> Keymap {
-        let dir = Path::new(env!("PSBOOT_SETS")).join("keymap/files").join(SHARE);
+        let dir = std::path::Path::new(env!("PSBOOT_SETS")).join("keymap/files").join(psboot_rt::SHARE);
         parse(&std::fs::read_to_string(dir.join("keymaps").join(name)).unwrap()).unwrap()
     }
 

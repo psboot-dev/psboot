@@ -9,6 +9,7 @@ use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Guid, Handle, Status};
 
 mod clock;
+pub(crate) mod files;
 mod gop;
 mod inputs;
 mod seed;

@@ -1,6 +1,6 @@
 #!/bin/bash
-# psboot's menu as a program of the firmware, in QEMU: its picture is the one psboot-ui draws on Linux, and the
-# firmware's keyboard picks an entry.
+# psboot's menu as a program of the firmware, in QEMU: its pictures in some themes are the ones psboot-ui draws on Linux,
+# and the firmware's keyboard picks an entry.
 # Usage: tests/menu.sh <psboot-test-menu.efi, of build/uefi.sh> <out>
 #   OVMF=<CODE.fd>   default: Ubuntu's of the program's machine, x86_64 or aarch64; its variables beside it
 set -euo pipefail
@@ -22,6 +22,10 @@ esac
 mkdir -p "$w/esp/EFI/BOOT"
 cp "$efi" "$w/esp/EFI/BOOT/$boot"
 cp "${OVMF/CODE/VARS}" "$w/vars"
+top="$(dirname "$(realpath "$0")")/.."
+mkdir -p "$w/esp/psboot"
+cp -r "$top/crates/loader/psboot-ui/tests/burg/themes" "$w/esp/psboot/themes"
+cp -r "$top/crates/loader/psboot-ui/tests/native/themes/paint" "$top/themes/classic" "$w/esp/psboot/themes/"
 mkfifo "$w/keys"
 : > "$out/serial"
 # No random numbers, of the firmware or the CPU.
@@ -43,5 +47,7 @@ echo "sendkey right" >&3
 sleep 1
 echo "sendkey ret" >&3
 found "picked Windows 11"
-found "1280x800 as on Linux"
+for theme in default classic paint plain; do
+    got="$(found "1280x800 $theme")" && echo "$got" && [[ "$got" = *"as on Linux"* ]]
+done
 echo quit >&3

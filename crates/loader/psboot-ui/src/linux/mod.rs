@@ -14,6 +14,7 @@ mod device;
 mod devices;
 pub(crate) mod disk_svg;
 mod fb;
+pub(crate) mod files;
 mod kms;
 pub(crate) mod logo;
 mod pixels;

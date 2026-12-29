@@ -15,7 +15,7 @@ fn themes() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes")
 }
 
-fn theme() -> Theme {
+pub(super) fn theme() -> Theme {
     Theme::burg(&themes(), "plain").expect("the test theme makes a boot menu")
 }
 

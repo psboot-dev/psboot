@@ -2,7 +2,7 @@
 //! files confined below the themes root.
 use super::layout::Laid;
 use super::state::Run;
-use std::fs;
+use crate::files;
 use std::path::{Component, Path, PathBuf};
 
 /// The largest theme text file read.
@@ -242,7 +242,7 @@ fn names_builtin(name: &str) -> bool {
 fn builtin_below(base: &Path, name: &str) -> Result<PathBuf, String> {
     let start = if names_builtin(name) { PathBuf::new() } else { base.to_path_buf() };
     let mut out = start;
-    for c in Path::new(name).components() {
+    for c in Path::new(&*files::native(name)).components() {
         match c {
             Component::Normal(n) => out.push(n),
             Component::CurDir => {}
@@ -261,8 +261,9 @@ fn builtin_below(base: &Path, name: &str) -> Result<PathBuf, String> {
 /// `name` from `base` (both relative to `root`), lexically, without leaving `root`. An absolute `name` must lie
 /// below `root`; `$$` gives such names. A device name like `(hd0,1)/x` is refused.
 pub fn below(root: &Path, base: &Path, name: &str) -> Result<PathBuf, String> {
-    let p = Path::new(name);
-    let (start, rest) = if p.is_absolute() {
+    let native = files::native(name);
+    let p = Path::new(&*native);
+    let (start, rest) = if p.has_root() {
         match p.strip_prefix(root) {
             Ok(rest) => (PathBuf::new(), rest),
             Err(_) => return Err(format!("{name}: outside the themes")),
@@ -296,8 +297,8 @@ pub fn no_links(root: &Path, rel: &Path) -> Result<PathBuf, String> {
     let mut p = root.to_path_buf();
     for c in rel.components() {
         p.push(c);
-        match fs::symlink_metadata(&p) {
-            Ok(m) if m.file_type().is_symlink() => return Err(format!("{}: a link", rel.display())),
+        match files::kind(&p) {
+            Ok(files::Kind::Link) => return Err(format!("{}: a link", rel.display())),
             Ok(_) => {}
             Err(e) => return Err(format!("{}: {e}", rel.display())),
         }
@@ -319,7 +320,7 @@ pub fn warn(warnings: &mut Vec<String>, w: String) {
 
 impl Loader {
     fn new(root: &Path) -> Loader {
-        let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+        let root = files::absolute(root);
         Loader { root, warnings: vec![], nodes: 0, files: 0, bytes: 0, full: false, native: false }
     }
 
@@ -371,10 +372,10 @@ impl Loader {
         }
         let path = match no_links(&self.root, rel) {
             Ok(p) => p,
-            Err(_) if fs::symlink_metadata(self.root.join(rel)).is_err() => return Err(None),
+            Err(_) if files::kind(&self.root.join(rel)).is_err() => return Err(None),
             Err(e) => return Err(Some(e)),
         };
-        let b = psboot_rt::read_file(&path, FILE_MAX).map_err(|e| Some(format!("{}: {e}", rel.display())))?;
+        let b = files::read(&path, FILE_MAX).map_err(|e| Some(format!("{}: {e}", rel.display())))?;
         self.files += 1;
         self.bytes += b.len() as u64;
         Ok(String::from_utf8_lossy(&b).into_owned())
@@ -532,6 +533,7 @@ pub fn parse_str_in(themes_root: &Path, text: &str, native: bool) -> (Node, Vec<
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A new empty directory for one test.
