@@ -686,6 +686,17 @@ case_menu_text() {
     entry "$E/psboot/config" "psboot.ui=text"
     WANT="psboot the menu always shows: a menu in text"
 }
+case_menu_upright() { # a handheld's panel: the firmware does not say how it is turned
+    menu ret
+    SCREEN=xres=800,yres=1280
+    WANT="psboot the menu always shows: a screen higher than wide, which Linux knows how to turn"
+}
+case_menu_turned() {
+    menu right,ret
+    SCREEN=xres=800,yres=1280
+    entry "$E/psboot/config" "psboot.rotate=90"
+    boots b.conf
+}
 case_count_always() { # psboot.counted= in the arguments
     case_tries
     entry "$E/psboot/config" "psboot.count=always"
@@ -779,7 +790,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         rm -f "$d/serial"
         # $HOLD goes down again and again and never up, as a keyboard repeats it: the firmware's driver starts without it.
         timeout "${LIMIT:-120}" qemu-system-x86_64 "${machine[@]}" "${tpm[@]}" -m 1024 -cpu max \
-            -nodefaults -vga std -display none -no-reboot -serial "file:$d/serial" -device virtio-rng-pci \
+            -nodefaults -device "VGA${SCREEN:+,$SCREEN}" -display none -no-reboot -serial "file:$d/serial" -device virtio-rng-pci \
             -drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$d/vars" \
             -drive "if=none,id=d,format=raw,file=$d/disk" "${disk[@]}" \
             "${qmp[@]}" < <([ -z "$HOLD$STEPS" ] || typed "$d/serial") > /dev/null &
@@ -858,7 +869,7 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED="" USB="" TABLE=1
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED="" USB="" TABLE=1 SCREEN=""
     local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() json=() v
     mkdir -p "$E" "$X"
     "case_$1" "$1"

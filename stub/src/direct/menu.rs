@@ -279,6 +279,9 @@ pub(super) unsafe fn show(
     if asks.conf.beep {
         return Err("a menu that beeps");
     }
+    if console::upright(bs) && !asks.words().any(|w| w.starts_with("psboot.rotate=")) {
+        return Err("a screen higher than wide, which Linux knows how to turn");
+    }
     if unsafe { pad::there(bs) } {
         return Err(PAD);
     }

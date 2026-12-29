@@ -48,12 +48,13 @@ a LUKS volume to unlock and an entry that it does not start open in psboot's Lin
 not in it: the firmware's own boot menu starts that, or the `windows` plugin in the menu of psboot's Linux. That
 shows its own menu instead of this one with a game pad, `psboot.ui=text`, loader.conf's `beep`, a plugin (`.psb`)
 or `connection.json` in psboot's directory, no graphics or no keyboard from the firmware (a tablet: touch alone
-does not do), U-Boot, macOS on a volume that the firmware reads, or where only it can tell whether there is more
-to boot: LVM or a RAID that no entry's `root=` is on, a file system that the firmware does not read and no entry's
-`root=` names (a `/home` of its own, unless its partition has the type for that), two disks with the same GUIDs,
-a live image. psboot's log says why. An OS's logo is on its root: where the firmware does not read that, the menu
-here has the one kept in `psboot/cache/icons/` ([what psboot writes](install.md#what-psboot-writes)), else the
-OS's letter, or an icon pack's icon ([themes](themes.md)).
+does not do), a screen higher than wide without `psboot.rotate=` (a handheld's panel, which Linux knows how to
+turn), U-Boot, macOS on a volume that the firmware reads, or where only it can tell whether there is more to boot:
+LVM or a RAID that no entry's `root=` is on, a file system that the firmware does not read and no entry's `root=`
+names (a `/home` of its own, unless its partition has the type for that), two disks with the same GUIDs, a live
+image. psboot's log says why. An OS's logo is on its root: where the firmware does not read that, the menu here has
+the one kept in `psboot/cache/icons/` ([what psboot writes](install.md#what-psboot-writes)), else the OS's letter,
+or an icon pack's icon ([themes](themes.md)).
 
 Without a menu it looks where psboot's Linux does on psboot's disk, of whatever kind: every XBOOTLDR, ESP, root and
 Linux data partition, in that order, at the top and in `/boot`. The firmware reads FAT; a driver in
