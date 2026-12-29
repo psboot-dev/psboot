@@ -7,10 +7,9 @@
 //! `grub_font_get` does, else the nearest size of that family; with none, the caller keeps the built-in font.
 //! [`Faces::load`] reads only the first sections of each file, up to `CHIX`; a font's whole file is read when a
 //! name first picks it.
+use crate::files;
 use psboot_rt::log;
 use std::collections::HashMap;
-use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -222,11 +221,7 @@ impl std::fmt::Debug for Faces {
 
 /// The first [`HEAD_MAX`] bytes of a regular file not reached through a link, and its size.
 fn head(p: &Path) -> std::io::Result<(Vec<u8>, u64)> {
-    let f = psboot_rt::open_own(p)?;
-    let len = f.metadata()?.len();
-    let mut b = vec![];
-    f.take(HEAD_MAX).read_to_end(&mut b)?;
-    Ok((b, len))
+    files::head(p, HEAD_MAX)
 }
 
 impl Faces {
@@ -259,19 +254,11 @@ impl Faces {
         let mut faces = Faces { theme: name.to_string(), ..Faces::default() };
         let mut files = 0;
         for dir in dirs {
-            if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            if !files::kind(&dir).is_ok_and(|k| k == files::Kind::Dir) {
                 continue;
             }
-            let mut names: Vec<PathBuf> = fs::read_dir(&dir)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e == "pf2"))
-                .collect();
-            names.sort();
-            for p in names {
+            let fonts = files::list(&dir).into_iter().filter(|(_, kind)| *kind == files::Kind::File);
+            for p in fonts.map(|(n, _)| dir.join(n)).filter(|p| p.extension().is_some_and(|e| e == "pf2")) {
                 if files >= FILES_MAX {
                     log!("theme {name}: too many fonts; the rest are not read");
                     return faces;
@@ -300,7 +287,7 @@ impl Faces {
             .get_or_init(|| {
                 let mut bytes = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
                 let name = &self.theme;
-                let Ok(b) = psboot_rt::read_file(&f.path, FILE_MAX.min(BYTES_MAX.saturating_sub(*bytes))) else {
+                let Ok(b) = files::read(&f.path, FILE_MAX.min(BYTES_MAX.saturating_sub(*bytes))) else {
                     log!("theme {name}: font {} not read", f.path.display());
                     return None;
                 };
@@ -358,6 +345,7 @@ impl Faces {
 pub(crate) mod tests {
     use super::*;
     use crate::tree::node::tests::scratch;
+    use std::fs;
 
     /// One glyph to write: code point, its rows (`#` set), x and y offset, advance.
     pub(crate) struct Draft {

@@ -3,10 +3,8 @@
 use crate::Instant;
 use crate::bind::pressed;
 use crate::evdev::*;
+use crate::files;
 use crate::pointer::Axis;
-use psboot_rt::SHARE;
-use std::fs;
-use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -96,10 +94,9 @@ pub fn parses(text: &str) -> bool {
 
 /// Every profile there is now: the files, by name, the added ones, then the one for any pad.
 pub(crate) fn profiles() -> Vec<Profile> {
-    let dir = Path::new("/").join(SHARE).join("pads");
-    let mut files: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
-    files.sort();
-    let read = files.iter().filter_map(|f| psboot_rt::read_text(f, 16 << 10).ok()).filter_map(|t| parse(&t));
+    let dir = files::share("pads");
+    let text = |(n, _): (String, _)| String::from_utf8(files::read(&dir.join(n), 16 << 10).ok()?).ok();
+    let read = files::list(&dir).into_iter().filter_map(text).filter_map(|t| parse(&t));
     read.chain(ADDED.lock().unwrap().iter().cloned()).chain(parse(ANY)).collect()
 }
 

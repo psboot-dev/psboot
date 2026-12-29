@@ -19,11 +19,19 @@ mod firmware {
     include!("../../../../../tests/menu/src/entries.rs");
 
     #[test]
-    fn the_picture_on_the_firmware_is_linux_s() {
-        use crate::{frame::Cache, gfx, out::screens, theme::Theme};
-        let (mut c, mut f, t) = (gfx::Canvas::new(SIZE.0, SIZE.1), gfx::Fonts::new(), Theme::load());
-        screens::frame(&mut c, &mut f, &mut Cache::default(), &t, "psboot", &entries(), 0, None, &[], None, 0);
-        assert_eq!(format!("{:#x}", sum(&c.px)), format!("{SUM:#x}"));
+    fn the_pictures_on_the_firmware_are_linux_s() {
+        use crate::{frame::Cache, gfx, out::screens};
+        let themes = THEMES.map(|(name, _)| {
+            let t = match name {
+                Some("plain") => super::burg::theme(),
+                Some("paint") => super::native::native("paint"),
+                name => crate::tree::prompt::tests::shipped(name),
+            };
+            let (mut c, mut f) = (gfx::Canvas::new(SIZE.0, SIZE.1), gfx::Fonts::new());
+            screens::frame(&mut c, &mut f, &mut Cache::default(), &t, "psboot", &entries(), 0, None, &[], None, 0);
+            (name, sum(&c.px))
+        });
+        assert!(themes == THEMES, "{themes:#x?}");
     }
 }
 

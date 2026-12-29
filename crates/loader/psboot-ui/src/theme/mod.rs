@@ -1,11 +1,11 @@
 //! Themes: `psboot.theme=` or /etc/psboot/theme names /usr/share/psboot/themes/<name>/theme.toml, over the
 //! built-in one. Icons come from the theme's `icons/`, the packs in /usr/share/psboot/icons, then icons/ here.
 use crate::Look;
+use crate::files;
 use crate::tree::screen::Loaded;
-use psboot_rt::{SHARE, log};
+use psboot_rt::log;
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -84,14 +84,12 @@ fn parse(text: &str) -> Keys {
 
 /// The icon packs of `named` ("a, b"), in that order; every one there is, by name, when it names none.
 fn packs(named: &str) -> Vec<PathBuf> {
-    let dir = Path::new("/").join(SHARE).join("icons");
+    let dir = files::share("icons");
     let named: Vec<&str> = named.split([',', ' ']).filter(|p| name_ok(p)).collect();
     if !named.is_empty() {
         return named.iter().map(|p| dir.join(p)).collect();
     }
-    let mut all: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
-    all.sort();
-    all
+    files::list(&dir).into_iter().map(|(n, _)| dir.join(n)).collect()
 }
 
 /// The most of a theme.toml theme's font, background or icon read, or of a pack's icon, as the tree reads a picture;
@@ -123,7 +121,9 @@ impl Keys {
 
     /// A file below the theme's directory: joined to it, "/dev/zero" would be read as it is.
     fn file(&self, key: &str) -> Option<&str> {
-        let below = |f: &&str| Path::new(f).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+        let below = |f: &&str| {
+            Path::new(&*files::native(f)).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        };
         self.get(key).filter(below)
     }
 
@@ -141,16 +141,13 @@ fn in_theme(dir: &Path, rel: &str) -> Result<PathBuf, String> {
 
 /// The file `rel` of the theme or icon pack in `dir`: [`in_theme`], a regular file of at most [`FILE_MAX`].
 fn read_in(dir: &Path, rel: &str) -> Option<Vec<u8>> {
-    psboot_rt::read_file(in_theme(dir, rel).ok()?, FILE_MAX).ok()
+    files::read(&in_theme(dir, rel).ok()?, FILE_MAX).ok()
 }
 
 /// An icon pack's file `rel`: as [`read_in`], or through links that end at a file below the packs' directory, as a
 /// pack made from an icon theme has one picture under several names.
 fn read_pack(dir: &Path, rel: &str) -> Option<Vec<u8>> {
-    read_in(dir, rel).or_else(|| {
-        let (packs, to) = (dir.parent()?.canonicalize().ok()?, dir.join(rel).canonicalize().ok()?);
-        psboot_rt::read_file(to.strip_prefix(&packs).ok().map(|_| &to)?, FILE_MAX).ok()
-    })
+    read_in(dir, rel).or_else(|| files::read(&files::real(&dir.join(rel), dir.parent()?)?, FILE_MAX).ok())
 }
 
 /// The tree of the native theme in `dir` whose theme.toml has keys `k`: its `[theme] tree`, else `theme.ui`,
@@ -166,7 +163,7 @@ fn native(k: &Keys, dir: &Path) -> Option<Arc<Loaded>> {
     let file = named.unwrap_or("theme.ui");
     let found = crate::tree::node::confine(themes, Path::new(name), file);
     let why = match found {
-        Ok(p) if p.is_file() => None,
+        Ok(p) if files::is_file(&p) => None,
         Ok(_) => Some(format!("{file}: not a file")),
         Err(e) => Some(e),
     };
@@ -194,7 +191,7 @@ fn vars(k: &Keys, dir: &Path) -> Vec<(String, String)> {
     put("bg_bottom", hex("background.bottom").or(both));
     put("bg_vignette", k.num("background.vignette").map(|v| v.clamp(0.0, 1.0).to_string()));
     let image = k.file("background.image").and_then(|f| in_theme(dir, f).ok());
-    let image = image.filter(|p| p.is_file()).and_then(|p| p.to_str().map(String::from));
+    let image = image.filter(|p| files::is_file(p)).and_then(|p| p.to_str().map(String::from));
     put("bg_image", image.filter(|p| !p.contains([',', ':'])));
     put("text", hex("colors.text"));
     put("dim", hex("colors.dim"));
@@ -206,7 +203,7 @@ fn vars(k: &Keys, dir: &Path) -> Vec<(String, String)> {
     );
     put("icon_size", k.num("layout.icon").map(|v| v.clamp(48.0, 320.0).to_string()));
     put("show_title", k.get("layout.title").map(|v| if v == "true" { "yes" } else { "no" }.into()));
-    let font = k.file("fonts.regular").and_then(|f| in_theme(dir, f).ok()).filter(|p| p.is_file());
+    let font = k.file("fonts.regular").and_then(|f| in_theme(dir, f).ok()).filter(|p| files::is_file(p));
     put("font", font.map(|_| "Theme".into()));
     let mut own: Vec<(String, String)> =
         k.0.iter().filter_map(|(key, v)| Some((key.strip_prefix("vars.")?.to_string(), v.clone()))).collect();
@@ -361,6 +358,7 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn toml() {

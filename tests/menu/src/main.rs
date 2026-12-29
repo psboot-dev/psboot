@@ -48,12 +48,21 @@ fn main() {
     psboot_rt::set_kernel_cmdline("");
     psboot_rt::hush_by_default();
     let entries = entries();
-    // Drawn, then away for news a second later: the picture stays.
-    let asked = Cell::new(0);
-    choose(&entries, &|| asked.replace(asked.get() + 1) == 1);
-    let (w, h, px) = screen();
-    println!("\nFOUND {w}x{h} {}", if (w, h) == SIZE && sum(&px) == SUM { "as on Linux" } else { "ANOTHER picture" });
-    println!("sum {:#x}", sum(&px));
+    for (theme, sum_on_linux) in THEMES {
+        psboot_ui::themes::pick(theme);
+        // Drawn, then away for news a second later: the picture stays.
+        let asked = Cell::new(0);
+        choose(&entries, &|| asked.replace(asked.get() + 1) == 1);
+        let (w, h, px) = screen();
+        let same = (w, h) == SIZE && sum(&px) == sum_on_linux;
+        println!(
+            "\nFOUND {w}x{h} {} {}",
+            theme.unwrap_or("default"),
+            if same { "as on Linux" } else { "ANOTHER picture" }
+        );
+        println!("sum {:#x}", sum(&px));
+    }
+    psboot_ui::themes::pick(None);
     let ready = Cell::new(false);
     let picked = choose(&entries, &|| {
         if !ready.replace(true) {

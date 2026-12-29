@@ -51,7 +51,7 @@ pub enum Typed<'a> {
 
 /// A picture file's bytes: a regular file, no link, at most [`FILE_MAX`].
 fn read(p: &Path) -> Option<Vec<u8>> {
-    psboot_rt::read_file(p, FILE_MAX).ok()
+    crate::files::read(p, FILE_MAX).ok()
 }
 
 /// Whether `p` is read as a TGA picture, which has no magic number: by its name's `.tga` in any case (BURG's
