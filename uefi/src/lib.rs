@@ -110,13 +110,15 @@ mod lb {
 }
 
 pub mod bgrt;
+pub mod pci;
 pub mod slots;
 /// psboot's logo and the word psboot, as a platform draws them on its screen.
 pub use psboot_logo as logo;
 
 // Each of the 16-byte slots in SLOTS and on its own (ENV and ENV_LEN share one, 8 bytes each).
 const _: () = {
-    assert!(Map::pages(LOW_GIB) * 0x1000 == PT_SIZE);
+    // Without 1 GiB pages each of Platform::far takes a PD, and the first of 512 GiB a PDPT.
+    assert!(Map::pages(LOW_GIB) + pci::FAR as u64 == PT_SIZE / 0x1000);
     assert!(MAPSAVE == 0x84_7000, "psboot-stub reads the magic there");
     assert!(MAPSAVE + size_of::<Saved>() as u64 <= STARTED, "psboot-stub reads STARTED");
     assert!(SLOTS + 0x1000 <= FREE && STACK >= 0x2_0000 && size_of::<E820>() as u64 == bp::E820_ENTRY);
@@ -176,6 +178,8 @@ pub struct Platform {
     pub tsc_khz: u32,
     /// MMIO to map uncached, each address with the 2 MiB page around it.
     pub uncached: [u64; 2],
+    /// Addresses U-Boot uses that may be past the page tables' first TiB, or 0.
+    pub far: [u64; pci::FAR],
     /// Start and size of RAM the platform filled with ACPI tables the OS keeps.
     pub acpi: [u64; 2],
 }
@@ -297,7 +301,7 @@ unsafe fn find_rsdp() -> u64 {
 }
 
 /// The first GiBs [`main`] maps on a CPU without 1 GiB pages.
-const LOW_GIB: u64 = 62;
+const LOW_GIB: u64 = 54;
 /// The same of [`early_map`].
 const EARLY_GIB: u64 = 4;
 
@@ -539,6 +543,7 @@ pub unsafe fn main(bp: u64, platform: unsafe fn(u64) -> Platform) -> u64 {
     wr(CB + 8, ipsum(CB, 24));
 
     let mut pt = Tables::new(core::slice::from_raw_parts_mut(RESV as *mut u64, PT_SIZE as usize / 8), &map);
+    p.far.into_iter().filter(|&a| a != 0).for_each(|a| _ = pt.reach(a));
     p.uncached.into_iter().filter(|&a| a != 0).for_each(|a| pt.uncached(a));
     if fb.0 != 0 && fb.1 != 0 {
         pt.write_combining(fb.0, fb.1);

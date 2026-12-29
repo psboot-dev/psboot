@@ -2,7 +2,7 @@
 
 const GIB: u64 = 1 << 30;
 const HUGE: u64 = 1 << 21;
-/// What the two PDPTs reach.
+/// What the first two PDPTs reach.
 const GIBS: u64 = 1024;
 const PRESENT: u64 = 1;
 /// Present, writable, a 2 MiB or 1 GiB page.
@@ -13,9 +13,11 @@ const UNCACHED: u64 = 0x18;
 /// PWT: PAT entry 1, which main makes write-combining.
 const PAT1: u64 = 0x08;
 const ENTRIES: usize = 512;
-/// PML5, PML4, 2 PDPTs; the PDs follow.
+/// PML5, PML4, 2 PDPTs; the PDs follow, and the PDPTs of [`Tables::reach`].
 const PDPT: usize = 2;
 const PDS: usize = 4;
+/// Addresses above these are not the lower half's.
+const LOWER_HALF: u64 = 1 << 47;
 
 /// What a map has: the first 1 TiB in 1 GiB pages; on a CPU without them the first `low` GiB and those of `more`,
 /// in 2 MiB pages.
@@ -51,14 +53,15 @@ impl Map {
 /// Page tables, at the address they are used at.
 pub struct Tables<'a> {
     pt: &'a mut [u64],
-    /// The next PD not in use.
+    gib_pages: bool,
+    /// The next page not in use.
     spare: usize,
 }
 
 impl<'a> Tables<'a> {
     pub fn new(pt: &'a mut [u64], map: &Map) -> Self {
         pt.fill(0);
-        let mut t = Tables { pt, spare: PDS * ENTRIES };
+        let mut t = Tables { pt, gib_pages: map.gib_pages, spare: PDS * ENTRIES };
         let at = |i: usize| t.pt.as_ptr().wrapping_add(i * ENTRIES) as u64 | 3;
         let (pml4, pdpts) = (at(1), [at(PDPT), at(PDPT + 1)]);
         t.pt[0] = pml4;
@@ -77,22 +80,56 @@ impl<'a> Tables<'a> {
         (self.pt.as_ptr() as u64, self.pt[ENTRIES..].as_ptr() as u64)
     }
 
+    /// A page not in use, zeroed: its index, and an entry that points to it.
+    fn page(&mut self) -> Option<(usize, u64)> {
+        let at = self.spare;
+        let e = self.pt.get(at..at + ENTRIES)?.as_ptr() as u64 | 3;
+        self.spare += ENTRIES;
+        Some((at, e))
+    }
+
+    /// The index of the table that entry `e` points to, if it does.
+    fn table(&self, e: u64) -> Option<usize> {
+        (e & PRESENT != 0).then(|| (e as usize & !0xfff).wrapping_sub(self.pt.as_ptr() as usize) / 8)
+    }
+
+    /// GiB `g`'s entry in its PDPT, if there is one.
+    fn gib(&self, g: u64) -> Option<usize> {
+        let pml4e = Some(g).filter(|&g| g < LOWER_HALF / GIB)? as usize / ENTRIES;
+        Some(self.table(self.pt[ENTRIES + pml4e])? + g as usize % ENTRIES)
+    }
+
+    /// Maps the GiB of `a` too, with 1 GiB pages the 512 GiB around it, while there are pages for that.
+    pub fn reach(&mut self, a: u64) -> Option<()> {
+        let g = Some(a / GIB).filter(|&g| g < LOWER_HALF / GIB)?;
+        if self.gib(g).is_none() {
+            let (at, e) = self.page()?;
+            self.pt[ENTRIES + g as usize / ENTRIES] = e;
+            if self.gib_pages {
+                let first = g - g % ENTRIES as u64;
+                (first..).zip(&mut self.pt[at..at + ENTRIES]).for_each(|(g, p)| *p = g * GIB | PAGE);
+            }
+        }
+        let at = self.gib(g)?;
+        if self.pt[at] & PRESENT == 0 {
+            self.pt[at] = g * GIB | PAGE;
+            self.split(g)?;
+        }
+        Some(())
+    }
+
     /// GiB `g`, if mapped, in 2 MiB pages, with the caching it had: its PD's index.
     fn split(&mut self, g: u64) -> Option<usize> {
-        let at = PDPT * ENTRIES + usize::try_from(g).ok().filter(|_| g < GIBS)?;
+        let at = self.gib(g)?;
         let e = self.pt[at];
-        if e & PRESENT == 0 {
-            return None;
-        }
         if e & LARGE == 0 {
-            return Some((e as usize & !0xfff).wrapping_sub(self.pt.as_ptr() as usize) / 8);
+            return self.table(e);
         }
-        let pd = self.spare;
-        for (i, p) in self.pt.get_mut(pd..pd + ENTRIES)?.iter_mut().enumerate() {
+        let (pd, to) = self.page()?;
+        for (i, p) in self.pt[pd..pd + ENTRIES].iter_mut().enumerate() {
             *p = e + i as u64 * HUGE;
         }
-        self.pt[at] = self.pt[pd..].as_ptr() as u64 | 3;
-        self.spare += ENTRIES;
+        self.pt[at] = to;
         Some(pd)
     }
 
@@ -165,6 +202,28 @@ mod tests {
         map.gib_pages = true;
         assert!(map.covers(1000 * GIB, 24 * GIB) && !map.covers(1000 * GIB, 24 * GIB + 1));
         assert_eq!(map.end(), 1 << 40);
+    }
+
+    #[test]
+    fn far_devices_are_reached() {
+        const FAR: u64 = 0x3800_0000_0000;
+        for gib_pages in [true, false] {
+            let (mut m, at) = memory(4);
+            let mut t = Tables::new(&mut m[at], &Map { gib_pages, low: 4, more: [0; 4] });
+            assert_eq!(walk(&t, FAR), None);
+            for a in [FAR + 0x4000, FAR + 5, 3 * GIB, FAR + GIB] {
+                assert_eq!(t.reach(a), Some(()));
+                let (e, size) = walk(&t, a).unwrap();
+                assert_eq!((e, size), (a & !(size - 1) | PAGE, if gib_pages { GIB } else { HUGE }));
+            }
+            assert_eq!(walk(&t, FAR + 2 * GIB).is_some(), gib_pages);
+            t.uncached(FAR + HUGE);
+            assert_eq!(walk(&t, FAR + HUGE).unwrap(), (FAR + HUGE | PAGE | UNCACHED, HUGE));
+            // No pages left, and no such address.
+            assert_eq!((1..9).filter_map(|i| t.reach(FAR - (i << 39))).count(), if gib_pages { 6 } else { 0 });
+            assert_eq!(t.reach(1 << 47), None);
+            assert_eq!(t.reach(u64::MAX), None);
+        }
     }
 
     #[test]
