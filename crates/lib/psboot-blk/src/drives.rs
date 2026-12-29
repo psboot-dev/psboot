@@ -101,8 +101,7 @@ fn drive(dir: &Path, node: &Path, name: String) -> Option<Drive> {
     if let Some(fs) = probe_at(&f, 0) {
         (d.fs, d.label) = (fs.kind.into(), fs.label);
     }
-    let found = gpt::found(&f, sector).or_else(|| gpt::found_at(&f, gpt::elsewhere_of(node)?, sector));
-    if let Some(t) = found {
+    if let Some(t) = gpt::found(&f, sector) {
         d.table = Table::Gpt;
         let (first, last) = (t.layout.first_usable, t.layout.last_usable);
         // A table whose numbers are past any disk is not one to install beside: the drive is left out.

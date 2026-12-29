@@ -93,12 +93,6 @@ pub trait Plugin: Sync {
         None
     }
 
-    /// The LBA of the GPT header on the whole disk `disk`, when its platform keeps one where UEFI puts none: asked
-    /// for a disk without a GPT at LBA 1 or its end, and what is there is checked like any GPT.
-    fn gpt_at(&self, _disk: &Path) -> Option<u64> {
-        None
-    }
-
     /// No root is found once the devices have settled: None when it hides none, else whether it showed more (asked a
     /// passphrase, say).
     fn unlock(&self) -> Option<bool> {

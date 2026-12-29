@@ -5,15 +5,6 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
-use std::sync::OnceLock;
-
-/// Asked of a disk without a GPT where UEFI puts one: the LBA of a header its platform keeps elsewhere.
-static ELSEWHERE: OnceLock<fn(&Path) -> Option<u64>> = OnceLock::new();
-
-/// Has [`table`] ask `f` about each such disk; the first `f` given stays.
-pub fn elsewhere(f: fn(&Path) -> Option<u64>) {
-    let _ = ELSEWHERE.set(f);
-}
 
 /// The header at `lba` and its entries' bytes, as UEFI checks them when `checked`: the CRC32s, and that the header
 /// says it is at `lba`.
@@ -104,20 +95,9 @@ fn seek_end(f: &File) -> u64 {
     f.seek(std::io::SeekFrom::End(0)).unwrap_or(0)
 }
 
-/// The used entries of a disk's GPT ([`read`]), else of the one [`elsewhere`] knows for this disk.
+/// The used entries of a disk's GPT ([`read`]).
 pub fn table(disk: &Path, sector: u64) -> Vec<Entry> {
-    table_or(disk, sector, &elsewhere_of)
-}
-
-/// The LBA of a header [`elsewhere`] knows for `disk`.
-pub fn elsewhere_of(disk: &Path) -> Option<u64> {
-    ELSEWHERE.get().and_then(|f| f(disk))
-}
-
-/// [`table`], `elsewhere` naming the LBA of the disk's other header; that GPT is checked like any.
-pub fn table_or(disk: &Path, sector: u64, elsewhere: &dyn Fn(&Path) -> Option<u64>) -> Vec<Entry> {
-    let Ok(f) = File::open(disk) else { return vec![] };
-    read(&f, sector).or_else(|| read_at(&f, elsewhere(disk)?, sector)).unwrap_or_default()
+    File::open(disk).ok().and_then(|f| read(&f, sector)).unwrap_or_default()
 }
 
 /// A GUID as it is written, checked: None for anything else.
@@ -722,7 +702,7 @@ mod tests {
         // A header copied elsewhere says it is at LBA 1: only the unchecked look takes it.
         f.write_all_at(&start[512..1024], 100 * 512).unwrap();
         assert_eq!(table_at(&f, 100, 512).map(|t| t.len()), Some(2));
-        assert!(read_at(&f, 100, 512).is_none() && table_or(&img, 512, &|_| Some(100)).is_empty());
+        assert!(read_at(&f, 100, 512).is_none());
         let _ = std::fs::remove_file(&img);
     }
 }
@@ -834,8 +814,8 @@ mod write_tests {
         let _ = std::fs::remove_file(&img);
     }
 
-    /// A GPT a platform keeps further in: its MBR at LBA 65536, 32 entries, the backup before space kept at the end.
-    /// Found only on the disk its platform names, and only while its CRC32s are right.
+    /// A GPT further in: its MBR at LBA 65536, 32 entries, the backup before space kept at the end. Found only where
+    /// its header is asked for, and only while its CRC32s are right.
     #[test]
     fn written_at_an_offset() {
         let (img, f) = image("offset", 64 << 20);
@@ -848,10 +828,7 @@ mod write_tests {
         assert_eq!(read_at(&f, last, 512).unwrap(), p);
         assert_eq!(read_layout(&f, 65537, 512).unwrap(), (l, p.to_vec()));
         assert_eq!(found_at(&f, 65537, 512).map(|t| t.layout.entries), Some(32));
-        let named = |d: &Path| (d == img).then_some(65537);
-        assert_eq!(table_or(&img, 512, &named), p);
-        assert!(table(&img, 512).is_empty() && table_or(&img, 512, &|_| None).is_empty());
-        assert!(table_or(Path::new("/nonexistent"), 512, &named).is_empty());
+        assert!(table(&img, 512).is_empty() && table(Path::new("/nonexistent"), 512).is_empty());
         let mut mbr = [0; 512];
         f.read_exact_at(&mut mbr, 65536 * 512).unwrap();
         assert_eq!((mbr[450], le(&mbr, 454, 4), le(&mbr, 458, 4)), (0xee, 65537, last - 65536));
@@ -859,7 +836,7 @@ mod write_tests {
         assert!(std::fs::read(&img).unwrap()[..65536 * 512].iter().all(|&b| b == 0));
         // An entry changed under its header: not a GPT anymore, though the unchecked look still lists it.
         f.write_all_at(b"X", 65538 * 512 + 56).unwrap();
-        assert!(table_or(&img, 512, &named).is_empty());
+        assert!(read_at(&f, 65537, 512).is_none());
         assert_eq!(table_at(&f, 65537, 512).map(|t| t.len()), Some(2));
         let _ = std::fs::remove_file(&img);
     }
