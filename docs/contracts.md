@@ -201,7 +201,7 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
   `bump` workflow moves the pin to psboot's main.
 - Any `pub` item may change at a pin bump. A psboot pull request that moves, renames or removes a `pub` path
   platforms uses lists, under "pin bump", each platforms file to change with the old and the new path.
-- tests.yml's `platforms` job checks platforms' workspace, on its main, with a pull request's crates. A failure is a
-  warning on the pull request, not a failed check.
+- tests.yml's `platforms` job checks platforms' three workspaces, on its main, with a pull request's crates. A failure is
+  a warning on the pull request, not a failed check.
 - The plugin ABI is not part of it: third-party plugins depend on it, and [plugin-abi.md](plugin-abi.md) says what they
   can count on.
