@@ -17,7 +17,7 @@ use core::cell::Cell;
 use core::ptr::null;
 use psboot_formats::bls::{Entry, System, kept_as, loader_id_by, options, root_of};
 use psboot_formats::loader::{self, FOREVER, MENU_ASKED};
-use psboot_formats::look::{self, Look};
+use psboot_formats::look::{self, Look, Looks};
 use psboot_formats::programs::{self, SHELL};
 use psboot_ui::{self as ui, Choice, Hot, Item, Listed, Menu, Os, Role};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
@@ -75,8 +75,8 @@ impl Listed for Row {
 struct Files<'a>(&'a BootServices, &'a File);
 
 impl look::Tree for Files<'_> {
-    fn read(&self, rel: &str) -> Option<Vec<u8>> {
-        self.1.open_at(&from_top(rel))?.read(look::MAX)
+    fn read(&self, rel: &str, max: u64) -> Option<Vec<u8>> {
+        self.1.open_at(&from_top(rel))?.read(max)
     }
 
     fn names(&self, rel: &str) -> Vec<String> {
@@ -97,16 +97,25 @@ struct Shown {
 }
 
 /// How entry `e`, titled `title`, looks: from its root where the firmware reads that, else from its own partition, with
-/// the logo kept on psboot's, `esp`.
-fn look(bs: &BootServices, all: &All, on: &all::On, esp: &File, e: &Entry, title: &str) -> Look {
+/// the logo kept on psboot's, `esp`. Read once for `seen`: by the two volumes, the logo's name and the UKI's os-release.
+fn look(
+    bs: &BootServices,
+    all: &All,
+    on: &all::On,
+    esp: &File,
+    (e, title): (&Entry, &str),
+    seen: &mut Looks<(usize, Option<usize>, Option<String>, Option<String>)>,
+) -> Look {
     let own = &on.part.root;
     let spec = root_of(&options(e)).map(String::from).or(on.auto.clone());
-    let root = spec.and_then(|s| all.volumes[all.volume(&s)?].root.as_ref());
-    let mut l = Look::read(&Files(bs, own), &Files(bs, root.unwrap_or(own)), e.osrel.as_deref());
-    if l.icon.is_none() && !e.program {
-        let name = kept_as(&options(e), || on.auto.clone());
-        l.icon = name.and_then(|n| look::kept(&Files(bs, esp), &n)).map(Into::into);
-    }
+    let volume = spec.and_then(|s| all.volume(&s));
+    let root = volume.and_then(|v| all.volumes[v].root.as_ref());
+    let name = if e.program { None } else { kept_as(&options(e), || on.auto.clone()) };
+    let mut l = seen.look((on.volume, volume, name.clone(), e.osrel.clone()), || {
+        let mut l = Look::read(&Files(bs, own), &Files(bs, root.unwrap_or(own)), e.osrel.as_deref());
+        l.icon = l.icon.or_else(|| Some(look::kept(&Files(bs, esp), &name?)?.into()));
+        l
+    });
     if l.name.is_empty() {
         l.name = title.into();
     }
@@ -129,14 +138,14 @@ unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, a
         auto.insert(0, WINDOWS.into());
     }
     let edit = commands(asks);
-    let (mut rows, mut items) = (vec![], vec![]);
+    let (mut rows, mut items, mut looks) = (vec![], vec![], Looks::default());
     for (n, on) in all.on.iter().enumerate() {
         for (at, (source, e)) in on.part.list.iter().enumerate() {
             let title =
                 e.title.clone().unwrap_or_else(|| format!("{}\\{}", source.dir, source.name).replace('\\', "/"));
             // The root by what the firmware knows of it, whichever name it goes by.
             let node = |r: String| all.volume(&r).map_or(r, |v| format!("volume {v}"));
-            let look = look(bs, &all, on, &esp, e, &title);
+            let look = look(bs, &all, on, &esp, (e, &title), &mut looks);
             let system = System::of(&title, e, || on.auto.clone(), node, |_| None);
             let dead = e.tries.is_some_and(|(left, _)| left == 0);
             let title = if dead { format!("{title} (failed)") } else { title };
