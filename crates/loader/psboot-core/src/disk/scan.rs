@@ -7,7 +7,7 @@ use crate::bls;
 use psboot_blk::gpt;
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
-use psboot_formats::bls::{loader_id, options, vercmp};
+use psboot_formats::bls::{loader_id, options};
 use psboot_rt::{MNT, MNT_C, mapped};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -103,15 +103,8 @@ pub fn gpt_auto_root(dev: &Path) -> Option<String> {
         table
             .iter()
             .any(|e| Sysfs.partition(&disk, e.n).as_deref() == Some(dev))
-            .then(|| newest_root(&table).map(|e| format!("root=PARTUUID={}", e.uuid)))?
+            .then(|| gpt::newest_root(&table).map(|e| format!("root=PARTUUID={}", e.uuid)))?
     })
-}
-
-/// Of the root partitions of this architecture, as systemd's dissect-image.c picks: none marked no-auto, none that
-/// systemd-sysupdate labelled empty, and the one with the newest version in its label, the first of equals.
-fn newest_root(table: &[gpt::Entry]) -> Option<&gpt::Entry> {
-    let usable = |e: &&gpt::Entry| e.kind == gpt::ROOT && e.attrs & gpt::NO_AUTO == 0 && e.name != "_empty";
-    table.iter().filter(usable).reduce(|a, b| if vercmp(&b.name, &a.name).is_gt() { b } else { a })
 }
 
 /// A root= value's node: LABEL=, UUID=, PARTUUID=, /dev/disk/by-*, /dev/mapper/<name>, /dev/<vg>/<lv>.
@@ -241,7 +234,7 @@ mod tests {
             last_lba: 0,
             attrs,
         };
-        let picked = |t: &[gpt::Entry]| newest_root(t).map(|e| e.n);
+        let picked = |t: &[gpt::Entry]| gpt::newest_root(t).map(|e| e.n);
         let (esp, a, b) = (part(1, gpt::ESP, "z", 0), part(2, gpt::ROOT, "os_9", 0), part(3, gpt::ROOT, "os_10", 0));
         assert_eq!(picked(&[esp.clone(), a.clone(), b.clone()]), Some(3));
         assert_eq!(picked(&[b.clone(), a.clone()]), Some(3));

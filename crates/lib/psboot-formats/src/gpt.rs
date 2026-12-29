@@ -1,5 +1,6 @@
 //! A GPT's bytes: its header, its entries, the partition types psboot knows. Reading a disk's and writing one are
 //! psboot-blk's.
+use crate::bls::vercmp;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -158,6 +159,13 @@ pub fn used(entries: &[u8], size: usize) -> Vec<Entry> {
             }
         })
         .collect()
+}
+
+/// Of the root partitions of this architecture, as systemd's dissect-image.c picks: none marked no-auto, none that
+/// systemd-sysupdate labelled empty, and the one with the newest version in its label, the first of equals.
+pub fn newest_root(table: &[Entry]) -> Option<&Entry> {
+    let usable = |e: &&Entry| e.kind == ROOT && e.attrs & NO_AUTO == 0 && e.name != "_empty";
+    table.iter().filter(usable).reduce(|a, b| if vercmp(&b.name, &a.name).is_gt() { b } else { a })
 }
 
 /// A logical sector size psboot reads a table with: a power of two from 512 to 4096.

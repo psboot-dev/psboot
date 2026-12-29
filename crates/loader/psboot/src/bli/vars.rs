@@ -1,7 +1,8 @@
 //! What psboot tells through the Boot Loader Interface's variables, and what the menu's keys keep there.
-use super::{FOREVER, saving};
+use super::saving;
 use crate::log;
 use psboot_formats::bls::{self, Entry};
+use psboot_formats::loader;
 use psboot_rt::efivar;
 use std::path::PathBuf;
 
@@ -78,41 +79,35 @@ pub(super) fn exec_usec(init: u64, stub: u64, now: u64) -> Option<u64> {
     (at > 0 && at >= init && at - init <= 3_600_000_000).then_some(at)
 }
 
-/// What the menu's keys say when there is no variable to keep their setting in.
-const NO_VARS: &str = "No EFI variables to keep it in.";
+/// The firmware's, where the menu's keys keep what they set.
+pub(crate) struct Efi;
 
-/// Removes a Boot Loader Interface variable, if it is there.
-fn forget(name: &str) -> std::io::Result<()> {
-    let path = efivar::path(&efivar::loader(name));
-    if path.exists() { efivar::unset(&path) } else { Ok(()) }
+impl loader::Vars for Efi {
+    fn there(&self) -> bool {
+        efivar::there()
+    }
+
+    fn get(&self, name: &str) -> Option<String> {
+        efivar::text(name)
+    }
+
+    fn set(&self, name: &str, text: Option<&str>) -> Result<(), String> {
+        let path = efivar::path(&efivar::loader(name));
+        let set = match text {
+            Some(text) => efivar::set_loader(name, &efivar::utf16([text])),
+            None if path.exists() => efivar::unset(&path),
+            None => Ok(()),
+        };
+        set.map_err(|e| e.to_string())
+    }
 }
 
-/// The menu's d (`preferred`) and D: entry `id` in LoaderEntryPreferred or LoaderEntryDefault and the other
-/// removed, as systemd-boot keeps them; both removed when one names it already. Returns what to say.
+/// The menu's d (`preferred`) and D ([`loader::prefer`]).
 pub(crate) fn prefer(id: &str, preferred: bool) -> String {
-    const VARS: [&str; 2] = ["LoaderEntryPreferred", "LoaderEntryDefault"];
-    if !efivar::there() {
-        return NO_VARS.into();
-    }
-    let (var, other) = if preferred { (VARS[0], VARS[1]) } else { (VARS[1], VARS[0]) };
-    let set = VARS.iter().find_map(|v| efivar::text(v)).as_deref() != Some(id);
-    let kept = if set { efivar::set_loader(var, &efivar::utf16([id])) } else { forget(var) };
-    let done = kept.and_then(|()| forget(other));
+    let said = loader::prefer(&Efi, id, preferred);
     // For the menu when it shows again: a system's item boots its default version.
-    *super::PREFERRED.lock().unwrap() = Some(VARS.map(efivar::text));
-    match done {
-        Ok(()) if set => format!("{} boot entry selected: {id}", if preferred { "Preferred" } else { "Default" }),
-        Ok(()) => format!("{} boot entry cleared.", if preferred { "Preferred" } else { "Default" }),
-        Err(e) => format!("Cannot keep it in {var}: {e}"),
+    if efivar::there() {
+        *super::PREFERRED.lock().unwrap() = Some(["LoaderEntryPreferred", "LoaderEntryDefault"].map(efivar::text));
     }
-}
-
-/// The menu's t and T: its seconds in LoaderConfigTimeout, as systemd-boot keeps them. Returns why not.
-pub(crate) fn keep_timeout(secs: u64) -> Result<(), String> {
-    if !efivar::there() {
-        return Err(NO_VARS.into());
-    }
-    let text = if secs == FOREVER { "menu-force".into() } else { secs.to_string() };
-    efivar::set_loader("LoaderConfigTimeout", &efivar::utf16([text.as_str()]))
-        .map_err(|e| format!("Cannot keep it in LoaderConfigTimeout: {e}"))
+    said
 }

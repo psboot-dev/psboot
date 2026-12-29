@@ -34,10 +34,59 @@ impl Look {
         Look { name: key("NAME").into(), color: osrel(rel, "ANSI_COLOR").and_then(ansi), ids, ..Default::default() }
     }
 
+    /// An entry's: the os-release of its `tree`, else its UKI's, `uki`; its picture the `volume`'s own, else its logo.
+    pub fn read(volume: &dyn Tree, tree: &dyn Tree, uki: Option<&str>) -> Look {
+        let rel = RELEASES.iter().find_map(|f| tree.read(f));
+        let rel = rel.map(|b| String::from_utf8_lossy(&b).into_owned()).or(uki.map(String::from)).unwrap_or_default();
+        let own = [".VolumeIcon.png", ".VolumeIcon.svg", ".VolumeIcon.icns"].iter().find_map(|f| volume.read(f));
+        let is_own = own.is_some();
+        let icon = own.or_else(|| logo(tree, osrel(&rel, "LOGO")?)).map(Arc::from);
+        Look { own: is_own, icon, ..Look::of(&rel) }
+    }
+
     /// A theme's icon, else a letter on `color`.
     pub fn system(id: &str, name: &str, color: u32) -> Look {
         Look { name: name.into(), color: Some(color), ids: vec![id.into()], ..Default::default() }
     }
+}
+
+/// Where an os-release is.
+pub const RELEASES: [&str; 2] = ["etc/os-release", "usr/lib/os-release"];
+
+/// The largest picture read.
+pub const MAX: u64 = 2 << 20;
+
+/// A file system or an entry's tree on it, its links followed as if it were /.
+pub trait Tree {
+    /// The file `rel`, of [`MAX`] bytes at most.
+    fn read(&self, rel: &str) -> Option<Vec<u8>>;
+    /// The names in the directory `rel`.
+    fn names(&self, rel: &str) -> Vec<String>;
+}
+
+/// The largest picture of icon `name`, a scalable one before small ones.
+pub fn logo(tree: &dyn Tree, name: &str) -> Option<Vec<u8>> {
+    if name.contains(['/', '\\']) {
+        return None;
+    }
+    let theme = |size: &str, ext: &'static str| {
+        let dir = format!("usr/share/icons/hicolor/{size}");
+        contexts(tree, &dir).into_iter().map(move |c| format!("{dir}/{c}/{name}.{ext}"))
+    };
+    ["512x512", "256x256"]
+        .iter()
+        .flat_map(|s| theme(s, "png"))
+        .chain(theme("scalable", "svg"))
+        .chain(["192x192", "128x128", "96x96", "64x64", "48x48"].iter().flat_map(|s| theme(s, "png")))
+        .chain(["png", "svg"].iter().map(|e| format!("usr/share/pixmaps/{name}.{e}")))
+        .find_map(|f| tree.read(&f))
+}
+
+/// The folders of `dir`, a theme's icons of one size: apps first, then the others (a logo may be in places).
+fn contexts(tree: &dyn Tree, dir: &str) -> Vec<String> {
+    let mut others: Vec<String> = tree.names(dir).into_iter().filter(|n| n != "apps").collect();
+    others.sort();
+    [String::from("apps")].into_iter().chain(others).collect()
 }
 
 /// "0;38;2;R;G;B" or a plain ANSI colour such as "1;34".

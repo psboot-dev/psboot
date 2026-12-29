@@ -10,6 +10,16 @@ pub const SHELL: &str = "auto-efi-shell";
 /// The loader for removable media beside it, [`removable`], when it is [`another`].
 pub const REMOVABLE: &str = "auto-efi-default";
 
+/// Their titles and icons in the menu.
+pub fn shown(id: &str) -> Option<(&'static str, &'static str)> {
+    match id {
+        OSX => Some(("macOS", "macos")),
+        SHELL => Some(("EFI Shell", "efi-shell")),
+        REMOVABLE => Some(("EFI Default Loader", "disk")),
+        _ => None,
+    }
+}
+
 pub fn shell() -> String {
     format!("shell{ARCH}.efi")
 }
