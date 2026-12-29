@@ -101,6 +101,12 @@ unsafe fn try_boot(
     let ready = unsafe { load(st, bs, image, asks.sb, &c.options, (c.on.dev, &c.on.root), &c.on.list[c.at]) }?;
     if !named && unsafe { key.pad(bs) || key.waited(st, bs) } {
         unsafe { ready.forget(bs) };
+        // The firmware has measured its kernel, which only a restart undoes: psboot's Linux sees to that.
+        if unsafe { tpm::find(bs) }.is_some() {
+            unsafe { vars::not_direct(st, MENU_ASKED) };
+            return Ok(MENU);
+        }
+        drop((ready, c));
         key.menu = Shows::Once;
         let shown = unsafe { here(st, bs, li, asks).and_then(|h| menu(st, bs, image, li, asks, key, h)) };
         return Ok(shown.unwrap_or_else(|why| {
