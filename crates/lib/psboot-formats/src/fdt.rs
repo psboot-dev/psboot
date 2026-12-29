@@ -1,5 +1,6 @@
 //! Flattened DeviceTrees (the DTB format): read into a tree, changed, written back.
 use crate::io;
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -114,7 +115,7 @@ impl Fdt {
 
     pub fn write(&self) -> Vec<u8> {
         let (mut structs, mut strings) = (vec![], vec![]);
-        node(&self.root, &mut structs, &mut strings);
+        node(&self.root, &mut structs, &mut strings, &mut BTreeMap::new());
         structs.extend(END.to_be_bytes());
         let rsv = 40;
         let at_structs = rsv + (self.reserved.len() + 1) * 16;
@@ -137,13 +138,14 @@ impl Fdt {
     }
 }
 
-fn node(n: &Node, out: &mut Vec<u8>, strings: &mut Vec<u8>) {
+/// `names`: where each is in `strings`.
+fn node<'a>(n: &'a Node, out: &mut Vec<u8>, strings: &mut Vec<u8>, names: &mut BTreeMap<&'a str, usize>) {
     out.extend(BEGIN_NODE.to_be_bytes());
     out.extend(n.name.as_bytes());
     out.push(0);
     out.resize(out.len().next_multiple_of(4), 0);
     for (name, value) in &n.props {
-        let at = find(strings, name).unwrap_or_else(|| {
+        let at = *names.entry(name).or_insert_with(|| {
             let at = strings.len();
             strings.extend(name.as_bytes());
             strings.push(0);
@@ -156,21 +158,9 @@ fn node(n: &Node, out: &mut Vec<u8>, strings: &mut Vec<u8>) {
         out.resize(out.len().next_multiple_of(4), 0);
     }
     for c in &n.children {
-        node(c, out, strings);
+        node(c, out, strings, names);
     }
     out.extend(END_NODE.to_be_bytes());
-}
-
-/// Where `name` is in the strings block already.
-fn find(strings: &[u8], name: &str) -> Option<usize> {
-    let mut at = 0;
-    for s in strings.split(|&c| c == 0) {
-        if s == name.as_bytes() {
-            return Some(at);
-        }
-        at += s.len() + 1;
-    }
-    None
 }
 
 impl Node {
