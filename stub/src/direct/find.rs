@@ -308,7 +308,7 @@ impl<'a> Disk<'a> {
         let mut found = vec![];
         for e in self.parts.iter().filter(|e| e.kind == gpt::ESP) {
             let (_, root) = self.root(e).ok_or(WHY)?;
-            for d in names(self.bs, &root, "\\EFI", |n, is_dir| is_dir && !n.starts_with('.')).ok_or(WHY)? {
+            for d in names(self.bs, &root, "\\EFI", |_, is_dir| is_dir).ok_or(WHY)? {
                 found.extend(root.open_at(&format!("\\EFI\\{d}\\grubenv")));
             }
         }

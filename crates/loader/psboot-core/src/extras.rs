@@ -165,7 +165,7 @@ pub fn addons(uki: &Path, n: u32, machine: &Machine, trusted: &dyn Fn(&Path, &[u
     for dir in partition(uki).map(|p| p.join("loader/addons")).into_iter().chain([extra_dir(uki)]) {
         for (name, b) in picked(&dir, ".addon.efi", &mut room) {
             let path = dir.join(&name);
-            if name.starts_with('.') || !name.is_ascii() || !trusted(&path, &b) {
+            if !name.is_ascii() || !trusted(&path, &b) {
                 continue;
             }
             let x = match crate::uki::addon(&b, machine) {
@@ -207,14 +207,14 @@ fn extra_dir(uki: &Path) -> PathBuf {
     uki.with_file_name(format!("{name}.extra.d"))
 }
 
-/// The files of `dir` named `*<suffix>` but not `*<not>`, by name. Not through a link: the UKI's path has none
-/// ([`crate::rooted::real`]), so one in `dir`'s may lead out of its root.
+/// The files of `dir` named `*<suffix>` but not `*<not>`, by name, hidden ones aside. Not through a link: the UKI's
+/// path has none ([`crate::rooted::real`]), so one in `dir`'s may lead out of its root.
 fn named(dir: &Path, suffix: &str, not: Option<&str>) -> Vec<(String, PathBuf)> {
     if dir.canonicalize().ok().as_deref() != Some(dir) {
         return vec![];
     }
-    let Ok(d) = fs::read_dir(dir) else { return vec![] };
-    let mut v: Vec<_> = d
+    let mut v: Vec<_> = psboot_rt::listed(dir)
+        .into_iter()
         .flatten()
         .filter_map(|e| e.file_name().into_string().ok().map(|n| (n, e.path())))
         .filter(|(n, p)| {

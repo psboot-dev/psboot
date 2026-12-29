@@ -104,10 +104,9 @@ pub unsafe fn load(
     a
 }
 
-/// Whether `name` ends in `end`, letters in any case, and is not hidden.
+/// Whether `name` ends in `end`, letters in any case.
 pub fn ends(name: &[u16], end: &[u8]) -> bool {
-    name.first() != Some(&(b'.' as u16))
-        && name.len() > end.len()
+    name.len() > end.len()
         && name[name.len() - end.len()..].iter().zip(end).all(|(&c, &e)| c < 128 && (c as u8).to_ascii_lowercase() == e)
 }
 
@@ -121,8 +120,8 @@ pub enum All {
     Unread,
 }
 
-/// The paths of the files in `dir` that `keep` takes (the name, and whether it is a directory), the first MAX of them
-/// in name order; none where there is no `dir`.
+/// The paths of the files in `dir` that `keep` takes (the name, and whether it is a directory), hidden ones aside, the
+/// first MAX of them in name order; none where there is no `dir`.
 pub unsafe fn list(
     bs: &BootServices,
     root: *mut FileProtocolV1,
@@ -155,7 +154,8 @@ pub unsafe fn list(
             let name = &name[..name.iter().position(|&c| c == 0).unwrap_or(name.len())];
             let is_dir = (*(info as *const FileInfo)).attribute.contains(FileAttribute::DIRECTORY);
             let mut p = Path::new();
-            if !keep(name, is_dir) {
+            // Hidden: `.`, `..` and what macOS leaves on a FAT, a `._<name>` beside each file it writes.
+            if name.first() == Some(&(b'.' as u16)) || !keep(name, is_dir) {
                 continue;
             }
             if !p.extend(dir.chars().iter().copied().chain(ascii("\\")).chain(name.iter().copied())).whole() {

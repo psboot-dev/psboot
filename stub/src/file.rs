@@ -151,8 +151,8 @@ impl Source for File {
     }
 }
 
-/// The names of the files in `dir` of `root` that `keep` takes (its name, and whether it is a directory), in name
-/// order; none where there is no `dir`. None: not all of them, or a name that is no text.
+/// The names of the files in `dir` of `root` that `keep` takes (its name, and whether it is a directory), hidden
+/// ones aside, in name order; none where there is no `dir`. None: not all of them, or a name that is no text.
 pub fn names(bs: &BootServices, root: &File, dir: &str, keep: impl Fn(&str, bool) -> bool) -> Option<Vec<String>> {
     let mut p = Path::new();
     p.extend(ascii(dir));

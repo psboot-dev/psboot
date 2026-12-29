@@ -437,8 +437,10 @@ case_own_menu() { # psboot.menu= on psboot's own command line
 }
 ASKED="the menu was asked for, for this boot only"
 PART="${ID}1"
-case_shift() { # Shift held alone, as GRUB's hidden menu has it: the menu without a countdown
+case_shift() { # Shift held alone, as GRUB's hidden menu has it: the menu without a countdown; what macOS leaves is no plugin
     case_default
+    mkdir -p "$E/psboot/plugins"
+    echo > "$E/psboot/plugins/._a.psb"
     HOLD=shift STEPS="menu through:ret"
 }
 case_shift_unread() { # psboot's Linux has its menu then too

@@ -316,7 +316,7 @@ fn kernel(n: &str, dev: &str, top: &str, k: &str) -> Option<String> {
         .into_iter()
         .filter(|f| {
             let l = f.to_lowercase();
-            l.contains("initr") || l.ends_with(".img") || l.contains(".cpio")
+            !l.starts_with('.') && (l.contains("initr") || l.ends_with(".img") || l.contains(".cpio"))
         })
         .filter_map(|f| inside(top, &join(dir, &f)))
         .filter(|p| p != k && is_file(p))

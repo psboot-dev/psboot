@@ -278,7 +278,7 @@ fn read_esp(esp: &str) -> Result<SharedEsp, String> {
     }
     with_store(esp, |top| {
         let conf = |e: fs::DirEntry| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("conf"));
-        let entries = fs::read_dir(top.join("loader/entries")).into_iter().flatten().flatten().any(conf)
+        let entries = psboot_rt::listed(top.join("loader/entries")).into_iter().flatten().any(conf)
             || top.join("loader/entries.staged").exists();
         SharedEsp {
             entries,

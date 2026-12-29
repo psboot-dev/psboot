@@ -80,7 +80,7 @@ impl look::Tree for Files<'_> {
     }
 
     fn names(&self, rel: &str) -> Vec<String> {
-        names(self.0, self.1, &from_top(rel), |n, _| !n.starts_with('.')).unwrap_or_default()
+        names(self.0, self.1, &from_top(rel), |_, _| true).unwrap_or_default()
     }
 }
 
