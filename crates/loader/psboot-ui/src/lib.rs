@@ -4,6 +4,7 @@
 #![allow(clippy::too_many_arguments)]
 // std::os::uefi; and what only Linux has input or a console for.
 #![cfg_attr(target_os = "uefi", feature(uefi_std), allow(dead_code))]
+#![cfg_attr(all(target_os = "uefi", target_arch = "x86_64"), feature(rt, update_panic_count))]
 pub use psboot_formats::look::Look;
 
 mod bind;

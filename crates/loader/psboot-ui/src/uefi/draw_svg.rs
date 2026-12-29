@@ -148,18 +148,23 @@ mod other_core {
         (0..all).filter(|_| s == Status::SUCCESS).find(fit)
     }
 
-    /// The tables that the crates which draw make once: not in the other core's memory, and not half made when it stops.
-    fn tables() {
+    /// Once: the tables that the crates which draw make, not in the other core's memory and not half made when it stops;
+    /// and the hook for its panics, one for good, as std never gets back what a stopped core has of it.
+    fn prepare() {
         const ALL: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><filter id="f"><feGaussianBlur stdDeviation="1"/></filter><rect width="8" height="8" fill="red" filter="url(#f)"/></svg>"##;
         static MADE: Once = Once::new();
-        MADE.call_once(|| drop(drawn(ALL)));
+        MADE.call_once(|| {
+            drop(drawn(ALL));
+            let hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |why| if ON.load(SeqCst) { stuck() } else { hook(why) }));
+        });
     }
 
     /// Draws `b` on another core in `memory` bytes, stopped after `time`.
     pub(crate) fn draw(b: &[u8], time: Duration, memory: u64) -> Option<Vec<u8>> {
         let mp: *mut MpServices = protocol(*handles(&MP_SERVICES).first()?, &MP_SERVICES)?;
         let core = core(mp)?;
-        tables();
+        prepare();
         let (room, bs) = (memory as usize, services());
         let pages = (room + STACK) / PAGE;
         let mut block = 0;
@@ -172,13 +177,14 @@ mod other_core {
         BASE.store(block as usize, SeqCst);
         ROOM.store(room, SeqCst);
         USED.store(0, SeqCst);
-        let hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| stuck()));
         let (us, arg) = (time.as_micros() as usize, (&raw mut job).cast());
         ON.store(true, SeqCst);
         let s = unsafe { ((*mp).start_one)(mp, on_core, core, null_mut(), us, arg, null_mut()) };
         ON.store(false, SeqCst);
-        std::panic::set_hook(hook);
+        // To std, which knows of one core here, a panic there is this one's, still in its hook: the next would abort.
+        if std::thread::panicking() {
+            std::rt::panic_count::decrease();
+        }
         let (done, png) = unsafe { ((&raw const job.done).read_volatile(), (&raw const job.png).read_volatile()) };
         let png = png.filter(|&(_, len)| s == Status::SUCCESS && done && len <= PNG_MAX);
         let png = png.map(|(at, len)| unsafe { std::slice::from_raw_parts(at, len) }.to_vec());
