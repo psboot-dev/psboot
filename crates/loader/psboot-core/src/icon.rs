@@ -3,8 +3,9 @@
 //! and the menu draws a letter in its ANSI_COLOR.
 use crate::rooted;
 pub use psboot_formats::look::Look;
-use psboot_formats::look::{MAX, RELEASES, Tree};
+use psboot_formats::look::{self, CACHE, EXTENSIONS, MAX, RELEASES, Tree, extension};
 use std::path::Path;
+use std::{fs, io};
 
 /// `volume` is the top of the entry's file system, `tree` the entry's tree (/mnt, or where a layout puts it); `uki`
 /// the os-release of its unified kernel image, when it has one.
@@ -19,6 +20,34 @@ pub fn look(volume: &Path, tree: &Path, uki: Option<&str>) -> Look {
 /// Whether `tree` has an os-release, links followed as if `tree` were / ([`rooted::real`]).
 pub fn has_release(tree: &Path) -> bool {
     RELEASES.iter().any(|f| rooted::real(tree, f).is_ok_and(|p| p.exists()))
+}
+
+/// The logo kept as `name` in psboot's cache on its partition `top`.
+pub fn kept(top: &Path, name: &str) -> Option<Vec<u8>> {
+    look::kept(&Below(top), name)
+}
+
+/// Left free on psboot's partition: a second psboot.efi, as an update writes one.
+const SPARE: u64 = 16 << 20;
+
+/// Keeps `icon` as the logo `name` in psboot's cache on its partition `top`, in place of the one there; none: takes that
+/// out. Whether it was written.
+pub fn keep(top: &Path, name: &str, icon: Option<&[u8]>) -> io::Result<bool> {
+    let of = |e: &str| top.join(format!("{CACHE}/{name}.{e}"));
+    let new = icon.map(|b| (of(extension(b)), b));
+    let changed = new.as_ref().filter(|(to, b)| !fs::read(to).is_ok_and(|was| was == *b));
+    if let Some((to, b)) = changed {
+        let free = crate::disk::free(top)?;
+        if free < SPARE + b.len() as u64 {
+            return Err(io::Error::other(format!("only {} KiB free", free >> 10)));
+        }
+        crate::config::parent_in(top, to.strip_prefix(top).unwrap_or(to))?;
+        crate::config::replace(to, b)?;
+    }
+    for old in EXTENSIONS.map(of).iter().filter(|p| new.as_ref().is_none_or(|(to, _)| to != *p) && p.is_file()) {
+        fs::remove_file(old)?;
+    }
+    Ok(changed.is_some())
 }
 
 /// What is below a directory, links followed as if it were / ([`rooted::real`]).
@@ -70,6 +99,28 @@ mod tests {
         fs::create_dir_all(t.join("usr/share/icons/hicolor/scalable/apps")).unwrap();
         fs::write(t.join("usr/share/icons/hicolor/scalable/apps/bazzite-logo.svg"), b"app").unwrap();
         assert_eq!(logo(&Below(&t), "bazzite-logo").as_deref(), Some(&b"app"[..]));
+        fs::remove_dir_all(&top).unwrap();
+    }
+
+    #[test]
+    fn one_logo_a_system() {
+        let top = std::env::temp_dir().join(format!("psboot-logos-{}", std::process::id()));
+        fs::create_dir_all(&top).unwrap();
+        let there = || {
+            let all = fs::read_dir(top.join(CACHE)).unwrap().flatten();
+            let mut v: Vec<_> = all.map(|e| e.file_name().into_string().unwrap()).collect();
+            v.sort();
+            v
+        };
+        let png = b"\x89PNG and more";
+        assert!(keep(&top, "UUID=a", Some(png)).unwrap());
+        assert!(!keep(&top, "UUID=a", Some(png)).unwrap());
+        assert!(keep(&top, "UUID=b", Some(b"<svg/>")).unwrap());
+        assert_eq!(there(), ["UUID=a.png", "UUID=b.svg"]);
+        assert_eq!(kept(&top, "UUID=a").as_deref(), Some(&png[..]));
+        assert!(keep(&top, "UUID=a", Some(b"<svg/>")).unwrap());
+        assert!(!keep(&top, "UUID=b", None).unwrap());
+        assert_eq!(there(), ["UUID=a.svg"]);
         fs::remove_dir_all(&top).unwrap();
     }
 

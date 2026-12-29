@@ -34,6 +34,8 @@ pub struct Choice {
     /// What it is a version of; None: only itself.
     pub system: Option<System>,
     pub look: icon::Look,
+    /// Its logo's name in psboot's cache ([`icon::keep`]); None: not one to keep.
+    pub kept: Option<String>,
     /// Its `uki-url`: what it boots is fetched from there.
     pub uki_url: Option<String>,
     /// Out of tries: LoaderEntryPreferred passes it over.
@@ -65,6 +67,7 @@ pub fn dir_root(dir: &Path, name: &str, look: &icon::Look) -> Option<Root> {
             version: e.version.clone().unwrap_or_default(),
             system: None,
             look: look.clone(),
+            kept: None,
             uki_url: e.uki_url.clone(),
             bad: e.tries.is_some_and(|t| t.0 == 0),
             program: e.program,

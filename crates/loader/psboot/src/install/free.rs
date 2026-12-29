@@ -283,19 +283,10 @@ fn read_esp(esp: &str) -> Result<SharedEsp, String> {
         SharedEsp {
             entries,
             loader_conf: top.join("loader/loader.conf").exists(),
-            free: free_bytes(top),
+            free: crate::disk::free(top).unwrap_or(0),
             ..SharedEsp::default()
         }
     })
-}
-
-fn free_bytes(top: &Path) -> u64 {
-    let Ok(c) = std::ffi::CString::new(top.as_os_str().as_encoded_bytes()) else { return 0 };
-    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-    match unsafe { libc::statvfs(c.as_ptr(), &mut s) } {
-        0 => s.f_bavail as u64 * s.f_frsize as u64,
-        _ => 0,
-    }
 }
 
 /// Readable by root only.

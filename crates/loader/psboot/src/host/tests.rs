@@ -52,6 +52,7 @@ fn root() -> Root {
         version: String::new(),
         system: Some(disk::System { root: "/dev/hooks".into(), ..Default::default() }),
         look: Default::default(),
+        kept: None,
         uki_url: None,
         bad: false,
         program: false,

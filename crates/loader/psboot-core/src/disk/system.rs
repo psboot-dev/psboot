@@ -1,7 +1,7 @@
 //! Which entries are versions of one system: a rollback image, another kernel.
 use super::scan::{gpt_auto_root, node};
 use crate::bls;
-use psboot_formats::bls::{Entry, System};
+use psboot_formats::bls::{Entry, System, kept_as, options};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -16,17 +16,24 @@ impl Systems {
     /// Entry `e`'s, titled `title`, on the file system `dev`; None for one on no disk of its own.
     pub fn of(&mut self, dev: &Path, title: &str, e: &Entry) -> Option<System> {
         let Systems { nodes, auto } = self;
-        let auto = || {
-            if auto.as_ref().is_none_or(|(d, _)| d != dev) {
-                let root = gpt_auto_root(dev).and_then(|r| r.strip_prefix("root=").map(String::from));
-                *auto = Some((dev.into(), root));
-            }
-            auto.as_ref()?.1.clone()
-        };
+        let auto = || auto_of(auto, dev);
         let known = |r: &String| node(r).map_or_else(|| r.clone(), |n| n.display().to_string());
         let node = |r: String| nodes.entry(r).or_insert_with_key(known).clone();
         System::of(title, e, auto, node, bls::var_of)
     }
+
+    /// What names the system of entry `e`, on the file system `dev`, in a file's name ([`kept_as`]); None for a program.
+    pub fn kept(&mut self, dev: &Path, e: &Entry) -> Option<String> {
+        if e.program { None } else { kept_as(&options(e), || auto_of(&mut self.auto, dev)) }
+    }
+}
+
+fn auto_of(auto: &mut Option<(PathBuf, Option<String>)>, dev: &Path) -> Option<String> {
+    if auto.as_ref().is_none_or(|(d, _)| d != dev) {
+        let root = gpt_auto_root(dev).and_then(|r| r.strip_prefix("root=").map(String::from));
+        *auto = Some((dev.into(), root));
+    }
+    auto.as_ref()?.1.clone()
 }
 
 #[cfg(test)]

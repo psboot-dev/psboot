@@ -82,6 +82,25 @@ pub fn logo(tree: &dyn Tree, name: &str) -> Option<Vec<u8>> {
         .find_map(|f| tree.read(&f))
 }
 
+/// Where psbootctl and the menu of psboot's Linux keep the systems' logos for psboot-stub, which may not read their
+/// roots: on psboot's partition, by [`crate::bls::kept_as`] and one of [`EXTENSIONS`]. Removed, it is made again.
+pub const CACHE: &str = "psboot/cache/icons";
+pub const EXTENSIONS: [&str; 3] = ["png", "svg", "icns"];
+
+/// The logo kept as `name` on psboot's partition `tree`.
+pub fn kept(tree: &dyn Tree, name: &str) -> Option<Vec<u8>> {
+    EXTENSIONS.iter().find_map(|e| tree.read(&format!("{CACHE}/{name}.{e}")))
+}
+
+/// The one of [`EXTENSIONS`] for the picture `b`.
+pub fn extension(b: &[u8]) -> &'static str {
+    match b {
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [b'i', b'c', b'n', b's', ..] => "icns",
+        _ => "svg",
+    }
+}
+
 /// The folders of `dir`, a theme's icons of one size: apps first, then the others (a logo may be in places).
 fn contexts(tree: &dyn Tree, dir: &str) -> Vec<String> {
     let mut others: Vec<String> = tree.names(dir).into_iter().filter(|n| n != "apps").collect();

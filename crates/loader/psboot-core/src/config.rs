@@ -201,7 +201,7 @@ fn change(top: &Path, file: &Path, k: &str, word: Option<&str>) -> io::Result<bo
 }
 
 /// The directories of `file` below `top`, made where they are not there; an error where one is a link.
-fn parent_in(top: &Path, file: &Path) -> io::Result<()> {
+pub(crate) fn parent_in(top: &Path, file: &Path) -> io::Result<()> {
     let names: Option<Vec<&OsStr>> = file
         .parent()
         .unwrap_or(Path::new(""))

@@ -118,3 +118,6 @@ To a disk, apart from its installer, psboot writes only these, and nothing to a 
 - `psboot/ubootefi.var` of the root it boots by default, where U-Boot's UEFI runs the machine (`psboot.uefi=0`: not):
   the one-shot values it took from it are taken out, so that a boot that dies does not repeat them. What it boots saves
   the variables there at shutdown, from another drive or an ISO file too: nothing is left on that drive
+- `psboot/cache/icons/` on the ESP, where a PC's own UEFI runs it: the systems' logos, for psboot-stub's menu,
+  which may not read their roots: `psbootctl install` and `update` keep that of the system they run on, the menu of
+  psboot's Linux those it finds, of an unlocked volume too. It may be deleted: they make it again

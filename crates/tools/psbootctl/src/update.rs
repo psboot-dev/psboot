@@ -46,9 +46,20 @@ pub fn update(o: &Opts, given: Option<&str>) -> Result {
         false => {
             update_on(top, &src, &data, &space(top)?, o.graceful)?;
             let from = read(&top.join(crate::OWN)).is_ok_and(|b| b == data).then_some(&*src);
-            bios::refresh(top, from).map(|()| true)
+            bios::refresh(top, from)?;
+            keep_logo(top);
+            Ok(true)
         }
     })
+}
+
+/// The system's logo on `esp` for psboot's menu, where that can be written.
+pub fn keep_logo(esp: &Path) {
+    if let Ok(s) = space(esp)
+        && !s.read_only
+    {
+        crate::logo::keep(esp);
+    }
 }
 
 /// The ESP with psboot on the disk of the system's root (/sysroot, an image's), for one that mounts none, where psboot

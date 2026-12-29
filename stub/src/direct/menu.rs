@@ -15,7 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::Cell;
 use core::ptr::null;
-use psboot_formats::bls::{Entry, System, loader_id_by, options, root_of};
+use psboot_formats::bls::{Entry, System, kept_as, loader_id_by, options, root_of};
 use psboot_formats::loader::{self, FOREVER, MENU_ASKED};
 use psboot_formats::look::{self, Look};
 use psboot_formats::programs::{self, SHELL};
@@ -96,12 +96,17 @@ struct Shown {
     auto: Vec<String>,
 }
 
-/// How entry `e`, titled `title`, looks: from its root where the firmware reads that, else from its own partition.
-fn look(bs: &BootServices, all: &All, on: &all::On, e: &Entry, title: &str) -> Look {
+/// How entry `e`, titled `title`, looks: from its root where the firmware reads that, else from its own partition, with
+/// the logo kept on psboot's, `esp`.
+fn look(bs: &BootServices, all: &All, on: &all::On, esp: &File, e: &Entry, title: &str) -> Look {
     let own = &on.part.root;
     let spec = root_of(&options(e)).map(String::from).or(on.auto.clone());
     let root = spec.and_then(|s| all.volumes[all.volume(&s)?].root.as_ref());
     let mut l = Look::read(&Files(bs, own), &Files(bs, root.unwrap_or(own)), e.osrel.as_deref());
+    if l.icon.is_none() && !e.program {
+        let name = kept_as(&options(e), || on.auto.clone());
+        l.icon = name.and_then(|n| look::kept(&Files(bs, esp), &n)).map(Into::into);
+    }
     if l.name.is_empty() {
         l.name = title.into();
     }
@@ -131,7 +136,7 @@ unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, a
                 e.title.clone().unwrap_or_else(|| format!("{}\\{}", source.dir, source.name).replace('\\', "/"));
             // The root by what the firmware knows of it, whichever name it goes by.
             let node = |r: String| all.volume(&r).map_or(r, |v| format!("volume {v}"));
-            let look = look(bs, &all, on, e, &title);
+            let look = look(bs, &all, on, &esp, e, &title);
             let system = System::of(&title, e, || on.auto.clone(), node, |_| None);
             let dead = e.tries.is_some_and(|(left, _)| left == 0);
             let title = if dead { format!("{title} (failed)") } else { title };

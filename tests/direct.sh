@@ -555,6 +555,15 @@ case_menu_picked() {
     menu right,ret
     boots b.conf
 }
+LOGO=iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAATElEQVR42u3PMQkAAAwDsPo33UnoPQjEQNL0tQgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgILAdBp+HSRtACMAAAAABJRU5ErkJggg== # one colour
+case_menu_logo() { # psbootctl's, of a root that the firmware does not read
+    menu logo,ret
+    entry "$E/loader/entries/a.conf" "title a" "sort-key a" "linux /vmlinuz" "initrd /initrd-1" \
+        "options console=ttyS0 root=UUID=1-a rootflags=ro,subvol=@/root"
+    mkdir -p "$E/psboot/cache/icons"
+    base64 -d <<< "$LOGO" > "$E/psboot/cache/icons/UUID=1-a,@_root.png"
+    WANT=boots FOUND=("a logo" "LoaderEntrySelected=a.conf")
+}
 case_menu_versions() { # the older version of a system
     menu down,down,ret
     os "$E" a-0.conf "title a" "sort-key a" "version 1"
@@ -713,6 +722,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         break
     done
     tr -d '\r' < "$d/serial" | sed -n 's/^FOUND //p' > "$d/found"
+    ! drawn "$d/shot" || echo "a logo" >> "$d/found"
     grep -q '^END' <(tr -d '\r' < "$d/serial") || echo "no end (QEMU: $n)" >> "$d/found"
     # What systemd-boot adds for kernels before LoadFile2, and the entries it shows only when asked to.
     sed -i -E '/^cmdline=/{s/initrd=[^ ]* ?//g; s/= +/=/}; /^LoaderEntries=/{s/ auto-poweroff\>//; s/ auto-reboot( |$)/ /}; s/ +$//' "$d/found"
@@ -750,7 +760,9 @@ pcr() { # <SHA-256>...: the value of a PCR extended with these
 send() { # <key> <whether it goes down>
     echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":$2,\"key\":{\"type\":\"qcode\",\"data\":\"$1\"}}}]}}"
 }
+drawn() { LC_ALL=C grep -qsaP '(\xff\x00\xff){32}' "$1"; } # <screendump>: 32 pixels of $LOGO's colour on end
 typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STEPS: <what psboot says>:<key>,...;...
+    # The key "logo" waits for $LOGO on the screen.
     local steps keys s k n=0
     echo '{"execute":"qmp_capabilities"}'
     if [ -n "$HOLD" ]; then
@@ -763,7 +775,15 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
         # Once it reads the keyboard.
         sleep 3
         IFS=, read -ra keys <<< "${s##*:}"
-        for k in "${keys[@]}"; do send "$k" true && send "$k" false && sleep 1; done
+        for k in "${keys[@]}"; do
+            if [ "$k" = logo ]; then
+                until [ $((n += 1)) -gt 400 ] || drawn "${1%/*}/shot"; do
+                    echo "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"${1%/*}/shot\"}}" && sleep 1
+                done
+                continue
+            fi
+            send "$k" true && send "$k" false && sleep 1
+        done
     done
 }
 

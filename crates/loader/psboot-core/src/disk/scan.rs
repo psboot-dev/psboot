@@ -185,6 +185,7 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
                     version: e.version.clone().unwrap_or_default(),
                     system: systems.of(&dev, &bls::title(c, e), e),
                     look: look(e, &dev, &mut looks),
+                    kept: systems.kept(&dev, e),
                     uki_url: e.uki_url.clone(),
                     bad: e.tries.is_some_and(|t| t.0 == 0),
                     program: e.program,
