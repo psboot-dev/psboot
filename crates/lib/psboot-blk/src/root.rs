@@ -181,9 +181,31 @@ pub fn disk_of(name: &str) -> String {
     disk_in(&sys(), name)
 }
 
-/// Whether the disk of the block device `name` comes and goes ([`REMOVABLE`]).
+/// Whether a disk that the block device `name` is on comes and goes ([`REMOVABLE`]).
 pub fn comes_and_goes(name: &str) -> bool {
-    removable(&sys(), name)
+    goes(&sys(), name)
+}
+
+fn goes(sys: &Path, name: &str) -> bool {
+    beneath(name, sys).iter().any(|n| removable(sys, n))
+}
+
+/// Whether the block device `name` is on the whole disk `disk`.
+pub fn is_on(name: &str, disk: &str) -> bool {
+    beneath(name, &sys()).iter().any(|n| disk_of(n) == disk)
+}
+
+/// The block device `name` and those it is on, through mapped devices' "slaves" in `sys`, down to the disks.
+pub fn beneath(name: &str, sys: &Path) -> Vec<String> {
+    let mut all = vec![name.to_string()];
+    let mut at = 0;
+    // A device mapper stack is a few deep; the bound is for a sysfs that is not one.
+    while at < all.len() && all.len() < 64 {
+        let under = fs::read_dir(sys.join(&all[at]).join("slaves")).into_iter().flatten().flatten();
+        all.extend(under.map(|e| e.file_name().to_string_lossy().into_owned()));
+        at += 1;
+    }
+    all
 }
 
 fn disk_in(sys: &Path, name: &str) -> String {
@@ -358,6 +380,11 @@ mod tests {
         assert_eq!(ordered_by(names(), &prefer)[..3], ["sda", "sda1", "mmcblk0"]);
         let nvme_last = |n: &str| n.starts_with("nvme") as u8;
         assert_eq!(ordered_by(names(), &nvme_last), ["mmcblk0", "sda", "sda1", "sdb", "sdb1", "nvme0n1", "nvme0n1p1"]);
+        // LVM in LUKS on the USB drive.
+        for (dm, under) in [("dm-0", "sdb1"), ("dm-1", "dm-0"), ("dm-2", "sda1")] {
+            fs::create_dir_all(sys.join(dm).join("slaves").join(under)).unwrap();
+        }
+        assert_eq!(["dm-1", "sdb1", "dm-2", "sda1"].map(|n| goes(&sys, n)), [true, true, false, false]);
         fs::remove_dir_all(t).unwrap();
     }
 
