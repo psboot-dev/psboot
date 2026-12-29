@@ -92,6 +92,12 @@ pub trait Disks {
         (1..=MBR_MAX).filter_map(part).collect()
     }
 
+    /// The partitions of a disk with their types, whichever table it has.
+    fn typed(&self, disk: &Path, sector: u64) -> Vec<Part> {
+        let parts = self.partitions_of(disk, sector);
+        if parts.is_empty() { self.mbr_partitions(disk, sector) } else { parts }
+    }
+
     /// LABEL= and UUID= name file systems, PARTLABEL= and PARTUUID= GPT
     /// partitions, PARTUUID= an MBR one too ([`Disks::mbr`]),
     /// anything else a block device node. LABEL= and PARTLABEL= stand in for each other
@@ -115,7 +121,7 @@ pub trait Disks {
     /// where the Boot Loader Specification puts the entries of the root on dev.
     fn colocated(&self, dev: &Path, boots: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
         self.disks().into_iter().find_map(|(disk, sector)| {
-            let parts = self.partitions_of(&disk, sector);
+            let parts = self.typed(&disk, sector);
             if !parts.iter().any(|p| p.dev == dev) {
                 return None;
             }
@@ -128,10 +134,7 @@ pub trait Disks {
     /// On the first disk with one that boots, the first partition of [`TYPES`], in that order, that does.
     fn by_type(&self, boots: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
         self.disks().into_iter().find_map(|(disk, sector)| {
-            let mut parts = self.partitions_of(&disk, sector);
-            if parts.is_empty() {
-                parts = self.mbr_partitions(&disk, sector);
-            }
+            let parts = self.typed(&disk, sector);
             TYPES.iter().find_map(|t| {
                 let mut of = parts.iter().filter(|p| p.entry.kind == *t && probe(&p.dev).is_some());
                 of.find(|p| boots(&p.dev)).map(|p| p.dev.clone())
@@ -414,7 +417,8 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
-    /// An MBR disk's partitions go as a GPT disk's do: ea, ef, then the others, logical ones too.
+    /// An MBR disk's partitions go as a GPT disk's do: ea, ef, then the others, logical ones too; the root of a
+    /// logical one has its /boot there.
     #[test]
     fn by_type_on_an_mbr_disk() {
         struct Mbr(PathBuf);
@@ -451,6 +455,10 @@ mod tests {
         assert_eq!(found(&[1, 2, 3, 5]), Some(3));
         assert_eq!(found(&[1, 2, 5]), Some(2));
         assert_eq!((found(&[1, 5]), found(&[5]), found(&[])), (Some(1), Some(5), None));
+        let p = |n: u32| dir.join(format!("disk-p{n}"));
+        assert_eq!([1, 5].map(|n| d.colocated(&p(n), &|_| true)), [Some(p(3)), Some(p(3))]);
+        assert_eq!(d.colocated(&p(5), &|b| b == p(2)), Some(p(2)));
+        assert_eq!(d.colocated(&p(1), &|b| b == p(5)), None);
         fs::remove_dir_all(dir).unwrap();
     }
 
