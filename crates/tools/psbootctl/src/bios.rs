@@ -18,10 +18,14 @@ const BEFORE: &str = "psboot/boot-sector.old";
 /// The drivers of the controllers U-Boot has one for too.
 const DRIVERS: [&str; 8] = ["nvme", "ahci", "virtio_blk", "ata_piix", "ata_generic", "sdhci-pci", "usb-storage", "uas"];
 
-/// Whether psboot.efi `data` starts from an MBR on this machine: no UEFI, or psboot's U-Boot in its place.
+/// Whether an MBR starts this machine: no UEFI, or psboot's U-Boot in its place.
+fn by_mbr() -> bool {
+    !Path::new("/sys/firmware/efi").exists() || uboot()
+}
+
+/// Whether psboot.efi `data` starts from an MBR on this machine.
 fn pc(data: &[u8]) -> bool {
-    let uefi = Path::new("/sys/firmware/efi").exists();
-    cfg!(target_arch = "x86_64") && (!uefi || uboot()) && update::machine_of(data).is_none()
+    cfg!(target_arch = "x86_64") && by_mbr() && update::machine_of(data).is_none()
 }
 
 /// The directory with EFI/psboot/psboot.efi, and what it is on.
@@ -86,12 +90,19 @@ pub fn started(dir: &Path) -> Option<Place> {
     place(dir).ok().filter(Place::is_installed)
 }
 
+/// Whether this machine starts psboot from `dir` by its disk's MBR: UEFI reads none.
+pub fn starts_here(dir: &Path) -> bool {
+    by_mbr() && started(dir).is_some()
+}
+
 /// Whether the BIOS finds what is written to the disk with the sysfs directory `sys` at the start of a disk: not on a
-/// RAID, but on one of mirrors with their metadata at the end.
+/// RAID, but on one of mirrored disks with their metadata at the end.
 fn starts_a_disk(sys: &Path) -> bool {
     let md = |f: &str| fs::read_to_string(sys.join("md").join(f)).unwrap_or_default().trim().to_string();
     let at_end = |v: &str| matches!(v, "0.90" | "1.0") || v.starts_with("external");
-    !sys.join("md").exists() || md("level") == "raid1" && at_end(&md("metadata_version"))
+    let mut of = fs::read_dir(sys.join("slaves")).into_iter().flatten().flatten();
+    !sys.join("md").exists()
+        || md("level") == "raid1" && at_end(&md("metadata_version")) && !of.any(|d| d.path().join("partition").exists())
 }
 
 /// Where `psbootctl install` puts psboot for the MBR of `disk`, or of the disk that has psboot's MBR when none is
@@ -281,9 +292,10 @@ impl Place {
     /// both as they are.
     pub fn next(self, data: &[u8], shim: &[u8]) -> Result<Next> {
         let own = self.file();
-        let there = fs::read(&own).is_ok_and(|b| b == data) && self.blocks(&own, data).is_ok();
+        let same = fs::read(&own).is_ok_and(|b| b == data);
+        let there = same && self.blocks(&own, data).is_ok();
         let new = if there { own } else { own.with_extension("efi.new") };
-        let mut next = Next { place: self, new, code: vec![], how: String::new() };
+        let mut next = Next { place: self, new, code: vec![], how: String::new(), same };
         if !there {
             put(&next.new, data)?;
         }
@@ -372,21 +384,25 @@ pub struct Next {
     new: PathBuf,
     code: Vec<u8>,
     how: String,
+    /// The one there has the same bytes, in blocks that cannot be read.
+    same: bool,
 }
 
 impl Next {
-    /// In place of the one there, which stays as psboot.efi.old: the MBR names its blocks until the boot code is
-    /// written.
+    /// In place of the one there, which stays as psboot.efi.old unless it is the same: the MBR names its blocks until
+    /// the boot code is written.
     pub fn put(self) -> Result {
         let own = self.place.file();
         let at = |e: std::io::Error| format!("{}: {e}", own.display());
         if self.new != own {
             if own.is_file() {
-                let old = own.with_file_name(update::BEFORE);
                 pin(&own, false);
-                let _ = fs::remove_file(&old);
-                // FAT has no links.
-                fs::hard_link(&own, &old).or_else(|_| fs::rename(&own, &old)).map_err(at)?;
+                if !self.same {
+                    let old = own.with_file_name(update::BEFORE);
+                    let _ = fs::remove_file(&old);
+                    // FAT has no links.
+                    fs::hard_link(&own, &old).or_else(|_| fs::rename(&own, &old)).map_err(at)?;
+                }
             }
             fs::rename(&self.new, &own).inspect_err(|_| self.place.mend()).map_err(at)?;
         }
@@ -582,6 +598,11 @@ mod tests {
             fs::write(sys.join("md/metadata_version"), format!("{version}\n")).unwrap();
             assert_eq!(starts_a_disk(&sys), starts, "{level} {version}");
         }
+        fs::write(sys.join("md/level"), "raid1").unwrap();
+        fs::create_dir_all(sys.join("slaves/sda")).unwrap();
+        assert!(starts_a_disk(&sys));
+        fs::create_dir_all(sys.join("slaves/sdb1/partition")).unwrap();
+        assert!(!starts_a_disk(&sys), "of partitions");
         fs::remove_dir_all(&sys).unwrap();
     }
 
@@ -690,6 +711,18 @@ mod tests {
         next(started(&d.at).unwrap(), &src, &v3).unwrap().put().unwrap();
         assert!(d.starts() == v3 && place(&d.at).unwrap().on_disk().unwrap()[4096..] == shim[4096..]);
 
+        // The same one again, whose blocks cannot be read, here for a hole: psboot.efi.old stays.
+        let v4 = [&v3[..], &[0; 8192]].concat();
+        place(&d.at).unwrap().next(&v4, &shim).unwrap().put().unwrap();
+        pin(&own, false);
+        fs::write(&own, &v3).unwrap();
+        File::options().write(true).open(&own).unwrap().set_len(v4.len() as u64).unwrap();
+        let again = place(&d.at).unwrap().next(&v4, &shim).unwrap();
+        assert!(again.same && again.new != own);
+        again.put().unwrap();
+        assert!(d.starts() == v4 && read(&own).unwrap() == v4 && read(&old).unwrap() == v3);
+        place(&d.at).unwrap().next(&v3, &shim).unwrap().put().unwrap();
+
         // Installed again after an install that ended before the MBR.
         File::options().write(true).open(&d.dev).unwrap().write_all_at(&[b'G'; 0x1b8], 0).unwrap();
         place(&d.at).unwrap().next(&v3, &shim).unwrap().put().unwrap();
@@ -700,6 +733,23 @@ mod tests {
         assert!(started(&d.at).is_none() && status(&d.at).unwrap().ends_with(":/sub/psboot"));
         undo(&sub, false).unwrap();
         assert!(d.start() == before);
+    }
+
+    #[test]
+    #[ignore = "needs root, losetup and ext4"]
+    fn uefi_reads_no_mbr() {
+        let d = Loop::new(8);
+        place(&d.at).unwrap().next(&[1; 1 << 20], &shim_of(800 << 10, 7)).unwrap().put().unwrap();
+        // A /sys/firmware of a thread's own.
+        let in_thread = || {
+            assert_eq!(unsafe { libc::unshare(libc::CLONE_NEWNS) }, 0);
+            run("mount", &["--make-rprivate", "/"]);
+            run("mount", &["-t", "tmpfs", "none", "/sys/firmware"]);
+            assert!(starts_here(&d.at));
+            fs::create_dir("/sys/firmware/efi").unwrap();
+            assert!(!starts_here(&d.at) && started(&d.at).is_some());
+        };
+        std::thread::scope(|s| s.spawn(in_thread).join().unwrap());
     }
 
     #[test]

@@ -42,9 +42,9 @@ At a start two ways to psboot.efi are tried:
 2. U-Boot reads it by its path: FAT, ext4, btrfs (on one device), on NVMe, AHCI, IDE, virtio-blk, SD or USB.
 
 So xfs has the first way only and btrfs the second. `psbootctl install` says which there are, and writes no boot code
-when there is none: `/boot` on LVM or RAID (but on a partitioned RAID 1 with its metadata at the end), btrfs behind
-another controller, a disk with 4096-byte sectors. `psbootctl status` says whether the blocks are still the file's, and
-`psbootctl update` (psboot-update.service, at every start) writes them anew.
+when there is none: `/boot` on LVM or RAID (but on a partitioned RAID 1 of whole disks with its metadata at the end),
+btrfs behind another controller, a disk with 4096-byte sectors. `psbootctl status` says whether the blocks are still the
+file's, and `psbootctl update` (psboot-update.service, at every start) writes them anew.
 
 - psboot starts no Windows on a BIOS PC: `psbootctl remove` brings back what did.
 - `/boot` in a btrfs snapshot (openSUSE's root): after a rollback the MBR goes on starting that snapshot's psboot, and
