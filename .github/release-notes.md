@@ -7,6 +7,7 @@
 From 0.2.0-pre.2:
 
 - **The release has only `psboot-<arch>.zip` now**, with psboot.efi (`EFI/BOOT/BOOT<X64|AA64>.EFI`) and the plugins in it. A script that downloads one of the other files: take it from the zip, or, for the kernel, the initrds and the minimal psboot.efi, from `podman artifact pull ghcr.io/psboot-dev/psboot:<the commit's first 12 digits>`.
+- **A PS5 with Linux on the M.2 SSD since before 0.2.0-pre.0**, not converted yet: `sudo ps5-install plain`, then restart, before the update. The new kernel finds no partitions on it otherwise.
 
 From 0.2.0-pre.1:
 
