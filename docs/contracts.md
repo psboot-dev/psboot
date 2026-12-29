@@ -148,7 +148,9 @@ What the other repositories run of psboot's checkout, and the inputs they set. E
 | `uefi/build.sh <out> [x86_64\|aarch64]` | `SHIM`; `KEPT`, `UBOOT_REPO`, `UBOOT_REV`, `UBOOT_PATCH`, `UBOOT_DEFCONFIG`, `UBOOT_CONFIG`, `UBOOT_BOOTCMD`, `UBOOT_TARGET` | `<out>`: uboot-shim, or (aarch64) U-Boot | platforms ps5/stage1/build.sh, platforms asahi/build.sh |
 | `sh .github/rust.sh`, in the checkout | | Rust as rust-toolchain.toml names it | platforms asahi.yml |
 | `psboot-build <psboot> <tree> <out>` | `PSBOOT_SETS_DIR`, `PSBOOT_INITRD_ONLY`, `PSBOOT_WITH`, `PSBOOT_PLUGINS`, `PSBOOT_NAME`, `PSBOOT_BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd` | platforms ps5/stage1/mkinitramfs.sh |
+| `psboot-build uki <stub> <out> <section>:<text>\|<section>:@<file>...` | | `<out>`, a UKI | platforms bundle/tests/psboot.sh |
 | `psboot-build cmdline` | | The kernel arguments psboot-build puts in a UKI | platforms asahi/build.sh |
+| `tests/qemu/{setup,images,disks,run}.sh` (sourced), `tests/pull.sh`, `tests/bootc-install.sh`, `.github/apt.sh` | `PSBOOT`, `TREE`, `OUT`, `HERE`, `BUSYBOX`, `W`, the functions `t` and `b`, and what `run.sh`'s header lists | Test runs. All of it may change at a pin bump | platforms bundle/tests/, web/bootc.sh, its workflows |
 
 `PSBOOT_MACHINE=<word>` (for psboot-build and what runs it; `.psbmach:<word>` for `psboot-build uki`) names the machine
 a platform's psboot.efi is for, such as `ps5`: `psbootctl update` replaces it only with one of the same word. One
@@ -162,7 +164,7 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
 
 | Repository | Manifest | psboot's crates it uses |
 |---|---|---|
-| platforms | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-bt`, `psboot-build`, `psboot-clock`, `psboot-core`, `psboot-formats`, `psboot-images`, `psboot-mklive`, `psboot-net`, `psboot-registry`, `psboot-rt`, `psboot-selinux`, `psboot-squashfs`; for its tests `psboot-test` |
+| platforms | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-bt`, `psboot-build`, `psboot-clock`, `psboot-core`, `psboot-formats`, `psboot-images`, `psboot-mklive`, `psboot-net`, `psboot-registry`, `psboot-rt`, `psboot-squashfs`; for its tests `psboot-test` |
 | platforms | `ps5/payload/Cargo.toml` | `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-logo`, `psboot-registry`; for its tests `psboot-test` |
 | platforms | `ps5/shim/Cargo.toml` | `uboot-shim` (`uefi/`) |
 
