@@ -1,21 +1,17 @@
 //! psboot's initramfs, plugins, kernel and UKI from a kernel tree (build/kernel.sh's or a distribution's), and
 //! the helpers around them; `usage()` lists the commands.
 use psboot_bios as bios;
-use psboot_formats::cpio::{self, Entry};
+use psboot_build::{Files, Result, bzimage, depmod, pack, run, scratch};
+use psboot_formats::cpio;
 use psboot_formats::psb::Unmenued;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 mod bundle;
-mod bzimage;
-
-type Result<T = ()> = std::result::Result<T, String>;
-/// Path, mode, bytes.
-type Files = Vec<(String, u32, Vec<u8>)>;
 
 /// The sets that come with psboot-build: their files' paths under sets/, modes and bytes.
 const SETS: &[(&str, u32, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sets.rs"));
@@ -208,42 +204,6 @@ A set's programs (each given, or the set makes no plugin):",
 
 fn copy(from: &Path, to: &Path) -> Result {
     fs::copy(from, to).map(|_| ()).map_err(|e| format!("{}: {e}", to.display()))
-}
-
-/// depmod, also where PATH lacks /usr/sbin (a user's shell on Debian).
-fn depmod() -> Command {
-    let found = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("depmod").exists()));
-    Command::new(if found { "depmod" } else { "/usr/sbin/depmod" })
-}
-
-fn run(c: &mut Command) -> Result {
-    let s = c.status().map_err(|e| format!("{c:?}: {e}"))?;
-    if s.success() { Ok(()) } else { Err(format!("{c:?}: {s}")) }
-}
-
-/// A directory of [`scratch`], removed when dropped.
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-impl std::ops::Deref for Scratch {
-    type Target = Path;
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-/// A new directory under the temporary one, this user's alone: no one else can have made it or guessed its name.
-fn scratch() -> Result<Scratch> {
-    let mut r = [0u8; 8];
-    fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut r)).map_err(|e| format!("/dev/urandom: {e}"))?;
-    let dir = std::env::temp_dir().join(format!("psboot-build-{:016x}", u64::from_ne_bytes(r)));
-    fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    Ok(Scratch(dir))
 }
 
 /// Whether `rel` joined to a directory is in it.
@@ -562,21 +522,6 @@ fn mode_of(p: &Path) -> u32 {
 /// zstd's level for the initramfs and the plugins.
 const LEVEL: u8 = 19;
 
-/// `list` as a cpio archive, zstd at `level`, at `to`.
-fn pack(list: &Files, to: &Path, level: u8) -> Result {
-    let c = cpio::write(list.iter().map(|(n, m, b)| Entry::new(n, *m, b))).map_err(|e| e.to_string())?;
-    let mut z = Command::new("zstd")
-        .args(["-q", &format!("-{level}"), "-T0", "-c"])
-        .stdin(Stdio::piped())
-        .stdout(fs::File::create(to).map_err(|e| e.to_string())?)
-        .spawn()
-        .map_err(|e| format!("zstd: {e}"))?;
-    z.stdin.take().unwrap().write_all(&c).map_err(|e| e.to_string())?;
-    run_wait(z)?;
-    println!("{}: {} KiB", to.display(), fs::metadata(to).map_or(0, |m| m.len() / 1024));
-    Ok(())
-}
-
 /// The tree's kernel as `psboot-<arch>.linux` in `out`; returns the one a UKI is made of.
 fn kernel(arch: &str, tree: &Path, kdir: &Path, kver: &str, out: &Path) -> Result<PathBuf> {
     let vmlinuz = [kdir.join("vmlinuz"), tree.join(format!("boot/vmlinuz-{kver}"))]
@@ -742,11 +687,6 @@ fn sign(key: &str, f: &Path) -> Result {
     let hash: String = psboot_sig::dbx_hash(data).iter().map(|b| format!("{b:02x}")).collect();
     println!("{}: signed; dbx revokes it by the SHA-256 {hash}", f.display());
     Ok(())
-}
-
-fn run_wait(mut c: std::process::Child) -> Result {
-    let s = c.wait().map_err(|e| e.to_string())?;
-    if s.success() { Ok(()) } else { Err(format!("zstd: {s}")) }
 }
 
 /// A module uncompressed, for busybox's modprobe.
@@ -1066,16 +1006,6 @@ mod tests {
         assert_eq!(only_kernel(&dir).unwrap(), "6.1.0");
         fs::create_dir(dir.join("6.2.0")).unwrap();
         assert!(only_kernel(&dir).unwrap_err().contains("6.1.0, 6.2.0"));
-    }
-
-    #[test]
-    fn scratch_is_private() {
-        let (a, b) = (scratch().unwrap(), scratch().unwrap());
-        assert_ne!(a.0, b.0);
-        assert_eq!(fs::metadata(&*a).unwrap().permissions().mode() & 0o7777, 0o700);
-        let at = a.0.clone();
-        drop(a);
-        assert!(!at.exists());
     }
 
     #[test]
