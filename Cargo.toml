@@ -12,7 +12,7 @@ publish = false
 
 [workspace.dependencies]
 psboot-bios = { path = "crates/lib/psboot-bios" }
-psboot-blk = { path = "crates/lib/psboot-blk", default-features = false }
+psboot-blk = { path = "crates/lib/psboot-blk" }
 psboot-chain = { path = "crates/lib/psboot-chain" }
 psboot-clock = { path = "crates/lib/psboot-clock" }
 psboot-bootc-layout = { path = "crates/install/psboot-bootc-layout" }
