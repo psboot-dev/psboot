@@ -3,7 +3,7 @@
 //! and the menu draws a letter in its ANSI_COLOR.
 use crate::rooted;
 pub use psboot_formats::look::Look;
-use psboot_formats::look::{self, CACHE, EXTENSIONS, MAX, RELEASES, Tree, extension};
+use psboot_formats::look::{self, CACHE, EXTENSIONS, RELEASES, Tree, extension};
 use std::path::Path;
 use std::{fs, io};
 
@@ -54,9 +54,9 @@ pub fn keep(top: &Path, name: &str, icon: Option<&[u8]>) -> io::Result<bool> {
 struct Below<'a>(&'a Path);
 
 impl Tree for Below<'_> {
-    fn read(&self, rel: &str) -> Option<Vec<u8>> {
+    fn read(&self, rel: &str, max: u64) -> Option<Vec<u8>> {
         let f = psboot_rt::open_file(&rooted::real(self.0, rel).ok()?, 0).ok()?;
-        psboot_rt::read_all(f, MAX).ok()
+        psboot_rt::read_all(f, max).ok()
     }
 
     fn names(&self, rel: &str) -> Vec<String> {

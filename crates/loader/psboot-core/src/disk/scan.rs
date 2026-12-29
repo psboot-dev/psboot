@@ -134,7 +134,7 @@ pub fn node(spec: &str) -> Option<PathBuf> {
 /// entries ([`bls::Mounted::unlisted`]) is left out when another's entries boot it: those are its own.
 pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
     let parts = Sysfs.partitions();
-    let (mut roots, mut looks, mut systems) = (vec![], Looks::new(), Systems::default());
+    let (mut roots, mut looks, mut systems) = (vec![], Looks::default(), Systems::default());
     // The roots without entries, and the root= of the others' entries, each with its device.
     let (mut unlisted, mut named): (Vec<PathBuf>, Vec<(PathBuf, Option<String>)>) = (vec![], vec![]);
     let mut shared = vec![];

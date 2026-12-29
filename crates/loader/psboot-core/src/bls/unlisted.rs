@@ -3,11 +3,9 @@
 use super::{Mounted, file_id};
 use psboot_bootcfg::grub;
 use psboot_formats::bls::{Entry, vercmp};
+use psboot_formats::look::{RELEASE_MAX, RELEASES};
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// The most of an os-release that is read.
-const RELEASE_MAX: u64 = 64 << 10;
 
 /// A kernel's file name starts with this; what follows, `-<version>` or nothing, is in its initrd's name
 /// between one of these pairs.
@@ -132,10 +130,7 @@ fn kernels(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, 
 
 /// The root's name for itself, as a UKI's is read; "Linux" when it has no os-release (a /boot).
 fn os_name(root: Mounted) -> String {
-    let rel = ["etc/os-release", "usr/lib/os-release"]
-        .iter()
-        .find_map(|f| psboot_rt::read_text(root.real(f)?, RELEASE_MAX).ok())
-        .unwrap_or_default();
+    let rel = RELEASES.iter().find_map(|f| psboot_rt::read_text(root.real(f)?, RELEASE_MAX).ok()).unwrap_or_default();
     psboot_formats::bls::os_name(&rel).unwrap_or("Linux").to_string()
 }
 
