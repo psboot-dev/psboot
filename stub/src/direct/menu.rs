@@ -146,7 +146,7 @@ unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, a
             // The root by what the firmware knows of it, whichever name it goes by.
             let node = |r: String| all.volume(&r).map_or(r, |v| format!("volume {v}"));
             let look = look(bs, &all, on, &esp, (e, &title), &mut looks);
-            let system = System::of(&title, e, || on.auto.clone(), node, |_| None);
+            let system = System::of(&title, e, || on.auto.clone(), node);
             let dead = e.tries.is_some_and(|(left, _)| left == 0);
             let title = if dead { format!("{title} (failed)") } else { title };
             let root = all.volumes[on.volume].name().into();
