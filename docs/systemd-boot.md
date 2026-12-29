@@ -42,21 +42,22 @@ psboot-stub starts the entry itself (`direct` in [Options](options.md)), and doe
 entry, command line, initrds, DeviceTree, counted boot, random seed and variables. `tests/direct.sh` boots one disk
 with both and compares them.
 
-The menu is psboot-stub's too, the same as that of psboot's Linux and by the same code, with the entries of every disk.
-Advanced, an entry's editor, the command line, a LUKS volume to unlock, Windows and an entry that it does not start open
-in psboot's Linux, which starts then. That shows its own menu instead of this one with a game pad, `psboot.ui=text`, loader.conf's `beep`,
-a plugin (`.psb`) or `connection.json` in psboot's directory, no graphics from the firmware, U-Boot, or where only it can
-tell whether there is more to boot: LVM or a RAID that no entry's `root=` is on, a file system that the firmware does not
-read and no entry's `root=` names (a `/home` of its own, unless its partition has the type for that), two disks with the
-same GUIDs, a live image. psboot's log says why. An OS's logo is on its root: where the firmware does not read that, the
-menu here has the OS's letter, or an icon pack's icon ([themes](themes.md)).
+The menu is psboot-stub's too, the same as that of psboot's Linux and by the same code, with the entries of every
+disk. Advanced, an entry's editor, the command line, a LUKS volume to unlock, Windows and an entry that it does not
+start open in psboot's Linux, which starts then. That shows its own menu instead of this one with a game pad,
+`psboot.ui=text`, loader.conf's `beep`, a plugin (`.psb`) or `connection.json` in psboot's directory, no graphics from
+the firmware, U-Boot, or where only it can tell whether there is more to boot: LVM or a RAID that no entry's `root=`
+is on, a file system that the firmware does not read and no entry's `root=` names (a `/home` of its own, unless its
+partition has the type for that), two disks with the same GUIDs, a live image. psboot's log says why. An OS's logo is
+on its root: where the firmware does not read that, the menu here has the OS's letter, or an icon pack's icon
+([themes](themes.md)).
 
-Without a menu it looks where psboot's Linux does on psboot's disk, of whatever kind: every XBOOTLDR, ESP, root and Linux data
-partition, in that order, at the top and in `/boot`. The firmware reads FAT; a driver in `EFI/systemd/drivers/` of
-psboot's ESP (rEFInd has some for ext4 and btrfs, to be signed under Secure Boot) adds its file system. Without the
-driver an entry on ext4 or btrfs goes through psboot's Linux, as does one on an ext4 that was not unmounted, and one
-after a partition that cannot be read, which may have entries: give a `/boot` of its own the XBOOTLDR type and it
-comes first. Encrypted partitions are passed over.
+Without a menu it looks where psboot's Linux does on psboot's disk, of whatever kind: every XBOOTLDR, ESP, root and
+Linux data partition, in that order, at the top and in `/boot`. The firmware reads FAT; a driver in
+`EFI/systemd/drivers/` of psboot's ESP (rEFInd has some for ext4 and btrfs, to be signed under Secure Boot) adds its
+file system. Without the driver an entry on ext4 or btrfs goes through psboot's Linux, as does one on an ext4 that was
+not unmounted, and one after a partition that cannot be read, which may have entries: give a `/boot` of its own the
+XBOOTLDR type and it comes first. Encrypted partitions are passed over.
 
 What differs then:
 
@@ -77,13 +78,13 @@ The same entry differs with the way it boots, which a held key, a timeout or an 
 the menu is hidden, a keyboard that the firmware does not find (with `psboot.menu=0` or `timeout menu-disabled` none is
 needed, and psboot-stub starts the entry either way):
 
-- PCR 1, 5 and 11 are the same both ways. PCR 4, 9 and 12 are not (the firmware measures the OS's kernel, psboot's Linux
-  each plugin), nor under Secure Boot PCR 7 when another key signed the OS's kernel than psboot.efi. When a held key or a
-  timeout for one boot brought the menu and the TPM opens a LUKS2 volume by one of these PCRs (`systemd-cryptenroll`; a
-  signed or pcrlock policy counts), psboot's Linux restarts for psboot-stub to start the entry picked, with the PCRs of a boot
-  without a menu. An entry that was edited or that psboot-stub does not start, options for one boot, and the menu after
-  a start that failed still go through psboot's Linux: where that must not ask for the passphrase, a disk bound to one
-  of these needs `psboot.direct=0`, so that every boot goes one way
+- PCR 1, 5 and 11 are the same both ways. PCR 4, 9 and 12 are not (the firmware measures the OS's kernel, psboot's
+  Linux each plugin), nor under Secure Boot PCR 7 when another key signed the OS's kernel than psboot.efi. When a held
+  key or a timeout for one boot brought the menu and the TPM opens a LUKS2 volume by one of these PCRs
+  (`systemd-cryptenroll`; a signed or pcrlock policy counts), psboot's Linux restarts for psboot-stub to start the
+  entry picked, with the PCRs of a boot without a menu. An entry that was edited or that psboot-stub does not start,
+  options for one boot, and the menu after a start that failed still go through psboot's Linux: where that must not
+  ask for the passphrase, a disk bound to one of these needs `psboot.direct=0`, so that every boot goes one way
 - what psboot's Linux measures is not in the firmware's event log, as Linux cannot add to it: a replay of the log
   (`systemd-pcrlock`, `tpm2_eventlog`) does not give the PCRs' values
 - an entry without `root=` gets one from psboot's Linux, by the partition's type, and none from psboot-stub: its

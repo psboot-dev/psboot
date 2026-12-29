@@ -372,6 +372,7 @@ pub(crate) fn choose(
 
 /// What `open` picks as if in the menu, `dev` the partition of its entry; none for the menu, as `r` has it.
 fn opening(open: Open, roots: &[Root], dev: Option<&Path>, r: &mut Resume) -> Option<Pick> {
+    log!("the menu goes on from psboot-stub's: {open:?}");
     match open {
         Open::Edit(id) => {
             let (_, all) = listed(roots.iter().filter(|x| Some(x.dev.as_path()) == dev));

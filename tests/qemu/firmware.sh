@@ -109,9 +109,10 @@ if [ "$ARCH" != aarch64 ] && group uefi && have tpm OVMF STUB; then
         { echo "stub-psboot: not as with systemd-stub:"; diff <(echo "$want") <(echo "$got") || :; exit 1; }
     echo "stub-psboot: $got"
 fi
-# A menu asked for once, and a disk the TPM opens: psboot restarts, and psboot-stub starts the entry picked with the PCRs
-# of a boot without a menu. The timeout for one boot stands for a held key, which QEMU cannot hold as the stub starts.
-if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-restart, tpm-kexec" OVMF STUB CRYPT; then
+# psboot-stub's menu: an entry picked in it has the PCRs of a boot without a menu, and psboot's Linux goes on from it. With
+# a plugin the menu is psboot's Linux': asked for once, with a disk the TPM opens, psboot restarts, and psboot-stub starts
+# the entry picked, with these PCRs too.
+if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-advanced, stub-boot, tpm-restart, tpm-kexec" OVMF STUB CRYPT; then
     D="$W/restart" esp="$W/restart.img@@1M"
     mkdir "$D"
     mods "$D/mods" nvme
@@ -128,8 +129,13 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-restart, tpm-ke
     mcopy -i "$esp" "$D/psboot.efi" "::/EFI/BOOT/$BOOTEFI"
     mcopy -i "$esp" "$PE" ::/vmlinuz
     mcopy -i "$esp" "$W/final.img" ::/
-    for e in a b; do
-        printf '%s\n' "title Entry $e" "sort-key $e" "linux /vmlinuz" "initrd /final.img" "options console=$CON psboot-test=$e" > "$D/$e.conf"
+    # MajorImageVersion 0: a kernel that takes no initrd from the stub.
+    pe=$(od -An -tu4 -j60 -N4 "$PE" | tr -d ' ')
+    cp "$PE" "$D/vmlinuz-c"
+    printf '\0\0' | dd of="$D/vmlinuz-c" bs=1 seek=$((pe + 24 + 44)) conv=notrunc status=none
+    mcopy -i "$esp" "$D/vmlinuz-c" ::/
+    for e in a b c; do
+        printf '%s\n' "title Entry $e" "sort-key $e" "linux /vmlinuz$([ $e != c ] || echo -c)" "initrd /final.img" "options console=$CON psboot-test=$e" > "$D/$e.conf"
         mcopy -i "$esp" "$D/$e.conf" ::/loader/entries/
     done
     truncate -s 32M "$D/plain.img"
@@ -156,12 +162,26 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-restart, tpm-ke
             sleep 1
         done
         cp "$W/serial" "$OUT/$1.log"
-        [ $ok = 0 ] && told "$1" "PSBOOT-QEMU-FINAL.*psboot-test=b" && [ "$(pcrs "$1" | wc -l)" = 3 ] ||
-            { echo "$1: $ok, or not entry b with its PCRs"; said "$1" | tail -40; exit 1; }
+        [ $ok = 0 ] && told "$1" "PSBOOT-QEMU-FINAL.*psboot-test=${WANT:-b}" && [ "$(pcrs "$1" | wc -l)" = 3 ] ||
+            { echo "$1: $ok, or not entry ${WANT:-b} with its PCRs"; said "$1" | tail -40; exit 1; }
     }
     pcrs() { said "$1" | grep -aoE "PSBOOT-QEMU-PCR (4|9|12)=[0-9A-F]+"; }
     restart_run tpm-direct "$D/token.img" LoaderEntryOneShot b.conf
     ! told tpm-direct "psboot: " || { echo "tpm-direct: not started by psboot-stub"; said tpm-direct | tail -40; exit 1; }
+    restart_run tpm-menu "$D/token.img" LoaderConfigTimeoutOneShot 60 right,ret
+    told tpm-menu "psboot: menu through the firmware" && ! told tpm-menu "psboot: Restarting" &&
+        diff <(pcrs tpm-direct) <(pcrs tpm-menu) || { echo "tpm-menu: not as without the menu"; exit 1; }
+    restart_run stub-advanced "$D/plain.img" LoaderConfigTimeoutOneShot 60 "left,ret;psboot: the menu goes on from psboot-stub's:esc,left,left,left,ret"
+    told stub-advanced "psboot: booting Entry b" || { echo "stub-advanced: not from the menu of psboot's Linux"; exit 1; }
+    WANT=c restart_run stub-boot "$D/plain.img" LoaderConfigTimeoutOneShot 60 right,right,ret
+    told stub-boot "psboot: booting Entry c" && ! told stub-boot "psboot: menu through [^t]" ||
+        { echo "stub-boot: a second menu, or not by psboot's Linux"; exit 1; }
+    {
+        echo "dir /etc 755" | t cpio | zstd -q
+        printf 'P*M\030\027\0\0\0psboot unmenued nothing'
+    } > "$D/none.psb"
+    mmd -i "$esp" ::/psboot ::/psboot/plugins
+    mcopy -i "$esp" "$D/none.psb" ::/psboot/plugins/
     restart_run tpm-restart "$D/token.img" LoaderConfigTimeoutOneShot 60 right,ret
     [ "$(said tpm-restart | grep -ac "psboot: Restarting to boot Entry b")" = 1 ] && ! told tpm-restart "psboot: booting" &&
         diff <(pcrs tpm-direct) <(pcrs tpm-restart) || { echo "tpm-restart: not as without the menu"; exit 1; }
