@@ -1,6 +1,6 @@
 #!/bin/bash
 # psboot's menu as a program of the firmware, in QEMU: its pictures in some themes are the ones psboot-ui draws on Linux,
-# and the firmware's keyboard picks an entry.
+# the firmware's keyboard picks an entry, and the key that brought the menu does not.
 # Usage: tests/menu.sh <psboot-test-menu.efi, of build/uefi.sh> <out>
 #   OVMF=<CODE.fd>   default: Ubuntu's of the program's machine, x86_64 or aarch64; its variables beside it
 set -euo pipefail
@@ -43,6 +43,9 @@ found() {
         sleep 0.2
     done
 }
+found "a key held"
+for _ in 1 2 3 4 5 6 7 8 9 10; do echo "sendkey ret" >&3 && sleep 0.1; done
+got="$(found "the menu")" && echo "$got" && [[ "$got" = *stays* ]]
 found ready
 echo "screendump $out/screen.png -f png" >&3
 echo "sendkey right" >&3

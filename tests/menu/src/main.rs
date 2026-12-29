@@ -65,6 +65,17 @@ fn main() {
     }
     psboot_ui::themes::pick(None);
     shown("disks", &disks(true), if cfg!(target_arch = "x86_64") { DISKS.0 } else { DISKS.1 });
+    // The key that brought it, again and again before its first picture: none of its keys.
+    psboot_ui::typed_before(0, 13);
+    let asked = Cell::new(0);
+    let held = choose(&entries, &|| {
+        if asked.replace(asked.get() + 1) == 0 {
+            println!("\nFOUND a key held");
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
+        asked.get() == 4
+    });
+    println!("\nFOUND the menu {}", if matches!(held, Choice::News(..)) { "stays" } else { "is LEFT" });
     let ready = Cell::new(false);
     let picked = choose(&entries, &|| {
         if !ready.replace(true) {
