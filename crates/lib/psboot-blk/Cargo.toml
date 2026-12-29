@@ -7,10 +7,5 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[features]
-default = ["write"]
-# gpt::write, for installers. psboot itself is built without: it writes no partition table.
-write = []
-
 [dependencies]
 psboot-formats = { path = "../psboot-formats" }

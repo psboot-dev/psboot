@@ -213,10 +213,8 @@ mod tests {
         fs::remove_file(fat).unwrap();
     }
 
-    /// A GPT with 4 KiB sectors, which sfdisk does not make on a file: one partition of 2048 at 256. Without
-    /// gpt::write, none.
-    #[cfg(feature = "write")]
-    fn gpt4k(img: &Path) -> bool {
+    /// A GPT with 4 KiB sectors, which sfdisk does not make on a file: one partition of 2048 at 256.
+    fn gpt4k(img: &Path) {
         let f = File::options().read(true).write(true).open(img).unwrap();
         let last = f.metadata().unwrap().len() / 4096 - 1;
         let l = gpt::Layout::new(4096, 0, last, 128, "5f1c1c56-8d3a-4b2e-9f0a-1d2e3f405060");
@@ -231,12 +229,6 @@ mod tests {
             attrs: 0,
         };
         gpt::write(&f, &l, &[e]).unwrap();
-        true
-    }
-
-    #[cfg(not(feature = "write"))]
-    fn gpt4k(_: &Path) -> bool {
-        false
     }
 
     /// sysfs as Linux has it, the nodes disk images: a GPT disk, one with 4 KiB sectors, an MBR one with a
@@ -283,7 +275,7 @@ mod tests {
         );
         vfat(&sda, 1 << 20, "BOOT");
         let sde = block("0000:00:1c.0/0000:01:00.0/nvme/nvme0/nvme0n1", "nvme0n1", 64, 4096, &[], &[]);
-        let big_sectors = gpt4k(&sde);
+        gpt4k(&sde);
         let sdb =
             block("0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0", "sdb", 32, 512, &[("device/name", "card\n")], &[]);
         sfdisk(
@@ -332,11 +324,9 @@ mod tests {
         assert_eq!(crate::root::whole_disks(&sys), every);
         let (nvme, a, b, c, d) = (&got[0], &got[1], &got[2], &got[3], &got[4]);
         assert_eq!((got[5].table, got[5].parts.len(), got[5].slots), (Table::DamagedGpt, 0, 0));
-        if big_sectors {
-            assert_eq!((nvme.sector, nvme.table, nvme.model.as_str()), (4096, Table::Gpt, ""));
-            assert_eq!((nvme.parts[0].start, nvme.parts[0].size), (256 * 4096, 2048 * 4096));
-            assert_eq!(nvme.usable, (6 * 4096, (64 << 20) - 5 * 4096));
-        }
+        assert_eq!((nvme.sector, nvme.table, nvme.model.as_str()), (4096, Table::Gpt, ""));
+        assert_eq!((nvme.parts[0].start, nvme.parts[0].size), (256 * 4096, 2048 * 4096));
+        assert_eq!(nvme.usable, (6 * 4096, (64 << 20) - 5 * 4096));
 
         assert_eq!(
             (a.size, a.sector, a.table, a.model.as_str(), a.removable, a.usb),

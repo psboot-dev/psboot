@@ -1,7 +1,6 @@
 //! GPT: reading a disk's or a disk image's, and writing one.
 pub use psboot_formats::gpt::*;
 use std::fs::File;
-#[cfg(feature = "write")]
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
@@ -151,7 +150,6 @@ impl Layout {
     }
 
     /// The sectors one copy of the entries takes.
-    #[cfg(feature = "write")]
     fn entry_sectors(&self) -> u64 {
         (self.entries as u64 * 128).div_ceil(self.sector)
     }
@@ -254,7 +252,6 @@ fn placed_as(src: &Half, lba: u64, alt: u64, at: u64) -> Option<Half> {
 
 /// What [`repair`] writes: the copy it writes again, the sectors in order (a sync after each step), and the LBA of
 /// an old backup header to wipe last.
-#[cfg_attr(not(feature = "write"), allow(dead_code))]
 struct Mend {
     which: Damaged,
     steps: Vec<Vec<(u64, Vec<u8>)>>,
@@ -329,7 +326,6 @@ pub fn damaged(f: &File, sector: u64) -> Option<Damaged> {
 /// for a backup that moves to the last LBA, then the primary's header naming it and a sync, and the old backup
 /// header wiped. Both are then read back as [`both`] reads them. Nothing else is written, and nothing at all when
 /// `which` is not the copy [`damaged`] names now (InvalidData).
-#[cfg(feature = "write")]
 pub fn repair(f: &File, sector: u64, which: Damaged) -> io::Result<()> {
     let changed = |why: String| io::Error::new(io::ErrorKind::InvalidData, format!("gpt: {why}"));
     let Some(m) = mended(f, sector).filter(|m| m.which == which) else {
@@ -367,13 +363,11 @@ pub fn both(f: &File, sector: u64) -> Result<(Layout, Vec<Entry>), String> {
     Ok((l, used))
 }
 
-#[cfg(feature = "write")]
 fn invalid(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, format!("gpt: {why}"))
 }
 
 /// What is wrong with writing `parts` as `l` on a disk of `size` bytes.
-#[cfg(feature = "write")]
 fn check(l: &Layout, parts: &[Entry], size: u64) -> Result<(), String> {
     if !sector_ok(l.sector) {
         return Err(format!("sectors of {} bytes", l.sector));
@@ -421,7 +415,6 @@ fn check(l: &Layout, parts: &[Entry], size: u64) -> Result<(), String> {
 }
 
 /// A partition's 128 bytes in the table.
-#[cfg(feature = "write")]
 fn entry_bytes(p: &Entry) -> [u8; 128] {
     let mut e = [0; 128];
     e[..16].copy_from_slice(&guid_bytes(&p.kind));
@@ -436,7 +429,6 @@ fn entry_bytes(p: &Entry) -> [u8; 128] {
 }
 
 /// A header of `l`'s at `lba`, the other at `alt`, its entries at `at` with CRC32 `crc`: a whole sector.
-#[cfg(feature = "write")]
 fn header_bytes(l: &Layout, lba: u64, alt: u64, at: u64, crc: u32) -> Vec<u8> {
     let mut h = vec![0; l.sector as usize];
     h[..8].copy_from_slice(SIGNATURE);
@@ -461,7 +453,6 @@ fn header_bytes(l: &Layout, lba: u64, alt: u64, at: u64, crc: u32) -> Vec<u8> {
 /// other partitions, also a hybrid MBR's, are cleared. A backup header the table had elsewhere (the disk grew) is
 /// wiped last. Nothing is written when `l` or `parts` is wrong (InvalidInput). The caller keeps udev from reading a disk
 /// in between, with an exclusive flock on it.
-#[cfg(feature = "write")]
 pub fn write(f: &File, l: &Layout, parts: &[Entry]) -> io::Result<()> {
     let size = f.metadata()?.len().max(seek_end(f));
     check(l, parts, size).map_err(invalid)?;
@@ -528,7 +519,6 @@ pub fn shifted(old: &[u8], now: &[u8], n: u32, added: bool, k: u32) -> bool {
 /// Nothing is written when the GPT is not as [`both`] wants it, or its used entries are no longer `was` or not slots
 /// 1 to k (InvalidData); when `n` is no slot to fill or empty so, or the partitions would then be wrong as [`write`]
 /// has it (InvalidInput).
-#[cfg(feature = "write")]
 pub fn shift(f: &File, sector: u64, was: &[Entry], n: u32, e: Option<&Entry>) -> io::Result<()> {
     let changed = |why: String| io::Error::new(io::ErrorKind::InvalidData, format!("gpt: {why}"));
     let (p, b) = halves(f, sector).map_err(changed)?;
@@ -569,7 +559,6 @@ pub fn shift(f: &File, sector: u64, was: &[Entry], n: u32, e: Option<&Entry>) ->
 /// Partition `e` put in slot `e.n` of the GPT on `f`, which is unused, or, for None, partition `n` taken out of its
 /// slot; no other slot changes, and the slots need not be in the disk's order. It is written and read back as
 /// [`shift`] does it, and refused as it is, but for the order of the slots.
-#[cfg(feature = "write")]
 pub fn fill(f: &File, sector: u64, was: &[Entry], n: u32, e: Option<&Entry>) -> io::Result<()> {
     let changed = |why: String| io::Error::new(io::ErrorKind::InvalidData, format!("gpt: {why}"));
     let (p, b) = halves(f, sector).map_err(changed)?;
@@ -594,7 +583,6 @@ pub fn fill(f: &File, sector: u64, was: &[Entry], n: u32, e: Option<&Entry>) -> 
 
 /// The GPT on `f`, whose used entries still are `was`, with the used entries `now` instead: one that `was` has too,
 /// but for its slot, keeps its 128 bytes. It is written and read back as [`fill`] does it, and refused as it is.
-#[cfg(feature = "write")]
 pub fn replace(f: &File, sector: u64, was: &[Entry], now: &[Entry]) -> io::Result<()> {
     let changed = |why: String| io::Error::new(io::ErrorKind::InvalidData, format!("gpt: {why}"));
     let (p, b) = halves(f, sector).map_err(changed)?;
@@ -617,7 +605,6 @@ pub fn replace(f: &File, sector: u64, was: &[Entry], now: &[Entry]) -> io::Resul
 
 /// `now` written as the entries of both copies of the GPT on `f`, which [`halves`] read as `p` and `b`, in the order
 /// [`shift`] gives. Both copies read back have to pass `ok`; else the error says that their entries are `not` so.
-#[cfg(feature = "write")]
 fn rewrite(
     f: &File,
     sector: u64,
@@ -707,7 +694,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "write"))]
+#[cfg(test)]
 mod write_tests {
     use super::*;
     use std::os::unix::fs::FileExt;
