@@ -6,7 +6,7 @@ use super::system::Systems;
 use crate::bls;
 use psboot_blk::gpt;
 use psboot_blk::probe::probe;
-use psboot_blk::root::{Disks, Sysfs};
+use psboot_blk::root::{Disks, Sysfs, comes_and_goes};
 use psboot_formats::bls::{TEXTS_MAX, loader_id, options};
 use psboot_rt::{MNT, MNT_C, mapped};
 use std::fs;
@@ -135,7 +135,8 @@ pub fn node(spec: &str) -> Option<PathBuf> {
 pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
     let parts = Sysfs.partitions();
     let (mut roots, mut looks, mut systems) = (vec![], Looks::default(), Systems::default());
-    let mut texts = TEXTS_MAX;
+    // Of the disks that stay, and of those that come and go: what is plugged in takes no other's.
+    let mut texts = [TEXTS_MAX; 2];
     // The roots without entries, and the root= of the others' entries, each with its device.
     let (mut unlisted, mut named): (Vec<PathBuf>, Vec<(PathBuf, Option<String>)>) = (vec![], vec![]);
     let mut shared = vec![];
@@ -154,7 +155,8 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
         }
         each(&dev, Path::new(MNT));
         crate::config::found(&dev, Path::new(MNT), crate::home::on(&dev, Path::new(MNT)).as_deref());
-        let (list, listed) = bls::mounted().entries_listed(&mut texts);
+        let goes = dev.file_name().and_then(|n| n.to_str()).is_some_and(comes_and_goes);
+        let (list, listed) = bls::mounted().entries_listed(&mut texts[usize::from(goes)]);
         let list: Vec<_> = list.into_iter().filter(|(_, e)| !e.missing).collect();
         if !list.is_empty() {
             if !listed {

@@ -114,12 +114,21 @@ fn blocks() -> Vec<std::ffi::OsString> {
     fs::read_dir("/sys/class/block").into_iter().flatten().flatten().map(|e| e.file_name()).collect()
 }
 
-/// The first of `specs` there is, else with none the first root by its partition type: with entries, or without
+/// A name's device: [`disk::find`], or [`disk::node`] for that very one.
+type Find = fn(&str) -> Option<PathBuf>;
+
+/// The root `o` names, and how it is found: the partition of an entry opened on it alone.
+fn named(o: &Opts) -> (Vec<String>, Find) {
+    let find: Find = if o.on.is_some() { disk::node } else { disk::find };
+    (o.on.clone().or(o.root.clone()).into_iter().collect(), find)
+}
+
+/// The first of `specs` there is by `find`, else with none the first root by its partition type: with entries, or without
 /// them when `unlisted`. The plugins make theirs first ([`Plugin::devices`](crate::Plugin::devices)).
-fn look(specs: &[impl AsRef<str>], unlisted: bool) -> Option<PathBuf> {
+fn look(specs: &[impl AsRef<str>], find: Find, unlisted: bool) -> Option<PathBuf> {
     each(|p| p.devices());
     if !specs.is_empty() {
-        return specs.iter().find_map(|s| disk::find(s.as_ref()));
+        return specs.iter().find_map(|s| find(s.as_ref()));
     }
     // Its own disk's partitions come first.
     psboot_core::home::find();
@@ -129,9 +138,9 @@ fn look(specs: &[impl AsRef<str>], unlisted: bool) -> Option<PathBuf> {
 /// `s` waited out with a look when it is time, until the root is there, the wait is over, it looked `by` its
 /// start or later, or with `early` once the devices [`SETTLED`] and a look after found none. One plugin may
 /// unlock a volume once when none is there ([`Plugin::unlock`](crate::Plugin::unlock)), when [`Search::asks`] says so.
-fn wait_for(specs: &[impl AsRef<str>], s: &mut Search, by: Duration, early: bool) -> Option<PathBuf> {
+fn wait_for(specs: &[impl AsRef<str>], find: Find, s: &mut Search, by: Duration, early: bool) -> Option<PathBuf> {
     while !s.looked_after(by) {
-        match s.step(Instant::now(), blocks(), |unlisted| look(specs, unlisted)) {
+        match s.step(Instant::now(), blocks(), |unlisted| look(specs, find, unlisted)) {
             Step::Looked(Some(dev)) => return Some(dev),
             Step::Looked(None) => {
                 if s.asks(Instant::now(), modules::settled(SETTLED))
@@ -163,13 +172,14 @@ fn wait_for(specs: &[impl AsRef<str>], s: &mut Search, by: Duration, early: bool
 /// [`Plugin::devices`]: crate::Plugin::devices
 /// [`Plugin::unlock`]: crate::Plugin::unlock
 pub fn find_root(specs: &[&str], wait: Duration) -> Option<PathBuf> {
-    wait_for(specs, &mut Search::new(wait, Instant::now()), wait, false)
+    wait_for(specs, disk::find, &mut Search::new(wait, Instant::now()), wait, false)
 }
 
 /// The root looked for behind the menu for the rest of its wait ([`MENU_AFTER`]): the menu steps it each second,
 /// and never asks [`Plugin::unlock`](crate::Plugin::unlock), which may ask on the screen.
 pub(crate) struct Behind {
     pub(crate) specs: Vec<String>,
+    pub(crate) find: Find,
     pub(crate) search: Search,
     /// "no root", or "psboot.root=... not".
     pub(crate) what: String,
@@ -188,13 +198,13 @@ impl Behind {
     }
 
     pub(crate) fn step(&mut self) -> Step {
-        let specs = &self.specs;
-        self.search.step(Instant::now(), blocks(), |unlisted| look(specs, unlisted))
+        let (specs, find) = (&self.specs, self.find);
+        self.search.step(Instant::now(), blocks(), |unlisted| look(specs, find, unlisted))
     }
 
     /// The rest of the wait, with no menu to look behind.
     pub(crate) fn wait(mut self) -> Result<PathBuf, String> {
-        wait_for(&self.specs, &mut self.search, self.wait, false).ok_or_else(|| self.over())
+        wait_for(&self.specs, self.find, &mut self.search, self.wait, false).ok_or_else(|| self.over())
     }
 }
 
@@ -208,7 +218,7 @@ fn first_wait(wait: Duration, menu: bool) -> Duration {
 /// most: not there by then, the rest of the wait goes on behind the menu ([`menu::behind`]).
 pub(crate) fn default_root(o: &Opts) -> Result<PathBuf, String> {
     let wait = o.wait.map_or(ROOT_WAIT, Duration::from_secs);
-    let specs: Vec<String> = o.on.clone().or(o.root.clone()).into_iter().collect();
+    let (specs, find) = named(o);
     let what = match (&o.on, &o.root) {
         (Some(on), _) => format!("its partition, {on}, not"),
         (None, Some(r)) => format!("psboot.root={r} not"),
@@ -216,11 +226,11 @@ pub(crate) fn default_root(o: &Opts) -> Result<PathBuf, String> {
     };
     let menu = !no_menu(o);
     let mut search = Search::new(wait, Instant::now());
-    if let Some(dev) = wait_for(&specs, &mut search, first_wait(wait, menu), menu) {
+    if let Some(dev) = wait_for(&specs, find, &mut search, first_wait(wait, menu), menu) {
         return Ok(dev);
     }
     let over = search.over(Instant::now());
-    let b = Behind { specs, search, what, wait };
+    let b = Behind { specs, find, search, what, wait };
     if !menu || over {
         return Err(b.over());
     }
@@ -232,7 +242,7 @@ pub(crate) fn default_root(o: &Opts) -> Result<PathBuf, String> {
 
 /// The root of [`default_root`], were no entry opened on another ([`Opts::on`]), if it is there now.
 pub(crate) fn root_now(o: &Opts) -> Option<PathBuf> {
-    look(o.root.as_slice(), false)
+    look(o.root.as_slice(), disk::find, false)
 }
 
 /// How long [`disk_first`] waits for psboot's own partition: a SATA disk's link takes most of it.
@@ -272,9 +282,9 @@ pub(crate) fn disk_first() -> Option<PathBuf> {
     if !no_menu(&o) || o.shell || switch("disk_first") == Some(false) {
         return None;
     }
-    let specs: Vec<&str> = o.on.as_deref().or(o.root.as_deref()).into_iter().collect();
+    let (specs, by) = named(&o);
     let on_own = |d: &PathBuf| d.file_name().and_then(|n| n.to_str()).is_some_and(home::holds_own_dir);
-    let find = || look(&specs, false).filter(|d| !specs.is_empty() || on_own(d));
+    let find = || look(&specs, by, false).filter(|d| !specs.is_empty() || on_own(d));
     // Another disk, or another part of its file system, may come later.
     find().or_else(|| modules::first().then(find)?)
 }

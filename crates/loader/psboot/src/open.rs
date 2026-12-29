@@ -1,5 +1,5 @@
 //! What the menu of psboot-stub left to this one: `psboot.open=`, on psboot's kernel's command line alone.
-use crate::{Opts, Want, bli, scratch};
+use crate::{Opts, Want, bli, log, scratch};
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,17 +42,18 @@ fn asked() -> Option<Asked> {
     parsed(&psboot_rt::kernel_option("open")?)
 }
 
-/// `o` for it: the entry without a menu, or the menu without a countdown, which also comes when psboot starts `again`.
-fn apply_to(o: &mut Opts, (open, part): Asked, again: bool) {
-    (o.on, o.entry, o.menu) = match open {
-        Open::Boot(id) if !again => (part, Some(id), Some(0)),
+/// `o` for it: the entry without a menu, or the menu without a countdown, which also comes when psboot starts `again`
+/// and for a word it does not know, None.
+fn apply_to(o: &mut Opts, asked: Option<Asked>, again: bool) {
+    (o.on, o.entry, o.menu) = match asked {
+        Some((Open::Boot(id), part)) if !again => (part, Some(id), Some(0)),
         _ => (None, None, Some(bli::FOREVER)),
     };
 }
 
 pub(crate) fn apply(o: &mut Opts) {
-    if let Some(asked) = asked() {
-        apply_to(o, asked, again() || gone().is_some());
+    if let Some(word) = psboot_rt::kernel_option("open") {
+        apply_to(o, parsed(&word), again() || gone().is_some());
     }
 }
 
@@ -80,7 +81,12 @@ pub(crate) fn gone() -> Option<&'static str> {
 /// What the menu opens as it first shows, once.
 pub(crate) fn first() -> Option<Asked> {
     static OPENED: AtomicBool = AtomicBool::new(false);
-    asked().filter(|_| !again() && !OPENED.swap(true, Ordering::Relaxed))
+    let word = psboot_rt::kernel_option("open").filter(|_| !again() && !OPENED.swap(true, Ordering::Relaxed))?;
+    let asked = parsed(&word);
+    if asked.is_none() {
+        log!("psboot.open={word} is nothing psboot's Linux knows: its menu");
+    }
+    asked
 }
 
 #[cfg(test)]
@@ -91,17 +97,19 @@ mod tests {
     fn what_the_stub_asks_for() {
         let of = |s: &str, again| {
             let mut o = Opts { menu: Some(5), root: Some("UUID=1".into()), ..Default::default() };
-            apply_to(&mut o, parsed(s)?, again);
+            apply_to(&mut o, parsed(s), again);
             assert_eq!(o.root.as_deref(), Some("UUID=1"));
-            Some((o.on, o.entry, o.menu))
+            (o.on, o.entry, o.menu)
         };
         let id = |s: &str| Some(s.to_string());
-        assert_eq!(of("boot:a-1/b.conf", false), Some((id("PARTUUID=a-1"), id("b.conf"), Some(0))));
-        assert_eq!(of("boot:a-1/b.conf", true), Some((None, None, Some(bli::FOREVER))));
-        assert_eq!(of("boot:auto-efi-shell", false), Some((None, id("auto-efi-shell"), Some(0))));
-        assert_eq!(of("edit:a-1/b.conf", false), Some((None, None, Some(bli::FOREVER))));
-        assert_eq!(of("advanced", false), Some((None, None, Some(bli::FOREVER))));
-        assert_eq!([of("boot:", false), of("advanced:x", false), of("more", false)], [None, None, None]);
+        assert_eq!(of("boot:a-1/b.conf", false), (id("PARTUUID=a-1"), id("b.conf"), Some(0)));
+        assert_eq!(of("boot:a-1/b.conf", true), (None, None, Some(bli::FOREVER)));
+        assert_eq!(of("boot:auto-efi-shell", false), (None, id("auto-efi-shell"), Some(0)));
+        assert_eq!(of("edit:a-1/b.conf", false), (None, None, Some(bli::FOREVER)));
+        assert_eq!(of("advanced", false), (None, None, Some(bli::FOREVER)));
+        for unknown in ["boot:", "advanced:x", "more"] {
+            assert_eq!((parsed(unknown), of(unknown, false)), (None, (None, None, Some(bli::FOREVER))));
+        }
     }
 
     #[test]
