@@ -1,11 +1,15 @@
-//! The OS started from here, as systemd-boot starts it, for a boot that shows no menu and whose entry is a plain one on
-//! a partition of psboot's own disk that the firmware reads, but with `psboot.direct=0`. What the files and variables
-//! mean is psboot-formats', as in psboot's Linux; whatever only that can do, or a doubt, leaves the boot to it.
+//! The OS started from here, as systemd-boot starts it, whose entry is a plain one on a partition that the firmware
+//! reads, but with `psboot.direct=0`: on psboot's own disk without a menu, else as the [`menu`] says. What the files and
+//! variables mean is psboot-formats', as in psboot's Linux; whatever only that can do, or a doubt, leaves the boot to it.
+#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
+mod all;
 mod find;
 mod load;
+#[cfg(target_os = "uefi")]
+mod menu;
 mod options;
 
-use crate::console::{Asks, Key};
+use crate::console::{Asks, Key, MENU, Shows};
 use crate::efi;
 use crate::file::{self, File, names};
 use crate::vars::{self, ucs2};
@@ -21,7 +25,7 @@ use load::{Ready, load, machine, measured, random};
 pub use options::LOCKDOWN;
 use options::{Options, allowed};
 use psboot_formats::bls::{loader_id_by, plain};
-use psboot_formats::loader::{self, MENU_ASKED, Mode};
+use psboot_formats::loader::{self, Choice, MENU_ASKED, Mode};
 use psboot_formats::psb::{TAIL, unmenued};
 use psboot_formats::uki;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
@@ -58,24 +62,23 @@ fn extended(bs: &BootServices, root: &File) -> bool {
     })
 }
 
-/// Starts the OS, if it may from here. When this returns psboot's Linux is to start: with its menu (true) after an OS
-/// that came back or a `key`; with [`Key::asked`] none starts, and [`MENU_ASKED`] is the reason unless psboot's own
-/// partition has another.
+/// Starts the OS, if it may from here. When this returns psboot's Linux is to start, with this word on its command line:
+/// for its menu after an OS that came back or a `key`, or what the menu here leaves to it.
 pub unsafe fn boot(
     st: &SystemTable,
     bs: &BootServices,
     image: Handle,
     li: &LoadedImageProtocol,
-    asks: &Asks,
+    asks: &mut Asks,
     key: &mut Key,
-) -> bool {
+) -> Option<&'static [u8]> {
     match unsafe { try_boot(st, bs, image, li, asks, key) } {
-        Ok(()) => true,
+        Ok(opening) => Some(opening),
         Err(why) => {
             if !why.is_empty() {
                 unsafe { vars::not_direct(st, why) };
             }
-            false
+            None
         }
     }
 }
@@ -85,41 +88,65 @@ unsafe fn try_boot(
     bs: &BootServices,
     image: Handle,
     li: &LoadedImageProtocol,
-    asks: &Asks,
+    asks: &mut Asks,
     key: &mut Key,
-) -> Result<(), Why> {
-    let c = unsafe { chosen(st, bs, li, asks, key.asked) }?;
-    let ready = unsafe { load(st, bs, image, asks.sb, &c.options, (c.on.dev, &c.on.root), &c.on.list[c.at]) }?;
-    if unsafe { key.pad(bs) || key.waited(st, bs) } {
-        unsafe { ready.forget(bs) };
-        unsafe { vars::not_direct(st, MENU_ASKED) };
-        return Ok(());
+) -> Result<&'static [u8], Why> {
+    let h = unsafe { here(st, bs, li, asks) }?;
+    // An entry asked for by its name shows no menu, as with psboot's Linux.
+    let named = h.choice.entry.is_some();
+    if !named && key.menu != Shows::No {
+        return unsafe { menu(st, bs, image, li, asks, key, h) };
     }
-    unsafe { start(st, bs, asks, c, &ready) }.inspect_err(|_| unsafe { ready.forget(bs) })
+    let c = unsafe { chosen(st, bs, li, asks, h) }?;
+    let ready = unsafe { load(st, bs, image, asks.sb, &c.options, (c.on.dev, &c.on.root), &c.on.list[c.at]) }?;
+    if !named && unsafe { key.pad(bs) || key.waited(st, bs) } {
+        unsafe { ready.forget(bs) };
+        key.menu = Shows::Once;
+        let shown = unsafe { here(st, bs, li, asks).and_then(|h| menu(st, bs, image, li, asks, key, h)) };
+        return Ok(shown.unwrap_or_else(|why| {
+            unsafe { vars::not_direct(st, why) };
+            MENU
+        }));
+    }
+    let why = unsafe { start(st, bs, asks, c, &ready) }.inspect_err(|_| unsafe { ready.forget(bs) })?;
+    unsafe { vars::not_direct(st, &why) };
+    Ok(MENU)
 }
 
-/// The entry that boots, and what was read for it.
-struct Chosen {
-    options: Options,
-    machine: Vec<Vec<u8>>,
-    esp: File,
-    /// Its partition, and its place in the list there.
-    on: Part,
-    at: usize,
-    /// LoaderEntries.
-    ids: Vec<String>,
-}
-
-/// Chooses it; nothing changes. `asked`: [`Key::asked`].
-unsafe fn chosen(
+/// The [`menu`], or why psboot's Linux shows its own.
+unsafe fn menu(
     st: &SystemTable,
     bs: &BootServices,
+    image: Handle,
     li: &LoadedImageProtocol,
-    asks: &Asks,
-    asked: bool,
-) -> Result<Chosen, Why> {
-    let (words, sb) = (asks.words(), asks.sb);
-    let mut options = allowed(words.clone(), sb)?;
+    asks: &mut Asks,
+    key: &mut Key,
+    h: Here,
+) -> Result<&'static [u8], Why> {
+    let once = key.menu == Shows::Once;
+    #[cfg(target_os = "uefi")]
+    let shown = unsafe { menu::show(st, bs, image, li, asks, key, h) };
+    #[cfg(not(target_os = "uefi"))]
+    let shown: Result<_, Why> = {
+        let _ = (st, bs, image, li, asks, key, h);
+        Err("a program of the firmware's alone has one")
+    };
+    shown.map_err(|why| &*format!("{}: {why}", if once { MENU_ASKED } else { "the menu always shows" }).leak())
+}
+
+/// What is known before any other partition than psboot's is read, which hangs on some machine: the menu asked for helps
+/// there.
+struct Here {
+    options: Options,
+    choice: Choice,
+    machine: Vec<Vec<u8>>,
+    esp: File,
+}
+
+/// Whether the OS may start from here, whichever entry it is.
+unsafe fn here(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, asks: &Asks) -> Result<Here, Why> {
+    let words = asks.words();
+    let mut options = allowed(words.clone(), asks.sb)?;
     if let Some(why) = asks.unread {
         return Err(why);
     }
@@ -141,24 +168,54 @@ unsafe fn chosen(
     if asks.conf.enroll.mode != Mode::Off && efi::setup_mode(st) && esp.has("\\loader\\keys") {
         return Err("Secure Boot keys to enroll");
     }
-    // Before any other partition is read: a held key also helps where that hangs.
-    if asked {
-        return Err(MENU_ASKED);
-    }
+    Ok(Here { options, choice, machine, esp })
+}
+
+/// What a UKI's CONDITION_s go by.
+fn state(bs: &BootServices, sb: bool) -> impl Fn(&str) -> bool {
     let has_tpm = unsafe { tpm::find(bs) }.is_some();
-    let state = |k: &str| match k {
+    move |k| match k {
         "CONDITION_TPM" => has_tpm,
         "CONDITION_SECUREBOOT" => sb,
         _ => false,
-    };
+    }
+}
+
+/// psboot's Linux goes by the loader.conf beside the entries of `part` where psboot's partition has none.
+fn other_conf(li: &LoadedImageProtocol, asks: &Asks, part: Option<&Part>) -> Result<(), Why> {
+    let there = |root: &File| TOPS.iter().any(|top| root.has(&format!("{top}\\loader\\loader.conf")));
+    match asks.text.is_none() && part.is_some_and(|p| p.dev != li.device_handle && there(&p.root)) {
+        true => Err("a loader.conf beside the entries and none beside psboot"),
+        false => Ok(()),
+    }
+}
+
+/// The entry that boots, and what was read for it.
+struct Chosen {
+    options: Options,
+    machine: Vec<Vec<u8>>,
+    esp: File,
+    /// Its partition, and its place in the list there.
+    on: Part,
+    at: usize,
+    /// LoaderEntries.
+    ids: Vec<String>,
+}
+
+/// Chooses it, without a menu; nothing changes.
+unsafe fn chosen(
+    st: &SystemTable,
+    bs: &BootServices,
+    li: &LoadedImageProtocol,
+    asks: &Asks,
+    h: Here,
+) -> Result<Chosen, Why> {
+    let Here { options, choice, machine, esp } = h;
+    let state = state(bs, asks.sb);
     let disk = unsafe { Disk::of(bs, li.device_handle) }?;
     let mut more = disk.read(&state);
     let mut parts: Vec<Part> = more.next().transpose()?.into_iter().collect();
-    // psboot's Linux goes by the loader.conf there where psboot's partition has none.
-    let own_conf = |root: &File| TOPS.iter().any(|top| root.has(&format!("{top}\\loader\\loader.conf")));
-    if asks.text.is_none() && parts.first().is_some_and(|p| p.dev != li.device_handle && own_conf(&p.root)) {
-        return Err("a loader.conf beside the entries and none beside psboot");
-    }
+    other_conf(li, asks, parts.first())?;
     let auto = auto(st, &esp, li, &asks.conf);
     let programs: List = auto.iter().filter_map(|id| program(id)).collect();
     let pick = |parts: &[Part]| {
@@ -180,20 +237,32 @@ unsafe fn chosen(
     let mut ids = parts.get(n).or(parts.first()).map(|p| ids(&p.list)).unwrap_or_default();
     ids.extend(auto);
     if n == parts.len() {
-        let root = unsafe { File::root(bs, li.device_handle) }.ok_or("psboot's partition does not read")?;
-        parts.push(Part { dev: li.device_handle, root, list: programs });
+        parts.push(unsafe { beside(bs, li, programs) }?);
     }
     let on = parts.swap_remove(n);
-    let picked = &on.list[at];
-    plain(&picked.1)?;
-    if picked.1.program && windows(&on.root, &picked.0.boots) {
-        return Err("the entry starts Windows");
-    }
+    startable(&on, at)?;
     Ok(Chosen { options, machine, esp, on, at, ids })
 }
 
-/// Starts it: the disk and the variables change. An error comes before the start, not from what started and came back.
-unsafe fn start(st: &SystemTable, bs: &BootServices, asks: &Asks, c: Chosen, ready: &Ready<'_>) -> Result<(), Why> {
+/// The programs `list` on psboot's partition, as a partition's entries.
+unsafe fn beside(bs: &BootServices, li: &LoadedImageProtocol, list: List) -> Result<Part, Why> {
+    let root = unsafe { File::root(bs, li.device_handle) }.ok_or("psboot's partition does not read")?;
+    Ok(Part { dev: li.device_handle, uuid: String::new(), root, list })
+}
+
+/// Whether entry `at` of `on` is one to start from here.
+fn startable(on: &Part, at: usize) -> Result<(), Why> {
+    let (source, e) = &on.list[at];
+    plain(e)?;
+    if e.program && windows(&on.root, &source.boots) {
+        return Err("the entry starts Windows");
+    }
+    Ok(())
+}
+
+/// Starts it: the disk and the variables change. An error comes before the start; what started and came back, or did
+/// not start, is told.
+unsafe fn start(st: &SystemTable, bs: &BootServices, asks: &Asks, c: Chosen, ready: &Ready<'_>) -> Result<String, Why> {
     if ready.tree.as_ref().is_some_and(|d| unsafe { dt::install(bs, d) }.is_err()) {
         return Err("the firmware does not take the entry's DeviceTree");
     }
@@ -253,7 +322,6 @@ unsafe fn start(st: &SystemTable, bs: &BootServices, asks: &Asks, c: Chosen, rea
         }
         ready.withdraw(bs);
         vars::undo_direct(st);
-        vars::not_direct(st, &why);
     }
-    Ok(())
+    Ok(why)
 }

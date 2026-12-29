@@ -45,7 +45,7 @@ pub use linux::{
 #[cfg(target_os = "uefi")]
 use uefi as sys;
 #[cfg(target_os = "uefi")]
-pub use uefi::seed;
+pub use uefi::{seed, typed_before};
 
 pub use sys::quiet;
 use sys::{

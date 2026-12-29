@@ -61,7 +61,7 @@ pub const OPTIONS: [&str; 18] = [
 ];
 
 /// The ones the config comes too late for: only the kernel's command line sets them.
-pub const KERNEL_ONLY: [&str; 4] = ["dir", "quiet", "logo_log", "screen_top_offset"];
+pub const KERNEL_ONLY: [&str; 5] = ["dir", "open", "quiet", "logo_log", "screen_top_offset"];
 
 /// `w` with `psboot.` when its key is one of `options`.
 pub fn word_of(w: &str, options: &[&str]) -> String {

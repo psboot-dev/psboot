@@ -77,7 +77,7 @@ pub(super) fn info(f: &mut impl uki::Source, n: u32) -> Result<Option<uki::Info>
 }
 
 /// `p`, a path from a partition's top, as the firmware writes it.
-fn from_top(p: &str) -> String {
+pub(super) fn from_top(p: &str) -> String {
     format!("\\{}", p.replace('/', "\\"))
 }
 
@@ -189,7 +189,7 @@ fn started((f, e): (walk::Found<String>, Entry)) -> (Source, Entry) {
 }
 
 /// The disk a partition's device path is on, and the partition's GUID on a GPT.
-fn on_gpt(path: &[u8]) -> Option<(&[u8], String)> {
+pub(super) fn on_gpt(path: &[u8]) -> Option<(&[u8], String)> {
     let last = devpath::nodes(path).last()?;
     let hd = devpath::hard_drive(last).filter(|h| h.signature_type == devpath::SIGNATURE_GUID)?;
     Some((&path[..path.len() - last.bytes.len()], gpt::guid(&hd.partition_signature)))
@@ -199,6 +199,11 @@ fn on_gpt(path: &[u8]) -> Option<(&[u8], String)> {
 unsafe fn start(bs: &BootServices, len: usize, is: impl Fn(&[u8]) -> bool) -> Option<(Vec<u8>, u64)> {
     let all = efi::Handles::new(bs, Some(&BlockIoProtocol::GUID));
     let h = all.iter().find(|&h| unsafe { efi::device_path(bs, h) }.is_some_and(&is))?;
+    unsafe { start_of(bs, len, h) }
+}
+
+/// The start of the device `h`, as [`start`]'s.
+pub(super) unsafe fn start_of(bs: &BootServices, len: usize, h: Handle) -> Option<(Vec<u8>, u64)> {
     unsafe {
         let io = efi::protocol::<BlockIoProtocol>(bs, h, &BlockIoProtocol::GUID)?;
         let media = &*(*io).media;
@@ -213,10 +218,10 @@ unsafe fn start(bs: &BootServices, len: usize, is: impl Fn(&[u8]) -> bool) -> Op
 }
 
 /// The most of a disk's start that a GPT of 128 entries takes: two blocks of 4096 bytes and the entries.
-const GPT_START: usize = 2 * 4096 + 128 * 128;
+pub(super) const GPT_START: usize = 2 * 4096 + 128 * 128;
 
 /// How a locked LUKS volume starts, which psboot's Linux goes past too.
-const LUKS: &[u8] = b"LUKS\xba\xbe";
+pub(super) const LUKS: &[u8] = b"LUKS\xba\xbe";
 /// Where a btrfs has its mark: its entries may be in a subvolume, which only psboot's Linux looks into.
 const BTRFS: (usize, &[u8]) = (0x10040, b"_BHRfS_M");
 
@@ -231,12 +236,13 @@ fn needs_recovery(b: &[u8]) -> bool {
     efi::le16(b, at(0x38)) == Some(0xef53) && efi::le32(b, at(0x60)).is_some_and(|f| f & RECOVER != 0)
 }
 
-/// psboot's disk.
+/// A disk with a GPT: psboot's, but for the menu.
 pub(super) struct Disk<'a> {
     bs: &'a BootServices,
-    path: &'a [u8],
+    pub(super) path: &'a [u8],
+    pub(super) table: Vec<gpt::Entry>,
     /// The partitions that may have entries, in the order psboot's Linux looks at them.
-    parts: Vec<gpt::Entry>,
+    pub(super) parts: Vec<gpt::Entry>,
     /// The file systems the firmware reads.
     files: efi::Handles<'a>,
 }
@@ -244,6 +250,8 @@ pub(super) struct Disk<'a> {
 /// A partition with entries.
 pub(super) struct Part {
     pub(super) dev: Handle,
+    /// Its GUID.
+    pub(super) uuid: String,
     pub(super) root: File,
     pub(super) list: List,
 }
@@ -254,8 +262,13 @@ impl<'a> Disk<'a> {
         let (path, _) = unsafe { efi::device_path(bs, own) }.and_then(on_gpt).ok_or("psboot is on no GPT partition")?;
         let start = unsafe { start(bs, GPT_START, |p| p == path) };
         let table = start.and_then(|(b, sector)| gpt::at_start(&b, sector)).ok_or("the disk's GPT does not read")?;
+        Ok(Disk::with(bs, path, table))
+    }
+
+    /// The one at `path`, whose GPT has `table`.
+    pub(super) fn with(bs: &'a BootServices, path: &'a [u8], table: Vec<gpt::Entry>) -> Disk<'a> {
         let parts = gpt::TYPES.iter().flat_map(|t| table.iter().filter(move |e| e.kind == *t)).cloned().collect();
-        Ok(Disk { bs, path, parts, files: efi::Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID)) })
+        Disk { bs, path, table, parts, files: efi::Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID)) }
     }
 
     /// Those with entries, read one by one.
@@ -311,21 +324,25 @@ impl<'a> Disk<'a> {
     }
 
     /// The file system on partition `e`, where the firmware reads it.
-    fn root(&self, e: &gpt::Entry) -> Option<(Handle, File)> {
+    pub(super) fn root(&self, e: &gpt::Entry) -> Option<(Handle, File)> {
         let is = |&h: &Handle| unsafe { efi::device_path(self.bs, h) }.is_some_and(|p| self.has(p, e));
         let dev = self.files.iter().find(is)?;
         Some((dev, unsafe { File::root(self.bs, dev) }?))
     }
 
+    /// The first `len` bytes of partition `e`, or a few more.
+    pub(super) fn first(&self, e: &gpt::Entry, len: usize) -> Option<Vec<u8>> {
+        unsafe { start(self.bs, len, |path| self.has(path, e)) }.map(|(b, _)| b)
+    }
+
     /// Partition `e`, if it has entries: where psboot's Linux may find some and the firmware none, an error.
-    unsafe fn part(
+    pub(super) unsafe fn part(
         &self,
         e: &gpt::Entry,
         state: &dyn Fn(&str) -> bool,
         texts: &mut usize,
     ) -> Result<Option<Part>, Why> {
-        let is = |path: &[u8]| self.has(path, e);
-        let first = |len| unsafe { start(self.bs, len, is) }.map(|(b, _)| b);
+        let first = |len| self.first(e, len);
         let starts = |at: usize, with: &[u8]| first(at + with.len()).is_some_and(|b| b[at..].starts_with(with));
         let Some((dev, root)) = self.root(e) else {
             return if starts(0, LUKS) {
@@ -346,7 +363,7 @@ impl<'a> Disk<'a> {
                 Ok(None)
             };
         }
-        Ok(Some(Part { dev, root, list: list.into_iter().map(started).collect() }))
+        Ok(Some(Part { dev, uuid: e.uuid.clone(), root, list: list.into_iter().map(started).collect() }))
     }
 }
 /// Whether the ESP `root` has a loader for removable media that is not psboot, nor shim before it.
@@ -374,7 +391,7 @@ pub(super) fn program(id: &str) -> Option<(Source, Entry)> {
     Some((Source { name: id.into(), boots, ..Default::default() }, e))
 }
 
-const WINDOWS: &str = "\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
+pub(super) const WINDOWS: &str = "\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
 
 /// Whether the program `boots` is Windows' loader by another name, as its setup makes it the one for removable media: it
 /// has the size of the one that is there.

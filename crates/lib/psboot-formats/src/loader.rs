@@ -374,7 +374,7 @@ pub fn status(vars: &dyn Vars, version: &str, f: &Facts, entries: &[(&str, &str)
 }
 
 /// StubNotDirect where psboot-stub starts plain entries itself, but a person asked for the menu this once: by a key, or
-/// by LoaderConfigTimeoutOneShot.
+/// by LoaderConfigTimeoutOneShot. What the stub's own menu lacks may follow.
 pub const MENU_ASKED: &str = "the menu was asked for, for this boot only";
 
 /// Words of psboot's own command line that are its kernel's, quiet for its logo (psboot-build's UKI has them): an

@@ -21,7 +21,7 @@ use uefi_raw::protocol::device_path::{DeviceSubType, DeviceType};
 use uefi_raw::protocol::file_system::SimpleFileSystemProtocol;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
-use uefi_raw::table::runtime::{RuntimeServices, VariableAttributes};
+use uefi_raw::table::runtime::{RuntimeServices, VariableAttributes, VariableVendor};
 use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Guid, Status, guid};
 
@@ -272,12 +272,37 @@ pub unsafe fn forget_one_shot(st: &SystemTable) {
 
 /// LoaderEntryLastBooted, which outlives this boot.
 pub unsafe fn save_last(st: &SystemTable, id: &str) {
-    let id = ucs2(id);
-    let attr =
-        VariableAttributes::NON_VOLATILE | VariableAttributes::BOOTSERVICE_ACCESS | VariableAttributes::RUNTIME_ACCESS;
+    let _ = unsafe { keep(st, "LoaderEntryLastBooted", Some(id)) };
+}
+
+/// A variable's that outlives this boot.
+const KEPT: VariableAttributes = VariableAttributes::NON_VOLATILE
+    .union(VariableAttributes::BOOTSERVICE_ACCESS)
+    .union(VariableAttributes::RUNTIME_ACCESS);
+
+/// Sets the loader's `name`, which outlives this boot, or without a `text` removes it if it is there.
+pub unsafe fn keep(st: &SystemTable, name: &str, text: Option<&str>) -> Result<(), Status> {
+    let (name, text) = (ucs2(name), text.map(ucs2).unwrap_or_default());
+    let attr = match text.is_empty() {
+        true => VariableAttributes::empty(),
+        false => KEPT,
+    };
     let set = unsafe { (*st.runtime_services).set_variable };
-    let name = ucs2("LoaderEntryLastBooted");
-    let _ = unsafe { set(name.as_ptr(), &LOADER, attr, size_of_val(&id[..]), id.as_ptr().cast()) };
+    match unsafe { set(name.as_ptr(), &LOADER, attr, size_of_val(&text[..]), text.as_ptr().cast()) } {
+        Status::NOT_FOUND if text.is_empty() => Ok(()),
+        s => efi::ok(s),
+    }
+}
+
+/// The next start goes into the firmware's setup, once.
+#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
+pub unsafe fn to_setup(st: &SystemTable) -> Result<(), Status> {
+    const INDICATIONS: &str = "OsIndications";
+    let global = VariableVendor::GLOBAL_VARIABLE.0;
+    let now = unsafe { read(st, &global, INDICATIONS) }.and_then(|v| Some(u64::from_le_bytes(v.try_into().ok()?)));
+    let new = (now.unwrap_or(0) | 1).to_le_bytes();
+    let set = unsafe { (*st.runtime_services).set_variable };
+    efi::ok(unsafe { set(ucs2(INDICATIONS).as_ptr(), &global, KEPT, new.len(), new.as_ptr()) })
 }
 
 /// Why this stub left the boot to psboot's Linux but for `psboot.direct=0`: StubNotDirect under psboot's

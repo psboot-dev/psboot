@@ -27,6 +27,17 @@ const NO_GET: [u16; 2] = [0x068e, 0x6677];
 
 /// Whether a pad has a button down.
 pub unsafe fn held(bs: &BootServices) -> bool {
+    unsafe { any(bs, true) }
+}
+
+/// Whether there is a pad.
+#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
+pub unsafe fn there(bs: &BootServices) -> bool {
+    unsafe { any(bs, false) }
+}
+
+/// Whether there is a pad, with `down` one that has a button down.
+unsafe fn any(bs: &BootServices, down: bool) -> bool {
     let pads = efi::Handles::new(bs, Some(&UsbIoProtocol::GUID));
     if pads.iter().next().is_none() {
         return false;
@@ -41,7 +52,7 @@ pub unsafe fn held(bs: &BootServices) -> bool {
         for h in pads.iter() {
             // The firmware takes unplugged devices away, and starts drivers, at this level: not in between.
             let was = unsafe { (bs.raise_tpl)(Tpl::CALLBACK) };
-            held = unsafe { one(bs, h) }.unwrap_or(false);
+            held = unsafe { one(bs, h, down) }.unwrap_or(false);
             unsafe { (bs.restore_tpl)(was) };
             if held || unsafe { (bs.check_event)(timer) } == Status::SUCCESS {
                 break;
@@ -68,7 +79,7 @@ unsafe fn taken(bs: &BootServices, h: Handle) -> bool {
     taken
 }
 
-unsafe fn one(bs: &BootServices, h: Handle) -> Option<bool> {
+unsafe fn one(bs: &BootServices, h: Handle, down: bool) -> Option<bool> {
     let io = unsafe { efi::protocol::<UsbIoProtocol>(bs, h, &UsbIoProtocol::GUID) }?;
     let mut i = InterfaceDescriptor {
         length: 0,
@@ -94,6 +105,9 @@ unsafe fn one(bs: &BootServices, h: Handle) -> Option<bool> {
     }
     let (endpoint, packet) = unsafe { interrupt_in(io, i.num_endpoints) }?;
     let dev = Dev { io, interface: i.interface_number.into(), endpoint, packet };
+    if xinput && !down {
+        return Some(true);
+    }
     if xinput {
         // What it answers on the control pipe is what it can do, every button set, not what is held.
         return unsafe { dev.last(20, xinput_down) }.0;
@@ -105,6 +119,9 @@ unsafe fn one(bs: &BootServices, h: Handle) -> Option<bool> {
     let config = unsafe { dev.control(0x80, 6, 0x200, 0, efi::le16(&total, 2)?.checked_sub(1)?) }?;
     let len = report_descriptor(&config, i.interface_number, i.alternate_setting)?;
     let layout = Layout::parse(&unsafe { dev.control(0x81, 6, 0x2200, dev.interface, len) }?)?;
+    if !down {
+        return Some(true);
+    }
     let (last, silent) = unsafe { dev.last(layout.longest(), |r| layout.down(r)) };
     if !silent || NO_GET.contains(&unsafe { vendor(io) }?) {
         return last;
