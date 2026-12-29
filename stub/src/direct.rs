@@ -290,6 +290,9 @@ unsafe fn start(st: &SystemTable, bs: &BootServices, asks: &Asks, c: Chosen, rea
         return Err("the TPM neither measures what boots nor marks that as failed");
     }
     let id = loader_id_by(name, e);
+    if asks.asked.menu_once.is_some() {
+        let _ = unsafe { vars::keep(st, "LoaderConfigTimeoutOneShot", None) };
+    }
     if asks.asked.entry.is_some() {
         unsafe { vars::forget_one_shot(st) };
     } else if loader::saving(&asks.asked, &asks.conf) && asks.asked.last.as_ref() != Some(&id) {

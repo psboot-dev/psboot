@@ -23,7 +23,7 @@ use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
 use uefi_raw::table::runtime::{RuntimeServices, VariableAttributes, VariableVendor};
 use uefi_raw::table::system::SystemTable;
-use uefi_raw::{Guid, Status, guid};
+use uefi_raw::{Guid, Handle, Status, guid};
 
 pub const LOADER: Guid = guid!("4a67b082-0a4c-41cf-b6c7-440b29bb8c4f");
 const HII_DATABASE: Guid = guid!("ef9fc172-a1b2-4693-b327-6d32fc416042");
@@ -455,7 +455,7 @@ fn disk_first_on(path: &[u8]) -> Option<&'static [u8]> {
 }
 
 /// Whether the entries are GRUB's: it has its configuration on psboot's partition, and no file system the firmware
-/// reads has any where systemd-boot looks. bootc's composefs backend goes by LoaderInfo for where it keeps its own: on
+/// reads on that disk has any where systemd-boot looks. bootc's composefs backend goes by LoaderInfo for where it keeps its own: on
 /// the ESP with a name that has "systemd-boot" in it, else in the root's /boot.
 unsafe fn for_grub(bs: &BootServices, li: &LoadedImageProtocol) -> bool {
     let grub = |esp: File| {
@@ -467,8 +467,15 @@ unsafe fn for_grub(bs: &BootServices, li: &LoadedImageProtocol) -> bool {
         names(bs, &root, "\\loader\\entries", conf).is_none_or(|v| !v.is_empty())
     };
     let root = |h| unsafe { File::root(bs, h) };
+    let disk = |h| unsafe { efi::device_path(bs, h) }.map(devpath::disk);
+    let own = disk(li.device_handle);
+    let here = |&h: &Handle| disk(h) == own;
     root(li.device_handle).is_some_and(grub)
-        && !efi::Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID)).iter().filter_map(root).any(entries)
+        && !efi::Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID))
+            .iter()
+            .filter(here)
+            .filter_map(root)
+            .any(entries)
 }
 
 /// Sets them; whether this stub is the boot loader. `start`: the counter at its start.
