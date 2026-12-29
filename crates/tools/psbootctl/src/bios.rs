@@ -1,7 +1,9 @@
 //! psboot on a BIOS PC: uboot-shim on the disk its psboot.efi is on, started by the MBR (psboot_bios). Two ways
 //! to psboot.efi, tried in this order: the MBR's code reads its blocks, on any controller but not from btrfs, and
 //! U-Boot its path, from FAT, ext4 and btrfs on the controllers it has drivers for.
-use crate::{OWN, Opts, REMOVABLE, Result, SYSTEM_EFI, bootvar, comes_with, esp, given_esp, put, read, uboot, update};
+use crate::{
+    OWN, Opts, REMOVABLE, Result, SYSTEM_EFI, bootvar, comes_with, given_esp, places, put, read, uboot, update,
+};
 use psboot_bios::{self as bios, App};
 use psboot_blk::{gpt, root};
 use psboot_chain::load::{self, Part};
@@ -84,6 +86,14 @@ pub fn started(dir: &Path) -> Option<Place> {
     place(dir).ok().filter(Place::is_installed)
 }
 
+/// Whether the BIOS finds what is written to the disk with the sysfs directory `sys` at the start of a disk: not on a
+/// RAID, but on one of mirrors with their metadata at the end.
+fn starts_a_disk(sys: &Path) -> bool {
+    let md = |f: &str| fs::read_to_string(sys.join("md").join(f)).unwrap_or_default().trim().to_string();
+    let at_end = |v: &str| matches!(v, "0.90" | "1.0") || v.starts_with("external");
+    !sys.join("md").exists() || md("level") == "raid1" && at_end(&md("metadata_version"))
+}
+
 /// Where `psbootctl install` puts psboot for the MBR of `disk`, or of the disk that has psboot's MBR when none is
 /// given; None where the firmware starts psboot without one.
 pub fn target(o: &Opts, disk: Option<&str>, data: &[u8]) -> Result<Option<Place>> {
@@ -94,12 +104,7 @@ pub fn target(o: &Opts, disk: Option<&str>, data: &[u8]) -> Result<Option<Place>
     if o.removable && disk.is_none() {
         return Ok(None);
     }
-    let boot = PathBuf::from("/boot");
-    let mut dirs: Vec<PathBuf> = esp(o).into_iter().collect();
-    if given_esp(o).is_none() && !dirs.contains(&boot) {
-        dirs.push(boot);
-    }
-    let found: Vec<Result<Place>> = dirs.iter().map(|d| place(d)).collect();
+    let found: Vec<Result<Place>> = places(o).iter().map(|d| place(d)).collect();
     let Some(disk) = disk else {
         if let Some(p) = found.iter().position(|p| p.as_ref().is_ok_and(Place::is_installed)) {
             return found.into_iter().nth(p).unwrap().map(Some);
@@ -119,6 +124,9 @@ pub fn target(o: &Opts, disk: Option<&str>, data: &[u8]) -> Result<Option<Place>
     let whole = root::disk_of(&name);
     if whole != name {
         return Err(format!("{disk} is a partition; its disk is /dev/{whole}"));
+    }
+    if !starts_a_disk(&Path::new("/sys/class/block").join(&name)) {
+        return Err(format!("{disk} is a RAID whose start is not its disks' own: a BIOS cannot start it"));
     }
     let mut why = vec![];
     for p in found {
@@ -169,6 +177,12 @@ impl Place {
     /// The boot code on its disk, where that is psboot's for this place.
     fn installed(&self) -> Option<Vec<u8>> {
         self.on_disk().filter(|b| bios::line(b).split_whitespace().any(|w| w == self.dir_option()))
+    }
+
+    /// That the disk's MBR starts a psboot in another place.
+    fn elsewhere(&self) -> Option<String> {
+        let dir = named(&self.on_disk()?).filter(|_| !self.is_installed())?;
+        Some(format!("{}: its MBR starts another psboot, on {dir}", self.disk.display()))
     }
 
     fn is_installed(&self) -> bool {
@@ -297,6 +311,12 @@ impl Place {
             if fs::read(&old).is_ok_and(|b| bios::cut_short(&now, &b)) {
                 return Ok(());
             }
+            for n in windows(disk) {
+                let part = root::part_path(&self.disk.to_string_lossy(), n);
+                println!(
+                    "warning: {part} is NTFS: a Windows there starts again after psbootctl remove, not from psboot"
+                );
+            }
             return put(&old, &now);
         };
         // Another place's, the first of which has it.
@@ -315,7 +335,10 @@ impl Place {
 
     /// What `install`, `update` and `status` say of the MBR.
     fn says(&self, how: &str) -> String {
-        format!("{}: its MBR starts {}, {how}", self.disk.display(), self.file().display())
+        let (disk, file) = (self.disk.display(), self.file());
+        let snapshot = self.fs == "btrfs" && self.on.split('/').any(|d| d == ".snapshots");
+        let why = "\n  in a snapshot, which it goes on starting after a rollback (docs/install.md, On a BIOS PC)";
+        format!("{disk}: its MBR starts {}, {how}{}", file.display(), if snapshot { why } else { "" })
     }
 }
 
@@ -370,6 +393,19 @@ fn mounted(dir: &str) -> Option<PathBuf> {
     })
 }
 
+/// The NTFS partitions in the MBR of `disk`: a BIOS PC's Windows is on one.
+fn windows(disk: &File) -> Vec<u32> {
+    let mut b = [0; 512];
+    let mbr = disk.read_exact_at(&mut b, 0).map(|()| b).unwrap_or([0; 512]);
+    let ntfs = |i: &usize| {
+        let p = &mbr[0x1be + 16 * i..][..16];
+        let at = u32::from_le_bytes([p[8], p[9], p[10], p[11]]) as u64 * bios::SECTOR;
+        let mut name = [0; 8];
+        p[4] == 7 && disk.read_exact_at(&mut name, at + 3).is_ok() && name == *b"NTFS    "
+    };
+    (0..4).filter(ntfs).map(|i| i as u32 + 1).collect()
+}
+
 /// `data` from `src` as the next psboot.efi at `p`, which its disk's MBR starts.
 pub fn next(p: Place, src: &Path, data: &[u8]) -> Result<Next> {
     let have = p.installed().ok_or("the MBR changed meanwhile")?;
@@ -381,6 +417,7 @@ pub fn next(p: Place, src: &Path, data: &[u8]) -> Result<Next> {
 /// that psboot.efi comes from.
 pub fn refresh(dir: &Path, src: Option<&Path>) -> Result {
     let Ok(p) = place(dir) else { return Ok(()) };
+    p.elsewhere().iter().for_each(|l| println!("{l}"));
     let Some(have) = p.installed().filter(|_| p.file().is_file()) else { return Ok(()) };
     let shim = p.newer_shim(src, have.clone())?;
     let (code, how) = p.code(&shim, &p.file())?;
@@ -423,7 +460,7 @@ pub fn undo(dir: &Path, force: bool) -> Result {
 /// What `status` says of the disk `dir` is on.
 pub fn status(dir: &Path) -> Option<String> {
     let p = place(dir).ok()?;
-    let have = p.installed()?;
+    let Some(have) = p.installed() else { return p.elsewhere() };
     let how = match p.code(&have, &p.file()) {
         Ok((code, how)) if same(&have, &code) => how,
         Ok(_) => "but not as it is there now: psbootctl update".into(),
@@ -497,6 +534,26 @@ mod tests {
         assert_eq!(of("/boot/efi"), "/ /boot/efi vfat /dev/sda1");
         assert_eq!(of("/bootx"), "/root / btrfs /dev/sda3");
         assert_eq!(of("/mnt/x"), "/ /mnt xfs /dev/sdb1");
+    }
+
+    #[test]
+    fn a_raid_that_starts_as_its_disks_do() {
+        let sys = std::env::temp_dir().join(format!("psbootctl-md-{}", std::process::id()));
+        fs::create_dir_all(&sys).unwrap();
+        assert!(starts_a_disk(&sys));
+        fs::create_dir_all(sys.join("md")).unwrap();
+        for (level, version, starts) in [
+            ("raid1", "1.0", true),
+            ("raid1", "0.90", true),
+            ("raid1", "external:/md127/0", true),
+            ("raid1", "1.2", false),
+            ("raid0", "1.0", false),
+        ] {
+            fs::write(sys.join("md/level"), format!("{level}\n")).unwrap();
+            fs::write(sys.join("md/metadata_version"), format!("{version}\n")).unwrap();
+            assert_eq!(starts_a_disk(&sys), starts, "{level} {version}");
+        }
+        fs::remove_dir_all(&sys).unwrap();
     }
 
     #[test]
@@ -610,7 +667,7 @@ mod tests {
         let sub = d.at.join("sub");
         fs::create_dir(&sub).unwrap();
         place(&sub).unwrap().next(&v1, &shim).unwrap().put().unwrap();
-        assert!(started(&d.at).is_none());
+        assert!(started(&d.at).is_none() && status(&d.at).unwrap().ends_with(":/sub/psboot"));
         undo(&sub, false).unwrap();
         assert!(d.start() == before);
     }

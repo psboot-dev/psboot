@@ -157,9 +157,10 @@ pub fn add(at: &[u8], file: &str, label: &str) -> Result<u16, String> {
     Ok(n)
 }
 
-/// Removes the load options for `file` on the ESP; returns their numbers.
+/// Removes the load options for `file` on the ESP; returns their numbers. None name one that is on no GPT partition.
 pub fn remove(esp: &Path, file: &str) -> Result<Vec<u16>, String> {
-    let gone = for_file(&options(), file, &esp_path(esp, file, false)?);
+    let Ok(at) = esp_path(esp, file, false) else { return Ok(vec![]) };
+    let gone = for_file(&options(), file, &at);
     for n in &gone {
         efivar::unset(&var(&format!("Boot{n:04X}"))).map_err(|e| format!("Boot{n:04X}: {e}"))?;
     }
