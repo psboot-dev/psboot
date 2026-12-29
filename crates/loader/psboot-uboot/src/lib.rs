@@ -114,6 +114,11 @@ fn store(entry: Option<&Path>) -> Option<Store> {
         psboot_rt::log!("{} is a hibernated system's: this boot's EFI variables are not saved", dev.display());
         return None;
     }
+    // The node of an unlocked or a logical volume.
+    if !own && dev.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b"dm-")) {
+        let dev = dev.display();
+        psboot_rt::log!("{dev} is in LUKS or LVM: this boot's EFI variables are saved only if what boots opens it");
+    }
     fs::create_dir_all(at()).ok()?;
     psboot_core::disk::peek_at(&dev, at(), false).ok()?;
     let store = store_on(Path::new(at()), &fs.uuid, own);

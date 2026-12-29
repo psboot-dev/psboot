@@ -103,7 +103,7 @@ mod tests {
         // Taken back: nothing to say.
         assert_eq!(a("psboot.direct=1 psboot.direct=0 x"), Err(""));
         // Another option of psboot's.
-        let not = ["psboot.root=a", "psboot.plugin=1", "psboot.kernel=bundle", "psboot.uefi.entry=a"];
+        let not = ["psboot.root=a", "psboot.plugin=1", "psboot.shell", "psboot.uefi.entry=a"];
         assert!(not.iter().all(|w| a(w).is_err_and(|e| !e.is_empty())));
         assert!(allowed(["psboot.count=always"].into_iter(), false).is_ok_and(|o| o.counted));
     }

@@ -102,10 +102,11 @@ pub fn on(dev: &Path, root: &Path) -> Option<PathBuf> {
     plain(root, &dir).then_some(dir)
 }
 
-/// `dir` on the btrfs subvolume mounted on `root`, when it is there by its path from the top level.
+/// `dir` on the btrfs subvolume mounted on `root`, when it is there by its path from the top level, or is to be made there.
 fn within(root: &Path, dir: &Path, subvolume: Option<&str>) -> PathBuf {
     let inside = subvolume.and_then(|s| dir.strip_prefix(s.trim_matches('/')).ok());
-    inside.filter(|d| root.join(d).is_dir()).unwrap_or(dir).into()
+    let new = |d: &Path| root.join(d).parent().is_some_and(Path::is_dir) && !root.join(dir).is_dir();
+    inside.filter(|d| root.join(d).is_dir() || new(d)).unwrap_or(dir).into()
 }
 
 fn plain(root: &Path, dir: &Path) -> bool {
@@ -226,7 +227,10 @@ mod tests {
         let on = |dir: &str, s: Option<&str>| within(&root, Path::new(dir), s).display().to_string();
         assert_eq!(on("root/boot/psboot", Some("/root")), "boot/psboot");
         assert_eq!(on("boot/psboot", Some("/root")), "boot/psboot");
-        // Of the subvolume's own directory of that name.
+        assert_eq!(on("root/none/psboot", Some("/root")), "root/none/psboot");
+        // Not there yet: where the option says. In the subvolume's own directory of that name once it is there.
+        assert_eq!(on("root/psboot", Some("/root")), "psboot");
+        fs::create_dir_all(root.join("root/psboot")).unwrap();
         assert_eq!(on("root/psboot", Some("/root")), "root/psboot");
         assert_eq!(on("root/boot/psboot", None), "root/boot/psboot");
         fs::remove_dir_all(&root).unwrap();
