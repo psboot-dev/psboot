@@ -38,8 +38,8 @@ pub struct Stub {
     pub sealed: bool,
     /// The kernel of a UKI checked whole, locked down: the only one kexec loads without checking it again.
     pub signed: Option<PathBuf>,
-    /// The kernel is a kernel bundle's.
-    pub bundle: bool,
+    /// The kernel is not the entry's own: how that one boots ([`crate::Boot::other_kernel`]).
+    pub way_out: Option<&'static str>,
     /// The entry's own DeviceTree for its kernel.
     pub tree: Option<Vec<u8>>,
 }
@@ -62,7 +62,7 @@ impl Stub {
             uki,
             sealed: false,
             signed: None,
-            bundle: false,
+            way_out: None,
             tree: None,
         }
     }
@@ -72,12 +72,7 @@ impl Stub {
     #[cfg_attr(not(feature = "plugins"), allow(dead_code))]
     pub fn plugin(path: PathBuf, image: PathBuf, more: Vec<PathBuf>) -> Stub {
         let u = measure::Uki { more, ..Stub::entry(Some((path, image, 0))).uki.unwrap() };
-        Stub { steps: PLUGIN_UKI, uki: Some(u), sealed: false, signed: None, bundle: false, tree: None }
-    }
-
-    /// It boots a UKI, which locked down was checked whole.
-    pub fn is_uki(&self) -> bool {
-        self.uki.is_some()
+        Stub { steps: PLUGIN_UKI, uki: Some(u), sealed: false, signed: None, way_out: None, tree: None }
     }
 
     /// The UKI it boots, under the name it has once its boot is counted.
@@ -85,11 +80,11 @@ impl Stub {
         self.uki.as_ref().map(|u| u.path.as_path())
     }
 
-    /// A kernel bundle's boots with the entry's initrd: both are measured as they are loaded, not as a UKI they came
+    /// Another kernel boots with the entry's initrd: both are measured as they are loaded, not as a UKI they came
     /// from, and the entry's DeviceTree, which is for its own kernel, is left out.
-    pub fn other_kernel(&mut self) {
+    pub fn other_kernel(&mut self, way_out: &'static str) {
         self.uki = None;
-        self.bundle = true;
+        self.way_out = Some(way_out);
         if self.tree.take().is_some() {
             log!("the entry's DeviceTree is for its own kernel: booting with the firmware's");
         }
@@ -98,7 +93,7 @@ impl Stub {
     /// A kernel typed or handed over by a plugin.
     #[cfg_attr(not(any(feature = "commands", feature = "plugins", feature = "live")), allow(dead_code))]
     pub fn other() -> Stub {
-        Stub { steps: OTHER, uki: None, sealed: false, signed: None, bundle: false, tree: None }
+        Stub { steps: OTHER, uki: None, sealed: false, signed: None, way_out: None, tree: None }
     }
 
     /// The entry's files are read: its initrd and options, as the steps change them.
@@ -239,6 +234,15 @@ fn joined(front: &[&[u8]], initrd: &Path, back: &[&[u8]], more: &[PathBuf], out:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is measured is then the kernel and the initrd loaded, not the UKI.
+    #[test]
+    fn another_kernel_is_no_uki() {
+        let mut s = Stub { tree: Some(vec![1]), ..Stub::entry(Some(("/a.efi".into(), "/a.efi".into(), 0))) };
+        s.other_kernel("way out");
+        assert!(s.uki_file().is_none() && s.tree.is_none());
+        assert_eq!(s.way_out, Some("way out"));
+    }
 
     #[test]
     fn initrd_laid_out() {

@@ -4,8 +4,7 @@
 //!
 //! What psboot-stub then leaves to psboot's Linux after all is kexec'd: LoaderEntryOneShot was there, so there is no
 //! second restart.
-use crate::kernel::KERNEL;
-use crate::{Opts, Power, Root, Want, bli, bls, log, measure, menu, power, program, title, ui};
+use crate::{Opts, Power, Root, Want, bli, bls, log, measure, menu, plugins, power, program, title, ui};
 use psboot_blk::gpt::TYPES;
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
@@ -40,7 +39,7 @@ pub(crate) fn restart(o: &Opts, roots: &[Root], c: &menu::Chosen) {
         || !countable(file, bli::always(), || probe(&c.dev).is_some_and(|f| f.kind == "vfat"))
         || !measure::has_tpm()
         || !opened_by_tpm()
-        || KERNEL.boots_bundle(&c.dev, file, e)
+        || plugins().iter().any(|p| p.other_kernel(&c.dev, file, e))
     {
         return;
     }

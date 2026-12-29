@@ -10,7 +10,7 @@ use std::time::Duration;
 
 /// The hooks only [`crate::run`] and [`crate::boot::launch`] call, or the menu's screen, or [`crate::setup`], which
 /// unmounts /mnt: implemented below, so their signatures are pinned, but not called.
-const PINNED: [&str; 19] = [
+const PINNED: [&str; 20] = [
     "not_passed",
     "early",
     "home",
@@ -26,6 +26,7 @@ const PINNED: [&str; 19] = [
     "start",
     "picked",
     "variant",
+    "other_kernel",
     "fetch",
     "prepare",
     "boot",
@@ -218,6 +219,11 @@ impl Plugin for Hooks {
     fn variant(&self, _v: usize, _dev: &Path, _conf: &Path, _e: &bls::Entry, _args: &[String]) -> Result<(), String> {
         called("variant");
         Ok(())
+    }
+
+    fn other_kernel(&self, _dev: &Path, _conf: &Path, _e: &bls::Entry) -> bool {
+        called("other_kernel");
+        true
     }
 
     fn console(&self) -> Option<fn()> {
