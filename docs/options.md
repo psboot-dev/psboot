@@ -59,7 +59,7 @@ only with their plugins (`windows`, `apple`): without one the default is as if n
 | `psboot.shell` | a shell on the console; not under Secure Boot |
 | `psboot.theme=` | the theme `themes/<name>/` in its directory: psboot's own (`theme.toml`) or a BURG theme (`theme`), see [themes.md](themes.md); this repository's `themes/` has `classic` and `light`, the release has none |
 | `psboot.ui=` | `text`, `kms` or `fb` (KMS comes first where fb0 is simpledrm's or another firmware framebuffer's) |
-| `psboot.rotate=` | `0`, `90`, `180` or `270`: the menu turned clockwise |
+| `psboot.rotate=` | `0`, `90`, `180` or `270`: the menu turned clockwise. Without it Linux knows how a handheld's panel is turned and the firmware does not: on a screen higher than wide the menu is that of psboot's Linux |
 | `psboot.keymap=` | keyboard layout: `us` (default); `de`, `fr`, `gb`, `es`, `it`, `dvorak` from the `keymap` plugin |
 | `psboot.url=` | a list of BLS entry files for network boot (without it, PXE) |
 | `psboot.handoff=vsock:<port>` | a host boots the entry (psboot in a browser) |

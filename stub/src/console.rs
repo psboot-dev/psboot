@@ -232,6 +232,13 @@ pub fn has_screen(bs: &BootServices) -> bool {
     unsafe { screen(bs) }.is_some()
 }
 
+/// Whether the screen is higher than wide: likely a panel turned in its case (a handheld's), and the firmware does not
+/// say which way, as Linux does.
+#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
+pub fn upright(bs: &BootServices) -> bool {
+    unsafe { screen(bs) }.is_some_and(|(w, h)| h > w)
+}
+
 /// Sets the mode asked for, when one is; a mode the firmware refuses gives way to the next.
 pub unsafe fn set(st: &SystemTable, bs: &BootServices, asks: &Asks) {
     unsafe {
