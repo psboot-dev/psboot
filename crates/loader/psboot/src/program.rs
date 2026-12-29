@@ -50,15 +50,15 @@ fn psboot(file: &Path) -> bool {
 /// EFI shell at the top and the loader for removable media, unless that is psboot or what started it (`images`,
 /// as the firmware names them).
 fn auto(dev: &Path, root: &Path, own: bool, images: &[String]) -> Vec<Auto> {
-    let found = |id, title, icon, file: String| {
+    let found = |id, file: String| {
+        let (title, icon) = programs::shown(id)?;
         root.join(&file).is_file().then(|| Auto { id, title, icon, dev: dev.into(), file })
     };
-    let mut v: Vec<Auto> =
-        found(OSX, "macOS", "macos", "System/Library/CoreServices/boot.efi".into()).into_iter().collect();
+    let mut v: Vec<Auto> = found(OSX, "System/Library/CoreServices/boot.efi".into()).into_iter().collect();
     if own {
-        v.extend(found(SHELL, "EFI Shell", "efi-shell", programs::shell()));
+        v.extend(found(SHELL, programs::shell()));
         if programs::another(images.iter().map(String::as_str), |p| psboot(&root.join(p))) {
-            v.extend(found(REMOVABLE, "EFI Default Loader", "disk", programs::removable()));
+            v.extend(found(REMOVABLE, programs::removable()));
         }
     }
     v

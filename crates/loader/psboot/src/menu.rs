@@ -153,7 +153,7 @@ fn menu(
     let groups = grouped(&all, start.unwrap_or(0));
     let at: Vec<At> = groups.iter().map(|g| all[g.head].clone()).collect();
     let entries = groups.len();
-    let mut shown: Vec<ui::Item> = groups.iter().map(|g| g.item(&rows, &all)).collect();
+    let mut shown: Vec<ui::Item> = groups.iter().map(|g| versions::item(g, &rows, &all)).collect();
     shown.extend(more.iter().map(|m| m.item.clone()));
     let default = match (there.is_some() && new.is_none(), start) {
         (true, _) => shown.len(),
@@ -170,7 +170,7 @@ fn menu(
     let kinds = kinds(&shown, &at);
     let hot = |h, sel| typed_key(h, sel, &at, &kinds);
     // As in systemd-boot, the one an entry's own key held for the hidden menu stands for boots; else the menu shows.
-    if let Some(i) = held.and_then(|h| shortcut(h, default, &at, &kinds[..entries + more.len()])) {
+    if let Some(i) = held.and_then(|h| ui::shortcut(h, default, &kinds[..entries + more.len()])) {
         match (at.get(i), more.get(i.wrapping_sub(entries))) {
             (Some(a), _) => return (picked(Some(a)), Some(i)),
             (None, Some(m)) => return (Pick::Item(m.plugin, Place::Entries, m.n), Some(i)),
@@ -201,7 +201,9 @@ fn menu(
         ui::Choice::News(..) | ui::Choice::Back => None,
     };
     let pick = match choice {
-        ui::Choice::More(i) => groups.get(i).map_or(Pick::Again, |g| g.pick(i, &shown[i].title, &rows, &all)),
+        ui::Choice::More(i) => {
+            groups.get(i).map_or(Pick::Again, |g| versions::pick(g, i, &shown[i].title, &rows, &all))
+        }
         // The status page is of every entry.
         ui::Choice::Hot(h, i) => ended(h, Resume { picked: Some(i), touched: true, ..Default::default() }, &all),
         _ => in_menu(choice, roots, &at, &more, late.into_inner()),
@@ -430,7 +432,7 @@ mod items;
 mod submenu;
 mod versions;
 use editor::edit;
-use hot::{ended, kinds, shortcut, typed_key};
+use hot::{ended, kinds, typed_key};
 use items::{Found, Spot, advanced_item, looked_in, restart_look, spot};
 pub(crate) use items::{entry_at, first_of, item_ids, look_of, pick_item, root_with};
 pub(crate) use items::{items, listed};
@@ -440,11 +442,12 @@ pub(crate) use submenu::looked;
 pub(crate) use submenu::notes_in;
 use submenu::{CAME, advanced, opened};
 pub(crate) use submenu::{behind, came, looking, submenus, take_behind};
-pub(crate) use versions::grouped;
+use ui::grouped;
+#[cfg(test)]
+pub(crate) use versions::item;
 
 #[cfg(test)]
 mod tests {
-    use super::hot::{kind, power_role};
     use super::items::restarts_into;
     use super::*;
     use ui::{Os, Role};
@@ -465,7 +468,7 @@ mod tests {
             of(Role::Restart, Os::None),
             item("auto-windows", Role::None, Os::None),
         ];
-        assert_eq!(list.iter().map(kind).collect::<String>(), "lwas  ");
+        assert_eq!(list.iter().map(ui::kind).collect::<String>(), "lwas  ");
         assert_eq!(list.iter().map(|i| restarts_into(i) as u8).collect::<Vec<_>>(), [0, 1, 1, 0, 0, 0]);
     }
 
@@ -545,7 +548,7 @@ mod tests {
     #[test]
     fn restart_and_shut_down_keys_find_their_items() {
         let roles: Vec<Role> = crate::PowerMenu.items(Place::Power).into_iter().map(|i| i.role).collect();
-        assert_eq!([ui::Hot::Restart, ui::Hot::Off].map(power_role)[..], roles);
+        assert_eq!([ui::Hot::Restart, ui::Hot::Off].map(ui::power_role)[..], roles);
     }
 
     #[test]
@@ -567,16 +570,5 @@ mod tests {
         };
         assert_eq!(at(&[w("b-2.conf", true), w("gone.conf", false), w("a*", false)]), Some(0));
         assert_eq!(at(&[w("auto-windows", false)]), None);
-    }
-
-    #[test]
-    fn an_entrys_own_key_held() {
-        use ui::Hot::{Entry, Next};
-        let kinds = ['l', 'l', 'w', ' '];
-        let key = |h, default| shortcut(h, default, &[], &kinds);
-        // The default itself when it is of the kind, else the next; a number past them the last.
-        assert_eq!((key(Next('l'), 1), key(Next('l'), 2), key(Next('w'), 0)), (Some(1), Some(0), Some(2)));
-        assert_eq!((key(Entry(1), 0), key(Entry(8), 0), key(Next('s'), 0)), (Some(1), Some(3), None));
-        assert_eq!(shortcut(Entry(0), 0, &[], &[]), Some(0));
     }
 }

@@ -1,6 +1,7 @@
 //! Boot Loader Specification type 1 entries (loader/entries/*.conf) as systemd-boot reads them, and the order
 //! it boots them in; the files they are in, and what else a system has, are psboot-core's to read.
 mod pattern;
+mod system;
 mod uki;
 mod version;
 pub mod walk;
@@ -14,6 +15,7 @@ use core::cmp::Ordering;
 use pattern::glob;
 #[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
+pub use system::{System, root_of};
 pub use uki::{TEXTS_MAX, VARS_MAX, fits, grub_vars, has_grub_vars, os_name, type2, with_uki};
 pub use version::vercmp;
 

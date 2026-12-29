@@ -213,7 +213,7 @@ impl Plugin for Hooks {
 
     fn variants(&self, system: &disk::System) -> Vec<ui::Item> {
         called("variants");
-        vec![ui::Item { title: format!("Another of {}", system.root.display()), ..Default::default() }]
+        vec![ui::Item { title: format!("Another of {}", system.root), ..Default::default() }]
     }
 
     fn variant(&self, _v: usize, _dev: &Path, _conf: &Path, _e: &bls::Entry, _args: &[String]) -> Result<(), String> {
@@ -297,8 +297,8 @@ fn every_hook() {
     assert_eq!(crate::menu::notes_in(menus[0].0).last().map(String::as_str), Some("hooks"));
     let (shown, at) = listed([root()].iter());
     assert!(shown[0].warn && at[0].why.as_deref() == Some("entry 0 is the test's"));
-    let one = crate::menu::grouped(&at, 0);
-    assert!(one[0].item(&shown, &at).more, "a plugin's variants of its one entry");
+    let one = ui::grouped(&at, 0);
+    assert!(crate::menu::item(&one[0], &shown, &at).more, "a plugin's variants of its one entry");
     let late = RefCell::new(vec![]);
     assert!(came(&late) && late.borrow()[0].dev == Path::new("/run/hooks"));
     // Behind the menu: a look each second with the devices made, and nothing unlocked, which may ask on the screen;

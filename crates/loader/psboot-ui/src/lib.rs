@@ -8,6 +8,7 @@ pub use psboot_formats::look::Look;
 
 mod bind;
 mod dialogs;
+mod entries;
 mod evdev;
 mod frame;
 mod gfx;
@@ -33,6 +34,7 @@ mod uefi;
 
 pub use bind::{Hot, keys};
 pub use dialogs::{Busy, busy, confirm, confirm_to, read, show, tell};
+pub use entries::{Group, Keys, Listed, grouped, kind, power_role, shortcut, typed_key};
 #[cfg(target_os = "linux")]
 use linux as sys;
 #[cfg(target_os = "linux")]

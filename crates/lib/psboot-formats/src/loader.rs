@@ -2,7 +2,8 @@
 //! follows: whether a menu shows and which entry boots. Text in, a decision out: psboot reads the files and variables
 //! from Linux, psboot-stub from UEFI.
 use crate::bls::{key_values, named};
-use alloc::string::String;
+use alloc::format;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 /// A timeout of menu-force: the menu waits.
@@ -250,6 +251,128 @@ pub fn saving(a: &Asked, c: &Conf) -> bool {
     a.default.as_deref().or(c.default.as_deref()) == Some(SAVED)
 }
 
+/// The Boot Loader Interface's variables, where the menu's keys keep what they set.
+pub trait Vars {
+    /// Whether there are any to set.
+    fn there(&self) -> bool;
+    fn get(&self, name: &str) -> Option<String>;
+    /// Sets it, or without a `text` removes it if it is there; else why not.
+    fn set(&self, name: &str, text: Option<&str>) -> Result<(), String>;
+}
+
+/// What the menu's keys say when there is no variable to keep their setting in.
+const NO_VARS: &str = "No EFI variables to keep it in.";
+
+/// The menu's d (`preferred`) and D: entry `id` in LoaderEntryPreferred or LoaderEntryDefault and the other
+/// removed, as systemd-boot keeps them; both removed when one names it already. Returns what to say.
+pub fn prefer(vars: &dyn Vars, id: &str, preferred: bool) -> String {
+    const VARS: [&str; 2] = ["LoaderEntryPreferred", "LoaderEntryDefault"];
+    if !vars.there() {
+        return NO_VARS.into();
+    }
+    let (var, other) = if preferred { (VARS[0], VARS[1]) } else { (VARS[1], VARS[0]) };
+    let set = VARS.iter().find_map(|v| vars.get(v)).as_deref() != Some(id);
+    let done = vars.set(var, set.then_some(id)).and_then(|()| vars.set(other, None));
+    let what = if preferred { "Preferred" } else { "Default" };
+    match done {
+        Ok(()) if set => format!("{what} boot entry selected: {id}"),
+        Ok(()) => format!("{what} boot entry cleared."),
+        Err(e) => format!("Cannot keep it in {var}: {e}"),
+    }
+}
+
+/// A second more or less, as systemd-boot steps: below 1 s the hidden menu (0: none, unless a key is held as
+/// psboot starts), below that the menu that waits; above the menu that waits the hidden one, then 1 s.
+fn stepped(now: u64, longer: bool) -> u64 {
+    match (now, longer) {
+        (FOREVER, true) => 0,
+        (0, true) => 1,
+        (FOREVER | 0, false) => FOREVER,
+        (n, true) => (n + 1).min(u64::from(u32::MAX) - 2),
+        (n, false) => n - 1,
+    }
+}
+
+/// The menu's t (`longer`) and T: `secs` stepped and kept in LoaderConfigTimeout, as systemd-boot keeps them. Returns
+/// what to say; `given`: psboot.menu= comes first.
+pub fn step_timeout(vars: &dyn Vars, secs: &mut u64, longer: bool, given: bool) -> String {
+    if !vars.there() {
+        return NO_VARS.into();
+    }
+    let next = stepped(*secs, longer);
+    let text = if next == FOREVER { "menu-force".into() } else { next.to_string() };
+    if let Err(e) = vars.set("LoaderConfigTimeout", Some(&text)) {
+        return format!("Cannot keep it in LoaderConfigTimeout: {e}");
+    }
+    *secs = next;
+    let first = if given { " (psboot.menu= comes first)" } else { "" };
+    match next {
+        FOREVER => format!("Timeout disabled, menu will always be shown{first}."),
+        0 => format!("Menu hidden. Hold down key at bootup to show menu{first}."),
+        s => format!("Menu timeout set to {s}s{first}."),
+    }
+}
+
+fn firmware(vars: &dyn Vars) -> String {
+    let said: Vec<String> = ["LoaderFirmwareType", "LoaderFirmwareInfo"].iter().filter_map(|v| vars.get(v)).collect();
+    match (vars.there(), said.join(", ")) {
+        (false, _) => "no UEFI".into(),
+        (true, s) if s.is_empty() => "UEFI".into(),
+        (true, s) => s,
+    }
+}
+
+/// v's line, of psboot `version`; `linux`: the kernel its menu runs on, if one.
+pub fn version(vars: &dyn Vars, version: &str, linux: Option<&str>) -> String {
+    let arch = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86_64" };
+    let linux = linux.map(|v| format!("Linux {v}, ")).unwrap_or_default();
+    format!("psboot {version} ({arch}), {linux}{}", firmware(vars))
+}
+
+/// What p's page says that no variable does.
+pub struct Facts {
+    /// psboot stands in for the firmware's boot loader.
+    pub stands_in: bool,
+    pub secure_boot: bool,
+    pub locked: bool,
+    pub tpm: bool,
+    /// The countdown.
+    pub secs: u64,
+    pub editor: bool,
+}
+
+/// p's page: psboot's and the firmware's facts, what the variables ask, and the entries' ids and titles.
+pub fn status(vars: &dyn Vars, version: &str, f: &Facts, entries: &[(&str, &str)]) -> String {
+    let var = |n: &str| vars.get(n).unwrap_or_else(|| "-".into());
+    let yes = |b: bool| if b { "yes" } else { "no" }.to_string();
+    let secs = match f.secs {
+        FOREVER => "the menu waits".into(),
+        0 => "menu-hidden".into(),
+        s => format!("{s} s"),
+    };
+    let facts = [
+        ("loaded image", var("LoaderImageIdentifier")),
+        ("loader partition UUID", var("LoaderDevicePartUUID")),
+        ("stub", var("StubInfo")),
+        ("stands in for UEFI", yes(f.stands_in)),
+        ("secure boot", yes(f.secure_boot)),
+        ("locked down", yes(f.locked)),
+        ("TPM", yes(f.tpm)),
+        ("timeout", secs),
+        ("timeout (EFI var)", var("LoaderConfigTimeout")),
+        ("default (EFI var)", var("LoaderEntryDefault")),
+        ("preferred (EFI var)", var("LoaderEntryPreferred")),
+        ("saved entry", var("LoaderEntryLastBooted")),
+        ("editor", yes(f.editor)),
+    ];
+    let mut s = format!("{version}\n");
+    s.extend(facts.iter().map(|(k, v)| format!("{k}: {v}\n")));
+    for (n, (id, title)) in entries.iter().enumerate() {
+        s += &format!("\nboot entry: {}/{}\nid: {id}\ntitle: {title}\n", n + 1, entries.len());
+    }
+    s
+}
+
 /// StubNotDirect where psboot-stub starts plain entries itself, but a person asked for the menu this once: by a key, or
 /// by LoaderConfigTimeoutOneShot.
 pub const MENU_ASKED: &str = "the menu was asked for, for this boot only";
@@ -405,5 +528,14 @@ mod tests {
         assert_eq!(hidden(None, None, ""), (0, true));
         let x = choose(None, None, &a(None, Some(FOREVER), None, Some(0)), &none);
         assert_eq!((x.menu, x.hidden), (FOREVER, false));
+    }
+
+    #[test]
+    fn the_countdown_steps_as_systemd_boots() {
+        let down: Vec<u64> = std::iter::successors(Some(3), |&n| Some(stepped(n, false))).take(5).collect();
+        assert_eq!(down, [3, 2, 1, 0, FOREVER]);
+        let up: Vec<u64> = std::iter::successors(Some(FOREVER), |&n| Some(stepped(n, true))).take(4).collect();
+        assert_eq!(up, [FOREVER, 0, 1, 2]);
+        assert_eq!((stepped(0, true), stepped(0, false), stepped(FOREVER, false)), (1, FOREVER, FOREVER));
     }
 }

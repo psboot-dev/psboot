@@ -5,6 +5,7 @@ mod unlisted;
 
 use crate::{rooted, uki};
 use psboot_bootcfg::grub;
+pub use psboot_formats::bls::root_of;
 use psboot_formats::bls::{
     Entry, TEXTS_MAX, UKI_DIRS, counter, entry_file, grub_named, id_by, loader_id, named, next, walk, words,
 };
@@ -406,11 +407,6 @@ fn layout<T>(f: impl Fn(&dyn Layout) -> Option<T>) -> Option<T> {
 /// [`Layout::trees`] of every layout.
 pub fn trees(top: &Path) -> Vec<PathBuf> {
     LAYOUTS.lock().unwrap().iter().flat_map(|l| l.trees(top)).collect()
-}
-
-/// The root= the kernel takes: the last.
-pub fn root_of(options: &[String]) -> Option<&str> {
-    options.iter().rev().find_map(|a| a.strip_prefix("root="))
 }
 
 /// A btrfs subvolume, as rootflags= names it.
