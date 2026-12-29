@@ -207,6 +207,7 @@ jobs:
           sh .github/build.sh psboot x86_64
           # What platform repositories take besides the release's files (the push job's).
           sh .github/build.sh platform x86_64
+          rustup target add x86_64-unknown-uefi
           cargo build -q --locked --release --manifest-path tests/driver/Cargo.toml --target x86_64-unknown-uefi
           sh build/uefi.sh x86_64 tests/menu/Cargo.toml -q
           # The units an OS image copies (crates/tools/psbootctl/rootfs), one file for every arch.
