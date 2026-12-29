@@ -10,7 +10,7 @@ use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_core::home;
 use psboot_formats::bls::{ENTRY_DIRS, Entry, UKI_DIRS, next, plain};
-use psboot_formats::loader::MENU_ASKED;
+use psboot_formats::loader::{MENU_ASKED, MENU_LEFT};
 use psboot_rt::{MNT, efivar};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
@@ -69,7 +69,7 @@ pub(crate) fn restart(o: &Opts, roots: &[Root], c: &menu::Chosen) {
 
 /// `why` psboot's Linux runs, and whether an entry was asked for `once`: after a restart of [`restart`]'s too.
 fn due(why: Option<&str>, once: bool) -> bool {
-    why.is_some_and(|w| w.starts_with(MENU_ASKED)) && !once
+    why.is_some_and(|w| [MENU_ASKED, MENU_LEFT].iter().any(|m| w.starts_with(m))) && !once
 }
 
 fn by_id(id: &str) -> Want {
@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn only_for_a_menu_asked_for_and_not_twice() {
-        assert!(due(Some(MENU_ASKED), false));
+        assert!(due(Some(MENU_ASKED), false) && due(Some(MENU_LEFT), false));
         // Come back from the restart, or `systemctl reboot --boot-loader-entry=`.
         assert!(!due(Some(MENU_ASKED), true));
         // psboot.direct=0: no reason; a menu that always shows, U-Boot, a start that failed: their own.

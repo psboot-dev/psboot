@@ -98,9 +98,16 @@ mod tests {
         let id = |s: &str| Some(s.to_string());
         assert_eq!(of("boot:a-1/b.conf", false), Some((id("PARTUUID=a-1"), id("b.conf"), Some(0))));
         assert_eq!(of("boot:a-1/b.conf", true), Some((None, None, Some(bli::FOREVER))));
-        assert_eq!(of("boot:auto-windows", false), Some((None, id("auto-windows"), Some(0))));
+        assert_eq!(of("boot:auto-efi-shell", false), Some((None, id("auto-efi-shell"), Some(0))));
         assert_eq!(of("edit:a-1/b.conf", false), Some((None, None, Some(bli::FOREVER))));
         assert_eq!(of("advanced", false), Some((None, None, Some(bli::FOREVER))));
         assert_eq!([of("boot:", false), of("advanced:x", false), of("more", false)], [None, None, None]);
+    }
+
+    #[test]
+    fn every_word_of_the_stubs() {
+        for w in psboot_formats::loader::open::ALL {
+            assert!(parsed(w).is_some() || parsed(&format!("{w}:a-1/b.conf")).is_some(), "{w}");
+        }
     }
 }

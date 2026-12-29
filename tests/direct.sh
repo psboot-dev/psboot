@@ -445,7 +445,7 @@ case_own_menu() { # psboot.menu= on psboot's own command line
     case_order
     PSBOOT_EFI="$W/psboot-menu.efi"
 }
-ASKED="the menu was asked for, for this boot only"
+ASKED="the menu was asked for, for this boot only" LEFT="opened from psboot-stub's menu"
 PART="${ID}1"
 case_shift() { # Shift held alone, as GRUB's hidden menu has it: the menu without a countdown; what macOS leaves is no plugin
     case_default
@@ -610,26 +610,48 @@ case_menu_missing() { # an entry that does not start from here
 }
 case_menu_advanced() {
     menu left,ret
-    WANT="psboot $ASKED with psboot.open=advanced"
+    WANT="psboot $LEFT with psboot.open=advanced"
 }
 case_menu_edit() {
     menu right,e
-    WANT="psboot $ASKED with psboot.open=edit:$PART/b.conf"
+    WANT="psboot $LEFT with psboot.open=edit:$PART/b.conf"
 }
 case_menu_commands() {
     menu c
-    WANT="psboot $ASKED with psboot.open=shell"
+    WANT="psboot $LEFT with psboot.open=shell"
 }
 case_menu_locked() { # a LUKS volume
     menu right,right,ret
     printf 'LUKS\272\276' > "$W/$1/before"
-    WANT="psboot $ASKED with psboot.open=unlock"
+    WANT="psboot $LEFT with psboot.open=unlock"
 }
-case_menu_windows() {
+case_menu_windows() { # which is not in this menu
     menu right,right,ret
     mkdir -p "$E/EFI/Microsoft/Boot"
     cp "$STUB" "$E/EFI/Microsoft/Boot/bootmgfw.efi"
-    WANT="psboot $ASKED with psboot.open=boot:auto-windows"
+    WANT="psboot $LEFT with psboot.open=advanced"
+}
+case_menu_plugged() { # a drive that only psboot's Linux boots from, while the menu asked for once is up
+    menu plug
+    rm "$E/loader/loader.conf"
+    setvar LoaderConfigTimeoutOneShot menu-force
+    USB="$W/$1/usb" TABLE=""
+    os "$USB" u.conf
+    WANT="psboot $ASKED: entries on a disk without a GPT with its menu"
+}
+case_menu_plugged_entry() { # one whose entry comes before the item picked
+    menu left,plug,ret
+    USB="$W/$1/usb"
+    mkdir "$USB"
+    kernel "$USB"
+    os "$USB" u.conf
+    WANT="psboot $LEFT with psboot.open=advanced"
+}
+case_menu_name() { # one that the kernel's command line does not take as it is
+    menu ret
+    entry "$E/loader/entries/é.conf" "title 0" "sort-key 0" "linux /none.efi"
+    truncate -s 100 "$E/none.efi"
+    WANT="psboot the kernel is no EFI program with its menu"
 }
 case_menu_text() {
     menu ret
@@ -700,6 +722,13 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         [ -z "$CLONED" ] || sfdisk -q --part-uuid "$d/clone" 2 "$CLONED"
         disk=(-drive "if=none,id=clone,format=raw,file=$d/clone" -device "virtio-blk-pci,drive=clone" "${disk[@]}")
     fi
+    if [ -n "$USB" ]; then
+        truncate -s 102M "$d/usb"
+        [ -z "$TABLE" ] || printf '%s\n' "label: gpt" "start=1MiB, size=100M, type=$XBOOTLDR, uuid=${ID}5" | sfdisk -q "$d/usb"
+        part "$d/usb" "${TABLE:-0}" 100 "$USB"
+        disk+=(-device qemu-xhci -drive "if=none,id=usb,format=raw,file=$d/usb")
+        [[ "$STEPS" = *plug* ]] || disk+=(-device "usb-storage,drive=usb")
+    fi
     [ -z "$READONLY" ] || mattrib -i "$d/disk@@1M" +r "::$READONLY"
     if [ -n "$SECURE" ]; then
         firmware="${OVMF%.fd}.secboot.fd"
@@ -754,7 +783,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     if [ -e "$d/esp/loader/random-seed" ]; then
         mtype -i "$d/disk@@1M" ::/loader/random-seed | cmp -s - "$d/esp/loader/random-seed" && echo "seed kept" || echo "seed replaced"
     fi >> "$d/found"
-    rm -f "$d/disk" "$d/clone" "$d/vars" "$d/signed"
+    rm -f "$d/disk" "$d/clone" "$d/usb" "$d/vars" "$d/signed"
     rm -rf "$d/esp"
 }
 
@@ -771,7 +800,7 @@ send() { # <key> <whether it goes down>
 }
 drawn() { LC_ALL=C grep -qsaP '(\xff\x00\xff){32}' "$1"; } # <screendump>: 32 pixels of $LOGO's colour on end
 typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STEPS: <what psboot says>:<key>,...;...
-    # The key "logo" waits for $LOGO on the screen.
+    # The key "logo" waits for $LOGO on the screen, "plug" plugs the drive of $USB in.
     local steps keys s k n=0
     echo '{"execute":"qmp_capabilities"}'
     if [ -n "$HOLD" ]; then
@@ -796,13 +825,17 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
                 done
                 continue
             fi
+            if [ "$k" = plug ]; then
+                echo '{"execute":"device_add","arguments":{"driver":"usb-storage","drive":"usb"}}' && sleep 20
+                continue
+            fi
             send "$k" true && send "$k" false && sleep 1
         done
     done
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" LATE="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED=""
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" LATE="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED="" USB="" TABLE=1
     local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() json=() v
     mkdir -p "$E" "$X"
     "case_$1" "$1"
