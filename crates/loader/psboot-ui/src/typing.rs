@@ -87,7 +87,7 @@ impl Keys {
         }
         let typed = self.inputs.term();
         self.shown &= typed.is_empty();
-        keys.extend(typed);
+        keys.extend(typed.into_iter().map(|t| t.0));
         if press {
             dirty = true;
             match self.osk.press() {
