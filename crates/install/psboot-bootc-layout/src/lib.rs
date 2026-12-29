@@ -73,9 +73,14 @@ pub fn composefs(args: &[impl AsRef<str>]) -> bool {
 /// or composefs' state.
 pub fn var(args: &[impl AsRef<str>]) -> Option<PathBuf> {
     if args.iter().any(|a| a.as_ref().starts_with("ostree=")) {
-        return stateroot(args).map(|s| Path::new(DEPLOY).join(s).join("var"));
+        return stateroot(args).map(stateroot_var);
     }
-    composefs(args).then(|| STATE_VAR.into())
+    composefs(args).then(|| stateroot_var(""))
+}
+
+/// The same of a system by its `System::stateroot`, which is empty for composefs.
+pub fn stateroot_var(stateroot: &str) -> PathBuf {
+    if stateroot.is_empty() { STATE_VAR.into() } else { Path::new(DEPLOY).join(stateroot).join("var") }
 }
 
 /// The /var of a root mounted on `root`: an ostree install's (its one stateroot's), a composefs install's, else the
