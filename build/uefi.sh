@@ -12,7 +12,9 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 rustc -Z unstable-options --print target-spec-json --target "$arch-unknown-uefi" |
     sed -e 's/-sse,+soft-float/+sse,+sse2/' -e '/"rustc-abi"/d' -e '/"is-builtin"/d' > "$t/$arch-psboot-uefi.json"
+spec=
+! cargo -Z help | grep -q json-target-spec || spec=1
 # No locations in panics: they would bring the build's paths into the image.
 cargo build --locked --release --manifest-path "$manifest" --target "$t/$arch-psboot-uefi.json" \
     --config "target.'cfg(target_os = \"uefi\")'.rustflags = [\"-Zlocation-detail=none\"]" \
-    -Z json-target-spec -Z build-std=std,panic_abort "$@"
+    ${spec:+-Z json-target-spec} -Z build-std=std,panic_abort "$@"
