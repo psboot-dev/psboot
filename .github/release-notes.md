@@ -1,4 +1,4 @@
-**A disk that a TPM opens, bound to PCR 4, 9, 11, 12 or 13 (from 0.1 or a prerelease of 0.2.0).** The values change and the disk does not open by itself after the update: 0.2 measures what it boots as systemd-stub does, and on a UEFI PC without a menu at boot psboot-stub starts the system itself, which gives other values than a boot through the menu. PCR 7 changes only under Secure Boot, where another key signed the system's kernel than psboot.efi. For one set of values at every boot, `sudo psbootctl config set psboot.direct=0` before the update. The new values are there only after a start with the new psboot:
+**A disk that a TPM opens, bound to PCR 4, 9, 11, 12 or 13 (from 0.1 or a prerelease of 0.2.0).** The values change and the disk does not open by itself after the update: 0.2 measures what it boots as systemd-stub does, and on a UEFI PC psboot-stub starts the system itself, with or without a menu, which gives other values than a boot through the menu. PCR 7 changes only under Secure Boot, where another key signed the system's kernel than psboot.efi. For one set of values at every boot, `sudo psbootctl config set psboot.direct=0` before the update. The new values are there only after a start with the new psboot:
 
 1. Before the update, have another way in: a passphrase you know, or `systemd-cryptenroll --recovery-key /dev/<partition>`.
 2. Update, restart, and unlock with that.
@@ -7,6 +7,15 @@
 From 0.2.0-pre.2:
 
 - **The release has only `psboot-<arch>.zip` now**, with psboot.efi (`EFI/BOOT/BOOT<X64|AA64>.EFI`) and the plugins in it. A script that downloads one of the other files: take it from the zip, or, for the kernel, the initrds and the minimal psboot.efi, from `podman artifact pull ghcr.io/psboot-dev/psboot:<the commit's first 12 digits>`.
+- **With a TPM**, the steps above count for you too, and now also with a menu at boot: psboot-stub starts what you pick there, so PCR 4, 9 and 12 change. They change again when a plugin comes to the ESP or goes. For one way at every boot, `sudo psbootctl config set psboot.direct=0` before the update.
+- **The menu on a UEFI PC** comes from psboot-stub, before psboot's Linux, and looks the same. With a plugin on the ESP (the zip has some, Windows' among them), a game pad, `psboot.ui=text`, or LVM or RAID that no entry names, it is psboot's Linux's as before. For that one always: `sudo psbootctl config set psboot.direct=0`.
+- **A UEFI PC on a kernel bundle of your own**: this psboot.efi does not boot bundles any more, and starts the distribution's kernel. Stay on 0.2.0-pre.2 (`sudo systemctl mask psboot-update.service`), or build a psboot with the bundle's plugin from the platforms repository. To be rid of the bundle: `sudo rm -r /var/lib/psboot/kernel*` and `sudo rmdir /boot/efi/psboot/kernel`. Macs and PS5s are not concerned.
+- **`kernel=previous`** is `psboot.kernel=previous` now, in `psbootctl config set`, `psbootctl once` and the menu's command line. The short form goes to the system as a kernel argument, and `psbootctl` says so.
+- **`psbootctl setup`** runs the installer in a platform's psboot.efi, and refuses with psboot's own: `sudo sh <the platform's psboot.efi> setup`.
+- **You go back to 0.2.0-pre.2, or keep a psboot.efi you signed yourself**: `sudo rm -r /boot/efi/psboot/cache`, or the older psboot starts everything through its Linux.
+- **`psboot.dir=` in a btrfs subvolume**: a first save used to make `<subvolume>/<subvolume>/psboot`. It is still read while it is there; move it to `<subvolume>/psboot`.
+- **A BIOS PC** can have psboot now: `sudo sh <there>/EFI/BOOT/BOOTX64.EFI install /dev/sda`. This moves to the platforms repository in the next prerelease.
+- **A PS5's M.2 SSD with partitions from another machine**: the installer no longer erases it by itself. `sudo ps5-install init` (erases the SSD), then install.
 - **A PS5 with Linux on the M.2 SSD since before 0.2.0-pre.0**, not converted yet: `sudo ps5-install plain`, then restart, before the update. The new kernel finds no partitions on it otherwise.
 
 From 0.2.0-pre.1:
