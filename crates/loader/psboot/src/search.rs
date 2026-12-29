@@ -208,8 +208,12 @@ fn first_wait(wait: Duration, menu: bool) -> Duration {
 /// most: not there by then, the rest of the wait goes on behind the menu ([`menu::behind`]).
 pub(crate) fn default_root(o: &Opts) -> Result<PathBuf, String> {
     let wait = o.wait.map_or(ROOT_WAIT, Duration::from_secs);
-    let specs: Vec<String> = o.root.iter().cloned().collect();
-    let what = o.root.as_ref().map_or("no root".into(), |r| format!("psboot.root={r} not"));
+    let specs: Vec<String> = o.on.clone().or(o.root.clone()).into_iter().collect();
+    let what = match (&o.on, &o.root) {
+        (Some(on), _) => format!("its partition, {on}, not"),
+        (None, Some(r)) => format!("psboot.root={r} not"),
+        (None, None) => "no root".into(),
+    };
     let menu = !no_menu(o);
     let mut search = Search::new(wait, Instant::now());
     if let Some(dev) = wait_for(&specs, &mut search, first_wait(wait, menu), menu) {
@@ -224,6 +228,11 @@ pub(crate) fn default_root(o: &Opts) -> Result<PathBuf, String> {
     let note = b.note();
     menu::behind(b);
     Err(note)
+}
+
+/// The root of [`default_root`], were no entry opened on another ([`Opts::on`]), if it is there now.
+pub(crate) fn root_now(o: &Opts) -> Option<PathBuf> {
+    look(o.root.as_slice(), false)
 }
 
 /// How long [`disk_first`] waits for psboot's own partition: a SATA disk's link takes most of it.
@@ -263,7 +272,7 @@ pub(crate) fn disk_first() -> Option<PathBuf> {
     if !no_menu(&o) || o.shell || switch("disk_first") == Some(false) {
         return None;
     }
-    let specs: Vec<&str> = o.root.as_deref().into_iter().collect();
+    let specs: Vec<&str> = o.on.as_deref().or(o.root.as_deref()).into_iter().collect();
     let on_own = |d: &PathBuf| d.file_name().and_then(|n| n.to_str()).is_some_and(home::holds_own_dir);
     let find = || look(&specs, false).filter(|d| !specs.is_empty() || on_own(d));
     // Another disk, or another part of its file system, may come later.

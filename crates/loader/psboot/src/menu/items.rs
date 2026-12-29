@@ -56,6 +56,19 @@ pub(super) fn looked_in<'a>(roots: &'a [Root], dev: &Path) -> Vec<&'a Root> {
     own.into_iter().chain(others).collect()
 }
 
+/// Whether what psboot-stub's menu has booted, `w`, is there: `on` the root `dev` by its very name, else as
+/// [`pick_item`] and [`root_with`] find it.
+pub(crate) fn there(roots: &[Root], dev: &Path, w: &Want, on: bool) -> bool {
+    if !on {
+        return spot(&looked_in(roots, dev), std::slice::from_ref(w)).is_some();
+    }
+    match roots.iter().find(|r| r.dev == dev) {
+        Some(r) => r.entries.iter().any(|e| e.name == w.name),
+        // Another device of a file system on several, which the scan has once.
+        None => crate::entry_on(dev, &w.name, "").map(|_| disk::umount(psboot_rt::MNT_C)).is_ok(),
+    }
+}
+
 /// The root to boot without a menu: the one with the entry the first of `wants` names, else `dev`.
 pub(crate) fn root_with(roots: &[Root], dev: &Path, wants: &[Want]) -> PathBuf {
     match spot(&looked_in(roots, dev), wants) {
@@ -83,7 +96,7 @@ pub(crate) fn pick_item(roots: &[Root], dev: &Path, wants: &[Want]) {
         log!("{}, as asked for ({})", f.item.title, f.item.id);
         restart_look(&f);
         f.plugin.picked(place, f.n);
-        crate::fail(format!("{} did not start", f.item.title));
+        crate::failed_boot(format!("{} did not start", f.item.title));
     }
 }
 
@@ -121,9 +134,18 @@ pub(crate) fn listed<'a>(roots: impl Iterator<Item = &'a Root>) -> (Vec<ui::Item
     (shown, at)
 }
 
-/// Where `w` (psboot.entry=, LoaderEntryDefault) is in a root's entries: the first [`Want::is`] takes.
+/// Where `w` (psboot.entry=, LoaderEntryDefault) is in a root's entries ([`place`]).
 pub(crate) fn entry_at(entries: &[disk::Choice], w: &Want) -> Option<usize> {
-    entries.iter().position(|e| w.is(&e.id, &e.name, e.bad))
+    place(entries, w, |e| Some((e.id.clone(), e.name.clone(), e.bad)))
+}
+
+/// The first of `list` that `w` names by its very name, else the first [`Want::is`] takes: `of` gives an entry's id,
+/// systemd-boot's name for it, and whether it is out of tries; none: no name.
+pub(crate) fn place<T>(list: &[T], w: &Want, of: impl Fn(&T) -> Option<(String, String, bool)>) -> Option<usize> {
+    let want = w.name.to_lowercase();
+    let is = |e| of(e).is_some_and(|(id, name, dead)| w.is(&id, &name, dead));
+    let exact = |e| of(e).is_some_and(|(id, name, dead)| (id == w.name || name == want) && !(w.good && dead));
+    list.iter().position(exact).or_else(|| list.iter().position(is))
 }
 
 /// Windows' and macOS' items: picking one writes the firmware's variables, a Mac's NVRAM, and restarts into that

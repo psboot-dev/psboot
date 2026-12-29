@@ -2,7 +2,7 @@
 use crate::network;
 use crate::search::SETTLED;
 use crate::stub::Stub;
-use crate::{MNT, Opts, Root, Want, bli, bls, disk, each, fail, kexec, log, measure, menu, modules};
+use crate::{MNT, Opts, Root, Want, bli, bls, disk, each, fail, kexec, log, measure, menu, modules, open};
 use crate::{Power, plugins, policy, power, program, scratch, stop, ui};
 use modules::QUIET;
 pub(crate) use psboot_formats::loader::add;
@@ -113,15 +113,15 @@ pub(crate) fn picked_on(dev: &Path, wants: &[Want]) -> (Vec<(PathBuf, bls::Entry
         failed_boot(format!("no BLS entries on {}", dev.display()));
     }
     let local = disk::Kind::of(dev) == disk::Kind::Disk;
-    let at = |w: &Want| {
-        let named = |(p, e): &(PathBuf, bls::Entry)| {
-            let dead = e.tries.is_some_and(|t| t.0 == 0);
-            w.is(&bls::mounted().entry_id(p, e), &bls::loader_id(p, e), dead) && !(local && e.missing)
-        };
-        list.iter().position(named)
+    let known = |(p, e): &(PathBuf, bls::Entry)| {
+        let dead = e.tries.is_some_and(|t| t.0 == 0);
+        (!(local && e.missing)).then(|| (bls::mounted().entry_id(p, e), bls::loader_id(p, e), dead))
     };
-    let at = wants.iter().find_map(at).unwrap_or_else(|| {
+    let at = wants.iter().find_map(|w| menu::place(&list, w, known)).unwrap_or_else(|| {
         if let Some(w) = wants.first() {
+            if open::picked().is_some() {
+                failed_boot(format!("no BLS entry {} on {}", w.name, dev.display()));
+            }
             log!("no BLS entry {}; booting the default one", w.name);
         }
         bls::mounted().default(&list)

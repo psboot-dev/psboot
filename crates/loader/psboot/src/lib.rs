@@ -70,11 +70,11 @@ pub use psboot_rt::{
 pub use psboot_ui as ui;
 pub use search::find_root;
 pub(crate) use search::{Behind, Step};
-use search::{default_root, scan};
+use search::{default_root, root_now, scan};
 
 use disk::Root;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::sync::atomic::Ordering;
 
@@ -184,6 +184,15 @@ fn held(o: &mut Opts, lost: bool, keys: ui::Listening) -> Option<ui::Hot> {
     entry
 }
 
+/// The menu in place of the entry picked in psboot-stub's, for `why`: the options `o` without it, and their root.
+fn in_the_menu(o: &mut Opts, why: String) -> Result<PathBuf, String> {
+    log!("{why}: the boot menu");
+    open::give_up(why);
+    modules::all();
+    *o = opts();
+    default_root(o)
+}
+
 /// The options again, with the config found on the way and what bootctl, systemctl and PsbootOptionsOneShot
 /// asked of this boot.
 fn reread(dev: Option<&Path>) -> Opts {
@@ -197,15 +206,15 @@ fn reread(dev: Option<&Path>) -> Opts {
 /// exiting, for the init to drop to a shell.
 pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
     setup(title, plugins);
-    let o = opts();
+    let mut asked = opts();
     kexec::lock_down();
     if policy().locked {
         log!("locked down (Secure Boot): kexec boots only signed kernels, and there is no shell or command line");
     }
     // A menu psboot.menu= asks for loads its drivers while the root is looked for; the hidden one when it comes.
-    let mut screen = (o.menu.is_some() && !no_menu(&o)).then(|| ui::start(|| load_modules("menu")));
-    each(|p| p.early(&o));
-    let mut dev = match self::plugins().iter().find_map(|p| p.find_root(&o)) {
+    let mut screen = (asked.menu.is_some() && !no_menu(&asked)).then(|| ui::start(|| load_modules("menu")));
+    each(|p| p.early(&asked));
+    let mut dev = match self::plugins().iter().find_map(|p| p.find_root(&asked)) {
         Some(d) => {
             modules::all();
             Ok(d)
@@ -213,7 +222,7 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
         None => search::disk_first().map_or_else(
             || {
                 modules::all();
-                default_root(&o)
+                default_root(&asked)
             },
             Ok,
         ),
@@ -223,9 +232,14 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
     // The options before anything in the menu changed them.
     let mut words;
     let (o, roots, args, chosen) = loop {
+        if let Err(e) = &dev
+            && open::picked().is_some()
+        {
+            dev = in_the_menu(&mut asked, e.clone());
+        }
         match &dev {
             Ok(d) => each(|p| p.found(d)),
-            Err(e) if no_menu(&o) => fail(e),
+            Err(e) if no_menu(&asked) => fail(e),
             Err(_) if menu::looking() => {}
             Err(e) => log!("{e}: nothing boots by itself"),
         }
@@ -233,7 +247,9 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
         let keys = ui::listen();
         let disks_only = modules::disks_only();
         let mut roots = scan();
-        let mut o = reread(dev.as_deref().ok());
+        // loader.conf as without an entry opened on another partition.
+        let conf = if asked.on.is_some() { root_now(&asked) } else { dev.clone().ok() };
+        let mut o = reread(conf.as_deref());
         // The root's own loader.conf asks for a menu, as one on psboot's partition would have before. Again also when
         // another thread had all drivers loaded meanwhile: what they bring was not there for all of the scan.
         if disks_only && (!no_menu(&o) || o.shell) {
@@ -247,6 +263,13 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
         {
             modules::settle(modules::QUIET);
             roots = scan();
+        }
+        if let (Some(w), Ok(at)) = (open::picked(), &dev)
+            && !menu::there(&roots, at, &w, asked.on.is_some())
+        {
+            let on = if asked.on.is_some() { format!(" on {}", at.display()) } else { String::new() };
+            dev = in_the_menu(&mut asked, format!("psboot's Linux finds no entry {}{on}", w.name));
+            continue;
         }
         words = cmdline();
         let key = held(&mut o, dev.is_err(), keys);

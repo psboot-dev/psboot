@@ -25,6 +25,7 @@ impl Root {
 }
 
 /// One of a root's entries as the menu offers it.
+#[derive(Default)]
 pub struct Choice {
     pub id: String,
     /// systemd-boot's name for it ([`loader_id`]).

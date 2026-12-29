@@ -2,9 +2,10 @@
 //! editor.
 use crate::boot::Edited;
 use crate::open::{self, Open};
+use crate::search::SETTLED;
 use crate::{
-    Opts, Picked, Place, Plugin, Root, Want, bli, bls, disk, each, keys, log, plugins, policy, scratch, themes, title,
-    ui,
+    Opts, Picked, Place, Plugin, Root, Want, bli, bls, disk, each, keys, log, modules, plugins, policy, scratch,
+    themes, title, ui,
 };
 use std::cell::RefCell;
 use std::fs;
@@ -247,9 +248,13 @@ fn in_menu(choice: ui::Choice, roots: &[Root], at: &[At], more: &[Found], late: 
     }
 }
 
-/// What to boot or start on, the first of them there is: LoaderEntrySysFail after a failure of the firmware,
-/// psboot.entry= or LoaderEntryOneShot, then the preferred and default entries ([`bli::apply`]).
+/// What to boot or start on, the first of them there is: what psboot-stub's menu has booted, alone; else
+/// LoaderEntrySysFail after a failure of the firmware, psboot.entry= or LoaderEntryOneShot, then the preferred and
+/// default entries ([`bli::apply`]).
 pub(crate) fn wanted(o: &Opts) -> Vec<Want> {
+    if let Some(w) = open::picked() {
+        return vec![w];
+    }
     let entry = o.entry.clone().map(|name| Want { name, good: false, once: o.once });
     bli::sysfail().into_iter().chain(entry).chain(o.default.iter().cloned()).collect()
 }
@@ -281,7 +286,7 @@ pub(crate) fn choose(
     let mut touched = false;
     while screen.up() {
         roots.extend(plugins().iter().flat_map(|p| p.late()));
-        let first = open.take().and_then(|open| opening(open, roots, dev, &mut resume));
+        let first = open.take().and_then(|open| opening(open, roots, &mut resume));
         let (pick, last) = match first {
             Some(pick) => (pick, None),
             None => menu(roots, dev, &want, std::mem::take(&mut resume), held.take()),
@@ -371,13 +376,26 @@ pub(crate) fn choose(
     Ended::Gone
 }
 
-/// What `open` picks as if in the menu, `dev` the partition of its entry; none for the menu, as `r` has it.
-fn opening(open: Open, roots: &[Root], dev: Option<&Path>, r: &mut Resume) -> Option<Pick> {
+/// What `open` picks as if in the menu, `on` the partition of its entry; none for the menu, as `r` has it.
+fn opening((open, on): (Open, Option<String>), roots: &mut Vec<Root>, r: &mut Resume) -> Option<Pick> {
     log!("the menu goes on from psboot-stub's: {open:?}");
     match open {
         Open::Edit(id) => {
-            let (_, all) = listed(roots.iter().filter(|x| Some(x.dev.as_path()) == dev));
-            return all.into_iter().find(|a| a.name == id).map(Pick::Edit);
+            let node = || on.as_deref().and_then(disk::find);
+            let dev = node().or_else(|| {
+                modules::settle(SETTLED);
+                node()
+            });
+            if !roots.iter().any(|x| Some(&x.dev) == dev.as_ref()) {
+                item_picked(roots, Picked::Rescan);
+            }
+            let (_, all) = listed(roots.iter().filter(|x| Some(&x.dev) == dev.as_ref()));
+            let entry = all.into_iter().find(|a| a.name == id);
+            if entry.is_none() {
+                let on = on.map(|on| format!(" on {on}")).unwrap_or_default();
+                ui::tell(title(), &format!("Cannot edit {id}"), &format!("psboot's Linux does not find it{on}."));
+            }
+            return entry.map(Pick::Edit);
         }
         Open::Unlock => {
             let f = items(Place::Entries).into_iter().find(|f| f.plugin.name() == "volumes" && !f.item.off)?;
@@ -387,7 +405,11 @@ fn opening(open: Open, roots: &[Root], dev: Option<&Path>, r: &mut Resume) -> Op
         Open::Advanced => r.advanced = Some(("", None)),
         Open::Shell => return Some(shell()),
         Open::Themes => themes::picker(console().is_some()),
-        Open::Boot(_) => {}
+        Open::Boot(id) => {
+            if let Some(why) = open::gone() {
+                ui::tell(title(), &format!("Cannot boot {id}"), why);
+            }
+        }
     }
     None
 }
@@ -464,7 +486,7 @@ mod versions;
 use editor::edit;
 use hot::{ended, kinds, typed_key};
 use items::{Found, Spot, advanced_item, looked_in, restart_look, spot};
-pub(crate) use items::{entry_at, first_of, item_ids, look_of, pick_item, root_with};
+pub(crate) use items::{entry_at, first_of, item_ids, look_of, pick_item, place, root_with, there};
 pub(crate) use items::{items, listed};
 #[cfg(test)]
 pub(crate) use submenu::looked;
@@ -520,18 +542,7 @@ mod tests {
     }
 
     fn choice(name: &str, bad: bool) -> disk::Choice {
-        disk::Choice {
-            id: format!("id-{name}"),
-            name: name.into(),
-            title: name.into(),
-            version: String::new(),
-            system: None,
-            look: Default::default(),
-            kept: None,
-            uki_url: None,
-            bad,
-            program: false,
-        }
+        disk::Choice { id: format!("id-{name}"), name: name.into(), title: name.into(), bad, ..Default::default() }
     }
 
     fn root(dev: &str, entries: &[&str]) -> Root {
@@ -567,6 +578,10 @@ mod tests {
         // Nowhere, or only on what is no disk: the default root's first.
         assert_eq!(at(boot, &["gone.conf"]), on(boot, 2));
         assert_eq!(at(boot, &["net.conf"]), on(boot, 2));
+        // What psboot-stub's menu has booted: on its partition alone, by its very name.
+        let is = |dev: &str, name: &str, on| there(&roots, Path::new(dev), &w(&[name])[0], on);
+        assert_eq!([is(boot, "a.conf", true), is(boot, "far.conf", true), is(boot, "a*", true)], [true, false, false]);
+        assert_eq!([is(boot, "far.conf", false), is(boot, "gone.conf", false)], [true, false]);
         // The one GRUB would start there.
         let saved = [Root { default: 2, ..root(boot, &["a.conf", "b.conf", "c.conf"]) }];
         let on_it = |names: &[&str]| start_on(&[&saved[0]], &saved, Path::new(boot), &w(names), 3);
@@ -594,6 +609,9 @@ mod tests {
             (entry_at(entries, &w("id-a.conf", true)), entry_at(entries, &w("b-2.conf", true))),
             (Some(0), None)
         );
+        let brackets = [e("a1.conf", false), e("a[1].conf", false)];
+        assert_eq!(entry_at(&brackets, &w("a[1].conf", false)), Some(1), "its very name before a glob");
+        assert_eq!(entry_at(&brackets, &w("a*", false)), Some(0));
         // The first that names something: the preferred one is out of tries, so the default.
         let at = |wants: &[Want]| match spot(&[&r], wants) {
             Some(Spot::Entry(_, n)) => Some(n),
