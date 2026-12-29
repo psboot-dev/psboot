@@ -47,7 +47,7 @@ echo "sendkey right" >&3
 sleep 1
 echo "sendkey ret" >&3
 found "picked Windows 11"
-for theme in default classic paint plain; do
+for theme in default classic paint plain disks; do
     got="$(found "1280x800 $theme")" && echo "$got" && [[ "$got" = *"as on Linux"* ]]
 done
 echo quit >&3

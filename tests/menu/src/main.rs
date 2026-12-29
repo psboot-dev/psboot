@@ -43,6 +43,17 @@ fn screen() -> (usize, usize, Vec<u32>) {
     }
 }
 
+/// Says whether the menu of `entries` is `on_linux`, by its sum.
+fn shown(name: &str, entries: &[Item], on_linux: u64) {
+    // Drawn, then away for news a second later: the picture stays.
+    let asked = Cell::new(0);
+    choose(entries, &|| asked.replace(asked.get() + 1) == 1);
+    let (w, h, px) = screen();
+    let same = (w, h) == SIZE && sum(&px) == on_linux;
+    println!("\nFOUND {w}x{h} {name} {}", if same { "as on Linux" } else { "ANOTHER picture" });
+    println!("sum {:#x}", sum(&px));
+}
+
 fn main() {
     psboot_ui::seed();
     psboot_rt::set_kernel_cmdline("");
@@ -50,19 +61,10 @@ fn main() {
     let entries = entries();
     for (theme, sum_on_linux) in THEMES {
         psboot_ui::themes::pick(theme);
-        // Drawn, then away for news a second later: the picture stays.
-        let asked = Cell::new(0);
-        choose(&entries, &|| asked.replace(asked.get() + 1) == 1);
-        let (w, h, px) = screen();
-        let same = (w, h) == SIZE && sum(&px) == sum_on_linux;
-        println!(
-            "\nFOUND {w}x{h} {} {}",
-            theme.unwrap_or("default"),
-            if same { "as on Linux" } else { "ANOTHER picture" }
-        );
-        println!("sum {:#x}", sum(&px));
+        shown(theme.unwrap_or("default"), &entries, sum_on_linux);
     }
     psboot_ui::themes::pick(None);
+    shown("disks", &disks(true), if cfg!(target_arch = "x86_64") { DISKS.0 } else { DISKS.1 });
     let ready = Cell::new(false);
     let picked = choose(&entries, &|| {
         if !ready.replace(true) {

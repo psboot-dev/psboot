@@ -9,6 +9,8 @@ use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Guid, Handle, Status};
 
 mod clock;
+#[cfg(feature = "svg")]
+pub(crate) mod draw_svg;
 pub(crate) mod files;
 mod gop;
 mod inputs;
@@ -134,11 +136,4 @@ pub(crate) mod logo {
     }
     pub(crate) fn park(_: Pixels, _: Turn) {}
     pub(crate) fn stop() {}
-}
-
-/// An SVG icon from a disk is a letter: nothing limits here how long one takes to draw, and in how much memory.
-pub(crate) mod disk_svg {
-    pub(crate) fn png(_: &[u8]) -> Option<std::sync::Arc<[u8]>> {
-        None
-    }
 }
