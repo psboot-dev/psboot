@@ -24,7 +24,7 @@ psboot)
 platform)
     mkdir -p work/platform
     cp "target/$arch-unknown-linux-musl/release/psboot-build" "work/platform/psboot-build-$arch"
-    cp "stub/target/$arch-unknown-uefi/release/psboot-stub.efi" "work/platform/psboot-stub-$arch.efi"
+    cp "stub/target/$arch-psboot-uefi/release/psboot-stub.efi" "work/platform/psboot-stub-$arch.efi"
     cp "plugins/target/$arch-unknown-linux-gnu/release/libpsboot_https.so" "work/platform/psboot-https-$arch.so"
     cp "target/$arch-unknown-linux-musl/release/psboot-live" "work/platform/psboot-live-$arch"
     ;;
