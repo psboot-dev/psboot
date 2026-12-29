@@ -430,9 +430,11 @@ EOF
             esp) dev=(-M q35 -device "ide-hd,drive=d") ;;
             xfs) dev=(-device virtio-scsi-pci -device "scsi-hd,drive=d") ;;
             btrfs) dev=(-device "nvme,drive=d,serial=psboot") ;;
-            ext4) dev=(-device "ide-hd,drive=d") ;;
+            # RAM above 4 GiB: SeaBIOS puts another NVMe disk's BAR at the top of the CPU's addresses.
+            ext4) dev=(-M q35 -m 3072 -device "ide-hd,drive=d" -drive "if=none,id=n,format=raw,file=null-co://,file.read-zeroes=on"
+                -device "nvme,drive=n,serial=other") ;;
         esac
-        timeout 300 "${QEMU[@]}" "${dev[@]}" -m 2048 -no-reboot -display none -serial "file:$OUT/bios-installs-$n.log" \
+        timeout 300 "${QEMU[@]}" -m 2048 "${dev[@]}" -no-reboot -display none -serial "file:$OUT/bios-installs-$n.log" \
             -drive "file=$d/$n.img,format=raw,if=none,id=d" &
         pids+=($!)
     done

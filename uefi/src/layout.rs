@@ -3,7 +3,7 @@
 /// The block U-Boot keeps using and the OS never gets: page tables, GDT, saved e820, the platform's own, stack.
 pub const RESV: u64 = 0x80_0000;
 pub const RESV_SIZE: u64 = 0x10_0000;
-/// PML5, PML4, 2 PDPTs, 66 PDs.
+/// PML5, PML4, 2 PDPTs, 66 PDs and more PDPTs.
 pub const PT_SIZE: u64 = 0x46000;
 /// The GDT's descriptor, then the GDT at +0x10.
 pub const GDT_DESC: u64 = RESV + PT_SIZE;
