@@ -6,15 +6,16 @@
 set -euo pipefail
 mkdir -p "$2"
 efi="$(realpath "$1")" out="$(realpath "$2")"
-w="$(mktemp -d)"
-trap 'kill %1 2> /dev/null || :; rm -rf "$w"' EXIT
+w="$(mktemp -d)" pid=
+trap 'kill "$pid" 2> /dev/null || :; rm -rf "$w"' EXIT
 case "$(od -An -tx2 -j $(($(od -An -tu4 -j 60 -N 4 "$efi") + 4)) -N 2 "$efi")" in
 *8664)
     qemu=(qemu-system-x86_64 -M q35 -device "VGA,xres=1280,yres=800")
     OVMF="${OVMF:-/usr/share/OVMF/OVMF_CODE_4M.fd}" boot=BOOTX64.EFI
     ;;
 *)
-    qemu=(qemu-system-aarch64 -M virt -cpu max -device "virtio-gpu-pci,xres=1280,yres=800"
+    # As in qemu/setup.sh: AAVMF 2025.11 hangs on an emulated -cpu max.
+    qemu=(qemu-system-aarch64 -M virt -cpu cortex-a72 -device "virtio-gpu-pci,xres=1280,yres=800"
         -device qemu-xhci -device usb-kbd)
     OVMF="${OVMF:-/usr/share/AAVMF/AAVMF_CODE.fd}" boot=BOOTAA64.EFI
     ;;
@@ -33,11 +34,12 @@ timeout 300 "${qemu[@]}" -smp 2 -m 1024 -nodefaults -display none -no-reboot -ne
     -drive "if=pflash,format=raw,readonly=on,file=$OVMF" -drive "if=pflash,format=raw,file=$w/vars" \
     -drive "if=none,id=d,format=raw,file=fat:rw:$w/esp" -device virtio-blk-pci,drive=d,bootindex=0 \
     -serial "file:$out/serial" -monitor stdio < "$w/keys" > "$out/monitor" &
+pid=$!
 exec 3> "$w/keys"
 # Waits for a line the program says.
 found() {
     until tr -d '\r' < "$out/serial" | grep -a "FOUND $1"; do
-        kill -0 %1 2> /dev/null || { echo "no \"$1\"" >&2 && tail -c 2000 "$out/serial" >&2 && return 1; }
+        kill -0 "$pid" 2> /dev/null || { echo "no \"$1\"" >&2 && tail -c 2000 "$out/serial" >&2 && return 1; }
         sleep 0.2
     done
 }
