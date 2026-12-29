@@ -3,7 +3,7 @@
 //! the firmware, bundle/initrd's unit, and bundle/run with PSBOOT_BUNDLE_RUN over it, which the unit puts in /run. The
 //! image's initramfs must start systemd (dracut's do), be initramfs-tools' or, for another init, have an /init that keeps
 //! the /run it finds.
-use super::{Result, bzimage, depmod, pack, run, scratch};
+use psboot_build::{PSBOOTCTL_UNITS, Result, bzimage, depmod, pack, run, scratch};
 use psboot_formats::cpio;
 use psboot_formats::kernel_bundle::{
     ARCHIVE, CMDLINE, DIR, EFI, ESP, FILE_MAX, FILES, FORMAT, KERNEL, NATIVE, OPTIONAL, RELEASE, SIGNER, SUMS, TO_RUN,
@@ -19,8 +19,6 @@ use std::path::{Component, Path, PathBuf};
 /// bundle/: paths, st_modes and bytes (a link's target).
 const BUNDLE: &[(&str, u32, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
 
-/// psbootctl's units, as [`BUNDLE`].
-const PSBOOTCTL_UNITS: &[(&str, u32, &[u8])] = include!(concat!(env!("OUT_DIR"), "/units.rs"));
 /// What those of them that put psboot on the ESP are named by.
 const UPDATE_UNIT: &str = "psboot-update.service";
 /// And when, in a bundle: a drop-in of bundle/ for it.
