@@ -28,7 +28,7 @@ pub fn kept(top: &Path, name: &str) -> Option<Vec<u8>> {
 }
 
 /// Left free on psboot's partition: a second psboot.efi, as an update writes one.
-const SPARE: u64 = 16 << 20;
+const SPARE: u64 = 20 << 20;
 
 /// Keeps `icon` as the logo `name` in psboot's cache on its partition `top`, in place of the one there; none: takes that
 /// out. Whether it was written.

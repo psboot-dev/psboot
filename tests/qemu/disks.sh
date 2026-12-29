@@ -276,15 +276,15 @@ psbootctl_runs() {
     rm -rf "$d" && mkdir -p "$d"
     PSBOOTCTL_DIR="$d/bin" sh "$PSBOOT_OUT/psboot-$ARCH.efi" --help > /dev/null
     cmp "$d/bin/psbootctl" "$PSBOOT_OUT/psbootctl-$ARCH" || { echo "psbootctl: not the UKI's"; exit 1; }
-    truncate -s 64M "$d/disk.img" && truncate -s 32M "$d/esp.img"
+    truncate -s 64M "$d/disk.img" && truncate -s 48M "$d/esp.img"
     local part=6b6f6f74-0000-4000-8000-000000000001
-    printf 'label: gpt\nstart=2048, size=65536, type=uefi, uuid=%s\nstart=67584, size=16384\n' "$part" | sfdisk -q "$d/disk.img"
+    printf 'label: gpt\nstart=2048, size=98304, type=uefi, uuid=%s\nstart=100352, size=16384\n' "$part" | sfdisk -q "$d/disk.img"
     # Non-volatile: the firmware takes no other new variable from a running system.
     { printf '\7\0\0\0' && printf %s "${part^^}" | iconv -t UTF-16LE && printf '\0\0'; } > "$d/part"
     mkfs.vfat "$d/esp.img" > /dev/null && mmd -i "$d/esp.img" ::/EFI
     dd if="$d/esp.img" of="$d/disk.img" bs=512 seek=2048 conv=notrunc status=none
     truncate -s 8M "$d/root.img" && mkfs.vfat "$d/root.img" > /dev/null
-    dd if="$d/root.img" of="$d/disk.img" bs=512 seek=67584 conv=notrunc status=none
+    dd if="$d/root.img" of="$d/disk.img" bs=512 seek=100352 conv=notrunc status=none
     cat > "$d/init" <<'EOF'
 #!/bin/busybox sh
 /bin/busybox --install -s /bin
@@ -305,7 +305,7 @@ cat /part > /sys/firmware/efi/efivars/LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6
 poweroff -f
 EOF
     echo LOGO=ctl > "$d/os-release" && printf '\211PNG' > "$d/logo.png"
-    printf '%s\n' "dir usr/share 755" "dir usr/share/pixmaps 755" "file usr/share/pixmaps/ctl.png $d/logo.png 644" \
+    printf '%s\n' "dir usr 755" "dir usr/share 755" "dir usr/share/pixmaps 755" "file usr/share/pixmaps/ctl.png $d/logo.png 644" \
         "dir etc 755" "file etc/os-release $d/os-release 644" "file init $d/init 755" "file part $d/part 644" "file psboot.efi $PSBOOT_OUT/psboot-$ARCH.efi 644" | t cpio > "$d/ctl.cpio"
     # The kernel takes a cpio after a compressed one only at a multiple of 4.
     cp "$PSBOOT_OUT/$MINIMAL.initrd" "$d/initrd" && truncate -s %4 "$d/initrd" && cat "$d/ctl.cpio" >> "$d/initrd"
@@ -320,7 +320,7 @@ EOF
         { echo "psbootctl: the ESP psboot was started from not found"; tail -30 "$OUT/psbootctl.log"; exit 1; }
     grep -aq "PSBOOTCTL-ROOT .*/EFI/psboot/psboot.efi: the same" "$OUT/psbootctl.log" ||
         { echo "psbootctl: the ESP on the root's disk not found"; tail -30 "$OUT/psbootctl.log"; exit 1; }
-    grep -aq PSBOOTCTL-LOGO "$OUT/psbootctl.log" || { echo "psbootctl: the system's logo not kept"; exit 1; }
+    grep -aq PSBOOTCTL-LOGO "$OUT/psbootctl.log" || { echo "psbootctl: the system's logo not kept"; tail -30 "$OUT/psbootctl.log"; exit 1; }
     "${QEMU[@]}" -m 2048 -smp 2 -display none -drive "file=$d/disk.img,format=raw,if=virtio" "${fw[@]}" \
         -serial "file:$OUT/psbootctl-boot.log" -pidfile "$d/pid" -daemonize
     until grep -aq 'starting Boot[0-9A-F]* "psboot" from HD(1,GPT,' "$OUT/psbootctl-boot.log"; do
