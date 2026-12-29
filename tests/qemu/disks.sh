@@ -292,6 +292,7 @@ mount -t proc proc /proc && mount -t sysfs sys /sys && mount -t devtmpfs dev /de
 for m in virtio_pci virtio_blk vfat nls_cp437 nls_iso8859_1 efivarfs; do modprobe $m 2> /dev/null; done
 mount -t efivarfs efivarfs /sys/firmware/efi/efivars
 mkdir /efi && mount -t vfat /dev/vda1 /efi && sh /psboot.efi install && /usr/local/bin/psbootctl status && echo PSBOOTCTL-INSTALLED
+cmp /efi/psboot/cache/icons/UUID=logo,@.png /usr/share/pixmaps/ctl.png && echo PSBOOTCTL-LOGO
 umount /efi
 # No ESP mounted: the one on the root's disk.
 mkdir /sysroot && mount -t vfat /dev/vda2 /sysroot
@@ -303,19 +304,23 @@ cat /part > /sys/firmware/efi/efivars/LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6
 /usr/local/bin/psbootctl update /psboot.efi | sed 's/^/PSBOOTCTL-UPDATE /'
 poweroff -f
 EOF
-    printf '%s\n' "file init $d/init 755" "file part $d/part 644" "file psboot.efi $PSBOOT_OUT/psboot-$ARCH.efi 644" | t cpio > "$d/ctl.cpio"
+    echo LOGO=ctl > "$d/os-release" && printf '\211PNG' > "$d/logo.png"
+    printf '%s\n' "dir usr/share 755" "dir usr/share/pixmaps 755" "file usr/share/pixmaps/ctl.png $d/logo.png 644" \
+        "dir etc 755" "file etc/os-release $d/os-release 644" "file init $d/init 755" "file part $d/part 644" "file psboot.efi $PSBOOT_OUT/psboot-$ARCH.efi 644" | t cpio > "$d/ctl.cpio"
     # The kernel takes a cpio after a compressed one only at a multiple of 4.
     cp "$PSBOOT_OUT/$MINIMAL.initrd" "$d/initrd" && truncate -s %4 "$d/initrd" && cat "$d/ctl.cpio" >> "$d/initrd"
     vars
     local fw=(-drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF" -drive "if=pflash,format=raw,unit=1,file=$W/vars.fd")
     timeout 300 "${QEMU[@]}" -m 2048 -smp 2 -no-reboot -display none -drive "file=$d/disk.img,format=raw,if=virtio" "${fw[@]}" \
-        -kernel "$PSBOOT_OUT/psboot-$ARCH.linux" -initrd "$d/initrd" -append "console=$CON" -serial "file:$OUT/psbootctl.log" || :
+        -kernel "$PSBOOT_OUT/psboot-$ARCH.linux" -initrd "$d/initrd" -append "console=$CON root=UUID=logo rootflags=subvol=@" \
+        -serial "file:$OUT/psbootctl.log" || :
     grep -aq PSBOOTCTL-INSTALLED "$OUT/psbootctl.log" || { echo "psbootctl: not installed"; tail -30 "$OUT/psbootctl.log"; exit 1; }
     grep -aE "^(Boot[0-9A-F]{4}|  /efi|PSBOOTCTL-UPDATE|PSBOOTCTL-ROOT)" "$OUT/psbootctl.log" | tr -d '\r'
     grep -aq "PSBOOTCTL-UPDATE .*/EFI/psboot/psboot.efi: the same" "$OUT/psbootctl.log" ||
         { echo "psbootctl: the ESP psboot was started from not found"; tail -30 "$OUT/psbootctl.log"; exit 1; }
     grep -aq "PSBOOTCTL-ROOT .*/EFI/psboot/psboot.efi: the same" "$OUT/psbootctl.log" ||
         { echo "psbootctl: the ESP on the root's disk not found"; tail -30 "$OUT/psbootctl.log"; exit 1; }
+    grep -aq PSBOOTCTL-LOGO "$OUT/psbootctl.log" || { echo "psbootctl: the system's logo not kept"; exit 1; }
     "${QEMU[@]}" -m 2048 -smp 2 -display none -drive "file=$d/disk.img,format=raw,if=virtio" "${fw[@]}" \
         -serial "file:$OUT/psbootctl-boot.log" -pidfile "$d/pid" -daemonize
     until grep -aq 'starting Boot[0-9A-F]* "psboot" from HD(1,GPT,' "$OUT/psbootctl-boot.log"; do

@@ -276,6 +276,7 @@ pub(crate) fn choose(
     let again = Path::new(scratch::AGAIN).exists();
     let mut open = open::first();
     let mut resume = Resume { secs: start(o, roots, dev), ..Default::default() };
+    logos::cached(roots);
     let mut want = wanted(o);
     let mut touched = false;
     while screen.up() {
@@ -433,6 +434,7 @@ fn item_picked(roots: &mut Vec<Root>, what: Picked) {
         Picked::Rescan => {
             let others: Vec<_> = std::mem::take(roots).into_iter().filter(|r| r.kind() == disk::Kind::Dir).collect();
             *roots = crate::scan();
+            logos::cached(roots);
             roots.extend(others);
         }
         Picked::Nothing => {}
@@ -456,6 +458,7 @@ fn found(a: &At, edited: Option<Edited>) -> Option<Chosen> {
 mod editor;
 mod hot;
 mod items;
+mod logos;
 mod submenu;
 mod versions;
 use editor::edit;
@@ -524,6 +527,7 @@ mod tests {
             version: String::new(),
             system: None,
             look: Default::default(),
+            kept: None,
             uki_url: None,
             bad,
             program: false,

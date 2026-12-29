@@ -38,7 +38,7 @@ use uefi_raw::{Handle, Status};
 type Why = &'static str;
 
 /// Directories in psboot's own that say nothing of a boot without a menu, but for a plugin in one.
-const FOR_MENU: [&str; 5] = ["plugins", "themes", "icons", "fonts", "pads"];
+const FOR_MENU: [&str; 6] = ["plugins", "themes", "icons", "fonts", "pads", "cache"];
 
 /// psboot's directory holds a plugin that a boot without a menu may need ([`unmenued`]) or a directory of a platform's,
 /// such as its kernel, or may.

@@ -3,6 +3,7 @@
 mod bios;
 mod bootvar;
 mod count;
+mod logo;
 mod m1n1;
 mod setup;
 mod update;
@@ -302,6 +303,7 @@ fn install(o: &Opts, given: Option<&str>, disk: Option<&str>) -> Result {
     if let Some((shim, p)) = mbr {
         p.write(&shim)?;
     }
+    update::keep_logo(&esp);
     if let Some(at) = entry {
         let n = bootvar::add(&at, &own, LABEL)
             .map_err(|e| format!("{e}: no boot entry made (--removable or --no-variables)"))?;
@@ -322,6 +324,7 @@ fn remove(o: &Opts) -> Result {
     }
     let _ = fs::remove_file(own.with_file_name(BEFORE));
     let _ = fs::remove_dir(own.parent().unwrap());
+    let _ = fs::remove_dir_all(esp.join("psboot/cache"));
     if efivar::there() {
         for n in bootvar::remove(&esp, &format!("\\{}", OWN.replace('/', "\\")))? {
             println!("Boot{n:04X}: removed");

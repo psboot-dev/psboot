@@ -40,6 +40,18 @@ impl System {
     }
 }
 
+/// What names the system that starts with `options` in a file's name, for what psbootctl keeps of it: its root= as it is
+/// there, else `auto`'s, and its subvolume. None for one on no disk of its own.
+pub fn kept_as(options: &[String], auto: impl FnOnce() -> Option<String>) -> Option<String> {
+    let root = root_of(options).map(String::from).or_else(auto).filter(|r| on_disk(r))?;
+    let subvol = subvol(options);
+    let name = if subvol.is_empty() { root } else { format!("{root},{subvol}") };
+    // What FAT takes.
+    let kept = |c: char| c.is_ascii_alphanumeric() || "-._=@,".contains(c);
+    let name: String = name.chars().map(|c| if kept(c) { c } else { '_' }).collect();
+    (name.len() <= 200).then_some(name)
+}
+
 /// The root= of an entry's `options`: the last counts.
 pub fn root_of(options: &[String]) -> Option<&str> {
     value(options, "root=")
@@ -93,6 +105,20 @@ mod tests {
         for root in ["", "live:CDLABEL=x", "nfs:server:/x", "/dev/nfs", "/dev/ram0", "/dev/zram0", "/dev/nbd0"] {
             assert!(!on_disk(root), "{root}");
         }
+    }
+
+    #[test]
+    fn a_file_name_for_a_system() {
+        let of = |o: &str, auto: Option<&str>| {
+            kept_as(&o.split(' ').map(String::from).collect::<Vec<_>>(), || auto.map(String::from))
+        };
+        let part = Some("PARTUUID=12-ab");
+        assert_eq!(of("root=UUID=12-ab ro", part).as_deref(), Some("UUID=12-ab"));
+        assert_eq!(of("root=UUID=1 rootflags=subvol=/@/root", None).as_deref(), Some("UUID=1,@_root"));
+        assert_eq!(of("root=/dev/mapper/a\\b:c", None).as_deref(), Some("_dev_mapper_a_b_c"));
+        assert_eq!((of("quiet", part).as_deref(), of("quiet", None)), (Some("PARTUUID=12-ab"), None));
+        assert_eq!(of("root=live:CDLABEL=x", part), None);
+        assert_eq!(of(&format!("root=LABEL={}", "x".repeat(300)), None), None);
     }
 
     #[test]

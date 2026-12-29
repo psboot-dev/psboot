@@ -135,9 +135,15 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-adva
     printf '\0\0' | dd of="$D/vmlinuz-c" bs=1 seek=$((pe + 24 + 44)) conv=notrunc status=none
     mcopy -i "$esp" "$D/vmlinuz-c" ::/
     for e in a b c; do
-        printf '%s\n' "title Entry $e" "sort-key $e" "linux /vmlinuz$([ $e != c ] || echo -c)" "initrd /final.img" "options console=$CON psboot-test=$e" > "$D/$e.conf"
+        printf '%s\n' "title Entry $e" "sort-key $e" "linux /vmlinuz$([ $e != c ] || echo -c)" "initrd /final.img" "options console=$CON psboot-test=$e$([ $e != a ] || echo " root=UUID=logo")" > "$D/$e.conf"
         mcopy -i "$esp" "$D/$e.conf" ::/loader/entries/
     done
+    # The entries' system, with a logo.
+    echo LOGO=test > "$D/os-release"
+    echo '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>' > "$D/test.svg"
+    mmd -i "$esp" ::/etc ::/usr ::/usr/share ::/usr/share/pixmaps
+    mcopy -i "$esp" "$D/os-release" ::/etc/
+    mcopy -i "$esp" "$D/test.svg" ::/usr/share/pixmaps/
     truncate -s 32M "$D/plain.img"
     printf %s "$PASS" | cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --iter-time 100 --key-file - "$D/plain.img"
     cp "$D/plain.img" "$D/token.img"
@@ -173,6 +179,8 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-adva
         diff <(pcrs tpm-direct) <(pcrs tpm-menu) || { echo "tpm-menu: not as without the menu"; exit 1; }
     restart_run stub-advanced "$D/plain.img" LoaderConfigTimeoutOneShot 60 "left,ret;psboot: the menu goes on from psboot-stub's:esc,left,left,left,ret"
     told stub-advanced "psboot: booting Entry b" || { echo "stub-advanced: not from the menu of psboot's Linux"; exit 1; }
+    mtype -i "$D/disk.img@@1M" "::/psboot/cache/icons/UUID=logo.svg" | cmp - "$D/test.svg" ||
+        { echo "stub-advanced: the menu kept no logo"; exit 1; }
     WANT=c restart_run stub-boot "$D/plain.img" LoaderConfigTimeoutOneShot 60 right,right,ret
     told stub-boot "psboot: booting Entry c" && ! told stub-boot "psboot: menu through [^t]" ||
         { echo "stub-boot: a second menu, or not by psboot's Linux"; exit 1; }

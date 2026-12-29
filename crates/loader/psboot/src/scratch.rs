@@ -21,6 +21,8 @@ pub const NO_INITRD: &str = "/tmp/psboot-no-initrd";
 pub const TYPED_INITRDS: &str = "/tmp/psboot-typed-initrds";
 /// The root the menu starts on, mounted for its loader.conf.
 pub const LOADER: &str = "/tmp/psboot-loader";
+/// The partition psboot was started from, for its cache.
+pub const CACHE: &str = "/run/psboot-cache";
 /// The ESP image an entry boots on through UEFI.
 #[cfg(feature = "uefi")]
 pub const EFI: &str = "/tmp/psboot-efi";

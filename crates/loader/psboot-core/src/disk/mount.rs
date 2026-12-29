@@ -453,6 +453,16 @@ fn unwritable_in(info: &str, at: &str, hibernated: impl FnOnce() -> bool) -> Opt
     (!replayed).then_some("it is mounted without replaying its journal")
 }
 
+/// The bytes free on the file system of `dir`.
+pub fn free(dir: &Path) -> io::Result<u64> {
+    let c = c(&dir.to_string_lossy())?;
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    match unsafe { libc::statvfs(c.as_ptr(), &mut s) } {
+        0 => Ok(s.f_bavail as u64 * s.f_frsize as u64),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
 /// Back to read-only, what was written on its disk.
 pub fn remount_ro_at(at: &CStr) -> bool {
     sys_mount(None, at, None, libc::MS_REMOUNT | libc::MS_RDONLY | KEPT, None).is_ok()

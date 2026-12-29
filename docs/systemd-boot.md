@@ -49,8 +49,8 @@ start open in psboot's Linux, which starts then. That shows its own menu instead
 the firmware, U-Boot, or where only it can tell whether there is more to boot: LVM or a RAID that no entry's `root=`
 is on, a file system that the firmware does not read and no entry's `root=` names (a `/home` of its own, unless its
 partition has the type for that), two disks with the same GUIDs, a live image. psboot's log says why. An OS's logo is
-on its root: where the firmware does not read that, the menu here has the OS's letter, or an icon pack's icon
-([themes](themes.md)).
+on its root: where the firmware does not read that, the menu here has the one kept in `psboot/cache/icons/`
+([what psboot writes](install.md#what-psboot-writes)), else the OS's letter, or an icon pack's icon ([themes](themes.md)).
 
 Without a menu it looks where psboot's Linux does on psboot's disk, of whatever kind: every XBOOTLDR, ESP, root and
 Linux data partition, in that order, at the top and in `/boot`. The firmware reads FAT; a driver in

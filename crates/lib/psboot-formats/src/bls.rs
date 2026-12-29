@@ -15,7 +15,7 @@ use core::cmp::Ordering;
 use pattern::glob;
 #[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
-pub use system::{System, root_of};
+pub use system::{System, kept_as, root_of};
 pub use uki::{TEXTS_MAX, VARS_MAX, fits, grub_vars, has_grub_vars, os_name, type2, with_uki};
 pub use version::vercmp;
 
