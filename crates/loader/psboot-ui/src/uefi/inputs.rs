@@ -16,29 +16,15 @@ use uefi_raw::protocol::console::{
 use uefi_raw::table::boot::{EventType, TimerDelay, Tpl};
 use uefi_raw::{Event as Signal, Handle, Status};
 
-/// The key that brought the menu, by its scan code and character, and when it last came: held, it repeats.
-static BEFORE: Mutex<Option<([u16; 2], Instant)>> = Mutex::new(None);
-
-/// The strokes since, and when the last came.
+/// The strokes, each a scan code and a character, and when the last came.
 static STROKES: Mutex<(Strokes, Option<Instant>)> = Mutex::new((Strokes::NONE, None));
-
-/// The longest a keyboard takes to repeat a key.
-const REPEAT: Duration = Duration::from_millis(700);
 
 /// The key `scan`, `c` was typed before the menu, which it brings: none of its keys while it repeats. What it asks for.
 pub fn typed_before(scan: u16, c: u16) -> Option<Hot> {
-    *BEFORE.lock().unwrap() = Some(([scan, c], Instant::now()));
+    *STROKES.lock().unwrap() = (Strokes::after([scan, c], true), Some(Instant::now()));
     let mut k = InputKey::default();
     (k.scan_code, k.unicode_char) = (scan, c);
     key(k).and_then(term_hot)
-}
-
-/// Whether `k` is that key again.
-fn repeats(k: &InputKey) -> bool {
-    let mut before = BEFORE.lock().unwrap();
-    let same = before.is_some_and(|(was, at)| was == [k.scan_code, k.unicode_char] && at.elapsed() < REPEAT);
-    *before = before.filter(|_| same).map(|(was, _)| (was, Instant::now()));
-    same
 }
 
 /// Does `f` while no pointer goes away: the firmware looks for that, and frees its protocol, from a timer.
@@ -135,7 +121,7 @@ impl Inputs {
     pub(crate) fn new(term: Option<Term>) -> Inputs {
         let mut inputs = Inputs::resumed(term);
         // Typed before the screen that asks: none of its answers.
-        inputs.strokes();
+        inputs.strokes(true);
         inputs.keys.clear();
         inputs
     }
@@ -187,23 +173,27 @@ impl Inputs {
         std::mem::take(&mut self.keys)
     }
 
-    fn strokes(&mut self) {
+    /// Reads what was typed; `late`: the first of it came while nobody read.
+    fn strokes(&mut self, mut late: bool) {
         let input = table().stdin;
         let mut k = InputKey::default();
         while !input.is_null() && unsafe { ((*input).read_key_stroke)(input, &mut k) } == Status::SUCCESS {
-            if repeats(&k) {
+            let (strokes, last) = &mut *STROKES.lock().unwrap();
+            let since = last.replace(Instant::now()).map_or(Duration::MAX, |l| l.elapsed());
+            let since = if std::mem::take(&mut late) { Duration::ZERO } else { since };
+            let again = strokes.again([k.scan_code, k.unicode_char], since);
+            if strokes.before {
                 self.held = true;
                 continue;
             }
-            let (strokes, last) = &mut *STROKES.lock().unwrap();
-            let since = last.replace(Instant::now()).map_or(Duration::MAX, |l| l.elapsed());
-            let again = strokes.again([k.scan_code, k.unicode_char], since);
             self.keys.extend(key(k).map(|k| (k, again)));
         }
     }
 
     /// Waits for input, `wait` at most; the keys come from [`Inputs::term`].
     pub(crate) fn events(&mut self, wait: Duration, cur: &mut Cursor) -> (Vec<Event>, Vec<Act>) {
+        self.strokes(true);
+        let wait = if self.keys.is_empty() { wait } else { Duration::ZERO };
         let input = table().stdin;
         let mut on: Vec<Signal> = staying(|| {
             self.pointers.retain(Pointer::there);
@@ -223,7 +213,7 @@ impl Inputs {
         {
             let _ = unsafe { (services().stall)(10_000) };
         }
-        self.strokes();
+        self.strokes(false);
         let acts = staying(|| {
             self.pointers.retain(Pointer::there);
             self.pointers.iter_mut().flat_map(|p| p.acts(cur)).collect()

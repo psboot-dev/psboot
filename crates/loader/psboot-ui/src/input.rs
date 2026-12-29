@@ -86,18 +86,30 @@ pub(crate) fn term_hot(k: line::Key) -> Option<bind::Hot> {
 pub(crate) struct Strokes {
     last: [u16; 2],
     repeats: bool,
+    /// The last was typed before the menu, or is that one held since.
+    pub(crate) before: bool,
 }
 
 #[cfg(any(test, target_os = "uefi"))]
 impl Strokes {
-    pub(crate) const NONE: Strokes = Strokes { last: [0; 2], repeats: false };
+    pub(crate) const NONE: Strokes = Strokes::after([0; 2], false);
+
+    pub(crate) const fn after(last: [u16; 2], before: bool) -> Strokes {
+        Strokes { last, repeats: false, before }
+    }
 
     /// Whether `key`, `since` the last one, is that one held: it comes again after half a second or so, then faster than
-    /// anyone types it. What is typed in between is another press.
+    /// anyone types it. What is typed in between is another press, but after a key from before the menu. One that came
+    /// while nobody read has no time: `since` is 0 then.
     pub(crate) fn again(&mut self, key: [u16; 2], since: Duration) -> bool {
         let ms = since.as_millis();
-        let timed = if self.repeats { ms < 400 } else { ms < 100 || (400..700).contains(&ms) };
+        let timed = match self.repeats {
+            _ if self.before => ms < 700,
+            true => ms < 200,
+            false => ms < 100 || (400..700).contains(&ms),
+        };
         self.repeats = std::mem::replace(&mut self.last, key) == key && timed;
+        self.before &= self.repeats;
         self.repeats
     }
 }
@@ -114,10 +126,18 @@ mod tests {
             strokes.iter().map(|&(k, ms)| s.again(k, Duration::from_millis(ms))).collect::<Vec<_>>()
         };
         // Held, a picture drawn meanwhile; let go and pressed again; another key.
-        assert_eq!(of(&[(d, 9000), (d, 500), (d, 92), (d, 300), (d, 0)]), [false, true, true, true, true]);
+        assert_eq!(of(&[(d, 9000), (d, 0), (d, 92), (d, 180), (d, 0)]), [false, true, true, true, true]);
         assert_eq!(of(&[(d, 9000), (d, 500), (d, 20), (d, 900), (e, 20)]), [false, true, true, false, false]);
         // Pressed quickly, or once in a while.
         assert_eq!(of(&[(d, 9000), (d, 150), (d, 200), (d, 350), (d, 800)]), [false; 5]);
+        assert_eq!(of(&[(d, 9000), (d, 500), (d, 300), (d, 300)]), [false, true, false, false]);
+        // Held since before the menu, until it is let go.
+        let mut s = Strokes::after(d, true);
+        let mut again = |ms| (s.again(d, Duration::from_millis(ms)), s.before);
+        assert_eq!(
+            [0, 300, 650, 800, 300].map(&mut again),
+            [(true, true), (true, true), (true, true), (false, false), (false, false)]
+        );
     }
 
     #[test]
