@@ -4,12 +4,16 @@
 2. Update, restart, and unlock with that.
 3. `systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=<as before> /dev/<partition>`, with `--tpm2-with-pin=yes` if it had a PIN.
 
+From 0.2.0-pre.2:
+
+- **The release has only `psboot-<arch>.zip` now**, with psboot.efi (`EFI/BOOT/BOOT<X64|AA64>.EFI`) and the plugins in it. A script that downloads one of the other files: take it from the zip, or, for the kernel, the initrds and the minimal psboot.efi, from `podman artifact pull ghcr.io/psboot-dev/psboot:<the commit's first 12 digits>`.
+
 From 0.2.0-pre.1:
 
 - **With a TPM**, the steps above count for you too: PCR 4 changes with every new psboot.efi, and 9 and 12 where psboot-stub now starts a system that psboot's menu system started before (psboot on a USB drive, eMMC or SD, kernel arguments in `psboot/config`).
 - **A kernel bundle is not updated daily any more**, but together with the OS, when bootc or rpm-ostree stages an image. A system installed from packages stages none: `sudo systemctl enable --now psboot-kernel-update.timer`. An image that nothing updates by itself: `sudo systemctl enable --now bootc-fetch-updates.timer`, after the restart into the new bundle. Now, by hand: `sudo systemctl start psboot-kernel-update.service`.
 - **You turned the bundle's updates off** (`systemctl mask psboot-kernel-update.timer`): that no longer does it. `sudo systemctl unmask psboot-kernel-update.timer && sudo systemctl mask --now psboot-kernel-staged.path psboot-kernel-due.timer`.
-- **"Update psboot" is gone from the menu**: the system updates psboot, with its kernel bundle or the psboot package. Without either, unzip the release's zip on psboot's ESP, or `sudo psbootctl update <psboot.efi>`.
+- **"Update psboot" is gone from the menu**: the system updates psboot, with its kernel bundle or the psboot package. Without either, unzip the release's zip on psboot's ESP, or elsewhere and `sudo sh <there>/EFI/BOOT/BOOTX64.EFI update`.
 - **A UEFI PC on a kernel bundle in `/var`**: psboot-stub starts more systems itself, without the bundle's kernel. `sudo psbootctl config set psboot.direct=0` before the update. A bundle that 0.2.0-pre.2 sets up needs nothing.
 - **A Mac installed with "Install from bootc" by 0.2.0-pre.1 or older** lacks its extra packages (speakers, Touch Bar). With a network: `sudo /var/lib/psboot/kernel/hook setup /`, then restart.
 - **A PS5 system that is still one of the retired `ps5-*` images**: `ps5-install switch` is gone. Before its next update: `sudo ps5-install kernel` (made from Bazzite: with `PSBOOT_KERNEL_BUNDLE=ghcr.io/psboot-dev/psboot-ps5-platform:latest-ogc` before `ps5-install`), `sudo psbootctl --graceful update /var/lib/psboot/kernel/psboot.efi`, `sudo bootc switch <the image it is made from>`, then restart.

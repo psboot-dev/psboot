@@ -39,7 +39,8 @@ fn usage() -> &'static str {
                                          whose MBR then starts it, by uboot-shim from beside <psboot.efi>
        psbootctl update [<psboot.efi>]   psboot where it is on the ESP when <psboot.efi> is newer (as bootctl
                                          update: never older) and for the same machine, with psboot/uboot-shim
-                                         and the plugins that are on the ESP from beside it, and psbootctl; the one
+                                         and the plugins that are on the ESP from beside it or the release's
+                                         unpacked zip it is in, and psbootctl; the one
                                          before stays as psboot.efi.old where there is room;
                                          --graceful: no error without an ESP or psboot on it
        psbootctl remove                  EFI/psboot and its boot entries, or the MBR's boot code, for the one before
@@ -195,6 +196,14 @@ fn source(given: Option<&str>) -> Result<(PathBuf, Vec<u8>)> {
         return Err(format!("{}: not psboot", p.display()));
     }
     Ok((p, b))
+}
+
+/// The file `name` that comes with the psboot.efi `src`: beside it, else in `dir` of the release's zip `src` is in.
+fn comes_with(src: &Path, name: &str, dir: &str) -> PathBuf {
+    let beside = src.with_file_name(name);
+    let top = src.ancestors().nth(3).filter(|_| src.ends_with(REMOVABLE));
+    let zip = top.map(|t| t.join(dir).join(name)).filter(|z| !beside.is_file() && z.is_file());
+    zip.unwrap_or(beside)
 }
 
 /// `data` at `p`, all or nothing.

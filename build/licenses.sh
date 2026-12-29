@@ -31,7 +31,7 @@ crates() {
         echo "$PSBOOT_LICENSE_KERNEL"
     else
         row Linux "$kernel" GPL-2.0-only \
-            "https://cdn.kernel.org/pub/linux/kernel/v${kernel%%.*}.x/linux-$kernel.tar.xz, unmodified, configured by psboot-<arch>.config"
+            "https://cdn.kernel.org/pub/linux/kernel/v${kernel%%.*}.x/linux-$kernel.tar.xz, unmodified, configured by psboot's kernel/<arch>.config"
     fi
     if [ -f "$bb.source" ]; then
         row BusyBox "$(ver busybox)" GPL-2.0-only "$(cat "$bb.source")"

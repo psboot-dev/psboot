@@ -17,13 +17,15 @@ The machines that need a kernel and firmware of their own, the PlayStation 5 and
 ## Install
 
 To try it, unpack `psboot-x86_64.zip` of the [newest release](https://github.com/psboot-dev/psboot/releases/latest)
-onto a FAT USB drive. Next to another boot loader, from Linux, the `.efi` installs itself:
+onto a FAT USB drive (arm64: `psboot-aarch64.zip`, with `BOOTAA64.EFI`). Next to another boot loader, from Linux, the
+`.efi` in it installs itself:
 
 ```sh
-curl -LO https://github.com/psboot-dev/psboot/releases/latest/download/psboot-x86_64.efi
+curl -LO https://github.com/psboot-dev/psboot/releases/latest/download/psboot-x86_64.zip
 curl -LO https://github.com/psboot-dev/psboot/releases/latest/download/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
-sudo sh psboot-x86_64.efi install
+unzip psboot-x86_64.zip -d psboot
+sudo sh psboot/EFI/BOOT/BOOTX64.EFI install
 ```
 
 Or from a package, on Fedora and EL 9 and 10:
@@ -41,7 +43,7 @@ A BIOS PC, updates, the way back and the menu's keys: [docs/install.md](docs/ins
 | | |
 |---|---|
 | [docs/install.md](docs/install.md) | installing, packages, updates, the menu's keys, what psboot writes to a disk |
-| [docs/files.md](docs/files.md) | the files of a release, and its versions |
+| [docs/files.md](docs/files.md) | the files of a release and on ghcr.io, and the versions |
 | [docs/options.md](docs/options.md) | `psboot.*` options, `loader.conf`, boot counting, `psbootctl` |
 | [docs/systemd-boot.md](docs/systemd-boot.md) | where psboot is not as systemd-boot |
 | [docs/themes.md](docs/themes.md) | themes, psboot's own and BURG's |

@@ -1,5 +1,7 @@
 //! `psbootctl update`: the psboot on an ESP, and what comes with it, made a newer one.
-use crate::{Opts, REMOVABLE, Result, bios, esp, given_esp, loader_of, m1n1, put, read, refresh_self, source};
+use crate::{
+    Opts, REMOVABLE, Result, bios, comes_with, esp, given_esp, loader_of, m1n1, put, read, refresh_self, source,
+};
 use psboot_blk::{probe::probe, root::Disks, root::Sysfs};
 use psboot_core::{home, version};
 use psboot_formats::pe;
@@ -187,7 +189,7 @@ fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool)
         if wrote {
             files.extend(boot_bin(esp, src)?);
         }
-        let (from, to) = (src.with_file_name("uboot-shim"), esp.join(SHIM));
+        let (from, to) = (comes_with(src, "uboot-shim", "psboot"), esp.join(SHIM));
         if from.is_file() && to.is_file() {
             files.extend(changed(&from, to)?);
         }
@@ -290,12 +292,12 @@ pub fn plugins(esp: &Path) -> Vec<PathBuf> {
     v
 }
 
-/// Each plugin on the ESP made the one of its name beside `src`, which the psboot there loads: none is added. One
+/// Each plugin on the ESP made the one of its name that comes with `src`, which the psboot there loads: none is added. One
 /// without a file there is left, and named when `said`.
 fn newer_plugins(esp: &Path, src: &Path, said: bool) -> Result<Vec<File>> {
     let mut files = vec![];
     for to in plugins(esp) {
-        let from = src.with_file_name(to.file_name().unwrap());
+        let from = comes_with(src, &to.file_name().unwrap().to_string_lossy(), "psboot/plugins");
         if from.is_file() {
             files.extend(changed(&from, to)?);
         } else if said {
@@ -305,9 +307,9 @@ fn newer_plugins(esp: &Path, src: &Path, said: bool) -> Result<Vec<File>> {
     Ok(files)
 }
 
-/// That psboot has no Wi-Fi on `esp`: its plugin is only beside `src`.
+/// That psboot has no Wi-Fi on `esp`: its plugin only comes with `src`.
 fn no_wifi(esp: &Path, src: &Path) -> Option<String> {
-    let from = src.with_file_name(format!("psboot-{}-wifi.psb", std::env::consts::ARCH));
+    let from = comes_with(src, &format!("psboot-{}-wifi.psb", std::env::consts::ARCH), "psboot/plugins");
     let there = plugins(esp).iter().any(|p| p.to_string_lossy().ends_with("wifi.psb"));
     let how = "psbootctl install --plugins";
     (from.is_file() && !there)
@@ -532,6 +534,15 @@ mod tests {
         assert!(no_wifi(&esp, &src).unwrap().contains(&wifi));
         put(&esp.join("psboot").join(&wifi), b"old").unwrap();
         assert_eq!(no_wifi(&esp, &src), None);
+        // The release's zip, unpacked, has them in psboot/plugins.
+        let src = d.join("zip").join(REMOVABLE);
+        for f in ["a.psb", &wifi] {
+            put(&d.join("zip/psboot/plugins").join(f), b"zip").unwrap();
+        }
+        let files = newer_plugins(&esp, &src, true).unwrap();
+        assert_eq!(files.iter().map(|f| &f.data[..]).collect::<Vec<_>>(), [b"zip", b"zip"]);
+        fs::remove_file(esp.join("psboot").join(&wifi)).unwrap();
+        assert!(no_wifi(&esp, &src).unwrap().contains("zip/psboot/plugins/"));
         fs::remove_dir_all(&d).unwrap();
     }
 }

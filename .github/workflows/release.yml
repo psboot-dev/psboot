@@ -1,8 +1,9 @@
 name: release
 
-# A release at its tag v<version>: the files of tests.yml's nightly release, for x86_64 and arm64, with no build id,
-# on a GitHub release of that tag (a prerelease for a version with a -, v0.2.0-pre.0). Run by hand, it builds the same
-# files as this run's artifacts, and with `release` it makes the release too, and its tag if there is none.
+# A release at its tag v<version>: psboot-<arch>.zip of x86_64 and arm64, with no build id, and SHA256SUMS, as tests.yml's
+# nightly release, on a GitHub release of that tag (a prerelease for a version with a -, v0.2.0-pre.0). Run by hand, it
+# builds the same files as this run's artifacts (the single files too), and with `release` it makes the release too, and
+# its tag if there is none.
 on:
   push:
     tags: ["v[0-9]*"]
@@ -150,7 +151,7 @@ jobs:
           path: work/psboot
           compression-level: 0
 
-  # tests.yml's nightly files and SHA256SUMS, as one artifact; then the release, with .github/release-notes.md
+  # The release's files (.github/assets.sh) as one artifact; then the release, with .github/release-notes.md
   # above the pull requests since the last one.
   release:
     needs: [version, build]
@@ -168,13 +169,11 @@ jobs:
           pattern: psboot-*64
           merge-multiple: true
           path: psboot
-      - run: |
-          (cd psboot && sha256sum -- * > SHA256SUMS)
-          ls -l psboot
+      - run: sh repo/.github/assets.sh psboot assets
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: psboot-${{ needs.version.outputs.version }}
-          path: psboot
+          path: assets
           compression-level: 0
       - name: The release
         if: github.event_name == 'push' || inputs.release
@@ -185,7 +184,7 @@ jobs:
         run: |
           case $VERSION in *-*) pre=--prerelease ;; *) pre='' ;; esac
           # GitHub makes a missing tag on --target. It may refuse once main has moved on: then run this on main again.
-          gh release create "v$VERSION" psboot/* --target "$GITHUB_SHA" --title "psboot $VERSION" \
+          gh release create "v$VERSION" assets/* --target "$GITHUB_SHA" --title "psboot $VERSION" \
             --notes-file repo/.github/release-notes.md --generate-notes $pre
 
   # COPR builds a release from here: GitHub's own webhook cannot tell v0.2.0-pre.0 from a release, and a prerelease
