@@ -1,4 +1,4 @@
-# Not for main: namiOS' own ARM ISO on a Mac's kernel bundle in QEMU, with the psboot a tests run of this branch built.
+# Not for main: namiOS' own ARM ISO on a Mac's kernel bundle in QEMU, with that bundle's psboot (platforms PR 137).
 name: namios-arm
 
 on:
@@ -14,7 +14,6 @@ permissions:
   packages: read
 
 env:
-  RUN: 52414047734
   ISO: https://namios.dev/releases/0.51.0/namios-0.51.0-aarch64.iso
   SHA: 3f1a7713018121fed572238d5618e651534601d34d7b6c04187f223a9f1ccab7
 
@@ -33,12 +32,14 @@ jobs:
           sudo mount -o loop,ro "$(find iso -name '*.squashfs' | head -1)" root
           cat > align.sh <<'S'
           for f; do
-              readelf -lW "$f" 2>/dev/null | awk -v f="$f" '$1 == "LOAD" { a = strtonum($NF); if (!m || a < m) m = a } END { if (m && m < 16384) print m, f }'
+              readelf -lW "$f" 2>/dev/null | awk -v f="$f" '$1 == "LOAD" { a = strtonum($NF); if (!m || a < m) m = a } END { if (m) print m, f }'
           done
           S
           sudo apt-get install -y -qq gawk binutils > /dev/null
-          sudo find root/nix/store -type f \( -perm /111 -o -name '*.so*' \) -size +4k -print0 | sudo xargs -0 -P 4 -n 200 bash align.sh > bad
-          wc -l < bad
+          sudo find root/nix/store -type f \( -perm /111 -o -name '*.so*' \) -size +4k -print0 | sudo xargs -0 -P 4 -n 200 bash align.sh > all
+          cut -d" " -f1 all | sort -n | uniq -c
+          awk '$1 < 16384' all > bad
+          sudo grep -rlF "Unsupported system page size" root/nix/store | sed "s,root/nix/store/[a-z0-9]*-,," | head -40 || :
           sed 's,root/nix/store/[a-z0-9]*-,,; s,^[0-9]* ,,' bad | cut -d/ -f1 | sort | uniq -c | sort -rn | head -80
           echo "--- programs"; grep -E '/(bin|libexec)/' bad | sed 's,root/nix/store/[a-z0-9]*-,,' | head -80
 
@@ -53,14 +54,12 @@ jobs:
           curl -fL --retry 3 -sS -o namios.iso "$ISO" & iso=$!
           sh .github/apt.sh install qemu-system-arm qemu-efi-aarch64 zstd cpio mtools socat podman
           echo "$GITHUB_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          b=ghcr.io/psboot-dev/psboot-asahi-platform:pre
+          b=ghcr.io/psboot-dev/psboot-asahi-platform:pr-137
           podman artifact pull -q "$b"
           mkdir bundle && podman artifact extract "$b" bundle
           ls -l bundle; cat bundle/release bundle/cmdline
           wait $iso
           echo "$SHA  namios.iso" | sha256sum -c
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: psboot-aarch64, path: psboot-out, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
       - name: Boot
         run: |
           t=run/usr/lib/psboot-kernel/run
@@ -91,7 +90,7 @@ jobs:
           [ -e bundle/digests ] || echo sha256:kernel > bundle/digests
           printf '%s\n' systemd.show_status=1 loglevel=6 >> bundle/cmdline
           mkdir -p home/EFI/BOOT home/psboot
-          cp psboot-out/psboot-aarch64.efi home/EFI/BOOT/BOOTAA64.EFI
+          cp bundle/psboot.efi home/EFI/BOOT/BOOTAA64.EFI
           mv bundle home/psboot/kernel
           mib=$(($(du -sm home | cut -f1) + 128))
           truncate -s "$((mib + 2))M" psboot.img
@@ -102,13 +101,16 @@ jobs:
           # 16K pages need a CPU with them; AAVMF hangs on an emulated -cpu max.
           timeout 2700 qemu-system-aarch64 -M virt -cpu cortex-a76 -accel tcg,thread=multi -smp 4 -m 8192 -no-reboot -display none \
             -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd \
-            -drive if=pflash,format=raw,unit=1,file=vars.fd -drive file=psboot.img,format=raw,if=virtio \
+            -drive if=pflash,format=raw,unit=1,file=vars.fd -drive file=psboot.img,format=raw,if=none,id=psboot \
+            -device virtio-blk-pci,drive=psboot,bootindex=0 \
             -device qemu-xhci -drive file=namios.iso,format=raw,if=none,id=iso,readonly=on -device usb-storage,drive=iso \
             -device usb-kbd -device usb-tablet -device virtio-gpu-pci -device virtio-rng-pci -nic user,model=virtio-net-pci \
             -serial file:serial -monitor unix:mon,server,nowait &
-          q=$! shot=0 last=
+          q=$! shot=0 n=0
           while kill -0 $q 2>/dev/null; do
             sleep 5
+            n=$((n + 1))
+            [ $((n % 24)) != 0 ] || [ $shot = 1 ] || echo 'screendump last.ppm' | socat - UNIX-CONNECT:mon > /dev/null || :
             if [ $shot = 0 ] && grep -aq 'PSBOOT-TEST shoot' serial; then
               echo 'screendump shot.ppm' | socat - UNIX-CONNECT:mon > /dev/null; shot=1
             fi
@@ -120,6 +122,7 @@ jobs:
         run: |
           tail -c 60000 log 2>/dev/null || tail -c 60000 serial
           sh .github/apt.sh install imagemagick > /dev/null
+          [ -s shot.ppm ] || mv last.ppm shot.ppm
           [ ! -s shot.ppm ] || { convert shot.ppm -resize 1280x -quality 70 shot.jpg; echo "SHOT-BEGIN"; base64 -w 200 shot.jpg | sed 's/^/SHOT /'; }
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
