@@ -42,17 +42,18 @@ psboot-stub starts the entry itself (`direct` in [Options](options.md)), and doe
 entry, command line, initrds, DeviceTree, counted boot, random seed and variables. `tests/direct.sh` boots one disk
 with both and compares them.
 
-The menu is psboot-stub's too, the same as that of psboot's Linux and by the same code, with the entries of every
-disk. Advanced, an entry's editor, the command line, a LUKS volume to unlock and an entry that it does not start open
-in psboot's Linux, which starts then. Windows is not in it: the firmware's own boot menu starts that, or the `windows`
-plugin in the menu of psboot's Linux. That shows its own menu instead of this one with a game pad, `psboot.ui=text`,
-loader.conf's `beep`, a plugin (`.psb`) or `connection.json` in psboot's directory, no graphics or no keyboard from
-the firmware (a tablet: touch alone does not do), U-Boot, macOS on a volume that the firmware reads, or where only it
-can tell whether there is more to boot: LVM or a RAID that no entry's `root=` is on, a file system that the firmware
-does not read and no entry's `root=` names (a `/home` of its own, unless its partition has the type for that), two disks
-with the same GUIDs, a live image. psboot's log says why. An OS's logo is on its root: where the firmware does not read
-that, the menu here has the one kept in `psboot/cache/icons/`
-([what psboot writes](install.md#what-psboot-writes)), else the OS's letter, or an icon pack's icon ([themes](themes.md)).
+The menu is psboot-stub's too, the same as that of psboot's Linux and by the same code, with the entries of every disk:
+psboot's own first, then USB and other removable drives, then the rest. Advanced, an entry's editor, the command line,
+a LUKS volume to unlock and an entry that it does not start open in psboot's Linux, which starts then. Windows is
+not in it: the firmware's own boot menu starts that, or the `windows` plugin in the menu of psboot's Linux. That
+shows its own menu instead of this one with a game pad, `psboot.ui=text`, loader.conf's `beep`, a plugin (`.psb`)
+or `connection.json` in psboot's directory, no graphics or no keyboard from the firmware (a tablet: touch alone
+does not do), U-Boot, macOS on a volume that the firmware reads, or where only it can tell whether there is more
+to boot: LVM or a RAID that no entry's `root=` is on, a file system that the firmware does not read and no entry's
+`root=` names (a `/home` of its own, unless its partition has the type for that), two disks with the same GUIDs,
+a live image. psboot's log says why. An OS's logo is on its root: where the firmware does not read that, the menu
+here has the one kept in `psboot/cache/icons/` ([what psboot writes](install.md#what-psboot-writes)), else the
+OS's letter, or an icon pack's icon ([themes](themes.md)).
 
 Without a menu it looks where psboot's Linux does on psboot's disk, of whatever kind: every XBOOTLDR, ESP, root and
 Linux data partition, in that order, at the top and in `/boot`. The firmware reads FAT; a driver in
@@ -72,6 +73,7 @@ What differs then:
 - an entry that does not start, or an EFI program that ends, gets psboot's menu, where systemd-boot shows its own
 - Windows and an entry with `efi-next-boot` start after a restart, from psboot's Linux
 - the firmware's logo stays, where psboot's Linux shows the entry's icon
+- of all disks together 1024 entries at most, with 16 MiB of text: the rest is left out, and the log says so
 - Windows is in `bootctl list` only when it is on the ESP psboot is on, as with systemd-boot; the `windows` plugin
   finds it on every disk; macOS (`auto-osx`) is not in it
 - a plugin that does not say a boot without a menu does without it takes psboot's Linux; those in the release say so
@@ -86,7 +88,8 @@ does from its menu, with options for one boot and where the firmware finds no ke
   LUKS2 volume by one of these PCRs (`systemd-cryptenroll`; a signed or pcrlock policy counts), it restarts for
   psboot-stub to start the entry picked, with the PCRs of a boot without a menu. It does not where the menu always
   shows: a game pad, or a drive with LVM or a live image, plugged in for one boot has that boot ask for the passphrase.
-  Nor for an entry that was edited or that psboot-stub does not start, or options for one boot: where those must not
+  Nor for an entry that was edited or that psboot-stub does not start, options for one boot, or an entry picked after
+  an EFI program or another entry came back to psboot-stub's menu: where those must not
   ask, a disk bound to one of these needs `psboot.direct=0`, so that every boot goes one way
 - what psboot's Linux measures is not in the firmware's event log, as Linux cannot add to it: a replay of the log
   (`systemd-pcrlock`, `tpm2_eventlog`) does not give the PCRs' values
