@@ -7,6 +7,8 @@ pub use files::FILES;
 #[cfg(feature = "net")]
 pub use files::{address, get};
 pub use objects::notes;
+#[cfg(feature = "net")]
+pub(crate) use objects::others;
 
 #[cfg(all(test, feature = "net"))]
 mod tests {

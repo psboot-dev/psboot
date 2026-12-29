@@ -215,7 +215,7 @@ pub fn get(url: &str, to: &Path, max: u64, headers: &[String]) -> std::io::Resul
 /// The .psb files left out, and why.
 fn left_out() -> Vec<(String, String)> {
     #[cfg(feature = "plugins")]
-    return psboot_psb::left_out();
+    return psboot_psb::left_out().into_iter().chain(crate::plugins::others()).collect();
     #[cfg(not(feature = "plugins"))]
     vec![]
 }

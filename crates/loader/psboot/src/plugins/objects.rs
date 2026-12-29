@@ -166,6 +166,13 @@ pub fn notes() -> Vec<String> {
     files.chain(others).collect()
 }
 
+/// The .psb files with a plugin made for another psboot, as [`psboot_psb::left_out`] has those left out.
+#[cfg(feature = "net")]
+pub(crate) fn others() -> Vec<(String, String)> {
+    let others = FILES.others.lock().unwrap();
+    others.iter().map(|n| (crate::network::psb(n), "it is for another version of psboot".into())).collect()
+}
+
 /// The name of plugin `k`, for a message.
 pub(super) fn name_of(k: usize) -> String {
     let loaded = FILES.objects.lock().unwrap().get(k).map(|p| p.name.clone());
