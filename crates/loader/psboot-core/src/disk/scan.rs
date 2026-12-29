@@ -7,7 +7,7 @@ use crate::bls;
 use psboot_blk::gpt;
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
-use psboot_formats::bls::{loader_id, options};
+use psboot_formats::bls::{TEXTS_MAX, loader_id, options};
 use psboot_rt::{MNT, MNT_C, mapped};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -135,6 +135,7 @@ pub fn node(spec: &str) -> Option<PathBuf> {
 pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
     let parts = Sysfs.partitions();
     let (mut roots, mut looks, mut systems) = (vec![], Looks::default(), Systems::default());
+    let mut texts = TEXTS_MAX;
     // The roots without entries, and the root= of the others' entries, each with its device.
     let (mut unlisted, mut named): (Vec<PathBuf>, Vec<(PathBuf, Option<String>)>) = (vec![], vec![]);
     let mut shared = vec![];
@@ -153,7 +154,7 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
         }
         each(&dev, Path::new(MNT));
         crate::config::found(&dev, Path::new(MNT), crate::home::on(&dev, Path::new(MNT)).as_deref());
-        let (list, listed) = bls::mounted().entries_listed();
+        let (list, listed) = bls::mounted().entries_listed(&mut texts);
         let list: Vec<_> = list.into_iter().filter(|(_, e)| !e.missing).collect();
         if !list.is_empty() {
             if !listed {
@@ -172,10 +173,11 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
                 .into_iter()
                 .find(|n| !n.is_empty())
                 .map_or_else(|| dev.display().to_string(), String::from);
+            let id = bls::mounted().entry_ids();
             let entries = list
                 .iter()
                 .map(|(c, e)| Choice {
-                    id: bls::mounted().entry_id(c, e),
+                    id: id(c, e),
                     name: loader_id(c, e),
                     // As systemd-boot sorts it: last, out of tries.
                     title: match e.tries {

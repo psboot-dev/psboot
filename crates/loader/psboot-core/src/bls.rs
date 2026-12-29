@@ -7,11 +7,12 @@ use crate::{rooted, uki};
 use psboot_bootcfg::grub;
 pub use psboot_formats::bls::root_of;
 use psboot_formats::bls::{
-    Entry, TEXTS_MAX, UKI_DIRS, counter, entry_file, grub_named, id_by, loader_id, named, next, walk, words,
+    Entry, TEXTS_MAX, UKI_DIRS, counter, entry_file, entry_files, fits, grub_named, id_by, loader_id, named, next,
+    walk, words,
 };
 use psboot_rt::{MNT, log};
-use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::cell::{LazyCell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fs;
 use std::io::{self, Write};
@@ -88,13 +89,14 @@ pub fn mounted() -> Mounted<'static> {
 impl<'a> Mounted<'a> {
     /// Every entry, in boot order; of a file system without any, what it boots without ([`Mounted::unlisted`]).
     pub fn entries(self) -> Vec<(PathBuf, Entry)> {
-        self.entries_listed().0
+        self.entries_listed(&mut TEXTS_MAX.clone()).0
     }
 
-    /// [`Mounted::entries`], and whether they are its Boot Loader Specification entries, not [`Mounted::unlisted`]'s.
-    pub(crate) fn entries_listed(self) -> (Vec<(PathBuf, Entry)>, bool) {
+    /// [`Mounted::entries`], and whether they are its Boot Loader Specification entries, not [`Mounted::unlisted`]'s;
+    /// `texts`: what is left of [`TEXTS_MAX`].
+    pub(crate) fn entries_listed(self, texts: &mut usize) -> (Vec<(PathBuf, Entry)>, bool) {
         let tree = self.walked();
-        let Ok(found) = walk::entries(&tree, &mut TEXTS_MAX.clone());
+        let Ok(found) = walk::entries(&tree, texts);
         let (dir, unset) = tree.unset.into_inner();
         if !unset.is_empty() {
             let names = unset.iter().take(8).map(|n| format!("${n}")).collect::<Vec<_>>().join(" ");
@@ -105,7 +107,14 @@ impl<'a> Mounted<'a> {
         if v.is_empty()
             && let Some((uuid, subvolume)) = crate::disk::whole(self.0)
         {
-            return (self.unlisted(&uuid, subvolume.as_deref()), false);
+            let mut v = self.unlisted(&uuid, subvolume.as_deref());
+            let len = |e: &Entry| entry_files(e).iter().chain(&e.options).chain(&e.title).map(String::len).sum();
+            let n = v.iter().take_while(|(_, e)| fits(len(e), texts)).count();
+            if n < v.len() {
+                log!("{} entries of {} left out: too many, or too much text in them", v.len() - n, self.0.display());
+                v.truncate(n);
+            }
+            return (v, false);
         }
         (v, true)
     }
@@ -212,30 +221,45 @@ impl<'a> Mounted<'a> {
     /// The same entry after updates: as a [`Layout`] knows it, else the file name; a UKI in EFI/Linux whose name
     /// one in boot/EFI/Linux has too, as EFI/Linux/<name>.
     pub fn entry_id(self, conf: &Path, e: &Entry) -> String {
-        let args: Vec<&str> = words(e).collect();
-        let name = conf.file_name().unwrap_or_default().to_string_lossy();
-        let stem = || {
-            let dir = if e.id.is_none() && self.namesake(conf) { format!("{}/", UKI_DIRS[1]) } else { String::new() };
-            dir + &id_by(&name, e)
-        };
-        layout(|l| l.id(self.0, &args)).unwrap_or_else(stem)
+        self.entry_ids()(conf, e)
     }
 
-    /// Whether `file` is a UKI in EFI/Linux, and boot/EFI/Linux has another by its name, which systemd-boot names
-    /// as it does (an ESP's and an XBOOTLDR's).
-    fn namesake(self, file: &Path) -> bool {
+    /// [`Mounted::entry_id`] of several entries.
+    pub fn entry_ids(self) -> impl Fn(&Path, &Entry) -> String {
         let plain = |p: &Path| counter(&p.file_name().unwrap_or_default().to_string_lossy()).0.to_lowercase();
-        let id = |p: &Path| self.uki(p).as_deref().and_then(file_id);
-        let [boot, top] = UKI_DIRS.map(|d| self.real(d));
-        file.parent().is_some_and(|d| Some(d) == top.as_deref())
-            && files(&boot.unwrap_or_default(), "efi").iter().any(|o| plain(o) == plain(file) && id(o) != id(file))
+        let top = self.real(UKI_DIRS[1]);
+        // The UKIs in boot/EFI/Linux by their names.
+        let boot = LazyCell::new(move || {
+            let mut v = BTreeMap::<String, Vec<PathBuf>>::new();
+            for f in files(&self.real(UKI_DIRS[0]).unwrap_or_default(), "efi") {
+                v.entry(plain(&f)).or_default().push(f);
+            }
+            v
+        });
+        // Whether `file` is a UKI in EFI/Linux, and boot/EFI/Linux has another by its name, which systemd-boot names
+        // as it does (an ESP's and an XBOOTLDR's).
+        let namesake = move |file: &Path| {
+            let id = |p: &Path| self.uki(p).as_deref().and_then(file_id);
+            file.parent().is_some_and(|d| Some(d) == top.as_deref())
+                && boot.get(&plain(file)).is_some_and(|others| others.iter().any(|o| id(o) != id(file)))
+        };
+        move |conf, e| {
+            let args: Vec<&str> = words(e).collect();
+            let name = conf.file_name().unwrap_or_default().to_string_lossy();
+            let stem = || {
+                let dir = if e.id.is_none() && namesake(conf) { format!("{}/", UKI_DIRS[1]) } else { String::new() };
+                dir + &id_by(&name, e)
+            };
+            layout(|l| l.id(self.0, &args)).unwrap_or_else(stem)
+        }
     }
 
     /// psboot.entry=: the entry of `list`, the root's, that `want` names ([`named`]); else [`Mounted::default`].
     pub fn pick<'l>(self, list: &'l [(PathBuf, Entry)], want: Option<&str>) -> Result<&'l (PathBuf, Entry), String> {
         let first = || list.get(self.default(list)).ok_or_else(|| "no BLS entries".to_string());
         let Some(want) = want else { return first() };
-        match list.iter().find(|(p, e)| named(&self.entry_id(p, e), &loader_id(p, e), want)) {
+        let id = self.entry_ids();
+        match list.iter().find(|(p, e)| named(&id(p, e), &loader_id(p, e), want)) {
             Some(x) => Ok(x),
             None => {
                 log!("no BLS entry {want}; booting the default one");
@@ -270,7 +294,7 @@ impl<'a> Mounted<'a> {
 struct Walked<'a> {
     root: Mounted<'a>,
     /// The UKIs read: one in another directory too (boot/ is a link to the root, as on a /boot of its own) is one.
-    seen: RefCell<Vec<(u64, u64)>>,
+    seen: RefCell<BTreeSet<(u64, u64)>>,
     /// The directory of the entries with names that no grubenv sets, and these.
     unset: RefCell<(PathBuf, BTreeSet<String>)>,
 }
@@ -297,9 +321,7 @@ impl walk::Tree for Walked<'_> {
     fn uki(&self, at: &PathBuf) -> Option<(PathBuf, String)> {
         let efi = format!("/{}", at.strip_prefix(self.root.0).ok()?.to_string_lossy());
         let file = self.root.uki(at)?;
-        let id = file_id(&file).filter(|f| !self.seen.borrow().contains(f))?;
-        self.seen.borrow_mut().push(id);
-        Some((file, efi))
+        self.seen.borrow_mut().insert(file_id(&file)?).then_some((file, efi))
     }
 
     fn open(&self, at: &PathBuf) -> io::Result<fs::File> {
@@ -465,7 +487,7 @@ pub fn title(conf: &Path, e: &Entry) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psboot_formats::bls::{entry_files, options, with_uki};
+    use psboot_formats::bls::{options, with_uki};
 
     #[test]
     fn the_last_root_and_its_subvolume() {

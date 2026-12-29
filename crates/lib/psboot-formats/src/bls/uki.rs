@@ -56,12 +56,14 @@ pub fn type2(info: Info, n: u32, state: impl Fn(&str) -> bool) -> Option<Entry> 
     Some(with_uki(Entry { sort_key, profile: n, ..Default::default() }, Some(info)))
 }
 
-/// The most bytes of text that entries take from UKIs, of one root or, in psboot-stub, of one disk.
+/// The most bytes of text that the entries of one root, or of all in one menu, have.
 pub const TEXTS_MAX: usize = 16 << 20;
+/// What an entry takes of these beside its texts, so that there are 1024 at most.
+const EACH: usize = 16 << 10;
 
-/// Whether the texts of `info` are within `room`, from [`TEXTS_MAX`], which they are taken from.
-pub fn fits(info: &Info, room: &mut usize) -> bool {
-    let left = room.checked_sub(info.cmdline.len() + info.osrel.len() + info.profile.len());
+/// Whether an entry with `texts` bytes of text is within `room`, from [`TEXTS_MAX`], which it is taken from.
+pub fn fits(texts: usize, room: &mut usize) -> bool {
+    let left = room.checked_sub(EACH + texts);
     *room = left.unwrap_or(*room);
     left.is_some()
 }
@@ -157,11 +159,9 @@ mod tests {
     }
 
     #[test]
-    fn texts_of_ukis_come_to_only_so_much() {
-        let text = |n| "x".repeat(n);
-        let info = Info { cmdline: text(6), osrel: text(3), profiles: 1, profile: text(1) };
-        let mut room = 25;
-        assert_eq!([(); 3].map(|_| fits(&info, &mut room)), [true, true, false]);
+    fn texts_come_to_only_so_much() {
+        let mut room = 2 * EACH + 25;
+        assert_eq!([(); 3].map(|_| fits(10, &mut room)), [true, true, false]);
         assert_eq!(room, 5);
     }
 
