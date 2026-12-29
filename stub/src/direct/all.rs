@@ -1,7 +1,7 @@
 //! All there is to boot, for the menu: the entries of every disk the firmware has, where nothing it does not read may
 //! have more.
 use super::Why;
-use super::find::{Disk, GPT_START, LUKS, Part, WINDOWS, from_top, on_gpt, start_of};
+use super::find::{Disk, GPT_START, LUKS, Part, from_top, on_gpt, start_of};
 use crate::efi::{self, Handles};
 use crate::file::{File, names};
 use alloc::format;
@@ -15,6 +15,7 @@ use psboot_formats::gpt;
 use uefi_raw::Handle;
 use uefi_raw::protocol::block::BlockIoProtocol;
 use uefi_raw::protocol::file_system::SimpleFileSystemProtocol;
+use uefi_raw::protocol::usb::io::UsbIoProtocol;
 use uefi_raw::table::boot::BootServices;
 
 /// Types of partitions that nothing boots from but by a system's own loader: /home, /srv, /var and its tmp, swap,
@@ -77,8 +78,6 @@ pub(super) struct All {
     pub(super) default: usize,
     /// There is a LUKS volume.
     pub(super) locked: bool,
-    /// Windows is on another disk than psboot's.
-    pub(super) windows: bool,
 }
 
 impl All {
@@ -192,9 +191,9 @@ impl Looked<'_> {
     }
 }
 
-/// How many file systems the firmware has now: another number is a drive that came or went.
-pub(super) fn count(bs: &BootServices) -> usize {
-    Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID)).iter().count()
+/// How many file systems and USB devices the firmware has now: other numbers are a drive or a pad that came or went.
+pub(super) fn count(bs: &BootServices) -> [usize; 2] {
+    [&SimpleFileSystemProtocol::GUID, &UsbIoProtocol::GUID].map(|p| Handles::new(bs, Some(p)).iter().count())
 }
 
 /// The entries of all disks, that of psboot's partition `own` first; an error where psboot's Linux may find more.
@@ -202,7 +201,7 @@ pub(super) fn count(bs: &BootServices) -> usize {
 pub(super) unsafe fn all(bs: &BootServices, own: Handle, state: &dyn Fn(&str) -> bool) -> Result<All, Why> {
     efi::connect_all(bs);
     let disk = unsafe { Disk::of(bs, own) }?;
-    let none = All { on: vec![], volumes: vec![], order: vec![], default: 0, locked: false, windows: false };
+    let none = All { on: vec![], volumes: vec![], order: vec![], default: 0, locked: false };
     let mut l = Looked { bs, all: none, doubts: vec![], members: false };
     let mut texts = psboot_formats::bls::TEXTS_MAX;
     unsafe { l.disk(&disk, state, &mut texts) }?;
@@ -255,16 +254,6 @@ pub(super) unsafe fn all(bs: &BootServices, own: Handle, state: &dyn Fn(&str) ->
         let on = &all.on[first];
         let disk = disks.iter().find(|d| d.table.iter().any(|e| e.uuid == on.part.uuid));
         all.default = disk.map_or(Ok(0), |d| d.default(&on.part))?;
-    }
-    let windows = |d: &Disk| {
-        let esps = d.parts.iter().filter(|e| e.kind == gpt::ESP);
-        esps.filter_map(|e| d.root(e)).filter(|(h, root)| *h != own && root.has(WINDOWS)).count()
-    };
-    let own_too = unsafe { File::root(bs, own) }.is_some_and(|root| root.has(WINDOWS));
-    match disks.iter().map(windows).sum::<usize>() {
-        0 => {}
-        1 if !own_too => all.windows = true,
-        _ => return Err("Windows on several disks"),
     }
     Ok(all)
 }

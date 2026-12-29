@@ -377,6 +377,21 @@ pub fn status(vars: &dyn Vars, version: &str, f: &Facts, entries: &[(&str, &str)
 /// by LoaderConfigTimeoutOneShot. What the stub's own menu lacks may follow.
 pub const MENU_ASKED: &str = "the menu was asked for, for this boot only";
 
+/// StubNotDirect for what a person opened from the stub's own menu, which would start an entry itself.
+pub const MENU_LEFT: &str = "opened from psboot-stub's menu";
+
+/// psboot.open='s words, what the stub's menu leaves to psboot's Linux: [`BOOT`](open::BOOT) and [`EDIT`](open::EDIT) with
+/// `:<partition's GUID>/<entry>`.
+pub mod open {
+    pub const BOOT: &str = "boot";
+    pub const EDIT: &str = "edit";
+    pub const ADVANCED: &str = "advanced";
+    pub const UNLOCK: &str = "unlock";
+    pub const SHELL: &str = "shell";
+    pub const THEMES: &str = "themes";
+    pub const ALL: [&str; 6] = [BOOT, EDIT, ADVANCED, UNLOCK, SHELL, THEMES];
+}
+
 /// Words of psboot's own command line that are its kernel's, quiet for its logo (psboot-build's UKI has them): an
 /// entry's say how quiet its boot is.
 const NOT_PASSED: [&str; 2] = ["quiet", "loglevel"];

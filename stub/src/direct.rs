@@ -114,7 +114,7 @@ unsafe fn try_boot(
             MENU
         }));
     }
-    let why = unsafe { start(st, bs, asks, c, &ready) }.inspect_err(|_| unsafe { ready.forget(bs) })?;
+    let (_, why) = unsafe { start(st, bs, asks, c, &ready) }.inspect_err(|_| unsafe { ready.forget(bs) })?;
     unsafe { vars::not_direct(st, &why) };
     Ok(MENU)
 }
@@ -129,7 +129,7 @@ unsafe fn menu(
     key: &mut Key,
     h: Here,
 ) -> Result<&'static [u8], Why> {
-    let once = key.menu == Shows::Once;
+    let how = key.menu;
     #[cfg(target_os = "uefi")]
     let shown = unsafe { menu::show(st, bs, image, li, asks, key, h) };
     #[cfg(not(target_os = "uefi"))]
@@ -137,11 +137,15 @@ unsafe fn menu(
         let _ = (st, bs, image, li, asks, key, h);
         Err("a program of the firmware's alone has one")
     };
-    shown.map_err(|why| &*format!("{}: {why}", if once { MENU_ASKED } else { "the menu always shows" }).leak())
+    shown.map_err(|why| &*left(how, why).leak())
 }
 
-/// What is known before any other partition than psboot's is read, which hangs on some machine: the menu asked for helps
-/// there.
+/// `why` psboot's Linux shows the menu, after how there came to be one.
+fn left(menu: Shows, why: Why) -> String {
+    format!("{}: {why}", if menu == Shows::Once { MENU_ASKED } else { "the menu always shows" })
+}
+
+/// What is known before any other partition than psboot's is read.
 struct Here {
     options: Options,
     choice: Choice,
@@ -267,8 +271,14 @@ fn startable(on: &Part, at: usize) -> Result<(), Why> {
 }
 
 /// Starts it: the disk and the variables change. An error comes before the start; what started and came back, or did
-/// not start, is told.
-unsafe fn start(st: &SystemTable, bs: &BootServices, asks: &Asks, c: Chosen, ready: &Ready<'_>) -> Result<String, Why> {
+/// not start, is told, with the status it gave.
+unsafe fn start(
+    st: &SystemTable,
+    bs: &BootServices,
+    asks: &Asks,
+    c: Chosen,
+    ready: &Ready<'_>,
+) -> Result<(Status, String), Why> {
     if ready.tree.as_ref().is_some_and(|d| unsafe { dt::install(bs, d) }.is_err()) {
         return Err("the firmware does not take the entry's DeviceTree");
     }
@@ -332,5 +342,5 @@ unsafe fn start(st: &SystemTable, bs: &BootServices, asks: &Asks, c: Chosen, rea
         ready.withdraw(bs);
         vars::undo_direct(st);
     }
-    Ok(why)
+    Ok((s, why))
 }
