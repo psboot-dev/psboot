@@ -1,9 +1,9 @@
 //! A cursor moved by mice, touchpads (a pad's too), tablets and
 //! touch screens; clicks from their buttons and from taps.
-use crate::evdev::{self, *};
+use crate::Instant;
+use crate::evdev::*;
 use crate::turn::Turn;
-use std::fs::File;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A mouse's move counts once more for each this many units in one event, up to [`MOUSE_GAIN`] times more.
 const MOUSE_STEP: f32 = 10.0;
@@ -16,9 +16,12 @@ const TAP_MOVE: f32 = 20.0;
 
 #[derive(Clone, Copy)]
 pub struct Axis {
-    min: i32,
-    max: i32,
-    res: i32,
+    /// Where it is now.
+    pub at: i32,
+    pub min: i32,
+    pub max: i32,
+    /// Units per mm, 0 where the device does not say.
+    pub res: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -34,30 +37,29 @@ pub enum Kind {
     Touchpad([Axis; 2]),
 }
 
-fn axis(f: &File, code: u16) -> Axis {
-    let [_, min, max, _, _, res] = evdev::abs_info(f, code);
-    Axis { min, max: max.max(min + 1), res }
-}
-
-pub fn kind(f: &File) -> Kind {
-    let (keys, rel, abs, props) =
-        (evdev::bits(f, EV_KEY), evdev::bits(f, EV_REL), evdev::bits(f, EV_ABS), evdev::props(f));
-    if has(&keys, BTN_JOYSTICK) || has(&keys, BTN_SOUTH) || has(&props, INPUT_PROP_ACCELEROMETER) {
-        return Kind::None;
-    }
-    if has(&rel, REL_X) && has(&rel, REL_Y) {
-        return Kind::Mouse;
-    }
-    if !(has(&abs, ABS_X) && has(&abs, ABS_Y)) || !(has(&keys, BTN_LEFT) || has(&keys, BTN_TOUCH)) {
-        return Kind::None;
-    }
-    let xy = [axis(f, ABS_X), axis(f, ABS_Y)];
-    if has(&props, INPUT_PROP_DIRECT) {
-        Kind::Touch(xy)
-    } else if has(&keys, BTN_TOOL_FINGER) || has(&props, INPUT_PROP_POINTER) {
-        Kind::Touchpad(xy)
-    } else {
-        Kind::Tablet(xy)
+impl Kind {
+    /// A device's, from its bitmaps of keys, of relative and absolute axes and of properties.
+    pub fn of(keys: &[u8], rel: &[u8], abs: &[u8], props: &[u8], axis: impl Fn(u16) -> Axis) -> Kind {
+        if has(keys, BTN_JOYSTICK) || has(keys, BTN_SOUTH) || has(props, INPUT_PROP_ACCELEROMETER) {
+            return Kind::None;
+        }
+        if has(rel, REL_X) && has(rel, REL_Y) {
+            return Kind::Mouse;
+        }
+        if !(has(abs, ABS_X) && has(abs, ABS_Y)) || !(has(keys, BTN_LEFT) || has(keys, BTN_TOUCH)) {
+            return Kind::None;
+        }
+        let xy = [ABS_X, ABS_Y].map(|c| {
+            let a = axis(c);
+            Axis { max: a.max.max(a.min + 1), ..a }
+        });
+        if has(props, INPUT_PROP_DIRECT) {
+            Kind::Touch(xy)
+        } else if has(keys, BTN_TOOL_FINGER) || has(props, INPUT_PROP_POINTER) {
+            Kind::Touchpad(xy)
+        } else {
+            Kind::Tablet(xy)
+        }
     }
 }
 
@@ -177,7 +179,7 @@ mod tests {
 
     #[test]
     fn tablet() {
-        let a = Axis { min: 0, max: 32767, res: 0 };
+        let a = Axis { at: 0, min: 0, max: 32767, res: 0 };
         let (mut c, mut t) = (Cursor::new(1920, 1080), Track::default());
         let acts = run(&mut c, Kind::Tablet([a; 2]), &mut t, &[(1, BTN_TOUCH, 1), (3, 0, 32767), (3, 1, 0), (0, 0, 0)]);
         assert_eq!(acts, [false, false, true]);
@@ -187,7 +189,7 @@ mod tests {
     #[test]
     fn touch() {
         // A panel 800 by 1280, its right side up: the picture is 1280 by 800.
-        let (x, y) = (Axis { min: 0, max: 799, res: 0 }, Axis { min: 0, max: 1279, res: 0 });
+        let (x, y) = (Axis { at: 0, min: 0, max: 799, res: 0 }, Axis { at: 0, min: 0, max: 1279, res: 0 });
         let at = |degrees, k: fn([Axis; 2]) -> Kind, px, py| {
             let turn = Turn::degrees(degrees).unwrap();
             let (w, h) = turn.size(800, 1280);
@@ -208,7 +210,7 @@ mod tests {
 
     #[test]
     fn touchpad() {
-        let a = Axis { min: 0, max: 1919, res: 0 };
+        let a = Axis { at: 0, min: 0, max: 1919, res: 0 };
         let k = Kind::Touchpad([a; 2]);
         let (mut c, mut t) = (Cursor::new(1920, 1080), Track::default());
         // The first point of a touch moves nothing; a tap clicks.

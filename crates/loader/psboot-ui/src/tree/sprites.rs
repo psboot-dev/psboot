@@ -226,7 +226,7 @@ pub(crate) fn resolve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psboot_core::icon::Look;
+    use crate::Look;
 
     #[test]
     fn the_pictures_asked_for_longest_ago_make_room() {

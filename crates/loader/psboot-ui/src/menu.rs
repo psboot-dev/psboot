@@ -1,15 +1,14 @@
 //! The boot menu.
 use crate::bind::{self, Hot};
 use crate::evdev::{EV_KEY, KEY_LEFTALT, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_RIGHTALT, KEY_RIGHTCTRL, KEY_RIGHTSHIFT};
-use crate::input::{Inputs, Key, Term, burg_key, burg_term_key, hot, key, term_hot, term_key};
-use crate::out::{Out, menu_tty};
+use crate::input::{Key, burg_key, burg_term_key, hot, key, term_hot, term_key};
+use crate::out::Out;
 use crate::pointer::Act;
 use crate::tree::keys::Action;
 use crate::tree::screen::Stop;
-use crate::{beep, serial, settle};
-use psboot_core::icon::Look;
+use crate::{Inputs, Instant, Look, Term, beep, menu_tty, serial, settle};
 use psboot_rt::debug;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The most [`Item::marks`] shown.
 pub const MARKS: usize = 2;

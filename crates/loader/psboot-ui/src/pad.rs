@@ -1,12 +1,14 @@
 //! Game pad profiles: which pads each fits and what their buttons are called (and coded, where a driver differs).
 //! A pad no file fits goes by where Linux's gamepad spec puts its buttons, with an Xbox pad's names.
+use crate::Instant;
 use crate::bind::pressed;
-use crate::evdev::{self, *};
+use crate::evdev::*;
+use crate::pointer::Axis;
 use psboot_rt::SHARE;
-use std::fs::{self, File};
+use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The buttons by their place on the pad.
 pub(crate) const SOUTH: u16 = BTN_SOUTH;
@@ -135,11 +137,10 @@ impl Profile {
     }
 }
 
-/// The profile, of `all`, for an event device: the closest one that names a button it has.
-pub(crate) fn find(all: &[Profile], f: &File) -> Option<usize> {
-    let [_, vendor, product, _] = evdev::id(f);
-    let keys = evdev::bits(f, EV_KEY);
-    let fit = |p: &Profile| p.fits(vendor, product).filter(|_| p.buttons.iter().any(|b| has(&keys, b.0)));
+/// The profile, of `all`, for an event device with the buttons `keys` (its EV_KEY bits): the closest one that names
+/// one of them.
+pub(crate) fn find(all: &[Profile], vendor: u16, product: u16, keys: &[u8]) -> Option<usize> {
+    let fit = |p: &Profile| p.fits(vendor, product).filter(|_| p.buttons.iter().any(|b| has(keys, b.0)));
     let best =
         all.iter().enumerate().filter_map(|(i, p)| Some((fit(p)?, i))).max_by_key(|&(fit, i)| (fit, all.len() - i));
     best.map(|(_, i)| i)
@@ -158,15 +159,13 @@ pub(crate) struct Stick {
 }
 
 impl Stick {
-    pub(crate) fn of(f: &File) -> Option<Stick> {
-        let abs = evdev::bits(f, EV_ABS);
-        let axis = |code| {
-            let [at, min, max, ..] = evdev::abs_info(f, code);
-            let (min, max) = (i64::from(min), i64::from(max));
-            (has(&abs, code) && max - min >= 2).then_some((((min + max) / 2, (max - min) / 2), at))
+    /// None when an axis has no range.
+    pub(crate) fn of(x: Axis, y: Axis) -> Option<Stick> {
+        let axis = |a: Axis| {
+            let (min, max) = (i64::from(a.min), i64::from(a.max));
+            (max - min >= 2).then_some(((min + max) / 2, (max - min) / 2))
         };
-        let ((x, at_x), (y, at_y)) = (axis(ABS_X)?, axis(ABS_Y)?);
-        Some(Stick::at([x, y], [at_x, at_y]))
+        Some(Stick::at([axis(x)?, axis(y)?], [x.at, y.at]))
     }
 
     /// One that is at `now` as it is opened: tilted already, it is let go before it presses.

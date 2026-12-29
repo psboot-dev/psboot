@@ -1,13 +1,12 @@
 //! Messages and questions on the screen.
 use crate::bind::{self, Read};
 use crate::evdev::*;
-use crate::input::{Inputs, Key, Term};
+use crate::input::Key;
 use crate::line;
 use crate::out::{OnScreen, Out, safe};
 use crate::pointer::{Act, Cursor};
-use crate::{CONSOLE, connected, serial};
+use crate::{Inputs, Term, connected, console_tty, serial};
 use psboot_rt::log;
-use std::fs::OpenOptions;
 use std::time::Duration;
 
 /// A message on the screen, or the console, while something takes a while; gone when dropped.
@@ -85,10 +84,7 @@ enum To {
 
 impl To {
     fn open() -> Option<To> {
-        OnScreen::open().map(To::Screen).or_else(|| {
-            let console = OpenOptions::new().write(true).open(CONSOLE).ok()?;
-            Some(To::Console(Out::text(console)))
-        })
+        OnScreen::open().map(To::Screen).or_else(|| Some(To::Console(Out::text(console_tty().ok()?))))
     }
 
     fn out(&mut self) -> &mut Out {

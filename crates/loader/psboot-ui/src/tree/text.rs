@@ -337,10 +337,10 @@ const JUDGED_MIN: (usize, usize) = (10, 40);
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::Look;
     use crate::tree::cells::Cell;
     use crate::tree::layout::layout;
     use crate::tree::layout::tests::{env as gfx_env, setup};
-    use psboot_core::icon::Look;
     use std::path::{Path, PathBuf};
 
     pub(crate) fn themes() -> PathBuf {

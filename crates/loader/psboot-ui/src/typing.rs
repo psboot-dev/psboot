@@ -2,16 +2,14 @@
 //! buttons and the keyboard on the screen; on the serial console from a terminal's keys.
 use crate::bind::{self, Act, Typing};
 use crate::evdev::*;
-use crate::input::{self, Inputs, Raw, Term};
-use crate::line::{self, Decoder, History, Key, Line, Lines, Mods};
+use crate::input;
+use crate::line::{self, History, Key, Line, Lines, Mods};
 use crate::osk::{Osk, Press};
-use crate::out::{OnScreen, Out, menu_tty, safe, size};
+use crate::out::{OnScreen, Out, safe};
 use crate::pointer::{self, Cursor};
 use crate::tree::prompt::Field;
-use crate::{CONSOLE, QUIET, keymap, pad, quiet, serial};
+use crate::{Inputs, QUIET, Stdin, Term, keymap, menu_tty, pad, quiet, serial};
 use std::collections::VecDeque;
-use std::fs::File;
-use std::io::{self, Write};
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -240,110 +238,25 @@ pub fn edit_entry(
     done
 }
 
-/// The serial console's keys, from stdin.
-#[derive(Default)]
-struct Stdin {
-    bytes: Decoder,
-    keys: VecDeque<Key>,
-}
-
-impl Stdin {
-    /// The next key; None when there is no more to read.
-    fn key(&mut self) -> Option<Key> {
-        loop {
-            if let Some(k) = self.keys.pop_front() {
-                return Some(k);
-            }
-            let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
-            let wait = if self.bytes.waits() { line::REST.as_millis() as _ } else { -1 };
-            match unsafe { libc::poll(&mut fd, 1, wait) } {
-                0 => self.keys.extend(self.bytes.flush()),
-                n if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted => return None,
-                n if n < 0 => {}
-                _ => {
-                    let mut b = [0u8; 64];
-                    // Not through std's stdin: what it kept of a read, poll would not see.
-                    let n = unsafe { libc::read(0, b.as_mut_ptr().cast(), b.len()) };
-                    if n <= 0 {
-                        return None;
-                    }
-                    self.keys.extend(self.bytes.feed(&b[..n as usize]));
-                }
-            }
-        }
-    }
-
-    /// A line typed on the serial console after `prompt`, starting as `text`, edited in place; not `shown`
-    /// for a passphrase. None for Esc, when stdin ends, and when it is no terminal.
-    fn line(
-        &mut self,
-        prompt: &str,
-        text: &str,
-        shown: bool,
-        history: &mut History,
-        complete: &dyn Fn(&str) -> Vec<String>,
-    ) -> Option<String> {
-        let _raw = Raw::on(0)?;
-        let prompt = &safe(prompt);
-        let cols = File::open(CONSOLE).map_or(80, |c| size(&c).1);
-        let room = cols.saturating_sub(prompt.chars().count());
-        let mut line = Line::new(text);
-        let mut out = io::stdout();
-        loop {
-            let (typed, at) =
-                if shown { line::window(&safe(&line.text()), line.at(), room) } else { Default::default() };
-            // The line again, and the cursor back to the caret.
-            let _ = write!(out, "\r{prompt}{typed}\x1b[K\r\x1b[{}C", prompt.chars().count() + at);
-            let _ = out.flush();
-            let done = match self.key() {
-                Some(Key::Enter) => Some(line.text()),
-                Some(Key::Esc) | None => None,
-                // They copy the line, and a passphrase has no history or completion.
-                Some(Key::Up | Key::Down | Key::Tab) if !shown => continue,
-                Some(k) => {
-                    if let Some(found) = command_key(&mut line, k, history, complete) {
-                        let _ = writeln!(out, "\n{}", safe(&found));
-                    }
-                    continue;
-                }
-            };
-            let _ = writeln!(out);
-            return done;
-        }
-    }
-}
-
-/// A line from stdin that is no terminal, as it comes; None when stdin ends.
-fn piped(prompt: &str) -> Option<String> {
-    print!("{}", safe(prompt));
-    let _ = io::stdout().flush();
-    let mut line = String::new();
-    let read = io::stdin().read_line(&mut line);
-    println!();
-    // Cut in place: a passphrase is not copied.
-    line.truncate(line.trim_end_matches(['\n', '\r']).len());
-    read.is_ok_and(|n| n > 0).then_some(line)
-}
-
 fn ask_console(label: &str, note: &str, shown: bool, text: &str, state: u8) -> Option<String> {
     if !note.is_empty() {
         println!("{}", safe(note));
     }
     let prompt = format!("{label}: ");
-    if unsafe { libc::isatty(0) } == 1 {
+    if Stdin::is_tty() {
         println!("Esc: {}", if state & bind::SKIP != 0 { "skip" } else { "back" });
         return Stdin::default().line(&prompt, text, shown, &mut History::new(), &|_| vec![]);
     }
     if !text.is_empty() {
         println!("Now: {}\nEnter keeps it, or type it anew.", safe(text));
     }
-    piped(&prompt).map(|l| if l.is_empty() { text.to_string() } else { l })
+    Stdin::piped(&prompt).map(|l| if l.is_empty() { text.to_string() } else { l })
 }
 
 /// A key that changes the line the command line is at: Up and Down for an earlier one, Tab to complete it
 /// with what `complete` finds for what is before the caret, Ctrl-c to empty it, else the line's own. Returns
 /// what Tab found to choose from, to show.
-fn command_key(
+pub(crate) fn command_key(
     line: &mut Line,
     k: Key,
     history: &mut History,
@@ -431,9 +344,9 @@ impl Console {
         // From the last line, wherever Up and Down were left.
         history.push("");
         if self.screen.is_none() {
-            let typed = match unsafe { libc::isatty(0) } {
-                1 => self.stdin.line(&self.prompt, "", true, &mut history, complete),
-                _ => piped(&self.prompt),
+            let typed = match Stdin::is_tty() {
+                true => self.stdin.line(&self.prompt, "", true, &mut history, complete),
+                false => Stdin::piped(&self.prompt),
             };
             history.push(typed.as_deref().unwrap_or_default().trim());
             return typed;

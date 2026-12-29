@@ -1,7 +1,7 @@
 //! Themes: `psboot.theme=` or /etc/psboot/theme names /usr/share/psboot/themes/<name>/theme.toml, over the
 //! built-in one. Icons come from the theme's `icons/`, the packs in /usr/share/psboot/icons, then icons/ here.
+use crate::Look;
 use crate::tree::screen::Loaded;
-use psboot_core::icon::Look;
 use psboot_rt::{SHARE, log};
 use std::borrow::Cow;
 use std::collections::HashMap;
