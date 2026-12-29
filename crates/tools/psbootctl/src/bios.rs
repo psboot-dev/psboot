@@ -1,7 +1,7 @@
 //! psboot on a BIOS PC: uboot-shim on the disk its psboot.efi is on, started by the MBR (psboot_bios). Two ways
 //! to psboot.efi, tried in this order: the MBR's code reads its blocks, on any controller but not from btrfs, and
 //! U-Boot its path, from FAT, ext4 and btrfs on the controllers it has drivers for.
-use crate::{OWN, Opts, REMOVABLE, Result, SYSTEM_EFI, bootvar, esp, given_esp, put, read, uboot, update};
+use crate::{OWN, Opts, REMOVABLE, Result, SYSTEM_EFI, bootvar, comes_with, esp, given_esp, put, read, uboot, update};
 use psboot_bios::{self as bios, App};
 use psboot_blk::{gpt, root};
 use psboot_chain::load::{self, Part};
@@ -122,9 +122,8 @@ pub fn target(o: &Opts, disk: Option<&str>, data: &[u8]) -> Result<Option<Place>
 
 /// The uboot-shim that comes with the psboot.efi `src`: beside it, in psboot/ of the zip it is in, or the package's.
 fn shim(src: &Path) -> Result<Vec<u8>> {
-    let zip = src.to_str().and_then(|s| s.strip_suffix(REMOVABLE)).map(|top| Path::new(top).join("psboot/uboot-shim"));
-    let all = [Some(src.with_file_name("uboot-shim")), zip, Some(Path::new(SYSTEM_EFI).with_file_name("uboot-shim"))];
-    match all.into_iter().flatten().find(|p| p.is_file()) {
+    let all = [comes_with(src, "uboot-shim", "psboot"), Path::new(SYSTEM_EFI).with_file_name("uboot-shim")];
+    match all.into_iter().find(|p| p.is_file()) {
         Some(p) => read(&p),
         None => Err(format!(
             "no uboot-shim beside {}: psboot-x86_64.zip has both (psbootctl install <unzipped>/{REMOVABLE} <disk>)",

@@ -1,7 +1,7 @@
 #!/bin/sh
 # psboot for PCs and boards on a kernel build/kernel.sh made, built in this checkout on an <arch> machine: the
-# release's files in <out>. psboot-<arch>.efi, .initrd and .linux with PSBOOT_WITH's sets in the initramfs; the minimal
-# psboot-<arch>-minimal.efi and .initrd; the plugins, psboot-<arch>-<set>.psb; psboot-<arch>.zip (build/esp.sh);
+# release's psboot-<arch>.zip (build/esp.sh) and the single files in <out>. psboot-<arch>.efi, .initrd and .linux with PSBOOT_WITH's sets in the initramfs; the minimal
+# psboot-<arch>-minimal.efi and .initrd; the plugins, psboot-<arch>-<set>.psb;
 # psboot-<arch>.config, the kernel's; psbootctl-<arch>; LICENSES (build/licenses.sh). psboot-build (static, musl)
 # and psboot-stub.efi stay where cargo put them.
 # Usage: build/psboot.sh x86_64|aarch64 <kernel-out> <out>

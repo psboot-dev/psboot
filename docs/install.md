@@ -1,30 +1,30 @@
 # Install
 
-To try it, unpack `psboot-x86_64.zip` of the newest release onto a FAT USB drive, or copy `psboot-x86_64.efi` there
-as `EFI/BOOT/BOOTX64.EFI` (arm64: `BOOTAA64.EFI`). Next to another boot loader, from Linux, the `.efi` installs itself:
+To try it, unpack `psboot-x86_64.zip` of the newest release onto a FAT USB drive (arm64: `psboot-aarch64.zip`, with
+`BOOTAA64.EFI`). Next to another boot loader, from Linux, the `.efi` in it installs itself:
 
 ```sh
-curl -LO https://github.com/psboot-dev/psboot/releases/latest/download/psboot-x86_64.efi
+curl -LO https://github.com/psboot-dev/psboot/releases/latest/download/psboot-x86_64.zip
 curl -LO https://github.com/psboot-dev/psboot/releases/latest/download/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
-sudo sh psboot-x86_64.efi install
+unzip psboot-x86_64.zip -d psboot
+sudo sh psboot/EFI/BOOT/BOOTX64.EFI install
 ```
 
 As a shell script it puts `psbootctl` in `/usr/local/bin` (a user's: `~/.local/bin`; `PSBOOTCTL_DIR=` elsewhere; it
 takes `gzip`) and runs it, which puts psboot on the ESP as `EFI/psboot/psboot.efi`, first in the firmware's boot
-order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI` ([a BIOS PC](#on-a-bios-pc) is named its disk). [Plugins](plugins.md), such as Wi-Fi's, come
-with `--plugins <file or directory>`. `psbootctl --help` lists the rest.
+order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI` ([a BIOS PC](#on-a-bios-pc) is named its disk).
+[Plugins](plugins.md) come with `--plugins <file or directory>`: Wi-Fi's above with
+`--plugins psboot/psboot/plugins/psboot-x86_64-wifi.psb`. `psbootctl --help` lists the rest.
 It does not make `loader/entries` and `loader/entries.srel`, by which `kernel-install` knows to write BLS entries: on an
 ESP without them, `layout=bls` in `/etc/kernel/install.conf`.
-`psbootctl-<arch>` in the release is the same program.
 
 ## On a BIOS PC
 
-As with `grub2-install`, the disk is named; `uboot-shim` comes from the release's zip (a package has it):
+As with `grub2-install`, the disk is named; `uboot-shim` comes from the unpacked zip (a package has it):
 
 ```sh
-unzip psboot-x86_64.zip -d psboot
-sudo sh psboot-x86_64.efi install psboot/EFI/BOOT/BOOTX64.EFI /dev/sda # from a package: sudo psbootctl install /dev/sda
+sudo sh psboot/EFI/BOOT/BOOTX64.EFI install /dev/sda # from a package: sudo psbootctl install /dev/sda
 ```
 
 psboot.efi goes to `EFI/psboot/psboot.efi` on the disk's ESP, else in `/boot`, a partition or a directory. The MBR gets
@@ -66,8 +66,8 @@ an OS image that ships psboot.efi runs it every boot, and it replaces the copies
 the UKI's `.psbver` section, else psboot-stub's version), never an older one after a rollback, and one with a
 `.psbmach` section (the machine it is for) only with one for the same machine, and one signed for Secure Boot only
 with a signed one; `psboot/uboot-shim` comes along from beside it, and so does each plugin (`*.psb`) that is on the ESP
-already, from the file of the same name beside it, and on an Apple Silicon Mac `m1n1/boot.bin`
-([platforms](https://github.com/psboot-dev/platforms/tree/main/asahi)). The ESP is the one psboot was started from
+already, from the file of the same name beside it (both also from the release's unpacked zip it is in), and on an Apple
+Silicon Mac `m1n1/boot.bin` ([platforms](https://github.com/psboot-dev/platforms/tree/main/asahi)). The ESP is the one psboot was started from
 (`LoaderDevicePartUUID`), unless that is on a USB drive or has no psboot, else the one that is mounted, else the one on
 the disk of the system's root. Nothing is written without room for all of it.
 

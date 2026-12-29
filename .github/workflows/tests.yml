@@ -491,6 +491,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          path: repo
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: psboot-*64
@@ -506,25 +510,24 @@ jobs:
             echo "main is past ${GITHUB_SHA::7}: the nightly release stays"
             exit 0
           fi
-          (cd psboot && sha256sum -- * > SHA256SUMS)
-          ls -l psboot
+          sh repo/.github/assets.sh psboot assets
           kver="$(sed -n 's/^# Linux\/x86_64 \(.*\) Kernel Configuration$/\1/p' psboot/psboot-x86_64.config)"
           cat > notes.md <<EOF
-          psboot from main at ${GITHUB_SHA::7}, on its own kernel: Linux $kver, kernel.org's source unmodified, with \`psboot-<arch>.config\`; replaced on each push to main.
+          psboot from main at ${GITHUB_SHA::7}, on its own kernel: Linux $kver, kernel.org's source unmodified; replaced on each push to main.
 
-          The files: [docs/files.md]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/docs/files.md); their sha256s in \`SHA256SUMS\`.
+          What is in \`psboot-<arch>.zip\`, and where the single files are: [docs/files.md]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/docs/files.md); the zips' sha256s in \`SHA256SUMS\`.
           EOF
           if gh release view nightly > /dev/null 2>&1; then
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true > /dev/null
             gh release view nightly --json assets --jq '.assets[].name' | while read -r a; do
-              [ -e "psboot/$a" ] || gh release delete-asset nightly "$a" --yes
+              [ -e "assets/$a" ] || gh release delete-asset nightly "$a" --yes
             done
             # SHA256SUMS last: while the files are replaced, a file that does not match is newer than the sums.
-            find psboot -type f ! -name SHA256SUMS -exec gh release upload nightly --clobber {} +
-            gh release upload nightly psboot/SHA256SUMS --clobber
+            find assets -type f ! -name SHA256SUMS -exec gh release upload nightly --clobber {} +
+            gh release upload nightly assets/SHA256SUMS --clobber
             gh release edit nightly --notes-file notes.md
           else
-            gh release create nightly psboot/* --prerelease --target "$GITHUB_SHA" --title "psboot nightly" --notes-file notes.md
+            gh release create nightly assets/* --prerelease --target "$GITHUB_SHA" --title "psboot nightly" --notes-file notes.md
           fi
 
   # The required check: green when every test passed or was skipped (a PR of only docs/*.md files).
