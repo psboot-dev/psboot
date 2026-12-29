@@ -179,7 +179,7 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-adva
         diff <(pcrs tpm-direct) <(pcrs tpm-menu) || { echo "tpm-menu: not as without the menu"; exit 1; }
     restart_run stub-advanced "$D/plain.img" LoaderConfigTimeoutOneShot 60 "left,ret;psboot: the menu goes on from psboot-stub's:esc,left,left,left,ret"
     told stub-advanced "psboot: booting Entry b" || { echo "stub-advanced: not from the menu of psboot's Linux"; exit 1; }
-    mtype -i "$D/disk.img@@1M" "::/psboot/cache/icons/UUID=logo.svg" | cmp - "$D/test.svg" ||
+    mtype -i "$D/disk.img@@1M" "::/psboot/cache/icons/uuid=logo-1a2bacdd.svg" | cmp - "$D/test.svg" ||
         { echo "stub-advanced: the menu kept no logo"; exit 1; }
     WANT=c restart_run stub-boot "$D/plain.img" LoaderConfigTimeoutOneShot 60 right,right,ret
     told stub-boot "psboot: booting Entry c" && ! told stub-boot "psboot: menu through [^t]" ||

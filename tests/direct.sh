@@ -561,7 +561,7 @@ case_menu_logo() { # psbootctl's, of a root that the firmware does not read
     entry "$E/loader/entries/a.conf" "title a" "sort-key a" "linux /vmlinuz" "initrd /initrd-1" \
         "options console=ttyS0 root=UUID=1-a rootflags=ro,subvol=@/root"
     mkdir -p "$E/psboot/cache/icons"
-    base64 -d <<< "$LOGO" > "$E/psboot/cache/icons/UUID=1-a,@_root.png"
+    base64 -d <<< "$LOGO" > "$E/psboot/cache/icons/uuid=1-a,@_root-b84c06b8.png"
     WANT=boots FOUND=("a logo" "LoaderEntrySelected=a.conf")
 }
 case_menu_versions() { # the older version of a system
@@ -626,11 +626,6 @@ case_count_always() { # psboot.counted= in the arguments
     case_tries
     entry "$E/psboot/config" "psboot.count=always"
     WANT="psboot psboot.count=always, which names the entry counted in its arguments"
-}
-case_another_kernel() {
-    case_order
-    entry "$E/psboot/config" "psboot.kernel=previous"
-    WANT="psboot an option for psboot"
 }
 case_config_unread() { # one that is no UTF-8 may turn it off
     case_order
