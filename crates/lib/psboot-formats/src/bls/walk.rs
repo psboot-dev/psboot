@@ -55,7 +55,7 @@ pub enum Left {
     Unread,
     /// It is none.
     Bad,
-    /// The UKIs' texts are too much ([`super::TEXTS_MAX`]).
+    /// It is past [`super::TEXTS_MAX`], and what comes after it may be too.
     Texts,
 }
 
@@ -93,11 +93,11 @@ pub fn confs<T: Tree>(t: &T) -> Result<Vec<(String, T::At)>, T::Error> {
     Ok(vec![])
 }
 
-/// The entry in the file `at` as it is written.
-pub fn read<T: Tree>(t: &T, at: &T::At) -> Result<Option<Entry>, T::Error> {
+/// The entry in the file `at` as it is written, and how long its text is.
+pub fn read<T: Tree>(t: &T, at: &T::At) -> Result<Option<(Entry, usize)>, T::Error> {
     let (left, why) = match t.text(at, ENTRY_MAX) {
         Ok(text) => match parse_with(&text, || t.device_url(), |w| t.ignored(&w)) {
-            Ok(e) => return Ok(e),
+            Ok(e) => return Ok(e.map(|e| (e, text.len()))),
             Err(why) => (Left::Bad, why),
         },
         Err(why) => (Left::Unread, why),
@@ -105,12 +105,12 @@ pub fn read<T: Tree>(t: &T, at: &T::At) -> Result<Option<Entry>, T::Error> {
     t.left_out(at, left, &why).map(|()| None)
 }
 
-const TOO_MUCH: &str = "the UKIs' texts are too much";
+const TOO_MUCH: &str = "too many entries, or too much text in them";
 
 fn type1s<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Error> {
     let (mut v, mut env, mut vars) = (vec![], None, VARS_MAX);
     for (name, at) in confs(t)? {
-        let Some(mut e) = read(t, &at)? else { continue };
+        let Some((mut e, mut len)) = read(t, &at)? else { continue };
         if has_grub_vars(&e) {
             if env.is_none() {
                 env = Some(t.grubenv()?);
@@ -142,11 +142,12 @@ fn type1s<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Error> {
                 Boots::Uki(i) => Some(i),
                 Boots::Neither => None,
             };
-            if info.as_ref().is_some_and(|i| !fits(i, texts)) {
-                t.left_out(&at, Left::Texts, TOO_MUCH)?;
-                continue;
-            }
+            len += info.as_ref().map_or(0, Info::texts);
             e = with_uki(e, info);
+        }
+        if !fits(len, texts) {
+            t.left_out(&at, Left::Texts, TOO_MUCH)?;
+            break;
         }
         v.push((Found { at, name, boots, implied, alone: false }, e));
     }
@@ -185,9 +186,8 @@ fn type2s<T: Tree>(t: &T, texts: &mut usize, v: &mut List<T::At>) -> Result<(), 
             let Some(first) = info(0)? else { continue };
             for n in 0..first.profiles {
                 let Some(info) = info(n)? else { continue };
-                if !fits(&info, texts) {
-                    t.left_out(&at, Left::Texts, TOO_MUCH)?;
-                    break;
+                if !fits(info.texts(), texts) {
+                    return t.left_out(&at, Left::Texts, TOO_MUCH);
                 }
                 let Some(e) = type2(info, n, |k| t.state(k)) else { continue };
                 let found = Found {
@@ -385,6 +385,19 @@ mod tests {
         assert_eq!(t.entries(), Err("unread"));
         t.strict = false;
         assert_eq!(t.entries(), Ok(vec![a()]));
+    }
+
+    /// One long file by many names, and a short one by more.
+    #[test]
+    fn many_entries() {
+        let long = [&b"linux /k\n#"[..], &[b'x'; 60 << 10]].concat();
+        for (text, n, most) in [(&long[..], 2000, 220), (b"linux /k", 2000, 1024), (b"linux /k", 300, 300)] {
+            let names: Vec<_> = (0..n).map(|n| format!("loader/entries/{n}.conf")).collect();
+            let files: Vec<_> = names.iter().map(|n| (&n[..], text)).chain([("k", &b"K"[..])]).collect();
+            let v = Files::with(false, &files).entries().unwrap();
+            assert!(v.len() <= most && v.len() > most * 9 / 10, "{} of {n}", v.len());
+            assert_eq!(Files::with(true, &files).entries().is_err(), n > most);
+        }
     }
 
     /// Small files whose profiles each take the base's texts.

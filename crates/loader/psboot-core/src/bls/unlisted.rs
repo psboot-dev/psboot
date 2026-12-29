@@ -4,6 +4,7 @@ use super::{Mounted, file_id};
 use psboot_bootcfg::grub;
 use psboot_formats::bls::{Entry, vercmp};
 use psboot_formats::look::{RELEASE_MAX, RELEASES};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -32,10 +33,13 @@ fn from_grub(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf
     let there = |p: &String| root.resolve_in(p, subvolume).is_some();
     for cfg in grub::DIRS.iter().filter_map(|d| root.real(format!("{d}/grub.cfg"))).filter(|c| c.is_file()) {
         let Ok(text) = psboot_rt::read_text(&cfg, grub::MAX) else { continue };
-        let mut v: Vec<(PathBuf, Entry)> = vec![];
+        let (mut v, mut seen) = (vec![], BTreeSet::new());
         for g in grub::entries(&text, &[], uuid) {
             let here = g.device.as_deref().is_none_or(|d| uuid.is_empty() || d.eq_ignore_ascii_case(uuid));
             if !here || !there(&g.kernel) || !g.initrd.iter().all(there) {
+                continue;
+            }
+            if !seen.insert((g.kernel.clone(), g.initrd.clone(), g.options.clone())) {
                 continue;
             }
             let e = Entry {
@@ -45,9 +49,7 @@ fn from_grub(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf
                 options: vec![g.options],
                 ..Default::default()
             };
-            if !v.iter().any(|(_, o)| (&o.linux, &o.initrd, &o.options) == (&e.linux, &e.initrd, &e.options)) {
-                v.push((cfg.clone(), e));
-            }
+            v.push((cfg.clone(), e));
         }
         if !v.is_empty() {
             return v;
@@ -81,7 +83,7 @@ pub(super) fn default(
 /// a link to the newest) is one entry.
 fn kernels(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
     let Some(dir) = root.real("boot").filter(|_| !uuid.is_empty()) else { return vec![] };
-    let names: Vec<String> = fs::read_dir(&dir)
+    let names: BTreeSet<String> = fs::read_dir(&dir)
         .map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).collect())
         .unwrap_or_default();
     let file = |n: &str| root.real(Path::new("boot").join(n)).filter(|f| f.is_file());
@@ -103,16 +105,10 @@ fn kernels(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, 
             false => format!(" rootflags=subvol={s}"),
         };
     }
-    let mut seen = vec![];
+    let mut seen = BTreeSet::new();
     found
         .into_iter()
-        .filter(|(_, kernel, _)| match file_id(kernel) {
-            Some(id) if !seen.contains(&id) => {
-                seen.push(id);
-                true
-            }
-            _ => false,
-        })
+        .filter(|(_, kernel, _)| file_id(kernel).is_some_and(|id| seen.insert(id)))
         .map(|(rest, _, initrd)| {
             let version = rest.strip_prefix('-').map(String::from);
             let e = Entry {
@@ -137,12 +133,11 @@ fn os_name(root: Mounted) -> String {
 /// Their ids: [`ID`] and the kernel's file name, lowercase; from the second entry of a kernel on, `@<n>` after
 /// it.
 fn name(v: &mut [(PathBuf, Entry)]) {
-    let mut seen: Vec<String> = vec![];
+    let mut seen = BTreeMap::new();
     for (_, e) in v {
         let kernel = e.linux.rsplit('/').next().unwrap_or_default().to_lowercase();
-        let n = seen.iter().filter(|s| **s == kernel).count() + 1;
-        e.id = Some(if n == 1 { format!("{ID}{kernel}") } else { format!("{ID}{kernel}@{n}") });
-        seen.push(kernel);
+        let n = seen.entry(kernel.clone()).and_modify(|n| *n += 1).or_insert(1);
+        e.id = Some(if *n == 1 { format!("{ID}{kernel}") } else { format!("{ID}{kernel}@{n}") });
     }
 }
 

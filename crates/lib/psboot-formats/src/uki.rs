@@ -127,6 +127,13 @@ pub struct Info {
     pub profile: String,
 }
 
+impl Info {
+    /// How many bytes of text it has.
+    pub fn texts(&self) -> usize {
+        self.cmdline.len() + self.osrel.len() + self.profile.len()
+    }
+}
+
 /// [`Info`] of profile `n` of a UKI that is read already.
 pub fn info_at(f: &mut impl Source, n: u32) -> io::Result<Info> {
     let all = sections(f)?;

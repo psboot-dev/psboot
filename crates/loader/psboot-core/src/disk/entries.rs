@@ -57,11 +57,12 @@ pub fn spec(dev: &Path, part: Option<&Part>, f: &Fs) -> String {
 pub fn dir_root(dir: &Path, name: &str, look: &icon::Look) -> Option<Root> {
     // An entry without a title is named by its file, as it is when the directory is on /mnt to boot it.
     let file = |c: &Path| Path::new(MNT).join(c.strip_prefix(dir).unwrap_or(c));
+    let id = bls::Mounted(dir).entry_ids();
     let entries: Vec<Choice> = bls::Mounted(dir)
         .entries()
         .iter()
         .map(|(c, e)| Choice {
-            id: bls::Mounted(dir).entry_id(c, e),
+            id: id(c, e),
             name: loader_id(c, e),
             title: bls::title(&file(c), e),
             version: e.version.clone().unwrap_or_default(),
