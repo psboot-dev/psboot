@@ -118,8 +118,7 @@ pub(crate) fn list(dir: &Path) -> Vec<(String, Kind)> {
         let name = unsafe { b.as_ptr().cast::<u8>().add(offset_of!(FileInfo, file_name)).cast::<u16>() };
         let name = (0..255).map(|i| unsafe { name.add(i).read() }).take_while(|&c| c != 0).collect::<Vec<_>>();
         if let Ok(name) = String::from_utf16(&name)
-            && name != "."
-            && name != ".."
+            && !name.starts_with('.')
         {
             all.push((name, told(&b).1));
         }

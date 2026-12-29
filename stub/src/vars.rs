@@ -459,7 +459,7 @@ fn disk_first_on(path: &[u8]) -> Option<&'static [u8]> {
 /// the ESP with a name that has "systemd-boot" in it, else in the root's /boot.
 unsafe fn for_grub(bs: &BootServices, li: &LoadedImageProtocol) -> bool {
     let grub = |esp: File| {
-        let dirs = names(bs, &esp, "\\EFI", |n, is_dir| is_dir && !n.starts_with('.')).unwrap_or_default();
+        let dirs = names(bs, &esp, "\\EFI", |_, is_dir| is_dir).unwrap_or_default();
         dirs.iter().any(|d| esp.has(&format!("\\EFI\\{d}\\grub.cfg")))
     };
     let entries = |root: File| {

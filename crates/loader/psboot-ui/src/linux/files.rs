@@ -37,10 +37,10 @@ pub(crate) fn is_file(p: &Path) -> bool {
     p.is_file()
 }
 
-/// What is in `dir`, by name; nothing where there is no such directory.
+/// What is in `dir` and not hidden, by name; nothing where there is no such directory.
 pub(crate) fn list(dir: &Path) -> Vec<(String, Kind)> {
     let entry = |e: fs::DirEntry| Some((e.file_name().into_string().ok()?, of(e.file_type().ok()?)));
-    let mut all: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().filter_map(entry).collect();
+    let mut all: Vec<_> = psboot_rt::listed(dir).into_iter().flatten().filter_map(entry).collect();
     all.sort_by(|a, b| a.0.cmp(&b.0));
     all
 }

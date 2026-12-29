@@ -271,7 +271,7 @@ pub fn other_machine(have: &[u8], new: &[u8]) -> Option<String> {
 
 /// The plugins on the ESP, where psboot reads them: psboot's directory and the ones in it.
 pub fn plugins(esp: &Path) -> Vec<PathBuf> {
-    let list = |d: &Path| fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    let list = |d: &Path| psboot_rt::listed(d).into_iter().flatten().map(|e| e.path()).collect::<Vec<_>>();
     let top = list(&esp.join("psboot"));
     let mut v: Vec<PathBuf> = top.iter().filter(|p| p.is_dir()).flat_map(|d| list(d)).chain(top.clone()).collect();
     v.retain(|p| p.extension().is_some_and(|x| x == "psb") && p.is_file());
@@ -498,7 +498,12 @@ mod tests {
     fn plugins_on_the_esp_are_refreshed_and_none_is_added() {
         let d = tmp("plugins");
         let (esp, src) = (d.join("esp"), d.join("lib/psboot.efi"));
-        for (f, b) in [("esp/psboot/plugins/a.psb", "old"), ("esp/psboot/b.psb", "old"), ("esp/psboot/c.psb", "mine")] {
+        for (f, b) in [
+            ("esp/psboot/plugins/a.psb", "old"),
+            ("esp/psboot/b.psb", "old"),
+            ("esp/psboot/c.psb", "mine"),
+            ("esp/psboot/plugins/._a.psb", "macOS"),
+        ] {
             put(&d.join(f), b.as_bytes()).unwrap();
         }
         for f in ["lib/a.psb", "lib/b.psb", "lib/new.psb"] {

@@ -31,7 +31,7 @@ impl Tree for Below<'_> {
     }
 
     fn names(&self, rel: &str) -> Vec<String> {
-        let found = rooted::real(self.0, rel).and_then(std::fs::read_dir).into_iter().flatten().flatten();
+        let found = rooted::real(self.0, rel).and_then(psboot_rt::listed).into_iter().flatten();
         found.filter_map(|e| e.file_name().into_string().ok()).collect()
     }
 }

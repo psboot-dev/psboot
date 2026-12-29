@@ -94,14 +94,13 @@ fn kernel() -> String {
     fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string()
 }
 
-/// The directories in `dir`, or its `.psb` files, in name order; none of them a link, nor `dir`.
+/// The directories in `dir`, or its `.psb` files, in name order; none of them hidden or a link, nor `dir` one.
 fn list(dir: &Path, dirs: bool) -> Vec<PathBuf> {
     if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
         return vec![];
     }
-    let mut v: Vec<PathBuf> = fs::read_dir(dir)
+    let mut v: Vec<PathBuf> = psboot_rt::listed(dir)
         .into_iter()
-        .flatten()
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| if dirs { t.is_dir() } else { t.is_file() }))
         .map(|e| e.path())
@@ -190,7 +189,7 @@ fn own_files(dir: &Path, root: &Path, room: &mut u64) {
     for (d, cap) in [("fonts", FONT_MAX), ("pads", PAD_MAX)] {
         let from = dir.join(d);
         let plain = fs::symlink_metadata(&from).is_ok_and(|m| m.is_dir());
-        for e in fs::read_dir(from).into_iter().flatten().flatten().filter(|_| plain) {
+        for e in psboot_rt::listed(from).into_iter().flatten().filter(|_| plain) {
             let name = e.file_name();
             let font = Path::new(&name).extension().is_some_and(|x| x == "pf2");
             if (font || d == "pads") && copy_small(&e.path(), &root.join(SHARE).join(d).join(&name), cap, 0o644) && font
@@ -296,10 +295,10 @@ fn data(e: &cpio::Entry) -> bool {
         || UNSIGNED_SHARE.iter().any(|d| below(&Path::new(SHARE).join(d)))
 }
 
-/// Files and directories, no links, none over 16 MB, `room` bytes in all.
+/// Files and directories, no links and none hidden, none over 16 MB, `room` bytes in all.
 fn copy(from: &Path, to: &Path, room: &mut u64) -> io::Result<()> {
     fs::create_dir_all(to)?;
-    for e in fs::read_dir(from)?.flatten() {
+    for e in psboot_rt::listed(from)? {
         let (t, dst) = (e.file_type()?, to.join(e.file_name()));
         if t.is_dir() {
             copy(&e.path(), &dst, room)?;
@@ -350,6 +349,7 @@ mod tests {
         fs::write(top.join("20-old.psb"), old).unwrap();
         fs::write(top.join("README"), "not a plugin").unwrap();
         fs::write(top.join("30-junk.psb"), "not one either").unwrap();
+        fs::write(top.join("._10-net.psb"), "macOS").unwrap();
         // One directory down and no deeper, through no link, a name once.
         for to in ["plugins/40-below.psb", "plugins/deeper/50-deeper.psb", "../../psboot/plugins/10-net.psb"] {
             fs::copy(top.join("10-net.psb"), top.join(to)).unwrap();

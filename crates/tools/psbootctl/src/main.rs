@@ -289,9 +289,7 @@ fn install(o: &Opts, given: Option<&str>, disk: Option<&str>) -> Result {
     if let Some(p) = &o.plugins {
         let files = match p.is_file() {
             true => vec![p.clone()],
-            false => {
-                fs::read_dir(p).map_err(|e| format!("{}: {e}", p.display()))?.flatten().map(|e| e.path()).collect()
-            }
+            false => psboot_rt::listed(p).map_err(|e| format!("{}: {e}", p.display()))?.map(|e| e.path()).collect(),
         };
         for f in files.iter().filter(|f| f.extension().is_some_and(|x| x == "psb")) {
             let to = esp.join("psboot/plugins").join(f.file_name().unwrap());

@@ -51,10 +51,10 @@ fn extended(bs: &BootServices, root: &File) -> bool {
         uki::Source::read_at(&mut f, len - end.len() as u64, &mut end).is_err() || unmenued(&end).is_none()
     };
     let below = |d: &str| {
-        let plugins = names(bs, root, &format!("\\psboot\\{d}"), |n, is_dir| !n.starts_with('.') && !is_dir && psb(n));
+        let plugins = names(bs, root, &format!("\\psboot\\{d}"), |n, is_dir| !is_dir && psb(n));
         plugins.is_none_or(|v| v.iter().any(|n| needed(format!("\\psboot\\{d}\\{n}"))))
     };
-    names(bs, root, "\\psboot", |n, is_dir| !n.starts_with('.') && (is_dir || psb(n))).is_none_or(|v| {
+    names(bs, root, "\\psboot", |n, is_dir| is_dir || psb(n)).is_none_or(|v| {
         v.iter().any(|n| match psb(n) {
             true => needed(format!("\\psboot\\{n}")),
             false => !FOR_MENU.iter().any(|d| n.eq_ignore_ascii_case(d)) || below(n),

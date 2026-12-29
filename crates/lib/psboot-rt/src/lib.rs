@@ -356,6 +356,12 @@ pub fn read_text(path: impl AsRef<Path>, cap: u64) -> io::Result<String> {
     String::from_utf8(read_file(path, cap)?).map_err(io::Error::other)
 }
 
+/// What is in `dir` but for hidden names, which start with a dot: macOS leaves a `._<name>` beside each file it writes to
+/// a FAT, and .DS_Store, .Trashes and the like.
+pub fn listed(dir: impl AsRef<Path>) -> io::Result<impl Iterator<Item = fs::DirEntry>> {
+    Ok(fs::read_dir(dir)?.flatten().filter(|e| !e.file_name().as_encoded_bytes().starts_with(b".")))
+}
+
 /// A /proc/meminfo value ("MemAvailable") in bytes.
 pub fn meminfo(key: &str) -> Option<u64> {
     let s = fs::read_to_string("/proc/meminfo").ok()?;

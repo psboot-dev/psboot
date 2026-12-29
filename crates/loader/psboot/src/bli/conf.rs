@@ -2,10 +2,10 @@
 use crate::{log, scratch, ui};
 use psboot_core::disk;
 use psboot_formats::loader::{Conf, Enroll, Mode};
+use std::io;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::{fs, io};
 
 const CONF_MAX: u64 = 64 << 10;
 /// An authenticated variable: a key list, signed.
@@ -56,10 +56,10 @@ pub struct Keys {
 
 /// The keys of loader/keys/ under `at`, each directory's with its db, KEK and PK at least, in name order.
 fn keys_in(at: &Path) -> Vec<Keys> {
-    let Ok(dirs) = fs::read_dir(at) else { return vec![] };
-    let mut v: Vec<Keys> = dirs
+    let mut v: Vec<Keys> = psboot_rt::listed(at)
+        .into_iter()
         .flatten()
-        .filter(|d| d.path().is_dir() && !d.file_name().to_string_lossy().starts_with('.'))
+        .filter(|d| d.path().is_dir())
         .filter_map(|d| {
             let vars: Vec<_> = ["db", "dbx", "KEK", "PK"]
                 .into_iter()
