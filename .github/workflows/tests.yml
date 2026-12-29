@@ -91,7 +91,7 @@ jobs:
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo --preserve-env=CI
 
-  # The oldest Rust, rust-version: EL9 and EL10 build with it.
+  # The oldest Rust, rust-version.
   msrv:
     needs: changes
     if: needs.changes.outputs.run == 'true'
@@ -99,16 +99,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The crates, psboot-stub, the menu on the firmware and the plugins check with it
+      - name: The crates and the plugins check with it, and psboot-stub and the menu on the firmware build
         run: |
           sh .github/rust.sh
           v=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
           rustup toolchain install --profile minimal -c rust-src "$v"
           cargo +"$v" check -q --locked --workspace --all-targets
-          RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path stub/Cargo.toml --target x86_64-unknown-uefi \
-            -Z build-std=std,panic_abort
-          RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path tests/menu/Cargo.toml --target x86_64-unknown-uefi \
-            -Z build-std=std,panic_abort
+          RUSTUP_TOOLCHAIN="$v" sh build/uefi.sh x86_64 stub/Cargo.toml -q --workspace
           RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path plugins/Cargo.toml --target x86_64-unknown-linux-gnu \
             -Z build-std=core,alloc
 
@@ -217,7 +214,7 @@ jobs:
             winpe/target/x86_64-pc-windows-msvc/release/psboot-winpe.exe stub/target/x86_64-psboot-uefi/release/psboot-stub.efi \
             tests/driver/target/x86_64-unknown-uefi/release/psboot-test-driver.efi \
             tests/driver/target/x86_64-unknown-uefi/release/psboot-test-pad.efi \
-            tests/menu/target/x86_64-psboot-uefi/release/psboot-test-menu.efi \
+            stub/target/x86_64-psboot-uefi/release/psboot-test-menu.efi \
             work/hostap work/uboot-shim work/psboot
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -314,7 +311,7 @@ jobs:
             tests/direct.sh stub/target/x86_64-psboot-uefi/release/psboot-stub.efi work/kernel/boot/vmlinuz-* work/shots/direct
       - name: tests/menu.sh, the menu on the firmware
         if: matrix.group == 'direct'
-        run: tests/menu.sh tests/menu/target/x86_64-psboot-uefi/release/psboot-test-menu.efi work/shots/menu
+        run: tests/menu.sh stub/target/x86_64-psboot-uefi/release/psboot-test-menu.efi work/shots/menu
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -400,7 +397,7 @@ jobs:
       - name: tests/menu.sh, the menu on the firmware
         run: |
           sh build/uefi.sh aarch64 tests/menu/Cargo.toml -q
-          tests/menu.sh tests/menu/target/aarch64-psboot-uefi/release/psboot-test-menu.efi work/shots/menu
+          tests/menu.sh stub/target/aarch64-psboot-uefi/release/psboot-test-menu.efi work/shots/menu
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
