@@ -2,6 +2,7 @@
 //! have more.
 use super::Why;
 use super::find::{Disk, GPT_START, LUKS, Part, from_top, on_gpt, start_of};
+use crate::devpath;
 use crate::efi::{self, Handles};
 use crate::file::{File, names};
 use alloc::format;
@@ -14,6 +15,7 @@ use psboot_formats::fs::{Fs, PROBE, fs_in};
 use psboot_formats::gpt;
 use uefi_raw::Handle;
 use uefi_raw::protocol::block::BlockIoProtocol;
+use uefi_raw::protocol::device_path::{DeviceSubType, DeviceType};
 use uefi_raw::protocol::file_system::SimpleFileSystemProtocol;
 use uefi_raw::protocol::usb::io::UsbIoProtocol;
 use uefi_raw::table::boot::BootServices;
@@ -32,9 +34,12 @@ const NOT: [&str; 8] = [
 ];
 
 /// A partition or a file system, by the names root= may have for it.
+#[derive(Default)]
 pub(super) struct Volume {
     uuid: String,
     label: String,
+    /// Its disk's name, for one without a label.
+    disk: String,
     fs: Option<Fs>,
     /// Where the firmware reads it.
     pub(super) root: Option<File>,
@@ -56,7 +61,7 @@ impl Volume {
     /// What a person knows it by.
     pub(super) fn name(&self) -> &str {
         let label = self.fs.as_ref().map_or("", |f| &f.label);
-        if label.is_empty() { &self.label } else { label }
+        [label, &self.label, &self.disk].into_iter().find(|n| !n.is_empty()).unwrap_or_default()
     }
 }
 
@@ -109,6 +114,7 @@ struct Looked<'a> {
 }
 
 const LIVE: Why = "a live image or an installer, which psboot's Linux boots";
+const MACOS: Why = "macOS, which psboot's Linux starts";
 const TWO: Why = "two partitions with one GUID";
 const MEMBERS: Why = "LVM or a RAID whose volumes may have entries";
 const OTHERS: Why = "a system without entries, or a partition that the firmware does not read";
@@ -133,6 +139,7 @@ impl Looked<'_> {
                 self.members = true;
                 None
             }
+            (_, Some(root)) if root.has("\\System\\Library\\CoreServices\\boot.efi") => Some(MACOS),
             (_, Some(root)) => why.or_else(|| kernels(root).then_some(OTHERS)),
             // Blank, or one that psboot's Linux has no driver for either.
             (None, None) => None,
@@ -141,7 +148,14 @@ impl Looked<'_> {
         self.doubts.extend(doubt.map(|why| Doubt { volume, why }));
     }
 
-    unsafe fn disk(&mut self, d: &Disk, state: &dyn Fn(&str) -> bool, texts: &mut usize) -> Result<(), Why> {
+    /// The disk `d`, called `name`.
+    unsafe fn disk(
+        &mut self,
+        d: &Disk,
+        name: &str,
+        state: &dyn Fn(&str) -> bool,
+        texts: &mut usize,
+    ) -> Result<(), Why> {
         let auto = gpt::newest_root(&d.table).map(|e| format!("PARTUUID={}", e.uuid));
         let from = self.all.on.len();
         let others = d.table.iter().filter(|e| !gpt::TYPES.contains(&&e.kind[..]) && !NOT.contains(&&e.kind[..]));
@@ -149,7 +163,8 @@ impl Looked<'_> {
             let b = d.first(e, PROBE).unwrap_or_default();
             let volume = self.all.volumes.len();
             let root = d.root(e).map(|r| r.1);
-            self.all.volumes.push(Volume { uuid: e.uuid.clone(), label: e.name.clone(), fs: fs_in(&b), root });
+            let (uuid, label, disk) = (e.uuid.clone(), e.name.clone(), name.into());
+            self.all.volumes.push(Volume { uuid, label, disk, fs: fs_in(&b), root });
             let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
             match unsafe { d.part(e, state, texts) } {
                 Ok(Some(part)) if gpt::TYPES.contains(&&e.kind[..]) => {
@@ -185,7 +200,7 @@ impl Looked<'_> {
             }
         }
         let volume = self.all.volumes.len();
-        self.all.volumes.push(Volume { uuid: String::new(), label: String::new(), fs: fs_in(&b), root });
+        self.all.volumes.push(Volume { fs: fs_in(&b), root, ..Default::default() });
         self.other(&b, volume, None);
         Ok(())
     }
@@ -196,6 +211,24 @@ pub(super) fn count(bs: &BootServices) -> [usize; 2] {
     [&SimpleFileSystemProtocol::GUID, &UsbIoProtocol::GUID].map(|p| Handles::new(bs, Some(p)).iter().count())
 }
 
+/// What a person calls the disk at `path`, the first of its kind or a later one of `others`.
+fn name_of<'a>(path: &[u8], others: impl Iterator<Item = &'a [u8]>) -> String {
+    let kind = |path| {
+        let has = |s| devpath::nodes(path).any(|n| n.is(DeviceType::MESSAGING, s));
+        match () {
+            _ if devpath::on_usb(path) => "USB drive",
+            _ if has(DeviceSubType::MESSAGING_NVME_NAMESPACE) => "NVMe",
+            _ if has(DeviceSubType::MESSAGING_SATA) => "SATA",
+            _ => "Disk",
+        }
+    };
+    let this = kind(path);
+    match others.filter(|p| kind(p) == this).count() {
+        0 => this.into(),
+        n => format!("{this} {}", n + 1),
+    }
+}
+
 /// The entries of all disks, that of psboot's partition `own` first; an error where psboot's Linux may find more.
 /// `state` as in [`Disk::read`].
 pub(super) unsafe fn all(bs: &BootServices, own: Handle, state: &dyn Fn(&str) -> bool) -> Result<All, Why> {
@@ -204,13 +237,17 @@ pub(super) unsafe fn all(bs: &BootServices, own: Handle, state: &dyn Fn(&str) ->
     let none = All { on: vec![], volumes: vec![], order: vec![], default: 0, locked: false };
     let mut l = Looked { bs, all: none, doubts: vec![], members: false };
     let mut texts = psboot_formats::bls::TEXTS_MAX;
-    unsafe { l.disk(&disk, state, &mut texts) }?;
+    unsafe { l.disk(&disk, &name_of(disk.path, [].into_iter()), state, &mut texts) }?;
     let mut disks = vec![disk];
     let devices = Handles::new(bs, Some(&BlockIoProtocol::GUID));
-    for h in devices.iter() {
-        let Some(path) = (unsafe { efi::device_path(bs, h) }) else { continue };
-        let Some(io) = (unsafe { efi::protocol::<BlockIoProtocol>(bs, h, &BlockIoProtocol::GUID) }) else { continue };
-        let media = unsafe { &*(*io).media };
+    let device = |h| unsafe {
+        let io = efi::protocol::<BlockIoProtocol>(bs, h, &BlockIoProtocol::GUID)?;
+        Some((h, efi::device_path(bs, h)?, &*(*io).media))
+    };
+    let mut devices: Vec<_> = devices.iter().filter_map(device).collect();
+    // As psboot's Linux: what was plugged in to boot from first.
+    devices.sort_by_key(|(_, path, media)| !(media.removable_media.is_true() || devpath::on_usb(path)));
+    for (h, path, media) in devices {
         if !media.media_present.is_true() || on_gpt(path).is_some() {
             continue;
         }
@@ -229,7 +266,8 @@ pub(super) unsafe fn all(bs: &BootServices, own: Handle, state: &dyn Fn(&str) ->
         match table {
             Some(table) => {
                 let d = Disk::with(bs, path, table);
-                unsafe { l.disk(&d, state, &mut texts) }?;
+                let name = name_of(path, disks.iter().map(|d| d.path));
+                unsafe { l.disk(&d, &name, state, &mut texts) }?;
                 disks.push(d);
             }
             None => unsafe { l.loose(h) }?,
@@ -265,7 +303,7 @@ mod tests {
     #[test]
     fn a_volume_by_its_names() {
         let fs = Fs { kind: "ext4", label: "root".into(), uuid: "abcd-1".into(), devices: 1 };
-        let mut v = Volume { uuid: "1234".into(), label: String::new(), fs: Some(fs), root: None };
+        let mut v = Volume { uuid: "1234".into(), disk: "NVMe".into(), fs: Some(fs), ..Default::default() };
         for spec in ["PARTUUID=1234", "UUID=ABCD-1", "LABEL=root", "/dev/disk/by-uuid/abcd-1"] {
             assert!(v.is(spec), "{spec}");
         }
@@ -273,6 +311,17 @@ mod tests {
         assert_eq!(v.name(), "root");
         (v.label, v.fs) = ("System".into(), None);
         assert_eq!(v.name(), "System");
+        v.label.clear();
+        assert_eq!(v.name(), "NVMe");
+    }
+
+    #[test]
+    fn disks_by_their_kind() {
+        let path = |sub| [1, 1, 6, 0, 0, 5, 3, sub, 4, 0];
+        let (nvme, usb) = (path(23), path(5));
+        assert_eq!(name_of(&nvme, [].into_iter()), "NVMe");
+        assert_eq!(name_of(&nvme, [&usb[..], &nvme].into_iter()), "NVMe 2");
+        assert_eq!(name_of(&usb, [&nvme[..]].into_iter()), "USB drive");
     }
 
     #[test]
