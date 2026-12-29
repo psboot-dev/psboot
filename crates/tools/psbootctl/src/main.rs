@@ -87,8 +87,13 @@ fn main() -> ExitCode {
             _ => (a.as_str(), None),
         };
         match (flag, value.is_some()) {
-            ("--esp" | "--esp-path", _) => o.esp = value.or_else(|| it.next()).map(PathBuf::from),
-            ("--plugins", _) => o.plugins = value.or_else(|| it.next()).map(PathBuf::from),
+            ("--esp" | "--esp-path" | "--plugins", _) => {
+                let Some(v) = value.or_else(|| it.next()).filter(|v| !v.is_empty()).map(PathBuf::from) else {
+                    eprintln!("psbootctl: {flag} without its path");
+                    return ExitCode::FAILURE;
+                };
+                *if flag == "--plugins" { &mut o.plugins } else { &mut o.esp } = Some(v);
+            }
             ("--variables", _) => match value.or_else(|| it.next()).as_deref() {
                 Some("no") => o.no_variables = true,
                 Some("yes") => o.no_variables = false,
@@ -154,16 +159,27 @@ fn given_esp(o: &Opts) -> Option<PathBuf> {
     o.esp.clone().or_else(|| std::env::var_os("SYSTEMD_ESP_PATH").map(PathBuf::from))
 }
 
-fn esp(o: &Opts) -> Result<PathBuf> {
+/// Where psboot may be: --esp's alone, else on the ESP and in a BIOS PC's /boot, on any file system.
+fn places(o: &Opts) -> Vec<PathBuf> {
     if let Some(e) = given_esp(o) {
-        return Ok(e);
+        return vec![e];
     }
-    let is_esp = |d: &Path| d.join("EFI").is_dir() && is_fat(d);
     let dev = |d: &Path| fs::metadata(d).map(|m| std::os::unix::fs::MetadataExt::dev(&m)).ok();
     let found = find_esp(is_esp, |d| dev(d).is_some() && dev(d) != d.parent().and_then(dev));
-    // A BIOS PC's, on any file system.
-    let found = found.or_else(|| Some(PathBuf::from("/boot")).filter(|d| d.join(OWN).is_file()));
-    found.ok_or_else(|| "no ESP at /efi, /boot or /boot/efi: --esp <dir>".into())
+    let boot = Some(PathBuf::from("/boot")).filter(|b| found.as_ref() != Some(b));
+    found.into_iter().chain(boot).collect()
+}
+
+/// The one of [`places`] an MBR starts psboot from, else the first.
+fn esp(o: &Opts) -> Result<PathBuf> {
+    let all = places(o);
+    let psboots = |d: &&PathBuf| given_esp(o).is_some() || is_esp(d) || d.join(OWN).is_file();
+    let found = all.iter().find(|d| bios::started(d).is_some()).or_else(|| all.iter().find(psboots));
+    found.cloned().ok_or_else(|| "no ESP at /efi, /boot or /boot/efi: --esp <dir>".into())
+}
+
+fn is_esp(d: &Path) -> bool {
+    d.join("EFI").is_dir() && is_fat(d)
 }
 
 /// The ESP where bootctl looks, in its order: /efi, /boot, /boot/efi; but not /boot over an ESP mounted at /boot/efi.
@@ -201,6 +217,7 @@ fn source(given: Option<&str>) -> Result<(PathBuf, Vec<u8>)> {
 /// The file `name` that comes with the psboot.efi `src`: beside it, else in `dir` of the release's zip `src` is in.
 fn comes_with(src: &Path, name: &str, dir: &str) -> PathBuf {
     let beside = src.with_file_name(name);
+    let src = fs::canonicalize(src).unwrap_or(src.into());
     let top = src.ancestors().nth(3).filter(|_| src.ends_with(REMOVABLE));
     let zip = top.map(|t| t.join(dir).join(name)).filter(|z| !beside.is_file() && z.is_file());
     zip.unwrap_or(beside)
@@ -368,7 +385,14 @@ fn config_change(o: &Opts, set: &[&str], unset: &[&str]) -> Result {
     changed(&mut w, set, unset)?;
     put(&f, (w.join(" ") + "\n").as_bytes())?;
     println!("{}: {}", f.display(), w.join(" "));
+    set.iter().flat_map(|s| s.split_whitespace()).filter_map(for_kernels).for_each(|l| println!("{l}"));
     Ok(())
+}
+
+/// What is said of a word to set that is no option of psboot's: a plugin's looks the same without `psboot.`.
+fn for_kernels(w: &str) -> Option<String> {
+    let own = config::word_of(w, &config::OPTIONS).starts_with("psboot.");
+    (!own).then(|| format!("{w}: an argument for the systems' kernels (a plugin's option: psboot.{w})"))
 }
 
 /// `w` with the words `set` and without the keys `unset`, psboot's options with or without `psboot.`, as the menu's
@@ -391,6 +415,7 @@ fn vars() -> Result {
 
 fn once(words: &str) -> Result {
     vars()?;
+    let given = words;
     let words = words.split_whitespace().map(|w| config::word_to_set(w, &config::OPTIONS));
     let words = words.collect::<Result<Vec<_>>>()?.join(" ");
     let p = efivar::path(&efivar::name(efivar::OPTIONS_ONE_SHOT, efivar::PSBOOT));
@@ -398,7 +423,9 @@ fn once(words: &str) -> Result {
         true => efivar::unset(&p).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
         false => efivar::set(&p, &[&efivar::NV_BS_RT.to_le_bytes()[..], &efivar::utf16([&*words])].concat()),
     };
-    r.map_err(|e| format!("{}: {e}", efivar::OPTIONS_ONE_SHOT))
+    r.map_err(|e| format!("{}: {e}", efivar::OPTIONS_ONE_SHOT))?;
+    given.split_whitespace().filter_map(for_kernels).for_each(|l| println!("{l}"));
+    Ok(())
 }
 
 fn loader(name: &str, value: &str) -> Result {
@@ -575,5 +602,7 @@ mod tests {
         assert_eq!(w, ["psboot.menu=5", "loglevel=3"]);
         let e = changed(&mut w, &["psboot.quiet=0"], &[]).unwrap_err();
         assert_eq!(e, "psboot.quiet: only on the kernel command line");
+        assert!(["menu=5", "psboot.kernel=previous"].iter().all(|w| for_kernels(w).is_none()));
+        assert!(for_kernels("kernel=previous").unwrap().ends_with("psboot.kernel=previous)"));
     }
 }
