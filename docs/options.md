@@ -74,8 +74,8 @@ Windows, macOS, the firmware's setup, Restart and Shut down have systemd-boot's 
 | `psboot.mkdir=` | `/nix`, or several with commas between: directories at the top of the entry's root, made at each boot where missing. For a root nothing can write to, as a bootc system's: psboot adds a unit to the entry's initramfs, which must start systemd, and the root stays read-only, the directory too, for a mount to go on. Not an ostree root without composefs, nor a read-only btrfs subvolume (openSUSE MicroOS). In the entry's own `options` for that system alone, where bootc keeps it over updates (`sudo rpm-ostree kargs --append=psboot.mkdir=/nix`): psboot-stub adds it too where it starts the OS itself, but not to a UKI, which then takes psboot's Linux. psboot's own is for every entry, and takes every boot through psboot's Linux. Another boot loader makes no directory, so a mount on one needs `nofail` in fstab; an image of your own has it from `RUN mkdir /nix` |
 
 `shell`, `remote`, `uefi`, `quiet` and `logo_log` are on alone or with `1`, `yes`, `true` or `on`, and off with `0`,
-`no`, `false` or `off`. `psbootctl config set` and `unset` take the options without `psboot.` too, as the menu's
-command line does (`wait=5`), and refuse the kernel command line's own.
+`no`, `false` or `off`. `psbootctl config set` and `unset` take psboot's own options without `psboot.` too, as the menu's
+command line does (`wait=5`) with a plugin's as well, and refuse the kernel command line's own.
 
 With `psboot.count=always`, an entry whose boot psboot counts gets `psboot.counted=<file system UUID>:<path>`: the
 entry file as renamed, its path from the top of the file system (a btrfs one's top level), for the system to rename
