@@ -106,7 +106,7 @@ jobs:
           rustup toolchain install --profile minimal -c rust-src "$v"
           cargo +"$v" check -q --locked --workspace --all-targets
           RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path stub/Cargo.toml --target x86_64-unknown-uefi \
-            -Z build-std=core,alloc
+            -Z build-std=std,panic_abort
           RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path tests/menu/Cargo.toml --target x86_64-unknown-uefi \
             -Z build-std=std,panic_abort
           RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path plugins/Cargo.toml --target x86_64-unknown-linux-gnu \
@@ -213,7 +213,7 @@ jobs:
           tar -C crates/tools/psbootctl/rootfs --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf work/platform/psboot-rootfs.tar usr
           # A tar keeps the files' modes.
           tar -cf build.tar target/x86_64-unknown-linux-musl/release/psboot plugins/target/x86_64-unknown-linux-gnu/release/*.so \
-            winpe/target/x86_64-pc-windows-msvc/release/psboot-winpe.exe stub/target/x86_64-unknown-uefi/release/psboot-stub.efi \
+            winpe/target/x86_64-pc-windows-msvc/release/psboot-winpe.exe stub/target/x86_64-psboot-uefi/release/psboot-stub.efi \
             tests/driver/target/x86_64-unknown-uefi/release/psboot-test-driver.efi \
             tests/driver/target/x86_64-unknown-uefi/release/psboot-test-pad.efi \
             tests/menu/target/x86_64-psboot-uefi/release/psboot-test-menu.efi \
@@ -298,7 +298,7 @@ jobs:
         if: matrix.group != 'direct'
         run: |
           GROUP=${{ matrix.group }} ${{ matrix.group == 'bootc' && 'BOOTC_DISK=work/bootc.img' || '' }} \
-          KVM=1 HOSTAP=work/hostap UBOOT_SHIM=work/uboot-shim STUB=stub/target/x86_64-unknown-uefi/release/psboot-stub.efi DRIVER=tests/driver/target/x86_64-unknown-uefi/release/psboot-test-driver.efi OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd SYSLINUX=/usr/lib/syslinux CRYPT=1 \
+          KVM=1 HOSTAP=work/hostap UBOOT_SHIM=work/uboot-shim STUB=stub/target/x86_64-psboot-uefi/release/psboot-stub.efi DRIVER=tests/driver/target/x86_64-unknown-uefi/release/psboot-test-driver.efi OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd SYSLINUX=/usr/lib/syslinux CRYPT=1 \
             OVMF_SB=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd SHIM=/usr/lib/shim/shimx64.efi.signed.latest \
             PSBOOT_OUT=work/psboot PSBOOT_FILES=plugins/target/x86_64-unknown-linux-gnu/release/libpsboot_files.so PSBOOT_WINDOWS=plugins/target/x86_64-unknown-linux-gnu/release/libpsboot_windows.so \
             PSBOOT_WINPE=winpe/target/x86_64-pc-windows-msvc/release/psboot-winpe.exe \
@@ -310,7 +310,7 @@ jobs:
           (cd work && sh ../.github/apt.sh download refind && dpkg-deb -x refind_*.deb refind)
           DRIVERS=work/refind/usr/share/refind/refind/drivers_x64 \
             PAD=tests/driver/target/x86_64-unknown-uefi/release/psboot-test-pad.efi \
-            tests/direct.sh stub/target/x86_64-unknown-uefi/release/psboot-stub.efi work/kernel/boot/vmlinuz-* work/shots/direct
+            tests/direct.sh stub/target/x86_64-psboot-uefi/release/psboot-stub.efi work/kernel/boot/vmlinuz-* work/shots/direct
       - name: tests/menu.sh, the menu on the firmware
         if: matrix.group == 'direct'
         run: tests/menu.sh tests/menu/target/x86_64-psboot-uefi/release/psboot-test-menu.efi work/shots/menu

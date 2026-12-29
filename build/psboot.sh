@@ -60,13 +60,11 @@ std() {
     ls "$(rustc --print target-libdir --target "$1")"/libcore-*.rlib > /dev/null 2>&1 ||
         echo "-Z build-std=core,alloc"
 }
-# shellcheck disable=SC2046 # std prints its flags as words, or none
-RUSTC_BOOTSTRAP=1 cargo build -q --locked --release --manifest-path stub/Cargo.toml --target "$arch-unknown-uefi" \
-    $(std "$arch-unknown-uefi")
+sh build/uefi.sh "$arch" stub/Cargo.toml -q
 # A Rust without rust-lld (Fedora's) links it with lld's lld-link.
 w=$arch-pc-windows-msvc lld=$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/rust-lld
 [ -e "$lld" ] || export "CARGO_TARGET_$(echo "$w" | tr a-z- A-Z_)_LINKER=lld-link"
-# shellcheck disable=SC2046 # as above
+# shellcheck disable=SC2046 # std prints its flags as words, or none
 RUSTC_BOOTSTRAP=1 cargo build -q --locked --release --manifest-path winpe/Cargo.toml --target "$w" $(std "$w")
 unset UBOOT_SHIM
 if [ -n "$shim" ]; then
@@ -80,7 +78,7 @@ export PSBOOT_ARCH="$arch" PSBOOT_BUSYBOX PSBOOT_WITH="${PSBOOT_WITH-bt,keymap,n
 export PSBOOT_FILES="$g/libpsboot_files.so" PSBOOT_BOOTC="$g/libpsboot_bootc.so" PSBOOT_HTTPS="$g/libpsboot_https.so" \
     PSBOOT_WINDOWS="$g/libpsboot_windows.so" PSBOOT_LIVE="$r/psboot-live" PSBOOTCTL="$r/psbootctl" \
     PSBOOT_WINPE="${d:-winpe/target}/$arch-pc-windows-msvc/release/psboot-winpe.exe" \
-    PSBOOT_STUB="${d:-stub/target}/$arch-unknown-uefi/release/psboot-stub.efi" WPA_SUPPLICANT="$hostap/wpa_supplicant" \
+    PSBOOT_STUB="${d:-stub/target}/$arch-psboot-uefi/release/psboot-stub.efi" WPA_SUPPLICANT="$hostap/wpa_supplicant" \
     DROPBEAR="$dropbear/dropbear"
 if [ "$arch" = aarch64 ]; then
     export PSBOOT_APPLE="$g/libpsboot_apple.so"

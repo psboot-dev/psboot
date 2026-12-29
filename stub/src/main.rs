@@ -1,7 +1,7 @@
 //! psboot's UKI stub, systemd-stub compatible: starts .linux with its .initrd and any initrd a loader registered
 //! before it, the arguments given (else .cmdline), addons, .ucode and DeviceTrees; with `chain`, PsbootChain's image.
-#![cfg_attr(not(test), no_std)]
 #![cfg_attr(not(test), no_main)]
+#![cfg_attr(target_os = "uefi", feature(uefi_std))]
 
 extern crate alloc;
 
@@ -17,8 +17,6 @@ mod efi;
 mod file;
 #[cfg(target_arch = "x86_64")]
 mod handover;
-#[cfg(not(test))]
-mod heap;
 mod initrd;
 mod measure;
 mod pad;
@@ -53,7 +51,10 @@ use uefi_raw::{Guid, Handle, Status, guid};
 #[unsafe(export_name = "efi_main")]
 unsafe extern "efiapi" fn main(image: Handle, st: *const SystemTable) -> Status {
     let start = time::ticks();
-    unsafe { SYSTEM = st };
+    #[cfg(target_os = "uefi")]
+    unsafe {
+        std_from(image, st)
+    };
     #[cfg(all(feature = "uboot", target_arch = "x86_64"))]
     unsafe {
         uboot::find(&*st)
@@ -420,20 +421,19 @@ fn magic_of_psboot() -> &'static [u8] {
     &SDMAGIC[.."#### LoaderInfo: psboot".len()]
 }
 
-/// For the panic handler and the heap.
-static mut SYSTEM: *const SystemTable = null();
-
-/// Says so on the console, and restarts after a while.
-#[cfg(not(test))]
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    if let Some(st) = unsafe { SYSTEM.as_ref() } {
-        // Not the message: its locations would bring the build's paths into the image.
-        let t = *text::Text::new().ascii(b"psboot-stub: internal error, restarting\r\n");
+/// What std has from its own start where a program has a `main`: the heap needs it. A panic says so on the console, and
+/// restarts after a while.
+#[cfg(target_os = "uefi")]
+unsafe fn std_from(image: Handle, st: *const SystemTable) {
+    use std::os::uefi::env::globals::{BOOT_SERVICES_FLAG, IMAGE_HANDLE, SYSTEM_TABLE};
+    use std::sync::atomic::Ordering::{Acquire, Release};
+    IMAGE_HANDLE.store(image, Release);
+    SYSTEM_TABLE.store(st.cast_mut().cast(), Release);
+    BOOT_SERVICES_FLAG.store(true, Release);
+    std::panic::set_hook(Box::new(|_| {
+        let Some(st) = (unsafe { SYSTEM_TABLE.load(Acquire).cast::<SystemTable>().as_ref() }) else { return };
+        efi::print(st, Text::new().ascii(b"psboot-stub: internal error, restarting\r\n").get());
         unsafe {
-            if !st.stdout.is_null() {
-                let _ = ((*st.stdout).output_string)(st.stdout, t.get().as_ptr());
-            }
             if let Some(bs) = st.boot_services.as_ref() {
                 let _ = (bs.stall)(10_000_000);
             }
@@ -441,8 +441,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
                 (rt.reset_system)(uefi_raw::table::runtime::ResetType::COLD, Status::ABORTED, 0, null());
             }
         }
-    }
-    loop {}
+    }));
 }
 
 #[cfg(test)]
