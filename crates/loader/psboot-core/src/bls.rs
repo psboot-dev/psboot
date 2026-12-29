@@ -111,7 +111,7 @@ impl<'a> Mounted<'a> {
             let len = |e: &Entry| entry_files(e).iter().chain(&e.options).chain(&e.title).map(String::len).sum();
             let n = v.iter().take_while(|(_, e)| fits(len(e), texts)).count();
             if n < v.len() {
-                log!("{} entries of {} left out: too many, or too much text in them", v.len() - n, self.0.display());
+                log!("{} entries of {} left out: {}", v.len() - n, self.0.display(), walk::TOO_MUCH);
                 v.truncate(n);
             }
             return (v, false);

@@ -113,9 +113,10 @@ pub(crate) fn picked_on(dev: &Path, wants: &[Want]) -> (Vec<(PathBuf, bls::Entry
         failed_boot(format!("no BLS entries on {}", dev.display()));
     }
     let local = disk::Kind::of(dev) == disk::Kind::Disk;
+    let id = bls::mounted().entry_ids();
     let known = |(p, e): &(PathBuf, bls::Entry)| {
         let dead = e.tries.is_some_and(|t| t.0 == 0);
-        (!(local && e.missing)).then(|| (bls::mounted().entry_id(p, e), bls::loader_id(p, e), dead))
+        (!(local && e.missing)).then(|| (id(p, e), bls::loader_id(p, e), dead))
     };
     let at = wants.iter().find_map(|w| menu::place(&list, w, known)).unwrap_or_else(|| {
         if let Some(w) = wants.first() {

@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 pub struct System {
     /// Its root's node, where that is known, else as root= names it.
     pub root: String,
-    /// Its /var on that root, that of the images of one install ([`var`]).
-    pub var: Option<String>,
+    /// The [`stateroot`] of an image's, which those of one install share; empty for composefs', which has none.
+    pub stateroot: Option<String>,
     /// The subvolume it is in, a snapshot's the one it is of.
     pub subvol: String,
     /// Its title, when nothing but the disk it is on says what its root is.
@@ -34,9 +34,10 @@ impl System {
         let named = root_of(&options).map(String::from);
         let is_named = named.is_some();
         let root = named.or_else(auto).filter(|r| on_disk(r))?;
-        let var = var(&options);
-        let name = if is_named || var.is_some() { String::new() } else { title.into() };
-        Some(System { root: node(root), var, subvol: subvol(&options), name })
+        let composefs = || options.iter().any(|a| a.starts_with("composefs=") || a.starts_with("composefs.digest="));
+        let stateroot = stateroot(&options).map(String::from).or_else(|| composefs().then(String::new));
+        let name = if is_named || stateroot.is_some() { String::new() } else { title.into() };
+        Some(System { root: node(root), stateroot, subvol: subvol(&options), name })
     }
 }
 
@@ -45,9 +46,9 @@ impl System {
 /// they are. None for one on no disk of its own.
 pub fn kept_as(options: &[String], auto: impl FnOnce() -> Option<String>) -> Option<String> {
     let root = root_of(options).map(String::from).or_else(auto).filter(|r| on_disk(r))?;
-    let more = [subvol(options), stateroot(options).unwrap_or_default().into()];
-    let name = more.iter().filter(|s| !s.is_empty()).fold(root, |name, s| format!("{name},{s}"));
-    let hash = crc32(name.as_bytes());
+    let all = [root, subvol(options), stateroot(options).unwrap_or_default().into()];
+    let hash = crc32(all.join("\n").as_bytes());
+    let name = all.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(",");
     // What FAT takes.
     let kept = |c: char| c.is_ascii_alphanumeric() || "-._=@,".contains(c);
     let name: String = name.chars().map(|c| if kept(c) { c.to_ascii_lowercase() } else { '_' }).collect();
@@ -55,19 +56,9 @@ pub fn kept_as(options: &[String], auto: impl FnOnce() -> Option<String>) -> Opt
 }
 
 /// The stateroot that `ostree=/ostree/boot.<n>/<stateroot>/…` names.
-fn stateroot<S: AsRef<str>>(options: &[S]) -> Option<&str> {
+pub fn stateroot<S: AsRef<str>>(options: &[S]) -> Option<&str> {
     let tree = options.iter().find_map(|a| a.as_ref().strip_prefix("ostree="))?;
     tree.strip_prefix("/ostree/boot.")?.split('/').nth(1).filter(|s| !s.is_empty() && !s.starts_with('.'))
-}
-
-/// The /var of an entry that boots an image, relative to its root: its stateroot's, or composefs' state. None: the
-/// root's own.
-pub fn var(options: &[impl AsRef<str>]) -> Option<String> {
-    let has = |key: &str| options.iter().any(|a| a.as_ref().starts_with(key));
-    if has("ostree=") {
-        return stateroot(options).map(|s| format!("ostree/deploy/{s}/var"));
-    }
-    (has("composefs=") || has("composefs.digest=")).then(|| "state/os/default/var".into())
 }
 
 /// The root= of an entry's `options`: the last counts.
@@ -133,7 +124,7 @@ mod tests {
             System::of("Linux", &e, || None, |r| r)
         };
         let a = of("ostree=/ostree/boot.1/a/12/0");
-        assert_eq!(a.as_ref().unwrap().var.as_deref(), Some("ostree/deploy/a/var"));
+        assert_eq!(a.as_ref().unwrap().stateroot.as_deref(), Some("a"));
         assert_eq!(of("ostree=/ostree/boot.0/a/34/1"), a);
         assert_ne!(of("ostree=/ostree/boot.1/b/12/0"), a);
         assert_eq!(of("composefs=12"), of("composefs.digest=34"));
@@ -145,7 +136,7 @@ mod tests {
             kept_as(&o.split(' ').map(String::from).collect::<Vec<_>>(), || auto.map(String::from))
         };
         let part = Some("PARTUUID=12-ab");
-        assert_eq!(of("root=UUID=12-ab ro", part).as_deref(), Some("uuid=12-ab-93ac93a1"));
+        assert_eq!(of("root=UUID=12-ab ro", part).as_deref(), Some("uuid=12-ab-85f9cf91"));
         // Without the hash.
         let named = |o: &str, auto| of(o, auto).map(|n| String::from(n.rsplit_once('-').unwrap().0));
         assert_eq!(named("root=UUID=1 rootflags=subvol=/@/root", None).as_deref(), Some("uuid=1,@_root"));
@@ -153,6 +144,7 @@ mod tests {
         assert_eq!((named("quiet", part).as_deref(), of("quiet", None)), (Some("partuuid=12-ab"), None));
         let ostree = |s: &str| of(&format!("root=UUID=1 ostree=/ostree/boot.1/{s}/ab12/0"), None).unwrap();
         assert!(ostree("fedora").starts_with("uuid=1,fedora-") && ostree("fedora") != ostree("other"));
+        assert_ne!(ostree("a"), of("root=UUID=1 rootflags=subvol=a", None).unwrap());
         // What FAT, or a file's name, takes for one.
         assert_ne!(of("root=LABEL=Root", None), of("root=LABEL=root", None));
         assert_ne!(of("root=LABEL=a:b", None), of("root=LABEL=a_b", None));

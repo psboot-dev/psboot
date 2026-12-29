@@ -169,7 +169,7 @@ impl walk::Tree for Walked<'_> {
         match left {
             Left::Bad => Ok(()),
             Left::Unread => Err(UNREAD),
-            Left::Texts => Err("too many entries, or too much text in them"),
+            Left::Texts => Err(walk::TOO_MUCH),
         }
     }
 

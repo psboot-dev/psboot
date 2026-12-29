@@ -105,7 +105,8 @@ pub fn read<T: Tree>(t: &T, at: &T::At) -> Result<Option<(Entry, usize)>, T::Err
     t.left_out(at, left, &why).map(|()| None)
 }
 
-const TOO_MUCH: &str = "too many entries, or too much text in them";
+/// Why entries past [`super::TEXTS_MAX`] are left out.
+pub const TOO_MUCH: &str = "too many entries, or too much text in them";
 
 fn type1s<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Error> {
     let (mut v, mut env, mut vars) = (vec![], None, VARS_MAX);
