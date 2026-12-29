@@ -80,11 +80,6 @@ impl Reference {
         self.digest.as_deref().or(self.tag.as_deref()).unwrap_or(DEFAULT_TAG)
     }
 
-    /// The same reference in another repository of the registry.
-    pub fn with_repository(&self, repository: String) -> Reference {
-        Reference { repository, ..self.clone() }
-    }
-
     /// The host of the registry's API.
     pub fn host(&self) -> &str {
         if self.registry == DOCKER_HUB { DOCKER_HUB_API } else { &self.registry }
