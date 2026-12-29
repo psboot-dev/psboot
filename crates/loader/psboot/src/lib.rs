@@ -271,7 +271,7 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
             Some(menu::Ended::Came(d)) => Ok(d),
             // No menu to look behind: the rest of the wait here.
             _ => match menu::take_behind() {
-                Some(b) => Ok(b.wait().unwrap_or_else(|e| fail(e))),
+                Some(b) => b.wait(),
                 None => break (o, roots, args, None),
             },
         };
@@ -280,8 +280,14 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
     psboot_core::firmware::release();
     let chosen = match (chosen, dev) {
         (Some(c), _) => c,
-        (None, Err(e)) => fail(e),
-        (None, Ok(dev)) => {
+        (None, dev) => {
+            let dev = dev.unwrap_or_else(|e| {
+                // No screen to pick on: the first with entries, but none in place of psboot.root=.
+                let first = roots.iter().find(|r| r.kind() == disk::Kind::Disk && !r.entries.is_empty());
+                let Some(r) = first.filter(|_| o.root.is_none()) else { fail(e) };
+                log!("{e}, and no menu to pick one: {}", r.dev.display());
+                r.dev.clone()
+            });
             LATE.store(o.hidden && !never_menu(&o), Ordering::Relaxed);
             if o.shell {
                 mount(&dev).unwrap_or_else(|e| fail(format!("cannot mount {}: {e}", dev.display())));

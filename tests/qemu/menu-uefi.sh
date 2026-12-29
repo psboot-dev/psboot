@@ -7,6 +7,14 @@ if group menu; then
     told uki "psboot: plugin test.psb" && told uki "psboot: plugin other.psb left out: its modules are for 0.0-other" ||
         { echo "uki: plugins"; grep -a "psboot: plugin" "$OUT/uki.log"; exit 1; }
     other uki
+    # No screen, and no default root (KESP is a whole disk): its first entry, which ends the machine.
+    if [ "$ARCH" != aarch64 ]; then
+        timeout 300 "${QEMU[@]}" -m 2048 -no-reboot -display none -vga none -drive "file=$W/esp.img,format=raw,if=virtio,snapshot=on" \
+            -kernel "$KERNEL" -initrd "$W/psboot.img" -append "console=$CON console=tty0 panic=-1 ignore_loglevel psboot.wait=5" \
+            -serial "file:$OUT/headless.log" && grep -aq "psboot: .*no menu to pick one: /dev/vda" "$OUT/headless.log" &&
+            grep -aq "psboot: booting" "$OUT/headless.log" || { echo "headless: not booted"; tail -c 3000 "$OUT/headless.log"; exit 1; }
+        echo "headless: the first entry"
+    fi
 fi
 if [ "$ARCH" = aarch64 ]; then
     # The entry's own DeviceTree, through kexec_load: not the running kernel's.

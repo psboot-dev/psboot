@@ -428,7 +428,7 @@ EOF
     for n in esp xfs btrfs ext4; do
         case $n in
             esp) dev=(-M q35 -device "ide-hd,drive=d") ;;
-            xfs) dev=(-device virtio-scsi-pci -device "scsi-hd,drive=d") ;;
+            xfs) dev=(-vga none -device virtio-scsi-pci -device "scsi-hd,drive=d") ;;
             btrfs) dev=(-device "nvme,drive=d,serial=psboot") ;;
             # RAM above 4 GiB: SeaBIOS puts another NVMe disk's BAR at the top of the CPU's addresses.
             ext4) dev=(-M q35 -m 3072 -device "ide-hd,drive=d" -drive "if=none,id=n,format=raw,file=null-co://,file.read-zeroes=on"

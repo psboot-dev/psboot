@@ -27,7 +27,8 @@ none does, or the last two say 0 (`menu-hidden`), there is no menu, as in system
   16 buttons of a USB pad or joystick (HID, or an Xbox 360 pad with its cable) that the firmware has set up; any other
   pad, over Bluetooth or a receiver of Xbox pads or an Xbox One's or later, needs `psboot.direct=0` or a timeout. A
   joystick's switch that stays on counts as held
-- no root is found, or an entry did not start
+- no root is found, or an entry did not start. Without a screen or a serial console the first root with entries boots,
+  unless `psboot.root=` names another
 
 loader.conf as systemd-boot reads it, with the keys in `loader/keys/` beside it, from the ESP psboot was started from;
 where that has neither, from the root the menu starts on:
