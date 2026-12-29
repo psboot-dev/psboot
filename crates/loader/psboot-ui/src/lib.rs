@@ -1,6 +1,9 @@
 //! The boot menu: a picture on the screen, else text on the console; input from keyboards, pads, pointers and the
-//! serial console. What it takes from the system it runs on is in [`linux`].
+//! serial console. What it takes from what it runs on is
+//! in `linux`, and in `uefi` for a program of the firmware.
 #![allow(clippy::too_many_arguments)]
+// std::os::uefi; and what only Linux has input or a console for.
+#![cfg_attr(target_os = "uefi", feature(uefi_std), allow(dead_code))]
 pub use psboot_formats::look::Look;
 
 mod bind;
@@ -12,6 +15,7 @@ mod icons;
 mod input;
 pub mod keymap;
 mod line;
+#[cfg(target_os = "linux")]
 mod linux;
 mod menu;
 mod osk;
@@ -24,16 +28,29 @@ mod theme;
 mod tree;
 mod turn;
 mod typing;
+#[cfg(target_os = "uefi")]
+mod uefi;
 
 pub use bind::{Hot, keys};
 pub use dialogs::{Busy, busy, confirm, confirm_to, read, show, tell};
-pub use linux::beep::beeps;
-pub use linux::logo::{entry as logo_entry, now as logo_log_now, start as logo_log};
-use linux::{
+#[cfg(target_os = "linux")]
+use linux as sys;
+#[cfg(target_os = "linux")]
+pub use linux::{
+    Listening, Screen, beep::beeps, held, hush, key_down, key_held, listen, logo::entry as logo_entry,
+    logo::now as logo_log_now, logo::start as logo_log, on_power, start,
+};
+#[cfg(target_os = "uefi")]
+use uefi as sys;
+#[cfg(target_os = "uefi")]
+pub use uefi::seed;
+
+pub use sys::quiet;
+use sys::{
     Inputs, Instant, Pixels, QUIET, Stdin, Term, Tty, beep, connected, console_tty, disk_svg, logo, menu_tty, option,
     screen, screen_tty, serial, settle, size,
 };
-pub use linux::{Listening, Screen, held, hush, key_down, key_held, listen, on_power, quiet, start};
+
 pub use menu::{Bar, Choice, Item, Menu, Os, Role, Typed, choose, leave, let_go};
 pub use typing::{Console, Edited, ask, edit, edit_entry, secret, secret_or_skip};
 

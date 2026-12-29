@@ -12,6 +12,21 @@ pub(crate) mod burg;
 mod native;
 mod shipped;
 
+/// The picture that tests/menu.sh finds on the firmware's screen, with its icons.
+#[cfg(feature = "svg")]
+mod firmware {
+    use crate::{Item, Look};
+    include!("../../../../../tests/menu/src/entries.rs");
+
+    #[test]
+    fn the_picture_on_the_firmware_is_linux_s() {
+        use crate::{frame::Cache, gfx, out::screens, theme::Theme};
+        let (mut c, mut f, t) = (gfx::Canvas::new(SIZE.0, SIZE.1), gfx::Fonts::new(), Theme::load());
+        screens::frame(&mut c, &mut f, &mut Cache::default(), &t, "psboot", &entries(), 0, None, &[], None, 0);
+        assert_eq!(format!("{:#x}", sum(&c.px)), format!("{SUM:#x}"));
+    }
+}
+
 /// Six entries, the fifth with no class in the theme and no icon, the sixth to be warned of; three tools.
 fn items() -> Vec<Item> {
     let entry = |title: &str, id: &str| Item {

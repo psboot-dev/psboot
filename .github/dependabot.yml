@@ -11,7 +11,7 @@ updates:
       actions:
         patterns: ["*"]
   - package-ecosystem: cargo
-    directories: [/, /plugins, /stub, /uefi, /winpe, /tests/driver]
+    directories: [/, /plugins, /stub, /uefi, /winpe, /tests/driver, /tests/menu]
     schedule:
       interval: weekly
     # 0.18 needs Rust 1.95, Cargo.toml's rust-version is older.

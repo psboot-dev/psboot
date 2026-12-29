@@ -38,7 +38,7 @@ jobs:
       - name: Every manifest has the workspace's version
         run: |
           v=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          for f in plugins/Cargo.toml stub/Cargo.toml uefi/Cargo.toml uefi/pc/Cargo.toml winpe/Cargo.toml tests/driver/Cargo.toml; do
+          for f in plugins/Cargo.toml stub/Cargo.toml uefi/Cargo.toml uefi/pc/Cargo.toml winpe/Cargo.toml tests/driver/Cargo.toml tests/menu/Cargo.toml; do
             w=$(sed -n '/^version = /{s/^version = "\(.*\)"$/\1/p;q}' "$f")
             [ "$w" = "$v" ] || { echo "::error::$f has version $w, Cargo.toml has $v"; exit 1; }
           done
@@ -62,7 +62,7 @@ jobs:
           sh .github/apt.sh install e2fsprogs fdisk gdisk parted dosfstools cryptsetup-bin lvm2 exfatprogs ntfs-3g xorriso squashfs-tools wimtools
           sh .github/rust.sh
           rustup component add rustfmt
-          for m in Cargo.toml plugins/Cargo.toml stub/Cargo.toml uefi/Cargo.toml uefi/pc/Cargo.toml winpe/Cargo.toml tests/driver/Cargo.toml; do
+          for m in Cargo.toml plugins/Cargo.toml stub/Cargo.toml uefi/Cargo.toml uefi/pc/Cargo.toml winpe/Cargo.toml tests/driver/Cargo.toml tests/menu/Cargo.toml; do
             cargo fmt --check --manifest-path "$m"
           done
           cargo test --workspace --locked --features psboot/handoff,psboot/install --exclude psboot-ui
@@ -99,7 +99,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The crates, psboot-stub and the plugins check with it
+      - name: The crates, psboot-stub, the menu on the firmware and the plugins check with it
         run: |
           sh .github/rust.sh
           v=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
@@ -107,6 +107,8 @@ jobs:
           cargo +"$v" check -q --locked --workspace --all-targets
           RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path stub/Cargo.toml --target x86_64-unknown-uefi \
             -Z build-std=core,alloc
+          RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path tests/menu/Cargo.toml --target x86_64-unknown-uefi \
+            -Z build-std=std,panic_abort
           RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path plugins/Cargo.toml --target x86_64-unknown-linux-gnu \
             -Z build-std=core,alloc
 
@@ -206,6 +208,7 @@ jobs:
           # What platform repositories take besides the release's files (the push job's).
           sh .github/build.sh platform x86_64
           cargo build -q --locked --release --manifest-path tests/driver/Cargo.toml --target x86_64-unknown-uefi
+          sh build/uefi.sh x86_64 tests/menu/Cargo.toml -q
           # The units an OS image copies (crates/tools/psbootctl/rootfs), one file for every arch.
           tar -C crates/tools/psbootctl/rootfs --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf work/platform/psboot-rootfs.tar usr
           # A tar keeps the files' modes.
@@ -213,6 +216,7 @@ jobs:
             winpe/target/x86_64-pc-windows-msvc/release/psboot-winpe.exe stub/target/x86_64-unknown-uefi/release/psboot-stub.efi \
             tests/driver/target/x86_64-unknown-uefi/release/psboot-test-driver.efi \
             tests/driver/target/x86_64-unknown-uefi/release/psboot-test-pad.efi \
+            tests/menu/target/x86_64-psboot-uefi/release/psboot-test-menu.efi \
             work/hostap work/uboot-shim work/psboot
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -235,7 +239,7 @@ jobs:
           path: ${{ steps.tools.outputs.cargo-paths }}
           key: ${{ steps.cargo.outputs.cache-primary-key }}
 
-  # tests/qemu.sh's groups of runs side by side, and tests/direct.sh.
+  # tests/qemu.sh's groups of runs side by side, and tests/direct.sh with tests/menu.sh.
   qemu:
     needs: build
     runs-on: ubuntu-26.04
@@ -307,6 +311,9 @@ jobs:
           DRIVERS=work/refind/usr/share/refind/refind/drivers_x64 \
             PAD=tests/driver/target/x86_64-unknown-uefi/release/psboot-test-pad.efi \
             tests/direct.sh stub/target/x86_64-unknown-uefi/release/psboot-stub.efi work/kernel/boot/vmlinuz-* work/shots/direct
+      - name: tests/menu.sh, the menu on the firmware
+        if: matrix.group == 'direct'
+        run: tests/menu.sh tests/menu/target/x86_64-psboot-uefi/release/psboot-test-menu.efi work/shots/menu
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -389,6 +396,10 @@ jobs:
           OVMF=/usr/share/AAVMF/AAVMF_CODE.fd PSBOOT_OUT=work/psboot UBOOT_SHIM=work/uboot-shim \
             STUB=stub/target/aarch64-unknown-uefi/release/psboot-stub.efi \
             bash tests/qemu.sh target/aarch64-unknown-linux-musl/release/psboot work/fedora work/shots
+      - name: tests/menu.sh, the menu on the firmware
+        run: |
+          sh build/uefi.sh aarch64 tests/menu/Cargo.toml -q
+          tests/menu.sh tests/menu/target/aarch64-psboot-uefi/release/psboot-test-menu.efi work/shots/menu
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
