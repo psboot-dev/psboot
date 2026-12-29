@@ -6,7 +6,7 @@ set -eu
 try() {
     for n in 1 2 3; do
         timeout 600 "$@" && return
-        echo "::warning::try $n of 3 failed: $*"
+        echo "::warning::try $n of 3 failed: $*" >&2
     done
     return 1
 }

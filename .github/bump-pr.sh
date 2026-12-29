@@ -4,8 +4,8 @@
 # Usage: .github/bump-pr.sh pr [--hand-commits leave|fail] <branch> <title> <body> <path>... [-- <workflow>...]
 #   The paths as they are in the work tree, committed as github-actions[bot] on HEAD and force-pushed to <branch>;
 #   <branch>'s pull request to main opened, or the open one given the new title and body; each <workflow> (a file in
-#   .github/workflows) dispatched on <branch>, since pushes and pull requests made with the workflow's token start
-#   none. Nothing is done when the paths are as in HEAD. When they are as on <branch> already, its commit is made again
+#   .github/workflows) dispatched on <branch>, since the runs of pull requests made with the workflow's token wait
+#   for approval; one that does not start fails the call after the others were tried. Nothing is done when the paths are as in HEAD. When they are as on <branch> already, its commit is made again
 #   only if it is the bot's and its open pull request is behind HEAD, or it never had a pull request. A last commit on
 #   <branch> that is not github-actions[bot]'s is pushed over by other paths, unless --hand-commits says to leave the
 #   branch (and succeed) or to fail.
@@ -98,9 +98,12 @@ pr() {
     else
         gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$n" -f title="$title" -f body="$body" --jq .html_url
     fi
+    local failed=0
     for w in "${workflows[@]}"; do
-        gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$w/dispatches" -f ref="$branch"
+        gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$w/dispatches" -f ref="$branch" ||
+            { echo "::error::$w was not started on $branch"; failed=1; }
     done
+    return "$failed"
 }
 
 case "${1:-}" in

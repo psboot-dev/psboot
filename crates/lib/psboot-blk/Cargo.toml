@@ -9,3 +9,7 @@ publish.workspace = true
 
 [dependencies]
 psboot-formats = { path = "../psboot-formats" }
+
+[features]
+# Empty, and only until platforms' psboot.rev is past this commit: its installer still asks for it by name.
+write = []

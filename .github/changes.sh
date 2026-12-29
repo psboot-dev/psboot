@@ -11,7 +11,7 @@ skipped="${2:-*.md}"
 run=true
 if [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
     # On its own line: a failed listing fails the job, and no test is skipped for it.
-    files="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')"
+    files="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
     run=false
     IFS='|' read -ra want <<<"$globs"
     IFS='|' read -ra skip <<<"$skipped"
