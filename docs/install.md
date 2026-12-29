@@ -96,9 +96,9 @@ its version, only from `EFI/BOOT`.
 
 Under Secure Boot psboot boots only signed kernels, and with a TPM it measures what it boots as systemd-boot and
 systemd-stub do; when a measurement fails, nothing sealed to those PCRs opens. A kernel enrolled by its hash (in `db` or
-with MokManager) starts only without the menu, from psboot-stub: the menu needs a signature. A file system without BLS
-entries or unified kernel images is offered too: the Linux entries of its `grub.cfg`, else the kernels in its `/boot`
-beside their initrds (`auto-linux-<kernel file>`, the same kernel again `…@2`).
+with MokManager) starts only from psboot-stub, without a menu or from its own: psboot's Linux needs a signature. A
+file system without BLS entries or unified kernel images is offered too: the Linux entries of its `grub.cfg`,
+else the kernels in its `/boot` beside their initrds (`auto-linux-<kernel file>`, the same kernel again `…@2`).
 
 Entries that boot one system, its root the same, are one in the menu: its images to go back to and its other kernels.
 It boots the one that is the default, else the first; `m`, R1 on a pad or, where the entries are one row, down opens
