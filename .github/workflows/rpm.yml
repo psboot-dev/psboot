@@ -5,7 +5,7 @@ name: rpm
 # this by hand on main: release.yml requires it on the tagged commit, and asks COPR for the build (its copr job).
 on:
   pull_request:
-    paths: [packaging/rpm/**, .copr/**, build/**, kernel/**, uefi/**, "**/Cargo.lock", rust-toolchain.toml, .github/workflows/rpm.yml]
+    paths: [packaging/rpm/**, .copr/**, build/**, kernel/**, uefi/**, stub/**, "**/Cargo.lock", rust-toolchain.toml, .github/workflows/rpm.yml]
   workflow_dispatch:
 
 concurrency:
