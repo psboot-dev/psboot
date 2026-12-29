@@ -12,13 +12,19 @@ default = ["svg"]
 svg = ["dep:resvg"]
 
 [dependencies]
-psboot-core.workspace = true
 psboot-formats.workspace = true
-psboot-logo.workspace = true
 psboot-rt.workspace = true
-libc.workspace = true
-drm = "0.15"
 fontdue = "0.9"
 resvg = { version = "0.51", default-features = false, optional = true }
 png = "0.18"
 zune-jpeg = { version = "0.5", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+psboot-core.workspace = true
+psboot-logo.workspace = true
+libc.workspace = true
+drm = "0.15"
+
+[target.'cfg(target_os = "uefi")'.dependencies]
+psboot-ticks.workspace = true
+uefi-raw = "0.17"

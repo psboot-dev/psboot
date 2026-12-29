@@ -2,6 +2,7 @@
 //! zero, its rate from the CPU or else a millisecond's Stall. Under uboot-shim from the shim's start instead (the
 //! counter may have run long before it, as on a PS5 the console's own system); then in a virtual machine too, where
 //! systemd-boot does not trust the counter to start at zero.
+pub use psboot_ticks::ticks;
 use uefi_raw::table::boot::BootServices;
 
 #[derive(Clone, Copy)]
@@ -18,14 +19,9 @@ impl Clock {
         #[cfg(not(all(feature = "uboot", target_arch = "x86_64")))]
         let shim = None;
         let zero = zero(start, shim, virtual_machine())?;
-        let hz = match hz() {
-            0 => {
-                let t = ticks();
-                let _ = unsafe { (bs.stall)(1000) };
-                ticks().saturating_sub(t) * 1000
-            }
-            hz => hz,
-        };
+        let hz = psboot_ticks::hz(|us| {
+            let _ = unsafe { (bs.stall)(us) };
+        });
         (start != 0 && hz != 0).then_some(Clock { zero, hz })
     }
 
@@ -50,55 +46,10 @@ fn usec(ticks: u64, hz: u64) -> u64 {
     (ticks as u128 * 1_000_000 / hz as u128) as u64
 }
 
-#[cfg(target_arch = "x86_64")]
-pub fn ticks() -> u64 {
-    unsafe { core::arch::x86_64::_rdtsc() }
-}
-
-#[cfg(target_arch = "aarch64")]
-pub fn ticks() -> u64 {
-    let v: u64;
-    unsafe { core::arch::asm!("mrs {}, cntvct_el0", out(reg) v) };
-    v
-}
-
-/// The TSC's rate from CPUID's leaf 0x15 (Intel's only), else 0.
-#[cfg(target_arch = "x86_64")]
-fn hz() -> u64 {
-    let l0 = __cpuid(0);
-    if l0.eax < 0x15 || [l0.ebx, l0.edx, l0.ecx] != [0x756e_6547, 0x4965_6e69, 0x6c65_746e] {
-        return 0;
-    }
-    let l = __cpuid(0x15);
-    let (den, num) = (l.eax as u64, l.ebx as u64);
-    if den == 0 || num == 0 {
-        return 0;
-    }
-    let crystal = match l.ecx as u64 {
-        0 if l0.eax >= 0x16 => (__cpuid(0x16).eax as u64) * 1_000_000 * den / num,
-        c => c,
-    };
-    crystal * num / den
-}
-
-#[cfg(target_arch = "aarch64")]
-fn hz() -> u64 {
-    let v: u64;
-    unsafe { core::arch::asm!("mrs {}, cntfrq_el0", out(reg) v) };
-    v
-}
-
 /// CPUID's hypervisor bit, as systemd-boot reads it (it also asks SMBIOS).
 #[cfg(target_arch = "x86_64")]
 fn virtual_machine() -> bool {
-    __cpuid(1).ecx & 1 << 31 != 0
-}
-
-/// Safe in newer Rust, unsafe down to rust-version.
-#[cfg(target_arch = "x86_64")]
-#[allow(unused_unsafe)]
-fn __cpuid(leaf: u32) -> core::arch::x86_64::CpuidResult {
-    unsafe { core::arch::x86_64::__cpuid(leaf) }
+    psboot_ticks::cpuid(1).ecx & 1 << 31 != 0
 }
 
 /// systemd-boot trusts arm64's counter everywhere.

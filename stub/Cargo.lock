@@ -89,9 +89,14 @@ dependencies = [
  "psboot-bootcfg",
  "psboot-chain",
  "psboot-formats",
+ "psboot-ticks",
  "psboot-wim",
  "uefi-raw",
 ]
+
+[[package]]
+name = "psboot-ticks"
+version = "0.2.0-pre.2"
 
 [[package]]
 name = "psboot-wim"

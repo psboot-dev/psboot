@@ -1,0 +1,17 @@
+[package]
+name = "psboot-test-menu"
+version = "0.2.0-pre.2"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+psboot-rt = { path = "../../crates/lib/psboot-rt" }
+psboot-ui = { path = "../../crates/loader/psboot-ui" }
+uefi-raw = "0.17"
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+
+[workspace]

@@ -222,7 +222,7 @@ impl std::fmt::Debug for Faces {
 
 /// The first [`HEAD_MAX`] bytes of a regular file not reached through a link, and its size.
 fn head(p: &Path) -> std::io::Result<(Vec<u8>, u64)> {
-    let f = psboot_rt::open_file(p, libc::O_NOFOLLOW)?;
+    let f = psboot_rt::open_own(p)?;
     let len = f.metadata()?.len();
     let mut b = vec![];
     f.take(HEAD_MAX).read_to_end(&mut b)?;

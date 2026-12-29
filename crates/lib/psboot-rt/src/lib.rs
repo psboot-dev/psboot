@@ -1,14 +1,16 @@
 //! What every psboot program takes from the system it runs on, and nothing of the loader: its log lines, the
 //! kernel's command line, capped reads of files that are not trusted, the memory left, its mount points, device mapper
 //! nodes and EFI variables.
+#[cfg(unix)]
 pub mod efivar;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::CStr;
 use std::fs::{self, File};
 use std::io::{self, Read};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -125,6 +127,7 @@ unsafe impl GlobalAlloc for Heap {
 }
 
 /// Removes `file`, if it is there, zeros written over it first: in memory, its pages are freed as they are.
+#[cfg(unix)]
 pub fn remove_wiped(file: impl AsRef<Path>) -> io::Result<()> {
     let file = file.as_ref();
     let open = File::options().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(file);
@@ -166,13 +169,22 @@ pub fn say_debug(line: &str) {
 }
 
 /// The most of a line one record of the kernel's log takes, under its own limit with the prefix.
+#[cfg(unix)]
 const RECORD: usize = 900;
 
+/// The firmware keeps no log: a quiet line is gone.
+#[cfg(not(unix))]
+fn kmsg(_: u8, _: &str) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
 fn kmsg(level: u8, line: &str) -> io::Result<()> {
     records(&mut fs::OpenOptions::new().write(true).open("/dev/kmsg")?, level, line)
 }
 
 /// One write(2) is one record in /dev/kmsg, its level in front: a long line goes as several.
+#[cfg(unix)]
 fn records(k: &mut impl io::Write, level: u8, line: &str) -> io::Result<()> {
     let mut rest = line;
     loop {
@@ -312,9 +324,18 @@ pub fn set_kernel_cmdline(line: &str) {
 }
 
 /// A regular file opened to read: a link on a disk may lead to a FIFO or a device, which is an error, not a wait.
+#[cfg(unix)]
 pub fn open_file(path: &Path, flags: i32) -> io::Result<File> {
     let f = File::options().read(true).custom_flags(flags | libc::O_NONBLOCK | libc::O_CLOEXEC).open(path)?;
     if f.metadata()?.is_file() { Ok(f) } else { Err(io::Error::other("not a regular file")) }
+}
+
+/// [`open_file`], not through a link. The firmware's file systems have none.
+pub fn open_own(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    return open_file(path, libc::O_NOFOLLOW);
+    #[cfg(not(unix))]
+    File::open(path)
 }
 
 /// All that `r` gives; an error past `cap` bytes.
@@ -328,7 +349,7 @@ pub fn read_all(r: impl Read, cap: u64) -> io::Result<Vec<u8>> {
 
 /// A small file of a disk that is not trusted: a regular file, not a link, of at most `cap` bytes.
 pub fn read_file(path: impl AsRef<Path>, cap: u64) -> io::Result<Vec<u8>> {
-    read_all(open_file(path.as_ref(), libc::O_NOFOLLOW)?, cap)
+    read_all(open_own(path.as_ref())?, cap)
 }
 
 pub fn read_text(path: impl AsRef<Path>, cap: u64) -> io::Result<String> {
@@ -349,6 +370,7 @@ pub fn room() -> u64 {
 }
 
 /// mount(2).
+#[cfg(unix)]
 pub fn sys_mount(
     src: Option<&CStr>,
     at: &CStr,
@@ -362,14 +384,16 @@ pub fn sys_mount(
 }
 
 /// The node of the device mapper device `name`, when there is one.
-pub fn mapped(name: &str) -> Option<PathBuf> {
+#[cfg(unix)]
+pub fn mapped(name: &str) -> Option<std::path::PathBuf> {
     fs::read_dir("/sys/block").ok()?.flatten().find_map(|e| {
         let n = fs::read_to_string(e.path().join("dm/name")).ok()?;
-        (n.trim() == name).then(|| PathBuf::from("/dev").join(e.file_name()))
+        (n.trim() == name).then(|| std::path::PathBuf::from("/dev").join(e.file_name()))
     })
 }
 
 /// Mounts efivarfs, unless it is (it has variables).
+#[cfg(unix)]
 pub fn efivarfs() {
     if fs::read_dir(text(EFIVARS)).is_ok_and(|mut d| d.next().is_some()) {
         return;

@@ -27,6 +27,6 @@ echo "cargo=cargo-$arch-$rustc-$(h $(git ls-files '*Cargo.lock'))"
 echo "cargo-restore=cargo-$arch-$rustc-"
 echo "cargo-paths<<EOF"
 # shellcheck disable=SC2088 # actions/cache expands it
-printf '%s\n' '~/.cargo/registry' '~/.cargo/git' target plugins/target stub/target winpe/target
+printf '%s\n' '~/.cargo/registry' '~/.cargo/git' target plugins/target stub/target winpe/target tests/menu/target
 [ -z "$driver" ] || echo "$driver"
 echo EOF
