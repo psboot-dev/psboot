@@ -292,7 +292,7 @@ mount -t proc proc /proc && mount -t sysfs sys /sys && mount -t devtmpfs dev /de
 for m in virtio_pci virtio_blk vfat nls_cp437 nls_iso8859_1 efivarfs; do modprobe $m 2> /dev/null; done
 mount -t efivarfs efivarfs /sys/firmware/efi/efivars
 mkdir /efi && mount -t vfat /dev/vda1 /efi && sh /psboot.efi install && /usr/local/bin/psbootctl status && echo PSBOOTCTL-INSTALLED
-cmp /efi/psboot/cache/icons/UUID=logo,@.png /usr/share/pixmaps/ctl.png && echo PSBOOTCTL-LOGO
+cmp /efi/psboot/cache/icons/uuid=logo,@-e5c2767b.png /usr/share/pixmaps/ctl.png && echo PSBOOTCTL-LOGO
 umount /efi
 # No ESP mounted: the one on the root's disk.
 mkdir /sysroot && mount -t vfat /dev/vda2 /sysroot

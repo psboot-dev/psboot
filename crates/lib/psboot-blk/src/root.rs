@@ -181,6 +181,11 @@ pub fn disk_of(name: &str) -> String {
     disk_in(&sys(), name)
 }
 
+/// Whether the disk of the block device `name` comes and goes ([`REMOVABLE`]).
+pub fn comes_and_goes(name: &str) -> bool {
+    removable(&sys(), name)
+}
+
 fn disk_in(sys: &Path, name: &str) -> String {
     let dir = sys.join(name);
     let disk = dir

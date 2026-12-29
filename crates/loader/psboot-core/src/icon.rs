@@ -29,23 +29,37 @@ pub fn kept(top: &Path, name: &str) -> Option<Vec<u8>> {
 
 /// Left free on psboot's partition: a second psboot.efi, as an update writes one.
 const SPARE: u64 = 20 << 20;
+/// The logos kept at most.
+const LOGOS: usize = 32;
+
+/// Whether a logo of `len` bytes may be kept on the partition mounted on `top`.
+pub fn fits(top: &Path, len: usize) -> io::Result<()> {
+    let free = crate::disk::free(top)?;
+    match free < SPARE + len as u64 {
+        true => Err(io::Error::other(format!("only {} KiB free", free >> 10))),
+        false => Ok(()),
+    }
+}
 
 /// Keeps `icon` as the logo `name` in psboot's cache on its partition `top`, in place of the one there; none: takes that
-/// out. Whether it was written.
+/// out. Whether it was written. Of more than [`LOGOS`] the oldest go.
 pub fn keep(top: &Path, name: &str, icon: Option<&[u8]>) -> io::Result<bool> {
     let of = |e: &str| top.join(format!("{CACHE}/{name}.{e}"));
     let new = icon.map(|b| (of(extension(b)), b));
     let changed = new.as_ref().filter(|(to, b)| !fs::read(to).is_ok_and(|was| was == *b));
     if let Some((to, b)) = changed {
-        let free = crate::disk::free(top)?;
-        if free < SPARE + b.len() as u64 {
-            return Err(io::Error::other(format!("only {} KiB free", free >> 10)));
-        }
+        fits(top, b.len())?;
         crate::config::parent_in(top, to.strip_prefix(top).unwrap_or(to))?;
         crate::config::replace(to, b)?;
     }
     for old in EXTENSIONS.map(of).iter().filter(|p| new.as_ref().is_none_or(|(to, _)| to != *p) && p.is_file()) {
         fs::remove_file(old)?;
+    }
+    if let Some((to, _)) = changed {
+        let mut others: Vec<_> =
+            psboot_rt::listed(top.join(CACHE))?.map(|e| e.path()).filter(|p| p != to && p.is_file()).collect();
+        others.sort_by_cached_key(|p| std::cmp::Reverse(fs::metadata(p).and_then(|m| m.modified()).ok()));
+        others.iter().skip(LOGOS - 1).try_for_each(fs::remove_file)?;
     }
     Ok(changed.is_some())
 }
@@ -121,6 +135,10 @@ mod tests {
         assert!(keep(&top, "UUID=a", Some(b"<svg/>")).unwrap());
         assert!(!keep(&top, "UUID=b", None).unwrap());
         assert_eq!(there(), ["UUID=a.svg"]);
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        fs::File::open(top.join(CACHE).join("UUID=a.svg")).unwrap().set_modified(old).unwrap();
+        (0..LOGOS).for_each(|n| assert!(keep(&top, &format!("UUID=n{n}"), Some(png)).unwrap()));
+        assert_eq!((there().len(), kept(&top, "UUID=a")), (LOGOS, None), "the oldest is out");
         fs::remove_dir_all(&top).unwrap();
     }
 

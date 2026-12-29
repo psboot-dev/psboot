@@ -1,5 +1,6 @@
 //! Which entries are versions of one system: a rollback image, another kernel.
 use super::{Entry, options};
+use crate::gpt::crc32;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -41,15 +42,22 @@ impl System {
 }
 
 /// What names the system that starts with `options` in a file's name, for what psbootctl keeps of it: its root= as it is
-/// there, else `auto`'s, and its subvolume. None for one on no disk of its own.
+/// there, else `auto`'s, its subvolume and its ostree stateroot, in lower case as FAT knows no other, and a hash of them as
+/// they are. None for one on no disk of its own.
 pub fn kept_as(options: &[String], auto: impl FnOnce() -> Option<String>) -> Option<String> {
     let root = root_of(options).map(String::from).or_else(auto).filter(|r| on_disk(r))?;
-    let subvol = subvol(options);
-    let name = if subvol.is_empty() { root } else { format!("{root},{subvol}") };
+    let more = [subvol(options), stateroot(options).unwrap_or_default().into()];
+    let name = more.iter().filter(|s| !s.is_empty()).fold(root, |name, s| format!("{name},{s}"));
+    let hash = crc32(name.as_bytes());
     // What FAT takes.
     let kept = |c: char| c.is_ascii_alphanumeric() || "-._=@,".contains(c);
-    let name: String = name.chars().map(|c| if kept(c) { c } else { '_' }).collect();
-    (name.len() <= 200).then_some(name)
+    let name: String = name.chars().map(|c| if kept(c) { c.to_ascii_lowercase() } else { '_' }).collect();
+    (name.len() <= 200).then(|| format!("{name}-{hash:08x}"))
+}
+
+/// The stateroot that ostree=/ostree/boot.<n>/<stateroot>/... names.
+fn stateroot(options: &[String]) -> Option<&str> {
+    value(options, "ostree=")?.strip_prefix("/ostree/boot.")?.split('/').nth(1)
 }
 
 /// The root= of an entry's `options`: the last counts.
@@ -113,10 +121,17 @@ mod tests {
             kept_as(&o.split(' ').map(String::from).collect::<Vec<_>>(), || auto.map(String::from))
         };
         let part = Some("PARTUUID=12-ab");
-        assert_eq!(of("root=UUID=12-ab ro", part).as_deref(), Some("UUID=12-ab"));
-        assert_eq!(of("root=UUID=1 rootflags=subvol=/@/root", None).as_deref(), Some("UUID=1,@_root"));
-        assert_eq!(of("root=/dev/mapper/a\\b:c", None).as_deref(), Some("_dev_mapper_a_b_c"));
-        assert_eq!((of("quiet", part).as_deref(), of("quiet", None)), (Some("PARTUUID=12-ab"), None));
+        assert_eq!(of("root=UUID=12-ab ro", part).as_deref(), Some("uuid=12-ab-93ac93a1"));
+        // Without the hash.
+        let named = |o: &str, auto| of(o, auto).map(|n| String::from(n.rsplit_once('-').unwrap().0));
+        assert_eq!(named("root=UUID=1 rootflags=subvol=/@/root", None).as_deref(), Some("uuid=1,@_root"));
+        assert_eq!(named("root=/dev/mapper/a\\b:c", None).as_deref(), Some("_dev_mapper_a_b_c"));
+        assert_eq!((named("quiet", part).as_deref(), of("quiet", None)), (Some("partuuid=12-ab"), None));
+        let ostree = |s: &str| of(&format!("root=UUID=1 ostree=/ostree/boot.1/{s}/ab12/0"), None).unwrap();
+        assert!(ostree("fedora").starts_with("uuid=1,fedora-") && ostree("fedora") != ostree("other"));
+        // What FAT, or a file's name, takes for one.
+        assert_ne!(of("root=LABEL=Root", None), of("root=LABEL=root", None));
+        assert_ne!(of("root=LABEL=a:b", None), of("root=LABEL=a_b", None));
         assert_eq!(of("root=live:CDLABEL=x", part), None);
         assert_eq!(of(&format!("root=LABEL={}", "x".repeat(300)), None), None);
     }
