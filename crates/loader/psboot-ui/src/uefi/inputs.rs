@@ -1,17 +1,42 @@
 //! The firmware's keyboard, as a terminal's keys, and its mice, touchpads and touch screens.
 use super::{handles, protocol, services, table};
 use crate::Instant;
+use crate::bind::Hot;
 use crate::evdev::*;
+use crate::input::term_hot;
 use crate::line::{self, Key};
 use crate::pad;
 use crate::pointer::{Act, Axis, Cursor, Kind, Track};
 use std::ptr::null_mut;
+use std::sync::Mutex;
 use std::time::Duration;
 use uefi_raw::protocol::console::{
     AbsolutePointerProtocol, AbsolutePointerState, InputKey, SimplePointerProtocol, SimplePointerState,
 };
 use uefi_raw::table::boot::{EventType, TimerDelay, Tpl};
 use uefi_raw::{Event as Signal, Handle, Status};
+
+/// The key that brought the menu, by its scan code and character, and when it last came: held, it repeats.
+static BEFORE: Mutex<Option<([u16; 2], Instant)>> = Mutex::new(None);
+
+/// The longest a keyboard takes to repeat a key.
+const REPEAT: Duration = Duration::from_millis(700);
+
+/// The key `scan`, `c` was typed before the menu, which it brings: none of its keys while it repeats. What it asks for.
+pub fn typed_before(scan: u16, c: u16) -> Option<Hot> {
+    *BEFORE.lock().unwrap() = Some(([scan, c], Instant::now()));
+    let mut k = InputKey::default();
+    (k.scan_code, k.unicode_char) = (scan, c);
+    key(k).and_then(term_hot)
+}
+
+/// Whether `k` is that key again.
+fn repeats(k: &InputKey) -> bool {
+    let mut before = BEFORE.lock().unwrap();
+    let same = before.is_some_and(|(was, at)| was == [k.scan_code, k.unicode_char] && at.elapsed() < REPEAT);
+    *before = before.filter(|_| same).map(|(was, _)| (was, Instant::now()));
+    same
+}
 
 /// There is no serial console of the menu's own: the firmware's keyboard is its serial console's too.
 pub(crate) enum Term {}
@@ -43,6 +68,8 @@ pub(crate) struct Inputs {
     /// When pointers were looked for last.
     looked: Option<Instant>,
     keys: Vec<Key>,
+    /// The key that brought the menu came again.
+    held: bool,
     timer: Signal,
 }
 
@@ -106,14 +133,14 @@ impl Inputs {
     pub(crate) fn resumed(_: Option<Term>) -> Inputs {
         let mut timer = null_mut();
         let _ = unsafe { (services().create_event)(EventType::TIMER, Tpl::APPLICATION, None, null_mut(), &mut timer) };
-        Inputs { pointers: vec![], looked: None, keys: vec![], timer }
+        Inputs { pointers: vec![], looked: None, keys: vec![], held: false, timer }
     }
 
     pub(crate) fn carry(&self) {}
 
-    /// A key held since before the screen comes as any other.
+    /// Whether the key held since before the menu did ([`typed_before`]).
     pub(crate) fn held(&mut self) -> bool {
-        false
+        std::mem::take(&mut self.held)
     }
 
     pub(crate) fn pad(&self) -> Option<&pad::Profile> {
@@ -169,7 +196,10 @@ impl Inputs {
         let input = table().stdin;
         let mut k = InputKey::default();
         while !input.is_null() && unsafe { ((*input).read_key_stroke)(input, &mut k) } == Status::SUCCESS {
-            self.keys.extend(key(k));
+            match repeats(&k) {
+                true => self.held = true,
+                false => self.keys.extend(key(k)),
+            }
         }
     }
 

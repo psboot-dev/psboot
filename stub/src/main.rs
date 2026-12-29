@@ -36,6 +36,7 @@ mod wim;
 use addon::Addons;
 use alloc::string::String;
 use alloc::vec::Vec;
+use console::{MENU, Shows};
 use core::ffi::c_void;
 use core::iter::once;
 use core::ptr::{null, null_mut};
@@ -111,12 +112,11 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
         unsafe { console::set(table, bs, asks) };
     }
     let mut addons = unsafe { addon::load(table, bs, image, li, sb, this.section(b".uname")) };
-    if let Some((key, asks)) = key.as_mut().zip(asks) {
+    if let Some((key, mut asks)) = key.as_mut().zip(asks) {
         // An addon is for psboot's Linux.
         match key.not_direct.or((!addons.is_empty()).then_some("an addon of psboot.efi's")) {
             Some(why) => unsafe { vars::not_direct(table, why) },
-            None if unsafe { direct::boot(table, bs, image, li, &asks, key) } => opening = Some(MENU),
-            None => {}
+            None => opening = unsafe { direct::boot(table, bs, image, li, &mut asks, key) }.or(opening),
         }
     }
     step(2);
@@ -332,8 +332,6 @@ impl Args {
     }
 }
 
-const MENU: &[u8] = b"psboot.menu=18446744073709551615";
-
 /// For a key pressed at the firmware's console by now, or a pad's button held, psboot's menu without a countdown. For
 /// none, where the firmware would have seen one, no menu is to show and psboot's disk is a plain one,
 /// `psboot.disk_first`: psboot needs no other device then. `key` is told whether an entry may start from here
@@ -351,7 +349,12 @@ unsafe fn start_option(
         key.not_direct = console::not_direct(first, efi::uboot(st), keyboard);
         // Else psboot's Linux looks at the pads.
         pressed |= !pressed && key.not_direct.is_none() && key.pad(bs);
-        key.asked = key.not_direct.is_none() && (pressed || first.once);
+        key.pressed = pressed;
+        key.menu = match () {
+            _ if pressed || first.once => Shows::Once,
+            _ if first.no_menu => Shows::No,
+            _ => Shows::Always,
+        };
         let alone = || vars::disk_first(bs, li).filter(|_| first.no_menu && first.disk_first && keyboard);
         if pressed { Some(MENU) } else { alone() }
     }

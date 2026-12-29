@@ -74,7 +74,9 @@ pub(crate) fn opts() -> Opts {
         false => 0,
     };
     let added = stub_added(&kernel, stub_added_var().as_deref());
-    parsed(&all, unsigned, added, allowed.shell)
+    let mut o = parsed(&all, unsigned, added, allowed.shell);
+    crate::open::apply(&mut o);
+    o
 }
 
 /// The options and the entry's arguments in the words of `all`: the first `unsigned` ones are the disk's when locked

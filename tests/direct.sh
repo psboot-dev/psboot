@@ -56,12 +56,13 @@ exec > /dev/ttyS0
 echo
 if [ -e /psboot ]; then
     \$b grep -q psboot.menu= /proc/cmdline && menu=" with its menu"
+    for w in \$(\$b cat /proc/cmdline); do case \$w in psboot.open=*) menu=" with \$w" ;; esac; done
     echo "FOUND psboot=\$(var StubNotDirect-$PSBOOT)\$menu"
 else
     echo "FOUND cmdline=\$(\$b cat /proc/cmdline)"
     echo "FOUND initrds=\$(cd / && echo initrd-*)"
     [ ! -e /usr/lib/psboot-mkdir/names ] || echo "FOUND mkdir=\$(\$b cat /usr/lib/psboot-mkdir/names)"
-    for v in LoaderEntries LoaderEntrySelected LoaderBootCountPath LoaderEntryOneShot LoaderEntryLastBooted; do
+    for v in LoaderEntries LoaderEntrySelected LoaderBootCountPath LoaderEntryOneShot LoaderEntryLastBooted LoaderConfigTimeoutOneShot; do
         echo "FOUND \$v=\$(var \$v-$LOADER)"
     done
     echo "FOUND systemd-boot=\$(var LoaderInfo-$LOADER | \$b grep -c systemd-boot)"
@@ -81,13 +82,13 @@ initrd "$W/initrd-1" initrd-1
 printf '%s\n' "file /initrd-2 $W/init 644" | t cpio > "$W/initrd-2"
 CMDLINE="$(b cmdline)"
 psboot() { # <out> [<more of its command line>]
-    ukify build --stub "$STUB" --linux "$LINUX" --initrd "$W/psboot.img" --cmdline "$CMDLINE${2:+ $2}" \
+    ukify build --stub "$STUB" --linux "$LINUX" --initrd "$W/psboot.img" --cmdline "$CMDLINE psboot.quiet=0${2:+ $2}" \
         --output "$1" > /dev/null
 }
 psboot "$W/psboot.efi"
 # As psboot-build signs one, and one with a menu of its own.
 psboot "$W/psboot-locked.efi" lockdown=integrity
-psboot "$W/psboot-menu.efi" psboot.menu=5
+psboot "$W/psboot-menu.efi" psboot.menu=1
 
 openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=psboot-test -days 3650 -keyout "$W/db.key" -out "$W/db.crt" 2> /dev/null
 uki() { # <out> <os-release's VERSION_ID> [<ukify's arguments>]
@@ -432,15 +433,31 @@ case_returns_initrds() { # with initrds, which the stub had read
 }
 case_own_menu() { # psboot.menu= on psboot's own command line
     case_order
-    PSBOOT_EFI="$W/psboot-menu.efi" WANT="psboot the menu always shows with its menu"
+    PSBOOT_EFI="$W/psboot-menu.efi"
 }
-case_shift() { # Shift held alone, as GRUB's hidden menu has it
+ASKED="the menu was asked for, for this boot only"
+PART="${ID}1"
+case_shift() { # Shift held alone, as GRUB's hidden menu has it: the menu without a countdown
     case_default
-    HOLD=shift WANT="psboot the menu was asked for, for this boot only with its menu"
+    HOLD=shift STEPS="menu through:ret"
 }
-case_shift_unread() { # before the disk is looked at
+case_shift_unread() { # psboot's Linux has its menu then too
     case_unread "$1"
-    HOLD=shift WANT="psboot the menu was asked for, for this boot only with its menu"
+    mke2fs -q -t ext4 -O ^has_journal "$W/$1/before" 4M
+    echo "options root=/dev/x" >> "$X/loader/entries/a.conf"
+    HOLD=shift WANT="psboot $ASKED: ${WANT#psboot } with its menu"
+}
+case_shift_plugin() { # one that may have an item in the menu
+    case_shift
+    mkdir -p "$E/psboot/plugins"
+    cp "$W/plugin.psb" "$E/psboot/plugins/"
+    WANT="psboot $ASKED: a menu with plugins, or with Bluetooth or Wi-Fi set up with its menu"
+}
+case_key() { # an entry's own key held boots it
+    kernel "$E"
+    for e in a b c; do os "$E" "$e.conf" "sort-key $e"; done
+    boots b.conf
+    HOLD=2
 }
 pad() { # <what the stand-in does>
     case_default
@@ -450,15 +467,15 @@ pad() { # <what the stand-in does>
 }
 case_pad() { # a USB pad's button held
     pad held
-    WANT="psboot the menu was asked for, for this boot only with its menu"
+    WANT="psboot $ASKED: a menu for a game pad with its menu"
 }
 case_pad_quiet() { # one that says so only when asked
     pad quiet
-    WANT="psboot the menu was asked for, for this boot only with its menu"
+    WANT="psboot $ASKED: a menu for a game pad with its menu"
 }
 case_pad_xinput() { # an Xbox 360 pad's
     pad xinput
-    WANT="psboot the menu was asked for, for this boot only with its menu"
+    WANT="psboot $ASKED: a menu for a game pad with its menu"
 }
 case_pad_idle() { pad idle; } # none held
 case_pad_taken() { pad taken; } # one that a driver of the firmware's has is left to it
@@ -514,15 +531,85 @@ case_elsewhere() {
     WANT="psboot the entry asked for is not on psboot's disk"
 }
 case_none() { WANT="psboot no entries on psboot's disk"; }
-case_menu() {
+case_menu() { # its countdown
     case_order
     entry "$E/loader/loader.conf" "timeout 1"
-    WANT="psboot the menu always shows"
 }
-case_menu_once() { # psboot's Linux knows who asked: it may restart for the stub to start the entry picked
+case_menu_once() {
     case_order
-    setvar LoaderConfigTimeoutOneShot 5
-    WANT="psboot the menu was asked for, for this boot only"
+    setvar LoaderConfigTimeoutOneShot 2
+}
+case_menu_tpm() { # the PCRs of an entry picked in it
+    case_tpm
+    echo "timeout 1" >> "$E/loader/loader.conf"
+}
+menu() { # <steps>: entries for a menu that waits
+    kernel "$E"
+    for e in a b; do os "$E" "$e.conf" "title $e" "sort-key $e"; done
+    entry "$E/loader/loader.conf" "timeout menu-force"
+    STEPS="menu through:$1"
+}
+case_menu_picked() {
+    menu right,ret
+    boots b.conf
+}
+case_menu_versions() { # the older version of a system
+    menu down,down,ret
+    os "$E" a-0.conf "title a" "sort-key a" "version 1"
+    boots a-0.conf
+}
+case_menu_disks() { # an entry of another disk
+    case_clone "$1"
+    entry "$E/loader/loader.conf" "timeout menu-force"
+    CLONED="${ID}4" STEPS="menu through:right,ret"
+    boots a.conf
+}
+case_menu_clone() { # two with the same GUIDs, which root= does not tell apart
+    case_menu_disks "$1"
+    CLONED="" STEPS=""
+    WANT="psboot the menu always shows: two partitions with one GUID"
+}
+case_menu_returns() { # what ends at once: the menu again
+    menu ret
+    returns "$E" a.conf
+    echo "sort-key a" >> "$E/loader/entries/a.conf"
+    STEPS+=";did not start:ret,right,ret"
+    boots b.conf
+}
+case_menu_missing() { # an entry that does not start from here
+    menu ret
+    returns "$E" a.conf
+    echo "sort-key a" >> "$E/loader/entries/a.conf"
+    truncate -s 100 "$E/none.efi"
+    WANT="psboot the kernel is no EFI program with psboot.open=boot:$PART/a.conf"
+}
+case_menu_advanced() {
+    menu left,ret
+    WANT="psboot $ASKED with psboot.open=advanced"
+}
+case_menu_edit() {
+    menu right,e
+    WANT="psboot $ASKED with psboot.open=edit:$PART/b.conf"
+}
+case_menu_commands() {
+    menu c
+    WANT="psboot $ASKED with psboot.open=shell"
+}
+case_menu_locked() { # a LUKS volume
+    menu right,right,ret
+    printf 'LUKS\272\276' > "$W/$1/before"
+    WANT="psboot $ASKED with psboot.open=unlock"
+}
+case_menu_windows() {
+    menu right,right,ret
+    mkdir -p "$E/EFI/Microsoft/Boot"
+    cp "$STUB" "$E/EFI/Microsoft/Boot/bootmgfw.efi"
+    WANT="psboot $ASKED with psboot.open=boot:auto-windows"
+}
+case_menu_text() {
+    menu ret
+    entry "$E/psboot/config" "psboot.ui=text"
+    WANT="psboot the menu always shows: a menu in text"
 }
 case_count_always() { # psboot.counted= in the arguments
     case_tries
@@ -562,10 +649,11 @@ started() {
 }
 
 machine() { # <directory> <loader, an EFI program>: boots the disk of the case's directories, says what was found
-    local d="$1" n=0 firmware="$OVMF" machine=(-machine q35) keys=() tpm=() disk
+    local d="$1" n=0 firmware="$OVMF" machine=(-machine q35) keys=() tpm=() qmp=() disk
     read -ra disk <<< "-device $DISK,drive=d"
+    [ -z "$HOLD$STEPS" ] || qmp=(-qmp stdio)
     mkdir -p "$d/esp"
-    cp -r "$d/../esp" "$d/"
+    cp -R "$d/../esp" "$d/"
     # What systemd-boot is told otherwise.
     [ -z "$THEIRS" ] || [ "${d##*/}" = stub ] || (cd "$d/esp" && eval "$THEIRS")
     mkdir -p "$d/esp/EFI/BOOT"
@@ -589,6 +677,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         cp "$d/disk" "$d/clone"
         part "$d/clone" 1 200 "$(mktemp -d -p "$W")"
         part "$d/clone" 201 100 "$CLONE"
+        [ -z "$CLONED" ] || sfdisk -q --part-uuid "$d/clone" 2 "$CLONED"
         disk=(-drive "if=none,id=clone,format=raw,file=$d/clone" -device "virtio-blk-pci,drive=clone" "${disk[@]}")
     fi
     [ -z "$READONLY" ] || mattrib -i "$d/disk@@1M" +r "::$READONLY"
@@ -616,7 +705,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
             -nodefaults -vga std -display none -no-reboot -serial "file:$d/serial" -device virtio-rng-pci \
             -drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$d/vars" \
             -drive "if=none,id=d,format=raw,file=$d/disk" "${disk[@]}" \
-            ${HOLD:+-qmp stdio} < <([ -z "$HOLD" ] || held) > /dev/null &
+            "${qmp[@]}" < <([ -z "$HOLD$STEPS" ] || typed "$d/serial") > /dev/null &
         started $! "$d/serial" || { kill $! || :; wait $! || :; continue; }
         wait $! || n=$?
         break
@@ -656,16 +745,28 @@ pcr() { # <SHA-256>...: the value of a PCR extended with these
     echo "$v"
 }
 
-held() { # QMP's commands that keep $HOLD down
+send() { # <key> <whether it goes down>
+    echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":$2,\"key\":{\"type\":\"qcode\",\"data\":\"$1\"}}}]}}"
+}
+typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STEPS: <what psboot says>:<key>,...;...
+    local steps keys s k n=0
     echo '{"execute":"qmp_capabilities"}'
-    for _ in $(seq 400); do
-        echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"$HOLD\"}}}]}}"
-        sleep 0.3
+    if [ -n "$HOLD" ]; then
+        until [ $((n += 1)) -gt 400 ] || { [ -n "$STEPS" ] && grep -qas "menu through" "$1"; }; do send "$HOLD" true && sleep 0.3; done
+        send "$HOLD" false
+    fi
+    IFS=';' read -ra steps <<< "$STEPS"
+    for s in "${steps[@]}"; do
+        until [ $((n += 1)) -gt 400 ] || grep -qas "${s%:*}" "$1"; do sleep 0.3; done
+        # Once it reads the keyboard.
+        sleep 3
+        IFS=, read -ra keys <<< "${s##*:}"
+        for k in "${keys[@]}"; do send "$k" true && send "$k" false && sleep 1; done
     done
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE=""
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED=""
     local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() json=() v
     mkdir -p "$E" "$X"
     "case_$1" "$1"

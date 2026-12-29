@@ -69,7 +69,7 @@ pub(crate) fn restart(o: &Opts, roots: &[Root], c: &menu::Chosen) {
 
 /// `why` psboot's Linux runs, and whether an entry was asked for `once`: after a restart of [`restart`]'s too.
 fn due(why: Option<&str>, once: bool) -> bool {
-    why == Some(MENU_ASKED) && !once
+    why.is_some_and(|w| w.starts_with(MENU_ASKED)) && !once
 }
 
 fn by_id(id: &str) -> Want {

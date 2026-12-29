@@ -16,6 +16,7 @@ mod seed;
 
 pub(crate) use clock::Instant;
 pub(crate) use gop::{Pixels, connected};
+pub use inputs::typed_before;
 pub(crate) use inputs::{Inputs, Term};
 pub(crate) use psboot_rt::kernel_option as option;
 pub use seed::seed;

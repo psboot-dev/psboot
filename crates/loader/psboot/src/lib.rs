@@ -22,6 +22,7 @@ mod menu;
 mod mkdir;
 #[cfg(feature = "net")]
 mod network;
+mod open;
 mod opts;
 #[cfg(feature = "plugins")]
 mod plugins;

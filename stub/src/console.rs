@@ -181,12 +181,23 @@ pub struct First {
     pub disk_first: bool,
 }
 
+/// psboot's menu, without a countdown.
+pub const MENU: &[u8] = b"psboot.menu=18446744073709551615";
+
+/// Whether the boot menu shows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Shows {
+    No,
+    /// For this boot only, by a key or LoaderConfigTimeoutOneShot, where else none would.
+    Once,
+    Always,
+}
+
 /// Why no entry starts from here, whichever it is; `keyboard`: [`has_keyboard`].
 pub fn not_direct(first: &First, uboot: bool, keyboard: bool) -> Option<&'static str> {
     match first {
         // Its keyboards are missed, and another kernel that the machine may need is not seen.
         _ if uboot => Some("U-Boot is the firmware"),
-        First { no_menu: false, once: false, .. } => Some("the menu always shows"),
         First { keys: true, .. } if !keyboard => Some("the firmware has no keyboard to ask for the menu with"),
         _ => None,
     }
@@ -213,6 +224,12 @@ unsafe fn screen(bs: &BootServices) -> Option<(u32, u32)> {
         let info = (*go).mode.as_ref()?.info.as_ref()?;
         Some((info.horizontal_resolution, info.vertical_resolution))
     }
+}
+
+/// Whether there is a screen to draw on.
+#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
+pub fn has_screen(bs: &BootServices) -> bool {
+    unsafe { screen(bs) }.is_some()
 }
 
 /// Sets the mode asked for, when one is; a mode the firmware refuses gives way to the next.
@@ -257,8 +274,10 @@ pub struct Key {
     pub off: bool,
     /// The console's, which tells a held Shift; none under U-Boot, or where the firmware has none.
     ex: Option<*mut SimpleTextInputExProtocol>,
-    /// The menu was asked for already, by a key or LoaderConfigTimeoutOneShot, where else none would show.
-    pub asked: bool,
+    /// The key pressed first, by its scan code and character, and whether one was, or was held.
+    pub first: Option<(u16, u16)>,
+    pub pressed: bool,
+    pub menu: Shows,
     /// Why the stub starts no entry itself, whichever it is.
     pub not_direct: Option<&'static str>,
 }
@@ -293,19 +312,33 @@ impl Key {
         };
         let ex = (!efi::uboot(st) && !st.stdin_handle.is_null())
             .then(|| unsafe { efi::protocol(bs, st.stdin_handle, &SimpleTextInputExProtocol::GUID) });
-        Key { timer: set.then_some(timer), over: false, off: false, ex: ex.flatten(), asked: false, not_direct: None }
+        Key {
+            timer: set.then_some(timer),
+            over: false,
+            off: false,
+            ex: ex.flatten(),
+            first: None,
+            pressed: false,
+            menu: Shows::No,
+            not_direct: None,
+        }
     }
 
     /// One until now, or Shift, Ctrl or Alt held alone. SetState could have those come as keystrokes, but it sets the
     /// lock keys too.
-    pub unsafe fn now(&self, st: &SystemTable) -> bool {
+    pub unsafe fn now(&mut self, st: &SystemTable) -> bool {
         let input = st.stdin;
         if self.off || input.is_null() {
             return false;
         }
         let mut k = InputKey::default();
         match (unsafe { ((*input).read_key_stroke)(input, &mut k) }, self.ex) {
-            (Status::SUCCESS, _) => typed(&k),
+            (Status::SUCCESS, _) => {
+                if typed(&k) {
+                    self.first = self.first.or(Some((k.scan_code, k.unicode_char)));
+                }
+                typed(&k)
+            }
             (Status::NOT_READY, Some(ex)) => {
                 let mut k = KeyData::default();
                 holds(unsafe { ((*ex).read_key_stroke_ex)(ex, &mut k) }, &k)
@@ -405,7 +438,7 @@ mod tests {
             not_direct(&First { no_menu, once, keys, disk_first: false }, uboot, keyboard).map(|w| &w[..8])
         };
         assert_eq!([why(true, false, true, false, true), why(false, true, true, false, true)], [None, None]);
-        assert_eq!(why(false, false, true, false, true), Some("the menu"));
+        assert_eq!(why(false, false, true, false, true), None);
         // A key could say so only where the menu is hidden, not where there is none.
         assert_eq!(why(true, false, true, false, false), Some("the firm"));
         assert_eq!(why(true, false, false, false, false), None);

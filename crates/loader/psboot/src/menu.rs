@@ -1,6 +1,7 @@
 //! The boot menu: the roots' entries, the plugins' items, Advanced and the plugins' own menus, and an entry's
 //! editor.
 use crate::boot::Edited;
+use crate::open::{self, Open};
 use crate::{
     Opts, Picked, Place, Plugin, Root, Want, bli, bls, disk, each, keys, log, plugins, policy, scratch, themes, title,
     ui,
@@ -273,12 +274,17 @@ pub(crate) fn choose(
     mut held: Option<ui::Hot>,
 ) -> Ended {
     let again = Path::new(scratch::AGAIN).exists();
+    let mut open = open::first();
     let mut resume = Resume { secs: start(o, roots, dev), ..Default::default() };
     let mut want = wanted(o);
     let mut touched = false;
     while screen.up() {
         roots.extend(plugins().iter().flat_map(|p| p.late()));
-        let (pick, last) = menu(roots, dev, &want, std::mem::take(&mut resume), held.take());
+        let first = open.take().and_then(|open| opening(open, roots, dev, &mut resume));
+        let (pick, last) = match first {
+            Some(pick) => (pick, None),
+            None => menu(roots, dev, &want, std::mem::take(&mut resume), held.take()),
+        };
         match pick {
             Pick::More(more, r) => {
                 roots.extend(more);
@@ -362,6 +368,26 @@ pub(crate) fn choose(
         want = wanted(o);
     }
     Ended::Gone
+}
+
+/// What `open` picks as if in the menu, `dev` the partition of its entry; none for the menu, as `r` has it.
+fn opening(open: Open, roots: &[Root], dev: Option<&Path>, r: &mut Resume) -> Option<Pick> {
+    match open {
+        Open::Edit(id) => {
+            let (_, all) = listed(roots.iter().filter(|x| Some(x.dev.as_path()) == dev));
+            return all.into_iter().find(|a| a.name == id).map(Pick::Edit);
+        }
+        Open::Unlock => {
+            let f = items(Place::Entries).into_iter().find(|f| f.plugin.name() == "volumes" && !f.item.off)?;
+            return Some(Pick::Item(f.plugin, Place::Entries, f.n));
+        }
+        // No row's name: its first.
+        Open::Advanced => r.advanced = Some(("", None)),
+        Open::Shell => return Some(shell()),
+        Open::Themes => themes::picker(console().is_some()),
+        Open::Boot(_) => {}
+    }
+    None
 }
 
 /// The firmware told of the roots, the plugins started, and the keys' timeout set: the menu's countdown, if any.

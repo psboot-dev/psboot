@@ -20,6 +20,10 @@ psboot-formats = { path = "../crates/lib/psboot-formats", default-features = fal
 psboot-ticks = { path = "../crates/lib/psboot-ticks" }
 psboot-wim = { path = "../crates/lib/psboot-wim", optional = true }
 
+[target.'cfg(target_os = "uefi")'.dependencies]
+psboot-rt = { path = "../crates/lib/psboot-rt" }
+psboot-ui = { path = "../crates/loader/psboot-ui" }
+
 [dev-dependencies]
 psboot-chain = { path = "../crates/lib/psboot-chain", features = ["alloc"] }
 
