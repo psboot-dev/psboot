@@ -1,6 +1,6 @@
 //! A panel mounted turned in its case (a handheld's): the menu is laid out upright and turned on its way to
 //! the screen, by `psboot.rotate=`, else as the kernel knows the panel.
-use psboot_core::option;
+use crate::option;
 use psboot_rt::log;
 
 /// Quarter turns clockwise, of the picture on the panel.

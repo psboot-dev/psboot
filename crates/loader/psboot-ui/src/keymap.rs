@@ -1,8 +1,8 @@
 //! Keyboard layouts: what a key types. US's, or `psboot.keymap=<name>`'s from `/usr/share/psboot/keymaps/<name>`
 //! (psboot's initramfs or a plugin, never a disk's other files).
 use crate::evdev::*;
+use crate::option;
 use crate::osk;
-use psboot_core::option;
 use psboot_rt::{SHARE, log};
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};

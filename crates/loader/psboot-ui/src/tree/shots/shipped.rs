@@ -1,6 +1,7 @@
 //! The default theme, `light` and `classic` in every scene, pinned by the sums under tests/pins.
 use super::native::native;
 use super::{inside, items};
+use crate::Look;
 use crate::bind;
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
@@ -10,7 +11,6 @@ use crate::render::widgets::tests::keep;
 use crate::theme::Theme;
 use crate::tree::prompt::tests::shipped;
 use crate::tree::{ask, prompt};
-use psboot_core::icon::Look;
 use std::path::Path;
 
 /// A selection move at 3840x2160 timed: the menu drawn by the paint test tree, by the built-in tree as the default

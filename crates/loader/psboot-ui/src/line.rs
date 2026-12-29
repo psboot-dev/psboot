@@ -1,8 +1,9 @@
 //! A line being typed with GRUB's (and readline's) keys, apart from where the keys come from and where it is
 //! drawn; with history, Tab completion and a terminal's window on a long line.
+use crate::Instant;
 use crate::evdev::*;
 use crate::keymap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A key of a text field.
 #[derive(Clone, Copy, Debug, PartialEq)]

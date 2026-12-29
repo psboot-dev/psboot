@@ -1,4 +1,4 @@
-//! Where the menu goes: a picture on the framebuffer or through KMS, else text on a terminal.
+//! Where the menu goes: a picture on the screen, else text on a terminal.
 use crate::bind::{self, Act, Shown};
 use crate::frame::Cache;
 use crate::input::Key;
@@ -11,24 +11,19 @@ use crate::tree::prompt::Field;
 use crate::tree::screen::Stop;
 use crate::tree::text::Kept;
 use crate::turn::Turn;
-use crate::{CONSOLE, QUIET, TTY, connected, fb, gfx, line, pad, quiet, theme};
-use psboot_core::option;
-use psboot_rt::log;
-use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use crate::{Pixels, QUIET, Tty, connected, gfx, line, pad, quiet, screen_tty, size, theme};
+use std::io::Write;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
 
 /// The pointer's size, at [`gfx::LINES`].
 const ARROW: f32 = 1.6;
 
-mod pixels;
 pub(crate) mod screens;
 mod text;
 
-pub(crate) use pixels::Pixels;
-use text::{big_font, caret, cut, fit, or, text_menu, text_page, text_prompt, text_width};
-pub(crate) use text::{countdown_text, safe, size, text_bar};
+use text::{caret, cut, fit, or, text_menu, text_page, text_prompt, text_width};
+pub(crate) use text::{countdown_text, safe, text_bar};
 
 pub(crate) struct Pic {
     px: Pixels,
@@ -44,11 +39,10 @@ pub(crate) struct Pic {
     pub(crate) keys: Vec<gfx::Rect>,
 }
 
-/// Where the menu goes: a picture on /dev/fb0, else through KMS, else text
-/// on the console; psboot.ui=kms tries KMS first, psboot.ui=fb fb0 first, psboot.ui=text only text.
+/// Where the menu goes: a picture ([`crate::screen`]), else text on the console.
 /// The picture is turned as psboot.rotate= says, else as the kernel has the panel.
 pub(crate) struct Out {
-    tty: File,
+    tty: Tty,
     pub(crate) pic: Option<Pic>,
     /// What the pictures keep; in text too, the pad whose buttons the hints name and whether Caps Lock is on.
     cache: Cache,
@@ -97,52 +91,18 @@ pub(crate) fn kept() -> Option<Out> {
 }
 
 impl Out {
-    fn with(tty: File, pic: Option<Pic>) -> Out {
+    fn with(tty: Tty, pic: Option<Pic>) -> Out {
         Out { tty, pic, cache: Cache::default(), cells: Kept::default(), picks: theme::picks() }
     }
 
-    pub(crate) fn open(tty: File) -> Out {
+    pub(crate) fn open(tty: Tty) -> Out {
         if let Some(out) = kept().filter(|o| o.pic.is_some()) {
             return out;
         }
-        // The last picture's screen, still showing it: the next is drawn over it.
-        if let Some(px) = crate::logo::unpark() {
-            crate::logo::stop();
-            return Out::with(tty, Some(Pic::new(px)));
+        match crate::screen(&tty) {
+            Some(px) => Out::with(tty, Some(Pic::new(px))),
+            None => Out::text(tty),
         }
-        let ui = option("ui");
-        let order: &[&str] = match ui.as_deref() {
-            Some("text") => &[],
-            Some("kms") => &["kms", "fb"],
-            Some("fb") => &["fb", "kms"],
-            other => {
-                if let Some(v) = other.filter(|v| !v.is_empty()) {
-                    log!("psboot.ui={}: not text, kms or fb", theme::shown(v));
-                }
-                match fb::copied() {
-                    // The kernel takes what is written to such an fb0 to the screen only every 50 ms.
-                    Some(name) => {
-                        log!("fb0 is {name}'s copy: KMS first");
-                        &["kms", "fb"]
-                    }
-                    None => &["fb", "kms"],
-                }
-            }
-        };
-        for how in order {
-            match Pixels::open(how, &tty) {
-                Ok(p) => {
-                    // The log over the boot logo stops once the picture has the screen: no console between.
-                    crate::logo::stop();
-                    log!("menu through {how}");
-                    return Out::with(tty, Some(Pic::new(p)));
-                }
-                Err(e) => log!("no {how} menu: {e}"),
-            }
-        }
-        crate::logo::stop();
-        big_font(&tty);
-        Out::text(tty)
     }
 
     /// The theme picked since it was loaded, from now on.
@@ -159,11 +119,11 @@ impl Out {
     }
 
     /// A picture when `screen`, else text.
-    pub(crate) fn new(tty: File, screen: bool) -> Out {
+    pub(crate) fn new(tty: Tty, screen: bool) -> Out {
         if screen { Out::open(tty) } else { Out::text(tty) }
     }
 
-    pub(crate) fn text(mut tty: File) -> Out {
+    pub(crate) fn text(mut tty: Tty) -> Out {
         crate::logo::stop();
         let _ = tty.write_all(b"\x1b[2J");
         Out::with(tty, None)
@@ -525,20 +485,6 @@ impl Out {
         self.pic = None;
         let _ = self.tty.write_all(b"\x1b[2J\x1b[H\x1b[?25h");
     }
-}
-
-/// The terminal for a menu or editor that may be text on the serial console, and whether there is a screen.
-pub(crate) fn menu_tty() -> Option<(File, bool)> {
-    let screen = connected();
-    let tty = if screen { screen_tty() } else { OpenOptions::new().write(true).open(CONSOLE) };
-    Some((tty.ok()?, screen))
-}
-
-/// The screen's terminal: its virtual terminal, else the console, which is all a screen without virtual terminals
-/// (unkernel's, a kernel without CONFIG_VT) has.
-fn screen_tty() -> io::Result<File> {
-    let open = |p| OpenOptions::new().write(true).open(p);
-    open(TTY).or_else(|_| open(CONSOLE))
 }
 
 /// The screen for one thing shown on it, the kernel's messages quiet meanwhile; dropped, the log over the boot

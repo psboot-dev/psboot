@@ -1,6 +1,7 @@
 //! A picture's way to the screen: fb0 or KMS.
+use super::{fb, kms};
+use crate::gfx;
 use crate::turn::Turn;
-use crate::{fb, gfx, kms};
 use std::fs::File;
 use std::io;
 
@@ -15,7 +16,7 @@ pub(crate) enum Pixels {
 }
 
 impl Pixels {
-    pub(super) fn open(how: &str, tty: &File) -> io::Result<Pixels> {
+    pub(crate) fn open(how: &str, tty: &File) -> io::Result<Pixels> {
         match how {
             "fb" => fb::Fb::open(tty).map(Pixels::Fb),
             _ => {
@@ -25,7 +26,7 @@ impl Pixels {
         }
     }
 
-    pub(super) fn size(&self) -> (usize, usize) {
+    pub(crate) fn size(&self) -> (usize, usize) {
         match self {
             Pixels::Fb(f) => (f.w, f.h),
             Pixels::Kms { kms: k, .. } => (k.w, k.h),
@@ -33,7 +34,7 @@ impl Pixels {
     }
 
     /// How the kernel says a picture is turned for the panel.
-    pub(super) fn panel(&self) -> Turn {
+    pub(crate) fn panel(&self) -> Turn {
         match self {
             Pixels::Fb(_) => kms::panel(),
             Pixels::Kms { kms: k, .. } => k.turn,
@@ -41,7 +42,7 @@ impl Pixels {
     }
 
     /// The parts `areas` of `c` to the screen.
-    pub(super) fn show(&mut self, c: &gfx::Canvas, turn: Turn, areas: &[gfx::Area]) {
+    pub(crate) fn show(&mut self, c: &gfx::Canvas, turn: Turn, areas: &[gfx::Area]) {
         match self {
             Pixels::Fb(f) => areas.iter().for_each(|&a| f.show(c, turn, a)),
             Pixels::Kms { kms: k, .. } => k.show(c, turn, areas),

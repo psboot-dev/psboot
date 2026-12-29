@@ -13,6 +13,7 @@ pub mod fdt;
 pub mod gpt;
 pub mod io;
 pub mod loader;
+pub mod look;
 pub mod mkdir;
 pub mod pe;
 pub mod programs;

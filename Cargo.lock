@@ -1014,6 +1014,7 @@ dependencies = [
  "libc",
  "png",
  "psboot-core",
+ "psboot-formats",
  "psboot-logo",
  "psboot-rt",
  "resvg",

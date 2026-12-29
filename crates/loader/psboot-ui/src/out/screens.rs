@@ -110,12 +110,12 @@ pub(crate) fn rows(c: &Canvas, f: &mut Fonts, cache: &mut Cache, t: &Theme, text
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Look;
     use crate::bind;
     use crate::input::Key;
     use crate::render::widgets::bar_again;
     use crate::render::widgets::tests::{keep, theme};
     use crate::tree::metrics::foot;
-    use psboot_core::icon::Look;
 
     #[test]
     fn rows() {

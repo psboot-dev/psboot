@@ -6,11 +6,11 @@
 //! It is there until the menu, a dialog, a shell or a failure takes the screen, or the kernel that boots does. Once
 //! the menu or a dialog is done, the log has the screen again: a picture to the kexec, never the console between.
 //! The entry picked in the menu to boot puts its icon in the logo's place ([`entry`]).
-use crate::fb::Fb;
+use super::Pixels;
+use super::fb::{self, Fb};
+use crate::Look;
 use crate::gfx::{Area, Canvas};
-use crate::out::Pixels;
 use crate::turn::Turn;
-use psboot_core::icon::Look;
 use psboot_rt::log;
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
@@ -42,7 +42,7 @@ const TICK: Duration = Duration::from_millis(100);
 const NEXT: Duration = Duration::from_millis(300);
 /// The console's only font in psboot's kernels, TER10x18 (earlycon=efifb and fbcon have no other to choose):
 /// Terminus Font Bold, ' ' to '~', a row two bytes from the left, rows from the top.
-const FONT: &[u8] = include_bytes!("../fonts/terminus/ter-u18b.bin");
+const FONT: &[u8] = include_bytes!("../../fonts/terminus/ter-u18b.bin");
 const CW: usize = 10;
 const CH: usize = 18;
 
@@ -75,7 +75,7 @@ static HOOKS: Once = Once::new();
 
 extern "C" fn text() {
     STOP.store(true, Ordering::Relaxed);
-    crate::fb::text(TTY.load(Ordering::Relaxed));
+    fb::text(TTY.load(Ordering::Relaxed));
 }
 
 fn push(colour: u32, line: String) {
@@ -506,7 +506,7 @@ fn begin(parked: bool) {
     if drawing.is_some() {
         return;
     }
-    let Ok(tty) = OpenOptions::new().write(true).open(crate::TTY) else { return };
+    let Ok(tty) = OpenOptions::new().write(true).open(super::TTY) else { return };
     let Ok(kept) = tty.try_clone() else { return };
     TTY.store(kept.into_raw_fd(), Ordering::Relaxed);
     HOOKS.call_once(|| {

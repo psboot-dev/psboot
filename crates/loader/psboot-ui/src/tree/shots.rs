@@ -1,12 +1,12 @@
 //! The boot menu and psboot's screens drawn in the test themes and the shipped ones, their pictures kept with
 //! `PSBOOT_UI_PPM` as the other pictures are.
+use crate::Look;
 use crate::bind;
 use crate::frame::{Cache, Layout};
 use crate::gfx::{Canvas, Fonts, Rect};
 use crate::menu::Item;
 use crate::out::screens;
 use crate::theme::Theme;
-use psboot_core::icon::Look;
 
 pub(crate) mod burg;
 mod native;

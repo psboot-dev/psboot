@@ -1,6 +1,7 @@
 //! What a picture screen keeps from frame to frame: where its entries, bar and buttons are ([`Layout`]), and the
 //! pictures made for its size ([`Cache`]): the background, icons and a pad's buttons.
 use crate::Item;
+use crate::Look;
 use crate::gfx::{Area, Canvas, Rect};
 use crate::icons::{self, Sprite};
 use crate::input::Key;
@@ -10,7 +11,6 @@ use crate::styled::Style;
 use crate::theme::Theme;
 use crate::tree::metrics::shape;
 use crate::tree::screen::Loaded;
-use psboot_core::icon::Look;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};

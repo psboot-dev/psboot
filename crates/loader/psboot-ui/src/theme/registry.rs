@@ -1,6 +1,6 @@
 //! The themes installed, the one picked, and where they are.
+use crate::option;
 use crate::tree::screen::Loaded;
-use psboot_core::option;
 use psboot_rt::{SHARE, log};
 use std::fs;
 use std::io::Read;
