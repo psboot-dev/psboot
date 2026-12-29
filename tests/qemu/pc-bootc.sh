@@ -196,7 +196,7 @@ if group pc && have "pc, disk-first, psbootctl, bios-pc, bios-installs, board, b
         kill $!
     fi
 fi
-[ "$ARCH" != aarch64 ] && group bootc && have "bootc, uefi-bootc, uboot-bootc" BOOTC_DISK || finish
+[ "$ARCH" != aarch64 ] && group bootc && have "bootc, uefi-bootc, uboot-bootc, uboot-other" BOOTC_DISK || finish
 # Arguments psboot does not know go on to the entry; with no root= in it, psboot adds the one gpt-auto would find.
 bootc() { # <name> [<kernel arguments>]
     run "$1" "Welcome to .*Fedora" "psboot.root=LABEL=EFI-SYSTEM ${2:-systemd.unit=poweroff.target}"
@@ -223,5 +223,17 @@ if have uboot-bootc UBOOT_SHIM; then
     mcopy -i "$W/bootc.img@@$((esp * 512))" ::/psboot/ubootefi.var "$W/vars"
     ! tr -d '\0' < "$W/vars" | grep -aq LoaderDevicePartUUID ||
         { echo "uboot-bootc: a LoaderDevicePartUUID, though psboot was started from no partition"; exit 1; }
-    rm -f "$W/bootc.img" "$W/vars"
+    # The same entry on another drive: the variables still go to the default root, the ESP.
+    mkdir "$W/other"
+    mcopy -s -i "$W/bootc.img@@$((esp * 512))" ::/EFI ::/loader "$W/other/"
+    mv "$W"/other/loader/entries/*.conf "$W/other/loader/entries/other.conf"
+    fat_disk "$W/other.img" 512 OTHER
+    mcopy -s -i "$W/other.img@@1M" "$W/other/EFI" "$W/other/loader" ::/
+    mdel -i "$W/bootc.img@@$((esp * 512))" ::/psboot/ubootefi.var
+    root=$(sfdisk -J "$W/bootc.img" | jq -r '.partitiontable.partitions | max_by(.size).uuid')
+    BOOTC_DISK="$W/bootc.img" SNAPSHOT=off DRIVE="$W/other.img" INITRD="$W/psboot-uefi.img" \
+        bootc uboot-other "psboot-test.poweroff psboot.entry=other root=PARTUUID=${root,,}"
+    mdir -i "$W/bootc.img@@$((esp * 512))" ::/psboot/ubootefi.var ||
+        { echo "uboot-other: no ubootefi.var on the ESP"; grep -a "psboot-efivars\|efivars" "$OUT/uboot-other.log"; exit 1; }
+    rm -rf "$W/bootc.img" "$W/vars" "$W/other" "$W/other.img"
 fi
