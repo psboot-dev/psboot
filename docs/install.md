@@ -116,4 +116,5 @@ To a disk, apart from its installer, psboot writes only these, and nothing to a 
 - boot counters: an entry's, in its file name
 - `loader/random-seed`
 - `psboot/ubootefi.var` of the root it boots by default, where U-Boot's UEFI runs the machine (`psboot.uefi=0`: not):
-  the one-shot values it took from it are taken out, so that a boot that dies does not repeat them
+  the one-shot values it took from it are taken out, so that a boot that dies does not repeat them. What it boots saves
+  the variables there at shutdown, from another drive or an ISO file too: nothing is left on that drive

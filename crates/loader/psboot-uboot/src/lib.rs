@@ -1,5 +1,5 @@
 //! Booting through U-Boot's UEFI: without UEFI, a shim starts U-Boot from an ESP image holding the entry; under
-//! U-Boot's own, the entry's kernel, with the root's saved variables (ubootefi.var) put back.
+//! U-Boot's own, the entry's kernel. The variables are saved (ubootefi.var) on the default root, whatever boots.
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -26,31 +26,33 @@ const VAR_FILE_MAX: u64 = 1 << 20;
 /// The ESP image's room besides its files, for FAT's own.
 const ESP_SLACK: u64 = 8 << 20;
 
-/// What boots the entry with UEFI, files in `tmp`. Under U-Boot's UEFI (U-Boot started psboot): the entry's kernel,
-/// with the root's saved variables put back. Else, without UEFI, a shim (the root's own, else BUILTIN): the shim, with
-/// the entry on an ESP image. None: no UEFI to give. `dev` is the device mounted on `root`.
+/// What boots the entry with UEFI, files in `tmp`. Under U-Boot's UEFI (U-Boot started psboot): the entry's kernel.
+/// Else, without UEFI, a shim (the root's own, else BUILTIN): the shim, with the entry on an ESP image. None: no UEFI
+/// to give. `entry`: the device of the root whose entry boots, mounted on `root`; none for a file that no entry names.
 pub fn wrap(
     root: &Path,
-    dev: &Path,
+    entry: Option<&Path>,
     kernel: &Path,
     initrd: &Path,
     cmdline: &str,
     tmp: &Path,
 ) -> io::Result<Option<Boot>> {
-    // Where a root keeps ubootefi.var, init and maybe its own uboot-shim.
-    let rel = dir_below(root);
-    let dir = root.join(&rel);
-    let Some(via) = via(&dir) else { return Ok(None) };
-    let (cmdline, more) = with_saver(root, dev, &rel, initrd, cmdline);
+    let own = root.join(dir_below(root)).join("uboot-shim");
+    let Some(via) = pick(&firmware(), own.is_file(), Path::new(BUILTIN).is_file()) else { return Ok(None) };
+    let store = store(entry);
+    let (cmdline, more) = with_saver(store.as_ref(), initrd, cmdline);
     fs::create_dir_all(tmp)?;
     forget_in(tmp)?;
-    let boot = match via {
-        Via::UBoot => Boot { kernel: kernel.into(), initrd: initrd_and(initrd, &more, tmp)?, cmdline, shim: false },
-        Via::Shim(shim) => {
-            Boot { kernel: shim, initrd: esp_with(&dir, kernel, initrd, more, tmp)?, cmdline, shim: true }
+    let shim = match via {
+        Pick::UBoot => {
+            let initrd = initrd_and(initrd, &more, tmp)?;
+            return Ok(Some(Boot { kernel: kernel.into(), initrd, cmdline, shim: false }));
         }
+        Pick::Own => own,
+        Pick::Builtin => BUILTIN.into(),
     };
-    Ok(Some(boot))
+    let saved = store.map(|s| s.saved).unwrap_or_default();
+    Ok(Some(Boot { kernel: shim, initrd: esp_with(&saved, kernel, initrd, more, tmp)?, cmdline, shim: true }))
 }
 
 /// Removes, wiped, the initrds [`wrap`] left in `tmp`, which may have LUKS passphrases in them.
@@ -66,25 +68,6 @@ fn dir_below(root: &Path) -> String {
     match psboot_core::fslayout::boot_top(root) {
         "" => DIR.into(),
         top => format!("{top}/{DIR}"),
-    }
-}
-
-/// How the entry gets UEFI.
-enum Via {
-    UBoot,
-    Shim(PathBuf),
-}
-
-/// [`Via`] for the root's `dir`: under U-Boot, its variables put back first. None: no UEFI to give.
-fn via(dir: &Path) -> Option<Via> {
-    let own = dir.join("uboot-shim");
-    match pick(&firmware(), own.is_file(), Path::new(BUILTIN).is_file())? {
-        Pick::UBoot => {
-            restore(&dir.join("ubootefi.var"), &taken());
-            Some(Via::UBoot)
-        }
-        Pick::Own => Some(Via::Shim(own)),
-        Pick::Builtin => Some(Via::Shim(BUILTIN.into())),
     }
 }
 
@@ -107,23 +90,60 @@ fn pick(fw: &Firmware, own: bool, builtin: bool) -> Option<Pick> {
     }
 }
 
-/// The command line, and what follows the initrd, for the booted system to save the variables: the root's own
-/// init (in its directory, `rel` on `root`) as init=, else [`saver`]. Its unit runs only in an initrd with
-/// systemd: under another (Debian's initramfs-tools, Alpine's mkinitfs) the variables are not saved.
-fn with_saver(root: &Path, dev: &Path, rel: &str, initrd: &Path, cmdline: &str) -> (String, Vec<u8>) {
-    let path = format!("/{rel}");
-    if root.join(rel).join("init").is_file() {
-        return (with_init(cmdline, &path), vec![]);
+/// The root psboot boots by default, once found ([`restore_from`]).
+static DEFAULT: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Where the variables are saved: [`DIR`] on the default root. An entry of another drive, or a file on one, boots with
+/// the same variables and leaves nothing on its own.
+struct Store {
+    /// For the saver: DIR, the UUID= of the file system it is on, and its btrfs subvolume.
+    at: Vec<String>,
+    /// The ubootefi.var there.
+    saved: Vec<u8>,
+    /// DIR as the booted system sees it, where that has the root's own saver, `init`, and an entry of the root boots.
+    init: Option<String>,
+}
+
+/// The [`Store`], for a boot of the root `entry`'s ([`wrap`]). None without a default root, and on a file system that a
+/// system which hibernated resumes to, while another boots.
+fn store(entry: Option<&Path>) -> Option<Store> {
+    let dev = DEFAULT.lock().unwrap().clone()?;
+    let own = entry == Some(&dev);
+    let fs = psboot_blk::probe::probe(&dev).filter(|f| !f.uuid.is_empty())?;
+    if !own && fs.kind != "vfat" && psboot_core::disk::hibernated_for(&dev) {
+        psboot_rt::log!("{} is a hibernated system's: this boot's EFI variables are not saved", dev.display());
+        return None;
     }
-    // The file system psboot read DIR from, wherever the system has it mounted (an ESP maybe not at all).
-    // In a btrfs subvolume (the default one, which psboot mounts), named for the save to mount the same one.
+    fs::create_dir_all(at()).ok()?;
+    psboot_core::disk::peek_at(&dev, at(), false).ok()?;
+    let store = store_on(Path::new(at()), &fs.uuid, own);
+    psboot_core::disk::umount(AT);
+    Some(store)
+}
+
+/// The [`Store`] on the default root, mounted on `root`, its file system's UUID `uuid`; `own`: its entry boots.
+fn store_on(root: &Path, uuid: &str, own: bool) -> Store {
+    let rel = dir_below(root);
+    let dir = root.join(&rel);
+    let saved = psboot_rt::read_file(dir.join("ubootefi.var"), VAR_FILE_MAX).unwrap_or_default();
+    let init = (own && dir.join("init").is_file()).then(|| format!("/{rel}"));
+    // The default subvolume, or the one with the entries: named for the save to mount the same one.
     let sub = psboot_core::disk::fs_root(root).filter(|r| r != "/");
-    let seen = match (fs_uuid(dev), sub) {
-        (Some(uuid), sub) => [Some(rel.into()), Some(uuid), sub].into_iter().flatten().collect(),
-        (None, _) => vec![path],
-    };
-    let saver = fs::read(EFIVARS).and_then(|s| saver(&s, &seen, fs::metadata(initrd).map_or(0, |m| m.len())));
-    (cmdline.to_string(), saver.unwrap_or_default())
+    let at = [Some(rel), Some(format!("UUID={uuid}")), sub].into_iter().flatten().collect();
+    Store { at, saved, init }
+}
+
+/// The command line, and what follows the initrd, for the booted system to save the variables in `store`: its init as
+/// init=, else [`saver`]. The saver's unit runs only in an initrd with systemd: under another (Debian's
+/// initramfs-tools, Alpine's mkinitfs) the variables are not saved.
+fn with_saver(store: Option<&Store>, initrd: &Path, cmdline: &str) -> (String, Vec<u8>) {
+    let Some(store) = store else { return (cmdline.into(), vec![]) };
+    if let Some(init) = &store.init {
+        return (with_init(cmdline, init), vec![]);
+    }
+    let len = fs::metadata(initrd).map_or(0, |m| m.len());
+    let saver = fs::read(EFIVARS).and_then(|s| saver(&s, &store.at, len));
+    (cmdline.into(), saver.unwrap_or_default())
 }
 
 /// `initrd` with `more` after it, in `tmp` when there is more.
@@ -136,24 +156,18 @@ fn initrd_and(initrd: &Path, more: &[u8], tmp: &Path) -> io::Result<PathBuf> {
     Ok(out)
 }
 
-/// The ESP image for a shim, in `tmp`: the entry, `more` after its initrd, and the variables of the root's `dir`
-/// with LoaderDevicePartUUID for the partition psboot was started from ([`loader_part`]).
-fn esp_with(dir: &Path, kernel: &Path, initrd: &Path, more: Vec<u8>, tmp: &Path) -> io::Result<PathBuf> {
+/// The ESP image for a shim, in `tmp`: the entry, `more` after its initrd, and the variables `saved` with
+/// LoaderDevicePartUUID for the partition psboot was started from ([`loader_part`]).
+fn esp_with(saved: &[u8], kernel: &Path, initrd: &Path, more: Vec<u8>, tmp: &Path) -> io::Result<PathBuf> {
     let mut files = vec![("vmlinuz", kernel.to_path_buf(), vec![]), ("initrd.img", initrd.to_path_buf(), more)];
     // The U-Boot that the shim starts reads its variables from this ESP.
-    let saved = psboot_rt::read_file(dir.join("ubootefi.var"), VAR_FILE_MAX).unwrap_or_default();
     let vars = tmp.join("ubootefi.var");
     let part = loader_part(psboot_core::home::started_on().as_deref());
-    fs::write(&vars, with_var(&saved, LOADER_PART, LOADER, NV_BS_RT, part.as_deref()))?;
+    fs::write(&vars, with_var(saved, LOADER_PART, LOADER, NV_BS_RT, part.as_deref()))?;
     files.push(("ubootefi.var", vars, vec![]));
     let out = tmp.join(ESP);
     esp(&files, &out)?;
     Ok(out)
-}
-
-/// UUID= of the file system on `dev`.
-fn fs_uuid(dev: &Path) -> Option<String> {
-    psboot_blk::probe::probe(dev).filter(|f| !f.uuid.is_empty()).map(|f| format!("UUID={}", f.uuid))
 }
 
 pub struct Boot {
@@ -174,13 +188,12 @@ fn unit_arg(a: &str) -> String {
 }
 
 /// A cpio for after an initrd `len` bytes long: `script` and a unit that has systemd in the initrd run
-/// `script setup seen`, which installs the unit saving the variables to `seen` (DIR, the UUID= of the file system it
-/// is on and its subvolume, or DIR as the booted system sees it) in /run.
-fn saver(script: &[u8], seen: &[String], len: u64) -> io::Result<Vec<u8>> {
-    let seen = seen.iter().map(|a| unit_arg(a)).collect::<Vec<_>>().join(" ");
+/// `script setup at...`, which installs the unit saving the variables to [`Store::at`] in /run.
+fn saver(script: &[u8], at: &[String], len: u64) -> io::Result<Vec<u8>> {
+    let at = at.iter().map(|a| unit_arg(a)).collect::<Vec<_>>().join(" ");
     let unit = format!(
         "[Unit]\nDescription=Have psboot-efivars.service save U-Boot's EFI variables\nDefaultDependencies=no\n\
-         Before=initrd.target\n\n[Service]\nType=oneshot\nExecStart=/bin/sh {EFIVARS} setup {seen}\n"
+         Before=initrd.target\n\n[Service]\nType=oneshot\nExecStart=/bin/sh {EFIVARS} setup {at}\n"
     );
     let d = |n| Entry::new(n, cpio::DIR | 0o755, &[]);
     let mut b = vec![0; (len.next_multiple_of(4) - len) as usize];
@@ -228,14 +241,6 @@ fn firmware() -> Firmware {
     }
 }
 
-/// What psboot sets itself, or took already, of the Boot Loader Interface and its own, as efivarfs names them:
-/// [`restore`] at the boot does not put these back from the file, so the next save has no one-shot one.
-fn taken() -> Vec<String> {
-    let loader = ["LoaderEntries", "LoaderEntrySelected", "LoaderBootCountPath", "LoaderTimeExecUSec"];
-    let loader = loader.into_iter().map(efivar::loader);
-    one_shots().into_iter().chain(loader).chain(KEPT.lock().unwrap().iter().cloned()).collect()
-}
-
 /// The variables for one boot, as efivarfs names them.
 fn one_shots() -> [String; 3] {
     [
@@ -245,32 +250,27 @@ fn one_shots() -> [String; 3] {
     ]
 }
 
-static KEPT: Mutex<Vec<String>> = Mutex::new(vec![]);
-
-/// A Boot Loader Interface variable the menu set or removed at this boot: [`taken`] too.
-pub fn keep(name: &str) {
-    KEPT.lock().unwrap().push(efivar::loader(name));
-}
-
-/// Where [`restore_from`] mounts the root.
+/// Where the default root is mounted for its variables.
 const AT: &std::ffi::CStr = c"/tmp/psboot-efivars";
 
 fn at() -> &'static str {
     AT.to_str().unwrap_or_default()
 }
 
-/// [`restore`] from the root on `dev` as soon as psboot found it, under U-Boot: before psboot reads what
-/// bootctl and systemctl asked of this boot. A one-shot variable put back leaves the file, which only the
-/// booted system's shutdown saves again: a boot that stops before would take it again.
+/// `dev` is the default root, which has the variables: under U-Boot, [`restore`] as soon as psboot found it, before
+/// psboot reads what bootctl and systemctl asked of this boot. A one-shot variable put back leaves the file, which only
+/// the booted system's shutdown saves again: a boot that stops before would take it again.
 pub fn restore_from(dev: &Path) {
-    if firmware() != Firmware::UBoot || Kind::of(dev) != Kind::Disk || fs::create_dir_all(at()).is_err() {
+    let disk = Kind::of(dev) == Kind::Disk;
+    *DEFAULT.lock().unwrap() = disk.then(|| dev.into());
+    if firmware() != Firmware::UBoot || !disk || fs::create_dir_all(at()).is_err() {
         return;
     }
     if psboot_core::disk::peek_at(dev, at(), false).is_err() {
         return;
     }
     let file = Path::new(&dir_below(Path::new(at()))).join("ubootefi.var");
-    let back = restore(&Path::new(at()).join(&file), &[]);
+    let back = restore(&Path::new(at()).join(&file));
     psboot_core::disk::umount(AT);
     let once: Vec<_> = one_shots().into_iter().filter(|n| back.contains(n)).collect();
     if !once.is_empty() {
@@ -309,14 +309,14 @@ fn efivarfs_name(v: &Var) -> String {
 }
 
 /// U-Boot keeps its variables in memory only. Started from an ESP that does not have the root's ubootefi.var (a
-/// loader's), it does not know them: the non-volatile ones that the runtime can set go back through efivarfs, but those
-/// `skip` names. Those that efivarfs has as the file does now.
-fn restore(file: &Path, skip: &[String]) -> Vec<String> {
+/// loader's), it does not know them: the non-volatile ones that the runtime can set go back through efivarfs. Those
+/// that efivarfs has as the file does now.
+fn restore(file: &Path) -> Vec<String> {
     let Ok(b) = psboot_rt::read_file(file, VAR_FILE_MAX) else {
         return vec![];
     };
     let (mut set, mut failed, mut back) = (0, 0, vec![]);
-    for (name, value) in saved_vars(&b).into_iter().filter(|(n, _)| !skip.contains(n)) {
+    for (name, value) in saved_vars(&b) {
         let path = efivar::path(&name);
         if fs::read(&path).is_ok_and(|v| v == value) {
             back.push(name);
@@ -609,7 +609,7 @@ mod tests {
         let from = d.join("from");
         fs::write(&from, b"passphrase").unwrap();
         let initrd = initrd_and(&from, b"+more", &d).unwrap();
-        let img = esp_with(&d, &from, &from, vec![], &d).unwrap();
+        let img = esp_with(&[], &from, &from, vec![], &d).unwrap();
         assert_eq!(fs::metadata(&img).unwrap().permissions().mode() & 0o777, 0o600);
         let mut held = [&initrd, &img].map(|f| File::open(f).unwrap());
         forget_in(&d).unwrap();
@@ -734,11 +734,6 @@ mod tests {
     }
 
     #[test]
-    fn this_boots_count_path_is_not_put_back() {
-        assert!(taken().contains(&efivar::loader("LoaderBootCountPath")));
-    }
-
-    #[test]
     fn an_argument_of_a_unit() {
         assert_eq!(unit_arg("/@/boot-1"), "/@/boot-1");
         assert_eq!(unit_arg("/a%i$x"), "/a%%i$$x");
@@ -777,6 +772,25 @@ mod tests {
         assert_eq!(fs::read_to_string(d.join("mounted")).unwrap(), mounted);
         assert_eq!(fs::read(at.join("boot/psboot/ubootefi.var")).unwrap(), b"VARS");
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn saved_on_the_default_root_whatever_boots() {
+        let d = std::env::temp_dir().join(format!("psboot-uboot-store-{}", std::process::id()));
+        fs::create_dir_all(d.join("boot/psboot")).unwrap();
+        for f in ["ubootefi.var", "init"] {
+            fs::write(d.join("boot/psboot").join(f), f).unwrap();
+        }
+        let at = ["boot/psboot", "UUID=1234-ABCD"];
+        for (own, init) in [(true, Some("/boot/psboot")), (false, None)] {
+            let s = store_on(&d, "1234-ABCD", own);
+            assert_eq!(
+                (&s.at[..2], &s.saved[..], s.init.as_deref()),
+                (&at.map(String::from)[..], &b"ubootefi.var"[..], init)
+            );
+        }
+        fs::remove_dir_all(&d).unwrap();
+        assert_eq!(with_saver(None, &d, "quiet init=/lib/sd"), ("quiet init=/lib/sd".into(), vec![]));
     }
 
     #[test]

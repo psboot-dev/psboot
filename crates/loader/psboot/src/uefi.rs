@@ -30,7 +30,9 @@ impl Plugin for Uefi {
         if psboot_core::switch("uefi") == Some(false) {
             return;
         }
-        match wrap(Path::new(MNT), &b.dev, &b.kernel, &b.initrd, &b.options.join(" "), Path::new(scratch::EFI)) {
+        // What a plugin or a command boots has no id.
+        let entry = (!b.id.is_empty()).then_some(b.dev.as_path());
+        match wrap(Path::new(MNT), entry, &b.kernel, &b.initrd, &b.options.join(" "), Path::new(scratch::EFI)) {
             Ok(Some(w)) => {
                 if w.shim {
                     log!("booting through UEFI: {} with the entry on an ESP", w.kernel.display());
