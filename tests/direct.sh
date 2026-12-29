@@ -647,6 +647,26 @@ case_menu_plugged_entry() { # one whose entry comes before the item picked
     os "$USB" u.conf
     WANT="psboot $LEFT with psboot.open=advanced"
 }
+case_menu_usb() { # none on psboot's disk: a USB drive's before those of another, which the firmware finds first
+    CLONE="$W/$1/clone"
+    kernel "$X"
+    mkdir "$CLONE"
+    kernel "$CLONE"
+    os "$CLONE" a.conf
+    entry "$E/loader/loader.conf" "timeout 1"
+    CLONED="${ID}4" USB="$W/$1/usb"
+    mkdir "$USB"
+    kernel "$USB"
+    os "$USB" u.conf
+    boots u.conf
+}
+case_menu_macos() {
+    menu ret
+    CLONE="$W/$1/clone" CLONED="${ID}4"
+    entry "$CLONE/System/Library/CoreServices/boot.efi" x
+    os "$X" c.conf
+    WANT="psboot the menu always shows: macOS, which psboot's Linux starts"
+}
 case_menu_name() { # one that the kernel's command line does not take as it is
     menu ret
     entry "$E/loader/entries/é.conf" "title 0" "sort-key 0" "linux /none.efi"

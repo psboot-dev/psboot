@@ -62,6 +62,13 @@ pub fn nodes(mut path: &[u8]) -> impl Iterator<Item = Node<'_>> {
     })
 }
 
+/// Whether the device at `path` is on USB.
+pub fn on_usb(path: &[u8]) -> bool {
+    use DeviceSubType as S;
+    let usb = [S::MESSAGING_USB, S::MESSAGING_USB_CLASS, S::MESSAGING_USB_WWID];
+    nodes(path).any(|n| usb.iter().any(|&s| n.is(DeviceType::MESSAGING, s)))
+}
+
 pub fn hard_drive(n: Node) -> Option<HardDrive> {
     let ok = n.is(DeviceType::MEDIA, DeviceSubType::MEDIA_HARD_DRIVE) && n.bytes.len() >= size_of::<HardDrive>();
     ok.then(|| unsafe { core::ptr::read_unaligned(n.bytes.as_ptr().cast()) })

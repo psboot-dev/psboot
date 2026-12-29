@@ -445,7 +445,7 @@ pub unsafe fn disk_first(bs: &BootServices, li: &LoadedImageProtocol) -> Option<
 fn disk_first_on(path: &[u8]) -> Option<&'static [u8]> {
     use DeviceSubType as S;
     let has = |subs: &[S]| devpath::nodes(path).any(|n| subs.iter().any(|&s| n.is(DeviceType::MESSAGING, s)));
-    if has(&[S::MESSAGING_USB, S::MESSAGING_USB_CLASS, S::MESSAGING_USB_WWID]) {
+    if devpath::on_usb(path) {
         None
     } else if has(&[S::MESSAGING_NVME_NAMESPACE]) {
         Some(b"psboot.disk_first=nvme")
