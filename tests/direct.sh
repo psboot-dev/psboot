@@ -92,7 +92,7 @@ psboot "$W/psboot-menu.efi" psboot.menu=1
 
 openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=psboot-test -days 3650 -keyout "$W/db.key" -out "$W/db.crt" 2> /dev/null
 uki() { # <out> <os-release's VERSION_ID> [<ukify's arguments>]
-    ukify build --linux "$LINUX" --initrd "$W/initrd-1" --cmdline "console=ttyS0 uki=$2" \
+    ukify build --stub "$SD/linuxx64.efi.stub" --linux "$LINUX" --initrd "$W/initrd-1" --cmdline "console=ttyS0 uki=$2" \
         --os-release "$(printf '%s\n' ID=test 'PRETTY_NAME="Test OS"' "VERSION_ID=$2")" "${@:3}" --output "$1" > /dev/null
 }
 uki "$W/uki-1.efi" 1
