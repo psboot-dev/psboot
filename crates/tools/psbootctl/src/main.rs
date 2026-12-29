@@ -170,11 +170,11 @@ fn places(o: &Opts) -> Vec<PathBuf> {
     found.into_iter().chain(boot).collect()
 }
 
-/// The one of [`places`] an MBR starts psboot from, else the first.
+/// The one of [`places`] this machine's MBR starts psboot from, else the first.
 fn esp(o: &Opts) -> Result<PathBuf> {
     let all = places(o);
     let psboots = |d: &&PathBuf| given_esp(o).is_some() || is_esp(d) || d.join(OWN).is_file();
-    let found = all.iter().find(|d| bios::started(d).is_some()).or_else(|| all.iter().find(psboots));
+    let found = all.iter().find(|d| bios::starts_here(d)).or_else(|| all.iter().find(psboots));
     found.cloned().ok_or_else(|| "no ESP at /efi, /boot or /boot/efi: --esp <dir>".into())
 }
 
@@ -391,8 +391,11 @@ fn config_change(o: &Opts, set: &[&str], unset: &[&str]) -> Result {
 
 /// What is said of a word to set that is no option of psboot's: a plugin's looks the same without `psboot.`.
 fn for_kernels(w: &str) -> Option<String> {
-    let own = config::word_of(w, &config::OPTIONS).starts_with("psboot.");
-    (!own).then(|| format!("{w}: an argument for the systems' kernels (a plugin's option: psboot.{w})"))
+    if config::word_of(w, &config::OPTIONS).starts_with("psboot.") {
+        return None;
+    }
+    let plugins = config::word_to_set(&format!("psboot.{w}"), &[]).map(|p| format!(" (a plugin's option: {p})"));
+    Some(format!("{w}: a kernel argument, for the systems psboot starts{}", plugins.unwrap_or_default()))
 }
 
 /// `w` with the words `set` and without the keys `unset`, psboot's options with or without `psboot.`, as the menu's
@@ -604,5 +607,6 @@ mod tests {
         assert_eq!(e, "psboot.quiet: only on the kernel command line");
         assert!(["menu=5", "psboot.kernel=previous"].iter().all(|w| for_kernels(w).is_none()));
         assert!(for_kernels("kernel=previous").unwrap().ends_with("psboot.kernel=previous)"));
+        assert!(for_kernels("quiet").unwrap().ends_with("psboot starts"));
     }
 }
