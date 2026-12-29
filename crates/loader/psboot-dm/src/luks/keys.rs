@@ -2,6 +2,7 @@
 use super::crypto::Secret;
 use super::{NAME, word};
 use crate::dm;
+use psboot_blk::root::beneath;
 use psboot_formats::cpio::{self, Entry};
 use psboot_rt::remove_wiped;
 use std::fs::{self, File};
@@ -50,19 +51,6 @@ pub(super) fn keep(k: Key) {
 pub fn forget() -> io::Result<()> {
     KEYS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     remove_wiped(Path::new(KEYED))
-}
-
-/// The block device `name` and those it is on, through mapped devices' "slaves" in `sys`, down to the disks.
-fn beneath(name: &str, sys: &Path) -> Vec<String> {
-    let mut all = vec![name.to_string()];
-    let mut at = 0;
-    // A device mapper stack is a few deep; the bound is for a sysfs that is not one.
-    while at < all.len() && all.len() < 64 {
-        let under = fs::read_dir(sys.join(&all[at]).join("slaves")).into_iter().flatten().flatten();
-        all.extend(under.map(|e| e.file_name().to_string_lossy().into_owned()));
-        at += 1;
-    }
-    all
 }
 
 /// How deep a device mapper stack is looked into.

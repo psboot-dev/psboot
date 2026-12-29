@@ -42,7 +42,7 @@ pub fn fits(top: &Path, len: usize) -> io::Result<()> {
 }
 
 /// Keeps `icon` as the logo `name` in psboot's cache on its partition `top`, in place of the one there; none: takes that
-/// out. Whether it was written. Of more than [`LOGOS`] the oldest go.
+/// out. Whether it was written: one that is there gets a new time alone. Of more than [`LOGOS`] the oldest go.
 pub fn keep(top: &Path, name: &str, icon: Option<&[u8]>) -> io::Result<bool> {
     let of = |e: &str| top.join(format!("{CACHE}/{name}.{e}"));
     let new = icon.map(|b| (of(extension(b)), b));
@@ -51,6 +51,8 @@ pub fn keep(top: &Path, name: &str, icon: Option<&[u8]>) -> io::Result<bool> {
         fits(top, b.len())?;
         crate::config::parent_in(top, to.strip_prefix(top).unwrap_or(to))?;
         crate::config::replace(to, b)?;
+    } else if let Some((to, _)) = &new {
+        fs::File::open(to).and_then(|f| f.set_modified(std::time::SystemTime::now())).ok();
     }
     for old in EXTENSIONS.map(of).iter().filter(|p| new.as_ref().is_none_or(|(to, _)| to != *p) && p.is_file()) {
         fs::remove_file(old)?;
@@ -139,6 +141,13 @@ mod tests {
         fs::File::open(top.join(CACHE).join("UUID=a.svg")).unwrap().set_modified(old).unwrap();
         (0..LOGOS).for_each(|n| assert!(keep(&top, &format!("UUID=n{n}"), Some(png)).unwrap()));
         assert_eq!((there().len(), kept(&top, "UUID=a")), (LOGOS, None), "the oldest is out");
+        // Kept again, the oldest is the newest.
+        for n in 0..LOGOS as u64 {
+            let f = fs::File::open(top.join(CACHE).join(format!("UUID=n{n}.png"))).unwrap();
+            f.set_modified(old + std::time::Duration::from_secs(10 * n)).unwrap();
+        }
+        assert!(!keep(&top, "UUID=n0", Some(png)).unwrap() && keep(&top, "UUID=new", Some(png)).unwrap());
+        assert_eq!((kept(&top, "UUID=n0").is_some(), kept(&top, "UUID=n1")), (true, None));
         fs::remove_dir_all(&top).unwrap();
     }
 
