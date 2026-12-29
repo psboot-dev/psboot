@@ -455,6 +455,10 @@ case_shift_plugin() { # one that may have an item in the menu
     cp "$W/plugin.psb" "$E/psboot/plugins/"
     WANT="psboot $ASKED: a menu with plugins, or with Bluetooth or Wi-Fi set up with its menu"
 }
+case_late() { # a key once the entry's kernel is loaded, which a TPM has measured then
+    case_default
+    TPM=1 LATE=ret WANT="psboot $ASKED with its menu"
+}
 case_key() { # an entry's own key held boots it
     kernel "$E"
     for e in a b c; do os "$E" "$e.conf" "sort-key $e"; done
@@ -657,7 +661,7 @@ started() {
 machine() { # <directory> <loader, an EFI program>: boots the disk of the case's directories, says what was found
     local d="$1" n=0 firmware="$OVMF" machine=(-machine q35) keys=() tpm=() qmp=() disk
     read -ra disk <<< "-device $DISK,drive=d"
-    [ -z "$HOLD$STEPS" ] || qmp=(-qmp stdio)
+    [ -z "$HOLD$LATE$STEPS" ] || qmp=(-qmp stdio)
     mkdir -p "$d/esp"
     cp -R "$d/../esp" "$d/"
     # What systemd-boot is told otherwise.
@@ -711,7 +715,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
             -nodefaults -vga std -display none -no-reboot -serial "file:$d/serial" -device virtio-rng-pci \
             -drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$d/vars" \
             -drive "if=none,id=d,format=raw,file=$d/disk" "${disk[@]}" \
-            "${qmp[@]}" < <([ -z "$HOLD$STEPS" ] || typed "$d/serial") > /dev/null &
+            "${qmp[@]}" < <([ -z "$HOLD$LATE$STEPS" ] || typed "$d/serial") > /dev/null &
         started $! "$d/serial" || { kill $! || :; wait $! || :; continue; }
         wait $! || n=$?
         break
@@ -764,6 +768,11 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
         until [ $((n += 1)) -gt 400 ] || { [ -n "$STEPS" ] && grep -qas "menu through" "$1"; }; do send "$HOLD" true && sleep 0.3; done
         send "$HOLD" false
     fi
+    if [ -n "$LATE" ]; then
+        until [ $((n += 1)) -gt 1000 ] || grep -qas "BdsDxe: starting" "$1"; do sleep 0.1; done
+        sleep 0.3
+        send "$LATE" true && send "$LATE" false
+    fi
     IFS=';' read -ra steps <<< "$STEPS"
     for s in "${steps[@]}"; do
         until [ $((n += 1)) -gt 400 ] || grep -qas "${s%:*}" "$1"; do sleep 0.3; done
@@ -783,7 +792,7 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED=""
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" LATE="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED=""
     local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() json=() v
     mkdir -p "$E" "$X"
     "case_$1" "$1"
