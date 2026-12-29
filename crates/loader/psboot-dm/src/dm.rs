@@ -81,6 +81,11 @@ pub fn create(name: &str, targets: &[Target]) -> io::Result<PathBuf> {
     if let Some(p) = mapped(name) {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{name} is {} already", p.display())));
     }
+    make(name, targets)
+}
+
+/// [`create`] of a name that is known to be free; the kernel refuses another.
+pub(crate) fn make(name: &str, targets: &[Target]) -> io::Result<PathBuf> {
     let uuid = format!("{MADE}{name}");
     if name.len() > NAME_MAX || uuid.len() > UUID_MAX {
         return Err(io::Error::other(format!("{name}: name too long")));

@@ -389,13 +389,19 @@ pub fn sys_mount(
     if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
+/// The device mapper devices: their names and nodes.
+#[cfg(unix)]
+pub fn all_mapped() -> impl Iterator<Item = (String, std::path::PathBuf)> {
+    fs::read_dir("/sys/block").into_iter().flatten().flatten().filter_map(|e| {
+        let name = fs::read_to_string(e.path().join("dm/name")).ok()?;
+        Some((name.trim().into(), std::path::PathBuf::from("/dev").join(e.file_name())))
+    })
+}
+
 /// The node of the device mapper device `name`, when there is one.
 #[cfg(unix)]
 pub fn mapped(name: &str) -> Option<std::path::PathBuf> {
-    fs::read_dir("/sys/block").ok()?.flatten().find_map(|e| {
-        let n = fs::read_to_string(e.path().join("dm/name")).ok()?;
-        (n.trim() == name).then(|| std::path::PathBuf::from("/dev").join(e.file_name()))
-    })
+    all_mapped().find(|(n, _)| n == name).map(|(_, node)| node)
 }
 
 /// Mounts efivarfs, unless it is (it has variables).
