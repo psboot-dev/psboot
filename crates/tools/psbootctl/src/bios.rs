@@ -10,7 +10,7 @@ use psboot_chain::load::{self, Part};
 use psboot_formats::gpt::crc32;
 use std::fs::{self, File};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 /// The boot sector before psboot's (psboot_bios::saved), in psboot's directory.
@@ -291,6 +291,30 @@ impl Place {
         Ok(next)
     }
 
+    /// What an update that was cut short left: its psboot.efi.new, and on FAT, between the renames of [`Next::put`],
+    /// the psboot.efi the MBR names as psboot.efi.old only.
+    fn mend(&self) {
+        let own = self.file();
+        if !own.exists() {
+            let _ = fs::rename(own.with_file_name(update::BEFORE), &own);
+        }
+        for new in ["psboot.efi.new", ".psboot.efi.new.new"] {
+            let _ = fs::remove_file(own.with_file_name(new));
+        }
+    }
+
+    /// psboot.efi.old removed where `short` bytes of room come of it, once the MBR names psboot.efi's blocks. The
+    /// bytes that came.
+    pub fn drop_old(&self, short: u64) -> u64 {
+        let old = self.file().with_file_name(update::BEFORE);
+        let room = fs::metadata(&old).ok().filter(|m| m.nlink() == 1).map_or(0, |m| m.blocks() * 512);
+        if room < short || refresh(&self.dir, None).is_err() || fs::remove_file(&old).is_err() {
+            return 0;
+        }
+        println!("{}: removed, for room", old.display());
+        room
+    }
+
     /// The boot code `code` on the disk, for the psboot.efi that is here now; what was there before is kept for
     /// `remove`.
     fn write(&self, code: &[u8], how: &str) -> Result {
@@ -364,7 +388,7 @@ impl Next {
                 // FAT has no links.
                 fs::hard_link(&own, &old).or_else(|_| fs::rename(&own, &old)).map_err(at)?;
             }
-            fs::rename(&self.new, &own).map_err(at)?;
+            fs::rename(&self.new, &own).inspect_err(|_| self.place.mend()).map_err(at)?;
         }
         self.place.write(&self.code, &self.how)
     }
@@ -404,6 +428,11 @@ fn windows(disk: &File) -> Vec<u32> {
         p[4] == 7 && disk.read_exact_at(&mut name, at + 3).is_ok() && name == *b"NTFS    "
     };
     (0..4).filter(ntfs).map(|i| i as u32 + 1).collect()
+}
+
+/// [`Place::mend`] where `dir`'s disk starts psboot from there.
+pub fn mend(dir: &Path) {
+    started(dir).iter().for_each(Place::mend);
 }
 
 /// `data` from `src` as the next psboot.efi at `p`, which its disk's MBR starts.
@@ -564,7 +593,7 @@ mod tests {
         assert!(!same(&[&code[..99], &[2]].concat(), &code));
     }
 
-    /// A loop disk with an MBR and ext4 on its one partition, mounted.
+    /// A loop disk with an MBR and ext4 on its one partition, of `mib` MiB, mounted.
     struct Loop {
         img: PathBuf,
         dev: String,
@@ -578,15 +607,16 @@ mod tests {
     }
 
     impl Loop {
-        fn new() -> Loop {
-            let at = std::env::temp_dir().join(format!("psbootctl-loop-{}", std::process::id()));
+        fn new(mib: u32) -> Loop {
+            let at = std::env::temp_dir().join(format!("psbootctl-loop-{mib}-{}", std::process::id()));
             fs::create_dir_all(&at).unwrap();
             let img = at.with_extension("img");
             let f = File::create(&img).unwrap();
-            f.set_len(64 << 20).unwrap();
+            f.set_len((mib as u64 + 1) << 20).unwrap();
             f.write_all_at(&[b'G'; 0x1b8], 0).unwrap();
             f.write_all_at(&[b'C'; 2047 * 512], 512).unwrap();
-            f.write_all_at(&[0x83, 0, 0, 0, 0, 8, 0, 0, 0, 0xf0, 1, 0], 0x1c2).unwrap();
+            f.write_all_at(&[0x83, 0, 0, 0, 0, 8, 0, 0], 0x1c2).unwrap();
+            f.write_all_at(&(mib << 11).to_le_bytes(), 0x1ca).unwrap();
             f.write_all_at(&[0x55, 0xaa], 0x1fe).unwrap();
             let dev = run("losetup", &["-f", "--show", img.to_str().unwrap()]);
             let d = Loop { img, dev, at };
@@ -634,7 +664,7 @@ mod tests {
     #[test]
     #[ignore = "needs root, losetup and ext4"]
     fn the_mbr_starts_a_whole_psboot_efi_at_each_step() {
-        let d = Loop::new();
+        let d = Loop::new(62);
         let before = d.start();
         let (own, old) = (d.at.join(OWN), d.at.join(OWN).with_file_name(update::BEFORE));
         let (v1, v2, v3) = (vec![1; 3 << 20], vec![2; 3 << 20], vec![3; 2 << 20]);
@@ -670,5 +700,53 @@ mod tests {
         assert!(started(&d.at).is_none() && status(&d.at).unwrap().ends_with(":/sub/psboot"));
         undo(&sub, false).unwrap();
         assert!(d.start() == before);
+    }
+
+    #[test]
+    #[ignore = "needs root, losetup and ext4"]
+    fn updates_go_on_with_room_for_two_and_after_a_cut() {
+        let d = Loop::new(34);
+        let (own, src) = (d.at.join(OWN), d.at.with_extension("efi"));
+        let (old, new) = (own.with_file_name(update::BEFORE), own.with_file_name("psboot.efi.new"));
+        let pad = "x".repeat(12 << 20);
+        let v = |v: &str| update::tests::efi(&[(psboot_core::version::VERSION, v), (".pad", &pad)]);
+        let o = Opts { esp: Some(d.at.clone()), ..Default::default() };
+        let to = |b: &[u8]| {
+            fs::write(&src, b).unwrap();
+            update::update(&o, src.to_str())
+        };
+        let all = ["0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5"].map(v);
+        place(&d.at).unwrap().next(&all[0], &shim_of(800 << 10, 7)).unwrap().put().unwrap();
+        let updated = |i: usize| {
+            to(&all[i]).unwrap();
+            assert!(d.starts() == all[i] && read(&own).unwrap() == all[i] && read(&old).unwrap() == all[i - 1], "{i}");
+        };
+        let mbr = || File::options().read(true).write(true).open(&d.dev).unwrap();
+        updated(1);
+        updated(2);
+
+        // Cut before the boot code: psboot.efi.old goes only once the MBR names psboot.efi.
+        let was = place(&d.at).unwrap().on_disk().unwrap();
+        updated(3);
+        bios::write(&mbr(), 512, &was).unwrap();
+        assert!(d.starts() == all[2]);
+        assert!(started(&d.at).unwrap().drop_old(1) > 0 && !old.exists() && d.starts() == all[3]);
+        updated(4);
+
+        // Cut between FAT's renames, then with psboot.efi.new written, or in part.
+        pin(&own, false);
+        fs::rename(&own, &old).unwrap();
+        fs::write(&new, &all[5][..100]).unwrap();
+        assert!(d.starts() == all[4]);
+        to(&all[4]).unwrap();
+        assert!(d.starts() == all[4] && read(&own).unwrap() == all[4] && !new.exists());
+        fs::write(&new, &all[5]).unwrap();
+        updated(5);
+
+        // What does not fit without psboot.efi.old either leaves it.
+        let big = update::tests::efi(&[(psboot_core::version::VERSION, "0.2.6"), (".pad", &pad.repeat(3))]);
+        assert!(to(&big).unwrap_err().ends_with("nothing written"));
+        assert!(d.starts() == all[5] && read(&old).unwrap() == all[4]);
+        fs::remove_file(&src).unwrap();
     }
 }
