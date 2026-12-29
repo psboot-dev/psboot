@@ -109,14 +109,14 @@ jobs:
           RUSTC_BOOTSTRAP=1 cargo +"$v" check -q --locked --manifest-path plugins/Cargo.toml --target x86_64-unknown-linux-gnu \
             -Z build-std=core,alloc
 
-  # The PS5's crates on platforms' main checked with the psboot crates of the pull request in place of their pin
+  # platforms' main, all three of its workspaces, checked with the psboot crates of the pull request in place of their pin
   # (docs/contracts.md, "The platform API"): a warning, never a failure, and not in tests-ok, since a planned break is
   # fixed there after.
   platforms:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -127,22 +127,34 @@ jobs:
           repository: ${{ github.repository_owner }}/platforms
           ref: main
           path: platforms
-      - name: Its workspace against this pull request's crates
-        working-directory: platforms/ps5
+      - name: Its workspaces against this pull request's crates
+        working-directory: platforms
         run: |
-          sh ../../psboot/.github/rust.sh
-          # The psboot repository its Cargo.lock pins, and the crates it takes from there that this checkout has.
-          lock=Cargo.lock
-          [ -e "$lock" ] || lock=../Cargo.lock
-          url="$(sh stage1/psboot-rev.sh "$lock" | cut -d' ' -f1)"
-          pinned="$(awk -v s="source = \"git+$url" '/^name = /{n=$3} index($0, s "?") == 1 || index($0, s "#") == 1 {
-            gsub(/"/, "", n); print n }' "$lock" | sort -u)"
-          patch=()
-          while read -r name dir; do
-            if grep -qx "$name" <<<"$pinned"; then patch+=(--config "patch.\"$url\".$name.path=\"$dir\""); fi
-          done < <(cargo metadata -q --no-deps --format-version 1 --manifest-path ../../psboot/Cargo.toml |
-            jq -r '.packages[] | "\(.name) \(.manifest_path | rtrimstr("/Cargo.toml"))"')
-          cargo check --workspace --all-targets "${patch[@]}" 2>&1 | tee "$RUNNER_TEMP/check.log"
+          sh ../psboot/.github/rust.sh
+          rustup target add x86_64-unknown-none
+          (cd ps5/payload && sh ../../../psboot/.github/rust.sh && ./deps.sh)
+          url="$(sh ps5/stage1/psboot-rev.sh Cargo.lock ps5/payload/Cargo.lock ps5/shim/Cargo.lock | cut -d' ' -f1)"
+          crates="$(for m in Cargo.toml uefi/Cargo.toml; do
+            cargo metadata -q --no-deps --format-version 1 --manifest-path "../psboot/$m"
+          done | jq -r '.packages[] | "\(.name) \(.manifest_path | rtrimstr("/Cargo.toml"))"')"
+          # <directory> <cargo check's flags>, with this checkout's crates for those its Cargo.lock takes from psboot.
+          check() (
+            cd "$1" && shift
+            pinned="$(awk -v s="source = \"git+$url" '/^name = /{n=$3} index($0, s "?") == 1 || index($0, s "#") == 1 {
+              gsub(/"/, "", n); print n }' Cargo.lock | sort -u)"
+            patch=()
+            while read -r name dir; do
+              if grep -qx "$name" <<<"$pinned"; then patch+=(--config "patch.\"$url\".$name.path=\"$dir\""); fi
+            done <<<"$crates"
+            cargo check "$@" "${patch[@]}"
+          )
+          {
+            failed=
+            check . --workspace --all-targets || failed=1
+            check ps5/payload --all-targets --features test-hooks || failed=1
+            UBOOT_BIN=/dev/null check ps5/shim --target x86_64-unknown-none || failed=1
+            [ -z "$failed" ]
+          } 2>&1 | tee "$RUNNER_TEMP/check.log"
           [ "${PIPESTATUS[0]}" != 0 ] || exit 0
           first="$(grep -E -m 5 -A 1 '^error' "$RUNNER_TEMP/check.log" | grep -v '^--$' | sed 's/%/%25/g; s/\r//g' |
             sed ':a; N; $!ba; s/\n/%0A/g')"
