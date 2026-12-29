@@ -1,10 +1,12 @@
 //! systemd-stub's *.addon.efi from \loader\addons\, then <this UKI>.extra.d\, in name order; LoadImage checks
 //! them. One with a .linux, or a .uname other than the chosen profile's, is left out.
 use crate::devpath;
-use crate::efi::{self, PAGE, Pages, pages};
+use crate::efi::{self, PAGE, Pages};
 use crate::file::NAME;
 use crate::pe::{loaded, section};
 use crate::text::{Path, Ucs2};
+use alloc::vec;
+use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::null_mut;
 use uefi_raw::protocol::device_path::{DevicePathProtocol, DeviceSubType, DeviceType};
@@ -127,20 +129,20 @@ pub unsafe fn list(
     root: *mut FileProtocolV1,
     dir: &Path,
     keep: impl Fn(&[u16], bool) -> bool,
-) -> (&'static mut [Path], All) {
+) -> (Vec<Path>, All) {
     unsafe {
         let mut d = null_mut();
         match ((*root).open)(root, &mut d, dir.get().as_ptr(), FileMode::READ, FileAttribute::empty()) {
             Status::SUCCESS => {}
-            Status::NOT_FOUND => return (&mut [], All::Taken),
-            _ => return (&mut [], All::Unread),
+            Status::NOT_FOUND => return (vec![], All::Taken),
+            _ => return (vec![], All::Unread),
         }
-        let (Ok(names), Ok(info)) = (pages(bs, MAX * size_of::<Path>()), pages(bs, PAGE)) else {
+        let Ok(mut info) = Pages::new(bs, PAGE) else {
             let _ = ((*d).close)(d);
-            return (&mut [], All::Unread);
+            return (vec![], All::Unread);
         };
-        let names = names as *mut Path;
-        let (mut n, mut all) = (0, All::Taken);
+        let info = info.as_mut_ptr();
+        let (mut names, mut all) = (vec![], All::Taken);
         loop {
             let mut size = PAGE;
             let read = ((*d).read)(d, &mut size, info as *mut c_void) == Status::SUCCESS;
@@ -160,18 +162,16 @@ pub unsafe fn list(
             }
             if !p.extend(dir.chars().iter().copied().chain(ascii("\\")).chain(name.iter().copied())).whole() {
                 all = All::Unread;
-            } else if n < MAX {
-                names.add(n).write(p);
-                n += 1;
+            } else if names.len() < MAX {
+                names.push(p);
             } else {
-                smallest(core::slice::from_raw_parts_mut(names, n), p);
+                smallest(&mut names, p);
                 if all == All::Taken {
                     all = All::LeftOut;
                 }
             }
         }
         let _ = ((*d).close)(d);
-        let names = core::slice::from_raw_parts_mut(names, n);
         names.sort_unstable_by(|x, y| x.chars().cmp(y.chars()));
         (names, all)
     }
@@ -218,7 +218,8 @@ unsafe fn from(
                 && section(b, b".linux").is_none()
                 && (uname.is_none() || section(b, b".uname").is_none_or(|u| Some(u) == uname))
             {
-                a.a[a.n] = Addon { name: &p.get()[dir.chars().len() + 1..], image: b, tree: None };
+                let name = p.get()[dir.chars().len() + 1..].to_vec().leak();
+                a.a[a.n] = Addon { name, image: b, tree: None };
                 a.n += 1;
             }
         }
