@@ -1,6 +1,8 @@
 //! What the menu of psboot-stub left to this one: `psboot.open=`, on psboot's kernel's command line alone.
-use crate::{Opts, bli, scratch};
+use crate::{Opts, Want, bli, scratch};
 use std::path::Path;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What to do first, for the menu to come after it.
 #[derive(Clone, PartialEq, Debug)]
@@ -17,6 +19,9 @@ pub(crate) enum Open {
 
 /// It, and the partition of the entry by its GUID.
 type Asked = (Open, Option<String>);
+
+/// Why the entry to boot is not to be had: the menu comes in its place.
+static GONE: OnceLock<String> = OnceLock::new();
 
 fn parsed(s: &str) -> Option<Asked> {
     let (what, of) = s.split_once(':').unwrap_or((s, ""));
@@ -39,16 +44,15 @@ fn asked() -> Option<Asked> {
 
 /// `o` for it: the entry without a menu, or the menu without a countdown, which also comes when psboot starts `again`.
 fn apply_to(o: &mut Opts, (open, part): Asked, again: bool) {
-    o.root = part.or(o.root.take());
-    (o.entry, o.menu) = match open {
-        Open::Boot(id) if !again => (Some(id), Some(0)),
-        _ => (None, Some(bli::FOREVER)),
+    (o.on, o.entry, o.menu) = match open {
+        Open::Boot(id) if !again => (part, Some(id), Some(0)),
+        _ => (None, None, Some(bli::FOREVER)),
     };
 }
 
 pub(crate) fn apply(o: &mut Opts) {
     if let Some(asked) = asked() {
-        apply_to(o, asked, again());
+        apply_to(o, asked, again() || gone().is_some());
     }
 }
 
@@ -56,9 +60,27 @@ fn again() -> bool {
     Path::new(scratch::AGAIN).exists()
 }
 
-/// What the menu opens as it first shows.
-pub(crate) fn first() -> Option<Open> {
-    asked().map(|a| a.0).filter(|_| !again())
+/// The entry to boot, or the item, while nothing kept it from it: that one, whatever else asks for another.
+pub(crate) fn picked() -> Option<Want> {
+    match asked()?.0 {
+        Open::Boot(name) if !again() && gone().is_none() => Some(Want { name, good: false, once: true }),
+        _ => None,
+    }
+}
+
+/// `why` what [`picked`] names is not to be had.
+pub(crate) fn give_up(why: String) {
+    let _ = GONE.set(why);
+}
+
+pub(crate) fn gone() -> Option<&'static str> {
+    GONE.get().map(String::as_str)
+}
+
+/// What the menu opens as it first shows, once.
+pub(crate) fn first() -> Option<Asked> {
+    static OPENED: AtomicBool = AtomicBool::new(false);
+    asked().filter(|_| !again() && !OPENED.swap(true, Ordering::Relaxed))
 }
 
 #[cfg(test)]
@@ -68,15 +90,16 @@ mod tests {
     #[test]
     fn what_the_stub_asks_for() {
         let of = |s: &str, again| {
-            let mut o = Opts { menu: Some(5), ..Default::default() };
+            let mut o = Opts { menu: Some(5), root: Some("UUID=1".into()), ..Default::default() };
             apply_to(&mut o, parsed(s)?, again);
-            Some((o.root, o.entry, o.menu))
+            assert_eq!(o.root.as_deref(), Some("UUID=1"));
+            Some((o.on, o.entry, o.menu))
         };
-        let (root, id) = (Some("PARTUUID=a-1".to_string()), |s: &str| Some(s.to_string()));
-        assert_eq!(of("boot:a-1/b.conf", false), Some((root.clone(), id("b.conf"), Some(0))));
-        assert_eq!(of("boot:a-1/b.conf", true), Some((root.clone(), None, Some(bli::FOREVER))));
+        let id = |s: &str| Some(s.to_string());
+        assert_eq!(of("boot:a-1/b.conf", false), Some((id("PARTUUID=a-1"), id("b.conf"), Some(0))));
+        assert_eq!(of("boot:a-1/b.conf", true), Some((None, None, Some(bli::FOREVER))));
         assert_eq!(of("boot:auto-windows", false), Some((None, id("auto-windows"), Some(0))));
-        assert_eq!(of("edit:a-1/b.conf", false), Some((root, None, Some(bli::FOREVER))));
+        assert_eq!(of("edit:a-1/b.conf", false), Some((None, None, Some(bli::FOREVER))));
         assert_eq!(of("advanced", false), Some((None, None, Some(bli::FOREVER))));
         assert_eq!([of("boot:", false), of("advanced:x", false), of("more", false)], [None, None, None]);
     }

@@ -43,6 +43,9 @@ pub(crate) fn policy() -> Policy {
 #[derive(Default)]
 pub struct Opts {
     pub root: Option<String>,
+    /// The partition of the entry that psboot-stub's menu has booted ([`crate::open`]), as `root` names one: looked for
+    /// in place of `root`.
+    pub(crate) on: Option<String>,
     pub(crate) entry: Option<String>,
     /// `entry` is for this boot only (LoaderEntryOneShot).
     pub(crate) once: bool,
