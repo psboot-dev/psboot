@@ -1,0 +1,126 @@
+# Not for main: namiOS' own ARM ISO on a Mac's kernel bundle in QEMU, with the psboot a tests run of this branch built.
+name: namios-arm
+
+on:
+  push:
+    branches: [claude/project-thread-8hxtrk]
+    paths: [.github/workflows/namios-arm.yml]
+
+concurrency: { group: namios-arm, cancel-in-progress: true }
+
+permissions:
+  actions: read
+  contents: read
+  packages: read
+
+env:
+  RUN: 52414047734
+  ISO: https://namios.dev/releases/0.51.0/namios-0.51.0-aarch64.iso
+  SHA: 3f1a7713018121fed572238d5618e651534601d34d7b6c04187f223a9f1ccab7
+
+jobs:
+  pages:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 30
+    steps:
+      - name: Programs of the ISO that 16K pages cannot load
+        run: |
+          curl -fL --retry 3 -sS -o namios.iso "$ISO"
+          echo "$SHA  namios.iso" | sha256sum -c
+          mkdir iso root
+          sudo mount -o loop,ro namios.iso iso
+          find iso -maxdepth 4 | head -40
+          sudo mount -o loop,ro "$(find iso -name '*.squashfs' | head -1)" root
+          cat > align.sh <<'S'
+          for f; do
+              readelf -lW "$f" 2>/dev/null | awk -v f="$f" '$1 == "LOAD" { a = strtonum($NF); if (!m || a < m) m = a } END { if (m && m < 16384) print m, f }'
+          done
+          S
+          sudo apt-get install -y -qq gawk binutils > /dev/null
+          sudo find root/nix/store -type f \( -perm /111 -o -name '*.so*' \) -size +4k -print0 | sudo xargs -0 -P 4 -n 200 bash align.sh > bad
+          wc -l < bad
+          sed 's,root/nix/store/[a-z0-9]*-,,; s,^[0-9]* ,,' bad | cut -d/ -f1 | sort | uniq -c | sort -rn | head -80
+          echo "--- programs"; grep -E '/(bin|libexec)/' bad | sed 's,root/nix/store/[a-z0-9]*-,,' | head -80
+
+  boot:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The ISO, a Mac's bundle, QEMU
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+        run: |
+          curl -fL --retry 3 -sS -o namios.iso "$ISO" & iso=$!
+          sh .github/apt.sh install qemu-system-arm qemu-efi-aarch64 zstd cpio mtools socat podman
+          echo "$GITHUB_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          b=ghcr.io/psboot-dev/psboot-asahi-platform:pre
+          podman artifact pull -q "$b"
+          mkdir bundle && podman artifact extract "$b" bundle
+          ls -l bundle; cat bundle/release bundle/cmdline
+          wait $iso
+          echo "$SHA  namios.iso" | sha256sum -c
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: psboot-aarch64, path: psboot-out, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - name: Boot
+        run: |
+          t=run/usr/lib/psboot-kernel/run
+          mkdir -p "$t/systemd/system/multi-user.target.wants"
+          cat > "$t/psboot-test.sh" <<'CHECKS'
+          exec > >(while IFS= read -r l; do echo "$l" > /dev/ttyAMA0; done) 2>&1
+          timeout 400 systemctl is-system-running --wait
+          k="$(uname -r)"
+          say() { echo "PSBOOT-TEST $*"; }
+          say uname "$k" page "$(getconf PAGESIZE)"
+          say modules "$(systemctl is-active psboot-kernel.service)" "$(grep -c "lib/modules" /proc/self/mountinfo)"
+          say modprobe "$(modprobe dummy && echo late)"
+          say network "$(cd /sys/class/net && echo *)"
+          say first-user "$(systemctl is-active psboot-first-user.service)"
+          sleep 90
+          say shoot
+          sleep 20
+          systemctl list-units --failed --no-legend --plain | sed 's/^/PSBOOT-TEST failed /'
+          systemctl list-units --type=service --state=running --no-legend --plain | cut -c1-100 | sed 's/^/PSBOOT-TEST running /'
+          ps -eo user,comm,args | cut -c1-160 | grep -v '\[' | sed 's/^/PSBOOT-TEST ps /'
+          journalctl -b -o short-monotonic --no-hostname | grep -iE 'page.?align|page size|jemalloc|dumped core|SIGABRT|SIGSEGV|status=[0-9]+/|failed|error|panick' | cut -c1-220 | tail -150 | sed 's/^/PSBOOT-TEST log /'
+          say done
+          systemctl --no-block poweroff
+          CHECKS
+          printf '%s\n' '[Unit]' After=basic.target '[Service]' Type=exec "ExecStart=/run/current-system/sw/bin/bash /run/psboot-test.sh" > "$t/systemd/system/psboot-test.service"
+          ln -s ../psboot-test.service "$t/systemd/system/multi-user.target.wants/"
+          (cd run && find . -mindepth 1 | cpio -o -H newc -R 0:0 --quiet) | zstd -q >> bundle/bundle.img
+          [ -e bundle/digests ] || echo sha256:kernel > bundle/digests
+          printf '%s\n' systemd.show_status=1 loglevel=6 >> bundle/cmdline
+          mkdir -p home/EFI/BOOT home/psboot
+          cp psboot-out/psboot-aarch64.efi home/EFI/BOOT/BOOTAA64.EFI
+          mv bundle home/psboot/kernel
+          mib=$(($(du -sm home | cut -f1) + 128))
+          truncate -s "$((mib + 2))M" psboot.img
+          printf 'label: gpt\nstart=2048, size=%s, type=uefi\n' $((mib * 2048)) | /usr/sbin/sfdisk -q psboot.img
+          mformat -i psboot.img@@1M -T $((mib * 2048)) -F ::
+          mcopy -s -i psboot.img@@1M home/EFI home/psboot ::
+          cp /usr/share/AAVMF/AAVMF_VARS.fd vars.fd
+          # 16K pages need a CPU with them; AAVMF hangs on an emulated -cpu max.
+          timeout 2700 qemu-system-aarch64 -M virt -cpu cortex-a76 -accel tcg,thread=multi -smp 4 -m 8192 -no-reboot -display none \
+            -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd \
+            -drive if=pflash,format=raw,unit=1,file=vars.fd -drive file=psboot.img,format=raw,if=virtio \
+            -device qemu-xhci -drive file=namios.iso,format=raw,if=none,id=iso,readonly=on -device usb-storage,drive=iso \
+            -device usb-kbd -device usb-tablet -device virtio-gpu-pci -device virtio-rng-pci -nic user,model=virtio-net-pci \
+            -serial file:serial -monitor unix:mon,server,nowait &
+          q=$! shot=0 last=
+          while kill -0 $q 2>/dev/null; do
+            sleep 5
+            if [ $shot = 0 ] && grep -aq 'PSBOOT-TEST shoot' serial; then
+              echo 'screendump shot.ppm' | socat - UNIX-CONNECT:mon > /dev/null; shot=1
+            fi
+          done
+          tr -d '\r' < serial | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' > log
+          grep -a 'PSBOOT-TEST' log | cut -c1-240 || :
+          grep -aq 'PSBOOT-TEST done' log
+      - if: always()
+        run: |
+          tail -c 60000 log 2>/dev/null || tail -c 60000 serial
+          sh .github/apt.sh install imagemagick > /dev/null
+          [ ! -s shot.ppm ] || { convert shot.ppm -resize 1280x -quality 70 shot.jpg; echo "SHOT-BEGIN"; base64 -w 200 shot.jpg | sed 's/^/SHOT /'; }
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: namios-arm, path: "log\nshot.*", if-no-files-found: ignore }
