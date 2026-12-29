@@ -229,11 +229,7 @@ fn head<C: Conn>(c: &mut C, url: &str) -> Result<Head, Error<C::Error>> {
         if n == HEADERS {
             break;
         }
-        let length = head.length;
         head.header(&l).map_err(Error::Head)?;
-        if length.is_some_and(|l| head.length != Some(l)) {
-            return Err(Error::Head("two Content-Lengths"));
-        }
     }
     Err(Error::TooManyHeaders(url.into()))
 }

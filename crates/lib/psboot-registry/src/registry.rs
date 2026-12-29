@@ -20,7 +20,7 @@ pub(crate) const ANSWER: Duration = Duration::from_secs(30);
 pub(crate) const MANIFEST_MAX: u64 = 4 << 20;
 /// The most a token server's answer may have.
 const TOKEN_MAX: u64 = 1 << 20;
-/// What [`get_bytes`] and [`get_https`] read at most.
+/// What [`get_bytes`] reads at most.
 pub(crate) const BODY_MAX: u64 = 64 << 20;
 /// The most a file of [`files`] may have.
 pub(crate) const BOOT_FILE_MAX: u64 = 256 << 20;
@@ -75,14 +75,6 @@ pub(crate) fn test_roots() -> Option<Vec<rustls::pki_types::TrustAnchor<'static>
 /// `url`'s body: from an https:// URL, no redirect that is not https.
 pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     read_url(url, url.starts_with("https://"))
-}
-
-/// As [`get_bytes`], refusing a URL or a redirect that is not https.
-pub fn get_https(url: &str) -> Result<Vec<u8>, String> {
-    if !url.starts_with("https://") {
-        return Err(format!("{url}: not https"));
-    }
-    read_url(url, true)
 }
 
 fn read_url(url: &str, https_only: bool) -> Result<Vec<u8>, String> {
@@ -408,9 +400,6 @@ mod tests {
 
     #[test]
     fn https_only() {
-        for url in ["http://127.0.0.1:1/x.json", "HTTP://x/c", "ftp://x/c", "x.json"] {
-            assert!(get_https(url).unwrap_err().contains("not https"), "{url}");
-        }
         // ureq checks each redirect's URL the same way, before it connects.
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/x.json", server.local_addr().unwrap());
