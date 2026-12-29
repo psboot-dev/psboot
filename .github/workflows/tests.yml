@@ -156,7 +156,7 @@ jobs:
             [ -z "$failed" ]
           } 2>&1 | tee "$RUNNER_TEMP/check.log"
           [ "${PIPESTATUS[0]}" != 0 ] || exit 0
-          first="$(grep -E -m 5 -A 1 '^error' "$RUNNER_TEMP/check.log" | grep -v '^--$' | sed 's/%/%25/g; s/\r//g' |
+          first="$(grep -E -m 5 -A 5 '^error' "$RUNNER_TEMP/check.log" | grep -v '^--$' | sed 's/%/%25/g; s/\r//g' |
             sed ':a; N; $!ba; s/\n/%0A/g')"
           echo "::warning title=platforms does not build with this pull request::${first:-cargo check failed}"
 
