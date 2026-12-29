@@ -67,6 +67,12 @@ pub fn hard_drive(n: Node) -> Option<HardDrive> {
     ok.then(|| unsafe { core::ptr::read_unaligned(n.bytes.as_ptr().cast()) })
 }
 
+/// The path of the disk that `path`, a partition's, is on; of what is no partition, its own.
+pub fn disk(path: &[u8]) -> &[u8] {
+    let partition = nodes(path).last().filter(|n| n.is(DeviceType::MEDIA, DeviceSubType::MEDIA_HARD_DRIVE));
+    &path[..path.len() - partition.map_or(0, |n| n.bytes.len())]
+}
+
 /// `device`'s nodes, then a file path node of `name` (UCS-2, without its NUL), then the end; in pages.
 pub unsafe fn with_file(
     bs: &BootServices,

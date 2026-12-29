@@ -283,6 +283,12 @@ case_root_grub() { # GRUB's root, as bootc installs one, whose bootc then looks 
     entry "$E/EFI/os/grub.cfg" "configfile /boot/grub2/grub.cfg"
     FOUND+=("systemd-boot=0")
 }
+case_root_grub_usb() { # beside another disk, whose entries are systemd-boot's
+    case_root_grub "$1"
+    CLONE="$W/$1/clone"
+    mkdir "$CLONE"
+    os "$CLONE" a.conf
+}
 case_beside_grub() { # systemd-boot's entries where GRUB is too
     case_xbootldr
     entry "$E/EFI/os/grub.cfg" "configfile /boot/grub2/grub.cfg"
@@ -320,6 +326,10 @@ case_oneshot() { # LoaderEntryOneShot goes before the default, and is gone after
     os "$E" c.conf
     setvar LoaderEntryOneShot a.conf
     setvar LoaderEntryDefault b.conf
+}
+case_oneshot_menu() { # the menu for this boot too, which none shows then: gone as well
+    case_oneshot
+    setvar LoaderConfigTimeoutOneShot 1
 }
 case_variable() { # LoaderEntryDefault goes before loader.conf's
     kernel "$E"
