@@ -46,9 +46,9 @@ mod volumes;
 #[cfg(feature = "wifi")]
 mod wifi;
 
-pub use boot::Boot;
+pub use boot::{Boot, entry_options, failed_boot};
 use boot::{LATE, boot_entry, picked_on};
-pub(crate) use boot::{arguments, entry_on, failed_boot, mount};
+pub(crate) use boot::{arguments, entry_on, mount};
 #[cfg(any(feature = "bt", feature = "net"))]
 pub(crate) use host::has_modules;
 pub use host::{Picked, Place, Plugin, Submenu, Systems, builtin, stop};

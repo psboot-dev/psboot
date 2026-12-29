@@ -38,6 +38,43 @@ pub struct Boot {
     pub(crate) stub: Stub,
 }
 
+impl Boot {
+    /// The boot of an entry with `files`, `uki`'s where it is one: for a plugin's tests.
+    pub fn new(title: &str, files: (PathBuf, PathBuf, Vec<String>), uki: Option<PathBuf>) -> Boot {
+        let (kernel, initrd, options) = files;
+        Boot {
+            dev: PathBuf::new(),
+            spec: String::new(),
+            id: String::new(),
+            title: title.into(),
+            kernel,
+            initrd,
+            options,
+            extra: vec![],
+            file: uki.clone().unwrap_or_default(),
+            trusted: true,
+            stub: Stub::entry(uki.map(|u| (u.clone(), u, 0))),
+        }
+    }
+
+    /// The UKI it boots; none once it boots [`Boot::other_kernel`].
+    pub fn uki_file(&self) -> Option<&Path> {
+        self.stub.uki_file()
+    }
+
+    /// A signed UKI's own command line, locked down: nothing is added to it.
+    pub fn sealed(&self) -> bool {
+        self.stub.sealed
+    }
+
+    /// `kernel` boots in place of the entry's, with `initrd`. `way_out`: how the entry's own boots, for the message
+    /// when Secure Boot refuses this one.
+    pub fn other_kernel(&mut self, kernel: PathBuf, initrd: PathBuf, way_out: &'static str) {
+        (self.kernel, self.initrd) = (kernel, initrd);
+        self.stub.other_kernel(way_out);
+    }
+}
+
 /// How long a kexec waits at most for the devices to be [`quiet`] when `psboot.kexec_device_timeout=` does not say.
 const KEXEC_DEVICE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -346,9 +383,9 @@ pub(crate) fn exec_boot(b: &Boot, kernel: &Path, initrd: &Path, cmdline: &str) -
     failed_boot(format!("kexec failed for {}: {err}", b.file.display()))
 }
 
-/// How to boot an entry whose kernel bundle was refused.
-fn way_out(b: &Boot) -> &'static str {
-    if b.stub.bundle { ". It is a kernel bundle's: psboot.kernel=entry boots the entry's own kernel" } else { "" }
+/// How to boot the entry whose other kernel was refused.
+fn way_out(b: &Boot) -> String {
+    b.stub.way_out.map(|w| format!(". {w}")).unwrap_or_default()
 }
 
 /// Before the kexec of an entry that gets no passphrase, its kernel and initrd loaded: the volumes psboot opened
@@ -424,7 +461,7 @@ fn pe(image: Vec<u8>, file: &Path) -> io::Result<Option<Vec<u8>>> {
 
 /// The entry did not start, for `why`: back to the menu, or the restart loader.conf's reboot-on-error asks
 /// for, after [`RESTART_AFTER`] as systemd-boot's.
-pub(crate) fn failed_boot(why: String) -> ! {
+pub fn failed_boot(why: String) -> ! {
     fs::write(scratch::AGAIN, "").ok();
     if !bli::restart_on_error() {
         fail(why);
@@ -461,6 +498,11 @@ pub(crate) fn arguments(o: &Opts, args: &[String], dev: &Path, mut options: Vec<
     }
     add(&mut options, extra.iter().cloned());
     (options, extra)
+}
+
+/// The kernel arguments the entry `e` on the root `dev` boots with. `args`: every plugin's [`crate::Plugin::arguments`].
+pub fn entry_options(dev: &Path, e: &bls::Entry, args: &[String]) -> Vec<String> {
+    arguments(&crate::opts(), args, dev, bls::options(e)).0
 }
 
 mod switch;

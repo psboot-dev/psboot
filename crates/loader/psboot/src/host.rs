@@ -186,6 +186,12 @@ pub trait Plugin: Sync {
         Ok(())
     }
 
+    /// Whether the entry `e` of `conf`, its root `dev` on /mnt, boots another kernel than its own, which psboot-stub does
+    /// not know: it then leaves the entry to psboot's Linux.
+    fn other_kernel(&self, _dev: &Path, _conf: &Path, _e: &bls::Entry) -> bool {
+        false
+    }
+
     /// Its command line, opened by `c` in the menu and Ctrl-c in the entry editor.
     fn console(&self) -> Option<fn()> {
         None

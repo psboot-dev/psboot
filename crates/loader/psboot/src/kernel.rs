@@ -3,13 +3,14 @@
 //! archive after it. An update keeps the bundle before it that started: "Previous kernel" beside an entry's versions
 //! boots it on that one, and so does psboot itself once the new one failed to start [`TRIES`] times. A system that has
 //! none (a live image, one just installed from it) boots the one in psboot's own directory ([`OWN_BUNDLE`]).
-use crate::boot::add;
-use crate::{Boot, MNT, Plugin, Root, bls, cpio, disk, failed_boot, log, modules, policy, ui};
+use crate::{Boot, MNT, Plugin, bls, cpio, disk, entry_options, failed_boot, kexec, log, modules, ui};
+use disk::Root;
 use psboot_blk::root::{Disks, Sysfs, members};
 use psboot_core::bls::Subvolume;
 use psboot_core::kernel_bundle::{configs, native, other_init};
 use psboot_core::rooted;
 use psboot_formats::kernel_bundle::{self as bundle, words};
+use psboot_formats::loader::add;
 use std::ffi::CStr;
 use std::fs;
 use std::io;
@@ -73,6 +74,8 @@ const TRIED: [&str; 3] = ["panic=30", "rd.shell=0", "rd.emergency=reboot"];
 /// What runs before the initramfs' own /init on a system whose init is not systemd, which starts none of the archive's
 /// units.
 const INIT: &str = "usr/lib/psboot-kernel/init";
+
+const WAY_OUT: &str = "It is a kernel bundle's: psboot.kernel=entry boots the entry's own kernel";
 
 /// Why an entry boots no bundle.
 const OWN: &str = "It boots its own kernel, not a kernel bundle.";
@@ -413,10 +416,10 @@ struct Kept {
 /// Whether the entry `e` in `conf`, on the root of `dev` on /mnt, boots a bundle of its /var; else why not.
 fn boots(dev: &Path, conf: &Path, e: &bls::Entry, args: &[String], which: Which) -> Result<(), &'static str> {
     // As it boots: an entry on an ESP may name no root=.
-    let (title, options) = (bls::title(conf, e), crate::arguments(&crate::opts(), args, dev, bls::options(e)).0);
+    let (title, options) = (bls::title(conf, e), entry_options(dev, e, args));
     let mode = Mode::of(&options);
     let uki = bls::mounted().uki_file(e);
-    if policy().locked && uki.is_some() {
+    if kexec::locked_down() && uki.is_some() {
         return Err(SEALED);
     }
     if mode == Mode::Entry {
@@ -426,14 +429,6 @@ fn boots(dev: &Path, conf: &Path, e: &bls::Entry, args: &[String], which: Which)
     let found = Found::of(&title, &options, &file, which);
     unmount();
     found.filter(|f| f.wanted(mode)).map(drop).ok_or(OWN)
-}
-
-impl Kernel {
-    /// Whether the entry `e` in `conf`, on the root of `dev` on /mnt, boots the bundle in its /var, which psboot-stub does
-    /// not see.
-    pub(crate) fn boots_bundle(&self, dev: &Path, conf: &Path, e: &bls::Entry) -> bool {
-        boots(dev, conf, e, &[], Which::Auto).is_ok()
-    }
 }
 
 /// The systems of `roots` whose entries are all UKIs, by the entries' names.
@@ -477,7 +472,7 @@ impl Plugin for Kernel {
         let var = Path::new(system.var.as_deref().unwrap_or("var"));
         let s = self.0.lock().unwrap();
         let own = psboot_core::option("kernel").as_deref() == Some("entry");
-        let off = if policy().locked && s.ukis.contains(system) { Some(SEALED) } else { own.then_some(OWN) };
+        let off = if kexec::locked_down() && s.ukis.contains(system) { Some(SEALED) } else { own.then_some(OWN) };
         let item = |k: &Kept| {
             let (title, root) = match k.latest {
                 true => ("Newest kernel", "Its last update's kernel, which did not start"),
@@ -501,6 +496,10 @@ impl Plugin for Kernel {
         Ok(())
     }
 
+    fn other_kernel(&self, dev: &Path, conf: &Path, e: &bls::Entry) -> bool {
+        boots(dev, conf, e, &[], Which::Auto).is_ok()
+    }
+
     fn prepare(&self, b: &mut Boot) {
         let picked = self.0.lock().unwrap().picked.take().is_some_and(|(dev, id)| dev == b.dev && id == b.id);
         let mode = Mode::of(&b.options);
@@ -509,8 +508,8 @@ impl Plugin for Kernel {
             Mode::Previous => Which::Previous,
             _ => Which::Auto,
         };
-        let kernel = |b: &Boot| b.stub.uki_file().unwrap_or(&b.kernel).to_path_buf();
-        let own = !picked && !policy().locked;
+        let kernel = |b: &Boot| b.uki_file().unwrap_or(&b.kernel).to_path_buf();
+        let own = !picked && !kexec::locked_down();
         let find = |b: &Boot| {
             let found = Found::of(&b.title, &b.options, &kernel(b), which);
             if !own {
@@ -524,7 +523,7 @@ impl Plugin for Kernel {
                 }
             }
         };
-        let (how, scratch) = (How { mode, picked, locked: policy().locked }, Path::new(psboot_rt::SCRATCH));
+        let (how, scratch) = (How { mode, picked, locked: kexec::locked_down() }, Path::new(psboot_rt::SCRATCH));
         swap(b, how, scratch, find).unwrap_or_else(|e| failed_boot(e));
     }
 }
@@ -555,7 +554,7 @@ fn swap(b: &mut Boot, how: How, scratch: &Path, find: impl Fn(&Boot) -> Option<F
     if how.mode == Mode::Entry {
         return own(OWN);
     }
-    if how.locked && b.stub.is_uki() {
+    if how.locked && b.uki_file().is_some() {
         log!("{}: a UKI under Secure Boot boots its own kernel, not a kernel bundle", b.title);
         return own(SEALED);
     }
@@ -581,10 +580,9 @@ fn swap(b: &mut Boot, how: How, scratch: &Path, find: impl Fn(&Boot) -> Option<F
         None => own(OWN),
         Some((counted, Ok((kernel, initrd)), mut args, place)) => {
             log!("{}: booting the kernel in {place}", b.title);
-            (b.kernel, b.initrd) = (kernel, initrd);
-            b.stub.other_kernel();
+            b.other_kernel(kernel, initrd, WAY_OUT);
             args.extend(TRIED.iter().filter(|_| counted).map(|a| a.to_string()));
-            if !b.stub.sealed {
+            if !b.sealed() {
                 add_args(&mut b.options, &mut b.extra, &args);
             }
             Ok(())
@@ -984,19 +982,8 @@ mod tests {
 
     fn uki_boot() -> Boot {
         let uki = PathBuf::from("/mnt/EFI/Linux/a.efi");
-        Boot {
-            dev: "/dev/sda2".into(),
-            spec: String::new(),
-            id: String::new(),
-            title: "a".into(),
-            kernel: "/run/psboot/vmlinuz-6.1".into(),
-            initrd: "/run/psboot/initrd".into(),
-            options: o("root=/dev/psboot-test-none psboot.kernel=bundle"),
-            extra: vec![],
-            file: uki.clone(),
-            trusted: true,
-            stub: crate::stub::Stub::entry(Some((uki.clone(), uki, 0))),
-        }
+        let options = o("root=/dev/psboot-test-none psboot.kernel=bundle");
+        Boot::new("a", ("/run/psboot/vmlinuz-6.1".into(), "/run/psboot/initrd".into(), options), Some(uki))
     }
 
     #[test]
@@ -1006,9 +993,9 @@ mod tests {
         let none = |_: &Boot| panic!("a bundle looked for");
         swap(&mut b, how(false), Path::new("/dev/null"), none).unwrap();
         assert_eq!(swap(&mut b, how(true), Path::new("/dev/null"), none).unwrap_err(), SEALED);
+        assert!(b.uki_file().is_some());
         assert_eq!((b.kernel, b.initrd), ("/run/psboot/vmlinuz-6.1".into(), "/run/psboot/initrd".into()));
         assert_eq!(b.options, o("root=/dev/psboot-test-none psboot.kernel=bundle"));
-        assert!(b.stub.is_uki());
     }
 
     /// The bundle in `d`/var as found for an entry, and that entry, its initrd in `d`.
@@ -1024,7 +1011,9 @@ mod tests {
         let find = move |_: &Boot| {
             Some(Found { bundle: Bundle::of(&Var::new(&root, "var"), Which::Auto)?, native, other_init: false })
         };
-        (Boot { initrd, ..uki_boot() }, find)
+        let mut b = uki_boot();
+        b.initrd = initrd;
+        (b, find)
     }
 
     /// What is measured is then the kernel and the initrd loaded, not the UKI.
@@ -1032,13 +1021,11 @@ mod tests {
     fn a_uki_on_a_bundle_is_no_uki() {
         let d = std::env::temp_dir().join(format!("psboot-kernel-swap-{}", std::process::id()));
         let (mut b, find) = with_bundle(&d, Some(false));
-        b.stub.tree = Some(vec![1]);
         swap(&mut b, How { mode: Mode::Auto, picked: false, locked: false }, &d.join("scratch"), find).unwrap();
         assert_eq!(fs::read_to_string(&b.kernel).unwrap(), "KERNEL");
         assert_eq!(fs::read_to_string(&b.initrd).unwrap(), "INITARCHIVE_");
         assert_eq!(b.extra, o("idle=halt"));
-        assert!(!b.stub.is_uki() && b.stub.bundle);
-        assert_eq!(b.stub.tree, None, "the image's kernel's DeviceTree");
+        assert_eq!(b.uki_file(), None);
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1071,11 +1058,11 @@ mod tests {
         let d = std::env::temp_dir().join(format!("psboot-kernel-unstaged-{}", std::process::id()));
         let scratch = d.join("scratch");
         let boots = |native, mode, picked| {
-            let (b, find) = with_bundle(&d, native);
-            let mut b = Boot { initrd: d.join("none"), ..b };
+            let (mut b, find) = with_bundle(&d, native);
+            b.initrd = d.join("none");
             let booted = swap(&mut b, How { mode, picked, locked: false }, &scratch, find);
             assert!(!scratch.join("bundle").exists());
-            assert!(b.stub.is_uki() && b.extra.is_empty());
+            assert!(b.uki_file().is_some() && b.extra.is_empty());
             booted
         };
         assert_eq!(boots(None, Mode::Bundle, false), Ok(()));
