@@ -108,3 +108,5 @@ else
     cargo run -q --locked --manifest-path "$here/../Cargo.toml" --target-dir "$work/target" -p psboot-build -- \
         uboot-shim setup.bin shim.bin "$end" "$out"
 fi
+# The gap before the first partition of a BIOS PC's MBR disk, the smallest place psbootctl install has for it.
+[ -n "${SHIM:-}" ] || [ "$(stat -c %s "$out")" -le $((2047 * 512)) ] || { echo "$out: over 2047 sectors" >&2; exit 1; }

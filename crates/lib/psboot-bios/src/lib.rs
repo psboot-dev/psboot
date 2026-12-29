@@ -136,13 +136,22 @@ pub fn fits(disk: &File, sector: u64, len: usize) -> io::Result<()> {
     }
 }
 
-/// [`code`]'s on the disk: the shim in its place, then the MBR's, which starts it. Returns the shim's first LBA.
+/// [`code`]'s on the disk: of the shim in its place the sectors that change, its first one before the rest
+/// ([`cut_short`]), then the MBR's, which starts it. Returns the shim's first LBA.
 pub fn write(disk: &File, sector: u64, code: &[u8]) -> io::Result<u64> {
     fits(disk, sector, code.len())?;
     let (lba, _) = place(disk, sector)?;
     let mut s = code.to_vec();
     s[LBA..LBA + 8].copy_from_slice(&lba.to_le_bytes());
-    disk.write_all_at(&s, lba * SECTOR)?;
+    let mut there = vec![0; s.len()];
+    disk.read_exact_at(&mut there, lba * SECTOR)?;
+    let n = SECTOR as usize;
+    for (i, (new, _)) in s.chunks(n).zip(there.chunks(n)).enumerate().filter(|(_, (new, old))| new != old) {
+        disk.write_all_at(new, (lba + i as u64) * SECTOR)?;
+        if i == 0 {
+            disk.sync_all()?;
+        }
+    }
     disk.sync_all()?;
     start(disk, &s)?;
     Ok(lba)
@@ -197,6 +206,12 @@ pub fn saved(disk: &File, sector: u64, len: usize) -> io::Result<Vec<u8>> {
     b.resize(512 + (n * SECTOR).min(KEEP.max(len as u64)) as usize, 0);
     disk.read_exact_at(&mut b[512..], lba * SECTOR)?;
     Ok(b)
+}
+
+/// Whether `now`, just [`saved`], is what an install that had kept `before` left when it was cut short: that MBR, and
+/// psboot's shim in place of what it started.
+pub fn cut_short(now: &[u8], before: &[u8]) -> bool {
+    now.get(512..1024).is_some_and(says) && before.get(..CODE) == now.get(..CODE)
 }
 
 /// The boot code [`saved`] kept back on the disk.
@@ -313,6 +328,12 @@ mod tests {
         assert_eq!(installed(&f).unwrap(), Some(c));
         restore(&f, SECTOR, &old).unwrap();
         assert!(std::fs::read(&img).unwrap() == before && installed(&f).unwrap().is_none());
+        // An install that ended before the MBR; then one over another boot loader's MBR since.
+        assert!(!cut_short(&old, &old));
+        f.write_all_at(&shim(600 * 1024)[..512], 512).unwrap();
+        assert!(cut_short(&saved(&f, SECTOR, 600 * 1024).unwrap(), &old));
+        f.write_all_at(&[0xcc; CODE], 0).unwrap();
+        assert!(!cut_short(&saved(&f, SECTOR, 600 * 1024).unwrap(), &old));
         std::fs::remove_file(img).unwrap();
     }
 
