@@ -1,7 +1,7 @@
 //! psboot's UKI stub, systemd-stub compatible: starts .linux with its .initrd and any initrd a loader registered
 //! before it, the arguments given (else .cmdline), addons, .ucode and DeviceTrees; with `chain`, PsbootChain's image.
 #![cfg_attr(not(any(test, target_os = "uefi")), no_main)]
-#![cfg_attr(target_os = "uefi", feature(uefi_std))]
+#![cfg_attr(target_os = "uefi", feature(uefi_std, alloc_error_hook))]
 
 extern crate alloc;
 
@@ -441,10 +441,10 @@ fn magic_of_psboot() -> &'static [u8] {
     &SDMAGIC[.."#### LoaderInfo: psboot".len()]
 }
 
-/// A panic says so on the console, and restarts after a while.
+/// A panic, or no memory left, says so on the console, and restarts after a while.
 #[cfg(target_os = "uefi")]
 fn restart_on_panic() {
-    std::panic::set_hook(Box::new(|_| {
+    fn restart() {
         let st = unsafe { std::os::uefi::env::system_table().cast::<SystemTable>().as_ref() };
         efi::print(st, Text::new().ascii(b"psboot-stub: internal error, restarting\r\n").get());
         unsafe {
@@ -455,7 +455,9 @@ fn restart_on_panic() {
                 (rt.reset_system)(uefi_raw::table::runtime::ResetType::COLD, Status::ABORTED, 0, null());
             }
         }
-    }));
+    }
+    std::panic::set_hook(Box::new(|_| restart()));
+    std::alloc::set_alloc_error_hook(|_| restart());
 }
 
 #[cfg(test)]

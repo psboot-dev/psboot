@@ -1,5 +1,5 @@
 //! What std's HashMap takes its random seed from.
-use super::{handles, services};
+use super::services;
 use std::ffi::c_void;
 use std::hash::{BuildHasher, RandomState};
 use std::ptr::null_mut;
@@ -8,14 +8,14 @@ use uefi_raw::protocol::rng::{RngAlgorithmType, RngProtocol};
 use uefi_raw::table::boot::InterfaceType;
 
 /// Has std take the seed it keeps, which it panics without: from a stand-in for the firmware's random numbers where
-/// it has none, gone again before anyone else could take them for random. Before anything else of the menu.
+/// those before it give none, gone again before anyone else could take them for random. Before anything else of the menu.
 pub fn seed() {
     let own = RngProtocol { get_info, get_rng };
     let (own, guid) = ((&raw const own).cast::<c_void>(), &RngProtocol::GUID);
     let mut handle = null_mut();
-    let installed = handles(guid).is_empty()
-        && unsafe { (services().install_protocol_interface)(&mut handle, guid, InterfaceType::NATIVE_INTERFACE, own) }
-            == Status::SUCCESS;
+    let native = InterfaceType::NATIVE_INTERFACE;
+    let installed =
+        unsafe { (services().install_protocol_interface)(&mut handle, guid, native, own) } == Status::SUCCESS;
     RandomState::new().hash_one(0);
     if installed {
         let _ = unsafe { (services().uninstall_protocol_interface)(handle, guid, own) };
