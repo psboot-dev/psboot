@@ -13,6 +13,8 @@ const END_NODE: u32 = 2;
 const PROP: u32 = 3;
 const NOP: u32 = 4;
 const END: u32 = 9;
+/// The longest name of a property that is taken: the specification has 31.
+const NAME_MAX: usize = 255;
 /// How deep nodes may nest, as Linux unflattens them (FDT_MAX_DEPTH): writing and dropping a tree recurse.
 const MAX_DEPTH: usize = 64;
 
@@ -95,7 +97,11 @@ impl Fdt {
                 PROP => {
                     let (len, name) = (be32(b, at)? as usize, be32(b, at + 4)? as usize);
                     let value = b.get(at + 8..at + 8 + len).ok_or_else(|| bad("a property past its end"))?;
-                    let name = cstr(b, strings + name)?.to_string();
+                    let name = cstr(b, strings + name)?;
+                    if name.len() > NAME_MAX {
+                        return Err(bad("a property's name too long"));
+                    }
+                    let name = name.to_string();
                     stack.last_mut().ok_or_else(|| bad("a property outside nodes"))?.props.push((name, value.into()));
                     at = (at + 8 + len).next_multiple_of(4);
                 }
@@ -219,6 +225,12 @@ mod tests {
         assert_eq!(back, t);
         assert_eq!(back.root.child("chosen").unwrap().prop("bootargs"), Some(&b"quiet\0"[..]));
         assert!(Fdt::read(&b[..20]).is_err());
+        // A name that each property copies.
+        let mut named = |n: usize| {
+            t.root.set(&"x".repeat(n), []);
+            Fdt::read(&t.write()).is_ok()
+        };
+        assert!(named(NAME_MAX) && !named(NAME_MAX + 1));
         // Nested as deep as Linux takes, and one deeper.
         let nested = |depth: usize| {
             let mut root = Node::default();
