@@ -647,6 +647,14 @@ case_menu_plugged_entry() { # one whose entry comes before the item picked
     os "$USB" u.conf
     WANT="psboot $LEFT with psboot.open=advanced"
 }
+case_menu_plugged_page() { # one that comes once a page was read: the item picked stays
+    menu "right,p,esc,plug,ret"
+    USB="$W/$1/usb"
+    mkdir "$USB"
+    kernel "$USB"
+    os "$USB" u.conf
+    boots b.conf
+}
 case_menu_usb() { # none on psboot's disk: a USB drive's before those of another, which the firmware finds first
     CLONE="$W/$1/clone"
     kernel "$X"
@@ -844,7 +852,7 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
                 echo '{"execute":"device_add","arguments":{"driver":"usb-storage","drive":"usb"}}' && sleep 20
                 continue
             fi
-            send "$k" true && send "$k" false && sleep 1
+            send "$k" true && send "$k" false && sleep 3
         done
     done
 }

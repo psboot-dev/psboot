@@ -265,6 +265,9 @@ pub unsafe fn undo_direct(st: &SystemTable) {
     }
 }
 
+/// The menu for the next boot only.
+pub const MENU_ONCE: &str = "LoaderConfigTimeoutOneShot";
+
 /// LoaderEntryOneShot was taken.
 pub unsafe fn forget_one_shot(st: &SystemTable) {
     unsafe { unset(&*st.runtime_services, &ucs2("LoaderEntryOneShot")) };
@@ -455,8 +458,8 @@ fn disk_first_on(path: &[u8]) -> Option<&'static [u8]> {
 }
 
 /// Whether the entries are GRUB's: it has its configuration on psboot's partition, and no file system the firmware
-/// reads on that disk has any where systemd-boot looks. bootc's composefs backend goes by LoaderInfo for where it keeps its own: on
-/// the ESP with a name that has "systemd-boot" in it, else in the root's /boot.
+/// reads on that disk has any where systemd-boot looks. bootc's composefs backend goes by LoaderInfo for where it keeps
+/// its own: on the ESP with a name that has "systemd-boot" in it, else in the root's /boot.
 unsafe fn for_grub(bs: &BootServices, li: &LoadedImageProtocol) -> bool {
     let grub = |esp: File| {
         let dirs = names(bs, &esp, "\\EFI", |_, is_dir| is_dir).unwrap_or_default();

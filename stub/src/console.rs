@@ -131,7 +131,7 @@ impl Asks {
             unread,
             asked: Asked {
                 entry: var("LoaderEntryOneShot"),
-                menu_once: var("LoaderConfigTimeoutOneShot").and_then(|t| Asked::once(&t)),
+                menu_once: var(vars::MENU_ONCE).and_then(|t| Asked::once(&t)),
                 preferred: var("LoaderEntryPreferred"),
                 default: var("LoaderEntryDefault"),
                 menu: var("LoaderConfigTimeout").and_then(|t| loader::timeout(&t)),

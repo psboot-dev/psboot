@@ -27,7 +27,6 @@ use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Boolean, Handle, Status};
 
 const TITLE: &str = "psboot";
-const ONCE: &str = "LoaderConfigTimeoutOneShot";
 const TO_SETUP: &str = "auto-reboot-to-firmware-setup";
 
 const PAD: Why = "a menu for a game pad";
@@ -97,8 +96,6 @@ struct Shown {
     items: Vec<Item>,
     /// The ids of systemd-boot's own entries.
     auto: Vec<String>,
-    /// [`all::count`]'s file systems.
-    files: usize,
 }
 
 /// How entry `e`, titled `title`, looks: from its root where the firmware reads that, else from its own partition, with
@@ -158,7 +155,7 @@ unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, a
         }
     }
     let programs = auto.iter().filter_map(|id| program(id)).collect();
-    Ok(Shown { all, programs, rows, items, auto, files: all::count(bs)[0] })
+    Ok(Shown { all, programs, rows, items, auto })
 }
 
 /// Whether there is an editor and a command line, as [`Policy`](psboot's) has them.
@@ -286,7 +283,7 @@ pub(super) unsafe fn show(
         return Err(PAD);
     }
     let Here { choice, esp, .. } = h;
-    let usb = Cell::new(all::count(bs)[1]);
+    let (usb, pad) = (Cell::new(all::count(bs)[1]), Cell::new(false));
     if esp.has("\\psboot\\connection.json") || plugged(bs, &esp) {
         return Err("a menu with plugins, or with Bluetooth or Wi-Fi set up");
     }
@@ -298,8 +295,8 @@ pub(super) unsafe fn show(
     let given = words.iter().any(|w| w.starts_with("psboot.menu="));
     // Gone before the look at every disk, which hangs on some machine: the next start is an ordinary one then. Back for
     // psboot's Linux, whose menu it is after all.
-    let once = asks.asked.menu_once.and_then(|_| unsafe { vars::text(st, ONCE) });
-    let keep = |text| _ = unsafe { vars::keep(st, ONCE, text) };
+    let once = asks.asked.menu_once.take().and_then(|_| unsafe { vars::text(st, vars::MENU_ONCE) });
+    let keep = |text| _ = unsafe { vars::keep(st, vars::MENU_ONCE, text) };
     if once.is_some() {
         keep(None);
     }
@@ -334,7 +331,7 @@ pub(super) unsafe fn show(
         {
             *to = unsafe { vars::text(st, var) };
         }
-        let m = Up { st, bs, asks, s: &s, version, given, timeout: &timeout, usb: &usb };
+        let m = Up { st, bs, asks, s: &s, version, given, timeout: &timeout, usb: &usb, pad: &pad };
         let (on, at) = match m.menu(core::mem::take(&mut resume)) {
             Pick::Open(what, title) => return Ok(unsafe { to_linux(st, title, what) }),
             Pick::Edit(row) => {
@@ -346,7 +343,7 @@ pub(super) unsafe fn show(
             }
             Pick::News(on, secs) => {
                 resume = Resume { on, secs, ..Default::default() };
-                if unsafe { pad::there(bs) } {
+                if pad.get() || unsafe { pad::there(bs) } {
                     return Ok(give_way(&left(key.menu, PAD)));
                 }
                 match unsafe { shown(st, bs, li, asks) } {
@@ -380,7 +377,7 @@ pub(super) unsafe fn show(
         }
         psboot_rt::log!("{why}");
         if status != Status::SUCCESS {
-            ui::tell(TITLE, &format!("Cannot start {title}"), &format!("The firmware says {:#x}.", status.0));
+            ui::tell(TITLE, &format!("{title} ended with an error"), &format!("Its status is {:#x}.", status.0));
         }
     }
 }
@@ -465,6 +462,8 @@ struct Up<'a> {
     timeout: &'a Cell<u64>,
     /// The USB devices there were when a pad was last looked for.
     usb: &'a Cell<usize>,
+    /// There was one then.
+    pad: &'a Cell<bool>,
 }
 
 impl Up<'_> {
@@ -482,7 +481,10 @@ impl Up<'_> {
     /// A drive or a pad came or went.
     fn news(&self) -> bool {
         let [files, usb] = all::count(self.bs);
-        files != self.s.files || usb != self.usb.replace(usb) && unsafe { pad::there(self.bs) }
+        if usb != self.usb.replace(usb) {
+            self.pad.set(unsafe { pad::there(self.bs) });
+        }
+        files != self.s.all.files || self.pad.get()
     }
 
     /// The row the menu starts on, or the item after the entries.
@@ -558,9 +560,9 @@ impl Up<'_> {
             Choice::Edit(i) => groups.get(i).map_or(Pick::Again(name(i)), |g| Pick::Edit(g.head)),
             Choice::Shell(_) => Pick::Open(open::SHELL, "the command line"),
             Choice::Hot(h, i) => self.ended(h, name(i)),
-            // Untouched it goes on to its default, as psboot's Linux.
-            Choice::News(i, _, true) => Pick::News(Some(name(i)), None),
-            Choice::News(_, left, false) => Pick::News(None, left),
+            // A countdown goes on to its default, as psboot's Linux.
+            Choice::News(_, Some(left), _) => Pick::News(None, Some(left)),
+            Choice::News(i, None, _) => Pick::News(Some(name(i)), None),
             Choice::Back => Pick::Again(name(default)),
         }
     }
