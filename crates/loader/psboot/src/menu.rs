@@ -14,6 +14,8 @@ use std::sync::Once;
 
 /// The place of the plugins' items in Settings, after the corner's icons.
 pub(crate) const SETTINGS: Place = Place::Menu("settings");
+/// The heading there of what connects psboot to something.
+pub(crate) const LINKS: &str = "Connections";
 
 /// An entry in the menu: its root, its file as [`bls::loader_id`] names it, and why to ask before it boots.
 #[derive(Clone, Default)]
@@ -113,7 +115,7 @@ pub(crate) fn notes() -> Vec<String> {
     let wifi = crate::wifi::note().filter(|_| !plugins.iter().any(|n| n.starts_with(&crate::network::psb("wifi"))));
     #[cfg(not(all(feature = "plugins", feature = "wifi")))]
     let wifi = None;
-    locked.into_iter().chain(tpm).chain(wifi).chain(plugins).chain(themes::note()).collect()
+    locked.into_iter().chain(tpm).chain(wifi).chain(plugins).chain(crate::keep::note()).collect()
 }
 
 /// Asks before an entry that is not to be trusted boots; says why one that cannot start does not.
@@ -414,7 +416,7 @@ fn opening(Asked { open, part, id }: Asked, roots: &mut Vec<Root>, r: &mut Resum
         // No row's name: its first.
         Open::Advanced => r.advanced = Some(("", None)),
         Open::Shell => return Some(shell()),
-        Open::Themes => themes::picker(console().is_some()),
+        Open::Themes => themes::picker(),
         Open::Menu => {}
         Open::Boot => {
             if let Some(why) = open::gone() {
@@ -492,6 +494,7 @@ mod editor;
 mod hot;
 mod items;
 mod logos;
+mod settings;
 mod submenu;
 mod versions;
 use editor::edit;

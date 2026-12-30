@@ -1,18 +1,12 @@
 //! Theme in Settings: the themes installed, by name, and text mode's looks. The one picked is used at once and kept
 //! in psboot/config when the command line's `save` could write it too.
-use crate::opts::Policy;
-use crate::{log, ui};
-use psboot_core::config;
+use crate::{keep, log, ui};
 use std::fs;
-use std::sync::Mutex;
 use ui::themes::Text;
 
 const KEY: &str = "psboot.theme";
 const TEXT_KEY: &str = "psboot.text_theme";
 const UI_KEY: &str = "psboot.ui";
-
-/// Why the theme picked last was not saved: a line under the menu.
-static NOTE: Mutex<Option<String>> = Mutex::new(None);
 
 /// What a row of the picker stands for.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,10 +55,6 @@ pub(crate) fn item() -> ui::Item {
     }
 }
 
-pub(crate) fn note() -> Option<String> {
-    NOTE.lock().unwrap().clone()
-}
-
 /// The picker's items, psboot's own look first and text mode's last, and what each is; the one in use, `now`, is
 /// marked and its place returned.
 fn listed(installed: &[ui::themes::Installed], now: &Look) -> (Vec<ui::Item>, Vec<Look>, usize) {
@@ -85,16 +75,6 @@ fn listed(installed: &[ui::themes::Installed], now: &Look) -> (Vec<ui::Item>, Ve
     (all.iter().enumerate().map(item).collect(), all.iter().map(|l| l.0.clone()).collect(), at)
 }
 
-/// Whether the theme picked may be saved: as the command line's `save`, which `console` says is there; why not
-/// when not.
-fn saves(p: &Policy, console: bool) -> Result<(), &'static str> {
-    match (p.locked, p.console && console) {
-        (true, _) => Err("Secure Boot"),
-        (false, false) => Err("no command line"),
-        (false, true) => Ok(()),
-    }
-}
-
 /// The words that keep `look` in psboot/config, by their keys, none for a key to leave out; a key named `elsewhere`
 /// (the kernel's command line, /etc/psboot/theme) gets an empty word instead. Text mode leaves the theme for a
 /// picture, and one picked after it (`was_text`) takes text mode's words out.
@@ -111,13 +91,11 @@ fn words(look: &Look, was_text: bool, elsewhere: impl Fn(&str) -> bool) -> Vec<(
 }
 
 fn elsewhere(key: &str) -> bool {
-    let named = |t: Option<String>| t.is_some_and(|t| !t.trim().is_empty());
-    named(psboot_rt::kernel_option(key.trim_start_matches("psboot.")))
-        || key == KEY && named(fs::read_to_string(ui::themes::FILE).ok())
+    keep::on_kernel(key) || key == KEY && fs::read_to_string(ui::themes::FILE).is_ok_and(|t| !t.trim().is_empty())
 }
 
-/// The themes to pick from until one is picked or Esc; `console`: the command line is there.
-pub(crate) fn picker(console: bool) {
+/// The themes to pick from until one is picked or Esc.
+pub(crate) fn picker() {
     let was = Look::now();
     let (shown, looks, at) = listed(&ui::themes::installed(), &was);
     let menu = ui::Menu { title: "Theme", entries: &shown, default: at, back: true, ..Default::default() };
@@ -125,24 +103,7 @@ pub(crate) fn picker(console: bool) {
     let Some(look) = looks.get(i) else { return };
     look.pick();
     log!("theme: {}", look.title());
-    let save = || -> std::io::Result<()> {
-        let mut saved = None;
-        for (key, word) in words(look, matches!(was, Look::Text(_)), elsewhere) {
-            saved = config::save_word(key, word.as_deref())?.or(saved);
-        }
-        if let Some((f, d)) = saved {
-            log!("{} on {}: {}", f.display(), d.display(), config::words().join(" "));
-        }
-        Ok(())
-    };
-    let note = match saves(&crate::policy(), console) {
-        Err(why) => Some(format!("Theme for this boot only: {why}")),
-        Ok(()) => save().err().map(|e| format!("Theme not saved: {e}")),
-    };
-    if let Some(n) = &note {
-        log!("{n}");
-    }
-    *NOTE.lock().unwrap() = note;
+    keep::keep("Theme", &words(look, matches!(was, Look::Text(_)), elsewhere));
 }
 
 #[cfg(test)]
@@ -166,15 +127,6 @@ mod tests {
             let (shown, _, at) = listed(&all, &now);
             assert_eq!((shown[0].on, at), (true, 0));
         }
-    }
-
-    #[test]
-    fn saved_only_where_save_could() {
-        assert_eq!(saves(&Policy::new(false, true), true), Ok(()));
-        assert_eq!(saves(&Policy::new(false, true), false), Err("no command line"));
-        assert_eq!(saves(&Policy::new(false, false), true), Err("no command line"));
-        assert_eq!(saves(&Policy::new(true, true), true), Err("Secure Boot"));
-        assert_eq!(saves(&Policy::new(true, false), false), Err("Secure Boot"));
     }
 
     #[test]
