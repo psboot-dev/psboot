@@ -11,7 +11,10 @@ says so of these:
 - Windows always starts after a restart, as if `reboot-for-bitlocker` were `yes`, as do the
   [other boot loaders](#other-boot-loaders) that psboot's menu has and systemd-boot's has not
 - `console-mode` is set at every boot, not only when the menu shows
-- `beep` is silent under Secure Boot
+- the `beep` of psboot's Linux is silent under Secure Boot
+- a firmware update that fwupd leaves on the ESP for the boot loader to apply, and the erasing of EFI variables at a
+  factory reset, are not done, and `LoaderFeatures` does not say so of them (fwupd then starts its own program)
+- a UKI's profile with `CONFIRM=` asks for an arrow key and Enter, not for `YES` to be typed
 - `r` and `R` change no resolution, as the menu keeps the mode the kernel got
 - `LoaderInfo` is `psboot (systemd-boot compatible)`, and only `psboot` where GRUB is on psboot's ESP and the firmware
   finds no entries for systemd-boot: bootc's composefs backend goes by it for whose entries it is to write
@@ -34,8 +37,8 @@ says so of these:
   where systemd-boot sorts the entries of both as one list: `bootctl set-default` names one of the other
 - `loader/random-seed` is made on a boot partition with a `loader` directory and no seed, which systemd-boot leaves
   to `bootctl`, so that every boot after the first has a seed; psboot's Linux makes it, not psboot-stub
-- psboot-stub does not know confidential VMs (SEV, TDX), where systemd-stub takes no command line from the host for a UKI
-  that has none: use systemd-stub there
+- as the stub of a UKI, psboot-stub takes a command line from the host in a confidential VM (SEV, TDX) too, where
+  systemd-stub does not for a UKI that has none: use systemd-stub there
 - under psboot's U-Boot only the ACPI block of the platform is runtime memory
 
 ## Other boot loaders
@@ -71,8 +74,12 @@ the one kept in `psboot/cache/icons/` ([what psboot writes](install.md#what-psbo
 or an icon pack's icon ([themes](themes.md)).
 
 Without `psboot/linux-<arch>.efi` (`psbootctl install --no-linux`, or one that the firmware refuses) all of that is
-left to psboot-stub: it shows its own menu, and starts what it reads. There is no shell, editor, plugin, theme, pad,
-network, LUKS, LVM or RAID then, and Advanced has only the firmware's setup, restart and shut down.
+left to psboot-stub: it shows its own menu, and starts what it reads, as systemd-boot does. That is with the entry's
+editor, a menu in text (`psboot.ui=text`, or no graphics), `beep`, Secure Boot keys from `loader/keys/` (Advanced, or
+`secure-boot-enroll`), `efi-next-boot`, `uki-url`, macOS, `LoaderEntrySysFail`, and the settings and entries of a VM's
+SMBIOS (`io.systemd.boot.*`), which a confidential VM takes none of. Other than in systemd-boot, there is no editor under
+Secure Boot, and `r` and `R` do nothing. There is no shell, plugin, theme, pad, LUKS, LVM or RAID then, and Advanced has
+only the keys, the firmware's setup, restart and shut down.
 
 Without a menu it looks where psboot's Linux does on psboot's disk, of whatever kind: every XBOOTLDR, ESP, root and
 Linux data partition, in that order, at the top and in `/boot`. The firmware reads FAT; a driver in
