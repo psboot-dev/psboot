@@ -1040,8 +1040,10 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
     local steps keys s k n=0 looks=180 SHOTS="${1%/*}"
     echo '{"execute":"qmp_capabilities"}'
     if [ -n "$HOLD" ]; then
-        until [ $((n += 1)) -gt 400 ] || { [ -n "$STEPS" ] && grep -qas "menu through" "$1"; }; do send "$HOLD" true && sleep 0.3; done
+        # As often as a keyboard repeats it: the firmware drops what came before psboot, which looks for 100 ms.
+        until [ $((n += 1)) -gt 1300 ] || { [ -n "$STEPS" ] && grep -qas "menu through" "$1"; }; do send "$HOLD" true && sleep 0.09; done
         send "$HOLD" false
+        n=0
     fi
     IFS=';' read -ra steps <<< "$STEPS"
     for s in "${steps[@]}"; do
