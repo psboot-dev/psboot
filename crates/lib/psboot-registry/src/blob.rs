@@ -13,6 +13,14 @@ const PROGRESS: u64 = 1 << 20;
 /// Between a request that failed and the next.
 const PAUSE: Duration = Duration::from_secs(5);
 
+/// Waits before a failed request is made again, unless the download is cancelled.
+pub(crate) fn pause() {
+    let end = Instant::now() + PAUSE;
+    while Instant::now() < end && !cancelled() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Resumes with Range; gets a new token when the old one expires.
 pub struct BlobReader<'a> {
     pub(crate) blob: &'a Blob,
@@ -113,7 +121,7 @@ impl<'a> BlobReader<'a> {
     }
 }
 
-fn cancelled() -> bool {
+pub(crate) fn cancelled() -> bool {
     crate::CANCEL.load(Ordering::Relaxed)
 }
 
@@ -144,10 +152,7 @@ impl Read for BlobReader<'_> {
                     Err(e) => {
                         log(&format!("{}; retrying", e.why));
                         self.fail(e.why);
-                        let end = Instant::now() + PAUSE;
-                        while Instant::now() < end && !cancelled() {
-                            std::thread::sleep(Duration::from_millis(100));
-                        }
+                        pause();
                         continue;
                     }
                 }

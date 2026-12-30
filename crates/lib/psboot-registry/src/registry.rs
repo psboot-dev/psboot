@@ -1,6 +1,7 @@
 //! An OCI distribution client: anonymous bearer tokens, manifests and image indexes, blobs.
 //! Runtimes are artifacts of one zstd layer, boot files one layer per file.
-use crate::blob::BlobReader;
+use crate::blob::{BlobReader, cancelled, pause};
+use crate::log;
 use psboot_images::oci::{self, Descriptor, Manifest, Platform};
 use psboot_images::registry::{self as api, MANIFEST_ACCEPT, Reference};
 use std::collections::HashMap;
@@ -10,7 +11,7 @@ use std::time::Duration;
 use ureq::http::Response;
 
 /// How long a connection may bring nothing: ureq waits for ever otherwise, and so would the progress screen. A
-/// blob's download is resumed where it stopped ([`BlobReader`]); anything else fails.
+/// blob's download is resumed where it stopped ([`BlobReader`]), and a manifest asked for again ([`TRIES`]).
 pub(crate) const STALL: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
 /// How long a connection may take to open, and its answer's head to come.
 pub(crate) const CONNECT: Duration = Duration::from_secs(20);
@@ -201,11 +202,30 @@ pub(crate) fn get(repo: &Repo, url: &str, headers: &[(&str, &str)]) -> Result<Re
     }
 }
 
+/// How often a manifest is asked for when the network or the registry fails: an installer asks for one after the image is
+/// written, and one failed name lookup would undo the install.
+const TRIES: u32 = 3;
+
 /// A manifest or an index as the registry sent it, checked against reference when that is a digest.
 fn fetch_raw(repo: &Repo, reference: &str) -> Result<Vec<u8>, String> {
     let url = repo.url(&format!("manifests/{reference}"));
-    let mut r = get(repo, &url, &[("Accept", MANIFEST_ACCEPT)])?;
-    let body = r.body_mut().with_config().limit(MANIFEST_MAX).read_to_vec().map_err(|e| format!("{url}: {e}"))?;
+    let ask = || {
+        let mut r = get(repo, &url, &[("Accept", MANIFEST_ACCEPT)])?;
+        let body = r.body_mut().with_config().limit(MANIFEST_MAX).read_to_vec();
+        body.map_err(|e| Failed::from(format!("{url}: {e}")))
+    };
+    let mut tries = 1;
+    let body = loop {
+        match ask() {
+            Ok(b) => break b,
+            Err(e) if e.for_good() || tries == TRIES || cancelled() => return Err(e.why),
+            Err(e) => {
+                log(&format!("{}; retrying", e.why));
+                tries += 1;
+                pause();
+            }
+        }
+    };
     if oci::sha256(reference).is_ok() && oci::digest(&body) != reference {
         return Err(format!("{url}: the manifest's digest is {}", oci::digest(&body)));
     }
@@ -340,6 +360,30 @@ mod tests {
         assert_eq!(date_at(&e, 0).unwrap(), "Sun, 13 Dec 2026 23:30:00 GMT");
         let e = answering("HTTP/1.1 200 OK\r\n");
         assert!(date_at(&e, 0).unwrap_err().ends_with("/v2/: no Date"));
+    }
+
+    #[test]
+    fn a_manifest_is_asked_for_again() {
+        use std::io::{BufRead, BufReader, Write};
+        // What comes of these answers in turn, each of them asked for.
+        let asked = |answers: &'static [&'static str]| {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let repo = Repo { endpoint: format!("http://{}", server.local_addr().unwrap()), name: "o/i".into() };
+            let served = std::thread::spawn(move || {
+                for a in answers {
+                    let (mut s, _) = server.accept().unwrap();
+                    let mut lines = BufReader::new(s.try_clone().unwrap()).lines();
+                    while lines.next().and_then(Result::ok).is_some_and(|l| !l.is_empty()) {}
+                    let _ = s.write_all(format!("HTTP/1.1 {a}\r\nConnection: close\r\n\r\nbody").as_bytes());
+                }
+            });
+            let r = fetch_raw(&repo, "latest");
+            served.join().unwrap();
+            r
+        };
+        assert_eq!(asked(&["503 Busy", "200 OK"]).unwrap(), b"body");
+        assert!(asked(&["404 Not Found"]).unwrap_err().ends_with("HTTP 404"));
+        assert!(asked(&["503 Busy", "503 Busy", "503 Busy"]).unwrap_err().ends_with("HTTP 503"));
     }
 
     #[test]
