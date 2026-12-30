@@ -20,7 +20,7 @@ use uefi_raw::table::system::SystemTable;
 use uefi_raw::time::Time;
 use uefi_raw::{Boolean, Guid, Handle, Status, guid};
 
-const FWUPD: Guid = guid!("0abba7dc-e516-4167-bbf5-4d9d1c739416");
+pub(crate) const FWUPD: Guid = guid!("0abba7dc-e516-4167-bbf5-4d9d1c739416");
 /// A capsule with the picture that shows while the others are installed.
 const UX: Guid = guid!("3b8c8162-188c-46a4-aec9-be43f1d65697");
 

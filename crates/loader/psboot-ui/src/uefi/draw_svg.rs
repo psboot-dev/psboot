@@ -7,6 +7,10 @@ pub(crate) fn draw(_: &[u8], _: std::time::Duration, _: u64) -> Option<Vec<u8>> 
     None
 }
 
+#[cfg(not(target_arch = "x86_64"))]
+#[global_allocator]
+static HEAP: psboot_rt::Heap = psboot_rt::Heap;
+
 #[cfg(target_arch = "x86_64")]
 pub(crate) use other_core::draw;
 
@@ -14,7 +18,8 @@ pub(crate) use other_core::draw;
 mod other_core {
     use super::super::{handles, protocol, services};
     use crate::disk_svg::{PNG_MAX, drawn};
-    use std::alloc::{GlobalAlloc, Layout, System};
+    use psboot_rt::Heap;
+    use std::alloc::{GlobalAlloc, Layout};
     use std::arch::asm;
     use std::ffi::c_void;
     use std::ptr::null_mut;
@@ -81,7 +86,7 @@ mod other_core {
     unsafe impl GlobalAlloc for Memory {
         unsafe fn alloc(&self, l: Layout) -> *mut u8 {
             if !ON.load(SeqCst) {
-                return unsafe { System.alloc(l) };
+                return unsafe { Heap.alloc(l) };
             }
             let base = BASE.load(SeqCst);
             let at = (base + USED.load(SeqCst)).next_multiple_of(l.align()) - base;
@@ -94,7 +99,7 @@ mod other_core {
 
         unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
             if !ON.load(SeqCst) {
-                return unsafe { System.dealloc(p, l) };
+                return unsafe { Heap.dealloc(p, l) };
             }
             // The last one's is used again; all of it is gone at the end.
             let end = p as usize + l.size() - BASE.load(SeqCst);

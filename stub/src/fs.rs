@@ -1,6 +1,6 @@
 //! ext4 (ext2 and ext3 too), btrfs and xfs, read as a firmware's driver reads FAT ([`driver`]). Nothing is written: a
-//! journal or log that is still to be replayed is so in memory, but for btrfs', whose last commit is what it shows,
-//! as GRUB does: only what was synced in the seconds before a crash is not in it.
+//! journal or log that is still to be replayed is so in memory, but for btrfs' and an ext4's fast commits, of which the
+//! last whole commit is what it shows, as GRUB does: only what was synced in the seconds before a crash is not in it.
 pub mod crypt;
 pub mod driver;
 mod journal;
@@ -137,12 +137,22 @@ enum Fs {
 pub struct Volume {
     fs: Fs,
     from: Rc<dyn Bytes>,
-    /// The btrfs subvolume it shows, by its name at the top; none: the default one.
+    /// The btrfs subvolume it shows, by its name at the top, if it is there.
     subvolume: Option<String>,
 }
 
-/// How [`Volume::open`] knows one, from the start of a partition: ext4's, btrfs' and xfs' magic.
-pub const MAGIC: [(u64, &[u8]); 3] = [(1024 + 0x38, b"\x53\xef"), (0x10040, b"_BHRfS_M"), (0, b"XFSB")];
+/// Where a btrfs has its mark.
+pub const BTRFS: (u64, &[u8]) = (0x10040, b"_BHRfS_M");
+/// How one is known, from the start of a partition: ext4's, btrfs' and xfs' magic.
+const MAGIC: [(u64, &[u8]); 3] = [(1024 + 0x38, b"\x53\xef"), BTRFS, (0, b"XFSB")];
+
+/// Which of [`MAGIC`] is in `from`.
+fn kind(from: &dyn Bytes) -> Option<usize> {
+    MAGIC.iter().position(|&(at, magic)| {
+        let mut b = vec![0; magic.len()];
+        at + b.len() as u64 <= from.len() && from.read(at, &mut b).is_ok() && b == magic
+    })
+}
 
 /// btrfs' top level, and the directory each subvolume starts with.
 const TOP: u64 = 5;
@@ -154,12 +164,8 @@ const LINKS: usize = 40;
 impl Volume {
     /// The file system in `from`.
     pub fn open(from: Rc<dyn Bytes>) -> Result<Volume, Status> {
-        let is = |(at, magic): (u64, &[u8])| {
-            let mut b = vec![0; magic.len()];
-            from.read(at, &mut b).is_ok() && b == magic
-        };
         let disk = Cached::new(from.clone());
-        let fs = match MAGIC.into_iter().position(is) {
+        let fs = match kind(&*from) {
             Some(0) => {
                 let disk = Cached::new(journal::replayed(from.clone())?);
                 Fs::Ext4(Ext4::load(Box::new(disk)).map_err(ext4)?)
@@ -168,7 +174,9 @@ impl Volume {
             Some(_) => Fs::Xfs(Xfs::open(disk, from.len()).map_err(xfs)?),
             None => return Err(Status::UNSUPPORTED),
         };
-        Ok(Volume { fs, from, subvolume: None })
+        let mut v = Volume { fs, from, subvolume: None };
+        v.subvolume = v.shown();
+        Ok(v)
     }
 
     /// The bytes it is in.
@@ -178,16 +186,27 @@ impl Volume {
 
     /// The names of the btrfs subvolumes at its top.
     pub fn subvolumes(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.at_top().into_iter().map(|(_, name)| name).collect();
+        names.sort();
+        names
+    }
+
+    /// The name there of the one it shows.
+    fn shown(&self) -> Option<String> {
+        let Fs::Btrfs(fs) = &self.fs else { return None };
+        self.at_top().into_iter().find(|(id, _)| *id == fs.subvolume()).map(|(_, name)| name)
+    }
+
+    /// The subvolumes at its top, by their ids.
+    fn at_top(&self) -> Vec<(u64, String)> {
         if !matches!(self.fs, Fs::Btrfs(_)) {
             return vec![];
         }
         let top = Btrfs::open_subvol_id(Cached::new(self.from.clone()), self.from.len(), TOP);
         let all = top.and_then(|mut fs| fs.read_dir("/".into())).unwrap_or_default();
         let subvolume = |e: &lambutter::DirEntry| e.inode.subvolume() != TOP && e.inode.objectid() == SUBVOLUME;
-        let names = all.into_iter().filter(subvolume).filter_map(|e| String::from_utf8(e.name).ok());
-        let mut names: Vec<String> = names.collect();
-        names.sort();
-        names
+        let named = |e: lambutter::DirEntry| Some((e.inode.subvolume(), String::from_utf8(e.name).ok()?));
+        all.into_iter().filter(subvolume).filter_map(named).collect()
     }
 
     /// Shows the subvolume `name`, or the default one.
@@ -199,7 +218,7 @@ impl Volume {
             None => Btrfs::open(disk, self.from.len()),
         }
         .map_err(btrfs)?;
-        self.subvolume = name.map(String::from);
+        self.subvolume = self.shown();
         Ok(())
     }
 
@@ -239,6 +258,13 @@ impl Volume {
             Fs::Xfs(fs) => fs.read_link(lamxfs::Path::new(path.as_bytes())).map_err(xfs)?,
         };
         String::from_utf8(to).map_err(|_| Status::NOT_FOUND)
+    }
+
+    /// Where the link at `path` leads, as it says so.
+    pub fn leads(&mut self, path: &str) -> Option<String> {
+        let (dir, name) = path.rsplit_once('/')?;
+        let (dir, _) = self.find(dir).ok()?;
+        self.link(&format!("{dir}/{name}")).ok()
     }
 
     /// What is at `path`, from the top, and its own path: links are followed, none out of the volume.
@@ -449,6 +475,91 @@ mod tests {
             assert!(v.subvolumes().is_empty(), "{mkfs}");
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The files of a btrfs' default subvolume by their paths from its top level, as grub-mkconfig writes them.
+    #[test]
+    fn a_default_subvolume() {
+        let dir = env::temp_dir().join(format!("psboot-stub-btrfs-{}", std::process::id()));
+        for (d, file) in [("@/boot", "vmlinuz"), ("@home", "a")] {
+            fs::create_dir_all(dir.join("tree").join(d)).unwrap();
+            fs::write(dir.join("tree").join(d).join(file), d).unwrap();
+        }
+        let (tree, disk) = (dir.join("tree"), dir.join("disk"));
+        fs::File::create(&disk).unwrap().set_len(128 << 20).unwrap();
+        let subvolumes = ["--subvol", "default:@", "--subvol", "@home"];
+        run(
+            "mkfs.btrfs",
+            &[&["-q", "--rootdir", tree.to_str().unwrap()][..], &subvolumes, &[disk.to_str().unwrap()]].concat(),
+        );
+        let mut v = Volume::open(Rc::new(fs::File::open(&disk).unwrap())).unwrap();
+        assert_eq!(v.subvolumes(), ["@", "@home"]);
+        for _ in 0..2 {
+            for at in ["/boot/vmlinuz", "/@/boot/vmlinuz"] {
+                assert_eq!(text(&mut v, at).as_deref(), Ok("@/boot"), "{at}");
+            }
+            assert_eq!(v.find("/@home/a").err(), Some(Status::NOT_FOUND));
+            v.enter(Some("@home")).unwrap();
+            assert_eq!(text(&mut v, "/@home/a").as_deref(), Ok("@home"));
+            v.enter(None).unwrap();
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An ext4 whose journal is where a block says that names itself, or the same one again and again: an end to it.
+    #[test]
+    fn a_journal_that_goes_round() {
+        struct Counted(Vec<u8>, core::cell::Cell<u32>);
+        impl Bytes for Counted {
+            fn len(&self) -> u64 {
+                self.0.len() as u64
+            }
+            fn read(&self, at: u64, buf: &mut [u8]) -> Result<(), Status> {
+                self.1.set(self.1.get() + 1);
+                assert!(self.1.get() < 100_000, "still reading");
+                buf.copy_from_slice(&self.0[at as usize..][..buf.len()]);
+                Ok(())
+            }
+        }
+        // An extents' header, and its entries that each name the block `to`, or for a leaf that are one block there.
+        let extents = |b: &mut [u8], depth: u16, n: usize, to: u32| {
+            b[..8].copy_from_slice(&[0xf30au16, n as u16, n as u16, depth].map(u16::to_le_bytes).concat());
+            for e in b[12..].chunks_exact_mut(12).take(n) {
+                match depth {
+                    0 => (e[4], e[8]) = (1, to as u8),
+                    _ => e[4..8].copy_from_slice(&to.to_le_bytes()),
+                }
+            }
+        };
+        let ext4 = |journal: &dyn Fn(&mut [u8], &mut [u8])| {
+            let mut disk = vec![0; 8 << 12];
+            let (sb, blocks) = disk.split_at_mut(1 << 12);
+            let sb = &mut sb[1024..];
+            // Its magic, blocks of 4 KiB, a journal to replay, and the copy of where that is.
+            (sb[0x38], sb[0x39], sb[0x18], sb[0x60], sb[0xfd]) = (0x53, 0xef, 2, 4, 1);
+            journal(&mut sb[0x10c..][..60], blocks);
+            journal::replayed(Rc::new(Counted(disk, Default::default()))).err()
+        };
+        // Three levels of blocks by their numbers, all of them block 1.
+        let itself = ext4(&|inode, blocks| {
+            inode[14 * 4] = 1;
+            blocks[..1 << 12].chunks_exact_mut(4).for_each(|b| b[0] = 1);
+        });
+        // The same, but that the last one is empty.
+        let empty = ext4(&|inode, blocks| {
+            inode[14 * 4] = 1;
+            blocks[..1 << 12].chunks_exact_mut(4).for_each(|b| b[0] = 2);
+            blocks[1 << 12..][..1 << 12].chunks_exact_mut(4).for_each(|b| b[0] = 3);
+        });
+        let of_extents = |last: usize| {
+            ext4(&|inode, blocks| {
+                extents(inode, 4, 4, 1);
+                (0..4).for_each(|n| {
+                    extents(&mut blocks[n << 12..], 3 - n as u16, if n == 3 { last } else { 340 }, n as u32 + 2)
+                });
+            })
+        };
+        assert_eq!([itself, empty, of_extents(340), of_extents(0)], [Some(Status::VOLUME_CORRUPTED); 4]);
     }
 
     /// What an ext4's journal holds of a file, which Linux writes to its block when it mounts it.

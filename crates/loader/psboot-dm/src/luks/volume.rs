@@ -3,7 +3,7 @@ use super::keys::{self, Key};
 use super::{Secret, crypt};
 use crate::dm;
 use psboot_blk::root::{Disks, Sysfs};
-use psboot_luks::{Disk, Error, Header, Segment, Try, salt};
+use psboot_luks::{Disk, Error, Header, Segment, Try, salt, unique};
 use std::fs::File;
 use std::io;
 use std::ops::Deref;
@@ -89,9 +89,6 @@ pub fn by_tpm(changes: &dyn Fn(u32) -> bool) -> bool {
 
 /// Every LUKS volume not open yet.
 pub fn locked() -> Vec<Volume> {
-    let all: Vec<Volume> = Sysfs.devices().iter().filter_map(|d| Volume::read(d)).filter(|v| !v.is_open()).collect();
-    // Two with one UUID: one has a copy of the other's header, and its passphrase would open either.
-    let twice: Vec<String> =
-        all.iter().filter(|v| all.iter().filter(|o| o.uuid == v.uuid).count() > 1).map(|v| v.uuid.clone()).collect();
-    all.into_iter().filter(|v| !twice.contains(&v.uuid)).collect()
+    let all = Sysfs.devices().iter().filter_map(|d| Volume::read(d)).filter(|v| !v.is_open()).collect();
+    unique(all, |v| &v.uuid)
 }

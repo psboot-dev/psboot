@@ -16,7 +16,7 @@ mod keys;
 mod keyslots;
 
 pub use crypto::{Secret, Xts};
-pub use header::Header;
+pub use header::{Header, unique};
 pub use keys::{archive, named, salt};
 
 /// What a volume is read from.
@@ -89,7 +89,7 @@ const STRIPES: u64 = 4000;
 const KEY: RangeInclusive<u64> = 16..=64;
 const ROUNDS: u64 = 1 << 26;
 const MEMORY: u64 = 4 << 20;
-const WORK: u64 = 1 << 30;
+const WORK: u64 = 1 << 26;
 /// The most of a LUKS2 header's JSON area read.
 const JSON_MAX: usize = 4 << 20;
 
@@ -204,6 +204,7 @@ mod tests {
             ("keyslots/0/kdf/iterations", "18446744073709551615"),
             ("keyslots/0/kdf", &argon(1 << 40, 1)),
             ("keyslots/0/kdf", &argon(64, 1 << 40)),
+            ("keyslots/0/kdf", &argon(1 << 20, 65)),
         ] {
             assert!(unlock2(at, bad).is_err(), "{at}");
         }

@@ -53,6 +53,14 @@ fn luks2_at(f: &dyn Disk, at: u64, magic: &[u8]) -> Option<(Vec<u8>, String)> {
     (hdr[CSUM][..sum.len()] == sum[..]).then(|| (hdr, text(&j)))
 }
 
+/// The volumes `all` but those with one `uuid`: one has a copy of the other's header then, and its passphrase would open
+/// either.
+pub fn unique<T>(mut all: Vec<T>, uuid: impl Fn(&T) -> &str) -> Vec<T> {
+    let uuids: Vec<String> = all.iter().map(|v| uuid(v).into()).collect();
+    all.retain(|v| uuids.iter().filter(|u| *u == uuid(v)).count() == 1);
+    all
+}
+
 impl Header {
     /// The one of the volume on `f`, if there is any.
     pub fn read(f: &dyn Disk) -> Option<Header> {

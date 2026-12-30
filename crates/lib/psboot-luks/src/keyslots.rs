@@ -117,7 +117,7 @@ fn kdf(kdf: &Json, pass: &[u8], len: usize, room: u64) -> Result<Secret> {
         t @ ("argon2i" | "argon2id") => {
             let algo = if t == "argon2i" { argon2::Algorithm::Argon2i } else { argon2::Algorithm::Argon2id };
             let memory = number(kdf.get("memory"), "memory", 8..=MEMORY.min(room >> 10))?;
-            let time = number(kdf.get("time"), "time", 1..=WORK / memory)?;
+            let time = number(kdf.get("time"), "Argon2's passes, none or more than psboot makes", 1..=WORK / memory)?;
             let cpus = number(kdf.get("cpus"), "cpus", 1..=64)?;
             let params = argon2::Params::new(memory as u32, time as u32, cpus as u32, Some(len))
                 .map_err(|e| bad(&e.to_string()))?;

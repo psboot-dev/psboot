@@ -33,6 +33,7 @@ ID=6b6f6f74-0000-4000-8000-00000000000 # and a digit
 LOADER=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c # the firmware's own variables
 FWUPD=0abba7dc-e516-4167-bbf5-4d9d1c739416
+SYSTEMD=8cf2644b-4b0b-428f-9387-6d876050dc67
 PSBOOT="$(sed -n 's/^pub const GUID: &str = "\(.*\)";/\1/p' "$HERE/../crates/lib/psboot-chain/src/lib.rs")"
 t() { cargo run -q --locked --manifest-path "$HERE/../Cargo.toml" -p psboot-test -- "$@"; }
 b() { cargo run -q --locked --manifest-path "$HERE/../Cargo.toml" -p psboot-build -- "$@"; }
@@ -40,11 +41,13 @@ W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 rm -rf "$OUT" && mkdir -p "$OUT"
 
-# What the distribution's systemd-boot has: older ones measure no SMBIOS, and do not restart for reboot-on-error.
+# What the distribution's systemd-boot has: older ones measure no SMBIOS, do not restart for reboot-on-error and give the
+# firmware no updates.
 knows() { strings "$SD/systemd-bootx64.efi" "${@:2}" | grep "$1" > /dev/null; }
-SMBIOS="" RESTARTS=""
+SMBIOS="" RESTARTS="" UPDATES=""
 ! knows LoaderPcrSMBIOS -el || SMBIOS=1
 ! knows reboot-on-error || RESTARTS=1
+! knows BootloaderSupportsFwupd -el || UPDATES=1
 
 # The OS of every entry, and psboot's Linux: an initrd that says what it finds.
 cat > "$W/init" <<INIT
@@ -77,6 +80,8 @@ else
         echo "FOUND \$v=\$(var \$v-$LOADER)"
     done
     echo "FOUND SecureBoot=\$(\$b tail -c 1 /sys/firmware/efi/efivars/SecureBoot-$GLOBAL | \$b tr '\\000\\001' 01)"
+    echo "FOUND fwupd=\$(var BootloaderSupportsFwupd-$FWUPD | \$b tr '\\001' 1)"
+    echo "FOUND systemd=\$(cd /sys/firmware/efi/efivars && echo *-$SYSTEMD)"
     echo "FOUND systemd-boot=\$(var LoaderInfo-$LOADER | \$b grep -c systemd-boot)"
     for v in LoaderTimeInitUSec LoaderTimeExecUSec; do echo "TIME \$v=\$(var \$v-$LOADER)"; done
     [ ! -e /sys/class/tpm/tpm0 ] || for p in 1 5 9 11 12 13; do echo "FOUND PCR \$p=\$(\$b cat /sys/class/tpm/tpm0/pcr-sha256/\$p)"; done
@@ -285,6 +290,12 @@ case_ext4_grubenvs() { # of two the stub cannot tell which
     case_ext4_grubenv
     entry "$E/EFI/centos/grubenv" "# GRUB Environment Block"
     WANT="psboot GRUB's variables are on an ESP, where is not clear"
+}
+case_ext4_grubenvs_own() { # which the stub's own driver can
+    case_ext4_grubenvs
+    rm -r "$E/EFI/systemd/drivers"
+    split
+    WANT=boots
 }
 case_ext4_unsigned() { # a driver that Secure Boot refuses: the stub's own
     case_ext4
@@ -673,7 +684,7 @@ case_capsules() { # given to the firmware once, but one whose file is gone; here
     OPTIONS+=("DriverOrder=0100") ORDER=""
     RESTART=1
     boots a.conf
-    FOUND+=("capsules=11223344 00050000 00000034 a1a2a3a4 3b8c8162 00000000 00000034 b1b2b3b4")
+    FOUND+=("fwupd=1" "capsules=11223344 00050000 00000034 a1a2a3a4 3b8c8162 00000000 00000034 b1b2b3b4")
 }
 case_capsules_refused() { # by the firmware: the boot goes on
     kernel "$E"
@@ -681,16 +692,20 @@ case_capsules_refused() { # by the firmware: the boot goes on
     capsule a 11223344-0000-4000-8000-000000000000 0x50000 A1A2A3A4
     boots a.conf
 }
-case_factory_reset() { # the variables of the boot loader's go, once that is confirmed
+case_factory_reset() { # the variables of the boot loader's and systemd's go, but the OS's own request, once that is confirmed
+    local v
     case_order
+    for v in FactoryResetRequest Other; do json+=("{\"name\":\"$v\",\"guid\":\"$SYSTEMD\",\"attr\":7,\"data\":\"$(ucs2 yes)\"}"); done
     VARS=(LoaderFactoryResetVariables=yes LoaderEntryDefault=old.conf)
     STEPS="Factory reset:right,ret" RESTART=1
     boots new.conf
+    FOUND+=("systemd=FactoryResetRequest-$SYSTEMD")
 }
 case_factory_reset_not() {
     case_factory_reset
     STEPS="Factory reset:esc" RESTART=""
     boots old.conf
+    FOUND+=("systemd=FactoryResetRequest-$SYSTEMD Other-$SYSTEMD")
 }
 pad() { # <what the stand-in does>
     case_default
@@ -1107,6 +1122,18 @@ case_split_alone_luks_menu() { # from the menu, after a wrong one
     FOUND=("cmdline=console=ttyS0 entry=in rd.luks.name=${ID}7=root" "keys=root.key=$PASS")
     split
 }
+case_split_alone_luks_returns() { # an entry elsewhere starts without the volume, which opens again
+    menu "right,ret;Passphrase for:p,s,b,o,o,t,ret;is open:ret;did not start:ret,right,ret,p,s,b,o,o,t,ret,right,right,ret"
+    mkdir "$X/loader"
+    mv "$E/loader/entries" "$X/loader/"
+    returns "$E" c.conf
+    entry "$E/loader/loader.conf" "timeout menu-force" "default c.conf"
+    kernel "$X"
+    FS=luks
+    boots b.conf
+    FOUND+=("keys=luks-${ID}7.key=$PASS")
+    split
+}
 case_split_alone_macos() {
     case_order
     mkdir -p "$E/System/Library/CoreServices"
@@ -1348,6 +1375,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     # What systemd-boot adds for kernels before LoadFile2, and the entries it shows only when asked to.
     sed -i -E '/^cmdline=/{s/initrd=[^ ]* ?//g; s/= +/=/}; /^LoaderEntries=/{s/ auto-poweroff\>//; s/ auto-reboot( |$)/ /}; s/ +$//' "$d/found"
     [ -n "$SMBIOS" ] || sed -i '/^PCR 1=/d' "$d/found"
+    [ -n "$UPDATES" ] || [ "$WANT" != direct ] || sed -i '/^fwupd=/d' "$d/found"
     # A kernel and its first initrd, whose measurement systemd-boot has nothing to compare with.
     if [ "${d##*/}" = stub ] && [ -n "$TPM" ] && [ -e "$d/../esp/vmlinuz" ]; then
         grep -qxi "PCR 11=$(pcr "$(printf '.linux\0' | sum)" "$(sum < "$LINUX")" "$(printf '.initrd\0' | sum)" "$(sum < "$W/initrd-1")")" \

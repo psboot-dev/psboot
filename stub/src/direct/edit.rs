@@ -98,7 +98,7 @@ pub(super) fn edited(
         }
     }
     let boots = boots.ok_or(editor::NO_LINUX)?;
-    Ok((Source { boots, implied, ..source.clone() }, e))
+    Ok((Source { boots, implied, edited: true, ..source.clone() }, e))
 }
 
 /// What Tab finds for a line up to `before`: the words here, then a file on `root`.

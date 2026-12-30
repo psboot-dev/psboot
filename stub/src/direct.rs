@@ -21,6 +21,7 @@ mod reset;
 use crate::asks::{Asks, MENU, Shows};
 use crate::efi;
 use crate::file::{self, File, names};
+use crate::fs::{crypt, driver};
 use crate::key::Key;
 use crate::vars::{self, ucs2};
 use crate::{dt, tpm};
@@ -531,7 +532,8 @@ unsafe fn start(
     drop(counted);
     let counted = counts.map(|to| format!("{top}\\{to}"));
     let left = counts.and(e.tries).map(|(left, _)| left);
-    if e.next_boot {
+    // The firmware does not read what this stub's own driver does.
+    if e.next_boot && unsafe { driver::volume(bs, c.on.dev) }.is_none() {
         // As a program that is started from here gets them.
         let data: Vec<u8> = ready.options.iter().flat_map(|c| c.to_le_bytes()).collect();
         match unsafe { loaders::next(st, bs, c.on.dev, boots, &data) } {
@@ -544,8 +546,11 @@ unsafe fn start(
     }
     let ids = c.ids;
     let one_shot = e.one_shot.clone();
-    // Files are closed before it starts.
+    // The network's is on none.
+    let on = Some(c.on.dev).filter(|_| e.uki_url.is_none());
+    // Files are closed before it starts, and the volumes that it is not on locked.
     drop((c.on, c.esp));
+    crypt::lock(bs, |dev| on != Some(dev));
     let kli = unsafe { efi::protocol::<LoadedImageProtocol>(bs, ready.kernel, &LoadedImageProtocol::GUID) };
     if let Some(kli) = kli.filter(|_| !ready.options.is_empty()) {
         unsafe {

@@ -1,7 +1,7 @@
 //! All there is to boot, for the menu: the entries of every disk the firmware has, where nothing it does not read may
 //! have more; or what there is, where the stub is alone.
 use super::Why;
-use super::find::{Disk, GPT_START, Given, LUKS, List, Part, Source, besides, on_gpt, pick, start_of};
+use super::find::{Disk, GPT_START, Given, List, Part, Source, besides, on_gpt, pick, start_of};
 use super::loaders::{self, Found};
 use crate::devpath;
 use crate::efi::{self, Handles};
@@ -152,7 +152,7 @@ impl Looked<'_> {
     fn other(&mut self, b: &[u8], volume: usize, why: Option<Why>) {
         let v = &self.all.volumes[volume];
         let doubt = match (&v.fs, &v.root) {
-            _ if b.starts_with(LUKS) => {
+            _ if b.starts_with(psboot_luks::MAGIC) => {
                 self.all.locked = true;
                 None
             }
@@ -199,7 +199,7 @@ impl Looked<'_> {
                     }
                     bare => self.other(&b, volume, bare.map_or_else(Some, |part| part.map(|_| BARE))),
                 },
-                Err(why) if !self.alone && boot && !b.starts_with(LUKS) => return Err(why),
+                Err(why) if !self.alone && boot && !b.starts_with(psboot_luks::MAGIC) => return Err(why),
                 Err(why) => self.other(&b, volume, Some(why)),
             }
             unsafe { self.loaders(dev, volume, name) };

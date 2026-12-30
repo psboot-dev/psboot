@@ -89,6 +89,8 @@ pub fn with_keys(initrd: &Path, dev: &Path, args: &[String]) -> io::Result<PathB
     let of = |k: &Key| named(args.iter().map(String::as_str), &k.uuid, &k.name).to_string();
     let names: Vec<String> = keys.iter().map(|k| of(k)).collect();
     let files: Vec<_> = names.iter().zip(&keys).map(|(n, k)| (&n[..], &k.pass, &k.salt)).collect();
+    // It grows, which leaves a passphrase where it was.
+    let _wiping = psboot_rt::Wiping::on();
     let archive = archive(&files).ok_or_else(|| io::Error::other("passphrases that no initrd holds"))?;
     // A file of psboot's alone: one there before, a link say, is replaced.
     let out = PathBuf::from(KEYED);

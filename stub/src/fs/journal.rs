@@ -2,7 +2,7 @@
 //! ends where the journal starts over, and takes blocks that were given up since.
 use super::Bytes;
 use crate::efi::{le16, le32};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -100,6 +100,20 @@ pub fn replayed(from: Rc<dyn Bytes>) -> Result<Rc<dyn Bytes>, Status> {
 /// Blocks of a file in one piece: the first one's number in it, where that is, and how many.
 type Piece = (u64, u64, u64);
 
+/// The most blocks of a journal, as mke2fs has it.
+const BLOCKS: u64 = 10_240_000;
+/// The most bytes that say where they are, four for each and as many again, and the pieces they are in, about: a drive
+/// may have them go round for ever.
+const MAPS: u64 = 8 * BLOCKS;
+const PIECES: usize = 1 << 16;
+
+/// Where a file is, and the bytes read to know it.
+#[derive(Default)]
+struct Places {
+    pieces: Vec<Piece>,
+    read: u64,
+}
+
 const MAGIC: u32 = 0xc03b_3998;
 const DESCRIPTOR: u32 = 1;
 const COMMIT: u32 = 2;
@@ -112,49 +126,55 @@ impl Replayed {
         Ok(b)
     }
 
+    /// Block `n`, which says where more of a file is.
+    fn map(&self, n: u64, to: &mut Places) -> Result<Vec<u8>, Status> {
+        to.read += self.block;
+        if to.read > MAPS || to.pieces.len() > PIECES { Err(BAD) } else { self.block(n) }
+    }
+
     /// Where the file of an inode's `i_block` is.
     fn places(&self, i_block: &[u8]) -> Result<Vec<Piece>, Status> {
-        let mut to = vec![];
+        let mut to = Places::default();
         if le16(i_block, 0) == Some(EXTENTS) {
             self.extents(i_block, 5, &mut to)?;
-            return Ok(to);
+            return Ok(to.pieces);
         }
         for (i, b) in i_block.chunks_exact(4).enumerate() {
             self.mapped(le32(b, 0).unwrap_or_default(), i.saturating_sub(11), &mut to)?;
         }
-        Ok(to)
+        Ok(to.pieces)
     }
 
-    fn extents(&self, b: &[u8], depth: u16, to: &mut Vec<Piece>) -> Result<(), Status> {
+    fn extents(&self, b: &[u8], depth: u16, to: &mut Places) -> Result<(), Status> {
         let at = le16(b, 6).filter(|&d| le16(b, 0) == Some(EXTENTS) && d < depth).ok_or(BAD)?;
         let of = |hi: usize, lo: usize| Some(u64::from(le16(b, hi)?) << 32 | u64::from(le32(b, lo)?));
         for e in (1..=usize::from(le16(b, 2).ok_or(BAD)?)).map(|n| n * 12) {
             if at > 0 {
-                self.extents(&self.block(of(e + 8, e + 4).ok_or(BAD)?)?, at, to)?;
+                self.extents(&self.map(of(e + 8, e + 4).ok_or(BAD)?, to)?, at, to)?;
             } else {
                 let (first, len) = le32(b, e).zip(le16(b, e + 4)).ok_or(BAD)?;
-                to.push((first.into(), of(e + 6, e + 8).ok_or(BAD)?, len.into()));
+                to.pieces.push((first.into(), of(e + 6, e + 8).ok_or(BAD)?, len.into()));
             }
         }
         Ok(())
     }
 
     /// The next blocks of a file, `at` itself or those that the block there names, as ext3 has them.
-    fn mapped(&self, at: u32, level: usize, to: &mut Vec<Piece>) -> Result<(), Status> {
+    fn mapped(&self, at: u32, level: usize, to: &mut Places) -> Result<(), Status> {
         if at == 0 {
             return Ok(());
         }
         if level > 0 {
             return self
-                .block(at.into())?
+                .map(at.into(), to)?
                 .chunks_exact(4)
                 .try_for_each(|b| self.mapped(le32(b, 0).unwrap_or_default(), level - 1, to));
         }
-        match to.last_mut() {
+        match to.pieces.last_mut() {
             Some((_, start, n)) if *start + *n == u64::from(at) => *n += 1,
             last => {
                 let first = last.map_or(0, |(first, _, n)| *first + *n);
-                to.push((first, at.into(), 1));
+                to.pieces.push((first, at.into(), 1));
             }
         }
         Ok(())
@@ -180,7 +200,7 @@ impl Replayed {
         if start == 0 {
             return Ok(());
         }
-        if !(first..end).contains(&start) {
+        if !(first..end).contains(&start) || end > BLOCKS {
             return Err(BAD);
         }
         let (wide, summed) = (features & WIDE != 0, features & (CSUM[0] | CSUM[1]) != 0);
@@ -197,7 +217,7 @@ impl Replayed {
             place(n)
         };
         let tail = self.block as usize - 4;
-        let (mut taken, mut revoked) = (vec![], vec![]);
+        let (mut taken, mut revoked) = (BTreeMap::new(), BTreeSet::new());
         while let Ok(n) = next() {
             let b = self.block(n)?;
             if be32(&b, 0)? != MAGIC || be32(&b, 8)? != sequence {
@@ -211,7 +231,7 @@ impl Replayed {
                     };
                     for (block, escaped) in tags {
                         let Ok(from) = next() else { return Ok(()) };
-                        taken.push((block, (from, escaped)));
+                        taken.insert(block, (from, escaped));
                     }
                 }
                 REVOKE if whole(&b, tail) => {
@@ -220,8 +240,8 @@ impl Replayed {
                     revoked.extend(b.get(16..len).ok_or(BAD)?.chunks_exact(if wide { 8 } else { 4 }).map(of));
                 }
                 COMMIT if whole(&b, 16) => {
-                    self.blocks.extend(taken.drain(..));
-                    for n in revoked.drain(..) {
+                    self.blocks.append(&mut taken);
+                    for n in core::mem::take(&mut revoked) {
                         self.blocks.remove(&n);
                     }
                     sequence = sequence.wrapping_add(1);
