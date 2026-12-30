@@ -201,7 +201,11 @@ impl Ctrl {
     }
 
     fn set(&self, id: &str, k: &str, v: &str) -> bool {
-        self.ask(&format!("SET_NETWORK {id} {k} {v}")).starts_with("OK")
+        // Of its whole size at once: one that grew would leave a copy of `v`, which may be a passphrase.
+        let cmd = ["SET_NETWORK ", id, " ", k, " ", v].concat();
+        let ok = self.ask(&cmd).starts_with("OK");
+        psboot_rt::wipe_text(cmd);
+        ok
     }
 }
 

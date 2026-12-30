@@ -276,14 +276,6 @@ fn oem_string(t: &[u8], prefix: &str) -> Option<String> {
     smbios::oem_strings(t, prefix).next().map(crate::uki::decoded)
 }
 
-/// Whether this is a virtual machine, as systemd-boot tells: the CPU says it runs under a hypervisor, or
-/// SMBIOS does.
-pub fn virtual_machine() -> bool {
-    let cpu = fs::read_to_string("/proc/cpuinfo")
-        .is_ok_and(|c| c.lines().any(|l| l.starts_with("flags") && l.split_whitespace().any(|f| f == "hypervisor")));
-    cpu || fs::read(DMI).is_ok_and(|t| smbios::virtual_machine(&t))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

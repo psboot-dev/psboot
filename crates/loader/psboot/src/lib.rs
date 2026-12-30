@@ -153,9 +153,10 @@ fn setup(title: &'static str, plugins: Vec<&'static dyn Plugin>) {
     disk::umount(psboot_rt::MNT_C);
 }
 
-/// No menu, whatever its seconds: an entry or a shell is asked for, or a plugin says so.
+/// No menu, whatever is held and also with no root: psboot.menu= says none, an entry or a shell is asked for, or a
+/// plugin says so.
 fn never_menu(o: &Opts) -> bool {
-    o.entry.is_some() || o.shell || plugins().iter().any(|p| p.no_menu())
+    o.menu == Some(bli::DISABLED) || o.entry.is_some() || o.shell || plugins().iter().any(|p| p.no_menu())
 }
 
 /// No menu: one is not asked for, or [`never_menu`].
@@ -241,7 +242,7 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
         }
         match &dev {
             Ok(d) => each(|p| p.found(d)),
-            Err(e) if no_menu(&asked) => fail(e),
+            Err(e) if never_menu(&asked) => fail(e),
             Err(_) if menu::looking() => {}
             Err(e) => log!("{e}: nothing boots by itself"),
         }
@@ -277,7 +278,6 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
         let key = held(&mut o, dev.is_err(), keys);
         ui::beeps(bli::beep());
         screen = if no_menu(&o) { None } else { screen.or_else(|| Some(ui::start(|| load_modules("menu")))) };
-        firmware::auto();
         roots.extend(brought.take().unwrap_or_else(|| self::plugins().iter().flat_map(|p| p.roots()).collect()));
         // A plugin's root that it then did not bring.
         if let Ok(dev) = &dev
@@ -287,6 +287,7 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
             fail(format!("no entries from {}", o.root.as_deref().unwrap_or("the root")));
         }
         let args: Vec<String> = self::plugins().iter().flat_map(|p| p.arguments(&roots)).collect();
+        LATE.store(screen.is_none() && o.hidden && !never_menu(&o), Ordering::Relaxed);
         if let (None, Ok(dev)) = (&screen, &dev) {
             menu::pick_item(&roots, dev, &menu::wanted(&o));
         }
@@ -313,7 +314,6 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
                 log!("{e}, and no menu to pick one: {}", r.dev.display());
                 r.dev.clone()
             });
-            LATE.store(o.hidden && !never_menu(&o), Ordering::Relaxed);
             if o.shell {
                 mount(&dev).unwrap_or_else(|e| fail(format!("cannot mount {}: {e}", dev.display())));
                 shell_on_root();

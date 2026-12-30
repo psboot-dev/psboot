@@ -238,12 +238,13 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "sb-own, sb-unsigned, sb-uki, sb
         addons sb-shim psboot-test.addon=signed
         signed sb-shim
     fi
-    # In setup mode the keys in loader/keys/auto are enrolled (by efitools: OVMF refuses a PK sbvarsign signed).
+    # In setup mode the keys in loader/keys/ are enrolled from the menu, its last item before Advanced (by efitools: OVMF refuses a PK sbvarsign signed).
     cert-to-efi-sig-list -g "$KEY_OWNER" "$W/db.crt" "$W/db.esl"
     mmd -i "$W/esp.img" ::/loader/keys ::/loader/keys/auto
     for v in PK KEK db; do
         sign-efi-sig-list -k "$W/db.key" -c "$W/db.crt" $v "$W/db.esl" "$W/$v.auth" > /dev/null
         mcopy -i "$W/esp.img" "$W/$v.auth" ::/loader/keys/auto/
     done
-    SB=setup FW=uefi run sb-enroll "psboot: Secure Boot keys of auto enrolled; restarting" "psboot.root=LABEL=KESP psboot.entry=test.efi"
+    SB=setup FW=uefi STEPS="psboot: menu in text:end,up,ret;psboot: Enroll Secure Boot keys: auto?:right,ret" \
+        run sb-enroll "psboot: Secure Boot keys of auto enrolled; restarting" "psboot.root=LABEL=KESP psboot.ui=text"
 fi

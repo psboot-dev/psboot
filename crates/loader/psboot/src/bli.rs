@@ -3,7 +3,7 @@
 //! booted. And psboot's own PsbootOptionsOneShot.
 use crate::{Opts, Want, log};
 use psboot_formats::loader::{self, timeout};
-pub use psboot_formats::loader::{FOREVER, Mode};
+pub use psboot_formats::loader::{DISABLED, FOREVER};
 use psboot_rt::efivar;
 use std::path::Path;
 use std::sync::{Mutex, Once, OnceLock};
@@ -155,7 +155,7 @@ pub(crate) fn names() -> Vec<String> {
     let (a, c) = (now(), &conf_read().conf);
     let saved =
         |n: &Option<String>| if n.as_deref().is_some_and(loader::is_saved) { a.last.clone() } else { n.clone() };
-    let named = [a.entry.clone(), a.preferred.clone(), c.preferred.clone(), saved(&a.default), saved(&c.default)];
+    let named = [a.entry.clone(), saved(&a.preferred), saved(&c.preferred), saved(&a.default), saved(&c.default)];
     named.into_iter().chain([asked().sysfail.clone()]).flatten().collect()
 }
 

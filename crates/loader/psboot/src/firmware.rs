@@ -1,15 +1,11 @@
 //! The firmware's own, as systemd-boot offers them: its setup in Advanced, Power (psboot's menu where psboot
 //! stands in for it, [`Plugin::uefi_stand_in`]), and Secure Boot keys from loader/keys/ enrolled while it is in
 //! setup mode (loader.conf's secure-boot-enroll).
-use crate::bli::{self, Mode};
-use crate::{Picked, Place, Plugin, Power, fail, log, power, scratch, title, ui};
+use crate::{Picked, Place, Plugin, Power, bli, fail, log, power, title, ui};
 use psboot_formats::enroll as keys;
 use psboot_formats::loader::NO_SETUP;
 use psboot_formats::programs::TO_SETUP;
 use psboot_rt::efivar::{self, GLOBAL, SECURITY_DB};
-use std::fs;
-use std::io::ErrorKind;
-use std::time::{Duration, Instant};
 
 /// OsIndications' boot into the firmware's setup.
 const BOOT_TO_FW_UI: u64 = 1;
@@ -63,36 +59,6 @@ fn enroll(k: &bli::Keys) -> String {
     let off = bli::enroll().shut_down;
     log!("Secure Boot keys of {} enrolled; {}", k.name, if off { "shutting down" } else { "restarting" });
     power(if off { Power::Off } else { Power::Restart })
-}
-
-/// The keys named "auto", enrolled before the menu when it is safe or forced: where it is not safe, after the
-/// seconds loader.conf gives, a key in them stopping it. Once, also when the root came behind a menu and another
-/// starts, or psboot starts again. A failure is only logged: nobody may be there to answer.
-pub fn auto() {
-    let e = bli::enroll();
-    let Some(k) = offered().iter().find(|k| k.name.eq_ignore_ascii_case("auto")) else { return };
-    let safe = psboot_core::extras::virtual_machine();
-    if e.mode == Mode::Manual || !(safe || e.mode == Mode::Force) {
-        return;
-    }
-    if fs::File::create_new(scratch::ENROLLING).is_err_and(|e| e.kind() == ErrorKind::AlreadyExists) {
-        return;
-    }
-    if !safe && let Some(secs) = e.wait {
-        let text = keys::title(&k.name);
-        let mut said = ui::busy(title(), &text, &keys::waits(secs));
-        for left in (0..secs).rev() {
-            let second = Instant::now() + Duration::from_secs(1);
-            while Instant::now() < second {
-                if ui::key_held() {
-                    return log!("{}", keys::STOPPED);
-                }
-            }
-            said.say(title(), &text, &keys::waits(left));
-        }
-    }
-    log!("enrolling the Secure Boot keys of {}", k.name);
-    log!("{}", enroll(k));
 }
 
 impl Plugin for Firmware {

@@ -32,7 +32,8 @@ none does, or the last two say 0 (`menu-hidden`), there is no menu, as in system
   unless `psboot.root=` names another
 
 loader.conf as systemd-boot reads it, with the keys in `loader/keys/` beside it, from the ESP psboot was started from;
-where that has neither, from the root the menu starts on:
+where that has neither, from the root the menu starts on. Only the keys on that ESP are enrolled by themselves
+(`secure-boot-enroll`), by psboot-stub; the others from the menu:
 
 - `preferred`, `default`, `editor`, `auto-entries`, `auto-firmware`, `auto-reboot`, `auto-poweroff`
 - `beep`: a PC's speaker; not under Secure Boot
@@ -55,7 +56,7 @@ without it the default is as if none was named.
 | `psboot.dir=` | its directory: `<file system>` for `psboot/` at its top, `<file system>:<directory>` for that directory (`UUID=` for one whose label has a `:`); else the EFI variables name the partition; psboot-stub, as the boot loader, adds `psboot.dir=PARTUUID=<its partition>` for a Linux that cannot read those; kernel command line only |
 | `psboot.open=` | what the menu of psboot-stub leaves to psboot's Linux, which it adds: `advanced`, `boot:<partition's GUID>/<entry>` and the like; kernel command line only |
 | `psboot.entry=` | the entry to boot, by its file name, not its place in the menu; or `auto-windows`. An entry asked for by name, by `bootctl`, `systemctl` and `loader.conf` too, is looked for on the root to boot, then on the other partitions of the disk psboot was started from, then on the other disks; only on the one `psboot.root=` names where that is given |
-| `psboot.menu=` | seconds the menu waits; 0 for no menu, whatever is held |
+| `psboot.menu=` | seconds the menu waits, or `menu-force` (no countdown) or `menu-hidden` (a key held shows it), as in loader.conf; 0 or `menu-disabled` for no menu, whatever is held |
 | `psboot.wait=` | seconds to wait for the root (30); with a menu to show, it comes once the devices settled (no device came or went and no driver loaded for a second, 3 s at most) and the root is looked for behind it: one that comes before anything is pressed there is the one to boot, as if found in time. A root without entries does once the devices settled, else after 5 s |
 | `psboot.shell` | a shell on the console; not under Secure Boot |
 | `psboot.theme=` | the theme `themes/<name>/` in its directory: psboot's own (`theme.toml`) or a BURG theme (`theme`), see [themes.md](themes.md); this repository's `themes/` has `classic` and `light`, the release has none |

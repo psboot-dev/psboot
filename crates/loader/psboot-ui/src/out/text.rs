@@ -264,7 +264,9 @@ fn text(
     let longest = items.iter().map(|i| wide(&named(i))).max().unwrap_or(0);
     let row = |i: usize, inner: usize| {
         let (title, end) = (named(&items[i]), fit(&ends[i], ends_w));
-        filled(&title, inner.saturating_sub(gap + ends_w)) + &" ".repeat(gap + ends_w - wide(&end)) + &end
+        let room = inner.saturating_sub(gap + ends_w);
+        let title = if items[i].drive.is_some() { fit_drive(&title, room) } else { title };
+        filled(&title, room) + &" ".repeat(gap + ends_w - wide(&end)) + &end
     };
     let shown = first..(first + room).min(items.len());
     let lit = |i: usize, r: String| if i == sel { format!("\x1b[7m{r}\x1b[0m") } else { r };
@@ -523,6 +525,15 @@ pub(super) fn fit(s: &str, w: usize) -> String {
             used <= w
         })
         .collect()
+}
+
+/// [`fit`] for a row that ends with a drive's name, "<model> (<device>)": the device stays, which alone tells two drives
+/// of one model apart.
+fn fit_drive(s: &str, w: usize) -> String {
+    match s.rfind(" (") {
+        Some(at) if wide(s) > w && wide(&s[at..]) < w => fit(&s[..at], w - wide(&s[at..]) - 1) + "…" + &s[at..],
+        _ => fit(s, w),
+    }
 }
 
 /// `s` for a terminal, which would act on a control character (ESC above all): each is a `?`, but line breaks
@@ -852,10 +863,28 @@ mod tests {
         assert!(s[6].starts_with(" │*   Other") && s.contains(&"   Type its name".to_string()), "{s:?}");
     }
 
+    #[test]
+    fn two_drives_of_one_model() {
+        let of = |dev: &str| Item {
+            title: format!("Erase the whole drive: Samsung SSD 970 EVO Plus 1TB ({dev})"),
+            value: "All, 499 GB".into(),
+            drive: Some(crate::menu::Drive { name: String::new(), value: String::new(), parts: vec![] }),
+            ..Item::default()
+        };
+        let items = [of("nvme0n1"), of("nvme1n1")];
+        for style in [SD, GRUB] {
+            let s = text(style, (25, 80), None, "Where?", "", &items, 0, None, &[], None, bind::BACK | bind::LIST);
+            for dev in ["… (nvme0n1) ", "… (nvme1n1) "] {
+                assert!(rows(&s).iter().any(|r| r.contains(dev) && r.contains("All, 499 GB")), "{dev}: {s}");
+            }
+        }
+    }
+
     /// What an erase destroys is there in full, the list's last rows giving way to it, and `…` where it cannot be.
     #[test]
     fn what_a_list_says_wraps() {
-        let gone = "All of it goes: EFI system partition, Microsoft reserved partition, Windows, Windows RE, Data.";
+        let gone =
+            "All on it is erased: EFI system partition, Microsoft reserved partition, Windows, Windows RE, Data.";
         let items: Vec<Item> =
             (0..20).map(|i| Item { title: format!("Row {i}"), root: gone.into(), ..Item::default() }).collect();
         for style in [SD, GRUB] {

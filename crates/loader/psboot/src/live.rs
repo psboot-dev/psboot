@@ -37,7 +37,7 @@ impl Plugin for Live {
     }
 
     fn items(&self, place: Place) -> Vec<ui::Item> {
-        if place != Place::Advanced || install::installer().is_some() || !offered(policy().typed_boot, init()) {
+        if place != Place::Advanced || install::installer().is_some() || !(policy().typed_boot && init()) {
             return vec![];
         }
         let look = ui::Look::system("play", ITEM, ui::accent::SYSTEM);
@@ -54,11 +54,6 @@ impl Plugin for Live {
         flow(&mut Ui::default(), &install::found, &mut boot);
         Picked::Nothing
     }
-}
-
-/// Whether an image can be tried: not when locked down, and with psboot's live /init (`init`).
-pub(crate) fn offered(typed_boot: bool, init: bool) -> bool {
-    typed_boot && init
 }
 
 /// Whether psboot's live /init is there.

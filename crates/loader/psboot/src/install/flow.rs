@@ -55,20 +55,22 @@ pub(crate) fn again(look: &dyn Fn() -> Found, old: &Found) -> Found {
     Found { changed: old.changed, ..look() }
 }
 
-/// The screens, from the image to the install's end; `look` reads the drives and the stores. `live` boots an image to
-/// try it, and says why not; None: none is offered to try.
+/// The screens, from the image to the install's end; `look` reads the drives and the stores, `connect` looks for the
+/// network and gives its interface. `live` boots an image to try it, and says why not; None: none is offered to try.
 pub(crate) fn flow(
     s: &mut dyn Screens,
     i: &dyn Installer,
     look: &dyn Fn() -> Found,
-    net: Option<&str>,
+    connect: &dyn Fn() -> Option<String>,
     live: Option<Boots>,
 ) -> Outcome {
+    let net = connect();
     s.busy("Looking for images");
     let mut found = look();
     let known = i.images();
     let (image, typed, way, place, backend) = (None, None, None, None, None);
-    let mut flow = Flow { s, i, look, found: &mut found, net, live, known, image, typed, way, place, fs: 0, backend };
+    let mut flow =
+        Flow { s, i, look, found: &mut found, connect, net, live, known, image, typed, way, place, fs: 0, backend };
     let mut at = SYSTEM;
     let o = loop {
         let next = match at {
@@ -194,7 +196,8 @@ struct Flow<'a, 'b> {
     i: &'a dyn Installer,
     look: &'a dyn Fn() -> Found,
     found: &'a mut Found,
-    net: Option<&'a str>,
+    connect: &'a dyn Fn() -> Option<String>,
+    net: Option<String>,
     live: Option<Boots<'b>>,
     known: Vec<Known>,
     image: Option<Image>,
@@ -253,7 +256,7 @@ impl Flow<'_, '_> {
     /// Where `m` comes from.
     fn from(&self, m: &Image) -> String {
         let on = m.stored.join(", ");
-        match (m.stored.is_empty(), m.offline, self.net) {
+        match (m.stored.is_empty(), m.offline, &self.net) {
             (true, _, Some(_)) => format!("{}, from the network", m.image),
             (true, _, None) => format!("{}. {NO_NETWORK}", m.image),
             (false, true, _) => format!("{}, stored on {on}", m.image),
@@ -269,7 +272,12 @@ impl Flow<'_, '_> {
         m.stored.is_empty() && self.net.is_none()
     }
 
+    /// The network looked for again; says so when there is still none.
     fn no_network(&mut self) {
+        self.net = (self.connect)();
+        if self.net.is_some() {
+            return;
+        }
         let note = format!("Connect to a network, or {}.", self.i.words().store_how_in_menu());
         self.s.tell("No network", &note);
     }
@@ -556,7 +564,7 @@ impl Flow<'_, '_> {
         };
         let (name, on) = (image.name.clone(), model(drive));
         self.rail(INSTALL);
-        match run(self.s, self.i, &text, &format!("Installing {name} on {on}"), self.net) {
+        match run(self.s, self.i, &text, &format!("Installing {name} on {on}"), self.net.as_deref()) {
             Ok(()) => {}
             Err(Outcome::Nothing) => return Next::Step(CHECK),
             Err(o) => return Next::End(o),
@@ -613,7 +621,7 @@ fn ways(n: usize, t: &Shown, name: &str) -> Vec<(Way, Line)> {
             v.push((Way::Free(n), Line { drive: drive(), picks, pick, ..line(FREE, "", "") }));
         }
         (None, None) => {
-            let l = line(ERASE, format!("{first}{}", gone(d)), "");
+            let l = line(ERASE, format!("{first}{}", lost(d, "it")), "");
             v.push((Way::Erase(n), Line { drive: drive(), parts: bar(d, name, &Change::All), ..l }));
         }
     }
@@ -627,11 +635,11 @@ fn ways(n: usize, t: &Shown, name: &str) -> Vec<(Way, Line)> {
     v
 }
 
-/// What erasing `d` loses.
-fn gone(d: &Drive) -> String {
+/// What erasing `d`, called `on`, loses.
+fn lost(d: &Drive, on: &str) -> String {
     match contents(d).as_str() {
-        "blank" => "It is blank".into(),
-        c => format!("All on it is erased: {c}"),
+        "blank" => format!("Nothing is on {on}"),
+        c => format!("All on {on} is erased: {c}"),
     }
 }
 
@@ -644,11 +652,8 @@ fn confirmation(image: &Image, drive: &Drive, target: &Target, place: &Place) ->
         Place::Erased => {
             let what = if target.what.is_empty() { "drive" } else { target.what.as_str() };
             let erase = format!("Erase the {what} and install");
-            let lost = match contents(drive).as_str() {
-                "blank" => format!("{on} is blank"),
-                c => format!("All on {on} is erased: {c}"),
-            };
-            (format!("{lost}. Then {name} is installed on it."), Line { warn: true, ..line(erase, UNDONE, "") })
+            let about = format!("{}. Then {name} is installed on it.", lost(drive, &on));
+            (about, Line { warn: true, ..line(erase, UNDONE, "") })
         }
         Place::Free(r, gib) => {
             let what = format!(
@@ -688,8 +693,7 @@ pub(crate) fn download(
         return None;
     }
     loop {
-        let lines: Vec<Line> =
-            usable.iter().map(|p| line(part_title(p), part_about(found, p), "disk").value(size(p.size))).collect();
+        let lines: Vec<Line> = usable.iter().map(|p| line(part_title(p), part_about(found, p), "disk")).collect();
         let n = s.choose(&format!("Save {name} on"), &lines, 0)?;
         match save(s, i, usable[n], image, name, live, false) {
             Saved::Back => continue,

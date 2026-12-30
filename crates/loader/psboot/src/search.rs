@@ -1,4 +1,4 @@
-use crate::{Opts, Root, bli, disk, each, log, menu, modules, no_menu, opts, plugins};
+use crate::{Opts, Root, bli, disk, each, log, menu, modules, never_menu, no_menu, opts, plugins};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
@@ -247,7 +247,7 @@ pub(crate) fn default_root(o: &Opts) -> Result<PathBuf, String> {
         (None, Some(r)) => format!("psboot.root={r} not"),
         (None, None) => "no root".into(),
     };
-    let menu = !no_menu(o);
+    let menu = !never_menu(o);
     let mut search = Search::new(wait, Instant::now());
     if let Some(dev) = wait_for(&specs, find, &mut search, first_wait(wait, menu), menu) {
         return Ok(dev);
