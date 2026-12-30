@@ -8,7 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-psboot-chain = { workspace = true, features = ["alloc"] }
+psboot-chain.workspace = true
 psboot-formats.workspace = true
 
 [target.'cfg(unix)'.dependencies]

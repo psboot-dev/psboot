@@ -13,12 +13,12 @@ fn path(p: &str) -> String {
     }
 }
 
-/// An entry as GRUB's editor shows one: `word` (linux, or uki) with `kernel`, its [`path`], and the arguments it would
-/// boot with (`now`), then one initrd line naming every initrd.
+/// An entry as GRUB's editor shows one: `word` (linux, or uki) with `kernel` and the arguments it would boot with
+/// (`now`), then one initrd line naming every initrd; the files by their [`path`].
 fn entry_lines(word: &str, kernel: Option<&str>, initrds: &[String], now: &str) -> Vec<String> {
     let mut lines: Vec<String> = kernel.map(|f| format!("{word} {f} {now}")).into_iter().collect();
     if !initrds.is_empty() {
-        lines.push(format!("initrd {}", initrds.iter().map(|p| path(p)).collect::<Vec<_>>().join(" ")));
+        lines.push(format!("initrd {}", initrds.join(" ")));
     }
     lines
 }
@@ -63,9 +63,9 @@ pub(super) fn edit(o: &Opts, args: &[String], a: &At) -> Option<Edited> {
     edited
 }
 
-/// Entry `a`'s title, its kernel as its line names it, and its lines in the editor, its root on /mnt; None, and a note,
+/// Entry `a`'s title, its files as its lines name them, and its lines in the editor, its root on /mnt; None, and a note,
 /// when it is not there.
-fn to_edit(o: &Opts, args: &[String], a: &At) -> Option<(String, String, Vec<String>)> {
+fn to_edit(o: &Opts, args: &[String], a: &At) -> Option<(String, Vec<String>, Vec<String>)> {
     let (list, at) = match crate::entry_on(&a.dev, &a.name, &a.id) {
         Ok(found) => found,
         Err(e) => {
@@ -77,9 +77,10 @@ fn to_edit(o: &Opts, args: &[String], a: &At) -> Option<(String, String, Vec<Str
     let (c, e) = &list[at];
     let word = if e.linux.is_empty() { "uki" } else { "linux" };
     let now = crate::arguments(o, args, &a.dev, bls::options(e)).0.join(" ");
-    let had = bls::entry_files(e).first().map(|f| path(f));
-    let lines = entry_lines(word, had.as_deref(), &e.initrd, &now);
-    Some((bls::title(c, e), had.unwrap_or_default(), lines))
+    let kernel = bls::entry_files(e).first().map(|f| path(f));
+    let initrds: Vec<String> = e.initrd.iter().map(|p| path(p)).collect();
+    let lines = entry_lines(word, kernel.as_deref(), &initrds, &now);
+    Some((bls::title(c, e), kernel.into_iter().chain(initrds).collect(), lines))
 }
 
 /// The editor's shell, with the root on `dev` off /mnt until it ends; false when the root cannot go back.

@@ -1,5 +1,5 @@
 //! The firmware's TPM, through EFI_TCG2_PROTOCOL, when it has one.
-use crate::efi::{free_pages, pages};
+use alloc::vec::Vec;
 use core::ffi::c_void;
 use uefi_raw::table::boot::BootServices;
 use uefi_raw::{Guid, Status, guid};
@@ -64,16 +64,8 @@ pub unsafe fn active_banks(bs: &BootServices) -> u32 {
     }
 }
 
-#[repr(C, packed)]
-struct EventHeader {
-    size: u32,
-    version: u16,
-    pcr: u32,
-    kind: u32,
-}
-
-/// EFI_TCG2_EVENT: its size, header and data.
-const EVENT_HEAD: usize = 4 + size_of::<EventHeader>();
+/// EFI_TCG2_EVENT_HEADER: its size, its version, the PCR and the event's kind.
+const HEADER: u32 = 4 + 2 + 4 + 4;
 
 const EV_SEPARATOR: u32 = 4;
 const EV_EVENT_TAG: u32 = 6;
@@ -105,18 +97,10 @@ pub unsafe fn failed(bs: &BootServices, pcr: u32) -> bool {
 unsafe fn log(bs: &BootServices, pcr: u32, kind: u32, data: &[u8], what: &[&[u8]]) -> bool {
     unsafe {
         let Some((t, _)) = find(bs) else { return false };
-        let size = EVENT_HEAD + what.iter().map(|w| w.len()).sum::<usize>();
-        let Ok(p) = pages(bs, size) else { return false };
-        let header = EventHeader { size: size_of::<EventHeader>() as u32, version: 1, pcr, kind };
-        p.cast::<u32>().write_unaligned(size as u32);
-        p.add(4).cast::<EventHeader>().write_unaligned(header);
-        let mut at = p.add(EVENT_HEAD);
-        for w in what {
-            at.copy_from_nonoverlapping(w.as_ptr(), w.len());
-            at = at.add(w.len());
-        }
-        let ok = ((*t).hash_log_extend)(t, 0, data.as_ptr() as u64, data.len() as u64, p.cast()) == Status::SUCCESS;
-        free_pages(bs, p, size);
-        ok
+        // EFI_TCG2_EVENT: its size, header and data.
+        let size = 4 + HEADER + what.iter().map(|w| w.len()).sum::<usize>() as u32;
+        let head = [&size.to_le_bytes()[..], &HEADER.to_le_bytes(), &[1, 0], &pcr.to_le_bytes(), &kind.to_le_bytes()];
+        let event: Vec<u8> = head.iter().chain(what).flat_map(|b| b.iter().copied()).collect();
+        ((*t).hash_log_extend)(t, 0, data.as_ptr() as u64, data.len() as u64, event.as_ptr().cast()) == Status::SUCCESS
     }
 }

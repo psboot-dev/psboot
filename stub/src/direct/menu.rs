@@ -328,10 +328,11 @@ enum Pick {
 
 /// Why the menu is that of psboot's Linux whatever is attached: `esp` is psboot's partition.
 pub(super) fn settled(bs: &BootServices, asks: &Asks, esp: &File) -> Option<Why> {
+    let turn = || asks.words().filter_map(|w| w.strip_prefix("psboot.rotate=")).last().filter(|v| !v.is_empty());
     match () {
         _ if asks.alone.is_some() => None,
         _ if !console::has_screen(bs) => Some("the firmware has no screen"),
-        _ if console::upright(bs) && !asks.words().any(|w| w.starts_with("psboot.rotate=")) => {
+        _ if console::upright(bs) && turn().is_none() => {
             Some("a screen higher than wide, which Linux knows how to turn")
         }
         _ if esp.has("\\psboot\\connection.json") || plugged(bs, esp) => {
@@ -570,17 +571,6 @@ const EDITOR: &str = "the editor";
 const SHELL_TITLE: &str = "the command line";
 const THEMES: &str = "the themes";
 
-/// [`to_come`] for a key that leaves something to psboot's Linux.
-fn leaving(c: &Choice) -> Option<String> {
-    let title = match c {
-        Choice::Edit(_) => EDITOR,
-        Choice::Shell(_) => SHELL_TITLE,
-        Choice::Hot(Hot::Themes, _) => THEMES,
-        _ => return None,
-    };
-    Some(to_come(title))
-}
-
 /// How the menu shows.
 #[derive(Default)]
 struct Resume {
@@ -712,12 +702,11 @@ impl Up<'_> {
             news: &|| self.news(),
             hot: &|h, sel| ui::typed_key(h, sel, &kinds, &keys),
             leaving: &|c| match c {
-                Choice::Edit(_) if self.asks.alone.is_some() => None,
                 Choice::Boot(i) | Choice::Waited(i) => match does.get(i.wrapping_sub(groups.len())) {
                     Some(More::Open(_, title)) if self.asks.alone.is_none() => Some(to_come(title)),
                     _ => None,
                 },
-                c => leaving(c),
+                c => self.leaving(c),
             },
             ..Default::default()
         });
@@ -760,7 +749,8 @@ impl Up<'_> {
         let on = &self.s.all.on[r.at.0].part;
         let of = &on.list[r.at.1];
         let pass = unsafe { super::here(self.st, self.bs, li, asks) }.map(|h| h.options.pass).unwrap_or_default();
-        let mut lines = edit::lines(&on.root, of, &pass);
+        let had = edit::files(&on.root, of);
+        let mut lines = edit::lines(&on.root, of, &had, &pass);
         let mut note = String::from("For this boot only");
         loop {
             let complete = |before: &str| edit::complete(self.bs, &on.root, before);
@@ -768,7 +758,7 @@ impl Up<'_> {
                 return None;
             };
             lines = l;
-            match edit::edited(of, &lines, |f| Some(resolve(&on.root, f).ok()??.0)) {
+            match edit::edited(of, &lines, &had, |f| Some(resolve(&on.root, f).ok()??.0)) {
                 Ok(e) => {
                     psboot_rt::log!("{} as edited: {}", r.title, lines.join("; "));
                     return Some(e);
@@ -790,10 +780,7 @@ impl Up<'_> {
             back: true,
             shell: commands(self.asks),
             hot: &|h, sel| ui::typed_key(h, sel, &kinds, &keys),
-            leaving: &|c| match c {
-                Choice::Edit(_) if self.asks.alone.is_some() => None,
-                c => leaving(c),
-            },
+            leaving: &|c| self.leaving(c),
             ..Default::default()
         });
         match choice {
@@ -804,6 +791,18 @@ impl Up<'_> {
             Choice::Hot(h, _) => self.ended(h, self.name(g.head)),
             _ => Pick::Again(self.name(g.head)),
         }
+    }
+
+    /// [`to_come`] for a key that leaves something to psboot's Linux.
+    fn leaving(&self, c: &Choice) -> Option<String> {
+        let title = match c {
+            _ if self.asks.alone.is_some() => return None,
+            Choice::Edit(_) => EDITOR,
+            Choice::Shell(_) => SHELL_TITLE,
+            Choice::Hot(Hot::Themes, _) => THEMES,
+            _ => return None,
+        };
+        Some(to_come(title))
     }
 
     /// A typed key that ended the menu on the item `on`: its page, or the machine restarts or shuts down.

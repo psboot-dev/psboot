@@ -71,9 +71,8 @@ pub unsafe fn previous(bs: &BootServices) -> Result<&'static [u8], Status> {
         if (bs.locate_device_path)(&LoadFile2Protocol::GUID, &mut dp, &mut h) != Status::SUCCESS {
             return Ok(&[]);
         }
-        let mut lf: *mut c_void = null_mut();
-        ok((bs.handle_protocol)(h, &LoadFile2Protocol::GUID, &mut lf))?;
-        let lf = lf as *mut LoadFile2Protocol;
+        let gone = Status::NOT_FOUND;
+        let lf = crate::efi::protocol::<LoadFile2Protocol>(bs, h, &LoadFile2Protocol::GUID).ok_or(gone)?;
         let mut len = 0;
         match ((*lf).load_file)(lf, dp, Boolean(0), &mut len, null_mut()) {
             Status::BUFFER_TOO_SMALL => {}
@@ -81,8 +80,7 @@ pub unsafe fn previous(bs: &BootServices) -> Result<&'static [u8], Status> {
         }
         let buf = pages(bs, len)?;
         ok(((*lf).load_file)(lf, dp, Boolean(0), &mut len, buf as *mut c_void))?;
-        let mut path: *mut c_void = null_mut();
-        ok((bs.handle_protocol)(h, &DevicePathProtocol::GUID, &mut path))?;
+        let path = crate::efi::protocol::<c_void>(bs, h, &DevicePathProtocol::GUID).ok_or(gone)?;
         ok((bs.uninstall_protocol_interface)(h, &DevicePathProtocol::GUID, path))?;
         Ok(core::slice::from_raw_parts(buf, len))
     }

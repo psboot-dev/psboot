@@ -48,7 +48,7 @@ impl Typed {
         if !WORDS.contains(&word) {
             return None;
         }
-        Some(if locked { Err(REFUSED.into()) } else { editor::line(word, rest, "").and_then(|l| self.take(l)) })
+        Some(if locked { Err(REFUSED.into()) } else { editor::line(word, rest, &[""; 0]).and_then(|l| self.take(l)) })
     }
 
     fn take(&mut self, line: Line) -> Result<(), String> {
@@ -97,8 +97,8 @@ pub(crate) fn no_initrd() -> Result<PathBuf, String> {
 }
 
 /// What an entry's lines boot, as its editor has them, each one of the commands here, their files on `root`. `had`: the
-/// file its line named, which may have spaces.
-pub(crate) fn lines(root: Option<PathBuf>, lines: &[String], had: &str, locked: bool) -> Result<Edited, String> {
+/// files its lines named, which may have spaces.
+pub(crate) fn lines(root: Option<PathBuf>, lines: &[String], had: &[String], locked: bool) -> Result<Edited, String> {
     let mut t = Typed { root, ..Default::default() };
     for l in editor::lines(lines, &WORDS, had)? {
         if locked {
@@ -110,7 +110,7 @@ pub(crate) fn lines(root: Option<PathBuf>, lines: &[String], had: &str, locked: 
 }
 
 /// The files an entry's lines name, as a plugin's `fetch` takes them: every one of an initrd line, the one of another.
-pub(crate) fn named(lines: &[String], had: &str) -> Vec<String> {
+pub(crate) fn named(lines: &[String], had: &[String]) -> Vec<String> {
     let all = editor::lines(lines, &WORDS, had).into_iter().flatten().flat_map(|l| match l {
         Line::Initrd(all) => all,
         Line::Boots(_, file, _) => vec![file],
@@ -205,17 +205,17 @@ mod tests {
         let d = dir("lines");
         let (k, i) = (d.join("boot/vmlinuz-2"), d.join("boot/initrd.img"));
         let entry = [format!(" linux {}  quiet rw", k.display()), String::new(), format!("initrd {}", i.display())];
-        assert_eq!(named(&entry, ""), [k.display().to_string(), i.display().to_string()]);
+        assert_eq!(named(&entry, &[]), [k.display().to_string(), i.display().to_string()]);
         let files = (k.clone(), i.clone(), vec!["quiet".to_string(), "rw".into()]);
-        assert_eq!(lines(None, &entry, "", false), Ok(Edited { files, named: k }));
+        assert_eq!(lines(None, &entry, &[], false), Ok(Edited { files, named: k }));
         let two = ["uki /a.efi quiet".to_string(), "initrd /one.img  /two.img".into()];
-        assert_eq!(named(&two, ""), ["/a.efi", "/one.img", "/two.img"]);
+        assert_eq!(named(&two, &[]), ["/a.efi", "/one.img", "/two.img"]);
         // The entry's own kernel by a name with a space, as its line shows it.
         let spaced = d.join("boot/my os");
         fs::write(&spaced, "").unwrap();
-        let had = spaced.display().to_string();
-        let own = [format!("linux {had} quiet"), entry[2].clone()];
-        assert_eq!(named(&own, &had)[0], had);
+        let had = [spaced.display().to_string()];
+        let own = [format!("linux {} quiet", had[0]), entry[2].clone()];
+        assert_eq!(named(&own, &had)[0], had[0]);
         let files = (spaced.clone(), i, vec!["quiet".to_string()]);
         assert_eq!(lines(None, &own, &had, false), Ok(Edited { files, named: spaced }));
         for (bad, why) in [
@@ -223,12 +223,12 @@ mod tests {
             ("linux /no/kernel", "/no/kernel: no such file"),
             ("initrd", "initrd <file>"),
         ] {
-            assert_eq!(lines(None, &[entry[0].clone(), bad.into()], "", false), Err(why.into()));
+            assert_eq!(lines(None, &[entry[0].clone(), bad.into()], &[], false), Err(why.into()));
         }
-        assert_eq!(lines(None, &[], "", false), Err("no linux yet".into()));
+        assert_eq!(lines(None, &[], &[], false), Err("no linux yet".into()));
         // Under Secure Boot an edited entry does not boot, whatever its lines.
-        assert_eq!(lines(None, &entry, "", true), Err(REFUSED.into()));
-        assert_eq!(lines(None, &[], "", true), Err(REFUSED.into()));
+        assert_eq!(lines(None, &entry, &[], true), Err(REFUSED.into()));
+        assert_eq!(lines(None, &[], &[], true), Err(REFUSED.into()));
         fs::remove_dir_all(d).unwrap();
     }
 

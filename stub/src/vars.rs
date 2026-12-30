@@ -206,7 +206,6 @@ unsafe fn delete(rt: &RuntimeServices, vendor: &Guid, name: &[u16]) -> Result<()
 }
 
 /// Removes `vendor`'s variable `name`, by the attributes it has, as some firmwares want.
-#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 pub unsafe fn erase(st: &SystemTable, vendor: &Guid, name: &str) {
     if let Some((attr, _)) = unsafe { read_all(st, vendor, name) } {
         let _ = unsafe { set_as(st, vendor, name, attr, &[]) };
@@ -216,37 +215,34 @@ pub unsafe fn erase(st: &SystemTable, vendor: &Guid, name: &str) {
 /// Removes what psboot sets from Linux and systemd-boot for one boot only, when an earlier boot with psboot as the
 /// loader left it non-volatile: another loader cannot set its volatile one over it. A volatile one it just set
 /// stays.
-pub unsafe fn forget_earlier(st: &SystemTable, bs: &BootServices) {
+pub unsafe fn forget_earlier(st: &SystemTable) {
     unsafe {
         let rt = &*st.runtime_services;
-        unset_non_volatile(rt, bs, &b"LoaderEntries\0".map(u16::from));
-        unset_non_volatile(rt, bs, &b"LoaderEntrySelected\0".map(u16::from));
-        unset_non_volatile(rt, bs, &b"LoaderBootCountPath\0".map(u16::from));
+        unset_non_volatile(rt, &b"LoaderEntries\0".map(u16::from));
+        unset_non_volatile(rt, &b"LoaderEntrySelected\0".map(u16::from));
+        unset_non_volatile(rt, &b"LoaderBootCountPath\0".map(u16::from));
     }
 }
 
 /// Removes `name` (with its NUL) when it is non-volatile.
-unsafe fn unset_non_volatile(rt: &RuntimeServices, bs: &BootServices, name: &[u16]) {
+unsafe fn unset_non_volatile(rt: &RuntimeServices, name: &[u16]) {
     unsafe {
-        if attributes(rt, bs, name).is_ok_and(|a| a.contains(VariableAttributes::NON_VOLATILE)) {
+        if attributes(rt, name).is_ok_and(|a| a.contains(VariableAttributes::NON_VOLATILE)) {
             let _ = delete(rt, &LOADER, name);
         }
     }
 }
 
 /// The attributes of `name` (with its NUL), as a whole read of it reports.
-unsafe fn attributes(rt: &RuntimeServices, bs: &BootServices, name: &[u16]) -> Result<VariableAttributes, Status> {
+unsafe fn attributes(rt: &RuntimeServices, name: &[u16]) -> Result<VariableAttributes, Status> {
     unsafe {
         let (mut n, mut attr) = (0, VariableAttributes::empty());
         match (rt.get_variable)(name.as_ptr(), &LOADER, &mut attr, &mut n, null_mut()) {
             Status::BUFFER_TOO_SMALL => {}
             s => return Err(s),
         }
-        let len = n;
-        let buf = efi::pages(bs, len)?;
-        let read = (rt.get_variable)(name.as_ptr(), &LOADER, &mut attr, &mut n, buf.cast());
-        efi::free_pages(bs, buf, len);
-        efi::ok(read).map(|()| attr)
+        let mut buf = vec![0u8; n];
+        efi::ok((rt.get_variable)(name.as_ptr(), &LOADER, &mut attr, &mut n, buf.as_mut_ptr())).map(|()| attr)
     }
 }
 
@@ -274,10 +270,10 @@ pub unsafe fn starting(st: &SystemTable) {
 
 /// What the OS that boots from here is told, as systemd-boot tells it: the `entries`, the one `selected`, the file
 /// `counted` whose name counts this boot, and when the OS starts. For this boot only.
-pub unsafe fn direct(st: &SystemTable, bs: &BootServices, entries: &[String], selected: &str, counted: Option<&str>) {
+pub unsafe fn direct(st: &SystemTable, entries: &[String], selected: &str, counted: Option<&str>) {
     unsafe {
         let rt = &*st.runtime_services;
-        forget_earlier(st, bs);
+        forget_earlier(st);
         let list: Vec<u16> = entries.iter().flat_map(|e| ucs2(e)).collect();
         set(rt, &ucs2("LoaderEntries"), &list, true);
         set(rt, &ucs2("LoaderEntrySelected"), &ucs2(selected), true);
@@ -335,7 +331,6 @@ pub unsafe fn keep(st: &SystemTable, name: &str, text: Option<&str>) -> Result<(
 }
 
 /// Sets `vendor`'s variable `name`.
-#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 pub unsafe fn set_as(
     st: &SystemTable,
     vendor: &Guid,
@@ -348,13 +343,11 @@ pub unsafe fn set_as(
 }
 
 /// Sets the firmware's variable `name`, which outlives this boot.
-#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 pub unsafe fn set_firmware(st: &SystemTable, name: &str, data: &[u8]) -> Result<(), Status> {
     unsafe { set_as(st, &VariableVendor::GLOBAL_VARIABLE.0, name, KEPT, data) }
 }
 
 /// The next start goes into the firmware's setup, once.
-#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 pub unsafe fn to_setup(st: &SystemTable) -> Result<(), Status> {
     const INDICATIONS: &str = "OsIndications";
     let global = VariableVendor::GLOBAL_VARIABLE.0;
@@ -555,7 +548,7 @@ pub unsafe fn export(
     unsafe {
         let rt = &*st.runtime_services;
         let info = b"LoaderInfo\0".map(u16::from);
-        let (role, leftover) = role(attributes(rt, bs, &info));
+        let (role, leftover) = role(attributes(rt, &info));
         let role = if alone { Role::Loader } else { role };
         if leftover {
             let _ = delete(rt, &LOADER, &info);

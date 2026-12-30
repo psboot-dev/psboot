@@ -2,8 +2,9 @@
 //! firmware's El Torito driver takes, or a FAT disk of files (vfat.rs). Under Secure Boot only once someone at the
 //! console said yes.
 use crate::devpath::{self, Node};
-use crate::efi::{self, Handles, PSBOOT, ok, pages, print};
+use crate::efi::{self, Handles, PSBOOT, Pages, ok, pages, print};
 use crate::text::{Text, Ucs2};
+use crate::vars;
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
 use psboot_chain::{Part, Request, Source};
@@ -11,7 +12,6 @@ use uefi_raw::protocol::block::{BlockIoMedia, BlockIoProtocol, Lba};
 use uefi_raw::protocol::console::InputKey;
 use uefi_raw::protocol::device_path::{DevicePathProtocol, DeviceSubType, DeviceType};
 use uefi_raw::table::boot::{BootServices, InterfaceType};
-use uefi_raw::table::runtime::VariableAttributes;
 use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Boolean, Handle, Status};
 
@@ -161,32 +161,22 @@ unsafe fn read_parent(bs: &BootServices, p: *const BlockIoProtocol, at: u64, buf
     if first == at && last == at + buf.len() as u64 && aligned {
         return unsafe { (p.read_blocks)(p, m.media_id, at / size, buf.len(), buf.as_mut_ptr() as *mut c_void) };
     }
-    let Ok(tmp) = (unsafe { pages(bs, (last - first) as usize) }) else { return Status::OUT_OF_RESOURCES };
-    let s = unsafe { (p.read_blocks)(p, m.media_id, first / size, (last - first) as usize, tmp as *mut c_void) };
+    let Ok(mut tmp) = Pages::new(bs, (last - first) as usize) else { return Status::OUT_OF_RESOURCES };
+    let s = unsafe { (p.read_blocks)(p, m.media_id, first / size, tmp.len(), tmp.as_mut_ptr() as *mut c_void) };
     if s == Status::SUCCESS {
-        let from = unsafe { core::slice::from_raw_parts(tmp.add((at - first) as usize), buf.len()) };
-        buf.copy_from_slice(from);
+        buf.copy_from_slice(&tmp[(at - first) as usize..][..buf.len()]);
     }
-    unsafe { efi::free_pages(bs, tmp, (last - first) as usize) };
     s
 }
 
 /// Starts the image when psboot asked for one: what it returned; None for none, or when it cannot start (said on
 /// the console).
 pub unsafe fn take(st: &SystemTable, bs: &'static BootServices, image: Handle) -> Option<Status> {
-    let rt = unsafe { &*st.runtime_services };
-    let name = b"PsbootChain\0".map(u16::from);
-    let (mut attr, mut len) = (VariableAttributes::empty(), 0);
-    let s = unsafe { (rt.get_variable)(name.as_ptr(), &PSBOOT, &mut attr, &mut len, null_mut()) };
-    if s != Status::BUFFER_TOO_SMALL {
-        return None;
-    }
-    let v = unsafe { pages(bs, len) }.ok()?;
-    ok(unsafe { (rt.get_variable)(name.as_ptr(), &PSBOOT, &mut attr, &mut len, v) }).ok()?;
+    let v = unsafe { vars::read(st, &PSBOOT, psboot_chain::NAME) }?;
     // Once, whatever comes of it.
-    let _ = unsafe { (rt.set_variable)(name.as_ptr(), &PSBOOT, attr, 0, null()) };
-    let v = unsafe { core::slice::from_raw_parts(v, len) };
-    let r = psboot_chain::decode(v);
+    unsafe { vars::erase(st, &PSBOOT, psboot_chain::NAME) };
+    // The disk it names is read from for as long as the image runs.
+    let r = psboot_chain::decode(v.leak());
     // Root in the OS can set it: under Secure Boot only someone at the console starts what it names.
     if let Ok(q) = &r
         && efi::enforced(st)
@@ -305,7 +295,7 @@ unsafe fn cd(
         } else {
             None
         };
-        run(bs, image, path(bs, DeviceSubType::MEDIA_CD_ROM, FILE)?, buf)
+        run(bs, image, &path(bs, DeviceSubType::MEDIA_CD_ROM, FILE)?, buf)
     }
 }
 
@@ -324,19 +314,15 @@ pub unsafe fn install(bs: &BootServices, io: *const BlockIoProtocol) -> Result<(
 }
 
 /// Loads and starts `buf`, an EFI program, else the file `at` names.
-pub unsafe fn run(
-    bs: &BootServices,
-    image: Handle,
-    at: *const DevicePathProtocol,
-    buf: Option<&[u8]>,
-) -> Result<Status, Fail> {
+pub unsafe fn run(bs: &BootServices, image: Handle, at: &[u8], buf: Option<&[u8]>) -> Result<Status, Fail> {
     if buf.is_some_and(|b| !b.starts_with(b"MZ")) {
         return Err(("no EFI program where psboot found its boot loader", Status::SUCCESS));
     }
     let (p, n) = buf.map_or((null(), 0), |b| (b.as_ptr(), b.len()));
     let mut started: Handle = null_mut();
     unsafe {
-        ok((bs.load_image)(Boolean(0), image, at, p, n, &mut started)).map_err(|s| ("the firmware refused it", s))?;
+        ok((bs.load_image)(Boolean(0), image, at.as_ptr().cast(), p, n, &mut started))
+            .map_err(|s| ("the firmware refused it", s))?;
         Ok((bs.start_image)(started, null_mut(), null_mut()))
     }
 }
@@ -348,16 +334,7 @@ fn last(path: &[u8], ty: DeviceType, sub: DeviceSubType) -> Option<Node<'_>> {
 
 /// The partition `part` names whose hard drive node ends its path.
 unsafe fn partition(bs: &BootServices, part: &Part) -> Option<*const BlockIoProtocol> {
-    let is = |n: Node| {
-        devpath::hard_drive(n).is_some_and(|hd| {
-            let sig = hd.partition_signature;
-            match (part.gpt, hd.signature_type) {
-                (true, devpath::SIGNATURE_GUID) => sig == part.sig,
-                (false, devpath::SIGNATURE_MBR) => sig[..4] == part.sig[..4] && { hd.partition_number } == part.n,
-                _ => false,
-            }
-        })
-    };
+    let is = |n: Node| Part::of(n.data).is_some_and(|p| part.is(&p));
     let hd = |p: &[u8]| last(p, DeviceType::MEDIA, DeviceSubType::MEDIA_HARD_DRIVE).is_some_and(is);
     let disks = Handles::new(bs, Some(&BlockIoProtocol::GUID));
     let h = disks.iter().find(|&h| unsafe { efi::device_path(bs, h) }.is_some_and(hd))?;
@@ -366,7 +343,7 @@ unsafe fn partition(bs: &BootServices, part: &Part) -> Option<*const BlockIoProt
 
 /// `file` (ASCII, `/` or `\\` between names) on the child of psboot's disk whose path ends in a media node `sub`,
 /// else on the disk.
-pub unsafe fn path(bs: &BootServices, sub: DeviceSubType, file: &str) -> Result<*const DevicePathProtocol, Fail> {
+pub unsafe fn path(bs: &BootServices, sub: DeviceSubType, file: &str) -> Result<Vec<u8>, Fail> {
     let mine = &PATH[..20];
     let paths = Handles::new(bs, Some(&DevicePathProtocol::GUID));
     let all = || paths.iter().filter_map(|h| unsafe { efi::device_path(bs, h) }).filter(|p| p.starts_with(mine));
@@ -376,7 +353,7 @@ pub unsafe fn path(bs: &BootServices, sub: DeviceSubType, file: &str) -> Result<
         .ok_or(("no device path for the disk", Status::SUCCESS))?;
     let lead = !file.starts_with(['/', '\\']);
     let chars = lead.then_some(b'\\').into_iter().chain(file.bytes().map(|c| if c == b'/' { b'\\' } else { c }));
-    unsafe { devpath::with_file(bs, nodes, chars.map(u16::from)) }.map_err(|s| ("out of memory", s))
+    Ok(devpath::with_file(nodes, chars.map(u16::from)))
 }
 
 #[cfg(test)]

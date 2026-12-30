@@ -2,7 +2,6 @@
 //! reads, but with `psboot.direct=0`: on psboot's own disk without a menu, else as the [`menu`] says. What the files and
 //! variables mean is psboot-formats', as in psboot's Linux; whatever only that can do, or a doubt, leaves the boot to it.
 //! Without psboot's Linux ([`alone`]) the stub is a boot loader of what the firmware reads, and the menu tells the rest.
-#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 mod all;
 mod edit;
 #[cfg(target_os = "uefi")]
@@ -128,10 +127,10 @@ pub unsafe fn alone(
     let failed = |r: Result<_, Why>| r.err().unwrap_or_default();
     // What failed of psboot's Linux is to be seen.
     if asks.alone.as_ref().is_none_or(String::is_empty) {
-        asks.alone = Some(match failed(unsafe { try_boot(st, bs, image, li, asks, key) }) {
-            "" => String::new(),
-            why => format!("The default entry does not start: {why}"),
-        });
+        match failed(unsafe { try_boot(st, bs, image, li, asks, key) }) {
+            "" => {}
+            why => asks.alone = Some(format!("Cannot boot the entry: {why}")),
+        }
     }
     key.menu = Shows::Once;
     let why = failed(unsafe { here(st, bs, li, asks).and_then(|h| menu(st, bs, image, li, asks, key, h)) });
@@ -190,7 +189,8 @@ unsafe fn try_boot(
     };
     let (_, why) = unsafe { start(st, bs, asks, c, &ready) }.inspect_err(|_| unsafe { ready.forget(bs) })?;
     if alone {
-        return Err(why.leak());
+        asks.alone = Some(why);
+        return Err("");
     }
     unsafe { vars::not_direct(st, &why) };
     Ok(MENU)
@@ -554,7 +554,7 @@ unsafe fn start(
         }
     }
     let s = unsafe {
-        vars::direct(st, bs, &ids, &id, counted.as_deref());
+        vars::direct(st, &ids, &id, counted.as_deref());
         if let Some(entry) = &one_shot {
             vars::one_shot(st, entry);
         }
