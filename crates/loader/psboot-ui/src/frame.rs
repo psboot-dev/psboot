@@ -11,8 +11,8 @@ use crate::styled::Style;
 use crate::theme::Theme;
 use crate::tree::metrics::shape;
 use crate::tree::screen::Loaded;
+use crate::tree::sprites::key;
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 /// Where the entries are: a box for each one on the screen.
@@ -196,42 +196,26 @@ impl Cache {
 /// The theme's background at a size. The last one made is kept from screen to screen: at 4K it is most of
 /// what a new screen takes to draw.
 fn background(w: usize, h: usize, t: &Theme) -> Arc<Canvas> {
-    type Of = (usize, usize, u32, u32, u32, Option<u64>);
+    type Of = (usize, usize, Option<u64>);
     static LAST: Mutex<Option<(Of, Arc<Canvas>)>> = Mutex::new(None);
-    let image = t.image.as_ref().map(|i| {
-        let mut h = DefaultHasher::new();
-        i.hash(&mut h);
-        h.finish()
-    });
-    let tree = t.own.as_ref().or(t.builtin.as_ref()).map(|b| {
-        let mut h = DefaultHasher::new();
-        (&b.themes_root, &b.name, b.root.child("vars").map(|v| &v.props)).hash(&mut h);
-        h.finish()
-    });
-    let image = (image.is_some() || tree.is_some()).then(|| {
-        let mut h = DefaultHasher::new();
-        (image, tree).hash(&mut h);
-        h.finish()
-    });
-    let of = (w, h, t.top, t.bottom, t.vignette.to_bits(), image);
+    let image = t.image.as_ref().map(key);
+    let tree = t.menu_tree().map(|b| key((&b.themes_root, &b.name, b.root.child("vars").map(|v| &v.props))));
+    let image = (image.is_some() || tree.is_some()).then(|| key((image, tree)));
+    let of = (w, h, image);
     let mut last = LAST.lock().unwrap();
     if let Some((_, b)) = last.as_ref().filter(|l| l.0 == of) {
         return b.clone();
     }
     // A theme's own tree paints the background; the built-in tree does unless theme.toml gives a picture.
     let cover = t.own.is_none().then(|| t.image.as_deref().and_then(|i| icons::cover(i, w, h))).flatten();
-    let b = match (&t.own, cover, &t.builtin) {
-        (Some(l), _, _) | (None, None, Some(l)) => l.background(w, h),
-        (None, Some(s), _) => {
+    let b = match (cover, t.menu_tree()) {
+        (Some(s), _) => {
             let mut b = Canvas::new(w, h);
             b.sprite(&s, 0, 0);
             b
         }
-        (None, None, None) => {
-            let mut b = Canvas::new(w, h);
-            b.gradient(t.top, t.bottom, t.vignette);
-            b
-        }
+        (None, Some(l)) => l.background(w, h),
+        (None, None) => Canvas::new(w, h),
     };
     let b = Arc::new(b);
     *last = Some((of, b.clone()));

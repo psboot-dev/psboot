@@ -3,7 +3,7 @@ default versions 1280x720 4f01cceb9833f5e7
 default main 1920x1080 a742af6ea75ea092
 default main 1280x720 e539f4b18c70e124
 default main 3840x2160 86cfd084f0013df9
-default main 3024x1964 108a16f3e6efb036
+default main 3024x1964 9b8c4995389dd2a3
 default two 1920x1080 b618ec83e72d7a60
 default two 1280x720 235663bb547b5c8c
 default two 3840x2160 4e270f5147ef58a4
@@ -45,7 +45,7 @@ light versions 1280x720 2e8bf2e5c9dbcada
 light main 1920x1080 15f2c6ed80d4c2c5
 light main 1280x720 36bbd60a2bdc1d78
 light main 3840x2160 662adf0014b22123
-light main 3024x1964 69f24494a2dbe6b7
+light main 3024x1964 e7b0b21d60cc11c3
 light two 1920x1080 d84b275f75ac9f04
 light two 1280x720 d6abbdff670b797a
 light two 3840x2160 f9a5d2550c52800a

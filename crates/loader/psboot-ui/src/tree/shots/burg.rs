@@ -51,7 +51,6 @@ fn a_burg_theme_shows_versions_and_values() {
 #[test]
 fn the_test_theme_draws_the_boot_menu() {
     let t = theme();
-    assert_eq!(t.vignette, 0.0);
     // Its fonts: one by its family, BURG's graphics font by name; none for a family not there.
     let faces = &t.own.as_ref().unwrap().faces;
     assert_eq!(faces.find("Blocky Bold 26").map(|f| f.name.as_str()), Some("Blocky Regular 21"));
@@ -124,7 +123,7 @@ fn a_message_in_the_test_theme() {
     keep(&c, ".burg-prompt");
     // The theme's background, not psboot's gradient: its corner is the picture's.
     let mut d = Canvas::new(1920, 1080);
-    Cache::default().background(&mut d, &Theme::default());
+    Cache::default().background(&mut d, &crate::tree::prompt::tests::shipped(None));
     assert!(c.px[0] != d.px[0]);
     // A menu to go back from has its title, in the theme's text colour.
     let items = items();

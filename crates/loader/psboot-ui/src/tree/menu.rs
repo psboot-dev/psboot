@@ -420,9 +420,9 @@ mod tests {
 
     #[test]
     fn items_are_laid_out_and_hit() {
-        let (dir, root) = setup(THEME);
+        let (_, root) = setup(THEME);
         let mut m = Menu::build(&root, &entries()).unwrap();
-        let env = env(&root, &dir);
+        let env = env(&root);
         m.select(0);
         m.layout(&env, 1000, 500);
         let r = m.item_rects();
@@ -441,9 +441,9 @@ mod tests {
 
     #[test]
     fn the_countdown_is_found_and_hidden() {
-        let (dir, root) = setup(THEME);
+        let (_, root) = setup(THEME);
         let mut m = Menu::build(&root, &entries()).unwrap();
-        let env = env(&root, &dir);
+        let env = env(&root);
         m.layout(&env, 1000, 500);
         assert!(m.timeout_node().unwrap().laid.visible);
         m.hide_timeout();
@@ -454,9 +454,9 @@ mod tests {
 
     #[test]
     fn buttons_are_widgets_with_mapped_commands() {
-        let (dir, root) = setup(THEME);
+        let (_, root) = setup(THEME);
         let mut m = Menu::build(&root, &entries()).unwrap();
-        let env = env(&root, &dir);
+        let env = env(&root);
         m.layout(&env, 1000, 500);
         assert_eq!(m.buttons(&env), [(Rect { x: 984, y: 0, w: 16, h: 16 }, Action::Off)]);
     }
@@ -506,9 +506,9 @@ mod tests {
 
     #[test]
     fn anchors_take_the_focus_from_one_to_the_next() {
-        let (dir, root) = setup(ANCHORS);
+        let (_, root) = setup(ANCHORS);
         let mut m = Menu::build(&root, &entries()[..3]).unwrap();
-        m.layout(&env(&root, &dir), 1000, 500);
+        m.layout(&env(&root), 1000, 500);
         // From an item out of the menu to the first button, from a button back to the menu's first item.
         assert_eq!(m.anchor_step(&[0, 1], true), Some(vec![1, 0]));
         assert_eq!(m.anchor_step(&[1, 0], true), Some(vec![0, 0]));
@@ -519,9 +519,9 @@ mod tests {
         assert_eq!(m.node_step(&[1, 1], true), Some(vec![0, 0]));
         assert_eq!(m.node_step(&[1, 0], false), Some(vec![0, 2]));
         // Without anchors: the next node, the button with no action left out.
-        let (dir, root) = setup(&ANCHORS.replace("anchor = 1", ""));
+        let (_, root) = setup(&ANCHORS.replace("anchor = 1", ""));
         let mut m = Menu::build(&root, &entries()[..3]).unwrap();
-        m.layout(&env(&root, &dir), 1000, 500);
+        m.layout(&env(&root), 1000, 500);
         assert_eq!(m.anchor_step(&[0, 2], true), Some(vec![1, 0]));
         assert_eq!(m.anchor_step(&[1, 1], true), Some(vec![0, 0]));
         assert_eq!(m.anchor_step(&[0, 0], false), Some(vec![1, 1]));

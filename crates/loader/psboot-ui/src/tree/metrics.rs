@@ -68,7 +68,7 @@ impl TextStyle {
 
 /// `text`'s lines broken into rows no wider than `max` by `width`, between words where it can, inside a word
 /// wider than a row; at most `most` rows, the last ending in `…` when there is more.
-pub fn wrap(text: &str, max: u32, most: usize, width: &dyn Fn(&str) -> u32) -> Vec<String> {
+pub fn wrap<W: PartialOrd>(text: &str, max: W, most: usize, width: &dyn Fn(&str) -> W) -> Vec<String> {
     let mut rows: Vec<String> = vec![];
     'all: for line in text.lines() {
         let mut row = String::new();
@@ -103,6 +103,7 @@ pub fn wrap(text: &str, max: u32, most: usize, width: &dyn Fn(&str) -> u32) -> V
             while !last.is_empty() && width(&format!("{last}…")) > max {
                 last.pop();
             }
+            last.truncate(last.trim_end().len());
             last.push('…');
         }
     }
@@ -180,6 +181,7 @@ mod tests {
         assert_eq!(wrap(&"x".repeat(20), 80, 9, &w), ["xxxxxxxx", "xxxxxxxx", "xxxx"]);
         assert_eq!(wrap("one two three four", 80, 2, &w), ["one two", "three…"]);
         assert_eq!(wrap(&"x".repeat(99), 30, 2, &w), ["xxx", "xx…"]);
+        assert_eq!(wrap("one t more", 50, 1, &w), ["one…"]);
         assert!(wrap("", 80, 9, &w).is_empty());
         // Too narrow for one character: one a row all the same.
         assert_eq!(wrap("ab", 5, 9, &w), ["a", "b"]);

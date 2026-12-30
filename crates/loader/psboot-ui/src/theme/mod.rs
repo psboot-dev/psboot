@@ -2,6 +2,7 @@
 //! built-in one. Icons come from the theme's `icons/`, the packs in /usr/share/psboot/icons, then icons/ here.
 use crate::Look;
 use crate::files;
+use crate::tree::draw::FILE_MAX;
 use crate::tree::screen::Loaded;
 use psboot_rt::log;
 use std::borrow::Cow;
@@ -20,11 +21,7 @@ use registry::{Kind, kind, themes, wanted};
 pub(crate) use registry::{burg_named, picks, text};
 
 pub struct Theme {
-    /// The background: a gradient from top to bottom, darker at the corners by `vignette`.
-    pub top: u32,
-    pub bottom: u32,
-    pub vignette: f32,
-    /// A PNG or SVG covering the screen instead.
+    /// A PNG or SVG covering the screen instead of the built-in tree's background.
     pub image: Option<Vec<u8>>,
     pub text: u32,
     pub dim: u32,
@@ -47,9 +44,6 @@ impl Default for Theme {
     /// Dark grey like a Mac's Startup Manager: big icons in a row, a soft tile on the one picked.
     fn default() -> Theme {
         Theme {
-            top: 0x2c313a,
-            bottom: 0x0c0e11,
-            vignette: 0.35,
             image: None,
             text: 0xf3f5f8,
             dim: 0x9aa3af,
@@ -94,9 +88,7 @@ fn packs(named: &str) -> Vec<PathBuf> {
     files::list(&dir).into_iter().map(|(n, _)| dir.join(n)).collect()
 }
 
-/// The most of a theme.toml theme's font, background or icon read, or of a pack's icon, as the tree reads a picture;
-/// and the most of a theme.toml.
-const FILE_MAX: u64 = 16 << 20;
+/// The most of a theme.toml.
 const TOML_MAX: u64 = 64 << 10;
 
 fn color(s: &str) -> Option<u32> {
@@ -192,9 +184,6 @@ fn vars(k: &Keys, dir: &Path) -> Vec<(String, String)> {
     put("bg_top", hex("background.top").or(both.clone()));
     put("bg_bottom", hex("background.bottom").or(both));
     put("bg_vignette", k.num("background.vignette").map(|v| v.clamp(0.0, 1.0).to_string()));
-    let image = k.file("background.image").and_then(|f| in_theme(dir, f).ok());
-    let image = image.filter(|p| files::is_file(p)).and_then(|p| p.to_str().map(String::from));
-    put("bg_image", image.filter(|p| !p.contains([',', ':'])));
     put("text", hex("colors.text"));
     put("dim", hex("colors.dim"));
     put("selection", hex("colors.selection"));
@@ -236,12 +225,6 @@ impl Theme {
         let k = parse(text);
         let mut t = Theme::default();
         let file = |key: &str| k.file(key).and_then(|f| read_in(dir, f));
-        if let Some(c) = k.color("background.color") {
-            (t.top, t.bottom) = (c, c);
-        }
-        t.top = k.color("background.top").unwrap_or(t.top);
-        t.bottom = k.color("background.bottom").unwrap_or(t.bottom);
-        t.vignette = k.num("background.vignette").unwrap_or(t.vignette).clamp(0.0, 1.0);
         t.image = file("background.image");
         t.text = k.color("colors.text").unwrap_or(t.text);
         t.dim = k.color("colors.dim").unwrap_or(t.dim);
@@ -262,17 +245,9 @@ impl Theme {
     /// menu.
     pub fn burg(themes: &Path, name: &str) -> Option<Theme> {
         let b = Loaded::get(themes, name)?;
-        // psboot's screens over a BURG theme keep the colours of psboot's first built-in look.
-        let mut t = Theme {
-            icons: packs(""),
-            vignette: 0.0,
-            top: b.back,
-            bottom: b.back,
-            text: 0xf5f6f8,
-            dim: 0xa3a9b3,
-            selection_alpha: 0.14,
-            ..Theme::default()
-        };
+        // psboot's screens over a BURG theme keep the colours of the classic look.
+        let mut t =
+            Theme { icons: packs(""), text: 0xf5f6f8, dim: 0xa3a9b3, selection_alpha: 0.14, ..Theme::default() };
         if let Some(c) = b.text {
             let mix = |sh: u32| ((((c >> sh) & 0xff) * 13 + ((b.back >> sh) & 0xff) * 7) / 20) << sh;
             (t.text, t.dim, t.selection) = (c, mix(16) | mix(8) | mix(0), c);
@@ -369,9 +344,10 @@ mod tests {
         fs::create_dir_all(dir.join("icons")).unwrap();
         fs::write(dir.join("icons/fedora.png"), b"png").unwrap();
         let t = Theme::from_dir(k, &dir);
-        assert_eq!((t.top, t.bottom, t.vignette), (0x102030, Theme::default().bottom, 0.2));
         let var =
             |t: &Theme, k: &str| t.builtin.as_ref().unwrap().root.child("vars").unwrap().prop(k).map(String::from);
+        let background = ["bg_top", "bg_bottom", "bg_vignette"].map(|k| var(&t, k));
+        assert_eq!(background, ["#102030", "#0c0e11", "0.2"].map(|v| Some(v.into())));
         let layout = |t: &Theme| ["selection_style", "icon_size", "show_title"].map(|k| var(t, k));
         assert_eq!(layout(&t), ["ring", "128", "yes"].map(|v| Some(v.into())));
         let bad = format!(
@@ -379,7 +355,8 @@ mod tests {
             dir.join("icons/fedora.png").display()
         );
         let b = Theme::from_dir(&bad, &dir);
-        assert_eq!((var(&b, "icon_size"), b.vignette, b.image), (Some("156".into()), 0.35, None));
+        let kept = ["icon_size", "bg_vignette"].map(|k| var(&b, k));
+        assert_eq!((kept, b.image), (["156", "0.35"].map(|v| Some(v.into())), None));
         assert_eq!(Theme::from_dir("[background]\nimage = \"icons/fedora.png\"\n", &dir).image.unwrap(), b"png");
         assert!(Theme::from_dir("[background]\nimage = \"icons/../icons/fedora.png\"\n", &dir).image.is_none());
         let ids = |v: &[&str]| v.iter().map(ToString::to_string).collect::<Vec<_>>();

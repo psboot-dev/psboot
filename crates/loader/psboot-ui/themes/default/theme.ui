@@ -6,7 +6,6 @@ vars {
   bg_top = "#2c313a"
   bg_bottom = "#0c0e11"
   bg_vignette = "0.35"
-  bg_image = ""
   text = "#f3f5f8"
   dim = "#9aa3af"
   selection = "#ffffff"

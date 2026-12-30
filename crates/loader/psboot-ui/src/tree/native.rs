@@ -156,7 +156,6 @@ mod tests {
             "bg_top",
             "bg_bottom",
             "bg_vignette",
-            "bg_image",
             "text",
             "dim",
             "selection",

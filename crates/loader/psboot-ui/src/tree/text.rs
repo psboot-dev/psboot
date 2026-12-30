@@ -562,16 +562,20 @@ pub(crate) mod tests {
 
     fn loaded(text: &str) -> Arc<Loaded> {
         let (dir, root) = setup(text);
-        Arc::new(Loaded {
+        Arc::new(theme(root, &dir))
+    }
+
+    fn theme(root: Node, dir: &Path) -> Loaded {
+        Loaded {
             name: "t".into(),
-            themes_root: dir,
+            themes_root: dir.to_path_buf(),
             root,
             keys: vec![],
             text: None,
             back: 0,
             faces: Default::default(),
             dialect: Default::default(),
-        })
+        }
     }
 
     #[test]
@@ -622,9 +626,9 @@ pub(crate) mod tests {
 
     /// Laid out in text mode on a terminal 80 by 25.
     fn cells_of(text: &str) -> Node {
-        let (dir, root) = setup(text);
+        let (_, root) = setup(text);
         let mut screen = root.child("screen").cloned().unwrap_or_default();
-        let mut env = gfx_env(&root, &dir);
+        let mut env = gfx_env(&root);
         env.sheet = env.sheet.in_mode(Mode::Text);
         layout(&mut screen, &env, 79, 25);
         screen
@@ -782,20 +786,10 @@ pub(crate) mod tests {
     /// leaves free, nearest to their own, or are left out; none lands on the frame or a title.
     #[test]
     fn psboot_text_takes_free_rows_only() {
-        let (dir, root) = setup(
+        let b = loaded(
             "screen { panel { id = __menu__ top = \",,white/black,#0x2d\" bottom = \",,white/black,#0x2d\" } }
              template_menuitem { panel { parameters = \"title=text.text\" text { } } }",
         );
-        let b = Loaded {
-            name: "t".into(),
-            themes_root: dir.to_path_buf(),
-            root,
-            keys: vec![],
-            text: None,
-            back: 0,
-            faces: Default::default(),
-            dialect: Default::default(),
-        };
         let items: Vec<Item> = ["Alpha", "Beta", "Gamma"]
             .iter()
             .map(|t| Item {
@@ -835,16 +829,7 @@ pub(crate) mod tests {
 
     /// `root` as a theme on terminals of many sizes: no panic, nothing larger than [`SIDE_MAX`].
     pub(crate) fn exercise(root: &Node, dir: &Path, n: usize, sel: usize) {
-        let b = Loaded {
-            name: "t".into(),
-            themes_root: dir.to_path_buf(),
-            root: root.clone(),
-            keys: vec![],
-            text: None,
-            back: 0,
-            faces: Default::default(),
-            dialect: Default::default(),
-        };
+        let b = theme(root.clone(), dir);
         let mut its = items();
         its.truncate(n);
         let sizes = [(25, 80), (0, 0), (1, 1), (2, 2), (usize::MAX, usize::MAX), (70000, 3)];

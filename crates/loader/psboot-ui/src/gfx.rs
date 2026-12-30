@@ -1,5 +1,6 @@
 //! Drawing the menu into memory: filled and rounded boxes, icons, the mouse arrow, text in Inter.
 use crate::icons::Sprite;
+use crate::tree::draw::{Px, blit};
 use crate::turn::Turn;
 use fontdue::{Font, FontSettings, Metrics};
 use std::collections::HashMap;
@@ -43,16 +44,19 @@ fn mix(dst: u32, src: u32, a: f32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
-/// How much of the pixel at (px, py) a box from (x, y), `w`×`h`, with corners of radius `r` (at most half a side)
-/// covers, its edge smoothed over half a pixel; with `line`, how much its edge `line` px wide inside it does.
+/// How far the middle of pixel (px, py) is outside a box from (x, y), `w`×`h`, with corners of radius `r`;
+/// negative inside it.
+pub fn outside(x: f32, y: f32, w: f32, h: f32, r: f32, px: i64, py: i64) -> f32 {
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    let qx = (px as f32 + 0.5 - x - w / 2.0).abs() - (w / 2.0 - r);
+    let qy = (py as f32 + 0.5 - y - h / 2.0).abs() - (h / 2.0 - r);
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+}
+
+/// How much of pixel (px, py) the box covers, its edge smoothed over a pixel; with `line`, its edge `line` wide
+/// inside it.
 pub fn cover(x: f32, y: f32, w: f32, h: f32, r: f32, line: Option<f32>, px: i64, py: i64) -> f32 {
-    // Distance outside the box, its corners rounded.
-    let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
-    let dx = (x + r - cx).max(cx - (x + w - r)).max(0.0);
-    let dy = (y + r - cy).max(cy - (y + h - r)).max(0.0);
-    let edge = (dx * dx + dy * dy).sqrt() - r;
-    let inside = (x - cx).max(cx - x - w).max(y - cy).max(cy - y - h);
-    let d = edge.max(inside);
+    let d = outside(x, y, w, h, r, px, py);
     let d = line.map_or(d, |l| (d + l / 2.0).abs() - l / 2.0);
     (0.5 - d).clamp(0.0, 1.0)
 }
@@ -137,25 +141,10 @@ impl Canvas {
     }
 
     fn boxed(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, line: Option<f32>, color: u32, alpha: f32) {
-        let r = r.min(w / 2.0).min(h / 2.0);
         let (ys, xs) = ((y.floor() as i64).max(0), (x.floor() as i64).max(0));
         for py in ys..((y + h).ceil() as i64).min(self.h as i64) {
             for px in xs..((x + w).ceil() as i64).min(self.w as i64) {
                 self.blend(px, py, color, cover(x, y, w, h, r, line, px, py) * alpha);
-            }
-        }
-    }
-
-    /// A gradient from `top` to `bottom`, darker towards the corners by `vignette`.
-    pub fn gradient(&mut self, top: u32, bottom: u32, vignette: f32) {
-        let (w, h) = (self.w as f32, self.h as f32);
-        for y in 0..self.h {
-            let row = mix(top, bottom, y as f32 / h.max(1.0));
-            let ny = (y as f32 + 0.5) / h * 2.0 - 1.0;
-            for x in 0..self.w {
-                let nx = (x as f32 + 0.5) / w * 2.0 - 1.0;
-                let dark = (vignette * (nx * nx + ny * ny) * 0.5).min(1.0);
-                self.px[y * self.w + x] = mix(row, 0, dark);
             }
         }
     }
@@ -164,23 +153,8 @@ impl Canvas {
 impl Canvas {
     /// A premultiplied picture with its top left at (x, y).
     pub fn sprite(&mut self, s: &Sprite, x: i64, y: i64) {
-        for sy in 0..s.h {
-            let py = y + sy as i64;
-            if py < 0 || py as usize >= self.h {
-                continue;
-            }
-            for sx in 0..s.w {
-                let px = x + sx as i64;
-                let p = s.px[sy * s.w + sx];
-                let a = p >> 24;
-                if px < 0 || px as usize >= self.w || a == 0 {
-                    continue;
-                }
-                let d = &mut self.px[py as usize * self.w + px as usize];
-                let ch = |sh: u32| ((p >> sh) & 0xff) + (((*d >> sh) & 0xff) * (255 - a) + 127) / 255;
-                *d = ch(16).min(255) << 16 | ch(8).min(255) << 8 | ch(0).min(255);
-            }
-        }
+        let all = Px { x0: 0, y0: 0, x1: self.w as i64, y1: self.h as i64 };
+        blit(self, s, x, y, all);
     }
 
     /// The mouse arrow: white, outlined, its tip at (x, y), 20 units of `k` px high. Returns where it is and

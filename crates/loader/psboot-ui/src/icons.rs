@@ -9,6 +9,12 @@ pub struct Sprite {
     pub px: Vec<u32>,
 }
 
+/// `rgb` at alpha `a` (0 to 255), premultiplied.
+pub(crate) fn premul(rgb: u32, a: u32) -> u32 {
+    let ch = |sh: u32| (((rgb >> sh) & 0xff) * a + 127) / 255;
+    a << 24 | ch(16) << 16 | ch(8) << 8 | ch(0)
+}
+
 /// The most a picture is across.
 const SIDE: u32 = 4096;
 /// The most an icon's PNG is across: the largest an ICNS holds.
@@ -99,15 +105,14 @@ fn png_whole(b: &[u8], side: u32) -> Option<Sprite> {
     let px = buf[..info.buffer_size()]
         .chunks_exact(ch)
         .map(|p| {
-            let (rgb, a) = match p {
+            let ([r, g, b], a) = match p {
                 [g] => ([*g; 3], 255),
                 [g, a] => ([*g; 3], *a),
                 [r, g, b] => ([*r, *g, *b], 255),
                 [r, g, b, a, ..] => ([*r, *g, *b], *a),
                 _ => ([0; 3], 0),
             };
-            let m = |c: u8| (c as u32 * a as u32 + 127) / 255;
-            (a as u32) << 24 | m(rgb[0]) << 16 | m(rgb[1]) << 8 | m(rgb[2])
+            premul(u32::from_be_bytes([0, r, g, b]), a.into())
         })
         .collect();
     Some(Sprite { w: info.width as usize, h: info.height as usize, px })

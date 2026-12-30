@@ -8,7 +8,7 @@ use crate::menu::BarAt;
 use crate::osk::{self, Osk};
 use crate::render::common::CAPS;
 use crate::theme::Theme;
-use crate::tree::metrics::{FOOT, PILL_FACE, PILL_FONT, PILL_PAD, TEXT, shape};
+use crate::tree::metrics::{FOOT, PILL_FACE, PILL_FONT, PILL_PAD, TEXT, shape, wrap};
 use crate::tree::value::{NativeFont, Rgba, native_font};
 
 /// The letter of an entry without an icon, and the colour it is on: its OS's.
@@ -229,35 +229,8 @@ pub(crate) fn moving(at: f32) -> (f32, f32) {
 /// `text` in rows no wider than `max`, `most` of them, broken between words (inside one wider than a row); … at
 /// the end of the last when there is more.
 pub(crate) fn words(f: &mut Fonts, bold: bool, size: f32, text: &str, max: f32, most: usize) -> Vec<String> {
-    let mut rows = vec![];
-    for l in text.lines() {
-        let mut row = String::new();
-        for word in l.split_whitespace() {
-            let with = if row.is_empty() { word.to_string() } else { format!("{row} {word}") };
-            if f.width(bold, size, &with) <= max {
-                row = with;
-                continue;
-            }
-            if !row.is_empty() {
-                rows.push(std::mem::take(&mut row));
-            }
-            for c in word.chars() {
-                if !row.is_empty() && f.width(bold, size, &row) + f.width(bold, size, c.encode_utf8(&mut [0; 4])) > max
-                {
-                    rows.push(std::mem::take(&mut row));
-                }
-                row.push(c);
-            }
-        }
-        rows.push(row);
-    }
-    if rows.len() > most {
-        rows.truncate(most);
-        if let Some(last) = rows.last_mut() {
-            *last = f.fit(bold, size, &format!("{last}…"), max);
-        }
-    }
-    rows
+    let f = std::cell::RefCell::new(f);
+    wrap(text, max, most, &|row| f.borrow_mut().width(bold, size, row))
 }
 
 /// [`words`] centred on `cx`, the first row's baseline at `y`, each `step` under the one before; how many rows.

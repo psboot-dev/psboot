@@ -1,6 +1,6 @@
 //! Truevision TGA pictures, which BURG reads for a `.tga` file name: colour-mapped, true-colour and grey (types 1,
 //! 2, 3), plain or run-length coded (9, 10, 11), of 8, 15, 16, 24 or 32 bits, from either corner.
-use crate::icons::Sprite;
+use crate::icons::{Sprite, premul};
 
 /// The most a picture is across or down, as for the other pictures.
 const SIDE: usize = 4096;
@@ -72,12 +72,6 @@ fn color(p: &[u8], bits: u8, grey: bool, alpha: u8) -> u32 {
     }
 }
 
-fn premultiply(c: u32) -> u32 {
-    let a = c >> 24;
-    let m = |s: u32| (((c >> s) & 0xff) * a + 127) / 255;
-    a << 24 | m(16) << 16 | m(8) << 8 | m(0)
-}
-
 /// A TGA file as a premultiplied picture; `None` for a kind not read, a size above [`SIDE`] or a file cut short.
 pub fn decode(b: &[u8]) -> Option<Sprite> {
     let h = header(b)?;
@@ -114,7 +108,7 @@ pub fn decode(b: &[u8]) -> Option<Sprite> {
     let mut px = vec![0; n];
     let mut i = 0;
     let put = |px: &mut [u32], i: &mut usize, c: u32| {
-        px[at(*i)] = premultiply(c);
+        px[at(*i)] = premul(c, c >> 24);
         *i += 1;
     };
     if !rle {

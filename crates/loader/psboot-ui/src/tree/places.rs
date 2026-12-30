@@ -602,7 +602,7 @@ mod tests {
     use super::*;
     use crate::tree::ask::Line;
     use crate::tree::keys::Action;
-    use crate::tree::layout::tests::{env, setup};
+    use crate::tree::layout::tests::env;
     use crate::tree::node::parse_str_in;
     use crate::tree::value::Dialect;
     use std::path::Path;
@@ -762,13 +762,12 @@ mod tests {
                  template_menuitem {{ panel {{ width = 50 height = {row} }} }}"
             ))
         };
-        let (dir, _) = setup("");
         let thumb_of = |row: u32, scroll: i32| {
             let root = t(row);
             let mut m = build(&root, &root, &entries(3), None).unwrap();
             m.screen.at_mut(&m.menu.clone()).unwrap().scroll = scroll;
             m.select((scroll / 100) as usize);
-            let mut e = env(&root, &dir);
+            let mut e = env(&root);
             e.sheet = Sheet::of(&root, Dialect::Native);
             m.layout(&e, 100, 100);
             thumb(&mut m);
@@ -785,12 +784,11 @@ mod tests {
                    text { text = a width = 10 height = 5 } text { text = b width = 10 height = 5 when = bar }
                    text { text = c width = 10 height = 5 } } }
                  template_menuitem { panel { } }";
-        let (dir, _) = setup("");
         let root = native(t);
         let mut m = build(&root, &root, &[], None).unwrap();
         let items = items();
         fill(&mut m, &root, Sheet::of(&root, Dialect::Native), &now(&items, &[]), "t");
-        let mut e = env(&root, &dir);
+        let mut e = env(&root);
         e.sheet = Sheet::of(&root, Dialect::Native);
         m.layout(&e, 100, 100);
         let xs: Vec<_> = m.screen.children[0].children.iter().map(|c| (c.laid.visible, c.laid.outer.x)).collect();
@@ -892,8 +890,7 @@ mod tests {
         let items = items();
         let now = Now { bar: Some(&bar), ..now(&items, &[]) };
         fill(&mut m, &root, sheet, &now, "t");
-        let (dir, _) = setup("");
-        let mut e = env(&root, &dir);
+        let mut e = env(&root);
         e.sheet = sheet;
         m.layout(&e, 100, 20);
         let (mut c, mut images, mut f, faces) =
@@ -918,8 +915,7 @@ mod tests {
         );
         let sheet = Sheet::of(&root, Dialect::Native);
         let mut m = build(&root, &root, &[], None).unwrap();
-        let (dir, _) = setup("");
-        let mut e = env(&root, &dir);
+        let mut e = env(&root);
         e.sheet = sheet;
         m.layout(&e, 20, 10);
         let drawn = |m: &Menu| {

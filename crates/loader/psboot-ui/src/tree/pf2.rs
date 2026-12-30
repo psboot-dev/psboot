@@ -219,11 +219,6 @@ impl std::fmt::Debug for Faces {
     }
 }
 
-/// The first [`HEAD_MAX`] bytes of a regular file not reached through a link, and its size.
-fn head(p: &Path) -> std::io::Result<(Vec<u8>, u64)> {
-    files::head(p, HEAD_MAX)
-}
-
 impl Faces {
     /// The fonts of these PFF2 files, read already.
     #[cfg(test)]
@@ -264,7 +259,7 @@ impl Faces {
                     return faces;
                 }
                 files += 1;
-                let b = match head(&p) {
+                let b = match files::head(&p, HEAD_MAX) {
                     Ok((b, len)) if len <= FILE_MAX => b,
                     _ => {
                         log!("theme {name}: font {} not read", p.display());
