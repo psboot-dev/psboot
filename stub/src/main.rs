@@ -1,5 +1,6 @@
 //! psboot's UKI stub, systemd-stub compatible: starts .linux with its .initrd and any initrd a loader registered
 //! before it, the arguments given (else .cmdline), addons, .ucode and DeviceTrees; with `chain`, PsbootChain's image.
+//! Without a .linux it takes these from the file beside it ([`linux`]), and without that it is a boot loader by itself.
 #![cfg_attr(not(any(test, target_os = "uefi")), no_main)]
 #![cfg_attr(target_os = "uefi", feature(uefi_std, alloc_error_hook))]
 
@@ -18,6 +19,7 @@ mod file;
 #[cfg(target_arch = "x86_64")]
 mod handover;
 mod initrd;
+mod linux;
 mod measure;
 mod pad;
 mod pe;
@@ -34,6 +36,7 @@ mod vfat;
 mod wim;
 
 use addon::Addons;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use console::{MENU, Shows};
@@ -45,6 +48,7 @@ use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use efi::pages;
 use pe::{Pe, loaded, section};
 use psboot_chain::ucs2::decode;
+use psboot_formats::uki::LINUX;
 use text::Text;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
@@ -108,8 +112,13 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     let li = unsafe { &*li.ok_or(Status::LOAD_ERROR)? };
     let (profile, given) = chosen(unsafe { load_options(bs, image, li) });
     let this = Pe::profile(unsafe { loaded(li) }, profile).ok_or(Status::NOT_FOUND)?;
-    let linux = this.section(b".linux").ok_or(Status::LOAD_ERROR)?;
-    let role = unsafe { vars::export(table, bs, li, profile, start) };
+    let whole = this.section(b".linux").is_some();
+    if !whole && !linux::own(this.section(b".osrel")) {
+        return Err(Status::LOAD_ERROR);
+    }
+    // Nothing but this stub, which has to be the boot loader then, also under another.
+    let alone = !whole && !unsafe { linux::beside(bs, li) };
+    let role = unsafe { vars::export(table, bs, li, profile, start, alone) };
     // Under Secure Boot only what was verified: this image's sections, the drivers' and the addons'.
     let sb = efi::enforced(table);
     // Before the drivers and the console mode, which take their time.
@@ -120,30 +129,47 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
         false => given.to_vec(),
     };
     let own = String::from_utf16_lossy(&own);
-    let asks = (role == Role::Loader).then(|| unsafe { console::Asks::read(table, bs, li, own, sb) });
+    let mut asks = (role == Role::Loader).then(|| unsafe { console::Asks::read(table, bs, li, own, sb, alone) });
     let first = asks.as_ref().map(console::Asks::first);
-    let mut opening = key.as_mut().zip(first).and_then(|(k, first)| unsafe { start_option(table, bs, li, k, &first) });
+    let mut opening =
+        key.as_mut().zip(first).and_then(|(k, first)| unsafe { start_option(table, bs, li, k, &first, alone) });
     let dir = if role == Role::Loader { unsafe { vars::dir_option(bs, li) } } else { None };
     if let Some(asks) = &asks {
         unsafe { drivers::load(table, bs, image, li, sb) };
         unsafe { console::set(table, bs, asks) };
     }
+    if let Some((key, asks)) = key.as_mut().zip(asks.as_mut()).filter(|_| alone) {
+        return Err(unsafe { direct::alone(table, bs, image, li, asks, key) });
+    }
     let mut addons = unsafe { addon::load(table, bs, image, li, sb, this.section(b".uname")) };
-    if let Some((key, mut asks)) = key.as_mut().zip(asks) {
+    if let Some((key, asks)) = key.as_mut().zip(asks.as_mut()) {
         // An addon is for psboot's Linux.
         match key.not_direct.or((!addons.is_empty()).then_some("an addon of psboot.efi's")) {
             Some(why) => unsafe { vars::not_direct(table, why) },
-            None => opening = unsafe { direct::boot(table, bs, image, li, &mut asks, key) }.or(opening),
+            None => opening = unsafe { direct::boot(table, bs, image, li, asks, key) }.or(opening),
         }
     }
     step(2);
+    let from = match whole {
+        true => this,
+        false => match unsafe { linux::load(bs, image, li, sb) } {
+            Ok(from) => from,
+            Err(why) => {
+                efi::print(table, &vars::ucs2(&format!("psboot-stub: {LINUX}: {why}\r\n")));
+                let Some((key, asks)) = key.as_mut().zip(asks.as_mut()) else { return Err(Status::LOAD_ERROR) };
+                asks.alone = Some(format!("{LINUX}: {why}"));
+                return Err(unsafe { direct::alone(table, bs, image, li, asks, key) });
+            }
+        },
+    };
+    let linux = from.section(b".linux").ok_or(Status::LOAD_ERROR)?;
     // Not the PE entry: Linux's EFI stub would leave an INITRD table that kernels kexec'd later wipe (handover.rs).
     #[cfg(target_arch = "x86_64")]
     let handover = psboot_chain::uki::handover(linux);
     #[cfg(not(target_arch = "x86_64"))]
     let handover: Option<usize> = None;
-    unsafe { assemble_initrd(bs, this, &addons, sb, handover.is_none()) }?;
-    let tree = unsafe { install_devicetree(table, bs, this, &mut addons) };
+    unsafe { assemble_initrd(bs, from, &addons, sb, handover.is_none()) }?;
+    let tree = unsafe { install_devicetree(table, bs, from, &mut addons) };
     step(3);
     let kernel = unsafe { security::load(bs, image, null(), linux, sb, true) }?;
     step(4);
@@ -164,7 +190,8 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     }
     unsafe { args.set(bs, kli, lead) }?;
     if role == Role::Stub {
-        let (image, params) = unsafe { measure::measure(bs, this, profile, tree.machine, &args, &addons) };
+        let parts = [Some(this), (!whole).then_some(from)];
+        let (image, params) = unsafe { measure::measure(bs, parts, profile, tree.machine, &args, &addons) };
         unsafe { vars::measured(table, image, params, false) };
         // As the loader psboot sets them again: removing them first would only be two more writes to NVRAM.
         unsafe { vars::forget_earlier(table, bs) };
@@ -359,21 +386,22 @@ unsafe fn start_option(
     li: &LoadedImageProtocol,
     key: &mut console::Key,
     first: &console::First,
+    alone: bool,
 ) -> Option<&'static [u8]> {
     unsafe {
         key.off = !first.keys;
         let (mut pressed, keyboard) = (key.now(st), console::has_keyboard(st, bs));
-        key.not_direct = console::not_direct(first, efi::uboot(st), keyboard);
-        // Else psboot's Linux looks at the pads.
-        pressed |= !pressed && key.not_direct.is_none() && key.pad(bs);
+        key.not_direct = console::not_direct(first, efi::uboot(st), keyboard).filter(|_| !alone);
+        // Else psboot's Linux looks at the pads, as only it has a menu for them.
+        pressed |= !pressed && !alone && key.not_direct.is_none() && key.pad(bs);
         key.pressed = pressed;
         key.menu = match () {
             _ if pressed || first.once => Shows::Once,
             _ if first.no_menu => Shows::No,
             _ => Shows::Always,
         };
-        let alone = || vars::disk_first(bs, li).filter(|_| first.no_menu && first.disk_first && keyboard);
-        if pressed { Some(MENU) } else { alone() }
+        let plain = || vars::disk_first(bs, li).filter(|_| first.no_menu && first.disk_first && keyboard);
+        if pressed { Some(MENU) } else { plain() }
     }
 }
 

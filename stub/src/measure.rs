@@ -20,10 +20,10 @@ const INITRD_ADDON: u32 = 0x49df_fe0f;
 const UCODE_ADDON: u32 = 0xdac0_8e1a;
 const UKI_PROFILE: u32 = 0x13ae_d6db;
 
-/// Whether it measured the image, and the parameters.
+/// Whether it measured the image, whose sections are in `parts`, and the parameters.
 pub unsafe fn measure(
     bs: &BootServices,
-    this: Pe,
+    parts: [Option<Pe>; 2],
     profile: usize,
     machine: Option<&[u8]>,
     args: &Args,
@@ -39,9 +39,9 @@ pub unsafe fn measure(
         add(unsafe { tpm::tagged(bs, PCR_KERNEL_PARAMETERS, UKI_PROFILE, bytes(n.get()), bytes(n.get())) });
     }
     let mut image = None;
-    for name in MEASURED.map(str::as_bytes) {
+    for (part, name) in parts.iter().flatten().flat_map(|p| MEASURED.map(|n| (p, n.as_bytes()))) {
         let fits = |d: &[u8]| name != b".dtbauto" || machine.is_some() && dt::compatible(d) == machine;
-        let Some(data) = this.find(name, fits).filter(|d| !d.is_empty()) else { continue };
+        let Some(data) = part.find(name, fits).filter(|d| !d.is_empty()) else { continue };
         let mut z = [0u8; 9];
         z[..name.len()].copy_from_slice(name);
         let what = *Text::new().ascii(name);

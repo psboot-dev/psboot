@@ -116,18 +116,19 @@ pub fn ends(name: &[u16], end: &[u8]) -> bool {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum All {
     Taken,
-    /// More than MAX.
+    /// More than asked for.
     LeftOut,
     /// The directory is there and does not read whole, or a path is too long.
     Unread,
 }
 
 /// The paths of the files in `dir` that `keep` takes (the name, and whether it is a directory), hidden ones aside, the
-/// first MAX of them in name order; none where there is no `dir`.
+/// first `max` of them in name order; none where there is no `dir`.
 pub unsafe fn list(
     bs: &BootServices,
     root: *mut FileProtocolV1,
     dir: &Path,
+    max: usize,
     keep: impl Fn(&[u16], bool) -> bool,
 ) -> (Vec<Path>, All) {
     unsafe {
@@ -162,7 +163,7 @@ pub unsafe fn list(
             }
             if !p.extend(dir.chars().iter().copied().chain(ascii("\\")).chain(name.iter().copied())).whole() {
                 all = All::Unread;
-            } else if names.len() < MAX {
+            } else if names.len() < max {
                 names.push(p);
             } else {
                 smallest(&mut names, p);
@@ -207,7 +208,7 @@ unsafe fn from(
     a: &mut Addons,
 ) {
     unsafe {
-        let (names, all) = list(bs, root, dir, |n, dir| !dir && ends(n, b".addon.efi"));
+        let (names, all) = list(bs, root, dir, MAX, |n, dir| !dir && ends(n, b".addon.efi"));
         let mut left = all == All::LeftOut;
         for p in names.iter() {
             if a.n == MAX {
