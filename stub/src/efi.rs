@@ -59,6 +59,11 @@ impl<'a> Pages<'a> {
     pub fn truncate(&mut self, len: usize) {
         self.len = self.len.min(len);
     }
+
+    /// All of its memory.
+    pub fn whole(&mut self) -> (*mut u8, usize) {
+        (self.p, self.room)
+    }
 }
 
 impl core::ops::Deref for Pages<'_> {

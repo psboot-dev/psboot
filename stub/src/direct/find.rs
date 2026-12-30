@@ -3,7 +3,7 @@ use super::Why;
 use super::loaders::Found;
 use crate::efi::{self, free_pages, pages};
 use crate::file::{self, File, found, names};
-use crate::fs::driver::{Shared, volume};
+use crate::fs::driver::{self, Shared, volume};
 use crate::text::Path;
 use crate::{addon, devpath, vars, vm};
 use alloc::format;
@@ -314,6 +314,10 @@ unsafe fn start(bs: &BootServices, len: usize, is: impl Fn(&[u8]) -> bool) -> Op
 /// The start of the device `h`, as [`start`]'s.
 pub(super) unsafe fn start_of(bs: &BootServices, len: usize, h: Handle) -> Option<(Vec<u8>, u64)> {
     unsafe {
+        // In a LUKS volume that is open what is in there.
+        if let Some(b) = driver::start_of(bs, h, len) {
+            return Some((b, 512));
+        }
         let io = efi::protocol::<BlockIoProtocol>(bs, h, &BlockIoProtocol::GUID)?;
         let media = &*(*io).media;
         let len = len.next_multiple_of(media.block_size as usize);

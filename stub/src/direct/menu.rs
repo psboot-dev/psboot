@@ -8,6 +8,7 @@ use super::enroll;
 use super::find::{List, Source, auto, besides, from_top, program, resolve};
 use super::load::load;
 use super::loaders;
+use super::locked;
 use super::{Chosen, Here, Why, beside, given, other_conf, passing, start, startable, told};
 use crate::console::{Asks, Key};
 use crate::file::{File, names};
@@ -37,7 +38,7 @@ const TO_SETUP: &str = "auto-reboot-to-firmware-setup";
 const PAD: Why = "a menu for a game pad";
 
 /// systemd-boot's watchdog for what it starts, in seconds, and its code.
-const WATCHDOG: (usize, u64) = (5 * 60, 0x10000);
+pub(super) const WATCHDOG: (usize, u64) = (5 * 60, 0x10000);
 
 /// psboot.open= for psboot's Linux: what to open first in its menu, of or on the entry `on`, or without that where the
 /// kernel's command line does not take the name as it is.
@@ -200,9 +201,13 @@ enum More {
     Program(usize),
     /// Of [`Shown::keys`].
     Enroll(usize),
+    /// The LUKS volumes, opened here.
+    Unlock,
     /// psboot's Linux, to open this, and what a person calls it.
     Open(&'static str, &'static str),
 }
+
+const UNLOCK: &str = "Unlock encrypted volumes";
 
 fn item(id: &str, title: &str, icon: &str) -> Item {
     Item {
@@ -216,8 +221,9 @@ fn item(id: &str, title: &str, icon: &str) -> Item {
 /// The items after the entries, as psboot's Linux has them.
 fn more(s: &Shown, alone: bool) -> Vec<(Item, More)> {
     let mut v = vec![];
-    if s.all.locked && !alone {
-        v.push((item("", "Unlock encrypted volumes", "locked"), More::Open(open::UNLOCK, "the encrypted volumes")));
+    if s.all.locked {
+        let does = if alone { More::Unlock } else { More::Open(open::UNLOCK, "the encrypted volumes") };
+        v.push((item("", UNLOCK, "locked"), does));
     }
     for (n, f) in s.all.loaders.iter().enumerate() {
         let l = &f.loader;
@@ -309,6 +315,7 @@ enum Pick {
     /// Of [`All::loaders`].
     Loader(usize),
     Program(usize),
+    Unlock,
     /// As [`More::Open`], and the name of the entry it is of or was on ([`Up::name`]).
     Open(&'static str, &'static str, Option<String>),
     /// The menu again, on the item of this name ([`Up::named`]).
@@ -425,6 +432,15 @@ pub(super) unsafe fn show(
                     Ok(new) => s = new,
                     Err(why) if alone => return Err(why),
                     Err(why) => return leave(why),
+                }
+                continue;
+            }
+            Pick::Unlock => {
+                resume = Resume { on: Some(UNLOCK.into()), ..Default::default() };
+                if unsafe { locked::unlock(bs, true) } {
+                    // On the default, which may be in there.
+                    resume.on = None;
+                    s = unsafe { shown(st, bs, li, asks) }?;
                 }
                 continue;
             }
@@ -655,6 +671,7 @@ impl Up<'_> {
             (_, Some(More::Loader(n))) => Pick::Loader(*n),
             (_, Some(More::Program(n))) => Pick::Program(*n),
             (_, Some(More::Enroll(n))) => self.enroll(*n),
+            (_, Some(More::Unlock)) => Pick::Unlock,
             (_, Some(More::Open(..))) if self.asks.alone.is_some() => self.advanced(),
             (_, Some(More::Open(what, title))) => Pick::Open(what, title, None),
             _ => Pick::Again(String::new()),
@@ -720,7 +737,7 @@ impl Up<'_> {
         ];
         let all = all.into_iter().filter(|(id, ..)| self.s.auto.iter().any(|a| a == id));
         let (entries, does): (Vec<Item>, Vec<Hot>) = all.map(|(id, t, icon, h)| (item(id, t, icon), h)).unzip();
-        let about = format!("Without {LINUX} there is no shell, no plugin and no encrypted volume.");
+        let about = format!("Without {LINUX} there is no shell, no plugin, no LVM and no RAID.");
         match ui::choose(Menu { title: "Advanced", about: &about, entries: &entries, back: true, ..Default::default() })
         {
             Choice::Boot(i) if i < does.len() => self.ended(does[i], "Advanced".into()),

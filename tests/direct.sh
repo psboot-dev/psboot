@@ -28,6 +28,7 @@ ESP=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 XBOOTLDR=BC13C2FF-59E6-4262-A352-B275FD6F7172
 ROOT=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709 # x86-64's
 DATA=0FC63DAF-8483-4772-8E79-3D69D8477DE4
+PASS=psboot
 ID=6b6f6f74-0000-4000-8000-00000000000 # and a digit
 LOADER=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c # the firmware's own variables
@@ -68,6 +69,7 @@ if [ -e /psboot ]; then
 else
     echo "FOUND cmdline=\$(\$b cat /proc/cmdline)"
     echo "FOUND initrds=\$(cd / && echo initrd-*)"
+    for f in /etc/cryptsetup-keys.d/*.key; do [ ! -e "\$f" ] || echo "FOUND keys=\${f##*/}=\$(\$b cat "\$f")"; done
     [ ! -e /.extra/credentials ] && [ ! -e /.extra/sysext ] || echo "FOUND extra=\$(cd /.extra && echo credentials/* sysext/*)"
     [ ! -e /usr/lib/psboot-mkdir/names ] || echo "FOUND mkdir=\$(\$b cat /usr/lib/psboot-mkdir/names)"
     for v in LoaderEntries LoaderEntrySelected LoaderBootCountPath LoaderEntryOneShot LoaderEntryLastBooted LoaderConfigTimeoutOneShot \
@@ -318,6 +320,25 @@ xfs() { # <directory> <image>: of plain files
     # Smaller than one for use.
     truncate -s 128M "$2"
     mkfs.xfs -q --unsupported -m "uuid=${ID}6" -p "$2.proto" "$2" 2> /dev/null
+}
+luks() { # <directory> <image>: an ext4 in LUKS1, or with $LUKS 2 in LUKS2 with Argon2id
+    local at key="$2.key" secret="secret,id=pass,file=$2.pass"
+    printf %s "$PASS" > "$2.pass"
+    truncate -s 64M "$2.plain"
+    mke2fs -q -t ext4 -U "${ID}6" -d "$1" "$2.plain"
+    qemu-img convert -O luks --object "$secret" -o key-secret=pass,iter-time=100 "$2.plain" "$2"
+    if [ "$LUKS" = 2 ]; then
+        # With no device mapper: what QEMU encrypted, behind a header with the same key.
+        cryptsetup luksDump -q --dump-volume-key --volume-key-file "$key" --key-file "$2.pass" "$2" > /dev/null
+        at="$(cryptsetup luksDump "$2" | awk '/^Payload offset:/ {print $3}')"
+        mv "$2" "$2.1"
+        truncate -s 128M "$2"
+        cryptsetup luksFormat -q --type luks2 --pbkdf argon2id --pbkdf-memory 65536 --iter-time 100 --sector-size 512 \
+            --cipher aes-xts-plain64 --key-size "$(($(stat -c %s "$key") * 8))" --volume-key-file "$key" --offset 32768 "$2" "$2.pass"
+        dd if="$2.1" of="$2" bs=1M iflag=skip_bytes skip=$((at * 512)) seek=16 conv=notrunc,sparse status=none
+    fi
+    cryptsetup luksUUID -q --uuid "${ID}7" "$2"
+    rm -f "$2".*
 }
 own() { # <file system> [<the directory of $X that is /boot>]: read by the stub itself
     FS="$1"
@@ -1068,6 +1089,24 @@ case_split_alone_next() { # after a restart, with its options
     split
     RESTART=1 WANT=boots FOUND=("cmdline=console=ttyS0 uki=next" "started=EFI program (psboot)")
 }
+case_split_alone_luks() { # all but the ESP in LUKS: asked for before the menu, and the OS does not ask again
+    mkdir "$X/boot"
+    own luks "$X/boot"
+    KIND=$ROOT
+    boots b.conf
+    FOUND+=("initrds=initrd-1" "keys=luks-${ID}7.key=$PASS")
+    split
+    STEPS="Passphrase for:p,s,b,o,o,t,ret"
+}
+case_split_alone_luks_menu() { # from the menu, after a wrong one
+    menu "right,right,ret;Passphrase for:n,o,ret;wrong passphrase:p,s,b,o,o,t,ret;is open:ret"
+    kernel "$X"
+    FS=luks LUKS=2
+    entry "$X/loader/entries/b.conf" "linux /vmlinuz" "initrd /initrd-1" "options console=ttyS0 entry=in rd.luks.name=${ID}7=root"
+    boots b.conf
+    FOUND=("cmdline=console=ttyS0 entry=in rd.luks.name=${ID}7=root" "keys=root.key=$PASS")
+    split
+}
 case_split_alone_macos() {
     case_order
     mkdir -p "$E/System/Library/CoreServices"
@@ -1394,7 +1433,7 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED="" USB="" TABLE=1 SCREEN="" TEXT="" RESTART=""
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" LUKS=1 JOURNAL="" CLONE="" CLONED="" USB="" TABLE=1 SCREEN="" TEXT="" RESTART=""
     local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() MORE=() OPTIONS=() ORDER="" json=() v
     mkdir -p "$E" "$X"
     "case_$1" "$1"

@@ -21,6 +21,7 @@ uefi-raw = "0.17"
 psboot-bootcfg = { path = "../crates/lib/psboot-bootcfg" }
 psboot-chain = { path = "../crates/lib/psboot-chain", features = ["alloc"] }
 psboot-formats = { path = "../crates/lib/psboot-formats", default-features = false, features = ["seed"] }
+psboot-luks = { path = "../crates/lib/psboot-luks" }
 psboot-shim = { path = "../crates/lib/psboot-shim", optional = true }
 psboot-ticks = { path = "../crates/lib/psboot-ticks" }
 psboot-wim = { path = "../crates/lib/psboot-wim", optional = true }
@@ -36,6 +37,13 @@ psboot-chain = { path = "../crates/lib/psboot-chain", features = ["alloc"] }
 opt-level = "s"
 lto = true
 panic = "abort"
+
+# A passphrase takes seconds, by the time it was made to take on more than one processor with their newest instructions.
+[profile.release.package]
+aes = { opt-level = 3 }
+argon2 = { opt-level = 3 }
+psboot-luks = { opt-level = 3 }
+sha2 = { opt-level = 3 }
 
 [profile.dev]
 panic = "abort"

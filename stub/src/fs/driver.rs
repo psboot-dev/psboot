@@ -1,6 +1,6 @@
 //! The firmware's driver of [`Volume`]s, so that the stub and what it starts read them as they read FAT. One of
 //! `EFI/systemd/drivers/` that takes a partition goes first.
-use super::{Bytes, Kind, MAGIC, Node, Volume};
+use super::{Bytes, Kind, MAGIC, Node, Volume, crypt};
 use crate::efi::{self, Handles};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -29,7 +29,7 @@ struct Driver {
 }
 
 /// The partition it was started on.
-struct Partition {
+pub(super) struct Partition {
     disk: *const DiskIoProtocol,
     media: u32,
     len: u64,
@@ -57,13 +57,15 @@ pub type Shared = Rc<RefCell<Volume>>;
 struct Mount {
     fs: SimpleFileSystemProtocol,
     on: Rc<Partition>,
+    /// Its bytes, or those of the LUKS volume in it.
+    bytes: Rc<dyn Bytes>,
     /// Read when it is first asked for.
     volume: RefCell<Option<Result<Shared, Status>>>,
 }
 
 impl Mount {
     fn volume(&self) -> Result<Shared, Status> {
-        let open = || Volume::open(self.on.clone()).map(|v| Rc::new(RefCell::new(v)));
+        let open = || Volume::open(self.bytes.clone()).map(|v| Rc::new(RefCell::new(v)));
         self.volume.borrow_mut().get_or_insert_with(open).clone()
     }
 }
@@ -118,6 +120,7 @@ pub unsafe fn end() {
         }
     }
     let _ = unsafe { (bs.uninstall_protocol_interface)(image, &DriverBindingProtocol::GUID, driver.cast()) };
+    crypt::close();
 }
 
 /// The [`Mount`] on `h`, if this driver reads it.
@@ -131,17 +134,33 @@ pub unsafe fn volume(bs: &BootServices, h: Handle) -> Option<Shared> {
     unsafe { (*mount(bs, h)?).volume().ok() }
 }
 
-/// The partition `h` behind `disk`, if a [`Volume`] may be on it.
-unsafe fn partition(bs: &BootServices, h: Handle, disk: *const DiskIoProtocol) -> Option<Partition> {
+/// The first `len` bytes of what is on `h`, if this driver reads it.
+pub unsafe fn start_of(bs: &BootServices, h: Handle, len: usize) -> Option<Vec<u8>> {
+    let mut b = vec![0; len];
+    unsafe { (*mount(bs, h)?).bytes.read(0, &mut b).ok() }.map(|()| b)
+}
+
+/// The device `h` behind `disk`.
+pub(super) unsafe fn device(bs: &BootServices, h: Handle, disk: *const DiskIoProtocol) -> Option<Partition> {
     let io = unsafe { efi::protocol::<BlockIoProtocol>(bs, h, &BlockIoProtocol::GUID) }?;
     let media = unsafe { &*(*io).media };
     let len = (media.last_block + 1).checked_mul(media.block_size.into()).filter(|_| media.media_present.is_true())?;
-    let p = Partition { disk, media: media.media_id, len, gone: Cell::new(false) };
+    Some(Partition { disk, media: media.media_id, len, gone: Cell::new(false) })
+}
+
+/// The partition `h` behind `disk`, and its bytes or those of the LUKS volume in it, if a [`Volume`] may be there.
+unsafe fn partition(
+    bs: &BootServices,
+    h: Handle,
+    disk: *const DiskIoProtocol,
+) -> Option<(Rc<Partition>, Rc<dyn Bytes>)> {
+    let p = Rc::new(unsafe { device(bs, h, disk) }?);
+    let bytes = crypt::inside(h, &p).unwrap_or_else(|| p.clone());
     let is = |&(at, magic): &(u64, &[u8])| {
         let mut b = vec![0; magic.len()];
-        at + b.len() as u64 <= len && p.read(at, &mut b).is_ok() && b == magic
+        at + b.len() as u64 <= bytes.len() && bytes.read(at, &mut b).is_ok() && b == magic
     };
-    MAGIC.iter().any(is).then_some(p)
+    MAGIC.iter().any(is).then_some((p, bytes))
 }
 
 const BY_DRIVER: u32 = 0x10;
@@ -151,7 +170,7 @@ unsafe fn with(
     this: *const DriverBindingProtocol,
     h: Handle,
     keep: bool,
-    f: impl FnOnce(&BootServices, Partition) -> Status,
+    f: impl FnOnce(&BootServices, (Rc<Partition>, Rc<dyn Bytes>)) -> Status,
 ) -> Status {
     let (bs, me) = unsafe { (&*(*this.cast::<Driver>()).bs, (*this).driver_binding_handle) };
     let (mut disk, id) = (null_mut(), &DiskIoProtocol::GUID);
@@ -175,9 +194,9 @@ unsafe extern "efiapi" fn supported(
 }
 
 unsafe extern "efiapi" fn start(this: *const DriverBindingProtocol, h: Handle, _: *const DevicePathProtocol) -> Status {
-    let install = |bs: &BootServices, p: Partition| {
+    let install = |bs: &BootServices, (on, bytes)| {
         let fs = SimpleFileSystemProtocol { revision: 0x1_0000, open_volume };
-        let m = Box::into_raw(Box::new(Mount { fs, on: Rc::new(p), volume: RefCell::default() }));
+        let m = Box::into_raw(Box::new(Mount { fs, on, bytes, volume: RefCell::default() }));
         let (mut h, id) = (h, &SimpleFileSystemProtocol::GUID);
         let s = unsafe { (bs.install_protocol_interface)(&mut h, id, InterfaceType::NATIVE_INTERFACE, m.cast()) };
         if s != Status::SUCCESS {

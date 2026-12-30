@@ -2,6 +2,8 @@
 //! journal or log that is still to be replayed is so in memory, but for btrfs', whose last commit is what it shows,
 //! as GRUB does: only what was synced in the seconds before a crash is not in it.
 #[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
+pub mod crypt;
+#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 pub mod driver;
 mod journal;
 
