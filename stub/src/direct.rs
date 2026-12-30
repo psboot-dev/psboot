@@ -33,6 +33,7 @@ use options::{Options, allowed};
 use psboot_chain::load::Starts;
 use psboot_formats::bls::{loader_id_by, plain};
 use psboot_formats::loader::{self, Choice, MENU_ASKED, MENU_GIVEN, Mode};
+use psboot_formats::programs::OSX;
 use psboot_formats::psb::{TAIL, unmenued};
 use psboot_formats::uki;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
@@ -332,16 +333,26 @@ unsafe fn chosen(
     let alone = asks.alone.is_some();
     let picked = match unsafe { on_disk(bs, li, asks, &choice, &esp, (starts.as_deref(), &auto)) } {
         // psboot is on no GPT, or the entry is on another disk.
+        Ok(_) if alone && choice.entry.iter().chain(choice.default.iter().map(|w| &w.name)).any(|n| n == OSX) => {
+            unsafe { anywhere(bs, li, asks, &choice, (starts.as_deref(), &auto)) }?
+        }
         Err(_) if alone => unsafe { anywhere(bs, li, asks, &choice, (starts.as_deref(), &auto)) }?,
         r => r?,
     };
     let Picked { n, at, mut parts, mut loaders } = picked;
     let ids = |list: &List| list.iter().map(|(s, e)| loader_id_by(&s.name, e)).collect::<Vec<_>>();
-    let mut ids = parts.get(n).or(parts.first()).map(|p| ids(&p.list)).unwrap_or_default();
+    let mut ids = match alone {
+        true => parts.iter().flat_map(|p| ids(&p.list)).collect(),
+        false => parts.get(n).or(parts.first()).map(|p| ids(&p.list)).unwrap_or_default(),
+    };
     ids.extend(loaders.iter().filter(|f| f.dev == li.device_handle).map(|f| f.loader.id.clone()));
     let other = n == parts.len();
     if other {
         parts.push(unsafe { beside(bs, li, besides(&loaders, &auto)) }?);
+    }
+    let osx = || !unsafe { all::macs(bs) }.is_empty();
+    if alone && starts.is_some() && !ids.iter().any(|id| id == OSX) && osx() {
+        ids.push(OSX.into());
     }
     ids.extend(auto);
     let loader = (other && at < loaders.len()).then(|| loaders.swap_remove(at));
@@ -463,7 +474,7 @@ unsafe fn start(
     if ready.tree.as_ref().is_some_and(|d| unsafe { dt::install(bs, d) }.is_err()) {
         return Err("the firmware does not take the entry's DeviceTree");
     }
-    let (find::Source { dir, name, .. }, e) = &c.on.list[c.at];
+    let (find::Source { dir, name, boots, .. }, e) = &c.on.list[c.at];
     let mut counted = None;
     if let Some(to) = &ready.counts {
         let f = file::path(&format!("{dir}\\{name}")).and_then(|p| c.on.root.open_to_write(&p));
@@ -489,6 +500,17 @@ unsafe fn start(
     drop(counted);
     let counted = counts.map(|to| format!("{top}\\{to}"));
     let left = counts.and(e.tries).map(|(left, _)| left);
+    if e.next_boot {
+        // As a program that is started from here gets them.
+        let data: Vec<u8> = ready.options.iter().flat_map(|c| c.to_le_bytes()).collect();
+        match unsafe { loaders::next(st, bs, c.on.dev, boots, &data) } {
+            Ok(()) => unsafe {
+                ((*st.runtime_services).reset_system)(ResetType::COLD, Status::SUCCESS, 0, null());
+            },
+            // Else from here, as systemd-boot.
+            Err(why) => efi::print(st, &ucs2(&format!("psboot-stub: {id} not after a restart: {why}\r\n"))),
+        }
+    }
     let ids = c.ids;
     let one_shot = e.one_shot.clone();
     // Files are closed before it starts.

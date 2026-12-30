@@ -22,7 +22,7 @@ use core::ptr::null;
 use psboot_formats::bls::{Entry, System, kept_as, loader_id_by, options, root_of};
 use psboot_formats::loader::{self, FOREVER, MENU_LEFT, open};
 use psboot_formats::look::{self, Look, Looks};
-use psboot_formats::programs::{self, SHELL};
+use psboot_formats::programs::{self, OSX, SHELL};
 use psboot_formats::uki::LINUX;
 use psboot_ui::{self as ui, Choice, Hot, Item, Listed, Menu, Os, Role};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
@@ -165,10 +165,12 @@ unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, a
             let dead = e.tries.is_some_and(|(left, _)| left == 0);
             let title = if dead { format!("{title} (failed)") } else { title };
             let root = all.volumes[on.volume].name().into();
+            let osx = programs::shown(&source.name).filter(|_| source.name == OSX);
             items.push(Item {
                 title: title.clone(),
                 root,
-                look,
+                look: osx.map_or(look, |(title, icon)| Look::system(icon, title, ui::accent::SYSTEM)),
+                os: if osx.is_some() { Os::MacOs } else { Os::None },
                 edit: edit && (alone || !e.program),
                 ..Default::default()
             });
@@ -610,7 +612,12 @@ impl Up<'_> {
     }
 
     fn kinds(&self, rows: impl Iterator<Item = usize>) -> Vec<char> {
-        rows.map(|i| if self.s.rows[i].program { ' ' } else { 'l' }).collect()
+        let kind = |r: &Row| match r.program {
+            _ if r.id == OSX => 'a',
+            true => ' ',
+            false => 'l',
+        };
+        rows.map(|i| kind(&self.s.rows[i])).collect()
     }
 
     fn menu(&self, resume: Resume) -> Pick {
