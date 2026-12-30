@@ -37,8 +37,9 @@ pub(super) struct Options {
     pub(super) counted: bool,
 }
 
-/// The options in `words`, if they allow it, the last `psboot.direct` counting. `sb`: under Secure Boot.
-pub(super) fn allowed<'a>(words: impl Iterator<Item = &'a str>, sb: bool) -> Result<Options, Why> {
+/// The options in `words`, if they allow it, the last `psboot.direct` counting; `alone` they always do. `sb`: under
+/// Secure Boot.
+pub(super) fn allowed<'a>(words: impl Iterator<Item = &'a str>, sb: bool, alone: bool) -> Result<Options, Why> {
     let (mut on, mut other, mut dashes, mut o) = (true, false, false, Options::default());
     for w in words {
         let (k, v) = w.split_once('=').map_or((w, None), |(k, v)| (k, Some(v)));
@@ -46,13 +47,14 @@ pub(super) fn allowed<'a>(words: impl Iterator<Item = &'a str>, sb: bool) -> Res
         match k.strip_prefix("psboot.") {
             Some("entry") => o.entry = v.map(String::from).or(o.entry),
             Some("direct") => on = v.map_or(Some(true), boolean).unwrap_or(on),
-            Some("count") => o.counted = v == Some("always"),
+            Some("count") => o.counted = !alone && v == Some("always"),
             Some(k) => other |= !IDLE.contains(&k),
             None if passed(k, v.is_some(), dashes) => o.pass.push(w.into()),
             None => {}
         }
     }
     match (on, other) {
+        _ if alone => Ok(o),
         (false, _) => Err(""),
         (_, true) => Err("an option for psboot"),
         // The firmware would start any kernel; psboot's Linux, locked down, only a signed one.
@@ -89,7 +91,7 @@ mod tests {
 
     /// The entry and the arguments for every one.
     fn of(words: &str, sb: bool) -> Result<(String, String), Why> {
-        allowed(words.split_whitespace(), sb).map(|o| (o.entry.unwrap_or_default(), o.pass.join(" ")))
+        allowed(words.split_whitespace(), sb, false).map(|o| (o.entry.unwrap_or_default(), o.pass.join(" ")))
     }
 
     #[test]
@@ -106,7 +108,9 @@ mod tests {
         // Another option of psboot's.
         let not = ["psboot.root=a", "psboot.plugin=1", "psboot.shell", "psboot.uefi.entry=a"];
         assert!(not.iter().all(|w| a(w).is_err_and(|e| !e.is_empty())));
-        assert!(allowed(["psboot.count=always"].into_iter(), false).is_ok_and(|o| o.counted));
+        assert!(allowed(["psboot.count=always"].into_iter(), false, false).is_ok_and(|o| o.counted));
+        let alone = allowed("psboot.direct=0 psboot.root=a psboot.count=always x".split(' '), false, true).unwrap();
+        assert_eq!((alone.counted, alone.pass), (false, vec!["x".to_string()]));
     }
 
     fn pass(words: &str) -> Vec<String> {

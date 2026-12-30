@@ -100,6 +100,8 @@ pub struct Asks {
     /// One of the two is there and does not read.
     pub unread: Option<&'static str>,
     pub asked: Asked,
+    /// psboot's Linux is not there to start anything: what the menu says of that, which may be nothing.
+    pub alone: Option<String>,
 }
 
 /// The most of a configuration file that is read.
@@ -108,7 +110,14 @@ const MAX: u64 = 64 << 10;
 const NO_CONFIG: &str = "psboot's config does not read";
 
 impl Asks {
-    pub unsafe fn read(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, given: String, sb: bool) -> Asks {
+    pub unsafe fn read(
+        st: &SystemTable,
+        bs: &BootServices,
+        li: &LoadedImageProtocol,
+        given: String,
+        sb: bool,
+        alone: bool,
+    ) -> Asks {
         let root = unsafe { File::root(bs, li.device_handle) };
         let mut unread = None;
         let mut file = |p: &str, why| {
@@ -137,6 +146,7 @@ impl Asks {
                 menu: var("LoaderConfigTimeout").and_then(|t| loader::timeout(&t)),
                 last: var("LoaderEntryLastBooted"),
             },
+            alone: alone.then(String::new),
         }
     }
 
@@ -468,6 +478,7 @@ mod tests {
                 unread: None,
                 conf: Conf::parse(conf),
                 asked,
+                alone: None,
             };
             let f = asks.first();
             (f.no_menu, f.once)

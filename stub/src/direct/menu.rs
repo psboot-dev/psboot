@@ -1,10 +1,11 @@
 //! The boot menu, the one of psboot's Linux and by its code (psboot-ui), of the entries the firmware finds. Where
 //! psboot's Linux may have more to show, it shows its own; what only that can do from here (Advanced, an entry's editor,
-//! the command line, an entry that does not start from here) it is told to open.
+//! the command line, an entry that does not start from here) it is told to open. Where that is not there the menu shows
+//! whatever comes in its way, and does not offer what it lacks.
 use super::all::{self, All};
 use super::find::{List, auto, from_top, program};
 use super::load::load;
-use super::{Chosen, Here, Why, beside, other_conf, passing, pick, start, startable, state};
+use super::{Chosen, Here, Why, beside, other_conf, passing, start, startable, state, told};
 use crate::console::{Asks, Key};
 use crate::file::{File, names};
 use crate::pe::{Pe, loaded};
@@ -19,6 +20,7 @@ use psboot_formats::bls::{Entry, System, kept_as, loader_id_by, options, root_of
 use psboot_formats::loader::{self, FOREVER, MENU_LEFT, open};
 use psboot_formats::look::{self, Look, Looks};
 use psboot_formats::programs::{self, SHELL};
+use psboot_formats::uki::LINUX;
 use psboot_ui::{self as ui, Choice, Hot, Item, Listed, Menu, Role};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
@@ -136,8 +138,9 @@ fn look(
 }
 
 unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, asks: &Asks) -> Result<Shown, Why> {
-    let all = unsafe { all::all(bs, li.device_handle, &state(bs, asks.sb)) }?;
-    if all.on.is_empty() {
+    let alone = asks.alone.is_some();
+    let all = unsafe { all::all(bs, li.device_handle, &state(bs, asks.sb), alone) }?;
+    if all.on.is_empty() && !alone {
         return Err("no entries that the firmware finds");
     }
     other_conf(li, asks, all.order.first().map(|&i| &all.on[i].part))?;
@@ -167,7 +170,7 @@ unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, a
 
 /// Whether there is an editor and a command line, as [`Policy`](psboot's) has them.
 fn commands(asks: &Asks) -> bool {
-    !asks.sb && asks.conf.editor
+    !asks.sb && asks.conf.editor && asks.alone.is_none()
 }
 
 /// What an item after the entries does.
@@ -177,16 +180,19 @@ enum More {
     Open(&'static str, &'static str),
 }
 
-/// The items after the entries, as psboot's Linux has them.
-fn more(s: &Shown) -> Vec<(Item, More)> {
-    let item = |id: &str, title: &str, icon: &str| Item {
+fn item(id: &str, title: &str, icon: &str) -> Item {
+    Item {
         id: id.into(),
         title: title.into(),
         look: Look::system(icon, title, ui::accent::SYSTEM),
         ..Default::default()
-    };
+    }
+}
+
+/// The items after the entries, as psboot's Linux has them.
+fn more(s: &Shown, alone: bool) -> Vec<(Item, More)> {
     let mut v = vec![];
-    if s.all.locked {
+    if s.all.locked && !alone {
         v.push((item("", "Unlock encrypted volumes", "locked"), More::Open(open::UNLOCK, "the encrypted volumes")));
     }
     for (n, (source, _)) in s.programs.iter().enumerate() {
@@ -225,6 +231,7 @@ struct Keys<'a> {
     given: bool,
     version: &'a str,
     auto: &'a [String],
+    alone: bool,
 }
 
 impl ui::Keys for Keys<'_> {
@@ -244,7 +251,7 @@ impl ui::Keys for Keys<'_> {
     }
 
     fn themes(&self) -> bool {
-        !ui::themes::installed().is_empty()
+        !self.alone && !ui::themes::installed().is_empty()
     }
 
     fn power(&self, role: Role) -> bool {
@@ -273,7 +280,9 @@ enum Pick {
 /// Why the menu is that of psboot's Linux whatever is attached: `esp` is psboot's partition.
 pub(super) fn settled(bs: &BootServices, asks: &Asks, esp: &File) -> Option<Why> {
     match () {
-        _ if !console::has_screen(bs) || asks.words().any(|w| w == "psboot.ui=text") => Some("a menu in text"),
+        _ if !console::has_screen(bs) => Some("a menu in text"),
+        _ if asks.alone.is_some() => None,
+        _ if asks.words().any(|w| w == "psboot.ui=text") => Some("a menu in text"),
         _ if asks.conf.beep => Some("a menu that beeps"),
         _ if console::upright(bs) && !asks.words().any(|w| w.starts_with("psboot.rotate=")) => {
             Some("a screen higher than wide, which Linux knows how to turn")
@@ -295,7 +304,8 @@ pub(super) unsafe fn show(
     key: &mut Key,
     h: Here,
 ) -> Result<&'static [u8], Why> {
-    if unsafe { pad::there(bs) } {
+    let alone = asks.alone.is_some();
+    if !alone && unsafe { pad::there(bs) } {
         return Err(PAD);
     }
     let Here { choice, esp, .. } = h;
@@ -358,11 +368,12 @@ pub(super) unsafe fn show(
                 resume = Resume { on, secs, ..Default::default() };
                 let leave =
                     |why| Ok(give_way(&unsafe { passing(st, bs, li, asks, key.menu, why) }, resume.on.as_deref()));
-                if pad.get() || unsafe { pad::there(bs) } {
+                if !alone && (pad.get() || unsafe { pad::there(bs) }) {
                     return leave(PAD);
                 }
                 match unsafe { shown(st, bs, li, asks) } {
                     Ok(new) => s = new,
+                    Err(why) if alone => return Err(why),
                     Err(why) => return leave(why),
                 }
                 continue;
@@ -380,6 +391,12 @@ pub(super) unsafe fn show(
         say(&format!("Starting {title}"));
         let (status, why) = match unsafe { booted(st, bs, image, li, asks, s, (on, at)) } {
             Ok(came) => came,
+            Err(why) if alone => {
+                s = unsafe { shown(st, bs, li, asks) }?;
+                ui::tell(TITLE, &format!("{title} does not start"), &told(why));
+                resume.on = Some(name);
+                continue;
+            }
             Err(why) => {
                 unsafe { vars::not_direct(st, why) };
                 return Ok(opening(open::BOOT, Some(&name)));
@@ -388,6 +405,7 @@ pub(super) unsafe fn show(
         // What came back, or did not start, may have changed anything.
         match unsafe { shown(st, bs, li, asks) } {
             Ok(new) => s = new,
+            Err(why) if alone => return Err(why),
             Err(_) => return Ok(give_way(&why, Some(&name))),
         }
         psboot_rt::log!("{why}");
@@ -423,7 +441,7 @@ unsafe fn booted(
         Some(on) => on.part,
         None => unsafe { beside(bs, li, s.programs) }?,
     };
-    startable(&on, at)?;
+    startable(&on, at, asks.alone.is_some())?;
     let ready = unsafe { load(st, bs, image, asks.sb, &options, (on.dev, &on.root), &on.list[at]) }?;
     psboot_rt::log!("booting {}", on.list[at].0.name);
     let _ = unsafe { (bs.set_watchdog_timer)(WATCHDOG.0, WATCHDOG.1, 0, null()) };
@@ -507,27 +525,23 @@ impl Up<'_> {
         if usb != self.usb.replace(usb) {
             self.pad.set(unsafe { pad::there(self.bs) });
         }
-        files != self.s.all.files || self.pad.get()
+        files != self.s.all.files || self.pad.get() && self.asks.alone.is_none()
     }
 
     /// The row the menu starts on, or the item after the entries.
     fn default(&self) -> Result<usize, String> {
         let All { on, order, default, .. } = &self.s.all;
-        let lists: Vec<&List> = order.iter().map(|&i| &on[i].part.list).collect();
         let row = |at| self.s.rows.iter().position(|r| r.at == at).unwrap_or(0);
-        for w in self.asks.choice(self.asks.words(), None).default {
-            match pick(&lists, &self.s.programs, None, core::slice::from_ref(&w)) {
-                Ok(Some((n, at))) if n < lists.len() => return Ok(row((order[n], at))),
-                Ok(Some(_)) => return Err(w.name),
-                _ => {}
-            }
+        match self.s.all.pick(&self.s.programs, &self.asks.choice(self.asks.words(), None)) {
+            Some((n, at)) if n == on.len() => Err(self.s.programs[at].0.name.clone()),
+            Some(at) => Ok(row(at)),
+            None => Ok(order.first().map_or(0, |&n| row((n, *default)))),
         }
-        Ok(row((order[0], *default)))
     }
 
     fn keys<'b>(&'b self, ids: Vec<&'b str>) -> Keys<'b> {
         let Up { st, given, version, timeout, .. } = *self;
-        Keys { st, ids, secs: timeout, given, version, auto: &self.s.auto }
+        Keys { st, ids, secs: timeout, given, version, auto: &self.s.auto, alone: self.asks.alone.is_some() }
     }
 
     fn kinds(&self, rows: impl Iterator<Item = usize>) -> Vec<char> {
@@ -539,7 +553,7 @@ impl Up<'_> {
         let start = self.default();
         let groups = ui::grouped(&s.rows, *start.as_ref().unwrap_or(&0));
         let mut entries: Vec<Item> = groups.iter().map(|g| g.item(&s.items, &s.rows, false)).collect();
-        let (items, does): (Vec<Item>, Vec<More>) = more(s).into_iter().unzip();
+        let (items, does): (Vec<Item>, Vec<More>) = more(s, self.asks.alone.is_some()).into_iter().unzip();
         entries.extend(items);
         let default = match &start {
             Ok(row) => groups.iter().position(|g| g.all.contains(row)),
@@ -551,6 +565,7 @@ impl Up<'_> {
         let of = |i: usize| match (groups.get(i), does.get(i.wrapping_sub(groups.len()))) {
             (Some(g), _) => Pick::Boot(g.head),
             (_, Some(More::Program(n))) => Pick::Program(*n),
+            (_, Some(More::Open(..))) if self.asks.alone.is_some() => self.advanced(),
             (_, Some(More::Open(what, title))) => Pick::Open(what, title, None),
             _ => Pick::Again(String::new()),
         };
@@ -559,7 +574,11 @@ impl Up<'_> {
             return of(i);
         }
         let keys = self.keys(groups.iter().map(|g| &s.rows[g.head].id[..]).collect());
-        let notes = || self.asks.sb.then(|| "Secure Boot: only signed kernels boot".into()).into_iter().collect();
+        let notes = || {
+            let sb = self.asks.sb.then(|| "Secure Boot: only signed kernels boot".into());
+            let why = self.asks.alone.as_deref().filter(|why| !why.is_empty()).map(String::from);
+            sb.into_iter().chain(why).collect()
+        };
         let name = |i| self.named(&groups, &entries, i);
         let on = resume.on.and_then(|on| {
             let has = |i: &usize| groups.get(*i).is_some_and(|g| g.all.iter().any(|&r| self.name(r) == on));
@@ -570,7 +589,8 @@ impl Up<'_> {
             entries: &entries,
             row: true,
             default: on.unwrap_or(default),
-            secs: resume.secs,
+            // Without an entry nothing starts by itself.
+            secs: resume.secs.filter(|_| !groups.is_empty()),
             notes: &notes,
             shell: commands(self.asks),
             news: &|| self.news(),
@@ -594,6 +614,23 @@ impl Up<'_> {
             Choice::News(_, Some(left), _) => Pick::News(None, Some(left)),
             Choice::News(i, None, _) => Pick::News(Some(name(i)), None),
             Choice::Back => Pick::Again(name(default)),
+        }
+    }
+
+    /// Advanced without psboot's Linux: how the machine restarts or shuts down.
+    fn advanced(&self) -> Pick {
+        let all = [
+            (TO_SETUP, "Firmware setup", "advanced", Hot::Firmware),
+            ("auto-reboot", "Restart", "restart", Hot::Restart),
+            ("auto-poweroff", "Shut down", "power", Hot::Off),
+        ];
+        let all = all.into_iter().filter(|(id, ..)| self.s.auto.iter().any(|a| a == id));
+        let (entries, does): (Vec<Item>, Vec<Hot>) = all.map(|(id, t, icon, h)| (item(id, t, icon), h)).unzip();
+        let about = format!("Without {LINUX} there is no shell, no editor, no plugin and no encrypted volume.");
+        match ui::choose(Menu { title: "Advanced", about: &about, entries: &entries, back: true, ..Default::default() })
+        {
+            Choice::Boot(i) if i < does.len() => self.ended(does[i], "Advanced".into()),
+            _ => Pick::Again("Advanced".into()),
         }
     }
 
@@ -625,6 +662,9 @@ impl Up<'_> {
     fn ended(&self, h: Hot, on: String) -> Pick {
         match h {
             Hot::Help => ui::read(TITLE, "Keys", &ui::keys(commands(self.asks), commands(self.asks))),
+            Hot::Themes if self.asks.alone.is_some() => {
+                ui::tell(TITLE, "No list of themes", &format!("It needs {LINUX}."))
+            }
             Hot::Themes => return Pick::Open(open::THEMES, THEMES, Some(on)),
             Hot::Status => {
                 let facts = loader::Facts {

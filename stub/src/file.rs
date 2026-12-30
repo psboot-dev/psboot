@@ -147,13 +147,26 @@ impl Source for File {
 /// The names of the files in `dir` of `root` that `keep` takes (its name, and whether it is a directory), hidden
 /// ones aside, in name order; none where there is no `dir`. None: not all of them, or a name that is no text.
 pub fn names(bs: &BootServices, root: &File, dir: &str, keep: impl Fn(&str, bool) -> bool) -> Option<Vec<String>> {
+    let (names, all) = found(bs, root, dir, addon::MAX, keep);
+    all.then_some(names)
+}
+
+/// Those of [`names`] that there are, `max` at most, and whether these are all.
+pub fn found(
+    bs: &BootServices,
+    root: &File,
+    dir: &str,
+    max: usize,
+    keep: impl Fn(&str, bool) -> bool,
+) -> (Vec<String>, bool) {
     let mut p = Path::new();
     p.extend(ascii(dir));
     let text = |n: &[u16]| String::from_utf16(n);
     let keep = |n: &[u16], is_dir: bool| text(n).map_or(true, |n| keep(&n, is_dir));
-    let (paths, all) = unsafe { addon::list(bs, root.raw(), &p, keep) };
-    let names = paths.iter().map(|f| text(&f.chars()[dir.len() + 1..]).ok()).collect::<Option<Vec<_>>>()?;
-    (all == All::Taken).then_some(names)
+    let (paths, all) = unsafe { addon::list(bs, root.raw(), &p, max, keep) };
+    let names: Vec<String> = paths.iter().filter_map(|f| text(&f.chars()[dir.len() + 1..]).ok()).collect();
+    let all = all == All::Taken && names.len() == paths.len();
+    (names, all)
 }
 
 #[cfg(test)]

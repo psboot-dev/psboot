@@ -492,18 +492,20 @@ unsafe fn for_grub(bs: &BootServices, li: &LoadedImageProtocol) -> bool {
             .any(entries)
 }
 
-/// Sets them; whether this stub is the boot loader. `start`: the counter at its start.
+/// Sets them; whether this stub is the boot loader, which it is `alone`. `start`: the counter at its start.
 pub unsafe fn export(
     st: &SystemTable,
     bs: &BootServices,
     li: &LoadedImageProtocol,
     profile: usize,
     start: u64,
+    alone: bool,
 ) -> Role {
     unsafe {
         let rt = &*st.runtime_services;
         let info = b"LoaderInfo\0".map(u16::from);
         let (role, leftover) = role(attributes(rt, bs, &info));
+        let role = if alone { Role::Loader } else { role };
         if leftover {
             unset(rt, &info);
         }

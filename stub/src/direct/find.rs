@@ -1,7 +1,7 @@
 //! The entries on psboot's disk, and the one that boots.
 use super::Why;
 use crate::efi::{self, free_pages, pages};
-use crate::file::{self, File, names};
+use crate::file::{self, File, found, names};
 use crate::text::Path;
 use crate::{addon, devpath, vars};
 use alloc::format;
@@ -97,11 +97,15 @@ pub(super) fn resolve(root: &File, p: &str) -> Result<Option<(String, File)>, Wh
     Ok(None)
 }
 
-/// A partition as [`walk`] reads its entries: what is not to be had is an error, for psboot's Linux to look at.
+/// The most files of entries in a directory, where the stub is alone.
+const ENTRIES: usize = 512;
+
+/// A partition as [`walk`] reads its entries: what is not to be had is an error, for psboot's Linux to look at; without
+/// that it is passed over.
 struct Walked<'a> {
     disk: &'a Disk<'a>,
     root: &'a File,
-    /// The partition's GUID.
+    /// The partition's GUID, if it has one.
     uuid: &'a str,
     /// A UKI's CONDITION_s ([`walk::Tree::state`]).
     state: &'a dyn Fn(&str) -> bool,
@@ -113,10 +117,18 @@ struct Walked<'a> {
 }
 
 impl<'a> Walked<'a> {
-    fn new(disk: &'a Disk, e: &'a gpt::Entry, root: &'a File, state: &'a dyn Fn(&str) -> bool) -> Result<Self, Why> {
+    fn new(
+        disk: &'a Disk,
+        on: Option<&'a gpt::Entry>,
+        root: &'a File,
+        state: &'a dyn Fn(&str) -> bool,
+    ) -> Result<Self, Why> {
         let of = |dirs: [&'static str; 2], ext: &str| -> Result<Vec<_>, Why> {
             let entry = |n: &str, is_dir: bool| !is_dir && entry_file(&n.to_lowercase(), ext);
-            let list = |d| Some((d, names(disk.bs, root, &from_top(d), entry)?));
+            let list = |d| match disk.alone {
+                true => Some((d, found(disk.bs, root, &from_top(d), ENTRIES, entry).0)),
+                false => Some((d, names(disk.bs, root, &from_top(d), entry)?)),
+            };
             let all = dirs.into_iter().map(list).collect::<Option<_>>();
             all.ok_or("too many entries, or a directory of them that does not read")
         };
@@ -127,8 +139,15 @@ impl<'a> Walked<'a> {
             ukis.remove(0);
         }
         confs.append(&mut ukis);
-        let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
-        Ok(Walked { disk, root, uuid: &e.uuid, state, boot, dirs: confs })
+        let boot = on.is_none_or(|e| [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]));
+        Ok(Walked { disk, root, uuid: on.map_or("", |e| &e.uuid), state, boot, dirs: confs })
+    }
+}
+
+impl Walked<'_> {
+    /// `r`, or where the stub is alone, `other` for an error.
+    fn or<T>(&self, r: Result<T, Why>, other: T) -> Result<T, Why> {
+        if self.disk.alone { Ok(r.unwrap_or(other)) } else { r }
     }
 }
 
@@ -149,7 +168,7 @@ impl walk::Tree for Walked<'_> {
     }
 
     fn find(&self, path: &str) -> Result<Option<String>, Why> {
-        Ok(resolve(self.root, path)?.map(|(at, _)| at))
+        self.or(resolve(self.root, path).map(|f| f.map(|(at, _)| at)), None)
     }
 
     fn uki(&self, at: &String) -> Option<(String, String)> {
@@ -161,7 +180,7 @@ impl walk::Tree for Walked<'_> {
     }
 
     fn grubenv(&self) -> Result<Vec<(String, String)>, Why> {
-        grub::grubenv(|p| self.disk.grub_text(self.root, p)).map(Option::unwrap_or_default)
+        self.or(grub::grubenv(|p| self.disk.grub_text(self.root, p)).map(Option::unwrap_or_default), vec![])
     }
 
     fn state(&self, key: &str) -> bool {
@@ -174,6 +193,7 @@ impl walk::Tree for Walked<'_> {
 
     fn left_out(&self, _: &String, left: Left, _: &str) -> Result<(), Why> {
         match left {
+            _ if self.disk.alone => Ok(()),
             Left::Bad => Ok(()),
             Left::Unread => Err(UNREAD),
             Left::Texts => Err(walk::TOO_MUCH),
@@ -181,11 +201,11 @@ impl walk::Tree for Walked<'_> {
     }
 
     fn no_uki(&self, why: io::Error) -> Result<(), Why> {
-        if why.kind() == ErrorKind::Other { Err(UNREAD) } else { Ok(()) }
+        if why.kind() == ErrorKind::Other { self.or(Err(UNREAD), ()) } else { Ok(()) }
     }
 
     fn keeps_missing(&self) -> Result<bool, Why> {
-        if self.boot { Ok(false) } else { Err("an entry's kernel that the firmware does not find") }
+        if self.boot { Ok(false) } else { self.or(Err("an entry's kernel that the firmware does not find"), false) }
     }
 }
 
@@ -252,6 +272,8 @@ pub(super) struct Disk<'a> {
     pub(super) parts: Vec<gpt::Entry>,
     /// The file systems the firmware reads.
     files: efi::Handles<'a>,
+    /// There is no psboot's Linux to leave a doubt to.
+    alone: bool,
 }
 
 /// A partition with entries.
@@ -265,23 +287,24 @@ pub(super) struct Part {
 
 impl<'a> Disk<'a> {
     /// The one with the partition `own`.
-    pub(super) unsafe fn of(bs: &'a BootServices, own: Handle) -> Result<Disk<'a>, Why> {
+    pub(super) unsafe fn of(bs: &'a BootServices, own: Handle, alone: bool) -> Result<Disk<'a>, Why> {
         let (path, _) = unsafe { efi::device_path(bs, own) }.and_then(on_gpt).ok_or("psboot is on no GPT partition")?;
         let start = unsafe { start(bs, GPT_START, |p| p == path) };
         let table = start.and_then(|(b, sector)| gpt::at_start(&b, sector)).ok_or("the disk's GPT does not read")?;
-        Ok(Disk::with(bs, path, table))
+        Ok(Disk::with(bs, path, table, alone))
     }
 
     /// The one at `path`, whose GPT has `table`.
-    pub(super) fn with(bs: &'a BootServices, path: &'a [u8], table: Vec<gpt::Entry>) -> Disk<'a> {
+    pub(super) fn with(bs: &'a BootServices, path: &'a [u8], table: Vec<gpt::Entry>, alone: bool) -> Disk<'a> {
         let parts = gpt::TYPES.iter().flat_map(|t| table.iter().filter(move |e| e.kind == *t)).cloned().collect();
-        Disk { bs, path, table, parts, files: efi::Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID)) }
+        Disk { bs, path, table, parts, files: efi::Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID)), alone }
     }
 
     /// Those with entries, read one by one.
     pub(super) fn read(&self, state: &dyn Fn(&str) -> bool) -> impl Iterator<Item = Result<Part, Why>> {
         let mut texts = TEXTS_MAX;
-        self.parts.iter().filter_map(move |e| unsafe { self.part(e, state, &mut texts) }.transpose())
+        let all = self.parts.iter().filter_map(move |e| unsafe { self.part(e, state, &mut texts) }.transpose());
+        all.filter(|p| !self.alone || p.is_ok())
     }
 
     /// The entry of `part` that boots when none is asked for, as psboot's Linux has it: the one Limine or GRUB there would
@@ -291,7 +314,10 @@ impl<'a> Disk<'a> {
         if let Some(at) = list.iter().position(|(_, e)| e.default) {
             return Ok(at);
         }
-        let want = grub::bls_default(|p| self.grub_text(&part.root, p))?;
+        let want = match grub::bls_default(|p| self.grub_text(&part.root, p)) {
+            Err(_) if self.alone => None,
+            want => want?,
+        };
         let at = want.and_then(|want| grub_named(list, |s| s.name.clone(), &want));
         Ok(at.filter(|&i| list[i].1.tries.is_none_or(|(left, _)| left > 0)).unwrap_or(0))
     }
@@ -361,11 +387,11 @@ impl<'a> Disk<'a> {
                 Err("a partition that may have entries, which the firmware does not read")
             };
         };
-        if first(EXT4).is_some_and(|b| needs_recovery(&b)) {
+        if !self.alone && first(EXT4).is_some_and(|b| needs_recovery(&b)) {
             return Err("an ext4 that was not unmounted, whose journal the firmware does not read");
         }
         let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
-        let list = walk::entries(&Walked::new(self, e, &root, state)?, texts)?;
+        let list = self.list(&root, Some(e), state, texts)?;
         if list.is_empty() {
             return if !boot && starts(BTRFS.0, BTRFS.1) {
                 Err("a btrfs whose subvolumes may have entries")
@@ -373,7 +399,19 @@ impl<'a> Disk<'a> {
                 Ok(None)
             };
         }
-        Ok(Some(Part { dev, uuid: e.uuid.clone(), root, list: list.into_iter().map(started).collect() }))
+        Ok(Some(Part { dev, uuid: e.uuid.clone(), root, list }))
+    }
+
+    /// The entries of the file system `root`, on the partition `on`, or on none of a GPT's.
+    pub(super) fn list(
+        &self,
+        root: &File,
+        on: Option<&gpt::Entry>,
+        state: &dyn Fn(&str) -> bool,
+        texts: &mut usize,
+    ) -> Result<List, Why> {
+        let list = walk::entries(&Walked::new(self, on, root, state)?, texts)?;
+        Ok(list.into_iter().map(started).collect())
     }
 }
 /// Whether the ESP `root` has a loader for removable media that is not psboot, nor shim before it.
