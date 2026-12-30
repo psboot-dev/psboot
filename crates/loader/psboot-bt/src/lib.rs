@@ -51,6 +51,7 @@ pub fn failed() -> bool {
 }
 
 fn set(s: String) {
+    debug!("Bluetooth: {s}");
     if let Ok(mut st) = STATUS.lock() {
         *st = s;
     }
