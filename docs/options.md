@@ -111,4 +111,4 @@ Advanced's Settings in the menu keeps what is picked where other tools find it:
 |---|---|
 | Boot menu, how long it waits | LoaderConfigTimeout, as `bootctl set-timeout`; `psboot.menu=` without EFI variables or where the kernel command line has it |
 | Default system | LoaderEntryDefault, as `bootctl set-default`; `<machine ID>-*` where the entry is named so, for its next versions too; not there without EFI variables |
-| Remote shell, Theme, Rotation, Keyboard layout | `psboot.remote=`, `psboot.theme=` ([themes.md](themes.md#text-mode)), `psboot.rotate=`, `psboot.keymap=` in `psboot/config`; under Secure Boot or with `editor no` for this boot only |
+| Remote shell, Theme, Rotation, Keyboard layout | `psboot.remote=`, `psboot.theme=` ([themes.md](themes.md#text-mode)), `psboot.rotate=`, `psboot.keymap=` in `psboot/config`; the last three under Secure Boot or with `editor no` for this boot only |
