@@ -1,22 +1,27 @@
 //! The entry read into memory, and what else a boot of it takes: the count, the random seed, the measurements.
-use super::Why;
 use super::find::{Source, info, resolve};
 use super::options::{Options, arguments};
+use super::{Why, remote};
 use crate::efi::{self, Pages, pages_of, tables};
 use crate::file::{self, File};
+use crate::pe::{Pe, loaded};
 use crate::tpm::{self, PCR_KERNEL_IMAGE, PCR_KERNEL_PARAMETERS, PCR_LOADER_CONF, PCR_SMBIOS, bytes};
 use crate::vars::{self, LOADER, ucs2};
 use crate::{addon, devpath, dt, initrd, measure, security};
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::mem::ManuallyDrop;
+use core::ops::Range;
 use core::ptr::null;
 use psboot_formats::bls::{Entry, next, words};
-use psboot_formats::uki::Source as _;
-use psboot_formats::{cpio, fdt, mkdir, pe, seed, smbios, uki};
+use psboot_formats::uki::{Source as _, decoded};
+use psboot_formats::{cpio, extra, fdt, mkdir, pe, seed, smbios, uki};
 use uefi_raw::protocol::file_system::FileAttribute;
+use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::protocol::rng::RngProtocol;
 use uefi_raw::table::boot::{BootServices, MemoryType};
 use uefi_raw::table::system::SystemTable;
@@ -34,6 +39,8 @@ pub(super) struct Ready<'a> {
     linux: Option<Pages<'a>>,
     /// What [`initrd::register`] has.
     initrd: Option<Pages<'a>>,
+    archives: Vec<Archive>,
+    _addons: Vec<addon::Given<'a>>,
     /// Its DeviceTree.
     pub(super) tree: Option<Pages<'a>>,
     /// Its arguments with a NUL, or empty.
@@ -67,32 +74,105 @@ impl Ready<'_> {
     }
 }
 
-/// The entry's initrds, then the archive psboot.mkdir= asks for, if there is any of them.
-fn initrd<'a>(bs: &'a BootServices, root: &File, e: &Entry) -> Result<Option<Pages<'a>>, Why> {
+/// A part of the initrd: its length, and what fills it.
+type Part<'a> = (usize, Box<dyn FnMut(&mut [u8]) -> bool + 'a>);
+
+fn part<'a>(b: Vec<u8>) -> Part<'a> {
+    let len = b.len();
+    let fill = move |to: &mut [u8]| {
+        to.copy_from_slice(&b);
+        true
+    };
+    (len, Box::new(fill))
+}
+
+fn part_of<'a>(mut f: File, len: u64) -> Part<'a> {
+    (len as usize, Box::new(move |b| f.read_at(0, b).is_ok()))
+}
+
+/// An archive in the initrd: the PCR it is measured into, where it is and what systemd-boot calls it.
+type Archive = (u32, Range<usize>, &'static str);
+
+/// The entry's initrds, or for a UKI the archives of its `extra` files, then the archive psboot.mkdir= asks for, if there
+/// is any of them.
+fn initrd<'a>(
+    st: &SystemTable,
+    bs: &'a BootServices,
+    root: &File,
+    e: &Entry,
+) -> Result<(Option<Pages<'a>>, Vec<Archive>), Why> {
     const UNREAD: Why = "an initrd does not read";
-    let mut files = vec![];
+    let (mut parts, mut archives): (Vec<Part>, _) = (vec![], vec![]);
     for p in e.initrd.iter().filter(|_| !e.linux.is_empty()) {
-        let (_, mut f) = resolve(root, p)?.ok_or(UNREAD)?;
+        let (_, f) = resolve(root, p)?.ok_or(UNREAD)?;
         let (len, _) = f.info().filter(|(_, a)| !a.contains(FileAttribute::DIRECTORY)).ok_or(UNREAD)?;
-        files.push((len as usize, move |b: &mut [u8]| f.read_at(0, b).is_ok()));
+        parts.push(part_of(f, len));
+    }
+    let mut at = 0;
+    for (n, set) in extras(st, root, e).into_iter().enumerate().filter(|(_, set)| !set.is_empty()) {
+        let start = at;
+        parts.extend(
+            set.into_iter().chain([part(cpio::EMPTY.into())]).inspect(|(len, _)| at += len.next_multiple_of(4)),
+        );
+        let (_, to, what) = &extra::ENTRY[n];
+        archives.push((to.pcr, start..at, *what));
     }
     // As psboot's Linux does; [`plain`] left no other option of psboot's.
     let made = words(e).filter_map(|w| w.strip_prefix(mkdir::KEY)).last();
     let made = made.map(|v| mkdir::names(v).ok().and_then(|n| mkdir::archive(&n).ok()));
-    let made = made.map(|a| a.ok_or("directories it cannot name")).transpose()?;
-    let mut archive = made.as_ref().map(|a| {
-        let copy = move |b: &mut [u8]| {
-            b.copy_from_slice(a);
-            true
-        };
-        (a.len(), copy)
-    });
-    let mut parts: Vec<(usize, initrd::Fill)> = files.iter_mut().map(|(len, f)| (*len, f as initrd::Fill)).collect();
-    parts.extend(archive.iter_mut().map(|(len, f)| (*len, f as initrd::Fill)));
+    parts.extend(made.map(|a| a.map(part).ok_or("directories it cannot name")).transpose()?);
     if parts.is_empty() {
-        return Ok(None);
+        return Ok((None, archives));
     }
-    initrd::read(bs, &mut parts).map_err(|_| "no memory for the initrd")?.ok_or(UNREAD).map(Some)
+    let mut parts: Vec<(usize, initrd::Fill)> = parts.iter_mut().map(|(len, f)| (*len, &mut **f as _)).collect();
+    let all = initrd::read(bs, &mut parts).map_err(|_| "no memory for the initrd")?.ok_or(UNREAD)?;
+    Ok((Some(all), archives))
+}
+
+/// Whether the entry boots a UKI, which takes `extra`.
+fn is_uki(e: &Entry) -> bool {
+    e.linux.is_empty() && !e.program
+}
+
+/// A UKI's `extra` files but its addons, those of each kind as an archive holds them; what is none is left out.
+fn extras<'a>(st: &SystemTable, root: &File, e: &Entry) -> [Vec<Part<'a>>; 3] {
+    let mut sets = [vec![], vec![], vec![]];
+    let mut ino = 1;
+    for p in e.extra.iter().filter(|p| is_uki(e) && !is_addon(p)) {
+        let file = resolve(root, p).ok().flatten().and_then(|(_, f)| Some((f.named()?, f)));
+        let file = file.filter(|((.., a), _)| !a.contains(FileAttribute::DIRECTORY));
+        let packed = file.and_then(|((name, len, _), f)| {
+            let n = extra::of_entry(&name, len)?;
+            let to = &extra::ENTRY[n].1;
+            let head = [to.dirs(&mut ino).ok()?, to.file(&mut ino, &name, len).ok()?].concat();
+            sets[n].extend([part(head), part_of(f, len)]);
+            Some(())
+        });
+        if packed.is_none() {
+            left_out(st, p);
+        }
+    }
+    sets
+}
+
+fn is_addon(path: &str) -> bool {
+    path.to_lowercase().ends_with(extra::ADDON)
+}
+
+fn left_out(st: &SystemTable, path: &str) {
+    efi::print(st, &ucs2(&format!("psboot-stub: extra {path}: left out\r\n")));
+}
+
+/// A UKI's `extra` addons, handed to its stub.
+unsafe fn addons<'a>(st: &SystemTable, bs: &'a BootServices, root: &File, e: &Entry) -> Vec<addon::Given<'a>> {
+    let given = |p: &String| {
+        let (at, _) = resolve(root, p).ok().flatten()?;
+        let data = unsafe { addon::read(bs, root.raw(), &file::path(&at)?) }?;
+        unsafe { addon::Given::new(bs, at.rsplit('\\').next()?, data) }.ok()
+    };
+    // As systemd-boot, none for a UKI from the network.
+    let all = e.extra.iter().filter(|p| is_uki(e) && e.uki_url.is_none() && is_addon(p));
+    all.filter_map(|p| given(p).or_else(|| (left_out(st, p), None).1)).collect()
 }
 
 pub(super) unsafe fn load<'a>(
@@ -115,20 +195,35 @@ pub(super) unsafe fn load<'a>(
         return Err("psboot.count=always, which names the entry counted in its arguments");
     }
     let is_linux = !e.linux.is_empty();
+    // Before anything else: what it says of itself is not known until it is here.
+    let fetched = e.uki_url.as_ref().map(|url| unsafe { remote::load(bs, image, url, sb) }).transpose()?;
+    let fetched = fetched.map(|h| Image(bs, h));
     let mut at = file::path(boots).ok_or("a path the firmware cannot take")?;
-    let mut f = root.open(&at).ok_or("the kernel does not read")?;
-    let uki_line = match is_linux {
-        true => {
-            let s = uki::sections(&mut f).map_err(|_| "the kernel is no EFI program")?;
-            if s.iter().any(|s| s.name == ".linux") {
-                return Err("a UKI where the entry says linux");
-            }
-            None
+    let uki_line = match (&fetched, is_linux) {
+        (Some(i), _) => {
+            let li = unsafe { efi::protocol::<LoadedImageProtocol>(bs, i.1, &LoadedImageProtocol::GUID) };
+            let of = li.and_then(|li| Pe::profile(unsafe { loaded(&*li) }, e.profile as usize));
+            Some(
+                of.ok_or("what the URL has is no UKI of that profile")?
+                    .section(b".cmdline")
+                    .map_or(String::new(), decoded),
+            )
         }
-        false if e.program => None,
-        false => Some(info(&mut f, e.profile)?.ok_or("the UKI does not read")?.cmdline),
+        _ if e.program => None,
+        (None, linux) => {
+            let mut f = root.open(&at).ok_or("the kernel does not read")?;
+            match linux {
+                true => {
+                    let s = uki::sections(&mut f).map_err(|_| "the kernel is no EFI program")?;
+                    if s.iter().any(|s| s.name == ".linux") {
+                        return Err("a UKI where the entry says linux");
+                    }
+                    None
+                }
+                false => Some(info(&mut f, e.profile)?.ok_or("the UKI does not read")?.cmdline),
+            }
+        }
     };
-    drop(f);
     let more = options.more.as_deref().filter(|_| is_linux);
     let mut options = match e.program {
         true => e.options.join(" "),
@@ -137,8 +232,11 @@ pub(super) unsafe fn load<'a>(
     if let Some(more) = more {
         options = format!("{options} {more}").trim_start().into();
     }
-    let data = read(boots).ok_or("the kernel does not read")?;
-    let version = pe::Headers::read(&data).and_then(|h| efi::le16(&data, h.opt + 44)).unwrap_or(0);
+    let data = match &fetched {
+        Some(_) => None,
+        None => Some(read(boots).ok_or("the kernel does not read")?),
+    };
+    let version = data.as_deref().and_then(|d| efi::le16(d, pe::Headers::read(d)?.opt + 44)).unwrap_or(0);
     if is_linux && !e.initrd.is_empty() && version < TAKES_INITRD {
         return Err("a kernel too old to take an initrd from here");
     }
@@ -146,9 +244,7 @@ pub(super) unsafe fn load<'a>(
     if let Some(to) = counts.as_ref().filter(|_| *boots == own) {
         at = file::path(&format!("{}\\{to}", source.dir)).ok_or("a path the firmware cannot take")?;
     }
-    let device = unsafe { efi::device_path(bs, dev) }.unwrap_or_default();
-    let path = unsafe { devpath::with_file(bs, device, at.chars().iter().copied()) }.map_err(|_| "no memory")?;
-    let initrd = initrd(bs, root, e)?;
+    let (initrd, archives) = initrd(st, bs, root, e)?;
     // As psboot's Linux: only arm64 kernels take one, and under Secure Boot none, as nothing signs it.
     let tree = match e.devicetree.as_ref().filter(|_| cfg!(target_arch = "aarch64") && !sb) {
         Some(p) => {
@@ -158,11 +254,18 @@ pub(super) unsafe fn load<'a>(
         }
         None => None,
     };
-    let kernel = unsafe { security::load(bs, image, path, &data, sb, false) };
-    let kernel = kernel.map_err(|_| "the firmware does not take the kernel")?;
+    let kernel = match (fetched, &data) {
+        (None, Some(data)) => {
+            let device = unsafe { efi::device_path(bs, dev) }.unwrap_or_default();
+            let path =
+                unsafe { devpath::with_file(bs, device, at.chars().iter().copied()) }.map_err(|_| "no memory")?;
+            let kernel = unsafe { security::load(bs, image, path, data, sb, false) };
+            Image(bs, kernel.map_err(|_| "the firmware does not take the kernel")?)
+        }
+        (fetched, _) => fetched.ok_or("nothing to boot")?,
+    };
     if initrd.as_ref().is_some_and(|i| unsafe { initrd::register(bs, i, true) }.is_err()) {
         unsafe { initrd::withdraw(bs) };
-        let _ = unsafe { (bs.unload_image)(kernel) };
         return Err("no memory for the initrd");
     }
     if e.profile > 0 {
@@ -170,7 +273,24 @@ pub(super) unsafe fn load<'a>(
     }
     let options = if options.is_empty() { vec![] } else { ucs2(&options) };
     let firmware = dt::firmware(st).map_or(null(), <[u8]>::as_ptr);
-    Ok(Ready { kernel, linux: is_linux.then_some(data), initrd, tree, options, firmware, counts })
+    let addons = unsafe { addons(st, bs, root, e) };
+    let (kernel, linux) = (kernel.keep(), data.filter(|_| is_linux));
+    Ok(Ready { kernel, linux, initrd, archives, _addons: addons, tree, options, firmware, counts })
+}
+
+/// An image that the firmware has loaded, taken back if it is not to start.
+struct Image<'a>(&'a BootServices, Handle);
+
+impl Image<'_> {
+    fn keep(self) -> Handle {
+        ManuallyDrop::new(self).1
+    }
+}
+
+impl Drop for Image<'_> {
+    fn drop(&mut self) {
+        let _ = unsafe { (self.0.unload_image)(self.1) };
+    }
 }
 
 const SEED_TABLE: Guid = guid!("1ce1e5bc-7ceb-42f2-81e5-8aadf180f57b");
@@ -234,6 +354,10 @@ pub(super) unsafe fn measured(bs: &BootServices, machine: &[Vec<u8>], conf: Opti
         if let Some(c) = conf {
             all &= tpm::tagged(bs, PCR_LOADER_CONF, LOADER_CONF, c, bytes(&ucs2("loader.conf")));
         }
+        for (pcr, at, what) in &r.archives {
+            let archive = r.initrd.as_deref().and_then(|i| i.get(at.clone())).unwrap_or_default();
+            all &= tpm::measure(bs, *pcr, archive, &ucs2(what));
+        }
         // For no initrd psboot's Linux has an empty archive.
         let parts = r.linux.as_deref().map(|l| [("linux", l), ("initrd", r.initrd.as_deref().unwrap_or(cpio::EMPTY))]);
         for (name, data) in parts.into_iter().flatten() {
@@ -245,6 +369,7 @@ pub(super) unsafe fn measured(bs: &BootServices, machine: &[Vec<u8>], conf: Opti
             all &= measure::options(bs, options);
         }
         let pcrs = [PCR_SMBIOS, PCR_LOADER_CONF, PCR_KERNEL_IMAGE, PCR_KERNEL_PARAMETERS];
-        all || pcrs.into_iter().fold(true, |ok, pcr| tpm::failed(bs, pcr) && ok)
+        let own = r.archives.iter().map(|a| a.0).filter(|p| !pcrs.contains(p));
+        all || pcrs.into_iter().chain(own).fold(true, |ok, pcr| tpm::failed(bs, pcr) && ok)
     }
 }

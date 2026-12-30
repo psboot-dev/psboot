@@ -1,5 +1,5 @@
 //! An entry's lines in its editor, as psboot's Linux has them, and what they boot: `linux`, `uki` or `efi` with a file and
-//! its arguments, and `initrd` with every one of them, their files on the entry's partition.
+//! its arguments, and `initrd` with every one of them, their files on the entry's partition; `uki-url` with a URL.
 use super::find::{Source, info, resolve};
 use crate::file::{File, found};
 use alloc::format;
@@ -10,11 +10,12 @@ use psboot_formats::bls::Entry;
 use psboot_formats::loader;
 use uefi_raw::table::boot::BootServices;
 
-const WORDS: [&str; 4] = ["linux", "initrd", "uki", "efi"];
+const WORDS: [&str; 5] = ["linux", "initrd", "uki", "uki-url", "efi"];
 
 fn word((_, e): &(Source, Entry)) -> &'static str {
     match () {
         _ if e.program => "efi",
+        _ if e.uki_url.is_some() => "uki-url",
         _ if e.linux.is_empty() => "uki",
         _ => "linux",
     }
@@ -31,7 +32,8 @@ pub(super) fn lines(root: &File, of: &(Source, Entry), pass: &[String]) -> Vec<S
     let own = || info(&mut root.open_at(&source.boots)?, e.profile).ok()?.map(|i| i.cmdline);
     let given = if source.implied { own().unwrap_or_default() } else { e.options.join(" ") };
     let mut now: Vec<String> = given.split_whitespace().map(String::from).collect();
-    if !e.program {
+    // Those of a UKI not fetched yet are not known.
+    if !e.program && !(source.implied && e.uki_url.is_some()) {
         let more = loader::lacking(&now, pass);
         loader::add(&mut now, more);
     }
@@ -39,7 +41,8 @@ pub(super) fn lines(root: &File, of: &(Source, Entry), pass: &[String]) -> Vec<S
         Ok(Some((at, _))) => typed(&at),
         _ => p.clone(),
     };
-    let mut lines = vec![format!("{} {} {}", word(of), typed(&source.boots), now.join(" "))];
+    let boots = e.uki_url.clone().unwrap_or_else(|| typed(&source.boots));
+    let mut lines = vec![format!("{} {boots} {}", word(of), now.join(" "))];
     if !e.initrd.is_empty() {
         lines.push(format!("initrd {}", e.initrd.iter().map(initrd).collect::<Vec<_>>().join(" ")));
     }
@@ -61,8 +64,9 @@ pub(super) fn edited(
 ) -> Result<(Source, Entry), String> {
     let (source, had) = of;
     let file = |f: &str| file(f).ok_or_else(|| format!("{f}: no such file"));
-    let mut e = Entry { linux: String::new(), initrd: vec![], efi: None, options: vec![], ..had.clone() };
-    let mut boots = None;
+    let mut e =
+        Entry { linux: String::new(), initrd: vec![], efi: None, uki_url: None, options: vec![], ..had.clone() };
+    let (mut boots, mut implied) = (None, false);
     for l in lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
         let (word, rest) = l.split_once(char::is_whitespace).map_or((l, ""), |(w, r)| (w, r.trim()));
         match word {
@@ -77,16 +81,30 @@ pub(super) fn edited(
                 e.next_boot = e.program && had.next_boot;
                 e.linux = if word == "linux" { at.clone() } else { String::new() };
                 e.efi = (word != "linux").then(|| at.clone());
+                (e.uki_url, implied) = (None, false);
                 if at != source.boots {
                     (e.profile, e.profile_id) = (0, None);
                 }
                 boots = Some(at);
             }
-            _ => return Err(format!("{word}: only linux, initrd, uki and efi here")),
+            "uki-url" if rest.is_empty() => return Err("uki-url <URL> [<argument>...]".into()),
+            "uki-url" => {
+                let (url, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+                // Without any the UKI's own.
+                implied = args.trim().is_empty();
+                e.options = if implied { vec![] } else { vec![args.trim().to_string()] };
+                (e.linux, e.program, e.next_boot) = (String::new(), false, false);
+                if had.uki_url.as_deref() != Some(url) {
+                    (e.profile, e.profile_id) = (0, None);
+                }
+                e.uki_url = Some(url.into());
+                boots = Some(String::new());
+            }
+            _ => return Err(format!("{word}: only linux, initrd, uki, uki-url and efi here")),
         }
     }
     let boots = boots.ok_or("no linux yet")?;
-    Ok((Source { boots, implied: false, ..source.clone() }, e))
+    Ok((Source { boots, implied, ..source.clone() }, e))
 }
 
 /// What Tab finds for a line up to `before`: the words here, then a file on `root`.
@@ -149,7 +167,7 @@ mod tests {
         // Without the initrd line there is none.
         assert!(edit(&linux, &["linux /vmlinuz"]).unwrap().1.initrd.is_empty());
         for (bad, why) in [
-            ("insmod evil", "insmod: only linux, initrd, uki and efi here"),
+            ("insmod evil", "insmod: only linux, initrd, uki, uki-url and efi here"),
             ("linux /none quiet", "/none: no such file"),
             ("linux", "linux <file> [<argument>...]"),
             ("initrd", "initrd <file>"),
@@ -168,6 +186,15 @@ mod tests {
         // Another file: its first profile.
         let (s, e) = edit(&uki, &["efi /x.efi -a"]).unwrap();
         assert_eq!((&s.boots[..], &e.options[0][..], e.profile, e.program), ("\\x.efi", "-a", 0, true));
+        let (s, e) = edit(&uki, &["uki-url http://h/a.efi"]).unwrap();
+        assert_eq!(
+            (s.implied, e.uki_url.as_deref(), &e.options[..], e.profile),
+            (true, Some("http://h/a.efi"), &[][..], 0)
+        );
+        let net = (s, Entry { profile: 1, ..e });
+        let (s, e) = edit(&net, &["uki-url http://h/a.efi  a b"]).unwrap();
+        assert_eq!((s.implied, &e.options[0][..], e.profile), (false, "a b", 1));
+        assert_eq!(edit(&net, &["efi /x.efi"]).unwrap().1.uki_url, None);
         assert_eq!(
             [split("/a b", "/a"), split("/ab c", "/a"), split("/a", "/a")],
             [("/a", "b"), ("/ab", "c"), ("/a", "")]

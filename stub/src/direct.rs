@@ -13,6 +13,7 @@ mod loaders;
 #[cfg(target_os = "uefi")]
 mod menu;
 mod options;
+mod remote;
 
 use crate::console::{Asks, Key, MENU, Shows};
 use crate::efi;
@@ -445,7 +446,7 @@ fn told(why: &str) -> String {
 /// options for psboot.
 fn startable(on: &Part, at: usize, alone: bool) -> Result<(), Why> {
     let (source, e) = &on.list[at];
-    if alone && e.uki_url.is_none() {
+    if alone {
         return Ok(());
     }
     plain(e)?;

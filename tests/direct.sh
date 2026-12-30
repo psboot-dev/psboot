@@ -67,6 +67,7 @@ if [ -e /psboot ]; then
 else
     echo "FOUND cmdline=\$(\$b cat /proc/cmdline)"
     echo "FOUND initrds=\$(cd / && echo initrd-*)"
+    [ ! -e /.extra/credentials ] && [ ! -e /.extra/sysext ] || echo "FOUND extra=\$(cd /.extra && echo credentials/* sysext/*)"
     [ ! -e /usr/lib/psboot-mkdir/names ] || echo "FOUND mkdir=\$(\$b cat /usr/lib/psboot-mkdir/names)"
     for v in LoaderEntries LoaderEntrySelected LoaderBootCountPath LoaderEntryOneShot LoaderEntryLastBooted LoaderConfigTimeoutOneShot; do
         echo "FOUND \$v=\$(var \$v-$LOADER)"
@@ -74,7 +75,7 @@ else
     echo "FOUND SecureBoot=\$(\$b tail -c 1 /sys/firmware/efi/efivars/SecureBoot-$GLOBAL | \$b tr '\\000\\001' 01)"
     echo "FOUND systemd-boot=\$(var LoaderInfo-$LOADER | \$b grep -c systemd-boot)"
     for v in LoaderTimeInitUSec LoaderTimeExecUSec; do echo "TIME \$v=\$(var \$v-$LOADER)"; done
-    [ ! -e /sys/class/tpm/tpm0 ] || for p in 1 5 9 11 12; do echo "FOUND PCR \$p=\$(\$b cat /sys/class/tpm/tpm0/pcr-sha256/\$p)"; done
+    [ ! -e /sys/class/tpm/tpm0 ] || for p in 1 5 9 11 12 13; do echo "FOUND PCR \$p=\$(\$b cat /sys/class/tpm/tpm0/pcr-sha256/\$p)"; done
 fi
 echo END
 \$b sleep 1
@@ -936,6 +937,34 @@ options console=ttyS0 entry=vm.conf,value=io.systemd.boot.entries-extra:gone.con
     boots vm.conf
     FOUND[0]+=" more"
     FOUND+=("LoaderEntries=a.conf b.conf vm.conf auto-reboot-to-firmware-setup")
+}
+case_split_alone_extra() { # a UKI's credential, extension and addon, in the files' order but the addons'
+    mkdir -p "$E/x"
+    printf 'ID=test\n' > "$W/$1/osrel"
+    printf 'console=ttyS0 uki=own' > "$W/$1/cmdline"
+    b uki "$STUB" "$E/uki.efi" ".osrel:@$W/$1/osrel" ".cmdline:@$W/$1/cmdline" ".linux:@$LINUX" ".initrd:@$W/initrd-1" > /dev/null
+    echo secret > "$E/x/A.cred"
+    echo none > "$E/x/b.sysext.raw"
+    ukify build --cmdline "addon=b" --output "$E/x/b.addon.efi" > /dev/null
+    ukify build --cmdline "addon=a" --output "$E/x/a.addon.efi" > /dev/null
+    entry "$E/loader/entries/a.conf" "uki /uki.efi" "extra /x/b.addon.efi" "extra /x/a.cred" "extra /x/gone.cred" \
+        "extra /x/b.sysext.raw" "extra /x/a.addon.efi" "extra /x"
+    split
+    TPM=1 WANT=boots FOUND=("cmdline=console=ttyS0 uki=own addon=a addon=b" "extra=credentials/A.cred sysext/b.sysext.raw" "initrds=initrd-1")
+}
+case_split_alone_url() { # a UKI of the network's
+    # busybox's httpd answers HEAD with the file too, which OVMF then has twice.
+    cat > "$W/$1/http" <<'HTTP'
+read -r method _
+while read -r l && [ "$l" != $'\r' ]; do :; done
+printf 'HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %s\r\n\r\n' "$(stat -c %s "$1")"
+[ "$method" = HEAD ] || cat "$1"
+HTTP
+    signed "$W/uki-locked.efi" "$W/$1/net.efi"
+    entry "$E/loader/entries/a.conf" "title Net" "uki-url http://10.0.2.100/a.efi"
+    split
+    MORE=(-nic "user,model=virtio-net-pci,guestfwd=tcp:10.0.2.100:80-cmd:bash $W/$1/http $W/$1/net.efi")
+    SECURE=1 WANT=boots FOUND=("cmdline=console=ttyS0 uki=3 lockdown=integrity" "LoaderEntrySelected=a.conf" "initrds=initrd-1")
 }
 case_split_alone_returns() { # what ends at once: its menu
     menu left,ret

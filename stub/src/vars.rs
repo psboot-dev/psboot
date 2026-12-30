@@ -383,6 +383,8 @@ mod feature {
     pub const LOADER_ENTRY_PREFERRED: u64 = 1 << 19;
     pub const LOADER_KEYBOARD_LAYOUT: u64 = 1 << 20;
     pub const LOADER_SMBIOS_MEASURED: u64 = 1 << 21;
+    pub const LOADER_ENTRY_ADDONS: u64 = 1 << 24;
+    pub const LOADER_TYPE1_EFI_NEXT_BOOT: u64 = 1 << 25;
 
     pub const STUB_REPORT_BOOT_PARTITION: u64 = 1 << 0;
     pub const STUB_PICK_UP_CREDENTIALS: u64 = 1 << 1;
@@ -397,6 +399,7 @@ mod feature {
     pub const STUB_REPORT_STUB_PARTITION: u64 = 1 << 10;
     pub const STUB_REPORT_URL: u64 = 1 << 11;
     pub const STUB_SMBIOS_MEASURED: u64 = 1 << 12;
+    pub const STUB_ENTRY_ADDONS: u64 = 1 << 13;
 }
 
 use feature::*;
@@ -423,7 +426,9 @@ const LOADER_FEATURES: u64 = LOADER_CONFIG_TIMEOUT
     | LOADER_TPM2_ACTIVE_PCR_BANKS
     | LOADER_ENTRY_PREFERRED
     | LOADER_KEYBOARD_LAYOUT
-    | LOADER_SMBIOS_MEASURED;
+    | LOADER_SMBIOS_MEASURED
+    | LOADER_ENTRY_ADDONS
+    | LOADER_TYPE1_EFI_NEXT_BOOT;
 
 const STUB_FEATURES: u64 = STUB_REPORT_BOOT_PARTITION
     | STUB_PICK_UP_CREDENTIALS
@@ -437,7 +442,8 @@ const STUB_FEATURES: u64 = STUB_REPORT_BOOT_PARTITION
     | STUB_MULTI_PROFILE_UKI
     | STUB_REPORT_STUB_PARTITION
     | STUB_REPORT_URL
-    | STUB_SMBIOS_MEASURED;
+    | STUB_SMBIOS_MEASURED
+    | STUB_ENTRY_ADDONS;
 
 const ESRT: Guid = guid!("b122a263-3661-4f68-9929-78f8b0d62180");
 /// EFI_SYSTEM_RESOURCE_TABLE's header, an entry, and in it FwType (1: the system's firmware) and
