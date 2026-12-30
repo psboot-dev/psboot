@@ -1,10 +1,12 @@
 //! `psbootctl update`: the psboot on an ESP, and what comes with it, made a newer one.
 use crate::{
-    Opts, REMOVABLE, Result, comes_with, esp, given_esp, held, loader_of, m1n1, put, read, refresh_self, source,
+    Opts, REMOVABLE, Result, comes_with, esp, given_esp, held, linux_with, loader_of, m1n1, put, read, refresh_self,
+    source, whole,
 };
 use psboot_blk::{mounts::mount_of, probe::probe, root::Disks, root::Sysfs};
 use psboot_core::{home, version};
 use psboot_formats::pe;
+use psboot_formats::uki::LINUX;
 use std::fs;
 use std::io::Cursor;
 use std::os::unix::ffi::OsStrExt;
@@ -17,6 +19,11 @@ const SHIM: &str = "psboot/uboot-shim";
 const M1N1: [&str; 2] = ["boot.bin", "m1n1/boot.bin"];
 /// The psboot.efi before the one beside it.
 pub const BEFORE: &str = "psboot.efi.old";
+
+/// [`LINUX`] before the one beside it.
+pub fn linux_before(esp: &Path) -> PathBuf {
+    esp.join(format!("{LINUX}.old"))
+}
 
 /// psboot's copies on the ESP.
 pub fn copies(esp: &Path) -> Vec<PathBuf> {
@@ -159,6 +166,8 @@ fn room<'a>(files: impl Iterator<Item = &'a File>, block: u64) -> u64 {
 /// read before anything is written.
 fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool) -> Result {
     let new = version_of(data);
+    let split = !whole(data);
+    let (from, linux) = if split { linux_with(src)? } else { Default::default() };
     let (mut left, mut older) = (false, vec![]);
     for p in copies(esp) {
         let have = read(&p)?;
@@ -175,6 +184,10 @@ fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool)
             format!("{had} there, not older than {new}")
         } else if signed(&have) && !signed(data) {
             format!("signed for Secure Boot, which {} is not", src.display())
+        } else if split && linux.is_none() && (whole(&have) || esp.join(LINUX).is_file()) {
+            format!("psboot's Linux would be another's: no {}", from.display())
+        } else if signed(&have) && linux.as_ref().is_some_and(|b| !signed(b)) {
+            format!("signed for Secure Boot, which {} is not", from.display())
         } else {
             older.push((p, have, had));
             continue;
@@ -189,10 +202,23 @@ fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool)
         if wrote {
             files.extend(boot_bin(esp, src)?);
         }
-        let (from, to) = (comes_with(src, "uboot-shim", "psboot"), esp.join(SHIM));
-        if from.is_file() && to.is_file() {
-            files.extend(changed(&from, to)?);
+        let (shim, to) = (comes_with(src, "uboot-shim", "psboot"), esp.join(SHIM));
+        if shim.is_file() && to.is_file() {
+            files.extend(changed(&shim, to)?);
         }
+    }
+    // Before the psboot.efi that reads it; an ESP it was left out of stays without.
+    let to = esp.join(LINUX);
+    let had = if to.is_file() { Some(read(&to)?) } else { None };
+    let wanted = if had.is_some() { !left } else { older.iter().any(|(_, have, _)| whole(have)) };
+    if let Some(b) = linux.filter(|b| wanted && had.as_ref() != Some(b)) {
+        if let Some(had) = had {
+            let old = linux_before(esp);
+            let said = format!("{}: the one before", old.display());
+            files.push(File { spare: true, ..File::new(old, had, said) });
+        }
+        let said = format!("{}: psboot's Linux from {}", to.display(), from.display());
+        files.push(File::new(to, b, said));
     }
     for (p, have, had) in older {
         let old = p.with_file_name(BEFORE);
@@ -219,7 +245,7 @@ fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool)
             return Err(format!("{}: {need} KiB needed, {free} KiB free: nothing written", esp.display()));
         }
         files.retain(|f| !f.spare);
-        println!("{}: no room to keep the psboot.efi before as {BEFORE}", esp.display());
+        println!("{}: no room to keep the psboot before as .old", esp.display());
     }
     for f in files {
         put(&f.to, &f.data)?;
@@ -350,8 +376,19 @@ pub mod tests {
         ] {
             stub[at..at + b.len()].copy_from_slice(b);
         }
-        let parts: Vec<_> = parts.iter().chain([&(".linux", "K")]).map(|(n, b)| (*n, b.as_bytes())).collect();
+        let own: &[(&str, &str)] =
+            if parts.contains(&SPLIT) { &[] } else { &[(".osrel", "ID=psboot\n"), (".linux", "K")] };
+        let parts: Vec<_> = parts.iter().chain(own).map(|(n, b)| (*n, b.as_bytes())).collect();
         pe::build(&stub, &parts).unwrap()
+    }
+
+    /// Of a psboot.efi without its Linux.
+    pub const SPLIT: (&str, &str) = (".osrel", "ID=psboot\n");
+
+    /// [`LINUX`] with this kernel.
+    pub fn linux(kernel: &str) -> Vec<u8> {
+        let parts = [(".osrel", &b"ID=psboot\n"[..]), (".linux", kernel.as_bytes())];
+        pe::build(&pe::hollow("x86_64").unwrap(), &parts).unwrap()
     }
 
     pub fn efi(parts: &[(&str, &str)]) -> Vec<u8> {
@@ -410,6 +447,69 @@ pub mod tests {
             assert_eq!(read(&shim).unwrap() == b"new", *updated, "{i}");
             assert_eq!(fs::read(own.with_file_name(BEFORE)).ok().as_ref(), updated.then_some(there), "{i}");
         }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn psboots_linux_comes_with_it() {
+        let d = tmp("linux");
+        let (esp, src) = (d.join("esp"), d.join("zip").join(REMOVABLE));
+        let (own, there, from) = (esp.join(OWN), esp.join(LINUX), d.join("zip").join(LINUX));
+        let o = Opts { esp: Some(esp.clone()), ..Default::default() };
+        let split = |v: &str| efi(&[(version::VERSION, v), SPLIT]);
+        let run = |v: &str| {
+            put(&src, &split(v)).unwrap();
+            update(&o, src.to_str()).unwrap();
+            (read(&own).unwrap() == split(v), fs::read(&there).ok())
+        };
+        // One file on the ESP: without the second beside the new one it stays.
+        put(&own, &efi(&[(version::VERSION, "0.2.0")])).unwrap();
+        assert_eq!(run("0.2.1"), (false, None));
+        put(&from, &linux("1")).unwrap();
+        assert_eq!(run("0.2.1"), (true, Some(linux("1"))));
+        // Its own newer one, and one that only the first file lacks.
+        put(&from, &linux("2")).unwrap();
+        assert_eq!(run("0.2.1"), (true, Some(linux("2"))));
+        assert_eq!(read(&linux_before(&esp)).unwrap(), linux("1"));
+        // Left out, it stays out.
+        fs::remove_file(&there).unwrap();
+        assert_eq!(run("0.2.2"), (true, None));
+        // Of two copies one stays: it may read the file there.
+        let boot = esp.join(REMOVABLE);
+        put(&there, &linux("1")).unwrap();
+        put(&boot, &split("0.3.0")).unwrap();
+        assert_eq!(run("0.2.3"), (true, Some(linux("1"))));
+        // A copy that was one file gets it where none is.
+        fs::remove_file(&there).unwrap();
+        put(&own, &efi(&[(version::VERSION, "0.2.0")])).unwrap();
+        assert_eq!(run("0.2.3"), (true, Some(linux("2"))));
+        fs::remove_file(&boot).unwrap();
+        // Another's file by the name is an error before anything is written.
+        put(&there, &linux("2")).unwrap();
+        put(&from, b"MZ").unwrap();
+        put(&src, &split("0.2.4")).unwrap();
+        assert!(update(&o, src.to_str()).unwrap_err().ends_with("not psboot's Linux"));
+        assert_eq!(read(&own).unwrap(), split("0.2.3"));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn what_is_installed_and_removed() {
+        let d = tmp("install");
+        let (esp, src) = (d.join("esp"), d.join("lib/psboot.efi"));
+        let o = |no_linux| Opts { esp: Some(esp.clone()), removable: true, no_linux, ..Default::default() };
+        let there = || esp.join(LINUX).is_file();
+        put(&src, &efi(&[(version::VERSION, "0.2.1"), SPLIT])).unwrap();
+        assert!(crate::install(&o(false), src.to_str()).unwrap_err().contains("--no-linux"));
+        assert!(!esp.join(REMOVABLE).exists());
+        put(&src.with_file_name(LINUX.rsplit('/').next().unwrap()), &linux("1")).unwrap();
+        crate::install(&o(false), src.to_str()).unwrap();
+        assert!(there() && esp.join(REMOVABLE).is_file());
+        // The psboot in EFI/BOOT still reads it.
+        crate::remove(&o(false)).unwrap();
+        assert!(there());
+        crate::install(&o(true), src.to_str()).unwrap();
+        assert!(!there());
         fs::remove_dir_all(&d).unwrap();
     }
 
