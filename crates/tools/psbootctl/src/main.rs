@@ -7,9 +7,10 @@ mod m1n1;
 mod setup;
 mod update;
 
+use psboot_core::home::{REMOVABLE, comes_with};
 use psboot_core::{config, uki};
-use psboot_formats::loader::config_words;
-use psboot_formats::uki::LINUX;
+use psboot_formats::loader::{self, config_words};
+use psboot_formats::uki::{LINUX, loader_info};
 use psboot_rt::efivar;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -20,10 +21,6 @@ use update::{BEFORE, copies, linux_before, machine_of, other_machine, plugins, s
 
 type Result<T = ()> = std::result::Result<T, String>;
 
-#[cfg(target_arch = "x86_64")]
-const REMOVABLE: &str = "EFI/BOOT/BOOTX64.EFI";
-#[cfg(target_arch = "aarch64")]
-const REMOVABLE: &str = "EFI/BOOT/BOOTAA64.EFI";
 const OWN: &str = "EFI/psboot/psboot.efi";
 const LABEL: &str = "psboot";
 const SYSTEM_EFI: &str = "/usr/lib/psboot/psboot.efi";
@@ -57,7 +54,7 @@ fn usage() -> &'static str {
                                          refuses to
   --esp <dir>        the ESP, else $SYSTEMD_ESP_PATH, else /efi, /boot or /boot/efi, the first that is FAT with
                      EFI/ on it; for a boot entry, FAT on a partition of the ESP type
-  --no-variables     no boot entry (bootctl's --variables=no too)
+  --no-variables     no boot entry is made or removed (bootctl's --variables=no too)
   --graceful         (update) nothing to do without a writable ESP or psboot on it
   --no-linux         (install) no psboot/linux-<arch>.efi: psboot is a boot loader of what the firmware reads,
                      without plugins, a shell, network and encrypted volumes
@@ -127,9 +124,9 @@ fn main() -> ExitCode {
         ["config", "set", ref w @ ..] if !w.is_empty() => config_change(&o, w, &[]),
         ["config", "unset", ref k @ ..] if !k.is_empty() => config_change(&o, &[], k),
         ["once", ref w @ ..] => once(&w.join(" ")),
-        ["set-default", id] => loader("LoaderEntryDefault", id),
-        ["set-oneshot", id] => loader("LoaderEntryOneShot", id),
-        ["set-timeout", s] => loader("LoaderConfigTimeout", s),
+        ["set-default", id] => set_loader("LoaderEntryDefault", id),
+        ["set-oneshot", id] => set_loader("LoaderEntryOneShot", id),
+        ["set-timeout", s] => set_timeout(s),
         ["bless"] => count::bless("status"),
         ["bless", v @ ("good" | "bad" | "status")] => count::bless(v),
         ["health"] => count::health(),
@@ -193,11 +190,11 @@ fn find_esp(is_esp: impl Fn(&Path) -> bool, mounted: impl Fn(&Path) -> bool) -> 
 
 /// Whether an EFI program is psboot (its stub's LoaderInfo), or systemd-boot.
 fn loader_of(b: &[u8]) -> Option<&'static str> {
-    let has = |m: &[u8]| b.windows(m.len()).any(|w| w == m);
-    [("psboot", &b"#### LoaderInfo: psboot-stub "[..]), ("systemd-boot", b"#### LoaderInfo: systemd-boot ")]
-        .into_iter()
-        .find(|(_, m)| has(m))
-        .map(|(n, _)| n)
+    match loader_info(b)?.split(' ').next()? {
+        "psboot-stub" => Some("psboot"),
+        "systemd-boot" => Some("systemd-boot"),
+        _ => None,
+    }
 }
 
 fn read(p: &Path) -> Result<Vec<u8>> {
@@ -239,15 +236,6 @@ fn linux_with(src: &Path) -> Result<(PathBuf, Option<Vec<u8>>)> {
         return Err(format!("{}: not psboot's Linux", from.display()));
     }
     Ok((from, Some(b)))
-}
-
-/// The file `name` that comes with the psboot.efi `src`: beside it, else in `dir` of the release's zip `src` is in.
-fn comes_with(src: &Path, name: &str, dir: &str) -> PathBuf {
-    let beside = src.with_file_name(name);
-    let src = fs::canonicalize(src).unwrap_or(src.into());
-    let top = src.ancestors().nth(3).filter(|_| src.ends_with(REMOVABLE));
-    let zip = top.map(|t| t.join(dir).join(name)).filter(|z| !beside.is_file() && z.is_file());
-    zip.unwrap_or(beside)
 }
 
 /// `data` at `p`, all or nothing.
@@ -334,13 +322,12 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
     if let Some(l) = other.filter(|_| !o.force) {
         return Err(format!("{} is {l}: --force to put psboot over it", to.display()));
     }
-    let linux = match (whole(&data), linux_with(&src)?) {
-        _ if o.no_linux => None,
-        (true, _) => None,
-        (false, (from, Some(b))) => Some((from, b)),
-        (false, (from, None)) => {
-            return Err(format!("{}: not there; --no-linux: a psboot without its Linux", from.display()));
-        }
+    let linux = if o.no_linux || whole(&data) {
+        None
+    } else {
+        let (from, b) = linux_with(&src)?;
+        let b = b.ok_or(format!("{}: not there; --no-linux: a psboot without its Linux", from.display()))?;
+        Some((from, b))
     };
     if efivar::secure_boot() {
         if !signed(&data) {
@@ -369,8 +356,8 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
     put(&to, &data)?;
     println!("{}: psboot from {}", to.display(), src.display());
     // One that no psboot.efi here starts.
-    if linux.is_none() && copies(&esp).iter().all(|p| *p == to) && fs::remove_file(&there).is_ok() {
-        println!("{}: removed", there.display());
+    if linux.is_none() && copies(&esp).iter().all(|p| *p == to) {
+        remove_linux(&esp);
     }
     update::keep_logo(&esp);
     if let Some(at) = entry {
@@ -391,24 +378,27 @@ fn remove(o: &Opts) -> Result {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("{}: {e}", own.display())),
     }
-    for old in [BEFORE, "psboot.efi.new"] {
-        let _ = fs::remove_file(own.with_file_name(old));
-    }
+    let _ = fs::remove_file(own.with_file_name(BEFORE));
     let _ = fs::remove_dir(own.parent().unwrap());
     let _ = fs::remove_dir_all(esp.join("psboot/cache"));
-    let linux = esp.join(LINUX);
     if copies(&esp).is_empty() {
-        let _ = fs::remove_file(linux_before(&esp));
-        if fs::remove_file(&linux).is_ok() {
-            println!("{}: removed", linux.display());
-        }
+        remove_linux(&esp);
     }
-    if efivar::there() {
+    if efivar::there() && !o.no_variables {
         for n in bootvar::remove(&esp, &format!("\\{}", OWN.replace('/', "\\")))? {
             println!("Boot{n:04X}: removed");
         }
     }
     Ok(())
+}
+
+/// [`LINUX`] and the one before it, which no psboot.efi on `esp` starts.
+fn remove_linux(esp: &Path) {
+    let _ = fs::remove_file(linux_before(esp));
+    let linux = esp.join(LINUX);
+    if fs::remove_file(&linux).is_ok() {
+        println!("{}: removed", linux.display());
+    }
 }
 
 /// psboot's config file, in its directory at the ESP's top.
@@ -474,7 +464,7 @@ fn once(words: &str) -> Result {
     let words = words.collect::<Result<Vec<_>>>()?.join(" ");
     let p = efivar::path(&efivar::name(efivar::OPTIONS_ONE_SHOT, efivar::PSBOOT));
     let r = match words.is_empty() {
-        true => efivar::unset(&p).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+        true => efivar::unset(&p),
         false => efivar::set(&p, &[&efivar::NV_BS_RT.to_le_bytes()[..], &efivar::utf16([&*words])].concat()),
     };
     r.map_err(|e| format!("{}: {e}", efivar::OPTIONS_ONE_SHOT))?;
@@ -482,11 +472,17 @@ fn once(words: &str) -> Result {
     Ok(())
 }
 
-fn loader(name: &str, value: &str) -> Result {
+fn set_timeout(word: &str) -> Result {
+    if !word.is_empty() && loader::timeout(word).is_none() {
+        return Err(format!("{word}: not seconds, menu-force, menu-hidden or menu-disabled"));
+    }
+    set_loader("LoaderConfigTimeout", word)
+}
+
+fn set_loader(name: &str, value: &str) -> Result {
     vars()?;
     let r = match value.is_empty() {
-        true => efivar::unset(&efivar::path(&efivar::loader(name)))
-            .or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+        true => efivar::unset(&efivar::path(&efivar::loader(name))),
         false => efivar::set_loader(name, &efivar::utf16([value])),
     };
     r.map_err(|e| format!("{name}: {e}"))
@@ -631,6 +627,11 @@ mod tests {
         assert_eq!(fs::read_to_string(t.join("victim")).unwrap(), "kept");
         assert_eq!(fs::read_to_string(t.join(".psbootctl.new")).unwrap(), "new");
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn a_timeout_psboot_reads() {
+        assert!(set_timeout("5s").unwrap_err().starts_with("5s: "));
     }
 
     #[test]

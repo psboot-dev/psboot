@@ -6,7 +6,8 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub mod bzimage;
+mod table;
+pub use table::table;
 
 pub type Result<T = ()> = std::result::Result<T, String>;
 /// Path, mode, bytes.
@@ -58,7 +59,7 @@ pub fn pack(list: &Files, to: &Path, level: u8) -> Result {
     let mut z = Command::new("zstd")
         .args(["-q", &format!("-{level}"), "-T0", "-c"])
         .stdin(Stdio::piped())
-        .stdout(fs::File::create(to).map_err(|e| e.to_string())?)
+        .stdout(fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?)
         .spawn()
         .map_err(|e| format!("zstd: {e}"))?;
     z.stdin.take().unwrap().write_all(&c).map_err(|e| e.to_string())?;

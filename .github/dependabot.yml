@@ -1,10 +1,10 @@
 # Pull requests for the actions' pinned commits and the crates of the lock files. The kernel has kernel-bump.yml; the
 # other pins move by hand: build/versions, tests/u-boot.rev, the spec's OpenSSL, libnl, musl and std_rusts,
-# .github/rust.sh's rustup-init, tests.yml's Limine, and rust-toolchain.toml.
+# .github/rust.sh's rustup-init, tests.yml's Limine, Fedora's release in the workflows, and rust-toolchain.toml.
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories: [/, /.github/actions/*]
     schedule:
       interval: weekly
     groups:

@@ -1,0 +1,83 @@
+name: psboot's build tools and caches
+description: What .github/build.sh psboot builds with, for tests.yml's build and qemu-arm jobs and release.yml's build job
+
+inputs:
+  arch:
+    description: x86_64 or aarch64, the runner's
+    required: true
+  packages:
+    description: Packages the job adds
+    default: ""
+  u-boot:
+    description: "true: work/u-boot too, for tests/qemu.sh"
+    default: "false"
+
+outputs:
+  cargo-paths:
+    description: What the cargo cache saves
+    value: ${{ steps.tools.outputs.cargo-paths }}
+  cargo-key:
+    description: The cargo cache's key
+    value: ${{ steps.tools.outputs.cargo }}
+  cargo-hit:
+    description: Whether there is a cache of that key
+    value: ${{ steps.cargo.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: busybox, what the kernel and hostap build with, and Rust
+      id: tools
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+        PACKAGES: ${{ inputs.packages }}
+      run: sh .github/build.sh tools "$ARCH" $PACKAGES
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: kernel
+      with:
+        path: work/psboot-kernel
+        key: ${{ steps.tools.outputs.kernel }}
+    - name: psboot's kernel
+      if: steps.kernel.outputs.cache-hit != 'true'
+      shell: bash
+      run: bash build/kernel.sh work/psboot-kernel
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: work/hostap
+        key: ${{ steps.tools.outputs.hostap }}
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: work/dropbear
+        key: ${{ steps.tools.outputs.dropbear }}
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: work/busybox
+        key: ${{ steps.tools.outputs.busybox }}
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.u-boot == 'true'
+      id: u-boot
+      with:
+        path: work/u-boot
+        key: ${{ steps.tools.outputs.u-boot }}
+    - name: U-Boot for QEMU
+      if: inputs.u-boot == 'true' && steps.u-boot.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+      run: |
+        sh .github/apt.sh install swig python3-dev python3-setuptools python3-pyelftools libgnutls28-dev uuid-dev
+        sh tests/u-boot.sh work/u-boot "$ARCH"
+    # What cargo downloaded and built, from main's last run with these lock files, else its last with this rustc:
+    # the crates.io crates are not built again. Only tests.yml on main saves it.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: cargo
+      with:
+        path: ${{ steps.tools.outputs.cargo-paths }}
+        key: ${{ steps.tools.outputs.cargo }}
+        restore-keys: ${{ steps.tools.outputs.cargo-restore }}
+    # Cargo takes this checkout's crates as built when their builds are newer than their files: so are a cache's
+    # that main saved after this checkout, of main's code. The files' time is now, after any cache's.
+    - name: The checkout's files newer than the cache's builds
+      shell: bash
+      run: git ls-files -z | xargs -0 touch -c

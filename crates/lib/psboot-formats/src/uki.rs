@@ -157,6 +157,14 @@ pub fn program(f: &mut impl Source) -> io::Result<bool> {
     Ok(sections(f)?.iter().all(|s| s.name != ".linux"))
 }
 
+/// What an EFI program's `#### LoaderInfo: … ####` says, as bootctl reads it: its name and version.
+pub fn loader_info(b: &[u8]) -> Option<&str> {
+    const MARK: &[u8] = b"#### LoaderInfo: ";
+    let at = b.windows(MARK.len()).position(|w| w == MARK)? + MARK.len();
+    let len = b[at..].windows(5).take(256).position(|w| w == b" ####")?;
+    core::str::from_utf8(&b[at..at + len]).ok()
+}
+
 /// An os-release value, unquoted; the last, when a key is given twice.
 pub fn osrel<'a>(osrel: &'a str, key: &str) -> Option<&'a str> {
     let v = osrel.lines().filter_map(|l| l.strip_prefix(key)?.strip_prefix('=')).next_back()?;

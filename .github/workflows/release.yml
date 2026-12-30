@@ -38,7 +38,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE: ${{ github.event_name == 'push' || inputs.release }}
         run: |
-          v=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          v=$(sh build/version.sh | cut -d' ' -f1)
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
             echo "::error::the tag is $GITHUB_REF_NAME, but the version is $v: the tag must be v$v"
             exit 1
@@ -74,7 +74,7 @@ jobs:
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
-  # As tests.yml's build and qemu-arm jobs build psboot, with their caches, but with no BUILD.
+  # As tests.yml's build and qemu-arm jobs build psboot, with their caches, but with no PSBOOT_BUILD_ID.
   build:
     needs: version
     strategy:
@@ -91,43 +91,14 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: busybox, what the kernel and hostap build with, and Rust
-        id: tools
-        run: sh .github/build.sh tools "$ARCH" build-essential cpio
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: kernel
+      - uses: ./.github/actions/caches
         with:
-          path: work/psboot-kernel
-          key: ${{ steps.tools.outputs.kernel }}
-      - name: psboot's kernel
-        if: steps.kernel.outputs.cache-hit != 'true'
-        run: bash build/kernel.sh work/psboot-kernel
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: work/hostap
-          key: ${{ steps.tools.outputs.hostap }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: work/dropbear
-          key: ${{ steps.tools.outputs.dropbear }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: work/busybox
-          key: ${{ steps.tools.outputs.busybox }}
-      # tests.yml's cargo caches, which main saves (with the paths each saves, which are part of a cache's key).
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.tools.outputs.cargo-paths }}
-          key: ${{ steps.tools.outputs.cargo }}
-          restore-keys: ${{ steps.tools.outputs.cargo-restore }}
-      # As in tests.yml: cargo builds this checkout's crates again, whatever the cache's builds' time.
-      - name: The checkout's files newer than the cache's builds
-        run: git ls-files -z | xargs -0 touch -c
+          arch: ${{ matrix.arch }}
+          packages: build-essential cpio
       # build/psboot.sh gives a build no id at the release's tag. A run by hand gets that tag here, in this checkout only.
       - name: psboot for PCs and boards, on its kernel
         run: |
           git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null || git tag "v$VERSION"
-          unset PSBOOT_BUILD_ID
           sh .github/build.sh psboot "$ARCH"
           ls -l work/psboot
       - name: psboot-${{ matrix.arch }}-stub.efi is psboot ${{ needs.version.outputs.version }}, as psbootctl update reads it

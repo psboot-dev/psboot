@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # run: one boot in QEMU and what its log must show, and the checks runs share.
 # A run is set up by variables set before the call (FW=uefi run ...):
-#   FW=uefi|uboot|bios      from a disk the firmware starts (SB=1|shim|setup: Secure Boot, disks.sh)
+#   FW=uefi|uboot           from a disk the firmware starts (SB=1|shim|setup: Secure Boot, disks.sh)
 #   FW=pc|board             PSBOOT_OUT's files: on an NVMe disk with OVMF, as a kernel and initrd
 #   no FW                   KERNEL and INITRD (default: psboot.img) started by QEMU
 #   WIN=<disk>              that disk only; the machine may restart
@@ -11,7 +11,7 @@
 #   BOOTC_DISK=<disk>       that one too, written only with SNAPSHOT=off
 #   RESTART=1               the machine may restart
 #   NOMENU=1                psboot boots without a menu, though not by psboot.entry=
-#   MENU=                   no psboot.menu=6; PROFILE=<text> goes before the command line
+#   MENU=                   no psboot.menu=6
 #   KEYS=<key>,...          keys at the menu, not with FW=pc; TYPE, POINT and STEPS as psboot-test's shots.rs takes them
 #   SERIAL_KEYS=<keys>|...  with FW=board, keys on the serial console; SERIAL_EARLY=<keys> before them, as init starts
 #   NET=<URL>               a NIC whose DHCP server gives that as the boot file, TFTP=<dir> its TFTP root
@@ -34,7 +34,7 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
     local name="$1" want="$2" args="$3" ok=0 ui=fb n=0 boot keys="${KEYS:-}" gpu=(-device "$GPU") serial=(-serial "file:$W/serial")
     # printk.time=1: psboot's kernel has no timestamps, and said() knows the kernel's lines by theirs. psboot.quiet=0:
     # psboot's lines on the serial console, which the checks read; a run's own psboot.quiet=1 comes after it.
-    local cmdline="${PROFILE:-}console=$CON panic=-1 printk.time=1 psboot.quiet=0 ${MENU-psboot.menu=6} $args"
+    local cmdline="console=$CON panic=-1 printk.time=1 psboot.quiet=0 ${MENU-psboot.menu=6} $args"
     local disks=(-drive "file=$W/root.img,format=raw,if=virtio" -drive "file=$W/esp.img,format=raw,if=virtio"
         ${BOOTC_DISK:+-drive "file=$BOOTC_DISK,format=raw,if=virtio,snapshot=${SNAPSHOT:-on}"}
         ${CRYPT:+-drive "file=$W/crypt.img,format=raw,if=virtio,snapshot=on"}
@@ -71,15 +71,13 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
             local code="$OVMF"
             [ -z "${SB:-}" ] || code="$OVMF_SB"
             boot+=(-drive "if=pflash,format=raw,unit=0,readonly=on,file=$code" -drive "if=pflash,format=raw,unit=1,file=$W/vars.fd")
-        elif [ "$FW" = uboot ]; then
+        else
             uefi_disk "$cmdline"
             # U-Boot takes the first disk with a boot loader.
             disks=("${boot[@]}" "${disks[@]}")
             boot=(-bios "$UBOOT")
             # The x86 one has a driver for no other card, and does not start without.
             [ "$ARCH" = aarch64 ] || gpu=(-device VGA)
-        else
-            bios_disk "$cmdline"
         fi
     else
         boot=(-kernel "$KERNEL" -initrd "${INITRD:-$W/psboot.img}" -append "$cmdline")

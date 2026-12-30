@@ -1,5 +1,5 @@
-# Puts the image's psboot, /usr/lib/psboot/psboot.efi (and a platform's psboot/uboot-shim from beside it), on the ESP when it is
-# newer, as systemd-boot-update.service does for systemd-boot. After the ESP's mount: it is nofail, so
+# Puts the image's psboot, /usr/lib/psboot/psboot.efi (and what lies beside it), on the ESP when it is newer, as
+# systemd-boot-update.service does for systemd-boot. After the ESP's mount: it is nofail, so
 # local-fs.target does not wait for it. Not before sysinit.target, as systemd-boot-update is: that would wait out a
 # missing device.
 [Unit]

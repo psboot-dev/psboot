@@ -51,7 +51,7 @@ OS image that ships psboot.efi runs it every boot, and it replaces the copies on
 UKI's `.psbver` section, else psboot-stub's version), never an older one after a rollback, and one with a `.psbmach`
 section (the machine it is for) only with one for the same machine, and one signed for Secure Boot only with a signed
 one. What lies beside it comes along: psboot's Linux (`psboot/linux-<arch>.efi`, but not where it was left out), a
-platform's `psboot/uboot-shim`, each plugin (`*.psb`) that is on the ESP already (both also from the release's unpacked
+platform's `psboot/uboot-shim`, each plugin (`*.psb`) that is on the ESP already (these also from the release's unpacked
 zip it is in), and on an Apple Silicon Mac `m1n1/boot.bin`
 ([platforms](https://github.com/psboot-dev/platforms/tree/main/asahi)). The ESP is the one psboot was started from
 (`LoaderDevicePartUUID`), unless that is on a USB drive or has no psboot, else the one that is mounted, else the one on

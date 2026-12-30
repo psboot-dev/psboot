@@ -10,7 +10,7 @@ on:
     - cron: "0 0 * * *"
   workflow_dispatch:
   pull_request:
-    paths: [.github/workflows/kernel-bump.yml]
+    paths: [.github/workflows/kernel-bump.yml, build/kernel.sh, .github/apt.sh]
 
 permissions:
   contents: read

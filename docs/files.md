@@ -23,7 +23,7 @@ The single files are in `ghcr.io/psboot-dev/psboot:latest` (`podman artifact pul
 | `psboot-<arch>.linux`, `.initrd` | for what starts a kernel itself (SYSLINUX, U-Boot's extlinux.conf) |
 | `psboot-<arch>-minimal.efi`, `-minimal.initrd` | disks, USB, input and file systems only |
 | `psboot-<arch>-<name>.psb` | [plugins](plugins.md) |
-| `psbootctl-<arch>` | installs and manages psboot from Linux ([Install](install.md)); each `.efi` has it too |
+| `psbootctl-<arch>` | installs and manages psboot from Linux ([Install](install.md)); each `psboot.efi` has it too |
 | `psboot-<arch>.config` | the kernel's whole configuration |
 | `LICENSES` | what the files carry, a line each with its version, licence and source, then the licence texts ([License](../README.md#license)) |
 | `psboot-build-<arch>`, `psboot-stub-<arch>.efi`, `psboot-https-<arch>.so`, `psboot-live-<arch>` | static psboot-build, the UKIs' bare stub, the https plugin's program (`PSBOOT_HTTPS`) and the live /init (`PSBOOT_LIVE`, the live set's), for platform repositories |

@@ -2,7 +2,8 @@
 # U-Boot for QEMU as upstream has it, for tests/qemu.sh's UBOOT=: no patch, and no more than its variables kept in RAM
 # for the system to read and set.
 # Usage: tests/u-boot.sh <out> x86_64|aarch64
-#   needs swig, python3-dev, libgnutls28-dev and uuid-dev, and gcc-aarch64-linux-gnu for arm64 elsewhere
+#   needs swig, python3-dev, python3-setuptools, python3-pyelftools, libgnutls28-dev and uuid-dev, and
+#   gcc-aarch64-linux-gnu for arm64 elsewhere
 set -eu
 out=$(realpath -m "$1") cross='' more=''
 case "$2" in

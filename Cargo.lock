@@ -1021,6 +1021,7 @@ dependencies = [
  "psboot-core",
  "psboot-formats",
  "psboot-rt",
+ "psboot-test",
  "sha2",
 ]
 
