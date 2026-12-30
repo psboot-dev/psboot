@@ -377,6 +377,10 @@ pub fn status(vars: &dyn Vars, version: &str, f: &Facts, entries: &[(&str, &str)
 /// by LoaderConfigTimeoutOneShot. What the stub's own menu lacks may follow.
 pub const MENU_ASKED: &str = "the menu was asked for, for this boot only";
 
+/// StubNotDirect where the stub's own menu always shows, which would start an entry itself, but not with what is attached
+/// now: a game pad, or a drive that only psboot's Linux can look into. Why follows.
+pub const MENU_GIVEN: &str = "the menu is that of psboot's Linux this time";
+
 /// StubNotDirect for what a person opened from the stub's own menu, which would start an entry itself.
 pub const MENU_LEFT: &str = "opened from psboot-stub's menu";
 

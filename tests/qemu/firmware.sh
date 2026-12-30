@@ -112,7 +112,7 @@ fi
 # psboot-stub's menu: an entry picked in it has the PCRs of a boot without a menu, and psboot's Linux goes on from it. With
 # a plugin the menu is psboot's Linux': asked for once, with a disk the TPM opens, psboot restarts, and psboot-stub starts
 # the entry picked, with these PCRs too.
-if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-advanced, stub-boot, tpm-restart, tpm-kexec" OVMF STUB CRYPT; then
+if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-advanced, stub-boot, tpm-given, tpm-restart, tpm-kexec, tpm-settled" OVMF STUB CRYPT; then
     D="$W/restart" esp="$W/restart.img@@1M"
     mkdir "$D"
     mods "$D/mods" nvme
@@ -149,7 +149,7 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-adva
     cp "$D/plain.img" "$D/token.img"
     printf '{"type":"systemd-tpm2","keyslots":["0"],"tpm2-blob":"AAAA","tpm2-pcrs":[4],"tpm2-pcr-bank":"sha256","tpm2-primary-alg":"ecc","tpm2-policy-hash":"%064d"}' 0 |
         cryptsetup token import --json-file - "$D/token.img"
-    restart_run() { # <name> <LUKS disk> <variable> <its text> [<the menu's keys>]
+    restart_run() { # <name> <LUKS disk> <variable> <its text> [<the menu's keys>]; DRIVE=<another disk>
         local n=0 ok=0
         printf '{"version":2,"variables":[{"name":"%s","guid":"4a67b082-0a4c-41cf-b6c7-440b29bb8c4f","attr":7,"data":"%s"}]}\n' "$3" \
             "$(printf '%s\0' "$4" | iconv -t UTF-16LE | od -An -v -tx1 | tr -d ' \n')" > "$D/vars.json"
@@ -159,7 +159,7 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-adva
         cp "$W/restart.img" "$D/disk.img"
         "${QEMU[@]}" -machine q35 -m 2048 -smp 2 -display none -device "$GPU" "${TPM_ARGS[@]}" \
             -drive "file=$D/disk.img,format=raw,if=none,id=esp" -device "nvme,drive=esp,serial=psboot" \
-            -drive "file=$2,format=raw,if=virtio,readonly=on" \
+            -drive "file=$2,format=raw,if=virtio,readonly=on" ${DRIVE:+-drive "file=$DRIVE,format=raw,if=virtio,readonly=on"} \
             -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF" -drive "if=pflash,format=raw,unit=1,file=$W/vars.fd" \
             -serial "file:$W/serial" -qmp "unix:$W/qmp,server,nowait" -pidfile "$W/pid" -daemonize
         [ -z "${5:-}" ] || STEPS="psboot: menu through:$5" t qemu-shots "$W/qmp" "$W/serial" "$OUT/$1" || ok=$?
@@ -184,15 +184,28 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-adva
     WANT=c restart_run stub-boot "$D/plain.img" LoaderConfigTimeoutOneShot 60 right,right,ret
     told stub-boot "psboot: booting Entry c" && ! told stub-boot "psboot: menu through [^t]" ||
         { echo "stub-boot: a second menu, or not by psboot's Linux"; exit 1; }
+    # A menu that always shows, with a drive that the firmware does not read: a restart too, but for a plugin none.
+    echo "timeout 60" > "$D/loader.conf"
+    mcopy -i "$esp" "$D/loader.conf" ::/loader/
+    truncate -s 32M "$D/drive.img"
+    mkfs.ext4 -q "$D/drive.img"
+    restarted() {
+        [ "$(said "$1" | grep -ac "psboot: Restarting to boot Entry b")" = 1 ] && ! told "$1" "psboot: booting" &&
+            diff <(pcrs tpm-direct) <(pcrs "$1") || { echo "$1: not as without the menu"; exit 1; }
+    }
+    DRIVE="$D/drive.img" restart_run tpm-given "$D/token.img" LoaderEntryDefault a.conf right,ret
+    restarted tpm-given
     {
         echo "dir /etc 755" | t cpio | zstd -q
         printf 'P*M\030\027\0\0\0psboot unmenued nothing'
     } > "$D/none.psb"
     mmd -i "$esp" ::/psboot ::/psboot/plugins
     mcopy -i "$esp" "$D/none.psb" ::/psboot/plugins/
+    DRIVE="$D/drive.img" restart_run tpm-settled "$D/token.img" LoaderEntryDefault a.conf right,ret
+    told tpm-settled "psboot: booting" && ! told tpm-settled "psboot: Restarting" || { echo "tpm-settled: a restart"; exit 1; }
+    mdel -i "$esp" ::/loader/loader.conf
     restart_run tpm-restart "$D/token.img" LoaderConfigTimeoutOneShot 60 right,ret
-    [ "$(said tpm-restart | grep -ac "psboot: Restarting to boot Entry b")" = 1 ] && ! told tpm-restart "psboot: booting" &&
-        diff <(pcrs tpm-direct) <(pcrs tpm-restart) || { echo "tpm-restart: not as without the menu"; exit 1; }
+    restarted tpm-restart
     restart_run tpm-kexec "$D/plain.img" LoaderConfigTimeoutOneShot 60 right,ret
     told tpm-kexec "psboot: booting" && ! told tpm-kexec "psboot: Restarting" &&
         [ "$(pcrs tpm-direct | head -1)" != "$(pcrs tpm-kexec | head -1)" ] || { echo "tpm-kexec: not by a kexec"; exit 1; }
