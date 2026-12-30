@@ -222,6 +222,9 @@ pub enum Hot {
     Firmware,
     Off,
     Restart,
+    /// The firmware's next screen mode, and its default one again.
+    Mode,
+    FirstMode,
     /// The entry of that place, from 0.
     Entry(usize),
     /// The next entry of a kind: `l` Linux, `w` Windows, `a` macOS, `s` an EFI shell.
@@ -242,6 +245,8 @@ const HOT: &[(&str, Hot, &str)] = &[
     ("fF", Hot::Firmware, "restart into the firmware's setup"),
     ("O", Hot::Off, "shut down"),
     ("B", Hot::Restart, "restart"),
+    ("r", Hot::Mode, "the firmware's next console mode, from now on"),
+    ("R", Hot::FirstMode, "the default console mode again"),
 ];
 
 /// What `c` does when no bind of [`MENU`] has it.
@@ -253,8 +258,9 @@ pub(crate) fn hot(c: char) -> Option<Hot> {
     }
 }
 
-/// The boot menu's keys, a line each, a tab before what they do, for its help; `e` with `edit`, `c` with `commands`.
-pub fn keys(edit: bool, commands: bool) -> String {
+/// The boot menu's keys, a line each, a tab before what they do, for its help; `e` with `edit`, `c` with `commands`, `r` and `R` with
+/// `modes`.
+pub fn keys(edit: bool, commands: bool, modes: bool) -> String {
     let fixed = [
         ("↑ ↓ ← → k j", "choose (Home, End: the first, the last)", true),
         ("Enter", "boot the entry", true),
@@ -264,7 +270,8 @@ pub fn keys(edit: bool, commands: bool) -> String {
         ("1 … 9", "the entry of that place", true),
         ("l w a s", "the next Linux, Windows, macOS, EFI shell", true),
     ];
-    let hot = HOT.iter().map(|(keys, _, what)| (keys.chars().map(String::from).collect::<Vec<_>>().join(" "), *what));
+    let hot = HOT.iter().filter(|h| modes || ![Hot::Mode, Hot::FirstMode].contains(&h.1));
+    let hot = hot.map(|(keys, _, what)| (keys.chars().map(String::from).collect::<Vec<_>>().join(" "), *what));
     let all = fixed.iter().filter(|f| f.2).map(|(k, w, _)| (k.to_string(), *w)).chain(hot);
     all.map(|(k, w)| format!("{k:<12}\t{w}\n")).collect()
 }
@@ -591,8 +598,12 @@ mod tests {
             ['K', 'J', 'E', 'D'].map(|c| MENU.term(T::Char(c))),
             [Some(Key::Up), Some(Key::Down), Some(Key::Edit), None]
         );
-        assert!(keys(true, true).contains("\nO           \tshut down\n") && keys(true, true).lines().count() == 17);
-        let locked = keys(false, false);
+        assert!(
+            keys(true, true, false).contains("\nO           \tshut down\n")
+                && keys(true, true, false).lines().count() == 17
+        );
+        assert_eq!(keys(true, true, true).lines().count(), 19);
+        let locked = keys(false, false, false);
         assert!(locked.lines().count() == 15 && !locked.contains("\ne ") && !locked.contains("\nc "));
     }
 }

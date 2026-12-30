@@ -9,7 +9,7 @@ use crate::file::{File, names};
 use crate::security::SHIM_LOCK;
 use crate::text::{Path, Text};
 use crate::time::Clock;
-use crate::{devpath, tpm};
+use crate::{devpath, fwupdate, tpm};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -127,6 +127,11 @@ unsafe fn url<'a>(bs: &BootServices, li: &LoadedImageProtocol, out: &'a mut [u16
 
 /// The value of `vendor`'s variable `name`.
 pub unsafe fn read(st: &SystemTable, vendor: &Guid, name: &str) -> Option<Vec<u8>> {
+    Some(unsafe { read_all(st, vendor, name) }?.1)
+}
+
+/// The attributes and the value of `vendor`'s variable `name`.
+pub unsafe fn read_all(st: &SystemTable, vendor: &Guid, name: &str) -> Option<(VariableAttributes, Vec<u8>)> {
     let name = ucs2(name);
     let rt = unsafe { &*st.runtime_services };
     let (mut v, mut attr) = (vec![], VariableAttributes::empty());
@@ -137,12 +142,28 @@ pub unsafe fn read(st: &SystemTable, vendor: &Guid, name: &str) -> Option<Vec<u8
             Status::BUFFER_TOO_SMALL => v.resize(len, 0),
             Status::SUCCESS => {
                 v.truncate(len);
-                return Some(v);
+                return Some((attr, v));
             }
             _ => return None,
         }
     }
     None
+}
+
+/// The names of `vendor`'s variables.
+pub unsafe fn names_of(st: &SystemTable, vendor: &Guid) -> Vec<String> {
+    let (mut all, mut name, mut of) = (vec![], vec![0u16; 256], Guid::ZERO);
+    loop {
+        let mut len = size_of_val(&name[..]);
+        match unsafe { ((*st.runtime_services).get_next_variable_name)(&mut len, name.as_mut_ptr(), &mut of) } {
+            Status::SUCCESS if of == *vendor => {
+                all.extend(String::from_utf16(name.split(|&c| c == 0).next().unwrap_or_default()));
+            }
+            Status::SUCCESS => {}
+            Status::BUFFER_TOO_SMALL if len > size_of_val(&name[..]) => name.resize(len.div_ceil(2), 0),
+            _ => return all,
+        }
+    }
 }
 
 /// A text variable of the loader's, up to its NUL.
@@ -183,6 +204,14 @@ unsafe fn unset(rt: &RuntimeServices, name: &[u16]) {
         if (rt.get_variable)(name.as_ptr(), &LOADER, &mut attr, &mut n, null_mut()) == Status::BUFFER_TOO_SMALL {
             let _ = (rt.set_variable)(name.as_ptr(), &LOADER, VariableAttributes::empty(), 0, null_mut());
         }
+    }
+}
+
+/// Removes `vendor`'s variable `name`, by the attributes it has, as some firmwares want.
+#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
+pub unsafe fn erase(st: &SystemTable, vendor: &Guid, name: &str) {
+    if let Some((attr, _)) = unsafe { read_all(st, vendor, name) } {
+        let _ = unsafe { set_as(st, vendor, name, attr, &[]) };
     }
 }
 
@@ -383,6 +412,8 @@ mod feature {
     pub const LOADER_ENTRY_PREFERRED: u64 = 1 << 19;
     pub const LOADER_KEYBOARD_LAYOUT: u64 = 1 << 20;
     pub const LOADER_SMBIOS_MEASURED: u64 = 1 << 21;
+    pub const LOADER_FACTORY_RESET_VARIABLES: u64 = 1 << 22;
+    pub const LOADER_FIRMWARE_UPDATE: u64 = 1 << 23;
     pub const LOADER_ENTRY_ADDONS: u64 = 1 << 24;
     pub const LOADER_TYPE1_EFI_NEXT_BOOT: u64 = 1 << 25;
 
@@ -540,7 +571,15 @@ pub unsafe fn export(
         let loader = role == Role::Loader;
         if loader {
             set(rt, &info, &ucs2(if for_grub(bs, li) { "psboot" } else { "psboot (systemd-boot compatible)" }), true);
-            set(rt, &b"LoaderFeatures\0".map(u16::from), &[LOADER_FEATURES], true);
+            let mut features = LOADER_FEATURES;
+            // Asked about first, for which U-Boot misses keyboards.
+            if !efi::uboot(st) {
+                features |= LOADER_FACTORY_RESET_VARIABLES;
+            }
+            if fwupdate::disk(st, bs, li).is_some() {
+                features |= LOADER_FIRMWARE_UPDATE;
+            }
+            set(rt, &b"LoaderFeatures\0".map(u16::from), &[features], true);
             // systemd-boot's, at its start. LoaderTimeExecUSec is psboot's (crates/loader/psboot/src/bli.rs): one there
             // now is an earlier boot's, from U-Boot's file.
             if let Some(c) = Clock::new(bs, start) {

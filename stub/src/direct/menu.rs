@@ -286,6 +286,10 @@ impl ui::Keys for Keys<'_> {
         !self.alone && !ui::themes::installed().is_empty()
     }
 
+    fn modes(&self) -> bool {
+        true
+    }
+
     fn power(&self, role: Role) -> bool {
         let id = match role {
             Role::Firmware => TO_SETUP,
@@ -309,6 +313,8 @@ enum Pick {
     Open(&'static str, &'static str, Option<String>),
     /// The menu again, on the item of this name ([`Up::named`]).
     Again(String),
+    /// The same, with something to say.
+    Said(String, String),
     /// The same after a new look at the disks: on its default without a name, and with the rest of the countdown.
     News(Option<String>, Option<u64>),
 }
@@ -402,6 +408,10 @@ pub(super) unsafe fn show(
             }
             Pick::Again(on) => {
                 resume = Resume { on: Some(on), ..Default::default() };
+                continue;
+            }
+            Pick::Said(on, said) => {
+                resume = Resume { on: Some(on), said: Some(said), ..Default::default() };
                 continue;
             }
             Pick::News(on, secs) => {
@@ -559,6 +569,8 @@ struct Resume {
     secs: Option<u64>,
     /// The key of an entry's own that asked for the menu.
     held: Option<Hot>,
+    /// A note, for this time.
+    said: Option<String>,
 }
 
 /// The menu that is up.
@@ -655,12 +667,12 @@ impl Up<'_> {
         let notes = || {
             let sb = self.asks.sb.then(|| "Secure Boot: only signed kernels boot".into());
             let why = self.asks.alone.as_deref().filter(|why| !why.is_empty()).map(String::from);
-            sb.into_iter().chain(why).collect()
+            resume.said.iter().cloned().chain(sb).chain(why).collect()
         };
         let name = |i| self.named(&groups, &entries, i);
-        let on = resume.on.and_then(|on| {
-            let has = |i: &usize| groups.get(*i).is_some_and(|g| g.all.iter().any(|&r| self.name(r) == on));
-            (0..entries.len()).find(|i| has(i) || name(*i) == on)
+        let on = resume.on.as_ref().and_then(|on| {
+            let has = |i: &usize| groups.get(*i).is_some_and(|g| g.all.iter().any(|&r| self.name(r) == *on));
+            (0..entries.len()).find(|i| has(i) || name(*i) == *on)
         });
         let choice = ui::choose(Menu {
             title: TITLE,
@@ -771,7 +783,7 @@ impl Up<'_> {
     /// A typed key that ended the menu on the item `on`: its page, or the machine restarts or shuts down.
     fn ended(&self, h: Hot, on: String) -> Pick {
         match h {
-            Hot::Help => ui::read(TITLE, "Keys", &ui::keys(edits(self.asks), commands(self.asks))),
+            Hot::Help => ui::read(TITLE, "Keys", &ui::keys(edits(self.asks), commands(self.asks), true)),
             Hot::Themes if self.asks.alone.is_some() => {
                 ui::tell(TITLE, "No list of themes", &format!("It needs {LINUX}."))
             }
@@ -800,6 +812,11 @@ impl Up<'_> {
                         ),
                     }
                 }
+            }
+            Hot::Mode | Hot::FirstMode => {
+                let said = unsafe { console::step(self.st, self.bs, self.asks, h == Hot::Mode) };
+                psboot_rt::log!("{said}");
+                return Pick::Said(on, said);
             }
             Hot::Restart => self.reset(ResetType::COLD),
             Hot::Off => self.reset(ResetType::SHUTDOWN),

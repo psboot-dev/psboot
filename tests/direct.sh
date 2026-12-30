@@ -31,6 +31,7 @@ DATA=0FC63DAF-8483-4772-8E79-3D69D8477DE4
 ID=6b6f6f74-0000-4000-8000-00000000000 # and a digit
 LOADER=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c # the firmware's own variables
+FWUPD=0abba7dc-e516-4167-bbf5-4d9d1c739416
 PSBOOT="$(sed -n 's/^pub const GUID: &str = "\(.*\)";/\1/p' "$HERE/../crates/lib/psboot-chain/src/lib.rs")"
 t() { cargo run -q --locked --manifest-path "$HERE/../Cargo.toml" -p psboot-test -- "$@"; }
 b() { cargo run -q --locked --manifest-path "$HERE/../Cargo.toml" -p psboot-build -- "$@"; }
@@ -69,7 +70,8 @@ else
     echo "FOUND initrds=\$(cd / && echo initrd-*)"
     [ ! -e /.extra/credentials ] && [ ! -e /.extra/sysext ] || echo "FOUND extra=\$(cd /.extra && echo credentials/* sysext/*)"
     [ ! -e /usr/lib/psboot-mkdir/names ] || echo "FOUND mkdir=\$(\$b cat /usr/lib/psboot-mkdir/names)"
-    for v in LoaderEntries LoaderEntrySelected LoaderBootCountPath LoaderEntryOneShot LoaderEntryLastBooted LoaderConfigTimeoutOneShot; do
+    for v in LoaderEntries LoaderEntrySelected LoaderBootCountPath LoaderEntryOneShot LoaderEntryLastBooted LoaderConfigTimeoutOneShot \
+        LoaderConfigConsoleMode; do
         echo "FOUND \$v=\$(var \$v-$LOADER)"
     done
     echo "FOUND SecureBoot=\$(\$b tail -c 1 /sys/firmware/efi/efivars/SecureBoot-$GLOBAL | \$b tr '\\000\\001' 01)"
@@ -137,11 +139,17 @@ setvar() { VARS+=("$1=$2"); }
 hex() { od -An -v -tx1 | tr -d ' \n'; }
 ucs2() { printf '%s\0' "$1" | iconv -t UTF-16LE | hex; }
 le() { printf "%0$(($2 * 2))x" "$1" | fold -w2 | tac | tr -d '\n'; } # <number> <bytes>
+path() { # <file on the ESP>: its device path
+    local file u="${ID//-/}1"
+    file="$(ucs2 "$1")"
+    echo "04012a00$(le 1 4)$(le 2048 8)$(le 409600 8)$(guid "$u")0202""0404$(le $((${#file} / 2 + 4)) 2)${file}7fff0400"
+}
+guid() { # <its digits>
+    echo "$(le "0x${1:0:8}" 4)$(le "0x${1:8:4}" 2)$(le "0x${1:12:4}" 2)${1:16}"
+}
 option() { # <number> <description> <file on the ESP>: a boot option of the firmware's, after those before it
-    local file path u="${ID//-/}1"
-    file="$(ucs2 "$3")"
-    path="04012a00$(le 1 4)$(le 2048 8)$(le 409600 8)$(le "0x${u:0:8}" 4)$(le "0x${u:8:4}" 2)$(le "0x${u:12:4}" 2)${u:16}0202"
-    path+="0404$(le $((${#file} / 2 + 4)) 2)${file}7fff0400"
+    local path
+    path="$(path "$3")"
     OPTIONS+=("Boot$1=$(le 1 4)$(le $((${#path} / 2)) 2)$(ucs2 "$2")$path")
     ORDER+="$(le "0x$1" 2)"
 }
@@ -623,6 +631,45 @@ case_broken_reads() { # files that read in small pieces only
     case_default
     broken reads
     boots b+3.conf
+}
+capsule() { # <name> <its GUID, or that of a picture> <flags of fwupd's> <last four bytes>: one that fwupd left on the ESP
+    local g="${2//-/}"
+    mkdir -p "$E/EFI/fw"
+    # Its header with 4 bytes more, then what may be a picture's header.
+    echo "$(guid "$g")$(le 32 4)$(le 0 4)$(le 52 4)00000000$(printf '%032x' 0)$4" | tr a-f A-F | basenc -d --base16 > "$E/EFI/fw/$1.cap"
+    json+=("{\"name\":\"fwupd-$1\",\"guid\":\"$FWUPD\",\"attr\":7,\"data\":\"$(le 7 4)$(guid "$g")$(le "$3" 4)$(printf '%048d' 0)$(le 1 4)$(path "\\EFI\\fw\\$1.cap")\"}")
+}
+case_capsules() { # given to the firmware once, but one whose file is gone; here a firmware that says what it gets
+    kernel "$E"
+    os "$E" a.conf
+    capsule a 11223344-0000-4000-8000-000000000000 0x50000 A1A2A3A4
+    capsule b 3b8c8162-188c-46a4-aec9-be43f1d65697 0x50000 B1B2B3B4
+    capsule c 55667788-0000-4000-8000-000000000000 0 C1C2C3C4
+    rm "$E/EFI/fw/c.cap"
+    broken capsules
+    option 0001 broken "\\EFI\\systemd\\drivers\\brokenx64.efi"
+    OPTIONS[0]="Driver${OPTIONS[0]#Boot}"
+    OPTIONS+=("DriverOrder=0100") ORDER=""
+    RESTART=1
+    boots a.conf
+    FOUND+=("capsules=11223344 00050000 00000034 a1a2a3a4 3b8c8162 00000000 00000034 b1b2b3b4")
+}
+case_capsules_refused() { # by the firmware: the boot goes on
+    kernel "$E"
+    os "$E" a.conf
+    capsule a 11223344-0000-4000-8000-000000000000 0x50000 A1A2A3A4
+    boots a.conf
+}
+case_factory_reset() { # the variables of the boot loader's go, once that is confirmed
+    case_order
+    VARS=(LoaderFactoryResetVariables=yes LoaderEntryDefault=old.conf)
+    STEPS="Factory reset:right,ret" RESTART=1
+    boots new.conf
+}
+case_factory_reset_not() {
+    case_factory_reset
+    STEPS="Factory reset:esc" RESTART=""
+    boots old.conf
 }
 pad() { # <what the stand-in does>
     case_default
@@ -1124,6 +1171,17 @@ case_menu_text() {
     TEXT=1
     boots b.conf
 }
+case_menu_mode() { # the next mode of the console after its last, the one it starts in, which stays
+    menu r,right,ret
+    boots b.conf
+    FOUND+=("LoaderConfigConsoleMode=0")
+}
+case_menu_mode_first() { # its default one again
+    menu shift-r,ret
+    setvar LoaderConfigConsoleMode 1
+    boots a.conf
+    FOUND+=("LoaderConfigConsoleMode=")
+}
 case_menu_upright() { # a handheld's panel: the firmware does not say how it is turned
     menu ret
     SCREEN=xres=800,yres=1280
@@ -1327,7 +1385,10 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
                 echo '{"execute":"device_add","arguments":{"driver":"usb-storage","drive":"usb"}}' && still 180
                 continue
             fi
-            send "$k" true && send "$k" false && still 40
+            [[ "$k" != shift-* ]] || send shift true
+            send "${k#shift-}" true && send "${k#shift-}" false
+            [[ "$k" != shift-* ]] || send shift false
+            still 40
         done
     done
 }
