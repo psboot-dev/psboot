@@ -251,7 +251,7 @@ fn scenes() -> String {
     let mut f = Fonts::new();
     let mut sums = String::new();
     type Scene<'a> = (&'a str, Vec<Item>, &'a str, usize, Option<f32>, &'a [String], Option<&'a BarAt>, u8, bool);
-    // Name, items, title, picked, countdown, notes, bar, keys, pad.
+    // Name, items, title, picked, countdown, notes, bar, keys, pad. `opening`: the menu as it ends.
     let mut versions = named_items(6);
     (versions[0].more, versions[1].more, versions[4].more) = (true, true, true);
     let scenes: Vec<(Scene, &[(usize, usize)])> = vec![
@@ -269,6 +269,8 @@ fn scenes() -> String {
             &one,
         ),
         (("hover", named_items(6), "", 1, None, &notes, None, bind::COMMANDS, false), &two),
+        (("opening", named_items(6), "", 1, None, &notes, None, bind::COMMANDS, false), &two),
+        (("opening-list", advanced(), "Advanced", 0, None, &[], None, bind::BACK | bind::LIST, false), &one),
         (
             (
                 "question",
@@ -308,6 +310,7 @@ fn scenes() -> String {
             for &(w, h) in sizes.iter() {
                 let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
                 cache.seconds = left.map(|_| 4);
+                cache.leaving = scene.starts_with("opening").then(|| "Opening Advanced".into());
                 cache.pad = if *pad_on { pad.clone() } else { None };
                 cache.about = if *scene == "asked" { destroys.into() } else { String::new() };
                 let s = h as f32 / 1080.0;

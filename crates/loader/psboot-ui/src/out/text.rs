@@ -2,6 +2,7 @@
 use crate::bind::{self, Shown};
 use crate::line;
 use crate::menu::{BarAt, Item};
+use crate::out::Under;
 use crate::pad;
 use crate::render::common::CAPS;
 use crate::theme::Text;
@@ -199,7 +200,7 @@ fn text(
     about: &str,
     items: &[Item],
     sel: usize,
-    left: Option<u64>,
+    under: Option<Under>,
     notes: &[String],
     bar: Option<&BarAt>,
     keys: u8,
@@ -224,7 +225,7 @@ fn text(
     let bar =
         bar.map_or(vec![], |b| vec![fit(&one(&b.bar.step), bar_w), fit(&text_bar(b, bar_w), bar_w), String::new()]);
     // The countdown's row stays when it stopped.
-    let counts = usize::from(left.is_some() || boot);
+    let counts = usize::from(under.is_some() || boot);
     // GRUB's frame and the blank row under it; systemd-boot's line.
     let edges = if grub { 3 } else { 1 };
     let fixed = top.len() + bar.len() + edges + counts + help_rows + notes.len();
@@ -273,9 +274,16 @@ fn text(
     let what = what.into_iter().nth(sel).unwrap_or_default();
     let blank = |n: usize| std::iter::repeat_n(String::new(), n);
     let what_blank = what_rows - what.len();
-    let help = help(items.get(sel));
+    let mut help = help(items.get(sel));
+    if let Some(Under::Leaving(_)) = under {
+        help.fill(String::new());
+    }
     let help_blank = help_rows.saturating_sub(help.len());
-    let count = left.map(countdown_text).unwrap_or_default();
+    let count = match under {
+        Some(Under::Count(n, _)) => countdown_text(n),
+        Some(Under::Leaving(line)) => fit(&one(line), w),
+        None => String::new(),
+    };
 
     let mut s = top;
     if grub {
@@ -320,7 +328,7 @@ fn text(
         block.push(x.clone() + &lit(i, r));
     }
     let line = (wide_all.max(wide(&count)).max(what_wide) + 2 * PAD).min(cols.saturating_sub(2));
-    let line = if left.is_some() || what_rows > 0 { line } else { 0 };
+    let line = if under.is_some() || what_rows > 0 { line } else { 0 };
     block.push(middle(&if style.ascii { "-" } else { "─" }.repeat(line), cols));
     block.extend(what.iter().map(|l| middle(l, cols)).chain(blank(what_blank)));
     block.extend([middle(&count, cols)].into_iter().take(counts));
@@ -345,16 +353,21 @@ pub(super) fn text_menu(
     about: &str,
     items: &[Item],
     sel: usize,
-    left: Option<(u64, f32)>,
+    under: Option<Under>,
     notes: &[String],
     bar: Option<&BarAt>,
     keys: u8,
 ) -> String {
     // In a theme it is among the notes, which are cut there; a note that says nothing keeps a row only in psboot's own.
     let apart = if about.is_empty() { vec![] } else { words(about, size.1 * 2 / 5, size.0 / 3) };
-    let all: Vec<String> = notes.iter().filter(|n| !n.is_empty()).cloned().chain(apart).collect();
+    let (left, leaving) = match under {
+        Some(Under::Count(n, part)) => (Some((n, part)), None),
+        Some(Under::Leaving(line)) => (None, Some(line.to_string())),
+        None => (None, None),
+    };
+    let all: Vec<String> = notes.iter().filter(|n| !n.is_empty()).cloned().chain(apart).chain(leaving).collect();
     kept.frame(size, title, items, sel, left, &all, bar, keys)
-        .unwrap_or_else(|| text(style, size, pad, title, about, items, sel, left.map(|l| l.0), notes, bar, keys))
+        .unwrap_or_else(|| text(style, size, pad, title, about, items, sel, under, notes, bar, keys))
 }
 
 /// The characters a row of text holds on a terminal `cols` wide, inside its margins.
@@ -576,6 +589,7 @@ mod tests {
 
     const SD: Style = Style { theme: Text::SystemdBoot, ascii: false };
     const GRUB: Style = Style { theme: Text::Grub, ascii: false };
+    const COUNT: Option<Under> = Some(Under::Count(5, 0.5));
 
     /// The rows of a screen without their escapes, which it has at its start, its ends of rows and its end.
     fn rows(s: &str) -> Vec<String> {
@@ -912,7 +926,7 @@ mod tests {
         let items: Vec<Item> = (0..30).map(|i| Item { title: format!("Row {i}"), ..Item::default() }).collect();
         for style in [SD, GRUB] {
             let of = |size: (usize, usize)| -> String {
-                let s = text(style, size, None, "psboot", "", &items, 20, Some(5), &notes, None, bind::COMMANDS);
+                let s = text(style, size, None, "psboot", "", &items, 20, COUNT, &notes, None, bind::COMMANDS);
                 let all = rows(&s);
                 assert!(all.len() <= size.0, "{all:?}");
                 all.iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ")
@@ -935,7 +949,7 @@ mod tests {
             for style in [SD, GRUB] {
                 for keys in [bind::COMMANDS, bind::LIST | bind::BACK] {
                     let b = bar();
-                    text(style, (rows, cols), None, "T", "About", &items, 5, Some(5), &notes(), Some(&b), keys);
+                    text(style, (rows, cols), None, "T", "About", &items, 5, COUNT, &notes(), Some(&b), keys);
                 }
                 text_prompt(style, (rows, cols), "T", "Key", Some(("ab", 2)), true, "Why", &[], None);
                 let keys = bind::ENTRY.screen.hints(bind::SHELL);
@@ -949,7 +963,7 @@ mod tests {
     fn as_systemd_boot() {
         let of =
             |sel, left| text(SD, (20, 60), None, "psboot", "", &sample(), sel, left, &notes(), None, bind::COMMANDS);
-        let s = of(1, Some(5));
+        let s = of(1, COUNT);
         assert!(s.contains("\x1b[7m    Ubuntu 24.04     \x1b[0m"), "{s:?}");
         let want = "
 
@@ -977,7 +991,7 @@ mod tests {
         // A note that says nothing keeps its row: the notes over the keys stay when a key's answer comes there.
         let with = |last: &str| {
             let notes = [notes()[0].clone(), last.to_string()];
-            rows(&text(SD, (20, 60), None, "psboot", "", &sample(), 1, Some(5), &notes, None, bind::COMMANDS))
+            rows(&text(SD, (20, 60), None, "psboot", "", &sample(), 1, COUNT, &notes, None, bind::COMMANDS))
         };
         assert_eq!((&with("")[..18], with("")[18].as_str()), (&with("Menu timeout set to 6s.")[..18], ""));
         // A firmware's console has neither the mark of a cut note nor a bar's dot.
@@ -991,7 +1005,7 @@ mod tests {
     #[test]
     fn as_grub() {
         let of = |style, rows, sel| {
-            text(style, (rows, 60), None, "psboot", "", &sample(), sel, Some(5), &notes(), None, bind::COMMANDS)
+            text(style, (rows, 60), None, "psboot", "", &sample(), sel, COUNT, &notes(), None, bind::COMMANDS)
         };
         let s = of(GRUB, 24, 1);
         assert!(s.contains(&format!(" │\x1b[7m*Ubuntu 24.04{}\x1b[0m│", " ".repeat(42))), "{s:?}");
@@ -1022,7 +1036,7 @@ mod tests {
         // A note that says nothing keeps its row: the frame is as high when a key's answer comes there.
         let with = |last: &str| {
             let notes = [notes()[0].clone(), last.to_string()];
-            rows(&text(GRUB, (24, 60), None, "psboot", "", &sample(), 1, Some(5), &notes, None, bind::COMMANDS))
+            rows(&text(GRUB, (24, 60), None, "psboot", "", &sample(), 1, COUNT, &notes, None, bind::COMMANDS))
         };
         assert_eq!(with("")[..22], with("Menu timeout set to 6s.")[..22]);
         // An answer longer than a row is cut to it.
@@ -1040,9 +1054,8 @@ mod tests {
     fn the_text_menu_without_a_burg_theme() {
         let mut none = Kept::default();
         none.load(|| None);
-        let s =
-            text_menu(&mut none, GRUB, (25, 80), None, "psboot", "", &sample(), 1, Some((5, 0.5)), &notes(), None, 0);
-        assert_eq!(s, text(GRUB, (25, 80), None, "psboot", "", &sample(), 1, Some(5), &notes(), None, 0));
+        let s = text_menu(&mut none, GRUB, (25, 80), None, "psboot", "", &sample(), 1, COUNT, &notes(), None, 0);
+        assert_eq!(s, text(GRUB, (25, 80), None, "psboot", "", &sample(), 1, COUNT, &notes(), None, 0));
         let s = text_menu(
             &mut none,
             GRUB,
@@ -1060,14 +1073,38 @@ mod tests {
         assert_eq!(s, text(GRUB, (24, 60), None, "Installing", "", &sample(), 0, None, &[], Some(&bar()), bind::BACK));
     }
 
+    /// The line of a menu that ends is where the countdown was and the keys are gone; in a theme it is a note.
+    #[test]
+    fn a_menu_that_ends_says_what_comes() {
+        let line = Some(Under::Leaving("Opening Advanced"));
+        for style in [GRUB, SD] {
+            let at = |under| {
+                rows(&text(style, (25, 80), None, "psboot", "", &sample(), 1, under, &notes(), None, bind::COMMANDS))
+            };
+            let (counts, ends) = (at(COUNT), at(line));
+            let y = counts.iter().position(|r| r.contains("Booting the")).unwrap();
+            assert_eq!(ends[y].trim(), "Opening Advanced");
+            let row = |of: &[String], what| of.iter().position(|r| r.contains(what)).unwrap();
+            for what in ["Fedora Linux 43", "SSD", "Network: eth0", "Wi-Fi: off"] {
+                assert_eq!(row(&counts, what), row(&ends, what), "{what}");
+            }
+            let keys = |of: &[String]| of.iter().any(|r| r.contains("Enter"));
+            assert!(keys(&counts) && !keys(&ends), "{ends:?}");
+        }
+        let themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes");
+        let mut kept = Kept::default();
+        kept.load(|| crate::tree::screen::Loaded::get(&themes, "plain"));
+        let s = text_menu(&mut kept, GRUB, (25, 80), None, "psboot", "", &sample(), 1, line, &[], None, 0);
+        assert!(s.contains("Opening Advanced") && s.contains("CHOOSE A SYSTEM"));
+    }
+
     /// A BURG theme draws it from its tree, in cells.
     #[test]
     fn the_text_menu_with_a_burg_theme() {
         let themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes");
         let mut kept = Kept::default();
         kept.load(|| crate::tree::screen::Loaded::get(&themes, "plain"));
-        let s =
-            text_menu(&mut kept, GRUB, (25, 80), None, "psboot", "", &sample(), 1, Some((5, 0.5)), &notes(), None, 0);
+        let s = text_menu(&mut kept, GRUB, (25, 80), None, "psboot", "", &sample(), 1, COUNT, &notes(), None, 0);
         assert!(s.starts_with("\x1b[H\x1b[?25l") && s.ends_with("\x1b[J"));
         assert!(s.contains("CHOOSE A SYSTEM") && s.contains("╔") && !s.contains("Arrows: choose"));
     }

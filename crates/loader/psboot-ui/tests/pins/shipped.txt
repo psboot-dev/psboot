@@ -29,6 +29,9 @@ default bar 3024x1964 4eda8847cf97183a
 default moving 1920x1080 0c6f1edd858b7900
 default hover 1920x1080 c8ca84e5ffe403f4
 default hover 1280x720 90043492ccf21bc2
+default opening 1920x1080 a23e51ef68d0dab2
+default opening 1280x720 878ca1d5348f3d81
+default opening-list 1920x1080 4c55d0f4c94b4c55
 default question 1920x1080 db5b29a714d4300c
 default question 1280x720 f8799868a8974b65
 default asked 1920x1080 274244cca14899e4
@@ -71,6 +74,9 @@ light bar 3024x1964 5fec5922592e867b
 light moving 1920x1080 4e7b927bc7baa5a7
 light hover 1920x1080 3a6d5ce4f55c9326
 light hover 1280x720 4277aef84e976e98
+light opening 1920x1080 69a6124b6c6d8a67
+light opening 1280x720 8c5b5750eba364ee
+light opening-list 1920x1080 5668738f3ab41a92
 light question 1920x1080 b0fe182b068a42a7
 light question 1280x720 2d8f007eb887d80d
 light asked 1920x1080 c2ec056f199c821e
@@ -113,6 +119,9 @@ classic bar 3024x1964 e5516ca65642e24e
 classic moving 1920x1080 478578e174610a99
 classic hover 1920x1080 8810fc7fc4185339
 classic hover 1280x720 de141094fd3a4660
+classic opening 1920x1080 d204290e6d4bad9a
+classic opening 1280x720 ffb6622bf4f1c44d
+classic opening-list 1920x1080 1a69305ed5cca90f
 classic question 1920x1080 f1ed915f5ae2660d
 classic question 1280x720 83b484ec6e42dcfd
 classic asked 1920x1080 1f69be658229fa80

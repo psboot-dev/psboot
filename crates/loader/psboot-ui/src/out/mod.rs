@@ -96,6 +96,15 @@ pub(crate) fn kept() -> Option<Out> {
     Some(out)
 }
 
+/// What stands under the picked entry.
+#[derive(Clone, Copy)]
+pub(crate) enum Under<'a> {
+    /// The countdown's seconds left, and how much of it, of 1.
+    Count(u64, f32),
+    /// [`crate::Menu::leaving`]'s line. No key does anything any more: there are no hints with it.
+    Leaving(&'a str),
+}
+
 impl Out {
     fn with(tty: Tty, pic: Option<Pic>) -> Out {
         // A firmware's console may have no more, on a serial line above all.
@@ -162,8 +171,8 @@ impl Out {
         self.pic.as_ref().map_or(Cursor::new(0, 0), |p| Cursor::new(p.c.w, p.c.h).turned(p.turn))
     }
 
-    /// `about`: [`crate::Menu::about`]; `left`: the countdown's seconds, and how much of it, of 1; `keys`: [`bind::MENU`]'s state, but for the
-    /// picked entry's part of it; `said`: what a key was answered, the last of the notes.
+    /// `about`: [`crate::Menu::about`]; `keys`: [`bind::MENU`]'s state, but for the picked entry's part of it; `said`:
+    /// what a key was answered, the last of the notes.
     pub(crate) fn draw(
         &mut self,
         title: &str,
@@ -171,7 +180,7 @@ impl Out {
         steps: Option<&Steps>,
         items: &[Item],
         sel: usize,
-        left: Option<(u64, f32)>,
+        under: Option<Under>,
         notes: &[String],
         said: Option<&str>,
         bar: Option<&BarAt>,
@@ -190,9 +199,15 @@ impl Out {
         match &mut self.pic {
             Some(p) => {
                 let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut self.cache, &p.theme);
-                (cache.seconds, cache.pointer) = (left.map(|l| l.0), cur.shown.then_some((cur.x, cur.y)));
+                let (seconds, left, leaving) = match under {
+                    Some(Under::Count(n, part)) => (Some(n), Some(part), None),
+                    Some(Under::Leaving(line)) => (None, None, Some(line.to_string())),
+                    None => (None, None, None),
+                };
+                (cache.seconds, cache.pointer) = (seconds, cur.shown.then_some((cur.x, cur.y)));
+                cache.leaving = leaving;
                 (cache.about, cache.steps) = (about.to_string(), steps.cloned());
-                p.layout = screens::frame(c, f, cache, t, title, items, sel, left.map(|l| l.1), notes, bar, keys);
+                p.layout = screens::frame(c, f, cache, t, title, items, sel, left, notes, bar, keys);
                 self.fresh(cur);
             }
             None => {
@@ -201,7 +216,7 @@ impl Out {
                 let items = &whole(items);
                 let (cells, style) = (&mut self.cells, self.style);
                 let (size, pad) = (size(&self.tty), self.cache.pad.as_ref());
-                let s = text_menu(cells, style, size, pad, title, about, items, sel, left, notes, bar, keys);
+                let s = text_menu(cells, style, size, pad, title, about, items, sel, under, notes, bar, keys);
                 let _ = self.tty.write_all(s.as_bytes());
             }
         }

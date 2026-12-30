@@ -791,11 +791,21 @@ pub(crate) fn frame(
     let apart = if placed { "" } else { &about };
     let most = if native { places::NOTES_MAX.saturating_sub(notes.len()).max(1) } else { ABOUT_ROWS };
     let apart = widgets::words(f, false, NOTE_SIZE * c.scale(), apart, c.w as f32 * NOTE_SHARE, most);
-    let notes: Vec<String> = notes.iter().cloned().chain(apart).collect();
+    // The line of a menu that ends too.
+    let leaving = cache.leaving.clone();
+    let (line, noted) = match native && places::binds(&menu.screen, sheet, "countdown.text") {
+        true => (leaving.as_deref(), None),
+        false => (None, leaving.clone()),
+    };
+    let notes: Vec<String> = notes.iter().cloned().chain(apart).chain(noted).collect();
     let notes = &notes[..];
     let hints = match native {
         true => {
-            let asked = bind::MENU.hints(bind::on_item(keys, items.get(sel)));
+            // No key does anything any more in one that ends.
+            let asked = match leaving {
+                Some(_) => vec![],
+                None => bind::MENU.hints(bind::on_item(keys, items.get(sel))),
+            };
             let pad = cache.pad.as_ref();
             let said: Vec<usize> = items.iter().map(|it| widgets::said(f, c.scale(), c.w as f32, it).len()).collect();
             let rows = said.get(sel).is_some_and(|&n| n > 0);
@@ -806,6 +816,7 @@ pub(crate) fn frame(
                 sel,
                 seconds: cache.seconds,
                 counting: left.is_some(),
+                leaving: line,
                 notes,
                 bar,
                 back,
@@ -829,7 +840,7 @@ pub(crate) fn frame(
     {
         m.scroll = scroll.1;
     }
-    if left.is_none() {
+    if left.is_none() && line.is_none() {
         menu.hide_timeout();
     }
     menu.select(sel);
