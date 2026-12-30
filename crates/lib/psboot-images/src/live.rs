@@ -58,7 +58,7 @@ pub const WANTED: [&str; 21] = [
 ];
 
 /// A module's name from its file: `kernel/fs/fat/vfat.ko.xz` is vfat; `-` is `_`, as modprobe takes them.
-fn module_name(file: &str) -> String {
+pub fn module_name(file: &str) -> String {
     let base = file.rsplit('/').next().unwrap_or(file);
     let name = base.split_once(".ko").map_or(base, |(n, _)| n);
     name.replace('-', "_")
@@ -66,25 +66,27 @@ fn module_name(file: &str) -> String {
 
 /// Of the modules a modules.dep names, `wanted`'s with what they depend on, as its paths, each after what it needs.
 pub fn modules(dep: &str, wanted: &[&str]) -> Vec<String> {
-    let deps: BTreeMap<&str, Vec<&str>> = dep
+    type Deps<'a> = BTreeMap<&'a str, Vec<&'a str>>;
+    let deps: Deps = dep
         .lines()
         .filter_map(|l| l.split_once(':'))
         .map(|(m, d)| (m.trim(), d.split_whitespace().collect()))
         .collect();
-    fn add<'a>(m: &'a str, deps: &BTreeMap<&'a str, Vec<&'a str>>, seen: &mut Vec<&'a str>, out: &mut Vec<String>) {
-        if seen.contains(&m) {
+    fn add<'a>(m: &'a str, deps: &Deps<'a>, seen: &mut Vec<&'a str>, out: &mut Vec<String>, depth: u32) {
+        // The file is an image's: a chain longer than any kernel's ends.
+        if depth > 16 || seen.contains(&m) {
             return;
         }
         seen.push(m);
         for d in deps.get(m).into_iter().flatten() {
-            add(d, deps, seen, out);
+            add(d, deps, seen, out, depth + 1);
         }
         out.push(m.into());
     }
     let (mut seen, mut out) = (vec![], vec![]);
     for w in wanted {
         if let Some(m) = deps.keys().find(|m| module_name(m) == *w) {
-            add(m, &deps, &mut seen, &mut out);
+            add(m, &deps, &mut seen, &mut out, 0);
         }
     }
     out
