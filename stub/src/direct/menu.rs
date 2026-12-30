@@ -1,7 +1,7 @@
 //! The boot menu, the one of psboot's Linux and by its code (psboot-ui), of the entries the firmware finds. Where
 //! psboot's Linux may have more to show, it shows its own; what only that can do from here (Advanced, an entry's editor,
 //! the command line, an entry that does not start from here) it is told to open. Where that is not there the menu shows
-//! whatever comes in its way, and does not offer what it lacks.
+//! whatever comes in its way, has an editor and keys to enroll as systemd-boot, and does not offer the rest.
 use super::all::{self, All};
 use super::edit;
 use super::enroll;
@@ -448,6 +448,12 @@ pub(super) unsafe fn show(
                 (id.clone(), programs::shown(id).map_or(&id[..], |(title, _)| title).into())
             }
         };
+        let own = || s.all.on.get(on)?.part.list.get(at);
+        let ask = changed.as_ref().or_else(own).and_then(|(_, e)| e.confirm.as_deref()).filter(|_| alone);
+        if ask.is_some_and(|ask| !ui::confirm_to(TITLE, &format!("Boot {title}?"), ask, "boot", true)) {
+            resume = Resume { on: Some(name), ..Default::default() };
+            continue;
+        }
         say(&format!("Starting {title}"));
         let (status, why) = match unsafe { booted(st, bs, image, li, asks, s, (on, at), changed) } {
             Ok(came) => came,

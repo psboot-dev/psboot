@@ -37,6 +37,8 @@ pub struct Entry {
     /// The UKI's profile it boots, from 0, and that profile's ID=.
     pub profile: u32,
     pub profile_id: Option<String>,
+    /// What to ask before it boots, as that profile's CONFIRM= has it: a reset to factory settings, say.
+    pub confirm: Option<String>,
     /// Its file's boot counter: tries left, and done.
     pub tries: Option<(u32, u32)>,
     /// The UKI it boots from a URL (`uki-url`).
@@ -333,6 +335,9 @@ pub fn words(e: &Entry) -> impl Iterator<Item = &str> {
 /// Windows' loader: BitLocker may open its disk only where the firmware starts it.
 const WINDOWS: &str = "bootmgfw.efi";
 
+/// Why [`plain`] says no to an entry with [`Entry::confirm`].
+pub const ASKS: &str = "the entry asks before it boots";
+
 /// That psboot-stub starts `e` itself, a kernel, UKI or EFI program of the disk; else why not.
 pub fn plain(e: &Entry) -> Result<(), &'static str> {
     if e.uki_url.is_some() {
@@ -340,6 +345,9 @@ pub fn plain(e: &Entry) -> Result<(), &'static str> {
     }
     if e.next_boot {
         return Err("the entry asks for a restart");
+    }
+    if e.confirm.is_some() {
+        return Err(ASKS);
     }
     if e.program && e.efi.as_ref().is_some_and(|f| f.to_lowercase().ends_with(WINDOWS)) {
         return Err("the entry starts Windows");
