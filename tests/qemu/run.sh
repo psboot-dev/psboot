@@ -17,6 +17,7 @@
 #   NET=<URL>               a NIC whose DHCP server gives that as the boot file, TFTP=<dir> its TFTP root
 #   FWD=<port>              a NIC whose port 22 is the host's <port>
 #   TPM=1                   a TPM 2.0 (swtpm), cleared each run
+#   OLD=1                   on the oldest x86-64 CPU, emulated
 #   SMBIOS=<table>          QEMU's -smbios
 #   LOGO=1                  with psboot.entry=: the screen psboot leaves to the entry's kernel
 #   CONSOLE_MODE, EFI_SHELL, ESP_FILE, BOOT_VARS (disks.sh's uefi_disk), TABLE (images.sh's fat_disk)
@@ -88,7 +89,10 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
         disks+=(-nic "user,model=virtio-net-pci${NET:+,bootfile=$NET}${TFTP:+,tftp=$TFTP}${FWD:+,hostfwd=tcp:127.0.0.1:$FWD-:22}")
     [[ "$args" != *psboot-test.wifi* ]] || disks+=(-nic none)
     [ -z "${TPM:-}" ] || { tpm; disks+=("${TPM_ARGS[@]}"); }
-    "${QEMU[@]}" -m 2048 -smp 2 "${reboot[@]}" -display none "${gpu[@]}" -device virtio-tablet-pci "${disks[@]}" "${boot[@]}" \
+    # Emulated: KVM lets a guest run what its CPU does not name.
+    local vm=("${QEMU[@]}")
+    [ -z "${OLD:-}" ] || vm=("${QEMU[0]}" -cpu qemu64)
+    "${vm[@]}" -m 2048 -smp 2 "${reboot[@]}" -display none "${gpu[@]}" -device virtio-tablet-pci "${disks[@]}" "${boot[@]}" \
         ${SMBIOS:+-smbios "$SMBIOS"} "${serial[@]}" -qmp "unix:$W/qmp,server,nowait" -pidfile "$W/pid" -daemonize
     # An entry given on the command line skips the menu.
     if [[ "$args" == *psboot.entry=* || -n "${NOMENU:-}" ]]; then

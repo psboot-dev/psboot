@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2015 # A && B || C: the run fails when either check does
 # A PC, a board and the network by psboot-build's files, a bootc image from a registry and from a drive; bootc's
 # composefs disk.
-if group pc && have "pc, disk-first, psbootctl, board, board-locked, net, net-menu, pxe, https, bootc, bootc-own, live, live-split" PSBOOT_OUT; then
+if group pc && have "pc, disk-first, psbootctl, board, board-locked, old-cpu, net, net-menu, pxe, https, bootc, bootc-own, live, live-split" PSBOOT_OUT; then
     MINIMAL=psboot-$ARCH-minimal
     [ -e "$PSBOOT_OUT/$MINIMAL.initrd" ] || MINIMAL=psboot-$ARCH
     pc_disk
@@ -73,6 +73,10 @@ if group pc && have "pc, disk-first, psbootctl, board, board-locked, net, net-me
         { echo "board: not saved"; grep -a "psboot/config\|psboot: \\$ save" "$OUT/board.log"; exit 1; }
     told board "psboot: plugin psboot-$ARCH-bt.psb" ||
         { echo "board: no Bluetooth plugin"; grep -a "psboot: plugin" "$OUT/board.log"; exit 1; }
+    # A CPU without AVX2 or SSE4, which has psboot's kernel, BusyBox and psboot itself; the menu's O turns it off.
+    if [ "$ARCH" != aarch64 ]; then
+        OLD=1 SERIAL_KEYS="|Arrows:|O" FW=board run old-cpu "Arrows: choose" "psboot.dir=LABEL=pcroot:psboot"
+    fi
     # Locked down: no shell from the menu, no command line, c not offered; O shuts down. And systemd-boot's hidden menu
     # (nothing sets a timeout): a key typed as the kernel starts its init brings it, here w, Windows' own, as there
     # is no Windows; it waits; after the entry that did not start it is there again.
