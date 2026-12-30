@@ -15,7 +15,7 @@ sudo sh psboot/EFI/BOOT/BOOTX64.EFI install
 As a shell script it puts `psbootctl` in `/usr/local/bin` (a user's: `~/.local/bin`; `PSBOOTCTL_DIR=` elsewhere; it
 takes `gzip`) and runs it, which puts psboot on the ESP as `EFI/psboot/psboot.efi`, first in the firmware's boot
 order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI`. A BIOS PC needs more:
-[platforms.psboot.dev/pc](https://platforms.psboot.dev/pc).
+[platforms' `pc/`](https://github.com/psboot-dev/platforms/tree/HEAD/pc).
 [Plugins](plugins.md) come with `--plugins <file or directory>`: Wi-Fi's above with
 `--plugins psboot/psboot/plugins/psboot-x86_64-wifi.psb`. `psbootctl --help` lists the rest.
 It does not make `loader/entries` and `loader/entries.srel`, by which `kernel-install` knows to write BLS entries: on an
@@ -55,7 +55,7 @@ the ESP already (both also from the release's unpacked zip it is in), and on an 
 ([platforms](https://github.com/psboot-dev/platforms/tree/main/asahi)). The ESP is the one psboot was started from
 (`LoaderDevicePartUUID`), unless that is on a USB drive or has no psboot, else the one that is mounted, else the one on
 the disk of the system's root. Nothing is written without room for all of it, nor to a psboot.efi that another tool
-keeps (`psboot/kept-by`: [platforms' `psboot-bios`](https://platforms.psboot.dev/pc)).
+keeps (`psboot/kept-by`: [platforms' `psboot-bios`](https://github.com/psboot-dev/platforms/tree/HEAD/pc)).
 
 The way back: the psboot.efi before stays beside the new one as `psboot.efi.old` where the ESP has room.
 Copy it over the new one, from another system where psboot does not start, and `systemctl mask psboot-update` before

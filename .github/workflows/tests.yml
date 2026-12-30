@@ -131,7 +131,9 @@ jobs:
           sh ../psboot/.github/rust.sh
           rustup target add x86_64-unknown-none
           (cd ps5/payload && sh ../../../psboot/.github/rust.sh && ./deps.sh)
-          url="$(sh ps5/stage1/psboot-rev.sh Cargo.lock ps5/payload/Cargo.lock ps5/shim/Cargo.lock | cut -d' ' -f1)"
+          # Both shims' workspace, or before uefi/ came there the PS5's alone.
+          shims=uefi && [ -e uefi ] || shims=ps5/shim
+          url="$(sh ps5/stage1/psboot-rev.sh Cargo.lock ps5/payload/Cargo.lock $shims/Cargo.lock | cut -d' ' -f1)"
           crates="$(cargo metadata -q --no-deps --format-version 1 --manifest-path ../psboot/Cargo.toml |
             jq -r '.packages[] | "\(.name) \(.manifest_path | rtrimstr("/Cargo.toml"))"')"
           # <directory> <cargo check's flags>, with this checkout's crates for those its Cargo.lock takes from psboot.
@@ -149,7 +151,7 @@ jobs:
             failed=
             check . --workspace --all-targets || failed=1
             check ps5/payload --all-targets --features test-hooks || failed=1
-            UBOOT_BIN=/dev/null check ps5/shim --target x86_64-unknown-none || failed=1
+            UBOOT_BIN=/dev/null check $shims --workspace --target x86_64-unknown-none || failed=1
             [ -z "$failed" ]
           } 2>&1 | tee "$RUNNER_TEMP/check.log"
           [ "${PIPESTATUS[0]}" != 0 ] || exit 0
