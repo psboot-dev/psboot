@@ -2,7 +2,7 @@
 //! templates in their places, the data a node binds, the states and `when` conditions psboot knows on the boot
 //! menu, and the built-in tree's places grafted into a theme that has none of its own.
 use super::layout::Rect;
-use super::menu::{Entry, Item as Placed, Menu, choose_class, too_many};
+use super::menu::{Entry, Item as Placed, Menu, put, too_many};
 use super::node::{BUILT_MAX, Node};
 use super::screen::said;
 use super::state::{self, FOCUS, HOVER, OFF, WARN};
@@ -187,7 +187,8 @@ pub(crate) fn rebind_bar(n: &mut Node, sheet: Sheet, bar: &BarAt) {
     }
 }
 
-fn set_text(n: &mut Node, t: &str) {
+/// The text of `n`, whichever font it is drawn with.
+pub(super) fn set_text(n: &mut Node, t: &str) {
     if n.prop("gfx_text").is_some() {
         n.set("gfx_text", t);
     }
@@ -329,24 +330,11 @@ pub fn build(root: &Node, part: &Node, entries: &[Entry], tools: Option<usize>) 
         if built > BUILT_MAX {
             return Err(too_many());
         }
-        let class = choose_class(classes, &e.classes);
-        let first = target.children.len();
-        for t in template {
-            let mut c = t.clone();
-            set_parm(&mut c, "title", &e.title);
-            if let Some(cl) = &class {
-                set_parm(&mut c, "class", cl);
-            }
-            c.set("index", &(n + k).to_string());
-            target.children.push(c);
-        }
         // An empty template leaves the tool out: the items stay in psboot's order.
-        if target.children.len() == first {
+        let Some(placed) = put(target, &at, template, classes, e, n + k) else {
             return Menu::build_in(root, part, entries);
-        }
-        let mut path = at.clone();
-        path.push(first);
-        m.items.push(Placed { path, class, command: e.command.clone(), tool: true });
+        };
+        m.items.push(Placed { tool: true, ..placed });
     }
     Ok(m)
 }
@@ -517,18 +505,12 @@ fn walk(
             unknown.push(what);
         }
     };
-    if let Some(w) = sheet.get(n, "when") {
-        let flag = |f: &str| now.flag(f, item);
-        let value = |v: &str| match v {
-            "detail.rows" => now.rows_most.to_string(),
-            _ => String::new(),
-        };
-        let ok =
-            state::holds(w, &flag, &value, vars, &mut |u| said(format!("when: {u} is no flag or variable; false")));
-        if !ok {
-            n.run.dropped = true;
-            return;
-        }
+    let value = |v: &str| match v {
+        "detail.rows" => now.rows_most.to_string(),
+        _ => String::new(),
+    };
+    if state::dropped(n, sheet, &|f| now.flag(f, item), &value, vars, &mut said) {
+        return;
     }
     if let Some(name) = sheet.get(n, "bind").map(str::trim) {
         let kind = Kind::of(&n.name);

@@ -54,10 +54,17 @@ pub(crate) fn system(d: &Drive, p: &Partition) -> Option<String> {
     entries.first().map(|(conf, e)| bls::title(conf, e)).filter(|t| !t.is_empty())
 }
 
-/// "fedora on Samsung SSD (nvme0n1)": its label, else its GPT name without the mark.
+/// Its label, else its GPT name without the mark.
+fn our_name<'a>(o: &'a Ours) -> &'a str {
+    match o.part.label.as_str() {
+        "" => o.part.name.strip_prefix(MARK).unwrap_or(&o.part.name),
+        l => l,
+    }
+}
+
+/// "fedora on Samsung SSD (nvme0n1)".
 pub(crate) fn our_title(o: &Ours) -> String {
-    let name = o.part.name.strip_prefix(MARK).unwrap_or(&o.part.name);
-    format!("{} on {}", if o.part.label.is_empty() { name } else { &o.part.label }, model(o.drive))
+    format!("{} on {}", our_name(o), model(o.drive))
 }
 
 /// " Its 2 boot entries on psboot's ESP go too, with the kernels only they name."; empty without.
@@ -77,9 +84,7 @@ fn our_about(o: &Ours) -> String {
 
 /// The line that removes `o`.
 pub(crate) fn row(o: &Ours) -> Line {
-    let title = o.part.label.as_str();
-    let title = if title.is_empty() { o.part.name.strip_prefix(MARK).unwrap_or(&o.part.name) } else { title };
-    line(format!("Remove {title}"), our_about(o), "remove")
+    line(format!("Remove {}", our_name(o)), our_about(o), "remove")
 }
 
 /// `o` deleted once agreed to twice; None: left.

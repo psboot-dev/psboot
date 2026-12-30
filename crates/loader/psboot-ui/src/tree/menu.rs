@@ -116,6 +116,29 @@ pub fn select_path(root: &mut Node, path: &[usize]) {
     n.flag_all(true);
 }
 
+/// A clone of each of `templates` in `target`, the node at `at`, for `e`, the entry `index`; None when there are none.
+pub(super) fn put(
+    target: &mut Node,
+    at: &[usize],
+    templates: &[Node],
+    classes: Option<&Node>,
+    e: &Entry,
+    index: usize,
+) -> Option<Item> {
+    let class = choose_class(classes, &e.classes);
+    let path = [at, &[target.children.len()]].concat();
+    for t in templates {
+        let mut n = t.clone();
+        set_parm(&mut n, "title", &e.title);
+        if let Some(c) = &class {
+            set_parm(&mut n, "class", c);
+        }
+        n.set("index", &index.to_string());
+        target.children.push(n);
+    }
+    (!templates.is_empty()).then(|| Item { path, class, command: e.command.clone(), tool: false })
+}
+
 impl Menu {
     /// Builds the menu from the loaded root. The theme's own root `menu` node is not used. Fails when the
     /// theme has no `screen`, no `__menu__` in it, or no `template_menuitem`, or when the items would make the
@@ -140,22 +163,7 @@ impl Menu {
             if built > BUILT_MAX {
                 return Err(too_many());
             }
-            let class = choose_class(classes, &e.classes);
-            let first = target.children.len();
-            for t in &template.children {
-                let mut n = t.clone();
-                set_parm(&mut n, "title", &e.title);
-                if let Some(c) = &class {
-                    set_parm(&mut n, "class", c);
-                }
-                n.set("index", &i.to_string());
-                target.children.push(n);
-            }
-            if target.children.len() > first {
-                let mut path = menu.clone();
-                path.push(first);
-                items.push(Item { path, class, command: e.command.clone(), tool: false });
-            }
+            items.extend(put(target, &menu, &template.children, classes, e, i));
         }
         Ok(Menu { screen, menu, timeout, items, picked: 0 })
     }
@@ -177,17 +185,7 @@ impl Menu {
             if built > BUILT_MAX {
                 return Err(too_many());
             }
-            let class = choose_class(classes, &e.classes);
-            let mut n = template.clone();
-            set_parm(&mut n, "title", &e.title);
-            if let Some(c) = &class {
-                set_parm(&mut n, "class", c);
-            }
-            n.set("index", &i.to_string());
-            let mut path = menu.clone();
-            path.push(target.children.len());
-            target.children.push(n);
-            items.push(Item { path, class, command: e.command.clone(), tool: false });
+            items.extend(put(target, &menu, std::slice::from_ref(template), classes, e, i));
         }
         Ok(Menu { screen, menu, timeout: None, items, picked: 0 })
     }

@@ -122,8 +122,7 @@ pub(crate) fn run_child(s: &mut dyn Screens, i: &dyn Installer, child: Child, he
     let note = match doing {
         Doing::Install => Some("It stops after the step it is in."),
         Doing::Store => Some("It stops before it reads on; what it saved so far is not offered."),
-        Doing::Remove | Doing::Partition => None,
-        Doing::Repair => Some("It writes at once: it is done before it can be stopped."),
+        Doing::Remove | Doing::Partition | Doing::Repair => None,
         Doing::Tool => Some("It stops before it reads on."),
     };
     let mut stopping = false;

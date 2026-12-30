@@ -93,25 +93,19 @@ fn walk(n: &mut Node, sheet: Sheet, vars: Option<&Node>, a: &Asked, unknown: &mu
             unknown.push(what);
         }
     };
-    if let Some(w) = sheet.get(n, "when") {
-        let flag = |f: &str| match f {
-            "ask.warn" => a.warn,
-            "ask.text" => !a.text.trim().is_empty(),
-            "answer" => !a.choices.is_empty(),
-            "pad" => a.pad,
-            _ => false,
-        };
-        let ok = state::holds(w, &flag, &|_| String::new(), vars, &mut |u| {
-            said(format!("when: {u} is no flag or variable; false"))
-        });
-        if !ok {
-            n.run.dropped = true;
-            return;
-        }
+    let flag = |f: &str| match f {
+        "ask.warn" => a.warn,
+        "ask.text" => !a.text.trim().is_empty(),
+        "answer" => !a.choices.is_empty(),
+        "pad" => a.pad,
+        _ => false,
+    };
+    if state::dropped(n, sheet, &flag, &|_| String::new(), vars, &mut said) {
+        return;
     }
     if let Some(name) = sheet.get(n, "bind").map(str::trim) {
         match (BINDS.iter().position(|b| *b == name), Kind::of(&n.name)) {
-            (Some(i), Some(Kind::Text)) => n.set("text", cut([a.title, a.text][i])),
+            (Some(i), Some(Kind::Text)) => super::places::set_text(n, cut([a.title, a.text][i])),
             // The boot menu's binds show nothing here.
             (None, _) if super::places::BINDS.iter().any(|b| b.0 == name) => {}
             (Some(_), _) => said(format!("bind: {name} is not for a {}; left as it is", n.name)),
