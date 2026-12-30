@@ -9,7 +9,7 @@ use crate::pe::{Pe, section};
 use crate::text::Text;
 use crate::tpm::{self, PCR_KERNEL_IMAGE, PCR_KERNEL_PARAMETERS, bytes};
 use crate::{Args, ONE_CPU, dt};
-use psboot_chain::uki::MEASURED;
+use psboot_formats::uki::MEASURED;
 #[cfg(target_arch = "x86_64")]
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;

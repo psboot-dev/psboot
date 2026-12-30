@@ -174,7 +174,7 @@ fn left_out(st: &SystemTable, path: &str) {
 unsafe fn addons<'a>(st: &SystemTable, bs: &'a BootServices, root: &File, e: &Entry) -> Vec<addon::Given<'a>> {
     let given = |p: &String| {
         let (at, _) = resolve(root, p).ok().flatten()?;
-        let data = unsafe { addon::read(bs, root.raw(), &file::path(&at)?) }?;
+        let data = root.open_at(&at)?.pages(bs)?;
         unsafe { addon::Given::new(bs, at.rsplit('\\').next()?, data) }.ok()
     };
     // As systemd-boot, none for a UKI from the network.
@@ -191,7 +191,7 @@ pub(super) unsafe fn load<'a>(
     (dev, root): (Handle, &File),
     (source, e): &(Source, Entry),
 ) -> Result<Ready<'a>, Why> {
-    let read = |p: &str| unsafe { addon::read(bs, root.raw(), &file::path(p)?) };
+    let read = |p: &str| root.open_at(p)?.pages(bs);
     let own = format!("{}\\{}", source.dir, source.name);
     let boots = &source.boots;
     let counts = next(&source.name).filter(|_| {

@@ -1,6 +1,5 @@
 //! PsbootChain, the EFI variable by which psboot's plugins have psboot-stub start an image after a restart: a CD
-//! image in a file (version 1), or a FAT disk made of files (version 2). And what psboot and psboot-stub both read
-//! ([`ucs2`]) and measure ([`uki`]) as systemd-stub does.
+//! image in a file (version 1), or a FAT disk made of files (version 2).
 #![no_std]
 #[cfg(any(test, feature = "alloc"))]
 extern crate alloc;
@@ -110,7 +109,6 @@ pub fn decode(v: &[u8]) -> Result<Request<'_>, Bad> {
     match c.u32() {
         Some(CD) => {
             let part = c.part().ok_or(Bad)?;
-            let _block = c.u32();
             let (size, at, len) = (c.u64().ok_or(Bad)?, c.u64().ok_or(Bad)?, c.u64().ok_or(Bad)?);
             let extents = c.extents().ok_or(Bad)?;
             if size == 0 {
@@ -192,15 +190,11 @@ pub use encode::{Content, cd, files, runs};
 
 #[cfg(any(test, feature = "alloc"))]
 pub mod load;
-pub mod ucs2;
-pub mod uki;
 
 #[cfg(any(test, feature = "alloc"))]
 mod encode {
     use super::*;
     use alloc::vec::Vec;
-
-    const CD_BLOCK: u32 = 2048;
 
     /// A file's bytes, for [`files`].
     pub enum Content<'a> {
@@ -240,7 +234,6 @@ mod encode {
         let mut b = Vec::new();
         head(&mut b, CD);
         part(&mut b, p);
-        b.extend(CD_BLOCK.to_le_bytes());
         for v in [size, file.0, file.1] {
             b.extend(v.to_le_bytes());
         }
@@ -299,90 +292,6 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
 
-    /// psboot-efiboot's encoders as they were before this crate, to hold the format to.
-    mod before {
-        use alloc::vec::Vec;
-
-        pub fn id(n: u32, sig: [u8; 16], gpt: bool) -> Vec<u8> {
-            let mut b = n.to_le_bytes().to_vec();
-            b.extend(sig);
-            b.extend([gpt as u8, 0, 0, 0]);
-            b
-        }
-
-        pub fn chain(id: &[u8], size: u64, file: (u64, u64), extents: &[(u64, u64)]) -> Vec<u8> {
-            let mut b = b"PSBCHAIN".to_vec();
-            b.extend(1u32.to_le_bytes());
-            b.extend(id);
-            b.extend(2048u32.to_le_bytes());
-            for v in [size, file.0, file.1] {
-                b.extend(v.to_le_bytes());
-            }
-            b.extend((extents.len() as u32).to_le_bytes());
-            for (at, len) in extents {
-                b.extend(at.to_le_bytes());
-                b.extend(len.to_le_bytes());
-            }
-            b
-        }
-
-        pub enum Source<'a> {
-            Bytes(&'a [u8]),
-            On(&'a [u8], &'a [(u64, u64)]),
-            Wim(&'a [u8], &'a [(u64, u64)], &'a [u8]),
-        }
-
-        pub fn files(files: &[(&str, Source)]) -> Vec<u8> {
-            let mut b = b"PSBCHAIN".to_vec();
-            b.extend(2u32.to_le_bytes());
-            b.extend((files.len() as u32).to_le_bytes());
-            for (path, from) in files {
-                b.extend((path.len() as u16).to_le_bytes());
-                b.extend(path.bytes());
-                match from {
-                    Source::Bytes(d) => {
-                        let z = zeros(d);
-                        b.extend((d.len() as u64).to_le_bytes());
-                        b.push(0);
-                        b.extend((z.len() as u32).to_le_bytes());
-                        b.extend(z);
-                    }
-                    Source::On(id, extents) | Source::Wim(id, extents, _) => {
-                        b.extend(extents.iter().map(|e| e.1).sum::<u64>().to_le_bytes());
-                        b.push(if let Source::Wim(..) = from { 2 } else { 1 });
-                        b.extend(*id);
-                        b.extend((extents.len() as u32).to_le_bytes());
-                        for (at, len) in *extents {
-                            b.extend(at.to_le_bytes());
-                            b.extend(len.to_le_bytes());
-                        }
-                        if let Source::Wim(.., program) = from {
-                            let z = zeros(program);
-                            b.extend((program.len() as u64).to_le_bytes());
-                            b.extend((z.len() as u32).to_le_bytes());
-                            b.extend(z);
-                        }
-                    }
-                }
-            }
-            b
-        }
-
-        fn zeros(d: &[u8]) -> Vec<u8> {
-            let mut out = Vec::new();
-            let mut at = 0;
-            while at < d.len() {
-                let lit = d[at..].windows(8).position(|w| w == [0; 8]).unwrap_or(d.len() - at).min(0xffff);
-                let z = d[at + lit..].iter().take_while(|&&c| c == 0).count().min(0xffff);
-                out.extend((lit as u16).to_le_bytes());
-                out.extend(&d[at..at + lit]);
-                out.extend((z as u16).to_le_bytes());
-                at += lit + z;
-            }
-            out
-        }
-    }
-
     const GPT: Part =
         Part { n: 1, sig: [0x7a, 0x2c, 0x7e, 0x0b, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], gpt: true };
     const MBR: Part = Part { n: 2, sig: [0xcd, 0xab, 0x34, 0x12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], gpt: false };
@@ -398,11 +307,10 @@ mod tests {
     }
 
     #[test]
-    fn cd_as_before() {
+    fn a_cd_image() {
         let e = [(1 << 20, 4096), (3 << 20, 96)];
         for p in [GPT, MBR] {
             let b = cd(&p, 4192, (2048, 100), &e);
-            assert_eq!(b, before::chain(&before::id(p.n, p.sig, p.gpt), 4192, (2048, 100), &e));
             let Ok(Request::Cd { part, size, file, extents }) = decode(&b) else { panic!() };
             assert_eq!((part, size, file), (p, 4192, (2048, 100)));
             assert_eq!(extents.iter().collect::<Vec<_>>(), e);
@@ -411,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn files_as_before() {
+    fn a_disk_of_files() {
         let (h, program) = (hive(), [b"MZ".to_vec(), vec![0; 300], vec![1; 9]].concat());
         let (e, w) = ([(1 << 20, 4000), (3 << 20, 96)], [(5 << 20, 1 << 20)]);
         let b = files(&[
@@ -420,15 +328,6 @@ mod tests {
             ("empty", Content::Bytes(&[])),
             ("sources/boot.wim", Content::Wim(MBR, &w, &program)),
         ]);
-        let (g, m) = (before::id(GPT.n, GPT.sig, GPT.gpt), before::id(MBR.n, MBR.sig, MBR.gpt));
-        let old = before::files(&[
-            ("EFI/BOOT/BOOTX64.EFI", before::Source::On(&g, &e)),
-            ("BCD", before::Source::Bytes(&h)),
-            ("empty", before::Source::Bytes(&[])),
-            ("sources/boot.wim", before::Source::Wim(&m, &w, &program)),
-        ]);
-        assert_eq!(b, old);
-
         let Ok(Request::Files(f)) = decode(&b) else { panic!() };
         let f: Vec<File> = f.map(Result::unwrap).collect();
         assert_eq!(

@@ -31,7 +31,7 @@ pub unsafe fn load(
     let root = unsafe { File::root(bs, li.device_handle) }.ok_or(UNREAD)?;
     let path = file::path(LINUX).ok_or(UNREAD)?;
     let refused = if sb { "it does not read, or Secure Boot refuses it" } else { UNREAD };
-    let h = unsafe { addon::one(bs, image, li.device_handle, root.raw(), &path, sb) }.ok_or(refused)?;
+    let h = unsafe { addon::one(bs, image, li.device_handle, &root, &path, sb) }.ok_or(refused)?;
     let b = unsafe { addon::loaded_of(bs, h) }.ok_or(UNREAD)?;
     // Another's that is signed would get psboot's arguments.
     if !own(section(b, b".osrel")) || section(b, b".linux").is_none() {

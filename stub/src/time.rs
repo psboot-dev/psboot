@@ -14,9 +14,9 @@ pub struct Clock {
 impl Clock {
     /// For the counter `start` read at the stub's start; none where systemd-boot would have none.
     pub unsafe fn new(bs: &BootServices, start: u64) -> Option<Clock> {
-        #[cfg(all(feature = "uboot", target_arch = "x86_64"))]
+        #[cfg(target_arch = "x86_64")]
         let shim = crate::uboot::shim();
-        #[cfg(not(all(feature = "uboot", target_arch = "x86_64")))]
+        #[cfg(not(target_arch = "x86_64"))]
         let shim = None;
         let zero = zero(start, shim, crate::vm::cpu_says())?;
         let hz = psboot_ticks::hz(|us| {

@@ -524,7 +524,7 @@ fn kernel(arch: &str, tree: &Path, kdir: &Path, kver: &str, out: &Path) -> Resul
 /// Refuses an x86 kernel without the entry psboot-stub starts psboot's kernel by (stub/src/handover.rs).
 fn handover(linux: &Path) -> Result {
     let b = fs::read(linux).map_err(|e| format!("{}: {e}", linux.display()))?;
-    psboot_chain::uki::handover(&b).map(|_| ()).ok_or(format!(
+    psboot_formats::uki::handover(&b).map(|_| ()).ok_or(format!(
         "{}: no EFI handover entry (CONFIG_EFI_HANDOVER_PROTOCOL=y), which psboot-stub starts psboot's kernel by",
         linux.display()
     ))

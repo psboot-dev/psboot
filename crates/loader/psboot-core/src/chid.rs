@@ -50,7 +50,7 @@ const NAMESPACE: Chid = [0x70, 0xff, 0xd8, 0x12, 0x4c, 0x7f, 0x4c, 0x7d, 0, 0, 0
 fn hashable(s: &[u8]) -> Vec<u16> {
     let s = &s[..s.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1)];
     let s = &s[s.iter().position(|&b| b != b' ').unwrap_or(s.len())..];
-    psboot_chain::ucs2::decode(&s[s.iter().position(|&b| b != b'0').unwrap_or(s.len())..]).collect()
+    psboot_formats::ucs2::decode(&s[s.iter().position(|&b| b != b'0').unwrap_or(s.len())..]).collect()
 }
 
 impl Fields {

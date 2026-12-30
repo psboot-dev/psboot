@@ -2,7 +2,7 @@
 //! restart, by BootNext, as if picked in its own menu, so that a TPM measures what it does without psboot.
 use super::find::Source;
 use super::taken;
-use crate::console::Asks;
+use crate::asks::Asks;
 use crate::efi;
 use crate::file::File;
 use crate::{devpath, vars};

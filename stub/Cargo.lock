@@ -617,7 +617,6 @@ dependencies = [
  "libc",
  "psboot-blk",
  "psboot-bootcfg",
- "psboot-chain",
  "psboot-formats",
  "psboot-rt",
  "ruzstd",
@@ -630,7 +629,6 @@ name = "psboot-formats"
 version = "0.2.0-pre.3"
 dependencies = [
  "psboot-bootcfg",
- "psboot-chain",
  "sha2",
 ]
 

@@ -19,9 +19,10 @@ mod remote;
 #[cfg(target_os = "uefi")]
 mod reset;
 
-use crate::console::{Asks, Key, MENU, Shows};
+use crate::asks::{Asks, MENU, Shows};
 use crate::efi;
 use crate::file::{self, File, names};
+use crate::key::Key;
 use crate::vars::{self, ucs2};
 use crate::{dt, tpm};
 use alloc::format;

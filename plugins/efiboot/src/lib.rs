@@ -235,8 +235,8 @@ mod tests {
         c.set(&v).unwrap();
         assert_eq!(v.get("BootNext"), Some(vec![3, 0]));
         let b = v.get("PsbootChain").unwrap();
-        assert_eq!((&b[..8], b.len()), (&b"PSBCHAIN"[..], 68 + 16));
-        assert_eq!((&b[40..48], &b[48..56]), (&4096u64.to_le_bytes()[..], &2048u64.to_le_bytes()[..]));
+        assert_eq!((&b[..8], b.len()), (&b"PSBCHAIN"[..], 64 + 16));
+        assert_eq!((&b[36..44], &b[44..52]), (&4096u64.to_le_bytes()[..], &2048u64.to_le_bytes()[..]));
         let hive = [b"regf".to_vec(), vec![0; 4092], b"hbin".to_vec(), vec![0; 100]].concat();
         Files(&[
             ("EFI/BOOT/BOOTX64.EFI", Source::On(p.clone(), vec![(1 << 20, 4000), (3 << 20, 96)])),

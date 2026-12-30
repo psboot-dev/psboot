@@ -5,13 +5,6 @@ edition = "2024"
 license = "Apache-2.0"
 publish = false
 
-[features]
-default = ["chain", "uboot"]
-# An image in a file (a CD), started after a restart: Windows' and other EFI ISOs.
-chain = ["dep:psboot-wim"]
-# Under a platform's shim and U-Boot (x86_64): the platform's hook sees the boot's steps.
-uboot = ["dep:psboot-shim"]
-
 [dependencies]
 crc = "3.2"
 ext4-view = "1.0"
@@ -22,16 +15,15 @@ psboot-bootcfg = { path = "../crates/lib/psboot-bootcfg" }
 psboot-chain = { path = "../crates/lib/psboot-chain", features = ["alloc"] }
 psboot-formats = { path = "../crates/lib/psboot-formats", default-features = false, features = ["seed"] }
 psboot-luks = { path = "../crates/lib/psboot-luks" }
-psboot-shim = { path = "../crates/lib/psboot-shim", optional = true }
 psboot-ticks = { path = "../crates/lib/psboot-ticks" }
-psboot-wim = { path = "../crates/lib/psboot-wim", optional = true }
+psboot-wim = { path = "../crates/lib/psboot-wim" }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+psboot-shim = { path = "../crates/lib/psboot-shim" }
 
 [target.'cfg(target_os = "uefi")'.dependencies]
 psboot-rt = { path = "../crates/lib/psboot-rt" }
 psboot-ui = { path = "../crates/loader/psboot-ui" }
-
-[dev-dependencies]
-psboot-chain = { path = "../crates/lib/psboot-chain", features = ["alloc"] }
 
 [profile.release]
 opt-level = "s"

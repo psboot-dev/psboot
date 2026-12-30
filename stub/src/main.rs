@@ -1,5 +1,5 @@
 //! psboot's UKI stub, systemd-stub compatible: starts .linux with its .initrd and any initrd a loader registered
-//! before it, the arguments given (else .cmdline), addons, .ucode and DeviceTrees; with `chain`, PsbootChain's image.
+//! before it, the arguments given (else .cmdline), addons, .ucode and DeviceTrees; or PsbootChain's image.
 //! Without a .linux it takes these from the file beside it ([`linux`]), and without that it is a boot loader by itself.
 #![cfg_attr(not(any(test, target_os = "uefi")), no_main)]
 #![cfg_attr(target_os = "uefi", feature(uefi_std, alloc_error_hook))]
@@ -7,7 +7,7 @@
 extern crate alloc;
 
 mod addon;
-#[cfg(feature = "chain")]
+mod asks;
 mod chain;
 mod console;
 mod devpath;
@@ -21,6 +21,7 @@ mod fwupdate;
 #[cfg(target_arch = "x86_64")]
 mod handover;
 mod initrd;
+mod key;
 mod linux;
 mod measure;
 mod pad;
@@ -29,28 +30,27 @@ mod security;
 mod text;
 mod time;
 mod tpm;
-#[cfg(all(feature = "uboot", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 mod uboot;
 mod vars;
-#[cfg(feature = "chain")]
 mod vfat;
 mod vm;
-#[cfg(feature = "chain")]
 mod wim;
 
 use addon::Addons;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use console::{MENU, Shows};
+use asks::{Asks, First, MENU, Shows};
 use core::ffi::c_void;
 use core::iter::once;
 use core::ptr::{null, null_mut};
 #[cfg(target_os = "uefi")]
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use efi::pages;
+use key::{Key, has_keyboard};
 use pe::{Pe, loaded, section};
-use psboot_chain::ucs2::decode;
+use psboot_formats::ucs2::decode;
 use psboot_formats::uki::LINUX;
 use text::Text;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
@@ -80,7 +80,7 @@ fn main() {
     let (image, st) = (std::os::uefi::env::image_handle(), std::os::uefi::env::system_table());
     let (image, st) = (image.as_ptr(), st.as_ptr().cast::<SystemTable>().cast_const());
     restart_on_panic();
-    #[cfg(all(feature = "uboot", target_arch = "x86_64"))]
+    #[cfg(target_arch = "x86_64")]
     unsafe {
         uboot::find(&*st)
     };
@@ -92,9 +92,9 @@ fn main() {
 }
 
 fn step(n: u8) {
-    #[cfg(all(feature = "uboot", target_arch = "x86_64"))]
+    #[cfg(target_arch = "x86_64")]
     uboot::step(n);
-    #[cfg(not(all(feature = "uboot", target_arch = "x86_64")))]
+    #[cfg(not(target_arch = "x86_64"))]
     let _ = n;
 }
 
@@ -108,7 +108,6 @@ pub enum Role {
 
 unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Status, Status> {
     let (table, bs) = unsafe { (&*st, &*(*st).boot_services) };
-    #[cfg(feature = "chain")]
     if let Some(s) = unsafe { chain::take(table, bs, image) } {
         return Ok(s);
     }
@@ -129,15 +128,15 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     // Under Secure Boot only what was verified: this image's sections, the drivers' and the addons'.
     let sb = efi::enforced(table);
     // Before the drivers and the console mode, which take their time.
-    let mut key = (role == Role::Loader).then(|| unsafe { console::Key::new(table, bs) });
+    let mut key = (role == Role::Loader).then(|| unsafe { Key::new(table, bs) });
     let cmdline = this.section(b".cmdline");
     let own = match given.is_empty() || sb && cmdline.is_some() {
         true => decode(cmdline.unwrap_or_default()).collect::<Vec<u16>>(),
         false => given.to_vec(),
     };
     let own = String::from_utf16_lossy(&own);
-    let mut asks = (role == Role::Loader).then(|| unsafe { console::Asks::read(table, bs, li, own, sb, alone) });
-    let first = asks.as_ref().map(console::Asks::first);
+    let mut asks = (role == Role::Loader).then(|| unsafe { Asks::read(table, bs, li, own, sb, alone) });
+    let first = asks.as_ref().map(Asks::first);
     let mut opening =
         key.as_mut().zip(first).and_then(|(k, first)| unsafe { start_option(table, bs, li, k, &first, alone) });
     let dir = if role == Role::Loader { unsafe { vars::dir_option(bs, li) } } else { None };
@@ -178,7 +177,7 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     let linux = from.section(b".linux").ok_or(Status::LOAD_ERROR)?;
     // Not the PE entry: Linux's EFI stub would leave an INITRD table that kernels kexec'd later wipe (handover.rs).
     #[cfg(target_arch = "x86_64")]
-    let handover = psboot_chain::uki::handover(linux);
+    let handover = psboot_formats::uki::handover(linux);
     #[cfg(not(target_arch = "x86_64"))]
     let handover: Option<usize> = None;
     unsafe { assemble_initrd(bs, from, &addons, sb, handover.is_none()) }?;
@@ -392,19 +391,19 @@ impl Args {
 /// For a key pressed at the firmware's console by now, or a pad's button held, psboot's menu without a countdown. For
 /// none, where the firmware would have seen one, no menu is to show and psboot's disk is a plain one,
 /// `psboot.disk_first`: psboot needs no other device then. `key` is told whether an entry may start from here
-/// ([`console::not_direct`]).
+/// ([`asks::not_direct`]).
 unsafe fn start_option(
     st: &SystemTable,
     bs: &BootServices,
     li: &LoadedImageProtocol,
-    key: &mut console::Key,
-    first: &console::First,
+    key: &mut Key,
+    first: &First,
     alone: bool,
 ) -> Option<&'static [u8]> {
     unsafe {
         key.off = !first.keys;
-        let (mut pressed, keyboard) = (key.now(st), console::has_keyboard(st, bs));
-        key.not_direct = console::not_direct(first, efi::uboot(st), keyboard).filter(|_| !alone);
+        let (mut pressed, keyboard) = (key.now(st), has_keyboard(st, bs));
+        key.not_direct = asks::not_direct(first, efi::uboot(st), keyboard).filter(|_| !alone);
         // Else psboot's Linux looks at the pads, as only it has a menu for them.
         pressed |= !pressed && !alone && key.not_direct.is_none() && key.pad(bs);
         key.pressed = pressed;
