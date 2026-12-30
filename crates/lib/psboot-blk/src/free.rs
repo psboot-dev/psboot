@@ -1,11 +1,13 @@
 //! Free space on a GPT disk where one new partition can go with nothing on another partition changed. On an Apple
 //! Silicon disk ([`apple`]) the used slots stay 1 to k in the partitions' order on the disk, as Asahi's U-Boot (which
 //! stops at the first unused slot) and Apple's tools read them: a new partition takes the slot its place gives it and
-//! those after it move one slot up ([`crate::gpt::shift`]); nothing goes before the first partition (the iBoot system
+//! those after it move one slot up; nothing goes before the first partition (the iBoot system
 //! container) or after the last (the system recovery). On any other disk it takes the first unused slot and no other
-//! number changes ([`crate::gpt::fill`]). A partition made here is named [`MARK`] and the root's label, and only such
+//! number changes. A partition made here is named [`MARK`] and the root's label, and only such
 //! a one is removed again. Nothing here writes.
-use crate::gpt::{ESP, Entry, LINUX_DATA, ROOT_AARCH64, ROOT_X86_64, XBOOTLDR};
+use crate::gpt::{
+    BIOS_BOOT, ESP, Entry, LINUX_DATA, MICROSOFT_RESERVED, ROOT_AARCH64, ROOT_X86_64, SWAP, WINDOWS_RECOVERY, XBOOTLDR,
+};
 
 /// The start of the GPT name of a partition made here: what "made by psboot" means.
 pub const MARK: &str = "psboot:";
@@ -77,11 +79,11 @@ pub fn kind_name(kind: &str) -> Option<&'static str> {
         (ROOT_X86_64, "Linux root"),
         (ROOT_AARCH64, "Linux root"),
         (XBOOTLDR, "Linux boot"),
-        ("0657fd6d-a4ab-43c4-84e5-0933c84b4f4f", "Linux swap"),
+        (SWAP, "Linux swap"),
         ("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "Microsoft basic data"),
-        ("e3c9e316-0b5c-4db8-817d-f92df00215ae", "Microsoft reserved"),
-        ("de94bba4-06d1-4d40-a16a-bfd50179d6ac", "Windows recovery"),
-        ("21686148-6449-6e6f-744e-656564454649", "BIOS boot"),
+        (MICROSOFT_RESERVED, "Microsoft reserved"),
+        (WINDOWS_RECOVERY, "Windows recovery"),
+        (BIOS_BOOT, "BIOS boot"),
     ];
     known.iter().find(|(k, _)| *k == kind).map(|(_, w)| *w)
 }

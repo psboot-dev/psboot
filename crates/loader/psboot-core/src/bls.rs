@@ -342,7 +342,7 @@ impl walk::Tree for Walked<'_> {
     }
 
     fn is(&self, id: &str) -> bool {
-        crate::disk::is(self.root.0, id)
+        crate::disk::has_uuid(self.root.0, id)
     }
 
     fn left_out(&self, at: &PathBuf, _: walk::Left, why: &str) -> Result<(), Infallible> {

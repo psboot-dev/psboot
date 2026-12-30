@@ -1,6 +1,7 @@
 //! Mounting a root's file system, and how it is mounted.
 use super::Kind;
 use crate::{bls, modules};
+use psboot_blk::mounts::{Mount, mounts};
 use psboot_blk::probe::{PROBE, fs_in, probe};
 use psboot_blk::root::{Disks, Sysfs, members};
 use psboot_rt::{MNT_C, log, sys_mount, text};
@@ -61,7 +62,7 @@ pub fn whole(at: &Path) -> Option<(String, Option<String>)> {
 }
 
 /// Whether the file system mounted on `at`, or its partition, has the UUID `id`.
-pub fn is(at: &Path, id: &str) -> bool {
+pub fn has_uuid(at: &Path, id: &str) -> bool {
     let info = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     let Some(dev) = device_in(&info, at) else { return false };
     probe(&dev).is_some_and(|f| f.uuid.eq_ignore_ascii_case(id))
@@ -86,37 +87,22 @@ pub fn on_esp<T>(at: &Path, read: &dyn Fn(&Path) -> Option<T>) -> Option<T> {
     found.into_inner()
 }
 
-fn device_in(info: &str, at: &Path) -> Option<PathBuf> {
+/// The mount on `at` in `info`, mountinfo: the last, which covers the others.
+fn mounted_on<'a>(info: &'a str, at: &Path) -> Option<Mount<'a>> {
     let at = at.to_str()?;
-    let line = info.lines().rfind(|l| l.split(' ').nth(4) == Some(at))?;
-    let mut fs = line.split_once(" - ")?.1.split(' ');
-    let (kind, dev) = (fs.next()?, fs.next()?);
-    (line.split(' ').nth(3) == Some("/") || kind == BTRFS.name).then(|| dev.into())
+    mounts(info).filter(|m| m.at == at).last()
+}
+
+fn device_in(info: &str, at: &Path) -> Option<PathBuf> {
+    mounted_on(info, at).filter(|m| m.root == "/" || m.kind == BTRFS.name).map(|m| m.dev.into())
 }
 
 fn subvolume_in(info: &str, at: &Path) -> Option<String> {
-    let at = at.to_str()?;
-    let line = info.lines().rfind(|l| l.split(' ').nth(4) == Some(at))?;
-    let btrfs = line.split_once(" - ").is_some_and(|(_, fs)| fs.split(' ').next() == Some(BTRFS.name));
-    let root = line.split(' ').nth(3).filter(|r| btrfs && *r != "/")?;
-    unescaped(root)
+    mounted_on(info, at).filter(|m| m.kind == BTRFS.name && m.root != "/").map(|m| m.root)
 }
 
 fn fs_root_in(info: &str, at: &Path) -> Option<String> {
-    let at = at.to_str()?;
-    let root = info.lines().filter_map(|l| l.split(' ').nth(3).zip(l.split(' ').nth(4))).rfind(|(_, m)| *m == at)?.0;
-    unescaped(root)
-}
-
-/// A field of mountinfo, whose white space and backslashes are octal: `\040`.
-fn unescaped(field: &str) -> Option<String> {
-    let mut parts = field.split('\\');
-    let mut b = parts.next()?.as_bytes().to_vec();
-    for p in parts {
-        b.push(u8::from_str_radix(p.get(..3)?, 8).ok()?);
-        b.extend(&p.as_bytes()[3..]);
-    }
-    String::from_utf8(b).ok()
+    mounted_on(info, at).map(|m| m.root)
 }
 
 /// The file system on `dev`, as [`probe`] names it.
@@ -442,17 +428,15 @@ pub fn remount_rw_at(at: &CStr) -> bool {
 /// Why the file system on `at` is not to be made writable.
 pub fn unwritable(at: &CStr) -> Option<&'static str> {
     let info = fs::read_to_string("/proc/self/mountinfo").ok()?;
-    unwritable_in(&info, at.to_str().ok()?, || hibernated_before(|| true))
+    unwritable_in(&info, Path::new(at.to_str().ok()?), || hibernated_before(|| true))
 }
 
 const FAT: [&str; 2] = ["vfat", "msdos"];
 
 /// [`unwritable`] in `info`, mountinfo: one not FAT when the system `hibernated`, and one mounted without
 /// replaying its journal, which ext4 would then write without.
-fn unwritable_in(info: &str, at: &str, hibernated: impl FnOnce() -> bool) -> Option<&'static str> {
-    let line = info.lines().rfind(|l| l.split(' ').nth(4) == Some(at))?;
-    let mut fs = line.split_once(" - ")?.1.split(' ');
-    let (kind, options) = (fs.next()?, fs.nth(1)?);
+fn unwritable_in(info: &str, at: &Path, hibernated: impl FnOnce() -> bool) -> Option<&'static str> {
+    let Mount { kind, options, .. } = mounted_on(info, at)?;
     if held(kind, hibernated) {
         return Some(HIBERNATED);
     }
@@ -544,7 +528,7 @@ mod tests {
     #[test]
     fn written_only_replayed_and_fat_when_hibernated() {
         let line = |kind, options| format!("40 1 8:2 / /mnt ro,nodev - {kind} /dev/sda2 {options}\n");
-        let why = |kind, options, hibernated| unwritable_in(&line(kind, options), "/mnt", || hibernated);
+        let why = |kind, options, hibernated| unwritable_in(&line(kind, options), Path::new("/mnt"), || hibernated);
         for kind in ["ext4", "xfs", "btrfs", "exfat", "ntfs3", "f2fs"] {
             assert_eq!(why(kind, "ro,relatime", false), None);
             assert_eq!(why(kind, "ro,relatime", true), Some(HIBERNATED));
@@ -560,7 +544,7 @@ mod tests {
             assert_eq!(why("ext4", options, false), not_replayed, "{options}");
         }
         assert_eq!(why("btrfs", "ro,rescue=usebackuproot", false), None);
-        assert_eq!(unwritable_in(&line("ext4", "ro"), "/srv", || true), None);
+        assert_eq!(unwritable_in(&line("ext4", "ro"), Path::new("/srv"), || true), None);
     }
 
     #[test]

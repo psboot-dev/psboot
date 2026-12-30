@@ -90,9 +90,11 @@ fn patches() {
     assert_eq!(file(&out, &["sources", "same.exe"]), program);
     assert_eq!(file(&out, &["Windows", "System32", "count.txt"]), file(WIM, &["Windows", "System32", "count.txt"]));
     // wimlib agrees, where it is.
-    let path = std::env::temp_dir().join("psboot-wim-patched.wim");
+    let path = std::env::temp_dir().join(std::format!("psboot-wim-patched-{}.wim", std::process::id()));
     std::fs::write(&path, &out).unwrap();
-    if let Ok(o) = std::process::Command::new("wimlib-imagex").arg("verify").arg(&path).output() {
+    let verified = std::process::Command::new("wimlib-imagex").arg("verify").arg(&path).output();
+    let _ = std::fs::remove_file(&path);
+    if let Ok(o) = verified {
         assert!(o.status.success(), "{}", std::string::String::from_utf8_lossy(&o.stderr));
     }
 }

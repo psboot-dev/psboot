@@ -90,16 +90,19 @@ impl layer::Keep for Kept {
     }
 }
 
+/// The layer in the file `path`, of `media_type`.
+fn open(path: &Path, media_type: &str) -> Res<Tar<Io<File>>> {
+    let f = File::open(path).map_err(|e| e.to_string())?;
+    Tar::new(media_type, Blob::new(Io(f)))
+}
+
 /// The files `keep` wants of `image`, the layout `dir`'s, to it, top layer first; nothing is written.
 pub fn read_layers(dir: &Path, image: &oci::Image, keep: &mut dyn layer::Keep) -> Res {
     let mut gone = layer::Gone::default();
     for l in image.layers.iter().rev() {
         let path = dir.join(oci::blob_path(&l.digest)?);
         let at = |e: String| format!("{}: {e}", path.display());
-        let tar = || -> Res<Tar<Io<File>>> {
-            let f = File::open(&path).map_err(|e| at(e.to_string()))?;
-            Tar::new(&l.media_type, Blob::new(Io(f))).map_err(at)
-        };
+        let tar = || open(&path, &l.media_type).map_err(at);
         let later = layer::keep_only(&mut tar()?, &mut gone, keep).map_err(at)?;
         if !later.is_empty() {
             layer::keep_links(&mut tar()?, &later, keep).map_err(at)?;
@@ -173,9 +176,12 @@ pub fn make_split(dir: &Path, reference: &str, digest: &str, free: Option<u64>, 
     }
     let image = st::check(dir, digest)?;
     let part = dir.join(live::PART);
+    // A run cut short left it, and `free` was measured with it there.
+    let left = size_of(&part);
     if part.exists() {
         fs::remove_dir_all(&part).map_err(io(&part))?;
     }
+    let free = free.map(|f| f + left);
     let layers: u64 = image.layers.iter().filter_map(|l| l.size).sum();
     let need = layers * PER_LAYER;
     // What is there now stays until the new ones are whole, unless they need its room.
@@ -251,11 +257,8 @@ fn write(
     for (i, l) in image.layers.iter().enumerate().rev() {
         let path = dir.join(oci::blob_path(&l.digest)?);
         log(&format!("layer {} of {n}: {}, {} MiB", n - i, l.digest, l.size.unwrap_or(0) >> 20));
-        let tar = || -> Result<Tar<Io<File>>, String> {
-            let f = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            Tar::new(&l.media_type, Blob::new(Io(f)))
-        };
         let at = |e: String| format!("{}: {e}", path.display());
+        let tar = || open(&path, &l.media_type).map_err(at);
         let later = layer::unpack(&mut tar()?, &mut w, &mut gone, &mut kept).map_err(at)?;
         if !later.is_empty() {
             layer::links(&mut tar()?, &mut w, &later, &mut kept).map_err(at)?;
@@ -285,9 +288,7 @@ fn label<O: squashfs::Out>(w: &mut squashfs::Writer<O>, kept: &Kept) {
         Ok(Some(p)) => {
             log(&format!("labelling the image's files for SELinux ({} policy)", p.name));
             // An ostree layer's files are hard links into its repository: labelled by their paths outside it.
-            w.relabel(selinux::XATTR, &["/sysroot"], &mut |path, mode| {
-                p.labels.lookup(path, selinux::Kind::of(mode)).map(|c| [c.as_bytes(), b"\0"].concat())
-            });
+            w.relabel(selinux::XATTR, &["/sysroot"], &mut |path, mode| p.labels.xattr(path, mode));
         }
         Ok(None) => {}
         Err(e) => {
@@ -390,10 +391,10 @@ mod tests {
         let e = make(&l, image, &digest, FileSystem::Fat, Some(100)).unwrap_err();
         assert!(e.starts_with("0 MiB free, about"), "{e}");
         assert!(!l.join(live::PART).exists() && !l.join(live::DIR).exists());
-        // A run cut short left live.part: made again.
+        // A run cut short left live.part: made again, in its room.
         fs::create_dir_all(l.join(live::PART)).unwrap();
-        fs::write(l.join(live::PART).join("root.0.squashfs"), "cut short").unwrap();
-        make(&l, image, &digest, FileSystem::Fat, None).unwrap();
+        fs::write(l.join(live::PART).join("root.0.squashfs"), vec![0; 1 << 20]).unwrap();
+        make(&l, image, &digest, FileSystem::Fat, Some(100)).unwrap();
         let live = l.join(live::DIR);
         assert!(!l.join(live::PART).exists());
         let d = description(&live).unwrap();

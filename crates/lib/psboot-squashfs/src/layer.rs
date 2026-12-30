@@ -33,6 +33,17 @@ pub struct Gone {
 }
 
 impl Gone {
+    /// Whether `path` is a whiteout, which this then holds.
+    fn whiteout(&mut self, path: &str) -> bool {
+        let (dir, base) = path.rsplit_once('/').unwrap_or(("", path));
+        if base == ".wh..wh..opq" {
+            self.opaque.insert(dir.to_string());
+        } else if let Some(b) = base.strip_prefix(".wh.") {
+            self.paths.insert(if dir.is_empty() { b.to_string() } else { format!("{dir}/{b}") });
+        }
+        base.starts_with(".wh.")
+    }
+
     /// Whether `p`, or a directory it is in, was whited out.
     fn hides(&self, p: &str) -> bool {
         let under_opaque_root = !p.is_empty() && self.opaque.contains("");
@@ -324,6 +335,29 @@ fn data(
     Ok(())
 }
 
+/// [`data`] of `e`, counted in `seen`: to `to`, and when `keep` has room for `copies` of it, one of them.
+fn kept(
+    (r, buf): (&mut dyn Read, &mut [u8]),
+    e: &Entry,
+    (seen, keep): (&mut Seen, &mut dyn Keep),
+    copies: usize,
+    to: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+) -> Result<Option<Vec<u8>>, String> {
+    let mut copy = None;
+    if copies > 0 {
+        keep.fits(e.size.saturating_mul(copies as u64))?;
+        copy = Some(Vec::new());
+    }
+    data(r, e.size, buf, &mut |b| {
+        if let Some(k) = &mut copy {
+            k.extend_from_slice(b);
+        }
+        seen.more(b.len() as u64, keep)?;
+        to(b)
+    })?;
+    Ok(copy)
+}
+
 /// Files and their hard links.
 type Links = BTreeMap<String, Vec<String>>;
 
@@ -372,19 +406,8 @@ pub fn unpack<O: Out>(
         let node = put(w, gone, &mut own, &mut mine, &e)?;
         match node {
             Some(Put::Node) if e.file() => {
-                let mut kept = None;
-                if keep.wants(&e.path) {
-                    keep.fits(e.size)?;
-                    kept = Some(Vec::new());
-                }
-                data(r, e.size, &mut buf, &mut |b| {
-                    if let Some(k) = &mut kept {
-                        k.extend_from_slice(b);
-                    }
-                    seen.more(b.len() as u64, keep)?;
-                    w.data(b)
-                })?;
-                if let Some(k) = kept {
+                let copies = usize::from(keep.wants(&e.path));
+                if let Some(k) = kept((r, &mut buf), &e, (&mut seen, keep), copies, &mut |b| w.data(b))? {
                     keep.got(&e.path, k);
                 }
                 continue;
@@ -439,33 +462,24 @@ pub fn unpack<O: Out>(
 pub fn keep_only(r: &mut dyn Read, gone: &mut Gone, keep: &mut dyn Keep) -> Result<Later, String> {
     let mut own = Gone::default();
     let mut later = Later::default();
+    // Each hard link's path with its file's: a link may name another.
+    let mut files = BTreeMap::new();
     let mut entries = Entries::default();
     let mut buf = vec![0u8; 64 << 10];
     let mut seen = Seen::default();
     while let Some(e) = entries.next(r)? {
         seen.more(e.weight(), keep)?;
-        let (dir, base) = e.path.rsplit_once('/').unwrap_or(("", &e.path));
-        if base == ".wh..wh..opq" {
-            own.opaque.insert(dir.to_string());
-        } else if let Some(b) = base.strip_prefix(".wh.") {
-            own.paths.insert(if dir.is_empty() { b.to_string() } else { format!("{dir}/{b}") });
-        }
-        let mut kept = None;
-        if (e.file() || e.kind == b'1') && !base.starts_with(".wh.") && !gone.hides(&e.path) && keep.wants(&e.path) {
-            if e.file() {
-                keep.fits(e.size)?;
-                kept = Some(Vec::new());
-            } else {
-                link(&mut later.keep, &norm(&e.link)?, &e.path);
+        let wanted = !own.whiteout(&e.path) && !gone.hides(&e.path);
+        if e.kind == b'1' {
+            let to = norm(&e.link)?;
+            let to = files.get(&to).cloned().unwrap_or(to);
+            if wanted && keep.wants(&e.path) {
+                link(&mut later.keep, &to, &e.path);
             }
+            files.insert(e.path.clone(), to);
         }
-        data(r, e.size, &mut buf, &mut |b| {
-            if let Some(k) = &mut kept {
-                k.extend_from_slice(b);
-            }
-            seen.more(b.len() as u64, keep)
-        })?;
-        if let Some(k) = kept {
+        let copies = usize::from(e.file() && wanted && keep.wants(&e.path));
+        if let Some(k) = kept((r, &mut buf), &e, (&mut seen, keep), copies, &mut |_| Ok(()))? {
             keep.got(&e.path, k);
         }
     }
@@ -482,18 +496,7 @@ pub fn keep_links(r: &mut dyn Read, later: &Later, keep: &mut dyn Keep) -> Resul
     while let Some(e) = entries.next(r)? {
         seen.more(e.weight(), keep)?;
         let wanted = if e.file() { of(&later.keep, &e) } else { &[] };
-        let mut kept = None;
-        if !wanted.is_empty() {
-            keep.fits(e.size.saturating_mul(wanted.len() as u64))?;
-            kept = Some(Vec::new());
-        }
-        data(r, e.size, &mut buf, &mut |b| {
-            if let Some(k) = &mut kept {
-                k.extend_from_slice(b);
-            }
-            seen.more(b.len() as u64, keep)
-        })?;
-        if let Some(k) = kept {
+        if let Some(k) = kept((r, &mut buf), &e, (&mut seen, keep), wanted.len(), &mut |_| Ok(()))? {
             wanted.iter().for_each(|p| keep.got(p, k.clone()));
         }
     }
@@ -524,20 +527,9 @@ pub fn links<O: Out>(r: &mut dyn Read, w: &mut Writer<O>, later: &Later, keep: &
                 },
             }
         }
-        let mut kept = None;
-        if !wanted.is_empty() {
-            keep.fits(e.size.saturating_mul(wanted.len() as u64))?;
-            kept = Some(Vec::new());
-        }
         // The data after the links: it goes to the file last added.
-        data(r, e.size, &mut buf, &mut |b| {
-            if let Some(k) = &mut kept {
-                k.extend_from_slice(b);
-            }
-            seen.more(b.len() as u64, keep)?;
-            if first.is_some() { w.data(b) } else { Ok(()) }
-        })?;
-        if let Some(k) = kept {
+        let mut to = |b: &[u8]| if first.is_some() { w.data(b) } else { Ok(()) };
+        if let Some(k) = kept((r, &mut buf), &e, (&mut seen, keep), wanted.len(), &mut to)? {
             wanted.iter().for_each(|p| keep.got(p, k.clone()));
         }
     }
@@ -598,15 +590,7 @@ fn put<O: Out>(
 ) -> Result<Option<Put>, String> {
     let path = e.path.as_str();
     let (dir, base) = path.rsplit_once('/').unwrap_or(("", path));
-    if base == ".wh..wh..opq" {
-        own.opaque.insert(dir.to_string());
-        return Ok(None);
-    }
-    if let Some(b) = base.strip_prefix(".wh.") {
-        own.paths.insert(if dir.is_empty() { b.to_string() } else { format!("{dir}/{b}") });
-        return Ok(None);
-    }
-    if gone.hides(path) {
+    if own.whiteout(path) || gone.hides(path) {
         return Ok(None);
     }
     if let Some(n) = w.find(path) {
@@ -987,7 +971,7 @@ mod tests {
     }
 
     /// Files kept without an image: what an upper layer whited out (one by one, or its directory opaque) is not; a
-    /// hard link is its file's bytes, as in a layer made from an ostree commit.
+    /// hard link is its file's bytes, also one to another link, as in a layer made from an ostree commit.
     #[test]
     fn kept_without_an_image() {
         let link = |path: &str, to: &str| {
@@ -1004,13 +988,14 @@ mod tests {
             link("e/vmlinuz", "objects/1.file"),
             link("a/vmlinuz", "objects/1.file"),
             link("f/other", "objects/1.file"),
+            link("g/vmlinuz", "f/other"),
         ];
         let (mut gone, mut kept) = (Gone::default(), Kept::default());
         for layer in [top.concat(), low.concat()] {
             let later = keep_only(&mut &layer[..], &mut gone, &mut kept).unwrap();
             keep_links(&mut &layer[..], &later, &mut kept).unwrap();
         }
-        assert_eq!(kept.0, ["c/vmlinuz=tt", "d/vmlinuz=d", "e/vmlinuz=ooo"]);
+        assert_eq!(kept.0, ["c/vmlinuz=tt", "d/vmlinuz=d", "e/vmlinuz=ooo", "g/vmlinuz=ooo"]);
         let big = tar_of("e/vmlinuz", 65, 0);
         assert_eq!(keep_only(&mut &big[..], &mut gone, &mut kept).err(), Some("too big to keep".into()));
     }

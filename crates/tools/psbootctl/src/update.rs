@@ -73,7 +73,7 @@ pub fn keep_logo(esp: &Path) {
 /// was started from elsewhere: a PS5's from /data.
 fn on_root_disk() -> Option<PathBuf> {
     let mountinfo = fs::read_to_string("/proc/self/mountinfo").ok()?;
-    let root = fs::canonicalize(mount_of(&mountinfo, "/sysroot")?.3).ok()?;
+    let root = fs::canonicalize(mount_of(&mountinfo, "/sysroot")?.dev).ok()?;
     let has = |top: &Path| Ok(!copies(top).is_empty());
     let fat = |d: &Path| probe(d).is_some_and(|f| f.kind == "vfat");
     Sysfs.colocated(&root, &|d| fat(d) && crate::count::on_dev(d, false, has) == Ok(true))

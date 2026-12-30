@@ -398,6 +398,11 @@ pub fn all_mapped() -> impl Iterator<Item = (String, std::path::PathBuf)> {
     })
 }
 
+/// The device mapper's name for the logical volume `lv` of the volume group `vg`.
+pub fn dm_name(vg: &str, lv: &str) -> String {
+    format!("{}-{}", vg.replace('-', "--"), lv.replace('-', "--"))
+}
+
 /// The node of the device mapper device `name`, when there is one.
 #[cfg(unix)]
 pub fn mapped(name: &str) -> Option<std::path::PathBuf> {
@@ -447,6 +452,18 @@ mod tests {
         }
         drop(on);
         assert_eq!(b, [0; 8]);
+    }
+
+    #[test]
+    fn memory_wiped() {
+        let mut s = b"psboot test".to_vec();
+        wipe(&mut s);
+        assert!(s.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn a_logical_volume_s_name() {
+        assert_eq!(dm_name("my-vg", "root"), "my--vg-root");
     }
 
     #[test]

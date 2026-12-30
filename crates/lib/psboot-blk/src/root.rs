@@ -1,11 +1,11 @@
 //! Finding a root: file systems by LABEL= and UUID=, GPT partitions by
 //! PARTLABEL= and PARTUUID=, MBR ones by PARTUUID= as Linux makes theirs up,
 //! then by partition type, on the disks a [`Disks`] names.
+use crate::drives::mbr_sector;
 use crate::gpt::{self, ESP, Entry, TYPES, XBOOTLDR};
 use crate::probe::{Fs, probe};
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -48,15 +48,9 @@ pub trait Disks {
         let (sig, n) = id.split_once('-').filter(|(s, n)| s.len() == 8 && n.len() == 2)?;
         let (sig, n) = (u32::from_str_radix(sig, 16).ok().filter(|&s| s != 0)?, u32::from_str_radix(n, 16).ok()?);
         let has = |(disk, sector): &(PathBuf, u64)| {
-            if !gpt::sector_ok(*sector) {
-                return false;
-            }
-            let mut b = vec![0; *sector as usize];
-            let read = fs::File::open(disk).is_ok_and(|f| f.read_exact_at(&mut b, 0).is_ok());
-            // Its signature, the four partitions' types (ee: a GPT's), 55 aa.
-            read && b[440..444] == sig.to_le_bytes()
-                && (0..4).all(|i| b[450 + 16 * i] != 0xee)
-                && b[510..512] == [0x55, 0xaa]
+            // Its signature, and no partition of type ee: a GPT's.
+            let mbr = fs::File::open(disk).ok().and_then(|f| mbr_sector(&f, 0, *sector));
+            mbr.is_some_and(|(b, slots)| b[440..444] == sig.to_le_bytes() && slots.iter().all(|s| s.1 != 0xee))
         };
         self.disks().iter().find(|d| has(d)).and_then(|(disk, _)| self.partition(disk, n))
     }
@@ -64,12 +58,10 @@ pub trait Disks {
     /// The partitions of an MBR disk by the types a GPT has for theirs: ef is an ESP, ea /boot on its own, and any
     /// other Linux data, the logical ones too.
     fn mbr_partitions(&self, disk: &Path, sector: u64) -> Vec<Part> {
-        let mut b = vec![0; sector as usize];
-        let read = gpt::sector_ok(sector) && fs::File::open(disk).is_ok_and(|f| f.read_exact_at(&mut b, 0).is_ok());
-        let kinds = [0, 1, 2, 3].map(|i| b.get(450 + 16 * i).copied().unwrap_or(0));
-        if !read || b[510..512] != [0x55, 0xaa] || kinds.contains(&0xee) {
+        let mbr = fs::File::open(disk).ok().and_then(|f| mbr_sector(&f, 0, sector));
+        let Some(kinds) = mbr.map(|(_, slots)| slots.map(|s| s.1)).filter(|k| !k.contains(&0xee)) else {
             return vec![];
-        }
+        };
         let node = self.nodes(disk);
         let part = |n: u32| {
             let kind = match kinds.get(n as usize - 1) {
@@ -158,12 +150,12 @@ fn sys() -> PathBuf {
 
 /// A disk that comes and goes is looked at before one built in: what was plugged in to boot from.
 pub const REMOVABLE: u8 = 1;
-pub const FIXED: u8 = 2;
+const FIXED: u8 = 2;
 
 static RANK: OnceLock<fn(&str) -> Option<u8>> = OnceLock::new();
 
 /// Has [`Sysfs`] ask `f` where a block device (`sda`, `nvme0n1p2`) comes in its order, lower first; None, and
-/// without `f`: [`REMOVABLE`], then [`FIXED`]. Below 1 is for a disk to prefer. The first `f` given stays.
+/// without `f`: [`REMOVABLE`], then 2. Below 1 is for a disk to prefer. The first `f` given stays.
 pub fn rank(f: fn(&str) -> Option<u8>) {
     let _ = RANK.set(f);
 }
@@ -225,7 +217,7 @@ fn removable(sys: &Path, name: &str) -> bool {
 }
 
 /// Whether the device whose sysfs directory is `dir` is on a USB bus.
-pub(crate) fn on_usb(dir: &Path) -> bool {
+pub fn on_usb(dir: &Path) -> bool {
     let usb = |c: std::path::Component| {
         c.as_os_str().to_str().and_then(|c| c.strip_prefix("usb")).is_some_and(|n| n.parse::<u32>().is_ok())
     };
@@ -249,7 +241,7 @@ fn ordered_by(mut v: Vec<String>, rank: &dyn Fn(&str) -> u8) -> Vec<String> {
 /// The whole disks in the sysfs class directory `sys`, by name: not a partition, with a medium (a card reader without
 /// a card has none), and not an optical drive. A loop device, an MD array or a network block device is one too: a
 /// partition table on it is read as on any other disk.
-pub fn whole_disks(sys: &Path) -> Vec<String> {
+pub(crate) fn whole_disks(sys: &Path) -> Vec<String> {
     let disk = |d: &Path| {
         let text = |f: &str| fs::read_to_string(d.join(f)).map(|s| s.trim().to_string()).unwrap_or_default();
         !d.join("partition").exists()
@@ -321,6 +313,7 @@ mod tests {
     use super::*;
     use crate::gpt::ROOT;
     use std::io::Write;
+    use std::os::unix::fs::FileExt;
     use std::process::{Command, Stdio};
 
     #[test]
@@ -516,6 +509,11 @@ mod tests {
         // A GPT's protective MBR.
         let d = disk("label: gpt\nsize=8MiB\n");
         fs::File::options().write(true).open(&img).unwrap().write_all_at(&[0x4d, 0x3c, 0x2b, 0x1a], 440).unwrap();
+        assert_eq!(d.mbr("1a2b3c4d-01"), None);
+        // A status byte that is neither 00 nor 80: no MBR for Linux.
+        let d = disk("label: dos\nlabel-id: 0x1a2b3c4d\nsize=8MiB, type=83\n");
+        assert!(d.mbr("1a2b3c4d-01").is_some());
+        fs::File::options().write(true).open(&img).unwrap().write_all_at(&[0x7f], 446).unwrap();
         assert_eq!(d.mbr("1a2b3c4d-01"), None);
         fs::remove_file(img).unwrap();
     }

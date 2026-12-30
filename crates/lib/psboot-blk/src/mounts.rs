@@ -2,22 +2,39 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A line of mountinfo: the mount's root, its point, the file system's kind and device.
-pub type Mount<'a> = (String, String, &'a str, String);
+/// A line of mountinfo: the mount's root, its point, the file system's kind, device and options.
+pub struct Mount<'a> {
+    pub root: String,
+    pub at: String,
+    pub kind: &'a str,
+    pub dev: String,
+    pub options: &'a str,
+}
+
+/// A field of mountinfo, whose white space and backslashes are octal: `\040`.
+fn unescaped(field: &str) -> Option<String> {
+    let mut parts = field.split('\\');
+    let mut b = parts.next()?.as_bytes().to_vec();
+    for p in parts {
+        b.push(u8::from_str_radix(p.get(..3)?, 8).ok()?);
+        b.extend(&p.as_bytes()[3..]);
+    }
+    String::from_utf8(b).ok()
+}
 
 pub fn mounts(mountinfo: &str) -> impl Iterator<Item = Mount<'_>> {
-    let plain = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\");
-    mountinfo.lines().filter_map(move |l| {
+    mountinfo.lines().filter_map(|l| {
         let (l, fs) = l.split_once(" - ")?;
         let (mut l, mut fs) = (l.split(' ').skip(3), fs.split(' '));
-        Some((plain(l.next()?), plain(l.next()?), fs.next()?, plain(fs.next()?)))
+        let (root, at, kind, dev) = (unescaped(l.next()?)?, unescaped(l.next()?)?, fs.next()?, unescaped(fs.next()?)?);
+        Some(Mount { root, at, kind, dev, options: fs.next()? })
     })
 }
 
 /// The mount `p` is on.
 pub fn mount_of<'a>(mountinfo: &'a str, p: &str) -> Option<Mount<'a>> {
     // The longest, and of the same ones the last, which covers the others.
-    mounts(mountinfo).filter(|(_, at, ..)| Path::new(p).starts_with(at)).max_by_key(|(_, at, ..)| at.len())
+    mounts(mountinfo).filter(|m| Path::new(p).starts_with(&m.at)).max_by_key(|m| m.at.len())
 }
 
 /// A partition as sysfs has it, in its disk's sectors.
@@ -52,7 +69,7 @@ mod tests {
 31 30 8:1 / /boot/efi rw shared:3 - vfat /dev/sda1 rw
 40 22 0:20 /a\\040b /mnt rw - btrfs /dev/sda3 rw
 41 40 8:17 / /mnt rw - xfs /dev/sdb1 rw";
-        let of = |p: &str| mount_of(mounts, p).map(|(r, at, fs, dev)| [&r, &at, fs, &dev].join(" ")).unwrap();
+        let of = |p: &str| mount_of(mounts, p).map(|m| [&m.root, &m.at, m.kind, &m.dev].join(" ")).unwrap();
         assert_eq!(of("/boot"), "/ /boot ext4 /dev/sda2");
         assert_eq!(of("/boot/efi"), "/ /boot/efi vfat /dev/sda1");
         assert_eq!(of("/bootx"), "/root / btrfs /dev/sda3");

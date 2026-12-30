@@ -26,6 +26,6 @@ pub fn keep(esp: &Path) {
 /// The partition of the system's root, as an entry without a root= has it.
 fn root_part() -> Option<String> {
     let mountinfo = fs::read_to_string("/proc/self/mountinfo").ok()?;
-    let dev = fs::canonicalize(mount_of(&mountinfo, "/sysroot")?.3).ok()?;
+    let dev = fs::canonicalize(mount_of(&mountinfo, "/sysroot")?.dev).ok()?;
     Sysfs.partitions().into_iter().find(|p| p.dev == dev).map(|p| format!("PARTUUID={}", p.entry.uuid))
 }

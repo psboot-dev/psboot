@@ -3,7 +3,7 @@
 use crate::dm;
 use psboot_blk::gpt::le;
 use psboot_blk::root::{Disks, Sysfs};
-use psboot_rt::log;
+use psboot_rt::{dm_name, log};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 #[derive(Debug, PartialEq)]
-pub enum V {
+enum V {
     S(String),
     N(i64),
     A(Vec<V>),
@@ -19,7 +19,7 @@ pub enum V {
 }
 
 impl V {
-    pub fn get(&self, k: &str) -> Option<&V> {
+    fn get(&self, k: &str) -> Option<&V> {
         match self {
             V::Sec(v) => v.iter().find(|(n, _)| n == k).map(|(_, v)| v),
             _ => None,
@@ -48,7 +48,7 @@ impl V {
 
 /// LVM's config format: `name = value`, `name { ... }`, values strings,
 /// numbers or [lists]; # comments.
-pub fn parse(text: &str) -> Option<V> {
+fn parse(text: &str) -> Option<V> {
     let mut p = Parser { text: text.as_bytes(), at: 0, depth: 32 };
     let v = p.items()?;
     p.ws();
@@ -168,7 +168,7 @@ fn crc(b: &[u8]) -> u32 {
 }
 
 /// A physical volume's UUID (without dashes) and its newest metadata text.
-pub fn pv(dev: &Path) -> Option<(String, String)> {
+fn pv(dev: &Path) -> Option<(String, String)> {
     let f = File::open(dev).ok()?;
     let mut head = [0u8; 2048];
     f.read_exact_at(&mut head, 0).ok()?;
@@ -223,11 +223,6 @@ fn area(f: &File, mda: u64, mda_size: u64) -> Option<(u64, String)> {
     let text = String::from_utf8_lossy(&text).trim_end_matches('\0').to_string();
     let seqno = parse(&text)?.sections().next()?.1.n("seqno")?;
     Some((seqno, text))
-}
-
-/// The device mapper's name for vg/lv.
-pub fn dm_name(vg: &str, lv: &str) -> String {
-    format!("{}-{}", vg.replace('-', "--"), lv.replace('-', "--"))
 }
 
 /// The table of one logical volume; `pvs` maps the VG's pv names to devices.
@@ -483,7 +478,6 @@ version = 1
         assert!(super::pvs(vg, &other).is_empty(), "a physical volume of another group");
         let top = parse(&META.replace("pe_start = 2048", "")).unwrap();
         assert!(super::pvs(top.sections().next().unwrap().1, &found).is_empty(), "no pe_start, no physical volume");
-        assert_eq!(dm_name("my-vg", "root"), "my--vg-root");
         assert!(parse(&"a{".repeat(1 << 20)).is_none());
         assert!(parse(&format!("a={}", "[".repeat(1 << 20))).is_none());
         assert!(parse("a{b{c=[[1]]}}").is_some());

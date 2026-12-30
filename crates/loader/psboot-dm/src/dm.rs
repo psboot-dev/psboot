@@ -1,5 +1,5 @@
 //! Device mapper: read-only devices from a table, as dmsetup makes them.
-use psboot_rt::{mapped, wipe};
+use psboot_rt::wipe;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -31,7 +31,7 @@ const UUID_MAX: usize = 128;
 const REMOVE_TRIES: u32 = 10;
 const REMOVE_WAIT: Duration = Duration::from_millis(100);
 
-pub struct Target {
+pub(crate) struct Target {
     pub start: u64,
     pub len: u64,
     pub kind: &'static str,
@@ -75,16 +75,8 @@ fn ioctl(ctl: &File, nr: u64, name: &str, uuid: &str, flags: u32, targets: &[Tar
     Ok(head)
 }
 
-/// A read-only device `name` made of `targets`; its node. One of that name already there is an error: its
-/// table may be another.
-pub fn create(name: &str, targets: &[Target]) -> io::Result<PathBuf> {
-    if let Some(p) = mapped(name) {
-        return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{name} is {} already", p.display())));
-    }
-    make(name, targets)
-}
-
-/// [`create`] of a name that is known to be free; the kernel refuses another.
+/// A read-only device `name` made of `targets`; its node. The kernel refuses a name that is taken: its table may be
+/// another.
 pub(crate) fn make(name: &str, targets: &[Target]) -> io::Result<PathBuf> {
     let uuid = format!("{MADE}{name}");
     if name.len() > NAME_MAX || uuid.len() > UUID_MAX {
@@ -107,7 +99,7 @@ pub(crate) fn make(name: &str, targets: &[Target]) -> io::Result<PathBuf> {
 }
 
 /// Removes the device `name`. A dm-crypt device's key goes with it.
-pub fn remove(name: &str) -> io::Result<()> {
+fn remove(name: &str) -> io::Result<()> {
     let ctl = OpenOptions::new().read(true).write(true).open(CONTROL)?;
     let mut tries = REMOVE_TRIES;
     loop {
@@ -122,7 +114,7 @@ pub fn remove(name: &str) -> io::Result<()> {
 /// Gives the device `m` a table of errors in place of its own, which goes with the key in it, as `dmsetup remove
 /// --force` does: what still holds the device does not hold that.
 fn empty(m: &Made) -> io::Result<()> {
-    let ctl = OpenOptions::new().read(true).write(true).open("/dev/mapper/control")?;
+    let ctl = OpenOptions::new().read(true).write(true).open(CONTROL)?;
     let errors = Target { start: 0, len: sectors(Path::new(&m.node))?, kind: "error", params: String::new() };
     ioctl(&ctl, LOAD, &m.name, "", READONLY, &[errors])?;
     ioctl(&ctl, RESUME, &m.name, "", 0, &[]).map(drop)
@@ -210,7 +202,7 @@ fn mounted_from(mountinfo: &str, devs: &[u64]) -> Vec<PathBuf> {
 }
 
 /// Size in 512-byte sectors.
-pub fn sectors(dev: &std::path::Path) -> io::Result<u64> {
+pub(crate) fn sectors(dev: &std::path::Path) -> io::Result<u64> {
     let name = dev.file_name().ok_or_else(|| io::Error::other("no device name"))?;
     let s = fs::read_to_string(PathBuf::from("/sys/class/block").join(name).join("size"))?;
     s.trim().parse().map_err(io::Error::other)
