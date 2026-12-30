@@ -15,6 +15,11 @@ pub fn measured(t: &[u8]) -> Vec<Vec<u8>> {
     .collect()
 }
 
+/// Whether the BIOS information says that this is a virtual machine: its second characteristics extension byte, bit 4.
+pub fn virtual_machine(t: &[u8]) -> bool {
+    structures(t).any(|(f, _)| f[0] == 0 && f.get(0x13).is_some_and(|b| b & 1 << 4 != 0))
+}
+
 /// The structures of an SMBIOS table: each one's formatted part and its strings.
 pub fn structures(mut t: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     core::iter::from_fn(move || {

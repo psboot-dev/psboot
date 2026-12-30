@@ -4,6 +4,7 @@
 //! whatever comes in its way, and does not offer what it lacks.
 use super::all::{self, All};
 use super::edit;
+use super::enroll;
 use super::find::{List, Source, auto, besides, from_top, program, resolve};
 use super::load::load;
 use super::loaders;
@@ -30,7 +31,7 @@ use uefi_raw::table::runtime::ResetType;
 use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Boolean, Handle, Status};
 
-const TITLE: &str = "psboot";
+pub(super) const TITLE: &str = "psboot";
 const TO_SETUP: &str = "auto-reboot-to-firmware-setup";
 
 const PAD: Why = "a menu for a game pad";
@@ -107,6 +108,7 @@ struct Shown {
     items: Vec<Item>,
     /// The ids of systemd-boot's own entries.
     auto: Vec<String>,
+    keys: Vec<enroll::Keys>,
 }
 
 /// How entry `e`, titled `title`, looks: from its root where the firmware reads that, else from its own partition, with
@@ -175,7 +177,8 @@ unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, a
         }
     }
     let programs = auto.iter().filter_map(|id| program(id)).collect();
-    Ok(Shown { all, programs, rows, items, auto })
+    let keys = if alone { enroll::offered(st, bs, asks, &esp) } else { vec![] };
+    Ok(Shown { all, programs, rows, items, auto, keys })
 }
 
 /// Whether there is an editor, as [`Policy`](psboot's) has it.
@@ -193,6 +196,8 @@ enum More {
     /// Of [`All::loaders`].
     Loader(usize),
     Program(usize),
+    /// Of [`Shown::keys`].
+    Enroll(usize),
     /// psboot's Linux, to open this, and what a person calls it.
     Open(&'static str, &'static str),
 }
@@ -221,6 +226,9 @@ fn more(s: &Shown, alone: bool) -> Vec<(Item, More)> {
         let Some((title, icon)) = programs::shown(&source.name) else { continue };
         let role = if source.name == SHELL { Role::Shell } else { Role::None };
         v.push((Item { role, ..item(&source.name, title, icon) }, More::Program(n)));
+    }
+    for (n, k) in s.keys.iter().enumerate() {
+        v.push((item(&format!("secure-boot-keys-{}", k.name), &k.title(), "locked"), More::Enroll(n)));
     }
     v.push((item("", "Advanced", "advanced"), More::Open(open::ADVANCED, "Advanced")));
     v
@@ -320,6 +328,14 @@ pub(super) fn settled(bs: &BootServices, asks: &Asks, esp: &File) -> Option<Why>
     }
 }
 
+/// Before anything of psboot-ui's shows.
+pub(super) fn ready(asks: &Asks) {
+    ui::seed();
+    psboot_rt::set_kernel_cmdline(&asks.words().collect::<Vec<_>>().join(" "));
+    psboot_rt::hush_by_default();
+    ui::beeps(asks.conf.beep);
+}
+
 /// The menu, where nothing is [`settled`], or why what is attached now leaves it to psboot's Linux.
 pub(super) unsafe fn show(
     st: &SystemTable,
@@ -337,12 +353,8 @@ pub(super) unsafe fn show(
     let Here { choice, esp, .. } = h;
     let (usb, pad) = (Cell::new(all::count(bs)[1]), Cell::new(false));
     drop(esp);
-    ui::seed();
-    let words: Vec<&str> = asks.words().collect();
-    psboot_rt::set_kernel_cmdline(&words.join(" "));
-    psboot_rt::hush_by_default();
-    ui::beeps(asks.conf.beep);
-    let given = words.iter().any(|w| w.starts_with("psboot.menu="));
+    ready(asks);
+    let given = asks.words().any(|w| w.starts_with("psboot.menu="));
     // Gone before the look at every disk, which hangs on some machine: the next start is an ordinary one then. Back for
     // psboot's Linux, whose menu it is after all.
     let once = asks.asked.menu_once.take().and_then(|_| unsafe { vars::text(st, vars::MENU_ONCE) });
@@ -619,6 +631,7 @@ impl Up<'_> {
             (Some(g), _) => Pick::Boot(g.head),
             (_, Some(More::Loader(n))) => Pick::Loader(*n),
             (_, Some(More::Program(n))) => Pick::Program(*n),
+            (_, Some(More::Enroll(n))) => self.enroll(*n),
             (_, Some(More::Open(..))) if self.asks.alone.is_some() => self.advanced(),
             (_, Some(More::Open(what, title))) => Pick::Open(what, title, None),
             _ => Pick::Again(String::new()),
@@ -782,6 +795,17 @@ impl Up<'_> {
             _ => {}
         }
         Pick::Again(on)
+    }
+
+    /// The keys `n` enrolled, once that is confirmed.
+    fn enroll(&self, n: usize) -> Pick {
+        let k = &self.s.keys[n];
+        if ui::confirm_to(TITLE, &format!("{}?", k.title()), enroll::RISK, "enroll", true) {
+            let why = unsafe { enroll::enroll(self.st, self.asks, k) };
+            psboot_rt::log!("{why}");
+            ui::tell(TITLE, "Secure Boot keys not enrolled", &why);
+        }
+        Pick::Again(format!("secure-boot-keys-{}", k.name))
     }
 
     fn reset(&self, how: ResetType) {

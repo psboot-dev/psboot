@@ -127,7 +127,7 @@ pub fn enforced(st: &SystemTable) -> bool {
 
 /// Whether the firmware takes new Secure Boot keys.
 pub fn setup_mode(st: &SystemTable) -> bool {
-    byte(st, &b"SetupMode\0".map(u16::from)) == Ok(1)
+    byte(st, &b"SetupMode\0".map(u16::from)) == Ok(1) || byte(st, &b"AuditMode\0".map(u16::from)) == Ok(1)
 }
 
 fn enforcing(secure_boot: Result<u8, Status>, setup_mode: Result<u8, Status>) -> bool {
