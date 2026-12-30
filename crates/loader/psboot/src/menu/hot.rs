@@ -30,7 +30,7 @@ impl ui::Keys for Keys<'_> {
     }
 
     fn themes(&self) -> bool {
-        themes::offered()
+        true
     }
 
     fn power(&self, role: ui::Role) -> bool {

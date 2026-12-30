@@ -138,7 +138,7 @@ fn own(key: &str) -> Option<&str> {
 
 /// psboot's own `psboot.<key>` options and the menu's.
 #[cfg_attr(not(feature = "commands"), allow(dead_code))]
-pub(crate) const OWN: [&str; 13] = [
+pub(crate) const OWN: [&str; 14] = [
     "root",
     "entry",
     "menu",
@@ -146,6 +146,7 @@ pub(crate) const OWN: [&str; 13] = [
     "shell",
     "count",
     "theme",
+    "text_theme",
     "ui",
     "rotate",
     "keymap",

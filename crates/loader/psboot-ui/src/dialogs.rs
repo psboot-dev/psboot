@@ -86,7 +86,7 @@ enum To {
 
 impl To {
     fn open() -> Option<To> {
-        OnScreen::open().map(To::Screen).or_else(|| Some(To::Console(Out::text(console_tty().ok()?))))
+        OnScreen::open().map(To::Screen).or_else(|| Some(To::Console(Out::serial(console_tty().ok()?))))
     }
 
     fn out(&mut self) -> &mut Out {

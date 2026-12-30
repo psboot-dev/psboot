@@ -6,13 +6,14 @@ use psboot_formats::bls::{self, Entry};
 use psboot_formats::loader::{self, boolean, passed};
 
 /// psboot's options that say nothing of a boot without a menu, or of one on UEFI.
-const IDLE: [&str; 13] = [
+const IDLE: [&str; 14] = [
     "menu",
     "wait",
     "quiet",
     "logo_log",
     "screen_top_offset",
     "theme",
+    "text_theme",
     "ui",
     "rotate",
     "keymap",

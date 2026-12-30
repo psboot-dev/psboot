@@ -66,7 +66,9 @@ pub fn run(qmp: &str, serial: &str, out: &str, keys: Option<&str>) -> Result {
         if q.cmd("screendump", json!({"filename": next})).is_ok() {
             shots += 1;
             let (w, h, px) = ppm(&next)?;
-            if px[..3].iter().any(|&c| c > 8) {
+            // A text menu has a black background, as the kernel's log before it.
+            let text = log.contains("psboot: menu in text") && px.iter().any(|&c| c > 8);
+            if text || px[..3].iter().any(|&c| c > 8) {
                 menus += 1;
                 fs::rename(&next, &last).map_err(|e| e.to_string())?;
                 if pointing && click_next(&mut q, out, w, h, &px)? {

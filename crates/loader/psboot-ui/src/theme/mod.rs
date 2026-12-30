@@ -13,9 +13,11 @@ mod builtin_icons;
 mod registry;
 
 use builtin_icons::{builtin, mark};
-pub use registry::{FILE, Installed, MAX, current, installed, installed_in, name_ok, pick, shown};
+pub use registry::{
+    FILE, Installed, MAX, Text, current, in_text, installed, installed_in, name_ok, pick, pick_text, shown,
+};
 use registry::{Kind, kind, themes, wanted};
-pub(crate) use registry::{burg_named, picks};
+pub(crate) use registry::{burg_named, picks, text};
 
 pub struct Theme {
     /// The background: a gradient from top to bottom, darker at the corners by `vignette`.

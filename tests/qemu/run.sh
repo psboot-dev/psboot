@@ -42,6 +42,7 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
     [ -z "${EXTRA:-}" ] || { disks+=(-drive "file=$EXTRA,format=raw,if=virtio,readonly=on"); reboot=(); }
     [ -z "${RESTART:-}" ] || reboot=()
     [[ "$args" == *psboot.ui=kms* ]] && ui=kms
+    [[ "$args" == *psboot.ui=text* ]] && ui=text
     rm -f "$W/serial" "$W/qmp" "$W/console"
     if [[ "${FW:-}" = pc || "${FW:-}" = board ]]; then
         disks=(-drive "file=$W/pc.img,format=raw,if=none,id=pc" -device "nvme,drive=pc,serial=psboot")
@@ -103,6 +104,7 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
     cp "$W/serial" "$OUT/$name.log"
     [ $ok = 0 ] || { echo "$name: $ok"; grep -a "psboot: " "$W/serial" | tail -30 || :; echo "--- the serial port's end:"; tail -c 3000 "$W/serial" | tr -cd "\11\12\40-\176" || :; echo; sed "s/\x1b\[[0-9;]*[a-zA-Z]//g" "$W/serial" | grep -aE "psboot|Command line|EFI|Bds|panic|Failed|Timed out|root|composefs|drm|fb" | tail -40 || :; return 1; }
     local menu="psboot: menu through $ui"
+    [ "$ui" = text ] && menu="psboot: menu in text"
     [ "$ui" = serial ] && menu="psboot: no screen; the boot menu on the serial console"
     # Kernels without FB_DEVICE (Fedora's) have no /dev/fb0.
     told "$name" "psboot: no fb menu: No such file" && [ "$ui" = fb ] && menu="psboot: menu through kms"
