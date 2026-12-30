@@ -294,7 +294,10 @@ impl Flow<'_, '_> {
             let (icon, color) = tile(name);
             let sub = match of[..] {
                 [m] => self.from(m),
-                _ => of.iter().map(|m| m.desktop.as_str()).collect::<Vec<_>>().join(", "),
+                _ => {
+                    let some = of.iter().take(3).map(|m| m.desktop.as_str()).collect::<Vec<_>>().join(", ");
+                    if of.len() > 3 { some + ", …" } else { some }
+                }
             };
             let value = match of.len() {
                 _ if of.iter().any(|m| !m.stored.is_empty()) => "Stored".into(),
