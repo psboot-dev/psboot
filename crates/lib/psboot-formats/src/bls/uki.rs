@@ -46,11 +46,13 @@ pub fn with_uki(mut e: Entry, info: Option<Info>) -> Entry {
     e
 }
 
+const CONDITIONS: [&str; 4] = ["CONDITION_TPM", "CONDITION_SECUREBOOT", "CONDITION_NETBOOT", "CONDITION_COCO"];
+
 /// The entry profile `n` of a UKI found on its own is, as systemd-boot has it: none when its os-release does not name
-/// it, or one of its CONDITION_TPM=, CONDITION_SECUREBOOT= and CONDITION_NETBOOT= is not what `state` says.
+/// it, or one of its [`CONDITIONS`] is not what `state` says.
 pub fn type2(info: Info, n: u32, state: impl Fn(&str) -> bool) -> Option<Entry> {
     let holds = |k: &str| osrel(&info.profile, k).and_then(boolean).is_none_or(|want| want == state(k));
-    let shown = ["CONDITION_TPM", "CONDITION_SECUREBOOT", "CONDITION_NETBOOT"].into_iter().all(holds);
+    let shown = CONDITIONS.into_iter().all(holds);
     os_name(&info.osrel).filter(|_| shown)?;
     let sort_key = first(&info.osrel, &SORT_KEY).map(String::from);
     Some(with_uki(Entry { sort_key, profile: n, ..Default::default() }, Some(info)))
@@ -183,9 +185,13 @@ mod tests {
             (Some("Fedora Linux 45 (Rescue mode)"), Some("rescue"))
         );
         assert!(type2(info("HOME_URL=x", ""), 0, |_| false).is_none(), "no name");
-        for (condition, on, shown) in
-            [("TPM=yes", true, true), ("TPM=yes", false, false), ("SECUREBOOT=no", false, true), ("TPM=x", false, true)]
-        {
+        for (condition, on, shown) in [
+            ("TPM=yes", true, true),
+            ("TPM=yes", false, false),
+            ("SECUREBOOT=no", false, true),
+            ("TPM=x", false, true),
+            ("COCO=1", false, false),
+        ] {
             assert_eq!(type2(info(os, &format!("CONDITION_{condition}")), 0, |_| on).is_some(), shown, "{condition}");
         }
     }

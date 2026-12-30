@@ -32,6 +32,7 @@ mod uboot;
 mod vars;
 #[cfg(feature = "chain")]
 mod vfat;
+mod vm;
 #[cfg(feature = "chain")]
 mod wim;
 

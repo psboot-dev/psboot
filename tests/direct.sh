@@ -925,6 +925,18 @@ case_split_alone_sysfail() { # an update of the firmware that failed: this entry
     VARS=(LoaderSysFailReason=firmware-updare-failure LoaderEntrySysFail=old.conf LoaderEntryOneShot=zz.conf)
     boots old.conf
 }
+case_split_alone_smbios() { # settings that the machine gives, an entry among them
+    menu right,right,ret
+    rm "$E/loader/loader.conf"
+    split
+    MORE=(-smbios "type=11,value=io.systemd.boot.timeout=menu-force,value=io.systemd.boot.kernel-cmdline-extra=more"
+        -smbios "type=11,value=io.systemd.boot.entries-extra:vm.conf=linux /vmlinuz
+initrd /initrd-1
+options console=ttyS0 entry=vm.conf,value=io.systemd.boot.entries-extra:gone.conf=linux /gone")
+    boots vm.conf
+    FOUND[0]+=" more"
+    FOUND+=("LoaderEntries=a.conf b.conf vm.conf auto-reboot-to-firmware-setup")
+}
 case_split_alone_returns() { # what ends at once: its menu
     menu left,ret
     returns "$E" c.conf
@@ -1060,7 +1072,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
             -nodefaults "${vga[@]}" -display none "${once[@]}" -serial "file:$d/serial" -device virtio-rng-pci \
             -drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$d/vars" \
             -drive "if=none,id=d,format=raw,file=$d/disk" "${disk[@]}" \
-            "${qmp[@]}" < <([ -z "$HOLD$STEPS" ] || typed "$d/serial") > /dev/null &
+            "${MORE[@]}" "${qmp[@]}" < <([ -z "$HOLD$STEPS" ] || typed "$d/serial") > /dev/null &
         started $! "$d/serial" || { kill $! || :; wait $! || :; continue; }
         wait $! || n=$?
         break
@@ -1155,7 +1167,7 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
 
 try() { # <case>
     local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED="" USB="" TABLE=1 SCREEN="" RESTART=""
-    local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() OPTIONS=() ORDER="" json=() v
+    local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() MORE=() OPTIONS=() ORDER="" json=() v
     mkdir -p "$E" "$X"
     "case_$1" "$1"
     for v in "${VARS[@]}"; do

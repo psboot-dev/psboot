@@ -35,6 +35,8 @@ pub(super) struct Options {
     pub(super) pass: Vec<String>,
     /// psboot.count=always: psboot's Linux names the file it counted in the arguments.
     pub(super) counted: bool,
+    /// SMBIOS' arguments for a kernel, as it gives them.
+    pub(super) more: Option<String>,
 }
 
 /// The options in `words`, if they allow it, the last `psboot.direct` counting; `alone` they always do. `sb`: under

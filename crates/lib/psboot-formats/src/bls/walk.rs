@@ -49,6 +49,10 @@ pub trait Tree {
     fn device_url(&self) -> Option<String> {
         None
     }
+    /// Type 1 entries that are no files, as [`Tree::list`] has those: [`Tree::text`] knows theirs.
+    fn given(&self) -> Vec<(String, Self::At)> {
+        vec![]
+    }
     /// A value of an entry is ignored.
     fn ignored(&self, _what: &str) {}
 }
@@ -119,7 +123,7 @@ pub const TOO_MUCH: &str = "too many entries, or too much text in them";
 
 fn type1s<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Error> {
     let (mut v, mut env, mut vars) = (vec![], None, VARS_MAX);
-    for (name, at) in confs(t)? {
+    for (name, at) in confs(t)?.into_iter().chain(t.given()) {
         let Some((mut e, mut len)) = read(t, &at)? else { continue };
         if has_grub_vars(&e) {
             if env.is_none() {
