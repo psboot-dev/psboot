@@ -2,7 +2,7 @@
 
 A theme is a directory `themes/<name>/`, with a `theme.toml` (psboot's own format) or with a `theme` file (a BURG
 theme, below), in psboot's directory (`psboot/` on the boot partition) or in `/usr/share/psboot/` of a plugin or of
-psboot's image; `<name>` is one word that does not start with `@`. It is picked in the Advanced menu (at the end), by
+psboot's image; `<name>` is one word that does not start with `@`. It is picked in Settings, in the Advanced menu, by
 `psboot.theme=<name>` on the command line or in `config`, or else by its name in a file `theme` in psboot's directory
 (`/etc/psboot/theme` in the image).
 
@@ -29,7 +29,7 @@ your own starts. A tree without a `screen`, a `__menu__` in it or a `template_me
 | `[background]` `top`, `bottom` | the background, a gradient from top to bottom | `#2c313a`, `#0c0e11` | `bg_top`, `bg_bottom` |
 | `color` | both ends; `top` and `bottom` win | | |
 | `vignette` | the corners that much darker, 0 to 1 | 0.35 | `bg_vignette` |
-| `image` | a PNG, SVG or ICNS covering the screen instead; not with a `theme.ui`, whose tree paints the background | | `bg_image` |
+| `image` | a PNG, SVG or ICNS covering the screen instead; not with a `theme.ui`, whose tree paints the background | | |
 | `[colors]` `text`, `dim` | text, and the text that matters less | `#f3f5f8`, `#9aa3af` | `text`, `dim` |
 | `selection`, `selection_alpha` | the picked entry's tile, ring or line, and how opaque it is, 0 to 1 | `#ffffff`, 0.13 | `selection`, `selection_alpha` |
 | `[layout]` `selection` | `tile`, `ring` or `underline` | `tile` | `selection_style` |

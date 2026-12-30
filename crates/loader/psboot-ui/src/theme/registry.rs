@@ -55,9 +55,14 @@ impl Text {
 
 /// The look in text mode that was picked or that `psboot.text_theme=` names.
 fn chosen_text() -> Option<Text> {
-    let picked = PICKED_TEXT.lock().unwrap_or_else(|e| e.into_inner()).flatten();
-    picked.or_else(|| {
-        let given = option("text_theme").filter(|n| !n.is_empty())?;
+    let picked = *PICKED_TEXT.lock().unwrap_or_else(|e| e.into_inner());
+    text_of(picked, || option("text_theme"))
+}
+
+/// The look picked, none with a theme picked after it; with nothing picked the one `given` names.
+fn text_of(picked: Option<Option<Text>>, given: impl FnOnce() -> Option<String>) -> Option<Text> {
+    picked.unwrap_or_else(|| {
+        let given = given().filter(|n| !n.is_empty())?;
         let named = Text::named(&given);
         if named.is_none() {
             static SAID: Once = Once::new();
@@ -122,7 +127,8 @@ pub fn installed_in(dir: &Path) -> Vec<Installed> {
     files::list(dir).into_iter().filter_map(installed).take(MAX).collect()
 }
 
-/// Has the menu use theme `name` from now on, psboot's own look for `None`, where there is a screen; a name that cannot be one is not taken.
+/// Has the menu use theme `name` from now on, psboot's own look for `None`, where there is a screen; a name that
+/// cannot be one is not taken.
 pub fn pick(name: Option<&str>) {
     if name.is_some_and(|n| !name_ok(n)) {
         return;
@@ -218,6 +224,14 @@ mod tests {
         let before = picks();
         pick(Some("../etc"));
         assert_eq!(picks(), before);
+    }
+
+    #[test]
+    fn a_theme_picked_takes_the_command_lines_text_look_out() {
+        let grub = || Some("grub".to_string());
+        assert_eq!(text_of(None, grub), Some(Text::Grub));
+        assert_eq!(text_of(Some(Some(Text::SystemdBoot)), grub), Some(Text::SystemdBoot));
+        assert_eq!(text_of(Some(None), grub), None);
     }
 
     #[test]

@@ -435,29 +435,35 @@ impl Attach {
     }
 }
 
-/// `init_size(child, 0)` for each child: its size against the inner area `iw` by `ih`, then its attachments.
-fn init_sizes(env: &Env, node: &mut Node, iw: i32, ih: i32) -> Vec<(Attach, Attach)> {
+/// BURG's `init_size(c, 0)`: its `width` and `height` against the inner area `iw` by `ih`, then its attachments.
+fn init_size(env: &Env, c: &mut Node, iw: i32, ih: i32) -> (Attach, Attach) {
     let s = &env.sheet;
+    if let Some(v) = prop(s, c, "width") {
+        (c.laid.w, c.laid.fixed_w) = (s.size(v, iw, Axis::H), true);
+    }
+    if let Some(v) = prop(s, c, "height") {
+        (c.laid.h, c.laid.fixed_h) = (s.size(v, ih, Axis::V), true);
+    }
+    let ax = Attach::read(env, c, ["attach_left", "attach_right", "attach_hcenter"], iw, Axis::H);
+    let ay = Attach::read(env, c, ["attach_top", "attach_bottom", "attach_vcenter"], ih, Axis::V);
+    if let (Some(a), Some(b)) = (ax.start, ax.end) {
+        (c.laid.w, c.laid.fixed_w) = (iw.saturating_sub(a).saturating_sub(b).max(0), true);
+    }
+    if let (Some(a), Some(b)) = (ay.start, ay.end) {
+        (c.laid.h, c.laid.fixed_h) = (ih.saturating_sub(a).saturating_sub(b).max(0), true);
+    }
+    (ax, ay)
+}
+
+/// [`init_size`] for each child.
+fn init_sizes(env: &Env, node: &mut Node, iw: i32, ih: i32) -> Vec<(Attach, Attach)> {
     let mut at: Vec<(Attach, Attach)> = Vec::with_capacity(node.children.len());
     for c in &mut node.children {
         if c.laid.kind.is_none() {
             at.push(Default::default());
             continue;
         }
-        if let Some(v) = prop(s, c, "width") {
-            (c.laid.w, c.laid.fixed_w) = (s.size(v, iw, Axis::H), true);
-        }
-        if let Some(v) = prop(s, c, "height") {
-            (c.laid.h, c.laid.fixed_h) = (s.size(v, ih, Axis::V), true);
-        }
-        let ax = Attach::read(env, c, ["attach_left", "attach_right", "attach_hcenter"], iw, Axis::H);
-        let ay = Attach::read(env, c, ["attach_top", "attach_bottom", "attach_vcenter"], ih, Axis::V);
-        if let (Some(a), Some(b)) = (ax.start, ax.end) {
-            (c.laid.w, c.laid.fixed_w) = (iw.saturating_sub(a).saturating_sub(b).max(0), true);
-        }
-        if let (Some(a), Some(b)) = (ay.start, ay.end) {
-            (c.laid.h, c.laid.fixed_h) = (ih.saturating_sub(a).saturating_sub(b).max(0), true);
-        }
+        let (ax, ay) = init_size(env, c, iw, ih);
         // A native text that wraps is as high as its rows are in the width it now has.
         if c.laid.fixed_w
             && !c.laid.fixed_h
@@ -668,8 +674,8 @@ impl Grid {
 }
 
 /// A grid's children in rows of cells of [`Grid`]: as many across as fit, at the first shrink step at which all
-/// rows fit (else the last), the rows around the selected child shown and the others hidden. The selected row is
-/// the last one shown, also when moving up.
+/// rows fit (else the last), the rows around the selected child shown and the others hidden: the rows shown before
+/// stay while the selected one is among them.
 fn place_grid(node: &mut Node, env: &Env, depth: usize) {
     let inner = node.laid.inner;
     let clip = node.laid.clip.intersect(inner);
@@ -692,11 +698,10 @@ fn place_grid(node: &mut Node, env: &Env, depth: usize) {
     }
     let (k, cols, rows, many) = fit;
     let picked = cells.iter().position(|&i| node.children[i].selected);
-    let first = match picked {
-        Some(p) => (p / cols).saturating_sub(many.saturating_sub(1)),
-        None => node.scroll.max(0) as usize,
-    }
-    .min(rows - many);
+    let kept = node.scroll.max(0) as usize;
+    let first = picked
+        .map_or(kept, |p| kept.clamp((p / cols).saturating_sub(many.saturating_sub(1)), p / cols))
+        .min(rows - many);
     node.scroll = first as i32;
     let (pitch, cw, ch) = ((g.cell.0 + g.space) as f32 * k, g.cell.0 as f32 * k, g.cell.1 as f32 * k);
     let y0 = inner.y as f32 + (rh - many as f32 * ch) * g.place;
@@ -810,24 +815,9 @@ pub fn layout_over(screen: &Node, node: &mut Node, env: &Env) {
         place(node, env, inner.x, inner.y, false, clip, 1);
         return;
     }
-    let s = &env.sheet;
-    let (iw, ih) = (inner.w, inner.h);
-    if let Some(v) = prop(s, node, "width") {
-        (node.laid.w, node.laid.fixed_w) = (s.size(v, iw, Axis::H), true);
-    }
-    if let Some(v) = prop(s, node, "height") {
-        (node.laid.h, node.laid.fixed_h) = (s.size(v, ih, Axis::V), true);
-    }
-    let ax = Attach::read(env, node, ["attach_left", "attach_right", "attach_hcenter"], iw, Axis::H);
-    let ay = Attach::read(env, node, ["attach_top", "attach_bottom", "attach_vcenter"], ih, Axis::V);
-    if let (Some(a), Some(b)) = (ax.start, ax.end) {
-        (node.laid.w, node.laid.fixed_w) = (iw.saturating_sub(a).saturating_sub(b).max(0), true);
-    }
-    if let (Some(a), Some(b)) = (ay.start, ay.end) {
-        (node.laid.h, node.laid.fixed_h) = (ih.saturating_sub(a).saturating_sub(b).max(0), true);
-    }
-    let x = if ax.fixed() { ax.pos(iw, node.laid.w) } else { 0 };
-    let y = if ay.fixed() { ay.pos(ih, node.laid.h) } else { 0 };
+    let (ax, ay) = init_size(env, node, inner.w, inner.h);
+    let x = if ax.fixed() { ax.pos(inner.w, node.laid.w) } else { 0 };
+    let y = if ay.fixed() { ay.pos(inner.h, node.laid.h) } else { 0 };
     place(node, env, inner.x.saturating_add(x), inner.y.saturating_add(y), screen.laid.visible, clip, 1);
 }
 
@@ -893,15 +883,15 @@ pub(crate) mod tests {
         (dir, root)
     }
 
-    pub(crate) fn env<'a>(root: &'a Node, _dir: &Path) -> Env<'a> {
+    pub(crate) fn env(root: &Node) -> Env<'_> {
         Env { sheet: Sheet::new(root), image_size: &fake_image, text_size: &fake_text }
     }
 
     /// Lays out the `screen` of `text` at `w` x `h`.
     pub(crate) fn laid(text: &str, w: i32, h: i32) -> (Node, Node) {
-        let (dir, root) = setup(text);
+        let (_, root) = setup(text);
         let mut screen = root.child("screen").cloned().unwrap_or_default();
-        layout(&mut screen, &env(&root, &dir), w, h);
+        layout(&mut screen, &env(&root), w, h);
         (root, screen)
     }
 
@@ -910,7 +900,7 @@ pub(crate) mod tests {
         let dir = crate::tree::node::tests::scratch("native-layout");
         let root = parse_str(&dir, text).0;
         let mut screen = root.child("screen").cloned().unwrap_or_default();
-        let env = Env { sheet: Sheet::of(&root, Dialect::Native), ..env(&root, &dir) };
+        let env = Env { sheet: Sheet::of(&root, Dialect::Native), ..env(&root) };
         layout(&mut screen, &env, w, h);
         screen
     }
@@ -1124,13 +1114,13 @@ pub(crate) mod tests {
     /// corner, at its natural size, unstretched; the screen's children do not move.
     #[test]
     fn a_dialog_is_laid_out_over_the_screen() {
-        let (dir, root) = setup(
+        let (_, root) = setup(
             "screen { margin_size = 1/1 panel { height = 4/1 } }
              d { panel { attach_hcenter = 0 attach_bottom = 10/1 width = 50% text { text = ab } } }
              e { panel { text { text = abc } } }
              f { thing { } }",
         );
-        let env = env(&root, &dir);
+        let env = env(&root);
         let mut s = root.child("screen").unwrap().clone();
         layout(&mut s, &env, 202, 102);
         let before = s.clone();
@@ -1249,12 +1239,12 @@ pub(crate) mod tests {
 
     #[test]
     fn scrolling_brings_a_child_inside_its_parent() {
-        let (dir, root) = setup(
+        let (_, root) = setup(
             "screen { panel { halign = left max_items = 2
                text { text = a } text { text = b } text { text = c } text { text = d } } }",
         );
         let mut s = root.child("screen").unwrap().clone();
-        let env = env(&root, &dir);
+        let env = env(&root);
         layout(&mut s, &env, 100, 100);
         assert!(scroll_to(&mut s, &env, &[0, 3]));
         assert_eq!(at(&s, &[0, 3]).outer.y, 16);
@@ -1273,13 +1263,13 @@ pub(crate) mod tests {
     fn scrolling_brings_a_child_inside_the_part_of_a_wide_row_that_shows() {
         // A row of four 30 px boxes is wider than the 60 px box around it, which clips it. As BURG, centring does
         // not move what is larger than its room.
-        let (dir, root) = setup(
+        let (_, root) = setup(
             "screen { panel { halign = left width = 60/1 panel { halign = center direction = left_to_right
                image { image = \"$$/30x10-a.png\" } image { image = \"$$/30x10-b.png\" }
                image { image = \"$$/30x10-c.png\" } image { image = \"$$/30x10-d.png\" } } } }",
         );
         let mut s = root.child("screen").unwrap().clone();
-        let env = env(&root, &dir);
+        let env = env(&root);
         layout(&mut s, &env, 100, 100);
         assert_eq!(at(&s, &[0]).inner, r(0, 0, 60, 10));
         assert_eq!(at(&s, &[0, 0, 0]).outer.x, 0);
@@ -1293,11 +1283,10 @@ pub(crate) mod tests {
 
     #[test]
     fn hidden_nodes_keep_their_place_but_are_not_shown() {
-        let (dir, root) =
-            setup("screen { panel { width = 1/1 height = 1 text { } } panel { width = 1/1 height = 1 } }");
+        let (_, root) = setup("screen { panel { width = 1/1 height = 1 text { } } panel { width = 1/1 height = 1 } }");
         let mut s = root.child("screen").unwrap().clone();
         s.children[0].hidden = true;
-        let env = env(&root, &dir);
+        let env = env(&root);
         layout(&mut s, &env, 100, 100);
         assert!(!at(&s, &[0]).visible && !at(&s, &[0, 0]).visible);
         assert!(at(&s, &[1]).visible);
@@ -1386,6 +1375,11 @@ pub(crate) mod tests {
     /// A grid as the built-in theme's at icon size 150 on a 1920 wide screen, its cells between 80 and `bottom`, `n`
     /// of them, `sel` selected.
     fn grid(n: usize, bottom: i32, sel: usize) -> Node {
+        grid_after(n, bottom, &[sel])
+    }
+
+    /// [`grid`] with each of `picks` selected in turn, a frame each: the last one.
+    fn grid_after(n: usize, bottom: i32, picks: &[usize]) -> Node {
         let cells = "panel { width = 10 height = 10 text { text = x attach_top = 100 attach_left = 0 width = 50 height = 20 } } ";
         let text = format!(
             "screen {{ grid {{ attach_left = 4% attach_right = 4% attach_top = 80 height = {}
@@ -1395,11 +1389,16 @@ pub(crate) mod tests {
         );
         let dir = crate::tree::node::tests::scratch("grid");
         let root = parse_str(&dir, &text).0;
-        let mut screen = root.child("screen").cloned().unwrap();
-        crate::tree::menu::select_path(&mut screen, &[0, sel]);
-        let env = Env { sheet: Sheet::of(&root, Dialect::Native), ..env(&root, &dir) };
-        layout(&mut screen, &env, 1920, 1080);
-        assert!(!scroll_to(&mut screen, &env, &[0, sel]), "a grid scrolls itself");
+        let env = Env { sheet: Sheet::of(&root, Dialect::Native), ..env(&root) };
+        let mut screen = Node::default();
+        for &sel in picks {
+            let scroll = screen.children.first().map_or(0, |g| g.scroll);
+            screen = root.child("screen").cloned().unwrap();
+            screen.children[0].scroll = scroll;
+            crate::tree::menu::select_path(&mut screen, &[0, sel]);
+            layout(&mut screen, &env, 1920, 1080);
+            assert!(!scroll_to(&mut screen, &env, &[0, sel]), "a grid scrolls itself");
+        }
         screen
     }
 
@@ -1442,6 +1441,20 @@ pub(crate) mod tests {
                 "{n} {bottom} {sel}"
             );
         }
+    }
+
+    /// Seven rows of thirteen, four of them on a page.
+    #[test]
+    fn a_grid_keeps_its_page_while_the_picked_row_is_on_it() {
+        let shown = |picks: &[usize]| {
+            let g = grid_after(80, 900, picks);
+            let seen: Vec<usize> = (0..80).filter(|&i| g.children[0].children[i].laid.visible).collect();
+            (seen[0], seen.len())
+        };
+        assert_eq!(shown(&[79, 66, 40]), (39, 41));
+        assert_eq!(shown(&[79, 66, 40, 27]), (26, 52));
+        assert_eq!(shown(&[79, 27, 66]), (26, 52));
+        assert_eq!(shown(&[79, 27, 79]), (39, 41));
     }
 
     #[test]

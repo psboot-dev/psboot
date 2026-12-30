@@ -19,8 +19,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// The most bytes a theme's picture may have.
-const FILE_MAX: u64 = 16 << 20;
+/// The most bytes a theme's picture, font or icon may have.
+pub(crate) const FILE_MAX: u64 = 16 << 20;
 /// The most pixels of scaled pictures kept between frames.
 const KEPT_MAX: usize = 24 << 20;
 /// The most scaled pictures kept, those that did not load included.
@@ -222,11 +222,7 @@ fn repeat(s: &Sprite, rx: usize, ry: usize) -> Sprite {
 /// graphics font), else from the built-in font at BURG's cell height. `None` when neither has the character.
 fn glyph_tile(face: Option<&Face>, code: u32, color: Rgba, s: f32) -> Option<Sprite> {
     // A premultiplied pixel, `cover` of 255 of it covered.
-    let dot = |cover: u32| {
-        let a = (u32::from(color.a) * cover + 127) / 255;
-        let ch = |sh: u32| (((color.rgb >> sh) & 0xff) * a + 127) / 255;
-        a << 24 | ch(16) << 16 | ch(8) << 8 | ch(0)
-    };
+    let dot = |cover: u32| icons::premul(color.rgb, (u32::from(color.a) * cover + 127) / 255);
     let side = |v: f32| (v * s).round().clamp(1.0, GLYPH_TILE_MAX as f32) as usize;
     if let Some(face) = face
         && let Some(g) = face.glyph(code)
@@ -374,6 +370,13 @@ pub fn pf2_text(c: &mut Canvas, f: &mut Fonts, face: &Face, k: i64, area: Area, 
     }
 }
 
+/// The premultiplied pixel `p` over the pixel `d`.
+pub(crate) fn over(d: u32, p: u32) -> u32 {
+    let a = p >> 24;
+    let ch = |sh: u32| (((p >> sh) & 0xff) + (((d >> sh) & 0xff) * (255 - a) + 127) / 255).min(255);
+    ch(16) << 16 | ch(8) << 8 | ch(0)
+}
+
 /// A premultiplied picture with its top left at (x, y), inside `clip`.
 pub(crate) fn blit(c: &mut Canvas, s: &Sprite, x: i64, y: i64, clip: Px) {
     let b = Px::new(x, y, s.w as i64, s.h as i64).and(clip).and(Px::new(0, 0, c.w as i64, c.h as i64));
@@ -390,8 +393,7 @@ pub(crate) fn blit(c: &mut Canvas, s: &Sprite, x: i64, y: i64, clip: Px) {
             if a == 255 {
                 *d = p & 0xff_ffff;
             } else if a > 0 {
-                let ch = |sh: u32| ((p >> sh) & 0xff) + (((*d >> sh) & 0xff) * (255 - a) + 127) / 255;
-                *d = ch(16).min(255) << 16 | ch(8).min(255) << 8 | ch(0).min(255);
+                *d = over(*d, p);
             }
         }
     }

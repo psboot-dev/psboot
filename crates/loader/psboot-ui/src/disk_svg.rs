@@ -1,12 +1,12 @@
-//! An entry's SVG icon from the disk it boots from, drawn as a PNG apart from psboot, by a child process or
-//! on the firmware another core, with a time and memory budget: usvg and resvg have none of their own (a few hundred bytes
-//! of filters took minutes to draw), and psboot must neither stall nor run out of memory on a drive's file. The menu and the picture to the kexec then draw the
-//! PNG as any other.
+//! An entry's SVG icon from the disk it boots from, drawn as a PNG apart from psboot, by a child process or on the
+//! firmware another core, with a time and memory budget: usvg and resvg have none of their own (a few hundred bytes
+//! of filters take minutes to draw), and psboot must neither stall nor run out of memory on a drive's file. The menu
+//! and the picture to the kexec then draw the PNG as any other.
 use crate::Instant;
 #[cfg(feature = "svg")]
 use crate::sys::draw_svg::draw;
+use crate::tree::sprites::key;
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -59,11 +59,8 @@ pub(crate) fn png(b: &[u8]) -> Option<Arc<[u8]>> {
     if b.starts_with(b"\x89PNG") || b.starts_with(b"icns") || std::str::from_utf8(b).is_err() {
         return None;
     }
-    let mut h = DefaultHasher::new();
-    b.hash(&mut h);
-    let key = h.finish();
     let mut drawn = DRAWN.lock().unwrap_or_else(|e| e.into_inner());
-    drawn.get_or_insert_default().get(key, |time| draw(b, time, MEMORY))
+    drawn.get_or_insert_default().get(key(b), |time| draw(b, time, MEMORY))
 }
 
 #[cfg(not(feature = "svg"))]

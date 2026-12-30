@@ -108,7 +108,7 @@ fn a_whole_theme_loads_and_lays_out() {
     let (root, w) = node::load(&r, &super::theme_files(&r, "mine"));
     assert!(w.is_empty(), "{w:?}");
     let mut m = Menu::build(&root, &entries(4)).unwrap();
-    let env = env(&root, &r);
+    let env = env(&root);
     m.select(0);
     m.layout(&env, 1920, 1080);
     let rects: Vec<Rect> = m.item_rects().iter().map(|r| r.0).collect();

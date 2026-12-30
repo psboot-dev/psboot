@@ -3,7 +3,7 @@
 use super::draw::Px;
 use super::sprites::{Kept, key};
 use super::value::{Rgba, native_color, number};
-use crate::gfx::Canvas;
+use crate::gfx::{Canvas, cover, outside};
 use crate::icons::Sprite;
 use std::hash::{Hash, Hasher};
 
@@ -125,23 +125,6 @@ fn over(c: &mut Canvas, i: usize, rgb: u32, a: f32) {
         ((d + (s - d) * a.min(1.0)).round() as u32) << sh
     };
     c.px[i] = ch(16) | ch(8) | ch(0);
-}
-
-/// How far the middle of pixel (px, py) is outside a box from (x, y), `w`×`h`, with corners of radius `r`;
-/// negative inside it.
-fn outside(x: f32, y: f32, w: f32, h: f32, r: f32, px: i64, py: i64) -> f32 {
-    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
-    let qx = (px as f32 + 0.5 - x - w / 2.0).abs() - (w / 2.0 - r);
-    let qy = (py as f32 + 0.5 - y - h / 2.0).abs() - (h / 2.0 - r);
-    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
-}
-
-/// How much of pixel (px, py) the box covers, its edge smoothed over a pixel; with `line`, its edge `line` wide
-/// inside it.
-pub fn cover(x: f32, y: f32, w: f32, h: f32, r: f32, line: Option<f32>, px: i64, py: i64) -> f32 {
-    let d = outside(x, y, w, h, r, px, py);
-    let d = line.map_or(d, |l| (d + l / 2.0).abs() - l / 2.0);
-    (0.5 - d).clamp(0.0, 1.0)
 }
 
 /// The box `b` (in screen pixels, fractional) with corners of radius `r`, or its edge `line` wide inside it, in
@@ -280,14 +263,6 @@ pub fn fill_sprite(f: &Fill, w: usize, h: usize, r: f32, vignette: f32) -> Sprit
     Sprite { w, h, px }
 }
 
-/// A premultiplied pixel over the canvas's pixel at `i`.
-fn put(c: &mut Canvas, i: usize, p: u32) {
-    let a = p >> 24;
-    let d = c.px[i];
-    let ch = |sh: u32| (((p >> sh) & 0xff) + (((d >> sh) & 0xff) * (255 - a) + 127) / 255).min(255);
-    c.px[i] = ch(16) << 16 | ch(8) << 8 | ch(0);
-}
-
 /// The fill `f` of the box `b` (screen pixels), corners of radius `r`, inside `clip`, drawn at once, nothing kept:
 /// for a box drawn once, as a screen's background is.
 pub fn fill_direct(c: &mut Canvas, clip: Px, b: Px, r: f32, f: &Fill, vignette: f32) {
@@ -298,7 +273,8 @@ pub fn fill_direct(c: &mut Canvas, clip: Px, b: Px, r: f32, f: &Fill, vignette: 
     for y in seen.y0..seen.y1 {
         for x in seen.x0..seen.x1 {
             let p = paint_px(&sh, (x - b.x0) as usize, (y - b.y0) as usize, r, vignette);
-            put(c, y as usize * c.w + x as usize, p);
+            let i = y as usize * c.w + x as usize;
+            c.px[i] = super::draw::over(c.px[i], p);
         }
     }
 }

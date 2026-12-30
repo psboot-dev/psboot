@@ -7,7 +7,7 @@ use super::source::{Source, of};
 use super::value::{Dialect, Kind, Sheet};
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, cover};
-use crate::icons::{self, Sprite};
+use crate::icons::{self, Sprite, premul};
 use crate::menu::Item;
 use crate::render::widgets;
 use crate::theme::Theme;
@@ -103,12 +103,6 @@ fn letter(f: &mut Fonts, it: &Item, size: usize) -> Sprite {
         *p = premul(*p, (k * 255.0).round() as u32);
     }
     Sprite { w: size, h: size, px }
-}
-
-/// `rgb` at alpha `a` (0 to 255), premultiplied.
-fn premul(rgb: u32, a: u32) -> u32 {
-    let ch = |sh: u32| (((rgb >> sh) & 0xff) * a + 127) / 255;
-    a << 24 | ch(16) << 16 | ch(8) << 8 | ch(0)
 }
 
 /// A pad's button `name`, `h` high, in `tint`, as psboot's hints draw it.
