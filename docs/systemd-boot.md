@@ -109,11 +109,12 @@ Linux data partition, in that order, at the top and in `/boot`, of a btrfs in it
 its top. Where none has entries it is the first partition with a `grub.cfg` or kernels in `/boot` instead
 ([what is in the menu](install.md#the-menu)), once no other disk has entries either.
 
-The firmware reads FAT, psboot-stub ext4 (ext2 and ext3 too), btrfs on one disk and xfs, without writing to them: an entry
-there whose boots are counted (`+3` in its name) goes through psboot's Linux until it is no more, as does everything after a
-partition that neither reads (f2fs, a btrfs on several disks), which may have entries: give a `/boot` of its own the
-XBOOTLDR type and it comes first. What an ext4's or xfs' journal still holds after a crash is read too; of a btrfs it is the
-last commit, half a minute old at most, without what was synced to the disk since. Encrypted partitions are passed over until opened. A
+The firmware reads FAT, psboot-stub ext4 (ext2 and ext3 too), btrfs on one disk and xfs, without writing to them: an
+entry there whose boots are counted (`+3` in its name) goes through psboot's Linux until it is no more (without psboot's
+Linux it boots uncounted), as does everything after a partition that neither reads (f2fs, a btrfs on several disks),
+which may have entries: give a `/boot` of its own the XBOOTLDR type and it comes first. What an ext4's or xfs' journal
+still holds after a crash is read too; of a btrfs, and an ext4 with fast commits, it is the last whole commit, half a
+minute old at most, without what was synced to the disk since. Encrypted partitions are passed over until opened. A
 driver in `EFI/systemd/drivers/` of psboot's ESP goes before psboot-stub's own.
 
 What differs then:
