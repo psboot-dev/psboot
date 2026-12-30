@@ -1,10 +1,12 @@
-//! systemd-stub's *.addon.efi from \loader\addons\, then <this UKI>.extra.d\, in name order; LoadImage checks
+//! systemd-stub's *.addon.efi from \loader\addons\, then <this UKI>.extra.d\, then those a boot loader hands over, in name order; LoadImage checks
 //! them. One with a .linux, or a .uname other than the chosen profile's, is left out.
 use crate::devpath;
 use crate::efi::{self, PAGE, Pages};
 use crate::file::NAME;
+use crate::initrd::Served;
 use crate::pe::{loaded, section};
 use crate::text::{Path, Ucs2};
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ffi::c_void;
@@ -12,9 +14,10 @@ use core::ptr::null_mut;
 use uefi_raw::protocol::device_path::{DevicePathProtocol, DeviceSubType, DeviceType};
 use uefi_raw::protocol::file_system::{FileAttribute, FileInfo, FileMode, FileProtocolV1, SimpleFileSystemProtocol};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
-use uefi_raw::table::boot::BootServices;
+use uefi_raw::protocol::media::LoadFile2Protocol;
+use uefi_raw::table::boot::{BootServices, InterfaceType};
 use uefi_raw::table::system::SystemTable;
-use uefi_raw::{Handle, Status};
+use uefi_raw::{Boolean, Guid, Handle, Status, guid};
 
 pub const MAX: usize = 32;
 
@@ -32,6 +35,19 @@ pub struct Addon {
 pub struct Addons {
     a: [Addon; MAX],
     n: usize,
+}
+
+impl Addons {
+    /// The image `h` as the addon `name` (with its NUL), if it is one for `uname`.
+    unsafe fn add(&mut self, bs: &BootServices, h: Handle, name: &[u16], uname: Option<&[u8]>) {
+        if let Some(b) = unsafe { loaded_of(bs, h) }
+            && section(b, b".linux").is_none()
+            && (uname.is_none() || section(b, b".uname").is_none_or(|u| Some(u) == uname))
+        {
+            self.a[self.n] = Addon { name: name.to_vec().leak(), image: b, tree: None };
+            self.n += 1;
+        }
+    }
 }
 
 impl core::ops::Deref for Addons {
@@ -93,17 +109,97 @@ pub unsafe fn load(
 ) -> Addons {
     let mut a = Addons { a: [Addon { name: &[], image: &[], tree: None }; MAX], n: 0 };
     unsafe {
-        let Some(root) = root(bs, li) else { return a };
-        let mut dir = Path::new();
-        dir.extend(ascii("\\loader\\addons"));
-        from(st, bs, image, li.device_handle, root, &dir, sb, uname, &mut a);
-        let mut dir = Path::new();
-        if file_path(li.file_path, &mut dir) && dir.extend(ascii(".extra.d")).whole() {
+        if let Some(root) = root(bs, li) {
+            let mut dir = Path::new();
+            dir.extend(ascii("\\loader\\addons"));
             from(st, bs, image, li.device_handle, root, &dir, sb, uname, &mut a);
+            let mut dir = Path::new();
+            if file_path(li.file_path, &mut dir) && dir.extend(ascii(".extra.d")).whole() {
+                from(st, bs, image, li.device_handle, root, &dir, sb, uname, &mut a);
+            }
+            let _ = ((*root).close)(root);
         }
-        let _ = ((*root).close)(root);
+        for (name, path, data) in given(bs).iter().take(MAX - a.n) {
+            if let Ok(h) = crate::security::load(bs, image, path.as_ptr().cast(), data, sb, false) {
+                a.add(bs, h, name, uname);
+            }
+        }
     }
     a
+}
+
+/// The device path of the addons that a boot loader hands a UKI's stub (its entry's `extra`), a file's node after it.
+const GIVEN: Guid = guid!("703430c9-7b7f-4ada-b647-6c0eeb8ba48f");
+
+/// These, by name: the name with its NUL, the device path and the bytes.
+unsafe fn given(bs: &BootServices) -> Vec<(Vec<u16>, &[u8], Pages<'_>)> {
+    let name = |path: &[u8]| {
+        let mut nodes = devpath::nodes(path);
+        let vendor = nodes.next().filter(|n| n.is(DeviceType::MEDIA, DeviceSubType::MEDIA_VENDOR))?;
+        let file = nodes.next().filter(|n| n.is(DeviceType::MEDIA, DeviceSubType::MEDIA_FILE_PATH))?;
+        let text = file.data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0);
+        let name: Vec<u16> = text.collect();
+        let from = name.iter().rposition(|&c| c == b'\\' as u16).map_or(0, |i| i + 1);
+        let name = [&name[from..], &[0]].concat();
+        (vendor.data == GIVEN.to_bytes() && name.len() > 1).then_some(name)
+    };
+    let one = |h| unsafe {
+        let path = efi::device_path(bs, h)?;
+        let name = name(path)?;
+        let f = efi::protocol::<LoadFile2Protocol>(bs, h, &LoadFile2Protocol::GUID)?;
+        let (mut len, path_of) = (0, path.as_ptr().cast());
+        if ((*f).load_file)(f, path_of, Boolean::FALSE, &mut len, null_mut()) != Status::BUFFER_TOO_SMALL {
+            return None;
+        }
+        let mut data = Pages::new(bs, len).ok()?;
+        let read = ((*f).load_file)(f, path_of, Boolean::FALSE, &mut len, data.as_mut_ptr().cast());
+        (read == Status::SUCCESS).then_some((name, path, data))
+    };
+    let mut all: Vec<_> = efi::Handles::new(bs, Some(&LoadFile2Protocol::GUID)).iter().filter_map(one).collect();
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all.dedup_by(|a, b| a.0 == b.0);
+    all
+}
+
+/// An addon handed to the stub of the UKI that starts, until dropped.
+pub struct Given<'a> {
+    bs: &'a BootServices,
+    handle: Handle,
+    path: Vec<u8>,
+    served: Box<Served>,
+    _data: Pages<'a>,
+}
+
+impl<'a> Given<'a> {
+    pub unsafe fn new(bs: &'a BootServices, name: &str, data: Pages<'a>) -> Result<Given<'a>, Status> {
+        let node = |sub: DeviceSubType, data: &[u8]| {
+            let len = (4 + data.len() as u16).to_le_bytes();
+            [&[DeviceType::MEDIA.0, sub.0, len[0], len[1]], data].concat()
+        };
+        let file: Vec<u8> = name.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        let vendor = node(DeviceSubType::MEDIA_VENDOR, &GIVEN.to_bytes());
+        let path = [&vendor[..], &node(DeviceSubType::MEDIA_FILE_PATH, &file), &devpath::END].concat();
+        let served = Box::new(Served::new(data.as_ptr(), data.len()));
+        let mut g = Given { bs, handle: null_mut(), path, served, _data: data };
+        for (id, with) in g.protocols() {
+            let install = bs.install_protocol_interface;
+            efi::ok(unsafe { install(&mut g.handle, id, InterfaceType::NATIVE_INTERFACE, with) })?;
+        }
+        Ok(g)
+    }
+
+    fn protocols(&self) -> [(&'static Guid, *const c_void); 2] {
+        let served: *const Served = &*self.served;
+        [(&DevicePathProtocol::GUID, self.path.as_ptr().cast()), (&LoadFile2Protocol::GUID, served.cast())]
+    }
+}
+
+impl Drop for Given<'_> {
+    fn drop(&mut self) {
+        for (id, with) in self.protocols() {
+            let _ = unsafe { (self.bs.uninstall_protocol_interface)(self.handle, id, with) };
+        }
+    }
 }
 
 /// Whether `name` ends in `end`, letters in any case.
@@ -215,13 +311,8 @@ unsafe fn from(
                 left = true;
                 break;
             }
-            if let Some(b) = one(bs, image, dev, root, p, sb).and_then(|h| loaded_of(bs, h))
-                && section(b, b".linux").is_none()
-                && (uname.is_none() || section(b, b".uname").is_none_or(|u| Some(u) == uname))
-            {
-                let name = p.get()[dir.chars().len() + 1..].to_vec().leak();
-                a.a[a.n] = Addon { name, image: b, tree: None };
-                a.n += 1;
+            if let Some(h) = one(bs, image, dev, root, p, sb) {
+                a.add(bs, h, &p.get()[dir.chars().len() + 1..], uname);
             }
         }
         if left {

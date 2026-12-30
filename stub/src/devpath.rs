@@ -1,5 +1,6 @@
 //! Device paths, walked within bounds.
 use crate::efi::pages;
+use alloc::vec::Vec;
 use uefi_raw::Status;
 use uefi_raw::protocol::device_path::media::HardDrive;
 use uefi_raw::protocol::device_path::{DevicePathProtocol, DeviceSubType, DeviceType};
@@ -7,7 +8,7 @@ use uefi_raw::table::boot::BootServices;
 
 /// No device path a firmware hands out comes near this.
 const MAX: usize = 0x1_0000;
-const END: [u8; 4] = [DeviceType::END.0, DeviceSubType::END_ENTIRE.0, 4, 0];
+pub const END: [u8; 4] = [DeviceType::END.0, DeviceSubType::END_ENTIRE.0, 4, 0];
 
 /// A hard drive node's signature_type.
 pub const SIGNATURE_MBR: u8 = 1;
@@ -78,6 +79,13 @@ pub fn hard_drive(n: Node) -> Option<HardDrive> {
 pub fn disk(path: &[u8]) -> &[u8] {
     let partition = nodes(path).last().filter(|n| n.is(DeviceType::MEDIA, DeviceSubType::MEDIA_HARD_DRIVE));
     &path[..path.len() - partition.map_or(0, |n| n.bytes.len())]
+}
+
+/// The path of the URL `url` alone.
+pub fn of_url(url: &str) -> Option<Vec<u8>> {
+    let len = u16::try_from(4 + url.len()).ok()?.to_le_bytes();
+    let node = [DeviceType::MESSAGING.0, DeviceSubType::MESSAGING_URI.0, len[0], len[1]];
+    Some([&node[..], url.as_bytes(), &END].concat())
 }
 
 /// `device`'s nodes, then a file path node of `name` (UCS-2, without its NUL), then the end; in pages.

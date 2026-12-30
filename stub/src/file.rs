@@ -77,12 +77,20 @@ impl File {
 
     /// Its size and attributes.
     pub fn info(&self) -> Option<(u64, FileAttribute)> {
-        // Its name is 255 characters at most.
+        self.named().map(|(_, len, a)| (len, a))
+    }
+
+    /// Its name, as the directory has it, its size and its attributes.
+    pub fn named(&self) -> Option<(String, u64, FileAttribute)> {
+        // The name is 255 characters at most.
         let mut b = [0u64; (NAME + 512).div_ceil(8)];
         let mut len = size_of_val(&b);
         let s = unsafe { ((*self.0).get_info)(self.0, &FileInfo::ID, &mut len, b.as_mut_ptr().cast()) };
         let i = unsafe { &*b.as_ptr().cast::<FileInfo>() };
-        (s == Status::SUCCESS).then_some((i.file_size, i.attribute))
+        let name = unsafe { core::slice::from_raw_parts(b.as_ptr().cast::<u8>().add(NAME).cast::<u16>(), 256) };
+        let name = name.iter().copied().take_while(|&c| c != 0);
+        let name = || char::decode_utf16(name).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect();
+        (s == Status::SUCCESS).then(|| (name(), i.file_size, i.attribute))
     }
 
     /// The whole of it, unless it is more than `max` bytes.

@@ -25,14 +25,21 @@ static INITRD_PATH: InitrdPath = InitrdPath {
     end: [DeviceType::END.0, DeviceSubType::END_ENTIRE.0, 4, 0],
 };
 
+/// Bytes as a file for LoadFile2.
 #[repr(C)]
-struct Initrd {
+pub struct Served {
     proto: LoadFile2Protocol,
     data: *const u8,
     len: usize,
 }
 
-static mut INITRD: Initrd = Initrd { proto: LoadFile2Protocol { load_file }, data: null(), len: 0 };
+impl Served {
+    pub const fn new(data: *const u8, len: usize) -> Served {
+        Served { proto: LoadFile2Protocol { load_file }, data, len }
+    }
+}
+
+static mut INITRD: Served = Served::new(null(), 0);
 
 unsafe extern "efiapi" fn load_file(
     this: *mut LoadFile2Protocol,
@@ -41,7 +48,7 @@ unsafe extern "efiapi" fn load_file(
     size: *mut usize,
     buf: *mut c_void,
 ) -> Status {
-    let me = this as *const Initrd;
+    let me = this as *const Served;
     if boot_policy.0 != 0 {
         return Status::UNSUPPORTED;
     }
