@@ -143,6 +143,9 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
             fs::driver::begin(bs, image);
         }
         unsafe { console::set(table, bs, asks) };
+        if !efi::uboot(table) {
+            unsafe { direct::first(table, bs, li, asks) };
+        }
     }
     if let Some((key, asks)) = key.as_mut().zip(asks.as_mut()).filter(|_| alone) {
         return Err(unsafe { direct::alone(table, bs, image, li, asks, key) });

@@ -317,9 +317,7 @@ enum Pick {
 pub(super) fn settled(bs: &BootServices, asks: &Asks, esp: &File) -> Option<Why> {
     match () {
         _ if asks.alone.is_some() => None,
-        _ if !console::has_screen(bs) => Some("a menu in text"),
-        _ if asks.words().any(|w| w == "psboot.ui=text") => Some("a menu in text"),
-        _ if asks.conf.beep => Some("a menu that beeps"),
+        _ if !console::has_screen(bs) => Some("the firmware has no screen"),
         _ if console::upright(bs) && !asks.words().any(|w| w.starts_with("psboot.rotate=")) => {
             Some("a screen higher than wide, which Linux knows how to turn")
         }
