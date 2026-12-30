@@ -241,6 +241,7 @@ fn chosen(o: &Opts, roots: &[Root], args: &[String], c: menu::Chosen) -> Result<
             // The editor split the UKI into the same files, of its first profile: its initrd is that one, or the lines'.
             let (initrd, edited) = edited.map_or((initrd, None), |n| (n.files.1, Some(n.files.2)));
             let mut stub = Stub::entry(uki.zip(image).map(|(u, i)| (u, i, e.profile)));
+            stub.give(e.extra.iter().filter_map(|p| extra(p)).collect());
             stub.sealed = own.is_some();
             stub.signed = whole.then(|| kernel.clone());
             stub.tree = devicetree(read)?;
@@ -254,6 +255,15 @@ fn chosen(o: &Opts, roots: &[Root], args: &[String], c: menu::Chosen) -> Result<
     let spec = roots.iter().find(|r| r.dev == dev).map_or_else(|| dev.display().to_string(), |r| r.spec.clone());
     let (id, title) = (bls::mounted().entry_id(conf, e), bls::title(conf, e));
     Ok(Boot { spec, id, title, dev, kernel, initrd, options, extra, file: conf.clone(), trusted, stub })
+}
+
+/// The file an entry names `path` for its UKI; without it the UKI boots all the same, as with systemd-boot.
+fn extra(path: &str) -> Option<PathBuf> {
+    let file = bls::mounted().resolve(path);
+    if file.is_none() {
+        log!("extra {path}: not found, left out");
+    }
+    file
 }
 
 /// Whether `named`, the file an edited entry's `linux` or `uki` names, is the one that `e` on `root` boots.

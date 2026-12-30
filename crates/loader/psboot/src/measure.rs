@@ -30,6 +30,9 @@ pub struct Uki {
     /// What is split, read and measured: its copy in memory ([`staged`]).
     pub image: PathBuf,
     pub profile: u32,
+    /// The files its entry names for it, and the archives made of these.
+    pub given: Vec<PathBuf>,
+    pub given_sets: Vec<(u32, Vec<u8>)>,
     pub sets: Vec<(u32, Vec<u8>)>,
     pub addons: extras::Addons,
     pub smbios: Option<String>,
@@ -116,6 +119,10 @@ fn measure(kernel: &Path, initrd: &Path, cmdline: &str, uki: Option<&Uki>, loade
     match uki {
         Some(u) => {
             let mut f = file(&u.image)?;
+            // systemd-boot's, before the stub runs.
+            for (pcr, set) in &u.given_sets {
+                tpm::extend(*pcr, set)?;
+            }
             if u.profile > 0 {
                 tpm::extend(tpm::KERNEL_CONFIG, &efivar::utf16([u.profile.to_string().as_str()]))?;
             }

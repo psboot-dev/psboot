@@ -47,6 +47,8 @@ pub struct Entry {
     /// A DeviceTree for its kernel, and overlays over it.
     pub devicetree: Option<String>,
     pub overlays: Vec<String>,
+    /// Credentials, extensions and addons for its UKI ([`crate::extra`]).
+    pub extra: Vec<String>,
     /// Its id, when its file's name is not it: one of another loader's configuration, or found without an entry file
     /// (psboot-core's `unlisted`).
     pub id: Option<String>,
@@ -126,9 +128,8 @@ pub fn parse(text: &str) -> Result<Option<Entry>, String> {
 }
 
 /// Type 1, as systemd-boot reads it (boot_entry_add_type1): `uki` is read as `efi`, `efi-next-boot` is an `efi` that
-/// is not Linux whatever it names, the last of a key that is given twice counts, `initrd`, `options` and
-/// `devicetree-overlay` add up. Two of `LOADERS` (`linux` and
-/// `uki`, say) make a bad entry. A `uki-url` of ":<name>" is <name> beside the URL psboot came from
+/// is not Linux whatever it names, the last of a key that is given twice counts, `initrd`, `options`, `extra`
+/// and `devicetree-overlay` add up. Two of `LOADERS` (`linux` and `uki`, say) make a bad entry. A `uki-url` of ":<name>" is <name> beside the URL psboot came from
 /// (LoaderDeviceURL, from `device_url`). None: an entry for another architecture, or one beside a URL when psboot
 /// came from none. A value it ignores goes to `warn`.
 pub fn parse_with(
@@ -159,6 +160,7 @@ pub fn parse_with(
                 e.efi = Some(v);
             }
             "options" => e.options.push(v),
+            "extra" => e.extra.push(v),
             "profile" => match number(&v) {
                 Some(n) => e.profile = n,
                 None => warn(format!("profile {v}: not a number, ignored")),

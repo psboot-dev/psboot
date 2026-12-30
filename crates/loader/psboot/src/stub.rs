@@ -52,6 +52,8 @@ impl Stub {
             path,
             image,
             profile,
+            given: vec![],
+            given_sets: vec![],
             sets: vec![],
             addons: extras::Addons::default(),
             smbios: None,
@@ -73,6 +75,13 @@ impl Stub {
     pub fn plugin(path: PathBuf, image: PathBuf, more: Vec<PathBuf>) -> Stub {
         let u = measure::Uki { more, ..Stub::entry(Some((path, image, 0))).uki.unwrap() };
         Stub { steps: PLUGIN_UKI, uki: Some(u), sealed: false, signed: None, way_out: None, tree: None }
+    }
+
+    /// The files its entry names for the UKI (`extra`).
+    pub fn give(&mut self, files: Vec<PathBuf>) {
+        if let Some(u) = &mut self.uki {
+            u.given = files;
+        }
     }
 
     /// The UKI it boots, under the name it has once its boot is counted.
@@ -103,7 +112,8 @@ impl Stub {
         for s in self.steps {
             match s {
                 Step::Addons => {
-                    u.addons = extras::addons(&u.path, u.profile, psboot_core::chid::Machine::this(), &trusted);
+                    u.addons =
+                        extras::addons(&u.path, u.profile, &u.given, psboot_core::chid::Machine::this(), &trusted);
                     options.extend(words(&u.addons.cmdline));
                     if !(cfg!(target_arch = "aarch64") && !crate::policy().locked) && !u.addons.trees.is_empty() {
                         log!(
@@ -118,6 +128,7 @@ impl Stub {
                     options.extend(u.smbios.iter().flat_map(words));
                 }
                 Step::Extras => {
+                    u.given_sets = extras::of_entry(&u.given);
                     u.sets = extras::initrd(&u.path);
                     initrd = beside(u, initrd);
                 }
@@ -171,7 +182,7 @@ fn trusted(addon: &Path, b: &[u8]) -> bool {
 fn beside(u: &measure::Uki, initrd: PathBuf) -> PathBuf {
     let embedded = extras::embedded(&u.image, u.profile);
     let front: Vec<&[u8]> = u.addons.ucode.iter().rev().map(Vec::as_slice).collect();
-    let back = u.sets.iter().map(|(_, b)| b).chain([&embedded]).chain(&u.addons.initrds);
+    let back = u.given_sets.iter().chain(&u.sets).map(|(_, b)| b).chain([&embedded]).chain(&u.addons.initrds);
     let back: Vec<&[u8]> = back.map(Vec::as_slice).filter(|b| !b.is_empty()).collect();
     if front.is_empty() && back.is_empty() && u.more.is_empty() {
         return initrd;
@@ -179,7 +190,7 @@ fn beside(u: &measure::Uki, initrd: PathBuf) -> PathBuf {
     let out = Path::new(psboot_rt::SCRATCH).join("initrd-extras");
     match joined(&front, &initrd, &back, &u.more, &out) {
         Ok(()) => {
-            if !(u.sets.is_empty() && u.addons.is_empty()) {
+            if !(u.given_sets.is_empty() && u.sets.is_empty() && u.addons.is_empty()) {
                 log!("with what is beside {}: {}", u.path.display(), listed(u));
             }
             if initrd.starts_with(psboot_rt::SCRATCH) {
@@ -202,7 +213,7 @@ fn beside(u: &measure::Uki, initrd: PathBuf) -> PathBuf {
 fn listed(u: &measure::Uki) -> String {
     let a = &u.addons;
     let found = [
-        (!u.sets.is_empty(), "credentials or extensions"),
+        (!(u.given_sets.is_empty() && u.sets.is_empty()), "credentials or extensions"),
         (!a.cmdline.is_empty(), "addon kernel arguments"),
         (!a.trees.is_empty(), "an addon DeviceTree"),
         (!a.ucode.is_empty(), "addon microcode"),
