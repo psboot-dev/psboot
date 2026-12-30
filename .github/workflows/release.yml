@@ -130,17 +130,17 @@ jobs:
           unset PSBOOT_BUILD_ID
           sh .github/build.sh psboot "$ARCH"
           ls -l work/psboot
-      - name: psboot-${{ matrix.arch }}.efi is psboot ${{ needs.version.outputs.version }}, as psbootctl update reads it
+      - name: psboot-${{ matrix.arch }}-stub.efi is psboot ${{ needs.version.outputs.version }}, as psbootctl update reads it
         run: |
           esp="$RUNNER_TEMP/esp"
           mkdir -p "$esp/EFI/psboot"
           printf '#### LoaderInfo: psboot-stub 0.0.0 ####' > "$esp/EFI/psboot/psboot.efi"
           cp "work/psboot/psbootctl-$ARCH" "$RUNNER_TEMP/psbootctl"
-          out=$("$RUNNER_TEMP/psbootctl" --esp "$esp" --no-variables update "work/psboot/psboot-$ARCH.efi")
+          out=$("$RUNNER_TEMP/psbootctl" --esp "$esp" --no-variables update "work/psboot/psboot-$ARCH-stub.efi")
           echo "$out"
           # A - of Cargo's version is ~ in psboot's, which sorts before the release.
           echo "$out" | grep -qF ": psboot ${VERSION/-/\~} from " ||
-            { echo "::error::psboot-$ARCH.efi is not psboot $VERSION"; exit 1; }
+            { echo "::error::psboot-$ARCH-stub.efi is not psboot $VERSION"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: psboot-${{ matrix.arch }}

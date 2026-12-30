@@ -1,6 +1,6 @@
 #!/bin/sh
-# psboot-<arch>.zip in psboot-build's <out>: what goes on an ESP, to unpack at its top. The UKI where UEFI looks
-# for a boot loader, in psboot/plugins the plugins that are not in it (PSBOOT_WITH, as psboot-build's), and
+# psboot-<arch>.zip in psboot-build's <out>: what goes on an ESP, to unpack at its top: psboot.efi where UEFI looks
+# for a boot loader, its Linux as psboot/linux-<arch>.efi, in psboot/plugins the plugins that are not in it (PSBOOT_WITH, as psboot-build's), and
 # psboot/LICENSES, build/licenses.sh's, when <out> has it.
 # Usage: [PSBOOT_WITH=<set>,...] build/esp.sh <out> x86_64|aarch64
 set -eu
@@ -13,7 +13,8 @@ esac
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/EFI/BOOT" "$t/psboot/plugins"
-cp "$out/psboot-$arch.efi" "$t/EFI/BOOT/$efi"
+cp "$out/psboot-$arch-stub.efi" "$t/EFI/BOOT/$efi"
+cp "$out/linux-$arch.efi" "$t/psboot/"
 for p in "$out/psboot-$arch"-*.psb; do
     [ -e "$p" ] || continue
     set=${p##*/psboot-"$arch"-}
