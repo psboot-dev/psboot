@@ -164,9 +164,11 @@ pub fn stop() {
     }
 }
 
-/// Set Default System Configuration: interlaced page scan, window = interval = 11.25 ms.
+/// Set Default System Configuration: interlaced page scan, a window of 11.25 ms every 22.5 ms. An interlaced scan is
+/// two windows, one for each half of the frequencies a pad pages on: with an interval under two windows there is
+/// room for one half alone, and a pad on the other is not heard for seconds.
 fn page_scan() -> Vec<u8> {
-    [(0x0000u16, 1u16), (0x0001, 0x0012), (0x0002, 0x0012)]
+    [(0x0000u16, 1u16), (0x0001, 0x0024), (0x0002, 0x0012)]
         .iter()
         .flat_map(|(t, v)| [&t.to_le_bytes()[..], &[2], &v.to_le_bytes()].concat())
         .collect()
@@ -474,7 +476,7 @@ mod tests {
 
     #[test]
     fn page_scan() {
-        assert_eq!(super::page_scan(), [0, 0, 2, 1, 0, 1, 0, 2, 0x12, 0, 2, 0, 2, 0x12, 0]);
+        assert_eq!(super::page_scan(), [0, 0, 2, 1, 0, 1, 0, 2, 0x24, 0, 2, 0, 2, 0x12, 0]);
     }
 
     #[test]
