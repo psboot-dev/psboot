@@ -71,6 +71,7 @@ else
     for v in LoaderEntries LoaderEntrySelected LoaderBootCountPath LoaderEntryOneShot LoaderEntryLastBooted LoaderConfigTimeoutOneShot; do
         echo "FOUND \$v=\$(var \$v-$LOADER)"
     done
+    echo "FOUND SecureBoot=\$(\$b tail -c 1 /sys/firmware/efi/efivars/SecureBoot-$GLOBAL | \$b tr '\\000\\001' 01)"
     echo "FOUND systemd-boot=\$(var LoaderInfo-$LOADER | \$b grep -c systemd-boot)"
     for v in LoaderTimeInitUSec LoaderTimeExecUSec; do echo "TIME \$v=\$(var \$v-$LOADER)"; done
     [ ! -e /sys/class/tpm/tpm0 ] || for p in 1 5 9 11 12; do echo "FOUND PCR \$p=\$(\$b cat /sys/class/tpm/tpm0/pcr-sha256/\$p)"; done
@@ -103,6 +104,7 @@ b uki "$STUB" "$SPLIT" ".osrel:@$W/osrel" ".cmdline:@$W/cmdline" > /dev/null
 PSBOOT_ARCH=x86_64 b uki - "$W/linux.efi" ".osrel:@$W/osrel" ".initrd:@$W/psboot.img" ".linux:@$LINUX" > /dev/null
 
 openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=psboot-test -days 3650 -keyout "$W/db.key" -out "$W/db.crt" 2> /dev/null
+cert-to-efi-sig-list -g "${ID}0" "$W/db.crt" "$W/db.esl"
 uki() { # <out> <os-release's VERSION_ID> [<ukify's arguments>]
     ukify build --stub "$SD/linuxx64.efi.stub" --linux "$LINUX" --initrd "$W/initrd-1" --cmdline "console=ttyS0 uki=$2" \
         --os-release "$(printf '%s\n' ID=test 'PRETTY_NAME="Test OS"' "VERSION_ID=$2")" "${@:3}" --output "$1" > /dev/null
@@ -880,6 +882,26 @@ case_split_alone_text() { # on a serial line, without a screen
     boots b.conf
     FOUND[0]+=" z"
 }
+enrolls() { # <name> [<line of loader.conf>...]: keys of this name, in setup mode
+    local v
+    mkdir -p "$E/loader/keys/$1"
+    for v in PK KEK db; do sign-efi-sig-list -k "$W/db.key" -c "$W/db.crt" "$v" "$W/db.esl" "$E/loader/keys/$1/$v.auth" > /dev/null; done
+    signed "$LINUX" "$E/vmlinuz"
+    split
+    SECURE=setup RESTART=1
+}
+case_split_alone_enroll() { # before anything boots, in a virtual machine
+    case_order
+    enrolls auto
+}
+case_split_alone_enroll_menu() { # from the menu
+    menu right,ret,right,ret
+    enrolls mine
+    entry "$E/loader/loader.conf" "default b.conf"
+    VARS=(LoaderConfigTimeoutOneShot=menu-force)
+    boots b.conf
+    FOUND+=("SecureBoot=1")
+}
 case_split_alone_returns() { # what ends at once: its menu
     menu left,ret
     returns "$E" c.conf
@@ -993,7 +1015,8 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         firmware="${OVMF%.fd}.secboot.fd"
         # shellcheck disable=SC2054 # QEMU's commas
         machine=(-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on)
-        keys=(--set-pk "${ID}0" "$W/db.crt" --add-kek "${ID}0" "$W/db.crt" --add-db "${ID}0" "$W/db.crt" --sb)
+        [ "$SECURE" = setup ] ||
+            keys=(--set-pk "${ID}0" "$W/db.crt" --add-kek "${ID}0" "$W/db.crt" --add-db "${ID}0" "$W/db.crt" --sb)
         sbsign --key "$W/db.key" --cert "$W/db.crt" --output "$d/signed" "$2" 2> /dev/null
         mcopy -o -i "$d/disk@@1M" "$d/signed" ::/EFI/BOOT/BOOTX64.EFI
     fi

@@ -308,12 +308,23 @@ pub unsafe fn keep(st: &SystemTable, name: &str, text: Option<&str>) -> Result<(
     }
 }
 
+/// Sets `vendor`'s variable `name`.
+#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
+pub unsafe fn set_as(
+    st: &SystemTable,
+    vendor: &Guid,
+    name: &str,
+    attr: VariableAttributes,
+    data: &[u8],
+) -> Result<(), Status> {
+    let set = unsafe { (*st.runtime_services).set_variable };
+    efi::ok(unsafe { set(ucs2(name).as_ptr(), vendor, attr, data.len(), data.as_ptr()) })
+}
+
 /// Sets the firmware's variable `name`, which outlives this boot.
 #[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 pub unsafe fn set_firmware(st: &SystemTable, name: &str, data: &[u8]) -> Result<(), Status> {
-    let set = unsafe { (*st.runtime_services).set_variable };
-    let global = VariableVendor::GLOBAL_VARIABLE.0;
-    efi::ok(unsafe { set(ucs2(name).as_ptr(), &global, KEPT, data.len(), data.as_ptr()) })
+    unsafe { set_as(st, &VariableVendor::GLOBAL_VARIABLE.0, name, KEPT, data) }
 }
 
 /// The next start goes into the firmware's setup, once.

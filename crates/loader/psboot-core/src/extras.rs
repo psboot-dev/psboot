@@ -263,16 +263,12 @@ fn oem_string(t: &[u8], prefix: &str) -> Option<String> {
     })
 }
 
-/// Whether this is a virtual machine, as systemd-boot tells: the CPU says it runs under a hypervisor, or the
-/// SMBIOS BIOS information does (its second characteristics extension byte, bit 4).
+/// Whether this is a virtual machine, as systemd-boot tells: the CPU says it runs under a hypervisor, or
+/// SMBIOS does.
 pub fn virtual_machine() -> bool {
     let cpu = fs::read_to_string("/proc/cpuinfo")
         .is_ok_and(|c| c.lines().any(|l| l.starts_with("flags") && l.split_whitespace().any(|f| f == "hypervisor")));
-    cpu || fs::read(DMI).is_ok_and(|t| smbios_virtual(&t))
-}
-
-fn smbios_virtual(t: &[u8]) -> bool {
-    structures(t).any(|(f, _)| f[0] == 0 && f.get(0x13).is_some_and(|b| b & 1 << 4 != 0))
+    cpu || fs::read(DMI).is_ok_and(|t| smbios::virtual_machine(&t))
 }
 
 #[cfg(test)]
@@ -425,7 +421,7 @@ mod tests {
         assert_eq!(oem_string(&t, "none="), None);
         assert_eq!(oem_string(b"\x0b\x04\0\0x=\xc3\xa9\xff\xf0\x9f\x98\xba!\0\0", "x=").as_deref(), Some("\u{e9}!"));
         assert_eq!(oem_string(&t[..9], "x"), None);
-        assert!(!smbios_virtual(&t));
+        assert!(!smbios::virtual_machine(&t));
         assert_eq!(
             smbios::measured(&t),
             [
@@ -441,6 +437,6 @@ mod tests {
         v.extend([0; 0x11]);
         v.push(1 << 4);
         v.extend([0, 0]);
-        assert!(smbios_virtual(&v));
+        assert!(smbios::virtual_machine(&v));
     }
 }

@@ -5,6 +5,8 @@
 #[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 mod all;
 mod edit;
+#[cfg(target_os = "uefi")]
+mod enroll;
 mod find;
 mod load;
 mod loaders;
@@ -98,6 +100,10 @@ pub unsafe fn alone(
     asks: &mut Asks,
     key: &mut Key,
 ) -> Status {
+    #[cfg(target_os = "uefi")]
+    unsafe {
+        enroll::auto(st, bs, li, asks)
+    };
     let failed = |r: Result<_, Why>| r.err().unwrap_or_default();
     // What failed of psboot's Linux is to be seen.
     let menu_first = key.menu != Shows::No || asks.alone.as_ref().is_some_and(|why| !why.is_empty());
