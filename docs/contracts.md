@@ -178,8 +178,8 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
 
 | Repository | Manifest | psboot's crates it uses |
 |---|---|---|
-| platforms | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-bt`, `psboot-build`, `psboot-chain`, `psboot-clock`, `psboot-core`, `psboot-formats`, `psboot-images`, `psboot-mklive`, `psboot-net`, `psboot-registry`, `psboot-rt`, `psboot-squashfs`; for its tests `psboot-test` |
-| platforms | `ps5/payload/Cargo.toml` | `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-logo`, `psboot-registry` |
+| platforms | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-bt`, `psboot-build`, `psboot-chain`, `psboot-clock`, `psboot-core`, `psboot-formats`, `psboot-images`, `psboot-mklive`, `psboot-net`, `psboot-registry`, `psboot-rt`, `psboot-squashfs`; for its tests `psboot-shim` |
+| platforms | `ps5/payload/Cargo.toml` | `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-logo`, `psboot-registry`, `psboot-shim` |
 | platforms | `uefi/Cargo.toml` | `psboot-logo`, `psboot-shim` |
 
 - A platform's plugin that boots another kernel for an entry (platforms' `bundle/boot`) says so by
