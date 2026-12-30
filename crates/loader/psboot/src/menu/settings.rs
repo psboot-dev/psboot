@@ -4,8 +4,8 @@ use super::hot::keys_page;
 use super::items::{Found, items, listed};
 use super::{LINKS, SETTINGS, console, notes, shell, versions};
 use crate::{Picked, Place, Root, Want, bli, keep, log, themes, ui};
-use psboot_core::option;
-use psboot_formats::loader::{FOREVER, SAVED};
+use psboot_core::{config, option};
+use psboot_formats::loader::{DISABLED, FOREVER, SAVED, timeout_text};
 use psboot_rt::efivar;
 
 const START: &str = "Startup";
@@ -135,53 +135,87 @@ fn one(title: &str, all: &[(String, &str)], now: Option<usize>) -> Option<usize>
 
 const MENU: &str = "psboot.menu";
 
+/// psboot.menu= on the kernel's command line, but for psboot-stub's own word after a key.
+fn kernel_menu() -> Option<u64> {
+    psboot_rt::kernel_option("menu").and_then(|v| v.parse().ok()).filter(|s| *s != FOREVER)
+}
+
+/// psboot.menu= in psboot/config.
+fn config_menu() -> Option<u64> {
+    psboot_rt::option_in(&config::words().join(" "), "menu").and_then(|v| v.parse().ok())
+}
+
 /// Seconds the menu waits at each boot: psboot.menu= comes first.
 fn wait_now() -> u64 {
-    option("menu").and_then(|v| v.parse().ok()).unwrap_or_else(bli::timeout_now)
+    config_menu().or_else(kernel_menu).unwrap_or_else(bli::timeout_now)
 }
 
 fn waits(secs: u64) -> String {
     match secs {
         FOREVER => "No countdown".into(),
+        DISABLED => "Never shown".into(),
         0 => "Hidden".into(),
         1 => "1 second".into(),
         s => format!("{s} seconds"),
     }
 }
 
-/// Kept in LoaderConfigTimeout, with psboot.menu= out of its way; without EFI variables in psboot.menu=.
-fn wait() {
-    let now = wait_now();
+/// The waits to pick from, with the one of `now`; psboot.menu= has no hidden menu that a key shows, which `hidden` says
+/// can be kept.
+fn waits_from(now: u64, hidden: bool) -> Vec<u64> {
     let mut all = vec![0, 3, 5, 10, 30, FOREVER];
+    all.retain(|s| *s > 0 || hidden);
     if let Err(at) = all.binary_search(&now) {
         all.insert(at, now);
     }
+    all
+}
+
+/// Kept in LoaderConfigTimeout, with psboot/config's psboot.menu= out of its way. Without EFI variables, or with
+/// psboot.menu= on the kernel's command line, in psboot/config's.
+fn wait() {
+    let (now, fixed) = (wait_now(), kernel_menu().is_some());
+    let all = waits_from(now, !fixed);
     let said = |s: &u64| if *s == 0 { "A key held as the computer starts shows it" } else { "" };
     let shown: Vec<_> = all.iter().map(|s| (waits(*s), said(s))).collect();
     let Some(i) = one("Boot menu", &shown, all.iter().position(|s| *s == now)) else { return };
     let secs = all[i];
     log!("menu: {}", waits(secs));
-    if !efivar::there() {
-        return keep::option("Boot menu", MENU, (secs > 0).then(|| secs.to_string()).as_deref());
+    if fixed || !efivar::there() {
+        let word = (secs > 0).then(|| format!("{MENU}={secs}"));
+        keep::keep("Boot menu", &[(MENU, word)]);
+        return;
     }
-    let text = if secs == FOREVER { "menu-force".into() } else { secs.to_string() };
-    if let Err(e) = bli::put(&[("LoaderConfigTimeout", Some(&text))]) {
+    if let Err(e) = bli::put(&[("LoaderConfigTimeout", Some(&timeout_text(secs)))]) {
         return ui::tell("Settings", "Cannot keep it", &e);
     }
     crate::keys::start(secs);
-    if option("menu").is_some() {
-        keep::option("Boot menu", MENU, None);
+    if config_menu().is_some() {
+        keep::keep("Boot menu", &[(MENU, None)]);
     }
 }
 
-/// What can start by itself: a system each, by the name that stays when its next version comes, then the plugins'
-/// items that bootctl has a name for.
-fn defaults(roots: &[Root]) -> Vec<(String, String)> {
+/// What may start by itself.
+struct Starts {
+    title: String,
+    /// What LoaderEntryDefault says for it.
+    name: String,
+    /// It is the one now.
+    on: bool,
+}
+
+/// A system each, then the plugins' items that bootctl has a name for; `now`: what the default is.
+fn defaults(roots: &[Root], now: &str) -> Vec<Starts> {
+    let want = Want { name: now.into(), good: false, once: false };
     let (rows, all) = listed(roots.iter());
-    let groups = ui::grouped(&all, 0);
-    let entries = groups.iter().map(|g| (versions::item(g, &rows, &all).title, of_any_version(&all[g.head].name)));
+    let system = |g: &ui::Group| Starts {
+        title: versions::item(g, &rows, &all).title,
+        name: of_any_version(&all[g.head].name),
+        on: g.all.iter().any(|&i| want.is(&all[i].id, &all[i].name, false)),
+    };
     let more = items(Place::Entries).into_iter().filter(|f| !f.item.id.is_empty());
-    entries.chain(more.map(|f| (f.item.title, f.item.id))).collect()
+    let more = more.map(|f| Starts { on: f.item.id == now, title: f.item.title, name: f.item.id });
+    ui::grouped(&all, 0).iter().map(system).chain(more).collect()
 }
 
 /// An entry's name as systemd suggests to name a default: `<machine ID>-<version>.conf` with any version.
@@ -192,20 +226,15 @@ fn of_any_version(id: &str) -> String {
     }
 }
 
+const AUTOMATIC: &str = "Automatic";
+const LAST: &str = "The last one started";
+
 fn default_title(roots: &[Root]) -> String {
     match bli::default_now() {
-        None => "Automatic".into(),
-        Some(d) if d == SAVED => "The last one started".into(),
-        Some(d) => titled(roots, &d).unwrap_or(d),
+        None => AUTOMATIC.into(),
+        Some(d) if d == SAVED => LAST.into(),
+        Some(d) => defaults(roots, &d).into_iter().find(|s| s.on).map_or(d, |s| s.title),
     }
-}
-
-/// The title of the first entry that `name` names.
-fn titled(roots: &[Root], name: &str) -> Option<String> {
-    let want = Want { name: name.into(), good: false, once: false };
-    let entry = roots.iter().flat_map(|r| &r.entries).find(|e| want.is(&e.id, &e.name, false));
-    let item = || items(Place::Entries).into_iter().find(|f| f.item.id == name).map(|f| f.item.title);
-    entry.map(|e| e.title.clone()).or_else(item)
 }
 
 /// Kept in LoaderEntryDefault, as `bootctl set-default` does.
@@ -214,19 +243,19 @@ fn default_system(roots: &[Root]) {
         return ui::tell("Settings", "Default system", "No EFI variables to keep it in.");
     }
     let now = bli::default_now();
-    let systems = defaults(roots);
-    let mut all = vec![("Automatic".to_string(), "The first in the menu"), ("The last one started".to_string(), "")];
-    all.extend(systems.iter().map(|s| (s.0.clone(), "")));
-    let at = match &now {
+    let systems = defaults(roots, now.as_deref().unwrap_or_default());
+    let mut all = vec![(AUTOMATIC.into(), "loader.conf's, else the first in the menu"), (LAST.into(), "")];
+    all.extend(systems.iter().map(|s| (s.title.clone(), "")));
+    let at = match now.as_deref() {
         None => Some(0),
-        Some(d) if d == SAVED => Some(1),
-        Some(d) => titled(roots, d).and_then(|t| systems.iter().position(|s| s.0 == t)).map(|n| n + 2),
+        Some(SAVED) => Some(1),
+        _ => systems.iter().position(|s| s.on).map(|n| n + 2),
     };
     let Some(i) = one("Default system", &all, at) else { return };
     let name = match i {
         0 => None,
         1 => Some(SAVED),
-        i => Some(systems[i - 2].1.as_str()),
+        i => Some(systems[i - 2].name.as_str()),
     };
     log!("default: {}", name.unwrap_or("none"));
     if let Err(e) = bli::put(&[("LoaderEntryDefault", name), ("LoaderEntryPreferred", None)]) {
@@ -290,6 +319,16 @@ mod tests {
         let wifi = ui::Item { title: "Wi-Fi".into(), root: "Home".into(), tool: true, off: true, ..Default::default() };
         let r = tool(&wifi);
         assert_eq!((r.value.as_str(), r.root.as_str(), r.tool, r.off), ("Home", "", false, false));
+    }
+
+    #[test]
+    fn the_waits() {
+        assert_eq!(waits_from(5, true), [0, 3, 5, 10, 30, FOREVER]);
+        assert_eq!(waits_from(7, false), [3, 5, 7, 10, 30, FOREVER]);
+        assert_eq!(waits_from(DISABLED, true), [0, 3, 5, 10, 30, DISABLED, FOREVER]);
+        for s in waits_from(DISABLED, true) {
+            assert_eq!(psboot_formats::loader::timeout(&timeout_text(s)), Some(s));
+        }
     }
 
     #[test]

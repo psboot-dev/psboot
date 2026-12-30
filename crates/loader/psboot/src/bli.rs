@@ -2,7 +2,7 @@
 //! as systemd-boot takes them; where psboot stands in for the firmware, also the entries there are and the one
 //! booted. And psboot's own PsbootOptionsOneShot.
 use crate::{Opts, Want, log};
-use psboot_formats::loader::{self, SAVED, timeout};
+use psboot_formats::loader::{self, timeout};
 pub use psboot_formats::loader::{FOREVER, Mode};
 use psboot_rt::efivar;
 use std::path::Path;
@@ -149,7 +149,7 @@ pub fn apply(o: &mut Opts) {
 #[cfg(feature = "net")]
 pub(crate) fn names() -> Vec<String> {
     let (a, c) = (now(), &conf_read().conf);
-    let saved = |n: &Option<String>| if n.as_deref() == Some(SAVED) { a.last.clone() } else { n.clone() };
+    let saved = |n: &Option<String>| if n.as_deref() == Some(loader::SAVED) { a.last.clone() } else { n.clone() };
     let named = [a.entry.clone(), a.preferred.clone(), c.preferred.clone(), saved(&a.default), saved(&c.default)];
     named.into_iter().chain([asked().sysfail.clone()]).flatten().collect()
 }

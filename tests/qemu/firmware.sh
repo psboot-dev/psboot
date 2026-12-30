@@ -103,7 +103,7 @@ fi
 # psboot-stub's menu: an entry picked in it has the PCRs of a boot without a menu, and psboot's Linux goes on from it. With
 # a plugin the menu is psboot's Linux': asked for once, with a disk the TPM opens, psboot restarts, and psboot-stub starts
 # the entry picked, with these PCRs too.
-if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-advanced, stub-boot, tpm-given, tpm-restart, tpm-kexec, tpm-settled" OVMF STUB CRYPT; then
+if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-advanced, stub-boot, settings, tpm-given, tpm-restart, tpm-kexec, tpm-settled" OVMF STUB CRYPT; then
     D="$W/restart" esp="$W/restart.img@@1M"
     mkdir "$D"
     mods "$D/mods" nvme
@@ -175,6 +175,10 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-adva
     WANT=c restart_run stub-boot "$D/plain.img" LoaderConfigTimeoutOneShot 60 right,right,ret
     told stub-boot "psboot: booting Entry c" && ! told stub-boot "psboot: menu through [^t]" ||
         { echo "stub-boot: a second menu, or not by psboot's Linux"; exit 1; }
+    # Settings: a wait of 10 s and entry c as the default.
+    steps="left,ret;psboot: the menu goes on from psboot-stub's:end,up,ret;psboot: Settings:ret,home,down,down,down,ret"
+    steps+=";psboot: menu: 10 seconds:down,ret,end,ret;psboot: default: c.conf:esc,esc,left,ret"
+    WANT=c restart_run settings "$D/plain.img" LoaderConfigTimeoutOneShot 60 "$steps"
     # A menu that always shows, with a drive that the firmware does not read: a restart too, but for a plugin none.
     echo "timeout 60" > "$D/loader.conf"
     mcopy -i "$esp" "$D/loader.conf" ::/loader/
