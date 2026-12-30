@@ -171,7 +171,6 @@ pub(crate) fn console_tty() -> io::Result<File> {
 /// is one that reads on a TV.
 pub(crate) fn screen(tty: &File) -> Option<Pixels> {
     if theme::in_text().is_some() {
-        drop(logo::unpark());
         return in_text(tty);
     }
     if let Some(px) = logo::unpark() {

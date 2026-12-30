@@ -235,10 +235,10 @@ pub enum Hot {
 
 /// The characters, what they do, and what the help says of it.
 const HOT: &[(&str, Hot, &str)] = &[
-    ("d", Hot::Preferred, "boot the entry by default unless it failed (again: no longer)"),
-    ("D", Hot::Default, "boot the entry by default even if it failed (again: no longer)"),
+    ("d", Hot::Preferred, "the default entry unless it failed (again: no longer)"),
+    ("D", Hot::Default, "the default entry even if it failed (again: no longer)"),
     ("t+", Hot::Longer, "a longer countdown"),
-    ("T-", Hot::Shorter, "a shorter countdown; after 1 s no menu unless a key is held, then one that waits"),
+    ("T-", Hot::Shorter, "a shorter countdown; after 1 s no menu, then one that waits"),
     ("v", Hot::Version, "psboot's and the firmware's version"),
     ("pP", Hot::Status, "status"),
     ("hH?", Hot::Help, "this page (F1 too)"),
@@ -267,7 +267,7 @@ pub fn keys(edit: bool, commands: bool, modes: bool) -> String {
         ("m", "the entry's other versions: earlier images, other kernels", true),
         ("e", "edit the entry for this boot", edit),
         ("c", "the command line", commands),
-        ("1 … 9", "the entry of that place", true),
+        ("1-9", "the entry of that place", true),
         ("l w a s", "the next Linux, Windows, macOS, EFI shell", true),
     ];
     let hot = HOT.iter().filter(|h| modes || ![Hot::Mode, Hot::FirstMode].contains(&h.1));
@@ -283,9 +283,8 @@ const ANSWER: &[Bind<Key>] = &[
     bind(&[KEY_ESC, KEY_BACK, EAST], Key::Back),
 ];
 
-/// A message to read.
-pub(crate) const TELL: Screen<Key> =
-    Screen { binds: &[ANSWER], hints: &[hint(&[Key::Boot], "Enter", "OK"), hint(&[Key::Back], "Esc", "back")] };
+/// A message to read: Back closes it as OK does.
+pub(crate) const TELL: Screen<Key> = Screen { binds: &[ANSWER], hints: &[hint(&[Key::Boot], "Enter", "OK")] };
 
 /// A question: Back on the left, what is asked about on the right; Boot takes the picked one.
 pub(crate) const CONFIRM: Screen<Key> = Screen {
@@ -500,7 +499,7 @@ mod tests {
                 "dpad: ← → choose | cross: Enter boot | R1: M versions | triangle: E edit"
             ]
         );
-        assert_eq!(shown(&TELL, 0, ds), ["Enter OK | Esc back", "cross: Enter OK | circle: Esc back"]);
+        assert_eq!(shown(&TELL, 0, ds), ["Enter OK", "cross: Enter OK"]);
         assert_eq!(
             shown(&CONFIRM, 0, ds),
             ["← → choose | Enter pick | Esc back", "dpad: ← → choose | cross: Enter pick | circle: Esc back"]

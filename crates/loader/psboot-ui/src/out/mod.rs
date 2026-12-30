@@ -22,8 +22,8 @@ const ARROW: f32 = 1.6;
 pub(crate) mod screens;
 mod text;
 
-use text::{Style, caret, cut, or, text_console, text_entry, text_menu, text_page, text_prompt, text_width};
-pub(crate) use text::{countdown_text, safe, text_bar};
+use text::{Style, caret, or, read_rows, text_console, text_entry, text_menu, text_page, text_prompt, text_width};
+pub(crate) use text::{countdown_text, read_safe, safe, text_bar};
 
 pub(crate) struct Pic {
     px: Pixels,
@@ -163,7 +163,7 @@ impl Out {
     }
 
     /// `about`: [`crate::Menu::about`]; `left`: the countdown's seconds, and how much of it, of 1; `keys`: [`bind::MENU`]'s state, but for the
-    /// picked entry's part of it.
+    /// picked entry's part of it; `said`: what a key was answered, the last of the notes.
     pub(crate) fn draw(
         &mut self,
         title: &str,
@@ -173,6 +173,7 @@ impl Out {
         sel: usize,
         left: Option<(u64, f32)>,
         notes: &[String],
+        said: Option<&str>,
         bar: Option<&BarAt>,
         keys: u8,
         cur: &Cursor,
@@ -181,7 +182,10 @@ impl Out {
         let n = items.iter().position(|i| i.tool).unwrap_or(items.len());
         let placed = self.pic.as_ref().and_then(|p| p.theme.menu_tree()).is_some_and(|b| b.holds(items.len() - n));
         let (items, tools) = if placed { (items, &[][..]) } else { items.split_at(n) };
-        let notes: Vec<String> = notes.iter().cloned().chain(tools.iter().map(noted)).collect();
+        // In text the boot menu keeps the answer's row while there is none: GRUB's frame is as high with it.
+        let row = self.pic.is_none() && keys & (bind::BACK | bind::LIST) == 0;
+        let said = said.map(str::to_string).or_else(|| row.then(String::new));
+        let notes: Vec<String> = notes.iter().cloned().chain(tools.iter().map(noted)).chain(said).collect();
         let notes = &notes[..];
         match &mut self.pic {
             Some(p) => {
@@ -422,10 +426,7 @@ impl Out {
     pub(crate) fn rows(&mut self, text: &str) -> Vec<String> {
         match &mut self.pic {
             Some(p) => screens::rows(&p.c, &mut p.f, &mut self.cache, &p.theme, text),
-            None => {
-                let w = text_width(size(&self.tty).1);
-                text.lines().flat_map(|l| cut(&safe(&l.replace('\t', "    ")), w)).collect()
-            }
+            None => read_rows(text, text_width(size(&self.tty).1)),
         }
     }
 
@@ -458,7 +459,7 @@ impl Out {
                     let room = cols.saturating_sub(4 + prompt.chars().count());
                     safe(prompt) + &caret(text, at, room)
                 });
-                let s = text_console((n, cols), title, shown, typed);
+                let s = text_console(self.style, (n, cols), title, shown, typed);
                 let _ = self.tty.write_all(s.as_bytes());
                 per
             }
@@ -475,7 +476,8 @@ impl Out {
                 r
             }
             None => {
-                let (s, first, per) = text_page(size(&self.tty), title, head, text, first);
+                let pad = self.cache.pad.as_ref();
+                let (s, first, per) = text_page(self.style, size(&self.tty), pad, title, head, text, first);
                 let _ = self.tty.write_all(s.as_bytes());
                 (first, per)
             }

@@ -3,7 +3,7 @@ use crate::bind::{self, Read};
 use crate::evdev::*;
 use crate::input::Key;
 use crate::line;
-use crate::out::{OnScreen, Out, safe};
+use crate::out::{OnScreen, Out, read_safe, safe};
 use crate::pointer::{Act, Cursor};
 use crate::{Inputs, Term, connected, console_tty, serial};
 use psboot_rt::log;
@@ -228,7 +228,7 @@ pub fn read(title: &str, head: &str, text: &str) {
 
 fn page(title: &str, head: &str, text: &str, top: bool) {
     let Some(mut out) = OnScreen::open() else {
-        println!("\n  {}\n\n{}", safe(head), safe(&text.replace('\t', "    ")));
+        println!("\n  {}\n\n{}", safe(head), read_safe(text));
         if let Some(term) = serial().then(Term::open).flatten() {
             println!("\n  Any key: back");
             let mut inputs = Inputs::new(Some(term));

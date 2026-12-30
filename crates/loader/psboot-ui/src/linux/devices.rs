@@ -200,17 +200,17 @@ pub fn ahead() {
     let stop = Arc::new(AtomicBool::new(false));
     let over = stop.clone();
     let keys = thread::spawn(move || {
-        let mut devs: Vec<(PathBuf, File, Option<Instant>)> = vec![];
+        let mut devs: Vec<(PathBuf, File, Instant)> = vec![];
         let mut keys = vec![];
         loop {
             let last = over.load(Ordering::Relaxed);
             for p in nodes().filter(|p| !devs.iter().any(|d| d.0 == *p)).collect::<Vec<_>>() {
                 if let Some(f) = open(&p) {
-                    devs.push((p, f, Some(Instant::now())));
+                    devs.push((p, f, Instant::now()));
                 }
             }
             for (_, f, since) in &mut devs {
-                let new = since.is_some_and(|s| s.elapsed() < FIRST);
+                let new = since.elapsed() < FIRST;
                 let mut b = [0u8; device::EVENT_SIZE * 64];
                 while let Ok(n @ 1..) = f.read(&mut b) {
                     keys.extend(device::events(&b[..n]).filter(|e| !new && moves(e)));

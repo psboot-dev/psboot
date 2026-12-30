@@ -15,7 +15,6 @@ pub const CLASSES: &[(&str, &[&str])] = &[
     ("archlinux", &["arch"]),
     ("mint", &["linuxmint"]),
     ("shutdown", &["power"]),
-    ("restart", &["restart"]),
 ];
 
 /// One item psboot puts in the menu.
@@ -297,9 +296,7 @@ impl Menu {
     pub fn item_rects(&self) -> Vec<(Rect, Rect)> {
         let one = |it: &Item| {
             let l = self.screen.at(&it.path).map(|n| &n.laid);
-            l.map_or_else(Default::default, |l| {
-                (l.outer, if l.visible { l.outer.intersect(l.clip) } else { Rect::default() })
-            })
+            l.map_or_else(Default::default, |l| (l.outer, l.shown().unwrap_or_default()))
         };
         self.items.iter().map(one).collect()
     }

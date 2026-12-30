@@ -524,15 +524,29 @@ pub fn choose(menu: Menu) -> Choice {
             items.iter_mut().zip(&at.picks).for_each(|(it, &p)| it.set(p));
             items.extend(tools().into_iter().map(|t| Item { tool: true, ..t }));
             at.sel = at.sel.min(n.saturating_sub(1));
-            let notes: Vec<String> = notes().into_iter().chain(at.note.clone()).collect();
+            let notes = notes();
             let said = bar();
-            let has = Some((at.sel, left, items.clone(), notes.clone(), said.clone(), at.focus.clone()));
+            let has =
+                Some((at.sel, left, items.clone(), notes.clone(), said.clone(), at.focus.clone(), at.note.clone()));
             if shown.is_none() || drawn != has {
                 let dt = eased_at.elapsed().as_secs_f32();
                 (eased, eased_at) = (said.map(|b| ease(eased.as_ref(), b, dt)), Instant::now());
                 let t = Instant::now();
                 out.focus(at.focus.clone());
-                out.draw(title, about, steps, &items, at.sel, left.zip(part), &notes, eased.as_ref(), state, &cur);
+                let note = at.note.as_deref();
+                out.draw(
+                    title,
+                    about,
+                    steps,
+                    &items,
+                    at.sel,
+                    left.zip(part),
+                    &notes,
+                    note,
+                    eased.as_ref(),
+                    state,
+                    &cur,
+                );
                 debug!("menu drawn in {} ms", t.elapsed().as_millis());
                 drawn = has;
                 if !std::mem::replace(&mut seen, true) {
@@ -661,8 +675,7 @@ pub fn choose(menu: Menu) -> Choice {
     beep::stop();
     picked_of(&at.picks);
     if let Some(line) = leaving(&choice) {
-        let notes: Vec<String> = notes().into_iter().chain([line]).collect();
-        out.draw(title, about, steps, &items, at.sel, None, &notes, None, state, &cur);
+        out.draw(title, about, steps, &items, at.sel, None, &notes(), Some(&line), None, state, &cur);
     }
     if matches!(choice, Choice::News(..)) {
         inputs.carry();

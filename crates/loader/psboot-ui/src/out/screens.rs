@@ -25,6 +25,7 @@ pub fn frame(
     bar: Option<&BarAt>,
     keys: u8,
 ) -> Layout {
+    cache.hints.clear();
     if let Some(b) = t.menu_tree()
         && let Some(l) = crate::tree::screen::frame(c, f, cache, t, b, title, items, sel, left, notes, bar, keys)
     {

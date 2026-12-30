@@ -13,7 +13,7 @@ use std::mem::ManuallyDrop;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::path::PathBuf;
 use std::ptr::NonNull;
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 
 struct Card(File);
 
@@ -141,9 +141,9 @@ impl Kms {
         let mut buf = card.create_dumb_buffer((w.into(), h.into()), DrmFourcc::Xrgb8888, 32)?;
         let fb = card.add_framebuffer(&buf, 24, 32)?;
         let pitch = drm::buffer::Buffer::pitch(&buf) as usize;
-        // Unmapped when the buffer goes.
         // The first picture sets the mode: here only that it may, else the screen is another way's.
         card.acquire_master_lock()?;
+        // Unmapped when the buffer goes.
         let mut map = ManuallyDrop::new(card.map_dumb_buffer(&mut buf)?);
         map.fill(0);
         let (len, map) = (map.len(), NonNull::from(map.as_mut()).cast());
@@ -160,9 +160,11 @@ impl Kms {
             .map(|to| ClipRect::new(to.x as u16, to.y as u16, (to.x + to.w) as u16, (to.y + to.h) as u16))
             .collect();
         if !self.lit {
+            // Each picture tries again: said at the first.
+            static REFUSED: Once = Once::new();
             match self.card.set_crtc(self.crtc, Some(self.fb), (0, 0), &[self.conn], Some(self.mode)) {
                 Ok(()) => self.lit = true,
-                Err(e) => log!("no picture through kms: {e}"),
+                Err(e) => REFUSED.call_once(|| log!("no picture through kms: {e}")),
             }
         }
         // Drivers that copy to the screen (simpledrm, virtio-gpu, USB) need telling, in one go; ENOSYS elsewhere.

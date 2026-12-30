@@ -368,16 +368,11 @@ pub(crate) fn draw(
         lay(&mut screen, f, &mut cache.images);
         choice_at = placed.into_iter().zip(paths).collect();
     }
-    let boxed = |screen: &Node, p: &[usize]| {
-        let l = &screen.at(p)?.laid;
-        let r = l.outer.intersect(l.clip);
-        (l.visible && !r.is_empty()).then_some(r)
-    };
+    let boxed = |screen: &Node, p: &[usize]| screen.at(p)?.laid.shown();
     let spots: Vec<(usize, Vec<usize>, At)> =
         choice_at.iter().chain(&hints).filter_map(|(place, p)| Some((*place, p.clone(), boxed(&screen, p)?))).collect();
     let at = a.pointer.map(|(x, y)| ((x / s) as i32, (y / s) as i32));
-    let hovered = at
-        .and_then(|(x, y)| spots.iter().position(|(_, _, r)| x >= r.x && y >= r.y && x < r.right() && y < r.bottom()));
+    let hovered = at.and_then(|(x, y)| spots.iter().position(|(_, _, r)| r.contains(x, y)));
     if let Some(i) = hovered
         && let Some(n) = screen.at_mut(&spots[i].1)
     {
@@ -423,7 +418,7 @@ mod tests {
         ("Create", "Del", "forget it"),
         ("circle", "Esc", "back"),
     ];
-    const TELL: &[(&str, &str, &str)] = &[("cross", "Enter", "OK"), ("circle", "Esc", "back")];
+    const TELL: &[(&str, &str, &str)] = &[("cross", "Enter", "OK")];
 
     type Said = &'static [(&'static str, &'static str, &'static str)];
 
@@ -478,7 +473,7 @@ mod tests {
     /// along the bottom too, and the pointer over a button lighting it.
     #[test]
     fn questions_are_cards_of_the_built_in_tree() {
-        let pad = crate::pad::parse("id *\nsouth cross\neast circle\nnorth triangle\nwest square\nselect Create\n");
+        let pad = crate::tree::prompt::tests::pad();
         for theme in [None, Some("light"), Some("classic")] {
             let t = shipped(theme);
             let name = theme.unwrap_or("default");

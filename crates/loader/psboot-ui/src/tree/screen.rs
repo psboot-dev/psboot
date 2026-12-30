@@ -1,6 +1,6 @@
-//! psboot's boot menu in a BURG theme: the theme loaded once, its tree with psboot's entries and corner tools as
-//! items, drawn with psboot's own extras (warning badges, notes, a bar, a title), and the countdown drawn again
-//! alone between the seconds.
+//! psboot's boot menu and dialogs in a theme's tree, BURG's or native: the theme loaded once, its tree with psboot's
+//! entries and corner tools as items, drawn with psboot's own extras over a BURG theme's (warning badges, notes, a
+//! bar, a title), and the countdown drawn again alone between the seconds.
 use super::dialog::{Ask, Dialog, LINES_DEFAULT, LINES_MAX, ROWS_MAX, build};
 use super::draw::Typed;
 use super::draw::{Draw, Images, Pics, Px, pf2_size, px};
@@ -877,8 +877,7 @@ pub(crate) fn frame(
     if native {
         let at = cache.pointer.map(|(x, y)| ((x / s) as i32, (y / s) as i32));
         spots = places::spots(&menu, &sheet, &hints);
-        hovered = at
-            .and_then(|(x, y)| spots.iter().position(|(_, r)| x >= r.x && y >= r.y && x < r.right() && y < r.bottom()));
+        hovered = at.and_then(|(x, y)| spots.iter().position(|(_, r)| r.contains(x, y)));
         if let Some(i) = hovered {
             places::hover(&mut menu, &spots[i].0);
             buttons = lay(&mut menu, f, &mut cache.images);
@@ -917,7 +916,8 @@ pub(crate) fn frame(
     let rects = menu.item_rects();
     let tiles: Vec<Rect> =
         rects.iter().take(items.iter().take_while(|i| !i.tool).count()).map(|r| Rect::from(px(r.0, s))).collect();
-    let down = menu.screen.at(&menu.menu).is_some_and(|m| layout::is_grid(&sheet, m)) && crate::frame::one_row(&tiles);
+    let grid = menu.screen.at(&menu.menu).is_some_and(|m| layout::is_grid(&sheet, m));
+    let down = grid && crate::frame::one_row(&tiles);
     let mut marks = vec![];
     for (i, placed) in menu.items.iter().enumerate().filter(|_| native) {
         let Some(item) = menu.screen.at(&placed.path) else { continue };
@@ -956,9 +956,8 @@ pub(crate) fn frame(
     // A native tree's hints' boxes, for a click.
     if native {
         let shown = |p: &Vec<usize>| {
-            let l = &menu.screen.at(p)?.laid;
-            let r = px(l.outer.intersect(l.clip), s);
-            (l.visible && !r.empty()).then(|| Rect::from(r))
+            let r = px(menu.screen.at(p)?.laid.shown()?, s);
+            (!r.empty()).then(|| Rect::from(r))
         };
         cache.hints = hints.iter().filter_map(|(i, p)| Some((*i, shown(p)?))).collect();
     }
@@ -980,14 +979,16 @@ pub(crate) fn frame(
         let title = back.then(|| (title, heading(base.as_ref().map_or(&menu.screen, |m| &m.screen), s, c.scale())));
         titled = beside(c, f, t, title, notes, &mut busy);
     }
-    let bar_drawn = bar_at.and_then(|path| {
+    // A part of the tree drawn alone, over what is under it.
+    let alone = |c: &mut Canvas, f: &mut Fonts, cache: &mut Cache, path: Vec<usize>| {
         let n = menu.screen.at(&path)?;
         let mut d = b.draw(c, f, &mut cache.images, s, done);
         let area = d.area(n).area(d.p.c.w, d.p.c.h);
         let under = d.p.c.grab(area);
         d.tree(n, &mut path.clone(), &[], true);
         Some((path, area, under, d.p.images.own.clone()))
-    });
+    };
+    let bar_drawn = bar_at.and_then(|path| alone(c, f, cache, path));
 
     let cells = rects
         .iter()
@@ -1010,16 +1011,7 @@ pub(crate) fn frame(
     }
 
     // The countdown last, over what is under it, kept to draw it again alone.
-    let countdown = match (timeout, left) {
-        (Some(path), Some(_)) => menu.screen.at(&path).map(|n| {
-            let mut d = b.draw(c, f, &mut cache.images, s, done);
-            let area = d.area(n).area(d.p.c.w, d.p.c.h);
-            let under = d.p.c.grab(area);
-            d.tree(n, &mut path.clone(), &[], true);
-            (path, area, under, d.p.images.own.clone())
-        }),
-        _ => None,
-    };
+    let countdown = timeout.and_then(|path| alone(c, f, cache, path));
     let menu = Rc::new(menu);
     let patch = |(path, area, under, own)| Patch { menu: menu.clone(), path, area, under, s, own };
     let countdown = countdown.map(patch);
@@ -1027,7 +1019,7 @@ pub(crate) fn frame(
     let buttons = buttons.into_iter().map(|(r, a)| (Rect::from(px(r, s)), a)).collect();
     let boxes = rects.iter().map(|(outer, _)| Rect::from(px(*outer, s))).collect();
     let mut l = Layout::listed(cells, boxes, bar, countdown, buttons);
-    if menu.screen.at(&menu.menu).is_some_and(|m| layout::is_grid(&sheet, m)) {
+    if grid {
         l.by_place();
     }
     l.drawn = Some(Drawn { menu });
@@ -1227,10 +1219,10 @@ pub(crate) fn dialog(
     let foot = metrics::foot(c);
     widgets::hints(c, f, cache, &widgets::Hint::plain(t), mid, keys);
     if let (Shown::Message { answer: true }, Some(n)) = (&typed, d.focus.as_ref().and_then(|p| d.node.at(p)))
-        && !cache.hints.is_empty()
+        && let Some(enter) = keys.iter().position(|k| k.line(None).1 == "Enter")
     {
         let p = px(n.laid.outer.intersect(n.laid.clip), s);
-        cache.hints.push((0, Rect::from(p)));
+        cache.hints.push((enter, Rect::from(p)));
     }
     if let Some(n) = input.filter(|_| cache.caps) {
         // At the end of its first line, as psboot's own field has it.

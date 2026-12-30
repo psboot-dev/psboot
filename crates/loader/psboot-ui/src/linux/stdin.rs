@@ -54,14 +54,15 @@ impl Stdin {
         let _raw = Raw::on(0)?;
         let prompt = &safe(prompt);
         let cols = File::open(CONSOLE).map_or(80, |c| size(&c).1);
-        let room = cols.saturating_sub(prompt.chars().count());
+        let wide: usize = prompt.chars().map(line::cols).sum();
+        let room = cols.saturating_sub(wide);
         let mut line = Line::new(text);
         let mut out = io::stdout();
         loop {
             let (typed, at) =
                 if shown { line::window(&safe(&line.text()), line.at(), room) } else { Default::default() };
             // The line again, and the cursor back to the caret.
-            let _ = write!(out, "\r{prompt}{typed}\x1b[K\r\x1b[{}C", prompt.chars().count() + at);
+            let _ = write!(out, "\r{prompt}{typed}\x1b[K\r\x1b[{}C", wide + at);
             let _ = out.flush();
             let done = match self.key() {
                 Some(Key::Enter) => Some(line.text()),

@@ -557,32 +557,35 @@ pub fn font_of(sheet: &Sheet, node: &Node) -> Font {
     sheet.get(node, "font").map_or(DEFAULT_FONT, font)
 }
 
-/// The node a parameter path names from `node`: each part a direct child by name, else a descendant by `id`.
-fn step<'a>(node: &'a mut Node, part: &str) -> Option<&'a mut Node> {
-    if let Some(i) = node.children.iter().position(|c| c.name == part) {
-        return node.children.get_mut(i);
+/// The parameter `name` in `node`'s `parameters` (`name=a.b.prop:...`): the path to its node, and its property.
+fn parm<'a>(node: &'a Node, name: &str) -> Option<(Option<&'a str>, &'a str)> {
+    let path = node.prop("parameters")?.split(':').find_map(|p| p.split_once('=').filter(|(n, _)| *n == name))?.1;
+    Some(path.rsplit_once('.').map_or((None, path), |(at, key)| (Some(at), key)))
+}
+
+/// The node that the parameter `name` of `node`'s `parameters` names, as `grub_dialog_set_parm` finds it: each part
+/// of its path a direct child by name, else a descendant by `id`.
+pub fn parm_node(node: &Node, name: &str) -> Option<Vec<usize>> {
+    let (mut at, mut out) = (node, vec![]);
+    for part in parm(node, name)?.0.into_iter().flat_map(|p| p.split('.')) {
+        let step = match at.children.iter().position(|c| c.name == part) {
+            Some(i) => vec![i],
+            None => at.find_id(part)?,
+        };
+        at = at.at(&step)?;
+        out.extend(step);
     }
-    let path = node.find_id(part)?;
-    node.at_mut(&path)
+    Some(out)
 }
 
 /// `grub_dialog_set_parm`: sets the parameter `name` of a template's root `node` to `value` through the node's
-/// `parameters` (`name=a.b.prop:...`). A name that is not listed is set as a property of `node` itself; a path
-/// that names no node sets nothing.
+/// `parameters`. A name that is not listed is set as a property of `node` itself; a path that names no node sets
+/// nothing.
 pub fn set_parm(node: &mut Node, name: &str, value: &str) {
-    let params = node.prop("parameters").unwrap_or("").to_string();
-    let path = params.split(':').find_map(|p| p.split_once('=').filter(|(n, _)| *n == name).map(|(_, p)| p));
-    let Some(path) = path else { return node.set(name, value) };
-    let mut parts: Vec<&str> = path.split('.').collect();
-    let key = parts.pop().unwrap_or("");
-    let mut at = node;
-    for p in parts {
-        match step(at, p) {
-            Some(n) => at = n,
-            None => return,
-        }
+    let Some(key) = parm(node, name).map(|p| p.1.to_string()) else { return node.set(name, value) };
+    if let Some(n) = parm_node(node, name).and_then(|p| node.at_mut(&p)) {
+        n.set(&key, value);
     }
-    at.set(key, value);
 }
 
 #[cfg(test)]

@@ -18,7 +18,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read};
 use std::os::fd::IntoRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -27,7 +26,7 @@ use std::time::{Duration, Instant};
 const BGRT: &str = "/sys/firmware/acpi/bgrt";
 /// The platform's logo for a firmware without one (psboot-build's `logo` set), drawn in the middle of the screen:
 /// [`PICTURE_SIZE`] pixels across on one [`HIDPI`] wide or more, half that on others, as m1n1 draws its own.
-const PICTURE: &str = "/usr/share/psboot/logo.png";
+const PICTURE: &str = "logo.png";
 const PICTURE_SIZE: usize = 256;
 const HIDPI: usize = 2560;
 /// The widths a firmware's screen may have been: a logo whose place implies another is not of another mode.
@@ -509,10 +508,11 @@ pub fn start(stub: bool) {
             if on.is_some() || psboot_rt::kernel_option("logo_log").is_some() {
                 log!("psboot.logo_log: no boot logo from the firmware: {e}");
             }
-            let b = psboot_rt::read_file(PICTURE, IMAGE_MAX).ok();
+            let picture = super::files::share(PICTURE);
+            let b = psboot_rt::read_file(&picture, IMAGE_MAX).ok();
             let l = b.and_then(|b| Logo::picture(&b));
-            if l.is_none() && Path::new(PICTURE).exists() {
-                log!("{PICTURE}: no picture");
+            if l.is_none() && picture.exists() {
+                log!("{}: no picture", picture.display());
             }
             l
         }
@@ -771,7 +771,7 @@ mod tests {
     #[cfg(feature = "svg")]
     fn an_entry_icon_on_black() {
         // White on black whatever the theme's text, in the middle.
-        let t = crate::theme::Theme::from_dir("[colors]\ntext = \"#1d1f23\"\n", Path::new("/nonexistent"));
+        let t = crate::theme::Theme::from_dir("[colors]\ntext = \"#1d1f23\"\n", std::path::Path::new("/nonexistent"));
         let mac = Look { ids: vec!["macos".into()], ..Default::default() };
         let l = Logo::picture(&t.entry_icon(&mac, 0xffffff).unwrap()).unwrap();
         assert_eq!((l.w, l.h, l.px[0]), (PICTURE_SIZE, PICTURE_SIZE, 0));
