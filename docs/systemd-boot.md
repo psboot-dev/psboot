@@ -44,7 +44,8 @@ with both and compares them.
 
 The menu is psboot-stub's too, the same as that of psboot's Linux and by the same code, with the entries of every disk:
 psboot's own first, then USB and other removable drives, then the rest. Advanced, an entry's editor, the command line,
-a LUKS volume to unlock and an entry that it does not start open in psboot's Linux, which starts then. Windows is
+a LUKS volume to unlock and an entry that it does not start open in psboot's Linux, which starts then
+behind this menu's picture; of the keys pressed meanwhile the arrows count, once it has the keyboard. Windows is
 not in it: the firmware's own boot menu starts that, or the `windows` plugin in the menu of psboot's Linux. That
 shows its own menu instead of this one with a game pad, `psboot.ui=text`, loader.conf's `beep`, a plugin (`.psb`)
 or `connection.json` in psboot's directory, no graphics or no keyboard from the firmware (a tablet: touch alone

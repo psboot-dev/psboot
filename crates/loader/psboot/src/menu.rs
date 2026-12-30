@@ -1,7 +1,7 @@
 //! The boot menu: the roots' entries, the plugins' items, Advanced and the plugins' own menus, and an entry's
 //! editor.
 use crate::boot::Edited;
-use crate::open::{self, Open};
+use crate::open::{self, Asked, Open};
 use crate::search::SETTLED;
 use crate::{
     Opts, Picked, Place, Plugin, Root, Want, bli, bls, disk, each, keys, log, modules, plugins, policy, scratch,
@@ -60,7 +60,8 @@ struct Resume {
     touched: bool,
     /// Advanced was up, on this row of it.
     advanced: Option<Row>,
-    /// The first entry that a new look at the drives brought, by its root and its id: to start on.
+    /// The first entry that a new look at the drives brought, or psboot-stub's menu was on, by its root and its id: to
+    /// start on.
     fresh: Option<(PathBuf, String)>,
 }
 
@@ -378,12 +379,19 @@ pub(crate) fn choose(
     Ended::Gone
 }
 
-/// What `open` picks as if in the menu, `on` the partition of its entry; none for the menu, as `r` has it.
-fn opening((open, on): (Open, Option<String>), roots: &mut Vec<Root>, r: &mut Resume) -> Option<Pick> {
+/// What `open` picks as if in the menu; none for the menu, as `r` has it: on the entry psboot-stub's was on.
+fn opening(Asked { open, part, id }: Asked, roots: &mut Vec<Root>, r: &mut Resume) -> Option<Pick> {
     log!("the menu goes on from psboot-stub's: {open:?}");
+    let node = || part.as_deref().and_then(disk::node);
+    let entry = |roots: &[Root], dev: Option<PathBuf>| {
+        let (_, all) = listed(roots.iter().filter(|x| Some(&x.dev) == dev.as_ref()));
+        all.into_iter().find(|a| a.name == id)
+    };
+    if !matches!(open, Open::Edit | Open::Advanced) {
+        r.fresh = entry(roots, node()).map(|a| (a.dev, a.id));
+    }
     match open {
-        Open::Edit(id) => {
-            let node = || on.as_deref().and_then(disk::node);
+        Open::Edit => {
             let dev = node().or_else(|| {
                 modules::settle(SETTLED);
                 node()
@@ -391,10 +399,10 @@ fn opening((open, on): (Open, Option<String>), roots: &mut Vec<Root>, r: &mut Re
             if !roots.iter().any(|x| Some(&x.dev) == dev.as_ref()) {
                 item_picked(roots, Picked::Rescan);
             }
-            let (_, all) = listed(roots.iter().filter(|x| Some(&x.dev) == dev.as_ref()));
-            let entry = all.into_iter().find(|a| a.name == id);
+            let entry = entry(roots, dev);
+            r.fresh = entry.as_ref().map(|a| (a.dev.clone(), a.id.clone()));
             if entry.is_none() {
-                let on = on.map(|on| format!(" on {on}")).unwrap_or_default();
+                let on = part.map(|on| format!(" on {on}")).unwrap_or_default();
                 ui::tell(title(), &format!("Cannot edit {id}"), &format!("psboot's Linux does not find it{on}."));
             }
             return entry.map(Pick::Edit);
@@ -407,7 +415,8 @@ fn opening((open, on): (Open, Option<String>), roots: &mut Vec<Root>, r: &mut Re
         Open::Advanced => r.advanced = Some(("", None)),
         Open::Shell => return Some(shell()),
         Open::Themes => themes::picker(console().is_some()),
-        Open::Boot(id) => {
+        Open::Menu => {}
+        Open::Boot => {
             if let Some(why) = open::gone() {
                 ui::tell(title(), &format!("Cannot boot {id}"), why);
             }

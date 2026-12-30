@@ -384,8 +384,8 @@ pub const MENU_GIVEN: &str = "the menu is that of psboot's Linux this time";
 /// StubNotDirect for what a person opened from the stub's own menu, which would start an entry itself.
 pub const MENU_LEFT: &str = "opened from psboot-stub's menu";
 
-/// psboot.open='s words, what the stub's menu leaves to psboot's Linux: [`BOOT`](open::BOOT) and [`EDIT`](open::EDIT) with
-/// `:<partition's GUID>/<entry>`.
+/// psboot.open='s words, what the stub's menu leaves to psboot's Linux: with `:<partition's GUID>/<entry>`, the entry to
+/// [`BOOT`](open::BOOT) or [`EDIT`](open::EDIT), and for the others the one the menu was on, which it is on again after.
 pub mod open {
     pub const BOOT: &str = "boot";
     pub const EDIT: &str = "edit";
@@ -393,7 +393,9 @@ pub mod open {
     pub const UNLOCK: &str = "unlock";
     pub const SHELL: &str = "shell";
     pub const THEMES: &str = "themes";
-    pub const ALL: [&str; 6] = [BOOT, EDIT, ADVANCED, UNLOCK, SHELL, THEMES];
+    /// Nothing but the menu.
+    pub const MENU: &str = "menu";
+    pub const ALL: [&str; 7] = [BOOT, EDIT, ADVANCED, UNLOCK, SHELL, THEMES, MENU];
 }
 
 /// Words of psboot's own command line that are its kernel's, quiet for its logo (psboot-build's UKI has them): an

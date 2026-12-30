@@ -7,11 +7,12 @@
 //! the menu or a dialog is done, the log has the screen again: a picture to the kexec, never the console between.
 //! The entry picked in the menu to boot puts its icon in the logo's place ([`entry`]).
 use super::Pixels;
-use super::fb::{self, Fb};
+use super::fb::{self, Fb, Graphics};
 use crate::Look;
 use crate::gfx::{Area, Canvas};
 use crate::turn::Turn;
 use psboot_rt::log;
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read};
@@ -340,8 +341,9 @@ trait Draw {
     fn draw(&mut self, all: bool);
 }
 
-/// The screen of the terminal it holds.
-struct Fb0(File);
+/// The screen of the terminal it holds. Until it draws, psboot-stub's picture is kept from the console, which a key
+/// typed alone would put there.
+struct Fb0(File, Cell<Option<Graphics>>);
 
 impl Screen for Fb0 {
     type Shown = Shown;
@@ -352,7 +354,9 @@ impl Screen for Fb0 {
     }
 
     fn open(&self) -> std::io::Result<Shown> {
-        Shown::open(&self.0)
+        let shown = Shown::open(&self.0);
+        drop(self.1.take());
+        shown
     }
 
     fn parked(&self) -> &'static Mutex<Option<Pixels>> {
@@ -424,8 +428,19 @@ impl Draw for Shown {
     }
 }
 
-/// `parked`: a picture is on the screen ([`park`]), for the next one for a while.
-fn run<S: Screen>(out: S, parked: bool) {
+/// What is on the screen as the log starts.
+#[derive(Clone, Copy, PartialEq)]
+enum On {
+    /// The firmware's, or the console's.
+    Nothing,
+    /// A picture ([`park`]), for the next one for a while.
+    Parked,
+    /// The picture of psboot-stub's menu, which stays until there is something to draw: a line or an entry's icon.
+    Stub,
+}
+
+fn run<S: Screen>(out: S, was: On) {
+    let parked = was == On::Parked;
     let kept = KMSG.lock().unwrap_or_else(|e| e.into_inner()).take();
     let mut kmsg = kept.or_else(|| OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open("/dev/kmsg").ok());
     let until = Instant::now() + if parked { NEXT } else { Duration::ZERO };
@@ -433,11 +448,17 @@ fn run<S: Screen>(out: S, parked: bool) {
         thread::park_timeout(until.saturating_duration_since(Instant::now()));
     }
     let (mut on, mut shown): (Option<(u64, String)>, Option<S::Shown>) = (None, None);
-    let mut waiting = parked;
+    let (mut waiting, mut stubs) = (parked, was == On::Stub);
     while !STOP.load(Ordering::Relaxed) {
         let asked = ASKED.load(Ordering::Relaxed);
-        let news = kmsg.as_mut().is_some_and(read) | NEWS.swap(false, Ordering::Relaxed) | asked;
-        let fresh = FRESH.load(Ordering::Relaxed);
+        let lines = kmsg.as_mut().is_some_and(read) | NEWS.swap(false, Ordering::Relaxed);
+        let (news, fresh) = (lines | asked, FRESH.load(Ordering::Relaxed));
+        stubs &= !lines && !fresh;
+        if stubs {
+            ASKED.store(false, Ordering::Relaxed);
+            thread::park_timeout(TICK);
+            continue;
+        }
         let now = out.now();
         if now != on {
             // The new one has the screen before the old one goes: no console between. Nor a picture that is
@@ -471,8 +492,8 @@ fn run<S: Screen>(out: S, parked: bool) {
 }
 
 /// Starts it, unless psboot.logo_log=0 is on the kernel's command line: the screen is the log's from now on, the
-/// logo alone while psboot is quiet.
-pub fn start() {
+/// logo alone while psboot is quiet. `stub`: psboot-stub's menu is on it, and stays instead of the logo.
+pub fn start(stub: bool) {
     let on = psboot_rt::kernel_switch("logo_log");
     if on == Some(false) {
         return;
@@ -497,11 +518,11 @@ pub fn start() {
         }
     };
     if LOGO.set(logo).is_ok() {
-        begin(false);
+        begin(if stub { On::Stub } else { On::Nothing });
     }
 }
 
-fn begin(parked: bool) {
+fn begin(was: On) {
     let mut drawing = DRAWING.lock().unwrap_or_else(|e| e.into_inner());
     if drawing.is_some() {
         return;
@@ -521,7 +542,8 @@ fn begin(parked: bool) {
         psboot_rt::listen(heard);
     });
     STOP.store(false, Ordering::Relaxed);
-    *drawing = Some(thread::spawn(move || run(Fb0(tty), parked)));
+    let kept = (was == On::Stub).then(|| Graphics::on(&tty).ok()).flatten();
+    *drawing = Some(thread::spawn(move || run(Fb0(tty, Cell::new(kept)), was)));
 }
 
 /// The entry picked to boot, or a system to restart into: its icon, when it has one (a letter is none), white where
@@ -551,7 +573,7 @@ pub(crate) fn on() -> bool {
 pub(crate) fn park(px: Pixels, turn: Turn) {
     *TURN.lock().unwrap_or_else(|e| e.into_inner()) = Some(turn);
     *PARKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(px);
-    begin(true);
+    begin(On::Parked);
 }
 
 /// The screen [`park`]ed, if the log has not had it yet.
@@ -842,13 +864,14 @@ mod tests {
     }
 
     /// `run` on a fake screen, as [`begin`] starts it.
-    fn started(parked: bool) -> Fake {
+    fn started(was: On) -> Fake {
         STOP.store(false, Ordering::Relaxed);
         ASKED.store(false, Ordering::Relaxed);
+        FRESH.store(false, Ordering::Relaxed);
         *KMSG.lock().unwrap() = File::open("/dev/null").ok();
         let f = Fake::default();
         let g = f.clone();
-        *DRAWING.lock().unwrap() = Some(thread::spawn(move || run(g, parked)));
+        *DRAWING.lock().unwrap() = Some(thread::spawn(move || run(g, was)));
         f
     }
 
@@ -857,14 +880,14 @@ mod tests {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         // Taken by the next screen within NEXT: the log never opens the screen, and ends.
         *FAKE_PARKED.lock().unwrap() = Some(1);
-        let f = started(true);
+        let f = started(On::Parked);
         thread::sleep(NEXT / 3);
         assert_eq!(FAKE_PARKED.lock().unwrap().take(), Some(1));
         DRAWING.lock().unwrap().take().unwrap().join().unwrap();
         assert!(f.seen().is_empty());
         // Left: then the log has the screen, all of it drawn at once, and the picture goes.
         *FAKE_PARKED.lock().unwrap() = Some(2);
-        let f = started(true);
+        let f = started(On::Parked);
         thread::sleep(NEXT * 2);
         assert_eq!(f.seen()[..2], ["open", "all"]);
         assert!(FAKE_PARKED.lock().unwrap().is_none());
@@ -881,9 +904,23 @@ mod tests {
     }
 
     #[test]
+    fn the_stubs_picture_stays_until_there_is_something_to_draw() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let f = started(On::Stub);
+        thread::sleep(TICK * 2);
+        // The kexec's picture, with nothing logged.
+        now();
+        assert!(f.seen().is_empty() && !ASKED.load(Ordering::Relaxed));
+        FRESH.store(true, Ordering::Relaxed);
+        thread::sleep(TICK * 2);
+        assert_eq!(f.seen()[..2], ["open", "all"]);
+        stop();
+    }
+
+    #[test]
     fn not_parked_the_log_has_the_screen_at_once() {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let f = started(false);
+        let f = started(On::Nothing);
         thread::sleep(TICK);
         assert_eq!(f.seen()[..2], ["open", "all"]);
         // An entry's icon: the picture is painted again, all of it drawn.

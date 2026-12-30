@@ -7,8 +7,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// The keys of a device that were down when a screen opened it. One of them held on repeats, which is no key of this
@@ -181,11 +183,74 @@ pub fn listen() -> Listening {
     Listening { at: Instant::now(), devs: inputs() }
 }
 
-fn inputs() -> Vec<File> {
+/// The first menu goes on from psboot-stub's: its first picture may come after the keyboard.
+static AHEAD: Mutex<Option<Ahead>> = Mutex::new(None);
+
+struct Ahead {
+    stop: Arc<AtomicBool>,
+    keys: JoinHandle<Vec<Event>>,
+}
+
+/// How long a keyboard's first keys may be of one held since before it was there: the Enter that left the stub's menu.
+const FIRST: Duration = Duration::from_millis(300);
+
+/// Keeps what keyboards that come from now on type for the first menu ([`Inputs::resumed`]), if a menu is the first
+/// screen: only the keys that move in it, as nobody has seen yet what Enter would pick.
+pub fn ahead() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let over = stop.clone();
+    let keys = thread::spawn(move || {
+        let mut devs: Vec<(PathBuf, File, Option<Instant>)> = vec![];
+        let mut keys = vec![];
+        loop {
+            let last = over.load(Ordering::Relaxed);
+            for p in nodes().filter(|p| !devs.iter().any(|d| d.0 == *p)).collect::<Vec<_>>() {
+                if let Some(f) = open(&p) {
+                    devs.push((p, f, Some(Instant::now())));
+                }
+            }
+            for (_, f, since) in &mut devs {
+                let new = since.is_some_and(|s| s.elapsed() < FIRST);
+                let mut b = [0u8; device::EVENT_SIZE * 64];
+                while let Ok(n @ 1..) = f.read(&mut b) {
+                    keys.extend(device::events(&b[..n]).filter(|e| !new && moves(e)));
+                }
+            }
+            if last {
+                return keys;
+            }
+            thread::park_timeout(Duration::from_millis(20));
+        }
+    });
+    *AHEAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ahead { stop, keys });
+}
+
+/// A key pressed that moves in a menu.
+fn moves(&(kind, code, value): &Event) -> bool {
+    use crate::input::Key::{Down, First, Last, Left, Right, Up};
+    let key = crate::input::key(kind, code, value, false);
+    value == 1 && matches!(key, Some(Up | Down | Left | Right | First | Last))
+}
+
+/// What [`ahead`] kept, which ends.
+fn typed_ahead() -> Vec<Event> {
+    let Some(a) = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take() else { return vec![] };
+    a.stop.store(true, Ordering::Relaxed);
+    a.keys.thread().unpark();
+    a.keys.join().unwrap_or_default()
+}
+
+fn nodes() -> impl Iterator<Item = PathBuf> {
     let devs = fs::read_dir("/dev/input").into_iter().flatten().flatten().map(|e| e.path());
     devs.filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("event")))
-        .filter_map(|p| OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(p).ok())
-        .collect()
+}
+
+fn open(p: &Path) -> Option<File> {
+    OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(p).ok()
+}
+
+fn inputs() -> Vec<File> {
+    nodes().filter_map(|p| open(&p)).collect()
 }
 
 /// The buttons of a pad that are down, by their places: its keys `down`, its d-pad and its stick.
@@ -212,6 +277,8 @@ pub(crate) struct Inputs {
     profiles: Vec<pad::Profile>,
     /// For the first scan: what a menu before this one had.
     carried: Vec<Carried>,
+    /// For the first look at its events: [`typed_ahead`]'s.
+    ahead: Vec<Event>,
     /// A key held since before the screen repeated ([`Inputs::held`]).
     stale: bool,
 }
@@ -219,7 +286,7 @@ pub(crate) struct Inputs {
 impl Inputs {
     /// A screen's: a key that is down as it opens is none of its keys until it is let go.
     pub(crate) fn new(term: Option<Term>) -> Inputs {
-        Inputs { carried: vec![], ..Inputs::resumed(term) }
+        Inputs { carried: vec![], ahead: vec![], ..Inputs::resumed(term) }
     }
 
     /// A screen's, with the serial console's keys too when that is the console: whoever is at it answers what
@@ -229,10 +296,11 @@ impl Inputs {
     }
 
     /// The menu's, which may go on from one that ended for news: a key pressed in that one and held on repeats here.
+    /// Or from psboot-stub's ([`ahead`]).
     pub(crate) fn resumed(term: Option<Term>) -> Inputs {
         keymap::load();
         let carried = std::mem::take(&mut *CARRIED.lock().unwrap_or_else(|e| e.into_inner()));
-        Inputs { devs: vec![], term, profiles: pad::profiles(), carried, stale: false }
+        Inputs { devs: vec![], term, profiles: pad::profiles(), carried, ahead: typed_ahead(), stale: false }
     }
 
     /// The menu ends for news: the next one's [`Inputs::resumed`] go on from these.
@@ -255,14 +323,11 @@ impl Inputs {
     /// comes late (a Mac's, after its firmware) does not stop the countdown.
     pub(crate) fn scan(&mut self) -> bool {
         let (mut pads, carried) = (false, std::mem::take(&mut self.carried));
-        for e in fs::read_dir("/dev/input").into_iter().flatten().flatten() {
-            let p = e.path();
-            if !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("event"))
-                || self.devs.iter().any(|d| d.path == p)
-            {
+        for p in nodes() {
+            if self.devs.iter().any(|d| d.path == p) {
                 continue;
             }
-            if let Ok(f) = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&p) {
+            if let Some(f) = open(&p) {
                 device::grab(&f);
                 let down = device::down(&f);
                 let ([_, vendor, product, _], keys) = (device::id(&f), device::bits(&f, EV_KEY));
@@ -301,7 +366,7 @@ impl Inputs {
         let wait = self.devs.iter().filter_map(|d| d.repeat.wait(now)).fold(wait, Duration::min);
         unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, wait.as_millis() as _) };
         let now = Instant::now();
-        let (mut out, mut acts, stale) = (vec![], vec![], &mut self.stale);
+        let (mut out, mut acts, stale) = (std::mem::take(&mut self.ahead), vec![], &mut self.stale);
         self.devs.retain_mut(|d| {
             let mut b = [0u8; device::EVENT_SIZE * 64];
             // All it has: a touchpad sends more in a frame of the menu than one read takes.
@@ -388,6 +453,14 @@ mod tests {
         assert_eq!((h.stale((EV_KEY, KEY_DOWN, 2)), h.stale((EV_KEY, KEY_ENTER, 2))), (false, false));
         bit(&mut now, KEY_ENTER);
         assert!(was.still(&now).stale((EV_KEY, KEY_ENTER, 2)));
+    }
+
+    /// Before the first menu is seen only what moves in it counts, and none of a key's repeats.
+    #[test]
+    fn keys_typed_ahead_only_move() {
+        let of = |code, v| moves(&(EV_KEY, code, v));
+        assert_eq!([KEY_UP, KEY_DOWN].map(|c| of(c, 1)), [true; 2]);
+        assert_eq!([of(KEY_DOWN, 2), of(KEY_DOWN, 0), of(KEY_ENTER, 1), of(46, 1)], [false; 4]);
     }
 
     #[test]

@@ -41,7 +41,7 @@ pub use entries::{Group, Keys, Listed, grouped, kind, power_role, shortcut, type
 use linux as sys;
 #[cfg(target_os = "linux")]
 pub use linux::{
-    Listening, Screen, beep::beeps, held, hush, key_down, key_held, listen, logo::entry as logo_entry,
+    Listening, Screen, ahead, beep::beeps, held, hush, key_down, key_held, listen, logo::entry as logo_entry,
     logo::now as logo_log_now, logo::start as logo_log, on_power, start,
 };
 #[cfg(target_os = "uefi")]

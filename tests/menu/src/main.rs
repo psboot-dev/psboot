@@ -12,18 +12,11 @@ include!("entries.rs");
 fn choose(entries: &[Item], news: &dyn Fn() -> bool) -> Choice {
     psboot_ui::choose(Menu {
         title: "psboot",
-        about: "",
         entries,
         row: true,
-        tools: &Vec::new,
-        default: 0,
-        secs: None,
-        notes: &Vec::new,
-        bar: &|| None,
-        back: false,
-        shell: false,
         news,
         hot: &|_, _| Typed::Note(String::new()),
+        ..Default::default()
     })
 }
 

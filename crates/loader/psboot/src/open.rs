@@ -8,17 +8,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Open {
     /// An entry that psboot-stub does not start, or an item's id; no menu.
-    Boot(String),
+    Boot,
     /// The editor of an entry.
-    Edit(String),
+    Edit,
     Advanced,
     Unlock,
     Shell,
     Themes,
+    Menu,
 }
 
-/// It, and the partition of the entry by its GUID.
-type Asked = (Open, Option<String>);
+/// It and its entry, or the one the menu was on, "" for none: its partition by the GUID, and its name.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Asked {
+    pub open: Open,
+    pub part: Option<String>,
+    pub id: String,
+}
 
 /// Why the entry to boot is not to be had: the menu comes in its place.
 static GONE: OnceLock<String> = OnceLock::new();
@@ -27,15 +33,16 @@ fn parsed(s: &str) -> Option<Asked> {
     let (what, of) = s.split_once(':').unwrap_or((s, ""));
     let (part, id) = of.split_once('/').map_or((None, of), |(p, id)| (Some(format!("PARTUUID={p}")), id));
     let open = match (what, id.is_empty()) {
-        ("boot", false) => Open::Boot(id.into()),
-        ("edit", false) => Open::Edit(id.into()),
-        ("advanced", true) => Open::Advanced,
-        ("unlock", true) => Open::Unlock,
-        ("shell", true) => Open::Shell,
-        ("themes", true) => Open::Themes,
+        ("boot", false) => Open::Boot,
+        ("edit", false) => Open::Edit,
+        ("advanced", _) => Open::Advanced,
+        ("unlock", _) => Open::Unlock,
+        ("shell", _) => Open::Shell,
+        ("themes", _) => Open::Themes,
+        ("menu", _) => Open::Menu,
         _ => return None,
     };
-    Some((open, part))
+    Some(Asked { open, part, id: id.into() })
 }
 
 fn asked() -> Option<Asked> {
@@ -46,7 +53,7 @@ fn asked() -> Option<Asked> {
 /// and for a word it does not know, None.
 fn apply_to(o: &mut Opts, asked: Option<Asked>, again: bool) {
     (o.on, o.entry, o.menu) = match asked {
-        Some((Open::Boot(id), part)) if !again => (part, Some(id), Some(0)),
+        Some(Asked { open: Open::Boot, part, id }) if !again => (part, Some(id), Some(0)),
         _ => (None, None, Some(bli::FOREVER)),
     };
 }
@@ -57,16 +64,20 @@ pub(crate) fn apply(o: &mut Opts) {
     }
 }
 
+/// psboot-stub's menu is still on the screen, and whether a menu of this psboot's comes after it.
+pub(crate) fn on_screen() -> Option<bool> {
+    let open = psboot_rt::kernel_option("open").filter(|_| !again())?;
+    Some(parsed(&open).is_none_or(|a| a.open != Open::Boot))
+}
+
 fn again() -> bool {
     Path::new(scratch::AGAIN).exists()
 }
 
 /// The entry to boot, or the item, while nothing kept it from it: that one, whatever else asks for another.
 pub(crate) fn picked() -> Option<Want> {
-    match asked()?.0 {
-        Open::Boot(name) if !again() && gone().is_none() => Some(Want { name, good: false, once: true }),
-        _ => None,
-    }
+    let a = asked().filter(|a| a.open == Open::Boot && !again() && gone().is_none())?;
+    Some(Want { name: a.id, good: false, once: true })
 }
 
 /// `why` what [`picked`] names is not to be had.
@@ -107,7 +118,12 @@ mod tests {
         assert_eq!(of("boot:auto-efi-shell", false), (None, id("auto-efi-shell"), Some(0)));
         assert_eq!(of("edit:a-1/b.conf", false), (None, None, Some(bli::FOREVER)));
         assert_eq!(of("advanced", false), (None, None, Some(bli::FOREVER)));
-        for unknown in ["boot:", "advanced:x", "more"] {
+        assert_eq!(of("shell:a-1/b.conf", false), (None, None, Some(bli::FOREVER)));
+        assert_eq!(
+            parsed("menu:a-1/b.conf"),
+            Some(Asked { open: Open::Menu, part: id("PARTUUID=a-1"), id: "b.conf".into() })
+        );
+        for unknown in ["boot:", "edit:", "more"] {
             assert_eq!((parsed(unknown), of(unknown, false)), (None, (None, None, Some(bli::FOREVER))));
         }
     }

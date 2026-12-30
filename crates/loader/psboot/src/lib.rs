@@ -122,7 +122,11 @@ pub fn screen() {
         }
         psboot_rt::hush_by_default();
         ui::hush();
-        ui::logo_log();
+        let stubs = open::on_screen();
+        ui::logo_log(stubs.is_some());
+        if stubs == Some(true) {
+            ui::ahead();
+        }
     });
 }
 
