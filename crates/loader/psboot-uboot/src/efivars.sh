@@ -1,5 +1,5 @@
 #!/bin/sh
-# U-Boot's EFI variables saved at shutdown as DIR/ubootefi.var, which psboot puts on the next boot's ESP.
+# U-Boot's EFI variables saved at shutdown as DIR/ubootefi.var, which psboot sets again at the next boot.
 # Usage: efivars setup DIR [FS [SUB]]   FS (UUID=) and its btrfs subvolume SUB hold DIR
 #        efivars save                      with setup's arguments, a line each in the .args beside it
 #        as init=: setup, then $EFIVARS_INIT (the entry's init=, which the kernel hands on so) or /sbin/init

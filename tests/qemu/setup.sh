@@ -23,7 +23,7 @@ finish() {
 VMLINUZ="$(first "$TREE"/boot/vmlinuz-* "$TREE"/usr/lib/modules/*/vmlinuz)"
 KVER="$(basename "$(first "$TREE"/usr/lib/modules/* "$TREE"/lib/modules/*)")"
 # GPT partition types.
-ESP_TYPE=C12A7328-F81F-11D2-BA4B-00A0C93EC93B BIOS_BOOT_TYPE=21686148-6449-6E6F-744E-656564454649
+ESP_TYPE=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 LINUX_TYPE=0FC63DAF-8483-4772-8E79-3D69D8477DE4 MS_DATA_TYPE=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
 # The owner of the test's Secure Boot key in the firmware's lists.
 KEY_OWNER=6b6f6f74-0000-4000-8000-000000000001
@@ -154,6 +154,18 @@ if [ -d /sys/firmware/efi ] || /bin/busybox mount -t sysfs sys /sys && [ -d /sys
     done
 fi
 [ -e /sys/firmware/devicetree/base/model ] && echo "PSBOOT-QEMU-DT $(/bin/busybox tr -d '\0' < /sys/firmware/devicetree/base/model)"
+# psboot-test.once=<entry>: the next boot's, and U-Boot's variables saved as the system's shutdown does.
+once=$(/bin/busybox sed -n 's/.*psboot-test\.once=\([^ ]*\).*/\1/p' /proc/cmdline)
+if [ -n "$once" ]; then
+    /bin/busybox printf '\007\000\000\000' > /once
+    /bin/busybox printf %s "$once" | /bin/busybox sed 's/./&\n/g' | /bin/busybox tr '\n' '\0' >> /once
+    /bin/busybox printf '\000\000' >> /once
+    /bin/busybox cat /once > /sys/firmware/efi/efivars/LoaderEntryOneShot-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+    /bin/busybox --install -s /bin
+    echo /mnt/boot/psboot > /usr/lib/psboot/efivars.args
+    mount -t devtmpfs dev /dev
+    mount "$(findfs LABEL=kroot)" /mnt && sh /usr/lib/psboot/efivars save && umount /mnt && echo PSBOOT-QEMU-SAVED
+fi
 echo "PSBOOT-QEMU-FINAL $(/bin/busybox cat /proc/cmdline)"
 # poweroff -f does not wait for the serial port to send it.
 /bin/busybox sleep 1
