@@ -9,13 +9,14 @@ mod update;
 
 use psboot_core::{config, uki};
 use psboot_formats::loader::config_words;
+use psboot_formats::uki::LINUX;
 use psboot_rt::efivar;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use update::{BEFORE, copies, machine_of, other_machine, plugins, signed, update, version_of};
+use update::{BEFORE, copies, linux_before, machine_of, other_machine, plugins, signed, update, version_of};
 
 type Result<T = ()> = std::result::Result<T, String>;
 
@@ -32,14 +33,16 @@ fn usage() -> &'static str {
        psbootctl install [<psboot.efi>]  as EFI/psboot/psboot.efi, first in the firmware's BootOrder; as
                                          EFI/BOOT/BOOT<ARCH>.EFI without EFI variables, under U-Boot, or with
                                          --removable (over another boot loader or another
-                                         machine's psboot: --force)
+                                         machine's psboot: --force), and psboot/linux-<arch>.efi, which is
+                                         beside it or in the release's unpacked zip it is in
        psbootctl update [<psboot.efi>]   psboot where it is on the ESP when <psboot.efi> is newer (as bootctl
-                                         update: never older) and for the same machine, with psboot/uboot-shim
-                                         and the plugins that are on the ESP from beside it or the release's
-                                         unpacked zip it is in, and psbootctl; the one
+                                         update: never older) and for the same machine, with psboot/uboot-shim,
+                                         psboot/linux-<arch>.efi and the plugins that are on the ESP from beside
+                                         it or the release's unpacked zip it is in, and psbootctl; the one
                                          before stays as psboot.efi.old where there is room;
                                          --graceful: no error without an ESP or psboot on it
-       psbootctl remove                  EFI/psboot and its boot entries; psboot/ and EFI/BOOT stay
+       psbootctl remove                  EFI/psboot and its boot entries, and psboot/linux-<arch>.efi unless
+                                         EFI/BOOT has a psboot; the rest of psboot/ and EFI/BOOT stay
        psbootctl config [set <word>... | unset <key>...]
                                          psboot/config on the ESP: psboot's options (menu=, entry=...; psboot. is
                                          added) and kernel arguments
@@ -56,6 +59,8 @@ fn usage() -> &'static str {
                      EFI/ on it; for a boot entry, FAT on a partition of the ESP type
   --no-variables     no boot entry (bootctl's --variables=no too)
   --graceful         (update) nothing to do without a writable ESP or psboot on it
+  --no-linux         (install) no psboot/linux-<arch>.efi: psboot is a boot loader of what the firmware reads,
+                     without plugins, a shell, network and encrypted volumes
   --plugins <path>   (install) this .psb, or a directory's, in psboot/plugins too
   --esp-path <dir>   as --esp, bootctl's name; an option takes its value after = too
 <psboot.efi> left out: the file psbootctl came from (sh psboot.efi <command>), else /usr/lib/psboot/psboot.efi."
@@ -68,6 +73,7 @@ struct Opts {
     force: bool,
     no_variables: bool,
     graceful: bool,
+    no_linux: bool,
     plugins: Option<PathBuf>,
 }
 
@@ -101,6 +107,7 @@ fn main() -> ExitCode {
             ("--force", false) => o.force = true,
             ("--no-variables", false) => o.no_variables = true,
             ("--graceful", false) => o.graceful = true,
+            ("--no-linux", false) => o.no_linux = true,
             ("-h" | "--help", false) => {
                 println!("{}", usage());
                 return ExitCode::SUCCESS;
@@ -203,10 +210,35 @@ fn source(given: Option<&str>) -> Result<(PathBuf, Vec<u8>)> {
     let p = p.or_else(|| Some(PathBuf::from(SYSTEM_EFI)).filter(|p| p.exists()));
     let p = p.ok_or("which psboot.efi? (psbootctl install <psboot.efi>, or sh psboot.efi install)")?;
     let b = read(&p)?;
-    if loader_of(&b) != Some("psboot") || uki::info_at(&mut Cursor::new(&b), 0).is_err() {
+    if loader_of(&b) != Some("psboot") || osrel(&b).is_empty() {
         return Err(format!("{}: not psboot", p.display()));
     }
     Ok((p, b))
+}
+
+/// The os-release of psboot.efi or of its [`LINUX`].
+fn osrel(b: &[u8]) -> String {
+    let s = uki::section(&mut Cursor::new(b), 0, ".osrel", 64 << 10);
+    s.ok().flatten().map(|s| String::from_utf8_lossy(&s).into_owned()).unwrap_or_default()
+}
+
+/// Whether psboot.efi has psboot's Linux itself; else it is in [`LINUX`], or left out.
+fn whole(b: &[u8]) -> bool {
+    !matches!(psboot_formats::uki::program(&mut Cursor::new(b)), Ok(true))
+}
+
+/// [`LINUX`] that comes with the psboot.efi `src`: where it is, and what it is if it is there.
+fn linux_with(src: &Path) -> Result<(PathBuf, Option<Vec<u8>>)> {
+    let (dir, name) = LINUX.split_once('/').unwrap();
+    let from = comes_with(src, name, dir);
+    if !from.is_file() {
+        return Ok((from, None));
+    }
+    let b = read(&from)?;
+    if !osrel(&b).starts_with("ID=psboot\n") || !whole(&b) {
+        return Err(format!("{}: not psboot's Linux", from.display()));
+    }
+    Ok((from, Some(b)))
 }
 
 /// The file `name` that comes with the psboot.efi `src`: beside it, else in `dir` of the release's zip `src` is in.
@@ -302,8 +334,21 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
     if let Some(l) = other.filter(|_| !o.force) {
         return Err(format!("{} is {l}: --force to put psboot over it", to.display()));
     }
-    if efivar::secure_boot() && !signed(&data) {
-        println!("warning: Secure Boot is on and {} is not signed: the firmware does not start it", src.display());
+    let linux = match (whole(&data), linux_with(&src)?) {
+        _ if o.no_linux => None,
+        (true, _) => None,
+        (false, (from, Some(b))) => Some((from, b)),
+        (false, (from, None)) => {
+            return Err(format!("{}: not there; --no-linux: a psboot without its Linux", from.display()));
+        }
+    };
+    if efivar::secure_boot() {
+        if !signed(&data) {
+            println!("warning: Secure Boot is on and {} is not signed: the firmware does not start it", src.display());
+        }
+        if let Some((from, _)) = linux.as_ref().filter(|(_, b)| !signed(b)) {
+            println!("warning: Secure Boot is on and {} is not signed: psboot does not start it", from.display());
+        }
     }
     if let Some(p) = &o.plugins {
         let files = match p.is_file() {
@@ -316,8 +361,17 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
             println!("{}", to.display());
         }
     }
+    let there = esp.join(LINUX);
+    if let Some((from, b)) = &linux {
+        put(&there, b)?;
+        println!("{}: psboot's Linux from {}", there.display(), from.display());
+    }
     put(&to, &data)?;
     println!("{}: psboot from {}", to.display(), src.display());
+    // One that no psboot.efi here starts.
+    if linux.is_none() && copies(&esp).iter().all(|p| *p == to) && fs::remove_file(&there).is_ok() {
+        println!("{}: removed", there.display());
+    }
     update::keep_logo(&esp);
     if let Some(at) = entry {
         let n = bootvar::add(&at, &own, LABEL)
@@ -342,6 +396,13 @@ fn remove(o: &Opts) -> Result {
     }
     let _ = fs::remove_dir(own.parent().unwrap());
     let _ = fs::remove_dir_all(esp.join("psboot/cache"));
+    let linux = esp.join(LINUX);
+    if copies(&esp).is_empty() {
+        let _ = fs::remove_file(linux_before(&esp));
+        if fs::remove_file(&linux).is_ok() {
+            println!("{}: removed", linux.display());
+        }
+    }
     if efivar::there() {
         for n in bootvar::remove(&esp, &format!("\\{}", OWN.replace('/', "\\")))? {
             println!("Boot{n:04X}: removed");
@@ -438,20 +499,26 @@ fn status(o: &Opts) -> Result {
             if let Some(dev) = psboot_core::home::started_from().filter(|d| !update::is_on(&esp, d)) {
                 println!("  psboot was started from another: {}", dev.display());
             }
+            let linux = fs::read(esp.join(LINUX)).ok();
+            let needs = if linux.is_some() { "" } else { ", without its Linux" };
             for p in [OWN, REMOVABLE].iter().map(|r| esp.join(r)) {
                 let Ok(b) = fs::read(&p) else { continue };
                 let what = match loader_of(&b) {
                     Some("psboot") => {
-                        let rel = uki::info_at(&mut Cursor::new(&b), 0).map(|i| i.osrel).unwrap_or_default();
+                        let rel = osrel(&b);
                         let hash: String = Sha256::digest(&b)[..6].iter().map(|x| format!("{x:02x}")).collect();
                         let machine = machine_of(&b).map(|m| format!(" for {m}")).unwrap_or_default();
                         let name = uki::osrel(&rel, "PRETTY_NAME").unwrap_or("psboot");
-                        format!("{name}, version {}{machine}, sha256 {hash}…", version_of(&b))
+                        let linux = if whole(&b) { "" } else { needs };
+                        format!("{name}, version {}{machine}, sha256 {hash}…{linux}", version_of(&b))
                     }
                     Some(l) => l.into(),
                     None => "another boot loader".into(),
                 };
                 println!("  {}: {what}", p.display());
+            }
+            if let Some(b) = linux {
+                println!("  {}: psboot's Linux, version {}", esp.join(LINUX).display(), version_of(&b));
             }
             let plugins = plugins(&esp);
             if !plugins.is_empty() {
