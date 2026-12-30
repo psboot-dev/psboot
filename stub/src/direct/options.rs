@@ -41,10 +41,10 @@ pub(super) struct Options {
     pub(super) alone: bool,
 }
 
-/// The options in `words`, if they allow it, the last `psboot.direct` counting; `alone` they always do. `sb`: under
-/// Secure Boot.
+/// The options in `words`, if they allow it, the last word of a key counting and an empty one taking it back; `alone`
+/// they always do. `sb`: under Secure Boot.
 pub(super) fn allowed<'a>(words: impl Iterator<Item = &'a str>, sb: bool, alone: bool) -> Result<Options, Why> {
-    let (mut on, mut other, mut dashes) = (true, false, false);
+    let (mut on, mut other, mut dashes) = (true, Vec::new(), false);
     let mut o = Options { alone, ..Default::default() };
     for w in words {
         let (k, v) = w.split_once('=').map_or((w, None), |(k, v)| (k, Some(v)));
@@ -53,12 +53,16 @@ pub(super) fn allowed<'a>(words: impl Iterator<Item = &'a str>, sb: bool, alone:
             Some("entry") => o.entry = v.map(String::from).or(o.entry),
             Some("direct") => on = v.map_or(Some(true), boolean).unwrap_or(on),
             Some("count") => o.counted = !alone && v == Some("always"),
-            Some(k) => other |= !IDLE.contains(&k),
+            Some(k) if IDLE.contains(&k) => {}
+            Some(k) => {
+                other.retain(|o| *o != k);
+                other.extend((v != Some("")).then_some(k));
+            }
             None if passed(k, v.is_some(), dashes) => o.pass.push(w.into()),
             None => {}
         }
     }
-    match (on, other) {
+    match (on, !other.is_empty()) {
         _ if alone => Ok(o),
         (false, _) => Err(""),
         (_, true) => Err("an option for psboot"),
@@ -117,6 +121,8 @@ mod tests {
         // Another option of psboot's.
         let not = ["psboot.root=a", "psboot.plugin=1", "psboot.shell", "psboot.uefi.entry=a"];
         assert!(not.iter().all(|w| a(w).is_err_and(|e| !e.is_empty())));
+        assert_eq!(a("psboot.remote=1 psboot.remote="), ok("", ""));
+        assert!(a("psboot.remote= psboot.remote=1").is_err());
         assert!(allowed(["psboot.count=always"].into_iter(), false, false).is_ok_and(|o| o.counted));
         let alone = allowed("psboot.direct=0 psboot.root=a psboot.count=always x".split(' '), false, true).unwrap();
         assert_eq!((alone.counted, alone.pass), (false, vec!["x".to_string()]));

@@ -4,11 +4,11 @@
 //! own `nr_cpus=1` (PCR 12); its `lockdown=integrity` follows from Secure Boot, which PCR 7 holds. On x86, from the
 //! handover, what the kernel's EFI stub measures from its PE entry (PCR 9).
 use crate::addon::{Addon, Addons};
-use crate::efi::{self, pages};
 use crate::pe::{Pe, section};
 use crate::text::Text;
 use crate::tpm::{self, PCR_KERNEL_IMAGE, PCR_KERNEL_PARAMETERS, bytes};
 use crate::{Args, ONE_CPU, dt};
+use alloc::vec::Vec;
 use psboot_formats::uki::MEASURED;
 #[cfg(target_arch = "x86_64")]
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
@@ -70,14 +70,8 @@ pub unsafe fn measure(
 
 /// Kernel arguments, with a NUL.
 pub unsafe fn options(bs: &BootServices, line: &[u16]) -> bool {
-    let len = line.len() + 1;
-    let Ok(p) = (unsafe { pages(bs, len * 2) }) else { return false };
-    let w = unsafe { core::slice::from_raw_parts_mut(p.cast::<u16>(), len) };
-    w[..line.len()].copy_from_slice(line);
-    w[line.len()] = 0;
-    let ok = unsafe { tpm::measure(bs, PCR_KERNEL_PARAMETERS, bytes(w), w) };
-    unsafe { efi::free_pages(bs, p, len * 2) };
-    ok
+    let w: Vec<u16> = line.iter().copied().chain([0]).collect();
+    unsafe { tpm::measure(bs, PCR_KERNEL_PARAMETERS, bytes(&w), &w) }
 }
 
 /// What Linux's EFI stub measures when started from its PE entry and not from the handover, into PCR 9: the load

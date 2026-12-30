@@ -1,7 +1,7 @@
 //! The entries on psboot's disk, and the one that boots.
 use super::Why;
 use super::loaders::Found;
-use crate::efi::{self, free_pages, pages};
+use crate::efi::{self, Pages};
 use crate::file::{self, File, found, names};
 use crate::fs::driver::{self, Shared, volume};
 use crate::text::Path;
@@ -322,11 +322,9 @@ pub(super) unsafe fn start_of(bs: &BootServices, len: usize, h: Handle) -> Optio
         let media = &*(*io).media;
         let len = len.next_multiple_of(media.block_size as usize);
         // Pages, for the alignment the device may want.
-        let p = pages(bs, len).ok()?;
-        let read = ((*io).read_blocks)(io, media.media_id, 0, len, p.cast()) == Status::SUCCESS;
-        let start = read.then(|| core::slice::from_raw_parts(p, len).to_vec());
-        free_pages(bs, p, len);
-        Some((start?, media.block_size.into()))
+        let mut p = Pages::new(bs, len).ok()?;
+        let read = ((*io).read_blocks)(io, media.media_id, 0, len, p.as_mut_ptr().cast()) == Status::SUCCESS;
+        Some((read.then(|| p.to_vec())?, media.block_size.into()))
     }
 }
 

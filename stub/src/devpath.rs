@@ -1,10 +1,7 @@
 //! Device paths, walked within bounds.
-use crate::efi::pages;
 use alloc::vec::Vec;
-use uefi_raw::Status;
 use uefi_raw::protocol::device_path::media::HardDrive;
 use uefi_raw::protocol::device_path::{DevicePathProtocol, DeviceSubType, DeviceType};
-use uefi_raw::table::boot::BootServices;
 
 /// No device path a firmware hands out comes near this.
 const MAX: usize = 0x1_0000;
@@ -88,24 +85,14 @@ pub fn of_url(url: &str) -> Option<Vec<u8>> {
     Some([&node[..], url.as_bytes(), &END].concat())
 }
 
-/// `device`'s nodes, then a file path node of `name` (UCS-2, without its NUL), then the end; in pages.
-pub unsafe fn with_file(
-    bs: &BootServices,
-    device: &[u8],
-    name: impl Iterator<Item = u16> + Clone,
-) -> Result<*const DevicePathProtocol, Status> {
-    let node = 4 + 2 * (name.clone().count() + 1);
-    let node_len = u16::try_from(node).map_err(|_| Status::BAD_BUFFER_SIZE)?;
-    let len = device.len() + node + END.len();
-    let out = unsafe { core::slice::from_raw_parts_mut(pages(bs, len)?, len) };
-    let (dev, rest) = out.split_at_mut(device.len());
-    dev.copy_from_slice(device);
-    let (file, end) = rest.split_at_mut(node);
-    file[..2].copy_from_slice(&[DeviceType::MEDIA.0, DeviceSubType::MEDIA_FILE_PATH.0]);
-    file[2..4].copy_from_slice(&node_len.to_le_bytes());
-    for (i, c) in name.chain([0]).enumerate() {
-        file[4 + 2 * i..6 + 2 * i].copy_from_slice(&c.to_le_bytes());
-    }
-    end.copy_from_slice(&END);
-    Ok(out.as_ptr().cast())
+/// A file path node of `name` (UCS-2, without its NUL).
+pub fn file(name: impl Iterator<Item = u16>) -> Vec<u8> {
+    let name: Vec<u8> = name.chain([0]).flat_map(u16::to_le_bytes).collect();
+    let len = (4 + name.len() as u16).to_le_bytes();
+    [&[DeviceType::MEDIA.0, DeviceSubType::MEDIA_FILE_PATH.0, len[0], len[1]], &name[..]].concat()
+}
+
+/// `device`'s nodes, then [`file`]'s of `name`, then the end.
+pub fn with_file(device: &[u8], name: impl Iterator<Item = u16>) -> Vec<u8> {
+    [device, &file(name), &END].concat()
 }

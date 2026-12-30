@@ -1,10 +1,9 @@
 //! systemd-boot's drop-in drivers, \EFI\systemd\drivers\*<arch>.efi, started in name order when this stub is the
 //! boot loader.
-use crate::addon::{self, ascii, ends};
+use crate::addon::{self, ends};
 use crate::efi;
 use crate::file::{All, File};
 use crate::text::Path;
-use core::ffi::c_void;
 use core::ptr::null_mut;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::{BootServices, MemoryType};
@@ -20,7 +19,7 @@ pub unsafe fn load(st: &SystemTable, bs: &BootServices, image: Handle, li: &Load
     unsafe {
         let Some(root) = File::root(bs, li.device_handle) else { return };
         let mut dir = Path::new();
-        dir.extend(ascii("\\EFI\\systemd\\drivers"));
+        dir.ascii(b"\\EFI\\systemd\\drivers");
         let mut started = 0;
         let (names, all) = root.list(bs, &dir, addon::MAX, |n, dir| !dir && ends(n, END));
         if all == All::LeftOut {
@@ -28,12 +27,9 @@ pub unsafe fn load(st: &SystemTable, bs: &BootServices, image: Handle, li: &Load
         }
         for p in names.iter() {
             let Some(h) = addon::one(bs, image, li.device_handle, &root, p, sb) else { continue };
-            let mut dli: *mut c_void = null_mut();
-            let driver = (bs.handle_protocol)(h, &LoadedImageProtocol::GUID, &mut dli) == Status::SUCCESS
-                && matches!(
-                    (*(dli as *const LoadedImageProtocol)).image_code_type,
-                    MemoryType::BOOT_SERVICES_CODE | MemoryType::RUNTIME_SERVICES_CODE
-                );
+            let driver = efi::protocol::<LoadedImageProtocol>(bs, h, &LoadedImageProtocol::GUID).is_some_and(|li| {
+                matches!((*li).image_code_type, MemoryType::BOOT_SERVICES_CODE | MemoryType::RUNTIME_SERVICES_CODE)
+            });
             // A driver that only sets something up returns ABORTED to be unloaded.
             match driver.then(|| (bs.start_image)(h, null_mut(), null_mut())) {
                 Some(Status::SUCCESS) => started += 1,

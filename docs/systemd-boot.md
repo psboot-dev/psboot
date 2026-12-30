@@ -8,18 +8,22 @@ says so of these:
 - an EFI program that is not Linux (an entry's `efi`, `auto-efi-shell`, `auto-efi-default`, `auto-osx`) starts
   after a restart, which only real UEFI firmware can do, unless psboot-stub starts it
   ([below](#without-psboots-linux))
-- Windows always starts after a restart, as if `reboot-for-bitlocker` were `yes`, as do the
-  [other boot loaders](#other-boot-loaders) that psboot's menu has and systemd-boot's has not
+- Windows starts after a restart, as if `reboot-for-bitlocker` were `yes`, but an entry file's
+  [without psboot's Linux](#without-psboots-linux), as do the [other boot loaders](#other-boot-loaders) that psboot's
+  menu has and systemd-boot's has not
 - `console-mode` is set at every boot, not only when the menu shows
 - the `beep` of psboot's Linux is silent under Secure Boot
 - the EFI variables that a factory reset asks to erase (`LoaderFactoryResetVariables`) are psboot's own too; under
   U-Boot, and without a keyboard to confirm it with, none are
+- Secure Boot keys whose `PK.auth` has no signature are enrolled only [without psboot's Linux](#without-psboots-linux),
+  which refuses them: Linux cannot turn on the firmware's custom mode
 - a UKI's profile with `CONFIRM=` asks for an arrow key and Enter, not for `YES` to be typed
 - `r` and `R` are keys of psboot-stub's menu only: that of psboot's Linux keeps the mode the kernel got. With the menu a
   picture, most firmwares' console modes look the same
 - `Q` does not leave for the firmware's next boot option; F2, F10, Del and Esc do not ask for the firmware's setup
-  (`f` does); → moves the choice and does not boot the entry; in the editor Enter ends the line, and Ctrl-X or F10
-  boots, as in GRUB. Restart and Shut down (`auto-reboot`, `auto-poweroff`) are there unless loader.conf says `no`
+  (`f` does); → moves the choice and does not boot the entry; PageUp and PageDown go to the first and the last entry,
+  not a page; in the editor Enter ends the line, and Ctrl-X or F10 boots, as in GRUB. Restart and Shut down
+  (`auto-reboot`, `auto-poweroff`) are there unless loader.conf says `no`
 - an entry asked for by name for one boot (`systemctl reboot --boot-loader-entry=`) starts without the menu, also where
   a timeout or `--boot-loader-menu=` asks for one
 - the settings and entries of a VM's SMBIOS (`io.systemd.boot.*`) are taken only
@@ -89,7 +93,8 @@ to psboot-stub: it shows its own menu, and starts what it reads, as systemd-boot
 a menu in text without graphics, Secure Boot keys from `loader/keys/` in it, `efi-next-boot`, `uki-url`, macOS, and the
 settings and entries of a VM's SMBIOS (`io.systemd.boot.*`), which a confidential VM takes none of. Other than in
 systemd-boot, there is no editor under Secure Boot. There is no shell, plugin, theme, pad, LVM or RAID then, and
-Advanced has only the firmware's setup, restart and shut down.
+Advanced has only the firmware's setup, restart and shut down. Nor is there a drive that is an ISO image with a GPT, as
+most live images and installers are: start one from the firmware's boot menu.
 
 It opens LUKS volumes itself then, for a menu of what is in them: from the menu, or before it where no disk has anything
 else to boot. The passphrase (key files and TPMs are the OS's) is typed on the firmware's keyboard, so mostly in the US
@@ -118,10 +123,12 @@ What differs then:
   kernel and initrds
 - under Secure Boot a `linux` entry gets a signed psboot.efi's `lockdown=integrity`; a UKI with a command line of its
   own gets that line alone, as from psboot's Linux. With Secure Boot off psboot's Linux boots everything that such a
-  psboot.efi boots: it takes only signed kernels then, the firmware any
+  psboot.efi boots: it takes only signed kernels then, the firmware any. Without psboot's Linux psboot-stub boots it
+  then, the word also after a UKI's own line
 - an entry that does not start, or an EFI program that ends, gets psboot's menu, where systemd-boot shows its own
 - psboot.efi started by another boot loader measures the sections of both its files into PCR 11, its own first
-- an entry file for Windows and one with `efi-next-boot` start after a restart, from psboot's Linux
+- an entry file for Windows and one with `efi-next-boot` start after a restart, from psboot's Linux where that is
+  there: without it Windows starts at once
 - the firmware's logo stays, where psboot's Linux shows the entry's icon
 - of all disks together 1024 entries at most, with 16 MiB of text: the rest is left out, and with psboot's Linux the
   log says so

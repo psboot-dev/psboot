@@ -62,10 +62,6 @@ impl core::ops::DerefMut for Addons {
     }
 }
 
-pub fn ascii(s: &str) -> impl Iterator<Item = u16> + '_ {
-    s.bytes().map(u16::from)
-}
-
 /// The file path nodes of `dp`, joined.
 pub unsafe fn file_path(dp: *const DevicePathProtocol, p: &mut Path) -> bool {
     let Some(path) = (unsafe { devpath::of(dp) }) else { return false };
@@ -95,10 +91,10 @@ pub unsafe fn load(
     unsafe {
         if let Some(root) = File::root(bs, li.device_handle) {
             let mut dir = Path::new();
-            dir.extend(ascii("\\loader\\addons"));
+            dir.ascii(b"\\loader\\addons");
             from(st, bs, image, li.device_handle, &root, &dir, sb, uname, &mut a);
             let mut dir = Path::new();
-            if file_path(li.file_path, &mut dir) && dir.extend(ascii(".extra.d")).whole() {
+            if file_path(li.file_path, &mut dir) && dir.ascii(b".extra.d").whole() {
                 from(st, bs, image, li.device_handle, &root, &dir, sb, uname, &mut a);
             }
         }
@@ -155,13 +151,8 @@ pub struct Given<'a> {
 
 impl<'a> Given<'a> {
     pub unsafe fn new(bs: &'a BootServices, name: &str, data: Pages<'a>) -> Result<Given<'a>, Status> {
-        let node = |sub: DeviceSubType, data: &[u8]| {
-            let len = (4 + data.len() as u16).to_le_bytes();
-            [&[DeviceType::MEDIA.0, sub.0, len[0], len[1]], data].concat()
-        };
-        let file: Vec<u8> = name.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
-        let vendor = node(DeviceSubType::MEDIA_VENDOR, &GIVEN.to_bytes());
-        let path = [&vendor[..], &node(DeviceSubType::MEDIA_FILE_PATH, &file), &devpath::END].concat();
+        let vendor = [DeviceType::MEDIA.0, DeviceSubType::MEDIA_VENDOR.0, 20, 0];
+        let path = [&vendor[..], &GIVEN.to_bytes(), &devpath::file(name.encode_utf16()), &devpath::END].concat();
         let served = Box::new(Served::new(data.as_ptr(), data.len()));
         let mut g = Given { bs, handle: null_mut(), path, served, _data: data };
         for (id, with) in g.protocols() {
@@ -232,12 +223,11 @@ unsafe fn from(
 /// The image `h` as loaded; none (and unloaded) when it has none.
 pub unsafe fn loaded_of(bs: &BootServices, h: Handle) -> Option<&'static [u8]> {
     unsafe {
-        let mut li: *mut c_void = null_mut();
-        if (bs.handle_protocol)(h, &LoadedImageProtocol::GUID, &mut li) != Status::SUCCESS {
+        let li = efi::protocol::<LoadedImageProtocol>(bs, h, &LoadedImageProtocol::GUID);
+        if li.is_none() {
             let _ = (bs.unload_image)(h);
-            return None;
         }
-        Some(loaded(&*(li as *const LoadedImageProtocol)))
+        Some(loaded(&*li?))
     }
 }
 
@@ -247,7 +237,7 @@ pub unsafe fn one(bs: &BootServices, image: Handle, dev: Handle, root: &File, p:
         let data = root.open(p)?.pages(bs)?;
         // Its device path: the device's, then the file's.
         let device = efi::device_path(bs, dev).unwrap_or_default();
-        let path = devpath::with_file(bs, device, p.chars().iter().copied()).ok()?;
-        crate::security::load(bs, image, path, &data, sb, false).ok()
+        let path = devpath::with_file(device, p.chars().iter().copied());
+        crate::security::load(bs, image, path.as_ptr().cast(), &data, sb, false).ok()
     }
 }

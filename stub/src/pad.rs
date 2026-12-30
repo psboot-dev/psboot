@@ -31,7 +31,6 @@ pub unsafe fn held(bs: &BootServices) -> bool {
 }
 
 /// Whether there is a pad.
-#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 pub unsafe fn there(bs: &BootServices) -> bool {
     unsafe { any(bs, false) }
 }

@@ -267,9 +267,8 @@ pub(super) unsafe fn load<'a>(
     let kernel = match (fetched, &data) {
         (None, Some(data)) => {
             let device = unsafe { efi::device_path(bs, dev) }.unwrap_or_default();
-            let path =
-                unsafe { devpath::with_file(bs, device, at.chars().iter().copied()) }.map_err(|_| "no memory")?;
-            let kernel = unsafe { security::load(bs, image, path, data, sb, false) };
+            let path = devpath::with_file(device, at.chars().iter().copied());
+            let kernel = unsafe { security::load(bs, image, path.as_ptr().cast(), data, sb, false) };
             Image(bs, kernel.map_err(|_| "the firmware does not take the kernel")?)
         }
         (fetched, _) => fetched.ok_or("nothing to boot")?,

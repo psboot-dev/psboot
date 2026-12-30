@@ -3,6 +3,8 @@
 //! Without a .linux it takes these from the file beside it ([`linux`]), and without that it is a boot loader by itself.
 #![cfg_attr(not(any(test, target_os = "uefi")), no_main)]
 #![cfg_attr(target_os = "uefi", feature(uefi_std, alloc_error_hook))]
+// Nothing calls the firmware on the host, where only the tests are built.
+#![cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 
 extern crate alloc;
 
@@ -201,7 +203,7 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
         let (image, params) = unsafe { measure::measure(bs, parts, profile, tree.machine, &args, &addons) };
         unsafe { vars::measured(table, image, params, false) };
         // As the loader psboot sets them again: removing them first would only be two more writes to NVRAM.
-        unsafe { vars::forget_earlier(table, bs) };
+        unsafe { vars::forget_earlier(table) };
     }
     step(5);
     unsafe { vars::starting(table) };

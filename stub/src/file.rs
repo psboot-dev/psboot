@@ -1,5 +1,5 @@
 //! Files of a partition the firmware can read, closed when dropped.
-use crate::addon::{self, ascii};
+use crate::addon;
 use crate::efi::{self, PAGE, Pages};
 use crate::text::Path;
 use alloc::string::String;
@@ -106,18 +106,10 @@ impl File {
     }
 
     /// The whole of it.
-    pub fn pages<'a>(&self, bs: &'a BootServices) -> Option<Pages<'a>> {
-        let (f, mut len) = (self.0, 0);
-        unsafe {
-            if ((*f).set_position)(f, u64::MAX) != Status::SUCCESS
-                || ((*f).get_position)(f, &mut len) != Status::SUCCESS
-            {
-                return None;
-            }
-            let mut buf = Pages::new(bs, len as usize).ok()?;
-            let _ = ((*f).set_position)(f, 0);
-            (efi::fill(f, &mut buf) == Ok(len as usize)).then_some(buf)
-        }
+    pub fn pages<'a>(&mut self, bs: &'a BootServices) -> Option<Pages<'a>> {
+        let mut buf = Pages::new(bs, self.info()?.0 as usize).ok()?;
+        self.read_at(0, &mut buf).ok()?;
+        Some(buf)
     }
 
     /// Its text, of `max` bytes at most.
@@ -188,7 +180,7 @@ impl File {
             if name.first() == Some(&(b'.' as u16)) || !keep(name, is_dir) {
                 continue;
             }
-            if !p.extend(dir.chars().iter().copied().chain(ascii("\\")).chain(name.iter().copied())).whole() {
+            if !p.extend(dir.chars().iter().copied().chain([b'\\' as u16]).chain(name.iter().copied())).whole() {
                 all = All::Unread;
             } else if names.len() < max {
                 names.push(p);
@@ -254,12 +246,11 @@ pub fn found(
     max: usize,
     keep: impl Fn(&str, bool) -> bool,
 ) -> (Vec<String>, bool) {
-    let mut p = Path::new();
-    p.extend(ascii(dir));
+    let Some(p) = path(dir) else { return (vec![], false) };
     let text = |n: &[u16]| String::from_utf16(n);
     let keep = |n: &[u16], is_dir: bool| text(n).map_or(true, |n| keep(&n, is_dir));
     let (paths, all) = root.list(bs, &p, max, keep);
-    let names: Vec<String> = paths.iter().filter_map(|f| text(&f.chars()[dir.len() + 1..]).ok()).collect();
+    let names: Vec<String> = paths.iter().filter_map(|f| text(&f.chars()[p.chars().len() + 1..]).ok()).collect();
     let all = all == All::Taken && names.len() == paths.len();
     (names, all)
 }

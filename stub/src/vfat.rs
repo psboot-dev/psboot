@@ -124,7 +124,7 @@ pub unsafe fn start(bs: &'static BootServices, image: uefi_raw::Handle, files: F
     let mut path = [0u8; 128];
     let len = f.path(first, &mut path).ok_or(BAD)?;
     let path = core::str::from_utf8(&path[..len]).map_err(|_| BAD)?;
-    unsafe { chain::run(bs, image, chain::path(bs, DeviceSubType::MEDIA_HARD_DRIVE, path)?, Some(file)) }
+    unsafe { chain::run(bs, image, &chain::path(bs, DeviceSubType::MEDIA_HARD_DRIVE, path)?, Some(file)) }
 }
 
 /// `runs` as `size` bytes.

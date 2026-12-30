@@ -106,9 +106,7 @@ pub(super) unsafe fn auto(st: &SystemTable, bs: &BootServices, li: &LoadedImageP
             said.say(TITLE, &k.title(), &waits(left));
         }
     }
-    let why = unsafe { enroll(st, asks, &k) };
-    psboot_rt::log!("{why}");
-    ui::tell(TITLE, NOT_ENROLLED, &why);
+    psboot_rt::log!("{NOT_ENROLLED}: {}", unsafe { enroll(st, asks, &k) });
 }
 
 /// Whether a key comes within a second.

@@ -1,5 +1,6 @@
-//! What psboot-stub reads of the memory a shim before U-Boot leaves, on machines whose platform starts psboot so
-//! (platforms' uefi/, which has the rest of the layout). docs/contracts.md has the hook's steps.
+//! What a shim before U-Boot and psboot-stub agree on of the memory it leaves, and how the shim takes what U-Boot
+//! loaded apart, on machines whose platform starts psboot so (platforms' uefi/, which has the rest of the layout).
+//! docs/contracts.md has the hook's steps.
 #![no_std]
 
 /// The block U-Boot keeps using and the OS never gets.

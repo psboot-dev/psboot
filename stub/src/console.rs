@@ -100,14 +100,12 @@ unsafe fn screen(bs: &BootServices) -> Option<(u32, u32)> {
 }
 
 /// Whether there is a screen to draw on.
-#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 pub fn has_screen(bs: &BootServices) -> bool {
     unsafe { screen(bs) }.is_some()
 }
 
 /// Whether the screen is higher than wide: likely a panel turned in its case (a handheld's), and the firmware does not
 /// say which way, as Linux does.
-#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 pub fn upright(bs: &BootServices) -> bool {
     unsafe { screen(bs) }.is_some_and(|(w, h)| h > w)
 }
@@ -129,7 +127,6 @@ pub unsafe fn set(st: &SystemTable, bs: &BootServices, asks: &Asks) {
 }
 
 /// systemd-boot's `r`, the next mode from now on, or `R`, the one of loader.conf or the firmware again. What to say.
-#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 pub unsafe fn step(st: &SystemTable, bs: &BootServices, asks: &Asks, on: bool) -> String {
     let Some((now, max)) = (unsafe { modes(st) }) else { return "The firmware has no console.".into() };
     unsafe {

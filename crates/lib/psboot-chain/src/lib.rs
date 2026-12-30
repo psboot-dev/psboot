@@ -1,7 +1,6 @@
 //! PsbootChain, the EFI variable by which psboot's plugins have psboot-stub start an image after a restart: a CD
 //! image in a file (version 1), or a FAT disk made of files (version 2).
 #![no_std]
-#[cfg(any(test, feature = "alloc"))]
 extern crate alloc;
 
 pub const NAME: &str = "PsbootChain";
@@ -185,13 +184,10 @@ impl<'a> Cursor<'a> {
     }
 }
 
-#[cfg(any(test, feature = "alloc"))]
-pub use encode::{Content, cd, files, runs};
+pub use encode::{Content, cd, files};
 
-#[cfg(any(test, feature = "alloc"))]
 pub mod load;
 
-#[cfg(any(test, feature = "alloc"))]
 mod encode {
     use super::*;
     use alloc::vec::Vec;

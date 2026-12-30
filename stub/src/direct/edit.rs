@@ -27,8 +27,18 @@ fn typed(at: &str) -> String {
     at.replace('\\', "/")
 }
 
-/// Entry `of` on `root` with the arguments it would boot with, those for every entry (`pass`) too.
-pub(super) fn lines(root: &File, of: &(Source, Entry), pass: &[String]) -> Vec<String> {
+/// The files of entry `of` on `root` as its lines name them: what boots, then every initrd.
+pub(super) fn files(root: &File, (source, e): &(Source, Entry)) -> Vec<String> {
+    let initrd = |p: &String| match resolve(root, p) {
+        Ok(Some((at, _))) => typed(&at),
+        _ => p.clone(),
+    };
+    let boots = e.uki_url.clone().unwrap_or_else(|| typed(&source.boots));
+    [boots].into_iter().chain(e.initrd.iter().map(initrd)).collect()
+}
+
+/// Entry `of` on `root`, its `files`, with the arguments it would boot with, those for every entry (`pass`) too.
+pub(super) fn lines(root: &File, of: &(Source, Entry), files: &[String], pass: &[String]) -> Vec<String> {
     let (source, e) = of;
     let own = || info(&mut root.open_at(&source.boots)?, e.profile).ok()?.map(|i| i.cmdline);
     let given = if source.implied { own().unwrap_or_default() } else { e.options.join(" ") };
@@ -38,22 +48,19 @@ pub(super) fn lines(root: &File, of: &(Source, Entry), pass: &[String]) -> Vec<S
         let more = loader::lacking(&now, pass);
         loader::add(&mut now, more);
     }
-    let initrd = |p: &String| match resolve(root, p) {
-        Ok(Some((at, _))) => typed(&at),
-        _ => p.clone(),
-    };
-    let boots = e.uki_url.clone().unwrap_or_else(|| typed(&source.boots));
-    let mut lines = vec![format!("{} {boots} {}", word(of), now.join(" "))];
-    if !e.initrd.is_empty() {
-        lines.push(format!("initrd {}", e.initrd.iter().map(initrd).collect::<Vec<_>>().join(" ")));
+    let mut lines = vec![format!("{} {} {}", word(of), files[0], now.join(" "))];
+    if files.len() > 1 {
+        lines.push(format!("initrd {}", files[1..].join(" ")));
     }
     lines
 }
 
-/// What `lines` make of the entry `of`; `file`: the path of a file they name on its partition, if it is there.
+/// What `lines` make of the entry `of`, which had these `files`; `file`: the path of a file they name on its
+/// partition, if it is there.
 pub(super) fn edited(
     of: &(Source, Entry),
     lines: &[String],
+    files: &[String],
     file: impl Fn(&str) -> Option<String>,
 ) -> Result<(Source, Entry), String> {
     let (source, had) = of;
@@ -61,7 +68,7 @@ pub(super) fn edited(
     let mut e =
         Entry { linux: String::new(), initrd: vec![], efi: None, uki_url: None, options: vec![], ..had.clone() };
     let (mut boots, mut implied) = (None, false);
-    for l in editor::lines(lines, &WORDS, &typed(&source.boots))? {
+    for l in editor::lines(lines, &WORDS, files)? {
         match l {
             Line::Initrd(all) => e.initrd = all.into_iter().map(file).collect::<Result<_, _>>()?,
             Line::Boots(word, f, args) if word != "uki-url" => {
@@ -130,7 +137,7 @@ mod tests {
     }
 
     fn edit(of: &(Source, Entry), lines: &[&str]) -> Result<(Source, Entry), String> {
-        edited(of, &lines.iter().map(|l| l.to_string()).collect::<Vec<_>>(), there)
+        edited(of, &lines.iter().map(|l| l.to_string()).collect::<Vec<_>>(), &[typed(&of.0.boots)], there)
     }
 
     #[test]
