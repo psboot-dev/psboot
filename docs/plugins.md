@@ -31,7 +31,6 @@ not is taken to be needed.
   only); an installed Windows is in the menu [without it](systemd-boot.md#other-boot-loaders)
 - `apple` (arm64): macOS and the other systems in an Apple Silicon Mac's boot picker, started by iBoot after a
   restart ([platforms](https://github.com/psboot-dev/platforms/blob/main/asahi/README.md#macos-in-the-menu))
-- `uefi` (x86_64): U-Boot's UEFI for the entry when psboot was started without UEFI
 
 Network boot, what is trusted: an entry whose files come from an `https://` server that `psboot.url=`, an address
 typed in the menu, or the `uki-url` of an entry on a disk or in such a list names (the `https` plugin checks the

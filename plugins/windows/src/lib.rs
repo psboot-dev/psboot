@@ -6,40 +6,21 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-pub mod bcd;
+mod bcd;
 
 use psboot_efiboot::{self as efi, Part, Source, VARS, Vars, magic, within};
-use psboot_plugin::{self as host, Item, Picked, Root};
+use psboot_plugin::{self as host, Item, Picked};
 use rustix::fs::Mode;
 
 const BOOTMGR: &str = "EFI/Microsoft/Boot/bootmgfw.efi";
 /// The file systems Windows starts a VHD from.
 const NTFS: [u64; 2] = [magic::NTFS, magic::NTFS3];
 
-#[derive(Clone)]
-struct Found {
-    dev: String,
-    part: Part,
-}
+struct Windows;
 
-/// What it found, once asked.
-struct Windows(efi::Cached<Vec<Found>>);
-
-static WINDOWS: Windows = Windows(efi::Cached::new());
-
-psboot_plugin::plugin!(WINDOWS);
-
-impl Windows {
-    fn found(&self) -> Vec<Found> {
-        self.0.get(|| if efi::here() { look() } else { Vec::new() })
-    }
-}
+psboot_plugin::plugin!(Windows);
 
 impl host::Plugin for Windows {
-    fn scanned(&self, _roots: &[Root]) {
-        self.0.clear();
-    }
-
     fn offers(&self, file: &str) -> Option<Item> {
         (efi::here() && target(file)? == Target::Setup).then(|| Item {
             title: "Install Windows".into(),
@@ -51,24 +32,10 @@ impl host::Plugin for Windows {
 
     fn open(&self, file: &str) -> Option<Picked> {
         let target = target(file)?;
-        let e =
-            if efi::here() { start(&self.found(), file, target) } else { "needs the PC's own UEFI firmware".into() };
+        let e = if efi::here() { start(file, target) } else { "needs the PC's own UEFI firmware".into() };
         host::tell("Cannot start Windows", &e);
         Some(Picked::Nothing)
     }
-}
-
-/// The FAT partitions with Windows' boot manager.
-fn look() -> Vec<Found> {
-    let mut found = Vec::new();
-    for d in host::disks().into_iter().filter(|d| d.fs == "vfat") {
-        let Some((part, _)) = efi::partition(&d.dev) else { continue };
-        if host::mount(&d.dev).is_ok_and(|top| rustix::fs::stat(format!("{top}/{BOOTMGR}")).is_ok()) {
-            host::log(&format!("windows: {BOOTMGR} on {}", d.dev));
-            found.push(Found { dev: d.dev, part });
-        }
-    }
-    found
 }
 
 /// What a file handed over starts as.
@@ -110,10 +77,10 @@ const SDI_ON_WINDOWS: [&str; 3] =
     ["Windows/Boot/DVD/EFI/boot.sdi", "Recovery/WindowsRE/boot.sdi", "Windows/Boot/PXE/boot.sdi"];
 
 /// Starts `file` as `target` after a restart, from a read-only FAT disk psboot-stub makes: returns why it did not.
-fn start(found: &[Found], file: &str, target: Target) -> String {
+fn start(file: &str, target: Target) -> String {
     let disk = match target {
-        Target::Wim => wim(found, file),
-        Target::Vhd => vhd(found, file),
+        Target::Wim => wim(file),
+        Target::Vhd => vhd(file),
         Target::Setup => setup(file),
     };
     efi::restart_after(|| {
@@ -124,11 +91,18 @@ fn start(found: &[Found], file: &str, target: Target) -> String {
 }
 
 /// The boot manager of the PC's Windows, and a BCD that starts `dev` as `title`.
-fn manager(found: &[Found], title: &str, dev: &bcd::Dev) -> Result<Disk, String> {
-    let w = found.first().ok_or("no Windows on this PC to take its boot manager from")?;
-    let top = host::mount(&w.dev)?;
-    let mgr = efi::extents(&format!("{top}/{BOOTMGR}"))?;
-    Ok(vec![(BOOTMGR, Source::On(w.part.clone(), mgr)), (BCD, Source::Bytes(bcd::store(title, dev)?))])
+fn manager(title: &str, dev: &bcd::Dev) -> Result<Disk, String> {
+    let on = |d: host::Disk| {
+        let mgr = format!("{}/{BOOTMGR}", host::mount(&d.dev).ok()?);
+        rustix::fs::stat(&mgr).ok()?;
+        Some((efi::partition(&d.dev)?, mgr))
+    };
+    let (part, mgr) = host::disks()
+        .into_iter()
+        .filter(|d| d.fs == "vfat")
+        .find_map(on)
+        .ok_or("no Windows on this PC to take its boot manager from")?;
+    Ok(vec![(BOOTMGR, Source::On(part, efi::extents(&mgr)?)), (BCD, Source::Bytes(bcd::store(title, dev)?))])
 }
 
 /// The file's name without its extension.
@@ -137,8 +111,8 @@ fn title(file: &str) -> &str {
     name.rsplit_once('.').map_or(name, |n| n.0)
 }
 
-fn wim(found: &[Found], file: &str) -> Result<Disk, String> {
-    let mut disk = manager(found, title(file), &RAMDISK)?;
+fn wim(file: &str) -> Result<Disk, String> {
+    let mut disk = manager(title(file), &RAMDISK)?;
     let sdi = sdi(file).ok_or("no boot.sdi next to it or on Windows' partitions")?;
     let (sdi_part, sdi) = on_partition(&sdi)?;
     let (part, wim) = on_partition(file)?;
@@ -146,26 +120,26 @@ fn wim(found: &[Found], file: &str) -> Result<Disk, String> {
     Ok(disk)
 }
 
-fn vhd(found: &[Found], file: &str) -> Result<Disk, String> {
+fn vhd(file: &str) -> Result<Disk, String> {
     let (dev, mnt) = efi::device(file).ok_or("not on a disk partition")?;
     if !NTFS.contains(&efi::fs_type(file)) {
         return Err("Windows starts VHDs only from NTFS".into());
     }
     let path = file.strip_prefix(&mnt).ok_or("not under its mount point")?.replace('/', "\\");
-    manager(found, title(file), &bcd::Dev::Vhd(&partition(&dev)?, &path))
+    manager(title(file), &bcd::Dev::Vhd(&partition(&dev)?, &path))
 }
 
 /// The partition a file is on and where the file is there.
 fn on_partition(file: &str) -> Result<(Part, Vec<(u64, u64)>), String> {
     let (dev, _) = efi::device(file).ok_or(format!("{file}: not on a disk partition"))?;
-    let (part, _) = efi::partition(&dev).ok_or(format!("{dev}: not a partition the firmware knows"))?;
+    let part = efi::partition(&dev).ok_or(format!("{dev}: not a partition the firmware knows"))?;
     Ok((part, efi::extents(file)?))
 }
 
 /// A partition as the BCD names it: GPT by its and its disk's GUIDs, MBR by its offset and the disk's signature.
 fn partition(dev: &str) -> Result<bcd::Dev<'static>, String> {
-    let (part, _) = efi::partition(dev).ok_or(format!("{dev}: not a partition the firmware knows"))?;
-    let (disk, sector, _) = efi::disk(dev).ok_or(format!("{dev}: no disk"))?;
+    let part = efi::partition(dev).ok_or(format!("{dev}: not a partition the firmware knows"))?;
+    let (disk, sector) = efi::disk(dev).ok_or(format!("{dev}: no disk"))?;
     named(&part, &disk, sector)
 }
 
@@ -229,17 +203,13 @@ fn setup(file: &str) -> Result<Disk, String> {
         return Err("the ISO's path is too long for Windows Setup's helper".into());
     }
     let mut program = helper;
-    program.extend(psboot_wim::trailer::params(file_size(file), &path));
+    program.extend(psboot_wim::trailer::params(iso.iter().map(|e| e.1).sum(), &path));
     Ok(vec![
         (BOOTMGR, Source::On(part.clone(), loader)),
         (BCD, Source::Bytes(bcd::store("Windows Setup", &RAMDISK)?)),
         (SDI, Source::On(part.clone(), sdi)),
         (BOOT_WIM, Source::Wim(part, wim, program)),
     ])
-}
-
-fn file_size(p: &str) -> u64 {
-    rustix::fs::stat(p).map_or(0, |s| s.st_size as u64)
 }
 
 #[cfg(test)]

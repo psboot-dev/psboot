@@ -2,6 +2,7 @@
 //! IONVRAMV3Handler): banks of 64 KiB, the newest generation the live one, variables appended in it with their old
 //! copies marked deleted by clearing bits, so a flash bank is rewritten in place without an erase; a full bank
 //! goes to the next one, erased first, with the live variables alone.
+use crate::apfs::le32;
 use alloc::vec::Vec;
 
 pub const BANK: usize = 0x10000;
@@ -163,24 +164,16 @@ impl Nvram {
         Some(&v.value)
     }
 
-    fn drop_old(&mut self, guid: &[u8; 16], key: &[u8]) -> bool {
-        let mut had = false;
+    fn drop_old(&mut self, guid: &[u8; 16], key: &[u8]) {
         for v in self.bank_mut().vars.iter_mut().filter(|v| v.state == ADDED && &v.guid == guid && v.key == key) {
             v.state &= DELETED & IN_DELETED_TRANSITION;
-            had = true;
         }
-        had
     }
 
     pub fn set(&mut self, guid: &[u8; 16], key: &[u8], value: &[u8]) {
         self.drop_old(guid, key);
         let var = Var { state: ADDED, attrs: 0, guid: *guid, key: key.to_vec(), value: value.to_vec() };
         self.bank_mut().vars.push(var);
-    }
-
-    /// Whether there was one to remove.
-    pub fn remove(&mut self, guid: &[u8; 16], key: &[u8]) -> bool {
-        self.drop_old(guid, key)
     }
 
     /// Writes the live bank where it is, or the live variables to the next bank when they do not fit.
@@ -234,10 +227,6 @@ impl Nvram {
 /// The CRC-32 zlib and Apple's NVRAM use.
 fn crc32(b: &[u8]) -> u32 {
     !b.iter().fold(!0u32, |c, &x| (0..8).fold(c ^ x as u32, |c, _| (c >> 1) ^ (0xedb8_8320 & (c & 1).wrapping_neg())))
-}
-
-fn le32(b: &[u8], at: usize) -> u32 {
-    b.get(at..at + 4).map_or(0, |s| u32::from_le_bytes(s.try_into().unwrap()))
 }
 
 #[cfg(test)]
@@ -298,10 +287,6 @@ mod tests {
         assert_eq!((nv.live, m.1), (0, 0));
         assert_eq!(nv.get(&SYSTEM, b"alt-boot-volume"), Some(&b"d:e:f"[..]));
         assert_eq!(nv.bank().vars.len(), 2);
-        let mut nv = Nvram::parse(&m.0).unwrap();
-        assert!(nv.remove(&SYSTEM, b"alt-boot-volume"));
-        nv.apply(&mut m).unwrap();
-        assert_eq!(Nvram::parse(&m.0).unwrap().get(&SYSTEM, b"alt-boot-volume"), None);
     }
 
     /// Bank 0 (generation 3) with one variable, then bytes that are not 0xff: no room to add; bank 1 older.

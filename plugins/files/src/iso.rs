@@ -73,7 +73,7 @@ pub fn images() {
         let items = found
             .iter()
             .map(|(d, top, p)| {
-                let on = if d.label.is_empty() { name(&d.dev) } else { &d.label };
+                let on = titled(d);
                 if p.is_empty() {
                     let sub = format!("ISO image written to {}", d.dev);
                     return Item { title: on.into(), sub, icon: "disc".into(), ..Default::default() };
@@ -122,7 +122,7 @@ fn walk(top: &Top, dir: &str, depth: u32, out: &mut Vec<String>) {
 /// entry picked; the error, or None for Esc. Without a menu psboot knows, its files to pick a kernel from.
 pub fn boot(d: &Disk, top: &str, iso: &str) -> Option<String> {
     let (title, rel, mnt) = if iso.is_empty() {
-        (if d.label.is_empty() { name(&d.dev) } else { &d.label }, String::new(), top.to_string())
+        (titled(d), String::new(), top.to_string())
     } else {
         let rel = format!("/{}", iso.strip_prefix(top).unwrap_or(iso).trim_start_matches('/'));
         match host::mount(iso) {
@@ -181,6 +181,9 @@ pub fn boot(d: &Disk, top: &str, iso: &str) -> Option<String> {
         if cut(e) {
             host::tell(&format!("Cannot boot {}", e.title), &format!("{rel}: {SPACED}"));
             continue;
+        }
+        if let Err(e) = host::may_boot() {
+            return Some(e);
         }
         let files: Vec<String> = core::iter::once(&e.kernel).chain(&e.initrd).map_while(|f| file(f)).collect();
         if let Some(f) = core::iter::once(&e.kernel).chain(&e.initrd).nth(files.len()) {

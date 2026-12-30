@@ -331,6 +331,7 @@ impl Conn {
                             n => n,
                         };
                         send_all(&self.fd, &b[..n.map_err(|e| format!("TLS: {e}"))?])?;
+                        done = true;
                     } else if self.at == self.plain.len() && !self.eof {
                         more = true;
                     } else {

@@ -16,11 +16,11 @@ pub fn can(mnt: &str) -> bool {
 pub fn boot(d: &Disk, iso: &str, mnt: &str) -> String {
     host::busy(&format!("Finding {} on {}", name(iso), d.dev), "");
     let set = || {
-        let (part, _) = efi::partition(&d.dev).ok_or("not on a partition")?;
+        let part = efi::partition(&d.dev).ok_or("not on a partition")?;
         let extents = extents(iso)?;
         let file = block(&loader(mnt).ok_or("no EFI boot loader")?)?;
         check(&d.dev, iso, &extents, file.0)?;
-        Chain { part: &part, size: size_of(iso), file, extents: &extents }.set(&Vars(VARS))
+        Chain { part: &part, size: extents.iter().map(|e| e.1).sum(), file, extents: &extents }.set(&Vars(VARS))
     };
     efi::restart_after(|| {
         set().inspect_err(|e| host::log(&format!("cannot start {} through the firmware: {e}", name(iso))))?;

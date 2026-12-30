@@ -1,17 +1,16 @@
 //! For psboot's plugins: the firmware's variables in efivarfs, a restart into psboot-stub that has it start a
-//! file's image ([`Chain`], [`Files`]), and what the plugins that start a system after a restart share.
+//! file's image ([`Chain`], [`Files`]), and that restart.
 #![cfg_attr(not(test), no_std)]
 extern crate alloc;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use psboot_chain as chain;
+use psboot_plugin as host;
 use rustix::fs::{self as fs, IFlags, Mode, OFlags};
 use rustix::io::Errno;
 
-mod auto;
 mod file;
-pub use auto::{Cached, auto_id, auto_index, restart_after};
 pub use file::{block, check_magic, device, extents, find_any_case, fs_type, magic, open, within};
 
 /// The UEFI specification's own variables.
@@ -146,20 +145,19 @@ pub fn here() -> bool {
     !list(VARS).is_empty() && fs::stat(format!("{VARS}/VarToFile-b2ac5fc9-92b7-4acd-aeac-11e818c3130c")).is_err()
 }
 
-/// The partition `dev` as Linux sees it, and whether it is on USB.
-pub fn partition(dev: &str) -> Option<(Part, bool)> {
+/// The partition `dev` as Linux sees it.
+pub fn partition(dev: &str) -> Option<Part> {
     let sys = format!("/sys/class/block/{}", dev.rsplit('/').next()?);
     let uevent = read(&format!("{sys}/uevent"))?;
     let key = |k: &str| uevent.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('='));
     let num = |f: &str| read(&format!("{sys}/{f}"))?.trim().parse::<u64>().ok();
-    let (_, sector, usb) = disk(dev)?;
+    let (_, sector) = disk(dev)?;
     let at = |n: u64| n * 512 / sector;
-    let part = Part::new(key("PARTUUID")?, key("PARTN")?.parse().ok()?, at(num("start")?), at(num("size")?))?;
-    Some((part, usb))
+    Part::new(key("PARTUUID")?, key("PARTN")?.parse().ok()?, at(num("start")?), at(num("size")?))
 }
 
-/// The disk partition `dev` is on ("/dev/sda"), its logical block size, and whether it is on USB.
-pub fn disk(dev: &str) -> Option<(String, u64, bool)> {
+/// The disk partition `dev` is on ("/dev/sda"), and its logical block size.
+pub fn disk(dev: &str) -> Option<(String, u64)> {
     let link =
         fs::readlink(format!("/sys/class/block/{}", dev.rsplit('/').next()?), Vec::new()).ok()?.into_string().ok()?;
     let disk = link.rsplit('/').nth(1)?;
@@ -167,7 +165,19 @@ pub fn disk(dev: &str) -> Option<(String, u64, bool)> {
         .and_then(|s| s.trim().parse::<u64>().ok())
         .filter(|&s| s >= 512)
         .unwrap_or(512);
-    Some((format!("/dev/{disk}"), sector, link.contains("/usb")))
+    Some((format!("/dev/{disk}"), sector))
+}
+
+/// Runs `set`, which arms the firmware for the next start and says what it starts, then restarts; returns why
+/// it did not.
+pub fn restart_after(set: impl FnOnce() -> Result<String, String>) -> String {
+    match set() {
+        Ok(what) => {
+            host::log(&format!("booting {what}, after a restart"));
+            host::restart()
+        }
+        Err(e) => e,
+    }
 }
 
 fn read(p: &str) -> Option<String> {

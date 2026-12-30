@@ -47,7 +47,7 @@ impl Item {
             sub: s("sub"),
             value: s("value"),
             icon: s("icon"),
-            off: j.get("off") == Some(&Json::Bool(true)),
+            off: yes(j, "off"),
             role: ROLES.iter().find(|r| j.str("role") == Some(r.1)).map_or(Role::None, |r| r.0),
             os: SYSTEMS.iter().find(|o| j.str("os") == Some(o.1)).map_or(Os::None, |o| o.0),
         }
@@ -75,7 +75,7 @@ fn get_json(url: &str, to: &str, max: u64, headers: &[String]) -> String {
 }
 
 fn get_from(v: &Json) -> (String, String, u64, Vec<String>) {
-    (str_of(v, "url"), str_of(v, "to"), v.num("max").unwrap_or(0.0) as u64, words(v, "headers"))
+    (str_of(v, "url"), str_of(v, "to"), num(v, "max"), words(v, "headers"))
 }
 
 impl Root {
@@ -486,14 +486,9 @@ impl FromPlugin {
             "choose" => FromPlugin::Choose {
                 head: s("head"),
                 items: v.list("items").iter().map(Item::from).collect(),
-                default: v.num("default").unwrap_or(0.0) as usize,
+                default: num(v, "default") as usize,
             },
-            "ask" => FromPlugin::Ask {
-                label: s("label"),
-                note: s("note"),
-                text: s("text"),
-                secret: v.get("secret") == Some(&Json::Bool(true)),
-            },
+            "ask" => FromPlugin::Ask { label: s("label"), note: s("note"), text: s("text"), secret: yes(v, "secret") },
             "busy" => FromPlugin::Busy { text: s("text"), note: s("note") },
             "tell" => FromPlugin::Tell { label: s("label"), note: s("note") },
             "boot" => FromPlugin::Boot(Launch::from(v)?),
@@ -647,6 +642,7 @@ mod tests {
             Hook::Picked(Place::Advanced, "browse".into()),
             Hook::Prepare(boot.clone()),
             Hook::Stop,
+            Hook::Kexec,
             Hook::Thread("t".into()),
             Hook::Get { url: "https://a/b".into(), to: "/run/x".into(), max: 1 << 40, headers: vec![] },
             Hook::Get { url: "https://a".into(), to: "/x".into(), max: 1, headers: vec!["Accept: a/b".into()] },

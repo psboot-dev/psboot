@@ -30,8 +30,8 @@ impl Plugin for Uefi {
         }
         // What a plugin or a command boots has no id.
         let entry = (!b.id.is_empty()).then_some(b.dev.as_path());
-        match psboot_uboot::with_vars(entry, &b.initrd, &b.options.join(" "), Path::new(scratch::EFI)) {
-            Ok(Some((initrd, cmdline))) => exec_boot(b, &initrd, &cmdline),
+        match psboot_uboot::with_vars(entry, &b.initrd, Path::new(scratch::EFI)) {
+            Ok(Some(initrd)) => exec_boot(b, &initrd, &b.options.join(" ")),
             Ok(None) => {}
             Err(e) => log!("{e}: this boot's EFI variables are not saved"),
         }

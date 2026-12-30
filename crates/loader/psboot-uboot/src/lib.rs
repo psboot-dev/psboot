@@ -18,22 +18,18 @@ const INITRD: &str = "initrd";
 /// The most of U-Boot's variable file read.
 const VAR_FILE_MAX: u64 = 1 << 20;
 
-/// Under U-Boot's UEFI, the initrd and command line by which what boots saves the variables; the initrd may be one made in
-/// `tmp`. None under any other firmware. `entry`: the device of the root whose entry boots; none for a file that no entry
-/// names.
-pub fn with_vars(
-    entry: Option<&Path>,
-    initrd: &Path,
-    cmdline: &str,
-    tmp: &Path,
-) -> io::Result<Option<(PathBuf, String)>> {
+/// Under U-Boot's UEFI, `initrd` with what has the system it boots save the variables, made in `tmp`: its unit runs only
+/// in an initrd with systemd, not in Debian's initramfs-tools or Alpine's mkinitfs. None under any other firmware, and
+/// where nothing is to save them. `entry`: the device of the root whose entry boots; none for a file that no entry names.
+pub fn with_vars(entry: Option<&Path>, initrd: &Path, tmp: &Path) -> io::Result<Option<PathBuf>> {
     if !uboot() {
         return Ok(None);
     }
-    let (cmdline, more) = with_saver(store(entry).as_ref(), initrd, cmdline);
-    fs::create_dir_all(tmp)?;
     forget_in(tmp)?;
-    Ok(Some((initrd_and(initrd, &more, tmp)?, cmdline)))
+    let Some(at) = store(entry) else { return Ok(None) };
+    let more = saver(&at, fs::metadata(initrd)?.len())?;
+    fs::create_dir_all(tmp)?;
+    initrd_and(initrd, &more, tmp).map(Some)
 }
 
 /// Removes, wiped, the initrd [`with_vars`] left in `tmp`, which may have LUKS passphrases in it.
@@ -55,18 +51,10 @@ fn dir_below(root: &Path) -> String {
 /// The root psboot boots by default, once found ([`restore_from`]).
 static DEFAULT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-/// Where the variables are saved: [`DIR`] on the default root. An entry of another drive, or a file on one, boots with
-/// the same variables and leaves nothing on its own.
-struct Store {
-    /// For the saver: DIR, the UUID= of the file system it is on, and its btrfs subvolume.
-    at: Vec<String>,
-    /// DIR as the booted system sees it, where that has the root's own saver, `init`, and an entry of the root boots.
-    init: Option<String>,
-}
-
-/// The [`Store`], for a boot of the root `entry`'s ([`with_vars`]). None without a default root, and on a file system that a
-/// system which hibernated resumes to, while another boots.
-fn store(entry: Option<&Path>) -> Option<Store> {
+/// Where the variables are saved, for [`saver`]: [`DIR`] on the default root, the UUID= of its file system and its btrfs
+/// subvolume. An entry of another drive, or a file on one, boots with the same variables and leaves nothing on its own.
+/// None without a default root, and on a file system that a system which hibernated resumes to, while another boots.
+fn store(entry: Option<&Path>) -> Option<Vec<String>> {
     let dev = DEFAULT.lock().unwrap().clone()?;
     let own = entry == Some(&dev);
     let fs = psboot_blk::probe::probe(&dev).filter(|f| !f.uuid.is_empty())?;
@@ -81,32 +69,16 @@ fn store(entry: Option<&Path>) -> Option<Store> {
     }
     fs::create_dir_all(at()).ok()?;
     psboot_core::disk::peek_at(&dev, at(), false).ok()?;
-    let store = store_on(Path::new(at()), &fs.uuid, own);
+    let store = store_on(Path::new(at()), &fs.uuid);
     psboot_core::disk::umount(AT);
     Some(store)
 }
 
-/// The [`Store`] on the default root, mounted on `root`, its file system's UUID `uuid`; `own`: its entry boots.
-fn store_on(root: &Path, uuid: &str, own: bool) -> Store {
-    let rel = dir_below(root);
-    let dir = root.join(&rel);
-    let init = (own && dir.join("init").is_file()).then(|| format!("/{rel}"));
+/// [`store`] on the default root, mounted on `root`, its file system's UUID `uuid`.
+fn store_on(root: &Path, uuid: &str) -> Vec<String> {
     // The default subvolume, or the one with the entries: named for the save to mount the same one.
     let sub = psboot_core::disk::fs_root(root).filter(|r| r != "/");
-    let at = [Some(rel), Some(format!("UUID={uuid}")), sub].into_iter().flatten().collect();
-    Store { at, init }
-}
-
-/// The command line, and what follows the initrd, for the booted system to save the variables in `store`: its init as
-/// init=, else [`saver`]. The saver's unit runs only in an initrd with systemd: under another (Debian's
-/// initramfs-tools, Alpine's mkinitfs) the variables are not saved.
-fn with_saver(store: Option<&Store>, initrd: &Path, cmdline: &str) -> (String, Vec<u8>) {
-    let Some(store) = store else { return (cmdline.into(), vec![]) };
-    if let Some(init) = &store.init {
-        return (with_init(cmdline, init), vec![]);
-    }
-    let len = fs::metadata(initrd).map_or(0, |m| m.len());
-    (cmdline.into(), saver(&store.at, len).unwrap_or_default())
+    [Some(dir_below(root)), Some(format!("UUID={uuid}")), sub].into_iter().flatten().collect()
 }
 
 /// `initrd` with `more` after it, as `out`: copied, not read into memory.
@@ -115,11 +87,8 @@ fn append_to(initrd: &Path, more: &[u8], out: &Path) -> io::Result<()> {
     io::Write::write_all(&mut fs::File::options().append(true).open(out)?, more)
 }
 
-/// `initrd` with `more` after it, in `tmp` when there is more.
+/// `initrd` with `more` after it, in `tmp`.
 fn initrd_and(initrd: &Path, more: &[u8], tmp: &Path) -> io::Result<PathBuf> {
-    if more.is_empty() {
-        return Ok(initrd.to_path_buf());
-    }
     let out = tmp.join(INITRD);
     append_to(initrd, more, &out)?;
     Ok(out)
@@ -135,7 +104,7 @@ fn unit_arg(a: &str) -> String {
 }
 
 /// A cpio for after an initrd `len` bytes long: [`SCRIPT`] and a unit that has systemd in the initrd run
-/// `efivars setup at...`, which installs the unit saving the variables to [`Store::at`] in /run.
+/// `efivars setup at...`, which installs the unit saving the variables to `at` ([`store`]) in /run.
 fn saver(at: &[String], len: u64) -> io::Result<Vec<u8>> {
     let at = at.iter().map(|a| unit_arg(a)).collect::<Vec<_>>().join(" ");
     let unit = format!(
@@ -400,18 +369,6 @@ fn secure_boot_state(name: &str, guid: &str) -> bool {
     guid == SECURITY_DB || guid == SHIM || (guid == GLOBAL && GLOBAL_SECURITY.contains(&name))
 }
 
-/// `cmdline` with `seen`/init as its init=, the entry's own init= kept as EFIVARS_INIT=, which the kernel hands to init
-/// in its environment.
-fn with_init(cmdline: &str, seen: &str) -> String {
-    let mut args: Vec<String> = cmdline
-        .split_whitespace()
-        .map(|a| a.strip_prefix("init=").map_or_else(|| a.to_string(), |i| format!("EFIVARS_INIT={i}")))
-        .collect();
-    let at = args.iter().position(|a| a == "--").unwrap_or(args.len());
-    args.insert(at, format!("init={seen}/init"));
-    args.join(" ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,14 +389,6 @@ mod tests {
         assert!(!left.is_empty() && left.iter().all(|&b| b == 0));
         forget_in(&d).unwrap();
         fs::remove_dir_all(&d).unwrap();
-    }
-
-    #[test]
-    fn init_is_the_wrapper() {
-        assert_eq!(
-            with_init("root=/dev/vda rw init=/lib/sd -- single", "/boot/psboot"),
-            "root=/dev/vda rw EFIVARS_INIT=/lib/sd init=/boot/psboot/init -- single"
-        );
     }
 
     #[test]
@@ -573,20 +522,6 @@ mod tests {
         assert_eq!(fs::read_to_string(d.join("mounted")).unwrap(), mounted);
         assert_eq!(fs::read(at.join("boot/psboot/ubootefi.var")).unwrap(), b"VARS");
         fs::remove_dir_all(&d).unwrap();
-    }
-
-    #[test]
-    fn saved_on_the_default_root_whatever_boots() {
-        let d = std::env::temp_dir().join(format!("psboot-uboot-store-{}", std::process::id()));
-        fs::create_dir_all(d.join("boot/psboot")).unwrap();
-        fs::write(d.join("boot/psboot/init"), "").unwrap();
-        let at = ["boot/psboot", "UUID=1234-ABCD"];
-        for (own, init) in [(true, Some("/boot/psboot")), (false, None)] {
-            let s = store_on(&d, "1234-ABCD", own);
-            assert_eq!((&s.at[..2], s.init.as_deref()), (&at.map(String::from)[..], init));
-        }
-        fs::remove_dir_all(&d).unwrap();
-        assert_eq!(with_saver(None, &d, "quiet init=/lib/sd"), ("quiet init=/lib/sd".into(), vec![]));
     }
 
     #[test]
