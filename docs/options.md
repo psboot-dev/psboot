@@ -45,8 +45,9 @@ where that has neither, from the root the menu starts on:
 
 Windows, macOS, the firmware's setup, Restart and Shut down have systemd-boot's ids (`auto-windows`, `auto-osx`,
 `auto-reboot-to-firmware-setup`, `auto-reboot`, `auto-poweroff`) for `bootctl` and
-`systemctl reboot --boot-loader-entry=`; the last three only for one boot. `auto-windows` and `auto-osx` are there
-only with their plugins (`windows`, `apple`): without one the default is as if none was named.
+`systemctl reboot --boot-loader-entry=`; the last three only for one boot. [Other boot
+loaders](systemd-boot.md#other-boot-loaders) have ids too. On a Mac `auto-osx` is there only with the plugin `apple`:
+without it the default is as if none was named.
 
 | Option | |
 |---|---|

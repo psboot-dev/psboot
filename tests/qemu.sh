@@ -17,7 +17,8 @@
 #   HOSTAP=<build/hostap.sh's out>        network boot over Wi-Fi (mac80211_hwsim, hostapd, WPA3)
 #   UBOOT=<tests/u-boot.sh's out>         with STUB, under U-Boot's UEFI, which keeps no variables itself
 #   PSBOOT_FILES=<libpsboot_files.so>     the Advanced menu's Boot from file
-#   PSBOOT_WINDOWS=<libpsboot_windows.so> with OVMF, Windows by BootNext (its boot manager a UKI of the test's)
+#   PSBOOT_WINDOWS=<libpsboot_windows.so> with OVMF, PSBOOT_FILES and STUB, a WIM through Windows' boot manager (a UKI of
+#                                         the test's)
 #   LIMINE=<BOOTX64.EFI>                  with OVMF, a kernel booted by Limine 12
 #   PSBOOT_QEMU_PLUGIN=<libpsboot_qemu.so> with OVMF and STUB, a plugin boots the running psboot again with an archive
 #                                         of its own (default: beside PSBOOT_FILES)

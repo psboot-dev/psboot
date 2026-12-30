@@ -140,7 +140,7 @@ impl<'a> Mounted<'a> {
     }
 
     /// `rel` on the root, through no link that leads out of it ([`rooted::real`]).
-    fn real(self, rel: impl AsRef<Path>) -> Option<PathBuf> {
+    pub fn real(self, rel: impl AsRef<Path>) -> Option<PathBuf> {
         rooted::real(self.0, rel).ok()
     }
 
