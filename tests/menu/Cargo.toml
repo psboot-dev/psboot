@@ -1,6 +1,6 @@
 [package]
 name = "psboot-test-menu"
-version = "0.2.0-pre.3"
+version = "0.2.0-pre.4"
 edition = "2024"
 license = "Apache-2.0"
 publish = false

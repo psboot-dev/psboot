@@ -2,7 +2,7 @@
 # version) and whether the commit is that release's own tag.
 %global commit 0000000000000000000000000000000000000000
 %global snapshot 197001010000g0000000
-%global base 0.2.0~pre.3
+%global base 0.2.0~pre.4
 %global tagged 0
 # And these from the tree, for the bundled() Provides: kernel/version, build/versions.
 %global kernel 0
