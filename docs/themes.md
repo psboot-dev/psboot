@@ -54,7 +54,7 @@ the end of the line, so a value with `#`, spaces, commas, brackets or `${…}` i
 
 | | |
 |---|---|
-| `name { … }` | replaces the built-in node of that name; `classic` replaces `screen`, `class` and the four templates, and keeps the built-in `list` |
+| `name { … }` | replaces the built-in node of that name; `classic` replaces `screen`, `class` and the four templates, and keeps the built-in `list` and `steps` |
 | `+name { … }` | adds to it: a key given again gets the new value; inside, `+name { … }` goes into the first child of that name, `-name { … }` empties it first, and a plain `name { … }` is a new child |
 | `vars { … }` | adds to the variables, which `"${name}"` in any value is replaced by; theme.toml's win over theme.ui's, theme.ui's over the built-in's, and a value sees the variables before it |
 | `include "x.ui"` | that file, from the including file's directory; `-include` when it may be missing |
@@ -199,6 +199,22 @@ In it:
 | `image =` | `@glyph`, the entry's icon without its disc, in `tint` where it has one colour; `@mark/<id>`, that of an icon by id |
 | `when =` | `item.value`, `item.mark`; `item.section`, it begins a section; `item.on`, it is the one in use; `list.icons`, `list.on`, any row has an icon, is in use |
 | `__scroll__` | a panel beside `__menu__` (one that is a column), whose one child is as high of it as the part of the list that shows |
+
+A menu that is one of several steps (the installer's) is drawn from the node `steps`, which has a `list`'s parts, and
+the steps beside them; a `theme.ui` without it gets the built-in one with its own variables (`steps_rail`, `steps_line`,
+`steps_mark`, `steps_mark_text`, `steps_later`, `steps_part`, `steps_part_new`, `steps_part_free`). `-steps { }` leaves
+it out: those menus are then lists whose title says which step it is. In it:
+
+| | |
+|---|---|
+| `__steps__`, `template_step` | a panel for the steps; parameters `n`, `name`, `value` (what was chosen in it), states `@focus`, the step it is in, and `@off`, a later one; `when = step.done`, `step.value` |
+| `steps.title` | what they are the steps of |
+| `__tiles__`, `template_tile` | a grid in place of `__menu__`, for a step whose entries are tiles: `when = steps.tiles` |
+| `when = item.drive` | it begins a drive's entries: `drive`, `size`, parameters of `template_menuitem`, its name and size |
+| `__parts__`, `template_part`; `__legend__`, `template_legend` | in such an entry, the drive's partitions, as wide as their share, and the names of the large ones (parameter `text`); `@focus`, one the install makes, `@off`, free space |
+| `when = item.picks`, `__less__`, `__next__` | Left and Right change the entry's value: places a click does it on |
+| `template_hint` | the keys' hints, `@focus` the one that goes on |
+| `when = steps.done` | all are done |
 
 psboot's other screens are drawn from the tree too; a `theme.ui` without these nodes gets the built-in ones with its
 own variables:

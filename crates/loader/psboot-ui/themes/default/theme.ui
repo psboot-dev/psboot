@@ -611,3 +611,253 @@ list {
   }
 }
 
+
+# A menu that is one of a few steps, as the installer's: the steps down the left side, and beside them what is asked,
+# its answers as rows on a sheet or as tiles (`steps.tiles`), and the keys as buttons. A drive heads its rows with its
+# partitions as a bar.
+vars {
+  steps_rail = "alpha(${text}, 0.045)"
+  steps_line = "alpha(${text}, 0.11)"
+  steps_mark = "${ask_pick}"
+  steps_mark_text = "#ffffff"
+  steps_later = "alpha(${text}, 0.11)"
+  steps_part = "alpha(${text}, 0.42)"
+  steps_part_new = "${accent}"
+  steps_part_free = "alpha(${text}, 0.1)"
+}
+
+steps {
+  screen {
+    panel {
+      attach_left = 0 attach_top = 0 attach_bottom = 0 width = 23% fill = "${steps_rail}"
+      panel { attach_right = 0 attach_top = 0 attach_bottom = 0 width = 2 fill = "${steps_line}" }
+      text {
+        bind = steps.title attach_left = 14% attach_right = 24 attach_top = 104 font = "${font} 600 34" color = "${text}"
+      }
+      panel {
+        id = __steps__ attach_left = 8% attach_right = 8% attach_top = 204 direction = top_to_bottom space = 8
+      }
+    }
+    panel { id = __tools__ attach_top = 28 attach_right = 40 direction = left_to_right space = 6 }
+    panel {
+      attach_left = 29% attach_right = 6% attach_top = 100 attach_bottom = 250 direction = top_to_bottom
+      panel {
+        when = steps.done width = 100% height = 112
+        panel {
+          attach_left = 0 attach_top = 0 width = 84 height = 84 radius = full fill = "${steps_mark}"
+          image {
+            attach_hcenter = 0 attach_vcenter = 0 width = 72 height = 72 image = "@mark/check"
+            tint = "${steps_mark_text}"
+          }
+        }
+      }
+      text {
+        id = __title__ bind = menu.title width = 100% wrap = 2 font = "${font} 600 38" color = "${text}"
+      }
+      panel { when = menu.about width = 1 height = 8 }
+      text {
+        when = menu.about bind = menu.about width = 100% wrap = 6 font = "${font} 400 22" color = "${dim}"
+      }
+      panel { id = __notes__ when = notes direction = top_to_bottom }
+      panel { width = 1 height = 32 }
+      panel {
+        id = __bar__ when = bar width = 100% direction = top_to_bottom
+        panel {
+          width = 100% height = 132
+          text {
+            bind = bar.step attach_top = 0 attach_left = 0 attach_right = 0 font = "${font} 400 24" color = "${text}"
+          }
+          progressbar {
+            bind = bar.part attach_top = 48 attach_left = 0 attach_right = 0 height = 12 radius = full
+            track = "${ring_track}" color = "${ring}"
+          }
+          text {
+            bind = bar.says attach_top = 72 attach_left = 0 attach_right = 0 font = "${font} 400 22" color = "${dim}"
+          }
+        }
+      }
+      panel {
+        when = "!steps.tiles" width = 100% radius = 22 fill = "${list_fill}" stroke = "${list_stroke}"
+        stroke_width = 1.5 shadow = "${tile_shadow}"
+        panel {
+          id = __menu__ margin_left = 12 margin_right = 12 margin_top = 12 margin_bottom = 12 width = 100%
+          max_height = 590 direction = top_to_bottom space = 2
+        }
+        panel {
+          id = __scroll__ attach_right = 4 attach_top = 18 attach_bottom = 18 width = 4
+          panel { width = 4 height = 1 radius = full fill = "${list_scroll}" }
+        }
+      }
+      panel {
+        when = steps.tiles width = 100% height = 1 extend = 1
+        grid {
+          id = __tiles__ attach_left = 0 attach_right = 0 attach_top = 0 attach_bottom = 0 cell_width = 228
+          cell_height = 252 space = 14 shrink = "1 0.85 0.72 0.6 0.5" place = 0 rows_align = left
+        }
+      }
+    }
+    text {
+      bind = picked.root attach_left = 29% attach_right = 6% attach_bottom = 146 wrap = 3 font = "${font} 400 22"
+      color = "${text}"
+    }
+    text {
+      id = __timeout__ when = countdown bind = countdown.text attach_left = 29% attach_bottom = 80
+      font = "${font} 400 22" color = "${dim}"
+    }
+    panel { id = __hints__ attach_bottom = 56 attach_right = 6% direction = left_to_right space = 14 }
+  }
+
+  template_step {
+    panel {
+      width = 100% height = 68 radius = 13 parameters = "n=number.text:name=name.text:value=value.text"
+      fill@focus = "linear(180, ${tile_top}, ${tile_bottom})" stroke@focus = "${tile_stroke}" stroke_width = 1.5
+      panel {
+        attach_left = 14 attach_vcenter = 0 width = 36 height = 36 radius = full fill = "${steps_mark}"
+        fill@off = "${steps_later}"
+        image {
+          when = step.done attach_hcenter = 0 attach_vcenter = 0 width = 32 height = 32 image = "@mark/check"
+          tint = "${steps_mark_text}"
+        }
+        text {
+          id = number when = "!step.done" attach_hcenter = 0 attach_vcenter = 0 font = "${font} 600 19"
+          color = "${steps_mark_text}" color@off = "${dim}"
+        }
+      }
+      panel {
+        attach_left = 64 attach_right = 8 attach_vcenter = 0 direction = top_to_bottom
+        text {
+          id = name width = 100% font = "${font} 400 24" font@focus = "${font} 600 24" color = "${text}"
+          color@off = "${dim}"
+        }
+        text { id = value when = step.value width = 100% font = "${font} 400 18" color = "${dim}" }
+      }
+    }
+  }
+
+  template_tile {
+    panel {
+      parameters = "title=name.text:root=note.text:value=value.text" width = 228 height = 252 radius = 26
+      fill = "none" fill@hover = "${hover}" fill@selected = "linear(180, ${tile_top}, ${tile_bottom})"
+      stroke = "none" stroke@selected = "${tile_stroke}" stroke_width = 1.5 shadow = "none"
+      shadow@selected = "${tile_shadow}"
+      image { attach_hcenter = 0 attach_top = 34 width = 108 height = 108 image = "@entry" filter@off = grey }
+      image {
+        id = __warn__ when = item.warn attach_left = 150 attach_top = 110 width = 40 height = 40 image = "@warning"
+      }
+      text {
+        id = name attach_top = 158 attach_left = 8 attach_right = 8 align = center font = "${font} 400 23"
+        font@selected = "${font} 600 23" color = "${text}" color@off = "${dim}"
+      }
+      text {
+        id = value when = item.value attach_top = 192 attach_left = 8 attach_right = 8 align = center
+        font = "${font} 400 18" color = "${dim}"
+      }
+    }
+  }
+
+  template_menuitem {
+    panel {
+      width = 100% direction = top_to_bottom
+      parameters = "title=name.text:section=section.text:value=value.text:drive=drive.text:drive_value=size.text"
+      panel {
+        when = item.section width = 100% height = 50
+        text {
+          id = section attach_left = 20 attach_bottom = 8 font = "${font} 600 17" color = "${dim}" tracking = 0.4
+        }
+      }
+      panel {
+        when = item.drive width = 100% direction = top_to_bottom margin_left = 20 margin_right = 22
+        panel {
+          width = 100% height = 56 direction = left_to_right
+          panel {
+            width = 48 height = 56
+            image {
+              attach_left = 0 attach_vcenter = 0 width = 32 height = 32 image = "@mark/disk" tint = "${text}"
+            }
+          }
+          text {
+            id = drive extend = 1 shrink = 1 valign = center font = "${font} 600 23" color = "${text}"
+          }
+          text { id = size valign = center margin_left = 20 font = "${font} 400 20" color = "${dim}" }
+        }
+        panel { id = __parts__ width = 100% height = 36 direction = left_to_right }
+        panel { id = __legend__ width = 100% height = 44 direction = left_to_right space = 28 }
+      }
+      panel {
+        width = 100% height = 58 radius = 13
+        fill = "none" fill@hover = "${hover}" fill@selected = "${list_pick}"
+        stroke = "none" stroke@selected = "${list_pick_stroke}" stroke_width = 1.5
+        panel {
+          attach_left = 20 attach_top = 0 attach_bottom = 0 attach_right = 22 direction = left_to_right
+          panel {
+            when = list.icons width = 48 height = 58
+            image {
+              attach_left = 0 attach_vcenter = 0 width = 32 height = 32 image = "@glyph" tint = "${text}"
+              tint@off = "${dim}"
+            }
+          }
+          text {
+            id = name extend = 1 shrink = 1 valign = center font = "${font} 400 23" font@selected = "${font} 600 23"
+            color = "${text}" color@off = "${dim}"
+          }
+          image {
+            id = __warn__ when = item.warn valign = center margin_left = 12 width = 26 height = 26 image = "@warning"
+          }
+          text {
+            id = __less__ when = item.picks valign = center margin_left = 20 width = 40 align = center text = "←"
+            font = "${font} 400 22" color = "${dim}" color@selected = "${text}"
+          }
+          panel {
+            when = item.value height = 58 margin_left = 6 margin_right = 6
+            text {
+              id = value attach_left = 0 attach_vcenter = 0 font = "${font} 400 20" color = "${dim}"
+              color@selected = "${text}"
+            }
+          }
+          text {
+            id = __next__ when = item.picks valign = center width = 40 align = center text = "→"
+            font = "${font} 400 22" color = "${dim}" color@selected = "${text}"
+          }
+        }
+      }
+    }
+  }
+
+  # `width` is how much of the drive it is.
+  template_part {
+    panel {
+      height = 100%
+      panel {
+        attach_left = 0 attach_right = 3 attach_top = 0 attach_bottom = 0 radius = 5 fill = "${steps_part}"
+        fill@focus = "${steps_part_new}" fill@off = "${steps_part_free}"
+      }
+    }
+  }
+
+  template_legend {
+    panel {
+      valign = center direction = left_to_right space = 9 parameters = "text=name.text"
+      panel {
+        valign = center width = 12 height = 12 radius = 3 fill = "${steps_part}" fill@focus = "${steps_part_new}"
+        fill@off = "${steps_part_free}"
+      }
+      text { id = name valign = center font = "${font} 400 18" color = "${dim}" }
+    }
+  }
+
+  template_hint {
+    panel {
+      height = 56 radius = 13 direction = left_to_right parameters = "button=b.image:key=k.text:what=w.text"
+      fill = "${ask_choice}" fill@hover = "${ask_choice_hover}" fill@focus = "${ask_pick}"
+      panel {
+        margin_left = 20 margin_right = 24 valign = center direction = left_to_right space = 10
+        image { id = b when = pad valign = center height = 26 tint = "${text}" tint@focus = "${ask_pick_text}" }
+        text {
+          id = k valign = center font = "${font} 400 20" color = "${dim}"
+          color@focus = "alpha(${ask_pick_text}, 0.75)"
+        }
+        text { id = w valign = center font = "${font} 600 22" color = "${text}" color@focus = "${ask_pick_text}" }
+      }
+    }
+  }
+}

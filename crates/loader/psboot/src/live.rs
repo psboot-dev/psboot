@@ -51,7 +51,7 @@ impl Plugin for Live {
 
     fn picked(&self, _place: Place, _n: usize) -> Picked {
         log!("{ITEM}");
-        flow(&mut Ui(None), &install::found, &mut boot);
+        flow(&mut Ui::default(), &install::found, &mut boot);
         Picked::Nothing
     }
 }
@@ -293,7 +293,7 @@ mod tests {
             squashfs: vec!["root.0.squashfs".into()],
             ..Description::default()
         };
-        let known = [Known { name: "Bazzite".into(), image: "ghcr.io/o/bazzite:stable".into() }];
+        let known = [Known::new("ghcr.io/o/bazzite:stable", "Bazzite")];
         let l = [
             layout("a", Some(live("ghcr.io/o/bazzite:stable", 'a'))),
             layout("b", None),

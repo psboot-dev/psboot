@@ -168,10 +168,13 @@ pub(crate) const MORE: u8 = 16;
 /// Its bar is up: Esc cancels what is being done.
 pub(crate) const CANCEL: u8 = 32;
 
+/// Left and Right change the entry picked.
+pub(crate) const PICKS: u8 = 64;
+
 /// A menu's `state` with what the item `picked` adds to it.
 pub(crate) fn on_item(state: u8, picked: Option<&Item>) -> u8 {
     let of = |is: fn(&Item) -> bool, bit| if picked.is_some_and(is) { bit } else { 0 };
-    state | of(|i| i.edit, EDIT) | of(|i| i.more, MORE)
+    state | of(|i| i.edit, EDIT) | of(|i| i.more, MORE) | of(|i| !i.picks.is_empty(), PICKS)
 }
 
 pub(crate) const MENU: Screen<Key> = Screen {
@@ -194,6 +197,7 @@ pub(crate) const MENU: Screen<Key> = Screen {
     hints: &[
         hint(&[Key::Up, Key::Down, Key::Left, Key::Right], "← →", "choose").unless(LIST),
         hint(&[Key::Up, Key::Down], "↑ ↓", "choose").when(LIST),
+        hint(&[Key::Right, Key::Left], "← →", "change").when(PICKS),
         hint(&[Key::Boot], "Enter", "boot").unless(BACK | LIST),
         hint(&[Key::Boot], "Enter", "pick").when(BACK),
         hint(&[Key::Boot], "Enter", "pick").when(LIST).unless(BACK),

@@ -2,7 +2,7 @@
 //! (psboot_images::installer): the image in a new partition in a drive's free space, sized here, nothing on another
 //! partition changed but, on a Mac's disk, the number of those after it, composefs's boot files on psboot's ESP
 //! beside psboot's. What deletes such a partition again is [`super::remove`].
-use super::{ByHand, Drive, Installer, Line, Room, Screens, Target, line, size};
+use super::{ByHand, Drive, Installer, Room, Target, size};
 use crate::log;
 use crate::stores::{part_node, with_store};
 use psboot_blk::drives::{Partition, Table};
@@ -22,16 +22,11 @@ use std::sync::OnceLock;
 
 /// The least free space offered: room for an image's deployment and an update's beside it.
 pub(crate) const MIN: u64 = 16 << 30;
-/// GB offered besides all and half of the free space, where they fit: decimal, as drives are sold.
-const SIZES: [u64; 6] = [30, 60, 120, 250, 500, 1000];
+/// GiB offered besides all of the free space, where they fit: each is a round number of GB, 20 GB to 8.0 TB.
+const SIZES: [u64; 19] =
+    [19, 28, 47, 56, 84, 112, 140, 186, 233, 326, 466, 652, 932, 1397, 1863, 2794, 3726, 5588, 7451];
 /// The settings an install follows.
 const SETTINGS: &str = "/run/psboot-install.conf";
-
-/// How a drive is divided: by the installer, in free space with that many GiB, or by hand.
-pub(crate) enum How {
-    Auto(Option<u64>),
-    ByHand,
-}
 
 pub(crate) struct Free {
     /// Its config's images; none: psboot's own list.
@@ -167,29 +162,9 @@ pub(crate) fn targets(drives: &[Drive]) -> Vec<Target> {
     drives.iter().filter_map(target).collect()
 }
 
-/// (title, line under it, GiB: None for all) of the sizes offered for `free` bytes: all of it, half of it, and
-/// [`SIZES`] from [`MIN`] up to less than it.
-pub(crate) fn sizes(free: u64) -> Vec<(String, String, Option<u64>)> {
-    let mut v = vec![("All of it".to_string(), size(free), None)];
-    let half = (free / 2) >> 30;
-    if half << 30 >= MIN {
-        v.push(("Half of it".into(), size(half << 30), Some(half)));
-    }
-    let gib = |gb: u64| (gb * 1_000_000_000).div_ceil(1 << 30);
-    for g in SIZES.map(gib).into_iter().filter(|&g| g << 30 >= MIN && g << 30 < free && g != half) {
-        v.push((size(g << 30), String::new(), Some(g)));
-    }
-    v
-}
-
-/// The new partition's size of `free` bytes, in GiB, None for all of it, or, where the drive can be divided
-/// `by_hand`, that; None: Esc.
-pub(crate) fn how_much(s: &mut dyn Screens, free: u64, by_hand: bool) -> Option<How> {
-    let choices = sizes(free);
-    let mut lines: Vec<Line> = choices.iter().map(|(t, sub, _)| line(t, "", "disk").value(sub)).collect();
-    lines.extend(by_hand.then(super::hand::item));
-    let n = s.choose("Size of the new partition", &lines, 0)?;
-    Some(choices.get(n).map_or(How::ByHand, |c| How::Auto(c.2)))
+/// The GiB offered for a new partition in `free` bytes, None for all of it, the last.
+pub(crate) fn sizes(free: u64) -> Vec<Option<u64>> {
+    SIZES.into_iter().filter(|g| g << 30 < free).map(Some).chain([None]).collect()
 }
 
 /// `s` in `max` bytes: whole, else up to the last - or _ that leaves it so ("almalinux-base" in 12 is "almalinux"),

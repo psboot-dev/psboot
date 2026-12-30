@@ -508,6 +508,7 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
         rows: g.below(2) == 0,
         rows_most: g.below(5),
         list: g.below(2) == 1,
+        steps: None,
     };
     let entries: Vec<Entry> =
         items.iter().map(|it| Entry { title: it.title.clone(), classes: vec![], command: Action::Choose }).collect();

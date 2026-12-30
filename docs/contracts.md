@@ -68,7 +68,7 @@ The settings' keys (`psboot_images::settings`). The first line of a key counts; 
 | `wifi_ssid`, `wifi_psk` | The Wi-Fi to join. |
 
 psboot-install's own config, `/etc/psboot/install.conf` in psboot's initramfs (the install set's
-`PSBOOT_INSTALLER_CONF`), has the same form. psboot reads its `image=REFERENCE NAME` lines, the images its menu names in
+`PSBOOT_INSTALLER_CONF`), has the same form. psboot reads its `image=REFERENCE SYSTEM / DESKTOP` lines, the images its menu names in
 place of its own (`crates/lib/psboot-images/src/known`), and no other.
 
 `psbootctl setup [ROOT]` runs `setup [ROOT] [--force]` of `usr/lib/psboot/psboot-install` in psboot.efi's initramfs, with

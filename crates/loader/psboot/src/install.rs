@@ -85,11 +85,17 @@ impl Plugin for Install {
                 let boot = &mut live::boot;
                 let live = live::offered(policy().typed_boot, live::init()).then_some(boot as flow::Boots);
                 let net = net();
-                flow(&mut Ui(None), i, &found, net.as_deref(), live)
+                flow(&mut Ui::default(), i, &found, net.as_deref(), live)
             }
             Item::Partition => {
                 let net = net().is_some();
-                partition::partition_flow(&mut Ui(None), i, &found::drives, net, (&remove::system, &remove::on_esp))
+                partition::partition_flow(
+                    &mut Ui::default(),
+                    i,
+                    &found::drives,
+                    net,
+                    (&remove::system, &remove::on_esp),
+                )
             }
         };
         match outcome {

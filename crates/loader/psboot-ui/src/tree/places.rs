@@ -7,12 +7,17 @@ use super::node::{BUILT_MAX, Node};
 use super::screen::said;
 use super::state::{self, FOCUS, HOVER, OFF, WARN};
 use super::value::{Kind, Sheet, set_parm};
-use crate::menu::{BarAt, Item, MARKS};
+use crate::menu::{BarAt, Item, MARKS, PartKind, Steps};
 
 /// The most notes, hints and corner tools put in their places.
 pub const NOTES_MAX: usize = 8;
 pub const HINTS_MAX: usize = 12;
 pub const TOOLS_MAX: usize = 16;
+/// The most steps shown, and the most partitions of a drive.
+pub const STEPS_MAX: usize = 12;
+pub const PARTS_MAX: usize = 24;
+/// The least of a bar a partition takes, so that it is seen.
+const PART_LEAST: f64 = 0.012;
 /// The most places of one kind that get the notes.
 pub const PLACES_MAX: usize = 4;
 
@@ -23,6 +28,7 @@ pub const REQUIRED: [&str; 5] = ["__title__", "__notes__", "__hints__", "__timeo
 pub const BINDS: &[(&str, Bound)] = &[
     ("menu.title", Bound::Text),
     ("menu.about", Bound::Text),
+    ("steps.title", Bound::Text),
     ("picked.title", Bound::Text),
     ("picked.root", Bound::Text),
     ("countdown.seconds", Bound::Text),
@@ -63,8 +69,10 @@ pub(crate) struct Now<'a> {
     pub rows: bool,
     /// The most rows any entry's root takes under its name, 0 to 3.
     pub rows_most: usize,
-    /// The entries are a list: the root's `list` is what is filled.
+    /// The entries are a list: the root's `list` or `steps` is what is filled.
     pub list: bool,
+    /// [`crate::Menu::steps`], where the root's `steps` is what is filled.
+    pub steps: Option<&'a Steps>,
 }
 
 /// Whether item `i` begins a section: it has one, and the item before has another.
@@ -73,7 +81,19 @@ fn heads(items: &[Item], i: usize) -> bool {
     !of(i).is_empty() && (i == 0 || of(i - 1) != of(i))
 }
 
+/// Whether item `i` is the first on its drive.
+fn on_drive(items: &[Item], i: usize) -> bool {
+    let of = |i: usize| items.get(i).and_then(|it| it.drive.as_ref()).map(|d| &d.name);
+    of(i).is_some() && (i == 0 || of(i - 1) != of(i))
+}
+
 impl Now<'_> {
+    /// The step of `item`, past the entries as [`fill`] counts them: its place, and what was chosen in it.
+    fn step(&self, item: Option<usize>) -> Option<(usize, &Steps, &str)> {
+        let (i, s) = (item?.checked_sub(self.items.len())?, self.steps?);
+        s.names.get(i).map(|n| (i, s, n.1.as_str()))
+    }
+
     /// A flag of [`state::FLAGS`], in item `item` or outside any.
     fn flag(&self, name: &str, item: Option<usize>) -> bool {
         match name {
@@ -84,6 +104,12 @@ impl Now<'_> {
             "item.section" => item.is_some_and(|i| heads(self.items, i)),
             "item.value" => item.and_then(|i| self.items.get(i)).is_some_and(|it| !it.value.is_empty()),
             "item.mark" => item.and_then(|i| self.items.get(i)).is_some_and(|it| !it.marks.is_empty()),
+            "item.drive" => item.is_some_and(|i| on_drive(self.items, i)),
+            "item.picks" => item.and_then(|i| self.items.get(i)).is_some_and(|it| !it.picks.is_empty()),
+            "step.done" => self.step(item).is_some_and(|(i, s, _)| i < s.at),
+            "step.value" => self.step(item).is_some_and(|(_, _, v)| !v.is_empty()),
+            "steps.done" => self.steps.is_some_and(|s| s.at >= s.names.len()),
+            "steps.tiles" => self.steps.is_some_and(|s| s.tiles),
             "list.icons" => self.items.iter().any(|it| !it.look.ids.is_empty() || it.look.icon.is_some()),
             "list.on" => self.items.iter().any(|it| it.on),
             "menu.back" => self.back,
@@ -105,6 +131,7 @@ impl Now<'_> {
         match name {
             "menu.title" => self.title.to_string(),
             "menu.about" => self.about.to_string(),
+            "steps.title" => self.steps.map(|s| s.title.clone()).unwrap_or_default(),
             "picked.title" => picked.map(|it| it.title.clone()).unwrap_or_default(),
             "picked.root" => {
                 picked.map(|it| if self.list { it.root.clone() } else { it.said().to_string() }).unwrap_or_default()
@@ -211,10 +238,39 @@ fn each_outside(n: &Node, id: &str, skip: &[usize], path: &mut Vec<usize>, out: 
 /// its `places`, else the one in its screen or item template. The same for its `list`. Returns a line for each.
 pub fn graft(root: &mut Node, base: &Node) -> Vec<String> {
     let mut said = graft_in(root, base, base);
-    if let (Some(l), Some(b)) = (root.children.iter_mut().find(|c| c.name == "list"), base.child("list")) {
-        said.extend(graft_in(l, b, base).into_iter().map(|s| format!("list: {s}")));
+    for name in ["list", "steps"] {
+        if let (Some(l), Some(b)) = (root.children.iter_mut().find(|c| c.name == name), base.child(name)) {
+            said.extend(graft_in(l, b, base).into_iter().map(|s| format!("{name}: {s}")));
+        }
     }
     said
+}
+
+/// The node `steps` with its tiles in the place of its rows: `__tiles__` as its `__menu__`, `template_tile` as its
+/// `template_menuitem`.
+pub fn tiled(steps: &Node) -> Node {
+    let mut n = steps.clone();
+    if n.child("template_tile").is_none() || n.find_id("__tiles__").is_none() {
+        return n;
+    }
+    for (was, id) in [("__menu__", ""), ("__tiles__", "__menu__")] {
+        if let Some(at) = n.find_id(was).and_then(|p| n.at_mut(&p)) {
+            at.set("id", id);
+        }
+    }
+    n.children.retain(|c| c.name != "template_menuitem");
+    if let Some(t) = n.children.iter_mut().find(|c| c.name == "template_tile") {
+        t.name = "template_menuitem".into();
+    }
+    n
+}
+
+/// How much of a bar each of `sizes` takes, of 1, none too little to be seen.
+fn shares(sizes: &[u64]) -> Vec<f64> {
+    let all = sizes.iter().map(|&s| s as f64).sum::<f64>().max(1.0);
+    let v: Vec<f64> = sizes.iter().map(|&s| (s as f64 / all).max(PART_LEAST)).collect();
+    let sum = v.iter().sum::<f64>().max(1.0);
+    v.into_iter().map(|p| p / sum).collect()
 }
 
 fn graft_in(root: &mut Node, base: &Node, all: &Node) -> Vec<String> {
@@ -311,6 +367,10 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
                 set_parm(n, k, &format!("@mark/{m}"));
             }
         }
+        if let Some(d) = &it.drive {
+            set_parm(n, "drive", &d.name);
+            set_parm(n, "drive_value", &d.value);
+        }
         let bits = if it.off { OFF } else { 0 } | if it.warn { WARN } else { 0 };
         state::add(n, bits);
         // The warning mark is psboot's own picture unless the theme names one.
@@ -329,6 +389,7 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
         room = room.saturating_sub(each);
         !full
     };
+    let mut steps = vec![];
     let mut notes = vec![];
     each_outside(&menu.screen, "__notes__", &menu.menu, &mut vec![], &mut notes);
     if let Some(t) = root.child("template_note") {
@@ -347,14 +408,36 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
             }
         }
     }
+    let own = now.steps.and_then(|_| root.child("steps"));
+    if let (Some(s), Some(own)) = (now.steps, own) {
+        drives(menu, own, now, &mut fits);
+        if let Some(at) = find_outside(&menu.screen, "__steps__", &menu.menu)
+            && let Some(t) = own.child("template_step").and_then(|t| t.children.first())
+            && let Some(target) = menu.screen.at_mut(&at)
+        {
+            for (i, (name, value)) in s.names.iter().enumerate().take(STEPS_MAX).take_while(|_| fits(t.count())) {
+                let mut c = t.clone();
+                set_parm(&mut c, "n", &(i + 1).to_string());
+                set_parm(&mut c, "name", name);
+                set_parm(&mut c, "value", value);
+                state::add(&mut c, if i == s.at { FOCUS } else { 0 } | if i > s.at { OFF } else { 0 });
+                steps.push(([&at[..], &[target.children.len()]].concat(), now.items.len() + i));
+                target.children.push(c);
+            }
+        }
+    }
     let mut hints = vec![];
     if let Some(at) = find_outside(&menu.screen, "__hints__", &menu.menu)
-        && let Some(t) = root.child("template_hint")
+        && let Some(t) = own.and_then(|o| o.child("template_hint")).or(root.child("template_hint"))
         && let Some(target) = menu.screen.at_mut(&at)
     {
         let each: usize = t.children.iter().map(Node::count).sum();
         let shown = now.hints.iter().take(HINTS_MAX).take_while(|_| fits(each)).count();
-        for (place, k) in super::ask::clones(target, &t.children, &now.hints[..shown], None, false) {
+        for (place, k) in super::ask::clones(target, &t.children, &now.hints[..shown], None, own.is_some()) {
+            // Beside the steps they are buttons, the one that goes on lit.
+            if own.is_some() && now.hints.iter().any(|h| h.place == place && h.key == "Enter") {
+                state::add(&mut target.children[k], FOCUS);
+            }
             hints.push((place, [&at[..], &[k]].concat()));
         }
     }
@@ -372,13 +455,49 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
             }
         }
     }
-    let items: Vec<(Vec<usize>, usize)> = menu.items.iter().enumerate().map(|(i, it)| (it.path.clone(), i)).collect();
+    let own = menu.items.iter().enumerate().map(|(i, it)| (it.path.clone(), i));
+    let items: Vec<(Vec<usize>, usize)> = own.chain(steps).collect();
     let mut unknown = vec![];
     walk(&mut menu.screen, &mut vec![], None, &items, sheet, root.child("vars"), now, &mut unknown);
     for u in unknown {
         said(theme, &u);
     }
     hints
+}
+
+/// The partitions of each drive in its heading's `__parts__`, as `steps`' `template_part`, and those with a name under
+/// it in `__legend__`, as its `template_legend`: as the picked entry has them where it is on that drive.
+fn drives(menu: &mut Menu, steps: &Node, now: &Now, fits: &mut dyn FnMut(usize) -> bool) {
+    let of = |name| steps.child(name).and_then(|t| t.children.first());
+    for (i, placed) in menu.items.iter().enumerate().filter(|(i, _)| on_drive(now.items, *i)) {
+        let Some(own) = &now.items[i].drive else { continue };
+        let on = |it: &&Item| it.drive.as_ref().is_some_and(|d| d.name == own.name) && !it.parts.is_empty();
+        let parts = now.items.get(now.sel).filter(on).map_or(&own.parts, |it| &it.parts);
+        let parts = &parts[..parts.len().min(PARTS_MAX)];
+        let shares = shares(&parts.iter().map(|p| p.size).collect::<Vec<_>>());
+        let Some(n) = menu.screen.at_mut(&placed.path) else { continue };
+        for (id, name) in [("__parts__", "template_part"), ("__legend__", "template_legend")] {
+            let (Some(t), Some(at)) = (of(name), n.find_id(id).and_then(|p| n.at_mut(&p))) else { continue };
+            let bar = id == "__parts__";
+            for (p, share) in parts.iter().zip(&shares).filter(|(p, _)| bar || !p.name.is_empty()) {
+                if !fits(t.count()) {
+                    return;
+                }
+                let mut c = t.clone();
+                match bar {
+                    true => c.set("width", &format!("{:.3}%", share * 100.0)),
+                    false => set_parm(&mut c, "text", &p.name),
+                }
+                let bits = match p.kind {
+                    PartKind::Kept => 0,
+                    PartKind::New => FOCUS,
+                    PartKind::Free => OFF,
+                };
+                state::add(&mut c, bits);
+                at.children.push(c);
+            }
+        }
+    }
 }
 
 /// Binds and `when` on `n` and its subtree; `item` is the item it is in.
@@ -539,6 +658,7 @@ mod tests {
             rows: false,
             rows_most: 0,
             list: false,
+            steps: None,
         }
     }
 

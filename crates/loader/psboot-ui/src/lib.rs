@@ -57,7 +57,7 @@ use sys::{
     screen, screen_tty, serial, settle, size,
 };
 
-pub use menu::{Bar, Choice, Item, Menu, Os, Role, Typed, choose, leave, let_go};
+pub use menu::{Bar, Choice, Drive, Item, Menu, Os, Part, PartKind, Pick, Role, Steps, Typed, choose, leave, let_go};
 pub use typing::{Console, Edited, ask, edit, edit_entry, secret, secret_or_skip};
 
 /// The themes installed, and the one the menu uses.

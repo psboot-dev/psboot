@@ -5,7 +5,7 @@ use crate::Look;
 use crate::gfx::{Area, Canvas, Rect};
 use crate::icons::{self, Sprite};
 use crate::input::Key;
-use crate::menu::along;
+use crate::menu::{Steps, along};
 use crate::pad::Profile;
 use crate::styled::Style;
 use crate::theme::Theme;
@@ -38,6 +38,8 @@ pub(crate) struct Layout {
     pub(crate) tree_bar: Option<crate::tree::screen::BarDrawn>,
     /// The marks on the entries with more to pick from, for a click.
     pub(crate) marks: Vec<(usize, Rect)>,
+    /// What turns an entry's picks back (false) or on, for a click.
+    pub(crate) turns: Vec<(usize, bool, Rect)>,
 }
 
 /// A bar's place: its top, and the picture under it.
@@ -138,6 +140,8 @@ pub(crate) struct Cache {
     pub(crate) pointer: Option<(f32, f32)>,
     /// What the menu has under its title ([`crate::Menu::about`]).
     pub(crate) about: String,
+    /// [`crate::Menu::steps`].
+    pub(crate) steps: Option<Steps>,
 }
 
 /// An item's icon, and what it was made for.
