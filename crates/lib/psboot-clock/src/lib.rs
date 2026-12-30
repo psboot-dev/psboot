@@ -137,7 +137,7 @@ pub fn answer_date(head: &[u8]) -> Result<String, &'static str> {
 }
 
 /// The value of the Date header among an answer's header lines.
-pub fn date_header<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
+fn date_header<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
     use alloc::string::ToString;
     let value = |l: &'a str| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("date")).map(|(_, v)| v);
     lines.into_iter().find_map(value).map(|v| v.trim().to_string())

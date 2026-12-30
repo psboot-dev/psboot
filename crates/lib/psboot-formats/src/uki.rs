@@ -34,7 +34,7 @@ pub const SECTIONS_MAX: usize = 96;
 /// command line, and a scan keeps these of every UKI.
 const TEXT_MAX: u64 = 64 << 10;
 
-fn u32_at(b: &[u8], i: usize) -> u32 {
+pub(crate) fn u32_at(b: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(b[i..i + 4].try_into().unwrap())
 }
 
@@ -160,5 +160,5 @@ pub fn program(f: &mut impl Source) -> io::Result<bool> {
 /// An os-release value, unquoted; the last, when a key is given twice.
 pub fn osrel<'a>(osrel: &'a str, key: &str) -> Option<&'a str> {
     let v = osrel.lines().filter_map(|l| l.strip_prefix(key)?.strip_prefix('=')).next_back()?;
-    Some(v.trim().trim_matches(['"', '\'']))
+    Some(crate::bls::unquote(v.trim()))
 }

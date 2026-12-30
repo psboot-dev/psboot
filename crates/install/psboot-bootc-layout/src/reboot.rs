@@ -41,7 +41,7 @@ pub const AGAIN: [&str; 2] = ["reboot.target", "kexec.target"];
 /// Whether systemd is going down to a poweroff or halt, not a reboot, from `systemctl show -p Id -p Job` of
 /// those targets: a unit's properties on a line each, an empty line between units, Job= a number when one is
 /// queued for it.
-pub fn powering_off(show: &str) -> bool {
+fn powering_off(show: &str) -> bool {
     let queued = |names: &[&str]| {
         show.split("\n\n").any(|unit| {
             let value = |key: &str| unit.lines().find_map(|l| l.strip_prefix(key));
@@ -62,7 +62,7 @@ pub const BOOT_TO_FW_UI: u64 = 1;
 
 /// Whether the OS asked for the firmware's setup (`systemctl reboot --firmware-setup`): OsIndications, at `var`,
 /// with BOOT_TO_FW_UI, which is cleared so that the next boot does not ask again.
-pub fn firmware_setup(var: &Path) -> bool {
+fn firmware_setup(var: &Path) -> bool {
     let Some((attr, value)) = fs::read(var).ok().and_then(|v| Some((v.get(..4)?.to_vec(), v.get(4..12)?.to_vec())))
     else {
         return false;

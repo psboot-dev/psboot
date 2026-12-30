@@ -58,7 +58,7 @@ pub const WANTED: [&str; 21] = [
 ];
 
 /// A module's name from its file: `kernel/fs/fat/vfat.ko.xz` is vfat; `-` is `_`, as modprobe takes them.
-pub fn module_name(file: &str) -> String {
+fn module_name(file: &str) -> String {
     let base = file.rsplit('/').next().unwrap_or(file);
     let name = base.split_once(".ko").map_or(base, |(n, _)| n);
     name.replace('-', "_")

@@ -17,11 +17,7 @@ pub const KERNELS: &[&str] =
 /// Where a Limine that reads the configuration at `conf`, one of [`PATHS`], may be: beside it, else, for one that is
 /// beside none, where it is installed by hand and by tools.
 pub fn programs(conf: &str) -> Vec<String> {
-    let arch = match ARCH {
-        "x86-64" => "x64",
-        "aarch64" => "aa64",
-        _ => return vec![],
-    };
+    let arch = if ARCH == "aarch64" { "aa64" } else { "x64" };
     let dirs = match conf.rsplit_once('/') {
         Some((dir, _)) if dir.starts_with("EFI/") => vec![dir],
         _ => vec!["EFI/limine", "EFI/arch-limine", "EFI/BOOT"],
@@ -43,19 +39,7 @@ const COPIES_MAX: usize = 1 << 20;
 const ID_MAX: usize = 232;
 
 /// This machine's architecture as Limine names it.
-const ARCH: &str = if cfg!(target_arch = "x86_64") {
-    "x86-64"
-} else if cfg!(target_arch = "x86") {
-    "ia-32"
-} else {
-    // Those it knows besides are named as Rust names them; it runs on no other.
-    match () {
-        _ if cfg!(target_arch = "aarch64") => "aarch64",
-        _ if cfg!(target_arch = "riscv64") => "riscv64",
-        _ if cfg!(target_arch = "loongarch64") => "loongarch64",
-        _ => "",
-    }
-};
+const ARCH: &str = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86-64" };
 
 /// A file that an entry names.
 #[derive(Clone, Debug, Default, PartialEq)]

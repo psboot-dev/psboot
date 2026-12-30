@@ -133,6 +133,7 @@ fn user(name: &str, hash: &str, made: &mut Vec<PathBuf>) -> io::Result<()> {
     let files = ["/etc/passwd", "/usr/lib/passwd", "/etc/group", "/usr/lib/group"];
     let all: Vec<String> = files.iter().flat_map(|f| lines(f)).collect();
     let field = |l: &String, i: usize| l.split(':').nth(i).map(String::from);
+    password(name, hash, made)?;
     if !all.iter().any(|l| field(l, 0).as_deref() == Some(name)) {
         let used: Vec<u32> = all.iter().filter_map(|l| field(l, 2)?.parse().ok()).collect();
         let id = (1000..60000).find(|i| !used.contains(i)).unwrap_or(60000);
@@ -156,13 +157,15 @@ fn user(name: &str, hash: &str, made: &mut Vec<PathBuf>) -> io::Result<()> {
                 made.push(f.into());
             }
         }
-        let home = format!("/home/{name}");
+        // An ostree image's /home links to a /var/home that is made later in its boot.
+        let top = fs::read_link("/home").map_or("/home".into(), |l| Path::new("/").join(l));
+        let home = top.join(name).to_string_lossy().into_owned();
         mkdirs(&home, made)?;
         skel(Path::new("/etc/skel"), Path::new(&home), id, made);
         std::os::unix::fs::chown(&home, Some(id), Some(id))?;
         fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
     }
-    password(name, hash, made)
+    Ok(())
 }
 
 /// What `from` has, copied to `to` with its directories and links, all of it owned by `id`; what cannot be copied is

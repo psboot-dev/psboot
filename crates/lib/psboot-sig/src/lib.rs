@@ -204,7 +204,7 @@ impl Lists {
     }
 
     /// Whether an image hash revokes what hashes to `sha256` in its `parts`, taken in order for the others.
-    pub fn revokes_image(&self, sha256: &[u8; 32], parts: &[&[u8]]) -> bool {
+    pub(crate) fn revokes_image(&self, sha256: &[u8; 32], parts: &[&[u8]]) -> bool {
         fn of<D: Digest>(parts: &[&[u8]]) -> Vec<u8> {
             let mut h = D::new();
             parts.iter().for_each(|p| h.update(p));

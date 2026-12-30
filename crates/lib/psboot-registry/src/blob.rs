@@ -156,12 +156,13 @@ impl Read for BlobReader<'_> {
             match self.body.as_mut().unwrap().read(&mut buf[..n]) {
                 r @ (Ok(0) | Err(_)) => {
                     self.body = None;
-                    let stalled = r.is_err_and(|e| {
+                    let timeout = |e: &io::Error| {
                         matches!(e.get_ref().and_then(|e| e.downcast_ref()), Some(ureq::Error::Timeout(_)))
-                    });
-                    let why = match stalled {
-                        true => format!("nothing came for {} seconds", STALL.as_secs()),
-                        false => "the connection ended".into(),
+                    };
+                    let why = match r {
+                        Ok(_) => "the connection ended".into(),
+                        Err(e) if timeout(&e) => format!("nothing came for {} seconds", STALL.as_secs()),
+                        Err(e) => format!("the connection ended: {e}"),
                     };
                     log(&format!("{why} at {} MiB; resuming", self.pos >> 20));
                     self.fail(why);
@@ -264,7 +265,10 @@ mod tests {
         let b = crate::blob("reg.test/o/x", &psboot_images::oci::digest(body), body.len() as u64).unwrap();
         let mut r = BlobReader::new(&b);
         assert!(r.read_to_end(&mut vec![]).is_err());
-        assert_eq!(r.failed, Some(format!("the download failed {RETRIES} times in a row: the connection ended")));
+        assert_eq!(
+            r.failed,
+            Some(format!("the download failed {RETRIES} times in a row: the connection ended: Peer disconnected"))
+        );
         assert_eq!(r.pos, RETRIES as u64);
     }
 

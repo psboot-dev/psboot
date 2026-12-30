@@ -831,6 +831,7 @@ dependencies = [
  "flate2",
  "psboot-bootcfg",
  "psboot-chain",
+ "psboot-shim",
  "sha2",
 ]
 

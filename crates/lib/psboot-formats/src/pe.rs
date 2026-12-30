@@ -1,5 +1,6 @@
 //! PE files (EFI programs, unified kernel images) as their headers lay them out.
 use crate::io;
+use crate::uki::{bad, u32_at};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -40,37 +41,15 @@ impl Headers {
     }
 }
 
-/// Where the PE32+ file `b` ends, as platforms' uboot-shim finds it (its uefi/, pe_end): its last section or its
-/// signature, the headers in its first page. None for another file, or one whose headers are not there.
-pub fn end(b: &[u8]) -> Option<usize> {
-    let u16 = |at: usize| Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize);
-    let u32 = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize);
-    let h = Headers::read(b)?;
-    let pe = h.pe;
-    if u16(0)? != 0x5a4d || pe + 0x108 > 0x1000 || u32(pe)? != 0x4550 || u16(pe + 0x18)? != 0x20b {
-        return None;
-    }
-    let (n, sections) = (h.sections, h.table);
-    if sections + n * 40 > 0x1000 {
-        return None;
-    }
-    let signature = if h.opt_size >= 0x98 { u32(pe + 0x18 + 0x90)? + u32(pe + 0x18 + 0x94)? } else { 0 };
-    (0..n).try_fold(signature, |end, i| {
-        let s = h.section(i);
-        Some(end.max(u32(s + 20)? + u32(s + 16)?))
-    })
+/// The headers of `stub`, a PE32+ file.
+fn pe32plus(stub: &[u8]) -> io::Result<Headers> {
+    let is =
+        |h: &Headers| stub.get(h.pe..h.pe + 4) == Some(b"PE\0\0") && stub.get(h.opt..h.opt + 2) == Some(&[0x0b, 2]);
+    Headers::read(stub).filter(is).ok_or_else(|| bad("stub is not a PE32+ file"))
 }
 
-fn u16_at(b: &[u8], i: usize) -> u16 {
-    u16::from_le_bytes([b[i], b[i + 1]])
-}
-
-fn u32_at(b: &[u8], i: usize) -> u32 {
-    u32::from_le_bytes(b[i..i + 4].try_into().unwrap())
-}
-
-fn bad(what: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, format!("not a UKI: {what}"))
+fn field(stub: &[u8], i: usize) -> io::Result<usize> {
+    stub.get(i..i + 4).map(|_| u32_at(stub, i) as usize).ok_or_else(|| bad("short stub"))
 }
 
 /// The section that holds psbootctl, gzipped. A UKI [`build`] makes with it is a shell script too, which puts
@@ -101,19 +80,13 @@ fn script(at: usize, len: usize) -> String {
 /// `stub` with its PE header after room for [`boot`], room in its headers for `more` sections and then for
 /// [`script`], and where that goes.
 fn rehead(stub: &[u8], more: usize) -> io::Result<(Vec<u8>, usize)> {
-    let field = |i: usize| stub.get(i..i + 4).map(|_| u32_at(stub, i) as usize).ok_or_else(|| bad("short stub"));
-    let pe = field(0x3c)?;
-    if stub.get(pe..pe + 24).is_none_or(|h| &h[..4] != b"PE\0\0") {
-        return Err(bad("stub is not a PE32+ file"));
-    }
-    let h = Headers::read(stub).ok_or_else(|| bad("stub is not a PE32+ file"))?;
-    let (count, opt, optsz, end) = (h.sections, h.opt, h.opt_size, h.section(h.sections));
-    let (falign, headers) = (field(opt + 36)?, field(opt + 60)?);
+    let h = pe32plus(stub)?;
+    let (pe, count, opt, optsz, end) = (h.pe, h.sections, h.opt, h.opt_size, h.section(h.sections));
+    let (falign, headers) = (field(stub, opt + 36)?, field(stub, opt + 60)?);
     let to = (0x40 + boot(0, 0).len()).next_multiple_of(8);
     let sh = to + end - pe + more * 40;
     let size = (sh + script(0, 0).len()).next_multiple_of(falign.max(1)).max(headers);
-    let first =
-        (0..count).map(|i| field(end - (count - i) * 40 + 12)).try_fold(usize::MAX, |m, v| v.map(|v| m.min(v)))?;
+    let first = (0..count).map(|i| field(stub, h.section(i) + 12)).try_fold(usize::MAX, |m, v| v.map(|v| m.min(v)))?;
     // U-Boot copies the DOS header, NT headers and section table from where they are with the PE header at 0x40;
     // the uboot-shim looks for the end of a PE file in its first page.
     if to + 24 > 0x40 + 264 || end > headers || size > first || size > 0x1000 || stub.len() < headers {
@@ -217,13 +190,9 @@ pub fn build(stub: &[u8], parts: &[(&str, &[u8])]) -> io::Result<Vec<u8>> {
     let ctl = parts.iter().any(|(n, _)| *n == CTL);
     let (moved, sh) = if ctl { rehead(stub, parts.len() + SPARE)? } else { (vec![], 0) };
     let stub = if ctl { &moved[..] } else { stub };
-    let field = |i: usize| stub.get(i..i + 4).map(|_| u32_at(stub, i) as usize).ok_or_else(|| bad("short stub"));
-    let pe = field(0x3c)?;
-    if stub.get(pe..pe + 4) != Some(b"PE\0\0") || stub.get(pe + 24..pe + 26) != Some(&[0x0b, 2]) {
-        return Err(bad("stub is not a PE32+ file"));
-    }
-    let (count, opt) = (u16_at(stub, pe + 6) as usize, pe + 24);
-    let table = opt + u16_at(stub, pe + 20) as usize;
+    let h = pe32plus(stub)?;
+    let (pe, count, opt, table) = (h.pe, h.sections, h.opt, h.table);
+    let field = |i| field(stub, i);
     let (salign, falign, headers) = (field(opt + 32)?, field(opt + 36)?, field(opt + 60)?);
     // Up to the security directory (its certificates), which must be empty.
     if table < opt + 152 || salign == 0 || falign == 0 {
@@ -272,37 +241,33 @@ pub fn build(stub: &[u8], parts: &[(&str, &[u8])]) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// A PE with these sections and no optional header.
+#[cfg(test)]
+pub(crate) fn of(sections: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut b = vec![0u8; 0x40 + 24];
+    b[..2].copy_from_slice(b"MZ");
+    b[0x3c] = 0x40;
+    b[0x40..0x44].copy_from_slice(b"PE\0\0");
+    b[0x46] = sections.len() as u8;
+    let mut at = b.len() + 40 * sections.len();
+    for (name, data) in sections {
+        let mut s = [0u8; 40];
+        s[..name.len()].copy_from_slice(name.as_bytes());
+        for (i, n) in [(8, data.len()), (16, data.len()), (20, at)] {
+            s[i..i + 4].copy_from_slice(&(n as u32).to_le_bytes());
+        }
+        b.extend(s);
+        at += data.len();
+    }
+    sections.iter().for_each(|(_, d)| b.extend(*d));
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::string::ToString;
-
-    #[test]
-    fn the_end_of_a_pe_file() {
-        // An EFI binary whose one section ends it.
-        let mut uki = vec![9; 0x1235];
-        uki[..0x200].fill(0);
-        uki[..2].copy_from_slice(b"MZ");
-        uki[0x3c] = 0x40;
-        uki[0x40..0x44].copy_from_slice(b"PE\0\0");
-        (uki[0x46], uki[0x54]) = (1, 0xf0);
-        uki[0x58..0x5a].copy_from_slice(&[0x0b, 2]);
-        uki[0x158..0x160].copy_from_slice(&[0x35, 0x10, 0, 0, 0, 2, 0, 0]);
-        assert_eq!(end(&uki), Some(uki.len()));
-        assert_eq!(end(&[&uki[..], b"more"].concat()), Some(uki.len()), "what follows is not its own");
-        assert_eq!(end(&uki[..0x150]), None);
-        assert_eq!(end(b"MZ"), None);
-        // Its signature, when that is further.
-        uki[0x58 + 0x90..0x58 + 0x98].copy_from_slice(&[0x40, 0x12, 0, 0, 0x10, 0, 0, 0]);
-        assert_eq!(end(&uki), Some(0x1250));
-        // A PE32 file, and a section table past the first page.
-        uki[0x58] = 0x0b;
-        uki[0x59] = 1;
-        assert_eq!(end(&uki), None);
-        uki[0x59] = 2;
-        uki[0x46] = 99;
-        assert_eq!(end(&uki), None);
-    }
+    use psboot_shim::pe_end as end;
 
     #[test]
     fn a_section_name_longer_than_8_bytes_is_refused() {
@@ -347,7 +312,7 @@ mod tests {
         let stub = test_stub();
         let parts: [(&str, &[u8]); 3] = [(".cmdline", b"quiet\0"), (".initrd", b"CPIO"), (".linux", b"KERNEL")];
         let uki = build(&stub, &parts).unwrap();
-        assert_eq!((&uki[0x400..0x600], u16_at(&uki, 0x46)), (&stub[0x400..0x600], 4));
+        assert_eq!((&uki[0x400..0x600], Headers::read(&uki).unwrap().sections), (&stub[0x400..0x600], 4));
         assert_eq!(u32_at(&uki, 0x58 + 56), 0x5000);
         for (name, data) in parts {
             assert_eq!(section(&uki, name), data);

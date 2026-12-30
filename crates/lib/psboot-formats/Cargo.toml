@@ -20,4 +20,5 @@ psboot-chain = { path = "../psboot-chain" }
 sha2 = { version = "0.11", default-features = false, optional = true }
 
 [dev-dependencies]
+psboot-shim = { path = "../psboot-shim" }
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }

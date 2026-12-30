@@ -1,4 +1,5 @@
 //! OCI image manifests, indexes and their descriptors (image-spec v1.1), and sha256 digests.
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -8,10 +9,11 @@ use sha2::Digest as _;
 pub const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 pub const INDEX: &str = "application/vnd.oci.image.index.v1+json";
 pub const CONFIG: &str = "application/vnd.oci.image.config.v1+json";
-pub const DOCKER_MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+json";
 pub const DOCKER_LIST: &str = "application/vnd.docker.distribution.manifest.list.v2+json";
 /// A descriptor's name in an image layout's index.json: skopeo's `oci:<dir>:<name>`.
 pub const REF_NAME: &str = "org.opencontainers.image.ref.name";
+/// The name of the file that a layer of an artifact is.
+pub const TITLE: &str = "org.opencontainers.image.title";
 
 /// `d` when it is a SHA-256 digest: nothing else could be checked, so any other algorithm is refused.
 pub fn sha256(d: &str) -> Result<&str, String> {
@@ -167,13 +169,14 @@ pub struct Descriptor {
     pub media_type: String,
     pub digest: String,
     pub size: Option<u64>,
-    /// [`REF_NAME`]
-    pub ref_name: Option<String>,
+    /// Its annotations that are text.
+    pub annotations: BTreeMap<String, String>,
     pub platform: Option<ImagePlatform>,
 }
 
 impl Descriptor {
     pub fn read(j: &Json) -> Descriptor {
+        let text = |(k, v): (&String, &Json)| Some((k.clone(), v.as_str()?.into()));
         Descriptor {
             media_type: j.str("mediaType").unwrap_or_default().into(),
             digest: j.str("digest").unwrap_or_default().into(),
@@ -181,9 +184,14 @@ impl Descriptor {
                 .num("size")
                 .filter(|&n| (0.0..=(1u64 << 53) as f64).contains(&n) && n as u64 as f64 == n)
                 .map(|n| n as u64),
-            ref_name: j.get("annotations").and_then(|a| a.str(REF_NAME)).map(String::from),
+            annotations: j.obj("annotations").into_iter().flatten().filter_map(text).collect(),
             platform: j.get("platform").map(ImagePlatform::read),
         }
+    }
+
+    /// Its annotation `key`: [`REF_NAME`], [`TITLE`].
+    pub fn note(&self, key: &str) -> Option<&str> {
+        self.annotations.get(key).map(String::as_str)
     }
 
     /// Its digest and size, when it has both and the digest is sha256.
@@ -223,8 +231,19 @@ impl Manifest {
 }
 
 /// An index's linux manifest for `p`.
-pub fn pick<'a>(manifests: &'a [Descriptor], p: &Platform) -> Option<&'a Descriptor> {
-    manifests.iter().find(|d| d.platform.as_ref().is_some_and(|x| x.os.as_deref() == Some("linux") && p.fits(x)))
+pub fn pick<'a>(manifests: impl IntoIterator<Item = &'a Descriptor>, p: &Platform) -> Option<&'a Descriptor> {
+    let fits = |d: &&Descriptor| d.platform.as_ref().is_some_and(|x| x.os.as_deref() == Some("linux") && p.fits(x));
+    manifests.into_iter().find(fits)
+}
+
+/// [`pick`] with attestations passed over; in an index without platforms (artifacts), the first.
+pub fn select<'a>(manifests: &'a [Descriptor], p: &Platform) -> Option<&'a Descriptor> {
+    let unknown = |d: &Descriptor| d.platform.as_ref().is_some_and(|x| x.os.as_deref() == Some("unknown"));
+    let mut images = manifests.iter().filter(|d| d.note("vnd.docker.reference.type").is_none() && !unknown(d));
+    match images.clone().all(|d| d.platform.is_none()) {
+        true => images.next(),
+        false => pick(images, p),
+    }
 }
 
 impl core::fmt::Display for ImagePlatform {

@@ -225,7 +225,7 @@ pub fn limines<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Erro
             let mut len =
                 entry_files(&e).iter().chain(&e.options).chain(&e.title).chain(&e.one_shot).map(String::len).sum();
             let Some((found, e)) = found(t, String::from(LIMINE_CONF), &at, e, &mut len)? else { continue };
-            if e.osrel.as_deref().is_some_and(|o| osrel(o, "ID") == Some("psboot")) {
+            if is_psboot(t, &found)? {
                 continue;
             }
             if !fits(len, texts) {
@@ -240,6 +240,17 @@ pub fn limines<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Erro
         }
     }
     Ok(vec![])
+}
+
+/// Whether what an entry boots says in its `.osrel` that it is psboot, with or without a `.linux`.
+fn is_psboot<T: Tree>(t: &T, found: &Found<T::At>) -> Result<bool, T::Error> {
+    let Some(at) = &found.boots else { return Ok(false) };
+    let id = |mut f: T::Open| {
+        let all = uki::sections(&mut f)?;
+        let Some(s) = all.iter().find(|s| s.name == ".osrel") else { return Ok(false) };
+        Ok(osrel(&uki::text(&mut f, s)?, "ID") == Some("psboot"))
+    };
+    t.open(at).and_then(id).or_else(|e| t.no_uki(e).map(|()| false))
 }
 
 /// The Limine that reads the configuration `conf` and takes LoaderEntryOneShot.
@@ -260,7 +271,7 @@ fn limine_for<T: Tree>(t: &T, conf: &str) -> Result<Option<String>, T::Error> {
 
 /// Whether an entry is from a Limine configuration, by the name or path of the file it is in.
 pub fn is_limines(conf: &str) -> bool {
-    conf.ends_with(LIMINE_CONF)
+    conf.rsplit('/').next() == Some(LIMINE_CONF)
 }
 
 fn takes_one_shot(f: &mut impl Source) -> io::Result<bool> {
@@ -337,6 +348,7 @@ fn type2s<T: Tree>(t: &T, texts: &mut usize, v: &mut List<T::At>) -> Result<(), 
 mod tests {
     use super::super::TEXTS_MAX;
     use super::*;
+    use crate::pe::of as pe;
     use alloc::string::ToString;
 
     /// Files by their paths; `strict` as psboot-stub reads them, else as psboot's Linux.
@@ -433,27 +445,6 @@ mod tests {
         }
     }
 
-    /// A PE with these sections.
-    fn pe(sections: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut b = vec![0u8; 0x40 + 24];
-        b[..2].copy_from_slice(b"MZ");
-        b[0x3c] = 0x40;
-        b[0x40..0x44].copy_from_slice(b"PE\0\0");
-        b[0x46] = sections.len() as u8;
-        let mut at = b.len() + 40 * sections.len();
-        for (name, data) in sections {
-            let mut s = [0u8; 40];
-            s[..name.len()].copy_from_slice(name.as_bytes());
-            for (i, n) in [(8, data.len()), (16, data.len()), (20, at)] {
-                s[i..i + 4].copy_from_slice(&(n as u32).to_le_bytes());
-            }
-            b.extend(s);
-            at += data.len();
-        }
-        sections.iter().for_each(|(_, d)| b.extend(*d));
-        b
-    }
-
     #[test]
     fn what_each_entry_boots() {
         let uki = pe(&[(".osrel", b"ID=os"), (".cmdline", b"ro"), (".linux", b"K")]);
@@ -523,7 +514,7 @@ mod tests {
     #[test]
     fn a_limine_configuration() {
         let uki = pe(&[(".osrel", b"ID=os"), (".cmdline", b"ro"), (".linux", b"K")]);
-        let psboot = pe(&[(".osrel", b"ID=psboot"), (".linux", b"K")]);
+        let psboot = pe(&[(".osrel", b"ID=psboot")]);
         let conf = "default_entry: 3\n/psboot\nprotocol: efi\npath: boot():/psboot.efi\n\
                     /UKI\nprotocol: efi\npath: boot():/EFI/Linux/a.efi\ncmdline: rw\n\
                     /Linux\nprotocol: linux\npath: boot():/k\nmodule_path: guid(own):/i\ncmdline: x\n\
@@ -565,6 +556,7 @@ mod tests {
         t.files.push(("loader/entries/a.conf".into(), b"linux /k".to_vec()));
         let names: Vec<_> = t.entries().unwrap().into_iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["b.efi", "a.efi", "a.conf"]);
+        assert!(is_limines("EFI/limine/limine.conf") && !is_limines("loader/entries/arch-limine.conf"));
     }
 
     /// A kernel for Limine: by the Limine that reads the configuration, if it takes LoaderEntryOneShot.

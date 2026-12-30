@@ -82,7 +82,7 @@ pub fn join(base: &str, rel: &str) -> String {
 }
 
 /// Whether `h` is a request header "Name: value": a token for its name and no control characters in its value.
-pub fn is_header(h: &str) -> bool {
+pub(crate) fn is_header(h: &str) -> bool {
     h.split_once(':').is_some_and(|(k, v)| {
         !k.is_empty()
             && k.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))

@@ -44,7 +44,7 @@ impl Held {
 
     /// The digest of the manifest it holds as `image` for `p`: the one stored by that reference, or the one `image`
     /// names itself.
-    pub fn stored_as(&self, image: &str, p: &Platform) -> Option<String> {
+    fn stored_as(&self, image: &str, p: &Platform) -> Option<String> {
         let r = Reference::parse(image).ok()?;
         let name = r.to_string();
         let named = self.images(p).into_iter().find(|(i, _)| *i == name).map(|(_, d)| d);
@@ -102,11 +102,11 @@ fn names_artifact(l: &Held, image: &str) -> bool {
     let digest = image.split_once('@').map(|(_, d)| d);
     made_for(KERNEL, &l.name)
         && layout::manifests(&l.index)
-            .is_ok_and(|m| m.iter().any(|m| m.ref_name.as_deref() == Some(image) || Some(m.digest.as_str()) == digest))
+            .is_ok_and(|m| m.iter().any(|m| m.note(REF_NAME) == Some(image) || Some(m.digest.as_str()) == digest))
 }
 
 /// Of `layouts`, in their order, the first that is the artifact `image`'s ([`store_artifact`]).
-pub fn artifact_of<'a>(layouts: &'a [Held], image: &str) -> Option<&'a Held> {
+fn artifact_of<'a>(layouts: &'a [Held], image: &str) -> Option<&'a Held> {
     layouts.iter().find(|l| names_artifact(l, image))
 }
 
@@ -186,6 +186,21 @@ pub fn layouts(images: &Path) -> Vec<Held> {
     v
 }
 
+/// The directories of `images` named `prefix`-<12 hex digits> with blobs and no index.json: what a store or a removal
+/// cut short left, which no layout names.
+fn cut_short(images: &Path, prefix: &str) -> Vec<PathBuf> {
+    let hex = |n: &str| n.len() == 12 && n.bytes().all(|b| b.is_ascii_hexdigit());
+    let named = |d: &PathBuf| {
+        let name = d.file_name().and_then(|n| n.to_str());
+        name.and_then(|n| n.strip_prefix(prefix)?.strip_prefix('-')).is_some_and(hex)
+    };
+    let all = fs::read_dir(images).into_iter().flatten().flatten().map(|e| e.path());
+    let mut v: Vec<PathBuf> =
+        all.filter(|d| named(d) && d.join("blobs").is_dir() && !d.join(INDEX_JSON).exists()).collect();
+    v.sort();
+    v
+}
+
 /// A file of the store, refused over `limit` bytes: anyone can prepare the drive.
 fn small(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let mut b = vec![];
@@ -218,24 +233,21 @@ fn read_blob(dir: &Path, digest: &str) -> Result<Vec<u8>, String> {
 /// there, the index's manifest for `p`, which must be there too.
 fn read_manifest(dir: &Path, digest: &str, p: &Platform) -> Result<(Vec<u8>, Plan), String> {
     let b = read_blob(dir, digest)?;
-    let v: Option<serde_json::Value> = serde_json::from_slice(&b).ok();
-    let (b, digest) = match v.filter(|v| registry::is_index(v, "")) {
+    let (b, digest) = match registry::for_platform(&b, p).map_err(|e| format!("{}: {digest}: {e}", dir.display()))? {
         None => (b, digest.to_string()),
-        Some(v) => {
-            let e = registry::select(&v, p).map_err(|e| format!("{}: {digest}: {e}", dir.display()))?;
-            let d = e["digest"].as_str().unwrap_or_default();
-            let path = dir.join(oci::blob_path(d)?);
+        Some(e) => {
+            let path = dir.join(oci::blob_path(&e.digest)?);
             if !path.exists() {
                 return Err(format!(
                     "{}: no linux/{p} manifest of {digest}: stored on a machine of another architecture",
                     dir.display()
                 ));
             }
-            let m = read_blob(dir, d)?;
-            if let Some(size) = e["size"].as_u64().filter(|&s| s != m.len() as u64) {
+            let m = read_blob(dir, &e.digest)?;
+            if let Some(size) = e.size.filter(|&s| s != m.len() as u64) {
                 return Err(format!("{}: {} bytes, the index says {size}", path.display(), m.len()));
             }
-            (m, d.to_string())
+            (m, e.digest)
         }
     };
     let path = dir.join(oci::blob_path(&digest)?);
@@ -321,13 +333,11 @@ pub fn read_image(dir: &Path, digest: &str) -> Result<Image, String> {
 /// The files with these names (their layers' titles) of the artifact the layout `dir` holds as `digest`, each read
 /// whole and checked against its digest: what [`crate::files`] reads from the registry.
 pub fn files(dir: &Path, digest: &str, names: &[&str]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let (manifest, _) = read_manifest(dir, digest, &Platform::NATIVE)?;
-    let v: serde_json::Value = serde_json::from_slice(&manifest).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let image = parsed(dir, &read_manifest(dir, digest, &Platform::NATIVE)?.0)?;
     let mut files = vec![];
-    for l in v["layers"].as_array().into_iter().flatten() {
-        let title = l["annotations"]["org.opencontainers.image.title"].as_str();
-        let Some(title) = title.filter(|t| names.contains(t)) else { continue };
-        let (d, size) = (l["digest"].as_str().unwrap_or_default(), l["size"].as_u64().unwrap_or_default());
+    for l in &image.layers {
+        let Some(title) = l.note(oci::TITLE).filter(|t| names.contains(t)) else { continue };
+        let (d, size) = (l.digest.as_str(), l.size.unwrap_or_default());
         if size > registry::BOOT_FILE_MAX {
             return Err(format!("{title}: {} MiB is too big for a boot file", size >> 20));
         }
@@ -343,11 +353,8 @@ pub fn files(dir: &Path, digest: &str, names: &[&str]) -> Result<Vec<(String, Ve
 
 /// The files of the artifact the layout `dir` holds as `digest`, as [`crate::titles`] gives them.
 pub fn titles(dir: &Path, digest: &str) -> Result<Vec<(String, String)>, String> {
-    let (manifest, _) = read_manifest(dir, digest, &Platform::NATIVE)?;
-    let v: serde_json::Value = serde_json::from_slice(&manifest).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
-    let title = |l: &serde_json::Value| text(&l["annotations"]["org.opencontainers.image.title"]);
-    Ok(v["layers"].as_array().into_iter().flatten().map(|l| (title(l), text(&l["digest"]))).collect())
+    let image = parsed(dir, &read_manifest(dir, digest, &Platform::NATIVE)?.0)?;
+    Ok(image.layers.into_iter().map(|l| (l.note(oci::TITLE).unwrap_or_default().into(), l.digest)).collect())
 }
 
 /// What the registry sent: the manifest, and the index it was reached through.
@@ -431,8 +438,7 @@ fn download(image: &str, digest: &str, size: u64, path: &Path, (done, total): (&
     let tmp = path.with_extension("part");
     let name = tmp.display().to_string();
     let mut f = File::create(&tmp).map_err(|e| format!("{name}: {e}"))?;
-    let check = Check::new(digest, Some(size))?;
-    copy_checked(digest, &mut r, &mut f, check, size).map_err(|e| r.failed.clone().unwrap_or(e))?;
+    io::copy(&mut r, &mut f).map_err(|e| r.failed.clone().unwrap_or_else(|| format!("{name}: {e}")))?;
     r.verify()?;
     f.sync_all().and_then(|_| fs::rename(&tmp, path)).map_err(|e| format!("{name}: {e}"))?;
     *done += size;
@@ -587,7 +593,10 @@ fn store_for(
         (got, _) => got?,
     };
     let digest = got.digest();
-    let from: Vec<PathBuf> = earlier(&have, &image, &digest, p).into_iter().map(|d| images.join(d)).collect();
+    let last = r.repository.rsplit('/').next().unwrap_or_default();
+    let name = layout::layout_name(last, r.tag.as_deref().unwrap_or("digest"));
+    let earlier: Vec<PathBuf> = earlier(&have, &image, &digest, p).into_iter().map(|d| images.join(d)).collect();
+    let from = [&earlier[..], &cut_short(&images, &name)].concat();
     let at = |e| format!("{image}: {e}");
     let mut jobs = vec![];
     let layout = match held(&have, &image, &digest, p) {
@@ -618,8 +627,6 @@ fn store_for(
             log(&format!("image {image}: {digest} from {}", r.registry));
             let platform = got.platform(&image, p).map_err(at)?;
             let plan = Plan::new(&got.manifest, &digest).map_err(at)?.named(&image, platform.as_ref());
-            let last = r.repository.rsplit('/').next().unwrap_or_default();
-            let name = layout::layout_name(last, r.tag.as_deref().unwrap_or("digest"));
             let dir = images.join(format!("{name}-{}", &digest[7..19]));
             jobs.push(job("image", &image, dir.clone(), (got, plan), &from, fs)?);
             dir
@@ -644,7 +651,8 @@ fn store_for(
     for j in &jobs {
         finish(j).map_err(|e| format!("{}: {e}", j.image))?;
     }
-    clean(&images, &from, &image, &wanted);
+    clean(&images, &earlier, &image, &wanted);
+    remove_cut_short(&images, &[&name, RUNTIME]);
     Ok((layout, digest))
 }
 
@@ -669,7 +677,7 @@ fn runtime_job(
         plan = plan.and_then(|m| m.through(index, digest, &there.unwrap_or_default()));
     }
     let plan = plan.map_err(|e| format!("{runtime}: {e}"))?;
-    job("runtime", runtime, images.join(name), (got, plan), &[], fs)
+    job("runtime", runtime, images.join(name), (got, plan), &cut_short(images, RUNTIME), fs)
 }
 
 /// The artifact `image` (this machine's manifest of what it names now) into the store at `top`, a
@@ -710,10 +718,12 @@ pub fn store_artifact(top: &Path, fs: FileSystem, free: Option<u64>, image: &str
     let here = have.iter().find(|l| l.name == name && l.holds(&digest)).map(|l| others(&l.index, image));
     let mut plan = Plan::new(&got.manifest, &digest).map_err(|e| format!("{image}: {e}"))?.named(image, None);
     plan.index_json = with(&plan.index_json, here.unwrap_or_default());
-    let j = job("artifact", image, images.join(name), (got, plan), &from, fs)?;
+    let gives = [&from[..], &cut_short(&images, KERNEL)].concat();
+    let j = job("artifact", image, images.join(name), (got, plan), &gives, fs)?;
     let total = room(top, &images, std::slice::from_ref(&j), fs, free)?;
     log(&format!("{} {image}: into {}", j.what, j.dir.display()));
     fill(&j, (&mut 0, total)).and_then(|()| finish(&j)).map_err(|e| format!("{image}: {e}"))?;
+    remove_cut_short(&images, &[KERNEL]);
     for d in &from {
         match remove(d) {
             Ok(()) => log(&format!("{}: the earlier copy of the artifact {image}, removed", d.display())),
@@ -781,6 +791,16 @@ fn clean(images: &Path, from: &[PathBuf], image: &str, runtime: &str) {
         match remove(&images.join(d)) {
             Ok(()) => log(&format!("{DIR}/{d}: an earlier installer runtime, removed")),
             Err(e) => log(&format!("the earlier installer runtime {DIR}/{d} stays: {e}")),
+        }
+    }
+}
+
+/// What is [`cut_short`] of these prefixes in `images` now, removed: a layout just stored has its index.json.
+fn remove_cut_short(images: &Path, prefixes: &[&str]) {
+    for d in prefixes.iter().flat_map(|p| cut_short(images, p)) {
+        match remove(&d) {
+            Ok(()) => log(&format!("{}: a download cut short, removed", d.display())),
+            Err(e) => log(&format!("the download cut short stays: {e}")),
         }
     }
 }
@@ -944,6 +964,35 @@ mod tests {
         assert_eq!(Store::open(&top).unwrap().image("reg.test/o/img:stable"), Some((new, two)));
         let e = super::store(&top, FileSystem::Ext4, None, "reg.test/o/img:stable", "reg.test/o/rt:latest");
         assert!(e.unwrap_err().contains("not named by its digest"));
+        fs::remove_dir_all(&top).unwrap();
+    }
+
+    /// A download cut short whose tag names another image since: what it has of the new one is taken, and it goes.
+    #[test]
+    fn a_download_cut_short_goes_when_its_tag_moves() {
+        use crate::standin;
+        let mut files = standin::Files::new();
+        let (_, rt) = standin::artifact(&mut files, "o/rt", b"runtime");
+        let (one_m, one) = standin::artifact(&mut files, "o/img", b"image one");
+        let (two_m, two) = standin::artifact(&mut files, "o/img", b"image two");
+        let top = fresh("cut");
+        let store = || store(&top, FileSystem::Ext4, None, "reg.test/o/img:stable", &format!("reg.test/o/rt@{rt}"));
+        let layer = parsed(&top, &one_m).unwrap().layers[0].digest.clone();
+        let mut bad = files.clone();
+        bad.insert("o/img/manifests/stable".into(), one_m);
+        bad.insert(format!("o/img/blobs/{layer}"), b"image ONE".to_vec());
+        standin::serve(bad);
+        assert!(store().unwrap_err().contains("digest"));
+        let cut = top.join(DIR).join(format!("img-stable-{}", &one[7..19]));
+        assert!(cut.join("blobs").exists() && !cut.join(INDEX_JSON).exists());
+        let kernel = top.join(DIR).join("kernel-0123456789ab/blobs");
+        fs::create_dir_all(&kernel).unwrap();
+
+        files.insert("o/img/manifests/stable".into(), two_m);
+        standin::serve(files);
+        let (new, digest) = store().unwrap();
+        assert!(digest == two && check(&new, &two).is_ok());
+        assert!(!cut.exists() && kernel.exists(), "another kind's is not this store's to remove");
         fs::remove_dir_all(&top).unwrap();
     }
 

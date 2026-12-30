@@ -1,9 +1,8 @@
 //! An OCI distribution client: anonymous bearer tokens, manifests and image indexes, blobs.
 //! Runtimes are artifacts of one zstd layer, boot files one layer per file.
 use crate::blob::BlobReader;
-use psboot_images::oci::{self, DOCKER_LIST, Descriptor, INDEX, ImagePlatform, Platform};
+use psboot_images::oci::{self, Descriptor, Manifest, Platform};
 use psboot_images::registry::{self as api, MANIFEST_ACCEPT, Reference};
-use serde_json::Value;
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -220,78 +219,23 @@ pub(crate) fn get(repo: &Repo, url: &str, headers: &[(&str, &str)]) -> Result<Re
     }
 }
 
-/// A manifest or an index as the registry sent it, checked against reference when that is a digest; and its
-/// Content-Type.
-fn fetch_raw(repo: &Repo, reference: &str) -> Result<(Vec<u8>, String), String> {
+/// A manifest or an index as the registry sent it, checked against reference when that is a digest.
+fn fetch_raw(repo: &Repo, reference: &str) -> Result<Vec<u8>, String> {
     let url = repo.url(&format!("manifests/{reference}"));
     let mut r = get(repo, &url, &[("Accept", MANIFEST_ACCEPT)])?;
-    let header = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("");
-    let header = header.split(';').next().unwrap_or("").trim().to_string();
     let body = r.body_mut().with_config().limit(MANIFEST_MAX).read_to_vec().map_err(|e| format!("{url}: {e}"))?;
     if oci::sha256(reference).is_ok() && oci::digest(&body) != reference {
         return Err(format!("{url}: the manifest's digest is {}", oci::digest(&body)));
     }
-    Ok((body, header))
+    Ok(body)
 }
 
-/// A manifest or an index, and whether it is an index.
-fn fetch_manifest(repo: &Repo, reference: &str) -> Result<(bool, Value), String> {
-    let url = repo.url(&format!("manifests/{reference}"));
-    let (body, header) = fetch_raw(repo, reference)?;
-    let v: Value = serde_json::from_slice(&body).map_err(|e| format!("{url}: {e}"))?;
-    Ok((is_index(&v, &header), v))
-}
-
-/// Of an index's manifests, attestations passed over, the linux one for `p` (oci::pick); in an index without
-/// platforms (artifacts), the first.
-pub(crate) fn select<'a>(index: &'a Value, p: &Platform) -> Result<&'a Value, String> {
-    let entries: Vec<&Value> = (index["manifests"].as_array().into_iter().flatten())
-        .filter(|m| m["annotations"]["vnd.docker.reference.type"].is_null() && m["platform"]["os"] != "unknown")
-        .collect();
-    let pick = if entries.iter().all(|m| m["platform"].is_null()) {
-        entries.first().copied()
-    } else {
-        let s = |m: &Value, k: &str| m["platform"][k].as_str().map(String::from);
-        let read = |m: &&Value| Descriptor {
-            digest: m["digest"].as_str().unwrap_or_default().into(),
-            platform: m["platform"].is_object().then(|| ImagePlatform {
-                os: s(m, "os"),
-                architecture: s(m, "architecture"),
-                variant: s(m, "variant"),
-            }),
-            ..Descriptor::default()
-        };
-        let descriptors: Vec<Descriptor> = entries.iter().map(read).collect();
-        oci::pick(&descriptors, p).and_then(|d| entries.iter().copied().find(|m| m["digest"] == d.digest.as_str()))
-    };
-    let pick = pick.ok_or_else(|| format!("the index has no linux/{p} manifest"))?;
-    let d = pick["digest"].as_str().unwrap_or("");
-    if oci::sha256(d).is_err() {
-        return Err(format!("index entry digest {d:?} is not sha256"));
-    }
-    Ok(pick)
-}
-
-/// Whether a manifest the registry sent, with its Content-Type, is an index.
-pub(crate) fn is_index(v: &Value, header: &str) -> bool {
-    let kind = v["mediaType"].as_str().unwrap_or(header);
-    kind == INDEX || kind == DOCKER_LIST || (v["manifests"].is_array() && v["layers"].is_null())
-}
-
-/// The manifest r names, through an index if it names one: this machine's (oci::Platform::NATIVE).
-fn manifest(r: &Reference) -> Result<(Repo, Value), String> {
-    let repo = Repo::of(r);
-    let (index, v) = fetch_manifest(&repo, r.reference())?;
-    if !index {
-        return Ok((repo, v));
-    }
-    let d =
-        select(&v, &Platform::NATIVE).map_err(|e| format!("{r}: {e}"))?["digest"].as_str().unwrap_or("").to_string();
-    let (index, v) = fetch_manifest(&repo, &d)?;
-    if index {
-        return Err(format!("{r}: an index in an index"));
-    }
-    Ok((repo, v))
+/// The manifest for `p` that `index` names, its digest a sha256 one; None when `index` is no index.
+pub(crate) fn for_platform(index: &[u8], p: &Platform) -> Result<Option<Descriptor>, String> {
+    let Some(Manifest::Index(m)) = Manifest::parse(&String::from_utf8_lossy(index)) else { return Ok(None) };
+    let d = oci::select(&m, p).ok_or_else(|| format!("the index has no linux/{p} manifest"))?;
+    oci::sha256(&d.digest).map_err(|_| format!("index entry digest {:?} is not sha256", d.digest))?;
+    Ok(Some(d.clone()))
 }
 
 /// What image names now, byte for byte as the registry has it; when that is an index, also the manifest it names for
@@ -299,16 +243,11 @@ fn manifest(r: &Reference) -> Result<(Repo, Value), String> {
 pub(crate) fn manifest_of(image: &str, p: &Platform) -> Result<(Option<Vec<u8>>, Vec<u8>), String> {
     let r = Reference::parse(image)?;
     let repo = Repo::of(&r);
-    let (body, header) = fetch_raw(&repo, r.reference())?;
-    let v: Value = serde_json::from_slice(&body).map_err(|e| format!("{r}: {e}"))?;
-    if !is_index(&v, &header) {
-        return Ok((None, body));
-    }
-    let e = select(&v, p).map_err(|e| format!("{r}: {e}"))?;
-    let d = e["digest"].as_str().unwrap_or("");
-    let (m, _) = fetch_raw(&repo, d)?;
-    if let Some(size) = e["size"].as_u64().filter(|&s| s != m.len() as u64) {
-        return Err(format!("{r}: {d} is {} bytes, the index says {size}", m.len()));
+    let body = fetch_raw(&repo, r.reference())?;
+    let Some(e) = for_platform(&body, p).map_err(|e| format!("{r}: {e}"))? else { return Ok((None, body)) };
+    let m = fetch_raw(&repo, &e.digest)?;
+    if let Some(size) = e.size.filter(|&s| s != m.len() as u64) {
+        return Err(format!("{r}: {} is {} bytes, the index says {size}", e.digest, m.len()));
     }
     Ok((Some(body), m))
 }
@@ -329,30 +268,17 @@ pub struct Blob {
 }
 
 fn layers(image: &str) -> Result<Vec<Blob>, String> {
-    let r = Reference::parse(image)?;
-    let (repo, m) = manifest(&r)?;
-    let mut blobs = vec![];
-    for l in m["layers"].as_array().into_iter().flatten() {
-        let (Some(digest), Some(size)) = (l["digest"].as_str(), l["size"].as_u64()) else {
-            return Err(format!("{r}: a layer without a digest or size"));
-        };
-        if oci::sha256(digest).is_err() {
-            return Err(format!("{r}: layer digest {digest} is not sha256"));
-        }
-        blobs.push(Blob {
-            title: l["annotations"]["org.opencontainers.image.title"]
-                .as_str()
-                .map_or_else(|| r.to_string(), str::to_string),
-            url: repo.url(&format!("blobs/{digest}")),
-            digest: digest.to_string(),
-            repo: repo.clone(),
-            size,
-        });
+    let (r, m) = (Reference::parse(image)?, manifest_of(image, &Platform::NATIVE)?.1);
+    let repo = Repo::of(&r);
+    let blob = |l: &Descriptor| {
+        let (digest, size) = l.checked().map_err(|e| format!("{r}: a layer's {e}"))?;
+        let title = l.note(oci::TITLE).map_or_else(|| r.to_string(), String::from);
+        Ok(Blob { title, url: repo.url(&format!("blobs/{digest}")), digest: digest.into(), repo: repo.clone(), size })
+    };
+    match Manifest::parse(&String::from_utf8_lossy(&m)) {
+        Some(Manifest::Image(m)) if !m.layers.is_empty() => m.layers.iter().map(blob).collect(),
+        _ => Err(format!("{r} has no layers")),
     }
-    if blobs.is_empty() {
-        return Err(format!("{r} has no layers"));
-    }
-    Ok(blobs)
 }
 
 /// The first layer of image.
@@ -396,7 +322,7 @@ pub fn size(image: &str) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn https_only() {
@@ -451,7 +377,8 @@ mod tests {
         let d = |c: char| format!("sha256:{}", c.to_string().repeat(64));
         let platform = |os: &str, arch: &str| json!({"os": os, "architecture": arch});
         let (amd64, arm64) = (Platform { arch: "amd64", variant: None }, Platform { arch: "arm64", variant: None });
-        let digest = |i: &Value, p: &Platform| select(i, p).map(|e| e["digest"].as_str().unwrap().to_string());
+        let select = |i: &Value, p: &Platform| for_platform(i.to_string().as_bytes(), p);
+        let digest = |i: &Value, p: &Platform| select(i, p).map(|e| e.unwrap().digest);
         let i = json!({"manifests": [
             {"digest": d('a'), "platform": platform("linux", "arm64")},
             {"digest": d('b'), "platform": platform("unknown", "unknown")},

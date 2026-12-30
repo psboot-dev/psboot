@@ -56,7 +56,7 @@ pub fn top(root: &Path) -> PathBuf {
     root.join(crate::fslayout::boot_top(root))
 }
 
-/// What a profile's CONDITION_ `key` is told ([`type2`]); psboot reads a disk's UKIs: no network boot. It does not
+/// What a profile's CONDITION_ `key` is told; psboot reads a disk's UKIs: no network boot. It does not
 /// know confidential VMs.
 fn state(key: &str) -> bool {
     match key {

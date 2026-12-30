@@ -17,7 +17,8 @@ use pattern::glob;
 #[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
 pub use system::{System, kept_as, root_of, stateroot};
-pub use uki::{TEXTS_MAX, VARS_MAX, fits, grub_vars, has_grub_vars, os_name, type2, with_uki};
+pub use uki::{TEXTS_MAX, VARS_MAX, fits, grub_vars, os_name, with_uki};
+pub(crate) use uki::{has_grub_vars, type2};
 pub use version::vercmp;
 
 /// An entry: the keys psboot uses, as its file has them, and what its unified kernel image says of itself.
@@ -104,23 +105,7 @@ pub const UKI_DIRS: [&str; 2] = ["boot/EFI/Linux", "EFI/Linux"];
 pub const ENTRY_MAX: u64 = 64 << 10;
 
 /// This machine's architecture as UEFI names it, which an entry's `architecture` must be for it to be shown.
-pub const ARCH: &str = if cfg!(target_arch = "x86_64") {
-    "x64"
-} else if cfg!(target_arch = "x86") {
-    "ia32"
-} else if cfg!(target_arch = "aarch64") {
-    "aa64"
-} else if cfg!(target_arch = "arm") {
-    "arm"
-} else if cfg!(target_arch = "riscv64") {
-    "riscv64"
-} else if cfg!(target_arch = "riscv32") {
-    "riscv32"
-} else if cfg!(target_arch = "loongarch64") {
-    "loongarch64"
-} else {
-    "loongarch32"
-};
+pub const ARCH: &str = if cfg!(target_arch = "aarch64") { "aa64" } else { "x64" };
 
 /// The keys that say what an entry boots: an entry has one of them, maybe more than once.
 const LOADERS: [&str; 5] = ["linux", "uki", "uki-url", "efi", "efi-next-boot"];
@@ -132,9 +117,9 @@ pub fn parse(text: &str) -> Result<Option<Entry>, String> {
 
 /// Type 1, as systemd-boot reads it (boot_entry_add_type1): `uki` is read as `efi`, `efi-next-boot` is an `efi` that
 /// is not Linux whatever it names, the last of a key that is given twice counts, `initrd`, `options`, `extra`
-/// and `devicetree-overlay` add up. Two of `LOADERS` (`linux` and `uki`, say) make a bad entry. A `uki-url` of ":<name>" is <name> beside the URL psboot came from
-/// (LoaderDeviceURL, from `device_url`). None: an entry for another architecture, or one beside a URL when psboot
-/// came from none. A value it ignores goes to `warn`.
+/// and `devicetree-overlay` add up. Two of `LOADERS` (`linux` and `uki`, say) make a bad entry. A `uki-url` of
+/// `:<name>` is `<name>` beside the URL psboot came from (LoaderDeviceURL, from `device_url`). None: an entry for
+/// another architecture, or one beside a URL when psboot came from none. A value it ignores goes to `warn`.
 pub fn parse_with(
     text: &str,
     mut device_url: impl FnMut() -> Option<String>,
@@ -195,7 +180,7 @@ pub(crate) fn key_values(text: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-fn unquote(v: &str) -> &str {
+pub(crate) fn unquote(v: &str) -> &str {
     match v.chars().next() {
         Some(q @ ('"' | '\'')) if v.ends_with(q) => v.get(1..v.len() - 1).unwrap_or_default(),
         _ => v,
@@ -208,7 +193,7 @@ fn number(v: &str) -> Option<u32> {
     digits.then(|| v.parse().ok()).flatten().filter(|n| *n < u32::MAX)
 }
 
-/// `url`, or for ":<name>" <name> beside `origin`; None without one.
+/// `url`, or for `:<name>` `<name>` beside `origin`; None without one.
 fn beside(url: &str, origin: Option<&str>) -> Option<String> {
     let Some(name) = url.strip_prefix(':') else { return Some(url.into()) };
     let origin = origin?;
@@ -255,9 +240,9 @@ impl<'a> Rank<'a> {
         }
     }
 
-    /// Entries whose kernel is not there last, then those without tries left; those with a sort-key first, by it, machine-id, newest version and
-    /// profile; then by id, newest first; a UKI's profiles in order; then one without a counter,
-    /// the most tries left, the fewest done. The order is total: sort_by panics on another.
+    /// Entries whose kernel is not there last, then those without tries left; those with a sort-key first, by it,
+    /// machine-id, newest version and profile; then by id, newest first; a UKI's profiles in order; then one without a
+    /// counter, the most tries left, the fewest done. The order is total: sort_by panics on another.
     fn cmp(&self, o: &Self) -> Ordering {
         let keyed = || match (self.sort_key, o.sort_key) {
             (Some(a), Some(b)) => a
@@ -415,8 +400,8 @@ pub fn id_by(name: &str, e: &Entry) -> String {
 }
 
 /// Where the entry that GRUB's `default` of `want` names is in `v`, `name` giving a file's name: by its file's name
-/// without the extension, its title, or its number, in the order GRUB lists such entries, one without its kernel aside. GRUB knows no
-/// UKIs.
+/// without the extension, its title, or its number, in the order GRUB lists such entries, one without its kernel
+/// aside. GRUB knows no UKIs.
 pub fn grub_named<F>(v: &[(F, Entry)], name: impl Fn(&F) -> String, want: &str) -> Option<usize> {
     let stem = |n: &str| n.rsplit_once('.').filter(|(_, x)| x.eq_ignore_ascii_case("conf")).map(|(s, _)| s.to_string());
     let there = v.iter().enumerate().filter(|(_, (_, e))| !e.missing);

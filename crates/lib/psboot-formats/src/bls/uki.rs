@@ -81,8 +81,8 @@ pub const VARS_MAX: usize = 1 << 20;
 
 /// GRUB's `$name` and `${name}` in an entry, as GRUB's blscfg reads it (Fedora's `$tuned_initrd` and
 /// `$tuned_params`): from `env`, empty when it has none; an `initrd` line with one is a list. `room` is what the file
-/// system's entries may still grow by, from [`VARS_MAX`]. The names `env` does not have, or an error where the entry grows by
-/// more.
+/// system's entries may still grow by, from [`VARS_MAX`]. The names `env` does not have, or an error where the entry
+/// grows by more.
 pub fn grub_vars(e: &mut Entry, env: &[(String, String)], room: &mut usize) -> Result<Vec<String>, &'static str> {
     let mut vars = Vars { env: env.iter().map(|(k, v)| (&k[..], &v[..])).collect(), room, unset: vec![] };
     let mut expand = |s: &str| vars.expand(s).ok_or("GRUB's variables make it too long");
@@ -186,6 +186,7 @@ mod tests {
             (Some("Fedora Linux 45 (Rescue mode)"), Some("rescue"))
         );
         assert!(type2(info("HOME_URL=x", ""), 0, |_| false).is_none(), "no name");
+        assert_eq!(osrel("NAME=\"Linux 'Foo'\"\n", "NAME"), Some("Linux 'Foo'"));
         for (condition, on, shown) in [
             ("TPM=yes", true, true),
             ("TPM=yes", false, false),
