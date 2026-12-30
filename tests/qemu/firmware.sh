@@ -1,8 +1,6 @@
 # shellcheck shell=bash disable=SC2015 # A && B || C: the run fails when either check does
-# BIOS, GRUB's entries, U-Boot, the TPM, LUKS and Secure Boot.
-if [ "$ARCH" != aarch64 ] && group misc && have bios SYSLINUX; then
-    FW=bios run bios "PSBOOT-QEMU-FINAL.*psboot-test=final" "psboot.root=LABEL=kroot"
-fi
+# GRUB's entries, U-Boot, the TPM, LUKS and Secure Boot.
+
 # A root without BLS entries, as Debian has it with GRUB: its grub.cfg's entries, by the ids psboot gives them.
 # The first is the submenu's again, and another system's entry (os-prober's) is not this root's: recovery is @2.
 if [ "$ARCH" != aarch64 ] && group misc; then

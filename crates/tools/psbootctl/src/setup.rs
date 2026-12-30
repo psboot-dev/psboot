@@ -1,6 +1,6 @@
 //! `psbootctl setup [ROOT]`: the system here, or the one mounted on ROOT, made ready for the machine psboot.efi is for, by
 //! `setup [ROOT]` of the platform's installer in it.
-use crate::{Opts, Result, copies, esp, read, source};
+use crate::{Opts, Result, SYSTEM_EFI, copies, esp, read};
 use psboot_core::uki;
 use psboot_formats::cpio;
 use std::ffi::CStr;
@@ -57,14 +57,9 @@ fn installer(o: &Opts) -> Result<(PathBuf, Installer)> {
     let mut seen = vec![];
     let given = std::env::var_os("PSBOOT_EFI").map(PathBuf::from);
     let on_esp = esp(o).map(|e| copies(&e)).unwrap_or_default();
-    for p in given.into_iter().chain(on_esp) {
+    let system = Some(PathBuf::from(SYSTEM_EFI)).filter(|p| p.exists() && given.as_ref() != Some(p));
+    for p in given.into_iter().chain(on_esp).chain(system) {
         if let Some(i) = installer_in(&read(&p)?).map_err(|e| format!("{}: {e}", p.display()))? {
-            return Ok((p, i));
-        }
-        seen.push(p.display().to_string());
-    }
-    if let Ok((p, b)) = source(None) {
-        if let Some(i) = installer_in(&b).map_err(|e| format!("{}: {e}", p.display()))? {
             return Ok((p, i));
         }
         seen.push(p.display().to_string());

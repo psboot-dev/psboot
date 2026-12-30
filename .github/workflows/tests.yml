@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Every manifest has the workspace's version
         run: |
-          v=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          v=$(sh build/version.sh | cut -d' ' -f1)
           for f in plugins/Cargo.toml stub/Cargo.toml winpe/Cargo.toml tests/driver/Cargo.toml tests/menu/Cargo.toml; do
             w=$(sed -n '/^version = /{s/^version = "\(.*\)"$/\1/p;q}' "$f")
             [ "$w" = "$v" ] || { echo "::error::$f has version $w, Cargo.toml has $v"; exit 1; }
@@ -131,9 +131,7 @@ jobs:
           sh ../psboot/.github/rust.sh
           rustup target add x86_64-unknown-none
           (cd ps5/payload && sh ../../../psboot/.github/rust.sh && ./deps.sh)
-          # Both shims' workspace, or before uefi/ came there the PS5's alone.
-          shims=uefi && [ -e uefi ] || shims=ps5/shim
-          url="$(sh ps5/stage1/psboot-rev.sh Cargo.lock ps5/payload/Cargo.lock $shims/Cargo.lock | cut -d' ' -f1)"
+          url="$(sh ps5/stage1/psboot-rev.sh Cargo.lock ps5/payload/Cargo.lock uefi/Cargo.lock | cut -d' ' -f1)"
           crates="$(cargo metadata -q --no-deps --format-version 1 --manifest-path ../psboot/Cargo.toml |
             jq -r '.packages[] | "\(.name) \(.manifest_path | rtrimstr("/Cargo.toml"))"')"
           # <directory> <cargo check's flags>, with this checkout's crates for those its Cargo.lock takes from psboot.
@@ -151,7 +149,7 @@ jobs:
             failed=
             check . --workspace --all-targets || failed=1
             check ps5/payload --all-targets --features test-hooks || failed=1
-            UBOOT_BIN=/dev/null check $shims --workspace --target x86_64-unknown-none || failed=1
+            UBOOT_BIN=/dev/null check uefi --workspace --target x86_64-unknown-none || failed=1
             [ -z "$failed" ]
           } 2>&1 | tee "$RUNNER_TEMP/check.log"
           [ "${PIPESTATUS[0]}" != 0 ] || exit 0
@@ -171,51 +169,11 @@ jobs:
         # tagged with and whose build id they carry. Other runs: the default, a pull request's merge.
         with:
           ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
-      - name: busybox, what the kernel and hostap build with, and Rust
-        id: tools
-        run: sh .github/build.sh tools x86_64
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: kernel
+      - uses: ./.github/actions/caches
+        id: caches
         with:
-          path: work/psboot-kernel
-          key: ${{ steps.tools.outputs.kernel }}
-      - name: psboot's kernel
-        if: steps.kernel.outputs.cache-hit != 'true'
-        run: bash build/kernel.sh work/psboot-kernel
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: work/hostap
-          key: ${{ steps.tools.outputs.hostap }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: work/dropbear
-          key: ${{ steps.tools.outputs.dropbear }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: work/busybox
-          key: ${{ steps.tools.outputs.busybox }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: u-boot
-        with:
-          path: work/u-boot
-          key: ${{ steps.tools.outputs.u-boot }}
-      - name: U-Boot for QEMU
-        if: steps.u-boot.outputs.cache-hit != 'true'
-        run: |
-          sh .github/apt.sh install swig python3-dev python3-setuptools python3-pyelftools libgnutls28-dev uuid-dev
-          sh tests/u-boot.sh work/u-boot x86_64
-      # What cargo downloaded and built, from main's last run with these lock files, else its last with this rustc:
-      # the crates.io crates are not built again. Only main saves it.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cargo
-        with:
-          path: ${{ steps.tools.outputs.cargo-paths }}
-          key: ${{ steps.tools.outputs.cargo }}
-          restore-keys: ${{ steps.tools.outputs.cargo-restore }}
-      # Cargo takes this checkout's crates as built when their builds are newer than their files: so are a cache's
-      # that main saved after this checkout, of main's code. The files' time is now, after any cache's.
-      - name: The checkout's files newer than the cache's builds
-        run: git ls-files -z | xargs -0 touch -c
+          arch: x86_64
+          u-boot: true
       - name: psboot for PCs and boards, on its kernel
         run: |
           sh .github/build.sh psboot x86_64
@@ -250,10 +208,10 @@ jobs:
           path: work/platform
           retention-days: 1
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.caches.outputs.cargo-hit != 'true'
         with:
-          path: ${{ steps.tools.outputs.cargo-paths }}
-          key: ${{ steps.cargo.outputs.cache-primary-key }}
+          path: ${{ steps.caches.outputs.cargo-paths }}
+          key: ${{ steps.caches.outputs.cargo-key }}
 
   # tests/qemu.sh's groups of runs side by side, and tests/direct.sh with tests/menu.sh.
   qemu:
@@ -272,8 +230,8 @@ jobs:
       - name: Ubuntu's kernel, QEMU, busybox, Rust
         run: |
           sh .github/apt.sh install qemu-system-x86 busybox-static e2fsprogs btrfs-progs xfsprogs zstd kmod xorriso cpio systemd-ukify \
-            systemd-boot-efi dosfstools mtools ovmf syslinux syslinux-common cryptsetup-bin lvm2 sbsigntool python3-virt-firmware \
-            shim-signed wimtools swtpm efitools unzip qemu-utils
+            systemd-boot-efi dosfstools mtools ovmf cryptsetup-bin lvm2 sbsigntool python3-virt-firmware \
+            shim-signed wimtools swtpm efitools qemu-utils
           sh .github/rust.sh
           image="$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9]/ {print $2}')"
           mkdir -p work/debs work/kernel && cd work/debs
@@ -321,7 +279,7 @@ jobs:
         if: matrix.group != 'direct'
         run: |
           GROUP=${{ matrix.group }} ${{ matrix.group == 'bootc' && 'BOOTC_DISK=work/bootc.img' || '' }} \
-          KVM=1 HOSTAP=work/hostap UBOOT=work/u-boot STUB=stub/target/x86_64-psboot-uefi/release/psboot-stub.efi DRIVER=tests/driver/target/x86_64-unknown-uefi/release/psboot-test-driver.efi OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd SYSLINUX=/usr/lib/syslinux CRYPT=1 \
+          KVM=1 HOSTAP=work/hostap UBOOT=work/u-boot STUB=stub/target/x86_64-psboot-uefi/release/psboot-stub.efi DRIVER=tests/driver/target/x86_64-unknown-uefi/release/psboot-test-driver.efi OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd CRYPT=1 \
             OVMF_SB=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd SHIM=/usr/lib/shim/shimx64.efi.signed.latest \
             PSBOOT_OUT=work/psboot PSBOOT_FILES=plugins/target/x86_64-unknown-linux-gnu/release/libpsboot_files.so PSBOOT_WINDOWS=plugins/target/x86_64-unknown-linux-gnu/release/libpsboot_windows.so \
             PSBOOT_WINPE=winpe/target/x86_64-pc-windows-msvc/release/psboot-winpe.exe \
@@ -354,11 +312,17 @@ jobs:
         # As the build job's.
         with:
           ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
-      - name: QEMU, busybox, Rust
-        id: tools
+      - uses: ./.github/actions/caches
+        id: caches
+        with:
+          arch: aarch64
+          packages: >-
+            qemu-system-arm qemu-efi-aarch64 e2fsprogs xorriso btrfs-progs cpio systemd-ukify systemd-boot-efi dosfstools
+            mtools fdisk podman skopeo build-essential
+          u-boot: true
+      - name: KVM, and the image fedora-bootc's tag names
+        id: image
         run: |
-          sh .github/build.sh tools aarch64 qemu-system-arm qemu-efi-aarch64 e2fsprogs xorriso btrfs-progs cpio systemd-ukify \
-            systemd-boot-efi dosfstools mtools fdisk podman skopeo build-essential
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm && echo KVM=1 >> "$GITHUB_ENV"; fi
           fedora="$(skopeo inspect --raw "docker://quay.io/fedora/fedora-bootc:$FEDORA")"
           echo "fedora=$(printf %s "$fedora" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
@@ -367,7 +331,7 @@ jobs:
         id: fedora
         with:
           path: work/fedora
-          key: fedora-modules-aarch64-${{ steps.tools.outputs.fedora }}
+          key: fedora-modules-aarch64-${{ steps.image.outputs.fedora }}
       - name: fedora-bootc's kernel
         if: steps.fedora.outputs.cache-hit != 'true'
         run: |
@@ -375,47 +339,6 @@ jobs:
           sudo bash tests/pull.sh "quay.io/fedora/fedora-bootc:$FEDORA"
           sudo cp -r "$(sudo podman image mount "quay.io/fedora/fedora-bootc:$FEDORA")/usr/lib/modules" work/fedora/usr/lib/
           sudo chown -R "$USER" work/fedora
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: kernel
-        with:
-          path: work/psboot-kernel
-          key: ${{ steps.tools.outputs.kernel }}
-      - name: psboot's kernel
-        if: steps.kernel.outputs.cache-hit != 'true'
-        run: bash build/kernel.sh work/psboot-kernel
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: work/hostap
-          key: ${{ steps.tools.outputs.hostap }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: work/dropbear
-          key: ${{ steps.tools.outputs.dropbear }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: work/busybox
-          key: ${{ steps.tools.outputs.busybox }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: u-boot
-        with:
-          path: work/u-boot
-          key: ${{ steps.tools.outputs.u-boot }}
-      - name: U-Boot for QEMU
-        if: steps.u-boot.outputs.cache-hit != 'true'
-        run: |
-          sh .github/apt.sh install swig python3-dev python3-setuptools python3-pyelftools libgnutls28-dev uuid-dev
-          sh tests/u-boot.sh work/u-boot aarch64
-      # What cargo downloaded and built, from main's last run with these lock files, else its last with this rustc:
-      # the crates.io crates are not built again. Only main saves it.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cargo
-        with:
-          path: ${{ steps.tools.outputs.cargo-paths }}
-          key: ${{ steps.tools.outputs.cargo }}
-          restore-keys: ${{ steps.tools.outputs.cargo-restore }}
-      # As in the build job: cargo builds this checkout's crates again, whatever the cache's builds' time.
-      - name: The checkout's files newer than the cache's builds
-        run: git ls-files -z | xargs -0 touch -c
       - name: psboot for PCs and boards, on its kernel
         run: |
           sh .github/build.sh psboot aarch64
@@ -445,14 +368,13 @@ jobs:
           path: work/platform
           retention-days: 1
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.caches.outputs.cargo-hit != 'true'
         with:
-          path: ${{ steps.tools.outputs.cargo-paths }}
-          key: ${{ steps.cargo.outputs.cache-primary-key }}
+          path: ${{ steps.caches.outputs.cargo-paths }}
+          key: ${{ steps.caches.outputs.cargo-key }}
 
   # ghcr.io/<owner>/psboot:<commit, 12 digits>, written once, latest on main, pr-<n> for a pull request from this
-  # repository: psboot-<arch>.efi, -stub.efi and linux-<arch>.efi, .linux, .initrd, the minimal ones, the plugins and psbootctl-<arch>, and for platform
-  # repositories, which pin a commit, psboot-build-<arch> (static) and psboot-stub-<arch>.efi. Not the release's
+  # repository: docs/files.md's single files, for platform repositories too, which pin a commit. Not the release's
   # archives: a pull brings every file.
   push:
     needs: [crates, msrv, qemu, qemu-arm]

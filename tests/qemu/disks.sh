@@ -51,7 +51,7 @@ uefi_disk() { # <kernel arguments>
 }
 
 vars_in() {
-    echo "${OVMF_VARS:-$(first "${OVMF%/*}"/OVMF_VARS_4M.fd "${OVMF%/*}"/AAVMF_VARS.fd)}"
+    first "${OVMF%/*}"/OVMF_VARS_4M.fd "${OVMF%/*}"/AAVMF_VARS.fd
 }
 
 vars() {
@@ -110,21 +110,6 @@ setup_iso_disk() {
     fat_disk "$W/setupdisk.img" 94 SETUP "$MS_DATA_TYPE"
     mmd -i "$esp" ::/isos
     mcopy -i "$esp" "$W/setup.iso" ::/isos/setup.iso
-}
-
-# psboot on a FAT partition of an MBR disk, started by SYSLINUX.
-bios_disk() { # <kernel arguments>
-    rm -f "$W/fat.img" "$W/boot.img"
-    truncate -s 127M "$W/fat.img"
-    mkfs.vfat -n PSBOOT -h 2048 "$W/fat.img" > /dev/null
-    syslinux --install "$W/fat.img"
-    printf '%s\n' "DEFAULT psboot" "LABEL psboot" "  LINUX /vmlinuz" "  INITRD /psboot.img" "  APPEND $1" > "$W/syslinux.cfg"
-    mcopy -i "$W/fat.img" "$VMLINUZ" ::/vmlinuz
-    mcopy -i "$W/fat.img" "$W/psboot.img" "$W/syslinux.cfg" ::/
-    truncate -s 128M "$W/boot.img"
-    printf 'label: dos\nstart=2048, type=c, bootable\n' | sfdisk -q "$W/boot.img"
-    dd if="$W/fat.img" of="$W/boot.img" bs=512 seek=2048 conv=notrunc status=none
-    dd if="$SYSLINUX/mbr/mbr.bin" of="$W/boot.img" bs=440 count=1 conv=notrunc status=none
 }
 
 # A PC's disk: a btrfs root partition, its entries and plugins in subvolume root (Fedora's layout).

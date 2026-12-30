@@ -9,10 +9,10 @@ cd "$here/../.."
 mkdir -p "$1"
 out=$(realpath "$1")
 commit=$(git rev-parse HEAD)
-# build/psboot.sh's PSBOOT_BUILD_ID, made the same way: the spec's snapshot is needed before the build.
-build=$(TZ=UTC git log -1 --abbrev=7 --date=format-local:%Y%m%d%H%M --format=%cdg%h)
-# The last release is the workspace's version; at that release's own tag (v<version>) the package is the release.
-release=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+# The build id, as build/psboot.sh has it: the spec's snapshot is needed before the build. At the release's own tag
+# (v<version>) the package is the release.
+version=$(sh build/version.sh)
+release=${version% *} build=${version#* }
 tagged=0
 for tag in $(git tag -l --points-at HEAD 'v[0-9]*'); do
     [ "$tag" = "v$release" ] || { echo "srpm.sh: $tag is here, but the workspace is $release" >&2; exit 1; }

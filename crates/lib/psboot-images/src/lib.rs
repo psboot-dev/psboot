@@ -4,8 +4,12 @@
 //! psboot's plugins, the installers and the PS5's payload read them the same.
 #![no_std]
 extern crate alloc;
+#[cfg(feature = "test-hooks")]
+extern crate std;
 
 pub mod bootc;
+#[cfg(feature = "test-hooks")]
+pub mod fixture;
 pub mod installer;
 pub mod known;
 pub mod live;

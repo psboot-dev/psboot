@@ -14,7 +14,7 @@
 #   PSBOOT_BUILD_ID=<build>  the UKIs' version, as psboot-build takes it, and psboot's own (its menu's v); default: the
 #                            checkout's commit by its time, 202612140505g78a93b3, and none at the release's tag
 #                            (v<version>) or outside git
-#   PSBOOT_FEATURES=<feature>,..., PSBOOT_CRATE=<Cargo.toml>  as build/rust.sh takes them
+#   PSBOOT_CRATE=<Cargo.toml>  as build/rust.sh takes it
 #   PSBOOT_LICENSE_KERNEL=, PSBOOT_LICENSES=  a platform's own kernel and boot chain in LICENSES (build/licenses.sh)
 # psboot-build's other inputs pass through.
 set -eu
@@ -37,10 +37,9 @@ d=${CARGO_TARGET_DIR:-}
 r=${d:-target}/$arch-unknown-linux-musl/release g=${d:-plugins/target}/$arch-unknown-linux-gnu/release
 
 # The release's own tag (v<the workspace's version>) on HEAD makes it the release, with no build id.
-release=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-if [ -z "${PSBOOT_BUILD_ID:-}" ] && ! git tag -l --points-at HEAD "v$release" 2>/dev/null | grep -q .; then
-    PSBOOT_BUILD_ID=$(TZ=UTC git log -1 --abbrev=7 --date=format-local:%Y%m%d%H%M --format=%cdg%h 2>/dev/null) ||
-        PSBOOT_BUILD_ID=''
+version=$(sh build/version.sh)
+if [ -z "${PSBOOT_BUILD_ID:-}" ] && ! git tag -l --points-at HEAD "v${version% *}" 2>/dev/null | grep -q .; then
+    PSBOOT_BUILD_ID=${version#* }
 fi
 export PSBOOT_BUILD_ID
 sh build/rust.sh "$arch"

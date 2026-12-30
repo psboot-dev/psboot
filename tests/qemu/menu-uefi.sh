@@ -1,7 +1,6 @@
 # shellcheck shell=bash disable=SC2015 # A && B || C: the run fails when either check does
 # The menu's runs, Wi-Fi and UEFI.
 
-# arm64 (emulated, slow) runs only what differs by architecture: uki, dt, dt-direct, and the pc and board runs.
 if group menu; then
     run uki "PSBOOT-QEMU-FINAL.*psboot-test=uki-entry" "psboot.root=LABEL=KESP psboot.dir=LABEL=KESP"
     told uki "psboot: plugin test.psb" && told uki "psboot: plugin other.psb left out: its modules are for 0.0-other" ||
@@ -269,7 +268,7 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "uefi, uefi-kms, efi, windows, w
     told efi -E "psboot: booting EFI program on /dev/vd[a-z]1: Boot[0-9A-F]{4} next" ||
         { echo "efi: not by BootNext"; grep -a "psboot: \(booting\|EFI\|Cannot\)" "$OUT/efi.log"; exit 1; }
     # A kernel that Limine boots, not the default of its configuration: by BootNext the Limine there, which is told which.
-    if [ "$ARCH" != aarch64 ] && have with-limine LIMINE; then
+    if have with-limine LIMINE; then
         fat_disk "$W/with-limine.img" 64 LIMINE
         as --32 -o "$W/multiboot.o" "$HERE/multiboot.S"
         ld -m elf_i386 -Ttext=0x200000 -o "$W/multiboot" "$W/multiboot.o"

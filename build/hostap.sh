@@ -4,7 +4,7 @@
 # WPA3 (SAE). Needs a compiler, pkg-config, and static libnl and OpenSSL
 # (Debian and Ubuntu: libnl-3-dev libnl-genl-3-dev libssl-dev, and libzstd-dev
 # zlib1g-dev where OpenSSL compresses).
-# Usage: build/hostap.sh <out> [<source tarball with hostapd/ and wpa_supplicant/>]
+# Usage: build/hostap.sh <out>
 #   PSBOOT_SOURCES=<dir: build/sources.sh's downloads, no network>, PSBOOT_JOBS=<make jobs, default nproc>
 set -euo pipefail
 
@@ -13,20 +13,16 @@ OUT="$(realpath -m "$1")"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 mkdir -p "$OUT" "$W/src"
-if [ -n "${2:-}" ]; then
-    tar -xf "$2" -C "$W/src" --strip-components=1
-else
-    for p in wpa_supplicant hostapd; do
-        read -r _ v sum < <(grep "^$p " "$VERSIONS")
-        if [ -n "${PSBOOT_SOURCES:-}" ]; then
-            cp "$PSBOOT_SOURCES/$p-$v.tar.gz" "$W/$p.tar.gz"
-        else
-            curl -sSfL "https://w1.fi/releases/$p-$v.tar.gz" -o "$W/$p.tar.gz"
-        fi
-        sha256sum -c --quiet <<<"$sum  $W/$p.tar.gz"
-        tar -xzf "$W/$p.tar.gz" -C "$W/src" --strip-components=1
-    done
-fi
+for p in wpa_supplicant hostapd; do
+    read -r _ v sum < <(grep "^$p " "$VERSIONS")
+    if [ -n "${PSBOOT_SOURCES:-}" ]; then
+        cp "$PSBOOT_SOURCES/$p-$v.tar.gz" "$W/$p.tar.gz"
+    else
+        curl -sSfL "https://w1.fi/releases/$p-$v.tar.gz" -o "$W/$p.tar.gz"
+    fi
+    sha256sum -c --quiet <<<"$sum  $W/$p.tar.gz"
+    tar -xzf "$W/$p.tar.gz" -C "$W/src" --strip-components=1
+done
 common=(CONFIG_DRIVER_NL80211=y CONFIG_LIBNL32=y CONFIG_TLS=openssl CONFIG_SAE=y CONFIG_IEEE80211W=y CONFIG_CTRL_IFACE=y)
 printf '%s\n' "${common[@]}" CONFIG_SME=y CONFIG_NO_CONFIG_WRITE=y > "$W/src/wpa_supplicant/.config"
 printf '%s\n' "${common[@]}" > "$W/src/hostapd/.config"

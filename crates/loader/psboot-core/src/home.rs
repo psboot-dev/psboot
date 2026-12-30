@@ -180,6 +180,19 @@ pub fn started_from() -> Option<PathBuf> {
     (!usb && psboot_blk::probe::probe(&dev).is_some_and(|f| f.kind == "vfat")).then_some(dev)
 }
 
+/// Where UEFI looks for a boot loader, and the release's zip has psboot.efi.
+pub const REMOVABLE: &str =
+    if cfg!(target_arch = "aarch64") { "EFI/BOOT/BOOTAA64.EFI" } else { "EFI/BOOT/BOOTX64.EFI" };
+
+/// The file `name` that comes with the psboot.efi `src`: beside it, else in `dir` of the release's zip `src` is in.
+pub fn comes_with(src: &Path, name: &str, dir: &str) -> PathBuf {
+    let beside = src.with_file_name(name);
+    let src = fs::canonicalize(src).unwrap_or(src.into());
+    let top = src.ancestors().nth(3).filter(|_| src.ends_with(REMOVABLE));
+    let zip = top.map(|t| t.join(dir).join(name)).filter(|z| !beside.is_file() && z.is_file());
+    zip.unwrap_or(beside)
+}
+
 fn started_on_in(vars: &Path) -> Option<String> {
     let loader = || text(vars, &format!("LoaderDevicePartUUID-{}", efivar::LOADER)).map(|p| format!("PARTUUID={p}"));
     image_in(vars).map(|(spec, _)| spec).or_else(loader)

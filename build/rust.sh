@@ -5,7 +5,6 @@
 # Usage: build/rust.sh x86_64|aarch64
 #        -> target/<arch>-unknown-linux-musl/release/{psboot,psboot-live,psbootctl,psboot-build},
 #           plugins/target/<arch>-unknown-linux-gnu/release/*.so
-#   PSBOOT_FEATURES=<feature>,...  psboot's cargo features besides its default ones (install: a platform's that ships an installer)
 #   PSBOOT_CRATE=<Cargo.toml>  a platform's own psboot, whose program is named psboot too, built in place of psboot's with the
 #                         features it names itself
 set -eu
@@ -26,8 +25,7 @@ if [ -n "${PSBOOT_CRATE:-}" ]; then
     build -p psboot-live -p psbootctl -p psboot-build
     build --manifest-path "$PSBOOT_CRATE" --bin psboot --target-dir "${CARGO_TARGET_DIR:-target}"
 else
-    build -p psboot -p psboot-live -p psbootctl -p psboot-build \
-        ${PSBOOT_FEATURES:+--features "$(echo "$PSBOOT_FEATURES" | sed 's/[^,]*/psboot\/&/g')"}
+    build -p psboot -p psboot-live -p psbootctl -p psboot-build
 fi
 RUSTFLAGS="-C force-unwind-tables=no" cargo build --locked --release --manifest-path plugins/Cargo.toml --target "$g" \
     -Z build-std=core,alloc -Z build-std-features=optimize_for_size

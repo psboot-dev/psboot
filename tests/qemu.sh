@@ -4,12 +4,11 @@
 # Usage: tests/qemu.sh <psboot, static> <dir with boot/vmlinuz-* or (usr/)lib/modules/*/vmlinuz, and the modules> <out>
 # More runs, by what is set:
 #   ARCH=aarch64                          default: this machine's; arm64 runs only uki, dt, dt-direct, uboot,
-#                                         uboot-once and the pc group but live-split
+#                                         uboot-once and the pc group but old-cpu and live-split
 #   KVM=1                                 /dev/kvm
 #   OVMF=<OVMF_CODE.fd>                   the firmware starts psboot as a UKI from an ESP
 #   OVMF_SB=<OVMF_CODE secboot.fd>        Secure Boot with the test's key: signed and unsigned kernels, UKIs, plugins
 #   SHIM=<shimx64.efi>                    the same through shim, the key in its MOK list
-#   SYSLINUX=<dir with mbr/mbr.bin>       SeaBIOS starts it through SYSLINUX from an MBR disk
 #   CRYPT=1                               a root on LVM in LUKS2 (made with sudo), the passphrase typed in the menu
 #   BOOTC_DISK=<disk image>               tests/bootc-install.sh's composefs disk, booted to its root
 #   PSBOOT_OUT=<psboot-build's out>       its files on a PC (OVMF), a board (no UEFI), network, bootc, live runs; with

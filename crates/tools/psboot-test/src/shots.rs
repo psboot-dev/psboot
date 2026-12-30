@@ -18,12 +18,6 @@ fn selection() -> [u8; 3] {
 }
 
 pub fn run(qmp: &str, serial: &str, out: &str, keys: Option<&str>) -> Result {
-    for _ in 0..100 {
-        if Path::new(qmp).exists() {
-            break;
-        }
-        sleep(Duration::from_millis(100));
-    }
     let mut q = Qmp::connect(qmp)?;
     let (next, last) = (format!("{out}.next.ppm"), format!("{out}.ppm"));
     let mut typing = std::env::var("TYPE").unwrap_or_default();
@@ -105,12 +99,6 @@ pub fn run(qmp: &str, serial: &str, out: &str, keys: Option<&str>) -> Result {
 /// picture had it for the most part, and lines of the log over it from the top left. `<out>.png` is the last
 /// screen looked at.
 pub fn logo(qmp: &str, serial: &str, out: &str) -> Result {
-    for _ in 0..100 {
-        if Path::new(qmp).exists() {
-            break;
-        }
-        sleep(Duration::from_millis(100));
-    }
     let mut q = Qmp::connect(qmp)?;
     let shot = format!("{out}.ppm");
     let (mut first, mut last) = (None, Err(format!("{out}: no screen after 'psboot: booting'")));

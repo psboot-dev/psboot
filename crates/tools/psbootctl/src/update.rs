@@ -4,12 +4,12 @@ use crate::{
     source, whole,
 };
 use psboot_blk::{mounts::mount_of, probe::probe, root::Disks, root::Sysfs};
+use psboot_core::disk::Space;
 use psboot_core::{home, version};
 use psboot_formats::pe;
-use psboot_formats::uki::LINUX;
+use psboot_formats::uki::{LINUX, loader_info};
 use std::fs;
 use std::io::Cursor;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -118,21 +118,8 @@ pub fn is_on(dir: &Path, dev: &Path) -> bool {
     fs::metadata(dir).is_ok_and(|d| fs::metadata(dev).is_ok_and(|m| m.rdev() == d.dev()))
 }
 
-/// What a file system has free, in bytes, and its block's size.
-struct Space {
-    free: u64,
-    block: u64,
-    read_only: bool,
-}
-
 fn space(p: &Path) -> Result<Space> {
-    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
-        return Err(format!("{}: {}", p.display(), std::io::Error::last_os_error()));
-    }
-    let block = (s.f_frsize as u64).max(1);
-    Ok(Space { free: s.f_bavail as u64 * block, block, read_only: s.f_flag & libc::ST_RDONLY != 0 })
+    psboot_core::disk::space(p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 /// A file to write, and what to say then.
@@ -347,10 +334,8 @@ pub fn version_of(b: &[u8]) -> String {
     if let Some(v) = version::word(&mut Cursor::new(b), version::VERSION) {
         return v;
     }
-    let m = b"#### LoaderInfo: psboot-stub ";
-    let at = b.windows(m.len()).position(|w| w == m).map(|i| i + m.len());
-    let rest = at.map(|i| &b[i..b.len().min(i + 64)]).unwrap_or_default();
-    version::version(String::from_utf8_lossy(rest).split(' ').next().unwrap_or_default(), "")
+    let stub = loader_info(b).and_then(|i| i.strip_prefix("psboot-stub "));
+    version::version(stub.unwrap_or_default(), "")
 }
 
 #[cfg(test)]
@@ -361,25 +346,10 @@ pub mod tests {
 
     /// A psboot.efi of a stub of the version `stub` and `parts`.
     fn efi_on(stub: &str, parts: &[(&str, &str)]) -> Vec<u8> {
-        let info = format!("#### LoaderInfo: psboot-stub {stub} ####");
-        let mut stub = vec![0u8; 0x400];
-        for (at, b) in [
-            (0, &b"MZ"[..]),
-            (0x3c, &[0x40]),
-            (0x40, b"PE\0\0"),
-            (0x54, &[0xf0]),
-            (0x58, &[0x0b, 2]),
-            (0x58 + 32, &[0, 0x10]),
-            (0x58 + 36, &[0, 2]),
-            (0x58 + 60, &[0, 4]),
-            (0x3c0, info.as_bytes()),
-        ] {
-            stub[at..at + b.len()].copy_from_slice(b);
-        }
         let own: &[(&str, &str)] =
             if parts.contains(&SPLIT) { &[] } else { &[(".osrel", "ID=psboot\n"), (".linux", "K")] };
         let parts: Vec<_> = parts.iter().chain(own).map(|(n, b)| (*n, b.as_bytes())).collect();
-        pe::build(&stub, &parts).unwrap()
+        psboot_test::stub_efi(&format!("psboot-stub {stub}"), &parts)
     }
 
     /// Of a psboot.efi without its Linux.
@@ -508,8 +478,11 @@ pub mod tests {
         // The psboot in EFI/BOOT still reads it.
         crate::remove(&o(false)).unwrap();
         assert!(there());
+        // Without it: whatever is beside the source, and the one before goes too.
+        put(&linux_before(&esp), &linux("0")).unwrap();
+        put(&src.with_file_name(LINUX.rsplit('/').next().unwrap()), b"MZ").unwrap();
         crate::install(&o(true), src.to_str()).unwrap();
-        assert!(!there());
+        assert!(!there() && !linux_before(&esp).exists());
         fs::remove_dir_all(&d).unwrap();
     }
 

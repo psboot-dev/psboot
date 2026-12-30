@@ -445,14 +445,27 @@ fn unwritable_in(info: &str, at: &Path, hibernated: impl FnOnce() -> bool) -> Op
     (!replayed).then_some("it is mounted without replaying its journal")
 }
 
-/// The bytes free on the file system of `dir`.
-pub fn free(dir: &Path) -> io::Result<u64> {
+/// What a file system has free, and its block's size, in bytes.
+pub struct Space {
+    pub free: u64,
+    pub block: u64,
+    pub read_only: bool,
+}
+
+/// The [`Space`] on the file system of `dir`.
+pub fn space(dir: &Path) -> io::Result<Space> {
     let c = c(&dir.to_string_lossy())?;
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-    match unsafe { libc::statvfs(c.as_ptr(), &mut s) } {
-        0 => Ok(s.f_bavail as u64 * s.f_frsize as u64),
-        _ => Err(io::Error::last_os_error()),
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+        return Err(io::Error::last_os_error());
     }
+    let block = (s.f_frsize as u64).max(1);
+    Ok(Space { free: s.f_bavail as u64 * block, block, read_only: s.f_flag & libc::ST_RDONLY != 0 })
+}
+
+/// The bytes free on the file system of `dir`.
+pub fn free(dir: &Path) -> io::Result<u64> {
+    space(dir).map(|s| s.free)
 }
 
 /// Back to read-only, what was written on its disk.

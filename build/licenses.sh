@@ -8,7 +8,7 @@
 set -eu
 out=$1 hostap=$2 dropbear_out=${3:-}
 ver() { awk -v n="$1" '$1 == n { print $2 }' build/versions; }
-release=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+release=$(sh build/version.sh | cut -d' ' -f1)
 kernel=$(cat kernel/version) dropbear=$(ver dropbear) wpa=$(ver wpa_supplicant)
 rust=$(rustc -V | cut -d' ' -f2)
 bb=${PSBOOT_BUSYBOX:-$(command -v busybox || true)}

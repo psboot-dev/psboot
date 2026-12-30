@@ -332,59 +332,12 @@ mod tests {
     use super::*;
     use std::process::Command;
 
-    fn sh(dir: &Path, script: &str) {
-        let r = Command::new("sh").arg("-ec").arg(script).current_dir(dir).output().unwrap();
-        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
-    }
-
-    /// A layout of two layers, gzip then zstd, as a store holds one, in dir/layout: its manifest's
-    /// digest.
-    fn layout(dir: &Path) -> String {
-        sh(
-            dir,
-            "m=usr/lib/modules/6.9.1; mkdir -p 1/$m/kernel/fs/squashfs 1/$m/kernel/lib/lz4 \
-                1/$m/kernel/drivers/gpu 1/etc 1/bin 2/etc 2/usr/lib/bootc/kargs.d
-            echo kernel > 1/$m/vmlinuz; echo sq > 1/$m/kernel/fs/squashfs/squashfs.ko.xz
-            echo lz > 1/$m/kernel/lib/lz4/lz4_decompress.ko.xz; echo gpu > 1/$m/kernel/drivers/gpu/gpu.ko.xz
-            printf '%s\\n' 'kernel/fs/squashfs/squashfs.ko.xz: kernel/lib/lz4/lz4_decompress.ko.xz' \
-                'kernel/lib/lz4/lz4_decompress.ko.xz:' 'kernel/drivers/gpu/gpu.ko.xz:' > 1/$m/modules.dep
-            echo old > 1/etc/gone; echo sh > 1/bin/sh; touch 2/etc/.wh.gone; echo new > 2/etc/new
-            echo 'kargs = [\"psboot-test=live\", \"quiet\"]' > 2/usr/lib/bootc/kargs.d/10-test.toml
-            tar --owner=0 --group=0 -C 1 -cf - . | gzip -n > l1
-            tar --owner=0 --group=0 -C 2 -cf - . | zstd -q > l2",
-        );
-        let blob = |name: &str| fs::read(dir.join(name)).unwrap();
-        let (l1, l2, config) = (blob("l1"), blob("l2"), br#"{"architecture":"amd64","os":"linux"}"#.to_vec());
-        let d = |b: &[u8]| oci::digest(b);
-        let manifest = format!(
-            r#"{{"schemaVersion":2,"mediaType":"{}","config":{{"mediaType":"{}","digest":"{}","size":{}}},"layers":[{{"mediaType":"application/vnd.oci.image.layer.v1.tar+gzip","digest":"{}","size":{}}},{{"mediaType":"application/vnd.oci.image.layer.v1.tar+zstd","digest":"{}","size":{}}}]}}"#,
-            oci::MANIFEST,
-            oci::CONFIG,
-            d(&config),
-            config.len(),
-            d(&l1),
-            l1.len(),
-            d(&l2),
-            l2.len()
-        );
-        let digest = d(manifest.as_bytes());
-        let plan = psboot_images::store::Plan::new(manifest.as_bytes(), &digest).unwrap();
-        let l = dir.join("layout");
-        fs::create_dir_all(l.join("blobs/sha256")).unwrap();
-        for b in [&config, &l1, &l2, &manifest.into_bytes()] {
-            fs::write(l.join(oci::blob_path(&d(b)).unwrap()), b).unwrap();
-        }
-        fs::write(l.join("oci-layout"), psboot_images::store::LAYOUT_VERSION).unwrap();
-        fs::write(l.join("index.json"), &plan.index_json).unwrap();
-        digest
-    }
-
     #[test]
     fn live_files() {
         let t = std::env::temp_dir().join(format!("psboot-mklive-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         fs::create_dir_all(&t).unwrap();
-        let digest = layout(&t);
+        let digest = psboot_images::fixture::layout(&t, None, false);
         let l = t.join("layout");
         let image = "ghcr.io/o/test:1";
         // Too little room: refused before anything is written.

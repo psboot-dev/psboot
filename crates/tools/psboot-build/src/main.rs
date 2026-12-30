@@ -10,7 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-/// The sets that come with psboot-build: their files' paths under sets/, modes and bytes.
+/// The sets that come with psboot-build, sets/ as `psboot_build::table` has it.
 const SETS: &[(&str, u32, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sets.rs"));
 
 /// What a plugin, or the initramfs itself (`base`, and `base-<arch>`), is made of: `<name>/set` says which
@@ -68,8 +68,9 @@ impl Set {
 
 /// Every set: the ones that come with psboot-build, and `PSBOOT_SETS_DIR=<directory>`'s in place of or beside them.
 fn sets() -> Result<Vec<Set>> {
+    let own = SETS.iter().filter(|(_, m, _)| m & cpio::DIR == 0);
     let mut all: BTreeMap<String, (u32, Vec<u8>)> =
-        SETS.iter().map(|(p, m, b)| (p.to_string(), (*m, b.to_vec()))).collect();
+        own.map(|(p, m, b)| (p.to_string(), (m & 0o777, b.to_vec()))).collect();
     let dir = env("PSBOOT_SETS_DIR");
     let entries = |p: &Path| -> Result<Vec<PathBuf>> {
         let at = |e: io::Error| format!("{}: {e}", p.display());
@@ -109,7 +110,6 @@ fn sets() -> Result<Vec<Set>> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["kernel", vmlinuz, out] => plain(Path::new(vmlinuz), Path::new(out)),
         ["uki", stub, out, ref sections @ ..] => uki_of(stub, out, sections),
         ["sign", key, ref files @ ..] if !files.is_empty() => files.iter().try_for_each(|f| sign(key, Path::new(f))),
         ["cmdline"] => {
@@ -144,10 +144,10 @@ fn usage() -> String {
          (usr/)lib/modules/<kver>; a set's files/init replaces psboot's /init
        psboot-build cmdline                           writes the kernel arguments a UKI gets by default
        psboot-build sign <key.pem> <plugin.psb>...    signs plugins with a key in db or the MOK list
-       psboot-build kernel <vmlinuz> <out>            arm64's plain Image, for U-Boot's booti and QEMU's -kernel
        psboot-build uki <stub> <out> <section>:<text>|<section>:@<file>...
                                                       a UKI of the stub and the sections, in that order, as
-                                                      ukify's --section; the stub -: none, for a file psboot-stub
+                                                      ukify's --section; without an .osrel psboot's own, with its
+                                                      version and machine; the stub -: none, for a file psboot-stub
                                                       reads the sections of (psboot/linux-<arch>.efi)
 PSBOOT_ARCH=x86_64|aarch64    default: this machine's
 PSBOOT_KVER=<kver>            the kernel, when the tree has several
@@ -173,6 +173,11 @@ A set's programs (each given, or the set makes no plugin):",
         u.push_str(&format!("\n  {}: {}", s.name, vars.join(", ")));
     }
     u
+}
+
+/// An error with the file it is about.
+fn at(p: &Path) -> impl Fn(io::Error) -> String + '_ {
+    move |e| format!("{}: {e}", p.display())
 }
 
 fn copy(from: &Path, to: &Path) -> Result {
@@ -235,7 +240,7 @@ fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
     };
     let keys = signing(&env("PSBOOT_SIGN_KEY"), &env("PSBOOT_SIGN_CERT"))?;
     let out = Path::new(out);
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    fs::create_dir_all(out).map_err(at(out))?;
     let names = |k: &str| -> Vec<String> { env(k).split(',').filter(|s| !s.is_empty()).map(String::from).collect() };
     let (with, wanted) = (names("PSBOOT_WITH"), names("PSBOOT_PLUGINS"));
     if let Some(w) = with.iter().chain(&wanted).find(|w| !features.iter().any(|f| f.name == **w)) {
@@ -247,7 +252,10 @@ fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
     }
 
     let dep = match &kernel {
-        Some((kdir, _)) => fs::read_to_string(kdir.join("modules.dep")).map_err(|e| e.to_string())?,
+        Some((kdir, _)) => {
+            let dep = kdir.join("modules.dep");
+            fs::read_to_string(&dep).map_err(at(&dep))?
+        }
         None => String::new(),
     };
     let mut mods = modules(&dep, &base_sets, &features);
@@ -264,8 +272,8 @@ fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
         let to = out.join(format!("psboot-{arch}-{f}.psb"));
         pack(list, &to, LEVEL)?;
         if let Some(u) = features.iter().find(|s| s.name == **f).and_then(|s| s.unmenued) {
-            let mut plugin = fs::File::options().append(true).open(&to).map_err(|e| e.to_string())?;
-            plugin.write_all(&u.frame()).map_err(|e| e.to_string())?;
+            let mut plugin = fs::File::options().append(true).open(&to).map_err(at(&to))?;
+            plugin.write_all(&u.frame()).map_err(at(&to))?;
         }
         keys.as_ref().map_or(Ok(()), |(key, _)| sign(key, &to))?;
     }
@@ -392,8 +400,8 @@ fn stage<'a>(
             return Err(format!("{rel}: not a path in the image"));
         }
         let p = w.join(rel);
-        fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
-        fs::write(&p, b).map_err(|e| format!("{}: {e}", p.display()))?;
+        fs::create_dir_all(p.parent().unwrap()).map_err(at(&p))?;
+        fs::write(&p, b).map_err(at(&p))?;
         files.insert(p, (what, mode));
         Ok(())
     };
@@ -441,7 +449,8 @@ fn stage<'a>(
         }
     }
     run(depmod().arg("-b").arg(w).arg(kver))?;
-    for e in fs::read_dir(w.join("lib/modules").join(kver)).map_err(|e| e.to_string())?.flatten() {
+    let indexed = w.join("lib/modules").join(kver);
+    for e in fs::read_dir(&indexed).map_err(at(&indexed))?.flatten() {
         if e.file_name().to_string_lossy().starts_with("modules.") {
             files.insert(e.path(), (None, 0o644));
         }
@@ -479,7 +488,7 @@ fn lists<'a>(w: &Path, files: &Staged<'a>, with: &[String], psboot: &str) -> Res
     dirs_of.insert(None, top.into());
     for (p, (what, mode)) in files {
         let rel = p.strip_prefix(w).unwrap().to_string_lossy().into_owned();
-        let b = fs::read(p).map_err(|e| e.to_string())?;
+        let b = fs::read(p).map_err(at(p))?;
         let mut dirs = vec![];
         let mut d = Path::new(&rel).parent();
         while let Some(x) = d.filter(|x| !x.as_os_str().is_empty()) {
@@ -514,10 +523,10 @@ fn kernel(arch: &str, tree: &Path, kdir: &Path, kver: &str, out: &Path) -> Resul
         .ok_or("no vmlinuz")?;
     let linux = out.join(format!("psboot-{arch}.linux"));
     if arch == "aarch64" { plain(&vmlinuz, &linux) } else { copy(&vmlinuz, &linux) }?;
-    fs::set_permissions(&linux, fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
+    fs::set_permissions(&linux, fs::Permissions::from_mode(0o644)).map_err(at(&linux))?;
     // systemd-stub takes an EFI zboot image as it is.
     let mut head = [0u8; 8];
-    fs::File::open(&vmlinuz).and_then(|mut f| f.read_exact(&mut head)).map_err(|e| e.to_string())?;
+    fs::File::open(&vmlinuz).and_then(|mut f| f.read_exact(&mut head)).map_err(at(&vmlinuz))?;
     Ok(if &head[4..8] == b"zimg" { vmlinuz } else { linux })
 }
 
@@ -552,6 +561,11 @@ fn sbat() -> String {
 /// The UKI's version: of a build, `<commit's UTC time, YYYYMMDDhhmm>g<commit>` (build/psboot.sh), or the release's.
 fn version(build: &str) -> String {
     psboot_core::version::version(env!("CARGO_PKG_VERSION"), build)
+}
+
+/// The UKI's .osrel; `kernel` is what its name says of the kernel.
+fn osrel(kernel: &str) -> String {
+    format!("ID=psboot\nNAME=psboot\nPRETTY_NAME=\"psboot{kernel}\"\n")
 }
 
 /// PSBOOT_MACHINE=, the UKI's [`psboot_core::version::MACHINE`].
@@ -606,7 +620,7 @@ fn uki(of: Of, to: &Path) -> Result {
         Some(_) => format!("{} {SIGNED}", cmdline.unwrap_or_default()).trim().to_string(),
     };
     let cmdline = cmdline.as_str();
-    let osrel = format!("ID=psboot\nNAME=psboot\nPRETTY_NAME=\"psboot ({kver})\"\n");
+    let osrel = osrel(&format!(" ({kver})"));
     let (mut stub, ukify_args) = (env("PSBOOT_STUB"), env("PSBOOT_UKIFY_ARGS"));
     let dir = scratch()?;
     if !front {
@@ -783,8 +797,24 @@ fn sections(args: &[&str]) -> Result<Vec<(String, Vec<u8>)>> {
         .collect()
 }
 
+/// `parts` with what makes a psboot.efi of them, by which psbootctl takes and orders it: .osrel, its version and its
+/// machine. With an .osrel of the caller's it is another's UKI, and stays as it is.
+fn as_psboot(parts: &mut Vec<(String, Vec<u8>)>, build: &str, word: &str) -> Result {
+    let given = |n: &str| parts.iter().find(|p| p.0 == n);
+    if given(".osrel").is_some() {
+        return Ok(());
+    }
+    let kver = given(".uname").map(|p| format!(" ({})", String::from_utf8_lossy(&p.1).trim()));
+    let mut own = vec![(".osrel", osrel(&kver.unwrap_or_default())), (psboot_core::version::VERSION, version(build))];
+    own.extend(machine(word)?.map(|w| (psboot_core::version::MACHINE, w.into())));
+    own.retain(|(n, _)| given(n).is_none());
+    parts.splice(0..0, own.into_iter().map(|(n, v)| (n.into(), v.into_bytes())));
+    Ok(())
+}
+
 fn uki_of(stub: &str, out: &str, args: &[&str]) -> Result {
-    let parts = sections(args)?;
+    let mut parts = sections(args)?;
+    as_psboot(&mut parts, &env("PSBOOT_BUILD_ID"), &env("PSBOOT_MACHINE"))?;
     let parts: Vec<(&str, &[u8])> = parts.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
     let b = match stub {
         "-" => psboot_formats::pe::hollow(&arch()).ok_or("no such PSBOOT_ARCH")?,
@@ -1036,6 +1066,22 @@ mod tests {
         for bad in [".linux", ":x", ".toolongx:y", ".linux:@/nonexistent/x"] {
             assert!(sections(&[bad]).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_uki_without_an_osrel_is_psboots() {
+        let of = |args: &[&str], word: &str| {
+            let mut parts = sections(args).unwrap();
+            as_psboot(&mut parts, "1gabc", word).unwrap();
+            parts.into_iter().map(|(n, b)| (n, String::from_utf8(b).unwrap())).collect::<Vec<_>>()
+        };
+        let own = |kernel| [(".osrel", osrel(kernel)), (".psbver", version("1gabc"))].map(|(n, v)| (n.to_string(), v));
+        let rest = |args: &[&str]| of(args, "")[2..].to_vec();
+        assert_eq!(of(&[".uname:7.0\n", ".linux:K"], "")[..2], own(" (7.0)"));
+        assert_eq!(rest(&[".uname:7.0", ".linux:K"]), [(".uname".into(), "7.0".into()), (".linux".into(), "K".into())]);
+        assert_eq!(of(&[], "ps5"), [&own("")[..], &[(".psbmach".into(), "ps5".into())]].concat());
+        assert_eq!(of(&[".psbver:2"], "")[1..], [(".psbver".to_string(), "2".to_string())]);
+        assert_eq!(of(&[".osrel:ID=os"], "ps5"), [(".osrel".to_string(), "ID=os".to_string())]);
     }
 
     #[test]
