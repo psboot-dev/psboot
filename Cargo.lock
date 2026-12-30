@@ -963,6 +963,10 @@ name = "psboot-selinux"
 version = "0.2.0-pre.3"
 
 [[package]]
+name = "psboot-shim"
+version = "0.2.0-pre.3"
+
+[[package]]
 name = "psboot-sig"
 version = "0.2.0-pre.3"
 dependencies = [
