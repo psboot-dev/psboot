@@ -162,9 +162,9 @@ if [ -n "$once" ]; then
     /bin/busybox printf '\000\000' >> /once
     /bin/busybox cat /once > /sys/firmware/efi/efivars/LoaderEntryOneShot-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
     /bin/busybox --install -s /bin
-    echo /mnt/boot/psboot > /usr/lib/psboot/efivars.args
     mount -t devtmpfs dev /dev
-    mount "$(findfs LABEL=kroot)" /mnt && sh /usr/lib/psboot/efivars save && umount /mnt && echo PSBOOT-QEMU-SAVED
+    printf 'boot/psboot\n%s\n' "$(findfs LABEL=kroot)" > /usr/lib/psboot/efivars.args
+    sh /usr/lib/psboot/efivars save && echo PSBOOT-QEMU-SAVED
 fi
 echo "PSBOOT-QEMU-FINAL $(/bin/busybox cat /proc/cmdline)"
 # poweroff -f does not wait for the serial port to send it.

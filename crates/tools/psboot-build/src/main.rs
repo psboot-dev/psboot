@@ -112,6 +112,7 @@ fn main() -> ExitCode {
     let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["uki", stub, out, ref sections @ ..] => uki_of(stub, out, sections),
         ["sign", key, ref files @ ..] if !files.is_empty() => files.iter().try_for_each(|f| sign(key, Path::new(f))),
+        ["kernel", vmlinuz, out] => plain(Path::new(vmlinuz), Path::new(out)),
         ["cmdline"] => {
             println!("{CMDLINE}");
             Ok(())
@@ -143,6 +144,7 @@ fn usage() -> String {
          psboot-<arch>.linux and a psboot-<arch>-<set>.psb for each set not in PSBOOT_WITH, from <tree>'s
          (usr/)lib/modules/<kver>; a set's files/init replaces psboot's /init
        psboot-build cmdline                           writes the kernel arguments a UKI gets by default
+       psboot-build kernel <vmlinuz> <out>            arm64's plain Image, for QEMU's -kernel
        psboot-build sign <key.pem> <plugin.psb>...    signs plugins with a key in db or the MOK list
        psboot-build uki <stub> <out> <section>:<text>|<section>:@<file>...
                                                       a UKI of the stub and the sections, in that order, as
