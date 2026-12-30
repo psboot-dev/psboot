@@ -338,7 +338,7 @@ fn field(
     }
     let lw = put(c, f, font, s, x + 32.0 * u, base, st.dim, label);
     let x = x + 32.0 * u + lw;
-    let (shown, at) = window(f, font.bold, font.px * s, text, at, room - lw);
+    let (shown, at) = window(text, at, room - lw, &mut |t| f.width(font.bold, font.px * s, t));
     put(c, f, font, s, x, base, st.text, &shown);
     let before: String = shown.chars().take(at).collect();
     let cw = (2.0 * s).max(1.0).round();

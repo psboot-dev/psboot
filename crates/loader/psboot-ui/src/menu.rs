@@ -267,10 +267,15 @@ impl Item {
     }
 }
 
-/// `items` for a menu with no headings: each called by its drive too.
+/// `items` for a menu with no headings: each says its drive too, after what it does, and the drive's size where it has
+/// no value of its own.
 pub(crate) fn whole(items: &[Item]) -> Vec<Item> {
     let one = |it: &Item| match &it.drive {
-        Some(d) => Item { title: format!("{}: {}", d.name, it.title), ..it.clone() },
+        Some(d) => Item {
+            title: format!("{}: {}", it.title, d.name),
+            value: if it.value.is_empty() { d.value.clone() } else { it.value.clone() },
+            ..it.clone()
+        },
         None => it.clone(),
     };
     items.iter().map(one).collect()
@@ -600,6 +605,7 @@ pub fn choose(menu: Menu) -> Choice {
             match hit {
                 Some(_) if turn.is_some() => {
                     if let Some((i, forward)) = turn {
+                        (at.sel, at.focus) = (i, None);
                         menu.turn(&mut at, i, &items[i], forward);
                     }
                 }
@@ -738,6 +744,28 @@ mod tests {
         Press { key, hot: None, held: false, theme: None }
     }
 
+    /// Cut at the row's end, it is the drive's name that goes; a row with no value of its own says the drive's.
+    #[test]
+    fn without_headings_a_row_says_its_drive() {
+        let drive = Drive { name: "SanDisk (sda)".into(), value: "USB drive, 64 GB".into(), parts: vec![] };
+        let row = |title: &str, value: &str, drive: Option<&Drive>| Item {
+            title: title.into(),
+            value: value.into(),
+            drive: drive.cloned(),
+            ..Item::default()
+        };
+        let rows = [row("Erase the whole drive", "", Some(&drive)), row("In its free space", "20 GB", Some(&drive))];
+        let said = whole(&[rows.as_slice(), &[row("Back", "", None)]].concat());
+        assert_eq!(
+            said.iter().map(|i| (i.title.as_str(), i.value.as_str())).collect::<Vec<_>>(),
+            [
+                ("Erase the whole drive: SanDisk (sda)", "USB drive, 64 GB"),
+                ("In its free space: SanDisk (sda)", "20 GB"),
+                ("Back", "")
+            ]
+        );
+    }
+
     #[test]
     fn a_key_moves_or_ends_the_menu() {
         let of = |more, edit| Item { more, edit, ..Item::default() };
@@ -786,6 +814,18 @@ mod tests {
         assert_eq!(at.sel, 2);
         assert!(list.act(&mut at, press(Key::Left), &Tiles).is_none());
         assert_eq!(at.sel, 0);
+        // On an entry with picks they go through those, to the ends, and it stays the picked one.
+        let pick = |value: &str| Pick { value: value.into(), ..Pick::default() };
+        let mut sized = [Item::default(), Item { picks: ["8 GB", "16 GB", "All"].map(pick).into(), ..Item::default() }];
+        let list = Keys { items: &sized.clone(), ..list };
+        let mut at = At { sel: 1, picks: vec![0, 0], ..At::default() };
+        let turned = [Key::Right, Key::Right, Key::Right, Key::Left, Key::Left, Key::Left].map(|k| {
+            assert!(list.act(&mut at, press(k), &Tiles).is_none());
+            (at.sel, at.picks[1])
+        });
+        assert_eq!(turned, [(1, 1), (1, 2), (1, 2), (1, 1), (1, 0), (1, 0)]);
+        sized[1].set(2);
+        assert_eq!((sized[1].pick, sized[1].end()), (2, "< All >".to_string()));
     }
 
     #[test]

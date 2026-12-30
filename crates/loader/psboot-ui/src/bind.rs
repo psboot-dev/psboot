@@ -235,8 +235,8 @@ pub enum Hot {
 
 /// The characters, what they do, and what the help says of it.
 const HOT: &[(&str, Hot, &str)] = &[
-    ("d", Hot::Preferred, "the default entry unless it failed (again: no longer)"),
-    ("D", Hot::Default, "the default entry even if it failed (again: no longer)"),
+    ("d", Hot::Preferred, "boot it by default unless it failed (again: no longer)"),
+    ("D", Hot::Default, "boot it by default even if it failed (again: no longer)"),
     ("t+", Hot::Longer, "a longer countdown"),
     ("T-", Hot::Shorter, "a shorter countdown; after 1 s no menu, then one that waits"),
     ("v", Hot::Version, "psboot's and the firmware's version"),

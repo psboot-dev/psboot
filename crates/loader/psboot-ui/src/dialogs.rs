@@ -12,18 +12,23 @@ use std::time::Duration;
 /// A message on the screen, or the console, while something takes a while; gone when dropped.
 pub struct Busy {
     out: Option<OnScreen>,
+    /// The text the log has last.
+    logged: String,
 }
 
 pub fn busy(title: &str, text: &str, note: &str) -> Busy {
-    let mut b = Busy { out: OnScreen::open() };
+    let mut b = Busy { out: OnScreen::open(), logged: String::new() };
     b.say(title, text, note);
     b
 }
 
 impl Busy {
-    /// Another message, on the same screen: no console in between.
+    /// Another message, on the same screen: no console in between. The log has a text once, whatever its notes.
     pub fn say(&mut self, title: &str, text: &str, note: &str) {
-        log!("{text}");
+        if self.logged != text {
+            log!("{text}");
+            self.logged = text.to_string();
+        }
         match &mut self.out {
             Some(out) => {
                 let cur = Cursor::new(0, 0);
