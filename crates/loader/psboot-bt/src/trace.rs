@@ -1,11 +1,13 @@
 //! What btmon would show of a pad's connection, for the menu after a failure.
 use super::sock::{HCI_CHANNEL_MONITOR, hci, recv};
+use psboot_rt::debug;
 use std::io;
 use std::sync::Mutex;
 
 static TRACE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 pub fn note(t: String) {
+    debug!("Bluetooth: {t}");
     if let Ok(mut tr) = TRACE.lock() {
         tr.push(t);
         let n = tr.len().saturating_sub(30);
