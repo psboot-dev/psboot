@@ -29,6 +29,13 @@ pub struct Item {
     pub look: Look,
     /// One of [`Menu::tools`].
     pub tool: bool,
+    /// The drive it is on, in a heading over it when the item before is on another.
+    pub drive: Option<Drive>,
+    /// The drive's partitions while it is picked; none: as they are.
+    pub parts: Vec<Part>,
+    /// What Left and Right pick from, its `value`, `root` and `parts` then that one's; which it is at first.
+    pub picks: Vec<Pick>,
+    pub pick: usize,
     /// Grey: not connected.
     pub off: bool,
     /// Triangle or E returns [`Choice::Edit`] for it.
@@ -41,6 +48,64 @@ pub struct Item {
     pub id: String,
     pub role: Role,
     pub os: Os,
+}
+
+/// A drive in a heading over a list's rows, its partitions as a bar.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drive {
+    pub name: String,
+    /// At the end of its row: its size.
+    pub value: String,
+    pub parts: Vec<Part>,
+}
+
+/// A partition in a [`Drive`]'s bar.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Part {
+    /// What the line under the bar calls it; empty: nothing.
+    pub name: String,
+    /// How much of the drive it is, against the others.
+    pub size: u64,
+    pub kind: PartKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum PartKind {
+    #[default]
+    Kept,
+    New,
+    Free,
+}
+
+/// One of [`Item::picks`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pick {
+    pub value: String,
+    pub root: String,
+    pub parts: Vec<Part>,
+}
+
+/// The steps a menu is one of ([`Menu::steps`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Steps {
+    /// What they are the steps of.
+    pub title: String,
+    /// Each one's name, and what was chosen in it.
+    pub names: Vec<(String, String)>,
+    /// The one the menu is in; past the last, all are done.
+    pub at: usize,
+    /// The items are tiles, not rows.
+    pub tiles: bool,
+}
+
+impl Steps {
+    /// `title`, a menu's, where nothing else shows the steps: "Install, 3 of 5: Where to install?".
+    pub(crate) fn titled(&self, title: &str) -> String {
+        match self.at < self.names.len() {
+            true => format!("{}, {} of {}: {title}", self.title, self.at + 1, self.names.len()),
+            false => format!("{}: {title}", self.title),
+        }
+    }
 }
 
 /// What an item does that a key, or a setting of loader.conf, stands for.
@@ -148,6 +213,8 @@ pub struct Menu<'a> {
     pub entries: &'a [Item],
     /// A row of tiles, the boot menu's; else a list.
     pub row: bool,
+    /// It is one of these steps, which are shown beside it.
+    pub steps: Option<&'a Steps>,
     /// Small icons in the corner (Wi-Fi, Bluetooth) that show a state and are never picked, asked again each second.
     pub tools: &'a dyn Fn() -> Vec<Item>,
     /// The entry picked at first.
@@ -166,6 +233,8 @@ pub struct Menu<'a> {
     pub news: &'a dyn Fn() -> bool,
     /// What a typed key does on what is picked, while the menu is up.
     pub hot: &'a dyn Fn(Hot, usize) -> Typed,
+    /// Told, as the menu ends, which of its [`Item::picks`] each entry is at.
+    pub picked: &'a dyn Fn(&[usize]),
     /// A line for the menu as it ends with this, for one whose picture stays while what was picked comes.
     pub leaving: &'a dyn Fn(&Choice) -> Option<String>,
 }
@@ -181,12 +250,30 @@ impl Item {
 
     /// The end of its row in a list where no mark is drawn.
     pub(crate) fn end(&self) -> String {
+        if !self.picks.is_empty() {
+            return format!("< {} >", self.value);
+        }
         match self.marks.contains(&"locked") {
             true if self.value.is_empty() => "locked".into(),
             true => format!("{}, locked", self.value),
             false => self.value.clone(),
         }
     }
+
+    /// It with its pick `n`.
+    fn set(&mut self, n: usize) {
+        let Some(p) = self.picks.get(n) else { return };
+        (self.pick, self.value, self.root, self.parts) = (n, p.value.clone(), p.root.clone(), p.parts.clone());
+    }
+}
+
+/// `items` for a menu with no headings: each called by its drive too.
+pub(crate) fn whole(items: &[Item]) -> Vec<Item> {
+    let one = |it: &Item| match &it.drive {
+        Some(d) => Item { title: format!("{}: {}", d.name, it.title), ..it.clone() },
+        None => it.clone(),
+    };
+    items.iter().map(one).collect()
 }
 
 impl Default for Menu<'_> {
@@ -196,6 +283,7 @@ impl Default for Menu<'_> {
             about: "",
             entries: &[],
             row: false,
+            steps: None,
             tools: &Vec::new,
             default: 0,
             secs: None,
@@ -205,6 +293,7 @@ impl Default for Menu<'_> {
             shell: false,
             news: &|| false,
             hot: &|_, _| Typed::Nothing,
+            picked: &|_| {},
             leaving: &|_| None,
         }
     }
@@ -246,6 +335,8 @@ pub(crate) fn along(sel: usize, n: usize, forward: bool, round: bool) -> usize {
 #[derive(Default)]
 struct At {
     sel: usize,
+    /// Which of its picks each entry is at.
+    picks: Vec<usize>,
     /// A BURG theme's node that has the focus instead of an item: one of its buttons, reached by its anchors.
     focus: Option<Vec<usize>>,
     /// What a typed key said, until the next key.
@@ -306,6 +397,10 @@ impl Keys<'_> {
         let (sel, last) = (at.sel, self.items.len().saturating_sub(1));
         let entry = self.items.get(sel);
         let more = entry.is_some_and(|e| e.more);
+        if let (Key::Left | Key::Right, Some(e)) = (key, entry.filter(|e| !e.picks.is_empty())) {
+            self.turn(at, sel, e, key == Key::Right);
+            return None;
+        }
         match key {
             Key::Down if self.row && more && out.one_row(self.items.len()) => return Some(Choice::More(sel)),
             Key::More if more => return Some(Choice::More(sel)),
@@ -328,6 +423,14 @@ impl Keys<'_> {
             Key::More | Key::Edit | Key::Boot | Key::Shell | Key::Back => {}
         }
         None
+    }
+
+    /// Entry `i`, `e`, to its next or previous pick.
+    fn turn(&self, at: &mut At, i: usize, e: &Item, forward: bool) {
+        if let Some(p) = at.picks.get_mut(i) {
+            *p = if forward { (*p + 1).min(e.picks.len() - 1) } else { p.saturating_sub(1) };
+            at.changed = true;
+        }
     }
 
     /// To the next or previous entry, round the end; with the focus on a theme's button, the arrow that goes on from it.
@@ -381,8 +484,9 @@ impl Keys<'_> {
 
 /// Shows the entries until one is picked, or the menu's seconds go by without input.
 pub fn choose(menu: Menu) -> Choice {
-    let Menu { title, about, entries, row, tools, default, secs, notes, bar, back, shell, news, hot: typed, leaving } =
-        menu;
+    let Menu { title, about, entries, steps, tools, default, secs, notes, bar, back, shell, news, .. } = menu;
+    let (typed, picked_of, leaving) = (menu.hot, menu.picked, menu.leaving);
+    let row = menu.row || steps.is_some_and(|s| s.tiles);
     let state = hinted(back, shell) | if row { 0 } else { bind::LIST } | if bar().is_some() { bind::CANCEL } else { 0 };
     let n = entries.len();
     let mut items = entries.to_vec();
@@ -395,7 +499,7 @@ pub fn choose(menu: Menu) -> Choice {
     out.pad(inputs.pad());
     // Input stops the countdown, which starts once the menu is seen: a drive's icons may take a while.
     let (mut start, mut seen, mut touched) = (Instant::now(), false, false);
-    let mut at = At { sel: default, ..At::default() };
+    let mut at = At { sel: default, picks: entries.iter().map(|e| e.pick).collect(), ..At::default() };
     let (mut shown, mut beeped) = (None, None);
     // What the picture has: drawn again only when that changes, a big screen taking a while.
     let mut drawn = None;
@@ -417,6 +521,7 @@ pub fn choose(menu: Menu) -> Choice {
                 break Choice::News(at.sel, left, touched);
             }
             items.truncate(n);
+            items.iter_mut().zip(&at.picks).for_each(|(it, &p)| it.set(p));
             items.extend(tools().into_iter().map(|t| Item { tool: true, ..t }));
             at.sel = at.sel.min(n.saturating_sub(1));
             let notes: Vec<String> = notes().into_iter().chain(at.note.clone()).collect();
@@ -427,7 +532,7 @@ pub fn choose(menu: Menu) -> Choice {
                 (eased, eased_at) = (said.map(|b| ease(eased.as_ref(), b, dt)), Instant::now());
                 let t = Instant::now();
                 out.focus(at.focus.clone());
-                out.draw(title, about, &items, at.sel, left.zip(part), &notes, eased.as_ref(), state, &cur);
+                out.draw(title, about, steps, &items, at.sel, left.zip(part), &notes, eased.as_ref(), state, &cur);
                 debug!("menu drawn in {} ms", t.elapsed().as_millis());
                 drawn = has;
                 if !std::mem::replace(&mut seen, true) {
@@ -476,8 +581,14 @@ pub fn choose(menu: Menu) -> Choice {
             touched |= click || hit.is_some();
             hint = out.hint(&cur).filter(|_| click && hit.is_none());
             let mark = out.mark(&cur).filter(|_| click);
+            let turn = out.turn(&cur).filter(|_| click);
             // Pointing picks the entry under the cursor, clicking boots it.
             match hit {
+                Some(_) if turn.is_some() => {
+                    if let Some((i, forward)) = turn {
+                        menu.turn(&mut at, i, &items[i], forward);
+                    }
+                }
                 Some(_) if mark.is_some() => picked = mark.map(Choice::More),
                 Some(i) if click => picked = Some(Choice::Boot(i)),
                 Some(i) if i != at.sel || at.focus.is_some() => (at.sel, at.focus) = (i, None),
@@ -548,9 +659,10 @@ pub fn choose(menu: Menu) -> Choice {
         }
     };
     beep::stop();
+    picked_of(&at.picks);
     if let Some(line) = leaving(&choice) {
         let notes: Vec<String> = notes().into_iter().chain([line]).collect();
-        out.draw(title, about, &items, at.sel, None, &notes, None, state, &cur);
+        out.draw(title, about, steps, &items, at.sel, None, &notes, None, state, &cur);
     }
     if matches!(choice, Choice::News(..)) {
         inputs.carry();

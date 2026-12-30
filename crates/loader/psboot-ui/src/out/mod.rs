@@ -2,7 +2,7 @@
 use crate::bind::{self, Act, Shown};
 use crate::frame::Cache;
 use crate::input::Key;
-use crate::menu::{BarAt, Item, Places, along};
+use crate::menu::{BarAt, Item, Places, Steps, along, whole};
 use crate::osk::Osk;
 use crate::pointer::Cursor;
 use crate::render::widgets;
@@ -168,6 +168,7 @@ impl Out {
         &mut self,
         title: &str,
         about: &str,
+        steps: Option<&Steps>,
         items: &[Item],
         sel: usize,
         left: Option<(u64, f32)>,
@@ -186,12 +187,14 @@ impl Out {
             Some(p) => {
                 let (c, f, cache, t) = (&mut p.c, &mut p.f, &mut self.cache, &p.theme);
                 (cache.seconds, cache.pointer) = (left.map(|l| l.0), cur.shown.then_some((cur.x, cur.y)));
-                cache.about = about.to_string();
+                (cache.about, cache.steps) = (about.to_string(), steps.cloned());
                 p.layout = screens::frame(c, f, cache, t, title, items, sel, left.map(|l| l.1), notes, bar, keys);
                 self.fresh(cur);
             }
             None => {
                 self.cells.load(theme::burg_named);
+                let title = &steps.map_or_else(|| title.to_string(), |s| s.titled(title));
+                let items = &whole(items);
                 let (cells, style) = (&mut self.cells, self.style);
                 let (size, pad) = (size(&self.tty), self.cache.pad.as_ref());
                 let s = text_menu(cells, style, size, pad, title, about, items, sel, left, notes, bar, keys);
@@ -223,6 +226,12 @@ impl Out {
             (None, Some(bd)) => crate::tree::screen::bar_tick(&mut p.c, &mut p.f, cache, &p.theme, bd, b),
             (None, None) => None,
         })
+    }
+
+    /// The entry whose picks the cursor is on an arrow of, and whether that goes on.
+    pub(crate) fn turn(&self, cur: &Cursor) -> Option<(usize, bool)> {
+        let turns = &self.pic.as_ref()?.layout.turns;
+        turns.iter().find(|t| t.2.contains(cur.x, cur.y)).map(|t| (t.0, t.1))
     }
 
     /// The entry whose mark of other versions is under the cursor.

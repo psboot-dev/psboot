@@ -2,10 +2,11 @@
 use super::api::{ByHand, Installer, Target};
 use super::{Layout, free};
 use crate::stores::part_node;
+use crate::ui;
 use psboot_blk::drives::Drive;
-use psboot_blk::free::Room;
+use psboot_blk::free::{APFS, Room};
 use psboot_blk::gpt;
-use psboot_images::known::{self, Known};
+use psboot_images::known::Known;
 use psboot_images::oci::Platform;
 use psboot_images::settings::{self, Backend, Filesystem};
 use psboot_images::store as layout;
@@ -29,12 +30,48 @@ pub(crate) struct Found {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Image {
     pub name: String,
+    /// Its system and its desktop, as [`Known`] has them.
+    pub system: String,
+    pub desktop: String,
     /// Its reference, as `image=` names it.
     pub image: String,
     /// The drives that have it in an image store; none: from the network.
     pub stored: Vec<String>,
     /// A store has a runtime too, for this machine: it needs no network.
     pub offline: bool,
+}
+
+impl Image {
+    /// The image of a reference, as `known` calls it.
+    pub fn of(known: &[Known], image: &str) -> Image {
+        let k = known.iter().find(|k| k.image == image).cloned().unwrap_or_else(|| Known::new(image, ""));
+        Image { name: k.name, system: k.system, desktop: k.desktop, image: k.image, stored: vec![], offline: false }
+    }
+}
+
+/// `images` by their system, each where its first is.
+pub(super) fn systems(images: &[Image]) -> Vec<(&str, Vec<&Image>)> {
+    let mut out: Vec<(&str, Vec<&Image>)> = vec![];
+    for m in images {
+        match out.iter_mut().find(|s| s.0 == m.system) {
+            Some(s) => s.1.push(m),
+            None => out.push((&m.system, vec![m])),
+        }
+    }
+    out
+}
+
+/// The id a theme's icons know a system by, and the colour of its tile.
+pub(super) fn tile(system: &str) -> (&'static str, u32) {
+    match system.split(' ').next().unwrap_or_default() {
+        "Bazzite" => ("bazzite", 0x7b3fe4),
+        "Aurora" => ("aurora", 0x2f7de1),
+        "Bluefin" => ("bluefin", 0x2457d0),
+        "Fedora" => ("fedora", 0x3c6eb4),
+        "CentOS" => ("centos", 0x7a3a92),
+        "AlmaLinux" => ("almalinux", 0x0f4266),
+        _ => ("", ui::accent::SYSTEM),
+    }
 }
 
 /// The images to offer: those in image stores, in the stores' order, then those of `known` that no store has.
@@ -46,15 +83,13 @@ pub(crate) fn images(layouts: &[Layout], known: &[Known]) -> Vec<Image> {
             match out.iter_mut().find(|i| i.image == image) {
                 Some(i) if i.stored.contains(&l.drive) => {}
                 Some(i) => i.stored.push(l.drive.clone()),
-                None => {
-                    out.push(Image { name: known::named(known, &image), image, stored: vec![l.drive.clone()], offline })
-                }
+                None => out.push(Image { stored: vec![l.drive.clone()], offline, ..Image::of(known, &image) }),
             }
         }
     }
     for k in known {
         if !out.iter().any(|i| i.image == k.image) {
-            out.push(Image { name: k.name.clone(), image: k.image.clone(), stored: vec![], offline: false });
+            out.push(Image::of(known, &k.image));
         }
     }
     out
@@ -123,13 +158,66 @@ pub(crate) fn targets<'a>(found: &'a Found, i: &dyn Installer) -> Vec<Shown<'a>>
     v
 }
 
-/// What "Install" does to a drive, as the installer's targets have it.
-pub(super) fn install_note(shown: &[Shown]) -> &'static str {
-    let usable = || shown.iter().filter(|t| t.out.is_none() && t.only.is_none());
-    match (usable().any(|t| t.room.is_some()), usable().any(|t| t.room.is_none())) {
-        (true, false) => "In a drive's free space: nothing on it is erased",
-        (false, true) => "On a drive this erases",
-        _ => "On a drive of this machine",
+/// What becomes of a drive, for [`bar`].
+pub(super) enum Change {
+    None,
+    All,
+    /// A new partition of that many bytes.
+    New(Room, u64),
+    /// That partition is erased.
+    Part(u32),
+}
+
+/// The partitions of `d` and the space between them as `change` leaves them, what it makes called `name`. The small
+/// ones have no name, and the smallest gaps are left out.
+pub(super) fn bar(d: &Drive, name: &str, change: &Change) -> Vec<ui::Part> {
+    let part = |name: &str, bytes: u64, kind| {
+        let named = bytes >= d.size / 20 || kind == ui::PartKind::New;
+        ui::Part { name: if named { format!("{name} {}", size(bytes)) } else { String::new() }, size: bytes, kind }
+    };
+    let (kept, new, free) = (ui::PartKind::Kept, ui::PartKind::New, ui::PartKind::Free);
+    if matches!(change, Change::All) {
+        return vec![part(name, d.size, new)];
+    }
+    if d.parts.is_empty() {
+        let blank = d.fs.is_empty();
+        return vec![part(&if blank { "Free".into() } else { contents(d) }, d.size, if blank { free } else { kept })];
+    }
+    let mut v = vec![];
+    let gap = |v: &mut Vec<ui::Part>, from: u64, to: u64| {
+        let mut left = to.saturating_sub(from);
+        if let Change::New(r, bytes) = change
+            && (from..to).contains(&(r.first * d.sector))
+        {
+            let bytes = (*bytes).min(left);
+            v.push(part(name, bytes, new));
+            left -= bytes;
+        }
+        if left > d.size / 100 {
+            v.push(part("Free", left, free));
+        }
+    };
+    let mut parts: Vec<_> = d.parts.iter().collect();
+    parts.sort_by_key(|p| p.start);
+    let mut end = d.usable.0;
+    for p in parts {
+        gap(&mut v, end, p.start);
+        v.push(match change {
+            Change::Part(n) if *n == p.n => part(name, p.size, new),
+            _ => part(&shown_name(p), p.size, kept),
+        });
+        end = end.max(p.start + p.size);
+    }
+    gap(&mut v, end, if d.usable.1 == 0 { d.size } else { d.usable.1 });
+    v
+}
+
+/// What a partition is called in a [`bar`]: Windows gives every one of its the same GPT name.
+fn shown_name(p: &psboot_blk::drives::Partition) -> String {
+    match p.kind.eq_ignore_ascii_case(APFS) {
+        true => "macOS".into(),
+        false if p.label.is_empty() && p.name.starts_with("Basic data") && !p.fs.is_empty() => p.fs.clone(),
+        false => part_name(p),
     }
 }
 

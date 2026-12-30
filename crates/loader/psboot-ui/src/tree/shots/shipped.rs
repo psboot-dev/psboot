@@ -565,3 +565,118 @@ fn the_mark_of_versions_says_what_down_does() {
     assert!([marks(6, 0), marks(6, 1)].concat().iter().all(|h| *h > 0.2));
     assert!(marks(14, 0).iter().all(|h| *h < 0.12));
 }
+
+/// The systems an installer has, as tiles.
+fn systems() -> Vec<Item> {
+    let one = |name: &str, color: u32, value: &str| Item {
+        title: name.into(),
+        value: value.into(),
+        look: Look { name: name.into(), ids: vec![name.to_lowercase()], color: Some(color), ..Default::default() },
+        ..Default::default()
+    };
+    let another = Look::system("edit", "Another image", crate::accent::DEVICE);
+    vec![
+        one("Bazzite", 0x7b3fe4, "3 desktops"),
+        one("Aurora", 0x2f7de1, "Stored"),
+        one("Bluefin", 0x2457d0, ""),
+        Item { root: "GNOME, KDE Plasma or no desktop".into(), ..one("Fedora", 0x3c6eb4, "3 desktops") },
+        one("CentOS Stream", 0x7a3a92, ""),
+        one("AlmaLinux", 0x0f4266, ""),
+        Item { off: true, look: another, ..one("Another image", 0, "") },
+    ]
+}
+
+/// Two drives, the ways to install on each, and one that is left out.
+fn drives(sel: usize) -> Vec<Item> {
+    use crate::menu::{Drive, Part, PartKind, Pick};
+    let part = |name: &str, size, kind| Part { name: name.into(), size, kind };
+    let beside = |gb: u64| {
+        vec![
+            part("", 1, PartKind::Kept),
+            part("Windows 1.5 TB", 1500, PartKind::Kept),
+            part(&format!("Fedora {gb} GB"), gb, PartKind::New),
+            part("", 499 - gb, PartKind::Free),
+        ]
+    };
+    let ssd = || Some(Drive { name: "WD_BLACK SN7100 (nvme0n1)".into(), value: "2.0 TB".into(), parts: beside(0) });
+    let usb = Drive {
+        name: "Samsung T7 (sda)".into(),
+        value: "1.0 TB".into(),
+        parts: vec![part("Data 900 GB", 900, PartKind::Kept), part("Free 100 GB", 100, PartKind::Free)],
+    };
+    let pick = |gb| Pick { value: format!("{gb} GB"), root: "Nothing is erased".into(), parts: beside(gb) };
+    let one = |title: &str, drive| Item { title: title.into(), drive, ..Default::default() };
+    vec![
+        Item { picks: vec![pick(120), pick(480)], parts: beside(480), ..one("In its free space", ssd()) },
+        Item { parts: vec![part("Fedora 2.0 TB", 1, PartKind::New)], ..one("Erase the whole drive", ssd()) },
+        one("Partition by hand", ssd()),
+        one("In its free space", Some(usb)),
+        Item { off: true, value: "128 GB".into(), root: "Too small".into(), ..one("SD card (sdb)", None) },
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, it)| Item { value: if i == 0 { "480 GB".into() } else { it.value }, pick: usize::from(sel == 0), ..it })
+    .collect()
+}
+
+/// Each step's screen: its rows, keys and arrows on the screen beside the steps, kept as
+/// `.steps-<theme>-<scene>-<w>x<h>`.
+#[test]
+fn the_steps_of_an_install() {
+    use crate::menu::{Bar, BarAt, Steps};
+    let steps = |at: usize, tiles| {
+        let chosen = ["Fedora", "GNOME", "Beside Windows, 480 GB", ""];
+        let names = ["System", "Desktop", "Drive", "Check", "Install"];
+        let names = names.iter().enumerate();
+        let names =
+            names.map(|(i, n)| (n.to_string(), if i < at { chosen.get(i).unwrap_or(&"") } else { "" }.to_string()));
+        Steps { title: "Install".into(), names: names.collect(), at, tiles }
+    };
+    let row = |title: &str, value: &str| Item { title: title.into(), value: value.into(), ..Default::default() };
+    let of = |icon: &str, title: &str| Item { look: Look::system(icon, title, 0), ..row(title, "") };
+    let bar = BarAt {
+        bar: Bar { step: "Copying the system".into(), part: Some(0.4), detail: "1.2 of 2.9 GB".into() },
+        at: 0.4,
+    };
+    let desktops = [("GNOME", "Stored"), ("KDE Plasma", ""), ("No desktop", "")].map(|(t, v)| row(t, v)).to_vec();
+    let end = vec![of("power", "Restart"), of("back", "Back to the menu")];
+    let doing = vec![of("warning", "Cancel"), of("file", "Log")];
+    let (back, list) = (bind::BACK, bind::BACK | bind::LIST);
+    let scenes: Vec<(&str, Steps, &str, &str, Vec<Item>, usize, Option<&BarAt>, u8)> = vec![
+        ("system", steps(0, true), "Which system?", "", systems(), 3, None, back),
+        ("desktop", steps(1, false), "Which desktop?", "Fedora", desktops, 0, None, list),
+        ("drive", steps(2, false), "Where to install it?", "", drives(0), 0, None, list),
+        ("erase", steps(2, false), "Where to install it?", "", drives(1), 1, None, list),
+        ("install", steps(4, false), "Installing Fedora", "", doing, 1, Some(&bar), list | bind::CANCEL),
+        ("done", steps(5, false), "Fedora is installed", "It starts from psboot's menu.", end, 0, None, list),
+    ];
+    let mut f = Fonts::new();
+    for theme in [None, Some("light"), Some("classic")] {
+        let (t, name) = (shipped(theme), theme.unwrap_or("default"));
+        for (scene, steps, title, about, items, sel, bar, keys) in &scenes {
+            let sizes: &[(usize, usize)] = if theme.is_none() { &[(1280, 720), (768, 1024)] } else { &[(1280, 720)] };
+            for &(w, h) in sizes {
+                let (mut c, mut cache) = (Canvas::new(w, h), Cache::default());
+                (cache.steps, cache.about) = (Some(steps.clone()), about.to_string());
+                let l = screens::frame(&mut c, &mut f, &mut cache, &t, title, items, *sel, None, &[], *bar, *keys);
+                keep(&c, &format!(".steps-{name}-{scene}-{w}x{h}"));
+                let hints = cache.hints.iter().map(|h| h.1);
+                let boxes: Vec<Rect> = l.cells.iter().flatten().copied().chain(hints).collect();
+                assert!(boxes.iter().all(|r| inside(r, &c)), "{name} {scene} {w}x{h}: {boxes:?}");
+                assert!(l.cells[*sel].is_some(), "{name} {scene} {w}x{h}");
+                assert_eq!(l.turns.len(), 2 * items.iter().filter(|i| !i.picks.is_empty()).count());
+            }
+        }
+    }
+    // A step of tiles goes by place, one of rows does not.
+    let mut go = |i: usize, key| {
+        let (_, steps, title, _, items, sel, bar, keys) = &scenes[i];
+        let (mut c, mut cache) = (Canvas::new(640, 360), Cache::default());
+        cache.steps = Some(steps.clone());
+        let t = shipped(None);
+        let l = screens::frame(&mut c, &mut f, &mut cache, &t, title, items, *sel, None, &[], *bar, *keys);
+        l.step(0, items.len(), key, true)
+    };
+    use crate::input::Key;
+    assert_eq!((go(0, Key::Down), go(0, Key::Right), go(1, Key::Down)), (5, 1, 1));
+}

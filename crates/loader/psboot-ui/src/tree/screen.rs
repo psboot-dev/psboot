@@ -19,7 +19,7 @@ use super::value::{Bitmap, Dialect, Kind, NativeFont, Sheet, font, int, native_f
 use crate::bind;
 use crate::frame::{BarPlace, Cache, Layout};
 use crate::gfx::{Area, Canvas, Fonts, Rect};
-use crate::menu::{BarAt, Item};
+use crate::menu::{BarAt, Item, whole};
 use crate::osk::Osk;
 use crate::render::widgets;
 use crate::theme::Theme;
@@ -746,6 +746,13 @@ pub(crate) fn frame(
     keys: u8,
 ) -> Option<Layout> {
     let native = b.dialect == Dialect::Native;
+    let steps = cache.steps.clone();
+    let part = |name: &str| b.root.child(name).filter(|l| native && Menu::build_in(&b.root, l, &[]).is_ok());
+    let stepped =
+        steps.as_ref().and_then(|s| part("steps").map(|p| if s.tiles { places::tiled(p) } else { p.clone() }));
+    // Without them the title and the names say what they show.
+    let apart = steps.as_ref().filter(|_| stepped.is_none()).map(|s| (s.titled(title), whole(items)));
+    let (title, items) = apart.as_ref().map_or((title, items), |(t, i)| (t.as_str(), &i[..]));
     let entries: Vec<Entry> = items
         .iter()
         .map(|it| Entry {
@@ -755,11 +762,14 @@ pub(crate) fn frame(
         })
         .collect();
     // A `list` that cannot hold a menu, which `-list { }` makes it, is none.
-    let list = b.root.child("list").filter(|_| native && keys & bind::LIST != 0);
-    let list = list.filter(|l| Menu::build_in(&b.root, l, &[]).is_ok());
+    let list = stepped.as_ref().or_else(|| part("list").filter(|_| keys & bind::LIST != 0));
     let back = keys & bind::BACK != 0 && bar.is_none();
     // A native popup has no place for what the menu is about.
-    let popup = if back && !(native && !cache.about.is_empty()) { Menu::popup(&b.root, &entries).ok() } else { None };
+    let popup = if back && stepped.is_none() && !(native && !cache.about.is_empty()) {
+        Menu::popup(&b.root, &entries).ok()
+    } else {
+        None
+    };
     // In a native tree the corner tools, the last items, may have their own place.
     let tools = items.iter().position(|it| it.tool).filter(|&n| native && items[n..].iter().all(|it| it.tool));
     let (mut menu, base) = match popup {
@@ -800,6 +810,7 @@ pub(crate) fn frame(
                 rows,
                 rows_most: said.into_iter().max().unwrap_or(0),
                 list: list.is_some(),
+                steps: steps.as_ref().filter(|_| stepped.is_some()),
             };
             places::fill(&mut menu, &b.root, sheet, &now, &cut(&b.name))
         }
@@ -919,6 +930,15 @@ pub(crate) fn frame(
         icons.push(([&placed.path[..], &below].concat(), at, clip, sprites::versions(side as usize, tint, down)));
         marks.push((i, Rect::from(outer.and(clip))));
     }
+    // The arrows of an entry with picks.
+    let mut turns = vec![];
+    for (i, placed) in menu.items.iter().enumerate().filter(|(i, _)| native && !items[*i].picks.is_empty()) {
+        let Some(item) = menu.screen.at(&placed.path) else { continue };
+        for (id, forward) in [("__less__", false), ("__next__", true)] {
+            let Some(n) = item.find_id(id).and_then(|p| item.at(&p)).filter(|n| n.laid.visible) else { continue };
+            turns.push((i, forward, Rect::from(px(n.laid.outer.intersect(n.laid.clip), s))));
+        }
+    }
     let skip: Vec<Vec<usize>> = timeout.iter().chain(&bar_at).chain(icons.iter().map(|i| &i.0)).cloned().collect();
     let entries: Vec<(&[usize], &Item)> = menu.items.iter().zip(items).map(|(m, it)| (&m.path[..], it)).collect();
     resolve_own(f, cache, t, b, &menu.screen, s, &entries);
@@ -1015,6 +1035,7 @@ pub(crate) fn frame(
     l.hovered = hovered;
     l.tree_bar = bar_drawn;
     l.marks = marks;
+    l.turns = turns;
     Some(l)
 }
 

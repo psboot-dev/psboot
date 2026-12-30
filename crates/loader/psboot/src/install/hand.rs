@@ -2,27 +2,13 @@
 //! before that the installer's partitioning tool, which is downloaded only when it is asked for.
 use super::api::{ByHand, Installer};
 use super::child::{Doing, on_screen, run_child};
-use super::free::{self, How, MIN};
-use super::model::{Found, model, size};
+use super::free::{self, MIN};
+use super::model::{Change, Found, bar, model, size};
 use super::screens::{Line, Screens, line};
-use crate::log;
 use crate::stores::part_node;
+use crate::{log, ui};
 use psboot_blk::drives::{Drive, Partition};
 use psboot_images::settings::{self, Filesystem};
-
-/// The line that divides a drive by hand, under those the installer divides it by.
-pub(crate) fn item() -> Line {
-    line("Partition by hand", "Pick the partitions for the system and /home, or change them first", "edit")
-}
-
-/// Whether a drive the installer erases is erased, or divided by hand; None: Esc.
-pub(crate) fn erase_or(s: &mut dyn Screens, drive: &Drive) -> Option<How> {
-    let all = line("The whole drive", "All on it is erased", "disk").value(size(drive.size));
-    match s.choose(&format!("Install to {}", model(drive)), &[all, item()], 0)? {
-        0 => Some(How::Auto(None)),
-        _ => Some(How::ByHand),
-    }
-}
 
 /// The partitions picked on a drive.
 pub(crate) struct Hand {
@@ -122,7 +108,11 @@ pub(crate) fn pick(
         let d = found.drives.iter().find(|d| d.name == drive)?.clone();
         let hand = i.by_hand(&d, found.esp.as_deref())?;
         let out: Vec<Option<String>> = hand.parts.iter().map(|p| no_root(found, &d, p)).collect();
-        let rows = hand.parts.iter().zip(&out).map(|(p, o)| row(p, "All on it is erased", o.clone()));
+        let heading = ui::Drive { name: model(&d), value: size(d.size), parts: bar(&d, name, &Change::None) };
+        let rows = hand.parts.iter().zip(&out).map(|(p, o)| {
+            let parts = if o.is_none() { bar(&d, name, &Change::Part(p.n)) } else { vec![] };
+            Line { drive: Some(heading.clone()), parts, ..row(p, "All on it is erased", o.clone()) }
+        });
         let lines: Vec<Line> = rows.chain([change_row(net)]).collect();
         let first = out.iter().position(Option::is_none).unwrap_or(out.len());
         let n = s.choose(&format!("Partition for {name}"), &lines, first)?;

@@ -1,6 +1,7 @@
 //! The screens the flow asks, and psboot's own ones.
 use super::child::{Log, Watch};
 use crate::{log, title, ui};
+use std::cell::RefCell;
 use std::time::Duration;
 
 /// A line of a list on a screen.
@@ -12,8 +13,21 @@ pub(crate) struct Line {
     /// Short, at the end of its row: a size.
     pub value: String,
     pub icon: &'static str,
+    /// The colour of its icon's disc, or tile; none: psboot's own for a device.
+    pub color: Option<u32>,
     /// Grey: not to be had here, `sub` says why.
     pub off: bool,
+    /// The heading over it, when the line before has another.
+    pub section: &'static str,
+    /// The drive it is about, in a heading over it.
+    pub drive: Option<ui::Drive>,
+    /// Its partitions while the line is picked; none: as they are.
+    pub parts: Vec<ui::Part>,
+    /// A warning at the end of its row.
+    pub warn: bool,
+    /// What Left and Right pick from, instead of `sub` and `value`, and which it is at.
+    pub picks: Vec<ui::Pick>,
+    pub pick: usize,
 }
 
 pub(super) fn line(title: impl Into<String>, sub: impl Into<String>, icon: &'static str) -> Line {
@@ -28,8 +42,15 @@ impl Line {
 
 /// The screens the chooser shows.
 pub(crate) trait Screens {
-    /// The line picked, None for Esc; `about` in full under the head.
-    fn choose_about(&mut self, head: &str, about: &str, items: &[Line], default: usize) -> Option<usize>;
+    /// The screens from here on are one of these steps, or of none.
+    fn steps(&mut self, steps: Option<ui::Steps>);
+
+    /// The line picked, None for Esc, and each line's `pick` where it was left; `about` in full under the head.
+    fn page(&mut self, head: &str, about: &str, items: &mut [Line], default: usize) -> Option<usize>;
+
+    fn choose_about(&mut self, head: &str, about: &str, items: &[Line], default: usize) -> Option<usize> {
+        self.page(head, about, &mut items.to_vec(), default)
+    }
 
     fn choose(&mut self, head: &str, items: &[Line], default: usize) -> Option<usize> {
         self.choose_about(head, "", items, default)
@@ -55,63 +76,97 @@ pub(crate) trait Screens {
     fn confirm(&mut self, label: &str, note: &str) -> bool;
 }
 
-/// psboot's menu, and what it shows while the next screen is not up yet.
-pub(crate) struct Ui(pub Option<ui::Busy>);
+/// psboot's menu, what it shows while the next screen is not up yet, and the steps beside it.
+#[derive(Default)]
+pub(crate) struct Ui {
+    busy: Option<ui::Busy>,
+    steps: Option<ui::Steps>,
+}
 
 fn ui_items(items: &[Line]) -> Vec<ui::Item> {
     let item = |l: &Line| ui::Item {
         title: l.title.clone(),
         root: l.sub.clone(),
         value: l.value.clone(),
-        look: ui::Look::system(l.icon, &l.title, ui::accent::DEVICE),
+        look: match (l.icon, l.color) {
+            ("", None) => ui::Look::default(),
+            (icon, color) => ui::Look::system(icon, &l.title, color.unwrap_or(ui::accent::DEVICE)),
+        },
         off: l.off,
+        section: l.section.into(),
+        drive: l.drive.clone(),
+        parts: l.parts.clone(),
+        marks: if l.warn { vec!["warning"] } else { vec![] },
+        picks: l.picks.clone(),
+        pick: l.pick,
         ..Default::default()
     };
     items.iter().map(item).collect()
 }
 
 impl Screens for Ui {
-    fn choose_about(&mut self, head: &str, about: &str, items: &[Line], default: usize) -> Option<usize> {
-        self.0 = None;
+    fn steps(&mut self, steps: Option<ui::Steps>) {
+        self.steps = steps;
+    }
+
+    fn page(&mut self, head: &str, about: &str, items: &mut [Line], default: usize) -> Option<usize> {
+        self.busy = None;
         log!("{head}");
         let shown = ui_items(items);
-        match ui::choose(ui::Menu { title: head, about, entries: &shown, default, back: true, ..Default::default() }) {
+        let at = RefCell::new(vec![]);
+        let picked = |picks: &[usize]| *at.borrow_mut() = picks.to_vec();
+        let steps = self.steps.as_ref();
+        let menu = ui::Menu {
+            title: head,
+            about,
+            entries: &shown,
+            default,
+            back: true,
+            steps,
+            picked: &picked,
+            ..Default::default()
+        };
+        let choice = ui::choose(menu);
+        for (l, n) in items.iter_mut().zip(at.into_inner()) {
+            l.pick = n;
+        }
+        match choice {
             ui::Choice::Boot(n) => Some(n),
             _ => None,
         }
     }
 
     fn ask(&mut self, label: &str, note: &str, text: &str) -> Option<String> {
-        self.0 = None;
+        self.busy = None;
         ui::edit(title(), label, note, text)
     }
 
     fn tell(&mut self, label: &str, note: &str) {
-        self.0 = None;
+        self.busy = None;
         log!("{label}: {note}");
         ui::tell(title(), label, note);
     }
 
     fn show(&mut self, head: &str, text: &str) {
-        self.0 = None;
+        self.busy = None;
         ui::show(title(), head, text);
     }
 
     fn busy(&mut self, text: &str) {
-        match &mut self.0 {
+        match &mut self.busy {
             Some(b) => b.say(title(), text, ""),
-            None => self.0 = Some(ui::busy(title(), text, "")),
+            None => self.busy = Some(ui::busy(title(), text, "")),
         }
     }
 
     fn leave(&mut self) {
-        self.0 = None;
+        self.busy = None;
         ui::leave();
     }
 
     /// The step and its bar under the head, Cancel and Log below them in their places, until the child ends.
     fn watch(&mut self, head: &str, cancel: &Line, log: &Log) -> Watch {
-        self.0 = None;
+        self.busy = None;
         let entries = ui_items(&[cancel.clone(), line("Log", "What it said so far", "file")]);
         let bar = || {
             let now = log.now();
@@ -126,6 +181,7 @@ impl Screens for Ui {
                 title: head,
                 entries: &entries,
                 back: !cancel.off,
+                steps: self.steps.as_ref(),
                 bar: &bar,
                 news: &ended,
                 ..Default::default()
@@ -140,7 +196,7 @@ impl Screens for Ui {
     }
 
     fn confirm(&mut self, label: &str, note: &str) -> bool {
-        self.0 = None;
+        self.busy = None;
         ui::confirm_to(title(), label, note, "stop", true)
     }
 }

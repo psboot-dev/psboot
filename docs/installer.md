@@ -10,8 +10,9 @@ it says why and restarts the machine after 30 seconds, or stays on the message w
 command line. With an installer that has a store command, both save images in `psboot/images/` on a USB drive's FAT or
 exFAT partition picked in the menu, after a screen that says so: "Download to a USB drive" an image from the network,
 "Try without installing" a stored image's live files or an image from the network with them, then boots it.
-The images it offers by name are those of `crates/lib/psboot-images/src/known`, or `image=REFERENCE NAME` lines in
-psboot-install's config (`etc/psboot/install.conf`); any other bootc image's reference can be typed.
+The images it offers by name are those of `crates/lib/psboot-images/src/known`, or `image=REFERENCE SYSTEM / DESKTOP`
+lines in psboot-install's config (`etc/psboot/install.conf`); any other bootc image's reference can be typed. An install
+is asked for in steps, each a screen: the system, its desktop, the drive, a check of it all; Esc goes a step back.
 
 What the installer may write to a drive, each after a screen that says what changes:
 
