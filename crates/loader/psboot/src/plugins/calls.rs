@@ -328,11 +328,8 @@ fn boot(l: Launch) -> String {
         Ok(i) => i,
         Err(e) => return e,
     };
-    let (title, kernel, options) = (l.title, given.clone(), l.options.unwrap_or_default());
-    let (dev, spec) = (l.root.clone().into(), l.root);
-    let (id, extra, trusted) = (String::new(), vec![], false);
-    let stub = crate::stub::Stub::other();
-    launch(Boot { dev, spec, id, title, kernel, initrd, options, extra, file: given, trusted, stub })
+    let files = (given.clone(), initrd, l.options.unwrap_or_default());
+    launch(Boot::other(l.root.into(), &l.title, files, given, crate::stub::Stub::other()))
 }
 
 /// Kexecs the UKI `given` as psboot boots a disk's, but for counting it, with `l`'s initrds after its own and what is
@@ -362,9 +359,7 @@ fn boot_uki(l: Launch, given: &Path) -> String {
     let options = l.options.unwrap_or_else(|| own.split_whitespace().map(String::from).collect());
     let mut stub = crate::stub::Stub::plugin(given.into(), image, more);
     let (initrd, options) = stub.files(own_initrd, options);
-    let (title, dev, spec) = (l.title, l.root.clone().into(), l.root);
-    let (id, extra, trusted) = (String::new(), vec![], false);
-    launch(Boot { dev, spec, id, title, kernel, initrd, options, extra, file: given.into(), trusted, stub })
+    launch(Boot::other(l.root.into(), &l.title, (kernel, initrd, options), given.into(), stub))
 }
 
 #[cfg(test)]

@@ -39,9 +39,8 @@ struct State {
     /// psboot.remote=1 as last seen.
     on: bool,
     server: Option<Child>,
-    /// The host key's SHA256 fingerprint, and the keys that may log in.
+    /// The host key's SHA256 fingerprint.
     fingerprint: String,
-    keys: usize,
     /// Why there is no server.
     not: Option<String>,
     /// Whether dropbear and the keys file were there at the last start: one that comes later starts it again.
@@ -50,14 +49,8 @@ struct State {
 
 pub struct Remote(Mutex<State>);
 
-pub static REMOTE: Remote = Remote(Mutex::new(State {
-    on: false,
-    server: None,
-    fingerprint: String::new(),
-    keys: 0,
-    not: None,
-    had: (false, false),
-}));
+pub static REMOTE: Remote =
+    Remote(Mutex::new(State { on: false, server: None, fingerprint: String::new(), not: None, had: (false, false) }));
 
 /// The last line dropbear logged.
 static SAID: Mutex<String> = Mutex::new(String::new());
@@ -116,8 +109,8 @@ fn step(was: bool, wanted: bool, running: bool, came: bool, allows: bool) -> Opt
     }
 }
 
-/// The server, its host key's fingerprint and how many keys may log in; or why not.
-fn serve() -> Result<(Child, String, usize), String> {
+/// The server and its host key's fingerprint; or why not.
+fn serve() -> Result<(Child, String), String> {
     let p = policy();
     if p.locked {
         return Err("Secure Boot: no remote shell".into());
@@ -129,8 +122,7 @@ fn serve() -> Result<(Child, String, usize), String> {
         return Err("no dropbear: the remote plugin is not there".into());
     }
     let text = psboot_rt::read_text(KEYS, KEYS_MAX).unwrap_or_default();
-    let n = keys(&text);
-    if n == 0 {
+    if keys(&text) == 0 {
         return Err("no keys in psboot/authorized_keys".into());
     }
     let dir = Path::new(scratch::REMOTE);
@@ -138,13 +130,7 @@ fn serve() -> Result<(Child, String, usize), String> {
     let _ = fs::remove_dir_all(dir);
     dir.parent().map(fs::create_dir_all);
     fs::DirBuilder::new().mode(0o700).create(dir).map_err(at)?;
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(dir.join("authorized_keys"))
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .map_err(at)?;
+    psboot_rt::write_private(dir.join("authorized_keys"), text.as_bytes()).map_err(at)?;
     let passwd = fs::read_to_string(PASSWD).unwrap_or_default();
     if !passwd.lines().any(|l| l.starts_with("root:")) {
         let new = fs::OpenOptions::new().append(true).create(true).mode(0o644).open(PASSWD);
@@ -191,7 +177,7 @@ fn serve() -> Result<(Child, String, usize), String> {
     if let Err(e) = group(Path::new(scratch::REMOTE_GROUPS), c.id()) {
         log!("remote: no control group: {e}");
     }
-    Ok((c, fp.to_string(), n))
+    Ok((c, fp.to_string()))
 }
 
 /// Puts `server` in [`GROUP`], the control groups mounted on `top`: what it starts is in it too, whatever its parent
@@ -309,9 +295,9 @@ impl Remote {
         let mut s = self.0.lock().unwrap();
         s.had = present();
         match serve() {
-            Ok((c, fp, n)) => {
+            Ok((c, fp)) => {
                 log!("remote: SSH on port {PORT}, host key {fp}");
-                (s.server, s.fingerprint, s.keys, s.not) = (Some(c), fp, n, None);
+                (s.server, s.fingerprint, s.not) = (Some(c), fp, None);
             }
             Err(e) => {
                 log!("remote: {e}");
@@ -422,8 +408,7 @@ impl Plugin for Remote {
                 (Some(why), _) => why.clone(),
                 (None, ip) => {
                     let ip = ip.unwrap_or_else(|| "<address>".into());
-                    let none = if s.keys == 0 { "\nNo key in psboot/authorized_keys: nobody can log in" } else { "" };
-                    format!("ssh root@{ip}{none}\nHost key {}", s.fingerprint)
+                    format!("ssh root@{ip}\nHost key {}", s.fingerprint)
                 }
             }
         };
@@ -473,14 +458,8 @@ mod tests {
         assert_eq!(message("[41] Dec  4 12:00:01 Early exit: No listening ports"), "Early exit: No listening ports");
         assert_eq!(message("not a line of its log at all"), "not a line of its log at all");
         let child = |sh: &str| Command::new("sh").args(["-c", sh]).stdin(Stdio::piped()).spawn().unwrap();
-        let mut s = State {
-            on: true,
-            server: Some(child("read x")),
-            fingerprint: String::new(),
-            keys: 1,
-            not: None,
-            had: (true, true),
-        };
+        let mut s =
+            State { on: true, server: Some(child("read x")), fingerprint: String::new(), not: None, had: (true, true) };
         s.reap();
         assert!(s.server.is_some() && s.not.is_none(), "it runs");
         // Its input ends, and so does it.

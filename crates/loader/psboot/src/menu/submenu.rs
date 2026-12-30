@@ -8,16 +8,17 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// A menu of the plugins' items for `place`, headed `title`.
-fn submenu(place: Place, title: &str) -> Pick {
-    let found = items(place);
+/// Advanced's Power: the plugins' items for it.
+fn power_menu() -> Pick {
+    let found = items(Place::Power);
     if found.is_empty() {
         return Pick::Again;
     }
     let shown: Vec<ui::Item> = found.iter().map(|f| f.item.clone()).collect();
-    match ui::choose(ui::Menu { title, entries: &shown, back: true, shell: console().is_some(), ..Default::default() })
-    {
-        ui::Choice::Boot(i) => found.get(i).map_or(Pick::Again, |f| Pick::Item(f.plugin, place, f.n)),
+    let menu =
+        ui::Menu { title: "Power", entries: &shown, back: true, shell: console().is_some(), ..Default::default() };
+    match ui::choose(menu) {
+        ui::Choice::Boot(i) => found.get(i).map_or(Pick::Again, |f| Pick::Item(f.clone(), Place::Power)),
         ui::Choice::Shell(_) => shell(),
         _ => Pick::Again,
     }
@@ -90,7 +91,7 @@ pub(super) fn advanced(roots: &[Root], mut at: Option<Row>) -> Pick {
             _ => return Pick::Again,
         };
         match of.swap_remove(i) {
-            Of::Found(f) => return Pick::Item(f.plugin, Place::Advanced, f.n),
+            Of::Found(f) => return Pick::Item(f, Place::Advanced),
             Of::Own(p, m) => match opened(p, &m, roots, None) {
                 Pick::Again => default = i,
                 picked => return picked,
@@ -99,7 +100,7 @@ pub(super) fn advanced(roots: &[Root], mut at: Option<Row>) -> Pick {
                 Picked::Nothing => default = i,
                 done => return Pick::Done(done),
             },
-            Of::Power => match submenu(Place::Power, "Power") {
+            Of::Power => match power_menu() {
                 Pick::Again => default = i,
                 picked => return picked,
             },
@@ -191,7 +192,7 @@ pub(super) fn opened(p: &dyn Plugin, m: &Submenu, roots: &[Root], secs: Option<u
         ui::Choice::Waited(i) if i < at.len() => waited(at.get(i)),
         ui::Choice::Boot(i) | ui::Choice::Waited(i) => match (at.get(i), more.get(i.saturating_sub(at.len()))) {
             (Some(a), _) => Pick::Entry(a.clone()),
-            (None, Some(m)) => Pick::Item(m.plugin, place, m.n),
+            (None, Some(m)) => Pick::Item(m.clone(), place),
             (None, None) => Pick::Again,
         },
         ui::Choice::Edit(i) => at.get(i).map_or(Pick::Again, |a| Pick::Edit(a.clone())),

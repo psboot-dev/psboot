@@ -3,7 +3,7 @@
 //! that psboot has no entries of ([`programs::loaders`]). psboot is Linux and cannot start one, as psboot-stub does
 //! without a menu: the firmware does after a restart, through a boot option that BootNext names, its own or one of
 //! psboot's, and verifies it as its Secure Boot has it.
-use crate::{Picked, Place, Plugin, Power, Root, log, policy, reboot, title, ui};
+use crate::{Picked, Place, Plugin, Power, Root, log, policy, power, title, ui};
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_chain::load::{self, MINE, Starts};
@@ -223,7 +223,7 @@ fn next(title: &str, dev: &Path, file: &str, options: &str) -> String {
         return format!("{title}: BootNext: {e}");
     }
     log!("booting {title} on {}: Boot{n:04X}{desc} next, after a restart", dev.display());
-    reboot(Power::Restart)
+    power(Power::Restart)
 }
 
 impl Plugin for Programs {

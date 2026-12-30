@@ -122,12 +122,9 @@ fn run() {
             Done::Boot(kernel, initrd, options) => {
                 drop(con);
                 let dev = t.root.clone().unwrap_or_default();
-                let spec = dev.display().to_string();
                 let title = format!("{} (typed)", kernel.display());
-                let file = kernel.clone();
-                let (id, extra, trusted) = (String::new(), vec![], false);
-                let stub = crate::stub::Stub::other();
-                launch(Boot { dev, spec, id, title, kernel, initrd, options, extra, file, trusted, stub })
+                let files = (kernel.clone(), initrd, options);
+                launch(Boot::other(dev, &title, files, kernel, crate::stub::Stub::other()))
             }
             Done::Power(p) => {
                 drop(con);

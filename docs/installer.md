@@ -20,4 +20,4 @@ What the installer may write to a drive, each after a screen that says what chan
   with some layouts the boot entries on psboot's ESP too.
 - "Partition": the partitions changed in the partitioning tool, or a system psboot installed removed with its
   partition and boot entries.
-- Before either, a partition table whose second copy is damaged written again from the whole one.
+- Before either, a partition table of which one copy is damaged written again from the whole one.

@@ -4,6 +4,7 @@ use crate::{Place, Plugin, Root, Want, bli, bls, disk, log, plugins, policy, pro
 use std::path::{Path, PathBuf};
 
 /// A plugin's item in a part of the menu, and its number there.
+#[derive(Clone)]
 pub(crate) struct Found {
     pub(super) plugin: &'static dyn Plugin,
     pub(super) n: usize,

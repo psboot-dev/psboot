@@ -141,6 +141,15 @@ pub fn remove_wiped(file: impl AsRef<Path>) -> io::Result<()> {
     }
 }
 
+/// `data` as a new file that only its owner reads, in place of one that is there.
+#[cfg(unix)]
+pub fn write_private(file: impl AsRef<Path>, data: &[u8]) -> io::Result<()> {
+    let file = file.as_ref();
+    let _ = fs::remove_file(file);
+    let mut f = File::options().write(true).create_new(true).mode(0o600).open(file)?;
+    io::Write::write_all(&mut f, data)
+}
+
 /// The name in front of every line it prints.
 pub fn set_name(name: &'static str) {
     let _ = NAME.set(name);

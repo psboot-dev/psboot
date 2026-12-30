@@ -57,6 +57,20 @@ impl Boot {
         }
     }
 
+    /// What is no disk's entry as it is, on `dev` if any: typed, tried live or handed over by a plugin. `file` is
+    /// named in errors.
+    #[cfg_attr(not(any(feature = "commands", feature = "plugins", feature = "live")), allow(dead_code))]
+    pub(crate) fn other(
+        dev: PathBuf,
+        title: &str,
+        files: (PathBuf, PathBuf, Vec<String>),
+        file: PathBuf,
+        stub: Stub,
+    ) -> Boot {
+        let spec = dev.display().to_string();
+        Boot { dev, spec, file, trusted: false, stub, ..Boot::new(title, files, None) }
+    }
+
     /// The UKI it boots; none once it boots [`Boot::other_kernel`].
     pub fn uki_file(&self) -> Option<&Path> {
         self.stub.uki_file()

@@ -180,16 +180,15 @@ pub(super) fn pxe_id(label: &str, n: usize, taken: impl Fn(&str) -> bool) -> Str
 
 /// `url` into the file `to`, in memory, the network up for it first ([`get`]): by HTTP or TFTP, else by a plugin.
 pub fn fetch(url: &str, to: &Path) -> Result<u64, String> {
-    download(url, to, u64::MAX, &[])
+    download(url, to, u64::MAX)
 }
 
-/// `url` into the file `to`, in memory, `max` bytes at most, asked with `headers`: by HTTP or TFTP, else by a
-/// plugin.
-pub fn download(url: &str, to: &Path, max: u64, headers: &[String]) -> Result<u64, String> {
-    get(url, to, max, headers).map_err(|e| format!("{url}: {e}"))
+/// [`fetch`], `max` bytes at most.
+fn download(url: &str, to: &Path, max: u64) -> Result<u64, String> {
+    get(url, to, max, &[]).map_err(|e| format!("{url}: {e}"))
 }
 
-/// [`download`], a server's refusal an [`http::Status`] in the error.
+/// [`fetch`], `max` bytes at most and asked with `headers`; a server's refusal an [`http::Status`] in the error.
 pub fn get(url: &str, to: &Path, max: u64, headers: &[String]) -> std::io::Result<u64> {
     ready();
     let max = max.min(psboot_rt::room());
@@ -237,7 +236,7 @@ fn text(url: &str) -> Result<String, String> {
         return tftp::text(url).map_err(|e| format!("{url}: {e}"));
     }
     let to = Path::new(scratch::NET_LIST);
-    download(url, to, LIST_MAX as u64, &[])?;
+    download(url, to, LIST_MAX as u64)?;
     let t = std::fs::read(to).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(to);
     if t.len() > LIST_MAX {

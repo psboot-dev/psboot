@@ -6,8 +6,7 @@ use psboot_json::Json;
 use psboot_net::wpa;
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -371,14 +370,7 @@ impl Wifi {
             return;
         }
         fs::create_dir_all("/run").ok();
-        let written = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(scratch::WIFI_CONF)
-            .and_then(|mut f| f.write_all(conf(&known).as_bytes()));
-        if let Err(e) = written {
+        if let Err(e) = psboot_rt::write_private(scratch::WIFI_CONF, conf(&known).as_bytes()) {
             log!("Wi-Fi: {}: {e}", scratch::WIFI_CONF);
             return;
         }
