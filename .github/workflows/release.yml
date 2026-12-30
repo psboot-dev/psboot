@@ -74,7 +74,7 @@ jobs:
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
-  # As tests.yml's build and qemu-arm jobs build psboot, with their caches, but with no PSBOOT_BUILD_ID.
+  # As tests.yml's build and qemu-arm jobs build psboot, with their caches.
   build:
     needs: version
     strategy:

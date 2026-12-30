@@ -46,22 +46,19 @@ curl -sSfL "https://github.com/thom311/libnl/releases/download/libnl$(echo "$n" 
 curl -sSfL "https://src.fedoraproject.org/repo/pkgs/musl/musl-$m.tar.gz/sha512/$(global musl_sha512)/musl-$m.tar.gz" \
     -o "$t/musl-$m.tar.gz"
 # A package's crates as bundled(crate(<name>)) = <version>, for both arches; RPM's versions have ~ for -.
-crates() {
-    cargo tree -q --locked -e normal,no-proc-macro --prefix none -f '{p}' "$@" | sed 's/ (\*)$//' |
-        grep -v -e '^$' -e ' (/' | LC_ALL=C sort -u | while read -r name v; do
+provides() {
+    LC_ALL=C sort -u | while read -r name v _; do
         printf 'Provides:       bundled(crate(%s)) = %s\n' "$name" "$(echo "${v#v}" | tr - '~')"
     done
 }
 targets="--target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl"
 # shellcheck disable=SC2086
-crates -p psbootctl -p psboot-build $targets > "$t/crates-main"
+sh build/crates.sh -p psbootctl -p psboot-build $targets | provides > "$t/crates-main"
 {
     # shellcheck disable=SC2086
-    crates -p psboot -p psboot-live -p psbootctl --all-features $targets
-    crates --manifest-path plugins/Cargo.toml --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu
-    crates --manifest-path stub/Cargo.toml --target x86_64-unknown-uefi --target aarch64-unknown-uefi
-    crates --manifest-path winpe/Cargo.toml --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc
-} | LC_ALL=C sort -u > "$t/crates-images"
+    sh build/crates.sh -p psboot -p psboot-live -p psbootctl --all-features $targets
+    sh build/crates.sh images
+} | provides > "$t/crates-images"
 ver() { awk -v n="$1" '$1 == n { print $2 }' build/versions; }
 sed -e "s/^%global commit .*/%global commit $commit/" -e "s/^%global snapshot .*/%global snapshot $build/" \
     -e "s/^%global base .*/%global base $(echo "$release" | tr - '~')/" -e "s/^%global tagged .*/%global tagged $tagged/" \

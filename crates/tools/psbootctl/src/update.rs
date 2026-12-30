@@ -348,8 +348,10 @@ pub mod tests {
     fn efi_on(stub: &str, parts: &[(&str, &str)]) -> Vec<u8> {
         let own: &[(&str, &str)] =
             if parts.contains(&SPLIT) { &[] } else { &[(".osrel", "ID=psboot\n"), (".linux", "K")] };
-        let parts: Vec<_> = parts.iter().chain(own).map(|(n, b)| (*n, b.as_bytes())).collect();
-        psboot_test::stub_efi(&format!("psboot-stub {stub}"), &parts)
+        let info = format!("#### LoaderInfo: psboot-stub {stub} ####");
+        let parts: Vec<_> =
+            [(".sdmagic", &*info)].iter().chain(parts).chain(own).map(|(n, b)| (*n, b.as_bytes())).collect();
+        pe::build(&pe::hollow("x86_64").unwrap(), &parts).unwrap()
     }
 
     /// Of a psboot.efi without its Linux.
@@ -475,9 +477,11 @@ pub mod tests {
         put(&src.with_file_name(LINUX.rsplit('/').next().unwrap()), &linux("1")).unwrap();
         crate::install(&o(false), src.to_str()).unwrap();
         assert!(there() && esp.join(REMOVABLE).is_file());
-        // The psboot in EFI/BOOT still reads it.
+        // The psboot in EFI/BOOT still reads them.
+        let logos = esp.join("psboot/cache/icons");
+        fs::create_dir_all(&logos).unwrap();
         crate::remove(&o(false)).unwrap();
-        assert!(there());
+        assert!(there() && logos.is_dir());
         // Without it: whatever is beside the source, and the one before goes too.
         put(&linux_before(&esp), &linux("0")).unwrap();
         put(&src.with_file_name(LINUX.rsplit('/').next().unwrap()), b"MZ").unwrap();

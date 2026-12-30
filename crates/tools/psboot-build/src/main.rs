@@ -73,8 +73,7 @@ fn sets() -> Result<Vec<Set>> {
         own.map(|(p, m, b)| (p.to_string(), (m & 0o777, b.to_vec()))).collect();
     let dir = env("PSBOOT_SETS_DIR");
     let entries = |p: &Path| -> Result<Vec<PathBuf>> {
-        let at = |e: io::Error| format!("{}: {e}", p.display());
-        fs::read_dir(p).map_err(at)?.map(|e| e.map(|e| e.path()).map_err(at)).collect()
+        fs::read_dir(p).map_err(at(p))?.map(|e| e.map(|e| e.path()).map_err(at(p))).collect()
     };
     for set in if dir.is_empty() { vec![] } else { entries(Path::new(&dir))? } {
         let name = set.file_name().unwrap().to_string_lossy().into_owned();
@@ -85,7 +84,7 @@ fn sets() -> Result<Vec<Set>> {
                 todo.extend(entries(&p)?);
             } else {
                 let rel = p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned();
-                all.insert(rel, (mode_of(&p), fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?));
+                all.insert(rel, (mode_of(&p), fs::read(&p).map_err(at(&p))?));
             }
         }
     }
@@ -183,7 +182,7 @@ fn at(p: &Path) -> impl Fn(io::Error) -> String + '_ {
 }
 
 fn copy(from: &Path, to: &Path) -> Result {
-    fs::copy(from, to).map(|_| ()).map_err(|e| format!("{}: {e}", to.display()))
+    fs::copy(from, to).map(|_| ()).map_err(at(to))
 }
 
 /// Whether `rel` joined to a directory is in it.
@@ -194,9 +193,7 @@ fn stays(rel: &str) -> bool {
 /// arm64's Image at `to`: unpacked from Image.gz or an EFI zboot image; other kernels as they are.
 fn plain(vmlinuz: &Path, to: &Path) -> Result {
     let dir = scratch()?;
-    psboot_core::image::plain(vmlinuz, &dir)
-        .map_err(|e| format!("{}: {e}", vmlinuz.display()))
-        .and_then(|k| copy(&k, to))
+    psboot_core::image::plain(vmlinuz, &dir).map_err(at(vmlinuz)).and_then(|k| copy(&k, to))
 }
 
 fn env(k: &str) -> String {
@@ -341,10 +338,9 @@ fn left_out(
 
 /// The one kernel under `mods_root`; with several, PSBOOT_KVER= has to name one.
 fn only_kernel(mods_root: &Path) -> Result<String> {
-    let at = |e: io::Error| format!("{}: {e}", mods_root.display());
     let mut kvers = vec![];
-    for e in fs::read_dir(mods_root).map_err(at)? {
-        let e = e.map_err(at)?;
+    for e in fs::read_dir(mods_root).map_err(at(mods_root))? {
+        let e = e.map_err(at(mods_root))?;
         if e.path().is_dir() {
             kvers.push(e.file_name().to_string_lossy().into_owned());
         }
@@ -519,10 +515,9 @@ const LEVEL: u8 = 19;
 
 /// The tree's kernel as `psboot-<arch>.linux` in `out`; returns the one a UKI is made of.
 fn kernel(arch: &str, tree: &Path, kdir: &Path, kver: &str, out: &Path) -> Result<PathBuf> {
-    let vmlinuz = [kdir.join("vmlinuz"), tree.join(format!("boot/vmlinuz-{kver}"))]
-        .into_iter()
-        .find(|p| p.exists())
-        .ok_or("no vmlinuz")?;
+    let either = [kdir.join("vmlinuz"), tree.join(format!("boot/vmlinuz-{kver}"))];
+    let none = format!("no {} or {}", either[0].display(), either[1].display());
+    let vmlinuz = either.into_iter().find(|p| p.exists()).ok_or(none)?;
     let linux = out.join(format!("psboot-{arch}.linux"));
     if arch == "aarch64" { plain(&vmlinuz, &linux) } else { copy(&vmlinuz, &linux) }?;
     fs::set_permissions(&linux, fs::Permissions::from_mode(0o644)).map_err(at(&linux))?;
@@ -534,7 +529,7 @@ fn kernel(arch: &str, tree: &Path, kdir: &Path, kver: &str, out: &Path) -> Resul
 
 /// Refuses an x86 kernel without the entry psboot-stub starts psboot's kernel by (stub/src/handover.rs).
 fn handover(linux: &Path) -> Result {
-    let b = fs::read(linux).map_err(|e| format!("{}: {e}", linux.display()))?;
+    let b = fs::read(linux).map_err(at(linux))?;
     psboot_formats::uki::handover(&b).map(|_| ()).ok_or(format!(
         "{}: no EFI handover entry (CONFIG_EFI_HANDOVER_PROTOCOL=y), which psboot-stub starts psboot's kernel by",
         linux.display()
@@ -628,7 +623,7 @@ fn uki(of: Of, to: &Path) -> Result {
     if !front {
         let hollow = dir.join("hollow.efi");
         let b = psboot_formats::pe::hollow(arch).ok_or(format!("no {arch}"))?;
-        fs::write(&hollow, b).map_err(|e| format!("{}: {e}", hollow.display()))?;
+        fs::write(&hollow, b).map_err(at(&hollow))?;
         stub = hollow.display().to_string();
     }
     let (version, machine_word) = (version(&env("PSBOOT_BUILD_ID")), env("PSBOOT_MACHINE"));
@@ -640,7 +635,7 @@ fn uki(of: Of, to: &Path) -> Result {
     let ctl = if front { psbootctl()? } else { None };
     let sbat = sbat();
     if !stub.is_empty() && keys.is_none() && ukify_args.is_empty() {
-        let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+        let read = |p: &Path| fs::read(p).map_err(at(p));
         let linux = linux.map(|(pe, initrd)| Ok::<_, String>((read(pe)?, read(initrd)?))).transpose()?;
         let mut parts = vec![(".osrel", osrel.as_bytes())];
         parts.extend(own.iter().map(|(n, v)| (*n, v.as_bytes())));
@@ -655,7 +650,7 @@ fn uki(of: Of, to: &Path) -> Result {
             parts.push((psboot_formats::pe::CTL, c));
         }
         let b = psboot_formats::pe::build(&read(Path::new(&stub))?, &parts).map_err(|e| format!("{stub}: {e}"))?;
-        return fs::write(to, b).map_err(|e| format!("{}: {e}", to.display()));
+        return fs::write(to, b).map_err(at(to));
     }
     let mut u = Command::new("ukify");
     u.args(["build", "--efi-arch", efi]);
@@ -674,7 +669,7 @@ fn uki(of: Of, to: &Path) -> Result {
     u.arg(format!("--sbat={sbat}"));
     if let Some(c) = &ctl {
         let gz = dir.join("psbctl.gz");
-        fs::write(&gz, c).map_err(|e| format!("{}: {e}", gz.display()))?;
+        fs::write(&gz, c).map_err(at(&gz))?;
         u.arg(format!("--section={}:@{}", psboot_formats::pe::CTL, gz.display()));
     }
     if let Some((key, cert)) = keys {
@@ -688,7 +683,7 @@ fn uki(of: Of, to: &Path) -> Result {
 
 /// Signs a plugin (psboot_sig) with an RSA key, in place of a signature it has.
 fn sign(key: &str, f: &Path) -> Result {
-    let b = fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
+    let b = fs::read(f).map_err(at(f))?;
     let data = psboot_formats::psb::split(&b).0;
     let mut c = Command::new("openssl")
         .args(["dgst", "-sha256", "-sign", key])
@@ -701,7 +696,7 @@ fn sign(key: &str, f: &Path) -> Result {
     if !o.status.success() || o.stdout.is_empty() {
         return Err(format!("openssl dgst -sign {key}: {}", o.status));
     }
-    fs::write(f, psboot_formats::psb::append(data, &o.stdout)).map_err(|e| format!("{}: {e}", f.display()))?;
+    fs::write(f, psboot_formats::psb::append(data, &o.stdout)).map_err(at(f))?;
     let hash: String = psboot_sig::dbx_hash(data).iter().map(|b| format!("{b:02x}")).collect();
     println!("{}: signed; dbx revokes it by the SHA-256 {hash}", f.display());
     Ok(())
@@ -709,14 +704,13 @@ fn sign(key: &str, f: &Path) -> Result {
 
 /// A module uncompressed, for busybox's modprobe.
 fn unpack(p: &Path) -> Result<Vec<u8>> {
-    let at = |e: io::Error| format!("{}: {e}", p.display());
-    let read = || fs::read(p).map_err(at);
+    let read = || fs::read(p).map_err(at(p));
     match p.extension().and_then(|e| e.to_str()).unwrap_or_default() {
         "ko" => read(),
-        "zst" => psboot_core::unzstd(&read()?, u64::MAX).map_err(at),
+        "zst" => psboot_core::unzstd(&read()?, u64::MAX).map_err(at(p)),
         "gz" => {
             let mut ko = vec![];
-            flate2::read::MultiGzDecoder::new(&read()?[..]).read_to_end(&mut ko).map_err(at)?;
+            flate2::read::MultiGzDecoder::new(&read()?[..]).read_to_end(&mut ko).map_err(at(p))?;
             Ok(ko)
         }
         // No crate of psboot's reads it.

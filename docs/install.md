@@ -109,7 +109,7 @@ countdown in EFI variables.
 
 To a disk, apart from its installer, psboot writes only these, and nothing to a hibernated system's but its FAT ones:
 
-- `psboot/config`, on `save` and when a theme is picked
+- `psboot/config`, on `save` and when something is picked in [Settings](options.md#settings)
 - boot counters: an entry's, in its file name
 - `loader/random-seed`
 - `psboot/ubootefi.var` of the root it boots by default, where U-Boot's UEFI runs the machine (`psboot.uefi=0`: not):

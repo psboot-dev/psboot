@@ -45,7 +45,7 @@ ps5-install), and between `auto` and its progress page. The words are in `psboot
 | Warning | `<program>: warning: TEXT`: what went wrong without stopping it, shown once it ended; a reader that does not know it keeps it as a line of the log | The installer | The menu's screen |
 | Stopped | `<program>: stopped: TEXT`: it ended because Cancel asked it to; for `auto`, TEXT says what is on the drive now | The installer | The menu's screen |
 | Exit status | 0 done; 2 `auto` found no network; 64 a usage error; any other failed | The installer | The menu |
-| Cancel | The file `/run/psboot-install.cancel`: `auto` and `store` stop at their next safe point | The menu, the progress page | The installer |
+| Cancel | The file `/run/psboot-install.cancel`: `auto`, `store` and `partitioner` stop at their next safe point; the others do not read it | The menu, the progress page | The installer |
 | Whole log | `/tmp/psboot-install.log`, written by `auto` | psboot-install | The menu's failure page names it; the progress page |
 | Progress page | `serve-log`: HTTP on port 8085, each request with `?token=` (`/run/psboot-install.token`); `/log.txt`, `/kernel.txt`, `/cancel`, `/reboot` | psboot-install, where the platform asks for it (the PS5) | A browser |
 

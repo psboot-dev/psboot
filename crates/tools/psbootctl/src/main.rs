@@ -39,8 +39,8 @@ fn usage() -> &'static str {
                                          it or the release's unpacked zip it is in, and psbootctl; the one
                                          before stays as psboot.efi.old where there is room;
                                          --graceful: no error without an ESP or psboot on it
-       psbootctl remove                  EFI/psboot and its boot entries, and psboot/linux-<arch>.efi unless
-                                         EFI/BOOT has a psboot; the rest of psboot/ and EFI/BOOT stay
+       psbootctl remove                  EFI/psboot and its boot entries, and psboot/linux-<arch>.efi and psboot/cache
+                                         unless EFI/BOOT has a psboot; the rest of psboot/ and EFI/BOOT stay
        psbootctl config [set <word>... | unset <key>...]
                                          psboot/config on the ESP: psboot's options (menu=, entry=...; psboot. is
                                          added) and kernel arguments
@@ -254,24 +254,26 @@ fn machine(elf: &[u8]) -> Option<(&[u8], &[u8])> {
 /// psbootctl from `efi`, in place of this one when that differs and runs on the same machine; not one of the
 /// system's, which its image or package manager owns.
 fn refresh_self(efi: &[u8]) {
+    use std::io::{Read, Write};
     use std::os::unix::fs::PermissionsExt;
     let Ok(me) = std::env::current_exe() else { return };
     if me.starts_with("/usr") && !me.starts_with("/usr/local") {
         return;
     }
     let Ok(Some(gz)) = uki::section(&mut Cursor::new(efi), 0, psboot_formats::pe::CTL, 64 << 20) else { return };
-    let (z, tmp) = (me.with_file_name(".psbootctl.gz"), me.with_file_name(".psbootctl.new"));
-    let r = fresh(&z).and_then(|mut f| std::io::Write::write_all(&mut f, &gz)).and_then(|()| gunzip(&z, &tmp));
-    let _ = fs::remove_file(&z);
-    let r = r.and_then(|()| {
-        let (new, mine) = (fs::read(&tmp)?, fs::read(&me)?);
+    let tmp = me.with_file_name(".psbootctl.new");
+    let mut new = vec![];
+    let r = flate2::bufread::GzDecoder::new(&gz[..]).read_to_end(&mut new).and_then(|_| {
+        let mine = fs::read(&me)?;
         if new == mine {
-            return fs::remove_file(&tmp).map(|()| false);
+            return Ok(false);
         }
         if machine(&new).is_none() || machine(&new) != machine(&mine) {
             return Err(std::io::Error::other("the one in this psboot.efi is for another kind of machine"));
         }
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))?;
+        let mut f = fresh(&tmp)?;
+        f.write_all(&new)?;
+        f.set_permissions(fs::Permissions::from_mode(0o755))?;
         fs::rename(&tmp, &me).map(|()| true)
     });
     match r {
@@ -381,8 +383,8 @@ fn remove(o: &Opts) -> Result {
     }
     let _ = fs::remove_file(own.with_file_name(BEFORE));
     let _ = fs::remove_dir(own.parent().unwrap());
-    let _ = fs::remove_dir_all(esp.join("psboot/cache"));
     if copies(&esp).is_empty() {
+        let _ = fs::remove_dir_all(esp.join("psboot/cache"));
         remove_linux(&esp);
     }
     if efivar::there() && !o.no_variables {
@@ -575,29 +577,6 @@ fn fresh(p: &Path) -> std::io::Result<fs::File> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(p)
-}
-
-/// `gz` unpacked into `to` by the system's gzip, as the shell script in psboot.efi does it (std::process costs 15 KB).
-fn gunzip(gz: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::ffi::OsStrExt;
-    let o = fresh(to)?;
-    let z = std::ffi::CString::new(gz.as_os_str().as_bytes())?;
-    let argv = [c"gzip".as_ptr(), c"-dc".as_ptr(), z.as_ptr(), std::ptr::null()];
-    let mut st = 0;
-    // SAFETY: the child calls only dup2, execvp and _exit.
-    let ok = unsafe {
-        match libc::fork() {
-            0 => {
-                libc::dup2(o.as_raw_fd(), 1);
-                libc::execvp(argv[0], argv.as_ptr());
-                libc::_exit(127)
-            }
-            -1 => false,
-            pid => libc::waitpid(pid, &mut st, 0) == pid && libc::WIFEXITED(st) && libc::WEXITSTATUS(st) == 0,
-        }
-    };
-    if ok { Ok(()) } else { Err(std::io::Error::other("gzip -dc failed")) }
 }
 
 #[cfg(test)]

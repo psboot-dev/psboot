@@ -64,15 +64,14 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
         serial=(-chardev "socket,id=con,path=$W/console,server=on,wait=off,logfile=$W/serial" -serial chardev:con)
     elif [ -n "${FW:-}" ]; then
         boot=(-drive "file=$W/boot.img,format=raw,if=none,id=boot" -device "virtio-blk-pci,drive=boot,bootindex=0")
+        uefi_disk "$cmdline"
         if [ "$FW" = uefi ]; then
-            uefi_disk "$cmdline"
             # Secure Boot's firmware keeps its variables in SMM.
             [ -z "${SB:-}" ] || boot+=(-machine "q35,smm=on" -global "driver=cfi.pflash01,property=secure,value=on")
             local code="$OVMF"
             [ -z "${SB:-}" ] || code="$OVMF_SB"
             boot+=(-drive "if=pflash,format=raw,unit=0,readonly=on,file=$code" -drive "if=pflash,format=raw,unit=1,file=$W/vars.fd")
         else
-            uefi_disk "$cmdline"
             # U-Boot takes the first disk with a boot loader.
             disks=("${boot[@]}" "${disks[@]}")
             boot=(-bios "$UBOOT")

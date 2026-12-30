@@ -7,7 +7,9 @@ use std::ffi::CString;
 use std::fs::{self, File};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::Result;
@@ -157,43 +159,26 @@ pub fn bless(verb: &str) -> Result {
 }
 
 /// Runs one check: an error when it fails, or has not ended after `limit` (it is killed, with what it started: its
-/// process group). fork and execv, as gunzip, for std::process's size.
+/// process group).
 fn check(file: &Path, limit: Duration) -> Result {
-    let f = CString::new(file.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-    let argv = [f.as_ptr(), std::ptr::null()];
-    // SAFETY: the child calls only setpgid, execv and _exit.
-    let pid = unsafe {
-        match libc::fork() {
-            0 => {
-                libc::setpgid(0, 0);
-                libc::execv(f.as_ptr(), argv.as_ptr());
-                libc::_exit(127)
-            }
-            pid => pid,
-        }
-    };
-    if pid < 0 {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
-    let (end, mut st) = (Instant::now() + limit, 0);
-    loop {
-        match unsafe { libc::waitpid(pid, &mut st, libc::WNOHANG) } {
-            0 if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
-            0 => {
-                unsafe {
-                    libc::kill(-pid, libc::SIGKILL);
-                    libc::waitpid(pid, &mut st, 0);
-                }
+    let mut child = Command::new(file).process_group(0).spawn().map_err(|e| e.to_string())?;
+    let end = Instant::now() + limit;
+    let st = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(st) => break st,
+            None if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
+            None => {
+                // SAFETY: kill takes numbers only; the group is the child's own, and the child is not yet reaped.
+                unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+                let _ = child.wait();
                 return Err(format!("not done after {} s", limit.as_secs()));
             }
-            p if p == pid => break,
-            _ => return Err(std::io::Error::last_os_error().to_string()),
         }
-    }
-    match (libc::WIFEXITED(st), libc::WEXITSTATUS(st)) {
-        (true, 0) => Ok(()),
-        (true, n) => Err(format!("exit status: {n}")),
-        _ => Err(format!("signal: {}", libc::WTERMSIG(st))),
+    };
+    match (st.code(), st.signal()) {
+        (Some(0), _) => Ok(()),
+        (Some(n), _) => Err(format!("exit status: {n}")),
+        (None, s) => Err(format!("signal: {}", s.unwrap_or(0))),
     }
 }
 
@@ -237,8 +222,6 @@ mod tests {
         fs::create_dir_all(&t).unwrap();
         t
     }
-
-    // The fixtures and answers of psboot-ps5's count.rs as of 4a7892c: counted_arg, blessed, health_checks.
 
     #[test]
     fn counted_arg() {
@@ -290,8 +273,6 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(5));
         fs::remove_dir_all(&t).unwrap();
     }
-
-    // systemd-bless-boot's bad and status, which the psboot-ps5 command has not.
 
     #[test]
     fn bad_and_status() {
