@@ -217,13 +217,15 @@ unsafe fn wanted(st: &SystemTable, asks: &Asks) -> Mode {
     asks.text.as_ref().map_or(Mode::Keep, |t| conf(&String::from_utf8_lossy(t)))
 }
 
-/// The screen's size, when there is one to draw on.
+/// The screen's size, when there is one to draw on. A GPU without a display may have no mode, whatever the current one
+/// says.
 unsafe fn screen(bs: &BootServices) -> Option<(u32, u32)> {
-    unsafe {
-        let go = efi::locate::<GraphicsOutputProtocol>(bs, &GraphicsOutputProtocol::GUID)?;
-        let info = (*go).mode.as_ref()?.info.as_ref()?;
-        Some((info.horizontal_resolution, info.vertical_resolution))
-    }
+    let id = &GraphicsOutputProtocol::GUID;
+    efi::Handles::new(bs, Some(id)).iter().find_map(|h| unsafe {
+        let mode = (*efi::protocol::<GraphicsOutputProtocol>(bs, h, id)?).mode.as_ref()?;
+        let info = mode.info.as_ref()?;
+        (mode.max_mode != 0).then_some((info.horizontal_resolution, info.vertical_resolution))
+    })
 }
 
 /// Whether there is a screen to draw on.

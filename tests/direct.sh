@@ -11,7 +11,8 @@
 #   DRIVERS=<directory>        rEFInd's file system drivers, for the cases with ext4; without them those are left out,
 #                              but where CI or this is set
 #   LIMINE=<BOOTX64.EFI>       Limine 12, for the case with a kernel of its own; left out as those with ext4
-#   PAD=<EFI driver>           tests/driver's stand-in for a USB pad, for the cases with one; left out as those with ext4
+#   PAD=<EFI driver>           tests/driver's stand-in for a USB pad, for the cases with one, and beside it the one that breaks the
+#                              firmware; left out as those with ext4
 # shellcheck disable=SC2317,SC2329 # the cases are called by name
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,6 +22,7 @@ OVMF="${OVMF:-/usr/share/OVMF/OVMF_CODE_4M.fd}" SD="${SYSTEMD_BOOT:-/usr/lib/sys
 WITH_DRIVERS="${CI:-}${DRIVERS:-}" DRIVERS="${DRIVERS:-/usr/share/refind/refind/drivers_x64}"
 WITH_LIMINE="${CI:-}${LIMINE:-}" LIMINE="${LIMINE:-/usr/share/limine/BOOTX64.EFI}"
 WITH_PAD="${CI:-}${PAD:-}" PAD="${PAD:-$HERE/driver/target/x86_64-unknown-uefi/release/psboot-test-pad.efi}"
+BROKEN="$(dirname "$PAD")/psboot-test-broken.efi"
 export SOURCE_DATE_EPOCH=0
 ESP=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 XBOOTLDR=BC13C2FF-59E6-4262-A352-B275FD6F7172
@@ -497,6 +499,21 @@ case_key() { # an entry's own key held boots it
     boots b.conf
     HOLD=2
 }
+broken() { # <what of the firmware is>
+    mkdir -p "$E/EFI/systemd/drivers"
+    cp "$BROKEN" "$E/EFI/systemd/drivers/brokenx64.efi"
+    setvar PsbootTestBroken "$1"
+}
+case_broken_screen() { # one without a mode, though it names a size
+    menu ret
+    broken gop
+    STEPS="" WANT="psboot the menu always shows: a menu in text"
+}
+case_broken_reads() { # files that read in small pieces only
+    case_default
+    broken reads
+    boots b+3.conf
+}
 pad() { # <what the stand-in does>
     case_default
     mkdir -p "$E/EFI/systemd/drivers"
@@ -966,10 +983,10 @@ if [ ! -e "$LIMINE" ]; then
     unset -f case_with_limine
 fi
 if [ ! -e "$PAD" ]; then
-    echo "no $PAD: without the cases with a pad"
+    echo "no $PAD: without the cases with a pad or a broken firmware"
     [ -z "$WITH_PAD" ] || exit 1
     # shellcheck disable=SC2046 # names, a word each
-    unset -f $(declare -F | sed -n 's/^declare -f \(case_\(menu_\)\?pad\)/\1/p')
+    unset -f $(declare -F | sed -n 's/^declare -f \(case_\(menu_\)\?pad\|case_broken\)/\1/p')
 fi
 # shellcheck disable=SC2046 # names, a word each
 [ $# -gt 0 ] || set -- $(declare -F | sed -n 's/^declare -f case_//p')

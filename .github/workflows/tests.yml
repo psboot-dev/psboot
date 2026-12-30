@@ -226,6 +226,7 @@ jobs:
             winpe/target/x86_64-pc-windows-msvc/release/psboot-winpe.exe stub/target/x86_64-psboot-uefi/release/psboot-stub.efi \
             tests/driver/target/x86_64-unknown-uefi/release/psboot-test-driver.efi \
             tests/driver/target/x86_64-unknown-uefi/release/psboot-test-pad.efi \
+            tests/driver/target/x86_64-unknown-uefi/release/psboot-test-broken.efi \
             stub/target/x86_64-psboot-uefi/release/psboot-test-menu.efi \
             work/hostap work/uboot-shim work/psboot
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -132,20 +132,13 @@ impl Source for File {
     fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<()> {
         let short = || io::Error::new(io::ErrorKind::InvalidData, format!("the file ends before {at}"));
         let unread = |s: Status| io::Error::new(io::ErrorKind::Other, format!("does not read at {at}: {s:?}"));
-        let mut got = 0;
         // A read from past the end is a device error too (UEFI 2.10, 13.5).
         if self.info().is_some_and(|(len, _)| at > len) {
             return Err(short());
         }
         crate::efi::ok(unsafe { ((*self.0).set_position)(self.0, at) }).map_err(unread)?;
-        while got < buf.len() {
-            let mut n = buf.len() - got;
-            let s = unsafe { ((*self.0).read)(self.0, &mut n, buf[got..].as_mut_ptr().cast()) };
-            crate::efi::ok(s).map_err(unread)?;
-            if n == 0 {
-                return Err(short());
-            }
-            got += n;
+        if unsafe { crate::efi::fill(self.0, buf) }.map_err(unread)? < buf.len() {
+            return Err(short());
         }
         Ok(())
     }

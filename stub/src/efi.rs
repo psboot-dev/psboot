@@ -2,6 +2,7 @@
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
 use uefi_raw::protocol::device_path::DevicePathProtocol;
+use uefi_raw::protocol::file_system::FileProtocolV1;
 use uefi_raw::table::boot::{AllocateType, BootServices, MemoryType};
 use uefi_raw::table::configuration::ConfigurationTable;
 use uefi_raw::table::runtime::VariableVendor;
@@ -91,6 +92,21 @@ pub unsafe fn protocol<T>(bs: &BootServices, h: Handle, guid: &Guid) -> Option<*
     let mut p: *mut c_void = null_mut();
     let s = unsafe { (bs.handle_protocol)(h, guid, &mut p) };
     (s == Status::SUCCESS && !p.is_null()).then_some(p.cast())
+}
+
+/// Reads `f` on into `buf`: how much of it there was.
+pub unsafe fn fill(f: *mut FileProtocolV1, buf: &mut [u8]) -> Result<usize, Status> {
+    let mut got = 0;
+    while got < buf.len() {
+        // Some firmware fails at more, and at every read after (https://github.com/systemd/systemd/issues/25911).
+        let mut n = (buf.len() - got).min(1 << 20);
+        ok(unsafe { ((*f).read)(f, &mut n, buf[got..].as_mut_ptr().cast()) })?;
+        if n == 0 {
+            break;
+        }
+        got += n;
+    }
+    Ok(got)
 }
 
 /// Handle `h`'s device path, its nodes within bounds.
