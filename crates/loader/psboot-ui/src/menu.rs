@@ -2,7 +2,7 @@
 use crate::bind::{self, Hot};
 use crate::evdev::{EV_KEY, KEY_LEFTALT, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_RIGHTALT, KEY_RIGHTCTRL, KEY_RIGHTSHIFT};
 use crate::input::{Key, burg_key, burg_term_key, hot, key, term_hot, term_key};
-use crate::out::Out;
+use crate::out::{Out, Under};
 use crate::pointer::Act;
 use crate::tree::keys::Action;
 use crate::tree::screen::Stop;
@@ -237,7 +237,8 @@ pub struct Menu<'a> {
     pub hot: &'a dyn Fn(Hot, usize) -> Typed,
     /// Told, as the menu ends, which of its [`Item::picks`] each entry is at.
     pub picked: &'a dyn Fn(&[usize]),
-    /// A line for the menu as it ends with this, for one whose picture stays while what was picked comes.
+    /// A line under the picked entry as the menu ends with this, for one whose picture stays while what was picked
+    /// comes.
     pub leaving: &'a dyn Fn(&Choice) -> Option<String>,
 }
 
@@ -549,7 +550,7 @@ pub fn choose(menu: Menu) -> Choice {
                     steps,
                     &items,
                     at.sel,
-                    left.zip(part),
+                    left.zip(part).map(|(n, part)| Under::Count(n, part)),
                     &notes,
                     note,
                     eased.as_ref(),
@@ -685,7 +686,7 @@ pub fn choose(menu: Menu) -> Choice {
     beep::stop();
     picked_of(&at.picks);
     if let Some(line) = leaving(&choice) {
-        out.draw(title, about, steps, &items, at.sel, None, &notes(), Some(&line), None, state, &cur);
+        out.draw(title, about, steps, &items, at.sel, Some(Under::Leaving(&line)), &notes(), None, None, state, &cur);
     }
     if matches!(choice, Choice::News(..)) {
         inputs.carry();

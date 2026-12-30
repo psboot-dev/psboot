@@ -552,6 +552,7 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
         sel: g.below(10),
         seconds: Some(g.next()),
         counting: g.below(2) == 0,
+        leaving: (g.below(4) == 0).then_some("Opening Advanced"),
         notes: &notes,
         bar: (g.below(2) == 0).then_some(&bar),
         back: g.below(2) == 0,

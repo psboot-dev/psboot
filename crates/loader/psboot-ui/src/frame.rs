@@ -138,6 +138,8 @@ pub(crate) struct Cache {
     /// The countdown's whole seconds left, and where the pointer is, for a native tree.
     pub(crate) seconds: Option<u64>,
     pub(crate) pointer: Option<(f32, f32)>,
+    /// [`crate::Menu::leaving`]'s line, as the menu ends.
+    pub(crate) leaving: Option<String>,
     /// What the menu has under its title ([`crate::Menu::about`]).
     pub(crate) about: String,
     /// [`crate::Menu::steps`].

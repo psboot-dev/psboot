@@ -58,6 +58,8 @@ pub(crate) struct Now<'a> {
     /// The countdown's whole seconds left, and whether it runs.
     pub seconds: Option<u64>,
     pub counting: bool,
+    /// [`crate::Menu::leaving`]'s line, where the countdown's sentence stands.
+    pub leaving: Option<&'a str>,
     pub notes: &'a [String],
     pub bar: Option<&'a BarAt>,
     /// A menu to go back from, without a bar.
@@ -114,7 +116,7 @@ impl Now<'_> {
             "list.on" => self.items.iter().any(|it| it.on),
             "menu.back" => self.back,
             "menu.about" => !self.about.is_empty(),
-            "countdown" => self.counting,
+            "countdown" => self.counting || self.leaving.is_some(),
             "bar" => self.bar.is_some(),
             "bar.moving" => self.bar.is_some_and(|b| b.bar.part.is_none()),
             "pad" => self.pad,
@@ -137,9 +139,10 @@ impl Now<'_> {
                 picked.map(|it| if self.list { it.root.clone() } else { it.said().to_string() }).unwrap_or_default()
             }
             "countdown.seconds" => self.seconds.filter(|_| self.counting).map(|n| n.to_string()).unwrap_or_default(),
-            "countdown.text" => match self.seconds.filter(|_| self.counting) {
-                Some(n) => crate::out::countdown_text(n),
-                None => String::new(),
+            "countdown.text" => match (self.leaving, self.seconds.filter(|_| self.counting)) {
+                (Some(line), _) => line.to_string(),
+                (None, Some(n)) => crate::out::countdown_text(n),
+                (None, None) => String::new(),
             },
             _ => bar_text(name, self.bar),
         }
@@ -601,6 +604,7 @@ mod tests {
             sel: 1,
             seconds: Some(4),
             counting: true,
+            leaving: None,
             notes,
             bar: None,
             back: true,

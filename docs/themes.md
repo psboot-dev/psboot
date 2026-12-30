@@ -119,7 +119,7 @@ shown takes no room. A name psboot does not know is false, and logged.
 |---|---|
 | `item.selected`, `item.warn` | in the picked entry; in an entry not to be trusted |
 | `item.more` | in an entry with other versions to pick from |
-| `countdown` | the countdown runs |
+| `countdown` | the countdown runs, or the menu ends with a line to say |
 | `bar`, `bar.moving` | the installer bar shows; it has no part to show |
 | `menu.back` | a menu to go back from, without a bar |
 | `notes`, `tools`, `pad` | there are notes; corner tools; a game pad |
@@ -129,7 +129,8 @@ shown takes no room. A name psboot does not know is false, and logged.
 
 `bind = …` gives a text its text, and a progressbar or circular_progress its part: `menu.title`; `picked.title`,
 `picked.root` (the picked entry's name and root); `countdown.seconds` (`5`), `countdown.text` (`Booting the
-highlighted entry in 5 s.`), `countdown.part`; `bar.step`, `bar.says`, `bar.part` (the installer bar's).
+highlighted entry in 5 s.`, or `Opening Advanced` as the menu ends), `countdown.part`; `bar.step`,
+`bar.says`, `bar.part` (the installer bar's).
 
 psboot's places, by `id` in `screen`:
 
