@@ -598,7 +598,7 @@ case_menu_returns() { # what ends at once: the menu again
     menu ret
     returns "$E" a.conf
     echo "sort-key a" >> "$E/loader/entries/a.conf"
-    STEPS+=";did not start:ret,right,ret"
+    STEPS+=";ended with an error:ret,right,ret"
     boots b.conf
 }
 case_menu_missing() { # an entry that does not start from here
@@ -730,9 +730,11 @@ started() {
 }
 
 machine() { # <directory> <loader, an EFI program>: boots the disk of the case's directories, says what was found
-    local d="$1" n=0 firmware="$OVMF" machine=(-machine q35) keys=() tpm=() qmp=() disk
+    local d="$1" n=0 limit="${LIMIT:-120}" firmware="$OVMF" machine=(-machine q35) keys=() tpm=() qmp=() disk
     read -ra disk <<< "-device $DISK,drive=d"
     [ -z "$HOLD$STEPS" ] || qmp=(-qmp stdio)
+    # Each key waits for psboot's screen.
+    [ -z "$STEPS" ] || [ "${d##*/}" != stub ] || limit="${LIMIT:-300}"
     mkdir -p "$d/esp"
     cp -R "$d/../esp" "$d/"
     # What systemd-boot is told otherwise.
@@ -789,7 +791,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         n=0
         rm -f "$d/serial"
         # $HOLD goes down again and again and never up, as a keyboard repeats it: the firmware's driver starts without it.
-        timeout "${LIMIT:-120}" qemu-system-x86_64 "${machine[@]}" "${tpm[@]}" -m 1024 -cpu max \
+        timeout "$limit" qemu-system-x86_64 "${machine[@]}" "${tpm[@]}" -m 1024 -cpu max \
             -nodefaults -device "VGA${SCREEN:+,$SCREEN}" -display none -no-reboot -serial "file:$d/serial" -device virtio-rng-pci \
             -drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$d/vars" \
             -drive "if=none,id=d,format=raw,file=$d/disk" "${disk[@]}" \
@@ -838,9 +840,22 @@ send() { # <key> <whether it goes down>
     echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":$2,\"key\":{\"type\":\"qcode\",\"data\":\"$1\"}}}]}}"
 }
 drawn() { LC_ALL=C grep -qsaP '(\xff\x00\xff){32}' "$1"; } # <screendump>: 32 pixels of $LOGO's colour on end
+look() { echo "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$SHOTS/$1\"}}"; } # <file>: the screen, in $SHOTS
+# <looks>: waits, half a second a look, until a screen of psboot's, which is not black at its top as the firmware's is,
+# is another than at the last call and stands still. Its pages read the keys from then on, however slow the machine.
+still() {
+    local n=0 d="$SHOTS"
+    while [ $((n += 1)) -le "$1" ]; do
+        look look && sleep 0.5
+        [ "$(tail -c +6017 "$d/look" 2> /dev/null | head -c 3 | od -An -tx1 | tr -d " ")" != 000000 ] &&
+            ! cmp -s "$d/look" "$d/still" && cmp -s "$d/look" "$d/last" && break
+        cp "$d/look" "$d/last" 2> /dev/null || :
+    done
+    cp "$d/look" "$d/still" 2> /dev/null || :
+}
 typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STEPS: <what psboot says>:<key>,...;...
     # The key "logo" waits for $LOGO on the screen, "plug" plugs the drive of $USB in.
-    local steps keys s k n=0
+    local steps keys s k n=0 looks=180 SHOTS="${1%/*}"
     echo '{"execute":"qmp_capabilities"}'
     if [ -n "$HOLD" ]; then
         until [ $((n += 1)) -gt 400 ] || { [ -n "$STEPS" ] && grep -qas "menu through" "$1"; }; do send "$HOLD" true && sleep 0.3; done
@@ -849,21 +864,21 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
     IFS=';' read -ra steps <<< "$STEPS"
     for s in "${steps[@]}"; do
         until [ $((n += 1)) -gt 400 ] || grep -qas "${s%:*}" "$1"; do sleep 0.3; done
-        # Once it reads the keyboard.
-        sleep 3
+        # Once it reads the keyboard: the menu, or after it what the screen shows once psboot said so.
+        [ "$looks" = 180 ] || { look still && sleep 0.5; }
+        still "$looks"
+        looks=12
         IFS=, read -ra keys <<< "${s##*:}"
         for k in "${keys[@]}"; do
             if [ "$k" = logo ]; then
-                until [ $((n += 1)) -gt 400 ] || drawn "${1%/*}/shot"; do
-                    echo "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"${1%/*}/shot\"}}" && sleep 1
-                done
+                until [ $((n += 1)) -gt 400 ] || drawn "$SHOTS/shot"; do look shot && sleep 1; done
                 continue
             fi
             if [ "$k" = plug ]; then
-                echo '{"execute":"device_add","arguments":{"driver":"usb-storage","drive":"usb"}}' && sleep 20
+                echo '{"execute":"device_add","arguments":{"driver":"usb-storage","drive":"usb"}}' && still 180
                 continue
             fi
-            send "$k" true && send "$k" false && sleep 3
+            send "$k" true && send "$k" false && still 40
         done
     done
 }
