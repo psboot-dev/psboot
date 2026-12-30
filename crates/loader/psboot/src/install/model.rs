@@ -124,7 +124,15 @@ impl Shown<'_> {
 /// the drives the installer says why it leaves out ([`Installer::not_target`]).
 pub(crate) fn targets<'a>(found: &'a Found, i: &dyn Installer) -> Vec<Shown<'a>> {
     let stores = |d: &str| found.layouts.iter().any(|l| l.drive == d);
-    let mut v = vec![];
+    let shown = |target: Target, drive: &'a Drive, room, out: Option<String>| {
+        let (damaged, by_hand) = (i.damaged(drive), i.by_hand(drive, found.esp.as_deref()));
+        let mut shown = Shown { target, drive, out: None, room, damaged, by_hand, only: None };
+        if let Some(why) = out {
+            shown.refuse(why);
+        }
+        shown
+    };
+    let mut v: Vec<Shown> = vec![];
     for t in i.targets(&found.drives) {
         let Some(drive) = found.drives.iter().find(|d| d.name == t.drive) else { continue };
         let room = i.room(drive);
@@ -137,22 +145,14 @@ pub(crate) fn targets<'a>(found: &'a Found, i: &dyn Installer) -> Vec<Shown<'a>>
         } else {
             None
         };
-        let (damaged, by_hand) = (i.damaged(drive), i.by_hand(drive, found.esp.as_deref()));
-        let mut shown = Shown { target: t, drive, out: None, room, damaged, by_hand, only: None };
-        if let Some(why) = out {
-            shown.refuse(why.into());
-        }
-        v.push(shown);
+        v.push(shown(t, drive, room, out.map(String::from)));
     }
     for drive in &found.drives {
         if !v.iter().any(|s| s.drive.name == drive.name)
             && let Some(why) = i.not_target(drive)
         {
             let target = Target { drive: drive.name.clone(), ..Target::default() };
-            let (damaged, by_hand) = (i.damaged(drive), i.by_hand(drive, found.esp.as_deref()));
-            let mut shown = Shown { target, drive, out: None, room: None, damaged, by_hand, only: None };
-            shown.refuse(why);
-            v.push(shown);
+            v.push(shown(target, drive, None, Some(why)));
         }
     }
     v

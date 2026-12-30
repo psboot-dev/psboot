@@ -2,6 +2,7 @@
 //! leaves a node out, and the part a bound progress widget shows. BURG trees never have any of it.
 use super::native::var_name;
 use super::node::Node;
+use super::value::Sheet;
 
 /// The pointer is over it.
 pub const HOVER: u8 = 1;
@@ -129,6 +130,20 @@ pub fn holds(
         };
         is != not
     })
+}
+
+/// Whether `n` is left out by its `when` ([`holds`]), which marks it so; a name it does not know is `said`.
+pub fn dropped(
+    n: &mut Node,
+    sheet: Sheet,
+    flag: &dyn Fn(&str) -> bool,
+    value: &dyn Fn(&str) -> String,
+    vars: Option<&Node>,
+    said: &mut dyn FnMut(String),
+) -> bool {
+    let Some(w) = sheet.get(n, "when") else { return false };
+    n.run.dropped |= !holds(w, flag, value, vars, &mut |u| said(format!("when: {u} is no flag or variable; false")));
+    n.run.dropped
 }
 
 #[cfg(test)]

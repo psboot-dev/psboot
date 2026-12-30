@@ -99,13 +99,8 @@ fn fill(n: &mut Node, sheet: Sheet, slots: &Slots, vars: Option<&Node>, said: &m
             said.push(w);
         }
     };
-    if let Some(w) = sheet.get(n, "when").map(str::to_string) {
-        let flag = |f: &str| slots.flag(f);
-        let ok = state::holds(&w, &flag, &|_| String::new(), vars, &mut |u| say(format!("when: {u} is not known")));
-        if !ok {
-            n.run.dropped = true;
-            return;
-        }
+    if state::dropped(n, sheet, &|f| slots.flag(f), &|_| String::new(), vars, &mut say) {
+        return;
     }
     if let Some(name) = sheet.get(n, "bind").map(|b| b.trim().to_string()) {
         match slots.text(&name) {
@@ -114,10 +109,7 @@ fn fill(n: &mut Node, sheet: Sheet, slots: &Slots, vars: Option<&Node>, said: &m
                     n.run.dropped = true;
                     return;
                 }
-                if n.prop("gfx_text").is_some() {
-                    n.set("gfx_text", t);
-                }
-                n.set("text", t);
+                super::places::set_text(n, t);
             }
             Some(_) => say(format!("bind: {name} is not for a {}", n.name)),
             None => say(format!("bind: {name} is not known in a prompt")),
