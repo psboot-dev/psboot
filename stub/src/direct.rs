@@ -32,7 +32,7 @@ use loaders::Found;
 pub use options::LOCKDOWN;
 use options::{Options, allowed};
 use psboot_chain::load::Starts;
-use psboot_formats::bls::{entry_file, loader_id_by, plain};
+use psboot_formats::bls::{ASKS, entry_file, loader_id_by, plain};
 use psboot_formats::loader::{self, Choice, MENU_ASKED, MENU_GIVEN, Mode};
 use psboot_formats::programs::OSX;
 use psboot_formats::psb::{TAIL, unmenued};
@@ -365,6 +365,10 @@ unsafe fn chosen(
     let on = parts.swap_remove(n);
     if loader.is_none() {
         startable(&on, at, alone)?;
+        // The menu does.
+        if on.list[at].1.confirm.is_some() {
+            return Err(ASKS);
+        }
     }
     Ok(Chosen { options, machine, esp, on, at, ids, loader })
 }

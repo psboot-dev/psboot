@@ -199,6 +199,14 @@ pub(crate) fn boot_entry(o: &Opts, roots: &[Root], args: &[String], c: menu::Cho
 fn chosen(o: &Opts, roots: &[Root], args: &[String], c: menu::Chosen) -> Result<Boot, String> {
     let (conf, e) = &c.list[c.at];
     let dev = c.dev;
+    if let Some(ask) = &e.confirm {
+        // Without a menu there may be no driver for the keyboard yet.
+        modules::all();
+        let title = bls::title(conf, e);
+        if !ui::confirm(crate::title(), &format!("Boot {title}?"), ask) {
+            back(format!("{title} not booted"));
+        }
+    }
     if e.program {
         let file = e.efi.as_deref().and_then(|f| bls::mounted().resolve(f));
         let Some(file) = file.as_deref().and_then(|f| f.strip_prefix(MNT).ok()) else {
@@ -469,11 +477,17 @@ fn pe(image: Vec<u8>, file: &Path) -> io::Result<Option<Vec<u8>>> {
 /// The entry did not start, for `why`: back to the menu, or the restart loader.conf's reboot-on-error asks
 /// for, after [`RESTART_AFTER`] as systemd-boot's.
 pub fn failed_boot(why: String) -> ! {
-    fs::write(scratch::AGAIN, "").ok();
     if !bli::restart_on_error() {
-        fail(why);
+        back(why);
     }
+    fs::write(scratch::AGAIN, "").ok();
     restart(why, "loader.conf: reboot-on-error")
+}
+
+/// To the menu, for `why`.
+fn back(why: String) -> ! {
+    fs::write(scratch::AGAIN, "").ok();
+    fail(why)
 }
 
 /// How long `why` a boot failed stays on the console before the machine restarts.

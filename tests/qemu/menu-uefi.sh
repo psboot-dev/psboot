@@ -103,6 +103,12 @@ if [ "$ARCH" != aarch64 ] && group menu; then
         { echo "uki-type2: no credential or random seed"; grep -a "CRED\|seed" "$OUT/uki-type2.log"; exit 1; }
     told uki-type2 "PSBOOT-QEMU-STUB os-release" && told uki-type2 "PSBOOT-QEMU-STUB tpm2-pcr-signature.json" ||
         { echo "uki-type2: not its os-release and PCR signature in /.extra"; grep -a "PSBOOT-QEMU-STUB\|passed on" "$OUT/uki-type2.log"; exit 1; }
+    # A UKI's profile that asks first, asked for without a menu.
+    uki "$W/confirm.efi" "psboot confirm" 1 confirm --profile "$(printf 'ID=reset\nCONFIRM="Erase it all?"')"
+    mcopy -i "$W/esp.img" "$W/confirm.efi" ::/EFI/Linux/
+    STEPS="psboot: Boot psboot confirm?:right,ret" \
+        run confirm "PSBOOT-QEMU-FINAL.*psboot-test=confirm" "psboot.root=LABEL=KESP psboot.entry=confirm.efi"
+    mdel -i "$W/esp.img" ::/EFI/Linux/confirm.efi
     # Advanced, Boot from file, the root, /boot, its kernel, its initrd, more kernel arguments.
     if have "files, iso, written" PSBOOT_FILES; then
         KEYS=end,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:ret;psboot: kroot: /:ret;psboot: kroot: /boot:down,down,ret;psboot: Initrd for vmlinuz:ret;psboot: Kernel arguments for vmlinuz?:= psboot-test=files,ret" \

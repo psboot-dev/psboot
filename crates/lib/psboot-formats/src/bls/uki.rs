@@ -55,7 +55,8 @@ pub fn type2(info: Info, n: u32, state: impl Fn(&str) -> bool) -> Option<Entry> 
     let shown = CONDITIONS.into_iter().all(holds);
     os_name(&info.osrel).filter(|_| shown)?;
     let sort_key = first(&info.osrel, &SORT_KEY).map(String::from);
-    Some(with_uki(Entry { sort_key, profile: n, ..Default::default() }, Some(info)))
+    let confirm = osrel(&info.profile, "CONFIRM").filter(|c| !c.is_empty()).map(String::from);
+    Some(with_uki(Entry { sort_key, profile: n, confirm, ..Default::default() }, Some(info)))
 }
 
 /// The most bytes of text that the entries of one root, or of all in one menu, have.

@@ -94,8 +94,8 @@ run() { # <name> <what the serial log must show at the end> <extra kernel argume
     [ -z "${OLD:-}" ] || vm=("${QEMU[0]}" -cpu qemu64)
     "${vm[@]}" -m 2048 -smp 2 "${reboot[@]}" -display none "${gpu[@]}" -device virtio-tablet-pci "${disks[@]}" "${boot[@]}" \
         ${SMBIOS:+-smbios "$SMBIOS"} "${serial[@]}" -qmp "unix:$W/qmp,server,nowait" -pidfile "$W/pid" -daemonize
-    # An entry given on the command line skips the menu.
-    if [[ "$args" == *psboot.entry=* || -n "${NOMENU:-}" ]]; then
+    # An entry given on the command line skips the menu, though not a question of its own.
+    if [[ ("$args" == *psboot.entry=* && -z "${STEPS:-}") || -n "${NOMENU:-}" ]]; then
         [ -z "${LOGO:-}" ] || t qemu-logo "$W/qmp" "$W/serial" "$OUT/$name" || ok=$?
     elif [ "$ui" = serial ]; then
         local sk

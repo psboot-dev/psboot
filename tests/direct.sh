@@ -952,6 +952,28 @@ case_split_alone_extra() { # a UKI's credential, extension and addon, in the fil
     split
     TPM=1 WANT=boots FOUND=("cmdline=console=ttyS0 uki=own addon=a addon=b" "extra=credentials/A.cred sysext/b.sysext.raw" "initrds=initrd-1")
 }
+confirms() { # a UKI whose second profile, the default here, asks first
+    menu ret,right,ret
+    local d="$W/$1"
+    printf 'ID=test\nNAME=Test\n' > "$d/osrel"
+    printf 'ID=main\n' > "$d/main"
+    printf 'ID=reset\nCONFIRM="Erase it all?"\n' > "$d/reset"
+    printf 'console=ttyS0 uki=main' > "$d/cmdline"
+    printf 'console=ttyS0 uki=reset' > "$d/cmdline-reset"
+    mkdir -p "$E/EFI/Linux"
+    b uki "$STUB" "$E/EFI/Linux/os.efi" ".osrel:@$d/osrel" ".linux:@$LINUX" ".initrd:@$W/initrd-1" \
+        ".profile:@$d/main" ".cmdline:@$d/cmdline" ".profile:@$d/reset" ".cmdline:@$d/cmdline-reset" > /dev/null
+    entry "$E/loader/loader.conf" "default os.efi@reset"
+    WANT=boots FOUND=("cmdline=console=ttyS0 uki=reset" "LoaderEntrySelected=os.efi@reset")
+}
+case_confirm() {
+    confirms "$1"
+    STEPS="" WANT="psboot the entry asks before it boots"
+}
+case_split_alone_confirm() {
+    confirms "$1"
+    split
+}
 case_split_alone_url() { # a UKI of the network's
     # busybox's httpd answers HEAD with the file too, which OVMF then has twice.
     cat > "$W/$1/http" <<'HTTP'
