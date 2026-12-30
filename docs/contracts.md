@@ -100,7 +100,16 @@ Bluetooth pairings and Wi-Fi networks handed to psboot (`crates/loader/psboot/sr
 
 On an ESP, by a platform's tool that boot code outside UEFI depends on: a BIOS PC's MBR knows where `psboot.efi` is on
 the disk. Its first word is the tool's name, `psboot-bios`. Then `psbootctl install`, `update` and `remove` leave
-`EFI/psboot/psboot.efi` as it is and name the tool, which takes the same three commands.
+`EFI/psboot/psboot.efi` and `psboot/linux-<arch>.efi` as they are and name the tool, which takes the same three
+commands.
+
+## psboot.efi in two files
+
+A psboot.efi without a `.linux` section, whose `.osrel` starts with the line `ID=psboot`, reads
+`psboot/linux-x86_64.efi` or `psboot/linux-aarch64.efi` (`psboot_formats::uki::LINUX`) on the partition it is on: a PE
+image with `.osrel` of the same first line, `.linux` and `.initrd`, which the firmware or shim has to take under Secure
+Boot. The command line and the kernel's release are psboot.efi's own. `psboot_formats::pe::join` makes one file of
+the two, unsigned. A psboot.efi with a `.linux` never looks for the file: a platform's stays one.
 
 ## psboot-build's sets, 1
 
@@ -151,8 +160,8 @@ What the other repositories run of psboot's checkout, and the inputs they set. E
 | `build/kernel.sh <out>` | `KERNEL_TREE`, `KERNEL_CONFIG` | `<out>/lib/modules/<kver>/` | platforms asahi/build.sh |
 | `build/hostap.sh <out>` | | `<out>/wpa_supplicant`, `<out>/hostapd` | platforms asahi/build.sh |
 | `sh .github/rust.sh`, in the checkout | | Rust as rust-toolchain.toml names it | platforms asahi.yml |
-| `psboot-build <psboot> <tree> <out>` | `PSBOOT_SETS_DIR`, `PSBOOT_INITRD_ONLY`, `PSBOOT_WITH`, `PSBOOT_PLUGINS`, `PSBOOT_NAME`, `PSBOOT_BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd` | platforms ps5/stage1/mkinitramfs.sh |
-| `psboot-build uki <stub> <out> <section>:<text>\|<section>:@<file>...` | | `<out>`, a UKI | platforms bundle/tests/psboot.sh |
+| `psboot-build <psboot> <tree> <out>` | `PSBOOT_SETS_DIR`, `PSBOOT_INITRD_ONLY`, `PSBOOT_WITH`, `PSBOOT_PLUGINS`, `PSBOOT_NAME`, `PSBOOT_BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd`, and with `PSBOOT_SPLIT=1` the UKI as `<NAME>-stub.efi` and `linux-<arch>.efi` too | platforms ps5/stage1/mkinitramfs.sh |
+| `psboot-build uki <stub> <out> <section>:<text>\|<section>:@<file>...` | | `<out>`, a UKI; with `-` for the stub, a PE image that starts nothing by itself, as psboot's Linux is | platforms bundle/tests/psboot.sh |
 | `psboot-build cmdline` | | The kernel arguments psboot-build puts in a UKI | platforms asahi/build.sh |
 | `tests/qemu/{setup,images,disks,run}.sh` (sourced), `tests/pull.sh`, `tests/bootc-install.sh`, `.github/apt.sh` | `PSBOOT`, `TREE`, `OUT`, `HERE`, `BUSYBOX`, `W`, the functions `t` and `b`, and what `run.sh`'s header lists | Test runs. All of it may change at a pin bump | platforms bundle/tests/, web/bootc.sh, its workflows |
 

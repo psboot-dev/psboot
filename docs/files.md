@@ -8,7 +8,8 @@ unpack at its top ([beside another loader](install.md)):
 
 | In `psboot-<arch>.zip` | |
 |---|---|
-| `EFI/BOOT/BOOT<X64\|AA64>.EFI` | `psboot-<arch>.efi`, below |
+| `EFI/BOOT/BOOT<X64\|AA64>.EFI` | `psboot-<arch>-stub.efi`, below: psboot.efi |
+| `psboot/linux-<arch>.efi` | psboot's Linux, below, which psboot.efi starts when it needs it; without it psboot.efi is a [boot loader by itself](systemd-boot.md#without-psboots-linux) |
 | `psboot/plugins/` | the [plugins](plugins.md) that are not in it |
 | `psboot/LICENSES` | below |
 
@@ -17,14 +18,15 @@ The single files are in `ghcr.io/psboot-dev/psboot:latest` (`podman artifact pul
 
 | File | |
 |---|---|
-| `psboot-<arch>.efi` | a unified kernel image, for UEFI, with the `bt`, `keymap`, `net` and `pad` plugins in it; its command line `quiet loglevel=3` (which psboot does not pass on to what it boots), so the screen stays the firmware's until psboot draws on it |
+| `psboot-<arch>.efi` | a unified kernel image, for UEFI: psboot in one file, as network boot takes it, with the `bt`, `keymap`, `net` and `pad` plugins in it; its command line `quiet loglevel=3` (which psboot does not pass on to what it boots), so the screen stays the firmware's until psboot draws on it |
+| `psboot-<arch>-stub.efi`, `linux-<arch>.efi` | the same as two files: psboot-stub, which the firmware loads at every boot, and the kernel and initramfs, which it reads from `psboot/` of the partition it is on. Under Secure Boot both are to be signed (`psboot-build` does with `PSBOOT_SIGN_KEY`) |
 | `psboot-<arch>.linux`, `.initrd` | for what starts a kernel itself (SYSLINUX, U-Boot's extlinux.conf) |
 | `psboot-<arch>-minimal.efi`, `-minimal.initrd` | disks, USB, input and file systems only |
 | `psboot-<arch>-<name>.psb` | [plugins](plugins.md) |
 | `psbootctl-<arch>` | installs and manages psboot from Linux ([Install](install.md)); each `.efi` has it too |
 | `psboot-<arch>.config` | the kernel's whole configuration |
 | `LICENSES` | what the files carry, a line each with its version, licence and source, then the licence texts ([License](../README.md#license)) |
-| `psboot-build-<arch>`, `psboot-stub-<arch>.efi`, `psboot-https-<arch>.so`, `psboot-live-<arch>` | static psboot-build, the UKIs' stub, the https plugin's program (`PSBOOT_HTTPS`) and the live /init (`PSBOOT_LIVE`, the live set's), for platform repositories |
+| `psboot-build-<arch>`, `psboot-stub-<arch>.efi`, `psboot-https-<arch>.so`, `psboot-live-<arch>` | static psboot-build, the UKIs' bare stub, the https plugin's program (`PSBOOT_HTTPS`) and the live /init (`PSBOOT_LIVE`, the live set's), for platform repositories |
 | `psboot-rootfs.tar` | the units an OS image unpacks at its `/` ([`crates/tools/psbootctl/rootfs/`](../crates/tools/psbootctl/rootfs/)) |
 
 A release is tagged `v<version>`, and its [release page](https://github.com/psboot-dev/psboot/releases) has the

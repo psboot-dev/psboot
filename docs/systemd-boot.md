@@ -58,6 +58,10 @@ image. psboot's log says why. An OS's logo is on its root: where the firmware do
 the one kept in `psboot/cache/icons/` ([what psboot writes](install.md#what-psboot-writes)), else the OS's letter,
 or an icon pack's icon ([themes](themes.md)).
 
+Without `psboot/linux-<arch>.efi` (`psbootctl install --no-linux`, or one that the firmware refuses) all of that is
+left to psboot-stub: it shows its own menu, and starts what it reads. There is no shell, editor, plugin, theme, pad,
+network, LUKS, LVM or RAID then, and Advanced has only the firmware's setup, restart and shut down.
+
 Without a menu it looks where psboot's Linux does on psboot's disk, of whatever kind: every XBOOTLDR, ESP, root and
 Linux data partition, in that order, at the top and in `/boot`. The firmware reads FAT; a driver in
 `EFI/systemd/drivers/` of psboot's ESP (rEFInd has some for ext4 and btrfs, to be signed under Secure Boot) adds its
@@ -74,6 +78,7 @@ What differs then:
   own gets that line alone, as from psboot's Linux. With Secure Boot off psboot's Linux boots everything that such a
   psboot.efi boots: it takes only signed kernels then, the firmware any
 - an entry that does not start, or an EFI program that ends, gets psboot's menu, where systemd-boot shows its own
+- psboot.efi started by another boot loader measures the sections of both its files into PCR 11, its own first
 - Windows and an entry with `efi-next-boot` start after a restart, from psboot's Linux
 - the firmware's logo stays, where psboot's Linux shows the entry's icon
 - of all disks together 1024 entries at most, with 16 MiB of text: the rest is left out, and the log says so

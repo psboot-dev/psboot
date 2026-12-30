@@ -13,13 +13,13 @@ sudo sh psboot/EFI/BOOT/BOOTX64.EFI install
 ```
 
 As a shell script it puts `psbootctl` in `/usr/local/bin` (a user's: `~/.local/bin`; `PSBOOTCTL_DIR=` elsewhere; it
-takes `gzip`) and runs it, which puts psboot on the ESP as `EFI/psboot/psboot.efi`, first in the firmware's boot
-order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI`. A BIOS PC needs more:
-[platforms' `pc/`](https://github.com/psboot-dev/platforms/tree/HEAD/pc).
-[Plugins](plugins.md) come with `--plugins <file or directory>`: Wi-Fi's above with
-`--plugins psboot/psboot/plugins/psboot-x86_64-wifi.psb`. `psbootctl --help` lists the rest.
-It does not make `loader/entries` and `loader/entries.srel`, by which `kernel-install` knows to write BLS entries: on an
-ESP without them, `layout=bls` in `/etc/kernel/install.conf`.
+takes `gzip`) and runs it, which puts psboot on the ESP as `EFI/psboot/psboot.efi`, first in the firmware's boot order,
+and its Linux as `psboot/linux-<arch>.efi` (`--no-linux`: not, for a small psboot [without what needs
+it](systemd-boot.md#without-psboots-linux)); without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI`. A BIOS PC
+needs more: [platforms' `pc/`](https://github.com/psboot-dev/platforms/tree/HEAD/pc). [Plugins](plugins.md) come with
+`--plugins <file or directory>`: Wi-Fi's above with `--plugins psboot/psboot/plugins/psboot-x86_64-wifi.psb`. `psbootctl
+--help` lists the rest. It does not make `loader/entries` and `loader/entries.srel`, by which `kernel-install` knows to
+write BLS entries: on an ESP without them, `layout=bls` in `/etc/kernel/install.conf`.
 
 Without Linux: copy the `.efi` to `EFI/psboot/psboot.efi` and the zip's `psboot/` to the top of the ESP, and add a boot
 option for the file in the firmware's setup; the zip's `EFI/BOOT` would replace another loader's.
@@ -46,20 +46,21 @@ installs itself there.
 
 ## Updates
 
-`psbootctl --graceful update <psboot.efi>` works as `bootctl --graceful update` does in systemd-boot-update.service:
-an OS image that ships psboot.efi runs it every boot, and it replaces the copies on the ESP only with a newer one (by
-the UKI's `.psbver` section, else psboot-stub's version), never an older one after a rollback, and one with a
-`.psbmach` section (the machine it is for) only with one for the same machine, and one signed for Secure Boot only
-with a signed one. What lies beside it comes along: a platform's `psboot/uboot-shim`, each plugin (`*.psb`) that is on
-the ESP already (both also from the release's unpacked zip it is in), and on an Apple Silicon Mac `m1n1/boot.bin`
+`psbootctl --graceful update <psboot.efi>` works as `bootctl --graceful update` does in systemd-boot-update.service: an
+OS image that ships psboot.efi runs it every boot, and it replaces the copies on the ESP only with a newer one (by the
+UKI's `.psbver` section, else psboot-stub's version), never an older one after a rollback, and one with a `.psbmach`
+section (the machine it is for) only with one for the same machine, and one signed for Secure Boot only with a signed
+one. What lies beside it comes along: psboot's Linux (`psboot/linux-<arch>.efi`, but not where it was left out), a
+platform's `psboot/uboot-shim`, each plugin (`*.psb`) that is on the ESP already (both also from the release's unpacked
+zip it is in), and on an Apple Silicon Mac `m1n1/boot.bin`
 ([platforms](https://github.com/psboot-dev/platforms/tree/main/asahi)). The ESP is the one psboot was started from
 (`LoaderDevicePartUUID`), unless that is on a USB drive or has no psboot, else the one that is mounted, else the one on
 the disk of the system's root. Nothing is written without room for all of it, nor to a psboot.efi that another tool
 keeps (`psboot/kept-by`: [platforms' `psboot-bios`](https://github.com/psboot-dev/platforms/tree/HEAD/pc)).
 
-The way back: the psboot.efi before stays beside the new one as `psboot.efi.old` where the ESP has room.
-Copy it over the new one, from another system where psboot does not start, and `systemctl mask psboot-update` before
-the system puts the newer one there again.
+The way back: the files before stay beside the new ones as `psboot.efi.old` and `psboot/linux-<arch>.efi.old` where the
+ESP has room. Copy each over the new one, from another system where psboot does not start, and `systemctl mask
+psboot-update` before the system puts the newer one there again.
 
 `bootctl status` shows it under "Boot Loaders Listed in EFI Variables"; under "Available Boot Loaders on ESP", with
 its version, only from `EFI/BOOT`.
