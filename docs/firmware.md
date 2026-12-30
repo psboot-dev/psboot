@@ -2,7 +2,7 @@
 
 psboot starts from UEFI. For machines without one, U-Boot has it: psboot takes
 [platforms' `uefi/`](https://github.com/psboot-dev/platforms/tree/HEAD/uefi), U-Boot behind a Linux kernel's header,
-on [a BIOS PC](https://platforms.psboot.dev/pc), a PS5 or a board whose firmware boots a kernel.
+on [a BIOS PC](https://github.com/psboot-dev/platforms/tree/HEAD/pc), a PS5 or a board whose firmware boots a kernel.
 
 U-Boot keeps EFI variables in memory only, so psboot has the system it boots save them at shutdown, in
 `psboot/ubootefi.var` on the default root, and sets them again at the next boot. That needs a U-Boot built with

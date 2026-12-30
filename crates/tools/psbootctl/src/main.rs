@@ -277,7 +277,7 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
         let why = if vars { "under U-Boot" } else { "no EFI variables" };
         println!("{why}: psboot goes where the firmware starts it without a boot entry");
         if cfg!(target_arch = "x86_64") && !Path::new("/sys/firmware/efi").exists() && machine_of(&data).is_none() {
-            println!("warning: a BIOS does not start it there: https://platforms.psboot.dev/pc");
+            println!("warning: a BIOS does not start it there: https://github.com/psboot-dev/platforms/tree/HEAD/pc");
         }
     }
     // A boot entry only for an ESP, as bootctl checks one: FAT, on a partition of the ESP type. Before anything is
