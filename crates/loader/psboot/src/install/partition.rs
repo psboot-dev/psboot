@@ -17,11 +17,12 @@ pub(crate) fn partition_flow(
 ) -> Outcome {
     s.busy("Looking at the drives");
     let mut found = look();
+    let read = |found: &Found| if i.removes() { ours(found, reads) } else { vec![] };
+    let mut systems = read(&found);
     let ended = |found: &Found| if found.changed { Outcome::Failed } else { Outcome::Nothing };
     // The drive whose screen is up.
     let mut on: Option<String> = None;
     loop {
-        let systems = if i.removes() { ours(&found, reads) } else { vec![] };
         let hand = |d| i.by_hand(d, found.esp.as_deref());
         let has = |d: &str| systems.iter().any(|o| o.drive.name == d);
         let drives: Vec<_> =
@@ -60,6 +61,7 @@ pub(crate) fn partition_flow(
             if change_them(s, i, drive, h.erases.as_deref()) {
                 s.busy("Looking at the drives");
                 found = Found { changed: true, ..look() };
+                systems = read(&found);
             }
         } else if let Some(o) = here.get(n - usize::from(change.is_some()))
             && let Some(o) = remove(s, i, o, found.esp.as_deref())

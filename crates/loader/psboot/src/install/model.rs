@@ -61,7 +61,8 @@ pub(super) fn systems(images: &[Image]) -> Vec<(&str, Vec<&Image>)> {
     out
 }
 
-/// The id a theme's icons know a system by, and the colour of its tile.
+/// The id a theme's icons know a system by, and the colour of its tile; a system of [`psboot_images::known`]'s list
+/// that is not here has the default disc.
 pub(super) fn tile(system: &str) -> (&'static str, u32) {
     match system.split(' ').next().unwrap_or_default() {
         "Bazzite" => ("bazzite", 0x7b3fe4),
@@ -258,13 +259,18 @@ pub(crate) fn model(d: &Drive) -> String {
     if d.model.is_empty() { d.name.clone() } else { format!("{} ({})", d.model, d.name) }
 }
 
-/// The line under a drive: what the platform calls it, its size, what is on it.
+/// What the platform calls a drive, else what it is.
+pub(super) fn what<'a>(d: &Drive, target: &'a Target) -> &'a str {
+    match target.what.as_str() {
+        "" if d.usb => "USB drive",
+        "" => "Drive",
+        w => w,
+    }
+}
+
+/// The line under a drive: what it is called, its size, what is on it.
 pub(crate) fn about(s: &Shown) -> String {
-    let what = match (s.target.what.as_str(), s.drive.usb) {
-        ("", true) => "USB",
-        ("", false) => "Drive",
-        (w, _) => w,
-    };
+    let what = what(s.drive, &s.target);
     let line = match &s.room {
         None => format!("{what}, {}: {}", size(s.drive.size), contents(s.drive)),
         Some(r) => format!(

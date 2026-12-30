@@ -462,17 +462,17 @@ fn an_install_from_the_screens() {
         "Which system? [0]: bazzite | ghcr.io/o/ps5-bazzite:stable, stored on sdb; bluefin | ghcr.io/o/ps5-bluefin:stable, from the network; Another image | ",
         "step 3 (bluefin, )",
         "Where to install it? [0]: [WD_BLACK SN850X (nvme0n1), M.2 SSD, 2.0 TB] Erase the whole drive | It is blank; \
-         [SanDisk 3.2Gen1 (sda), USB drive, 32 GB] Erase the whole drive | All of it goes: ps5boot, ps5root; sdb | \
+         [SanDisk 3.2Gen1 (sda), USB drive, 32 GB] Erase the whole drive | All on it is erased: ps5boot, ps5root; sdb | \
          USB drive, 64 GB: STORE. Not this one: it has an image store (grey); ",
         "step 4 (bluefin, , WD_BLACK SN850X)",
-        "Check before it starts (Nothing has been written yet. It is blank. Then bluefin is installed on WD_BLACK \
-         SN850X (nvme0n1).) [2]: System | ghcr.io/o/ps5-bluefin:stable, from the network; File system < ext4 of 3 > | \
+        "Check before it starts (Nothing has been written yet. WD_BLACK SN850X (nvme0n1) is blank. Then bluefin \
+         is installed on it.) [2]: System | ghcr.io/o/ps5-bluefin:stable, from the network; File system < ext4 of 3 > | \
          Simple and widely used; [WD_BLACK SN850X (nvme0n1), M.2 SSD, 2.0 TB] Drive | ",
         "; Erase the M.2 SSD and install | This cannot be undone",
         "File system < btrfs of 3 > | Has snapshots and compression",
         "Where to install it? [0]",
-        "Check before it starts (Nothing has been written yet. All of it goes: ps5boot, ps5root. Then bluefin is \
-         installed on SanDisk 3.2Gen1 (sda).) [2]",
+        "Check before it starts (Nothing has been written yet. All on SanDisk 3.2Gen1 (sda) is erased: ps5boot, \
+         ps5root. Then bluefin is installed on it.) [2]",
         "File system < btrfs",
         "Where to install it? [1]",
         "step 5 (bluefin, , SanDisk 3.2Gen1)",
@@ -502,8 +502,8 @@ fn a_desktop_picked() {
         "Which desktop? [0]: GNOME | quay.io/o/silver:1, from the network; KDE Plasma | quay.io/o/kin:1, from the network",
         "step 3 (Fedora, KDE Plasma)",
         "Which desktop? [1]",
-        "Check before it starts (Nothing has been written yet. It is blank. Then Fedora (KDE Plasma) is installed",
-        "Desktop | quay.io/o/kin:1",
+        "Check before it starts (Nothing has been written yet. WD_BLACK SN850X (nvme0n1) is blank. Then Fedora (KDE Plasma) is",
+        "Desktop | KDE Plasma",
         "Which desktop? [1]",
         "Which system? [0]",
         "step 3 (Aurora, KDE Plasma)",
@@ -562,6 +562,31 @@ fn without_a_network() {
         "tell No network",
         "Which system? [0]",
     ]);
+}
+
+/// It is refused on the check, before the drive is erased.
+#[test]
+fn stored_without_its_installer_or_a_network() {
+    let i = StandIn::default();
+    let f = Found { layouts: vec![stored("sdb", &d('a'), "bazzite")], ..found() };
+    // bazzite; the SSD; install.
+    let mut k = Keys::new(&[Some(0), Some(0), Some(3)]);
+    assert_eq!(flow(&mut k, &i, &looks(vec![f]), None), Outcome::Nothing);
+    k.saw(&[
+        "stored on sdb; its installer is not, and there is no network",
+        "tell No network: Connect to a network",
+        "Check before it starts",
+    ]);
+    assert!(i.started.lock().unwrap().is_empty());
+}
+
+/// An installer that does not start leaves the check as it was.
+#[test]
+fn an_installer_that_does_not_start() {
+    let i = StandIn { script: "\0".into(), ..Default::default() };
+    let (o, k) = walk(&[Some(1), Some(0), Some(3)], &i, found());
+    assert_eq!(o, Outcome::Nothing);
+    k.saw(&["tell The installer did not start: ", "Check before it starts", "Where to install it?"]);
 }
 
 /// A reference as it is pasted.
@@ -922,7 +947,7 @@ fn free_space_where_it_can_be_used() {
     let t = free::targets(&drives);
     let settings = |d: &str, b: u64| format!("target=free\ndrive={d}\ndrive_size={b}\n");
     let target =
-        |d: &str, b: u64| Target { drive: d.into(), what: "Drive".into(), settings: settings(d, b), running: true };
+        |d: &str, b: u64| Target { drive: d.into(), settings: settings(d, b), running: true, ..Target::default() };
     assert_eq!(t, [target("nvme0n1", 500 << 30), target("sda", 256 << 30)]);
     let mac = free::room_on(&drives[0]).unwrap();
     assert_eq!((mac.slot, mac.before, mac.after), (5, Some(4), Some(5)));
@@ -1242,7 +1267,7 @@ fn removed_from_the_menu() {
     let system = |_: &Drive, p: &Partition| (p.n == 5).then(|| "Fedora Linux 42 (ostree:0)".to_string());
     // The first, not the table's last: Back on the confirmation, Back on the second, then deleted.
     let mut k = Keys::new(&[0, 0, 0, 0, 1, 0, 0, 1, 1].map(Some));
-    let none = |_: &Drive, _: &Partition| vec![];
+    let none = |parts: &[(&Drive, &Partition)]| vec![vec![]; parts.len()];
     assert_eq!(partition::partition_flow(&mut k, &i, &look(d.clone()), false, (&system, &none)), Outcome::Boot);
     assert_eq!(*i.removed.lock().unwrap(), [("nvme0n1".to_string(), 5, "psboot:fedora".to_string(), None)]);
     k.saw(&[
@@ -1251,7 +1276,7 @@ fn removed_from_the_menu() {
         "nvme0n1 [0]: Remove fedora | Partition 5 of nvme0n1, 69 GB, Fedora Linux 42 (ostree:0); Remove blue | \
          Partition 6 of nvme0n1, 34 GB\n",
         "Remove fedora on nvme0n1? (Partition 5 of nvme0n1, 69 GB, \
-         Fedora Linux 42 (ostree:0). All on it is deleted. Partitions 6 to 7 become partitions 5 to 6. Nothing else \
+         Fedora Linux 42 (ostree:0). All on it is erased. Partitions 6 to 7 become partitions 5 to 6. Nothing else \
          on the drive changes.) [0]: Back | ; Delete partition 5 of nvme0n1 | ",
         "nvme0n1 [0]",
         "Remove fedora on nvme0n1? (",
@@ -1280,9 +1305,10 @@ fn removed_from_the_menu() {
     // A composefs system: its entries on psboot's ESP, which go too, and which name it.
     let esp = Some("/dev/nvme0n1p4".to_string());
     let look = |drives: Vec<Drive>| looks(vec![Found { drives, esp: esp.clone(), ..Found::default() }]);
-    let on_esp = |_: &Drive, p: &Partition| match p.n {
-        5 => vec!["Fedora Linux 43 (composefs)".to_string(), "Fedora Linux 42 (composefs)".to_string()],
-        _ => vec![],
+    let on_esp = |parts: &[(&Drive, &Partition)]| {
+        let titles =
+            |n| if n == 5 { vec!["Fedora Linux 43 (composefs)", "Fedora Linux 42 (composefs)"] } else { vec![] };
+        parts.iter().map(|(_, p)| titles(p.n).into_iter().map(String::from).collect()).collect()
     };
     let unread = |_: &Drive, _: &Partition| None;
     let mut k = Keys::new(&[0, 0, 1, 1].map(Some));
@@ -1290,7 +1316,7 @@ fn removed_from_the_menu() {
     k.saw(&[
         "nvme0n1 [0]: Remove fedora | Partition 5 of nvme0n1, 69 GB, Fedora Linux 43 (composefs); Remove blue",
         "Remove fedora on nvme0n1? (Partition 5 of nvme0n1, 69 GB, Fedora Linux 43 (composefs). All on it is \
-         deleted. Its 2 boot entries on psboot's ESP go too, with the kernels only they name. Partitions 6 to 7",
+         erased. Its 2 boot entries on psboot's ESP go too, with the kernels only they name. Partitions 6 to 7",
     ]);
     let removed = i.removed.lock().unwrap();
     assert_eq!(removed[1], ("nvme0n1".to_string(), 5, "psboot:fedora".to_string(), esp.clone()));
@@ -1307,7 +1333,7 @@ fn removed_from_the_menu() {
 fn a_drive_changed_from_the_menu() {
     let i = StandIn { script: "echo psboot-install: done".into(), free: true, hand: true, ..Default::default() };
     let f = || Found { drives: free_drives(), ..Found::default() };
-    let none = |_: &Drive, _: &Partition| vec![];
+    let none = |parts: &[(&Drive, &Partition)]| vec![vec![]; parts.len()];
     let mut k = Keys::new(&[Some(0), Some(0), None, None]);
     let looks_ = looks(vec![f(), f()]);
     assert_eq!(partition::partition_flow(&mut k, &i, &looks_, true, (&|_, _| None, &none)), Outcome::Failed);
@@ -1392,9 +1418,9 @@ fn drives_left_out_say_why() {
     assert_eq!(o, Outcome::Nothing);
     k.saw(&[
         "Where to install it? [0]: [nvme0n1, Drive, 537 GB] In its free space",
-        "; sdb | USB, 34 GB: data. Not this one: 11 GB free where a partition can go, and one takes 17 GB at least \
-         (grey); sdc | USB, 69 GB: blank. Not this one: it has no partition table: the installer adds a partition \
-         to a GPT and makes none (grey); [Without installing] Download to a USB drive",
+        "; sdb | USB drive, 34 GB: data. Not this one: 11 GB free where a partition can go, and one takes 17 GB at least \
+         (grey); sdc | USB drive, 69 GB: blank. Not this one: it has no partition table: the installer adds a \
+         partition to a GPT and makes none (grey); [Without installing] Download to a USB drive",
         "tell Not on sdc: it has no partition table: the installer adds a partition to a GPT and makes none",
     ]);
 }
