@@ -58,7 +58,7 @@ fn asked() -> &'static Asked {
 }
 
 /// LoaderEntryPreferred, LoaderEntryDefault and LoaderConfigTimeout, once the menu has set one ([`vars::prefer`],
-/// [`vars::put`]).
+/// [`vars::step_timeout`], [`vars::put`]).
 static SET: Mutex<Option<[Option<String>; 3]>> = Mutex::new(None);
 
 /// [`asked`] with what the menu has set since.
@@ -75,10 +75,14 @@ pub(crate) fn timeout_now() -> u64 {
     now().menu.or(conf_read().conf.menu).unwrap_or(0)
 }
 
-/// The entry that boots by itself at each boot, by its id or a glob, as the variables, else loader.conf says.
+/// The entry the variables have boot by itself at each boot, by its id or a glob; none: loader.conf decides.
 pub(crate) fn default_now() -> Option<String> {
-    let (a, c) = (now(), &conf_read().conf);
-    a.preferred.or(a.default).or_else(|| c.preferred.clone()).or_else(|| c.default.clone())
+    default_of(now(), &conf_read().conf)
+}
+
+/// loader.conf's `preferred` comes before the variable's default, as in [`loader::choose`].
+fn default_of(a: loader::Asked, c: &loader::Conf) -> Option<String> {
+    a.preferred.or(a.default.filter(|_| c.preferred.is_none()))
 }
 
 /// What was asked of this boot, before the options are read again: loader.conf ([`read_conf`]), and the
@@ -170,16 +174,17 @@ mod vars;
 use conf::{CONF, conf_read, read_conf};
 pub use conf::{Keys, beep, editor, enroll, keys, loader_conf, shown};
 pub use count::{always, before_boot, forget_counted, restart_on_error};
-pub(crate) use vars::{Efi, loader_info, prefer, put, save_last};
+pub(crate) use vars::{Efi, loader_info, prefer, put, save_last, step_timeout};
 pub use vars::{exec_time, report};
 
 #[cfg(test)]
 mod tests {
     use super::conf::{conf_in, hides};
     use super::count::{Tell, tell};
+    use super::default_of;
     use super::vars::exec_usec;
     use crate::ui::{self, Role};
-    use psboot_formats::loader::Conf;
+    use psboot_formats::loader::{Asked, Conf};
     use std::fs;
 
     #[test]
@@ -198,6 +203,19 @@ mod tests {
         fs::create_dir_all(d.join("loader/keys")).unwrap();
         assert!(conf_in(&d).is_some_and(|c| c.text.is_none()));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_default_picked() {
+        let asked = |preferred: &str, default: &str| {
+            let some = |s: &str| (!s.is_empty()).then(|| s.to_string());
+            Asked { preferred: some(preferred), default: some(default), ..Default::default() }
+        };
+        let of = |a, conf: &str| default_of(a, &Conf::parse(conf)).unwrap_or_default();
+        assert_eq!(of(asked("", ""), "default a.conf\n"), "");
+        assert_eq!(of(asked("", "b.conf"), "default a.conf\n"), "b.conf");
+        assert_eq!(of(asked("c.conf", "b.conf"), "preferred a.conf\n"), "c.conf");
+        assert_eq!(of(asked("", "b.conf"), "preferred a.conf\n"), "", "a.conf boots");
     }
 
     #[test]

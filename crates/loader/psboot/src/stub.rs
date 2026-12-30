@@ -1,7 +1,7 @@
 //! What psboot does for the entry it boots in place of systemd-stub and systemd-boot's last steps, which a kexec
 //! runs neither of: [`Stub::entry`] picks the [`Step`]s once, from what the entry is, and each runs at its point of
 //! the boot.
-use crate::{bli, log, measure, scratch};
+use crate::{bli, boot, log, measure, scratch};
 use psboot_core::extras;
 use std::fs;
 use std::io;
@@ -114,10 +114,8 @@ impl Stub {
                     u.addons =
                         extras::addons(&u.path, u.profile, &u.given, psboot_core::chid::Machine::this(), &trusted);
                     options.extend(words(&u.addons.cmdline));
-                    if !(cfg!(target_arch = "aarch64") && !crate::policy().locked) && !u.addons.trees.is_empty() {
-                        log!(
-                            "the addons' DeviceTrees are left out: only arm64 kernels take one, and not when locked down"
-                        );
+                    if !boot::tree_taken() && !u.addons.trees.is_empty() {
+                        log!("the addons' DeviceTrees are left out: {}", boot::TREE_NOT_TAKEN);
                         u.addons.trees.clear();
                     }
                     self.tree = u.addons.trees.last().cloned().or(self.tree.take());

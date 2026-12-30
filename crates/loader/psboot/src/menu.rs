@@ -7,6 +7,7 @@ use crate::{
     Opts, Picked, Place, Plugin, Root, Want, bli, bls, disk, each, keys, log, modules, plugins, policy, scratch,
     themes, title, ui,
 };
+use psboot_formats::loader::SIGNED_ONLY;
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -106,7 +107,7 @@ fn picked(a: Option<&At>) -> Pick {
 }
 
 pub(crate) fn notes() -> Vec<String> {
-    let locked = policy().locked.then(|| "Secure Boot: only signed kernels boot".to_string());
+    let locked = policy().locked.then(|| SIGNED_ONLY.to_string());
     let tpm = crate::measure::no_driver().then(|| "TPM: no driver for it, nothing is measured".to_string());
     // That no root is there, or is still looked for behind the menu, is in the log alone.
     #[cfg(feature = "plugins")]
@@ -155,11 +156,13 @@ fn menu(
     }
     let new = r.fresh.and_then(|(dev, id)| all.iter().position(|a| a.dev == dev && a.id == id));
     let on = r.item.map(|name| Want { name, good: false, once: false });
+    // Also where no root is to boot, which `start_on` needs.
+    let item = on.as_ref().and_then(|w| more.iter().position(|m| m.item.id == w.name));
     let wants: Vec<Want> = on.into_iter().chain(wants.iter().cloned()).collect();
     let start = dev
         .filter(|_| there.is_none())
         .and_then(|dev| start_on(&own().collect::<Vec<_>>(), roots, dev, &wants, rows.len()));
-    let start = new.or(start);
+    let start = new.or(start).or(item.map(|k| rows.len() + k));
     let groups = grouped(&all, start.unwrap_or(0));
     let at: Vec<At> = groups.iter().map(|g| all[g.head].clone()).collect();
     let entries = groups.len();
@@ -224,7 +227,7 @@ fn menu(
 
 /// The item the menu starts on for root `dev`, the `entries` of `shown` before the plugins' items: the first of
 /// `wants` there is, else its default; None where it is not shown.
-fn start_on(shown: &[&Root], roots: &[Root], dev: &Path, wants: &[Want], entries: usize) -> Option<usize> {
+pub(crate) fn start_on(shown: &[&Root], roots: &[Root], dev: &Path, wants: &[Want], entries: usize) -> Option<usize> {
     let before = |d: &Path| shown.iter().take_while(|x| x.dev != d).map(|x| x.entries.len()).sum::<usize>();
     let at = match spot(&looked_in(roots, dev), wants) {
         Some(Spot::Item(Place::Entries, k)) => return Some(entries + k),

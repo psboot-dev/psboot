@@ -34,10 +34,9 @@ fn row(section: &str, icon: &str, title: &str, value: String, root: &str) -> ui:
 }
 
 fn rows(roots: &[Root]) -> Vec<(ui::Item, Set)> {
-    let start = [
-        (row(START, "clock", "Boot menu", waits(wait_now()), "How long it waits before the default starts"), Set::Wait),
-        (row(START, "play", "Default system", default_title(roots), "What starts by itself"), Set::Default),
-    ];
+    let wait = row(START, "clock", "Boot menu", waits(wait_now()), "How long it waits before the default starts");
+    let default = || row(START, "play", "Default system", default_title(roots), "What starts by itself");
+    let start = [(wait, Set::Wait)].into_iter().chain(efivar::there().then(|| (default(), Set::Default)));
     let corner = items(Place::Corner).into_iter().map(|f| (tool(&f.item), Set::Found(f, Place::Corner)));
     let more = items(SETTINGS).into_iter().map(|f| (f.item.clone(), Set::Found(f, SETTINGS)));
     let (links, more): (Vec<_>, Vec<_>) = more.partition(|(i, _)| i.section == LINKS);
@@ -59,7 +58,7 @@ fn rows(roots: &[Root]) -> Vec<(ui::Item, Set)> {
         ),
         (row(LOOK, "file", "Keys", String::new(), "What each key does in the boot menu"), Set::Keys),
     ];
-    start.into_iter().chain(corner).chain(links).chain(look).chain(more).collect()
+    start.chain(corner).chain(links).chain(look).chain(more).collect()
 }
 
 /// A corner icon as a row: what it says of itself, at the end.
@@ -145,9 +144,19 @@ fn config_menu() -> Option<u64> {
     psboot_rt::option_in(&config::words().join(" "), "menu").and_then(|v| v.parse().ok())
 }
 
+/// The wait that psboot.menu= of `secs` is, whose 0 is no menu, whatever is held.
+fn wait_of(secs: u64) -> u64 {
+    if secs == 0 { DISABLED } else { secs }
+}
+
+/// The psboot.menu= for a wait; none for the hidden menu, which it has no word for.
+fn word_of(wait: u64) -> Option<String> {
+    (wait > 0).then(|| format!("{MENU}={}", if wait == DISABLED { 0 } else { wait }))
+}
+
 /// Seconds the menu waits at each boot: psboot.menu= comes first.
 fn wait_now() -> u64 {
-    config_menu().or_else(kernel_menu).unwrap_or_else(bli::timeout_now)
+    config_menu().or_else(kernel_menu).map_or_else(bli::timeout_now, wait_of)
 }
 
 fn waits(secs: u64) -> String {
@@ -160,8 +169,7 @@ fn waits(secs: u64) -> String {
     }
 }
 
-/// The waits to pick from, with the one of `now`; psboot.menu= has no hidden menu that a key shows, which `hidden` says
-/// can be kept.
+/// The waits to pick from, with the one of `now`; `hidden`: the hidden menu that a key shows can be kept.
 fn waits_from(now: u64, hidden: bool) -> Vec<u64> {
     let mut all = vec![0, 3, 5, 10, 30, FOREVER];
     all.retain(|s| *s > 0 || hidden);
@@ -175,23 +183,23 @@ fn waits_from(now: u64, hidden: bool) -> Vec<u64> {
 /// psboot.menu= on the kernel's command line, in psboot/config's.
 fn wait() {
     let (now, fixed) = (wait_now(), kernel_menu().is_some());
-    let all = waits_from(now, !fixed);
+    let vars = !fixed && efivar::there();
+    // Without variables the hidden menu is what no word leaves, unless loader.conf has another wait.
+    let all = waits_from(now, vars || !fixed && bli::timeout_now() == 0);
     let said = |s: &u64| if *s == 0 { "A key held as the computer starts shows it" } else { "" };
     let shown: Vec<_> = all.iter().map(|s| (waits(*s), said(s))).collect();
     let Some(i) = one("Boot menu", &shown, all.iter().position(|s| *s == now)) else { return };
     let secs = all[i];
     log!("menu: {}", waits(secs));
-    if fixed || !efivar::there() {
-        let word = (secs > 0).then(|| format!("{MENU}={secs}"));
-        keep::keep("Boot menu", &[(MENU, word)]);
-        return;
+    let word = word_of(secs).filter(|_| !vars);
+    let mut kept = if vars && config_menu().is_none() { Ok(()) } else { keep::save(&[(MENU, word)]) };
+    if vars && kept.is_ok() {
+        kept = bli::put(&[("LoaderConfigTimeout", Some(&timeout_text(secs)))]);
     }
-    if let Err(e) = bli::put(&[("LoaderConfigTimeout", Some(&timeout_text(secs)))]) {
-        return ui::tell("Settings", "Cannot keep it", &e);
-    }
-    crate::keys::start(secs);
-    if config_menu().is_some() {
-        keep::keep("Boot menu", &[(MENU, None)]);
+    match kept {
+        Ok(()) if vars => crate::keys::start(secs),
+        Ok(()) => {}
+        Err(why) => ui::tell("Settings", "Cannot keep it", &why),
     }
 }
 
@@ -239,12 +247,9 @@ fn default_title(roots: &[Root]) -> String {
 
 /// Kept in LoaderEntryDefault, as `bootctl set-default` does.
 fn default_system(roots: &[Root]) {
-    if !efivar::there() {
-        return ui::tell("Settings", "Default system", "No EFI variables to keep it in.");
-    }
     let now = bli::default_now();
     let systems = defaults(roots, now.as_deref().unwrap_or_default());
-    let mut all = vec![(AUTOMATIC.into(), "loader.conf's, else the first in the menu"), (LAST.into(), "")];
+    let mut all = vec![(AUTOMATIC.into(), "loader.conf's, else GRUB's or Limine's, else the first"), (LAST.into(), "")];
     all.extend(systems.iter().map(|s| (s.title.clone(), "")));
     let at = match now.as_deref() {
         None => Some(0),
@@ -329,6 +334,13 @@ mod tests {
         for s in waits_from(DISABLED, true) {
             assert_eq!(psboot_formats::loader::timeout(&timeout_text(s)), Some(s));
         }
+    }
+
+    #[test]
+    fn no_menu_is_not_the_hidden_one() {
+        assert_eq!([0, 5, FOREVER].map(wait_of), [DISABLED, 5, FOREVER]);
+        assert_eq!(word_of(0), None);
+        assert_eq!([DISABLED, 5].map(|s| word_of(s).unwrap()), ["psboot.menu=0", "psboot.menu=5"]);
     }
 
     #[test]

@@ -13,6 +13,11 @@ pub const CHECKED: &str = "checked-kernel";
 /// The UKI's initrd with what is beside it, and the archive [`MKDIR`] ends with.
 pub const EXTRAS: &str = "initrd-extras";
 pub const MKDIR_ARCHIVE: &str = "mkdir.cpio";
+/// The copies measured of what a plugin hands over: a UKI, and each initrd, its number after this.
+#[cfg(feature = "plugins")]
+pub const PLUGIN_UKI: &str = "plugin.efi";
+#[cfg(feature = "plugins")]
+pub const PLUGIN_MORE: &str = "plugin-initrd-";
 /// The copy measured of an initrd that boots on psboot's kernel.
 #[cfg_attr(not(feature = "plugins"), allow(dead_code))]
 pub const SWITCHED: &str = "staged-switch";
@@ -22,6 +27,8 @@ pub const SIGNED: &str = "signed";
 
 /// The menu was shown before, by this initramfs.
 pub const AGAIN: &str = "/tmp/psboot-again";
+/// The Secure Boot keys named "auto" had their one try at being enrolled, by this initramfs.
+pub const ENROLLING: &str = "/tmp/psboot-enrolling";
 /// An empty initramfs.
 pub const NO_INITRD: &str = "/tmp/psboot-no-initrd";
 pub const TYPED_INITRDS: &str = "/tmp/psboot-typed-initrds";

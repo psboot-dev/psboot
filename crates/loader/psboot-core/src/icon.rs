@@ -18,7 +18,7 @@ pub fn look(volume: &Path, tree: &Path, uki: Option<&str>) -> Look {
 }
 
 /// Whether `tree` has an os-release, links followed as if `tree` were / ([`rooted::real`]).
-pub fn has_release(tree: &Path) -> bool {
+pub(crate) fn has_release(tree: &Path) -> bool {
     RELEASES.iter().any(|f| rooted::real(tree, f).is_ok_and(|p| p.exists()))
 }
 

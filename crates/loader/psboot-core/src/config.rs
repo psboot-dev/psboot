@@ -168,30 +168,31 @@ pub fn save() -> io::Result<(PathBuf, PathBuf)> {
     Ok((c.file.clone(), c.dev.clone()))
 }
 
-/// Writes the file with only the word of key `k` changed, as [`save`] writes it: `word` in place of the first
-/// with that key, else at the end; with no `word`, none. The file's other words are kept as they are on the disk,
-/// and words `set` changed for this boot stay unwritten. Returns the file and its device; none when it had that
-/// already.
-pub fn save_word(k: &str, word: Option<&str>) -> io::Result<Option<(PathBuf, PathBuf)>> {
-    if word.is_some_and(|w| key(w) != k || w.split_whitespace().count() != 1) {
+/// Writes the file with only the words of these keys changed, all or none, as [`save`] writes it: a key's word in
+/// place of the first with that key, else at the end; without a word, none. The file's other words are kept as they are
+/// on the disk, and words `set` changed for this boot stay unwritten. Returns the file and its device; none when it had
+/// that already.
+pub fn save_words(words: &[(&str, Option<String>)]) -> io::Result<Option<(PathBuf, PathBuf)>> {
+    let one = |k: &str, w: &str| key(w) == k && w.split_whitespace().count() == 1;
+    if let Some((k, _)) = words.iter().find(|(k, w)| w.as_ref().is_some_and(|w| !one(k, w))) {
         return Err(io::Error::other(format!("not one {k} word")));
     }
     let mut c = CONFIG.lock().unwrap();
     let c = c.as_mut().ok_or_else(|| io::Error::other(NONE))?;
-    let changed = mounted(c, |top| change(top, &c.file, k, word))?;
-    change_in(&mut c.words, k, word);
+    let changed = mounted(c, |top| change(top, &c.file, words))?;
+    words.iter().for_each(|(k, w)| change_in(&mut c.words, k, w.as_deref()));
     Ok(changed.then(|| (c.file.clone(), c.dev.clone())))
 }
 
-/// [`save_word`] on `file` below `top` itself: whether it was written.
-fn change(top: &Path, file: &Path, k: &str, word: Option<&str>) -> io::Result<bool> {
+/// [`save_words`] on `file` below `top` itself: whether it was written.
+fn change(top: &Path, file: &Path, words: &[(&str, Option<String>)]) -> io::Result<bool> {
     let path = &top.join(file);
     let (mut ws, unread) = read(path);
     if let Some(why) = unread {
         return Err(io::Error::other(format!("{} was not read ({why}): not written over", path.display())));
     }
     let was = ws.clone();
-    change_in(&mut ws, k, word);
+    words.iter().for_each(|(k, w)| change_in(&mut ws, k, w.as_deref()));
     if ws == was {
         return Ok(false);
     }
@@ -342,28 +343,34 @@ mod tests {
         let f = d.join(rel);
         let k = "psboot.theme";
         let text = || fs::read_to_string(&f).unwrap();
+        let change = |k, w: Option<&str>| change(&d, rel, &[(k, w.map(String::from))]);
         fs::create_dir_all(&d).unwrap();
         // No file yet: nothing to take out, then one with the word alone.
-        assert!(!change(&d, rel, k, None).unwrap() && !d.join("psboot").exists());
-        assert!(change(&d, rel, k, Some("psboot.theme=dark")).unwrap());
+        assert!(!change(k, None).unwrap() && !d.join("psboot").exists());
+        assert!(change(k, Some("psboot.theme=dark")).unwrap());
         assert_eq!(text(), "psboot.theme=dark\n");
         // In its place among the others, a second one with its key gone; the same again writes nothing.
         fs::write(&f, "quiet psboot.theme=old psboot.menu=3 psboot.theme=x amdgpu.dc=1\n").unwrap();
-        assert!(change(&d, rel, k, Some("psboot.theme=burg")).unwrap());
+        assert!(change(k, Some("psboot.theme=burg")).unwrap());
         assert_eq!(text(), "quiet psboot.theme=burg psboot.menu=3 amdgpu.dc=1\n");
-        assert!(!change(&d, rel, k, Some("psboot.theme=burg")).unwrap());
+        assert!(!change(k, Some("psboot.theme=burg")).unwrap());
         // Added at the end; then taken out for the default look.
         fs::write(&f, "quiet psboot.menu=3\n").unwrap();
-        assert!(change(&d, rel, k, Some("psboot.theme=dark")).unwrap());
+        assert!(change(k, Some("psboot.theme=dark")).unwrap());
         assert_eq!(text(), "quiet psboot.menu=3 psboot.theme=dark\n");
-        assert!(change(&d, rel, k, None).unwrap());
+        assert!(change(k, None).unwrap());
         assert_eq!(text(), "quiet psboot.menu=3\n");
+        // Several at once.
+        let words = [(k, Some("psboot.theme=dark".into())), ("psboot.menu", None)];
+        assert!(super::change(&d, rel, &words).unwrap());
+        assert_eq!(text(), "quiet psboot.theme=dark\n");
         // A file not read is not written over.
         fs::write(&f, [b'a', 0xff]).unwrap();
-        assert!(change(&d, rel, k, Some("psboot.theme=dark")).is_err());
+        assert!(change(k, Some("psboot.theme=dark")).is_err());
         assert_eq!(fs::read(&f).unwrap(), [b'a', 0xff]);
         fs::remove_dir_all(&d).unwrap();
-        assert!(save_word(k, Some("psboot.menu=3")).is_err() && save_word(k, Some("psboot.theme=a b")).is_err());
+        let refused = |w: &str| save_words(&[(k, Some(w.into()))]).unwrap_err().to_string();
+        assert_eq!(["psboot.menu=3", "psboot.theme=a b"].map(refused), ["not one psboot.theme word"; 2]);
     }
 
     #[test]

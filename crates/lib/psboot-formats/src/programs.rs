@@ -34,21 +34,22 @@ pub fn shell() -> String {
     format!("shell{ARCH}.efi")
 }
 
-pub fn removable() -> String {
-    format!("EFI/BOOT/BOOT{ARCH}.efi")
+/// Where UEFI looks for a boot loader, and the release's zip has psboot.efi.
+pub const fn removable() -> &'static str {
+    if cfg!(target_arch = "aarch64") { "EFI/BOOT/BOOTAA64.EFI" } else { "EFI/BOOT/BOOTX64.EFI" }
 }
 
 /// Whether `path` is one that psboot has an entry for where it is to have one.
 pub fn found(path: &str) -> bool {
-    [WINDOWS, &shell(), &removable()].iter().any(|p| same(path, p))
+    [WINDOWS, &shell(), removable()].iter().any(|p| same(path, p))
 }
 
 /// Whether [`removable`] is neither what `started` psboot, by its paths as the firmware names them, nor psboot itself,
 /// nor shim before it.
 pub fn another<'a>(started: impl IntoIterator<Item = &'a str>, is_psboot: impl Fn(&str) -> bool) -> bool {
     let file = removable();
-    !started.into_iter().any(|s| plain(s) == plain(&file))
-        && !is_psboot(&file)
+    !started.into_iter().any(|s| plain(s) == plain(file))
+        && !is_psboot(file)
         && !is_psboot(&format!("EFI/BOOT/grub{ARCH}.efi"))
 }
 
@@ -135,8 +136,8 @@ pub fn loaders<F: Source>(
     let known =
         KNOWN.map(|(id, title, icon, file)| Loader { id: id.into(), icon: icon.into(), ..Loader::new(file, title) });
     let options = options.into_iter().map(|(file, desc)| Loader::new(&file, &desc));
-    let default = plain(&removable());
-    let last = (!own).then(|| Loader { icon: "disk".into(), ..Loader::new(&removable(), DEFAULT_LOADER) });
+    let default = plain(removable());
+    let last = (!own).then(|| Loader { icon: "disk".into(), ..Loader::new(removable(), DEFAULT_LOADER) });
     let mut found: Vec<(Loader, u64)> = vec![];
     for l in known.into_iter().chain(options.filter(|l| plain(&l.file) != default)).chain(last) {
         let file = plain(&l.file);
@@ -207,7 +208,7 @@ mod tests {
             ("vmlinuz".into(), pe(&[])),
             ("vmlinuz-lts".into(), pe(&[])),
             ("not.efi".into(), b"#!/bin/sh".to_vec()),
-            (removable(), pe(&[(".text", "windows")])),
+            (removable().into(), pe(&[(".text", "windows")])),
         ];
         let open = |f: &str| {
             let b = &files.iter().find(|(name, _)| same(name, f))?.1;
@@ -229,7 +230,7 @@ mod tests {
         // The default loader is a copy of Windows'.
         assert_eq!(ids(false, &options), all);
         assert_eq!(ids(true, &[]), all[..1]);
-        let usb = |f: &str| same(f, &removable()).then(|| (std::io::Cursor::new(pe(&[])), 1));
+        let usb = |f: &str| same(f, removable()).then(|| (std::io::Cursor::new(pe(&[])), 1));
         let one = loaders(false, [], usb, |_| false, || true);
         assert_eq!((one.len(), &one[0].title[..], &one[0].icon[..]), (1, DEFAULT_LOADER, "disk"));
         assert!(loaders(true, [], usb, |_| false, || true).is_empty());

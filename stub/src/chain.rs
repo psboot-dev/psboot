@@ -16,10 +16,6 @@ use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Boolean, Handle, Status};
 
 const CD: u64 = 2048;
-#[cfg(target_arch = "x86_64")]
-const FILE: &str = "\\EFI\\BOOT\\BOOTX64.EFI";
-#[cfg(not(target_arch = "x86_64"))]
-const FILE: &str = "\\EFI\\BOOT\\BOOTAA64.EFI";
 
 pub type Fail = (&'static str, Status);
 pub const BAD: Fail = ("bad PsbootChain", Status::SUCCESS);
@@ -295,7 +291,7 @@ unsafe fn cd(
         } else {
             None
         };
-        run(bs, image, &path(bs, DeviceSubType::MEDIA_CD_ROM, FILE)?, buf)
+        run(bs, image, &path(bs, DeviceSubType::MEDIA_CD_ROM, psboot_formats::programs::removable())?, buf)
     }
 }
 

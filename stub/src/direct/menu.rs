@@ -22,7 +22,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 use core::ptr::null;
 use psboot_formats::bls::{Entry, System, kept_as, loader_id_by, options, root_of};
-use psboot_formats::loader::{self, FOREVER, MENU_LEFT, open};
+use psboot_formats::loader::{self, ASK_SETUP, FOREVER, MENU_LEFT, NO_SETUP, SIGNED_ONLY, UNLOCK, open};
 use psboot_formats::look::{self, Look, Looks};
 use psboot_formats::programs::{self, OSX, POWEROFF, REBOOT, SHELL, TO_SETUP};
 use psboot_formats::uki::LINUX;
@@ -206,8 +206,6 @@ enum More {
     /// psboot's Linux, to open this, and what a person calls it.
     Open(&'static str, &'static str),
 }
-
-const UNLOCK: &str = "Unlock encrypted volumes";
 
 fn item(id: &str, title: &str, icon: &str) -> Item {
     Item {
@@ -681,7 +679,7 @@ impl Up<'_> {
         }));
         let keys = self.keys(ids.collect());
         let notes = || {
-            let sb = self.asks.sb.then(|| "Secure Boot: only signed kernels boot".into());
+            let sb = self.asks.sb.then(|| SIGNED_ONLY.into());
             let why = self.asks.alone.as_deref().filter(|why| !why.is_empty()).map(String::from);
             resume.said.iter().cloned().chain(sb).chain(why).collect()
         };
@@ -824,14 +822,10 @@ impl Up<'_> {
                 ui::read(TITLE, "Status", &loader::status(&Efi(self.st), &version, &facts, &entries));
             }
             Hot::Firmware => {
-                if ui::confirm_to(TITLE, "Restart into the firmware's setup?", "", "restart", false) {
+                if ui::confirm_to(TITLE, ASK_SETUP, "", "restart", false) {
                     match unsafe { vars::to_setup(self.st) } {
                         Ok(()) => self.reset(ResetType::COLD),
-                        Err(s) => ui::tell(
-                            TITLE,
-                            "Cannot boot into the firmware's setup",
-                            &format!("the firmware says {:#x}", s.0),
-                        ),
+                        Err(s) => ui::tell(TITLE, NO_SETUP, &format!("the firmware says {:#x}", s.0)),
                     }
                 }
             }

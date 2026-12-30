@@ -2,10 +2,13 @@
 //! stands in for it, [`Plugin::uefi_stand_in`]), and Secure Boot keys from loader/keys/ enrolled while it is in
 //! setup mode (loader.conf's secure-boot-enroll).
 use crate::bli::{self, Mode};
-use crate::{Picked, Place, Plugin, Power, fail, log, power, title, ui};
+use crate::{Picked, Place, Plugin, Power, fail, log, power, scratch, title, ui};
 use psboot_formats::enroll as keys;
+use psboot_formats::loader::NO_SETUP;
 use psboot_formats::programs::TO_SETUP;
 use psboot_rt::efivar::{self, GLOBAL, SECURITY_DB};
+use std::fs;
+use std::io::ErrorKind;
 use std::time::{Duration, Instant};
 
 /// OsIndications' boot into the firmware's setup.
@@ -62,18 +65,17 @@ fn enroll(k: &bli::Keys) -> String {
     power(if off { Power::Off } else { Power::Restart })
 }
 
-fn told(why: &str) {
-    log!("{why}");
-    ui::tell(title(), keys::NOT_ENROLLED, why);
-}
-
 /// The keys named "auto", enrolled before the menu when it is safe or forced: where it is not safe, after the
-/// seconds loader.conf gives, a key in them stopping it.
+/// seconds loader.conf gives, a key in them stopping it. Once, also when the root came behind a menu and another
+/// starts, or psboot starts again. A failure is only logged: nobody may be there to answer.
 pub fn auto() {
     let e = bli::enroll();
     let Some(k) = offered().iter().find(|k| k.name.eq_ignore_ascii_case("auto")) else { return };
     let safe = psboot_core::extras::virtual_machine();
     if e.mode == Mode::Manual || !(safe || e.mode == Mode::Force) {
+        return;
+    }
+    if fs::File::create_new(scratch::ENROLLING).is_err_and(|e| e.kind() == ErrorKind::AlreadyExists) {
         return;
     }
     if !safe && let Some(secs) = e.wait {
@@ -90,7 +92,7 @@ pub fn auto() {
         }
     }
     log!("enrolling the Secure Boot keys of {}", k.name);
-    told(&enroll(k));
+    log!("{}", enroll(k));
 }
 
 impl Plugin for Firmware {
@@ -137,13 +139,15 @@ impl Plugin for Firmware {
         if place == Place::Power {
             match set_indications(number("OsIndications") | BOOT_TO_FW_UI) {
                 Ok(()) => fail(power(Power::Restart)),
-                Err(e) => ui::tell(title(), "Cannot boot into the firmware's setup", &e.to_string()),
+                Err(e) => ui::tell(title(), NO_SETUP, &e.to_string()),
             }
             return Picked::Nothing;
         }
         let Some(k) = offered().get(n) else { return Picked::Nothing };
         if ui::confirm_to(title(), &format!("{}?", keys::title(&k.name)), keys::RISK, "enroll", true) {
-            told(&enroll(k));
+            let why = enroll(k);
+            log!("{why}");
+            ui::tell(title(), keys::NOT_ENROLLED, &why);
         }
         Picked::Nothing
     }

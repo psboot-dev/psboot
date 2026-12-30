@@ -63,7 +63,7 @@ fn auto(dev: &Path, root: &Path, own: bool, images: &[String]) -> Vec<Auto> {
     if own {
         v.extend(found(SHELL, programs::shell()));
         if programs::another(images.iter().map(String::as_str), |p| psboot(&root.join(p))) {
-            v.extend(found(REMOVABLE, programs::removable()));
+            v.extend(found(REMOVABLE, programs::removable().into()));
         }
     }
     v
@@ -311,9 +311,9 @@ mod tests {
     fn found_on_their_own() {
         let d = std::env::temp_dir().join(format!("psboot-programs-{}", std::process::id()));
         let (arch, dev) = (psboot_formats::bls::ARCH, Path::new("/dev/sda1"));
-        let (shell, default) = (format!("shell{arch}.efi"), format!("EFI/BOOT/BOOT{arch}.efi"));
+        let (shell, default) = (format!("shell{arch}.efi"), programs::removable());
         let osx = "System/Library/CoreServices/boot.efi";
-        for f in [&shell, &default, osx] {
+        for f in [&shell, default, osx] {
             fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
             fs::write(d.join(f), "MZ").unwrap();
         }

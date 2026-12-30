@@ -297,13 +297,20 @@ fn boots_own(root: bls::Mounted, e: &bls::Entry, named: &Path) -> bool {
     own.and_then(|f| bls::file_id(&f)).is_some_and(|f| bls::file_id(named) == Some(f))
 }
 
+pub(crate) const TREE_NOT_TAKEN: &str = "only arm64 kernels take one, and not when locked down";
+
+/// Whether the next kernel takes a DeviceTree: it goes through kexec_load, which lockdown refuses.
+pub(crate) fn tree_taken() -> bool {
+    cfg!(target_arch = "aarch64") && !policy().locked
+}
+
 /// The entry's own DeviceTree for the next kernel, as systemd-boot installs one: its `devicetree`, which must
-/// be there, else its UKI's .dtb. Only arm64 kernels take one, through kexec_load, which lockdown refuses.
+/// be there, else its UKI's .dtb.
 fn devicetree(e: &bls::Entry) -> Result<Option<Vec<u8>>, String> {
-    let taken = cfg!(target_arch = "aarch64") && !policy().locked;
+    let taken = tree_taken();
     let tree = match (&e.devicetree, bls::mounted().uki_file(e)) {
         (Some(_), _) if !taken => {
-            log!("the entry's devicetree is left out: only arm64 kernels take one, and not when locked down");
+            log!("the entry's devicetree is left out: {TREE_NOT_TAKEN}");
             None
         }
         (Some(p), _) => {
@@ -376,7 +383,6 @@ pub(crate) fn launch(mut b: Boot) -> ! {
 
 /// Kexecs `b` with this initrd and command line, which a plugin may have added to.
 pub(crate) fn exec_boot(b: &Boot, initrd: &Path, cmdline: &str) -> ! {
-    late_key_menu();
     let staged =
         |f: &Path, name| measure::staged(f, name).unwrap_or_else(|e| failed_boot(format!("{}: {e}", f.display())));
     let (loaded, initrd) = (staged(&b.kernel, scratch::KERNEL), staged(initrd, scratch::INITRD));

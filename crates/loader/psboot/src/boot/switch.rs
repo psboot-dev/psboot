@@ -47,6 +47,7 @@ fn move_over(from: &Path, to: &Path, go: bool) -> io::Result<()> {
 /// /init as the first process, with no mount of psboot's but /dev, /proc and /sys. psboot is that process, or the
 /// one that started psboot said in PSBOOT_SWITCH which exit status has it start /init in its own place (psboot-build's
 /// /init does). Returns why not.
+#[cfg_attr(not(feature = "plugins"), allow(dead_code))]
 pub(crate) fn switch(title: &str, initrd: &Path) -> String {
     let code: Option<i32> = std::env::var("PSBOOT_SWITCH").ok().and_then(|c| c.parse().ok());
     if std::process::id() != 1 && code.is_none() {
@@ -77,7 +78,7 @@ pub(crate) fn switch(title: &str, initrd: &Path) -> String {
     #[cfg(feature = "luks")]
     super::forget_wrapped();
     let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-    let mut points: Vec<&str> = mounts.lines().filter_map(|l| l.split(' ').nth(4)).collect();
+    let mut points: Vec<String> = psboot_blk::mounts::mounts(&mounts).map(|m| m.at).collect();
     let kept =
         |p: &str| p == "/" || ["/dev", "/proc", "/sys"].iter().any(|k| p == *k || p.starts_with(&format!("{k}/")));
     points.retain(|p| !kept(p));
