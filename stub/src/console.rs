@@ -7,7 +7,7 @@ use crate::vars;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr::null_mut;
-use psboot_formats::loader::{self, Asked, Choice, Conf};
+use psboot_formats::loader::{self, Asked, Choice, Conf, Want};
 use uefi_raw::protocol::console::{
     GraphicsOutputProtocol, InputKey, KeyData, KeyShiftState, SimpleTextInputExProtocol, SimpleTextInputProtocol,
 };
@@ -100,6 +100,8 @@ pub struct Asks {
     /// One of the two is there and does not read.
     pub unread: Option<&'static str>,
     pub asked: Asked,
+    /// LoaderEntrySysFail, once an update of the firmware failed: before any other.
+    pub sysfail: Option<String>,
     /// psboot's Linux is not there to start anything: what the menu says of that, which may be nothing.
     pub alone: Option<String>,
 }
@@ -146,6 +148,7 @@ impl Asks {
                 menu: var("LoaderConfigTimeout").and_then(|t| loader::timeout(&t)),
                 last: var("LoaderEntryLastBooted"),
             },
+            sysfail: var("LoaderSysFailReason").and_then(|_| var("LoaderEntrySysFail")),
             alone: alone.then(String::new),
         }
     }
@@ -158,7 +161,13 @@ impl Asks {
 
     /// Of these, psboot's command line `words` and psboot.entry= in `entry`.
     pub fn choice<'a>(&self, words: impl Iterator<Item = &'a str>, entry: Option<String>) -> Choice {
-        choice(words, entry, &self.asked, &self.conf)
+        let mut c = choice(words, entry, &self.asked, &self.conf);
+        if let Some(name) = &self.sysfail {
+            let first = [Some(name.clone()), c.entry.take()].into_iter().flatten();
+            let first: Vec<Want> = first.map(|name| Want { name, good: false, once: false }).collect();
+            c.default.splice(0..0, first);
+        }
+        c
     }
 
     /// What is known before anything else of the stub's runs.
@@ -478,6 +487,7 @@ mod tests {
                 unread: None,
                 conf: Conf::parse(conf),
                 asked,
+                sysfail: None,
                 alone: None,
             };
             let f = asks.first();

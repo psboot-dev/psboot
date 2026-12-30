@@ -1,7 +1,7 @@
 //! All there is to boot, for the menu: the entries of every disk the firmware has, where nothing it does not read may
 //! have more; or what there is, where the stub is alone.
 use super::Why;
-use super::find::{Disk, GPT_START, LUKS, List, Part, TOPS, besides, from_top, on_gpt, pick, start_of};
+use super::find::{Disk, GPT_START, LUKS, List, Part, Source, TOPS, besides, from_top, on_gpt, pick, start_of};
 use super::loaders::{self, Found};
 use crate::devpath;
 use crate::efi::{self, Handles};
@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use psboot_bootcfg::{grub, limine};
 use psboot_chain::load::Starts;
-use psboot_formats::bls::{ENTRY_DIRS, UKI_DIRS, options, root_of};
+use psboot_formats::bls::{ENTRY_DIRS, Entry, UKI_DIRS, options, root_of};
 use psboot_formats::fs::{Fs, PROBE, fs_in};
 use psboot_formats::gpt;
 use psboot_formats::loader::{Choice, Want};
@@ -139,6 +139,7 @@ struct Looked<'a> {
 
 const LIVE: Why = "a live image or an installer, which psboot's Linux boots";
 const MACOS: Why = "macOS, which psboot's Linux starts";
+const MACOS_LOADER: &str = "\\System\\Library\\CoreServices\\boot.efi";
 const TWO: Why = "two partitions with one GUID";
 const MEMBERS: Why = "LVM or a RAID whose volumes may have entries";
 const OTHERS: Why = "a system without entries, or a partition that the firmware does not read";
@@ -163,7 +164,7 @@ impl Looked<'_> {
                 self.members = true;
                 None
             }
-            (_, Some(root)) if root.has("\\System\\Library\\CoreServices\\boot.efi") => Some(MACOS),
+            (_, Some(root)) if root.has(MACOS_LOADER) => Some(MACOS),
             (_, Some(root)) => why.or_else(|| kernels(root).then_some(OTHERS)),
             // Blank, or one that psboot's Linux has no driver for either.
             (None, None) => None,
@@ -254,6 +255,26 @@ impl Looked<'_> {
         unsafe { self.loaders(Some(h), volume, &name) };
         Ok(())
     }
+
+    /// macOS, as an entry of each partition it is on.
+    unsafe fn macos(&mut self) {
+        for (dev, root) in unsafe { macs(self.bs) } {
+            let source = Source { boots: MACOS_LOADER.into(), name: programs::OSX.into(), ..Default::default() };
+            let title = programs::shown(programs::OSX).map(|(title, _)| title.into());
+            let entry = Entry { title, efi: Some(MACOS_LOADER.into()), program: true, ..Default::default() };
+            let part = Part { dev, uuid: String::new(), root, list: vec![(source, entry)] };
+            self.all.order.push(self.all.on.len());
+            self.all.on.push(On { part, volume: self.all.volumes.len(), auto: None });
+            self.all.volumes.push(Volume::default());
+        }
+    }
+}
+
+/// The file systems with macOS that the firmware reads: a Mac's own reads APFS.
+pub(super) unsafe fn macs(bs: &BootServices) -> Vec<(Handle, File)> {
+    let all = Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID));
+    let root = |h| Some((h, unsafe { File::root(bs, h) }.filter(|r| r.has(MACOS_LOADER))?));
+    all.iter().filter_map(root).collect()
 }
 
 /// How many file systems and USB devices the firmware has now: other numbers are a drive or a pad that came or went.
@@ -343,6 +364,9 @@ pub(super) unsafe fn all(
             }
             None => unsafe { l.loose(h, state, &mut texts) }?,
         }
+    }
+    if alone && starts.is_some() {
+        unsafe { l.macos() };
     }
     let Looked { mut all, doubts, members, .. } = l;
     programs::number(all.loaders.iter_mut().map(|f| &mut f.loader.id));

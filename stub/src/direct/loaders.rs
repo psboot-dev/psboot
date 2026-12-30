@@ -83,7 +83,7 @@ pub(super) unsafe fn on<'a>(
 /// Has the firmware start `l` of the partition `dev` next, by the option it has for it or one of psboot's, and restarts.
 /// Returns only why it cannot.
 pub(super) unsafe fn start(st: &SystemTable, bs: &BootServices, asks: &Asks, dev: Handle, l: &Loader) -> String {
-    if let Err(why) = unsafe { next(st, bs, dev, l) } {
+    if let Err(why) = unsafe { next(st, bs, dev, &l.file, &[]) } {
         return why;
     }
     unsafe {
@@ -92,20 +92,29 @@ pub(super) unsafe fn start(st: &SystemTable, bs: &BootServices, asks: &Asks, dev
     }
 }
 
-unsafe fn next(st: &SystemTable, bs: &BootServices, dev: Handle, l: &Loader) -> Result<(), String> {
+/// The next start is that of `file` on the partition `dev`, with `data` for it.
+pub(super) unsafe fn next(
+    st: &SystemTable,
+    bs: &BootServices,
+    dev: Handle,
+    file: &str,
+    data: &[u8],
+) -> Result<(), String> {
     let (part, node) = unsafe { partition(bs, dev) }.ok_or("the firmware does not name its partition")?;
-    let file = super::find::from_top(&l.file);
+    let file = super::find::from_top(file.trim_start_matches('\\'));
     let order = unsafe { order(st) };
     let (mut there, mut mine, mut free) = (None, None, None);
     for n in order.iter().copied().chain((0..MAX).filter(|n| !order.contains(n))) {
         match unsafe { option(st, n) } {
             Some(b) => {
-                let o = load::read(&b);
-                if o.as_ref().is_some_and(|o| o.starts(&part, &file)) {
+                let Some(o) = load::read(&b) else { continue };
+                let own = o.desc == MINE;
+                // What an OS's own option has for it, as Windows' has, is no hindrance.
+                if o.starts(&part, &file) && (load::data(&b) == Some(data) || !own && data.is_empty()) {
                     there = Some(n);
                     break;
                 }
-                if o.is_some_and(|o| o.desc == MINE) {
+                if own {
                     mine = Some(n);
                 }
             }
@@ -120,7 +129,7 @@ unsafe fn next(st: &SystemTable, bs: &BootServices, dev: Handle, l: &Loader) -> 
         Some(n) => n,
         None => {
             let n = mine.or(free).ok_or("no Boot#### is free")?;
-            set(&format!("Boot{n:04X}"), &load::with_path(MINE, &load::path_from(node, &file), &[]))?;
+            set(&format!("Boot{n:04X}"), &load::with_path(MINE, &load::path_from(node, &file), data))?;
             n
         }
     };

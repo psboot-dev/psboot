@@ -174,6 +174,12 @@ impl Starts {
     }
 }
 
+/// What the load option `b` has for the image.
+pub fn data(b: &[u8]) -> Option<&[u8]> {
+    let len = u16::from_le_bytes([*b.get(4)?, *b.get(5)?]) as usize;
+    text(b.get(6..)?).1.get(len..)
+}
+
 pub fn read(b: &[u8]) -> Option<Starts> {
     let attributes = u32::from_le_bytes(b.get(..4)?.try_into().ok()?);
     let len = u16::from_le_bytes([*b.get(4)?, *b.get(5)?]) as usize;

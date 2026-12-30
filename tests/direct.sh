@@ -902,6 +902,29 @@ case_split_alone_enroll_menu() { # from the menu
     boots b.conf
     FOUND+=("SecureBoot=1")
 }
+case_split_alone_next() { # after a restart, with its options
+    kernel "$E"
+    cp "$W/uki-1.efi" "$E/next.efi"
+    entry "$E/loader/entries/a.conf" "efi-next-boot /next.efi" "options console=ttyS0 uki=next"
+    split
+    RESTART=1 WANT=boots FOUND=("cmdline=console=ttyS0 uki=next" "started=EFI program (psboot)")
+}
+case_split_alone_macos() {
+    case_order
+    mkdir -p "$E/System/Library/CoreServices"
+    cp "$W/uki-1.efi" "$E/System/Library/CoreServices/boot.efi"
+    split
+}
+case_split_alone_macos_once() {
+    case_split_alone_macos
+    VARS=(LoaderEntryOneShot=auto-osx)
+}
+case_split_alone_sysfail() { # an update of the firmware that failed: this entry, before the one asked for once
+    case_order
+    split
+    VARS=(LoaderSysFailReason=firmware-updare-failure LoaderEntrySysFail=old.conf LoaderEntryOneShot=zz.conf)
+    boots old.conf
+}
 case_split_alone_returns() { # what ends at once: its menu
     menu left,ret
     returns "$E" c.conf

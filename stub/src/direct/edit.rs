@@ -74,6 +74,7 @@ pub(super) fn edited(
                 let at = file(f)?;
                 e.options = vec![args.to_string()];
                 e.program = word == "efi";
+                e.next_boot = e.program && had.next_boot;
                 e.linux = if word == "linux" { at.clone() } else { String::new() };
                 e.efi = (word != "linux").then(|| at.clone());
                 if at != source.boots {
