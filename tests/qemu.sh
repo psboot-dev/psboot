@@ -18,6 +18,7 @@
 #   UBOOT_SHIM=<uefi/build.sh's out>      through U-Boot's UEFI; with PSBOOT_OUT, a BIOS PC's disk
 #   PSBOOT_FILES=<libpsboot_files.so>     the Advanced menu's Boot from file
 #   PSBOOT_WINDOWS=<libpsboot_windows.so> with OVMF, Windows by BootNext (its boot manager a UKI of the test's)
+#   LIMINE=<BOOTX64.EFI>                  with OVMF, a kernel booted by Limine 12
 #   PSBOOT_QEMU_PLUGIN=<libpsboot_qemu.so> with OVMF and STUB, a plugin boots the running psboot again with an archive
 #                                         of its own (default: beside PSBOOT_FILES)
 #   PSBOOT_WINPE=<psboot-winpe.exe>       with PSBOOT_FILES and STUB, Windows Setup from an installer ISO

@@ -54,6 +54,8 @@ pub struct Entry {
     pub default: bool,
     /// An EFI program that is not Linux (`efi` that names no UKI, `efi-next-boot`): the firmware starts it.
     pub program: bool,
+    /// The program is a boot loader, which boots the entry of its own that LoaderEntryOneShot names so.
+    pub one_shot: Option<String>,
     /// `efi-next-boot`: it starts after a restart.
     pub next_boot: bool,
     /// Its kernel or EFI program is not on its root: systemd-boot leaves such an entry out; psboot sorts it last

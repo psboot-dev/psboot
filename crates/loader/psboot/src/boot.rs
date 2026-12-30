@@ -205,6 +205,7 @@ fn chosen(o: &Opts, roots: &[Root], args: &[String], c: menu::Chosen) -> Result<
             return Err(format!("EFI program of {} not found", conf.display()));
         };
         let (title, file) = (bls::title(conf, e), file.to_string_lossy());
+        let _told = e.one_shot.as_deref().map(bli::Told::entry).transpose()?;
         return Err(program::start(&title, &dev, Path::new(MNT), &file, &e.options.join(" ")));
     }
     if let Some(look) = &c.look {

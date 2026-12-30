@@ -256,6 +256,19 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "uefi, uefi-kms, efi, windows, w
     WIN="$W/efi.img" KEYS=ret FW=uefi run efi "PSBOOT-QEMU-FINAL initrd=.final\.img console=$CON psboot-test=efi" "psboot.root=LABEL=EFIPROG"
     told efi -E "psboot: booting EFI program on /dev/vd[a-z]1: Boot[0-9A-F]{4} next" ||
         { echo "efi: not by BootNext"; grep -a "psboot: \(booting\|EFI\|Cannot\)" "$OUT/efi.log"; exit 1; }
+    # A kernel that Limine boots, not the default of its configuration: by BootNext the Limine there, which is told which.
+    if [ "$ARCH" != aarch64 ] && have with-limine LIMINE; then
+        fat_disk "$W/with-limine.img" 64 LIMINE
+        as --32 -o "$W/multiboot.o" "$HERE/multiboot.S"
+        ld -m elf_i386 -Ttext=0x200000 -o "$W/multiboot" "$W/multiboot.o"
+        printf '%s\n' "timeout: 30" "/Another" "protocol: multiboot" "path: boot():/kernel" "cmdline: another" \
+            "/OS" "//A/B" "protocol: multiboot" "path: boot():/kernel" "cmdline: a kernel" > "$W/with-limine.conf"
+        mmd -i "$W/with-limine.img@@1M" ::/EFI ::/EFI/limine
+        mcopy -i "$W/with-limine.img@@1M" "$LIMINE" ::/EFI/limine/limine_x64.efi
+        mcopy -i "$W/with-limine.img@@1M" "$W/multiboot" ::/kernel
+        mcopy -i "$W/with-limine.img@@1M" "$W/with-limine.conf" ::/limine.conf
+        WIN="$W/with-limine.img" KEYS=right,ret FW=uefi run with-limine "FOUND cmdline=a kernel" "psboot.root=LABEL=LIMINE"
+    fi
     # Windows, the menu's first with no entries: BootNext to the Boot#### Windows made for itself, then a
     # restart.
     if have windows PSBOOT_WINDOWS; then

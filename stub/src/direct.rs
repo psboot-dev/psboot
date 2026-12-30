@@ -340,6 +340,7 @@ unsafe fn start(
     let counted = ready.counts.as_ref().map(|to| format!("{top}\\{to}"));
     let left = ready.counts.as_ref().and(e.tries).map(|(left, _)| left);
     let ids = c.ids;
+    let one_shot = e.one_shot.clone();
     // Files are closed before it starts.
     drop((c.on, c.esp));
     let kli = unsafe { efi::protocol::<LoadedImageProtocol>(bs, ready.kernel, &LoadedImageProtocol::GUID) };
@@ -351,6 +352,9 @@ unsafe fn start(
     }
     let s = unsafe {
         vars::direct(st, bs, &ids, &id, counted.as_deref());
+        if let Some(entry) = &one_shot {
+            vars::one_shot(st, entry);
+        }
         (bs.start_image)(ready.kernel, null_mut(), null_mut())
     };
     // An EFI shell left, say: psboot's menu, as systemd-boot's.
@@ -366,6 +370,10 @@ unsafe fn start(
         }
         ready.withdraw(bs);
         vars::undo_direct(st);
+        if one_shot.is_some() {
+            vars::forget_one_shot(st);
+            let _ = vars::keep(st, vars::MENU_ONCE, None);
+        }
     }
     Ok((s, why))
 }

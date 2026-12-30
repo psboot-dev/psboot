@@ -6,6 +6,7 @@ use super::{
 };
 use crate::uki::{self, Info, Source, osrel};
 use crate::{io, programs};
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -177,7 +178,8 @@ fn found<T: Tree>(
 }
 
 /// The entries of the first Limine configuration that has any that boot, in its order: Linux, UKIs and EFI programs on
-/// the partition it is on. psboot, and the programs it finds itself, are left out.
+/// the partition it is on, and the kernels of [`limine::KERNELS`], which the Limine there boots. psboot, and the programs
+/// it finds itself, are left out.
 pub fn limines<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Error> {
     for path in limine::PATHS {
         let Some(at) = t.find(path)? else { continue };
@@ -188,10 +190,11 @@ pub fn limines<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Erro
                 continue;
             }
         };
-        let mut v = vec![];
+        let (mut v, mut loader) = (vec![], None);
         for l in limine::entries(&text) {
-            let files = [&l.path].into_iter().chain(&l.modules).chain(&l.dtb);
-            if files.into_iter().any(|f| f.device.as_ref().is_some_and(|d| !t.is(d))) {
+            let here = |f: &limine::File| f.device.as_ref().is_none_or(|d| t.is(d));
+            let kernel = limine::KERNELS.contains(&&l.protocol[..]);
+            if !kernel && ![&l.path].into_iter().chain(&l.modules).chain(&l.dtb).all(here) {
                 continue;
             }
             let mut e = Entry { title: Some(l.title), id: Some(l.id), default: l.default, ..Default::default() };
@@ -202,10 +205,19 @@ pub fn limines<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Erro
                     e.devicetree = l.dtb.map(|f| f.path);
                 }
                 "efi" if !programs::found(&l.path.path) => e.efi = Some(l.path.path),
+                // Limine finds the files, on other disks too.
+                _ if kernel && limine::takes(&l.at) && (!here(&l.path) || t.find(&l.path.path)?.is_some()) => {
+                    if loader.is_none() {
+                        loader = Some(limine_for(t, path)?);
+                    }
+                    let Some(Some(file)) = &loader else { continue };
+                    (e.efi, e.program, e.one_shot) = (Some(file.clone()), true, Some(l.at));
+                }
                 _ => continue,
             }
-            e.options.extend(Some(l.cmdline).filter(|c| !c.is_empty()));
-            let mut len = entry_files(&e).iter().chain(&e.options).chain(&e.title).map(String::len).sum();
+            e.options.extend(Some(l.cmdline).filter(|c| !kernel && !c.is_empty()));
+            let mut len =
+                entry_files(&e).iter().chain(&e.options).chain(&e.title).chain(&e.one_shot).map(String::len).sum();
             let Some((found, e)) = found(t, String::from("limine.conf"), &at, e, &mut len)? else { continue };
             if e.osrel.as_deref().is_some_and(|o| osrel(o, "ID") == Some("psboot")) {
                 continue;
@@ -222,6 +234,38 @@ pub fn limines<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Erro
         }
     }
     Ok(vec![])
+}
+
+/// The Limine that reads the configuration `conf` and takes LoaderEntryOneShot.
+fn limine_for<T: Tree>(t: &T, conf: &str) -> Result<Option<String>, T::Error> {
+    for file in limine::programs(conf) {
+        let beside = format!("{}/limine.conf", file.rsplit_once('/').map_or("", |f| f.0));
+        // It reads the one beside it first.
+        if beside != conf && t.find(&beside)?.is_some() {
+            continue;
+        }
+        let Some(at) = t.find(&file)? else { continue };
+        if t.open(&at).and_then(|mut f| takes_one_shot(&mut f)).or_else(|e| t.no_uki(e).map(|()| false))? {
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the EFI program `f` is a [`limine`] that takes LoaderEntryOneShot.
+fn takes_one_shot(f: &mut impl Source) -> io::Result<bool> {
+    const MARK: &[u8] = b"++CONFIG_B2SUM_SIGNATURE++";
+    const SECTION_MAX: u64 = 1 << 20;
+    let var: Vec<u8> = "LoaderEntryOneShot".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut has = [false; 2];
+    for s in uki::sections(f)?.iter().filter(|s| s.name != ".text" && s.len <= SECTION_MAX) {
+        let mut b = vec![0; s.len as usize];
+        f.read_at(s.at, &mut b)?;
+        for (has, want) in has.iter_mut().zip([MARK, &var]) {
+            *has |= b.windows(want.len()).any(|w| w == want);
+        }
+    }
+    Ok(has == [true; 2])
 }
 
 /// What the file of an entry's `efi` is.
@@ -278,7 +322,6 @@ fn type2s<T: Tree>(t: &T, texts: &mut usize, v: &mut List<T::At>) -> Result<(), 
 mod tests {
     use super::super::TEXTS_MAX;
     use super::*;
-    use alloc::format;
     use alloc::string::ToString;
 
     /// Files by their paths; `strict` as psboot-stub reads them, else as psboot's Linux.
@@ -507,6 +550,34 @@ mod tests {
         t.files.push(("loader/entries/a.conf".into(), b"linux /k".to_vec()));
         let names: Vec<_> = t.entries().unwrap().into_iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["b.efi", "a.efi", "a.conf"]);
+    }
+
+    /// A kernel for Limine: by the Limine that reads the configuration, if it takes LoaderEntryOneShot.
+    #[test]
+    fn what_limine_boots() {
+        let var: Vec<u8> = "LoaderEntryOneShot".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let mark = b"++CONFIG_B2SUM_SIGNATURE++0000";
+        let limine = pe(&[(".text", b"code"), (".rdata", mark), (".data", &var)]);
+        let old = pe(&[(".rdata", mark)]);
+        let conf = b"/OS\n//A kernel\nprotocol: limine\npath: boot():/k\nmodule_path: guid(other):/m\ncmdline: x\n\
+                     //Gone\nprotocol: limine\npath: boot():/gone\n//Else\nprotocol: new\npath: boot():/k\n";
+        let by = |files: &[(&str, &[u8])]| {
+            let t = Files::with(true, &[files, &[("k", b"K")]].concat());
+            let v = entries(&t, &mut TEXTS_MAX.clone()).unwrap();
+            assert!(v.iter().all(|(_, e)| e.program && e.options.is_empty() && !e.missing));
+            v.into_iter().map(|(f, e)| (e.one_shot.unwrap(), f.boots.unwrap())).collect::<Vec<_>>()
+        };
+        let [at_hand, removable] = ["limine_", "BOOT"].map(|n| {
+            let dir = if n == "BOOT" { "EFI/BOOT" } else { "EFI/limine" };
+            format!("{dir}/{n}{}.efi", super::super::ARCH)
+        });
+        let kernel = |by: &str| vec![("\\OS/\\A kernel".to_string(), by.to_string())];
+        assert_eq!(by(&[("limine.conf", conf), (&at_hand, &old), (&removable, &limine)]), kernel(&removable));
+        assert_eq!(by(&[("limine.conf", conf), (&at_hand, &limine), (&removable, &limine)]), kernel(&at_hand));
+        // Another reads the one beside it, or is not there.
+        assert_eq!(by(&[("EFI/limine/limine.conf", conf), (&removable, &limine)]), []);
+        assert_eq!(by(&[("limine.conf", conf), ("EFI/BOOT/limine.conf", b"/x\n"), (&removable, &limine)]), []);
+        assert_eq!(by(&[("EFI/BOOT/limine.conf", conf), (&removable, &limine)]), kernel(&removable));
     }
 
     /// One long file by many names, and a short one by more.
