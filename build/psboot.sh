@@ -1,7 +1,8 @@
 #!/bin/sh
 # psboot for PCs and boards on a kernel build/kernel.sh made, built in this checkout on an <arch> machine: the
-# release's psboot-<arch>.zip (build/esp.sh) and the single files in <out>. psboot-<arch>.efi, .initrd and .linux with PSBOOT_WITH's sets in the initramfs; the minimal
-# psboot-<arch>-minimal.efi and .initrd; the plugins, psboot-<arch>-<set>.psb;
+# release's psboot-<arch>.zip (build/esp.sh) and the single files in <out>. psboot-<arch>.efi, .initrd and .linux with
+# PSBOOT_WITH's sets in the initramfs; psboot-<arch>.efi as two files, psboot-<arch>-stub.efi and linux-<arch>.efi; the
+# minimal psboot-<arch>-minimal.efi and .initrd; the plugins, psboot-<arch>-<set>.psb;
 # psboot-<arch>.config, the kernel's; psbootctl-<arch>; LICENSES (build/licenses.sh). psboot-build (static, musl)
 # and psboot-stub.efi stay where cargo put them.
 # Usage: build/psboot.sh x86_64|aarch64 <kernel-out> <out>
@@ -77,7 +78,7 @@ else
 fi
 # Minimal (the base, and every feature as a plugin), then the default with PSBOOT_WITH's in it.
 PSBOOT_WITH='' PSBOOT_NAME="psboot-$arch-minimal" "$r/psboot-build" "$r/psboot" "$kernel" "$out"
-PSBOOT_NAME='' "$r/psboot-build" "$r/psboot" "$kernel" "$out"
+PSBOOT_NAME='' PSBOOT_SPLIT=1 "$r/psboot-build" "$r/psboot" "$kernel" "$out"
 # What the files carry and their licences, before the zip, which has it too.
 sh build/licenses.sh "$out" "$hostap" "$dropbear"
 # The default with the plugins that are not in it, as they go on an ESP.

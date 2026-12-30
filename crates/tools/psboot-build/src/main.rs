@@ -147,7 +147,8 @@ fn usage() -> String {
        psboot-build kernel <vmlinuz> <out>            arm64's plain Image, for U-Boot's booti and QEMU's -kernel
        psboot-build uki <stub> <out> <section>:<text>|<section>:@<file>...
                                                       a UKI of the stub and the sections, in that order, as
-                                                      ukify's --section
+                                                      ukify's --section; the stub -: none, for a file psboot-stub
+                                                      reads the sections of (psboot/linux-<arch>.efi)
 PSBOOT_ARCH=x86_64|aarch64    default: this machine's
 PSBOOT_KVER=<kver>            the kernel, when the tree has several
 PSBOOT_NAME=<name>            the initrd's and UKI's, default psboot-<arch>
@@ -158,6 +159,8 @@ PSBOOT_INITRD_ONLY=1          no kernel or UKI; a tree without (usr/)lib/modules
 PSBOOT_PLUGINS=<set>,...      the only plugins to make, default every set not in PSBOOT_WITH
 PSBOOT_SETS_DIR=<dir>         more sets, or ones in place of the built-in ones
 PSBOOT_STUB=<psboot-stub.efi> the UKI's stub in place of systemd-stub
+PSBOOT_SPLIT=1                <name>-stub.efi and linux-<arch>.efi too: the UKI in two, for an ESP the firmware
+                              reads; the first starts the second, there as psboot/linux-<arch>.efi, when it needs it
 PSBOOTCTL=<psbootctl>         in the UKI (made on PSBOOT_STUB without ukify, a shell then runs it)
 PSBOOT_BUILD_ID=<build>       the UKI's version, <release>+<build>, by which psbootctl update orders them
 PSBOOT_MACHINE=<word>         the kind of machine the UKI is for (ps5): psbootctl update puts no other over it
@@ -193,8 +196,12 @@ fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
 
+fn arch() -> String {
+    Some(env("PSBOOT_ARCH")).filter(|a| !a.is_empty()).unwrap_or_else(|| std::env::consts::ARCH.into())
+}
+
 fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
-    let arch = Some(env("PSBOOT_ARCH")).filter(|a| !a.is_empty()).unwrap_or_else(|| std::env::consts::ARCH.into());
+    let arch = arch();
     let efi = match arch.as_str() {
         "x86_64" => "x64",
         "aarch64" => "aa64",
@@ -272,7 +279,14 @@ fn build(psboot: &str, tree: &str, out: &str, cmdline: &str) -> Result {
     if arch == "x86_64" {
         handover(&pe)?;
     }
-    uki(efi, &kver, &pe, &initrd, cmdline, keys.as_ref(), &out.join(format!("{name}.efi")))
+    let linux = Some((pe.as_path(), initrd.as_path()));
+    let of = |linux, cmdline| Of { efi, arch: &arch, kver: &kver, linux, cmdline, keys: keys.as_ref() };
+    uki(of(linux, Some(cmdline)), &out.join(format!("{name}.efi")))?;
+    if env("PSBOOT_SPLIT") == "1" {
+        uki(of(None, Some(cmdline)), &out.join(format!("{name}-stub.efi")))?;
+        uki(of(linux, None), &out.join(format!("linux-{arch}.efi")))?;
+    }
+    Ok(())
 }
 
 /// The sets that make no plugin: those with a program not `given`, and those whose programs all come with a bigger
@@ -570,42 +584,57 @@ fn psbootctl() -> Result<Option<Vec<u8>>> {
     gz.finish().map(Some).map_err(|e| e.to_string())
 }
 
-/// The UKI at `to`, of the kernel `pe` and `initrd`: on STUB without ukify, unless it is signed (`keys`) or
-/// UKIFY_ARGS are given.
-fn uki(
-    efi: &str,
-    kver: &str,
-    pe: &Path,
-    initrd: &Path,
-    cmdline: &str,
-    keys: Option<&(String, String)>,
-    to: &Path,
-) -> Result {
-    let cmdline = match keys {
-        None => cmdline.to_string(),
-        Some(_) => format!("{cmdline} {SIGNED}").trim().to_string(),
+/// What an EFI file of psboot's is made of.
+struct Of<'a> {
+    /// The architecture as EFI and as Linux names it.
+    efi: &'a str,
+    arch: &'a str,
+    kver: &'a str,
+    /// The kernel and the initrd; none in a psboot.efi that has them in a file beside it.
+    linux: Option<(&'a Path, &'a Path)>,
+    /// The kernel's arguments; none in that file, which has no stub either.
+    cmdline: Option<&'a str>,
+    keys: Option<&'a (String, String)>,
+}
+
+/// The UKI at `to`, or a part of one: on STUB without ukify, unless it is signed (`keys`) or UKIFY_ARGS are given.
+fn uki(of: Of, to: &Path) -> Result {
+    let Of { efi, arch, kver, linux, cmdline, keys } = of;
+    let front = cmdline.is_some();
+    let cmdline = match keys.filter(|_| front) {
+        None => cmdline.unwrap_or_default().to_string(),
+        Some(_) => format!("{} {SIGNED}", cmdline.unwrap_or_default()).trim().to_string(),
     };
     let cmdline = cmdline.as_str();
     let osrel = format!("ID=psboot\nNAME=psboot\nPRETTY_NAME=\"psboot ({kver})\"\n");
-    let (stub, ukify_args) = (env("PSBOOT_STUB"), env("PSBOOT_UKIFY_ARGS"));
+    let (mut stub, ukify_args) = (env("PSBOOT_STUB"), env("PSBOOT_UKIFY_ARGS"));
+    let dir = scratch()?;
+    if !front {
+        let hollow = dir.join("hollow.efi");
+        let b = psboot_formats::pe::hollow(arch).ok_or(format!("no {arch}"))?;
+        fs::write(&hollow, b).map_err(|e| format!("{}: {e}", hollow.display()))?;
+        stub = hollow.display().to_string();
+    }
     let (version, machine_word) = (version(&env("PSBOOT_BUILD_ID")), env("PSBOOT_MACHINE"));
     let own = [
         (psboot_core::version::VERSION, Some(version.as_str())),
         (psboot_core::version::MACHINE, machine(&machine_word)?),
     ];
     let own: Vec<(&str, &str)> = own.into_iter().filter_map(|(n, v)| Some((n, v?))).collect();
-    let ctl = psbootctl()?;
+    let ctl = if front { psbootctl()? } else { None };
     let sbat = sbat();
     if !stub.is_empty() && keys.is_none() && ukify_args.is_empty() {
         let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
-        let (linux, initrd) = (read(pe)?, read(initrd)?);
+        let linux = linux.map(|(pe, initrd)| Ok::<_, String>((read(pe)?, read(initrd)?))).transpose()?;
         let mut parts = vec![(".osrel", osrel.as_bytes())];
         parts.extend(own.iter().map(|(n, v)| (*n, v.as_bytes())));
         if !cmdline.is_empty() {
             parts.push((".cmdline", cmdline.as_bytes()));
         }
         parts.extend([(".uname", kver.as_bytes()), (".sbat", sbat.as_bytes())]);
-        parts.extend([(".initrd", &initrd[..]), (".linux", &linux[..])]);
+        if let Some((linux, initrd)) = &linux {
+            parts.extend([(".initrd", &initrd[..]), (".linux", &linux[..])]);
+        }
         if let Some(c) = &ctl {
             parts.push((psboot_formats::pe::CTL, c));
         }
@@ -613,7 +642,11 @@ fn uki(
         return fs::write(to, b).map_err(|e| format!("{}: {e}", to.display()));
     }
     let mut u = Command::new("ukify");
-    u.args(["build", "--efi-arch", efi, "--linux"]).arg(pe).arg("--initrd").arg(initrd);
+    u.args(["build", "--efi-arch", efi]);
+    match linux {
+        Some((pe, initrd)) => u.arg("--linux").arg(pe).arg("--initrd").arg(initrd),
+        None => u.args(["--uname", kver]),
+    };
     if !stub.is_empty() {
         u.args(["--stub", &stub]);
     }
@@ -623,7 +656,6 @@ fn uki(
     u.args(own.iter().map(|(n, v)| format!("--section={n}:{v}")));
     // ukify merges these rows with the stub's and the kernel's.
     u.arg(format!("--sbat={sbat}"));
-    let dir = scratch()?;
     if let Some(c) = &ctl {
         let gz = dir.join("psbctl.gz");
         fs::write(&gz, c).map_err(|e| format!("{}: {e}", gz.display()))?;
@@ -754,7 +786,10 @@ fn sections(args: &[&str]) -> Result<Vec<(String, Vec<u8>)>> {
 fn uki_of(stub: &str, out: &str, args: &[&str]) -> Result {
     let parts = sections(args)?;
     let parts: Vec<(&str, &[u8])> = parts.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
-    let b = fs::read(stub).map_err(|e| format!("{stub}: {e}"))?;
+    let b = match stub {
+        "-" => psboot_formats::pe::hollow(&arch()).ok_or("no such PSBOOT_ARCH")?,
+        _ => fs::read(stub).map_err(|e| format!("{stub}: {e}"))?,
+    };
     let b = psboot_formats::pe::build(&b, &parts).map_err(|e| format!("{stub}: {e}"))?;
     fs::write(out, b).map_err(|e| format!("{out}: {e}"))
 }
