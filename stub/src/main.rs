@@ -16,6 +16,7 @@ mod drivers;
 mod dt;
 mod efi;
 mod file;
+mod fs;
 #[cfg(target_arch = "x86_64")]
 mod handover;
 mod initrd;
@@ -84,6 +85,7 @@ fn main() {
     };
     step(1);
     let s = unsafe { run(image, st, START.load(Relaxed)) }.unwrap_or_else(|s| s);
+    unsafe { fs::driver::end() };
     step(6);
     STATUS.store(s.0, Relaxed);
 }
@@ -136,7 +138,10 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
         key.as_mut().zip(first).and_then(|(k, first)| unsafe { start_option(table, bs, li, k, &first, alone) });
     let dir = if role == Role::Loader { unsafe { vars::dir_option(bs, li) } } else { None };
     if let Some(asks) = &asks {
-        unsafe { drivers::load(table, bs, image, li, sb) };
+        unsafe {
+            drivers::load(table, bs, image, li, sb);
+            fs::driver::begin(bs, image);
+        }
         unsafe { console::set(table, bs, asks) };
     }
     if let Some((key, asks)) = key.as_mut().zip(asks.as_mut()).filter(|_| alone) {
@@ -444,7 +449,7 @@ unsafe fn line<P: IntoIterator<Item = u16>>(
 
 /// The profile an "@<n>" before the arguments chooses (else 0), and the arguments after it and one space.
 fn chosen(given: &[u16]) -> (usize, &[u16]) {
-    let digits = given.iter().skip(1).take_while(|c| (b'0' as u16..=b'9' as u16).contains(c)).count();
+    let digits = given.iter().skip(1).copied().take_while(|c| (b'0' as u16..=b'9' as u16).contains(c)).count();
     let rest = &given[(1 + digits).min(given.len())..];
     if given.first() != Some(&(b'@' as u16))
         || digits == 0

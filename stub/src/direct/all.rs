@@ -1,18 +1,17 @@
 //! All there is to boot, for the menu: the entries of every disk the firmware has, where nothing it does not read may
 //! have more; or what there is, where the stub is alone.
 use super::Why;
-use super::find::{Disk, GPT_START, Given, LUKS, List, Part, Source, TOPS, besides, from_top, on_gpt, pick, start_of};
+use super::find::{Disk, GPT_START, Given, LUKS, List, Part, Source, besides, on_gpt, pick, start_of};
 use super::loaders::{self, Found};
 use crate::devpath;
 use crate::efi::{self, Handles};
-use crate::file::{File, names};
+use crate::file::File;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use psboot_bootcfg::{grub, limine};
 use psboot_chain::load::Starts;
-use psboot_formats::bls::{ENTRY_DIRS, Entry, UKI_DIRS, options, root_of};
+use psboot_formats::bls::{Entry, options, root_of};
 use psboot_formats::fs::{Fs, PROBE, fs_in};
 use psboot_formats::gpt;
 use psboot_formats::loader::{Choice, Want};
@@ -132,6 +131,8 @@ struct Looked<'a> {
     /// What the firmware's boot options start; none: no boot loaders are to be shown.
     starts: Option<&'a [Starts]>,
     all: All,
+    /// Those that boot without entries, unless others' entries boot them.
+    bare: Vec<On>,
     doubts: Vec<Doubt>,
     /// There is LVM or a RAID.
     members: bool,
@@ -142,19 +143,14 @@ const MACOS: Why = "macOS, which psboot's Linux starts";
 const MACOS_LOADER: &str = "\\System\\Library\\CoreServices\\boot.efi";
 const TWO: Why = "two partitions with one GUID";
 const MEMBERS: Why = "LVM or a RAID whose volumes may have entries";
-const OTHERS: Why = "a system without entries, or a partition that the firmware does not read";
+const UNREAD: Why = "a partition that the firmware does not read";
+const BARE: Why = "a system without entries on a partition of another type or a disk without a GPT";
 
 impl Looked<'_> {
-    /// What the start `b` of a partition that has no entries says, with its file system in `root` where the firmware
+    /// What the start `b` of a partition that has nothing to show says, with its file system in `root` where the firmware
     /// reads it, as `volume`.
     fn other(&mut self, b: &[u8], volume: usize, why: Option<Why>) {
         let v = &self.all.volumes[volume];
-        // As psboot's Linux finds one: by GRUB's configuration, or kernels in /boot.
-        let kernels = |root: &File| {
-            grub::DIRS.iter().any(|d| root.has(&format!("{}\\grub.cfg", from_top(d))))
-                || names(self.bs, root, "\\boot", |n, is_dir| !is_dir && n.starts_with("vmlinuz"))
-                    .is_none_or(|v| !v.is_empty())
-        };
         let doubt = match (&v.fs, &v.root) {
             _ if b.starts_with(LUKS) => {
                 self.all.locked = true;
@@ -165,10 +161,10 @@ impl Looked<'_> {
                 None
             }
             (_, Some(root)) if root.has(MACOS_LOADER) => Some(MACOS),
-            (_, Some(root)) => why.or_else(|| kernels(root).then_some(OTHERS)),
+            (_, Some(_)) => why,
             // Blank, or one that psboot's Linux has no driver for either.
             (None, None) => None,
-            (Some(fs), None) => (!["ntfs", "exfat"].contains(&fs.kind)).then_some(why.unwrap_or(OTHERS)),
+            (Some(fs), None) => (!["ntfs", "exfat"].contains(&fs.kind)).then_some(why.unwrap_or(UNREAD)),
         };
         self.doubts.extend(doubt.map(|why| Doubt { volume, why }));
     }
@@ -181,11 +177,14 @@ impl Looked<'_> {
         for e in d.parts.iter().chain(others) {
             let b = d.first(e, PROBE).unwrap_or_default();
             let volume = self.all.volumes.len();
+            let part = unsafe { d.part(e, given, texts) };
+            let bare = if let Ok(None) = part { d.bare(e, texts) } else { Ok(None) };
+            // After these, which may have gone into a subvolume.
             let (dev, root) = d.root(e).unzip();
             let (uuid, label, disk) = (e.uuid.clone(), e.name.clone(), name.into());
             self.all.volumes.push(Volume { uuid, label, disk, fs: fs_in(&b), root });
             let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
-            match unsafe { d.part(e, given, texts) } {
+            match part {
                 Ok(Some(part)) if self.alone || gpt::TYPES.contains(&&e.kind[..]) => {
                     if !self.alone && self.all.on.iter().any(|on| on.part.uuid == part.uuid) {
                         return Err(TWO);
@@ -194,7 +193,12 @@ impl Looked<'_> {
                 }
                 // A USB drive's, say, whose type psboot-stub does not look at.
                 Ok(Some(_)) => return Err("entries on a partition of another type"),
-                Ok(None) => self.other(&b, volume, None),
+                Ok(None) => match bare {
+                    Ok(Some(part)) if self.alone || gpt::TYPES.contains(&&e.kind[..]) => {
+                        self.bare.push(On { part, volume, auto: None })
+                    }
+                    bare => self.other(&b, volume, bare.map_or_else(Some, |part| part.map(|_| BARE))),
+                },
                 Err(why) if !self.alone && boot && !b.starts_with(LUKS) => return Err(why),
                 Err(why) => self.other(&b, volume, Some(why)),
             }
@@ -226,25 +230,25 @@ impl Looked<'_> {
     /// A device `h` that is no partition of a GPT: a disk without a table, or a partition of an MBR's.
     unsafe fn loose(&mut self, h: Handle, given: &Given, texts: &mut usize) -> Result<(), Why> {
         let Some((b, _)) = (unsafe { start_of(self.bs, PROBE, h) }) else { return Ok(()) };
-        let root = unsafe { File::root(self.bs, h) };
-        if let Some(root) = unsafe { File::root(self.bs, h) }.filter(|_| self.alone) {
-            let path = unsafe { efi::device_path(self.bs, h) }.unwrap_or_default();
-            let list = Disk::with(self.bs, path, vec![], true).list((h, &root), None, given, texts)?;
-            if !list.is_empty() {
-                let part = Part { dev: h, uuid: String::new(), root, list };
-                self.all.order.push(self.all.on.len());
-                self.all.on.push(On { part, volume: self.all.volumes.len(), auto: None });
-            }
-        } else if let Some(root) = &root {
-            let any = |d: &&str| names(self.bs, root, &from_top(d), |_, is_dir| !is_dir).is_none_or(|v| !v.is_empty());
-            let conf = |p: &str| TOPS.iter().any(|top| root.has(&format!("{top}{}", from_top(p))));
-            if ENTRY_DIRS.iter().chain(&UKI_DIRS).any(any) || limine::PATHS.into_iter().any(conf) {
+        let path = unsafe { efi::device_path(self.bs, h) }.unwrap_or_default();
+        let d = Disk::with(self.bs, path, vec![], self.alone);
+        let (fs, volume, mut why) = (fs_in(&b), self.all.volumes.len(), None);
+        let part = |(root, list)| On { part: Part { dev: h, uuid: String::new(), root, list }, volume, auto: None };
+        if let Some(found) = d.loose(h, given, texts)? {
+            if !self.alone {
                 return Err("entries on a disk without a GPT");
             }
+            self.all.order.push(self.all.on.len());
+            self.all.on.push(part(found));
+        } else if let Some(root) = unsafe { File::root(self.bs, h) } {
+            match d.bare_on(h, root, fs.as_ref().map_or("", |f| &f.uuid), texts) {
+                Ok(Some(found)) if self.alone => self.bare.push(part(found)),
+                bare => why = bare.map_or_else(Some, |found| found.map(|_| BARE)),
+            }
         }
-        let volume = self.all.volumes.len();
-        self.all.volumes.push(Volume { fs: fs_in(&b), root, ..Default::default() });
-        self.other(&b, volume, None);
+        let root = unsafe { File::root(self.bs, h) };
+        self.all.volumes.push(Volume { fs, root, ..Default::default() });
+        self.other(&b, volume, why);
         let name = self.all.volumes[volume].name().to_string();
         unsafe { self.loaders(Some(h), volume, &name) };
         Ok(())
@@ -305,7 +309,7 @@ pub(super) unsafe fn all(bs: &BootServices, given: &Given, starts: Option<&[Star
     };
     let (on, volumes, order, loaders) = (vec![], vec![], vec![], vec![]);
     let none = All { on, volumes, order, default: 0, loaders, locked: false, files: count(bs)[0] };
-    let mut l = Looked { bs, alone, own, starts, all: none, doubts: vec![], members: false };
+    let mut l = Looked { bs, alone, own, starts, all: none, bare: vec![], doubts: vec![], members: false };
     let mut texts = psboot_formats::bls::TEXTS_MAX;
     match &disk {
         Some(disk) => unsafe { l.disk(disk, &name_of(disk.path, [].into_iter()), given, &mut texts) }?,
@@ -357,13 +361,21 @@ pub(super) unsafe fn all(bs: &BootServices, given: &Given, starts: Option<&[Star
     if alone && starts.is_some() {
         unsafe { l.macos() };
     }
-    let Looked { mut all, doubts, members, .. } = l;
+    let Looked { mut all, mut bare, doubts, members, .. } = l;
     programs::number(all.loaders.iter_mut().map(|f| &mut f.loader.id));
-    let mut roots: Vec<String> = vec![];
-    for on in &all.on {
-        for (_, e) in &on.part.list {
-            roots.extend(root_of(&options(e)).map(String::from).or(on.auto.clone()));
+    let roots_of = |on: &[On]| -> Vec<String> {
+        let of = |on: &On, e| root_of(&options(e)).map(String::from).or(on.auto.clone());
+        on.iter().flat_map(|on| on.part.list.iter().filter_map(move |(_, e)| of(on, e))).collect()
+    };
+    let mut roots = roots_of(&all.on);
+    bare.retain(|on| !roots.iter().any(|r| all.volumes[on.volume].is(r)));
+    roots.extend(roots_of(&bare));
+    for on in bare {
+        if !alone && all.on.iter().any(|o| o.part.uuid == on.part.uuid) {
+            return Err(TWO);
         }
+        all.order.push(all.on.len());
+        all.on.push(on);
     }
     // A root= that names nothing here is on a volume in LVM, a RAID or LUKS.
     if !alone && members && !roots.iter().any(|r| all.volume(r).is_none()) {

@@ -58,7 +58,7 @@ jobs:
           git ls-files "*.sh" | xargs shellcheck -x
       - name: The crates, as a user
         run: |
-          sh .github/apt.sh install e2fsprogs fdisk gdisk parted dosfstools cryptsetup-bin lvm2 exfatprogs ntfs-3g xorriso squashfs-tools wimtools
+          sh .github/apt.sh install e2fsprogs btrfs-progs xfsprogs fdisk gdisk parted dosfstools cryptsetup-bin lvm2 exfatprogs ntfs-3g xorriso squashfs-tools wimtools
           sh .github/rust.sh
           rustup component add rustfmt
           for m in Cargo.toml plugins/Cargo.toml stub/Cargo.toml winpe/Cargo.toml tests/driver/Cargo.toml tests/menu/Cargo.toml; do
@@ -271,7 +271,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || '' }}
       - name: Ubuntu's kernel, QEMU, busybox, Rust
         run: |
-          sh .github/apt.sh install qemu-system-x86 busybox-static e2fsprogs btrfs-progs zstd kmod xorriso cpio systemd-ukify \
+          sh .github/apt.sh install qemu-system-x86 busybox-static e2fsprogs btrfs-progs xfsprogs zstd kmod xorriso cpio systemd-ukify \
             systemd-boot-efi dosfstools mtools ovmf syslinux syslinux-common cryptsetup-bin lvm2 sbsigntool python3-virt-firmware \
             shim-signed wimtools swtpm efitools unzip
           sh .github/rust.sh
@@ -329,7 +329,7 @@ jobs:
       - name: tests/direct.sh, psboot-stub beside systemd-boot
         if: matrix.group == 'direct'
         run: |
-          # rEFInd's ext4 driver, without the package's own set up of a boot loader.
+          # rEFInd's ext4 driver, for systemd-boot and as one beside psboot's own, without the package's own set up of a boot loader.
           (cd work && sh ../.github/apt.sh download refind && dpkg-deb -x refind_*.deb refind)
           DRIVERS=work/refind/usr/share/refind/refind/drivers_x64 \
             PAD=tests/driver/target/x86_64-unknown-uefi/release/psboot-test-pad.efi \

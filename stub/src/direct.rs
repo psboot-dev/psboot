@@ -26,7 +26,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
-use find::{Disk, ELSEWHERE, Given, List, Part, TOPS, auto, besides, pick, windows};
+use find::{Disk, ELSEWHERE, Given, List, NONE, Part, TOPS, auto, besides, pick, windows};
 use load::{Ready, load, machine, measured, random};
 use loaders::Found;
 pub use options::LOCKDOWN;
@@ -343,6 +343,8 @@ unsafe fn chosen(
             unsafe { anywhere(bs, li, asks, &choice, (starts.as_deref(), &auto)) }?
         }
         Err(_) if alone => unsafe { anywhere(bs, li, asks, &choice, (starts.as_deref(), &auto)) }?,
+        // One without entries, then: as its menu, unless psboot's Linux may find more.
+        Err(NONE) => unsafe { anywhere(bs, li, asks, &choice, (starts.as_deref(), &auto)) }?,
         r => r?,
     };
     let Picked { n, at, mut parts, mut loaders } = picked;
@@ -407,6 +409,9 @@ unsafe fn on_disk(
     };
     let mut at = pick(&parts);
     if at == Err(ELSEWHERE) {
+        if parts.is_empty() {
+            return Err(NONE);
+        }
         for p in more {
             parts.push(p?);
         }
@@ -427,9 +432,15 @@ unsafe fn anywhere(
     choice: &Choice,
     (starts, auto): (Option<&[Starts]>, &[String]),
 ) -> Result<Picked, Why> {
-    let all = unsafe { all::all(bs, &given(bs, li, asks), starts, true) }?;
-    let at = all.pick(auto, choice).or(all.order.first().map(|&n| (n, all.default)));
-    let (n, at) = at.ok_or("no entries that the firmware finds")?;
+    let alone = asks.alone.is_some();
+    let all = unsafe { all::all(bs, &given(bs, li, asks), starts, alone) }?;
+    other_conf(li, asks, all.order.first().map(|&i| &all.on[i].part))?;
+    let at = all.pick(auto, choice);
+    if !alone && at.is_none() && (choice.entry.is_some() || !choice.default.is_empty()) {
+        return Err(ELSEWHERE);
+    }
+    let at = at.or(all.order.first().map(|&n| (n, all.default)));
+    let (n, at) = at.ok_or(if alone { "no entries that the firmware finds" } else { NONE })?;
     Ok(Picked { n, at, parts: all.on.into_iter().map(|on| on.part).collect(), loaders: all.loaders })
 }
 
