@@ -125,7 +125,7 @@ mod tests {
         // Come back from the restart, or `systemctl reboot --boot-loader-entry=`.
         assert!(!due(Some(MENU_ASKED), true));
         // psboot.direct=0: no reason; a menu that is always psboot's Linux's, U-Boot, a start that failed: their own.
-        assert!(!due(None, false) && !due(Some("the menu always shows: a menu in text"), false));
+        assert!(!due(None, false) && !due(Some("the menu always shows: the firmware has no screen"), false));
         assert!(!due(Some("a.conf did not start (0x1)"), false));
     }
 

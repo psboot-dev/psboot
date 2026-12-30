@@ -55,31 +55,31 @@ Their ids are `auto-windows` and `auto-<path>` (`auto-efi-refind-refind_x64.efi`
 
 ## Without psboot's Linux
 
+Before any boot psboot-stub enrolls the Secure Boot keys that `secure-boot-enroll` has it.
+
 psboot-stub starts the entry itself (`direct` in [Options](options.md)), and does what systemd-boot does: the same
 entry, command line, initrds, DeviceTree, counted boot, random seed and variables. `tests/direct.sh` boots one disk
 with both and compares them.
 
 The menu is psboot-stub's too, the same as that of psboot's Linux and by the same code, with the entries of every disk:
-psboot's own first, then USB and other removable drives, then the rest. Advanced, an entry's editor, the command line,
-a LUKS volume to unlock and an entry that it does not start open in psboot's Linux, which starts then
-behind this menu's picture; of the keys pressed meanwhile the arrows count, once it has the keyboard. That
-shows its own menu instead of this one with a game pad, `psboot.ui=text`, loader.conf's `beep`, a plugin (`.psb`)
-or `connection.json` in psboot's directory, no graphics or no keyboard from the firmware (a tablet: touch alone
-does not do), a screen higher than wide without `psboot.rotate=` (a handheld's panel, which Linux knows how to
-turn), U-Boot, macOS on a volume that the firmware reads, or where only it can tell whether there is more to boot:
-LVM or a RAID that no entry's `root=` is on, a file system that the firmware does not read and no entry's `root=`
-names (a `/home` of its own, unless its partition has the type for that), two disks with the same GUIDs, a live
-image. psboot's log says why. An OS's logo is on its root: where the firmware does not read that, the menu here has
-the one kept in `psboot/cache/icons/` ([what psboot writes](install.md#what-psboot-writes)), else the OS's letter,
-or an icon pack's icon ([themes](themes.md)).
+psboot's own first, then USB and other removable drives, then the rest. Advanced, an entry's editor, the command line, a
+LUKS volume to unlock and an entry that it does not start open in psboot's Linux, which starts then behind this menu's
+picture; of the keys pressed meanwhile the arrows count, once it has the keyboard. That shows its own menu instead of
+this one with a game pad, a plugin (`.psb`) or `connection.json` in psboot's directory, no graphics or no keyboard from
+the firmware (a tablet: touch alone does not do), a screen higher than wide without `psboot.rotate=` (a handheld's
+panel, which Linux knows how to turn), U-Boot, macOS on a volume that the firmware reads, or where only it can tell
+whether there is more to boot: LVM or a RAID that no entry's `root=` is on, a file system that the firmware does not
+read and no entry's `root=` names (a `/home` of its own, unless its partition has the type for that), two disks with the
+same GUIDs, a live image. psboot's log says why. An OS's logo is on its root: where the firmware does not read that, the
+menu here has the one kept in `psboot/cache/icons/` ([what psboot writes](install.md#what-psboot-writes)), else the OS's
+letter, or an icon pack's icon ([themes](themes.md)).
 
-Without `psboot/linux-<arch>.efi` (`psbootctl install --no-linux`, or one that the firmware refuses) all of that is
-left to psboot-stub: it shows its own menu, and starts what it reads, as systemd-boot does. That is with the entry's
-editor, a menu in text (`psboot.ui=text`, or no graphics), `beep`, Secure Boot keys from `loader/keys/` (Advanced, or
-`secure-boot-enroll`), `efi-next-boot`, `uki-url`, macOS, `LoaderEntrySysFail`, and the settings and entries of a VM's
-SMBIOS (`io.systemd.boot.*`), which a confidential VM takes none of. Other than in systemd-boot, there is no editor under
-Secure Boot, and `r` and `R` do nothing. There is no shell, plugin, theme, pad, LUKS, LVM or RAID then, and Advanced has
-only the keys, the firmware's setup, restart and shut down.
+Without `psboot/linux-<arch>.efi` (`psbootctl install --no-linux`, or one that the firmware refuses) all of that is left
+to psboot-stub: it shows its own menu, and starts what it reads, as systemd-boot does. That is with the entry's editor,
+a menu in text without graphics, Secure Boot keys from `loader/keys/` in it, `efi-next-boot`, `uki-url`, macOS, and the
+settings and entries of a VM's SMBIOS (`io.systemd.boot.*`), which a confidential VM takes none of. Other than in
+systemd-boot, there is no editor under Secure Boot. There is no shell, plugin, theme, pad, LUKS, LVM or RAID then, and
+Advanced has only the keys, the firmware's setup, restart and shut down.
 
 Without a menu it looks where psboot's Linux does on psboot's disk, of whatever kind: every XBOOTLDR, ESP, root and
 Linux data partition, in that order, at the top and in `/boot`, of a btrfs in its default subvolume, then in the others at
@@ -114,17 +114,17 @@ The same entry differs with the way it boots. psboot-stub starts it without a me
 does from its menu, with options for one boot and where the firmware finds no keyboard (with `psboot.menu=0` or
 `timeout menu-disabled` none is needed):
 
-- PCR 1, 5 and 11 are the same both ways. PCR 4, 9 and 12 are not (the firmware measures the OS's kernel, psboot's
-  Linux each plugin), nor under Secure Boot PCR 7 when another key signed the OS's kernel than psboot.efi. When the
-  menu of psboot's Linux was asked for by a held key or for one boot, or opened from psboot-stub's, or has a menu that
-  always shows for what is attached (a game pad, a drive with LVM or a live image), and the TPM opens a LUKS2 volume by
-  one of these PCRs (`systemd-cryptenroll`; a signed or pcrlock policy counts), it restarts for psboot-stub to start the
-  entry picked, with the PCRs of a boot without a menu. That is one restart more at every boot with a pad or such a
-  drive that stays. It does not restart for an entry that was edited or that psboot-stub does not start, options for one
-  boot, or an entry picked after an EFI program or another entry came back to psboot-stub's menu, nor where every menu
-  is that of psboot's Linux: `psboot.ui=text`, `beep`, a plugin or `connection.json`, no graphics, a screen higher than
-  wide, no keyboard. Where one of these must not ask some of the time, or the restarts are too many, a disk bound to one
-  of these PCRs needs `psboot.direct=0`, so that every boot goes one way
+- PCR 1, 5 and 11 are the same both ways. PCR 4, 9 and 12 are not (the firmware measures the OS's kernel, psboot's Linux
+  each plugin), nor under Secure Boot PCR 7 when another key signed the OS's kernel than psboot.efi. When the menu of
+  psboot's Linux was asked for by a held key or for one boot, or opened from psboot-stub's, or has a menu that always
+  shows for what is attached (a game pad, a drive with LVM or a live image), and the TPM opens a LUKS2 volume by one of
+  these PCRs (`systemd-cryptenroll`; a signed or pcrlock policy counts), it restarts for psboot-stub to start the entry
+  picked, with the PCRs of a boot without a menu. That is one restart more at every boot with a pad or such a drive that
+  stays. It does not restart for an entry that was edited or that psboot-stub does not start, options for one boot, or
+  an entry picked after an EFI program or another entry came back to psboot-stub's menu, nor where every menu is that of
+  psboot's Linux: a plugin or `connection.json`, no graphics, a screen higher than wide, no keyboard. Where one of these
+  must not ask some of the time, or the restarts are too many, a disk bound to one of these PCRs needs
+  `psboot.direct=0`, so that every boot goes one way
 - what psboot's Linux measures is not in the firmware's event log, as Linux cannot add to it: a replay of the log
   (`systemd-pcrlock`, `tpm2_eventlog`) does not give the PCRs' values
 - an entry without `root=` gets one from psboot's Linux, by the partition's type, and none from psboot-stub: its

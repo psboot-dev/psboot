@@ -617,7 +617,7 @@ broken() { # <what of the firmware is>
 case_broken_screen() { # one without a mode, though it names a size
     menu ret
     broken gop
-    STEPS="" WANT="psboot the menu always shows: a menu in text"
+    STEPS="" WANT="psboot the menu always shows: the firmware has no screen"
 }
 case_broken_reads() { # files that read in small pieces only
     case_default
@@ -986,6 +986,10 @@ case_split_alone_text() { # on a serial line, without a screen
     boots b.conf
     FOUND[0]+=" z"
 }
+case_sysfail() { # and with it
+    case_split_alone_sysfail
+    PSBOOT_EFI="$W/psboot.efi"
+}
 enrolls() { # <name> [<line of loader.conf>...]: keys of this name, in setup mode
     local v
     mkdir -p "$E/loader/keys/$1"
@@ -997,6 +1001,10 @@ enrolls() { # <name> [<line of loader.conf>...]: keys of this name, in setup mod
 case_split_alone_enroll() { # before anything boots, in a virtual machine
     case_order
     enrolls auto
+}
+case_enroll() { # and with it
+    case_split_alone_enroll
+    PSBOOT_EFI="$W/psboot.efi"
 }
 case_split_alone_enroll_menu() { # from the menu
     menu right,ret,right,ret
@@ -1110,9 +1118,11 @@ case_split_alone_loader_usb() { # by its id, on another disk
     split
 }
 case_menu_text() {
-    menu ret
+    menu right,ret
     entry "$E/psboot/config" "psboot.ui=text"
-    WANT="psboot the menu always shows: a menu in text"
+    entry "$E/loader/loader.conf" "timeout menu-force" "beep yes"
+    TEXT=1
+    boots b.conf
 }
 case_menu_upright() { # a handheld's panel: the firmware does not say how it is turned
     menu ret
@@ -1284,7 +1294,7 @@ still() {
     while [ $((n += 1)) -le "$1" ]; do
         if [ "$SCREEN" = none ]; then cp "$d/serial" "$d/look"; else look look; fi
         sleep 0.5
-        { [ "$SCREEN" = none ] || [ "$(tail -c +6017 "$d/look" 2> /dev/null | head -c 3 | od -An -tx1 | tr -d " ")" != 000000 ]; } &&
+        { [ -n "$TEXT" ] || [ "$SCREEN" = none ] || [ "$(tail -c +6017 "$d/look" 2> /dev/null | head -c 3 | od -An -tx1 | tr -d " ")" != 000000 ]; } &&
             ! cmp -s "$d/look" "$d/still" && cmp -s "$d/look" "$d/last" && break
         cp "$d/look" "$d/last" 2> /dev/null || :
     done
@@ -1323,7 +1333,7 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED="" USB="" TABLE=1 SCREEN="" RESTART=""
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED="" USB="" TABLE=1 SCREEN="" TEXT="" RESTART=""
     local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() MORE=() OPTIONS=() ORDER="" json=() v
     mkdir -p "$E" "$X"
     "case_$1" "$1"

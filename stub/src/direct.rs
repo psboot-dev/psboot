@@ -33,7 +33,7 @@ pub use options::LOCKDOWN;
 use options::{Options, allowed};
 use psboot_chain::load::Starts;
 use psboot_formats::bls::{ASKS, entry_file, loader_id_by, plain};
-use psboot_formats::loader::{self, Choice, MENU_ASKED, MENU_GIVEN, Mode};
+use psboot_formats::loader::{self, Choice, MENU_ASKED, MENU_GIVEN};
 use psboot_formats::programs::OSX;
 use psboot_formats::psb::{TAIL, unmenued};
 use psboot_formats::uki;
@@ -71,6 +71,15 @@ fn extended(bs: &BootServices, root: &File) -> bool {
     })
 }
 
+/// What comes before any boot: Secure Boot keys to enroll by themselves.
+#[cfg_attr(not(target_os = "uefi"), allow(unused_variables))]
+pub unsafe fn first(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, asks: &Asks) {
+    #[cfg(target_os = "uefi")]
+    unsafe {
+        enroll::auto(st, bs, li, asks)
+    };
+}
+
 /// Starts the OS, if it may from here. When this returns psboot's Linux is to start, with this word on its command line:
 /// for its menu after an OS that came back or a `key`, or what the menu here leaves to it.
 pub unsafe fn boot(
@@ -102,10 +111,6 @@ pub unsafe fn alone(
     asks: &mut Asks,
     key: &mut Key,
 ) -> Status {
-    #[cfg(target_os = "uefi")]
-    unsafe {
-        enroll::auto(st, bs, li, asks)
-    };
     let failed = |r: Result<_, Why>| r.err().unwrap_or_default();
     // What failed of psboot's Linux is to be seen.
     let menu_first = key.menu != Shows::No || asks.alone.as_ref().is_some_and(|why| !why.is_empty());
@@ -270,17 +275,11 @@ unsafe fn for_linux(
     if unsafe { vars::read(st, &efi::PSBOOT, "PsbootOptionsOneShot") }.is_some() {
         return Err("PsbootOptionsOneShot");
     }
-    if unsafe { vars::text(st, "LoaderSysFailReason") }.is_some() {
-        return Err("the firmware's last update failed");
-    }
     if machine.iter().any(|s| s.windows(15).any(|w| w == b"io.systemd.boot")) {
         return Err("SMBIOS has settings for the boot loader");
     }
     if extended(bs, esp) {
         return Err("a plugin it may need, or a kernel, in psboot's directory");
-    }
-    if asks.conf.enroll.mode != Mode::Off && efi::setup_mode(st) && esp.has("\\loader\\keys") {
-        return Err("Secure Boot keys to enroll");
     }
     Ok(())
 }
