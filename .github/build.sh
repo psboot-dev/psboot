@@ -14,6 +14,7 @@ case "$what" in
 tools)
     sh .github/apt.sh install busybox-static zstd zip kmod libnl-3-dev libnl-genl-3-dev libssl-dev libzstd-dev \
         zlib1g-dev pkg-config bison flex bc libelf-dev musl-tools "$@"
+    sh .github/baseline.sh
     sh .github/rust.sh
     sh .github/key.sh "$arch" >> "${GITHUB_OUTPUT:-/dev/stdout}"
     ;;

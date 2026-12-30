@@ -1,4 +1,5 @@
 cca84c7cf53926781386570f227469451fe18ac1c76a5eda8e7f7a77eef54f51  .github/apt.sh
+0cb8c1983231cce7b7ee682cbd19ecb28088745c5d3df2c918c468e94c4850ee  .github/baseline.sh
 02d04f717bbfa4d4e581b20ad6ca2b409b259402042fa2d3c2cdb396b6e2f181  .github/bump-pr.sh
 9d8de6ef0f5a1a9d928e1ffa9f6f0eb19d51e28d5c573693042b32ba5dba9ef2  .github/changes.sh
 02a854f5c3bac2682089291dd2d3c8ef1a75d2dc8b5ca0433c6b7d1ee73d5dd5  .github/rust.sh
