@@ -30,6 +30,23 @@ if [ "$ARCH" != aarch64 ] && group misc; then
     # Both are one item in the menu, of the first; the other is among its versions.
     WRITTEN="$W/deb.img" KEYS=m STEPS="psboot: Debian GNU/Linux: 2 versions:down,ret" \
         run versions "PSBOOT-QEMU-FINAL.* root=UUID=$U ro .*psboot-test=unlisted-2 single" "psboot.root=LABEL=kdeb"
+    # A boot partition with Limine's configuration and the kernel, one file of it named by the partition's GUID.
+    U=6b6f6f74-0000-4000-8000-000000000003
+    fat_disk "$W/limine.img" 160 KLIMINE
+    sfdisk -q --part-uuid "$W/limine.img" 1 "$U"
+    limine_entry() { # <name> <psboot-test value>
+        printf '//%s\nprotocol: linux\npath: boot():/vmlinuz\nmodule_path: guid(%s):/final.img\ncmdline: %s psboot-test=%s\n' \
+            "$1" "$U" "console=$CON" "$2"
+    }
+    {
+        printf '%s\n' "default_entry: Test OS/Snapshots/one" "/+Test OS"
+        limine_entry linux limine-1
+        printf '%s\n' "//Snapshots"
+        limine_entry /one limine-2
+    } > "$W/limine.conf"
+    mcopy -i "$W/limine.img@@1M" "$VMLINUZ" ::/vmlinuz
+    mcopy -i "$W/limine.img@@1M" "$W/final.img" "$W/limine.conf" ::/
+    WRITTEN="$W/limine.img" run limine "PSBOOT-QEMU-FINAL.*psboot-test=limine-2" "psboot.root=LABEL=KLIMINE"
 fi
 # The boot's times as systemd-analyze reads them where there is no ACPI FPDT: psboot-stub's start, then the entry's
 # kernel's, which psboot sets.

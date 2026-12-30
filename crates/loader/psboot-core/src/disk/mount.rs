@@ -60,6 +60,14 @@ pub fn whole(at: &Path) -> Option<(String, Option<String>)> {
     Some((fs.uuid, subvolume_in(&info, at)))
 }
 
+/// Whether the file system mounted on `at`, or its partition, has the UUID `id`.
+pub fn is(at: &Path, id: &str) -> bool {
+    let info = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    let Some(dev) = device_in(&info, at) else { return false };
+    probe(&dev).is_some_and(|f| f.uuid.eq_ignore_ascii_case(id))
+        || super::node(&format!("PARTUUID={id}")).is_some_and(|d| d == dev)
+}
+
 /// What `read` finds on an ESP, mounted for it, of the disk that the file system mounted on `at` is on: the first that has
 /// it.
 pub fn on_esp<T>(at: &Path, read: &dyn Fn(&Path) -> Option<T>) -> Option<T> {

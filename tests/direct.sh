@@ -283,6 +283,20 @@ case_root_grub() { # GRUB's root, as bootc installs one, whose bootc then looks 
     entry "$E/EFI/os/grub.cfg" "configfile /boot/grub2/grub.cfg"
     FOUND+=("systemd-boot=0")
 }
+case_limine() { # Limine's: the default one, in a directory, with a macro and a file's hash
+    kernel "$E"
+    entry "$E/limine.conf" "default_entry: 3" "\${CONSOLE}=console=ttyS0" "/+OS" \
+        "    //old" "    protocol: linux" "    path: boot():/vmlinuz" "    cmdline: \${CONSOLE} old" \
+        "    //new" "    protocol: linux" "    path: boot():/vmlinuz#$(b2sum "$E/vmlinuz" | cut -c1-128)" \
+        "    cmdline: \${CONSOLE} new" "    module_path: boot():/initrd-1" "    module_path: boot():/initrd-2"
+    WANT=boots FOUND=("cmdline=console=ttyS0 new" "initrds=initrd-1 initrd-2" "LoaderEntries=os.old os.new auto-reboot-to-firmware-setup" "LoaderEntrySelected=os.new")
+}
+case_limine_uki() { # a UKI in systemd-boot's directory, with the arguments Limine has for it
+    mkdir -p "$E/EFI/Linux"
+    cp "$W/uki-1.efi" "$W/uki-2.efi" "$E/EFI/Linux/"
+    entry "$E/limine.conf" "/OS" "protocol: efi" "path: boot():/EFI/Linux/uki-1.efi" "cmdline: console=ttyS0 limine"
+    WANT=boots FOUND=("cmdline=console=ttyS0 limine" "LoaderEntries=os uki-2.efi auto-reboot-to-firmware-setup" "LoaderEntrySelected=os")
+}
 case_root_grub_usb() { # beside another disk, whose entries are systemd-boot's
     case_root_grub "$1"
     CLONE="$W/$1/clone"

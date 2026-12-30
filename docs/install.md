@@ -98,13 +98,20 @@ its version, only from `EFI/BOOT`.
 
 Under Secure Boot psboot boots only signed kernels, and with a TPM it measures what it boots as systemd-boot and
 systemd-stub do; when a measurement fails, nothing sealed to those PCRs opens. A kernel enrolled by its hash (in `db` or
-with MokManager) starts only from psboot-stub, without a menu or from its own: psboot's Linux needs a signature. A
-file system without BLS entries or unified kernel images is offered too: the Linux entries of its `grub.cfg`,
-else the kernels in its `/boot` beside their initrds (`auto-linux-<kernel file>`, the same kernel again `…@2`).
+with MokManager) starts only from psboot-stub, without a menu or from its own: psboot's Linux needs a signature.
+
+A file system without BLS entries is offered too:
+
+- one with a `limine.conf`: its `linux` and `efi` entries whose files are on the same partition, snapshots among them,
+  by the ids Limine gives them, in lower case (`arch-linux.linux`). A unified kernel image gets its `cmdline`. The hashes
+  after its paths are not checked: under Secure Boot the signatures are. Remove the file with Limine
+- one without unified kernel images either: the Linux entries of its `grub.cfg`, else the kernels in its `/boot` beside
+  their initrds (`auto-linux-<kernel file>`, the same kernel again `…@2`)
 
 Entries that boot one system, its root the same, are one in the menu: its images to go back to and its other kernels.
 It boots the one that is the default, else the first; `m`, R1 on a pad or, where the entries are one row, down opens
-the others. Where `bootctl set-default`, loader.conf and `psboot.entry=` name none, the default is GRUB's: what its
+the others. Where `bootctl set-default`, loader.conf and `psboot.entry=` name none, the default is `limine.conf`'s
+`default_entry` (`remember_last_entry` does not count: `default @saved` in loader.conf is psboot's) or GRUB's: what its
 `grub.cfg` sets, mostly what `grubby --set-default` or `grub2-set-default` saved; one it sets under a condition
 (greenboot's rollback) does not count. For one boot use `systemctl reboot --boot-loader-entry=` or
 `psbootctl once psboot.entry=`: `grub-reboot` does not count. Systems in subvolumes or ostree
