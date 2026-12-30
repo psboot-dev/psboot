@@ -105,6 +105,9 @@ pub trait Plugin: Sync {
         false
     }
 
+    /// A menu will show, and its drivers load: before the disks are scanned when psboot.menu= asks for it, else after.
+    fn menu(&self) {}
+
     /// The root found to boot, before psboot reads what bootctl and systemctl asked of this boot ([`bli`](crate::bli)).
     fn found(&self, _dev: &Path) {}
 

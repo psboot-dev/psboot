@@ -31,8 +31,12 @@ const PSM_CTRL: u16 = 0x11;
 const PSM_INTR: u16 = 0x13;
 
 static STATUS: Mutex<String> = Mutex::new(String::new());
-/// Pads that may connect, the ones with pairings: their addresses and names.
-static PEERS: Mutex<Vec<([u8; 6], String)>> = Mutex::new(vec![]);
+/// The pairings, and the adapters that have them.
+struct Keys {
+    keys: Vec<Key>,
+    up: Vec<u16>,
+}
+static KEYS: Mutex<Keys> = Mutex::new(Keys { keys: vec![], up: vec![] });
 /// Devices connected now that are no pads, by their class.
 static OTHERS: Mutex<Vec<[u8; 6]>> = Mutex::new(vec![]);
 /// Pads connected now.
@@ -62,17 +66,38 @@ fn fail(s: String) {
     set(s);
 }
 
+/// Pairings, before [`start`] or after it; of a pad's the first stays.
+pub fn pair(keys: Vec<Key>) {
+    let (up, all) = {
+        let mut k = KEYS.lock().unwrap();
+        let had = k.keys.len();
+        for new in keys {
+            if !k.keys.iter().any(|x| x.peer == new.peer) {
+                k.keys.push(new);
+            }
+        }
+        if k.keys.len() == had {
+            return;
+        }
+        (k.up.clone(), link_keys(&k.keys))
+    };
+    if !up.is_empty()
+        && let Err(e) = Mgmt::open().and_then(|m| load_keys(&m, &up, &all))
+    {
+        fail(format!("pairings: {e}"));
+    }
+}
+
 /// Lets paired pads connect, in the background, until the kexec.
 /// `load` loads the adapter's driver; it returns the modules that failed.
-pub fn start<F: Fn() -> Vec<String> + Send + Copy + 'static>(keys: Vec<Key>, load: F) {
-    *PEERS.lock().unwrap() = keys.iter().map(|k| (k.peer, k.name.clone())).collect();
+pub fn start<F: Fn() -> Vec<String> + Send + Copy + 'static>(load: F) {
     set("loading the driver".into());
     thread::spawn(move || {
         let failed = load();
         if !failed.is_empty() {
             fail(format!("could not load {}", failed.join(", ")));
         }
-        if let Err(e) = run(&keys, load) {
+        if let Err(e) = run(load) {
             fail(format!("{e}"));
         }
     });
@@ -81,12 +106,12 @@ pub fn start<F: Fn() -> Vec<String> + Send + Copy + 'static>(keys: Vec<Key>, loa
 /// The devices with pairings: what each is called, else its address, and whether it is connected now.
 pub fn peers() -> Vec<(String, bool)> {
     let on = PADS.lock().map(|p| p.clone()).unwrap_or_default();
-    let named = |(a, n): &([u8; 6], String)| (if n.is_empty() { show(*a) } else { n.clone() }, on.contains(a));
-    PEERS.lock().map(|p| p.iter().map(named).collect()).unwrap_or_default()
+    let named = |k: &Key| (if k.name.is_empty() { show(k.peer) } else { k.name.clone() }, on.contains(&k.peer));
+    KEYS.lock().map(|k| k.keys.iter().map(named).collect()).unwrap_or_default()
 }
 
 pub fn paired() -> usize {
-    PEERS.lock().map_or(0, |p| p.len())
+    KEYS.lock().map_or(0, |k| k.keys.len())
 }
 
 pub fn pads() -> usize {
@@ -191,10 +216,27 @@ fn revive(load: &impl Fn() -> Vec<String>) {
     load();
 }
 
+/// LOAD_LINK_KEYS' parameters.
+fn link_keys(keys: &[Key]) -> Vec<u8> {
+    let mut p = vec![0];
+    p.extend((keys.len() as u16).to_le_bytes());
+    for k in keys {
+        p.extend(k.peer);
+        p.extend([0, k.kind]);
+        p.extend(k.val);
+        p.push(0);
+    }
+    p
+}
+
+fn load_keys(m: &Mgmt, adapters: &[u16], keys: &[u8]) -> io::Result<()> {
+    adapters.iter().try_for_each(|&i| m.cmd(mgmt::LOAD_LINK_KEYS, i, keys).map(drop))
+}
+
 /// A pad's address and its HID channels.
 type Channels = ([u8; 6], OwnedFd, OwnedFd);
 
-fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
+fn run(load: impl Fn() -> Vec<String>) -> io::Result<()> {
     let start = Instant::now();
     set("waiting for the adapter".into());
     let mut reset = false;
@@ -206,7 +248,7 @@ fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
                 reset = true;
                 revive(&load);
             }
-            Err(_) => sleep(Duration::from_millis(500)),
+            Err(_) => sleep(Duration::from_millis(50)),
         }
     };
     let shown = |indexes: &[u16]| {
@@ -214,6 +256,7 @@ fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
         format!("adapter {}", a.join(", "))
     };
     // Nothing could connect: the adapters stay off.
+    let keys = KEYS.lock().unwrap().keys.clone();
     if keys.is_empty() {
         set(format!("no pairings yet ({})", shown(&all)));
         return Ok(());
@@ -222,14 +265,7 @@ fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
     thread::spawn(|| sdp_server().map_err(|e| note(format!("no SDP server: {e}"))));
     let hid = Some(BT_SECURITY_MEDIUM);
     let (ctrl, intr) = (listen(PSM_CTRL, hid)?, listen(PSM_INTR, hid)?);
-    let mut p = vec![0];
-    p.extend((keys.len() as u16).to_le_bytes());
-    for k in keys {
-        p.extend(k.peer);
-        p.extend([0, k.kind]);
-        p.extend(k.val);
-        p.push(0);
-    }
+    let p = link_keys(&keys);
     // A pairing does not say which controller it was made with: each one takes them all.
     let mut up = vec![];
     let mut failure = None;
@@ -255,7 +291,16 @@ fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
     if up.is_empty() {
         return Err(failure.unwrap_or_else(|| io::Error::other("no adapter")));
     }
-    let paired: Vec<String> = keys.iter().map(|k| show(k.peer)).collect();
+    let all = {
+        let mut k = KEYS.lock().unwrap();
+        k.up.clone_from(&up);
+        k.keys.clone()
+    };
+    // Pairings that came meanwhile.
+    if all.len() != keys.len() {
+        load_keys(&m, &up, &link_keys(&all))?;
+    }
+    let paired: Vec<String> = all.iter().map(|k| show(k.peer)).collect();
     set(format!("{} paired, switch the pad on ({})", paired.join(", "), shown(&up)));
     let mut waiting: Vec<(OwnedFd, [u8; 6])> = vec![];
     let kept: Arc<Mutex<Vec<Channels>>> = Arc::default();
@@ -322,7 +367,7 @@ fn run(keys: &[Key], load: impl Fn() -> Vec<String>) -> io::Result<()> {
 }
 
 fn name(peer: [u8; 6]) -> Option<String> {
-    PEERS.lock().unwrap().iter().find(|p| p.0 == peer).map(|p| p.1.clone())
+    KEYS.lock().unwrap().keys.iter().find(|k| k.peer == peer).map(|k| k.name.clone())
 }
 
 fn connected(peer: [u8; 6]) {

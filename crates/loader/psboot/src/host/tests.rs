@@ -10,11 +10,12 @@ use std::time::Duration;
 
 /// The hooks only [`crate::run`] and [`crate::boot::launch`] call, or the menu's screen, or [`crate::setup`], which
 /// unmounts /mnt: implemented below, so their signatures are pinned, but not called.
-const PINNED: [&str; 19] = [
+const PINNED: [&str; 20] = [
     "not_passed",
     "early",
     "home",
     "disk_rank",
+    "menu",
     "found",
     "find_root",
     "scanning",
@@ -141,6 +142,10 @@ impl Plugin for Hooks {
 
     fn found(&self, _dev: &Path) {
         called("found");
+    }
+
+    fn menu(&self) {
+        called("menu");
     }
 
     fn find_root(&self, _o: &Opts) -> Option<PathBuf> {
