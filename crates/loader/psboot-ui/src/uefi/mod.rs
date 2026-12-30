@@ -1,6 +1,7 @@
-//! The firmware's side of the menu: the picture through GOP, the firmware's keyboard and pointers. Without a screen
-//! there is no menu here, and nothing is said in text: psboot's Linux has those.
+//! The firmware's side of the menu: the picture through GOP or text on the firmware's console, which a serial line has
+//! too, and the firmware's keyboard and pointers.
 use crate::line::History;
+use crate::theme;
 use std::io;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,7 +9,9 @@ use uefi_raw::table::boot::BootServices;
 use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Guid, Handle, Status};
 
+pub(crate) mod beep;
 mod clock;
+mod con;
 #[cfg(feature = "svg")]
 pub(crate) mod draw_svg;
 pub(crate) mod files;
@@ -17,7 +20,8 @@ mod inputs;
 mod seed;
 
 pub(crate) use clock::Instant;
-pub(crate) use gop::{Pixels, connected};
+pub(crate) use con::{Tty, size};
+pub(crate) use gop::Pixels;
 pub use inputs::typed_before;
 pub(crate) use inputs::{Inputs, Term};
 pub(crate) use psboot_rt::kernel_option as option;
@@ -50,29 +54,22 @@ fn protocol<T>(h: Handle, guid: &Guid) -> Option<*mut T> {
     (s == Status::SUCCESS && !p.is_null()).then_some(p.cast())
 }
 
-/// No terminal.
-pub(crate) struct Tty;
-
-impl io::Write for Tty {
-    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-        Ok(b.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
+/// Whether the menu is a picture.
+fn pictured() -> bool {
+    gop::there() && theme::in_text().is_none()
 }
 
-pub(crate) fn size(_: &Tty) -> (usize, usize) {
-    (25, 80)
+/// Whether there is something to show the menu on.
+pub(crate) fn connected() -> bool {
+    gop::there() || con::there()
 }
 
 pub(crate) fn menu_tty() -> Option<(Tty, bool)> {
-    connected().then_some((Tty, true))
+    connected().then(|| (Tty::new(), gop::there()))
 }
 
 pub(crate) fn screen_tty() -> io::Result<Tty> {
-    Ok(Tty)
+    Ok(Tty::new())
 }
 
 pub(crate) fn console_tty() -> io::Result<Tty> {
@@ -84,7 +81,7 @@ pub(crate) fn serial() -> bool {
 }
 
 pub(crate) fn screen(_: &Tty) -> Option<Pixels> {
-    Pixels::open()
+    pictured().then(Pixels::open).flatten()
 }
 
 pub(crate) static QUIET: AtomicBool = AtomicBool::new(false);
@@ -118,12 +115,6 @@ impl Stdin {
     pub(crate) fn piped(_: &str) -> Option<String> {
         None
     }
-}
-
-/// No speaker.
-pub(crate) mod beep {
-    pub(crate) fn beep(_: usize) {}
-    pub(crate) fn stop() {}
 }
 
 /// No log over a boot logo: the last picture stays until the kernel that boots draws.

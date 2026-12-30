@@ -306,8 +306,8 @@ enum Pick {
 /// Why the menu is that of psboot's Linux whatever is attached: `esp` is psboot's partition.
 pub(super) fn settled(bs: &BootServices, asks: &Asks, esp: &File) -> Option<Why> {
     match () {
-        _ if !console::has_screen(bs) => Some("a menu in text"),
         _ if asks.alone.is_some() => None,
+        _ if !console::has_screen(bs) => Some("a menu in text"),
         _ if asks.words().any(|w| w == "psboot.ui=text") => Some("a menu in text"),
         _ if asks.conf.beep => Some("a menu that beeps"),
         _ if console::upright(bs) && !asks.words().any(|w| w.starts_with("psboot.rotate=")) => {
@@ -341,6 +341,7 @@ pub(super) unsafe fn show(
     let words: Vec<&str> = asks.words().collect();
     psboot_rt::set_kernel_cmdline(&words.join(" "));
     psboot_rt::hush_by_default();
+    ui::beeps(asks.conf.beep);
     let given = words.iter().any(|w| w.starts_with("psboot.menu="));
     // Gone before the look at every disk, which hangs on some machine: the next start is an ordinary one then. Back for
     // psboot's Linux, whose menu it is after all.
