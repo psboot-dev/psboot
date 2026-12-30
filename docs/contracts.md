@@ -96,6 +96,12 @@ Bluetooth pairings and Wi-Fi networks handed to psboot (`crates/loader/psboot/sr
   or Bluetooth pairings. Before it boots an OS on its own kernel it deletes `/psboot/connection.json`,
   `/etc/psboot/connection.json` and `/etc/psboot/authorized_keys`.
 
+## psboot/kept-by, 1
+
+On an ESP, by a platform's tool that boot code outside UEFI depends on: a BIOS PC's MBR knows where `psboot.efi` is on
+the disk. Its first word is the tool's name, `psboot-bios`. Then `psbootctl install`, `update` and `remove` leave
+`EFI/psboot/psboot.efi` as it is and name the tool, which takes the same three commands.
+
 ## psboot-build's sets, 1
 
 What psboot's initramfs and each plugin hold: `crates/tools/psboot-build/sets/<name>/` (`Set::parse` in psboot-build).
@@ -131,7 +137,6 @@ What psboot's initramfs and each plugin hold: `crates/tools/psboot-build/sets/<n
 | `net` | |
 | `pad` | |
 | `remote` | `DROPBEAR`: `usr/sbin/dropbear` |
-| `uefi` | `UBOOT_SHIM`: `usr/lib/psboot/uboot-shim` |
 | `wifi` | `WPA_SUPPLICANT`: `usr/sbin/wpa_supplicant` |
 | `windows` | `PSBOOT_WINDOWS`: `usr/lib/psboot/plugins/windows.so`, `PSBOOT_WINPE`: `usr/lib/psboot/winpe.exe` |
 
@@ -145,7 +150,6 @@ What the other repositories run of psboot's checkout, and the inputs they set. E
 | `build/psboot.sh x86_64\|aarch64 <kernel-out> <out>` | `PSBOOT_WITH`, `PSBOOT_HOSTAP`, `PSBOOT_FEATURES`, `PSBOOT_CRATE`, psboot-build's (`PSBOOT_INSTALLER`, `PSBOOT_INSTALLER_CONF`, `PSBOOT_LOGO`) | `<out>/psboot-<arch>.zip` and the release's files | platforms asahi/build.sh |
 | `build/kernel.sh <out>` | `KERNEL_TREE`, `KERNEL_CONFIG` | `<out>/lib/modules/<kver>/` | platforms asahi/build.sh |
 | `build/hostap.sh <out>` | | `<out>/wpa_supplicant`, `<out>/hostapd` | platforms asahi/build.sh |
-| `uefi/build.sh <out> [x86_64\|aarch64]` | `SHIM`; `KEPT`, `UBOOT_REPO`, `UBOOT_REV`, `UBOOT_PATCH`, `UBOOT_DEFCONFIG`, `UBOOT_CONFIG`, `UBOOT_BOOTCMD`, `UBOOT_TARGET` | `<out>`: uboot-shim, or (aarch64) U-Boot | platforms ps5/stage1/build.sh, platforms asahi/build.sh |
 | `sh .github/rust.sh`, in the checkout | | Rust as rust-toolchain.toml names it | platforms asahi.yml |
 | `psboot-build <psboot> <tree> <out>` | `PSBOOT_SETS_DIR`, `PSBOOT_INITRD_ONLY`, `PSBOOT_WITH`, `PSBOOT_PLUGINS`, `PSBOOT_NAME`, `PSBOOT_BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd` | platforms ps5/stage1/mkinitramfs.sh |
 | `psboot-build uki <stub> <out> <section>:<text>\|<section>:@<file>...` | | `<out>`, a UKI | platforms bundle/tests/psboot.sh |
@@ -166,7 +170,7 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
 |---|---|---|
 | platforms | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-bt`, `psboot-build`, `psboot-clock`, `psboot-core`, `psboot-formats`, `psboot-images`, `psboot-mklive`, `psboot-net`, `psboot-registry`, `psboot-rt`, `psboot-squashfs`; for its tests `psboot-test` |
 | platforms | `ps5/payload/Cargo.toml` | `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-logo`, `psboot-registry`; for its tests `psboot-test` |
-| platforms | `ps5/shim/Cargo.toml` | `uboot-shim` (`uefi/`) |
+| platforms | `uefi/Cargo.toml` | `psboot-logo`, `psboot-shim` |
 
 - A platform's loader takes psboot's items from the root of `psboot`, which re-exports what it needs of psboot's other
   crates.
@@ -176,14 +180,11 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
 - An image is a reference everywhere (`psboot_registry::Reference`): a platform keeps no list of images and asks for
   none. The names for some are `psboot_images::known::builtin()`'s, or those a platform gives (`known::read`), and any
   other image is called by its reference (`known::name`).
-- What uboot-shim leaves in memory is in 1 MiB at 8 MiB that no OS gets (`uefi/src/layout.rs`). From the bottom: the page
-  tables and the GDT U-Boot keeps, the firmware's memory map, the page of slots (`uefi/src/slots.rs`), the platform's
-  hook (`FREE`, 64 KiB), `SCRATCH` (64 KiB, the platform's, for the OS to read) and U-Boot's first stack. A platform's
-  shim crate and a U-Boot script (`UBOOT_BOOTCMD`, `@NAME@`) name a slot, never its address; `slots::PLATFORM`
-  (16 bytes) is the platform's own.
+- What platforms' uboot-shim leaves in memory for psboot-stub is in 1 MiB at 8 MiB that no OS gets: `psboot-shim` has the
+  addresses and magics both sides use, and the shim checks its own layout against them when it is built.
 - A platform's hook is `extern "C" fn(argc: i32, argv: *const *const u8) -> i64` (System V's ABI), called on the
   caller's stack at each step, a digit in `argv[1]`. All its code is in `.text.hook`, with no calls or `%rip` addressing:
-  it runs copied. U-Boot (`preboot.cmd`, `bootcmd.cmd`) calls it, then psboot-stub, but not under Secure Boot:
+  it runs copied. U-Boot calls it, then psboot-stub, but not under Secure Boot:
 
   | Step | From U-Boot | From psboot-stub |
   |---|---|---|

@@ -91,7 +91,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: busybox, what the kernel, hostap and U-Boot build with, and Rust
+      - name: busybox, what the kernel and hostap build with, and Rust
         id: tools
         run: sh .github/build.sh tools "$ARCH" build-essential cpio
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -114,10 +114,6 @@ jobs:
         with:
           path: work/busybox
           key: ${{ steps.tools.outputs.busybox }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: work/u-boot
-          key: ${{ steps.tools.outputs.u-boot }}
       # tests.yml's cargo caches, which main saves (with the paths each saves, which are part of a cache's key).
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

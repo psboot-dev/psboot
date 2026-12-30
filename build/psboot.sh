@@ -10,7 +10,6 @@
 #   DROPBEAR_DIR=<dir>       build/dropbear.sh's dropbear, built there unless it is; default: a scratch one
 #   BUSYBOX_DIR=<dir>        build/busybox.sh's busybox, built there unless it is or PSBOOT_BUSYBOX= names one; default: a
 #                            scratch one
-#   UBOOT_SHIM=<file>        uefi/build.sh's (KEPT= as it takes it), made there: on the ESP, and on x86_64 the uefi plugin's
 #   PSBOOT_BUILD_ID=<build>  the UKIs' version, as psboot-build takes it, and psboot's own (its menu's v); default: the
 #                            checkout's commit by its time, 202612140505g78a93b3, and none at the release's tag
 #                            (v<version>) or outside git
@@ -31,9 +30,7 @@ trap 'rm -rf "$t"' EXIT
 hostap=$(realpath -m "${PSBOOT_HOSTAP:-$t/hostap}") dropbear=$(realpath -m "${DROPBEAR_DIR:-$t/dropbear}")
 busybox=$(realpath -m "${BUSYBOX_DIR:-$t/busybox}")
 [ -z "${PSBOOT_BUSYBOX:-}" ] || PSBOOT_BUSYBOX=$(realpath "$PSBOOT_BUSYBOX")
-shim=${UBOOT_SHIM:+$(realpath -m "$UBOOT_SHIM")}
 [ -z "${PSBOOT_CRATE:-}" ] || PSBOOT_CRATE=$(realpath "$PSBOOT_CRATE")
-[ -z "${KEPT:-}" ] || KEPT=$(realpath -m "$KEPT")
 cd "$(dirname "$0")/.."
 d=${CARGO_TARGET_DIR:-}
 r=${d:-target}/$arch-unknown-linux-musl/release g=${d:-plugins/target}/$arch-unknown-linux-gnu/release
@@ -66,13 +63,6 @@ w=$arch-pc-windows-msvc lld=$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | s
 [ -e "$lld" ] || export "CARGO_TARGET_$(echo "$w" | tr a-z- A-Z_)_LINKER=lld-link"
 # shellcheck disable=SC2046 # std prints its flags as words, or none
 RUSTC_BOOTSTRAP=1 cargo build -q --locked --release --manifest-path winpe/Cargo.toml --target "$w" $(std "$w")
-unset UBOOT_SHIM
-if [ -n "$shim" ]; then
-    [ "$arch" != x86_64 ] || std x86_64-unknown-none > /dev/null
-    PSBOOT_BUILD=$(realpath "$r/psboot-build") sh uefi/build.sh "$shim" "$arch"
-    # arm64's is U-Boot itself, for the ESP alone.
-    [ "$arch" != x86_64 ] || export UBOOT_SHIM="$shim"
-fi
 
 export PSBOOT_ARCH="$arch" PSBOOT_BUSYBOX PSBOOT_WITH="${PSBOOT_WITH-bt,keymap,net,pad}"
 export PSBOOT_FILES="$g/libpsboot_files.so" PSBOOT_BOOTC="$g/libpsboot_bootc.so" PSBOOT_HTTPS="$g/libpsboot_https.so" \
@@ -89,8 +79,8 @@ fi
 PSBOOT_WITH='' PSBOOT_NAME="psboot-$arch-minimal" "$r/psboot-build" "$r/psboot" "$kernel" "$out"
 PSBOOT_NAME='' "$r/psboot-build" "$r/psboot" "$kernel" "$out"
 # What the files carry and their licences, before the zip, which has it too.
-sh build/licenses.sh "$out" "$hostap" "$shim" "$dropbear"
-# The default with the plugins that are not in it, and the shim, as they go on an ESP.
-sh build/esp.sh "$out" "$arch" ${shim:+"$shim"}
+sh build/licenses.sh "$out" "$hostap" "$dropbear"
+# The default with the plugins that are not in it, as they go on an ESP.
+sh build/esp.sh "$out" "$arch"
 cp "$kernel"/lib/modules/*/config "$out/psboot-$arch.config"
 cp "$PSBOOTCTL" "$out/psbootctl-$arch"

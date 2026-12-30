@@ -1,10 +1,10 @@
 #!/bin/sh
 # psboot's build in CI, one recipe for tests.yml's build and qemu-arm jobs and release.yml's build job.
 # Usage: .github/build.sh tools <arch> [<package>...]
-#   busybox, what the kernel, hostap and U-Boot build with, the packages the job adds, and Rust; the caches' keys
+#   busybox, what the kernel and hostap build with, the packages the job adds, and Rust; the caches' keys
 #   (.github/key.sh) to $GITHUB_OUTPUT
 # Usage: .github/build.sh psboot <arch>
-#   build/psboot.sh into work/psboot, on work/psboot-kernel, with the caches' hostap, busybox, dropbear and U-Boot
+#   build/psboot.sh into work/psboot, on work/psboot-kernel, with the caches' hostap, busybox and dropbear
 # Usage: .github/build.sh platform <arch>
 #   in work/platform what platform repositories take besides the release's files
 set -eu
@@ -13,13 +13,13 @@ shift 2
 case "$what" in
 tools)
     sh .github/apt.sh install busybox-static zstd zip kmod libnl-3-dev libnl-genl-3-dev libssl-dev libzstd-dev \
-        zlib1g-dev pkg-config bison flex bc libelf-dev libgnutls28-dev uuid-dev musl-tools "$@"
+        zlib1g-dev pkg-config bison flex bc libelf-dev musl-tools "$@"
     sh .github/rust.sh
     sh .github/key.sh "$arch" >> "${GITHUB_OUTPUT:-/dev/stdout}"
     ;;
 psboot)
-    PSBOOT_HOSTAP=work/hostap BUSYBOX_DIR=work/busybox DROPBEAR_DIR=work/dropbear UBOOT_SHIM=work/uboot-shim \
-        KEPT=work/u-boot sh build/psboot.sh "$arch" work/psboot-kernel work/psboot
+    PSBOOT_HOSTAP=work/hostap BUSYBOX_DIR=work/busybox DROPBEAR_DIR=work/dropbear \
+        sh build/psboot.sh "$arch" work/psboot-kernel work/psboot
     ;;
 platform)
     mkdir -p work/platform

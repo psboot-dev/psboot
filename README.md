@@ -50,7 +50,7 @@ A BIOS PC, updates, the way back and the menu's keys: [docs/install.md](docs/ins
 | [docs/plugins.md](docs/plugins.md) | the plugins, network boot and what is trusted there, `connection.json` |
 | [docs/plugin-abi.md](docs/plugin-abi.md) | writing a plugin |
 | [docs/installer.md](docs/installer.md) | the install menu and live images of a platform's psboot |
-| [docs/firmware.md](docs/firmware.md) | without UEFI (uboot-shim), and in a browser |
+| [docs/firmware.md](docs/firmware.md) | without UEFI, and in a browser |
 | [docs/contracts.md](docs/contracts.md) | what psboot shares with the platform repositories |
 
 ## Build
@@ -92,7 +92,7 @@ symbols of the same name do; its notices are `crates/tools/psboot-build/keymaps.
 `kernel/version`, unmodified, with `kernel/<arch>.config`) and BusyBox (GPL-2.0-only: `build/versions`' commit, configured by `build/busybox.sh`); the
 remote plugin Dropbear (MIT, parts BSD-2-Clause and public domain: its `LICENSE` at `build/versions`' commit).
 The logo's Tux is Larry Ewing's, drawn in vector by Garrett LeSage
-([garrett/Tux](https://github.com/garrett/Tux), CC0) and flattened. The word psboot of uboot-shim's BGRT
+([garrett/Tux](https://github.com/garrett/Tux), CC0) and flattened. The word psboot of the BGRT that platforms' uboot-shim makes
 (`crates/lib/psboot-logo/bgrt.svg`) is in Terminus Font Bold (OFL-1.1), psboot-ui's 10x18, its pixels as squares, "ps"
 in the logo's amber. The Apple and Windows logos on macOS' and
 Windows' icons (`crates/loader/psboot-ui/icons`) are [Simple Icons](https://simpleicons.org)' paths (CC0; Windows' from

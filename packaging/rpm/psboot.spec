@@ -4,12 +4,11 @@
 %global snapshot 197001010000g0000000
 %global base 0.2.0~pre.3
 %global tagged 0
-# And these from the tree, for the bundled() Provides: kernel/version, build/versions, uefi/u-boot.rev.
+# And these from the tree, for the bundled() Provides: kernel/version, build/versions.
 %global kernel 0
 %global wpa_supplicant 0
 %global busybox 0000000
 %global dropbear 0000000
-%global uboot 0000000
 %global openssl 3.5.10
 %global libnl 3.12.0
 %global musl 1.2.6
@@ -20,7 +19,6 @@
 %global shortcommit %(c=%{commit}; echo ${c:0:7})
 %global busybox_short %(c=%{busybox}; echo ${c:0:7})
 %global dropbear_short %(c=%{dropbear}; echo ${c:0:7})
-%global uboot_short %(c=%{uboot}; echo ${c:0:7})
 %global date %(b=%{snapshot}; echo ${b:0:12})
 # The images, plugins and static programs go in as psboot's build makes them: not stripped, no debuginfo.
 %global debug_package %{nil}
@@ -53,17 +51,12 @@ Source5:        musl-%{musl}.tar.gz
 ExclusiveArch:  x86_64 aarch64
 
 BuildRequires:  cargo rust rust-src lld
-%if 0%{?fedora}
-%ifarch x86_64
-BuildRequires:  rust-std-static-x86_64-unknown-none
-%endif
-%endif
 # EPEL 9 has no musl: built here, as OpenSSL is.
 %if 0%{?rhel} != 9
 BuildRequires:  musl-gcc musl-libc-static
 %endif
 BuildRequires:  gcc gcc-c++ make perl glibc-static
-BuildRequires:  bc bison flex elfutils-libelf-devel openssl openssl-devel gnutls-devel libuuid-devel
+BuildRequires:  bc bison flex elfutils-libelf-devel openssl openssl-devel
 BuildRequires:  python3
 BuildRequires:  gnupg2 git-core kmod cpio zstd xz zip pkgconf-pkg-config systemd-rpm-macros
 Requires:       kmod
@@ -83,28 +76,27 @@ optional systemd units. Nothing is installed on the ESP and the units stay
 disabled until you enable them.
 
 %package images
-Summary:        psboot's unified kernel images, plugins and U-Boot shim
-# Linux, BusyBox, U-Boot, wpa_supplicant with OpenSSL, libnl and glibc, Dropbear, musl, the fonts, Tux, Simple Icons,
+Summary:        psboot's unified kernel images and plugins
+# Linux, BusyBox, wpa_supplicant with OpenSSL, libnl and glibc, Dropbear, musl, the fonts, Tux, Simple Icons,
 # the keyboard layouts (xkeyboard-config's licences)
-# and the crates of psboot, its plugins, stub, winpe and uboot-shim: LICENSES in the package names each.
-License:        Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND CDLA-Permissive-2.0 AND GPL-2.0-only AND GPL-2.0-or-later AND ISC AND LGPL-2.1-only AND LGPL-2.1-or-later AND MIT AND OFL-1.1 AND Zlib AND HPND AND HPND-sell-variant AND X11 AND X11-distribute-modifications-variant AND MIT-open-group AND xkeyboard-config-Zinoviev AND LicenseRef-Fedora-Public-Domain AND (Apache-2.0 WITH LLVM-exception) AND (MIT OR Apache-2.0) AND (0BSD OR MIT OR Apache-2.0) AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (MIT OR Apache-2.0 OR Zlib) AND (Unlicense OR MIT)
+# and the crates of psboot, its plugins, stub and winpe: LICENSES in the package names each.
+License:        Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND CDLA-Permissive-2.0 AND GPL-2.0-only AND ISC AND LGPL-2.1-only AND LGPL-2.1-or-later AND MIT AND OFL-1.1 AND Zlib AND HPND AND HPND-sell-variant AND X11 AND X11-distribute-modifications-variant AND MIT-open-group AND xkeyboard-config-Zinoviev AND LicenseRef-Fedora-Public-Domain AND (Apache-2.0 WITH LLVM-exception) AND (MIT OR Apache-2.0) AND (0BSD OR MIT OR Apache-2.0) AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (MIT OR Apache-2.0 OR Zlib) AND (Unlicense OR MIT)
 Provides:       bundled(kernel) = %{kernel}
 Provides:       bundled(busybox) = 0^git%{busybox_short}
 Provides:       bundled(wpa_supplicant) = %{wpa_supplicant}
 Provides:       bundled(openssl) = %{openssl}
 Provides:       bundled(libnl3) = %{libnl}
 Provides:       bundled(dropbear) = 0^git%{dropbear_short}
-Provides:       bundled(uboot-tools) = 0^git%{uboot_short}
 %if 0%{?rhel} == 9
 Provides:       bundled(musl) = %{musl}
 %endif
-# srpm.sh: the crates of psboot, its plugins, stub, winpe and uboot-shim
+# srpm.sh: the crates of psboot, its plugins, stub and winpe
 
 %description images
 psboot as it goes on an ESP, in /usr/lib/psboot: the standard and minimal
 unified kernel images (psboot.efi is the standard one), their kernels and
-initramfs images, the plugins, the ESP layout as a zip, and the U-Boot shim
-for machines without UEFI. The images are not signed for Secure Boot.
+initramfs images, the plugins and the ESP layout as a zip. The images are not
+signed for Secure Boot.
 
 %prep
 echo "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  %{SOURCE3}" | sha256sum -c
@@ -141,7 +133,7 @@ s=$PWD/static
     make -s -j%{_smp_build_ncpus} && make -s install)
 PKG_CONFIG_PATH=$s/lib/pkgconfig CPATH=$s/include LIBRARY_PATH=$s/lib bash build/hostap.sh work/hostap
 bash build/kernel.sh work/kernel
-UBOOT_SHIM=work/release/uboot-shim PSBOOT_HOSTAP=work/hostap sh build/psboot.sh %{_arch} work/kernel work/release
+PSBOOT_HOSTAP=work/hostap sh build/psboot.sh %{_arch} work/kernel work/release
 
 %install
 r=target/%{_arch}-unknown-linux-musl/release
@@ -153,14 +145,12 @@ rm %{buildroot}%{_prefix}/lib/psboot/psbootctl-%{_arch}
 ln -s psboot-%{_arch}.efi %{buildroot}%{_prefix}/lib/psboot/psboot.efi
 # The licence texts of what the images bundle, a directory each.
 l=licenses
-mkdir -p $l/linux $l/wpa_supplicant $l/u-boot $l/dropbear $l/busybox $l/openssl $l/libnl $l/musl $l/inter $l/terminus
+mkdir -p $l/linux $l/wpa_supplicant $l/dropbear $l/busybox $l/openssl $l/libnl $l/musl $l/inter $l/terminus
 k=linux-$(cat kernel/version)
 tar -xJf sources/$k.tar.xz -C $l/linux --strip-components=1 \
     $k/COPYING $k/LICENSES/preferred/GPL-2.0 $k/LICENSES/exceptions/Linux-syscall-note
 w=wpa_supplicant-$(awk '$1 == "wpa_supplicant" { print $2 }' build/versions)
 tar -xzf sources/$w.tar.gz -C $l/wpa_supplicant --strip-components=1 $w/COPYING
-u=u-boot-$(cat uefi/u-boot.rev)
-tar -xzf sources/$u.tar.gz -C $l/u-boot --strip-components=1 $u/Licenses
 d=dropbear-$(awk '$1 == "dropbear" { print $2 }' build/versions)
 tar -xzf sources/$d.tar.gz -C $l/dropbear --strip-components=1 $d/LICENSE
 b=busybox-$(awk '$1 == "busybox" { print $2 }' build/versions)

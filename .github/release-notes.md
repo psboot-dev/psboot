@@ -8,6 +8,9 @@ From 0.2.0-pre.3:
 
 - **With a TPM and a menu at every boot** (`timeout 5`, say): with a game pad attached, or a drive that only psboot's Linux can look into (LVM, a live image), psboot restarts once to start what you pick, so that PCR 4, 9 and 12 are the same whatever is attached. A disk enrolled with such a pad or drive attached asks for its passphrase once more: step 3 above. To be without the restart: `sudo psbootctl config set psboot.direct=0`, then step 3 after a start with it.
 - **A `limine.conf` on a boot partition** is read now, where there are no entry files (`loader/entries/*.conf`): its entries come first, and a UKI gets the arguments it has there. Kernels of Limine's and Multiboot's protocols are started through the Limine there (12 or later). If Limine is gone and the file is not, remove it.
+- **A BIOS PC**: `psbootctl` installs and updates no boot code any more. Once: `sudo psboot-bios install /dev/<disk>`, with psboot-bios from [platforms.psboot.dev/pc](https://platforms.psboot.dev/pc), which keeps psboot on it from then on. Until then the PC starts as it did, and `psbootctl update` must not run: `sudo systemctl disable --now psboot-update.service` before the update.
+- **A board that starts psboot by `psboot/uboot-shim`**: the zip has it no more, platforms has. The one there goes on working.
+- **psboot without UEFI, with the `uefi` plugin** (`psboot-x86_64-uefi.psb`): the plugin is gone, and the entry starts without UEFI. Remove it from `psboot/plugins/`.
 
 From 0.2.0-pre.2:
 
@@ -19,7 +22,6 @@ From 0.2.0-pre.2:
 - **`psbootctl setup`** runs the installer in a platform's psboot.efi, and refuses with psboot's own: `sudo sh <the platform's psboot.efi> setup`.
 - **You go back to 0.2.0-pre.2, or keep a psboot.efi you signed yourself** (until you sign the new one): `sudo systemctl mask psboot-update.service`, then `sudo rm -r /boot/efi/psboot/cache`. The older psboot starts everything through its Linux while that directory is there, and the service makes it again at every start.
 - **`psboot.dir=` in a btrfs subvolume**: a first save used to make `<subvolume>/<subvolume>/psboot`. It is still read while it is there; move it to `<subvolume>/psboot`.
-- **A BIOS PC** can have psboot now: `sudo sh <there>/EFI/BOOT/BOOTX64.EFI install /dev/sda`. This moves to the platforms repository in the next prerelease.
 - **A PS5's M.2 SSD with partitions from another machine**: the installer no longer erases it by itself, nor one with LUKS, LVM or a file system on the whole SSD. In a Linux installed on a USB drive (not a live image): `sudo ps5-install init` (erases the SSD), then install.
 - **A conversion (`ps5-install method convert`) that 0.1 began**, neither finished nor rolled back: before the update, `sudo ps5-install method convert --finish` or `--rollback`. The new ps5-install does not know its directory.
 - **A PS5 with Linux on the M.2 SSD since before 0.2.0-pre.0**, not converted yet: `sudo ps5-install plain`, then restart, before the update. The new kernel finds no partitions on it otherwise.
