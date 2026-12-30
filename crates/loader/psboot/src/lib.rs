@@ -205,6 +205,12 @@ fn reread(dev: Option<&Path>) -> Opts {
     o
 }
 
+/// The plugins' [`Plugin::menu`], once.
+fn menu_comes() {
+    static CAME: std::sync::Once = std::sync::Once::new();
+    CAME.call_once(|| each(|p| p.menu()));
+}
+
 /// Boots, `title` over the menu, with `plugins` (the [`builtin`] ones, and a machine's own). Returns only by
 /// exiting, for the init to drop to a shell.
 pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
@@ -246,6 +252,9 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
             Err(_) if menu::looking() => {}
             Err(e) => log!("{e}: nothing boots by itself"),
         }
+        if screen.is_some() {
+            menu_comes();
+        }
         fs::create_dir_all(MNT).ok();
         let keys = ui::listen();
         let disks_only = modules::disks_only();
@@ -278,6 +287,9 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
         let key = held(&mut o, dev.is_err(), keys);
         ui::beeps(bli::beep());
         screen = if no_menu(&o) { None } else { screen.or_else(|| Some(ui::start(|| load_modules("menu")))) };
+        if screen.is_some() {
+            menu_comes();
+        }
         roots.extend(brought.take().unwrap_or_else(|| self::plugins().iter().flat_map(|p| p.roots()).collect()));
         // A plugin's root that it then did not bring.
         if let Ok(dev) = &dev

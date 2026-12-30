@@ -48,6 +48,15 @@ fn rows(peers: &[(String, bool)]) -> Vec<ui::Item> {
 }
 
 impl Bluetooth {
+    /// Started once, when there are drivers.
+    fn up(&self) {
+        let mut kmsg = self.kmsg.lock().unwrap();
+        if kmsg.is_none() && has_modules("bt") {
+            *kmsg = Some(bt::Kmsg::open());
+            bt::start(|| load_modules("bt"));
+        }
+    }
+
     fn details(&self) -> String {
         let from = format!("Pairings come from connection.json in psboot's directory, or {HANDOFF} in memory.");
         [vec![from, String::new()], self.notes()].concat().join("\n")
@@ -73,18 +82,17 @@ impl Plugin for Bluetooth {
         "bt"
     }
 
+    /// With pairings in memory: a pad may be switched on already.
+    fn menu(&self) {
+        bt::pair(keys(&texts()[0]));
+        if bt::paired() > 0 {
+            self.up();
+        }
+    }
+
     fn start(&self) {
-        if !has_modules("bt") {
-            return;
-        }
-        let mut all: Vec<bt::Key> = vec![];
-        for k in texts().iter().flat_map(|t| keys(t)) {
-            if !all.iter().any(|x| x.peer == k.peer) {
-                all.push(k);
-            }
-        }
-        *self.kmsg.lock().unwrap() = Some(bt::Kmsg::open());
-        bt::start(all, || load_modules("bt"));
+        texts().iter().for_each(|t| bt::pair(keys(t)));
+        self.up();
     }
 
     fn items(&self, place: Place) -> Vec<ui::Item> {
