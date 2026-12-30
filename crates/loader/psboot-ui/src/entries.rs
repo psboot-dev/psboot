@@ -121,6 +121,10 @@ pub trait Keys {
     fn version(&self) -> String;
     /// Whether there are themes to pick from.
     fn themes(&self) -> bool;
+    /// Whether the firmware's console modes can be gone through.
+    fn modes(&self) -> bool {
+        false
+    }
     /// Whether Power has the item of this role.
     fn power(&self, role: Role) -> bool;
 }
@@ -138,7 +142,8 @@ pub fn typed_key(h: Hot, sel: usize, kinds: &[char], keys: &dyn Keys) -> Typed {
         Hot::Entry(_) | Hot::Next(_) => going(h, sel, kinds).map_or(Typed::Nothing, Typed::Go),
         Hot::Status | Hot::Help => Typed::End,
         Hot::Themes if keys.themes() => Typed::End,
-        Hot::Themes => Typed::Nothing,
+        Hot::Mode | Hot::FirstMode if keys.modes() => Typed::End,
+        Hot::Themes | Hot::Mode | Hot::FirstMode => Typed::Nothing,
         Hot::Firmware | Hot::Restart | Hot::Off if keys.power(power_role(h)) => Typed::End,
         Hot::Firmware => Typed::Note("The firmware has no setup to restart into.".into()),
         Hot::Restart | Hot::Off => Typed::Nothing,

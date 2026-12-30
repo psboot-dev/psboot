@@ -14,6 +14,8 @@ mod loaders;
 mod menu;
 mod options;
 mod remote;
+#[cfg(target_os = "uefi")]
+mod reset;
 
 use crate::console::{Asks, Key, MENU, Shows};
 use crate::efi;
@@ -71,13 +73,14 @@ fn extended(bs: &BootServices, root: &File) -> bool {
     })
 }
 
-/// What comes before any boot: Secure Boot keys to enroll by themselves.
+/// What comes before any boot: a factory reset's part, and Secure Boot keys to enroll by themselves.
 #[cfg_attr(not(target_os = "uefi"), allow(unused_variables))]
 pub unsafe fn first(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, asks: &Asks) {
     #[cfg(target_os = "uefi")]
     unsafe {
-        enroll::auto(st, bs, li, asks)
-    };
+        reset::asked(st, bs, asks);
+        enroll::auto(st, bs, li, asks);
+    }
 }
 
 /// Starts the OS, if it may from here. When this returns psboot's Linux is to start, with this word on its command line:

@@ -45,7 +45,7 @@ pub(super) fn typed_key(h: ui::Hot, sel: usize, at: &[At], kinds: &[char]) -> ui
 
 /// The page of the menu's keys.
 pub(super) fn keys_page() {
-    ui::read(title(), "Keys", &ui::keys(policy().edit, console().is_some()))
+    ui::read(title(), "Keys", &ui::keys(policy().edit, console().is_some(), false))
 }
 
 /// A typed key that ended the menu: its page, then the menu as it was (`r`); or Power's item, the

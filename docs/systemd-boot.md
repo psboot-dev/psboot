@@ -12,10 +12,11 @@ says so of these:
   [other boot loaders](#other-boot-loaders) that psboot's menu has and systemd-boot's has not
 - `console-mode` is set at every boot, not only when the menu shows
 - the `beep` of psboot's Linux is silent under Secure Boot
-- a firmware update that fwupd leaves on the ESP for the boot loader to apply, and the erasing of EFI variables at a
-  factory reset, are not done, and `LoaderFeatures` does not say so of them (fwupd then starts its own program)
+- the EFI variables that a factory reset asks to erase (`LoaderFactoryResetVariables`) are psboot's own too; under
+  U-Boot, and without a keyboard to confirm it with, none are
 - a UKI's profile with `CONFIRM=` asks for an arrow key and Enter, not for `YES` to be typed
-- `r` and `R` change no resolution, as the menu keeps the mode the kernel got
+- `r` and `R` are keys of psboot-stub's menu only: that of psboot's Linux keeps the mode the kernel got. With the menu a
+  picture, most firmwares' console modes look the same
 - `LoaderInfo` is `psboot (systemd-boot compatible)`, and only `psboot` where GRUB is on psboot's ESP and the firmware
   finds no entries for systemd-boot: bootc's composefs backend goes by it for whose entries it is to write
 - `LoaderTimeExecUSec`, set from Linux when the entry's kernel starts, is there only under U-Boot, which has its variables
@@ -55,7 +56,8 @@ Their ids are `auto-windows` and `auto-<path>` (`auto-efi-refind-refind_x64.efi`
 
 ## Without psboot's Linux
 
-Before any boot psboot-stub enrolls the Secure Boot keys that `secure-boot-enroll` has it.
+Before any boot psboot-stub gives the firmware the updates that fwupd left for it on psboot's disk, and restarts; asks
+about the EFI variables that a factory reset is to erase; and enrolls the Secure Boot keys that `secure-boot-enroll` has it.
 
 psboot-stub starts the entry itself (`direct` in [Options](options.md)), and does what systemd-boot does: the same
 entry, command line, initrds, DeviceTree, counted boot, random seed and variables. `tests/direct.sh` boots one disk

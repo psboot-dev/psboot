@@ -5,9 +5,11 @@ use crate::file::{self, File};
 use crate::pad;
 use crate::vars;
 use crate::vm;
-use alloc::string::String;
+use alloc::format;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::ptr::null_mut;
+use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use psboot_formats::loader::{self, Asked, Choice, Conf, Want};
 use psboot_formats::smbios::oem_strings;
 use psboot_formats::uki::decoded;
@@ -244,9 +246,11 @@ fn look<'a, I: Iterator<Item = &'a str> + Clone>(words: I, choice: impl Fn(I) ->
     First { no_menu: c.menu == 0, once: false, keys: c.menu != 0 || c.hidden, disk_first }
 }
 
+/// The mode the menu's keys kept.
+const KEPT: &str = "LoaderConfigConsoleMode";
+
 unsafe fn wanted(st: &SystemTable, asks: &Asks) -> Mode {
-    // LoaderConfigConsoleMode: the mode the menu's keys kept.
-    if let Some(n) = unsafe { vars::text(st, "LoaderConfigConsoleMode") }.and_then(|t| number(t.encode_utf16())) {
+    if let Some(n) = unsafe { vars::text(st, KEPT) }.and_then(|t| number(t.encode_utf16())) {
         return Mode::Number(n);
     }
     asks.text.as_ref().map_or(Mode::Keep, |t| conf(&String::from_utf8_lossy(t)))
@@ -276,12 +280,54 @@ pub fn upright(bs: &BootServices) -> bool {
     unsafe { screen(bs) }.is_some_and(|(w, h)| h > w)
 }
 
-/// Sets the mode asked for, when one is; a mode the firmware refuses gives way to the next.
+/// The mode the firmware started psboot in.
+static FIRMWARES: AtomicI32 = AtomicI32::new(0);
+
+/// The console's mode, and how many it has.
+unsafe fn modes(st: &SystemTable) -> Option<(i32, i32)> {
+    let mode = unsafe { st.stdout.as_ref()?.mode.as_ref()? };
+    Some((mode.mode, mode.max_mode))
+}
+
+/// Sets the mode asked for, when one is.
 pub unsafe fn set(st: &SystemTable, bs: &BootServices, asks: &Asks) {
+    let Some((now, _)) = (unsafe { modes(st) }) else { return };
+    FIRMWARES.store(now, Relaxed);
+    unsafe { change(st, bs, wanted(st, asks)) };
+}
+
+/// systemd-boot's `r`, the next mode from now on, or `R`, the one of loader.conf or the firmware again. What to say.
+#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
+pub unsafe fn step(st: &SystemTable, bs: &BootServices, asks: &Asks, on: bool) -> String {
+    let Some((now, max)) = (unsafe { modes(st) }) else { return "The firmware has no console.".into() };
+    unsafe {
+        let kept = if on {
+            change(st, bs, Mode::Number(next(now, 1, max)));
+            let mode = modes(st).map_or(now, |m| m.0);
+            vars::keep(st, KEPT, Some(&mode.to_string()))
+        } else {
+            let kept = vars::keep(st, KEPT, None);
+            let mode = match wanted(st, asks) {
+                Mode::Keep => Mode::Number(FIRMWARES.load(Relaxed)),
+                m => m,
+            };
+            change(st, bs, mode);
+            kept
+        };
+        let mode = modes(st).map_or(now, |m| m.0);
+        match (kept, on) {
+            (Err(s), _) => format!("Console mode {mode}, for now: the firmware says {:#x}.", s.0),
+            (_, true) => format!("Console mode {mode} (0 to {}).", max - 1),
+            (_, false) => format!("Console mode {mode}, the default one."),
+        }
+    }
+}
+
+/// Sets `mode`; one that the firmware refuses gives way to the next.
+unsafe fn change(st: &SystemTable, bs: &BootServices, mode: Mode) {
     unsafe {
         let out = st.stdout;
-        let Some(state) = out.as_ref().and_then(|o| o.mode.as_ref()) else { return };
-        let (max, now) = (state.max_mode, state.mode);
+        let Some((now, max)) = modes(st) else { return };
         let text = || {
             let (mut x, mut y) = (0, 0);
             match ((*out).query_mode)(out, now.max(0) as usize, &mut x, &mut y) {
@@ -289,8 +335,7 @@ pub unsafe fn set(st: &SystemTable, bs: &BootServices, asks: &Asks) {
                 _ => (80, if now == 1 { 50 } else { 25 }),
             }
         };
-        let Some((mut target, direction)) = first(wanted(st, asks), now, max, || auto(screen(bs), text(), now, max))
-        else {
+        let Some((mut target, direction)) = first(mode, now, max, || auto(screen(bs), text(), now, max)) else {
             return;
         };
         for _ in 0..max {

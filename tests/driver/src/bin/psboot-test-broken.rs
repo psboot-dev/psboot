@@ -1,6 +1,7 @@
 //! A drop-in driver for the tests (tests/direct.sh): makes the firmware broken in the way PsbootTestBroken says, as
 //! real ones are: `g`, a screen without a mode, as a GPU's without a display; `r`, no read of more than 1 MiB of a file,
-//! and none at all after one (https://github.com/systemd/systemd/issues/25911).
+//! and none at all after one (https://github.com/systemd/systemd/issues/25911); `c`, none, but it takes capsules, and says
+//! which.
 #![no_std]
 #![no_main]
 
@@ -9,9 +10,11 @@ use core::mem::transmute;
 use core::ptr::null_mut;
 use core::slice::from_raw_parts;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering::Relaxed};
+use uefi_raw::capsule::{CapsuleBlockDescriptor, CapsuleHeader};
 use uefi_raw::protocol::console::*;
 use uefi_raw::protocol::file_system::*;
 use uefi_raw::table::boot::BootServices;
+use uefi_raw::table::runtime::ResetType;
 use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Char16, Guid, Handle, Status, guid};
 
@@ -77,6 +80,46 @@ unsafe extern "efiapi" fn read(f: *mut FileProtocolV1, n: *mut usize, to: *mut c
     }
 }
 
+static OUT: AtomicPtr<SimpleTextOutputProtocol> = AtomicPtr::new(null_mut());
+
+unsafe fn say(text: &[u8]) {
+    let mut line = [0u16; 64];
+    line.iter_mut().zip(text).for_each(|(l, &c)| *l = c.into());
+    let out = OUT.load(Relaxed);
+    let _ = unsafe { ((*out).output_string)(out, line.as_ptr()) };
+}
+
+unsafe fn number(n: u32) {
+    let digit = |i: u32| b"0123456789abcdef"[(n >> (28 - 4 * i)) as usize & 15];
+    unsafe { say(&[0, 1, 2, 3, 4, 5, 6, 7].map(digit)) };
+}
+
+/// Each one's GUID's start, flags, size and last four bytes.
+unsafe extern "efiapi" fn update(all: *const *const CapsuleHeader, n: usize, list: u64) -> Status {
+    unsafe {
+        say(b"\r\nFOUND capsules=");
+        for (i, &c) in from_raw_parts(all, n).iter().enumerate() {
+            let block = &*(list as *const CapsuleBlockDescriptor).add(i);
+            let (h, end) = (&*c, c.byte_add((*c).capsule_image_size as usize - 4).cast::<u32>());
+            if block.address != c as u64 || block.length != h.capsule_image_size.into() {
+                return Status::INVALID_PARAMETER;
+            }
+            for v in [c.cast::<u32>().read(), h.flags.bits(), h.capsule_image_size, u32::from_be(end.read_unaligned())]
+            {
+                number(v);
+                say(b" ");
+            }
+        }
+        say(b"\r\n");
+    }
+    Status::SUCCESS
+}
+
+unsafe extern "efiapi" fn query(_: *const *const CapsuleHeader, _: usize, _: *mut u64, how: *mut ResetType) -> Status {
+    unsafe { *how = ResetType::COLD };
+    Status::SUCCESS
+}
+
 /// The protocols `id` there are.
 unsafe fn all<T: 'static>(bs: &BootServices, id: &Guid, mut each: impl FnMut(&mut T)) {
     let (mut n, mut handles) = (0, null_mut::<Handle>());
@@ -99,7 +142,7 @@ unsafe extern "efiapi" fn main(_: Handle, st: *const SystemTable) -> Status {
     let loader = guid!("4a67b082-0a4c-41cf-b6c7-440b29bb8c4f");
     let (mut what, mut n) = ([0u8; 32], 32);
     unsafe {
-        let (rt, bs) = (&*(*st).runtime_services, &*(*st).boot_services);
+        let (rt, bs) = (&mut *(*st).runtime_services, &*(*st).boot_services);
         let s = (rt.get_variable)(name.as_ptr(), &loader, null_mut(), &mut n, what.as_mut_ptr());
         if s != Status::SUCCESS {
             return s;
@@ -107,6 +150,10 @@ unsafe extern "efiapi" fn main(_: Handle, st: *const SystemTable) -> Status {
         match what[0] {
             b'g' => {
                 all::<GraphicsOutputProtocol>(bs, &GraphicsOutputProtocol::GUID, |g| (*g.mode.cast_mut()).max_mode = 0)
+            }
+            b'c' => {
+                OUT.store((*st).stdout, Relaxed);
+                (rt.update_capsule, rt.query_capsule_capabilities) = (update, query);
             }
             _ => all::<SimpleFileSystemProtocol>(bs, &SimpleFileSystemProtocol::GUID, |fs| {
                 VOLUME.store(fs.open_volume as *mut c_void, Relaxed);

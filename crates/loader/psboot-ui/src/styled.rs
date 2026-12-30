@@ -570,10 +570,12 @@ pub(crate) mod tests {
     fn columns_of_keys() {
         let (t, mut f) = (shipped(None), Fonts::new());
         let st = style(&t).unwrap();
-        let (col, rows) = columns(&mut f, &st, 1.0, &bind::keys(true, true), 1400.0).unwrap();
+        let (col, rows) = columns(&mut f, &st, 1.0, &bind::keys(true, true, false), 1400.0).unwrap();
         assert!(rows.iter().all(|r| width(&mut f, st.body, 1.0, &r.0) < col));
         assert_eq!((rows.len(), rows[1].clone()), (17, ("Enter".into(), "boot the entry".into())));
-        assert!(columns(&mut f, &st, 1.0, &bind::keys(true, true), 600.0).unwrap().1.iter().any(|r| r.0.is_empty()));
+        assert!(
+            columns(&mut f, &st, 1.0, &bind::keys(true, true, false), 600.0).unwrap().1.iter().any(|r| r.0.is_empty())
+        );
         assert!(columns(&mut f, &st, 1.0, "a\tb\nno tab", 1400.0).is_none());
     }
 
