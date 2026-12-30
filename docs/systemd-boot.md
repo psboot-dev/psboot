@@ -80,8 +80,16 @@ Without `psboot/linux-<arch>.efi` (`psbootctl install --no-linux`, or one that t
 to psboot-stub: it shows its own menu, and starts what it reads, as systemd-boot does. That is with the entry's editor,
 a menu in text without graphics, Secure Boot keys from `loader/keys/` in it, `efi-next-boot`, `uki-url`, macOS, and the
 settings and entries of a VM's SMBIOS (`io.systemd.boot.*`), which a confidential VM takes none of. Other than in
-systemd-boot, there is no editor under Secure Boot. There is no shell, plugin, theme, pad, LUKS, LVM or RAID then, and
+systemd-boot, there is no editor under Secure Boot. There is no shell, plugin, theme, pad, LVM or RAID then, and
 Advanced has only the keys, the firmware's setup, restart and shut down.
+
+It opens LUKS volumes itself then, for a menu of what is in them: from the menu, or before it where no disk has anything
+else to boot. The passphrase (key files and TPMs are the OS's) is typed on the firmware's keyboard, so mostly in the US
+layout, and takes longer than in Linux, as it computes with one processor and without its AES and SHA instructions. The
+cipher has to be `aes-xts-plain64`, cryptsetup's default, and what is in the volume a file system: LVM in LUKS needs
+psboot's Linux. The OS gets the passphrase as psboot's Linux gives it, in an initrd with
+`/etc/cryptsetup-keys.d/<name>.key`, and does not ask again. That initrd is in PCR 9, which anybody in the OS may read,
+so it has a salt beside it that only the volume's key gives.
 
 Without a menu it looks where psboot's Linux does on psboot's disk, of whatever kind: every XBOOTLDR, ESP, root and
 Linux data partition, in that order, at the top and in `/boot`, of a btrfs in its default subvolume, then in the others at
@@ -92,7 +100,7 @@ The firmware reads FAT, psboot-stub ext4 (ext2 and ext3 too), btrfs on one disk 
 there whose boots are counted (`+3` in its name) goes through psboot's Linux until it is no more, as does everything after a
 partition that neither reads (f2fs, a btrfs on several disks), which may have entries: give a `/boot` of its own the
 XBOOTLDR type and it comes first. What an ext4's or xfs' journal still holds after a crash is read too; of a btrfs it is the
-last commit, half a minute old at most, without what was synced to the disk since. Encrypted partitions are passed over. A
+last commit, half a minute old at most, without what was synced to the disk since. Encrypted partitions are passed over until opened. A
 driver in `EFI/systemd/drivers/` of psboot's ESP goes before psboot-stub's own.
 
 What differs then:

@@ -4,6 +4,7 @@ use super::options::{Options, arguments};
 use super::{Why, remote};
 use crate::efi::{self, Pages, pages_of, tables};
 use crate::file::{self, File};
+use crate::fs::crypt::{self, Keyed};
 use crate::pe::{Pe, loaded};
 use crate::tpm::{self, PCR_KERNEL_IMAGE, PCR_KERNEL_PARAMETERS, PCR_LOADER_CONF, PCR_SMBIOS, bytes};
 use crate::vars::{self, LOADER, ucs2};
@@ -20,6 +21,7 @@ use core::ptr::null;
 use psboot_formats::bls::{Entry, next, words};
 use psboot_formats::uki::{Source as _, decoded};
 use psboot_formats::{cpio, extra, fdt, mkdir, pe, seed, smbios, uki};
+use psboot_luks::Secret;
 use uefi_raw::protocol::file_system::FileAttribute;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::protocol::rng::RngProtocol;
@@ -37,6 +39,8 @@ pub(super) struct Ready<'a> {
     pub(super) kernel: Handle,
     /// A `linux` entry's kernel, to measure: a UKI's stub measures its own.
     linux: Option<Pages<'a>>,
+    /// Before the initrd, which it wipes.
+    _keyed: Option<Keyed>,
     /// What [`initrd::register`] has.
     initrd: Option<Pages<'a>>,
     archives: Vec<Archive>,
@@ -94,12 +98,13 @@ fn part_of<'a>(mut f: File, len: u64) -> Part<'a> {
 type Archive = (u32, Range<usize>, &'static str);
 
 /// The entry's initrds, or for a UKI the archives of its `extra` files, then the archive psboot.mkdir= asks for, if there
-/// is any of them.
+/// is any of them, and last `keys`, the archive with a passphrase.
 fn initrd<'a>(
     st: &SystemTable,
     bs: &'a BootServices,
     root: &File,
     e: &Entry,
+    keys: Option<Secret>,
 ) -> Result<(Option<Pages<'a>>, Vec<Archive>), Why> {
     const UNREAD: Why = "an initrd does not read";
     let (mut parts, mut archives): (Vec<Part>, _) = (vec![], vec![]);
@@ -121,9 +126,11 @@ fn initrd<'a>(
     let made = words(e).filter_map(|w| w.strip_prefix(mkdir::KEY)).last();
     let made = made.map(|v| mkdir::names(v).ok().and_then(|n| mkdir::archive(&n).ok()));
     parts.extend(made.map(|a| a.map(part).ok_or("directories it cannot name")).transpose()?);
-    if parts.is_empty() {
+    // A kernel without an initrd asks for none.
+    if parts.is_empty() && !is_uki(e) || parts.is_empty() && keys.is_none() {
         return Ok((None, archives));
     }
+    parts.extend(keys.map(|k| -> Part { (k.len(), Box::new(move |to| (to.copy_from_slice(&k), true).1)) }));
     let mut parts: Vec<(usize, initrd::Fill)> = parts.iter_mut().map(|(len, f)| (*len, &mut **f as _)).collect();
     let all = initrd::read(bs, &mut parts).map_err(|_| "no memory for the initrd")?.ok_or(UNREAD)?;
     Ok((Some(all), archives))
@@ -244,7 +251,10 @@ pub(super) unsafe fn load<'a>(
     if let Some(to) = counts.as_ref().filter(|_| *boots == own) {
         at = file::path(&format!("{}\\{to}", source.dir)).ok_or("a path the firmware cannot take")?;
     }
-    let (initrd, archives) = initrd(st, bs, root, e)?;
+    let keys = crypt::keys(dev, &options).filter(|_| !e.program);
+    let has_keys = keys.is_some();
+    let (mut initrd, archives) = initrd(st, bs, root, e, keys)?;
+    let keyed = initrd.as_mut().filter(|_| has_keys).map(Keyed::new);
     // As psboot's Linux: only arm64 kernels take one, and under Secure Boot none, as nothing signs it.
     let tree = match e.devicetree.as_ref().filter(|_| cfg!(target_arch = "aarch64") && !sb) {
         Some(p) => {
@@ -275,7 +285,7 @@ pub(super) unsafe fn load<'a>(
     let firmware = dt::firmware(st).map_or(null(), <[u8]>::as_ptr);
     let addons = unsafe { addons(st, bs, root, e) };
     let (kernel, linux) = (kernel.keep(), data.filter(|_| is_linux));
-    Ok(Ready { kernel, linux, initrd, archives, _addons: addons, tree, options, firmware, counts })
+    Ok(Ready { kernel, linux, _keyed: keyed, initrd, archives, _addons: addons, tree, options, firmware, counts })
 }
 
 /// An image that the firmware has loaded, taken back if it is not to start.
