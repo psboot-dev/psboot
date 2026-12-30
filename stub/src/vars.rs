@@ -308,15 +308,21 @@ pub unsafe fn keep(st: &SystemTable, name: &str, text: Option<&str>) -> Result<(
     }
 }
 
+/// Sets the firmware's variable `name`, which outlives this boot.
+#[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
+pub unsafe fn set_firmware(st: &SystemTable, name: &str, data: &[u8]) -> Result<(), Status> {
+    let set = unsafe { (*st.runtime_services).set_variable };
+    let global = VariableVendor::GLOBAL_VARIABLE.0;
+    efi::ok(unsafe { set(ucs2(name).as_ptr(), &global, KEPT, data.len(), data.as_ptr()) })
+}
+
 /// The next start goes into the firmware's setup, once.
 #[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 pub unsafe fn to_setup(st: &SystemTable) -> Result<(), Status> {
     const INDICATIONS: &str = "OsIndications";
     let global = VariableVendor::GLOBAL_VARIABLE.0;
     let now = unsafe { read(st, &global, INDICATIONS) }.and_then(|v| Some(u64::from_le_bytes(v.try_into().ok()?)));
-    let new = (now.unwrap_or(0) | 1).to_le_bytes();
-    let set = unsafe { (*st.runtime_services).set_variable };
-    efi::ok(unsafe { set(ucs2(INDICATIONS).as_ptr(), &global, KEPT, new.len(), new.as_ptr()) })
+    unsafe { set_firmware(st, INDICATIONS, &(now.unwrap_or(0) | 1).to_le_bytes()) }
 }
 
 /// Why this stub left the boot to psboot's Linux but for `psboot.direct=0`: StubNotDirect under psboot's

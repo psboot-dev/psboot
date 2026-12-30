@@ -6,6 +6,7 @@
 mod all;
 mod find;
 mod load;
+mod loaders;
 #[cfg(target_os = "uefi")]
 mod menu;
 mod options;
@@ -21,10 +22,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
-use find::{Disk, ELSEWHERE, List, Part, TOPS, auto, pick, program, windows};
+use find::{Disk, ELSEWHERE, List, Part, TOPS, auto, besides, pick, windows};
 use load::{Ready, load, machine, measured, random};
+use loaders::Found;
 pub use options::LOCKDOWN;
 use options::{Options, allowed};
+use psboot_chain::load::Starts;
 use psboot_formats::bls::{loader_id_by, plain};
 use psboot_formats::loader::{self, Choice, MENU_ASKED, MENU_GIVEN, Mode};
 use psboot_formats::psb::{TAIL, unmenued};
@@ -132,13 +135,18 @@ unsafe fn try_boot(
         return unsafe { menu(st, bs, image, li, asks, key, h) };
     }
     let c = unsafe { chosen(st, bs, li, asks, h) }?;
-    let ready = unsafe { load(st, bs, image, asks.sb, &c.options, (c.on.dev, &c.on.root), &c.on.list[c.at]) }?;
+    let ready = match c.loader {
+        Some(_) => None,
+        None => Some(unsafe { load(st, bs, image, asks.sb, &c.options, (c.on.dev, &c.on.root), &c.on.list[c.at]) }?),
+    };
     if !alone && !named && unsafe { key.pad(bs) || key.waited(st, bs) } {
-        unsafe { ready.forget(bs) };
-        // The firmware has measured its kernel, which only a restart undoes: psboot's Linux sees to that.
-        if unsafe { tpm::find(bs) }.is_some() {
-            unsafe { vars::not_direct(st, MENU_ASKED) };
-            return Ok(MENU);
+        if let Some(ready) = &ready {
+            unsafe { ready.forget(bs) };
+            // The firmware has measured its kernel, which only a restart undoes: psboot's Linux sees to that.
+            if unsafe { tpm::find(bs) }.is_some() {
+                unsafe { vars::not_direct(st, MENU_ASKED) };
+                return Ok(MENU);
+            }
         }
         drop((ready, c));
         key.menu = Shows::Once;
@@ -148,6 +156,13 @@ unsafe fn try_boot(
             MENU
         }));
     }
+    let ready = match (ready, &c.loader) {
+        (Some(ready), _) => ready,
+        (None, l) => {
+            let why = l.as_ref().map(|l| unsafe { loaders::start(st, bs, asks, l.dev, &l.loader) });
+            return Err(why.unwrap_or_default().leak());
+        }
+    };
     let (_, why) = unsafe { start(st, bs, asks, c, &ready) }.inspect_err(|_| unsafe { ready.forget(bs) })?;
     if alone {
         return Err(why.leak());
@@ -292,6 +307,8 @@ struct Chosen {
     at: usize,
     /// LoaderEntries.
     ids: Vec<String>,
+    /// It is this boot loader.
+    loader: Option<Found>,
 }
 
 /// Chooses it, without a menu; nothing changes.
@@ -304,41 +321,61 @@ unsafe fn chosen(
 ) -> Result<Chosen, Why> {
     let Here { options, choice, machine, esp } = h;
     let auto = auto(st, &esp, li, &asks.conf);
-    let programs = || auto.iter().filter_map(|id| program(id)).collect::<List>();
+    let starts = unsafe { loaders::shown(st, asks) };
     let alone = asks.alone.is_some();
-    let (n, at, mut parts) = match unsafe { on_disk(bs, li, asks, &choice, &programs()) } {
+    let picked = match unsafe { on_disk(bs, li, asks, &choice, &esp, (starts.as_deref(), &auto)) } {
         // psboot is on no GPT, or the entry is on another disk.
-        Err(_) if alone => unsafe { anywhere(bs, li, asks, &choice, &programs()) }?,
+        Err(_) if alone => unsafe { anywhere(bs, li, asks, &choice, (starts.as_deref(), &auto)) }?,
         r => r?,
     };
+    let Picked { n, at, mut parts, mut loaders } = picked;
     let ids = |list: &List| list.iter().map(|(s, e)| loader_id_by(&s.name, e)).collect::<Vec<_>>();
     let mut ids = parts.get(n).or(parts.first()).map(|p| ids(&p.list)).unwrap_or_default();
-    if n == parts.len() {
-        parts.push(unsafe { beside(bs, li, programs()) }?);
+    ids.extend(loaders.iter().filter(|f| f.dev == li.device_handle).map(|f| f.loader.id.clone()));
+    let other = n == parts.len();
+    if other {
+        parts.push(unsafe { beside(bs, li, besides(&loaders, &auto)) }?);
     }
     ids.extend(auto);
+    let loader = (other && at < loaders.len()).then(|| loaders.swap_remove(at));
     let on = parts.swap_remove(n);
-    startable(&on, at, alone)?;
-    Ok(Chosen { options, machine, esp, on, at, ids })
+    if loader.is_none() {
+        startable(&on, at, alone)?;
+    }
+    Ok(Chosen { options, machine, esp, on, at, ids, loader })
 }
 
-/// The partition of the entry that boots, by its place in those read of psboot's disk or after them for one of
-/// `programs`, and the entry's place there.
+/// The entry that boots, by its partition's place in `parts`, or after them for one of [`besides`], and its own there.
+struct Picked {
+    n: usize,
+    at: usize,
+    parts: Vec<Part>,
+    loaders: Vec<Found>,
+}
+
+/// The entry that boots, of psboot's disk; of the boot loaders those on its partition, `esp`, count. `starts`:
+/// [`loaders::shown`]; `auto`: [`auto`].
 unsafe fn on_disk(
     bs: &BootServices,
     li: &LoadedImageProtocol,
     asks: &Asks,
     choice: &Choice,
-    programs: &List,
-) -> Result<(usize, usize, Vec<Part>), Why> {
+    esp: &File,
+    (starts, auto): (Option<&[Starts]>, &[String]),
+) -> Result<Picked, Why> {
     let state = state(bs, asks.sb);
     let disk = unsafe { Disk::of(bs, li.device_handle, asks.alone.is_some()) }?;
     let mut more = disk.read(&state);
     let mut parts: Vec<Part> = more.next().transpose()?.into_iter().collect();
     other_conf(li, asks, parts.first())?;
+    let boots = parts.iter().filter(|p| p.dev == li.device_handle).flat_map(|p| &p.list).map(|(s, _)| &s.boots[..]);
+    let loaders = starts.map(|s| unsafe { loaders::on(bs, (li.device_handle, esp), true, s, boots) });
+    let own = |loader| Found { dev: li.device_handle, disk: String::new(), loader };
+    let loaders: Vec<Found> = loaders.into_iter().flatten().map(own).collect();
+    let programs = besides(&loaders, auto);
     let pick = |parts: &[Part]| {
         let lists: Vec<&List> = parts.iter().map(|p| &p.list).collect();
-        pick(&lists, programs, choice.entry.as_deref(), &choice.default)
+        pick(&lists, &programs, choice.entry.as_deref(), &choice.default)
     };
     let mut at = pick(&parts);
     if at == Err(ELSEWHERE) {
@@ -351,7 +388,7 @@ unsafe fn on_disk(
         Some(at) => at,
         None => (0, disk.default(&parts[0])?),
     };
-    Ok((n, at, parts))
+    Ok(Picked { n, at, parts, loaders })
 }
 
 /// [`on_disk`], of every disk: an entry asked for that is on none gives way to the default one.
@@ -360,12 +397,12 @@ unsafe fn anywhere(
     li: &LoadedImageProtocol,
     asks: &Asks,
     choice: &Choice,
-    programs: &List,
-) -> Result<(usize, usize, Vec<Part>), Why> {
-    let all = unsafe { all::all(bs, li.device_handle, &state(bs, asks.sb), true) }?;
-    let at = all.pick(programs, choice).or(all.order.first().map(|&n| (n, all.default)));
+    (starts, auto): (Option<&[Starts]>, &[String]),
+) -> Result<Picked, Why> {
+    let all = unsafe { all::all(bs, li.device_handle, &state(bs, asks.sb), starts, true) }?;
+    let at = all.pick(auto, choice).or(all.order.first().map(|&n| (n, all.default)));
     let (n, at) = at.ok_or("no entries that the firmware finds")?;
-    Ok((n, at, all.on.into_iter().map(|on| on.part).collect()))
+    Ok(Picked { n, at, parts: all.on.into_iter().map(|on| on.part).collect(), loaders: all.loaders })
 }
 
 /// The programs `list` on psboot's partition, as a partition's entries.
@@ -392,6 +429,18 @@ fn startable(on: &Part, at: usize, alone: bool) -> Result<(), Why> {
         return Err("the entry starts Windows");
     }
     Ok(())
+}
+
+/// The entry `id` starts: what asked for one once is done with, and it is the last one.
+unsafe fn taken(st: &SystemTable, asks: &Asks, id: &str) {
+    if asks.asked.menu_once.is_some() {
+        let _ = unsafe { vars::keep(st, vars::MENU_ONCE, None) };
+    }
+    if asks.asked.entry.is_some() {
+        unsafe { vars::forget_one_shot(st) };
+    } else if loader::saving(&asks.asked, &asks.conf) && asks.asked.last.as_deref() != Some(id) {
+        unsafe { vars::save_last(st, id) };
+    }
 }
 
 /// Starts it: the disk and the variables change. An error comes before the start; what started and came back, or did
@@ -424,14 +473,7 @@ unsafe fn start(
         return Err("the TPM neither measures what boots nor marks that as failed");
     }
     let id = loader_id_by(name, e);
-    if asks.asked.menu_once.is_some() {
-        let _ = unsafe { vars::keep(st, vars::MENU_ONCE, None) };
-    }
-    if asks.asked.entry.is_some() {
-        unsafe { vars::forget_one_shot(st) };
-    } else if loader::saving(&asks.asked, &asks.conf) && asks.asked.last.as_ref() != Some(&id) {
-        unsafe { vars::save_last(st, &id) };
-    }
+    unsafe { taken(st, asks, &id) };
     // From the top of the boot partition, which a root's /boot is.
     let top =
         dir.strip_prefix(TOPS[0]).filter(|_| !["\\EFI", "\\loader"].iter().any(|d| c.on.root.has(d))).unwrap_or(dir);

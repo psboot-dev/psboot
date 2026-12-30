@@ -1,5 +1,6 @@
 //! The entries on psboot's disk, and the one that boots.
 use super::Why;
+use super::loaders::Found;
 use crate::efi::{self, free_pages, pages};
 use crate::file::{self, File, found, names};
 use crate::text::Path;
@@ -13,7 +14,7 @@ use psboot_formats::bls::walk::{self, Left};
 use psboot_formats::bls::{ENTRY_DIRS, Entry, TEXTS_MAX, UKI_DIRS, entry_file, grub_named, id_by, loader_id_by};
 use psboot_formats::io::{self, ErrorKind};
 use psboot_formats::loader::{self, Want};
-use psboot_formats::programs::{self, REMOVABLE, SHELL};
+use psboot_formats::programs::{self, REMOVABLE, SHELL, WINDOWS};
 use psboot_formats::{gpt, uki};
 use uefi_raw::protocol::block::BlockIoProtocol;
 use uefi_raw::protocol::file_system::SimpleFileSystemProtocol;
@@ -439,13 +440,20 @@ pub(super) fn program(id: &str) -> Option<(Source, Entry)> {
     Some((Source { name: id.into(), boots, ..Default::default() }, e))
 }
 
-pub(super) const WINDOWS: &str = "\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
+/// The boot loaders `loaders`, then those of the ids `auto` that are a [`program`], as a partition's entries.
+pub(super) fn besides(loaders: &[Found], auto: &[String]) -> List {
+    let of = |Found { loader: l, .. }: &Found| {
+        let e = Entry { efi: Some(l.file.clone()), id: Some(l.id.clone()), program: true, ..Default::default() };
+        (Source { name: l.id.clone(), boots: from_top(&l.file), ..Default::default() }, e)
+    };
+    loaders.iter().map(of).chain(auto.iter().filter_map(|id| program(id))).collect()
+}
 
 /// Whether the program `boots` is Windows' loader by another name, as its setup makes it the one for removable media: it
 /// has the size of the one that is there.
 pub(super) fn windows(root: &File, boots: &str) -> bool {
-    let size = |p: &str| Some(root.open(&file::path(p)?)?.info()?.0);
-    size(WINDOWS).is_some_and(|n| size(boots) == Some(n))
+    let size = |p: &str| Some(root.open_at(p)?.info()?.0);
+    size(&from_top(WINDOWS)).is_some_and(|n| size(boots) == Some(n))
 }
 
 /// The ids of systemd-boot's own entries that psboot boots too, asked for once.
@@ -456,9 +464,8 @@ pub(super) fn auto(st: &SystemTable, root: &File, li: &LoadedImageProtocol, conf
     let firmware = indications.is_some_and(|v| v.first().is_some_and(|b| b & TO_FIRMWARE != 0));
     let [entries, to_firmware, restart, off] = conf.auto.map(|a| a != Some(false));
     let all = [
-        ("auto-windows", entries && root.has(WINDOWS)),
         (SHELL, entries && root.has(&from_top(&programs::shell()))),
-        (REMOVABLE, entries && other_default(root, li)),
+        (REMOVABLE, entries && other_default(root, li) && !windows(root, &from_top(&programs::removable()))),
         ("auto-reboot-to-firmware-setup", to_firmware && firmware),
         ("auto-poweroff", off),
         ("auto-reboot", restart),

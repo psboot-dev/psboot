@@ -15,7 +15,7 @@ uboot = ["dep:psboot-shim"]
 [dependencies]
 uefi-raw = "0.17"
 psboot-bootcfg = { path = "../crates/lib/psboot-bootcfg" }
-psboot-chain = { path = "../crates/lib/psboot-chain" }
+psboot-chain = { path = "../crates/lib/psboot-chain", features = ["alloc"] }
 psboot-formats = { path = "../crates/lib/psboot-formats", default-features = false, features = ["seed"] }
 psboot-shim = { path = "../crates/lib/psboot-shim", optional = true }
 psboot-ticks = { path = "../crates/lib/psboot-ticks" }
