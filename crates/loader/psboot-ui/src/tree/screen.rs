@@ -840,7 +840,11 @@ pub(crate) fn frame(
     {
         m.scroll = scroll.1;
     }
-    if left.is_none() && line.is_none() {
+    // The line of a menu that ends may stand there; a ring does not come back for it.
+    let says = line.is_some()
+        && (menu.timeout.as_ref().and_then(|p| menu.screen.at(p)))
+            .is_some_and(|n| places::binds(n, sheet, "countdown.text"));
+    if left.is_none() && !says {
         menu.hide_timeout();
     }
     menu.select(sel);
