@@ -3,6 +3,7 @@ use super::Why;
 use super::loaders::Found;
 use crate::efi::{self, Pages};
 use crate::file::{self, File, found, names};
+use crate::fs::BTRFS;
 use crate::fs::driver::{self, Shared, volume};
 use crate::text::Path;
 use crate::{addon, devpath, vars, vm};
@@ -37,6 +38,8 @@ pub(super) struct Source {
     pub(super) boots: String,
     /// It gives no kernel arguments: those it has are its UKI's own.
     pub(super) implied: bool,
+    /// Its lines were changed in the menu's editor.
+    pub(super) edited: bool,
 }
 
 /// The entries of one partition, in boot order.
@@ -128,6 +131,8 @@ struct Walked<'a> {
     given: &'a Given,
     /// It is psboot's.
     own: bool,
+    /// It, where this stub's own driver reads it.
+    volume: Option<Shared>,
     /// It is a boot partition, where systemd-boot leaves out an entry whose kernel is not there; psboot's Linux may find
     /// a root's in a subvolume.
     boot: bool,
@@ -159,7 +164,8 @@ impl<'a> Walked<'a> {
         }
         confs.append(&mut ukis);
         let boot = on.is_none_or(|e| [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]));
-        Ok(Walked { disk, root, uuid: on.map_or("", |e| &e.uuid), given, own: dev == given.own, boot, dirs: confs })
+        let (uuid, own, volume) = (on.map_or("", |e| &e.uuid[..]), dev == given.own, unsafe { volume(disk.bs, dev) });
+        Ok(Walked { disk, root, uuid, given, own, volume, boot, dirs: confs })
     }
 }
 
@@ -202,7 +208,8 @@ impl walk::Tree for Walked<'_> {
     }
 
     fn grubenv(&self) -> Result<Vec<(String, String)>, Why> {
-        self.or(grub::grubenv(|p| self.disk.grub_text(self.root, p)).map(Option::unwrap_or_default), vec![])
+        let text = |p: &str| self.disk.grub_text(self.root, self.volume.as_ref(), p);
+        self.or(grub::grubenv(text).map(Option::unwrap_or_default), vec![])
     }
 
     fn state(&self, key: &str) -> bool {
@@ -269,7 +276,7 @@ impl unlisted::Root for Bare<'_> {
     type Error = Why;
 
     fn text(&self, path: &str) -> Result<Option<String>, Why> {
-        let r = self.disk.grub_text(self.root, path);
+        let r = self.disk.grub_text(self.root, self.own.as_ref(), path);
         if self.disk.alone { Ok(r.unwrap_or_default()) } else { r }
     }
 
@@ -294,7 +301,7 @@ impl unlisted::Root for Bare<'_> {
 /// The entry `e` as the stub starts it.
 fn started((f, e): (walk::Found<String>, Entry)) -> (Source, Entry) {
     let dir = f.at.rsplit_once('\\').map(|(dir, _)| dir.into()).unwrap_or_default();
-    (Source { dir, name: f.name, boots: f.boots.unwrap_or_default(), implied: f.implied }, e)
+    (Source { dir, name: f.name, boots: f.boots.unwrap_or_default(), implied: f.implied, edited: false }, e)
 }
 
 /// The disk a partition's device path is on, and the partition's GUID on a GPT.
@@ -330,11 +337,6 @@ pub(super) unsafe fn start_of(bs: &BootServices, len: usize, h: Handle) -> Optio
 
 /// The most of a disk's start that a GPT of 128 entries takes: two blocks of 4096 bytes and the entries.
 pub(super) const GPT_START: usize = 2 * 4096 + 128 * 128;
-
-/// How a locked LUKS volume starts, which psboot's Linux goes past too.
-pub(super) const LUKS: &[u8] = b"LUKS\xba\xbe";
-/// Where a btrfs has its mark: its entries may be in a subvolume, which only psboot's Linux looks into.
-const BTRFS: (usize, &[u8]) = (0x10040, b"_BHRfS_M");
 
 /// Up to here an ext4's superblock says that its journal is still to be replayed.
 const EXT4: usize = 1024 + 0x64;
@@ -394,19 +396,19 @@ impl<'a> Disk<'a> {
     /// The entry of `part` that boots when none is asked for, as psboot's Linux has it: the one Limine or GRUB there would
     /// start, else the first.
     pub(super) fn default(&self, part: &Part) -> Result<usize, Why> {
-        let list = &part.list;
+        let (list, own) = (&part.list, unsafe { volume(self.bs, part.dev) });
         if let Some(at) = list.iter().position(|(_, e)| e.default) {
             return Ok(at);
         }
         if list.first().is_some_and(|(s, _)| s.name == unlisted::CFG) {
             let cfg = format!("{}\\{}", list[0].0.dir, unlisted::CFG).replace('\\', "/");
-            let root = Bare { disk: self, root: &part.root, own: unsafe { volume(self.bs, part.dev) } };
+            let root = Bare { disk: self, root: &part.root, own };
             let uuid = self.table.iter().find(|e| e.uuid == part.uuid).map(|e| self.fs_uuid(e)).unwrap_or_default();
             let all = list.iter().map(|(_, e)| e);
             let default = unlisted::default(&root, cfg.trim_start_matches('/'), &uuid, all)?;
             return Ok(default.and_then(|(_, at)| at).unwrap_or(0));
         }
-        let want = match grub::bls_default(|p| self.grub_text(&part.root, p)) {
+        let want = match grub::bls_default(|p| self.grub_text(&part.root, own.as_ref(), p)) {
             Err(_) if self.alone => None,
             want => want?,
         };
@@ -414,34 +416,39 @@ impl<'a> Disk<'a> {
         Ok(at.filter(|&i| list[i].1.tries.is_none_or(|(left, _)| left > 0)).unwrap_or(0))
     }
 
-    /// GRUB's file `p` on the partition `root`; None where it is not there. A grubenv that is a link to the ESP, as EL 8
-    /// has it with UEFI, is one that is listed and not found.
-    fn grub_text(&self, root: &File, p: &str) -> Result<Option<String>, Why> {
+    /// GRUB's file `p` on the partition `root`, `own` where this stub's own driver reads it; None where it is not there. A
+    /// grubenv that is a link to the ESP, as EL 8 has it with UEFI, is one that is listed and not found.
+    fn grub_text(&self, root: &File, own: Option<&Shared>, p: &str) -> Result<Option<String>, Why> {
         const WHY: Why = "GRUB's configuration does not read";
         let at = from_top(p);
         if let Some(mut f) = file::path(&at).and_then(|p| root.find(&p).ok()).ok_or(WHY)? {
             return f.text(grub::MAX).map(Some).ok_or(WHY);
         }
         let Some(dir) = at.strip_suffix("\\grubenv") else { return Ok(None) };
-        match names(self.bs, root, dir, |n, _| n == "grubenv").ok_or(WHY)?.is_empty() {
-            true => Ok(None),
-            false => self.env_on_esp().map(Some),
+        if names(self.bs, root, dir, |n, _| n == "grubenv").ok_or(WHY)?.is_empty() {
+            return Ok(None);
         }
+        let link = own.and_then(|v| v.borrow_mut().leads(&at.replace('\\', "/")));
+        self.env_on_esp(link.as_deref().and_then(grub::on_esp)).map(Some)
     }
 
-    /// The one grubenv in a directory of `\EFI` on the disk's ESPs: which of several a link names the firmware does not
-    /// say.
-    fn env_on_esp(&self) -> Result<String, Why> {
+    /// The grubenv at `path` on the first of the disk's ESPs that has it; without one, as a firmware's driver does not say
+    /// where a link leads, the only one there is in a directory of `\EFI`.
+    fn env_on_esp(&self, path: Option<&str>) -> Result<String, Why> {
         const WHY: Why = "GRUB's variables are on an ESP, where is not clear";
         let mut found = vec![];
         for e in self.parts.iter().filter(|e| e.kind == gpt::ESP) {
             let (_, root) = self.root(e).ok_or(WHY)?;
+            if let Some(p) = path {
+                found.extend(root.open_at(&from_top(p)));
+                continue;
+            }
             for d in names(self.bs, &root, "\\EFI", |_, is_dir| is_dir).ok_or(WHY)? {
                 found.extend(root.open_at(&format!("\\EFI\\{d}\\grubenv")));
             }
         }
         match &mut found[..] {
-            [f] => f.text(grub::MAX).ok_or(WHY),
+            [f, more @ ..] if more.is_empty() || path.is_some() => f.text(grub::MAX).ok_or(WHY),
             _ => Err(WHY),
         }
     }
@@ -468,7 +475,7 @@ impl<'a> Disk<'a> {
         let first = |len| self.first(e, len);
         let starts = |at: usize, with: &[u8]| first(at + with.len()).is_some_and(|b| b[at..].starts_with(with));
         let Some((dev, root)) = self.root(e) else {
-            return if starts(0, LUKS) {
+            return if starts(0, psboot_luks::MAGIC) {
                 Ok(None)
             } else {
                 Err("a partition that may have entries, which the firmware does not read")
@@ -480,7 +487,8 @@ impl<'a> Disk<'a> {
         }
         let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
         let found = self.inside(dev, root, own.as_ref(), |root, _| self.list((dev, root), Some(e), given, texts))?;
-        if found.is_none() && !boot && own.is_none() && starts(BTRFS.0, BTRFS.1) {
+        // A firmware's driver does not show its subvolumes.
+        if found.is_none() && !boot && own.is_none() && starts(BTRFS.0 as usize, BTRFS.1) {
             return Err("a btrfs whose subvolumes may have entries");
         }
         Ok(found.map(|(root, list)| Part { dev, uuid: e.uuid.clone(), root, list }))
@@ -554,7 +562,7 @@ impl<'a> Disk<'a> {
                 let boots = resolve(root, &e.linux)?.map(|(at, _)| at).unwrap_or_default();
                 let at = from_top(&at);
                 let (dir, name) = at.rsplit_once('\\').unwrap_or_default();
-                list.push((Source { dir: dir.into(), name: name.into(), boots, implied: false }, e));
+                list.push((Source { dir: dir.into(), name: name.into(), boots, ..Default::default() }, e));
             }
             Ok(list)
         })

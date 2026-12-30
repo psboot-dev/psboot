@@ -1,6 +1,6 @@
 //! The firmware's driver of [`Volume`]s, so that the stub and what it starts read them as they read FAT. One of
 //! `EFI/systemd/drivers/` that takes a partition goes first.
-use super::{Bytes, Kind, MAGIC, Node, Volume, crypt};
+use super::{Bytes, Kind, Node, Volume, crypt, kind};
 use crate::efi::{self, Handles};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -109,18 +109,25 @@ pub unsafe fn begin(bs: &BootServices, image: Handle) {
 }
 
 pub unsafe fn end() {
-    let driver = STARTED.swap(null_mut(), Relaxed);
+    let driver = STARTED.load(Relaxed);
     if driver.is_null() {
         return;
     }
     let (bs, image) = unsafe { (&*(*driver).bs, (*driver).binding.image_handle) };
+    crypt::close(bs);
     for h in Handles::new(bs, Some(&SimpleFileSystemProtocol::GUID)).iter() {
-        if unsafe { mount(bs, h) }.is_some() {
-            let _ = unsafe { (bs.disconnect_controller)(h, image, null_mut()) };
-        }
+        unsafe { leave(bs, h) };
     }
+    STARTED.store(null_mut(), Relaxed);
     let _ = unsafe { (bs.uninstall_protocol_interface)(image, &DriverBindingProtocol::GUID, driver.cast()) };
-    crypt::close();
+}
+
+/// Takes the driver off `h`, if it reads that.
+pub(super) unsafe fn leave(bs: &BootServices, h: Handle) {
+    let driver = STARTED.load(Relaxed);
+    if !driver.is_null() && unsafe { mount(bs, h) }.is_some() {
+        let _ = unsafe { (bs.disconnect_controller)(h, (*driver).binding.image_handle, null_mut()) };
+    }
 }
 
 /// The [`Mount`] on `h`, if this driver reads it.
@@ -156,11 +163,7 @@ unsafe fn partition(
 ) -> Option<(Rc<Partition>, Rc<dyn Bytes>)> {
     let p = Rc::new(unsafe { device(bs, h, disk) }?);
     let bytes = crypt::inside(h, &p).unwrap_or_else(|| p.clone());
-    let is = |&(at, magic): &(u64, &[u8])| {
-        let mut b = vec![0; magic.len()];
-        at + b.len() as u64 <= bytes.len() && bytes.read(at, &mut b).is_ok() && b == magic
-    };
-    MAGIC.iter().any(is).then_some((p, bytes))
+    kind(&*bytes).map(|_| (p, bytes))
 }
 
 const BY_DRIVER: u32 = 0x10;

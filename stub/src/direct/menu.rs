@@ -37,8 +37,10 @@ pub(super) const TITLE: &str = "psboot";
 
 const PAD: Why = "a menu for a game pad";
 
-/// systemd-boot's watchdog for what it starts, in seconds, and its code.
-pub(super) const WATCHDOG: (usize, u64) = (5 * 60, 0x10000);
+/// systemd-boot's watchdog for what it starts, or none while a person is asked something.
+pub(super) fn watchdog(bs: &BootServices, on: bool) {
+    let _ = unsafe { (bs.set_watchdog_timer)(if on { 5 * 60 } else { 0 }, 0x10000, 0, null()) };
+}
 
 /// psboot.open= for psboot's Linux: what to open first in its menu, of or on the entry `on`, or without that where the
 /// kernel's command line does not take the name as it is.
@@ -382,7 +384,7 @@ pub(super) unsafe fn show(
     })?;
     // From here on this is the menu: no key brings another, and the firmware does not restart the machine under it.
     key.off = true;
-    let _ = unsafe { (bs.set_watchdog_timer)(0, WATCHDOG.1, 0, null()) };
+    watchdog(bs, false);
     psboot_rt::log!("menu through the firmware");
     let version = Pe::whole(unsafe { loaded(li) }).section(b".psbver").and_then(|v| str::from_utf8(v).ok());
     let version = version.unwrap_or(env!("CARGO_PKG_VERSION")).trim_end_matches('\0');
@@ -543,7 +545,7 @@ unsafe fn booted(
     startable(&on, at, asks.alone.is_some())?;
     let ready = unsafe { load(st, bs, image, asks.sb, &options, (on.dev, &on.root), &on.list[at]) }?;
     psboot_rt::log!("booting {}", on.list[at].0.name);
-    let _ = unsafe { (bs.set_watchdog_timer)(WATCHDOG.0, WATCHDOG.1, 0, null()) };
+    watchdog(bs, true);
     if on.list[at].1.program && !st.stdout.is_null() {
         // It writes where the picture is.
         unsafe {
@@ -555,7 +557,7 @@ unsafe fn booted(
     drop(s.all.volumes);
     let c = Chosen { options, machine, esp, on, at, ids, loader: None };
     let came = unsafe { start(st, bs, asks, c, &ready) }.inspect_err(|_| unsafe { ready.forget(bs) });
-    let _ = unsafe { (bs.set_watchdog_timer)(0, WATCHDOG.1, 0, null()) };
+    watchdog(bs, false);
     came
 }
 

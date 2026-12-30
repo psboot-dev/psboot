@@ -10,7 +10,7 @@ use alloc::{format, vec};
 use core::cell::RefCell;
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
-use psboot_luks::{Disk, Error, Header, MAGIC, Secret, Try, Xts, salt};
+use psboot_luks::{Disk, Error, Header, MAGIC, Secret, Try, Xts, salt, unique};
 use uefi_raw::protocol::block::BlockIoProtocol;
 use uefi_raw::protocol::disk::DiskIoProtocol;
 use uefi_raw::table::boot::{BootServices, EventType, Tpl};
@@ -23,6 +23,7 @@ type Key = Rc<RefCell<Option<Xts>>>;
 struct Open {
     dev: Handle,
     uuid: String,
+    name: String,
     key: Key,
     /// Where on `dev` its data is.
     start: u64,
@@ -37,6 +38,9 @@ struct Global<T>(RefCell<T>);
 unsafe impl<T> Sync for Global<T> {}
 
 static OPEN: Global<Vec<Open>> = Global(RefCell::new(vec![]));
+
+/// What has [`at_the_end`] run, once a volume was open.
+static EVENT: Global<Option<Event>> = Global(RefCell::new(None));
 
 /// The initrd that has passphrases.
 static INITRD: Global<Option<(*mut u8, usize)>> = Global(RefCell::new(None));
@@ -154,11 +158,8 @@ pub fn locked(bs: &BootServices) -> Vec<(Handle, Header)> {
         p.read_at(0, &mut b).ok().filter(|()| b == MAGIC)?;
         Some((h, Header::read(&p)?))
     };
-    let all: Vec<_> = Handles::new(bs, Some(&BlockIoProtocol::GUID)).iter().filter_map(header).collect();
-    // As psboot's Linux: of two with one UUID one has a copy of the other's header.
-    let twice = |uuid: &str| all.iter().filter(|(_, h)| h.uuid == uuid).count() > 1;
-    let twice: Vec<String> = all.iter().filter(|(_, h)| twice(&h.uuid)).map(|(_, h)| h.uuid.clone()).collect();
-    all.into_iter().filter(|(_, h)| !twice.contains(&h.uuid)).collect()
+    let all = Handles::new(bs, Some(&BlockIoProtocol::GUID)).iter().filter_map(header).collect();
+    unique(all, |(_, h)| &h.uuid)
 }
 
 /// What a passphrase did.
@@ -178,33 +179,41 @@ pub unsafe fn unlock(bs: &BootServices, dev: Handle, header: &Header, pass: &[u8
         return Ok(Came::Wrong);
     };
     let bytes = |sectors: u64| sectors.checked_mul(512).ok_or("its size");
-    let (start, len) = (bytes(s.offset)?, bytes(s.len)?.min(Bytes::len(&on)));
+    let (start, len) = (bytes(s.offset)?, bytes(s.len)?);
     let open = Open {
         dev,
         uuid: header.uuid.clone(),
+        name: header.name(),
         key: Rc::new(RefCell::new(Some(s.xts().map_err(|e| e.to_string())?))),
         start,
         len: len.min(Bytes::len(&on).saturating_sub(start)),
         pass: Secret::new(pass.to_vec()),
         salt: salt(&s.key),
     };
-    let first = {
-        let mut all = OPEN.0.borrow_mut();
-        all.retain(|o| o.dev != dev);
-        all.push(open);
-        all.len() == 1
-    };
-    if first {
+    lock(bs, |d| d == dev);
+    OPEN.0.borrow_mut().push(open);
+    EVENT.0.borrow_mut().get_or_insert_with(|| {
         let mut event = null_mut();
         let ty = EventType::SIGNAL_EXIT_BOOT_SERVICES;
         let _ = unsafe { (bs.create_event)(ty, Tpl::NOTIFY, Some(at_the_end), null_mut(), &mut event) };
-    }
+        event
+    });
     let _ = unsafe { (bs.connect_controller)(dev, null_mut(), null(), Boolean(0)) };
     if unsafe { driver::volume(bs, dev) }.is_some() {
         return Ok(Came::Open);
     }
-    OPEN.0.borrow_mut().retain(|o| o.dev != dev);
+    lock(bs, |d| d == dev);
     Ok(Came::Unread)
+}
+
+/// Locks the open volumes that `which` takes again: nothing reads them any more, and their keys and passphrases are wiped.
+pub fn lock(bs: &BootServices, which: impl Fn(Handle) -> bool) {
+    let all: Vec<Open> = OPEN.0.borrow_mut().extract_if(.., |o| which(o.dev)).collect();
+    for o in all {
+        unsafe { driver::leave(bs, o.dev) };
+        // In its place: what still has a file open there has this too.
+        *o.key.borrow_mut() = None;
+    }
 }
 
 /// What an entry on `dev` gets in its initrd, whose kernel arguments are `args`: the passphrase of the volume that is
@@ -212,13 +221,15 @@ pub unsafe fn unlock(bs: &BootServices, dev: Handle, header: &Header, pass: &[u8
 pub fn keys(dev: Handle, args: &str) -> Option<Secret> {
     let open = OPEN.0.borrow();
     let o = open.iter().find(|o| o.dev == dev)?;
-    let own = format!("{}{}", psboot_luks::NAME, o.uuid);
-    psboot_luks::archive(&[(psboot_luks::named(args.split_whitespace(), &o.uuid, &own), &o.pass, &o.salt)])
+    psboot_luks::archive(&[(psboot_luks::named(args.split_whitespace(), &o.uuid, &o.name), &o.pass, &o.salt)])
 }
 
-/// Nothing of the volumes that were open is left.
-pub(super) fn close() {
-    OPEN.0.borrow_mut().clear();
+/// Nothing of the volumes that were open is left, nor would the firmware call [`at_the_end`].
+pub(super) fn close(bs: &BootServices) {
+    lock(bs, |_| true);
+    if let Some(event) = EVENT.0.borrow_mut().take() {
+        let _ = unsafe { (bs.close_event)(event) };
+    }
 }
 
 #[cfg(test)]

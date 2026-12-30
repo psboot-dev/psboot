@@ -1,6 +1,6 @@
 //! A factory reset's part of the boot loader, as systemd-boot does it (its efivar-erase.c): once somebody at the machine
 //! agrees, the variables of the boot loader's and systemd's go.
-use super::menu::{TITLE, ready};
+use super::menu::{TITLE, ready, watchdog};
 use crate::asks::Asks;
 use crate::efi;
 use crate::key::has_keyboard;
@@ -35,7 +35,10 @@ pub(crate) unsafe fn asked(st: &SystemTable, bs: &BootServices, asks: &Asks) {
     ready(asks);
     let note = "All EFI variables of the boot loader and of systemd are erased, with the default entry and the system token. \
                 The machine then restarts.";
-    if !ui::confirm_to(TITLE, "Factory reset: erase the EFI variables?", note, "erase", true) {
+    watchdog(bs, false);
+    let agreed = ui::confirm_to(TITLE, "Factory reset: erase the EFI variables?", note, "erase", true);
+    watchdog(bs, true);
+    if !agreed {
         return drop_it();
     }
     for (vendor, kept) in [(&LOADER, REQUEST), (&efi::PSBOOT, ""), (&SYSTEMD, OF_THE_OS)] {

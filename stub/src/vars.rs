@@ -563,6 +563,8 @@ pub unsafe fn export(
             }
             if fwupdate::disk(st, bs, li).is_some() {
                 features |= LOADER_FIRMWARE_UPDATE;
+                // What fwupd itself looks at.
+                set_in(rt, &fwupdate::FWUPD, &b"BootloaderSupportsFwupd\0".map(u16::from), &[1u8], true);
             }
             set(rt, &b"LoaderFeatures\0".map(u16::from), &[features], true);
             // systemd-boot's, at its start. LoaderTimeExecUSec is psboot's (crates/loader/psboot/src/bli.rs): one there

@@ -127,13 +127,20 @@ fn initrd<'a>(
     let made = made.map(|v| mkdir::names(v).ok().and_then(|n| mkdir::archive(&n).ok()));
     parts.extend(made.map(|a| a.map(part).ok_or("directories it cannot name")).transpose()?);
     // A kernel without an initrd asks for none.
-    if parts.is_empty() && !is_uki(e) || parts.is_empty() && keys.is_none() {
+    if parts.is_empty() && (!is_uki(e) || keys.is_none()) {
         return Ok((None, archives));
     }
     parts.extend(keys.map(|k| -> Part { (k.len(), Box::new(move |to| (to.copy_from_slice(&k), true).1)) }));
     let mut parts: Vec<(usize, initrd::Fill)> = parts.iter_mut().map(|(len, f)| (*len, &mut **f as _)).collect();
     let all = initrd::read(bs, &mut parts).map_err(|_| "no memory for the initrd")?.ok_or(UNREAD)?;
     Ok((Some(all), archives))
+}
+
+/// Whether the entry gets the passphrase of the volume that it is on, as from psboot's Linux: no EFI program, nothing that
+/// the network sends, no entry that was changed, nor under Secure Boot (`sb`) a kernel whose initrd and arguments nothing
+/// signs.
+fn trusted((source, e): &(Source, Entry), sb: bool) -> bool {
+    !e.program && e.uki_url.is_none() && !source.edited && (!sb || is_uki(e))
 }
 
 /// Whether the entry boots a UKI, which takes `extra`.
@@ -189,8 +196,9 @@ pub(super) unsafe fn load<'a>(
     sb: bool,
     options: &Options,
     (dev, root): (Handle, &File),
-    (source, e): &(Source, Entry),
+    entry: &(Source, Entry),
 ) -> Result<Ready<'a>, Why> {
+    let (source, e) = entry;
     let read = |p: &str| root.open_at(p)?.pages(bs);
     let own = format!("{}\\{}", source.dir, source.name);
     let boots = &source.boots;
@@ -251,7 +259,7 @@ pub(super) unsafe fn load<'a>(
     if let Some(to) = counts.as_ref().filter(|_| *boots == own) {
         at = file::path(&format!("{}\\{to}", source.dir)).ok_or("a path the firmware cannot take")?;
     }
-    let keys = crypt::keys(dev, &options).filter(|_| !e.program);
+    let keys = crypt::keys(dev, &options).filter(|_| trusted(entry, sb));
     let has_keys = keys.is_some();
     let (mut initrd, archives) = initrd(st, bs, root, e, keys)?;
     let keyed = initrd.as_mut().filter(|_| has_keys).map(Keyed::new);
@@ -380,5 +388,22 @@ pub(super) unsafe fn measured(bs: &BootServices, machine: &[Vec<u8>], conf: Opti
         let pcrs = [PCR_SMBIOS, PCR_LOADER_CONF, PCR_KERNEL_IMAGE, PCR_KERNEL_PARAMETERS];
         let own = r.archives.iter().map(|a| a.0).filter(|p| !pcrs.contains(p));
         all || pcrs.into_iter().chain(own).fold(true, |ok, pcr| tpm::failed(bs, pcr) && ok)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_gets_a_passphrase() {
+        let linux = Entry { linux: "/vmlinuz".into(), ..Default::default() };
+        let uki = Entry { efi: Some("/a.efi".into()), ..Default::default() };
+        let url = Entry { uki_url: Some("http://a/a.efi".into()), ..Default::default() };
+        let program = Entry { program: true, ..uki.clone() };
+        let gets = |e: &Entry, edited, sb| trusted(&(Source { edited, ..Default::default() }, e.clone()), sb);
+        assert_eq!([&linux, &uki, &url, &program].map(|e| gets(e, false, false)), [true, true, false, false]);
+        assert_eq!([&linux, &uki, &url, &program].map(|e| gets(e, false, true)), [false, true, false, false]);
+        assert_eq!([&linux, &uki].map(|e| gets(e, true, false)), [false, false]);
     }
 }
