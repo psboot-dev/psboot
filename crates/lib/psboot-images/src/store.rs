@@ -1,9 +1,9 @@
 //! The image store: `psboot/images/` at the top of a partition (FAT, exFAT or ext4) of a USB drive, holding, in
 //! directories of any name, OCI image layouts. An image's index.json names its manifest by the reference it was stored
 //! by (`org.opencontainers.image.ref.name`), as `skopeo copy docker://<image> oci:<dir>:<image>` does. The installer's
-//! runtimes and a platform's artifacts (its kernels) are layouts too, in directories [`made_for`] tells. A runtime is named by
-//! its image index's digest and kept with its index: index.json names the index, then the index's manifest for each
-//! architecture stored there, with its platform ([`Plan::through`]).
+//! runtimes and a platform's artifacts (its kernels) are layouts too, in directories [`made_for`] tells. A runtime is
+//! named by its image index's digest and kept with its index: index.json names the index, then the index's manifest for
+//! each architecture stored there, with its platform ([`Plan::through`]).
 use crate::oci::{self, CONFIG, Descriptor, INDEX, ImagePlatform, MANIFEST, Manifest, Platform, REF_NAME};
 use crate::registry::Reference;
 use alloc::format;

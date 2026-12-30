@@ -62,15 +62,15 @@ pub fn pack(list: &Files, to: &Path, level: u8) -> Result {
         .stdout(fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?)
         .spawn()
         .map_err(|e| format!("zstd: {e}"))?;
-    z.stdin.take().unwrap().write_all(&c).map_err(|e| e.to_string())?;
-    run_wait(z)?;
+    let written = z.stdin.take().unwrap().write_all(&c);
+    // First: one that failed is why the pipe broke.
+    let s = z.wait().map_err(|e| format!("zstd: {e}"))?;
+    if !s.success() {
+        return Err(format!("zstd: {s}"));
+    }
+    written.map_err(|e| format!("zstd: {e}"))?;
     println!("{}: {} KiB", to.display(), fs::metadata(to).map_or(0, |m| m.len() / 1024));
     Ok(())
-}
-
-fn run_wait(mut c: std::process::Child) -> Result {
-    let s = c.wait().map_err(|e| e.to_string())?;
-    if s.success() { Ok(()) } else { Err(format!("zstd: {s}")) }
 }
 
 #[cfg(test)]
@@ -86,5 +86,16 @@ mod tests {
         let at = a.0.clone();
         drop(a);
         assert!(!at.exists());
+    }
+
+    #[test]
+    fn a_zstd_that_fails_is_named() {
+        let mut n = 1u32;
+        let noise = std::iter::repeat_with(|| {
+            n = n.wrapping_mul(1664525).wrapping_add(1013904223);
+            (n >> 24) as u8
+        });
+        let e = pack(&vec![("x".into(), 0o100644, noise.take(16 << 20).collect())], Path::new("/dev/full"), 1);
+        assert!(e.unwrap_err().starts_with("zstd: exit status"));
     }
 }

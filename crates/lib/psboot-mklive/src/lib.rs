@@ -312,7 +312,7 @@ fn modules_cpio(kept: &Kept, kver: &str) -> Res<Vec<u8>> {
         let data = kept.files.get(&format!("{at}/{m}")).ok_or_else(|| format!("/{at}/{m}: not in the image"))?;
         files.push((format!("{}/{}", live::MODULES_DIR, m.rsplit('/').next().unwrap_or(m)), data));
     }
-    let order: String = modules.iter().map(|m| format!("{}\n", m.rsplit('/').next().unwrap_or(m))).collect();
+    let order = live::order(&modules);
     log(&format!(
         "{} modules for the live /init: {}",
         modules.len(),

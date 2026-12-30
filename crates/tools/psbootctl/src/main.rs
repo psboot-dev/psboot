@@ -57,8 +57,8 @@ fn usage() -> &'static str {
                      EFI/ on it; for a boot entry, FAT on a partition of the ESP type
   --no-variables     no boot entry is made or removed (bootctl's --variables=no too)
   --graceful         (update) nothing to do without a writable ESP or psboot on it
-  --no-linux         (install) no psboot/linux-<arch>.efi: psboot is a boot loader of what the firmware reads,
-                     without plugins, a shell, network and encrypted volumes
+  --no-linux         (install) no psboot/linux-<arch>.efi: psboot-stub alone, without plugins, a shell,
+                     network, LVM and RAID
   --plugins <path>   (install) this .psb, or a directory's, in psboot/plugins too
   --esp-path <dir>   as --esp, bootctl's name; an option takes its value after = too
 <psboot.efi> left out: the file psbootctl came from (sh psboot.efi <command>), else /usr/lib/psboot/psboot.efi."
@@ -125,8 +125,8 @@ fn main() -> ExitCode {
         ["config", "set", ref w @ ..] if !w.is_empty() => config_change(&o, w, &[]),
         ["config", "unset", ref k @ ..] if !k.is_empty() => config_change(&o, &[], k),
         ["once", ref w @ ..] => once(&w.join(" ")),
-        ["set-default", id] => set_loader("LoaderEntryDefault", id),
-        ["set-oneshot", id] => set_loader("LoaderEntryOneShot", id),
+        ["set-default", id] => set_entry("LoaderEntryDefault", id),
+        ["set-oneshot", id] => set_entry("LoaderEntryOneShot", id),
         ["set-timeout", s] => set_timeout(s),
         ["bless"] => count::bless("status"),
         ["bless", v @ ("good" | "bad" | "status")] => count::bless(v),
@@ -254,14 +254,12 @@ fn machine(elf: &[u8]) -> Option<(&[u8], &[u8])> {
 /// psbootctl from `efi`, in place of this one when that differs and runs on the same machine; not one of the
 /// system's, which its image or package manager owns.
 fn refresh_self(efi: &[u8]) {
-    use std::io::{Read, Write};
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Read;
     let Ok(me) = std::env::current_exe() else { return };
     if me.starts_with("/usr") && !me.starts_with("/usr/local") {
         return;
     }
     let Ok(Some(gz)) = uki::section(&mut Cursor::new(efi), 0, psboot_formats::pe::CTL, 64 << 20) else { return };
-    let tmp = me.with_file_name(".psbootctl.new");
     let mut new = vec![];
     let r = flate2::bufread::GzDecoder::new(&gz[..]).read_to_end(&mut new).and_then(|_| {
         let mine = fs::read(&me)?;
@@ -271,18 +269,12 @@ fn refresh_self(efi: &[u8]) {
         if machine(&new).is_none() || machine(&new) != machine(&mine) {
             return Err(std::io::Error::other("the one in this psboot.efi is for another kind of machine"));
         }
-        let mut f = fresh(&tmp)?;
-        f.write_all(&new)?;
-        f.set_permissions(fs::Permissions::from_mode(0o755))?;
-        fs::rename(&tmp, &me).map(|()| true)
+        config::replace(&me, &new).map(|()| true)
     });
     match r {
         Ok(false) => {}
         Ok(true) => println!("{}: updated", me.display()),
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            eprintln!("psbootctl: {} not updated: {e}", me.display());
-        }
+        Err(e) => eprintln!("psbootctl: {} not updated: {e}", me.display()),
     }
 }
 
@@ -311,8 +303,7 @@ fn install(o: &Opts, given: Option<&str>) -> Result {
             return Err(format!("{}: not FAT, so not an ESP (--no-variables: no boot entry)", esp.display()));
         }
         true => Some(
-            bootvar::new_path(&esp, &own)
-                .map_err(|e| format!("{e}: no boot entry made (--removable or --no-variables)"))?,
+            bootvar::new_part(&esp).map_err(|e| format!("{e}: no boot entry made (--removable or --no-variables)"))?,
         ),
         false => None,
     };
@@ -482,6 +473,13 @@ fn set_timeout(word: &str) -> Result {
     set_loader("LoaderConfigTimeout", word)
 }
 
+fn set_entry(name: &str, id: &str) -> Result {
+    if id.starts_with('@') && !loader::is_saved(id) {
+        return Err(format!("{id}: no entry's id, nor {}", loader::SAVED));
+    }
+    set_loader(name, id)
+}
+
 fn set_loader(name: &str, value: &str) -> Result {
     vars()?;
     let r = match value.is_empty() {
@@ -554,29 +552,17 @@ fn status(o: &Opts) -> Result {
     if let Some(t) = efivar::text_of(&efivar::name(efivar::OPTIONS_ONE_SHOT, efivar::PSBOOT)) {
         println!("Next boot's options: {t}");
     }
-    let order = bootvar::order();
-    for (n, label, file) in bootvar::list() {
-        if file.as_deref().is_some_and(|f| f.to_ascii_lowercase().contains("psboot")) || label == LABEL {
+    let order = efivar::order();
+    for (n, o) in bootvar::options() {
+        if o.file.to_ascii_lowercase().contains("psboot") || o.desc == LABEL {
             let at = order
                 .iter()
                 .position(|&x| x == n)
                 .map_or("not in BootOrder".into(), |i| format!("BootOrder {}", i + 1));
-            println!("Boot{n:04X}: {label} {} ({at})", file.unwrap_or_default());
+            println!("Boot{n:04X}: {} {} ({at})", o.desc, o.file);
         }
     }
     Ok(())
-}
-
-/// A new file at `p`, a leftover there removed first; not through a link another user planted.
-fn fresh(p: &Path) -> std::io::Result<fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let _ = fs::remove_file(p);
-    fs::File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(p)
 }
 
 #[cfg(test)]
@@ -595,23 +581,14 @@ mod tests {
         assert_eq!(find(&[], true), None);
     }
 
-    /// A link planted at the temporary name is replaced, the file it names left as it was.
-    #[test]
-    fn a_fresh_file_is_not_written_through_a_link() {
-        let t = std::env::temp_dir().join(format!("psbootctl-fresh-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&t);
-        fs::create_dir_all(&t).unwrap();
-        fs::write(t.join("victim"), "kept").unwrap();
-        std::os::unix::fs::symlink(t.join("victim"), t.join(".psbootctl.new")).unwrap();
-        std::io::Write::write_all(&mut fresh(&t.join(".psbootctl.new")).unwrap(), b"new").unwrap();
-        assert_eq!(fs::read_to_string(t.join("victim")).unwrap(), "kept");
-        assert_eq!(fs::read_to_string(t.join(".psbootctl.new")).unwrap(), "new");
-        fs::remove_dir_all(&t).unwrap();
-    }
-
     #[test]
     fn a_timeout_psboot_reads() {
         assert!(set_timeout("5s").unwrap_err().starts_with("5s: "));
+    }
+
+    #[test]
+    fn an_entry_psboot_knows() {
+        assert!(set_entry("LoaderEntryDefault", "@current").unwrap_err().starts_with("@current: "));
     }
 
     #[test]

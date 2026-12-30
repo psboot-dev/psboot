@@ -3,12 +3,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use rustix::fs::{self, Mode, OFlags};
 
 /// The file at `path`, `max` bytes at most: a bigger one is an error.
 pub fn read_file(path: &str, max: usize) -> Result<Vec<u8>, String> {
     let err = |e: rustix::io::Errno| format!("{path}: {e}");
-    let flags = rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::CLOEXEC;
-    let fd = rustix::fs::open(path, flags, rustix::fs::Mode::empty()).map_err(err)?;
+    let fd = fs::open(path, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty()).map_err(err)?;
     let (mut b, mut chunk) = (Vec::new(), vec![0u8; 64 << 10]);
     loop {
         let n = rustix::io::read(&fd, &mut chunk).map_err(err)?;
@@ -20,6 +20,20 @@ pub fn read_file(path: &str, max: usize) -> Result<Vec<u8>, String> {
         }
         b.extend_from_slice(&chunk[..n]);
     }
+}
+
+/// The names in the directory `dir`, without . and ..; none when it cannot be read.
+pub fn list(dir: &str) -> Vec<String> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let Ok(mut d) = fs::open(dir, flags, Mode::empty()).and_then(fs::Dir::new) else { return vec![] };
+    let mut out = vec![];
+    while let Some(Ok(e)) = d.read() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n != "." && n != ".." {
+            out.push(n);
+        }
+    }
+    out
 }
 
 /// psboot's own console= arguments, so that a kernel it boots writes where psboot does.

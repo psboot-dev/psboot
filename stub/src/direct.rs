@@ -1,7 +1,7 @@
 //! The OS started from here, as systemd-boot starts it, whose entry is a plain one on a partition that the firmware
 //! reads, but with `psboot.direct=0`: on psboot's own disk without a menu, else as the [`menu`] says. What the files and
 //! variables mean is psboot-formats', as in psboot's Linux; whatever only that can do, or a doubt, leaves the boot to it.
-//! Without psboot's Linux ([`alone`]) the stub is a boot loader of what the firmware reads, and the menu tells the rest.
+//! Without psboot's Linux ([`alone`]) the stub is a boot loader of what it reads itself, and the menu tells the rest.
 mod all;
 mod edit;
 #[cfg(target_os = "uefi")]

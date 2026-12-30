@@ -321,11 +321,6 @@ mod tests {
 
     /// A stand-in registry that answers each connection with `head` and no body.
     fn answering(head: &'static str) -> String {
-        answering_with(head, b"")
-    }
-
-    /// One that answers with `body` after `head`.
-    fn answering_with(head: &'static str, body: &'static [u8]) -> String {
         use std::io::{BufRead, BufReader, Write};
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", server.local_addr().unwrap());
@@ -333,9 +328,7 @@ mod tests {
             for mut s in server.incoming().flatten() {
                 let mut lines = BufReader::new(s.try_clone().unwrap()).lines();
                 while lines.next().and_then(Result::ok).is_some_and(|l| !l.is_empty()) {}
-                let n = body.len();
-                let _ = s.write_all(format!("{head}Content-Length: {n}\r\nConnection: close\r\n\r\n").as_bytes());
-                let _ = s.write_all(body);
+                let _ = s.write_all(format!("{head}Content-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
             }
         });
         endpoint

@@ -256,7 +256,7 @@ fn is_psboot<T: Tree>(t: &T, found: &Found<T::At>) -> Result<bool, T::Error> {
 /// The Limine that reads the configuration `conf` and takes LoaderEntryOneShot.
 fn limine_for<T: Tree>(t: &T, conf: &str) -> Result<Option<String>, T::Error> {
     for file in limine::programs(conf) {
-        let beside = format!("{}/limine.conf", file.rsplit_once('/').map_or("", |f| f.0));
+        let beside = format!("{}/{LIMINE_CONF}", file.rsplit_once('/').map_or("", |f| f.0));
         // It reads the one beside it first.
         if beside != conf && t.find(&beside)?.is_some() {
             continue;

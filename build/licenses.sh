@@ -53,11 +53,9 @@ linked() { [ ! -f "$hostap/linked" ] || awk -v n="$1" '$1 == n { print $2 }' "$h
     row Tux "" CC0-1.0 "https://github.com/garrett/Tux, flattened (crates/lib/psboot-logo)"
     row "Simple Icons" "" CC0-1.0 "https://simpleicons.org, the Apple and Windows logos' paths (crates/loader/psboot-ui/icons)"
     [ -z "${PSBOOT_LICENSES:-}" ] || cat "$PSBOOT_LICENSES"
-    {
-        sh build/crates.sh -p psboot -p psboot-live -p psbootctl -p psboot-build --all-features \
-            --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
-        sh build/crates.sh images
-    } | LC_ALL=C sort -u | while read -r name v licence; do
+    crates=$(sh build/crates.sh -p psboot -p psboot-live -p psbootctl -p psboot-build --all-features \
+        --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl && sh build/crates.sh images)
+    echo "$crates" | LC_ALL=C sort -u | while read -r name v licence; do
         row "$name" "${v#v}" "$licence" "https://crates.io/crates/$name/${v#v}"
     done
     text() { printf '\n==> %s <==\n\n' "$1" && cat "${2:-$1}"; }

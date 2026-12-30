@@ -210,19 +210,8 @@ fn make_config(not_yet_valid: bool) -> Result<Arc<rustls::ClientConfig>, String>
 
 /// The .pem files in CERTS; one bigger than 1 MiB is left out.
 fn certs() -> Vec<Vec<u8>> {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let Ok(dir) = fs::open(CERTS, flags, Mode::empty()) else { return vec![] };
-    let Ok(mut d) = fs::Dir::read_from(&dir) else { return vec![] };
-    let mut found = vec![];
-    while let Some(Ok(e)) = d.read() {
-        let Ok(name) = e.file_name().to_str() else { continue };
-        if name.ends_with(".pem")
-            && let Ok(b) = host::read_file(&format!("{CERTS}/{name}"), 1 << 20)
-        {
-            found.push(b);
-        }
-    }
-    found
+    let pem = host::list(CERTS).into_iter().filter(|n| n.ends_with(".pem"));
+    pem.filter_map(|n| host::read_file(&format!("{CERTS}/{n}"), 1 << 20).ok()).collect()
 }
 
 /// A TLS connection, and what it brought that is not read yet.

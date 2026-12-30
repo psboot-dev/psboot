@@ -28,8 +28,9 @@ pub const HOME_PART: &str = "home_part";
 pub const LABEL: &str = "label";
 pub const FILESYSTEM: &str = "filesystem";
 pub const BACKEND: &str = "backend";
-/// With `target=free` or `part` and a backend that keeps its boot files on an ESP: that ESP, the partition psboot was started
-/// from (`/dev/nvme0n1p4`), which keeps psboot's files beside the system's and is never formatted ([`SharedEsp`]).
+/// With `target=free` or `part` and a backend that keeps its boot files on an ESP: that ESP, the partition psboot was
+/// started from (`/dev/nvme0n1p4`), which keeps psboot's files beside the system's and is never formatted
+/// ([`SharedEsp`]).
 pub const ESP: &str = "esp";
 /// Another installer runtime than the one the installer pins, `<repository>@sha256:<hex>`.
 pub const RUNTIME: &str = "runtime";
@@ -206,8 +207,8 @@ impl Backend {
     }
 }
 
-/// The least room free on the ESP a composefs system shares with psboot, for its kernel and initrd. psboot-method checks
-/// the same (its `shared::ROOM`).
+/// The least room free on the ESP a composefs system shares with psboot, for its kernel and initrd. psboot-method
+/// checks the same (its `shared::ROOM`).
 const ESP_ROOM: u64 = 320 << 20;
 
 /// What an installer, or psboot's menu, found of the ESP psboot was started from, which a composefs system in free

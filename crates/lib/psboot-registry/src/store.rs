@@ -1,6 +1,6 @@
 //! The image store (`psboot/images/`, psboot_images::store) on a mounted file system: its layouts and which is an
-//! image's; a layout's blobs checked before use; and an image with the runtime that installs it, and a platform's artifact,
-//! each by its reference, stored for an install without the network.
+//! image's; a layout's blobs checked before use; and an image with the runtime that installs it, and a platform's
+//! artifact, each by its reference, stored for an install without the network.
 use crate::blob::BlobReader;
 use crate::registry::{self, MANIFEST_MAX};
 use crate::{CANCEL, Reference, log, tick};
@@ -33,12 +33,12 @@ impl Held {
     }
 
     /// Whether it holds `digest` for `p`: an index's only with its manifest for `p` ([`layout::holds_for`]).
-    pub fn holds_for(&self, digest: &str, p: &Platform) -> bool {
+    fn holds_for(&self, digest: &str, p: &Platform) -> bool {
         layout::holds_for(&self.index, digest, p) == Ok(true)
     }
 
     /// Its images for `p` by reference, each with its manifest's digest ([`layout::images`]).
-    pub fn images(&self, p: &Platform) -> Vec<(String, String)> {
+    fn images(&self, p: &Platform) -> Vec<(String, String)> {
         layout::images(&self.name, &self.index, p)
     }
 
@@ -412,9 +412,14 @@ struct Job {
     moves: Vec<(usize, PathBuf)>,
 }
 
+/// What is written before it is `path`.
+fn unfinished(path: &Path) -> PathBuf {
+    path.with_extension("part")
+}
+
 /// `bytes` to `path` by way of a file beside it, synced.
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension("part");
+    let tmp = unfinished(path);
     let r = File::create(&tmp)
         .and_then(|mut f| f.write_all(bytes).and_then(|_| f.sync_all()))
         .and_then(|_| fs::rename(&tmp, path));
@@ -435,7 +440,7 @@ fn download(image: &str, digest: &str, size: u64, path: &Path, (done, total): (&
     let blob = registry::blob(image, digest, size)?;
     let mut r = BlobReader::new(&blob);
     (r.before, r.show) = (*done, Some(total));
-    let tmp = path.with_extension("part");
+    let tmp = unfinished(path);
     let name = tmp.display().to_string();
     let mut f = File::create(&tmp).map_err(|e| format!("{name}: {e}"))?;
     io::copy(&mut r, &mut f).map_err(|e| r.failed.clone().unwrap_or_else(|| format!("{name}: {e}")))?;
@@ -557,9 +562,10 @@ fn remove(dir: &Path) -> Result<(), String> {
 
 /// `image` as it is now, for this machine, and the installer runtime `runtime` (named by its digest) into the store at
 /// `top`, a file system `fs` with `free` bytes free. A layout that holds the image already is left as it is (one
-/// without a name gets the reference), but for its bad files, which are downloaded again; earlier copies of it give their files once all else is downloaded, then go,
-/// with all that is in their directories (their live files); so do other runtimes. When the registry does not answer, an image stored already is left as it is. Returns the image's layout and its
-/// manifest's digest.
+/// without a name gets the reference), but for its bad files, which are downloaded again; earlier copies of it give
+/// their files once all else is downloaded, then go, with all that is in their directories (their live files); so do
+/// other runtimes. When the registry does not answer, an image stored already is left as it is. Returns the image's
+/// layout and its manifest's digest.
 pub fn store(
     top: &Path,
     fs: FileSystem,
@@ -805,8 +811,8 @@ fn clean(images: &Path, from: &[PathBuf], image: &str, runtime: &str) {
     }
 }
 
-/// What is [`cut_short`] of these prefixes in `images`, removed, but for the layouts `jobs` go on with and the files
-/// they move. Returns the bytes that frees.
+/// What is [`cut_short`] of these prefixes in `images`, removed, but for the layouts `jobs` go on with, which lose
+/// their unfinished blobs alone, and the files they move. Returns the bytes that frees.
 fn remove_cut_short(images: &Path, prefixes: &[&str], jobs: &[Job]) -> u64 {
     let moved = |p: &Path| jobs.iter().flat_map(|j| &j.moves).any(|(_, src)| src == p);
     let mut freed = 0;
@@ -816,6 +822,10 @@ fn remove_cut_short(images: &Path, prefixes: &[&str], jobs: &[Job]) -> u64 {
             Ok(()) => log(&format!("{}: a download cut short, removed", d.display())),
             Err(e) => log(&format!("the download cut short {} stays: {e}", d.display())),
         }
+    }
+    for part in jobs.iter().flat_map(|j| j.plan.blobs.iter().map(|b| unfinished(&j.dir.join(&b.path)))) {
+        let len = fs::symlink_metadata(&part).map_or(0, |m| m.len());
+        freed += fs::remove_file(&part).map_or(0, |()| len);
     }
     freed
 }
@@ -1019,6 +1029,13 @@ mod tests {
         assert!(store().unwrap_err().contains("digest"));
         let cut = top.join(DIR).join(format!("img-stable-{}", &one[7..19]));
         assert!(cut.join("blobs").exists() && !cut.join(INDEX_JSON).exists());
+        // What there is of a blob is room for it.
+        let part = unfinished(&cut.join(oci::blob_path(&layer).unwrap()));
+        assert!(part.exists());
+        fs::write(&part, vec![0; 1 << 20]).unwrap();
+        let runtime = format!("reg.test/o/rt@{rt}");
+        let again = super::store(&top, FileSystem::Ext4, Some(0), "reg.test/o/img:stable", &runtime);
+        assert!(again.unwrap_err().contains("digest"));
         let kernel = top.join(DIR).join("kernel-0123456789ab/blobs");
         fs::create_dir_all(&kernel).unwrap();
 
@@ -1028,7 +1045,6 @@ mod tests {
         let (gives, big) = (cut.join(oci::blob_path(&oci::digest(b"{}")).unwrap()), cut.join("blobs/sha256/big"));
         assert!(gives.exists());
         let image = "reg.test/o/img:stable";
-        let runtime = format!("reg.test/o/rt@{rt}");
         fs::write(&big, vec![0; 100]).unwrap();
         let e = super::store(&top, FileSystem::Ext4, Some(0), image, &runtime).unwrap_err();
         assert!(e.contains("0 MiB free") && gives.exists() && !big.exists(), "{e}");

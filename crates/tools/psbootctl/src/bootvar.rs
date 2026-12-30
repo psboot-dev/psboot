@@ -1,8 +1,8 @@
 //! The firmware boot manager's load options (Boot####) for a file on the ESP, and BootOrder.
 use psboot_blk::gpt::{self, Entry};
 use psboot_blk::mounts::on_disk;
-use psboot_chain::load::{self, Part, nodes, text_ended, with_path};
-use psboot_rt::efivar::{self, GLOBAL, NV_BS_RT};
+use psboot_chain::load::{self, Part, Starts};
+use psboot_rt::efivar::{self, GLOBAL, NV_BS_RT, boots, order};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -15,42 +15,16 @@ fn set(name: &str, data: &[u8]) -> Result<(), String> {
     efivar::set(&var(name), &[&NV_BS_RT.to_le_bytes()[..], data].concat()).map_err(|e| format!("{name}: {e}"))
 }
 
-/// A load option: its description and device path.
-pub fn option(label: &str, path: &[u8]) -> Vec<u8> {
-    with_path(label, path, &[])
-}
-
-/// An option's description, the file its device path ends in, and the GUID of the GPT partition it names.
-pub fn parse(v: &[u8]) -> Option<(String, Option<String>, Option<[u8; 16]>)> {
-    let len = u16::from_le_bytes([*v.get(4)?, *v.get(5)?]) as usize;
-    let (label, rest) = text_ended(v.get(6..)?)?;
-    let (mut file, mut part) = (None, None);
-    for node in nodes(rest.get(..len)?) {
-        match node? {
-            (4, 4, data) => file = text_ended(data).map(|t| t.0),
-            (4, 1, data) if data.len() == 38 && data[37] == 2 => part = data[20..36].try_into().ok(),
-            _ => {}
-        }
-    }
-    Some((label, file, part))
-}
-
-/// A device path to `file` on the GPT partition `part` (from 1), `start` and `size` in its disk's blocks.
-pub fn path(part: u32, start: u64, size: u64, guid: [u8; 16], file: &str) -> Vec<u8> {
-    load::path(&Part { n: part, start, size, sig: guid, gpt: true }, file)
-}
-
-/// The device path to `file` on the partition `esp` is mounted from, as sysfs and its disk's GPT say; with `only_esp`,
-/// from a partition whose type is an ESP's.
-fn esp_path(esp: &Path, file: &str, only_esp: bool) -> Result<Vec<u8>, String> {
+/// The partition `esp` is mounted from, as sysfs and its disk's GPT say; with `only_esp`, one whose type is an ESP's.
+fn part(esp: &Path, only_esp: bool) -> Result<Part, String> {
     let dev = fs::metadata(esp).map_err(|e| e.to_string())?.dev();
     let sys = format!("/sys/dev/block/{}:{}", libc::major(dev), libc::minor(dev));
     let sys = fs::canonicalize(&sys).map_err(|e| format!("{sys}: {e}"))?;
     let p = on_disk(&sys).ok_or_else(|| format!("{} is not on a partition", esp.display()))?;
     let table = gpt::table(&p.disk, p.sector);
     let e = entry(&table, p.n, only_esp).map_err(|e| format!("{}: {e}", p.disk.display()))?;
-    let guid = gpt::parse_guid(&e.uuid).ok_or("a bad partition GUID")?;
-    Ok(path(p.n, p.start, p.size, guid, file))
+    let sig = gpt::parse_guid(&e.uuid).ok_or("a bad partition GUID")?;
+    Ok(Part { n: p.n, start: p.start, size: p.size, sig, gpt: true })
 }
 
 /// The GPT entry `part`; with `only_esp`, when its type is an ESP's.
@@ -62,77 +36,34 @@ fn entry(table: &[Entry], part: u32, only_esp: bool) -> Result<&Entry, String> {
     Ok(e)
 }
 
-/// The load options there are: number, description, file.
-pub fn list() -> Vec<(u16, String, Option<String>)> {
-    options().into_iter().map(|(n, label, file, _)| (n, label, file)).collect()
-}
-
-/// A load option: number, description, file, GPT partition.
-type Opt = (u16, String, Option<String>, Option<[u8; 16]>);
-
-/// The number of a load option's variable: `Boot0001-<GLOBAL>`.
-fn number(name: &str) -> Option<u16> {
-    let n = name.strip_prefix("Boot")?.strip_suffix(&format!("-{GLOBAL}"))?;
-    u16::from_str_radix(n, 16).ok().filter(|_| n.len() == 4)
-}
-
-/// The load options' variables: number and path, those whose data does not parse too.
-fn variables() -> Vec<(u16, PathBuf)> {
-    let Ok(d) = fs::read_dir(efivar::path("")) else { return vec![] };
-    d.flatten().filter_map(|e| Some((number(e.file_name().to_str()?)?, e.path()))).collect()
-}
-
-/// [`list`], with the GPT partition of each.
-fn options() -> Vec<Opt> {
-    let mut l: Vec<_> = variables()
-        .into_iter()
-        .filter_map(|(n, p)| {
-            let (label, file, part) = parse(&efivar::value(&p)?)?;
-            Some((n, label, file, part))
-        })
-        .collect();
-    l.sort();
+/// The load options there are, by number.
+pub fn options() -> Vec<(u16, Starts)> {
+    let mut l: Vec<_> = boots().into_iter().filter_map(|(n, p)| Some((n, load::read(&efivar::value(&p)?)?))).collect();
+    l.sort_by_key(|o| o.0);
     l
-}
-
-/// The lowest number no Boot#### has.
-fn unused(taken: &[u16]) -> Option<u16> {
-    (0..=u16::MAX).find(|n| !taken.contains(n))
-}
-
-pub fn order() -> Vec<u16> {
-    let v = efivar::value(&var("BootOrder")).unwrap_or_default();
-    v.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()
 }
 
 fn set_order(o: &[u16]) -> Result<(), String> {
     set("BootOrder", &o.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>())
 }
 
-fn same(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b)
+/// The options of `all` for `file` on the partition `part`, not another disk's copy; inactive ones too.
+fn for_file(all: &[(u16, Starts)], file: &str, part: &Part) -> Vec<u16> {
+    let here = |o: &Starts| o.file.eq_ignore_ascii_case(file) && o.on.is_some_and(|on| part.id().is(&on));
+    all.iter().filter(|o| here(&o.1)).map(|o| o.0).collect()
 }
 
-/// The options of `all` for `file` on the partition the device path `at` names, not another disk's copy.
-fn for_file(all: &[Opt], file: &str, at: &[u8]) -> Vec<u16> {
-    let part = parse(&option("", at)).and_then(|o| o.2);
-    let here = |o: &&Opt| o.2.as_deref().is_some_and(|f| same(f, file)) && o.3.is_some() && o.3 == part;
-    all.iter().filter(here).map(|o| o.0).collect()
+/// The partition of the ESP a new load option is for: one whose type is an ESP's, as bootctl makes one only there.
+pub fn new_part(esp: &Path) -> Result<Part, String> {
+    part(esp, true)
 }
 
-/// The device path a new load option for `file` (`\EFI\...`) on the ESP has: on a partition whose type is an ESP's,
-/// as bootctl makes one only there.
-pub fn new_path(esp: &Path, file: &str) -> Result<Vec<u8>, String> {
-    esp_path(esp, file, true)
-}
-
-/// A load option for `file` at `at` ([`new_path`]), first in BootOrder: the one there is, else a new one.
-pub fn add(at: &[u8], file: &str, label: &str) -> Result<u16, String> {
-    let all = options();
-    let mine = for_file(&all, file, at).first().copied();
-    let taken: Vec<u16> = variables().into_iter().map(|v| v.0).collect();
-    let n = mine.or_else(|| unused(&taken)).ok_or("no free Boot####")?;
-    set(&format!("Boot{n:04X}"), &option(label, at))?;
+/// A load option for `file` (`\EFI\...`) on `part` ([`new_part`]), first in BootOrder: the one there is, else a new
+/// one.
+pub fn add(part: &Part, file: &str, label: &str) -> Result<u16, String> {
+    let mine = for_file(&options(), file, part).first().copied();
+    let n = mine.or_else(|| efivar::free(&boots())).ok_or("no free Boot####")?;
+    set(&format!("Boot{n:04X}"), &load::option(label, part, file, &[]))?;
     let o: Vec<u16> = [n].into_iter().chain(order().into_iter().filter(|&x| x != n)).collect();
     set_order(&o)?;
     Ok(n)
@@ -140,7 +71,7 @@ pub fn add(at: &[u8], file: &str, label: &str) -> Result<u16, String> {
 
 /// Removes the load options for `file` on the ESP; returns their numbers. None name one that is on no GPT partition.
 pub fn remove(esp: &Path, file: &str) -> Result<Vec<u16>, String> {
-    let Ok(at) = esp_path(esp, file, false) else { return Ok(vec![]) };
+    let Ok(at) = part(esp, false) else { return Ok(vec![]) };
     let gone = for_file(&options(), file, &at);
     for n in &gone {
         efivar::unset(&var(&format!("Boot{n:04X}"))).map_err(|e| format!("Boot{n:04X}: {e}"))?;
@@ -154,33 +85,6 @@ pub fn remove(esp: &Path, file: &str) -> Result<Vec<u16>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_load_option() {
-        let guid = psboot_blk::gpt::parse_guid("0fc63daf-8483-4772-8e79-3d69d8477de4").unwrap();
-        let p = path(1, 2048, 1048576, guid, "\\EFI\\psboot\\psboot.efi");
-        assert_eq!(
-            (p.len(), &p[..4], &p[42..44], &p[p.len() - 4..]),
-            (42 + 4 + 46 + 4, &[4, 1, 42, 0][..], &[4, 4][..], &[0x7f, 0xff, 4, 0][..])
-        );
-        assert_eq!((&p[8..16], &p[16..24]), (&2048u64.to_le_bytes()[..], &1048576u64.to_le_bytes()[..]));
-        let o = option("psboot", &p);
-        assert_eq!(parse(&o), Some(("psboot".into(), Some("\\EFI\\psboot\\psboot.efi".into()), Some(guid))));
-        assert_eq!(&o[..6], [1, 0, 0, 0, p.len() as u8, 0]);
-        assert!(parse(&o[..20]).is_none());
-    }
-
-    /// A new option's number is free of every Boot####, one whose data does not parse too.
-    #[test]
-    fn a_new_number_is_no_variables() {
-        let names = [format!("Boot0000-{GLOBAL}"), format!("Boot0002-{GLOBAL}"), format!("BootOrder-{GLOBAL}")];
-        let taken: Vec<u16> = names.iter().filter_map(|n| number(n)).collect();
-        assert_eq!(taken, [0, 2]);
-        assert_eq!(number(&format!("Boot001-{GLOBAL}")), None);
-        assert_eq!(number("Boot0001-00000000-0000-0000-0000-000000000000"), None);
-        assert_eq!(unused(&taken), Some(1));
-        assert_eq!(unused(&[0, 1, 2]), Some(3));
-    }
 
     #[test]
     fn a_boot_entry_only_for_an_esp() {
@@ -204,13 +108,14 @@ mod tests {
     #[test]
     fn only_this_disks_option_is_psbootctls() {
         let file = "\\EFI\\psboot\\psboot.efi";
-        let at = |g: u8| path(1, 2048, 2048, [g; 16], file);
-        let opt = |n: u16, g: u8| {
-            let (label, file, part) = parse(&option("psboot", &at(g))).unwrap();
-            (n, label, file, part)
-        };
-        let all = [opt(1, 1), opt(2, 2), (3, "psboot".into(), Some(file.to_ascii_lowercase()), None)];
-        assert_eq!(for_file(&all, file, &at(2)), [2]);
+        let at = |g: u8| Part { n: 1, start: 2048, size: 2048, sig: [g; 16], gpt: true };
+        let opt = |n: u16, b: &[u8]| (n, load::read(b).unwrap());
+        let on = |g: u8| load::option("psboot", &at(g), &file.to_ascii_lowercase(), &[]);
+        let mut inactive = on(2);
+        inactive[0] = 0;
+        let nowhere = load::with_path("psboot", &load::path_from(vec![], file), &[]);
+        let all = [opt(1, &on(1)), opt(2, &on(2)), opt(3, &nowhere), opt(4, &inactive)];
+        assert_eq!(for_file(&all, file, &at(2)), [2, 4]);
         assert!(for_file(&all, file, &at(3)).is_empty());
     }
 }

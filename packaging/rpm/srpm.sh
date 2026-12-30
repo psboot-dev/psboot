@@ -53,12 +53,11 @@ provides() {
 }
 targets="--target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl"
 # shellcheck disable=SC2086
-sh build/crates.sh -p psbootctl -p psboot-build $targets | provides > "$t/crates-main"
-{
-    # shellcheck disable=SC2086
-    sh build/crates.sh -p psboot -p psboot-live -p psbootctl --all-features $targets
-    sh build/crates.sh images
-} | provides > "$t/crates-images"
+crates=$(sh build/crates.sh -p psbootctl -p psboot-build $targets)
+echo "$crates" | provides > "$t/crates-main"
+# shellcheck disable=SC2086
+crates=$(sh build/crates.sh -p psboot -p psboot-live -p psbootctl --all-features $targets && sh build/crates.sh images)
+echo "$crates" | provides > "$t/crates-images"
 ver() { awk -v n="$1" '$1 == n { print $2 }' build/versions; }
 sed -e "s/^%global commit .*/%global commit $commit/" -e "s/^%global snapshot .*/%global snapshot $build/" \
     -e "s/^%global base .*/%global base $(echo "$release" | tr - '~')/" -e "s/^%global tagged .*/%global tagged $tagged/" \

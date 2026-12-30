@@ -142,7 +142,7 @@ fn request(v: &Vars, b: &[u8]) -> Result<(), String> {
 
 /// The firmware's variables, not U-Boot's, which it forgets.
 pub fn here() -> bool {
-    !list(VARS).is_empty() && fs::stat(format!("{VARS}/VarToFile-b2ac5fc9-92b7-4acd-aeac-11e818c3130c")).is_err()
+    !host::list(VARS).is_empty() && fs::stat(format!("{VARS}/VarToFile-b2ac5fc9-92b7-4acd-aeac-11e818c3130c")).is_err()
 }
 
 /// The partition `dev` as Linux sees it.
@@ -182,22 +182,6 @@ pub fn restart_after(set: impl FnOnce() -> Result<String, String>) -> String {
 
 fn read(p: &str) -> Option<String> {
     String::from_utf8(host::read_file(p, usize::MAX).ok()?).ok()
-}
-
-/// Its entries' names, without . and ..
-pub fn list(dir: &str) -> Vec<String> {
-    let Ok(fd) = fs::open(dir, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty()) else {
-        return Vec::new();
-    };
-    let Ok(mut d) = fs::Dir::read_from(&fd) else { return Vec::new() };
-    let mut out = Vec::new();
-    while let Some(Ok(e)) = d.read() {
-        let n = e.file_name().to_string_lossy().into_owned();
-        if n != "." && n != ".." {
-            out.push(n);
-        }
-    }
-    out
 }
 
 #[cfg(test)]

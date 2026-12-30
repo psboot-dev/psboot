@@ -50,11 +50,11 @@ impl Words {
     }
 }
 
-/// What a line of an installer's log says to a screen that shows how far it is rather than its lines (psboot's
-/// menu). After the program's name and `: `, `step: TEXT` is what it does now, and `progress: N% DETAIL` how much of
-/// that it did (N of 100, a tenth at most), or `progress: DETAIL` when it does not know; `warning: TEXT` is what went
-/// wrong without stopping it, for the screen to show once it ended; `stopped: TEXT` is that it ended because it was asked
-/// to ([`CANCEL`]), and what is on the drive now; any other line is the log's alone. A reader that does not know
+/// What a line of an installer's log says to a screen that shows how far it is rather than its lines (psboot's menu).
+/// After the program's name and `: `, `step: TEXT` is what it does now, and `progress: N% DETAIL` how much of that it
+/// did (N of 100, a tenth at most), or `progress: DETAIL` when it does not know; `warning: TEXT` is what went wrong
+/// without stopping it, for the screen to show once it ended; `stopped: TEXT` is that it ended because it was asked to
+/// ([`CANCEL`]), and what is on the drive now; any other line is the log's alone. A reader that does not know
 /// `warning:` or `stopped:` keeps it as a line of the log.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Said<'a> {

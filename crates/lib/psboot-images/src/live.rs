@@ -92,6 +92,11 @@ pub fn modules(dep: &str, wanted: &[&str]) -> Vec<String> {
     out
 }
 
+/// [`ORDER`]'s text for `modules`, as [`modules`] gives them.
+pub fn order(modules: &[String]) -> String {
+    modules.iter().map(|m| format!("{}\n", m.rsplit('/').next().unwrap_or(m))).collect()
+}
+
 /// A plain file name: no directory, nothing of a path.
 fn plain(n: &str) -> bool {
     !n.is_empty() && n != "." && n != ".." && !n.contains(['/', '\0', '\n'])

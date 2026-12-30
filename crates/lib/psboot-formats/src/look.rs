@@ -54,7 +54,7 @@ impl Look {
 pub const RELEASES: [&str; 2] = ["etc/os-release", "usr/lib/os-release"];
 
 /// The most of an os-release that is read.
-pub const RELEASE_MAX: u64 = 16 << 10;
+pub(crate) const RELEASE_MAX: u64 = 16 << 10;
 /// The most words of an os-release's ID_LIKE that are taken.
 const LIKE_MAX: usize = 8;
 

@@ -29,7 +29,7 @@ impl Headers {
     }
 
     /// From the PE signature's offset and the bytes from there: the signature and the COFF header.
-    pub fn at(pe: usize, coff: &[u8]) -> Option<Headers> {
+    pub(crate) fn at(pe: usize, coff: &[u8]) -> Option<Headers> {
         let u16 = |at: usize| Some(u16::from_le_bytes(coff.get(at..at + 2)?.try_into().ok()?) as usize);
         let (sections, opt_size, opt) = (u16(6)?, u16(20)?, pe.checked_add(24)?);
         Some(Headers { pe, sections, opt, opt_size, table: opt.checked_add(opt_size)? })

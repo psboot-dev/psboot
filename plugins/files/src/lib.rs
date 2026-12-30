@@ -6,9 +6,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
-use psboot_efiboot::{list, open};
+use psboot_efiboot::open;
 use psboot_formats::bls;
-use psboot_plugin::{self as host, Disk, Item, Kernel, Launch, Picked, Place};
+use psboot_plugin::{self as host, Disk, Item, Kernel, Launch, Picked, Place, list};
 use rustix::fd::{AsRawFd, OwnedFd};
 use rustix::fs::{self as fs, FileType, Mode, OFlags, ResolveFlags};
 
@@ -263,7 +263,7 @@ fn folder(title: &str, d: &Disk, top: &str, dir: &str) {
                 Item { title: name(p).into(), sub: sub.into(), value, icon: icon.into(), off, ..Default::default() }
             })
             .collect();
-        let Some(n) = host::choose(&format!("{title}: {shown}"), items, last.min(found.len() - 1)) else { return };
+        let Some(n) = host::choose(&format!("{title}: {shown}"), items, last) else { return };
         last = n;
         let (p, at, k) = &found[n];
         let n = name(p);
@@ -355,6 +355,9 @@ fn boot_entry(dev: &str, top: &str, conf: &str) -> Option<String> {
     let file = if e.linux.is_empty() { e.efi.as_deref().filter(|_| !e.program) } else { Some(e.linux.as_str()) };
     let Some(file) = file else { return Some("it boots no kernel or UKI of this file system".into()) };
     let Some(kernel) = named(top, conf, file) else { return Some(format!("{file}: not found")) };
+    if e.profile != 0 && kind(name(&kernel), &kernel) != Kind::Kernel {
+        return Some(format!("it boots profile {} of a UKI, which only the menu can", e.profile));
+    }
     let mut initrds = Vec::new();
     for i in &e.initrd {
         match named(top, conf, i) {
@@ -369,6 +372,9 @@ fn boot_entry(dev: &str, top: &str, conf: &str) -> Option<String> {
         options
     };
     let args = arguments(&title, &given)?;
+    for f in e.devicetree.iter().chain(&e.extra) {
+        host::log(&format!("{title}: the entry's {f} is left out"));
+    }
     Some(boot_with(&title, dev, &kernel, initrds, &args))
 }
 
@@ -411,6 +417,9 @@ mod tests {
         assert!(entry(&conf).is_none());
         std::fs::write(&conf, "uki /a.efi\n").unwrap();
         assert_eq!(entry(&conf).unwrap().efi.as_deref(), Some("/a.efi"));
+        std::fs::write(dir.join("a.efi"), b"MZ").unwrap();
+        std::fs::write(&conf, "uki /a.efi\nprofile 1\n").unwrap();
+        assert!(boot_entry("", d, &conf).unwrap().contains("profile 1"));
         // /boot on the root: the entry's paths are below boot/.
         assert_eq!(named(d, &conf, &e.linux), Some(join(d, "boot/vmlinuz-6")));
         // A path or a link out of the file system names no file; a FIFO is not waited for.

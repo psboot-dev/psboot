@@ -305,7 +305,7 @@ fn build(
     };
     add(&mut out, "init", 0o100755, &host::read_file(LIVE, 16 << 20)?)?;
     add(&mut out, "lib", 0o40755, &[])?;
-    add(&mut out, "lib/modules", 0o40755, &[])?;
+    add(&mut out, live::MODULES_DIR, 0o40755, &[])?;
     let modules = kver.as_deref().map_or(vec![], |k| kept.modules(k));
     for m in &modules {
         let data = kept.files.get(&format!("usr/lib/modules/{}/{m}", kver.as_deref().unwrap_or_default()));
@@ -316,10 +316,9 @@ fn build(
             }
         })?;
         let name = m.rsplit('/').next().unwrap_or(m);
-        add(&mut out, &format!("lib/modules/{name}"), 0o100644, data)?;
+        add(&mut out, &format!("{}/{name}", live::MODULES_DIR), 0o100644, data)?;
     }
-    let order: String = modules.iter().map(|m| format!("{}\n", m.rsplit('/').next().unwrap_or(m))).collect();
-    add(&mut out, "lib/modules/order", 0o100644, order.as_bytes())?;
+    add(&mut out, live::ORDER, 0o100644, live::order(&modules).as_bytes())?;
     if !login.is_empty() {
         add(&mut out, "login", 0o100600, login.as_bytes())?;
     }

@@ -11,7 +11,6 @@ mod deployment;
 pub use deployment::Deployment;
 #[cfg(feature = "core")]
 mod layout;
-pub mod origin;
 
 pub struct Bootc;
 
@@ -41,50 +40,9 @@ pub fn stateroot_var(stateroot: &str) -> PathBuf {
     if stateroot.is_empty() { STATE_VAR.into() } else { Path::new(DEPLOY).join(stateroot).join("var") }
 }
 
-/// The /var of a root mounted on `root`: an ostree install's (its one stateroot's), a composefs install's, else the
-/// root's own.
-pub fn root_var(root: &Path) -> Result<PathBuf, String> {
-    let deploy = root.join(DEPLOY);
-    if deploy.is_dir() {
-        let states: Vec<PathBuf> = std::fs::read_dir(&deploy)
-            .map_err(|e| format!("{}: {e}", deploy.display()))?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.join("var").is_dir())
-            .collect();
-        return match &states[..] {
-            [one] => Ok(one.join("var")),
-            _ => Err(format!("{}: not one stateroot with a /var", deploy.display())),
-        };
-    }
-    let composefs = root.join(STATE_VAR);
-    if root.join("composefs").is_dir() || composefs.is_dir() {
-        return Ok(composefs);
-    }
-    Ok(root.join("var"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_var_of_each_root() {
-        let t = std::env::temp_dir().join(format!("psboot-bootc-var-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&t);
-        let (ostree, composefs, plain) = (t.join("ostree-root"), t.join("composefs-root"), t.join("plain"));
-        let mk = |p: PathBuf| std::fs::create_dir_all(p).unwrap();
-        mk(ostree.join("ostree/deploy/default/var"));
-        mk(ostree.join("ostree/deploy/default/deploy"));
-        mk(composefs.join("composefs"));
-        mk(plain.join("var"));
-        assert_eq!(root_var(&ostree), Ok(ostree.join("ostree/deploy/default/var")));
-        assert_eq!(root_var(&composefs), Ok(composefs.join("state/os/default/var")));
-        assert_eq!(root_var(&plain), Ok(plain.join("var")));
-        mk(ostree.join("ostree/deploy/other/var"));
-        assert!(root_var(&ostree).is_err());
-        std::fs::remove_dir_all(&t).unwrap();
-    }
 
     #[test]
     fn vars() {

@@ -56,7 +56,7 @@ jobs:
             done < "$f"
           done
           exit "$bad"
-      - if: github.event_name != 'pull_request'
+      - if: github.ref == 'refs/heads/main'
         run: |
           bash .github/bump-pr.sh pr --hand-commits fail known-bump "The image list of the menu" \
             "Fedora's release in the images psboot's menu names." crates/lib/psboot-images/src/known -- tests.yml
