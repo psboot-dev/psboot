@@ -1,5 +1,5 @@
 # Pull requests for the actions' pinned commits and the crates of the lock files. The kernel has kernel-bump.yml; the
-# other pins move by hand: build/versions, uefi/u-boot.rev, the spec's OpenSSL, libnl, musl and std_rusts,
+# other pins move by hand: build/versions, tests/u-boot.rev, the spec's OpenSSL, libnl, musl and std_rusts,
 # .github/rust.sh's rustup-init, tests.yml's Limine, and rust-toolchain.toml.
 version: 2
 updates:
@@ -11,7 +11,7 @@ updates:
       actions:
         patterns: ["*"]
   - package-ecosystem: cargo
-    directories: [/, /plugins, /stub, /uefi, /winpe, /tests/driver]
+    directories: [/, /plugins, /stub, /winpe, /tests/driver]
     schedule:
       interval: weekly
     # 0.18 needs Rust 1.95, Cargo.toml's rust-version is older.

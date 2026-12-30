@@ -40,7 +40,7 @@ impl Headers {
     }
 }
 
-/// Where the PE32+ file `b` ends, as uboot-shim finds it (psboot's uefi/, pe_end): its last section or its
+/// Where the PE32+ file `b` ends, as platforms' uboot-shim finds it (its uefi/, pe_end): its last section or its
 /// signature, the headers in its first page. None for another file, or one whose headers are not there.
 pub fn end(b: &[u8]) -> Option<usize> {
     let u16 = |at: usize| Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize);

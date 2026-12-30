@@ -14,9 +14,10 @@ says so of these:
 - `r` and `R` change no resolution, as the menu keeps the mode the kernel got
 - `LoaderInfo` is `psboot (systemd-boot compatible)`, and only `psboot` where GRUB is on psboot's ESP and the firmware
   finds no entries for systemd-boot: bootc's composefs backend goes by it for whose entries it is to write
-- `LoaderTimeExecUSec`, set from Linux when the entry's kernel starts, is there only under uboot-shim, where the
-  times count from the shim's start; on real UEFI it would be a write to NVRAM at every boot, and the loader time
-  `systemd-analyze` shows there, from an ACPI FPDT, ends when psboot's kernel starts
+- `LoaderTimeExecUSec`, set from Linux when the entry's kernel starts, is there only under U-Boot, which has its variables
+  in memory (behind [platforms' uboot-shim](firmware.md) the times count from the shim's start); on real UEFI it would be
+  a write to NVRAM at every boot, and the loader time `systemd-analyze` shows there, from an ACPI FPDT, ends when
+  psboot's kernel starts
 - `LoaderTimeMenuUSec`, read by nothing, is not set
 - `LoaderEntries`, `LoaderEntrySelected` and `LoaderBootCountPath`, which systemd-boot sets for one boot, are set
   from Linux and stay until psboot sets them again or another loader starts psboot-stub, so a boot without psboot

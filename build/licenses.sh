@@ -2,14 +2,14 @@
 # <out>/LICENSES (build/psboot.sh's): what the release's files carry, a line each with its version or commit, licence
 # and source, then the licence texts in the tree and those build/hostap.sh and build/dropbear.sh put beside their
 # programs. The same for x86_64 and arm64: the crates are those of both. Run in the checkout, after the build.
-# Usage: build/licenses.sh <out> <hostap: build/hostap.sh's out> [<uboot-shim, or empty> [<build/dropbear.sh's out>]]
+# Usage: build/licenses.sh <out> <hostap: build/hostap.sh's out> [<build/dropbear.sh's out>]
 #   PSBOOT_LICENSE_KERNEL=<line>  a platform's own kernel's line, in place of kernel.org's Linux
 #   PSBOOT_LICENSES=<file>        a platform's lines (its boot chain's), after psboot's own components
 set -eu
-out=$1 hostap=$2 shim=${3:-} dropbear_out=${4:-}
+out=$1 hostap=$2 dropbear_out=${3:-}
 ver() { awk -v n="$1" '$1 == n { print $2 }' build/versions; }
 release=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-kernel=$(cat kernel/version) uboot=$(cat uefi/u-boot.rev) dropbear=$(ver dropbear) wpa=$(ver wpa_supplicant)
+kernel=$(cat kernel/version) dropbear=$(ver dropbear) wpa=$(ver wpa_supplicant)
 rust=$(rustc -V | cut -d' ' -f2)
 bb=${PSBOOT_BUSYBOX:-$(command -v busybox || true)}
 busybox=$([ -z "$bb" ] || "$bb" 2>&1 | sed -n '1s/^BusyBox \(.*\) multi-call binary.*/\1/p')
@@ -46,8 +46,6 @@ crates() {
     [ -z "$(linked zstd)" ] || row zstd "$(linked zstd)" "BSD-3-Clause OR GPL-2.0-only" "in wpa_supplicant: $distro"
     row Dropbear "$dropbear" "MIT, parts BSD-2-Clause and public domain" \
         "https://github.com/mkj/dropbear/tree/$dropbear (the remote plugin)"
-    [ -z "$shim" ] || row U-Boot "$uboot" GPL-2.0-or-later \
-        "https://github.com/u-boot/u-boot/tree/$uboot with psboot's uefi/u-boot.patch (uboot-shim)"
     row musl "" MIT "https://musl.libc.org: the static programs' (rustc $rust's musl targets, or the build machine's musl-gcc), Dropbear's and BusyBox's"
     row libunwind "" "Apache-2.0 WITH LLVM-exception" \
         "https://github.com/llvm/llvm-project: rustc $rust's musl targets, or its release $(ver libunwind)"
@@ -65,7 +63,6 @@ crates() {
         crates --manifest-path plugins/Cargo.toml --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu
         crates --manifest-path stub/Cargo.toml --target x86_64-unknown-uefi --target aarch64-unknown-uefi
         crates --manifest-path winpe/Cargo.toml --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc
-        [ -z "$shim" ] || crates --manifest-path uefi/Cargo.toml --target x86_64-unknown-none
     } | LC_ALL=C sort -u | while read -r name v licence; do
         row "$name" "${v#v}" "$licence" "https://crates.io/crates/$name/${v#v}"
     done

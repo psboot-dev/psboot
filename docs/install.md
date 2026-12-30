@@ -14,7 +14,8 @@ sudo sh psboot/EFI/BOOT/BOOTX64.EFI install
 
 As a shell script it puts `psbootctl` in `/usr/local/bin` (a user's: `~/.local/bin`; `PSBOOTCTL_DIR=` elsewhere; it
 takes `gzip`) and runs it, which puts psboot on the ESP as `EFI/psboot/psboot.efi`, first in the firmware's boot
-order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI` ([a BIOS PC](#on-a-bios-pc) is named its disk).
+order; without EFI variables or under U-Boot as `EFI/BOOT/BOOTX64.EFI`. A BIOS PC needs more:
+[platforms.psboot.dev/pc](https://platforms.psboot.dev/pc).
 [Plugins](plugins.md) come with `--plugins <file or directory>`: Wi-Fi's above with
 `--plugins psboot/psboot/plugins/psboot-x86_64-wifi.psb`. `psbootctl --help` lists the rest.
 It does not make `loader/entries` and `loader/entries.srel`, by which `kernel-install` knows to write BLS entries: on an
@@ -22,38 +23,6 @@ ESP without them, `layout=bls` in `/etc/kernel/install.conf`.
 
 Without Linux: copy the `.efi` to `EFI/psboot/psboot.efi` and the zip's `psboot/` to the top of the ESP, and add a boot
 option for the file in the firmware's setup; the zip's `EFI/BOOT` would replace another loader's.
-
-## On a BIOS PC
-
-It takes psboot 0.2.0-pre.3 or newer (prereleases: the [releases page](https://github.com/psboot-dev/psboot/releases)).
-As with `grub2-install`, the disk is named; `uboot-shim` comes from the unpacked zip (a package has it):
-
-```sh
-sudo sh psboot/EFI/BOOT/BOOTX64.EFI install /dev/sda # from a package: sudo psbootctl install /dev/sda
-```
-
-psboot.efi goes to `EFI/psboot/psboot.efi` on the disk's ESP, else in `/boot`, a partition or a directory. The MBR gets
-psboot's boot code and `uboot-shim` the BIOS boot partition of a GPT disk (1 MiB, type `ef02`), or the gap before the
-first partition of an MBR disk; what was there is kept in `psboot/boot-sector.old`, and `psbootctl remove` puts it back.
-At a start two ways to psboot.efi are tried:
-
-1. The boot code reads the file's blocks through the BIOS, from any controller: FAT, ext4, xfs. The file is immutable
-   (`chattr -i` to change it by hand), and one that is not the one installed is not started.
-2. U-Boot reads it by its path: FAT, ext4, btrfs (on one device), on NVMe, AHCI, IDE, virtio-blk, SD or USB.
-
-So xfs has the first way only and btrfs the second. `psbootctl install` says which there are, and writes no boot code
-when there is none: `/boot` on LVM or RAID (but on a partitioned RAID 1 of whole disks with its metadata at the end),
-btrfs behind another controller, a disk with 4096-byte sectors. `psbootctl status` says whether the blocks are still the
-file's, and `psbootctl update` (psboot-update.service, at every start) writes them anew. An update with a new
-`uboot-shim` writes that over the one there: do not cut the power then, or the PC does not start.
-
-- psboot starts no Windows on a BIOS PC: `psbootctl remove` brings back what did.
-- `/boot` in a btrfs snapshot (openSUSE's root): after a rollback the MBR goes on starting that snapshot's psboot, and
-  nothing once it is deleted. Put psboot in a subvolume that has no snapshots: `--esp <directory>` at the install, and
-  for the updates `sudo systemctl edit psboot-update.service` with `[Service]` and
-  `Environment=SYSTEMD_ESP_PATH=<directory>`.
-- Debian's and Ubuntu's `grub-pc` takes the MBR back when it is updated: remove it, or leave the disk unmarked in
-  `sudo dpkg-reconfigure grub-pc`.
 
 ## From a package
 
@@ -81,11 +50,12 @@ installs itself there.
 an OS image that ships psboot.efi runs it every boot, and it replaces the copies on the ESP only with a newer one (by
 the UKI's `.psbver` section, else psboot-stub's version), never an older one after a rollback, and one with a
 `.psbmach` section (the machine it is for) only with one for the same machine, and one signed for Secure Boot only
-with a signed one; `psboot/uboot-shim` comes along from beside it, and so does each plugin (`*.psb`) that is on the ESP
-already, from the file of the same name beside it (both also from the release's unpacked zip it is in), and on an Apple
-Silicon Mac `m1n1/boot.bin` ([platforms](https://github.com/psboot-dev/platforms/tree/main/asahi)). The ESP is the one psboot was started from
+with a signed one. What lies beside it comes along: a platform's `psboot/uboot-shim`, each plugin (`*.psb`) that is on
+the ESP already (both also from the release's unpacked zip it is in), and on an Apple Silicon Mac `m1n1/boot.bin`
+([platforms](https://github.com/psboot-dev/platforms/tree/main/asahi)). The ESP is the one psboot was started from
 (`LoaderDevicePartUUID`), unless that is on a USB drive or has no psboot, else the one that is mounted, else the one on
-the disk of the system's root. Nothing is written without room for all of it.
+the disk of the system's root. Nothing is written without room for all of it, nor to a psboot.efi that another tool
+keeps (`psboot/kept-by`: [platforms' `psboot-bios`](https://platforms.psboot.dev/pc)).
 
 The way back: the psboot.efi before stays beside the new one as `psboot.efi.old` where the ESP has room.
 Copy it over the new one, from another system where psboot does not start, and `systemctl mask psboot-update` before

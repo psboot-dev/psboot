@@ -10,7 +10,6 @@ unpack at its top ([beside another loader](install.md)):
 |---|---|
 | `EFI/BOOT/BOOT<X64\|AA64>.EFI` | `psboot-<arch>.efi`, below |
 | `psboot/plugins/` | the [plugins](plugins.md) that are not in it |
-| `psboot/uboot-shim` | starts psboot on machines without UEFI |
 | `psboot/LICENSES` | below |
 
 The single files are in `ghcr.io/psboot-dev/psboot:latest` (`podman artifact pull`), also tagged with the commit's first

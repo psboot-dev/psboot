@@ -8,8 +8,8 @@ set -eu
 arch=$1
 h() { sha256sum -- "$@" | sha256sum | cut -c1-64; }
 case "$arch" in
-x86_64) uboot="uefi/psboot_defconfig uefi/bootcmd.cmd uefi/preboot.cmd uefi/src/slots.rs" driver=tests/driver/target ;;
-aarch64) uboot=uefi/psboot_arm64_defconfig driver= ;;
+x86_64) driver=tests/driver/target ;;
+aarch64) driver= ;;
 *) exit 2 ;;
 esac
 libs=$(dpkg-query -W -f '${Package} ${Version}\n' libc6-dev libssl-dev libnl-3-dev libnl-genl-3-dev libzstd-dev zlib1g-dev |
@@ -20,8 +20,7 @@ echo "kernel=kernel-$arch-$(h kernel/version "kernel/$arch.config" build/kernel.
 echo "hostap=hostap-$arch-$(h build/hostap.sh build/versions)-$libs"
 echo "busybox=busybox-$arch-$(h build/busybox.sh build/versions)-$musl"
 echo "dropbear=dropbear-$arch-$(h build/dropbear.sh build/versions)-$musl"
-# shellcheck disable=SC2086 # a list of file names
-echo "u-boot=u-boot-$arch-$(h uefi/build.sh uefi/u-boot.rev uefi/u-boot.patch $uboot)"
+echo "u-boot=u-boot-$arch-$(h tests/u-boot.sh tests/u-boot.rev)"
 # shellcheck disable=SC2046 # file names without spaces
 echo "cargo=cargo-$arch-$rustc-$(h $(git ls-files '*Cargo.lock'))"
 echo "cargo-restore=cargo-$arch-$rustc-"

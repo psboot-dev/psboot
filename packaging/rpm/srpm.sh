@@ -61,7 +61,6 @@ crates -p psbootctl -p psboot-build $targets > "$t/crates-main"
     crates --manifest-path plugins/Cargo.toml --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu
     crates --manifest-path stub/Cargo.toml --target x86_64-unknown-uefi --target aarch64-unknown-uefi
     crates --manifest-path winpe/Cargo.toml --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc
-    crates --manifest-path uefi/Cargo.toml --target x86_64-unknown-none
 } | LC_ALL=C sort -u > "$t/crates-images"
 ver() { awk -v n="$1" '$1 == n { print $2 }' build/versions; }
 sed -e "s/^%global commit .*/%global commit $commit/" -e "s/^%global snapshot .*/%global snapshot $build/" \
@@ -69,8 +68,8 @@ sed -e "s/^%global commit .*/%global commit $commit/" -e "s/^%global snapshot .*
     -e "s/^%global kernel .*/%global kernel $(cat kernel/version)/" \
     -e "s/^%global wpa_supplicant .*/%global wpa_supplicant $(ver wpa_supplicant)/" \
     -e "s/^%global busybox .*/%global busybox $(ver busybox)/" \
-    -e "s/^%global dropbear .*/%global dropbear $(ver dropbear)/" -e "s/^%global uboot .*/%global uboot $(cat uefi/u-boot.rev)/" \
+    -e "s/^%global dropbear .*/%global dropbear $(ver dropbear)/" \
     -e "/^# srpm.sh: the crates of psbootctl and psboot-build$/r $t/crates-main" \
-    -e "/^# srpm.sh: the crates of psboot, its plugins, stub, winpe and uboot-shim$/r $t/crates-images" \
+    -e "/^# srpm.sh: the crates of psboot, its plugins, stub and winpe$/r $t/crates-images" \
     "$here/psboot.spec" > "$t/psboot.spec"
 rpmbuild -bs --define "_sourcedir $t" --define "_srcrpmdir $out" "$t/psboot.spec"

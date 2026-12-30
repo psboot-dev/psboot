@@ -1,7 +1,6 @@
 //! psboot's initramfs, plugins, kernel and UKI from a kernel tree (build/kernel.sh's or a distribution's), and
 //! the helpers around them; `usage()` lists the commands.
-use psboot_bios as bios;
-use psboot_build::{Files, Result, bzimage, depmod, pack, run, scratch};
+use psboot_build::{Files, Result, depmod, pack, run, scratch};
 use psboot_formats::cpio;
 use psboot_formats::psb::Unmenued;
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,9 +110,6 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["kernel", vmlinuz, out] => plain(Path::new(vmlinuz), Path::new(out)),
-        ["bios", disk, shim] => bios(disk, shim, ""),
-        ["bios", disk, shim, cmdline] => bios(disk, shim, cmdline),
-        ["uboot-shim", setup, shim, end, out] => uboot_shim(setup, shim, end, out),
         ["uki", stub, out, ref sections @ ..] => uki_of(stub, out, sections),
         ["sign", key, ref files @ ..] if !files.is_empty() => files.iter().try_for_each(|f| sign(key, Path::new(f))),
         ["cmdline"] => {
@@ -149,10 +145,6 @@ fn usage() -> String {
        psboot-build cmdline                           writes the kernel arguments a UKI gets by default
        psboot-build sign <key.pem> <plugin.psb>...    signs plugins with a key in db or the MOK list
        psboot-build kernel <vmlinuz> <out>            arm64's plain Image, for U-Boot's booti and QEMU's -kernel
-       psboot-build bios <disk> <uboot-shim> [<kernel arguments>]
-                                                      makes a BIOS PC's disk start U-Boot, which boots its ESP
-       psboot-build uboot-shim <setup.bin> <shim.bin> <end> <out>
-                                                      uefi/build.sh's bzImage of the shim, whose _end is <end>
        psboot-build uki <stub> <out> <section>:<text>|<section>:@<file>...
                                                       a UKI of the stub and the sections, in that order, as
                                                       ukify's --section
@@ -746,28 +738,6 @@ while :; do
 done
 "#;
 
-/// A BIOS PC's disk: the shim in its BIOS boot partition (or after the MBR), started by the MBR; U-Boot boots the ESP's
-/// psboot.efi with cmdline.
-fn bios(disk: &str, shim: &str, cmdline: &str) -> Result {
-    let s = fs::read(shim).map_err(|e| format!("{shim}: {e}"))?;
-    let d = fs::OpenOptions::new().read(true).write(true).open(disk).map_err(|e| format!("{disk}: {e}"))?;
-    let name = Path::new(disk).file_name().unwrap_or_default();
-    let sector = fs::read_to_string(Path::new("/sys/class/block").join(name).join("queue/logical_block_size"));
-    // An image file's is taken as 512.
-    let sector = sector.ok().and_then(|s| s.trim().parse().ok()).unwrap_or(bios::SECTOR);
-    let lba = bios::code(&s, cmdline, None).and_then(|c| bios::write(&d, sector, &c));
-    let lba = lba.map_err(|e| format!("{disk}: {e}"))?;
-    println!("{disk}: the shim at LBA {lba}, the MBR starts it");
-    Ok(())
-}
-
-fn uboot_shim(setup: &str, shim: &str, end: &str, out: &str) -> Result {
-    let read = |p: &str| fs::read(p).map_err(|e| format!("{p}: {e}"));
-    let end = end.parse().map_err(|e| format!("{end}: {e}"))?;
-    let image = bzimage::image(&read(setup)?, &read(shim)?, end)?;
-    fs::write(out, image).map_err(|e| format!("{out}: {e}"))
-}
-
 /// `uki`'s sections: `<name>:<text>` or `<name>:@<file>`.
 fn sections(args: &[&str]) -> Result<Vec<(String, Vec<u8>)>> {
     args.iter()
@@ -924,8 +894,8 @@ mod tests {
         let all = sets().unwrap();
         let of = |name: &str| all.iter().find(|s| s.name == name).unwrap().unmenued;
         assert_eq!((of("wifi"), of("base"), of("logo")), (Some(Unmenued::Nothing), None, None));
-        // Windows' item is in LoaderEntries, and the shim boots the entry where there is no UEFI.
-        assert_eq!((of("windows"), of("uefi")), (Some(Unmenued::Linux), Some(Unmenued::Linux)));
+        // Windows' item is in LoaderEntries.
+        assert_eq!(of("windows"), Some(Unmenued::Linux));
         assert!(Set::parse("x", "unmenued all").is_err());
     }
 
@@ -945,8 +915,8 @@ mod tests {
         let r = made(&["bt", "keymap", "net", "pad"], &[], &every);
         assert!(r.contains(&"bootc") && !r.contains(&"live"), "{r:?}");
         // A platform's initramfs with it, without the bootc plugin.
-        let g = given(&["PSBOOT_LIVE", "UBOOT_SHIM", "PSBOOT_HTTPS"]);
-        assert_eq!(made(&["uefi", "keymap", "https", "live"], &["uefi"], &g), ["https", "keymap", "live", "uefi"]);
+        let g = given(&["PSBOOT_LIVE", "PSBOOT_FILES", "PSBOOT_HTTPS"]);
+        assert_eq!(made(&["files", "keymap", "https", "live"], &["files"], &g), ["files", "https", "keymap", "live"]);
         // Named, it is made beside bootc.
         assert!(made(&[], &["bootc", "live"], &every).contains(&"live"));
         // bootc with its own plugin given and the live /init not is still an error.
