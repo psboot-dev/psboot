@@ -85,20 +85,6 @@ impl Mgmt {
     }
 
     pub fn cmd(&self, op: u16, index: u16, params: &[u8]) -> io::Result<Vec<u8>> {
-        match self.call(op, index, params, &mut |_, _| {})? {
-            (0, r) => Ok(r),
-            (s, _) => Err(io::Error::other(format!("mgmt command {op:#06x}: status {s:#04x}"))),
-        }
-    }
-
-    /// The command's status and answer; `event` sees the events that come before.
-    pub fn call(
-        &self,
-        op: u16,
-        index: u16,
-        params: &[u8],
-        event: &mut dyn FnMut(u16, &[u8]),
-    ) -> io::Result<(u8, Vec<u8>)> {
         let mut b = [op.to_le_bytes(), index.to_le_bytes(), (params.len() as u16).to_le_bytes()].concat();
         b.extend_from_slice(params);
         send(&self.fd, &b)?;
@@ -106,14 +92,12 @@ impl Mgmt {
         loop {
             let n = recv(&self.fd, &mut r)?;
             let u = |i: usize| u16::from_le_bytes([r[i], r[i + 1]]);
-            if n < 6 || u(2) != index {
-                continue;
+            if n >= 9 && u(2) == index && matches!(u(0), mgmt::COMMAND_COMPLETE | mgmt::COMMAND_STATUS) && u(6) == op {
+                return match r[8] {
+                    0 => Ok(r[9..n].to_vec()),
+                    s => Err(io::Error::other(format!("mgmt command {op:#06x}: status {s:#04x}"))),
+                };
             }
-
-            if n >= 9 && matches!(u(0), mgmt::COMMAND_COMPLETE | mgmt::COMMAND_STATUS) && u(6) == op {
-                return Ok((r[8], r[9..n].to_vec()));
-            }
-            event(u(0), &r[6..n]);
         }
     }
 }
