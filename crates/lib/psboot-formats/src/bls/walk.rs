@@ -177,6 +177,8 @@ fn found<T: Tree>(
     Ok(Some((Found { at: at.clone(), name, boots, implied, alone: false }, e)))
 }
 
+const LIMINE_CONF: &str = "limine.conf";
+
 /// The entries of the first Limine configuration that has any that boot, in its order: Linux, UKIs and EFI programs on
 /// the partition it is on, and the kernels of [`limine::KERNELS`], which the Limine there boots. psboot, and the programs
 /// it finds itself, are left out.
@@ -218,7 +220,7 @@ pub fn limines<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Erro
             e.options.extend(Some(l.cmdline).filter(|c| !kernel && !c.is_empty()));
             let mut len =
                 entry_files(&e).iter().chain(&e.options).chain(&e.title).chain(&e.one_shot).map(String::len).sum();
-            let Some((found, e)) = found(t, String::from("limine.conf"), &at, e, &mut len)? else { continue };
+            let Some((found, e)) = found(t, String::from(LIMINE_CONF), &at, e, &mut len)? else { continue };
             if e.osrel.as_deref().is_some_and(|o| osrel(o, "ID") == Some("psboot")) {
                 continue;
             }
@@ -252,8 +254,17 @@ fn limine_for<T: Tree>(t: &T, conf: &str) -> Result<Option<String>, T::Error> {
     Ok(None)
 }
 
-/// Whether the EFI program `f` is a [`limine`] that takes LoaderEntryOneShot.
+/// Whether an entry is from a Limine configuration, by the name or path of the file it is in.
+pub fn is_limines(conf: &str) -> bool {
+    conf.ends_with(LIMINE_CONF)
+}
+
 fn takes_one_shot(f: &mut impl Source) -> io::Result<bool> {
+    Ok(is_limine(f)? == [true; 2])
+}
+
+/// Whether the EFI program `f` is a [`limine`], and has the name of LoaderEntryOneShot.
+pub(crate) fn is_limine(f: &mut impl Source) -> io::Result<[bool; 2]> {
     const MARK: &[u8] = b"++CONFIG_B2SUM_SIGNATURE++";
     const SECTION_MAX: u64 = 1 << 20;
     let var: Vec<u8> = "LoaderEntryOneShot".encode_utf16().flat_map(u16::to_le_bytes).collect();
@@ -265,7 +276,7 @@ fn takes_one_shot(f: &mut impl Source) -> io::Result<bool> {
             *has |= b.windows(want.len()).any(|w| w == want);
         }
     }
-    Ok(has == [true; 2])
+    Ok(has)
 }
 
 /// What the file of an entry's `efi` is.

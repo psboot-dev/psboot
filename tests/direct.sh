@@ -719,6 +719,17 @@ case_menu_loader() { # the firmware's option for one; none for those psboot stan
     cp "$STUB" "$E/EFI/psboot/psboot.efi"
     loader "$E" EFI/some/loader.efi "Some OS"
 }
+case_menu_loader_limine() { # not on the ESP, whose limine.conf psboot reads
+    menu right,right,ret
+    mkdir -p "$E/EFI/limine"
+    cp "$LIMINE" "$E/EFI/limine/limine_x64.efi"
+    option 0000 psboot '\EFI\BOOT\BOOTX64.EFI'
+    option 0001 Limine '\EFI\limine\limine_x64.efi'
+    rm -r "$E/loader/entries"
+    entry "$E/limine.conf" "/One" "protocol: linux" "path: boot():/vmlinuz" "/Two" "protocol: linux" "path: boot():/vmlinuz"
+    loader "$E" EFI/some/loader.efi "Some OS"
+    option 0002 "Some OS" '\EFI\some\Loader.efi'
+}
 case_menu_loader_usb() { # the one a USB drive starts
     menu right,right,ret
     USB="$W/$1/usb"
@@ -1112,9 +1123,9 @@ if [ ! -d "$DRIVERS" ]; then
     unset -f $(declare -F | sed -n 's/^declare -f \(case_ext4\)/\1/p')
 fi
 if [ ! -e "$LIMINE" ]; then
-    echo "no $LIMINE: without the case with it"
+    echo "no $LIMINE: without the cases with it"
     [ -z "$WITH_LIMINE" ] || exit 1
-    unset -f case_with_limine
+    unset -f case_with_limine case_menu_loader_limine
 fi
 if [ ! -e "$PAD" ]; then
     echo "no $PAD: without the cases with a pad or a broken firmware"

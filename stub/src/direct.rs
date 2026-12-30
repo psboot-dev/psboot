@@ -368,8 +368,8 @@ unsafe fn on_disk(
     let mut more = disk.read(&state);
     let mut parts: Vec<Part> = more.next().transpose()?.into_iter().collect();
     other_conf(li, asks, parts.first())?;
-    let boots = parts.iter().filter(|p| p.dev == li.device_handle).flat_map(|p| &p.list).map(|(s, _)| &s.boots[..]);
-    let loaders = starts.map(|s| unsafe { loaders::on(bs, (li.device_handle, esp), true, s, boots) });
+    let here = parts.iter().filter(|p| p.dev == li.device_handle).flat_map(|p| &p.list).map(|(s, _)| s);
+    let loaders = starts.map(|s| unsafe { loaders::on(bs, (li.device_handle, esp), true, s, here) });
     let own = |loader| Found { dev: li.device_handle, disk: String::new(), loader };
     let loaders: Vec<Found> = loaders.into_iter().flatten().map(own).collect();
     let programs = besides(&loaders, auto);

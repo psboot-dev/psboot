@@ -1,5 +1,6 @@
 //! The boot loaders that nothing in psboot's menu stands for ([`programs::loaders`]): the firmware starts them after a
 //! restart, by BootNext, as if picked in its own menu, so that a TPM measures what it does without psboot.
+use super::find::Source;
 use super::taken;
 use crate::console::Asks;
 use crate::efi;
@@ -12,6 +13,7 @@ use alloc::vec::Vec;
 use core::ptr::null;
 use psboot_chain::Part;
 use psboot_chain::load::{self, MINE, Starts};
+use psboot_formats::bls::walk::is_limines;
 use psboot_formats::programs::{self, Loader};
 use uefi_raw::protocol::device_path::{DeviceSubType, DeviceType};
 use uefi_raw::table::boot::BootServices;
@@ -58,13 +60,13 @@ unsafe fn partition(bs: &BootServices, dev: Handle) -> Option<(Part, Vec<u8>)> {
     Some((Part::of(last.data).filter(|_| hd)?, last.bytes.to_vec()))
 }
 
-/// Those on the partition `dev`, of which the firmware reads `root` and whose entries boot the files `boots`.
+/// Those on the partition `dev`, of which the firmware reads `root` and whose entries are `entries`.
 pub(super) unsafe fn on<'a>(
     bs: &BootServices,
     (dev, root): (Handle, &File),
     own: bool,
     options: &[Starts],
-    boots: impl Iterator<Item = &'a str> + Clone,
+    entries: impl Iterator<Item = &'a Source> + Clone,
 ) -> Vec<Loader> {
     let Some((part, _)) = (unsafe { partition(bs, dev) }) else { return vec![] };
     let here = options.iter().filter(|o| o.on.is_some_and(|on| part.is(&on)) && !o.file.is_empty());
@@ -74,7 +76,8 @@ pub(super) unsafe fn on<'a>(
         Some((f, size))
     };
     let named = here.map(|o| (o.file.clone(), o.desc.clone()));
-    programs::loaders(own, named, open, |f| boots.clone().any(|b| programs::same(b, f)))
+    let boots = |f: &str| entries.clone().any(|s| programs::same(&s.boots, f));
+    programs::loaders(own, named, open, boots, || entries.clone().any(|s| is_limines(&s.name)))
 }
 
 /// Has the firmware start `l` of the partition `dev` next, by the option it has for it or one of psboot's, and restarts.

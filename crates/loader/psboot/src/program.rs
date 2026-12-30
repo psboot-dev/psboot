@@ -7,6 +7,7 @@ use crate::{Picked, Place, Plugin, Power, Root, log, policy, reboot, title, ui};
 use psboot_blk::probe::probe;
 use psboot_chain::load::{self, MINE, Starts};
 use psboot_core::{bls, disk, home, uki};
+use psboot_formats::bls::walk::is_limines;
 use psboot_formats::programs::{self, Loader, OSX, REMOVABLE, SHELL};
 use psboot_rt::efivar::{self, GLOBAL, NV_BS_RT};
 use psboot_rt::{MNT, MNT_C};
@@ -79,13 +80,15 @@ fn loaders(dev: &Path, root: &Path, own: bool, options: &[Starts]) -> Vec<Auto> 
         Some((f, size))
     };
     let entries = std::cell::OnceCell::new();
-    let boots = |f: &str| {
-        let list = || bls::Mounted(root).entries().into_iter().map(|(_, e)| e.efi.unwrap_or(e.linux));
-        let all: &Vec<String> = entries.get_or_init(|| list().collect());
-        all.iter().any(|b| programs::same(b, f))
+    // Where each is from, and what it boots.
+    let any = |is: &dyn Fn(&Path, &str) -> bool| {
+        let all: &Vec<_> = entries.get_or_init(|| bls::Mounted(root).entries());
+        all.iter().any(|(conf, e)| is(conf, e.efi.as_ref().unwrap_or(&e.linux)))
     };
+    let boots = |f: &str| any(&|_, b| programs::same(b, f));
+    let limines = || any(&|conf, _| conf.to_str().is_some_and(is_limines));
     let auto = |l: Loader| Auto { id: l.id, title: l.title, icon: l.icon, dev: dev.into(), file: l.file, loader: true };
-    programs::loaders(own, named, open, boots).into_iter().map(auto).collect()
+    programs::loaders(own, named, open, boots, limines).into_iter().map(auto).collect()
 }
 
 /// `dev` as a boot option names it, from what Linux knows of it.
