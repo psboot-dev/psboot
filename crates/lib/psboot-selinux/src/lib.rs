@@ -343,6 +343,11 @@ impl Labels {
         Ok(())
     }
 
+    /// [`XATTR`]'s value for `path`, a file whose st_mode is `mode`, as setfiles writes it ([`Labels::lookup`]).
+    pub fn xattr(&self, path: &str, mode: u32) -> Option<Vec<u8>> {
+        self.lookup(path, Kind::of(mode)).map(|c| [c.as_bytes(), b"\0"].concat())
+    }
+
     /// The context setfiles would give `path` (absolute), a file of `kind`; None to leave it as it is.
     pub fn lookup(&self, path: &str, kind: Kind) -> Option<&str> {
         let mut key = Vec::with_capacity(path.len());

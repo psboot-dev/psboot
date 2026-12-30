@@ -29,7 +29,7 @@ impl Systems {
 
 fn auto_of(auto: &mut Option<(PathBuf, Option<String>)>, dev: &Path) -> Option<String> {
     if auto.as_ref().is_none_or(|(d, _)| d != dev) {
-        let root = gpt_auto_root(dev).and_then(|r| r.strip_prefix("root=").map(String::from));
+        let root = gpt_auto_root(dev);
         *auto = Some((dev.into(), root));
     }
     auto.as_ref()?.1.clone()

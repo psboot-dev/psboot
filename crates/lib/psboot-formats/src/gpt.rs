@@ -15,6 +15,13 @@ pub const ROOT: &str = if cfg!(target_arch = "aarch64") { ROOT_AARCH64 } else { 
 /// The BIOS boot partition's type, where a BIOS PC's boot code finds the rest of itself.
 pub const BIOS_BOOT: &str = "21686148-6449-6e6f-744e-656564454649";
 pub const LINUX_DATA: &str = "0fc63daf-8483-4772-8e79-3d69d8477de4";
+pub const HOME: &str = "933ac7e1-2eb4-4f13-b844-0e14e2aef915";
+pub const SRV: &str = "3b8f8425-20e0-4f3b-907f-1a25a76f98e8";
+pub const VAR: &str = "4d21b016-b534-45c2-a9fb-5c16e091fd2d";
+pub const VAR_TMP: &str = "7ec6f557-3bc5-4aca-b293-16ef5df639d1";
+pub const SWAP: &str = "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f";
+pub const MICROSOFT_RESERVED: &str = "e3c9e316-0b5c-4db8-817d-f92df00215ae";
+pub const WINDOWS_RECOVERY: &str = "de94bba4-06d1-4d40-a16a-bfd50179d6ac";
 /// Where Boot Loader Specification entries may be, in the order a disk's partitions are looked at: /boot on its own
 /// first, then a root.
 pub const TYPES: [&str; 4] = [XBOOTLDR, ESP, ROOT, LINUX_DATA];
@@ -153,4 +160,29 @@ pub fn at_start(start: &[u8], sector: u64) -> Option<Vec<Entry>> {
     let at = usize::try_from(h.at).ok()?.checked_mul(sector)?;
     let e = start.get(at..at.checked_add(h.n * h.size)?)?;
     (h.crc? == crc32(e)).then(|| used(e, h.size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_root_systemd_would_mount() {
+        let part = |n: u32, kind: &str, name: &str, attrs| Entry {
+            n,
+            kind: kind.into(),
+            uuid: format!("{n}"),
+            name: name.into(),
+            first_lba: 0,
+            last_lba: 0,
+            attrs,
+        };
+        let picked = |t: &[Entry]| newest_root(t).map(|e| e.n);
+        let (esp, a, b) = (part(1, ESP, "z", 0), part(2, ROOT, "os_9", 0), part(3, ROOT, "os_10", 0));
+        assert_eq!(picked(&[esp.clone(), a.clone(), b.clone()]), Some(3));
+        assert_eq!(picked(&[b.clone(), a.clone()]), Some(3));
+        assert_eq!(picked(&[a.clone(), part(4, ROOT, "os_9", 0)]), Some(2), "the first of equals");
+        assert_eq!(picked(&[a, part(5, ROOT, "os_11", NO_AUTO), part(6, ROOT, "_empty", 0)]), Some(2));
+        assert_eq!(picked(&[esp, part(7, ROOT, "os", NO_AUTO)]), None);
+    }
 }

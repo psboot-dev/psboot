@@ -36,7 +36,7 @@ impl Volume {
         Some(Volume { dev: dev.into(), header })
     }
 
-    pub fn is_open(&self) -> bool {
+    fn is_open(&self) -> bool {
         psboot_rt::mapped(&self.name()).is_some()
     }
 
@@ -65,7 +65,7 @@ impl Volume {
             return Ok(false);
         };
         let mut t = self.target(&s);
-        let made = dm::create(&self.name(), std::slice::from_ref(&t));
+        let made = dm::make(&self.name(), std::slice::from_ref(&t));
         // Its key in hex.
         psboot_rt::wipe_text(std::mem::take(&mut t.params));
         let dev = made?;

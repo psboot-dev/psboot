@@ -26,13 +26,13 @@ use uefi_raw::table::boot::BootServices;
 /// Types of partitions that nothing boots from but by a system's own loader: /home, /srv, /var and its tmp, swap,
 /// Microsoft's reserved and recovery ones, and a BIOS PC's boot code.
 const NOT: [&str; 8] = [
-    "933ac7e1-2eb4-4f13-b844-0e14e2aef915",
-    "3b8f8425-20e0-4f3b-907f-1a25a76f98e8",
-    "4d21b016-b534-45c2-a9fb-5c16e091fd2d",
-    "7ec6f557-3bc5-4aca-b293-16ef5df639d1",
-    "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f",
-    "e3c9e316-0b5c-4db8-817d-f92df00215ae",
-    "de94bba4-06d1-4d40-a16a-bfd50179d6ac",
+    gpt::HOME,
+    gpt::SRV,
+    gpt::VAR,
+    gpt::VAR_TMP,
+    gpt::SWAP,
+    gpt::MICROSOFT_RESERVED,
+    gpt::WINDOWS_RECOVERY,
     gpt::BIOS_BOOT,
 ];
 

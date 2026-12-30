@@ -78,7 +78,7 @@ pub fn list() -> Vec<Drive> {
 const NOT: [&str; 6] = ["loop", "ram", "zram", "dm-", "md", "nbd"];
 
 /// [`list`], from the sysfs class directory `sys`, the nodes in `dev`.
-pub fn list_in(sys: &Path, dev: &Path) -> Vec<Drive> {
+fn list_in(sys: &Path, dev: &Path) -> Vec<Drive> {
     let names = crate::root::whole_disks(sys).into_iter().filter(|n| !NOT.iter().any(|p| n.starts_with(p)));
     names.filter_map(|n| drive(&sys.join(&n), &dev.join(&n), n)).collect()
 }
@@ -148,21 +148,24 @@ fn slots(b: &[u8]) -> Option<[(u8, u8, u64, u64); 4]> {
     all.iter().all(|e| e.0 == 0 || e.0 == 0x80).then_some(all)
 }
 
+/// Sector `lba` of `f` when it is an MBR or an EBR, and its slots.
+pub(crate) fn mbr_sector(f: &File, lba: u64, sector: u64) -> Option<(Vec<u8>, [(u8, u8, u64, u64); 4])> {
+    let mut b = vec![0; gpt::sector_ok(sector).then_some(sector)? as usize];
+    f.read_exact_at(&mut b, lba.checked_mul(sector)?).ok()?;
+    let s = slots(&b)?;
+    Some((b, s))
+}
+
 /// Whether the MBR of `f` is a GPT's protective one: a partition of type ee.
 pub(crate) fn protective(f: &File, sector: u64) -> bool {
-    let mut b = vec![0; sector as usize];
-    f.read_exact_at(&mut b, 0).is_ok() && slots(&b).is_some_and(|s| s.iter().any(|e| e.1 == 0xee))
+    mbr_sector(f, 0, sector).is_some_and(|(_, s)| s.iter().any(|e| e.1 == 0xee))
 }
 
 /// The partitions of an MBR, the primary ones by slot, then the logical ones from 5 as Linux numbers them.
 fn mbr(f: &File, sector: u64) -> Option<Vec<Partition>> {
-    let read = |lba: u64| {
-        let mut b = vec![0; sector as usize];
-        f.read_exact_at(&mut b, lba.checked_mul(sector)?).ok().map(|()| b)
-    };
     let mut v = vec![];
     let mut ext = None;
-    for (i, (_, kind, first, n)) in slots(&read(0)?)?.into_iter().enumerate() {
+    for (i, (_, kind, first, n)) in mbr_sector(f, 0, sector)?.1.into_iter().enumerate() {
         if kind == 0 {
             continue;
         }
@@ -179,7 +182,7 @@ fn mbr(f: &File, sector: u64) -> Option<Vec<Partition>> {
     // No EBR is read twice and at most 128 are, so a chain that loops ends.
     while let Some(ebr) = at.filter(|e| seen.len() < 128 && !seen.contains(e)) {
         seen.push(ebr);
-        let Some(s) = read(ebr).as_deref().and_then(slots) else { break };
+        let Some((_, s)) = mbr_sector(f, ebr, sector) else { break };
         let (_, kind, first, len) = s[0];
         if kind != 0 {
             let (start, size) = ((ebr + first).checked_mul(sector)?, len.checked_mul(sector)?);

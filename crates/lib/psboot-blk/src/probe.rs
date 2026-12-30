@@ -41,7 +41,7 @@ const SWAP_PAGES: [usize; 5] = [4 << 10, 8 << 10, 16 << 10, 32 << 10, 64 << 10];
 const HIBERNATED: [&[u8; 9]; 3] = [b"S1SUSPEND", b"S2SUSPEND", b"ULSUSPEND"];
 
 /// Whether `b`, the start of a device, is a swap area a system hibernated to.
-pub fn hibernated_in(b: &[u8]) -> bool {
+fn hibernated_in(b: &[u8]) -> bool {
     SWAP_PAGES.iter().filter_map(|&page| b.get(page - 10..page - 1)).any(|sig| HIBERNATED.iter().any(|h| sig == *h))
 }
 
@@ -120,7 +120,13 @@ fn exfat_label(f: &File, b: &[u8], base: u64) -> Option<String> {
 
 /// The volume name attribute of $Volume, the MFT's fourth record.
 fn ntfs_label(f: &File, b: &[u8], base: u64) -> Option<String> {
-    let cluster = le(b, 0xb, 2)?.checked_mul(le(b, 0xd, 1)?)?;
+    // Sectors per cluster, or from 0xf4 up a negative n for 2^-n of them.
+    let sectors = match le(b, 0xd, 1)? {
+        n @ ..=0x80 => n,
+        n @ 0xf4.. => 1 << (256 - n),
+        _ => return None,
+    };
+    let cluster = le(b, 0xb, 2)?.checked_mul(sectors)?;
     // Clusters per record, or a negative n for 2^-n bytes.
     let size = match *b.get(0x40)? as i8 {
         n @ -31..=-1 => 1u64 << -n,
@@ -204,6 +210,29 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Clusters of 128 KiB, as mkntfs and Windows write their size from 64 KiB up.
+    #[test]
+    fn ntfs_large_clusters() {
+        let path = std::env::temp_dir().join(format!("psboot-probe-ntfs-{}", std::process::id()));
+        let f = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        let mut b = vec![0; PROBE];
+        b[0xb..0xd].copy_from_slice(&512u16.to_le_bytes());
+        b[0xd] = 0xf8;
+        b[0x30] = 1;
+        b[0x40] = 0xf6;
+        let mut r = vec![0; 1024];
+        r[..4].copy_from_slice(b"FILE");
+        r[0x14] = 0x38;
+        r[0x38] = 0x60;
+        r[0x3c] = 0x20;
+        r[0x48] = 4;
+        r[0x4c] = 0x18;
+        r[0x50..0x54].copy_from_slice(b"W\0n\0");
+        f.write_all_at(&r, (128 << 10) + 3 * 1024).unwrap();
+        assert_eq!(ntfs_label(&f, &b, 0).as_deref(), Some("Wn"));
+        let _ = std::fs::remove_file(&path);
     }
 
     /// A FAT's label is its root directory's, as Windows sets it and blkid reads it; without one there, the

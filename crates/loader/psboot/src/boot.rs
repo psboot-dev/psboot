@@ -515,7 +515,7 @@ pub(crate) fn arguments(o: &Opts, args: &[String], dev: &Path, mut options: Vec<
     let given = |a: &String| o.pass.iter().any(|x| key(x) == key(a));
     let mut extra = lacking(&options, o.pass.iter().chain(args.iter().filter(|a| !given(a))));
     if !options.iter().chain(&extra).any(|a| a.starts_with("root=")) {
-        extra.extend(disk::gpt_auto_root(dev));
+        extra.extend(disk::gpt_auto_root(dev).map(|r| format!("root={r}")));
     }
     add(&mut options, extra.iter().cloned());
     (options, extra)

@@ -3,7 +3,9 @@
 //! recovery, on any other all that partitions may use. Partitions that are not Linux's (macOS, an ESP, Windows) can
 //! only be deleted there. Nothing here writes.
 use crate::free::{ALIGN, Slots, checked, kind_name};
-use crate::gpt::{Entry, LINUX_DATA, Layout, NO_AUTO, ROOT_AARCH64, ROOT_X86_64, XBOOTLDR};
+use crate::gpt::{
+    Entry, HOME, LINUX_DATA, Layout, NO_AUTO, ROOT_AARCH64, ROOT_X86_64, SRV, SWAP, VAR, VAR_TMP, XBOOTLDR,
+};
 
 /// The partition types a person may change here: Linux's own, of the Discoverable Partitions Specification and
 /// before it.
@@ -12,11 +14,11 @@ const LINUX: [&str; 12] = [
     ROOT_X86_64,
     ROOT_AARCH64,
     XBOOTLDR,
-    "933ac7e1-2eb4-4f13-b844-0e14e2aef915", // /home
-    "3b8f8425-20e0-4f3b-907f-1a25a76f98e8", // /srv
-    "4d21b016-b534-45c2-a9fb-5c16e091fd2d", // /var
-    "7ec6f557-3bc5-4aca-b293-16ef5df639d1", // /var/tmp
-    "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f", // swap
+    HOME,
+    SRV,
+    VAR,
+    VAR_TMP,
+    SWAP,
     "ca7d7ccb-63ed-4c53-861c-1742536059cc", // LUKS
     "e6d6d379-f507-44c2-a23c-238f2a3df928", // LVM
     "a19d880f-05fc-4d3b-a006-743f0f84911e", // RAID
