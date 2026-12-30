@@ -138,17 +138,13 @@ pub fn pick(name: Option<&str>) {
     PICKS.fetch_add(1, Ordering::Relaxed);
 }
 
-/// The theme the menu is to use: none for psboot's own look.
-pub fn current() -> Option<String> {
-    wanted()
-}
-
 pub(crate) fn picks() -> u32 {
     PICKS.load(Ordering::Relaxed)
 }
 
-/// The theme's name: the one picked in the menu, else the one the command line or /etc/psboot/theme gives.
-pub(super) fn wanted() -> Option<String> {
+/// The theme the menu is to use, none for psboot's own look: the one picked in the menu, else the one the command
+/// line or /etc/psboot/theme gives.
+pub fn current() -> Option<String> {
     if let Some(p) = PICKED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         return p;
     }
@@ -196,7 +192,7 @@ pub(crate) fn burg_named() -> Option<Arc<Loaded>> {
     if chosen_text().is_some() {
         return None;
     }
-    let want = wanted()?;
+    let want = current()?;
     let themes = themes();
     if !matches!(kind(&themes.join(&want)), Kind::Burg) {
         return None;

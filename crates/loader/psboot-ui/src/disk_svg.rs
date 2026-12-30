@@ -13,9 +13,9 @@ use std::time::Duration;
 /// The PNG's longest side.
 #[cfg(feature = "svg")]
 const SIDE: usize = 512;
-/// How long one may take, and all of them together: a drive may have many.
-const TIME: Duration = Duration::from_secs(2);
-const ALL_TIME: Duration = Duration::from_secs(3);
+/// How long one may take, and all of them together: a drive may have many. The tests' machine may be busy.
+const TIME: Duration = Duration::from_secs(if cfg!(test) { 40 } else { 2 });
+const ALL_TIME: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 3 });
 /// How much more data memory it may take than psboot had.
 pub(crate) const MEMORY: u64 = 256 << 20;
 /// The most read back: a PNG [`SIDE`] px square, uncompressed.

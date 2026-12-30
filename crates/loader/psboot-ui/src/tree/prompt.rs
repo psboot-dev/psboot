@@ -3,7 +3,7 @@
 //! and note bound in it; what is typed in its `__field__`, before and after the caret, a passphrase only as so many
 //! dots until who types it asks to see it; its `__caps__` while Caps Lock is on; the keyboard on the screen in its
 //! `__osk__`, one `template_key` a key, where psboot's own table puts it; and the hints in its `__hints__`.
-use super::draw::px;
+use super::draw::{on_screen, px};
 use super::layout::{Env, layout};
 use super::node::Node;
 use super::screen::{Loaded, show, with_env};
@@ -92,13 +92,8 @@ impl Slots<'_> {
 
 /// The dialog's tree: `when` and `bind` on `n` and its subtree. A bound text with nothing to show takes no room,
 /// and so does a key's picture that is left empty.
-fn fill(n: &mut Node, sheet: Sheet, slots: &Slots, vars: Option<&Node>, said: &mut Vec<String>) {
-    let mut say = |w: String| {
-        if said.len() < 8 && !said.contains(&w) {
-            said.push(w);
-        }
-    };
-    if state::dropped(n, sheet, &|f| slots.flag(f), &|_| String::new(), vars, &mut say) {
+fn fill(n: &mut Node, sheet: Sheet, slots: &Slots, vars: Option<&Node>, said: &mut dyn FnMut(String)) {
+    if state::dropped(n, sheet, &|f| slots.flag(f), &|_| String::new(), vars, said) {
         return;
     }
     if let Some(name) = sheet.get(n, "bind").map(|b| b.trim().to_string()) {
@@ -110,8 +105,8 @@ fn fill(n: &mut Node, sheet: Sheet, slots: &Slots, vars: Option<&Node>, said: &m
                 }
                 super::places::set_text(n, t);
             }
-            Some(_) => say(format!("bind: {name} is not for a {}", n.name)),
-            None => say(format!("bind: {name} is not known in a prompt")),
+            Some(_) => said(format!("bind: {name} is not for a {}", n.name)),
+            None => said(format!("bind: {name} is not known in a prompt")),
         }
     }
     for c in &mut n.children {
@@ -230,11 +225,10 @@ struct Laid {
     screen: Node,
     keys: Vec<Vec<usize>>,
     hints: Vec<(usize, Vec<usize>)>,
-    /// What of its `when` and `bind` psboot does not know.
-    said: Vec<String>,
 }
 
-/// The dialog's screen with `slots` in it, laid out on `w` x `h` theme pixels.
+/// The dialog's screen with `slots` in it, laid out on `w` x `h` theme pixels; what of its `when` and `bind` psboot
+/// does not know is `said`.
 #[allow(clippy::too_many_arguments)]
 fn build(
     b: &Loaded,
@@ -245,6 +239,7 @@ fn build(
     asked: &[bind::Shown],
     pad: Option<&crate::pad::Profile>,
     (w, h): (i32, i32),
+    said: &mut dyn FnMut(String),
 ) -> Laid {
     let sheet = env.sheet;
     let mut screen = Node::named("screen");
@@ -262,10 +257,9 @@ fn build(
     {
         hints_at = hints(place, &b.root, asked, pad).into_iter().map(|(k, i)| (k, [&p[..], &[i]].concat())).collect();
     }
-    let mut said = vec![];
-    fill(&mut screen, sheet, slots, b.root.child("vars"), &mut said);
+    fill(&mut screen, sheet, slots, b.root.child("vars"), said);
     layout(&mut screen, env, w, h);
-    Laid { screen, keys: keys_at, hints: hints_at, said }
+    Laid { screen, keys: keys_at, hints: hints_at }
 }
 
 /// psboot's typed line or passphrase in the native tree `b` over the screen's background: `title`, `label` and `note`,
@@ -285,13 +279,8 @@ pub(crate) fn draw(
     osk: Option<&Osk>,
     asked: &[bind::Shown],
 ) -> Option<Vec<Rect>> {
-    match drawn(c, f, cache, t, b, title, label, note, field, osk, asked) {
-        Ok((keys, said)) => {
-            for s in said {
-                super::screen::said(&b.name, &s);
-            }
-            Some(keys)
-        }
+    match drawn(c, f, cache, t, b, title, label, note, field, osk, asked, &mut |w| super::screen::said(&b.name, &w)) {
+        Ok(keys) => Some(keys),
         Err(why) => {
             super::screen::said(&b.name, &format!("{why}; psboot's own screen instead"));
             None
@@ -314,7 +303,8 @@ fn drawn(
     field: Field,
     osk: Option<&Osk>,
     asked: &[bind::Shown],
-) -> Result<(Vec<Rect>, Vec<String>), String> {
+    said: &mut dyn FnMut(String),
+) -> Result<Vec<Rect>, String> {
     if b.dialect != Dialect::Native {
         return Err("not a native tree".into());
     }
@@ -342,7 +332,7 @@ fn drawn(
     let mut slots =
         Slots { title, label, note, before, after, secret, caps: cache.caps, osk: osk.is_some(), pad: pad.is_some() };
     let laid = with_env(f, &mut cache.images, b, |env| {
-        let laid = build(b, dialog, env, &slots, osk, asked, pad.as_ref(), size);
+        let laid = build(b, dialog, env, &slots, osk, asked, pad.as_ref(), size, said);
         // What is typed is cut to the room the field has, by the font of the text before the caret.
         let Some(p) = laid.screen.find_id("__field__") else { return laid };
         let Some(fd) = laid.screen.at(&p) else { return laid };
@@ -365,18 +355,15 @@ fn drawn(
         }
         let (cut, at) = window(&text, at, room, &width);
         (slots.before, slots.after) = split(&cut, at);
-        build(b, dialog, env, &slots, osk, asked, pad.as_ref(), size)
+        build(b, dialog, env, &slots, osk, asked, pad.as_ref(), size, said)
     });
 
     cache.background(c, t);
     show(c, f, cache, t, b, &laid.screen, s);
-    let shown = |p: &Vec<usize>| {
-        let r = px(laid.screen.at(p)?.laid.shown()?, s);
-        (!r.empty()).then(|| Rect::from(r))
-    };
+    let shown = |p: &Vec<usize>| on_screen(&laid.screen.at(p)?.laid, s);
     cache.hints = laid.hints.iter().filter_map(|(i, p)| Some((*i, shown(p)?))).collect();
     let none = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
-    Ok((laid.keys.iter().map(|p| shown(p).unwrap_or(none)).collect(), laid.said))
+    Ok(laid.keys.iter().map(|p| shown(p).unwrap_or(none)).collect())
 }
 
 /// The first node of native tree `b`'s `dialog_line`.
@@ -399,11 +386,7 @@ fn alone(
     let sheet = b.sheet();
     let mut screen = Node::named("screen");
     screen.children.push(part);
-    let mut said = vec![];
-    fill(&mut screen, sheet, slots, b.root.child("vars"), &mut said);
-    for w in said {
-        super::screen::said(&b.name, &w);
-    }
+    fill(&mut screen, sheet, slots, b.root.child("vars"), &mut |w| super::screen::said(&b.name, &w));
     let size = ((c.w as f32 / s) as i32, (c.h as f32 / s) as i32);
     with_env(f, &mut cache.images, b, |env| layout(&mut screen, env, size.0, size.1));
     show(c, f, cache, t, b, &screen, s);
@@ -552,7 +535,12 @@ pub(crate) mod tests {
             Field::Seen(..) => bind::SECRET | bind::SEEN,
         });
         let osk = scene.osk.as_ref();
-        drawn(c, f, &mut cache, t, b, "psboot", scene.label, scene.note, scene.field, osk, &hints).expect("drawn")
+        let mut said = vec![];
+        let keys =
+            drawn(c, f, &mut cache, t, b, "psboot", scene.label, scene.note, scene.field, osk, &hints, &mut |w| {
+                said.push(w)
+            });
+        (keys.expect("drawn"), said)
     }
 
     fn focused(row: usize, col: usize, shift: bool) -> Option<Osk> {
@@ -794,6 +782,7 @@ pub(crate) mod tests {
             field,
             osk.as_ref(),
             &hints,
+            &mut |_| {},
         );
         // The same keyboard and Caps Lock's mark as the console and the entry editor draw them.
         let o = Osk { row: below(9), col: below(20), shift: below(2) == 0, ..Default::default() };
@@ -805,9 +794,8 @@ pub(crate) mod tests {
         let at = [[0.0; 4], [10.0, 10.0, 500.0, 56.0], [-1e9, 1e9, 1e30, -5.0], [f32::NAN; 4]][below(4)];
         caps(&mut c, f, &mut cache, &t, &b, at, [0.0, 0.5, 1.0, 3.0, 1e-9][below(5)]);
         match r {
-            Ok((keys, said)) => {
+            Ok(keys) => {
                 assert_eq!(keys.len(), osk.map_or(0, |o| o.caps().len()));
-                assert!(said.len() <= 8);
                 true
             }
             Err(_) => false,

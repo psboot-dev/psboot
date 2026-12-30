@@ -205,7 +205,7 @@ fn hint(root: &Node, text: Rgba, dim: Rgba) -> Hint {
 }
 
 fn bar(c: &mut Canvas, b: [f32; 4], r: f32, color: Rgba) {
-    let all = Px { x0: 0, y0: 0, x1: c.w as i64, y1: c.h as i64 };
+    let all = c.whole();
     paint::rounded(c, all, b, r, None, color);
 }
 
@@ -266,7 +266,7 @@ fn backdrop(c: &mut Canvas, cache: &mut Cache, t: &Theme, st: &Arc<Style>, sheet
     let s = sheet.s;
     let [x, y, w, h] = sheet.at;
     let b = Px { x0: x.round() as i64, y0: y.round() as i64, x1: (x + w).round() as i64, y1: (y + h).round() as i64 };
-    let all = Px { x0: 0, y0: 0, x1: c.w as i64, y1: c.h as i64 };
+    let all = c.whole();
     let r = st.radius * s;
     if let Some(sh) = &st.shadow {
         let sh = Shadow { x: sh.x * s, y: sh.y * s, blur: sh.blur * s, spread: sh.spread * s, color: sh.color };
@@ -323,7 +323,7 @@ fn field(
     let font = NativeFont { px: st.field_font.px * h / (metrics::FIELD * s), ..st.field_font };
     let base = mid + font.px * s * MIDDLE;
     bar(c, b, h / 2.0, st.field);
-    let all = Px { x0: 0, y0: 0, x1: c.w as i64, y1: c.h as i64 };
+    let all = c.whole();
     let edge = if focus { st.focus } else { st.field_stroke };
     paint::rounded(c, all, b, h / 2.0, Some((1.5 * s).max(1.0)), edge);
     let (mut room, right) = (w - 60.0 * u, x + w - 18.0 * u);

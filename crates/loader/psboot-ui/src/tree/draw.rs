@@ -6,7 +6,7 @@ use super::node::{Node, confine};
 use super::paint;
 use super::pf2::{self, Face, Faces};
 use super::shape::{self, Painter, Ticks};
-use super::sprites::Kept;
+use super::sprites::{Kept, key};
 use super::value::CELL_H;
 use super::value::{
     Axis, Bitmap, Dialect, Kind, NativeFont, Rgba, Scale, Sheet, bitmap_of, color_of, font_of, native_font,
@@ -21,10 +21,6 @@ use std::rc::Rc;
 
 /// The most bytes a theme's picture, font or icon may have.
 pub(crate) const FILE_MAX: u64 = 16 << 20;
-/// The most pixels of scaled pictures kept between frames.
-const KEPT_MAX: usize = 24 << 20;
-/// The most scaled pictures kept, those that did not load included.
-const SCALED_COUNT: usize = 1024;
 /// Tiles narrower or lower than this many pixels are repeated into one larger picture first.
 const TILE_MIN: usize = 64;
 /// The most glyph tiles kept, and the widest or highest one.
@@ -74,10 +70,8 @@ pub struct Images {
     root: PathBuf,
     found: RefCell<HashMap<String, Option<PathBuf>>>,
     sizes: RefCell<Sizes>,
-    /// The scaled pictures, each with when it was last asked for; and their pixels.
-    scaled: HashMap<Made, (Option<Sprite>, u64)>,
-    asked: u64,
-    kept: usize,
+    /// The scaled pictures, by what they were made from.
+    scaled: Kept,
     /// The last picture decoded at its own size.
     last: Option<(PathBuf, bool, Option<Rc<Sprite>>)>,
     /// Glyph fills' tiles by code point, colour and scale.
@@ -168,40 +162,26 @@ impl Images {
     }
 
     /// The picture at `p`, repeated `rep` times, its part `part`, scaled to `size`.
-    fn scaled(&mut self, made: Made) -> Option<&Sprite> {
-        self.asked += 1;
-        if let Some(e) = self.scaled.get_mut(&made) {
-            e.1 = self.asked;
-        } else {
-            let (w, h) = made.3;
-            let whole =
-                made.1 == (1, 1) && self.size(&made.0).is_some_and(|n| made.2 == [0, 0, n.0 as usize, n.1 as usize]);
-            let drawn = if whole { self.drawn_svg(&made.0, w, h) } else { None };
-            let s = drawn.or_else(|| {
-                self.whole(&made.0).map(|s| {
-                    let (rx, ry) = made.1;
-                    let rep = if (rx, ry) == (1, 1) { None } else { Some(repeat(&s, rx, ry)) };
-                    let s = rep.as_ref().unwrap_or(&s);
-                    let [x, y, pw, ph] = made.2;
-                    let part =
-                        if (x, y, pw, ph) == (0, 0, s.w, s.h) { None } else { Some(icons::crop(s, x, y, pw, ph)) };
-                    icons::resize(part.as_ref().unwrap_or(s), w, h)
-                })
-            });
-            let n = s.as_ref().map_or(0, |s| s.px.len());
-            // Room made by dropping the pictures asked for longest ago.
-            while !self.scaled.is_empty()
-                && (self.kept.saturating_add(n) > KEPT_MAX || self.scaled.len() >= SCALED_COUNT)
-            {
-                let Some(old) = self.scaled.iter().min_by_key(|e| e.1.1).map(|e| e.0.clone()) else { break };
-                if let Some((Some(s), _)) = self.scaled.remove(&old) {
-                    self.kept -= s.px.len();
-                }
-            }
-            self.kept += n;
-            self.scaled.insert(made.clone(), (s, self.asked));
+    fn scaled(&mut self, made: Made) -> Option<Rc<Sprite>> {
+        let k = key(&made);
+        if let Some(s) = self.scaled.kept(k) {
+            return s;
         }
-        self.scaled.get(&made).and_then(|e| e.0.as_ref())
+        let (w, h) = made.3;
+        let whole =
+            made.1 == (1, 1) && self.size(&made.0).is_some_and(|n| made.2 == [0, 0, n.0 as usize, n.1 as usize]);
+        let drawn = if whole { self.drawn_svg(&made.0, w, h) } else { None };
+        let s = drawn.or_else(|| {
+            self.whole(&made.0).map(|s| {
+                let (rx, ry) = made.1;
+                let rep = if (rx, ry) == (1, 1) { None } else { Some(repeat(&s, rx, ry)) };
+                let s = rep.as_ref().unwrap_or(&s);
+                let [x, y, pw, ph] = made.2;
+                let part = if (x, y, pw, ph) == (0, 0, s.w, s.h) { None } else { Some(icons::crop(s, x, y, pw, ph)) };
+                icons::resize(part.as_ref().unwrap_or(s), w, h)
+            })
+        });
+        self.scaled.keep(k, s, None)
     }
 }
 
@@ -313,6 +293,11 @@ impl From<Px> for gfx::Rect {
 pub fn px(r: Rect, s: f32) -> Px {
     let k = |v: i32| (v as f64 * f64::from(s)).round() as i64;
     Px { x0: k(r.x), y0: k(r.y), x1: k(r.right()), y1: k(r.bottom()) }
+}
+
+/// The part of a laid node that shows on the screen at scale `s`, for the pointer: none when no pixel of it does.
+pub fn on_screen(l: &super::layout::Laid, s: f32) -> Option<gfx::Rect> {
+    Some(px(l.shown()?, s)).filter(|r| !r.empty()).map(gfx::Rect::from)
 }
 
 /// How many screen pixels a PF2 font's pixel is at scale `s`: whole, for crisp glyphs.
@@ -454,7 +439,7 @@ impl Pics<'_> {
             (part, (seen.x0, seen.y0), (seen.w() as usize, seen.h() as usize))
         };
         if let Some(s) = self.images.scaled((p.to_path_buf(), rep, part, size)) {
-            blit(self.c, s, at.0, at.1, clip);
+            blit(self.c, &s, at.0, at.1, clip);
         }
     }
 
@@ -1062,6 +1047,7 @@ mod tests {
     use super::*;
     use crate::tree::layout::{Env, layout};
     use crate::tree::node::tests::{put, scratch};
+    use crate::tree::sprites::KEPT_COUNT;
     use std::fs;
 
     /// An opaque `w`×`h` PNG, each pixel `px(x, y)`.
@@ -1302,17 +1288,17 @@ mod tests {
         let made = |p: &Path, side: usize| (p.to_path_buf(), (1, 1), [0, 0, 3, 3], (side, side));
         assert!(images.scaled(made(&red, 4)).is_some());
         assert!(images.scaled(made(&dir.join("none.png"), 5000)).is_none());
-        assert_eq!(images.kept, 16);
+        assert_eq!(images.scaled.px, 16);
         // Too many: the one asked for longest ago goes.
-        for side in 1..SCALED_COUNT {
+        for side in 1..KEPT_COUNT {
             if side == 10 {
                 assert!(images.scaled(made(&red, 4)).is_some());
             }
             images.scaled(made(&dir.join("none.png"), side));
         }
-        assert_eq!(images.scaled.len(), SCALED_COUNT);
-        assert!(!images.scaled.contains_key(&made(&dir.join("none.png"), 5000)));
-        assert!(images.scaled.contains_key(&made(&red, 4)) && images.kept == 16);
+        assert_eq!(images.scaled.made.len(), KEPT_COUNT);
+        assert!(!images.scaled.made.contains_key(&key(made(&dir.join("none.png"), 5000))));
+        assert!(images.scaled.made.contains_key(&key(made(&red, 4))) && images.scaled.px == 16);
     }
 
     /// A theme of a nine-piece panel and a bar, laid out at 100×100 and drawn with `done` gone.

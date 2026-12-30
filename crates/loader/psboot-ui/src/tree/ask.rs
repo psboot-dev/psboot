@@ -17,8 +17,6 @@ pub const CHOICES_MAX: usize = 8;
 pub use super::places::HINTS_MAX;
 /// The most characters of a question's title or text read; the rows they are wrapped in are cut further.
 pub const CHARS_MAX: usize = 2048;
-/// The most rows a bound text is wrapped in, whatever its `wrap`.
-pub const ASK_ROWS_MAX: usize = 12;
 
 /// What a node of `ask` may `bind`: the question or message, and the text under it.
 pub const BINDS: [&str; 2] = ["ask.title", "ask.text"];
@@ -86,13 +84,8 @@ fn capital(what: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
-/// The `when`s and binds of `n` and its subtree for `a`; unknown names go to `unknown`.
-fn walk(n: &mut Node, sheet: Sheet, vars: Option<&Node>, a: &Asked, unknown: &mut Vec<String>) {
-    let mut said = |what: String| {
-        if unknown.len() < 16 && !unknown.contains(&what) {
-            unknown.push(what);
-        }
-    };
+/// The `when`s and binds of `n` and its subtree for `a`; a name psboot does not know is `said`.
+fn walk(n: &mut Node, sheet: Sheet, vars: Option<&Node>, a: &Asked, said: &mut dyn FnMut(String)) {
     let flag = |f: &str| match f {
         "ask.warn" => a.warn,
         "ask.text" => !a.text.trim().is_empty(),
@@ -100,7 +93,7 @@ fn walk(n: &mut Node, sheet: Sheet, vars: Option<&Node>, a: &Asked, unknown: &mu
         "pad" => a.pad,
         _ => false,
     };
-    if state::dropped(n, sheet, &flag, &|_| String::new(), vars, &mut said) {
+    if state::dropped(n, sheet, &flag, &|_| String::new(), vars, said) {
         return;
     }
     if let Some(name) = sheet.get(n, "bind").map(str::trim) {
@@ -113,7 +106,7 @@ fn walk(n: &mut Node, sheet: Sheet, vars: Option<&Node>, a: &Asked, unknown: &mu
         }
     }
     for c in &mut n.children {
-        walk(c, sheet, vars, a, unknown);
+        walk(c, sheet, vars, a, said);
     }
 }
 
@@ -193,7 +186,7 @@ fn rows(screen: &mut Node, sheet: Sheet, measure: &dyn Fn(&str, &str) -> u32) ->
             (measure(r, &font) as f32 + gaps).ceil().max(0.0) as u32
         };
         let text = st.shown(sheet.text(n)).into_owned();
-        let lines = wrap(&text, n.laid.outer.w as u32, st.wrap.min(ASK_ROWS_MAX), &width);
+        let lines = wrap(&text, n.laid.outer.w as u32, st.wrap, &width);
         if lines.is_empty() {
             parent.children[at].run.dropped = true;
             continue;
@@ -302,7 +295,6 @@ pub(crate) fn draw(
     let sheet = b.sheet();
     let mut screen = Node::named("screen");
     screen.children = ask.children.clone();
-    let mut unknown = vec![];
     let choices: Vec<_> = a.choices.iter().take(CHOICES_MAX).cloned().collect();
     // The first answer last, where a reader ends, whichever is picked.
     let mut order = choices;
@@ -341,12 +333,9 @@ pub(crate) fn draw(
             .map(|(place, k)| (place, [&at[..], &[k]].concat()))
             .collect();
     }
-    walk(&mut screen, sheet, b.root.child("vars"), a, &mut unknown);
+    walk(&mut screen, sheet, b.root.child("vars"), a, &mut |u| said(&b.name, &u));
     if a.warn {
         state::add(&mut screen, WARN);
-    }
-    for u in unknown {
-        said(&b.name, &u);
     }
 
     let s = sheet.scale(c.w, c.h);
@@ -536,9 +525,8 @@ mod tests {
         super::super::node::parse_str_in(Path::new("/themes"), text, true).0
     }
 
-    /// A bound text that wraps puts each row in a copy of itself under it, up to its `wrap` and [`ASK_ROWS_MAX`], the
-    /// last row cut with `…`; however long the text, as no row is longer than its width; one with nothing takes no
-    /// room.
+    /// A bound text that wraps puts each row in a copy of itself under it, up to its `wrap`, the last row cut with
+    /// `…`; however long the text, as no row is longer than its width; one with nothing takes no room.
     #[test]
     fn a_bound_text_is_rows_of_copies_of_itself() {
         let root = native(
@@ -568,7 +556,7 @@ mod tests {
         (n.laid.visible, n.laid.outer.w) = (true, 100);
         let mut screen = many.children[0].clone();
         rows(&mut screen, Sheet::of(&many, Dialect::Native), &|t: &str, _: &str| t.chars().count() as u32 * 10);
-        assert_eq!(screen.children[0].children.len(), super::super::metrics::WRAP_MAX.min(ASK_ROWS_MAX));
+        assert_eq!(screen.children[0].children.len(), super::super::metrics::WRAP_MAX);
         let n = &mut screen.children[0].children[0];
         assert!(n.prop("text").unwrap().chars().count() < 12);
         let mut empty = native("screen { panel { direction = top_to_bottom text { bind = ask.text wrap = 4 } } }");

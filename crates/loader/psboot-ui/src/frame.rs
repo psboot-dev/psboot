@@ -196,12 +196,11 @@ impl Cache {
 /// The theme's background at a size. The last one made is kept from screen to screen: at 4K it is most of
 /// what a new screen takes to draw.
 fn background(w: usize, h: usize, t: &Theme) -> Arc<Canvas> {
-    type Of = (usize, usize, Option<u64>);
+    type Of = (usize, usize, u64);
     static LAST: Mutex<Option<(Of, Arc<Canvas>)>> = Mutex::new(None);
     let image = t.image.as_ref().map(key);
     let tree = t.menu_tree().map(|b| key((&b.themes_root, &b.name, b.root.child("vars").map(|v| &v.props))));
-    let image = (image.is_some() || tree.is_some()).then(|| key((image, tree)));
-    let of = (w, h, image);
+    let of = (w, h, key((image, tree)));
     let mut last = LAST.lock().unwrap();
     if let Some((_, b)) = last.as_ref().filter(|l| l.0 == of) {
         return b.clone();

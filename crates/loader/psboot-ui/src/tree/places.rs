@@ -1,6 +1,6 @@
-//! psboot's own parts in a native tree: the corner tools, the notes and the key hints as clones of their
-//! templates in their places, the data a node binds, the states and `when` conditions psboot knows on the boot
-//! menu, and the built-in tree's places grafted into a theme that has none of its own.
+//! psboot's own parts in a native tree: the corner tools, the notes, the key hints, the steps and a drive's
+//! partitions as clones of their templates in their places, the data a node binds, the states and `when` conditions
+//! psboot knows on the boot menu, and the built-in tree's places grafted into a theme that has none of its own.
 use super::layout::Rect;
 use super::menu::{Entry, Item as Placed, Menu, put, too_many};
 use super::node::{BUILT_MAX, Node};
@@ -221,7 +221,8 @@ fn each_outside(n: &Node, id: &str, skip: &[usize], path: &mut Vec<usize>, out: 
 /// Copies into a native `root` the built-in tree `base`'s places that its screen lacks ([`REQUIRED`]), each the
 /// built-in's node with its attachments, as the screen's last children; and the built-in's `__warn__` into its
 /// item template. A countdown inside the item template counts as the screen's. The built-in's node is the one in
-/// its `places`, else the one in its screen or item template. The same for its `list`. Returns a line for each.
+/// its `places`, else the one in its screen or item template. The same for its `list` and `steps`. Returns a line
+/// for each.
 pub fn graft(root: &mut Node, base: &Node) -> Vec<String> {
     let mut said = graft_in(root, base, base);
     for name in ["list", "steps"] {
@@ -233,11 +234,11 @@ pub fn graft(root: &mut Node, base: &Node) -> Vec<String> {
 }
 
 /// The node `steps` with its tiles in the place of its rows: `__tiles__` as its `__menu__`, `template_tile` as its
-/// `template_menuitem`.
-pub fn tiled(steps: &Node) -> Node {
+/// `template_menuitem`; none where it has no tiles.
+pub fn tiled(steps: &Node) -> Option<Node> {
     let mut n = steps.clone();
-    if n.child("template_tile").is_none() || n.find_id("__tiles__").is_none() {
-        return n;
+    if n.child("template_tile").is_none_or(|t| t.children.is_empty()) || n.find_id("__tiles__").is_none() {
+        return None;
     }
     for (was, id) in [("__menu__", ""), ("__tiles__", "__menu__")] {
         if let Some(at) = n.find_id(was).and_then(|p| n.at_mut(&p)) {
@@ -248,7 +249,7 @@ pub fn tiled(steps: &Node) -> Node {
     if let Some(t) = n.children.iter_mut().find(|c| c.name == "template_tile") {
         t.name = "template_menuitem".into();
     }
-    n
+    Some(n)
 }
 
 /// How much of a bar each of `sizes` takes, of 1, none too little to be seen.
@@ -325,9 +326,9 @@ pub fn build(root: &Node, part: &Node, entries: &[Entry], tools: Option<usize>) 
 }
 
 /// Fills `menu`, built from a native `root` with what psboot shows now: the items' `root` parameter, their
-/// states, the notes and the hints in their places, the binds, the countdown inside the picked item when the
-/// screen has none of its own, and drops the nodes whose `when` does not hold. `theme` names it in the log.
-/// Returns each hint's place among those asked for and the path to its clone.
+/// states, the notes, the steps, the drives' partitions and the hints in their places, the binds, the countdown inside
+/// the picked item when the screen has none of its own, and drops the nodes whose `when` does not hold. `theme` names
+/// it in the log. Returns each hint's place among those asked for and the path to its clone.
 pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme: &str) -> Vec<(usize, Vec<usize>)> {
     for (it, placed) in now.items.iter().zip(&menu.items) {
         let Some(n) = menu.screen.at_mut(&placed.path) else { continue };
@@ -354,7 +355,7 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
             w.set("image", "@warning");
         }
     }
-    // The notes and the hints stop where the screen would pass BUILT_MAX.
+    // What is cloned into the places stops where the screen would pass BUILT_MAX.
     let mut room = BUILT_MAX.saturating_sub(menu.screen.count());
     let mut full = false;
     let mut fits = |each: usize| {
@@ -415,7 +416,7 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
         }
     }
     if full {
-        said(theme, &format!("its notes and hints would make the screen hold more than {BUILT_MAX} nodes"));
+        said(theme, &format!("what goes in its places would make the screen hold more than {BUILT_MAX} nodes"));
     }
     if menu.timeout.is_none() {
         for (i, placed) in menu.items.iter().enumerate() {
@@ -430,11 +431,7 @@ pub(crate) fn fill(menu: &mut Menu, root: &Node, sheet: Sheet, now: &Now, theme:
     }
     let own = menu.items.iter().enumerate().map(|(i, it)| (it.path.clone(), i));
     let items: Vec<(Vec<usize>, usize)> = own.chain(steps).collect();
-    let mut unknown = vec![];
-    walk(&mut menu.screen, &mut vec![], None, &items, sheet, root.child("vars"), now, &mut unknown);
-    for u in unknown {
-        said(theme, &u);
-    }
+    walk(&mut menu.screen, &mut vec![], None, &items, sheet, root.child("vars"), now, &mut |u| said(theme, &u));
     hints
 }
 
@@ -473,7 +470,7 @@ fn drives(menu: &mut Menu, steps: &Node, now: &Now, fits: &mut dyn FnMut(usize) 
     }
 }
 
-/// Binds and `when` on `n` and its subtree; `item` is the item it is in.
+/// Binds and `when` on `n` and its subtree; `item` is the item it is in. A name psboot does not know is `said`.
 fn walk(
     n: &mut Node,
     path: &mut Vec<usize>,
@@ -482,19 +479,14 @@ fn walk(
     sheet: Sheet,
     vars: Option<&Node>,
     now: &Now,
-    unknown: &mut Vec<String>,
+    said: &mut dyn FnMut(String),
 ) {
     let item = items.iter().find(|i| i.0 == *path).map(|i| i.1).or(item);
-    let mut said = |what: String| {
-        if unknown.len() < 16 && !unknown.contains(&what) {
-            unknown.push(what);
-        }
-    };
     let value = |v: &str| match v {
         "detail.rows" => now.rows_most.to_string(),
         _ => String::new(),
     };
-    if state::dropped(n, sheet, &|f| now.flag(f, item), &value, vars, &mut said) {
+    if state::dropped(n, sheet, &|f| now.flag(f, item), &value, vars, said) {
         return;
     }
     if let Some(name) = sheet.get(n, "bind").map(str::trim) {
@@ -510,7 +502,7 @@ fn walk(
     }
     for (i, c) in n.children.iter_mut().enumerate() {
         path.push(i);
-        walk(c, path, item, items, sheet, vars, now, unknown);
+        walk(c, path, item, items, sheet, vars, now, said);
         path.pop();
     }
 }
@@ -582,14 +574,13 @@ pub fn hover(menu: &mut Menu, path: &[usize]) {
 mod tests {
     use super::*;
     use crate::tree::ask::Line;
-    use crate::tree::keys::Action;
     use crate::tree::layout::tests::env;
     use crate::tree::node::parse_str_in;
     use crate::tree::value::Dialect;
     use std::path::Path;
 
     fn entries(n: usize) -> Vec<Entry> {
-        (0..n).map(|i| Entry { title: format!("E{i}"), classes: vec![], command: Action::Choose }).collect()
+        (0..n).map(|i| Entry { title: format!("E{i}"), classes: vec![] }).collect()
     }
 
     fn items() -> Vec<Item> {

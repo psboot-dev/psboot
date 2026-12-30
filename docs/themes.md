@@ -97,9 +97,9 @@ own, and `class { text { … } }` those of every `text`, and so for each node by
 | `track`, `moving` | progressbar: the colour of the rest; `yes`, a part going across |
 | `style`, `track`, `stroke_width` | circular_progress: `arc`, a ring with the countdown's part left from the top clockwise; its track; its width (4) |
 
-Each key may be given for a state, `key@selected = value`: `off` (a corner tool not connected), `focus` (a button of
-the theme's that has the focus), `selected` (the picked entry and all in it), `hover` (under the pointer), `warn` (an
-entry not to be trusted). Of those that hold, the first in this order wins, else the plain `key`.
+Each key may be given for a state, `key@selected = value`: `off` (a corner tool not connected, an entry not to be had),
+`focus` (a button of the theme's that has the focus), `selected` (the picked entry and all in it), `hover` (under the
+pointer), `warn` (an entry not to be trusted). Of those that hold, the first in this order wins, else the plain `key`.
 
 | `image =` | |
 |---|---|
@@ -210,7 +210,7 @@ it out: those menus are then lists whose title says which step it is. In it:
 | `__steps__`, `template_step` | a panel for the steps; parameters `n`, `name`, `value` (what was chosen in it), states `@focus`, the step it is in, and `@off`, a later one; `when = step.done`, `step.value` |
 | `steps.title` | what they are the steps of |
 | `__tiles__`, `template_tile` | a grid in place of `__menu__`, for a step whose entries are tiles: `when = steps.tiles` |
-| `when = item.drive` | it begins a drive's entries: `drive`, `size`, parameters of `template_menuitem`, its name and size |
+| `when = item.drive` | it begins a drive's entries: `drive`, `drive_value`, parameters of `template_menuitem`, its name and size |
 | `__parts__`, `template_part`; `__legend__`, `template_legend` | in such an entry, the drive's partitions, as wide as their share, and the names of the large ones (parameter `text`); `@focus`, one the install makes, `@off`, free space |
 | `when = item.picks`, `__less__`, `__next__` | Left and Right change the entry's value: places a click does it on |
 | `template_hint` | the keys' hints, `@focus` the one that goes on |

@@ -616,13 +616,45 @@ fn drives(sel: usize) -> Vec<Item> {
     .collect()
 }
 
+/// A theme whose `steps` has no tiles shows a step of tiles as rows.
+#[test]
+fn steps_without_tiles_are_rows() {
+    let dir = crate::tree::node::tests::scratch("no-tiles");
+    crate::tree::node::tests::put(&dir, "plain/theme.ui", "+steps { -template_tile { } }\n");
+    let t = Theme::from_dir("", &dir.join("plain"));
+    let (mut c, mut f, mut cache) = (Canvas::new(1280, 720), Fonts::new(), Cache::default());
+    let names = vec![("System".to_string(), String::new())];
+    cache.steps = Some(crate::menu::Steps { title: "Install".into(), names, at: 0, tiles: true });
+    let l = screens::frame(&mut c, &mut f, &mut cache, &t, "Which system?", &systems(), 3, None, &[], None, bind::BACK);
+    assert!(l.cells.len() == 7 && l.cells.iter().all(|r| r.is_some_and(|r| inside(&r, &c))), "{:?}", l.cells);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The Check of an install that erases a drive: what was chosen, the drive as it will be, and the row that does it.
+fn check() -> Vec<Item> {
+    use crate::menu::{Drive, Part, PartKind, Pick};
+    let row = |title: &str, value: &str| Item { title: title.into(), value: value.into(), ..Default::default() };
+    let new = vec![Part { name: "Fedora 2.0 TB".into(), size: 1, kind: PartKind::New }];
+    let drive = Drive { name: "WD_BLACK SN7100 (nvme0n1)".into(), value: "Drive, 2.0 TB".into(), parts: new };
+    let systems = ["ext4", "btrfs", "xfs"].map(|v| Pick { value: v.into(), root: String::new(), parts: vec![] });
+    let sub = "Enter goes back to pick another drive, or another way to install on it";
+    vec![
+        row("System", "Fedora"),
+        row("Desktop", "GNOME"),
+        Item { picks: systems.into(), ..row("File system", "ext4") },
+        Item { drive: Some(drive), root: sub.into(), ..row("Drive", "The whole drive") },
+        Item { marks: vec!["warning"], root: "This cannot be undone".into(), ..row("Erase the drive and install", "") },
+    ]
+}
+
 /// Each step's screen: its rows, keys and arrows on the screen beside the steps, kept as
-/// `.steps-<theme>-<scene>-<w>x<h>`.
+/// `.steps-<theme>-<scene>-<w>x<h>`. The row that erases has its warning at its end, and what it erases is said
+/// past the 512th character where the rows hold as much.
 #[test]
 fn the_steps_of_an_install() {
     use crate::menu::{Bar, BarAt, Steps};
     let steps = |at: usize, tiles| {
-        let chosen = ["Fedora", "GNOME", "Beside Windows, 480 GB", ""];
+        let chosen = ["Fedora", "GNOME", "WD_BLACK SN7100", ""];
         let names = ["System", "Desktop", "Drive", "Check", "Install"];
         let names = names.iter().enumerate();
         let names =
@@ -636,16 +668,20 @@ fn the_steps_of_an_install() {
         at: 0.4,
     };
     let desktops = [("GNOME", "Stored"), ("KDE Plasma", ""), ("No desktop", "")].map(|(t, v)| row(t, v)).to_vec();
-    let end = vec![of("power", "Restart"), of("back", "Back to the menu")];
+    let picked = Item { root: "The new system is picked there".into(), ..of("back", "Back to the menu") };
+    let end = vec![picked, of("power", "Restart")];
+    let goes = "Nothing has been written yet. All on WD_BLACK SN7100 (nvme0n1) is erased: EFI system partition, \
+                Microsoft reserved partition, Windows, Windows RE. Then Fedora is installed on it.";
     let doing = vec![of("warning", "Cancel"), of("file", "Log")];
     let (back, list) = (bind::BACK, bind::BACK | bind::LIST);
     let scenes: Vec<(&str, Steps, &str, &str, Vec<Item>, usize, Option<&BarAt>, u8)> = vec![
         ("system", steps(0, true), "Which system?", "", systems(), 3, None, back),
-        ("desktop", steps(1, false), "Which desktop?", "Fedora", desktops, 0, None, list),
+        ("desktop", steps(1, false), "Which desktop?", "", desktops, 0, None, list),
         ("drive", steps(2, false), "Where to install it?", "", drives(0), 0, None, list),
         ("erase", steps(2, false), "Where to install it?", "", drives(1), 1, None, list),
+        ("check", steps(3, false), "Check before it starts", goes, check(), 3, None, list),
         ("install", steps(4, false), "Installing Fedora", "", doing, 1, Some(&bar), list | bind::CANCEL),
-        ("done", steps(5, false), "Fedora is installed", "It starts from psboot's menu.", end, 0, None, list),
+        ("done", steps(5, false), "Fedora is installed", "", end, 0, None, list),
     ];
     let mut f = Fonts::new();
     for theme in [None, Some("light"), Some("classic")] {
@@ -662,6 +698,27 @@ fn the_steps_of_an_install() {
                 assert!(boxes.iter().all(|r| inside(r, &c)), "{name} {scene} {w}x{h}: {boxes:?}");
                 assert!(l.cells[*sel].is_some(), "{name} {scene} {w}x{h}");
                 assert_eq!(l.turns.len(), 2 * items.iter().filter(|i| !i.picks.is_empty()).count());
+                if *scene != "check" {
+                    continue;
+                }
+                let mut other = |about: &str, items: &[Item]| {
+                    let (mut d, mut cache) = (Canvas::new(w, h), Cache::default());
+                    (cache.steps, cache.about) = (Some(steps.clone()), about.to_string());
+                    screens::frame(&mut d, &mut f, &mut cache, &t, title, items, *sel, None, &[], *bar, *keys);
+                    (0..d.px.len()).filter(|&i| d.px[i] != c.px[i]).map(|i| ((i % w) as f32, (i / w) as f32)).collect()
+                };
+                let unmarked: Vec<Item> = items.iter().map(|i| Item { marks: vec![], ..i.clone() }).collect();
+                let mark: Vec<(f32, f32)> = other(about, &unmarked);
+                let row = l.cells[items.len() - 1].unwrap();
+                let at_end = |&(x, y): &(f32, f32)| row.contains(x, y) && x > row.x + row.w / 2.0;
+                // The marks are SVGs.
+                let drawn = mark.is_empty() != cfg!(feature = "svg");
+                assert!(drawn && mark.iter().all(at_end), "{name} {w}x{h}: {row:?} {mark:?}");
+                let parts: Vec<String> = (1..=24).map(|n| format!("Basic data partition {n}")).collect();
+                let long = format!("Nothing has been written yet. All on it is erased: {}.", parts.join(", "));
+                let cut: String = long.chars().take(512).collect();
+                // The portrait screen's rows end before that, in `…`.
+                assert!(w < h || other(&long, items) != other(&cut, items), "{name} {w}x{h}");
             }
         }
     }

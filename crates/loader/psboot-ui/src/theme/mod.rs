@@ -15,7 +15,7 @@ mod registry;
 
 use builtin_icons::{builtin, mark};
 pub use registry::{FILE, Installed, Text, current, in_text, installed, name_ok, pick, pick_text, shown};
-use registry::{Kind, kind, themes, wanted};
+use registry::{Kind, kind, themes};
 pub(crate) use registry::{burg_named, picks, text};
 
 pub struct Theme {
@@ -206,7 +206,7 @@ impl Theme {
     pub fn load() -> Theme {
         let themes = themes();
         let plain = || Theme { icons: packs(""), builtin: Loaded::builtin(&themes, "", &[]), ..Theme::default() };
-        let Some(want) = wanted() else { return plain() };
+        let Some(want) = current() else { return plain() };
         let dir = themes.join(&want);
         match kind(&dir) {
             Kind::Toml(t) => Theme::from_dir(&t, &dir),
@@ -322,7 +322,7 @@ impl Theme {
 
     /// The icons of the theme [`Theme::load`] would take, and nothing else of it.
     pub(crate) fn icons_only() -> Theme {
-        let dir = wanted().map(|w| themes().join(w));
+        let dir = current().map(|w| themes().join(w));
         match dir.map(|d| (kind(&d), d)) {
             Some((Kind::Toml(t), d)) => Theme { icons: parse(&t).packs(), dir: Some(d), ..Theme::default() },
             _ => Theme { icons: packs(""), ..Theme::default() },
