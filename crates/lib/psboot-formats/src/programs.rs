@@ -28,6 +28,15 @@ pub fn removable() -> String {
     format!("EFI/BOOT/BOOT{ARCH}.efi")
 }
 
+/// Windows' loader, whatever the case.
+const WINDOWS: &str = "EFI/Microsoft/Boot/bootmgfw.efi";
+
+/// Whether `path` is one that psboot has an entry for where it is to have one.
+pub fn found(path: &str) -> bool {
+    let path = path.trim_start_matches('/');
+    [WINDOWS, &shell(), &removable()].iter().any(|p| path.eq_ignore_ascii_case(p))
+}
+
 /// Whether [`removable`] is neither what `started` psboot, by its paths as the firmware names them, nor psboot itself,
 /// nor shim before it.
 pub fn another<'a>(started: impl IntoIterator<Item = &'a str>, is_psboot: impl Fn(&str) -> bool) -> bool {

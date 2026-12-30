@@ -131,6 +131,7 @@ impl<'a> Mounted<'a> {
         let tree = self.walked();
         let Ok(confs) = walk::confs(&tree);
         confs.iter().any(|(_, at)| matches!(walk::read(&tree, at), Ok(Some(_))))
+            || confs.is_empty() && matches!(walk::limines(&tree, &mut TEXTS_MAX.clone()), Ok(v) if !v.is_empty())
             || UKI_DIRS.iter().filter_map(|d| self.real(d)).any(ukis)
     }
 
@@ -166,9 +167,12 @@ impl<'a> Mounted<'a> {
         grub::on_esp(fs::read_link(self.real(dir)?.join(name)).ok()?.to_str()?).map(String::from)
     }
 
-    /// The entry of `list`, the root's, that boots when none is asked for: the one GRUB would start, else the first. One
-    /// out of tries or without its kernel is passed over.
+    /// The entry of `list`, the root's, that boots when none is asked for: the one Limine or GRUB would start, else the
+    /// first. One out of tries or without its kernel is passed over.
     pub fn default(self, list: &[(PathBuf, Entry)]) -> usize {
+        if let Some(at) = list.iter().position(|(_, e)| e.default && !e.missing) {
+            return at;
+        }
         let named = match list.first() {
             Some((cfg, _)) if cfg.file_name().is_some_and(|n| n == "grub.cfg") => {
                 let uuid = crate::disk::whole(self.0).map(|w| w.0).unwrap_or_default();
@@ -334,6 +338,10 @@ impl walk::Tree for Walked<'_> {
 
     fn state(&self, key: &str) -> bool {
         state(key)
+    }
+
+    fn is(&self, id: &str) -> bool {
+        crate::disk::is(self.root.0, id)
     }
 
     fn left_out(&self, at: &PathBuf, _: walk::Left, why: &str) -> Result<(), Infallible> {
@@ -707,6 +715,41 @@ mod tests {
         at("ab-6.9");
         assert_eq!(r.pick(&list, Some("ab-6.10")).unwrap().1.version.as_deref(), Some("6.10"));
         assert_eq!(r.default(&[]), 0);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn limines_entries() {
+        let d = root(
+            "limine",
+            &[
+                (
+                    "limine.conf",
+                    "default_entry: Arch Linux/lts\n/+Arch Linux\n//linux\nprotocol: linux\npath: boot():/k\n\
+                     cmdline: root=UUID=a\n//lts\nprotocol: linux\npath: boot():/lts\nmodule_path: boot():/i\n\
+                     module_path: boot():/i\n//gone\nprotocol: linux\npath: boot():/gone\n\
+                     //other\nprotocol: linux\npath: uuid(1-2):/k\n",
+                ),
+                ("k", "K"),
+                ("lts", "L"),
+                ("i", "I"),
+            ],
+        );
+        let r = Mounted(&d);
+        assert!(r.found());
+        let list = r.entries();
+        let ids: Vec<_> = list.iter().map(|(p, e)| (r.entry_id(p, e), e.missing)).collect();
+        assert_eq!(
+            ids,
+            [("arch-linux.linux", false), ("arch-linux.lts", false), ("arch-linux.gone", true)]
+                .map(|(i, m)| (i.into(), m))
+        );
+        assert_eq!((r.default(&list), list[1].1.title.as_deref()), (1, Some("Arch Linux, lts")));
+        assert_eq!(r.pick(&list, Some("Arch-Linux.Linux")).unwrap().1.options, ["root=UUID=a"]);
+        let (kernel, initrd) = r.boot_files(&list[1].0, &list[1].1, &d.join("scratch")).unwrap();
+        assert_eq!((kernel, fs::read_to_string(initrd).unwrap()), (d.join("lts"), "I\0\0\0I\0\0\0".into()));
+        // Its file is no entry's: no boot is counted in its name.
+        assert!(count_boot(&list[0].0).is_none());
         fs::remove_dir_all(d).unwrap();
     }
 

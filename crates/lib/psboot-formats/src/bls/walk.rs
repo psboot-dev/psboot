@@ -1,18 +1,20 @@
-//! The entries of a file system, found and read as systemd-boot does, by psboot's Linux and psboot-stub alike.
+//! The entries of a file system, found and read as systemd-boot does, by psboot's Linux and psboot-stub alike; and
+//! Limine's, where there are no entry files.
 use super::{
-    ENTRY_DIRS, ENTRY_MAX, Entry, UKI_DIRS, VARS_MAX, counter, fits, grub_vars, has_grub_vars, parse_with, sort_by,
-    type2, with_uki,
+    ENTRY_DIRS, ENTRY_MAX, Entry, UKI_DIRS, VARS_MAX, counter, entry_files, fits, grub_vars, has_grub_vars, parse_with,
+    sort_by, type2, with_uki,
 };
-use crate::io;
-use crate::uki::{self, Info, Source};
+use crate::uki::{self, Info, Source, osrel};
+use crate::{io, programs};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use psboot_bootcfg::limine;
 
 /// A file system as who reads its entries sees it. An error ends the walk.
 pub trait Tree {
     /// Where a file is.
-    type At: Clone + Default;
+    type At: Clone + Default + PartialEq;
     type Open: Source;
     type Error;
 
@@ -38,6 +40,8 @@ pub trait Tree {
     fn no_uki(&self, why: io::Error) -> Result<(), Self::Error>;
     /// Whether an entry stays whose kernel or EFI program is not there.
     fn keeps_missing(&self) -> Result<bool, Self::Error>;
+    /// Whether `id`, a partition's GUID or a file system's UUID, is this one's.
+    fn is(&self, id: &str) -> bool;
     /// Names in the entry in `at` that GRUB's environment block does not set.
     fn unset(&self, _at: &Self::At, _names: Vec<String>) {}
     /// LoaderDeviceURL.
@@ -78,9 +82,13 @@ pub type List<At> = Vec<(Found<At>, Entry)>;
 /// The entries of `t`, in boot order. `texts`: what is left of [`super::TEXTS_MAX`].
 pub fn entries<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Error> {
     let mut v = type1s(t, texts)?;
+    let mut first = if v.is_empty() { limines(t, texts)? } else { vec![] };
     type2s(t, texts, &mut v)?;
+    // A UKI's own command line may be empty where Limine's configuration has one for it.
+    v.retain(|(f, e)| e.profile > 0 || !first.iter().any(|(l, _)| l.boots == f.boots));
     sort_by(&mut v, |f| f.name.clone());
-    Ok(v)
+    first.append(&mut v);
+    Ok(first)
 }
 
 /// The type 1 files: those of the first directory for them that is there.
@@ -125,34 +133,95 @@ fn type1s<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Error> {
             }
         }
         e.tries = counter(&name).1;
-        let implied = e.options.is_empty();
-        let mut boots = None;
-        if let Some(path) = e.efi.as_ref().filter(|_| e.linux.is_empty()).or(Some(&e.linux).filter(|l| !l.is_empty())) {
-            boots = t.find(path)?;
-            e.missing = boots.is_none();
-            if e.missing && !t.keeps_missing()? {
-                continue;
-            }
-        }
-        if let Some(file) = boots.as_ref().filter(|_| e.linux.is_empty() && !e.program) {
-            let info = match program_or_uki(t, file, e.profile)? {
-                Boots::Program => {
-                    e.program = true;
-                    None
-                }
-                Boots::Uki(i) => Some(i),
-                Boots::Neither => None,
-            };
-            len += info.as_ref().map_or(0, Info::texts);
-            e = with_uki(e, info);
-        }
+        let Some((found, e)) = found(t, name, &at, e, &mut len)? else { continue };
         if !fits(len, texts) {
             t.left_out(&at, Left::Texts, TOO_MUCH)?;
             break;
         }
-        v.push((Found { at, name, boots, implied, alone: false }, e));
+        v.push((found, e));
     }
     Ok(v)
+}
+
+/// The entry `e` of the file `at`, called `name`, with what the file it boots says of itself, whose text `len` counts
+/// then; None where it is left out.
+fn found<T: Tree>(
+    t: &T,
+    name: String,
+    at: &T::At,
+    mut e: Entry,
+    len: &mut usize,
+) -> Result<Option<(Found<T::At>, Entry)>, T::Error> {
+    let implied = e.options.is_empty();
+    let mut boots = None;
+    if let Some(path) = e.efi.as_ref().filter(|_| e.linux.is_empty()).or(Some(&e.linux).filter(|l| !l.is_empty())) {
+        boots = t.find(path)?;
+        e.missing = boots.is_none();
+        if e.missing && !t.keeps_missing()? {
+            return Ok(None);
+        }
+    }
+    if let Some(file) = boots.as_ref().filter(|_| e.linux.is_empty() && !e.program) {
+        let info = match program_or_uki(t, file, e.profile)? {
+            Boots::Program => {
+                e.program = true;
+                None
+            }
+            Boots::Uki(i) => Some(i),
+            Boots::Neither => None,
+        };
+        *len += info.as_ref().map_or(0, Info::texts);
+        e = with_uki(e, info);
+    }
+    Ok(Some((Found { at: at.clone(), name, boots, implied, alone: false }, e)))
+}
+
+/// The entries of the first Limine configuration that has any that boot, in its order: Linux, UKIs and EFI programs on
+/// the partition it is on. psboot, and the programs it finds itself, are left out.
+pub fn limines<T: Tree>(t: &T, texts: &mut usize) -> Result<List<T::At>, T::Error> {
+    for path in limine::PATHS {
+        let Some(at) = t.find(path)? else { continue };
+        let text = match t.text(&at, limine::MAX) {
+            Ok(text) => text,
+            Err(why) => {
+                t.left_out(&at, Left::Unread, &why)?;
+                continue;
+            }
+        };
+        let mut v = vec![];
+        for l in limine::entries(&text) {
+            let files = [&l.path].into_iter().chain(&l.modules).chain(&l.dtb);
+            if files.into_iter().any(|f| f.device.as_ref().is_some_and(|d| !t.is(d))) {
+                continue;
+            }
+            let mut e = Entry { title: Some(l.title), id: Some(l.id), default: l.default, ..Default::default() };
+            match &l.protocol[..] {
+                "linux" => {
+                    e.linux = l.path.path;
+                    e.initrd = l.modules.into_iter().map(|f| f.path).collect();
+                    e.devicetree = l.dtb.map(|f| f.path);
+                }
+                "efi" if !programs::found(&l.path.path) => e.efi = Some(l.path.path),
+                _ => continue,
+            }
+            e.options.extend(Some(l.cmdline).filter(|c| !c.is_empty()));
+            let mut len = entry_files(&e).iter().chain(&e.options).chain(&e.title).map(String::len).sum();
+            let Some((found, e)) = found(t, String::from("limine.conf"), &at, e, &mut len)? else { continue };
+            if e.osrel.as_deref().is_some_and(|o| osrel(o, "ID") == Some("psboot")) {
+                continue;
+            }
+            if !fits(len, texts) {
+                t.left_out(&at, Left::Texts, TOO_MUCH)?;
+                break;
+            }
+            v.push((found, e));
+        }
+        v.sort_by_key(|(_, e)| e.missing);
+        if v.first().is_some_and(|(_, e)| !e.missing) {
+            return Ok(v);
+        }
+    }
+    Ok(vec![])
 }
 
 /// What the file of an entry's `efi` is.
@@ -285,6 +354,10 @@ mod tests {
             false
         }
 
+        fn is(&self, id: &str) -> bool {
+            id == "own"
+        }
+
         fn left_out(&self, _: &String, left: Left, _: &str) -> Result<(), &'static str> {
             match left {
                 Left::Bad => Ok(()),
@@ -386,6 +459,54 @@ mod tests {
         assert_eq!(t.entries(), Err("unread"));
         t.strict = false;
         assert_eq!(t.entries(), Ok(vec![a()]));
+    }
+
+    /// Limine's entries, and a UKI it has none for; none of them beside entry files.
+    #[test]
+    fn a_limine_configuration() {
+        let uki = pe(&[(".osrel", b"ID=os"), (".cmdline", b"ro"), (".linux", b"K")]);
+        let psboot = pe(&[(".osrel", b"ID=psboot"), (".linux", b"K")]);
+        let conf = "default_entry: 3\n/psboot\nprotocol: efi\npath: boot():/psboot.efi\n\
+                    /UKI\nprotocol: efi\npath: boot():/EFI/Linux/a.efi\ncmdline: rw\n\
+                    /Linux\nprotocol: linux\npath: boot():/k\nmodule_path: guid(own):/i\ncmdline: x\n\
+                    /Gone\nprotocol: linux\npath: boot():/gone\n\
+                    /Another disk's\nprotocol: linux\npath: guid(other):/k\n\
+                    /Kernel\nprotocol: limine\npath: boot():/k\n\
+                    /Windows\nprotocol: efi\npath: boot():/EFI/Microsoft/Boot/bootmgfw.efi\n\
+                    /Tool\nprotocol: efi\npath: boot():/tool.efi\n";
+        let mut t = Files::with(
+            false,
+            &[
+                ("EFI/limine/limine.conf", b"/Old\nprotocol: linux\npath: boot():/old\n"),
+                ("limine.conf", conf.as_bytes()),
+                ("k", b"K"),
+                ("psboot.efi", &psboot),
+                ("tool.efi", &pe(&[(".text", b"code")])),
+                ("EFI/Linux/a.efi", &uki),
+                ("EFI/Linux/b.efi", &uki),
+                ("EFI/Microsoft/Boot/bootmgfw.efi", b""),
+            ],
+        );
+        let v = entries(&t, &mut TEXTS_MAX.clone()).unwrap();
+        let got: Vec<_> = v
+            .iter()
+            .map(|(f, e)| {
+                (e.id.as_deref(), f.boots.as_deref(), e.options.join(" "), e.initrd.len(), e.program, e.default)
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Some("uki"), Some("EFI/Linux/a.efi"), "rw".into(), 0, false, false),
+                (Some("linux"), Some("k"), "x".into(), 1, false, true),
+                (Some("tool"), Some("tool.efi"), "".into(), 0, true, false),
+                (Some("gone"), None, "".into(), 0, false, false),
+                (None, Some("EFI/Linux/b.efi"), "ro".into(), 0, false, false),
+            ]
+        );
+        t.files.push(("loader/entries/a.conf".into(), b"linux /k".to_vec()));
+        let names: Vec<_> = t.entries().unwrap().into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["b.efi", "a.efi", "a.conf"]);
     }
 
     /// One long file by many names, and a short one by more.

@@ -47,8 +47,11 @@ pub struct Entry {
     /// A DeviceTree for its kernel, and overlays over it.
     pub devicetree: Option<String>,
     pub overlays: Vec<String>,
-    /// Its id, when its file's name is not it: one found without an entry file (psboot-core's `unlisted`).
+    /// Its id, when its file's name is not it: one of another loader's configuration, or found without an entry file
+    /// (psboot-core's `unlisted`).
     pub id: Option<String>,
+    /// The configuration it is from boots it when nothing is picked (`limine.conf`).
+    pub default: bool,
     /// An EFI program that is not Linux (`efi` that names no UKI, `efi-next-boot`): the firmware starts it.
     pub program: bool,
     /// `efi-next-boot`: it starts after a restart.

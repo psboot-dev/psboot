@@ -101,6 +101,8 @@ pub(super) fn resolve(root: &File, p: &str) -> Result<Option<(String, File)>, Wh
 struct Walked<'a> {
     disk: &'a Disk<'a>,
     root: &'a File,
+    /// The partition's GUID.
+    uuid: &'a str,
     /// A UKI's CONDITION_s ([`walk::Tree::state`]).
     state: &'a dyn Fn(&str) -> bool,
     /// It is a boot partition, where systemd-boot leaves out an entry whose kernel is not there; psboot's Linux may find
@@ -111,7 +113,7 @@ struct Walked<'a> {
 }
 
 impl<'a> Walked<'a> {
-    fn new(disk: &'a Disk, root: &'a File, state: &'a dyn Fn(&str) -> bool, boot: bool) -> Result<Self, Why> {
+    fn new(disk: &'a Disk, e: &'a gpt::Entry, root: &'a File, state: &'a dyn Fn(&str) -> bool) -> Result<Self, Why> {
         let of = |dirs: [&'static str; 2], ext: &str| -> Result<Vec<_>, Why> {
             let entry = |n: &str, is_dir: bool| !is_dir && entry_file(&n.to_lowercase(), ext);
             let list = |d| Some((d, names(disk.bs, root, &from_top(d), entry)?));
@@ -125,7 +127,8 @@ impl<'a> Walked<'a> {
             ukis.remove(0);
         }
         confs.append(&mut ukis);
-        Ok(Walked { disk, root, state, boot, dirs: confs })
+        let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
+        Ok(Walked { disk, root, uuid: &e.uuid, state, boot, dirs: confs })
     }
 }
 
@@ -163,6 +166,10 @@ impl walk::Tree for Walked<'_> {
 
     fn state(&self, key: &str) -> bool {
         (self.state)(key)
+    }
+
+    fn is(&self, id: &str) -> bool {
+        id.eq_ignore_ascii_case(self.uuid)
     }
 
     fn left_out(&self, _: &String, left: Left, _: &str) -> Result<(), Why> {
@@ -277,10 +284,13 @@ impl<'a> Disk<'a> {
         self.parts.iter().filter_map(move |e| unsafe { self.part(e, state, &mut texts) }.transpose())
     }
 
-    /// The entry of `part` that boots when none is asked for, as psboot's Linux has it: the one GRUB there would start,
-    /// else the first.
+    /// The entry of `part` that boots when none is asked for, as psboot's Linux has it: the one Limine or GRUB there would
+    /// start, else the first.
     pub(super) fn default(&self, part: &Part) -> Result<usize, Why> {
         let list = &part.list;
+        if let Some(at) = list.iter().position(|(_, e)| e.default) {
+            return Ok(at);
+        }
         let want = grub::bls_default(|p| self.grub_text(&part.root, p))?;
         let at = want.and_then(|want| grub_named(list, |s| s.name.clone(), &want));
         Ok(at.filter(|&i| list[i].1.tries.is_none_or(|(left, _)| left > 0)).unwrap_or(0))
@@ -355,7 +365,7 @@ impl<'a> Disk<'a> {
             return Err("an ext4 that was not unmounted, whose journal the firmware does not read");
         }
         let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
-        let list = walk::entries(&Walked::new(self, &root, state, boot)?, texts)?;
+        let list = walk::entries(&Walked::new(self, e, &root, state)?, texts)?;
         if list.is_empty() {
             return if !boot && starts(BTRFS.0, BTRFS.1) {
                 Err("a btrfs whose subvolumes may have entries")

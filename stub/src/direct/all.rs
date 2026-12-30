@@ -1,7 +1,7 @@
 //! All there is to boot, for the menu: the entries of every disk the firmware has, where nothing it does not read may
 //! have more.
 use super::Why;
-use super::find::{Disk, GPT_START, LUKS, Part, from_top, on_gpt, start_of};
+use super::find::{Disk, GPT_START, LUKS, Part, TOPS, from_top, on_gpt, start_of};
 use crate::devpath;
 use crate::efi::{self, Handles};
 use crate::file::{File, names};
@@ -9,7 +9,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use psboot_bootcfg::grub;
+use psboot_bootcfg::{grub, limine};
 use psboot_formats::bls::{ENTRY_DIRS, UKI_DIRS, options, root_of};
 use psboot_formats::fs::{Fs, PROBE, fs_in};
 use psboot_formats::gpt;
@@ -197,7 +197,8 @@ impl Looked<'_> {
         let root = unsafe { File::root(self.bs, h) };
         if let Some(root) = &root {
             let any = |d: &&str| names(self.bs, root, &from_top(d), |_, is_dir| !is_dir).is_none_or(|v| !v.is_empty());
-            if ENTRY_DIRS.iter().chain(&UKI_DIRS).any(any) {
+            let conf = |p: &str| TOPS.iter().any(|top| root.has(&format!("{top}{}", from_top(p))));
+            if ENTRY_DIRS.iter().chain(&UKI_DIRS).any(any) || limine::PATHS.into_iter().any(conf) {
                 return Err("entries on a disk without a GPT");
             }
         }

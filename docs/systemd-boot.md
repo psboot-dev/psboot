@@ -26,7 +26,7 @@ says so of these:
 - an entry's `$name`s, which GRUB fills in and systemd-boot keeps as they are (Fedora's `$tuned_initrd`), are
   filled in from the `grub2/grubenv` of its file system, or of the disk's ESP where that is a link to it (EL 8), as GRUB
   does: one it does not set is empty
-- where nothing of systemd-boot's names a default entry, it is the one the GRUB of the same file system would start
+- where nothing of systemd-boot's names a default entry, it is the one GRUB or Limine would start from the same file system
   ([The menu](install.md#the-menu)), not the first
 - without one asked for by name, the entry that boots is of the first partition that has any, an XBOOTLDR before the ESP,
   where systemd-boot sorts the entries of both as one list: `bootctl set-default` names one of the other
