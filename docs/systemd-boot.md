@@ -8,7 +8,8 @@ says so of these:
 - an EFI program that is not Linux (an entry's `efi`, `auto-efi-shell`, `auto-efi-default`, `auto-osx`) starts
   after a restart, which only real UEFI firmware can do, unless psboot-stub starts it
   ([below](#without-psboots-linux))
-- Windows always starts after a restart, as if `reboot-for-bitlocker` were `yes`
+- Windows always starts after a restart, as if `reboot-for-bitlocker` were `yes`, as do the
+  [other boot loaders](#other-boot-loaders) that psboot's menu has and systemd-boot's has not
 - `console-mode` is set at every boot, not only when the menu shows
 - `beep` is silent under Secure Boot
 - `r` and `R` change no resolution, as the menu keeps the mode the kernel got
@@ -37,6 +38,18 @@ says so of these:
   that has none: use systemd-stub there
 - under psboot's U-Boot only the ACPI block of the platform is runtime memory
 
+## Other boot loaders
+
+On real UEFI the menu also has the boot loaders that psboot has no entries of, on every disk's FAT partitions: Windows,
+those the firmware's own boot menu lists (`efibootmgr`), and the one a USB drive starts (`EFI/BOOT/BOOTX64.EFI`). Not
+psboot, systemd-boot, GRUB and shim before one, whose entries are in the menu, nor fwupd's. `auto-entries no` in
+loader.conf hides them.
+
+The firmware starts one after a restart (BootNext), by its own boot option where there is one, and checks it as its Secure
+Boot has it. One that it refuses gets psboot again: if that is the default, hold a key for the menu.
+
+Their ids are `auto-windows` and `auto-<path>` (`auto-efi-refind-refind_x64.efi`), with `-2` and so on for more of one.
+
 ## Without psboot's Linux
 
 psboot-stub starts the entry itself (`direct` in [Options](options.md)), and does what systemd-boot does: the same
@@ -46,8 +59,7 @@ with both and compares them.
 The menu is psboot-stub's too, the same as that of psboot's Linux and by the same code, with the entries of every disk:
 psboot's own first, then USB and other removable drives, then the rest. Advanced, an entry's editor, the command line,
 a LUKS volume to unlock and an entry that it does not start open in psboot's Linux, which starts then
-behind this menu's picture; of the keys pressed meanwhile the arrows count, once it has the keyboard. Windows is
-not in it: the firmware's own boot menu starts that, or the `windows` plugin in the menu of psboot's Linux. That
+behind this menu's picture; of the keys pressed meanwhile the arrows count, once it has the keyboard. That
 shows its own menu instead of this one with a game pad, `psboot.ui=text`, loader.conf's `beep`, a plugin (`.psb`)
 or `connection.json` in psboot's directory, no graphics or no keyboard from the firmware (a tablet: touch alone
 does not do), a screen higher than wide without `psboot.rotate=` (a handheld's panel, which Linux knows how to
@@ -79,11 +91,11 @@ What differs then:
   psboot.efi boots: it takes only signed kernels then, the firmware any
 - an entry that does not start, or an EFI program that ends, gets psboot's menu, where systemd-boot shows its own
 - psboot.efi started by another boot loader measures the sections of both its files into PCR 11, its own first
-- Windows and an entry with `efi-next-boot` start after a restart, from psboot's Linux
+- an entry file for Windows and one with `efi-next-boot` start after a restart, from psboot's Linux
 - the firmware's logo stays, where psboot's Linux shows the entry's icon
 - of all disks together 1024 entries at most, with 16 MiB of text: the rest is left out, and the log says so
-- Windows is in `bootctl list` only when it is on the ESP psboot is on, as with systemd-boot; the `windows` plugin
-  finds it on every disk; macOS (`auto-osx`) is not in it
+- Windows and other boot loaders are in `bootctl list` only when they are on the ESP psboot is on, as with
+  systemd-boot; macOS (`auto-osx`) is not in it
 - a plugin that does not say a boot without a menu does without it takes psboot's Linux; those in the release say so
 
 The same entry differs with the way it boots. psboot-stub starts it without a menu and from its own menu; psboot's Linux

@@ -1,23 +1,18 @@
-//! A psboot plugin: Windows on a disk or USB drive, started once by the firmware (BootNext) after a restart, by the
-//! boot option Windows made for itself where there is one, so that a TPM measures what it does without psboot
-//! (systemd-boot's reboot-for-bitlocker); also WIMs, VHD(X)s and installer ISOs the file browser hands it. Real
-//! UEFI only.
+//! A psboot plugin: WIMs, VHD(X)s and Windows' installer ISOs that the file browser hands it, started once by the
+//! firmware after a restart. Real UEFI only. An installed Windows is psboot's own item.
 #![cfg_attr(not(test), no_std)]
 extern crate alloc;
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 pub mod bcd;
 
 use psboot_efiboot::{self as efi, Part, Source, VARS, Vars, magic, within};
-use psboot_plugin::{self as host, Item, Os, Picked, Place, Root};
+use psboot_plugin::{self as host, Item, Picked, Root};
 use rustix::fs::Mode;
 
 const BOOTMGR: &str = "EFI/Microsoft/Boot/bootmgfw.efi";
-/// The Boot#### the plugin makes where the firmware has none for that Windows: gone again the next time psboot
-/// runs.
-const MINE: &str = "Windows (psboot)";
 /// The file systems Windows starts a VHD from.
 const NTFS: [u64; 2] = [magic::NTFS, magic::NTFS3];
 
@@ -25,11 +20,7 @@ const NTFS: [u64; 2] = [magic::NTFS, magic::NTFS3];
 struct Found {
     dev: String,
     part: Part,
-    usb: bool,
 }
-
-/// The Boot Loader Interface's name for Windows: systemd-boot's.
-const ID: &str = "auto-windows";
 
 /// What it found, once asked.
 struct Windows(efi::Cached<Vec<Found>>);
@@ -47,24 +38,6 @@ impl Windows {
 impl host::Plugin for Windows {
     fn scanned(&self, _roots: &[Root]) {
         self.0.clear();
-        if efi::here()
-            && let Err(e) = Vars(VARS).remove(MINE)
-        {
-            host::log(&format!("windows: {e}"));
-        }
-    }
-
-    fn items(&self, place: Place) -> Vec<Item> {
-        if place != Place::Entries {
-            return Vec::new();
-        }
-        let item = |(n, f): (usize, &Found)| {
-            let name = f.dev.trim_start_matches("/dev/");
-            let sub = if f.usb { format!("USB drive, {name}") } else { name.to_string() };
-            let id = efi::auto_id(ID, n);
-            Item { id, title: "Windows".into(), sub, icon: "windows".into(), os: Os::Windows, ..Default::default() }
-        };
-        self.found().iter().enumerate().map(item).collect()
     }
 
     fn offers(&self, file: &str) -> Option<Item> {
@@ -83,43 +56,16 @@ impl host::Plugin for Windows {
         host::tell("Cannot start Windows", &e);
         Some(Picked::Nothing)
     }
-
-    fn picked(&self, _place: Place, id: &str) -> Picked {
-        let found = self.found();
-        let Some(f) = efi::auto_index(ID, id).and_then(|n| found.get(n)) else { return Picked::Nothing };
-        let e = efi::restart_after(|| {
-            let (n, own) = boot_next(&Vars(VARS), &f.part)?;
-            // What was there says its name: Windows' own most of the time.
-            let own = own.map_or(String::new(), |desc| format!(" ({desc})"));
-            Ok(format!("Windows on {}: {}{own} next", f.dev, efi::boot(n)))
-        });
-        host::tell("Cannot start Windows", &e);
-        Picked::Nothing
-    }
-}
-
-/// BootNext to the boot option that starts Windows' boot manager on `part`, made where there is none: its number and
-/// description.
-fn boot_next(vars: &Vars, part: &Part) -> Result<(u16, Option<String>), String> {
-    let file = format!("\\{}", BOOTMGR.replace('/', "\\"));
-    let (n, own) = vars.boot_for(part, &file, MINE)?;
-    if let Err(e) = vars.set("BootNext", &n.to_le_bytes()) {
-        if own.is_none() {
-            let _ = vars.remove(MINE);
-        }
-        return Err(e);
-    }
-    Ok((n, own))
 }
 
 /// The FAT partitions with Windows' boot manager.
 fn look() -> Vec<Found> {
     let mut found = Vec::new();
     for d in host::disks().into_iter().filter(|d| d.fs == "vfat") {
-        let Some((part, usb)) = efi::partition(&d.dev) else { continue };
+        let Some((part, _)) = efi::partition(&d.dev) else { continue };
         if host::mount(&d.dev).is_ok_and(|top| rustix::fs::stat(format!("{top}/{BOOTMGR}")).is_ok()) {
             host::log(&format!("windows: {BOOTMGR} on {}", d.dev));
-            found.push(Found { dev: d.dev, part, usb });
+            found.push(Found { dev: d.dev, part });
         }
     }
     found
@@ -345,20 +291,5 @@ mod tests {
                 format!("\\{}\0", file.replace('/', "\\")).encode_utf16().flat_map(u16::to_le_bytes).collect();
             assert!(bcd.windows(path.len()).any(|w| w == path), "{file}");
         }
-    }
-
-    #[test]
-    fn boot_next_undone() {
-        let dir = std::env::temp_dir().join(format!("psboot-windows-next-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("BootNext-8be4df61-93ca-11d2-aa0d-00e098032b8c")).unwrap();
-        let v = Vars(dir.to_str().unwrap());
-        let part = Part::new("0b7e2c7a-5d2f-4b9e-8c1a-6f3e2d1c0b9a", 1, 2048, 204800).unwrap();
-        // BootNext cannot be set: the option made for it goes again.
-        assert!(boot_next(&v, &part).is_err());
-        assert_eq!(v.boots(), []);
-        std::fs::remove_dir(dir.join("BootNext-8be4df61-93ca-11d2-aa0d-00e098032b8c")).unwrap();
-        assert_eq!(boot_next(&v, &part), Ok((0, None)));
-        assert_eq!((v.boots(), v.get("BootNext")), (vec![0], Some(vec![0, 0])));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

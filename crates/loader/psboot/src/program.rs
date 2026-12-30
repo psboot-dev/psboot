@@ -1,11 +1,13 @@
 //! EFI programs that are not Linux, as systemd-boot offers them: a Type #1 entry's `efi` that names no UKI or its
-//! `efi-next-boot`, and the ones found on their own (auto-osx, auto-efi-shell, auto-efi-default). psboot is
-//! Linux and cannot start one, as psboot-stub does without a menu: the firmware does after a restart, through a boot
-//! option of psboot's that BootNext names, and verifies it as its Secure Boot has it.
+//! `efi-next-boot`, and the ones found on their own (auto-osx, auto-efi-shell, auto-efi-default), also the boot loaders
+//! that psboot has no entries of ([`programs::loaders`]). psboot is Linux and cannot start one, as psboot-stub does
+//! without a menu: the firmware does after a restart, through a boot option that BootNext names, its own or one of
+//! psboot's, and verifies it as its Secure Boot has it.
 use crate::{Picked, Place, Plugin, Power, Root, log, policy, reboot, title, ui};
-use psboot_chain::load;
-use psboot_core::{disk, home, uki};
-use psboot_formats::programs::{self, OSX, REMOVABLE, SHELL};
+use psboot_blk::probe::probe;
+use psboot_chain::load::{self, MINE, Starts};
+use psboot_core::{bls, disk, home, uki};
+use psboot_formats::programs::{self, Loader, OSX, REMOVABLE, SHELL};
 use psboot_rt::efivar::{self, GLOBAL, NV_BS_RT};
 use psboot_rt::{MNT, MNT_C};
 use std::fs;
@@ -13,8 +15,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Its boot option's description: the one option, deleted when psboot starts again.
-const MINE: &str = "EFI program (psboot)";
 /// Why an entry for one is grey.
 pub const NEEDS: &str = "needs UEFI firmware";
 
@@ -28,11 +28,13 @@ pub static PROGRAMS: Programs = Programs { auto: Mutex::new((vec![], vec![])) };
 /// One found on its own: systemd-boot's id and title for it, its icon, and its file on its device.
 #[derive(Clone, Debug, PartialEq)]
 struct Auto {
-    id: &'static str,
-    title: &'static str,
-    icon: &'static str,
+    id: String,
+    title: String,
+    icon: String,
     dev: PathBuf,
     file: String,
+    /// One of [`programs::loaders`].
+    loader: bool,
 }
 
 /// Whether the firmware can be told what to start next: not one psboot stands in for.
@@ -52,7 +54,8 @@ fn psboot(file: &Path) -> bool {
 fn auto(dev: &Path, root: &Path, own: bool, images: &[String]) -> Vec<Auto> {
     let found = |id, file: String| {
         let (title, icon) = programs::shown(id)?;
-        root.join(&file).is_file().then(|| Auto { id, title, icon, dev: dev.into(), file })
+        let auto = Auto { id: id.into(), title: title.into(), icon: icon.into(), dev: dev.into(), file, loader: false };
+        root.join(&auto.file).is_file().then_some(auto)
     };
     let mut v: Vec<Auto> = found(OSX, "System/Library/CoreServices/boot.efi".into()).into_iter().collect();
     if own {
@@ -62,6 +65,27 @@ fn auto(dev: &Path, root: &Path, own: bool, images: &[String]) -> Vec<Auto> {
         }
     }
     v
+}
+
+/// The boot loaders that nothing else in the menu stands for on `dev`, mounted on `root`, a file system the firmware
+/// reads: [`programs::loaders`], by the firmware's boot `options`.
+fn loaders(dev: &Path, root: &Path, own: bool, options: &[Starts]) -> Vec<Auto> {
+    let Some(part) = partition(dev).map(|p| p.id()) else { return vec![] };
+    let here = options.iter().filter(|o| o.on.is_some_and(|on| part.is(&on)) && !o.file.is_empty());
+    let named = here.map(|o| (o.file.clone(), o.desc.clone()));
+    let open = |f: &str| {
+        let f = psboot_rt::open_own(&bls::Mounted(root).real(f)?).ok()?;
+        let size = f.metadata().ok()?.len();
+        Some((f, size))
+    };
+    let entries = std::cell::OnceCell::new();
+    let boots = |f: &str| {
+        let list = || bls::Mounted(root).entries().into_iter().map(|(_, e)| e.efi.unwrap_or(e.linux));
+        let all: &Vec<String> = entries.get_or_init(|| list().collect());
+        all.iter().any(|b| programs::same(b, f))
+    };
+    let auto = |l: Loader| Auto { id: l.id, title: l.title, icon: l.icon, dev: dev.into(), file: l.file, loader: true };
+    programs::loaders(own, named, open, boots).into_iter().map(auto).collect()
 }
 
 /// `dev` as a boot option names it, from what Linux knows of it.
@@ -76,29 +100,47 @@ fn partition(dev: &Path) -> Option<load::Part> {
     load::Part::new(key("PARTUUID")?, key("PARTN")?.parse().ok()?, at(num("start")?), at(num("size")?))
 }
 
+/// `file` as a boot option names it.
+fn from_top(file: &str) -> String {
+    format!("\\{}", file.trim_start_matches('/').replace('/', "\\"))
+}
+
 /// psboot's boot option that starts `file` on `part`, with `options` as the image's load options.
 fn option(part: &load::Part, file: &str, options: &str) -> Vec<u8> {
-    let file = format!("\\{}", file.trim_start_matches('/').replace('/', "\\"));
+    let file = from_top(file);
     let data = if options.is_empty() { vec![] } else { load::utf16(options) };
     load::option(MINE, part, &file, &data)
 }
 
-/// The firmware's boot options: the number of each Boot####, and its variable.
+/// The firmware's boot options: the number of each Boot####, BootOrder's first in its order, and its variable.
 fn boots() -> Vec<(u16, PathBuf)> {
     let number = |name: &str| {
         let hex = name.strip_prefix("Boot")?.strip_suffix(GLOBAL)?.strip_suffix('-')?;
         u16::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 4)
     };
     let all = fs::read_dir(efivar::path("")).into_iter().flatten().flatten();
-    all.filter_map(|e| Some((number(e.file_name().to_str()?)?, e.path()))).collect()
+    let mut all: Vec<_> = all.filter_map(|e| Some((number(e.file_name().to_str()?)?, e.path()))).collect();
+    let order = order();
+    all.sort_by_key(|b| (order.iter().position(|n| *n == b.0).unwrap_or(order.len()), b.0));
+    all
+}
+
+fn order() -> Vec<u16> {
+    let order = fs::read(efivar::path(&efivar::name("BootOrder", GLOBAL))).unwrap_or_default();
+    order.get(4..).unwrap_or_default().chunks_exact(2).map(|n| u16::from_le_bytes([n[0], n[1]])).collect()
+}
+
+/// The boot option in `path`, a variable.
+fn starts(path: &Path) -> Option<Starts> {
+    load::read(fs::read(path).ok()?.get(4..)?)
 }
 
 /// Deletes psboot's boot option, which started a program the last time.
 fn forget() {
     for (n, path) in boots() {
-        // After the variable's attributes, the option's and its path's length.
-        let mine = fs::read(&path).is_ok_and(|v| v.get(10..).is_some_and(|d| d.starts_with(&efivar::utf16([MINE]))));
-        if mine && let Err(e) = efivar::unset(&path) {
+        if starts(&path).is_some_and(|o| o.desc == MINE)
+            && let Err(e) = efivar::unset(&path)
+        {
             log!("cannot delete Boot{n:04X}: {e}");
         }
     }
@@ -137,24 +179,39 @@ pub fn start(title: &str, dev: &Path, root: &Path, file: &str, options: &str) ->
     if !startable() {
         return format!("{title}: an EFI program that is not Linux {NEEDS}");
     }
-    let Some(part) = partition(dev) else { return format!("{title}: the firmware cannot name {}", dev.display()) };
     let image = || psboot_rt::read_all(psboot_rt::open_file(&root.join(file), 0)?, psboot_rt::room());
     if policy().locked
         && let Err(e) = image().and_then(|b| psboot_sig::pe::verify(&b))
     {
         return format!("Secure Boot refused {file} of {}: {e}", dev.display());
     }
+    next(title, dev, file, options)
+}
+
+/// [`start`], which leaves it to the firmware whether `file` may start: by its own boot option for it where there is one.
+fn next(title: &str, dev: &Path, file: &str, options: &str) -> String {
+    let Some(part) = partition(dev) else { return format!("{title}: the firmware cannot name {}", dev.display()) };
     forget();
-    let taken: Vec<u16> = boots().into_iter().map(|b| b.0).collect();
-    let Some(n) = (0..=u16::MAX).find(|n| !taken.contains(n)) else { return format!("{title}: no Boot#### is free") };
-    let name = format!("Boot{n:04X}");
-    if let Err(e) = set(&name, &option(&part, file, options)) {
-        return format!("{title}: {name}: {e}");
-    }
+    let all = boots();
+    let own = |(n, path): &(u16, PathBuf)| {
+        starts(path).filter(|o| options.is_empty() && o.starts(&part.id(), &from_top(file))).map(|o| (*n, o.desc))
+    };
+    let (n, desc) = match all.iter().find_map(own) {
+        Some((n, desc)) => (n, format!(" ({desc})")),
+        None => {
+            let free = (0..=u16::MAX).find(|n| !all.iter().any(|b| b.0 == *n));
+            let Some(n) = free else { return format!("{title}: no Boot#### is free") };
+            let name = format!("Boot{n:04X}");
+            if let Err(e) = set(&name, &option(&part, file, options)) {
+                return format!("{title}: {name}: {e}");
+            }
+            (n, String::new())
+        }
+    };
     if let Err(e) = boot_next(n) {
         return format!("{title}: BootNext: {e}");
     }
-    log!("booting {title} on {}: Boot{n:04X} next, after a restart", dev.display());
+    log!("booting {title} on {}: Boot{n:04X}{desc} next, after a restart", dev.display());
     reboot(Power::Restart)
 }
 
@@ -170,6 +227,13 @@ impl Plugin for Programs {
         let images: Vec<String> =
             ["StubImageIdentifier", "LoaderImageIdentifier"].into_iter().filter_map(efivar::text).collect();
         let new = auto(dev, root, home::is(dev), &images);
+        let loaders = match probe(dev).is_some_and(|f| f.kind == "vfat") {
+            true => {
+                let options: Vec<Starts> = boots().iter().filter_map(|(_, path)| starts(path)).collect();
+                loaders(dev, root, home::is(dev), &options)
+            }
+            false => vec![],
+        };
         // The first of each, as systemd-boot has one of each.
         let found = &mut self.auto.lock().unwrap().0;
         for a in new {
@@ -177,12 +241,15 @@ impl Plugin for Programs {
                 found.push(a);
             }
         }
+        found.extend(loaders);
     }
 
     fn scanned(&self, _roots: &[Root]) {
         let mut a = self.auto.lock().unwrap();
         a.1 = std::mem::take(&mut a.0);
-        a.1.sort_by_key(|f| [OSX, SHELL, REMOVABLE].iter().position(|id| *id == f.id));
+        // The loaders first, those beside psboot before the others.
+        a.1.sort_by_key(|f| ([OSX, SHELL, REMOVABLE].iter().position(|id| *id == f.id), !home::is(&f.dev)));
+        programs::number(a.1.iter_mut().filter(|a| a.loader).map(|a| &mut a.id));
         if startable() {
             forget();
         }
@@ -193,10 +260,15 @@ impl Plugin for Programs {
             return vec![];
         }
         let item = |a: &Auto| ui::Item {
-            id: a.id.into(),
-            title: a.title.into(),
-            look: ui::Look::system(a.icon, a.title, ui::accent::SYSTEM),
-            os: if a.id == OSX { ui::Os::MacOs } else { ui::Os::None },
+            id: a.id.clone(),
+            title: a.title.clone(),
+            root: if a.loader { a.dev.display().to_string() } else { String::new() },
+            look: ui::Look::system(&a.icon, &a.title, ui::accent::SYSTEM),
+            os: match &a.icon[..] {
+                "macos" => ui::Os::MacOs,
+                "windows" => ui::Os::Windows,
+                _ => ui::Os::None,
+            },
             role: if a.id == SHELL { ui::Role::Shell } else { ui::Role::None },
             ..Default::default()
         };
@@ -206,7 +278,8 @@ impl Plugin for Programs {
     fn picked(&self, _place: Place, n: usize) -> Picked {
         let Some(a) = self.auto.lock().unwrap().1.get(n).cloned() else { return Picked::Nothing };
         let why = match crate::mount(&a.dev) {
-            Ok(()) => start(a.title, &a.dev, Path::new(MNT), &a.file, ""),
+            Ok(()) if a.loader => next(&a.title, &a.dev, &a.file, ""),
+            Ok(()) => start(&a.title, &a.dev, Path::new(MNT), &a.file, ""),
             Err(e) => format!("cannot mount {}: {e}", a.dev.display()),
         };
         disk::umount(MNT_C);
@@ -229,9 +302,9 @@ mod tests {
             fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
             fs::write(d.join(f), "MZ").unwrap();
         }
-        let ids = |own, images: &[&str]| -> Vec<&str> {
+        let ids = |own, images: &[&str]| -> Vec<String> {
             let images: Vec<String> = images.iter().map(|i| i.to_string()).collect();
-            auto(dev, &d, own, &images).iter().map(|a| a.id).collect()
+            auto(dev, &d, own, &images).into_iter().map(|a| a.id).collect()
         };
         // The shell and the default loader only on psboot's own device; macOS' loader wherever it is.
         assert_eq!(ids(true, &[]), ["auto-osx", "auto-efi-shell", "auto-efi-default"]);

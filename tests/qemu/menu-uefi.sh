@@ -277,21 +277,19 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "uefi, uefi-kms, efi, windows, w
     fi
     # Windows, the menu's first with no entries: BootNext to the Boot#### Windows made for itself, then a
     # restart.
-    if have windows PSBOOT_WINDOWS; then
-        win_disk
-        BOOT_VARS="$W/win.json" WIN="$W/win.img" KEYS=ret FW=uefi run windows "PSBOOT-QEMU-FINAL console=$CON psboot-test=windows" "psboot.root=LABEL=WIN"
-        told windows "psboot: booting Windows on /dev/vd[a-z]1: Boot0077 (Windows Boot Manager) next" ||
-            { echo "windows: not by its own boot option"; grep -a "psboot: \(windows\|booting\)" "$OUT/windows.log"; exit 1; }
-        # A WIM in the file browser: after a restart psboot-stub serves boot manager, BCD, boot.sdi and WIM on FAT.
-        if have wim PSBOOT_FILES STUB; then
-            head -c 3170304 /dev/zero > "$W/boot.sdi"
-            head -c 1048576 /dev/urandom > "$W/boot.wim"
-            mcopy -i "$W/win.img@@1M" "$W/boot.sdi" "$W/boot.wim" ::/
-            WIN="$W/win.img" KEYS=end,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:end,up,ret;psboot: WIN: /:end,ret" \
-                FW=uefi run wim "PSBOOT-QEMU-FINAL console=$CON psboot-test=windows" "psboot.root=LABEL=WIN"
-            told wim "psboot: booting .*/boot.wim through Windows' boot manager" ||
-                { echo "wim: not by psboot"; grep -a "psboot: \(windows\|booting\|Cannot\)" "$OUT/wim.log"; exit 1; }
-        fi
+    win_disk
+    BOOT_VARS="$W/win.json" WIN="$W/win.img" KEYS=ret FW=uefi run windows "PSBOOT-QEMU-FINAL console=$CON psboot-test=windows" "psboot.root=LABEL=WIN"
+    told windows "psboot: booting Windows on /dev/vd[a-z]1: Boot0077 (Windows Boot Manager) next" ||
+        { echo "windows: not by its own boot option"; grep -a "psboot: \(windows\|booting\)" "$OUT/windows.log"; exit 1; }
+    # A WIM in the file browser: after a restart psboot-stub serves boot manager, BCD, boot.sdi and WIM on FAT.
+    if have wim PSBOOT_WINDOWS PSBOOT_FILES STUB; then
+        head -c 3170304 /dev/zero > "$W/boot.sdi"
+        head -c 1048576 /dev/urandom > "$W/boot.wim"
+        mcopy -i "$W/win.img@@1M" "$W/boot.sdi" "$W/boot.wim" ::/
+        WIN="$W/win.img" KEYS=end,ret STEPS="psboot: Advanced:ret;psboot: Boot from file:end,up,ret;psboot: WIN: /:end,ret" \
+            FW=uefi run wim "PSBOOT-QEMU-FINAL console=$CON psboot-test=windows" "psboot.root=LABEL=WIN"
+        told wim "psboot: booting .*/boot.wim through Windows' boot manager" ||
+            { echo "wim: not by psboot"; grep -a "psboot: \(windows\|booting\|Cannot\)" "$OUT/wim.log"; exit 1; }
     fi
     # An ISO psboot cannot boot: after a restart psboot-stub starts its EFI/BOOT loader from a CD made of the file.
     if have "chain, setup" PSBOOT_FILES STUB; then

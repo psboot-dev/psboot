@@ -27,8 +27,8 @@ not is taken to be needed.
 - `bootc`: a bootc container image from its registry, run in memory, its files labelled from its own SELinux policy
   (permissive by default; enforcing when picked); any other container image (no kernel of its own) runs on psboot's
   kernel, without kexec, with psboot's modules and firmware, its init or else its shell
-- `windows`: Windows, WIMs, VHDs and installer ISOs, started by the firmware after a restart (real UEFI only);
-  Windows by the boot option it made for itself where there is one (systemd-boot's `reboot-for-bitlocker`)
+- `windows`: for `files`, WIMs, VHDs and Windows' installer ISOs, started by the firmware after a restart (real UEFI
+  only); an installed Windows is in the menu [without it](systemd-boot.md#other-boot-loaders)
 - `apple` (arm64): macOS and the other systems in an Apple Silicon Mac's boot picker, started by iBoot after a
   restart ([platforms](https://github.com/psboot-dev/platforms/blob/main/asahi/README.md#macos-in-the-menu))
 - `uefi` (x86_64): U-Boot's UEFI for the entry when psboot was started without UEFI
