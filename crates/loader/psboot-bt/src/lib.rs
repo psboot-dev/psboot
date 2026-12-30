@@ -175,9 +175,13 @@ fn usb_reset(adapters: &BTreeSet<(u32, u32)>) {
     }
 }
 
+/// Whether [`stop`] was called: nothing powers an adapter on after it.
+static OVER: Mutex<bool> = Mutex::new(false);
+
 /// Powers the adapters off before a kexec: the chip's shutdown leaves it
 /// clean for the next kernel, and a connected pad lets go. The log says how it went.
 pub fn stop() {
+    *OVER.lock().unwrap() = true;
     let (m, l) = match controllers() {
         Ok(a) => a,
         Err(e) => return debug!("Bluetooth: nothing to power off: {e}"),
@@ -214,6 +218,8 @@ fn revive(load: &impl Fn() -> Vec<String>) {
     let _ = std::process::Command::new("rmmod").arg(USB_DRIVER).status();
     usb_reset(&found);
     load();
+    // Where `load` does not name it: the device was there before, so nothing else loads its driver.
+    let _ = std::process::Command::new("modprobe").arg(USB_DRIVER).status();
 }
 
 /// LOAD_LINK_KEYS' parameters.
@@ -231,6 +237,56 @@ fn link_keys(keys: &[Key]) -> Vec<u8> {
 
 fn load_keys(m: &Mgmt, adapters: &[u16], keys: &[u8]) -> io::Result<()> {
     adapters.iter().try_for_each(|&i| m.cmd(mgmt::LOAD_LINK_KEYS, i, keys).map(drop))
+}
+
+/// Sets an adapter up with the pairings `p` ([`link_keys`]) and powers it on, for pads to connect to.
+fn bring_up(m: &Mgmt, index: u16, p: &[u8]) -> io::Result<()> {
+    let _ = m.cmd(mgmt::SET_SSP, index, &[1]);
+    let _ = m.cmd(mgmt::SET_SECURE_CONN, index, &[1]);
+    m.cmd(mgmt::LOAD_LINK_KEYS, index, p)?;
+    // A pad pages its host; with BlueZ's default page scan (11.25 ms every 1.28 s) that may take seconds.
+    if let Err(e) = m.cmd(mgmt::SET_DEF_SYSTEM_CONFIG, index, &page_scan()) {
+        note(format!("page scan: {e}"));
+    }
+    m.cmd(mgmt::SET_CONNECTABLE, index, &[1])?;
+    let over = OVER.lock().unwrap();
+    if *over {
+        return Err(io::Error::other("psboot is leaving"));
+    }
+    m.cmd(mgmt::SET_POWERED, index, &[1]).map(drop)
+}
+
+/// Sets up every adapter there is but those of `up`, which then holds the ones that are up. Returns why one is not.
+fn bring_all_up(m: &Mgmt, up: &mut Vec<u16>, p: &[u8]) -> io::Result<Option<io::Error>> {
+    let (mut tried, mut failure) = (up.clone(), None);
+    loop {
+        // Listed again after each: the events of one that came or went meanwhile are lost ([`Mgmt::cmd`]).
+        let all = indexes(&m.cmd(mgmt::READ_INDEX_LIST, mgmt::NO_INDEX, &[])?);
+        up.retain(|i| all.contains(i));
+        let Some(&index) = all.iter().find(|i| !tried.contains(i)) else { return Ok(failure) };
+        tried.push(index);
+        match bring_up(m, index, p) {
+            Ok(()) => up.push(index),
+            Err(e) => {
+                note(format!("adapter {index}: {e}"));
+                failure = Some(e);
+            }
+        }
+    }
+}
+
+/// Notes which adapters are up, for [`pair`], and gives them the pairings that came since there were `had`.
+/// Returns all of them.
+fn note_up(m: &Mgmt, up: &[u16], had: usize) -> io::Result<Vec<Key>> {
+    let all = {
+        let mut k = KEYS.lock().unwrap();
+        k.up = up.to_vec();
+        k.keys.clone()
+    };
+    if all.len() != had {
+        load_keys(m, up, &link_keys(&all))?;
+    }
+    Ok(all)
 }
 
 /// A pad's address and its HID channels.
@@ -251,6 +307,9 @@ fn run(load: impl Fn() -> Vec<String>) -> io::Result<()> {
             Err(_) => sleep(Duration::from_millis(50)),
         }
     };
+    if reset {
+        FAILED.store(false, Ordering::Relaxed);
+    }
     let shown = |indexes: &[u16]| {
         let a: Vec<String> = indexes.iter().map(|&i| address(&m, i).map_or("?".into(), show)).collect();
         format!("adapter {}", a.join(", "))
@@ -265,41 +324,13 @@ fn run(load: impl Fn() -> Vec<String>) -> io::Result<()> {
     thread::spawn(|| sdp_server().map_err(|e| note(format!("no SDP server: {e}"))));
     let hid = Some(BT_SECURITY_MEDIUM);
     let (ctrl, intr) = (listen(PSM_CTRL, hid)?, listen(PSM_INTR, hid)?);
-    let p = link_keys(&keys);
     // A pairing does not say which controller it was made with: each one takes them all.
     let mut up = vec![];
-    let mut failure = None;
-    for &index in &all {
-        let _ = m.cmd(mgmt::SET_SSP, index, &[1]);
-        let _ = m.cmd(mgmt::SET_SECURE_CONN, index, &[1]);
-        let set_up = m.cmd(mgmt::LOAD_LINK_KEYS, index, &p).and_then(|_| {
-            // A pad pages its host; with BlueZ's default page scan (11.25 ms every 1.28 s) that may take seconds.
-            if let Err(e) = m.cmd(mgmt::SET_DEF_SYSTEM_CONFIG, index, &page_scan()) {
-                note(format!("page scan: {e}"));
-            }
-            m.cmd(mgmt::SET_CONNECTABLE, index, &[1])?;
-            m.cmd(mgmt::SET_POWERED, index, &[1])
-        });
-        match set_up {
-            Ok(_) => up.push(index),
-            Err(e) => {
-                note(format!("adapter {index}: {e}"));
-                failure = Some(e);
-            }
-        }
-    }
+    let failure = bring_all_up(&m, &mut up, &link_keys(&keys))?;
     if up.is_empty() {
         return Err(failure.unwrap_or_else(|| io::Error::other("no adapter")));
     }
-    let all = {
-        let mut k = KEYS.lock().unwrap();
-        k.up.clone_from(&up);
-        k.keys.clone()
-    };
-    // Pairings that came meanwhile.
-    if all.len() != keys.len() {
-        load_keys(&m, &up, &link_keys(&all))?;
-    }
+    let all = note_up(&m, &up, keys.len())?;
     let paired: Vec<String> = all.iter().map(|k| show(k.peer)).collect();
     set(format!("{} paired, switch the pad on ({})", paired.join(", "), shown(&up)));
     let mut waiting: Vec<(OwnedFd, [u8; 6])> = vec![];
@@ -314,8 +345,19 @@ fn run(load: impl Fn() -> Vec<String>) -> io::Result<()> {
         if fds[..2].iter().any(|f| f.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0) {
             return Err(io::Error::other("the sockets pads connect to failed"));
         }
-        if fds[2].revents != 0 {
-            event(&m, &up);
+        if fds[2].revents != 0
+            && let Some(index) = event(&m, &up)
+        {
+            up.retain(|i| *i != index);
+            let keys = KEYS.lock().unwrap().keys.clone();
+            let r = bring_all_up(&m, &mut up, &link_keys(&keys)).and_then(|_| note_up(&m, &up, keys.len()));
+            if let Err(e) = r {
+                note(format!("an adapter came or went: {e}"));
+            }
+            // A pad's end may have come meanwhile, and one whose adapter went has none: its channel says so.
+            let mut kept = kept.lock().unwrap();
+            kept.retain(|(_, c, _)| !hung_up(c));
+            PADS.lock().unwrap().retain(|p| kept.iter().any(|(k, _, _)| k == p));
         }
         if fds[0].revents != 0 {
             match accept(&ctrl) {
@@ -348,11 +390,11 @@ fn run(load: impl Fn() -> Vec<String>) -> io::Result<()> {
                     let added = thread::Builder::new().spawn(move || {
                         match add(&c, &i, peer, &name(peer).unwrap_or_default()) {
                             Ok(()) => {
-                                connected(peer);
                                 // hidp holds the channels; closing them is the kexec's job. A pad's former ones are dead.
                                 let mut kept = kept.lock().unwrap();
                                 kept.retain(|(p, _, _)| *p != peer);
                                 kept.push((peer, c, i));
+                                connected(peer);
                             }
                             Err(e) => fail(format!("a pad connected, but: {e}")),
                         }
@@ -364,6 +406,12 @@ fn run(load: impl Fn() -> Vec<String>) -> io::Result<()> {
             }
         }
     }
+}
+
+/// Whether the other end of a channel is gone.
+fn hung_up(fd: &OwnedFd) -> bool {
+    let mut p = libc::pollfd { fd: fd.as_raw_fd(), events: 0, revents: 0 };
+    unsafe { libc::poll(&mut p, 1, 0) > 0 }
 }
 
 fn name(peer: [u8; 6]) -> Option<String> {
@@ -419,12 +467,22 @@ fn read_event(r: &[u8], indexes: &[u16]) -> Option<Event> {
     Some(Event { code: u(0)?, peer: p[..6].try_into().ok()?, reason: p[7], class })
 }
 
+/// The adapter that an INDEX_ADDED or INDEX_REMOVED event is about.
+fn change(r: &[u8]) -> Option<u16> {
+    let [a, b, c, d, ..] = *r else { return None };
+    matches!(u16::from_le_bytes([a, b]), mgmt::INDEX_ADDED | mgmt::INDEX_REMOVED).then(|| u16::from_le_bytes([c, d]))
+}
+
 /// What the adapter says about a paired pad, for the menu. What is no pad, or not paired, comes and goes in the
-/// trace alone.
-fn event(m: &Mgmt, indexes: &[u16]) {
+/// trace alone. Returns the index of an adapter that came or went.
+fn event(m: &Mgmt, indexes: &[u16]) -> Option<u16> {
     let mut r = [0u8; 512];
-    let Ok(n) = recv(&m.fd, &mut r) else { return };
-    let Some(Event { code, peer, reason, class }) = read_event(&r[..n], indexes) else { return };
+    let n = recv(&m.fd, &mut r).ok()?;
+    let index = change(&r[..n]);
+    if index.is_some() {
+        return index;
+    }
+    let Event { code, peer, reason, class } = read_event(&r[..n], indexes)?;
     let who = show(peer);
     let mut others = OTHERS.lock().unwrap();
     match code {
@@ -442,8 +500,13 @@ fn event(m: &Mgmt, indexes: &[u16]) {
         }
         mgmt::DEVICE_CONNECTED => set(format!("{who} connected")),
         mgmt::DEVICE_DISCONNECTED => {
-            PADS.lock().unwrap().retain(|a| *a != peer);
-            fail(format!(
+            let mut pads = PADS.lock().unwrap();
+            let had = pads.len();
+            pads.retain(|a| *a != peer);
+            // A pad that worked was switched off or fell asleep; one that did not get that far failed.
+            let say = if pads.len() < had { set } else { fail };
+            drop(pads);
+            say(format!(
                 "{who} disconnected ({})",
                 match reason {
                     1 => "timeout",
@@ -458,6 +521,7 @@ fn event(m: &Mgmt, indexes: &[u16]) {
         mgmt::AUTH_FAILED => fail(format!("{who} authentication failed: {reason:#04x}")),
         _ => {}
     }
+    None
 }
 
 #[cfg(test)]

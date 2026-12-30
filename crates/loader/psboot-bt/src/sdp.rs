@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub const PSM_SDP: u16 = 1;
+const PSM_SDP: u16 = 1;
 /// Lists in lists: a record's attributes have four or so.
 const DEPTH: usize = 16;
 /// What a peer's records may take: bytes, and requests to get them in parts.
@@ -28,7 +28,7 @@ pub enum De {
     Other,
 }
 
-pub fn de(b: &[u8]) -> Option<(De, &[u8])> {
+fn de(b: &[u8]) -> Option<(De, &[u8])> {
     de_in(b, DEPTH)
 }
 
@@ -79,9 +79,9 @@ pub fn uint(d: Option<&De>) -> u64 {
     }
 }
 
-/// Every attribute of the records with service class `uuid`.
-pub fn sdp(peer: [u8; 6], uuid: u16) -> io::Result<De> {
-    let fd = connect(PSM_SDP, peer)?;
+/// Every attribute of `peer`'s records with service class `uuid`, asked by the adapter `from`.
+pub fn sdp(from: [u8; 6], peer: [u8; 6], uuid: u16) -> io::Result<De> {
+    let fd = connect(PSM_SDP, from, peer)?;
     gather(uuid, |req| {
         send(&fd, req)?;
         let mut r = vec![0u8; 4096];
