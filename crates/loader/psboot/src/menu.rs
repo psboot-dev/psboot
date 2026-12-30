@@ -155,14 +155,11 @@ fn menu(
         }
     }
     let new = r.fresh.and_then(|(dev, id)| all.iter().position(|a| a.dev == dev && a.id == id));
-    let on = r.item.map(|name| Want { name, good: false, once: false });
-    // Also where no root is to boot, which `start_on` needs.
-    let item = on.as_ref().and_then(|w| more.iter().position(|m| m.item.id == w.name));
-    let wants: Vec<Want> = on.into_iter().chain(wants.iter().cloned()).collect();
+    let item = r.item.and_then(|id| more.iter().position(|m| m.item.id == id)).map(|k| rows.len() + k);
     let start = dev
         .filter(|_| there.is_none())
-        .and_then(|dev| start_on(&own().collect::<Vec<_>>(), roots, dev, &wants, rows.len()));
-    let start = new.or(start).or(item.map(|k| rows.len() + k));
+        .and_then(|dev| start_on(&own().collect::<Vec<_>>(), roots, dev, wants, rows.len()));
+    let start = new.or(item).or(start);
     let groups = grouped(&all, start.unwrap_or(0));
     let at: Vec<At> = groups.iter().map(|g| all[g.head].clone()).collect();
     let entries = groups.len();

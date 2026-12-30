@@ -159,6 +159,11 @@ pub fn timeout(t: &str) -> Option<u64> {
     }
 }
 
+/// psboot.menu='s, [`timeout`]'s words but for the 0: no menu, whatever key is held.
+pub fn menu_option(v: &str) -> Option<u64> {
+    timeout(v).map(|t| if t == 0 && v != "menu-hidden" { DISABLED } else { t })
+}
+
 /// The words [`timeout`] reads as `secs`.
 pub fn timeout_text(secs: u64) -> String {
     match secs {
@@ -237,11 +242,11 @@ pub struct Choice {
     pub default: Vec<Want>,
     /// Seconds the menu waits; 0: no menu.
     pub menu: u64,
-    /// The 0 is systemd-boot's hidden menu, which a held key shows, not psboot.menu='s.
+    /// The 0 is the hidden menu, which a held key shows.
     pub hidden: bool,
 }
 
-/// Of psboot's own options, `entry` (psboot.entry=) and `menu` (psboot.menu=), the variables and loader.conf: the
+/// Of psboot's own options, `entry` (psboot.entry=) and `menu` ([`menu_option`]), the variables and loader.conf: the
 /// entry once before psboot.entry=; the timeout once before psboot.menu=, and the variable's and loader.conf's
 /// after it.
 pub fn choose(entry: Option<String>, menu: Option<u64>, a: &Asked, c: &Conf) -> Choice {
@@ -251,14 +256,13 @@ pub fn choose(entry: Option<String>, menu: Option<u64>, a: &Asked, c: &Conf) -> 
     };
     let wants = [want(&a.preferred, true), want(&c.preferred, true), want(&a.default, false), want(&c.default, false)];
     // Nothing says: systemd-boot's own 0.
-    let (own, theirs) = (a.menu_once.or(menu), a.menu.or(c.menu).unwrap_or(0));
-    let t = own.unwrap_or(theirs);
+    let t = a.menu_once.or(menu).or(a.menu).or(c.menu).unwrap_or(0);
     Choice {
         entry: a.entry.clone().or(entry),
         once: a.entry.is_some(),
         default: wants.into_iter().flatten().collect(),
         menu: if t == DISABLED { 0 } else { t },
-        hidden: own.is_none() && theirs == 0,
+        hidden: t == 0,
     }
 }
 
@@ -402,6 +406,8 @@ pub const MENU_LEFT: &str = "opened from psboot-stub's menu";
 
 /// What both menus say of the same thing.
 pub const SIGNED_ONLY: &str = "Secure Boot: only signed kernels boot";
+/// Over an entry's lines in the editor.
+pub const THIS_BOOT: &str = "For this boot only";
 pub const UNLOCK: &str = "Unlock encrypted volumes";
 pub const ASK_SETUP: &str = "Restart into the firmware's setup?";
 pub const NO_SETUP: &str = "Cannot boot into the firmware's setup";
@@ -526,6 +532,10 @@ mod tests {
             [Some(FOREVER), Some(0), Some(DISABLED), Some(5), None]
         );
         assert_eq!(
+            ["menu-force", "menu-hidden", "menu-disabled", "0", "5", "x"].map(menu_option),
+            [Some(FOREVER), Some(0), Some(DISABLED), Some(DISABLED), Some(5), None]
+        );
+        assert_eq!(
             ["0", "menu-disabled", "menu-force", "5", "x"].map(Asked::once),
             [Some(FOREVER), Some(FOREVER), Some(FOREVER), Some(5), None]
         );
@@ -564,7 +574,6 @@ mod tests {
         assert_eq!(names(&x), [named("last.conf", true), named("conf-*", true), named("last.conf", false)]);
         assert!(x.default[1].is("", "conf-1.conf", false) && !x.default[1].is("", "conf-1.conf", true));
         assert!(x.default[2].is("", "last.conf", true) && !x.default[2].is("", "conf-1.conf", false));
-        // systemd-boot's hidden menu is a 0 of the variable's or loader.conf's: not psboot.menu=0, not menu-disabled.
         let hidden = |menu, var, conf| {
             let x = choose(None, menu, &a(None, None, None, var), &Conf::parse(conf));
             (x.menu, x.hidden)
@@ -572,7 +581,8 @@ mod tests {
         assert_eq!(hidden(None, None, "timeout 0"), (0, true));
         assert_eq!(hidden(None, Some(0), "timeout 5"), (0, true));
         assert_eq!(hidden(None, None, "timeout menu-disabled"), (0, false));
-        assert_eq!(hidden(Some(0), None, "timeout menu-hidden"), (0, false));
+        assert_eq!(hidden(Some(DISABLED), None, "timeout menu-hidden"), (0, false));
+        assert_eq!(hidden(Some(0), None, "timeout 5"), (0, true));
         assert_eq!(hidden(None, None, ""), (0, true));
         let x = choose(None, None, &a(None, Some(FOREVER), None, Some(0)), &none);
         assert_eq!((x.menu, x.hidden), (FOREVER, false));

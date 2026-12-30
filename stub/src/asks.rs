@@ -122,7 +122,7 @@ impl Asks {
 }
 
 fn choice<'a>(words: impl Iterator<Item = &'a str>, entry: Option<String>, asked: &Asked, conf: &Conf) -> Choice {
-    loader::choose(entry, own(words, "psboot.menu", |v| v.parse().ok()), asked, conf)
+    loader::choose(entry, own(words, "psboot.menu", loader::menu_option), asked, conf)
 }
 
 fn words<'a>(config: &'a str, given: &'a str, sb: bool) -> impl Iterator<Item = &'a str> + Clone {
@@ -144,7 +144,7 @@ pub struct First {
 }
 
 /// psboot's menu, without a countdown.
-pub const MENU: &[u8] = b"psboot.menu=18446744073709551615";
+pub const MENU: &[u8] = b"psboot.menu=menu-force";
 
 /// Whether the boot menu shows.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -186,7 +186,7 @@ mod tests {
     /// Whether no menu shows, a key shows it, and the disks' drivers may come first.
     fn at_first(config: &str, given: &str, sb: bool, loader_conf: &str) -> (bool, bool, bool) {
         let conf = Conf::parse(loader_conf);
-        let menu = |w| own(w, "psboot.menu", |v| v.parse().ok());
+        let menu = |w| own(w, "psboot.menu", loader::menu_option);
         let f = look(words(config, given, sb), |w| loader::choose(None, menu(w), &Asked::default(), &conf));
         (f.no_menu, f.keys, f.disk_first)
     }
@@ -203,6 +203,7 @@ mod tests {
         assert_eq!(menu("psboot.menu=0", "psboot.menu=5", true, ""), (true, true));
         assert_eq!(menu("psboot.menu=x", "psboot.menu=5 psboot.menu=0", false, "timeout 3"), (false, false));
         // A hidden menu has a key, a disabled one none.
+        assert_eq!(menu("psboot.menu=menu-hidden", "", false, "timeout 3"), (false, true));
         assert_eq!(menu("", "quiet", false, ""), (false, true));
         assert_eq!(menu("", "", false, "timeout menu-hidden"), (false, true));
         assert_eq!(menu("", "", false, "timeout menu-disabled"), (false, false));

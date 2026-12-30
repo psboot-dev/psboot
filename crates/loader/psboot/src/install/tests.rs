@@ -426,7 +426,7 @@ impl Screens for Keys {
 
 /// The flow with nothing to try.
 fn flow(k: &mut Keys, i: &dyn Installer, look: &dyn Fn() -> Found, net: Option<&str>) -> Outcome {
-    super::flow(k, i, look, net, None)
+    super::flow(k, i, look, &|| net.map(String::from), None)
 }
 
 fn walk(keys: &[Option<usize>], i: &StandIn, f: Found) -> (Outcome, Keys) {
@@ -461,12 +461,12 @@ fn an_install_from_the_screens() {
         "step 1 (), tiles",
         "Which system? [0]: bazzite | ghcr.io/o/ps5-bazzite:stable, stored on sdb; bluefin | ghcr.io/o/ps5-bluefin:stable, from the network; Another image | ",
         "step 3 (bluefin, )",
-        "Where to install it? [0]: [WD_BLACK SN850X (nvme0n1), M.2 SSD, 2.0 TB] Erase the whole drive | It is blank; \
+        "Where to install it? [0]: [WD_BLACK SN850X (nvme0n1), M.2 SSD, 2.0 TB] Erase the whole drive | Nothing is on it; \
          [SanDisk 3.2Gen1 (sda), USB drive, 32 GB] Erase the whole drive | All on it is erased: ps5boot, ps5root; sdb | \
          USB drive, 64 GB: STORE. Not this one: it has an image store (grey); ",
         "step 4 (bluefin, , WD_BLACK SN850X)",
-        "Check before it starts (Nothing has been written yet. WD_BLACK SN850X (nvme0n1) is blank. Then bluefin \
-         is installed on it.) [2]: System | ghcr.io/o/ps5-bluefin:stable, from the network; File system < ext4 of 3 > | \
+        "Check before it starts (Nothing has been written yet. Nothing is on WD_BLACK SN850X (nvme0n1). Then \
+         bluefin is installed on it.) [2]: System | ghcr.io/o/ps5-bluefin:stable, from the network; File system < ext4 of 3 > | \
          Simple and widely used; [WD_BLACK SN850X (nvme0n1), M.2 SSD, 2.0 TB] Drive | ",
         "; Erase the M.2 SSD and install | This cannot be undone",
         "File system < btrfs of 3 > | Has snapshots and compression",
@@ -502,7 +502,7 @@ fn a_desktop_picked() {
         "Which desktop? [0]: GNOME | quay.io/o/silver:1, from the network; KDE Plasma | quay.io/o/kin:1, from the network",
         "step 3 (Fedora, KDE Plasma)",
         "Which desktop? [1]",
-        "Check before it starts (Nothing has been written yet. WD_BLACK SN850X (nvme0n1) is blank. Then Fedora (KDE Plasma) is",
+        "Check before it starts (Nothing has been written yet. Nothing is on WD_BLACK SN850X (nvme0n1). Then Fedora (KDE Plasma) is",
         "Desktop | KDE Plasma",
         "Which desktop? [1]",
         "Which system? [0]",
@@ -562,6 +562,23 @@ fn without_a_network() {
         "tell No network",
         "Which system? [0]",
     ]);
+}
+
+/// The cable plugged in after the message: the same line goes on.
+#[test]
+fn a_network_that_comes_later() {
+    let i = StandIn::default();
+    let asked = std::cell::Cell::new(0);
+    let net = || {
+        asked.set(asked.get() + 1);
+        (asked.get() > 2).then(|| "eth0".to_string())
+    };
+    // bazzite three times.
+    let mut k = Keys::new(&[Some(0), Some(0), Some(0), None, None]);
+    let look = looks(vec![Found { layouts: vec![], ..found() }]);
+    assert_eq!(super::flow(&mut k, &i, &look, &net, None), Outcome::Nothing);
+    k.saw(&["(grey)", "tell No network", "(grey)", "stable, from the network", "Where to install it?"]);
+    assert_eq!(k.seen.iter().filter(|s| s.starts_with("tell")).count(), 1);
 }
 
 /// It is refused on the check, before the drive is erased.
@@ -765,7 +782,10 @@ mod try_linux {
             booted.push(format!("{} from {}", t.live.image, t.layout.dev));
             "no kexec here".to_string()
         };
-        assert_eq!(crate::install::flow(&mut k, i, &looks(f), Some("eth0"), Some(&mut boot)), Outcome::Nothing);
+        assert_eq!(
+            crate::install::flow(&mut k, i, &looks(f), &|| Some("eth0".into()), Some(&mut boot)),
+            Outcome::Nothing
+        );
         assert!(i.started.lock().unwrap().is_empty());
         (k, booted)
     }
@@ -865,11 +885,11 @@ mod try_linux {
     #[test]
     fn no_download_without_a_network() {
         let i = StandIn { stores: true, ..Default::default() };
-        let screens = |net| {
+        let screens = |net: Option<&str>| {
             let mut k = Keys::new(&[Some(0), None, None]);
             let mut boot = |_: &Try| -> String { panic!("nothing to boot") };
             let look = || Found { layouts: vec![stored("sdx", &d('a'), "bazzite")], ..found() };
-            crate::install::flow(&mut k, &i, &look, net, Some(&mut boot));
+            crate::install::flow(&mut k, &i, &look, &|| net.map(String::from), Some(&mut boot));
             k.seen.join("\n")
         };
         assert!(screens(Some("eth0")).contains("Try without installing | In memory, once it is downloaded"));
@@ -887,7 +907,7 @@ mod try_linux {
         let i = StandIn { script: "sleep 0.2; exit 1".into(), stores: true, ..Default::default() };
         let mut k = Keys { cancel: true, stop: true, ..Keys::new(&[Some(0), Some(4), Some(1), None, None]) };
         let mut boot = |_: &Try| -> String { panic!("nothing to boot") };
-        crate::install::flow(&mut k, &i, &looks(vec![found()]), None, Some(&mut boot));
+        crate::install::flow(&mut k, &i, &looks(vec![found()]), &|| None, Some(&mut boot));
         assert!(*i.cancelled.lock().unwrap());
         k.saw(&["watch Making bazzite ready to try on STORE on sdb: Stop the download", "confirm Stop the download?"]);
         // A store on the partition psboot was started from is not made ready there.

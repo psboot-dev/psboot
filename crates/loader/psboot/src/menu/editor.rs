@@ -2,6 +2,7 @@
 use super::{At, console};
 use crate::boot::Edited;
 use crate::{Opts, bls, disk, log, plugins, policy, title, typed, ui};
+use psboot_formats::loader::THIS_BOOT;
 use psboot_rt::MNT;
 use std::path::Path;
 
@@ -34,7 +35,7 @@ pub(super) fn edit(o: &Opts, args: &[String], a: &At) -> Option<Edited> {
     let (title, had, mut lines) = to_edit(o, args, a)?;
     log!("editing {title}");
     let console = console();
-    let mut note = "For this boot only".to_string();
+    let mut note = THIS_BOOT.to_string();
     let edited = loop {
         let complete = |before: &str| typed::complete(before, Path::new(MNT));
         match ui::edit_entry(self::title(), &title, &note, &lines, console.is_some(), &complete) {

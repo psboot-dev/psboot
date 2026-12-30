@@ -35,7 +35,7 @@ pub trait Installer: Sync {
     /// Starts an install by `settings` (psboot_images::settings' lines), on psboot's network interface `net` when it
     /// has one: its log comes on the child's stdout and stderr, and it exits 0 once installed.
     fn start(&self, settings: &str, net: Option<&str>) -> Result<Child, String>;
-    /// The running install or store stops at its next safe point.
+    /// The running install, store or tool download stops at its next safe point.
     fn cancel(&self);
     /// Whether it has a store command ([`Installer::store`]); without one, nothing is saved on a drive.
     fn stores(&self) -> bool {

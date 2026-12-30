@@ -5,7 +5,7 @@ use super::items::{Found, items, listed};
 use super::{LINKS, SETTINGS, console, notes, shell, versions};
 use crate::{Picked, Place, Root, Want, bli, keep, log, themes, ui};
 use psboot_core::{config, option};
-use psboot_formats::loader::{DISABLED, FOREVER, SAVED, is_saved, timeout_text};
+use psboot_formats::loader::{DISABLED, FOREVER, SAVED, is_saved, menu_option, timeout_text};
 use psboot_rt::efivar;
 
 const START: &str = "Startup";
@@ -136,27 +136,22 @@ const MENU: &str = "psboot.menu";
 
 /// psboot.menu= on the kernel's command line, but for psboot-stub's own word after a key.
 fn kernel_menu() -> Option<u64> {
-    psboot_rt::kernel_option("menu").and_then(|v| v.parse().ok()).filter(|s| *s != FOREVER)
+    psboot_rt::kernel_option("menu").and_then(|v| menu_option(&v)).filter(|s| *s != FOREVER)
 }
 
 /// psboot.menu= in psboot/config.
 fn config_menu() -> Option<u64> {
-    psboot_rt::option_in(&config::words().join(" "), "menu").and_then(|v| v.parse().ok())
+    psboot_rt::option_in(&config::words().join(" "), "menu").and_then(|v| menu_option(&v))
 }
 
-/// The wait that psboot.menu= of `secs` is, whose 0 is no menu, whatever is held.
-fn wait_of(secs: u64) -> u64 {
-    if secs == 0 { DISABLED } else { secs }
-}
-
-/// The psboot.menu= for a wait; none for the hidden menu, which it has no word for.
-fn word_of(wait: u64) -> Option<String> {
-    (wait > 0).then(|| format!("{MENU}={}", if wait == DISABLED { 0 } else { wait }))
+/// The psboot.menu= for a wait, whose 0 would be no menu.
+fn word_of(wait: u64) -> String {
+    format!("{MENU}={}", if wait == 0 { "menu-hidden".into() } else { timeout_text(wait) })
 }
 
 /// Seconds the menu waits at each boot: psboot.menu= comes first.
 fn wait_now() -> u64 {
-    config_menu().or_else(kernel_menu).map_or_else(bli::timeout_now, wait_of)
+    config_menu().or_else(kernel_menu).unwrap_or_else(bli::timeout_now)
 }
 
 fn waits(secs: u64) -> String {
@@ -169,10 +164,9 @@ fn waits(secs: u64) -> String {
     }
 }
 
-/// The waits to pick from, with the one of `now`; `hidden`: the hidden menu that a key shows can be kept.
-fn waits_from(now: u64, hidden: bool) -> Vec<u64> {
+/// The waits to pick from, with the one of `now`.
+fn waits_from(now: u64) -> Vec<u64> {
     let mut all = vec![0, 3, 5, 10, 30, FOREVER];
-    all.retain(|s| *s > 0 || hidden);
     if let Err(at) = all.binary_search(&now) {
         all.insert(at, now);
     }
@@ -182,16 +176,15 @@ fn waits_from(now: u64, hidden: bool) -> Vec<u64> {
 /// Kept in LoaderConfigTimeout, with psboot/config's psboot.menu= out of its way. Without EFI variables, or with
 /// psboot.menu= on the kernel's command line, in psboot/config's.
 fn wait() {
-    let (now, fixed) = (wait_now(), kernel_menu().is_some());
-    let vars = !fixed && efivar::there();
-    // Without variables the hidden menu is what no word leaves, unless loader.conf has another wait.
-    let all = waits_from(now, vars || !fixed && bli::timeout_now() == 0);
+    let now = wait_now();
+    let vars = kernel_menu().is_none() && efivar::there();
+    let all = waits_from(now);
     let said = |s: &u64| if *s == 0 { "A key held as the computer starts shows it" } else { "" };
     let shown: Vec<_> = all.iter().map(|s| (waits(*s), said(s))).collect();
     let Some(i) = one("Boot menu", &shown, all.iter().position(|s| *s == now)) else { return };
     let secs = all[i];
     log!("menu: {}", waits(secs));
-    let word = word_of(secs).filter(|_| !vars);
+    let word = (!vars).then(|| word_of(secs));
     let mut kept = if vars && config_menu().is_none() { Ok(()) } else { keep::save(&[(MENU, word)]) };
     if vars && kept.is_ok() {
         kept = bli::put(&[("LoaderConfigTimeout", Some(&timeout_text(secs)))]);
@@ -328,19 +321,12 @@ mod tests {
 
     #[test]
     fn the_waits() {
-        assert_eq!(waits_from(5, true), [0, 3, 5, 10, 30, FOREVER]);
-        assert_eq!(waits_from(7, false), [3, 5, 7, 10, 30, FOREVER]);
-        assert_eq!(waits_from(DISABLED, true), [0, 3, 5, 10, 30, DISABLED, FOREVER]);
-        for s in waits_from(DISABLED, true) {
+        assert_eq!(waits_from(5), [0, 3, 5, 10, 30, FOREVER]);
+        assert_eq!(waits_from(DISABLED), [0, 3, 5, 10, 30, DISABLED, FOREVER]);
+        for s in waits_from(DISABLED) {
             assert_eq!(psboot_formats::loader::timeout(&timeout_text(s)), Some(s));
+            assert_eq!(word_of(s).strip_prefix("psboot.menu=").and_then(menu_option), Some(s));
         }
-    }
-
-    #[test]
-    fn no_menu_is_not_the_hidden_one() {
-        assert_eq!([0, 5, FOREVER].map(wait_of), [DISABLED, 5, FOREVER]);
-        assert_eq!(word_of(0), None);
-        assert_eq!([DISABLED, 5].map(|s| word_of(s).unwrap()), ["psboot.menu=0", "psboot.menu=5"]);
     }
 
     #[test]

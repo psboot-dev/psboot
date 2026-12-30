@@ -96,7 +96,7 @@ fn ui_items(items: &[Line]) -> Vec<ui::Item> {
         section: l.section.into(),
         drive: l.drive.clone(),
         parts: l.parts.clone(),
-        marks: if l.warn { vec!["warning"] } else { vec![] },
+        warn: l.warn,
         picks: l.picks.clone(),
         pick: l.pick,
         ..Default::default()

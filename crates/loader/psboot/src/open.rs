@@ -53,7 +53,7 @@ fn asked() -> Option<Asked> {
 /// and for a word it does not know, None.
 fn apply_to(o: &mut Opts, asked: Option<Asked>, again: bool) {
     (o.on, o.entry, o.menu) = match asked {
-        Some(Asked { open: Open::Boot, part, id }) if !again => (part, Some(id), Some(0)),
+        Some(Asked { open: Open::Boot, part, id }) if !again => (part, Some(id), Some(bli::DISABLED)),
         _ => (None, None, Some(bli::FOREVER)),
     };
 }
@@ -113,9 +113,9 @@ mod tests {
             (o.on, o.entry, o.menu)
         };
         let id = |s: &str| Some(s.to_string());
-        assert_eq!(of("boot:a-1/b.conf", false), (id("PARTUUID=a-1"), id("b.conf"), Some(0)));
+        assert_eq!(of("boot:a-1/b.conf", false), (id("PARTUUID=a-1"), id("b.conf"), Some(bli::DISABLED)));
         assert_eq!(of("boot:a-1/b.conf", true), (None, None, Some(bli::FOREVER)));
-        assert_eq!(of("boot:auto-efi-shell", false), (None, id("auto-efi-shell"), Some(0)));
+        assert_eq!(of("boot:auto-efi-shell", false), (None, id("auto-efi-shell"), Some(bli::DISABLED)));
         assert_eq!(of("edit:a-1/b.conf", false), (None, None, Some(bli::FOREVER)));
         assert_eq!(of("advanced", false), (None, None, Some(bli::FOREVER)));
         assert_eq!(of("shell:a-1/b.conf", false), (None, None, Some(bli::FOREVER)));

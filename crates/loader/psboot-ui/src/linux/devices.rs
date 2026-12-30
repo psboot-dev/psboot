@@ -165,11 +165,6 @@ pub fn held(from: Listening) -> Option<Option<bind::Hot>> {
     })
 }
 
-/// Whether [`held`] finds a key.
-pub fn key_held() -> bool {
-    held(listen()).is_some()
-}
-
 /// Whether a key or a pad's button is down now, without waiting: a keyboard that came after [`held`] looked.
 pub fn key_down() -> bool {
     inputs().iter().any(|f| {

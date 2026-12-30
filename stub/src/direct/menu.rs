@@ -22,7 +22,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 use core::ptr::null;
 use psboot_formats::bls::{Entry, System, kept_as, loader_id_by, options, root_of};
-use psboot_formats::loader::{self, ASK_SETUP, FOREVER, MENU_LEFT, NO_SETUP, SIGNED_ONLY, UNLOCK, open};
+use psboot_formats::loader::{self, ASK_SETUP, FOREVER, MENU_LEFT, NO_SETUP, SIGNED_ONLY, THIS_BOOT, UNLOCK, open};
 use psboot_formats::look::{self, Look, Looks};
 use psboot_formats::programs::{self, OSX, POWEROFF, REBOOT, SHELL, TO_SETUP};
 use psboot_formats::uki::LINUX;
@@ -749,7 +749,7 @@ impl Up<'_> {
         let pass = unsafe { super::here(self.st, self.bs, li, asks) }.map(|h| h.options.pass).unwrap_or_default();
         let had = edit::files(&on.root, of);
         let mut lines = edit::lines(&on.root, of, &had, &pass);
-        let mut note = String::from("For this boot only");
+        let mut note = String::from(THIS_BOOT);
         loop {
             let complete = |before: &str| edit::complete(self.bs, &on.root, before);
             let ui::Edited::Boot(l) = ui::edit_entry(TITLE, &r.title, &note, &lines, false, &complete) else {

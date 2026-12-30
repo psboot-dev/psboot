@@ -15,8 +15,8 @@ says so of these:
 - the `beep` of psboot's Linux is silent under Secure Boot
 - the EFI variables that a factory reset asks to erase (`LoaderFactoryResetVariables`) are psboot's own too; under
   U-Boot, and without a keyboard to confirm it with, none are
-- Secure Boot keys whose `PK.auth` has no signature are enrolled only [without psboot's Linux](#without-psboots-linux),
-  which refuses them: Linux cannot turn on the firmware's custom mode
+- Secure Boot keys whose `PK.auth` has no signature are enrolled by psboot-stub alone; the menu of psboot's Linux refuses
+  them: Linux cannot turn on the firmware's custom mode
 - a UKI's profile with `CONFIRM=` asks for an arrow key and Enter, not for `YES` to be typed
 - `r` and `R` are keys of psboot-stub's menu only: that of psboot's Linux keeps the mode the kernel got. With the menu a
   picture, most firmwares' console modes look the same

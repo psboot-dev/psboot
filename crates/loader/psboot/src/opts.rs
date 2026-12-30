@@ -1,5 +1,5 @@
 use crate::{Plugin, Want, bli, cmdline, kexec, log, plugins};
-use psboot_formats::loader::passed;
+use psboot_formats::loader::{menu_option, passed};
 use std::fs;
 
 /// What may change what boots. Locked down (Secure Boot) kexec takes only signed kernels, which boot as they
@@ -52,10 +52,10 @@ pub struct Opts {
     /// What the menu starts on, the first of them there is: LoaderEntryPreferred, LoaderEntryDefault and
     /// loader.conf's ([`bli`]).
     pub(crate) default: Vec<Want>,
-    /// Seconds the boot menu waits; 0: no menu, [`bli::FOREVER`]: no countdown; none: nothing says yet, and
-    /// [`bli::apply`] makes it systemd-boot's own, the hidden menu.
+    /// Seconds the boot menu waits; [`bli::DISABLED`]: no menu, [`bli::FOREVER`]: no countdown, 0: the hidden menu; none:
+    /// nothing says yet. [`bli::apply`] makes it what the boot does, 0 for either without a menu.
     pub(crate) menu: Option<u64>,
-    /// The 0 is systemd-boot's timeout, not psboot.menu=: a key held as psboot starts shows the menu.
+    /// The 0 is the hidden menu ([`bli::apply`]): a key held as psboot starts shows it.
     pub(crate) hidden: bool,
     pub wait: Option<u64>,
     pub(crate) shell: bool,
@@ -94,7 +94,7 @@ fn parsed(all: &str, unsigned: usize, added: usize, shell: bool) -> Opts {
             _ if stub.contains(&n) => {}
             (Some("root"), Some(v)) => o.root = Some(v.into()),
             (Some("entry"), Some(v)) => o.entry = Some(v.into()),
-            (Some("menu"), Some(v)) => o.menu = v.parse().ok().or(o.menu),
+            (Some("menu"), Some(v)) => o.menu = menu_option(v).or(o.menu),
             (Some("wait"), Some(v)) => o.wait = v.parse().ok(),
             (Some("shell"), v) => o.shell = psboot_rt::switch(v).map_or(o.shell, |on| on && shell),
             (Some(_), _) => {}

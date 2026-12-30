@@ -27,8 +27,6 @@ pub const SIGNED: &str = "signed";
 
 /// The menu was shown before, by this initramfs.
 pub const AGAIN: &str = "/tmp/psboot-again";
-/// The Secure Boot keys named "auto" had their one try at being enrolled, by this initramfs.
-pub const ENROLLING: &str = "/tmp/psboot-enrolling";
 /// An empty initramfs.
 pub const NO_INITRD: &str = "/tmp/psboot-no-initrd";
 pub const TYPED_INITRDS: &str = "/tmp/psboot-typed-initrds";

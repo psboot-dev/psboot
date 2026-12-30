@@ -23,7 +23,7 @@ mod stdin;
 mod tty;
 
 pub(crate) use devices::{Inputs, Term};
-pub use devices::{Listening, ahead, held, key_down, key_held, listen};
+pub use devices::{Listening, ahead, held, key_down, listen};
 pub(crate) use pixels::Pixels;
 pub use psboot_core::option;
 pub(crate) use std::fs::File as Tty;

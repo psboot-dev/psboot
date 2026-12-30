@@ -1,5 +1,4 @@
-//! Secure Boot keys from loader/keys/, enrolled while the firmware is in setup mode as systemd-boot does it, where
-//! psboot's Linux is not there to.
+//! Secure Boot keys from loader/keys/, enrolled while the firmware is in setup mode as systemd-boot does it.
 use super::menu::{TITLE, ready};
 use crate::asks::Asks;
 use crate::file::{File, names};

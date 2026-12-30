@@ -243,7 +243,7 @@ fn scenes() -> String {
         })
         .into();
     let asked: Vec<Item> = question.iter().map(|i| Item { root: String::new(), ..i.clone() }).collect();
-    let destroys = "All of it goes: EFI system partition, Microsoft reserved partition, Windows, Windows RE, Data, \
+    let destroys = "All on it is erased: EFI system partition, Microsoft reserved partition, Windows, Windows RE, Data, \
                     Fedora Linux 43 (Workstation Edition), Fedora Silverblue 43. Then bluefin is installed.";
     let all = [(1920, 1080), (1280, 720), (3840, 2160), (3024, 1964)];
     let two = [(1920, 1080), (1280, 720)];
@@ -643,7 +643,7 @@ fn check() -> Vec<Item> {
         row("Desktop", "GNOME"),
         Item { picks: systems.into(), ..row("File system", "ext4") },
         Item { drive: Some(drive), root: sub.into(), ..row("Drive", "The whole drive") },
-        Item { marks: vec!["warning"], root: "This cannot be undone".into(), ..row("Erase the drive and install", "") },
+        Item { warn: true, root: "This cannot be undone".into(), ..row("Erase the drive and install", "") },
     ]
 }
 
@@ -707,7 +707,7 @@ fn the_steps_of_an_install() {
                     screens::frame(&mut d, &mut f, &mut cache, &t, title, items, *sel, None, &[], *bar, *keys);
                     (0..d.px.len()).filter(|&i| d.px[i] != c.px[i]).map(|i| ((i % w) as f32, (i / w) as f32)).collect()
                 };
-                let unmarked: Vec<Item> = items.iter().map(|i| Item { marks: vec![], ..i.clone() }).collect();
+                let unmarked: Vec<Item> = items.iter().map(|i| Item { warn: false, ..i.clone() }).collect();
                 let mark: Vec<(f32, f32)> = other(about, &unmarked);
                 let row = l.cells[items.len() - 1].unwrap();
                 let at_end = |&(x, y): &(f32, f32)| row.contains(x, y) && x > row.x + row.w / 2.0;

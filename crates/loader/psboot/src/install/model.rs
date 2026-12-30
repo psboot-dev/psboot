@@ -353,12 +353,8 @@ pub(crate) fn part_title(p: &Part) -> String {
     format!("{} on {}", p.name, model(p.drive))
 }
 
-/// The line under it: its file system, its size, its store, and why it is left out.
+/// The line under it: its file system, its size and its store.
 pub(super) fn part_about(found: &Found, p: &Part) -> String {
     let store = if found.layouts.iter().any(|l| l.dev == p.dev) { "; it has an image store" } else { "" };
-    let line = format!("{}, {}{store}", p.fs, size(p.size));
-    match p.out {
-        Some(why) => format!("{line}. Not this one: {why}"),
-        None => line,
-    }
+    format!("{}, {}{store}", p.fs, size(p.size))
 }
