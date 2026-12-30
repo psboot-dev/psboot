@@ -2,23 +2,16 @@
 //! updates. composefs: composefs= or composefs.digest= names the image, which is the id; the tree is the image
 //! itself, its files' data in the repository's objects.
 //!
-//! Without the `core` feature the crate has no mounting and no `next`, `count` or `reboot`, and does not need
-//! psboot-core, for a program that has none (the PS5's payload).
+//! Without the `core` feature the crate has no Layout and does not need psboot-core, for a program that has none (the
+//! PS5's payload).
 use psboot_formats::bls::stateroot;
 use std::path::{Path, PathBuf};
 
 mod deployment;
 pub use deployment::Deployment;
 #[cfg(feature = "core")]
-pub mod count;
-pub mod counted;
-#[cfg(feature = "core")]
 mod layout;
-#[cfg(feature = "core")]
-pub mod next;
 pub mod origin;
-#[cfg(feature = "core")]
-pub mod reboot;
 
 pub struct Bootc;
 

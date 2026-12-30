@@ -11,8 +11,6 @@ publish.workspace = true
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 libc.workspace = true
 psboot-blk.workspace = true
-# The names a counted entry gets; not the core feature, which mounts and counts in psboot.
-psboot-bootc-layout = { path = "../../install/psboot-bootc-layout", default-features = false }
 psboot-chain.workspace = true
 psboot-core.workspace = true
 psboot-formats.workspace = true

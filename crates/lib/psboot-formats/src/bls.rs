@@ -96,6 +96,25 @@ pub fn next(name: &str) -> Option<String> {
     Some(format!("{base}+{}-{}.{ext}", left.saturating_sub(1), done.saturating_add(1)))
 }
 
+/// The name a counted entry's file gets once its boot is good, as systemd-bless-boot gives it: without the counter.
+#[cfg(feature = "std")]
+pub fn good(file: &Path) -> Option<PathBuf> {
+    let (plain, tries) = counter(file.file_name()?.to_str()?);
+    tries.map(|_| file.with_file_name(plain))
+}
+
+/// The name it gets when it is bad: no tries left, the ones done kept.
+#[cfg(feature = "std")]
+pub fn bad(file: &Path) -> Option<PathBuf> {
+    let (plain, (_, done)) = match counter(file.file_name()?.to_str()?) {
+        (p, Some(t)) => (p, t),
+        _ => return None,
+    };
+    let (base, ext) = plain.rsplit_once('.')?;
+    let to = if done > 0 { format!("{base}+0-{done}.{ext}") } else { format!("{base}+0.{ext}") };
+    Some(file.with_file_name(to))
+}
+
 /// Where type 1 entries are: the first of these on a root that is there, its /boot or an ESP or XBOOTLDR.
 pub const ENTRY_DIRS: [&str; 2] = ["boot/loader/entries", "loader/entries"];
 /// Where type 2 entries (UKIs found on their own) are: every one of these that is there, each file once, where
