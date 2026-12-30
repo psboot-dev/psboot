@@ -115,7 +115,7 @@ pub fn join<P: IntoIterator<Item = u16>>(w: &mut [u16], parts: impl Iterator<Ite
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psboot_chain::ucs2::decode;
+    use psboot_formats::ucs2::decode;
 
     #[test]
     fn arguments_as_systemd_stub_has_them() {

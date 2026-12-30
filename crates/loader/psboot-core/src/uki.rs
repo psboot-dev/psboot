@@ -4,7 +4,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::chid::{self, Machine};
-use psboot_chain::uki::MEASURED;
+use psboot_formats::uki::MEASURED;
 pub use psboot_formats::uki::{Info, decoded, info_at, osrel};
 use psboot_formats::uki::{Section, bad, cmdline, find, profile, sections, text};
 

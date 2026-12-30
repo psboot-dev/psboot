@@ -2,6 +2,7 @@
 //! boot loader.
 use crate::addon::{self, ascii, ends};
 use crate::efi;
+use crate::file::{All, File};
 use crate::text::Path;
 use core::ffi::c_void;
 use core::ptr::null_mut;
@@ -14,21 +15,19 @@ use uefi_raw::{Handle, Status};
 const END: &[u8] = b"x64.efi";
 #[cfg(target_arch = "aarch64")]
 const END: &[u8] = b"aa64.efi";
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-const END: &[u8] = b"\0";
 
 pub unsafe fn load(st: &SystemTable, bs: &BootServices, image: Handle, li: &LoadedImageProtocol, sb: bool) {
     unsafe {
-        let Some(root) = addon::root(bs, li) else { return };
+        let Some(root) = File::root(bs, li.device_handle) else { return };
         let mut dir = Path::new();
         dir.extend(ascii("\\EFI\\systemd\\drivers"));
         let mut started = 0;
-        let (names, all) = addon::list(bs, root, &dir, addon::MAX, |n, dir| !dir && ends(n, END));
-        if all == addon::All::LeftOut {
+        let (names, all) = root.list(bs, &dir, addon::MAX, |n, dir| !dir && ends(n, END));
+        if all == All::LeftOut {
             addon::left_out(st, &dir);
         }
         for p in names.iter() {
-            let Some(h) = addon::one(bs, image, li.device_handle, root, p, sb) else { continue };
+            let Some(h) = addon::one(bs, image, li.device_handle, &root, p, sb) else { continue };
             let mut dli: *mut c_void = null_mut();
             let driver = (bs.handle_protocol)(h, &LoadedImageProtocol::GUID, &mut dli) == Status::SUCCESS
                 && matches!(
@@ -42,7 +41,6 @@ pub unsafe fn load(st: &SystemTable, bs: &BootServices, image: Handle, li: &Load
                 _ => _ = (bs.unload_image)(h),
             }
         }
-        let _ = ((*root).close)(root);
         if started > 0 {
             efi::connect_all(bs);
         }

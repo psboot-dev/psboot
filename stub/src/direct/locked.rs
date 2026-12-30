@@ -2,8 +2,9 @@
 //! from any other partition.
 use super::menu::{TITLE, WATCHDOG, ready};
 use super::{Why, all, given};
-use crate::console::{Asks, has_keyboard};
+use crate::asks::Asks;
 use crate::fs::crypt::{self, Came};
+use crate::key::has_keyboard;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;

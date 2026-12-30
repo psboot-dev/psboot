@@ -177,7 +177,7 @@ mod other_core {
         BASE.store(block as usize, SeqCst);
         ROOM.store(room, SeqCst);
         USED.store(0, SeqCst);
-        let (us, arg) = (time.as_micros() as usize, (&raw mut job).cast());
+        let (us, arg) = (time.as_micros().max(1) as usize, (&raw mut job).cast());
         ON.store(true, SeqCst);
         let s = unsafe { ((*mp).start_one)(mp, on_core, core, null_mut(), us, arg, null_mut()) };
         ON.store(false, SeqCst);

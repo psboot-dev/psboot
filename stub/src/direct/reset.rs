@@ -1,8 +1,9 @@
 //! A factory reset's part of the boot loader, as systemd-boot does it (its efivar-erase.c): once somebody at the machine
 //! agrees, the variables of the boot loader's and systemd's go.
 use super::menu::{TITLE, ready};
-use crate::console::{Asks, has_keyboard};
+use crate::asks::Asks;
 use crate::efi;
+use crate::key::has_keyboard;
 use crate::vars::{self, LOADER};
 use core::ptr::null;
 use psboot_formats::loader::boolean;

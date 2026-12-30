@@ -1,7 +1,7 @@
 //! Secure Boot keys from loader/keys/, enrolled while the firmware is in setup mode as systemd-boot does it, where
 //! psboot's Linux is not there to.
 use super::menu::{TITLE, ready};
-use crate::console::Asks;
+use crate::asks::Asks;
 use crate::file::{File, names};
 use crate::vars::set_as;
 use crate::{efi, vm};

@@ -24,4 +24,5 @@ pub mod psb;
 #[cfg(feature = "seed")]
 pub mod seed;
 pub mod smbios;
+pub mod ucs2;
 pub mod uki;

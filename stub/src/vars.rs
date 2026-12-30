@@ -48,13 +48,13 @@ unsafe fn keyboard_layout(bs: &BootServices) -> Option<Text> {
         if s != Status::BUFFER_TOO_SMALL || (len as usize) < LAYOUT_HEADER {
             return None;
         }
-        let buf = crate::efi::pages(bs, len as usize).ok()?;
+        let mut buf = efi::Pages::new(bs, len as usize).ok()?;
         let mut got = len;
-        if ((*db).keyboard_layout)(db, null_mut(), &mut got, buf) != Status::SUCCESS || got != len {
+        if ((*db).keyboard_layout)(db, null_mut(), &mut got, buf.as_mut_ptr()) != Status::SUCCESS || got != len {
             return None;
         }
         // At the descriptions: a count, then UCS-2 "<language> <description>".
-        let b = core::slice::from_raw_parts(buf, len as usize);
+        let b = &buf[..];
         let off = le32(b, LAYOUT_DESCRIPTIONS)? as usize;
         if le16(b, LAYOUT_LENGTH)? != len || le16(b, off)? == 0 {
             return None;
@@ -197,13 +197,11 @@ unsafe fn set_in<T>(rt: &RuntimeServices, vendor: &Guid, name: &[u16], value: &[
     }
 }
 
-/// Removes `name` (with its NUL), whatever its attributes, when it is there.
-unsafe fn unset(rt: &RuntimeServices, name: &[u16]) {
-    unsafe {
-        let (mut n, mut attr) = (0, VariableAttributes::empty());
-        if (rt.get_variable)(name.as_ptr(), &LOADER, &mut attr, &mut n, null_mut()) == Status::BUFFER_TOO_SMALL {
-            let _ = (rt.set_variable)(name.as_ptr(), &LOADER, VariableAttributes::empty(), 0, null_mut());
-        }
+/// Removes `vendor`'s `name` (with its NUL), whatever its attributes, when it is there.
+unsafe fn delete(rt: &RuntimeServices, vendor: &Guid, name: &[u16]) -> Result<(), Status> {
+    match unsafe { (rt.set_variable)(name.as_ptr(), vendor, VariableAttributes::empty(), 0, null_mut()) } {
+        Status::NOT_FOUND => Ok(()),
+        s => efi::ok(s),
     }
 }
 
@@ -231,7 +229,7 @@ pub unsafe fn forget_earlier(st: &SystemTable, bs: &BootServices) {
 unsafe fn unset_non_volatile(rt: &RuntimeServices, bs: &BootServices, name: &[u16]) {
     unsafe {
         if attributes(rt, bs, name).is_ok_and(|a| a.contains(VariableAttributes::NON_VOLATILE)) {
-            let _ = (rt.set_variable)(name.as_ptr(), &LOADER, VariableAttributes::empty(), 0, null_mut());
+            let _ = delete(rt, &LOADER, name);
         }
     }
 }
@@ -295,7 +293,7 @@ pub unsafe fn direct(st: &SystemTable, bs: &BootServices, entries: &[String], se
 /// Removes what [`direct`] set: the OS did not start, and psboot's Linux does.
 pub unsafe fn undo_direct(st: &SystemTable) {
     for name in ["LoaderEntries", "LoaderEntrySelected", "LoaderBootCountPath", "LoaderTimeExecUSec"] {
-        unsafe { unset(&*st.runtime_services, &ucs2(name)) };
+        let _ = unsafe { delete(&*st.runtime_services, &LOADER, &ucs2(name)) };
     }
 }
 
@@ -304,7 +302,7 @@ pub const MENU_ONCE: &str = "LoaderConfigTimeoutOneShot";
 
 /// LoaderEntryOneShot was taken.
 pub unsafe fn forget_one_shot(st: &SystemTable) {
-    unsafe { unset(&*st.runtime_services, &ucs2("LoaderEntryOneShot")) };
+    let _ = unsafe { delete(&*st.runtime_services, &LOADER, &ucs2("LoaderEntryOneShot")) };
 }
 
 /// For a boot loader that starts from here: it boots its own `entry`, without its menu. For this boot only.
@@ -312,8 +310,9 @@ pub unsafe fn one_shot(st: &SystemTable, entry: &str) {
     for (name, text) in [("LoaderEntryOneShot", entry), (MENU_ONCE, "menu-disabled")] {
         // One that is there may be non-volatile, and is not to be set as another.
         unsafe {
-            let _ = keep(st, name, None);
-            set(&*st.runtime_services, &ucs2(name), &ucs2(text), true);
+            let (rt, name) = (&*st.runtime_services, ucs2(name));
+            let _ = delete(rt, &LOADER, &name);
+            set(rt, &name, &ucs2(text), true);
         }
     }
 }
@@ -330,16 +329,9 @@ const KEPT: VariableAttributes = VariableAttributes::NON_VOLATILE
 
 /// Sets the loader's `name`, which outlives this boot, or without a `text` removes it if it is there.
 pub unsafe fn keep(st: &SystemTable, name: &str, text: Option<&str>) -> Result<(), Status> {
-    let (name, text) = (ucs2(name), text.map(ucs2).unwrap_or_default());
-    let attr = match text.is_empty() {
-        true => VariableAttributes::empty(),
-        false => KEPT,
-    };
-    let set = unsafe { (*st.runtime_services).set_variable };
-    match unsafe { set(name.as_ptr(), &LOADER, attr, size_of_val(&text[..]), text.as_ptr().cast()) } {
-        Status::NOT_FOUND if text.is_empty() => Ok(()),
-        s => efi::ok(s),
-    }
+    let (rt, name) = (unsafe { &*st.runtime_services }, ucs2(name));
+    let Some(text) = text.map(ucs2) else { return unsafe { delete(rt, &LOADER, &name) } };
+    efi::ok(unsafe { (rt.set_variable)(name.as_ptr(), &LOADER, KEPT, size_of_val(&text[..]), text.as_ptr().cast()) })
 }
 
 /// Sets `vendor`'s variable `name`.
@@ -382,7 +374,7 @@ pub unsafe fn added(st: &SystemTable, words: Option<&[u8]>) -> bool {
     unsafe {
         let rt = &*st.runtime_services;
         let name = b"StubOptionsAdded\0".map(u16::from);
-        let _ = (rt.set_variable)(name.as_ptr(), &efi::PSBOOT, VariableAttributes::empty(), 0, null_mut());
+        let _ = delete(rt, &efi::PSBOOT, &name);
         words.is_some_and(|w| set_in(rt, &efi::PSBOOT, &name, Text::new().ascii(w).get(), true))
     }
 }
@@ -566,7 +558,7 @@ pub unsafe fn export(
         let (role, leftover) = role(attributes(rt, bs, &info));
         let role = if alone { Role::Loader } else { role };
         if leftover {
-            unset(rt, &info);
+            let _ = delete(rt, &LOADER, &info);
         }
         let loader = role == Role::Loader;
         if loader {
@@ -586,7 +578,7 @@ pub unsafe fn export(
                 set(rt, &b"LoaderTimeInitUSec\0".map(u16::from), Text::new().num(c.usec(Some(start)), 1).get(), true);
                 CLOCK = Some(c);
             }
-            unset(rt, &b"LoaderTimeExecUSec\0".map(u16::from));
+            let _ = delete(rt, &LOADER, &b"LoaderTimeExecUSec\0".map(u16::from));
             // shim keeps its protocol for the addons when this image starts the kernel.
             if efi::locate::<c_void>(bs, &SHIM_LOCK).is_some() {
                 let attr = VariableAttributes::BOOTSERVICE_ACCESS | VariableAttributes::RUNTIME_ACCESS;

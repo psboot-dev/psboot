@@ -1,5 +1,6 @@
 //! Files of a partition the firmware can read, closed when dropped.
-use crate::addon::{self, All, ascii};
+use crate::addon::{self, ascii};
+use crate::efi::{self, PAGE, Pages};
 use crate::text::Path;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -8,12 +9,12 @@ use core::ffi::c_void;
 use core::ptr::null_mut;
 use psboot_formats::io;
 use psboot_formats::uki::Source;
-use uefi_raw::protocol::file_system::{FileAttribute, FileInfo, FileMode, FileProtocolV1};
+use uefi_raw::protocol::file_system::{FileAttribute, FileInfo, FileMode, FileProtocolV1, SimpleFileSystemProtocol};
 use uefi_raw::table::boot::BootServices;
 use uefi_raw::{Handle, Status};
 
 /// Where EFI_FILE_INFO's name starts.
-pub const NAME: usize = core::mem::offset_of!(FileInfo, file_name);
+const NAME: usize = core::mem::offset_of!(FileInfo, file_name);
 
 pub struct File(*mut FileProtocolV1);
 
@@ -33,11 +34,14 @@ pub fn path(path: &str) -> Option<Path> {
 impl File {
     /// The root directory of the file system on `device`.
     pub unsafe fn root(bs: &BootServices, device: Handle) -> Option<File> {
-        unsafe { addon::root_of(bs, device) }.map(File)
-    }
-
-    pub fn raw(&self) -> *mut FileProtocolV1 {
-        self.0
+        if device.is_null() {
+            return None;
+        }
+        unsafe {
+            let fs = efi::protocol::<SimpleFileSystemProtocol>(bs, device, &SimpleFileSystemProtocol::GUID)?;
+            let mut root = null_mut();
+            (((*fs).open_volume)(fs, &mut root) == Status::SUCCESS).then(|| File(root))
+        }
     }
 
     fn open_as(&self, path: &Path, mode: FileMode) -> Result<File, Status> {
@@ -101,6 +105,21 @@ impl File {
         Some(b)
     }
 
+    /// The whole of it.
+    pub fn pages<'a>(&self, bs: &'a BootServices) -> Option<Pages<'a>> {
+        let (f, mut len) = (self.0, 0);
+        unsafe {
+            if ((*f).set_position)(f, u64::MAX) != Status::SUCCESS
+                || ((*f).get_position)(f, &mut len) != Status::SUCCESS
+            {
+                return None;
+            }
+            let mut buf = Pages::new(bs, len as usize).ok()?;
+            let _ = ((*f).set_position)(f, 0);
+            (efi::fill(f, &mut buf) == Ok(len as usize)).then_some(buf)
+        }
+    }
+
     /// Its text, of `max` bytes at most.
     pub fn text(&mut self, max: u64) -> Option<String> {
         String::from_utf8(self.read(max)?).ok()
@@ -133,6 +152,74 @@ impl File {
             ((*self.0).set_info)(self.0, &FileInfo::ID, len, p.cast::<c_void>()) == Status::SUCCESS
                 && ((*self.0).flush)(self.0) == Status::SUCCESS
         }
+    }
+
+    /// The paths of the files in `dir` that `keep` takes (the name, and whether it is a directory), hidden ones aside, the
+    /// first `max` of them in name order; none where there is no `dir`.
+    pub fn list(
+        &self,
+        bs: &BootServices,
+        dir: &Path,
+        max: usize,
+        keep: impl Fn(&[u16], bool) -> bool,
+    ) -> (Vec<Path>, All) {
+        let d = match self.open_as(dir, FileMode::READ) {
+            Ok(d) => d,
+            Err(Status::NOT_FOUND) => return (vec![], All::Taken),
+            Err(_) => return (vec![], All::Unread),
+        };
+        let Ok(mut info) = Pages::new(bs, PAGE) else { return (vec![], All::Unread) };
+        let info = info.as_mut_ptr();
+        let (mut names, mut all) = (vec![], All::Taken);
+        loop {
+            let mut size = PAGE;
+            let read = unsafe { ((*d.0).read)(d.0, &mut size, info as *mut c_void) } == Status::SUCCESS;
+            if !read || size <= NAME {
+                if !read || size != 0 {
+                    all = All::Unread;
+                }
+                break;
+            }
+            let name = unsafe { core::slice::from_raw_parts(info.add(NAME) as *const u16, (size - NAME) / 2) };
+            let name = &name[..name.iter().position(|&c| c == 0).unwrap_or(name.len())];
+            let is_dir = unsafe { (*(info as *const FileInfo)).attribute }.contains(FileAttribute::DIRECTORY);
+            let mut p = Path::new();
+            // Hidden: `.`, `..` and what macOS leaves on a FAT, a `._<name>` beside each file it writes.
+            if name.first() == Some(&(b'.' as u16)) || !keep(name, is_dir) {
+                continue;
+            }
+            if !p.extend(dir.chars().iter().copied().chain(ascii("\\")).chain(name.iter().copied())).whole() {
+                all = All::Unread;
+            } else if names.len() < max {
+                names.push(p);
+            } else {
+                smallest(&mut names, p);
+                if all == All::Taken {
+                    all = All::LeftOut;
+                }
+            }
+        }
+        names.sort_unstable_by(|x, y| x.chars().cmp(y.chars()));
+        (names, all)
+    }
+}
+
+/// Whether [`File::list`] has all there are.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum All {
+    Taken,
+    /// More than asked for.
+    LeftOut,
+    /// The directory is there and does not read whole, or a path is too long.
+    Unread,
+}
+
+/// `p` in place of the largest of `names` when it is smaller.
+fn smallest(names: &mut [Path], p: Path) {
+    if let Some(max) = names.iter_mut().max_by(|x, y| x.chars().cmp(y.chars()))
+        && p.chars() < max.chars()
+    {
+        *max = p;
     }
 }
 
@@ -171,7 +258,7 @@ pub fn found(
     p.extend(ascii(dir));
     let text = |n: &[u16]| String::from_utf16(n);
     let keep = |n: &[u16], is_dir: bool| text(n).map_or(true, |n| keep(&n, is_dir));
-    let (paths, all) = unsafe { addon::list(bs, root.raw(), &p, max, keep) };
+    let (paths, all) = root.list(bs, &p, max, keep);
     let names: Vec<String> = paths.iter().filter_map(|f| text(&f.chars()[dir.len() + 1..]).ok()).collect();
     let all = all == All::Taken && names.len() == paths.len();
     (names, all)
@@ -180,6 +267,7 @@ pub fn found(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::addon::MAX;
 
     #[test]
     fn paths_as_the_firmware_takes_them() {
@@ -187,5 +275,15 @@ mod tests {
         assert_eq!(p("/ostree/a/vmlinuz").as_deref(), Some("\\ostree\\a\\vmlinuz"));
         assert_eq!([p("/a/../b"), p("..\\b"), p(&"a".repeat(300))], [None, None, None]);
         assert!(p("/a..b/..c").is_some());
+    }
+
+    #[test]
+    fn the_first_names_are_kept_whatever_the_directory_order() {
+        let path = |i: usize| *Path::new().ascii(format!("{:02}.addon.efi", (i * 17) % 45).as_bytes());
+        let mut names: Vec<Path> = (0..MAX).map(path).collect();
+        (MAX..45).for_each(|i| smallest(&mut names, path(i)));
+        let mut got: Vec<String> = names.iter().map(|p| String::from_utf16_lossy(p.chars())).collect();
+        got.sort();
+        assert_eq!(got, (0..MAX).map(|i| format!("{i:02}.addon.efi")).collect::<Vec<_>>());
     }
 }
