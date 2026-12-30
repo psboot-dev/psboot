@@ -40,7 +40,7 @@ impl Vars<'_> {
 
     /// Its data, after the attributes.
     pub fn get(&self, name: &str) -> Option<Vec<u8>> {
-        psboot_plugin::read_file(&self.path(name), 1 << 16).ok()?.get(4..).map(<[u8]>::to_vec)
+        host::read_file(&self.path(name), 1 << 16).ok()?.get(4..).map(<[u8]>::to_vec)
     }
 
     /// One write, as efivarfs wants it.
@@ -181,7 +181,7 @@ pub fn restart_after(set: impl FnOnce() -> Result<String, String>) -> String {
 }
 
 fn read(p: &str) -> Option<String> {
-    String::from_utf8(psboot_plugin::read_file(p, usize::MAX).ok()?).ok()
+    String::from_utf8(host::read_file(p, usize::MAX).ok()?).ok()
 }
 
 /// Its entries' names, without . and ..

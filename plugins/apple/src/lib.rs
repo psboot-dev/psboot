@@ -7,11 +7,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 mod apfs;
-mod auto;
 mod nvram;
 
 use psboot_efiboot as efi;
-use psboot_plugin::{self as host, Item, Os, Picked, Place, Root};
+use psboot_plugin::{self as host, Item, Lock, Os, Picked, Place, Root};
 use rustix::fs::{Mode, OFlags};
 use rustix::ioctl::{Setter, ioctl, opcode};
 
@@ -36,26 +35,47 @@ struct Found {
 /// The Boot Loader Interface's name for macOS: systemd-boot's.
 const ID: &str = "auto-osx";
 
-struct Apple(auto::Cached<Vec<Found>>);
+/// The `n`th macOS as the Boot Loader Interface names it: [`ID`], then `auto-osx-2`.
+fn auto_id(n: usize) -> String {
+    if n == 0 { ID.into() } else { format!("{ID}-{}", n + 1) }
+}
 
-static APPLE: Apple = Apple(auto::Cached::new());
+/// The `n` whose [`auto_id`] is `id`.
+fn auto_index(id: &str) -> Option<usize> {
+    let rest = id.strip_prefix(ID)?;
+    let n = match rest.strip_prefix('-') {
+        None if rest.is_empty() => 0,
+        Some(k) => k.parse::<usize>().ok()?.checked_sub(1)?,
+        None => return None,
+    };
+    (auto_id(n) == id).then_some(n)
+}
+
+/// The systems found, kept until the next scan.
+struct Apple(Lock<Option<Vec<Found>>>);
+
+static APPLE: Apple = Apple(Lock::new(None));
 
 psboot_plugin::plugin!(APPLE);
 
 impl Apple {
+    /// Looked for outside the lock.
     fn found(&self) -> Vec<Found> {
-        self.0.get(|| {
-            look().unwrap_or_else(|why| {
-                host::log(&format!("apple: no macOS in the menu: {why}"));
-                Vec::new()
-            })
-        })
+        if let Some(found) = self.0.with(|f| f.clone()) {
+            return found;
+        }
+        let found = look().unwrap_or_else(|why| {
+            host::log(&format!("apple: no macOS in the menu: {why}"));
+            Vec::new()
+        });
+        self.0.with(|f| *f = Some(found.clone()));
+        found
     }
 }
 
 impl host::Plugin for Apple {
     fn scanned(&self, _roots: &[Root]) {
-        self.0.clear();
+        self.0.with(|f| *f = None);
     }
 
     fn items(&self, place: Place) -> Vec<Item> {
@@ -63,7 +83,7 @@ impl host::Plugin for Apple {
             return Vec::new();
         }
         let item = |(n, f): (usize, &Found)| Item {
-            id: auto::auto_id(ID, n),
+            id: auto_id(n),
             title: f.group.name.clone(),
             sub: f.dev.trim_start_matches("/dev/").into(),
             icon: "macos".into(),
@@ -75,7 +95,7 @@ impl host::Plugin for Apple {
 
     fn picked(&self, _place: Place, id: &str) -> Picked {
         let found = self.found();
-        let Some(f) = auto::auto_index(ID, id).and_then(|n| found.get(n)) else { return Picked::Nothing };
+        let Some(f) = auto_index(id).and_then(|n| found.get(n)) else { return Picked::Nothing };
         let e = efi::restart_after(|| next(f).map(|()| format!("{} next", f.group.name)));
         host::tell(&format!("Cannot start {}", f.group.name), &e);
         Picked::Nothing
@@ -296,6 +316,17 @@ fn read_at(fd: &rustix::fd::OwnedFd, mut at: u64, mut b: &mut [u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ids() {
+        assert_eq!((auto_id(0), auto_id(1)), ("auto-osx".into(), "auto-osx-2".into()));
+        for n in 0..12 {
+            assert_eq!(auto_index(&auto_id(n)), Some(n));
+        }
+        for id in ["auto-osx-1", "auto-osx-0", "auto-osx-02", "auto-osx2", "auto-osx-", "auto-osxx", "auto", "x"] {
+            assert_eq!(auto_index(id), None, "{id}");
+        }
+    }
 
     #[test]
     fn guids() {

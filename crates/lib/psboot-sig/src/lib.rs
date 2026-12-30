@@ -6,12 +6,14 @@
 //! that no signature the key made for anything else is one. Under lockdown psboot trusts the certificates in db
 //! (none of them when shim passes on MokIgnoreDB) and the MOK list, minus those in dbx and MokListX, which also revoke
 //! a plugin by that SHA-256 of the bytes before the signature (not the whole file's), or by its SHA-1, SHA-384 or
-//! SHA-512; nothing when either does not read to its end. An unsigned plugin is not looked up: it brings only data and
-//! modules the kernel checks. The kernel checks the signature: psboot puts the certificates in a keyring of its own, as
-//! the kernel's .platform one is not for userspace. No other kind of signature is checked, an ECDSA one neither.
+//! SHA-512; nothing when either, or shim's SbatLevelRT, does not read to its end. An unsigned plugin is not looked
+//! up: it brings only data and modules the kernel checks. The kernel checks the signature: psboot puts the
+//! certificates in a keyring of its own, as the kernel's .platform one is not for userspace. No other kind of
+//! signature is checked, an ECDSA one neither.
 pub mod pe;
 pub mod sbat;
 
+use psboot_rt::efivar::{SECURITY_DB, SHIM};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use std::ffi::CString;
@@ -22,8 +24,6 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const CONTEXT: &[u8] = b"psboot plugin v1\0";
-const IMAGE_SECURITY_DATABASE: &str = "d719b2cb-3d3a-4596-a3bc-dad00e67656f";
-const SHIM: &str = "605dab50-e046-4300-abb6-3dd810dd8b23";
 /// `mokutil --ignore-db`, as shim passes it on.
 const IGNORE_DB: &str = "MokIgnoreDB";
 const X509: [u8; 16] = *b"\xa1\x59\xc0\xa5\xe4\x94\xa7\x4a\x87\xb5\xab\x15\x5c\x2b\xf0\x72";
@@ -88,8 +88,8 @@ pub(crate) struct Trust {
     /// What dbx and MokListX revoke, and a keyring of their certificates.
     pub no: Lists,
     pub no_ring: Ring,
-    /// shim's SbatLevelRT.
-    pub sbat_level: Option<Vec<u8>>,
+    /// shim's SbatLevelRT, or why it does not read.
+    pub sbat_level: io::Result<Option<Vec<u8>>>,
 }
 
 pub(crate) fn trust() -> &'static Trust {
@@ -110,13 +110,13 @@ fn firmware() -> Trust {
 }
 
 /// What the firmware and shim trust and revoke, and shim's SbatLevelRT, by what `file` reads of efivarfs and sysfs.
-fn lists(file: impl Fn(&Path) -> io::Result<Option<Vec<u8>>>) -> (Lists, Lists, Option<Vec<u8>>) {
+fn lists(file: impl Fn(&Path) -> io::Result<Option<Vec<u8>>>) -> (Lists, Lists, io::Result<Option<Vec<u8>>>) {
     let var = |name: &str, guid: &str| -> io::Result<Option<(u32, Vec<u8>)>> {
         let Some(b) = file(&psboot_rt::efivar::path(&format!("{name}-{guid}")))? else { return Ok(None) };
         let attr = b.first_chunk().map(|a| u32::from_le_bytes(*a)).ok_or_else(|| io::Error::other("no attributes"))?;
         Ok(Some((attr, b[4..].to_vec())))
     };
-    let db = |name: &str| var(name, IMAGE_SECURITY_DATABASE).map(|v| v.map(|(_, b)| b));
+    let db = |name: &str| var(name, SECURITY_DB).map(|v| v.map(|(_, b)| b));
     // shim hands its lists on in a config table; the variables are its copies.
     let table = Path::new("/sys/firmware/efi/mok-variables");
     let mok = |name: &str| match file(&table.join(name))? {
@@ -132,10 +132,9 @@ fn lists(file: impl Fn(&Path) -> io::Result<Option<Vec<u8>>>) -> (Lists, Lists, 
             known = false;
         }
     }
-    let sbat_level = mok("SbatLevelRT").unwrap_or_else(|e| {
-        psboot_rt::log!("SbatLevelRT does not read ({e}): no Secure Boot key is trusted");
+    let sbat_level = mok("SbatLevelRT").inspect_err(|e| {
+        psboot_rt::log!("SbatLevelRT does not read ({e}): no Secure Boot key is trusted, no PE file passes for SBAT");
         known = false;
-        None
     });
     if no.unread > 0 {
         psboot_rt::log!("dbx and MokListXRT: {} entries of kinds psboot does not check", no.unread);
@@ -181,7 +180,7 @@ impl Trust {
         for c in &no.certs {
             add_key(c, &no_ring);
         }
-        Trust { keys, certs, ring, no, no_ring, sbat_level: None }
+        Trust { keys, certs, ring, no, no_ring, sbat_level: Ok(None) }
     }
 }
 
@@ -437,7 +436,7 @@ mod tests {
         let var = |name: &str, guid: &str, data: &[u8]| {
             (psboot_rt::efivar::path(&format!("{name}-{guid}")), [&[6, 0, 0, 0], data].concat())
         };
-        let db = var("db", IMAGE_SECURITY_DATABASE, &cert(b"db"));
+        let db = var("db", SECURITY_DB, &cert(b"db"));
         let mok = var("MokListRT", SHIM, &cert(b"mok"));
         let certs = |more: Option<(std::path::PathBuf, Vec<u8>)>| {
             let files: Vec<_> = [db.clone(), mok.clone()].into_iter().chain(more).collect();
@@ -453,16 +452,21 @@ mod tests {
     #[test]
     fn nothing_trusted_when_what_revokes_does_not_read() {
         let db = [&[6, 0, 0, 0], &list(X509, &[b"db"])[..]].concat();
-        let certs = |broken: &str| {
+        // The certificates trusted, and whether a file passes for SBAT.
+        let trusted = |broken: &str| {
             let read = |p: &Path| match p.to_str().unwrap() {
                 p if p.contains(&format!("/{broken}")) => Err(io::Error::other("EIO")),
-                p => Ok(p.ends_with(&format!("/db-{IMAGE_SECURITY_DATABASE}")).then(|| db.clone())),
+                p => Ok(p.ends_with(&format!("/db-{SECURITY_DB}")).then(|| db.clone())),
             };
-            lists(read).0.certs
+            let (ok, _, level) = lists(read);
+            (ok.certs, sbat::check(b"", level.as_ref().map(|l| l.as_deref())).is_ok())
         };
-        assert_eq!(certs("MokListRT"), [b"db"]);
-        for broken in ["dbx-", "MokListXRT", "SbatLevelRT", "SbatLevelRT-"] {
-            assert!(certs(broken).is_empty(), "{broken}");
+        assert_eq!(trusted("MokListRT"), (vec![b"db".to_vec()], true));
+        for broken in ["dbx-", "MokListXRT"] {
+            assert_eq!(trusted(broken), (vec![], true), "{broken}");
+        }
+        for broken in ["SbatLevelRT", "SbatLevelRT-"] {
+            assert_eq!(trusted(broken), (vec![], false), "{broken}");
         }
     }
 

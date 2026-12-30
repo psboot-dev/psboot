@@ -27,7 +27,7 @@ pub fn with_vars(entry: Option<&Path>, initrd: &Path, tmp: &Path) -> io::Result<
     }
     forget_in(tmp)?;
     let Some(at) = store(entry) else { return Ok(None) };
-    let more = saver(&at, fs::metadata(initrd)?.len())?;
+    let more = saver(&at)?;
     fs::create_dir_all(tmp)?;
     initrd_and(initrd, &more, tmp).map(Some)
 }
@@ -81,16 +81,13 @@ fn store_on(root: &Path, uuid: &str) -> Vec<String> {
     [Some(dir_below(root)), Some(format!("UUID={uuid}")), sub].into_iter().flatten().collect()
 }
 
-/// `initrd` with `more` after it, as `out`: copied, not read into memory.
-fn append_to(initrd: &Path, more: &[u8], out: &Path) -> io::Result<()> {
-    fs::copy(initrd, out)?;
-    io::Write::write_all(&mut fs::File::options().append(true).open(out)?, more)
-}
-
-/// `initrd` with `more` after it, in `tmp`.
+/// `initrd` with the cpio `more` after it, in `tmp`: copied, not read into memory.
 fn initrd_and(initrd: &Path, more: &[u8], tmp: &Path) -> io::Result<PathBuf> {
     let out = tmp.join(INITRD);
-    append_to(initrd, more, &out)?;
+    let n = fs::copy(initrd, &out)?;
+    let mut f = fs::File::options().append(true).open(&out)?;
+    psboot_core::cpio::pad(&mut f, n)?;
+    io::Write::write_all(&mut f, more)?;
     Ok(out)
 }
 
@@ -103,17 +100,16 @@ fn unit_arg(a: &str) -> String {
     }
 }
 
-/// A cpio for after an initrd `len` bytes long: [`SCRIPT`] and a unit that has systemd in the initrd run
-/// `efivars setup at...`, which installs the unit saving the variables to `at` ([`store`]) in /run.
-fn saver(at: &[String], len: u64) -> io::Result<Vec<u8>> {
+/// A cpio of [`SCRIPT`] and a unit that has systemd in the initrd run `efivars setup at...`, which installs the unit
+/// saving the variables to `at` ([`store`]) in /run.
+fn saver(at: &[String]) -> io::Result<Vec<u8>> {
     let at = at.iter().map(|a| unit_arg(a)).collect::<Vec<_>>().join(" ");
     let unit = format!(
         "[Unit]\nDescription=Have psboot-efivars.service save U-Boot's EFI variables\nDefaultDependencies=no\n\
          Before=initrd.target\n\n[Service]\nType=oneshot\nExecStart=/bin/sh {EFIVARS} setup {at}\n"
     );
     let d = |n| Entry::new(n, cpio::DIR | 0o755, &[]);
-    let mut b = vec![0; (len.next_multiple_of(4) - len) as usize];
-    b.extend(cpio::write([
+    cpio::write([
         d("usr"),
         d("usr/lib"),
         d("usr/lib/psboot"),
@@ -128,8 +124,7 @@ fn saver(at: &[String], len: u64) -> io::Result<Vec<u8>> {
             cpio::LINK | 0o777,
             b"../psboot-efivars-setup.service",
         ),
-    ])?);
-    Ok(b)
+    ])
 }
 
 /// U-Boot's variable holding all the others.
@@ -346,8 +341,7 @@ fn saved_vars(b: &[u8]) -> Vec<(String, Vec<u8>)> {
 
 /// What decides what Secure Boot trusts, or reports its state: a file on a disk must not set it.
 fn secure_boot_state(name: &str, guid: &str) -> bool {
-    use psboot_rt::efivar::{GLOBAL, SECURITY_DB};
-    const SHIM: &str = "605dab50-e046-4300-abb6-3dd810dd8b23";
+    use psboot_rt::efivar::{GLOBAL, SECURITY_DB, SHIM};
     const GLOBAL_SECURITY: &[&str] = &[
         "PK",
         "KEK",
@@ -526,16 +520,14 @@ mod tests {
 
     #[test]
     fn saver_follows_the_initrd() {
-        let b = saver(&["boot/psboot".into(), "UUID=1234-ABCD".into()], 5).unwrap();
-        assert_eq!(&b[..3], &[0; 3]);
+        let b = saver(&["boot/psboot".into(), "UUID=1234-ABCD".into()]).unwrap();
         let d = std::env::temp_dir().join(format!("psboot-uboot-saver-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
-        fs::write(d.join("initrd"), b"07070").unwrap();
-        append_to(&d.join("initrd"), &b, &d.join("out")).unwrap();
-        let both = fs::read(d.join("out")).unwrap();
-        assert_eq!((&both[..8], &both[8..]), (&b"07070\0\0\0"[..], &b[3..]));
+        fs::write(d.join("from"), b"07070").unwrap();
+        let both = fs::read(initrd_and(&d.join("from"), &b, &d).unwrap()).unwrap();
+        assert_eq!((&both[..8], &both[8..]), (&b"07070\0\0\0"[..], &b[..]));
         fs::remove_dir_all(&d).unwrap();
-        let e = cpio::read(&b[3..]).unwrap();
+        let e = cpio::read(&b).unwrap();
         let file = |n: &str| e.iter().find(|e| e.name == n).map(|e| (e.mode, e.data));
         assert_eq!(file("usr/lib/psboot/efivars"), Some((cpio::FILE | 0o755, SCRIPT.as_bytes())));
         let unit = file("etc/systemd/system/psboot-efivars-setup.service").unwrap().1;

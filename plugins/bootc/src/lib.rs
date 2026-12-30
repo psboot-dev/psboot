@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use psboot_formats::cpio as newc;
-use psboot_images::bootc;
+use psboot_images::{bootc, live};
 use psboot_plugin::{self as host, Item, Kernel, Launch, Picked, Place};
 use psboot_selinux as selinux;
 use psboot_squashfs::{blob, layer, squashfs};
@@ -21,7 +21,7 @@ mod registry;
 /// psboot's live /init, from this plugin's .psb.
 const LIVE: &str = "/usr/lib/psboot/live";
 /// The modules the live /init needs, when the image's kernel has them as modules.
-const MODULES: [&str; 3] = ["/loop.ko", "/squashfs.ko", "/overlay.ko"];
+const MODULES: [&str; 3] = ["loop", "overlay", "squashfs"];
 /// Kept whole, for what those depend on: decompressors and checksums.
 const MODULES_DIR: &str = "kernel/lib/";
 /// cpio's limit for one file.
@@ -134,8 +134,7 @@ struct Kept {
 
 /// Whether `m`, a path in a kernel's modules folder, is one of [`MODULES`].
 fn live_module(m: &str) -> bool {
-    let m = format!("/{m}");
-    MODULES.iter().any(|w| m.contains(w))
+    MODULES.contains(&live::module_name(m).as_str())
 }
 
 impl layer::Keep for Kept {
@@ -177,26 +176,7 @@ impl Kept {
     /// The modules for the live /init, dependencies first, as paths under the kernel's modules folder.
     fn modules(&self, kver: &str) -> Vec<String> {
         let dep = self.files.get(&format!("usr/lib/modules/{kver}/modules.dep"));
-        let dep = String::from_utf8_lossy(dep.map_or(&[][..], |d| d));
-        let deps: BTreeMap<&str, Vec<&str>> = dep
-            .lines()
-            .filter_map(|l| l.split_once(':'))
-            .map(|(m, d)| (m.trim(), d.split_whitespace().collect()))
-            .collect();
-        let mut out = vec![];
-        fn add<'a>(m: &'a str, deps: &BTreeMap<&'a str, Vec<&'a str>>, out: &mut Vec<String>, depth: u32) {
-            if depth > 16 || out.iter().any(|o| o == m) {
-                return;
-            }
-            for d in deps.get(m).into_iter().flatten() {
-                add(d, deps, out, depth + 1);
-            }
-            out.push(m.into());
-        }
-        for m in deps.keys().filter(|m| live_module(m)) {
-            add(m, &deps, &mut out, 0);
-        }
-        out
+        live::modules(&String::from_utf8_lossy(dep.map_or(&[][..], |d| d)), &MODULES)
     }
 
     /// bootc's kernel arguments: `kargs = [...]` of each kargs.d file that fits this machine.

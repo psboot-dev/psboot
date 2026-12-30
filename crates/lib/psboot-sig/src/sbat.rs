@@ -8,17 +8,18 @@ const SECTION: &[u8; 8] = b".sbat\0\0\0";
 /// A component of this generation could never be revoked: shim refuses it.
 const GENERATION_MAX: u32 = u16::MAX as u32 - 1;
 
-/// Whether SbatLevelRT, when shim set it, lets `pe` start.
+/// Whether SbatLevelRT, when shim set it, lets `pe` start: nothing when it is there and does not read.
 pub fn verify(pe: &[u8]) -> io::Result<()> {
-    check(pe, crate::trust().sbat_level.as_deref())
+    check(pe, crate::trust().sbat_level.as_ref().map(|l| l.as_deref()))
 }
 
-fn check(pe: &[u8], level: Option<&[u8]>) -> io::Result<()> {
+pub(crate) fn check(pe: &[u8], level: Result<Option<&[u8]>, &io::Error>) -> io::Result<()> {
     let no = |why: String| Err(io::Error::other(why));
-    let level = match level.map(|l| entries(l, 3, 2)) {
-        Some(Some(l)) => l,
-        Some(None) => return no("SbatLevelRT cannot be read".into()),
-        None => vec![],
+    let level = match level.map(|l| l.map(|l| entries(l, 3, 2))) {
+        Ok(Some(Some(l))) => l,
+        Ok(Some(None)) => return no("SbatLevelRT cannot be read".into()),
+        Ok(None) => vec![],
+        Err(e) => return no(format!("SbatLevelRT does not read: {e}")),
     };
     if level.is_empty() {
         return Ok(());
@@ -245,14 +246,14 @@ mod tests {
         let image = |sbat: &[u8]| pe(&[(SECTION, sbat.len() as u32, sbat.len() as u32, at, 0)], sbat);
         let grub3 = image(b"sbat,1,SBAT Version,sbat,1,url\ngrub,3,F,grub,2.12,url\n");
         let level: &[u8] = b"sbat,1,2024010900\ngrub,4\n";
-        assert!(check(&grub3, None).is_ok());
-        assert!(check(&grub3, Some(b"")).is_ok());
-        assert!(check(&grub3, Some(level)).is_err());
-        assert!(check(&grub3, Some(b"sbat,1,2021030218\n")).is_ok());
-        assert!(check(&grub3, Some(b"sbat,1\nbroken\n")).is_err());
+        assert!(check(&grub3, Ok(None)).is_ok());
+        assert!(check(&grub3, Ok(Some(b""))).is_ok());
+        assert!(check(&grub3, Ok(Some(level))).is_err());
+        assert!(check(&grub3, Ok(Some(b"sbat,1,2021030218\n"))).is_ok());
+        assert!(check(&grub3, Ok(Some(b"sbat,1\nbroken\n"))).is_err());
         let none = pe(&[], b"");
-        assert!(check(&none, None).is_ok());
-        assert!(check(&none, Some(level)).is_ok());
-        assert!(check(&image(b"sbat,1,SBAT Version\n"), Some(level)).is_err());
+        assert!(check(&none, Ok(None)).is_ok());
+        assert!(check(&none, Ok(Some(level))).is_ok());
+        assert!(check(&image(b"sbat,1,SBAT Version\n"), Ok(Some(level))).is_err());
     }
 }
