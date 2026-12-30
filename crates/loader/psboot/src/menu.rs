@@ -41,7 +41,7 @@ enum Pick {
     Edit(At),
     /// The same, started the way of the plugin's [`Plugin::variants`] of this number.
     Variant(At, &'static dyn Plugin, usize),
-    Item(&'static dyn Plugin, Place, usize),
+    Item(Found, Place),
     /// An item picked in Settings brought this.
     Done(Picked),
     /// Roots that came while the menu was up.
@@ -65,6 +65,8 @@ struct Resume {
     /// The first entry that a new look at the drives brought, or psboot-stub's menu was on, by its root and its id: to
     /// start on.
     fresh: Option<(PathBuf, String)>,
+    /// psboot-stub's menu was on the item of this id: to start on.
+    item: Option<String>,
 }
 
 /// What a row of Advanced is known by: the plugin's name and its item's number, or a plugin's own menu's id.
@@ -152,9 +154,11 @@ fn menu(
         }
     }
     let new = r.fresh.and_then(|(dev, id)| all.iter().position(|a| a.dev == dev && a.id == id));
+    let on = r.item.map(|name| Want { name, good: false, once: false });
+    let wants: Vec<Want> = on.into_iter().chain(wants.iter().cloned()).collect();
     let start = dev
         .filter(|_| there.is_none())
-        .and_then(|dev| start_on(&own().collect::<Vec<_>>(), roots, dev, wants, rows.len()));
+        .and_then(|dev| start_on(&own().collect::<Vec<_>>(), roots, dev, &wants, rows.len()));
     let start = new.or(start);
     let groups = grouped(&all, start.unwrap_or(0));
     let at: Vec<At> = groups.iter().map(|g| all[g.head].clone()).collect();
@@ -179,7 +183,7 @@ fn menu(
     if let Some(i) = held.and_then(|h| ui::shortcut(h, default, &kinds[..entries + more.len()])) {
         match (at.get(i), more.get(i.wrapping_sub(entries))) {
             (Some(a), _) => return (picked(Some(a)), Some(i)),
-            (None, Some(m)) => return (Pick::Item(m.plugin, Place::Entries, m.n), Some(i)),
+            (None, Some(m)) => return (Pick::Item(m.clone(), Place::Entries), Some(i)),
             _ => {}
         }
     }
@@ -241,7 +245,7 @@ fn in_menu(choice: ui::Choice, roots: &[Root], at: &[At], more: &[Found], late: 
         ui::Choice::Boot(i) if i < entries => picked(at.get(i)),
         ui::Choice::Waited(i) if i < entries => waited(at.get(i)),
         ui::Choice::Boot(i) | ui::Choice::Waited(i) => match more.get(i - entries) {
-            Some(m) => Pick::Item(m.plugin, Place::Entries, m.n),
+            Some(m) => Pick::Item(m.clone(), Place::Entries),
             None => {
                 log!("Advanced");
                 advanced(roots, None)
@@ -349,18 +353,16 @@ pub(crate) fn choose(
                     }
                 }
             }
-            Pick::Item(p, place, n) => {
-                if place == Place::Entries
-                    && let Some(f) = items(place).iter().find(|f| f.plugin.name() == p.name() && f.n == n)
-                {
-                    restart_look(f);
+            Pick::Item(f, place) => {
+                if place == Place::Entries {
+                    restart_look(&f);
                 }
                 // Back in a plugin's own menu after an item of it.
                 resume.menu = if let Place::Menu(id) = place { Some(id) } else { None };
                 let before = seen(roots);
-                let what = p.picked(place, n);
+                let what = f.plugin.picked(place, f.n);
                 if place == Place::Advanced && matches!(what, Picked::Nothing) {
-                    resume.advanced = Some((p.name(), Some(n)));
+                    resume.advanced = Some((f.plugin.name(), Some(f.n)));
                 }
                 let looked = matches!(what, Picked::Rescan);
                 item_picked(roots, what);
@@ -381,7 +383,7 @@ pub(crate) fn choose(
     Ended::Gone
 }
 
-/// What `open` picks as if in the menu; none for the menu, as `r` has it: on the entry psboot-stub's was on.
+/// What `open` picks as if in the menu; none for the menu, as `r` has it: on what psboot-stub's was on.
 fn opening(Asked { open, part, id }: Asked, roots: &mut Vec<Root>, r: &mut Resume) -> Option<Pick> {
     log!("the menu goes on from psboot-stub's: {open:?}");
     let node = || part.as_deref().and_then(disk::node);
@@ -391,6 +393,7 @@ fn opening(Asked { open, part, id }: Asked, roots: &mut Vec<Root>, r: &mut Resum
     };
     if !matches!(open, Open::Edit | Open::Advanced) {
         r.fresh = entry(roots, node()).map(|a| (a.dev, a.id));
+        r.item = part.is_none().then(|| id.clone());
     }
     match open {
         Open::Edit => {
@@ -411,7 +414,7 @@ fn opening(Asked { open, part, id }: Asked, roots: &mut Vec<Root>, r: &mut Resum
         }
         Open::Unlock => {
             let f = items(Place::Entries).into_iter().find(|f| f.plugin.name() == "volumes" && !f.item.off)?;
-            return Some(Pick::Item(f.plugin, Place::Entries, f.n));
+            return Some(Pick::Item(f, Place::Entries));
         }
         // No row's name: its first.
         Open::Advanced => r.advanced = Some(("", None)),
@@ -553,6 +556,18 @@ mod tests {
         assert_eq!(new(&[root("UUID=1", &["b"])]), None);
         assert_eq!(new(&[root("UUID=1", &["b", "c", "d"])]), Some("c".into()));
         assert_eq!(new(&[root("UUID=2", &["a"])]), Some("a".into()));
+    }
+
+    /// An item has no partition: psboot-stub names it by its id alone.
+    #[test]
+    fn the_item_the_stubs_menu_was_on() {
+        let on = |part: Option<&str>| {
+            let mut r = Resume::default();
+            let asked = Asked { open: Open::Menu, part: part.map(String::from), id: "auto-windows".into() };
+            assert!(opening(asked, &mut vec![], &mut r).is_none());
+            r.item
+        };
+        assert_eq!([on(None), on(Some("PARTUUID=0"))], [Some("auto-windows".to_string()), None]);
     }
 
     fn choice(name: &str, bad: bool) -> disk::Choice {

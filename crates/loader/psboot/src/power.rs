@@ -1,4 +1,4 @@
-use crate::{Picked, Place, Plugin, fail, log, plugins, stop, ui};
+use crate::{Picked, Place, Plugin, fail, log, stop, ui};
 use psboot_formats::programs::{POWEROFF, REBOOT};
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -42,16 +42,8 @@ pub enum Power {
     Off,
 }
 
-/// Restarts or shuts down: the first plugin whose [`Plugin::power`] takes it, else [`reboot`]. Returns why not.
-pub fn power(p: Power) -> String {
-    match plugins().iter().find(|x| x.power(p)) {
-        Some(x) => format!("the {} plugin did not {}", x.name(), if p == Power::Off { "shut down" } else { "restart" }),
-        None => reboot(p),
-    }
-}
-
 /// Stops every plugin and has the kernel restart the machine or shut it down; returns why it did not.
-pub(crate) fn reboot(p: Power) -> String {
+pub fn power(p: Power) -> String {
     stop();
     unsafe { libc::sync() };
     unsafe { libc::reboot(if p == Power::Off { libc::RB_POWER_OFF } else { libc::RB_AUTOBOOT }) };

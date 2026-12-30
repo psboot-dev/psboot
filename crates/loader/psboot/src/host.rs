@@ -1,7 +1,7 @@
 //! What a part of psboot can add to it, a feature's or a platform's: [`Plugin`] and the places in the menu.
 #[cfg(feature = "install")]
 use crate::install;
-use crate::{Boot, Opts, Power, PowerMenu, Root, bls, disk, ui};
+use crate::{Boot, Opts, PowerMenu, Root, bls, disk, ui};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -215,22 +215,18 @@ pub trait Plugin: Sync {
     /// The kexec is now: /mnt and what the plugins mounted are unmounted, all is synced. Not when /mnt stays
     /// mounted.
     fn kexec(&self) {}
-
-    /// Restarts or shuts down the machine its own way: true when it took it, and then it returns only when that
-    /// failed.
-    fn power(&self, _p: Power) -> bool {
-        false
-    }
 }
 
 /// A plugin that is only how its systems lay out their roots, from a crate that knows them.
-pub struct Systems {
-    pub name: &'static str,
+#[cfg(feature = "bootc")]
+struct Systems {
+    name: &'static str,
     /// [`Plugin::not_passed`].
-    pub not_passed: &'static [&'static str],
-    pub layout: &'static dyn bls::Layout,
+    not_passed: &'static [&'static str],
+    layout: &'static dyn bls::Layout,
 }
 
+#[cfg(feature = "bootc")]
 impl Plugin for Systems {
     fn name(&self) -> &'static str {
         self.name

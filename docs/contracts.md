@@ -156,10 +156,10 @@ What the other repositories run of psboot's checkout, and the inputs they set. E
 
 | Command | Inputs set by other repositories | Gives | Run by |
 |---|---|---|---|
-| `build/psboot.sh x86_64\|aarch64 <kernel-out> <out>` | `PSBOOT_WITH`, `PSBOOT_HOSTAP`, `PSBOOT_FEATURES`, `PSBOOT_CRATE`, psboot-build's (`PSBOOT_INSTALLER`, `PSBOOT_INSTALLER_CONF`, `PSBOOT_LOGO`) | `<out>/psboot-<arch>.zip` and the release's files | platforms asahi/build.sh |
+| `build/psboot.sh x86_64\|aarch64 <kernel-out> <out>` | `PSBOOT_WITH`, `PSBOOT_HOSTAP`, `PSBOOT_FEATURES`, `PSBOOT_CRATE`, `PSBOOT_BUILD_ID`, `PSBOOT_LICENSE_KERNEL`, `PSBOOT_LICENSES`, psboot-build's (`PSBOOT_INSTALLER`, `PSBOOT_INSTALLER_CONF`, `PSBOOT_LOGO`) | `<out>/psboot-<arch>.zip` and the release's files | platforms asahi/build.sh |
 | `build/kernel.sh <out>` | `KERNEL_TREE`, `KERNEL_CONFIG` | `<out>/lib/modules/<kver>/` | platforms asahi/build.sh |
 | `build/hostap.sh <out>` | | `<out>/wpa_supplicant`, `<out>/hostapd` | platforms asahi/build.sh |
-| `sh .github/rust.sh`, in the checkout | | Rust as rust-toolchain.toml names it | platforms asahi.yml |
+| `sh .github/rust.sh`, in the checkout | | Rust as rust-toolchain.toml names it | platforms asahi.yml, bundle.yml, web/psboot.sh |
 | `psboot-build <psboot> <tree> <out>` | `PSBOOT_SETS_DIR`, `PSBOOT_INITRD_ONLY`, `PSBOOT_WITH`, `PSBOOT_PLUGINS`, `PSBOOT_NAME`, `PSBOOT_BUSYBOX`, the sets' variables | `<out>/<NAME>.initrd`, and with `PSBOOT_SPLIT=1` the UKI as `<NAME>-stub.efi` and `linux-<arch>.efi` too | platforms ps5/stage1/mkinitramfs.sh |
 | `psboot-build uki <stub> <out> <section>:<text>\|<section>:@<file>...` | | `<out>`, a UKI; with `-` for the stub, a PE image that starts nothing by itself, as psboot's Linux is | platforms bundle/tests/psboot.sh |
 | `psboot-build cmdline` | | The kernel arguments psboot-build puts in a UKI | platforms asahi/build.sh |
@@ -178,12 +178,10 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
 
 | Repository | Manifest | psboot's crates it uses |
 |---|---|---|
-| platforms | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-bt`, `psboot-build`, `psboot-clock`, `psboot-core`, `psboot-formats`, `psboot-images`, `psboot-mklive`, `psboot-net`, `psboot-registry`, `psboot-rt`, `psboot-squashfs`; for its tests `psboot-test` |
+| platforms | `Cargo.toml` (its workspace) | `psboot`, `psboot-blk`, `psboot-bootc-layout`, `psboot-bt`, `psboot-build`, `psboot-chain`, `psboot-clock`, `psboot-core`, `psboot-formats`, `psboot-images`, `psboot-mklive`, `psboot-net`, `psboot-registry`, `psboot-rt`, `psboot-squashfs`; for its tests `psboot-test` |
 | platforms | `ps5/payload/Cargo.toml` | `psboot-bootc-layout`, `psboot-formats`, `psboot-images`, `psboot-logo`, `psboot-registry`; for its tests `psboot-test` |
 | platforms | `uefi/Cargo.toml` | `psboot-logo`, `psboot-shim` |
 
-- A platform's loader takes psboot's items from the root of `psboot`, which re-exports what it needs of psboot's other
-  crates.
 - A platform's plugin that boots another kernel for an entry (platforms' `bundle/boot`) says so by
   `Plugin::other_kernel`. A directory of its own in psboot's, `psboot/kernel/`, keeps psboot-stub, which has no plugins,
   from starting an entry itself.

@@ -61,12 +61,9 @@ pub(super) fn ended(h: ui::Hot, r: Resume, at: &[At]) -> Pick {
             let entries: Vec<(&str, &str)> = at.iter().map(|a| (a.name.as_str(), a.title.as_str())).collect();
             ui::read(title(), "Status", &keys::status(&entries));
         }
-        (ui::Hot::Firmware, Some(f))
-            if !ui::confirm_to(title(), "Restart into the firmware's setup?", "", "restart", false) =>
-        {
-            drop(f)
-        }
-        (_, Some(f)) => return Pick::Item(f.plugin, Place::Power, f.n),
+        (ui::Hot::Firmware, Some(_))
+            if !ui::confirm_to(title(), "Restart into the firmware's setup?", "", "restart", false) => {}
+        (_, Some(f)) => return Pick::Item(f, Place::Power),
         (_, None) => {}
     }
     Pick::More(vec![], r)

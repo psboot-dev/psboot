@@ -1,7 +1,7 @@
 //! A plugin with every hook of [`Plugin`], as a machine's own build implements them, driven as far as psboot
 //! goes without a disk, a screen or root: a hook added, removed or changed fails here, not in that machine's build.
 use crate::menu::{came, console, item_ids, items, listed, submenus};
-use crate::{Boot, Opts, Picked, Place, Plugin, Power, Root, Submenu, bls, disk, ui};
+use crate::{Boot, Opts, Picked, Place, Plugin, Root, Submenu, bls, disk, ui};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -253,11 +253,6 @@ impl Plugin for Hooks {
     fn kexec(&self) {
         called("kexec");
     }
-
-    fn power(&self, _p: Power) -> bool {
-        called("power");
-        true
-    }
 }
 
 /// The methods `trait_line` declares in `src`.
@@ -327,8 +322,6 @@ fn every_hook() {
     crate::stop();
     crate::host::stop_once();
     assert_eq!(times("stop"), 2);
-    // Taken by the plugin, which returned: psboot does not restart the machine itself.
-    assert_eq!(crate::power(Power::Off), "the hooks plugin did not shut down");
 
     #[cfg(feature = "install")]
     assert!(crate::install::installer().is_none() && items(Place::Advanced).is_empty());

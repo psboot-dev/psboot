@@ -206,10 +206,8 @@ pub(crate) fn boot(t: &Try) -> String {
         Ok((kernel, initrd, options)) => {
             let title = format!("{} (live)", t.name);
             log!("{title}: {} from {}, the squashfs on {}", t.live.image, t.layout.name, t.layout.dev);
-            let (dev, spec, id, extra, trusted) = (PathBuf::new(), String::new(), String::new(), vec![], false);
-            let file = kernel.clone();
-            let stub = Stub::other();
-            crate::boot::launch(Boot { dev, spec, id, title, kernel, initrd, options, extra, file, trusted, stub })
+            let files = (kernel.clone(), initrd, options);
+            crate::boot::launch(Boot::other(PathBuf::new(), &title, files, kernel, Stub::other()))
         }
         Err(e) => {
             let _ = fs::remove_dir_all(&dir);

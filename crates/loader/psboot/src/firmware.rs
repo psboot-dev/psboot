@@ -2,9 +2,9 @@
 //! stands in for it, [`Plugin::uefi_stand_in`]), and Secure Boot keys from loader/keys/ enrolled while it is in
 //! setup mode (loader.conf's secure-boot-enroll).
 use crate::bli::{self, Mode};
-use crate::{Picked, Place, Plugin, Power, fail, log, reboot, title, ui};
-use psboot_formats::programs::TO_SETUP;
+use crate::{Picked, Place, Plugin, Power, fail, log, power, title, ui};
 use psboot_formats::enroll as keys;
+use psboot_formats::programs::TO_SETUP;
 use psboot_rt::efivar::{self, GLOBAL, SECURITY_DB};
 use std::time::{Duration, Instant};
 
@@ -59,7 +59,7 @@ fn enroll(k: &bli::Keys) -> String {
     }
     let off = bli::enroll().shut_down;
     log!("Secure Boot keys of {} enrolled; {}", k.name, if off { "shutting down" } else { "restarting" });
-    reboot(if off { Power::Off } else { Power::Restart })
+    power(if off { Power::Off } else { Power::Restart })
 }
 
 fn told(why: &str) {
@@ -136,7 +136,7 @@ impl Plugin for Firmware {
     fn picked(&self, place: Place, n: usize) -> Picked {
         if place == Place::Power {
             match set_indications(number("OsIndications") | BOOT_TO_FW_UI) {
-                Ok(()) => fail(reboot(Power::Restart)),
+                Ok(()) => fail(power(Power::Restart)),
                 Err(e) => ui::tell(title(), "Cannot boot into the firmware's setup", &e.to_string()),
             }
             return Picked::Nothing;
