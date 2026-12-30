@@ -58,7 +58,7 @@ fn file_systems() {
         let mut items: Vec<Item> = found
             .iter()
             .map(|d| Item {
-                title: if d.label.is_empty() { name(&d.dev).into() } else { d.label.clone() },
+                title: titled(d).into(),
                 sub: d.dev.clone(),
                 value: d.fs.clone(),
                 icon: "disk".into(),
@@ -73,12 +73,15 @@ fn file_systems() {
             iso::images();
             continue;
         };
-        let title = if d.label.is_empty() { name(&d.dev) } else { &d.label };
         match host::mount(&d.dev) {
-            Ok(top) => folder(title, d, &top, &top),
+            Ok(top) => folder(titled(d), d, &top, &top),
             Err(e) => host::tell(&format!("Cannot mount {}", d.dev), &e),
         }
     }
+}
+
+fn titled(d: &Disk) -> &str {
+    if d.label.is_empty() { name(&d.dev) } else { &d.label }
 }
 
 fn name(p: &str) -> &str {
@@ -268,16 +271,15 @@ fn folder(title: &str, d: &Disk, top: &str, dir: &str) {
             host::tell(&format!("Cannot open {n}"), "It is a link that leads out of its file system");
             continue;
         };
-        if *k == Kind::Dir {
-            folder(title, d, top, p);
-            continue;
-        }
         if let (Kind::Kernel | Kind::Uki | Kind::Entry, Err(e)) = (k, host::may_boot()) {
             host::tell(&format!("Cannot boot {n}"), &e);
             continue;
         }
         let err = match k {
-            Kind::Dir => None,
+            Kind::Dir => {
+                folder(title, d, top, p);
+                None
+            }
             Kind::Kernel => kernel(n, dev, top, p),
             Kind::Uki => {
                 let given = host::uki(Some(p)).unwrap_or_default();
@@ -343,7 +345,7 @@ fn entry(p: &str) -> Option<bls::Entry> {
 fn named(top: &str, conf: &str, f: &str) -> Option<String> {
     let rel = f.trim_start_matches('/');
     let base = parent(parent(parent(conf)));
-    let base = (base.starts_with(top) && base.len() >= top.len()).then_some(base);
+    let base = base.starts_with(top).then_some(base);
     [Some(top), base].into_iter().flatten().filter_map(|b| inside(top, &join(b, rel))).find(|p| is_file(p))
 }
 

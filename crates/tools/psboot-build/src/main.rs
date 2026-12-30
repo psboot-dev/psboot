@@ -929,8 +929,7 @@ mod tests {
         let all = sets().unwrap();
         let of = |name: &str| all.iter().find(|s| s.name == name).unwrap().unmenued;
         assert_eq!((of("wifi"), of("base"), of("logo")), (Some(Unmenued::Nothing), None, None));
-        // Windows' item is in LoaderEntries.
-        assert_eq!(of("windows"), Some(Unmenued::Linux));
+        assert_eq!((of("windows"), of("apple")), (Some(Unmenued::Nothing), Some(Unmenued::Linux)));
         assert!(Set::parse("x", "unmenued all").is_err());
     }
 

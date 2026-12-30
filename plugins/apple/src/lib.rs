@@ -3,11 +3,12 @@
 #![cfg_attr(not(test), no_std)]
 extern crate alloc;
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-pub mod apfs;
-pub mod nvram;
+mod apfs;
+mod auto;
+mod nvram;
 
 use psboot_efiboot as efi;
 use psboot_plugin::{self as host, Item, Os, Picked, Place, Root};
@@ -35,9 +36,9 @@ struct Found {
 /// The Boot Loader Interface's name for macOS: systemd-boot's.
 const ID: &str = "auto-osx";
 
-struct Apple(efi::Cached<Vec<Found>>);
+struct Apple(auto::Cached<Vec<Found>>);
 
-static APPLE: Apple = Apple(efi::Cached::new());
+static APPLE: Apple = Apple(auto::Cached::new());
 
 psboot_plugin::plugin!(APPLE);
 
@@ -62,7 +63,7 @@ impl host::Plugin for Apple {
             return Vec::new();
         }
         let item = |(n, f): (usize, &Found)| Item {
-            id: efi::auto_id(ID, n),
+            id: auto::auto_id(ID, n),
             title: f.group.name.clone(),
             sub: f.dev.trim_start_matches("/dev/").into(),
             icon: "macos".into(),
@@ -74,7 +75,7 @@ impl host::Plugin for Apple {
 
     fn picked(&self, _place: Place, id: &str) -> Picked {
         let found = self.found();
-        let Some(f) = efi::auto_index(ID, id).and_then(|n| found.get(n)) else { return Picked::Nothing };
+        let Some(f) = auto::auto_index(ID, id).and_then(|n| found.get(n)) else { return Picked::Nothing };
         let e = efi::restart_after(|| next(f).map(|()| format!("{} next", f.group.name)));
         host::tell(&format!("Cannot start {}", f.group.name), &e);
         Picked::Nothing
@@ -89,19 +90,9 @@ impl host::Plugin for Apple {
 
 /// Unbinds the Apple devices bound to the driver `d`, a /sys/bus/*/drivers/ directory; which, and how long it took.
 fn release(d: &str) -> Option<String> {
-    let fd = rustix::fs::open(d, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty()).ok()?;
-    let mut dir = rustix::fs::Dir::read_from(&fd).ok()?;
-    let mut devices = Vec::new();
-    while let Some(Ok(e)) = dir.next() {
-        let n = e.file_name().to_string_lossy().to_string();
-        let apple = |c: Vec<u8>| c.split(|&b| b == 0).any(|c| c == b"apple,cd321x");
-        // Its devices are links, `module` too, which has no of_node.
-        if e.file_type() == rustix::fs::FileType::Symlink
-            && host::read_file(&format!("{d}/{n}/of_node/compatible"), 4096).is_ok_and(apple)
-        {
-            devices.push(n);
-        }
-    }
+    let apple = |c: Vec<u8>| c.split(|&b| b == 0).any(|c| c == b"apple,cd321x");
+    let mut devices = efi::list(d);
+    devices.retain(|n| host::read_file(&format!("{d}/{n}/of_node/compatible"), 4096).is_ok_and(apple));
     if devices.is_empty() {
         return None;
     }
@@ -197,7 +188,7 @@ fn disk_of(partuuid: &str) -> Option<(String, u64)> {
 /// [`disk_of`] with the block devices in sysfs directory `sys`, their nodes in `dev`.
 fn disk_in(sys: &str, dev: &str, partuuid: &str) -> Option<(String, u64)> {
     let whole = |n: &String| rustix::fs::stat(format!("{sys}/{n}/partition").as_str()).is_err();
-    psboot_efiboot::list(sys).into_iter().filter(whole).find_map(|n| {
+    efi::list(sys).into_iter().filter(whole).find_map(|n| {
         let size = host::read_file(&format!("{sys}/{n}/queue/logical_block_size"), 64).ok()?;
         let sector = String::from_utf8_lossy(&size).trim().parse::<u64>().ok().filter(|&s| s >= 512).unwrap_or(512);
         let disk = format!("{dev}/{n}");
@@ -251,20 +242,11 @@ fn guid(b: &[u8; 16], standard: bool) -> String {
 
 /// The MTD partition the device tree calls nvram.
 fn nvram_mtd() -> Option<String> {
-    let dir =
-        rustix::fs::open("/sys/class/mtd", OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty()).ok()?;
-    let mut dir = rustix::fs::Dir::read_from(&dir).ok()?;
-    while let Some(Ok(e)) = dir.next() {
-        let name = e.file_name().to_string_lossy().to_string();
-        if name.starts_with("mtd")
-            && !name.ends_with("ro")
-            && host::read_file(&format!("/sys/class/mtd/{name}/name"), usize::MAX)
-                .is_ok_and(|n| n.trim_ascii() == b"nvram")
-        {
-            return Some(format!("/dev/{name}"));
-        }
-    }
-    None
+    let nvram = |name: &String| {
+        host::read_file(&format!("/sys/class/mtd/{name}/name"), usize::MAX).is_ok_and(|n| n.trim_ascii() == b"nvram")
+    };
+    let named = |n: &String| n.starts_with("mtd") && !n.ends_with("ro");
+    efi::list("/sys/class/mtd").into_iter().filter(named).find(nvram).map(|n| format!("/dev/{n}"))
 }
 
 fn mtd_size(mtd: &str) -> Option<usize> {

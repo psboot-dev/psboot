@@ -1,8 +1,7 @@
-//! What the plugins that start a system after a restart share: the systems found, kept until the next scan, their
-//! ids, and the restart.
+//! The systems found, kept until the next scan, and their ids.
 use alloc::format;
 use alloc::string::String;
-use psboot_plugin::{self as host, Lock};
+use psboot_plugin::Lock;
 
 /// A value made at its first use and kept until [`Cached::clear`].
 pub struct Cached<T>(Lock<Option<T>>);
@@ -41,18 +40,6 @@ pub fn auto_index(base: &str, id: &str) -> Option<usize> {
         None => return None,
     };
     (auto_id(base, n) == id).then_some(n)
-}
-
-/// Runs `set`, which arms the firmware for the next start and says what it starts, then restarts; returns why
-/// it did not.
-pub fn restart_after(set: impl FnOnce() -> Result<String, String>) -> String {
-    match set() {
-        Ok(what) => {
-            host::log(&format!("booting {what}, after a restart"));
-            host::restart()
-        }
-        Err(e) => e,
-    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-# Windows on the disks in the menu, started by the firmware after a restart; WIMs, VHDs and installer ISOs (plugins/windows, winpe/): real UEFI only.
+# For the files plugin: WIMs, VHDs and Windows' installer ISOs, started by the firmware after a restart (plugins/windows, winpe/): real UEFI only.
 bin PSBOOT_WINDOWS usr/lib/psboot/plugins/windows.so
 bin PSBOOT_WINPE usr/lib/psboot/winpe.exe
-unmenued linux
+unmenued nothing

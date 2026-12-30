@@ -132,6 +132,11 @@ fn lists(file: impl Fn(&Path) -> io::Result<Option<Vec<u8>>>) -> (Lists, Lists, 
             known = false;
         }
     }
+    let sbat_level = mok("SbatLevelRT").unwrap_or_else(|e| {
+        psboot_rt::log!("SbatLevelRT does not read ({e}): no Secure Boot key is trusted");
+        known = false;
+        None
+    });
     if no.unread > 0 {
         psboot_rt::log!("dbx and MokListXRT: {} entries of kinds psboot does not check", no.unread);
     }
@@ -147,8 +152,7 @@ fn lists(file: impl Fn(&Path) -> io::Result<Option<Vec<u8>>>) -> (Lists, Lists, 
         // What reads of it is trusted.
         let _ = ok.read(&b);
     }
-    let sbat_level = file(&table.join("SbatLevelRT")).ok().flatten();
-    (ok, no, sbat_level.or_else(|| var("SbatLevelRT", SHIM).ok()?.and_then(shim_made)))
+    (ok, no, sbat_level)
 }
 
 /// A MOK list variable's data when shim made it: volatile. A non-volatile one came from elsewhere, such as a
@@ -444,6 +448,22 @@ mod tests {
         assert_eq!(certs(Some(var(IGNORE_DB, SHIM, &[0]))), [b"mok"]);
         let table = Path::new("/sys/firmware/efi/mok-variables").join(IGNORE_DB);
         assert_eq!(certs(Some((table, vec![1]))), [b"mok"]);
+    }
+
+    #[test]
+    fn nothing_trusted_when_what_revokes_does_not_read() {
+        let db = [&[6, 0, 0, 0], &list(X509, &[b"db"])[..]].concat();
+        let certs = |broken: &str| {
+            let read = |p: &Path| match p.to_str().unwrap() {
+                p if p.contains(&format!("/{broken}")) => Err(io::Error::other("EIO")),
+                p => Ok(p.ends_with(&format!("/db-{IMAGE_SECURITY_DATABASE}")).then(|| db.clone())),
+            };
+            lists(read).0.certs
+        };
+        assert_eq!(certs("MokListRT"), [b"db"]);
+        for broken in ["dbx-", "MokListXRT", "SbatLevelRT", "SbatLevelRT-"] {
+            assert!(certs(broken).is_empty(), "{broken}");
+        }
     }
 
     #[test]

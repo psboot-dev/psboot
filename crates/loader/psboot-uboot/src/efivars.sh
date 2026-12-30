@@ -1,21 +1,17 @@
 #!/bin/sh
 # U-Boot's EFI variables saved at shutdown as DIR/ubootefi.var, which psboot sets again at the next boot.
-# Usage: efivars setup DIR [FS [SUB]]   FS (UUID=) and its btrfs subvolume SUB hold DIR
-#        efivars save                      with setup's arguments, a line each in the .args beside it
-#        as init=: setup, then $EFIVARS_INIT (the entry's init=, which the kernel hands on so) or /sbin/init
+# Usage: efivars setup DIR FS [SUB]   FS (UUID=) and its btrfs subvolume SUB hold DIR
+#        efivars save                 with setup's arguments, a line each in the .args beside it
 v=/sys/firmware/efi/efivars/VarToFile-b2ac5fc9-92b7-4acd-aeac-11e818c3130c
 setup() {
   mkdir -p /run/psboot /run/systemd/system/multi-user.target.wants || return
   cp "$0" /run/psboot/efivars
   printf '%s\n' "$@" > /run/psboot/efivars.args
-  # Not FS, which the save mounts itself.
-  m=$1
-  [ -z "$2" ] || m=
   cat > /run/systemd/system/psboot-efivars.service <<EOT
 [Unit]
 Description=Save U-Boot's EFI variables for psboot
 ConditionPathExists=$v
-RequiresMountsFor=$m /sys/firmware/efi/efivars
+RequiresMountsFor=/sys/firmware/efi/efivars
 
 [Service]
 Type=oneshot
@@ -31,15 +27,13 @@ save)
   { IFS= read -r d; IFS= read -r fs; IFS= read -r sub; } < "$0.args"
   [ -e "$v" ] || exit 0
   m='' o='' u=''
-  if [ -n "$fs" ]; then
-    t=$(findmnt -rno TARGET,FSROOT -S "$fs" | awk -v r="${sub:-/}" '$2 == r { print $1; exit }')
-    if [ -z "$t" ]; then
-      t=/run/psboot/fs
-      mkdir -p $t && mount ${sub:+-o subvol="$sub"} "$fs" $t || exit 1
-      u=$t
-    fi
-    d=$t/$d
+  t=$(findmnt -rno TARGET,FSROOT -S "$fs" | awk -v r="${sub:-/}" '$2 == r { print $1; exit }')
+  if [ -z "$t" ]; then
+    t=/run/psboot/fs
+    mkdir -p $t && mount ${sub:+-o subvol="$sub"} "$fs" $t || exit 1
+    u=$t
   fi
+  d=$t/$d
   w() { mkdir -p "$d" 2>/dev/null && touch "$d/ubootefi.new" 2>/dev/null; }
   if ! w; then
     m=$(findmnt -no TARGET -T "${d%/*}") || exit 1
@@ -54,11 +48,5 @@ save)
   [ -z "$m" ] || mount -o "remount,ro${o:+,$o}" "$m"
   [ -z "$u" ] || umount "$u"
   exit $r
-  ;;
-*)
-  [ $$ != 1 ] || setup "${0%/*}"
-  init=${EFIVARS_INIT:-/sbin/init}
-  unset EFIVARS_INIT
-  exec "$init" "$@"
   ;;
 esac

@@ -128,7 +128,7 @@ fn le16(b: &[u8], at: usize) -> u16 {
     b.get(at..at + 2).map_or(0, |s| u16::from_le_bytes(s.try_into().unwrap()))
 }
 
-fn le32(b: &[u8], at: usize) -> u32 {
+pub fn le32(b: &[u8], at: usize) -> u32 {
     b.get(at..at + 4).map_or(0, |s| u32::from_le_bytes(s.try_into().unwrap()))
 }
 
