@@ -256,14 +256,9 @@ pub unsafe fn read<'a>(bs: &'a BootServices, root: *mut FileProtocolV1, p: &Path
                 return None;
             }
             let mut buf = Pages::new(bs, len as usize).ok()?;
-            let mut got = 0;
             let _ = ((*f).set_position)(f, 0);
-            while got < len as usize {
-                let mut n = len as usize - got;
-                if ((*f).read)(f, &mut n, buf[got..].as_mut_ptr().cast()) != Status::SUCCESS || n == 0 {
-                    return None;
-                }
-                got += n;
+            if efi::fill(f, &mut buf) != Ok(len as usize) {
+                return None;
             }
             Some(buf)
         })();

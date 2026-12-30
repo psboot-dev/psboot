@@ -74,7 +74,8 @@ impl File {
     fn read(&self, b: &mut [u8]) -> io::Result<usize> {
         let mut got = 0;
         while got < b.len() {
-            let mut n = b.len() - got;
+            // Some firmware fails at more, and at every read after.
+            let mut n = (b.len() - got).min(1 << 20);
             ok(unsafe { ((*self.0).read)(self.0, &mut n, b[got..].as_mut_ptr().cast()) })?;
             if n == 0 {
                 break;

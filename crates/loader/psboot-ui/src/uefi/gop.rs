@@ -18,7 +18,9 @@ fn gop() -> Option<(*mut GraphicsOutputProtocol, usize, usize)> {
     let console = [table().stdout_handle].into_iter().filter(|h| !h.is_null());
     console.chain(handles(&GraphicsOutputProtocol::GUID)).find_map(|h| {
         let gop = protocol::<GraphicsOutputProtocol>(h, &GraphicsOutputProtocol::GUID)?;
-        let info = unsafe { (*gop).mode.as_ref()?.info.as_ref()? };
+        // A GPU without a display may have no mode, whatever the current one says.
+        let mode = unsafe { (*gop).mode.as_ref() }.filter(|m| m.max_mode != 0)?;
+        let info = unsafe { mode.info.as_ref()? };
         let (w, h) = (info.horizontal_resolution as usize, info.vertical_resolution as usize);
         (w != 0 && h != 0).then_some((gop, w, h))
     })
