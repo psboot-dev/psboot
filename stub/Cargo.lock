@@ -484,6 +484,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "psboot-shim"
+version = "0.2.0-pre.3"
+
+[[package]]
 name = "psboot-stub"
 version = "0.2.0-pre.3"
 dependencies = [
@@ -491,6 +495,7 @@ dependencies = [
  "psboot-chain",
  "psboot-formats",
  "psboot-rt",
+ "psboot-shim",
  "psboot-ticks",
  "psboot-ui",
  "psboot-wim",
