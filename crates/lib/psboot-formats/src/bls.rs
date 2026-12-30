@@ -3,6 +3,7 @@
 mod pattern;
 mod system;
 mod uki;
+pub mod unlisted;
 mod version;
 pub mod walk;
 
@@ -52,7 +53,7 @@ pub struct Entry {
     /// Credentials, extensions and addons for its UKI ([`crate::extra`]).
     pub extra: Vec<String>,
     /// Its id, when its file's name is not it: one of another loader's configuration, or found without an entry file
-    /// (psboot-core's `unlisted`).
+    /// ([`unlisted`]).
     pub id: Option<String>,
     /// The configuration it is from boots it when nothing is picked (`limine.conf`).
     pub default: bool,
