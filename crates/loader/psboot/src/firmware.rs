@@ -4,8 +4,9 @@
 use crate::bli::{self, Mode};
 use crate::{Picked, Place, Plugin, Power, fail, log, reboot, title, ui};
 use psboot_formats::programs::TO_SETUP;
+use psboot_formats::enroll as keys;
 use psboot_rt::efivar::{self, GLOBAL, SECURITY_DB};
-use std::fs;
+use std::time::{Duration, Instant};
 
 /// OsIndications' boot into the firmware's setup.
 const BOOT_TO_FW_UI: u64 = 1;
@@ -16,8 +17,7 @@ pub struct Firmware;
 
 /// A global variable's value, past its attributes.
 fn global(name: &str) -> Option<Vec<u8>> {
-    let v = fs::read(efivar::path(&format!("{name}-{GLOBAL}"))).ok()?;
-    Some(v.get(4..)?.to_vec())
+    efivar::value(&efivar::path(&efivar::name(name, GLOBAL)))
 }
 
 fn number(name: &str) -> u64 {
@@ -30,7 +30,7 @@ fn setup_ui() -> bool {
 }
 
 fn set_indications(value: u64) -> std::io::Result<()> {
-    let path = efivar::path(&format!("OsIndications-{GLOBAL}"));
+    let path = efivar::path(&efivar::name("OsIndications", GLOBAL));
     if value == 0 {
         return efivar::unset(&path);
     }
@@ -44,18 +44,16 @@ fn offered() -> &'static [bli::Keys] {
     if keys.is_empty() || !open || crate::uefi_stand_in() { &[] } else { keys }
 }
 
-/// Writes `k`'s variables, db first and PK last, which ends setup mode; then restarts or shuts down as
-/// loader.conf says. Returns why it did not.
+/// Writes `k`'s variables; then restarts or shuts down as loader.conf says. Returns why it did not.
 fn enroll(k: &bli::Keys) -> String {
-    for name in ["db", "dbx", "KEK", "PK"] {
-        let Some((_, data)) = k.vars.iter().find(|(v, _)| *v == name) else { continue };
-        // A PK without a signature needs the firmware's custom mode, which only its setup can turn on.
-        if name == "PK" && data.get(16..20).is_some_and(|s| u32::from_le_bytes(s.try_into().unwrap()) <= 24) {
-            return format!("{}: its PK.auth is not signed", k.name);
-        }
-        let vendor = if name.starts_with("db") { SECURITY_DB } else { GLOBAL };
+    // A PK without a signature needs the firmware's custom mode, which only its setup can turn on.
+    if k.vars.iter().any(|(v, data)| v.name == "PK" && keys::unsigned(data)) {
+        return format!("{}: its PK.auth is not signed", k.name);
+    }
+    for (var, data) in &k.vars {
+        let (name, vendor) = (var.name, if var.security_db { SECURITY_DB } else { GLOBAL });
         let value = [&AUTHENTICATED.to_le_bytes()[..], data].concat();
-        if let Err(e) = efivar::set(&efivar::path(&format!("{name}-{vendor}")), &value) {
+        if let Err(e) = efivar::set(&efivar::path(&efivar::name(name, vendor)), &value) {
             return format!("cannot enroll the Secure Boot keys of {}: {name}: {e}", k.name);
         }
     }
@@ -64,27 +62,35 @@ fn enroll(k: &bli::Keys) -> String {
     reboot(if off { Power::Off } else { Power::Restart })
 }
 
-/// The keys named "auto", enrolled before the menu when it is safe or forced; asked about for the seconds
-/// loader.conf gives where it is not safe.
-pub fn auto(screen: bool) {
+fn told(why: &str) {
+    log!("{why}");
+    ui::tell(title(), keys::NOT_ENROLLED, why);
+}
+
+/// The keys named "auto", enrolled before the menu when it is safe or forced: where it is not safe, after the
+/// seconds loader.conf gives, a key in them stopping it.
+pub fn auto() {
     let e = bli::enroll();
     let Some(k) = offered().iter().find(|k| k.name.eq_ignore_ascii_case("auto")) else { return };
     let safe = psboot_core::extras::virtual_machine();
     if e.mode == Mode::Manual || !(safe || e.mode == Mode::Force) {
         return;
     }
-    log!("enrolling the Secure Boot keys of {}", k.name);
     if !safe && let Some(secs) = e.wait {
-        let why = "Enrolling custom Secure Boot keys might leave this machine unable to start.";
-        if screen && !ui::confirm_to(title(), &format!("Enroll Secure Boot keys: {}?", k.name), why, "enroll", true) {
-            return log!("not enrolling them");
-        }
-        if !screen {
-            log!("{why} Enrolling in {secs}s");
-            std::thread::sleep(std::time::Duration::from_secs(secs));
+        let text = keys::title(&k.name);
+        let mut said = ui::busy(title(), &text, &keys::waits(secs));
+        for left in (0..secs).rev() {
+            let second = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < second {
+                if ui::key_held() {
+                    return log!("{}", keys::STOPPED);
+                }
+            }
+            said.say(title(), &text, &keys::waits(left));
         }
     }
-    log!("{}", enroll(k));
+    log!("enrolling the Secure Boot keys of {}", k.name);
+    told(&enroll(k));
 }
 
 impl Plugin for Firmware {
@@ -122,9 +128,7 @@ impl Plugin for Firmware {
                     ..item("advanced", "Firmware setup".into())
                 }]
             }
-            Place::Entries => {
-                offered().iter().map(|k| item("locked", format!("Enroll Secure Boot keys: {}", k.name))).collect()
-            }
+            Place::Entries => offered().iter().map(|k| item("locked", keys::title(&k.name))).collect(),
             _ => vec![],
         }
     }
@@ -138,11 +142,8 @@ impl Plugin for Firmware {
             return Picked::Nothing;
         }
         let Some(k) = offered().get(n) else { return Picked::Nothing };
-        let why = "Enrolling custom Secure Boot keys might leave this machine unable to start.";
-        if ui::confirm_to(title(), &format!("Enroll Secure Boot keys: {}?", k.name), why, "enroll", true) {
-            let e = enroll(k);
-            log!("{e}");
-            ui::tell(title(), "Secure Boot keys not enrolled", &e);
+        if ui::confirm_to(title(), &format!("{}?", keys::title(&k.name)), keys::RISK, "enroll", true) {
+            told(&enroll(k));
         }
         Picked::Nothing
     }

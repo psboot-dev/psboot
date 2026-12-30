@@ -54,6 +54,12 @@ pub fn spec(dev: &Path, part: Option<&Part>, f: &Fs) -> String {
     }
 }
 
+/// How the menu names a file system: its label, else its partition's name, else its node.
+pub fn name(dev: &Path, part: Option<&Part>, f: &Fs) -> String {
+    let named = [f.label.as_str(), part.map_or("", |p| p.entry.name.as_str())].into_iter().find(|n| !n.is_empty());
+    named.map_or_else(|| dev.display().to_string(), String::from)
+}
+
 /// A directory with BLS entries (fetched from the network, say) as a root, each entry looking like `look`.
 pub fn dir_root(dir: &Path, name: &str, look: &icon::Look) -> Option<Root> {
     // An entry without a title is named by its file, as it is when the directory is on /mnt to boot it.

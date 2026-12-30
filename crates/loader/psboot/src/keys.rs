@@ -3,7 +3,6 @@ use crate::{bli, policy};
 use psboot_formats::loader;
 use psboot_rt::efivar;
 use std::fs;
-use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The countdown the menu started with, then as t and T left it.
@@ -33,7 +32,7 @@ pub(crate) fn status(entries: &[(&str, &str)]) -> String {
         stands_in: crate::uefi_stand_in(),
         secure_boot: efivar::secure_boot(),
         locked: policy().locked,
-        tpm: Path::new("/sys/class/tpm/tpm0").exists(),
+        tpm: psboot_core::tpm::there(),
         secs: SECS.load(Ordering::Relaxed),
         editor: bli::editor(),
     };

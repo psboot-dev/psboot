@@ -145,20 +145,27 @@ pub fn unset(k: &str) -> bool {
     ws.len() != n
 }
 
+/// `write` on `c`'s file system, mounted on [`AT`] for it: not when its file was not read, or the device is
+/// another file system's now.
+fn mounted<T>(c: &Config, write: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
+    if let Some(why) = &c.unread {
+        return Err(io::Error::other(format!("{} was not read ({why}): not written over", c.file.display())));
+    }
+    same(&c.dev, &c.uuid)?;
+    fs::create_dir_all(text(AT))?;
+    mount_at(&c.dev, text(AT), 0)?;
+    let r = write(Path::new(text(AT)));
+    umount(AT);
+    r
+}
+
 /// Writes the file; returns it and its device.
 pub fn save() -> io::Result<(PathBuf, PathBuf)> {
     let c = CONFIG.lock().unwrap();
-    let Config { dev, file, uuid, words, unread } = c.as_ref().ok_or_else(|| io::Error::other(NONE))?;
-    if let Some(why) = unread {
-        return Err(io::Error::other(format!("{} was not read ({why}): not written over", file.display())));
-    }
-    same(dev, uuid)?;
-    fs::create_dir_all(text(AT))?;
-    mount_at(dev, text(AT), 0)?;
-    let (top, data) = (Path::new(text(AT)), words.join(" ") + "\n");
-    let r = parent_in(top, file).and_then(|()| replace(&top.join(file), data.as_bytes()));
-    umount(AT);
-    r.map(|()| (file.clone(), dev.clone()))
+    let c = c.as_ref().ok_or_else(|| io::Error::other(NONE))?;
+    let data = c.words.join(" ") + "\n";
+    mounted(c, |top| parent_in(top, &c.file).and_then(|()| replace(&top.join(&c.file), data.as_bytes())))?;
+    Ok((c.file.clone(), c.dev.clone()))
 }
 
 /// Writes the file with only the word of key `k` changed, as [`save`] writes it: `word` in place of the first
@@ -170,18 +177,10 @@ pub fn save_word(k: &str, word: Option<&str>) -> io::Result<Option<(PathBuf, Pat
         return Err(io::Error::other(format!("not one {k} word")));
     }
     let mut c = CONFIG.lock().unwrap();
-    let Config { dev, file, uuid, words, unread } = c.as_mut().ok_or_else(|| io::Error::other(NONE))?;
-    if let Some(why) = unread {
-        return Err(io::Error::other(format!("{} was not read ({why}): not written over", file.display())));
-    }
-    same(dev, uuid)?;
-    fs::create_dir_all(text(AT))?;
-    mount_at(dev, text(AT), 0)?;
-    let r = change(Path::new(text(AT)), file, k, word);
-    umount(AT);
-    let changed = r?;
-    change_in(words, k, word);
-    Ok(changed.then(|| (file.clone(), dev.clone())))
+    let c = c.as_mut().ok_or_else(|| io::Error::other(NONE))?;
+    let changed = mounted(c, |top| change(top, &c.file, k, word))?;
+    change_in(&mut c.words, k, word);
+    Ok(changed.then(|| (c.file.clone(), c.dev.clone())))
 }
 
 /// [`save_word`] on `file` below `top` itself: whether it was written.

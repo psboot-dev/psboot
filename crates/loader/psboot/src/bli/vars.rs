@@ -24,15 +24,11 @@ pub(crate) fn loader_info() -> bool {
 pub fn report(list: &[(PathBuf, Entry)], items: &[String], booted: &(PathBuf, Entry)) {
     let id = bls::loader_id(&booted.0, &booted.1);
     save_last(&id);
-    let mut vars = vec![];
     if the_loader() {
         let mut names: Vec<String> = list.iter().map(|(p, e)| bls::loader_id(p, e)).collect();
         names.extend(items.iter().cloned());
-        vars.push(("LoaderEntries", efivar::utf16(names.iter().map(String::as_str))));
-        vars.push(("LoaderEntrySelected", efivar::utf16([id.as_str()])));
-    }
-    for (var, data) in vars {
-        set(var, &data);
+        set("LoaderEntries", &efivar::utf16(names.iter().map(String::as_str)));
+        set("LoaderEntrySelected", &efivar::utf16([id.as_str()]));
     }
 }
 
@@ -48,8 +44,6 @@ pub(crate) fn save_last(id: &str) {
         set("LoaderEntryLastBooted", &efivar::utf16([id]));
     }
 }
-
-const EXEC_TIME: &str = "LoaderTimeExecUSec";
 
 /// LoaderTimeExecUSec, as systemd-boot sets it when it starts the kernel: when psboot-stub started psboot's
 /// (StubTimeExecUSec) and that kernel's time since, as LoaderTimeInitUSec counts. Only after psboot-stub set that,
@@ -68,9 +62,7 @@ pub fn exec_time() {
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
     let Some(at) = exec_usec(init, stub, t.tv_sec as u64 * 1_000_000 + t.tv_nsec as u64 / 1000) else { return };
-    if let Err(e) = efivar::set_loader(EXEC_TIME, &efivar::utf16([at.to_string().as_str()])) {
-        log!("cannot set {EXEC_TIME}: {e}");
-    }
+    set("LoaderTimeExecUSec", &efivar::utf16([at.to_string().as_str()]));
 }
 
 /// The stub's `stub` and this kernel's `now`, unless systemd would refuse that: before `init`, or over an hour after.

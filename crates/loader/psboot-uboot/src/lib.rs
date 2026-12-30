@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use psboot_blk::gpt;
-use psboot_core::cpio::append_to;
 use psboot_core::disk::Kind;
 use psboot_formats::cpio::{self, Entry};
 use psboot_rt::efivar::{self, LOADER, NV_BS_RT};
@@ -108,6 +107,12 @@ fn with_saver(store: Option<&Store>, initrd: &Path, cmdline: &str) -> (String, V
     }
     let len = fs::metadata(initrd).map_or(0, |m| m.len());
     (cmdline.into(), saver(&store.at, len).unwrap_or_default())
+}
+
+/// `initrd` with `more` after it, as `out`: copied, not read into memory.
+fn append_to(initrd: &Path, more: &[u8], out: &Path) -> io::Result<()> {
+    fs::copy(initrd, out)?;
+    io::Write::write_all(&mut fs::File::options().append(true).open(out)?, more)
 }
 
 /// `initrd` with `more` after it, in `tmp` when there is more.

@@ -10,7 +10,7 @@ pub struct Mkdir;
 /// `initrd` and the archive for `names` after it, in `dir`.
 fn added(initrd: &Path, names: &[&str], dir: &Path) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
-    let more = dir.join("mkdir.cpio");
+    let more = dir.join(scratch::MKDIR_ARCHIVE);
     fs::write(&more, archive(names)?)?;
     bls::joined(&[initrd.into(), more], &dir.join(scratch::MKDIR))
 }

@@ -1,5 +1,5 @@
 //! Roots on the disks: finding them by their partitions and file systems.
-use super::entries::{Choice, Root, spec};
+use super::entries::{Choice, Root, name, spec};
 use super::look::{Looks, look};
 use super::mount::{peek, peek_as, umount};
 use super::system::Systems;
@@ -163,10 +163,7 @@ pub fn scan(each: &mut dyn FnMut(&Path, &Path)) -> Vec<Root> {
             }
             let part = parts.iter().find(|p| p.dev == dev);
             let spec = spec(&dev, part, &f);
-            let name = [f.label.as_str(), part.map_or("", |p| p.entry.name.as_str())]
-                .into_iter()
-                .find(|n| !n.is_empty())
-                .map_or_else(|| dev.display().to_string(), String::from);
+            let name = name(&dev, part, &f);
             let id = bls::mounted().entry_ids();
             let entries = list
                 .iter()

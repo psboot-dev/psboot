@@ -854,7 +854,7 @@ impl Up<'_> {
         if ui::confirm_to(TITLE, &format!("{}?", k.title()), enroll::RISK, "enroll", true) {
             let why = unsafe { enroll::enroll(self.st, self.asks, k) };
             psboot_rt::log!("{why}");
-            ui::tell(TITLE, "Secure Boot keys not enrolled", &why);
+            ui::tell(TITLE, enroll::NOT_ENROLLED, &why);
         }
         Pick::Again(format!("secure-boot-keys-{}", k.name))
     }

@@ -8,11 +8,12 @@
 //!   psboot's own kernel ([`switched`]).
 //! - PCR 11: a UKI's sections, as systemd-stub; the kernel and initrd of a Type #1 entry, or of any entry on
 //!   another kernel ([`Boot::other_kernel`]), as .linux and .initrd.
-//! - PCR 12: a UKI's profile when not 0; the command line, unless it is the UKI's own with only its addons' and
-//!   the SMBIOS one after it; each of those two; the addons' DeviceTrees; the credentials and configuration
-//!   extensions beside it; the addons' microcode and initrds; the initrds a plugin added. Before those, each
-//!   `.psb` as psboot reads it ([`psboot_psb`]).
-//! - PCR 13: the system extensions beside it.
+//! - PCR 12: the credentials and configuration extensions its entry names (`extra`), as systemd-boot; a UKI's
+//!   profile when not 0; the command line, unless it is the UKI's own with only its addons' and the SMBIOS one after
+//!   it; each of those two; the addons' DeviceTrees; the credentials and configuration extensions beside it; the
+//!   addons' microcode and initrds; the initrds a plugin added. Before those, each `.psb` as psboot reads it
+//!   ([`psboot_psb`]).
+//! - PCR 13: the system extensions its entry names, then those beside it.
 //!
 //! Not in the firmware's event log: Linux cannot add to it. When a measurement fails, each of these PCRs gets the
 //! TCG's error separator, so that nothing sealed to them opens; when even that fails, psboot does not boot it.
@@ -59,16 +60,21 @@ pub fn no_driver() -> bool {
     !tpm::there() && firmware_tpm()
 }
 
+/// Whether there is a TPM to measure into; said when only the firmware has one.
+fn measures() -> bool {
+    if no_driver() {
+        log!("the firmware has a TPM, but this kernel no driver for it: what boots is NOT measured into it");
+    }
+    tpm::there()
+}
+
 /// An initrd that boots on psboot's kernel without kexec ([`crate::boot::switch`]), measured into PCR 9 as the kernel's
 /// EFI stub measures one: the copy measured, which is the one to unpack. When that fails PCR 9 gets the error
 /// separator; when even that fails, an error.
 #[cfg_attr(not(feature = "plugins"), allow(dead_code))]
 pub fn switched(initrd: &Path) -> io::Result<PathBuf> {
-    let copy = staged(initrd, "staged-switch")?;
-    if !tpm::there() {
-        if no_driver() {
-            log!("the firmware has a TPM, but this kernel no driver for it: what boots is NOT measured into it");
-        }
+    let copy = staged(initrd, crate::scratch::SWITCHED)?;
+    if !measures() {
         return Ok(copy);
     }
     if let Err(e) = psboot_rt::open_file(&copy, 0).and_then(|f| tpm::extend_from(INITRD, f)) {
@@ -85,10 +91,7 @@ const ERROR: [u8; 4] = 1u32.to_le_bytes();
 
 /// Measures what boots: `kernel`, `initrd` and `cmdline`, as loaded, and the UKI both came from if they did.
 pub fn boot(kernel: &Path, initrd: &Path, cmdline: &str, uki: Option<&Uki>) -> io::Result<()> {
-    if !tpm::there() {
-        if no_driver() {
-            log!("the firmware has a TPM, but this kernel no driver for it: what boots is NOT measured into it");
-        }
+    if !measures() {
         return Ok(());
     }
     // psboot is the boot loader: no other one measured what psboot is.

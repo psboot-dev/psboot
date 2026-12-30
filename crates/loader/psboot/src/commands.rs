@@ -253,19 +253,26 @@ fn search(t: &mut Typed, rest: &str) -> Result<String, String> {
     let spec = match by {
         "--label" | "-l" => format!("LABEL={name}"),
         "--fs-uuid" | "-u" => format!("UUID={name}"),
-        _ => with_file(name).ok_or_else(|| format!("{name}: on no file system"))?.display().to_string(),
+        _ => {
+            let dev = with_file(name, t.root.as_deref()).ok_or_else(|| format!("{name}: on no file system"))?;
+            dev.display().to_string()
+        }
     };
     root(t, &spec)
 }
 
-/// The first file system with `file` on it; each is looked at as the menu looks at them, replaying no journal.
-fn with_file(file: &str) -> Option<PathBuf> {
+/// The first file system with `file` on it; each is looked at as the menu looks at them, replaying no journal. The
+/// root is looked at where it is: Linux mounts no file system a second time on one directory.
+fn with_file(file: &str, root: Option<&Path>) -> Option<PathBuf> {
     disks().into_iter().map(|d| d.0).find(|dev| {
-        if disk::peek(dev).is_err() {
+        let mounted = root == Some(dev);
+        if !mounted && disk::peek(dev).is_err() {
             return false;
         }
         let there = Path::new(MNT).join(file.trim_start_matches('/')).exists();
-        disk::umount(psboot_rt::MNT_C);
+        if !mounted {
+            disk::umount(psboot_rt::MNT_C);
+        }
         there
     })
 }

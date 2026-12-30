@@ -38,8 +38,8 @@ pub(crate) fn policy() -> Policy {
     Policy::new(kexec::locked_down(), bli::editor())
 }
 
-/// What the command line asks of the boot loader ([`OWN`] names every option); a plugin reads its own with
-/// [`psboot_core::option`]. `pass` is for the entry's kernel.
+/// What the command line asks of the boot loader ([`psboot_core::config::OPTIONS`] names every option); a plugin
+/// reads its own with [`psboot_core::option`]. `pass` is for the entry's kernel.
 #[derive(Default)]
 pub struct Opts {
     pub root: Option<String>,
@@ -136,29 +136,12 @@ fn own(key: &str) -> Option<&str> {
     key.strip_prefix("psboot.")
 }
 
-/// psboot's own `psboot.<key>` options and the menu's.
-#[cfg_attr(not(feature = "commands"), allow(dead_code))]
-pub(crate) const OWN: [&str; 14] = [
-    "root",
-    "entry",
-    "menu",
-    "wait",
-    "shell",
-    "count",
-    "theme",
-    "text_theme",
-    "ui",
-    "rotate",
-    "keymap",
-    "kexec_device_timeout",
-    "disk_first",
-    "direct",
-];
-
-/// Every `psboot.<key>` option psboot/config takes: [`OWN`], then `plugins`'.
+/// Every `psboot.<key>` option psboot/config takes: those psbootctl knows, then other `plugins`'.
 #[cfg_attr(not(feature = "commands"), allow(dead_code))]
 pub(crate) fn options_of(plugins: &[&'static dyn Plugin]) -> Vec<&'static str> {
-    OWN.into_iter().chain(plugins.iter().flat_map(|p| p.options().iter().copied())).collect()
+    let known = psboot_core::config::OPTIONS;
+    let more = plugins.iter().flat_map(|p| p.options().iter().copied()).filter(|o| !known.contains(o));
+    known.into_iter().chain(more).collect()
 }
 
 #[cfg_attr(not(feature = "commands"), allow(dead_code))]

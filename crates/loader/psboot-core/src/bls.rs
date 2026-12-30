@@ -7,8 +7,7 @@ use crate::{rooted, uki};
 use psboot_bootcfg::grub;
 pub use psboot_formats::bls::root_of;
 use psboot_formats::bls::{
-    Entry, TEXTS_MAX, UKI_DIRS, counter, entry_file, entry_files, fits, grub_named, id_by, loader_id, named, next,
-    walk, words,
+    Entry, TEXTS_MAX, UKI_DIRS, counter, entry_file, entry_files, fits, grub_named, id_by, next, walk, words,
 };
 use psboot_rt::{MNT, log};
 use std::cell::{LazyCell, RefCell};
@@ -259,20 +258,6 @@ impl<'a> Mounted<'a> {
         }
     }
 
-    /// psboot.entry=: the entry of `list`, the root's, that `want` names ([`named`]); else [`Mounted::default`].
-    pub fn pick<'l>(self, list: &'l [(PathBuf, Entry)], want: Option<&str>) -> Result<&'l (PathBuf, Entry), String> {
-        let first = || list.get(self.default(list)).ok_or_else(|| "no BLS entries".to_string());
-        let Some(want) = want else { return first() };
-        let id = self.entry_ids();
-        match list.iter().find(|(p, e)| named(&id(p, e), &loader_id(p, e), want)) {
-            Some(x) => Ok(x),
-            None => {
-                log!("no BLS entry {want}; booting the default one");
-                first()
-            }
-        }
-    }
-
     /// The entry's tree: the root itself, unless a [`Layout`] says otherwise.
     pub fn tree(self, args: &[String]) -> PathBuf {
         self.0.join(tree_of(args).unwrap_or_default().trim_start_matches('/'))
@@ -376,7 +361,7 @@ impl walk::Tree for Walked<'_> {
 }
 
 /// A file's device and inode: the same file by two names has the one.
-fn file_id(p: &Path) -> Option<(u64, u64)> {
+pub fn file_id(p: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
 }
@@ -391,7 +376,7 @@ pub fn joined(files: &[PathBuf], to: &Path) -> io::Result<PathBuf> {
     }
     for f in files {
         let n = io::copy(&mut psboot_rt::open_file(f, 0)?, &mut out)?;
-        out.write_all(&[0; 3][..(n.next_multiple_of(4) - n) as usize])?;
+        crate::cpio::pad(&mut out, n)?;
     }
     Ok(to.to_path_buf())
 }
@@ -496,7 +481,7 @@ pub fn title(conf: &Path, e: &Entry) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psboot_formats::bls::{options, with_uki};
+    use psboot_formats::bls::{loader_id, options, with_uki};
 
     #[test]
     fn the_last_root_and_its_subvolume() {
@@ -625,11 +610,6 @@ mod tests {
         let gone = Entry { initrd: vec!["/initrd-6.2".into(), "/gone".into()], ..two };
         assert_eq!(files(&d, a, &gone), Err(format!("initrd /gone of {} not found", a.display())));
         assert_eq!(files(&d, c, ec), Err(format!("kernel of {} not found", c.display())));
-        // An id, its file's name; the first for none, or for one that is not there: a number is no place in the list.
-        let pick = |want| Mounted(&d).pick(&list, want).map(|(p, _)| p);
-        assert_eq!([pick(Some("a")), pick(Some("b.conf")), pick(Some("c"))], [Ok(a), Ok(b), Ok(c)]);
-        assert_eq!([pick(None), pick(Some("gone")), pick(Some("2"))], [Ok(b), Ok(b), Ok(b)]);
-        assert_eq!(Mounted(&d).pick(&[], Some("gone")).map(|(p, _)| p), Err("no BLS entries".into()));
         fs::remove_dir_all(d).unwrap();
     }
 
@@ -706,15 +686,11 @@ mod tests {
         let at = |saved: &str| {
             fs::write(d.join("grub2/grubenv"), format!("# GRUB Environment Block\nsaved_entry={saved}\n####")).unwrap();
             let at = r.default(&list);
-            assert_eq!(r.pick(&list, None).unwrap().0, list[at].0);
             list[at].1.version.clone().unwrap()
         };
         assert_eq!([at("ab-6.9"), at("Fedora (6.9)"), at("1"), at("0"), at("")], ["6.9", "6.9", "6.9", "6.10", "6.10"]);
         // Gone, and out of tries.
         assert_eq!([at("ab-6.7"), at("ab-6.8")], ["6.10", "6.10"]);
-        // What is asked for by name goes first.
-        at("ab-6.9");
-        assert_eq!(r.pick(&list, Some("ab-6.10")).unwrap().1.version.as_deref(), Some("6.10"));
         assert_eq!(r.default(&[]), 0);
         fs::remove_dir_all(d).unwrap();
     }
@@ -746,7 +722,7 @@ mod tests {
                 .map(|(i, m)| (i.into(), m))
         );
         assert_eq!((r.default(&list), list[1].1.title.as_deref()), (1, Some("Arch Linux, lts")));
-        assert_eq!(r.pick(&list, Some("Arch-Linux.Linux")).unwrap().1.options, ["root=UUID=a"]);
+        assert_eq!(list[0].1.options, ["root=UUID=a"]);
         let (kernel, initrd) = r.boot_files(&list[1].0, &list[1].1, &d.join("scratch")).unwrap();
         assert_eq!((kernel, fs::read_to_string(initrd).unwrap()), (d.join("lts"), "I\0\0\0I\0\0\0".into()));
         // Its file is no entry's: no boot is counted in its name.
@@ -895,7 +871,6 @@ mod tests {
             .collect();
         let want = |t: &str, id: &str, k: &[u8]| (t.to_string(), "test.efi".to_string(), id.to_string(), k.to_vec());
         assert_eq!(got, [want("Boot", "test", b"BOOT"), want("Top", "EFI/Linux/test", b"TOP")]);
-        assert_eq!(Mounted(&d).pick(&list, Some("EFI/Linux/test")).unwrap().1.title.as_deref(), Some("Top"));
         // The one file by both names (boot/ a link to the root, as on a /boot of its own): one entry.
         fs::remove_dir_all(d.join("boot")).unwrap();
         std::os::unix::fs::symlink(".", d.join("boot")).unwrap();
