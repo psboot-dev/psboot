@@ -101,6 +101,13 @@ pub(crate) fn prefer(id: &str, preferred: bool) -> String {
     said
 }
 
+/// The menu's t (`longer`) and T ([`loader::step_timeout`]).
+pub(crate) fn step_timeout(secs: &mut u64, longer: bool, given: bool) -> String {
+    let said = loader::step_timeout(&Efi, secs, longer, given);
+    reread();
+    said
+}
+
 /// Sets these variables, or without a text removes them.
 pub(crate) fn put(vars: &[(&str, Option<&str>)]) -> Result<(), String> {
     use loader::Vars;

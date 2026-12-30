@@ -7,15 +7,15 @@ use std::fs;
 use std::sync::OnceLock;
 
 /// A CHID: a UUID, its bytes in the order it is written.
-pub type Chid = [u8; 16];
+type Chid = [u8; 16];
 
 /// What CHIDs are made of, as systemd-stub reads it: SMBIOS type 1's manufacturer, family, product name and
 /// SKU and type 2's manufacturer and product (each as the firmware wrote it, empty when there is none), and
 /// the panel's ID from its EDID.
 #[derive(Default, Debug)]
-pub struct Fields {
-    pub smbios: [Vec<u8>; 6],
-    pub panel: Option<String>,
+pub(crate) struct Fields {
+    smbios: [Vec<u8>; 6],
+    panel: Option<String>,
 }
 
 const MANUFACTURER: usize = 0;
@@ -55,7 +55,7 @@ fn hashable(s: &[u8]) -> Vec<u16> {
 
 impl Fields {
     /// Those of an SMBIOS table, as the kernel gives it; the panel's is apart.
-    pub fn smbios(table: &[u8]) -> Fields {
+    fn smbios(table: &[u8]) -> Fields {
         let mut f = Fields::default();
         // The first structure of a type, if it is as long as systemd-stub needs.
         let first = |kind: u8, min: usize| {
@@ -79,7 +79,7 @@ impl Fields {
     }
 
     /// The CHIDs systemd-stub looks up, in its order; those with the panel only when it is known.
-    pub fn chids(&self) -> Vec<Chid> {
+    pub(crate) fn chids(&self) -> Vec<Chid> {
         let fields: Vec<Vec<u16>> = self.smbios.iter().map(|s| hashable(s)).collect();
         let panel: Option<Vec<u16>> = self.panel.as_ref().map(|p| p.encode_utf16().collect());
         let field = |i: usize| if i == PANEL { panel.as_deref() } else { Some(&fields[i][..]) };
@@ -102,7 +102,7 @@ impl Fields {
 }
 
 /// A panel's ID from its EDID: its maker's three letters and its product code, as systemd's edid_get_panel_id.
-pub fn panel(edid: &[u8]) -> Option<String> {
+fn panel(edid: &[u8]) -> Option<String> {
     if edid.len() < 128 || edid[..8] != [0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0] {
         return None;
     }
@@ -157,7 +157,7 @@ fn first(list: &[u8]) -> Option<&[u8]> {
 }
 
 /// The first compatible of a DeviceTree's root.
-pub fn compatible(dtb: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn compatible(dtb: &[u8]) -> Option<Vec<u8>> {
     let t = psboot_formats::fdt::Fdt::read(dtb).ok()?;
     t.root.prop("compatible").and_then(first).map(<[u8]>::to_vec)
 }
@@ -176,22 +176,22 @@ fn built_in_panel() -> Option<String> {
 }
 
 /// The kinds of `Device` records of a `.hwids`.
-pub const DEVICETREE: u32 = 1;
-pub const UEFI_FW: u32 = 2;
+pub(crate) const DEVICETREE: u32 = 1;
+const UEFI_FW: u32 = 2;
 /// A `Device` record: its descriptor (kind and size), CHID, and the offsets of its name and value.
 const DEVICE: usize = 28;
 
 /// A record of a `.hwids` found: its name and value (a compatible, or a firmware ID), each if it has one.
 #[derive(Debug, PartialEq)]
-pub struct Device<'a> {
-    pub name: Option<&'a [u8]>,
-    pub value: Option<&'a [u8]>,
+struct Device<'a> {
+    name: Option<&'a [u8]>,
+    value: Option<&'a [u8]>,
 }
 
 /// The record of `kind` in `hwids` for the first of `chids` it has, as systemd's chid_match: records up to one
 /// that is zeros, or the last that ends before the section does, then the strings they point at. A record of
 /// a kind systemd does not know, or one whose strings are not in the section, makes it all invalid.
-pub fn lookup<'a>(hwids: &'a [u8], chids: &[Chid], kind: u32) -> Result<Option<Device<'a>>, &'static str> {
+fn lookup<'a>(hwids: &'a [u8], chids: &[Chid], kind: u32) -> Result<Option<Device<'a>>, &'static str> {
     let u32_at = |i: usize| u32::from_le_bytes(hwids[i..i + 4].try_into().unwrap());
     let string = |at: u32| -> Result<Option<&[u8]>, &'static str> {
         let rest = hwids.get(at as usize..).ok_or("has a string past its end")?;

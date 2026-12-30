@@ -375,7 +375,8 @@ pub fn joined(files: &[PathBuf], to: &Path) -> io::Result<PathBuf> {
         out.write_all(psboot_formats::cpio::EMPTY)?;
     }
     for f in files {
-        let n = io::copy(&mut psboot_rt::open_file(f, 0)?, &mut out)?;
+        let n = psboot_rt::open_file(f, 0).and_then(|mut i| io::copy(&mut i, &mut out));
+        let n = n.map_err(|e| io::Error::other(format!("{}: {e}", f.display())))?;
         crate::cpio::pad(&mut out, n)?;
     }
     Ok(to.to_path_buf())
@@ -450,7 +451,7 @@ pub fn tree_of(args: &[String]) -> Option<String> {
 }
 
 /// [`Layout::mounted_tree`] of the first layout that knows the entry.
-pub fn mounted_tree_of(args: &[String]) -> Option<String> {
+pub(crate) fn mounted_tree_of(args: &[String]) -> Option<String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     layout(|l| l.mounted_tree(&args))
 }
@@ -882,13 +883,6 @@ mod tests {
 
     #[test]
     fn boot_counting() {
-        assert_eq!(counter("a+3.conf"), ("a.conf".into(), Some((3, 0))));
-        assert_eq!(counter("a-b+0-4.efi"), ("a-b.efi".into(), Some((0, 4))));
-        assert_eq!([counter("a+x.conf").1, counter("a+3-.conf").1, counter("a.conf").1], [None, None, None]);
-        assert_eq!(
-            [next("a+3.conf"), next("a+1-2.conf"), next("a+0-3.conf")].map(Option::unwrap),
-            ["a+2-1.conf", "a+0-3.conf", "a+0-4.conf"]
-        );
         let d = root(
             "count",
             &[

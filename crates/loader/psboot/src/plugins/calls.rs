@@ -6,7 +6,7 @@ use crate::boot::launch;
 use crate::{Boot, log, scratch, title, ui};
 use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
-use psboot_core::{disk, home, uki};
+use psboot_core::{bls, disk, home, uki};
 #[cfg(feature = "net")]
 use psboot_net::http;
 use psboot_plugin::{self as abi, Answer, Disk, FromPlugin, Hook, Item, Kernel, Launch, ToPlugin};
@@ -253,23 +253,6 @@ fn mount(dev: &str) -> Result<String, String> {
     Ok(at)
 }
 
-/// Several initrds one after another, each from a 4-byte boundary, as GRUB puts them.
-fn initrds(files: &[String]) -> Result<PathBuf, String> {
-    use std::io::Write;
-    let to = PathBuf::from(scratch::PLUGIN_INITRD);
-    to.parent().map_or(Ok(()), fs::create_dir_all).map_err(|e| e.to_string())?;
-    let mut out = fs::File::create(&to).map(std::io::BufWriter::new).map_err(|e| e.to_string())?;
-    let mut n = 0u64;
-    for f in files {
-        out.write_all(&[0; 3][..((4 - n % 4) % 4) as usize]).map_err(|e| e.to_string())?;
-        n = n.next_multiple_of(4);
-        let mut i = fs::File::open(f).map_err(|e| format!("{f}: {e}"))?;
-        n += std::io::copy(&mut i, &mut out).map_err(|e| format!("{f}: {e}"))?;
-    }
-    out.flush().map_err(|e| e.to_string())?;
-    Ok(to)
-}
-
 /// The file the running psboot was started from ([`home::image`]), on its partition mounted read-only: a UKI of the
 /// running kernel's release.
 fn own() -> Result<PathBuf, String> {
@@ -322,7 +305,10 @@ fn boot(l: Launch) -> String {
     let initrd = match &l.initrd[..] {
         [] => crate::typed::no_initrd(),
         [one] => Ok(one.into()),
-        more => initrds(more),
+        more => {
+            let files: Vec<PathBuf> = more.iter().map(PathBuf::from).collect();
+            bls::joined(&files, Path::new(scratch::PLUGIN_INITRD)).map_err(|e| e.to_string())
+        }
     };
     let initrd = match initrd {
         Ok(i) => i,
@@ -337,7 +323,7 @@ fn boot(l: Launch) -> String {
 fn boot_uki(l: Launch, given: &Path) -> String {
     let at = |e: std::io::Error| format!("{}: {e}", given.display());
     // What is split, read and measured is one copy.
-    let image = match crate::measure::staged(given, "plugin.efi") {
+    let image = match crate::measure::staged(given, scratch::PLUGIN_UKI) {
         Ok(i) => i,
         Err(e) => return at(e),
     };
@@ -348,7 +334,7 @@ fn boot_uki(l: Launch, given: &Path) -> String {
     };
     let mut more = vec![];
     for (n, f) in l.initrd.iter().enumerate() {
-        match crate::measure::staged(Path::new(f), &format!("plugin-initrd-{n}")) {
+        match crate::measure::staged(Path::new(f), &format!("{}{n}", scratch::PLUGIN_MORE)) {
             Ok(m) => more.push(m),
             Err(e) => return format!("{f}: {e}"),
         }

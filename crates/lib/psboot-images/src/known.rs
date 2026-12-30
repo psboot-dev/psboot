@@ -18,7 +18,7 @@ pub struct Known {
 }
 
 /// The desktop of an image with none.
-pub const NO_DESKTOP: &str = "No desktop";
+const NO_DESKTOP: &str = "No desktop";
 
 impl Known {
     /// `text` is a line's after the reference; empty: it is called by its reference.

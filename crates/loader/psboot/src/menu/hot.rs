@@ -2,6 +2,7 @@
 use super::items::{Found, items};
 use super::{At, Pick, Resume, console};
 use crate::{Place, bli, keys, policy, themes, title, ui};
+use psboot_formats::loader::ASK_SETUP;
 
 /// The [`ui::kind`] of each of a menu's items: its roots' entries `at`, Linux but for EFI programs, then the plugins'
 /// items.
@@ -61,8 +62,7 @@ pub(super) fn ended(h: ui::Hot, r: Resume, at: &[At]) -> Pick {
             let entries: Vec<(&str, &str)> = at.iter().map(|a| (a.name.as_str(), a.title.as_str())).collect();
             ui::read(title(), "Status", &keys::status(&entries));
         }
-        (ui::Hot::Firmware, Some(_))
-            if !ui::confirm_to(title(), "Restart into the firmware's setup?", "", "restart", false) => {}
+        (ui::Hot::Firmware, Some(_)) if !ui::confirm_to(title(), ASK_SETUP, "", "restart", false) => {}
         (_, Some(f)) => return Pick::Item(f, Place::Power),
         (_, None) => {}
     }

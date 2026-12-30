@@ -1,6 +1,6 @@
 //! psboot.handoff=vsock:<port>: a host boots the entry instead of kexec, on this kernel's disks (psboot in a
 //! browser: unkernel's page, for a kernel compiled to WebAssembly).
-use crate::{Boot, Plugin, disk, failed_boot, log, stop};
+use crate::{Boot, Plugin, Power, disk, failed_boot, log, power};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::FromRawFd;
@@ -75,10 +75,7 @@ fn hand(port: u32, kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()
         return Err(io::Error::other(format!("the host will not boot it: {}", answer.trim_end())));
     }
     disk::umount(psboot_rt::MNT_C);
-    stop();
-    unsafe { libc::sync() };
-    unsafe { libc::reboot(libc::RB_AUTOBOOT) };
-    Err(io::Error::last_os_error())
+    Err(io::Error::other(power(Power::Restart)))
 }
 
 /// Connected to the host; the host may start listening after this kernel starts.

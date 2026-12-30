@@ -12,10 +12,10 @@ pub(crate) fn start(secs: u64) {
     SECS.store(secs, Ordering::Relaxed);
 }
 
-/// t (`longer`) or T ([`loader::step_timeout`]).
+/// t (`longer`) or T ([`bli::step_timeout`]).
 pub(crate) fn timeout(longer: bool) -> String {
     let mut secs = SECS.load(Ordering::Relaxed);
-    let said = loader::step_timeout(&bli::Efi, &mut secs, longer, crate::opts().menu.is_some());
+    let said = bli::step_timeout(&mut secs, longer, crate::opts().menu.is_some());
     SECS.store(secs, Ordering::Relaxed);
     said
 }

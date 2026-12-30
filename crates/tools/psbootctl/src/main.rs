@@ -7,7 +7,7 @@ mod m1n1;
 mod setup;
 mod update;
 
-use psboot_core::home::{REMOVABLE, comes_with};
+use psboot_core::home::comes_with;
 use psboot_core::{config, uki};
 use psboot_formats::loader::{self, config_words};
 use psboot_formats::uki::{LINUX, loader_info};
@@ -22,6 +22,7 @@ use update::{BEFORE, copies, linux_before, machine_of, other_machine, plugins, s
 type Result<T = ()> = std::result::Result<T, String>;
 
 const OWN: &str = "EFI/psboot/psboot.efi";
+const REMOVABLE: &str = psboot_formats::programs::removable();
 const LABEL: &str = "psboot";
 const SYSTEM_EFI: &str = "/usr/lib/psboot/psboot.efi";
 

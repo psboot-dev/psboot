@@ -90,7 +90,7 @@ impl Plugin for Volumes {
         #[cfg(feature = "luks")]
         if !luks::locked().is_empty() {
             let look = ui::Look::system("locked", "Locked", ui::accent::SYSTEM);
-            items.push(ui::Item { title: "Unlock encrypted volumes".into(), look, ..Default::default() });
+            items.push(ui::Item { title: psboot_formats::loader::UNLOCK.into(), look, ..Default::default() });
         }
         // Said on the screen, not only in the log: a second system's volumes are missing from the menu.
         #[cfg(feature = "lvm")]

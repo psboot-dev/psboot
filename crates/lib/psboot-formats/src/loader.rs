@@ -395,6 +395,12 @@ pub const MENU_GIVEN: &str = "the menu is that of psboot's Linux this time";
 /// StubNotDirect for what a person opened from the stub's own menu, which would start an entry itself.
 pub const MENU_LEFT: &str = "opened from psboot-stub's menu";
 
+/// What both menus say of the same thing.
+pub const SIGNED_ONLY: &str = "Secure Boot: only signed kernels boot";
+pub const UNLOCK: &str = "Unlock encrypted volumes";
+pub const ASK_SETUP: &str = "Restart into the firmware's setup?";
+pub const NO_SETUP: &str = "Cannot boot into the firmware's setup";
+
 /// psboot.open='s words, what the stub's menu leaves to psboot's Linux: with `:<partition's GUID>/<entry>`, the entry to
 /// [`BOOT`](open::BOOT) or [`EDIT`](open::EDIT), and for the others the one the menu was on, which it is on again after.
 pub mod open {

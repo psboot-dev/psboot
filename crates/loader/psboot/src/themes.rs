@@ -77,7 +77,8 @@ fn listed(installed: &[ui::themes::Installed], now: &Look) -> (Vec<ui::Item>, Ve
 
 /// The words that keep `look` in psboot/config, by their keys, none for a key to leave out; a key named `elsewhere`
 /// (the kernel's command line, /etc/psboot/theme) gets an empty word instead. Text mode leaves the theme for a
-/// picture, and one picked after it (`was_text`) takes text mode's words out.
+/// picture, and one picked after it takes out text mode's look, which a console without a screen has too, and
+/// `psboot.ui=` where that is `text` (`was_text`).
 fn words(look: &Look, was_text: bool, elsewhere: impl Fn(&str) -> bool) -> Vec<(&'static str, Option<String>)> {
     let set = |k: &'static str, v: &str| (k, Some(format!("{k}={v}")));
     let unset = |k: &'static str| (k, elsewhere(k).then(|| format!("{k}=")));
@@ -86,8 +87,7 @@ fn words(look: &Look, was_text: bool, elsewhere: impl Fn(&str) -> bool) -> Vec<(
         Look::Theme(n) => set(KEY, n),
         Look::Own => unset(KEY),
     };
-    let text = if was_text { vec![unset(UI_KEY), unset(TEXT_KEY)] } else { vec![] };
-    [vec![theme], text].concat()
+    [theme].into_iter().chain(was_text.then(|| unset(UI_KEY))).chain([unset(TEXT_KEY)]).collect()
 }
 
 fn elsewhere(key: &str) -> bool {
@@ -136,9 +136,9 @@ mod tests {
             all.into_iter().map(|(k, w)| w.unwrap_or(format!("-{k}"))).collect()
         };
         let dark = || Look::Theme("dark".into());
-        assert_eq!(of(dark(), false, &[KEY]), ["psboot.theme=dark"]);
-        assert_eq!(of(Look::Own, false, &[]), ["-psboot.theme"]);
-        assert_eq!(of(Look::Own, false, &[KEY]), ["psboot.theme="]);
+        assert_eq!(of(dark(), false, &[KEY]), ["psboot.theme=dark", "-psboot.text_theme"]);
+        assert_eq!(of(Look::Own, false, &[]), ["-psboot.theme", "-psboot.text_theme"]);
+        assert_eq!(of(Look::Own, false, &[KEY, TEXT_KEY]), ["psboot.theme=", "psboot.text_theme="]);
         assert_eq!(of(Look::Text(Text::Grub), false, &[]), ["psboot.ui=text", "psboot.text_theme=grub"]);
         assert_eq!(of(dark(), true, &[UI_KEY]), ["psboot.theme=dark", "psboot.ui=", "-psboot.text_theme"]);
     }

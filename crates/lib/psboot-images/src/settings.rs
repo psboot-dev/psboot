@@ -208,7 +208,7 @@ impl Backend {
 
 /// The least room free on the ESP a composefs system shares with psboot, for its kernel and initrd. psboot-method checks
 /// the same (its `shared::ROOM`).
-pub const ESP_ROOM: u64 = 320 << 20;
+const ESP_ROOM: u64 = 320 << 20;
 
 /// What an installer, or psboot's menu, found of the ESP psboot was started from, which a composefs system in free
 /// space shares with psboot: bootc puts its kernels in `EFI/Linux` there and owns `loader/entries`, which an upgrade

@@ -375,7 +375,7 @@ impl Plugin for Remote {
         if !s.on {
             return vec![ui::Item {
                 title: "Remote shell".into(),
-                root: "Log in to psboot's command line by ssh".into(),
+                root: "Log in by ssh; every start then goes through psboot's Linux".into(),
                 value: "Off".into(),
                 section: LINKS.into(),
                 look,
@@ -412,10 +412,9 @@ impl Plugin for Remote {
                 }
             }
         };
-        let notes = || note.lines().map(String::from).collect();
-        let off = [ui::Item { title: "Turn off".into(), ..Default::default() }];
-        let menu = ui::Menu { title: "Remote shell", entries: &off, notes: &notes, back: true, ..Default::default() };
-        if let ui::Choice::Boot(_) = ui::choose(menu) {
+        let rows = ["Back", "Turn off"].map(|t| ui::Item { title: t.into(), ..Default::default() });
+        let menu = ui::Menu { title: "Remote shell", about: &note, entries: &rows, back: true, ..Default::default() };
+        if let ui::Choice::Boot(1) = ui::choose(menu) {
             keep::option("Remote shell", "psboot.remote", None);
             self.follow();
         }

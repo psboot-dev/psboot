@@ -19,7 +19,7 @@ pub fn probe(dev: &Path) -> Option<Fs> {
 }
 
 /// [`probe`] for the file system at byte `at` of `f`: a partition of a whole disk.
-pub fn probe_at(f: &File, at: u64) -> Option<Fs> {
+pub(crate) fn probe_at(f: &File, at: u64) -> Option<Fs> {
     let mut b = vec![0; PROBE];
     f.read_exact_at(&mut b, at).ok()?;
     let mut fs = fs_in(&b)?;

@@ -65,7 +65,7 @@ without it the default is as if none was named.
 | `psboot.keymap=` | keyboard layout: `us` (default); `de`, `fr`, `gb`, `es`, `it`, `dvorak` from the `keymap` plugin |
 | `psboot.url=` | a list of BLS entry files for network boot (without it, PXE) |
 | `psboot.handoff=vsock:<port>` | a host boots the entry (psboot in a browser) |
-| `psboot.remote=1` | an SSH server on the network into the command line's shell (the `remote` plugin): `ssh root@<address>` with a key in `authorized_keys` in its directory, no password; its host key is made in memory at each start, its fingerprint under Settings' Remote shell; not under Secure Boot or with `editor no` |
+| `psboot.remote=1` | an SSH server on the network into the command line's shell (the `remote` plugin): `ssh root@<address>` with a key in `authorized_keys` in its directory, no password; its host key is made in memory at each start, its fingerprint under Settings' Remote shell; every start then goes through psboot's Linux; not under Secure Boot or with `editor no` |
 | `psboot.uefi=0` | U-Boot's EFI variables are neither restored nor saved (`psboot/ubootefi.var`) |
 | `psboot.uefi.entry=` | the entry for this boot, as `psboot.entry=`, on `uboot-shim`'s command line: it sets LoaderEntryOneShot |
 | `psboot.quiet=0` | its messages on the console and drivers' as the kernel's `loglevel` has them, and over the boot logo (`psboot.logo_log`) all of both. By default they are only in the kernel's log, so the boot logo stays alone until the menu and after it to the kexec; on the console again for a shell or a failure; kernel command line only |
@@ -110,5 +110,5 @@ Advanced's Settings in the menu keeps what is picked where other tools find it:
 | Setting | Kept in |
 |---|---|
 | Boot menu, how long it waits | LoaderConfigTimeout, as `bootctl set-timeout`; `psboot.menu=` without EFI variables or where the kernel command line has it |
-| Default system | LoaderEntryDefault, as `bootctl set-default`; `<machine ID>-*` where the entry is named so, for its next versions too |
+| Default system | LoaderEntryDefault, as `bootctl set-default`; `<machine ID>-*` where the entry is named so, for its next versions too; not there without EFI variables |
 | Remote shell, Theme, Rotation, Keyboard layout | `psboot.remote=`, `psboot.theme=` ([themes.md](themes.md#text-mode)), `psboot.rotate=`, `psboot.keymap=` in `psboot/config`; under Secure Boot or with `editor no` for this boot only |

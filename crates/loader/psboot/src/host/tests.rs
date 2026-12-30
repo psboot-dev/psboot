@@ -1,7 +1,7 @@
 //! A plugin with every hook of [`Plugin`], as a machine's own build implements them, driven as far as psboot
 //! goes without a disk, a screen or root: a hook added, removed or changed fails here, not in that machine's build.
-use crate::menu::{came, console, item_ids, items, listed, submenus};
-use crate::{Boot, Opts, Picked, Place, Plugin, Root, Submenu, bls, disk, ui};
+use crate::menu::{came, console, item_ids, items, listed, start_on, submenus};
+use crate::{Boot, Opts, Picked, Place, Plugin, Root, Submenu, Want, bls, disk, ui};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -282,6 +282,9 @@ fn every_hook() {
     let ids: Vec<String> = items(Place::Entries).into_iter().map(|f| f.item.id).collect();
     assert_eq!(ids, ["hooks-entry"]);
     assert!(item_ids().contains(&"hooks-entry".to_string()));
+    let want = [Want { name: "hooks-entry".into(), good: false, once: false }];
+    let r = root();
+    assert_eq!(start_on(&[&r], std::slice::from_ref(&r), &r.dev, &want, 3), Some(3), "after the entries");
     let menus = submenus();
     assert_eq!(menus.iter().map(|(p, m)| (p.name(), m.id)).collect::<Vec<_>>(), [("hooks", "hooks")]);
     assert_eq!(crate::menu::notes_in(menus[0].0).last().map(String::as_str), Some("hooks"));
