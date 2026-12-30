@@ -1,144 +1,51 @@
-//! What a root without Boot Loader Specification entries boots: the Linux entries of its GRUB configuration,
-//! else the kernels in its /boot that have an initrd beside them.
+//! A mounted root as [`unlisted`] reads it.
 use super::{Mounted, file_id};
-use psboot_bootcfg::grub;
-use psboot_formats::bls::{Entry, vercmp};
-use psboot_formats::look::{RELEASE_MAX, RELEASES};
-use std::collections::{BTreeMap, BTreeSet};
+use psboot_formats::bls::Entry;
+use psboot_formats::bls::unlisted::{self, CFG};
+use std::convert::Infallible;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A kernel's file name starts with this; what follows, `-<version>` or nothing, is in its initrd's name
-/// between one of these pairs.
-const KERNEL: &str = "vmlinuz";
-const INITRDS: [(&str, &str); 4] = [("initrd.img", ""), ("initramfs", ".img"), ("initrd", ""), ("initramfs", "")];
+struct Root<'a>(Mounted<'a>, Option<&'a str>);
 
-/// What their ids start with. `auto-` is for what a boot loader finds by itself: no entry file's name starts
-/// with it, and systemd-boot's own are other words.
-const ID: &str = "auto-linux-";
+impl unlisted::Root for Root<'_> {
+    type Id = (u64, u64);
+    type Error = Infallible;
+
+    fn text(&self, path: &str) -> Result<Option<String>, Infallible> {
+        Ok(self.0.text(path))
+    }
+
+    fn boot(&self, keep: &dyn Fn(&str) -> bool) -> Result<Vec<String>, Infallible> {
+        let all = self.0.real("boot").and_then(|d| fs::read_dir(d).ok()).into_iter().flatten().flatten();
+        Ok(all.filter_map(|e| e.file_name().into_string().ok()).filter(|n| keep(n)).collect())
+    }
+
+    fn file(&self, path: &str) -> Result<Option<Self::Id>, Infallible> {
+        Ok(self.0.real(path).filter(|f| f.is_file()).as_deref().and_then(file_id))
+    }
+
+    fn find(&self, path: &str) -> Result<Option<Self::Id>, Infallible> {
+        Ok(self.0.resolve_in(path, self.1).as_deref().and_then(file_id))
+    }
+}
 
 pub(super) fn entries(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
-    let mut v = from_grub(root, uuid, subvolume);
-    if v.is_empty() {
-        v = kernels(root, uuid, subvolume);
-    }
-    name(&mut v);
-    v
+    let Ok(v) = unlisted::entries(&Root(root, subvolume), uuid, subvolume);
+    v.into_iter().filter_map(|(at, e)| Some((root.real(at)?, e))).collect()
 }
 
-/// The entries of the first configuration that has any, in its order: those whose kernel and initrds are files
-/// of this root, and whose `search` names no other file system (another system's, as os-prober lists them). One
-/// that boots what an earlier one does is left out: the first entry is mostly one of the submenu's again.
-fn from_grub(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
-    let there = |p: &String| root.resolve_in(p, subvolume).is_some();
-    for cfg in grub::DIRS.iter().filter_map(|d| root.real(format!("{d}/grub.cfg"))).filter(|c| c.is_file()) {
-        let Ok(text) = psboot_rt::read_text(&cfg, grub::MAX) else { continue };
-        let (mut v, mut seen) = (vec![], BTreeSet::new());
-        for g in grub::entries(&text, &[], uuid) {
-            let here = g.device.as_deref().is_none_or(|d| uuid.is_empty() || d.eq_ignore_ascii_case(uuid));
-            if !here || !there(&g.kernel) || !g.initrd.iter().all(there) {
-                continue;
-            }
-            if !seen.insert((g.kernel.clone(), g.initrd.clone(), g.options.clone())) {
-                continue;
-            }
-            let e = Entry {
-                title: Some(g.title).filter(|t| !t.is_empty()),
-                linux: g.kernel,
-                initrd: g.initrd,
-                options: vec![g.options],
-                ..Default::default()
-            };
-            v.push((cfg.clone(), e));
-        }
-        if !v.is_empty() {
-            return v;
-        }
-    }
-    vec![]
-}
-
-/// What GRUB's configuration `cfg`, which has the entries of `list` ([`from_grub`]), names as its default, and where that
-/// is in `list`. None where it names none.
+/// [`unlisted::default`] of the configuration `cfg`.
 pub(super) fn default(
     root: Mounted,
     cfg: &Path,
     uuid: &str,
     list: &[(PathBuf, Entry)],
 ) -> Option<(String, Option<usize>)> {
-    let dir = grub::DIRS.iter().find(|d| root.real(format!("{d}/grub.cfg")).as_deref() == Some(cfg))?;
-    let text = root.text(&format!("{dir}/grub.cfg"))?;
-    let env = root.text(&format!("{dir}/grubenv")).map(|t| grub::env(&t)).unwrap_or_default();
-    let want = grub::default(&text, &env).filter(|w| !w.is_empty())?;
-    let g = grub::entries(&text, &[], uuid).into_iter().find(|g| g.is(&want));
-    let at = g.and_then(|g| {
-        let same = |e: &Entry| e.linux == g.kernel && e.initrd == g.initrd && e.options[..] == [&g.options[..]];
-        list.iter().position(|(_, e)| same(e))
-    });
-    Some((want, at))
-}
-
-/// The kernels in /boot with their initrds, the newest version first, to boot this file system as their root:
-/// only it can be named, so a /boot of its own, which is no root, has none. A file two names lead to (`vmlinuz`,
-/// a link to the newest) is one entry.
-fn kernels(root: Mounted, uuid: &str, subvolume: Option<&str>) -> Vec<(PathBuf, Entry)> {
-    let Some(dir) = root.real("boot").filter(|_| !uuid.is_empty()) else { return vec![] };
-    let names: BTreeSet<String> = fs::read_dir(&dir)
-        .map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).collect())
-        .unwrap_or_default();
-    let file = |n: &str| root.real(Path::new("boot").join(n)).filter(|f| f.is_file());
-    let mut found: Vec<(&str, PathBuf, String)> = names
-        .iter()
-        .filter_map(|n| {
-            let rest = n.strip_prefix(KERNEL).filter(|r| r.is_empty() || r.starts_with('-'))?;
-            let initrd = INITRDS.iter().map(|(a, b)| format!("{a}{rest}{b}")).find(|i| names.contains(i))?;
-            Some((rest, file(n)?, file(&initrd).map(|_| initrd)?))
-        })
-        .collect();
-    found.sort_by(|a, b| a.0.is_empty().cmp(&b.0.is_empty()).then_with(|| vercmp(b.0, a.0)));
-    let os = os_name(root);
-    let mut options = format!("root=UUID={uuid} ro");
-    if let Some(s) = subvolume {
-        let s = s.trim_matches('/');
-        options += &match s.contains(' ') {
-            true => format!(" rootflags=\"subvol={s}\""),
-            false => format!(" rootflags=subvol={s}"),
-        };
-    }
-    let mut seen = BTreeSet::new();
-    found
-        .into_iter()
-        .filter(|(_, kernel, _)| file_id(kernel).is_some_and(|id| seen.insert(id)))
-        .map(|(rest, _, initrd)| {
-            let version = rest.strip_prefix('-').map(String::from);
-            let e = Entry {
-                title: Some(version.as_ref().map_or_else(|| os.clone(), |v| format!("{os} ({v})"))),
-                version,
-                linux: format!("/boot/{KERNEL}{rest}"),
-                initrd: vec![format!("/boot/{initrd}")],
-                options: vec![options.clone()],
-                ..Default::default()
-            };
-            (dir.clone(), e)
-        })
-        .collect()
-}
-
-/// The root's name for itself, as a UKI's is read; "Linux" when it has no os-release (a /boot).
-fn os_name(root: Mounted) -> String {
-    let rel = RELEASES.iter().find_map(|f| psboot_rt::read_text(root.real(f)?, RELEASE_MAX).ok()).unwrap_or_default();
-    psboot_formats::bls::os_name(&rel).unwrap_or("Linux").to_string()
-}
-
-/// Their ids: [`ID`] and the kernel's file name, lowercase; from the second entry of a kernel on, `@<n>` after
-/// it.
-fn name(v: &mut [(PathBuf, Entry)]) {
-    let mut seen = BTreeMap::new();
-    for (_, e) in v {
-        let kernel = e.linux.rsplit('/').next().unwrap_or_default().to_lowercase();
-        let n = seen.entry(kernel.clone()).and_modify(|n| *n += 1).or_insert(1);
-        e.id = Some(if *n == 1 { format!("{ID}{kernel}") } else { format!("{ID}{kernel}@{n}") });
-    }
+    let mut all = psboot_bootcfg::grub::DIRS.iter().map(|d| format!("{d}/{CFG}"));
+    let cfg = all.find(|c| root.real(c).as_deref() == Some(cfg))?;
+    let Ok(default) = unlisted::default(&Root(root, None), &cfg, uuid, list.iter().map(|(_, e)| e));
+    default
 }
 
 #[cfg(test)]
