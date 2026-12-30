@@ -105,6 +105,9 @@ A file system without BLS entries is offered too:
 - one with a `limine.conf`: its `linux` and `efi` entries whose files are on the same partition, snapshots among them,
   by the ids Limine gives them, in lower case (`arch-linux.linux`). A unified kernel image gets its `cmdline`. The hashes
   after its paths are not checked: under Secure Boot the signatures are. Remove the file with Limine
+- its `limine` and, on x86_64, `multiboot1` and `multiboot2` entries, where the Limine beside it is 12 or later (in
+  `EFI/limine` or `EFI/BOOT`, as `limine_x64.efi` or `BOOTX64.EFI`): psboot starts that Limine, on a UEFI PC, which boots
+  the entry without its menu. Xen does not start so with UEFI: give it an entry file with `efi /xen.efi`, and a `xen.cfg`
 - one without unified kernel images either: the Linux entries of its `grub.cfg`, else the kernels in its `/boot` beside
   their initrds (`auto-linux-<kernel file>`, the same kernel again `…@2`)
 

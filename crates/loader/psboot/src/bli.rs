@@ -92,6 +92,35 @@ pub fn not_direct() -> Option<String> {
     efivar::text_of(&efivar::name("StubNotDirect", efivar::PSBOOT))
 }
 
+/// The boot loader that starts next is told which entry of its own it boots, without its menu; until this is dropped, as
+/// it is when nothing starts.
+pub(crate) struct Told;
+
+impl Told {
+    const VARS: [&str; 2] = ["LoaderEntryOneShot", "LoaderConfigTimeoutOneShot"];
+
+    pub(crate) fn entry(at: &str) -> Result<Told, String> {
+        let told = Told;
+        for (name, text) in Told::VARS.into_iter().zip([at, "menu-disabled"]) {
+            efivar::set_loader(name, &efivar::utf16([text])).map_err(|e| format!("cannot set {name}: {e}"))?;
+        }
+        Ok(told)
+    }
+}
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        for name in Told::VARS {
+            let var = efivar::path(&efivar::loader(name));
+            if var.exists()
+                && let Err(e) = efivar::unset(&var)
+            {
+                log!("cannot remove {name}: {e}");
+            }
+        }
+    }
+}
+
 /// PsbootOptionsOneShot's kernel arguments, for the entry booted.
 pub fn one_shot_args() -> &'static [String] {
     &asked().args

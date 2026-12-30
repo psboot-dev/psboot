@@ -10,6 +10,7 @@
 #   SYSTEMD_BOOT=<directory>   systemd-boot, its stub: default the distribution's
 #   DRIVERS=<directory>        rEFInd's file system drivers, for the cases with ext4; without them those are left out,
 #                              but where CI or this is set
+#   LIMINE=<BOOTX64.EFI>       Limine 12, for the case with a kernel of its own; left out as those with ext4
 #   PAD=<EFI driver>           tests/driver's stand-in for a USB pad, for the cases with one; left out as those with ext4
 # shellcheck disable=SC2317,SC2329 # the cases are called by name
 set -euo pipefail
@@ -18,6 +19,7 @@ STUB="$(realpath "$1")" LINUX="$(realpath "$2")" OUT="$(realpath -m "$3")"
 shift 3
 OVMF="${OVMF:-/usr/share/OVMF/OVMF_CODE_4M.fd}" SD="${SYSTEMD_BOOT:-/usr/lib/systemd/boot/efi}" JOBS="${JOBS:-4}"
 WITH_DRIVERS="${CI:-}${DRIVERS:-}" DRIVERS="${DRIVERS:-/usr/share/refind/refind/drivers_x64}"
+WITH_LIMINE="${CI:-}${LIMINE:-}" LIMINE="${LIMINE:-/usr/share/limine/BOOTX64.EFI}"
 WITH_PAD="${CI:-}${PAD:-}" PAD="${PAD:-$HERE/driver/target/x86_64-unknown-uefi/release/psboot-test-pad.efi}"
 export SOURCE_DATE_EPOCH=0
 ESP=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
@@ -290,6 +292,16 @@ case_limine() { # Limine's: the default one, in a directory, with a macro and a 
         "    //new" "    protocol: linux" "    path: boot():/vmlinuz#$(b2sum "$E/vmlinuz" | cut -c1-128)" \
         "    cmdline: \${CONSOLE} new" "    module_path: boot():/initrd-1" "    module_path: boot():/initrd-2"
     WANT=boots FOUND=("cmdline=console=ttyS0 new" "initrds=initrd-1 initrd-2" "LoaderEntries=os.old os.new auto-reboot-to-firmware-setup" "LoaderEntrySelected=os.new")
+}
+case_with_limine() { # a kernel that only Limine boots, by the Limine there, which is told which and shows no menu
+    mkdir -p "$E/EFI/limine"
+    cp "$LIMINE" "$E/EFI/limine/limine_x64.efi"
+    as --32 -o "$E/kernel.o" "$HERE/multiboot.S"
+    ld -m elf_i386 -Ttext=0x200000 -o "$E/kernel" "$E/kernel.o"
+    entry "$E/limine.conf" "timeout: 30" "/Another" "protocol: multiboot" "path: boot():/kernel" "cmdline: another" \
+        "/OS" "//A/B" "protocol: multiboot" "path: boot():/kernel" "cmdline: a kernel"
+    setvar LoaderEntryOneShot os.a--b
+    WANT=boots FOUND=("cmdline=a kernel")
 }
 case_limine_uki() { # a UKI in systemd-boot's directory, with the arguments Limine has for it
     mkdir -p "$E/EFI/Linux"
@@ -947,6 +959,11 @@ if [ ! -d "$DRIVERS" ]; then
     [ -z "$WITH_DRIVERS" ] || exit 1
     # shellcheck disable=SC2046 # names, a word each
     unset -f $(declare -F | sed -n 's/^declare -f \(case_ext4\)/\1/p')
+fi
+if [ ! -e "$LIMINE" ]; then
+    echo "no $LIMINE: without the case with it"
+    [ -z "$WITH_LIMINE" ] || exit 1
+    unset -f case_with_limine
 fi
 if [ ! -e "$PAD" ]; then
     echo "no $PAD: without the cases with a pad"

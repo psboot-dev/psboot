@@ -10,6 +10,31 @@ use alloc::vec::Vec;
 /// Where Limine has its configuration, on the partition it starts from or a /boot of a root's: beside itself first.
 pub const PATHS: [&str; 4] = ["EFI/limine/limine.conf", "EFI/BOOT/limine.conf", "limine/limine.conf", "limine.conf"];
 
+/// The protocols, as [`Entry::protocol`] has them, of kernels that Limine boots and psboot does not.
+pub const KERNELS: &[&str] =
+    if cfg!(target_arch = "x86_64") { &["limine", "multiboot1", "multiboot2"] } else { &["limine"] };
+
+/// Where a Limine that reads the configuration at `conf`, one of [`PATHS`], may be: beside it, else, for one that is
+/// beside none, where it is installed by hand and by tools.
+pub fn programs(conf: &str) -> Vec<String> {
+    let arch = match ARCH {
+        "x86-64" => "x64",
+        "aarch64" => "aa64",
+        _ => return vec![],
+    };
+    let dirs = match conf.rsplit_once('/') {
+        Some((dir, _)) if dir.starts_with("EFI/") => vec![dir],
+        _ => vec!["EFI/limine", "EFI/arch-limine", "EFI/BOOT"],
+    };
+    let of = |dir: &str| [format!("{dir}/limine_{arch}.efi"), format!("{dir}/BOOT{arch}.efi")];
+    dirs.into_iter().flat_map(of).collect()
+}
+
+/// Whether Limine takes `at` as LoaderEntryOneShot, of 255 ASCII characters at most.
+pub fn takes(at: &str) -> bool {
+    at.is_ascii() && at.len() < 256
+}
+
 /// The most of a configuration that is read, its macros expanded or not, and the most that the names of directories take
 /// in the titles and ids of what is in them.
 pub const MAX: u64 = 1 << 20;
@@ -47,6 +72,8 @@ pub struct Entry {
     pub title: String,
     /// The one Limine gives the Boot Loader Interface, lowercase.
     pub id: String,
+    /// What names it to Limine itself, as LoaderEntryOneShot: its path, never the id of another.
+    pub at: String,
     /// `linux`, `efi` (by any of its names), `limine`, …
     pub protocol: String,
     pub path: File,
@@ -199,6 +226,24 @@ fn components(path: &str) -> Vec<(String, usize)> {
     v
 }
 
+/// The path that [`components`] takes apart, each name after a backslash, which no id has.
+fn path_to<'a>(path: impl Iterator<Item = (&'a str, usize)>) -> String {
+    let mut out = String::new();
+    for (k, (name, n)) in path.enumerate() {
+        out.push_str(if k > 0 { "/\\" } else { "\\" });
+        for (i, c) in name.chars().enumerate() {
+            if i > 0 && matches!(c, '\\' | '/' | '#') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        if n > 0 {
+            out += &format!("#{n}");
+        }
+    }
+    out
+}
+
 /// The entries of the configuration `text` that name a file, in its order.
 pub fn entries(text: &str) -> Vec<Entry> {
     let Some(text) = expanded(text) else { return vec![] };
@@ -229,6 +274,7 @@ pub fn entries(text: &str) -> Vec<Entry> {
         }
         let mut path: Vec<usize> = core::iter::successors(Some(i), |&i| items[i].parent).collect();
         path.reverse();
+        let at = path_to(path.iter().map(|&i| (items[i].name, nth[i])));
         let len = path.iter().map(|&i| items[i].name.len() + 2).sum::<usize>();
         let Some(left) = room.checked_sub(len) else { break };
         room = left;
@@ -248,6 +294,7 @@ pub fn entries(text: &str) -> Vec<Entry> {
         v.push(Entry {
             title: path.iter().map(|&i| items[i].name).collect::<Vec<_>>().join(", "),
             id,
+            at,
             protocol: protocol.into(),
             path: path_of,
             modules,
@@ -336,6 +383,7 @@ ${ROOT}=root=UUID=aaaa rw
             Entry {
                 title: "Arch Linux, linux".into(),
                 id: "arch-linux.linux".into(),
+                at: "\\Arch Linux/\\linux".into(),
                 protocol: "linux".into(),
                 path: here("/d647/linux/vmlinuz-linux"),
                 modules: vec![here("/amd-ucode.img"), here("/d647/linux/initramfs-linux")],
@@ -391,6 +439,10 @@ ${ROOT}=root=UUID=aaaa rw
         assert_eq!([at("a/b#1"), at("x/y#2")], [None, None]);
         let ids: Vec<_> = entries(text).into_iter().map(|e| e.id).collect();
         assert_eq!(ids, ["a--b--1", "x.y", "x.y-1", "x.y-2"]);
+        let paths: Vec<_> = entries(text).into_iter().map(|e| e.at).collect();
+        assert_eq!(paths, ["\\a\\/b\\#1", "\\x/\\y", "\\x/\\y#1", "\\X/\\Y"]);
+        assert_eq!(components(&paths[0]), [("a/b#1".into(), 0)]);
+        assert_eq!(components(&paths[2]), [("x".into(), 0), ("y".into(), 1)]);
     }
 
     #[test]

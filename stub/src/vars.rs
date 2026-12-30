@@ -273,6 +273,17 @@ pub unsafe fn forget_one_shot(st: &SystemTable) {
     unsafe { unset(&*st.runtime_services, &ucs2("LoaderEntryOneShot")) };
 }
 
+/// For a boot loader that starts from here: it boots its own `entry`, without its menu. For this boot only.
+pub unsafe fn one_shot(st: &SystemTable, entry: &str) {
+    for (name, text) in [("LoaderEntryOneShot", entry), (MENU_ONCE, "menu-disabled")] {
+        // One that is there may be non-volatile, and is not to be set as another.
+        unsafe {
+            let _ = keep(st, name, None);
+            set(&*st.runtime_services, &ucs2(name), &ucs2(text), true);
+        }
+    }
+}
+
 /// LoaderEntryLastBooted, which outlives this boot.
 pub unsafe fn save_last(st: &SystemTable, id: &str) {
     let _ = unsafe { keep(st, "LoaderEntryLastBooted", Some(id)) };

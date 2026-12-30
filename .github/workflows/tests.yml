@@ -304,6 +304,13 @@ jobs:
         with:
           name: build-x86_64
       - run: tar -xf build.tar
+      - name: Limine, for the kernels it boots
+        if: matrix.group == 'uefi' || matrix.group == 'direct'
+        run: |
+          curl -sSfL --retry 3 https://github.com/Limine-Bootloader/Limine/releases/download/v12.12.0/limine-binary.tar.xz -o work/limine.tar.xz
+          echo "112c67884dcd7c9d3c2305fa039776915ac1bd7d3eb971cb3e744ebb9218ad30  work/limine.tar.xz" | sha256sum -c
+          tar -C work -xf work/limine.tar.xz limine-binary/BOOTX64.EFI
+          echo "LIMINE=$PWD/work/limine-binary/BOOTX64.EFI" >> "$GITHUB_ENV"
       - name: tests/qemu.sh, the group's runs
         if: matrix.group != 'direct'
         run: |
