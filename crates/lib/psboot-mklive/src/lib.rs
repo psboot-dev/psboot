@@ -21,6 +21,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(any(test, feature = "test-hooks"))]
+pub mod fixture;
+
 type Res<T = ()> = Result<T, String>;
 
 /// What each squashfs file keeps for its tables, which come last: an image's inodes and directories take tens of
@@ -337,7 +340,7 @@ mod tests {
         let t = std::env::temp_dir().join(format!("psboot-mklive-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         fs::create_dir_all(&t).unwrap();
-        let digest = psboot_images::fixture::layout(&t, None, false);
+        let digest = fixture::layout(&t, None, false);
         let l = t.join("layout");
         let image = "ghcr.io/o/test:1";
         // Too little room: refused before anything is written.

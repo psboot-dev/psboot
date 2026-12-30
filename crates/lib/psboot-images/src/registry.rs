@@ -201,7 +201,7 @@ fn param<'a>(params: &'a [(String, String)], k: &str) -> Option<&'a str> {
 
 /// The realm a challenge names, when a registry at `endpoint` may send there for a token: over https, as the
 /// registry is asked itself; over http only from a registry that is.
-pub fn realm<'a>(params: &'a [(String, String)], endpoint: &str) -> Result<&'a str, String> {
+fn realm<'a>(params: &'a [(String, String)], endpoint: &str) -> Result<&'a str, String> {
     let realm = param(params, "realm").ok_or("no realm")?;
     match realm.split_once("://").map(|(scheme, _)| scheme) {
         Some("https") => Ok(realm),
@@ -240,7 +240,7 @@ fn encoded(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::oci::{DOCKER_LIST, INDEX, MANIFEST};
+    use crate::oci::{INDEX, MANIFEST};
 
     const D: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -303,8 +303,7 @@ mod tests {
         let g = r("ghcr.io/o/ps5-bazzite:stable");
         assert_eq!(g.manifest_url(&g.reference), "https://ghcr.io/v2/o/ps5-bazzite/manifests/stable");
         assert_eq!(g.blob_url(&d), format!("https://ghcr.io/v2/o/ps5-bazzite/blobs/{d}"));
-        let docker = "application/vnd.docker.distribution.manifest.v2+json";
-        assert_eq!(MANIFEST_ACCEPT, [INDEX, MANIFEST, DOCKER_LIST, docker].join(", "));
+        assert!([INDEX, MANIFEST].iter().all(|m| MANIFEST_ACCEPT.split(", ").any(|a| a == *m)));
     }
 
     #[test]

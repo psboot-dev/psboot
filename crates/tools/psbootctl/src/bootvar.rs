@@ -87,7 +87,7 @@ fn options() -> Vec<Opt> {
     let mut l: Vec<_> = variables()
         .into_iter()
         .filter_map(|(n, p)| {
-            let (label, file, part) = parse(fs::read(p).ok()?.get(4..)?)?;
+            let (label, file, part) = parse(&efivar::value(&p)?)?;
             Some((n, label, file, part))
         })
         .collect();
@@ -101,8 +101,8 @@ fn unused(taken: &[u16]) -> Option<u16> {
 }
 
 pub fn order() -> Vec<u16> {
-    let v = fs::read(var("BootOrder")).unwrap_or_default();
-    v.get(4..).unwrap_or_default().chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()
+    let v = efivar::value(&var("BootOrder")).unwrap_or_default();
+    v.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()
 }
 
 fn set_order(o: &[u16]) -> Result<(), String> {

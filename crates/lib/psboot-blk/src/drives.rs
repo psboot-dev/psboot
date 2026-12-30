@@ -144,16 +144,16 @@ fn slots(b: &[u8]) -> Option<[(u8, u8, u64, u64); 4]> {
     }
     let le = |at: usize| gpt::le(b, at, 4);
     let s = |i: usize| (b[446 + 16 * i], b[450 + 16 * i], le(454 + 16 * i), le(458 + 16 * i));
-    let all = [s(0), s(1), s(2), s(3)];
-    all.iter().all(|e| e.0 == 0 || e.0 == 0x80).then_some(all)
+    Some([s(0), s(1), s(2), s(3)])
 }
 
-/// Sector `lba` of `f` when it is an MBR or an EBR, and its slots.
+/// Sector `lba` of `f` when it is an MBR or an EBR, and its slots. As for Linux, only an MBR's status bytes have to be
+/// 00 or 80.
 pub(crate) fn mbr_sector(f: &File, lba: u64, sector: u64) -> Option<(Vec<u8>, [(u8, u8, u64, u64); 4])> {
     let mut b = vec![0; gpt::sector_ok(sector).then_some(sector)? as usize];
     f.read_exact_at(&mut b, lba.checked_mul(sector)?).ok()?;
     let s = slots(&b)?;
-    Some((b, s))
+    (lba != 0 || s.iter().all(|e| e.0 == 0 || e.0 == 0x80)).then_some((b, s))
 }
 
 /// Whether the MBR of `f` is a GPT's protective one: a partition of type ee.
@@ -384,8 +384,6 @@ mod tests {
         assert!(slots(&b).is_none());
         b[510..512].copy_from_slice(&[0x55, 0xaa]);
         assert!(slots(&b).is_some());
-        b[446] = 0x31;
-        assert!(slots(&b).is_none());
         let img = std::env::temp_dir().join(format!("psboot-ebr-{}", std::process::id()));
         let mut d = vec![0u8; 8 << 10];
         // An extended partition at LBA 4 whose EBR names itself as the next.
@@ -401,6 +399,9 @@ mod tests {
         let p = mbr(&File::open(&img).unwrap(), 512).unwrap();
         assert_eq!(p.len(), 2);
         assert_eq!((p[1].n, p[1].start), (5, 5 * 512));
+        d[446] = 0x31;
+        fs::write(&img, &d).unwrap();
+        assert!(mbr(&File::open(&img).unwrap(), 512).is_none());
         fs::remove_file(img).unwrap();
     }
 
@@ -438,6 +439,8 @@ mod tests {
             ebr[510..512].copy_from_slice(&[0x55, 0xaa]);
             (ebr[450], ebr[454], ebr[458]) = (kind, 1, 1);
             (ebr[466], ebr[470], ebr[474]) = (link, next, 2);
+            // What Linux finds in an EBR's third slot, and passes over.
+            ebr[478] = 0x31;
         }
         fs::write(&img, &d).unwrap();
         let p = mbr(&File::open(&img).unwrap(), 512).unwrap();

@@ -50,7 +50,7 @@ fn serial(id: u64) -> String {
 }
 
 /// ext4, btrfs, xfs, vfat, exfat, ntfs or iso9660 from the first [`PROBE`] bytes; exfat's and ntfs' labels are
-/// elsewhere, and vfat's is its boot sector's: [`probe_at`] reads the root directory's.
+/// elsewhere, and vfat's is its boot sector's: psboot-blk's `probe_at` reads the root directory's.
 pub fn fs_in(b: &[u8]) -> Option<Fs> {
     let text =
         |r: &[u8]| String::from_utf8_lossy(r.split(|&c| c == 0).next().unwrap_or_default()).trim_end().to_string();

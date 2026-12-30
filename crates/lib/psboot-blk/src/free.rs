@@ -43,7 +43,7 @@ fn apple_type(kind: &str) -> bool {
 }
 
 /// An Apple Silicon disk: one with an iBoot system container or a system recovery.
-pub fn apple(entries: &[Entry]) -> bool {
+fn apple(entries: &[Entry]) -> bool {
     entries.iter().any(|e| [APPLE_ISC, APPLE_RECOVERY].iter().any(|k| k.eq_ignore_ascii_case(&e.kind)))
 }
 

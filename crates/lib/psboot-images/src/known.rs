@@ -59,7 +59,7 @@ pub fn read(conf: &str) -> Vec<Known> {
 }
 
 /// What `image` is called where nothing names it: its repository's last part, and its tag unless it is `latest`.
-pub fn name(image: &str) -> String {
+fn name(image: &str) -> String {
     let Ok(r) = Reference::parse(image) else { return image.into() };
     let last = r.repository.rsplit('/').next().unwrap_or_default();
     match r.tag.as_deref() {
@@ -68,7 +68,7 @@ pub fn name(image: &str) -> String {
     }
 }
 
-/// `image`'s name in `known`, else [`name`].
+/// `image`'s name in `known`, else what its reference gives.
 pub fn named(known: &[Known], image: &str) -> String {
     known.iter().find(|k| k.image == image).map_or_else(|| name(image), |k| k.name.clone())
 }

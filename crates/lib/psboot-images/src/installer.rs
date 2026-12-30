@@ -20,7 +20,7 @@ pub struct Words {
     /// The installer's command: `ps5-install`.
     pub command: &'static str,
     /// The way to store an image on a USB drive besides the command, outside psboot's menu: the PS5's payload's
-    /// download. None where it is psboot's own menu's ([`MENU_DOWNLOAD`]).
+    /// download. None where it is psboot's own menu's ("Download to a USB drive").
     pub download: Option<&'static str>,
 }
 

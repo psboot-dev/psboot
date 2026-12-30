@@ -15,6 +15,11 @@ pub const DISABLED: u64 = u64::MAX - 1;
 /// The pseudo-entry for the one booted last.
 pub const SAVED: &str = "@saved";
 
+/// Whether `name` is [`SAVED`], in any case as for systemd-boot.
+pub fn is_saved(name: &str) -> bool {
+    name.eq_ignore_ascii_case(SAVED)
+}
+
 /// loader.conf's keys for the items it may take away, in the order of `Conf::auto`.
 const AUTO: [&str; 4] = ["auto-entries", "auto-firmware", "auto-reboot", "auto-poweroff"];
 
@@ -90,7 +95,7 @@ impl Conf {
         let mut c = Conf::default();
         for (k, v) in key_values(text) {
             match k {
-                "preferred" | "default" if v.starts_with('@') && v != SAVED => {}
+                "preferred" | "default" if v.starts_with('@') && !is_saved(v) => {}
                 "preferred" => c.preferred = Some(v.into()),
                 "default" => c.default = Some(v.into()),
                 "timeout" => c.menu = timeout(v).or(c.menu),
@@ -241,7 +246,7 @@ pub struct Choice {
 /// after it.
 pub fn choose(entry: Option<String>, menu: Option<u64>, a: &Asked, c: &Conf) -> Choice {
     let want = |name: &Option<String>, good| {
-        let name = if name.as_deref() == Some(SAVED) { a.last.clone() } else { name.clone() };
+        let name = if name.as_deref().is_some_and(is_saved) { a.last.clone() } else { name.clone() };
         name.map(|name| Want { name, good, once: false })
     };
     let wants = [want(&a.preferred, true), want(&c.preferred, true), want(&a.default, false), want(&c.default, false)];
@@ -260,7 +265,7 @@ pub fn choose(entry: Option<String>, menu: Option<u64>, a: &Asked, c: &Conf) -> 
 /// Whether the default is the entry booted last, and LoaderEntryLastBooted is to be kept: systemd-boot writes it then
 /// only.
 pub fn saving(a: &Asked, c: &Conf) -> bool {
-    a.default.as_deref().or(c.default.as_deref()) == Some(SAVED)
+    a.default.as_deref().or(c.default.as_deref()).is_some_and(is_saved)
 }
 
 /// The Boot Loader Interface's variables, where the menu's keys keep what they set.
@@ -491,6 +496,7 @@ mod tests {
         assert!(!c("secure-boot-enroll-action shutdown\nsecure-boot-enroll-action reboot\n").enroll.shut_down);
         let d = c("default a.conf\npreferred @saved\ndefault @new\npreferred @new\n");
         assert_eq!((d.default.as_deref(), d.preferred.as_deref()), (Some("a.conf"), Some(SAVED)));
+        assert!(saving(&Asked::default(), &c("default @Saved\n")));
         assert_eq!(c("reboot-on-error yes").on_error, OnError::Yes);
         assert_eq!(c("reboot-on-error no").on_error, OnError::No);
         assert_eq!((c("reboot-on-error x").on_error, c("").on_error), (OnError::Auto, OnError::Auto));

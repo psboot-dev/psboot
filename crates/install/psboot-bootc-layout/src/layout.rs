@@ -8,6 +8,7 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+/// composefs' images and objects, relative to the root.
 pub(crate) const IMAGES: &str = "composefs/images";
 pub(crate) const OBJECTS: &str = "composefs/objects";
 

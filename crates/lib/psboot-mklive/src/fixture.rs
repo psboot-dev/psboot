@@ -1,7 +1,5 @@
 //! An image as a store holds one, for tests.
-use crate::{oci, store};
-use alloc::format;
-use alloc::string::String;
+use psboot_images::{oci, store};
 use std::fs;
 use std::path::Path;
 use std::process::Command;

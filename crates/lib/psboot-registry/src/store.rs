@@ -642,7 +642,8 @@ fn store_for(
         }
         None => jobs.push(runtime_job(runtime, &wanted, &images, &have, fs, p)?),
     }
-    let total = room(top, &images, &jobs, fs, free)?;
+    let cut = [name.as_str(), RUNTIME];
+    let total = room(top, &images, (&jobs, &cut), fs, free)?;
     let mut done = 0;
     for j in &jobs {
         log(&format!("{} {}: into {}", j.what, j.image, j.dir.display()));
@@ -652,7 +653,7 @@ fn store_for(
         finish(j).map_err(|e| format!("{}: {e}", j.image))?;
     }
     clean(&images, &earlier, &image, &wanted);
-    remove_cut_short(&images, &[&name, RUNTIME]);
+    remove_cut_short(&images, &cut, &jobs);
     Ok((layout, digest))
 }
 
@@ -706,7 +707,7 @@ pub fn store_artifact(top: &Path, fs: FileSystem, free: Option<u64>, image: &str
         }
         let plan = Plan::new(&got.manifest, &digest).map_err(|e| format!("{image}: {e}"))?;
         let j = again(job("artifact", image, dir, (got, plan), &[], fs)?, &l.index)?;
-        let total = room(top, &images, std::slice::from_ref(&j), fs, free)?;
+        let total = room(top, &images, (std::slice::from_ref(&j), &[KERNEL]), fs, free)?;
         fill(&j, (&mut 0, total)).and_then(|()| finish(&j)).map_err(|e| format!("{image}: {e}"))?;
         return Ok((j.dir, true));
     }
@@ -720,10 +721,10 @@ pub fn store_artifact(top: &Path, fs: FileSystem, free: Option<u64>, image: &str
     plan.index_json = with(&plan.index_json, here.unwrap_or_default());
     let gives = [&from[..], &cut_short(&images, KERNEL)].concat();
     let j = job("artifact", image, images.join(name), (got, plan), &gives, fs)?;
-    let total = room(top, &images, std::slice::from_ref(&j), fs, free)?;
+    let total = room(top, &images, (std::slice::from_ref(&j), &[KERNEL]), fs, free)?;
     log(&format!("{} {image}: into {}", j.what, j.dir.display()));
     fill(&j, (&mut 0, total)).and_then(|()| finish(&j)).map_err(|e| format!("{image}: {e}"))?;
-    remove_cut_short(&images, &[KERNEL]);
+    remove_cut_short(&images, &[KERNEL], std::slice::from_ref(&j));
     for d in &from {
         match remove(d) {
             Ok(()) => log(&format!("{}: the earlier copy of the artifact {image}, removed", d.display())),
@@ -755,8 +756,17 @@ fn job(
 }
 
 /// The bytes `jobs` download: the blobs neither in their layout already (a run cut short) nor given by an earlier
-/// copy, and the small files. Refused when the file system at `top` has less `free`.
-fn room(top: &Path, images: &Path, jobs: &[Job], fs: FileSystem, free: Option<u64>) -> Result<u64, String> {
+/// copy, and the small files. Refused when the file system at `top` has less `free`, after [`remove_cut_short`] of the
+/// prefixes `cut`.
+fn room(
+    top: &Path,
+    images: &Path,
+    (jobs, cut): (&[Job], &[&str]),
+    fs: FileSystem,
+    free: Option<u64>,
+) -> Result<u64, String> {
+    let freed = remove_cut_short(images, cut, jobs);
+    let free = free.map(|f| f.saturating_add(freed));
     let new = |j: &Job, i: usize, b: &layout::Blob| {
         let at = j.dir.join(&b.path);
         !fs::metadata(at).is_ok_and(|m| m.len() == b.size) && !j.moves.iter().any(|(m, _)| *m == i)
@@ -795,14 +805,38 @@ fn clean(images: &Path, from: &[PathBuf], image: &str, runtime: &str) {
     }
 }
 
-/// What is [`cut_short`] of these prefixes in `images` now, removed: a layout just stored has its index.json.
-fn remove_cut_short(images: &Path, prefixes: &[&str]) {
-    for d in prefixes.iter().flat_map(|p| cut_short(images, p)) {
-        match remove(&d) {
+/// What is [`cut_short`] of these prefixes in `images`, removed, but for the layouts `jobs` go on with and the files
+/// they move. Returns the bytes that frees.
+fn remove_cut_short(images: &Path, prefixes: &[&str], jobs: &[Job]) -> u64 {
+    let moved = |p: &Path| jobs.iter().flat_map(|j| &j.moves).any(|(_, src)| src == p);
+    let mut freed = 0;
+    for d in prefixes.iter().flat_map(|p| cut_short(images, p)).filter(|d| jobs.iter().all(|j| j.dir != *d)) {
+        match remove_but(&d, &moved, &mut freed) {
+            Ok(()) if d.exists() => {}
             Ok(()) => log(&format!("{}: a download cut short, removed", d.display())),
-            Err(e) => log(&format!("the download cut short stays: {e}")),
+            Err(e) => log(&format!("the download cut short {} stays: {e}", d.display())),
         }
     }
+    freed
+}
+
+/// `path` removed with all in it but the files `kept`, and the directories those are in; the bytes added to `freed`.
+fn remove_but(path: &Path, kept: &dyn Fn(&Path) -> bool, freed: &mut u64) -> io::Result<()> {
+    let m = fs::symlink_metadata(path)?;
+    if m.is_dir() {
+        for e in fs::read_dir(path)? {
+            remove_but(&e?.path(), kept, freed)?;
+        }
+        return match fs::remove_dir(path) {
+            Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+            r => r,
+        };
+    }
+    if !kept(path) {
+        fs::remove_file(path)?;
+        *freed += m.len();
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -990,7 +1024,16 @@ mod tests {
 
         files.insert("o/img/manifests/stable".into(), two_m);
         standin::serve(files);
-        let (new, digest) = store().unwrap();
+        // What the new one does not take goes first, also where that is still too little room, and is room for it.
+        let (gives, big) = (cut.join(oci::blob_path(&oci::digest(b"{}")).unwrap()), cut.join("blobs/sha256/big"));
+        assert!(gives.exists());
+        let image = "reg.test/o/img:stable";
+        let runtime = format!("reg.test/o/rt@{rt}");
+        fs::write(&big, vec![0; 100]).unwrap();
+        let e = super::store(&top, FileSystem::Ext4, Some(0), image, &runtime).unwrap_err();
+        assert!(e.contains("0 MiB free") && gives.exists() && !big.exists(), "{e}");
+        fs::write(&big, vec![0; 1 << 20]).unwrap();
+        let (new, digest) = super::store(&top, FileSystem::Ext4, Some(0), image, &runtime).unwrap();
         assert!(digest == two && check(&new, &two).is_ok());
         assert!(!cut.exists() && kernel.exists(), "another kind's is not this store's to remove");
         fs::remove_dir_all(&top).unwrap();

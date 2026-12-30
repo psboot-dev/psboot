@@ -419,7 +419,6 @@ mod tests {
         assert_eq!(fetch(&[same], 9), Ok("ok".into()));
     }
 
-    /// Where psboot's http:// and the https plugin did not do the same: the one they share now.
     #[test]
     fn picked() {
         // The connection's end before the empty line is an early end, not the head's.

@@ -1,4 +1,5 @@
-//! Unified kernel images as they are in a file: their sections, profiles, command line and os-release.
+//! Unified kernel images as they are in a file: their sections, profiles, command line and os-release, what of them is
+//! measured, where their kernel is entered; and the name an EFI program gives the boot loader it is (LoaderInfo).
 use crate::io;
 use crate::pe::Headers;
 use alloc::format;

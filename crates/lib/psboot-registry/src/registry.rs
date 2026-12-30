@@ -19,8 +19,6 @@ pub(crate) const ANSWER: Duration = Duration::from_secs(30);
 pub(crate) const MANIFEST_MAX: u64 = 4 << 20;
 /// The most a token server's answer may have.
 const TOKEN_MAX: u64 = 1 << 20;
-/// What [`get_bytes`] reads at most.
-pub(crate) const BODY_MAX: u64 = 64 << 20;
 /// The most a file of [`files`] may have.
 pub(crate) const BOOT_FILE_MAX: u64 = 256 << 20;
 
@@ -69,22 +67,6 @@ pub(crate) fn test_roots() -> Option<Vec<rustls::pki_types::TrustAnchor<'static>
     let mut roots = rustls::RootCertStore::empty();
     roots.add_parsable_certificates(CertificateDer::pem_slice_iter(&test_ca()?).flatten());
     Some(roots.roots)
-}
-
-/// `url`'s body: from an https:// URL, no redirect that is not https.
-pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
-    read_url(url, url.starts_with("https://"))
-}
-
-fn read_url(url: &str, https_only: bool) -> Result<Vec<u8>, String> {
-    agent()
-        .get(url)
-        .config()
-        .https_only(https_only)
-        .build()
-        .call()
-        .and_then(|mut r| r.body_mut().with_config().limit(BODY_MAX).read_to_vec())
-        .map_err(|e| format!("{url}: {e}"))
 }
 
 /// The Date header of the answer image's registry gives to GET /v2/, whatever its status: its time, for a machine
@@ -253,7 +235,7 @@ pub(crate) fn manifest_of(image: &str, p: &Platform) -> Result<(Option<Vec<u8>>,
 }
 
 /// The blob `digest` of `size` bytes in image's repository.
-pub fn blob(image: &str, digest: &str, size: u64) -> Result<Blob, String> {
+pub(crate) fn blob(image: &str, digest: &str, size: u64) -> Result<Blob, String> {
     oci::sha256(digest)?;
     let repo = Repo::of(&Reference::parse(image)?);
     Ok(Blob { url: repo.url(&format!("blobs/{digest}")), title: digest.into(), digest: digest.into(), size, repo })
@@ -329,17 +311,12 @@ mod tests {
         // ureq checks each redirect's URL the same way, before it connects.
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/x.json", server.local_addr().unwrap());
-        assert!(read_url(&url, true).unwrap_err().contains("https only"));
         server.set_nonblocking(true).unwrap();
-        assert!(server.accept().is_err(), "connected over http");
         // A registry asked over https: nothing of it over http.
         let repo = Repo { endpoint: "https://reg.test".into(), name: "o/x".into() };
         let e = get(&repo, &url, &[]).err().unwrap();
         assert!(e.why.contains("https only"), "{}", e.why);
         assert!(server.accept().is_err(), "connected over http");
-        // An http:// URL is read as it is named.
-        let e = answering_with("HTTP/1.1 200 OK\r\n", b"{}");
-        assert_eq!(get_bytes(&format!("{e}/x.json")).unwrap(), b"{}");
     }
 
     /// A stand-in registry that answers each connection with `head` and no body.
