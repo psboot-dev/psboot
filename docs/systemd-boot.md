@@ -42,8 +42,8 @@ says so of these:
 
 On real UEFI the menu also has the boot loaders that psboot has no entries of, on every disk's FAT partitions: Windows,
 those the firmware's own boot menu lists (`efibootmgr`), and the one a USB drive starts (`EFI/BOOT/BOOTX64.EFI`). Not
-psboot, systemd-boot, GRUB and shim before one, whose entries are in the menu, nor fwupd's. `auto-entries no` in
-loader.conf hides them.
+psboot, systemd-boot, GRUB and shim before one, nor Limine beside a `limine.conf`, whose entries are in the menu, nor
+fwupd's. `auto-entries no` in loader.conf hides them.
 
 The firmware starts one after a restart (BootNext), by its own boot option where there is one, and checks it as its Secure
 Boot has it. One that it refuses gets psboot again: if that is the default, hold a key for the menu.

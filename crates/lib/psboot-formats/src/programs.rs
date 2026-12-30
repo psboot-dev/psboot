@@ -1,6 +1,6 @@
 //! The EFI programs that psboot offers without an entry file: those systemd-boot has, and the boot loaders left over
 //! ([`loaders`]). Their ids, and their files by their paths from the top.
-use crate::bls::{ARCH, UKI_DIRS};
+use crate::bls::{ARCH, UKI_DIRS, walk};
 use crate::io;
 use crate::uki::{self, Source};
 use alloc::format;
@@ -116,13 +116,19 @@ fn kind(f: &mut impl Source) -> io::Result<Kind> {
 
 /// The boot loaders on a partition, psboot's `own` or another, that nothing in psboot's menu stands for: the known ones,
 /// those of the firmware's boot `options` there (file, description), and the one for removable media, which psboot's own
-/// has as [`REMOVABLE`]. `open` gives a file and its size; `boots`: an entry boots it.
+/// has as [`REMOVABLE`]. `open` gives a file and its size; `boots`: an entry boots it; `limines`: there are entries
+/// of a Limine configuration, so that Limine is none of them.
 pub fn loaders<F: Source>(
     own: bool,
     options: impl IntoIterator<Item = (String, String)>,
     open: impl Fn(&str) -> Option<(F, u64)>,
     boots: impl Fn(&str) -> bool,
+    limines: impl Fn() -> bool,
 ) -> Vec<Loader> {
+    let kind = |f: &mut F| match kind(f)? {
+        Kind::Other if limines() && walk::is_limine(f)?[0] => Ok(Kind::Handled),
+        k => io::Result::Ok(k),
+    };
     let known =
         KNOWN.map(|(id, title, icon, file)| Loader { id: id.into(), icon: icon.into(), ..Loader::new(file, title) });
     let options = options.into_iter().map(|(file, desc)| Loader::new(&file, &desc));
@@ -230,7 +236,7 @@ mod tests {
         let options: Vec<_> = options.chain([("\\gone.efi".into(), "gone".into())]).collect();
         let ids = |own, options: &[(String, String)]| -> Vec<(String, String)> {
             let boots = |f: &str| same(f, "/vmlinuz-lts");
-            loaders(own, options.to_vec(), open, boots).into_iter().map(|l| (l.id, l.title)).collect()
+            loaders(own, options.to_vec(), open, boots, || false).into_iter().map(|l| (l.id, l.title)).collect()
         };
         let s = |id: &str, title: &str| (id.to_string(), title.to_string());
         let all = [
@@ -242,9 +248,12 @@ mod tests {
         assert_eq!(ids(false, &options), all);
         assert_eq!(ids(true, &[]), all[..1]);
         let stick = |f: &str| same(f, &removable()).then(|| (std::io::Cursor::new(pe(&[])), 1));
-        let one = loaders(false, [], stick, |_| false);
+        let one = loaders(false, [], stick, |_| false, || true);
         assert_eq!((one.len(), &one[0].title[..], &one[0].icon[..]), (1, DEFAULT_LOADER, "disk"));
-        assert!(loaders(true, [], stick, |_| false).is_empty());
+        assert!(loaders(true, [], stick, |_| false, || true).is_empty());
+        // Limine is left over where no entry is from its configuration.
+        let limine = |_: &str| Some((std::io::Cursor::new(pe(&[(".data", "++CONFIG_B2SUM_SIGNATURE++")])), 1));
+        assert_eq!([false, true].map(|has| loaders(false, [], limine, |f| same(f, WINDOWS), || has).len()), [1, 0]);
     }
 
     #[test]

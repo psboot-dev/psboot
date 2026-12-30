@@ -224,8 +224,7 @@ impl Looked<'_> {
             return;
         }
         let list = on.iter().filter(|on| on.volume == volume).flat_map(|on| &on.part.list);
-        let boots = list.map(|(s, _)| &s.boots[..]);
-        let found = unsafe { loaders::on(self.bs, (dev, root), dev == self.own, starts, boots) };
+        let found = unsafe { loaders::on(self.bs, (dev, root), dev == self.own, starts, list.map(|(s, _)| s)) };
         self.all.loaders.extend(found.into_iter().map(|loader| Found { dev, disk: disk.into(), loader }));
     }
 
