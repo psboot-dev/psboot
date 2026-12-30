@@ -97,10 +97,11 @@ pub fn fail(msg: impl std::fmt::Display) -> ! {
     exit(1)
 }
 
-/// This psboot's version, as its UKI's .psbver says it: the crate's, with the build PSBOOT_BUILD_ID= names
-/// (build/psboot.sh).
+/// This psboot's version, as its UKI's .psbver says it: the crate's or PSBOOT_RELEASE='s, with the build
+/// PSBOOT_BUILD_ID= names (build/psboot.sh).
 pub(crate) fn version() -> String {
-    psboot_core::version::version(env!("CARGO_PKG_VERSION"), option_env!("PSBOOT_BUILD_ID").unwrap_or_default())
+    let release = option_env!("PSBOOT_RELEASE").filter(|r| !r.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION"));
+    psboot_core::version::version(release, option_env!("PSBOOT_BUILD_ID").unwrap_or_default())
 }
 
 /// Whether the psboot.efi `uki` is for `machine` and not older than this psboot, in `psbootctl update`'s order: one

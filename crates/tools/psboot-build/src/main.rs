@@ -163,7 +163,8 @@ PSBOOT_STUB=<psboot-stub.efi> the UKI's stub in place of systemd-stub
 PSBOOT_SPLIT=1                <name>-stub.efi and linux-<arch>.efi too: the UKI in two, for an ESP the firmware
                               reads; the first starts the second, there as psboot/linux-<arch>.efi, when it needs it
 PSBOOTCTL=<psbootctl>         in the UKI (made on PSBOOT_STUB without ukify, a shell then runs it)
-PSBOOT_BUILD_ID=<build>       the UKI's version, <release>+<build>, by which psbootctl update orders them
+PSBOOT_BUILD_ID=<build>       the UKI's version, <release>^<build>, by which psbootctl update orders them
+PSBOOT_RELEASE=<release>      a platform's own release in it, 0.2.0-pre.4.1, default psboot's
 PSBOOT_MACHINE=<word>         the kind of machine the UKI is for (ps5): psbootctl update puts no other over it
 PSBOOT_SIGN_KEY=<key.pem>     with PSBOOT_SIGN_CERT=<cert.pem>: the UKI signed (by ukify) and the plugins
 PSBOOT_UKIFY_ARGS=<args>      more ukify arguments (the UKI is then made by ukify)
@@ -557,7 +558,8 @@ fn sbat() -> String {
 
 /// The UKI's version: of a build, `<commit's UTC time, YYYYMMDDhhmm>g<commit>` (build/psboot.sh), or the release's.
 fn version(build: &str) -> String {
-    psboot_core::version::version(env!("CARGO_PKG_VERSION"), build)
+    let release = Some(env("PSBOOT_RELEASE")).filter(|r| !r.is_empty());
+    psboot_core::version::version(release.as_deref().unwrap_or(env!("CARGO_PKG_VERSION")), build)
 }
 
 /// The UKI's .osrel; `kernel` is what its name says of the kernel.
@@ -1028,7 +1030,7 @@ mod tests {
     #[test]
     fn build_version() {
         let (release, v) = (version(""), version("20261209000000gabc1234"));
-        assert_eq!(v, format!("{release}+20261209000000gabc1234"));
+        assert_eq!(v, format!("{release}^20261209000000gabc1234"));
         assert!(psboot_core::version::newer(&v, &release));
     }
 
@@ -1052,9 +1054,9 @@ mod tests {
         fs::write(&f, b"\0initrd").unwrap();
         let at = format!(".initrd:@{}", f.display());
         assert_eq!(
-            sections(&[".psbver:1.0+a:b", &at, ".cmdline:"]).unwrap(),
+            sections(&[".psbver:1.0^a:b", &at, ".cmdline:"]).unwrap(),
             [
-                (".psbver".into(), b"1.0+a:b".to_vec()),
+                (".psbver".into(), b"1.0^a:b".to_vec()),
                 (".initrd".into(), b"\0initrd".to_vec()),
                 (".cmdline".into(), vec![])
             ]

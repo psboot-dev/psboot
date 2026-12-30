@@ -14,6 +14,7 @@
 #   PSBOOT_BUILD_ID=<build>  the UKIs' version, as psboot-build takes it, and psboot's own (its menu's v); default: the
 #                            checkout's commit by its time, 202612140505g78a93b3, and none at the release's tag
 #                            (v<version>) or outside git
+#   PSBOOT_RELEASE=<release>  a platform's own release in both, 0.2.0-pre.4.1; default: psboot's
 #   PSBOOT_CRATE=<Cargo.toml>  as build/rust.sh takes it
 #   PSBOOT_LICENSE_KERNEL=, PSBOOT_LICENSES=  a platform's own kernel and boot chain in LICENSES (build/licenses.sh)
 # psboot-build's other inputs pass through.

@@ -30,7 +30,7 @@ The single files are in `ghcr.io/psboot-dev/psboot:latest` (`podman artifact pul
 | `psboot-rootfs.tar` | the units an OS image unpacks at its `/` ([`crates/tools/psbootctl/rootfs/`](../crates/tools/psbootctl/rootfs/)) |
 
 A release is tagged `v<version>`, and its [release page](https://github.com/psboot-dev/psboot/releases) has the
-same two archives. A build between releases has the version `<release>+<time>g<hash>` (its commit's),
+same two archives. A build between releases has the version `<release>^<time>g<hash>` (its commit's),
 which `psbootctl update` takes as newer than that release and older than the next. Before a release come
 `v<version>-pre.<n>` and `v<version>-rc.<n>`, prereleases there; psboot writes them with a `~` for the `-`
 (`0.2.0~pre.0`), which is older than the release.
