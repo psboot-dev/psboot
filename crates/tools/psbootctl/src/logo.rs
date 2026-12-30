@@ -1,7 +1,7 @@
 //! The logo of the system psbootctl runs on, kept beside psboot for psboot-stub's menu: the firmware may have no driver
 //! for the root it is on.
-use crate::{bios::mount_of, uboot};
-use psboot_blk::root::{Disks, Sysfs};
+use crate::uboot;
+use psboot_blk::{mounts::mount_of, root::Disks, root::Sysfs};
 use psboot_core::icon;
 use psboot_formats::bls::kept_as;
 use psboot_rt::efivar;

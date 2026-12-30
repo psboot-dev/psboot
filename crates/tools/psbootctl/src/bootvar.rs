@@ -1,5 +1,6 @@
 //! The firmware boot manager's load options (Boot####) for a file on the ESP, and BootOrder.
 use psboot_blk::gpt::{self, Entry};
+use psboot_blk::mounts::on_disk;
 use psboot_chain::load::{self, Part, nodes, text_ended, with_path};
 use psboot_rt::efivar::{self, GLOBAL, NV_BS_RT};
 use std::fs;
@@ -37,26 +38,6 @@ pub fn parse(v: &[u8]) -> Option<(String, Option<String>, Option<[u8; 16]>)> {
 /// A device path to `file` on the GPT partition `part` (from 1), `start` and `size` in its disk's blocks.
 pub fn path(part: u32, start: u64, size: u64, guid: [u8; 16], file: &str) -> Vec<u8> {
     load::path(&Part { n: part, start, size, sig: guid, gpt: true }, file)
-}
-
-/// A partition as sysfs has it, in its disk's sectors.
-pub struct OnDisk {
-    pub disk: PathBuf,
-    pub sector: u64,
-    pub n: u32,
-    pub start: u64,
-    pub size: u64,
-}
-
-/// The partition whose directory in sysfs is `sys`; None for what is none.
-pub fn on_disk(sys: &Path) -> Option<OnDisk> {
-    let num = |f: &Path| fs::read_to_string(f).ok()?.trim().parse::<u64>().ok();
-    let disk = sys.parent()?;
-    let sector = num(&disk.join("queue/logical_block_size")).unwrap_or(512);
-    // sysfs counts in 512 bytes.
-    let at = |f: &str| Some(num(&sys.join(f))? * 512 / sector);
-    let n = num(&sys.join("partition"))? as u32;
-    Some(OnDisk { disk: Path::new("/dev").join(disk.file_name()?), sector, n, start: at("start")?, size: at("size")? })
 }
 
 /// The device path to `file` on the partition `esp` is mounted from, as sysfs and its disk's GPT say; with `only_esp`,

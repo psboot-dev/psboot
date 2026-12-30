@@ -1,8 +1,8 @@
 //! `psbootctl update`: the psboot on an ESP, and what comes with it, made a newer one.
 use crate::{
-    Opts, REMOVABLE, Result, bios, comes_with, esp, given_esp, loader_of, m1n1, put, read, refresh_self, source,
+    Opts, REMOVABLE, Result, comes_with, esp, given_esp, held, loader_of, m1n1, put, read, refresh_self, source,
 };
-use psboot_blk::{probe::probe, root::Disks, root::Sysfs};
+use psboot_blk::{mounts::mount_of, probe::probe, root::Disks, root::Sysfs};
 use psboot_core::{home, version};
 use psboot_formats::pe;
 use std::fs;
@@ -11,7 +11,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-/// U-Boot's shim, where psboot starts from it (psboot.efi beside it on the PS5, BIOS PCs, kernel-only boards).
+/// U-Boot's shim, where psboot starts from it (psboot.efi beside it on the PS5, kernel-only boards).
 const SHIM: &str = "psboot/uboot-shim";
 /// m1n1's second stage with U-Boot in it, which starts psboot on a Mac: beside psboot.efi, and on the ESP.
 const M1N1: [&str; 2] = ["boot.bin", "m1n1/boot.bin"];
@@ -44,14 +44,10 @@ pub fn update(o: &Opts, given: Option<&str>) -> Result {
     };
     let on_started = started.as_ref().map(|dev| move |on: &On| on_started(dev, on));
     update_first(o, on_started, &found, &|top| {
-        bios::mend(top);
         if copies(top).is_empty() {
             return Ok(false);
         }
-        if !update_on(top, &src, &data, &space(top)?, o.graceful)? {
-            let from = read(&top.join(crate::OWN)).is_ok_and(|b| b == data).then_some(&*src);
-            bios::refresh(top, from)?;
-        }
+        update_on(top, &src, &data, &space(top)?, o.graceful)?;
         keep_logo(top);
         Ok(true)
     })
@@ -70,7 +66,7 @@ pub fn keep_logo(esp: &Path) {
 /// was started from elsewhere: a PS5's from /data.
 fn on_root_disk() -> Option<PathBuf> {
     let mountinfo = fs::read_to_string("/proc/self/mountinfo").ok()?;
-    let root = fs::canonicalize(bios::mount_of(&mountinfo, "/sysroot")?.3).ok()?;
+    let root = fs::canonicalize(mount_of(&mountinfo, "/sysroot")?.3).ok()?;
     let has = |top: &Path| Ok(!copies(top).is_empty());
     let fat = |d: &Path| probe(d).is_some_and(|f| f.kind == "vfat");
     Sysfs.colocated(&root, &|d| fat(d) && crate::count::on_dev(d, false, has) == Ok(true))
@@ -160,8 +156,8 @@ fn room<'a>(files: impl Iterator<Item = &'a File>, block: u64) -> u64 {
 }
 
 /// psboot's copies on `esp`, and what starts them, from `src`, whose bytes are `data`, and the files beside it. All is
-/// read before anything is written. Whether that was an MBR's boot code too.
-fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool) -> Result<bool> {
+/// read before anything is written.
+fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool) -> Result {
     let new = version_of(data);
     let (mut left, mut older) = (false, vec![]);
     for p in copies(esp) {
@@ -171,7 +167,9 @@ fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool)
             println!("{}: the same", p.display());
             continue;
         }
-        let why = if let Some(m) = other_machine(&have, data) {
+        let why = if let Some(t) = held(esp).filter(|_| p.ends_with(crate::OWN)) {
+            format!("{t} keeps it ({t} update)")
+        } else if let Some(m) = other_machine(&have, data) {
             format!("psboot for {m}, which {} is not", src.display())
         } else if !version::newer(&new, &had) {
             format!("{had} there, not older than {new}")
@@ -208,44 +206,29 @@ fn update_on(esp: &Path, src: &Path, data: &[u8], space: &Space, graceful: bool)
         no_wifi(esp, src).into_iter().for_each(|l| println!("{l}"));
     }
     if files.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
     if space.read_only {
-        return not_now(graceful, format!("{}: mounted read-only", esp.display())).map(|()| false);
+        return not_now(graceful, format!("{}: mounted read-only", esp.display()));
     }
-    // The one an MBR starts is written first, beside the one there, and takes its place last.
-    let own = esp.join(crate::OWN);
-    let mbr = bios::started(esp).filter(|_| files.iter().any(|f| f.to == own));
-    let by_mbr = mbr.is_some();
-    let last: Vec<File> = files.extract_if(.., |f| by_mbr && f.to.parent() == own.parent()).collect();
-    let beside = if by_mbr { room(last[1..].iter(), space.block) } else { 0 };
-    let without = beside + room(files.iter().filter(|f| !f.spare), space.block);
-    let mut free = space.free;
-    if let Some(p) = mbr.as_ref().filter(|_| without > free) {
-        free += p.drop_old(without - free);
-    }
-    if beside + room(files.iter(), space.block) > free {
-        if without > free {
+    let without = room(files.iter().filter(|f| !f.spare), space.block);
+    if room(files.iter(), space.block) > space.free {
+        if without > space.free {
             let kib = |b: u64| b.div_ceil(1024);
-            let (need, free) = (kib(without), kib(free));
+            let (need, free) = (kib(without), kib(space.free));
             return Err(format!("{}: {need} KiB needed, {free} KiB free: nothing written", esp.display()));
         }
         files.retain(|f| !f.spare);
         println!("{}: no room to keep the psboot.efi before as {BEFORE}", esp.display());
     }
-    let next = mbr.map(|p| bios::next(p, src, data)).transpose()?;
     for f in files {
         put(&f.to, &f.data)?;
         println!("{}", f.said);
     }
-    if let Some(n) = next {
-        n.put()?;
-        last.iter().for_each(|f| println!("{}", f.said));
-    }
     if wrote {
         refresh_self(data);
     }
-    Ok(by_mbr)
+    Ok(())
 }
 
 /// Whether a PE32+ file has a certificate table, as a signed one does.
@@ -427,6 +410,23 @@ pub mod tests {
             assert_eq!(read(&shim).unwrap() == b"new", *updated, "{i}");
             assert_eq!(fs::read(own.with_file_name(BEFORE)).ok().as_ref(), updated.then_some(there), "{i}");
         }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn what_another_tool_keeps_is_left_to_it() {
+        let d = tmp("kept");
+        let (esp, src) = (d.join("esp"), d.join("lib/psboot.efi"));
+        let o = Opts { esp: Some(esp.clone()), force: true, ..Default::default() };
+        let v = |v: &str| efi(&[(version::VERSION, v)]);
+        put(&esp.join(OWN), &v("0.2.0")).unwrap();
+        put(&esp.join("psboot/kept-by"), b"psboot-bios\n").unwrap();
+        put(&src, &v("0.2.1")).unwrap();
+        update(&o, src.to_str()).unwrap();
+        let said = |r: Result, command: &str| assert!(r.unwrap_err().ends_with(&format!(": psboot-bios {command}")));
+        said(crate::install(&o, src.to_str()), "install");
+        said(crate::remove(&o), "remove");
+        assert_eq!(read(&esp.join(OWN)).unwrap(), v("0.2.0"));
         fs::remove_dir_all(&d).unwrap();
     }
 
