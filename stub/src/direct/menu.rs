@@ -9,7 +9,7 @@ use super::find::{List, Source, auto, besides, from_top, program, resolve};
 use super::load::load;
 use super::loaders;
 use super::locked;
-use super::{Chosen, Here, Why, beside, given, other_conf, passing, start, startable, told};
+use super::{Chosen, FOR_MENU, Here, Why, beside, given, other_conf, passing, psb, start, startable, told};
 use crate::asks::Asks;
 use crate::file::{File, names};
 use crate::key::Key;
@@ -24,7 +24,7 @@ use core::ptr::null;
 use psboot_formats::bls::{Entry, System, kept_as, loader_id_by, options, root_of};
 use psboot_formats::loader::{self, FOREVER, MENU_LEFT, open};
 use psboot_formats::look::{self, Look, Looks};
-use psboot_formats::programs::{self, OSX, SHELL};
+use psboot_formats::programs::{self, OSX, POWEROFF, REBOOT, SHELL, TO_SETUP};
 use psboot_formats::uki::LINUX;
 use psboot_ui::{self as ui, Choice, Hot, Item, Listed, Menu, Os, Role};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
@@ -34,7 +34,6 @@ use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Boolean, Handle, Status};
 
 pub(super) const TITLE: &str = "psboot";
-const TO_SETUP: &str = "auto-reboot-to-firmware-setup";
 
 const PAD: Why = "a menu for a game pad";
 
@@ -263,7 +262,7 @@ impl loader::Vars for Efi<'_> {
 /// What the typed keys go by.
 struct Keys<'a> {
     st: &'a SystemTable,
-    /// systemd-boot's names of the entries, by their items.
+    /// systemd-boot's names of the entries, boot loaders and programs, by their items; empty for another item.
     ids: Vec<&'a str>,
     secs: &'a Cell<u64>,
     /// psboot.menu= is given.
@@ -275,7 +274,7 @@ struct Keys<'a> {
 
 impl ui::Keys for Keys<'_> {
     fn prefer(&self, sel: usize, preferred: bool) -> Option<String> {
-        self.ids.get(sel).map(|id| loader::prefer(&Efi(self.st), id, preferred))
+        self.ids.get(sel).filter(|id| !id.is_empty()).map(|id| loader::prefer(&Efi(self.st), id, preferred))
     }
 
     fn timeout(&self, longer: bool) -> String {
@@ -300,8 +299,8 @@ impl ui::Keys for Keys<'_> {
     fn power(&self, role: Role) -> bool {
         let id = match role {
             Role::Firmware => TO_SETUP,
-            Role::Restart => "auto-reboot",
-            _ => "auto-poweroff",
+            Role::Restart => REBOOT,
+            _ => POWEROFF,
         };
         self.auto.iter().any(|a| a == id)
     }
@@ -392,7 +391,7 @@ pub(super) unsafe fn show(
     let timeout = Cell::new(if choice.hidden { 0 } else { choice.menu });
     let mut resume = Resume {
         secs: Some(choice.menu).filter(|&s| !key.pressed && s != 0 && s != FOREVER),
-        held: held.filter(|h| matches!(h, Hot::Entry(_) | Hot::Next(_))),
+        held: held.filter(|h| choice.hidden && matches!(h, Hot::Entry(_) | Hot::Next(_))),
         ..Default::default()
     };
     // psboot's Linux shows its menu, for `why`, on the entry of this name.
@@ -448,8 +447,9 @@ pub(super) unsafe fn show(
             Pick::Loader(n) => {
                 let f = &s.all.loaders[n];
                 let title = &f.loader.title;
-                say(&format!("Restarting for {title}"));
+                let said = say(&format!("Restarting for {title}"));
                 let why = unsafe { loaders::start(st, bs, asks, f.dev, &f.loader) };
+                drop(said);
                 ui::tell(TITLE, &format!("Cannot start {title}"), &why);
                 resume = Resume { on: Some(f.loader.id.clone()), ..Default::default() };
                 continue;
@@ -479,12 +479,14 @@ pub(super) unsafe fn show(
             resume = Resume { on: Some(name), ..Default::default() };
             continue;
         }
-        say(&format!("Starting {title}"));
-        let (status, why) = match unsafe { booted(st, bs, image, li, asks, s, (on, at), changed) } {
+        let said = say(&format!("Starting {title}"));
+        let came = unsafe { booted(st, bs, image, li, asks, s, (on, at), changed) };
+        drop(said);
+        let (status, why) = match came {
             Ok(came) => came,
             Err(why) if alone => {
                 s = unsafe { shown(st, bs, li, asks) }?;
-                ui::tell(TITLE, &format!("{title} does not start"), &told(why));
+                ui::tell(TITLE, &format!("Cannot boot {title}"), &told(why));
                 resume.on = Some(name);
                 continue;
             }
@@ -506,9 +508,10 @@ pub(super) unsafe fn show(
     }
 }
 
-/// `text` on the screen, until something else draws there.
-fn say(text: &str) {
-    drop(ui::busy(TITLE, text, ""));
+/// `text` on the screen while this is kept: a console is empty without it, a picture stays until something else draws
+/// there.
+fn say(text: &str) -> ui::Busy {
+    ui::busy(TITLE, text, "")
 }
 
 /// The entry at `at` of `s` started: what came of it once it is back, or why it does not start from here.
@@ -559,8 +562,8 @@ unsafe fn booted(
 
 /// Whether psboot's directory has a plugin, which may have items of its own in the menu.
 fn plugged(bs: &BootServices, root: &File) -> bool {
-    let psb = |n: &str, is_dir: bool| !is_dir && n.to_lowercase().ends_with(".psb");
-    ["\\psboot", "\\psboot\\plugins"].iter().any(|d| names(bs, root, d, psb).is_none_or(|v| !v.is_empty()))
+    let has = |d: &str| names(bs, root, d, |n, is_dir| !is_dir && psb(n)).is_none_or(|v| !v.is_empty());
+    has("\\psboot") || FOR_MENU.iter().any(|d| has(&format!("\\psboot\\{d}")))
 }
 
 const EDITOR: &str = "the editor";
@@ -677,11 +680,16 @@ impl Up<'_> {
             (_, Some(More::Open(what, title))) => Pick::Open(what, title, None),
             _ => Pick::Again(String::new()),
         };
-        // As psboot's Linux: an entry's own key held boots that entry. Not Advanced, the last.
+        // As psboot's Linux: an entry's own key held for the hidden menu boots that entry. Not Advanced, the last.
         if let Some(i) = resume.held.and_then(|h| ui::shortcut(h, default, &kinds[..kinds.len() - 1])) {
             return of(i);
         }
-        let keys = self.keys(groups.iter().map(|g| &s.rows[g.head].id[..]).collect());
+        let ids = groups.iter().map(|g| &s.rows[g.head].id[..]);
+        let ids = ids.chain(entries[groups.len()..].iter().zip(&does).map(|(i, does)| match does {
+            More::Loader(_) | More::Program(_) => &i.id[..],
+            _ => "",
+        }));
+        let keys = self.keys(ids.collect());
         let notes = || {
             let sb = self.asks.sb.then(|| "Secure Boot: only signed kernels boot".into());
             let why = self.asks.alone.as_deref().filter(|why| !why.is_empty()).map(String::from);
@@ -705,8 +713,8 @@ impl Up<'_> {
             hot: &|h, sel| ui::typed_key(h, sel, &kinds, &keys),
             leaving: &|c| match c {
                 Choice::Edit(_) if self.asks.alone.is_some() => None,
-                Choice::Boot(i) | Choice::Waited(i) => match of(*i) {
-                    Pick::Open(_, title, _) => Some(to_come(title)),
+                Choice::Boot(i) | Choice::Waited(i) => match does.get(i.wrapping_sub(groups.len())) {
+                    Some(More::Open(_, title)) if self.asks.alone.is_none() => Some(to_come(title)),
                     _ => None,
                 },
                 c => leaving(c),
@@ -733,8 +741,8 @@ impl Up<'_> {
     fn advanced(&self) -> Pick {
         let all = [
             (TO_SETUP, "Firmware setup", "advanced", Hot::Firmware),
-            ("auto-reboot", "Restart", "restart", Hot::Restart),
-            ("auto-poweroff", "Shut down", "power", Hot::Off),
+            (REBOOT, "Restart", "restart", Hot::Restart),
+            (POWEROFF, "Shut down", "power", Hot::Off),
         ];
         let all = all.into_iter().filter(|(id, ..)| self.s.auto.iter().any(|a| a == id));
         let (entries, does): (Vec<Item>, Vec<Hot>) = all.map(|(id, t, icon, h)| (item(id, t, icon), h)).unzip();
@@ -802,9 +810,6 @@ impl Up<'_> {
     fn ended(&self, h: Hot, on: String) -> Pick {
         match h {
             Hot::Help => ui::read(TITLE, "Keys", &ui::keys(edits(self.asks), commands(self.asks), true)),
-            Hot::Themes if self.asks.alone.is_some() => {
-                ui::tell(TITLE, "No list of themes", &format!("It needs {LINUX}."))
-            }
             Hot::Themes => return Pick::Open(open::THEMES, THEMES, Some(on)),
             Hot::Status => {
                 let facts = loader::Facts {

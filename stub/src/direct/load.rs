@@ -122,7 +122,7 @@ fn initrd<'a>(
         let (_, to, what) = &extra::ENTRY[n];
         archives.push((to.pcr, start..at, *what));
     }
-    // As psboot's Linux does; [`plain`] left no other option of psboot's.
+    // As psboot's Linux does.
     let made = words(e).filter_map(|w| w.strip_prefix(mkdir::KEY)).last();
     let made = made.map(|v| mkdir::names(v).ok().and_then(|n| mkdir::archive(&n).ok()));
     parts.extend(made.map(|a| a.map(part).ok_or("directories it cannot name")).transpose()?);
@@ -234,7 +234,7 @@ pub(super) unsafe fn load<'a>(
     let more = options.more.as_deref().filter(|_| is_linux);
     let mut options = match e.program {
         true => e.options.join(" "),
-        false => arguments(e, source.implied, &options.pass, uki_line.as_deref(), sb)?,
+        false => arguments(e, source.implied, options, uki_line.as_deref(), sb)?,
     };
     if let Some(more) = more {
         options = format!("{options} {more}").trim_start().into();

@@ -10,6 +10,7 @@ extern crate std;
 
 pub mod bls;
 pub mod cpio;
+pub mod editor;
 pub mod extra;
 pub mod fdt;
 pub mod fs;

@@ -76,7 +76,7 @@ pub(super) unsafe fn enroll(st: &SystemTable, asks: &Asks, k: &Keys) -> String {
     }
     let off = asks.conf.enroll.shut_down;
     let next = if off { "shuts down" } else { "restarts" };
-    drop(ui::busy(TITLE, &format!("Secure Boot keys enrolled: {}", k.name), &format!("The machine {next}.")));
+    let _said = ui::busy(TITLE, &format!("Secure Boot keys enrolled: {}", k.name), &format!("The machine {next}."));
     unsafe {
         let _ = ((*st.boot_services).stall)(2_000_000);
         let how = if off { ResetType::SHUTDOWN } else { ResetType::COLD };

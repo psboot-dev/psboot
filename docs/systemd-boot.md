@@ -17,6 +17,14 @@ says so of these:
 - a UKI's profile with `CONFIRM=` asks for an arrow key and Enter, not for `YES` to be typed
 - `r` and `R` are keys of psboot-stub's menu only: that of psboot's Linux keeps the mode the kernel got. With the menu a
   picture, most firmwares' console modes look the same
+- `Q` does not leave for the firmware's next boot option; F2, F10, Del and Esc do not ask for the firmware's setup
+  (`f` does); → moves the choice and does not boot the entry; in the editor Enter ends the line, and Ctrl-X or F10
+  boots, as in GRUB. Restart and Shut down (`auto-reboot`, `auto-poweroff`) are there unless loader.conf says `no`
+- an entry asked for by name for one boot (`systemctl reboot --boot-loader-entry=`) starts without the menu, also where
+  a timeout or `--boot-loader-menu=` asks for one
+- the settings and entries of a VM's SMBIOS (`io.systemd.boot.*`) are taken only
+  [without psboot's Linux](#without-psboots-linux); with it every boot there is that of psboot's Linux, which takes the
+  log level alone
 - `LoaderInfo` is `psboot (systemd-boot compatible)`, and only `psboot` where GRUB is on psboot's ESP and the firmware
   finds no entries for systemd-boot: bootc's composefs backend goes by it for whose entries it is to write
 - `LoaderTimeExecUSec`, set from Linux when the entry's kernel starts, is there only under U-Boot, which has its variables
@@ -81,7 +89,7 @@ to psboot-stub: it shows its own menu, and starts what it reads, as systemd-boot
 a menu in text without graphics, Secure Boot keys from `loader/keys/` in it, `efi-next-boot`, `uki-url`, macOS, and the
 settings and entries of a VM's SMBIOS (`io.systemd.boot.*`), which a confidential VM takes none of. Other than in
 systemd-boot, there is no editor under Secure Boot. There is no shell, plugin, theme, pad, LVM or RAID then, and
-Advanced has only the keys, the firmware's setup, restart and shut down.
+Advanced has only the firmware's setup, restart and shut down.
 
 It opens LUKS volumes itself then, for a menu of what is in them: from the menu, or before it where no disk has anything
 else to boot. The passphrase (key files and TPMs are the OS's) is typed on the firmware's keyboard, so mostly in the US
@@ -115,9 +123,10 @@ What differs then:
 - psboot.efi started by another boot loader measures the sections of both its files into PCR 11, its own first
 - an entry file for Windows and one with `efi-next-boot` start after a restart, from psboot's Linux
 - the firmware's logo stays, where psboot's Linux shows the entry's icon
-- of all disks together 1024 entries at most, with 16 MiB of text: the rest is left out, and the log says so
+- of all disks together 1024 entries at most, with 16 MiB of text: the rest is left out, and with psboot's Linux the
+  log says so
 - Windows and other boot loaders are in `bootctl list` only when they are on the ESP psboot is on, as with
-  systemd-boot; macOS (`auto-osx`) is not in it
+  systemd-boot; macOS (`auto-osx`) is in it only without psboot's Linux
 - a plugin that does not say a boot without a menu does without it takes psboot's Linux; those in the release say so
 
 The same entry differs with the way it boots. psboot-stub starts it without a menu and from its own menu; psboot's Linux

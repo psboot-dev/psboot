@@ -54,10 +54,14 @@ type Why = &'static str;
 /// Directories in psboot's own that say nothing of a boot without a menu, but for a plugin in one.
 const FOR_MENU: [&str; 6] = ["plugins", "themes", "icons", "fonts", "pads", "cache"];
 
+/// Whether a file of this name is a plugin, where psboot's Linux loads them: in psboot's directory and those in it.
+fn psb(name: &str) -> bool {
+    name.to_lowercase().ends_with(".psb")
+}
+
 /// psboot's directory holds a plugin that a boot without a menu may need ([`unmenued`]) or a directory of a platform's,
 /// such as its kernel, or may.
 fn extended(bs: &BootServices, root: &File) -> bool {
-    let psb = |n: &str| n.to_lowercase().ends_with(".psb");
     let needed = |path: String| {
         let Some(mut f) = file::path(&path).and_then(|p| root.open(&p)) else { return true };
         let Some((len, _)) = f.info() else { return true };
@@ -123,17 +127,14 @@ pub unsafe fn alone(
     };
     let failed = |r: Result<_, Why>| r.err().unwrap_or_default();
     // What failed of psboot's Linux is to be seen.
-    let menu_first = key.menu != Shows::No || asks.alone.as_ref().is_some_and(|why| !why.is_empty());
     if asks.alone.as_ref().is_none_or(String::is_empty) {
-        asks.alone = Some(told(failed(unsafe { try_boot(st, bs, image, li, asks, key) })));
+        asks.alone = Some(match failed(unsafe { try_boot(st, bs, image, li, asks, key) }) {
+            "" => String::new(),
+            why => format!("The default entry does not start: {why}"),
+        });
     }
     key.menu = Shows::Once;
-    let mut why = failed(unsafe { here(st, bs, li, asks).and_then(|h| menu(st, bs, image, li, asks, key, h)) });
-    // No screen for one: the entry that boots without a menu.
-    if menu_first {
-        (key.menu, key.off) = (Shows::No, true);
-        why = failed(unsafe { try_boot(st, bs, image, li, asks, key) });
-    }
+    let why = failed(unsafe { here(st, bs, li, asks).and_then(|h| menu(st, bs, image, li, asks, key, h)) });
     efi::print(st, &ucs2(&format!("psboot-stub: nothing starts: {why}\r\n")));
     Status::NOT_FOUND
 }

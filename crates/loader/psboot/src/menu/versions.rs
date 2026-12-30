@@ -47,7 +47,7 @@ pub(super) fn pick(g: &Group, n: usize, title: &str, shown: &[ui::Item], at: &[A
     rows.extend(more.iter().map(|(_, _, item)| item.clone()));
     log!("{title}: {} versions", rows.len());
     let kinds = kinds(&rows, &mine);
-    let hot = |h, sel| typed_key(h, sel, &mine, &kinds);
+    let hot = |h, sel| typed_key(h, sel, &mine, &[], &kinds);
     let choice = ui::choose(ui::Menu {
         title,
         entries: &rows,

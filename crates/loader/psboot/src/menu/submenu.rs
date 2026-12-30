@@ -170,7 +170,7 @@ pub(super) fn opened(p: &dyn Plugin, m: &Submenu, roots: &[Root], secs: Option<u
     let news = || came(&late);
     let notes = || notes_in(p);
     let kinds = kinds(&shown, &at);
-    let hot = |h, sel| typed_key(h, sel, &at, &kinds);
+    let hot = |h, sel| typed_key(h, sel, &at, &[], &kinds);
     match ui::choose(ui::Menu {
         title: &m.item.title,
         entries: &shown,

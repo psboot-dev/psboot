@@ -19,7 +19,7 @@ use psboot_formats::bls::{
 use psboot_formats::fs::{PROBE, fs_in};
 use psboot_formats::io::{self, ErrorKind};
 use psboot_formats::loader::{self, Want};
-use psboot_formats::programs::{self, REMOVABLE, SHELL, WINDOWS};
+use psboot_formats::programs::{self, POWEROFF, REBOOT, REMOVABLE, SHELL, TO_SETUP, WINDOWS};
 use psboot_formats::{gpt, uki};
 use uefi_raw::protocol::block::BlockIoProtocol;
 use uefi_raw::protocol::file_system::{FileAttribute, SimpleFileSystemProtocol};
@@ -625,9 +625,9 @@ pub(super) fn auto(st: &SystemTable, root: &File, li: &LoadedImageProtocol, conf
     let all = [
         (SHELL, entries && root.has(&from_top(&programs::shell()))),
         (REMOVABLE, entries && other_default(root, li) && !windows(root, &from_top(&programs::removable()))),
-        ("auto-reboot-to-firmware-setup", to_firmware && firmware),
-        ("auto-poweroff", off),
-        ("auto-reboot", restart),
+        (TO_SETUP, to_firmware && firmware),
+        (POWEROFF, off),
+        (REBOOT, restart),
     ];
     all.into_iter().filter(|(_, there)| *there).map(|(id, _)| id.into()).collect()
 }

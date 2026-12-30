@@ -14,11 +14,13 @@ fn power_item(role: ui::Role) -> Option<Found> {
     items(Place::Power).into_iter().find(|f| f.item.role == role)
 }
 
-struct Keys<'a>(&'a [At]);
+/// A menu's entries, and the plugins' items after them that go by an id.
+struct Keys<'a>(&'a [At], &'a [Found]);
 
 impl ui::Keys for Keys<'_> {
     fn prefer(&self, sel: usize, preferred: bool) -> Option<String> {
-        self.0.get(sel).map(|a| bli::prefer(&a.name, preferred))
+        let item = || self.1.get(sel.wrapping_sub(self.0.len())).map(|f| &f.item.id).filter(|id| !id.is_empty());
+        self.0.get(sel).map(|a| &a.name).or_else(item).map(|id| bli::prefer(id, preferred))
     }
 
     fn timeout(&self, longer: bool) -> String {
@@ -38,9 +40,10 @@ impl ui::Keys for Keys<'_> {
     }
 }
 
-/// A typed key on item `sel` of a menu that is up, its entries at `at` and every item's kind in `kinds`.
-pub(super) fn typed_key(h: ui::Hot, sel: usize, at: &[At], kinds: &[char]) -> ui::Typed {
-    ui::typed_key(h, sel, kinds, &Keys(at))
+/// A typed key on item `sel` of a menu that is up, its entries at `at`, the items after them that systemd-boot has too
+/// in `more`, and every item's kind in `kinds`.
+pub(super) fn typed_key(h: ui::Hot, sel: usize, at: &[At], more: &[Found], kinds: &[char]) -> ui::Typed {
+    ui::typed_key(h, sel, kinds, &Keys(at, more))
 }
 
 /// The page of the menu's keys.

@@ -388,7 +388,9 @@ pub(super) unsafe fn all(bs: &BootServices, given: &Given, starts: Option<&[Star
     if let Some(&first) = all.order.first() {
         let on = &all.on[first];
         let disk = disks.iter().find(|d| d.table.iter().any(|e| e.uuid == on.part.uuid));
-        all.default = disk.map_or(Ok(0), |d| d.default(&on.part))?;
+        // A partition of no GPT, without psboot's Linux.
+        let loose = || Disk::with(bs, &[], vec![], alone);
+        all.default = disk.map_or_else(|| loose().default(&on.part), |d| d.default(&on.part))?;
     }
     Ok(all)
 }

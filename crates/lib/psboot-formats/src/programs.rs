@@ -15,6 +15,10 @@ pub const SHELL: &str = "auto-efi-shell";
 /// The loader for removable media beside it, [`removable`], when it is [`another`].
 pub const REMOVABLE: &str = "auto-efi-default";
 const DEFAULT_LOADER: &str = "EFI Default Loader";
+/// systemd-boot's own entries that start no program: the firmware's setup, a restart, a shut down.
+pub const TO_SETUP: &str = "auto-reboot-to-firmware-setup";
+pub const REBOOT: &str = "auto-reboot";
+pub const POWEROFF: &str = "auto-poweroff";
 
 /// Their titles and icons in the menu.
 pub fn shown(id: &str) -> Option<(&'static str, &'static str)> {
