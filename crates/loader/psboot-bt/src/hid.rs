@@ -1,6 +1,6 @@
 //! The pad's HID channels to hidp.
 use super::sdp::{De, attr, sdp, uint};
-use super::sock::{check, sock};
+use super::sock::{check, local, sock};
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 
@@ -26,8 +26,9 @@ struct ConnAdd {
 
 /// The pad's HID channels to the kernel, as bluetoothd does with UserspaceHID=false.
 pub fn add(ctrl: &OwnedFd, intr: &OwnedFd, peer: [u8; 6], called: &str) -> io::Result<()> {
-    let hid = sdp(peer, 0x1124)?;
-    let pnp = sdp(peer, 0x1200).unwrap_or(De::Other);
+    let from = local(ctrl)?;
+    let hid = sdp(from, peer, 0x1124)?;
+    let pnp = sdp(from, peer, 0x1200).unwrap_or(De::Other);
     let rd = match attr(&hid, 0x0206) {
         Some(De::List(l)) => l.iter().find_map(|d| match d {
             De::List(p) if p.first() == Some(&De::Uint(0x22)) => match p.get(1) {

@@ -29,6 +29,12 @@ fn hid(msg: &str) -> bool {
     })
 }
 
+/// The first line of a /dev/kmsg record of the kernel's: priorities from 8 on are programs', psboot's own too.
+fn kernels(record: &str) -> Option<&str> {
+    let (head, text) = record.split_once(';')?;
+    (head.split(',').next()?.parse::<u32>().ok()? < 8).then(|| text.lines().next().unwrap_or_default())
+}
+
 /// A Bluetooth line: the subsystem's, a driver's ([`crate::DRIVERS`]), an adapter's or a device's.
 fn wanted(msg: &str) -> bool {
     msg.contains("Bluetooth") || crate::DRIVERS.iter().any(|d| msg.contains(d)) || adapter(msg) || hidp(msg) || hid(msg)
@@ -53,8 +59,7 @@ impl Kmsg {
             match f.read(&mut b) {
                 Ok(n) if n > 0 => {
                     let rec = String::from_utf8_lossy(&b[..n]);
-                    let msg = rec.split_once(';').map_or("", |(_, m)| m).lines().next().unwrap_or("");
-                    if wanted(msg) {
+                    if let Some(msg) = kernels(&rec).filter(|m| wanted(m)) {
                         self.lines.push(msg.to_string());
                         let old = self.lines.len().saturating_sub(KEPT);
                         self.lines.drain(..old);
@@ -74,6 +79,12 @@ mod tests {
     fn adapters() {
         assert!(super::adapter("usb 1-2: hci1: firmware loaded") && super::adapter("hci0 command 0x0c03 tx timeout"));
         assert!(!super::adapter("xhci_hcd 0000:00:14.0: xHCI Host Controller") && !super::adapter("ehci1 up"));
+    }
+
+    #[test]
+    fn the_kernels_records() {
+        assert_eq!(super::kernels("3,1,2,-;Bluetooth: hci0: no\n SUBSYSTEM=usb\n"), Some("Bluetooth: hci0: no"));
+        assert_eq!(super::kernels("14,1,2,-;psboot: Bluetooth: up\n"), None);
     }
 
     #[test]

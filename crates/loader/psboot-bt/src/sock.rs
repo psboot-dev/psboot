@@ -5,7 +5,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::thread::sleep;
 use std::time::Duration;
 
-pub const BTPROTO_L2CAP: libc::c_int = 0;
+const BTPROTO_L2CAP: libc::c_int = 0;
 const BTPROTO_HCI: libc::c_int = 1;
 pub const HCI_CHANNEL_MONITOR: u16 = 2;
 const HCI_CHANNEL_CONTROL: u16 = 3;
@@ -21,12 +21,13 @@ pub fn check(r: libc::c_int) -> io::Result<()> {
     if r < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
+/// How long a call on `fd` may wait: a connect is a send.
 pub fn timeout(fd: &OwnedFd, secs: i64) {
     let tv = libc::timeval { tv_sec: secs, tv_usec: 0 };
     let p = (&tv as *const libc::timeval).cast();
-    unsafe {
-        libc::setsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVTIMEO, p, size_of::<libc::timeval>() as _)
-    };
+    for way in [libc::SO_RCVTIMEO, libc::SO_SNDTIMEO] {
+        unsafe { libc::setsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, way, p, size_of::<libc::timeval>() as _) };
+    }
 }
 
 pub fn recv(fd: &OwnedFd, b: &mut [u8]) -> io::Result<usize> {
@@ -67,6 +68,8 @@ pub mod mgmt {
 
     pub const COMMAND_COMPLETE: u16 = 0x0001;
     pub const COMMAND_STATUS: u16 = 0x0002;
+    pub const INDEX_ADDED: u16 = 0x0004;
+    pub const INDEX_REMOVED: u16 = 0x0005;
     pub const DEVICE_CONNECTED: u16 = 0x000b;
     pub const DEVICE_DISCONNECTED: u16 = 0x000c;
     pub const CONNECT_FAILED: u16 = 0x000d;
@@ -102,7 +105,7 @@ impl Mgmt {
     }
 }
 
-pub fn l2cap_addr(psm: u16, peer: [u8; 6]) -> [u8; 14] {
+fn l2cap_addr(psm: u16, peer: [u8; 6]) -> [u8; 14] {
     let mut a = [0u8; 14];
     a[..2].copy_from_slice(&(libc::AF_BLUETOOTH as u16).to_ne_bytes());
     a[2..4].copy_from_slice(&psm.to_le_bytes());
@@ -124,12 +127,23 @@ pub fn listen(psm: u16, level: Option<u8>) -> io::Result<OwnedFd> {
     Ok(fd)
 }
 
-pub fn connect(psm: u16, peer: [u8; 6]) -> io::Result<OwnedFd> {
+/// Connects to `peer` by the adapter whose address is `from`.
+pub fn connect(psm: u16, from: [u8; 6], peer: [u8; 6]) -> io::Result<OwnedFd> {
     let fd = sock(libc::SOCK_SEQPACKET, BTPROTO_L2CAP)?;
     timeout(&fd, 5);
+    let a = l2cap_addr(0, from);
+    check(unsafe { libc::bind(fd.as_raw_fd(), a.as_ptr().cast(), a.len() as _) })?;
     let a = l2cap_addr(psm, peer);
     check(unsafe { libc::connect(fd.as_raw_fd(), a.as_ptr().cast(), a.len() as _) })?;
     Ok(fd)
+}
+
+/// The address of the adapter that an L2CAP channel goes by.
+pub fn local(fd: &OwnedFd) -> io::Result<[u8; 6]> {
+    let mut a = [0u8; 14];
+    let mut len = a.len() as libc::socklen_t;
+    check(unsafe { libc::getsockname(fd.as_raw_fd(), a.as_mut_ptr().cast(), &mut len) })?;
+    Ok(a[4..10].try_into().unwrap())
 }
 
 /// The pause after a call that failed, so that an error that stays does not spin.
