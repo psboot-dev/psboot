@@ -2,7 +2,6 @@
 //! same tree laid out in character cells, bitmaps as their colour and fill character, colours from the `fg/bg`
 //! parts, with psboot's extras in text.
 use super::cells::{BG, Cells, FG, Pair, SIDE_MAX, fill_pair, glyph, nearest, pair};
-use super::keys::Action;
 use super::layout::{Env, Rect};
 use super::menu::{Entry, Menu};
 use super::node::Node;
@@ -202,7 +201,6 @@ pub(crate) fn screen(
         .map(|it| Entry {
             title: [if it.warn { "! " } else { "" }, &one_text(it, keys), if it.more { " >" } else { "" }].concat(),
             classes: it.look.ids.clone(),
-            command: Action::Choose,
         })
         .collect();
     let mut menu = Menu::build(&b.root, &entries).ok()?;
@@ -621,7 +619,7 @@ pub(crate) mod tests {
         k.load(|| Loaded::get(&themes(), "plain"));
         assert!(k.frame((25, 80), "psboot", &items(), 0, None, &[], None, 0).is_some());
         let b = k.theme().unwrap();
-        assert_eq!(b.key(crate::tree::keys::KeyName::F(9)), Some(&Action::Off));
+        assert_eq!(b.key(crate::tree::keys::KeyName::F(9)), Some(&crate::tree::keys::Action::Off));
     }
 
     /// Laid out in text mode on a terminal 80 by 25.

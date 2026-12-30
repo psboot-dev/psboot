@@ -23,7 +23,6 @@ pub struct Entry {
     pub title: String,
     /// Ids for the item's class, best first (`Look.ids`).
     pub classes: Vec<String>,
-    pub command: Action,
 }
 
 /// One item in the laid tree.
@@ -33,7 +32,6 @@ pub struct Item {
     pub path: Vec<usize>,
     /// The class the item got, if the style sheet has one for it.
     pub class: Option<String>,
-    pub command: Action,
     /// A tool of the corner, which neither the focus nor the pointer picks.
     pub tool: bool,
 }
@@ -135,7 +133,7 @@ pub(super) fn put(
         n.set("index", &index.to_string());
         target.children.push(n);
     }
-    (!templates.is_empty()).then(|| Item { path, class, command: e.command.clone(), tool: false })
+    (!templates.is_empty()).then_some(Item { path, class, tool: false })
 }
 
 impl Menu {
@@ -353,11 +351,7 @@ mod tests {
         menu { Shutdown { command = halt } }";
 
     fn entries() -> Vec<Entry> {
-        let e = |t: &str, c: &[&str]| Entry {
-            title: t.into(),
-            classes: c.iter().map(|s| s.to_string()).collect(),
-            command: Action::Choose,
-        };
+        let e = |t: &str, c: &[&str]| Entry { title: t.into(), classes: c.iter().map(|s| s.to_string()).collect() };
         vec![
             e("Ubuntu", &["ubuntu-server", "ubuntu"]),
             e("Mac", &["macos"]),
@@ -396,7 +390,7 @@ mod tests {
             "class { a { } b { } } screen { panel { id = __menu__ } }
             template_menuitem { panel { parameters = \"class=image.class\" image { } } }",
         );
-        let e = Entry { title: "t".into(), classes: vec!["b".into(), "a".into()], command: Action::Choose };
+        let e = Entry { title: "t".into(), classes: vec!["b".into(), "a".into()] };
         let m = Menu::build(&root, &[e]).unwrap();
         assert_eq!(m.screen.at(&[0, 0, 0]).unwrap().prop("class"), Some("b"));
     }

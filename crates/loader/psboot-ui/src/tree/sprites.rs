@@ -16,9 +16,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The most pixels of kept pictures, and how many are kept.
+/// The most pixels of kept pictures, and how many are kept, those that could not be made included.
 const KEPT_MAX: usize = 24 << 20;
-const KEPT_COUNT: usize = 256;
+pub(super) const KEPT_COUNT: usize = 1024;
 /// The widest or highest picture a source makes, in screen pixels.
 pub const SPRITE_SIDE_MAX: i64 = 2048;
 
@@ -33,7 +33,7 @@ const LETTER_BASELINE: f32 = 0.36;
 #[derive(Default)]
 pub struct Kept {
     pub(super) made: HashMap<u64, Made>,
-    px: usize,
+    pub(super) px: usize,
     /// How often a picture was asked for.
     asked: u64,
 }
@@ -230,11 +230,11 @@ mod tests {
             k.get(i, dot);
         }
         k.get(0, || panic!("kept"));
-        k.get(1000, dot);
+        k.get(KEPT_COUNT as u64, dot);
         assert_eq!((k.made.len(), k.px), (KEPT_COUNT, KEPT_COUNT));
         assert!(k.kept(0).is_some() && k.kept(1).is_none() && k.kept(2).is_some());
         // One that takes all the room there is.
-        k.get(1001, || Some(Sprite { w: KEPT_MAX, h: 1, px: vec![0; KEPT_MAX] }));
+        k.get(KEPT_COUNT as u64 + 1, || Some(Sprite { w: KEPT_MAX, h: 1, px: vec![0; KEPT_MAX] }));
         assert_eq!((k.made.len(), k.px), (1, KEPT_MAX));
     }
 

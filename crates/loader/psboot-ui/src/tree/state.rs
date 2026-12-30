@@ -6,27 +6,19 @@ use super::value::Sheet;
 
 /// The pointer is over it.
 pub const HOVER: u8 = 1;
-/// The keyboard's focus is on it, away from the items (a theme's button reached by its anchors).
+/// The keyboard's focus is on it, away from the items (a theme's button reached by its anchors); the step a menu
+/// is in, the hint that goes on, a partition the install makes.
 pub const FOCUS: u8 = 2;
 /// Held down: the on-screen keyboard's Shift.
 pub const PRESSED: u8 = 4;
-/// Not connected: a grey corner tool.
+/// Not to be had: a grey corner tool or entry, a later step, free space on a drive.
 pub const OFF: u8 = 8;
 /// Not to be trusted: an entry with the warning mark.
 pub const WARN: u8 = 16;
-/// Cannot be used. psboot sets it on nothing; themes may style it.
-pub const DISABLED: u8 = 32;
 
 /// The states a value may name after `@`, first the one that wins. `selected` is BURG's SELECTED flag.
-const ORDER: [(&str, u8); 7] = [
-    ("disabled", DISABLED),
-    ("off", OFF),
-    ("pressed", PRESSED),
-    ("focus", FOCUS),
-    ("selected", 0),
-    ("hover", HOVER),
-    ("warn", WARN),
-];
+const ORDER: [(&str, u8); 6] =
+    [("off", OFF), ("pressed", PRESSED), ("focus", FOCUS), ("selected", 0), ("hover", HOVER), ("warn", WARN)];
 
 /// What psboot sets on a node of a native tree for one picture.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

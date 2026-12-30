@@ -198,7 +198,7 @@ pub fn cover(b: &[u8], w: usize, h: usize) -> Option<Sprite> {
     if size > 4 * w.max(h) {
         return None;
     }
-    let s = if k > 1.0 { fit(&s, size) } else { s };
+    let s = if k > 1.0 { decode_up_to(b, size, SIDE)? } else { s };
     let (x0, y0) = (s.w.saturating_sub(w) / 2, s.h.saturating_sub(h) / 2);
     let px = (0..h)
         .flat_map(|y| (0..w).map(move |x| (x, y)))

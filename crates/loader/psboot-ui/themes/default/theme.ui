@@ -504,7 +504,7 @@ list {
       panel { width = 1 height = 8 }
       panel { when = menu.about width = 1 height = 10 }
       text {
-        when = menu.about bind = menu.about width = 84% halign = center align = center wrap = 12
+        when = menu.about bind = menu.about width = 84% halign = center align = center wrap = 8
         font = "${font} 400 24" color = "${text}"
       }
       panel { id = __notes__ when = notes halign = center direction = top_to_bottom }
@@ -735,7 +735,7 @@ steps {
 
   template_tile {
     panel {
-      parameters = "title=name.text:root=note.text:value=value.text" width = 228 height = 252 radius = 26
+      parameters = "title=name.text:value=value.text" width = 228 height = 252 radius = 26
       fill = "none" fill@hover = "${hover}" fill@selected = "linear(180, ${tile_top}, ${tile_bottom})"
       stroke = "none" stroke@selected = "${tile_stroke}" stroke_width = 1.5 shadow = "none"
       shadow@selected = "${tile_shadow}"
@@ -757,7 +757,7 @@ steps {
   template_menuitem {
     panel {
       width = 100% direction = top_to_bottom
-      parameters = "title=name.text:section=section.text:value=value.text:drive=drive.text:drive_value=size.text"
+      parameters = "title=name.text:section=section.text:value=value.text:drive=drive.text:drive_value=size.text:mark1=m1.image:mark2=m2.image"
       panel {
         when = item.section width = 100% height = 50
         text {
@@ -816,6 +816,11 @@ steps {
           text {
             id = __next__ when = item.picks valign = center width = 40 align = center text = "→"
             font = "${font} 400 22" color = "${dim}" color@selected = "${text}"
+          }
+          panel {
+            when = item.mark height = 58 margin_left = 14 direction = left_to_right space = 12
+            image { id = m1 valign = center width = 26 height = 26 tint = "${dim}" tint@selected = "${text}" }
+            image { id = m2 valign = center width = 26 height = 26 tint = "${dim}" tint@selected = "${text}" }
           }
         }
       }

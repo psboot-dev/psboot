@@ -36,7 +36,8 @@ pub struct Canvas {
     pub px: Vec<u32>,
 }
 
-fn mix(dst: u32, src: u32, a: f32) -> u32 {
+/// `a` (0 to 1) of `src` over `dst`.
+pub(crate) fn mix(dst: u32, src: u32, a: f32) -> u32 {
     let ch = |sh: u32| {
         let (d, s) = (((dst >> sh) & 0xff) as f32, ((src >> sh) & 0xff) as f32);
         ((d + (s - d) * a).round() as u32) << sh
@@ -151,9 +152,14 @@ impl Canvas {
 }
 
 impl Canvas {
+    /// All of it.
+    pub(crate) fn whole(&self) -> Px {
+        Px { x0: 0, y0: 0, x1: self.w as i64, y1: self.h as i64 }
+    }
+
     /// A premultiplied picture with its top left at (x, y).
     pub fn sprite(&mut self, s: &Sprite, x: i64, y: i64) {
-        let all = Px { x0: 0, y0: 0, x1: self.w as i64, y1: self.h as i64 };
+        let all = self.whole();
         blit(self, s, x, y, all);
     }
 

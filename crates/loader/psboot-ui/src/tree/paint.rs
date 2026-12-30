@@ -3,7 +3,7 @@
 use super::draw::Px;
 use super::sprites::{Kept, key};
 use super::value::{Rgba, native_color, number};
-use crate::gfx::{Canvas, cover, outside};
+use crate::gfx::{Canvas, cover, mix, outside};
 use crate::icons::Sprite;
 use std::hash::{Hash, Hasher};
 
@@ -119,12 +119,7 @@ fn over(c: &mut Canvas, i: usize, rgb: u32, a: f32) {
     if a <= 0.0 {
         return;
     }
-    let d = c.px[i];
-    let ch = |sh: u32| {
-        let (d, s) = (((d >> sh) & 0xff) as f32, ((rgb >> sh) & 0xff) as f32);
-        ((d + (s - d) * a.min(1.0)).round() as u32) << sh
-    };
-    c.px[i] = ch(16) | ch(8) | ch(0);
+    c.px[i] = mix(c.px[i], rgb, a.min(1.0));
 }
 
 /// The box `b` (in screen pixels, fractional) with corners of radius `r`, or its edge `line` wide inside it, in
@@ -137,7 +132,7 @@ pub fn rounded(c: &mut Canvas, clip: Px, b: [f32; 4], r: f32, line: Option<f32>,
     let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
     let seen = Px { x0: x.floor() as i64, y0: y.floor() as i64, x1: (x + w).ceil() as i64, y1: (y + h).ceil() as i64 }
         .and(clip)
-        .and(Px { x0: 0, y0: 0, x1: c.w as i64, y1: c.h as i64 });
+        .and(c.whole());
     let a = f32::from(color.a) / 255.0;
     // Away from the corners and edges a filled box covers its pixels wholly.
     let (ix0, ix1) = ((x + r.max(1.0)).ceil() as i64, (x + w - r.max(1.0)).floor() as i64);
@@ -193,12 +188,8 @@ fn bayer(x: usize, y: usize) -> f32 {
 /// `a` to `b`, `t` of the way, alpha too.
 fn lerp(a: Rgba, b: Rgba, t: f32) -> Rgba {
     let t = t.clamp(0.0, 1.0);
-    let ch = |sh: u32| {
-        let (x, y) = (((a.rgb >> sh) & 0xff) as f32, ((b.rgb >> sh) & 0xff) as f32);
-        ((x + (y - x) * t).round() as u32) << sh
-    };
     let alpha = f32::from(a.a) + (f32::from(b.a) - f32::from(a.a)) * t;
-    Rgba { rgb: ch(16) | ch(8) | ch(0), a: alpha.round() as u8 }
+    Rgba { rgb: mix(a.rgb, b.rgb, t), a: alpha.round() as u8 }
 }
 
 /// A fill over a `w`×`h` box, a linear gradient's sine, cosine and length worked out once.
@@ -266,7 +257,7 @@ pub fn fill_sprite(f: &Fill, w: usize, h: usize, r: f32, vignette: f32) -> Sprit
 /// The fill `f` of the box `b` (screen pixels), corners of radius `r`, inside `clip`, drawn at once, nothing kept:
 /// for a box drawn once, as a screen's background is.
 pub fn fill_direct(c: &mut Canvas, clip: Px, b: Px, r: f32, f: &Fill, vignette: f32) {
-    let seen = b.and(clip).and(Px { x0: 0, y0: 0, x1: c.w as i64, y1: c.h as i64 });
+    let seen = b.and(clip).and(c.whole());
     let (fw, fh) = (b.w() as f32, b.h() as f32);
     let r = r.min(fw / 2.0).min(fh / 2.0).max(0.0);
     let sh = Shader::new(f, fw, fh);
@@ -365,7 +356,7 @@ pub fn arc(c: &mut Canvas, clip: Px, cx: f32, cy: f32, r: f32, line: f32, part: 
         y1: (cy + o).ceil() as i64,
     }
     .and(clip)
-    .and(Px { x0: 0, y0: 0, x1: c.w as i64, y1: c.h as i64 });
+    .and(c.whole());
     let a = f32::from(color.a) / 255.0;
     for py in seen.y0..seen.y1 {
         for px in seen.x0..seen.x1 {
@@ -385,11 +376,7 @@ pub fn fade(c: &mut Canvas, area: crate::gfx::Area, under: &[u32], k: f32) {
     for (r, y) in (area.y..area.y + area.h).enumerate() {
         let row = &mut c.px[y * c.w + area.x..][..area.w];
         for (d, &u) in row.iter_mut().zip(&under[r * area.w..][..area.w]) {
-            let ch = |sh: u32| {
-                let (n, o) = (((*d >> sh) & 0xff) as f32, ((u >> sh) & 0xff) as f32);
-                ((o + (n - o) * k).round() as u32) << sh
-            };
-            *d = ch(16) | ch(8) | ch(0);
+            *d = mix(u, *d, k);
         }
     }
 }

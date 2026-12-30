@@ -2,7 +2,7 @@
 //! which must not panic or break a cap.
 use super::dialog::{Ask, build};
 use super::draw::{Draw, Images, Pics, Typed};
-use super::keys::{Action, bindings};
+use super::keys::bindings;
 use super::layout::layout_over;
 use super::layout::tests::{env, fake_image, fake_text};
 use super::layout::{Env, Rect};
@@ -98,7 +98,7 @@ fn files(r: &Path) {
 
 fn entries(n: usize) -> Vec<Entry> {
     let classes = [vec!["ubuntu".to_string()], vec!["fedora".into()]];
-    (0..n).map(|i| Entry { title: format!("E{i}"), classes: classes[i % 2].clone(), command: Action::Choose }).collect()
+    (0..n).map(|i| Entry { title: format!("E{i}"), classes: classes[i % 2].clone() }).collect()
 }
 
 #[test]
@@ -429,6 +429,40 @@ fn exercise_in(root: &Node, dir: &Path, g: &mut Rng, dialect: Dialect) {
     }
 }
 
+/// Steps, or none, and on `items` drives, partitions and picks, of any number and size.
+fn stepped(g: &mut Rng, items: &mut [crate::menu::Item]) -> Option<crate::menu::Steps> {
+    use crate::menu::{Drive, Part, PartKind, Pick, Steps};
+    fn parts(g: &mut Rng) -> Vec<Part> {
+        let n = g.below(40);
+        let part = |i: usize| Part {
+            name: "p".repeat(i % 3),
+            size: [0, 1, u64::MAX][g.below(3)],
+            kind: [PartKind::Kept, PartKind::New, PartKind::Free][g.below(3)],
+        };
+        (0..n).map(part).collect()
+    }
+    for it in items.iter_mut() {
+        if g.below(2) == 0 {
+            let name = ["a", "b"][g.below(2)];
+            it.drive = Some(Drive { name: name.into(), value: "v".into(), parts: parts(g) });
+            it.parts = parts(g);
+            it.picks = [0, 1].map(|_| Pick { value: "v".into(), root: "r".into(), parts: parts(g) }).into();
+        }
+    }
+    let (at, tiles) = (g.below(25), g.below(2) == 0);
+    let names = (0..g.below(20)).map(|i| ("n".repeat(i), "v".repeat(i % 2))).collect();
+    (g.below(2) == 0).then_some(Steps { title: "t".into(), names, at, tiles })
+}
+
+/// `id` on a node of `n`, any.
+fn put_id(g: &mut Rng, mut n: &mut Node, id: &str) {
+    while !n.children.is_empty() && g.below(3) != 0 {
+        let k = g.below(n.children.len());
+        n = &mut n.children[k];
+    }
+    n.set("id", id);
+}
+
 /// psboot's places, binds, states and conditions in a native tree with the built-in's places grafted, filled
 /// with random data, laid out and drawn.
 fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
@@ -471,8 +505,32 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
         }
     }
     assert!(root.count() <= NODES_MAX + 1 + base.count());
+    // The steps' templates of any shape, and their places on any node.
+    let mut steps = Node::named("steps");
+    for name in ["template_step", "template_part", "template_legend", "template_hint", "template_tile"] {
+        if g.below(2) == 0 {
+            let mut t = root.children[g.below(root.children.len())].clone();
+            t.name = name.into();
+            match name {
+                "template_tile" => root.children.push(t),
+                _ => steps.children.push(t),
+            }
+        }
+    }
+    root.children.push(steps);
+    let ids = [
+        ("screen", &["__steps__", "__tiles__"][..]),
+        ("template_menuitem", &["__parts__", "__legend__", "__less__", "__next__"]),
+    ];
+    for (part, ids) in ids {
+        let Some(part) = root.children.iter_mut().find(|c| c.name == part) else { continue };
+        for id in ids {
+            put_id(g, part, id);
+        }
+    }
+    let tiles = places::tiled(&root);
     let n = g.below(8);
-    let items: Vec<Item> = (0..n)
+    let mut items: Vec<Item> = (0..n)
         .map(|i| Item {
             title: "é".repeat(i * 30),
             root: "r".into(),
@@ -482,6 +540,7 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
             ..Default::default()
         })
         .collect();
+    let steps = stepped(g, &mut items);
     let notes: Vec<String> = (0..g.below(40)).map(|i| "note ".repeat(i)).collect();
     let part = [None, Some(0.5), Some(f32::NAN), Some(-3.0)][g.below(4)];
     let at = [0.0, 0.7, -1.0, f32::INFINITY, f32::NAN][g.below(5)];
@@ -508,11 +567,10 @@ fn exercise_places(root: &Node, dir: &Path, g: &mut Rng) {
         rows: g.below(2) == 0,
         rows_most: g.below(5),
         list: g.below(2) == 1,
-        steps: None,
+        steps: steps.as_ref(),
     };
-    let entries: Vec<Entry> =
-        items.iter().map(|it| Entry { title: it.title.clone(), classes: vec![], command: Action::Choose }).collect();
-    let Ok(mut m) = places::build(&root, &root, &entries, Some(n / 2)) else { return };
+    let entries: Vec<Entry> = items.iter().map(|it| Entry { title: it.title.clone(), classes: vec![] }).collect();
+    let Ok(mut m) = places::build(&root, tiles.as_ref().unwrap_or(&root), &entries, Some(n / 2)) else { return };
     saw(|s| s.built += 1);
     assert!(m.items.len() <= n);
     let sheet = Sheet::of(&root, Dialect::Native);
@@ -840,6 +898,19 @@ const NATIVE: &[&str] = &[
     "ask",
     "template_choice",
     "__choices__",
+    "steps",
+    "template_step",
+    "template_tile",
+    "template_part",
+    "template_legend",
+    "__steps__",
+    "__tiles__",
+    "__parts__",
+    "__legend__",
+    "__less__",
+    "__next__",
+    "steps.title",
+    "\"item.drive|!item.picks|step.done|step.value|steps.done|steps.tiles\"",
     "ask.title",
     "ask.text",
     "\"ask.warn|!ask.text|answer\"",
@@ -898,7 +969,7 @@ fn built_in_frame(themes: &Path, over: &[(String, String)], g: &mut Rng) {
     let mut t = crate::theme::Theme::default();
     t.builtin = super::screen::Loaded::builtin(themes, "fuzz", over);
     let words = ["", "SSD", &"a long root of many words ".repeat(40), "é\n\tx"];
-    let items: Vec<Item> = (0..g.below(20))
+    let mut items: Vec<Item> = (0..g.below(20))
         .map(|i| Item {
             title: words[g.below(words.len())].repeat(1 + i % 3),
             root: words[g.below(words.len())].to_string(),
@@ -916,6 +987,7 @@ fn built_in_frame(themes: &Path, over: &[(String, String)], g: &mut Rng) {
     let (w, h) = [(1, 1), (64, 48), (320, 240), (200, 900)][g.below(4)];
     let (mut c, mut cache) = (Canvas::new(w, h), crate::frame::Cache::default());
     cache.pointer = (g.below(2) == 0).then(|| (g.below(400) as f32, g.below(1000) as f32));
+    cache.steps = stepped(g, &mut items);
     FONTS.with_borrow_mut(|f| {
         let title = words[g.below(words.len())];
         let (sel, keys) = (g.below(25), g.below(256) as u8);

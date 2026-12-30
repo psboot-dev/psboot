@@ -3,7 +3,7 @@
 //! bar, a title), and the countdown drawn again alone between the seconds.
 use super::dialog::{Ask, Dialog, LINES_DEFAULT, LINES_MAX, ROWS_MAX, build};
 use super::draw::Typed;
-use super::draw::{Draw, Images, Pics, Px, pf2_size, px};
+use super::draw::{Draw, Images, Pics, Px, on_screen, pf2_size, px};
 use super::keys::{Action, KeyName, bindings};
 use super::layout::layout_over;
 use super::layout::{self, Env};
@@ -193,7 +193,7 @@ impl Loaded {
         if warnings.len() > WARNINGS {
             log!("theme {named}: {} more warnings", warnings.len() - WARNINGS);
         }
-        let one = Entry { title: String::new(), classes: vec![], command: Action::Choose };
+        let one = Entry { title: String::new(), classes: vec![] };
         let shows = |m: Menu| if m.items.is_empty() { Err("its template_menuitem is empty".into()) } else { Ok(()) };
         if let Err(e) = Menu::build(&root, &[one]).and_then(shows) {
             match dialect {
@@ -746,10 +746,15 @@ pub(crate) fn frame(
     keys: u8,
 ) -> Option<Layout> {
     let native = b.dialect == Dialect::Native;
-    let steps = cache.steps.clone();
+    let mut steps = cache.steps.clone();
     let part = |name: &str| b.root.child(name).filter(|l| native && Menu::build_in(&b.root, l, &[]).is_ok());
-    let stepped =
-        steps.as_ref().and_then(|s| part("steps").map(|p| if s.tiles { places::tiled(p) } else { p.clone() }));
+    let stepped = steps.as_mut().and_then(|s| {
+        let rows = part("steps")?;
+        // Without tiles in the theme they are rows.
+        let tiles = s.tiles.then(|| places::tiled(rows)).flatten();
+        s.tiles = tiles.is_some();
+        Some(tiles.unwrap_or_else(|| rows.clone()))
+    });
     // Without them the title and the names say what they show.
     let apart = steps.as_ref().filter(|_| stepped.is_none()).map(|s| (s.titled(title), whole(items)));
     let (title, items) = apart.as_ref().map_or((title, items), |(t, i)| (t.as_str(), &i[..]));
@@ -758,7 +763,6 @@ pub(crate) fn frame(
         .map(|it| Entry {
             title: if native { it.title.clone() } else { one_text(it, keys) },
             classes: it.look.ids.clone(),
-            command: Action::Choose,
         })
         .collect();
     // A `list` that cannot hold a menu, which `-list { }` makes it, is none.
@@ -935,8 +939,8 @@ pub(crate) fn frame(
     for (i, placed) in menu.items.iter().enumerate().filter(|(i, _)| native && !items[*i].picks.is_empty()) {
         let Some(item) = menu.screen.at(&placed.path) else { continue };
         for (id, forward) in [("__less__", false), ("__next__", true)] {
-            let Some(n) = item.find_id(id).and_then(|p| item.at(&p)).filter(|n| n.laid.visible) else { continue };
-            turns.push((i, forward, Rect::from(px(n.laid.outer.intersect(n.laid.clip), s))));
+            let Some(r) = item.find_id(id).and_then(|p| on_screen(&item.at(&p)?.laid, s)) else { continue };
+            turns.push((i, forward, r));
         }
     }
     let skip: Vec<Vec<usize>> = timeout.iter().chain(&bar_at).chain(icons.iter().map(|i| &i.0)).cloned().collect();
@@ -955,11 +959,7 @@ pub(crate) fn frame(
     }
     // A native tree's hints' boxes, for a click.
     if native {
-        let shown = |p: &Vec<usize>| {
-            let r = px(menu.screen.at(p)?.laid.shown()?, s);
-            (!r.empty()).then(|| Rect::from(r))
-        };
-        cache.hints = hints.iter().filter_map(|(i, p)| Some((*i, shown(p)?))).collect();
+        cache.hints = hints.iter().filter_map(|(i, p)| Some((*i, on_screen(&menu.screen.at(p)?.laid, s)?))).collect();
     }
     // Where the theme draws: what it drew under a popup, and this tree.
     let mut busy: Vec<Px> = match (&base, &kept_under) {
