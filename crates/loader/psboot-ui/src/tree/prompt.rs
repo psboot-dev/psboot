@@ -3,13 +3,12 @@
 //! and note bound in it; what is typed in its `__field__`, before and after the caret, a passphrase only as so many
 //! dots until who types it asks to see it; its `__caps__` while Caps Lock is on; the keyboard on the screen in its
 //! `__osk__`, one `template_key` a key, where psboot's own table puts it; and the hints in its `__hints__`.
-use super::dialog::parm_node;
 use super::draw::px;
 use super::layout::{Env, layout};
 use super::node::Node;
 use super::screen::{Loaded, show, with_env};
 use super::state::{self, FOCUS, PRESSED};
-use super::value::{Axis, Dialect, Kind, Sheet, native_size, number, set_parm};
+use super::value::{Axis, Dialect, Kind, Sheet, native_size, number, parm_node, set_parm};
 use crate::bind;
 use crate::frame::Cache;
 use crate::gfx::{Canvas, Fonts, Rect};
@@ -118,11 +117,6 @@ fn fill(n: &mut Node, sheet: Sheet, slots: &Slots, vars: Option<&Node>, said: &m
     for c in &mut n.children {
         fill(c, sheet, slots, vars, said);
     }
-}
-
-/// How many nodes `n` and its subtree have.
-fn nodes(n: &Node) -> usize {
-    1 + n.children.iter().map(nodes).sum::<usize>()
 }
 
 /// A size property of `n` in theme pixels, within `lo..=hi`.
@@ -332,7 +326,7 @@ fn drawn(
         return Err(format!("its {which} has no {id}"));
     }
     let template = b.root.child("template_key").and_then(|t| t.children.first());
-    if osk.is_some() && template.is_none_or(|t| nodes(t) > KEY_NODES) {
+    if osk.is_some() && template.is_none_or(|t| t.count() > KEY_NODES) {
         return Err(format!("no template_key of at most {KEY_NODES} nodes"));
     }
     let hint = b.root.child("template_hint").map_or(&[][..], |t| &t.children[..]);
@@ -377,9 +371,8 @@ fn drawn(
     cache.background(c, t);
     show(c, f, cache, t, b, &laid.screen, s);
     let shown = |p: &Vec<usize>| {
-        let l = &laid.screen.at(p)?.laid;
-        let r = px(l.outer.intersect(l.clip), s);
-        (l.visible && !r.empty()).then(|| Rect::from(r))
+        let r = px(laid.screen.at(p)?.laid.shown()?, s);
+        (!r.empty()).then(|| Rect::from(r))
     };
     cache.hints = laid.hints.iter().filter_map(|(i, p)| Some((*i, shown(p)?))).collect();
     let none = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
@@ -455,7 +448,7 @@ pub(crate) fn keyboard(
     if b.dialect != Dialect::Native {
         return None;
     }
-    let template = b.root.child("template_key").and_then(|t| t.children.first()).filter(|t| nodes(t) <= KEY_NODES)?;
+    let template = b.root.child("template_key").and_then(|t| t.children.first()).filter(|t| t.count() <= KEY_NODES)?;
     let sheet = b.sheet();
     let found = line_dialog(b).and_then(|d| d.at(&d.find_id("__osk__")?));
     let mut place = Node::named("panel");
@@ -497,7 +490,7 @@ pub(crate) fn caps(
     at: [f32; 4],
     s: f32,
 ) -> Option<f32> {
-    let mark = line_dialog(b).and_then(|d| d.at(&d.find_id("__caps__")?)).filter(|m| nodes(m) <= KEY_NODES)?;
+    let mark = line_dialog(b).and_then(|d| d.at(&d.find_id("__caps__")?)).filter(|m| m.count() <= KEY_NODES)?;
     if !(s > 0.001 && s < 100.0) {
         return None;
     }
@@ -544,7 +537,7 @@ pub(crate) mod tests {
         pub pad: bool,
     }
 
-    fn pad() -> Option<crate::pad::Profile> {
+    pub(crate) fn pad() -> Option<crate::pad::Profile> {
         crate::pad::parse("id *\nsouth cross\neast circle\nnorth triangle\nwest square\nselect Create\nstart Options\n")
     }
 

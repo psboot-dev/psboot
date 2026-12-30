@@ -3,7 +3,7 @@
 //! psboot's text in it, and the edit or password widget that shows what psboot's own line editor holds.
 use super::layout::Direction;
 use super::node::Node;
-use super::value::{Kind, Sheet};
+use super::value::{Kind, Sheet, parm_node};
 
 /// The most rows of psboot's text a dialog gets.
 pub const ROWS_MAX: usize = 24;
@@ -65,25 +65,6 @@ fn first(n: &Node, want: &dyn Fn(&Node) -> bool, skip: &dyn Fn(&Node) -> bool) -
         }
     }
     None
-}
-
-/// The node that the parameter `name` of the dialog's `parameters` names, as `grub_dialog_set_parm` finds it:
-/// each part of its path a direct child by name, else a descendant by `id`.
-pub fn parm_node(node: &Node, name: &str) -> Option<Vec<usize>> {
-    let params = node.prop("parameters")?;
-    let path = params.split(':').find_map(|p| p.split_once('=').filter(|(n, _)| *n == name).map(|(_, p)| p))?;
-    let mut parts: Vec<&str> = path.split('.').collect();
-    parts.pop();
-    let (mut at, mut out) = (node, vec![]);
-    for part in parts {
-        let step = match at.children.iter().position(|c| c.name == part) {
-            Some(i) => vec![i],
-            None => at.find_id(part)?,
-        };
-        at = at.at(&step)?;
-        out.extend(step);
-    }
-    Some(out)
 }
 
 fn is(n: &Node, kind: Kind) -> bool {

@@ -33,7 +33,7 @@ pub(crate) fn text_bar(b: &BarAt, w: usize) -> String {
             " ".repeat(at) + &"=".repeat(len) + &" ".repeat(n - len - at)
         }
     };
-    match b.bar.says() {
+    match safe(&b.bar.says()) {
         s if s.is_empty() => format!("[{cells}]"),
         s => format!("[{cells}]  {s}"),
     }
@@ -54,6 +54,9 @@ const LIST_ROWS: usize = 3;
 
 /// The columns beside systemd-boot's entries.
 const PAD: usize = 3;
+
+/// The most columns of a bar's rows in systemd-boot's look, which has them in the middle: an 80-column terminal's.
+const BAR: usize = 76;
 
 /// How psboot's own text looks on a terminal.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -109,9 +112,11 @@ fn indented(rows: Vec<String>, by: usize) -> impl Iterator<Item = String> {
 }
 
 /// The screen as `lines`, from the top left, the cursor hidden: what was there before is gone, and nothing scrolls.
-fn screen(mut lines: Vec<String>, rows: usize) -> String {
+/// In ASCII a cut text ends as a typed line does and a bar's dot is a dash.
+fn screen(style: Style, mut lines: Vec<String>, rows: usize) -> String {
     lines.truncate(rows.max(1));
-    format!("\x1b[H\x1b[?25l{}\x1b[K\x1b[J", lines.join("\x1b[K\n"))
+    let s = format!("\x1b[H\x1b[?25l{}\x1b[K\x1b[J", lines.join("\x1b[K\n"));
+    if style.ascii { s.replace('…', ">").replace('·', "-") } else { s }
 }
 
 /// The title over a screen, in the middle; with room, a blank row on both sides.
@@ -120,20 +125,37 @@ fn head(title: &str, (rows, cols): (usize, usize)) -> Vec<String> {
     if rows < 16 { vec![title] } else { vec![String::new(), title, String::new()] }
 }
 
-/// The keys of a menu in `keys`' state, in as many rows of `w` columns as they take.
+/// A hint in text: its key, the pad's button, or both, and what they do. A letter is as it is typed, and the arrows
+/// are a word: in text what there is to choose from is in rows.
+fn hint((button, key, what): (String, &str, &str)) -> String {
+    let key = match key {
+        "← →" | "↑ ↓" => "Arrows".to_string(),
+        k if k.len() == 1 => k.to_lowercase(),
+        k => k.to_string(),
+    };
+    match (button.as_str(), key.as_str()) {
+        ("", k) | (k, "") => format!("{k}: {what}"),
+        (b, k) => format!("{k} or {b}: {what}"),
+    }
+}
+
+/// `keys` in a row, with the buttons of `pad`; under a field (`typing`) only those a keyboard has.
+fn keys_row(keys: &[Shown], pad: Option<&pad::Profile>, typing: bool) -> String {
+    let keys = bind::lines(keys, pad).into_iter().filter(|k| !typing || !k.1.is_empty());
+    keys.map(hint).collect::<Vec<_>>().join("   ")
+}
+
+/// `keys` on the last of the screen's `rows`, under `s`.
+fn with_keys(mut s: Vec<String>, rows: usize, keys: &str, w: usize) -> Vec<String> {
+    s.resize(s.len().max(rows.saturating_sub(1)), String::new());
+    s.push(format!("  {}", fit(keys, w)));
+    s
+}
+
+/// The keys of a menu in `keys`' state, [`bind::MENU`]'s, in as many rows of `w` columns as they take.
 fn hints(pad: Option<&pad::Profile>, keys: u8, w: usize) -> Vec<String> {
-    let does = if keys & (bind::BACK | bind::LIST) != 0 { "pick" } else { "boot" };
-    let back = if keys & bind::CANCEL != 0 { "cancel" } else { "back" };
-    let all = [
-        (0, "Enter", Key::Boot, does),
-        (bind::MORE, "m", Key::More, "versions"),
-        (bind::EDIT, "e", Key::Edit, "edit"),
-        (bind::BACK, "Esc", Key::Back, back),
-        (bind::COMMANDS, "c", Key::Shell, "commands"),
-    ];
-    let mut rows = vec!["Arrows: choose".to_string()];
-    for (_, key, act, what) in all.into_iter().filter(|k| keys & k.0 == k.0) {
-        let hint = format!("{}: {what}", or(pad, key, bind::MENU.on(act)));
+    let mut rows: Vec<String> = vec![];
+    for hint in bind::lines(&bind::MENU.hints(keys), pad).into_iter().map(hint) {
         match rows.last_mut() {
             Some(l) if wide(l) + 3 + wide(&hint) <= w => *l += &format!("   {hint}"),
             _ => rows.push(hint),
@@ -186,12 +208,8 @@ fn text(
     let (w, grub, list) = (text_width(cols), style.grub(), keys & bind::LIST != 0);
     let boot = keys & (bind::LIST | bind::BACK) == 0;
     let one = |s: &str| safe(s).replace('\n', " ");
-    let top = match (boot, grub) {
-        (true, true) => head(&format!("{title}  version {}", env!("CARGO_PKG_VERSION")), (rows, cols)),
-        // systemd-boot's has none.
-        (true, false) if bar.is_none() => vec![],
-        _ => head(title, (rows, cols)),
-    };
+    // systemd-boot's boot menu has no title.
+    let top = if boot && !grub && bar.is_none() { vec![] } else { head(title, (rows, cols)) };
 
     // What is said for any of the items, for the rows it takes.
     let picked = |i: &Item| bind::on_item(keys, Some(i));
@@ -200,7 +218,9 @@ fn text(
         _ => hints(pad, i.map_or(keys, picked), cols.saturating_sub(2 * PAD + 2)),
     };
     let help_rows = items.iter().map(|i| help(Some(i)).len()).max().unwrap_or(1);
-    let bar = bar.map_or(vec![], |b| vec![fit(&one(&b.bar.step), w), fit(&text_bar(b, w), w), String::new()]);
+    let bar_w = if grub { w } else { w.min(BAR) };
+    let bar =
+        bar.map_or(vec![], |b| vec![fit(&one(&b.bar.step), bar_w), fit(&text_bar(b, bar_w), bar_w), String::new()]);
     // The countdown's row stays when it stopped.
     let counts = usize::from(left.is_some() || boot);
     // GRUB's frame and the blank row under it; systemd-boot's line.
@@ -277,13 +297,13 @@ fn text(
         s.extend(indented(help, 2 * PAD).chain(blank(help_blank)));
         s.extend(indented(vec![count], PAD).take(counts));
         s.extend(indented(said, PAD));
-        return screen(s, rows);
+        return screen(style, s, rows);
     }
     let inner = (longest + gap + ends_w).min(cols.saturating_sub(2 * PAD + 2));
     let wide_all = inner + 2 * PAD;
     let x = " ".repeat(cols.saturating_sub(wide_all) / 2);
     let mut block: Vec<String> = asked.iter().map(|l| middle(l, cols)).collect();
-    block.extend(indented(bar, cols.saturating_sub(w.min(64)) / 2));
+    block.extend(indented(bar, cols.saturating_sub(bar_w) / 2));
     for i in shown {
         let name = fit(&named(&items[i]), inner);
         let r = match list {
@@ -306,7 +326,7 @@ fn text(
     s.extend(block);
     s.resize(s.len().max(rows.saturating_sub(foot.len())), String::new());
     s.extend(foot);
-    screen(s, rows)
+    screen(style, s, rows)
 }
 
 /// The menu in text: a BURG theme's when `kept` has one that shows it, else psboot's own.
@@ -324,9 +344,9 @@ pub(super) fn text_menu(
     bar: Option<&BarAt>,
     keys: u8,
 ) -> String {
-    // In a theme it is among the notes, which are cut there.
+    // In a theme it is among the notes, which are cut there; a note that says nothing keeps a row only in psboot's own.
     let apart = if about.is_empty() { vec![] } else { words(about, size.1 * 2 / 5, size.0 / 3) };
-    let all: Vec<String> = notes.iter().cloned().chain(apart).collect();
+    let all: Vec<String> = notes.iter().filter(|n| !n.is_empty()).cloned().chain(apart).collect();
     kept.frame(size, title, items, sel, left, &all, bar, keys)
         .unwrap_or_else(|| text(style, size, pad, title, about, items, sel, left.map(|l| l.0), notes, bar, keys))
 }
@@ -337,7 +357,7 @@ pub(super) fn text_width(cols: usize) -> usize {
 }
 
 /// `l` in rows of `w` columns; an empty line is one empty row.
-pub(super) fn cut(l: &str, w: usize) -> Vec<String> {
+fn cut(l: &str, w: usize) -> Vec<String> {
     let (mut rows, mut used) = (vec![String::new()], 0);
     for c in l.chars() {
         let n = line::cols(c);
@@ -351,21 +371,36 @@ pub(super) fn cut(l: &str, w: usize) -> Vec<String> {
     rows
 }
 
+/// A line of text to read, for a terminal: a tab is four columns.
+pub(crate) fn read_safe(l: &str) -> String {
+    safe(&l.replace('\t', "    "))
+}
+
+/// `text` to read in rows of `w` columns: a line wider than that goes on in the rows under it.
+pub(super) fn read_rows(text: &str, w: usize) -> Vec<String> {
+    text.lines().flat_map(|l| cut(&read_safe(l), w)).collect()
+}
+
 /// The read page on a terminal of `size` (rows, columns), from row `first`: what to write, the first row shown and
-/// the rows a page holds. A line wider than the terminal goes on in the rows under it.
+/// the rows a page holds. On the last row which rows these are, when there are more, and the keys.
 pub(super) fn text_page(
+    style: Style,
     size: (usize, usize),
+    pad: Option<&pad::Profile>,
     title: &str,
     about: &str,
     text: &str,
     first: usize,
 ) -> (String, usize, usize) {
     let (per, w) = (size.0.saturating_sub(6).max(1), text_width(size.1));
-    let rows: Vec<String> = text.lines().flat_map(|l| cut(&safe(&l.replace('\t', "    ")), w)).collect();
+    let rows = read_rows(text, w);
     let first = first.min(rows.len().saturating_sub(per));
+    let of =
+        if rows.len() > per { format!("{}-{} of {}   ", first + 1, first + per, rows.len()) } else { String::new() };
+    let keys = of + &keys_row(&bind::READ.hints(0), pad, false);
     let mut s = head(&format!("{title}: {about}"), size);
     s.extend(indented(rows.into_iter().skip(first).take(per).collect(), 2));
-    (screen(s, size.0), first, per)
+    (screen(style, with_keys(s, size.0, &keys, w), size.0), first, per)
 }
 
 /// A prompt on a terminal of `size` (rows, columns): `label` and `note` in as many rows as they take, a passphrase's
@@ -384,12 +419,7 @@ pub(super) fn text_prompt(
 ) -> String {
     let (rows, cols) = size;
     let w = if style.grub() { cols.saturating_sub(7).max(20) } else { text_width(cols) };
-    let line = |(button, key, what): (String, &str, &str)| match (button.as_str(), key) {
-        ("", k) | (k, "") => format!("{k}: {what}"),
-        (b, k) => format!("{k} or {b}: {what}"),
-    };
-    let keys = bind::lines(keys, pad).into_iter().filter(|k| typed.is_none() || !k.1.is_empty());
-    let keys = fit(&keys.map(line).collect::<Vec<_>>().join("   "), w);
+    let keys = fit(&keys_row(keys, pad, typed.is_some()), w);
     let mut under = vec![];
     for part in [words(note, w, rows / 3), if keys.is_empty() { vec![] } else { vec![keys] }] {
         if !part.is_empty() {
@@ -416,7 +446,7 @@ pub(super) fn text_prompt(
     } else {
         s.extend(indented([asked, under].concat(), 2));
     }
-    screen(s, rows)
+    screen(style, s, rows)
 }
 
 /// The entry editor: its `lines` from `first`, the caret at char `at.1` of line `at.0`, its `keys` and a note under them.
@@ -448,14 +478,22 @@ pub(super) fn text_entry(
     }
     let one = |s: &str| fit(&safe(s).replace('\n', " "), w);
     s.extend(indented(vec![String::new(), one(keys), String::new(), one(note)], if style.grub() { PAD } else { 2 }));
-    screen(s, rows)
+    screen(style, s, rows)
 }
 
-/// The command line: `rows` of output and the line typed, if one is.
-pub(super) fn text_console(size: (usize, usize), title: &str, rows: &[String], typed: Option<String>) -> String {
+/// The command line: `rows` of output and the line typed, if one is; on the last row its keys, a keyboard's, which
+/// is what types here.
+pub(super) fn text_console(
+    style: Style,
+    size: (usize, usize),
+    title: &str,
+    rows: &[String],
+    typed: Option<String>,
+) -> String {
     let mut s = head(title, size);
     s.extend(indented(rows.iter().map(|r| safe(r)).chain(typed).collect(), 2));
-    screen(s, size.0)
+    let keys = keys_row(&bind::CONSOLE.screen.hints(0), None, true);
+    screen(style, with_keys(s, size.0, &keys, text_width(size.1)), size.0)
 }
 
 /// `s` without the marks of a [`caret`].
@@ -583,10 +621,10 @@ mod tests {
             rows(&text_prompt(SD, (25, 80), "T", "Gone", None, true, note, keys, pad))[3..].to_vec()
         };
         assert_eq!(say("Why\nso", &[], None), ["  Gone", "", "  Why", "  so"]);
-        assert_eq!(say("", &bind::TELL.hints(0), None), ["  Gone", "", "  Enter: OK   Esc: back"]);
+        assert_eq!(say("", &bind::TELL.hints(0), None), ["  Gone", "", "  Enter: OK"]);
         assert_eq!(
             say("Why", &bind::CONFIRM.hints(0), pad.as_ref()),
-            ["  Gone", "", "  Why", "", "  ← → or dpad: choose   Enter or cross: pick   Esc or circle: back"]
+            ["  Gone", "", "  Why", "", "  Arrows or dpad: choose   Enter or cross: pick   Esc or circle: back"]
         );
     }
 
@@ -608,14 +646,26 @@ mod tests {
     fn text_page_wraps() {
         let long = "x".repeat(50);
         let text = format!("one\n{long}\n\ttwo\nthree\nfour");
-        let (s, first, per) = text_page((10, 24), "Log", "kmsg", &text, 0);
+        let (s, first, per) = text_page(SD, (10, 24), None, "Log", "kmsg", &text, 0);
         assert_eq!((first, per), (0, 4));
         let x = format!("  {}", "x".repeat(20));
-        assert_eq!(rows(&s), ["       Log: kmsg", "  one", &x, &x, "  xxxxxxxxxx"]);
+        assert_eq!(rows(&s)[..5], ["       Log: kmsg", "  one", &x, &x, "  xxxxxxxxxx"]);
         // The last page ends with the last row.
-        let (s, first, _) = text_page((10, 24), "Log", "kmsg", &text, usize::MAX);
+        let (s, first, _) = text_page(SD, (10, 24), None, "Log", "kmsg", &text, usize::MAX);
         assert_eq!(first, 3);
-        assert_eq!(rows(&s)[1..], ["  xxxxxxxxxx", "      two", "  three", "  four"]);
+        assert_eq!(rows(&s)[1..5], ["  xxxxxxxxxx", "      two", "  three", "  four"]);
+    }
+
+    /// The last row names the keys, a pad's too, and says which rows of a page are shown when there are more.
+    #[test]
+    fn the_page_and_the_command_line_name_their_keys() {
+        let pad = pad::parse("id *\nsouth cross\nl1 L1\nr1 R1\n");
+        let page = |text: &str, pad| rows(&text_page(SD, (10, 80), pad, "Log", "kmsg", text, 2).0);
+        assert_eq!(page("1\n2\n3\n4\n5\n6\n7", None)[5..], ["", "", "", "", "  3-6 of 7   Arrows: scroll   Enter: OK"]);
+        assert_eq!(page("1", pad.as_ref())[9], "  Arrows or dpad: scroll   L1 R1: page   Enter or cross: OK");
+        let s = rows(&text_console(SD, (10, 80), "Commands", &["out".into()], Some("> ls".into())));
+        assert_eq!(s[1..3], ["  out", "  > ls"]);
+        assert_eq!(s[9], "  Tab: complete   Arrows: earlier   PgUp PgDn: scroll   Enter: run   Esc: menu");
     }
 
     fn at(step: &str, part: Option<f32>, detail: &str, at: f32) -> BarAt {
@@ -649,6 +699,8 @@ mod tests {
         );
         assert_eq!(text_bar(&at("", Some(1.5), "", 1.0), 12), "[##########]  100%");
         assert_eq!(text_bar(&at("", Some(0.999), "", 1.0), 12), "[##########]  99%");
+        // What the installer says is no escape sequence on the terminal.
+        assert_eq!(text_bar(&at("", None, "5 MB\x1b[2J", 0.0), 12), "[==        ]  5 MB?[2J");
         // One that moves: across and back, as wide each time.
         let moving: Vec<String> = (0..16).map(|t| text_bar(&at("", None, "5 MB", t as f32), 22)).collect();
         assert_eq!(moving[0], "[=====               ]  5 MB");
@@ -698,8 +750,10 @@ mod tests {
         ];
         for style in [SD, GRUB] {
             let row = |b: &BarAt, sel| {
-                let s = text(style, (25, 80), None, "Installing", "", &items, sel, None, &[], Some(b), bind::BACK);
-                rows(&s).iter().position(|l| l.contains("Cancel")).unwrap()
+                let s =
+                    rows(&text(style, (25, 80), None, "Installing", "", &items, sel, None, &[], Some(b), bind::BACK));
+                assert!(s.iter().all(|l| wide(l) < 80), "{s:?}");
+                s.iter().position(|l| l.contains("Cancel")).unwrap()
             };
             let at: Vec<usize> = bars.iter().flat_map(|b| [row(b, 0), row(b, 1)]).collect();
             assert!(at.iter().all(|&r| r == at[0]), "{at:?}");
@@ -853,9 +907,11 @@ mod tests {
         assert_eq!(rows(&s).join("\n"), want);
         // The entries stay where they are without the countdown, and with one picked that says nothing more.
         assert_eq!(rows(&of(6, None))[..12], rows(&s)[..12]);
+        // A firmware's console has neither the mark of a cut note nor a bar's dot.
         let ascii = Style { ascii: true, ..SD };
-        let s = text(ascii, (20, 60), None, "psboot", "", &sample(), 1, None, &[], None, 0);
-        assert!(s.is_ascii(), "{s:?}");
+        let long = ["Plugins for another version of psboot are left out. ".repeat(20)];
+        let s = text(ascii, (20, 60), None, "psboot", "", &sample(), 1, None, &long, Some(&bar()), 0);
+        assert!(s.is_ascii() && s.contains("left out.>\x1b[K") && s.contains("41% - 1.2 of"), "{s:?}");
     }
 
     /// As GRUB 2's: a title, the entries in a frame as high as there is room for, the keys in sentences under it.
@@ -866,7 +922,7 @@ mod tests {
         };
         let s = of(GRUB, 24, 1);
         assert!(s.contains(&format!(" │\x1b[7m*Ubuntu 24.04{}\x1b[0m│", " ".repeat(42))), "{s:?}");
-        let title = middle(&format!("psboot  version {}", env!("CARGO_PKG_VERSION")), 60);
+        let title = middle("psboot", 60);
         let want = "
  ┌───────────────────────────────────────────────────────┐
  │ Fedora Linux 43                                       │
@@ -890,6 +946,12 @@ mod tests {
    Network: eth0: 192.168.7.20
    Wi-Fi: off";
         assert_eq!(rows(&s).join("\n"), format!("\n{title}\n{want}"));
+        // A note that says nothing keeps its row: the frame is as high when a key's answer comes there.
+        let with = |last: &str| {
+            let notes = [notes()[0].clone(), last.to_string()];
+            rows(&text(GRUB, (24, 60), None, "psboot", "", &sample(), 1, Some(5), &notes, None, bind::COMMANDS))
+        };
+        assert_eq!(with("")[..22], with("Menu timeout set to 6s.")[..22]);
         // More than fit: the picked one in the middle, an arrow where there are others.
         let s = rows(&of(GRUB, 12, 3));
         assert_eq!(s.iter().filter(|l| l.ends_with('↑') || l.ends_with('↓')).count(), 2, "{s:?}");

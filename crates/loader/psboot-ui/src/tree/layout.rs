@@ -50,7 +50,6 @@ impl Rect {
         self.w <= 0 || self.h <= 0
     }
 
-    #[cfg(test)]
     pub fn contains(self, x: i32, y: i32) -> bool {
         x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
     }
@@ -121,6 +120,11 @@ impl Laid {
     /// The nine-slice frame's outer edge: inside the border.
     pub fn frame_rect(&self) -> Rect {
         self.border_rect().shrink(self.border)
+    }
+
+    /// The part of it that shows, for the pointer: none when it is hidden or all of it is cut.
+    pub fn shown(&self) -> Option<Rect> {
+        Some(self.outer.intersect(self.clip)).filter(|r| self.visible && !r.is_empty())
     }
 }
 

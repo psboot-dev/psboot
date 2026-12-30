@@ -43,6 +43,14 @@ pub(crate) fn hot(kind: u16, code: u16, value: i32, shift: bool, chord: bool) ->
     bind::hot(if code == KEY_F1 { 'h' } else { keymap::typed(code, shift, false, false)? })
 }
 
+/// The same of a key typed on a terminal.
+pub(crate) fn term_hot(k: line::Key) -> Option<bind::Hot> {
+    match k {
+        line::Key::Char(c) => bind::hot(c),
+        _ => None,
+    }
+}
+
 /// A key pressed as a BURG theme names it, for one psboot leaves unbound.
 pub(crate) fn burg_key(kind: u16, code: u16, value: i32, shift: bool, ctrl: bool) -> Option<KeyName> {
     if (kind, value) != (EV_KEY, 1) {
@@ -71,14 +79,6 @@ pub(crate) fn burg_term_key(k: line::Key) -> Option<KeyName> {
         line::Key::Delete => KeyName::Delete,
         _ => return None,
     })
-}
-
-/// The same of a key typed on a terminal.
-pub(crate) fn term_hot(k: line::Key) -> Option<bind::Hot> {
-    match k {
-        line::Key::Char(c) => bind::hot(c),
-        _ => None,
-    }
 }
 
 /// The strokes of a keyboard that says neither when a key is let go nor when it repeats, as the firmware's.

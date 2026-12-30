@@ -5,7 +5,7 @@ use crate::evdev::*;
 use crate::input;
 use crate::line::{self, History, Key, Line, Lines, Mods};
 use crate::osk::{Osk, Press};
-use crate::out::{OnScreen, Out, safe};
+use crate::out::{OnScreen, Out, read_safe, safe};
 use crate::pointer::{self, Cursor};
 use crate::tree::prompt::Field;
 use crate::{Inputs, QUIET, Stdin, Term, keymap, menu_tty, pad, quiet, serial};
@@ -328,7 +328,7 @@ impl Console {
 
     /// Adds `text` under what is there.
     pub fn print(&mut self, text: &str) {
-        let Some((out, ..)) = &mut self.screen else { return println!("{}", safe(&text.replace('\t', "    "))) };
+        let Some((out, ..)) = &mut self.screen else { return println!("{}", read_safe(text)) };
         self.rows.extend(out.rows(text));
         // More than anyone scrolls back through.
         self.rows.drain(..self.rows.len().saturating_sub(4000));

@@ -14,9 +14,7 @@ mod builtin_icons;
 mod registry;
 
 use builtin_icons::{builtin, mark};
-pub use registry::{
-    FILE, Installed, MAX, Text, current, in_text, installed, installed_in, name_ok, pick, pick_text, shown,
-};
+pub use registry::{FILE, Installed, Text, current, in_text, installed, name_ok, pick, pick_text, shown};
 use registry::{Kind, kind, themes, wanted};
 pub(crate) use registry::{burg_named, picks, text};
 

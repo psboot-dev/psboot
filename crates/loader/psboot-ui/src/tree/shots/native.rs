@@ -14,8 +14,7 @@ use std::path::Path;
 /// scale, `h/1080`.
 #[test]
 fn the_native_test_theme_draws_the_boot_menu() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native/themes/row");
-    let t = Theme::from_dir(&std::fs::read_to_string(dir.join("theme.toml")).unwrap(), &dir);
+    let t = native("row");
     let b = t.own.as_ref().expect("the native test theme makes a boot menu");
     assert_eq!(b.dialect, crate::tree::value::Dialect::Native);
     let vars = b.root.child("vars").unwrap();
@@ -91,8 +90,7 @@ fn the_native_paint_theme_draws_each_of_its_properties() {
 #[test]
 fn the_native_places_theme_holds_psboots_parts() {
     use crate::tree::state::{FOCUS, HOVER};
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native/themes/places");
-    let t = Theme::from_dir(&std::fs::read_to_string(dir.join("theme.toml")).unwrap(), &dir);
+    let t = native("places");
     assert!(t.own.is_some());
     let mut items = items();
     for it in items.iter_mut().filter(|it| it.tool) {

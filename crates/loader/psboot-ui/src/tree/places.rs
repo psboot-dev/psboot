@@ -197,24 +197,9 @@ pub(super) fn set_text(n: &mut Node, t: &str) {
 
 /// The path from `n` to the first node in pre-order whose `id` is `id`, not looking below `skip`.
 fn find_outside(n: &Node, id: &str, skip: &[usize]) -> Option<Vec<usize>> {
-    fn go(n: &Node, id: &str, skip: &[usize], path: &mut Vec<usize>) -> bool {
-        if !skip.is_empty() && path.as_slice() == skip {
-            return false;
-        }
-        if n.prop("id") == Some(id) {
-            return true;
-        }
-        for (i, c) in n.children.iter().enumerate() {
-            path.push(i);
-            if go(c, id, skip, path) {
-                return true;
-            }
-            path.pop();
-        }
-        false
-    }
-    let mut path = vec![];
-    go(n, id, skip, &mut path).then_some(path)
+    let mut all = vec![];
+    each_outside(n, id, skip, &mut vec![], &mut all);
+    all.into_iter().next()
 }
 
 /// Adds to `out` the path from `n` (at `path`) to each node whose `id` is `id`, not looking below `skip`; at
@@ -562,11 +547,7 @@ pub fn thumb(menu: &mut Menu) {
 /// What the pointer can be over, in theme pixels as laid out: the items, the theme's buttons and the hints;
 /// each with its path.
 pub fn spots(menu: &Menu, sheet: &Sheet, hints: &[(usize, Vec<usize>)]) -> Vec<(Vec<usize>, Rect)> {
-    let shown = |p: &[usize]| {
-        let l = &menu.screen.at(p)?.laid;
-        let r = l.outer.intersect(l.clip);
-        (l.visible && !r.is_empty()).then_some(r)
-    };
+    let shown = |p: &[usize]| menu.screen.at(p)?.laid.shown();
     let mut out: Vec<(Vec<usize>, Rect)> =
         menu.items.iter().filter(|it| !it.tool).filter_map(|it| Some((it.path.clone(), shown(&it.path)?))).collect();
     let mut stack: Vec<(&Node, Vec<usize>)> = vec![(&menu.screen, vec![])];

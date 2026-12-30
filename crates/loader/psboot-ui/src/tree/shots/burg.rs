@@ -131,6 +131,8 @@ fn a_message_in_the_test_theme() {
         screens::frame(&mut c, &mut f, &mut cache, &t, "Fedora Linux 43", &items[..3], 0, None, &[], None, bind::BACK);
     keep(&c, ".burg-submenu");
     assert_eq!(back.cells.iter().flatten().count(), 3);
+    // The question's hints are gone with it: a click where they were is on nothing.
+    assert!(cache.hints.is_empty());
 }
 
 /// A theme with no screen is no BURG theme: psboot's own look.
@@ -425,6 +427,8 @@ fn dialogs_in_the_test_theme() {
     let (_, px) =
         show(&mut cache, "Boot Fedora Linux 43?", why, Shown::Message { answer: true }, None, &bind::CONFIRM.hints(0))
             .unwrap();
+    // In a question Enter is the second hint; the first picks the other answer.
+    assert!(cache.hints.iter().filter(|h| h.0 == 1).count() == 2);
     keep(&Canvas { px, ..Canvas::new(1920, 1080) }, ".r2c-question");
     // While something takes a while, no button.
     let (_, busy) = show(&mut cache, "Starting Wi-Fi", "", Shown::Message { answer: false }, None, &[]).unwrap();

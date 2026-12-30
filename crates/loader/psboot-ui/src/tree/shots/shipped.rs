@@ -171,9 +171,8 @@ fn advanced() -> Vec<Item> {
 /// `-list { }` in a theme.ui: its other menus are drawn as its boot menu.
 #[test]
 fn a_theme_without_a_list_draws_every_menu_as_the_boot_menu() {
-    let dir = std::env::temp_dir().join(format!("psboot-no-list-{}", std::process::id()));
-    std::fs::create_dir_all(dir.join("plain")).unwrap();
-    std::fs::write(dir.join("plain/theme.ui"), "-list { }\n").unwrap();
+    let dir = crate::tree::node::tests::scratch("no-list");
+    crate::tree::node::tests::put(&dir, "plain/theme.ui", "-list { }\n");
     let (plain, own) = (Theme::from_dir("", &dir.join("plain")), shipped(None));
     let draw = |t: &Theme, keys| {
         let (mut c, mut f, mut cache) = (Canvas::new(1280, 720), Fonts::new(), Cache::default());
@@ -224,9 +223,7 @@ fn scenes() -> String {
     let themes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../themes");
     let (_, w) = crate::tree::native::load(&themes, Some(Path::new("classic/theme.ui")), &[]);
     assert!(w.is_empty(), "classic: {w:?}");
-    let pad = crate::pad::parse(
-        "id *\nsouth cross\neast circle\nnorth triangle\nwest square\nselect Create\nstart Options\n",
-    );
+    let pad = prompt::tests::pad();
     let notes = ["Network: eth0 192.168.7.20".to_string()];
     let three: Vec<String> = ["Bluetooth: connected to Wireless Controller", "Network: eth0 192.168.7.20", "Typed: 3"]
         .map(String::from)
@@ -381,7 +378,7 @@ fn scenes() -> String {
 /// On a portrait screen every row, question, key and hint is on the screen, kept as `.n12-<scene>-<w>x<h>`.
 #[test]
 fn a_portrait_screen_holds_every_screen() {
-    let pad = crate::pad::parse("id *\nsouth cross\neast circle\nnorth triangle\nwest square\nselect Create\n");
+    let pad = prompt::tests::pad();
     let (t, mut f, mut off) = (shipped(None), Fonts::new(), vec![]);
     let mut versions = named_items(6);
     versions[1].more = true;

@@ -9,13 +9,13 @@ use crate::osk::{self, Osk};
 use crate::render::common::{window, wrap};
 use crate::render::widgets::{self, Hint, MIDDLE, centre, centred, hints, put, width};
 use crate::theme::Theme;
-use crate::tree::dialog::parm_node;
 use crate::tree::draw::Px;
 use crate::tree::metrics;
 use crate::tree::node::Node;
 use crate::tree::paint::{self, Fill, Shadow};
 use crate::tree::prompt;
 use crate::tree::sprites;
+use crate::tree::value::parm_node;
 use crate::tree::value::{Dialect, NativeFont, Rgba, native_color, native_font, number};
 use std::sync::Arc;
 
