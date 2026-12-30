@@ -865,6 +865,13 @@ case_split_alone_menu() {
     split
     boots b.conf
 }
+case_split_alone_edit() { # its arguments, and an initrd more by Tab
+    menu right,e,spc,z,pgdn,spc,slash,i,n,tab,2,f10
+    split
+    boots b.conf
+    FOUND[0]+=" z"
+    FOUND+=("initrds=initrd-1 initrd-2")
+}
 case_split_alone_returns() { # what ends at once: its menu
     menu left,ret
     returns "$E" c.conf

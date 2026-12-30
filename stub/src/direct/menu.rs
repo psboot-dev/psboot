@@ -3,7 +3,8 @@
 //! the command line, an entry that does not start from here) it is told to open. Where that is not there the menu shows
 //! whatever comes in its way, and does not offer what it lacks.
 use super::all::{self, All};
-use super::find::{List, auto, besides, from_top, program};
+use super::edit;
+use super::find::{List, Source, auto, besides, from_top, program, resolve};
 use super::load::load;
 use super::loaders;
 use super::{Chosen, Here, Why, beside, other_conf, passing, start, startable, state, told};
@@ -149,7 +150,7 @@ unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, a
     let esp = unsafe { File::root(bs, li.device_handle) }.ok_or("psboot's partition does not read")?;
     let own = all.loaders.iter().filter(|f| f.dev == li.device_handle).map(|f| f.loader.id.clone());
     let auto: Vec<String> = own.chain(auto(st, &esp, li, &asks.conf)).collect();
-    let edit = commands(asks);
+    let edit = edits(asks);
     let (mut rows, mut items, mut looks) = (vec![], vec![], Looks::default());
     for (n, on) in all.on.iter().enumerate() {
         for (at, (source, e)) in on.part.list.iter().enumerate() {
@@ -162,7 +163,13 @@ unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, a
             let dead = e.tries.is_some_and(|(left, _)| left == 0);
             let title = if dead { format!("{title} (failed)") } else { title };
             let root = all.volumes[on.volume].name().into();
-            items.push(Item { title: title.clone(), root, look, edit: edit && !e.program, ..Default::default() });
+            items.push(Item {
+                title: title.clone(),
+                root,
+                look,
+                edit: edit && (alone || !e.program),
+                ..Default::default()
+            });
             let (version, id) = (e.version.clone().unwrap_or_default(), loader_id_by(&source.name, e));
             rows.push(Row { title, version, system, id, at: (n, at), program: e.program });
         }
@@ -171,9 +178,14 @@ unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, a
     Ok(Shown { all, programs, rows, items, auto })
 }
 
-/// Whether there is an editor and a command line, as [`Policy`](psboot's) has them.
+/// Whether there is an editor, as [`Policy`](psboot's) has it.
+fn edits(asks: &Asks) -> bool {
+    !asks.sb && asks.conf.editor
+}
+
+/// And a command line, which only psboot's Linux has.
 fn commands(asks: &Asks) -> bool {
-    !asks.sb && asks.conf.editor && asks.alone.is_none()
+    edits(asks) && asks.alone.is_none()
 }
 
 /// What an item after the entries does.
@@ -278,6 +290,8 @@ impl ui::Keys for Keys<'_> {
 enum Pick {
     /// The entry of this row.
     Boot(usize),
+    /// The same once its lines were changed here.
+    Edit(usize),
     /// Of [`All::loaders`].
     Loader(usize),
     Program(usize),
@@ -366,6 +380,7 @@ pub(super) unsafe fn show(
             *to = unsafe { vars::text(st, var) };
         }
         let m = Up { st, bs, asks, s: &s, version, given, timeout: &timeout, usb: &usb, pad: &pad };
+        let mut changed = None;
         let (on, at) = match m.menu(core::mem::take(&mut resume)) {
             Pick::Open(what, title, on) => {
                 psboot_rt::log!("{}", to_come(title));
@@ -399,6 +414,15 @@ pub(super) unsafe fn show(
                 resume = Resume { on: Some(f.loader.id.clone()), ..Default::default() };
                 continue;
             }
+            Pick::Edit(row) => {
+                let at = s.rows[row].at;
+                changed = unsafe { m.edit(li, row) };
+                if changed.is_none() {
+                    resume = Resume { on: Some(m.name(row)), ..Default::default() };
+                    continue;
+                }
+                at
+            }
             Pick::Boot(row) => s.rows[row].at,
             Pick::Program(n) => (s.all.on.len(), n),
         };
@@ -410,7 +434,7 @@ pub(super) unsafe fn show(
             }
         };
         say(&format!("Starting {title}"));
-        let (status, why) = match unsafe { booted(st, bs, image, li, asks, s, (on, at)) } {
+        let (status, why) = match unsafe { booted(st, bs, image, li, asks, s, (on, at), changed) } {
             Ok(came) => came,
             Err(why) if alone => {
                 s = unsafe { shown(st, bs, li, asks) }?;
@@ -450,18 +474,24 @@ unsafe fn booted(
     asks: &Asks,
     s: Shown,
     (on, at): (usize, usize),
+    changed: Option<(Source, Entry)>,
 ) -> Result<(Status, String), Why> {
-    let Here { options, machine, esp, .. } = unsafe { super::here(st, bs, li, asks) }?;
+    let Here { mut options, machine, esp, .. } = unsafe { super::here(st, bs, li, asks) }?;
     let mut ids: Vec<String> = vec![];
     for id in s.rows.into_iter().map(|r| r.id).chain(s.auto) {
         if !ids.contains(&id) {
             ids.push(id);
         }
     }
-    let on = match s.all.on.into_iter().nth(on) {
+    let mut on = match s.all.on.into_iter().nth(on) {
         Some(on) => on.part,
         None => unsafe { beside(bs, li, s.programs) }?,
     };
+    if let Some(changed) = changed {
+        // Its lines had those for every entry.
+        options.pass.clear();
+        on.list[at] = changed;
+    }
     startable(&on, at, asks.alone.is_some())?;
     let ready = unsafe { load(st, bs, image, asks.sb, &options, (on.dev, &on.root), &on.list[at]) }?;
     psboot_rt::log!("booting {}", on.list[at].0.name);
@@ -619,6 +649,7 @@ impl Up<'_> {
             news: &|| self.news(),
             hot: &|h, sel| ui::typed_key(h, sel, &kinds, &keys),
             leaving: &|c| match c {
+                Choice::Edit(_) if self.asks.alone.is_some() => None,
                 Choice::Boot(i) | Choice::Waited(i) => match of(*i) {
                     Pick::Open(_, title, _) => Some(to_come(title)),
                     _ => None,
@@ -630,6 +661,9 @@ impl Up<'_> {
         match choice {
             Choice::Boot(i) | Choice::Waited(i) => of(i),
             Choice::More(i) => groups.get(i).map_or(Pick::Again(name(i)), |g| self.versions(g, &entries[i].title)),
+            Choice::Edit(i) if self.asks.alone.is_some() => {
+                groups.get(i).map_or(Pick::Again(name(i)), |g| Pick::Edit(g.head))
+            }
             Choice::Edit(i) => Pick::Open(open::EDIT, EDITOR, Some(name(i))),
             Choice::Shell(i) => Pick::Open(open::SHELL, SHELL_TITLE, Some(name(i))),
             Choice::Hot(h, i) => self.ended(h, name(i)),
@@ -649,11 +683,35 @@ impl Up<'_> {
         ];
         let all = all.into_iter().filter(|(id, ..)| self.s.auto.iter().any(|a| a == id));
         let (entries, does): (Vec<Item>, Vec<Hot>) = all.map(|(id, t, icon, h)| (item(id, t, icon), h)).unzip();
-        let about = format!("Without {LINUX} there is no shell, no editor, no plugin and no encrypted volume.");
+        let about = format!("Without {LINUX} there is no shell, no plugin and no encrypted volume.");
         match ui::choose(Menu { title: "Advanced", about: &about, entries: &entries, back: true, ..Default::default() })
         {
             Choice::Boot(i) if i < does.len() => self.ended(does[i], "Advanced".into()),
             _ => Pick::Again("Advanced".into()),
+        }
+    }
+
+    /// The entry of row `n` as its lines are changed in the editor; None to go back to the menu.
+    unsafe fn edit(&self, li: &LoadedImageProtocol, n: usize) -> Option<(Source, Entry)> {
+        let (r, asks) = (&self.s.rows[n], self.asks);
+        let on = &self.s.all.on[r.at.0].part;
+        let of = &on.list[r.at.1];
+        let pass = unsafe { super::here(self.st, self.bs, li, asks) }.map(|h| h.options.pass).unwrap_or_default();
+        let mut lines = edit::lines(&on.root, of, &pass);
+        let mut note = String::from("For this boot only");
+        loop {
+            let complete = |before: &str| edit::complete(self.bs, &on.root, before);
+            let ui::Edited::Boot(l) = ui::edit_entry(TITLE, &r.title, &note, &lines, false, &complete) else {
+                return None;
+            };
+            lines = l;
+            match edit::edited(of, &lines, |f| Some(resolve(&on.root, f).ok()??.0)) {
+                Ok(e) => {
+                    psboot_rt::log!("{} as edited: {}", r.title, lines.join("; "));
+                    return Some(e);
+                }
+                Err(why) => note = why,
+            }
         }
     }
 
@@ -669,11 +727,15 @@ impl Up<'_> {
             back: true,
             shell: commands(self.asks),
             hot: &|h, sel| ui::typed_key(h, sel, &kinds, &keys),
-            leaving: &leaving,
+            leaving: &|c| match c {
+                Choice::Edit(_) if self.asks.alone.is_some() => None,
+                c => leaving(c),
+            },
             ..Default::default()
         });
         match choice {
             Choice::Boot(i) => Pick::Boot(g.all[i]),
+            Choice::Edit(i) if self.asks.alone.is_some() => Pick::Edit(g.all[i]),
             Choice::Edit(i) => Pick::Open(open::EDIT, EDITOR, Some(self.name(g.all[i]))),
             Choice::Shell(i) => Pick::Open(open::SHELL, SHELL_TITLE, Some(self.name(g.all[i]))),
             Choice::Hot(h, _) => self.ended(h, self.name(g.head)),
@@ -684,7 +746,7 @@ impl Up<'_> {
     /// A typed key that ended the menu on the item `on`: its page, or the machine restarts or shuts down.
     fn ended(&self, h: Hot, on: String) -> Pick {
         match h {
-            Hot::Help => ui::read(TITLE, "Keys", &ui::keys(commands(self.asks), commands(self.asks))),
+            Hot::Help => ui::read(TITLE, "Keys", &ui::keys(edits(self.asks), commands(self.asks))),
             Hot::Themes if self.asks.alone.is_some() => {
                 ui::tell(TITLE, "No list of themes", &format!("It needs {LINUX}."))
             }
