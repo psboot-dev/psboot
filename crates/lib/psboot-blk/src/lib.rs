@@ -2,6 +2,7 @@
 pub mod drives;
 pub mod free;
 pub mod gpt;
+pub mod mounts;
 pub mod probe;
 pub mod root;
 pub mod view;
