@@ -6,7 +6,7 @@ use super::free;
 use super::hand::{self, Hand};
 use super::model::{
     Change, Found, Image, Part, Shown, about, bar, contents, images, model, part_about, part_title, settings_text,
-    size, store_parts, systems, targets, tile,
+    size, store_parts, systems, targets, tile, what,
 };
 use super::screens::{Line, Screens, line};
 use crate::live::{self, Offer, Try};
@@ -257,7 +257,10 @@ impl Flow<'_, '_> {
             (true, _, Some(_)) => format!("{}, from the network", m.image),
             (true, _, None) => format!("{}. {NO_NETWORK}", m.image),
             (false, true, _) => format!("{}, stored on {on}", m.image),
-            (false, false, _) => format!("{}, stored on {on}; its installer from the network", m.image),
+            (false, false, Some(_)) => format!("{}, stored on {on}; its installer from the network", m.image),
+            (false, false, None) => {
+                format!("{}, stored on {on}; its installer is not, and there is no network", m.image)
+            }
         }
     }
 
@@ -478,7 +481,7 @@ impl Flow<'_, '_> {
         let mut rows = vec![(Row::Step(SYSTEM), line("System", self.from(image), "").value(&image.system))];
         if !image.desktop.is_empty() {
             let step = self.before_drive();
-            rows.push((Row::Step(step), line("Desktop", self.from(image), "").value(&image.desktop)));
+            rows.push((Row::Step(step), line("Desktop", "", "").value(&image.desktop)));
         }
         if systems.len() > 1 {
             let picks = systems.iter().map(|f| pick(f.name, about_filesystem(f))).collect();
@@ -527,6 +530,10 @@ impl Flow<'_, '_> {
                 }
                 return Next::Step(CHECK);
             }
+            Some(Row::Install) if self.net.is_none() && !image.offline => {
+                self.no_network();
+                return Next::Step(CHECK);
+            }
             Some(Row::Install) => {}
         }
         let fs = systems[self.fs];
@@ -549,8 +556,10 @@ impl Flow<'_, '_> {
         };
         let (name, on) = (image.name.clone(), model(drive));
         self.rail(INSTALL);
-        if let Err(o) = run(self.s, self.i, &text, &format!("Installing {name} on {on}"), self.net) {
-            return Next::End(o);
+        match run(self.s, self.i, &text, &format!("Installing {name} on {on}"), self.net) {
+            Ok(()) => {}
+            Err(Outcome::Nothing) => return Next::Step(CHECK),
+            Err(o) => return Next::End(o),
         }
         self.rail(DONE);
         let lines = [line("Back to the menu", "The new system is picked there", "back"), line("Restart", "", "power")];
@@ -576,19 +585,14 @@ fn pick(value: &str, root: impl Into<String>) -> ui::Pick {
 
 /// The heading over the lines of `d`.
 fn heading(d: &Drive, target: &Target, parts: Vec<ui::Part>) -> ui::Drive {
-    let what = match target.what.as_str() {
-        "" if d.usb => "USB drive",
-        "" => "Drive",
-        w => w,
-    };
-    ui::Drive { name: model(d), value: format!("{what}, {}", size(d.size)), parts }
+    ui::Drive { name: model(d), value: format!("{}, {}", what(d, target), size(d.size)), parts }
 }
 
 /// The ways to install the image `name` on `t`, the drive `n`; one that is left out has one line, which says why.
 fn ways(n: usize, t: &Shown, name: &str) -> Vec<(Way, Line)> {
     let d = t.drive;
     if t.out.is_some() {
-        return vec![(Way::Out(n), Line { off: true, ..line(model(d), about(t), "").value(size(d.size)) })];
+        return vec![(Way::Out(n), Line { off: true, ..line(model(d), about(t), "") })];
     }
     let first = if t.damaged.is_some() { "Its partition table is repaired first. " } else { "" };
     let drive = || Some(heading(d, &t.target, bar(d, name, &Change::None)));
@@ -627,7 +631,7 @@ fn ways(n: usize, t: &Shown, name: &str) -> Vec<(Way, Line)> {
 fn gone(d: &Drive) -> String {
     match contents(d).as_str() {
         "blank" => "It is blank".into(),
-        c => format!("All of it goes: {c}"),
+        c => format!("All on it is erased: {c}"),
     }
 }
 
@@ -640,10 +644,11 @@ fn confirmation(image: &Image, drive: &Drive, target: &Target, place: &Place) ->
         Place::Erased => {
             let what = if target.what.is_empty() { "drive" } else { target.what.as_str() };
             let erase = format!("Erase the {what} and install");
-            (
-                format!("{}. Then {name} is installed on {on}.", gone(drive)),
-                Line { warn: true, ..line(erase, UNDONE, "") },
-            )
+            let lost = match contents(drive).as_str() {
+                "blank" => format!("{on} is blank"),
+                c => format!("All on {on} is erased: {c}"),
+            };
+            (format!("{lost}. Then {name} is installed on it."), Line { warn: true, ..line(erase, UNDONE, "") })
         }
         Place::Free(r, gib) => {
             let what = format!(

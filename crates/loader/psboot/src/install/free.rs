@@ -8,14 +8,13 @@ use crate::stores::{part_node, with_store};
 use psboot_blk::drives::{Partition, Table};
 use psboot_blk::free::{self as room, MARK};
 use psboot_blk::gpt::{self, Damaged, Entry};
+use psboot_blk::mounts::mounts;
 use psboot_blk::view;
 use psboot_images::installer::{CANCEL, COMMAND, CONF, FREE, PART, Words};
 use psboot_images::known::{self, Known};
 use psboot_images::registry::Reference;
 use psboot_images::settings::{self, Backend, Filesystem, SharedEsp, get};
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
@@ -156,8 +155,7 @@ pub(crate) fn targets(drives: &[Drive]) -> Vec<Target> {
         if not_target(d).is_some() {
             return None;
         }
-        let what = if d.usb { "USB drive" } else { "Drive" };
-        Some(Target { drive: d.name.clone(), what: what.into(), settings: drive_settings(FREE, d), running: true })
+        Some(Target { drive: d.name.clone(), settings: drive_settings(FREE, d), running: true, ..Target::default() })
     };
     drives.iter().filter_map(target).collect()
 }
@@ -247,9 +245,9 @@ pub(crate) fn backends_on(
 
 /// What is on the ESP `esp`, read-only: where it is mounted, and, where nowhere, its entries, loader.conf and room.
 fn read_esp(esp: &str) -> Result<SharedEsp, String> {
-    let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
-    if let Some(at) = mounts.lines().find_map(|l| l.strip_prefix(esp)?.strip_prefix(' ')?.split(' ').next()) {
-        return Ok(SharedEsp { mounted: Some(at.into()), ..SharedEsp::default() });
+    let info = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    if let Some(m) = mounts(&info).find(|m| m.dev == esp) {
+        return Ok(SharedEsp { mounted: Some(m.at), ..SharedEsp::default() });
     }
     with_store(esp, |top| {
         let conf = |e: fs::DirEntry| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("conf"));
@@ -262,13 +260,6 @@ fn read_esp(esp: &str) -> Result<SharedEsp, String> {
             ..SharedEsp::default()
         }
     })
-}
-
-/// Readable by root only.
-fn write_private(path: &str, text: &str) -> Result<(), String> {
-    let _ = fs::remove_file(path);
-    let f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path);
-    f.and_then(|mut f| f.write_all(text.as_bytes())).map_err(|e| format!("{path}: {e}"))
 }
 
 fn spawn(args: &[&str]) -> Result<Child, String> {
@@ -322,7 +313,7 @@ impl Installer for Free {
 
     fn start(&self, conf: &str, net: Option<&str>) -> Result<Child, String> {
         let label = get(conf, settings::LABEL).ok_or("no label= in the settings")?;
-        write_private(SETTINGS, conf)?;
+        psboot_rt::write_private(SETTINGS, conf.as_bytes()).map_err(|e| format!("{SETTINGS}: {e}"))?;
         let root = format!("LABEL={label}");
         let mut args = vec!["auto", &root, "--settings", SETTINGS];
         if let Some(n) = net {

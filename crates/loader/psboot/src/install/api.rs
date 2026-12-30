@@ -125,7 +125,7 @@ pub struct ByHand {
 pub struct Target {
     /// The kernel's name.
     pub drive: String,
-    /// What the platform calls it: "USB drive".
+    /// What the platform calls it: "M.2 SSD"; empty: "USB drive" or "Drive".
     pub what: String,
     /// The settings' lines that name it.
     pub settings: String,
