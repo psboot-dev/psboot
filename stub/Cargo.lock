@@ -104,6 +104,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "crc"
+version = "3.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5eb8a2a1cd12ab0d987a5d5e825195d372001a4094a0376319d5a0ad71c1ba0d"
+dependencies = [
+ "crc-catalog",
+]
+
+[[package]]
+name = "crc-catalog"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "217698eaf96b4a3f0bc4f3662aaa55bdf913cd54d7204591faa790070c6d0853"
+
+[[package]]
 name = "crc32fast"
 version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -202,6 +217,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1a05365e3b1c6d1650318537c7460c6923f1abdd272ad6842baa2b509957a06"
 dependencies = [
  "num-traits",
+]
+
+[[package]]
+name = "ext4-view"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ecf6379b7cfeace5e109ccc51955afc05f5f7f2466ae0cf2697bda46afd01e6"
+dependencies = [
+ "bitflags",
+ "crc",
 ]
 
 [[package]]
@@ -326,6 +351,26 @@ dependencies = [
  "euclid",
  "polycool",
  "smallvec",
+]
+
+[[package]]
+name = "lambutter"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87efeab634d1efa4b0c880a9d7eb183adbcb775db8a9e5083210690f6804daba"
+dependencies = [
+ "bitflags",
+ "crc",
+ "ruzstd",
+]
+
+[[package]]
+name = "lamxfs"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a78ca6a501a9cc360aab969da4921dae67ef1d5ef339e7da387781f3b57044bc"
+dependencies = [
+ "crc",
 ]
 
 [[package]]
@@ -491,6 +536,10 @@ version = "0.2.0-pre.3"
 name = "psboot-stub"
 version = "0.2.0-pre.3"
 dependencies = [
+ "crc",
+ "ext4-view",
+ "lambutter",
+ "lamxfs",
  "psboot-bootcfg",
  "psboot-chain",
  "psboot-formats",

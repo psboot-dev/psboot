@@ -276,9 +276,11 @@ case_ext4_grubenvs() { # of two the stub cannot tell which
     entry "$E/EFI/centos/grubenv" "# GRUB Environment Block"
     WANT="psboot GRUB's variables are on an ESP, where is not clear"
 }
-case_ext4_unsigned() { # a driver that Secure Boot refuses
+case_ext4_unsigned() { # a driver that Secure Boot refuses: the stub's own
     case_ext4
-    SECURE=1 WANT="psboot a partition that may have entries, which the firmware does not read"
+    signed "$LINUX" "$X/vmlinuz"
+    boots a.conf
+    SECURE=1 PSBOOT_EFI="$W/psboot-locked.efi" FOUND[0]="cmdline=console=ttyS0 entry=a.conf lockdown=integrity"
 }
 case_ext4_signed() {
     case_ext4
@@ -286,9 +288,95 @@ case_ext4_signed() {
     signed "$LINUX" "$X/vmlinuz"
     SECURE=1 PSBOOT_EFI="$W/psboot-locked.efi" ADDED=lockdown=integrity
 }
-case_ext4_journal() { # one that is still to be replayed
+case_ext4_journal() { # one that is still to be replayed, for a driver that does not
     case_ext4
     JOURNAL=1 WANT="psboot an ext4 that was not unmounted, whose journal the firmware does not read"
+}
+btrfs() { # <directory> <image>: a subvolume for each directory of the names an installer gives them
+    local v subvolumes=()
+    for v in @ @home; do [ ! -e "$1/$v" ] || subvolumes+=(--subvol "$v"); done
+    truncate -s 128M "$2"
+    # With its metadata twice they need more, and it makes the image larger.
+    mkfs.btrfs -q -m single -U "${ID}6" --rootdir "$1" "${subvolumes[@]}" "$2" > /dev/null
+}
+xfs() { # <directory> <image>: of plain files
+    tree() {
+        local f
+        for f in "$1"/*; do
+            if [ -d "$f" ]; then echo "${f##*/} d--755 0 0" && tree "$f" && echo "\$"; else echo "${f##*/} ---644 0 0 $f"; fi
+        done
+    }
+    { printf '%s\n' / "0 0" "d--755 0 0" && tree "$1" && echo "\$"; } > "$2.proto"
+    # Smaller than one for use.
+    truncate -s 128M "$2"
+    mkfs.xfs -q --unsupported -m "uuid=${ID}6" -p "$2.proto" "$2" 2> /dev/null
+}
+own() { # <file system> [<the directory of $X that is /boot>]: read by the stub itself
+    FS="$1"
+    kernel "${2:-$X}"
+    os "${2:-$X}" a.conf "sort-key b"
+    os "${2:-$X}" b.conf "sort-key a"
+    boots b.conf
+}
+case_own_ext4() {
+    own ext4
+    FOUND+=("LoaderEntries=b.conf a.conf auto-reboot-to-firmware-setup")
+}
+case_own_ext4_tries() { # which it does not write to
+    own ext4
+    mv "$X/loader/entries/b.conf" "$X/loader/entries/b+3.conf"
+    WANT="psboot the boot could not be counted"
+}
+case_own_ext4_journal() { own ext4; JOURNAL=1; }
+case_own_xfs() { own xfs; }
+case_own_btrfs() { # in a subvolume that is not the default one, after one without entries
+    mkdir -p "$X/@/boot" "$X/@home/a"
+    own btrfs "$X/@/boot"
+    entry "$X/@/etc/fstab"
+    boots b.conf "$ROOT"
+}
+bare() { # <the directory of $X that is /boot> <how GRUB calls it>: a root without entries, but a configuration of GRUB's
+    local n
+    kernel "$1"
+    mkdir "$1/grub"
+    {
+        # shellcheck disable=SC2016 # GRUB's variables
+        printf '%s\n' 'if [ "${next_entry}" ] ; then' '  set default="${next_entry}"' else '  set default="${saved_entry}"' 'fi'
+        for n in 6.9 6.1 5.0; do
+            [ "$n" = 5.0 ] || cp "$1/vmlinuz" "$1/vmlinuz-$n"
+            printf '%s\n' "menuentry 'OS, with Linux $n' {" "  search --no-floppy --fs-uuid --set=root ${ID}6" \
+                "  linux $2/vmlinuz-$n console=ttyS0 entry=$n" "  initrd $2/initrd-1 $2/initrd-2" "}"
+        done
+    } > "$1/grub/grub.cfg"
+    rm "$1/vmlinuz"
+    WANT=boots KIND="$ROOT"
+    FOUND=("cmdline=console=ttyS0 entry=6.9" "initrds=initrd-1 initrd-2" "LoaderEntrySelected=auto-linux-vmlinuz-6.9"
+        "LoaderEntries=auto-linux-vmlinuz-6.9 auto-linux-vmlinuz-6.1 auto-reboot-to-firmware-setup")
+}
+case_bare() { # the entry it has saved
+    FS=ext4
+    mkdir "$X/boot"
+    bare "$X/boot" /boot
+    entry "$X/boot/grub/grubenv" "# GRUB Environment Block" "saved_entry=OS, with Linux 6.1"
+    FOUND[0]="cmdline=console=ttyS0 entry=6.1" FOUND[2]="LoaderEntrySelected=auto-linux-vmlinuz-6.1"
+}
+case_bare_btrfs() { # its files from the top of the file system
+    FS=btrfs
+    mkdir -p "$X/@/boot"
+    bare "$X/@/boot" /@/boot
+}
+case_bare_other() { # beside a partition with entries
+    case_bare
+    kernel "$E"
+    os "$E" a.conf
+    boots a.conf "$ROOT"
+}
+case_bare_kernels() { # no configuration either
+    FS=xfs
+    mkdir -p "$X/boot"
+    cp "$LINUX" "$X/boot/vmlinuz-6.9"
+    cp "$W/initrd-1" "$X/boot/initramfs-6.9.img"
+    WANT=boots KIND="$ROOT" FOUND=("cmdline=root=UUID=${ID}6 ro" "LoaderEntrySelected=auto-linux-vmlinuz-6.9")
 }
 boots() { # <entry> [<the type of $X's partition>]
     WANT=boots KIND="${2:-$KIND}"
@@ -505,7 +593,7 @@ case_shift() { # Shift held alone, as GRUB's hidden menu has it: the menu withou
 }
 case_shift_unread() { # psboot's Linux has its menu then too
     case_unread "$1"
-    mke2fs -q -t ext4 -O ^has_journal "$W/$1/before" 4M
+    mke2fs -q -t ext4 -O ^has_journal,^resize_inode,meta_bg "$W/$1/before" 4M
     echo "options root=/dev/x" >> "$X/loader/entries/a.conf"
     HOLD=shift WANT="psboot $ASKED: ${WANT#psboot } with its menu"
 }
@@ -654,6 +742,19 @@ case_menu_disks() { # an entry of another disk
     CLONED="${ID}4" STEPS="menu through:right,ret"
     boots a.conf
 }
+case_menu_bare() { # a system without entries
+    menu right,right,ret
+    FS=ext4
+    mkdir "$X/boot"
+    bare "$X/boot" /boot
+    KIND="$DATA"
+    unset "FOUND[3]"
+}
+case_menu_bare_booted() { # one that an entry boots, whose own is not shown
+    case_menu_bare
+    echo "options root=UUID=${ID}6" >> "$E/loader/entries/a.conf"
+    WANT="psboot $LEFT with psboot.open=advanced"
+}
 case_menu_clone() { # two with the same GUIDs, which root= does not tell apart
     case_menu_disks "$1"
     CLONED="" STEPS=""
@@ -766,6 +867,8 @@ case_menu_plugged() { # a drive that only psboot's Linux boots from, while the m
     rm "$E/loader/loader.conf"
     setvar LoaderConfigTimeoutOneShot menu-force
     USB="$W/$1/usb" TABLE=""
+    mkdir "$USB"
+    kernel "$USB"
     os "$USB" u.conf
     WANT="psboot $ASKED: entries on a disk without a GPT with psboot.open=menu:$PART/a.conf"
 }
@@ -1067,18 +1170,21 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
     [ -z "$THEIRS" ] || [ "${d##*/}" = stub ] || (cd "$d/esp" && eval "$THEIRS")
     mkdir -p "$d/esp/EFI/BOOT"
     cp "$2" "$d/esp/EFI/BOOT/BOOTX64.EFI"
-    truncate -s 322M "$d/disk"
+    truncate -s 332M "$d/disk"
     # Its GUIDs always the same: the firmware measures them.
     {
         printf '%s\n' "label: gpt" "label-id: ${ID}0" "start=1MiB, size=200M, type=$ESP, uuid=${ID}1"
         [ ! -e "$d/../before" ] || echo "start=302MiB, size=4M, type=$ROOT, uuid=${ID}3"
-        [ -z "$(ls -A "$d/../xbootldr")" ] || echo "start=201MiB, size=100M, type=$KIND, uuid=${ID}2"
+        [ -z "$(ls -A "$d/../xbootldr")" ] || echo "start=201MiB, size=$([[ "${FS:-ext4}" = ext4 ]] && echo 100M || echo 128M), type=$KIND, uuid=${ID}2"
     } | sfdisk -q "$d/disk"
     part "$d/disk" 1 200 "$d/esp"
     [ ! -e "$d/../before" ] || dd if="$d/../before" of="$d/disk" bs=1M seek=302 conv=notrunc status=none
     if [ "$FS" = ext4 ]; then
-        mke2fs -q -t ext4 -E offset=$((201 << 20)) -d "$d/../xbootldr" "$d/disk" 100M
+        mke2fs -q -t ext4 -U "${ID}6" -E offset=$((201 << 20)) -d "$d/../xbootldr" "$d/disk" 100M
         [ -z "$JOURNAL" ] || debugfs -w -R "feature needs_recovery" "$d/disk?offset=$((201 << 20))" > /dev/null 2>&1
+    elif [ -n "$FS" ]; then
+        "$FS" "$d/../xbootldr" "$d/fs"
+        dd if="$d/fs" of="$d/disk" bs=1M seek=201 conv=notrunc,sparse status=none && rm "$d/fs"
     elif [ -n "$(ls -A "$d/../xbootldr")" ]; then
         part "$d/disk" 201 100 "$d/../xbootldr"
     fi

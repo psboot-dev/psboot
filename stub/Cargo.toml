@@ -13,6 +13,10 @@ chain = ["dep:psboot-wim"]
 uboot = ["dep:psboot-shim"]
 
 [dependencies]
+crc = "3.2"
+ext4-view = "1.0"
+lambutter = "0.6"
+lamxfs = "0.1"
 uefi-raw = "0.17"
 psboot-bootcfg = { path = "../crates/lib/psboot-bootcfg" }
 psboot-chain = { path = "../crates/lib/psboot-chain", features = ["alloc"] }

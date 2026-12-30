@@ -183,7 +183,8 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-adva
     echo "timeout 60" > "$D/loader.conf"
     mcopy -i "$esp" "$D/loader.conf" ::/loader/
     truncate -s 32M "$D/drive.img"
-    mkfs.ext4 -q "$D/drive.img"
+    # Nor does psboot-stub this ext4.
+    mkfs.ext4 -q -O ^resize_inode,meta_bg "$D/drive.img"
     restarted() {
         [ "$(said "$1" | grep -ac "psboot: Restarting to boot Entry b")" = 1 ] && ! told "$1" "psboot: booting" &&
             diff <(pcrs tpm-direct) <(pcrs "$1") || { echo "$1: not as without the menu"; exit 1; }

@@ -3,6 +3,7 @@ use super::Why;
 use super::loaders::Found;
 use crate::efi::{self, free_pages, pages};
 use crate::file::{self, File, found, names};
+use crate::fs::driver::{Shared, volume};
 use crate::text::Path;
 use crate::{addon, devpath, vars, vm};
 use alloc::format;
@@ -10,14 +11,18 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use psboot_bootcfg::grub;
+use psboot_formats::bls::unlisted;
 use psboot_formats::bls::walk::{self, Left};
-use psboot_formats::bls::{ENTRY_DIRS, Entry, TEXTS_MAX, UKI_DIRS, entry_file, grub_named, id_by, loader_id_by};
+use psboot_formats::bls::{
+    ENTRY_DIRS, Entry, TEXTS_MAX, UKI_DIRS, entry_file, entry_files, fits, grub_named, id_by, loader_id_by,
+};
+use psboot_formats::fs::{PROBE, fs_in};
 use psboot_formats::io::{self, ErrorKind};
 use psboot_formats::loader::{self, Want};
 use psboot_formats::programs::{self, REMOVABLE, SHELL, WINDOWS};
 use psboot_formats::{gpt, uki};
 use uefi_raw::protocol::block::BlockIoProtocol;
-use uefi_raw::protocol::file_system::SimpleFileSystemProtocol;
+use uefi_raw::protocol::file_system::{FileAttribute, SimpleFileSystemProtocol};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
 use uefi_raw::table::system::SystemTable;
@@ -38,6 +43,7 @@ pub(super) struct Source {
 pub(super) type List = Vec<(Source, Entry)>;
 
 pub(super) const ELSEWHERE: Why = "the entry asked for is not on psboot's disk";
+pub(super) const NONE: Why = "no entries on psboot's disk";
 
 /// The entry that boots, by its list's place in `lists` and its own there: the first `named`, else the first that one
 /// of `wants` is; of those in `programs`, a list after these, only by its full name. None: the default one of the
@@ -64,7 +70,7 @@ pub(super) fn pick(
         // One out of tries is passed over; else the name is not one of these.
         at(&Want { good: false, ..w.clone() }).ok_or(ELSEWHERE)?;
     }
-    if lists.is_empty() { Err("no entries on psboot's disk") } else { Ok(None) }
+    if lists.is_empty() { Err(NONE) } else { Ok(None) }
 }
 
 const UNREAD: Why = "an unread entry";
@@ -240,6 +246,51 @@ impl walk::Tree for Walked<'_> {
     }
 }
 
+/// A partition as [`unlisted`] reads it.
+struct Bare<'a> {
+    disk: &'a Disk<'a>,
+    root: &'a File,
+    own: Option<Shared>,
+}
+
+impl Bare<'_> {
+    /// What tells the file at `path` from another: where links lead, which only this stub's own driver says.
+    fn id(&self, path: &str) -> Option<String> {
+        let path = path.replace('\\', "/");
+        match &self.own {
+            Some(v) => v.borrow_mut().find(&path).ok().map(|(at, _)| at),
+            None => Some(path),
+        }
+    }
+}
+
+impl unlisted::Root for Bare<'_> {
+    type Id = String;
+    type Error = Why;
+
+    fn text(&self, path: &str) -> Result<Option<String>, Why> {
+        let r = self.disk.grub_text(self.root, path);
+        if self.disk.alone { Ok(r.unwrap_or_default()) } else { r }
+    }
+
+    fn boot(&self, keep: &dyn Fn(&str) -> bool) -> Result<Vec<String>, Why> {
+        let (names, all) = found(self.disk.bs, self.root, TOPS[0], ENTRIES, |n, is_dir| !is_dir && keep(n));
+        if all || self.disk.alone { Ok(names) } else { Err("a /boot that does not read") }
+    }
+
+    fn file(&self, path: &str) -> Result<Option<String>, Why> {
+        let f = self.root.open_at(&from_top(path)).and_then(|f| f.info());
+        Ok(f.filter(|(_, a)| !a.contains(FileAttribute::DIRECTORY)).and_then(|_| self.id(&format!("/{path}"))))
+    }
+
+    fn find(&self, path: &str) -> Result<Option<String>, Why> {
+        match resolve(self.root, path) {
+            Err(_) if self.disk.alone => Ok(None),
+            f => Ok(f?.and_then(|(at, _)| self.id(&at))),
+        }
+    }
+}
+
 /// The entry `e` as the stub starts it.
 fn started((f, e): (walk::Found<String>, Entry)) -> (Source, Entry) {
     let dir = f.at.rsplit_once('\\').map(|(dir, _)| dir.into()).unwrap_or_default();
@@ -345,6 +396,14 @@ impl<'a> Disk<'a> {
         if let Some(at) = list.iter().position(|(_, e)| e.default) {
             return Ok(at);
         }
+        if list.first().is_some_and(|(s, _)| s.name == unlisted::CFG) {
+            let cfg = format!("{}\\{}", list[0].0.dir, unlisted::CFG).replace('\\', "/");
+            let root = Bare { disk: self, root: &part.root, own: unsafe { volume(self.bs, part.dev) } };
+            let uuid = self.table.iter().find(|e| e.uuid == part.uuid).map(|e| self.fs_uuid(e)).unwrap_or_default();
+            let all = list.iter().map(|(_, e)| e);
+            let default = unlisted::default(&root, cfg.trim_start_matches('/'), &uuid, all)?;
+            return Ok(default.and_then(|(_, at)| at).unwrap_or(0));
+        }
         let want = match grub::bls_default(|p| self.grub_text(&part.root, p)) {
             Err(_) if self.alone => None,
             want => want?,
@@ -413,23 +472,94 @@ impl<'a> Disk<'a> {
                 Err("a partition that may have entries, which the firmware does not read")
             };
         };
-        if !self.alone && first(EXT4).is_some_and(|b| needs_recovery(&b)) {
+        let own = unsafe { volume(self.bs, dev) };
+        if !self.alone && own.is_none() && first(EXT4).is_some_and(|b| needs_recovery(&b)) {
             return Err("an ext4 that was not unmounted, whose journal the firmware does not read");
         }
         let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
-        let list = self.list((dev, &root), Some(e), given, texts)?;
-        if list.is_empty() {
-            return if !boot && starts(BTRFS.0, BTRFS.1) {
-                Err("a btrfs whose subvolumes may have entries")
-            } else {
-                Ok(None)
-            };
+        let found = self.inside(dev, root, own.as_ref(), |root, _| self.list((dev, root), Some(e), given, texts))?;
+        if found.is_none() && !boot && own.is_none() && starts(BTRFS.0, BTRFS.1) {
+            return Err("a btrfs whose subvolumes may have entries");
         }
-        Ok(Some(Part { dev, uuid: e.uuid.clone(), root, list }))
+        Ok(found.map(|(root, list)| Part { dev, uuid: e.uuid.clone(), root, list }))
+    }
+
+    /// The entries of the device `h`, no partition of a GPT, and its file system.
+    pub(super) fn loose(&self, h: Handle, given: &Given, texts: &mut usize) -> Result<Option<(File, List)>, Why> {
+        let Some(root) = (unsafe { File::root(self.bs, h) }) else { return Ok(None) };
+        let own = unsafe { volume(self.bs, h) };
+        self.inside(h, root, own.as_ref(), |root, _| self.list((h, root), None, given, texts))
+    }
+
+    /// What `get` finds in the file system `root` of `dev`, or as psboot's Linux in the first subvolume of a btrfs, `own`,
+    /// that has any; its driver shows that one from then on.
+    fn inside(
+        &self,
+        dev: Handle,
+        root: File,
+        own: Option<&Shared>,
+        mut get: impl FnMut(&File, Option<&str>) -> Result<List, Why>,
+    ) -> Result<Option<(File, List)>, Why> {
+        let list = get(&root, None)?;
+        if !list.is_empty() {
+            return Ok(Some((root, list)));
+        }
+        let Some(own) = own else { return Ok(None) };
+        let subvolumes = own.borrow().subvolumes();
+        for name in &subvolumes {
+            let entered = own.borrow_mut().enter(Some(name)).is_ok();
+            let Some(root) = entered.then(|| unsafe { File::root(self.bs, dev) }).flatten() else { continue };
+            let list = get(&root, Some(name))?;
+            if !list.is_empty() {
+                return Ok(Some((root, list)));
+            }
+        }
+        if !subvolumes.is_empty() {
+            let _ = own.borrow_mut().enter(None);
+        }
+        Ok(None)
+    }
+
+    /// The UUID of the file system on partition `e`, as root= names it.
+    fn fs_uuid(&self, e: &gpt::Entry) -> String {
+        self.first(e, PROBE).and_then(|b| fs_in(&b)).map(|f| f.uuid).unwrap_or_default()
+    }
+
+    /// Partition `e`, which has no entries, if it boots without them ([`unlisted`]).
+    pub(super) fn bare(&self, e: &gpt::Entry, texts: &mut usize) -> Result<Option<Part>, Why> {
+        let Some((dev, root)) = self.root(e) else { return Ok(None) };
+        let found = self.bare_on(dev, root, &self.fs_uuid(e), texts)?;
+        Ok(found.map(|(root, list)| Part { dev, uuid: e.uuid.clone(), root, list }))
+    }
+
+    /// The same of the file system `uuid`, `root` of `dev`.
+    pub(super) fn bare_on(
+        &self,
+        dev: Handle,
+        root: File,
+        uuid: &str,
+        texts: &mut usize,
+    ) -> Result<Option<(File, List)>, Why> {
+        let own = unsafe { volume(self.bs, dev) };
+        self.inside(dev, root, own.as_ref(), |root, subvolume| {
+            let all = unlisted::entries(&Bare { disk: self, root, own: own.clone() }, uuid, subvolume)?;
+            let mut list = vec![];
+            for (at, e) in all {
+                let len = entry_files(&e).iter().chain(&e.options).chain(&e.title).map(String::len).sum();
+                if !fits(len, texts) {
+                    if self.alone { break } else { return Err(walk::TOO_MUCH) }
+                }
+                let boots = resolve(root, &e.linux)?.map(|(at, _)| at).unwrap_or_default();
+                let at = from_top(&at);
+                let (dir, name) = at.rsplit_once('\\').unwrap_or_default();
+                list.push((Source { dir: dir.into(), name: name.into(), boots, implied: false }, e));
+            }
+            Ok(list)
+        })
     }
 
     /// The entries of the file system `root`, on the partition `on`, or on none of a GPT's.
-    pub(super) fn list(
+    fn list(
         &self,
         at: (Handle, &File),
         on: Option<&gpt::Entry>,
