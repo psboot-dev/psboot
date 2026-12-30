@@ -208,7 +208,7 @@ fn background(w: usize, h: usize, t: &Theme) -> Arc<Canvas> {
         return b.clone();
     }
     // A theme's own tree paints the background; the built-in tree does unless theme.toml gives a picture.
-    let cover = t.own.is_none().then(|| t.image.as_deref().and_then(|i| icons::cover(i, w, h))).flatten();
+    let cover = t.image.as_deref().and_then(|i| icons::cover(i, w, h));
     let b = match (cover, t.menu_tree()) {
         (Some(s), _) => {
             let mut b = Canvas::new(w, h);

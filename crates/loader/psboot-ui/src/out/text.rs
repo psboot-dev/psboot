@@ -225,10 +225,10 @@ fn text(
     let bar =
         bar.map_or(vec![], |b| vec![fit(&one(&b.bar.step), bar_w), fit(&text_bar(b, bar_w), bar_w), String::new()]);
     // The countdown's row stays when it stopped.
-    let counts = usize::from(under.is_some() || boot);
+    let counts = matches!(under, Some(Under::Count(..))) || boot;
     // GRUB's frame and the blank row under it; systemd-boot's line.
     let edges = if grub { 3 } else { 1 };
-    let fixed = top.len() + bar.len() + edges + counts + help_rows + notes.len();
+    let fixed = top.len() + bar.len() + edges + usize::from(counts) + help_rows + notes.len();
 
     // What the list is about, then what there is to say of the picked one, then the notes leave the list its rows.
     let least = items.len().min(LIST_ROWS).min(rows.saturating_sub(fixed)).max(1);
@@ -279,11 +279,15 @@ fn text(
         help.fill(String::new());
     }
     let help_blank = help_rows.saturating_sub(help.len());
-    let count = match under {
+    let mut count = match under {
         Some(Under::Count(n, _)) => countdown_text(n),
         Some(Under::Leaving(line)) => fit(&one(line), w),
         None => String::new(),
     };
+    // Without the countdown's row a menu that ends says it in the first of the keys', and nothing moves.
+    if !counts && let Some(first) = help.first_mut().filter(|_| !count.is_empty()) {
+        std::mem::swap(first, &mut count);
+    }
 
     let mut s = top;
     if grub {
@@ -309,7 +313,7 @@ fn text(
         s.extend(list);
         s.extend(indented(what, PAD).chain(blank(what_blank + 1)));
         s.extend(indented(help, 2 * PAD).chain(blank(help_blank)));
-        s.extend(indented(vec![count], PAD).take(counts));
+        s.extend(indented(vec![count], PAD).take(counts.into()));
         s.extend(indented(said, PAD));
         return screen(style, s, rows);
     }
@@ -328,10 +332,10 @@ fn text(
         block.push(x.clone() + &lit(i, r));
     }
     let line = (wide_all.max(wide(&count)).max(what_wide) + 2 * PAD).min(cols.saturating_sub(2));
-    let line = if under.is_some() || what_rows > 0 { line } else { 0 };
+    let line = if matches!(under, Some(Under::Count(..))) || what_rows > 0 { line } else { 0 };
     block.push(middle(&if style.ascii { "-" } else { "─" }.repeat(line), cols));
     block.extend(what.iter().map(|l| middle(l, cols)).chain(blank(what_blank)));
-    block.extend([middle(&count, cols)].into_iter().take(counts));
+    block.extend([middle(&count, cols)].into_iter().take(counts.into()));
     let foot: Vec<String> = said.iter().chain(&help).map(|l| middle(l, cols)).collect();
     // In the middle of the screen, as far as what is over and under it leaves it there.
     let under = rows.saturating_sub(foot.len() + block.len());
@@ -1090,6 +1094,17 @@ mod tests {
             }
             let keys = |of: &[String]| of.iter().any(|r| r.contains("Enter"));
             assert!(keys(&counts) && !keys(&ends), "{ends:?}");
+            // A list has no countdown: the line takes the row of the keys.
+            let list = bind::BACK | bind::LIST;
+            let at = |under| rows(&text(style, (24, 80), None, "T", "", &sample(), 1, under, &[], None, list));
+            let (was, ends) = (at(None), at(line));
+            let moved: Vec<_> = was.iter().zip(&ends).filter(|(a, b)| a != b).map(|(_, b)| b.trim()).collect();
+            assert_eq!(
+                (moved.iter().filter(|r| !r.is_empty()).count(), was.len()),
+                (1, ends.len()),
+                "{was:?} {ends:?}"
+            );
+            assert!(moved.contains(&"Opening Advanced"));
         }
         let themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes");
         let mut kept = Kept::default();

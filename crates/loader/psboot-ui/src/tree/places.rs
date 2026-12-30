@@ -303,7 +303,7 @@ pub fn holds(root: &Node, n: usize) -> bool {
 
 /// The boot menu as [`Menu::build`] makes it; in a native tree with `__tools__` and `template_toolitem`, the
 /// entries from `tools` on (the corner tools, at most [`TOOLS_MAX`]) go there instead of into `__menu__`. `part` is
-/// the node of `root` with the screen: `root` itself, or its `list`.
+/// the node of `root` with the screen: `root` itself, its `list` or its `steps`.
 pub fn build(root: &Node, part: &Node, entries: &[Entry], tools: Option<usize>) -> Result<Menu, String> {
     let template = root.child("template_toolitem");
     let n = tools.filter(|&n| n <= entries.len() && entries.len() - n <= TOOLS_MAX && template.is_some());

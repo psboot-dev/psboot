@@ -315,10 +315,10 @@ impl Menu {
                 continue;
             }
             if n.laid.focusable
-                && n.laid.visible
+                && let Some(r) = n.laid.shown()
                 && let Some(a) = env.sheet.get(n, "command").and_then(action)
             {
-                out.push((n.laid.outer.intersect(n.laid.clip), a));
+                out.push((r, a));
             }
             for (i, c) in n.children.iter().enumerate().rev() {
                 let mut p = path.clone();

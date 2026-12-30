@@ -849,7 +849,7 @@ steps {
       height = 56 radius = 13 direction = left_to_right parameters = "button=b.image:key=k.text:what=w.text"
       fill = "${ask_choice}" fill@hover = "${ask_choice_hover}" fill@focus = "${ask_pick}"
       panel {
-        margin_left = 20 margin_right = 24 valign = center direction = left_to_right space = 10
+        margin_left = 14 margin_right = 16 valign = center direction = left_to_right space = 10
         image { id = b when = pad valign = center height = 26 tint = "${text}" tint@focus = "${ask_pick_text}" }
         text {
           id = k valign = center font = "${font} 400 20" color = "${dim}"

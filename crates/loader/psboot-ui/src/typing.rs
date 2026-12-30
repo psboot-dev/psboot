@@ -32,8 +32,8 @@ impl Keys {
     }
 
     /// Waits a little for keys; with them, whether the picture is another without one: the pointer moved, the
-    /// keyboard on the screen changed, another pad came.
-    fn read(&mut self, out: &mut Out, typing: &Typing) -> (Vec<Key>, bool) {
+    /// keyboard on the screen changed, another pad came. `state`: the screen's, for a click on its hints.
+    fn read(&mut self, out: &mut Out, typing: &Typing, state: u8) -> (Vec<Key>, bool) {
         self.inputs.scan();
         let was = self.shown;
         let mut dirty = out.pad(self.inputs.pad());
@@ -44,11 +44,15 @@ impl Keys {
             self.shown = true;
             let (x, y) = (self.cur.x, self.cur.y);
             let hit = out.pic.as_ref().and_then(|p| p.keys.iter().position(|k| k.contains(x, y)));
-            match hit {
-                Some(i) if acts.iter().any(|a| matches!(a, pointer::Act::Click)) => {
+            let click = acts.iter().any(|a| matches!(a, pointer::Act::Click));
+            let hint = out.hint(&self.cur).filter(|_| click).and_then(|i| typing.screen.hint(state, i));
+            match (hit, hint) {
+                (Some(i), _) if click => {
                     self.osk.select(i);
                     press = true;
                 }
+                (_, Some(Act::Line(k))) => keys.push(k),
+                (_, Some(Act::Done)) => keys.push(typing.done),
                 _ => out.point(&self.cur),
             }
         }
@@ -145,23 +149,28 @@ fn ask_screen(
     let (mut line, mut dirty) = (Line::new(text), true);
     // While a passphrase is shown, what drawing it leaves in memory is wiped.
     let mut seen: Option<psboot_rt::Wiping> = None;
+    let hinted = |seen: bool| match (shown, seen) {
+        (true, _) => state,
+        (_, true) => state | bind::SECRET | bind::SEEN,
+        _ => state | bind::SECRET,
+    };
     let draw = |line: &Line, keys: &mut Keys, out: &mut Out, seen: bool| {
         // A passphrase is not copied for its dots.
         let typed = if shown || seen { line.text() } else { String::new() };
-        let (field, more) = match (shown, seen) {
-            (true, _) => (Field::Line(&typed, line.at()), 0),
-            (_, true) => (Field::Seen(&typed, line.at()), bind::SECRET | bind::SEEN),
-            _ => (Field::Secret(line.len(), line.at()), bind::SECRET),
+        let field = match (shown, seen) {
+            (true, _) => Field::Line(&typed, line.at()),
+            (_, true) => Field::Seen(&typed, line.at()),
+            _ => Field::Secret(line.len(), line.at()),
         };
         keys.osk.seen = (!shown).then_some(seen);
-        let hints = bind::LINE.screen.hints(state | more);
+        let hints = bind::LINE.screen.hints(hinted(seen));
         out.line(title, label, note, field, Some(&keys.osk), &keys.cur, &hints);
     };
     let typed = 'ask: loop {
         if dirty {
             draw(&line, &mut keys, &mut out, seen.is_some());
         }
-        let (typed, moved) = keys.read(&mut out, &bind::LINE);
+        let (typed, moved) = keys.read(&mut out, &bind::LINE, hinted(seen.is_some()));
         dirty = moved || !typed.is_empty();
         for k in typed {
             match k {
@@ -213,7 +222,7 @@ pub fn edit_entry(
             let osk = keys.shown.then_some(&keys.osk);
             out.entry(title, head, &lines.text(), lines.at(), &note, osk, &keys.cur, shell);
         }
-        let (typed, moved) = keys.read(&mut out, &bind::ENTRY);
+        let (typed, moved) = keys.read(&mut out, &bind::ENTRY, if shell { bind::SHELL } else { 0 });
         dirty = moved || !typed.is_empty();
         for k in typed {
             match k {
@@ -357,7 +366,7 @@ impl Console {
                 self.draw(Some((&line.text(), line.at())));
             }
             let (out, keys) = self.screen.as_mut()?;
-            let (typed, moved) = keys.read(out, &bind::CONSOLE);
+            let (typed, moved) = keys.read(out, &bind::CONSOLE, 0);
             dirty = moved || !typed.is_empty();
             self.ahead.extend(typed);
             while let Some(k) = self.ahead.pop_front() {

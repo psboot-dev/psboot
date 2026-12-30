@@ -28,7 +28,7 @@ pub enum Action {
     Edit,
     /// `menu_popup term_window`, `menu_popup two_term`: psboot's policy decides.
     Shell,
-    /// The picked item is chosen, as Enter does. Menu entries carry this as their command.
+    /// The picked item is chosen, as Enter does.
     Choose,
     /// `select_menu` (BURG's theme chooser, `t` and F2), `menu_popup theme_menu`: psboot's theme picker.
     Themes,

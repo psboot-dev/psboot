@@ -730,7 +730,7 @@ pub(super) fn foot(picked: Option<&Item>, keys: u8, more: &str) -> String {
 
 /// The boot menu in the theme `b`; `None` when the theme cannot make one. Like [`crate::out::screens::frame`]:
 /// `left` is how much of the countdown is left (none once a key was pressed), `keys` [`bind::MENU`]'s state. A menu
-/// to go back from is the theme's popup over the boot menu when it has `template_submenu` and `template_subitem`.
+/// to go back from is a BURG theme's popup over the boot menu when it has `template_submenu` and `template_subitem`.
 pub(crate) fn frame(
     c: &mut Canvas,
     f: &mut Fonts,
@@ -768,12 +768,7 @@ pub(crate) fn frame(
     // A `list` that cannot hold a menu, which `-list { }` makes it, is none.
     let list = stepped.as_ref().or_else(|| part("list").filter(|_| keys & bind::LIST != 0));
     let back = keys & bind::BACK != 0 && bar.is_none();
-    // A native popup has no place for what the menu is about.
-    let popup = if back && stepped.is_none() && !(native && !cache.about.is_empty()) {
-        Menu::popup(&b.root, &entries).ok()
-    } else {
-        None
-    };
+    let popup = if back && !native { Menu::popup(&b.root, &entries).ok() } else { None };
     // In a native tree the corner tools, the last items, may have their own place.
     let tools = items.iter().position(|it| it.tool).filter(|&n| native && items[n..].iter().all(|it| it.tool));
     let (mut menu, base) = match popup {
@@ -1235,9 +1230,9 @@ pub(crate) fn dialog(
     widgets::hints(c, f, cache, &widgets::Hint::plain(t), mid, keys);
     if let (Shown::Message { answer: true }, Some(n)) = (&typed, d.focus.as_ref().and_then(|p| d.node.at(p)))
         && let Some(enter) = keys.iter().position(|k| k.line(None).1 == "Enter")
+        && let Some(r) = on_screen(&n.laid, s)
     {
-        let p = px(n.laid.outer.intersect(n.laid.clip), s);
-        cache.hints.push((enter, Rect::from(p)));
+        cache.hints.push((enter, r));
     }
     if let Some(n) = input.filter(|_| cache.caps) {
         // At the end of its first line, as psboot's own field has it.

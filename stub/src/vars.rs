@@ -197,19 +197,24 @@ unsafe fn set_in<T>(rt: &RuntimeServices, vendor: &Guid, name: &[u16], value: &[
     }
 }
 
-/// Removes `vendor`'s `name` (with its NUL), whatever its attributes, when it is there.
+/// Removes `vendor`'s `name` (with its NUL), by the attributes it has, when it is there.
 unsafe fn delete(rt: &RuntimeServices, vendor: &Guid, name: &[u16]) -> Result<(), Status> {
-    match unsafe { (rt.set_variable)(name.as_ptr(), vendor, VariableAttributes::empty(), 0, null_mut()) } {
+    let (mut n, mut attr) = (0, VariableAttributes::empty());
+    let _ = unsafe { (rt.get_variable)(name.as_ptr(), vendor, &mut attr, &mut n, null_mut()) };
+    if attr.is_empty() && n > 0 {
+        // Older firmwares say them only with the value.
+        let mut value = alloc::vec![0u8; n];
+        let _ = unsafe { (rt.get_variable)(name.as_ptr(), vendor, &mut attr, &mut n, value.as_mut_ptr()) };
+    }
+    match unsafe { (rt.set_variable)(name.as_ptr(), vendor, attr, 0, null_mut()) } {
         Status::NOT_FOUND => Ok(()),
         s => efi::ok(s),
     }
 }
 
-/// Removes `vendor`'s variable `name`, by the attributes it has, as some firmwares want.
+/// Removes `vendor`'s variable `name`.
 pub unsafe fn erase(st: &SystemTable, vendor: &Guid, name: &str) {
-    if let Some((attr, _)) = unsafe { read_all(st, vendor, name) } {
-        let _ = unsafe { set_as(st, vendor, name, attr, &[]) };
-    }
+    let _ = unsafe { delete(&*st.runtime_services, vendor, &ucs2(name)) };
 }
 
 /// Removes what psboot sets from Linux and systemd-boot for one boot only, when an earlier boot with psboot as the

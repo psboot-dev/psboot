@@ -32,7 +32,7 @@ fn unlock(locked: &[luks::Volume], picked: bool) -> bool {
     if locked.is_empty() {
         return false;
     }
-    let mut note = String::new();
+    let (mut note, mut why) = (String::new(), String::new());
     for _ in 0..3 {
         let names: Vec<String> = locked
             .iter()
@@ -43,16 +43,21 @@ fn unlock(locked: &[luks::Volume], picked: bool) -> bool {
         let ask = if picked { ui::secret } else { ui::secret_or_skip };
         let Some(pass) = ask(title(), &label, &note) else { return false };
         let pass = luks::Secret::new(pass.into_bytes());
-        let mut opened = false;
+        let (mut opened, mut wrong, mut stopped) = (false, false, false);
         for v in locked {
             // A key held down stops trying: a made-up header can make each keyslot take long.
             match v.open(&pass, &ui::key_down) {
-                Ok(o) => opened |= o,
+                Ok(true) => opened = true,
+                Ok(false) => wrong = true,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
                     log!("{}: stopped", v.dev.display());
+                    stopped = true;
                     break;
                 }
-                Err(e) => log!("{}: {e}", v.dev.display()),
+                Err(e) => {
+                    why = format!("{}: {e}", v.dev.display());
+                    log!("{why}");
+                }
             }
         }
         if opened {
@@ -60,10 +65,18 @@ fn unlock(locked: &[luks::Volume], picked: bool) -> bool {
             activate();
             return true;
         }
-        log!("wrong passphrase");
-        note = "Wrong passphrase".into();
+        note = match (stopped, wrong) {
+            (true, _) => "Stopped by a key".into(),
+            (_, false) => {
+                ui::tell(title(), "No volume opened", &why);
+                return false;
+            }
+            _ if why.is_empty() => "Wrong passphrase".into(),
+            _ => format!("No volume opened. {why}"),
+        };
+        log!("{note}");
     }
-    ui::tell(title(), "No volume opened with that passphrase", "");
+    ui::tell(title(), "No volume opened with that passphrase", &why);
     false
 }
 
