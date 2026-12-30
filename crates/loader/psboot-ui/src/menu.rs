@@ -166,6 +166,8 @@ pub struct Menu<'a> {
     pub news: &'a dyn Fn() -> bool,
     /// What a typed key does on what is picked, while the menu is up.
     pub hot: &'a dyn Fn(Hot, usize) -> Typed,
+    /// A line for the menu as it ends with this, for one whose picture stays while what was picked comes.
+    pub leaving: &'a dyn Fn(&Choice) -> Option<String>,
 }
 
 /// How far Left and Right go in a list.
@@ -203,6 +205,7 @@ impl Default for Menu<'_> {
             shell: false,
             news: &|| false,
             hot: &|_, _| Typed::Nothing,
+            leaving: &|_| None,
         }
     }
 }
@@ -378,7 +381,8 @@ impl Keys<'_> {
 
 /// Shows the entries until one is picked, or the menu's seconds go by without input.
 pub fn choose(menu: Menu) -> Choice {
-    let Menu { title, about, entries, row, tools, default, secs, notes, bar, back, shell, news, hot: typed } = menu;
+    let Menu { title, about, entries, row, tools, default, secs, notes, bar, back, shell, news, hot: typed, leaving } =
+        menu;
     let state = hinted(back, shell) | if row { 0 } else { bind::LIST } | if bar().is_some() { bind::CANCEL } else { 0 };
     let n = entries.len();
     let mut items = entries.to_vec();
@@ -544,6 +548,10 @@ pub fn choose(menu: Menu) -> Choice {
         }
     };
     beep::stop();
+    if let Some(line) = leaving(&choice) {
+        let notes: Vec<String> = notes().into_iter().chain([line]).collect();
+        out.draw(title, about, &items, at.sel, None, &notes, None, state, &cur);
+    }
     if matches!(choice, Choice::News(..)) {
         inputs.carry();
         crate::out::keep(out);

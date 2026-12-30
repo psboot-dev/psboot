@@ -628,7 +628,7 @@ case_menu_edit() {
 }
 case_menu_commands() {
     menu c
-    WANT="psboot $LEFT with psboot.open=shell"
+    WANT="psboot $LEFT with psboot.open=shell:$PART/a.conf"
 }
 case_menu_locked() { # a LUKS volume
     menu right,right,ret
@@ -647,7 +647,7 @@ case_menu_plugged() { # a drive that only psboot's Linux boots from, while the m
     setvar LoaderConfigTimeoutOneShot menu-force
     USB="$W/$1/usb" TABLE=""
     os "$USB" u.conf
-    WANT="psboot $ASKED: entries on a disk without a GPT with its menu"
+    WANT="psboot $ASKED: entries on a disk without a GPT with psboot.open=menu:$PART/a.conf"
 }
 case_menu_plugged_entry() { # one whose entry comes before the item picked
     menu left,plug,ret
@@ -689,7 +689,7 @@ case_menu_name() { # one that the kernel's command line does not take as it is
     menu ret
     entry "$E/loader/entries/é.conf" "title 0" "sort-key 0" "linux /none.efi"
     truncate -s 100 "$E/none.efi"
-    WANT="psboot the kernel is no EFI program with its menu"
+    WANT="psboot the kernel is no EFI program with psboot.open=menu"
 }
 case_menu_text() {
     menu ret

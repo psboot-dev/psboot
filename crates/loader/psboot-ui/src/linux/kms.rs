@@ -6,6 +6,7 @@ use drm::buffer::DrmFourcc;
 use drm::control::{ClipRect, Device as ControlDevice, Mode, ResourceHandle, connector, crtc, framebuffer};
 use drm::control::{dumbbuffer::DumbBuffer, property::RawValue};
 use drm::{ClientCapability, Device};
+use psboot_rt::log;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::mem::ManuallyDrop;
@@ -32,6 +33,8 @@ pub struct Kms {
     mode: Mode,
     /// The console's, put back at the end.
     old: Option<framebuffer::Handle>,
+    /// `fb` is on the screen: from the first picture on, what was there before staying until then.
+    lit: bool,
     buf: DumbBuffer,
     /// The buffer's memory, mapped while it is there.
     map: NonNull<u8>,
@@ -139,12 +142,12 @@ impl Kms {
         let fb = card.add_framebuffer(&buf, 24, 32)?;
         let pitch = drm::buffer::Buffer::pitch(&buf) as usize;
         // Unmapped when the buffer goes.
+        // The first picture sets the mode: here only that it may, else the screen is another way's.
+        card.acquire_master_lock()?;
         let mut map = ManuallyDrop::new(card.map_dumb_buffer(&mut buf)?);
         map.fill(0);
         let (len, map) = (map.len(), NonNull::from(map.as_mut()).cast());
-        let k = Kms { card, crtc, conn, mode, old, buf, map, len, pitch, fb, w: w.into(), h: h.into(), turn };
-        k.card.set_crtc(crtc, Some(fb), (0, 0), &[conn], Some(mode))?;
-        Ok(k)
+        Ok(Kms { card, crtc, conn, mode, old, lit: false, buf, map, len, pitch, fb, w: w.into(), h: h.into(), turn })
     }
 
     /// The parts `areas` of `c`, which turned is the mode's size.
@@ -156,6 +159,12 @@ impl Kms {
             .filter(|to| to.w > 0 && to.h > 0)
             .map(|to| ClipRect::new(to.x as u16, to.y as u16, (to.x + to.w) as u16, (to.y + to.h) as u16))
             .collect();
+        if !self.lit {
+            match self.card.set_crtc(self.crtc, Some(self.fb), (0, 0), &[self.conn], Some(self.mode)) {
+                Ok(()) => self.lit = true,
+                Err(e) => log!("no picture through kms: {e}"),
+            }
+        }
         // Drivers that copy to the screen (simpledrm, virtio-gpu, USB) need telling, in one go; ENOSYS elsewhere.
         if !parts.is_empty() {
             let _ = self.card.dirty_framebuffer(self.fb, &parts);
@@ -170,7 +179,7 @@ unsafe impl Send for Kms {}
 /// buffer on screen would turn the output off.
 impl Drop for Kms {
     fn drop(&mut self) {
-        if self.old.is_some() {
+        if self.lit && self.old.is_some() {
             let _ = self.card.set_crtc(self.crtc, self.old, (0, 0), &[self.conn], Some(self.mode));
         }
         let _ = self.card.destroy_framebuffer(self.fb);

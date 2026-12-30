@@ -5,7 +5,7 @@ use super::all::{self, All};
 use super::find::{List, auto, from_top, program};
 use super::load::load;
 use super::{Chosen, Here, Why, beside, other_conf, passing, pick, start, startable, state};
-use crate::console::{Asks, Key, MENU};
+use crate::console::{Asks, Key};
 use crate::file::{File, names};
 use crate::pe::{Pe, loaded};
 use crate::{console, pad, tpm, vars};
@@ -34,13 +34,20 @@ const PAD: Why = "a menu for a game pad";
 /// systemd-boot's watchdog for what it starts, in seconds, and its code.
 const WATCHDOG: (usize, u64) = (5 * 60, 0x10000);
 
-/// psboot.open= for psboot's Linux: what to open first in its menu, or that alone where the kernel's command line does
-/// not take a name as it is.
-fn opening(what: &str) -> &'static [u8] {
-    if !what.bytes().all(|b| b.is_ascii_graphic() && b != b'"') {
-        return MENU;
-    }
-    format!("psboot.open={what}").leak().as_bytes()
+/// psboot.open= for psboot's Linux: what to open first in its menu, of or on the entry `on`, or without that where the
+/// kernel's command line does not take the name as it is.
+fn opening(what: &str, on: Option<&str>) -> &'static [u8] {
+    let word = match on {
+        Some(on) if on.bytes().all(|b| b.is_ascii_graphic() && b != b'"') => format!("{what}:{on}"),
+        Some(_) if [open::BOOT, open::EDIT].contains(&what) => open::MENU.into(),
+        _ => what.into(),
+    };
+    format!("psboot.open={word}").leak().as_bytes()
+}
+
+/// What the menu says as it leaves `title` to psboot's Linux, its picture staying until that draws.
+fn to_come(title: &str) -> String {
+    format!("Opening {title}")
 }
 
 /// An entry as the menu has it.
@@ -254,10 +261,9 @@ impl ui::Keys for Keys<'_> {
 enum Pick {
     /// The entry of this row.
     Boot(usize),
-    Edit(usize),
     Program(usize),
-    /// As [`More::Open`].
-    Open(&'static str, &'static str),
+    /// As [`More::Open`], and the name of the entry it is of or was on ([`Up::name`]).
+    Open(&'static str, &'static str, Option<String>),
     /// The menu again, on the item of this name ([`Up::named`]).
     Again(String),
     /// The same after a new look at the disks: on its default without a name, and with the rest of the countdown.
@@ -326,11 +332,10 @@ pub(super) unsafe fn show(
         held: held.filter(|h| matches!(h, Hot::Entry(_) | Hot::Next(_))),
         ..Default::default()
     };
-    // psboot's Linux shows its menu, for `why`.
-    let give_way = |why: &str| {
-        say("Opening psboot's Linux");
+    // psboot's Linux shows its menu, for `why`, on the entry of this name.
+    let give_way = |why: &str, on: Option<&str>| {
         unsafe { vars::not_direct(st, why) };
-        MENU
+        opening(open::MENU, on)
     };
     loop {
         for (var, to) in
@@ -340,9 +345,10 @@ pub(super) unsafe fn show(
         }
         let m = Up { st, bs, asks, s: &s, version, given, timeout: &timeout, usb: &usb, pad: &pad };
         let (on, at) = match m.menu(core::mem::take(&mut resume)) {
-            Pick::Open(what, title) => return Ok(unsafe { to_linux(st, title, what) }),
-            Pick::Edit(row) => {
-                return Ok(unsafe { to_linux(st, "the editor", &format!("{}:{}", open::EDIT, m.name(row))) });
+            Pick::Open(what, title, on) => {
+                psboot_rt::log!("{}", to_come(title));
+                unsafe { vars::not_direct(st, MENU_LEFT) };
+                return Ok(opening(what, on.as_deref()));
             }
             Pick::Again(on) => {
                 resume = Resume { on: Some(on), ..Default::default() };
@@ -350,12 +356,14 @@ pub(super) unsafe fn show(
             }
             Pick::News(on, secs) => {
                 resume = Resume { on, secs, ..Default::default() };
+                let leave =
+                    |why| Ok(give_way(&unsafe { passing(st, bs, li, asks, key.menu, why) }, resume.on.as_deref()));
                 if pad.get() || unsafe { pad::there(bs) } {
-                    return Ok(give_way(&unsafe { passing(st, bs, li, asks, key.menu, PAD) }));
+                    return leave(PAD);
                 }
                 match unsafe { shown(st, bs, li, asks) } {
                     Ok(new) => s = new,
-                    Err(why) => return Ok(give_way(&unsafe { passing(st, bs, li, asks, key.menu, why) })),
+                    Err(why) => return leave(why),
                 }
                 continue;
             }
@@ -374,13 +382,13 @@ pub(super) unsafe fn show(
             Ok(came) => came,
             Err(why) => {
                 unsafe { vars::not_direct(st, why) };
-                return Ok(opening(&format!("{}:{name}", open::BOOT)));
+                return Ok(opening(open::BOOT, Some(&name)));
             }
         };
         // What came back, or did not start, may have changed anything.
         match unsafe { shown(st, bs, li, asks) } {
             Ok(new) => s = new,
-            Err(_) => return Ok(give_way(&why)),
+            Err(_) => return Ok(give_way(&why, Some(&name))),
         }
         psboot_rt::log!("{why}");
         if status != Status::SUCCESS {
@@ -392,13 +400,6 @@ pub(super) unsafe fn show(
 /// `text` on the screen, until something else draws there.
 fn say(text: &str) {
     drop(ui::busy(TITLE, text, ""));
-}
-
-/// psboot's Linux boots, and opens `what`, which is called `title`.
-unsafe fn to_linux(st: &SystemTable, title: &str, what: &str) -> &'static [u8] {
-    say(&format!("Opening {title}"));
-    unsafe { vars::not_direct(st, MENU_LEFT) };
-    opening(what)
 }
 
 /// The entry at `at` of `s` started: what came of it once it is back, or why it does not start from here.
@@ -445,6 +446,21 @@ unsafe fn booted(
 fn plugged(bs: &BootServices, root: &File) -> bool {
     let psb = |n: &str, is_dir: bool| !is_dir && n.to_lowercase().ends_with(".psb");
     ["\\psboot", "\\psboot\\plugins"].iter().any(|d| names(bs, root, d, psb).is_none_or(|v| !v.is_empty()))
+}
+
+const EDITOR: &str = "the editor";
+const SHELL_TITLE: &str = "the command line";
+const THEMES: &str = "the themes";
+
+/// [`to_come`] for a key that leaves something to psboot's Linux.
+fn leaving(c: &Choice) -> Option<String> {
+    let title = match c {
+        Choice::Edit(_) => EDITOR,
+        Choice::Shell(_) => SHELL_TITLE,
+        Choice::Hot(Hot::Themes, _) => THEMES,
+        _ => return None,
+    };
+    Some(to_come(title))
 }
 
 /// How the menu shows.
@@ -535,7 +551,7 @@ impl Up<'_> {
         let of = |i: usize| match (groups.get(i), does.get(i.wrapping_sub(groups.len()))) {
             (Some(g), _) => Pick::Boot(g.head),
             (_, Some(More::Program(n))) => Pick::Program(*n),
-            (_, Some(More::Open(what, title))) => Pick::Open(what, title),
+            (_, Some(More::Open(what, title))) => Pick::Open(what, title, None),
             _ => Pick::Again(String::new()),
         };
         // As psboot's Linux: an entry's own key held boots that entry. Not Advanced, the last.
@@ -559,13 +575,20 @@ impl Up<'_> {
             shell: commands(self.asks),
             news: &|| self.news(),
             hot: &|h, sel| ui::typed_key(h, sel, &kinds, &keys),
+            leaving: &|c| match c {
+                Choice::Boot(i) | Choice::Waited(i) => match of(*i) {
+                    Pick::Open(_, title, _) => Some(to_come(title)),
+                    _ => None,
+                },
+                c => leaving(c),
+            },
             ..Default::default()
         });
         match choice {
             Choice::Boot(i) | Choice::Waited(i) => of(i),
             Choice::More(i) => groups.get(i).map_or(Pick::Again(name(i)), |g| self.versions(g, &entries[i].title)),
-            Choice::Edit(i) => groups.get(i).map_or(Pick::Again(name(i)), |g| Pick::Edit(g.head)),
-            Choice::Shell(_) => Pick::Open(open::SHELL, "the command line"),
+            Choice::Edit(i) => Pick::Open(open::EDIT, EDITOR, Some(name(i))),
+            Choice::Shell(i) => Pick::Open(open::SHELL, SHELL_TITLE, Some(name(i))),
             Choice::Hot(h, i) => self.ended(h, name(i)),
             // A countdown goes on to its default, as psboot's Linux.
             Choice::News(_, Some(left), _) => Pick::News(None, Some(left)),
@@ -586,12 +609,13 @@ impl Up<'_> {
             back: true,
             shell: commands(self.asks),
             hot: &|h, sel| ui::typed_key(h, sel, &kinds, &keys),
+            leaving: &leaving,
             ..Default::default()
         });
         match choice {
             Choice::Boot(i) => Pick::Boot(g.all[i]),
-            Choice::Edit(i) => Pick::Edit(g.all[i]),
-            Choice::Shell(_) => Pick::Open(open::SHELL, "the command line"),
+            Choice::Edit(i) => Pick::Open(open::EDIT, EDITOR, Some(self.name(g.all[i]))),
+            Choice::Shell(i) => Pick::Open(open::SHELL, SHELL_TITLE, Some(self.name(g.all[i]))),
             Choice::Hot(h, _) => self.ended(h, self.name(g.head)),
             _ => Pick::Again(self.name(g.head)),
         }
@@ -601,7 +625,7 @@ impl Up<'_> {
     fn ended(&self, h: Hot, on: String) -> Pick {
         match h {
             Hot::Help => ui::read(TITLE, "Keys", &ui::keys(commands(self.asks), commands(self.asks))),
-            Hot::Themes => return Pick::Open(open::THEMES, "the themes"),
+            Hot::Themes => return Pick::Open(open::THEMES, THEMES, Some(on)),
             Hot::Status => {
                 let facts = loader::Facts {
                     stands_in: false,
