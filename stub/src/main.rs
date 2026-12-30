@@ -40,7 +40,6 @@ mod wim;
 use addon::Addons;
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 use asks::{Asks, First, MENU, Shows};
 use core::ffi::c_void;
 use core::iter::once;
@@ -129,13 +128,9 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     let sb = efi::enforced(table);
     // Before the drivers and the console mode, which take their time.
     let mut key = (role == Role::Loader).then(|| unsafe { Key::new(table, bs) });
-    let cmdline = this.section(b".cmdline");
-    let own = match given.is_empty() || sb && cmdline.is_some() {
-        true => decode(cmdline.unwrap_or_default()).collect::<Vec<u16>>(),
-        false => given.to_vec(),
-    };
-    let own = String::from_utf16_lossy(&own);
-    let mut asks = (role == Role::Loader).then(|| unsafe { Asks::read(table, bs, li, own, sb, alone) });
+    let (given, own) = unsafe { given_or_own(bs, this, given, sb) }?;
+    let said = String::from_utf16_lossy(if given.is_empty() { own } else { given });
+    let mut asks = (role == Role::Loader).then(|| unsafe { Asks::read(table, bs, li, said, sb, alone) });
     let first = asks.as_ref().map(Asks::first);
     let mut opening =
         key.as_mut().zip(first).and_then(|(k, first)| unsafe { start_option(table, bs, li, k, &first, alone) });
@@ -190,7 +185,7 @@ unsafe fn run(image: Handle, st: *const SystemTable, start: u64) -> Result<Statu
     if opening != Some(MENU) && key.is_some_and(|mut k| unsafe { k.waited(table, bs) }) {
         opening = Some(MENU);
     }
-    let args = unsafe { build_cmdline(bs, this, given, sb, &addons, tree.spin, opening, dir) }?;
+    let args = unsafe { build_cmdline(bs, (given, own), &addons, tree.spin, opening, dir) }?;
     let lead = lead(sb, args.spin);
     // Not named, they reach the next kernel too.
     if !unsafe { vars::added(table, lead) }
@@ -417,23 +412,30 @@ unsafe fn start_option(
     }
 }
 
-/// Under Secure Boot a .cmdline is not overridden.
-#[allow(clippy::too_many_arguments)]
-unsafe fn build_cmdline(
+/// The arguments `given`, or where there are none this image's .cmdline, each as a [`line`]. Under Secure Boot a .cmdline
+/// is not overridden.
+unsafe fn given_or_own(
     bs: &BootServices,
     this: Pe<'static>,
     given: &'static [u16],
     sb: bool,
-    addons: &Addons,
-    spin: bool,
-    start: Option<&'static [u8]>,
-    dir: Option<&'static [u8]>,
-) -> Result<Args, Status> {
+) -> Result<(&'static [u16], &'static [u16]), Status> {
     let cmdline = this.section(b".cmdline");
     let given = if sb && cmdline.is_some() { &[] } else { given };
     let given = unsafe { line(bs, given.len() + 1, once(given.iter().copied())) }?;
     let own = cmdline.filter(|_| given.is_empty());
     let own = unsafe { line(bs, own.map_or(0, <[u8]>::len) + 1, own.into_iter().map(decode)) }?;
+    Ok((given, own))
+}
+
+unsafe fn build_cmdline(
+    bs: &BootServices,
+    (given, own): (&'static [u16], &'static [u16]),
+    addons: &Addons,
+    spin: bool,
+    start: Option<&'static [u8]>,
+    dir: Option<&'static [u8]>,
+) -> Result<Args, Status> {
     let texts = || addons.iter().filter_map(|a| section(a.image, b".cmdline"));
     let addons = unsafe { line(bs, texts().map(|t| t.len() + 1).sum(), texts().map(decode)) }?;
     let named = |t: &[u16]| t.windows(DIR.len()).any(|w| w.iter().zip(DIR).all(|(&a, &b)| a == b as u16));
@@ -503,6 +505,7 @@ fn restart_on_panic() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec::Vec;
 
     #[test]
     fn added_words_go_first_as_the_variable_names_them() {

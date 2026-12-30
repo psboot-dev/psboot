@@ -7,6 +7,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use psboot_formats::bls::Entry;
+use psboot_formats::editor::{self, Line};
 use psboot_formats::loader;
 use uefi_raw::table::boot::BootServices;
 
@@ -49,13 +50,6 @@ pub(super) fn lines(root: &File, of: &(Source, Entry), pass: &[String]) -> Vec<S
     lines
 }
 
-/// `rest` as a file and its arguments. The name of the file there was, `had`, may have spaces.
-fn split<'a>(rest: &'a str, had: &str) -> (&'a str, &'a str) {
-    let same = rest.split_at_checked(had.len()).filter(|(f, more)| *f == had && !more.starts_with(|c: char| c != ' '));
-    let (file, args) = same.or_else(|| rest.split_once(char::is_whitespace)).unwrap_or((rest, ""));
-    (file, args.trim())
-}
-
 /// What `lines` make of the entry `of`; `file`: the path of a file they name on its partition, if it is there.
 pub(super) fn edited(
     of: &(Source, Entry),
@@ -63,18 +57,14 @@ pub(super) fn edited(
     file: impl Fn(&str) -> Option<String>,
 ) -> Result<(Source, Entry), String> {
     let (source, had) = of;
-    let file = |f: &str| file(f).ok_or_else(|| format!("{f}: no such file"));
+    let file = |f: &str| file(f).ok_or_else(|| editor::no_file(f));
     let mut e =
         Entry { linux: String::new(), initrd: vec![], efi: None, uki_url: None, options: vec![], ..had.clone() };
     let (mut boots, mut implied) = (None, false);
-    for l in lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
-        let (word, rest) = l.split_once(char::is_whitespace).map_or((l, ""), |(w, r)| (w, r.trim()));
-        match word {
-            "initrd" if rest.is_empty() => return Err("initrd <file>".into()),
-            "initrd" => e.initrd = rest.split_whitespace().map(file).collect::<Result<_, _>>()?,
-            "linux" | "uki" | "efi" if rest.is_empty() => return Err(format!("{word} <file> [<argument>...]")),
-            "linux" | "uki" | "efi" => {
-                let (f, args) = split(rest, &typed(&source.boots));
+    for l in editor::lines(lines, &WORDS, &typed(&source.boots))? {
+        match l {
+            Line::Initrd(all) => e.initrd = all.into_iter().map(file).collect::<Result<_, _>>()?,
+            Line::Boots(word, f, args) if word != "uki-url" => {
                 let at = file(f)?;
                 e.options = vec![args.to_string()];
                 e.program = word == "efi";
@@ -87,12 +77,10 @@ pub(super) fn edited(
                 }
                 boots = Some(at);
             }
-            "uki-url" if rest.is_empty() => return Err("uki-url <URL> [<argument>...]".into()),
-            "uki-url" => {
-                let (url, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            Line::Boots(_, url, args) => {
                 // Without any the UKI's own.
-                implied = args.trim().is_empty();
-                e.options = if implied { vec![] } else { vec![args.trim().to_string()] };
+                implied = args.is_empty();
+                e.options = if implied { vec![] } else { vec![args.to_string()] };
                 (e.linux, e.program, e.next_boot) = (String::new(), false, false);
                 if had.uki_url.as_deref() != Some(url) {
                     (e.profile, e.profile_id) = (0, None);
@@ -100,10 +88,9 @@ pub(super) fn edited(
                 e.uki_url = Some(url.into());
                 boots = Some(String::new());
             }
-            _ => return Err(format!("{word}: only linux, initrd, uki, uki-url and efi here")),
         }
     }
-    let boots = boots.ok_or("no linux yet")?;
+    let boots = boots.ok_or(editor::NO_LINUX)?;
     Ok((Source { boots, implied, ..source.clone() }, e))
 }
 
@@ -195,9 +182,5 @@ mod tests {
         let (s, e) = edit(&net, &["uki-url http://h/a.efi  a b"]).unwrap();
         assert_eq!((s.implied, &e.options[0][..], e.profile), (false, "a b", 1));
         assert_eq!(edit(&net, &["efi /x.efi"]).unwrap().1.uki_url, None);
-        assert_eq!(
-            [split("/a b", "/a"), split("/ab c", "/a"), split("/a", "/a")],
-            [("/a", "b"), ("/ab", "c"), ("/a", "")]
-        );
     }
 }

@@ -1120,7 +1120,7 @@ case_split_alone_macos_once() {
 case_split_alone_sysfail() { # an update of the firmware that failed: this entry, before the one asked for once
     case_order
     split
-    VARS=(LoaderSysFailReason=firmware-updare-failure LoaderEntrySysFail=old.conf LoaderEntryOneShot=zz.conf)
+    VARS=(LoaderSysFailReason=firmware-update-failure LoaderEntrySysFail=old.conf LoaderEntryOneShot=zz.conf)
     boots old.conf
 }
 case_split_alone_smbios() { # settings that the machine gives, an entry among them

@@ -1,4 +1,5 @@
 use crate::{Picked, Place, Plugin, fail, log, plugins, stop, ui};
+use psboot_formats::programs::{POWEROFF, REBOOT};
 use std::io;
 use std::sync::{Arc, Mutex};
 
@@ -21,8 +22,8 @@ impl Plugin for PowerMenu {
         match place {
             Place::Power => {
                 vec![
-                    item("restart", "Restart", "auto-reboot", ui::Role::Restart),
-                    item("power", "Shut down", "auto-poweroff", ui::Role::PowerOff),
+                    item("restart", "Restart", REBOOT, ui::Role::Restart),
+                    item("power", "Shut down", POWEROFF, ui::Role::PowerOff),
                 ]
             }
             _ => vec![],

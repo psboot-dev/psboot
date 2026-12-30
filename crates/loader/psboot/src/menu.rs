@@ -174,7 +174,7 @@ fn menu(
     let tools = || items(Place::Corner).into_iter().map(|f| f.item).collect();
     let news = || came(&late);
     let kinds = kinds(&shown, &at);
-    let hot = |h, sel| typed_key(h, sel, &at, &kinds);
+    let hot = |h, sel| typed_key(h, sel, &at, &more, &kinds);
     // As in systemd-boot, the one an entry's own key held for the hidden menu stands for boots; else the menu shows.
     if let Some(i) = held.and_then(|h| ui::shortcut(h, default, &kinds[..entries + more.len()])) {
         match (at.get(i), more.get(i.wrapping_sub(entries))) {

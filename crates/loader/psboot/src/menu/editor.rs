@@ -5,16 +5,20 @@ use crate::{Opts, bls, disk, log, plugins, policy, title, typed, ui};
 use psboot_rt::MNT;
 use std::path::Path;
 
-/// An entry as GRUB's editor shows one: `word` (linux, or uki) with `kernel` and the arguments it would boot
-/// with (`now`), then one initrd line naming every initrd; paths as they are on the root on /mnt.
-fn entry_lines(word: &str, kernel: Option<&String>, initrds: &[String], now: &str) -> Vec<String> {
-    let path = |p: &String| match bls::mounted().resolve(p) {
+/// A file of an entry as its editor names it: its path on the root on /mnt.
+fn path(p: &str) -> String {
+    match bls::mounted().resolve(p) {
         Some(f) => format!("/{}", f.strip_prefix(MNT).unwrap_or(&f).display()),
         None => format!("/{}", p.trim_start_matches('/')),
-    };
-    let mut lines: Vec<String> = kernel.map(|f| format!("{word} {} {now}", path(f))).into_iter().collect();
+    }
+}
+
+/// An entry as GRUB's editor shows one: `word` (linux, or uki) with `kernel`, its [`path`], and the arguments it would
+/// boot with (`now`), then one initrd line naming every initrd.
+fn entry_lines(word: &str, kernel: Option<&str>, initrds: &[String], now: &str) -> Vec<String> {
+    let mut lines: Vec<String> = kernel.map(|f| format!("{word} {f} {now}")).into_iter().collect();
     if !initrds.is_empty() {
-        lines.push(format!("initrd {}", initrds.iter().map(path).collect::<Vec<_>>().join(" ")));
+        lines.push(format!("initrd {}", initrds.iter().map(|p| path(p)).collect::<Vec<_>>().join(" ")));
     }
     lines
 }
@@ -27,7 +31,7 @@ pub(super) fn edit(o: &Opts, args: &[String], a: &At) -> Option<Edited> {
         return None;
     }
     let dev = &a.dev;
-    let (title, mut lines) = to_edit(o, args, a)?;
+    let (title, had, mut lines) = to_edit(o, args, a)?;
     log!("editing {title}");
     let console = console();
     let mut note = "For this boot only".to_string();
@@ -36,8 +40,8 @@ pub(super) fn edit(o: &Opts, args: &[String], a: &At) -> Option<Edited> {
         match ui::edit_entry(self::title(), &title, &note, &lines, console.is_some(), &complete) {
             ui::Edited::Boot(l) => {
                 lines = l;
-                let fetched = plugins().iter().try_for_each(|p| p.fetch(dev, &typed::named(&lines)));
-                match fetched.and_then(|()| typed::lines(Some(dev.into()), &lines, !allowed.typed_boot)) {
+                let fetched = plugins().iter().try_for_each(|p| p.fetch(dev, &typed::named(&lines, &had)));
+                match fetched.and_then(|()| typed::lines(Some(dev.into()), &lines, &had, !allowed.typed_boot)) {
                     Ok(edited) => break Some(edited),
                     Err(e) => note = e,
                 }
@@ -59,8 +63,9 @@ pub(super) fn edit(o: &Opts, args: &[String], a: &At) -> Option<Edited> {
     edited
 }
 
-/// Entry `a`'s title and its lines in the editor, its root on /mnt; None, and a note, when it is not there.
-fn to_edit(o: &Opts, args: &[String], a: &At) -> Option<(String, Vec<String>)> {
+/// Entry `a`'s title, its kernel as its line names it, and its lines in the editor, its root on /mnt; None, and a note,
+/// when it is not there.
+fn to_edit(o: &Opts, args: &[String], a: &At) -> Option<(String, String, Vec<String>)> {
     let (list, at) = match crate::entry_on(&a.dev, &a.name, &a.id) {
         Ok(found) => found,
         Err(e) => {
@@ -72,8 +77,9 @@ fn to_edit(o: &Opts, args: &[String], a: &At) -> Option<(String, Vec<String>)> {
     let (c, e) = &list[at];
     let word = if e.linux.is_empty() { "uki" } else { "linux" };
     let now = crate::arguments(o, args, &a.dev, bls::options(e)).0.join(" ");
-    let files = bls::entry_files(e);
-    Some((bls::title(c, e), entry_lines(word, files.first(), &e.initrd, &now)))
+    let had = bls::entry_files(e).first().map(|f| path(f));
+    let lines = entry_lines(word, had.as_deref(), &e.initrd, &now);
+    Some((bls::title(c, e), had.unwrap_or_default(), lines))
 }
 
 /// The editor's shell, with the root on `dev` off /mnt until it ends; false when the root cannot go back.

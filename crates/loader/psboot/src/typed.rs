@@ -4,6 +4,7 @@ use crate::boot::Edited;
 use crate::scratch;
 use psboot_core::{bls, uki};
 use psboot_formats::cpio;
+use psboot_formats::editor::{self, Line};
 use psboot_rt::MNT;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,7 +30,7 @@ impl Typed {
             Some(_) => Path::new(MNT).join(f.trim_start_matches('/')),
             None => PathBuf::from(f),
         };
-        if at.is_file() { Ok(at) } else { Err(format!("{f}: no such file")) }
+        if at.is_file() { Ok(at) } else { Err(editor::no_file(f)) }
     }
 
     /// Drops what `linux`, `initrd` and `uki` named, which was on another root; whether there was any.
@@ -42,24 +43,23 @@ impl Typed {
 
     /// `word`, when it is one of the commands here, with what follows it; None for another. `locked`: under
     /// Secure Boot, when it is refused.
+    #[cfg_attr(not(feature = "commands"), allow(dead_code))]
     pub fn command(&mut self, word: &str, rest: &str, locked: bool) -> Option<Result<(), String>> {
         if !WORDS.contains(&word) {
             return None;
         }
-        Some(if locked { Err(REFUSED.into()) } else { self.take(word, rest) })
+        Some(if locked { Err(REFUSED.into()) } else { editor::line(word, rest, "").and_then(|l| self.take(l)) })
     }
 
-    fn take(&mut self, word: &str, rest: &str) -> Result<(), String> {
-        if word == "initrd" {
-            if rest.trim().is_empty() {
-                return Err("initrd <file>".into());
-            }
+    fn take(&mut self, line: Line) -> Result<(), String> {
+        let (word, file, args) = match line {
             // As GRUB's: one command names every initrd, and replaces what an earlier one named.
-            self.initrd = rest.split_whitespace().map(|f| self.file(f)).collect::<Result<_, _>>()?;
-            return Ok(());
-        }
-        let mut args = rest.split_whitespace();
-        let file = self.file(args.next().ok_or_else(|| format!("{word} <file> [<argument>...]"))?)?;
+            Line::Initrd(all) => {
+                self.initrd = all.into_iter().map(|f| self.file(f)).collect::<Result<_, _>>()?;
+                return Ok(());
+            }
+            Line::Boots(word, file, args) => (word, self.file(file)?, args),
+        };
         self.named = file.clone();
         let kernel = match word {
             "uki" => {
@@ -70,7 +70,7 @@ impl Typed {
             }
             _ => file,
         };
-        self.linux = Some((kernel, args.map(String::from).collect()));
+        self.linux = Some((kernel, args.split_whitespace().map(String::from).collect()));
         Ok(())
     }
 
@@ -79,7 +79,7 @@ impl Typed {
         if locked {
             return Err(REFUSED.into());
         }
-        let (kernel, options) = self.linux.clone().ok_or("no linux yet")?;
+        let (kernel, options) = self.linux.clone().ok_or(editor::NO_LINUX)?;
         let initrd = match &self.initrd[..] {
             [] => no_initrd()?,
             [one] => one.clone(),
@@ -96,25 +96,26 @@ pub(crate) fn no_initrd() -> Result<PathBuf, String> {
     Ok(none)
 }
 
-/// What an entry's lines boot, as its editor has them, each one of the commands here, their files on `root`.
-pub(crate) fn lines(root: Option<PathBuf>, lines: &[String], locked: bool) -> Result<Edited, String> {
+/// What an entry's lines boot, as its editor has them, each one of the commands here, their files on `root`. `had`: the
+/// file its line named, which may have spaces.
+pub(crate) fn lines(root: Option<PathBuf>, lines: &[String], had: &str, locked: bool) -> Result<Edited, String> {
     let mut t = Typed { root, ..Default::default() };
-    for l in lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
-        let (word, rest) = l.split_once(char::is_whitespace).map_or((l, ""), |(w, r)| (w, r.trim()));
-        t.command(word, rest, locked).ok_or_else(|| format!("{word}: only linux, initrd and uki here"))??;
+    for l in editor::lines(lines, &WORDS, had)? {
+        if locked {
+            return Err(REFUSED.into());
+        }
+        t.take(l)?;
     }
     Ok(Edited { files: t.files(locked)?, named: t.named })
 }
 
-/// The files an entry's lines name, as a plugin's `fetch` takes them: every one of an initrd line, the first of
-/// another, whose other words are the kernel's arguments.
-pub(crate) fn named(lines: &[String]) -> Vec<String> {
-    let files = |l: &String| {
-        let mut words = l.split_whitespace();
-        let all = words.next() == Some("initrd");
-        words.take(if all { usize::MAX } else { 1 }).map(String::from).collect::<Vec<_>>()
-    };
-    lines.iter().flat_map(files).collect()
+/// The files an entry's lines name, as a plugin's `fetch` takes them: every one of an initrd line, the one of another.
+pub(crate) fn named(lines: &[String], had: &str) -> Vec<String> {
+    let all = editor::lines(lines, &WORDS, had).into_iter().flatten().flat_map(|l| match l {
+        Line::Initrd(all) => all,
+        Line::Boots(_, file, _) => vec![file],
+    });
+    all.map(String::from).collect()
 }
 
 /// Tab in a line of one of the commands here: the commands, then the file after one, on `root`.
@@ -204,22 +205,30 @@ mod tests {
         let d = dir("lines");
         let (k, i) = (d.join("boot/vmlinuz-2"), d.join("boot/initrd.img"));
         let entry = [format!(" linux {}  quiet rw", k.display()), String::new(), format!("initrd {}", i.display())];
-        assert_eq!(named(&entry), [k.display().to_string(), i.display().to_string()]);
-        let files = (k.clone(), i, vec!["quiet".to_string(), "rw".into()]);
-        assert_eq!(lines(None, &entry, false), Ok(Edited { files, named: k }));
+        assert_eq!(named(&entry, ""), [k.display().to_string(), i.display().to_string()]);
+        let files = (k.clone(), i.clone(), vec!["quiet".to_string(), "rw".into()]);
+        assert_eq!(lines(None, &entry, "", false), Ok(Edited { files, named: k }));
         let two = ["uki /a.efi quiet".to_string(), "initrd /one.img  /two.img".into()];
-        assert_eq!(named(&two), ["/a.efi", "/one.img", "/two.img"]);
+        assert_eq!(named(&two, ""), ["/a.efi", "/one.img", "/two.img"]);
+        // The entry's own kernel by a name with a space, as its line shows it.
+        let spaced = d.join("boot/my os");
+        fs::write(&spaced, "").unwrap();
+        let had = spaced.display().to_string();
+        let own = [format!("linux {had} quiet"), entry[2].clone()];
+        assert_eq!(named(&own, &had)[0], had);
+        let files = (spaced.clone(), i, vec!["quiet".to_string()]);
+        assert_eq!(lines(None, &own, &had, false), Ok(Edited { files, named: spaced }));
         for (bad, why) in [
             ("insmod evil", "insmod: only linux, initrd and uki here"),
             ("linux /no/kernel", "/no/kernel: no such file"),
             ("initrd", "initrd <file>"),
         ] {
-            assert_eq!(lines(None, &[entry[0].clone(), bad.into()], false), Err(why.into()));
+            assert_eq!(lines(None, &[entry[0].clone(), bad.into()], "", false), Err(why.into()));
         }
-        assert_eq!(lines(None, &[], false), Err("no linux yet".into()));
+        assert_eq!(lines(None, &[], "", false), Err("no linux yet".into()));
         // Under Secure Boot an edited entry does not boot, whatever its lines.
-        assert_eq!(lines(None, &entry, true), Err(REFUSED.into()));
-        assert_eq!(lines(None, &[], true), Err(REFUSED.into()));
+        assert_eq!(lines(None, &entry, "", true), Err(REFUSED.into()));
+        assert_eq!(lines(None, &[], "", true), Err(REFUSED.into()));
         fs::remove_dir_all(d).unwrap();
     }
 

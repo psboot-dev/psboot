@@ -3,6 +3,7 @@
 //! setup mode (loader.conf's secure-boot-enroll).
 use crate::bli::{self, Mode};
 use crate::{Picked, Place, Plugin, Power, fail, log, reboot, title, ui};
+use psboot_formats::programs::TO_SETUP;
 use psboot_rt::efivar::{self, GLOBAL, SECURITY_DB};
 use std::fs;
 
@@ -116,7 +117,7 @@ impl Plugin for Firmware {
         match place {
             Place::Power if setup_ui() => {
                 vec![ui::Item {
-                    id: "auto-reboot-to-firmware-setup".into(),
+                    id: TO_SETUP.into(),
                     role: ui::Role::Firmware,
                     ..item("advanced", "Firmware setup".into())
                 }]
