@@ -472,7 +472,7 @@ mod tests {
         assert_eq!(complete(&t, "linux /proc/cmdline /pro"), Vec::<String>::new());
     }
 
-    /// docs/options.md's table has every option and no other; psboot.uefi.entry= is uboot-shim's.
+    /// docs/options.md's table has every option and no other; psboot.uefi.entry= is platforms' uboot-shim's.
     #[cfg(all(feature = "net", feature = "handoff", feature = "uefi"))]
     #[test]
     fn the_table_lists_the_options() {

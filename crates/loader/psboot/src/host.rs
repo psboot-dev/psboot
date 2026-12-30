@@ -99,7 +99,7 @@ pub trait Plugin: Sync {
         None
     }
 
-    /// Whether the machine's UEFI is one psboot runs behind and stands in for (U-Boot's, started by a shim): its
+    /// Whether the machine's UEFI is one psboot runs behind and stands in for (U-Boot's): its
     /// setup is psboot's menu, psboot reports the entries as its boot manager would, and it enrolls no keys.
     fn uefi_stand_in(&self) -> bool {
         false

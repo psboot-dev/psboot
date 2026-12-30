@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2015 # A && B || C: the run fails when either check does
 # A PC, a board and the network by psboot-build's files, a bootc image from a registry and from a drive; bootc's
 # composefs disk.
-if group pc && have "pc, disk-first, psbootctl, bios-pc, bios-installs, board, board-locked, net, net-menu, pxe, https, bootc, bootc-own, live, live-split" PSBOOT_OUT; then
+if group pc && have "pc, disk-first, psbootctl, board, board-locked, net, net-menu, pxe, https, bootc, bootc-own, live, live-split" PSBOOT_OUT; then
     MINIMAL=psboot-$ARCH-minimal
     [ -e "$PSBOOT_OUT/$MINIMAL.initrd" ] || MINIMAL=psboot-$ARCH
     pc_disk
@@ -55,19 +55,6 @@ if group pc && have "pc, disk-first, psbootctl, bios-pc, bios-installs, board, b
                 [ "$stub $late $usb $files" = "$want" ] ||
                 { echo "first-$v: not booted, or disks first, all later, USB, files plugin: $stub $late $usb $files, not $want"; tail -c 4000 "$OUT/first-$v.log"; exit 1; }
         done
-    fi
-    if [ "$ARCH" != aarch64 ] && have bios-pc UBOOT_SHIM; then
-        # A BIOS PC: the MBR starts the shim, whose U-Boot boots the ESP's psboot.efi, which keeps its UEFI.
-        FW=bios-pc run bios-pc "PSBOOT-QEMU-FINAL.*psboot-test=pc-1" "psboot.entry=pc-1"
-        grep -aq "Booting /\\\\EFI\\\\BOOT\\\\$BOOTEFI" "$OUT/bios-pc.log" &&
-            [ "$(grep -acE "efi: EFI v.* by Das U-Boot" "$OUT/bios-pc.log")" -ge 2 ] || { echo "bios-pc: not booted through U-Boot from the ESP"; exit 1; }
-        ! grep -aq "ommand line: .*psboot.disk_first=" "$OUT/bios-pc.log" || { echo "bios-pc: disks first under U-Boot"; exit 1; }
-        # The archive's plugins are its own: in psboot/plugins of the partition it was started from.
-        [ ! -e "$W/zip" ] || told bios-pc "psboot: plugin psboot-$ARCH-files.psb" ||
-            { echo "bios-pc: not the archive's plugins"; grep -aE "psboot: (plugin|its directory|no )" "$OUT/bios-pc.log"; exit 1; }
-        if [ -e "$PSBOOT_OUT/psbootctl-$ARCH" ] || skipped bios-installs "no psbootctl-$ARCH in PSBOOT_OUT"; then
-            bios_installs
-        fi
     fi
     # The serial console's editor and command line: sh, set and save (for the net run), then GRUB's commands boot.
     # SERIAL_KEYS: keys, then the text to wait for and the keys, and so on. First systemd-boot's d, with no EFI
@@ -209,20 +196,16 @@ bootc() { # <name> [<kernel arguments>]
 }
 bootc bootc
 ! have uefi-bootc OVMF || FW=uefi bootc uefi-bootc
-if have uboot-bootc UBOOT_SHIM; then
+if have "uboot-bootc, uboot-other" UBOOT STUB; then
     # Through U-Boot's UEFI: at shutdown the system saves U-Boot's variables in psboot/ on its ESP.
     cp --sparse=always "$BOOTC_DISK" "$W/bootc.img"
-    BOOTC_DISK="$W/bootc.img" SNAPSHOT=off INITRD="$W/psboot-uefi.img" bootc uboot-bootc psboot-test.poweroff
+    BOOTC_DISK="$W/bootc.img" SNAPSHOT=off FW=uboot bootc uboot-bootc psboot-test.poweroff
     grep -aE "efi: EFI v.* by Das U-Boot" "$OUT/uboot-bootc.log" || { echo "uboot-bootc: no UEFI from U-Boot"; exit 1; }
     esp_field() { sfdisk -d "$W/bootc.img" | awk -F'[ ,=]+' -v t="$ESP_TYPE" -v k="$1" \
         '$0 ~ t {for (i = 1; i < NF; i++) if ($i == k) print $(i + 1)}'; }
     esp=$(esp_field start)
     mdir -i "$W/bootc.img@@$((esp * 512))" ::/psboot/ubootefi.var ||
         { echo "uboot-bootc: no ubootefi.var on the ESP"; grep -a "psboot-efivars\|efivars" "$OUT/uboot-bootc.log"; exit 1; }
-    # LoaderDevicePartUUID names the partition psboot was started from: QEMU's -kernel started it from none.
-    mcopy -i "$W/bootc.img@@$((esp * 512))" ::/psboot/ubootefi.var "$W/vars"
-    ! tr -d '\0' < "$W/vars" | grep -aq LoaderDevicePartUUID ||
-        { echo "uboot-bootc: a LoaderDevicePartUUID, though psboot was started from no partition"; exit 1; }
     # The same entry on another drive: the variables still go to the default root, the ESP.
     mkdir "$W/other"
     mcopy -s -i "$W/bootc.img@@$((esp * 512))" ::/EFI ::/loader "$W/other/"
@@ -231,9 +214,9 @@ if have uboot-bootc UBOOT_SHIM; then
     mcopy -s -i "$W/other.img@@1M" "$W/other/EFI" "$W/other/loader" ::/
     mdel -i "$W/bootc.img@@$((esp * 512))" ::/psboot/ubootefi.var
     root=$(sfdisk -J "$W/bootc.img" | jq -r '.partitiontable.partitions | max_by(.size).uuid')
-    BOOTC_DISK="$W/bootc.img" SNAPSHOT=off DRIVE="$W/other.img" INITRD="$W/psboot-uefi.img" \
+    BOOTC_DISK="$W/bootc.img" SNAPSHOT=off DRIVE="$W/other.img" FW=uboot \
         bootc uboot-other "psboot-test.poweroff psboot.entry=other root=PARTUUID=${root,,}"
     mdir -i "$W/bootc.img@@$((esp * 512))" ::/psboot/ubootefi.var ||
         { echo "uboot-other: no ubootefi.var on the ESP"; grep -a "psboot-efivars\|efivars" "$OUT/uboot-other.log"; exit 1; }
-    rm -rf "$W/bootc.img" "$W/vars" "$W/other" "$W/other.img"
+    rm -rf "$W/bootc.img" "$W/other" "$W/other.img"
 fi

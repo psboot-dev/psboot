@@ -23,7 +23,7 @@ pub const TYPED_INITRDS: &str = "/tmp/psboot-typed-initrds";
 pub const LOADER: &str = "/tmp/psboot-loader";
 /// The partition psboot was started from, for its cache.
 pub const CACHE: &str = "/run/psboot-cache";
-/// The ESP image an entry boots on through UEFI.
+/// Under U-Boot, the entry's initrd with what saves its EFI variables.
 #[cfg(feature = "uefi")]
 pub const EFI: &str = "/tmp/psboot-efi";
 /// What a plugin hands over to boot: a unified kernel image's parts, several initrds as one.

@@ -3,8 +3,8 @@
 # there. Screenshots and serial logs land in <out>.
 # Usage: tests/qemu.sh <psboot, static> <dir with boot/vmlinuz-* or (usr/)lib/modules/*/vmlinuz, and the modules> <out>
 # More runs, by what is set:
-#   ARCH=aarch64                          default: this machine's; arm64 runs only uki, dt, dt-direct, uboot-board
-#                                         and the pc group but bios-pc and live-split
+#   ARCH=aarch64                          default: this machine's; arm64 runs only uki, dt, dt-direct, uboot,
+#                                         uboot-once and the pc group but live-split
 #   KVM=1                                 /dev/kvm
 #   OVMF=<OVMF_CODE.fd>                   the firmware starts psboot as a UKI from an ESP
 #   OVMF_SB=<OVMF_CODE secboot.fd>        Secure Boot with the test's key: signed and unsigned kernels, UKIs, plugins
@@ -15,7 +15,7 @@
 #   PSBOOT_OUT=<psboot-build's out>       its files on a PC (OVMF), a board (no UEFI), network, bootc, live runs; with
 #                                         psbootctl-<arch>, psboot installed from Linux by the UKI as a script
 #   HOSTAP=<build/hostap.sh's out>        network boot over Wi-Fi (mac80211_hwsim, hostapd, WPA3)
-#   UBOOT_SHIM=<uefi/build.sh's out>      through U-Boot's UEFI; with PSBOOT_OUT, a BIOS PC's disk
+#   UBOOT=<tests/u-boot.sh's out>         with STUB, under U-Boot's UEFI, which keeps no variables itself
 #   PSBOOT_FILES=<libpsboot_files.so>     the Advanced menu's Boot from file
 #   PSBOOT_WINDOWS=<libpsboot_windows.so> with OVMF, Windows by BootNext (its boot manager a UKI of the test's)
 #   LIMINE=<BOOTX64.EFI>                  with OVMF, a kernel booted by Limine 12

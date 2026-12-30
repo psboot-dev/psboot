@@ -57,54 +57,28 @@ loader_times() { # <name>
     [ -n "$x" ] && [ -n "$y" ] && [ "$y" -gt "$x" ] ||
         { echo "$1: no LoaderTimeInitUSec and later LoaderTimeExecUSec"; grep -a "LoaderTime" "$OUT/$1.log"; exit 1; }
 }
-if [ -n "${UBOOT_SHIM:-}" ] && [ "$ARCH" != aarch64 ]; then
-    # Without UEFI, with the uefi plugin: U-Boot gives the entry UEFI, its initrd the unit that keeps the variables.
-    UEFI_FILES=("dir /usr 755" "dir /usr/lib 755" "dir /usr/lib/psboot 755" "file /usr/lib/psboot/uboot-shim $UBOOT_SHIM 644"
-        "file /usr/lib/psboot/efivars $HERE/../crates/tools/psboot-build/sets/uefi/files/usr/lib/psboot/efivars 644")
-    printf '%s\n' "${UEFI_FILES[@]}" | t cpio > "$W/uefi.cpio"
-    cat "$W/psboot.img" "$W/uefi.cpio" > "$W/psboot-uefi.img"
-fi
-if [ "$ARCH" != aarch64 ] && group misc && have "uboot, wrap, wrap-uki, wrap-more" UBOOT_SHIM; then
-    INITRD="$W/psboot-uefi.img" run uboot "PSBOOT-QEMU-FINAL.*psboot-test=final" "psboot.root=LABEL=kroot"
-    told uboot -E "PSBOOT-QEMU-EFIVARS ExecStart=/bin/sh /usr/lib/psboot/efivars setup boot/psboot UUID=[0-9a-f-]{36}" &&
-        ! told uboot "PSBOOT-QEMU-FINAL.* init=" || { echo "uboot: no efivars unit in the initrd"; exit 1; }
-    grep -aE "efi: EFI v.* by Das U-Boot" "$OUT/uboot.log" || { echo "uboot: no UEFI from U-Boot"; exit 1; }
-    # The shim first, psboot (kernel and initramfs, then a UKI) as its initrd; the entry keeps U-Boot's UEFI.
-    wrap() { # <name> <initrd>
-        KERNEL="$UBOOT_SHIM" INITRD="$2" run "$1" "PSBOOT-QEMU-FINAL.*psboot-test=final" "psboot.root=LABEL=kroot"
-        [ "$(grep -acE "efi: EFI v.* by Das U-Boot" "$OUT/$1.log")" -ge 2 ] && ! told "$1" "booting through UEFI" &&
-            told "$1" "PSBOOT-QEMU-EFIVARS ExecStart=" || { echo "$1: not booted by psboot under U-Boot's UEFI"; exit 1; }
+# Under U-Boot's UEFI, whose variables are in RAM only: the entry has them, and what its system saved is there for the next
+# boot, a one-shot entry for that one alone.
+if group misc && have "uboot, uboot-once" UBOOT STUB; then
+    under_uboot() { # <name>: psboot, then its entry by the UEFI handover, with the unit that saves the variables
+        [ "$(grep -acE "efi: EFI v.* by Das U-Boot" "$OUT/$1.log")" -ge 2 ] ||
+            { echo "$1: psboot and the entry are not both under U-Boot's UEFI"; exit 1; }
+        told "$1" -E "PSBOOT-QEMU-EFIVARS ExecStart=/bin/sh /usr/lib/psboot/efivars setup boot/psboot UUID=[0-9a-f-]{36}" ||
+            { echo "$1: no unit that saves the variables in the initrd"; exit 1; }
+        ! told "$1" -E "efi: .*INITRD=" || { echo "$1: psboot-stub did not start the kernel by its handover entry"; exit 1; }
+        # On x86_64 psboot-stub takes a virtual machine's TSC for no clock.
+        [ "$ARCH" != aarch64 ] || loader_times "$1"
     }
-    cat "$KERNEL" "$W/psboot-uefi.img" > "$W/wrap.rd"
-    wrap wrap "$W/wrap.rd"
-    if [ -n "${STUB:-}" ]; then
-        # Two profiles: "@1" before U-Boot's arguments boots the second, as systemd-stub's.
-        ukify build --efi-arch "$EFI" --profile "ID=second" --output "$W/second.efi" > /dev/null
-        ukify build --efi-arch "$EFI" --stub "$STUB" --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --profile "ID=first" \
-            --join-profile "$W/second.efi" --output "$W/wrap.efi" > /dev/null
-        cat "$W/uefi.cpio" "$W/wrap.efi" > "$W/wrap-uki.rd"
-    else
-        ukify build --efi-arch "$EFI" --linux "$PE" --uname "$KVER" --initrd "$W/psboot-uefi.img" --output "$W/wrap-uki.rd" > /dev/null
-    fi
-    PROFILE="${STUB:+@1 }" wrap wrap-uki "$W/wrap-uki.rd"
-    [ -z "${STUB:-}" ] || told wrap-uki "PSBOOT-QEMU-VAR StubProfile=1" && ! grep -aq "Command line: @1" "$OUT/wrap-uki.log" ||
-        { echo "wrap-uki: not its second profile"; grep -a "PSBOOT-QEMU-VAR\|Command line:" "$OUT/wrap-uki.log"; exit 1; }
-    [ -z "${STUB:-}" ] || loader_times wrap-uki
-    if [ -n "${STUB:-}" ] && told wrap-uki -E "efi: .*INITRD="; then
-        echo "wrap-uki: psboot-stub did not start the kernel by its handover entry" && exit 1
-    fi
-    if have wrap-more STUB; then
-        # An archive, the UKI, then a compressed archive with zeros to a multiple of 4: the shim moves the first
-        # behind the rest, and the UKI's kernel unpacks both after its own initrd.
-        ukify build --efi-arch "$EFI" --stub "$STUB" --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --output "$W/more.efi" > /dev/null
-        echo "file /psboot-test-more-cpio $W/init 644" | t cpio > "$W/more.cpio"
-        printf '%s\n' "${UEFI_FILES[@]}" "file /psboot-test-more-zstd $W/init 644" | t cpio | zstd -q > "$W/more.zst"
-        truncate -s $((($(stat -c %s "$W/more.zst") + 3) / 4 * 4)) "$W/more.zst"
-        cat "$W/more.cpio" "$W/more.efi" "$W/more.zst" > "$W/wrap-more.rd"
-        wrap wrap-more "$W/wrap-more.rd"
-        told wrap-more "PSBOOT-QEMU-MORE cpio" && told wrap-more "PSBOOT-QEMU-MORE zstd" ||
-            { echo "wrap-more: not both archives around the UKI"; grep -a "PSBOOT-QEMU-MORE\|Initramfs\|junk" "$OUT/wrap-more.log"; exit 1; }
-    fi
+    cp "$W/root.img" "$W/root.kept"
+    FW=uboot run uboot "PSBOOT-QEMU-FINAL.*psboot-test=final" "psboot.root=LABEL=kroot psboot-test.once=old-counted.conf"
+    under_uboot uboot
+    told uboot "PSBOOT-QEMU-SAVED" || { echo "uboot: the variables were not saved"; exit 1; }
+    FW=uboot NOMENU=1 run uboot-once "PSBOOT-QEMU-FINAL.*psboot-test=counted" "psboot.root=LABEL=kroot"
+    under_uboot uboot-once
+    debugfs -R "cat /boot/psboot/ubootefi.var" "$W/root.img" 2> /dev/null | tr -d '\0' > "$W/vars"
+    grep -aq LoaderEntries "$W/vars" && ! grep -aq LoaderEntryOneShot "$W/vars" ||
+        { echo "uboot-once: the file is not the saved one without its one-shot entry"; exit 1; }
+    mv "$W/root.kept" "$W/root.img"
 fi
 if [ "$ARCH" != aarch64 ] && group uefi && have tpm OVMF STUB; then
     # A TPM: psboot measures the UKI it boots as systemd-stub does, so PCR 11 is what systemd-measure predicts.
@@ -227,14 +201,6 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-adva
     told tpm-kexec "psboot: booting" && ! told tpm-kexec "psboot: Restarting" &&
         [ "$(pcrs tpm-direct | head -1)" != "$(pcrs tpm-kexec | head -1)" ] || { echo "tpm-kexec: not by a kexec"; exit 1; }
     echo "tpm-restart: $(pcrs tpm-restart | tr '\n' ' ')"
-fi
-if [ "$ARCH" = aarch64 ] && group misc && have uboot-board UBOOT_SHIM; then
-    # A board that boots a Linux kernel: the shim's U-Boot boots its initrd, psboot's UKI, and the entry keeps UEFI.
-    ukify build --efi-arch "$EFI" ${STUB:+--stub "$STUB"} --linux "$PE" --uname "$KVER" --initrd "$W/psboot.img" --output "$W/board.efi" > /dev/null
-    KERNEL="$UBOOT_SHIM" INITRD="$W/board.efi" run uboot-board "PSBOOT-QEMU-FINAL.*psboot-test=final" "psboot.root=LABEL=kroot"
-    [ "$(grep -acE "efi: EFI v.* by Das U-Boot" "$OUT/uboot-board.log")" -ge 2 ] ||
-        { echo "uboot-board: not booted by psboot under U-Boot's UEFI"; exit 1; }
-    [ -z "${STUB:-}" ] || loader_times uboot-board
 fi
 if [ "$ARCH" != aarch64 ] && group uefi && have logo OVMF; then
     # By default the firmware's logo stays as OVMF drew it, the log over it from the top left, for the entry's kernel.

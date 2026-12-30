@@ -42,7 +42,7 @@ install = ["dep:psboot-images"]
 # menu: stored on a drive with live files (psboot-install's store --live), booted with psboot's live /init (the bootc
 # set's or the live set's), its root read from the drive.
 live = ["dep:psboot-images"]
-# Entries booted with UEFI, through U-Boot behind a shim.
+# U-Boot's EFI variables kept from boot to boot.
 uefi = ["dep:psboot-uboot"]
 
 [dependencies]

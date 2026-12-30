@@ -338,26 +338,22 @@ pub(crate) fn launch(mut b: Boot) -> ! {
         log!("extra kernel arguments: {}", b.extra.join(" "));
     }
     each(|p| p.boot(&b));
-    exec_boot(&b, &b.kernel, &b.initrd, &b.options.join(" "))
+    exec_boot(&b, &b.initrd, &b.options.join(" "))
 }
 
-/// Kexecs `b` as these files, which a plugin may have made of its own.
-pub(crate) fn exec_boot(b: &Boot, kernel: &Path, initrd: &Path, cmdline: &str) -> ! {
+/// Kexecs `b` with this initrd and command line, which a plugin may have added to.
+pub(crate) fn exec_boot(b: &Boot, initrd: &Path, cmdline: &str) -> ! {
     late_key_menu();
-    // Not through a shim, whose U-Boot starts the entry's kernel only later.
-    let own = kernel == b.kernel;
     let staged =
         |f: &Path, name| measure::staged(f, name).unwrap_or_else(|e| failed_boot(format!("{}: {e}", f.display())));
-    let (loaded, initrd) = (staged(kernel, scratch::KERNEL), staged(initrd, scratch::INITRD));
-    let loaded = checked(b, kernel, loaded);
+    let (loaded, initrd) = (staged(&b.kernel, scratch::KERNEL), staged(initrd, scratch::INITRD));
+    let loaded = checked(b, &b.kernel, loaded);
     let measured = || b.stub.loaded(&loaded, &initrd, cmdline);
     let before = || {
         device_wait();
         stop();
         forget_volumes(b);
-        if own {
-            bli::exec_time();
-        }
+        bli::exec_time();
     };
     let let_go = std::cell::Cell::new(false);
     let last = || {
@@ -378,7 +374,7 @@ pub(crate) fn exec_boot(b: &Boot, kernel: &Path, initrd: &Path, cmdline: &str) -
         failed_boot(format!(
             "kexec refused {} ({err}): the kernel is locked down (Secure Boot) and loads only kernels signed by \
              a key it trusts: built in, in the firmware's db, or in shim's MOK list{}",
-            kernel.display(),
+            b.kernel.display(),
             way_out(b)
         ));
     }
@@ -414,8 +410,7 @@ fn forget_volumes(_b: &Boot) {
     }
 }
 
-/// The copies of an initrd made for a boot through UEFI, of this boot or of one that failed, go too: they have the
-/// passphrases it had.
+/// The copy of an initrd made under U-Boot, of this boot or of one that failed, goes too: it has the passphrases it had.
 #[cfg(feature = "luks")]
 fn forget_wrapped() {
     #[cfg(feature = "uefi")]
