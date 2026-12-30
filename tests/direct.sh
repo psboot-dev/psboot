@@ -872,6 +872,17 @@ case_split_alone_returns() { # what ends at once: its menu
     split
     boots b.conf
 }
+case_split_alone_loader() { # Windows, without a boot option of its own
+    case_menu_windows
+    split
+}
+case_split_alone_loader_usb() { # by its id, on another disk
+    case_order
+    entry "$E/loader/loader.conf" "default auto-windows"
+    USB="$W/$1/usb"
+    loader "$USB" EFI/Microsoft/Boot/bootmgfw.efi "EFI program (psboot)"
+    split
+}
 case_menu_text() {
     menu ret
     entry "$E/psboot/config" "psboot.ui=text"
