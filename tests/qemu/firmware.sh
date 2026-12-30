@@ -177,7 +177,7 @@ if [ "$ARCH" != aarch64 ] && group uefi && have "tpm-direct, tpm-menu, stub-adva
         { echo "stub-boot: a second menu, or not by psboot's Linux"; exit 1; }
     # Settings: a wait of 10 s and entry c as the default.
     steps="left,ret;psboot: the menu goes on from psboot-stub's:end,up,ret;psboot: Settings:ret,home,down,down,down,ret"
-    steps+=";psboot: menu: 10 seconds:down,ret,end,ret;psboot: default: c.conf:esc,esc,left,ret"
+    steps+=";psboot: menu: 10 seconds:down,ret,end,ret;psboot: default: c.conf:esc,esc,left,left,ret"
     WANT=c restart_run settings "$D/plain.img" LoaderConfigTimeoutOneShot 60 "$steps"
     # A menu that always shows, with a drive that the firmware does not read: a restart too, but for a plugin none.
     echo "timeout 60" > "$D/loader.conf"
