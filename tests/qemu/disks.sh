@@ -279,6 +279,8 @@ umount /sysroot
 mkdir -p /dev/disk/by-partuuid && ln -s /dev/vda1 /dev/disk/by-partuuid/6b6f6f74-0000-4000-8000-000000000001
 cat /part > /sys/firmware/efi/efivars/LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 /usr/local/bin/psbootctl update /psboot.efi | sed 's/^/PSBOOTCTL-UPDATE /'
+# The serial port sends it first.
+sleep 1
 poweroff -f
 EOF
     echo LOGO=ctl > "$d/os-release" && printf '\211PNG' > "$d/logo.png"
