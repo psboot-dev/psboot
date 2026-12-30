@@ -196,6 +196,8 @@ pub fn make_split(dir: &Path, reference: &str, digest: &str, free: Option<u64>, 
         fs::remove_dir_all(&done).map_err(io(&done))?;
     }
     fs::create_dir_all(&part).map_err(io(&part))?;
+    // Into room a file deleted just before leaves, ext4 can write zeros and say nothing (Linux 7.0 on, ea96cb5c4ae3).
+    sync(dir)?;
     let r = write(dir, &part, &image, reference, digest, most, free);
     if let Err(e) = r {
         let _ = fs::remove_dir_all(&part);
@@ -206,11 +208,17 @@ pub fn make_split(dir: &Path, reference: &str, digest: &str, free: Option<u64>, 
     }
     fs::rename(&part, &done).map_err(io(&part))?;
     // The names too: a drive pulled now has live, not live.part.
+    sync(dir)?;
+    log(&format!("live files for {reference}: {}", done.display()));
+    Ok(())
+}
+
+/// The file system `dir` is on, synced.
+fn sync(dir: &Path) -> Res {
     let d = File::open(dir).map_err(io(dir))?;
     if unsafe { libc::syncfs(d.as_raw_fd()) } != 0 {
         return Err(format!("syncing {}: {}", dir.display(), std::io::Error::last_os_error()));
     }
-    log(&format!("live files for {reference}: {}", done.display()));
     Ok(())
 }
 
