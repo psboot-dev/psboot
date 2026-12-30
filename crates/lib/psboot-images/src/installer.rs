@@ -25,7 +25,7 @@ pub struct Words {
 }
 
 /// psboot's menu's way to store an image on a USB drive.
-pub const MENU_DOWNLOAD: &str = "psboot's \"Download to a USB drive\" in Install from bootc";
+const MENU_DOWNLOAD: &str = "psboot's \"Download to a USB drive\" in Install from bootc";
 
 impl Words {
     /// psboot-install's own.

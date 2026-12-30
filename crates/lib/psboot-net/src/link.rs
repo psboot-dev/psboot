@@ -4,6 +4,7 @@ use crate::url::{self, Bad};
 use std::{
     fs, io,
     net::Ipv4Addr,
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::Path,
     sync::Mutex,
     thread::sleep,
@@ -254,10 +255,8 @@ fn ioctl(req: libc::Ioctl, arg: *mut libc::c_void) -> io::Result<()> {
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
-    let r = unsafe { libc::ioctl(fd, req, arg) };
-    let e = io::Error::last_os_error();
-    unsafe { libc::close(fd) };
-    if r < 0 { Err(e) } else { Ok(()) }
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    if unsafe { libc::ioctl(fd.as_raw_fd(), req, arg) } < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
 fn addressed(i: &str) -> bool {
@@ -293,24 +292,6 @@ fn set_addr(i: &str, req: libc::c_ulong, a: Ipv4Addr) -> io::Result<()> {
     ioctl(req as _, (&raw mut r).cast())
 }
 
-/// struct rtentry, which the libc crate has for musl only; its sockaddrs as the sockaddr_ins they hold.
-#[repr(C)]
-struct RtEntry {
-    pad1: libc::c_ulong,
-    dst: libc::sockaddr_in,
-    gateway: libc::sockaddr_in,
-    genmask: libc::sockaddr_in,
-    flags: libc::c_ushort,
-    pad2: libc::c_short,
-    pad3: libc::c_ulong,
-    pad4: *mut libc::c_void,
-    metric: libc::c_short,
-    dev: *mut libc::c_char,
-    mtu: libc::c_ulong,
-    window: libc::c_ulong,
-    irtt: libc::c_ushort,
-}
-
 /// Whether `r` is in the subnet of `l`.
 fn on_link(l: &Lease, r: Ipv4Addr) -> bool {
     (u32::from(l.ip) ^ u32::from(r)) & u32::from(l.mask) == 0
@@ -327,21 +308,11 @@ fn default_route(i: &str, l: &Lease, via: Ipv4Addr) -> io::Result<()> {
 
 fn route(i: &str, dst: Ipv4Addr, mask: Ipv4Addr, via: Ipv4Addr, kind: libc::c_ushort) -> io::Result<()> {
     let mut dev = ifreq(i).ifr_name;
-    let mut rt = RtEntry {
-        pad1: 0,
-        dst: sin(dst),
-        gateway: sin(via),
-        genmask: sin(mask),
-        flags: libc::RTF_UP | kind,
-        pad2: 0,
-        pad3: 0,
-        pad4: std::ptr::null_mut(),
-        metric: 0,
-        dev: dev.as_mut_ptr(),
-        mtu: 0,
-        window: 0,
-        irtt: 0,
-    };
+    // A sockaddr is as big as a sockaddr_in.
+    let addr = |a| unsafe { std::mem::transmute::<libc::sockaddr_in, libc::sockaddr>(sin(a)) };
+    let mut rt: libc::rtentry = unsafe { std::mem::zeroed() };
+    (rt.rt_dst, rt.rt_gateway, rt.rt_genmask) = (addr(dst), addr(via), addr(mask));
+    (rt.rt_flags, rt.rt_dev) = (libc::RTF_UP | kind, dev.as_mut_ptr());
     match ioctl(libc::SIOCADDRT as _, (&raw mut rt).cast()) {
         Err(e) if e.raw_os_error() == Some(libc::EEXIST) => Ok(()),
         r => r,

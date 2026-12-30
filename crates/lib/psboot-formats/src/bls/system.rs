@@ -41,9 +41,9 @@ impl System {
     }
 }
 
-/// What names the system that starts with `options` in a file's name, for what psbootctl keeps of it: its root= as it is
-/// there, else `auto`'s, its subvolume and its ostree stateroot, in lower case as FAT knows no other, and a hash of them as
-/// they are. None for one on no disk of its own.
+/// What names the system that starts with `options` in a file's name, for what psbootctl keeps of it: its root= as it
+/// is there, else `auto`'s, its subvolume and its ostree stateroot, in lower case as FAT knows no other, and a hash of
+/// them as they are. None for one on no disk of its own.
 pub fn kept_as(options: &[String], auto: impl FnOnce() -> Option<String>) -> Option<String> {
     let root = root_of(options).map(String::from).or_else(auto).filter(|r| on_disk(r))?;
     let all = [root, subvol(options), stateroot(options).unwrap_or_default().into()];

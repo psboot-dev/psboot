@@ -75,19 +75,10 @@ pub fn usb_size(conf: &str) -> Result<Option<u64>, String> {
     get(conf, USB_SIZE).map(|s| s.parse().map_err(|_| format!("{USB_SIZE}={s}: not a size in bytes"))).transpose()
 }
 
-/// [`USB_DATA_GIB`], 0 without one.
-pub fn usb_data_gib(conf: &str) -> Result<u64, String> {
-    let gib =
-        get(conf, USB_DATA_GIB).map(|g| g.parse::<u64>().map_err(|_| format!("{USB_DATA_GIB}={g}: not a number")));
-    Ok(gib.transpose()?.unwrap_or(0))
-}
-
-/// [`SIZE_GIB`]: bytes.
-pub fn size_gib(conf: &str) -> Result<Option<u64>, String> {
-    let gib = |g: &str| {
-        g.parse::<u32>().ok().filter(|&g| g > 0).ok_or_else(|| format!("{SIZE_GIB}={g}: not a number of GiB"))
-    };
-    get(conf, SIZE_GIB).map(|g| gib(g).map(|g| u64::from(g) << 30)).transpose()
+/// [`USB_DATA_GIB`] or [`SIZE_GIB`], `key`: bytes.
+pub fn gib(conf: &str, key: &str) -> Result<Option<u64>, String> {
+    let bytes = |g: &str| g.parse::<u32>().ok().filter(|&g| g > 0).map(|g| u64::from(g) << 30);
+    get(conf, key).map(|g| bytes(g).ok_or_else(|| format!("{key}={g}: not a number of GiB"))).transpose()
 }
 
 /// [`DRIVE`] and [`DRIVE_SIZE`]: both or neither.
@@ -126,13 +117,10 @@ pub fn check(key: &str, v: &str) -> Result<(), String> {
             Err(format!("label {v}: up to {} letters, digits, -, _ or .", XFS.label_max))
         }
         DRIVE if v.contains('/') || v.starts_with('.') => Err(format!("drive {v}: a disk's name, as sda")),
-        USB_DATA_GIB if !v.parse::<u32>().is_ok_and(|g| g > 0) => {
-            Err(format!("data partition {v}: a whole number of GiB"))
-        }
         ROOT_PART | HOME_PART if v.len() != 36 || !v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') => {
             Err(format!("{key} {v}: a partition's GUID"))
         }
-        SIZE_GIB => size_gib(&format!("{SIZE_GIB}={v}")).map(drop),
+        USB_DATA_GIB | SIZE_GIB => gib(&format!("{key}={v}"), key).map(drop),
         ESP if !v.starts_with("/dev/") || v.contains("..") || v.contains(char::is_whitespace) => {
             Err(format!("esp {v}: a partition's device, as /dev/nvme0n1p4"))
         }
@@ -320,12 +308,12 @@ mod tests {
         assert_eq!(usb_size("usb_size=32017047552\n"), Ok(Some(32017047552)));
         assert_eq!(usb_size("image=x\n"), Ok(None));
         assert_eq!(usb_size("usb_size=32G\n"), Err("usb_size=32G: not a size in bytes".into()));
-        assert_eq!(usb_data_gib("usb_data_gib=64\n"), Ok(64));
-        assert_eq!(usb_data_gib(""), Ok(0));
-        assert_eq!(usb_data_gib("usb_data_gib=6.5\n"), Err("usb_data_gib=6.5: not a number".into()));
-        assert_eq!(size_gib("size_gib=64\n"), Ok(Some(64 << 30)));
-        assert_eq!(size_gib("image=x\n"), Ok(None));
-        assert_eq!(size_gib("size_gib=0\n"), Err("size_gib=0: not a number of GiB".into()));
+        assert_eq!(gib("usb_data_gib=64\n", USB_DATA_GIB), Ok(Some(64 << 30)));
+        assert_eq!(gib("usb_data_gib=6.5\n", USB_DATA_GIB), Err("usb_data_gib=6.5: not a number of GiB".into()));
+        assert_eq!(gib("usb_data_gib=17179869184\n", USB_DATA_GIB).ok(), None, "no size that a shift loses");
+        assert_eq!(gib("size_gib=64\n", SIZE_GIB), Ok(Some(64 << 30)));
+        assert_eq!(gib("image=x\n", SIZE_GIB), Ok(None));
+        assert_eq!(gib("size_gib=0\n", SIZE_GIB), Err("size_gib=0: not a number of GiB".into()));
         assert_eq!(check(SIZE_GIB, "1.5"), Err("size_gib=1.5: not a number of GiB".into()));
     }
 
@@ -357,7 +345,7 @@ mod tests {
         assert_eq!(check(LABEL, "a b"), Err("label a b: up to 12 letters, digits, -, _ or .".into()));
         assert_eq!(check(FILESYSTEM, "zfs"), Err("filesystem zfs: ext4, btrfs or xfs".into()));
         assert_eq!(check(BACKEND, "x"), Err("backend x: ostree or composefs".into()));
-        assert_eq!(check(USB_DATA_GIB, "0"), Err("data partition 0: a whole number of GiB".into()));
+        assert_eq!(check(USB_DATA_GIB, "0"), Err("usb_data_gib=0: not a number of GiB".into()));
         assert_eq!(check(USB_DATA_GIB, "64"), Ok(()));
         assert_eq!(check(IMAGE, "a\nb"), Err("image has a line break".into()));
         assert_eq!(check(FILESYSTEM, ""), Ok(()));

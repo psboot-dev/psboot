@@ -31,6 +31,14 @@ impl Deployment {
         }
     }
 
+    /// What an entry's `options` boot: the checkout its ostree= links to under `sysroot`, or its composefs= digest.
+    pub(crate) fn booted_by(options: &str, sysroot: &Path) -> Option<Deployment> {
+        match crate::Deployment::of(options)? {
+            crate::Deployment::Ostree(link) => Some(Deployment::Ostree(checkout(sysroot, &link)?)),
+            crate::Deployment::Composefs(v) => composefs(&v),
+        }
+    }
+
     pub fn named(id: &str) -> Option<Deployment> {
         match id.split_once('/') {
             Some((stateroot, name)) => ostree(stateroot, name),
@@ -41,7 +49,7 @@ impl Deployment {
     pub fn there(&self) -> bool {
         match self {
             Deployment::Ostree(p) => p.is_dir(),
-            Deployment::Composefs(v) => Path::new(SYSROOT).join(crate::IMAGES).join(v).is_file(),
+            Deployment::Composefs(v) => Path::new(SYSROOT).join(crate::layout::IMAGES).join(v).is_file(),
         }
     }
 }
@@ -67,12 +75,9 @@ fn pick_in(status: &Json) -> Option<Deployment> {
 /// What the default entry on the root `top` boots, and whether that is the running deployment (its root is `root`,
 /// its command line `cmdline`). None with no entry of a deployment to go by. The default entry is bootc's: the
 /// first in psboot's order, whatever psboot.entry= or a saved default pick.
-pub fn by_entries(top: &Path, sysroot: &Path, root: &Path, cmdline: &str) -> Option<(Deployment, bool)> {
+fn by_entries(top: &Path, sysroot: &Path, root: &Path, cmdline: &str) -> Option<(Deployment, bool)> {
     let options = Mounted(top).entries().first()?.1.options.join(" ");
-    let d = match crate::Deployment::of(&options)? {
-        crate::Deployment::Ostree(link) => Deployment::Ostree(checkout(sysroot, &link)?),
-        crate::Deployment::Composefs(v) => composefs(&v)?,
-    };
+    let d = Deployment::booted_by(&options, sysroot)?;
     let running = match &d {
         Deployment::Ostree(p) => {
             let id = |p: &Path| fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
@@ -95,7 +100,7 @@ pub fn default_entry() -> Option<(Deployment, bool)> {
 
 /// The checkout an `ostree=` link under `sysroot` leads to: None unless that is a deployment,
 /// `ostree/deploy/<stateroot>/deploy/<name>` under `sysroot`.
-pub(crate) fn checkout(sysroot: &Path, link: &str) -> Option<PathBuf> {
+fn checkout(sysroot: &Path, link: &str) -> Option<PathBuf> {
     let real = fs::canonicalize(sysroot.join(link.trim_start_matches('/'))).ok()?;
     let deploy = fs::canonicalize(sysroot.join(crate::DEPLOY)).ok()?;
     let parts: Vec<_> = real.strip_prefix(deploy).ok()?.iter().collect();
@@ -110,7 +115,7 @@ fn composefs(verity: &str) -> Option<Deployment> {
 /// A stateroot's deployment `<checksum>.<serial>`; None when a name would lead elsewhere.
 fn ostree(stateroot: &str, name: &str) -> Option<Deployment> {
     let (sum, serial) = name.rsplit_once('.')?;
-    let ok = crate::plain(stateroot) && composefs(sum).is_some() && serial.parse::<u32>().is_ok();
+    let ok = crate::layout::plain(stateroot) && composefs(sum).is_some() && serial.parse::<u32>().is_ok();
     ok.then(|| Deployment::Ostree(Path::new(SYSROOT).join(crate::DEPLOY).join(stateroot).join("deploy").join(name)))
 }
 
@@ -170,7 +175,7 @@ pub fn open(deployment: Deployment, at: &Path) -> Option<Next> {
             root.is_dir().then_some(Next { deployment, root, mounts: vec![] })
         }
         Deployment::Composefs(d) => {
-            let image = Path::new(SYSROOT).join(crate::IMAGES).join(d).to_string_lossy().into_owned();
+            let image = Path::new(SYSROOT).join(crate::layout::IMAGES).join(d).to_string_lossy().into_owned();
             let (meta, root) = (at.join("meta"), at.join("root"));
             let mut next = Next { deployment, root: root.clone(), mounts: vec![] };
             if !mount(&["-t", "erofs", "-o", "ro,loop", &image], &meta) {
@@ -178,8 +183,8 @@ pub fn open(deployment: Deployment, at: &Path) -> Option<Next> {
                 return None;
             }
             next.mounts.push(meta.clone());
-            let objects = Path::new(SYSROOT).join(crate::OBJECTS);
-            let o = format!("ro,{},{}", crate::OVERLAY, crate::lower(&meta, &objects));
+            let objects = Path::new(SYSROOT).join(crate::layout::OBJECTS);
+            let o = format!("ro,{},{}", crate::layout::OVERLAY, crate::layout::lower(&meta, &objects));
             if !mount(&["-t", "overlay", "overlay", "-o", &o], &root) {
                 log!("{image}: overlay not mounted");
                 return None;

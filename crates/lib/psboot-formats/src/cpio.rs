@@ -57,13 +57,13 @@ fn head(b: &mut Vec<u8>, ino: u32, name: &str, mode: u32, len: u64, rdev: (u32, 
 }
 
 /// The header and name of an entry of `len` bytes, padded, for data too large to hold in memory: the data, padded
-/// to 4, is the caller's to put after it. Errors as [`write`].
+/// to 4, is the caller's to put after it. Errors as [`write()`].
 pub fn header_of(name: &str, mode: u32, len: u64) -> io::Result<Vec<u8>> {
     header_as(0, name, mode, len)
 }
 
 /// [`header_of`] entry `ino`.
-pub fn header_as(ino: u32, name: &str, mode: u32, len: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn header_as(ino: u32, name: &str, mode: u32, len: u64) -> io::Result<Vec<u8>> {
     let mut b = vec![];
     head(&mut b, ino, name, mode, len, (0, 0))?;
     Ok(b)

@@ -658,7 +658,7 @@ mod tests {
         c.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
         assert!(c.wait().unwrap().success());
         let start = std::fs::read(&img).unwrap();
-        for t in [table(&img, 512), in_image(&start[..1 << 20]).unwrap()] {
+        for t in [table(&img, 512), at_start(&start[..1 << 20], 512).unwrap()] {
             assert_eq!(t.len(), 2);
             assert_eq!(
                 (t[0].n, t[0].kind.as_str(), t[0].uuid.as_str(), t[0].name.as_str()),
@@ -667,8 +667,8 @@ mod tests {
             assert_eq!((t[1].n, t[1].kind.as_str(), t[1].name.as_str()), (2, ESP, "esp"));
             assert_eq!((t[0].first_lba, t[0].last_lba, t[1].first_lba), (2048, 6143, 6144));
         }
-        assert!(in_image(&start[..1024]).is_none());
-        assert!(in_image(&[0; 4096]).is_none());
+        assert!(at_start(&start[..1024], 512).is_none());
+        assert!(at_start(&[0; 4096], 512).is_none());
         let mut h = start[512..1024].to_vec();
         assert_eq!(header(&h).map(|h| (h.n, h.size, h.crc.is_some())), Some((128, 128, true)));
         put(&mut h, 84, 0xffff_ffff, 4);
@@ -678,7 +678,7 @@ mod tests {
         let f = File::options().read(true).write(true).open(&img).unwrap();
         let names = || table(&img, 512).iter().map(|e| e.name.clone()).collect::<Vec<_>>();
         f.write_all_at(b"X", 2 * 512 + 56).unwrap();
-        assert!(in_image(&std::fs::read(&img).unwrap()[..1 << 20]).is_none());
+        assert!(at_start(&std::fs::read(&img).unwrap()[..1 << 20], 512).is_none());
         assert_eq!(names(), ["root1", "esp"]);
         f.write_all_at(&start[2 * 512..3 * 512], 2 * 512).unwrap();
         f.write_all_at(b"X", 512 + 40).unwrap();
@@ -741,7 +741,7 @@ mod write_tests {
         write(&f, &l, &parts()).unwrap();
         assert_eq!(read(&f, 512).unwrap(), parts());
         assert_eq!(table(&img, 512), parts());
-        assert_eq!(in_image(&std::fs::read(&img).unwrap()[..1 << 20]).unwrap(), parts());
+        assert_eq!(at_start(&std::fs::read(&img).unwrap()[..1 << 20], 512).unwrap(), parts());
         assert_eq!(read_layout(&f, 1, 512).unwrap(), (l.clone(), parts()));
         // The backup, alone, the same.
         assert_eq!(read_layout(&f, 16383, 512).map(|(b, p)| (b.backup, p)), Some((1, parts())));

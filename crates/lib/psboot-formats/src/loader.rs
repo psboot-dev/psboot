@@ -90,6 +90,7 @@ impl Conf {
         let mut c = Conf::default();
         for (k, v) in key_values(text) {
             match k {
+                "preferred" | "default" if v.starts_with('@') && v != SAVED => {}
                 "preferred" => c.preferred = Some(v.into()),
                 "default" => c.default = Some(v.into()),
                 "timeout" => c.menu = timeout(v).or(c.menu),
@@ -113,7 +114,9 @@ impl Conf {
                         _ => c.enroll.mode,
                     }
                 }
-                "secure-boot-enroll-action" => c.enroll.shut_down = v == "shutdown",
+                "secure-boot-enroll-action" if ["reboot", "shutdown"].contains(&v) => {
+                    c.enroll.shut_down = v == "shutdown"
+                }
                 "secure-boot-enroll-timeout-sec" => match (v, v.parse()) {
                     ("hidden", _) | (_, Ok(0)) => c.enroll.wait = None,
                     (_, Ok(s)) => c.enroll.wait = Some(s),
@@ -478,6 +481,10 @@ mod tests {
         // A word it does not know keeps what an earlier line said, as systemd-boot does.
         assert_eq!(c("secure-boot-enroll off\nsecure-boot-enroll of\n").enroll.mode, Mode::Off);
         assert_eq!(c("secure-boot-enroll off\nsecure-boot-enroll if-safe\n").enroll.mode, Mode::IfSafe);
+        assert!(c("secure-boot-enroll-action shutdown\nsecure-boot-enroll-action off\n").enroll.shut_down);
+        assert!(!c("secure-boot-enroll-action shutdown\nsecure-boot-enroll-action reboot\n").enroll.shut_down);
+        let d = c("default a.conf\npreferred @saved\ndefault @new\npreferred @new\n");
+        assert_eq!((d.default.as_deref(), d.preferred.as_deref()), (Some("a.conf"), Some(SAVED)));
         assert_eq!(c("reboot-on-error yes").on_error, OnError::Yes);
         assert_eq!(c("reboot-on-error no").on_error, OnError::No);
         assert_eq!((c("reboot-on-error x").on_error, c("").on_error), (OnError::Auto, OnError::Auto));

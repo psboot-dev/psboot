@@ -1,6 +1,6 @@
-//! `psboot.mkdir=`: directories at the top of an entry's root that its image has none of and the system cannot make, the
-//! root being read-only (`/nix` on a bootc system). A systemd unit in the initramfs makes them, on composefs in an overlay
-//! over it.
+//! `psboot.mkdir=`: directories at the top of an entry's root that its image has none of and the system cannot make,
+//! the root being read-only (`/nix` on a bootc system). A systemd unit in the initramfs makes them, on composefs in an
+//! overlay over it.
 use crate::cpio::{DIR, Entry, FILE, LINK, write};
 use crate::io;
 use alloc::format;
@@ -17,17 +17,15 @@ const UNIT: &str = "psboot-mkdir.service";
 /// The names in `value` (`/nix,/snap`) without their `/`; an error for what is no directory's name at the top, or one
 /// that a shell reads as something else.
 pub fn names(value: &str) -> Result<Vec<&str>, String> {
-    let name = |v: &str| {
-        let n = v.strip_prefix('/').map(|n| n.strip_suffix('/').unwrap_or(n)).filter(|n| {
-            n.starts_with(|c: char| c.is_ascii_alphanumeric())
-                && n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-        });
-        n.is_some()
+    let top = |n: &&str| {
+        n.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
     };
-    match value.split(',').find(|v| !name(v)) {
-        Some(bad) => Err(format!("{KEY}{value}: {bad:?} is no directory at the top of the root, as /nix is")),
-        None => Ok(value.split(',').map(|v| v.trim_matches('/')).collect()),
-    }
+    let name = |v| {
+        let n = str::strip_prefix(v, '/').map(|n| n.strip_suffix('/').unwrap_or(n)).filter(top);
+        n.ok_or_else(|| format!("{KEY}{value}: {v:?} is no directory at the top of the root, as /nix is"))
+    };
+    value.split(',').map(name).collect()
 }
 
 /// The archive that goes after the entry's initrd.

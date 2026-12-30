@@ -141,7 +141,7 @@ pub type Params = Vec<(String, String)>;
 
 /// The challenges in a WWW-Authenticate value, as `Bearer realm="…",service="…",scope="…"`: scheme, then
 /// parameters.
-pub fn challenges(h: &str) -> Vec<(String, Params)> {
+fn challenges(h: &str) -> Vec<(String, Params)> {
     fn quoted(s: &str) -> (String, &str) {
         let mut v = String::new();
         let mut it = s.char_indices();
@@ -240,7 +240,7 @@ fn encoded(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::oci::{DOCKER_LIST, DOCKER_MANIFEST, INDEX, MANIFEST};
+    use crate::oci::{DOCKER_LIST, INDEX, MANIFEST};
 
     const D: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -303,7 +303,8 @@ mod tests {
         let g = r("ghcr.io/o/ps5-bazzite:stable");
         assert_eq!(g.manifest_url(&g.reference), "https://ghcr.io/v2/o/ps5-bazzite/manifests/stable");
         assert_eq!(g.blob_url(&d), format!("https://ghcr.io/v2/o/ps5-bazzite/blobs/{d}"));
-        assert_eq!(MANIFEST_ACCEPT, [INDEX, MANIFEST, DOCKER_LIST, DOCKER_MANIFEST].join(", "));
+        let docker = "application/vnd.docker.distribution.manifest.v2+json";
+        assert_eq!(MANIFEST_ACCEPT, [INDEX, MANIFEST, DOCKER_LIST, docker].join(", "));
     }
 
     #[test]

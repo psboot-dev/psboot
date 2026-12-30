@@ -40,20 +40,16 @@ pub fn tries(option: &str) -> u32 {
     tries_of(psboot_rt::kernel_option(option), fs::read_to_string("/etc/kernel/tries").ok())
 }
 
-pub fn tries_of(option: Option<String>, file: Option<String>) -> u32 {
+fn tries_of(option: Option<String>, file: Option<String>) -> u32 {
     let number = |s: String| s.trim().parse().ok();
     option.and_then(number).or(file.and_then(number)).unwrap_or(TRIES)
 }
 
 /// Whether entry options boot `d`: ostree= links, under /sysroot, to its checkout; composefs= is its digest.
 fn boots(options: &str, d: &Deployment, sysroot: &Path) -> bool {
-    match (crate::Deployment::of(options), d) {
-        (Some(crate::Deployment::Ostree(link)), Deployment::Ostree(root)) => {
-            let link = next::checkout(sysroot, &link);
-            link.is_some() && link == fs::canonicalize(root).ok()
-        }
-        (Some(crate::Deployment::Composefs(v)), Deployment::Composefs(w)) => &v == w,
-        _ => false,
+    match (Deployment::booted_by(options, sysroot), d) {
+        (Some(Deployment::Ostree(link)), Deployment::Ostree(root)) => Some(link) == fs::canonicalize(root).ok(),
+        (by, _) => by.as_ref() == Some(d),
     }
 }
 
@@ -146,10 +142,7 @@ fn type1(file: &Path, e: &Entry) -> bool {
 
 /// The type 1 entries with a counter: the name without one, the deployment it boots, and the file.
 pub fn counting(top: &Path, sysroot: &Path) -> Vec<(PathBuf, String, PathBuf)> {
-    let id = |options: &str| match crate::Deployment::of(options)? {
-        crate::Deployment::Ostree(link) => Deployment::Ostree(next::checkout(sysroot, &link)?).id(),
-        crate::Deployment::Composefs(v) => Some(v),
-    };
+    let id = |options: &str| Deployment::booted_by(options, sysroot)?.id();
     let entries = Mounted(top).entries().into_iter().filter(|(f, e)| type1(f, e));
     entries.filter_map(|(f, e)| Some((good(&f)?, id(&e.options.join(" "))?, f))).collect()
 }

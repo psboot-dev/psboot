@@ -2,6 +2,7 @@
 //! takes no unicast reply, and some servers (QEMU's) send one anyway.
 use std::io;
 use std::net::Ipv4Addr;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::time::{Duration, Instant};
 
 /// What the server offers that psboot uses. psboot does not renew it.
@@ -50,12 +51,16 @@ fn request(xid: u32, mac: [u8; 6], kind: u8, want: Option<(Ipv4Addr, Ipv4Addr)>)
     b
 }
 
+/// The address `v` starts with.
+fn ip4(v: &[u8]) -> Option<Ipv4Addr> {
+    v.get(..4).map(|o| Ipv4Addr::new(o[0], o[1], o[2], o[3]))
+}
+
 /// A reply to `xid` for `mac`: its message type and lease.
 fn reply(b: &[u8], xid: u32, mac: [u8; 6]) -> Option<(u8, Lease)> {
     if b.len() < 240 || b[0] != 2 || b[4..8] != xid.to_be_bytes() || b[28..34] != mac || b[236..240] != COOKIE {
         return None;
     }
-    let ip4 = |v: &[u8]| v.get(..4).map(|o| Ipv4Addr::new(o[0], o[1], o[2], o[3]));
     let mut l = Lease {
         ip: ip4(&b[16..20])?,
         // Without option 1: a /24, the usual LAN's.
@@ -84,7 +89,6 @@ fn reply(b: &[u8], xid: u32, mac: [u8; 6]) -> Option<(u8, Lease)> {
 /// The options of `o` into `l`, the message type into `kind` and option 52 into `overload`; None when one is cut
 /// short or the mask is no address.
 fn options(mut o: &[u8], l: &mut Lease, kind: &mut u8, overload: &mut u8) -> Option<()> {
-    let ip4 = |v: &[u8]| v.get(..4).map(|o| Ipv4Addr::new(o[0], o[1], o[2], o[3]));
     let text = |v: &[u8]| Some(String::from_utf8_lossy(v).trim_end_matches('\0').to_string());
     while let [code, rest @ ..] = o {
         match code {
@@ -147,7 +151,7 @@ fn payload(p: &[u8]) -> Option<&[u8]> {
 
 /// A packet socket on interface `index`, for IP.
 struct Sock {
-    fd: i32,
+    fd: OwnedFd,
     index: i32,
 }
 
@@ -158,7 +162,7 @@ impl Sock {
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }
-        let s = Sock { fd, index };
+        let s = Sock { fd: unsafe { OwnedFd::from_raw_fd(fd) }, index };
         let a = s.addr();
         let r = unsafe { libc::bind(fd, (&raw const a).cast(), size_of::<libc::sockaddr_ll>() as u32) };
         if r < 0 { Err(io::Error::last_os_error()) } else { Ok(s) }
@@ -177,28 +181,22 @@ impl Sock {
     fn send(&self, b: &[u8]) -> io::Result<()> {
         let a = self.addr();
         let len = size_of::<libc::sockaddr_ll>() as u32;
-        let n = unsafe { libc::sendto(self.fd, b.as_ptr().cast(), b.len(), 0, (&raw const a).cast(), len) };
+        let n = unsafe { libc::sendto(self.fd.as_raw_fd(), b.as_ptr().cast(), b.len(), 0, (&raw const a).cast(), len) };
         if n < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
     }
 
     /// One packet, or None after `wait`.
     fn recv(&self, wait: Duration) -> Option<Vec<u8>> {
-        let mut pfd = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
+        let mut pfd = libc::pollfd { fd: self.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
         if unsafe { libc::poll(&mut pfd, 1, wait.as_millis() as i32) } <= 0 {
             return None;
         }
         let mut b = vec![0u8; 2048];
-        let n = unsafe { libc::recv(self.fd, b.as_mut_ptr().cast(), b.len(), 0) };
+        let n = unsafe { libc::recv(self.fd.as_raw_fd(), b.as_mut_ptr().cast(), b.len(), 0) };
         (n > 0).then(|| {
             b.truncate(n as usize);
             b
         })
-    }
-}
-
-impl Drop for Sock {
-    fn drop(&mut self) {
-        unsafe { libc::close(self.fd) };
     }
 }
 

@@ -60,10 +60,7 @@ pub fn holds_for(index_json: &str, digest: &str, p: &Platform) -> Result<bool, S
 /// Whether one of `m`'s manifests is for `p`, or any where none says its platform.
 fn has_for(mut m: Vec<Descriptor>, p: &Platform) -> bool {
     m.retain(|m| m.media_type != INDEX);
-    match m.iter().all(|m| m.platform.is_none()) {
-        true => !m.is_empty(),
-        false => oci::pick(&m, p).is_some(),
-    }
+    oci::select(&m, p).is_some()
 }
 
 /// Whether the directory `name` is one an installer made for a `kind` of its own (`runtime`, `kernel`), which is no
@@ -82,8 +79,8 @@ pub fn images(name: &str, index_json: &str, p: &Platform) -> Vec<(String, String
     let mut held = manifests(index_json).unwrap_or_default();
     held.retain(|m| m.platform.as_ref().is_none_or(|i| p.fits(i)));
     // Skopeo's own ref name may be a tag alone.
-    let reference = |n: &String| n.contains('/').then(|| Reference::parse(n).ok()).flatten().map(|r| r.to_string());
-    held.iter().filter_map(|m| Some((reference(m.ref_name.as_ref()?)?, m.digest.clone()))).collect()
+    let reference = |n: &str| n.contains('/').then(|| Reference::parse(n).ok()).flatten().map(|r| r.to_string());
+    held.iter().filter_map(|m| Some((reference(m.note(REF_NAME)?)?, m.digest.clone()))).collect()
 }
 
 /// Whether the layout `name` is an installer runtime for `p`.
@@ -310,8 +307,8 @@ mod tests {
         );
         assert!(holds(&p.index_json, &digest).unwrap() && !holds(&p.index_json, &a).unwrap());
         let unnamed = Plan::new(m.as_bytes(), &digest).unwrap();
-        assert_eq!(manifests(&unnamed.index_json).unwrap()[0].ref_name, None);
-        assert_eq!(manifests(&p.index_json).unwrap()[0].ref_name.as_deref(), Some("stable"));
+        assert_eq!(manifests(&unnamed.index_json).unwrap()[0].note(REF_NAME), None);
+        assert_eq!(manifests(&p.index_json).unwrap()[0].note(REF_NAME), Some("stable"));
         assert_eq!(layout(LAYOUT_VERSION), Ok(()));
         assert!(p.fits(FileSystem::Fat).is_ok());
     }

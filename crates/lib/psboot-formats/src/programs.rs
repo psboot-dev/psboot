@@ -36,8 +36,7 @@ pub fn removable() -> String {
 
 /// Whether `path` is one that psboot has an entry for where it is to have one.
 pub fn found(path: &str) -> bool {
-    let path = path.trim_start_matches('/');
-    [WINDOWS, &shell(), &removable()].iter().any(|p| path.eq_ignore_ascii_case(p))
+    [WINDOWS, &shell(), &removable()].iter().any(|p| same(path, p))
 }
 
 /// Whether [`removable`] is neither what `started` psboot, by its paths as the firmware names them, nor psboot itself,
@@ -181,29 +180,8 @@ pub fn number<'a>(all: impl IntoIterator<Item = &'a mut String>) {
 mod tests {
     use super::*;
 
-    /// A PE file with these sections.
     fn pe(sections: &[(&str, &str)]) -> Vec<u8> {
-        let mut b = vec![0; 64];
-        b[..2].copy_from_slice(b"MZ");
-        b[0x3c] = 64;
-        b.extend(b"PE\0\0");
-        b.extend([0x64, 0x86, sections.len() as u8, 0]);
-        b.extend([0; 12]);
-        b.extend([0, 0, 0, 0]);
-        let data = b.len() + 40 * sections.len();
-        let (mut table, mut texts) = (vec![], vec![]);
-        for (name, text) in sections {
-            let mut s = [0; 40];
-            s[..name.len()].copy_from_slice(name.as_bytes());
-            for (at, v) in [(8, text.len()), (16, text.len()), (20, data + texts.len())] {
-                s[at..at + 4].copy_from_slice(&(v as u32).to_le_bytes());
-            }
-            table.extend(s);
-            texts.extend(text.bytes());
-        }
-        b.extend(table);
-        b.extend(texts);
-        b
+        crate::pe::of(&sections.iter().map(|(name, text)| (*name, text.as_bytes())).collect::<Vec<_>>())
     }
 
     #[test]
@@ -247,10 +225,10 @@ mod tests {
         // The default loader is a copy of Windows'.
         assert_eq!(ids(false, &options), all);
         assert_eq!(ids(true, &[]), all[..1]);
-        let stick = |f: &str| same(f, &removable()).then(|| (std::io::Cursor::new(pe(&[])), 1));
-        let one = loaders(false, [], stick, |_| false, || true);
+        let usb = |f: &str| same(f, &removable()).then(|| (std::io::Cursor::new(pe(&[])), 1));
+        let one = loaders(false, [], usb, |_| false, || true);
         assert_eq!((one.len(), &one[0].title[..], &one[0].icon[..]), (1, DEFAULT_LOADER, "disk"));
-        assert!(loaders(true, [], stick, |_| false, || true).is_empty());
+        assert!(loaders(true, [], usb, |_| false, || true).is_empty());
         // Limine is left over where no entry is from its configuration.
         let limine = |_: &str| Some((std::io::Cursor::new(pe(&[(".data", "++CONFIG_B2SUM_SIGNATURE++")])), 1));
         assert_eq!([false, true].map(|has| loaders(false, [], limine, |f| same(f, WINDOWS), || has).len()), [1, 0]);
