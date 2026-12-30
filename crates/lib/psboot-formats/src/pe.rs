@@ -154,6 +154,60 @@ fn rehead(stub: &[u8], more: usize) -> io::Result<(Vec<u8>, usize)> {
     Ok((out, sh))
 }
 
+/// An EFI program that only returns an error, to [`build`] a file on whose sections are read and never started: what is
+/// signed and checked as an EFI program's.
+pub fn hollow(arch: &str) -> Option<Vec<u8>> {
+    const TEXT: usize = 0x400;
+    // return EFI_UNSUPPORTED
+    let (machine, code): (u16, &[u8]) = match arch {
+        "x86_64" => (0x8664, &[0x48, 0xb8, 3, 0, 0, 0, 0, 0, 0, 0x80, 0xc3]),
+        "aarch64" => (0xaa64, &[0x60, 0, 0x80, 0xd2, 0, 0, 0xf0, 0xf2, 0xc0, 3, 0x5f, 0xd6]),
+        _ => return None,
+    };
+    let mut b = vec![0; TEXT + 0x200];
+    b[..2].copy_from_slice(b"MZ");
+    b[0x3c] = 0x40;
+    b[0x40..0x44].copy_from_slice(b"PE\0\0");
+    let mut put16 = |at: usize, v: u16| b[at..at + 2].copy_from_slice(&v.to_le_bytes());
+    // The COFF header: one section, the optional header's size, an executable of large addresses.
+    let _ = [(0x44, machine), (0x46, 1), (0x54, 0xf0), (0x56, 0x22)].map(|(at, v)| put16(at, v));
+    // The optional header: PE32+, an EFI application that is NX compatible and goes anywhere.
+    let _ = [(0x58, 0x20b), (0x58 + 68, 10), (0x58 + 70, 0x140)].map(|(at, v)| put16(at, v));
+    let mut put32 = |at: usize, v: usize| b[at..at + 4].copy_from_slice(&(v as u32).to_le_bytes());
+    // Its code's size, entry and base; the alignments, the sizes of image and headers, how many directories.
+    let opt = [(4, 0x200), (16, 0x1000), (20, 0x1000), (32, 0x1000), (36, 0x200), (56, 0x2000), (60, TEXT), (108, 16)];
+    let _ = opt.map(|(at, v)| put32(0x58 + at, v));
+    let _ =
+        [(8, code.len()), (12, 0x1000), (16, 0x200), (20, TEXT), (36, 0x6000_0020)].map(|(at, v)| put32(0x148 + at, v));
+    b[0x148..0x14d].copy_from_slice(b".text");
+    b[TEXT..TEXT + code.len()].copy_from_slice(code);
+    Some(b)
+}
+
+/// Room for sections that a UKI with [`CTL`] keeps in its headers, before the script there.
+const SPARE: usize = 4;
+
+/// The one UKI that `front`, psboot-stub without a .linux, and `linux`, the file it reads psboot's Linux from, make: for
+/// a firmware or a boot code that loads one file. Neither may be signed.
+pub fn join(front: &[u8], linux: &[u8]) -> io::Result<Vec<u8>> {
+    const OF_LINUX: [&str; 6] = [".ucode", ".dtb", ".dtbauto", ".hwids", ".initrd", ".linux"];
+    let h = Headers::read(linux).ok_or_else(|| bad("no PE32+ file"))?;
+    let mut parts = vec![];
+    for s in (0..h.sections).map(|i| h.section(i)) {
+        let head = linux.get(s..s + 40).ok_or_else(|| bad("a short section table"))?;
+        let Some(name) = OF_LINUX.into_iter().find(|n| head.starts_with(&[n.as_bytes(), &[0; 8][n.len()..]].concat()))
+        else {
+            continue;
+        };
+        let (at, len) = (u32_at(head, 20) as usize, u32_at(head, 8) as usize);
+        parts.push((name, linux.get(at..).and_then(|b| b.get(..len)).ok_or_else(|| bad("a section cut short"))?));
+    }
+    if !parts.iter().any(|(n, _)| *n == ".linux") {
+        return Err(bad("no .linux"));
+    }
+    build(front, &parts)
+}
+
 /// A UKI: `stub` (a PE32+ EFI application, unsigned) with `parts` as sections after its own, as ukify lays them out;
 /// with [`CTL`] a shell script too. A section name is at most 8 bytes.
 pub fn build(stub: &[u8], parts: &[(&str, &[u8])]) -> io::Result<Vec<u8>> {
@@ -161,7 +215,7 @@ pub fn build(stub: &[u8], parts: &[(&str, &[u8])]) -> io::Result<Vec<u8>> {
         return Err(bad(&format!("section name {n} is longer than 8 bytes")));
     }
     let ctl = parts.iter().any(|(n, _)| *n == CTL);
-    let (moved, sh) = if ctl { rehead(stub, parts.len())? } else { (vec![], 0) };
+    let (moved, sh) = if ctl { rehead(stub, parts.len() + SPARE)? } else { (vec![], 0) };
     let stub = if ctl { &moved[..] } else { stub };
     let field = |i: usize| stub.get(i..i + 4).map(|_| u32_at(stub, i) as usize).ok_or_else(|| bad("short stub"));
     let pe = field(0x3c)?;
@@ -175,7 +229,8 @@ pub fn build(stub: &[u8], parts: &[(&str, &[u8])]) -> io::Result<Vec<u8>> {
     if table < opt + 152 || salign == 0 || falign == 0 {
         return Err(bad("stub's optional header is short, or has no alignment"));
     }
-    if table + (count + parts.len()) * 40 > headers || field(opt + 144)? != 0 {
+    let new = table + count * 40..table + (count + parts.len()) * 40;
+    if new.end > headers || stub.get(new).is_none_or(|b| b.iter().any(|&b| b != 0)) || field(opt + 144)? != 0 {
         return Err(bad("no room in the stub's headers, or the stub is signed"));
     }
     let sections = u16::try_from(count + parts.len()).map_err(|_| bad("too many sections"))?;
@@ -306,6 +361,30 @@ mod tests {
         odd = stub.clone();
         odd[0x54] = 0x40;
         assert!(build(&odd, &parts).is_err(), "an optional header without a security directory");
+    }
+
+    #[test]
+    fn sections_on_no_stub() {
+        for arch in ["x86_64", "aarch64"] {
+            let b = build(&hollow(arch).unwrap(), &[(".osrel", b"ID=psboot\n"), (".linux", b"KERNEL")]).unwrap();
+            assert_eq!((section(&b, ".linux"), end(&b)), (&b"KERNEL"[..], Some(b.len())));
+            assert_eq!(section(&b, ".text").len(), if arch == "x86_64" { 11 } else { 12 });
+        }
+        assert_eq!(hollow("riscv64"), None);
+    }
+
+    #[test]
+    fn one_file_of_two() {
+        let front = build(&test_stub(), &[(".osrel", b"ID=psboot\n"), (CTL, b"\x1f\x8b")]).unwrap();
+        let linux = build(&hollow("x86_64").unwrap(), &[(".osrel", b"x"), (".initrd", b"CPIO"), (".linux", b"KERNEL")]);
+        let one = join(&front, &linux.unwrap()).unwrap();
+        for (name, data) in [(".osrel", &b"ID=psboot\n"[..]), (".initrd", b"CPIO"), (".linux", b"KERNEL")] {
+            assert_eq!(section(&one, name), data);
+        }
+        // The script that puts psbootctl in place is whole, after the section table.
+        let text = String::from_utf8_lossy(&one[..0x600]).into_owned();
+        assert!(text.starts_with("MZqFpD='\n") && text.contains("PSBOOT_EFI=$0 exec"));
+        assert_eq!((end(&one), join(&front, &front).is_err()), (Some(one.len()), true));
     }
 
     #[test]

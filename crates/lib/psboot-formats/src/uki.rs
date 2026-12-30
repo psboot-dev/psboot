@@ -118,6 +118,11 @@ pub fn decoded(b: &[u8]) -> String {
     String::from_utf16_lossy(&psboot_chain::ucs2::decode(b).collect::<Vec<_>>())
 }
 
+/// psboot's Linux where psboot.efi has none itself, on psboot's partition: a file for each architecture, as one drive can
+/// start both.
+pub const LINUX: &str =
+    if cfg!(target_arch = "aarch64") { "psboot/linux-aarch64.efi" } else { "psboot/linux-x86_64.efi" };
+
 /// Its command line and os-release, for the menu and the entry id, of one profile; how many it has, and that
 /// profile's own `.profile` (ID=, TITLE=).
 pub struct Info {
