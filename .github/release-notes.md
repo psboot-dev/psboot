@@ -17,6 +17,9 @@ From 0.2.0-pre.3:
 - **A board that starts psboot by `psboot/uboot-shim`**: the zip has it no more, platforms has. The one there goes on working.
 - **psboot without UEFI, with the `uefi` plugin** (`psboot-x86_64-uefi.psb`): the plugin is gone, and the entry starts without UEFI. Remove it from `psboot/plugins/`.
 - **Windows and other boot loaders** (rEFInd, a memory test on a USB drive) are in the menu without a plugin. The `windows` plugin is only for WIMs, VHDs and installer ISOs now. Without a need for those, `sudo rm /boot/efi/psboot/plugins/psboot-*-windows.psb` (where your ESP is mounted), and with no other plugin there psboot-stub's own menu shows, without waiting for psboot's Linux.
+- **A theme of your own with `${bg_image}`** in its `theme.ui`: the variable is gone. Write the picture's file name there.
+- **You build psboot yourself**: `PSBOOT_FEATURES` is gone, so name the features in the manifest `PSBOOT_CRATE` points to; `build/hostap.sh` takes its tarballs from `PSBOOT_SOURCES`, no longer from an argument.
+- **A `psboot/init` you put on a root by hand**, on a board with U-Boot: remove it. It is no longer the system's init, and the variables are saved without it.
 
 From 0.2.0-pre.2:
 
