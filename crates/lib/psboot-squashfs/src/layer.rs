@@ -399,6 +399,8 @@ pub fn unpack<O: Out>(
     // The paths this layer has that are not its own in the image, each with the path of its file: itself, or for a
     // hard link its target.
     let mut aside = BTreeMap::new();
+    // The hard links that are the layer's own in the image, each with its file's path: a link may name another.
+    let mut files = BTreeMap::new();
     let mut later = Later::default();
     let mut seen = Seen::default();
     while let Some(e) = entries.next(r)? {
@@ -430,12 +432,14 @@ pub fn unpack<O: Out>(
                     aside.insert(e.path, to);
                     continue;
                 }
+                let file = files.get(&to).unwrap_or(&to).clone();
                 if keep.wants(&e.path) {
-                    link(&mut later.keep, &to, &e.path);
+                    link(&mut later.keep, &file, &e.path);
                 }
                 if let Some(n) = ours(w, &to) {
                     if let Some((dir, base)) = split(w, &e.path) {
                         w.link(dir, base, n)?;
+                        files.insert(e.path, file);
                     }
                 } else {
                     link(&mut later.links, &to, &e.path);
@@ -994,6 +998,13 @@ mod tests {
         for layer in [top.concat(), low.concat()] {
             let later = keep_only(&mut &layer[..], &mut gone, &mut kept).unwrap();
             keep_links(&mut &layer[..], &later, &mut kept).unwrap();
+        }
+        assert_eq!(kept.0, ["c/vmlinuz=tt", "d/vmlinuz=d", "e/vmlinuz=ooo", "g/vmlinuz=ooo"]);
+        // The same with an image, but for the paths the upper layer has or hides.
+        let (mut w, mut gone, mut kept) = (Writer::new(vec![], 0), Gone::default(), Kept::default());
+        for layer in [top.concat(), low.concat()] {
+            let later = unpack(&mut &layer[..], &mut w, &mut gone, &mut kept).unwrap();
+            links(&mut &layer[..], &mut w, &later, &mut kept).unwrap();
         }
         assert_eq!(kept.0, ["c/vmlinuz=tt", "d/vmlinuz=d", "e/vmlinuz=ooo", "g/vmlinuz=ooo"]);
         let big = tar_of("e/vmlinuz", 65, 0);

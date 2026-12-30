@@ -6,7 +6,7 @@
 //! modules and psboot's firmware; an image with no init starts its shell.
 use psboot_core::disk;
 use psboot_images::live;
-use psboot_selinux::{Kind, Labels};
+use psboot_selinux::Labels;
 use std::ffi::CString;
 use std::fs;
 use std::io::{self, Write};
@@ -233,11 +233,11 @@ fn autologin(made: &mut Vec<PathBuf>) -> io::Result<()> {
     Ok(())
 }
 
-/// `d` with its parents; the ones it made go to `made`, by their real paths (/home may be a link to /var/home).
+/// `d` with its parents; the ones it made go to `made`.
 fn mkdirs(d: &str, made: &mut Vec<PathBuf>) -> io::Result<()> {
     let new: Vec<&Path> = Path::new(d).ancestors().take_while(|a| !a.exists()).collect();
     fs::create_dir_all(d)?;
-    made.extend(new.iter().filter_map(|a| fs::canonicalize(a).ok()));
+    made.extend(new.into_iter().map(Path::to_path_buf));
     Ok(())
 }
 
@@ -286,9 +286,8 @@ fn relabel(l: &Labels, p: &Path) {
         _ => p.to_path_buf(),
     };
     let Ok(m) = fs::symlink_metadata(&real) else { return };
-    let Some(context) = real.to_str().and_then(|r| l.lookup(r, Kind::of(m.mode()))) else { return };
-    let (path, value) = (CString::new(real.as_os_str().as_bytes()).unwrap_or_default(), c(context));
-    let value = value.as_bytes_with_nul();
+    let Some(value) = real.to_str().and_then(|r| l.xattr(r, m.mode())) else { return };
+    let path = CString::new(real.as_os_str().as_bytes()).unwrap_or_default();
     let name = c(psboot_selinux::XATTR);
     if unsafe { libc::lsetxattr(path.as_ptr(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0) } < 0 {
         say!("SELinux: {}: {}", real.display(), io::Error::last_os_error());

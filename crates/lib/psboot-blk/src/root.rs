@@ -149,13 +149,13 @@ fn sys() -> PathBuf {
 }
 
 /// A disk that comes and goes is looked at before one built in: what was plugged in to boot from.
-pub const REMOVABLE: u8 = 1;
+const REMOVABLE: u8 = 1;
 const FIXED: u8 = 2;
 
 static RANK: OnceLock<fn(&str) -> Option<u8>> = OnceLock::new();
 
 /// Has [`Sysfs`] ask `f` where a block device (`sda`, `nvme0n1p2`) comes in its order, lower first; None, and
-/// without `f`: [`REMOVABLE`], then 2. Below 1 is for a disk to prefer. The first `f` given stays.
+/// without `f`: 1 for a disk that comes and goes, else 2. Below 1 is for a disk to prefer. The first `f` given stays.
 pub fn rank(f: fn(&str) -> Option<u8>) {
     let _ = RANK.set(f);
 }
@@ -173,7 +173,7 @@ pub fn disk_of(name: &str) -> String {
     disk_in(&sys(), name)
 }
 
-/// Whether a disk that the block device `name` is on comes and goes ([`REMOVABLE`]).
+/// Whether a disk that the block device `name` is on comes and goes.
 pub fn comes_and_goes(name: &str) -> bool {
     goes(&sys(), name)
 }

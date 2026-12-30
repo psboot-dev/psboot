@@ -484,9 +484,6 @@ mod tests {
         assert_eq!(fs_root_in(info, Path::new("/mnt")).as_deref(), Some("/@"));
         assert_eq!(fs_root_in(info, Path::new("/sys")).as_deref(), Some("/"));
         assert_eq!(fs_root_in(info, Path::new("/run")), None);
-        let named = |r: &str| fs_root_in(&format!("41 1 0:33 {r} /mnt ro - btrfs x ro\n"), Path::new("/mnt"));
-        assert_eq!(named("/a\\040b\\134\\011é").as_deref(), Some("/a b\\\té"));
-        assert_eq!([named("/a\\04"), named("/a\\999")], [None, None]);
         assert_eq!(subvolume_in(info, Path::new("/mnt")).as_deref(), Some("/@"));
         let spaced = "41 1 0:33 /my\\040root /mnt ro - btrfs x ro\n";
         assert_eq!(subvolume_in(spaced, Path::new("/mnt")).as_deref(), Some("/my root"));

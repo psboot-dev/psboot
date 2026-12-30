@@ -46,7 +46,7 @@ pub struct Choice {
 }
 
 /// How psboot.root= names a file system: PARTUUID=, else UUID=, else its node.
-pub fn spec(dev: &Path, part: Option<&Part>, f: &Fs) -> String {
+pub(super) fn spec(dev: &Path, part: Option<&Part>, f: &Fs) -> String {
     match part.filter(|p| !p.entry.uuid.is_empty()) {
         Some(p) => format!("PARTUUID={}", p.entry.uuid),
         None if !f.uuid.is_empty() => format!("UUID={}", f.uuid),

@@ -2,8 +2,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A line of mountinfo: the mount's root, its point, the file system's kind, device and options.
+/// A line of mountinfo: its device number (`major:minor`), the mount's root, its point, the file system's kind, device
+/// and options.
 pub struct Mount<'a> {
+    pub id: &'a str,
     pub root: String,
     pub at: String,
     pub kind: &'a str,
@@ -25,9 +27,10 @@ fn unescaped(field: &str) -> Option<String> {
 pub fn mounts(mountinfo: &str) -> impl Iterator<Item = Mount<'_>> {
     mountinfo.lines().filter_map(|l| {
         let (l, fs) = l.split_once(" - ")?;
-        let (mut l, mut fs) = (l.split(' ').skip(3), fs.split(' '));
+        let (mut l, mut fs) = (l.split(' ').skip(2), fs.split(' '));
+        let id = l.next()?;
         let (root, at, kind, dev) = (unescaped(l.next()?)?, unescaped(l.next()?)?, fs.next()?, unescaped(fs.next()?)?);
-        Some(Mount { root, at, kind, dev, options: fs.next()? })
+        Some(Mount { id, root, at, kind, dev, options: fs.next()? })
     })
 }
 
@@ -74,5 +77,8 @@ mod tests {
         assert_eq!(of("/boot/efi"), "/ /boot/efi vfat /dev/sda1");
         assert_eq!(of("/bootx"), "/root / btrfs /dev/sda3");
         assert_eq!(of("/mnt/x"), "/ /mnt xfs /dev/sdb1");
+        let root = |r: &str| super::mounts(&format!("41 1 0:33 {r} /mnt ro - btrfs x ro")).next().map(|m| m.root);
+        assert_eq!(root("/a\\040b\\134\\011é").as_deref(), Some("/a b\\\té"));
+        assert_eq!([root("/a\\04"), root("/a\\999")], [None, None]);
     }
 }

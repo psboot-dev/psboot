@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// What the GPT whose header is at `lba` says, read once and checked as UEFI checks one ([`half_at`]).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Found {
+pub(crate) struct Found {
     /// Its layout as [`write`] takes it; `entries` is its slot count, used or not.
     pub layout: Layout,
     /// The bytes of one entry: 128 as [`write`] makes them, up to 4096.
@@ -38,11 +38,11 @@ fn found_at(f: &File, lba: u64, sector: u64) -> Option<Found> {
 
 /// The GPT on `f`: its primary header's, else its backup's at the last LBA, the layout then the primary's all the same.
 /// The backup counts only behind a protective MBR, as for Linux: a disk with an MBR may still have one of an old GPT.
-pub fn found(f: &File, sector: u64) -> Option<Found> {
+pub(crate) fn found(f: &File, sector: u64) -> Option<Found> {
     if !sector_ok(sector) {
         return None;
     }
-    let last = (f.metadata().ok()?.len().max(seek_end(f)) / sector).checked_sub(1);
+    let last = (size_of(f) / sector).checked_sub(1);
     found_at(f, 1, sector).or_else(|| {
         let backup = last.filter(|_| crate::drives::protective(f, sector))?;
         let t = found_at(f, backup, sector)?;
@@ -66,8 +66,8 @@ pub fn read(f: &File, sector: u64) -> Option<Vec<Entry>> {
     found(f, sector).map(|t| t.entries)
 }
 
-/// A block device's size: its metadata says 0.
-fn seek_end(f: &File) -> u64 {
+/// The size of a file or of a block device, whose metadata says 0.
+fn size_of(f: &File) -> u64 {
     use std::io::Seek;
     let mut f = f;
     f.seek(std::io::SeekFrom::End(0)).unwrap_or(0)
@@ -180,7 +180,7 @@ fn halves(f: &File, sector: u64) -> Result<(Half, Half), String> {
     if !sector_ok(sector) {
         return Err(format!("sectors of {sector} bytes"));
     }
-    let size = f.metadata().map_err(|e| e.to_string())?.len().max(seek_end(f));
+    let size = size_of(f);
     let last = (size / sector).checked_sub(1).ok_or("an empty disk")?;
     let mut mbr = vec![0; sector as usize];
     f.read_exact_at(&mut mbr, 0).map_err(|e| e.to_string())?;
@@ -257,7 +257,7 @@ fn mended(f: &File, sector: u64) -> Option<Mend> {
     if !sector_ok(sector) {
         return None;
     }
-    let size = f.metadata().ok()?.len().max(seek_end(f));
+    let size = size_of(f);
     let last = (size / sector).checked_sub(1)?;
     let mut mbr = vec![0; sector as usize];
     f.read_exact_at(&mut mbr, 0).ok()?;
@@ -336,18 +336,21 @@ pub fn repair(f: &File, sector: u64, which: Damaged) -> io::Result<()> {
 /// partitions may be. Its layout and its used entries, else what is wrong.
 pub fn both(f: &File, sector: u64) -> Result<(Layout, Vec<Entry>), String> {
     let (p, _) = halves(f, sector)?;
-    let used = p.used();
-    let l = Layout {
+    Ok((layout(&p, sector), p.used()))
+}
+
+/// The layout of a disk's GPT whose primary half is `p`.
+fn layout(p: &Half, sector: u64) -> Layout {
+    Layout {
         sector,
         start: 0,
         backup: p.h.alt,
         entries: p.h.n as u32,
         first_usable: p.h.usable.0,
         last_usable: p.h.usable.1,
-        disk_guid: p.h.disk_guid,
+        disk_guid: p.h.disk_guid.clone(),
         mbr: true,
-    };
-    Ok((l, used))
+    }
 }
 
 fn invalid(why: String) -> io::Error {
@@ -441,7 +444,7 @@ fn header_bytes(l: &Layout, lba: u64, alt: u64, at: u64, crc: u32) -> Vec<u8> {
 /// wiped last. Nothing is written when `l` or `parts` is wrong (InvalidInput). The caller keeps udev from reading a disk
 /// in between, with an exclusive flock on it.
 pub fn write(f: &File, l: &Layout, parts: &[Entry]) -> io::Result<()> {
-    let size = f.metadata()?.len().max(seek_end(f));
+    let size = size_of(f);
     check(l, parts, size).map_err(invalid)?;
     let sector = || vec![0; l.sector as usize];
     let header_in = |lba: u64| {
@@ -495,8 +498,7 @@ pub fn replace(f: &File, sector: u64, was: &[Entry], now: &[Entry]) -> io::Resul
     if used(&old, p.h.size) != was {
         return Err(changed("the partitions are not the ones read before".into()));
     }
-    let (l, _) = both(f, sector).map_err(changed)?;
-    check(&l, now, f.metadata()?.len().max(seek_end(f))).map_err(invalid)?;
+    check(&layout(&p, sector), now, size_of(f)).map_err(invalid)?;
     let slot = |i: u32| (i as usize - 1) * 128..i as usize * 128;
     let mut new = vec![0; old.len()];
     for e in now {

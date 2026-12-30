@@ -8,7 +8,7 @@ mod mount;
 mod scan;
 mod system;
 
-pub use entries::{Choice, Root, dir_root, name, spec};
+pub use entries::{Choice, Root, dir_root, name};
 pub use mount::{
     Space, free, fs_root, hibernated, hibernated_for, loop_device, mount, mount_at, mount_ro, mount_top_at, on_esp,
     peek, peek_at, remount_ro_at, remount_rw_at, space, subvolume, umount, unwritable, whole,

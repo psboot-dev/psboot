@@ -104,7 +104,7 @@ pub fn default(cfg: &str, env: &[(String, String)]) -> Option<String> {
     for line in cfg.lines().map(str::trim) {
         let (cmd, rest) = line.split_once([' ', '\t', ';']).unwrap_or((line, ""));
         match cmd {
-            "if" if !line.ends_with("fi") => {
+            "if" if line.rsplit([' ', '\t', ';']).next() != Some("fi") => {
                 ifs.push((rest.contains("next_entry"), false));
                 skipping += 1;
             }
@@ -547,6 +547,8 @@ menuentry 'Last' {\n\tlinux /d\n}
         assert_eq!(of("if x; then\n set default=$saved_entry\nelse\n set default=2\nfi\n"), None);
         assert_eq!(of("fi\nif x; then\nelif y; then\nfi\nset default=2\n").as_deref(), Some("2"));
         assert_eq!([of("set timeout=5\n"), of("if a; then set default=1; fi\n")], [None, None]);
+        let efi = "set default=0\nif test \"$grub_platform\" = efi\nthen\n set default=5\nfi\n";
+        assert_eq!(of(efi).as_deref(), Some("0"));
     }
 
     /// bootupd's static configuration with greenboot's part, cut down: the rollback is the default only once the tries

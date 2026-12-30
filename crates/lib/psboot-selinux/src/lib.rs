@@ -17,7 +17,7 @@ pub const XATTR: &str = "security.selinux";
 
 /// The kinds of file a spec may be for (its second field).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
+enum Kind {
     Any,
     Dir,
     Chr,
@@ -30,7 +30,7 @@ pub enum Kind {
 
 impl Kind {
     /// The kind of a file of `mode` (st_mode, its type bits).
-    pub fn of(mode: u32) -> Kind {
+    fn of(mode: u32) -> Kind {
         match mode & 0o170000 {
             0o040000 => Kind::Dir,
             0o020000 => Kind::Chr,
@@ -343,13 +343,13 @@ impl Labels {
         Ok(())
     }
 
-    /// [`XATTR`]'s value for `path`, a file whose st_mode is `mode`, as setfiles writes it ([`Labels::lookup`]).
+    /// [`XATTR`]'s value for `path`, a file whose st_mode is `mode`, as setfiles writes it; None to leave it as it is.
     pub fn xattr(&self, path: &str, mode: u32) -> Option<Vec<u8>> {
         self.lookup(path, Kind::of(mode)).map(|c| [c.as_bytes(), b"\0"].concat())
     }
 
     /// The context setfiles would give `path` (absolute), a file of `kind`; None to leave it as it is.
-    pub fn lookup(&self, path: &str, kind: Kind) -> Option<&str> {
+    fn lookup(&self, path: &str, kind: Kind) -> Option<&str> {
         let mut key = Vec::with_capacity(path.len());
         for &c in path.as_bytes() {
             if !(c == b'/' && key.last() == Some(&b'/')) {

@@ -32,9 +32,8 @@ pub fn refresh(top: &Path) -> io::Result<Option<bool>> {
         Err(e) => return Err(e),
     };
     let token = efivar::there()
-        .then(|| fs::read(efivar::path(&efivar::loader("LoaderSystemToken"))).ok())
+        .then(|| efivar::value(&efivar::path(&efivar::loader("LoaderSystemToken"))))
         .flatten()
-        .and_then(|t| t.get(4..).map(<[u8]>::to_vec))
         .unwrap_or_default();
     if !pool_ready() && token.len() < SIZE {
         return Ok(None);

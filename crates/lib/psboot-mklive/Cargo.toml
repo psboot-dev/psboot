@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# The fixture that the installers' tests share.
+test-hooks = []
+
 [dependencies]
 libc.workspace = true
 psboot-formats.workspace = true
@@ -14,6 +18,3 @@ psboot-images.workspace = true
 psboot-registry.workspace = true
 psboot-selinux.workspace = true
 psboot-squashfs.workspace = true
-
-[dev-dependencies]
-psboot-images = { workspace = true, features = ["test-hooks"] }

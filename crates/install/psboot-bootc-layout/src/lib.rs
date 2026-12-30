@@ -25,9 +25,10 @@ pub struct Bootc;
 /// Kernel arguments of a system that booted this way that are no other entry's to get.
 pub const NOT_PASSED: &[&str] = &["ostree", "composefs", "composefs.digest"];
 
-/// Where bootc keeps things, relative to the root: ostree's stateroots, composefs' /var, images and objects.
+/// Where bootc keeps things, relative to the root: ostree's stateroots, composefs' /var.
 const DEPLOY: &str = "ostree/deploy";
 const STATE_VAR: &str = "state/os/default/var";
+
 /// An entry of the composefs backend.
 pub fn composefs(args: &[impl AsRef<str>]) -> bool {
     args.iter().any(|a| a.as_ref().starts_with("composefs=") || a.as_ref().starts_with("composefs.digest="))

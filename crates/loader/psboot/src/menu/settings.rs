@@ -5,7 +5,7 @@ use super::items::{Found, items, listed};
 use super::{LINKS, SETTINGS, console, notes, shell, versions};
 use crate::{Picked, Place, Root, Want, bli, keep, log, themes, ui};
 use psboot_core::{config, option};
-use psboot_formats::loader::{DISABLED, FOREVER, SAVED, timeout_text};
+use psboot_formats::loader::{DISABLED, FOREVER, SAVED, is_saved, timeout_text};
 use psboot_rt::efivar;
 
 const START: &str = "Startup";
@@ -240,7 +240,7 @@ const LAST: &str = "The last one started";
 fn default_title(roots: &[Root]) -> String {
     match bli::default_now() {
         None => AUTOMATIC.into(),
-        Some(d) if d == SAVED => LAST.into(),
+        Some(d) if is_saved(&d) => LAST.into(),
         Some(d) => defaults(roots, &d).into_iter().find(|s| s.on).map_or(d, |s| s.title),
     }
 }
@@ -253,7 +253,7 @@ fn default_system(roots: &[Root]) {
     all.extend(systems.iter().map(|s| (s.title.clone(), "")));
     let at = match now.as_deref() {
         None => Some(0),
-        Some(SAVED) => Some(1),
+        Some(d) if is_saved(d) => Some(1),
         _ => systems.iter().position(|s| s.on).map(|n| n + 2),
     };
     let Some(i) = one("Default system", &all, at) else { return };

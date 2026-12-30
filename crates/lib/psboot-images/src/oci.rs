@@ -9,7 +9,6 @@ use sha2::Digest as _;
 pub const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 pub const INDEX: &str = "application/vnd.oci.image.index.v1+json";
 pub const CONFIG: &str = "application/vnd.oci.image.config.v1+json";
-pub const DOCKER_LIST: &str = "application/vnd.docker.distribution.manifest.list.v2+json";
 /// A descriptor's name in an image layout's index.json: skopeo's `oci:<dir>:<name>`.
 pub const REF_NAME: &str = "org.opencontainers.image.ref.name";
 /// The name of the file that a layer of an artifact is.
@@ -109,25 +108,7 @@ impl ImagePlatform {
 }
 
 /// The OCI architecture of the machine this is built for, as Go's GOARCH names it.
-pub const ARCH: &str = if cfg!(target_arch = "x86_64") {
-    "amd64"
-} else if cfg!(target_arch = "aarch64") {
-    "arm64"
-} else if cfg!(target_arch = "x86") {
-    "386"
-} else if cfg!(target_arch = "arm") {
-    "arm"
-} else if cfg!(target_arch = "riscv64") {
-    "riscv64"
-} else if cfg!(target_arch = "loongarch64") {
-    "loong64"
-} else if cfg!(all(target_arch = "powerpc64", target_endian = "little")) {
-    "ppc64le"
-} else if cfg!(target_arch = "s390x") {
-    "s390x"
-} else {
-    "unknown"
-};
+pub const ARCH: &str = if cfg!(target_arch = "x86_64") { "amd64" } else { "arm64" };
 
 /// An OCI platform's architecture and variant: amd64, arm64/v8.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

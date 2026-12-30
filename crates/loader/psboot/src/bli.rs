@@ -153,7 +153,8 @@ pub fn apply(o: &mut Opts) {
 #[cfg(feature = "net")]
 pub(crate) fn names() -> Vec<String> {
     let (a, c) = (now(), &conf_read().conf);
-    let saved = |n: &Option<String>| if n.as_deref() == Some(loader::SAVED) { a.last.clone() } else { n.clone() };
+    let saved =
+        |n: &Option<String>| if n.as_deref().is_some_and(loader::is_saved) { a.last.clone() } else { n.clone() };
     let named = [a.entry.clone(), a.preferred.clone(), c.preferred.clone(), saved(&a.default), saved(&c.default)];
     named.into_iter().chain([asked().sysfail.clone()]).flatten().collect()
 }

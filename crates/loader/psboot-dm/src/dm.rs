@@ -1,4 +1,5 @@
 //! Device mapper: read-only devices from a table, as dmsetup makes them.
+use psboot_blk::mounts::{Mount, mounts};
 use psboot_rt::wipe;
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -189,16 +190,10 @@ pub(crate) fn remove_but(keep: &[String], force: bool) -> Vec<String> {
     failed
 }
 
-/// The mount points in `mountinfo` (/proc/self/mountinfo's lines) of the devices numbered `devs`, in its order, as
-/// it writes them (a space in one as \040: psboot makes none).
+/// The mount points in `mountinfo` (/proc/self/mountinfo's lines) of the devices numbered `devs`, in its order.
 fn mounted_from(mountinfo: &str, devs: &[u64]) -> Vec<PathBuf> {
-    let at = mountinfo.lines().filter_map(|l| {
-        let mut f = l.split(' ').skip(2);
-        let dev = number(f.next()?)?;
-        let at = f.nth(1)?;
-        devs.contains(&dev).then(|| PathBuf::from(at))
-    });
-    at.collect()
+    let ours = |m: &Mount| number(m.id).is_some_and(|dev| devs.contains(&dev));
+    mounts(mountinfo).filter(ours).map(|m| m.at.into()).collect()
 }
 
 /// Size in 512-byte sectors.
@@ -243,10 +238,10 @@ mod tests {
         let info = "22 1 0:21 / /proc rw - proc proc rw\n\
                     40 1 253:0 / /mnt ro - ext4 /dev/dm-0 ro\n\
                     41 40 8:1 / /mnt/boot ro - vfat /dev/sda1 ro\n\
-                    42 1 253:1 /home /run/psboot/x ro - btrfs /dev/dm-1 ro\n\
+                    42 1 253:1 /home /run/psboot/a\\040b ro - btrfs /dev/dm-1 ro\n\
                     bad line\n";
         let devs = [libc::makedev(253, 1), libc::makedev(253, 0)];
         let at = super::mounted_from(info, &devs);
-        assert_eq!(at, ["/mnt", "/run/psboot/x"].map(std::path::PathBuf::from));
+        assert_eq!(at, ["/mnt", "/run/psboot/a b"].map(std::path::PathBuf::from));
     }
 }

@@ -65,7 +65,12 @@ fn the_sets_and_their_programs() {
 #[test]
 fn the_installer_protocols_lines() {
     let rows = table("Installer protocol, 2");
-    for (what, line) in [("Step", installer::step("TEXT")), ("Warning", installer::warning("TEXT"))] {
+    let lines = [
+        ("Step", installer::step("TEXT")),
+        ("Warning", installer::warning("TEXT")),
+        ("Stopped", installer::stopped("TEXT")),
+    ];
+    for (what, line) in lines {
         let row = rows.iter().find(|r| r[0] == what).unwrap_or_else(|| panic!("no row {what}"));
         assert!(row[1].starts_with(&format!("`<program>: {line}`")), "{what}: {}", row[1]);
     }

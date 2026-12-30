@@ -22,7 +22,7 @@ fn peeked<T>(dev: &Path, f: impl FnOnce(bls::Mounted) -> T) -> Option<T> {
 }
 
 /// A file system with BLS entries on it.
-pub fn bootable(dev: &Path) -> bool {
+fn bootable(dev: &Path) -> bool {
     peeked(dev, |m| m.found()) == Some(true)
 }
 

@@ -495,6 +495,27 @@ mod tests {
     }
 
     #[test]
+    fn a_private_file_replaces_what_is_there() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let file = std::env::temp_dir().join(format!("psboot-rt-private-{}", std::process::id()));
+        let other = file.with_extension("other");
+        fs::write(&other, "x").unwrap();
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::copy(&other, &file).unwrap();
+        for text in ["over a file", "over a link"] {
+            write_private(&file, text.as_bytes()).unwrap();
+            let m = fs::symlink_metadata(&file).unwrap();
+            assert!(m.is_file() && m.permissions().mode() & 0o777 == 0o600);
+            assert_eq!(fs::read_to_string(&file).unwrap(), text);
+            fs::remove_file(&file).unwrap();
+            symlink(&other, &file).unwrap();
+        }
+        assert_eq!(fs::read(&other).unwrap(), b"x");
+        fs::remove_file(file).unwrap();
+        fs::remove_file(other).unwrap();
+    }
+
+    #[test]
     fn a_kernel_command_line_set_stands_in_for_the_kernel_s() {
         set_kernel_cmdline(" ro psboot.set-test=1 ");
         assert_eq!(kernel_cmdline(), "ro psboot.set-test=1");
