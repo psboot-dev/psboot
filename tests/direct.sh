@@ -872,6 +872,14 @@ case_split_alone_edit() { # its arguments, and an initrd more by Tab
     FOUND[0]+=" z"
     FOUND+=("initrds=initrd-1 initrd-2")
 }
+case_split_alone_text() { # on a serial line, without a screen
+    menu right,e,spc,z,f10
+    entry "$E/loader/loader.conf" "timeout menu-force" "beep yes"
+    split
+    SCREEN=none
+    boots b.conf
+    FOUND[0]+=" z"
+}
 case_split_alone_returns() { # what ends at once: its menu
     menu left,ret
     returns "$E" c.conf
@@ -939,7 +947,7 @@ started() {
 }
 
 machine() { # <directory> <loader, an EFI program>: boots the disk of the case's directories, says what was found
-    local d="$1" n=0 limit="${LIMIT:-120}" firmware="$OVMF" machine=(-machine q35) keys=() tpm=() qmp=() once=(-no-reboot) disk
+    local d="$1" n=0 limit="${LIMIT:-120}" firmware="$OVMF" machine=(-machine q35) keys=() tpm=() qmp=() vga=() once=(-no-reboot) disk
     read -ra disk <<< "-device $DISK,drive=d"
     [ -z "$HOLD$STEPS" ] || qmp=(-qmp stdio)
     [ -z "$RESTART" ] || once=()
@@ -990,6 +998,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         mcopy -o -i "$d/disk@@1M" "$d/signed" ::/EFI/BOOT/BOOTX64.EFI
     fi
     virt-fw-vars -i "$(dirname "$OVMF")/OVMF_VARS_4M.fd" -o "$d/vars.new" --set-json "$d/../vars.json" "${keys[@]}" > /dev/null 2>&1
+    [ "$SCREEN" = none ] || vga=(-device "VGA${SCREEN:+,$SCREEN}")
     for _ in 1 2 3 4 5 6; do
         cp "$d/vars.new" "$d/vars"
         tpm=()
@@ -1002,7 +1011,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         rm -f "$d/serial"
         # $HOLD goes down again and again and never up, as a keyboard repeats it: the firmware's driver starts without it.
         timeout "$limit" qemu-system-x86_64 "${machine[@]}" "${tpm[@]}" -m 1024 -cpu max \
-            -nodefaults -device "VGA${SCREEN:+,$SCREEN}" -display none "${once[@]}" -serial "file:$d/serial" -device virtio-rng-pci \
+            -nodefaults "${vga[@]}" -display none "${once[@]}" -serial "file:$d/serial" -device virtio-rng-pci \
             -drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$d/vars" \
             -drive "if=none,id=d,format=raw,file=$d/disk" "${disk[@]}" \
             "${qmp[@]}" < <([ -z "$HOLD$STEPS" ] || typed "$d/serial") > /dev/null &
@@ -1053,12 +1062,14 @@ send() { # <key> <whether it goes down>
 drawn() { LC_ALL=C grep -qsaP '(\xff\x00\xff){32}' "$1"; } # <screendump>: 32 pixels of $LOGO's colour on end
 look() { echo "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$SHOTS/$1\"}}"; } # <file>: the screen, in $SHOTS
 # <looks>: waits, half a second a look, until a screen of psboot's, which is not black at its top as the firmware's is,
-# is another than at the last call and stands still. Its pages read the keys from then on, however slow the machine.
+# or without a screen the serial line, is another than at the last call and stands still. Its pages read the keys from
+# then on, however slow the machine.
 still() {
     local n=0 d="$SHOTS"
     while [ $((n += 1)) -le "$1" ]; do
-        look look && sleep 0.5
-        [ "$(tail -c +6017 "$d/look" 2> /dev/null | head -c 3 | od -An -tx1 | tr -d " ")" != 000000 ] &&
+        if [ "$SCREEN" = none ]; then cp "$d/serial" "$d/look"; else look look; fi
+        sleep 0.5
+        { [ "$SCREEN" = none ] || [ "$(tail -c +6017 "$d/look" 2> /dev/null | head -c 3 | od -An -tx1 | tr -d " ")" != 000000 ]; } &&
             ! cmp -s "$d/look" "$d/still" && cmp -s "$d/look" "$d/last" && break
         cp "$d/look" "$d/last" 2> /dev/null || :
     done

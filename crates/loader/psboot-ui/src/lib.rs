@@ -33,6 +33,8 @@ mod turn;
 mod typing;
 #[cfg(target_os = "uefi")]
 mod uefi;
+#[cfg(any(target_os = "uefi", test))]
+mod vt;
 
 pub use bind::{Hot, keys};
 pub use dialogs::{Busy, busy, confirm, confirm_to, read, show, tell};
@@ -47,7 +49,7 @@ pub use linux::{
 #[cfg(target_os = "uefi")]
 use uefi as sys;
 #[cfg(target_os = "uefi")]
-pub use uefi::{seed, typed_before};
+pub use uefi::{beep::beeps, seed, typed_before};
 
 pub use sys::quiet;
 use sys::{

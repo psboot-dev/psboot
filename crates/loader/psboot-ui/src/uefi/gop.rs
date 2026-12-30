@@ -26,7 +26,7 @@ fn gop() -> Option<(*mut GraphicsOutputProtocol, usize, usize)> {
     })
 }
 
-pub(crate) fn connected() -> bool {
+pub(super) fn there() -> bool {
     gop().is_some()
 }
 

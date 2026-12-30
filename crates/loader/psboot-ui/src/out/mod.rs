@@ -98,7 +98,8 @@ pub(crate) fn kept() -> Option<Out> {
 
 impl Out {
     fn with(tty: Tty, pic: Option<Pic>) -> Out {
-        let style = Style { theme: theme::text(), ascii: false };
+        // A firmware's console may have no more, on a serial line above all.
+        let style = Style { theme: theme::text(), ascii: cfg!(target_os = "uefi") };
         Out { tty, pic, cache: Cache::default(), cells: Kept::default(), style, picks: theme::picks() }
     }
 
