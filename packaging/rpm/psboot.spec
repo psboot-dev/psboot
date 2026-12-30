@@ -93,8 +93,8 @@ Provides:       bundled(musl) = %{musl}
 # srpm.sh: the crates of psboot, its plugins, stub and winpe
 
 %description images
-psboot as it goes on an ESP, in /usr/lib/psboot: the standard and minimal
-unified kernel images (psboot.efi is the standard one), their kernels and
+psboot as it goes on an ESP, in /usr/lib/psboot: psboot.efi, its Linux
+as linux-<arch>.efi, the minimal unified kernel image of both, the kernel and
 initramfs images, the plugins and the ESP layout as a zip. The images are not
 signed for Secure Boot.
 
@@ -142,7 +142,9 @@ install -Dm644 -t %{buildroot}%{_unitdir} crates/tools/psbootctl/rootfs/usr/lib/
 install -d %{buildroot}%{_prefix}/lib/psboot
 cp -a work/release/. %{buildroot}%{_prefix}/lib/psboot/
 rm %{buildroot}%{_prefix}/lib/psboot/psbootctl-%{_arch}
-ln -s psboot-%{_arch}.efi %{buildroot}%{_prefix}/lib/psboot/psboot.efi
+# The two files, not the one of both.
+rm %{buildroot}%{_prefix}/lib/psboot/psboot-%{_arch}.efi
+ln -s psboot-%{_arch}-stub.efi %{buildroot}%{_prefix}/lib/psboot/psboot.efi
 # The licence texts of what the images bundle, a directory each.
 l=licenses
 mkdir -p $l/linux $l/wpa_supplicant $l/dropbear $l/busybox $l/openssl $l/libnl $l/musl $l/inter $l/terminus

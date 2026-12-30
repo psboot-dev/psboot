@@ -451,7 +451,7 @@ jobs:
           key: ${{ steps.cargo.outputs.cache-primary-key }}
 
   # ghcr.io/<owner>/psboot:<commit, 12 digits>, written once, latest on main, pr-<n> for a pull request from this
-  # repository: psboot-<arch>.efi, .linux, .initrd, the minimal ones, the plugins and psbootctl-<arch>, and for platform
+  # repository: psboot-<arch>.efi, -stub.efi and linux-<arch>.efi, .linux, .initrd, the minimal ones, the plugins and psbootctl-<arch>, and for platform
   # repositories, which pin a commit, psboot-build-<arch> (static) and psboot-stub-<arch>.efi. Not the release's
   # archives: a pull brings every file.
   push:
