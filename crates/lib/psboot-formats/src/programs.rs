@@ -99,7 +99,8 @@ fn kind(f: &mut impl Source) -> io::Result<Kind> {
     let all = uki::sections(f)?;
     let mut text = |name| all.iter().find(|s| s.name == name).and_then(|s| uki::text(f, s).ok()).unwrap_or_default();
     let magic = text(".sdmagic");
-    let info = magic.strip_prefix("#### LoaderInfo: ").unwrap_or_default();
+    // "#### LoaderInfo: <name> <version> ####", which bootctl looks for in psboot-stub: not a second time here.
+    let info = magic.split(' ').nth(2).unwrap_or_default();
     // `mods` are GRUB's modules, in one older than SBAT.
     if ["psboot", "systemd-boot"].iter().any(|l| info.starts_with(l)) || all.iter().any(|s| s.name == "mods") {
         return Ok(Kind::Handled);
