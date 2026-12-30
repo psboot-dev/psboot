@@ -123,6 +123,8 @@ impl Inputs {
         // Typed before the screen that asks: none of its answers.
         inputs.strokes(true);
         inputs.keys.clear();
+        // Nor is the key that brought it, while it is held.
+        STROKES.lock().unwrap().0.before = true;
         inputs
     }
 

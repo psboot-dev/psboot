@@ -6,11 +6,11 @@ use alloc::vec::Vec;
 use psboot_formats::cpio::{self, Entry};
 use sha2::{Digest, Sha256};
 
-/// The name the kernel arguments `args` give the volume `uuid` by rd.luks.name=<uuid>=<name>, the last such; else
+/// The name the kernel arguments `args` give the volume `uuid` by [rd.]luks.name=<uuid>=<name>, the last such; else
 /// `name`, which rd.luks.uuid= gives it.
 pub fn named<'a>(args: impl IntoIterator<Item = &'a str>, uuid: &str, name: &'a str) -> &'a str {
     let given = args.into_iter().filter_map(|a| {
-        let v = a.strip_prefix("rd.luks.name=")?;
+        let v = a.strip_prefix("rd.").unwrap_or(a).strip_prefix("luks.name=")?;
         v.strip_prefix("UUID=").unwrap_or(v).split_once('=')
     });
     let ours = given.filter(|(u, n)| u.strip_prefix("luks-").unwrap_or(u).eq_ignore_ascii_case(uuid) && word(n));
@@ -50,6 +50,7 @@ mod tests {
             "rd.luks.name=UUID=1b4e28ba-2fa1-11d2-883f-0016d3cca427=b",
         ];
         assert_eq!(named(a, uuid, name), "b");
+        assert_eq!(named(["luks.name=1b4e28ba-2fa1-11d2-883f-0016d3cca427=c"], uuid, name), "c");
         // Another volume's, and a name that would leave the directory.
         let a = [
             "rd.luks.name=00000000-2fa1-11d2-883f-0016d3cca427=other",

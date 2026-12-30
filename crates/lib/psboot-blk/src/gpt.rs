@@ -294,7 +294,8 @@ fn mended(f: &File, sector: u64) -> Option<Mend> {
             if moved {
                 let primary = placed_as(&p, 1, last, p.h.at)?;
                 steps.push(vec![(1, primary.sector)]);
-                wipe = half_at(f, p.h.alt, sector, true).map(|_| p.h.alt);
+                // Not where the new one is.
+                wipe = half_at(f, p.h.alt, sector, true).map(|_| p.h.alt).filter(|&old| old < at);
             }
             Some(Mend { which: Damaged::Backup, steps, wipe })
         }
@@ -921,6 +922,14 @@ mod write_tests {
             f.read_exact_at(&mut old, small * sector).unwrap();
             assert!(old.iter().all(|&b| b == 0));
             assert_eq!(damaged(&f, sector), None);
+            // One where the new one's entries go.
+            let entries = 128 * 128 / sector;
+            f.write_all_at(&vec![0; 1 << 20], 7 << 20).unwrap();
+            let l = Layout::new(sector, 0, last - entries, 128, DISK);
+            write(&f, &l, &p).unwrap();
+            repair(&f, sector, Damaged::Backup).unwrap();
+            assert_eq!(both(&f, sector).unwrap().1, p.to_vec());
+            let l = Layout::new(sector, 0, small, 128, DISK);
             // An old backup that is where partitions may be is not wiped: not repaired.
             write(&f, &l, &p).unwrap();
             let mut h = vec![0; sector as usize];

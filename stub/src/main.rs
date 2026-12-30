@@ -288,12 +288,11 @@ unsafe fn assemble_initrd(
     let ucode = addons.iter().rev().filter_map(|a| section(a.image, b".ucode")).chain(this.section(b".ucode"));
     let initrds =
         this.section(b".initrd").into_iter().chain(addons.iter().filter_map(|a| section(a.image, b".initrd")));
-    for p in ucode.chain(initrds) {
+    for p in ucode.chain(initrds).chain([before]).filter(|p| !p.is_empty()) {
         parts[n] = p;
         n += 1;
     }
-    parts[n] = before;
-    unsafe { initrd::install(bs, &parts[..=n], offer) }
+    unsafe { initrd::install(bs, &parts[..n], offer) }
 }
 
 struct Tree {

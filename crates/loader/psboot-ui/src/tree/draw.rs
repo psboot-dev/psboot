@@ -325,8 +325,7 @@ pub fn pf2_size(face: &Face, f: &mut Fonts, t: &str) -> (u32, u32) {
 /// `t` in `face`, each of its pixels `k`×`k`, from `x` on the baseline `y`, inside `area`; a character it lacks in
 /// the built-in font at the same height.
 pub fn pf2_text(c: &mut Canvas, f: &mut Fonts, face: &Face, k: i64, area: Area, x: i64, y: i64, color: u32, t: &str) {
-    let clip =
-        Px::new(area.x as i64, area.y as i64, area.w as i64, area.h as i64).and(Px::new(0, 0, c.w as i64, c.h as i64));
+    let clip = Px::new(area.x as i64, area.y as i64, area.w as i64, area.h as i64).and(c.whole());
     let mut pen = x;
     for ch in t.chars() {
         let Some(g) = face.glyph(ch as u32) else {
@@ -364,7 +363,7 @@ pub(crate) fn over(d: u32, p: u32) -> u32 {
 
 /// A premultiplied picture with its top left at (x, y), inside `clip`.
 pub(crate) fn blit(c: &mut Canvas, s: &Sprite, x: i64, y: i64, clip: Px) {
-    let b = Px::new(x, y, s.w as i64, s.h as i64).and(clip).and(Px::new(0, 0, c.w as i64, c.h as i64));
+    let b = Px::new(x, y, s.w as i64, s.h as i64).and(clip).and(c.whole());
     if b.empty() {
         return;
     }
@@ -394,13 +393,9 @@ pub struct Pics<'a> {
 }
 
 impl Pics<'_> {
-    fn canvas(&self) -> Px {
-        Px::new(0, 0, self.c.w as i64, self.c.h as i64)
-    }
-
     /// `b` filled with `c`, inside `clip`.
     pub fn fill(&mut self, b: Px, clip: Px, c: Rgba) {
-        let b = b.and(clip).and(self.canvas());
+        let b = b.and(clip).and(self.c.whole());
         if b.empty() {
             return;
         }
@@ -421,7 +416,7 @@ impl Pics<'_> {
     /// The picture at `p` (`n` its own size, repeated `rep` times) scaled to the box `to`, inside `clip`. A box
     /// larger than the screen is scaled only where it is seen.
     fn put(&mut self, p: &Path, n: (u32, u32), rep: (usize, usize), to: Px, clip: Px) {
-        let seen = to.and(clip).and(self.canvas());
+        let seen = to.and(clip).and(self.c.whole());
         if seen.empty() {
             return;
         }
@@ -454,7 +449,7 @@ impl Pics<'_> {
             self.images.glyphs.insert(key, glyph_tile(face, code, color, self.s).map(Rc::new));
         }
         let Some(t) = self.images.glyphs.get(&key).cloned().flatten() else { return false };
-        let seen = clip.and(to).and(self.canvas());
+        let seen = clip.and(to).and(self.c.whole());
         let (w, h) = (t.w as i64, t.h as i64);
         let mut y = first_tile(to.y0, seen.y0, h);
         while !seen.empty() && y < seen.y1 {
@@ -506,7 +501,7 @@ impl Pics<'_> {
                 let rep = |t: i64| (TILE_MIN as i64 / t + 1).clamp(1, TILE_MIN as i64) as usize;
                 let (rx, ry) = (rep(w), rep(h));
                 let (w, h) = (w * rx as i64, h * ry as i64);
-                let seen = clip.and(self.canvas());
+                let seen = clip.and(self.c.whole());
                 if seen.empty() {
                     return;
                 }
@@ -598,7 +593,7 @@ impl Draw<'_> {
         if b.and(px(n.laid.clip, s)).empty() {
             return None;
         }
-        Some((sh, reach.and(self.p.canvas())))
+        Some((sh, reach.and(self.p.c.whole())))
     }
 
     /// Where the tree from `n` draws: its shown nodes' boxes and shadows, inside their ancestors' areas.
@@ -606,9 +601,9 @@ impl Draw<'_> {
         if !n.laid.visible {
             return Px::default();
         }
-        let own = px(n.laid.outer, self.p.s).and(px(n.laid.clip, self.p.s)).and(self.p.canvas());
+        let own = px(n.laid.outer, self.p.s).and(px(n.laid.clip, self.p.s)).and(self.p.c.whole());
         let own = match self.shadow_of(n) {
-            Some((_, reach)) => own.or(reach.and(self.p.canvas())),
+            Some((_, reach)) => own.or(reach.and(self.p.c.whole())),
             None => own,
         };
         n.children.iter().fold(own, |a, c| a.or(self.area(c)))

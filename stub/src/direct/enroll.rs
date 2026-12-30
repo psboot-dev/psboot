@@ -10,7 +10,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ptr::null;
 pub(super) use psboot_formats::enroll::{NOT_ENROLLED, RISK};
-use psboot_formats::enroll::{STOPPED, VARS, title, unsigned, waits};
+use psboot_formats::enroll::{VARS, title, unsigned};
 use psboot_formats::loader::Mode;
 use psboot_ui as ui;
 use uefi_raw::protocol::console::InputKey;
@@ -78,6 +78,11 @@ pub(super) unsafe fn enroll(st: &SystemTable, asks: &Asks, k: &Keys) -> String {
     }
 }
 
+/// What is under a set's title while the forced enrolment waits.
+fn waits(left: u64) -> String {
+    format!("{RISK}\n\nIn {left} s. Any key stops it.")
+}
+
 /// Whether this is a virtual machine, as systemd-boot tells: the CPU says it runs under a hypervisor, or SMBIOS does.
 fn virtual_machine(st: &SystemTable) -> bool {
     vm::cpu_says() || efi::smbios(st).is_some_and(psboot_formats::smbios::virtual_machine)
@@ -100,7 +105,7 @@ pub(super) unsafe fn auto(st: &SystemTable, bs: &BootServices, li: &LoadedImageP
         let mut said = ui::busy(TITLE, &k.title(), &waits(secs));
         for left in (0..secs).rev() {
             if unsafe { pressed(st, bs) } {
-                return psboot_rt::log!("{STOPPED}");
+                return psboot_rt::log!("not enrolling them");
             }
             said.say(TITLE, &k.title(), &waits(left));
         }

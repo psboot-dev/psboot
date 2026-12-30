@@ -21,15 +21,9 @@ pub static VARS: [Var; 4] = [
 
 pub const RISK: &str = "Enrolling custom Secure Boot keys might leave this machine unable to start.";
 pub const NOT_ENROLLED: &str = "Secure Boot keys not enrolled";
-pub const STOPPED: &str = "not enrolling them";
 
 pub fn title(name: &str) -> String {
     format!("Enroll Secure Boot keys: {name}")
-}
-
-/// What is under [`title`] while the forced enrolment waits.
-pub fn waits(left: u64) -> String {
-    format!("{RISK}\n\nIn {left} s. Any key stops it.")
 }
 
 /// Whether a `.auth` file has no signature: after the time, a certificate of no more than its header.

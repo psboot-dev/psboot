@@ -262,8 +262,7 @@ pub(crate) fn draw(
     }
 }
 
-/// [`draw`]: the keys' boxes and what of the dialog's `when` and `bind` psboot does not know, or why it was not
-/// drawn.
+/// [`draw`]: the keys' boxes, or why it was not drawn.
 #[allow(clippy::too_many_arguments)]
 fn drawn(
     c: &mut Canvas,
@@ -427,11 +426,7 @@ pub(crate) fn keyboard(
     let (pad, slots) = (cache.pad.clone(), flags(cache));
     let at = keys(&mut place, sheet, template, osk, pad.as_ref());
     let screen = alone(c, f, cache, t, b, place, s, &slots);
-    let shown = |i: &usize| {
-        let l = &screen.children.first()?.children.get(*i)?.laid;
-        let r = px(l.outer.intersect(l.clip), s);
-        Some(Rect::from(r))
-    };
+    let shown = |i: &usize| on_screen(&screen.children.first()?.children.get(*i)?.laid, s);
     let none = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
     Some(at.iter().map(|i| shown(i).unwrap_or(none)).collect())
 }

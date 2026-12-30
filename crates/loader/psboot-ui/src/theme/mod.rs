@@ -1,5 +1,6 @@
-//! Themes: `psboot.theme=` or /etc/psboot/theme names /usr/share/psboot/themes/<name>/theme.toml, over the
-//! built-in one. Icons come from the theme's `icons/`, the packs in /usr/share/psboot/icons, then icons/ here.
+//! Themes: `psboot.theme=` or /etc/psboot/theme names themes/<name>/theme.toml in psboot's files
+//! ([`files::share`]), over the built-in one. Icons come from the theme's `icons/`, the packs in icons/ there, then
+//! icons/ here.
 use crate::Look;
 use crate::files;
 use crate::tree::draw::FILE_MAX;
@@ -223,7 +224,6 @@ impl Theme {
         let k = parse(text);
         let mut t = Theme::default();
         let file = |key: &str| k.file(key).and_then(|f| read_in(dir, f));
-        t.image = file("background.image");
         t.text = k.color("colors.text").unwrap_or(t.text);
         t.dim = k.color("colors.dim").unwrap_or(t.dim);
         t.selection = k.color("colors.selection").unwrap_or(t.selection);
@@ -231,10 +231,11 @@ impl Theme {
         t.fonts = file("fonts.regular").map(|r| (r.clone(), file("fonts.bold").unwrap_or(r)));
         (t.dir, t.icons) = (Some(dir.to_path_buf()), k.packs());
         t.own = native(&k, dir);
-        if t.own.is_none()
-            && let Some((themes, name)) = dir.parent().zip(dir.file_name().and_then(|n| n.to_str()))
-        {
-            t.builtin = Loaded::builtin(themes, name, &vars(&k, dir));
+        if t.own.is_none() {
+            t.image = file("background.image");
+            if let Some((themes, name)) = dir.parent().zip(dir.file_name().and_then(|n| n.to_str())) {
+                t.builtin = Loaded::builtin(themes, name, &vars(&k, dir));
+            }
         }
         t
     }
@@ -247,8 +248,7 @@ impl Theme {
         let mut t =
             Theme { icons: packs(""), text: 0xf5f6f8, dim: 0xa3a9b3, selection_alpha: 0.14, ..Theme::default() };
         if let Some(c) = b.text {
-            let mix = |sh: u32| ((((c >> sh) & 0xff) * 13 + ((b.back >> sh) & 0xff) * 7) / 20) << sh;
-            (t.text, t.dim, t.selection) = (c, mix(16) | mix(8) | mix(0), c);
+            (t.text, t.dim, t.selection) = (c, crate::gfx::mix(b.back, c, 0.65), c);
         }
         t.own = Some(b);
         Some(t)

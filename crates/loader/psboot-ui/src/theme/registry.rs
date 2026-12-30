@@ -14,13 +14,13 @@ static PICKED_TEXT: Mutex<Option<Option<Text>>> = Mutex::new(None);
 static PICKS: AtomicU32 = AtomicU32::new(0);
 
 /// The most themes [`installed`] lists, and the most characters of a name [`shown`] shows.
-pub const MAX: usize = 64;
+const MAX: usize = 64;
 const SHOWN_MAX: usize = 40;
 
 /// The file an image names its theme in, when no `psboot.theme=` does.
 pub const FILE: &str = "/etc/psboot/theme";
 
-/// A theme in /usr/share/psboot/themes: its directory's name, and whether it is a BURG theme.
+/// A theme of [`themes`]: its directory's name, and whether it is a BURG theme.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Installed {
     pub name: String,
@@ -111,14 +111,14 @@ pub fn shown(name: &str) -> String {
     }
 }
 
-/// The themes in /usr/share/psboot/themes.
+/// The themes in [`themes`].
 pub fn installed() -> Vec<Installed> {
     installed_in(&themes())
 }
 
 /// The themes in `dir`, by name, [`MAX`] at most: a directory with theme.toml, or a BURG theme's with a file
 /// `theme`.
-pub fn installed_in(dir: &Path) -> Vec<Installed> {
+fn installed_in(dir: &Path) -> Vec<Installed> {
     let installed = |(name, kind): (String, files::Kind)| {
         let d = Some(dir.join(&name)).filter(|_| kind == files::Kind::Dir && name_ok(&name))?;
         let psboot = files::is_file(&d.join("theme.toml"));
