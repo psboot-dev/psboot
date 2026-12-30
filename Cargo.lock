@@ -17,6 +17,7 @@ dependencies = [
  "cipher",
  "cpubits",
  "cpufeatures",
+ "zeroize",
 ]
 
 [[package]]
@@ -817,17 +818,10 @@ dependencies = [
 name = "psboot-dm"
 version = "0.2.0-pre.3"
 dependencies = [
- "aes",
- "argon2",
- "base64ct",
  "libc",
- "pbkdf2",
  "psboot-blk",
- "psboot-formats",
- "psboot-json",
+ "psboot-luks",
  "psboot-rt",
- "sha1",
- "sha2",
 ]
 
 [[package]]
@@ -866,6 +860,20 @@ dependencies = [
 [[package]]
 name = "psboot-logo"
 version = "0.2.0-pre.3"
+
+[[package]]
+name = "psboot-luks"
+version = "0.2.0-pre.3"
+dependencies = [
+ "aes",
+ "argon2",
+ "base64ct",
+ "pbkdf2",
+ "psboot-formats",
+ "psboot-json",
+ "sha1",
+ "sha2",
+]
 
 [[package]]
 name = "psboot-mklive"

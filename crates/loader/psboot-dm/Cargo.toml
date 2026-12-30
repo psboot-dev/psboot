@@ -9,18 +9,11 @@ publish.workspace = true
 
 [features]
 default = ["luks", "lvm"]
-luks = ["dep:aes", "dep:argon2", "dep:base64ct", "dep:pbkdf2", "dep:psboot-formats", "dep:psboot-json", "dep:sha1", "dep:sha2"]
+luks = ["dep:psboot-luks"]
 lvm = []
 
 [dependencies]
-aes = { version = "0.9", optional = true }
-argon2 = { version = "0.6", default-features = false, features = ["parallel", "alloc", "zeroize"], optional = true }
-base64ct = { version = "1", features = ["alloc"], optional = true }
 libc.workspace = true
-pbkdf2 = { version = "0.13", optional = true }
 psboot-blk.workspace = true
-psboot-formats = { workspace = true, optional = true }
-psboot-json = { workspace = true, optional = true }
+psboot-luks = { workspace = true, optional = true, features = ["parallel"] }
 psboot-rt.workspace = true
-sha1 = { version = "0.11", optional = true }
-sha2 = { version = "0.11", optional = true }

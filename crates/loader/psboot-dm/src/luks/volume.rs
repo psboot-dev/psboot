@@ -1,147 +1,50 @@
-//! A LUKS volume's header, read from its device, and opening the volume.
-use super::crypto::{Hash, Secret, material};
+//! A LUKS volume on its device, and opening it.
 use super::keys::{self, Key};
-use super::keyslots::unlock2;
-use super::{CSUM, JSON_MAX, KEY, MAGIC, MAGIC2, NAME, ROUNDS, SECONDARY_AT, bad, crypt, stopped, within, word};
+use super::{Secret, crypt};
 use crate::dm;
 use psboot_blk::root::{Disks, Sysfs};
-use psboot_json::Json;
+use psboot_luks::{Disk, Error, Header, Segment, Try, salt};
 use std::fs::File;
 use std::io;
+use std::ops::Deref;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 pub struct Volume {
     pub dev: PathBuf,
-    pub uuid: String,
-    pub label: String,
-    hdr: Vec<u8>,
-    pub(super) json: Option<Json>,
+    header: Header,
 }
 
-fn text(b: &[u8]) -> String {
-    let s = String::from_utf8_lossy(b.split(|&c| c == 0).next().unwrap_or_default());
-    s.trim().chars().filter(|c| !c.is_control()).collect()
-}
-
-pub(super) fn be(b: &[u8], at: usize, n: usize) -> u64 {
-    b[at..at + n].iter().fold(0, |a, &x| a << 8 | x as u64)
-}
-
-/// The LUKS2 header cryptsetup would use: of the two whose checksums match, the later one.
-pub(super) fn luks2(f: &File) -> Option<(Vec<u8>, Json)> {
-    let first = luks2_at(f, 0, MAGIC);
-    let second = match &first {
-        Some((h, _)) => luks2_at(f, be(h, 8, 8), MAGIC2),
-        None => SECONDARY_AT.iter().find_map(|&at| luks2_at(f, at, MAGIC2)),
-    };
-    let mut both: Vec<_> = [first, second].into_iter().flatten().collect();
-    both.sort_by_key(|(h, _)| std::cmp::Reverse(be(h, 16, 8)));
-    both.into_iter().find_map(|(h, j)| Some((h, Json::parse(&j)?)))
-}
-
-/// The LUKS2 header at `at`, its binary part and its JSON, if its checksum matches.
-fn luks2_at(f: &File, at: u64, magic: &[u8]) -> Option<(Vec<u8>, String)> {
-    let mut hdr = vec![0u8; 4096];
-    f.read_exact_at(&mut hdr, at).ok()?;
-    if &hdr[..6] != magic || be(&hdr, 6, 2) != 2 || be(&hdr, 256, 8) != at {
-        return None;
+impl Deref for Volume {
+    type Target = Header;
+    fn deref(&self) -> &Header {
+        &self.header
     }
-    let size = be(&hdr, 8, 8) as usize;
-    let mut j = vec![0u8; size.checked_sub(4096).filter(|&n| n < JSON_MAX)?];
-    f.read_exact_at(&mut j, at + 4096).ok()?;
-    let mut zeroed = hdr.clone();
-    zeroed[CSUM].fill(0);
-    let sum = Hash::named(&text(&hdr[72..104])).ok()?.digest(&[&zeroed, &j]);
-    (hdr[CSUM][..sum.len()] == sum[..]).then(|| (hdr, text(&j)))
+}
+
+struct Dev(File);
+
+impl Disk for Dev {
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> psboot_luks::Result<()> {
+        self.0.read_exact_at(buf, at).map_err(|e| Error::Other(e.to_string()))
+    }
 }
 
 impl Volume {
     pub fn read(dev: &Path) -> Option<Volume> {
-        let f = File::open(dev).ok()?;
-        let mut hdr = vec![0u8; 4096];
-        f.read_exact_at(&mut hdr, 0).ok()?;
-        if &hdr[..6] != MAGIC {
-            return None;
-        }
-        let (hdr, json, label) = match be(&hdr, 6, 2) {
-            1 => (hdr, None, String::new()),
-            2 => {
-                let (hdr, json) = luks2(&f)?;
-                let label = text(&hdr[24..72]);
-                (hdr, Some(json), label)
-            }
-            _ => return None,
-        };
-        let uuid = text(&hdr[168..208]);
-        word(&uuid).then(|| Volume { dev: dev.into(), uuid, label, hdr, json })
-    }
-
-    /// The name systemd-cryptsetup gives it from rd.luks.uuid=.
-    pub fn name(&self) -> String {
-        format!("{NAME}{}", self.uuid)
-    }
-
-    /// Whether the TPM opens it, as systemd-cryptenroll sets it up, by a PCR that `changes`, or by a policy (signed,
-    /// pcrlock's) that does not say here which values it takes.
-    pub(super) fn tpm_token(&self, changes: &dyn Fn(u32) -> bool) -> bool {
-        let bound = |t: &Json| {
-            let policy = ["tpm2_pubkey_pcrs", "tpm2_pubkey", "tpm2_pcrlock", "tpm2_pcrlock_nv"];
-            let pcr = |p: &Json| if let Json::Num(n) = p { changes(*n as u32) } else { true };
-            t.get("tpm2-pcrs").is_none()
-                || t.list("tpm2-pcrs").iter().any(pcr)
-                || policy.iter().any(|k| t.get(k).is_some())
-        };
-        let tokens = self.json.as_ref().and_then(|j| j.obj("tokens"));
-        tokens.is_some_and(|t| t.values().any(|t| t.str("type") == Some("systemd-tpm2") && bound(t)))
+        let header = Header::read(&Dev(File::open(dev).ok()?))?;
+        Some(Volume { dev: dev.into(), header })
     }
 
     pub fn is_open(&self) -> bool {
         psboot_rt::mapped(&self.name()).is_some()
     }
 
-    /// The volume key and the dm-crypt table, or None for a wrong passphrase.
-    fn unlock(&self, pass: &[u8], stop: &dyn Fn() -> bool) -> io::Result<Option<dm::Target>> {
-        let f = File::open(&self.dev)?;
-        let sectors = dm::sectors(&self.dev)?;
-        match &self.json {
-            None => self.unlock1(&f, pass, sectors, stop),
-            Some(j) => unlock2(j, &f, pass, sectors, &self.dev, stop),
-        }
-    }
-
-    pub(super) fn unlock1(
-        &self,
-        f: &File,
-        pass: &[u8],
-        sectors: u64,
-        stop: &dyn Fn() -> bool,
-    ) -> io::Result<Option<dm::Target>> {
-        let h = &self.hdr;
-        let cipher = format!("{}-{}", text(&h[8..40]), text(&h[40..72]));
-        let hash = Hash::named(&text(&h[72..104]))?;
-        let (payload, len) = (be(h, 104, 4), within(be(h, 108, 4), KEY, "key size")? as usize);
-        let rounds = |v: u64| within(v, 1..=ROUNDS, "iterations").map(|v| v as u32);
-        let size = sectors.checked_sub(payload).filter(|_| word(&cipher)).ok_or_else(|| bad("payload or cipher"))?;
-        let mut tried = false;
-        for s in h[208..208 + 8 * 48].chunks_exact(48) {
-            if be(s, 0, 4) != 0x00ac_71f3 {
-                continue;
-            }
-            if std::mem::replace(&mut tried, true) && stop() {
-                return Err(stopped());
-            }
-            let mut k = Secret(vec![0u8; len]);
-            hash.pbkdf2(pass, &s[8..40], rounds(be(s, 4, 4))?, &mut k);
-            let mk = material(f, be(s, 40, 4) * 512, &k, &cipher, len, be(s, 44, 4), hash)?;
-            let mut d = [0u8; 20];
-            hash.pbkdf2(&mk, &h[132..164], rounds(be(h, 164, 4))?, &mut d);
-            if d == h[112..132] {
-                let params = crypt(&cipher, &mk, 0, &self.dev, payload, "");
-                return Ok(Some(dm::Target { start: 0, len: size, kind: "crypt", params }));
-            }
-        }
-        Ok(None)
+    /// The dm-crypt target that `s` is.
+    fn target(&self, s: &Segment) -> dm::Target {
+        let opts = if s.sector != 512 { format!(" 1 sector_size:{}", s.sector) } else { String::new() };
+        let params = crypt(&s.cipher, &s.key, s.tweak, &self.dev, s.offset, &opts);
+        dm::Target { start: 0, len: s.len, kind: "crypt", params }
     }
 
     /// Opens it read-only; false for a wrong passphrase. `stop` is asked between keyslots: true ends it
@@ -151,14 +54,30 @@ impl Volume {
         if self.is_open() {
             return Err(io::Error::other(format!("a volume with the UUID {} is open already", self.uuid)));
         }
-        let Some(mut t) = self.unlock(pass, stop)? else { return Ok(false) };
+        // A header asking for all that is free would have the kernel kill psboot.
+        let how = Try { memory: psboot_rt::room(), stop };
+        let opened = self.unlock(&Dev(File::open(&self.dev)?), pass, dm::sectors(&self.dev)?, &how);
+        let Some(s) = opened.map_err(|e| match e {
+            Error::Stopped => io::Error::new(io::ErrorKind::Interrupted, e.to_string()),
+            e => io::Error::other(e.to_string()),
+        })?
+        else {
+            return Ok(false);
+        };
+        let mut t = self.target(&s);
         let made = dm::create(&self.name(), std::slice::from_ref(&t));
         // Its key in hex.
         psboot_rt::wipe_text(std::mem::take(&mut t.params));
         let dev = made?;
         psboot_rt::log!("{} is open as {}", self.dev.display(), dev.display());
         let mapped = dev.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        keys::keep(Key { name: self.name(), uuid: self.uuid.clone(), mapped, pass: Secret(pass.to_vec()) });
+        keys::keep(Key {
+            name: self.name(),
+            uuid: self.uuid.clone(),
+            mapped,
+            pass: Secret::new(pass.to_vec()),
+            salt: salt(&s.key),
+        });
         Ok(true)
     }
 }
