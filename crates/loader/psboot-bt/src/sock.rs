@@ -63,7 +63,7 @@ pub mod mgmt {
     pub const SET_SSP: u16 = 0x000b;
     pub const LOAD_LINK_KEYS: u16 = 0x0012;
     pub const SET_SECURE_CONN: u16 = 0x002d;
-    pub const SET_DEF_SYSTEM_CONFIG: u16 = 0x004b;
+    pub const SET_DEF_SYSTEM_CONFIG: u16 = 0x004c;
 
     pub const COMMAND_COMPLETE: u16 = 0x0001;
     pub const COMMAND_STATUS: u16 = 0x0002;
