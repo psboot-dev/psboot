@@ -102,3 +102,13 @@ the machine (by the compatible of the DeviceTree psboot's kernel has, else by ha
 its `.dtb`; the credentials, extensions and addons (`*.addon.efi`, under Secure Boot only signed ones) beside it and
 in its partition's `loader/`; the SMBIOS command line; and its PCR signature and public key, os-release and profile in
 `/.extra`.
+
+## Settings
+
+Advanced's Settings in the menu keeps what is picked where other tools find it:
+
+| Setting | Kept in |
+|---|---|
+| Boot menu, how long it waits | LoaderConfigTimeout, as `bootctl set-timeout`; `psboot.menu=` without EFI variables or where the kernel command line has it |
+| Default system | LoaderEntryDefault, as `bootctl set-default`; `<machine ID>-*` where the entry is named so, for its next versions too |
+| Remote shell, Theme, Rotation, Keyboard layout | `psboot.remote=`, `psboot.theme=` ([themes.md](themes.md#text-mode)), `psboot.rotate=`, `psboot.keymap=` in `psboot/config`; under Secure Boot or with `editor no` for this boot only |

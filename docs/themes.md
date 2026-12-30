@@ -253,7 +253,7 @@ Such a theme has one text an item, so psboot adds what else there is to say: a l
 name and `*` before the one in use, an entry with other versions the mark of `__more__` on its corner (`>` after its name in text
 mode), and a line low on the screen says all there is of the picked one and the key for its versions.
 
-Settings in the Advanced menu has Theme: Default (psboot's own look), each theme installed by its directory name, and
+[Settings](options.md#settings) in the Advanced menu has Theme: Default (psboot's own look), each theme installed by its directory name, and
 text mode as systemd-boot's or GRUB 2's menu. The one picked is used at once and saved in `config` (`psboot.theme=`, or
 `psboot.ui=text` and `psboot.text_theme=`, which a theme picked after it takes out), no other word written, where
 the command line's `save` could write it; under Secure Boot or with `editor no` it is for this boot only. A BURG

@@ -151,6 +151,15 @@ pub fn timeout(t: &str) -> Option<u64> {
     }
 }
 
+/// The words [`timeout`] reads as `secs`.
+pub fn timeout_text(secs: u64) -> String {
+    match secs {
+        FOREVER => "menu-force".into(),
+        DISABLED => "menu-disabled".into(),
+        s => s.to_string(),
+    }
+}
+
 /// systemd's boolean words, the case aside.
 pub fn boolean(v: &str) -> Option<bool> {
     let is = |words: [&str; 6]| words.iter().any(|w| v.eq_ignore_ascii_case(w));
@@ -300,8 +309,7 @@ pub fn step_timeout(vars: &dyn Vars, secs: &mut u64, longer: bool, given: bool) 
         return NO_VARS.into();
     }
     let next = stepped(*secs, longer);
-    let text = if next == FOREVER { "menu-force".into() } else { next.to_string() };
-    if let Err(e) = vars.set("LoaderConfigTimeout", Some(&text)) {
+    if let Err(e) = vars.set("LoaderConfigTimeout", Some(&timeout_text(next))) {
         return format!("Cannot keep it in LoaderConfigTimeout: {e}");
     }
     *secs = next;
