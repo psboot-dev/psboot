@@ -123,11 +123,21 @@ pub fn held(from: Listening) -> Option<Option<bind::Hot>> {
     let mut devs = from.devs;
     devs.extend(inputs());
     let of = |codes: Vec<u16>| (!codes.is_empty()).then(|| typed_held(&codes).and_then(bind::hot));
+    let mut b = [0u8; device::EVENT_SIZE * 32];
+    let mut pressed = |mut f: &File| {
+        let mut codes = vec![];
+        while let Ok(n @ 1..) = f.read(&mut b) {
+            let keys = device::events(&b[..n]).filter(|&(t, c, v)| t == EV_KEY && v != 0 && holds(c));
+            codes.extend(keys.map(|e| e.1));
+        }
+        of(codes)
+    };
     let down = |f: &File| {
         let keys = device::down(f);
         of((0..=KEY_MAX as u16).filter(|&c| holds(c) && evdev::has(&keys, c)).collect())
     };
-    if let Some(h) = devs.iter().find_map(down) {
+    // What came first: asking which keys are down takes the keys out of the device's queue.
+    if let Some(h) = devs.iter().find_map(|f| pressed(f).or_else(|| down(f))) {
         return Some(h);
     }
     let mut fds: Vec<_> = devs
@@ -137,11 +147,6 @@ pub fn held(from: Listening) -> Option<Option<bind::Hot>> {
         .collect();
     let rest = Duration::from_millis(100).saturating_sub(from.at.elapsed());
     unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, rest.as_millis() as _) };
-    let mut b = [0u8; device::EVENT_SIZE * 32];
-    let pressed = |mut f: &File| {
-        let n = f.read(&mut b).unwrap_or(0);
-        of(device::events(&b[..n]).filter(|&(t, c, v)| t == EV_KEY && v != 0 && holds(c)).map(|e| e.1).collect())
-    };
     if let Some(h) = devs.iter().find_map(pressed) {
         return Some(h);
     }

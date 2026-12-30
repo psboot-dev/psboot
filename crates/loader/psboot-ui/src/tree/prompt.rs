@@ -169,32 +169,6 @@ fn hints(
     super::ask::clones(place, &t.children, &lines, None, false)
 }
 
-/// As much of `s` as fits in `max`, by `width`, around char `at`, with … where it is cut; and `at` in it. As
-/// psboot's own field cuts a long line: most of the room before the caret.
-fn window(s: &str, at: usize, max: i32, width: &dyn Fn(&str) -> i32) -> (String, usize) {
-    let cs: Vec<char> = s.chars().collect();
-    let at = at.min(cs.len());
-    if width(s) <= max {
-        return (s.to_string(), at);
-    }
-    let room = max - 2 * width("…");
-    let adv = |i: usize| width(cs[i].encode_utf8(&mut [0; 4]));
-    let (mut a, mut b, mut w) = (at, at, 0);
-    for (share, right) in [(0.7, false), (1.0, true), (1.0, false)] {
-        loop {
-            let i = if right { b } else { a.wrapping_sub(1) };
-            if i >= cs.len() || w + adv(i) > (room as f32 * share) as i32 {
-                break;
-            }
-            w += adv(i);
-            if right { b += 1 } else { a -= 1 }
-        }
-    }
-    let cut = |c: bool| if c { "…" } else { "" };
-    let shown = format!("{}{}{}", cut(a > 0), cs[a..b].iter().collect::<String>(), cut(b < cs.len()));
-    (shown, at - a + usize::from(a > 0))
-}
-
 /// `s` split before char `at`.
 fn split(s: &str, at: usize) -> (String, String) {
     let i = s.char_indices().nth(at).map_or(s.len(), |c| c.0);
@@ -353,7 +327,7 @@ fn drawn(
         if width(&text) <= room {
             return laid;
         }
-        let (cut, at) = window(&text, at, room, &width);
+        let (cut, at) = crate::render::common::window(&text, at, room as f32, &mut |t| width(t) as f32);
         (slots.before, slots.after) = split(&cut, at);
         build(b, dialog, env, &slots, osk, asked, pad.as_ref(), size, said)
     });

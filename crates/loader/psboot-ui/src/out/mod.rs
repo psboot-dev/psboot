@@ -1,5 +1,5 @@
 //! Where the menu goes: a picture on the screen, else text on a terminal.
-use crate::bind::{self, Act, Shown};
+use crate::bind::{self, Shown};
 use crate::frame::Cache;
 use crate::input::Key;
 use crate::menu::{BarAt, Item, Places, Steps, along, whole};
@@ -11,7 +11,7 @@ use crate::tree::prompt::Field;
 use crate::tree::screen::Stop;
 use crate::tree::text::Kept;
 use crate::turn::Turn;
-use crate::{Pixels, QUIET, Tty, connected, gfx, line, pad, quiet, screen_tty, size, theme};
+use crate::{Pixels, QUIET, Tty, connected, gfx, pad, quiet, screen_tty, size, theme};
 use std::io::Write;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::Ordering;
@@ -22,7 +22,7 @@ const ARROW: f32 = 1.6;
 pub(crate) mod screens;
 mod text;
 
-use text::{Style, caret, or, read_rows, text_console, text_entry, text_menu, text_page, text_prompt, text_width};
+use text::{Style, caret, read_rows, text_console, text_entry, text_menu, text_page, text_prompt, text_width};
 pub(crate) use text::{countdown_text, read_safe, safe, text_bar};
 
 pub(crate) struct Pic {
@@ -411,12 +411,9 @@ impl Out {
                 self.fresh(cur);
             }
             None => {
-                let or = |key, act| or(self.cache.pad.as_ref(), key, bind::ENTRY.screen.on(act));
-                let (boot, back) = (or("Ctrl-x", Act::Done), or("Esc", Act::Line(line::Key::Esc)));
-                let commands = if shell { "   Ctrl-c: commands" } else { "" };
-                let keys = format!("Up, Down: line   {boot}: boot{commands}   {back}: discard");
-                let title = format!("{title}: {head}");
-                let s = text_entry(self.style, size(&self.tty), &title, lines, at, &keys, note);
+                let keys = bind::ENTRY.screen.hints(if shell { bind::SHELL } else { 0 });
+                let (title, pad) = (format!("{title}: {head}"), self.cache.pad.as_ref());
+                let s = text_entry(self.style, size(&self.tty), &title, lines, at, &keys, pad, note);
                 let _ = self.tty.write_all(s.as_bytes());
             }
         }

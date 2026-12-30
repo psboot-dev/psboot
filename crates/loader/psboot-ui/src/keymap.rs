@@ -86,7 +86,7 @@ pub fn parses(text: &str) -> bool {
 /// The names of the keymaps there are beside US's.
 pub fn installed() -> Vec<String> {
     let all = files::list(&files::share("keymaps")).into_iter();
-    all.filter(|(n, k)| *k == files::Kind::File && !n.starts_with('.')).map(|(n, _)| n).collect()
+    all.filter(|(_, k)| *k == files::Kind::File).map(|(n, _)| n).collect()
 }
 
 /// The keymap `psboot.keymap=` names, from now on. One it cannot find is US's, until it can.

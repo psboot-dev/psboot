@@ -5,7 +5,7 @@ static ON: AtomicBool = AtomicBool::new(false);
 
 /// Whether the menu beeps.
 pub fn beeps(on: bool) {
-    ON.store(on && cfg!(any(target_arch = "x86", target_arch = "x86_64")), Ordering::Relaxed);
+    ON.store(on, Ordering::Relaxed);
 }
 
 pub(crate) fn stop() {}
@@ -18,12 +18,12 @@ pub(crate) fn beep(count: usize) {
     }
 }
 
-#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+#[cfg(not(target_arch = "x86_64"))]
 mod ports {
     pub(super) fn beep(_: usize) {}
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 mod ports {
     use super::super::{services, table};
     use core::arch::asm;

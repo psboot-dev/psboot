@@ -24,15 +24,15 @@ pub(crate) fn wrap(f: &mut Fonts, bold: bool, size: f32, text: &str, max: f32) -
     rows
 }
 
-/// As much of `s` as fits in `max` around char `at`, with … where it is cut; and `at` in it.
-pub(crate) fn window(f: &mut Fonts, bold: bool, size: f32, s: &str, at: usize, max: f32) -> (String, usize) {
-    if f.width(bold, size, s) <= max {
+/// As much of `s` as fits in `max`, by `width`, around char `at`, with … where it is cut; and `at` in it.
+pub(crate) fn window(s: &str, at: usize, max: f32, width: &mut dyn FnMut(&str) -> f32) -> (String, usize) {
+    if width(s) <= max {
         return (s.to_string(), at);
     }
     let cs: Vec<char> = s.chars().collect();
     let at = at.min(cs.len());
-    let room = max - 2.0 * f.width(bold, size, "…");
-    let mut adv = |i: usize| f.width(bold, size, cs[i].encode_utf8(&mut [0; 4]));
+    let room = max - 2.0 * width("…");
+    let mut adv = |i: usize| width(cs[i].encode_utf8(&mut [0; 4]));
     let (mut a, mut b, mut w) = (at, at, 0.0);
     // Most of the room before the caret, the rest after; then whatever is left before it.
     for (share, right) in [(0.7, false), (1.0, true), (1.0, false)] {
@@ -58,9 +58,10 @@ mod tests {
     fn caret() {
         let mut f = Fonts::new();
         let s = "root=UUID=1234 rw quiet splash ostree=/ostree/boot.1/default/0 amdgpu.dc=1 console=tty0";
-        assert_eq!(window(&mut f, true, 30.0, "short", 2, 900.0), ("short".into(), 2));
+        let window = |f: &mut Fonts, s, at, max| window(s, at, max, &mut |s| f.width(true, 30.0, s));
+        assert_eq!(window(&mut f, "short", 2, 900.0), ("short".into(), 2));
         for at in [0, 40, 60, s.len()] {
-            let (shown, i) = window(&mut f, true, 30.0, s, at, 400.0);
+            let (shown, i) = window(&mut f, s, at, 400.0);
             assert!(f.width(true, 30.0, &shown) <= 400.0, "{shown}");
             let (cut, edge) = (shown.starts_with('…'), usize::from(shown.starts_with('…')));
             assert_eq!(shown.chars().skip(edge).take(i - edge).collect::<String>(), s[at - (i - edge)..at]);
