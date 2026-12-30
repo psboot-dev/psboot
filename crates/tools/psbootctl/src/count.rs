@@ -1,8 +1,8 @@
 //! Boot counting from the booted system, as systemd-bless-boot does it with LoaderBootCountPath: psboot names the
 //! entry file it counted in `psboot.counted=`, and `bless good` takes the counter off once boot-complete.target
 //! is reached; `health` runs the checks before that target.
-use psboot_bootc_layout::counted::{bad, good};
 use psboot_core::bls::rename_new;
+use psboot_formats::bls::{bad, good};
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::os::unix::ffi::OsStrExt;

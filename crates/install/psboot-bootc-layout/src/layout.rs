@@ -9,13 +9,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 /// composefs' images and objects, relative to the root.
-pub(crate) const IMAGES: &str = "composefs/images";
-pub(crate) const OBJECTS: &str = "composefs/objects";
-
-/// A stateroot's or a deployment's name: one that leads to no other directory.
-pub(crate) fn plain(name: &str) -> bool {
-    !name.is_empty() && !name.starts_with('.') && !name.contains('/')
-}
+const IMAGES: &str = "composefs/images";
+const OBJECTS: &str = "composefs/objects";
 
 fn arg<'a>(args: &[&'a str], key: &str) -> Option<&'a str> {
     args.iter().find_map(|a| a.strip_prefix(key))
@@ -77,22 +72,14 @@ fn text(c: &CStr) -> &Path {
     Path::new(OsStr::from_bytes(c.to_bytes()))
 }
 
-/// The overlay options that make a composefs image's tree, beside its lower layers ([`lower`]).
-pub(crate) const OVERLAY: &str = "metacopy=on,redirect_dir=on";
-
-/// The overlay's lower layers for a composefs image mounted on `image` whose files' data are in `objects`: the
-/// objects as a data-only layer.
-pub(crate) fn lower(image: &Path, objects: &Path) -> String {
-    format!("lowerdir={}::{}", image.display(), objects.display())
-}
-
 /// Calls `read` with the tree of `image` on the root at `top`, mounted as composefs mounts it: an overlay of the
-/// image whose files' data are in the directory `data`.
+/// image whose files' data are in the directory `data`, a data-only layer.
 fn read_image(top: &Path, image: &str, data: &str, read: &mut dyn FnMut(&Path)) -> io::Result<()> {
     for d in [IMAGE, IMAGE_TREE] {
         fs::create_dir_all(text(d)).ok();
     }
-    let options = format!("{},{OVERLAY}", lower(text(IMAGE), &top.join(data)));
+    let options =
+        format!("lowerdir={}::{},metacopy=on,redirect_dir=on", text(IMAGE).display(), top.join(data).display());
     let erofs = mount_ro(&top.join(image).to_string_lossy(), IMAGE, c"erofs", None);
     let tree = erofs
         .and_then(|()| mount_ro("composefs", IMAGE_TREE, c"overlay", Some(&options)).inspect_err(|_| umount(IMAGE)));
