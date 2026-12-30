@@ -53,7 +53,7 @@ pub(super) fn keys_page() {
 pub(super) fn ended(h: ui::Hot, r: Resume, at: &[At]) -> Pick {
     match (h, power_item(ui::power_role(h))) {
         (ui::Hot::Help, _) => keys_page(),
-        (ui::Hot::Themes, _) => themes::picker(console().is_some()),
+        (ui::Hot::Themes, _) => themes::picker(),
         (ui::Hot::Status, _) => {
             let entries: Vec<(&str, &str)> = at.iter().map(|a| (a.name.as_str(), a.title.as_str())).collect();
             ui::read(title(), "Status", &keys::status(&entries));

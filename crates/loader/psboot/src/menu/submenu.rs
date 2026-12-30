@@ -1,8 +1,9 @@
 //! Advanced, Settings, the plugins' own menus, and the root looked for behind the menu.
-use super::hot::{ended, keys_page, kinds, typed_key};
+use super::hot::{ended, kinds, typed_key};
 use super::items::{Found, items, listed};
-use super::{Pick, Resume, Row, SETTINGS, console, notes, shell, waited};
-use crate::{Behind, Picked, Place, Plugin, Root, Step, Submenu, log, plugins, themes, ui};
+use super::settings::settings;
+use super::{Pick, Resume, Row, console, notes, shell, waited};
+use crate::{Behind, Picked, Place, Plugin, Root, Step, Submenu, log, plugins, ui};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -94,7 +95,7 @@ pub(super) fn advanced(roots: &[Root], mut at: Option<Row>) -> Pick {
                 Pick::Again => default = i,
                 picked => return picked,
             },
-            Of::Settings => match settings() {
+            Of::Settings => match settings(roots) {
                 Picked::Nothing => default = i,
                 done => return Pick::Done(done),
             },
@@ -102,79 +103,6 @@ pub(super) fn advanced(roots: &[Root], mut at: Option<Row>) -> Pick {
                 Pick::Again => default = i,
                 picked => return picked,
             },
-        }
-    }
-}
-
-/// What an item of Settings is.
-enum Set {
-    Found(Found, Place),
-    Theme,
-    Keys,
-}
-
-type Setting = (ui::Item, Set);
-
-/// The corner's icons, Theme, what the plugins put in [`SETTINGS`], and the menu's keys.
-fn settings_items() -> Vec<Setting> {
-    let corner = items(Place::Corner).into_iter().map(|f| (row(&f.item), Set::Found(f, Place::Corner)));
-    let own = items(SETTINGS).into_iter().map(|f| (f.item.clone(), Set::Found(f, SETTINGS)));
-    corner.chain([(themes::item(), Set::Theme)]).chain(own).chain([(keys(), Set::Keys)]).collect()
-}
-
-fn keys() -> ui::Item {
-    ui::Item {
-        title: "Keys".into(),
-        root: "What each key does in the boot menu".into(),
-        look: ui::Look::system("file", "Keys", ui::accent::SYSTEM),
-        ..Default::default()
-    }
-}
-
-/// A corner icon as a row: what it says of itself, at the end.
-fn row(i: &ui::Item) -> ui::Item {
-    let i = i.clone();
-    ui::Item { value: i.root, root: String::new(), tool: false, off: false, ..i }
-}
-
-/// Settings, until Esc or an item changed what there is to boot.
-fn settings() -> Picked {
-    log!("Settings");
-    let mut default = 0;
-    loop {
-        let all = settings_items();
-        let shown: Vec<ui::Item> = all.iter().map(|s| s.0.clone()).collect();
-        let said = |i: &ui::Item| (i.title.clone(), i.value.clone());
-        let news = || !settings_items().iter().map(|s| said(&s.0)).eq(shown.iter().map(said));
-        let menu = ui::Menu {
-            title: "Settings",
-            entries: &shown,
-            default,
-            back: true,
-            shell: console().is_some(),
-            notes: &notes,
-            news: &news,
-            ..Default::default()
-        };
-        match ui::choose(menu) {
-            ui::Choice::News(i, ..) => default = i,
-            ui::Choice::Boot(i) => {
-                default = i;
-                match all.get(i) {
-                    Some((_, Set::Found(f, place))) => match f.plugin.picked(*place, f.n) {
-                        Picked::Nothing => {}
-                        done => return done,
-                    },
-                    Some((_, Set::Theme)) => themes::picker(console().is_some()),
-                    Some((_, Set::Keys)) => keys_page(),
-                    None => return Picked::Nothing,
-                }
-            }
-            ui::Choice::Shell(i) => {
-                default = i;
-                shell();
-            }
-            _ => return Picked::Nothing,
         }
     }
 }
@@ -269,17 +197,5 @@ pub(super) fn opened(p: &dyn Plugin, m: &Submenu, roots: &[Root], secs: Option<u
         ui::Choice::Edit(i) => at.get(i).map_or(Pick::Again, |a| Pick::Edit(a.clone())),
         ui::Choice::Shell(_) => shell(),
         _ => Pick::Again,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_corner_icon_as_a_row() {
-        let wifi = ui::Item { title: "Wi-Fi".into(), root: "Home".into(), tool: true, off: true, ..Default::default() };
-        let r = row(&wifi);
-        assert_eq!((r.value.as_str(), r.root.as_str(), r.tool, r.off), ("Home", "", false, false));
     }
 }

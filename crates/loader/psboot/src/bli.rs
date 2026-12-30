@@ -57,16 +57,28 @@ fn asked() -> &'static Asked {
     })
 }
 
-/// LoaderEntryPreferred and LoaderEntryDefault, once the menu has set them ([`vars::prefer`]).
-static PREFERRED: Mutex<Option<[Option<String>; 2]>> = Mutex::new(None);
+/// LoaderEntryPreferred, LoaderEntryDefault and LoaderConfigTimeout, once the menu has set one ([`vars::prefer`],
+/// [`vars::put`]).
+static SET: Mutex<Option<[Option<String>; 3]>> = Mutex::new(None);
 
 /// [`asked`] with what the menu has set since.
 fn now() -> loader::Asked {
     let mut a = asked().of.clone();
-    if let Some([preferred, default]) = PREFERRED.lock().unwrap().clone() {
-        (a.preferred, a.default) = (preferred, default);
+    if let Some([preferred, default, menu]) = SET.lock().unwrap().clone() {
+        (a.preferred, a.default, a.menu) = (preferred, default, menu.and_then(|t| timeout(&t)));
     }
     a
+}
+
+/// Seconds the menu waits at each boot, as the variable, else loader.conf says; 0: hidden.
+pub(crate) fn timeout_now() -> u64 {
+    now().menu.or(conf_read().conf.menu).unwrap_or(0)
+}
+
+/// The entry that boots by itself at each boot, by its id or a glob, as the variables, else loader.conf says.
+pub(crate) fn default_now() -> Option<String> {
+    let (a, c) = (now(), &conf_read().conf);
+    a.preferred.or(a.default).or_else(|| c.preferred.clone()).or_else(|| c.default.clone())
 }
 
 /// What was asked of this boot, before the options are read again: loader.conf ([`read_conf`]), and the
@@ -158,7 +170,7 @@ mod vars;
 use conf::{CONF, conf_read, read_conf};
 pub use conf::{Keys, beep, editor, enroll, keys, loader_conf, shown};
 pub use count::{always, before_boot, forget_counted, restart_on_error};
-pub(crate) use vars::{Efi, loader_info, prefer, save_last};
+pub(crate) use vars::{Efi, loader_info, prefer, put, save_last};
 pub use vars::{exec_time, report};
 
 #[cfg(test)]

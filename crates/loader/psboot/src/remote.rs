@@ -2,7 +2,8 @@
 //! `sh` gives, for the keys in authorized_keys in psboot's directory and no password; none where there is no such
 //! shell (Secure Boot, loader.conf's `editor no`). Its host key is made in memory as it starts: the menu shows its
 //! fingerprint.
-use crate::{Picked, Place, Plugin, log, network, policy, scratch, title, ui};
+use crate::menu::{LINKS, SETTINGS};
+use crate::{Picked, Place, Plugin, keep, log, network, policy, scratch, ui};
 use psboot_rt::KEYS;
 use std::collections::BTreeSet;
 use std::ffi::CString;
@@ -378,13 +379,22 @@ impl Plugin for Remote {
     }
 
     fn items(&self, place: Place) -> Vec<ui::Item> {
-        if place != Place::Corner {
-            return vec![];
-        }
         self.follow();
         let s = self.0.lock().unwrap();
-        if !s.on {
+        let place_now = if s.on { Place::Corner } else { SETTINGS };
+        if place != place_now || (!s.on && !(present().0 && policy().console)) {
             return vec![];
+        }
+        let look = ui::Look::system("terminal", "Remote shell", ui::accent::SYSTEM);
+        if !s.on {
+            return vec![ui::Item {
+                title: "Remote shell".into(),
+                root: "Log in to psboot's command line by ssh".into(),
+                value: "Off".into(),
+                section: LINKS.into(),
+                look,
+                ..Default::default()
+            }];
         }
         let root = match (&s.not, address()) {
             (Some(why), _) => why.clone(),
@@ -394,14 +404,18 @@ impl Plugin for Remote {
         vec![ui::Item {
             title: "Remote shell".into(),
             root,
-            look: ui::Look::system("terminal", "Remote shell", ui::accent::SYSTEM),
+            look,
             tool: true,
             off: s.server.is_none() || address().is_none(),
             ..Default::default()
         }]
     }
 
-    fn picked(&self, _place: Place, _n: usize) -> Picked {
+    fn picked(&self, place: Place, _n: usize) -> Picked {
+        if place == SETTINGS {
+            keep::option("Remote shell", "psboot.remote", Some("1"));
+            self.follow();
+        }
         let note = {
             let s = self.0.lock().unwrap();
             match (&s.not, address()) {
@@ -413,7 +427,13 @@ impl Plugin for Remote {
                 }
             }
         };
-        ui::tell(title(), "Remote shell", &note);
+        let notes = || note.lines().map(String::from).collect();
+        let off = [ui::Item { title: "Turn off".into(), ..Default::default() }];
+        let menu = ui::Menu { title: "Remote shell", entries: &off, notes: &notes, back: true, ..Default::default() };
+        if let ui::Choice::Boot(_) = ui::choose(menu) {
+            keep::option("Remote shell", "psboot.remote", None);
+            self.follow();
+        }
         Picked::Nothing
     }
 

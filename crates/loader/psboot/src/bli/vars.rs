@@ -105,9 +105,22 @@ impl loader::Vars for Efi {
 /// The menu's d (`preferred`) and D ([`loader::prefer`]).
 pub(crate) fn prefer(id: &str, preferred: bool) -> String {
     let said = loader::prefer(&Efi, id, preferred);
-    // For the menu when it shows again: a system's item boots its default version.
-    if efivar::there() {
-        *super::PREFERRED.lock().unwrap() = Some(["LoaderEntryPreferred", "LoaderEntryDefault"].map(efivar::text));
-    }
+    reread();
     said
+}
+
+/// Sets these variables, or without a text removes them.
+pub(crate) fn put(vars: &[(&str, Option<&str>)]) -> Result<(), String> {
+    use loader::Vars;
+    let done = vars.iter().try_for_each(|(name, text)| Efi.set(name, *text));
+    reread();
+    done
+}
+
+/// For the menu when it shows again: a system's item boots its default version.
+fn reread() {
+    if efivar::there() {
+        let of = ["LoaderEntryPreferred", "LoaderEntryDefault", "LoaderConfigTimeout"];
+        *super::SET.lock().unwrap() = Some(of.map(efivar::text));
+    }
 }
