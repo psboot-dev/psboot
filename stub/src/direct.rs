@@ -4,6 +4,7 @@
 //! Without psboot's Linux ([`alone`]) the stub is a boot loader of what the firmware reads, and the menu tells the rest.
 #[cfg_attr(not(target_os = "uefi"), allow(dead_code))]
 mod all;
+mod edit;
 mod find;
 mod load;
 mod loaders;
@@ -418,10 +419,11 @@ fn told(why: &str) -> String {
     first.into_iter().flatten().chain(c).collect()
 }
 
-/// Whether entry `at` of `on` is one to start from here. `alone` that is Windows too, as with systemd-boot.
+/// Whether entry `at` of `on` is one to start from here. `alone` that is Windows too, as with systemd-boot, and one with
+/// options for psboot.
 fn startable(on: &Part, at: usize, alone: bool) -> Result<(), Why> {
     let (source, e) = &on.list[at];
-    if alone && e.program {
+    if alone && e.uki_url.is_none() {
         return Ok(());
     }
     plain(e)?;
