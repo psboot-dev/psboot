@@ -43,8 +43,7 @@ pub fn builtin() -> Vec<Known> {
 fn of_arch(arch: &str) -> Vec<Known> {
     read(match arch {
         "amd64" => include_str!("known/amd64.conf"),
-        "arm64" => include_str!("known/arm64.conf"),
-        _ => "",
+        _ => include_str!("known/arm64.conf"),
     })
 }
 
@@ -87,7 +86,6 @@ mod tests {
                 assert!(known[..n].iter().all(|o| o.image != k.image && o.name != k.name), "{k:?}");
             }
         }
-        assert!(of_arch("riscv64").is_empty());
     }
 
     #[test]

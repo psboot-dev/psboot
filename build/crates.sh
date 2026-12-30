@@ -5,8 +5,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 crates() {
-    cargo tree -q --locked -e normal,no-proc-macro --prefix none -f '{p} {l}' "$@" | sed 's/ (\*)$//' |
-        grep -v -e '^$' -e ' (/'
+    all=$(cargo tree -q --locked -e normal,no-proc-macro --prefix none -f '{p} {l}' "$@")
+    echo "$all" | sed -e 's/ (\*)$//' -e '/^$/d' -e '/ (\//d'
 }
 if [ "$1" != images ]; then
     crates "$@"

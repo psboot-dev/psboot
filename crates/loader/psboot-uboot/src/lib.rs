@@ -302,17 +302,6 @@ fn var_file(vars: &[Var]) -> Vec<u8> {
     b
 }
 
-#[cfg(test)]
-/// U-Boot's file `b` with the variable `name` of `guid` set to `data`, or without it.
-fn with_var(b: &[u8], name: &str, guid: &str, attr: u32, data: Option<&[u8]>) -> Vec<u8> {
-    let (name, guid): (Vec<u16>, _) = (name.encode_utf16().collect(), gpt::guid_bytes(guid));
-    let mut v: Vec<Var> = vars(b).into_iter().filter(|v| v.name != name || v.guid != guid).collect();
-    if let Some(data) = data {
-        v.push(Var { attr, time: 0, guid, name, data });
-    }
-    var_file(&v)
-}
-
 /// Each variable in U-Boot's file `b` that the runtime can set, as its efivarfs name and file (attributes, then data).
 /// Not LoaderDevicePartUUID: a saved one names the partition an earlier loader was started from.
 fn saved_vars(b: &[u8]) -> Vec<(String, Vec<u8>)> {
@@ -366,6 +355,13 @@ fn secure_boot_state(name: &str, guid: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// U-Boot's file `b` with another variable.
+    fn with_var(b: &[u8], name: &str, guid: &str, attr: u32, data: &[u8]) -> Vec<u8> {
+        let mut v = vars(b);
+        v.push(Var { attr, time: 0, guid: gpt::guid_bytes(guid), name: name.encode_utf16().collect(), data });
+        var_file(&v)
+    }
 
     #[test]
     fn the_initrd_made_for_a_boot_goes_wiped() {
@@ -435,25 +431,19 @@ mod tests {
             ("BootOrder", global),
             ("LoaderEntryDefault", LOADER),
         ] {
-            b = with_var(&b, name, guid, NV_BS_RT, Some(b"x"));
+            b = with_var(&b, name, guid, NV_BS_RT, b"x");
         }
         let names: Vec<_> = saved_vars(&b).into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, [format!("BootOrder-{global}"), efivar::loader("LoaderEntryDefault")]);
     }
 
     #[test]
-    fn a_variable_set_and_removed_in_the_file() {
-        let g = "7aacc324-7fc3-47f2-921e-440ec670fa9e";
-        let b = with_var(&with_var(&[], "A", g, 7, Some(b"one")), "B", g, 7, Some(b"two"));
-        let b = with_var(&b, "A", g, 7, Some(b"three"));
-        let names = |b: &[u8]| saved_vars(b).into_iter().map(|(n, v)| (n[..1].to_string(), v)).collect::<Vec<_>>();
-        assert_eq!(names(&b), [("B".into(), b"\x07\0\0\0two".to_vec()), ("A".into(), b"\x07\0\0\0three".to_vec())]);
-        // U-Boot checks the length and the CRC of what follows the header.
+    fn the_file_as_uboot_checks_it() {
+        let b = with_var(&with_var(&[], "A", LOADER, 7, b"one"), "B", LOADER, 7, b"two");
+        let one = |n: &str, data: &[u8]| (format!("{n}-{LOADER}"), [b"\x07\0\0\0", data].concat());
+        assert_eq!(saved_vars(&b), [one("A", b"one"), one("B", b"two")]);
         assert_eq!(u32::from_le_bytes(b[16..20].try_into().unwrap()) as usize, b.len());
         assert_eq!(u32::from_le_bytes(b[20..24].try_into().unwrap()), gpt::crc32(&b[24..]));
-        let b = with_var(&b, "B", g, 7, None);
-        assert_eq!(names(&b), [("A".into(), b"\x07\0\0\0three".to_vec())]);
-        assert_eq!(with_var(b"not U-Boot's", "A", g, 7, None).len(), 24);
         let mut bad = b.clone();
         *bad.last_mut().unwrap() ^= 1;
         assert!(saved_vars(&bad).is_empty(), "a CRC that does not match");
@@ -465,10 +455,10 @@ mod tests {
         let d = std::env::temp_dir().join(format!("psboot-uboot-once-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         let file = d.join("ubootefi.var");
-        let mut b = with_var(&[], "BootOrder", efivar::GLOBAL, NV_BS_RT, Some(&[0, 0]));
-        b = with_var(&b, "LoaderEntryOneShot", LOADER, NV_BS_RT, Some(b"o\0"));
-        b = with_var(&b, efivar::OPTIONS_ONE_SHOT, efivar::PSBOOT, NV_BS_RT, Some(b"q\0"));
-        b = with_var(&b, "LoaderEntryDefault", LOADER, NV_BS_RT, Some(b"d\0"));
+        let mut b = with_var(&[], "BootOrder", efivar::GLOBAL, NV_BS_RT, &[0, 0]);
+        b = with_var(&b, "LoaderEntryOneShot", LOADER, NV_BS_RT, b"o\0");
+        b = with_var(&b, efivar::OPTIONS_ONE_SHOT, efivar::PSBOOT, NV_BS_RT, b"q\0");
+        b = with_var(&b, "LoaderEntryDefault", LOADER, NV_BS_RT, b"d\0");
         fs::write(&file, &b).unwrap();
         let once = one_shots();
         assert_eq!(saved_vars(&b).iter().filter(|(n, _)| once.contains(n)).count(), 2);

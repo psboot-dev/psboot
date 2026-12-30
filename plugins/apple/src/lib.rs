@@ -111,7 +111,7 @@ impl host::Plugin for Apple {
 /// Unbinds the Apple devices bound to the driver `d`, a /sys/bus/*/drivers/ directory; which, and how long it took.
 fn release(d: &str) -> Option<String> {
     let apple = |c: Vec<u8>| c.split(|&b| b == 0).any(|c| c == b"apple,cd321x");
-    let mut devices = efi::list(d);
+    let mut devices = host::list(d);
     devices.retain(|n| host::read_file(&format!("{d}/{n}/of_node/compatible"), 4096).is_ok_and(apple));
     if devices.is_empty() {
         return None;
@@ -208,7 +208,7 @@ fn disk_of(partuuid: &str) -> Option<(String, u64)> {
 /// [`disk_of`] with the block devices in sysfs directory `sys`, their nodes in `dev`.
 fn disk_in(sys: &str, dev: &str, partuuid: &str) -> Option<(String, u64)> {
     let whole = |n: &String| rustix::fs::stat(format!("{sys}/{n}/partition").as_str()).is_err();
-    efi::list(sys).into_iter().filter(whole).find_map(|n| {
+    host::list(sys).into_iter().filter(whole).find_map(|n| {
         let size = host::read_file(&format!("{sys}/{n}/queue/logical_block_size"), 64).ok()?;
         let sector = String::from_utf8_lossy(&size).trim().parse::<u64>().ok().filter(|&s| s >= 512).unwrap_or(512);
         let disk = format!("{dev}/{n}");
@@ -266,7 +266,7 @@ fn nvram_mtd() -> Option<String> {
         host::read_file(&format!("/sys/class/mtd/{name}/name"), usize::MAX).is_ok_and(|n| n.trim_ascii() == b"nvram")
     };
     let named = |n: &String| n.starts_with("mtd") && !n.ends_with("ro");
-    efi::list("/sys/class/mtd").into_iter().filter(named).find(nvram).map(|n| format!("/dev/{n}"))
+    host::list("/sys/class/mtd").into_iter().filter(named).find(nvram).map(|n| format!("/dev/{n}"))
 }
 
 fn mtd_size(mtd: &str) -> Option<usize> {

@@ -10,7 +10,7 @@ use psboot_chain::load::{self, MINE, Starts};
 use psboot_core::{bls, disk, home, uki};
 use psboot_formats::bls::walk::is_limines;
 use psboot_formats::programs::{self, Loader, OSX, REMOVABLE, SHELL};
-use psboot_rt::efivar::{self, GLOBAL, NV_BS_RT};
+use psboot_rt::efivar::{self, GLOBAL, NV_BS_RT, boots, order};
 use psboot_rt::{MNT, MNT_C};
 use std::fs;
 use std::io;
@@ -123,24 +123,6 @@ fn option(part: &load::Part, file: &str, options: &str) -> Vec<u8> {
     load::option(MINE, part, &file, &data)
 }
 
-/// The firmware's boot options: the number of each Boot####, BootOrder's first in its order, and its variable.
-fn boots() -> Vec<(u16, PathBuf)> {
-    let number = |name: &str| {
-        let hex = name.strip_prefix("Boot")?.strip_suffix(GLOBAL)?.strip_suffix('-')?;
-        u16::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 4)
-    };
-    let all = fs::read_dir(efivar::path("")).into_iter().flatten().flatten();
-    let mut all: Vec<_> = all.filter_map(|e| Some((number(e.file_name().to_str()?)?, e.path()))).collect();
-    let order = order();
-    all.sort_by_key(|b| (order.iter().position(|n| *n == b.0).unwrap_or(order.len()), b.0));
-    all
-}
-
-fn order() -> Vec<u16> {
-    let order = efivar::value(&efivar::path(&efivar::name("BootOrder", GLOBAL))).unwrap_or_default();
-    order.chunks_exact(2).map(|n| u16::from_le_bytes([n[0], n[1]])).collect()
-}
-
 /// The boot option in `path`, a variable.
 fn starts(path: &Path) -> Option<Starts> {
     load::read(&efivar::value(path)?)
@@ -210,8 +192,7 @@ fn next(title: &str, dev: &Path, file: &str, options: &str) -> String {
     let (n, desc) = match all.iter().find_map(own) {
         Some((n, desc)) => (n, format!(" ({desc})")),
         None => {
-            let free = (0..=u16::MAX).find(|n| !all.iter().any(|b| b.0 == *n));
-            let Some(n) = free else { return format!("{title}: no Boot#### is free") };
+            let Some(n) = efivar::free(&all) else { return format!("{title}: no Boot#### is free") };
             let name = format!("Boot{n:04X}");
             if let Err(e) = set(&name, &option(&part, file, options)) {
                 return format!("{title}: {name}: {e}");

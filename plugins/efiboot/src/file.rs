@@ -154,7 +154,7 @@ pub fn fs_type(p: &str) -> u64 {
 /// `path` (names between `/`) under `dir`, each name in whatever case it has there, as FAT and ISO 9660 readers do.
 pub fn find_any_case(dir: &str, path: &str) -> Option<String> {
     path.split('/').filter(|n| !n.is_empty()).try_fold(dir.trim_end_matches('/').to_string(), |at, n| {
-        let e = super::list(&at).into_iter().find(|f| f.eq_ignore_ascii_case(n))?;
+        let e = psboot_plugin::list(&at).into_iter().find(|f| f.eq_ignore_ascii_case(n))?;
         Some(format!("{at}/{e}"))
     })
 }

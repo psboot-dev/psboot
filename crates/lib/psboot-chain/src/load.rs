@@ -91,7 +91,7 @@ pub fn utf16(s: &str) -> Vec<u8> {
 }
 
 /// UTF-16 up to its NUL, and the bytes after it; None without a NUL.
-pub fn text_ended(b: &[u8]) -> Option<(String, &[u8])> {
+fn text_ended(b: &[u8]) -> Option<(String, &[u8])> {
     let i = b.chunks_exact(2).position(|c| c == [0, 0])?;
     Some((words(&b[..2 * i]), &b[2 * i + 2..]))
 }
@@ -107,7 +107,7 @@ fn words(b: &[u8]) -> String {
 }
 
 /// A device path to `file` on `part`.
-pub fn path(part: &Part, file: &str) -> Vec<u8> {
+fn path(part: &Part, file: &str) -> Vec<u8> {
     path_from(part.node(), file)
 }
 
@@ -138,7 +138,7 @@ pub fn option(desc: &str, part: &Part, file: &str, data: &[u8]) -> Vec<u8> {
 
 /// A device path's nodes, end nodes too: type, subtype and data. None for a node longer than what is left, which
 /// is the last.
-pub fn nodes(mut path: &[u8]) -> impl Iterator<Item = Option<(u8, u8, &[u8])>> {
+fn nodes(mut path: &[u8]) -> impl Iterator<Item = Option<(u8, u8, &[u8])>> {
     core::iter::from_fn(move || {
         let [kind, sub, l0, l1, ..] = *path else { return None };
         let n = (u16::from_le_bytes([l0, l1]) as usize).max(4);

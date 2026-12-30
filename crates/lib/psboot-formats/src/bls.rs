@@ -17,8 +17,8 @@ use pattern::glob;
 #[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
 pub use system::{System, kept_as, root_of, stateroot};
-pub use uki::{TEXTS_MAX, VARS_MAX, fits, grub_vars, os_name, with_uki};
-pub(crate) use uki::{has_grub_vars, type2};
+pub use uki::{TEXTS_MAX, VARS_MAX, fits, grub_vars, with_uki};
+pub(crate) use uki::{has_grub_vars, os_name, type2};
 pub use version::vercmp;
 
 /// An entry: the keys psboot uses, as its file has them, and what its unified kernel image says of itself.
@@ -288,7 +288,7 @@ impl<'a> Rank<'a> {
 
 /// Entries, each with its file, in boot order: the first boots unless another is picked.
 #[cfg(feature = "std")]
-pub fn sort(v: &mut Vec<(PathBuf, Entry)>) {
+fn sort(v: &mut Vec<(PathBuf, Entry)>) {
     sort_by(v, |p| file_name(p));
 }
 
@@ -393,13 +393,7 @@ pub fn loader_id_by(name: &str, e: &Entry) -> String {
     (counter(name).0 + &profile_by(name, e)).to_lowercase()
 }
 
-/// A UKI's profile after the first, as its id has it: `@<ID=>` or `@<number>`; empty for any other.
-#[cfg(feature = "std")]
-pub fn profile(file: &Path, e: &Entry) -> String {
-    profile_by(&file_name(file), e)
-}
-
-/// [`profile`] by the file's name.
+/// A UKI's profile after the first, as the id of its file `name` has it: `@<ID=>` or `@<number>`; empty for any other.
 fn profile_by(name: &str, e: &Entry) -> String {
     if e.profile == 0 || name.rsplit_once('.').is_none_or(|(_, x)| !x.eq_ignore_ascii_case("efi")) {
         return String::new();

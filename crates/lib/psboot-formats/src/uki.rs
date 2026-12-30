@@ -91,7 +91,7 @@ pub fn profile(s: &[Section], n: u32) -> io::Result<Vec<&Section>> {
 }
 
 /// How many profiles a UKI has, from 1.
-pub fn profiles(s: &[Section]) -> u32 {
+fn profiles(s: &[Section]) -> u32 {
     (s.iter().filter(|x| x.name == ".profile").count() as u32).max(1)
 }
 

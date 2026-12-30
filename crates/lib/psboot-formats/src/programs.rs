@@ -40,7 +40,7 @@ pub const fn removable() -> &'static str {
 }
 
 /// Whether `path` is one that psboot has an entry for where it is to have one.
-pub fn found(path: &str) -> bool {
+pub(crate) fn found(path: &str) -> bool {
     [WINDOWS, &shell(), removable()].iter().any(|p| same(path, p))
 }
 

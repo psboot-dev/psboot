@@ -88,6 +88,32 @@ pub fn text_of(var: &str) -> Option<String> {
     decode(&fs::read(path(var)).ok()?)
 }
 
+/// The firmware's boot options: the number of each Boot####, BootOrder's first in its order, and its variable.
+pub fn boots() -> Vec<(u16, PathBuf)> {
+    let all = fs::read_dir(path("")).into_iter().flatten().flatten();
+    let mut all: Vec<_> = all.filter_map(|e| Some((boot(e.file_name().to_str()?)?, e.path()))).collect();
+    let order = order();
+    all.sort_by_key(|b| (order.iter().position(|n| *n == b.0).unwrap_or(order.len()), b.0));
+    all
+}
+
+/// The number of a boot option's variable: `Boot0001-<GLOBAL>`.
+fn boot(name: &str) -> Option<u16> {
+    let hex = name.strip_prefix("Boot")?.strip_suffix(GLOBAL)?.strip_suffix('-')?;
+    u16::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 4)
+}
+
+/// BootOrder.
+pub fn order() -> Vec<u16> {
+    let order = value(&path(&name("BootOrder", GLOBAL))).unwrap_or_default();
+    order.chunks_exact(2).map(|n| u16::from_le_bytes([n[0], n[1]])).collect()
+}
+
+/// The lowest number that none of `boots` has.
+pub fn free(boots: &[(u16, PathBuf)]) -> Option<u16> {
+    (0..=u16::MAX).find(|n| !boots.iter().any(|b| b.0 == *n))
+}
+
 /// An efivarfs file's text: UTF-16 up to its NUL, after the attributes. None when empty.
 pub fn decode(file: &[u8]) -> Option<String> {
     Some(load::text(file.get(4..)?).0).filter(|s| !s.is_empty())
@@ -156,6 +182,17 @@ mod tests {
     fn words_as_utf16() {
         assert_eq!(super::utf16(["a", "b"]), b"a\0\0\0b\0\0\0");
         assert_eq!(super::loader("X"), "X-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f");
+    }
+
+    #[test]
+    fn a_free_number_is_no_variables() {
+        let names = [format!("Boot0000-{}", super::GLOBAL), format!("Boot0002-{}", super::GLOBAL)];
+        let taken: Vec<_> = names.iter().filter_map(|n| Some((super::boot(n)?, n.into()))).collect();
+        assert_eq!(super::free(&taken), Some(1));
+        for other in ["BootOrder", "Boot001"].map(|n| super::name(n, super::GLOBAL)) {
+            assert_eq!(super::boot(&other), None, "{other}");
+        }
+        assert_eq!(super::boot("Boot0001-00000000-0000-0000-0000-000000000000"), None);
     }
 
     #[test]

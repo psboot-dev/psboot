@@ -155,7 +155,8 @@ pub fn timeout(t: &str) -> Option<u64> {
         "menu-force" => Some(FOREVER),
         "menu-hidden" => Some(0),
         "menu-disabled" => Some(DISABLED),
-        n => n.parse().ok(),
+        // bootctl writes menu-force as the largest u32.
+        n => n.parse().ok().map(|n| if n >= u32::MAX.into() { FOREVER } else { n }),
     }
 }
 
@@ -528,8 +529,8 @@ mod tests {
     #[test]
     fn timeouts() {
         assert_eq!(
-            ["menu-force", "menu-hidden", "menu-disabled", "5", "x"].map(timeout),
-            [Some(FOREVER), Some(0), Some(DISABLED), Some(5), None]
+            ["menu-force", "4294967295", "menu-hidden", "menu-disabled", "5", "x"].map(timeout),
+            [Some(FOREVER), Some(FOREVER), Some(0), Some(DISABLED), Some(5), None]
         );
         assert_eq!(
             ["menu-force", "menu-hidden", "menu-disabled", "0", "5", "x"].map(menu_option),

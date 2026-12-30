@@ -2,12 +2,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A line of mountinfo: its device number (`major:minor`), the mount's root, its point, the file system's kind, device
-/// and options.
+/// A line of mountinfo: its device number (`major:minor`), the mount's root, its point and own options, the file
+/// system's kind, device and options.
 pub struct Mount<'a> {
     pub id: &'a str,
     pub root: String,
     pub at: String,
+    pub own: &'a str,
     pub kind: &'a str,
     pub dev: String,
     pub options: &'a str,
@@ -29,8 +30,9 @@ pub fn mounts(mountinfo: &str) -> impl Iterator<Item = Mount<'_>> {
         let (l, fs) = l.split_once(" - ")?;
         let (mut l, mut fs) = (l.split(' ').skip(2), fs.split(' '));
         let id = l.next()?;
-        let (root, at, kind, dev) = (unescaped(l.next()?)?, unescaped(l.next()?)?, fs.next()?, unescaped(fs.next()?)?);
-        Some(Mount { id, root, at, kind, dev, options: fs.next()? })
+        let (root, at, own) = (unescaped(l.next()?)?, unescaped(l.next()?)?, l.next()?);
+        let (kind, dev) = (fs.next()?, unescaped(fs.next()?)?);
+        Some(Mount { id, root, at, own, kind, dev, options: fs.next()? })
     })
 }
 

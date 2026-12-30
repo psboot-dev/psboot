@@ -34,7 +34,7 @@ pub fn kargs<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>, arch: &st
 }
 
 /// Version order: digits by their number, so 6.10 is newer than 6.9.
-pub fn version(a: &str, b: &str) -> Ordering {
+fn version(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
     loop {
         let number = |s: &[u8]| {
@@ -62,7 +62,7 @@ pub fn version(a: &str, b: &str) -> Ordering {
 /// The strings of the TOML array `key = [...]` in `t`: basic ones with their escapes, literal ones, comments
 /// between them. The subset bootc's kargs.d files use: the first line `key = ` names the array, whatever table it is
 /// in; multi-line strings are not read. Empty when a `\u` or `\U` escape is not a character.
-pub fn strings(t: &str, key: &str) -> Vec<String> {
+fn strings(t: &str, key: &str) -> Vec<String> {
     let Some(at) = t.lines().position(|l| l.split_once('=').is_some_and(|(k, _)| k.trim() == key)) else {
         return vec![];
     };

@@ -187,7 +187,7 @@ psboot's crates as Rust libraries. psboot owns them; they have no version and ar
   from starting an entry itself.
 - An image is a reference everywhere (`psboot_registry::Reference`): a platform keeps no list of images and asks for
   none. The names for some are `psboot_images::known::builtin()`'s, or those a platform gives (`known::read`), and any
-  other image is called by its reference (`known::name`).
+  other image is called by its reference (`known::named`).
 - What platforms' uboot-shim leaves in memory for psboot-stub is in 1 MiB at 8 MiB that no OS gets: `psboot-shim` has the
   addresses and magics both sides use, and the shim checks its own layout against them when it is built.
 - A platform's hook is `extern "C" fn(argc: i32, argv: *const *const u8) -> i64` (System V's ABI), called on the

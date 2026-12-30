@@ -14,7 +14,7 @@ mod lock;
 mod types;
 
 pub use entry::{Alloc, hook, panicked};
-pub use files::{arguments, consoles, read_file};
+pub use files::{arguments, consoles, list, read_file};
 pub use host::{
     ask, boot, busy, call, choose, disks, drives, get, log, may_boot, minor, mount, offers, open, resolve, restart,
     secret, set_host, spawn, tell, uki,

@@ -222,12 +222,13 @@ fn change_in(ws: &mut Vec<String>, k: &str, word: Option<&str>) {
     }
 }
 
-/// `path` with `data` in it, all or nothing: a new file renamed over it. Not through a link.
+/// `path` with `data` in it, all or nothing: a new file of its mode renamed over it. Not through a link.
 pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let dir = path.parent().filter(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()));
     let dir = dir.ok_or_else(|| io::Error::other(format!("{} is not in a directory", path.display())))?;
-    if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
+    let was = fs::symlink_metadata(path);
+    if was.as_ref().is_ok_and(|m| !m.is_file()) {
         return Err(io::Error::other(format!("{} is not a regular file", path.display())));
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -236,7 +237,7 @@ pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut f = fs::File::options()
         .write(true)
         .create_new(true)
-        .mode(0o644)
+        .mode(was.map_or(0o644, |m| m.permissions().mode() & 0o777))
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&tmp)?;
     let written = f.write_all(data).and_then(|()| f.sync_all()).and_then(|()| fs::rename(&tmp, path));
@@ -390,12 +391,16 @@ mod tests {
 
     #[test]
     fn replaced_whole_and_not_through_a_link() {
+        use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("psboot-replace-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("elsewhere"), "kept").unwrap();
         replace(&d.join("config"), b"one\n").unwrap();
+        fs::set_permissions(d.join("config"), fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink("elsewhere", d.join(".config.new")).unwrap();
         replace(&d.join("config"), b"two\n").unwrap();
         assert_eq!(fs::read(d.join("config")).unwrap(), b"two\n");
-        fs::write(d.join("elsewhere"), "kept").unwrap();
+        assert_eq!(fs::metadata(d.join("config")).unwrap().permissions().mode() & 0o777, 0o700);
         std::os::unix::fs::symlink("elsewhere", d.join("link")).unwrap();
         assert!(replace(&d.join("link"), b"x").is_err());
         std::os::unix::fs::symlink(".", d.join("dir")).unwrap();

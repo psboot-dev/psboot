@@ -1,6 +1,7 @@
 //! Boot counting from the booted system, as systemd-bless-boot does it with LoaderBootCountPath: psboot names the
 //! entry file it counted in `psboot.counted=`, and `bless good` takes the counter off once boot-complete.target
 //! is reached; `health` runs the checks before that target.
+use psboot_blk::mounts::mounts;
 use psboot_core::bls::rename_new;
 use psboot_formats::bls::{bad, good};
 use std::ffi::CString;
@@ -103,14 +104,7 @@ pub(crate) fn on_dev<T>(dev: &Path, rw: bool, f: impl FnOnce(&Path) -> std::io::
         false => Err(std::io::Error::last_os_error()),
     };
     unsafe { libc::sync() };
-    // Busy while a child another thread has forked holds a file f opened there, until the child execs.
-    let end = Instant::now() + Duration::from_secs(2);
-    while unsafe { libc::umount(at.as_ptr()) } != 0
-        && std::io::Error::last_os_error().raw_os_error() == Some(libc::EBUSY)
-        && Instant::now() < end
-    {
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    unsafe { libc::umount(at.as_ptr()) };
     r.map_err(|e| e.to_string())
 }
 
@@ -129,10 +123,7 @@ fn own_mounts() -> Result {
 /// say; None when it is not mounted.
 fn mounted_read_only(mountinfo: &str, dev: (u32, u32)) -> Option<bool> {
     let dev = format!("{}:{}", dev.0, dev.1);
-    mountinfo.lines().find_map(|l| {
-        let (mount, sb) = l.split_once(" - ")?;
-        (mount.split(' ').nth(2)? == dev).then(|| sb.split(' ').nth(2).is_some_and(|o| o.split(',').any(|o| o == "ro")))
-    })
+    mounts(mountinfo).find(|m| m.id == dev).map(|m| m.options.split(',').any(|o| o == "ro"))
 }
 
 /// `psbootctl bless good|bad|status`, as systemd-bless-boot: the entry file psboot.counted= names loses its
