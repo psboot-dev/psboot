@@ -8,7 +8,7 @@ mod mount;
 mod scan;
 mod system;
 
-pub use entries::{Choice, Root, dir_root, spec};
+pub use entries::{Choice, Root, dir_root, name, spec};
 pub(crate) use mount::peek_as;
 pub use mount::{
     free, fs_root, has_uuid, hibernated, hibernated_for, loop_device, mount, mount_at, mount_ro, mount_top_at, on_esp,

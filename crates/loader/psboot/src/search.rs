@@ -135,16 +135,39 @@ fn look(specs: &[impl AsRef<str>], find: Find, unlisted: bool) -> Option<PathBuf
     disk::by_type().or_else(|| unlisted.then(disk::by_type_unlisted)?)
 }
 
+/// What [`wait_for`] waits on: the machine, or a test's clock.
+struct On<'a> {
+    now: &'a dyn Fn() -> Instant,
+    pause: &'a dyn Fn(),
+    blocks: &'a dyn Fn() -> Vec<std::ffi::OsString>,
+    look: &'a dyn Fn(bool) -> Option<PathBuf>,
+    /// Whether the devices [`SETTLED`].
+    settled: &'a dyn Fn() -> bool,
+    unlock: &'a dyn Fn() -> Option<bool>,
+}
+
 /// `s` waited out with a look when it is time, until the root is there, the wait is over, it looked `by` its
 /// start or later, or with `early` once the devices [`SETTLED`] and a look after found none. One plugin may
 /// unlock a volume once when none is there ([`Plugin::unlock`](crate::Plugin::unlock)), when [`Search::asks`] says so.
 fn wait_for(specs: &[impl AsRef<str>], find: Find, s: &mut Search, by: Duration, early: bool) -> Option<PathBuf> {
+    let machine = On {
+        now: &Instant::now,
+        pause: &|| sleep(Duration::from_millis(100)),
+        blocks: &blocks,
+        look: &|unlisted| look(specs, find, unlisted),
+        settled: &|| modules::settled(SETTLED),
+        unlock: &|| plugins().iter().find_map(|p| p.unlock()),
+    };
+    wait_on(&machine, s, by, early)
+}
+
+fn wait_on(on: &On, s: &mut Search, by: Duration, early: bool) -> Option<PathBuf> {
     while !s.looked_after(by) {
-        match s.step(Instant::now(), blocks(), |unlisted| look(specs, find, unlisted)) {
+        match s.step((on.now)(), (on.blocks)(), on.look) {
             Step::Looked(Some(dev)) => return Some(dev),
             Step::Looked(None) => {
-                if s.asks(Instant::now(), modules::settled(SETTLED))
-                    && let Some(more) = plugins().iter().find_map(|p| p.unlock())
+                if s.asks((on.now)(), (on.settled)())
+                    && let Some(more) = (on.unlock)()
                 {
                     s.answered = true;
                     if more {
@@ -152,12 +175,12 @@ fn wait_for(specs: &[impl AsRef<str>], find: Find, s: &mut Search, by: Duration,
                     }
                 }
             }
-            Step::Later if early && modules::settled(SETTLED) => {
-                if !s.settle(Instant::now()) {
+            Step::Later if early && (on.settled)() => {
+                if !s.settle((on.now)()) {
                     return None;
                 }
             }
-            Step::Later => sleep(Duration::from_millis(100)),
+            Step::Later => (on.pause)(),
             Step::Over => return None,
         }
     }
@@ -303,10 +326,11 @@ pub(crate) fn scan() -> Vec<Root> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
 
-    /// [`wait_for`]'s loop on a clock of its own, 100 ms a pause, `found` saying what a look at a time finds and
-    /// `settled` whether the devices settled then (none: no `early`): the root, when it ended, and each look's
-    /// time and whether a root without entries would do.
+    /// [`wait_on`] a clock of its own, 100 ms a pause, `found` saying what a look at a time finds and `settled`
+    /// whether the devices settled then (none: no `early`): the root, when it ended, and each look's time and
+    /// whether a root without entries would do.
     fn waited(
         s: &mut Search,
         t0: Instant,
@@ -314,26 +338,21 @@ mod tests {
         found: impl Fn(Duration, bool) -> Option<PathBuf>,
         settled: Option<&dyn Fn(Duration) -> bool>,
     ) -> (Option<PathBuf>, Duration, Vec<(Duration, bool)>) {
-        let (mut now, mut looks) = (t0, vec![]);
-        while !s.looked_after(by) {
-            let at = now - t0;
-            let look = |unlisted| {
-                looks.push((at, unlisted));
-                found(at, unlisted)
-            };
-            match s.step(now, vec![], look) {
-                Step::Looked(Some(dev)) => return (Some(dev), at, looks),
-                Step::Looked(None) => {}
-                Step::Later if settled.is_some_and(|f| f(at)) => {
-                    if !s.settle(now) {
-                        return (None, at, looks);
-                    }
-                }
-                Step::Later => now += Duration::from_millis(100),
-                Step::Over => return (None, at, looks),
-            }
-        }
-        (None, now - t0, looks)
+        let (now, looks) = (Cell::new(t0), RefCell::new(vec![]));
+        let at = || now.get() - t0;
+        let clock = On {
+            now: &|| now.get(),
+            pause: &|| now.set(now.get() + Duration::from_millis(100)),
+            blocks: &Vec::new,
+            look: &|unlisted| {
+                looks.borrow_mut().push((at(), unlisted));
+                found(at(), unlisted)
+            },
+            settled: &|| settled.is_some_and(|f| f(at())),
+            unlock: &|| None,
+        };
+        let dev = wait_on(&clock, s, by, settled.is_some());
+        (dev, at(), looks.into_inner())
     }
 
     const S: fn(u64) -> Duration = Duration::from_secs;

@@ -10,6 +10,12 @@ pub const INITRD: &str = "staged-initrd";
 /// The entry's initrd with what makes `psboot.mkdir=`'s directories.
 pub const MKDIR: &str = "mkdir-initrd";
 pub const CHECKED: &str = "checked-kernel";
+/// The UKI's initrd with what is beside it, and the archive [`MKDIR`] ends with.
+pub const EXTRAS: &str = "initrd-extras";
+pub const MKDIR_ARCHIVE: &str = "mkdir.cpio";
+/// The copy measured of an initrd that boots on psboot's kernel.
+#[cfg_attr(not(feature = "plugins"), allow(dead_code))]
+pub const SWITCHED: &str = "staged-switch";
 /// The directory there for a UKI's parts once it is checked whole. Nothing else may write to it: its kernel is not
 /// checked again.
 pub const SIGNED: &str = "signed";

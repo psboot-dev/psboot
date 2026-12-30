@@ -15,7 +15,7 @@ pub(crate) const SYS_KEXEC_FILE_LOAD: libc::c_long = 294;
 pub(crate) const SYS_KEXEC_FILE_LOAD: libc::c_long = libc::SYS_kexec_file_load;
 
 /// How the next kernel is loaded and started; [`Loader::pick`] chooses.
-pub enum Loader {
+enum Loader {
     /// kexec_file_load, which passes the running kernel's DeviceTree.
     File,
     /// kexec_load with the entry's own DeviceTree, on arm64 ([`crate::devicetree`]).
@@ -27,7 +27,7 @@ pub enum Loader {
 impl Loader {
     /// The stand-in, never one when the kernel is locked down; else the entry's DeviceTree `tree`, on arm64; else
     /// kexec_file_load.
-    pub fn pick(tree: Option<&[u8]>) -> Loader {
+    fn pick(tree: Option<&[u8]>) -> Loader {
         if let Some(k) = std::env::var("PSBOOT_KEXEC").ok().filter(|_| !locked_down()) {
             return Loader::StandIn(k);
         }
@@ -37,7 +37,7 @@ impl Loader {
         }
     }
 
-    pub fn load(&self, kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()> {
+    fn load(&self, kernel: &Path, initrd: &Path, cmdline: &str) -> io::Result<()> {
         let plain = |k| crate::image::plain(k, Path::new(psboot_rt::SCRATCH));
         match self {
             Loader::File => file_load(&plain(kernel)?, initrd, cmdline),
@@ -65,7 +65,7 @@ impl Loader {
     }
 
     /// Forgets the kernel loaded.
-    pub fn unload(&self) {
+    fn unload(&self) {
         if let Loader::StandIn(k) = self {
             let _ = run(Command::new(k).arg("-u"));
             return;
@@ -74,7 +74,7 @@ impl Loader {
     }
 
     /// Starts the kernel loaded: returns only why it did not.
-    pub fn start(&self) -> io::Error {
+    fn start(&self) -> io::Error {
         if let Loader::StandIn(k) = self {
             return match run(Command::new(k).arg("-e")) {
                 Ok(_) => io::Error::other("kexec -e returned"),

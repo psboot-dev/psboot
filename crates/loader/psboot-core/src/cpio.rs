@@ -9,11 +9,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
 
-/// `initrd` with `more` after it, as `out`: copied, not read into memory. `more` begins with the zeros that put
-/// its archive at a multiple of 4.
-pub fn append_to(initrd: &Path, more: &[u8], out: &Path) -> io::Result<()> {
-    fs::copy(initrd, out)?;
-    io::Write::write_all(&mut fs::File::options().append(true).open(out)?, more)
+/// Zeros after an archive of `n` bytes, up to a multiple of 4: where the kernel looks for the next one.
+pub fn pad(out: &mut impl io::Write, n: u64) -> io::Result<()> {
+    out.write_all(&[0; 3][..(n.next_multiple_of(4) - n) as usize])
 }
 
 fn bad(why: &str) -> io::Error {

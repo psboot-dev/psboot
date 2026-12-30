@@ -5,6 +5,7 @@
 //! psboot's, and verifies it as its Secure Boot has it.
 use crate::{Picked, Place, Plugin, Power, Root, log, policy, reboot, title, ui};
 use psboot_blk::probe::probe;
+use psboot_blk::root::{Disks, Sysfs};
 use psboot_chain::load::{self, MINE, Starts};
 use psboot_core::{bls, disk, home, uki};
 use psboot_formats::bls::walk::is_limines;
@@ -34,8 +35,8 @@ struct Auto {
     icon: String,
     dev: PathBuf,
     file: String,
-    /// One of [`programs::loaders`].
-    loader: bool,
+    /// Of one of [`programs::loaders`]: its file system's name in the menu.
+    loader: Option<String>,
 }
 
 /// Whether the firmware can be told what to start next: not one psboot stands in for.
@@ -55,7 +56,7 @@ fn psboot(file: &Path) -> bool {
 fn auto(dev: &Path, root: &Path, own: bool, images: &[String]) -> Vec<Auto> {
     let found = |id, file: String| {
         let (title, icon) = programs::shown(id)?;
-        let auto = Auto { id: id.into(), title: title.into(), icon: icon.into(), dev: dev.into(), file, loader: false };
+        let auto = Auto { id: id.into(), title: title.into(), icon: icon.into(), dev: dev.into(), file, loader: None };
         root.join(&auto.file).is_file().then_some(auto)
     };
     let mut v: Vec<Auto> = found(OSX, "System/Library/CoreServices/boot.efi".into()).into_iter().collect();
@@ -69,8 +70,8 @@ fn auto(dev: &Path, root: &Path, own: bool, images: &[String]) -> Vec<Auto> {
 }
 
 /// The boot loaders that nothing else in the menu stands for on `dev`, mounted on `root`, a file system the firmware
-/// reads: [`programs::loaders`], by the firmware's boot `options`.
-fn loaders(dev: &Path, root: &Path, own: bool, options: &[Starts]) -> Vec<Auto> {
+/// reads: [`programs::loaders`], by the firmware's boot `options`. `name` is the file system's in the menu.
+fn loaders(dev: &Path, root: &Path, own: bool, options: &[Starts], name: &str) -> Vec<Auto> {
     let Some(part) = partition(dev).map(|p| p.id()) else { return vec![] };
     let here = options.iter().filter(|o| o.on.is_some_and(|on| part.is(&on)) && !o.file.is_empty());
     let named = here.map(|o| (o.file.clone(), o.desc.clone()));
@@ -87,7 +88,14 @@ fn loaders(dev: &Path, root: &Path, own: bool, options: &[Starts]) -> Vec<Auto> 
     };
     let boots = |f: &str| any(&|_, b| programs::same(b, f));
     let limines = || any(&|conf, _| conf.to_str().is_some_and(is_limines));
-    let auto = |l: Loader| Auto { id: l.id, title: l.title, icon: l.icon, dev: dev.into(), file: l.file, loader: true };
+    let auto = |l: Loader| Auto {
+        id: l.id,
+        title: l.title,
+        icon: l.icon,
+        dev: dev.into(),
+        file: l.file,
+        loader: Some(name.into()),
+    };
     programs::loaders(own, named, open, boots, limines).into_iter().map(auto).collect()
 }
 
@@ -129,13 +137,13 @@ fn boots() -> Vec<(u16, PathBuf)> {
 }
 
 fn order() -> Vec<u16> {
-    let order = fs::read(efivar::path(&efivar::name("BootOrder", GLOBAL))).unwrap_or_default();
-    order.get(4..).unwrap_or_default().chunks_exact(2).map(|n| u16::from_le_bytes([n[0], n[1]])).collect()
+    let order = efivar::value(&efivar::path(&efivar::name("BootOrder", GLOBAL))).unwrap_or_default();
+    order.chunks_exact(2).map(|n| u16::from_le_bytes([n[0], n[1]])).collect()
 }
 
 /// The boot option in `path`, a variable.
 fn starts(path: &Path) -> Option<Starts> {
-    load::read(fs::read(path).ok()?.get(4..)?)
+    load::read(&efivar::value(path)?)
 }
 
 /// Deletes psboot's boot option, which started a program the last time.
@@ -159,15 +167,15 @@ fn boot_next(n: u16) -> io::Result<()> {
     set("BootNext", &n.to_le_bytes())
 }
 
-/// The number in BootCurrent's file.
+/// The number that is BootCurrent's value.
 fn number(current: &[u8]) -> Option<u16> {
-    Some(u16::from_le_bytes(current.get(4..)?.try_into().ok()?))
+    Some(u16::from_le_bytes(current.try_into().ok()?))
 }
 
 /// Has the firmware start next what it started this time, psboot, also where another is first in its BootOrder.
 pub(crate) fn again() -> io::Result<()> {
-    let current = fs::read(efivar::path(&efivar::name("BootCurrent", GLOBAL)))?;
-    let n = number(&current).filter(|n| boots().iter().any(|b| b.0 == *n));
+    let current = efivar::value(&efivar::path(&efivar::name("BootCurrent", GLOBAL)));
+    let n = current.and_then(|c| number(&c)).filter(|n| boots().iter().any(|b| b.0 == *n));
     boot_next(n.ok_or_else(|| io::Error::other("BootCurrent names no boot option"))?)
 }
 
@@ -230,12 +238,16 @@ impl Plugin for Programs {
         let images: Vec<String> =
             ["StubImageIdentifier", "LoaderImageIdentifier"].into_iter().filter_map(efivar::text).collect();
         let new = auto(dev, root, home::is(dev), &images);
-        let loaders = match probe(dev).is_some_and(|f| f.kind == "vfat") {
-            true => {
-                let options: Vec<Starts> = boots().iter().filter_map(|(_, path)| starts(path)).collect();
-                loaders(dev, root, home::is(dev), &options)
+        let loaders = match probe(dev).filter(|f| f.kind == "vfat") {
+            Some(f) => {
+                // What the firmware's own boot menu has, as psboot-stub takes them.
+                let order = order();
+                let listed = |(n, path): (u16, PathBuf)| starts(&path).filter(|s| order.contains(&n) && s.listed());
+                let options: Vec<Starts> = boots().into_iter().filter_map(listed).collect();
+                let name = disk::name(dev, Sysfs.partitions().iter().find(|p| p.dev == dev), &f);
+                loaders(dev, root, home::is(dev), &options, &name)
             }
-            false => vec![],
+            None => vec![],
         };
         // The first of each, as systemd-boot has one of each.
         let found = &mut self.auto.lock().unwrap().0;
@@ -252,7 +264,7 @@ impl Plugin for Programs {
         a.1 = std::mem::take(&mut a.0);
         // The loaders first, those beside psboot before the others.
         a.1.sort_by_key(|f| ([OSX, SHELL, REMOVABLE].iter().position(|id| *id == f.id), !home::is(&f.dev)));
-        programs::number(a.1.iter_mut().filter(|a| a.loader).map(|a| &mut a.id));
+        programs::number(a.1.iter_mut().filter(|a| a.loader.is_some()).map(|a| &mut a.id));
         if startable() {
             forget();
         }
@@ -265,7 +277,7 @@ impl Plugin for Programs {
         let item = |a: &Auto| ui::Item {
             id: a.id.clone(),
             title: a.title.clone(),
-            root: if a.loader { a.dev.display().to_string() } else { String::new() },
+            root: a.loader.clone().unwrap_or_default(),
             look: ui::Look::system(&a.icon, &a.title, ui::accent::SYSTEM),
             os: match &a.icon[..] {
                 "macos" => ui::Os::MacOs,
@@ -281,7 +293,7 @@ impl Plugin for Programs {
     fn picked(&self, _place: Place, n: usize) -> Picked {
         let Some(a) = self.auto.lock().unwrap().1.get(n).cloned() else { return Picked::Nothing };
         let why = match crate::mount(&a.dev) {
-            Ok(()) if a.loader => next(&a.title, &a.dev, &a.file, ""),
+            Ok(()) if a.loader.is_some() => next(&a.title, &a.dev, &a.file, ""),
             Ok(()) => start(&a.title, &a.dev, Path::new(MNT), &a.file, ""),
             Err(e) => format!("cannot mount {}: {e}", a.dev.display()),
         };
@@ -321,8 +333,8 @@ mod tests {
 
     #[test]
     fn what_the_firmware_started() {
-        assert_eq!(number(&[6, 0, 0, 0, 0x01, 0x20]), Some(0x2001));
-        for bad in [&[][..], &[6, 0, 0, 0], &[6, 0, 0, 0, 1], &[6, 0, 0, 0, 1, 0, 0]] {
+        assert_eq!(number(&[0x01, 0x20]), Some(0x2001));
+        for bad in [&[][..], &[1], &[1, 0, 0]] {
             assert_eq!(number(bad), None);
         }
     }

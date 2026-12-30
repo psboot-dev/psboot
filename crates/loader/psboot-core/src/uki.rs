@@ -173,7 +173,7 @@ pub fn split_at(f: &mut (impl Read + Seek), dir: &Path, n: u32) -> io::Result<(P
     let out = &mut File::create(&initrd)?;
     let ucode = copy(".ucode", out)?;
     let at = out.stream_position()?;
-    out.write_all(&[0; 3][..(at.next_multiple_of(4) - at) as usize])?;
+    crate::cpio::pad(out, at)?;
     if !copy(".initrd", out)? && !ucode {
         out.write_all(psboot_formats::cpio::EMPTY)?;
     }

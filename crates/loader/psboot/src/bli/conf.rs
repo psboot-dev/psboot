@@ -1,6 +1,7 @@
 //! loader.conf and the keys beside it, as systemd-boot reads them.
 use crate::{log, scratch, ui};
 use psboot_core::disk;
+use psboot_formats::enroll::{VARS, Var};
 use psboot_formats::loader::{Conf, Enroll, Mode};
 use std::io;
 use std::path::Path;
@@ -51,7 +52,7 @@ pub(super) fn hides(auto: &[Option<bool>; 4], item: &ui::Item) -> Option<bool> {
 /// A directory of loader/keys/: its name and the authenticated variables in it (db.auth and so on), read.
 pub struct Keys {
     pub name: String,
-    pub vars: Vec<(&'static str, Vec<u8>)>,
+    pub vars: Vec<(&'static Var, Vec<u8>)>,
 }
 
 /// The keys of loader/keys/ under `at`, each directory's with its db, KEK and PK at least, in name order.
@@ -61,13 +62,13 @@ fn keys_in(at: &Path) -> Vec<Keys> {
         .flatten()
         .filter(|d| d.path().is_dir())
         .filter_map(|d| {
-            let vars: Vec<_> = ["db", "dbx", "KEK", "PK"]
-                .into_iter()
-                .filter_map(|v| Some((v, psboot_rt::read_file(d.path().join(format!("{v}.auth")), AUTH_MAX).ok()?)))
-                .collect();
-            let have = |n| vars.iter().any(|(v, _)| *v == n);
-            (have("db") && have("KEK") && have("PK"))
-                .then(|| Keys { name: d.file_name().to_string_lossy().into(), vars })
+            let read = |v: &'static Var| {
+                Some((v, psboot_rt::read_file(d.path().join(format!("{}.auth", v.name)), AUTH_MAX).ok()?))
+            };
+            let vars: Vec<_> = VARS.iter().filter_map(read).collect();
+            let missing = |v: &Var| v.needed && !vars.iter().any(|(got, _)| got.name == v.name);
+            let name = d.file_name().to_string_lossy().into();
+            (!VARS.iter().any(missing)).then_some(Keys { name, vars })
         })
         .collect();
     v.sort_by(|a, b| a.name.cmp(&b.name));

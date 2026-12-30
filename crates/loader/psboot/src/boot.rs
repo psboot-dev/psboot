@@ -12,7 +12,7 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -150,25 +150,28 @@ fn late_key_menu() {
     fail(format!("cannot start psboot again: {e}"))
 }
 
-/// Waits until the devices are [`quiet`], [`kexec_device_timeout`] at most: a kexec in the middle of a device's
-/// start (a USB-C port's and the adapter behind it, the built-in keyboard's) leaves it half set up to the next
-/// kernel, which may not bring it up then.
+/// Waits until the devices are [`quiet`], [`kexec_device_timeout`] at most in all its calls: a kexec in the middle
+/// of a device's start (a USB-C port's and the adapter behind it, the built-in keyboard's) leaves it half set up to
+/// the next kernel, which may not bring it up then.
 fn device_wait() {
+    static WAITED_MS: AtomicU64 = AtomicU64::new(0);
     let asked = psboot_core::option("kexec_device_timeout");
     let most = kexec_device_timeout(asked.as_deref());
+    let most = most.saturating_sub(Duration::from_millis(WAITED_MS.load(Ordering::Relaxed)));
     let own_uefi = program::startable();
     // Each time: the driver may come during the wait.
     let still = || {
         let type_c = Path::new("/sys/module/typec").exists();
         !modules::settled(quiet(modules::disks_only(), asked.is_some(), own_uefi, type_c))
     };
-    let end = Instant::now() + most;
+    let start = Instant::now();
     if !most.is_zero() && still() {
-        log!("devices are still coming: the kexec waits for them, {} s at most", most.as_secs());
+        log!("devices are still coming: the kexec waits for them, {} s at most", most.as_secs_f32().ceil());
     }
-    while Instant::now() < end && still() {
+    while start.elapsed() < most && still() {
         sleep(Duration::from_millis(50));
     }
+    WAITED_MS.fetch_add(start.elapsed().as_millis() as u64, Ordering::Relaxed);
 }
 
 /// How long no device may have come or gone and no driver loaded before the kexec. [`SETTLED`] where one may be
@@ -276,10 +279,8 @@ fn extra(path: &str) -> Option<PathBuf> {
 
 /// Whether `named`, the file an edited entry's `linux` or `uki` names, is the one that `e` on `root` boots.
 fn boots_own(root: bls::Mounted, e: &bls::Entry, named: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let id = |p: &Path| fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
     let own = root.uki_file(e).or_else(|| root.resolve(&e.linux));
-    own.and_then(|f| id(&f)).is_some_and(|f| id(named) == Some(f))
+    own.and_then(|f| bls::file_id(&f)).is_some_and(|f| bls::file_id(named) == Some(f))
 }
 
 /// The entry's own DeviceTree for the next kernel, as systemd-boot installs one: its `devicetree`, which must

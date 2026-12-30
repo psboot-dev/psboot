@@ -10,6 +10,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ptr::null;
+pub(super) use psboot_formats::enroll::{NOT_ENROLLED, RISK};
+use psboot_formats::enroll::{STOPPED, VARS, title, unsigned, waits};
 use psboot_formats::loader::Mode;
 use psboot_ui as ui;
 use uefi_raw::protocol::console::InputKey;
@@ -27,12 +29,6 @@ const SECURITY_DB: Guid = guid!("d719b2cb-3d3a-4596-a3bc-dad00e67656f");
 /// EDK2's, for CustomMode: a PK without a signature is taken then.
 const CUSTOM: Guid = guid!("c076ec0c-7028-4399-a072-71ee5c448b9f");
 
-/// In the order they are written: PK ends setup mode.
-const VARS: [(&str, &Guid, bool); 4] =
-    [("db", &SECURITY_DB, true), ("dbx", &SECURITY_DB, false), ("KEK", &GLOBAL, true), ("PK", &GLOBAL, true)];
-
-pub(super) const RISK: &str = "Enrolling custom Secure Boot keys might leave this machine unable to start.";
-
 /// A directory of loader/keys/ with at least db, KEK and PK, and the values of [`VARS`].
 pub(super) struct Keys {
     pub(super) name: String,
@@ -41,7 +37,7 @@ pub(super) struct Keys {
 
 impl Keys {
     pub(super) fn title(&self) -> String {
-        format!("Enroll Secure Boot keys: {}", self.name)
+        title(&self.name)
     }
 }
 
@@ -51,8 +47,8 @@ pub(super) fn offered(st: &SystemTable, bs: &BootServices, asks: &Asks, esp: &Fi
         return vec![];
     }
     let read = |name: String| {
-        let vars = VARS.map(|(v, ..)| esp.open_at(&format!("{DIR}\\{name}\\{v}.auth"))?.read(FILE_MAX));
-        VARS.iter().zip(&vars).all(|((.., needed), v)| !needed || v.is_some()).then_some(Keys { name, vars })
+        let vars = VARS.each_ref().map(|v| esp.open_at(&format!("{DIR}\\{name}\\{}.auth", v.name))?.read(FILE_MAX));
+        VARS.iter().zip(&vars).all(|(v, got)| !v.needed || got.is_some()).then_some(Keys { name, vars })
     };
     names(bs, esp, DIR, |_, is_dir| is_dir).unwrap_or_default().into_iter().filter_map(read).collect()
 }
@@ -61,17 +57,16 @@ pub(super) fn offered(st: &SystemTable, bs: &BootServices, asks: &Asks, esp: &Fi
 pub(super) unsafe fn enroll(st: &SystemTable, asks: &Asks, k: &Keys) -> String {
     let basic = VariableAttributes::NON_VOLATILE | VariableAttributes::BOOTSERVICE_ACCESS;
     let signed = basic | VariableAttributes::RUNTIME_ACCESS | VariableAttributes::TIME_BASED_AUTHENTICATED_WRITE_ACCESS;
-    // The time, then the certificate's size: of no more than its header there is no signature.
-    let pk = k.vars[3].as_deref().and_then(|v| v.get(16..20)).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
-    if pk.is_some_and(|size| size <= 24)
+    if k.vars[3].as_deref().is_some_and(unsigned)
         && let Err(s) = unsafe { set_as(st, &CUSTOM, "CustomMode", basic, &[1]) }
     {
         return format!("Its PK.auth is not signed, and the firmware does not take it so: {:#x}.", s.0);
     }
-    for ((name, vendor, _), v) in VARS.iter().zip(&k.vars) {
+    for (var, v) in VARS.iter().zip(&k.vars) {
         let Some(v) = v else { continue };
-        if let Err(s) = unsafe { set_as(st, vendor, name, signed, v) } {
-            return format!("The firmware does not take {name}: {:#x}.", s.0);
+        let vendor = if var.security_db { &SECURITY_DB } else { &GLOBAL };
+        if let Err(s) = unsafe { set_as(st, vendor, var.name, signed, v) } {
+            return format!("The firmware does not take {}: {:#x}.", var.name, s.0);
         }
     }
     let off = asks.conf.enroll.shut_down;
@@ -103,18 +98,17 @@ pub(super) unsafe fn auto(st: &SystemTable, bs: &BootServices, li: &LoadedImageP
     };
     ready(asks);
     if !safe && let Some(secs) = e.wait {
-        let note = |left: u64| format!("{RISK}\n\nIn {left} s. Any key stops it.");
-        let mut said = ui::busy(TITLE, &k.title(), &note(secs));
+        let mut said = ui::busy(TITLE, &k.title(), &waits(secs));
         for left in (0..secs).rev() {
             if unsafe { pressed(st, bs) } {
-                return psboot_rt::log!("not enrolling them");
+                return psboot_rt::log!("{STOPPED}");
             }
-            said.say(TITLE, &k.title(), &note(left));
+            said.say(TITLE, &k.title(), &waits(left));
         }
     }
     let why = unsafe { enroll(st, asks, &k) };
     psboot_rt::log!("{why}");
-    ui::tell(TITLE, "Secure Boot keys not enrolled", &why);
+    ui::tell(TITLE, NOT_ENROLLED, &why);
 }
 
 /// Whether a key comes within a second.

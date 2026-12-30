@@ -1,11 +1,10 @@
 //! What psboot does for the entry it boots in place of systemd-stub and systemd-boot's last steps, which a kexec
 //! runs neither of: [`Stub::entry`] picks the [`Step`]s once, from what the entry is, and each runs at its point of
 //! the boot.
-use crate::{bli, log, measure};
+use crate::{bli, log, measure, scratch};
 use psboot_core::extras;
 use std::fs;
-use std::io::{self, Write as _};
-use std::os::unix::fs::MetadataExt;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// One of them, in the order they run.
@@ -144,7 +143,7 @@ impl Stub {
         if !self.steps.contains(&Step::Seed) {
             return None;
         }
-        let id = |p: &Path| fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+        let id = psboot_core::bls::file_id;
         let entry = self.uki.as_mut().filter(|u| id(&u.path).is_some_and(|i| Some(i) == id(file)));
         let counted = bli::before_boot(dev, file, !self.sealed)?;
         if let Some(u) = entry {
@@ -187,7 +186,7 @@ fn beside(u: &measure::Uki, initrd: PathBuf) -> PathBuf {
     if front.is_empty() && back.is_empty() && u.more.is_empty() {
         return initrd;
     }
-    let out = Path::new(psboot_rt::SCRATCH).join("initrd-extras");
+    let out = Path::new(psboot_rt::SCRATCH).join(scratch::EXTRAS);
     match joined(&front, &initrd, &back, &u.more, &out) {
         Ok(()) => {
             if !(u.given_sets.is_empty() && u.sets.is_empty() && u.addons.is_empty()) {
@@ -233,7 +232,7 @@ fn joined(front: &[&[u8]], initrd: &Path, back: &[&[u8]], more: &[PathBuf], out:
     let mut f = fs::File::create(out).map_err(at(out))?;
     let mut put = |r: &mut dyn io::Read| -> io::Result<()> {
         let n = io::copy(r, &mut f)?;
-        f.write_all(&[0; 3][..(n.next_multiple_of(4) - n) as usize])
+        psboot_core::cpio::pad(&mut f, n)
     };
     let open = |p: &Path| psboot_rt::open_file(p, 0).map_err(at(p));
     front.iter().try_for_each(|&(mut b)| put(&mut b)).map_err(at(out))?;

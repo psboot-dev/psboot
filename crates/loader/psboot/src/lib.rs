@@ -280,7 +280,7 @@ pub fn run(title: &'static str, plugins: Vec<&'static dyn Plugin>) -> ! {
         let key = held(&mut o, dev.is_err(), keys);
         ui::beeps(bli::beep());
         screen = if no_menu(&o) { None } else { screen.or_else(|| Some(ui::start(|| load_modules("menu")))) };
-        firmware::auto(screen.is_some());
+        firmware::auto();
         roots.extend(brought.take().unwrap_or_else(|| self::plugins().iter().flat_map(|p| p.roots()).collect()));
         // A plugin's root that it then did not bring.
         if let Ok(dev) = &dev

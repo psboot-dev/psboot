@@ -71,6 +71,11 @@ fn enforced(secure_boot: Option<u8>, setup_mode: Option<u8>) -> bool {
     secure_boot == Some(1) && setup_mode != Some(1)
 }
 
+/// The value of the variable that is efivarfs' file `path`, past its attributes.
+pub fn value(path: &Path) -> Option<Vec<u8>> {
+    Some(fs::read(path).ok()?.get(4..)?.to_vec())
+}
+
 /// A Boot Loader Interface variable's text.
 pub fn text(name: &str) -> Option<String> {
     text_of(&loader(name))

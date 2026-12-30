@@ -155,8 +155,9 @@ impl Addons {
 }
 
 /// systemd-stub's addons for profile `n` of `uki`: `*.addon.efi` in its partition's loader/addons, then in
-/// `<uki>.extra.d`, by name, then those of its entry's `given`. Left out: one `trusted` refuses (the firmware loads none Secure Boot does not
-/// trust), a UKI, one for another kernel release (.uname) than the UKI's. Their DeviceTrees are for `machine`.
+/// `<uki>.extra.d`, by name, then those of its entry's `given`. Left out: one `trusted` refuses (the firmware loads
+/// none Secure Boot does not trust), a UKI, one for another kernel release (.uname) than the UKI's. Their
+/// DeviceTrees are for `machine`.
 pub fn addons(
     uki: &Path,
     n: u32,
@@ -168,7 +169,7 @@ pub fn addons(
     let uname = psboot_rt::open_file(uki, 0).and_then(|mut f| crate::uki::section(&mut f, n, ".uname", 1 << 16));
     let uname = uname.ok().flatten().map(|u| String::from_utf8_lossy(&u).trim_end_matches('\0').trim().to_string());
     let mut cmdline = vec![];
-    // For both directories: what they bring is in memory together.
+    // For all of them: what they bring is in memory together.
     let mut room = psboot_rt::room();
     let dirs = partition(uki).map(|p| p.join("loader/addons")).into_iter().chain([extra_dir(uki)]);
     let mut given: Vec<_> = given.iter().filter(|p| is_addon(p)).map(|p| (name_of(p), p.clone())).collect();

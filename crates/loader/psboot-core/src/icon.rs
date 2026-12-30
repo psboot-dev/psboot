@@ -27,7 +27,7 @@ pub fn kept(top: &Path, name: &str) -> Option<Vec<u8>> {
     look::kept(&Below(top), name)
 }
 
-/// Left free on psboot's partition: a second psboot.efi, as an update writes one.
+/// Left free on psboot's partition: a second of psboot's largest file, as an update writes one.
 const SPARE: u64 = 20 << 20;
 /// The logos kept at most.
 const LOGOS: usize = 32;
