@@ -62,6 +62,7 @@ if [ -e /psboot ]; then
     \$b grep -q psboot.menu= /proc/cmdline && menu=" with its menu"
     for w in \$(\$b cat /proc/cmdline); do case \$w in psboot.open=*) menu=" with \$w" ;; esac; done
     echo "FOUND psboot=\$(var StubNotDirect-$PSBOOT)\$menu"
+    [ ! -e /sys/class/tpm/tpm0 ] || echo "FOUND of psboot PCR 11=\$(\$b cat /sys/class/tpm/tpm0/pcr-sha256/11)"
 else
     echo "FOUND cmdline=\$(\$b cat /proc/cmdline)"
     echo "FOUND initrds=\$(cd / && echo initrd-*)"
@@ -93,6 +94,12 @@ psboot "$W/psboot.efi"
 # As psboot-build signs one, and one with a menu of its own.
 psboot "$W/psboot-locked.efi" lockdown=integrity
 psboot "$W/psboot-menu.efi" psboot.menu=1
+# As two files: psboot.efi, and its Linux.
+SPLIT="$W/psboot-split.efi"
+printf 'ID=psboot\n' > "$W/osrel"
+printf %s "$CMDLINE psboot.quiet=0" > "$W/cmdline"
+b uki "$STUB" "$SPLIT" ".osrel:@$W/osrel" ".cmdline:@$W/cmdline" > /dev/null
+PSBOOT_ARCH=x86_64 b uki - "$W/linux.efi" ".osrel:@$W/osrel" ".initrd:@$W/psboot.img" ".linux:@$LINUX" > /dev/null
 
 openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=psboot-test -days 3650 -keyout "$W/db.key" -out "$W/db.crt" 2> /dev/null
 uki() { # <out> <os-release's VERSION_ID> [<ukify's arguments>]
@@ -733,6 +740,70 @@ case_menu_name() { # one that the kernel's command line does not take as it is
     entry "$E/loader/entries/é.conf" "title 0" "sort-key 0" "linux /none.efi"
     truncate -s 100 "$E/none.efi"
     WANT="psboot the kernel is no EFI program with psboot.open=menu"
+}
+split() { # [<psboot's Linux>]: a psboot.efi without it, and where it looks for it
+    PSBOOT_EFI="$SPLIT"
+    [ $# = 0 ] || { mkdir -p "$E/psboot" && cp "$1" "$E/psboot/linux-x86_64.efi"; }
+}
+case_split() { # an entry without a menu, with the PCRs of systemd-boot
+    case_tpm
+    split "$W/linux.efi"
+}
+case_split_menu() {
+    menu left,ret
+    split "$W/linux.efi"
+    WANT="psboot $LEFT with psboot.open=advanced"
+}
+case_split_under() { # started by another boot loader, as a UKI: the sections of both files are measured
+    local sums=() x
+    for x in .osrel:osrel .cmdline:cmdline .linux: .osrel:osrel .initrd:psboot.img; do
+        sums+=("$(printf '%s\0' "${x%:*}" | sum)" "$(sum < "$([ "$x" = .linux: ] && echo "$LINUX" || echo "$W/${x#*:}")")")
+    done
+    split "$W/linux.efi"
+    cp "$SPLIT" "$E/psboot/psboot.efi"
+    entry "$E/loader/entries/psboot.conf" "efi /psboot/psboot.efi"
+    PSBOOT_EFI="$SD/systemd-bootx64.efi"
+    TPM=1 WANT=boots FOUND=("of psboot PCR 11=$(pcr "${sums[@]}" | tr a-f A-F)")
+}
+case_split_secure() { # signed as psboot.efi is
+    menu left,ret
+    signed "$W/linux.efi" "$W/$1/linux.efi"
+    split "$W/$1/linux.efi"
+    SECURE=1 WANT="psboot $LEFT with psboot.open=advanced"
+}
+case_split_unsigned() { # psboot-stub's own menu, for what psboot's Linux was to do
+    case_split_other
+    split "$W/linux.efi"
+    signed "$LINUX" "$E/vmlinuz"
+    SECURE=1 FOUND=("LoaderEntrySelected=b.conf")
+}
+case_split_other() { # another's file by the name
+    menu right,ret
+    entry "$E/loader/loader.conf" "timeout menu-force" "beep yes"
+    split "$W/uki-1.efi"
+    boots b.conf
+}
+# Without its Linux psboot.efi is a boot loader still, as systemd-boot is one.
+case_split_alone() {
+    case_order
+    split
+}
+case_split_alone_unread() { # what psboot's Linux would look into, and systemd-boot does not
+    case_unread "$1"
+    split
+    boots a.conf "$KIND"
+}
+case_split_alone_menu() {
+    menu right,ret
+    split
+    boots b.conf
+}
+case_split_alone_returns() { # what ends at once: its menu
+    menu left,ret
+    returns "$E" c.conf
+    entry "$E/loader/loader.conf" "default c.conf"
+    split
+    boots b.conf
 }
 case_menu_text() {
     menu ret

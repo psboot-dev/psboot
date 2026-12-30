@@ -22,7 +22,9 @@ if group pc && have "pc, disk-first, psbootctl, board, board-locked, old-cpu, ne
         mcopy -i "$W/first.img@@1M" "$W/test.psb" "$PSBOOT_OUT/psboot-$ARCH-files.psb" ::/psboot/plugins/
         addon "$W/first.addon.efi" "1 console=$CON ignore_loglevel printk.time=1 psboot.quiet=0"
         mcopy -i "$W/first.img@@1M" "$W/first.addon.efi" "::/EFI/BOOT/$BOOTEFI.extra.d/"
-        mcopy -i "$W/first.img@@1M" "$PSBOOT_OUT/psboot-$ARCH.efi" "::/EFI/BOOT/$BOOTEFI"
+        # As the release's zip has it.
+        mcopy -i "$W/first.img@@1M" "$PSBOOT_OUT/psboot-$ARCH-stub.efi" "::/EFI/BOOT/$BOOTEFI"
+        mcopy -i "$W/first.img@@1M" "$PSBOOT_OUT/linux-$ARCH.efi" ::/psboot/
         mcopy -i "$W/first.img@@1M" "$VMLINUZ" ::/vmlinuz
         mcopy -i "$W/first.img@@1M" "$W/final.img" ::/final.img
         printf '%s\n' "title Disk first" "linux /vmlinuz" "initrd /final.img" "options console=$CON psboot-test=first" \
