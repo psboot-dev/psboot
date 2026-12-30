@@ -18,7 +18,7 @@ impl Clock {
         let shim = crate::uboot::shim();
         #[cfg(not(all(feature = "uboot", target_arch = "x86_64")))]
         let shim = None;
-        let zero = zero(start, shim, virtual_machine())?;
+        let zero = zero(start, shim, crate::vm::cpu_says())?;
         let hz = psboot_ticks::hz(|us| {
             let _ = unsafe { (bs.stall)(us) };
         });
@@ -44,18 +44,6 @@ fn zero(start: u64, shim: Option<u64>, vm: bool) -> Option<u64> {
 
 fn usec(ticks: u64, hz: u64) -> u64 {
     (ticks as u128 * 1_000_000 / hz as u128) as u64
-}
-
-/// CPUID's hypervisor bit, as systemd-boot reads it (it also asks SMBIOS).
-#[cfg(target_arch = "x86_64")]
-fn virtual_machine() -> bool {
-    psboot_ticks::cpuid(1).ecx & 1 << 31 != 0
-}
-
-/// systemd-boot trusts arm64's counter everywhere.
-#[cfg(target_arch = "aarch64")]
-fn virtual_machine() -> bool {
-    false
 }
 
 #[cfg(test)]

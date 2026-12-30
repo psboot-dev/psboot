@@ -15,31 +15,16 @@ use alloc::vec::Vec;
 use core::ptr::null;
 use psboot_formats::bls::{Entry, next, words};
 use psboot_formats::uki::Source as _;
-use psboot_formats::{cpio, fdt, gpt, mkdir, pe, seed, smbios, uki};
+use psboot_formats::{cpio, fdt, mkdir, pe, seed, smbios, uki};
 use uefi_raw::protocol::file_system::FileAttribute;
 use uefi_raw::protocol::rng::RngProtocol;
 use uefi_raw::table::boot::{BootServices, MemoryType};
 use uefi_raw::table::system::SystemTable;
 use uefi_raw::{Guid, Handle, Status, guid};
 
-const SMBIOS: Guid = guid!("eb9d2d31-2d88-11d3-9a16-0090273fc14d");
-const SMBIOS3: Guid = guid!("f2fd1544-9794-4a2c-992e-e5bbcf20e394");
-
-/// The firmware's SMBIOS table.
-pub(super) fn smbios(st: &SystemTable) -> Option<&'static [u8]> {
-    // The entry point's size, and in it the table's size and address, each with its own size.
-    let entry = |g, size, (len, len_n), (at, at_n)| {
-        let p = tables(st).iter().find(|t| t.vendor_guid == g)?.vendor_table as *const u8;
-        let e = unsafe { core::slice::from_raw_parts(p, size) };
-        Some((gpt::le(e, at, at_n) as *const u8, gpt::le(e, len, len_n) as usize))
-    };
-    let table = entry(SMBIOS3, 0x18, (0x0c, 4), (0x10, 8)).or_else(|| entry(SMBIOS, 0x1f, (0x16, 2), (0x18, 4)));
-    table.filter(|(p, _)| !p.is_null()).map(|(p, len)| unsafe { core::slice::from_raw_parts(p, len) })
-}
-
-/// The structures of it that systemd-boot measures.
+/// The structures of the firmware's SMBIOS table that systemd-boot measures.
 pub(super) fn machine(st: &SystemTable) -> Vec<Vec<u8>> {
-    smbios(st).map(smbios::measured).unwrap_or_default()
+    efi::smbios(st).map(smbios::measured).unwrap_or_default()
 }
 
 /// An entry read into memory and taken by the firmware, nothing on the disk or in the variables changed yet.
@@ -144,10 +129,14 @@ pub(super) unsafe fn load<'a>(
         false => Some(info(&mut f, e.profile)?.ok_or("the UKI does not read")?.cmdline),
     };
     drop(f);
+    let more = options.more.as_deref().filter(|_| is_linux);
     let mut options = match e.program {
         true => e.options.join(" "),
         false => arguments(e, source.implied, &options.pass, uki_line.as_deref(), sb)?,
     };
+    if let Some(more) = more {
+        options = format!("{options} {more}").trim_start().into();
+    }
     let data = read(boots).ok_or("the kernel does not read")?;
     let version = pe::Headers::read(&data).and_then(|h| efi::le16(&data, h.opt + 44)).unwrap_or(0);
     if is_linux && !e.initrd.is_empty() && version < TAKES_INITRD {

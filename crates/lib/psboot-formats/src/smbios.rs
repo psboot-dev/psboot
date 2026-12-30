@@ -20,6 +20,12 @@ pub fn virtual_machine(t: &[u8]) -> bool {
     structures(t).any(|(f, _)| f[0] == 0 && f.get(0x13).is_some_and(|b| b & 1 << 4 != 0))
 }
 
+/// The OEM strings (type 11) that begin with `prefix`, after it.
+pub fn oem_strings<'a>(t: &'a [u8], prefix: &str) -> impl Iterator<Item = &'a [u8]> {
+    let strings = structures(t).filter(|(f, _)| f[0] == 11).flat_map(|(_, s)| s.split(|&b| b == 0));
+    strings.filter_map(move |s| s.strip_prefix(prefix.as_bytes()))
+}
+
 /// The structures of an SMBIOS table: each one's formatted part and its strings.
 pub fn structures(mut t: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     core::iter::from_fn(move || {

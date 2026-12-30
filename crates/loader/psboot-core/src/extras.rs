@@ -3,7 +3,7 @@
 use crate::chid::Machine;
 use crate::tpm::{KERNEL_CONFIG, SYSEXTS};
 use psboot_formats::cpio::{self, DIR, FILE, header_of};
-use psboot_formats::smbios::{self, structures};
+use psboot_formats::smbios;
 use psboot_rt::log;
 use std::fs;
 use std::io::{self, Read};
@@ -255,12 +255,9 @@ pub fn smbios_measured() -> Vec<Vec<u8>> {
     fs::read(DMI).map(|t| smbios::measured(&t)).unwrap_or_default()
 }
 
-/// The first string of the type 11 structures in an SMBIOS table that begins with `prefix`, after it.
+/// The first of [`smbios::oem_strings`].
 fn oem_string(t: &[u8], prefix: &str) -> Option<String> {
-    structures(t).filter(|(f, _)| f[0] == 11).find_map(|(_, strings)| {
-        let s = strings.split(|&b| b == 0).find_map(|s| s.strip_prefix(prefix.as_bytes()))?;
-        Some(crate::uki::decoded(s))
-    })
+    smbios::oem_strings(t, prefix).next().map(crate::uki::decoded)
 }
 
 /// Whether this is a virtual machine, as systemd-boot tells: the CPU says it runs under a hypervisor, or

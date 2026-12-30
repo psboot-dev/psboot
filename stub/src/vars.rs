@@ -106,11 +106,16 @@ unsafe fn node<'a>(
     devpath::nodes(unsafe { efi::device_path(bs, li.device_handle) }?).find(|n| n.is(ty, sub))
 }
 
-/// The URL it was loaded from over HTTP: the URI node, as UCS-2 with its NUL in `out`. None when there is none, or
-/// it does not fit.
-unsafe fn url<'a>(bs: &BootServices, li: &LoadedImageProtocol, out: &'a mut [u16; 1024]) -> Option<&'a [u16]> {
+/// The URL it was loaded from over HTTP: the URI node.
+pub unsafe fn uri<'a>(bs: &'a BootServices, li: &LoadedImageProtocol) -> Option<&'a [u8]> {
     let uri = unsafe { node(bs, li, DeviceType::MESSAGING, DeviceSubType::MESSAGING_URI) }?.data;
-    if uri.is_empty() || uri.len() >= out.len() {
+    (!uri.is_empty()).then_some(uri)
+}
+
+/// [`uri`] as UCS-2 with its NUL in `out`. None when there is none, or it does not fit.
+unsafe fn url<'a>(bs: &BootServices, li: &LoadedImageProtocol, out: &'a mut [u16; 1024]) -> Option<&'a [u16]> {
+    let uri = unsafe { uri(bs, li) }?;
+    if uri.len() >= out.len() {
         return None;
     }
     for (o, &c) in out.iter_mut().zip(uri) {

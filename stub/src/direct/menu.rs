@@ -8,7 +8,7 @@ use super::enroll;
 use super::find::{List, Source, auto, besides, from_top, program, resolve};
 use super::load::load;
 use super::loaders;
-use super::{Chosen, Here, Why, beside, other_conf, passing, start, startable, state, told};
+use super::{Chosen, Here, Why, beside, given, other_conf, passing, start, startable, told};
 use crate::console::{Asks, Key};
 use crate::file::{File, names};
 use crate::pe::{Pe, loaded};
@@ -144,7 +144,7 @@ fn look(
 unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, asks: &Asks) -> Result<Shown, Why> {
     let alone = asks.alone.is_some();
     let starts = unsafe { loaders::shown(st, asks) };
-    let all = unsafe { all::all(bs, li.device_handle, &state(bs, asks.sb), starts.as_deref(), alone) }?;
+    let all = unsafe { all::all(bs, &given(bs, li, asks), starts.as_deref(), alone) }?;
     if all.on.is_empty() && !alone {
         return Err("no entries that the firmware finds");
     }

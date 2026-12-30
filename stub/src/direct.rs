@@ -25,13 +25,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
-use find::{Disk, ELSEWHERE, List, Part, TOPS, auto, besides, pick, windows};
+use find::{Disk, ELSEWHERE, Given, List, Part, TOPS, auto, besides, pick, windows};
 use load::{Ready, load, machine, measured, random};
 use loaders::Found;
 pub use options::LOCKDOWN;
 use options::{Options, allowed};
 use psboot_chain::load::Starts;
-use psboot_formats::bls::{loader_id_by, plain};
+use psboot_formats::bls::{entry_file, loader_id_by, plain};
 use psboot_formats::loader::{self, Choice, MENU_ASKED, MENU_GIVEN, Mode};
 use psboot_formats::programs::OSX;
 use psboot_formats::psb::{TAIL, unmenued};
@@ -245,6 +245,7 @@ struct Here {
 unsafe fn here(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, asks: &Asks) -> Result<Here, Why> {
     let words = asks.words();
     let mut options = allowed(words.clone(), asks.sb, asks.alone.is_some())?;
+    options.more = asks.told("io.systemd.boot.kernel-cmdline-extra=").next();
     let choice = asks.choice(words, options.entry.take());
     let machine = machine(st);
     let esp = unsafe { File::root(bs, li.device_handle) }.ok_or("psboot's partition does not read")?;
@@ -283,13 +284,17 @@ unsafe fn for_linux(
     Ok(())
 }
 
-/// What a UKI's CONDITION_s go by.
-fn state(bs: &BootServices, sb: bool) -> impl Fn(&str) -> bool {
-    let has_tpm = unsafe { tpm::find(bs) }.is_some();
-    move |k| match k {
-        "CONDITION_TPM" => has_tpm,
-        "CONDITION_SECUREBOOT" => sb,
-        _ => false,
+unsafe fn given(bs: &BootServices, li: &LoadedImageProtocol, asks: &Asks) -> Given {
+    let entry = |t: String| {
+        let (name, text) = t.split_once('=')?;
+        entry_file(&name.to_lowercase(), "conf").then(|| (name.into(), text.into()))
+    };
+    Given {
+        own: li.device_handle,
+        entries: asks.told("io.systemd.boot.entries-extra:").filter_map(entry).collect(),
+        url: unsafe { vars::uri(bs, li) }.map(uki::decoded),
+        tpm: unsafe { tpm::find(bs) }.is_some(),
+        sb: asks.sb,
     }
 }
 
@@ -381,9 +386,9 @@ unsafe fn on_disk(
     esp: &File,
     (starts, auto): (Option<&[Starts]>, &[String]),
 ) -> Result<Picked, Why> {
-    let state = state(bs, asks.sb);
+    let given = unsafe { given(bs, li, asks) };
     let disk = unsafe { Disk::of(bs, li.device_handle, asks.alone.is_some()) }?;
-    let mut more = disk.read(&state);
+    let mut more = disk.read(&given);
     let mut parts: Vec<Part> = more.next().transpose()?.into_iter().collect();
     other_conf(li, asks, parts.first())?;
     let here = parts.iter().filter(|p| p.dev == li.device_handle).flat_map(|p| &p.list).map(|(s, _)| s);
@@ -417,7 +422,7 @@ unsafe fn anywhere(
     choice: &Choice,
     (starts, auto): (Option<&[Starts]>, &[String]),
 ) -> Result<Picked, Why> {
-    let all = unsafe { all::all(bs, li.device_handle, &state(bs, asks.sb), starts, true) }?;
+    let all = unsafe { all::all(bs, &given(bs, li, asks), starts, true) }?;
     let at = all.pick(auto, choice).or(all.order.first().map(|&n| (n, all.default)));
     let (n, at) = at.ok_or("no entries that the firmware finds")?;
     Ok(Picked { n, at, parts: all.on.into_iter().map(|on| on.part).collect(), loaders: all.loaders })

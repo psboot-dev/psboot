@@ -1,11 +1,10 @@
 //! Secure Boot keys from loader/keys/, enrolled while the firmware is in setup mode as systemd-boot does it, where
 //! psboot's Linux is not there to.
-use super::load::smbios;
 use super::menu::{TITLE, ready};
 use crate::console::Asks;
-use crate::efi;
 use crate::file::{File, names};
 use crate::vars::set_as;
+use crate::{efi, vm};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -87,11 +86,7 @@ pub(super) unsafe fn enroll(st: &SystemTable, asks: &Asks, k: &Keys) -> String {
 
 /// Whether this is a virtual machine, as systemd-boot tells: the CPU says it runs under a hypervisor, or SMBIOS does.
 fn virtual_machine(st: &SystemTable) -> bool {
-    #[cfg(target_arch = "x86_64")]
-    let cpu = core::arch::x86_64::__cpuid(1).ecx & 1 << 31 != 0;
-    #[cfg(not(target_arch = "x86_64"))]
-    let cpu = false;
-    cpu || smbios(st).is_some_and(psboot_formats::smbios::virtual_machine)
+    vm::cpu_says() || efi::smbios(st).is_some_and(psboot_formats::smbios::virtual_machine)
 }
 
 /// The keys named "auto", before anything boots: in a virtual machine, where they can do no harm, or on any machine if

@@ -1,13 +1,14 @@
 //! What the stub's parts share of UEFI.
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
+use psboot_formats::gpt;
 use uefi_raw::protocol::device_path::DevicePathProtocol;
 use uefi_raw::protocol::file_system::FileProtocolV1;
 use uefi_raw::table::boot::{AllocateType, BootServices, MemoryType};
 use uefi_raw::table::configuration::ConfigurationTable;
 use uefi_raw::table::runtime::VariableVendor;
 use uefi_raw::table::system::SystemTable;
-use uefi_raw::{Boolean, Guid, Handle, Status};
+use uefi_raw::{Boolean, Guid, Handle, Status, guid};
 
 pub const PAGE: usize = 4096;
 
@@ -192,6 +193,21 @@ pub fn tables(st: &SystemTable) -> &[ConfigurationTable] {
         return &[];
     }
     unsafe { core::slice::from_raw_parts(st.configuration_table, st.number_of_configuration_table_entries) }
+}
+
+const SMBIOS: Guid = guid!("eb9d2d31-2d88-11d3-9a16-0090273fc14d");
+const SMBIOS3: Guid = guid!("f2fd1544-9794-4a2c-992e-e5bbcf20e394");
+
+/// The firmware's SMBIOS table.
+pub fn smbios(st: &SystemTable) -> Option<&'static [u8]> {
+    // The entry point's size, and in it the table's size and address, each with its own size.
+    let entry = |g, size, (len, len_n), (at, at_n)| {
+        let p = tables(st).iter().find(|t| t.vendor_guid == g)?.vendor_table as *const u8;
+        let e = unsafe { core::slice::from_raw_parts(p, size) };
+        Some((gpt::le(e, at, at_n) as *const u8, gpt::le(e, len, len_n) as usize))
+    };
+    let table = entry(SMBIOS3, 0x18, (0x0c, 4), (0x10, 8)).or_else(|| entry(SMBIOS, 0x1f, (0x16, 2), (0x18, 4)));
+    table.filter(|(p, _)| !p.is_null()).map(|(p, len)| unsafe { core::slice::from_raw_parts(p, len) })
 }
 
 pub fn le16(b: &[u8], at: usize) -> Option<u16> {

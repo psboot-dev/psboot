@@ -4,10 +4,13 @@ use crate::efi;
 use crate::file::{self, File};
 use crate::pad;
 use crate::vars;
+use crate::vm;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr::null_mut;
 use psboot_formats::loader::{self, Asked, Choice, Conf, Want};
+use psboot_formats::smbios::oem_strings;
+use psboot_formats::uki::decoded;
 use uefi_raw::protocol::console::{
     GraphicsOutputProtocol, InputKey, KeyData, KeyShiftState, SimpleTextInputExProtocol, SimpleTextInputProtocol,
 };
@@ -102,6 +105,9 @@ pub struct Asks {
     pub asked: Asked,
     /// LoaderEntrySysFail, once an update of the firmware failed: before any other.
     pub sysfail: Option<String>,
+    /// The SMBIOS table, whose settings for the boot loader psboot's Linux does not know, nor may a confidential VM's host
+    /// give any.
+    smbios: Option<&'static [u8]>,
     /// psboot's Linux is not there to start anything: what the menu says of that, which may be nothing.
     pub alone: Option<String>,
 }
@@ -133,6 +139,9 @@ impl Asks {
         // As psboot's Linux: the whole file or nothing of it.
         let config = String::from_utf8(config).map_err(|_| unread = Some(NO_CONFIG)).unwrap_or_default();
         let var = |name: &str| unsafe { vars::text(st, name) };
+        let smbios = efi::smbios(st).filter(|_| !vm::confidential());
+        let timeout = smbios.filter(|_| alone).and_then(|t| oem_strings(t, "io.systemd.boot.timeout=").next());
+        let timeout = timeout.and_then(|t| loader::timeout(str::from_utf8(t).ok()?));
         Asks {
             given,
             sb,
@@ -145,12 +154,19 @@ impl Asks {
                 menu_once: var(vars::MENU_ONCE).and_then(|t| Asked::once(&t)),
                 preferred: var("LoaderEntryPreferred"),
                 default: var("LoaderEntryDefault"),
-                menu: var("LoaderConfigTimeout").and_then(|t| loader::timeout(&t)),
+                menu: timeout.or_else(|| loader::timeout(&var("LoaderConfigTimeout")?)),
                 last: var("LoaderEntryLastBooted"),
             },
             sysfail: var("LoaderSysFailReason").and_then(|_| var("LoaderEntrySysFail")),
+            smbios,
             alone: alone.then(String::new),
         }
+    }
+
+    /// What SMBIOS has for the boot loader as `key`, where psboot's Linux is not there.
+    pub fn told(&self, key: &str) -> impl Iterator<Item = String> {
+        let table = self.smbios.filter(|_| self.alone.is_some()).unwrap_or_default();
+        oem_strings(table, key).map(decoded)
     }
 
     /// psboot's command line as its Linux reads it, the last word counting: the stub's own, and the config's after it. Under
@@ -488,6 +504,7 @@ mod tests {
                 conf: Conf::parse(conf),
                 asked,
                 sysfail: None,
+                smbios: None,
                 alone: None,
             };
             let f = asks.first();
