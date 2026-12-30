@@ -5,7 +5,7 @@
 #   The paths as they are in the work tree, committed as github-actions[bot] on HEAD and force-pushed to <branch>;
 #   <branch>'s pull request to main opened, or the open one given the new title and body; each <workflow> (a file in
 #   .github/workflows) dispatched on <branch>, since the runs of pull requests made with the workflow's token wait
-#   for approval; one that does not start fails the call after the others were tried. Nothing is done when the paths are as in HEAD. When they are as on <branch> already, its commit is made again
+#   for approval, which the body then says; one that does not start fails the call after the others were tried. Nothing is done when the paths are as in HEAD. When they are as on <branch> already, its commit is made again
 #   only if it is the bot's and its open pull request is behind HEAD, or it never had a pull request. A last commit on
 #   <branch> that is not github-actions[bot]'s is pushed over by other paths, unless --hand-commits says to leave the
 #   branch (and succeed) or to fail.
@@ -47,6 +47,8 @@ pr() {
     [ $# -eq 0 ] || shift
     workflows=("$@")
     [ ${#paths[@]} -gt 0 ] || usage
+    [ ${#workflows[@]} -eq 0 ] ||
+        body+=$'\n\n'"Checks here that wait for approval need none: the runs that count are started on this branch."
 
     git add -- "${paths[@]}"
     if git diff --cached --quiet HEAD -- "${paths[@]}"; then
