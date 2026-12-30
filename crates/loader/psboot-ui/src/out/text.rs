@@ -5,6 +5,7 @@ use crate::line;
 use crate::menu::{BarAt, Item};
 use crate::pad;
 use crate::render::common::CAPS;
+use crate::theme::Text;
 use crate::tree::metrics::wrap;
 use crate::tree::text::Kept;
 
@@ -15,9 +16,6 @@ pub(super) fn or(pad: Option<&pad::Profile>, key: &str, on: &[u16]) -> String {
         n => format!("{key} or {n}"),
     }
 }
-
-/// The rows a bar takes in text: its step, the bar with what it says beside it, a blank one.
-const BAR_ROWS: usize = 3;
 
 /// A bar in text, `w` columns wide at most: `[#####.....]  41% · 1.2 of 2.9 GB`, or one that moves.
 pub(crate) fn text_bar(b: &BarAt, w: usize) -> String {
@@ -54,8 +52,126 @@ fn words(s: &str, w: usize, most: usize) -> Vec<String> {
 /// The rows of a list kept beside what is said of it.
 const LIST_ROWS: usize = 3;
 
-/// The menu in text for a terminal `rows` by `cols`: with a bar, the entries' rows are the same whatever it says.
+/// The columns beside systemd-boot's entries.
+const PAD: usize = 3;
+
+/// How psboot's own text looks on a terminal.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Style {
+    pub theme: Text,
+    /// A serial console: GRUB's frame and arrows in ASCII, as GRUB draws them there.
+    pub ascii: bool,
+}
+
+impl Style {
+    fn grub(self) -> bool {
+        self.theme == Text::Grub
+    }
+
+    /// Up, down.
+    fn arrows(self) -> [&'static str; 2] {
+        if self.ascii { ["^", "v"] } else { ["↑", "↓"] }
+    }
+
+    /// Before the one in use, as wide as [`PAD`].
+    fn mark(self, on: bool) -> &'static str {
+        match (on, self.ascii) {
+            (false, _) => "   ",
+            (true, true) => "=> ",
+            (true, false) => " ► ",
+        }
+    }
+
+    /// `rows` in GRUB's frame, `w` columns inside it.
+    fn framed(self, rows: Vec<String>, w: usize) -> Vec<String> {
+        let [line, side, tl, tr, bl, br] =
+            if self.ascii { ["-", "|", "+", "+", "+", "+"] } else { ["─", "│", "┌", "┐", "└", "┘"] };
+        let edge = |l, r| format!(" {l}{}{r}", line.repeat(w));
+        let row = |r: String| format!(" {side}{r}{side}");
+        [edge(tl, tr)].into_iter().chain(rows.into_iter().map(row)).chain([edge(bl, br)]).collect()
+    }
+}
+
+/// `s` in the middle of `w` columns, spaces before it.
+fn middle(s: &str, w: usize) -> String {
+    " ".repeat(w.saturating_sub(wide(s)) / 2) + s
+}
+
+/// `s` in `w` columns, spaces after it.
+fn filled(s: &str, w: usize) -> String {
+    let s = fit(s, w);
+    let n = w.saturating_sub(wide(&s));
+    s + &" ".repeat(n)
+}
+
+fn indented(rows: Vec<String>, by: usize) -> impl Iterator<Item = String> {
+    rows.into_iter().map(move |r| if r.is_empty() { r } else { " ".repeat(by) + &r })
+}
+
+/// The screen as `lines`, from the top left, the cursor hidden: what was there before is gone, and nothing scrolls.
+fn screen(mut lines: Vec<String>, rows: usize) -> String {
+    lines.truncate(rows.max(1));
+    format!("\x1b[H\x1b[?25l{}\x1b[K\x1b[J", lines.join("\x1b[K\n"))
+}
+
+/// The title over a screen, in the middle; with room, a blank row on both sides.
+fn head(title: &str, (rows, cols): (usize, usize)) -> Vec<String> {
+    let title = middle(&fit(&safe(title).replace('\n', " "), cols.saturating_sub(2)), cols);
+    if rows < 16 { vec![title] } else { vec![String::new(), title, String::new()] }
+}
+
+/// The keys of a menu in `keys`' state, in as many rows of `w` columns as they take.
+fn hints(pad: Option<&pad::Profile>, keys: u8, w: usize) -> Vec<String> {
+    let does = if keys & (bind::BACK | bind::LIST) != 0 { "pick" } else { "boot" };
+    let back = if keys & bind::CANCEL != 0 { "cancel" } else { "back" };
+    let all = [
+        (0, "Enter", Key::Boot, does),
+        (bind::MORE, "m", Key::More, "versions"),
+        (bind::EDIT, "e", Key::Edit, "edit"),
+        (bind::BACK, "Esc", Key::Back, back),
+        (bind::COMMANDS, "c", Key::Shell, "commands"),
+    ];
+    let mut rows = vec!["Arrows: choose".to_string()];
+    for (_, key, act, what) in all.into_iter().filter(|k| keys & k.0 == k.0) {
+        let hint = format!("{}: {what}", or(pad, key, bind::MENU.on(act)));
+        match rows.last_mut() {
+            Some(l) if wide(l) + 3 + wide(&hint) <= w => *l += &format!("   {hint}"),
+            _ => rows.push(hint),
+        }
+    }
+    rows
+}
+
+/// The same in sentences, as under GRUB's frame.
+fn sentences(style: Style, pad: Option<&pad::Profile>, keys: u8) -> String {
+    let [up, down] = style.arrows();
+    let does = if keys & (bind::BACK | bind::LIST) != 0 { "pick" } else { "boot" };
+    let back = if keys & bind::CANCEL != 0 { "cancel" } else { "go back" };
+    let all = [
+        (0, "Enter", Key::Boot, does),
+        (bind::EDIT, "`e'", Key::Edit, "edit its options first"),
+        (bind::MORE, "`m'", Key::More, "see its other versions"),
+        (bind::COMMANDS, "`c'", Key::Shell, "open the command line"),
+        (bind::BACK, "Esc", Key::Back, back),
+    ];
+    let mut each: Vec<String> = vec![];
+    for (_, key, act, what) in all.into_iter().filter(|k| keys & k.0 == k.0) {
+        let key = match bind::name(pad, bind::MENU.on(act)) {
+            "" => key.to_string(),
+            n => format!("{key} ({n})"),
+        };
+        let it = if act == Key::Boot { " the highlighted entry" } else { "" };
+        each.push(format!("{key} to {what}{it}"));
+    }
+    let last = each.pop().unwrap_or_default();
+    let each = if each.is_empty() { last } else { format!("{} or {last}", each.join(", ")) };
+    format!("Use the {up} and {down} keys to choose an entry.\nPress {each}.")
+}
+
+/// The menu in text for a terminal `rows` by `cols`. Its rows stay where they are whatever is picked, and with a bar
+/// whatever it says.
 fn text(
+    style: Style,
     (rows, cols): (usize, usize),
     pad: Option<&pad::Profile>,
     title: &str,
@@ -67,93 +183,136 @@ fn text(
     bar: Option<&BarAt>,
     keys: u8,
 ) -> String {
-    let w = cols.saturating_sub(4).max(20);
-    let above = if bar.is_some() { BAR_ROWS } else { 0 };
-    let list = keys & bind::LIST != 0;
-    // What the list is about, then what there is to say of the picked one, leave the list its rows.
-    let mut room = rows.saturating_sub(10 + notes.len() + above).max(1);
-    let least = items.len().min(LIST_ROWS);
+    let (w, grub, list) = (text_width(cols), style.grub(), keys & bind::LIST != 0);
+    let boot = keys & (bind::LIST | bind::BACK) == 0;
+    let one = |s: &str| safe(s).replace('\n', " ");
+    let top = match (boot, grub) {
+        (true, true) => head(&format!("{title}  version {}", env!("CARGO_PKG_VERSION")), (rows, cols)),
+        // systemd-boot's has none.
+        (true, false) if bar.is_none() => vec![],
+        _ => head(title, (rows, cols)),
+    };
+
+    // What is said for any of the items, for the rows it takes.
+    let picked = |i: &Item| bind::on_item(keys, Some(i));
+    let help = |i: Option<&Item>| match grub {
+        true if rows >= 20 => words(&sentences(style, pad, i.map_or(keys, picked)), cols.saturating_sub(12).max(20), 6),
+        _ => hints(pad, i.map_or(keys, picked), cols.saturating_sub(2 * PAD + 2)),
+    };
+    let help_rows = items.iter().map(|i| help(Some(i)).len()).max().unwrap_or(1);
+    let bar = bar.map_or(vec![], |b| vec![fit(&one(&b.bar.step), w), fit(&text_bar(b, w), w), String::new()]);
+    // The countdown's row stays when it stopped.
+    let counts = usize::from(left.is_some() || boot);
+    // GRUB's frame and the blank row under it; systemd-boot's line.
+    let edges = if grub { 3 } else { 1 };
+    let fixed = top.len() + bar.len() + edges + counts + help_rows + notes.len();
+
+    // What the list is about, then what there is to say of the picked one, then the notes leave the list its rows.
+    let least = items.len().min(LIST_ROWS).min(rows.saturating_sub(fixed)).max(1);
+    let mut spare = rows.saturating_sub(fixed + least);
     let mut asked = vec![];
-    if !about.is_empty() {
-        asked = words(about, w, room.saturating_sub(least + 1));
+    if !about.is_empty() && spare > 1 {
+        asked = words(about, w, spare - 1);
         asked.push(String::new());
-        room = room.saturating_sub(asked.len()).max(1);
+        spare -= asked.len();
     }
-    let mut more = items
-        .get(sel)
-        .filter(|_| list)
-        .map_or(vec![], |i| words(&i.root.replace('\n', " "), w, (room + 1).saturating_sub(least)));
-    if more.is_empty() {
-        more.push(String::new());
-    }
-    room = (room + 1).saturating_sub(more.len()).max(1);
-    // A note wraps in the rows the list can spare.
-    let mut spare = room.saturating_sub(least);
+    let what = |i: &Item| words(&one(if list { &i.root } else { i.said() }), w, spare.max(1));
+    let what: Vec<Vec<String>> = items.iter().map(|i| if spare == 0 { vec![] } else { what(i) }).collect();
+    let what_rows = what.iter().map(Vec::len).max().unwrap_or(0);
+    let what_wide = what.iter().flatten().map(|l| wide(l)).max().unwrap_or(0);
+    spare -= what_rows;
     let mut said = vec![];
     for n in notes {
         let rows = words(n, w, 1 + spare);
         spare = (1 + spare).saturating_sub(rows.len().max(1));
         said.extend(rows);
     }
-    room = room.saturating_sub(said.len().saturating_sub(notes.len())).max(1);
-    let top = sel.saturating_sub(room - 1).min(items.len().saturating_sub(room));
-    let fit = |s: &str, w: usize| fit(&safe(s).replace('\n', ""), w);
-    let mut s = format!("\x1b[H\x1b[?25l\n  {}\x1b[K\n\x1b[K\n", fit(title, cols.saturating_sub(2)));
-    for l in &asked {
-        s += &format!("  {l}\x1b[K\n");
+    let room = (least + spare).max(1);
+
+    // The picked one in the middle, but at the list's ends.
+    let first = sel.saturating_sub(room / 2).min(items.len().saturating_sub(room));
+    let on = list && items.iter().any(|i| i.on);
+    let named = |i: &Item| if i.warn { format!("! {}", one(&i.title)) } else { one(&i.title) };
+    let ends: Vec<String> = items.iter().map(|i| if list { one(&i.end()) } else { String::new() }).collect();
+    let ends_w = ends.iter().map(|e| wide(e)).max().unwrap_or(0).min(w / 3);
+    let gap = if ends_w > 0 { PAD } else { 0 };
+    let longest = items.iter().map(|i| wide(&named(i))).max().unwrap_or(0);
+    let row = |i: usize, inner: usize| {
+        let (title, end) = (named(&items[i]), fit(&ends[i], ends_w));
+        filled(&title, inner.saturating_sub(gap + ends_w)) + &" ".repeat(gap + ends_w - wide(&end)) + &end
+    };
+    let shown = first..(first + room).min(items.len());
+    let lit = |i: usize, r: String| if i == sel { format!("\x1b[7m{r}\x1b[0m") } else { r };
+    let what = what.into_iter().nth(sel).unwrap_or_default();
+    let blank = |n: usize| std::iter::repeat_n(String::new(), n);
+    let what_blank = what_rows - what.len();
+    let help = help(items.get(sel));
+    let help_blank = help_rows.saturating_sub(help.len());
+    let count = left.map(countdown_text).unwrap_or_default();
+
+    let mut s = top;
+    if grub {
+        let inner = cols.saturating_sub(5).max(20);
+        s.extend(indented(asked, PAD));
+        s.extend(indented(bar, PAD));
+        let mut list: Vec<String> = shown
+            .clone()
+            .map(|i| {
+                let mark = if on { style.mark(items[i].on) } else { "" };
+                let star = if i == sel { "*" } else { " " };
+                lit(i, format!("{star}{mark}{} ", row(i, inner - 2 - wide(mark))))
+            })
+            .collect();
+        list.resize(room, " ".repeat(inner));
+        let mut list = style.framed(list, inner);
+        let [up, down] = style.arrows();
+        if shown.start > 0 {
+            list[1] += up;
+        }
+        if shown.end < items.len() {
+            list[room] += down;
+        }
+        s.extend(list);
+        s.extend(indented(what, PAD).chain(blank(what_blank + 1)));
+        s.extend(indented(help, 2 * PAD).chain(blank(help_blank)));
+        s.extend(indented(vec![count], PAD).take(counts));
+        s.extend(indented(said, PAD));
+        return screen(s, rows);
     }
-    if let Some(b) = bar {
-        s += &format!("  {}\x1b[K\n", fit(&b.bar.step, w));
-        s += &format!("  {}\x1b[K\n\x1b[K\n", fit(&text_bar(b, w), w));
-    }
-    // A list's rows end with the value and the lock; what else there is to say of the picked one is under them.
-    let ends: Vec<String> = items.iter().map(|i| if list { i.end() } else { i.said().to_string() }).collect();
-    let rw = ends.iter().map(|e| wide(e)).max().unwrap_or(0).min(w / 3);
-    for (i, it) in items.iter().enumerate().skip(top).take(room) {
-        let title = match (it.warn, list && it.on) {
-            (true, _) => format!("! {}", it.title),
-            (false, true) => format!("* {}", it.title),
-            (false, false) => it.title.clone(),
+    let inner = (longest + gap + ends_w).min(cols.saturating_sub(2 * PAD + 2));
+    let wide_all = inner + 2 * PAD;
+    let x = " ".repeat(cols.saturating_sub(wide_all) / 2);
+    let mut block: Vec<String> = asked.iter().map(|l| middle(l, cols)).collect();
+    block.extend(indented(bar, cols.saturating_sub(w.min(64)) / 2));
+    for i in shown {
+        let name = fit(&named(&items[i]), inner);
+        let r = match list {
+            true => format!("{}{}{}", style.mark(items[i].on), row(i, inner), " ".repeat(PAD)),
+            // systemd-boot's, each in the middle.
+            false => " ".repeat(PAD) + &filled(&middle(&name, inner), inner) + &" ".repeat(PAD),
         };
-        let (title, end) = (fit(&title, w - rw - 4), fit(&ends[i], rw));
-        let line = format!(" {title}{}{end} ", " ".repeat(w - 2 - wide(&title) - wide(&end)));
-        let mark = if i == sel { "\x1b[7m" } else { "" };
-        s += &format!("  {mark}{line}\x1b[0m\x1b[K\n");
+        block.push(x.clone() + &lit(i, r));
     }
-    for l in &more {
-        s += &if l.is_empty() { "\x1b[K\n".to_string() } else { format!("  {l}\x1b[K\n") };
-    }
-    let or = |key: &str, act| or(pad, key, bind::MENU.on(act));
-    let picked = bind::on_item(0, items.get(sel));
-    let on =
-        |bit, key, act, what| if picked & bit != 0 { format!("   {}: {what}", or(key, act)) } else { String::new() };
-    let (more, edit) = (on(bind::MORE, "m", Key::More, "versions"), on(bind::EDIT, "e", Key::Edit, "edit"));
-    let enter = or("Enter", Key::Boot);
-    let does = if keys & (bind::BACK | bind::LIST) != 0 { "pick" } else { "boot" };
-    let mut hints = format!("Arrows: choose   {enter}: {does}{more}{edit}");
-    if keys & bind::BACK != 0 {
-        let back = if keys & bind::CANCEL != 0 { "cancel" } else { "back" };
-        hints += &format!("   {}: {back}", or("Esc", Key::Back));
-    }
-    if keys & bind::COMMANDS != 0 {
-        hints += &format!("   {}: commands", or("c", Key::Shell));
-    }
-    s += &format!("  {}", fit(&hints, cols.saturating_sub(2)));
-    s += "\x1b[K\n\x1b[K\n";
-    if let Some(l) = left {
-        s += &format!("  {}", countdown_text(l));
-    }
-    s += "\x1b[K\n\x1b[K\n";
-    for n in &said {
-        s += &format!("  {n}\x1b[K\n");
-    }
-    s += "\x1b[J";
-    s
+    let line = (wide_all.max(wide(&count)).max(what_wide) + 2 * PAD).min(cols.saturating_sub(2));
+    let line = if left.is_some() || what_rows > 0 { line } else { 0 };
+    block.push(middle(&if style.ascii { "-" } else { "─" }.repeat(line), cols));
+    block.extend(what.iter().map(|l| middle(l, cols)).chain(blank(what_blank)));
+    block.extend([middle(&count, cols)].into_iter().take(counts));
+    let foot: Vec<String> = said.iter().chain(&help).map(|l| middle(l, cols)).collect();
+    // In the middle of the screen, as far as what is over and under it leaves it there.
+    let under = rows.saturating_sub(foot.len() + block.len());
+    let at = (rows.saturating_sub(block.len()) / 2).min(under).max(s.len());
+    s.resize(at, String::new());
+    s.extend(block);
+    s.resize(s.len().max(rows.saturating_sub(foot.len())), String::new());
+    s.extend(foot);
+    screen(s, rows)
 }
 
 /// The menu in text: a BURG theme's when `kept` has one that shows it, else psboot's own.
 pub(super) fn text_menu(
     kept: &mut Kept,
+    style: Style,
     size: (usize, usize),
     pad: Option<&pad::Profile>,
     title: &str,
@@ -169,7 +328,7 @@ pub(super) fn text_menu(
     let apart = if about.is_empty() { vec![] } else { words(about, size.1 * 2 / 5, size.0 / 3) };
     let all: Vec<String> = notes.iter().cloned().chain(apart).collect();
     kept.frame(size, title, items, sel, left, &all, bar, keys)
-        .unwrap_or_else(|| text(size, pad, title, about, items, sel, left.map(|l| l.0), notes, bar, keys))
+        .unwrap_or_else(|| text(style, size, pad, title, about, items, sel, left.map(|l| l.0), notes, bar, keys))
 }
 
 /// The characters a row of text holds on a terminal `cols` wide, inside its margins.
@@ -197,22 +356,24 @@ pub(super) fn cut(l: &str, w: usize) -> Vec<String> {
 pub(super) fn text_page(
     size: (usize, usize),
     title: &str,
-    head: &str,
+    about: &str,
     text: &str,
     first: usize,
 ) -> (String, usize, usize) {
     let (per, w) = (size.0.saturating_sub(6).max(1), text_width(size.1));
     let rows: Vec<String> = text.lines().flat_map(|l| cut(&safe(&l.replace('\t', "    ")), w)).collect();
     let first = first.min(rows.len().saturating_sub(per));
-    let shown: String = rows.iter().skip(first).take(per).map(|r| format!("  {r}\n")).collect();
-    (format!("\x1b[H\x1b[J\n  {}: {}\n\n{shown}", safe(title), safe(head)), first, per)
+    let mut s = head(&format!("{title}: {about}"), size);
+    s.extend(indented(rows.into_iter().skip(first).take(per).collect(), 2));
+    (screen(s, size.0), first, per)
 }
 
-/// A prompt on a terminal `cols` wide: `label` and `note` indented, in as many rows as they take, a passphrase's
+/// A prompt on a terminal of `size` (rows, columns): `label` and `note` in as many rows as they take, a passphrase's
 /// dots as stars, which every console font has. `keys` are under the note, with the buttons of `pad`: all of them for
 /// a message or question (`typed` None), those a keyboard has for a field.
 pub(super) fn text_prompt(
-    cols: usize,
+    style: Style,
+    size: (usize, usize),
     title: &str,
     label: &str,
     typed: Option<(&str, usize)>,
@@ -221,23 +382,85 @@ pub(super) fn text_prompt(
     keys: &[Shown],
     pad: Option<&pad::Profile>,
 ) -> String {
-    let w = text_width(cols);
-    let indented = |s: &str| -> String { words(s, w, usize::MAX - 1).iter().map(|l| format!("  {l}\n")).collect() };
-    let s = format!("\x1b[H\x1b[J\n  {}\n\n{}\n", safe(title), indented(label));
+    let (rows, cols) = size;
+    let w = if style.grub() { cols.saturating_sub(7).max(20) } else { text_width(cols) };
     let line = |(button, key, what): (String, &str, &str)| match (button.as_str(), key) {
         ("", k) | (k, "") => format!("{k}: {what}"),
         (b, k) => format!("{k} or {b}: {what}"),
     };
     let keys = bind::lines(keys, pad).into_iter().filter(|k| typed.is_none() || !k.1.is_empty());
-    let keys: Vec<String> = keys.map(line).collect();
-    let keys = if keys.is_empty() { String::new() } else { format!("  {}\n", fit(&keys.join("   "), w)) };
-    let under = [indented(note), keys].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n");
-    if let Some((text, at)) = typed {
-        let caps = if caps { format!("   [{}]", CAPS) } else { String::new() };
-        let typed = caret(&text.replace('•', "*"), at, cols.saturating_sub(4 + caps.len()));
-        return format!("{s}  {typed}{caps}\n\n{under}");
+    let keys = fit(&keys.map(line).collect::<Vec<_>>().join("   "), w);
+    let mut under = vec![];
+    for part in [words(note, w, rows / 3), if keys.is_empty() { vec![] } else { vec![keys] }] {
+        if !part.is_empty() {
+            under.push(String::new());
+            under.extend(part);
+        }
     }
-    s + &under
+    let mut s = head(title, size);
+    // The field and what is under it stay on the screen.
+    let room = rows.saturating_sub(s.len() + under.len() + if typed.is_some() { 5 } else { 3 });
+    let mut asked = words(label, w, room);
+    if let Some((text, at)) = typed {
+        let caps = if caps { format!("   [{CAPS}]") } else { String::new() };
+        if !asked.is_empty() {
+            asked.push(String::new());
+        }
+        asked.push(caret(&text.replace('•', "*"), at, w.saturating_sub(caps.len())) + &caps);
+    }
+    if style.grub() {
+        let inner = w + 2;
+        let row = |r: String| format!(" {r}{}", " ".repeat(inner.saturating_sub(1 + wide(&plain(&r)))));
+        s.extend(style.framed(asked.into_iter().map(row).collect(), inner));
+        s.extend(indented(under, PAD));
+    } else {
+        s.extend(indented([asked, under].concat(), 2));
+    }
+    screen(s, rows)
+}
+
+/// The entry editor: its `lines` from `first`, the caret at char `at.1` of line `at.0`, its `keys` and a note under them.
+pub(super) fn text_entry(
+    style: Style,
+    size: (usize, usize),
+    title: &str,
+    lines: &[String],
+    at: (usize, usize),
+    keys: &str,
+    note: &str,
+) -> String {
+    let (rows, cols) = size;
+    let mut s = head(title, size);
+    let w = if style.grub() { cols.saturating_sub(7).max(20) } else { text_width(cols) };
+    // The keys and the note, a blank row before each; GRUB's frame.
+    let room = rows.saturating_sub(s.len() + 4 + if style.grub() { 2 } else { 0 }).max(1);
+    let first = at.0.saturating_sub(room - 1).min(lines.len().saturating_sub(room));
+    let shown = lines.iter().enumerate().skip(first).take(room);
+    let shown =
+        shown.map(|(i, l)| if i == at.0 { caret(l, at.1, w) } else { line::window(&safe(l), 0, w).0 }).collect();
+    let mut shown: Vec<String> = shown;
+    if style.grub() {
+        shown.resize(room, String::new());
+        let row = |r: String| format!(" {r}{}", " ".repeat((w + 1).saturating_sub(wide(&plain(&r)))));
+        s.extend(style.framed(shown.into_iter().map(row).collect(), w + 2));
+    } else {
+        s.extend(indented(shown, 2));
+    }
+    let one = |s: &str| fit(&safe(s).replace('\n', " "), w);
+    s.extend(indented(vec![String::new(), one(keys), String::new(), one(note)], if style.grub() { PAD } else { 2 }));
+    screen(s, rows)
+}
+
+/// The command line: `rows` of output and the line typed, if one is.
+pub(super) fn text_console(size: (usize, usize), title: &str, rows: &[String], typed: Option<String>) -> String {
+    let mut s = head(title, size);
+    s.extend(indented(rows.iter().map(|r| safe(r)).chain(typed).collect(), 2));
+    screen(s, size.0)
+}
+
+/// `s` without the marks of a [`caret`].
+fn plain(s: &str) -> String {
+    s.replace("\x1b[7m", "").replace("\x1b[0m", "")
 }
 
 /// The columns `s` takes.
@@ -294,29 +517,49 @@ mod tests {
         assert_eq!(caret("가나다라마바사", 6, 12), "< 라마바\x1b[7m사\x1b[0m");
     }
 
+    const SD: Style = Style { theme: Text::SystemdBoot, ascii: false };
+    const GRUB: Style = Style { theme: Text::Grub, ascii: false };
+
+    /// The rows of a screen without their escapes, which it has at its start, its ends of rows and its end.
+    fn rows(s: &str) -> Vec<String> {
+        let s = s.strip_prefix("\x1b[H\x1b[?25l").unwrap().strip_suffix("\x1b[K\x1b[J").unwrap();
+        s.split("\x1b[K\n").map(|l| plain(l).trim_end().to_string()).collect()
+    }
+
     /// Only the passphrase's dots become stars; a note's lines are each indented and wrapped.
     #[test]
     fn text_prompts() {
-        let s = text_prompt(
-            30,
-            "• Disk •",
-            "Passphrase for\nsda2",
-            Some(("•••", 3)),
-            false,
-            &format!("• {}\nnext", "n".repeat(40)),
-            &[],
-            None,
-        );
+        let note = format!("• {}\nnext", "n".repeat(40));
+        let s =
+            text_prompt(SD, (25, 30), "• Disk •", "Passphrase for\nsda2", Some(("•••", 3)), false, &note, &[], None);
+        assert!(s.contains("  ***\x1b[7m \x1b[0m\x1b[K\n"));
+        let (a, b) = (format!("  {}", "n".repeat(26)), format!("  {}", "n".repeat(14)));
         assert_eq!(
-            s,
-            format!(
-                "\x1b[H\x1b[J\n  • Disk •\n\n  Passphrase for\n  sda2\n\n  ***\x1b[7m \x1b[0m\n\n  •\n  {}\n  {}\n  next\n",
-                "n".repeat(26),
-                "n".repeat(14)
-            )
+            rows(&s),
+            ["", "           • Disk •", "", "  Passphrase for", "  sda2", "", "  ***", "", "  •", &a, &b, "  next"]
         );
-        let s = text_prompt(30, "T", "", Some(("", 0)), true, "한국어 노트가 아주 깁니다 정말로 깁니다", &[], None);
-        assert!(s.ends_with("[Caps Lock]\n\n  한국어 노트가 아주 깁니다\n  정말로 깁니다\n"), "{s:?}");
+        let ko = "한국어 노트가 아주 깁니다 정말로 깁니다";
+        let s = rows(&text_prompt(SD, (25, 30), "T", "", Some(("", 0)), true, ko, &[], None));
+        assert_eq!(s[3..], ["      [Caps Lock]", "", "  한국어 노트가 아주 깁니다", "  정말로 깁니다"]);
+        // In GRUB's frame, which a wide character does not push.
+        let s = rows(&text_prompt(GRUB, (25, 30), "T", "암호", Some(("•", 1)), false, "Why", &[], None));
+        assert_eq!(s[3], format!(" ┌{}┐", "─".repeat(25)));
+        assert_eq!(
+            s[4..],
+            [
+                " │ 암호                    │",
+                " │                         │",
+                " │ *                       │",
+                &format!(" └{}┘", "─".repeat(25)),
+                "",
+                "   Why"
+            ]
+        );
+        // More to ask than there is room for leaves the field there.
+        for style in [SD, GRUB] {
+            let s = text_prompt(style, (12, 40), "T", &"word ".repeat(200), Some(("ab", 2)), false, "Why", &[], None);
+            assert!(rows(&s).len() <= 12 && s.contains("ab\x1b[7m") && s.contains("Why"), "{s:?}");
+        }
     }
 
     /// A field names the keys a keyboard has, the one that shows a passphrase too.
@@ -324,27 +567,40 @@ mod tests {
     fn text_prompts_name_their_keys() {
         let pad = pad::parse("id *\nsouth cross\nselect Share\n");
         let say = |state, note: &str, pad| {
-            text_prompt(76, "T", "Key", Some(("ab", 2)), false, note, &bind::LINE.screen.hints(state), pad)
+            let keys = bind::LINE.screen.hints(state);
+            rows(&text_prompt(SD, (25, 80), "T", "Key", Some(("ab", 2)), false, note, &keys, pad))
         };
-        let s = say(bind::SECRET, "", None);
-        assert!(s.ends_with("ab\x1b[7m \x1b[0m\n\n  Tab: show   Enter: OK   Esc: back\n"), "{s:?}");
+        assert_eq!(say(bind::SECRET, "", None)[5..], ["  ab", "", "  Tab: show   Enter: OK   Esc: back"]);
         let s = say(bind::SECRET | bind::SEEN | bind::SKIP, "Why", pad.as_ref());
-        assert!(s.ends_with("\n\n  Why\n\n  Tab or Share: hide   Enter: OK   Esc: skip\n"), "{s:?}");
+        assert_eq!(s[6..], ["", "  Why", "", "  Tab or Share: hide   Enter: OK   Esc: skip"]);
     }
 
     /// A message has no field; it and a question name their keys, and a pad's buttons with one.
     #[test]
     fn text_messages() {
         let pad = pad::parse("id *\nsouth cross\neast circle\n");
-        let say = |note: &str, keys: &[Shown], pad| text_prompt(76, "T", "Gone", None, true, note, keys, pad);
-        assert_eq!(say("Why\nso", &[], None), "\x1b[H\x1b[J\n  T\n\n  Gone\n\n  Why\n  so\n");
-        let tell = bind::TELL.hints(0);
-        assert_eq!(say("", &tell, None), "\x1b[H\x1b[J\n  T\n\n  Gone\n\n  Enter: OK   Esc: back\n");
-        let s = say("Why", &bind::CONFIRM.hints(0), pad.as_ref());
-        assert!(
-            s.ends_with("  Gone\n\n  Why\n\n  ← → or dpad: choose   Enter or cross: pick   Esc or circle: back\n"),
-            "{s:?}"
+        let say = |note: &str, keys: &[Shown], pad| {
+            rows(&text_prompt(SD, (25, 80), "T", "Gone", None, true, note, keys, pad))[3..].to_vec()
+        };
+        assert_eq!(say("Why\nso", &[], None), ["  Gone", "", "  Why", "  so"]);
+        assert_eq!(say("", &bind::TELL.hints(0), None), ["  Gone", "", "  Enter: OK   Esc: back"]);
+        assert_eq!(
+            say("Why", &bind::CONFIRM.hints(0), pad.as_ref()),
+            ["  Gone", "", "  Why", "", "  ← → or dpad: choose   Enter or cross: pick   Esc or circle: back"]
         );
+    }
+
+    /// The line with the caret stays on the screen, and the keys and the note under the lines.
+    #[test]
+    fn the_editor_in_text() {
+        let lines: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
+        for (style, size) in [(SD, (25, 80)), (GRUB, (25, 80)), (GRUB, (12, 40))] {
+            let s = text_entry(style, size, "psboot: Fedora", &lines, (30, 2), "Ctrl-x: boot", "Why");
+            assert!(s.contains("li\x1b[7mn\x1b[0me 30"), "{s:?}");
+            let r = rows(&s);
+            assert!(r.len() <= size.0 && r.iter().all(|l| wide(l) < size.1), "{r:?}");
+            assert_eq!(r[r.len() - 3..].iter().map(|l| l.trim()).collect::<Vec<_>>(), ["Ctrl-x: boot", "", "Why"]);
+        }
     }
 
     /// A line wider than the terminal takes the rows under it, and the page counts them.
@@ -354,13 +610,12 @@ mod tests {
         let text = format!("one\n{long}\n\ttwo\nthree\nfour");
         let (s, first, per) = text_page((10, 24), "Log", "kmsg", &text, 0);
         assert_eq!((first, per), (0, 4));
-        let rows: Vec<&str> = s.lines().skip(3).collect();
-        assert_eq!(rows, ["  one", &format!("  {}", &long[..20]), &format!("  {}", &long[20..40]), "  xxxxxxxxxx"]);
-        assert!(s.lines().all(|l| l.chars().count() <= 24));
+        let x = format!("  {}", "x".repeat(20));
+        assert_eq!(rows(&s), ["       Log: kmsg", "  one", &x, &x, "  xxxxxxxxxx"]);
         // The last page ends with the last row.
         let (s, first, _) = text_page((10, 24), "Log", "kmsg", &text, usize::MAX);
         assert_eq!(first, 3);
-        assert_eq!(s.lines().skip(3).collect::<Vec<_>>(), ["  xxxxxxxxxx", "      two", "  three", "  four"]);
+        assert_eq!(rows(&s)[1..], ["  xxxxxxxxxx", "      two", "  three", "  four"]);
     }
 
     fn at(step: &str, part: Option<f32>, detail: &str, at: f32) -> BarAt {
@@ -374,13 +629,13 @@ mod tests {
         let items =
             [item("우리집 와이파이 다섯 번째 방", "연결됨"), item("Cafe", "Connected"), item(&"가".repeat(60), "")];
         let title = "제목".repeat(30);
-        let s = text((25, 50), None, &title, "", &items, 9, None, &[], None, bind::BACK | bind::COMMANDS | bind::LIST);
-        let rows: Vec<String> = s
-            .lines()
-            .map(|l| ["\x1b[K", "\x1b[7m", "\x1b[0m"].iter().fold(l.to_string(), |l, e| l.replace(e, "")))
-            .collect();
-        assert!(rows.iter().skip(1).all(|l| wide(l) <= 50), "{rows:?}");
-        assert!(rows[3..6].iter().all(|l| wide(l) == 48), "{rows:?}");
+        for style in [SD, GRUB] {
+            let keys = bind::BACK | bind::COMMANDS | bind::LIST;
+            let s = text(style, (25, 50), None, &title, "", &items, 9, None, &[], None, keys);
+            assert!(rows(&s).iter().all(|l| wide(l) < 50), "{s:?}");
+        }
+        let s = rows(&text(GRUB, (25, 50), None, "T", "", &items, 9, None, &[], None, bind::LIST));
+        assert!(s[4..7].iter().all(|l| wide(l) == 48 && l.ends_with('│')), "{s:?}");
         assert_eq!(cut("가나다ab라", 5), ["가나", "다ab", "라"]);
         assert_eq!(cut("", 5), [""]);
     }
@@ -404,13 +659,26 @@ mod tests {
     /// The keys it names are the ones the menu takes: `c` only where it is the command line's.
     #[test]
     fn the_menus_keys_in_text() {
-        let keys = |state| {
-            let s = text((25, 80), None, "psboot", "", &[Item::default()], 0, None, &[], None, state);
-            s.lines().find(|l| l.contains("Arrows")).unwrap().trim().trim_end_matches("\x1b[K").to_string()
-        };
-        assert_eq!(keys(bind::COMMANDS), "Arrows: choose   Enter: boot   c: commands");
-        assert_eq!(keys(bind::BACK), "Arrows: choose   Enter: pick   Esc: back");
-        assert_eq!(keys(bind::BACK | bind::COMMANDS), "Arrows: choose   Enter: pick   Esc: back   c: commands");
+        assert_eq!(hints(None, bind::COMMANDS, 80), ["Arrows: choose   Enter: boot   c: commands"]);
+        assert_eq!(hints(None, bind::BACK, 80), ["Arrows: choose   Enter: pick   Esc: back"]);
+        assert_eq!(
+            hints(None, bind::BACK | bind::COMMANDS, 80),
+            ["Arrows: choose   Enter: pick   Esc: back   c: commands"]
+        );
+        assert_eq!(
+            hints(None, bind::BACK | bind::COMMANDS, 39),
+            ["Arrows: choose   Enter: pick", "Esc: back   c: commands"]
+        );
+        let pad = pad::parse("id *\nsouth cross\nnorth triangle\n");
+        assert_eq!(
+            sentences(GRUB, pad.as_ref(), bind::COMMANDS | bind::EDIT),
+            "Use the ↑ and ↓ keys to choose an entry.\nPress Enter (cross) to boot the highlighted entry, `e' \
+             (triangle) to edit its options first or `c' to open the command line."
+        );
+        assert_eq!(
+            sentences(Style { ascii: true, ..GRUB }, None, bind::BACK | bind::LIST),
+            "Use the ^ and v keys to choose an entry.\nPress Enter to pick the highlighted entry or Esc to go back."
+        );
     }
 
     /// The row Cancel is on, whatever the bar says and however much of it there is.
@@ -420,10 +688,6 @@ mod tests {
             Item { title: "Cancel".into(), root: "Stop the install".into(), ..Default::default() },
             Item { title: "Log".into(), ..Default::default() },
         ];
-        let row = |b: &BarAt| {
-            let s = text((25, 80), None, "Installing Fedora on SSD", "", &items, 0, None, &[], Some(b), bind::BACK);
-            s.split('\n').position(|l| l.contains("Cancel")).unwrap()
-        };
         let long = "a step that says a lot more than the screen has room for, ".repeat(4);
         let bars = [
             at("Getting ready", None, "", 0.0),
@@ -432,9 +696,14 @@ mod tests {
             at("Installing the image", None, "2.7 GB", 7.0),
             at("", None, "", 3.0),
         ];
-        let rows: Vec<usize> = bars.iter().map(row).collect();
-        assert!(rows.iter().all(|&r| r == rows[0]), "{rows:?}");
-        assert_eq!(rows[0], 6);
+        for style in [SD, GRUB] {
+            let row = |b: &BarAt, sel| {
+                let s = text(style, (25, 80), None, "Installing", "", &items, sel, None, &[], Some(b), bind::BACK);
+                rows(&s).iter().position(|l| l.contains("Cancel")).unwrap()
+            };
+            let at: Vec<usize> = bars.iter().flat_map(|b| [row(b, 0), row(b, 1)]).collect();
+            assert!(at.iter().all(|&r| r == at[0]), "{at:?}");
+        }
     }
 
     /// Five systems, the last to be warned of, and two tools, as a text menu shows them.
@@ -480,14 +749,16 @@ mod tests {
             Item { title: "Cafe".into(), marks: vec!["signal-2"], ..Item::default() },
             Item { title: "Other".into(), root: "Type\nits name".into(), ..Item::default() },
         ];
-        let rows = |sel, keys| -> Vec<String> {
-            let s = text((25, 60), None, "Wi-Fi", "", &items, sel, None, &[], None, keys);
-            let plain = s.replace("\x1b[K", "").replace("\x1b[7m", "").replace("\x1b[0m", "");
-            plain.lines().skip(3).take(4).map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect()
-        };
-        assert_eq!(rows(2, bind::BACK | bind::LIST), ["* Home Connected, locked", "Cafe", "Other", "Type its name"]);
-        assert_eq!(rows(0, bind::BACK | bind::LIST)[3], "");
-        assert_eq!(rows(2, bind::BACK), ["Home Connected", "Cafe", "Other Typeits name", ""]);
+        let of = |style, sel| rows(&text(style, (20, 60), None, "Wi-Fi", "", &items, sel, None, &[], None, bind::LIST));
+        let s = of(SD, 2);
+        assert_eq!(s[7], "               ► Home    Connected, locked");
+        assert_eq!(s[8..10], ["                 Cafe", "                 Other"]);
+        assert_eq!((s[10].trim(), s[11].trim()), ("─".repeat(37).as_str(), "Type its name"));
+        // The rows stay when one with nothing more to say is picked.
+        assert_eq!((&of(SD, 0)[..11], of(SD, 0)[11].as_str()), (&s[..11], ""));
+        let s = of(GRUB, 2);
+        assert_eq!(s[4], format!(" │  ► Home{}Connected, locked │", " ".repeat(29)));
+        assert!(s[6].starts_with(" │*   Other") && s.contains(&"   Type its name".to_string()), "{s:?}");
     }
 
     /// What an erase destroys is there in full, the list's last rows giving way to it, and `…` where it cannot be.
@@ -496,19 +767,20 @@ mod tests {
         let gone = "All of it goes: EFI system partition, Microsoft reserved partition, Windows, Windows RE, Data.";
         let items: Vec<Item> =
             (0..20).map(|i| Item { title: format!("Row {i}"), root: gone.into(), ..Item::default() }).collect();
-        let rows = |size, about: &str, items: &[Item]| -> Vec<String> {
-            let s = text(size, None, "Erase?", about, items, 0, None, &[], None, bind::BACK | bind::LIST);
-            let plain = s.replace("\x1b[K", "").replace("\x1b[7m", "").replace("\x1b[0m", "").replace("\x1b[J", "");
-            plain.lines().map(|l| l.trim().to_string()).collect()
-        };
-        let all = rows((25, 80), "", &items);
-        assert!(all.join(" ").contains(gone) && all.contains(&"Row 13".into()) && !all.contains(&"Row 14".into()));
-        assert!(all.len() <= 25, "{all:?}");
-        let asked = rows((25, 80), gone, &[Item::default(), Item::default()]);
-        assert!(asked[3..].join(" ").starts_with(gone), "{asked:?}");
-        let small = rows((14, 40), &gone.repeat(3), &items);
-        assert!(small.iter().any(|l| l.ends_with('…')) && small.contains(&"Row 0".into()), "{small:?}");
-        assert!(small.len() <= 14 + 2, "{small:?}");
+        for style in [SD, GRUB] {
+            let of = |size: (usize, usize), about: &str, items: &[Item]| -> Vec<String> {
+                let s = text(style, size, None, "Erase?", about, items, 0, None, &[], None, bind::BACK | bind::LIST);
+                let all: Vec<String> = rows(&s).iter().map(|l| l.trim().to_string()).collect();
+                assert!(all.len() <= size.0, "{all:?}");
+                all
+            };
+            let all = of((25, 80), "", &items).join(" ");
+            assert!(all.contains(gone) && all.contains("Row 8") && !all.contains("Row 19"), "{all}");
+            let asked = of((25, 80), gone, &[Item::default(), Item::default()]);
+            assert!(asked.join(" ").contains(gone), "{asked:?}");
+            let small = of((14, 40), &gone.repeat(3), &items);
+            assert!(small.iter().any(|l| l.ends_with('…')) && small.join(" ").contains("Row 0"), "{small:?}");
+        }
     }
 
     /// A note is there to its end, and what is picked with it; one with no room for it says so.
@@ -518,33 +790,110 @@ mod tests {
                     with the ones of this version.";
         let notes = [long.to_string(), "Wi-Fi: off".to_string()];
         let items: Vec<Item> = (0..30).map(|i| Item { title: format!("Row {i}"), ..Item::default() }).collect();
-        let rows = |size| -> Vec<String> {
-            let s = text(size, None, "psboot", "", &items, 20, Some(5), &notes, None, bind::COMMANDS);
-            let plain = ["\x1b[K", "\x1b[7m", "\x1b[0m", "\x1b[J"].iter().fold(s, |s, e| s.replace(e, ""));
-            plain.lines().map(|l| l.trim().to_string()).collect()
-        };
-        for size in [(25, 80), (24, 80), (30, 100)] {
-            let all = rows(size);
-            assert!(all.join(" ").contains(long) && all.contains(&"Row 20".into()), "{all:?}");
-            assert!(all.len() <= size.0 && all.last().unwrap() == "Wi-Fi: off", "{all:?}");
+        for style in [SD, GRUB] {
+            let of = |size: (usize, usize)| -> String {
+                let s = text(style, size, None, "psboot", "", &items, 20, Some(5), &notes, None, bind::COMMANDS);
+                let all = rows(&s);
+                assert!(all.len() <= size.0, "{all:?}");
+                all.iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ")
+            };
+            for size in [(25, 80), (24, 80), (30, 100)] {
+                let all = of(size);
+                assert!(all.contains(long) && all.contains("Row 20") && all.contains("Wi-Fi: off"), "{all}");
+            }
+            let small = of((10, 40));
+            assert!(small.contains('…') && small.contains("Row 20"), "{small}");
         }
-        let small = rows((15, 40));
-        assert!(small.iter().any(|l| l.ends_with('…')) && small.contains(&"Row 20".into()), "{small:?}");
     }
 
-    /// psboot's own text menu, byte for byte: the serial console's tests read it.
+    /// A terminal of any size, a serial console's 0 columns too.
     #[test]
-    fn the_text_menu_as_the_tests_read_it() {
-        let s = text((25, 80), None, "psboot", "", &sample(), 1, Some(5), &notes(), None, bind::COMMANDS);
-        assert_eq!(
-            s,
-            "\u{1b}[H\u{1b}[?25l\n  psboot\u{1b}[K\n\u{1b}[K\n   Fedora Linux 43                                                        SSD \u{1b}[0m\u{1b}[K\n  \u{1b}[7m Ubuntu 24.04                                                           SSD \u{1b}[0m\u{1b}[K\n   Debian 13                                                              SSD \u{1b}[0m\u{1b}[K\n   Arch Linux                                                             SSD \u{1b}[0m\u{1b}[K\n   ! Network boot                                                         SSD \u{1b}[0m\u{1b}[K\n   Wi-Fi                                                                      \u{1b}[0m\u{1b}[K\n   Power                                                                      \u{1b}[0m\u{1b}[K\n\u{1b}[K\n  Arrows: choose   Enter: boot   e: edit   c: commands\u{1b}[K\n\u{1b}[K\n  Booting the highlighted entry in 5 s.\u{1b}[K\n\u{1b}[K\n  Network: eth0: 192.168.7.20\u{1b}[K\n  Wi-Fi: off\u{1b}[K\n\u{1b}[J"
-        );
-        let s = text((24, 60), None, "Installing Fedora", "", &sample()[..2], 0, None, &[], Some(&bar()), bind::BACK);
-        assert_eq!(
-            s,
-            "\u{1b}[H\u{1b}[?25l\n  Installing Fedora\u{1b}[K\n\u{1b}[K\n  Downloading the image\u{1b}[K\n  [################........................]  41% · 1.2 of\u{1b}[K\n\u{1b}[K\n  \u{1b}[7m Fedora Linux 43                                    SSD \u{1b}[0m\u{1b}[K\n   Ubuntu 24.04                                       SSD \u{1b}[0m\u{1b}[K\n\u{1b}[K\n  Arrows: choose   Enter: pick   e: edit   Esc: back\u{1b}[K\n\u{1b}[K\n\u{1b}[K\n\u{1b}[K\n\u{1b}[J"
-        );
+    fn any_size() {
+        let mut items = sample();
+        (items[0].value, items[0].on) = ("a value".into(), true);
+        for (rows, cols) in (0..30).step_by(3).flat_map(|r| (0..90).step_by(7).map(move |c| (r, c))) {
+            for style in [SD, GRUB] {
+                for keys in [bind::COMMANDS, bind::LIST | bind::BACK] {
+                    let b = bar();
+                    text(style, (rows, cols), None, "T", "About", &items, 5, Some(5), &notes(), Some(&b), keys);
+                }
+                text_prompt(style, (rows, cols), "T", "Key", Some(("ab", 2)), true, "Why", &[], None);
+                text_entry(style, (rows, cols), "T", &["linux".into()], (0, 2), "Esc", "Why");
+            }
+        }
+    }
+
+    /// As systemd-boot's menu: the entries in the middle, a line and the countdown under them.
+    #[test]
+    fn as_systemd_boot() {
+        let of =
+            |sel, left| text(SD, (20, 60), None, "psboot", "", &sample(), sel, left, &notes(), None, bind::COMMANDS);
+        let s = of(1, Some(5));
+        assert!(s.contains("\x1b[7m    Ubuntu 24.04     \x1b[0m"), "{s:?}");
+        let want = "
+
+
+
+
+                      Fedora Linux 43
+                       Ubuntu 24.04
+                         Debian 13
+                        Arch Linux
+                      ! Network boot
+                           Wi-Fi
+                           Power
+        ───────────────────────────────────────────
+                            SSD
+           Booting the highlighted entry in 5 s.
+
+
+                Network: eth0: 192.168.7.20
+                         Wi-Fi: off
+    Arrows: choose   Enter: boot   e: edit   c: commands";
+        assert_eq!(rows(&s).join("\n"), want);
+        // The entries stay where they are without the countdown, and with one picked that says nothing more.
+        assert_eq!(rows(&of(6, None))[..12], rows(&s)[..12]);
+        let ascii = Style { ascii: true, ..SD };
+        let s = text(ascii, (20, 60), None, "psboot", "", &sample(), 1, None, &[], None, 0);
+        assert!(s.is_ascii(), "{s:?}");
+    }
+
+    /// As GRUB 2's: a title, the entries in a frame as high as there is room for, the keys in sentences under it.
+    #[test]
+    fn as_grub() {
+        let of = |style, rows, sel| {
+            text(style, (rows, 60), None, "psboot", "", &sample(), sel, Some(5), &notes(), None, bind::COMMANDS)
+        };
+        let s = of(GRUB, 24, 1);
+        assert!(s.contains(&format!(" │\x1b[7m*Ubuntu 24.04{}\x1b[0m│", " ".repeat(42))), "{s:?}");
+        let title = middle(&format!("psboot  version {}", env!("CARGO_PKG_VERSION")), 60);
+        let want = "
+ ┌───────────────────────────────────────────────────────┐
+ │ Fedora Linux 43                                       │
+ │*Ubuntu 24.04                                          │
+ │ Debian 13                                             │
+ │ Arch Linux                                            │
+ │ ! Network boot                                        │
+ │ Wi-Fi                                                 │
+ │ Power                                                 │
+ │                                                       │
+ │                                                       │
+ │                                                       │
+ └───────────────────────────────────────────────────────┘
+   SSD
+
+      Use the ↑ and ↓ keys to choose an entry.
+      Press Enter to boot the highlighted entry, `e'
+      to edit its options first or `c' to open the
+      command line.
+   Booting the highlighted entry in 5 s.
+   Network: eth0: 192.168.7.20
+   Wi-Fi: off";
+        assert_eq!(rows(&s).join("\n"), format!("\n{title}\n{want}"));
+        // More than fit: the picked one in the middle, an arrow where there are others.
+        let s = rows(&of(GRUB, 12, 3));
+        assert_eq!(s.iter().filter(|l| l.ends_with('↑') || l.ends_with('↓')).count(), 2, "{s:?}");
+        assert!(of(Style { ascii: true, ..GRUB }, 24, 1).is_ascii());
     }
 
     /// Without a BURG theme, or with one that leaves the menu to psboot, the text menu is psboot's own.
@@ -552,11 +901,24 @@ mod tests {
     fn the_text_menu_without_a_burg_theme() {
         let mut none = Kept::default();
         none.load(|| None);
-        let s = text_menu(&mut none, (25, 80), None, "psboot", "", &sample(), 1, Some((5, 0.5)), &notes(), None, 0);
-        assert_eq!(s, text((25, 80), None, "psboot", "", &sample(), 1, Some(5), &notes(), None, 0));
         let s =
-            text_menu(&mut none, (24, 60), None, "Installing", "", &sample(), 0, None, &[], Some(&bar()), bind::BACK);
-        assert_eq!(s, text((24, 60), None, "Installing", "", &sample(), 0, None, &[], Some(&bar()), bind::BACK));
+            text_menu(&mut none, GRUB, (25, 80), None, "psboot", "", &sample(), 1, Some((5, 0.5)), &notes(), None, 0);
+        assert_eq!(s, text(GRUB, (25, 80), None, "psboot", "", &sample(), 1, Some(5), &notes(), None, 0));
+        let s = text_menu(
+            &mut none,
+            GRUB,
+            (24, 60),
+            None,
+            "Installing",
+            "",
+            &sample(),
+            0,
+            None,
+            &[],
+            Some(&bar()),
+            bind::BACK,
+        );
+        assert_eq!(s, text(GRUB, (24, 60), None, "Installing", "", &sample(), 0, None, &[], Some(&bar()), bind::BACK));
     }
 
     /// A BURG theme draws it from its tree, in cells.
@@ -565,7 +927,8 @@ mod tests {
         let themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/burg/themes");
         let mut kept = Kept::default();
         kept.load(|| crate::tree::screen::Loaded::get(&themes, "plain"));
-        let s = text_menu(&mut kept, (25, 80), None, "psboot", "", &sample(), 1, Some((5, 0.5)), &notes(), None, 0);
+        let s =
+            text_menu(&mut kept, GRUB, (25, 80), None, "psboot", "", &sample(), 1, Some((5, 0.5)), &notes(), None, 0);
         assert!(s.starts_with("\x1b[H\x1b[?25l") && s.ends_with("\x1b[J"));
         assert!(s.contains("CHOOSE A SYSTEM") && s.contains("╔") && !s.contains("Arrows: choose"));
     }

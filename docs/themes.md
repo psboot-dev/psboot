@@ -6,6 +6,15 @@ psboot's image; `<name>` is one word that does not start with `@`. It is picked 
 `psboot.theme=<name>` on the command line or in `config`, or else by its name in a file `theme` in psboot's directory
 (`/etc/psboot/theme` in the image).
 
+## Text mode
+
+The menu is text where there is no screen for a picture (a serial console, no graphics driver) and with
+`psboot.ui=text`. `psboot.text_theme=` says how it looks there: `systemd-boot` (default), the entries in the middle and
+the countdown under a line, or `grub`, the entries in GRUB 2's frame with the keys under it. On a serial console the
+lines and arrows are ASCII. A BURG theme draws the menu in text mode too, unless `psboot.text_theme=` is there.
+
+## Pictures
+
 psboot draws its boot menu from a tree of nodes, the built-in
 [`theme.ui`](../crates/loader/psboot-ui/themes/default/theme.ui). A `theme.toml` alone changes the tree's variables;
 [`themes/light/`](../themes/light/) is one. A `theme.ui` beside it adds to the tree or replaces parts of it;
@@ -211,7 +220,7 @@ Nothing in a theme is run: `when`, `bind` and BURG's commands map to fixed table
 sizes, colours and names. Its files are read only from below `themes/` (and `fonts/` beside it), through no link and
 up to fixed sizes; an icon pack's picture may be a link to another one below `icons/`. Of a passphrase a theme only
 gets its length, as dots in `field.before` and `field.after`, until who types it shows it (Tab, a pad's Select, Show
-on the on-screen keyboard). Text mode and the boot logo are psboot's own.
+on the on-screen keyboard). Text mode without a BURG theme and the boot logo are psboot's own.
 
 A BURG `themes/` tree copied as it is into `themes/` in psboot's directory works with no conversion: a theme directory
 with a `theme` file and no `theme.toml` is read as BURG's own format, includes and pictures (PNG, JPEG, TGA) from anywhere
@@ -228,7 +237,8 @@ Such a theme has one text an item, so psboot adds what else there is to say: a l
 name and `*` before the one in use, an entry with other versions the mark of `__more__` on its corner (`>` after its name in text
 mode), and a line low on the screen says all there is of the picked one and the key for its versions.
 
-With a theme installed, Settings in the Advanced menu has Theme: Default (psboot's own look) and each theme by its
-directory name. The one picked is used at once and saved as `psboot.theme=` in `config`, the only word written, where
+Settings in the Advanced menu has Theme: Default (psboot's own look), each theme installed by its directory name, and
+text mode as systemd-boot's or GRUB 2's menu. The one picked is used at once and saved in `config` (`psboot.theme=`, or
+`psboot.ui=text` and `psboot.text_theme=`, which a theme picked after it takes out), no other word written, where
 the command line's `save` could write it; under Secure Boot or with `editor no` it is for this boot only. A BURG
 theme's key for its theme chooser (`select_menu`, `t` in BURG's hot keys) opens the same list.

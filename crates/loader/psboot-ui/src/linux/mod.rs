@@ -167,20 +167,24 @@ pub(crate) fn console_tty() -> io::Result<File> {
 }
 
 /// The screen for a picture: the last one's, still showing it, else /dev/fb0, else through KMS; psboot.ui=kms tries
-/// KMS first, psboot.ui=fb fb0 first. None with psboot.ui=text, or when neither opens: the console's font is one that
-/// reads on a TV.
+/// KMS first, psboot.ui=fb fb0 first. None in text mode ([`theme::in_text`]), or when neither opens: the console's font
+/// is one that reads on a TV.
 pub(crate) fn screen(tty: &File) -> Option<Pixels> {
+    if theme::in_text().is_some() {
+        drop(logo::unpark());
+        return in_text(tty);
+    }
     if let Some(px) = logo::unpark() {
         logo::stop();
         return Some(px);
     }
     let ui = option("ui");
     let order: &[&str] = match ui.as_deref() {
-        Some("text") => &[],
         Some("kms") => &["kms", "fb"],
         Some("fb") => &["fb", "kms"],
         other => {
-            if let Some(v) = other.filter(|v| !v.is_empty()) {
+            // `text` until a theme was picked in the menu.
+            if let Some(v) = other.filter(|v| !v.is_empty() && *v != "text") {
                 log!("psboot.ui={}: not text, kms or fb", theme::shown(v));
             }
             match fb::copied() {
@@ -204,7 +208,12 @@ pub(crate) fn screen(tty: &File) -> Option<Pixels> {
             Err(e) => log!("no {how} menu: {e}"),
         }
     }
+    in_text(tty)
+}
+
+fn in_text(tty: &File) -> Option<Pixels> {
     logo::stop();
     tty::big_font(tty);
+    log!("menu in text, as {}'s", theme::text().name());
     None
 }

@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex, Once};
 
 /// The theme picked in the menu for this boot: `Some(None)` is psboot's own look.
 static PICKED: Mutex<Option<Option<String>>> = Mutex::new(None);
+/// Whether text mode was picked in the menu for this boot, and its look: `Some(None)` is a picture.
+static PICKED_TEXT: Mutex<Option<Option<Text>>> = Mutex::new(None);
 /// How many times a theme was picked: a screen kept from before loads its theme again.
 static PICKS: AtomicU32 = AtomicU32::new(0);
 
@@ -23,6 +25,64 @@ pub const FILE: &str = "/etc/psboot/theme";
 pub struct Installed {
     pub name: String,
     pub burg: bool,
+}
+
+/// How psboot's menu looks in text mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Text {
+    /// As systemd-boot's.
+    #[default]
+    SystemdBoot,
+    /// As GRUB 2's.
+    Grub,
+}
+
+impl Text {
+    pub const ALL: [Text; 2] = [Text::SystemdBoot, Text::Grub];
+
+    /// Its name in `psboot.text_theme=`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Text::SystemdBoot => "systemd-boot",
+            Text::Grub => "grub",
+        }
+    }
+
+    fn named(name: &str) -> Option<Text> {
+        Text::ALL.into_iter().find(|t| t.name() == name)
+    }
+}
+
+/// The look in text mode that was picked or that `psboot.text_theme=` names.
+fn chosen_text() -> Option<Text> {
+    let picked = PICKED_TEXT.lock().unwrap_or_else(|e| e.into_inner()).flatten();
+    picked.or_else(|| {
+        let given = option("text_theme").filter(|n| !n.is_empty())?;
+        let named = Text::named(&given);
+        if named.is_none() {
+            static SAID: Once = Once::new();
+            SAID.call_once(|| log!("psboot.text_theme={}: not systemd-boot or grub", shown(&given)));
+        }
+        named
+    })
+}
+
+/// How the menu looks in text mode.
+pub(crate) fn text() -> Text {
+    chosen_text().unwrap_or_default()
+}
+
+/// Its look where text mode is to be used though there may be a screen for a picture: picked in the menu, else with
+/// `psboot.ui=text`.
+pub fn in_text() -> Option<Text> {
+    let picked = *PICKED_TEXT.lock().unwrap_or_else(|e| e.into_inner());
+    picked.unwrap_or_else(|| (option("ui").as_deref() == Some("text")).then(text))
+}
+
+/// Has the menu use text mode in this look from now on, until [`pick`].
+pub fn pick_text(look: Text) {
+    *PICKED_TEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Some(look));
+    PICKS.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Whether `name` can name a theme: one path component, one word on the command line, not starting with `@`
@@ -62,12 +122,13 @@ pub fn installed_in(dir: &Path) -> Vec<Installed> {
     files::list(dir).into_iter().filter_map(installed).take(MAX).collect()
 }
 
-/// Has the menu use theme `name` from now on, psboot's own look for `None`; a name that cannot be one is not taken.
+/// Has the menu use theme `name` from now on, psboot's own look for `None`, where there is a screen; a name that cannot be one is not taken.
 pub fn pick(name: Option<&str>) {
     if name.is_some_and(|n| !name_ok(n)) {
         return;
     }
     *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(name.map(String::from));
+    *PICKED_TEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
     PICKS.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -123,8 +184,12 @@ pub(super) fn kind(dir: &Path) -> Kind {
     }
 }
 
-/// The BURG theme [`Theme::load`] would take, for the text menu; none for any other theme.
+/// The BURG theme [`Theme::load`] would take, for the text menu; none for any other theme, or with a look of
+/// psboot's own chosen.
 pub(crate) fn burg_named() -> Option<Arc<Loaded>> {
+    if chosen_text().is_some() {
+        return None;
+    }
     let want = wanted()?;
     let themes = themes();
     if !matches!(kind(&themes.join(&want)), Kind::Burg) {

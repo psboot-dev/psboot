@@ -58,7 +58,8 @@ only with their plugins (`windows`, `apple`): without one the default is as if n
 | `psboot.wait=` | seconds to wait for the root (30); with a menu to show, it comes once the devices settled (no device came or went and no driver loaded for a second, 3 s at most) and the root is looked for behind it: one that comes before anything is pressed there is the one to boot, as if found in time. A root without entries does once the devices settled, else after 5 s |
 | `psboot.shell` | a shell on the console; not under Secure Boot |
 | `psboot.theme=` | the theme `themes/<name>/` in its directory: psboot's own (`theme.toml`) or a BURG theme (`theme`), see [themes.md](themes.md); this repository's `themes/` has `classic` and `light`, the release has none |
-| `psboot.ui=` | `text`, `kms` or `fb` (KMS comes first where fb0 is simpledrm's or another firmware framebuffer's) |
+| `psboot.text_theme=` | text mode's look: `systemd-boot` (default) or `grub`, as GRUB 2's; [when there is text mode](themes.md#text-mode) |
+| `psboot.ui=` | `text` (text mode), `kms` or `fb` (KMS comes first where fb0 is simpledrm's or another firmware framebuffer's) |
 | `psboot.rotate=` | `0`, `90`, `180` or `270`: the menu turned clockwise. Without it Linux knows how a handheld's panel is turned and the firmware does not: on a screen higher than wide the menu is that of psboot's Linux |
 | `psboot.keymap=` | keyboard layout: `us` (default); `de`, `fr`, `gb`, `es`, `it`, `dvorak` from the `keymap` plugin |
 | `psboot.url=` | a list of BLS entry files for network boot (without it, PXE) |

@@ -115,15 +115,11 @@ enum Set {
 
 type Setting = (ui::Item, Set);
 
-/// The corner's icons, Theme when a theme is installed, what the plugins put in [`SETTINGS`], and the menu's keys.
+/// The corner's icons, Theme, what the plugins put in [`SETTINGS`], and the menu's keys.
 fn settings_items() -> Vec<Setting> {
     let corner = items(Place::Corner).into_iter().map(|f| (row(&f.item), Set::Found(f, Place::Corner)));
     let own = items(SETTINGS).into_iter().map(|f| (f.item.clone(), Set::Found(f, SETTINGS)));
-    corner
-        .chain(themes::offered().then(|| (themes::item(), Set::Theme)))
-        .chain(own)
-        .chain([(keys(), Set::Keys)])
-        .collect()
+    corner.chain([(themes::item(), Set::Theme)]).chain(own).chain([(keys(), Set::Keys)]).collect()
 }
 
 fn keys() -> ui::Item {

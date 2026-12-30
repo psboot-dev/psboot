@@ -76,6 +76,12 @@ if [ "$ARCH" != aarch64 ] && group menu; then
     KEYS=e STEPS="psboot: editing :home,ctrl-right,ctrl-right,= psboot-test.first=1,down,up,end,= psboot-test.edited=1,ctrl-x" \
         run kms "PSBOOT-QEMU-FINAL psboot-test.first=1 .*psboot-test=final.* psboot-test.edited=1" \
         "psboot.root=LABEL=kroot psboot.ui=kms"
+    # Text mode, asked for, and picked in the menu (Advanced, Settings, Theme, the last), at once and with nowhere to save it.
+    run text "PSBOOT-QEMU-FINAL.*psboot-test=final" "psboot.root=LABEL=kroot psboot.ui=text"
+    KEYS=end,ret STEPS="psboot: Advanced:end,up,ret;psboot: Settings:home,ret,end,ret;psboot: theme:esc,esc,home,ret" \
+        run text-picked "PSBOOT-QEMU-FINAL.*psboot-test=" "psboot.root=LABEL=kroot"
+    told text "psboot: menu in text, as systemd-boot's" && told text-picked "psboot: menu in text, as grub's" ||
+        { echo "text: not text mode's looks"; grep -a "psboot: \(menu\|theme\)" "$OUT/text.log" "$OUT/text-picked.log"; exit 1; }
     # The power button (ACPI's here; a platform's own driver sends the same key) shuts down from the menu: QEMU quits.
     KEYS=powerdown run power "psboot: power button: shutting down" "psboot.root=LABEL=kroot"
     # No root: the passphrase for the volume that might have it, then the menu once the devices settled, the root

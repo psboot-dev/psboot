@@ -22,7 +22,7 @@ const ARROW: f32 = 1.6;
 pub(crate) mod screens;
 mod text;
 
-use text::{caret, cut, fit, or, text_menu, text_page, text_prompt, text_width};
+use text::{Style, caret, cut, or, text_console, text_entry, text_menu, text_page, text_prompt, text_width};
 pub(crate) use text::{countdown_text, safe, text_bar};
 
 pub(crate) struct Pic {
@@ -46,8 +46,9 @@ pub(crate) struct Out {
     pub(crate) pic: Option<Pic>,
     /// What the pictures keep; in text too, the pad whose buttons the hints name and whether Caps Lock is on.
     cache: Cache,
-    /// A BURG theme's menu in text.
+    /// A BURG theme's menu in text, and how psboot's own looks.
     cells: Kept,
+    style: Style,
     /// [`theme::picks`] when its theme was loaded.
     picks: u32,
 }
@@ -85,6 +86,11 @@ pub(crate) fn keep(out: Out) {
 pub(crate) fn kept() -> Option<Out> {
     let mut out = KEPT.with(|k| k.borrow_mut().take())?;
     if out.picks != theme::picks() {
+        // From a picture to text or back.
+        if out.pic.is_some() == theme::in_text().is_some() {
+            out.done();
+            return None;
+        }
         out.themed();
     }
     Some(out)
@@ -92,7 +98,8 @@ pub(crate) fn kept() -> Option<Out> {
 
 impl Out {
     fn with(tty: Tty, pic: Option<Pic>) -> Out {
-        Out { tty, pic, cache: Cache::default(), cells: Kept::default(), picks: theme::picks() }
+        let style = Style { theme: theme::text(), ascii: false };
+        Out { tty, pic, cache: Cache::default(), cells: Kept::default(), style, picks: theme::picks() }
     }
 
     pub(crate) fn open(tty: Tty) -> Out {
@@ -108,6 +115,7 @@ impl Out {
     /// The theme picked since it was loaded, from now on.
     fn themed(&mut self) {
         self.picks = theme::picks();
+        self.style.theme = theme::text();
         self.cells = Default::default();
         self.cache = self.cache.fresh();
         if let Some(p) = &mut self.pic {
@@ -118,9 +126,15 @@ impl Out {
         }
     }
 
-    /// A picture when `screen`, else text.
+    /// A picture when `screen`, else text on the serial console.
     pub(crate) fn new(tty: Tty, screen: bool) -> Out {
-        if screen { Out::open(tty) } else { Out::text(tty) }
+        if screen { Out::open(tty) } else { Out::serial(tty) }
+    }
+
+    pub(crate) fn serial(tty: Tty) -> Out {
+        let mut out = Out::text(tty);
+        out.style.ascii = true;
+        out
     }
 
     pub(crate) fn text(mut tty: Tty) -> Out {
@@ -177,8 +191,9 @@ impl Out {
             }
             None => {
                 self.cells.load(theme::burg_named);
+                let (cells, style) = (&mut self.cells, self.style);
                 let (size, pad) = (size(&self.tty), self.cache.pad.as_ref());
-                let s = text_menu(&mut self.cells, size, pad, title, about, items, sel, left, notes, bar, keys);
+                let s = text_menu(cells, style, size, pad, title, about, items, sel, left, notes, bar, keys);
                 let _ = self.tty.write_all(s.as_bytes());
             }
         }
@@ -322,8 +337,8 @@ impl Out {
                 self.fresh(cur);
             }
             None => {
-                let (cols, pad) = (size(&self.tty).1, self.cache.pad.as_ref());
-                let s = text_prompt(cols, title, label, typed, self.cache.caps, note, keys, pad);
+                let (size, pad) = (size(&self.tty), self.cache.pad.as_ref());
+                let s = text_prompt(self.style, size, title, label, typed, self.cache.caps, note, keys, pad);
                 let _ = self.tty.write_all(s.as_bytes());
             }
         }
@@ -382,20 +397,12 @@ impl Out {
                 self.fresh(cur);
             }
             None => {
-                let (rows, cols) = size(&self.tty);
-                let (w, room) = (cols.saturating_sub(4), rows.saturating_sub(10).max(1));
-                let first = at.0.saturating_sub(room - 1).min(lines.len().saturating_sub(room));
-                let mut s = format!("\x1b[H\x1b[?25l\n  {}: {}\x1b[K\n\x1b[K\n", safe(title), safe(head));
-                for (i, l) in lines.iter().enumerate().skip(first).take(room) {
-                    let l = if i == at.0 { caret(l, at.1, w) } else { line::window(&safe(l), 0, w).0 };
-                    s += &format!("  {l}\x1b[K\n");
-                }
                 let or = |key, act| or(self.cache.pad.as_ref(), key, bind::ENTRY.screen.on(act));
                 let (boot, back) = (or("Ctrl-x", Act::Done), or("Esc", Act::Line(line::Key::Esc)));
                 let commands = if shell { "   Ctrl-c: commands" } else { "" };
                 let keys = format!("Up, Down: line   {boot}: boot{commands}   {back}: discard");
-                let fit = |s: &str| fit(&safe(s), w);
-                s += &format!("\x1b[K\n  {}\x1b[K\n\x1b[K\n  {}\x1b[K\n\x1b[J", fit(&keys), fit(note));
+                let title = format!("{title}: {head}");
+                let s = text_entry(self.style, size(&self.tty), &title, lines, at, &keys, note);
                 let _ = self.tty.write_all(s.as_bytes());
             }
         }
@@ -436,15 +443,12 @@ impl Out {
                 let (n, cols) = size(&self.tty);
                 let per = n.saturating_sub(6).max(1);
                 let back = back.min(rows.len().saturating_sub(per));
-                let mut s = format!("\x1b[H\x1b[?25l\n  {}\x1b[K\n\x1b[K\n", safe(title));
-                for r in &rows[rows.len().saturating_sub(back + per)..rows.len() - back] {
-                    s += &format!("  {}\x1b[K\n", safe(r));
-                }
-                if let Some((prompt, text, at)) = typed {
+                let shown = &rows[rows.len().saturating_sub(back + per)..rows.len() - back];
+                let typed = typed.map(|(prompt, text, at)| {
                     let room = cols.saturating_sub(4 + prompt.chars().count());
-                    s += &format!("  {}{}\x1b[K\n", safe(prompt), caret(text, at, room));
-                }
-                s += "\x1b[J";
+                    safe(prompt) + &caret(text, at, room)
+                });
+                let s = text_console((n, cols), title, shown, typed);
                 let _ = self.tty.write_all(s.as_bytes());
                 per
             }
