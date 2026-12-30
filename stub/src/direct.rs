@@ -25,7 +25,7 @@ use load::{Ready, load, machine, measured, random};
 pub use options::LOCKDOWN;
 use options::{Options, allowed};
 use psboot_formats::bls::{loader_id_by, plain};
-use psboot_formats::loader::{self, Choice, MENU_ASKED, Mode};
+use psboot_formats::loader::{self, Choice, MENU_ASKED, MENU_GIVEN, Mode};
 use psboot_formats::psb::{TAIL, unmenued};
 use psboot_formats::uki;
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
@@ -131,18 +131,43 @@ unsafe fn menu(
 ) -> Result<&'static [u8], Why> {
     let how = key.menu;
     #[cfg(target_os = "uefi")]
-    let shown = unsafe { menu::show(st, bs, image, li, asks, key, h) };
-    #[cfg(not(target_os = "uefi"))]
-    let shown: Result<_, Why> = {
-        let _ = (st, bs, image, li, asks, key, h);
-        Err("a program of the firmware's alone has one")
+    let shown = match menu::settled(bs, asks, &h.esp) {
+        Some(why) => Err(left(how, false, why)),
+        None => unsafe {
+            menu::show(st, bs, image, li, asks, key, h).map_err(|why| passing(st, bs, li, asks, how, why))
+        },
     };
-    shown.map_err(|why| &*left(how, why).leak())
+    #[cfg(not(target_os = "uefi"))]
+    let shown = {
+        let _ = (image, key, h);
+        Err(unsafe { passing(st, bs, li, asks, how, "a program of the firmware's alone has one") })
+    };
+    shown.map_err(|why| &*why.leak())
 }
 
-/// `why` psboot's Linux shows the menu, after how there came to be one.
-fn left(menu: Shows, why: Why) -> String {
-    format!("{}: {why}", if menu == Shows::Once { MENU_ASKED } else { "the menu always shows" })
+/// `why` psboot's Linux shows the menu, after how there came to be one; `starts`: only for what is attached now, and
+/// without a menu the default entry starts from here.
+fn left(menu: Shows, starts: bool, why: Why) -> String {
+    let how = match menu {
+        Shows::Once => MENU_ASKED,
+        _ if starts => MENU_GIVEN,
+        _ => "the menu always shows",
+    };
+    format!("{how}: {why}")
+}
+
+/// [`left`] for what is attached now.
+unsafe fn passing(
+    st: &SystemTable,
+    bs: &BootServices,
+    li: &LoadedImageProtocol,
+    asks: &Asks,
+    menu: Shows,
+    why: Why,
+) -> String {
+    // Else a restart to start the entry from here would only bring psboot's Linux again, at every boot.
+    let starts = || unsafe { here(st, bs, li, asks).and_then(|h| chosen(st, bs, li, asks, h)) }.is_ok();
+    left(menu, menu == Shows::Always && starts(), why)
 }
 
 /// What is known before any other partition than psboot's is read.

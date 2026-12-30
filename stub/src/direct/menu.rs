@@ -4,7 +4,7 @@
 use super::all::{self, All};
 use super::find::{List, auto, from_top, program};
 use super::load::load;
-use super::{Chosen, Here, Why, beside, left, other_conf, pick, start, startable, state};
+use super::{Chosen, Here, Why, beside, other_conf, passing, pick, start, startable, state};
 use crate::console::{Asks, Key, MENU};
 use crate::file::{File, names};
 use crate::pe::{Pe, loaded};
@@ -264,6 +264,22 @@ enum Pick {
     News(Option<String>, Option<u64>),
 }
 
+/// Why the menu is that of psboot's Linux whatever is attached: `esp` is psboot's partition.
+pub(super) fn settled(bs: &BootServices, asks: &Asks, esp: &File) -> Option<Why> {
+    match () {
+        _ if !console::has_screen(bs) || asks.words().any(|w| w == "psboot.ui=text") => Some("a menu in text"),
+        _ if asks.conf.beep => Some("a menu that beeps"),
+        _ if console::upright(bs) && !asks.words().any(|w| w.starts_with("psboot.rotate=")) => {
+            Some("a screen higher than wide, which Linux knows how to turn")
+        }
+        _ if esp.has("\\psboot\\connection.json") || plugged(bs, esp) => {
+            Some("a menu with plugins, or with Bluetooth or Wi-Fi set up")
+        }
+        _ => None,
+    }
+}
+
+/// The menu, where nothing is [`settled`], or why what is attached now leaves it to psboot's Linux.
 pub(super) unsafe fn show(
     st: &SystemTable,
     bs: &BootServices,
@@ -273,23 +289,11 @@ pub(super) unsafe fn show(
     key: &mut Key,
     h: Here,
 ) -> Result<&'static [u8], Why> {
-    if !console::has_screen(bs) || asks.words().any(|w| w == "psboot.ui=text") {
-        return Err("a menu in text");
-    }
-    if asks.conf.beep {
-        return Err("a menu that beeps");
-    }
-    if console::upright(bs) && !asks.words().any(|w| w.starts_with("psboot.rotate=")) {
-        return Err("a screen higher than wide, which Linux knows how to turn");
-    }
     if unsafe { pad::there(bs) } {
         return Err(PAD);
     }
     let Here { choice, esp, .. } = h;
     let (usb, pad) = (Cell::new(all::count(bs)[1]), Cell::new(false));
-    if esp.has("\\psboot\\connection.json") || plugged(bs, &esp) {
-        return Err("a menu with plugins, or with Bluetooth or Wi-Fi set up");
-    }
     drop(esp);
     ui::seed();
     let words: Vec<&str> = asks.words().collect();
@@ -347,11 +351,11 @@ pub(super) unsafe fn show(
             Pick::News(on, secs) => {
                 resume = Resume { on, secs, ..Default::default() };
                 if pad.get() || unsafe { pad::there(bs) } {
-                    return Ok(give_way(&left(key.menu, PAD)));
+                    return Ok(give_way(&unsafe { passing(st, bs, li, asks, key.menu, PAD) }));
                 }
                 match unsafe { shown(st, bs, li, asks) } {
                     Ok(new) => s = new,
-                    Err(why) => return Ok(give_way(&left(key.menu, why))),
+                    Err(why) => return Ok(give_way(&unsafe { passing(st, bs, li, asks, key.menu, why) })),
                 }
                 continue;
             }

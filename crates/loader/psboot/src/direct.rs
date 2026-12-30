@@ -1,6 +1,7 @@
-//! An entry picked in a menu that a person asked for this once, on a machine whose psboot-stub else starts the OS
-//! itself, where the TPM opens a disk: by kexec the PCRs would have other values than it is sealed to, and only a reset
-//! clears them. So the machine restarts, and psboot-stub starts the entry, as LoaderEntryOneShot.
+//! An entry picked in a menu that psboot-stub would else have shown itself, or none, and started the OS from: a person
+//! asked for it this once, or something is attached now that leaves it to psboot's Linux. Where the TPM opens a disk, the
+//! PCRs would have other values by kexec than it is sealed to, and only a reset clears them. So the machine restarts, and
+//! psboot-stub starts the entry, as LoaderEntryOneShot.
 //!
 //! What psboot-stub then leaves to psboot's Linux after all is kexec'd: LoaderEntryOneShot was there, so there is no
 //! second restart.
@@ -10,7 +11,7 @@ use psboot_blk::probe::probe;
 use psboot_blk::root::{Disks, Sysfs};
 use psboot_core::home;
 use psboot_formats::bls::{ENTRY_DIRS, Entry, UKI_DIRS, next, plain};
-use psboot_formats::loader::{MENU_ASKED, MENU_LEFT};
+use psboot_formats::loader::{MENU_ASKED, MENU_GIVEN, MENU_LEFT};
 use psboot_rt::{MNT, efivar};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
@@ -69,7 +70,7 @@ pub(crate) fn restart(o: &Opts, roots: &[Root], c: &menu::Chosen) {
 
 /// `why` psboot's Linux runs, and whether an entry was asked for `once`: after a restart of [`restart`]'s too.
 fn due(why: Option<&str>, once: bool) -> bool {
-    why.is_some_and(|w| [MENU_ASKED, MENU_LEFT].iter().any(|m| w.starts_with(m))) && !once
+    why.is_some_and(|w| [MENU_ASKED, MENU_GIVEN, MENU_LEFT].iter().any(|m| w.starts_with(m))) && !once
 }
 
 fn by_id(id: &str) -> Want {
@@ -118,12 +119,14 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn only_for_a_menu_asked_for_and_not_twice() {
-        assert!(due(Some(MENU_ASKED), false) && due(Some(MENU_LEFT), false));
+    fn only_where_the_stub_else_starts_it_and_not_twice() {
+        assert!([MENU_ASKED, MENU_GIVEN, MENU_LEFT].iter().all(|w| due(Some(w), false)));
+        assert!(due(Some(&format!("{MENU_GIVEN}: a menu for a game pad")), false));
         // Come back from the restart, or `systemctl reboot --boot-loader-entry=`.
         assert!(!due(Some(MENU_ASKED), true));
-        // psboot.direct=0: no reason; a menu that always shows, U-Boot, a start that failed: their own.
-        assert!(!due(None, false) && !due(Some("a.conf did not start (0x1)"), false));
+        // psboot.direct=0: no reason; a menu that is always psboot's Linux's, U-Boot, a start that failed: their own.
+        assert!(!due(None, false) && !due(Some("the menu always shows: a menu in text"), false));
+        assert!(!due(Some("a.conf did not start (0x1)"), false));
     }
 
     #[test]

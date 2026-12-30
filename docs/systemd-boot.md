@@ -85,13 +85,15 @@ does from its menu, with options for one boot and where the firmware finds no ke
 
 - PCR 1, 5 and 11 are the same both ways. PCR 4, 9 and 12 are not (the firmware measures the OS's kernel, psboot's
   Linux each plugin), nor under Secure Boot PCR 7 when another key signed the OS's kernel than psboot.efi. When the
-  menu of psboot's Linux was asked for by a held key or for one boot, or opened from psboot-stub's, and the TPM opens a
-  LUKS2 volume by one of these PCRs (`systemd-cryptenroll`; a signed or pcrlock policy counts), it restarts for
-  psboot-stub to start the entry picked, with the PCRs of a boot without a menu. It does not where the menu always
-  shows: a game pad, or a drive with LVM or a live image, plugged in for one boot has that boot ask for the passphrase.
-  Nor for an entry that was edited or that psboot-stub does not start, options for one boot, or an entry picked after
-  an EFI program or another entry came back to psboot-stub's menu: where those must not
-  ask, a disk bound to one of these needs `psboot.direct=0`, so that every boot goes one way
+  menu of psboot's Linux was asked for by a held key or for one boot, or opened from psboot-stub's, or has a menu that
+  always shows for what is attached (a game pad, a drive with LVM or a live image), and the TPM opens a LUKS2 volume by
+  one of these PCRs (`systemd-cryptenroll`; a signed or pcrlock policy counts), it restarts for psboot-stub to start the
+  entry picked, with the PCRs of a boot without a menu. That is one restart more at every boot with a pad or such a
+  drive that stays. It does not restart for an entry that was edited or that psboot-stub does not start, options for one
+  boot, or an entry picked after an EFI program or another entry came back to psboot-stub's menu, nor where every menu
+  is that of psboot's Linux: `psboot.ui=text`, `beep`, a plugin or `connection.json`, no graphics, a screen higher than
+  wide, no keyboard. Where one of these must not ask some of the time, or the restarts are too many, a disk bound to one
+  of these PCRs needs `psboot.direct=0`, so that every boot goes one way
 - what psboot's Linux measures is not in the firmware's event log, as Linux cannot add to it: a replay of the log
   (`systemd-pcrlock`, `tpm2_eventlog`) does not give the PCRs' values
 - an entry without `root=` gets one from psboot's Linux, by the partition's type, and none from psboot-stub: its

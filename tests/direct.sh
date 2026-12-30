@@ -445,7 +445,7 @@ case_own_menu() { # psboot.menu= on psboot's own command line
     case_order
     PSBOOT_EFI="$W/psboot-menu.efi"
 }
-ASKED="the menu was asked for, for this boot only" LEFT="opened from psboot-stub's menu"
+ASKED="the menu was asked for, for this boot only" GIVEN="the menu is that of psboot's Linux this time" LEFT="opened from psboot-stub's menu"
 PART="${ID}1"
 case_shift() { # Shift held alone, as GRUB's hidden menu has it: the menu without a countdown; what macOS leaves is no plugin
     case_default
@@ -592,7 +592,7 @@ case_menu_disks() { # an entry of another disk
 case_menu_clone() { # two with the same GUIDs, which root= does not tell apart
     case_menu_disks "$1"
     CLONED="" STEPS=""
-    WANT="psboot the menu always shows: two partitions with one GUID"
+    WANT="psboot $GIVEN: two partitions with one GUID"
 }
 case_menu_returns() { # what ends at once: the menu again
     menu ret
@@ -600,6 +600,16 @@ case_menu_returns() { # what ends at once: the menu again
     echo "sort-key a" >> "$E/loader/entries/a.conf"
     STEPS+=";ended with an error:ret,right,ret"
     boots b.conf
+}
+case_menu_pad() { # one plugged in, on a machine whose menu always shows
+    pad idle
+    entry "$E/loader/loader.conf" "timeout 1"
+    WANT="psboot $GIVEN: a menu for a game pad"
+}
+case_menu_loader_conf() { # nothing starts from here without a menu either
+    case_loader_conf "$1"
+    entry "$E/psboot/config" "psboot.menu=1"
+    WANT="psboot the menu always shows: a loader.conf beside the entries and none beside psboot"
 }
 case_menu_missing() { # an entry that does not start from here
     menu ret
@@ -673,7 +683,7 @@ case_menu_macos() {
     CLONE="$W/$1/clone" CLONED="${ID}4"
     entry "$CLONE/System/Library/CoreServices/boot.efi" x
     os "$X" c.conf
-    WANT="psboot the menu always shows: macOS, which psboot's Linux starts"
+    WANT="psboot $GIVEN: macOS, which psboot's Linux starts"
 }
 case_menu_name() { # one that the kernel's command line does not take as it is
     menu ret
@@ -928,7 +938,7 @@ if [ ! -e "$PAD" ]; then
     echo "no $PAD: without the cases with a pad"
     [ -z "$WITH_PAD" ] || exit 1
     # shellcheck disable=SC2046 # names, a word each
-    unset -f $(declare -F | sed -n 's/^declare -f \(case_pad\)/\1/p')
+    unset -f $(declare -F | sed -n 's/^declare -f \(case_\(menu_\)\?pad\)/\1/p')
 fi
 # shellcheck disable=SC2046 # names, a word each
 [ $# -gt 0 ] || set -- $(declare -F | sed -n 's/^declare -f case_//p')

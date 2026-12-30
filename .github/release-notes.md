@@ -4,6 +4,10 @@
 2. Update, restart, and unlock with that.
 3. `systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=<as before> /dev/<partition>`, with `--tpm2-with-pin=yes` if it had a PIN.
 
+From 0.2.0-pre.3:
+
+- **With a TPM and a menu at every boot** (`timeout 5`, say): with a game pad attached, or a drive that only psboot's Linux can look into (LVM, a live image), psboot restarts once to start what you pick, so that PCR 4, 9 and 12 are the same whatever is attached. A disk enrolled with such a pad or drive attached asks for its passphrase once more: step 3 above. To be without the restart: `sudo psbootctl config set psboot.direct=0`, then step 3 after a start with it.
+
 From 0.2.0-pre.2:
 
 - **The release has only `psboot-<arch>.zip` now**, with psboot.efi (`EFI/BOOT/BOOT<X64|AA64>.EFI`) and the plugins in it. A script that downloads one of the other files: take it from the zip, or, for the kernel, the initrds and the minimal psboot.efi, from `podman artifact pull ghcr.io/psboot-dev/psboot:<the commit's first 12 digits>`. To update from the unpacked zip: `sudo sh <there>/EFI/BOOT/BOOTX64.EFI update` (arm64: `BOOTAA64.EFI`). An older `psbootctl update <file>` leaves the plugins and `uboot-shim` as they were.
