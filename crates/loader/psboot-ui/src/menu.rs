@@ -223,6 +223,8 @@ pub struct Menu<'a> {
     pub secs: Option<u64>,
     /// Lines under the corner's icons, asked again each second.
     pub notes: &'a dyn Fn() -> Vec<String>,
+    /// A line to show until the first key.
+    pub said: Option<String>,
     /// Asked again each second: a bar under the title, the entries below it where they are with any bar.
     pub bar: &'a dyn Fn() -> Option<Bar>,
     /// Esc returns [`Choice::Back`].
@@ -293,6 +295,7 @@ impl Default for Menu<'_> {
             default: 0,
             secs: None,
             notes: &Vec::new,
+            said: None,
             bar: &|| None,
             back: false,
             shell: false,
@@ -504,7 +507,8 @@ pub fn choose(menu: Menu) -> Choice {
     out.pad(inputs.pad());
     // Input stops the countdown, which starts once the menu is seen: a drive's icons may take a while.
     let (mut start, mut seen, mut touched) = (Instant::now(), false, false);
-    let mut at = At { sel: default, picks: entries.iter().map(|e| e.pick).collect(), ..At::default() };
+    let picks = entries.iter().map(|e| e.pick).collect();
+    let mut at = At { sel: default, picks, note: menu.said, ..At::default() };
     let (mut shown, mut beeped) = (None, None);
     // What the picture has: drawn again only when that changes, a big screen taking a while.
     let mut drawn = None;

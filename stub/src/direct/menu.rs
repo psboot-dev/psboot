@@ -438,9 +438,10 @@ pub(super) unsafe fn show(
             }
             Pick::Unlock => {
                 resume = Resume { on: Some(UNLOCK.into()), ..Default::default() };
-                if unsafe { locked::unlock(bs, true) } {
+                if unsafe { locked::unlock(bs, &s.all, true) } {
                     // On the default, which may be in there.
                     resume.on = None;
+                    asks.alone = Some(String::new());
                     s = unsafe { shown(st, bs, li, asks) }?;
                 }
                 continue;
@@ -683,7 +684,7 @@ impl Up<'_> {
         let notes = || {
             let sb = self.asks.sb.then(|| SIGNED_ONLY.into());
             let why = self.asks.alone.as_deref().filter(|why| !why.is_empty()).map(String::from);
-            resume.said.iter().cloned().chain(sb).chain(why).collect()
+            sb.into_iter().chain(why).collect()
         };
         let name = |i| self.named(&groups, &entries, i);
         let on = resume.on.as_ref().and_then(|on| {
@@ -698,6 +699,7 @@ impl Up<'_> {
             // Without an entry nothing starts by itself.
             secs: resume.secs.filter(|_| !groups.is_empty()),
             notes: &notes,
+            said: resume.said,
             shell: commands(self.asks),
             news: &|| self.news(),
             hot: &|h, sel| ui::typed_key(h, sel, &kinds, &keys),

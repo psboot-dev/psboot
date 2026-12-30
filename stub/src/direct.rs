@@ -51,6 +51,9 @@ use uefi_raw::{Handle, Status};
 /// Why psboot's Linux boots; empty where `psboot.direct=0` asks for it.
 type Why = &'static str;
 
+/// Without psboot's Linux: there is nothing to boot.
+const NOTHING: Why = "no entries found";
+
 /// Directories in psboot's own that say nothing of a boot without a menu, but for a plugin in one.
 const FOR_MENU: [&str; 6] = ["plugins", "themes", "icons", "fonts", "pads", "cache"];
 
@@ -130,6 +133,7 @@ pub unsafe fn alone(
     if asks.alone.as_ref().is_none_or(String::is_empty) {
         match failed(unsafe { try_boot(st, bs, image, li, asks, key) }) {
             "" => {}
+            NOTHING => asks.alone = Some(told(NOTHING)),
             why => asks.alone = Some(format!("Cannot boot the entry: {why}")),
         }
     }
@@ -451,7 +455,7 @@ unsafe fn anywhere(
         return Err(ELSEWHERE);
     }
     let at = at.or(all.order.first().map(|&n| (n, all.default)));
-    let (n, at) = at.ok_or(if alone { "no entries that the firmware finds" } else { NONE })?;
+    let (n, at) = at.ok_or(if alone { NOTHING } else { NONE })?;
     Ok(Picked { n, at, parts: all.on.into_iter().map(|on| on.part).collect(), loaders: all.loaders })
 }
 

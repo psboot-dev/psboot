@@ -97,6 +97,11 @@ impl All {
         self.volumes.iter().position(|v| v.is(spec))
     }
 
+    /// What a person knows the partition `uuid` by, if it has a name.
+    pub(super) fn named(&self, uuid: &str) -> &str {
+        self.volumes.iter().find(|v| v.uuid == uuid).map_or("", Volume::name)
+    }
+
     /// The first entry asked for that is here: its partition's place in `on`, or after them for one [`besides`], and
     /// its own there.
     pub(super) fn pick(&self, auto: &[String], choice: &Choice) -> Option<(usize, usize)> {
