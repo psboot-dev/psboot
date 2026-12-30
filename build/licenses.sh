@@ -17,10 +17,6 @@ busybox=$([ -z "$bb" ] || "$bb" 2>&1 | sed -n '1s/^BusyBox \(.*\) multi-call bin
 distro="its version's source package of the build machine's distribution"
 # The version build/hostap.sh linked wpa_supplicant with.
 linked() { [ ! -f "$hostap/linked" ] || awk -v n="$1" '$1 == n { print $2 }' "$hostap/linked"; }
-crates() {
-    cargo tree -q --locked -e normal,no-proc-macro --prefix none -f '{p} {l}' "$@" | sed 's/ (\*)$//' |
-        grep -v -e '^$' -e ' (/'
-}
 
 {
     echo "psboot $release${PSBOOT_BUILD_ID:+ ($PSBOOT_BUILD_ID)}: what its files carry, the licence of each and where its source is."
@@ -58,11 +54,9 @@ crates() {
     row "Simple Icons" "" CC0-1.0 "https://simpleicons.org, the Apple and Windows logos' paths (crates/loader/psboot-ui/icons)"
     [ -z "${PSBOOT_LICENSES:-}" ] || cat "$PSBOOT_LICENSES"
     {
-        crates -p psboot -p psboot-live -p psbootctl -p psboot-build --all-features \
+        sh build/crates.sh -p psboot -p psboot-live -p psbootctl -p psboot-build --all-features \
             --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
-        crates --manifest-path plugins/Cargo.toml --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu
-        crates --manifest-path stub/Cargo.toml --target x86_64-unknown-uefi --target aarch64-unknown-uefi
-        crates --manifest-path winpe/Cargo.toml --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc
+        sh build/crates.sh images
     } | LC_ALL=C sort -u | while read -r name v licence; do
         row "$name" "${v#v}" "$licence" "https://crates.io/crates/$name/${v#v}"
     done
