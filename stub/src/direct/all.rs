@@ -1,7 +1,8 @@
 //! All there is to boot, for the menu: the entries of every disk the firmware has, where nothing it does not read may
 //! have more; or what there is, where the stub is alone.
 use super::Why;
-use super::find::{Disk, GPT_START, LUKS, List, Part, TOPS, from_top, on_gpt, pick, start_of};
+use super::find::{Disk, GPT_START, LUKS, List, Part, TOPS, besides, from_top, on_gpt, pick, start_of};
+use super::loaders::{self, Found};
 use crate::devpath;
 use crate::efi::{self, Handles};
 use crate::file::{File, names};
@@ -10,10 +11,12 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use psboot_bootcfg::{grub, limine};
+use psboot_chain::load::Starts;
 use psboot_formats::bls::{ENTRY_DIRS, UKI_DIRS, options, root_of};
 use psboot_formats::fs::{Fs, PROBE, fs_in};
 use psboot_formats::gpt;
 use psboot_formats::loader::{Choice, Want};
+use psboot_formats::programs;
 use uefi_raw::Handle;
 use uefi_raw::protocol::block::BlockIoProtocol;
 use uefi_raw::protocol::device_path::{DeviceSubType, DeviceType};
@@ -82,6 +85,7 @@ pub(super) struct All {
     /// and on it `default`.
     pub(super) order: Vec<usize>,
     pub(super) default: usize,
+    pub(super) loaders: Vec<Found>,
     /// There is a LUKS volume.
     pub(super) locked: bool,
     /// [`count`]'s file systems before the look: another number then is something it may have missed.
@@ -94,13 +98,14 @@ impl All {
         self.volumes.iter().position(|v| v.is(spec))
     }
 
-    /// The first entry asked for that is here: its partition's place in `on`, or after them for one of `programs`, and
+    /// The first entry asked for that is here: its partition's place in `on`, or after them for one [`besides`], and
     /// its own there.
-    pub(super) fn pick(&self, programs: &List, choice: &Choice) -> Option<(usize, usize)> {
+    pub(super) fn pick(&self, auto: &[String], choice: &Choice) -> Option<(usize, usize)> {
+        let programs = besides(&self.loaders, auto);
         let lists: Vec<&List> = self.order.iter().map(|&i| &self.on[i].part.list).collect();
         let named = choice.entry.iter().map(|n| Want { name: n.clone(), good: false, once: false });
         named.chain(choice.default.iter().cloned()).find_map(|w| {
-            let (n, at) = pick(&lists, programs, None, core::slice::from_ref(&w)).ok()??;
+            let (n, at) = pick(&lists, &programs, None, core::slice::from_ref(&w)).ok()??;
             Some((self.order.get(n).copied().unwrap_or(self.on.len()), at))
         })
     }
@@ -122,6 +127,10 @@ struct Doubt {
 struct Looked<'a> {
     bs: &'a BootServices,
     alone: bool,
+    /// psboot's partition.
+    own: Handle,
+    /// What the firmware's boot options start; none: no boot loaders are to be shown.
+    starts: Option<&'a [Starts]>,
     all: All,
     doubts: Vec<Doubt>,
     /// There is LVM or a RAID.
@@ -177,7 +186,7 @@ impl Looked<'_> {
         for e in d.parts.iter().chain(others) {
             let b = d.first(e, PROBE).unwrap_or_default();
             let volume = self.all.volumes.len();
-            let root = d.root(e).map(|r| r.1);
+            let (dev, root) = d.root(e).unzip();
             let (uuid, label, disk) = (e.uuid.clone(), e.name.clone(), name.into());
             self.all.volumes.push(Volume { uuid, label, disk, fs: fs_in(&b), root });
             let boot = [gpt::ESP, gpt::XBOOTLDR].contains(&&e.kind[..]);
@@ -194,6 +203,7 @@ impl Looked<'_> {
                 Err(why) if !self.alone && boot && !b.starts_with(LUKS) => return Err(why),
                 Err(why) => self.other(&b, volume, Some(why)),
             }
+            unsafe { self.loaders(dev, volume, name) };
         }
         // In the order of [`gpt::TYPES`] until now.
         let n = |on: &On| d.table.iter().find(|e| e.uuid == on.part.uuid).map_or(0, |e| e.n);
@@ -202,6 +212,21 @@ impl Looked<'_> {
         self.all.order.extend((from..self.all.on.len()).map(|i| from + at.iter().position(|&a| a == i).unwrap_or(0)));
         self.all.on[from..].sort_by_key(n);
         Ok(())
+    }
+
+    /// The boot loaders on `volume`, the partition `dev` of the disk called `disk`.
+    unsafe fn loaders(&mut self, dev: Option<Handle>, volume: usize, disk: &str) {
+        let All { on, volumes, .. } = &self.all;
+        let v = &volumes[volume];
+        let (Some(dev), Some(root), Some(starts)) = (dev, &v.root, self.starts) else { return };
+        // It starts them without the drivers beside psboot.
+        if v.fs.as_ref().is_none_or(|f| f.kind != "vfat") {
+            return;
+        }
+        let list = on.iter().filter(|on| on.volume == volume).flat_map(|on| &on.part.list);
+        let boots = list.map(|(s, _)| &s.boots[..]);
+        let found = unsafe { loaders::on(self.bs, (dev, root), dev == self.own, starts, boots) };
+        self.all.loaders.extend(found.into_iter().map(|loader| Found { dev, disk: disk.into(), loader }));
     }
 
     /// A device `h` that is no partition of a GPT: a disk without a table, or a partition of an MBR's.
@@ -226,6 +251,8 @@ impl Looked<'_> {
         let volume = self.all.volumes.len();
         self.all.volumes.push(Volume { fs: fs_in(&b), root, ..Default::default() });
         self.other(&b, volume, None);
+        let name = self.all.volumes[volume].name().to_string();
+        unsafe { self.loaders(Some(h), volume, &name) };
         Ok(())
     }
 }
@@ -254,11 +281,12 @@ fn name_of<'a>(path: &[u8], others: impl Iterator<Item = &'a [u8]>) -> String {
 }
 
 /// The entries of all disks, that of psboot's partition `own` first; an error where psboot's Linux may find more, unless
-/// the stub is `alone`. `state` as in [`Disk::read`].
+/// the stub is `alone`. `state` as in [`Disk::read`], `starts` as in [`Looked`].
 pub(super) unsafe fn all(
     bs: &BootServices,
     own: Handle,
     state: &dyn Fn(&str) -> bool,
+    starts: Option<&[Starts]>,
     alone: bool,
 ) -> Result<All, Why> {
     efi::connect_all(bs);
@@ -266,8 +294,9 @@ pub(super) unsafe fn all(
         Err(_) if alone => None,
         disk => Some(disk?),
     };
-    let none = All { on: vec![], volumes: vec![], order: vec![], default: 0, locked: false, files: count(bs)[0] };
-    let mut l = Looked { bs, alone, all: none, doubts: vec![], members: false };
+    let (on, volumes, order, loaders) = (vec![], vec![], vec![], vec![]);
+    let none = All { on, volumes, order, default: 0, loaders, locked: false, files: count(bs)[0] };
+    let mut l = Looked { bs, alone, own, starts, all: none, doubts: vec![], members: false };
     let mut texts = psboot_formats::bls::TEXTS_MAX;
     match &disk {
         Some(disk) => unsafe { l.disk(disk, &name_of(disk.path, [].into_iter()), state, &mut texts) }?,
@@ -317,6 +346,7 @@ pub(super) unsafe fn all(
         }
     }
     let Looked { mut all, doubts, members, .. } = l;
+    programs::number(all.loaders.iter_mut().map(|f| &mut f.loader.id));
     let mut roots: Vec<String> = vec![];
     for on in &all.on {
         for (_, e) in &on.part.list {

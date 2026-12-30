@@ -30,6 +30,7 @@ ROOT=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709 # x86-64's
 DATA=0FC63DAF-8483-4772-8E79-3D69D8477DE4
 ID=6b6f6f74-0000-4000-8000-00000000000 # and a digit
 LOADER=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c # the firmware's own variables
 PSBOOT="$(sed -n 's/^pub const GUID: &str = "\(.*\)";/\1/p' "$HERE/../crates/lib/psboot-chain/src/lib.rs")"
 t() { cargo run -q --locked --manifest-path "$HERE/../Cargo.toml" -p psboot-test -- "$@"; }
 b() { cargo run -q --locked --manifest-path "$HERE/../Cargo.toml" -p psboot-build -- "$@"; }
@@ -130,6 +131,17 @@ os() { # <partition> <file> [<lines>]: an entry of the kernel there
     entry "$1/loader/entries/$2" "linux /vmlinuz" "initrd /initrd-1" "options console=ttyS0 entry=$2" "${@:3}"
 }
 setvar() { VARS+=("$1=$2"); }
+hex() { od -An -v -tx1 | tr -d ' \n'; }
+ucs2() { printf '%s\0' "$1" | iconv -t UTF-16LE | hex; }
+le() { printf "%0$(($2 * 2))x" "$1" | fold -w2 | tac | tr -d '\n'; } # <number> <bytes>
+option() { # <number> <description> <file on the ESP>: a boot option of the firmware's, after those before it
+    local file path u="${ID//-/}1"
+    file="$(ucs2 "$3")"
+    path="04012a00$(le 1 4)$(le 2048 8)$(le 409600 8)$(le "0x${u:0:8}" 4)$(le "0x${u:8:4}" 2)$(le "0x${u:12:4}" 2)${u:16}0202"
+    path+="0404$(le $((${#file} / 2 + 4)) 2)${file}7fff0400"
+    OPTIONS+=("Boot$1=$(le 1 4)$(le $((${#path} / 2)) 2)$(ucs2 "$2")$path")
+    ORDER+="$(le "0x$1" 2)"
+}
 signed() { sbsign --key "$W/db.key" --cert "$W/db.crt" --output "$2" "$1" 2> /dev/null; } # <file> <out>
 
 case_order() { # systemd-boot's order, and an entry without its kernel, a hidden one, one for another machine
@@ -685,11 +697,55 @@ case_menu_locked() { # a LUKS volume
     printf 'LUKS\272\276' > "$W/$1/before"
     WANT="psboot $LEFT with psboot.open=unlock"
 }
-case_menu_windows() { # which is not in this menu
+loader() { # <partition> <file> <what the firmware calls it>: a boot loader, here a UKI, that starts after a restart
+    mkdir -p "$1/${2%/*}"
+    cp "$W/uki-1.efi" "$1/$2"
+    RESTART=1 WANT=boots FOUND=("cmdline=console=ttyS0 uki=1" "started=$3")
+}
+case_menu_windows() { # without a boot option of its own
     menu right,right,ret
-    mkdir -p "$E/EFI/Microsoft/Boot"
-    cp "$STUB" "$E/EFI/Microsoft/Boot/bootmgfw.efi"
+    loader "$E" EFI/Microsoft/Boot/bootmgfw.efi "EFI program (psboot)"
+}
+case_menu_loader() { # the firmware's option for one; none for those psboot stands for
+    menu right,right,ret
+    option 0000 psboot '\EFI\BOOT\BOOTX64.EFI'
+    option 0001 systemd-boot '\EFI\systemd\systemd-bootx64.efi'
+    option 0002 "psboot too" '\EFI\psboot\psboot.efi'
+    option 0003 "An entry's" '\VMLINUZ'
+    option 0004 Gone '\EFI\gone.efi'
+    option 0005 "Some OS" '\EFI\some\Loader.efi'
+    mkdir -p "$E/EFI/systemd" "$E/EFI/psboot"
+    cp "$SD/systemd-bootx64.efi" "$E/EFI/systemd/"
+    cp "$STUB" "$E/EFI/psboot/psboot.efi"
+    loader "$E" EFI/some/loader.efi "Some OS"
+}
+case_menu_loader_usb() { # the one a USB drive starts
+    menu right,right,ret
+    USB="$W/$1/usb"
+    loader "$USB" EFI/BOOT/BOOTX64.EFI "EFI program (psboot)"
+}
+case_menu_loader_default() { # the countdown's
+    menu ""
+    STEPS=""
+    entry "$E/loader/loader.conf" "timeout 1" "default auto-windows"
+    loader "$E" EFI/Microsoft/Boot/bootmgfw.efi "EFI program (psboot)"
+}
+case_menu_no_loader() { # auto-entries hides them
+    menu right,right,ret
+    loader "$E" EFI/Microsoft/Boot/bootmgfw.efi ""
+    echo "auto-entries no" >> "$E/loader/loader.conf"
     WANT="psboot $LEFT with psboot.open=advanced"
+}
+case_loader() { # without a menu
+    case_order
+    entry "$E/loader/loader.conf" "default auto-windows"
+    loader "$E" EFI/Microsoft/Boot/bootmgfw.efi "EFI program (psboot)"
+}
+case_loader_once() {
+    case_order
+    loader "$E" EFI/Microsoft/Boot/bootmgfw.efi "EFI program (psboot)"
+    setvar LoaderEntryOneShot auto-windows
+    FOUND+=("LoaderEntryOneShot=")
 }
 case_menu_plugged() { # a drive that only psboot's Linux boots from, while the menu asked for once is up
     menu plug
@@ -854,9 +910,10 @@ started() {
 }
 
 machine() { # <directory> <loader, an EFI program>: boots the disk of the case's directories, says what was found
-    local d="$1" n=0 limit="${LIMIT:-120}" firmware="$OVMF" machine=(-machine q35) keys=() tpm=() qmp=() disk
+    local d="$1" n=0 limit="${LIMIT:-120}" firmware="$OVMF" machine=(-machine q35) keys=() tpm=() qmp=() once=(-no-reboot) disk
     read -ra disk <<< "-device $DISK,drive=d"
     [ -z "$HOLD$STEPS" ] || qmp=(-qmp stdio)
+    [ -z "$RESTART" ] || once=()
     # Each key waits for psboot's screen.
     [ -z "$STEPS" ] || [ "${d##*/}" != stub ] || limit="${LIMIT:-300}"
     mkdir -p "$d/esp"
@@ -916,7 +973,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         rm -f "$d/serial"
         # $HOLD goes down again and again and never up, as a keyboard repeats it: the firmware's driver starts without it.
         timeout "$limit" qemu-system-x86_64 "${machine[@]}" "${tpm[@]}" -m 1024 -cpu max \
-            -nodefaults -device "VGA${SCREEN:+,$SCREEN}" -display none -no-reboot -serial "file:$d/serial" -device virtio-rng-pci \
+            -nodefaults -device "VGA${SCREEN:+,$SCREEN}" -display none "${once[@]}" -serial "file:$d/serial" -device virtio-rng-pci \
             -drive "if=pflash,format=raw,readonly=on,file=$firmware" -drive "if=pflash,format=raw,file=$d/vars" \
             -drive "if=none,id=d,format=raw,file=$d/disk" "${disk[@]}" \
             "${qmp[@]}" < <([ -z "$HOLD$STEPS" ] || typed "$d/serial") > /dev/null &
@@ -925,6 +982,7 @@ machine() { # <directory> <loader, an EFI program>: boots the disk of the case's
         break
     done
     tr -d '\r' < "$d/serial" | sed -n 's/^FOUND //p' > "$d/found"
+    [ -z "$RESTART" ] || tr -d '\r' < "$d/serial" | sed -n 's/^.*BdsDxe: starting Boot.... "\(.*\)" from.*/started=\1/p' | tail -n 1 >> "$d/found"
     ! drawn "$d/shot" || echo "a logo" >> "$d/found"
     grep -q '^END' <(tr -d '\r' < "$d/serial") || echo "no end (QEMU: $n)" >> "$d/found"
     # What systemd-boot adds for kernels before LoadFile2, and the entries it shows only when asked to.
@@ -1008,12 +1066,15 @@ typed() { # <serial>: QMP's commands that keep $HOLD down, to the menu with $STE
 }
 
 try() { # <case>
-    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED="" USB="" TABLE=1 SCREEN=""
-    local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() json=() v
+    local E="$W/$1/esp" X="$W/$1/xbootldr" VARS=() READONLY="" TPM="" SECURE="" HOLD="" STEPS="" WANT=direct PSBOOT_EFI="$W/psboot.efi" ADDED="" MADE="" THEIRS="" JOURNAL="" CLONE="" CLONED="" USB="" TABLE=1 SCREEN="" RESTART=""
+    local DISK=nvme,serial=1 KIND=$XBOOTLDR FS="" FOUND=() OPTIONS=() ORDER="" json=() v
     mkdir -p "$E" "$X"
     "case_$1" "$1"
     for v in "${VARS[@]}"; do
-        json+=("{\"name\":\"${v%%=*}\",\"guid\":\"$LOADER\",\"attr\":7,\"data\":\"$(printf '%s\0' "${v#*=}" | iconv -t UTF-16LE | od -An -v -tx1 | tr -d ' \n')\"}")
+        json+=("{\"name\":\"${v%%=*}\",\"guid\":\"$LOADER\",\"attr\":7,\"data\":\"$(ucs2 "${v#*=}")\"}")
+    done
+    for v in "${OPTIONS[@]}" ${ORDER:+"BootOrder=$ORDER"}; do
+        json+=("{\"name\":\"${v%%=*}\",\"guid\":\"$GLOBAL\",\"attr\":7,\"data\":\"${v#*=}\"}")
     done
     (IFS=, && echo "{\"version\":2,\"variables\":[${json[*]}]}") > "$W/$1/vars.json"
     machine "$W/$1/stub" "$PSBOOT_EFI" &

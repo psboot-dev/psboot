@@ -3,8 +3,9 @@
 //! the command line, an entry that does not start from here) it is told to open. Where that is not there the menu shows
 //! whatever comes in its way, and does not offer what it lacks.
 use super::all::{self, All};
-use super::find::{List, auto, from_top, program};
+use super::find::{List, auto, besides, from_top, program};
 use super::load::load;
+use super::loaders;
 use super::{Chosen, Here, Why, beside, other_conf, passing, start, startable, state, told};
 use crate::console::{Asks, Key};
 use crate::file::{File, names};
@@ -21,7 +22,7 @@ use psboot_formats::loader::{self, FOREVER, MENU_LEFT, open};
 use psboot_formats::look::{self, Look, Looks};
 use psboot_formats::programs::{self, SHELL};
 use psboot_formats::uki::LINUX;
-use psboot_ui::{self as ui, Choice, Hot, Item, Listed, Menu, Role};
+use psboot_ui::{self as ui, Choice, Hot, Item, Listed, Menu, Os, Role};
 use uefi_raw::protocol::loaded_image::LoadedImageProtocol;
 use uefi_raw::table::boot::BootServices;
 use uefi_raw::table::runtime::ResetType;
@@ -139,13 +140,15 @@ fn look(
 
 unsafe fn shown(st: &SystemTable, bs: &BootServices, li: &LoadedImageProtocol, asks: &Asks) -> Result<Shown, Why> {
     let alone = asks.alone.is_some();
-    let all = unsafe { all::all(bs, li.device_handle, &state(bs, asks.sb), alone) }?;
+    let starts = unsafe { loaders::shown(st, asks) };
+    let all = unsafe { all::all(bs, li.device_handle, &state(bs, asks.sb), starts.as_deref(), alone) }?;
     if all.on.is_empty() && !alone {
         return Err("no entries that the firmware finds");
     }
     other_conf(li, asks, all.order.first().map(|&i| &all.on[i].part))?;
     let esp = unsafe { File::root(bs, li.device_handle) }.ok_or("psboot's partition does not read")?;
-    let auto = auto(st, &esp, li, &asks.conf);
+    let own = all.loaders.iter().filter(|f| f.dev == li.device_handle).map(|f| f.loader.id.clone());
+    let auto: Vec<String> = own.chain(auto(st, &esp, li, &asks.conf)).collect();
     let edit = commands(asks);
     let (mut rows, mut items, mut looks) = (vec![], vec![], Looks::default());
     for (n, on) in all.on.iter().enumerate() {
@@ -175,6 +178,8 @@ fn commands(asks: &Asks) -> bool {
 
 /// What an item after the entries does.
 enum More {
+    /// Of [`All::loaders`].
+    Loader(usize),
     Program(usize),
     /// psboot's Linux, to open this, and what a person calls it.
     Open(&'static str, &'static str),
@@ -194,6 +199,11 @@ fn more(s: &Shown, alone: bool) -> Vec<(Item, More)> {
     let mut v = vec![];
     if s.all.locked && !alone {
         v.push((item("", "Unlock encrypted volumes", "locked"), More::Open(open::UNLOCK, "the encrypted volumes")));
+    }
+    for (n, f) in s.all.loaders.iter().enumerate() {
+        let l = &f.loader;
+        let os = if l.icon == "windows" { Os::Windows } else { Os::None };
+        v.push((Item { root: f.disk.clone(), os, ..item(&l.id, &l.title, &l.icon) }, More::Loader(n)));
     }
     for (n, (source, _)) in s.programs.iter().enumerate() {
         let Some((title, icon)) = programs::shown(&source.name) else { continue };
@@ -268,6 +278,8 @@ impl ui::Keys for Keys<'_> {
 enum Pick {
     /// The entry of this row.
     Boot(usize),
+    /// Of [`All::loaders`].
+    Loader(usize),
     Program(usize),
     /// As [`More::Open`], and the name of the entry it is of or was on ([`Up::name`]).
     Open(&'static str, &'static str, Option<String>),
@@ -378,6 +390,15 @@ pub(super) unsafe fn show(
                 }
                 continue;
             }
+            Pick::Loader(n) => {
+                let f = &s.all.loaders[n];
+                let title = &f.loader.title;
+                say(&format!("Restarting for {title}"));
+                let why = unsafe { loaders::start(st, bs, asks, f.dev, &f.loader) };
+                ui::tell(TITLE, &format!("Cannot start {title}"), &why);
+                resume = Resume { on: Some(f.loader.id.clone()), ..Default::default() };
+                continue;
+            }
             Pick::Boot(row) => s.rows[row].at,
             Pick::Program(n) => (s.all.on.len(), n),
         };
@@ -454,7 +475,7 @@ unsafe fn booted(
     }
     // Files are closed before it starts.
     drop(s.all.volumes);
-    let c = Chosen { options, machine, esp, on, at, ids };
+    let c = Chosen { options, machine, esp, on, at, ids, loader: None };
     let came = unsafe { start(st, bs, asks, c, &ready) }.inspect_err(|_| unsafe { ready.forget(bs) });
     let _ = unsafe { (bs.set_watchdog_timer)(0, WATCHDOG.1, 0, null()) };
     came
@@ -516,7 +537,8 @@ impl Up<'_> {
 
     /// What item `i` of the menu goes by, whatever comes or goes before it.
     fn named(&self, groups: &[ui::Group], items: &[Item], i: usize) -> String {
-        groups.get(i).map_or_else(|| items[i].title.clone(), |g| self.name(g.head))
+        let of = |i: &Item| if i.id.is_empty() { i.title.clone() } else { i.id.clone() };
+        groups.get(i).map_or_else(|| of(&items[i]), |g| self.name(g.head))
     }
 
     /// A drive or a pad came or went.
@@ -532,8 +554,8 @@ impl Up<'_> {
     fn default(&self) -> Result<usize, String> {
         let All { on, order, default, .. } = &self.s.all;
         let row = |at| self.s.rows.iter().position(|r| r.at == at).unwrap_or(0);
-        match self.s.all.pick(&self.s.programs, &self.asks.choice(self.asks.words(), None)) {
-            Some((n, at)) if n == on.len() => Err(self.s.programs[at].0.name.clone()),
+        match self.s.all.pick(&self.s.auto, &self.asks.choice(self.asks.words(), None)) {
+            Some((n, at)) if n == on.len() => Err(besides(&self.s.all.loaders, &self.s.auto).swap_remove(at).0.name),
             Some(at) => Ok(row(at)),
             None => Ok(order.first().map_or(0, |&n| row((n, *default)))),
         }
@@ -564,6 +586,7 @@ impl Up<'_> {
         kinds.extend(entries[groups.len()..].iter().map(ui::kind));
         let of = |i: usize| match (groups.get(i), does.get(i.wrapping_sub(groups.len()))) {
             (Some(g), _) => Pick::Boot(g.head),
+            (_, Some(More::Loader(n))) => Pick::Loader(*n),
             (_, Some(More::Program(n))) => Pick::Program(*n),
             (_, Some(More::Open(..))) if self.asks.alone.is_some() => self.advanced(),
             (_, Some(More::Open(what, title))) => Pick::Open(what, title, None),
