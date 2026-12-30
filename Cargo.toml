@@ -28,6 +28,7 @@ psboot-mklive = { path = "crates/lib/psboot-mklive" }
 psboot-net = { path = "crates/lib/psboot-net" }
 psboot-ui = { path = "crates/loader/psboot-ui", default-features = false }
 psboot-json = { path = "crates/lib/psboot-json" }
+psboot-luks = { path = "crates/lib/psboot-luks" }
 psboot-logo = { path = "crates/lib/psboot-logo" }
 psboot-bootcfg = { path = "crates/lib/psboot-bootcfg" }
 psboot-plugin = { path = "crates/loader/psboot-plugin" }
