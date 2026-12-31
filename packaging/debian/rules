@@ -1,0 +1,30 @@
+#!/usr/bin/make -f
+include /usr/share/dpkg/architecture.mk
+A := $(DEB_HOST_ARCH)
+
+%:
+	dh $@
+
+# Not its sweep of *.orig, *.bak and more: cargo checks every file of a vendored crate.
+override_dh_clean:
+	dh_clean -X/
+
+# The images, plugins and static programs as psboot's build makes them, from sources that stay as they are.
+override_dh_update_autotools_config override_dh_autoreconf override_dh_auto_configure override_dh_auto_test override_dh_auto_clean override_dh_strip override_dh_dwz override_dh_makeshlibs override_dh_shlibdeps:
+
+# Without Debian's flags: psboot's kernel, EFI and Windows programs have their own, and RUSTFLAGS would replace
+# .cargo/config.toml's.
+override_dh_auto_build:
+	unset CFLAGS CPPFLAGS CXXFLAGS LDFLAGS ASFLAGS RUSTFLAGS; bash packaging/build.sh $(DEB_HOST_GNU_CPU) $(shell nproc) "@BUILD@" rustc-$(A) cargo-$(A) std-$(A) std-musl-$(A) rust-src
+
+override_dh_auto_install:
+	sh packaging/install.sh $(DEB_HOST_GNU_CPU) tools debian/psboot
+	sh packaging/install.sh $(DEB_HOST_GNU_CPU) images debian/psboot-images
+
+override_dh_installdocs:
+	dh_installdocs work/release/LICENSES
+	dh_installdocs -ppsboot README.md docs licenses/musl
+	dh_installdocs -ppsboot-images licenses
+
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start

@@ -13,25 +13,22 @@ makedepends=(bc bison cpio flex git gnupg kmod libelf musl openssl pahole perl p
 options=(!strip !debug !buildflags !makeflags !lto)
 _commit=@COMMIT@
 _build=@BUILD@
+# Rust is rust-toolchain.toml's, since Arch's moves on between two releases. arm64's is for the Debian package: the Open
+# Build Service gets what this file and psboot.spec have by address.
 source=(@SOURCES@)
 sha256sums=(@SUMS@)
-noextract=(@KERNEL@)
+noextract=("@FILE@.orig-linux.tar.xz" "@FILE@.orig-"{rustc,cargo,std,std-musl}-arm64.tar.xz)
 
 prepare() {
-    # psboot's own Rust, as rust-toolchain.toml names it: Arch's moves on between two releases.
-    local c
-    for c in "$srcdir"/{rustc,cargo,rust-std,rust-src}-[0-9]*/install.sh; do
-        "$c" --prefix="$srcdir/rust" --disable-ldconfig > /dev/null
-    done
     cd "psboot-$_commit"
     ln -sfn ../vendor ../sources ../openssl-*/ ../libnl-*/ ../musl-*/ .
-    ln -sf "$srcdir/@KERNEL@" ../sources/
+    ln -sf "$srcdir/@FILE@.orig-linux.tar.xz" ../sources/@KERNEL@
 }
 
 build() {
-    export PATH="$srcdir/rust/bin:$PATH"
     cd "psboot-$_commit"
-    bash packaging/build.sh x86_64 "$(nproc)" "$_build"
+    bash packaging/build.sh x86_64 "$(nproc)" "$_build" \
+        "$srcdir"/{rustc,cargo,rust-std}-[0-9]*-x86_64-unknown-linux-*/ "$srcdir"/rust-src-[0-9]*/
 }
 
 package_psboot() {

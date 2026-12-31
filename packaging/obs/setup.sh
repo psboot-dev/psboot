@@ -25,6 +25,8 @@ Fedora_Rawhide x86_64,aarch64 Fedora:Rawhide/standard
 EL_9 x86_64,aarch64 Fedora:EPEL:9/standard AlmaLinux:9/standard
 EL_10 x86_64,aarch64 Fedora:EPEL:10/standard AlmaLinux:10/standard
 Arch x86_64 Arch:Extra/standard
+Debian_13 x86_64,aarch64 Debian:13/standard
+xUbuntu_26.04 x86_64,aarch64 Ubuntu:26.04/universe
 E2
 }
 

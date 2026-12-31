@@ -7,6 +7,8 @@
 # And these from the tree, for the bundled() Provides: kernel/version, build/versions.
 %global kernel 0
 %global kernel_major 0
+# The sources' names, Debian's: psboot_<version>.orig-<what>.tar.<gz|xz>.
+%global file psboot_0
 %global wpa_supplicant 0
 %global busybox 0000000
 %global dropbear 0000000
@@ -43,14 +45,14 @@ Summary:        Boot loader that is a small Linux: boot menu, unified kernel ima
 # psboot-build's keyboard layouts (xkeyboard-config's licences).
 License:        Apache-2.0 AND MIT AND HPND AND HPND-sell-variant AND X11 AND X11-distribute-modifications-variant AND MIT-open-group AND xkeyboard-config-Zinoviev AND (Apache-2.0 WITH LLVM-exception) AND (MIT OR Apache-2.0) AND (0BSD OR MIT OR Apache-2.0) AND (MIT OR Zlib OR Apache-2.0) AND (Unlicense OR MIT)
 URL:            https://github.com/psboot-dev/psboot
-Source0:        psboot-%{commit}.tar.gz
-Source1:        psboot-%{commit}-vendor.tar.xz
-Source2:        psboot-%{commit}-sources.tar
+Source0:        %{file}.orig.tar.gz
+Source1:        %{file}.orig-vendor.tar.xz
+Source2:        %{file}.orig-sources.tar.gz
 # By their address the two large ones: the Open Build Service gets them there.
-Source3:        https://github.com/openssl/openssl/releases/download/openssl-%{openssl}/openssl-%{openssl}.tar.gz
-Source4:        libnl-%{libnl}.tar.gz
-Source5:        musl-%{musl}.tar.gz
-Source6:        https://cdn.kernel.org/pub/linux/kernel/v%{kernel_major}.x/linux-%{kernel}.tar.xz
+Source3:        https://github.com/openssl/openssl/releases/download/openssl-%{openssl}/openssl-%{openssl}.tar.gz#/%{file}.orig-openssl.tar.gz
+Source4:        %{file}.orig-libnl.tar.gz
+Source5:        %{file}.orig-musl.tar.gz
+Source6:        https://cdn.kernel.org/pub/linux/kernel/v%{kernel_major}.x/linux-%{kernel}.tar.xz#/%{file}.orig-linux.tar.xz
 ExclusiveArch:  x86_64 aarch64
 
 BuildRequires:  cargo rust rust-src lld
@@ -107,10 +109,10 @@ echo "fc51ca7196f1a3f5fdf6ffd3864b50f4f9c02333be28be4eeca057e103c0dd18  %{SOURCE
 echo "%{musl_sha512}  %{SOURCE5}" | sha512sum -c
 %setup -q -n psboot-%{commit} -a 1 -a 2 -a 3 -a 4 -a 5
 # build/kernel.sh checks it by kernel.org's signature.
-ln -s %{SOURCE6} sources/
+ln -s %{SOURCE6} sources/linux-%{kernel}.tar.xz
 
 %build
-bash packaging/build.sh %{_arch} %{_smp_build_ncpus} %{build_id}
+bash packaging/build.sh %{_arch} %{_smp_build_ncpus} "%{build_id}"
 
 %install
 sh packaging/install.sh %{_arch} tools %{buildroot}

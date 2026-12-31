@@ -1,7 +1,8 @@
 name: rpm
 
 # packaging/ on the distributions: the RPMs on Fedora as COPR builds them, the source RPM, then rpmbuild from it (cargo
-# offline, PSBOOT_SOURCES), and on EL; the packages on Arch.
+# offline, PSBOOT_SOURCES), and on EL; the packages on
+# Arch, Debian and Ubuntu, those without network.
 # For changes of what the spec's build runs, the crates' code aside; COPR builds release tags. Before a release, run
 # this by hand on main: release.yml requires it on the tagged commit, and asks COPR for the build (its copr job).
 on:
@@ -62,6 +63,46 @@ jobs:
           rpm -i out/*.src.rpm
           dnf -y -q builddep ~/rpmbuild/SPECS/psboot.spec
           rpmbuild -bb ~/rpmbuild/SPECS/psboot.spec
+
+  deb:
+    name: deb (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # One of each architecture.
+        include:
+          - image: debian:trixie
+            runner: ubuntu-26.04
+          - image: ubuntu:26.04
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The source package
+        run: |
+          sh .github/rust.sh
+          PATH="$HOME/.cargo/bin:$PATH" sh packaging/source.sh out
+          cat out/psboot.dsc
+      - name: Build, without network
+        run: |
+          docker run -d --name build -v "$PWD/out:/out" -w /out -e DEBIAN_FRONTEND=noninteractive "docker.io/library/${{ matrix.image }}" sleep infinity
+          docker exec build sh -c 'apt-get update -qq && apt-get install -y -qq dpkg-dev > /dev/null &&
+            apt-get build-dep -y -qq ./psboot.dsc > /dev/null'
+          docker network disconnect bridge build
+          docker exec build dpkg-source --no-check -x psboot.dsc /build
+          docker exec -w /build build dpkg-buildpackage -b -us -uc
+          docker exec build sh -c 'cp /*.deb /out/'
+      - name: They install, with the units disabled, and psbootctl runs
+        run: |
+          docker network connect bridge build
+          docker exec build sh -c 'apt-get install -y -qq ./*.deb > /dev/null && psbootctl --help > /dev/null &&
+            ls -lL /usr/lib/psboot/psboot.efi && ! ls /etc/systemd/system/*/psboot-* 2> /dev/null'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb-${{ matrix.runner }}
+          path: out/*.deb
+          compression-level: 0
 
   arch:
     runs-on: ubuntu-26.04

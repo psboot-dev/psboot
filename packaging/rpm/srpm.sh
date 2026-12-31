@@ -6,5 +6,5 @@ mkdir -p "$1"
 out=$(realpath "$1")
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
-sh "$(dirname "$0")/../source.sh" "$t"
+sh "$(dirname "$0")/../source.sh" "$t" rpm
 rpmbuild -bs --define "_sourcedir $t" --define "_srcrpmdir $out" "$t/psboot.spec"
