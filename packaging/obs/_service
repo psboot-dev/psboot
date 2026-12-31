@@ -6,6 +6,6 @@
     <param name="extract">psboot/*</param>
     <param name="version">0</param>
   </service>
-  <!-- The sources that psboot.spec has by their address. -->
+  <!-- The sources that psboot.spec and rust.spec have by their address. -->
   <service name="download_files"/>
 </services>

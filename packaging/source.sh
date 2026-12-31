@@ -84,26 +84,25 @@ sed -e "s/^%global commit .*/%global commit $commit/" -e "s/^%global snapshot .*
     "$here/rpm/psboot.spec" > "$out/psboot.spec"
 [ "${2:-}" != rpm ] || exit 0
 
-# Rust, of the two architectures.
+# Rust, of the two architectures. rust.spec is only their addresses: the Open Build Service's download_files reads every
+# spec file, but no PKGBUILD that another service made, and builds the one with the package's name.
+printf 'Name: rust\nVersion: %s\nRelease: 0\nSummary: Rust\nLicense: MIT\n' "$rust" > "$out/rust.spec"
+i=0
 while read -r sum what n; do
     curl -sSfL "https://static.rust-lang.org/dist/$n" -o "$out/$file.orig-$what.tar.xz"
     echo "$sum  $out/$file.orig-$what.tar.xz" | sha256sum -c --quiet
+    echo "Source$i: https://static.rust-lang.org/dist/$n#/$file.orig-$what.tar.xz" >> "$out/rust.spec"
+    i=$((i + 1))
 done < "$here/rust.sums"
 
 # Arch's: a prerelease is 0.2.0pre.4, a commit after it 0.2.0pre.4.r<build id>, as vercmp sorts them.
 sources='' sums=''
 for f in "$out/$file".orig*; do
-    n=${f##*/} what=${f##*.orig-} at=''
-    what=${what%.tar.*}
-    case "$what" in
-    linux) at=https://cdn.kernel.org/pub/linux/kernel/v${kernel%%.*}.x/linux-$kernel.tar.xz ;;
-    openssl) at=https://github.com/openssl/openssl/releases/download/openssl-$o/openssl-$o.tar.gz ;;
-    *) at=$(awk -v w="$what" '$2 == w { print "https://static.rust-lang.org/dist/" $3 }' "$here/rust.sums") ;;
-    esac
-    sources="$sources${sources:+ }$n${at:+::$at}" sums="$sums${sums:+ }$(sha256sum < "$f" | cut -d' ' -f1)"
+    case "$f" in *-arm64.tar.xz) continue ;; esac
+    sources="$sources${sources:+ }${f##*/}" sums="$sums${sums:+ }$(sha256sum < "$f" | cut -d' ' -f1)"
 done
 sed -e "s/@PKGVER@/$(echo "$release" | tr -d -)${build:+.r$build}/" -e "s/@COMMIT@/$commit/" -e "s/@BUILD@/$build/" \
-    -e "s/@KERNEL@/linux-$kernel.tar.xz/" -e "s/@FILE@/$file/" -e "s|@SOURCES@|$sources|" -e "s/@SUMS@/$sums/" \
+    -e "s/@KERNEL@/linux-$kernel.tar.xz/" -e "s/@FILE@/$file/" -e "s/@SOURCES@/$sources/" -e "s/@SUMS@/$sums/" \
     "$here/arch/PKGBUILD" > "$out/PKGBUILD"
 
 # Debian's and Ubuntu's: dpkg-source would unpack all of it to say the same.

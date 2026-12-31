@@ -13,11 +13,10 @@ makedepends=(bc bison cpio flex git gnupg kmod libelf musl openssl pahole perl p
 options=(!strip !debug !buildflags !makeflags !lto)
 _commit=@COMMIT@
 _build=@BUILD@
-# Rust is rust-toolchain.toml's, since Arch's moves on between two releases. arm64's is for the Debian package: the Open
-# Build Service gets what this file and psboot.spec have by address.
+# Rust is rust-toolchain.toml's, since Arch's moves on between two releases.
 source=(@SOURCES@)
 sha256sums=(@SUMS@)
-noextract=("@FILE@.orig-linux.tar.xz" "@FILE@.orig-"{rustc,cargo,std,std-musl}-arm64.tar.xz)
+noextract=("@FILE@.orig-linux.tar.xz")
 
 prepare() {
     cd "psboot-$_commit"
