@@ -1,0 +1,11 @@
+<services>
+  <service name="obs_scm">
+    <param name="scm">git</param>
+    <param name="url">https://github.com/psboot-dev/psboot.git</param>
+    <param name="revision">@BRANCH@</param>
+    <param name="extract">psboot/*</param>
+    <param name="version">0</param>
+  </service>
+  <!-- The sources that psboot.spec has by their address. -->
+  <service name="download_files"/>
+</services>

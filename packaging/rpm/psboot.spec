@@ -1,4 +1,4 @@
-# packaging/rpm/srpm.sh fills these four in from git: the commit, its time and hash, the last release (the workspace's
+# packaging/source.sh fills these four in from git: the commit, its time and hash, the last release (the workspace's
 # version) and whether the commit is that release's own tag.
 %global commit 0000000000000000000000000000000000000000
 %global snapshot 197001010000g0000000
@@ -6,6 +6,7 @@
 %global tagged 0
 # And these from the tree, for the bundled() Provides: kernel/version, build/versions.
 %global kernel 0
+%global kernel_major 0
 %global wpa_supplicant 0
 %global busybox 0000000
 %global dropbear 0000000
@@ -13,7 +14,7 @@
 %global libnl 3.12.0
 %global musl 1.2.6
 %global musl_sha512 1adad96eddb3a2eb0cacb3e363b0046568925fcdd75cf8b0503f2139df1f693d64730779ca0ce8131b7624ab2d37f4247bb1d3393c523de6e30d2b1d7732555c
-# Rusts besides srpm.sh's whose std crates (-Z build-std) it vendors too, EL's:
+# Rusts besides source.sh's whose std crates (-Z build-std) it vendors too, EL's:
 # <version>:<sha256 of rust-src-<version>.tar.xz>.
 %global std_rusts 1.97.1:e9a1e616d04c6845895c827a178b9227f7c7199f3f4a80af81ab3aff7b80156b
 %global shortcommit %(c=%{commit}; echo ${c:0:7})
@@ -43,11 +44,13 @@ Summary:        Boot loader that is a small Linux: boot menu, unified kernel ima
 License:        Apache-2.0 AND MIT AND HPND AND HPND-sell-variant AND X11 AND X11-distribute-modifications-variant AND MIT-open-group AND xkeyboard-config-Zinoviev AND (Apache-2.0 WITH LLVM-exception) AND (MIT OR Apache-2.0) AND (0BSD OR MIT OR Apache-2.0) AND (MIT OR Zlib OR Apache-2.0) AND (Unlicense OR MIT)
 URL:            https://github.com/psboot-dev/psboot
 Source0:        psboot-%{commit}.tar.gz
-Source1:        psboot-%{commit}-vendor.tar.gz
+Source1:        psboot-%{commit}-vendor.tar.xz
 Source2:        psboot-%{commit}-sources.tar
-Source3:        openssl-%{openssl}.tar.gz
+# By their address the two large ones: the Open Build Service gets them there.
+Source3:        https://github.com/openssl/openssl/releases/download/openssl-%{openssl}/openssl-%{openssl}.tar.gz
 Source4:        libnl-%{libnl}.tar.gz
 Source5:        musl-%{musl}.tar.gz
+Source6:        https://cdn.kernel.org/pub/linux/kernel/v%{kernel_major}.x/linux-%{kernel}.tar.xz
 ExclusiveArch:  x86_64 aarch64
 
 BuildRequires:  cargo rust rust-src lld
@@ -62,7 +65,7 @@ BuildRequires:  gnupg2 git-core kmod cpio zstd xz zip pkgconf-pkg-config systemd
 Requires:       kmod
 Recommends:     %{name}-images = %{version}-%{release}
 Recommends:     busybox
-# srpm.sh: the crates of psbootctl and psboot-build
+# source.sh: the crates of psbootctl and psboot-build
 %if 0%{?rhel} == 9
 Provides:       bundled(musl) = %{musl}
 %endif
@@ -90,7 +93,7 @@ Provides:       bundled(dropbear) = 0^git%{dropbear_short}
 %if 0%{?rhel} == 9
 Provides:       bundled(musl) = %{musl}
 %endif
-# srpm.sh: the crates of psboot, its plugins, stub and winpe
+# source.sh: the crates of psboot, its plugins, stub and winpe
 
 %description images
 psboot as it goes on an ESP, in /usr/lib/psboot: psboot.efi, its Linux
@@ -103,6 +106,8 @@ echo "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  %{SOURCE
 echo "fc51ca7196f1a3f5fdf6ffd3864b50f4f9c02333be28be4eeca057e103c0dd18  %{SOURCE4}" | sha256sum -c
 echo "%{musl_sha512}  %{SOURCE5}" | sha512sum -c
 %setup -q -n psboot-%{commit} -a 1 -a 2 -a 3 -a 4 -a 5
+# build/kernel.sh checks it by kernel.org's signature.
+ln -s %{SOURCE6} sources/
 mkdir -p .cargo-home
 cat > .cargo-home/config.toml <<EOT
 [source.crates-io]

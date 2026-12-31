@@ -183,3 +183,13 @@ jobs:
             exit 1
           fi
           curl -sSf --retry 3 -X POST "$url"
+
+  # The Open Build Service builds the same release; COPR's project ends once its users had a release to move over.
+  obs:
+    needs: [version, release]
+    if: github.event_name == 'push' || inputs.release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/obs.yml
+    secrets:
+      OBS_TOKEN: ${{ secrets.OBS_TOKEN }}
