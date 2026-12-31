@@ -63,7 +63,7 @@ jobs:
               exit 1
             fi
             # rpm.yml's matrix: it runs on main by hand (Actions, rpm, Run workflow).
-            for check in "rpm (ubuntu-26.04)" "rpm (ubuntu-26.04-arm)" arch; do
+            for check in "rpm (ubuntu-26.04)" "rpm (ubuntu-26.04-arm)" arch "deb (debian:trixie)" "deb (ubuntu:26.04)"; do
               ok="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" -f check_name="$check" \
                 --jq '[.check_runs[] | select(.conclusion == "success")] | length')"
               if [ "$ok" = 0 ]; then

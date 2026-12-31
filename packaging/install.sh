@@ -29,12 +29,16 @@ text() { # <name> <archive in sources/> <files in it>
     tar -xf "sources/$a" -C "$l/$n" --strip-components=1 "$@"
 }
 k=linux-$(cat kernel/version) w=wpa_supplicant-$(ver wpa_supplicant) d=dropbear-$(ver dropbear) b=busybox-$(ver busybox)
-text linux "$k.tar.xz" "$k/COPYING" "$k/LICENSES/preferred/GPL-2.0" "$k/LICENSES/exceptions/Linux-syscall-note"
+if [ -d linux ]; then
+    install -Dm644 -t "$l/linux" linux/COPYING linux/LICENSES/preferred/GPL-2.0 linux/LICENSES/exceptions/Linux-syscall-note
+else
+    text linux "$k.tar.xz" "$k/COPYING" "$k/LICENSES/preferred/GPL-2.0" "$k/LICENSES/exceptions/Linux-syscall-note"
+fi
 text wpa_supplicant "$w.tar.gz" "$w/COPYING"
 text dropbear "$d.tar.gz" "$d/LICENSE"
 text busybox "$b.tar.gz" "$b/LICENSE"
-install -Dm644 -t "$l/openssl" openssl-*/LICENSE.txt
-install -Dm644 -t "$l/libnl" libnl-*/COPYING
-install -Dm644 -t "$l/musl" musl-*/COPYRIGHT
+install -Dm644 -t "$l/openssl" openssl*/LICENSE.txt
+install -Dm644 -t "$l/libnl" libnl*/COPYING
+install -Dm644 -t "$l/musl" musl*/COPYRIGHT
 install -Dm644 -t "$l/inter" crates/loader/psboot-ui/fonts/OFL.txt
 install -Dm644 -t "$l/terminus" crates/loader/psboot-ui/fonts/terminus/OFL.txt

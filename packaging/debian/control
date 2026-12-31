@@ -1,0 +1,26 @@
+Source: psboot
+Section: admin
+Priority: optional
+Maintainer: psboot <285361+eseiker@users.noreply.github.com>
+Homepage: https://github.com/psboot-dev/psboot
+Rules-Requires-Root: no
+Build-Depends: debhelper-compat (= 13), bc, bison, cpio, flex, git, kmod, libelf-dev, libssl-dev, musl-tools, openssl,
+ perl, pkgconf, python3, xz-utils, zip, zstd
+Standards-Version: 4.7.0
+
+Package: psboot
+Architecture: amd64 arm64
+Depends: kmod
+Recommends: psboot-images (= ${binary:Version}), busybox-static
+Description: Boot loader that is a small Linux: psbootctl and psboot-build
+ psboot finds Boot Loader Specification entries and unified kernel images on
+ local disks and starts the chosen one with kexec. This package has psbootctl,
+ which installs psboot on the ESP and manages its settings, psboot-build, and
+ the optional systemd units. Nothing is installed on the ESP and the units stay
+ disabled until you enable them.
+
+Package: psboot-images
+Architecture: amd64 arm64
+Description: Boot loader that is a small Linux: the images and plugins
+ psboot as it goes on an ESP, in /usr/lib/psboot. The images are not signed for
+ Secure Boot.

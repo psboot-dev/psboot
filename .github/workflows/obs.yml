@@ -41,8 +41,9 @@ jobs:
           TOKEN: ${{ secrets.OBS_TOKEN }}
         run: |
           export GIT_INDEX_FILE="$RUNNER_TEMP/index"
-          # Without those the service gets by their address: GitHub takes no file over 100 MB.
-          GIT_WORK_TREE="$PWD/source" git -C source add -A -- . ':!psboot/linux-*.tar.xz' ':!psboot/openssl-*.tar.gz'
+          # Without what the service gets by its address, in psboot.spec or the PKGBUILD: GitHub takes no file over 100 MB.
+          GIT_WORK_TREE="$PWD/source" git -C source add -A -- . \
+            ':!*.orig-linux.*' ':!*.orig-openssl.*' ':!*.orig-rustc-*' ':!*.orig-cargo-*' ':!*std-*' ':!*.orig-rust-src.*'
           tree="$(git write-tree)"
           commit="$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit-tree -m "packaging of ${GITHUB_SHA::12}" "$tree")"
