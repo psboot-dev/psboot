@@ -41,7 +41,7 @@ jobs:
           TOKEN: ${{ secrets.OBS_TOKEN }}
         run: |
           export GIT_INDEX_FILE="$RUNNER_TEMP/index"
-          # Without what the service gets by its address, in psboot.spec or the PKGBUILD: GitHub takes no file over 100 MB.
+          # Without what the service gets by its address, in psboot.spec or rust.spec: GitHub takes no file over 100 MB.
           GIT_WORK_TREE="$PWD/source" git -C source add -A -- . \
             ':!*.orig-linux.*' ':!*.orig-openssl.*' ':!*.orig-rustc-*' ':!*.orig-cargo-*' ':!*std-*' ':!*.orig-rust-src.*'
           tree="$(git write-tree)"
