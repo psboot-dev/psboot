@@ -1,0 +1,14 @@
+Name: rust
+Version: 1.100.1
+Release: 0
+Summary: Rust
+License: MIT
+Source0: https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz#/psboot_0.2.0~pre.4+202612312345g43bb3a5.orig-rustc-amd64.tar.xz
+Source1: https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz#/psboot_0.2.0~pre.4+202612312345g43bb3a5.orig-cargo-amd64.tar.xz
+Source2: https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz#/psboot_0.2.0~pre.4+202612312345g43bb3a5.orig-std-amd64.tar.xz
+Source3: https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-musl.tar.xz#/psboot_0.2.0~pre.4+202612312345g43bb3a5.orig-std-musl-amd64.tar.xz
+Source4: https://static.rust-lang.org/dist/rustc-1.100.1-aarch64-unknown-linux-gnu.tar.xz#/psboot_0.2.0~pre.4+202612312345g43bb3a5.orig-rustc-arm64.tar.xz
+Source5: https://static.rust-lang.org/dist/cargo-1.100.1-aarch64-unknown-linux-gnu.tar.xz#/psboot_0.2.0~pre.4+202612312345g43bb3a5.orig-cargo-arm64.tar.xz
+Source6: https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz#/psboot_0.2.0~pre.4+202612312345g43bb3a5.orig-std-arm64.tar.xz
+Source7: https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz#/psboot_0.2.0~pre.4+202612312345g43bb3a5.orig-std-musl-arm64.tar.xz
+Source8: https://static.rust-lang.org/dist/rust-src-1.100.1.tar.xz#/psboot_0.2.0~pre.4+202612312345g43bb3a5.orig-rust-src.tar.xz
