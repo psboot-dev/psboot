@@ -1,0 +1,54 @@
+# Maintainer: psboot <https://github.com/psboot-dev/psboot>
+# packaging/source.sh fills in what stands between @.
+pkgbase=psboot
+pkgname=(psboot psboot-images)
+pkgver=@PKGVER@
+pkgrel=1
+pkgdesc='Boot loader that is a small Linux: boot menu, unified kernel images, plugins'
+arch=(x86_64)
+url=https://github.com/psboot-dev/psboot
+license=(Apache-2.0)
+makedepends=(bc bison cpio flex git gnupg kmod libelf musl openssl pahole perl python xz zip zstd)
+# The images, plugins and static programs as psboot's build makes them.
+options=(!strip !debug !buildflags !makeflags !lto)
+_commit=@COMMIT@
+_build=@BUILD@
+source=(@SOURCES@)
+sha256sums=(@SUMS@)
+noextract=(@KERNEL@)
+
+prepare() {
+    # psboot's own Rust, as rust-toolchain.toml names it: Arch's moves on between two releases.
+    local c
+    for c in "$srcdir"/{rustc,cargo,rust-std,rust-src}-[0-9]*/install.sh; do
+        "$c" --prefix="$srcdir/rust" --disable-ldconfig > /dev/null
+    done
+    cd "psboot-$_commit"
+    ln -sfn ../vendor ../sources ../openssl-*/ ../libnl-*/ ../musl-*/ .
+    ln -sf "$srcdir/@KERNEL@" ../sources/
+}
+
+build() {
+    export PATH="$srcdir/rust/bin:$PATH"
+    cd "psboot-$_commit"
+    bash packaging/build.sh x86_64 "$(nproc)" "$_build"
+}
+
+package_psboot() {
+    pkgdesc+=': psbootctl and psboot-build'
+    depends=(kmod psboot-images)
+    optdepends=('busybox: for images made with psboot-build')
+    cd "psboot-$_commit"
+    sh packaging/install.sh x86_64 tools "$pkgdir"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/psboot" work/release/LICENSES
+    cp -r licenses/musl "$pkgdir/usr/share/licenses/psboot/"
+}
+
+package_psboot-images() {
+    pkgdesc+=': the images and plugins'
+    license=(LicenseRef-psboot-images)
+    cd "psboot-$_commit"
+    sh packaging/install.sh x86_64 images "$pkgdir"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/psboot-images" work/release/LICENSES
+    cp -r licenses/. "$pkgdir/usr/share/licenses/psboot-images/"
+}

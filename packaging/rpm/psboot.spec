@@ -108,65 +108,13 @@ echo "%{musl_sha512}  %{SOURCE5}" | sha512sum -c
 %setup -q -n psboot-%{commit} -a 1 -a 2 -a 3 -a 4 -a 5
 # build/kernel.sh checks it by kernel.org's signature.
 ln -s %{SOURCE6} sources/
-mkdir -p .cargo-home
-cat > .cargo-home/config.toml <<EOT
-[source.crates-io]
-replace-with = "vendored"
-[source.vendored]
-directory = "$PWD/vendor"
-[net]
-offline = true
-EOT
 
 %build
-# No git above this tree names the build: a release has none.
-export CARGO_HOME=$PWD/.cargo-home PSBOOT_SOURCES=$PWD/sources PSBOOT_JOBS=%{_smp_build_ncpus} PSBOOT_BUILD_ID=%{build_id}
-export GIT_CEILING_DIRECTORIES=$PWD
-RUSTC_BOOTSTRAP=1 cargo metadata -q --locked --format-version 1 > /dev/null \
-    --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml" ||
-    { echo "std's crates of $(rustc -V) are not vendored: add its version to std_rusts" >&2; exit 1; }
-%if 0%{?rhel} == 9
-(cd musl-%{musl} && ./configure -q --prefix="$PWD/../musl" --disable-shared && make -s -j%{_smp_build_ncpus} &&
-    make -s install)
-export PATH=$PWD/musl/bin:$PATH
-%endif
-# OpenSSL and libnl for the static wpa_supplicant: Fedora has neither as a static library.
-s=$PWD/static
-(cd openssl-%{openssl} && ./Configure --prefix="$s" --libdir=lib no-shared no-tests no-docs &&
-    make -s -j%{_smp_build_ncpus} && make -s install_sw)
-(cd libnl-%{libnl} && ./configure -q --prefix="$s" --disable-shared --enable-static --disable-cli &&
-    make -s -j%{_smp_build_ncpus} && make -s install)
-PKG_CONFIG_PATH=$s/lib/pkgconfig CPATH=$s/include LIBRARY_PATH=$s/lib bash build/hostap.sh work/hostap
-bash build/kernel.sh work/kernel
-PSBOOT_HOSTAP=work/hostap sh build/psboot.sh %{_arch} work/kernel work/release
+bash packaging/build.sh %{_arch} %{_smp_build_ncpus} %{build_id}
 
 %install
-r=target/%{_arch}-unknown-linux-musl/release
-install -Dm755 -t %{buildroot}%{_bindir} $r/psbootctl $r/psboot-build
-install -Dm644 -t %{buildroot}%{_unitdir} crates/tools/psbootctl/rootfs/usr/lib/systemd/system/*.service
-install -d %{buildroot}%{_prefix}/lib/psboot
-cp -a work/release/. %{buildroot}%{_prefix}/lib/psboot/
-rm %{buildroot}%{_prefix}/lib/psboot/psbootctl-%{_arch}
-# The two files, not the one of both.
-rm %{buildroot}%{_prefix}/lib/psboot/psboot-%{_arch}.efi
-ln -s psboot-%{_arch}-stub.efi %{buildroot}%{_prefix}/lib/psboot/psboot.efi
-# The licence texts of what the images bundle, a directory each.
-l=licenses
-mkdir -p $l/linux $l/wpa_supplicant $l/dropbear $l/busybox $l/openssl $l/libnl $l/musl $l/inter $l/terminus
-k=linux-$(cat kernel/version)
-tar -xJf sources/$k.tar.xz -C $l/linux --strip-components=1 \
-    $k/COPYING $k/LICENSES/preferred/GPL-2.0 $k/LICENSES/exceptions/Linux-syscall-note
-w=wpa_supplicant-$(awk '$1 == "wpa_supplicant" { print $2 }' build/versions)
-tar -xzf sources/$w.tar.gz -C $l/wpa_supplicant --strip-components=1 $w/COPYING
-d=dropbear-$(awk '$1 == "dropbear" { print $2 }' build/versions)
-tar -xzf sources/$d.tar.gz -C $l/dropbear --strip-components=1 $d/LICENSE
-b=busybox-$(awk '$1 == "busybox" { print $2 }' build/versions)
-tar -xzf sources/$b.tar.gz -C $l/busybox --strip-components=1 $b/LICENSE
-cp openssl-%{openssl}/LICENSE.txt $l/openssl/
-cp libnl-%{libnl}/COPYING $l/libnl/
-cp musl-%{musl}/COPYRIGHT $l/musl/
-cp crates/loader/psboot-ui/fonts/OFL.txt $l/inter/
-cp crates/loader/psboot-ui/fonts/terminus/OFL.txt $l/terminus/
+sh packaging/install.sh %{_arch} tools %{buildroot}
+sh packaging/install.sh %{_arch} images %{buildroot}
 
 %post
 %systemd_post psboot-bless.service psboot-health.service psboot-update.service

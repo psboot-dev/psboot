@@ -1,7 +1,8 @@
 #!/bin/sh
-# psboot's source package from this checkout's HEAD, for a build without network: psboot.spec, filled in, and its
-# sources in <outdir>. They are the tree, its crates vendored, build/sources.sh's downloads, the OpenSSL and libnl that
-# wpa_supplicant links statically, and musl (for EL 9, which has no musl-gcc).
+# psboot's source package from this checkout's HEAD, for a build without network: psboot.spec and Arch's PKGBUILD,
+# filled in, and their sources in <outdir>. They are the tree, its crates vendored, build/sources.sh's downloads, the
+# OpenSSL and libnl that wpa_supplicant links statically, and musl (for EL 9, which has no musl-gcc). Arch's Rust is not
+# among them: the PKGBUILD has its address.
 # Usage: packaging/source.sh <outdir>   (needs git, cargo, rust-src, curl, xz)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -25,10 +26,13 @@ pack() { tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log
 git archive --prefix="psboot-$commit/" -o "$out/psboot-$commit.tar.gz" HEAD
 manifests=$(git ls-files '*Cargo.lock' | sed 's/Cargo.lock$/Cargo.toml/' | grep -vx Cargo.toml | sed 's/^/--sync /')
 global() { sed -n "s/^%global $1 //p" "$here/rpm/psboot.spec"; }
-# std's own, for -Z build-std: this Rust's and those of std_rusts (their rust-src from static.rust-lang.org, checked
-# against the sha256 beside each).
+# std's own, for -Z build-std: this Rust's, those of std_rusts and rust-toolchain.toml's, which is Arch's (their rust-src
+# from static.rust-lang.org, checked against the sha256 beside each, rust.sums').
+rust=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+own=$(awk -v f="rust-src-$rust.tar.xz" '$2 == f { print $1 }' "$here/rust.sums")
+[ -n "$own" ] || { echo "source.sh: packaging/rust.sums is not of Rust $rust" >&2; exit 1; }
 std="--sync $(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
-for r in $(global std_rusts); do
+for r in $(global std_rusts) "$rust:$own"; do
     v=${r%%:*}
     curl -sSfL "https://static.rust-lang.org/dist/rust-src-$v.tar.xz" -o "$t/rust-src-$v.tar.xz"
     echo "${r#*:}  $t/rust-src-$v.tar.xz" | sha256sum -c --quiet
@@ -72,3 +76,20 @@ sed -e "s/^%global commit .*/%global commit $commit/" -e "s/^%global snapshot .*
     -e "/^# source.sh: the crates of psbootctl and psboot-build$/r $t/crates-main" \
     -e "/^# source.sh: the crates of psboot, its plugins, stub and winpe$/r $t/crates-images" \
     "$here/rpm/psboot.spec" > "$out/psboot.spec"
+
+# Arch's: a prerelease is 0.2.0pre.4, a commit after it 0.2.0pre.4.r<build id>, as vercmp sorts them.
+sources='' sums=''
+add() { sources="$sources${sources:+ }$1" sums="$sums${sums:+ }$2"; }
+for f in "$out"/*.tar*; do
+    n=${f##*/} at=''
+    case "$n" in
+    "linux-$kernel.tar.xz") at=https://cdn.kernel.org/pub/linux/kernel/v${kernel%%.*}.x/ ;;
+    "openssl-$o.tar.gz") at=https://github.com/openssl/openssl/releases/download/openssl-$o/ ;;
+    esac
+    add "$at$n" "$(sha256sum < "$f" | cut -d' ' -f1)"
+done
+while read -r sum n; do add "https://static.rust-lang.org/dist/$n" "$sum"; done < "$here/rust.sums"
+[ "$tagged" = 0 ] || build=''
+sed -e "s/@PKGVER@/$(echo "$release" | tr -d -)${build:+.r$build}/" -e "s/@COMMIT@/$commit/" -e "s/@BUILD@/$build/" \
+    -e "s/@KERNEL@/linux-$kernel.tar.xz/" -e "s|@SOURCES@|$sources|" -e "s/@SUMS@/$sums/" \
+    "$here/arch/PKGBUILD" > "$out/PKGBUILD"
