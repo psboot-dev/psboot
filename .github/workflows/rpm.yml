@@ -1,11 +1,12 @@
 name: rpm
 
-# packaging/rpm on Fedora as COPR builds it: the source RPM, then rpmbuild from it (cargo offline, PSBOOT_SOURCES).
+# packaging/ on the distributions: the RPMs on Fedora as COPR builds them, the source RPM, then rpmbuild from it (cargo
+# offline, PSBOOT_SOURCES), and on EL; the packages on Arch.
 # For changes of what the spec's build runs, the crates' code aside; COPR builds release tags. Before a release, run
 # this by hand on main: release.yml requires it on the tagged commit, and asks COPR for the build (its copr job).
 on:
   pull_request:
-    paths: [packaging/rpm/**, packaging/source.sh, .copr/**, build/**, kernel/**, stub/**, "**/Cargo.lock", rust-toolchain.toml, .github/workflows/rpm.yml]
+    paths: [packaging/**, .copr/**, build/**, kernel/**, stub/**, "**/Cargo.lock", rust-toolchain.toml, .github/workflows/rpm.yml]
   workflow_dispatch:
 
 concurrency:
@@ -61,3 +62,35 @@ jobs:
           rpm -i out/*.src.rpm
           dnf -y -q builddep ~/rpmbuild/SPECS/psboot.spec
           rpmbuild -bb ~/rpmbuild/SPECS/psboot.spec
+
+  arch:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    container: docker.io/library/archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git rust rust-src > /dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The source package
+        run: |
+          git config --global --add safe.directory '*'
+          sh packaging/source.sh out
+      - name: Build, without the Rust of Arch
+        shell: bash
+        run: |
+          pacman -S --noconfirm --needed --asdeps $(. out/PKGBUILD && echo "${makedepends[@]}") > /dev/null
+          pacman -R --noconfirm rust-src rust
+          # makepkg runs as no root.
+          useradd -m build
+          chown -R build out
+          cd out
+          runuser -u build -- makepkg --nodeps
+      - name: They install, and psbootctl runs
+        run: |
+          pacman -U --noconfirm out/*.pkg.tar.zst
+          psbootctl --help > /dev/null
+          ls -lL /usr/lib/psboot/psboot.efi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arch
+          path: out/*.pkg.tar.zst
+          compression-level: 0
