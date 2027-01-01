@@ -1,0 +1,10 @@
+sid-toolchain.patch
+sid-graphics.patch
+generated-assets.patch
+sid-miniz.patch
+debian-ca.patch
+http-inclusive-limit.patch
+sid-shim.patch
+shim-noopt.patch
+debian-dropbear.patch
+protect-esp.patch

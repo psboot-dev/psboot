@@ -1,0 +1,88 @@
+#!/usr/bin/make -f
+
+DPKG_EXPORT_BUILDFLAGS = 1
+include /usr/share/dpkg/default.mk
+ifneq (,$(wildcard /usr/share/rustc/architecture.mk))
+include /usr/share/rustc/architecture.mk
+endif
+
+export DEB_BUILD_GNU_TYPE DEB_HOST_ARCH DEB_HOST_GNU_TYPE DEB_HOST_RUST_TYPE DEB_BUILD_RUST_TYPE
+export DEB_VERSION SOURCE_DATE_EPOCH
+# The release comes from Cargo.toml. Keep revisions ordered for psbootctl.
+PSBOOT_UPSTREAM := $(patsubst %+dfsg,%,$(DEB_VERSION_UPSTREAM))
+ifneq (,$(findstring +,$(PSBOOT_UPSTREAM)))
+PSBOOT_BUILD_ID := $(shell v='$(PSBOOT_UPSTREAM)'; printf '%s' "$${v#*+}").debian.$(DEB_VERSION_REVISION)
+else
+PSBOOT_BUILD_ID := debian.$(DEB_VERSION_REVISION)
+endif
+export PSBOOT_BUILD_ID
+unexport BUILD PSBOOT_CATALOG PSBOOT_INSTALL_RUNTIME PSBOOT_SETS PSBOOT_SOURCES
+unexport PSBOOT_ARCH PSBOOT_KVER PSBOOT_NAME PSBOOT_WITH PSBOOT_BUSYBOX PSBOOT_FIRMWARE
+unexport PSBOOT_INITRD_ONLY PSBOOT_PLUGINS PSBOOT_STUB PSBOOT_SIGN_KEY PSBOOT_SIGN_CERT PSBOOT_UKIFY_ARGS
+unexport PSBOOT_INSTALLER PSBOOT_INSTALLER_CONF PSBOOT_LOGO PSBOOT_APPLE PSBOOT_EFI
+unexport SIGN_KEY SIGN_CERT UKIFY_ARGS SETS KVER FIRMWARE INITRD_ONLY PLUGINS UBOOT_SHIM
+unexport UBOOT_REPO UBOOT_REV
+export CARGO_HOME = $(CURDIR)/debian/cargo_home
+export CARGO_NET_OFFLINE = true
+export CARGO_INCREMENTAL = 0
+export CARGO_PROFILE_RELEASE_STRIP = none
+export CARGO_PROFILE_DEV_STRIP = none
+export PSBOOT_ASSETS = $(CURDIR)/debian/work/assets
+export PSBOOT_CA_BUNDLE = $(PSBOOT_ASSETS)/mozilla.pem
+export PATH := $(PATH):/usr/sbin
+export TZ = UTC
+unexport RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUSTC CARGO_BUILD_BUILD_DIR CARGO_PROFILE
+unexport KERNEL_TREE KERNEL_CONFIG KERNEL_SRC UBOOT UBOOT_CONFIG UBOOT_DEFCONFIG UBOOT_PATCH UBOOT_TARGET SHIM KEPT
+
+%:
+	dh $@ --buildsystem=none
+
+override_dh_auto_configure:
+	debian/check-targets
+	test -n "$(DEB_HOST_RUST_TYPE)"
+	rm -rf debian/cargo_registry
+	/usr/share/dh-rust/bin/cargo prepare-debian debian/cargo_registry
+	debian/prepare configure
+
+override_dh_auto_build:
+	debian/build-tools build
+	debian/build-images
+	debian/check-images debian/work/release $(DEB_HOST_ARCH)
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS) $(DEB_BUILD_PROFILES)))
+	debian/build-tools test
+endif
+
+override_dh_auto_install:
+	debian/build-tools install
+
+override_dh_installdocs:
+	dh_installdocs -A debian/README.Debian
+
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start
+
+# The payloads are already stripped, archived and hashed by build-images.
+override_dh_strip:
+	dh_strip -Xusr/lib/psboot
+
+override_dh_strip_nondeterminism:
+	dh_strip_nondeterminism -Xusr/lib/psboot
+
+override_dh_dwz:
+	dh_dwz -Xusr/lib/psboot
+
+override_dh_shlibdeps:
+	dh_shlibdeps -Xusr/lib/psboot
+
+# Recheck the actual package after all file-rewriting helpers have run.
+execute_before_dh_builddeb:
+	debian/check-images debian/psboot/usr/lib/psboot $(DEB_HOST_ARCH)
+
+override_dh_clean:
+	dh_clean -Xfontdue/Cargo.toml.orig
+
+override_dh_auto_clean:
+	debian/prepare clean
+	rm -rf debian/cargo_home debian/cargo_registry
