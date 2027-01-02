@@ -9,7 +9,7 @@ ok "the ESP of the device tree is there" '[ -n "$(tr -d "\0" < /proc/device-tree
 ok "the firmware of the ESP is handed over" '[ "$(cat /run/aurora-firmware/vendorfw/test.fw)" = firmware ]'
 ok "the login screen runs" 'systemctl is-active greetd'
 ok "homed runs" 'systemctl is-active systemd-homed'
-export NEWPASSWORD=pass1 PASSWORD=pass1; time bash /etc/nixos/home.sh alice 3G 2>&1 | tr '\r' '\n' | tail -25
+export NEWPASSWORD=Korvid-71-lamprey-oak PASSWORD=Korvid-71-lamprey-oak; time timeout 500 bash /etc/nixos/home.sh alice 3G 2>&1 | tr '\r' '\n' | tail -25
 homectl activate alice; h=/home/alice.host/home; ls -la $h $h/Documents; stat -c '%U %a %n' $h $h/Documents/a
 ok "her files are in the new home, hers, without the caches" '[ "$(cat /home/alice/Documents/a)" = hello ] && [ $(stat -c %U $h/Documents/a) = alice ] && [ ! -e $h/.cache/b ] && [ ! -e $h/.local/share/containers ]'
 homectl deactivate alice; homectl inspect alice --no-pager | head -40; ls -la /home
