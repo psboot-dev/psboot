@@ -4,6 +4,8 @@
 {
   boot.loader.grub.enable = lib.mkForce false;
   boot.loader.systemd-boot.enable = lib.mkForce false;
+  # /boot is no partition here; without this systemd may mount psboot's ESP by itself
+  boot.kernelParams = [ "systemd.gpt_auto=no" ];
   boot.loader.external = {
     enable = true;
     installHook = pkgs.writeShellScript "psboot-entries" ''

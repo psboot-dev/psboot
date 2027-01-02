@@ -6,7 +6,7 @@
         nixpkgs.hostPlatform = "x86_64-linux";
         system.stateVersion = "27.05";
         networking.hostName = name;
-        boot.kernelParams = [ "console=ttyS0" "systemd.gpt_auto=no" ];
+        boot.kernelParams = [ "console=ttyS0" ];
         fileSystems."/" = { device = "/dev/disk/by-label/nixos"; fsType = "btrfs"; options = [ "subvol=nixos" "compress=zstd" ]; };
         documentation.enable = false;
         nix.enable = true;
