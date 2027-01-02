@@ -22,7 +22,7 @@ mkfs.btrfs -q ${l}p3; mount ${l}p3 $W/m; h=$W/m/state/os/default/var/home/alice;
 echo hello > $h/Documents/a; echo no > $h/.cache/b; echo no > $h/.local/share/containers/c; chmod 700 $h; chown -R 1000:1000 $h; dd if=/dev/urandom of=$W/m/kitten bs=1M count=300 status=none
 sums() { for p in 1 2 5 6; do dd if=${l}p$p bs=1M count=64 status=none | sha256sum; done; sha256sum < ${l}p4; sha256sum < $W/m/kitten; }
 sums > $W/before; sfdisk -d $l > $W/table
-[ $1 = selinux ] || sed -i '/selinux/d' move/nixos/flake.nix
+[ $1 = selinux ] || sed -i '/^ *nixos-selinux.nixosModules/d; /selinux.nix/d' move/nixos/flake.nix
 # In the test: its own unit, a console, and no questions
 cp test.nix move/nixos/; sed -i 's#./configuration.nix#./configuration.nix ./test.nix#' move/nixos/flake.nix
 time DISK=$l YES=1 TTY= INSTALL_ARGS=--no-root-passwd bash move/install.sh $W/keep > $W/install.log 2>&1 || { tail -60 $W/install.log | cut -c1-300; exit 1; }
