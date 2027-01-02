@@ -1,0 +1,38 @@
+# Throwaway, never for main
+name: selinux-prototype
+on:
+  push:
+    branches: [claude/project-thread-1vdpev]
+permissions:
+  contents: read
+jobs:
+  vm:
+    runs-on: ${{ matrix.runner || 'ubuntu-26.04' }}
+    timeout-minutes: 135
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [old]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils ovmf podman cpio attr socat imagemagick sox squashfs-tools xorriso mtools dosfstools > /dev/null
+      - if: matrix.mode == 'arm'
+        run: bash p/arm.sh '${{ matrix.system }}'
+      - if: matrix.mode == 'iso'
+        run: sudo bash p/iso.sh ${{ matrix.system }}
+      - if: matrix.mode == 'er'
+        run: bash p/er.sh
+      - if: matrix.mode == 'pk'
+        run: bash p/pk.sh
+      - if: matrix.mode == 'lv'
+        run: sudo bash p/lv.sh
+      - if: matrix.mode != 'lv' && matrix.mode != 'nx' && matrix.mode != 'pk' && matrix.mode != 'arm' && matrix.mode != 'iso' && matrix.mode != 'er'
+        run: sudo bash p/run.sh quay.io/fedora/fedora-bootc:45 ostree uh ${{ matrix.mode }}
+      - if: matrix.mode == 'nx'
+        run: sudo bash p/nx/run.sh
+      - if: cancelled()
+        run: |
+          sudo cat /mnt/w/said.log; cd /mnt/w
+          for i in $(sudo ls -t | grep ppm | head -4); do echo "@jpg ${i%.ppm} $(sudo convert $i -quality 60 jpg:- | base64 -w0)"; done

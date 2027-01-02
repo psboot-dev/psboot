@@ -1,0 +1,13 @@
+# The desktop with a patched pkttyagent, only for this test
+FROM docker.io/library/debian:forky-slim AS build
+RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources && apt-get update && apt-get install -y --no-install-recommends \
+    dpkg-dev patch meson gcc g++ gettext libglib2.0-dev libexpat1-dev libpam0g-dev libsystemd-dev libdbus-1-dev duktape-dev
+WORKDIR /src
+RUN apt-get source policykit-1 && mv policykit-1-*/ p
+COPY polkit-pidfd.patch /
+RUN cd p && patch -p1 < /polkit-pidfd.patch && meson setup o --prefix=/usr -Dos_type=debian -Dintrospection=false -Dsession_tracking=logind && ninja -C o
+RUN cd p/o/src && install -D programs/pkttyagent /out/usr/bin/pkttyagent && install -D polkit/libpolkit-gobject-1.so.0.0.0 -t /out/usr/lib/$(gcc -print-multiarch)/
+
+FROM localhost/desktop
+COPY --from=build /out/ /
+RUN ldd /usr/bin/pkttyagent | grep polkit && pkttyagent --version

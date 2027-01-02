@@ -1,0 +1,2 @@
+FROM docker.io/library/almalinux:10
+RUN dnf -y install openssh-clients

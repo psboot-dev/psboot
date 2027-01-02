@@ -1,0 +1,315 @@
+pkttyagent: register the parent process by pidfd
+
+pkttyagent registers for its parent as a unix-process with a PID. In a container with a PID namespace of its own,
+polkitd cannot find that PID, or finds another process: "Cannot determine user of subject". Pass a pidfd instead, as
+CheckAuthorization already accepts one. polkitd reads the PID and start time from it in its own namespace, and still
+requires that the process belongs to the caller.
+
+An old polkitd ignores the pidfd, and an old agent sends none: both work as before.
+
+For 127 and 128. After 128, polkit_subject_to_gvariant() has the fd_list already: there, only the parts about
+registering and unregistering in polkitauthority.c, polkitbackendauthority.c and pkttyagent.c are needed.
+
+--- a/src/polkit/polkitauthority.c
++++ b/src/polkit/polkitauthority.c
+@@ -934,7 +934,7 @@
+   g_dbus_proxy_call (authority->proxy,
+                      "CheckAuthorization",
+                      g_variant_new ("(@(sa{sv})s@a{ss}us)",
+-                                    polkit_subject_to_gvariant (subject), /* A floating value */
++                                    polkit_subject_to_gvariant (subject, NULL), /* A floating value */
+                                     action_id,
+                                     polkit_details_to_gvariant (details), /* A floating value */
+                                     flags,
+@@ -1075,26 +1075,31 @@
+                                                 GAsyncReadyCallback   callback,
+                                                 gpointer              user_data)
+ {
++  GUnixFDList *fd_list;
++
+   g_return_if_fail (POLKIT_IS_AUTHORITY (authority));
+   g_return_if_fail (POLKIT_IS_SUBJECT (subject));
+   g_return_if_fail (locale != NULL);
+   g_return_if_fail (g_variant_is_object_path (object_path));
+   g_return_if_fail (cancellable == NULL || G_IS_CANCELLABLE (cancellable));
+ 
+-  g_dbus_proxy_call (authority->proxy,
++  fd_list = g_unix_fd_list_new ();
++  g_dbus_proxy_call_with_unix_fd_list (authority->proxy,
+                      "RegisterAuthenticationAgent",
+                      g_variant_new ("(@(sa{sv})ss)",
+-                                    polkit_subject_to_gvariant (subject), /* A floating value */
++                                    polkit_subject_to_gvariant (subject, fd_list), /* A floating value */
+                                     locale,
+                                     object_path),
+                      G_DBUS_CALL_FLAGS_NONE,
+                      -1,
++                     fd_list,
+                      cancellable,
+                      generic_async_cb,
+                      g_simple_async_result_new (G_OBJECT (authority),
+                                                 callback,
+                                                 user_data,
+                                                 polkit_authority_register_authentication_agent));
++  g_object_unref (fd_list);
+ }
+ 
+ /**
+@@ -1222,6 +1227,7 @@
+                                                              gpointer              user_data)
+ {
+   GVariant *subject_value;
++  GUnixFDList *fd_list;
+ 
+   g_return_if_fail (POLKIT_IS_AUTHORITY (authority));
+   g_return_if_fail (POLKIT_IS_SUBJECT (subject));
+@@ -1229,11 +1235,12 @@
+   g_return_if_fail (g_variant_is_object_path (object_path));
+   g_return_if_fail (cancellable == NULL || G_IS_CANCELLABLE (cancellable));
+ 
+-  subject_value = polkit_subject_to_gvariant (subject);
++  fd_list = g_unix_fd_list_new ();
++  subject_value = polkit_subject_to_gvariant (subject, fd_list);
+   g_variant_ref_sink (subject_value);
+   if (options != NULL)
+     {
+-      g_dbus_proxy_call (authority->proxy,
++      g_dbus_proxy_call_with_unix_fd_list (authority->proxy,
+                          "RegisterAuthenticationAgentWithOptions",
+                          g_variant_new ("(@(sa{sv})ss@a{sv})",
+                                         subject_value,
+@@ -1242,6 +1249,7 @@
+                                         options),
+                          G_DBUS_CALL_FLAGS_NONE,
+                          -1,
++                         fd_list,
+                          cancellable,
+                          generic_async_cb,
+                          g_simple_async_result_new (G_OBJECT (authority),
+@@ -1251,7 +1259,7 @@
+     }
+   else
+     {
+-      g_dbus_proxy_call (authority->proxy,
++      g_dbus_proxy_call_with_unix_fd_list (authority->proxy,
+                          "RegisterAuthenticationAgent",
+                          g_variant_new ("(@(sa{sv})ss)",
+                                         subject_value,
+@@ -1259,6 +1267,7 @@
+                                         object_path),
+                          G_DBUS_CALL_FLAGS_NONE,
+                          -1,
++                         fd_list,
+                          cancellable,
+                          generic_async_cb,
+                          g_simple_async_result_new (G_OBJECT (authority),
+@@ -1267,6 +1276,7 @@
+                                                     polkit_authority_register_authentication_agent_with_options));
+     }
+   g_variant_unref (subject_value);
++  g_object_unref (fd_list);
+ }
+ 
+ /**
+@@ -1387,24 +1397,29 @@
+                                                   GAsyncReadyCallback   callback,
+                                                   gpointer              user_data)
+ {
++  GUnixFDList *fd_list;
++
+   g_return_if_fail (POLKIT_IS_AUTHORITY (authority));
+   g_return_if_fail (POLKIT_IS_SUBJECT (subject));
+   g_return_if_fail (g_variant_is_object_path (object_path));
+   g_return_if_fail (cancellable == NULL || G_IS_CANCELLABLE (cancellable));
+ 
+-  g_dbus_proxy_call (authority->proxy,
++  fd_list = g_unix_fd_list_new ();
++  g_dbus_proxy_call_with_unix_fd_list (authority->proxy,
+                      "UnregisterAuthenticationAgent",
+                      g_variant_new ("(@(sa{sv})s)",
+-                                    polkit_subject_to_gvariant (subject), /* A floating value */
++                                    polkit_subject_to_gvariant (subject, fd_list), /* A floating value */
+                                     object_path),
+                      G_DBUS_CALL_FLAGS_NONE,
+                      -1,
++                     fd_list,
+                      cancellable,
+                      generic_async_cb,
+                      g_simple_async_result_new (G_OBJECT (authority),
+                                                 callback,
+                                                 user_data,
+                                                 polkit_authority_unregister_authentication_agent));
++  g_object_unref (fd_list);
+ }
+ 
+ /**
+@@ -1536,7 +1551,7 @@
+                      g_variant_new ("(s@(sa{sv})@(sa{sv}))",
+                                     cookie,
+                                     polkit_identity_to_gvariant (identity), /* Floating value */
+-                                    polkit_subject_to_gvariant (subject)), /* Floating value */
++                                    polkit_subject_to_gvariant (subject, NULL)), /* Floating value */
+                      G_DBUS_CALL_FLAGS_NONE,
+                      -1,
+                      cancellable,
+@@ -1771,7 +1786,7 @@
+   g_dbus_proxy_call (authority->proxy,
+                      "EnumerateTemporaryAuthorizations",
+                      g_variant_new ("(@(sa{sv}))",
+-                                    polkit_subject_to_gvariant (subject)), /* A floating value */
++                                    polkit_subject_to_gvariant (subject, NULL)), /* A floating value */
+                      G_DBUS_CALL_FLAGS_NONE,
+                      -1,
+                      cancellable,
+@@ -1920,7 +1935,7 @@
+   g_dbus_proxy_call (authority->proxy,
+                      "RevokeTemporaryAuthorizations",
+                      g_variant_new ("(@(sa{sv}))",
+-                                    polkit_subject_to_gvariant (subject)), /* A floating value */
++                                    polkit_subject_to_gvariant (subject, NULL)), /* A floating value */
+                      G_DBUS_CALL_FLAGS_NONE,
+                      -1,
+                      cancellable,
+--- a/src/polkit/polkitprivate.h
++++ b/src/polkit/polkitprivate.h
+@@ -41,7 +41,7 @@
+ PolkitActionDescription  *polkit_action_description_new_for_gvariant (GVariant *value);
+ GVariant *polkit_action_description_to_gvariant (PolkitActionDescription *action_description);
+ 
+-GVariant *polkit_subject_to_gvariant (PolkitSubject *subject);
++GVariant *polkit_subject_to_gvariant (PolkitSubject *subject, GUnixFDList *fd_list);
+ GVariant *polkit_identity_to_gvariant (PolkitIdentity *identity);
+ 
+ gint polkit_unix_process_get_racy_uid__ (PolkitUnixProcess *process, GError **error);
+--- a/src/polkit/polkitsubject.c
++++ b/src/polkit/polkitsubject.c
+@@ -297,13 +297,16 @@
+ 
+ /* Note that this returns a floating value. */
+ GVariant *
+-polkit_subject_to_gvariant (PolkitSubject *subject)
++polkit_subject_to_gvariant (PolkitSubject *subject, GUnixFDList *fd_list)
+ {
+   GVariantBuilder builder;
+   GVariant *dict;
+   const gchar *kind;
++  gint idx;
++  GError *error;
+ 
+   kind = "";
++  error = NULL;
+ 
+   g_variant_builder_init (&builder, G_VARIANT_TYPE ("a{sv}"));
+   if (POLKIT_IS_UNIX_PROCESS (subject))
+@@ -315,9 +318,24 @@
+                              g_variant_new_uint64 (polkit_unix_process_get_start_time (POLKIT_UNIX_PROCESS (subject))));
+       g_variant_builder_add (&builder, "{sv}", "uid",
+                              g_variant_new_int32 (polkit_unix_process_get_uid (POLKIT_UNIX_PROCESS (subject))));
+-      if (polkit_unix_process_get_pidfd_is_safe(POLKIT_UNIX_PROCESS (subject)))
+-        g_variant_builder_add (&builder, "{sv}", "pidfd",
+-                               g_variant_new_handle (polkit_unix_process_get_pidfd (POLKIT_UNIX_PROCESS (subject))));
++      if (polkit_unix_process_get_pidfd_is_safe (POLKIT_UNIX_PROCESS (subject)) && fd_list != NULL)
++        {
++          idx = g_unix_fd_list_append (fd_list,
++                                       polkit_unix_process_get_pidfd (POLKIT_UNIX_PROCESS (subject)),
++                                       &error);
++          /* A handle without its fd would make the message invalid, so leave the pidfd out if it
++           * can't be attached, e.g. at the fd limit: the process is then identified by its pid
++           * and start time. */
++          if (idx >= 0)
++            {
++              g_variant_builder_add (&builder, "{sv}", "pidfd", g_variant_new_handle (idx));
++            }
++          else
++            {
++              g_warning ("Error attaching a pidfd to the message: %s", error->message);
++              g_clear_error (&error);
++            }
++        }
+     }
+   else if (POLKIT_IS_UNIX_SESSION (subject))
+     {
+--- a/src/polkit/polkittemporaryauthorization.c
++++ b/src/polkit/polkittemporaryauthorization.c
+@@ -215,7 +215,7 @@
+   return g_variant_new ("(ss@(sa{sv})tt)",
+                         authorization->id,
+                         authorization->action_id,
+-                        polkit_subject_to_gvariant (authorization->subject), /* A floating value */
++                        polkit_subject_to_gvariant (authorization->subject, NULL), /* A floating value */
+                         authorization->time_obtained,
+                         authorization->time_expires);
+ }
+--- a/src/polkitbackend/polkitbackendauthority.c
++++ b/src/polkitbackend/polkitbackendauthority.c
+@@ -930,7 +930,7 @@
+                  &object_path);
+ 
+   error = NULL;
+-  subject = polkit_subject_new_for_gvariant (subject_gvariant, &error);
++  subject = polkit_subject_new_for_gvariant_invocation (subject_gvariant, invocation, &error);
+   if (subject == NULL)
+     {
+       g_prefix_error (&error, "Error getting subject: ");
+@@ -986,7 +986,7 @@
+                  &options);
+ 
+   error = NULL;
+-  subject = polkit_subject_new_for_gvariant (subject_gvariant, &error);
++  subject = polkit_subject_new_for_gvariant_invocation (subject_gvariant, invocation, &error);
+   if (subject == NULL)
+     {
+       g_prefix_error (&error, "Error getting subject: ");
+@@ -1040,7 +1040,7 @@
+                  &object_path);
+ 
+   error = NULL;
+-  subject = polkit_subject_new_for_gvariant (subject_gvariant, &error);
++  subject = polkit_subject_new_for_gvariant_invocation (subject_gvariant, invocation, &error);
+   if (subject == NULL)
+     {
+       g_prefix_error (&error, "Error getting subject: ");
+--- a/src/programs/pkttyagent.c
++++ b/src/programs/pkttyagent.c
+@@ -25,6 +25,10 @@
+ #include <locale.h>
+ #include <signal.h>
+ #include <termios.h>
++#include <unistd.h>
++#ifdef HAVE_PIDFD_OPEN
++#include <sys/syscall.h>
++#endif /* HAVE_PIDFD_OPEN */
+ #include <glib/gi18n.h>
+ #include <polkit/polkit.h>
+ #define POLKIT_AGENT_I_KNOW_API_IS_SUBJECT_TO_CHANGE
+@@ -187,6 +191,8 @@
+   if (subject == NULL)
+     {
+       pid_t pid_of_caller;
++      gint pidfd = -1;
++
+       pid_of_caller = getppid ();
+       if (pid_of_caller == 1)
+         {
+@@ -197,9 +203,18 @@
+           goto out;
+         }
+ 
+-      subject = polkit_unix_process_new_for_owner (pid_of_caller,
+-                                                   0, /* 0 means "look up start-time in /proc" */
+-                                                   getuid ());
++#ifdef HAVE_PIDFD_OPEN
++      /* Hand over a pidfd rather than the bare pid, which means nothing to a polkitd in another
++       * pid namespace, e.g. if we run in a container.
++       */
++      pidfd = (gint) syscall (SYS_pidfd_open, pid_of_caller, 0);
++#endif /* HAVE_PIDFD_OPEN */
++      if (pidfd >= 0)
++        subject = polkit_unix_process_new_pidfd (pidfd, getuid (), NULL); /* takes the pidfd */
++      else
++        subject = polkit_unix_process_new_for_owner (pid_of_caller,
++                                                     0, /* 0 means "look up start-time in /proc" */
++                                                     getuid ());
+       /* really double-check the invariants guaranteed by the PolkitUnixProcess class */
+       g_assert (subject != NULL);
+       g_assert (polkit_unix_process_get_pid (POLKIT_UNIX_PROCESS (subject)) == pid_of_caller);
