@@ -26,7 +26,7 @@ mountpoint -q $new || mount -o subvol=nixos "$part" $new
 mkdir -p $new/etc/nixos
 cp -r nixos/. home.sh $new/etc/nixos/
 sed -i "s/by-uuid\/UUID/by-uuid\/$(blkid -s UUID -o value "$part")/" $new/etc/nixos/configuration.nix
-nix "nixos-install --root $new --flake $new/etc/nixos#mac --no-channel-copy ${INSTALL_ARGS:-}"
+nix "nix flake lock $new/etc/nixos; nixos-install --root $new --flake $new/etc/nixos#mac --no-channel-copy ${INSTALL_ARGS:-}"
 sync -f $new
 cat $new/boot/loader/entries/nixos.conf
 df -h $new
