@@ -22,19 +22,14 @@ mkfs.btrfs -q ${l}p3; mount ${l}p3 $W/m; h=$W/m/state/os/default/var/home/alice;
 echo hello > $h/Documents/a; echo no > $h/.cache/b; echo no > $h/.local/share/containers/c; chmod 700 $h; chown -R 1000:1000 $h; dd if=/dev/urandom of=$W/m/kitten bs=1M count=300 status=none
 sums() { for p in 1 2 5 6; do dd if=${l}p$p bs=1M count=64 status=none | sha256sum; done; sha256sum < ${l}p4; sha256sum < $W/m/kitten; }
 sums > $W/before; sfdisk -d $l > $W/table
+[ $1 = selinux ] || sed -i '/selinux/d' move/nixos/flake.nix
 # In the test: its own unit, a console, and no questions
 cp test.nix move/nixos/; sed -i 's#./configuration.nix#./configuration.nix ./test.nix#' move/nixos/flake.nix
 time DISK=$l YES=1 TTY= INSTALL_ARGS=--no-root-passwd bash move/install.sh $W/keep > $W/install.log 2>&1 || { tail -60 $W/install.log | cut -c1-300; exit 1; }
 grep -v "^copying path\|^building" $W/install.log | tail -60 | cut -c1-250
 cmp $W/table $W/keep/partitions.txt; sfdisk -d $l | diff $W/table - || :
 sums | diff $W/before - && echo "PASS: everything else on the disk is as before"
-# As on the installed system later: the files of selinux/ over /etc/nixos, and the next generation
-t=/run/mac-again; mkdir -p $t; mount -o subvol=nixos ${l}p3 $t; cp selinux/* $t/etc/nixos/; sed -i 's#./configuration.nix#./configuration.nix ./test.nix#' $t/etc/nixos/flake.nix
-time podman run --rm --privileged --net=host -v /dev:/dev -v $t:$t -e NIX_CONFIG="experimental-features = nix-command flakes
-extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache https://nixos-selinux.cachix.org
-extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14= nixos-selinux.cachix.org-1:wWf/bzd9aI5cugC+gBQiiQVGjwT9FEQwBQdTUmIVLxA=" docker.io/nixos/nix:latest \
-    nix shell nixpkgs#nixos-install-tools -c bash -euc "export PATH=\$PATH:/run/current-system/sw/bin; nix flake lock $t/etc/nixos; nixos-install --root $t --flake $t/etc/nixos#mac --no-channel-copy --no-root-passwd" > $W/selinux.log 2>&1 || { tail -60 $W/selinux.log | cut -c1-300; exit 1; }
-grep "^building" $W/selinux.log | sed "s#.*/nix/store/[a-z0-9]*-##" | grep -v "unit-\|X-Re" | head -150 | xargs; cat $t/boot/loader/entries/*; cp $t/etc/nixos/flake.lock $W/; echo "@lock $(gzip < $W/flake.lock | base64 -w0)"; umount $t
+cp $W/m/nixos/etc/nixos/flake.lock $W/; echo "@lock $(gzip < $W/flake.lock | base64 -w0)"; grep "^building" $W/install.log | sed "s#.*/nix/store/[a-z0-9]*-##" | grep -v "unit-\|X-Re" | head -200 | xargs
 btrfs filesystem usage $W/m | head -12; mkdir -p $W/m/nixos/var/t; cp t.sh $W/m/nixos/var/t/; umount $W/m
 esp=$(blkid -p -s PART_ENTRY_UUID -o value ${l}p4)
 q="qemu-system-aarch64 -cpu cortex-a76 -accel tcg,thread=multi -smp 4 -m 6144 -display none"

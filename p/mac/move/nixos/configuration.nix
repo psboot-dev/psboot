@@ -1,6 +1,5 @@
 { pkgs, ... }:
 {
-  aurora.desktop = "minimal";
   networking.hostName = "mac";
   networking.networkmanager.enable = true;
   time.timeZone = "Asia/Seoul";
@@ -10,5 +9,5 @@
   environment.systemPackages = [ pkgs.btrfs-progs pkgs.rsync ];
   # install.sh writes the UUID
   fileSystems."/" = { device = "/dev/disk/by-uuid/UUID"; fsType = "btrfs"; options = [ "subvol=nixos" "compress=zstd" ]; };
-  system.stateVersion = "27.05";
+  system.stateVersion = "26.11";
 }

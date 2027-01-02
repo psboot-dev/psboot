@@ -13,11 +13,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { mode: mac, system: boot, runner: ubuntu-26.04-arm }
+          - { mode: mac, system: plain, runner: ubuntu-26.04-arm }
+          - { mode: mac, system: selinux, runner: ubuntu-26.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: matrix.mode == 'mac'
-        run: sudo bash p/mac/boot.sh
+        run: sudo bash p/mac/boot.sh ${{ matrix.system }}
       - if: matrix.mode != 'mac'
         run: |
           sudo apt-get update -qq

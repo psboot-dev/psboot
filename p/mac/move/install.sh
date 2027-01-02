@@ -15,8 +15,8 @@ partx -u --nr 3 "$disk"; udevadm settle
 
 nix() {
     podman run --rm ${TTY--it} --privileged --net=host -v /dev:/dev -v $top:$top -v $new:$new -e NIX_CONFIG="experimental-features = nix-command flakes
-extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache
-extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14=" \
+extra-substituters = https://pkgs.aurorasilicon.org/nixos-aurora/cache https://nixos-selinux.cachix.org
+extra-trusted-public-keys = aurora-nixos-1:ZxmPNEWsrzgXai+W+dlTE8cachb1xaatfXKK8X8go14= nixos-selinux.cachix.org-1:wWf/bzd9aI5cugC+gBQiiQVGjwT9FEQwBQdTUmIVLxA=" \
         docker.io/nixos/nix:latest nix shell nixpkgs#btrfs-progs nixpkgs#nixos-install-tools -c bash -euc "$1"
 }
 mkdir -p $top $new
