@@ -29,7 +29,7 @@ time DISK=$l YES=1 TTY= bash move/install.sh $W/keep > $W/install.log 2>&1 || { 
 grep -v "^copying path\|^building" $W/install.log | tail -60 | cut -c1-250
 cmp $W/table $W/keep/partitions.txt; sfdisk -d $l | diff $W/table - || :
 sums | diff $W/before - && echo "PASS: everything else on the disk is as before"
-cp $W/m/nixos/etc/nixos/flake.lock $W/; echo "@lock $(gzip < $W/flake.lock | base64 -w0)"; grep "^building" $W/install.log | sed "s#.*/nix/store/[a-z0-9]*-##" | grep -v "unit-\|X-Re" | head -200 | xargs
+cp $W/m/nixos/etc/nixos/flake.lock $W/; echo "@lock $(gzip < $W/flake.lock | base64 -w0)"; grep "^building" $W/install.log | sed "s#.*/nix/store/[a-z0-9]*-##" | grep -v "unit-\|X-Re" | head -200 | tr '\n' ' ' || :
 btrfs filesystem usage $W/m | head -12; mkdir -p $W/m/nixos/var/t; cp t.sh $W/m/nixos/var/t/; umount $W/m
 esp=$(blkid -p -s PART_ENTRY_UUID -o value ${l}p4)
 q="qemu-system-aarch64 -cpu cortex-a76 -accel tcg,thread=multi -smp 4 -m 6144 -display none"
