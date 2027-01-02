@@ -1,7 +1,7 @@
 {
   inputs.nixos-selinux.url = "git+https://github.com/WitteShadovv/nixos-selinux?ref=refs/tags/v0.3.0&shallow=1";
   inputs.nixpkgs.follows = "nixos-selinux/nixpkgs";
-  inputs.template.url = "git+https://github.com/eseiker/isolated-template?ref=claude/update-from-before&shallow=1";
+  inputs.template.url = "git+https://github.com/eseiker/isolated-template?ref=claude/nixos-host-sound&shallow=1";
   inputs.template.inputs.nixpkgs.follows = "nixpkgs";
   outputs = { nixpkgs, nixos-selinux, template, ... }: {
     nixosConfigurations.host = nixpkgs.lib.nixosSystem {

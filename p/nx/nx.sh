@@ -28,12 +28,12 @@ host1() {
     check "a switch of NixOS" "/run/current-system/bin/switch-to-configuration test 2>&1 | tail -15; [ \${PIPESTATUS[0]} = 0 ]"; ids "after a switch"
     denied; echo "--- restart, enforcing from here on"; grep ^options /boot/loader/entries/*.conf; sed -i "/^options/s/ enforcing=[01]//g; /^options/s/\$/ enforcing=1/" /boot/loader/entries/*.conf; touch ready; sync; systemctl reboot; sleep 60
 }
-sound() { cp tone1000.wav /home/$1/t.wav; chown $1: /home/$1/t.wav; check "$1: sound, from the PipeWire of the host" "as $1 'systemctl --user is-active sound.service' && T=40 in_ $1 'pw-play ~/t.wav'" || as $1 'podman logs sound 2>&1 | tail -20; systemctl --user status sound --no-pager | tail -20'; }
+sound() { cp tone1000.wav /home/$1/t.wav; chown $1: /home/$1/t.wav; check "$1: sound, from the PipeWire of the host" "as $1 'systemctl --user is-active sound.service' && T=40 in_ $1 'pw-play ~/t.wav'" || as $1 'ls -laR /run/user/$(id -u $1)/sound; systemctl --user status sound pipewire wireplumber --no-pager | tail -20'; }
 host2() {
     shots=0 rk=0; echo "--- after a restart"; cut -d' ' -f1 /proc/uptime; check "SELinux is enforcing" "getenforce | grep -x Enforcing"; failed "second boot"; ids "after a restart"
     greets "after a restart" || greeterwhy
     if TRIES=250 enter ub gnome-shell ub-1; then
-        check "the desktop and its sound run in types of their own" "ps -eo context:50,comm | grep -E 'desktop(_sound)?_t' | sort | uniq -c | sort -rn | head -12; ps -eo context:50,comm | grep desktop_t | grep gnome-shell && ps -eo context:50,comm | grep desktop_sound_t"; sleep 15; host key esc; installed ub silverblue; proof ub gnome-shell; started ub; ready ub; line 'cp /etc/os-release typed'; typed ub typed; sound ub; facts ub; stock ub; host shot ub-desktop; quit ub; closes ub "after logout"
+        check "the desktop runs in a type of its own" "ps -eo context:50,comm | grep desktop_t | sort | uniq -c | sort -rn | head -12; ps -eo context:50,comm | grep desktop_t | grep gnome-shell"; ps -eo user:8,context:50,comm | grep -E 'pipewire|wireplumb'; sleep 15; host key esc; installed ub silverblue; proof ub gnome-shell; started ub; ready ub; line 'cp /etc/os-release typed'; typed ub typed; sound ub; facts ub; stock ub; host shot ub-desktop; quit ub; closes ub "after logout"
     else as ub 'systemctl --user stop desktop.service'; loginctl terminate-user ub; again; fi
     if TRIES=200 enter ua sway ua-1; then
         installed ua $R:latest; proof ua sway; awake; host key meta_l-ret; sleep 5; line 'cp /etc/os-release typed'; typed ua typed; plug ua; sound ua; awake; locked ua; awake; rights ua; first ua; out ua; closes ua "after logout"; greets "after logout" || greeterwhy

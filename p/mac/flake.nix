@@ -1,6 +1,6 @@
 {
   inputs.aurora.url = "git+https://github.com/aurora-silicon/nixos-aurora?ref=refs/heads/channel-testing&shallow=1";
-  inputs.isolated.url = "git+https://github.com/eseiker/isolated-template?shallow=1";
+  inputs.isolated.url = "git+https://github.com/eseiker/isolated-template?ref=claude/nixos-host-sound&shallow=1";
   inputs.isolated.inputs.nixpkgs.follows = "aurora/nixpkgs";
   inputs.nixos-selinux.url = "git+https://github.com/WitteShadovv/nixos-selinux?ref=refs/tags/v0.3.0&shallow=1";
   inputs.nixos-selinux.inputs.nixpkgs.follows = "aurora/nixpkgs";
