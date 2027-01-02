@@ -13,5 +13,6 @@ export NEWPASSWORD=pass1 PASSWORD=pass1; time bash /etc/nixos/home.sh alice 3G 2
 homectl activate alice; h=/home/alice.host/home; ls -la $h $h/Documents; stat -c '%U %a %n' $h $h/Documents/a
 ok "her files are in the new home, hers, without the caches" '[ "$(cat /home/alice/Documents/a)" = hello ] && [ $(stat -c %U $h/Documents/a) = alice ] && [ ! -e $h/.cache/b ] && [ ! -e $h/.local/share/containers ]'
 homectl deactivate alice; homectl inspect alice --no-pager | head -40; ls -la /home
+ls -l /dev/dri; journalctl -b -u greetd --no-pager | tail -30; du -sh --apparent-size /nix/store; btrfs filesystem usage / | head -9
 systemctl --failed --no-legend --plain; systemctl list-jobs --no-pager; podman ps -a; for u in $(systemctl --failed --no-legend --plain | cut -d' ' -f1); do systemctl status --no-pager -n 15 $u; done; journalctl -b -p warning --no-pager | tail -60
 echo "all done"; sync; systemctl poweroff
