@@ -1,5 +1,5 @@
 { pkgs, lib, ... }: {
-  boot.kernelParams = [ "console=ttyAMA0" "systemd.default_timeout_start_sec=600" ];
+  boot.kernelParams = [ "console=ttyAMA0" "systemd.debug_shell=1" "systemd.default_timeout_start_sec=600" ];
   systemd.services.t = {
     wantedBy = [ "multi-user.target" ];
     environment.PATH = lib.mkForce "/run/wrappers/bin:/run/current-system/sw/bin";

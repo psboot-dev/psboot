@@ -25,7 +25,7 @@ sums > $W/before; sfdisk -d $l > $W/table
 [ $1 = selinux ] || sed -i '/^ *nixos-selinux.nixosModules/d; /selinux.nix/d' move/nixos/flake.nix
 # In the test: its own unit, a console, and no questions
 cp test.nix move/nixos/; sed -i 's#./configuration.nix#./configuration.nix ./test.nix#' move/nixos/flake.nix
-time DISK=$l YES=1 TTY= INSTALL_ARGS=--no-root-passwd bash move/install.sh $W/keep > $W/install.log 2>&1 || { tail -60 $W/install.log | cut -c1-300; exit 1; }
+time DISK=$l YES=1 TTY= bash move/install.sh $W/keep > $W/install.log 2>&1 || { tail -60 $W/install.log | cut -c1-300; exit 1; }
 grep -v "^copying path\|^building" $W/install.log | tail -60 | cut -c1-250
 cmp $W/table $W/keep/partitions.txt; sfdisk -d $l | diff $W/table - || :
 sums | diff $W/before - && echo "PASS: everything else on the disk is as before"

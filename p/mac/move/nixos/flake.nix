@@ -10,12 +10,14 @@
   outputs = { nixpkgs, aurora, isolated, nixos-selinux, ... }: {
     nixosConfigurations.mac = nixpkgs.lib.nixosSystem {
       system = "aarch64-linux";
+      specialArgs = { inherit aurora; };
       modules = [
         aurora.nixosModules.hardware
         isolated.nixosModules.default
         ./psboot.nix
         nixos-selinux.nixosModules.default
         ./selinux.nix
+        ./touchid.nix
         ./configuration.nix
       ];
     };

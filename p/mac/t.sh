@@ -10,6 +10,8 @@ ok "the firmware of the ESP is handed over" '[ "$(cat /run/aurora-firmware/vendo
 ok "SELinux is on, and permissive" '[ $(getenforce) = Permissive ] && cat /sys/kernel/security/lsm && grep -q selinux /sys/kernel/security/lsm'; sestatus; ps -eo context:70,comm | grep -v kernel_t | sort | uniq -c | sort -rn | head -40; ls -Z /etc | head -5
 ok "the login screen runs" 'systemctl is-active greetd'
 ok "homed runs" 'systemctl is-active systemd-homed'
+ok "root has no password, and a shell on tty9 by systemd.debug_shell" 'passwd -S root | grep -q "^root L" && [ "$(ps -o comm= -t tty9 | head -1)" ]'; passwd -S root; ps -t tty9
+ok "Touch ID's parts are there" 'modinfo -F filename apple_sep && systemctl cat aurora-sep.service > /dev/null && systemctl start fprintd'; fprintd-list root
 export NEWPASSWORD=Korvid-71-lamprey-oak PASSWORD=Korvid-71-lamprey-oak; time timeout 500 bash /etc/nixos/home.sh alice 3G 2>&1 | tr '\r' '\n' | tail -25
 homectl activate alice; h=/home/alice.host/home; ls -la $h $h/Documents; stat -c '%U %a %n' $h $h/Documents/a
 ok "her files are in the new home, hers, without the caches" '[ "$(cat /home/alice/Documents/a)" = hello ] && [ $(stat -c %U $h/Documents/a) = alice ] && [ ! -e $h/.cache/b ] && [ ! -e $h/.local/share/containers ]'

@@ -1,5 +1,5 @@
 #!/bin/bash
-# bash /etc/nixos/home.sh NAME SIZE, as root on a text console of the new NixOS, before the first login on the login screen:
+# bash /etc/nixos/home.sh NAME SIZE, in the root shell of a start with systemd.debug_shell=1 (Ctrl+Alt+F9), before the first login on the login screen:
 # an encrypted home, and in it what Kitten's home has, without caches and the containers' storage
 set -euo pipefail
 name=$1 size=$2; top=/run/mac-top
