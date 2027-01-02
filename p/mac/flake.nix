@@ -10,14 +10,13 @@
       modules = [
         aurora.inputs.apple-silicon.nixosModules.default
         aurora.nixosModules.default
-        aurora.nixosModules.installed
         isolated.nixosModules.default
+        ./psboot.nix
         {
           nixpkgs.overlays = [ aurora.inputs.apple-silicon.overlays.default aurora.overlays.default ];
           aurora.desktop = "minimal";
           system.stateVersion = "27.05";
-          fileSystems."/" = { device = "/dev/disk/by-label/root"; fsType = "btrfs"; };
-          fileSystems."/boot" = { device = "/dev/disk/by-label/boot"; fsType = "ext4"; };
+          fileSystems."/" = { device = "/dev/disk/by-label/nixos"; fsType = "btrfs"; options = [ "subvol=nixos" ]; };
         }
       ] ++ extra;
     };
