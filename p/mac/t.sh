@@ -1,0 +1,13 @@
+# In the emulated machine: what the host for a Mac came up with
+ok() { local w=$1; shift; if eval "$*"; then echo "PASS: $w"; else echo "FAIL: $w"; fi; }
+for i in $(seq 120); do systemctl is-active -q greetd && ! systemctl list-jobs --no-legend | grep -v ' t.service' | grep -q running && break; sleep 5; done
+echo "up $(cut -d' ' -f1 /proc/uptime) s"; uname -r; cat /proc/cmdline; findmnt -no SOURCE,OPTIONS /; cat /proc/sys/kernel/tainted
+ok "Aurora's kernel" '[[ $(uname -r) = *aurora* ]]'
+ok "16K pages" '[ $(getconf PAGESIZE) = 16384 ]'
+ok "the root is the subvolume" 'findmnt -no OPTIONS / | grep -q subvol=/nixos'
+ok "the ESP of the device tree is there" '[ -n "$(tr -d "\0" < /proc/device-tree/chosen/asahi,efi-system-partition)" ]'
+ok "the firmware of the ESP is handed over" '[ "$(cat /run/aurora-firmware/vendorfw/test.fw)" = firmware ]'
+ok "the login screen runs" 'systemctl is-active greetd'
+ok "homed runs" 'systemctl is-active systemd-homed'
+systemctl --failed --no-legend --plain; systemctl list-jobs --no-pager; podman ps -a; for u in $(systemctl --failed --no-legend --plain | cut -d' ' -f1); do systemctl status --no-pager -n 15 $u; done; journalctl -b -p warning --no-pager | tail -60
+echo "all done"; sync; systemctl poweroff

@@ -6,5 +6,5 @@ n() { sudo env PATH=$PATH nix --extra-experimental-features 'nix-command flakes'
 n build --no-write-lock-file --dry-run .#nixosConfigurations.$1.config.system.build.toplevel > /tmp/dry 2>&1 || { grep -v '^ *…' /tmp/dry | tail -60; exit 1; }
 sed '/will be fetched/,$d' /tmp/dry | tail -150 | cut -c1-160; grep 'will be' /tmp/dry
 time n build -L --no-write-lock-file --out-link /tmp/top .#nixosConfigurations.$1.config.system.build.toplevel > /tmp/build.log 2>&1 || { tail -80 /tmp/build.log | cut -c1-300; echo "FAIL: $1"; exit 1; }
-echo "PASS: $1 builds"; n path-info -Sh /tmp/top; df -h /; ls /tmp/top/ /tmp/top/etc/desktop /tmp/top/etc/containers/systemd/users; cat /tmp/top/kernel-params
-find -L /tmp/top/etc/systemd/user /tmp/top/etc/systemd/system -maxdepth 2 \( -name '*pipewire*' -o -name '*speaker*' -o -name 'greetd*' \) | sort; cat /tmp/top/etc/systemd/user/pipewire.s*
+echo "PASS: $1 builds"; n path-info -Sh /tmp/top; cat /tmp/top/kernel-params
+[ $1 != boot ] || . ./boot.sh
