@@ -1,7 +1,7 @@
 # mac-migration's scripts on a disk as hers (4K sectors, the system's partition, free space, then the ESP), and psboot starting
 # the NixOS from it in an emulated machine with a device tree
 set -ex; cd "$(dirname "$0")"
-apt-get update -qq; apt-get install -y -qq --no-install-recommends qemu-system-arm qemu-efi-aarch64 device-tree-compiler dosfstools unzip btrfs-progs cpio podman > /dev/null
+apt-get update -qq; apt-get install -y -qq --no-install-recommends qemu-system-arm ipxe-qemu qemu-efi-aarch64 device-tree-compiler dosfstools unzip btrfs-progs cpio podman > /dev/null
 W=/mnt/w; mkdir -p $W/m $W/keep $W/fw/vendorfw; echo firmware > $W/fw/vendorfw/test.fw; echo test.fw > $W/fw/vendorfw/.vendorfw.manifest
 curl -sSfL https://github.com/psboot-dev/psboot/releases/download/v0.2.0-pre.4/psboot-aarch64.zip -o $W/psboot.zip
 truncate -s 500277792768 $W/disk.img; l=$(losetup -b 4096 -fP --show $W/disk.img)
